@@ -50,7 +50,33 @@ func TestAnotherSessionReleasesOrSubmitsWorkWhoseHolderIsGoneAndTheLogSaysWhoAnd
 		t.Fatalf("submitted = %+v", submitted.Item)
 	}
 	workRefused(t, s, ledger.WorkRequest{Action: ledger.WorkApprove, ItemID: "widget-W2"}, "another session reviews it")
+	workRefused(t, s, ledger.WorkRequest{Action: ledger.WorkApprove, ItemID: "widget-W2", AsLead: true}, "another session reviews it")
 	approvedForThePerson(t, s, "widget-W2")
+}
+
+func TestTheLeadApprovesAnItemItTookOverFromAnArchivedWorker(t *testing.T) {
+	s := newStore(t)
+	searchAsk(t, s)
+	heldBy(t, s, "search by any word")
+	lead := ledger.WorkRequest{ItemID: "widget-W1", SessionID: "lead", AsLead: true, ByLead: true}
+	took := lead
+	took.Action, took.Reason, took.Takeover = ledger.WorkTakeover, "its worker was archived after the PR merged", takeover(ledger.TakeoverSubmit, ledger.HolderArchived)
+	if item := work(t, s, took).Item; item.State != ledger.WorkInReview || item.Assignee != "lead" {
+		t.Fatalf("taken over = %+v", item)
+	}
+	brief := lead
+	brief.Action, brief.Brief = ledger.WorkBrief, plainBrief()
+	work(t, s, brief)
+	proof := lead
+	proof.Action, proof.Proof = ledger.WorkProof, &ledger.ProofWrite{Op: "add", OperationID: "live-1", Step: ledger.ProofStep{Title: "search on the live app", Expected: "notes come up", Observed: "three notes came up", Outcome: "pass"}}
+	work(t, s, proof)
+
+	approve := lead
+	approve.Action = ledger.WorkApprove
+	approved := work(t, s, approve).Item
+	if approved.State != ledger.WorkDone || approved.Reviewer != "lead" || approved.ReviewedFor != ledger.ReviewedForPerson {
+		t.Fatalf("approved by the lead that holds it = %+v", approved)
+	}
 }
 
 func TestAGoneHoldersItemIsDoneOnlyByAMergedPRTheWatcherLogged(t *testing.T) {

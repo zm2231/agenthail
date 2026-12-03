@@ -232,22 +232,37 @@ func (d *Daemon) reviewProjects(rows []dashboardSession) map[string]reviewProjec
 	return projects
 }
 
-// The ledger does not know who leads a project, so this host checks a review-pass, and a write marked asLead, against its coordinator records before the write is recorded here or sent to the ledger's owner.
-func (d *Daemon) refuseLeadOnly(path string, body []byte) error {
+// The ledger does not know who leads a project, so this host checks a review-pass, and a write marked asLead, against its coordinator records before the write is recorded here or sent to the ledger's owner, and marks an asLead write by the lead itself byLead.
+func (d *Daemon) stampLeadWrite(path string, body []byte) ([]byte, error) {
 	if path != "/api/v1/ledger/work" {
-		return nil
+		return body, nil
 	}
+	var fields map[string]json.RawMessage
 	var req ledger.WorkRequest
-	if json.Unmarshal(body, &req) != nil || (req.Action != ledger.WorkReviewPass && !req.AsLead) || d.leadsLedger(req.SessionID, req.ProjectKey) {
-		return nil
+	if json.Unmarshal(body, &fields) != nil || json.Unmarshal(body, &req) != nil {
+		return body, nil
 	}
-	if req.AsLead {
-		if starter, err := d.Registry.AgentStarter(req.SessionID); err == nil && starter != "" && d.leadsLedger(starter, req.ProjectKey) {
-			return nil
+	byLead := false
+	if req.Action == ledger.WorkReviewPass || req.AsLead {
+		switch {
+		case d.leadsLedger(req.SessionID, req.ProjectKey):
+			byLead = req.AsLead
+		case !req.AsLead:
+			return nil, fmt.Errorf("only the lead of the project whose ledger is %s passes a review on to the person; other sessions review with approve or reject", req.ProjectKey)
+		default:
+			if starter, err := d.Registry.AgentStarter(req.SessionID); err != nil || starter == "" || !d.leadsLedger(starter, req.ProjectKey) {
+				return nil, fmt.Errorf("only the lead of the project whose ledger is %s, or a session it started, writes asLead", req.ProjectKey)
+			}
 		}
-		return fmt.Errorf("only the lead of the project whose ledger is %s, or a session it started, writes asLead", req.ProjectKey)
 	}
-	return fmt.Errorf("only the lead of the project whose ledger is %s passes a review on to the person; other sessions review with approve or reject", req.ProjectKey)
+	if _, carried := fields["byLead"]; !carried && !byLead {
+		return body, nil
+	}
+	delete(fields, "byLead")
+	if byLead {
+		fields["byLead"] = json.RawMessage("true")
+	}
+	return json.Marshal(fields)
 }
 
 func (d *Daemon) leadsLedger(sessionID, key string) bool {
@@ -432,7 +447,7 @@ func reviewDigest(count int, since time.Time, byKind map[reviewNoticeKind][]stri
 		}
 		switch kind {
 		case reviewNoticeSelfHeld:
-			lines = append(lines, "", "You hold these and they are in review. The holder can't approve its own item, and they do not go to the person: start a reviewer session to check each and approve or reject it with the ledger.")
+			lines = append(lines, "", "You hold these and they are in review, and they do not go to the person. As the project's lead, check each and approve or reject it with --as-lead, or start a reviewer session to check it.")
 		case reviewNoticeAsked:
 			lines = append(lines, "", "Work the person asked for, in review and yours to approve for them, not theirs. Approve each with agenthail ledger work approve <item> --as-lead once it has a brief that says what was checked live and how, and a passing proof step from a live check this round. Pass one on with review-pass only for what you can't do: their hands, their device, or a product call, with the reason.")
 		case reviewNoticeBrief:
@@ -513,7 +528,7 @@ func leadAskedNotice(held leadHandledItem) reviewNotice {
 		item:    held.WorkItem,
 		kind:    reviewNoticeAsked,
 		since:   held.Since,
-		message: fmt.Sprintf("[intent ledger] %s, work the person asked for, is in review and comes to you, not to them.\nIf you hold it, a reviewer session you start approves it.\n"+approveForThePerson, ledger.ShortID(held.WorkItem), held.WorkItem),
+		message: fmt.Sprintf("[intent ledger] %s, work the person asked for, is in review and comes to you, not to them.\n"+approveForThePerson, ledger.ShortID(held.WorkItem), held.WorkItem),
 		failed:  "tell %s about " + held.WorkItem,
 	}
 }
@@ -525,7 +540,7 @@ func selfHeldNotice(held leadHandledItem) reviewNotice {
 		item:    held.WorkItem,
 		kind:    reviewNoticeSelfHeld,
 		since:   held.Since,
-		message: fmt.Sprintf("[intent ledger] You hold %s and it is in review.\nThe holder can't approve its own item, and it does not go to the person: start a reviewer session to check it and approve or reject it with the ledger.\nIts id is %s.", ledger.ShortID(held.WorkItem), held.WorkItem),
+		message: fmt.Sprintf("[intent ledger] You hold %s and it is in review, and it does not go to the person.\nAs the project's lead, check it and approve or reject it with --as-lead, or start a reviewer session to check it.\nIts id is %s.", ledger.ShortID(held.WorkItem), held.WorkItem),
 		failed:  "tell %s it holds " + held.WorkItem,
 	}
 }

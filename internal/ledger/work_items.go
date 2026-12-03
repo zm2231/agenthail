@@ -117,6 +117,9 @@ type WorkRequest struct {
 	Submits     map[string]int `json:"submits,omitempty"`
 	// AsLead is a write by the project's lead on an item it does not hold; the daemon refuses it from anyone else before the ledger sees it.
 	AsLead bool `json:"asLead,omitempty"`
+	// ByLead marks an asLead write by the project's lead itself, not a session
+	// it started. The daemon sets it and overwrites any value a request carries.
+	ByLead bool `json:"byLead,omitempty"`
 	batch  []string
 	// Source marks a log the daemon writes itself; a request from outside
 	// cannot set it.
