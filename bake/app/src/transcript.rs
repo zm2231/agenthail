@@ -217,7 +217,7 @@ fn first_line(text: &str, max: usize) -> String {
 fn markdown(body: &str, k: &Kit) -> El {
     let p = crate::theme::paint();
     let style = markdown_style(&p, k);
-    Markdown::new(body.to_string()).selectable(true).render(&style).selection_group(false)
+    Markdown::new(body.to_string()).selectable(true).on_link(|_: &mut crate::App, url| crate::open_link(url)).render(&style).selection_group(false)
 }
 
 fn markdown_style(p: &crate::theme::Paint, k: &Kit) -> MarkdownStyle {
