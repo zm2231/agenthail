@@ -179,7 +179,7 @@ pub fn answer_panel(s: &App, d: &Decision, k: &Kit, main_kit: &Kit) -> El {
 }
 
 pub fn ask_card(s: &App, d: &Decision, k: &Kit) -> El {
-    waiting::card_shell(answer_panel(s, d, k, k), Route::Decision(Box::new(d.clone())), format!("ask-card-{}", d.id()), k)
+    waiting::card_shell(col().grow(1.0).min_w(0.0).child(answer_panel(s, d, k, k)), Route::Decision(Box::new(d.clone())), format!("ask-card-{}", d.id()), k)
 }
 
 pub fn reply_panel(s: &App, tag: &str, d: &Decision, who: &str, k: &Kit) -> El {
