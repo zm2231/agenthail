@@ -184,6 +184,9 @@ func (d *Daemon) apiExtensionsHandler(w http.ResponseWriter, r *http.Request) {
 			writeAPIError(w, http.StatusBadRequest, "invalid", "Unknown action "+request.Action+"; use reload, approve or key.")
 			return
 		}
+		if request.Action == "approve" || request.Action == "key" {
+			d.settleExtensionGrants()
+		}
 		if err := d.syncExtensionMounts(); err != nil {
 			d.log.Printf("extensions: %s: update the web apps: %s", request.Action, err)
 			writeAPIError(w, http.StatusInternalServerError, "internal_error", "Agenthail couldn't update the extensions' web apps; it will try again.")

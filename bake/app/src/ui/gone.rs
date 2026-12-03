@@ -261,7 +261,7 @@ pub fn screen(s: &App, id: &str, k: &Kit) -> El {
         Look::Pending => transcript::loading("Looking for this session…".into(), k),
         Look::Deleted(e) | Look::Failed(e) => failed_view(e, k),
         Look::Found(g) => {
-            let center = col().grow(1.0).h_full().min_w(0.0).child(header(s, &g.row, k)).child(banner(s, m, g, k));
+            let center = col().grow(1.0).h_full().min_w(0.0).child(header(s, &g.row, k)).child(banner(s, m, g, k)).children(crate::over::session_ask(s, id).map(|d| crate::over::decisions::ask_card(s, d, k)));
             if !g.exchanges.is_empty() {
                 center.child(exchanges(g, k))
             } else if s.panes.get(id).is_some_and(|p| !p.blocks.is_empty()) {
@@ -390,6 +390,28 @@ mod tests {
         assert_eq!(s.rekeyed.get("s1").map(String::as_str), Some("s2"), "the daemon's rekey stands");
         assert_eq!(feed::composer::current(&s.rekeyed, "hb::s1"), "s2");
         assert_eq!(s.selected.as_deref(), Some("s2"), "the screen ends where the session is now");
+    }
+
+    #[test]
+    fn an_offline_sessions_open_ask_is_answerable_on_its_screen() {
+        let mut s = crate::empty(feed::derive::live::Overview::default(), false);
+        let row: Session = serde_json::from_value(serde_json::json!({"id": "s1", "surface": "claude", "name": "Fix the importer", "status": "offline", "ended": true})).unwrap();
+        let ask = serde_json::json!({"id": "ask-g1", "kind": "ask", "title": "Approve Claude account pool", "optionsOnly": true, "questions": [{"question": "Approve Claude account pool?", "options": [{"id": "approve", "label": "Approve"}, {"id": "decline", "label": "Decline"}]}]});
+        let d: feed::decisions::Decision = serde_json::from_value(serde_json::json!({"group": "waiting", "sessionId": "s1", "kind": "ask", "reason": "Approve Claude account pool", "since": "2026-11-27T08:58:00Z", "answerable": true, "requests": [ask]})).unwrap();
+        let card = format!("ask-card-{}", d.id());
+        s.ov.inbox.inbox = Some(feed::decisions::Inbox { decisions: vec![d], read: vec![String::new()], ..Default::default() });
+        crate::rebuild(&mut s);
+        crate::over::open_session(&mut s, "s1");
+        let gone = Gone { row, why: feed::gone::Why::Unlisted, fix: None, exchanges: Vec::new(), read_error: None, history: Default::default(), incomplete: false };
+        s.missing.insert("s1".into(), missing(Look::Found(Box::new(gone)), 0.0));
+        let size = (1200.0, 800.0);
+        let spec = rune::AppSpec::<App> { ..rune::AppSpec::new("Agenthail", size, crate::init, crate::ui::view) };
+        let mut rt = rune::App::new(spec).init(move || s).headless_runtime(size, rune::Env { system_dark: true, scale: 1.0 });
+        rt.frame(1.0 / 60.0);
+        rt.frame(1.0 / 60.0);
+        let said: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text.or(e.label)).collect();
+        assert!(rt.presented(&card).is_some(), "the ask shows as a card: {said:?}");
+        assert!(said.iter().any(|t| t == "Approve") && said.iter().any(|t| t == "Decline"), "with its choices: {said:?}");
     }
 
     #[test]

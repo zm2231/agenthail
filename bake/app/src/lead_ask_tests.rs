@@ -274,6 +274,57 @@ fn its_waiting_row_opens_the_reply_box_of_an_approval() {
     assert!(shown(&rt, "other-ask-1|reply"), "the approval's reply box opens to take it");
 }
 
+fn grant() -> serde_json::Value {
+    json!({"id": "ask-g1", "kind": "ask", "title": "Approve Claude account pool", "optionsOnly": true, "questions": [{"question": "Approve Claude account pool? It asks to send to any session.", "options": [{"id": "approve", "label": "Approve"}, {"id": "decline", "label": "Decline"}], "suggested": 1}], "actions": [{"id": "approve", "title": "Approve"}, {"id": "decline", "title": "Decline"}]})
+}
+
+#[test]
+fn a_workers_ask_is_answered_from_the_lead_chat_without_opening_the_worker() {
+    if !isolated("lead_ask::a_workers_ask_is_answered_from_the_lead_chat_without_opening_the_worker") {
+        return;
+    }
+    let dir = Dir::new("lead-ask-worker");
+    let worker = session("w", 2, json!({"status": "offline", "ended": true, "display": {"kind": "offline", "label": "Offline"}, "attention": {"kind": "ask", "reason": "Approve Claude account pool"}, "ask": {"id": "ask-g1", "origin": "extension-grant", "routedTo": "person", "askedAt": "2026-11-27T08:58:00Z"}}));
+    let mut raw = recorded(1, vec![session("other", 1, json!({})), session("lead", 0, json!({})), worker]);
+    raw.projects[0].coordinators = serde_json::from_value(json!([{"name": "lead", "sessionId": "lead", "surface": "claude"}])).unwrap();
+    let mut app = app(Vec::new(), &dir);
+    app.ov = crate::over::Over::new(Overview::recorded(raw), false);
+    app.sessions = app.ov.d.sessions.clone();
+    let mut rt = runtime(app, (1440.0, 900.0));
+    let listed = json!([{"group": "waiting", "key": "ask:ask-g1", "sessionId": "w", "projectId": "p1", "kind": "ask", "reason": "Approve Claude account pool", "since": "2026-11-27T08:58:00Z", "answerable": true, "requests": [grant()]}]);
+    let decision: feed::decisions::Decision = serde_json::from_value(listed[0].clone()).unwrap();
+    let (answered, actions) = (Arc::new(AtomicBool::new(false)), Actions::default());
+    let base = daemon_listing(grant(), Some(listed), answered, actions.clone());
+    rt.update(move |s, _| {
+        s.client = Some(feed::catalog::Client::new(&base, "t"));
+        decided(s);
+        s.ov.inbox.inbox.as_mut().unwrap().decisions = vec![decision];
+        crate::rebuild(s);
+        crate::over::open_session(s, "other");
+    });
+    settle(&mut rt);
+    let tabs = |s: &App| s.tabs.tabs.tabs().iter().map(|t| t.id.clone()).collect::<Vec<_>>();
+    let before = tabs(&rt.state);
+    let card = format!("ask-card-{}", rt.state.ov.inbox.inbox.as_ref().unwrap().decisions[0].id());
+    press(&mut rt, "need-s:w");
+    assert!(rt.state.screen == Screen::Project("p1".into()), "the row opens the lead chat");
+    assert!(shown(&rt, &card), "with the worker's ask as a card");
+    assert!(says(&rt, "Approve") && says(&rt, "Decline"), "offering its choices");
+    assert_eq!(rt.state.selected.as_deref(), Some("other"), "the worker's chat isn't opened");
+    assert_eq!(tabs(&rt.state), before, "and no tab opens or closes");
+
+    press(&mut rt, "pick-approve");
+    press(&mut rt, "pick-submit");
+    until(&mut rt, |_| !actions.lock().unwrap().is_empty());
+    let sent = actions.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1, "one answer goes out: {sent:?}");
+    assert_eq!((sent[0]["action"].as_str(), sent[0]["sessionId"].as_str(), sent[0]["requestId"].as_str()), (Some("respond"), Some("w"), Some("ask-g1")), "to the worker's ask: {sent:?}");
+    assert_eq!(sent[0]["decision"]["choices"], json!(["approve"]), "approving it: {sent:?}");
+    until(&mut rt, |s| s.ov.needs.iter().all(|n| n.target != crate::over::Target::Session("w".into())));
+    settle(&mut rt);
+    assert!(!shown(&rt, &card), "the card leaves once it is answered");
+}
+
 fn decided(app: &mut App) {
     if app.ov.inbox.inbox.is_none() {
         let here = feed::decisions::Part { read: true, ..Default::default() };

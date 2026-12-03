@@ -335,7 +335,31 @@ pub fn open_target(s: &mut App, t: &Target) {
     }
 }
 
+pub fn lead_answers<'a>(s: &'a App, n: &Need) -> Option<&'a feed::decisions::Decision> {
+    let Target::Session(id) = &n.target else { return None };
+    let lead = s.ov.d.project(&n.project_key)?.lead.as_deref()?;
+    if feed::composer::current(&s.rekeyed, lead) == feed::composer::current(&s.rekeyed, id) {
+        return None;
+    }
+    need_acts::answering(s, n)
+}
+
+pub fn crew_asks<'a>(s: &'a App, key: &str) -> Vec<&'a feed::decisions::Decision> {
+    s.ov.needs.iter().filter(|n| n.project_key == key).filter_map(|n| lead_answers(s, n)).collect()
+}
+
+pub fn session_ask<'a>(s: &'a App, id: &str) -> Option<&'a feed::decisions::Decision> {
+    s.ov.needs.iter().find(|n| n.target == Target::Session(id.to_string())).and_then(|n| need_acts::answering(s, n))
+}
+
 pub fn open_need(s: &mut App, t: &Target, tx: &mut Tx) {
+    if let Some((key, ask)) = s.ov.needs.iter().find(|n| &n.target == t).and_then(|n| lead_answers(s, n).map(|d| (n.project_key.clone(), d.id()))) {
+        close_palette(s);
+        s.ov.boards.insert(key.clone(), false);
+        go(s, Screen::Project(key));
+        tx.scroll_into_view(format!("ask-card-{ask}"));
+        return;
+    }
     let open = match t {
         Target::Session(id) => current_session(s).map(String::from).or_else(|| lead_chat_shown(s)).filter(|open| open == feed::composer::current(&s.rekeyed, id)),
         _ => None,
