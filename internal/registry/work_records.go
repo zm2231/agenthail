@@ -67,7 +67,7 @@ func (r *Registry) DropWork(worktreePath string) error {
 // SettleWork marks a session's active worktree done and due for cleanup; false
 // when the session has none or it was already settled.
 func (r *Registry) SettleWork(sessionID, reason string, at time.Time) (bool, error) {
-	result, err := r.db.Exec(`UPDATE work_records SET state=?,settled_reason=?,settled_at_ms=?,cleanup=?,cleanup_reason='',kept_paths='' WHERE session_id=? AND state=?`,
+	result, err := r.db.Exec(`UPDATE work_records SET state=?,settled_reason=?,settled_at_ms=?,cleanup=?,cleanup_reason='',kept_paths='' WHERE `+workBySession+` AND state=?`,
 		WorkSettled, reason, at.UnixMilli(), WorkCleanupPending, sessionID, WorkActive)
 	if err != nil {
 		return false, err
@@ -138,7 +138,7 @@ func (r *Registry) WorkAt(worktreePath string) (WorkRecord, bool, error) {
 }
 
 func (r *Registry) WorkForSession(sessionID string) (WorkRecord, bool, error) {
-	records, err := r.workRecords(`WHERE session_id=?`, sessionID)
+	records, err := r.workRecords(`WHERE `+workBySession, sessionID)
 	if err != nil || len(records) == 0 {
 		return WorkRecord{}, false, err
 	}
@@ -207,8 +207,12 @@ func (r *Registry) workRecords(where string, args ...any) ([]WorkRecord, error) 
 	return queryWorkRecords(r.read, where, args...)
 }
 
+func workRecordsSQL(where string) string {
+	return `SELECT worktree_path,session_id,repo_root,branch,base_ref,base_commit,state,settled_reason,cleanup,cleanup_reason,kept_paths,created_at_ms,settled_at_ms FROM work_records ` + where + ` ORDER BY created_at_ms`
+}
+
 func queryWorkRecords(q rowQuerier, where string, args ...any) ([]WorkRecord, error) {
-	rows, err := q.Query(`SELECT worktree_path,session_id,repo_root,branch,base_ref,base_commit,state,settled_reason,cleanup,cleanup_reason,kept_paths,created_at_ms,settled_at_ms FROM work_records `+where+` ORDER BY created_at_ms`, args...)
+	rows, err := q.Query(workRecordsSQL(where), args...)
 	if err != nil {
 		return nil, err
 	}

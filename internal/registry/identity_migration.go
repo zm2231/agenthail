@@ -238,8 +238,8 @@ func rekeySessionTx(tx *sql.Tx, tables map[string]bool, oldID, newID string) err
 		{"catalog_sessions", `UPDATE catalog_sessions SET session_id=?2,projection_fingerprint='' WHERE session_id=?1`, hasCatalog},
 		{"host_queue_dirty", `INSERT OR IGNORE INTO host_queue_dirty(session_id) SELECT ?2 FROM host_queue_dirty WHERE session_id=?1`, false},
 		{"host_queue_dirty", `DELETE FROM host_queue_dirty WHERE session_id=?1`, false},
-		{"sessions", `UPDATE sessions SET parent_session_id=?2 WHERE parent_session_id=?1`, false},
-		{"sessions", `UPDATE sessions SET root_session_id=?2 WHERE root_session_id=?1`, false},
+		{"sessions", `UPDATE sessions SET parent_session_id=?2 WHERE parent_session_id=?1 AND parent_session_id<>''`, false},
+		{"sessions", `UPDATE sessions SET root_session_id=?2 WHERE root_session_id=?1 AND root_session_id<>''`, false},
 		{"sessions", `UPDATE sessions SET forked_from=?2 WHERE forked_from=?1`, false},
 	}
 	for _, query := range routeMoves {
