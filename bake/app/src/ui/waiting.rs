@@ -672,7 +672,7 @@ pub(crate) fn waiting_card(s: &App, x: &Session, k: &Kit) -> El {
         body = body.child(col().w_full().gap(6.0).pt(4.0).children(choices.into_iter().enumerate().map(|(i, c)| choice_el(i, c, busy, &Route::Session(x.id.clone()), k))));
     }
     body = body.child(row().gap(8.0).pt(4.0).items_center().children(reply).children(dismiss).child(next).child(spacer()).child(keys(&["⌘", "J"], k)));
-    card_shell(body, &x.id, k)
+    card_shell(body, Route::Session(x.id.clone()), "waiting-card".into(), k)
 }
 
 fn unreached_card(s: &App, x: &Session, place: feed::inspect::Unreached, k: &Kit) -> El {
@@ -708,11 +708,10 @@ fn unreached_card(s: &App, x: &Session, place: feed::inspect::Unreached, k: &Kit
         let id = x.id.clone();
         Button::new("Dismiss").variant(ButtonVariant::Neutral).build(k).key("waiting-dismiss").on_press(move |s: &mut App| crate::over::inbox::dismiss_in_session(s, &id, None))
     });
-    card_shell(body.child(actions.children(dismiss).child(next)), &x.id, k)
+    card_shell(body.child(actions.children(dismiss).child(next)), Route::Session(x.id.clone()), "waiting-card".into(), k)
 }
 
-fn card_shell(body: El, owner: &str, k: &Kit) -> El {
-    let route = Route::Session(owner.to_string());
+pub(crate) fn card_shell(body: El, route: Route, key: String, k: &Kit) -> El {
     let dark = crate::theme::paint().dark;
     let card_el = row()
         .w_full()
@@ -727,7 +726,7 @@ fn card_shell(body: El, owner: &str, k: &Kit) -> El {
         .shadow(8.0, 28.0, attention().alpha(if dark { 0.10 } else { 0.03 }))
         .transition(Transition::scale(0.97))
         .on_press_tx(put_down_composer)
-        .key("waiting-card")
+        .key(key)
         .focusable(true)
         .on_key(move |s: &mut App, ev: &KeyEvent, _: &mut Tx| pager_key(s, ev, &route))
         .child(col().size(34.0, 34.0).radius(10.0).items_center().justify_center().fill(attention().alpha(0.18)).child(icon(&icons::HAND, k.text_size(17.0)).color(attention())))

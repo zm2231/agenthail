@@ -415,6 +415,7 @@ pub fn lead(s: &App, cx: &mut Cx<App>, key: &str, _layer: &mut Vec<El>, main_kit
                 .child(head)
                 .children(crate::over::decisions::brief_note(s, key, &k).map(|n| row().w_full().px(28.0).py(8.0).border_sides([0.0, 0.0, 1.0, 0.0], ui::rule(&k)).child(n)))
                 .child(lead_chat(s, lead, main_kit))
+                .children(crew_asks(s, key, main_kit))
                 .children(crate::session(s, feed::composer::current(&s.rekeyed, lead)).filter(|x| !x.archived).and_then(|x| crate::ui::session::waiting_part(s, x, main_kit)))
                 .child(waiting_line(s, lead, &k))
                 .child(composer(s, &format!("Tell {}…", p.lead_name), lead, &k, main_kit)))
@@ -571,6 +572,13 @@ fn pending_composer(s: &App, key: &str, lead: &str, k: &Kit) -> El {
                 .child(row().w_full().items_center().child(text(if sending { "Sending…" } else { "The first message starts its conversation" }.to_string()).font(k.text(META)).color(weak(k))).child(ui::spacer()).child(send)),
         )
 }
+
+fn crew_asks(s: &App, key: &str, k: &Kit) -> Option<El> {
+    let cards: Vec<El> = crate::over::crew_asks(s, key).into_iter().map(|d| crate::over::decisions::ask_card(s, d, k)).collect();
+    (!cards.is_empty()).then(|| col().key("crew-asks").w_full().max_h(CREW_ASKS_MAX).scroll(ScrollSpec { stick_bottom: false }).children(cards))
+}
+
+const CREW_ASKS_MAX: f32 = 420.0;
 
 fn lead_chat(s: &App, lead: &str, main_kit: &Kit) -> El {
     let lead = feed::composer::current(&s.rekeyed, lead);

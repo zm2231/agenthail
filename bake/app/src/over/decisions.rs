@@ -178,6 +178,10 @@ pub fn answer_panel(s: &App, d: &Decision, k: &Kit, main_kit: &Kit) -> El {
         .child(waiting::request_body(s, request, Route::Decision(Box::new(d.clone())), busy, main_kit))
 }
 
+pub fn ask_card(s: &App, d: &Decision, k: &Kit) -> El {
+    waiting::card_shell(answer_panel(s, d, k, k), Route::Decision(Box::new(d.clone())), format!("ask-card-{}", d.id()), k)
+}
+
 pub fn reply_panel(s: &App, tag: &str, d: &Decision, who: &str, k: &Kit) -> El {
     let st = &s.ov.inbox;
     let id = d.id();
