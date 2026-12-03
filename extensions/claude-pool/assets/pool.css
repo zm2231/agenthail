@@ -1,7 +1,10 @@
 body { font: 14px system-ui, sans-serif; margin: 24px; color: #1d1d1f; background: #fff; }
 @media (prefers-color-scheme: dark) { body { color: #f2f2f2; background: #1c1c1e; } a { color: #6cb4ff; } }
 h1 { font-size: 20px; margin: 0 0 4px; }
+h2 { font-size: 16px; margin: 28px 0 4px; }
 dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 16px 0; }
 dt { font-weight: 600; }
 dd { margin: 0; overflow-wrap: anywhere; }
 .muted { opacity: 0.65; font-size: 12px; }
+#signin-form { display: flex; gap: 8px; }
+#signin-paste { flex: 1; font: inherit; padding: 4px 6px; }

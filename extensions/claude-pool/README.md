@@ -11,12 +11,15 @@ The extension:
 
 - shows the proxy's address, whether it answers, the version it reports and
   how many Claude accounts it holds and how many are full;
-- mounts the proxy's console, where you add, remove and turn off accounts;
+- signs a Claude account into the proxy from the Mac app's Usage panel, or
+  from a paste field on its page;
+- mounts the proxy's console, where you remove and turn off accounts;
 - notices when an account that was full has room again, because its limit
   reset early or it was signed in again, and lets the sessions a usage limit
   stopped behind the proxy continue at once instead of waiting for the reset.
 
-It reads the proxy's accounts every 15 seconds. Each account's usage, which
+It reads the proxy's accounts every 15 seconds and changes the proxy only to
+sign in an account you add. Each account's usage, which
 account served a session, and Prefer are in Agenthail's Usage panel, from the
 proxy configured in [account proxies](../../docs/maintainers/proxies.md).
 
@@ -56,6 +59,17 @@ machine whose sessions use the pool to cover theirs.
 The console link opens the mount on this machine. Viewed through a paired
 host, the page asks you to open Account proxy from the Extensions list
 instead, since the mount has a port of its own there.
+
+## Adding an account
+
+On the Mac, open Usage and press Add account. The app opens the Claude
+sign-in page in your default browser and catches the page it returns to on
+`http://localhost:54545/callback`, then hands that address to this extension,
+which passes it to the proxy. The new account starts out not preferred.
+
+If port 54545 is in use on the Mac, or you sign in from another device, open
+this extension's page, press Start sign-in, sign in, and paste the address the
+browser ends on. That page doesn't load; its address carries the sign-in code.
 
 ## Tests
 
