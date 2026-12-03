@@ -133,3 +133,39 @@ func TestAnAskWithItemIsOnTheWorkItemItNames(t *testing.T) {
 		t.Fatalf("list = %q, %v", listed, err)
 	}
 }
+
+func TestAMultiSelectAskFromTheCommandIsAnsweredWithSeveralOptions(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	app, r, host, _, id := hostedClaudeApp(t)
+	startTestDaemon(t, app, r, host.Home)
+	t.Setenv("AGENTHAIL_SESSION_ID", id)
+	if _, err := captureStdout(t, func() error {
+		return app.Run([]string{"ask", "Where to roll out?", "--multi", "--option", "us", "--option", "eu", "--option", "ap"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	open, err := r.OpenAsks()
+	if err != nil || len(open) != 1 || !open[0].Questions[0].MultiSelect {
+		t.Fatalf("open asks %+v err %v, want one multi-select question", open, err)
+	}
+	ask := open[0]
+	if err := app.Run([]string{"ask", "Where?", "--multi", "--multi", "--option", "us"}); err == nil || !strings.Contains(err.Error(), "once per question") {
+		t.Fatalf("--multi twice for one question: err=%v", err)
+	}
+
+	t.Setenv("AGENTHAIL_SESSION_ID", "")
+	listed, err := captureStdout(t, func() error { return app.Run([]string{"ask", "show", ask.ID}) })
+	if err != nil || !strings.Contains(listed, "Where to roll out? (pick any) us | eu | ap") {
+		t.Fatalf("show = %q, %v", listed, err)
+	}
+	if err := app.Run([]string{"ask", "answer", ask.ID, "o0", "not an option"}); err == nil {
+		t.Fatal("several answers that are not all option ids were sent")
+	}
+	if output, err := captureStdout(t, func() error { return app.Run([]string{"ask", "answer", ask.ID, "o0", "o2"}) }); err != nil || !strings.Contains(output, "answered") {
+		t.Fatalf("answer = %q, %v", output, err)
+	}
+	testkit.Eventually(t, "both picks delivered to the session", 15*time.Second, func() bool {
+		turns := host.Turns(t, id)
+		return len(turns) == 1 && strings.Contains(turns[0].Text, "1. Where to roll out? us, ap")
+	})
+}

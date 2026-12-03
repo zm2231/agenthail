@@ -49,6 +49,7 @@ type AskLink struct {
 
 type AskQuestion struct {
 	Question    string      `json:"question"`
+	MultiSelect bool        `json:"multiSelect,omitempty"`
 	Options     []AskOption `json:"options"`
 	Recommended string      `json:"recommended,omitempty"`
 	Default     string      `json:"default,omitempty"`

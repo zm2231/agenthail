@@ -7,9 +7,11 @@ An ask is a decision an agent puts to the person, or to the agent it reports to.
 An agent raises an ask and then ends its turn; the answer arrives as its next message. Raising does not end the turn.
 
 - MCP: `agenthail_ask {"title": "...", "questions": [...], "item": "<work item>", "default": <option index>, "defaultAfterMinutes": <n>}`, or `{"withdraw": "<ask id>"}`. It returns `{"ok": true, "askId", "routedTo"}`, where `routedTo` is `person` or the hearer's `@alias` or id, plus `workItem` when the ask is on a work item, `note` when it could not pick one, and `defaultAt` when it carries a default.
-- CLI: `agenthail ask "<title>" --option <label>[: <what it does>]... [--recommend <n>] [--link <title>=<url>] [--question <text> ...] [--item <work item>] [--default <n> --default-after <minutes>]`. The title is the first question unless `--question` follows it; options, a recommendation and links belong to the question before them. The CLI raises for the session it runs in (`AGENTHAIL_SESSION_ID`, `CLAUDE_CODE_SESSION_ID` or `CODEX_THREAD_ID`).
+- CLI: `agenthail ask "<title>" --option <label>[: <what it does>]... [--multi] [--recommend <n>] [--link <title>=<url>] [--question <text> ...] [--item <work item>] [--default <n> --default-after <minutes>]`. The title is the first question unless `--question` follows it; options, `--multi`, a recommendation and links belong to the question before them. The CLI raises for the session it runs in (`AGENTHAIL_SESSION_ID`, `CLAUDE_CODE_SESSION_ID` or `CODEX_THREAD_ID`).
 
 Limits, refused as `invalid` with a message the agent can act on: a one-line title of at most 80 characters; 1 to 4 distinct questions of at most 160; 1 to 6 options per question, label at most 40, `does` at most 90; `recommended` an option index; at most 3 `http(s)` links per question.
+
+A question with `multiSelect: true` (`--multi`) lets the person pick several options. It travels as the request's `multiSelect`, the flag Claude Code's own questions use, so every app renders it with checkboxes and sends each pick in `choices`. The agent's message lists the picked labels joined with `, ` (`1. Which regions? us, ap`), and its notice to a lead marks the question `(pick any)`. A notification offers no buttons for it; it is answered in an app, or with `agenthail ask answer <id> <option id>...`. A single-select question refuses two picks.
 
 ## Defaults
 
