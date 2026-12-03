@@ -339,6 +339,18 @@ func TestALeadThatHoldsItsOwnWorkIsToldToStartAReviewerAndOnlyItAndSessionsItSta
 	if out, refused := ledgerWork(t, f.worker, "worker-self-approve", map[string]any{"action": "approve", "itemId": other, "asLead": true, "byLead": true}); !refused || !strings.Contains(fmt.Sprint(out), "another session reviews it") {
 		t.Fatalf("a session the lead started approved its own item by claiming byLead: %v", out)
 	}
+	if out, refused := ledgerWork(t, f.worker, "worker-pass", map[string]any{"action": "review-pass", "itemId": other, "asLead": true, "reason": "Pick the import window"}); !refused || !strings.Contains(fmt.Sprint(out), "passes a review on to the person") {
+		t.Fatalf("a session the lead started passed a review on to the person: %v", out)
+	}
+	if out, refused := ledgerWork(t, lead, "lead-self-reject", map[string]any{"action": "reject", "itemId": id, "asLead": true, "reason": "the totals are off by one"}); refused {
+		t.Fatalf("the lead's rejection of an item it holds was refused: %v", out)
+	}
+	if item := f.workItem(t, key, id); item.State != ledger.WorkInProgress || item.Assignee != "lead" {
+		t.Fatalf("the lead's own item after its rejection = %+v", item)
+	}
+	if _, err := store.Work(ledger.WorkRequest{ProjectKey: key, SessionID: "lead", Action: ledger.WorkSubmit, ItemID: id}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	if out, refused := ledgerWork(t, lead, "lead-self-approve", map[string]any{"action": "approve", "itemId": id, "asLead": true}); refused {
 		t.Fatalf("the lead's approval of an item it holds was refused: %v", out)
 	}

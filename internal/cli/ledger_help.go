@@ -81,7 +81,7 @@ const ledgerHelp = `Intent ledger (agenthail ledger <command>; agenthail ledger 
                                  and what was checked live and how; the holder writes it, the lead
                                  can rewrite it with --as-lead once the item is in review
   ledger approve <item_id>... [--utterance <id> | --as-lead] [--submit <n> | --submit <item_id>=<n>]... [--reason "..."]
-  ledger reject <item_id> --reason "..." [--utterance <id>] [--submit <n>]
+  ledger reject <item_id> --reason "..." [--utterance <id> | --as-lead] [--submit <n>]
                                  Review submitted work: another session, the project's lead with
                                  --as-lead even on an item it holds, or the person's own words;
                                  one utterance approves every item named with it. Work the person asked

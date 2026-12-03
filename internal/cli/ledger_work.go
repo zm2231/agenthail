@@ -33,7 +33,7 @@ const ledgerWorkUsage = `usage: agenthail ledger work [list] [--state <s,...>] [
        agenthail ledger work approve <item_id>... [--utterance <the person's words> | --as-lead] [--submit <n> | --submit <item_id>=<n>...]
                                           (one utterance approves the items named with it; the lead approves asked work for the person with --as-lead;
                                            --submit names the submit you read, the item's submit count, and is refused once the item has moved on)
-       agenthail ledger work reject <item_id> --reason "..." [--utterance <the person's words>] [--submit <n>]
+       agenthail ledger work reject <item_id> --reason "..." [--utterance <the person's words> | --as-lead] [--submit <n>]
        agenthail ledger work review-pass <item_id> --reason "<what the person decides>"   (the project's lead hands the person only what it can't do)
        agenthail ledger work takeover <item_id> --then release|submit|done --reason "..." [--utterance <the person's words> [--force]]
        agenthail ledger work dep <item_id> --on <item_id> [--remove]

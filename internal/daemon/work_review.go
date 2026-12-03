@@ -247,7 +247,7 @@ func (d *Daemon) stampLeadWrite(path string, body []byte) ([]byte, error) {
 		switch {
 		case d.leadsLedger(req.SessionID, req.ProjectKey):
 			byLead = req.AsLead
-		case !req.AsLead:
+		case req.Action == ledger.WorkReviewPass:
 			return nil, fmt.Errorf("only the lead of the project whose ledger is %s passes a review on to the person; other sessions review with approve or reject", req.ProjectKey)
 		default:
 			if starter, err := d.Registry.AgentStarter(req.SessionID); err != nil || starter == "" || !d.leadsLedger(starter, req.ProjectKey) {
