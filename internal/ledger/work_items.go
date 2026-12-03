@@ -74,6 +74,7 @@ type WorkItem struct {
 	ImportedFrom string         `json:"importedFrom,omitempty"`
 	State        WorkState      `json:"state"`
 	Assignee     string         `json:"assignee,omitempty"`
+	DoneBy       string         `json:"doneBy,omitempty"`
 	CreatedBy    string         `json:"createdBy"`
 	Reason       string         `json:"reason,omitempty"`
 	Reviewer     string         `json:"reviewer,omitempty"`
@@ -117,6 +118,9 @@ type WorkRequest struct {
 	Submits     map[string]int `json:"submits,omitempty"`
 	// AsLead is a write by the project's lead on an item it does not hold; the daemon refuses it from anyone else before the ledger sees it.
 	AsLead bool `json:"asLead,omitempty"`
+	// ByLead marks an asLead write by the project's lead itself, not a session
+	// it started. The daemon sets it and overwrites any value a request carries.
+	ByLead bool `json:"byLead,omitempty"`
 	batch  []string
 	// Source marks a log the daemon writes itself; a request from outside
 	// cannot set it.
@@ -238,6 +242,12 @@ func (b *Board) applyWorkItemState(event Event) error {
 	}
 	item.State, item.Assignee, item.Reason = p.ToState, p.Assignee, p.Reason
 	item.Reviewer, item.ReviewedFor, item.ReviewPass = p.Reviewer, p.ReviewedFor, nil
+	if p.ToState == WorkInReview && p.FromState != WorkInReview {
+		item.DoneBy = p.Actor
+		if p.Takeover != nil {
+			item.DoneBy = p.Takeover.Holder
+		}
+	}
 	switch {
 	case p.Brief != nil:
 		brief := *p.Brief
