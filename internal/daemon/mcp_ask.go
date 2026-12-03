@@ -8,7 +8,7 @@ import (
 
 type mcpAskInput struct {
 	Title               string             `json:"title,omitempty" jsonschema:"One line, at most 80 characters: what you need decided."`
-	Questions           []askQuestionInput `json:"questions,omitempty" jsonschema:"1 to 4. Limits: question 160 characters, 1 to 6 options, label 40, does 90; recommended is an option index; at most 3 links."`
+	Questions           []askQuestionInput `json:"questions,omitempty" jsonschema:"1 to 4. Limits: question 160 characters, 1 to 6 options, label 40, does 90; recommended is an option index; multiSelect takes several picks; at most 3 links."`
 	Withdraw            string             `json:"withdraw,omitempty" jsonschema:"The id of an open ask of yours to withdraw instead."`
 	Item                string             `json:"item,omitempty" jsonschema:"The work item it is about; default your one in progress."`
 	Default             *int               `json:"default,omitempty" jsonschema:"One question only: the option index taken if unanswered; only an option safe without the person."`

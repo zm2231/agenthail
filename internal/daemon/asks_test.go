@@ -618,3 +618,36 @@ func TestALongHeadlineIsCutWhereShownAndALaterEndOfTheSameTurnReplacesIt(t *test
 		t.Fatalf("the replaced headline was announced: %+v", first)
 	}
 }
+
+func TestAMultiSelectAskIsAnsweredWithSeveralPicksAndTheAgentGetsThemAll(t *testing.T) {
+	f := newAskFixture(t)
+	f.raise(t, f.person, map[string]any{"title": "Where to roll out", "questions": []any{
+		map[string]any{"question": "Which regions?", "multiSelect": true, "options": []any{map[string]any{"label": "us"}, map[string]any{"label": "eu"}, map[string]any{"label": "ap"}}},
+	}})
+	requests := f.requests(t, f.from.ID)
+	if len(requests) != 1 || len(requests[0].Questions) != 1 || !requests[0].Questions[0].MultiSelect || requests[0].Actions != nil {
+		t.Fatalf("requests %+v, want one multi-select question with no one-tap notification actions", requests)
+	}
+	if stored := f.ask(t, requests[0].ID); !stored.Questions[0].MultiSelect {
+		t.Fatalf("stored question %+v, want it kept multi-select", stored.Questions[0])
+	}
+	if response := f.respond(f.from.ID, requests[0].ID, "two-picks", map[string]any{"choices": []string{"o0", "o2"}}); response.Code != http.StatusOK {
+		t.Fatalf("answer: %d %s", response.Code, response.Body)
+	}
+	want := "1. Which regions? us, ap"
+	if len(f.fake.sent) != 1 || f.fake.sent[0] != want {
+		t.Fatalf("sent %q, want %q", f.fake.sent, want)
+	}
+}
+
+func TestASingleSelectAskRefusesTwoPicks(t *testing.T) {
+	f := newAskFixture(t)
+	f.raise(t, f.person, deployAsk)
+	requests := f.requests(t, f.from.ID)
+	if response := f.respond(f.from.ID, requests[0].ID, "two-picks", map[string]any{"choices": []string{"o0", "o1"}}); response.Code != http.StatusBadRequest {
+		t.Fatalf("answer: %d %s, want two picks refused", response.Code, response.Body)
+	}
+	if len(f.fake.sent) != 0 {
+		t.Fatalf("sent %q", f.fake.sent)
+	}
+}

@@ -100,11 +100,11 @@ Session commands:
   answer <target> <allow|always|deny|never|stop|"answer"> [--request id] [--reason text] [--answers json]
       [--json] [--timeout 30s]
                                  Answer the oldest open request, or the one --request names
-  ask <title> --option <label>[: does]... [--question text] [--recommend n] [--link title=url]
+  ask <title> --option <label>[: does]... [--question text] [--multi] [--recommend n] [--link title=url]
       [--item <work item>] [--default <n> --default-after <minutes>] [--json]
                                  Raise an ask for this session; it goes to your lead, else the person;
                                  --default is taken if nobody answers within --default-after
-  ask list [--json] | ask show <id> [--json] | ask answer <id> <answer> | ask escalate <id> | ask withdraw <id>
+  ask list [--json] | ask show <id> [--json] | ask answer <id> <answer | option id...> | ask escalate <id> | ask withdraw <id>
                                  Read, answer, pass on or withdraw asks
   brief [<project>] [--from <session>] [--json]
                                  Ask a project's coordinator to catch you up on what happened since you last wrote

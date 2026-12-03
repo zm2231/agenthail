@@ -11,11 +11,14 @@ type flagKind int
 
 const (
 	boolFlag flagKind = iota
+	repeatedBoolFlag
 	valueFlag
 	repeatedFlag
 )
 
-func (k flagKind) takesValue() bool { return k != boolFlag }
+func (k flagKind) takesValue() bool { return k >= valueFlag }
+
+func (k flagKind) repeats() bool { return k == repeatedBoolFlag || k == repeatedFlag }
 
 // command is one command line the CLI accepts: the flags it takes, and the
 // subcommands chosen by the word at position subAt after it (the first word
@@ -33,8 +36,9 @@ type command struct {
 
 type subcommands map[string]*command
 
-// cmd declares a command from a flag list: --x is a switch, --x= takes a
-// value, and --x=* takes a value and may be given more than once.
+// cmd declares a command from a flag list: --x is a switch, --x* a switch
+// that may be given more than once, --x= takes a value, and --x=* takes a
+// value and may be given more than once.
 func cmd(flags string, subs ...subcommands) *command {
 	c := &command{flags: map[string]flagKind{}}
 	for _, field := range strings.Fields(flags) {
@@ -43,6 +47,8 @@ func cmd(flags string, subs ...subcommands) *command {
 			c.flags[strings.TrimSuffix(field, "=*")] = repeatedFlag
 		case strings.HasSuffix(field, "="):
 			c.flags[strings.TrimSuffix(field, "=")] = valueFlag
+		case strings.HasSuffix(field, "*"):
+			c.flags[strings.TrimSuffix(field, "*")] = repeatedBoolFlag
 		default:
 			c.flags[field] = boolFlag
 		}
@@ -173,7 +179,7 @@ func checkFlags(name string, args []string) error {
 			clear(seen)
 			continue
 		}
-		if seen[arg] && kind != repeatedFlag {
+		if seen[arg] && !kind.repeats() {
 			return fmt.Errorf("flag %s may only be specified once", arg)
 		}
 		seen[arg] = true

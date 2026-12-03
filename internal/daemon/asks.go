@@ -35,6 +35,7 @@ type askOptionInput struct {
 
 type askQuestionInput struct {
 	Question    string             `json:"question"`
+	MultiSelect bool               `json:"multiSelect,omitempty"`
 	Options     []askOptionInput   `json:"options"`
 	Recommended *int               `json:"recommended,omitempty"`
 	Links       []registry.AskLink `json:"links,omitempty"`
@@ -143,7 +144,7 @@ func validAskDefault(input askInput) error {
 func askQuestions(input askInput) []registry.AskQuestion {
 	questions := make([]registry.AskQuestion, 0, len(input.Questions))
 	for _, in := range input.Questions {
-		question := registry.AskQuestion{Question: strings.TrimSpace(in.Question), Links: in.Links}
+		question := registry.AskQuestion{Question: strings.TrimSpace(in.Question), MultiSelect: in.MultiSelect, Links: in.Links}
 		for i, option := range in.Options {
 			question.Options = append(question.Options, registry.AskOption{ID: fmt.Sprintf("o%d", i), Label: strings.TrimSpace(option.Label), Does: strings.TrimSpace(option.Does)})
 		}
@@ -161,7 +162,7 @@ func askQuestions(input askInput) []registry.AskQuestion {
 func askRequest(ask registry.Ask) surface.Request {
 	questions := make([]surface.Question, 0, len(ask.Questions))
 	for _, in := range ask.Questions {
-		question := surface.Question{Question: in.Question, Detail: in.Detail, Options: make([]surface.QuestionOption, 0, len(in.Options))}
+		question := surface.Question{Question: in.Question, Detail: in.Detail, MultiSelect: in.MultiSelect, Options: make([]surface.QuestionOption, 0, len(in.Options))}
 		for i, option := range in.Options {
 			question.Options = append(question.Options, surface.QuestionOption{ID: option.ID, Label: option.Label, Description: option.Does})
 			if option.ID == in.Recommended {
@@ -268,7 +269,11 @@ func askNotice(header string, ask registry.Ask, target string, mcp bool) string 
 				labels[j] += " [recommended]"
 			}
 		}
-		fmt.Fprintf(&b, "\n%d. %s %s", i+1, question.Question, strings.Join(labels, " | "))
+		pick := ""
+		if question.MultiSelect {
+			pick = "(pick any) "
+		}
+		fmt.Fprintf(&b, "\n%d. %s %s%s", i+1, question.Question, pick, strings.Join(labels, " | "))
 	}
 	switch {
 	case ask.Origin == registry.AskOriginDelivery && mcp:

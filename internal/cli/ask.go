@@ -12,10 +12,10 @@ import (
 )
 
 const askUsage = `usage:
-  agenthail ask <title> [--question <text>] --option <label>[: <what it does>]... [--recommend <n>] [--link <title>=<url>] [--item <work item>] [--default <n> --default-after <minutes>] [--json]
+  agenthail ask <title> [--question <text>] [--multi] --option <label>[: <what it does>]... [--recommend <n>] [--link <title>=<url>] [--item <work item>] [--default <n> --default-after <minutes>] [--json]
   agenthail ask list [--json]
   agenthail ask show <ask-id> [--json]
-  agenthail ask answer <ask-id> <answer>
+  agenthail ask answer <ask-id> <answer | option id...>
   agenthail ask escalate <ask-id>
   agenthail ask withdraw <ask-id>`
 
@@ -31,6 +31,7 @@ type askLinkArg struct {
 
 type askQuestionArg struct {
 	Question    string         `json:"question"`
+	MultiSelect bool           `json:"multiSelect,omitempty"`
 	Options     []askOptionArg `json:"options"`
 	Recommended *int           `json:"recommended,omitempty"`
 	Links       []askLinkArg   `json:"links,omitempty"`
@@ -51,6 +52,7 @@ type askListed struct {
 
 type askQuestionOut struct {
 	Question    string `json:"question"`
+	MultiSelect bool   `json:"multiSelect"`
 	Recommended string `json:"recommended"`
 	Default     string `json:"default"`
 	Options     []struct {
@@ -77,6 +79,14 @@ func parseAsk(args []string) (string, []askQuestionArg, bool, error) {
 		arg := args[i]
 		if arg == "--json" {
 			jsonOut = true
+			continue
+		}
+		if arg == "--multi" {
+			question, err := current()
+			if err != nil {
+				return "", nil, false, err
+			}
+			question.MultiSelect = true
 			continue
 		}
 		if !strings.HasPrefix(arg, "--") {
@@ -152,14 +162,19 @@ func (a *App) cmdAsk(args []string) error {
 		}
 		return a.showAsk(args[1], jsonOut)
 	case "answer":
-		if len(args) != 3 {
-			return errors.New("usage: agenthail ask answer <ask-id> <answer>")
+		if len(args) < 3 {
+			return errors.New("usage: agenthail ask answer <ask-id> <answer | option id...>")
 		}
-		request := map[string]any{"op": "answer", "askId": args[1], "note": args[2]}
-		if offered, err := a.askOffers(args[1], args[2]); err != nil {
+		offered, err := a.askOffers(args[1], args[2:])
+		if err != nil {
 			return err
-		} else if offered {
-			request = map[string]any{"op": "answer", "askId": args[1], "choices": []string{args[2]}}
+		}
+		request := map[string]any{"op": "answer", "askId": args[1], "choices": args[2:]}
+		if !offered {
+			if len(args) != 3 {
+				return errors.New("several answers are option ids of the ask; quote an answer in your own words as one argument")
+			}
+			request = map[string]any{"op": "answer", "askId": args[1], "note": args[2]}
 		}
 		return a.changeAsk(request, false, "answered "+args[1])
 	case "escalate", "withdraw":
@@ -243,7 +258,7 @@ func (a *App) changeAsk(request map[string]any, asCaller bool, done string) erro
 	return nil
 }
 
-func (a *App) askOffers(id, answer string) (bool, error) {
+func (a *App) askOffers(id string, answers []string) (bool, error) {
 	body, err := a.askCall(http.MethodGet, url.Values{"id": {id}}, nil)
 	if err != nil {
 		return false, err
@@ -254,16 +269,20 @@ func (a *App) askOffers(id, answer string) (bool, error) {
 	if err := json.Unmarshal(body, &listed); err != nil {
 		return false, err
 	}
+	offered := map[string]bool{}
 	for _, ask := range listed.Asks {
 		for _, question := range ask.Questions {
 			for _, option := range question.Options {
-				if option.ID == answer {
-					return true, nil
-				}
+				offered[option.ID] = true
 			}
 		}
 	}
-	return false, nil
+	for _, answer := range answers {
+		if !offered[answer] {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 func (a *App) listAsks(jsonOut bool) error {
@@ -313,7 +332,11 @@ func (a *App) printAsks(query url.Values, jsonOut bool) error {
 					labels[j] += " [recommended]"
 				}
 			}
-			fmt.Printf("  %d. %s %s\n", i+1, question.Question, strings.Join(labels, " | "))
+			pick := ""
+			if question.MultiSelect {
+				pick = "(pick any) "
+			}
+			fmt.Printf("  %d. %s %s%s\n", i+1, question.Question, pick, strings.Join(labels, " | "))
 		}
 	}
 	return nil

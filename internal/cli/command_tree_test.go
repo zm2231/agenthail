@@ -66,8 +66,9 @@ func TestEveryCommandTakesItsOwnFlagsAndRefusesOthers(t *testing.T) {
 			if err := checkFlags(line.name, args); err != nil {
 				t.Errorf("%s %s: %v", label, flag, err)
 			}
-			if kind == repeatedFlag {
-				if err := checkFlags(line.name, append(args, args[len(args)-2:]...)); err != nil {
+			if kind.repeats() {
+				again := args[len(line.args(flag))-1:]
+				if err := checkFlags(line.name, append(args, again...)); err != nil {
 					t.Errorf("%s %s twice: %v", label, flag, err)
 				}
 			}
