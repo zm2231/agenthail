@@ -19,10 +19,19 @@
 </dl>
 <p id="console"></p>
 </section>
-<section id="signin"></section>
+<section id="signin">
+<h2>Add an account</h2>
+<p class="muted">On the Mac, use Add account in the app's Usage panel. Anywhere else, start here, sign in, then paste the address the browser ends on. That page won't load; its address holds the sign-in code.</p>
+<p><button type="button" id="signin-start">Start sign-in</button> <a id="signin-link" target="_blank" rel="noopener" hidden>Open the sign-in page</a></p>
+<form id="signin-form">
+<input id="signin-paste" type="text" placeholder="http://localhost:54545/callback?code=…" autocomplete="off" spellcheck="false">
+<button type="submit">Add account</button>
+</form>
+<p class="muted" id="signin-result" role="status"></p>
+</section>
 </main>
 <script type="module">
-import { source, age } from '/_ah.js';
+import { action, source, age } from '/_ah.js';
 
 const REACH = { ok: 'Reachable', refused: 'Reachable, but it refused the management key', unreachable: 'Unreachable' };
 
@@ -55,6 +64,34 @@ source('proxy', (state) => {
   text('version', build.length ? build.join(', commit ') : 'Unknown');
   text('accounts', status.reach === 'ok' ? `${status.accounts} Claude account(s), ${status.full} full` : '');
   consoleLink(status);
+});
+
+const result = document.getElementById('signin-result');
+
+document.getElementById('signin-start').addEventListener('click', async () => {
+  result.textContent = 'Asking the proxy for a sign-in page…';
+  try {
+    const { url } = await action('signin-start', {});
+    const link = document.getElementById('signin-link');
+    link.href = url;
+    link.hidden = false;
+    result.textContent = 'Open the sign-in page, sign in, then paste the address it ends on below.';
+  } catch (error) {
+    result.textContent = error.message;
+  }
+});
+
+document.getElementById('signin-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const paste = document.getElementById('signin-paste');
+  result.textContent = 'Signing in…';
+  try {
+    const { account } = await action('signin-finish', { redirect_url: paste.value });
+    paste.value = '';
+    result.textContent = account ? `Added ${account}.` : 'Signed in. The account shows in the proxy shortly.';
+  } catch (error) {
+    result.textContent = error.message;
+  }
 });
 </script>
 </body>

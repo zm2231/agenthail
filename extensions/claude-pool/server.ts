@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { sqlOn, type Context } from "./lib/context.ts";
 import type { Credential } from "./lib/proxy.ts";
+import { signinFinish, signinStart, type ProxyCall } from "./lib/signin.ts";
 import { consoleOf, MOUNT, mountOf } from "./lib/status.ts";
 import { watchAccounts } from "./lib/watch.ts";
 
@@ -21,6 +22,9 @@ export default function (ah: any) {
     states: ah.table("accounts"),
     release: async (name) => ((await ah.call("agenthail_limit_release", { proxy: name })) as { released?: string[] }).released ?? [],
   };
+  const proxyCall: ProxyCall = { fetch: (p, init) => ah.fetch(MOUNT, p, init), sleep: (ms) => new Promise((done) => setTimeout(done, ms)) };
+  ah.action("signin-start", () => signinStart(proxyCall));
+  ah.action("signin-finish", (input: { redirect_url?: unknown }) => signinFinish(proxyCall, typeof input?.redirect_url === "string" ? input.redirect_url : ""));
   ah.source({
     name: "proxy",
     everySeconds: 15,

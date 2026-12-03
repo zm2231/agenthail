@@ -31,6 +31,7 @@ function load(answer: (p: string) => Promise<any>) {
     log: () => {},
     source: (s: any) => sources.set(s.name, s),
     job: (j: any) => jobs.push(j.name),
+    action: () => {},
     fetch: async (mount: string, p: string) => {
       fetched.push([mount, p]);
       return answer(p);
