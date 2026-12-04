@@ -45,6 +45,7 @@
 -- migration 2026-12-02-the-needs-score-reads-the-whole-reply
 -- migration 2026-12-02-zz-a-reply-in-chat-answers-the-question
 -- migration 2026-12-03-usage-limit-stops-wait-for-their-reset
+-- migration 2026-12-04-delivery-intents-by-queue
 
 -- index action_receipts_updated
 CREATE INDEX action_receipts_updated ON action_receipts(updated_at) WHERE status='completed';
@@ -91,6 +92,9 @@ CREATE INDEX delivery_intents_awaiting_turn ON delivery_intents(status, accepted
 -- index delivery_intents_provider_key
 CREATE UNIQUE INDEX delivery_intents_provider_key
 	ON delivery_intents(target_session_id, provider_key) WHERE provider_key!='';
+
+-- index delivery_intents_queue
+CREATE INDEX delivery_intents_queue ON delivery_intents(queue_id) WHERE queue_id!=0;
 
 -- index delivery_intents_sender_status
 CREATE INDEX delivery_intents_sender_status

@@ -63,7 +63,7 @@ func (r *Registry) QueueIdleCompaction(sessionID string, window time.Time) (Idle
 
 func (r *Registry) IsIdleCompaction(queueID int64) (bool, error) {
 	var found int
-	err := r.read.QueryRow(`SELECT 1 FROM idle_compactions WHERE `+idleCompactionByQueue, queueID).Scan(&found)
+	err := r.read.QueryRow(`SELECT 1 FROM idle_compactions WHERE `+byQueue, queueID).Scan(&found)
 	if err == sql.ErrNoRows {
 		return false, nil
 	}
@@ -71,7 +71,7 @@ func (r *Registry) IsIdleCompaction(queueID int64) (bool, error) {
 }
 
 func (r *Registry) RecordIdleCompactionRequest(queueID int64, requestUUID string) error {
-	_, err := r.db.Exec(`UPDATE idle_compactions SET request_uuid=? WHERE `+idleCompactionByQueue, requestUUID, queueID)
+	_, err := r.db.Exec(`UPDATE idle_compactions SET request_uuid=? WHERE `+byQueue, requestUUID, queueID)
 	return err
 }
 
