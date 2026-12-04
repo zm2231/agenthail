@@ -46,7 +46,7 @@ func (r *Registry) AckRestartedMessage(id int64, from, to string, relayHops int,
 }
 
 func restartedIntents(tx *sql.Tx, queueID int64) ([]int64, error) {
-	rows, err := tx.Query(`SELECT id FROM delivery_intents WHERE queue_id=? AND status!=?`, queueID, DeliveryIntentDelivered)
+	rows, err := tx.Query(`SELECT id FROM delivery_intents WHERE `+byQueue+` AND status!=?`, queueID, DeliveryIntentDelivered)
 	if err != nil {
 		return nil, err
 	}
