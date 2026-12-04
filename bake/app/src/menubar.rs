@@ -16,6 +16,7 @@ pub struct Bar {
     app: Option<AppHandle<App>>,
     shown: Option<(MenuBar, Link)>,
     keys: Option<(crate::ui::window::Id, MenuState)>,
+    retried: bool,
     warning: bool,
 }
 
@@ -97,11 +98,19 @@ pub fn sync_keys(s: &mut App) {
     if w != s.windows.focused() {
         return;
     }
+    let Some(app) = s.bar.app.clone() else { return };
+    let errors = app.take_menu_errors();
+    if !errors.is_empty() {
+        eprintln!("agenthail: menu not installed: {errors:?}");
+        if !s.bar.retried {
+            s.bar.keys = None;
+        }
+    }
+    s.bar.retried = !errors.is_empty();
     let state = keys::menu_state(s);
     if s.bar.keys == Some((w, state)) {
         return;
     }
-    let Some(app) = &s.bar.app else { return };
     let Some(items) = items(s, state) else { return };
     match app.set_menu(items) {
         Ok(()) => s.bar.keys = Some((w, state)),
