@@ -820,7 +820,7 @@ fn a_post_while_only_a_session_window_runs_rings_main_which_drains_it() {
         let spec = AppSpec::<App> { poll: Some(crate::ui::window::poll), ..AppSpec::new("Session", (900.0, 820.0), crate::placeholder, crate::ui::session_window) };
         let mut window = rune::App::new(spec).headless_runtime((900.0, 820.0), Env { system_dark: true, scale: 1.0 });
         std::mem::swap(&mut main.state, &mut window.state);
-        crate::ui::window::on_enter(&mut window.state, &format!("session-{id}"));
+        crate::ui::window::on_enter(&mut window.state, Some(&format!("session-{id}")));
         window.frame(DT);
         let out = window.state.outbox.clone();
         let poster = std::thread::spawn(move || {
@@ -835,7 +835,7 @@ fn a_post_while_only_a_session_window_runs_rings_main_which_drains_it() {
         }
         assert!(window.state.ov.d.session("b").is_none(), "the app-wide drain runs only in main's poll");
         assert!(crate::wake::MAIN.rung(), "main's wake stays owed until main polls");
-        crate::ui::window::on_leave(&mut window.state, &format!("session-{id}"));
+        crate::ui::window::on_leave(&mut window.state, Some(&format!("session-{id}")));
         std::mem::swap(&mut main.state, &mut window.state);
         let polled = rang.lock().unwrap().len();
         main.frame(DT);
