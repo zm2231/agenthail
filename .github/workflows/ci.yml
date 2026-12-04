@@ -27,6 +27,7 @@ jobs:
     outputs:
       full: ${{ steps.full.outputs.full }}
       package: ${{ steps.package.outputs.package }}
+      app: ${{ steps.app.outputs.app }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -45,11 +46,20 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           STACKED: ${{ github.event.pull_request.stack != null }}
           STACK_BASE_REF: ${{ github.event.pull_request.stack.base.ref }}
-        run: scripts/ci-package-inputs.sh
+        run: scripts/ci-inputs.sh package
+      - id: app
+        name: Decide whether the app's inputs changed
+        env:
+          EVENT: ${{ github.event_name }}
+          HEAD_REF: ${{ github.head_ref }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          STACKED: ${{ github.event.pull_request.stack != null }}
+          STACK_BASE_REF: ${{ github.event.pull_request.stack.base.ref }}
+        run: scripts/ci-inputs.sh app
 
   verify:
     needs: [gate, select]
-    if: ${{ !cancelled() && (!github.event.pull_request.stack || github.event.pull_request.stack.position == github.event.pull_request.stack.size) }}
+    if: ${{ !cancelled() && (!github.event.pull_request.stack || github.event.pull_request.stack.position == github.event.pull_request.stack.size) && (needs.select.result != 'success' || needs.select.outputs.go != 'false') }}
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || fromJSON('["self-hosted","macOS","ARM64","agenthail"]') }}
     timeout-minutes: 20
     steps:
@@ -186,7 +196,7 @@ jobs:
           scripts/test-ci-full-label.sh
           scripts/test-ci-go-select.sh
           scripts/test-ci-darwin-tests.sh
-          scripts/test-ci-package-inputs.sh
+          scripts/test-ci-inputs.sh
           scripts/test-ci-failure-issue.sh
           scripts/test-ios-ui-tests.sh
           scripts/ios-ui-tests.sh check
@@ -242,6 +252,7 @@ jobs:
       packages: ${{ steps.select.outputs.packages }}
       skippable: ${{ steps.select.outputs.skippable }}
       selected: ${{ steps.select.outputs.selected }}
+      go: ${{ steps.select.outputs.go }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -262,7 +273,7 @@ jobs:
 
   verify-linux-rest:
     needs: select
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (needs.select.result != 'success' || needs.select.outputs.go != 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -427,6 +438,8 @@ jobs:
         run: scripts/ci-needs-passed.sh "$NEEDS" "$SKIPPABLE"
 
   linux-archives:
+    needs: select
+    if: ${{ !cancelled() && (needs.select.result != 'success' || needs.select.outputs.go != 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -469,6 +482,60 @@ jobs:
             dist/agenthail-v0.0.0-ci-linux-*.tar.gz.sha256
           if-no-files-found: error
           retention-days: 3
+
+  app-test:
+    needs: gate
+    if: ${{ !cancelled() && (needs.gate.outputs.app == 'true' || needs.gate.result != 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.json
+    steps:
+      - uses: actions/checkout@v5
+      - name: Libraries the app links and the software GPU its tests draw on
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwayland-dev libxkbcommon-dev libvulkan1 mesa-vulkan-drivers
+      - name: Install the app's Rust toolchain
+        working-directory: bake/app
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            bake/feed -> target
+            bake/app -> target
+          shared-key: app-test
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Test the app's library
+        working-directory: bake/feed
+        run: cargo test --locked
+      - name: Test the app
+        working-directory: bake/app
+        run: cargo test --locked
+
+  # The package job builds and checks the same bundle when it runs.
+  app-build:
+    needs: gate
+    if: ${{ !cancelled() && (needs.gate.outputs.app == 'true' || needs.gate.result != 'success') && !(needs.gate.outputs.full == 'true' && needs.gate.outputs.package == 'true') }}
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Install the app's Rust toolchain
+        working-directory: bake/app
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: bake/app -> target
+          shared-key: mac-app
+          save-if: false
+      # Any executable stands in for the CLI: this checks the app and its bundle, and Go changes don't run it.
+      - name: Build and check the release app bundle
+        env:
+          AGENTHAIL_CODESIGN_IDENTITY: "-"
+        run: |
+          cp /usr/bin/true "$RUNNER_TEMP/agenthail"
+          AGENTHAIL_CLI_SOURCE="$RUNNER_TEMP/agenthail" bake/scripts/release-bundle.sh "$RUNNER_TEMP/Agenthail.app" arm64
 
   package:
     needs: gate
