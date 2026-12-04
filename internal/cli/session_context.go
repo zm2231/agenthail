@@ -68,7 +68,7 @@ func (a *App) sessionContext(input io.Reader, kind surface.SurfaceKind, parent i
 		}
 	}
 	// The stored entrypoint is refreshed only hourly, so the process's own wins.
-	if kind == surface.KindClaude && os.Getenv(claudeHostedEnv) == "" {
+	if kind == surface.KindClaude && !claudeHostedConversation(hook.SessionID) {
 		if scripted, err := store.ScriptedRun(session.ID, os.Getenv(claudeEntrypointEnv), string(session.RuntimeKind)); err == nil && scripted {
 			return nil
 		}

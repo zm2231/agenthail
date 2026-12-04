@@ -21,8 +21,15 @@ import (
 
 const claudeHookInputLimit = 1 << 20
 
-// claudeHostedEnv is set in the environment of every Claude the Claude host runs.
+// claudeHostedEnv names the conversation the Claude host opened, in that
+// Claude's environment. Every process the conversation starts inherits it,
+// a `claude -p` its tools run included, so only a hook whose own session is
+// that conversation runs inside the host.
 const claudeHostedEnv = "AGENTHAIL_CLAUDE_HOSTED"
+
+func claudeHostedConversation(sessionID string) bool {
+	return sessionID != "" && os.Getenv(claudeHostedEnv) == sessionID
+}
 
 // claudeEntrypointEnv names how a Claude process was started: cli for a terminal, sdk-* for an Agent SDK or claude -p run.
 const claudeEntrypointEnv = "CLAUDE_CODE_ENTRYPOINT"
@@ -88,18 +95,18 @@ func (a *App) cmdHook(args []string) error {
 		if len(args) > 2 || len(args) == 2 && args[1] != "--host" {
 			return errors.New("usage: agenthail hook subagent [--host]")
 		}
-		// A hosted Claude also loads the person's settings; its host runs
-		// this hook itself, with --host.
-		if len(args) == 1 && os.Getenv(claudeHostedEnv) != "" {
-			_, _ = io.Copy(io.Discard, io.LimitReader(os.Stdin, claudeHookInputLimit))
-			return nil
-		}
 		var hook struct {
-			Event    string `json:"hook_event_name"`
-			AgentID  string `json:"agent_id"`
-			ToolName string `json:"tool_name"`
+			SessionID string `json:"session_id"`
+			Event     string `json:"hook_event_name"`
+			AgentID   string `json:"agent_id"`
+			ToolName  string `json:"tool_name"`
 		}
 		if json.NewDecoder(io.LimitReader(os.Stdin, claudeHookInputLimit)).Decode(&hook) != nil {
+			return nil
+		}
+		// A hosted Claude also loads the person's settings; its host runs
+		// this hook itself, with --host.
+		if len(args) == 1 && claudeHostedConversation(hook.SessionID) {
 			return nil
 		}
 		if output := claudehooks.SubagentOutput(hook.Event, hook.AgentID, hook.ToolName); output != nil {
