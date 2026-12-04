@@ -40,6 +40,8 @@ var sessionWriteColumns = []sessionWriteColumn{
 	{"configured_model", keepStoredUnlessSet("configured_model"), func(s surface.Session) any { return s.ConfiguredModel }},
 	{"bridge", "excluded.bridge", func(s surface.Session) any { return s.Bridge }},
 	{"forked_from", `CASE WHEN sessions.forked_from<>'' THEN sessions.forked_from ELSE excluded.forked_from END`, func(s surface.Session) any { return s.ForkedFrom }},
+	// The entrypoint a conversation was first seen with is how it started; a host resuming it later reports its own.
+	{"entrypoint", `CASE WHEN sessions.entrypoint<>'' THEN sessions.entrypoint ELSE excluded.entrypoint END`, func(s surface.Session) any { return s.Entrypoint }},
 	{"last_active_ms", "excluded.last_active_ms", func(s surface.Session) any {
 		if s.LastActive.IsZero() {
 			return int64(0)

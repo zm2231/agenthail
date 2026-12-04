@@ -577,6 +577,19 @@ test('every session the host opens has the task tools unless the host turns them
   d.close();
 });
 
+test('each hosted Claude is told the conversation the host opened, so a Claude its tools start is not taken for it', async () => {
+  const f = fixture();
+  await startHost(f, { env: { AGENTHAIL_CLAUDE_HOSTED: 'outer-conversation' } });
+  const c = new Client(f.socket);
+  const opened = randomUUID();
+  const resumed = randomUUID();
+  await c.call('open', { sessionId: opened, cwd: f.cwd });
+  await c.call('open', { resume: resumed, cwd: f.cwd });
+  const spawned = fs.readFileSync(path.join(f.claudeDir, 'spawns.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(spawned.map((s) => s.hosted), [opened, resumed]);
+  c.close();
+});
+
 test("every session runs with Claude Code's system prompt and the terminal's settings", async () => {
   const f = fixture();
   await startHost(f);

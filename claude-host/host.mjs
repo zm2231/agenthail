@@ -749,8 +749,9 @@ async function open(params) {
         // session only when asked too, though a terminal session has them;
         // the host's own environment can still turn them off. Agenthail's
         // hooks in the person's settings stand aside for the host's own
-        // when they see AGENTHAIL_CLAUDE_HOSTED.
-        env: inRoot(checker ? checkerEnv : { CLAUDE_CODE_ENABLE_TODO_TOOLS: '1', ...process.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', AGENTHAIL_CLAUDE_HOSTED: '1' }, params.configDir),
+        // when AGENTHAIL_CLAUDE_HOSTED names their own conversation; a Claude
+        // the conversation's tools start inherits it under another id.
+        env: inRoot(checker ? checkerEnv : { CLAUDE_CODE_ENABLE_TODO_TOOLS: '1', ...process.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', AGENTHAIL_CLAUDE_HOSTED: id }, params.configDir),
         pathToClaudeCodeExecutable: args.claude,
         ...conduct,
         onElicitation: (elicitation, options) => s.elicit(elicitation, options),

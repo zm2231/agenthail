@@ -46,6 +46,7 @@
 -- migration 2026-12-02-zz-a-reply-in-chat-answers-the-question
 -- migration 2026-12-03-usage-limit-stops-wait-for-their-reset
 -- migration 2026-12-04-delivery-intents-by-queue
+-- migration 2026-12-04-script-runs-resumed-in-the-host-never-wait
 
 -- index action_receipts_updated
 CREATE INDEX action_receipts_updated ON action_receipts(updated_at) WHERE status='completed';
