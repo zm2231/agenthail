@@ -15,18 +15,13 @@ pub struct Bar {
     tray: Option<Tray>,
     app: Option<AppHandle<App>>,
     shown: Option<(MenuBar, Link)>,
-    keys: Option<MenuState>,
+    keys: Option<(crate::ui::window::Id, MenuState)>,
     warning: bool,
-    revision: u64,
 }
 
 impl Bar {
     pub fn due(&self, status: &str) -> bool {
         self.shown.as_ref().is_none_or(|(_, link)| *link != Link::of(status))
-    }
-
-    pub fn revision(&self) -> u64 {
-        self.revision
     }
 }
 
@@ -95,20 +90,23 @@ pub fn refresh(s: &mut App) {
         tray.set_menu(tray_items(&bar, link));
     }
     s.bar.shown = Some((bar, link));
-    s.bar.revision += 1;
     s.bar.keys = None;
     sync_keys(s);
 }
 
 pub fn sync_keys(s: &mut App) {
+    let w = s.windows.current();
+    if w != s.windows.focused() {
+        return;
+    }
     let state = keys::menu_state(s);
-    if s.bar.keys == Some(state) {
+    if s.bar.keys == Some((w, state)) {
         return;
     }
     if let (Some(app), Some(items)) = (&s.bar.app, items(s, state)) {
         let _ = app.set_menu(items);
     }
-    s.bar.keys = Some(state);
+    s.bar.keys = Some((w, state));
 }
 
 pub fn items(s: &App, state: MenuState) -> Option<Vec<MenuItem<App>>> {

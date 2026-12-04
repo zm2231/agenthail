@@ -11,11 +11,11 @@ png = "0.18"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 time = "0.3"
-rune = { git = "https://github.com/zm2231/rune", rev = "5bf27015568e3d3c78c1ab4172b414be7dd2b894", features = ["tooling", "native-file-dialog"] }
-rune-kit = { git = "https://github.com/zm2231/rune", rev = "5bf27015568e3d3c78c1ab4172b414be7dd2b894", features = ["markdown"] }
-rune-theme-opencode = { git = "https://github.com/zm2231/rune", rev = "5bf27015568e3d3c78c1ab4172b414be7dd2b894" }
-rune-notify = { git = "https://github.com/zm2231/rune", rev = "5bf27015568e3d3c78c1ab4172b414be7dd2b894" }
-rune-mac = { git = "https://github.com/zm2231/rune", rev = "5bf27015568e3d3c78c1ab4172b414be7dd2b894" }
+rune = { git = "https://github.com/zm2231/rune", rev = "2a75a269cbe4bf366965e8611f0de8e33af8f562", features = ["tooling", "native-file-dialog"] }
+rune-kit = { git = "https://github.com/zm2231/rune", rev = "2a75a269cbe4bf366965e8611f0de8e33af8f562", features = ["markdown"] }
+rune-theme-opencode = { git = "https://github.com/zm2231/rune", rev = "2a75a269cbe4bf366965e8611f0de8e33af8f562" }
+rune-notify = { git = "https://github.com/zm2231/rune", rev = "2a75a269cbe4bf366965e8611f0de8e33af8f562" }
+rune-mac = { git = "https://github.com/zm2231/rune", rev = "2a75a269cbe4bf366965e8611f0de8e33af8f562" }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -31,13 +31,13 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 frame-profile = ["rune/frame-profile"]
 
 [patch.crates-io]
-winit = { git = "https://github.com/zm2231/rune", rev = "5bf27015568e3d3c78c1ab4172b414be7dd2b894" }
-sctk-adwaita = { git = "https://github.com/zm2231/rune", rev = "5bf27015568e3d3c78c1ab4172b414be7dd2b894" }
-parley_engine = { git = "https://github.com/zm2231/rune", rev = "5bf27015568e3d3c78c1ab4172b414be7dd2b894" }
-wgpu-hal = { git = "https://github.com/zm2231/rune", rev = "5bf27015568e3d3c78c1ab4172b414be7dd2b894" }
-accesskit_windows = { git = "https://github.com/zm2231/rune", rev = "5bf27015568e3d3c78c1ab4172b414be7dd2b894" }
-accesskit_macos = { git = "https://github.com/zm2231/rune", rev = "5bf27015568e3d3c78c1ab4172b414be7dd2b894" }
-sonora-aec3 = { git = "https://github.com/zm2231/rune", rev = "5bf27015568e3d3c78c1ab4172b414be7dd2b894" }
+winit = { git = "https://github.com/zm2231/rune", rev = "2a75a269cbe4bf366965e8611f0de8e33af8f562" }
+sctk-adwaita = { git = "https://github.com/zm2231/rune", rev = "2a75a269cbe4bf366965e8611f0de8e33af8f562" }
+parley_engine = { git = "https://github.com/zm2231/rune", rev = "2a75a269cbe4bf366965e8611f0de8e33af8f562" }
+wgpu-hal = { git = "https://github.com/zm2231/rune", rev = "2a75a269cbe4bf366965e8611f0de8e33af8f562" }
+accesskit_windows = { git = "https://github.com/zm2231/rune", rev = "2a75a269cbe4bf366965e8611f0de8e33af8f562" }
+accesskit_macos = { git = "https://github.com/zm2231/rune", rev = "2a75a269cbe4bf366965e8611f0de8e33af8f562" }
+sonora-aec3 = { git = "https://github.com/zm2231/rune", rev = "2a75a269cbe4bf366965e8611f0de8e33af8f562" }
 
 [profile.release]
 debug = false
