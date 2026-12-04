@@ -32,6 +32,10 @@ func TestAnUpgradedRegistryDropsTheWaitsOfScriptRunsResumedInTheHost(t *testing.
 			old.Close()
 			t.Fatal(err)
 		}
+		if err := old.RecordLimitStop(s, "/roots/work", surface.LimitStop{TurnID: "turn-1", RefusedAt: now, ResetsAt: now.Add(time.Hour)}); err != nil {
+			old.Close()
+			t.Fatal(err)
+		}
 		if _, err := old.db.Exec(`INSERT INTO catalog_sessions(session_id,host_project,checkout,observed_at,waiting_on) VALUES(?,'null','null',?,'{"kind":"approval"}')`, s.ID, formatTimestamp(now)); err != nil {
 			old.Close()
 			t.Fatal(err)
@@ -75,5 +79,15 @@ func TestAnUpgradedRegistryDropsTheWaitsOfScriptRunsResumedInTheHost(t *testing.
 	}
 	if !slices.Equal(waiting, kept) {
 		t.Fatalf("rows still waiting after upgrade: %v, want %v", waiting, kept)
+	}
+	resuming, err := queryRows(r.read, []string{}, func(row rowScanner) (string, error) {
+		var id string
+		return id, row.Scan(&id)
+	}, `SELECT session_id FROM limit_resumes ORDER BY session_id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(resuming, kept) {
+		t.Fatalf("limit resumes after upgrade: %v, want %v", resuming, kept)
 	}
 }
