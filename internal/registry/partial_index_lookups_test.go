@@ -25,9 +25,14 @@ func TestLookupsOnPartiallyIndexedColumnsReadTheirIndex(t *testing.T) {
 		{"idle compaction", `SELECT 1 FROM idle_compactions WHERE ` + byQueue, "idle_compactions", "idle_compactions_queue", []any{1}},
 		{"work for session", workRecordsSQL(`WHERE ` + workBySession), "work_records", "work_records_session", []any{"s"}},
 		{"work records rekey", workRecordsRekey, "work_records", "work_records_session", []any{"old", "new"}},
-		{"intent by queue", `SELECT id FROM delivery_intents WHERE ` + byQueue, "delivery_intents", "delivery_intents_queue", []any{1}},
+		{"intent by queue", queuedIntentID, "delivery_intents", "delivery_intents_queue", []any{1}},
+		{"intent uuid by queue", intentUUIDForQueue, "delivery_intents", "delivery_intents_queue", []any{1}},
+		{"mark queued intent", markQueuedIntent, "delivery_intents", "delivery_intents_queue", []any{"sent", "e", "", 1, "queued", "sent", "unknown"}},
+		{"retry queued intent", retryQueuedIntent, "delivery_intents", "delivery_intents_queue", []any{"queued", "e", 1, "failed", "unknown"}},
+		{"restarted intents", restartedIntentsQuery, "delivery_intents", "delivery_intents_queue", []any{1, "delivered"}},
+		{"move claimed intent", moveClaimedIntent, "delivery_intents", "delivery_intents_queue", []any{"s", 1}},
+		{"hand over queued intents", handOverQueuedIntents, "delivery_intents", "delivery_intents_queue", []any{"old", "new"}},
 		{"queued delivery problems", queueProblemsQuery, "di", "delivery_intents_queue", []any{1, 1}},
-		{"intents of queued messages", `UPDATE delivery_intents SET target_session_id='' WHERE queue_id IN (SELECT id FROM message_queue WHERE session_id=?)` + queuedIntents, "delivery_intents", "delivery_intents_queue", []any{"s"}},
 	} {
 		if !readsIndex(queryPlan(t, r, read.query, read.args...), read.table, read.index) {
 			t.Errorf("%s does not read %s through %s:\n%s", read.name, read.table, read.index, strings.Join(queryPlan(t, r, read.query, read.args...), "\n"))

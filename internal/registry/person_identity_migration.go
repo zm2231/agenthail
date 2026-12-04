@@ -29,7 +29,7 @@ func splitOperator(tx *sql.Tx) error {
 	}
 	const personQueue = `SELECT id FROM message_queue WHERE author='person' AND source_session_id IN ('', ?3)`
 	for _, statement := range []string{
-		`UPDATE delivery_intents SET sender_session_id=?1 WHERE sender_session_id=?3 AND queue_id IN (` + personQueue + `)` + queuedIntents,
+		`UPDATE delivery_intents SET sender_session_id=?1 WHERE sender_session_id=?3 AND queue_id IN (` + personQueue + `)`,
 		`UPDATE delivery_history SET source_session_id=?1 WHERE source_session_id IN ('', ?3) AND queue_id IN (` + personQueue + `)`,
 		`UPDATE message_queue SET source_session_id=?1 WHERE id IN (` + personQueue + `)`,
 		`UPDATE delivery_intents SET sender_session_id=?2 WHERE sender_session_id=?3`,
