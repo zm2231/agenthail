@@ -490,9 +490,13 @@ With `--agenthail` every session also gets a `SubagentStart` callback and a
 `agent_id` (one that fires inside a subagent) both run `agenthail hook
 subagent --host` and return its `hookSpecificOutput`, and nothing on any
 failure ([subagents](subagents.md#claude-subagents-and-agenthail-tools)). The
-host sets `AGENTHAIL_CLAUDE_HOSTED=1` in every Claude it runs, and the same
-hook installed in the person's settings prints nothing there, so a hosted
-subagent is told and refused once.
+host sets `AGENTHAIL_CLAUDE_HOSTED` to the conversation id in every Claude it
+runs, and the same hook installed in the person's settings prints nothing
+when the hook's `session_id` is that id, so a hosted subagent is told and
+refused once. A `claude -p` a hosted conversation's tool runs inherits the
+variable under its own session id, so the person's hooks treat it as the
+scripted run it is. Checker runs load no settings, so their allowlisted
+environment leaves the variable out.
 Where Claude records a conversation's system prompt (the SDK's `snapshot`,
 which the SDK notes is still rolling out and does not apply to every
 provider), it resends the prompt it recorded on every later request and resume
