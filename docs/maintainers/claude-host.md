@@ -118,7 +118,12 @@ sets from `hostowner.Grace`, five minutes) retires as on `drain`, and lets
 each session go at its next idle point without waiting for a release. A
 retiring host with no subscriber for another grace closes the sessions it
 still runs and exits, so a daemon that stopped or crashed leaves no host
-behind. Each Claude process is started detached: when
+behind. The daemon asks `hello` on the connection it subscribes on, so it
+knows which host pid it follows. A host that has retired refuses a
+`subscribe` that reaches it through the daemon's socket. A host from before
+that rule could keep a subscribe that arrived as it retired, so each host
+check (every 30 seconds) moves a subscription whose pid is not the current
+host's. Each Claude process is started detached: when
 the host dies, a running turn finishes, and the next host reopens the session
 with `resume`. A session whose previous process still runs is reported as held
 until that process exits.

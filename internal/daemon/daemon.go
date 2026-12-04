@@ -170,6 +170,7 @@ type Daemon struct {
 	voiceGateOff             sync.Map
 	transportResolver        *SessionTransportResolver
 	claudeHost               *claudehost.Manager
+	claudeHostFollowed       claudeHostFollow
 	acpHost                  *acphost.Manager
 	browserHost              *browserhost.Manager
 	simHost                  *simhost.Host

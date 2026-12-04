@@ -60,6 +60,7 @@ func (d *Daemon) superviseClaudeHost(ctx context.Context) {
 		last = d.checkClaudeHost(ctx, last)
 		if last.status == "running" {
 			reconnect(last.pid, d.claudeHost.Client())
+			d.followCurrentClaudeHost(ctx)
 		}
 		for _, host := range d.claudeHost.Client().Retiring() {
 			retiringMu.Lock()
@@ -107,12 +108,17 @@ func (d *Daemon) watchClaudeHostRequests(ctx context.Context) {
 	client := claudehost.NewClient(d.claudeHost.Home)
 	var after uint64
 	for ctx.Err() == nil {
-		start, _ := client.Subscribe(ctx, after, func(event claudehost.Event) {
+		subscription, cancel := context.WithCancel(ctx)
+		start, _ := client.Follow(subscription, after, func(hello claudehost.Hello) {
+			d.claudeHostFollowed.set(hello.PID, cancel)
+		}, func(event claudehost.Event) {
 			d.recordPeerHold(event)
 			if event.Kind == "request_opened" || event.Kind == "request_resolved" || event.Kind == "tasks" {
 				d.claudeHostChanged()
 			}
 		})
+		d.claudeHostFollowed.set(0, nil)
+		cancel()
 		if start.Gap {
 			after = start.Seq
 			d.claudeHostChanged()
@@ -123,6 +129,52 @@ func (d *Daemon) watchClaudeHostRequests(ctx context.Context) {
 		case <-ctx.Done():
 		case <-time.After(claudeHostWatchRetryWait):
 		}
+	}
+}
+
+type claudeHostFollow struct {
+	mu     sync.Mutex
+	pid    int
+	cancel context.CancelFunc
+}
+
+func (f *claudeHostFollow) set(pid int, cancel context.CancelFunc) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.pid, f.cancel = pid, cancel
+}
+
+func (f *claudeHostFollow) followed() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.pid
+}
+
+func (f *claudeHostFollow) drop(pid int) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.pid == 0 || f.pid != pid {
+		return false
+	}
+	f.cancel()
+	f.pid, f.cancel = 0, nil
+	return true
+}
+
+// A host that retires while the watcher subscribes may keep the subscription, leaving the current host unowned until its grace ends.
+func (d *Daemon) followCurrentClaudeHost(ctx context.Context) {
+	followed := d.claudeHostFollowed.followed()
+	if followed == 0 {
+		return
+	}
+	helloCtx, cancel := context.WithTimeout(ctx, time.Second)
+	current, err := d.claudeHost.Client().Hello(helloCtx)
+	cancel()
+	if err != nil || current.PID == followed {
+		return
+	}
+	if d.claudeHostFollowed.drop(followed) {
+		d.log.Printf("Claude host: the request watcher was following pid %d, not the current pid %d; moving it", followed, current.PID)
 	}
 }
 
