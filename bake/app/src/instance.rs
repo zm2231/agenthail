@@ -36,18 +36,24 @@ pub fn claim(path: &Path) -> std::io::Result<Claim> {
     }
 }
 
-pub fn only_copy(name: &str) -> bool {
+pub fn only_copy(name: &str, quiet: bool) -> bool {
     if rune::is_headless() {
         return true;
     }
     let Some(path) = path(name) else { return true };
-    match claim(&path) {
+    first_copy(&path, quiet, front)
+}
+
+fn first_copy(path: &Path, quiet: bool, front: impl FnOnce(Option<i32>)) -> bool {
+    match claim(path) {
         Ok(Claim::First(file)) => {
             let _ = HELD.set(file);
             true
         }
         Ok(Claim::Running(pid)) => {
-            front(pid);
+            if !quiet {
+                front(pid);
+            }
             false
         }
         Err(error) => {
@@ -81,6 +87,20 @@ mod tests {
         first.unlock().unwrap();
         drop(first);
         assert!(matches!(claim(&path).unwrap(), Claim::First(_)));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_quiet_second_copy_leaves_the_running_one_where_it_is() {
+        let dir = std::env::temp_dir().join(format!("agenthail-instance-quiet-{}", std::process::id()));
+        let path = dir.join("app.lock");
+        let Claim::First(first) = claim(&path).unwrap() else { panic!("the first claim holds the lock") };
+        let mut fronted = Vec::new();
+        assert!(!first_copy(&path, true, |pid| fronted.push(pid)));
+        assert!(fronted.is_empty(), "a quiet launch never brings the running copy forward");
+        assert!(!first_copy(&path, false, |pid| fronted.push(pid)));
+        assert_eq!(fronted, [Some(std::process::id() as i32)], "an ordinary launch brings the running copy forward");
+        drop(first);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -1906,7 +1906,7 @@ fn main() {
         std::process::exit(code);
     }
     if args().iter().any(|a| a == "--voice") {
-        voice::run_alone();
+        voice::run_alone(quiet);
         return;
     }
     if args().iter().any(|a| a == "--link-scheme") {
@@ -1914,7 +1914,7 @@ fn main() {
         return;
     }
     rune::url_schemes([link::SCHEME]);
-    if !rune::single_instance(link::INSTANCE) || !instance::only_copy(link::LOCK) {
+    if !rune::single_instance(link::INSTANCE) || !instance::only_copy(link::LOCK, quiet) {
         return;
     }
     notify::listen();

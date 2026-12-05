@@ -401,8 +401,11 @@ fn spec() -> AppSpec<Win> {
     }
 }
 
-pub fn run_alone() {
-    let app = rune::App::new(spec()).ambient_fps(crate::AMBIENT_FPS);
+pub fn run_alone(quiet: bool) {
+    let mut app = rune::App::new(spec()).ambient_fps(crate::AMBIENT_FPS);
+    if quiet {
+        app = app.open_inactive();
+    }
     crate::wake::connect(&crate::wake::VOICE, app.handle());
     ALONE.with(|slot| *slot.borrow_mut() = Some(app.handle()));
     app.chrome(CHROME)
