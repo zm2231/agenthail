@@ -1906,7 +1906,7 @@ fn main() {
         std::process::exit(code);
     }
     if args().iter().any(|a| a == "--voice") {
-        voice::run_alone();
+        voice::run_alone(quiet);
         return;
     }
     if args().iter().any(|a| a == "--link-scheme") {
