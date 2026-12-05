@@ -559,7 +559,7 @@ fn footer(cx: &Cx, block: &Block, k: &Kit) -> Option<El> {
         Kind::Assistant(body) => (body.clone(), false),
         _ => return None,
     };
-    let mut tools = row().gap(2.0).items_center().group_opacity(0.0, 1.0);
+    let mut tools = row().gap(2.0).items_center().group_opacity(0.0, 1.0).children(sent_at(block, k));
     tools = tools.child(action(format!("copy-{item}"), &icons::COPY, "Copy", k).on_press_tx(crate::history::copy(body.clone())));
     tools = tools.child(action(format!("share-{item}"), &icons::SHARE, "Share", k).on_press_tx(crate::history::share(cx.session.to_string(), format!("share-{item}"), body.clone())));
     let images = cx.pane.transcript.images_with(item);
@@ -570,7 +570,7 @@ fn footer(cx: &Cx, block: &Block, k: &Kit) -> Option<El> {
     }
     let mut line = row().gap(6.0).items_center().pt(2.0);
     if let Some(full) = cx.pane.transcript.item(item).filter(|i| i.truncated && i.body_ref.is_some()) {
-        line = body_tools(cx, full, line, k).child(
+        line = body_tools(cx, full, line.children(sent_at(block, k).map(|t| t.group_opacity(0.0, 1.0))), k).child(
             action(format!("share-{item}"), &icons::SHARE, "Share", k)
                 .help("Shares what has loaded so far; Show all loads the rest first")
                 .on_press_tx(crate::history::share(cx.session.to_string(), format!("share-{item}"), full.text.clone())),
@@ -579,6 +579,11 @@ fn footer(cx: &Cx, block: &Block, k: &Kit) -> Option<El> {
     }
     let line = line.child(tools);
     Some(if user { col().w_full().items_end().child(line) } else { line })
+}
+
+fn sent_at(block: &Block, k: &Kit) -> Option<El> {
+    let at = feed::inspect::when(block.timestamp.as_deref()?, time::OffsetDateTime::now_utc(), crate::ui::background::clock(), &|t| crate::ui::session_ops::offset(t).whole_seconds())?;
+    Some(text(at).font(k.text(META)).color(faint()).px(4.0))
 }
 
 pub fn empty(s: &App, id: &str, note: String, k: &Kit) -> El {
