@@ -1914,7 +1914,7 @@ fn main() {
         return;
     }
     rune::url_schemes([link::SCHEME]);
-    if !rune::single_instance(link::INSTANCE) || !instance::only_copy(link::LOCK) {
+    if !rune::single_instance(link::INSTANCE) || !instance::only_copy(link::LOCK, quiet) {
         return;
     }
     notify::listen();
