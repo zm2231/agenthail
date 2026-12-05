@@ -586,9 +586,10 @@ fn sent_at(block: &Block, k: &Kit) -> Option<El> {
     Some(text(at).font(k.text(META)).color(faint()).px(4.0))
 }
 
-fn local_day() -> i32 {
+fn local_day() -> (i32, i32) {
     let now = time::OffsetDateTime::now_utc();
-    now.to_offset(crate::ui::session_ops::offset(now)).date().to_julian_day()
+    let offset = crate::ui::session_ops::offset(now);
+    (now.to_offset(offset).date().to_julian_day(), offset.whole_seconds())
 }
 
 pub fn empty(s: &App, id: &str, note: String, k: &Kit) -> El {
