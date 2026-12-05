@@ -559,7 +559,7 @@ fn footer(cx: &Cx, block: &Block, k: &Kit) -> Option<El> {
         Kind::Assistant(body) => (body.clone(), false),
         _ => return None,
     };
-    let mut tools = row().gap(2.0).items_center().group_opacity(0.0, 1.0);
+    let mut tools = row().gap(2.0).items_center().group_opacity(0.0, 1.0).children(sent_at(block, k));
     tools = tools.child(action(format!("copy-{item}"), &icons::COPY, "Copy", k).on_press_tx(crate::history::copy(body.clone())));
     tools = tools.child(action(format!("share-{item}"), &icons::SHARE, "Share", k).on_press_tx(crate::history::share(cx.session.to_string(), format!("share-{item}"), body.clone())));
     let images = cx.pane.transcript.images_with(item);
@@ -570,7 +570,7 @@ fn footer(cx: &Cx, block: &Block, k: &Kit) -> Option<El> {
     }
     let mut line = row().gap(6.0).items_center().pt(2.0);
     if let Some(full) = cx.pane.transcript.item(item).filter(|i| i.truncated && i.body_ref.is_some()) {
-        line = body_tools(cx, full, line, k).child(
+        line = body_tools(cx, full, line.children(sent_at(block, k)), k).child(
             action(format!("share-{item}"), &icons::SHARE, "Share", k)
                 .help("Shares what has loaded so far; Show all loads the rest first")
                 .on_press_tx(crate::history::share(cx.session.to_string(), format!("share-{item}"), full.text.clone())),
@@ -579,6 +579,17 @@ fn footer(cx: &Cx, block: &Block, k: &Kit) -> Option<El> {
     }
     let line = line.child(tools);
     Some(if user { col().w_full().items_end().child(line) } else { line })
+}
+
+fn sent_at(block: &Block, k: &Kit) -> Option<El> {
+    let at = feed::inspect::when(block.timestamp.as_deref()?, time::OffsetDateTime::now_utc(), crate::ui::background::clock(), &|t| crate::ui::session_ops::offset(t).whole_seconds())?;
+    Some(text(at).font(k.text(META)).color(faint()).px(4.0))
+}
+
+fn local_day() -> (i32, i32) {
+    let now = time::OffsetDateTime::now_utc();
+    let offset = crate::ui::session_ops::offset(now);
+    (now.to_offset(offset).date().to_julian_day(), offset.whole_seconds())
 }
 
 pub fn empty(s: &App, id: &str, note: String, k: &Kit) -> El {
@@ -628,6 +639,7 @@ fn gap_for(blocks: &[Block], ix: usize) -> f32 {
 pub fn view(s: &App, id: &str, k: &Kit) -> El {
     let row_kit = Rc::new(k.clone());
     let roles = roles_key(k);
+    let today = local_day();
     let count = s.panes.get(id).map(|p| p.blocks.len()).unwrap_or(0);
     let key = id.to_string();
     let stack = col().key(format!("rows-{id}")).w_full().items_center().growth(GrowthSpec::default()).selection_group(true).pb(s.cover.reserve()).virtual_rows(
@@ -649,7 +661,7 @@ pub fn view(s: &App, id: &str, k: &Kit) -> El {
                 (Kind::Image(_) | Kind::File(_) | Kind::Files(_), _) => s.attach.rev as usize,
                 _ => 0,
             };
-            memo(&block.id, (pane.revs[i], open, last, gap.to_bits(), images, crate::theme::paint_key(), row_kit.text_scale.to_bits(), roles), || block_el(&cx, block, open, gap, last, &row_kit))
+            memo(&block.id, (pane.revs[i], open, last, gap.to_bits(), images, crate::theme::paint_key(), row_kit.text_scale.to_bits(), roles, today), || block_el(&cx, block, open, gap, last, &row_kit))
         },
     );
     let watch = id.to_string();
