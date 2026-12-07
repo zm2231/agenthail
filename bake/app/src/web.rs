@@ -224,7 +224,7 @@ impl Web {
     }
 
     pub fn slow(&self) -> bool {
-        self.page().is_some_and(Page::slow)
+        !self.failed() && self.page().is_some_and(Page::slow)
     }
 
     pub fn shows(&self, want: &str) -> bool {

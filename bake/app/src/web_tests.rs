@@ -368,3 +368,16 @@ fn a_page_waiting_on_its_cookie_check_or_left_unopened_has_no_clock() {
     web.pump(Some(B));
     assert!(web.pages[A].loading_since.is_none(), "a page left before it opened stops its clock");
 }
+
+#[test]
+fn a_failed_page_shows_no_slow_note() {
+    let mut web = signed_in();
+    open(&mut web, A, false);
+    let page = web.pages.get_mut(A).unwrap();
+    page.loading_since = Some(Instant::now() - SLOW);
+    page.phase = Phase::Failed("No web view".into());
+    assert!(!web.slow());
+    web.pages.get_mut(A).unwrap().phase = Phase::Loading;
+    web.failure = Some("Couldn't sign in".into());
+    assert!(!web.slow());
+}
