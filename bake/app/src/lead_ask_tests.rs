@@ -1024,7 +1024,7 @@ fn scroll_questions(rt: &mut Runtime<App>, dy: f32) {
     calm(rt);
 }
 
-fn answer_three_and_type_the_third(rt: &mut Runtime<App>) {
+fn answer_three_and_type_the_third(rt: &mut Runtime<App>, actions: &Actions) {
     for pick in ["pick-q1a", "pick-q2a"] {
         press(rt, pick);
         calm(rt);
@@ -1036,6 +1036,10 @@ fn answer_three_and_type_the_third(rt: &mut Runtime<App>) {
         rt.frame(DT);
     }
     assert_eq!(rt.state.typed.get("ask-4|2").map(|t| t.text.as_str()), Some("check gitlab instead"), "the words go into the third question");
+    scroll_questions(rt, -800.0);
+    press(rt, "pick-submit");
+    calm(rt);
+    assert!(rt.state.answering.is_none() && actions.lock().unwrap().is_empty(), "Send answers does nothing while the fourth question is open");
     press(rt, "pick-q4a");
     calm(rt);
     scroll_questions(rt, -800.0);
@@ -1070,7 +1074,7 @@ fn send_answers_takes_words_typed_for_one_of_several_questions() {
     });
     until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()));
     calm(&mut rt);
-    answer_three_and_type_the_third(&mut rt);
+    answer_three_and_type_the_third(&mut rt, &actions);
     until(&mut rt, |_| !actions.lock().unwrap().is_empty());
     sent_the_words(&actions);
 }
@@ -1102,7 +1106,7 @@ fn send_answers_takes_words_typed_for_a_workers_question_in_the_lead_chat() {
     settle(&mut rt);
     press(&mut rt, "need-s:w");
     calm(&mut rt);
-    answer_three_and_type_the_third(&mut rt);
+    answer_three_and_type_the_third(&mut rt, &actions);
     until(&mut rt, |_| !actions.lock().unwrap().is_empty());
     sent_the_words(&actions);
 }
