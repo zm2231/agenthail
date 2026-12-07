@@ -3,6 +3,7 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"io"
 	"mime"
 	"net"
@@ -11,17 +12,17 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
-
-	"github.com/zm2231/agenthail/internal/registry"
 )
 
 const (
 	extensionKeyPlaceholder = "agenthail-key"
 	extensionSigninPath     = "/_agenthail/signin.js"
 	extensionInjectLimit    = 8 << 20
+	authorizationTokenLimit = 8
 )
 
 var htmlHead = regexp.MustCompile(`(?i)<head(\s[^>]*)?>`)
@@ -53,7 +54,7 @@ func (d *Daemon) serveMount(w http.ResponseWriter, r *http.Request, served *serv
 	}
 	shell := d.shellOrigins(r, dashboard)
 	request := mountRequest{
-		dropAuthorization: d.agenthailCredential(bearerToken(r), dashboard),
+		dropAuthorization: d.carriesAgenthailCredential(r.Header, dashboard),
 		frameAncestors:    strings.Join(shell, " "),
 	}
 	if config.key != nil && r.Header.Get("Sec-Fetch-Site") == "same-origin" && r.Header.Get("Authorization") == "Bearer "+extensionKeyPlaceholder {
@@ -68,21 +69,43 @@ func (d *Daemon) serveMount(w http.ResponseWriter, r *http.Request, served *serv
 	config.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), mountRequestKey{}, request)))
 }
 
-// A bearer that signs anything in to Agenthail never reaches the app, even
-// when this request was let in by the cookie instead.
-func (d *Daemon) agenthailCredential(token string, dashboard *dashboardServer) bool {
-	if token == "" {
-		return false
+// A token that signs anything in to Agenthail never reaches the app, under
+// any scheme, even when this request was let in by the cookie instead. A
+// header with more tokens than a key needs is dropped unchecked, so it
+// cannot make each request look up thousands of device tokens.
+func (d *Daemon) carriesAgenthailCredential(header http.Header, dashboard *dashboardServer) bool {
+	var tokens []string
+	for _, value := range header.Values("Authorization") {
+		tokens = append(tokens, authorizationTokens(value)...)
+		if len(tokens) > authorizationTokenLimit {
+			return true
+		}
 	}
-	if constantTokenEqual(token, dashboard.token) {
-		return true
-	}
-	for _, scope := range []string{"read", "control", registry.HostScope} {
-		if _, err := d.Registry.AuthenticateDevice(token, scope); err == nil {
+	for _, token := range tokens {
+		if d.agenthailCredential(token, dashboard) {
 			return true
 		}
 	}
 	return false
+}
+
+func authorizationTokens(value string) []string {
+	tokens := strings.Fields(value)
+	if len(tokens) == 2 && strings.EqualFold(tokens[0], "Basic") {
+		if decoded, err := base64.StdEncoding.DecodeString(tokens[1]); err == nil {
+			user, password, _ := strings.Cut(string(decoded), ":")
+			tokens = append(tokens, user, password)
+		}
+	}
+	return slices.DeleteFunc(tokens, func(token string) bool { return token == "" })
+}
+
+func (d *Daemon) agenthailCredential(token string, dashboard *dashboardServer) bool {
+	if constantTokenEqual(token, dashboard.token) {
+		return true
+	}
+	_, err := d.Registry.AuthenticateDevice(token, "")
+	return err == nil
 }
 
 func serveMountSignin(w http.ResponseWriter, r *http.Request, config *mountConfig) {
@@ -181,6 +204,9 @@ func (d *Daemon) mountProxy(config *mountConfig) http.Handler {
 			}
 			if request.inject {
 				out.Set("Accept-Encoding", "identity")
+				for _, name := range []string{"If-None-Match", "If-Modified-Since", "If-Range", "Range"} {
+					out.Del(name)
+				}
 			}
 		},
 		FlushInterval: -1,
@@ -188,6 +214,13 @@ func (d *Daemon) mountProxy(config *mountConfig) http.Handler {
 		ModifyResponse: func(resp *http.Response) error {
 			request, _ := resp.Request.Context().Value(mountRequestKey{}).(mountRequest)
 			rewriteMountHeaders(resp.Header, origin, jar, request.frameAncestors)
+			// A page the browser kept from before a key was named would come
+			// back as a 304 without the sign-in script, forever.
+			if config.mount.Signin != "" && htmlResponse(resp.Header) {
+				resp.Header.Set("Cache-Control", "no-store")
+				resp.Header.Del("ETag")
+				resp.Header.Del("Last-Modified")
+			}
 			if request.inject && resp.StatusCode == http.StatusOK {
 				return injectSignin(resp)
 			}
@@ -238,6 +271,11 @@ func rewriteMountHeaders(header http.Header, origin, jar, frameAncestors string)
 		}
 		header.Add("Set-Cookie", strings.Join(kept, "; "))
 	}
+}
+
+func htmlResponse(header http.Header) bool {
+	kind, _, err := mime.ParseMediaType(header.Get("Content-Type"))
+	return err == nil && kind == "text/html"
 }
 
 func injectSignin(resp *http.Response) error {

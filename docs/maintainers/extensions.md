@@ -238,9 +238,12 @@ a paired host's pages and mounts for it.
 - Each port admits requests as an extension port does: loopback names only,
   and this daemon's `agenthail_web` cookie or a bearer, with `read` for GET
   and HEAD and `control` otherwise. It drops every cookie the browser sent,
-  and its `Authorization` header unless that is a single header holding
-  exactly the key placeholder `Bearer agenthail-key`, so the host swaps in a
-  keyed mount's key as it does for its own pages. It adds a web session the daemon
+  and its `Authorization` headers when any of them holds a token that signs
+  in to this daemon under any scheme, or when together they hold more than
+  eight space-separated parts. Anything else, such as the key placeholder
+  `Bearer agenthail-key` or a key the person typed into the app, goes on to
+  the host, which swaps in a keyed mount's key and drops its own tokens as it
+  does for its own pages. It adds a web session the daemon
   minted on the host with the pairing token (renewed an hour before it
   expires, and minted again once when the host answers 401), and forwards to
   `https://<host's tailnet name>:<host's port>`, pinned to the host's tailnet
@@ -356,7 +359,10 @@ daemon swaps in the key only when the browser marks the request
 script is how the placeholder gets into the app: while a key is named, the
 daemon adds `<script src="/_agenthail/signin.js">` to the app's HTML pages when
 the dashboard frames them or the person opens them directly, and serves the
-extension's script there. A script for an app that keeps its key in local
+extension's script there. A mount with a `signin` script sends its HTML pages
+with `Cache-Control: no-store` and without `ETag` or `Last-Modified`, and asks
+the app for the whole page whenever it adds the script, so a copy the browser
+kept from before the key was named cannot come back as a 304 without it. A script for an app that keeps its key in local
 storage can be one line. It replaces any saved value that isn't the
 placeholder, because Agenthail's web views keep each page's storage, so a key
 saved there earlier would otherwise be sent forever:

@@ -250,6 +250,10 @@ func TestAMountServesItsAppOnlyToSignedInClientsAndKeepsAgenthailCredentialsFrom
 	if got := seen.last(t); got.Header.Get("Authorization") != "" {
 		t.Fatalf("a device token that could not read was still passed upstream: %q", got.Header.Get("Authorization"))
 	}
+	f.call(t, mount.Port, mountCall{path: "/", cookie: true, headers: map[string]string{"Authorization": "Token " + controlOnly}})
+	if got := seen.last(t); got.Header.Get("Authorization") != "" {
+		t.Fatalf("a device token under another scheme was passed upstream: %q", got.Header.Get("Authorization"))
+	}
 
 	if response, _ := f.call(t, mount.Port, mountCall{path: "/moved", cookie: true}); response.Header.Get("Location") != "/landing?x=1" {
 		t.Fatalf("Location %q", response.Header.Get("Location"))
