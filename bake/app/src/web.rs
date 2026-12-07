@@ -120,7 +120,7 @@ impl Page {
 
     fn timeouts(&mut self) -> bool {
         let mut changed = false;
-        if self.opened && !self.arrived && self.phase == Phase::Loading && self.loading_since.is_some_and(|at| crate::wake::due_after(at, UNREACHED)) {
+        if !self.arrived && self.phase == Phase::Loading && self.loading_since.is_some_and(|at| crate::wake::due_after(at, UNREACHED)) {
             self.phase = Phase::Failed(format!("Nothing came back from the page in {} seconds. Check that it is serving, then Reload.", UNREACHED.as_secs()));
             self.loading_since = None;
             changed = true;
@@ -135,8 +135,8 @@ impl Page {
     #[cfg(target_os = "macos")]
     fn show(&mut self, cookie: &WebSession, may_open: bool) -> Result<bool, String> {
         if self.view.is_none() {
-            let Some(slot) = self.slot.as_ref().filter(|s| s.in_window()) else { return Ok(false) };
-            if !may_open {
+            let Some(slot) = self.slot.as_ref() else { return Ok(false) };
+            if !may_open || !crate::hold::in_window(slot) {
                 return Ok(false);
             }
             self.view = Some(build(slot, &self.url, self.loads.0.clone(), self.follow.0.clone())?);
@@ -347,6 +347,9 @@ impl Web {
         let mut changed = false;
         for page in self.pages.values_mut() {
             changed |= page.take_loads();
+            if !page.opened && want != Some(page.url.as_str()) {
+                page.loading_since = None;
+            }
         }
         self.current = want.map(str::to_string);
         let Some(want) = want else { return changed };
@@ -373,6 +376,9 @@ impl Web {
             return true;
         }
         let Some(cookie) = cookie else { return changed };
+        if may_open && !page.opened && page.loading_since.is_none() {
+            page.loading_since = Some(Instant::now());
+        }
         let was_open = page.opened;
         match page.show(&cookie, may_open) {
             Ok(moved) => changed |= moved,
