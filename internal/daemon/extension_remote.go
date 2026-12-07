@@ -286,8 +286,10 @@ func (d *Daemon) startRemoteForwarder(key, hostID string, port int, listener net
 	ctx, cancel := context.WithCancel(context.Background())
 	f := &remoteForwarder{key: key, hostID: hostID, port: port, cancel: cancel, jar: jar}
 	f.server = &http.Server{
-		BaseContext:       func(net.Listener) context.Context { return ctx },
-		Handler:           d.portFrontDoor(loopbackName, func(w http.ResponseWriter, r *http.Request, _ *dashboardServer) { d.forwardRemoteExtension(w, r, f) }),
+		BaseContext: func(net.Listener) context.Context { return ctx },
+		Handler: d.portFrontDoor(loopbackName, func(w http.ResponseWriter, r *http.Request, dashboard *dashboardServer) {
+			d.forwardRemoteExtension(w, r, f, dashboard)
+		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    64 << 10,
@@ -333,7 +335,7 @@ func (f *remoteForwarder) target(client *hosts.Client, remotePort int) (*url.URL
 	return upstream, transport, nil
 }
 
-func (d *Daemon) forwardRemoteExtension(w http.ResponseWriter, r *http.Request, f *remoteForwarder) {
+func (d *Daemon) forwardRemoteExtension(w http.ResponseWriter, r *http.Request, f *remoteForwarder, dashboard *dashboardServer) {
 	host, ok := d.pairedHost(f.hostID)
 	if !ok {
 		writeAPIError(w, http.StatusBadGateway, "host_not_found", "That host is no longer paired.")
@@ -360,12 +362,13 @@ func (d *Daemon) forwardRemoteExtension(w http.ResponseWriter, r *http.Request, 
 		r = r.WithContext(ctx)
 	}
 	local := "http://" + r.Host
+	ownCredential := d.carriesAgenthailCredential(r.Header, dashboard)
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(upstream)
 			pr.Out.Host = upstream.Host
 			pr.Out.Header.Del("Cookie")
-			if bearers := pr.Out.Header.Values("Authorization"); len(bearers) != 1 || bearers[0] != "Bearer "+extensionKeyPlaceholder {
+			if ownCredential {
 				pr.Out.Header.Del("Authorization")
 			}
 			if pr.Out.Header.Get("Origin") == local {
