@@ -46,7 +46,7 @@ fn daemon_listing(request: serde_json::Value, decisions: Option<serde_json::Valu
             std::io::Read::read_exact(&mut reader, &mut sent).unwrap();
             let open = !answered.load(Ordering::SeqCst);
             let (status, body) = match path.split('?').next().unwrap_or_default() {
-                "/api/v1/requests" if (path.contains("sessionId=lead") || path.contains("s9")) && open => (200, json!({"requests": [request]})),
+                "/api/v1/requests" if (path.contains("sessionId=lead") || path.contains("s9")) && open && !request.is_null() => (200, json!({"requests": [request]})),
                 "/api/v1/requests" => (200, json!({"requests": []})),
                 "/api/v1/decisions" if decisions.is_some() => (200, json!({"decisions": if open { decisions.unwrap() } else { json!([]) }, "leadHandling": []})),
                 "/api/v1/actions" => {
@@ -1004,4 +1004,105 @@ fn a_workers_ask_card_fits_its_content_and_leaves_the_line_and_composer_clear() 
         assert!(asks[1] + asks[3] <= line[1] + 0.5, "at {w}x{h} the cards {asks:?} end above the line {line:?}");
         assert!(line[1] + line[3] <= composer[1] + 0.5 && composer[1] + composer[3] <= h, "at {w}x{h} the line {line:?} and composer {composer:?} stay in the window");
     }
+}
+
+fn four_questions() -> serde_json::Value {
+    let q = |n: usize, a: &str, b: &str| json!({"question": format!("Question {n}?"), "options": [{"id": format!("q{n}a"), "label": a}, {"id": format!("q{n}b"), "label": b}]});
+    json!({"id": "ask-4", "kind": "ask", "title": "Four things", "questions": [q(1, "Ship it", "Hold it"), q(2, "Forge", "Mac"), q(3, "GitHub", "Codeberg"), q(4, "Yes, close it", "Leave it open")]})
+}
+
+fn calm(rt: &mut Runtime<App>) {
+    for _ in 0..120 {
+        rt.frame(DT);
+    }
+}
+
+fn scroll_questions(rt: &mut Runtime<App>, dy: f32) {
+    let (x, y) = rt.find("compound-scroll").expect("the questions scroll");
+    rt.wheel_xy(x, y, 0.0, dy);
+    rt.wheel_ended();
+    calm(rt);
+}
+
+fn answer_three_and_type_the_third(rt: &mut Runtime<App>) {
+    for pick in ["pick-q1a", "pick-q2a"] {
+        press(rt, pick);
+        calm(rt);
+    }
+    scroll_questions(rt, -200.0);
+    press(rt, "other-ask-4|2");
+    for c in "check gitlab instead".chars() {
+        rt.key(rune::KeyEvent { key: rune::Key::Text(c.to_string()), mods: rune::Mods::default() });
+        rt.frame(DT);
+    }
+    assert_eq!(rt.state.typed.get("ask-4|2").map(|t| t.text.as_str()), Some("check gitlab instead"), "the words go into the third question");
+    press(rt, "pick-q4a");
+    calm(rt);
+    scroll_questions(rt, -800.0);
+    press(rt, "pick-submit");
+}
+
+fn sent_the_words(actions: &Actions) {
+    let sent = actions.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1, "one answer goes out: {sent:?}");
+    assert_eq!(sent[0]["decision"]["choices"], json!(["q1a", "q2a", "q4a"]), "with the three picks: {sent:?}");
+    assert_eq!(sent[0]["decision"]["answers"]["Question 3?"], json!("check gitlab instead"), "and the third question's words: {sent:?}");
+}
+
+#[test]
+fn send_answers_takes_words_typed_for_one_of_several_questions() {
+    if !isolated("lead_ask::send_answers_takes_words_typed_for_one_of_several_questions") {
+        return;
+    }
+    let dir = Dir::new("lead-ask-four");
+    let lead = session("lead", 0, json!({"attention": {"kind": "ask", "reason": "Four things"}, "turnState": {"state": "waiting_person", "source": "facts"}}));
+    let mut raw = recorded(1, vec![session("other", 1, json!({})), lead]);
+    raw.projects[0].coordinators = serde_json::from_value(json!([{"name": "lead", "sessionId": "lead", "surface": "claude"}])).unwrap();
+    let mut app = app(Vec::new(), &dir);
+    app.ov = crate::over::Over::new(Overview::recorded(raw), false);
+    app.sessions = app.ov.d.sessions.clone();
+    let mut rt = runtime(app, (1440.0, 900.0));
+    let actions = Actions::default();
+    let base = daemon_with(four_questions(), Arc::new(AtomicBool::new(false)), actions.clone());
+    rt.update(|s, _| {
+        s.client = Some(feed::catalog::Client::new(&base, "t"));
+        crate::over::go(s, Screen::Project("p1".into()));
+    });
+    until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()));
+    calm(&mut rt);
+    answer_three_and_type_the_third(&mut rt);
+    until(&mut rt, |_| !actions.lock().unwrap().is_empty());
+    sent_the_words(&actions);
+}
+
+#[test]
+fn send_answers_takes_words_typed_for_a_workers_question_in_the_lead_chat() {
+    if !isolated("lead_ask::send_answers_takes_words_typed_for_a_workers_question_in_the_lead_chat") {
+        return;
+    }
+    let dir = Dir::new("lead-ask-worker-four");
+    let worker = session("w", 2, json!({"attention": {"kind": "ask", "reason": "Four things"}, "ask": {"id": "ask-4", "origin": "session", "routedTo": "person", "askedAt": "2026-11-27T08:58:00Z"}}));
+    let mut raw = recorded(1, vec![session("other", 1, json!({})), session("lead", 0, json!({})), worker]);
+    raw.projects[0].coordinators = serde_json::from_value(json!([{"name": "lead", "sessionId": "lead", "surface": "claude"}])).unwrap();
+    let mut app = app(Vec::new(), &dir);
+    app.ov = crate::over::Over::new(Overview::recorded(raw), false);
+    app.sessions = app.ov.d.sessions.clone();
+    let mut rt = runtime(app, (1440.0, 900.0));
+    let listed = json!([{"group": "waiting", "key": "ask:ask-4", "sessionId": "w", "projectId": "p1", "kind": "ask", "reason": "Four things", "since": "2026-11-27T08:58:00Z", "answerable": true, "requests": [four_questions()]}]);
+    let decision: feed::decisions::Decision = serde_json::from_value(listed[0].clone()).unwrap();
+    let actions = Actions::default();
+    let base = daemon_listing(serde_json::Value::Null, Some(listed), Arc::new(AtomicBool::new(false)), actions.clone());
+    rt.update(move |s, _| {
+        s.client = Some(feed::catalog::Client::new(&base, "t"));
+        decided(s);
+        s.ov.inbox.inbox.as_mut().unwrap().decisions = vec![decision];
+        crate::rebuild(s);
+        crate::over::open_session(s, "other");
+    });
+    settle(&mut rt);
+    press(&mut rt, "need-s:w");
+    calm(&mut rt);
+    answer_three_and_type_the_third(&mut rt);
+    until(&mut rt, |_| !actions.lock().unwrap().is_empty());
+    sent_the_words(&actions);
 }
