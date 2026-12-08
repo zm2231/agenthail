@@ -134,8 +134,10 @@ func extensionTestHome(t *testing.T) string {
 }
 
 type extensionDaemonOptions struct {
-	log    io.Writer
-	launch func(nodehost.Launch) (nodehost.Launch, error)
+	log     io.Writer
+	launch  func(nodehost.Launch) (nodehost.Launch, error)
+	catalog extensionCatalog
+	notify  func(title, message, sessionID, identifier, requestID string, actions []surface.RequestAction) error
 }
 
 func startExtensionDaemon(t *testing.T, home string, opts extensionDaemonOptions) *extensionFixture {
@@ -157,6 +159,12 @@ func startExtensionDaemon(t *testing.T, home string, opts extensionDaemonOptions
 		return launch, nil
 	})
 	d.extensions.host.MinRestart = 20 * time.Millisecond
+	if opts.catalog != nil {
+		d.extensions.catalog = opts.catalog
+	}
+	if opts.notify != nil {
+		d.notifyDesktop = opts.notify
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {

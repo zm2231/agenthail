@@ -84,6 +84,9 @@ type extensionRuntime struct {
 	// long as the call runs.
 	callers    map[string]*mcpCaller
 	tools      []offeredExtensionTool
+	catalog    extensionCatalog
+	unchecked  map[string]string
+	differs    map[string]bool
 	toolServer *mcp.Server
 	hostErr    string
 	loggedErr  string
@@ -97,7 +100,7 @@ type extensionRuntime struct {
 }
 
 func (d *Daemon) SetExtensionHost(home string, launch func() (nodehost.Launch, error)) {
-	runtime := &extensionRuntime{home: home, approvals: extension.NewApprovals(home), mounts: newExtensionMounts(home), changes: newExtensionChanges(home), calls: &extensionCalls{path: filepath.Join(extension.DataDir(home), "calls.json")}, grants: &extensionGrants{path: filepath.Join(extension.DataDir(home), "grants.json")}, loaded: map[string]*loadedExtension{}, tokens: map[string]string{}, callers: map[string]*mcpCaller{}}
+	runtime := &extensionRuntime{home: home, approvals: extension.NewApprovals(home), mounts: newExtensionMounts(home), changes: newExtensionChanges(home), calls: &extensionCalls{path: filepath.Join(extension.DataDir(home), "calls.json")}, grants: &extensionGrants{path: filepath.Join(extension.DataDir(home), "grants.json")}, loaded: map[string]*loadedExtension{}, tokens: map[string]string{}, callers: map[string]*mcpCaller{}, catalog: shippedCatalog{}, unchecked: map[string]string{}, differs: map[string]bool{}}
 	runtime.host = &nodehost.Supervisor{
 		Name:     "extension host",
 		StateDir: extensionHostDir(home),
@@ -137,6 +140,7 @@ func (d *Daemon) superviseExtensions(ctx context.Context) {
 	if err := d.seedExtensionWorkspace(true); err != nil {
 		d.logExtensionHistory(err)
 	}
+	d.updateCatalogExtensions(ctx)
 	var loops sync.WaitGroup
 	loops.Go(func() { d.runExtensionTurns(ctx) })
 	loops.Go(func() { d.runExtensionJobs(ctx) })
@@ -207,6 +211,13 @@ func (d *Daemon) loadExtensionsOnce(ctx context.Context) error {
 		next[ext.ID] = loaded
 		if ext.Err != nil {
 			loaded.host = extensionHostSummary{ID: ext.ID, State: "invalid", Error: ext.Err.Error()}
+			continue
+		}
+		r.mu.Lock()
+		reason, unchecked := r.unchecked[ext.ID]
+		r.mu.Unlock()
+		if unchecked {
+			loaded.host = extensionHostSummary{ID: ext.ID, State: "invalid", Error: reason}
 			continue
 		}
 		granted, err := r.approvals.Granted(ext.ID)
@@ -491,6 +502,7 @@ type extensionView struct {
 	Mounts       []mountState                  `json:"mounts,omitempty"`
 	Ledgers      []string                      `json:"ledgers,omitempty"`
 	ApprovalAsk  *extensionApprovalAsk         `json:"approvalAsk,omitempty"`
+	Differs      bool                          `json:"differsFromShipped,omitempty"`
 }
 
 func (v *extensionView) named() {
@@ -579,6 +591,7 @@ func (d *Daemon) extensionsView() extensionsView {
 			Badge:        r.badges.get(loaded.ext.ID, ""),
 			Tools:        slices.Clone(loaded.offered),
 			ToolsNote:    loaded.toolsNote,
+			Differs:      r.differs[loaded.ext.ID],
 		}
 		if item.Label == "" {
 			item.Label = loaded.ext.ID
