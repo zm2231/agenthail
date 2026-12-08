@@ -257,6 +257,26 @@ test("a create rule for any item covers items without a more specific rule, in t
   await assert.rejects(configure(env.deps, { project: "widgets", teamKey: TEAM.key, create: [{ feature: "*" }, { feature: "*" }] }), /create names \* twice/);
 });
 
+test("with shareNew, every item added from then on is shareable, and nothing that was there changes", async () => {
+  const env = setup();
+  const before = env.ledger.add("There before");
+  await configure(env.deps, { project: "widgets", teamKey: TEAM.key, create: [{ feature: "*" }] });
+  const unshared = env.ledger.add("Added while shareNew is off");
+  await poll(env);
+  assert.deepEqual([before.labels, unshared.labels], [[], []], "items became shareable without shareNew");
+
+  env.clock.tick();
+  await configure(env.deps, { project: "widgets", teamKey: TEAM.key, create: [{ feature: "*" }], shareNew: true });
+  const added = env.ledger.add("Added with shareNew on");
+  env.clock.tick();
+  await configure(env.deps, { project: "widgets", teamKey: TEAM.key, create: [{ feature: "*" }], shareNew: true, winner: "linear" });
+  await poll(env);
+  assert.deepEqual([before.labels, unshared.labels], [[], []], "turning shareNew on changed items that were there");
+  assert.ok(added.labels.includes("linear"));
+  assert.deepEqual([...env.linear.issues.values()].map((i) => i.title), ["Added with shareNew on"]);
+  await assert.rejects(configure(env.deps, { project: "widgets", teamKey: TEAM.key, shareNew: "yes" }), /shareNew is true or false/);
+});
+
 test("a ledger whose pages outgrow the tool result cap is read in smaller pages to its end", async () => {
   const env = await configured();
   const long = "a long description ".repeat(60);

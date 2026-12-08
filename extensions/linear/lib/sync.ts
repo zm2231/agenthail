@@ -89,7 +89,7 @@ export async function configure(deps: Deps, raw: unknown): Promise<{ config: Pro
 function saved(deps: Deps, project: string) {
   const found = deps.store.saved(project);
   if (!found) throw new SyncError("not_configured", `set up ${project} first`);
-  if (found.config.create.some((rule) => !rule.since)) {
+  if (found.config.create.some((rule) => !rule.since) || (found.config.shareNew && !found.config.shareNewSince)) {
     keepCutoffs(found.config, found.config, cutoff(deps));
     deps.store.saveConfig(found.config, found.states);
   }
@@ -304,6 +304,18 @@ export async function syncProject(deps: Deps, project: string, options: { poll: 
   const updated = new Map(polled.map((issue) => [issue.id, issue]));
   const items = new Map((await deps.ledger.items(project)).map((item) => [item.id, item]));
   let failure = "";
+  if (config.shareNew) {
+    for (const item of items.values()) {
+      if (item.state === "deleted" || item.labels.includes(config.label) || !addedSince(item, config.shareNewSince)) continue;
+      try {
+        await deps.ledger.work(project, { action: "edit", itemId: item.id, change: { addLabels: [config.label] } });
+        item.labels.push(config.label);
+        deps.store.note(project, item.id, `Shared as a new item`);
+      } catch (error: any) {
+        failure ||= `${item.id}: ${error?.message ?? error}`;
+      }
+    }
+  }
   for (const linked of links) {
     const item = items.get(linked.item);
     try {

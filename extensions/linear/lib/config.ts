@@ -34,6 +34,8 @@ export type ProjectConfig = {
   inbound: InboundRule[];
   create: CreateRule[];
   profiles: Profile[];
+  shareNew: boolean;
+  shareNewSince?: string;
 };
 
 // Linear's own default workflow. A team with its own states names them in
@@ -137,7 +139,8 @@ export function normalizeConfig(raw: any): ProjectConfig {
     if (text(rule?.projectId)) out.projectId = text(rule.projectId);
     return out;
   });
-  return { project, teamId, teamKey, label, winner, outbound, inbound, create, profiles };
+  if (raw?.shareNew != null && typeof raw.shareNew !== "boolean") throw new Error("shareNew is true or false");
+  return { project, teamId, teamKey, label, winner, outbound, inbound, create, profiles, shareNew: raw?.shareNew === true };
 }
 
 // A rule naming the item's feature wins over the rule for any item.
@@ -145,10 +148,13 @@ export function createRuleFor(config: ProjectConfig, parent: string): CreateRule
   return (parent ? config.create.find((rule) => rule.feature === parent) : undefined) ?? config.create.find((rule) => rule.feature === ANY_FEATURE);
 }
 
-// A rule keeps the since it was first saved with while its feature stays, so
-// saving the config again makes no existing item new.
+// A rule keeps the since it was first saved with while its feature stays, and
+// shareNew while it stays on, so saving the config again makes no existing
+// item new.
 export function keepCutoffs(config: ProjectConfig, before: ProjectConfig | undefined, now: string): ProjectConfig {
   for (const rule of config.create) rule.since = before?.create.find((old) => old.feature === rule.feature)?.since ?? now;
+  if (config.shareNew) config.shareNewSince = (before?.shareNew && before.shareNewSince) || now;
+  else delete config.shareNewSince;
   return config;
 }
 

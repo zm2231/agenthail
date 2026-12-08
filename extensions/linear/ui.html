@@ -36,6 +36,7 @@
     <input name="teamKey" placeholder="Linear team key" required>
     <input name="label" placeholder="shareable label (linear)">
     <select name="winner"><option value="ledger">ledger wins a conflict</option><option value="linear">Linear wins a conflict</option></select>
+    <label><input type="checkbox" name="shareNew"> Share new items</label>
     <button>Save</button>
   </form>
   <details>
@@ -86,7 +87,7 @@ function render(state) {
   $('projects').innerHTML = state.projects.map((p) => `
     <h2>${esc(p.config.project)} <span class="pill">${esc(p.config.teamKey)}</span></h2>
     <div class="card">
-      <p class="muted">Shareable label <code>${esc(p.config.label)}</code> ·${p.config.profiles?.length ? ` profiles ${p.config.profiles.map((f) => `<code>${esc(f.label)}</code>`).join(', ')} ·` : ''} ${p.config.winner === 'linear' ? 'Linear' : 'the ledger'} wins a conflict ·
+      <p class="muted">Shareable label <code>${esc(p.config.label)}</code>${p.config.shareNew ? `, given to every item added since ${esc(new Date(p.config.shareNewSince).toLocaleString())}` : ''} ·${p.config.profiles?.length ? ` profiles ${p.config.profiles.map((f) => `<code>${esc(f.label)}</code>`).join(', ')} ·` : ''} ${p.config.winner === 'linear' ? 'Linear' : 'the ledger'} wins a conflict ·
         synced ${ago(p.last?.at)} ${p.last?.error ? `<span class="error">${esc(p.last.error)}</span>` : ''}
         <button data-sync="${esc(p.config.project)}">Sync now</button> <button data-remove="${esc(p.config.project)}">Stop syncing</button></p>
       ${createRules(p.config)}
@@ -122,7 +123,7 @@ $('setup').addEventListener('submit', async (event) => {
   const form = new FormData(event.target);
   let input;
   try {
-    input = { project: form.get('project'), teamKey: form.get('teamKey'), label: form.get('label') || undefined, winner: form.get('winner'),
+    input = { project: form.get('project'), teamKey: form.get('teamKey'), label: form.get('label') || undefined, winner: form.get('winner'), shareNew: form.get('shareNew') === 'on',
       outbound: rules(form.get('outbound')), inbound: rules(form.get('inbound')), create: rules(form.get('create')), profiles: rules(form.get('profiles')) };
   } catch (error) {
     $('setup-error').textContent = `The rules are not JSON: ${error.message}`;
