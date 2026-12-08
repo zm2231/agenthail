@@ -65,17 +65,36 @@ func filedBefore(a, b WorkItem) bool {
 	return idNumber(a.ID) < idNumber(b.ID)
 }
 
+// AsOf is the item as it stood just before at. Its title is rebuilt from
+// the timeline; a description or acceptance edited at or after at is left
+// out, since the timeline does not keep what it said before.
 func (item WorkItem) AsOf(at time.Time) WorkItem {
 	out := item
 	out.Timeline = nil
 	out.State = ""
 	for _, e := range item.Timeline {
 		if !e.At.Before(at) {
-			break
+			if e.Kind == "edit" {
+				for _, change := range strings.Split(e.Text, "; ") {
+					switch change {
+					case "description":
+						out.Description = ""
+					case "acceptance":
+						out.Acceptance = ""
+					}
+				}
+			}
+			continue
 		}
 		out.Timeline = append(out.Timeline, e)
 		if e.State != "" {
 			out.State = e.State
+		}
+		switch {
+		case e.Kind == "created":
+			out.Text = e.Text
+		case e.Kind == "edit" && strings.HasPrefix(e.Text, "text: "):
+			out.Text = editedTitle.ReplaceAllString(strings.TrimPrefix(e.Text, "text: "), "")
 		}
 	}
 	if !out.State.settled() {
@@ -84,19 +103,23 @@ func (item WorkItem) AsOf(at time.Time) WorkItem {
 	return out
 }
 
+// editedTitle matches the changes an edit lists after a new title.
+var editedTitle = regexp.MustCompile(`(; (type \S+|priority \S+|description|acceptance|[+-]\S+|parent \S+|no parent))+$`)
+
 func boardAsOf(items []WorkItem, itemID string) (*Board, WorkItem, bool) {
 	i := slices.IndexFunc(items, func(item WorkItem) bool { return item.ID == itemID })
 	if i < 0 || len(items[i].Timeline) == 0 {
 		return nil, WorkItem{}, false
 	}
 	query, board := items[i], NewBoard()
+	at := query.created()
 	for _, item := range items {
 		if filedBefore(item, query) {
-			then := item.AsOf(query.created())
+			then := item.AsOf(at)
 			board.workItems[then.ID] = &then
 		}
 	}
-	return board, query, true
+	return board, query.AsOf(at.Add(time.Nanosecond)), true
 }
 
 func SimilarAsOf(items []WorkItem, itemID string, vectors map[string]float64, limit int) []SimilarItem {

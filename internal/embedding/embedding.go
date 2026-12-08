@@ -28,7 +28,7 @@ type Config struct {
 	Model string `json:"model"`
 	// HoldAbove is the similarity at or above which an agent's add waits for it
 	// to confirm the item is new.
-	HoldAbove float64 `json:"holdAbove,omitempty"`
+	HoldAbove float64 `json:"holdAbove"`
 }
 
 func LoadConfig(home string) (Config, bool, error) {
@@ -40,23 +40,27 @@ func LoadConfig(home string) (Config, bool, error) {
 	if !ok {
 		return Config{}, false, nil
 	}
-	var c Config
-	if err := json.Unmarshal(raw, &c); err != nil {
+	var read struct {
+		URL       string   `json:"url"`
+		Model     string   `json:"model"`
+		HoldAbove *float64 `json:"holdAbove"`
+	}
+	if err := json.Unmarshal(raw, &read); err != nil {
 		return Config{}, false, invalid(home)
 	}
-	c.URL, c.Model = strings.TrimSpace(c.URL), strings.TrimSpace(c.Model)
+	c := Config{URL: strings.TrimSpace(read.URL), Model: strings.TrimSpace(read.Model), HoldAbove: DefaultHoldAbove}
+	if read.HoldAbove != nil {
+		c.HoldAbove = *read.HoldAbove
+	}
 	parsed, err := url.Parse(c.URL)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || c.Model == "" || c.HoldAbove < 0 || c.HoldAbove > 1 {
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || c.Model == "" || c.HoldAbove <= 0 || c.HoldAbove > 1 {
 		return Config{}, false, invalid(home)
-	}
-	if c.HoldAbove == 0 {
-		c.HoldAbove = DefaultHoldAbove
 	}
 	return c, true, nil
 }
 
 func invalid(home string) error {
-	return fmt.Errorf("the Agenthail config %s: %s must be {\"url\": \"http(s)://host:port\", \"model\": \"...\", \"holdAbove\": 0.80}, holdAbove from 0 to 1 and optional",
+	return fmt.Errorf("the Agenthail config %s: %s must be {\"url\": \"http(s)://host:port\", \"model\": \"...\", \"holdAbove\": 0.80}, holdAbove optional, above 0 and at most 1",
 		surface.AgenthailConfigPath(home), ConfigKey)
 }
 

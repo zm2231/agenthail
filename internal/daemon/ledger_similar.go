@@ -106,13 +106,15 @@ func (d *Daemon) embedDirty(ctx context.Context) {
 		if owner, _, err := store.Owner(key); err != nil || owner != "" && owner != d.hostIdentity().ID {
 			continue
 		}
-		parts, err := store.UnembeddedParts(key, config.Model)
-		if err != nil {
-			d.log.Printf("ledger embeddings: read %s: %s", key, err)
-			continue
-		}
-		for start := 0; start < len(parts) && ctx.Err() == nil; start += embedBatch {
-			batch := parts[start:min(start+embedBatch, len(parts))]
+		for ctx.Err() == nil {
+			batch, err := store.SyncVectors(key, config.Model, embedBatch)
+			if err != nil {
+				d.log.Printf("ledger embeddings: read %s: %s", key, err)
+				break
+			}
+			if len(batch) == 0 {
+				break
+			}
 			texts := make([]string, len(batch))
 			for i, p := range batch {
 				texts[i] = p.Text

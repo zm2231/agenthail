@@ -90,27 +90,64 @@ func (s *Store) loadedVectors(projectKey string) (map[string]storedVector, error
 	return vectors, nil
 }
 
-// UnembeddedParts lists the texts of a project's items that have no vector
-// from model yet, or whose text changed since theirs was made.
-func (s *Store) UnembeddedParts(projectKey, model string) ([]VectorPart, error) {
+// SyncVectors drops the stored vectors of texts the project's items no
+// longer have, and returns up to limit texts that have no vector from model
+// for their current wording.
+func (s *Store) SyncVectors(projectKey, model string, limit int) ([]VectorPart, error) {
 	board, err := s.Board(projectKey)
 	if err != nil {
 		return nil, err
 	}
 	parts := board.vectorParts()
+	current := make(map[string]bool, len(parts))
+	for _, p := range parts {
+		current[vectorKey(p.ItemID, p.Part)] = true
+	}
 	s.vectors.mu.Lock()
 	defer s.vectors.mu.Unlock()
 	stored, err := s.loadedVectors(projectKey)
 	if err != nil {
 		return nil, err
 	}
+	var gone []string
+	for key := range stored {
+		if !current[key] {
+			gone = append(gone, key)
+		}
+	}
+	if len(gone) > 0 {
+		if err := s.dropVectors(projectKey, gone); err != nil {
+			return nil, err
+		}
+		for _, key := range gone {
+			delete(stored, key)
+		}
+	}
 	var missing []VectorPart
 	for _, p := range parts {
+		if len(missing) == limit {
+			break
+		}
 		if v, ok := stored[vectorKey(p.ItemID, p.Part)]; !ok || v.model != model || v.digest != p.digest() {
 			missing = append(missing, p)
 		}
 	}
 	return missing, nil
+}
+
+func (s *Store) dropVectors(projectKey string, keys []string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, key := range keys {
+		item, part, _ := strings.Cut(key, "\x00")
+		if _, err := tx.Exec(`DELETE FROM ledger_vectors WHERE project_key=? AND item_id=? AND part=?`, projectKey, item, part); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *Store) SaveVectors(projectKey, model string, parts []VectorPart, vectors [][]float32) error {
@@ -143,9 +180,14 @@ func (s *Store) SaveVectors(projectKey, model string, parts []VectorPart, vector
 	return nil
 }
 
-// VectorScores gives each item that has a vector from model its best
-// similarity to query, a unit-length vector from the same model.
+// VectorScores gives each item its best similarity to query, a unit-length
+// vector from model, over the vectors made from its texts as they read now.
 func (s *Store) VectorScores(projectKey, model string, query []float32) (map[string]float64, error) {
+	board, err := s.Board(projectKey)
+	if err != nil {
+		return nil, err
+	}
+	parts := board.vectorParts()
 	s.vectors.mu.Lock()
 	defer s.vectors.mu.Unlock()
 	stored, err := s.loadedVectors(projectKey)
@@ -153,17 +195,17 @@ func (s *Store) VectorScores(projectKey, model string, query []float32) (map[str
 		return nil, err
 	}
 	scores := map[string]float64{}
-	for key, v := range stored {
-		if v.model != model || len(v.vector) != len(query) {
+	for _, p := range parts {
+		v, ok := stored[vectorKey(p.ItemID, p.Part)]
+		if !ok || v.model != model || len(v.vector) != len(query) || v.digest != p.digest() {
 			continue
 		}
 		var dot float64
 		for i, x := range v.vector {
 			dot += float64(x) * float64(query[i])
 		}
-		item, _, _ := strings.Cut(key, "\x00")
-		if best, ok := scores[item]; !ok || dot > best {
-			scores[item] = dot
+		if best, ok := scores[p.ItemID]; !ok || dot > best {
+			scores[p.ItemID] = dot
 		}
 	}
 	return scores, nil

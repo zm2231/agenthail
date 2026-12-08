@@ -52,8 +52,10 @@ func TestTheHoldThresholdDefaultsAndIsChecked(t *testing.T) {
 	if c, ok, err := LoadConfig(home); !ok || err != nil || c.HoldAbove != DefaultHoldAbove {
 		t.Fatalf("config = %+v ok=%v err=%v, want the default threshold", c, ok, err)
 	}
-	write(`{"ledgerEmbeddings": {"url": "http://192.0.2.1:8100", "model": "embed-small", "holdAbove": 1.5}}`)
-	if _, ok, err := LoadConfig(home); ok || err == nil {
-		t.Fatalf("a threshold over 1: ok=%v err=%v, want refused", ok, err)
+	for _, threshold := range []string{"0", "1.5"} {
+		write(`{"ledgerEmbeddings": {"url": "http://192.0.2.1:8100", "model": "embed-small", "holdAbove": ` + threshold + `}}`)
+		if _, ok, err := LoadConfig(home); ok || err == nil {
+			t.Fatalf("holdAbove %s: ok=%v err=%v, want refused", threshold, ok, err)
+		}
 	}
 }

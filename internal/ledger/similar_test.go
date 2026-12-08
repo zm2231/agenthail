@@ -30,7 +30,7 @@ func TestAnItemIsEmbeddedAgainWhenItsTextChanges(t *testing.T) {
 	item := workAt(t, s, now, ledger.WorkRequest{Action: ledger.WorkAdd, Text: "Search misses closed items"})
 	workAt(t, s, now, ledger.WorkRequest{Action: ledger.WorkComment, ItemID: item, Text: "only open ones match"})
 
-	parts, err := s.UnembeddedParts(project, "m1")
+	parts, err := s.SyncVectors(project, "m1", 10)
 	if err != nil || len(parts) != 2 {
 		t.Fatalf("unembedded = %+v, %v; want the text and the comment", parts, err)
 	}
@@ -41,7 +41,7 @@ func TestAnItemIsEmbeddedAgainWhenItsTextChanges(t *testing.T) {
 	if err := s.SaveVectors(project, "m1", parts, vectors); err != nil {
 		t.Fatal(err)
 	}
-	if parts, _ := s.UnembeddedParts(project, "m1"); len(parts) != 0 {
+	if parts, _ := s.SyncVectors(project, "m1", 10); len(parts) != 0 {
 		t.Fatalf("unembedded after saving = %+v", parts)
 	}
 	scores, err := s.VectorScores(project, "m1", []float32{0.6, 0.8})
@@ -51,11 +51,46 @@ func TestAnItemIsEmbeddedAgainWhenItsTextChanges(t *testing.T) {
 
 	description := "Closed and done items are left out"
 	workAt(t, s, now, ledger.WorkRequest{Action: ledger.WorkEdit, ItemID: item, Change: ledger.WorkChange{Description: &description}})
-	if parts, _ := s.UnembeddedParts(project, "m1"); len(parts) != 1 || parts[0].Part != "text" {
+	if parts, _ := s.SyncVectors(project, "m1", 10); len(parts) != 1 || parts[0].Part != "text" {
 		t.Fatalf("unembedded after an edit = %+v, want the changed text only", parts)
 	}
-	if parts, _ := s.UnembeddedParts(project, "m2"); len(parts) != 2 {
+	if scores, _ := s.VectorScores(project, "m1", []float32{1, 0}); scores[item] > 0.01 {
+		t.Fatalf("scores after an edit = %v, want the vector of the old text unused", scores)
+	}
+	if parts, _ := s.SyncVectors(project, "m2", 10); len(parts) != 2 {
 		t.Fatalf("unembedded for another model = %+v, want every text", parts)
+	}
+	if parts, _ := s.SyncVectors(project, "m2", 1); len(parts) != 1 {
+		t.Fatalf("unembedded with a limit of 1 = %+v", parts)
+	}
+}
+
+func TestAReopenedItemNoLongerMatchesOnTheReasonItWasClosedWith(t *testing.T) {
+	s := newStore(t)
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	item := workAt(t, s, now, ledger.WorkRequest{Action: ledger.WorkAdd, Text: "Export drops the header row"})
+	workAt(t, s, now, ledger.WorkRequest{Action: ledger.WorkClose, ItemID: item, Reason: "wontfix: spreadsheets are going away"})
+	parts, err := s.SyncVectors(project, "m1", 10)
+	if err != nil || len(parts) != 2 {
+		t.Fatalf("unembedded = %+v, %v; want the text and the close reason", parts, err)
+	}
+	vectors := [][]float32{{1, 0}, {0, 1}}
+	if parts[0].Part != "text" {
+		vectors[0], vectors[1] = vectors[1], vectors[0]
+	}
+	if err := s.SaveVectors(project, "m1", parts, vectors); err != nil {
+		t.Fatal(err)
+	}
+	if scores, _ := s.VectorScores(project, "m1", []float32{0, 1}); scores[item] < 0.99 {
+		t.Fatalf("scores while closed = %v, want the reason to match", scores)
+	}
+
+	workAt(t, s, now, ledger.WorkRequest{Action: ledger.WorkReopen, ItemID: item})
+	if scores, _ := s.VectorScores(project, "m1", []float32{0, 1}); scores[item] > 0.01 {
+		t.Fatalf("scores after reopening = %v, want the old reason gone", scores)
+	}
+	if parts, _ := s.SyncVectors(project, "m1", 10); len(parts) != 0 {
+		t.Fatalf("unembedded after reopening = %+v", parts)
 	}
 }
 
@@ -66,6 +101,8 @@ func TestTheEvalSeesEachItemAsItStoodWhenTheRepeatWasFiled(t *testing.T) {
 	repeat := workAt(t, s, day.Add(time.Hour), ledger.WorkRequest{Action: ledger.WorkAdd, Text: "Large attachments time out"})
 	workAt(t, s, day.Add(2*time.Hour), ledger.WorkRequest{Action: ledger.WorkComment, ItemID: original, Text: "large attachments time out too"})
 	workAt(t, s, day.Add(3*time.Hour), ledger.WorkRequest{Action: ledger.WorkClose, ItemID: original, Reason: "duplicate of " + repeat})
+	title := "Large attachments time out on a slow link"
+	workAt(t, s, day.Add(4*time.Hour), ledger.WorkRequest{Action: ledger.WorkEdit, ItemID: original, Change: ledger.WorkChange{Text: &title}})
 	board, err := s.Board(project)
 	if err != nil {
 		t.Fatal(err)
@@ -77,6 +114,6 @@ func TestTheEvalSeesEachItemAsItStoodWhenTheRepeatWasFiled(t *testing.T) {
 		t.Fatalf("cases = %+v, want the later-filed item as the repeat of the earlier", cases)
 	}
 	if shown := ledger.SimilarAsOf(items, repeat, nil, ledger.SimilarLimit); len(shown) != 0 {
-		t.Fatalf("shown = %+v; the comment that shares its words came after it was filed", shown)
+		t.Fatalf("shown = %+v; the comment and title that share its words came after it was filed", shown)
 	}
 }
