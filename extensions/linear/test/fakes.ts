@@ -171,6 +171,8 @@ export class FakeLedger {
   name = "widgets";
   items = new Map<string, FakeItem>();
   writes: Record<string, any>[] = [];
+  reads: number[] = [];
+  outputLimit = 16384;
   clock: () => Date;
   private next = 1;
 
@@ -205,7 +207,16 @@ export class FakeLedger {
         if (!item) throw refusal("not_found", `no ${args.id}`);
         return { kind: "work", item: { item: structuredClone(item) } };
       }
-      if (args.view === "work") return { work: [...this.items.values()].map((i) => structuredClone(i)) };
+      if (args.view === "work") {
+        const all = [...this.items.values()];
+        const start = args.cursor ? all.findIndex((i) => i.id === args.cursor) + 1 : 0;
+        const page = all.slice(start, start + (args.limit ?? 25));
+        const result: any = { work: page.map((i) => structuredClone(i)) };
+        if (start + page.length < all.length) result.nextCursor = page[page.length - 1].id;
+        this.reads.push(args.limit);
+        if (JSON.stringify(result).length > this.outputLimit) throw refusal("invalid", `The result exceeds ${this.outputLimit} bytes; ask for a smaller limit.`);
+        return result;
+      }
     }
     if (tool !== "agenthail_ledger_write" || args.op !== "work") throw refusal("invalid", `unexpected ${tool}`);
     const req = args.request;

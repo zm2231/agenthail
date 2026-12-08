@@ -225,6 +225,24 @@ test("a shareable item added under a chosen feature gets a Linear issue, and onl
   assert.ok(!unshared.labels.some((l) => l.startsWith("linear:")) && !elsewhere.labels.some((l) => l.startsWith("linear:")));
 });
 
+test("a ledger whose pages outgrow the tool result cap is read in smaller pages to its end", async () => {
+  const env = await configured();
+  const long = "a long description ".repeat(60);
+  const items = Array.from({ length: 85 }, (_, n) => env.ledger.add(`Item ${n}`, { description: long }));
+  const issue = env.linear.add("The last one");
+  const last = items[items.length - 1];
+  await link(env.deps, "widgets", last.id, issue.identifier);
+  last.labels.push("linear");
+  last.state = "blocked";
+  const result = await syncProject(env.deps, env.ledger.key, { poll: false });
+  assert.equal(result.error, undefined);
+  assert.equal(env.linear.stateOf(issue), "Waiting", "the item past the first pages was never read");
+  assert.ok(env.ledger.reads.some((limit) => limit < 25), "no page was asked for again smaller");
+
+  env.ledger.add("Too big to read", { description: "x".repeat(20000) });
+  await assert.rejects(syncProject(env.deps, env.ledger.key, { poll: false }), new RegExp(`the ledger item after ${last.id} in .* does not fit in one read`));
+});
+
 test("a ledger change alone does not ask Linear anything", async () => {
   const env = await configured();
   const issue = env.linear.add("Quiet");

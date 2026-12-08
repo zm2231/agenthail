@@ -1,5 +1,8 @@
 import type { LedgerState, Place } from "./config.ts";
 
+const PAGE = 25;
+const OVERSIZE = /result exceeds \d+ bytes/;
+
 export type Call = (tool: string, args: Record<string, unknown>) => Promise<any>;
 
 export type Entry = { at: string; actor: string; kind: string; text: string };
@@ -58,13 +61,24 @@ export class Ledger {
     }
   }
 
+  // A tool result is capped in bytes, and items vary in size, so a page that
+  // does not fit is asked for again at half the limit.
   async items(project: string): Promise<Item[]> {
     const items: Item[] = [];
     let cursor = "";
-    for (let page = 0; page < 200; page++) {
-      const view = await this.call("agenthail_ledger_read", { project, view: "work", limit: 100, ...(cursor ? { cursor } : {}) });
+    let limit = PAGE;
+    for (;;) {
+      let view: any;
+      try {
+        view = await this.call("agenthail_ledger_read", { project, view: "work", limit, ...(cursor ? { cursor } : {}) });
+      } catch (error: any) {
+        if (!OVERSIZE.test(error?.message ?? "")) throw error;
+        if (limit === 1) throw new Error(`the ledger item ${cursor ? `after ${cursor}` : "first"} in ${project} does not fit in one read: ${error.message}`);
+        limit = Math.max(1, Math.floor(limit / 2));
+        continue;
+      }
       items.push(...(view.work ?? []).map(itemOf));
-      if (!view.nextCursor) break;
+      if (!view.nextCursor || view.nextCursor === cursor) break;
       cursor = view.nextCursor;
     }
     return items;
