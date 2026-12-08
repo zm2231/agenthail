@@ -131,6 +131,24 @@ the rule counts as already there. Saving the config again keeps that time for
 every rule whose feature is still there, so a change to the config never makes
 existing items new.
 
+Items that were there before a rule get an issue only when you ask, with
+backfill: **Preview backfill** on the page, or
+
+```
+agenthail extensions call linear backfill --input '{"project": "<project>"}'
+```
+
+lists every shareable item that is not settled, has no link and no
+`linear:<id>` label, and that a create rule covers, whenever it was added. It
+creates nothing. **Create issues** on the page, or `"dryRun": false`, then
+creates an issue for each, one at a time, linking each item before going on
+to the next. A call starts no new item after 20 seconds and answers how many
+are `remaining`; the page goes on until none are, and from the command line
+you run it again. Running it again creates nothing new. An issue is made under an
+id the extension keeps before asking Linear, so a run cut short after Linear
+made an issue finds that issue the next time instead of making another. Only
+you run backfill; it never runs by itself.
+
 ## Tests
 
 ```

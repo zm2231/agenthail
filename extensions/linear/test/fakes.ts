@@ -45,9 +45,13 @@ export class FakeLinear {
     this.clock = clock;
   }
 
-  add(title: string, stateName = "Todo"): FakeIssue {
+  // Set to make the next create succeed in Linear while its answer is lost.
+  loseNextCreate = false;
+  onCreate = () => {};
+
+  add(title: string, stateName = "Todo", id?: string): FakeIssue {
     const n = this.next++;
-    const issue: FakeIssue = { id: `issue-${n}`, identifier: `${TEAM.key}-${n}`, title, description: `About ${title}`, stateId: STATES.find((s) => s.name === stateName)!.id, updatedAt: this.clock().toISOString(), comments: [], attachments: [], labels: [] };
+    const issue: FakeIssue = { id: id ?? `issue-${n}`, identifier: `${TEAM.key}-${n}`, title, description: `About ${title}`, stateId: STATES.find((s) => s.name === stateName)!.id, updatedAt: this.clock().toISOString(), comments: [], attachments: [], labels: [] };
     this.issues.set(issue.id, issue);
     return issue;
   }
@@ -73,7 +77,7 @@ export class FakeLinear {
   }
 
   writes(): string[] {
-    return this.calls.filter((c) => !["LinearTeams", "LinearTeam", "LinearIssue", "LinearUpdated"].includes(c));
+    return this.calls.filter((c) => !["LinearTeams", "LinearTeam", "LinearIssue", "LinearIssueById", "LinearUpdated"].includes(c));
   }
 
   private view(issue: FakeIssue) {
@@ -137,10 +141,20 @@ export class FakeLinear {
         issue.attachments = issue.attachments.filter((a) => a.url !== v.url).concat({ url: v.url, title: v.title });
         return ok({ attachmentCreate: { success: true } });
       }
+      case "LinearIssueById": {
+        const issue = this.issues.get(v.id);
+        return ok({ issues: { nodes: issue ? [this.view(issue)] : [] } });
+      }
       case "LinearCreate": {
-        const issue = this.add(v.input.title, "Backlog");
+        this.onCreate();
+        if (this.issues.has(v.input.id)) return { status: 200, ok: true, json: () => ({ errors: [{ message: "id already exists" }] }), text: () => "" };
+        const issue = this.add(v.input.title, "Backlog", v.input.id);
         issue.description = v.input.description;
         issue.created = { teamId: v.input.teamId, ...(v.input.projectId ? { projectId: v.input.projectId } : {}) };
+        if (this.loseNextCreate) {
+          this.loseNextCreate = false;
+          return { status: 502, ok: false, json: () => ({}), text: () => "" };
+        }
         return ok({ issueCreate: { success: true, issue: this.view(issue) } });
       }
     }

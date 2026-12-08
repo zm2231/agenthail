@@ -40,6 +40,8 @@ test("only the person sets up a project; a session may link, and the page reads 
   await assert.rejects(ext.act("configure", { project: "widgets", teamKey: TEAM.key }, "session"), (e: any) => e.code === "forbidden");
   await ext.act("configure", { project: "widgets", teamKey: TEAM.key });
   await assert.rejects(ext.act("remove", { project: "widgets" }, "session"), (e: any) => e.code === "forbidden");
+  await assert.rejects(ext.act("backfill", { project: "widgets", dryRun: false }, "session"), (e: any) => e.code === "forbidden");
+  assert.equal((await ext.act("backfill", { project: "widgets" })).dryRun, true, "backfill without dryRun: false created issues");
 
   const issue = ext.linear.add("Claimed work", "Todo");
   const item = ext.ledger.add("Claimed work", { labels: ["linear"], state: "in_progress", assignee: "worker" });

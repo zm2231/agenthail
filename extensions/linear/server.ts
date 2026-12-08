@@ -2,7 +2,7 @@ import { Ledger } from "./lib/ledger.ts";
 import { Linear } from "./lib/linear.ts";
 import { Runner } from "./lib/runner.ts";
 import { Store } from "./lib/store.ts";
-import { configure, importIssue, link, projectKey, syncProject, unlink, type Deps, type ProjectResult } from "./lib/sync.ts";
+import { backfill, configure, importIssue, link, projectKey, syncProject, unlink, type Deps, type ProjectResult } from "./lib/sync.ts";
 
 const MOUNT = "api";
 const PERSON = new Set(["person", "device", "host"]);
@@ -43,8 +43,8 @@ export default function (ah: any) {
     return result;
   };
 
-  const personOnly = (ctx: any) => {
-    if (!PERSON.has(ctx?.caller?.kind)) throw refuse("forbidden", "Only the person sets up which projects sync with Linear, from the Linear page.");
+  const personOnly = (ctx: any, why = "Only the person sets up which projects sync with Linear, from the Linear page.") => {
+    if (!PERSON.has(ctx?.caller?.kind)) throw refuse("forbidden", why);
   };
 
   ah.action("state", () => ({
@@ -71,6 +71,15 @@ export default function (ah: any) {
     store.removeConfig(project);
     badge();
     return { removed: project };
+  });
+
+  ah.action("backfill", async (input: any, ctx: any) => {
+    personOnly(ctx, "Only the person creates Linear issues for existing items, from the Linear page.");
+    const project = await projectKey(deps, text(input?.project));
+    if (input?.dryRun !== false) return backfill(deps, project, true);
+    const result = await runner.exclusive(project, () => backfill(deps, project, false));
+    badge();
+    return result;
   });
 
   ah.action("link", (input: any) => link(deps, text(input?.project), text(input?.item), text(input?.issue)));

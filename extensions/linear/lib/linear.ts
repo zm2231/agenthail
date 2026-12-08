@@ -145,7 +145,17 @@ export class Linear {
     if (!data.attachmentCreate?.success) throw new LinearError("linear", "Linear did not attach the link");
   }
 
-  async create(input: { teamId: string; projectId?: string; title: string; description: string }): Promise<LinearIssue> {
+  // Asking for an issue by an id Linear does not know fails, where a filter
+  // finds nothing.
+  async issueById(id: string): Promise<LinearIssue | null> {
+    const data = await this.request("LinearIssueById", `query LinearIssueById($id: ID!) { issues(first: 1, filter: { id: { eq: $id } }) { nodes { ${ISSUE_FIELDS} } } }`, { id });
+    const raw = data.issues?.nodes?.[0];
+    return raw ? this.withAllComments(raw) : null;
+  }
+
+  // id is a UUID the caller chooses, so a create whose answer was lost can be
+  // found instead of made again.
+  async create(input: { id: string; teamId: string; projectId?: string; title: string; description: string }): Promise<LinearIssue> {
     const query = `mutation LinearCreate($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { ${ISSUE_FIELDS} } } }`;
     const data = await this.request("LinearCreate", query, { input });
     if (!data.issueCreate?.success) throw new LinearError("linear", "Linear did not create the issue");

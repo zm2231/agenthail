@@ -279,16 +279,67 @@ export function addedSince(item: Item, since: string | undefined): boolean {
   return !!since && Date.parse(item.createdAt) >= Date.parse(since);
 }
 
-async function createFor(deps: Deps, config: ProjectConfig, states: LinearState[], item: Item, rule: CreateRule): Promise<void> {
-  const issue = await deps.linear.create({ teamId: rule.teamId || config.teamId, ...(rule.projectId ? { projectId: rule.projectId } : {}), title: item.text, description: item.description });
-  await deps.ledger.work(config.project, { action: "edit", itemId: item.id, change: { addLabels: [linkLabel(issue.identifier)] } });
-  await deps.ledger.work(config.project, { action: "comment", itemId: item.id, text: `Created Linear ${issue.identifier}` });
+// An issue is created under an id chosen and kept first, and the item is
+// linked before anything else happens, so a run cut short anywhere is picked
+// up by the next one without a second issue.
+async function createFor(deps: Deps, config: ProjectConfig, states: LinearState[], item: Item, rule: CreateRule): Promise<LinearIssue> {
+  const pending = deps.store.pendingIssue(config.project, item.id);
+  let issue = pending ? await deps.linear.issueById(pending) : null;
+  if (!issue) {
+    const id = pending ?? crypto.randomUUID();
+    if (!pending) deps.store.markSent(config.project, item.id, "create", id);
+    issue = await deps.linear.create({ id, teamId: rule.teamId || config.teamId, ...(rule.projectId ? { projectId: rule.projectId } : {}), title: item.text, description: item.description });
+  }
+  if (!item.labels.includes(linkLabel(issue.identifier))) await deps.ledger.work(config.project, { action: "edit", itemId: item.id, change: { addLabels: [linkLabel(issue.identifier)] } });
   const linked: Link = { project: config.project, item: item.id, issueId: issue.id, identifier: issue.identifier, url: issue.url, linkedAt: deps.now().toISOString(), lastLedger: "", lastLinear: issue.state.id, diverged: "", profile: "" };
   deps.store.addLink(linked);
+  await deps.ledger.work(config.project, { action: "comment", itemId: item.id, text: `Created Linear ${issue.identifier}` });
   deps.store.note(config.project, item.id, `Created ${issue.identifier}`);
   const fresh = (await deps.ledger.item(config.project, item.id)) ?? item;
   baseline(deps, linked, fresh, issue);
   await syncLink(deps, config, states, linked, fresh, issue);
+  return issue;
+}
+
+// A shareable, unsettled item a create rule covers that has no issue yet: not
+// linked, and labelled linear:<id> only by a create cut short.
+function wantsIssue(deps: Deps, config: ProjectConfig, item: Item): CreateRule | undefined {
+  if (SETTLED.has(item.state) || !item.labels.includes(config.label) || deps.store.link(config.project, item.id)) return undefined;
+  if (item.labels.some((l) => l.startsWith("linear:")) && !deps.store.pendingIssue(config.project, item.id)) return undefined;
+  return createRuleFor(config, item.parent);
+}
+
+export type Backfilled = { item: string; text: string; feature: string; projectId?: string; identifier?: string };
+
+// An action answers within 30 seconds, so a backfill starts no new item after
+// this long and says how many are left.
+const BACKFILL_MS = 20 * 1000;
+
+// Creates an issue for each existing item a create rule covers, one at a time,
+// or with dryRun lists them. It is never run by itself.
+export async function backfill(deps: Deps, project: string, dryRun: boolean): Promise<{ project: string; dryRun: boolean; items: Backfilled[]; remaining?: number; error?: string }> {
+  project = await projectKey(deps, project);
+  const { config, states } = saved(deps, project);
+  const items: Backfilled[] = [];
+  for (const item of await deps.ledger.items(project)) {
+    const rule = wantsIssue(deps, config, item);
+    if (rule) items.push({ item: item.id, text: item.text, feature: rule.feature, ...(rule.projectId ? { projectId: rule.projectId } : {}) });
+  }
+  if (dryRun) return { project, dryRun, items };
+  const done: Backfilled[] = [];
+  const started = deps.now().getTime();
+  for (const [n, entry] of items.entries()) {
+    if (deps.now().getTime() - started >= BACKFILL_MS) return { project, dryRun, items: done, remaining: items.length - n };
+    const item = await deps.ledger.item(project, entry.item);
+    const rule = item && wantsIssue(deps, config, item);
+    if (!rule) continue;
+    try {
+      done.push({ ...entry, identifier: (await createFor(deps, config, states, item, rule)).identifier });
+    } catch (error: any) {
+      return { project, dryRun, items: done, error: `${entry.item}: ${error?.message ?? error}` };
+    }
+  }
+  return { project, dryRun, items: done };
 }
 
 export type ProjectResult = { project: string; checked: number; error?: string };
@@ -330,9 +381,7 @@ export async function syncProject(deps: Deps, project: string, options: { poll: 
     }
   }
   for (const item of items.values()) {
-    if (!config.create.length || SETTLED.has(item.state) || !item.labels.includes(config.label) || deps.store.link(project, item.id)) continue;
-    if (item.labels.some((l) => l.startsWith("linear:"))) continue;
-    const rule = createRuleFor(config, item.parent);
+    const rule = wantsIssue(deps, config, item);
     if (!rule || !addedSince(item, rule.since)) continue;
     try {
       await createFor(deps, config, states, item, rule);
