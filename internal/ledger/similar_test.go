@@ -1,6 +1,7 @@
 package ledger_test
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -131,5 +132,29 @@ func TestTheEvalSeesEachItemAsItStoodWhenTheRepeatWasFiled(t *testing.T) {
 	}
 	if shown := ledger.SimilarAsOf(items, repeat, nil, ledger.SimilarLimit); len(shown) != 0 {
 		t.Fatalf("shown = %+v; the comment and title that share its words came after it was filed", shown)
+	}
+}
+
+func TestVectorsOfItemsThatAreGoneAreDropped(t *testing.T) {
+	db := openTestDB(t)
+	s := ledger.NewCachedStore(db, db)
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	kept := workAt(t, s, now, ledger.WorkRequest{Action: ledger.WorkAdd, Text: "Keep this one"})
+	var parts []ledger.VectorPart
+	var vectors [][]float32
+	for i := range 300 {
+		parts = append(parts, ledger.VectorPart{ItemID: fmt.Sprintf("gone-%d", i), Part: "text", Text: "gone"})
+		vectors = append(vectors, []float32{1, 0})
+	}
+	if err := s.SaveVectors(project, "m1", parts, vectors); err != nil {
+		t.Fatal(err)
+	}
+	missing, err := s.SyncVectors(project, "m1", 10)
+	if err != nil || len(missing) != 1 || missing[0].ItemID != kept {
+		t.Fatalf("missing = %+v, %v; want only the kept item's text", missing, err)
+	}
+	var rows int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM ledger_vectors`).Scan(&rows); err != nil || rows != 0 {
+		t.Fatalf("stored vectors = %d, %v; want every vector of a gone item dropped", rows, err)
 	}
 }

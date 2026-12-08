@@ -20,6 +20,8 @@ type VectorPart struct {
 	digest string
 }
 
+const pruneBatch = 256
+
 type storedVector struct {
 	model, digest string
 	vector        []float32
@@ -133,15 +135,21 @@ func (s *Store) SyncVectors(projectKey, model string, limit int) ([]VectorPart, 
 	if err != nil {
 		return nil, err
 	}
-	var gone [][2]string
-	for item, parts := range stored {
-		for part := range parts {
-			if !board.hasVectorPart(item, part) {
-				gone = append(gone, [2]string{item, part})
+	for {
+		var gone [][2]string
+	scan:
+		for item, parts := range stored {
+			for part := range parts {
+				if !board.hasVectorPart(item, part) {
+					if gone = append(gone, [2]string{item, part}); len(gone) == pruneBatch {
+						break scan
+					}
+				}
 			}
 		}
-	}
-	if len(gone) > 0 {
+		if len(gone) == 0 {
+			break
+		}
 		if err := s.dropVectors(projectKey, gone); err != nil {
 			return nil, err
 		}
@@ -150,6 +158,9 @@ func (s *Store) SyncVectors(projectKey, model string, limit int) ([]VectorPart, 
 			if len(stored[g[0]]) == 0 {
 				delete(stored, g[0])
 			}
+		}
+		if len(gone) < pruneBatch {
+			break
 		}
 	}
 	var missing []VectorPart
@@ -180,6 +191,12 @@ func (s *Store) SaveVectors(projectKey, model string, parts []VectorPart, vector
 	if len(parts) != len(vectors) {
 		return fmt.Errorf("%d vectors for %d parts", len(vectors), len(parts))
 	}
+	s.vectors.mu.Lock()
+	defer s.vectors.mu.Unlock()
+	stored, err := s.loadedVectors(projectKey)
+	if err != nil {
+		return err
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -190,12 +207,6 @@ func (s *Store) SaveVectors(projectKey, model string, parts []VectorPart, vector
 			projectKey, p.ItemID, p.Part, model, p.digest, encodeVector(vectors[i])); err != nil {
 			return err
 		}
-	}
-	s.vectors.mu.Lock()
-	defer s.vectors.mu.Unlock()
-	stored, err := s.loadedVectors(projectKey)
-	if err != nil {
-		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return err
