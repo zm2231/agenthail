@@ -334,3 +334,50 @@ fn a_load_that_starts_during_the_pump_is_woken_for_in_the_same_poll() {
     let armed = crate::wake::pending(crate::wake::Window::Main);
     assert!(armed.iter().any(|at| *at >= before + SLOW && *at <= after + SLOW), "the slow note's wake comes from this poll's load: {armed:?}");
 }
+
+#[test]
+fn a_page_whose_window_draws_nothing_still_turns_slow_and_fails_into_reload() {
+    let mut web = signed_in();
+    web.pump(Some(A));
+    crate::wake::begin(crate::wake::Window::Main);
+    let before = Instant::now();
+    web.pump(Some(A));
+    assert!(!web.pages[A].opened, "no window hosts the slot off the main thread");
+    let armed = crate::wake::pending(crate::wake::Window::Main);
+    assert!(armed.iter().any(|at| *at >= before + SLOW), "the slow note is timed from when the page was wanted: {armed:?}");
+    web.pages.get_mut(A).unwrap().loading_since = Some(Instant::now() - SLOW);
+    web.pump(Some(A));
+    assert!(web.slow());
+    web.pages.get_mut(A).unwrap().loading_since = Some(Instant::now() - UNREACHED);
+    assert!(web.pump(Some(A)));
+    assert!(matches!(web.phase(), Phase::Failed(_)));
+    web.reload();
+    assert_eq!(web.phase(), Phase::SigningIn);
+}
+
+#[test]
+fn a_page_waiting_on_its_cookie_check_or_left_unopened_has_no_clock() {
+    let mut web = signed_in();
+    web.verified = None;
+    web.pump(Some(A));
+    web.pump(Some(A));
+    assert!(web.pages[A].loading_since.is_none(), "an unchecked cookie keeps its own minute-long retry");
+    web.verified = Some(("v".into(), None));
+    web.pump(Some(A));
+    assert!(web.pages[A].loading_since.is_some());
+    web.pump(Some(B));
+    assert!(web.pages[A].loading_since.is_none(), "a page left before it opened stops its clock");
+}
+
+#[test]
+fn a_failed_page_shows_no_slow_note() {
+    let mut web = signed_in();
+    open(&mut web, A, false);
+    let page = web.pages.get_mut(A).unwrap();
+    page.loading_since = Some(Instant::now() - SLOW);
+    page.phase = Phase::Failed("No web view".into());
+    assert!(!web.slow());
+    web.pages.get_mut(A).unwrap().phase = Phase::Loading;
+    web.failure = Some("Couldn't sign in".into());
+    assert!(!web.slow());
+}

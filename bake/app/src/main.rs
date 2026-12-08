@@ -1,5 +1,7 @@
 mod cream;
 mod history;
+#[cfg(target_os = "macos")]
+mod hold;
 mod hotkey;
 mod icons;
 mod instance;
