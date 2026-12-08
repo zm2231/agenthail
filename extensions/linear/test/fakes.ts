@@ -30,6 +30,7 @@ type FakeIssue = {
   comments: { id: string; body: string; createdAt: string; user: { name: string } }[];
   attachments: { url: string; title: string }[];
   labels: string[];
+  created?: { teamId: string; projectId?: string };
 };
 
 export class FakeLinear {
@@ -44,9 +45,13 @@ export class FakeLinear {
     this.clock = clock;
   }
 
-  add(title: string, stateName = "Todo"): FakeIssue {
+  // Set to make the next create succeed in Linear while its answer is lost.
+  loseNextCreate = false;
+  onCreate = () => {};
+
+  add(title: string, stateName = "Todo", id?: string): FakeIssue {
     const n = this.next++;
-    const issue: FakeIssue = { id: `issue-${n}`, identifier: `${TEAM.key}-${n}`, title, description: `About ${title}`, stateId: STATES.find((s) => s.name === stateName)!.id, updatedAt: this.clock().toISOString(), comments: [], attachments: [], labels: [] };
+    const issue: FakeIssue = { id: id ?? `issue-${n}`, identifier: `${TEAM.key}-${n}`, title, description: `About ${title}`, stateId: STATES.find((s) => s.name === stateName)!.id, updatedAt: this.clock().toISOString(), comments: [], attachments: [], labels: [] };
     this.issues.set(issue.id, issue);
     return issue;
   }
@@ -72,7 +77,7 @@ export class FakeLinear {
   }
 
   writes(): string[] {
-    return this.calls.filter((c) => !["LinearTeams", "LinearTeam", "LinearIssue", "LinearUpdated"].includes(c));
+    return this.calls.filter((c) => !["LinearTeams", "LinearTeam", "LinearIssue", "LinearIssueById", "LinearUpdated"].includes(c));
   }
 
   private view(issue: FakeIssue) {
@@ -136,9 +141,20 @@ export class FakeLinear {
         issue.attachments = issue.attachments.filter((a) => a.url !== v.url).concat({ url: v.url, title: v.title });
         return ok({ attachmentCreate: { success: true } });
       }
+      case "LinearIssueById": {
+        const issue = this.issues.get(v.id);
+        return ok({ issues: { nodes: issue ? [this.view(issue)] : [] } });
+      }
       case "LinearCreate": {
-        const issue = this.add(v.input.title, "Backlog");
+        this.onCreate();
+        if (this.issues.has(v.input.id)) return { status: 200, ok: true, json: () => ({ errors: [{ message: "id already exists" }] }), text: () => "" };
+        const issue = this.add(v.input.title, "Backlog", v.input.id);
         issue.description = v.input.description;
+        issue.created = { teamId: v.input.teamId, ...(v.input.projectId ? { projectId: v.input.projectId } : {}) };
+        if (this.loseNextCreate) {
+          this.loseNextCreate = false;
+          return { status: 502, ok: false, json: () => ({}), text: () => "" };
+        }
         return ok({ issueCreate: { success: true, issue: this.view(issue) } });
       }
     }
@@ -149,6 +165,7 @@ export class FakeLinear {
 type FakeItem = {
   id: string; text: string; description: string; state: string; phase: string; assignee: string; clauseId: string; parent: string; labels: string[];
   timeline: { at: string; actor: string; kind: string; text: string }[];
+  createdAt: string;
 };
 
 const TRANSITIONS: Record<string, { from: string[]; to: string }> = {
@@ -171,6 +188,8 @@ export class FakeLedger {
   name = "widgets";
   items = new Map<string, FakeItem>();
   writes: Record<string, any>[] = [];
+  reads: number[] = [];
+  outputLimit = 16384;
   clock: () => Date;
   private next = 1;
 
@@ -179,7 +198,7 @@ export class FakeLedger {
   }
 
   add(text: string, fields: Partial<FakeItem> = {}): FakeItem {
-    const item: FakeItem = { id: `W${this.next++}`, text, description: "", state: "open", phase: "", assignee: "", clauseId: "", parent: "", labels: [], timeline: [], ...fields };
+    const item: FakeItem = { id: `W${this.next++}`, text, description: "", state: "open", phase: "", assignee: "", clauseId: "", parent: "", labels: [], timeline: [], createdAt: this.clock().toISOString(), ...fields };
     this.items.set(item.id, item);
     return item;
   }
@@ -205,7 +224,16 @@ export class FakeLedger {
         if (!item) throw refusal("not_found", `no ${args.id}`);
         return { kind: "work", item: { item: structuredClone(item) } };
       }
-      if (args.view === "work") return { work: [...this.items.values()].map((i) => structuredClone(i)) };
+      if (args.view === "work") {
+        const all = [...this.items.values()];
+        const start = args.cursor ? all.findIndex((i) => i.id === args.cursor) + 1 : 0;
+        const page = all.slice(start, start + (args.limit ?? 25));
+        const result: any = { work: page.map((i) => structuredClone(i)) };
+        if (start + page.length < all.length) result.nextCursor = page[page.length - 1].id;
+        this.reads.push(args.limit);
+        if (JSON.stringify(result).length > this.outputLimit) throw refusal("invalid", `The result exceeds ${this.outputLimit} bytes; ask for a smaller limit.`);
+        return result;
+      }
     }
     if (tool !== "agenthail_ledger_write" || args.op !== "work") throw refusal("invalid", `unexpected ${tool}`);
     const req = args.request;

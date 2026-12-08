@@ -29,6 +29,7 @@
 <p id="status" class="muted">Loading…</p>
 <div id="diverged"></div>
 <div id="projects"></div>
+<div id="backfill"></div>
 <h2>Set up a project</h2>
 <div class="card">
   <form id="setup">
@@ -36,11 +37,12 @@
     <input name="teamKey" placeholder="Linear team key" required>
     <input name="label" placeholder="shareable label (linear)">
     <select name="winner"><option value="ledger">ledger wins a conflict</option><option value="linear">Linear wins a conflict</option></select>
+    <label><input type="checkbox" name="shareNew"> Share new items</label>
     <button>Save</button>
   </form>
   <details>
     <summary>States, label profiles and auto-create</summary>
-    <p class="muted">Ledger → Linear: <code>[{"state": "in_review", "phase": "verify", "linear": "Ready for QA"}, …]</code>. Linear → ledger: the same shape, one rule per Linear state. Leave empty for Linear's default workflow. Label profiles map items carrying a label by their own rules, the first matching profile winning: <code>[{"label": "bug", "outbound": […], "inbound": […], "linearLabels": ["Bug"]}]</code>; a direction left out follows the project's rules, and an imported issue with one of the <code>linearLabels</code> gets the profile's label. Auto-create: <code>[{"feature": "&lt;feature item&gt;", "projectId": "&lt;Linear project id&gt;"}]</code>.</p>
+    <p class="muted">Ledger → Linear: <code>[{"state": "in_review", "phase": "verify", "linear": "Ready for QA"}, …]</code>. Linear → ledger: the same shape, one rule per Linear state. Leave empty for Linear's default workflow. Label profiles map items carrying a label by their own rules, the first matching profile winning: <code>[{"label": "bug", "outbound": […], "inbound": […], "linearLabels": ["Bug"]}]</code>; a direction left out follows the project's rules, and an imported issue with one of the <code>linearLabels</code> gets the profile's label. Auto-create: <code>[{"feature": "&lt;feature item&gt;", "projectId": "&lt;Linear project id&gt;"}, {"feature": "*"}]</code>, where <code>*</code> covers every item no other rule names, including items under no feature. A rule covers only items added after it was first saved.</p>
     <label>Ledger → Linear<textarea form="setup" name="outbound"></textarea></label>
     <label>Linear → ledger<textarea form="setup" name="inbound"></textarea></label>
     <label>Label profiles<textarea form="setup" name="profiles"></textarea></label>
@@ -71,6 +73,12 @@ function linkRow(project, link) {
   </tr>`;
 }
 
+function createRules(config) {
+  if (!config.create?.length) return '<p class="muted">Creates no Linear issues by itself.</p>';
+  const rule = (r) => `${r.feature === '*' ? 'any other item' : `items under ${esc(r.feature)}`}${r.projectId ? ` → project <code>${esc(r.projectId)}</code>` : ''}${r.since ? `, added since ${esc(new Date(r.since).toLocaleString())}` : ''}`;
+  return `<p class="muted">Creates a Linear issue for new shareable ${config.create.map(rule).join('; ')}.</p>`;
+}
+
 function render(state) {
   const all = state.projects.flatMap((p) => p.links.map((l) => ({ ...l, project: p.config.project })));
   const diverged = all.filter((l) => l.diverged);
@@ -80,9 +88,10 @@ function render(state) {
   $('projects').innerHTML = state.projects.map((p) => `
     <h2>${esc(p.config.project)} <span class="pill">${esc(p.config.teamKey)}</span></h2>
     <div class="card">
-      <p class="muted">Shareable label <code>${esc(p.config.label)}</code> ·${p.config.profiles?.length ? ` profiles ${p.config.profiles.map((f) => `<code>${esc(f.label)}</code>`).join(', ')} ·` : ''} ${p.config.winner === 'linear' ? 'Linear' : 'the ledger'} wins a conflict ·
+      <p class="muted">Shareable label <code>${esc(p.config.label)}</code>${p.config.shareNew ? `, given to every item added since ${esc(new Date(p.config.shareNewSince).toLocaleString())}` : ''} ·${p.config.profiles?.length ? ` profiles ${p.config.profiles.map((f) => `<code>${esc(f.label)}</code>`).join(', ')} ·` : ''} ${p.config.winner === 'linear' ? 'Linear' : 'the ledger'} wins a conflict ·
         synced ${ago(p.last?.at)} ${p.last?.error ? `<span class="error">${esc(p.last.error)}</span>` : ''}
-        <button data-sync="${esc(p.config.project)}">Sync now</button> <button data-remove="${esc(p.config.project)}">Stop syncing</button></p>
+        <button data-sync="${esc(p.config.project)}">Sync now</button> <button data-preview="${esc(p.config.project)}">Preview backfill</button> <button data-remove="${esc(p.config.project)}">Stop syncing</button></p>
+      ${createRules(p.config)}
       <label><input type="checkbox" data-filter="${esc(p.config.project)}"> only items that differ</label>
       <table data-links="${esc(p.config.project)}"><tr><th>Item</th><th>Issue</th><th>State</th><th></th></tr>${p.links.map((l) => linkRow(p.config.project, l)).join('')}</table>
       <form data-link="${esc(p.config.project)}"><input name="item" placeholder="ledger item" required><input name="issue" placeholder="ABC-12 or its URL" required><button>Link</button></form>
@@ -100,6 +109,45 @@ async function refresh() {
   }
 }
 
+const backfillBox = (project) => {
+  const box = $('backfill');
+  box.innerHTML = `<h2>Backfill ${esc(project)}</h2><div class="card"></div>`;
+  return box.querySelector('.card');
+};
+const backfillRow = (i) => `<tr><td>${esc(i.item)}</td><td>${esc(i.text)}</td><td>${i.feature === '*' ? 'any item' : esc(i.feature)}</td><td>${i.identifier ? esc(i.identifier) : ''}</td></tr>`;
+
+async function preview(project) {
+  try {
+    const plan = await action('backfill', { project, dryRun: true });
+    backfillBox(project).innerHTML = plan.items.length
+      ? `<p class="muted">Backfill would create ${plan.items.length} issue(s):</p><table><tr><th>Item</th><th>Title</th><th>Rule</th><th></th></tr>${plan.items.map(backfillRow).join('')}</table>
+         <button data-backfill="${esc(project)}" data-count="${plan.items.length}">Create issues</button>`
+      : '<p class="muted">Every existing item a create rule covers already has an issue.</p>';
+  } catch (error) {
+    backfillBox(project).innerHTML = `<p class="error">${esc(error.message)}</p>`;
+  }
+}
+
+async function runBackfill(project) {
+  const box = backfillBox(project);
+  const created = [];
+  try {
+    for (;;) {
+      box.innerHTML = `<p class="muted">Creating… ${created.length} so far.</p>`;
+      const done = await action('backfill', { project, dryRun: false });
+      created.push(...done.items);
+      if (done.error || !done.remaining) {
+        box.innerHTML = `<p class="muted">Created ${created.length} issue(s).</p>${done.error ? `<p class="error">Stopped at ${esc(done.error)}; preview and run it again to go on.</p>` : ''}
+          <table>${created.map(backfillRow).join('')}</table>`;
+        break;
+      }
+    }
+  } catch (error) {
+    box.innerHTML = `<p class="muted">Created ${created.length} issue(s).</p><p class="error">${esc(error.message)}; preview and run it again to go on.</p>`;
+  }
+  await refresh();
+}
+
 async function act(name, input, errorEl) {
   if (errorEl) errorEl.textContent = '';
   try {
@@ -115,7 +163,7 @@ $('setup').addEventListener('submit', async (event) => {
   const form = new FormData(event.target);
   let input;
   try {
-    input = { project: form.get('project'), teamKey: form.get('teamKey'), label: form.get('label') || undefined, winner: form.get('winner'),
+    input = { project: form.get('project'), teamKey: form.get('teamKey'), label: form.get('label') || undefined, winner: form.get('winner'), shareNew: form.get('shareNew') === 'on',
       outbound: rules(form.get('outbound')), inbound: rules(form.get('inbound')), create: rules(form.get('create')), profiles: rules(form.get('profiles')) };
   } catch (error) {
     $('setup-error').textContent = `The rules are not JSON: ${error.message}`;
@@ -138,6 +186,8 @@ document.addEventListener('click', async (event) => {
   const el = event.target;
   if (el.dataset.unlink) await act('unlink', { project: el.dataset.project, item: el.dataset.unlink });
   if (el.dataset.sync) await act('sync', { project: el.dataset.sync });
+  if (el.dataset.preview) await preview(el.dataset.preview);
+  if (el.dataset.backfill && confirm(`Create ${el.dataset.count} Linear issue(s) for ${el.dataset.backfill}?`)) await runBackfill(el.dataset.backfill);
   if (el.dataset.remove && confirm(`Stop syncing ${el.dataset.remove}? Its links are forgotten; nothing changes in Linear or the ledger.`)) await act('remove', { project: el.dataset.remove });
 });
 

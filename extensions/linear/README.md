@@ -10,13 +10,20 @@ with one Linear team each:
 - copies comments both ways and attaches each pull request an item's log
   names to its issue;
 - optionally creates a Linear issue for each new item under a feature you
-  choose.
+  choose, or for every new item.
 
 Nothing leaves the ledger for an item unless it carries the project's
 shareable label, `linear` unless you name another. Without it the item sends
 nothing to Linear: no state, comment, pull request or new issue. Comments made
 while an item was not shareable stay in the ledger after it becomes shareable.
 Linear's changes still reach a linked item, since that sends nothing out.
+
+To share new work by default, turn on `shareNew` for the project (`"shareNew":
+true` in its config, or **Share new items** on the page). Every item added
+after you turn it on gets the shareable label; items that were already there
+are left as they are. Saving the config again keeps that time while `shareNew`
+stays on; turning it off and on again starts from the new time. It is off
+unless you turn it on.
 
 ## Install
 
@@ -99,6 +106,48 @@ Every minute the extension asks Linear which linked issues changed since its
 last look. A change in the ledger is sent at once, without asking Linear
 anything. Each linked issue gets an attachment naming its ledger item by its
 id alone; the project's key and repository are not sent.
+
+## New items
+
+A project's create rules make a Linear issue for each new shareable item they
+cover:
+
+```json
+"create": [
+  {"feature": "W12", "projectId": "<Linear project id>"},
+  {"feature": "*"}
+]
+```
+
+A rule names a feature item, and covers the items under it. The rule for `*`
+covers every other item, including items under no feature. A rule naming the
+item's feature wins over `*`. A rule may name a Linear team by `teamId` and a
+Linear project by `projectId`; without them the issue goes to the project's
+team and into no Linear project.
+
+A rule covers only items added after it was first saved. The ledger records
+when an item was added to the second, so an item added in the same second as
+the rule counts as already there. Saving the config again keeps that time for
+every rule whose feature is still there, so a change to the config never makes
+existing items new.
+
+Items that were there before a rule get an issue only when you ask, with
+backfill: **Preview backfill** on the page, or
+
+```
+agenthail extensions call linear backfill --input '{"project": "<project>"}'
+```
+
+lists every shareable item that is not settled, has no link and no
+`linear:<id>` label, and that a create rule covers, whenever it was added. It
+creates nothing. **Create issues** on the page, or `"dryRun": false`, then
+creates an issue for each, one at a time, linking each item before going on
+to the next. A call starts no new item after 20 seconds and answers how many
+are `remaining`; the page goes on until none are, and from the command line
+you run it again. Running it again creates nothing new. An issue is made under an
+id the extension keeps before asking Linear, so a run cut short after Linear
+made an issue finds that issue the next time instead of making another. Only
+you run backfill; it never runs by itself.
 
 ## Tests
 

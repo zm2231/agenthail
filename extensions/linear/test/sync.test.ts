@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { configure, importIssue, link, planInbound, syncProject, unlink } from "../lib/sync.ts";
+import { backfill, configure, importIssue, link, planInbound, syncProject, unlink } from "../lib/sync.ts";
 import { setup, TEAM } from "./fakes.ts";
 
 const TEAM_RULES = {
@@ -31,6 +31,7 @@ const TEAM_RULES = {
 async function configured(extra: Record<string, unknown> = {}) {
   const env = setup();
   await configure(env.deps, { project: "widgets", teamKey: TEAM.key, ...TEAM_RULES, ...extra });
+  env.clock.tick();
   return env;
 }
 
@@ -223,6 +224,133 @@ test("a shareable item added under a chosen feature gets a Linear issue, and onl
   assert.equal(env.linear.stateOf(created[0]), "Todo");
   assert.ok(shared.labels.includes(`linear:${created[0].identifier.toLowerCase()}`));
   assert.ok(!unshared.labels.some((l) => l.startsWith("linear:")) && !elsewhere.labels.some((l) => l.startsWith("linear:")));
+});
+
+test("an item that was there before its create rule gets no issue by itself, however often the config is saved", async () => {
+  const env = setup();
+  const before = env.ledger.add("There before", { parent: "F1", labels: ["linear"] });
+  env.clock.tick();
+  await configure(env.deps, { project: "widgets", teamKey: TEAM.key, create: [{ feature: "F1" }] });
+  env.clock.tick();
+  const after = env.ledger.add("Added after", { parent: "F1", labels: ["linear"] });
+  env.clock.tick();
+  await configure(env.deps, { project: "widgets", teamKey: TEAM.key, winner: "linear", create: [{ feature: "F1" }, { feature: "F2" }] });
+  await poll(env);
+  await poll(env);
+  assert.deepEqual([...env.linear.issues.values()].map((i) => i.title), ["Added after"]);
+  assert.ok(!before.labels.some((l) => l.startsWith("linear:")));
+  assert.ok(after.labels.some((l) => l.startsWith("linear:")));
+});
+
+test("a create rule for any item covers items without a more specific rule, in the project's team", async () => {
+  const env = await configured({ create: [{ feature: "*" }, { feature: "F1", projectId: "lin-project-1" }] });
+  env.ledger.add("No feature", { labels: ["linear"] });
+  env.ledger.add("Under F1", { parent: "F1", labels: ["linear"] });
+  env.ledger.add("Under F2", { parent: "F2", labels: ["linear"] });
+  env.ledger.add("Not shareable", { parent: "F2" });
+  await poll(env);
+  const created = Object.fromEntries([...env.linear.issues.values()].map((i) => [i.title, i.created]));
+  assert.deepEqual(created, {
+    "No feature": { teamId: TEAM.id },
+    "Under F1": { teamId: TEAM.id, projectId: "lin-project-1" },
+    "Under F2": { teamId: TEAM.id },
+  });
+  await assert.rejects(configure(env.deps, { project: "widgets", teamKey: TEAM.key, create: [{ feature: "*" }, { feature: "*" }] }), /create names \* twice/);
+});
+
+test("with shareNew, every item added from then on is shareable, and nothing that was there changes", async () => {
+  const env = setup();
+  const before = env.ledger.add("There before");
+  await configure(env.deps, { project: "widgets", teamKey: TEAM.key, create: [{ feature: "*" }] });
+  const unshared = env.ledger.add("Added while shareNew is off");
+  await poll(env);
+  assert.deepEqual([before.labels, unshared.labels], [[], []], "items became shareable without shareNew");
+
+  env.clock.tick();
+  await configure(env.deps, { project: "widgets", teamKey: TEAM.key, create: [{ feature: "*" }], shareNew: true });
+  const sameSecond = env.ledger.add("Added in the second shareNew was turned on");
+  env.clock.tick(1);
+  const added = env.ledger.add("Added with shareNew on");
+  env.clock.tick();
+  await configure(env.deps, { project: "widgets", teamKey: TEAM.key, create: [{ feature: "*" }], shareNew: true, winner: "linear" });
+  await poll(env);
+  assert.deepEqual([before.labels, unshared.labels, sameSecond.labels], [[], [], []], "turning shareNew on changed items that were there");
+  assert.ok(added.labels.includes("linear"));
+  assert.deepEqual([...env.linear.issues.values()].map((i) => i.title), ["Added with shareNew on"]);
+  await assert.rejects(configure(env.deps, { project: "widgets", teamKey: TEAM.key, shareNew: "yes" }), /shareNew is true or false/);
+});
+
+test("backfill creates one issue for each existing item a rule covers, and a run cut short never makes a second", async () => {
+  const env = setup();
+  const first = env.ledger.add("First", { parent: "F1", labels: ["linear"] });
+  const second = env.ledger.add("Second", { parent: "F1", labels: ["linear"] });
+  env.ledger.add("No rule covers it", { labels: ["linear"] });
+  env.ledger.add("Not shareable", { parent: "F1" });
+  env.ledger.add("Finished", { parent: "F1", labels: ["linear"], state: "done" });
+  env.ledger.add("Labelled by hand", { parent: "F1", labels: ["linear", "linear:acme-99"] });
+  const linked = env.ledger.add("Linked", { parent: "F1", labels: ["linear"] });
+  env.clock.tick();
+  await configure(env.deps, { project: "widgets", teamKey: TEAM.key, create: [{ feature: "F1", projectId: "lin-project-1" }] });
+  await link(env.deps, "widgets", linked.id, env.linear.add("Linked").identifier);
+  await poll(env);
+  const issues = () => [...env.linear.issues.values()].filter((i) => i.created).map((i) => i.title);
+  assert.deepEqual(issues(), [], "a sync created issues for items that were already there");
+
+  const plan = await backfill(env.deps, "widgets", true);
+  assert.deepEqual(plan.items, [
+    { item: first.id, text: "First", feature: "F1", projectId: "lin-project-1" },
+    { item: second.id, text: "Second", feature: "F1", projectId: "lin-project-1" },
+  ]);
+  assert.deepEqual(issues(), [], "a dry run created issues");
+
+  env.linear.loseNextCreate = true;
+  const cut = await backfill(env.deps, "widgets", false);
+  assert.match(cut.error ?? "", new RegExp(`^${first.id}: `));
+  assert.deepEqual(issues(), ["First"]);
+
+  const resumed = await backfill(env.deps, "widgets", false);
+  assert.equal(resumed.error, undefined);
+  assert.deepEqual(resumed.items.map((i) => i.item), [first.id, second.id]);
+  assert.deepEqual(issues(), ["First", "Second"], "resuming made a second issue");
+  const lost = [...env.linear.issues.values()].find((i) => i.title === "First")!;
+  assert.ok(first.labels.includes(`linear:${lost.identifier.toLowerCase()}`));
+  assert.equal(env.store.link(env.ledger.key, first.id)?.issueId, lost.id);
+
+  assert.deepEqual((await backfill(env.deps, "widgets", false)).items, []);
+  await poll(env);
+  assert.deepEqual(issues(), ["First", "Second"]);
+});
+
+test("a backfill that runs long stops between items and says how many are left", async () => {
+  const env = setup();
+  for (const text of ["One", "Two", "Three"]) env.ledger.add(text, { labels: ["linear"] });
+  env.clock.tick();
+  await configure(env.deps, { project: "widgets", teamKey: TEAM.key, create: [{ feature: "*" }] });
+  env.linear.onCreate = () => env.clock.tick(25);
+  const part = await backfill(env.deps, "widgets", false);
+  assert.deepEqual([part.items.map((i) => i.text), part.remaining], [["One"], 2]);
+  const rest = await backfill(env.deps, "widgets", false);
+  const last = await backfill(env.deps, "widgets", false);
+  assert.deepEqual([...rest.items, ...last.items].map((i) => i.text), ["Two", "Three"]);
+  assert.equal(last.remaining, undefined);
+});
+
+test("a ledger whose pages outgrow the tool result cap is read in smaller pages to its end", async () => {
+  const env = await configured();
+  const long = "a long description ".repeat(60);
+  const items = Array.from({ length: 85 }, (_, n) => env.ledger.add(`Item ${n}`, { description: long }));
+  const issue = env.linear.add("The last one");
+  const last = items[items.length - 1];
+  await link(env.deps, "widgets", last.id, issue.identifier);
+  last.labels.push("linear");
+  last.state = "blocked";
+  const result = await syncProject(env.deps, env.ledger.key, { poll: false });
+  assert.equal(result.error, undefined);
+  assert.equal(env.linear.stateOf(issue), "Waiting", "the item past the first pages was never read");
+  assert.ok(env.ledger.reads.some((limit) => limit < 25), "no page was asked for again smaller");
+
+  env.ledger.add("Too big to read", { description: "x".repeat(20000) });
+  await assert.rejects(syncProject(env.deps, env.ledger.key, { poll: false }), new RegExp(`the ledger item after ${last.id} in .* does not fit in one read`));
 });
 
 test("a ledger change alone does not ask Linear anything", async () => {

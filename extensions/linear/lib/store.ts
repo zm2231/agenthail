@@ -98,6 +98,12 @@ export class Store {
     this.db.prepare(`INSERT OR IGNORE INTO ${this.t.sent} (project, item, kind, key, linear_id) VALUES (?, ?, ?, ?, ?)`).run(project, item, kind, key, linearId);
   }
 
+  // The id an issue for the item was or is being created under, kept from
+  // before Linear is asked until the item is unlinked.
+  pendingIssue(project: string, item: string): string | undefined {
+    return this.db.prepare(`SELECT key FROM ${this.t.sent} WHERE project = ? AND item = ? AND kind = 'create'`).get(project, item)?.key;
+  }
+
   since(project: string): string | undefined {
     return this.db.prepare(`SELECT since FROM ${this.t.cursor} WHERE project = ?`).get(project)?.since;
   }
