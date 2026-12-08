@@ -94,6 +94,22 @@ func TestAReopenedItemNoLongerMatchesOnTheReasonItWasClosedWith(t *testing.T) {
 	}
 }
 
+func TestTheEvalIgnoresATitleEditedInTheSecondTheRepeatWasFiled(t *testing.T) {
+	s := newStore(t)
+	second := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	original := workAt(t, s, second, ledger.WorkRequest{Action: ledger.WorkAdd, Text: "Uploads stall on a slow link"})
+	repeat := workAt(t, s, second, ledger.WorkRequest{Action: ledger.WorkAdd, Text: "Large attachments time out"})
+	title := "Large attachments time out on a slow link"
+	workAt(t, s, second, ledger.WorkRequest{Action: ledger.WorkEdit, ItemID: original, Change: ledger.WorkChange{Text: &title}})
+	board, err := s.Board(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if shown := ledger.SimilarAsOf(board.WorkItems(), repeat, nil, ledger.SimilarLimit); len(shown) != 0 {
+		t.Fatalf("shown = %+v; the title that shares its words was edited after the repeat was filed", shown)
+	}
+}
+
 func TestTheEvalSeesEachItemAsItStoodWhenTheRepeatWasFiled(t *testing.T) {
 	s := newStore(t)
 	day := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)

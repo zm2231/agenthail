@@ -67,11 +67,15 @@ func filedBefore(a, b WorkItem) bool {
 
 // AsOf is the item as it stood just before at. Its title is rebuilt from
 // the timeline; a description or acceptance edited at or after at is left
-// out, since the timeline does not keep what it said before.
+// out, since the timeline does not keep what it said before. Timestamps are
+// whole seconds, so what happened in at's own second counts as after it.
 func (item WorkItem) AsOf(at time.Time) WorkItem {
 	out := item
 	out.Timeline = nil
 	out.State = ""
+	if len(item.Timeline) > 0 && item.Timeline[0].Kind == "created" {
+		out.Text = item.Timeline[0].Text
+	}
 	for _, e := range item.Timeline {
 		if !e.At.Before(at) {
 			if e.Kind == "edit" {
@@ -90,10 +94,7 @@ func (item WorkItem) AsOf(at time.Time) WorkItem {
 		if e.State != "" {
 			out.State = e.State
 		}
-		switch {
-		case e.Kind == "created":
-			out.Text = e.Text
-		case e.Kind == "edit" && strings.HasPrefix(e.Text, "text: "):
+		if e.Kind == "edit" && strings.HasPrefix(e.Text, "text: ") {
 			out.Text = editedTitle.ReplaceAllString(strings.TrimPrefix(e.Text, "text: "), "")
 		}
 	}
@@ -119,7 +120,7 @@ func boardAsOf(items []WorkItem, itemID string) (*Board, WorkItem, bool) {
 			board.workItems[then.ID] = &then
 		}
 	}
-	return board, query.AsOf(at.Add(time.Nanosecond)), true
+	return board, query.AsOf(at), true
 }
 
 func SimilarAsOf(items []WorkItem, itemID string, vectors map[string]float64, limit int) []SimilarItem {
@@ -135,5 +136,10 @@ func VectorPartsAsOf(items []WorkItem, itemID string) []VectorPart {
 	if !ok {
 		return nil
 	}
-	return board.vectorParts()
+	var parts []VectorPart
+	board.eachVectorPart(func(p VectorPart) bool {
+		parts = append(parts, p)
+		return true
+	})
+	return parts
 }

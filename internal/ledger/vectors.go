@@ -17,11 +17,7 @@ type VectorPart struct {
 	ItemID string
 	Part   string
 	Text   string
-}
-
-func (p VectorPart) digest() string {
-	sum := sha256.Sum256([]byte(p.Text))
-	return hex.EncodeToString(sum[:16])
+	digest string
 }
 
 type storedVector struct {
@@ -31,34 +27,60 @@ type storedVector struct {
 
 type vectorCache struct {
 	mu       sync.Mutex
-	projects map[string]map[string]storedVector
+	projects map[string]map[string]map[string]storedVector
 }
 
-func vectorKey(itemID, part string) string { return itemID + "\x00" + part }
-
-func (b *Board) vectorParts() []VectorPart {
-	b.mu.RLock()
-	defer b.mu.RUnlock()
-	var parts []VectorPart
-	for _, item := range b.workItems {
-		if item.State == WorkDeleted {
-			continue
-		}
-		head := strings.Join(nonEmpty(item.Text, item.Description), "\n")
-		parts = append(parts, VectorPart{ItemID: item.ID, Part: "text", Text: head})
-		if item.State.settled() && strings.TrimSpace(item.Reason) != "" {
-			parts = append(parts, VectorPart{ItemID: item.ID, Part: "reason", Text: head + "\n" + item.Reason})
-		}
-		for i, e := range item.Timeline {
-			if (e.Kind == "comment" || e.Kind == "log") && strings.TrimSpace(e.Text) != "" {
-				parts = append(parts, VectorPart{ItemID: item.ID, Part: "note/" + strconv.Itoa(i), Text: e.Text})
-			}
+func (item *WorkItem) vectorParts() []VectorPart {
+	part := func(name, text string) VectorPart {
+		sum := sha256.Sum256([]byte(text))
+		return VectorPart{ItemID: item.ID, Part: name, Text: text, digest: hex.EncodeToString(sum[:16])}
+	}
+	head := strings.Join(nonEmpty(item.Text, item.Description), "\n")
+	parts := []VectorPart{part("text", head)}
+	if item.State.settled() && strings.TrimSpace(item.Reason) != "" {
+		parts = append(parts, part("reason", head+"\n"+item.Reason))
+	}
+	for i, e := range item.Timeline {
+		if (e.Kind == "comment" || e.Kind == "log") && strings.TrimSpace(e.Text) != "" {
+			parts = append(parts, part("note/"+strconv.Itoa(i), e.Text))
 		}
 	}
 	return parts
 }
 
-func (s *Store) loadedVectors(projectKey string) (map[string]storedVector, error) {
+// eachVectorPart calls fn with every text the board's items, all but deleted
+// ones, have now, until fn returns false.
+func (b *Board) eachVectorPart(fn func(VectorPart) bool) {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	for _, item := range b.workItems {
+		if item.State == WorkDeleted {
+			continue
+		}
+		for _, p := range b.similar.of(item).parts {
+			if !fn(p) {
+				return
+			}
+		}
+	}
+}
+
+func (b *Board) hasVectorPart(itemID, part string) bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	item := b.workItems[itemID]
+	if item == nil || item.State == WorkDeleted {
+		return false
+	}
+	for _, p := range b.similar.of(item).parts {
+		if p.Part == part {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Store) loadedVectors(projectKey string) (map[string]map[string]storedVector, error) {
 	if vectors, ok := s.vectors.projects[projectKey]; ok {
 		return vectors, nil
 	}
@@ -67,7 +89,7 @@ func (s *Store) loadedVectors(projectKey string) (map[string]storedVector, error
 		return nil, err
 	}
 	defer rows.Close()
-	vectors := map[string]storedVector{}
+	vectors := map[string]map[string]storedVector{}
 	for rows.Next() {
 		var item, part string
 		var v storedVector
@@ -78,16 +100,23 @@ func (s *Store) loadedVectors(projectKey string) (map[string]storedVector, error
 		if v.vector, err = decodeVector(blob); err != nil {
 			return nil, err
 		}
-		vectors[vectorKey(item, part)] = v
+		storeVector(vectors, item, part, v)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	if s.vectors.projects == nil {
-		s.vectors.projects = map[string]map[string]storedVector{}
+		s.vectors.projects = map[string]map[string]map[string]storedVector{}
 	}
 	s.vectors.projects[projectKey] = vectors
 	return vectors, nil
+}
+
+func storeVector(vectors map[string]map[string]storedVector, item, part string, v storedVector) {
+	if vectors[item] == nil {
+		vectors[item] = map[string]storedVector{}
+	}
+	vectors[item][part] = v
 }
 
 // SyncVectors drops the stored vectors of texts the project's items no
@@ -98,52 +127,49 @@ func (s *Store) SyncVectors(projectKey, model string, limit int) ([]VectorPart, 
 	if err != nil {
 		return nil, err
 	}
-	parts := board.vectorParts()
-	current := make(map[string]bool, len(parts))
-	for _, p := range parts {
-		current[vectorKey(p.ItemID, p.Part)] = true
-	}
 	s.vectors.mu.Lock()
 	defer s.vectors.mu.Unlock()
 	stored, err := s.loadedVectors(projectKey)
 	if err != nil {
 		return nil, err
 	}
-	var gone []string
-	for key := range stored {
-		if !current[key] {
-			gone = append(gone, key)
+	var gone [][2]string
+	for item, parts := range stored {
+		for part := range parts {
+			if !board.hasVectorPart(item, part) {
+				gone = append(gone, [2]string{item, part})
+			}
 		}
 	}
 	if len(gone) > 0 {
 		if err := s.dropVectors(projectKey, gone); err != nil {
 			return nil, err
 		}
-		for _, key := range gone {
-			delete(stored, key)
+		for _, g := range gone {
+			delete(stored[g[0]], g[1])
+			if len(stored[g[0]]) == 0 {
+				delete(stored, g[0])
+			}
 		}
 	}
 	var missing []VectorPart
-	for _, p := range parts {
-		if len(missing) == limit {
-			break
-		}
-		if v, ok := stored[vectorKey(p.ItemID, p.Part)]; !ok || v.model != model || v.digest != p.digest() {
+	board.eachVectorPart(func(p VectorPart) bool {
+		if v, ok := stored[p.ItemID][p.Part]; !ok || v.model != model || v.digest != p.digest {
 			missing = append(missing, p)
 		}
-	}
+		return len(missing) < limit
+	})
 	return missing, nil
 }
 
-func (s *Store) dropVectors(projectKey string, keys []string) error {
+func (s *Store) dropVectors(projectKey string, gone [][2]string) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	for _, key := range keys {
-		item, part, _ := strings.Cut(key, "\x00")
-		if _, err := tx.Exec(`DELETE FROM ledger_vectors WHERE project_key=? AND item_id=? AND part=?`, projectKey, item, part); err != nil {
+	for _, g := range gone {
+		if _, err := tx.Exec(`DELETE FROM ledger_vectors WHERE project_key=? AND item_id=? AND part=?`, projectKey, g[0], g[1]); err != nil {
 			return err
 		}
 	}
@@ -161,7 +187,7 @@ func (s *Store) SaveVectors(projectKey, model string, parts []VectorPart, vector
 	defer tx.Rollback()
 	for i, p := range parts {
 		if _, err := tx.Exec(`INSERT OR REPLACE INTO ledger_vectors(project_key,item_id,part,model,digest,vector) VALUES(?,?,?,?,?,?)`,
-			projectKey, p.ItemID, p.Part, model, p.digest(), encodeVector(vectors[i])); err != nil {
+			projectKey, p.ItemID, p.Part, model, p.digest, encodeVector(vectors[i])); err != nil {
 			return err
 		}
 	}
@@ -175,7 +201,7 @@ func (s *Store) SaveVectors(projectKey, model string, parts []VectorPart, vector
 		return err
 	}
 	for i, p := range parts {
-		stored[vectorKey(p.ItemID, p.Part)] = storedVector{model: model, digest: p.digest(), vector: vectors[i]}
+		storeVector(stored, p.ItemID, p.Part, storedVector{model: model, digest: p.digest, vector: vectors[i]})
 	}
 	return nil
 }
@@ -187,7 +213,6 @@ func (s *Store) VectorScores(projectKey, model string, query []float32) (map[str
 	if err != nil {
 		return nil, err
 	}
-	parts := board.vectorParts()
 	s.vectors.mu.Lock()
 	defer s.vectors.mu.Unlock()
 	stored, err := s.loadedVectors(projectKey)
@@ -195,10 +220,10 @@ func (s *Store) VectorScores(projectKey, model string, query []float32) (map[str
 		return nil, err
 	}
 	scores := map[string]float64{}
-	for _, p := range parts {
-		v, ok := stored[vectorKey(p.ItemID, p.Part)]
-		if !ok || v.model != model || len(v.vector) != len(query) || v.digest != p.digest() {
-			continue
+	board.eachVectorPart(func(p VectorPart) bool {
+		v, ok := stored[p.ItemID][p.Part]
+		if !ok || v.model != model || len(v.vector) != len(query) || v.digest != p.digest {
+			return true
 		}
 		var dot float64
 		for i, x := range v.vector {
@@ -207,7 +232,8 @@ func (s *Store) VectorScores(projectKey, model string, query []float32) (map[str
 		if best, ok := scores[p.ItemID]; !ok || dot > best {
 			scores[p.ItemID] = dot
 		}
-	}
+		return true
+	})
 	return scores, nil
 }
 

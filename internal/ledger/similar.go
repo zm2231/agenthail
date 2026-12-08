@@ -87,8 +87,9 @@ type similarDoc struct {
 	length int
 }
 
-// similarIndex keeps each item's stemmed terms until its text, state, reason
-// or notes change, so an add stems only the items that changed since the last.
+// similarIndex keeps each item's stemmed terms and embedded texts until its
+// text, state, reason or notes change, so an add redoes only the items that
+// changed since the last.
 type similarIndex struct {
 	mu    sync.Mutex
 	terms map[string]similarTerms
@@ -100,6 +101,7 @@ type similarTerms struct {
 	entries                   int
 	terms                     map[string]int
 	length                    int
+	parts                     []VectorPart
 }
 
 func (x *similarIndex) of(item *WorkItem) similarTerms {
@@ -112,7 +114,7 @@ func (x *similarIndex) of(item *WorkItem) similarTerms {
 	}
 	tokens := similarTokens(item.similarText())
 	cached = similarTerms{text: item.Text, description: item.Description, reason: item.Reason, state: item.State, entries: len(item.Timeline),
-		terms: make(map[string]int, len(tokens)), length: len(tokens)}
+		terms: make(map[string]int, len(tokens)), length: len(tokens), parts: item.vectorParts()}
 	for _, t := range tokens {
 		cached.terms[t]++
 	}
