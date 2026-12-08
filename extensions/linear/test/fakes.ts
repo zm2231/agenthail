@@ -8,6 +8,7 @@ export const TEAM = { id: "team-1", key: "ACME" };
 
 export const STATES: { id: string; name: string; type: string }[] = [
   { id: "s-backlog", name: "Backlog", type: "backlog" },
+  { id: "s-bugreview", name: "Bug Review", type: "unstarted" },
   { id: "s-todo", name: "Todo", type: "unstarted" },
   { id: "s-ready", name: "Ready", type: "unstarted" },
   { id: "s-progress", name: "In Progress", type: "started" },
@@ -28,11 +29,13 @@ type FakeIssue = {
   updatedAt: string;
   comments: { id: string; body: string; createdAt: string; user: { name: string } }[];
   attachments: { url: string; title: string }[];
+  labels: string[];
 };
 
 export class FakeLinear {
   issues = new Map<string, FakeIssue>();
   calls: string[] = [];
+  bodies: string[] = [];
   key = "lin_api_fixture";
   clock: () => Date;
   private next = 1;
@@ -43,7 +46,7 @@ export class FakeLinear {
 
   add(title: string, stateName = "Todo"): FakeIssue {
     const n = this.next++;
-    const issue: FakeIssue = { id: `issue-${n}`, identifier: `${TEAM.key}-${n}`, title, description: `About ${title}`, stateId: STATES.find((s) => s.name === stateName)!.id, updatedAt: this.clock().toISOString(), comments: [], attachments: [] };
+    const issue: FakeIssue = { id: `issue-${n}`, identifier: `${TEAM.key}-${n}`, title, description: `About ${title}`, stateId: STATES.find((s) => s.name === stateName)!.id, updatedAt: this.clock().toISOString(), comments: [], attachments: [], labels: [] };
     this.issues.set(issue.id, issue);
     return issue;
   }
@@ -76,6 +79,7 @@ export class FakeLinear {
     return {
       id: issue.id, identifier: issue.identifier, title: issue.title, description: issue.description, url: `https://linear.app/acme/issue/${issue.identifier}/x`,
       updatedAt: issue.updatedAt, team: { id: TEAM.id }, state: STATES.find((s) => s.id === issue.stateId),
+      labels: { nodes: issue.labels.map((name) => ({ name })) },
       comments: this.commentPage(issue, 0),
     };
   }
@@ -93,6 +97,7 @@ export class FakeLinear {
     if (path !== "/graphql" || init.method !== "POST") throw new Error(`unexpected ${init.method} ${path}`);
     const { operationName: op, variables: v } = init.body;
     this.calls.push(op);
+    this.bodies.push(JSON.stringify(init.body));
     const ok = (data: unknown) => ({ status: 200, ok: true, json: () => ({ data }), text: () => "" });
     const team = { id: TEAM.id, key: TEAM.key, states: { nodes: this.states } };
     switch (op) {

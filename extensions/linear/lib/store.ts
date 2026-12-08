@@ -11,6 +11,7 @@ export type Link = {
   lastLedger: string;
   lastLinear: string;
   diverged: string;
+  profile: string;
 };
 
 export type Saved = { config: ProjectConfig; states: LinearState[] };
@@ -28,7 +29,7 @@ export class Store {
     this.t = { config: table("config"), links: table("links"), sent: table("sent"), cursor: table("cursor"), activity: table("activity") };
     db.exec(`CREATE TABLE IF NOT EXISTS ${this.t.config} (project TEXT PRIMARY KEY, config TEXT NOT NULL, states TEXT NOT NULL)`);
     db.exec(`CREATE TABLE IF NOT EXISTS ${this.t.links} (project TEXT NOT NULL, item TEXT NOT NULL, issue_id TEXT NOT NULL, identifier TEXT NOT NULL, url TEXT NOT NULL,
-      linked_at TEXT NOT NULL, last_ledger TEXT NOT NULL DEFAULT '', last_linear TEXT NOT NULL DEFAULT '', diverged TEXT NOT NULL DEFAULT '',
+      linked_at TEXT NOT NULL, last_ledger TEXT NOT NULL DEFAULT '', last_linear TEXT NOT NULL DEFAULT '', diverged TEXT NOT NULL DEFAULT '', profile TEXT NOT NULL DEFAULT '',
       PRIMARY KEY (project, item), UNIQUE (project, issue_id))`);
     db.exec(`CREATE TABLE IF NOT EXISTS ${this.t.sent} (project TEXT NOT NULL, item TEXT NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL, linear_id TEXT NOT NULL DEFAULT '',
       PRIMARY KEY (project, item, kind, key))`);
@@ -71,13 +72,13 @@ export class Store {
   }
 
   addLink(link: Link): void {
-    this.db.prepare(`INSERT INTO ${this.t.links} (project, item, issue_id, identifier, url, linked_at, last_ledger, last_linear, diverged) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(link.project, link.item, link.issueId, link.identifier, link.url, link.linkedAt, link.lastLedger, link.lastLinear, link.diverged);
+    this.db.prepare(`INSERT INTO ${this.t.links} (project, item, issue_id, identifier, url, linked_at, last_ledger, last_linear, diverged, profile) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(link.project, link.item, link.issueId, link.identifier, link.url, link.linkedAt, link.lastLedger, link.lastLinear, link.diverged, link.profile);
   }
 
   updateLink(link: Link): void {
-    this.db.prepare(`UPDATE ${this.t.links} SET last_ledger = ?, last_linear = ?, diverged = ? WHERE project = ? AND item = ?`)
-      .run(link.lastLedger, link.lastLinear, link.diverged, link.project, link.item);
+    this.db.prepare(`UPDATE ${this.t.links} SET last_ledger = ?, last_linear = ?, diverged = ?, profile = ? WHERE project = ? AND item = ?`)
+      .run(link.lastLedger, link.lastLinear, link.diverged, link.profile, link.project, link.item);
   }
 
   removeLink(project: string, item: string): void {
@@ -126,5 +127,6 @@ function linkOf(row: any): Link {
     lastLedger: row.last_ledger,
     lastLinear: row.last_linear,
     diverged: row.diverged,
+    profile: row.profile,
   };
 }

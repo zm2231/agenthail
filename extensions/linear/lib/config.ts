@@ -11,6 +11,15 @@ export type Winner = "ledger" | "linear";
 
 export type CreateRule = { feature: string; teamId?: string; projectId?: string };
 
+export type Rules = { outbound: OutboundRule[]; inbound: InboundRule[] };
+
+// A profile maps the items carrying its label. A direction it leaves out
+// follows the project's rules; linearLabels name the Linear labels that give
+// an imported issue the profile.
+export type Profile = Partial<Rules> & { label: string; linearLabels: string[] };
+
+export type Mapping = Rules & { profile: string };
+
 export type ProjectConfig = {
   project: string;
   teamId: string;
@@ -20,6 +29,7 @@ export type ProjectConfig = {
   outbound: OutboundRule[];
   inbound: InboundRule[];
   create: CreateRule[];
+  profiles: Profile[];
 };
 
 // Linear's own default workflow. A team with its own states names them in
@@ -56,6 +66,21 @@ function place(raw: any, where: string): Place {
   return phase ? { state, phase } : { state };
 }
 
+function word(raw: unknown, where: string): string {
+  const label = text(raw).toLowerCase();
+  if (!label || /[\s,]/.test(label) || label.startsWith("linear:")) throw new Error(`${where} is one word, not linear:<id>`);
+  return label;
+}
+
+function uniqueInbound(inbound: InboundRule[], where: string) {
+  const seen = new Set<string>();
+  for (const rule of inbound) {
+    const key = rule.linear.toLowerCase();
+    if (seen.has(key)) throw new Error(`${where} names ${rule.linear} twice`);
+    seen.add(key);
+  }
+}
+
 function rules(raw: unknown, where: string, fallback: OutboundRule[]): OutboundRule[] {
   if (raw === undefined || raw === null) return fallback.map((rule) => ({ ...rule }));
   if (!Array.isArray(raw)) throw new Error(`${where} is a list of rules`);
@@ -74,16 +99,28 @@ export function normalizeConfig(raw: any): ProjectConfig {
   if (!teamId && !teamKey) throw new Error("name the Linear team by key or id");
   const winner = raw?.winner === "linear" ? "linear" : raw?.winner === undefined || raw?.winner === "ledger" ? "ledger" : null;
   if (!winner) throw new Error("winner is ledger or linear");
-  const label = (text(raw?.label) || DEFAULT_LABEL).toLowerCase();
-  if (label.includes(",") || label.startsWith("linear:")) throw new Error("the shareable label is one word, not linear:<id>");
+  const label = word(text(raw?.label) || DEFAULT_LABEL, "the shareable label");
   const outbound = rules(raw?.outbound, "outbound", DEFAULT_OUTBOUND);
   const inbound = rules(raw?.inbound, "inbound", DEFAULT_INBOUND);
-  const seen = new Set<string>();
-  for (const rule of inbound) {
-    const key = rule.linear.toLowerCase();
-    if (seen.has(key)) throw new Error(`inbound names ${rule.linear} twice`);
-    seen.add(key);
-  }
+  uniqueInbound(inbound, "inbound");
+  if (raw?.profiles != null && !Array.isArray(raw.profiles)) throw new Error("profiles is a list");
+  const labels = new Set<string>();
+  const profiles: Profile[] = (raw?.profiles ?? []).map((p: any, i: number) => {
+    const where = `profiles[${i}]`;
+    const name = word(p?.label, `${where}.label`);
+    if (name === label) throw new Error(`${where}: ${name} is the shareable label`);
+    if (labels.has(name)) throw new Error(`profiles name ${name} twice`);
+    labels.add(name);
+    if (p?.outbound == null && p?.inbound == null) throw new Error(`${where}: give outbound or inbound rules`);
+    if (p?.linearLabels != null && !Array.isArray(p.linearLabels)) throw new Error(`${where}.linearLabels is a list`);
+    const profile: Profile = { label: name, linearLabels: (p?.linearLabels ?? []).map(text).filter(Boolean) };
+    if (p?.outbound != null) profile.outbound = rules(p.outbound, `${where}.outbound`, []);
+    if (p?.inbound != null) {
+      profile.inbound = rules(p.inbound, `${where}.inbound`, []);
+      uniqueInbound(profile.inbound, `${where}.inbound`);
+    }
+    return profile;
+  });
   const create = (Array.isArray(raw?.create) ? raw.create : []).map((rule: any, i: number) => {
     const feature = text(rule?.feature);
     if (!feature) throw new Error(`create[${i}]: name the feature item`);
@@ -92,15 +129,25 @@ export function normalizeConfig(raw: any): ProjectConfig {
     if (text(rule?.projectId)) out.projectId = text(rule.projectId);
     return out;
   });
-  return { project, teamId, teamKey, label, winner, outbound, inbound, create };
+  return { project, teamId, teamKey, label, winner, outbound, inbound, create, profiles };
 }
 
-export function linearFor(config: ProjectConfig, at: Place): string | undefined {
+export function mappingFor(config: ProjectConfig, labels: string[]): Mapping {
+  const profile = config.profiles.find((p) => labels.includes(p.label));
+  return { profile: profile?.label ?? "", outbound: profile?.outbound ?? config.outbound, inbound: profile?.inbound ?? config.inbound };
+}
+
+export function profileForIssue(config: ProjectConfig, linearLabels: string[]): Profile | undefined {
+  const names = new Set(linearLabels.map((l) => l.toLowerCase()));
+  return config.profiles.find((p) => p.linearLabels.some((l) => names.has(l.toLowerCase())));
+}
+
+export function linearFor(config: Rules, at: Place): string | undefined {
   const exact = config.outbound.find((rule) => rule.state === at.state && rule.phase && rule.phase === at.phase);
   return (exact ?? config.outbound.find((rule) => rule.state === at.state && !rule.phase))?.linear;
 }
 
-export function placeFor(config: ProjectConfig, linear: string): Place | undefined {
+export function placeFor(config: Rules, linear: string): Place | undefined {
   const rule = config.inbound.find((r) => r.linear.toLowerCase() === linear.toLowerCase());
   if (!rule) return undefined;
   return rule.phase ? { state: rule.state, phase: rule.phase } : { state: rule.state };

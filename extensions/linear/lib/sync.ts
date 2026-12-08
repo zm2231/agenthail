@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { linearFor, linkLabel, normalizeConfig, placeFor, placeKey, samePlace, type Place, type ProjectConfig } from "./config.ts";
+import { linearFor, linkLabel, mappingFor, normalizeConfig, placeFor, placeKey, profileForIssue, samePlace, type Place, type ProjectConfig } from "./config.ts";
 import { placeOf, type Item, type Ledger } from "./ledger.ts";
 import { issueRef, type Linear, type LinearIssue, type LinearState } from "./linear.ts";
 import type { Link, Store } from "./store.ts";
@@ -77,7 +77,8 @@ export async function configure(deps: Deps, raw: unknown): Promise<{ config: Pro
   const given = raw as { outbound?: unknown; inbound?: unknown };
   if (given?.outbound == null) config.outbound = config.outbound.filter(known);
   if (given?.inbound == null) config.inbound = config.inbound.filter(known);
-  for (const rule of [...config.outbound, ...config.inbound]) {
+  const profileRules = config.profiles.flatMap((p) => [...(p.outbound ?? []), ...(p.inbound ?? [])]);
+  for (const rule of [...config.outbound, ...config.inbound, ...profileRules]) {
     if (!names.has(rule.linear.toLowerCase())) throw new SyncError("invalid", `team ${team.key} has no state ${rule.linear}; it has ${team.states.map((s) => s.name).join(", ")}`);
   }
   deps.store.saveConfig(config, team.states);
@@ -118,7 +119,7 @@ export async function link(deps: Deps, project: string, itemId: string, ref: str
   if (existing) throw new SyncError("conflict", `${item.id} is already linked to ${existing.identifier}`);
   await deps.ledger.work(project, { action: "edit", itemId: item.id, change: { addLabels: [linkLabel(issue.identifier)] } });
   await deps.ledger.work(project, { action: "comment", itemId: item.id, text: `Linked to Linear ${issue.identifier}` });
-  const linked: Link = { project, item: item.id, issueId: issue.id, identifier: issue.identifier, url: issue.url, linkedAt: deps.now().toISOString(), lastLedger: "", lastLinear: "", diverged: "" };
+  const linked: Link = { project, item: item.id, issueId: issue.id, identifier: issue.identifier, url: issue.url, linkedAt: deps.now().toISOString(), lastLedger: "", lastLinear: "", diverged: "", profile: "" };
   deps.store.addLink(linked);
   deps.store.note(project, item.id, `Linked to ${issue.identifier}`);
   const fresh = (await deps.ledger.item(project, item.id))!;
@@ -132,9 +133,11 @@ export async function importIssue(deps: Deps, project: string, ref: string, pare
   const { config, states } = saved(deps, project);
   const issue = await issueFor(deps, ref);
   checkUnlinked(deps, project, issue, config.teamId);
-  const id = await deps.ledger.add(project, { text: issue.title, description: issue.description, labels: [config.label, linkLabel(issue.identifier)], parent });
+  const profile = profileForIssue(config, issue.labels)?.label;
+  const labels = [config.label, linkLabel(issue.identifier), ...(profile ? [profile] : [])];
+  const id = await deps.ledger.add(project, { text: issue.title, description: issue.description, labels, parent });
   await deps.ledger.work(project, { action: "comment", itemId: id, text: `Imported from Linear ${issue.identifier}` });
-  const linked: Link = { project, item: id, issueId: issue.id, identifier: issue.identifier, url: issue.url, linkedAt: deps.now().toISOString(), lastLedger: "open", lastLinear: "", diverged: "" };
+  const linked: Link = { project, item: id, issueId: issue.id, identifier: issue.identifier, url: issue.url, linkedAt: deps.now().toISOString(), lastLedger: "open", lastLinear: "", diverged: "", profile: profile ?? "" };
   deps.store.addLink(linked);
   deps.store.note(project, id, `Imported ${issue.identifier}`);
   const item = (await deps.ledger.item(project, id))!;
@@ -161,8 +164,8 @@ function commentKey(at: string, actor: string, text: string): string {
   return `${at}|${actor}|${crypto.createHash("sha256").update(text).digest("hex").slice(0, 16)}`;
 }
 
-export function ledgerRef(project: string, item: string): string {
-  return `https://agenthail.invalid/ledger/${encodeURIComponent(project)}/${encodeURIComponent(item)}`;
+export function ledgerRef(item: string): string {
+  return `https://agenthail.invalid/ledger/${encodeURIComponent(item)}`;
 }
 
 // What was said before the link, or while the item was not shareable, stays
@@ -188,17 +191,20 @@ async function diverge(deps: Deps, linked: Link, reason: string) {
 // issue is null when Linear has not changed it since the last poll.
 export async function syncLink(deps: Deps, config: ProjectConfig, states: LinearState[], linked: Link, item: Item, issue: LinearIssue | null): Promise<void> {
   const shareable = item.labels.includes(config.label);
+  const mapping = mappingFor(config, item.labels);
   let linearId = issue?.state.id ?? linked.lastLinear;
   const linearName = states.find((s) => s.id === linearId)?.name ?? issue?.state.name ?? "";
-  const ledgerMoved = placeKey(placeOf(item)) !== linked.lastLedger;
+  const remapped = mapping.profile !== linked.profile;
+  const ledgerMoved = remapped || placeKey(placeOf(item)) !== linked.lastLedger;
   const linearMoved = linearId !== linked.lastLinear;
-  const wanted = linearName ? placeFor(config, linearName) : undefined;
+  const wanted = linearName ? placeFor(mapping, linearName) : undefined;
+  if (remapped && linked.lastLedger) deps.store.note(linked.project, linked.item, mapping.profile ? `Maps by the ${mapping.profile} rules` : "Maps by the project's rules");
   let current = item;
 
   if (wanted && samePlace(placeOf(item), wanted)) {
     linked.diverged = "";
   } else if (ledgerMoved && (!linearMoved || config.winner === "ledger")) {
-    const name = linearFor(config, placeOf(item));
+    const name = linearFor(mapping, placeOf(item));
     const target = name ? stateNamed(states, name) : undefined;
     if (shareable && target && target.id !== linearId) {
       await deps.linear.setState(linked.issueId, target.id);
@@ -233,7 +239,7 @@ export async function syncLink(deps: Deps, config: ProjectConfig, states: Linear
   if (!shareable) keepLedgerComments(deps, linked, current);
   if (shareable) {
     if (!deps.store.wasSent(linked.project, linked.item, "ref", "ledger")) {
-      await deps.linear.attach(linked.issueId, ledgerRef(linked.project, linked.item), `Agenthail ${linked.item}`);
+      await deps.linear.attach(linked.issueId, ledgerRef(linked.item), `Agenthail ${linked.item}`);
       deps.store.markSent(linked.project, linked.item, "ref", "ledger");
     }
     for (const entry of current.timeline) {
@@ -253,6 +259,7 @@ export async function syncLink(deps: Deps, config: ProjectConfig, states: Linear
   }
   linked.lastLedger = placeKey(placeOf(current));
   linked.lastLinear = linearId;
+  linked.profile = mapping.profile;
   deps.store.updateLink(linked);
 }
 
@@ -262,7 +269,7 @@ async function createFor(deps: Deps, config: ProjectConfig, states: LinearState[
   const issue = await deps.linear.create({ teamId: rule.teamId || config.teamId, ...(rule.projectId ? { projectId: rule.projectId } : {}), title: item.text, description: item.description });
   await deps.ledger.work(config.project, { action: "edit", itemId: item.id, change: { addLabels: [linkLabel(issue.identifier)] } });
   await deps.ledger.work(config.project, { action: "comment", itemId: item.id, text: `Created Linear ${issue.identifier}` });
-  const linked: Link = { project: config.project, item: item.id, issueId: issue.id, identifier: issue.identifier, url: issue.url, linkedAt: deps.now().toISOString(), lastLedger: "", lastLinear: issue.state.id, diverged: "" };
+  const linked: Link = { project: config.project, item: item.id, issueId: issue.id, identifier: issue.identifier, url: issue.url, linkedAt: deps.now().toISOString(), lastLedger: "", lastLinear: issue.state.id, diverged: "", profile: "" };
   deps.store.addLink(linked);
   deps.store.note(config.project, item.id, `Created ${issue.identifier}`);
   const fresh = (await deps.ledger.item(config.project, item.id)) ?? item;
