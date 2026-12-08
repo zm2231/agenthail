@@ -117,6 +117,8 @@ type WorkRequest struct {
 	Proof       *ProofWrite    `json:"proof,omitempty"`
 	Brief       *Brief         `json:"brief,omitempty"`
 	Submits     map[string]int `json:"submits,omitempty"`
+	// ConfirmNew is an agent's word that an add is not a repeat of the similar items it was shown.
+	ConfirmNew bool `json:"confirmNew,omitempty"`
 	// AsLead is a write by the project's lead on an item it does not hold; the daemon refuses it from anyone else before the ledger sees it.
 	AsLead bool `json:"asLead,omitempty"`
 	// ByLead marks an asLead write by the project's lead itself, not a session
@@ -129,10 +131,11 @@ type WorkRequest struct {
 }
 
 type WorkResult struct {
-	Item     WorkItem   `json:"item"`
-	Items    []WorkItem `json:"items,omitempty"`
-	Readback string     `json:"readback"`
-	Guidance string     `json:"guidance,omitempty"`
+	Item     WorkItem      `json:"item"`
+	Items    []WorkItem    `json:"items,omitempty"`
+	Readback string        `json:"readback"`
+	Guidance string        `json:"guidance,omitempty"`
+	Similar  []SimilarItem `json:"similar,omitempty"`
 }
 
 type WorkDepPayload struct {

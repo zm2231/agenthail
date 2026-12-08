@@ -38,6 +38,7 @@ func (d *Daemon) attachLedger(reg *registry.Registry) {
 		d.wakeLedgerAsks(key)
 		d.republishHeldWork()
 		d.decisions.poke()
+		d.embedder.poke(key)
 	})
 	d.ledger.OnRecord(d.wakeLedgerOwner)
 }
@@ -217,11 +218,20 @@ func (d *Daemon) apiLedgerWorkHandler(w http.ResponseWriter, r *http.Request) {
 	if to := strings.TrimSpace(req.Handoff.To); to != "" && !d.knownLedgerSession(w, r, to) {
 		return
 	}
+	var similar []ledger.SimilarItem
+	if req.Action == ledger.WorkAdd {
+		var hold bool
+		if similar, hold = d.similarToAdd(r.Context(), req); hold {
+			writeAPIError(w, http.StatusConflict, "similar_items", similarHoldMessage(similar))
+			return
+		}
+	}
 	result, err := d.ledgerStore().Work(req, time.Now())
 	if err != nil {
 		writeLedgerError(w, err)
 		return
 	}
+	result.Similar = similar
 	writeDashboardJSON(w, http.StatusOK, result)
 }
 
