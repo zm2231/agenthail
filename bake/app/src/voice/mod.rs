@@ -262,7 +262,7 @@ impl Win {
             return false;
         }
         let Ok(peer) = self.peer.clone() else { return false };
-        if !self.slot.in_window() {
+        if !crate::hold::in_window(&self.slot) {
             let effects = self.call.setup(Setup::Window, self.clock);
             let said = !effects.is_empty();
             self.run(effects);
