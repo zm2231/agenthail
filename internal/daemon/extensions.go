@@ -488,6 +488,7 @@ type extensionView struct {
 	Jobs         map[string]*extensionJobState `json:"jobs,omitempty"`
 	EventError   string                        `json:"lastEventError,omitempty"`
 	Mounts       []mountState                  `json:"mounts,omitempty"`
+	Ledgers      []string                      `json:"ledgers,omitempty"`
 	ApprovalAsk  *extensionApprovalAsk         `json:"approvalAsk,omitempty"`
 }
 
@@ -586,6 +587,11 @@ func (d *Daemon) extensionsView() extensionsView {
 		}
 		if ask, ok := approvalAsks[loaded.ext.ID]; ok {
 			item.ApprovalAsk = &ask
+		}
+		if slices.Contains(loaded.held, extension.LedgerCapability) {
+			if grant, err := r.approvals.Granted(loaded.ext.ID); err == nil {
+				item.Ledgers = grant.Ledgers
+			}
 		}
 		item.Mounts = mounts[loaded.ext.ID]
 		for i := range item.Mounts {

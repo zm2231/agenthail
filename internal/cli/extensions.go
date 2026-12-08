@@ -16,7 +16,7 @@ import (
 	"github.com/zm2231/agenthail/internal/surface"
 )
 
-const extensionsUsage = "usage: agenthail extensions [list] | build \"<what it should do>\" [--agent claude|codex] | call <id> <action> [--input <json>] | run <id> <job> | approve <id> | reload | history [<id>] | undo <rev> | key <id> <mount> (--key-file <path> | --key-env <name> | --keychain-service <service> --keychain-account <account> | --key-command -- <argv...> | --clear), each with [--json]"
+const extensionsUsage = "usage: agenthail extensions [list] | build \"<what it should do>\" [--agent claude|codex] | call <id> <action> [--input <json>] | run <id> <job> | approve <id> | ledgers <id> +<project> -<project> ... | reload | history [<id>] | undo <rev> | key <id> <mount> (--key-file <path> | --key-env <name> | --keychain-service <service> --keychain-account <account> | --key-command -- <argv...> | --clear), each with [--json]"
 
 type extensionsListView struct {
 	Host       string `json:"host"`
@@ -33,6 +33,7 @@ type extensionsListView struct {
 			Error     string `json:"error"`
 		} `json:"page"`
 		Capabilities []string `json:"capabilities"`
+		Ledgers      []string `json:"ledgers"`
 		Pending      []string `json:"pendingCapabilities"`
 		Actions      []string `json:"actions"`
 		Tools        []string `json:"tools"`
@@ -79,7 +80,7 @@ func (a *App) cmdExtensions(args []string) error {
 	}
 	asJSON := hasFlag(args, "--json")
 	caller := ""
-	if a.agentEnvironment() && (sub == "approve" || sub == "key" || sub == "call" || sub == "run") {
+	if a.agentEnvironment() && (sub == "approve" || sub == "key" || sub == "ledgers" || sub == "call" || sub == "run") {
 		if caller, err = a.agentCaller(ctx); err != nil {
 			return err
 		}
@@ -113,6 +114,19 @@ func (a *App) cmdExtensions(args []string) error {
 		data, _, err = client.call(ctx, http.MethodPost, "/api/v1/extensions", nil, map[string]any{"action": "reload"}, nil)
 	case sub == "approve" && len(positional) == 2:
 		data, _, err = client.call(ctx, http.MethodPost, "/api/v1/extensions", nil, map[string]any{"action": "approve", "id": positional[1], "sessionId": caller}, nil)
+	case sub == "ledgers" && len(positional) >= 3:
+		add, remove := []string{}, []string{}
+		for _, change := range positional[2:] {
+			switch {
+			case strings.HasPrefix(change, "+") && len(change) > 1:
+				add = append(add, change[1:])
+			case strings.HasPrefix(change, "-") && len(change) > 1:
+				remove = append(remove, change[1:])
+			default:
+				return errors.New(extensionsUsage)
+			}
+		}
+		data, _, err = client.call(ctx, http.MethodPost, "/api/v1/extensions", nil, map[string]any{"action": "ledgers", "id": positional[1], "add": add, "remove": remove, "sessionId": caller}, nil)
 	case sub == "history" && len(positional) <= 2:
 		query := url.Values{}
 		if len(positional) == 2 {
@@ -185,6 +199,9 @@ func describeExtensions(view extensionsListView) string {
 		}
 		if len(ext.Capabilities) > 0 {
 			fmt.Fprintf(&out, "  holds: %s\n", strings.Join(ext.Capabilities, ", "))
+		}
+		if len(ext.Ledgers) > 0 {
+			fmt.Fprintf(&out, "  ledgers: %s\n", strings.Join(ext.Ledgers, ", "))
 		}
 		if len(ext.Pending) > 0 {
 			fmt.Fprintf(&out, "  waits for approval: %s (agenthail extensions approve %s)\n", strings.Join(ext.Pending, ", "), ext.ID)

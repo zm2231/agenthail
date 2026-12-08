@@ -24,7 +24,11 @@ type Approvals struct {
 type Grant struct {
 	Capabilities []string              `json:"capabilities,omitempty"`
 	Mounts       map[string]MountGrant `json:"mounts,omitempty"`
+	// Kept across approvals only while the manifest still declares ledger.
+	Ledgers []string `json:"ledgers,omitempty"`
 }
+
+const LedgerCapability = "ledger"
 
 // Key names where the key is kept, never the key itself.
 type MountGrant struct {
@@ -83,6 +87,9 @@ func (a *Approvals) Grant(id string, manifest Manifest) error {
 	}
 	previous := granted[id]
 	next := Grant{Capabilities: slices.Sorted(slices.Values(manifest.Capabilities))}
+	if slices.Contains(next.Capabilities, LedgerCapability) {
+		next.Ledgers = previous.Ledgers
+	}
 	for _, mount := range manifest.Mounts {
 		if next.Mounts == nil {
 			next.Mounts = map[string]MountGrant{}
@@ -113,6 +120,31 @@ func (a *Approvals) SetKey(id string, mount Mount, key *proxyacct.KeyRef) error 
 	grant.Mounts[mount.Name] = current
 	granted[id] = grant
 	return a.write(granted)
+}
+
+func (a *Approvals) SetLedgers(id string, add, remove []string) (Grant, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	granted, err := a.read()
+	if err != nil {
+		return Grant{}, err
+	}
+	grant := granted[id]
+	if !slices.Contains(grant.Capabilities, LedgerCapability) {
+		return Grant{}, fmt.Errorf("approve extension %s's %s capability first", id, LedgerCapability)
+	}
+	ledgers := slices.DeleteFunc(append(slices.Clone(grant.Ledgers), add...), func(key string) bool { return slices.Contains(remove, key) })
+	slices.Sort(ledgers)
+	grant.Ledgers = slices.Compact(ledgers)
+	if len(grant.Ledgers) == 0 {
+		grant.Ledgers = nil
+	}
+	granted[id] = grant
+	return grant, a.write(granted)
+}
+
+func (g Grant) ReachesLedger(key string) bool {
+	return key != "" && slices.Contains(g.Capabilities, LedgerCapability) && slices.Contains(g.Ledgers, key)
 }
 
 func (a *Approvals) Forget(id string) error {

@@ -50,7 +50,8 @@ function. Register everything while it runs.
 
 Capabilities: `read.all` (read every session, receive events), `control.all`
 (send to any session), `requests.answer` (answer approvals and questions), `tools` (offer tools to
-agent sessions).
+agent sessions), `ledger` (read and record work in the projects the person grants with
+`agenthail extensions ledgers <id> +<project>`; every call names its `project`).
 Declare only what the extension uses.
 
 ## The page
