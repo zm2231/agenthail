@@ -897,6 +897,15 @@ CREATE TABLE IF NOT EXISTS ledger_grants (
 	PRIMARY KEY (project_key, session_id)
 );
 CREATE INDEX IF NOT EXISTS ledger_grants_session ON ledger_grants(session_id);
+CREATE TABLE IF NOT EXISTS ledger_vectors (
+	project_key TEXT NOT NULL,
+	item_id TEXT NOT NULL,
+	part TEXT NOT NULL,
+	model TEXT NOT NULL,
+	digest TEXT NOT NULL,
+	vector BLOB NOT NULL,
+	PRIMARY KEY(project_key, item_id, part)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS removed_project_ledgers (
 	workspace_root TEXT PRIMARY KEY,
 	project_id TEXT NOT NULL,

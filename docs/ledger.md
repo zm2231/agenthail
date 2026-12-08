@@ -226,6 +226,27 @@ Every command that takes an item also takes an imported item's td id, with or wi
 
 Comments and logs stay on the item when the clause above it is cut, and they survive a rebuild. When the person's words behind a clause are retracted, asked work added under that clause goes with them, notes included, and the board lists it among the retractions; found work that was linked to the clause goes back to found.
 
+### Repeats on add
+
+Every add, from `ledger add`, `agenthail_ledger_write` or another host, answers with the five past items closest to the new one, in any state but deleted, so a repeat of earlier work, including work closed as `wontfix` or `duplicate`, is seen when it is filed. Each shows its id, state and, once done or closed, its reason (`similar` in JSON and over MCP):
+
+```
+Similar items already filed:
+  proj-W12  closed  0.83  Large uploads stall on a slow link
+      wontfix: uploads move to the resumable client
+```
+
+Items are matched on their title, description, close reason, comments and logs, so an item whose title names a symptom is still found by the cause recorded in its notes. Keyword matching with stemming always runs. With an embeddings endpoint configured, matching also compares meaning, and the number after the state is that similarity, from 0 to 1. The endpoint is any OpenAI-compatible `/v1/embeddings` service, named in `~/.agenthail/config.json`:
+
+```json
+{"ledgerEmbeddings": {"url": "http://192.0.2.10:8100", "model": "example-embed", "holdAbove": 0.80}}
+```
+
+- **Holding an agent's add.** When an agent's add is at least `holdAbove` (default 0.80) similar to a past item, it is not added. The agent is shown the matches and either sends the same add again with `confirmNew: true` (`ledger add --confirm-new`), or comments on or links the item it repeats. A step added under `--parent` is never held for resembling its parent or the parent's other steps. The person's adds and an extension's are never held, and without an endpoint, or while it fails, matches are only shown.
+- **Cost.** The daemon embeds each item's texts in the background as they are written, for the ledgers this host keeps, and stores the vectors, so an add makes one embeddings call, for its own text, and waits at most 3 seconds for it. Changing `model` embeds everything again. The first run embeds the whole ledger; on a ledger of about 1,000 items with 3,500 comments and logs that is a few minutes.
+
+`go run ./cmd/similar-eval -items <file>` measures the matching on a real ledger: it reads `agenthail ledger list --all --limit 0 --json` output, takes every item closed as a duplicate of an earlier one, and reports how often the earlier one is among the five shown when the repeat was filed, with only what existed then. `-url` and `-model` add the embeddings and report how many adds each threshold would hold; `-cases` adds repeats the ledger did not record.
+
 ### Parking work
 
 Work that should wait for another day is *parked*, with why. A parked item has no assignee, is not offered by `ready` or `next`, and cannot be claimed until it is unparked. Items that depend on it keep waiting. A clause whose unfinished work is all parked does not hold its owner at the end of a turn.

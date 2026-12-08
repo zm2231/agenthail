@@ -25,11 +25,14 @@ const ledgerHelp = `Intent ledger (agenthail ledger <command>; agenthail ledger 
                                  it answered; --context N adds the N turns before and after it, read from the
                                  session's journal on the host that captured it (other hosts refuse)
   ledger add "<text>" [--clause <clause_id> | --found-in <item|clause>] [--parent <item_id>] [--type task|bug|feature]
-             [--priority P0-P3] [--description "..."] [--acceptance "..."] [--label <l>]...
+             [--priority P0-P3] [--description "..."] [--acceptance "..."] [--label <l>]... [--confirm-new]
                                  Add asked work under a clause, or found work with none (create, new);
                                  --parent makes it a step of a bigger item, on that item's clause.
                                  --type feature opens a feature: a plain one-line goal the work under it
-                                 serves; work found in an item under a feature lands under that feature
+                                 serves; work found in an item under a feature lands under that feature.
+                                 Prints the closest past items, closed ones too, with state and reason.
+                                 An agent's add that may repeat one is not added until it is sent again
+                                 with --confirm-new; comment on or link the past item if it is the same
   ledger edit <item_id>... [--text|--type|--priority|--description|--acceptance "..."] [--label|--unlabel <l>]
              [--parent <item_id> | --no-parent]
                                  Change an item's fields, or move it under another item (update);

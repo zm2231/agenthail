@@ -14,6 +14,7 @@ type Store struct {
 	changed  atomic.Pointer[func(string)]
 	recorded atomic.Pointer[func(string)]
 	writes   atomic.Uint64
+	vectors  vectorCache
 }
 
 func NewStore(db, read *sql.DB) *Store {
