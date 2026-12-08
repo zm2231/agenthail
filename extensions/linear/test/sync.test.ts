@@ -245,3 +245,122 @@ test("the inbound plan uses only the actions an extension may take", () => {
   assert.ok("gated" in planInbound(item("in_review", { assignee: "w" }), { state: "open" }, "ACME-1", "Todo"));
   assert.deepEqual(planInbound(item("in_review", { assignee: "w" }), { state: "closed" }, "ACME-1", "Canceled"), { steps: [{ action: "close", reason: "obsolete: Canceled in Linear (ACME-1)" }] });
 });
+
+const BUG_PROFILE = {
+  label: "bug",
+  linearLabels: ["Bug"],
+  outbound: [
+    { state: "open", linear: "Bug Review" },
+    { state: "in_progress", linear: "In Progress" },
+    { state: "closed", linear: "Canceled" },
+  ],
+  inbound: [
+    { linear: "Bug Review", state: "open" },
+    { linear: "Todo", state: "parked" },
+  ],
+};
+
+const CHORE_PROFILE = { label: "chore", outbound: [{ state: "open", linear: "Backlog" }] };
+
+test("an item's first configured profile label picks its rules, and the rest follow the project's", async () => {
+  const env = await configured({ profiles: [BUG_PROFILE, CHORE_PROFILE] });
+  const both = env.linear.add("Both labels");
+  const bugItem = env.ledger.add("Both labels", { labels: ["linear", "chore", "bug"] });
+  await link(env.deps, "widgets", bugItem.id, both.identifier);
+  assert.equal(env.linear.stateOf(both), "Bug Review", "the first profile in the configured order did not win");
+
+  const chore = env.linear.add("Chore", "Canceled");
+  const choreItem = env.ledger.add("Chore", { labels: ["linear", "chore"] });
+  await link(env.deps, "widgets", choreItem.id, chore.identifier);
+  assert.equal(env.linear.stateOf(chore), "Backlog");
+
+  const plain = env.linear.add("Plain", "Backlog");
+  const plainItem = env.ledger.add("Plain", { labels: ["linear"] });
+  await link(env.deps, "widgets", plainItem.id, plain.identifier);
+  assert.equal(env.linear.stateOf(plain), "Todo");
+
+  env.clock.tick();
+  env.linear.move(both, "Todo");
+  env.linear.move(chore, "Waiting");
+  env.clock.tick();
+  await poll(env);
+  assert.equal(bugItem.state, "parked", "the bug rules did not map Linear back");
+  assert.equal(choreItem.state, "blocked", "a profile without inbound rules did not follow the project's");
+});
+
+test("a profile label added after linking moves Linear only when its rules map the item elsewhere", async () => {
+  const env = await configured({ profiles: [BUG_PROFILE] });
+  const same = env.linear.add("Claimed", "In Progress");
+  const claimed = env.ledger.add("Claimed", { labels: ["linear"], state: "in_progress", assignee: "worker" });
+  await link(env.deps, "widgets", claimed.id, same.identifier);
+  const moved = env.linear.add("Open", "Todo");
+  const open = env.ledger.add("Open", { labels: ["linear"] });
+  await link(env.deps, "widgets", open.id, moved.identifier);
+  env.linear.calls.length = 0;
+
+  claimed.labels.push("bug");
+  await poll(env);
+  assert.deepEqual(env.linear.writes(), [], "the same mapped state was pushed again");
+  assert.equal(env.store.link(env.ledger.key, claimed.id)!.profile, "bug");
+
+  open.labels.push("bug");
+  await poll(env);
+  assert.equal(env.linear.stateOf(moved), "Bug Review");
+  assert.equal(open.state, "open", "the ledger followed Linear back under the new rules");
+
+  open.labels.splice(open.labels.indexOf("bug"), 1);
+  await poll(env);
+  assert.equal(env.linear.stateOf(moved), "Todo", "dropping the label did not return to the project's rules");
+});
+
+test("an imported issue takes a profile only from a Linear label configured for it", async () => {
+  const env = await configured({ profiles: [BUG_PROFILE] });
+  const bug = env.linear.add("Crash on save", "Bug Review");
+  bug.labels.push("bug");
+  const linked = await importIssue(env.deps, "widgets", bug.identifier);
+  const item = env.ledger.items.get(linked.item)!;
+  assert.ok(item.labels.includes("bug"));
+  assert.equal(item.state, "open");
+  assert.equal(env.linear.stateOf(bug), "Bug Review", "the import pushed a state of its own");
+
+  const feature = env.linear.add("New report", "Todo");
+  feature.labels.push("Feature");
+  const plain = env.ledger.items.get((await importIssue(env.deps, "widgets", feature.identifier)).item)!;
+  assert.deepEqual(plain.labels.sort(), ["linear", `linear:${feature.identifier.toLowerCase()}`]);
+  assert.equal(plain.state, "open");
+});
+
+test("a profile is refused when it names a state the team lacks or reuses a label", async () => {
+  const env = setup();
+  const base = { project: "widgets", teamKey: TEAM.key };
+  await assert.rejects(configure(env.deps, { ...base, profiles: [{ label: "bug", inbound: [{ linear: "Triage", state: "open" }] }] }), /no state Triage/);
+  await assert.rejects(configure(env.deps, { ...base, profiles: [{ label: "linear", outbound: [] }] }), /is the shareable label/);
+  await assert.rejects(configure(env.deps, { ...base, profiles: [CHORE_PROFILE, CHORE_PROFILE] }), /twice/);
+  await assert.rejects(configure(env.deps, { ...base, profiles: [{ label: "bug" }] }), /give outbound or inbound/);
+});
+
+test("Linear never hears the project's key or repository", async () => {
+  const env = await configured({ create: [{ feature: "F1" }], profiles: [BUG_PROFILE] });
+  const feature = env.ledger.add("Renewals");
+  feature.id = "F1";
+  env.ledger.add("Created", { parent: "F1", labels: ["linear", "bug"] });
+  const issue = env.linear.add("Linked");
+  const item = env.ledger.add("Linked", { labels: ["linear"] });
+  await link(env.deps, "widgets", item.id, issue.identifier);
+  env.clock.tick();
+  env.ledger.note(item, "worker", "comment", "a note");
+  env.ledger.note(item, "daemon", "log", "PR opened: https://github.com/acme/widgets/pull/7");
+  item.state = "blocked";
+  await poll(env);
+  const imported = env.linear.add("Imported", "Waiting");
+  await importIssue(env.deps, "widgets", imported.identifier);
+  await poll(env);
+
+  assert.ok(env.linear.writes().includes("LinearAttach") && env.linear.writes().includes("LinearCreate"));
+  assert.deepEqual(issue.attachments.find((a) => a.title === `Agenthail ${item.id}`)?.url, `https://agenthail.invalid/ledger/${item.id}`);
+  for (const body of env.linear.bodies) {
+    for (const secret of [env.ledger.key, "example.com/acme/widgets", encodeURIComponent(env.ledger.key)]) {
+      assert.ok(!body.includes(secret), `Linear was sent ${secret}: ${body}`);
+    }
+  }
+});

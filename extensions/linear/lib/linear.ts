@@ -13,6 +13,7 @@ export type LinearIssue = {
   updatedAt: string;
   teamId: string;
   state: LinearState;
+  labels: string[];
   comments: LinearComment[];
 };
 
@@ -22,6 +23,7 @@ const ISSUE_FIELDS = `
   id identifier title description url updatedAt
   team { id }
   state { id name type }
+  labels(first: 50) { nodes { name } }
   comments(first: 100) { ${COMMENT_FIELDS} }
 `;
 
@@ -50,6 +52,7 @@ function issueOf(raw: any): LinearIssue {
     updatedAt: raw.updatedAt,
     teamId: raw.team?.id ?? "",
     state: { id: raw.state?.id ?? "", name: raw.state?.name ?? "", type: raw.state?.type ?? "" },
+    labels: (raw.labels?.nodes ?? []).map((l: any) => l.name ?? ""),
     comments: (raw.comments?.nodes ?? []).map(commentOf),
   };
 }

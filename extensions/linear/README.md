@@ -6,7 +6,7 @@ with one Linear team each:
 - links a ledger item to a Linear issue, by its id (`ABC-12`) or URL, or
   imports an issue as a new item;
 - moves state both ways through a mapping you can change, with an optional
-  phase on the ledger side;
+  phase on the ledger side and separate rules for items with a given label;
 - copies comments both ways and attaches each pull request an item's log
   names to its issue;
 - optionally creates a Linear issue for each new item under a feature you
@@ -70,6 +70,24 @@ its reviewer. When Linear moves an issue somewhere only they can take the item,
 the item is left where it is, the difference is noted on it once, and the page
 lists it under **Differs from Linear** and counts it on the extension's badge.
 
+## Label profiles
+
+A project can map some items by their own rules, chosen by a ledger label:
+
+```json
+"profiles": [
+  {"label": "bug", "outbound": [{"state": "open", "linear": "Bug Review"}], "inbound": [{"linear": "Bug Review", "state": "open"}], "linearLabels": ["Bug"]},
+  {"label": "chore", "outbound": [{"state": "open", "linear": "Backlog"}]}
+]
+```
+
+An item takes the first profile, in this order, whose label it carries; any
+other item uses the project's rules. A profile that leaves out a direction
+follows the project's rules for it. When an item gains or loses a profile's
+label, the next sync maps it by its new rules, and sets the issue's state only
+if those rules put it somewhere else. An issue you import takes a profile when
+it carries one of that profile's `linearLabels` in Linear, and otherwise none.
+
 When both sides moved since the last sync, the side you chose wins: the
 ledger (the default) sets the issue back, or Linear moves the item as far as
 it may.
@@ -77,9 +95,10 @@ it may.
 ## Sync
 
 The daemon is not reachable from the internet, so Linear cannot call it.
-Every minute the extension asks Linear for the team's issues changed since its
+Every minute the extension asks Linear which linked issues changed since its
 last look. A change in the ledger is sent at once, without asking Linear
-anything. Each linked issue gets an attachment naming its ledger item.
+anything. Each linked issue gets an attachment naming its ledger item by its
+id alone; the project's key and repository are not sent.
 
 ## Tests
 
