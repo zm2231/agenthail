@@ -3,6 +3,7 @@ package daemon
 import (
 	"encoding/json"
 	"io/fs"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -36,15 +37,7 @@ export default async function (ah: any) {
 
 type fakeCatalog map[string]fstest.MapFS
 
-func (c fakeCatalog) IDs() []string {
-	return slices.Sorted(func(yield func(string) bool) {
-		for id := range c {
-			if !yield(id) {
-				return
-			}
-		}
-	})
-}
+func (c fakeCatalog) IDs() []string { return slices.Sorted(maps.Keys(c)) }
 
 func (c fakeCatalog) Folder(id string) (fs.FS, bool) {
 	files, ok := c[id]
