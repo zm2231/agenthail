@@ -71,7 +71,7 @@ func (s *Store) Read(projectKey string, req ReadRequest) (map[string]any, error)
 	case "board":
 		return s.readBoard(projectKey, board, req, result)
 	case "item":
-		return readItem(board, req.ID, result)
+		return readItem(board, req.ID, req.Budget, result)
 	case "ready":
 		limit, err := readLimit(req.Limit, readMaxReady)
 		if err != nil {
@@ -186,12 +186,15 @@ func (s *Store) readBoard(projectKey string, board *Board, req ReadRequest, resu
 	return result, nil
 }
 
-func readItem(board *Board, id string, result map[string]any) (map[string]any, error) {
+func readItem(board *Board, id string, budget int, result map[string]any) (map[string]any, error) {
 	if id == "" {
 		return nil, refuse("the item view needs an id: a work item, a work action or an ask")
 	}
 	if ctx, ok := board.WorkContext(id); ok {
 		result["kind"], result["item"], result["phaseLabels"] = "work", readJSON(ctx), board.PhaseLabels()
+		if budget > 0 {
+			fitItemTimeline(result, budget)
+		}
 		return result, nil
 	}
 	for _, ask := range board.AllAsks() {
@@ -290,14 +293,58 @@ func pageEntries(entries []ledgerEntry, cursor string, limit, budget int) ([]jso
 	page := []json.RawMessage{}
 	used, next := 0, start
 	for ; next < len(entries) && len(page) < limit; next++ {
-		if budget > 0 && used+len(entries[next].raw) > budget && len(page) > 0 {
-			break
+		raw := entries[next].raw
+		if budget > 0 && used+len(raw)+1 > budget {
+			if len(page) > 0 {
+				break
+			}
+			raw = fitTimeline(raw, budget)
 		}
-		used += len(entries[next].raw)
-		page = append(page, entries[next].raw)
+		used += len(raw) + 1
+		page = append(page, raw)
 	}
 	if next < len(entries) {
 		return page, entries[next-1].id
 	}
 	return page, ""
+}
+
+// An item's history has no size bound, so an item that alone exceeds a read's
+// budget keeps the newest timeline entries that fit and counts the rest.
+func fitTimeline(raw json.RawMessage, budget int) json.RawMessage {
+	var item map[string]json.RawMessage
+	var timeline []json.RawMessage
+	if json.Unmarshal(raw, &item) != nil || json.Unmarshal(item["timeline"], &timeline) != nil || len(timeline) == 0 {
+		return raw
+	}
+	used := len(raw) + len(`,"timelineOmitted":0000000000`)
+	for _, entry := range timeline {
+		used -= len(entry) + 1
+	}
+	keep := len(timeline)
+	for keep > 0 && used+len(timeline[keep-1])+1 <= budget {
+		used += len(timeline[keep-1]) + 1
+		keep--
+	}
+	if keep == 0 {
+		return raw
+	}
+	item["timeline"], _ = json.Marshal(timeline[keep:])
+	item["timelineOmitted"], _ = json.Marshal(keep)
+	fitted, _ := json.Marshal(item)
+	return fitted
+}
+
+func fitItemTimeline(result map[string]any, budget int) {
+	encoded, err := apitime.Marshal(result)
+	if err != nil || len(encoded) <= budget {
+		return
+	}
+	var view map[string]json.RawMessage
+	if json.Unmarshal(result["item"].(json.RawMessage), &view) != nil {
+		return
+	}
+	view["item"] = fitTimeline(view["item"], budget-(len(encoded)-len(view["item"])))
+	fitted, _ := json.Marshal(view)
+	result["item"] = json.RawMessage(fitted)
 }
