@@ -15,8 +15,6 @@ import (
 
 	"github.com/zm2231/agenthail/internal/extension"
 	"github.com/zm2231/agenthail/internal/registry"
-
-	shippedextensions "github.com/zm2231/agenthail/extensions"
 )
 
 type extensionChanges struct {
@@ -219,6 +217,7 @@ func (d *Daemon) logExtensionHistory(err error) {
 }
 
 func (d *Daemon) applyExtensionChange(ctx context.Context, rev string) {
+	d.refreshCatalogDiffers()
 	if err := d.syncExtensionMounts(); err != nil {
 		d.log.Printf("extensions: sync mounts after %s: %s", rev, err)
 	}
@@ -343,9 +342,12 @@ func extensionOwnsTable(name string, removed, kept []string) bool {
 // installExtension copies an extension Agenthail ships into the folder. It
 // holds nothing until the person approves it, so a session may install one.
 func (d *Daemon) installExtension(ctx context.Context, id string) error {
-	files, ok := shippedextensions.Folder(id)
+	if d.extensions == nil {
+		return errExtensionsOff
+	}
+	files, ok := d.extensions.catalog.Folder(id)
 	if !ok {
-		return invalidRequest("Agenthail ships no extension " + id + "; it ships " + strings.Join(shippedextensions.IDs(), ", ") + ".")
+		return invalidRequest("Agenthail ships no extension " + id + "; it ships " + strings.Join(d.extensions.catalog.IDs(), ", ") + ".")
 	}
 	if _, err := d.prepareExtensionWorkspace(); err != nil {
 		return err

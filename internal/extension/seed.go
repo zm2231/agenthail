@@ -134,7 +134,7 @@ func (h *History) Install(id string, files fs.FS) (string, error) {
 	if err := h.repo.Stage(written...); err != nil {
 		return "", err
 	}
-	if _, err := h.repo.CommitStaged(gitstore.Agenthail, "Install "+id+" from Agenthail"); err != nil {
+	if _, err := h.repo.CommitStaged(gitstore.Agenthail, installSubject(id)); err != nil {
 		return "", err
 	}
 	change, err := h.changeAt("HEAD")
