@@ -313,6 +313,28 @@ test("a profile label added after linking moves Linear only when its rules map t
   assert.equal(env.linear.stateOf(moved), "Todo", "dropping the label did not return to the project's rules");
 });
 
+test("a label change that meets a Linear move follows the side the person chose, under the item's new rules", async () => {
+  for (const winner of ["ledger", "linear"]) {
+    const env = await configured({ winner, profiles: [BUG_PROFILE] });
+    const issue = env.linear.add("Raced", "Waiting");
+    const item = env.ledger.add("Raced", { labels: ["linear"], state: "blocked" });
+    await link(env.deps, "widgets", item.id, issue.identifier);
+    env.clock.tick();
+    item.labels.push("bug");
+    env.linear.move(issue, "Todo");
+    env.clock.tick();
+    await poll(env);
+    if (winner === "ledger") {
+      assert.equal(item.state, "blocked", "the ledger lost a conflict it wins");
+      assert.equal(env.linear.stateOf(issue), "Todo", "the bug rules map blocked nowhere, so Linear is left as it is");
+    } else {
+      assert.equal(item.state, "parked", "Linear's move was not followed by the bug rules");
+      assert.equal(env.linear.stateOf(issue), "Todo");
+    }
+    assert.equal(env.store.link(env.ledger.key, item.id)!.profile, "bug");
+  }
+});
+
 test("an imported issue takes a profile only from a Linear label configured for it", async () => {
   const env = await configured({ profiles: [BUG_PROFILE] });
   const bug = env.linear.add("Crash on save", "Bug Review");
