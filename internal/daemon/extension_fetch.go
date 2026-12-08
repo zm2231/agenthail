@@ -112,7 +112,7 @@ func (d *Daemon) extensionFetch(ctx context.Context, id string, request extensio
 		if key, err = config.readKey(ctx); err != nil {
 			return extensionFetchReply{}, http.StatusBadGateway, "key_unreadable", fmt.Errorf("the key for %s could not be read: %w", config.mount.Label, err)
 		}
-		out.Header.Set("Authorization", "Bearer "+key)
+		out.Header.Set("Authorization", config.mount.Authorization(key))
 	}
 	client := &http.Client{CheckRedirect: func(next *http.Request, via []*http.Request) error {
 		if next.URL.Scheme+"://"+next.URL.Host != origin {

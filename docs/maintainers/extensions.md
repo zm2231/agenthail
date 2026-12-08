@@ -307,6 +307,7 @@ keeps its own origin and paths and needs no change:
 | `upstream` | The app's origin, `http` or `https`, with no path |
 | `entry` | The path the dashboard opens, `/` if omitted; it may carry a query or `#fragment` |
 | `signin` | Optional: a script under `assets/` that signs the app in (below) |
+| `keyScheme` | Optional: how the key goes in `Authorization`: `bearer` (the default) as `Bearer <key>`, or `raw` as the key alone, for an API that takes it that way |
 | `app` | Optional: asks the apps to offer this mount an entry of its own (below) |
 
 A mount serves nothing until the person approves it, and approval covers the
@@ -354,8 +355,15 @@ it in memory for a minute. It never writes the key to the extension's folder,
 the store, a log or a page.
 
 The page sends the placeholder `Authorization: Bearer agenthail-key`. The
-daemon swaps in the key only when the browser marks the request
-`Sec-Fetch-Site: same-origin`, so another page cannot spend it. The `signin`
+daemon swaps in the key, in the mount's `keyScheme`, only when the browser marks the request
+`Sec-Fetch-Site: same-origin`, so another page cannot spend it. While a key is
+named, the daemon reads it for every request to the mount (answering 502
+`key_unreadable` when it cannot) and replaces it with `[redacted]` in each
+answer's headers and body, streamed or not, whether or not that request
+carried it, since an app may keep the key and show it later. It asks the app
+for answers without content encoding then, and refuses one that comes encoded
+anyway. Such a mount refuses upgraded connections, WebSockets included, with
+`403 keyed_upgrade`, since their frames cannot be redacted. The `signin`
 script is how the placeholder gets into the app: while a key is named, the
 daemon adds `<script src="/_agenthail/signin.js">` to the app's HTML pages when
 the dashboard frames them or the person opens them directly, and serves the
@@ -375,7 +383,8 @@ The extension's server reaches the app with `ah.fetch`, and the daemon makes
 the request. The path is joined to the mount's approved upstream, so an
 absolute URL, a `//host` path or a `Host` header is refused, and so are
 `Authorization`, `Cookie`, forwarding, `Accept-Encoding` and `Range` headers.
-The daemon adds `Authorization: Bearer <key>` when the mount has a key,
+The daemon adds `Authorization: Bearer <key>`, or the key alone under
+`keyScheme: "raw"`, when the mount has a key,
 follows redirects only within the upstream, stops after 30 seconds and refuses
 an answer over 8 MiB. It decodes gzip itself and refuses an answer in any
 other content encoding, so the key is replaced with `[redacted]` wherever the

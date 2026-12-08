@@ -117,7 +117,22 @@ type Mount struct {
 	// Signin is a script under assets/ that Agenthail adds to the app's pages
 	// so the app sends the key placeholder, which Agenthail swaps for the key.
 	Signin string `json:"signin,omitempty"`
-	App    *App   `json:"app,omitempty"`
+	// KeyScheme is how the key goes in Authorization: "bearer" (the default)
+	// as "Bearer <key>", "raw" as the key alone.
+	KeyScheme string `json:"keyScheme,omitempty"`
+	App       *App   `json:"app,omitempty"`
+}
+
+const (
+	KeySchemeBearer = "bearer"
+	KeySchemeRaw    = "raw"
+)
+
+func (m Mount) Authorization(key string) string {
+	if m.KeyScheme == KeySchemeRaw {
+		return key
+	}
+	return "Bearer " + key
 }
 
 const maxMounts = 16
@@ -247,6 +262,9 @@ func (m *Mount) normalize() error {
 	}
 	if m.Signin != "" && !strings.HasPrefix(path.Clean("/"+m.Signin), "/"+AssetsDir+"/") {
 		return errors.New("signin must be a file under assets/")
+	}
+	if m.KeyScheme != "" && m.KeyScheme != KeySchemeBearer && m.KeyScheme != KeySchemeRaw {
+		return fmt.Errorf("keyScheme is %s or %s", KeySchemeBearer, KeySchemeRaw)
 	}
 	if err := m.App.normalize(); err != nil {
 		return fmt.Errorf("app: %w", err)
