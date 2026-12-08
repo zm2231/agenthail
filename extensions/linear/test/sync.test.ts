@@ -31,6 +31,7 @@ const TEAM_RULES = {
 async function configured(extra: Record<string, unknown> = {}) {
   const env = setup();
   await configure(env.deps, { project: "widgets", teamKey: TEAM.key, ...TEAM_RULES, ...extra });
+  env.clock.tick();
   return env;
 }
 
@@ -267,11 +268,13 @@ test("with shareNew, every item added from then on is shareable, and nothing tha
 
   env.clock.tick();
   await configure(env.deps, { project: "widgets", teamKey: TEAM.key, create: [{ feature: "*" }], shareNew: true });
+  const sameSecond = env.ledger.add("Added in the second shareNew was turned on");
+  env.clock.tick(1);
   const added = env.ledger.add("Added with shareNew on");
   env.clock.tick();
   await configure(env.deps, { project: "widgets", teamKey: TEAM.key, create: [{ feature: "*" }], shareNew: true, winner: "linear" });
   await poll(env);
-  assert.deepEqual([before.labels, unshared.labels], [[], []], "turning shareNew on changed items that were there");
+  assert.deepEqual([before.labels, unshared.labels, sameSecond.labels], [[], [], []], "turning shareNew on changed items that were there");
   assert.ok(added.labels.includes("linear"));
   assert.deepEqual([...env.linear.issues.values()].map((i) => i.title), ["Added with shareNew on"]);
   await assert.rejects(configure(env.deps, { project: "widgets", teamKey: TEAM.key, shareNew: "yes" }), /shareNew is true or false/);

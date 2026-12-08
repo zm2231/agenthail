@@ -56,6 +56,9 @@ func TestImportedWorkKeepsItsHistoryAndASecondImportChangesNothing(t *testing.T)
 		if kinds := entryKinds(leak); kinds != "created comment imported" || !leak.Timeline[0].At.Equal(then) || leak.Timeline[1].Actor != "td:ses_b" {
 			t.Fatalf("%s board: imported timeline %s %+v", name, kinds, leak.Timeline)
 		}
+		if !leak.CreatedAt.Equal(leak.Timeline[2].At) || leak.CreatedAt.Equal(then) {
+			t.Fatalf("%s board: imported item added at %v, want the import %v, not its history's %v", name, leak.CreatedAt, leak.Timeline[2].At, then)
+		}
 		epic, _ := b.WorkItem("widget-W3")
 		if epic.State != ledger.WorkDone || epic.Reviewer != "td:ses_c" || !slices.Equal(epic.DependsOn, []string{"widget-W2"}) {
 			t.Fatalf("%s board: imported done item = %+v", name, epic)

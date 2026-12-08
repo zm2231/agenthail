@@ -223,7 +223,7 @@ func (b *Board) applyWorkItem(event Event) error {
 		item.Timeline = append(append(item.Timeline, importedTimeline(h.Timeline)...),
 			WorkEntry{At: event.CreatedAt, Actor: event.ActorSessionID, Kind: "imported", Text: "from " + p.ImportedFrom, State: h.State})
 	}
-	item.CreatedAt = item.Timeline[0].At
+	item.CreatedAt = event.CreatedAt
 	item.refreshPhase()
 	b.workItems[p.ItemID] = item
 	b.adoptChild(item.Parent, item.ID)

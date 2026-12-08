@@ -269,10 +269,10 @@ export async function syncLink(deps: Deps, config: ProjectConfig, states: Linear
 }
 
 // The ledger records when an item was added to the whole second, so a cutoff
-// starts at the next whole second: an item added in the same second as the
-// cutoff counts as already there.
+// starts at the start of the next second: an item added in the same second as
+// the cutoff counts as already there.
 function cutoff(deps: Deps): string {
-  return new Date(Math.ceil(deps.now().getTime() / 1000) * 1000).toISOString();
+  return new Date((Math.floor(deps.now().getTime() / 1000) + 1) * 1000).toISOString();
 }
 
 export function addedSince(item: Item, since: string | undefined): boolean {
