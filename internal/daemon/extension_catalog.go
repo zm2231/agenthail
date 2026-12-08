@@ -73,7 +73,7 @@ func (d *Daemon) updateCatalogExtensions(ctx context.Context) {
 			d.log.Printf("extensions: record differing copies: %s", err)
 		}
 		for _, id := range news {
-			d.tellPerson(ctx, "Agenthail", samePersonMessage(id+" was changed in your extensions folder, so Agenthail left it as it is instead of updating it to the version it ships. agenthail extensions install "+id+" replaces it with that version."), "", "extension.differs")
+			d.tellPerson(ctx, "Agenthail", samePersonMessage(id+" was changed in your extensions folder, so Agenthail left it as it is instead of updating it to the version it ships. agenthail extensions install "+id+" restores the shipped files; files you added stay until you remove them."), "", "extension.differs")
 		}
 	}
 	for rev, id := range updated {

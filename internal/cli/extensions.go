@@ -192,7 +192,7 @@ func describeExtensions(view extensionsListView) string {
 			fmt.Fprintf(&out, "  error: %s\n", ext.Error)
 		}
 		if ext.Differs {
-			fmt.Fprintf(&out, "  differs from the version Agenthail ships, so it was not updated (agenthail extensions install %s replaces it)\n", ext.ID)
+			fmt.Fprintf(&out, "  differs from the version Agenthail ships, so it was not updated (agenthail extensions install %s restores the shipped files; remove any files you added)\n", ext.ID)
 		}
 		if page := ext.Page; page != nil {
 			switch {
