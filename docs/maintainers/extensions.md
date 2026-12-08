@@ -429,6 +429,13 @@ limited to what a tool outside the work records: `work` with `add`, `comment`,
 handing off, taking over, proofs, briefs, the running `log` and `asLead` belong to the session
 that holds the item or to the person, and are refused.
 
+`ah.on('ledger.changed', handler)` hears `{type: "ledger.changed", entityId:
+<ledger key>, data: {projectKey, version}}` for the ledgers granted to the
+extension, at most once a second per project, with or without `read.all`.
+These events do not go through the daemon's event stream, so an extension
+holding `read.all` hears no other extension's ledgers. Changes made while the
+host is down are offered again, newest version per project, once it is back.
+
 Messages and history name the extension as `extension:<id>`, labelled
 `<label> (extension)`. It is never taken for the person. It reads no messages,
 so a send to it is refused with a reason.

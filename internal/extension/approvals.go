@@ -19,6 +19,15 @@ import (
 type Approvals struct {
 	path string
 	mu   sync.Mutex
+	// gate keeps a grant from changing while something acts on it.
+	gate sync.RWMutex
+}
+
+// Hold keeps every grant as it is until the returned func is called, so what
+// is checked under it still holds when it is acted on.
+func (a *Approvals) Hold() func() {
+	a.gate.RLock()
+	return a.gate.RUnlock
 }
 
 type Grant struct {
@@ -79,6 +88,8 @@ func (a *Approvals) Granted(id string) (Grant, error) {
 // A mount keeps its key only while its upstream stays the one the key was
 // given for.
 func (a *Approvals) Grant(id string, manifest Manifest) error {
+	a.gate.Lock()
+	defer a.gate.Unlock()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	granted, err := a.read()
@@ -105,6 +116,8 @@ func (a *Approvals) Grant(id string, manifest Manifest) error {
 }
 
 func (a *Approvals) SetKey(id string, mount Mount, key *proxyacct.KeyRef) error {
+	a.gate.Lock()
+	defer a.gate.Unlock()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	granted, err := a.read()
@@ -123,6 +136,8 @@ func (a *Approvals) SetKey(id string, mount Mount, key *proxyacct.KeyRef) error 
 }
 
 func (a *Approvals) SetLedgers(id string, add, remove []string) (Grant, error) {
+	a.gate.Lock()
+	defer a.gate.Unlock()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	granted, err := a.read()
@@ -148,6 +163,8 @@ func (g Grant) ReachesLedger(key string) bool {
 }
 
 func (a *Approvals) Forget(id string) error {
+	a.gate.Lock()
+	defer a.gate.Unlock()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	granted, err := a.read()

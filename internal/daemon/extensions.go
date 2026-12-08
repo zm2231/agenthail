@@ -142,6 +142,7 @@ func (d *Daemon) superviseExtensions(ctx context.Context) {
 	loops.Go(func() { d.runExtensionJobs(ctx) })
 	loops.Go(func() { d.runExtensionMounts(ctx) })
 	loops.Go(func() { d.pumpExtensionEvents(ctx) })
+	loops.Go(func() { d.pumpExtensionLedgerChanges(ctx) })
 	d.extensions.host.Run(ctx)
 	loops.Wait()
 }

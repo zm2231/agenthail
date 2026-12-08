@@ -3,9 +3,12 @@ package daemon
 import (
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/zm2231/agenthail/internal/extension"
 	"github.com/zm2231/agenthail/internal/ledger"
 	"github.com/zm2231/agenthail/internal/registry"
 )
@@ -136,5 +139,108 @@ func TestAnExtensionWorksOnlyInTheLedgersThePersonGrantsAndOnlyAsAnOutsideRecord
 	}
 	if answer := f.ledgerCall(t, "read", map[string]any{"project": "alpha"}); answer.Code != "capability_missing" {
 		t.Fatalf("a read after the person removed alpha = %+v", answer)
+	}
+}
+
+const ledgerListenerServer = `
+export default function (ah: any) {
+  const seen = ah.table('seen');
+  ah.db.exec("CREATE TABLE IF NOT EXISTS " + seen + " (type TEXT, project TEXT)");
+  ah.on('*', (event: any) => {
+    ah.db.prepare("INSERT INTO " + seen + " VALUES (?, ?)").run(event.type, event.data?.projectKey ?? '');
+  });
+  ah.action('seen', () => ah.db.prepare("SELECT type, project FROM " + seen + " WHERE type = 'ledger.changed' ORDER BY rowid").all());
+  ah.action('add', async (input: any) => ah.call('agenthail_ledger_write', { project: input.project, op: 'work', request: { action: 'add', text: input.text } }));
+}
+`
+
+func (f *extensionFixture) callExtension(t *testing.T, id, action string, input any) json.RawMessage {
+	t.Helper()
+	response, body := f.request(t, http.MethodPost, "/api/v1/extensions/"+id+"/call", "secret", map[string]any{"action": action, "input": input})
+	var answer struct {
+		Result json.RawMessage `json:"result"`
+	}
+	if response.StatusCode != http.StatusOK || json.Unmarshal(body, &answer) != nil {
+		t.Fatalf("%s %s answered %d %s", id, action, response.StatusCode, body)
+	}
+	return answer.Result
+}
+
+func TestOnlyTheExtensionsGrantedAProjectHearItsLedgerChange(t *testing.T) {
+	home := extensionTestHome(t)
+	workspace := extension.Workspace(home)
+	for id, manifest := range map[string]string{
+		"granted":   `{"label": "Granted", "capabilities": ["ledger"]}`,
+		"ungranted": `{"label": "Ungranted", "capabilities": ["ledger", "read.all"]}`,
+	} {
+		writeExtension(t, workspace, id, manifest)
+		if err := os.WriteFile(filepath.Join(workspace, id, "server.ts"), []byte(ledgerListenerServer), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := startExtensionDaemon(t, home, extensionDaemonOptions{})
+	alpha := addLedgerProject(t, f.d.Registry, "alpha", "repo:github.com/acme/alpha")
+	beta := addLedgerProject(t, f.d.Registry, "beta", "repo:github.com/acme/beta")
+	loaded := func(approved bool) func() bool {
+		return func() bool {
+			view := f.d.extensionsView()
+			count := 0
+			for _, ext := range view.Extensions {
+				if ext.State == "loaded" && (len(ext.Capabilities) > 0) == approved {
+					count++
+				}
+			}
+			return view.Host == "running" && count == 2
+		}
+	}
+	eventually(t, "both extensions load", loaded(false))
+	for _, id := range []string{"granted", "ungranted"} {
+		if response, body := f.request(t, http.MethodPost, "/api/v1/extensions", "secret", map[string]string{"action": "approve", "id": id}); response.StatusCode != http.StatusOK {
+			t.Fatalf("approve %s answered %d %s", id, response.StatusCode, body)
+		}
+	}
+	grant := func(id string, projects ...string) {
+		t.Helper()
+		if response, body := f.request(t, http.MethodPost, "/api/v1/extensions", "secret", map[string]any{"action": "ledgers", "id": id, "add": projects}); response.StatusCode != http.StatusOK {
+			t.Fatalf("grant %s %v answered %d %s", id, projects, response.StatusCode, body)
+		}
+	}
+	grant("granted", "alpha")
+	grant("ungranted", "beta")
+	eventually(t, "both extensions load approved", loaded(true))
+
+	if added := f.callExtension(t, "granted", "add", map[string]string{"project": "alpha", "text": "first"}); !strings.Contains(string(added), `"readback"`) {
+		t.Fatalf("add in alpha = %s", added)
+	}
+	type seenRow struct {
+		Type    string `json:"type"`
+		Project string `json:"project"`
+	}
+	seen := func(id string) []seenRow {
+		var rows []seenRow
+		if err := json.Unmarshal(f.callExtension(t, id, "seen", nil), &rows); err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	eventually(t, "the granted extension hears alpha change", func() bool {
+		rows := seen("granted")
+		return len(rows) > 0 && rows[0].Project == alpha.key
+	})
+	if added := f.callExtension(t, "ungranted", "add", map[string]string{"project": "beta", "text": "second"}); !strings.Contains(string(added), `"readback"`) {
+		t.Fatalf("add in beta = %s", added)
+	}
+	eventually(t, "the extension granted beta hears beta change", func() bool {
+		return len(seen("ungranted")) > 0
+	})
+	for _, row := range seen("ungranted") {
+		if row.Project != beta.key {
+			t.Fatalf("an extension holding read.all but not granted alpha heard %+v", row)
+		}
+	}
+	for _, row := range seen("granted") {
+		if row.Project != alpha.key {
+			t.Fatalf("the extension granted alpha heard %+v", row)
+		}
 	}
 }

@@ -1,10 +1,14 @@
 package daemon
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/zm2231/agenthail/internal/broadcast"
 	"github.com/zm2231/agenthail/internal/extension"
@@ -156,4 +160,73 @@ func (d *Daemon) setExtensionLedgers(id string, add, remove []string) error {
 	}
 	_, err = d.extensions.approvals.SetLedgers(id, change.add, change.remove)
 	return err
+}
+
+// Not through the event hub: every extension holding read.all reads that,
+// granted the ledger or not.
+func (d *Daemon) pumpExtensionLedgerChanges(ctx context.Context) {
+	hub := d.ledgerChanges()
+	id, wake, cancel := hub.subscribe("")
+	defer cancel()
+	pending := map[string]string{}
+	retry := time.NewTimer(time.Hour)
+	retry.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-wake:
+			for _, change := range hub.take(id) {
+				pending[change.ProjectKey] = change.Version
+			}
+		case <-retry.C:
+		}
+		for _, key := range slices.Sorted(maps.Keys(pending)) {
+			if err := d.deliverExtensionLedgerChange(ctx, ledgerChange{ProjectKey: key, Version: pending[key]}); err != nil {
+				retry.Reset(time.Second)
+				break
+			}
+			delete(pending, key)
+		}
+	}
+}
+
+func (d *Daemon) deliverExtensionLedgerChange(ctx context.Context, change ledgerChange) error {
+	r := d.extensions
+	r.mu.Lock()
+	up := r.up && !r.reloading
+	var candidates []string
+	for id, loaded := range r.loaded {
+		if loaded.host.State == "loaded" && loaded.host.Events && slices.Contains(loaded.held, extension.LedgerCapability) {
+			candidates = append(candidates, id)
+		}
+	}
+	r.mu.Unlock()
+	if !up {
+		return errExtensionHostDown
+	}
+	release := r.approvals.Hold()
+	defer release()
+	var to []string
+	for _, id := range candidates {
+		grant, err := r.approvals.Granted(id)
+		if err != nil {
+			return err
+		}
+		if grant.ReachesLedger(change.ProjectKey) {
+			to = append(to, id)
+		}
+	}
+	if len(to) == 0 {
+		return nil
+	}
+	data, err := json.Marshal(change)
+	if err != nil {
+		return err
+	}
+	slices.Sort(to)
+	event := apiEvent{Type: "ledger.changed", Timestamp: time.Now().UTC(), EntityID: change.ProjectKey, Data: data}
+	callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return r.host.Client().Call(callCtx, "events", map[string]any{"events": []apiEvent{event}, "to": to}, nil)
 }
