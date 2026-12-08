@@ -1,0 +1,130 @@
+import type { ProjectConfig } from "./config.ts";
+import type { LinearState } from "./linear.ts";
+
+export type Link = {
+  project: string;
+  item: string;
+  issueId: string;
+  identifier: string;
+  url: string;
+  linkedAt: string;
+  lastLedger: string;
+  lastLinear: string;
+  diverged: string;
+};
+
+export type Saved = { config: ProjectConfig; states: LinearState[] };
+
+export type Activity = { at: string; project: string; item: string; text: string };
+
+const KEEP_ACTIVITY = 200;
+
+export class Store {
+  private db: any;
+  private t: Record<string, string>;
+
+  constructor(db: any, table: (name: string) => string) {
+    this.db = db;
+    this.t = { config: table("config"), links: table("links"), sent: table("sent"), cursor: table("cursor"), activity: table("activity") };
+    db.exec(`CREATE TABLE IF NOT EXISTS ${this.t.config} (project TEXT PRIMARY KEY, config TEXT NOT NULL, states TEXT NOT NULL)`);
+    db.exec(`CREATE TABLE IF NOT EXISTS ${this.t.links} (project TEXT NOT NULL, item TEXT NOT NULL, issue_id TEXT NOT NULL, identifier TEXT NOT NULL, url TEXT NOT NULL,
+      linked_at TEXT NOT NULL, last_ledger TEXT NOT NULL DEFAULT '', last_linear TEXT NOT NULL DEFAULT '', diverged TEXT NOT NULL DEFAULT '',
+      PRIMARY KEY (project, item), UNIQUE (project, issue_id))`);
+    db.exec(`CREATE TABLE IF NOT EXISTS ${this.t.sent} (project TEXT NOT NULL, item TEXT NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL, linear_id TEXT NOT NULL DEFAULT '',
+      PRIMARY KEY (project, item, kind, key))`);
+    db.exec(`CREATE TABLE IF NOT EXISTS ${this.t.cursor} (project TEXT PRIMARY KEY, since TEXT NOT NULL)`);
+    db.exec(`CREATE TABLE IF NOT EXISTS ${this.t.activity} (at TEXT NOT NULL, project TEXT NOT NULL, item TEXT NOT NULL, text TEXT NOT NULL)`);
+  }
+
+  configs(): Saved[] {
+    return this.db.prepare(`SELECT config, states FROM ${this.t.config} ORDER BY project`).all().map((row: any) => ({ config: JSON.parse(row.config), states: JSON.parse(row.states) }));
+  }
+
+  saved(project: string): Saved | undefined {
+    const row = this.db.prepare(`SELECT config, states FROM ${this.t.config} WHERE project = ?`).get(project);
+    return row ? { config: JSON.parse(row.config), states: JSON.parse(row.states) } : undefined;
+  }
+
+  saveConfig(config: ProjectConfig, states: LinearState[]): void {
+    this.db.prepare(`INSERT INTO ${this.t.config} (project, config, states) VALUES (?, ?, ?) ON CONFLICT (project) DO UPDATE SET config = excluded.config, states = excluded.states`)
+      .run(config.project, JSON.stringify(config), JSON.stringify(states));
+  }
+
+  removeConfig(project: string): void {
+    for (const table of [this.t.config, this.t.links, this.t.sent, this.t.cursor, this.t.activity]) {
+      this.db.prepare(`DELETE FROM ${table} WHERE project = ?`).run(project);
+    }
+  }
+
+  links(project: string): Link[] {
+    return this.db.prepare(`SELECT * FROM ${this.t.links} WHERE project = ? ORDER BY item`).all(project).map(linkOf);
+  }
+
+  link(project: string, item: string): Link | undefined {
+    const row = this.db.prepare(`SELECT * FROM ${this.t.links} WHERE project = ? AND item = ?`).get(project, item);
+    return row ? linkOf(row) : undefined;
+  }
+
+  linkOfIssue(project: string, issueId: string): Link | undefined {
+    const row = this.db.prepare(`SELECT * FROM ${this.t.links} WHERE project = ? AND issue_id = ?`).get(project, issueId);
+    return row ? linkOf(row) : undefined;
+  }
+
+  addLink(link: Link): void {
+    this.db.prepare(`INSERT INTO ${this.t.links} (project, item, issue_id, identifier, url, linked_at, last_ledger, last_linear, diverged) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(link.project, link.item, link.issueId, link.identifier, link.url, link.linkedAt, link.lastLedger, link.lastLinear, link.diverged);
+  }
+
+  updateLink(link: Link): void {
+    this.db.prepare(`UPDATE ${this.t.links} SET last_ledger = ?, last_linear = ?, diverged = ? WHERE project = ? AND item = ?`)
+      .run(link.lastLedger, link.lastLinear, link.diverged, link.project, link.item);
+  }
+
+  removeLink(project: string, item: string): void {
+    this.db.prepare(`DELETE FROM ${this.t.links} WHERE project = ? AND item = ?`).run(project, item);
+    this.db.prepare(`DELETE FROM ${this.t.sent} WHERE project = ? AND item = ?`).run(project, item);
+  }
+
+  wasSent(project: string, item: string, kind: string, key: string): boolean {
+    return !!this.db.prepare(`SELECT 1 FROM ${this.t.sent} WHERE project = ? AND item = ? AND kind = ? AND key = ?`).get(project, item, kind, key);
+  }
+
+  sentLinearIds(project: string, item: string): Set<string> {
+    return new Set(this.db.prepare(`SELECT linear_id FROM ${this.t.sent} WHERE project = ? AND item = ? AND linear_id != ''`).all(project, item).map((row: any) => row.linear_id));
+  }
+
+  markSent(project: string, item: string, kind: string, key: string, linearId = ""): void {
+    this.db.prepare(`INSERT OR IGNORE INTO ${this.t.sent} (project, item, kind, key, linear_id) VALUES (?, ?, ?, ?, ?)`).run(project, item, kind, key, linearId);
+  }
+
+  since(project: string): string | undefined {
+    return this.db.prepare(`SELECT since FROM ${this.t.cursor} WHERE project = ?`).get(project)?.since;
+  }
+
+  setSince(project: string, since: string): void {
+    this.db.prepare(`INSERT INTO ${this.t.cursor} (project, since) VALUES (?, ?) ON CONFLICT (project) DO UPDATE SET since = excluded.since`).run(project, since);
+  }
+
+  note(project: string, item: string, text: string, at = new Date().toISOString()): void {
+    this.db.prepare(`INSERT INTO ${this.t.activity} (at, project, item, text) VALUES (?, ?, ?, ?)`).run(at, project, item, text);
+    this.db.prepare(`DELETE FROM ${this.t.activity} WHERE rowid NOT IN (SELECT rowid FROM ${this.t.activity} ORDER BY rowid DESC LIMIT ${KEEP_ACTIVITY})`).run();
+  }
+
+  activity(limit = 50): Activity[] {
+    return this.db.prepare(`SELECT at, project, item, text FROM ${this.t.activity} ORDER BY rowid DESC LIMIT ?`).all(limit);
+  }
+}
+
+function linkOf(row: any): Link {
+  return {
+    project: row.project,
+    item: row.item,
+    issueId: row.issue_id,
+    identifier: row.identifier,
+    url: row.url,
+    linkedAt: row.linked_at,
+    lastLedger: row.last_ledger,
+    lastLinear: row.last_linear,
+    diverged: row.diverged,
+  };
+}

@@ -536,6 +536,17 @@ ignored.
   store (those named with its `ah.table` prefix) are dropped. A table whose
   name another remaining extension's prefix also matches is kept.
 
+## Extensions Agenthail ships
+
+`agenthail extensions install <id>` copies an extension that ships with
+Agenthail from `extensions/<id>` in this repository, without its tests, into
+`~/.agenthail/extensions/<id>`, recorded in the history as `agenthail`'s
+change. Running it again writes back the shipped copy of any file that differs
+and leaves other files in the folder alone; nothing changes when none differ.
+An installed extension holds nothing until the person approves it, so a
+session may install one. `linear` is shipped this way
+([extensions/linear](../../extensions/linear/README.md)).
+
 ## Building with an agent
 
 `agenthail extensions build "<what it should do>" [--agent claude|codex]`, or
@@ -595,6 +606,7 @@ agenthail extensions [list] [--json]   each extension's state, page, capabilitie
 agenthail extensions build "<text>" [--agent claude|codex]  start a session that builds or changes extensions
 agenthail extensions call <id> <action> [--input <json>]  run an action against the folder as it is now
 agenthail extensions run <id> <job>    run a job once now
+agenthail extensions install <id>      copy an extension Agenthail ships into the folder
 agenthail extensions approve <id>      grant the capabilities extension.json declares
 agenthail extensions ledgers <id> +<project> -<project> ...  choose the projects whose ledger it reaches
 agenthail extensions reload            read the folder again and reload every extension
@@ -618,8 +630,9 @@ words come from `extension.StateWords`, `extension.MountStateWords`,
 `POST /api/v1/extensions` with `{"action": "reload"}`, `{"action": "approve",
 "id": "<id>"}`, `{"action": "key", "id": "<id>", "mount": "<mount>", "key":
 {"file": "<path>"}}` (or `env`, `keychain`, `command`, or `null` to forget it)
-or `{"action": "ledgers", "id": "<id>", "add": ["<project>"], "remove":
-["<project>"]}` changes it (`settings` scope). Each extension in the list
+`{"action": "ledgers", "id": "<id>", "add": ["<project>"], "remove":
+["<project>"]}` or `{"action": "install", "id": "<id>"}` changes it
+(`settings` scope). Each extension in the list
 carries the ledger keys it was granted under `ledgers`. `POST /api/v1/extensions/history/<rev>/undo`
 undoes a change (`control` scope, so a paired device can roll one back) and
 answers `{undone, removed}`. `POST /api/v1/extensions/build` with `{"message": "<text>", "surface":

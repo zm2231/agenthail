@@ -93,3 +93,50 @@ func (h *History) Seed(home string) error {
 	}
 	return atomicfile.Write(seededPath(home), append(data, '\n'), 0o600)
 }
+
+// Install writes a shipped extension's files into its folder and records them
+// as Agenthail's change. Files of the folder it does not ship are left alone.
+func (h *History) Install(id string, files fs.FS) (string, error) {
+	if !ValidID(id) {
+		return "", errors.New("not an extension id: " + id)
+	}
+	unlock, err := h.repo.Lock()
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	var written []string
+	err = fs.WalkDir(files, ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		content, err := fs.ReadFile(files, name)
+		if err != nil {
+			return err
+		}
+		rel := path.Join(id, name)
+		target := filepath.Join(h.repo.Dir(), filepath.FromSlash(rel))
+		if current, err := os.ReadFile(target); err == nil && bytes.Equal(current, content) {
+			return nil
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+			return err
+		}
+		if err := atomicfile.Write(target, content, 0o600); err != nil {
+			return err
+		}
+		written = append(written, rel)
+		return nil
+	})
+	if err != nil || len(written) == 0 {
+		return "", err
+	}
+	if err := h.repo.Stage(written...); err != nil {
+		return "", err
+	}
+	if _, err := h.repo.CommitStaged(gitstore.Agenthail, "Install "+id+" from Agenthail"); err != nil {
+		return "", err
+	}
+	change, err := h.changeAt("HEAD")
+	return change.Rev, err
+}

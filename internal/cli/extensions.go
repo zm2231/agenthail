@@ -16,7 +16,7 @@ import (
 	"github.com/zm2231/agenthail/internal/surface"
 )
 
-const extensionsUsage = "usage: agenthail extensions [list] | build \"<what it should do>\" [--agent claude|codex] | call <id> <action> [--input <json>] | run <id> <job> | approve <id> | ledgers <id> +<project> -<project> ... | reload | history [<id>] | undo <rev> | key <id> <mount> (--key-file <path> | --key-env <name> | --keychain-service <service> --keychain-account <account> | --key-command -- <argv...> | --clear), each with [--json]"
+const extensionsUsage = "usage: agenthail extensions [list] | build \"<what it should do>\" [--agent claude|codex] | call <id> <action> [--input <json>] | run <id> <job> | install <id> | approve <id> | ledgers <id> +<project> -<project> ... | reload | history [<id>] | undo <rev> | key <id> <mount> (--key-file <path> | --key-env <name> | --keychain-service <service> --keychain-account <account> | --key-command -- <argv...> | --clear), each with [--json]"
 
 type extensionsListView struct {
 	Host       string `json:"host"`
@@ -110,6 +110,11 @@ func (a *App) cmdExtensions(args []string) error {
 		}
 	case sub == "list" && len(positional) <= 1:
 		data, _, err = client.call(ctx, http.MethodGet, "/api/v1/extensions", nil, nil, nil)
+	case sub == "install" && len(positional) == 2:
+		data, _, err = client.call(ctx, http.MethodPost, "/api/v1/extensions", nil, map[string]any{"action": "install", "id": positional[1]}, nil)
+		if err == nil && !asJSON {
+			fmt.Printf("[extensions] installed %s; it does nothing until you approve it: agenthail extensions approve %s\n", positional[1], positional[1])
+		}
 	case sub == "reload" && len(positional) == 1:
 		data, _, err = client.call(ctx, http.MethodPost, "/api/v1/extensions", nil, map[string]any{"action": "reload"}, nil)
 	case sub == "approve" && len(positional) == 2:

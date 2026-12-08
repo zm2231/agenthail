@@ -1,0 +1,91 @@
+# Linear
+
+An Agenthail extension that keeps the work of the projects you choose in step
+with one Linear team each:
+
+- links a ledger item to a Linear issue, by its id (`ABC-12`) or URL, or
+  imports an issue as a new item;
+- moves state both ways through a mapping you can change, with an optional
+  phase on the ledger side;
+- copies comments both ways and attaches each pull request an item's log
+  names to its issue;
+- optionally creates a Linear issue for each new item under a feature you
+  choose.
+
+Nothing leaves the ledger for an item unless it carries the project's
+shareable label, `linear` unless you name another. Without it the item sends
+nothing to Linear: no state, comment, pull request or new issue. Comments made
+while an item was not shareable stay in the ledger after it becomes shareable.
+Linear's changes still reach a linked item, since that sends nothing out.
+
+## Install
+
+```
+agenthail extensions install linear
+agenthail extensions approve linear
+agenthail extensions key linear api --key-file ~/path/to/linear-key
+agenthail extensions ledgers linear +<project>
+```
+
+The key is a Linear personal API key, made in Linear's settings under API.
+Agenthail reads it from where you keep it and sends it to `api.linear.app`
+only; `--key-env`, `--keychain-service`/`--keychain-account` and
+`--key-command` name the other places. The extension does nothing until all
+four steps are done, and reaches only the projects you name in the last one.
+
+Then open the Linear page, set up the project with its Linear team key, and
+link or import issues there. Sessions can link and import too:
+
+```
+agenthail extensions call linear link --input '{"project": "<project>", "item": "<item>", "issue": "ABC-12"}'
+agenthail extensions call linear import --input '{"project": "<project>", "issue": "ABC-12"}'
+```
+
+Only you set up or stop syncing a project.
+
+## State
+
+Each project maps ledger states to Linear states (ledger → Linear) and back
+(Linear → ledger). Without your own rules it uses Linear's default workflow:
+
+| Ledger | Linear |
+|---|---|
+| open | Todo |
+| parked | Backlog |
+| in_progress | In Progress |
+| in_review | In Review |
+| done | Done |
+| closed | Canceled (and Duplicate back to closed) |
+
+A rule may name a phase, which wins over the rule for its whole state, so
+`{"state": "in_review", "phase": "verify", "linear": "Ready for QA"}` sends
+items in review's verify phase to Ready for QA. Several Linear states may map
+to one ledger state. A rule naming a state the team does not have is refused
+when you save it; a default rule for one is dropped.
+
+Linear moves a ledger item only the way a tool outside the work may: it parks
+and unparks, blocks and unblocks, closes and reopens. Claiming, review and
+finishing claimed or asked work stay with the session that holds the item and
+its reviewer. When Linear moves an issue somewhere only they can take the item,
+the item is left where it is, the difference is noted on it once, and the page
+lists it under **Differs from Linear** and counts it on the extension's badge.
+
+When both sides moved since the last sync, the side you chose wins: the
+ledger (the default) sets the issue back, or Linear moves the item as far as
+it may.
+
+## Sync
+
+The daemon is not reachable from the internet, so Linear cannot call it.
+Every minute the extension asks Linear for the team's issues changed since its
+last look. A change in the ledger is sent at once, without asking Linear
+anything. Each linked issue gets an attachment naming its ledger item.
+
+## Tests
+
+```
+runtime/node/bin/node --test extensions/linear/test/*.test.ts
+go test ./internal/daemon -run TestTheShippedLinearExtension
+```
+
+They run against a mocked Linear API and never reach Linear.

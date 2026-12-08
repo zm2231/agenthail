@@ -187,8 +187,15 @@ func (d *Daemon) apiExtensionsHandler(w http.ResponseWriter, r *http.Request) {
 				writeAPIError(w, http.StatusBadRequest, "invalid", err.Error())
 				return
 			}
+		case "install":
+			if err := d.installExtension(r.Context(), request.ID); err != nil {
+				writeActionResult(w, actionResult{}, err)
+				return
+			}
+			writeDashboardJSON(w, http.StatusOK, d.extensionsView())
+			return
 		default:
-			writeAPIError(w, http.StatusBadRequest, "invalid", "Unknown action "+request.Action+"; use reload, approve, key or ledgers.")
+			writeAPIError(w, http.StatusBadRequest, "invalid", "Unknown action "+request.Action+"; use reload, approve, key, ledgers or install.")
 			return
 		}
 		if request.Action == "approve" || request.Action == "key" || request.Action == "ledgers" {

@@ -342,6 +342,8 @@ Other:
                                 Run an action against the folder as it is now
   extensions run <id> <job> [--json]
                                 Run a job once now
+  extensions install <id> [--json]
+                                Copy an extension Agenthail ships into the extensions folder; it waits for your approval
   extensions approve <id> [--json]
                                 Grant an extension the capabilities its extension.json declares
   extensions ledgers <id> +<project> -<project> ... [--json]

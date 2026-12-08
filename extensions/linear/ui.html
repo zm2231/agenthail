@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Linear</title>
+<style>
+  :root { color-scheme: light dark; font: 14px/1.45 -apple-system, system-ui, sans-serif; }
+  body { margin: 0 auto; padding: 16px; max-width: 960px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 24px 0 8px; }
+  .muted { opacity: .7; }
+  .card { border: 1px solid color-mix(in srgb, currentColor 18%, transparent); border-radius: 8px; padding: 12px; margin: 8px 0; }
+  .diverged { border-color: #c77700; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent); vertical-align: top; }
+  input, select, textarea, button { font: inherit; }
+  input, select { padding: 3px 6px; }
+  textarea { width: 100%; min-height: 90px; font-family: ui-monospace, monospace; font-size: 12px; }
+  form { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 6px 0; }
+  .error { color: #c62828; }
+  .warn { color: #c77700; }
+  .pill { font-size: 12px; padding: 1px 6px; border-radius: 9px; background: color-mix(in srgb, currentColor 10%, transparent); }
+</style>
+</head>
+<body>
+<h1>Linear</h1>
+<p class="muted">Keeps each project's work in step with one Linear team. Only items carrying the project's shareable label send anything to Linear.</p>
+<p id="status" class="muted">Loading…</p>
+<div id="diverged"></div>
+<div id="projects"></div>
+<h2>Set up a project</h2>
+<div class="card">
+  <form id="setup">
+    <input name="project" placeholder="project" required>
+    <input name="teamKey" placeholder="Linear team key" required>
+    <input name="label" placeholder="shareable label (linear)">
+    <select name="winner"><option value="ledger">ledger wins a conflict</option><option value="linear">Linear wins a conflict</option></select>
+    <button>Save</button>
+  </form>
+  <details>
+    <summary>States and auto-create</summary>
+    <p class="muted">Ledger → Linear: <code>[{"state": "in_review", "phase": "verify", "linear": "Ready for QA"}, …]</code>. Linear → ledger: the same shape, one rule per Linear state. Leave empty for Linear's default workflow. Auto-create: <code>[{"feature": "&lt;feature item&gt;", "projectId": "&lt;Linear project id&gt;"}]</code>.</p>
+    <label>Ledger → Linear<textarea form="setup" name="outbound"></textarea></label>
+    <label>Linear → ledger<textarea form="setup" name="inbound"></textarea></label>
+    <label>Create issues for new items under<textarea form="setup" name="create"></textarea></label>
+  </details>
+  <p id="setup-error" class="error"></p>
+</div>
+<h2>Recent</h2>
+<div id="activity" class="card muted"></div>
+<script type="module">
+import { action } from '/_ah.js';
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const ago = (at) => {
+  if (!at) return 'never';
+  const s = Math.round((Date.now() - Date.parse(at)) / 1000);
+  return s < 90 ? `${s} s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : new Date(at).toLocaleString();
+};
+const rules = (value) => (value.trim() ? JSON.parse(value) : undefined);
+
+function linkRow(project, link) {
+  return `<tr class="${link.diverged ? 'diverged' : ''}">
+    <td>${esc(link.item)}</td>
+    <td><a href="${esc(link.url)}" target="_blank" rel="noopener">${esc(link.identifier)}</a></td>
+    <td>${link.diverged ? `<span class="warn">${esc(link.diverged)}</span>` : '<span class="muted">in step</span>'}</td>
+    <td><button data-unlink="${esc(link.item)}" data-project="${esc(project)}">Unlink</button></td>
+  </tr>`;
+}
+
+function render(state) {
+  const all = state.projects.flatMap((p) => p.links.map((l) => ({ ...l, project: p.config.project })));
+  const diverged = all.filter((l) => l.diverged);
+  $('status').textContent = state.projects.length ? `${state.projects.length} project(s), ${all.length} linked item(s)` : 'No project set up yet.';
+  $('diverged').innerHTML = diverged.length ? `<h2>Differs from Linear (${diverged.length})</h2>
+    <div class="card diverged"><table><tr><th>Item</th><th>Issue</th><th>Why</th><th></th></tr>${diverged.map((l) => linkRow(l.project, l)).join('')}</table></div>` : '';
+  $('projects').innerHTML = state.projects.map((p) => `
+    <h2>${esc(p.config.project)} <span class="pill">${esc(p.config.teamKey)}</span></h2>
+    <div class="card">
+      <p class="muted">Shareable label <code>${esc(p.config.label)}</code> · ${p.config.winner === 'linear' ? 'Linear' : 'the ledger'} wins a conflict ·
+        synced ${ago(p.last?.at)} ${p.last?.error ? `<span class="error">${esc(p.last.error)}</span>` : ''}
+        <button data-sync="${esc(p.config.project)}">Sync now</button> <button data-remove="${esc(p.config.project)}">Stop syncing</button></p>
+      <label><input type="checkbox" data-filter="${esc(p.config.project)}"> only items that differ</label>
+      <table data-links="${esc(p.config.project)}"><tr><th>Item</th><th>Issue</th><th>State</th><th></th></tr>${p.links.map((l) => linkRow(p.config.project, l)).join('')}</table>
+      <form data-link="${esc(p.config.project)}"><input name="item" placeholder="ledger item" required><input name="issue" placeholder="ABC-12 or its URL" required><button>Link</button></form>
+      <form data-import="${esc(p.config.project)}"><input name="issue" placeholder="ABC-12 or its URL" required><input name="parent" placeholder="under feature (optional)"><button>Import</button></form>
+      <p class="error" data-error="${esc(p.config.project)}"></p>
+    </div>`).join('');
+  $('activity').innerHTML = state.activity.length ? state.activity.map((a) => `<div>${esc(ago(a.at))} · ${esc(a.item)} · ${esc(a.text)}</div>`).join('') : 'Nothing yet.';
+}
+
+async function refresh() {
+  try {
+    render(await action('state', {}));
+  } catch (error) {
+    $('status').textContent = `Couldn't read the state: ${error.message}`;
+  }
+}
+
+async function act(name, input, errorEl) {
+  if (errorEl) errorEl.textContent = '';
+  try {
+    await action(name, input);
+  } catch (error) {
+    if (errorEl) errorEl.textContent = error.message;
+  }
+  await refresh();
+}
+
+$('setup').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const form = new FormData(event.target);
+  let input;
+  try {
+    input = { project: form.get('project'), teamKey: form.get('teamKey'), label: form.get('label') || undefined, winner: form.get('winner'),
+      outbound: rules(form.get('outbound')), inbound: rules(form.get('inbound')), create: rules(form.get('create')) };
+  } catch (error) {
+    $('setup-error').textContent = `The rules are not JSON: ${error.message}`;
+    return;
+  }
+  await act('configure', input, $('setup-error'));
+});
+
+document.addEventListener('submit', async (event) => {
+  const form = event.target;
+  const project = form.dataset.link ?? form.dataset.import;
+  if (!project) return;
+  event.preventDefault();
+  const data = Object.fromEntries(new FormData(form));
+  const errorEl = document.querySelector(`[data-error="${CSS.escape(project)}"]`);
+  await act(form.dataset.link ? 'link' : 'import', { project, ...data }, errorEl);
+});
+
+document.addEventListener('click', async (event) => {
+  const el = event.target;
+  if (el.dataset.unlink) await act('unlink', { project: el.dataset.project, item: el.dataset.unlink });
+  if (el.dataset.sync) await act('sync', { project: el.dataset.sync });
+  if (el.dataset.remove && confirm(`Stop syncing ${el.dataset.remove}? Its links are forgotten; nothing changes in Linear or the ledger.`)) await act('remove', { project: el.dataset.remove });
+});
+
+document.addEventListener('change', (event) => {
+  const project = event.target.dataset.filter;
+  if (!project) return;
+  for (const row of document.querySelectorAll(`[data-links="${CSS.escape(project)}"] tr`)) {
+    if (row.querySelector('td')) row.hidden = event.target.checked && !row.classList.contains('diverged');
+  }
+});
+
+refresh();
+setInterval(refresh, 30000);
+</script>
+</body>
+</html>
