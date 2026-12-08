@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"io"
 	"mime"
 	"net"
@@ -32,8 +33,11 @@ type mountRequestKey struct{}
 type mountRequest struct {
 	dropAuthorization bool
 	key               string
-	inject            bool
-	frameAncestors    string
+	// redact is the mount's key, replaced in every answer whether or not this
+	// request carried it, since an app may keep the key and show it later.
+	redact         string
+	inject         bool
+	frameAncestors string
 }
 
 func (d *Daemon) mountHandler(served *servedMount) http.Handler {
@@ -52,18 +56,25 @@ func (d *Daemon) serveMount(w http.ResponseWriter, r *http.Request, served *serv
 		writeAPIError(w, http.StatusForbidden, "cross_origin", "Only the mount's own pages may open a connection to it.")
 		return
 	}
+	if r.Header.Get("Upgrade") != "" && config.key != nil {
+		writeAPIError(w, http.StatusForbidden, "keyed_upgrade", "A mount with a key does not open upgraded connections such as WebSockets, since Agenthail could not keep the key out of them.")
+		return
+	}
 	shell := d.shellOrigins(r, dashboard)
 	request := mountRequest{
 		dropAuthorization: d.carriesAgenthailCredential(r.Header, dashboard),
 		frameAncestors:    strings.Join(shell, " "),
 	}
-	if config.key != nil && r.Header.Get("Sec-Fetch-Site") == "same-origin" && r.Header.Get("Authorization") == "Bearer "+extensionKeyPlaceholder {
+	if config.key != nil {
 		key, err := config.readKey(r.Context())
 		if err != nil {
 			writeAPIError(w, http.StatusBadGateway, "key_unreadable", "The key for "+config.mount.Label+" could not be read: "+err.Error())
 			return
 		}
-		request.key = key
+		request.redact = key
+		if r.Header.Get("Sec-Fetch-Site") == "same-origin" && r.Header.Get("Authorization") == "Bearer "+extensionKeyPlaceholder {
+			request.key = key
+		}
 	}
 	request.inject = config.key != nil && config.mount.Signin != "" && navigation(r) && launchedBy(r, shell)
 	config.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), mountRequestKey{}, request)))
@@ -200,10 +211,12 @@ func (d *Daemon) mountProxy(config *mountConfig) http.Handler {
 				out.Del("Authorization")
 			}
 			if request.key != "" {
-				out.Set("Authorization", "Bearer "+request.key)
+				out.Set("Authorization", config.mount.Authorization(request.key))
+			}
+			if request.redact != "" {
+				out.Set("Accept-Encoding", "identity")
 			}
 			if request.inject {
-				out.Set("Accept-Encoding", "identity")
 				for _, name := range []string{"If-None-Match", "If-Modified-Since", "If-Range", "Range"} {
 					out.Del(name)
 				}
@@ -214,6 +227,11 @@ func (d *Daemon) mountProxy(config *mountConfig) http.Handler {
 		ModifyResponse: func(resp *http.Response) error {
 			request, _ := resp.Request.Context().Value(mountRequestKey{}).(mountRequest)
 			rewriteMountHeaders(resp.Header, origin, jar, request.frameAncestors)
+			if request.redact != "" {
+				if err := redactMountResponse(resp, request.redact); err != nil {
+					return err
+				}
+			}
 			// A page the browser kept from before a key was named would come
 			// back as a 304 without the sign-in script, forever.
 			if config.mount.Signin != "" && htmlResponse(resp.Header) {
@@ -230,6 +248,27 @@ func (d *Daemon) mountProxy(config *mountConfig) http.Handler {
 			writeAPIError(w, http.StatusBadGateway, "upstream_unreachable", config.mount.Label+" at "+upstream.Host+" did not answer: "+err.Error())
 		},
 	}
+}
+
+// The transport decodes gzip it asked for itself; an answer still encoded
+// could carry the key where redaction cannot see it, so it is refused.
+func redactMountResponse(resp *http.Response, key string) error {
+	for name, values := range resp.Header {
+		for i, value := range values {
+			values[i] = redactKey(value, key)
+		}
+		resp.Header[name] = values
+	}
+	if encoding := resp.Header.Get("Content-Encoding"); encoding != "" && !strings.EqualFold(encoding, "identity") {
+		return errors.New("it answered in a content encoding Agenthail does not pass on while the mount has a key")
+	}
+	if resp.StatusCode == http.StatusSwitchingProtocols {
+		return errors.New("it switched protocols, which a mount with a key does not pass on")
+	}
+	resp.Body = newRedactingBody(resp.Body, key)
+	resp.ContentLength = -1
+	resp.Header.Del("Content-Length")
+	return nil
 }
 
 func rewriteMountHeaders(header http.Header, origin, jar, frameAncestors string) {

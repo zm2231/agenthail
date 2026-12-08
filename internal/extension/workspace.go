@@ -27,14 +27,16 @@ const (
 
 var idPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,39}$`)
 
-// read.all also subscribes the extension to every daemon event.
-var Capabilities = []string{"read.all", "control.all", "requests.answer", "tools"}
+// read.all also subscribes the extension to every daemon event. ledger reaches
+// only the projects the person grants it one by one.
+var Capabilities = []string{"read.all", "control.all", "requests.answer", "tools", "ledger"}
 
 var capabilityWords = map[string]string{
 	"read.all":        "read every session and its events",
 	"control.all":     "send to any session",
 	"requests.answer": "answer approvals and questions",
 	"tools":           "offer tools to agents",
+	"ledger":          "read and update the work of projects you choose",
 }
 
 func CapabilityWords(capability string) string {
@@ -115,7 +117,22 @@ type Mount struct {
 	// Signin is a script under assets/ that Agenthail adds to the app's pages
 	// so the app sends the key placeholder, which Agenthail swaps for the key.
 	Signin string `json:"signin,omitempty"`
-	App    *App   `json:"app,omitempty"`
+	// KeyScheme is how the key goes in Authorization: "bearer" (the default)
+	// as "Bearer <key>", "raw" as the key alone.
+	KeyScheme string `json:"keyScheme,omitempty"`
+	App       *App   `json:"app,omitempty"`
+}
+
+const (
+	KeySchemeBearer = "bearer"
+	KeySchemeRaw    = "raw"
+)
+
+func (m Mount) Authorization(key string) string {
+	if m.KeyScheme == KeySchemeRaw {
+		return key
+	}
+	return "Bearer " + key
 }
 
 const maxMounts = 16
@@ -245,6 +262,9 @@ func (m *Mount) normalize() error {
 	}
 	if m.Signin != "" && !strings.HasPrefix(path.Clean("/"+m.Signin), "/"+AssetsDir+"/") {
 		return errors.New("signin must be a file under assets/")
+	}
+	if m.KeyScheme != "" && m.KeyScheme != KeySchemeBearer && m.KeyScheme != KeySchemeRaw {
+		return fmt.Errorf("keyScheme is %s or %s", KeySchemeBearer, KeySchemeRaw)
 	}
 	if err := m.App.normalize(); err != nil {
 		return fmt.Errorf("app: %w", err)

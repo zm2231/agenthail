@@ -342,8 +342,12 @@ Other:
                                 Run an action against the folder as it is now
   extensions run <id> <job> [--json]
                                 Run a job once now
+  extensions install <id> [--json]
+                                Copy an extension Agenthail ships into the extensions folder; it waits for your approval
   extensions approve <id> [--json]
                                 Grant an extension the capabilities its extension.json declares
+  extensions ledgers <id> +<project> -<project> ... [--json]
+                                Choose the projects whose ledger an extension with the ledger capability reaches
   extensions reload [--json]    Load every extension again from disk
   extensions history [<id>] [--json]
                                 List changes to the extensions folder, or to one extension, newest first

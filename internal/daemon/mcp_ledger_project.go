@@ -14,6 +14,9 @@ const ledgerProjectsNamed = 5
 // project's, or the one it names, which outside its own project its role
 // must reach.
 func (d *Daemon) callerLedgerKey(caller *mcpCaller, selector string) (string, error) {
+	if caller.extension != "" && caller.role == nil {
+		return d.extensionLedgerKey(caller, selector)
+	}
 	own, err := projectresolve.LedgerKey(d.Registry, caller.project)
 	if err != nil {
 		return "", err

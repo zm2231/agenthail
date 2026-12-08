@@ -17,7 +17,8 @@ and adds it to each request.
    ```
 
 4. Call it from the server with `ah.fetch`. Agenthail adds
-   `Authorization: Bearer <key>`:
+   `Authorization: Bearer <key>`, or the key alone when the mount sets
+   `"keyScheme": "raw"` for an API that wants it that way:
 
    ```ts
    export default function (ah) {

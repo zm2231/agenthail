@@ -39,6 +39,11 @@ func (d *Daemon) mcpLedgerWrite(ctx context.Context, caller *mcpCaller, input mc
 	if owner, _ := request["owner"].(string); strings.TrimSpace(owner) != "" {
 		return nil, refuse("invalid", "Ledger ownership is set by the person, not over MCP.")
 	}
+	if caller.extension != "" && caller.role == nil {
+		if err := extensionLedgerWriteRefusal(op, request); err != nil {
+			return nil, err
+		}
+	}
 	request["projectKey"], request["sessionId"] = projectKey, caller.session.ID
 	action, _ := request["action"].(string)
 	itemID, _ := request["itemId"].(string)

@@ -307,6 +307,7 @@ keeps its own origin and paths and needs no change:
 | `upstream` | The app's origin, `http` or `https`, with no path |
 | `entry` | The path the dashboard opens, `/` if omitted; it may carry a query or `#fragment` |
 | `signin` | Optional: a script under `assets/` that signs the app in (below) |
+| `keyScheme` | Optional: how the key goes in `Authorization`: `bearer` (the default) as `Bearer <key>`, or `raw` as the key alone, for an API that takes it that way |
 | `app` | Optional: asks the apps to offer this mount an entry of its own (below) |
 
 A mount serves nothing until the person approves it, and approval covers the
@@ -354,8 +355,15 @@ it in memory for a minute. It never writes the key to the extension's folder,
 the store, a log or a page.
 
 The page sends the placeholder `Authorization: Bearer agenthail-key`. The
-daemon swaps in the key only when the browser marks the request
-`Sec-Fetch-Site: same-origin`, so another page cannot spend it. The `signin`
+daemon swaps in the key, in the mount's `keyScheme`, only when the browser marks the request
+`Sec-Fetch-Site: same-origin`, so another page cannot spend it. While a key is
+named, the daemon reads it for every request to the mount (answering 502
+`key_unreadable` when it cannot) and replaces it with `[redacted]` in each
+answer's headers and body, streamed or not, whether or not that request
+carried it, since an app may keep the key and show it later. It asks the app
+for answers without content encoding then, and refuses one that comes encoded
+anyway. Such a mount refuses upgraded connections, WebSockets included, with
+`403 keyed_upgrade`, since their frames cannot be redacted. The `signin`
 script is how the placeholder gets into the app: while a key is named, the
 daemon adds `<script src="/_agenthail/signin.js">` to the app's HTML pages when
 the dashboard frames them or the person opens them directly, and serves the
@@ -375,7 +383,8 @@ The extension's server reaches the app with `ah.fetch`, and the daemon makes
 the request. The path is joined to the mount's approved upstream, so an
 absolute URL, a `//host` path or a `Host` header is refused, and so are
 `Authorization`, `Cookie`, forwarding, `Accept-Encoding` and `Range` headers.
-The daemon adds `Authorization: Bearer <key>` when the mount has a key,
+The daemon adds `Authorization: Bearer <key>`, or the key alone under
+`keyScheme: "raw"`, when the mount has a key,
 follows redirects only within the upstream, stops after 30 seconds and refuses
 an answer over 8 MiB. It decodes gzip itself and refuses an answer in any
 other content encoding, so the key is replaced with `[redacted]` wherever the
@@ -388,8 +397,9 @@ use Node's own `fetch`.
 `ah.call` reaches the tools that need no session of the caller's own:
 `agenthail_sessions`, `agenthail_read`, `agenthail_history`,
 `agenthail_projects`, `agenthail_requests`, `agenthail_answer`,
-`agenthail_send`, `agenthail_channel_send` and, with `control.all`,
-`agenthail_limit_release`. Any other tool answers `not_for_extensions`.
+`agenthail_send`, `agenthail_channel_send`, with `control.all`
+`agenthail_limit_release`, and with `ledger` `agenthail_ledger_read` and
+`agenthail_ledger_write`. Any other tool answers `not_for_extensions`.
 
 An extension holds only the capabilities its manifest declares and the person
 approved, with `agenthail extensions approve <id>` or the dashboard's Approve
@@ -403,6 +413,37 @@ caller without those capabilities, usually `out_of_scope`.
 | `control.all` | send to any session on this host |
 | `requests.answer` | answer the approvals and questions it can read |
 | `tools` | offer tools to agent sessions |
+| `ledger` | read and write the ledgers of the projects the person grants it (below) |
+
+### The ledger
+
+An extension that holds `ledger` reaches no ledger until the person names the
+projects, one by one:
+
+```
+agenthail extensions ledgers <id> +<project> -<project> ...
+```
+
+`approvals.json` keeps each grant as the project's ledger key, so renaming the
+project keeps it. Approving the extension again keeps the grants while its
+manifest still declares `ledger`. Run inside a session, the command raises an
+ask of origin `extension-grant` naming the projects, as `approve` does.
+
+The extension is in no project, so every ledger call names one in `project`; a
+project not granted answers `capability_missing` with the command that grants
+it. Reads take every view. Writes are recorded as `extension:<id>` and are
+limited to what a tool outside the work records: `work` with `add`, `comment`,
+`edit` (text, description and labels only), `block`, `unblock`,
+`park`, `unpark`, `close` and `reopen`. Claiming, submitting, reviewing,
+handing off, taking over, proofs, briefs, the running `log` and `asLead` belong to the session
+that holds the item or to the person, and are refused.
+
+`ah.on('ledger.changed', handler)` hears `{type: "ledger.changed", entityId:
+<ledger key>, data: {projectKey, version}}` for the ledgers granted to the
+extension, at most once a second per project, with or without `read.all`.
+These events do not go through the daemon's event stream, so an extension
+holding `read.all` hears no other extension's ledgers. Changes made while the
+host is down are offered again, newest version per project, once it is back.
 
 Messages and history name the extension as `extension:<id>`, labelled
 `<label> (extension)`. It is never taken for the person. It reads no messages,
@@ -495,6 +536,17 @@ ignored.
   store (those named with its `ah.table` prefix) are dropped. A table whose
   name another remaining extension's prefix also matches is kept.
 
+## Extensions Agenthail ships
+
+`agenthail extensions install <id>` copies an extension that ships with
+Agenthail from `extensions/<id>` in this repository, without its tests, into
+`~/.agenthail/extensions/<id>`, recorded in the history as `agenthail`'s
+change. Running it again writes back the shipped copy of any file that differs
+and leaves other files in the folder alone; nothing changes when none differ.
+An installed extension holds nothing until the person approves it, so a
+session may install one. `linear` is shipped this way
+([extensions/linear](../../extensions/linear/README.md)).
+
 ## Building with an agent
 
 `agenthail extensions build "<what it should do>" [--agent claude|codex]`, or
@@ -535,7 +587,7 @@ successful run updates those checks at once.
 
 ### Approval stays the person's
 
-`approve` and `key` run inside a session are refused with `403
+`approve`, `key` and `ledgers` run inside a session are refused with `403
 ask_the_person`, and raise an ask of origin `extension-grant` to the person,
 pushed to their devices: `Approve` or `Decline`, with what would be granted, or
 which key place and upstream. The same request while its ask is open raises no
@@ -554,7 +606,9 @@ agenthail extensions [list] [--json]   each extension's state, page, capabilitie
 agenthail extensions build "<text>" [--agent claude|codex]  start a session that builds or changes extensions
 agenthail extensions call <id> <action> [--input <json>]  run an action against the folder as it is now
 agenthail extensions run <id> <job>    run a job once now
+agenthail extensions install <id>      copy an extension Agenthail ships into the folder
 agenthail extensions approve <id>      grant the capabilities extension.json declares
+agenthail extensions ledgers <id> +<project> -<project> ...  choose the projects whose ledger it reaches
 agenthail extensions reload            read the folder again and reload every extension
 agenthail extensions key <id> <mount> ...  name where a mount's key is kept, or --clear it
 agenthail extensions history [<id>]    the folder's changes, or one extension's, newest first, with who made each
@@ -574,9 +628,12 @@ in the order of `capabilities` and `pendingCapabilities`), and each mount's
 words come from `extension.StateWords`, `extension.MountStateWords`,
 `extension.CapabilityWords` and `Mount.MountName`.
 `POST /api/v1/extensions` with `{"action": "reload"}`, `{"action": "approve",
-"id": "<id>"}` or `{"action": "key", "id": "<id>", "mount": "<mount>", "key":
+"id": "<id>"}`, `{"action": "key", "id": "<id>", "mount": "<mount>", "key":
 {"file": "<path>"}}` (or `env`, `keychain`, `command`, or `null` to forget it)
-changes it (`settings` scope). `POST /api/v1/extensions/history/<rev>/undo`
+`{"action": "ledgers", "id": "<id>", "add": ["<project>"], "remove":
+["<project>"]}` or `{"action": "install", "id": "<id>"}` changes it
+(`settings` scope). Each extension in the list
+carries the ledger keys it was granted under `ledgers`. `POST /api/v1/extensions/history/<rev>/undo`
 undoes a change (`control` scope, so a paired device can roll one back) and
 answers `{undone, removed}`. `POST /api/v1/extensions/build` with `{"message": "<text>", "surface":
 "claude"}` starts the builder (`control` scope) and answers as `session-create`.
@@ -588,7 +645,7 @@ for itself; nothing builds here instead.
 `POST /api/v1/extensions/<id>/call` with `{"action": "<name>", "input": {...}}`
 or `{"job": "<name>"}` runs it (`control` scope) and answers `{result, ran,
 tree, reloaded}`; `"sessionId"` runs it as that session, accepted only from
-this machine. `approve` and `key` with `"sessionId"` raise the person's ask
+this machine. `approve`, `key` and `ledgers` with `"sessionId"` raise the person's ask
 instead. `GET /api/v1/extensions/history/<rev>` returns the change and its
 `patch`, cut at 256 KiB with `truncated` set.
 `GET /api/v1/extensions/history?limit=50` lists the changes (`read` scope),

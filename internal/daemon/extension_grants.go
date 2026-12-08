@@ -39,6 +39,9 @@ type extensionGrant struct {
 	Mount     string             `json:"mount,omitempty"`
 	Upstream  string             `json:"upstream,omitempty"`
 	Key       *proxyacct.KeyRef  `json:"key,omitempty"`
+	// Ledger keys, resolved when the person was asked.
+	AddLedgers    []string `json:"addLedgers,omitempty"`
+	RemoveLedgers []string `json:"removeLedgers,omitempty"`
 }
 
 type extensionGrants struct {
@@ -72,7 +75,8 @@ func (g *extensionGrants) write(grants map[string]extensionGrant) error {
 // askPersonToGrant refuses an approve or key run from inside a session and
 // raises an ask the person answers with one tap instead. The same request
 // while its ask is open gets that ask back.
-func (d *Daemon) askPersonToGrant(sessionID, kind, id, mountName string, key *proxyacct.KeyRef) error {
+func (d *Daemon) askPersonToGrant(sessionID string, want extensionGrantRequest) error {
+	kind, id, mountName, key := want.Kind, want.ID, want.Mount, want.Key
 	session, err := d.Registry.Session(strings.TrimSpace(sessionID))
 	if err != nil {
 		return actionFailed(http.StatusForbidden, "ask_the_person", "Only the person approves extensions and names keys; ask them.")
@@ -110,6 +114,14 @@ func (d *Daemon) askPersonToGrant(sessionID, kind, id, mountName string, key *pr
 			question = fmt.Sprintf("Send %s to %s for %s's %s?", key.Describe(), mount.Upstream, ext.Manifest.Label, mount.MountName())
 		}
 		does = "Agenthail reads it when a request needs it"
+	case "ledgers":
+		change, err := d.extensionLedgerChange(ext, want.Add, want.Remove)
+		if err != nil {
+			return invalidRequest(err.Error())
+		}
+		grant.AddLedgers, grant.RemoveLedgers = change.add, change.remove
+		question = change.question(ext.Manifest.Label)
+		does = "Applies to " + ext.Manifest.Label + " only"
 	}
 	if len([]rune(question)) > registry.MaxAskQuestion {
 		return actionFailed(http.StatusForbidden, "ask_the_person", "Only the person can do this, and it is too long to show in an ask; ask them to approve it in the Apps page or run the command from their own shell.")
@@ -130,8 +142,11 @@ func (d *Daemon) askPersonToGrant(sessionID, kind, id, mountName string, key *pr
 		}
 	}
 	title := "Approve " + ext.Manifest.Label
-	if kind == "key" {
+	switch kind {
+	case "key":
 		title = "Name a key for " + ext.Manifest.Label
+	case "ledgers":
+		title = "Choose the projects " + ext.Manifest.Label + " reaches"
 	}
 	ask, err := d.Registry.RaiseAsk(registry.Ask{SessionID: session.ID, Origin: registry.AskOriginExtensionGrant, Title: clipText(title, registry.MaxAskTitle), Questions: []registry.AskQuestion{{
 		Question:    question,
@@ -289,13 +304,27 @@ func (d *Daemon) checkExtensionGrant(grant extensionGrant) (extension.Mount, str
 			return extension.Mount{}, label, errors.New("Approve " + label + "'s " + mount.MountName() + " first; no key was named")
 		}
 		return mount, label, nil
+	case "ledgers":
+		granted, err := d.extensions.approvals.Granted(grant.ID)
+		if err != nil {
+			d.log.Printf("extensions: read approvals for %s: %s", grant.ID, err)
+			return extension.Mount{}, label, errors.New("Agenthail couldn't read what " + label + " is approved for, so nothing changed")
+		}
+		if !slices.Contains(ext.Manifest.Capabilities, extension.LedgerCapability) || !slices.Contains(granted.Capabilities, extension.LedgerCapability) {
+			return extension.Mount{}, label, errors.New("Approve " + label + "'s ledger access first; nothing changed")
+		}
+		return extension.Mount{}, label, nil
 	}
 	return extension.Mount{}, label, errors.New("unknown grant " + grant.Kind)
 }
 
 func (d *Daemon) writeExtensionGrant(grant extensionGrant, mount extension.Mount) error {
-	if grant.Kind == "key" {
+	switch grant.Kind {
+	case "key":
 		return d.extensions.approvals.SetKey(grant.ID, mount, grant.Key)
+	case "ledgers":
+		_, err := d.extensions.approvals.SetLedgers(grant.ID, grant.AddLedgers, grant.RemoveLedgers)
+		return err
 	}
 	return d.extensions.approvals.Grant(grant.ID, grant.Manifest)
 }
@@ -305,9 +334,17 @@ func (d *Daemon) extensionGrantInEffect(grant extensionGrant) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if grant.Kind == "key" {
+	switch grant.Kind {
+	case "key":
 		held, ok := granted.Mounts[grant.Mount]
 		return ok && held.Upstream == grant.Upstream && reflect.DeepEqual(held.Key, grant.Key), nil
+	case "ledgers":
+		for _, key := range grant.AddLedgers {
+			if !granted.ReachesLedger(key) {
+				return false, nil
+			}
+		}
+		return !slices.ContainsFunc(grant.RemoveLedgers, granted.ReachesLedger), nil
 	}
 	if !slices.Equal(granted.Capabilities, slices.Sorted(slices.Values(grant.Manifest.Capabilities))) || len(granted.Mounts) != len(grant.Manifest.Mounts) {
 		return false, nil

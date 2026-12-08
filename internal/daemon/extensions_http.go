@@ -158,14 +158,16 @@ func (d *Daemon) apiExtensionsHandler(w http.ResponseWriter, r *http.Request) {
 			ID        string            `json:"id"`
 			Mount     string            `json:"mount"`
 			Key       *proxyacct.KeyRef `json:"key"`
+			Add       []string          `json:"add"`
+			Remove    []string          `json:"remove"`
 			SessionID string            `json:"sessionId"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&request); err != nil {
-			writeAPIError(w, http.StatusBadRequest, "invalid", "Send {\"action\": \"reload\"}, {\"action\": \"approve\", \"id\": \"<extension>\"} or {\"action\": \"key\", \"id\": \"<extension>\", \"mount\": \"<mount>\", \"key\": {...}}.")
+			writeAPIError(w, http.StatusBadRequest, "invalid", "Send {\"action\": \"reload\"}, {\"action\": \"approve\", \"id\": \"<extension>\"}, {\"action\": \"key\", \"id\": \"<extension>\", \"mount\": \"<mount>\", \"key\": {...}} or {\"action\": \"ledgers\", \"id\": \"<extension>\", \"add\": [\"<project>\"], \"remove\": [\"<project>\"]}.")
 			return
 		}
-		if (request.Action == "approve" || request.Action == "key") && strings.TrimSpace(request.SessionID) != "" {
-			writeActionResult(w, actionResult{}, d.askPersonToGrant(request.SessionID, request.Action, request.ID, request.Mount, request.Key))
+		if (request.Action == "approve" || request.Action == "key" || request.Action == "ledgers") && strings.TrimSpace(request.SessionID) != "" {
+			writeActionResult(w, actionResult{}, d.askPersonToGrant(request.SessionID, extensionGrantRequest{Kind: request.Action, ID: request.ID, Mount: request.Mount, Key: request.Key, Add: request.Add, Remove: request.Remove}))
 			return
 		}
 		switch request.Action {
@@ -180,11 +182,23 @@ func (d *Daemon) apiExtensionsHandler(w http.ResponseWriter, r *http.Request) {
 				writeAPIError(w, http.StatusBadRequest, "invalid", err.Error())
 				return
 			}
+		case "ledgers":
+			if err := d.setExtensionLedgers(request.ID, request.Add, request.Remove); err != nil {
+				writeAPIError(w, http.StatusBadRequest, "invalid", err.Error())
+				return
+			}
+		case "install":
+			if err := d.installExtension(r.Context(), request.ID); err != nil {
+				writeActionResult(w, actionResult{}, err)
+				return
+			}
+			writeDashboardJSON(w, http.StatusOK, d.extensionsView())
+			return
 		default:
-			writeAPIError(w, http.StatusBadRequest, "invalid", "Unknown action "+request.Action+"; use reload, approve or key.")
+			writeAPIError(w, http.StatusBadRequest, "invalid", "Unknown action "+request.Action+"; use reload, approve, key, ledgers or install.")
 			return
 		}
-		if request.Action == "approve" || request.Action == "key" {
+		if request.Action == "approve" || request.Action == "key" || request.Action == "ledgers" {
 			d.settleExtensionGrants()
 		}
 		if err := d.syncExtensionMounts(); err != nil {
@@ -192,7 +206,7 @@ func (d *Daemon) apiExtensionsHandler(w http.ResponseWriter, r *http.Request) {
 			writeAPIError(w, http.StatusInternalServerError, "internal_error", "Agenthail couldn't update the extensions' web apps; it will try again.")
 			return
 		}
-		if request.Action != "key" && request.Action != "mounts" {
+		if request.Action != "key" && request.Action != "mounts" && request.Action != "ledgers" {
 			if err := d.reloadExtensions(r.Context()); err != nil {
 				d.log.Printf("extensions: %s: reload: %s", request.Action, err)
 				writeAPIError(w, http.StatusServiceUnavailable, "unavailable", "Extensions couldn't reload right now; try again in a moment.")
