@@ -225,6 +225,38 @@ test("a shareable item added under a chosen feature gets a Linear issue, and onl
   assert.ok(!unshared.labels.some((l) => l.startsWith("linear:")) && !elsewhere.labels.some((l) => l.startsWith("linear:")));
 });
 
+test("an item that was there before its create rule gets no issue by itself, however often the config is saved", async () => {
+  const env = setup();
+  const before = env.ledger.add("There before", { parent: "F1", labels: ["linear"] });
+  env.clock.tick();
+  await configure(env.deps, { project: "widgets", teamKey: TEAM.key, create: [{ feature: "F1" }] });
+  env.clock.tick();
+  const after = env.ledger.add("Added after", { parent: "F1", labels: ["linear"] });
+  env.clock.tick();
+  await configure(env.deps, { project: "widgets", teamKey: TEAM.key, winner: "linear", create: [{ feature: "F1" }, { feature: "F2" }] });
+  await poll(env);
+  await poll(env);
+  assert.deepEqual([...env.linear.issues.values()].map((i) => i.title), ["Added after"]);
+  assert.ok(!before.labels.some((l) => l.startsWith("linear:")));
+  assert.ok(after.labels.some((l) => l.startsWith("linear:")));
+});
+
+test("a create rule for any item covers items without a more specific rule, in the project's team", async () => {
+  const env = await configured({ create: [{ feature: "*" }, { feature: "F1", projectId: "lin-project-1" }] });
+  env.ledger.add("No feature", { labels: ["linear"] });
+  env.ledger.add("Under F1", { parent: "F1", labels: ["linear"] });
+  env.ledger.add("Under F2", { parent: "F2", labels: ["linear"] });
+  env.ledger.add("Not shareable", { parent: "F2" });
+  await poll(env);
+  const created = Object.fromEntries([...env.linear.issues.values()].map((i) => [i.title, i.created]));
+  assert.deepEqual(created, {
+    "No feature": { teamId: TEAM.id },
+    "Under F1": { teamId: TEAM.id, projectId: "lin-project-1" },
+    "Under F2": { teamId: TEAM.id },
+  });
+  await assert.rejects(configure(env.deps, { project: "widgets", teamKey: TEAM.key, create: [{ feature: "*" }, { feature: "*" }] }), /create names \* twice/);
+});
+
 test("a ledger whose pages outgrow the tool result cap is read in smaller pages to its end", async () => {
   const env = await configured();
   const long = "a long description ".repeat(60);

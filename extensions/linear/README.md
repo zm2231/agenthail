@@ -10,7 +10,7 @@ with one Linear team each:
 - copies comments both ways and attaches each pull request an item's log
   names to its issue;
 - optionally creates a Linear issue for each new item under a feature you
-  choose.
+  choose, or for every new item.
 
 Nothing leaves the ledger for an item unless it carries the project's
 shareable label, `linear` unless you name another. Without it the item sends
@@ -99,6 +99,30 @@ Every minute the extension asks Linear which linked issues changed since its
 last look. A change in the ledger is sent at once, without asking Linear
 anything. Each linked issue gets an attachment naming its ledger item by its
 id alone; the project's key and repository are not sent.
+
+## New items
+
+A project's create rules make a Linear issue for each new shareable item they
+cover:
+
+```json
+"create": [
+  {"feature": "W12", "projectId": "<Linear project id>"},
+  {"feature": "*"}
+]
+```
+
+A rule names a feature item, and covers the items under it. The rule for `*`
+covers every other item, including items under no feature. A rule naming the
+item's feature wins over `*`. A rule may name a Linear team by `teamId` and a
+Linear project by `projectId`; without them the issue goes to the project's
+team and into no Linear project.
+
+A rule covers only items added after it was first saved. The ledger records
+when an item was added to the second, so an item added in the same second as
+the rule counts as already there. Saving the config again keeps that time for
+every rule whose feature is still there, so a change to the config never makes
+existing items new.
 
 ## Tests
 

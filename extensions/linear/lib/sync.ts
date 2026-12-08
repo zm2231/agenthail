@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { linearFor, linkLabel, mappingFor, normalizeConfig, placeFor, placeKey, profileForIssue, samePlace, type Place, type ProjectConfig } from "./config.ts";
+import { createRuleFor, keepCutoffs, linearFor, linkLabel, mappingFor, normalizeConfig, placeFor, placeKey, profileForIssue, samePlace, type CreateRule, type Place, type ProjectConfig } from "./config.ts";
 import { placeOf, type Item, type Ledger } from "./ledger.ts";
 import { issueRef, type Linear, type LinearIssue, type LinearState } from "./linear.ts";
 import type { Link, Store } from "./store.ts";
@@ -81,6 +81,7 @@ export async function configure(deps: Deps, raw: unknown): Promise<{ config: Pro
   for (const rule of [...config.outbound, ...config.inbound, ...profileRules]) {
     if (!names.has(rule.linear.toLowerCase())) throw new SyncError("invalid", `team ${team.key} has no state ${rule.linear}; it has ${team.states.map((s) => s.name).join(", ")}`);
   }
+  keepCutoffs(config, deps.store.saved(config.project)?.config, cutoff(deps));
   deps.store.saveConfig(config, team.states);
   return { config, states: team.states };
 }
@@ -88,6 +89,10 @@ export async function configure(deps: Deps, raw: unknown): Promise<{ config: Pro
 function saved(deps: Deps, project: string) {
   const found = deps.store.saved(project);
   if (!found) throw new SyncError("not_configured", `set up ${project} first`);
+  if (found.config.create.some((rule) => !rule.since)) {
+    keepCutoffs(found.config, found.config, cutoff(deps));
+    deps.store.saveConfig(found.config, found.states);
+  }
   return found;
 }
 
@@ -263,9 +268,18 @@ export async function syncLink(deps: Deps, config: ProjectConfig, states: Linear
   deps.store.updateLink(linked);
 }
 
-async function createFor(deps: Deps, config: ProjectConfig, states: LinearState[], item: Item): Promise<void> {
-  const rule = config.create.find((r) => r.feature === item.parent);
-  if (!rule) return;
+// The ledger records when an item was added to the whole second, so a cutoff
+// starts at the next whole second: an item added in the same second as the
+// cutoff counts as already there.
+function cutoff(deps: Deps): string {
+  return new Date(Math.ceil(deps.now().getTime() / 1000) * 1000).toISOString();
+}
+
+export function addedSince(item: Item, since: string | undefined): boolean {
+  return !!since && Date.parse(item.createdAt) >= Date.parse(since);
+}
+
+async function createFor(deps: Deps, config: ProjectConfig, states: LinearState[], item: Item, rule: CreateRule): Promise<void> {
   const issue = await deps.linear.create({ teamId: rule.teamId || config.teamId, ...(rule.projectId ? { projectId: rule.projectId } : {}), title: item.text, description: item.description });
   await deps.ledger.work(config.project, { action: "edit", itemId: item.id, change: { addLabels: [linkLabel(issue.identifier)] } });
   await deps.ledger.work(config.project, { action: "comment", itemId: item.id, text: `Created Linear ${issue.identifier}` });
@@ -306,8 +320,10 @@ export async function syncProject(deps: Deps, project: string, options: { poll: 
   for (const item of items.values()) {
     if (!config.create.length || SETTLED.has(item.state) || !item.labels.includes(config.label) || deps.store.link(project, item.id)) continue;
     if (item.labels.some((l) => l.startsWith("linear:"))) continue;
+    const rule = createRuleFor(config, item.parent);
+    if (!rule || !addedSince(item, rule.since)) continue;
     try {
-      await createFor(deps, config, states, item);
+      await createFor(deps, config, states, item, rule);
     } catch (error: any) {
       failure ||= `${item.id}: ${error?.message ?? error}`;
     }

@@ -9,7 +9,11 @@ export type InboundRule = Place & { linear: string };
 
 export type Winner = "ledger" | "linear";
 
-export type CreateRule = { feature: string; teamId?: string; projectId?: string };
+// since is when the rule was first saved; only items added from then on get
+// an issue by themselves.
+export type CreateRule = { feature: string; teamId?: string; projectId?: string; since?: string };
+
+export const ANY_FEATURE = "*";
 
 export type Rules = { outbound: OutboundRule[]; inbound: InboundRule[] };
 
@@ -121,15 +125,31 @@ export function normalizeConfig(raw: any): ProjectConfig {
     }
     return profile;
   });
-  const create = (Array.isArray(raw?.create) ? raw.create : []).map((rule: any, i: number) => {
+  if (raw?.create != null && !Array.isArray(raw.create)) throw new Error("create is a list of rules");
+  const features = new Set<string>();
+  const create = (raw?.create ?? []).map((rule: any, i: number) => {
     const feature = text(rule?.feature);
-    if (!feature) throw new Error(`create[${i}]: name the feature item`);
+    if (!feature) throw new Error(`create[${i}]: name the feature item, or ${ANY_FEATURE} for any item`);
+    if (features.has(feature)) throw new Error(`create names ${feature} twice`);
+    features.add(feature);
     const out: CreateRule = { feature };
     if (text(rule?.teamId)) out.teamId = text(rule.teamId);
     if (text(rule?.projectId)) out.projectId = text(rule.projectId);
     return out;
   });
   return { project, teamId, teamKey, label, winner, outbound, inbound, create, profiles };
+}
+
+// A rule naming the item's feature wins over the rule for any item.
+export function createRuleFor(config: ProjectConfig, parent: string): CreateRule | undefined {
+  return (parent ? config.create.find((rule) => rule.feature === parent) : undefined) ?? config.create.find((rule) => rule.feature === ANY_FEATURE);
+}
+
+// A rule keeps the since it was first saved with while its feature stays, so
+// saving the config again makes no existing item new.
+export function keepCutoffs(config: ProjectConfig, before: ProjectConfig | undefined, now: string): ProjectConfig {
+  for (const rule of config.create) rule.since = before?.create.find((old) => old.feature === rule.feature)?.since ?? now;
+  return config;
 }
 
 export function mappingFor(config: ProjectConfig, labels: string[]): Mapping {

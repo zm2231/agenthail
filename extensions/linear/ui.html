@@ -40,7 +40,7 @@
   </form>
   <details>
     <summary>States, label profiles and auto-create</summary>
-    <p class="muted">Ledger → Linear: <code>[{"state": "in_review", "phase": "verify", "linear": "Ready for QA"}, …]</code>. Linear → ledger: the same shape, one rule per Linear state. Leave empty for Linear's default workflow. Label profiles map items carrying a label by their own rules, the first matching profile winning: <code>[{"label": "bug", "outbound": […], "inbound": […], "linearLabels": ["Bug"]}]</code>; a direction left out follows the project's rules, and an imported issue with one of the <code>linearLabels</code> gets the profile's label. Auto-create: <code>[{"feature": "&lt;feature item&gt;", "projectId": "&lt;Linear project id&gt;"}]</code>.</p>
+    <p class="muted">Ledger → Linear: <code>[{"state": "in_review", "phase": "verify", "linear": "Ready for QA"}, …]</code>. Linear → ledger: the same shape, one rule per Linear state. Leave empty for Linear's default workflow. Label profiles map items carrying a label by their own rules, the first matching profile winning: <code>[{"label": "bug", "outbound": […], "inbound": […], "linearLabels": ["Bug"]}]</code>; a direction left out follows the project's rules, and an imported issue with one of the <code>linearLabels</code> gets the profile's label. Auto-create: <code>[{"feature": "&lt;feature item&gt;", "projectId": "&lt;Linear project id&gt;"}, {"feature": "*"}]</code>, where <code>*</code> covers every item no other rule names, including items under no feature. A rule covers only items added after it was first saved.</p>
     <label>Ledger → Linear<textarea form="setup" name="outbound"></textarea></label>
     <label>Linear → ledger<textarea form="setup" name="inbound"></textarea></label>
     <label>Label profiles<textarea form="setup" name="profiles"></textarea></label>
@@ -71,6 +71,12 @@ function linkRow(project, link) {
   </tr>`;
 }
 
+function createRules(config) {
+  if (!config.create?.length) return '<p class="muted">Creates no Linear issues by itself.</p>';
+  const rule = (r) => `${r.feature === '*' ? 'any other item' : `items under ${esc(r.feature)}`}${r.projectId ? ` → project <code>${esc(r.projectId)}</code>` : ''}${r.since ? `, added since ${esc(new Date(r.since).toLocaleString())}` : ''}`;
+  return `<p class="muted">Creates a Linear issue for new shareable ${config.create.map(rule).join('; ')}.</p>`;
+}
+
 function render(state) {
   const all = state.projects.flatMap((p) => p.links.map((l) => ({ ...l, project: p.config.project })));
   const diverged = all.filter((l) => l.diverged);
@@ -83,6 +89,7 @@ function render(state) {
       <p class="muted">Shareable label <code>${esc(p.config.label)}</code> ·${p.config.profiles?.length ? ` profiles ${p.config.profiles.map((f) => `<code>${esc(f.label)}</code>`).join(', ')} ·` : ''} ${p.config.winner === 'linear' ? 'Linear' : 'the ledger'} wins a conflict ·
         synced ${ago(p.last?.at)} ${p.last?.error ? `<span class="error">${esc(p.last.error)}</span>` : ''}
         <button data-sync="${esc(p.config.project)}">Sync now</button> <button data-remove="${esc(p.config.project)}">Stop syncing</button></p>
+      ${createRules(p.config)}
       <label><input type="checkbox" data-filter="${esc(p.config.project)}"> only items that differ</label>
       <table data-links="${esc(p.config.project)}"><tr><th>Item</th><th>Issue</th><th>State</th><th></th></tr>${p.links.map((l) => linkRow(p.config.project, l)).join('')}</table>
       <form data-link="${esc(p.config.project)}"><input name="item" placeholder="ledger item" required><input name="issue" placeholder="ABC-12 or its URL" required><button>Link</button></form>

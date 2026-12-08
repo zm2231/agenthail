@@ -30,6 +30,7 @@ type FakeIssue = {
   comments: { id: string; body: string; createdAt: string; user: { name: string } }[];
   attachments: { url: string; title: string }[];
   labels: string[];
+  created?: { teamId: string; projectId?: string };
 };
 
 export class FakeLinear {
@@ -139,6 +140,7 @@ export class FakeLinear {
       case "LinearCreate": {
         const issue = this.add(v.input.title, "Backlog");
         issue.description = v.input.description;
+        issue.created = { teamId: v.input.teamId, ...(v.input.projectId ? { projectId: v.input.projectId } : {}) };
         return ok({ issueCreate: { success: true, issue: this.view(issue) } });
       }
     }
@@ -149,6 +151,7 @@ export class FakeLinear {
 type FakeItem = {
   id: string; text: string; description: string; state: string; phase: string; assignee: string; clauseId: string; parent: string; labels: string[];
   timeline: { at: string; actor: string; kind: string; text: string }[];
+  createdAt: string;
 };
 
 const TRANSITIONS: Record<string, { from: string[]; to: string }> = {
@@ -181,7 +184,7 @@ export class FakeLedger {
   }
 
   add(text: string, fields: Partial<FakeItem> = {}): FakeItem {
-    const item: FakeItem = { id: `W${this.next++}`, text, description: "", state: "open", phase: "", assignee: "", clauseId: "", parent: "", labels: [], timeline: [], ...fields };
+    const item: FakeItem = { id: `W${this.next++}`, text, description: "", state: "open", phase: "", assignee: "", clauseId: "", parent: "", labels: [], timeline: [], createdAt: this.clock().toISOString(), ...fields };
     this.items.set(item.id, item);
     return item;
   }

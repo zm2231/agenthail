@@ -76,6 +76,7 @@ type WorkItem struct {
 	Assignee     string         `json:"assignee,omitempty"`
 	DoneBy       string         `json:"doneBy,omitempty"`
 	CreatedBy    string         `json:"createdBy"`
+	CreatedAt    time.Time      `json:"createdAt"`
 	Reason       string         `json:"reason,omitempty"`
 	Reviewer     string         `json:"reviewer,omitempty"`
 	ReviewedFor  string         `json:"reviewedFor,omitempty"`
@@ -222,6 +223,7 @@ func (b *Board) applyWorkItem(event Event) error {
 		item.Timeline = append(append(item.Timeline, importedTimeline(h.Timeline)...),
 			WorkEntry{At: event.CreatedAt, Actor: event.ActorSessionID, Kind: "imported", Text: "from " + p.ImportedFrom, State: h.State})
 	}
+	item.CreatedAt = item.Timeline[0].At
 	item.refreshPhase()
 	b.workItems[p.ItemID] = item
 	b.adoptChild(item.Parent, item.ID)

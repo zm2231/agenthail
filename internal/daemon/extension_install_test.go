@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -23,6 +24,7 @@ type fakeLinear struct {
 	updated        time.Time
 	authorizations []string
 	operations     []string
+	created        []string
 }
 
 var fakeLinearStates = []map[string]string{
@@ -80,6 +82,13 @@ func (f *fakeLinear) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		data["issueUpdate"] = map[string]any{"success": true}
 	case "LinearAttach":
 		data["attachmentCreate"] = map[string]any{"success": true}
+	case "LinearCreate":
+		input, _ := body.Variables["input"].(map[string]any)
+		f.created = append(f.created, fmt.Sprint(input["title"]))
+		n := len(f.created) + 1
+		data["issueCreate"] = map[string]any{"success": true, "issue": map[string]any{"id": fmt.Sprintf("issue-%d", n), "identifier": fmt.Sprintf("ACME-%d", n), "title": input["title"],
+			"url": fmt.Sprintf("https://linear.app/acme/issue/ACME-%d/x", n), "updatedAt": time.Now().UTC().Format(time.RFC3339Nano), "team": map[string]string{"id": "team-1"},
+			"state": map[string]string{"id": "s-backlog", "name": "Backlog"}, "comments": map[string]any{"nodes": []any{}}}}
 	default:
 		w.WriteHeader(http.StatusBadRequest)
 		return
@@ -195,5 +204,22 @@ func TestTheShippedLinearExtensionInstallsInertAndSyncsAGrantedProjectWithLinear
 	item, _ := board.WorkItem(added.Item.ID)
 	if item.State != ledger.WorkClosed || !slices.Contains(item.Labels, "linear:acme-1") {
 		t.Fatalf("after Linear canceled the issue the item is %s with %v", item.State, item.Labels)
+	}
+
+	addShareable := func(text string, at time.Time) {
+		t.Helper()
+		if _, err := f.d.ledgerStore().Work(ledger.WorkRequest{ProjectKey: alpha.key, SessionID: worker.ID, Action: ledger.WorkAdd, Text: text, Fields: ledger.WorkFields{Type: "task", Priority: "P2", Labels: []string{"linear"}}}, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addShareable("Already there", time.Now().Add(-time.Minute))
+	call("configure", map[string]any{"project": "alpha", "teamKey": "ACME", "create": []map[string]string{{"feature": "*"}}})
+	addShareable("Added after the rule", time.Now().Add(2*time.Second))
+	call("sync", map[string]string{"project": "alpha"})
+	linear.mu.Lock()
+	created := slices.Clone(linear.created)
+	linear.mu.Unlock()
+	if !slices.Equal(created, []string{"Added after the rule"}) {
+		t.Fatalf("a create rule for any item created %v, want only the item added after it", created)
 	}
 }

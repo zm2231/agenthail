@@ -18,6 +18,7 @@ export type Item = {
   parent: string;
   labels: string[];
   timeline: Entry[];
+  createdAt: string;
 };
 
 function itemOf(raw: any): Item {
@@ -32,6 +33,7 @@ function itemOf(raw: any): Item {
     parent: raw.parent ?? "",
     labels: raw.labels ?? [],
     timeline: (raw.timeline ?? []).map((e: any) => ({ at: e.at, actor: e.actor ?? "", kind: e.kind ?? "", text: e.text ?? "" })),
+    createdAt: raw.createdAt ?? "",
   };
 }
 
