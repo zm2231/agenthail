@@ -427,6 +427,7 @@ fn build(slot: &NativeView, page: &str, loads: Sender<Load>, follow: Sender<Stri
     use feed::extensions::{Navigation, navigation};
     let (home, opener) = (page.to_string(), page.to_string());
     wry::WebViewBuilder::new()
+        .with_focused(false)
         .with_initialization_script_for_main_only(OUTSIDE_LINKS, true)
         .with_navigation_handler(move |url| navigation(&url, &home) != Navigation::Refuse)
         .with_new_window_req_handler(move |url, _| {
