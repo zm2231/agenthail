@@ -156,7 +156,7 @@ impl Extras {
         }
         if let Some(open) = self.reply {
             let dd = d.clone();
-            r = r.child(Button::new(if open { "Hide" } else { "Reply…" }).variant(ButtonVariant::Ghost).control_size(size).on_press_tx(move |s: &mut App, tx: &mut rune::Tx| crate::over::inbox::toggle_open(s, &dd, tx)).build(k).key(format!("{tag}-reply-open")));
+            r = r.child(Button::new(if open { "Hide" } else { "Reply…" }).variant(ButtonVariant::Ghost).control_size(size).on_press(move |s: &mut App, tx: &mut rune::Tx| crate::over::inbox::toggle_open(s, &dd, tx)).build(k).key(format!("{tag}-reply-open")));
         }
         if let Some((number, url)) = self.pr.clone() {
             let label = if number > 0 { format!("Open PR #{number}") } else { "Open PR".into() };
@@ -263,7 +263,7 @@ impl Acts {
                         tx.scroll_into_view(format!("decision-answer-{}", d.id()));
                     }
                 };
-                r.child(Button::new(if *open { "Hide" } else { "Answer…" }).variant(ButtonVariant::Contrast).control_size(size).on_press_tx(toggle).build(k).key(key)).child(opens(ButtonVariant::Ghost))
+                r.child(Button::new(if *open { "Hide" } else { "Answer…" }).variant(ButtonVariant::Contrast).control_size(size).on_press(toggle).build(k).key(key)).child(opens(ButtonVariant::Ghost))
             }
             Acts::Primary { open } => {
                 let t = n.target.clone();

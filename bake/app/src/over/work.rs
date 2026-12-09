@@ -139,7 +139,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
                     .child(text(plain(&w.acceptance)).font(k.text(BODY)).color(base(&k)).wrap())
             }))
             .child(verdict_row(s, w, listed.as_ref(), &revision, &k))
-            .child(links.w_full().child(ui::spacer()).child(Button::new("Next waiting").variant(ButtonVariant::Ghost).icon(&icons::ARROW_RIGHT).build(&k).key("work-next").on_press_tx(crate::over::next_need)).child(ui::ghost_keys(&["⌘", "J"], &k)))
+            .child(links.w_full().child(ui::spacer()).child(Button::new("Next waiting").variant(ButtonVariant::Ghost).icon(&icons::ARROW_RIGHT).build(&k).key("work-next").on_press(crate::over::next_need)).child(ui::ghost_keys(&["⌘", "J"], &k)))
             .child(row().gap(6.0).items_center().child(icon(&icons::INFO, k.text_size(13.0)).color(weak(&k))).child(text(format!("Approval covers {revision} only. A new commit asks again. Merging is a separate step.").to_string()).font(k.text(META)).color(weak(&k))));
         col().w_full().radius(14.0).fill(k.c.surface_raised).border(1.0, k.c.warning.icon.alpha(0.4)).child(c)
     } else {

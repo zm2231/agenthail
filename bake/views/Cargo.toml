@@ -14,17 +14,17 @@ feed = { path = "../feed" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 time = { version = "0.3", features = ["parsing", "formatting"] }
-rune = { git = "https://github.com/anomalyco/rune", rev = "85d81c0de4fd63a7fabb7ab6b7e6ff21bcf964c6", features = ["tooling"] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "85d81c0de4fd63a7fabb7ab6b7e6ff21bcf964c6", features = ["markdown"] }
-rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "85d81c0de4fd63a7fabb7ab6b7e6ff21bcf964c6" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "4b54362e6de65a2462edbc77bb4cbf9fb7ccbd77", features = ["tooling"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "4b54362e6de65a2462edbc77bb4cbf9fb7ccbd77", features = ["markdown"] }
+rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "4b54362e6de65a2462edbc77bb4cbf9fb7ccbd77" }
 
 [patch.crates-io]
-winit = { git = "https://github.com/anomalyco/rune", rev = "85d81c0de4fd63a7fabb7ab6b7e6ff21bcf964c6" }
-sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "85d81c0de4fd63a7fabb7ab6b7e6ff21bcf964c6" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "85d81c0de4fd63a7fabb7ab6b7e6ff21bcf964c6" }
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "85d81c0de4fd63a7fabb7ab6b7e6ff21bcf964c6" }
-accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "85d81c0de4fd63a7fabb7ab6b7e6ff21bcf964c6" }
-accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "85d81c0de4fd63a7fabb7ab6b7e6ff21bcf964c6" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "4b54362e6de65a2462edbc77bb4cbf9fb7ccbd77" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "4b54362e6de65a2462edbc77bb4cbf9fb7ccbd77" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "4b54362e6de65a2462edbc77bb4cbf9fb7ccbd77" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "4b54362e6de65a2462edbc77bb4cbf9fb7ccbd77" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "4b54362e6de65a2462edbc77bb4cbf9fb7ccbd77" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "4b54362e6de65a2462edbc77bb4cbf9fb7ccbd77" }
 
 [profile.release]
 debug = false

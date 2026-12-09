@@ -186,7 +186,7 @@ pub fn menu(s: &App, x: &Session, k: &Kit) -> Option<El> {
             .motion(SPRING)
             .hover(crate::theme::ink(0.06))
             .label(format!("{} {}", item.title, item.detail))
-            .on_press_tx(move |s: &mut App, _: &mut Tx| accept(s, &picked))
+            .on_press(move |s: &mut App, _: &mut Tx| accept(s, &picked))
             .child(text(item.title.clone()).font(k.text(META_BOLD)).color(if on { theme::text() } else { muted() }).truncate().max_w(320.0))
             .child(text(item.detail.clone()).font(k.text(META)).color(faint()).truncate().grow(1.0).min_w(0.0));
         if on {

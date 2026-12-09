@@ -318,7 +318,7 @@ pub fn view(s: &App, layer: &mut Vec<El>, k: &Kit) {
                 .px(10.0)
                 .py(8.0)
                 .radius(8.0)
-                .on_press_tx({
+                .on_press({
                     let pick = pick.clone();
                     move |s: &mut App, tx: &mut Tx| run(s, pick.clone(), tx)
                 })

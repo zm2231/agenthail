@@ -163,7 +163,7 @@ pub fn editor(s: &App, k: &Kit) -> Option<El> {
         .color(theme::text())
         .on_edit(|s: &mut App| &mut s.paste.as_mut().expect("the pasted text is open").edit)
         .on_input_key(key);
-    let done = Button::new("Done").variant(ButtonVariant::Submit).build(k).key("paste-done").on_press_tx(done);
+    let done = Button::new("Done").variant(ButtonVariant::Submit).build(k).key("paste-done").on_press(done);
     Some(
         col()
             .key("paste-edit")

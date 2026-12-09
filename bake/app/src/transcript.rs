@@ -266,7 +266,7 @@ fn body_tools_copying(cx: &Cx, item: &feed::Item, mut head: El, copy: String, k:
             None => head.child(action(format!("full-{}", item.id), &icons::CHEVRON_DOWN, "Show all", k).on_press(move |s: &mut App| crate::history::load_body(s, &sid, &iid))),
         };
     }
-    head.child(action(format!("copy-{}", item.id), &icons::COPY, "Copy", k).on_press_tx(crate::history::copy(copy)))
+    head.child(action(format!("copy-{}", item.id), &icons::COPY, "Copy", k).on_press(crate::history::copy(copy)))
 }
 
 fn entry_body(cx: &Cx, label: &str, item: &feed::Item, body: &str, k: &Kit) -> El {
@@ -324,7 +324,7 @@ fn entry_el(cx: &Cx, block: &str, entry: &Entry, k: &Kit) -> El {
         Entry::Reasoning(_) => None,
     }
     .filter(|c| !c.is_empty());
-    let copy_id = call_id.map(|call| row().child(action(format!("copy-call-{}", entry.id()), &icons::TERMINAL, "Copy call ID", k).help(call.clone()).on_press_tx(crate::history::copy(call))));
+    let copy_id = call_id.map(|call| row().child(action(format!("copy-call-{}", entry.id()), &icons::TERMINAL, "Copy call ID", k).help(call.clone()).on_press(crate::history::copy(call))));
     col().w_full().gap(4.0).child(line_el).child(col().w_full().pl(10.0).pb(6.0).gap(8.0).children(copy_id).children(entry.bodies().into_iter().map(|(label, item)| {
         let body = if label == "Input" { feed::tool_line::readable_input(&item.title, &item.text) } else { item.text.clone() };
         entry_body(cx, label, item, &body, k)
@@ -560,8 +560,8 @@ fn footer(cx: &Cx, block: &Block, k: &Kit) -> Option<El> {
         _ => return None,
     };
     let mut tools = row().gap(2.0).items_center().group_opacity(0.0, 1.0).children(sent_at(block, k));
-    tools = tools.child(action(format!("copy-{item}"), &icons::COPY, "Copy", k).on_press_tx(crate::history::copy(body.clone())));
-    tools = tools.child(action(format!("share-{item}"), &icons::SHARE, "Share", k).on_press_tx(crate::history::share(cx.session.to_string(), format!("share-{item}"), body.clone())));
+    tools = tools.child(action(format!("copy-{item}"), &icons::COPY, "Copy", k).on_press(crate::history::copy(body.clone())));
+    tools = tools.child(action(format!("share-{item}"), &icons::SHARE, "Share", k).on_press(crate::history::share(cx.session.to_string(), format!("share-{item}"), body.clone())));
     let images = cx.pane.transcript.images_with(item);
     if user && images > 0 {
         tools = tools.child(action(format!("edit-{item}"), &icons::PENCIL, "Edit", k).opacity(0.45).help("Edit would resend this message without its images"));
@@ -573,7 +573,7 @@ fn footer(cx: &Cx, block: &Block, k: &Kit) -> Option<El> {
         line = body_tools(cx, full, line.children(sent_at(block, k)), k).child(
             action(format!("share-{item}"), &icons::SHARE, "Share", k)
                 .help("Shares what has loaded so far; Show all loads the rest first")
-                .on_press_tx(crate::history::share(cx.session.to_string(), format!("share-{item}"), full.text.clone())),
+                .on_press(crate::history::share(cx.session.to_string(), format!("share-{item}"), full.text.clone())),
         );
         return Some(if user { col().w_full().items_end().child(line) } else { line });
     }
@@ -688,7 +688,7 @@ pub fn view(s: &App, id: &str, k: &Kit) -> El {
         .hover(crate::theme::ink(0.08))
         .role("button")
         .label("Jump to latest")
-        .on_press_tx(move |_: &mut App, tx: &mut rune::Tx| tx.scroll_to_bottom(target.clone()))
+        .on_press(move |_: &mut App, tx: &mut rune::Tx| tx.scroll_to_bottom(target.clone()))
         .child(icon(&icons::ARROW_DOWN, k.text_size(12.0)).color(muted()))
         .child(text("Jump to latest").font(k.text(META)).color(muted()));
     frame.child(col().absolute(0.0, 0.0).w_full().h_full().items_end().justify_end().px(28.0).pb(s.cover.reserve() + 12.0).child(jump))
