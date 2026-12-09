@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/zm2231/agenthail/internal/projectresolve"
+	"github.com/zm2231/agenthail/internal/registry"
+	"github.com/zm2231/agenthail/internal/surface"
 	"github.com/zm2231/agenthail/internal/worktree"
 )
 
@@ -83,9 +85,13 @@ func (d *Daemon) beginWork(ctx context.Context, request dashboardActionRequest, 
 	if err != nil {
 		return worktree.Plan{}, release, actionFailed(http.StatusInternalServerError, "registry_error", err.Error())
 	}
+	defaults, err := d.worktreeDefaults(cwd)
+	if err != nil {
+		return worktree.Plan{}, release, actionFailed(http.StatusInternalServerError, "registry_error", err.Error())
+	}
 	ctx, cancel := context.WithTimeout(ctx, worktreeCreateTimeout)
 	defer cancel()
-	plan, err := worktree.Begin(ctx, d.Registry, worktree.Spec{Cwd: cwd, Branch: strings.TrimSpace(request.Worktree), Base: strings.TrimSpace(request.Base), Name: alias, Holder: holder, Claim: func(path string) {
+	plan, err := worktree.Begin(ctx, d.Registry, worktree.Spec{Cwd: cwd, Branch: strings.TrimSpace(request.Worktree), Base: strings.TrimSpace(request.Base), DefaultBase: defaults.base, Prefix: defaults.prefix, Name: alias, Holder: holder, Claim: func(path string) {
 		d.workCreating.hold(path)
 		held = path
 	}})
@@ -98,6 +104,25 @@ func (d *Daemon) beginWork(ctx context.Context, request dashboardActionRequest, 
 		return plan, release, actionFailed(http.StatusServiceUnavailable, worktreeFailedCode, err.Error())
 	}
 	return plan, release, nil
+}
+
+type worktreeDefaults struct{ base, prefix string }
+
+// worktreeDefaults reads the worktree settings of the project holding cwd on
+// this host, the one making the worktree.
+func (d *Daemon) worktreeDefaults(cwd string) (worktreeDefaults, error) {
+	project, err := d.sessionProject(surface.Session{Cwd: cwd})
+	if err != nil || project == nil {
+		return worktreeDefaults{}, err
+	}
+	var defaults worktreeDefaults
+	if defaults.base, err = d.Registry.ProjectSettingValue(project.ID, registry.ProjectSettingWorktreeBase); err != nil {
+		return worktreeDefaults{}, fmt.Errorf("read the worktree base of %s: %w", project.DisplayName, err)
+	}
+	if defaults.prefix, err = d.Registry.ProjectSettingValue(project.ID, registry.ProjectSettingWorktreePrefix); err != nil {
+		return worktreeDefaults{}, fmt.Errorf("read the worktree prefix of %s: %w", project.DisplayName, err)
+	}
+	return defaults, nil
 }
 
 // worktreeHolder is the added worktree project holding cwd, whose own

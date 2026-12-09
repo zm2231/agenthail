@@ -269,8 +269,10 @@ type dashboardProject struct {
 	// folder's repository key.
 	MoveRefused *registry.ProjectMoveRefusal `json:"moveRefused,omitempty"`
 	// MCP is "off" when terminal sessions of the project get no Agenthail tools.
-	MCP   string                 `json:"mcp"`
-	Rules *dashboardProjectRules `json:"rules,omitempty"`
+	MCP            string                 `json:"mcp"`
+	WorktreeBase   string                 `json:"worktreeBase,omitempty"`
+	WorktreePrefix string                 `json:"worktreePrefix,omitempty"`
+	Rules          *dashboardProjectRules `json:"rules,omitempty"`
 }
 
 // dashboardProjectCoordinator is one host's coordinator of a project.

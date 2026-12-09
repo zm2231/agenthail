@@ -281,6 +281,9 @@ func (d *Daemon) describePersonAction(api string, request personActionRequest) (
 			}
 			return "Clear the rules of project " + project(request.ProjectID), nil
 		}
+		if request.Value == "" {
+			return fmt.Sprintf("Clear %s for project %s", request.Setting, project(request.ProjectID)), nil
+		}
 		return fmt.Sprintf("Set %s to %s for project %s", request.Setting, request.Value, project(request.ProjectID)), nil
 	case "coordinator-set":
 		id := strings.TrimSpace(request.SessionID)

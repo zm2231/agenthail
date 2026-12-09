@@ -142,6 +142,7 @@ func TestAWorkersAskReachesItsStarterOnAPairedHostWhichAnswersIt(t *testing.T) {
 
 func TestAStarterControlsItsWorkerOnAPairedHostInAnotherProject(t *testing.T) {
 	f := startAcrossHosts(t)
+	crossProjectAsks(t, f.laptop.reg)
 	for _, tool := range []struct {
 		name string
 		args map[string]any
@@ -210,6 +211,8 @@ func (f starterAcrossHosts) laptopGot(message string) bool {
 
 func TestAStarterAndItsWorkerMessageEachOtherAfterTheStarterChangesProject(t *testing.T) {
 	f := startAcrossHosts(t)
+	crossProjectAsks(t, f.laptop.reg)
+	crossProjectAsks(t, f.vps.reg)
 	moveSession(t, f.laptop, "laptop-a", widgetRepo(t, "https://github.com/example/widget-v2.git"), time.Now())
 	f.laptop.daemon.discoverCatalog(context.Background())
 	testkit.Eventually(t, "the starter's new project mirrored on the vps", 10*time.Second, func() bool {
@@ -263,6 +266,7 @@ func TestTheOwningHostRefusesAForwardedActionFromASessionThatDidNotStartIt(t *te
 func TestAStarterItsWorkersHostDoesNotMirrorStillReadsAndControlsIt(t *testing.T) {
 	local, remote, record := pairedFederation(t)
 	moveSession(t, local, "local-b", local.fake.sessions["local-a"].Cwd, time.Now())
+	crossProjectAsks(t, local.reg)
 	starter, bystander := mustMCP(t, local, "local-a"), mustMCP(t, local, "local-b")
 	out, refused := callMCP(t, starter, "agenthail_create", map[string]any{"surface": "codex", "host": "vps", "cwd": widgetRepo(t, "https://github.com/example/gadget.git"), "message": "build the parser", "clientRequestId": "start"})
 	if refused {

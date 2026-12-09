@@ -237,19 +237,31 @@ ledger stay with the project's other checkouts.
 ## Project settings
 
 A project setting is a named value every host holding the project agrees on.
-`mcp` (`on`, the default, or `off`) keeps the Agenthail tools from the
-project's sessions that Agenthail did not start (see [mcp.md](mcp.md)).
-`rules` is the project's standing rules, UTF-8 text of at most 4096 bytes,
-empty for none, that every session in the project is given
-([agent-card.md](agent-card.md#project-rules)); `agenthail project rules
-<project>` shows them, `--file <md>` (or `-` for stdin) sets them and
-`--clear` clears them. The daemon trims the text and records who set it in the
-record's `changedBy`, worded once on the host that set it: empty for the
-person, `the project's lead, @<name>` when the calling session (the MCP
-caller, or the CLI's `sourceSessionId`) leads that same project, else the
-session's name. Setting them is gated like any `project-setting`: a lead may
-set its own project's, and a worker, or a lead of another project, asks the
-person.
+The settings are:
+
+- `mcp` (`on`, the default, or `off`), which keeps the Agenthail tools from the
+  project's sessions that Agenthail did not start (see [mcp.md](mcp.md)).
+- `worktree-base` (`agenthail project worktree-base <project> <ref>|--clear`),
+  the ref a session started in its own worktree without a `base` starts from,
+  such as `origin/main`; empty, the default, starts from the spawning folder's
+  `HEAD`. See [work-record.md](work-record.md).
+- `worktree-prefix` (`agenthail project worktree-prefix <project> <prefix>|--clear`),
+  which starts the branch of such a session given no branch name in place of
+  `ah/`.
+- `rules` (`agenthail project rules <project> [--file <md>|- | --clear]`), the
+  project's standing rules, UTF-8 text of at most 4096 bytes, empty for none,
+  that every session in the project is given
+  ([agent-card.md](agent-card.md#project-rules)). Without `--file` or
+  `--clear` the command shows them.
+
+The two worktree settings take any text a ref name may hold, and an empty
+value clears them. The dashboard sets them from a project's menu (Worktrees…).
+The daemon trims the rules text and records who set it in the record's
+`changedBy`, worded once on the host that set it: empty for the person,
+`the project's lead, @<name>` when the calling session (the MCP caller, or the
+CLI's `sourceSessionId`) leads that same project, else the session's name.
+Setting any of them is gated like any `project-setting`: a lead may set its
+own project's, and a worker, or a lead of another project, asks the person.
 
 - `project-setting` (`agenthail project mcp <project> on|off`) is a
   `POST /api/v1/actions` action, so every front end sends the same body:
@@ -266,9 +278,10 @@ person.
   `409 project_linked` when the project is linked into another, since a linked
   project follows its survivor's settings and the setting goes there.
 - A client reads the current value from the snapshot's project rows: each row
-  in `projects` carries `mcp`, `on` or `off`, and `rules`
-  (`{"text", "changedBy", "changedAt", "host"}`, `host` the name of the host
-  they were set on) when the project has rules. The snapshot's `projectSettings`
+  in `projects` carries `mcp`, `on` or `off`, `worktreeBase` and
+  `worktreePrefix` when set (`agenthail project list` shows them too), and
+  `rules` (`{"text", "changedBy", "changedAt", "host"}`, `host` the name of the
+  host they were set on) when the project has rules. The snapshot's `projectSettings`
   list is what paired hosts adopt and holds only keyed projects' records.
 - Settings are stored in `project_settings`, one record per project and
   setting, so two hosts changing different settings never overwrite each other.

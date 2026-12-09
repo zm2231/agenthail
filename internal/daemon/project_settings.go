@@ -110,21 +110,21 @@ type dashboardProjectRules struct {
 }
 
 func setProjectSettings(projects []dashboardProject, settings []registry.ProjectSetting, hostName func(string) string) {
-	values := map[string]string{}
+	values := map[[2]string]string{}
 	rules := map[string]*dashboardProjectRules{}
 	for _, setting := range settings {
-		switch {
-		case setting.Name == registry.ProjectSettingMCP:
-			values[setting.Project] = setting.Value
-		case setting.Name == registry.ProjectSettingRules && setting.Value != "":
+		values[[2]string{setting.Project, setting.Name}] = setting.Value
+		if setting.Name == registry.ProjectSettingRules && setting.Value != "" {
 			rules[setting.Project] = &dashboardProjectRules{Text: setting.Value, ChangedBy: setting.ChangedBy, ChangedAt: setting.ChangedAt.UTC(), Host: hostName(setting.OriginHost)}
 		}
 	}
 	for i := range projects {
 		projects[i].MCP = registry.ProjectMCPOn
-		if value, ok := values[projects[i].ID]; ok {
+		if value, ok := values[[2]string{projects[i].ID, registry.ProjectSettingMCP}]; ok {
 			projects[i].MCP = value
 		}
+		projects[i].WorktreeBase = values[[2]string{projects[i].ID, registry.ProjectSettingWorktreeBase}]
+		projects[i].WorktreePrefix = values[[2]string{projects[i].ID, registry.ProjectSettingWorktreePrefix}]
 		projects[i].Rules = rules[projects[i].ID]
 	}
 }

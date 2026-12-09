@@ -1018,7 +1018,7 @@ fn calm(rt: &mut Runtime<App>) {
 }
 
 fn scroll_questions(rt: &mut Runtime<App>, dy: f32) {
-    let (x, y) = rt.find("compound-scroll").expect("the questions scroll");
+    let (x, y) = rt.find("compound-scroll").or_else(|| rt.find("card-region")).expect("the questions scroll");
     rt.wheel_xy(x, y, 0.0, dy);
     rt.wheel_ended();
     calm(rt);

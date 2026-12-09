@@ -87,3 +87,47 @@ func TestAMovedProjectKeepsItsSettingsUnderItsNewKey(t *testing.T) {
 		t.Fatalf("a later record under the old key did not reach the moved project: %q, %v", value, err)
 	}
 }
+
+func TestAWorktreeBaseTakesARefAndClearsBackToUnset(t *testing.T) {
+	const project = "repo:github.com/example/app"
+	r := openTestRegistry(t)
+	if value, err := r.ProjectSettingValue(project, ProjectSettingWorktreeBase); err != nil || value != "" {
+		t.Fatalf("an unset base reads %q, %v", value, err)
+	}
+	for _, junk := range []string{"origin main", "-x", "origin/../main", "main~1", "refs:heads", "origin/", "foo.lock/main", "origin/.hidden", "main."} {
+		if _, err := r.SetProjectSetting(project, ProjectSettingWorktreeBase, junk, ""); err == nil {
+			t.Errorf("base %q was taken", junk)
+		}
+	}
+	for _, junk := range []string{"zm//", "zm.lock/", "/zm/", ".zm/"} {
+		if _, err := r.SetProjectSetting(project, ProjectSettingWorktreePrefix, junk, ""); err == nil {
+			t.Errorf("prefix %q was taken", junk)
+		}
+	}
+	if _, err := r.SetProjectSetting(project, ProjectSettingWorktreeBase, "origin/main", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.SetProjectSetting(project, ProjectSettingWorktreePrefix, "zm/", ""); err != nil {
+		t.Fatal(err)
+	}
+	if value, err := r.ProjectSettingValue(project, ProjectSettingWorktreeBase); err != nil || value != "origin/main" {
+		t.Fatalf("base = %q, %v", value, err)
+	}
+	if _, err := r.SetProjectSetting(project, ProjectSettingWorktreeBase, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if value, err := r.ProjectSettingValue(project, ProjectSettingWorktreeBase); err != nil || value != "" {
+		t.Fatalf("a cleared base reads %q, %v", value, err)
+	}
+	paired := openTestRegistry(t)
+	settings, err := r.ProjectSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := paired.AdoptProjectSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	if value, err := paired.ProjectSettingValue(project, ProjectSettingWorktreePrefix); err != nil || value != "zm/" {
+		t.Fatalf("a paired host's prefix = %q, %v", value, err)
+	}
+}

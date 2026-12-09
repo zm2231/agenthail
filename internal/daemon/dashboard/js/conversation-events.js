@@ -259,12 +259,13 @@ export function bindConversationEvents() {
       }
       return;
     }
-    const projectControl = event.target.closest("[data-project-new], [data-project-rename], [data-project-start], [data-project-lead], [data-project-clear-lead], [data-make-lead]");
+    const projectControl = event.target.closest("[data-project-new], [data-project-rename], [data-project-worktrees], [data-project-start], [data-project-lead], [data-project-clear-lead], [data-make-lead]");
     if (projectControl) {
       projectControl.closest("details.project-menu")?.removeAttribute("open");
-      const project = (app.state.projects || []).find((item) => item.id === (projectControl.dataset.projectRename || projectControl.dataset.projectStart || projectControl.dataset.projectLead || projectControl.dataset.projectClearLead));
+      const project = (app.state.projects || []).find((item) => item.id === (projectControl.dataset.projectRename || projectControl.dataset.projectWorktrees || projectControl.dataset.projectStart || projectControl.dataset.projectLead || projectControl.dataset.projectClearLead));
       if (projectControl.dataset.projectNew !== undefined) openProjectDialog("add");
       else if (projectControl.dataset.projectRename && project) openProjectDialog("rename", project);
+      else if (projectControl.dataset.projectWorktrees && project) openProjectDialog("worktrees", project);
       else if (projectControl.dataset.projectLead && project) openProjectDialog("lead", project);
       else if (projectControl.dataset.projectStart && project) {
         const checkout = project.checkouts[Number(projectControl.dataset.checkout)];
