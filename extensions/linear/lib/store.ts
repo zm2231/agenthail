@@ -20,13 +20,15 @@ export type Activity = { at: string; project: string; item: string; text: string
 
 const KEEP_ACTIVITY = 200;
 
+export const SHARED_NOTE = "Shared as a new item";
+
 export class Store {
   private db: any;
   private t: Record<string, string>;
 
   constructor(db: any, table: (name: string) => string) {
     this.db = db;
-    this.t = { config: table("config"), links: table("links"), sent: table("sent"), cursor: table("cursor"), activity: table("activity") };
+    this.t = { config: table("config"), links: table("links"), sent: table("sent"), cursor: table("cursor"), activity: table("activity"), shared: table("shared") };
     db.exec(`CREATE TABLE IF NOT EXISTS ${this.t.config} (project TEXT PRIMARY KEY, config TEXT NOT NULL, states TEXT NOT NULL)`);
     db.exec(`CREATE TABLE IF NOT EXISTS ${this.t.links} (project TEXT NOT NULL, item TEXT NOT NULL, issue_id TEXT NOT NULL, identifier TEXT NOT NULL, url TEXT NOT NULL,
       linked_at TEXT NOT NULL, last_ledger TEXT NOT NULL DEFAULT '', last_linear TEXT NOT NULL DEFAULT '', diverged TEXT NOT NULL DEFAULT '', profile TEXT NOT NULL DEFAULT '',
@@ -35,6 +37,8 @@ export class Store {
       PRIMARY KEY (project, item, kind, key))`);
     db.exec(`CREATE TABLE IF NOT EXISTS ${this.t.cursor} (project TEXT PRIMARY KEY, since TEXT NOT NULL)`);
     db.exec(`CREATE TABLE IF NOT EXISTS ${this.t.activity} (at TEXT NOT NULL, project TEXT NOT NULL, item TEXT NOT NULL, text TEXT NOT NULL)`);
+    db.exec(`CREATE TABLE IF NOT EXISTS ${this.t.shared} (project TEXT NOT NULL, item TEXT NOT NULL, PRIMARY KEY (project, item))`);
+    db.exec(`INSERT OR IGNORE INTO ${this.t.shared} (project, item) SELECT DISTINCT project, item FROM ${this.t.activity} WHERE text = '${SHARED_NOTE}'`);
   }
 
   configs(): Saved[] {
@@ -52,7 +56,7 @@ export class Store {
   }
 
   removeConfig(project: string): void {
-    for (const table of [this.t.config, this.t.links, this.t.sent, this.t.cursor, this.t.activity]) {
+    for (const table of [this.t.config, this.t.links, this.t.sent, this.t.cursor, this.t.activity, this.t.shared]) {
       this.db.prepare(`DELETE FROM ${table} WHERE project = ?`).run(project);
     }
   }
@@ -102,6 +106,16 @@ export class Store {
   // before Linear is asked until the item is unlinked.
   pendingIssue(project: string, item: string): string | undefined {
     return this.db.prepare(`SELECT key FROM ${this.t.sent} WHERE project = ? AND item = ? AND kind = 'create'`).get(project, item)?.key;
+  }
+
+  // Kept apart from sent, which an unlink clears: taking the label off an
+  // item shareNew has shared must stay final after the item is unlinked.
+  wasShared(project: string, item: string): boolean {
+    return !!this.db.prepare(`SELECT 1 FROM ${this.t.shared} WHERE project = ? AND item = ?`).get(project, item);
+  }
+
+  markShared(project: string, item: string): void {
+    this.db.prepare(`INSERT OR IGNORE INTO ${this.t.shared} (project, item) VALUES (?, ?)`).run(project, item);
   }
 
   since(project: string): string | undefined {

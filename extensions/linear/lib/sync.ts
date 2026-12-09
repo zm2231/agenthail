@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { createRuleFor, keepCutoffs, linearFor, linkLabel, mappingFor, normalizeConfig, placeFor, placeKey, profileForIssue, samePlace, type CreateRule, type Place, type ProjectConfig } from "./config.ts";
 import { placeOf, type Item, type Ledger } from "./ledger.ts";
 import { issueRef, type Linear, type LinearIssue, type LinearState } from "./linear.ts";
-import type { Link, Store } from "./store.ts";
+import { SHARED_NOTE, type Link, type Store } from "./store.ts";
 
 export type Deps = { ledger: Ledger; linear: Linear; store: Store; actor: string; now: () => Date };
 
@@ -357,11 +357,16 @@ export async function syncProject(deps: Deps, project: string, options: { poll: 
   let failure = "";
   if (config.shareNew) {
     for (const item of items.values()) {
-      if (item.state === "deleted" || item.labels.includes(config.label) || !addedSince(item, config.shareNewSince)) continue;
+      if (item.state === "deleted" || !addedSince(item, config.shareNewSince) || deps.store.wasShared(project, item.id)) continue;
+      if (item.labels.includes(config.label)) {
+        deps.store.markShared(project, item.id);
+        continue;
+      }
       try {
         await deps.ledger.work(project, { action: "edit", itemId: item.id, change: { addLabels: [config.label] } });
         item.labels.push(config.label);
-        deps.store.note(project, item.id, `Shared as a new item`);
+        deps.store.markShared(project, item.id);
+        deps.store.note(project, item.id, SHARED_NOTE);
       } catch (error: any) {
         failure ||= `${item.id}: ${error?.message ?? error}`;
       }
