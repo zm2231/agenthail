@@ -75,3 +75,48 @@ func (r *Registry) RecordContextGiven(sessionID string, given GivenContext) erro
 		ON CONFLICT(session_id) DO UPDATE SET fingerprint=excluded.fingerprint,context_key=excluded.context_key,delivered_at_ms=excluded.delivered_at_ms`, sessionID, given.Fingerprint, given.Key, given.At.UnixMilli())
 	return err
 }
+
+// RulesNone marks a session given no project rules, which differs from one
+// that was never told about them.
+const RulesNone = "-"
+
+// RulesGiven is the mark of the project rules last given to the session, or,
+// when it has none of its own, to the conversation it was forked from, whose
+// history it holds; inherited says which.
+func (r *Registry) RulesGiven(sessionID string) (mark string, inherited bool, err error) {
+	own, err := r.ownRulesGiven(sessionID)
+	if err != nil || own != "" {
+		return own, false, err
+	}
+	ancestors, err := r.ForkAncestors(sessionID)
+	if err != nil {
+		return "", false, err
+	}
+	for _, ancestor := range ancestors {
+		if given, err := r.ownRulesGiven(ancestor.SessionID); err != nil || given != "" {
+			return given, given != "", err
+		}
+	}
+	return "", false, nil
+}
+
+func (r *Registry) ownRulesGiven(sessionID string) (string, error) {
+	var given string
+	err := r.read.QueryRow(`SELECT rules_given FROM session_context WHERE session_id=?`, sessionID).Scan(&given)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return given, err
+}
+
+// ClaimRulesGiven records mark as given to a session that has its context
+// row, and reports whether this caller moved it from previous, so of the
+// hook copies that saw the same change only one tells the session.
+func (r *Registry) ClaimRulesGiven(sessionID, previous, mark string) (bool, error) {
+	result, err := r.db.Exec(`UPDATE session_context SET rules_given=? WHERE session_id=? AND rules_given IN (?,'')`, mark, sessionID, previous)
+	if err != nil {
+		return false, err
+	}
+	claimed, err := result.RowsAffected()
+	return claimed == 1, err
+}

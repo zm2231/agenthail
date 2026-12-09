@@ -54,7 +54,7 @@ func TestALeadOnANeverAddedFolderStaysWithItWhenItsRemoteIsAddedChangedAndRemove
 	} {
 		t.Run(name, func(t *testing.T) {
 			d, r, folder := setup(t)
-			if _, err := r.SetProjectSetting(projectresolve.CatalogImplicitProjectID(folder), registry.ProjectSettingMCP, registry.ProjectMCPOff); err != nil {
+			if _, err := r.SetProjectSetting(projectresolve.CatalogImplicitProjectID(folder), registry.ProjectSettingMCP, registry.ProjectMCPOff, ""); err != nil {
 				t.Fatal(err)
 			}
 			if response := runDashboardAction(t, d, `{"action":"project-archive","projectId":"`+projectresolve.CatalogImplicitProjectID(folder)+`"}`); response.Code != 200 {

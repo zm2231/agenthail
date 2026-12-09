@@ -269,7 +269,8 @@ type dashboardProject struct {
 	// folder's repository key.
 	MoveRefused *registry.ProjectMoveRefusal `json:"moveRefused,omitempty"`
 	// MCP is "off" when terminal sessions of the project get no Agenthail tools.
-	MCP string `json:"mcp"`
+	MCP   string                 `json:"mcp"`
+	Rules *dashboardProjectRules `json:"rules,omitempty"`
 }
 
 // dashboardProjectCoordinator is one host's coordinator of a project.
@@ -540,7 +541,7 @@ func (d *Daemon) requestCatalogDiscovery() {
 	}
 }
 
-func (d *Daemon) doProjectAction(ctx context.Context, _ principal, request projectRequest) (actionResult, error) {
+func (d *Daemon) doProjectAction(ctx context.Context, p principal, request projectRequest) (actionResult, error) {
 	switch request.Action {
 	case "project-add":
 		if request.Join != "" {
@@ -570,7 +571,7 @@ func (d *Daemon) doProjectAction(ctx context.Context, _ principal, request proje
 	case "project-unlink":
 		return d.doProjectUnlink(request)
 	case "project-setting":
-		return d.doProjectSetting(request)
+		return d.doProjectSetting(p, request)
 	case "project-remove", "project-archive", "project-unarchive", "project-rename":
 	default:
 		return actionResult{}, invalidRequest("unknown project action")
@@ -694,6 +695,8 @@ type projectRequest struct {
 	JoinKey     string
 	LedgerOwner string
 	Check       bool
+	// SourceSessionID is the session that ran the command, if one did.
+	SourceSessionID string
 }
 
 // localProjectCheckouts lists this host's projects a project id names: the

@@ -52,8 +52,23 @@ func Render(card Card) string {
 // Fingerprint identifies what Render tells a session, so a change in a field
 // the card never shows, such as its folder, is not news to it.
 func (card Card) Fingerprint() string {
-	sum := sha256.Sum256([]byte(Render(card)))
+	return fingerprint(Render(card))
+}
+
+func fingerprint(text string) string {
+	sum := sha256.Sum256([]byte(text))
 	return hex.EncodeToString(sum[:16])
+}
+
+// WithRules is the card and the project's rules as one context, with its
+// fingerprint, for a session that is given both in a single value. cleared
+// says the session was given rules that no longer exist.
+func WithRules(card Card, rules Rules, cleared bool) (string, string) {
+	text := Render(card)
+	if block := RenderRules(rules, cleared && rules.Text == ""); block != "" {
+		text += "\n" + block
+	}
+	return text, fingerprint(text)
 }
 
 // RenderChange tells a session that already has its card what it says now.

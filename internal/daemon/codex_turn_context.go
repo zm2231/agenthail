@@ -39,22 +39,33 @@ func otherCodexContextKey(key string) string {
 }
 
 // codexTurnContext gives every turn of a Codex thread on the agenthail
-// server Agenthail gave it the card the session-context hook gives a Claude
-// session. The hook leaves such threads to the daemon, so the two never
-// both tell one. The time recorded is the thread's last turn that carried
+// server Agenthail gave it the card and project rules the session-context
+// hook gives a Claude session. The hook leaves such threads to the daemon,
+// so the two never both tell one. Rules once given stay recorded after they
+// are cleared, so the value keeps saying they were. The time recorded is the thread's last turn that carried
 // the card, so a turn reads only the turns since for a compaction; a turn
 // that could not read them keeps the earlier time for the next one. A
 // changed card is a new value Codex records anyway, so it needs no read.
 func (d *Daemon) codexTurnContext(ctx context.Context, session surface.Session, compactedSince func(time.Time) (bool, error)) (string, string, func()) {
-	card, err := d.cardSources().For(ctx, session)
+	sources := d.cardSources()
+	card, err := sources.For(ctx, session)
 	if err != nil || !card.EndsTurns {
+		return "", "", nil
+	}
+	rules, err := sources.Rules(card.Project)
+	if err != nil {
 		return "", "", nil
 	}
 	given, found, err := d.Registry.ContextGiven(session.ID)
 	if err != nil {
 		return "", "", nil
 	}
-	sent := registry.GivenContext{Fingerprint: card.Fingerprint(), Key: given.Key, At: time.Now()}
+	rulesGiven, _, err := d.Registry.RulesGiven(session.ID)
+	if err != nil {
+		return "", "", nil
+	}
+	text, fingerprint := agentcard.WithRules(card, rules, rulesGiven != "" && rulesGiven != registry.RulesNone)
+	sent := registry.GivenContext{Fingerprint: fingerprint, Key: given.Key, At: time.Now()}
 	switch {
 	case !found || given.Key == "":
 		sent.Key = codexContextKeys[0]
@@ -69,9 +80,16 @@ func (d *Daemon) codexTurnContext(ctx context.Context, session surface.Session, 
 			sent.Key = otherCodexContextKey(given.Key)
 		}
 	}
-	return sent.Key, agentcard.Render(card), func() {
+	return sent.Key, text, func() {
 		if err := d.Registry.RecordContextGiven(session.ID, sent); err != nil {
 			d.log.Printf("record the Agenthail context given to %s: %s", session.ID, err)
+			return
+		}
+		if rules.Text == "" {
+			return
+		}
+		if _, err := d.Registry.ClaimRulesGiven(session.ID, rulesGiven, rules.Mark()); err != nil {
+			d.log.Printf("record the project rules given to %s: %s", session.ID, err)
 		}
 	}
 }

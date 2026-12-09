@@ -23,6 +23,7 @@ const projectUsage = `usage: agenthail project list [--all] [--json]
        agenthail project link <joined: name|id|path> <into: name|id|path> [--json]
        agenthail project unlink <name|id|path> [--json]
        agenthail project mcp <name|id|path> on|off [--json]
+       agenthail project rules <name|id|path> [--file <md>|- | --clear] [--json]
 
 A project is a folder you add, and it may be a folder inside a repository. A
 session belongs to the deepest added project that holds its folder, reading a
@@ -61,7 +62,14 @@ own again.
 mcp off keeps the Agenthail tools from the project's Claude sessions that
 Agenthail did not start, such as Claude in a plain terminal; sessions
 Agenthail starts keep them. Like a link, it holds on every paired host for a
-repository with a remote and on this host for a folder without one.`
+repository with a remote and on this host for a folder without one.
+
+rules are the project's standing rules, at most 4096 bytes of text, read from
+--file (- for stdin). Every session in the project is given them when it
+starts, after a compaction or /clear, and at its next turn once they change;
+a resumed session is given them only if they changed. The person and the
+project's lead set them; like mcp, they hold on every paired host for a
+repository with a remote. Without --file or --clear it shows them.`
 
 type projectHost struct {
 	ID    string `json:"id"`
@@ -101,6 +109,7 @@ type projectRow struct {
 	LinkHeld     string                       `json:"linkHeld,omitempty"`
 	SameHistory  []projectRef                 `json:"sameHistory,omitempty"`
 	MoveRefused  *registry.ProjectMoveRefusal `json:"moveRefused,omitempty"`
+	Rules        *projectRules                `json:"rules,omitempty"`
 }
 
 // lead names the project's coordinator as this host addresses it, "-" when it
@@ -215,6 +224,8 @@ func (a *App) cmdProject(args []string) error {
 		return a.cmdProjectLink(ctx, client, positional, jsonOut)
 	case "mcp":
 		return a.cmdProjectSetting(ctx, client, positional, jsonOut)
+	case "rules":
+		return a.cmdProjectRules(ctx, client, args, positional, jsonOut)
 	case "add":
 		if len(positional) != 2 {
 			return fmt.Errorf("%s", projectUsage)

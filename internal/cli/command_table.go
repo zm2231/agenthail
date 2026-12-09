@@ -146,6 +146,7 @@ var commandTree = func() map[string]*command {
 		"unjoin": cmd("--host= --json --help"),
 		"remove": projectChange, "rm": projectChange, "rename": projectChange, "archive": projectChange, "unarchive": projectChange,
 		"link": projectChange, "unlink": projectChange, "mcp": projectChange,
+		"rules": cmd("--file= --clear --json --help"),
 	})
 	lastPage := cmd(readPage + " --full")
 	return map[string]*command{
