@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/zm2231/agenthail/internal/agentroles"
 	"github.com/zm2231/agenthail/internal/hosts"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
@@ -79,6 +80,14 @@ func (h hostTargets) reached(message string) bool {
 	return slices.ContainsFunc(h.remote.fake.delivered(), func(got string) bool { return strings.Contains(got, message) })
 }
 
+func crossProjectAsks(t *testing.T, r *registry.Registry) {
+	t.Helper()
+	for _, role := range []string{agentroles.Worker, agentroles.Lead, agentroles.Operator} {
+		setRoleDecision(t, r, role, crossProjectMessage, agentroles.Ask)
+		setRoleDecision(t, r, role, crossProjectSteer, agentroles.Ask)
+	}
+}
+
 func refusedFor(t *testing.T, out map[string]any, refused bool, code, rule string) {
 	t.Helper()
 	detail, _ := out["detail"].(map[string]any)
@@ -120,6 +129,7 @@ func TestAWorkersSendReachesAPeerInItsProjectOnAPairedHost(t *testing.T) {
 
 func TestACrossHostSendRefusalNamesTheRuleItFailed(t *testing.T) {
 	h := newHostTargets(t, false)
+	crossProjectAsks(t, h.local.reg)
 	out, refused := h.send(t, "vps::remote-b", "to another project", nil)
 	refusedFor(t, out, refused, "out_of_scope", "different_project")
 	out, refused = callMCP(t, h.caller, "agenthail_steer", map[string]any{"target": "vps::remote-a", "message": "turn left", "clientRequestId": "steer-1"})
@@ -135,6 +145,7 @@ func TestACrossHostSendRefusalNamesTheRuleItFailed(t *testing.T) {
 
 func TestACoordinatorReachesItsProjectsSessionsOnAPairedHost(t *testing.T) {
 	h := newHostTargets(t, true)
+	crossProjectAsks(t, h.local.reg)
 	for target, message := range map[string]string{"vps::@builder": "by host and alias", "@builder": "by alias alone", "vps::remote-c": "by host and id"} {
 		if out, refused := h.send(t, target, message, nil); refused || !h.reached(message) {
 			t.Fatalf("%s: refused=%v out=%v", target, refused, out)
@@ -151,6 +162,7 @@ func TestACoordinatorReachesItsProjectsSessionsOnAPairedHost(t *testing.T) {
 
 func TestACrossHostSendIsJudgedByTheProjectThePairedHostReportsNow(t *testing.T) {
 	h := newHostTargets(t, true)
+	crossProjectAsks(t, h.local.reg)
 	moveSession(t, h.remote, "remote-c", widgetRepo(t, "https://github.com/example/gadget.git"), time.Now())
 	out, refused := h.send(t, "vps::@builder", "after it moved", nil)
 	refusedFor(t, out, refused, "out_of_scope", "different_project")
@@ -181,6 +193,7 @@ func queuedReceipt(t *testing.T, out map[string]any, refused bool) {
 
 func TestASendToAPairedHostThatIsDownQueuesAndGoesOutOnceItAnswers(t *testing.T) {
 	h := newHostTargets(t, false)
+	crossProjectAsks(t, h.local.reg)
 	h.goAway(t)
 	out, refused := h.send(t, "vps::remote-a", "while the host is down", nil)
 	queuedReceipt(t, out, refused)

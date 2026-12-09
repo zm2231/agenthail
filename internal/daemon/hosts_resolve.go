@@ -26,6 +26,7 @@ type resolveMatch struct {
 	Project   string              `json:"project,omitempty"`
 	Archived  bool                `json:"archived,omitempty"`
 	StartedBy []string            `json:"startedBy,omitempty"`
+	Mirrored  bool                `json:"-"`
 }
 
 type resolveResponse struct {
@@ -202,7 +203,7 @@ func (d *Daemon) resolveMirrored(host *pairedHost, target string) []resolveMatch
 	matches := []resolveMatch{}
 	for _, match := range found {
 		id := hosts.Qualify(host.record.ID, match.ID)
-		matches = append(matches, resolveMatch{ID: id, Surface: match.Surface, Name: match.Name, Alias: match.Alias, Host: host.ref(), Exact: true, StartedBy: mirroredStarterChain(id, rows)})
+		matches = append(matches, resolveMatch{ID: id, Surface: match.Surface, Name: match.Name, Alias: match.Alias, Host: host.ref(), Exact: true, StartedBy: mirroredStarterChain(id, rows), Mirrored: true})
 	}
 	return matches
 }
