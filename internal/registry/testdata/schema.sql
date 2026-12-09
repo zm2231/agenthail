@@ -47,6 +47,7 @@
 -- migration 2026-12-03-usage-limit-stops-wait-for-their-reset
 -- migration 2026-12-04-delivery-intents-by-queue
 -- migration 2026-12-04-script-runs-resumed-in-the-host-never-wait
+-- migration 2026-12-08-a-new-item-shows-its-past-repeats
 
 -- index action_receipts_updated
 CREATE INDEX action_receipts_updated ON action_receipts(updated_at) WHERE status='completed';
@@ -741,6 +742,17 @@ CREATE TABLE ledger_state (
 	deadline_ms INTEGER NOT NULL DEFAULT 0,
 	freeze_version TEXT NOT NULL DEFAULT ''
 );
+
+-- table ledger_vectors
+CREATE TABLE ledger_vectors (
+	project_key TEXT NOT NULL,
+	item_id TEXT NOT NULL,
+	part TEXT NOT NULL,
+	model TEXT NOT NULL,
+	digest TEXT NOT NULL,
+	vector BLOB NOT NULL,
+	PRIMARY KEY(project_key, item_id, part)
+) WITHOUT ROWID;
 
 -- table limit_resumes
 CREATE TABLE limit_resumes (

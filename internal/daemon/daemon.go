@@ -144,6 +144,7 @@ type Daemon struct {
 	backlog         backlogWatch
 	ledgerClaims    ledgerClaims
 	sorter          *ledgerSorter
+	embedder        *ledgerEmbedder
 	judge           *turnJudge
 	contexts        *messageContexts
 	checks          checkerRunner
@@ -303,6 +304,7 @@ func New(reg *registry.Registry, surfaces []surface.Surface) *Daemon {
 		localGitHub:       github.GH{},
 		g2:                newG2Counter(time.Now()),
 		sorter:            newLedgerSorter(),
+		embedder:          newLedgerEmbedder(),
 		judge:             newTurnJudge(),
 		contexts:          newMessageContexts(),
 	}
@@ -487,6 +489,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	recovered, contextsDone := d.startMessageContexts(ctx)
 	sorterDone := d.startLedgerSorter(ctx, recovered)
 	d.startTurnJudge(ctx)
+	loops.Go(func() { d.runLedgerEmbedder(ctx) })
 	loops.Go(func() { d.runDecisionsRevision(ctx) })
 	d.background.start(d.runJournalSweeps)
 	d.background.start(d.runJournalCaps)

@@ -14,7 +14,7 @@ var ledgerWork = func() *command {
 	reasonOnly := cmd("--reason=" + ledgerWriteFlags)
 	list := cmd(workFilters)
 	show := cmd(ledgerReadFlags)
-	add := cmd("--clause=* --found-in= --parent= --type= --priority= --description= --acceptance= --label=*" + ledgerWriteFlags)
+	add := cmd("--clause=* --found-in= --parent= --type= --priority= --description= --acceptance= --label=* --confirm-new" + ledgerWriteFlags)
 	edit := cmd("--text= --type= --priority= --description= --acceptance= --label=* --unlabel=* --parent= --no-parent" + ledgerWriteFlags)
 	submit := cmd("--changed= --see= --checked= --reason=" + ledgerWriteFlags)
 	return cmd(workFilters, subcommands{

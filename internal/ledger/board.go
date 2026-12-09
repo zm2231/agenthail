@@ -120,6 +120,7 @@ type Board struct {
 	retractions []Retraction
 	capture     Scope
 	applied     int64
+	similar     similarIndex
 }
 
 func NewBoard() *Board {

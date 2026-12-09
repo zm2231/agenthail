@@ -120,6 +120,7 @@ func (a *App) ledgerWork(store *ledger.Store, args []string) error {
 		req.ClauseID, req.Text, req.LogType = w.value("--clause"), strings.Join(w.positional[2:], " "), ""
 		req.Fields = ledger.WorkFields{Type: ledger.WorkType(w.value("--type")), Priority: w.value("--priority"), Description: w.value("--description"),
 			Acceptance: w.value("--acceptance"), Labels: w.values["--label"], From: w.value("--found-in"), Parent: w.value("--parent")}
+		req.ConfirmNew = w.bools["--confirm-new"]
 	case action == ledger.WorkEdit && len(w.positional) >= 3:
 		req.ItemID, req.LogType = w.positional[2], ""
 		if req.Change, err = workChange(w); err != nil {
@@ -163,6 +164,9 @@ func (a *App) ledgerWork(store *ledger.Store, args []string) error {
 	fmt.Println(result.Readback)
 	if result.Guidance != "" {
 		fmt.Println(result.Guidance)
+	}
+	if len(result.Similar) > 0 {
+		fmt.Print("Similar items already filed:\n" + ledger.FormatSimilar(result.Similar))
 	}
 	if checkpoint != "" {
 		fmt.Println("\n" + checkpoint)

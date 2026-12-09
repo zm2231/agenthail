@@ -395,6 +395,55 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  linux-app:
+    needs: guard
+    if: needs.guard.outputs.run == 'true'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Install the app's system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev
+      - name: Install the app's Rust toolchain
+        working-directory: bake/app
+        run: rustup toolchain install
+      - name: Build the app
+        working-directory: bake/app
+        env:
+          AGENTHAIL_VERSION: ${{ github.event.inputs.version || github.ref_name }}
+        run: AGENTHAIL_RELEASE=true AGENTHAIL_REVISION="$(git rev-parse HEAD)" AGENTHAIL_MODIFIED=false cargo build --release --locked
+      - name: Package and verify the app
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          name="agenthail-app-linux-${ARCH}"
+          mkdir -p "dist/$name"
+          install -m 755 bake/app/target/release/agenthail-rune "dist/$name/agenthail-app"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+          (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256" && sha256sum -c "$name.tar.gz.sha256")
+          mkdir -p "$RUNNER_TEMP/inspect"
+          tar -xzf "dist/$name.tar.gz" -C "$RUNNER_TEMP/inspect"
+          "$RUNNER_TEMP/inspect/$name/agenthail-app" --link-scheme | grep -qx agenthail
+      - uses: actions/upload-artifact@v7
+        with:
+          name: agenthail-app-linux-${{ matrix.arch }}
+          path: |
+            dist/agenthail-app-linux-*.tar.gz
+            dist/agenthail-app-linux-*.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 7
+
   ios-archive:
     needs: guard
     if: needs.guard.outputs.run == 'true'
@@ -590,8 +639,8 @@ jobs:
         run: node push-relay/scripts/wait-testflight-build.mjs
 
   publish:
-    needs: [push-relay-check, source-proof, macos-test, linux-test, macos-package, linux-archive, ios-archive, testflight]
-    if: ${{ !cancelled() && needs.push-relay-check.result == 'success' && (needs.source-proof.outputs.proven == 'true' || (needs.macos-test.result == 'success' && needs.linux-test.result == 'success')) && needs.macos-package.result == 'success' && needs.linux-archive.result == 'success' && needs.ios-archive.result == 'success' && needs.testflight.result == 'success' }}
+    needs: [push-relay-check, source-proof, macos-test, linux-test, macos-package, linux-archive, linux-app, ios-archive, testflight]
+    if: ${{ !cancelled() && needs.push-relay-check.result == 'success' && (needs.source-proof.outputs.proven == 'true' || (needs.macos-test.result == 'success' && needs.linux-test.result == 'success')) && needs.macos-package.result == 'success' && needs.linux-archive.result == 'success' && needs.linux-app.result == 'success' && needs.ios-archive.result == 'success' && needs.testflight.result == 'success' }}
     runs-on: macos-15
     timeout-minutes: 55
     env:
@@ -607,6 +656,11 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           pattern: agenthail-linux-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: agenthail-app-linux-*
           path: dist
           merge-multiple: true
       - uses: actions/download-artifact@v4

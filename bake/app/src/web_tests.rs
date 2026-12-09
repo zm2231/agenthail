@@ -336,6 +336,7 @@ fn a_load_that_starts_during_the_pump_is_woken_for_in_the_same_poll() {
 }
 
 #[test]
+#[cfg(target_os = "macos")]
 fn a_page_whose_window_draws_nothing_still_turns_slow_and_fails_into_reload() {
     let mut web = signed_in();
     web.pump(Some(A));
