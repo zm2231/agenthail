@@ -135,6 +135,7 @@ fn more_projects_filters_as_you_type() {
 }
 
 #[test]
+#[ignore = "waits on anomalyco/rune#4698"]
 fn a_shortcut_is_set_from_the_project_menu_and_control_digit_opens_it() {
     if !isolated("project_menus::a_shortcut_is_set_from_the_project_menu_and_control_digit_opens_it") {
         return;

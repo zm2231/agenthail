@@ -535,6 +535,7 @@ fn main_kit(env: &KitEnv, paint: &Paint, roles: Roles, translucent: bool, behind
     k.c.text_faint = paint.faint;
     accented(&mut k, paint.accent);
     k.roles = roles.kit();
+    k.c.warning.fg = roles.needs_attention;
     hold_kit(k, env.increased_contrast, behinds).with_text_scale(scale)
 }
 
@@ -558,6 +559,7 @@ fn chrome_kit(env: &KitEnv, paint: &Paint, roles: Roles, translucent: bool, draw
     k.c.text_weak = paint.muted;
     accented(&mut k, paint.accent);
     k.roles = roles.kit();
+    k.c.warning.fg = roles.needs_attention;
     hold_kit(k, env.increased_contrast, behinds).with_text_scale(scale)
 }
 

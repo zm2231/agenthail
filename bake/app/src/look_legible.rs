@@ -69,6 +69,9 @@ pub fn hold_kit(mut k: Kit, increased: bool, behinds: Backdrops) -> Kit {
         *token = held(*token, &all, body);
     }
     c.text_faint = held(c.text_faint, &all, faint);
-    k.roles = Roles::of(&k).map(|c| held(c, &all, body)).kit();
+    let roles = Roles::of(&k).map(|c| held(c, &all, body));
+    k.roles = roles.kit();
+    k.c.warning.fg = roles.needs_attention;
+    k.c.danger.fg = roles.error;
     k
 }
