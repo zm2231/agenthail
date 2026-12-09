@@ -175,7 +175,7 @@ pub fn answer_panel(s: &App, d: &Decision, k: &Kit, main_kit: &Kit) -> El {
         .gap(8.0)
         .pl(4.0)
         .child(head)
-        .child(waiting::request_body(s, request, Route::Decision(Box::new(d.clone())), busy, main_kit))
+        .child(waiting::request_body(s, request, Route::Decision(Box::new(d.clone())), busy, Some(waiting::QUESTIONS_MAX), main_kit))
 }
 
 pub fn ask_card(s: &App, d: &Decision, k: &Kit) -> El {
