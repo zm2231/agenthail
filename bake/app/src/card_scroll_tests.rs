@@ -49,7 +49,7 @@ fn waiting_session(dir: &Dir, lead: bool) -> Runtime<App> {
     app.sessions = app.ov.d.sessions.clone();
     let stream = streaming(&mut app, "e2");
     let mut rt = runtime(app, SIZE);
-    let said = |n: usize| json!({"id": format!("m{n}"), "kind": "message", "role": if n % 2 == 0 { "user" } else { "assistant" }, "text": format!("Line {n} of a long conversation that runs well past one screen."), "timestamp": at(n as u64)});
+    let said = |n: usize| json!({"id": format!("m{n}"), "kind": "message", "role": if n.is_multiple_of(2) { "user" } else { "assistant" }, "text": format!("Line {n} of a long conversation that runs well past one screen."), "timestamp": at(n as u64)});
     let items: Vec<feed::Item> = serde_json::from_value(json!((0..60).map(said).collect::<Vec<_>>())).unwrap();
     stream.send(feed::source::Message::Batch(feed::source::Batch { seq: 1, events: items.into_iter().map(feed::wire::Event::Upsert).collect() })).unwrap();
     stream.send(feed::source::Message::CaughtUp).unwrap();
