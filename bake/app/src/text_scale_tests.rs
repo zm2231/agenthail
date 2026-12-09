@@ -406,7 +406,6 @@ fn said(rt: &Runtime<App>, starts: &str) -> [f32; 4] {
 }
 
 #[test]
-#[ignore = "waits on anomalyco/rune#4699"]
 fn a_session_at_larger_text_in_the_smallest_window_keeps_its_controls_and_message_box_inside() {
     if !isolated("text_scale::a_session_at_larger_text_in_the_smallest_window_keeps_its_controls_and_message_box_inside") {
         return;
@@ -567,7 +566,6 @@ fn the_settings_tabs_show_which_side_has_more_when_larger_text_makes_them_scroll
 }
 
 #[test]
-#[ignore = "waits on anomalyco/rune#4700"]
 fn now_keeps_every_toolbar_button_clear_of_the_title_and_fade_at_every_width() {
     if !isolated("text_scale::now_keeps_every_toolbar_button_clear_of_the_title_and_fade_at_every_width") {
         return;

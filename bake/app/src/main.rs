@@ -1936,7 +1936,7 @@ fn main() {
     let mut app = main
         .turn_scope_with_key(ui::window::on_enter, ui::window::on_leave)
         .chrome(Chrome { full_size_content: true, traffic_lights: Some((20.0, 20.0)), drag_regions: true })
-        .window_options(WindowOptions { transparent: true, resizable: true, visible: true, ..Default::default() })
+        .window_options(WindowOptions::default().transparent(true).resizable(true).visible(true))
         .srgb_blend(true)
         .ambient_fps(AMBIENT_FPS)
         .on_quit(on_quit)
@@ -1946,7 +1946,7 @@ fn main() {
     hotkey::keep(app.handle());
     app.handle().update(|_, _| hotkey::sync());
     let mut prefs = settings::spec();
-    prefs.options = WindowOptions { visible: false, resizable: true, ..Default::default() };
+    prefs.options = WindowOptions::default().visible(false).resizable(true);
     let (handle, window) = app.window(prefs);
     settings::keep(handle, window);
     if quiet {

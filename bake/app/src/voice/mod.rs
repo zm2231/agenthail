@@ -381,7 +381,7 @@ pub fn open(target: &str, name: &str) {
     let window = WindowSpec::new("voice", spec())
         .state(Win::new(target, name))
         .chrome(CHROME)
-        .options(WindowOptions { transparent: true, resizable: true, visible: true, ..Default::default() })
+        .options(WindowOptions::default().transparent(true).resizable(true).visible(true))
         .srgb_blend(true)
         .map_app(|app| app.on_close_request(close_request).on_close(closed).on_visibility(seen).on_focus(focused).ambient_fps(crate::AMBIENT_FPS));
     reset_shared();
@@ -409,7 +409,7 @@ pub fn run_alone(quiet: bool) {
     crate::wake::connect(&crate::wake::VOICE, app.handle());
     ALONE.with(|slot| *slot.borrow_mut() = Some(app.handle()));
     app.chrome(CHROME)
-        .window_options(WindowOptions { transparent: true, resizable: true, visible: true, ..Default::default() })
+        .window_options(WindowOptions::default().transparent(true).resizable(true).visible(true))
         .srgb_blend(true)
         .on_close_request(close_request)
         .on_close(closed)

@@ -387,7 +387,7 @@ pub fn open_shown(s: &mut App, tx: &mut Tx) {
         let Some(o) = s.windows.open.iter().find(|o| o.id == id) else { continue };
         let mut spec = SharedWindowSpec::new(key(id), "Session", (900.0, 820.0), super::session_window)
             .min_size((620.0, 480.0))
-            .options(WindowOptions { transparent: true, resizable: true, visible: true, ..Default::default() })
+            .options(WindowOptions::default().transparent(true).resizable(true).visible(true))
             .chrome(Chrome { full_size_content: true, traffic_lights: Some((20.0, 20.0)), drag_regions: true })
             .srgb_blend(true)
             .poll(poll)

@@ -764,7 +764,7 @@ pub fn image_el(s: &App, session: &str, a: &Attachment, k: &Kit) -> El {
                 .pixels_fit(image.pixels(), SurfaceFit::Fit)
                 .label("Image")
                 .help("Double-click to open")
-                .on_double_press_tx(move |s: &mut App, tx: &mut Tx| open_picture(s, &from, &open, Then::Open, tx))
+                .on_double_press(move |s: &mut App, tx: &mut Tx| open_picture(s, &from, &open, Then::Open, tx))
                 .on_secondary_press(menu_at(target))
         }
         Some(Picture::Failed(_)) => {
