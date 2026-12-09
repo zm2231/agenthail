@@ -26,8 +26,8 @@ type mcpCreateInput struct {
 	Alias          string `json:"alias,omitempty" jsonschema:"A name to reach the session by, without @."`
 	Task           bool   `json:"task,omitempty" jsonschema:"Claude and Codex: record this as a task with a result you read with agenthail_result. The reply has its taskId. It settles when the child reports with agenthail_report, or at its last turn or goal, and it holds one of your running-session slots until then."`
 	Isolation      string `json:"isolation,omitempty" jsonschema:"worktree: run in a new git worktree and branch of cwd's repository, removed once reported or archived if nothing would be lost."`
-	Branch         string `json:"branch,omitempty" jsonschema:"Worktree branch; default ah/<alias>."`
-	Base           string `json:"base,omitempty" jsonschema:"Worktree base ref; default cwd's HEAD."`
+	Branch         string `json:"branch,omitempty" jsonschema:"Worktree branch; default <project prefix><alias>."`
+	Base           string `json:"base,omitempty" jsonschema:"Worktree base ref; default the project's, else cwd's HEAD."`
 	Host           string `json:"host,omitempty" jsonschema:"Claude and Codex: a paired computer to start it on, by name; omitted, this one. cwd is a folder there."`
 	Item           string `json:"item,omitempty" jsonschema:"Claude and Codex: a work item of your project, open or held by you. The session holds it from its first turn and is told to log to it."`
 }

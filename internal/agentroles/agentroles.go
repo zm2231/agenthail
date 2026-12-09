@@ -84,7 +84,7 @@ var Actions = []Action{
 	{Name: "project-rename", Default: Allow, Detail: "Rename its own project", OwnProject: true},
 	{Name: "project-link", Default: Allow, Detail: "Link a project into its own", OwnProject: true},
 	{Name: "project-unlink", Default: Allow, Detail: "Unlink a project from its own", OwnProject: true},
-	{Name: "project-setting", Default: Allow, Detail: "Turn its own project's tools on or off", OwnProject: true},
+	{Name: "project-setting", Default: Allow, Detail: "Change its own project's settings: its tools, and where its worktrees start", OwnProject: true},
 	{Name: "project-archive", Default: Notify, Detail: "Archive its own project", OwnProject: true},
 	{Name: "project-unarchive", Default: Allow, Detail: "Unarchive its own project", OwnProject: true},
 	{Name: "project-remove", Default: Notify, Detail: "Remove its own project from Agenthail; the files stay", OwnProject: true},

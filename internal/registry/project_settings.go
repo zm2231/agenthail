@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -24,14 +25,91 @@ const (
 	ProjectSettingMCP = "mcp"
 	ProjectMCPOn      = "on"
 	ProjectMCPOff     = "off"
+	// ProjectSettingWorktreeBase is the ref a worktree spawn given no base
+	// starts from, fetched first when it names a remote's branch; empty
+	// starts from the spawning checkout's HEAD.
+	ProjectSettingWorktreeBase = "worktree-base"
+	// ProjectSettingWorktreePrefix starts the branch of a worktree spawn
+	// given no branch; empty is the "ah/" Agenthail uses by default.
+	ProjectSettingWorktreePrefix = "worktree-prefix"
 )
 
-var projectSettingValues = map[string][]string{
-	ProjectSettingMCP: {ProjectMCPOn, ProjectMCPOff},
+// The first of Values is the value of a project nobody has set; a setting
+// without Values is empty when unset.
+type projectSettingKind struct {
+	Values []string
+	Valid  func(string) error
 }
 
-func validProjectSetting(name, value string) bool {
-	return slices.Contains(projectSettingValues[name], value)
+var projectSettingKinds = map[string]projectSettingKind{
+	ProjectSettingMCP:            {Values: []string{ProjectMCPOn, ProjectMCPOff}},
+	ProjectSettingWorktreeBase:   {Valid: refName},
+	ProjectSettingWorktreePrefix: {Valid: branchPrefix},
+}
+
+// refName follows git's check-ref-format rules.
+func refName(value string) error {
+	if value == "" {
+		return nil
+	}
+	if !validRefName(value) {
+		return fmt.Errorf("%q is not a ref name", value)
+	}
+	return nil
+}
+
+func branchPrefix(value string) error {
+	if value == "" {
+		return nil
+	}
+	if !validRefName(value + "x") {
+		return fmt.Errorf("%q cannot start a branch name", value)
+	}
+	return nil
+}
+
+func validRefName(value string) bool {
+	if value == "@" || strings.HasPrefix(value, "-") || strings.HasSuffix(value, ".") || strings.Contains(value, "..") || strings.Contains(value, "@{") {
+		return false
+	}
+	for _, component := range strings.Split(value, "/") {
+		if component == "" || strings.HasPrefix(component, ".") || strings.HasSuffix(component, ".lock") {
+			return false
+		}
+	}
+	for _, r := range value {
+		if r <= ' ' || r == 0x7f || strings.ContainsRune(`~^:?*[\`, r) {
+			return false
+		}
+	}
+	return true
+}
+
+func checkProjectSetting(name, value string) error {
+	kind, known := projectSettingKinds[name]
+	switch {
+	case !known:
+		names := make([]string, 0, len(projectSettingKinds))
+		for name := range projectSettingKinds {
+			names = append(names, name)
+		}
+		slices.Sort(names)
+		return fmt.Errorf("a project has no setting %q; its settings are %s", name, strings.Join(names, ", "))
+	case kind.Values != nil && !slices.Contains(kind.Values, value):
+		return fmt.Errorf("%s can be %v", name, kind.Values)
+	case kind.Valid != nil:
+		if err := kind.Valid(value); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func unsetProjectSetting(name string) string {
+	if values := projectSettingKinds[name].Values; len(values) > 0 {
+		return values[0]
+	}
+	return ""
 }
 
 func (s ProjectSetting) newerThan(other ProjectSetting) bool {
@@ -59,14 +137,17 @@ func projectSettingValue(db *sql.DB, project, name string) (string, error) {
 	var value string
 	err := db.QueryRow(`SELECT value FROM project_settings WHERE project_id=? AND name=?`, project, name).Scan(&value)
 	if errors.Is(err, sql.ErrNoRows) {
-		return projectSettingValues[name][0], nil
+		return unsetProjectSetting(name), nil
 	}
 	return value, err
 }
 
 func (r *Registry) SetProjectSetting(project, name, value string) (ProjectSetting, error) {
-	if project == "" || !validProjectSetting(name, value) {
-		return ProjectSetting{}, fmt.Errorf("%s can be %v", name, projectSettingValues[name])
+	if project == "" {
+		return ProjectSetting{}, fmt.Errorf("a setting needs its project")
+	}
+	if err := checkProjectSetting(name, value); err != nil {
+		return ProjectSetting{}, err
 	}
 	identity, err := r.HostIdentity()
 	if err != nil {
@@ -97,7 +178,7 @@ func (r *Registry) AdoptProjectSettings(settings []ProjectSetting) (bool, error)
 	defer tx.Rollback()
 	changed := false
 	for _, setting := range settings {
-		if !SharedProjectID(setting.Project) || setting.OriginHost == "" || !validProjectSetting(setting.Name, setting.Value) {
+		if !SharedProjectID(setting.Project) || setting.OriginHost == "" || checkProjectSetting(setting.Name, setting.Value) != nil {
 			continue
 		}
 		if setting.Project, err = movedProjectID(tx, setting.Project); err != nil {
