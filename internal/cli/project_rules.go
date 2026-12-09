@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/zm2231/agenthail/internal/registry"
 )
@@ -81,6 +82,9 @@ func readRulesFile(path string) (string, error) {
 	}
 	if err != nil {
 		return "", fmt.Errorf("read the rules: %w", err)
+	}
+	if !utf8.Valid(data) {
+		return "", fmt.Errorf("the rules are not UTF-8 text")
 	}
 	text := strings.TrimSpace(string(data))
 	if len(text) > registry.ProjectRulesLimit {

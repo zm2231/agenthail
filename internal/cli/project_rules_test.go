@@ -42,6 +42,23 @@ func TestProjectRulesSetsShowsAndClearsAProjectsRules(t *testing.T) {
 	if err := app.Run([]string{"project", "rules", "/work/widget", "--file", file, "--clear"}); err == nil || !strings.Contains(err.Error(), "project rules") {
 		t.Fatalf("--file with --clear: err=%v", err)
 	}
+	if err := os.WriteFile(file, []byte("Run tests \xff on forge."), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Run([]string{"project", "rules", "/work/widget", "--file", file}); err == nil || !strings.Contains(err.Error(), "not UTF-8") {
+		t.Fatalf("a file that is not UTF-8: err=%v", err)
+	}
+	stdin, err := os.Open(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdin.Close()
+	previous := os.Stdin
+	os.Stdin = stdin
+	t.Cleanup(func() { os.Stdin = previous })
+	if err := app.Run([]string{"project", "rules", "/work/widget", "--file", "-"}); err == nil || !strings.Contains(err.Error(), "not UTF-8") {
+		t.Fatalf("stdin that is not UTF-8: err=%v", err)
+	}
 	if actions, _ := api.recorded(); len(actions) != 2 {
 		t.Fatalf("a refused command reached the daemon: %v", actions)
 	}

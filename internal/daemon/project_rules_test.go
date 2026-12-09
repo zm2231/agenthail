@@ -64,10 +64,27 @@ func TestAProjectsRulesAreSetByThePersonOrItsOwnLeadAndSayWhichOne(t *testing.T)
 	if got := rulesAt(t, f.r, project.ID); got.Value != "No subagents." || got.ChangedBy != "" {
 		t.Fatalf("the person's rules are %+v, want them set by the person", got)
 	}
+	namingTheLead := func(text string) []byte {
+		body, _ := json.Marshal(map[string]string{"action": "project-setting", "projectId": project.ID, "setting": registry.ProjectSettingRules, "value": text, "sourceSessionId": f.lead.ID})
+		return body
+	}
+	if reply := f.d.performAction(ctx, thePerson, actionFormatAPIv1, namingTheLead("Forge only."), ""); reply.Status != http.StatusOK {
+		t.Fatalf("the person's set naming the lead answered %d %s", reply.Status, reply.Body)
+	}
+	if got := rulesAt(t, f.r, project.ID); got.ChangedBy != "" {
+		t.Fatalf("the person's set that names the lead as its source is recorded as set by %q, want the person", got.ChangedBy)
+	}
+	cli := principal{ID: localDashboardPrincipal, Kind: principalPerson, Claimed: daemonapi.CLIActor, DashboardBearer: true}
+	if reply := f.d.performAction(ctx, cli, actionFormatAPIv1, namingTheLead("Forge only, from the lead's CLI."), ""); reply.Status != http.StatusOK {
+		t.Fatalf("the lead's CLI set answered %d %s", reply.Status, reply.Body)
+	}
+	if got := rulesAt(t, f.r, project.ID); got.ChangedBy != "the project's lead, @widget-lead" {
+		t.Fatalf("the lead's CLI set is recorded as set by %q, want the project's lead", got.ChangedBy)
+	}
 	if reply := f.d.performAction(ctx, thePerson, actionFormatAPIv1, []byte(setRulesBody(project.ID, strings.Repeat("x", registry.ProjectRulesLimit+1))), ""); reply.Status != http.StatusBadRequest || !strings.Contains(string(reply.Body), "at most 4096 bytes") {
 		t.Fatalf("rules over the limit answered %d %s", reply.Status, reply.Body)
 	}
-	if got := rulesAt(t, f.r, project.ID); got.Value != "No subagents." {
+	if got := rulesAt(t, f.r, project.ID); got.Value != "Forge only, from the lead's CLI." {
 		t.Fatalf("rules over the limit replaced the project's: %q", got.Value)
 	}
 }

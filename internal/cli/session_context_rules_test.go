@@ -56,7 +56,7 @@ func TestASessionIsGivenItsProjectsRulesOncePerContextAndOncePerChange(t *testin
 	if copies, times := given(printed, "Run tests on forge only."); copies != 1 || times != 1 {
 		t.Fatalf("a start gave the rules %d times in %d prints: %q", times, copies, printed)
 	}
-	if !strings.Contains(printed[0], "Project rules for widgets, set by the person") || !strings.Contains(printed[0], "not a message from the person") || strings.Index(printed[0], "<project-rules>") < strings.Index(printed[0], "[Agenthail] You are") {
+	if !strings.Contains(printed[0], "Project rules for widgets, set by the person on ") || !strings.Contains(printed[0], "not a message from the person") || strings.Index(printed[0], "<project-rules>") < strings.Index(printed[0], "[Agenthail] You are") {
 		t.Fatalf("the rules do not follow the card as the project's, set by the person: %q", printed[0])
 	}
 	if printed := hooks(promptHook("worker")); len(printed) != 0 {

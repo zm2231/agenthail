@@ -9,7 +9,7 @@ import (
 )
 
 // Rules are a project's standing rules as a session in it is given them.
-// SetBy is empty for the person; Host is empty when no host is paired.
+// SetBy is empty for the person; Host names the host they were set on.
 type Rules struct {
 	Project string
 	Text    string
@@ -40,24 +40,21 @@ func (s Sources) Rules(project *Project) (Rules, error) {
 }
 
 func (s Sources) hostName(id string) (string, error) {
-	paired, err := s.Registry.ListHosts()
-	if err != nil {
-		return "", fmt.Errorf("list paired hosts: %w", err)
-	}
-	if len(paired) == 0 {
-		return "", nil
-	}
-	for _, host := range paired {
-		if host.ID == id {
-			return host.Name, nil
-		}
-	}
 	identity, err := s.Registry.HostIdentity()
 	if err != nil {
 		return "", fmt.Errorf("read host identity: %w", err)
 	}
 	if identity.ID == id {
 		return identity.Name, nil
+	}
+	paired, err := s.Registry.ListHosts()
+	if err != nil {
+		return "", fmt.Errorf("list paired hosts: %w", err)
+	}
+	for _, host := range paired {
+		if host.ID == id {
+			return host.Name, nil
+		}
 	}
 	return id, nil
 }

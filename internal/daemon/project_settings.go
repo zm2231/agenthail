@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zm2231/agenthail/internal/daemonapi"
 	"github.com/zm2231/agenthail/internal/hosts"
 	"github.com/zm2231/agenthail/internal/projectresolve"
 	"github.com/zm2231/agenthail/internal/registry"
@@ -40,11 +41,15 @@ func (d *Daemon) doProjectSetting(p principal, request projectRequest) (actionRe
 
 // rulesSetter words who sets a project's rules for the sessions given them,
 // on every host: empty for the person, the lead by its name, or the session
-// the person allowed to set them.
+// the person allowed to set them. The calling session is the MCP caller, or
+// the one the local CLI names; any other front end acts for the person.
 func (d *Daemon) rulesSetter(p principal, request projectRequest) string {
-	sessionID := strings.TrimSpace(request.SourceSessionID)
-	if p.Kind == principalSession {
+	sessionID := ""
+	switch {
+	case p.Kind == principalSession:
 		sessionID = p.Claimed
+	case p.Kind == principalPerson && p.Claimed == daemonapi.CLIActor && p.DashboardBearer:
+		sessionID = strings.TrimSpace(request.SourceSessionID)
 	}
 	if sessionID == "" {
 		return ""
