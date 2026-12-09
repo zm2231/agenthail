@@ -66,6 +66,8 @@ agenthail doctor
 
 Run `daemon install` from the shell your agents use: the service records that shell's `PATH`, `CODEX_HOME` and `CLAUDE_CONFIG_DIR`. `CODEX_HOME` must be on a filesystem that can run programs, because Codex's app-server daemon installs and runs its own binary there; `agenthail doctor` flags one that cannot. Claude Remote Control and Notion need a signed-in desktop browser and helper components that the standard Linux download does not include, so a standard Linux install leaves them out; an install that supplies those components can turn Notion on.
 
+A preview of the desktop app runs on Linux under Wayland, for amd64 and arm64. Each release carries `agenthail-app-linux-<arch>.tar.gz` and its `.sha256`; unpack it and run `agenthail-app`, which connects to the daemon above. `agenthail update` does not update it, and web pages, notifications and voice are Mac-only for now.
+
 Developing Agenthail itself? See the [maintainer documentation](docs/maintainers/).
 
 ## Connect your apps
