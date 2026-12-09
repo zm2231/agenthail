@@ -36,7 +36,7 @@ func (d *Daemon) doProjectSetting(p principal, request projectRequest) (actionRe
 		return actionResult{}, invalidRequest(err.Error())
 	}
 	d.projectSettingsChanged()
-	return actionOK(map[string]any{"ok": true, "setting": map[string]any{"project": setting.Project, "name": setting.Name, "value": setting.Value, "changedBy": setting.ChangedBy}}), nil
+	return actionOK(map[string]any{"ok": true, "setting": map[string]any{"project": setting.Project, "name": setting.Name, "value": setting.Value}}), nil
 }
 
 // rulesSetter words who sets a project's rules for the sessions given them,

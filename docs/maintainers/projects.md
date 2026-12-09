@@ -259,7 +259,7 @@ person.
   ```
 
   `projectId` is a project row's `id`. The reply is
-  `{"ok": true, "setting": {"project": "...", "name": "mcp", "value": "off", "changedBy": ""}}`.
+  `{"ok": true, "setting": {"project": "...", "name": "mcp", "value": "off"}}`.
   It is refused with `400 invalid_request` when `projectId` is missing, when
   the setting has no such value, or when the id is a folder of another host
   (`<host>::implicit:...`), which only that host can set; and with

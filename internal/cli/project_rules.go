@@ -42,9 +42,8 @@ func (a *App) cmdProjectRules(ctx context.Context, client *daemonAPIClient, args
 	}
 	var answer struct {
 		Setting struct {
-			Project   string `json:"project"`
-			Value     string `json:"value"`
-			ChangedBy string `json:"changedBy"`
+			Project string `json:"project"`
+			Value   string `json:"value"`
 		} `json:"setting"`
 	}
 	if err := a.gatedProjectAction(ctx, client, map[string]any{"action": "project-setting", "projectId": target.ID, "setting": registry.ProjectSettingRules, "value": text, "sourceSessionId": a.callerSessionID()}, &answer); err != nil {
