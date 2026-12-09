@@ -705,7 +705,7 @@ pub fn open_link(url: &str) {
         #[cfg(test)]
         OPENED_LINKS.with(|o| o.borrow_mut().push(url.to_string()));
         #[cfg(not(test))]
-        let _ = std::process::Command::new("open").arg(url).spawn();
+        let _ = std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" }).arg(url).spawn();
     }
 }
 
@@ -1903,7 +1903,10 @@ pub const AMBIENT_FPS: f32 = 30.0;
 
 fn main() {
     // An installer reopens the app with MAC_APP_QUIET set, to come back behind the app in front.
+    #[cfg(target_os = "macos")]
     let quiet = rune_mac::launch();
+    #[cfg(not(target_os = "macos"))]
+    let quiet = false;
     if let Some(code) = notify::helper() {
         std::process::exit(code);
     }
