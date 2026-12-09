@@ -13,6 +13,7 @@ mod notify;
 mod over;
 mod quiet;
 mod settings;
+mod text_roles;
 mod theme;
 mod trace;
 mod transcript;
@@ -1905,7 +1906,8 @@ pub const AMBIENT_FPS: f32 = 30.0;
 
 fn main() {
     // An installer reopens the app with MAC_APP_QUIET set, to come back behind the app in front.
-    let quiet = rune_mac::launch();
+    let quiet = std::env::var_os("MAC_APP_QUIET").is_some();
+    rune_mac::launch();
     if let Some(code) = notify::helper() {
         std::process::exit(code);
     }

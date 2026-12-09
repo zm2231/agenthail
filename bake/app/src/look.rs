@@ -9,10 +9,11 @@ use feed::wake::Sender;
 use feed::watch::Reconnect;
 use feed::look::{self as fl, Fit, Look, Rgb, Tint, View, Wallpaper};
 use rune::{Color, Cx, El, Pixels, PixelsWrap, SystemMaterial, Tx, el};
-use rune_kit::{Kit, KitCx, KitEnv, KitTheme, TextRoles, TextScale};
+use rune_kit::{Kit, KitCx, KitEnv, KitTheme};
 
 use legible::{Backdrops, hold_kit, hold_paint, over};
 
+use crate::text_roles::{Role, Roles};
 use crate::theme::{self, Paint};
 use crate::wake::channel;
 
@@ -58,7 +59,6 @@ struct State {
     seen_settings: u64,
     increased: bool,
     screen: u32,
-    text: TextScale,
     held_scale: Option<f32>,
 }
 
@@ -518,7 +518,7 @@ fn cached(s: &mut State, key: String, build: impl Fn(&KitEnv) -> Kit + 'static) 
     theme
 }
 
-fn main_kit(env: &KitEnv, paint: &Paint, roles: TextRoles, translucent: bool, behinds: Backdrops) -> Kit {
+fn main_kit(env: &KitEnv, paint: &Paint, roles: Roles, translucent: bool, behinds: Backdrops, scale: f32) -> Kit {
     let neutral = Kit::neutral(paint.dark);
     let mut k = if env.increased_contrast { neutral.increased_contrast() } else { neutral };
     if !paint.dark {
@@ -534,12 +534,13 @@ fn main_kit(env: &KitEnv, paint: &Paint, roles: TextRoles, translucent: bool, be
     k.c.text_muted = paint.muted;
     k.c.text_faint = paint.faint;
     accented(&mut k, paint.accent);
-    k.roles = roles;
-    hold_kit(k, behinds)
+    k.roles = roles.kit();
+    hold_kit(k, env.increased_contrast, behinds).with_text_scale(scale)
 }
 
-fn chrome_kit(env: &KitEnv, paint: &Paint, roles: TextRoles, translucent: bool, drawn: bool, behinds: Backdrops) -> Kit {
-    let mut k = rune_theme_opencode::kit(&env.dark(paint.dark));
+fn chrome_kit(env: &KitEnv, paint: &Paint, roles: Roles, translucent: bool, drawn: bool, behinds: Backdrops, scale: f32) -> Kit {
+    let base = rune_theme_opencode::kit(paint.dark);
+    let mut k = if env.increased_contrast { base.increased_contrast() } else { base.clone() };
     if !paint.dark {
         crate::cream::kit(&mut k);
         k.c.surface_base = crate::cream::inset();
@@ -556,14 +557,14 @@ fn chrome_kit(env: &KitEnv, paint: &Paint, roles: TextRoles, translucent: bool, 
     k.c.text_base = paint.text;
     k.c.text_weak = paint.muted;
     accented(&mut k, paint.accent);
-    k.roles = roles;
-    hold_kit(k, behinds)
+    k.roles = roles.kit();
+    hold_kit(k, env.increased_contrast, behinds).with_text_scale(scale)
 }
 
-fn kit_key(paint: &Paint, roles: &TextRoles, translucent: bool, drawn: bool, behinds: Backdrops) -> String {
+fn kit_key(paint: &Paint, roles: &Roles, translucent: bool, drawn: bool, behinds: Backdrops, scale: f32) -> String {
     let q = |c: Color| [quant(fl::gamma(c.r)), quant(fl::gamma(c.g)), quant(fl::gamma(c.b)), quant(c.a)];
-    let colors: Vec<[u32; 4]> = [paint.text, paint.muted, paint.faint, paint.accent, paint.pane, paint.border, paint.card_deep].into_iter().chain(behinds).chain(rune_kit::TextRole::ALL.iter().map(|r| roles.get(*r))).map(q).collect();
-    format!("{}:{translucent}:{drawn}:{colors:?}", paint.dark)
+    let colors: Vec<[u32; 4]> = [paint.text, paint.muted, paint.faint, paint.accent, paint.pane, paint.border, paint.card_deep].into_iter().chain(behinds).chain(Role::ALL.map(|r| roles.get(r))).map(q).collect();
+    format!("{}:{translucent}:{drawn}:{}:{colors:?}", paint.dark, scale.to_bits())
 }
 
 fn accented(k: &mut Kit, a: Color) {
@@ -573,7 +574,7 @@ fn accented(k: &mut Kit, a: Color) {
     k.c.border_focus = a;
 }
 
-fn served(look: &Look, dark: bool, system_accent: Rgb) -> (Paint, TextRoles, Rgb) {
+fn served(look: &Look, dark: bool, system_accent: Rgb) -> (Paint, Roles, Rgb) {
     let mut paint = if dark { Paint::dark() } else { Paint::plain_light() };
     let accent_rgb = look.accent.map(|(d, l)| if dark { d } else { l }).unwrap_or_else(|| fl::readable_text(system_accent, &text_surfaces(dark), dark, look.target));
     let role = |name: &str, fallback: Color| {
@@ -590,7 +591,7 @@ fn served(look: &Look, dark: bool, system_accent: Rgb) -> (Paint, TextRoles, Rgb
     paint.failed = role("error", paint.failed);
     paint.accent = rgb(accent_rgb);
     paint.accent_deep = rgb(fl::blend(accent_rgb, [0.0; 3], 0.35));
-    let roles = TextRoles {
+    let roles = Roles {
         meta: role("meta", paint.faint),
         link: role("link", paint.accent),
         code: role("code", paint.text),
@@ -619,6 +620,7 @@ pub fn frame<S, R>(cx: &mut Cx<S>, session: bool, glass: bool, build: impl FnOnc
         }
         let dark = s.look.dark(system_dark);
         let (mut paint, mut roles, accent_rgb) = served(&s.look, dark, system_accent);
+        paint.increased = increased;
         let translucent = glass && s.look.translucent(dark);
         let drawn = s.look.drawn(dark);
         let behinds = if translucent {
@@ -651,24 +653,15 @@ pub fn frame<S, R>(cx: &mut Cx<S>, session: bool, glass: bool, build: impl FnOnc
             behinds.to_vec()
         };
         hold_paint(&mut paint, &mut roles, &floors, s.look.target.max(if increased { 7.0 } else { 4.5 }), increased);
-        let key = kit_key(&paint, &roles, translucent, drawn, behinds);
-        let kit = cached(s, format!("kit:{key}"), move |env| main_kit(env, &paint, roles, translucent, behinds));
-        let chrome = cached(s, format!("chrome:{key}"), move |env| chrome_kit(env, &paint, roles, translucent, drawn, behinds));
+        let scale = s.look.text_scale;
+        let key = kit_key(&paint, &roles, translucent, drawn, behinds, scale);
+        let kit = cached(s, format!("kit:{key}"), move |env| main_kit(env, &paint, roles, translucent, behinds, scale));
+        let chrome = cached(s, format!("chrome:{key}"), move |env| chrome_kit(env, &paint, roles, translucent, drawn, behinds, scale));
         (paint, kit, chrome)
     });
     let themes = theme::Themes { main: kit, chrome };
     theme::set(paint);
-    with_text(cx, |cx| cx.with_kit(&themes.main, |cx| build(cx, &themes)))
-}
-
-pub fn with_text<S, R>(cx: &mut Cx<S>, build: impl FnOnce(&mut Cx<S>) -> R) -> R {
-    let text = STATE.with_borrow_mut(|s| {
-        if (s.text.get() - s.look.text_scale).abs() > 1e-6 {
-            s.text = TextScale::new(s.look.text_scale);
-        }
-        s.text.clone()
-    });
-    cx.with_text_scale(&text, build)
+    cx.with_kit(&themes.main, |cx| build(cx, &themes))
 }
 
 pub fn backdrop(session: bool) -> El {

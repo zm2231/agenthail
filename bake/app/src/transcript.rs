@@ -221,17 +221,17 @@ fn markdown(body: &str, k: &Kit) -> El {
 }
 
 fn markdown_style(p: &crate::theme::Paint, k: &Kit) -> MarkdownStyle {
-    let kit = markdown_kit(p.dark, k);
-    MarkdownStyle::from_kit(&kit).text(p.text).muted(p.muted).code_block_text(kit.roles.code)
+    let kit = markdown_kit(p.dark, p.increased, k);
+    MarkdownStyle::from_kit(&kit).text(p.text).muted(p.muted).code_block_text(kit.role_color(rune_kit::TextRole::Code))
 }
 
-fn markdown_kit(dark: bool, k: &Kit) -> Kit {
+fn markdown_kit(dark: bool, increased: bool, k: &Kit) -> Kit {
     let neutral = Kit::neutral(dark);
-    let mut neutral = if k.increased_contrast { neutral.increased_contrast() } else { neutral };
+    let mut neutral = if increased { neutral.increased_contrast() } else { neutral };
     if !dark {
         crate::cream::kit(&mut neutral);
     }
-    Kit { roles: k.roles, ..neutral.with_text_scale(k.text_scale) }
+    Kit { roles: k.roles, ..neutral.with_text_scale(k.text_scale()) }
 }
 
 fn roles_key(k: &Kit) -> u64 {
@@ -661,7 +661,7 @@ pub fn view(s: &App, id: &str, k: &Kit) -> El {
                 (Kind::Image(_) | Kind::File(_) | Kind::Files(_), _) => s.attach.rev as usize,
                 _ => 0,
             };
-            memo(&block.id, (pane.revs[i], open, last, gap.to_bits(), images, crate::theme::paint_key(), row_kit.text_scale.to_bits(), roles, today), || block_el(&cx, block, open, gap, last, &row_kit))
+            memo(&block.id, (pane.revs[i], pane.held, open, last, gap.to_bits(), images, crate::theme::paint_key(), row_kit.text_scale().to_bits(), roles, today), || block_el(&cx, block, open, gap, last, &row_kit))
         },
     );
     let watch = id.to_string();

@@ -22,7 +22,7 @@ use feed::voice::{Action, Activity, Call, Effect, Failure, Job, Pick, Req, State
 #[cfg(target_os = "macos")]
 use feed::voice::Setup;
 use feed::wake::Sender;
-use rune::{AppSpec, Chrome, CloseResponse, MicPermission, NativeView, TextEdit, Tx, Voice, WindowHandle, WindowOptions, WindowSpec};
+use rune::{AppSpec, Chrome, CloseResponse, MicPermission, NativeView, Recorder, TextEdit, Tx, WindowHandle, WindowOptions, WindowSpec};
 
 use crate::wake::voice_channel;
 
@@ -354,11 +354,11 @@ pub(super) fn same_pick(a: &Pick, b: &Pick) -> bool {
 }
 
 fn ask_mic(tx: Sender<Mic>, attempt: String) {
-    match Voice::permission() {
+    match Recorder::permission() {
         MicPermission::Granted => {
             let _ = tx.send((attempt, true));
         }
-        MicPermission::Undetermined => Voice::request_permission(move |answer| {
+        MicPermission::Undetermined => Recorder::request_permission(move |answer| {
             let _ = tx.send((attempt, answer == MicPermission::Granted));
         }),
         _ => {

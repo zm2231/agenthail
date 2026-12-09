@@ -4,10 +4,8 @@ use rune_kit::ShortcutRecorderState;
 
 use super::text_scale::settings_on;
 use super::{DT, isolated};
-use crate::settings::{GENERAL_TAB, KEYBOARD_PAGE, Prefs, keyboard_opened, keyboard_recorder};
+use crate::settings::{GENERAL_TAB, KEYBOARD_NOTHING_ARRIVED as NOTHING_ARRIVED, KEYBOARD_PAGE, Prefs, keyboard_opened, keyboard_recorder, keyboard_timed_out};
 use crate::ui::bindings;
-
-const NOTHING_ARRIVED: &str = "Nothing arrived; that shortcut may be taken by another app.";
 
 fn shows(rt: &Runtime<Prefs>, said: &str) -> bool {
     rt.elements().iter().any(|e| e.text.as_deref() == Some(said))
@@ -50,13 +48,13 @@ fn a_shortcut_no_key_reaches_times_out_with_the_hint_and_keeps_the_old_binding()
         rt.frame(4.8);
         assert!(recorder(&rt, id).is_recording() && !shows(&rt, NOTHING_ARRIVED), "{key} still waits before five seconds");
         rt.frame(0.3);
-        assert!(!recorder(&rt, id).is_recording() && recorder(&rt, id).timed_out(), "{key} stops recording once five seconds pass with no key");
+        assert!(!recorder(&rt, id).is_recording() && keyboard_timed_out(&rt.state, id), "{key} stops recording once five seconds pass with no key");
         assert!(shows(&rt, NOTHING_ARRIVED), "{key} says nothing arrived");
         assert_eq!(shown(&rt, id), stored, "{key} keeps showing the old shortcut");
         assert_eq!(saved(id), stored, "{key} keeps the saved binding");
         click(&mut rt, key);
         rt.frame(1.0);
-        assert!(recorder(&rt, id).is_recording() && !recorder(&rt, id).timed_out(), "clicking {key} records again");
+        assert!(recorder(&rt, id).is_recording() && !keyboard_timed_out(&rt.state, id), "clicking {key} records again");
         assert!(!shows(&rt, NOTHING_ARRIVED), "recording {key} again clears the hint");
         rt.frame(5.1);
     }

@@ -1,7 +1,7 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use feed::shortcuts::{ANY_APP, ANY_APP_ID, COMMANDS, Group, Shortcuts};
-use rune::{El, Shortcut, ShortcutError, el, row, text};
+use rune::{El, Shortcut, ShortcutError, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, ShortcutRecorder, ShortcutRecorderState, shortcut_error_message};
 
 use super::Prefs;
@@ -16,7 +16,12 @@ pub struct Form {
     kept_at: u64,
     seen: u64,
     unsaved: Option<String>,
+    due: HashMap<&'static str, Option<f64>>,
+    timed_out: HashSet<&'static str>,
 }
+
+const NOTHING_ARRIVED_SECS: f64 = 5.0;
+pub const NOTHING_ARRIVED: &str = "Nothing arrived; that shortcut may be taken by another app.";
 
 pub const PAGE: usize = 2;
 
@@ -30,10 +35,12 @@ pub fn opened(s: &mut Prefs) {
     sync_rows(s);
 }
 
-pub fn poll(s: &mut Prefs, now: f64) -> bool {
-    let mut lapsed = s.keyboard.any_app.poll(now);
-    for state in s.keyboard.rows.values_mut() {
-        lapsed |= state.poll(now);
+pub fn poll(s: &mut Prefs, tx: &mut Tx) -> bool {
+    let now = tx.clock();
+    let f = &mut s.keyboard;
+    let mut lapsed = wait(&mut f.due, &mut f.timed_out, ANY_APP_ID, &mut f.any_app, now, tx);
+    for (id, state) in f.rows.iter_mut() {
+        lapsed |= wait(&mut f.due, &mut f.timed_out, *id, state, now, tx);
     }
     let recording = s.keyboard.any_app.is_recording() || s.keyboard.rows.values().any(ShortcutRecorderState::is_recording);
     let changed = s.keyboard.seen != bindings::generation() && !recording;
@@ -44,6 +51,46 @@ pub fn poll(s: &mut Prefs, now: f64) -> bool {
         s.keyboard.any_app.mark_unregistered();
     }
     changed || lapsed
+}
+
+fn wait(due: &mut HashMap<&'static str, Option<f64>>, timed_out: &mut HashSet<&'static str>, id: &'static str, state: &mut ShortcutRecorderState, now: f64, tx: &mut Tx) -> bool {
+    if !state.is_recording() {
+        due.remove(id);
+        return false;
+    }
+    match due.get(id).copied() {
+        None => {
+            let at = now + NOTHING_ARRIVED_SECS;
+            due.insert(id, Some(at));
+            tx.wake_at(at);
+            let shown = !timed_out.is_empty();
+            timed_out.clear();
+            shown
+        }
+        Some(Some(_)) if state.rejection().is_some() => {
+            due.insert(id, None);
+            false
+        }
+        Some(Some(at)) if now >= at => {
+            state.cancel();
+            due.remove(id);
+            timed_out.insert(id)
+        }
+        Some(_) => false,
+    }
+}
+
+fn hinted(s: &Prefs, id: &str, recorder: El, k: &Kit) -> El {
+    if !s.keyboard.timed_out.contains(id) {
+        return recorder;
+    }
+    let hint = text(NOTHING_ARRIVED).key(format!("settings-shortcut-nothing-arrived-{id}")).role("alert").font(k.ty.small_medium).color(k.role_color(rune_kit::TextRole::Error)).wrap().w_full();
+    col().w(180.0).gap(4.0).child(recorder).child(hint)
+}
+
+#[cfg(test)]
+pub fn timed_out(s: &Prefs, id: &str) -> bool {
+    s.keyboard.timed_out.contains(id)
 }
 
 #[cfg(test)]
@@ -155,6 +202,7 @@ fn any_app_row(s: &Prefs, k: &Kit) -> El {
         .on_change(|_: &mut Prefs, next, _| propose_any_app(next))
         .error_message(|error, shortcut| message(ANY_APP_ID, error, shortcut))
         .build(k);
+    let recorder = hinted(s, ANY_APP_ID, recorder, k);
     let row = line(ANY_APP, Some("Brings Agenthail forward with the session palette open, from any app.".to_string()), recorder, k);
     section("", vec![row], crate::hotkey::note(), k)
 }
@@ -192,7 +240,7 @@ fn command_row(s: &Prefs, id: &'static str, title: &str, k: &Kit) -> El {
             .key(format!("settings-shortcut-reset-{id}"));
         controls = controls.child(reset);
     }
-    line(title, taken, controls.child(recorder.build(k)), k)
+    line(title, taken, controls.child(hinted(s, id, recorder.build(k), k)), k)
 }
 
 pub fn page(s: &Prefs, k: &Kit) -> El {
