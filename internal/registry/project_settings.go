@@ -43,24 +43,46 @@ type projectSettingKind struct {
 
 var projectSettingKinds = map[string]projectSettingKind{
 	ProjectSettingMCP:            {Values: []string{ProjectMCPOn, ProjectMCPOff}},
-	ProjectSettingWorktreeBase:   {Valid: refText},
-	ProjectSettingWorktreePrefix: {Valid: refText},
+	ProjectSettingWorktreeBase:   {Valid: refName},
+	ProjectSettingWorktreePrefix: {Valid: branchPrefix},
 }
 
-func refText(value string) error {
+// refName follows git's check-ref-format rules.
+func refName(value string) error {
 	if value == "" {
 		return nil
 	}
-	switch {
-	case strings.HasPrefix(value, "-"), strings.HasPrefix(value, "/"), strings.Contains(value, ".."), strings.Contains(value, "//"), strings.Contains(value, "@{"), strings.HasSuffix(value, ".lock"):
+	if !validRefName(value) {
 		return fmt.Errorf("%q is not a ref name", value)
+	}
+	return nil
+}
+
+func branchPrefix(value string) error {
+	if value == "" {
+		return nil
+	}
+	if !validRefName(value + "x") {
+		return fmt.Errorf("%q cannot start a branch name", value)
+	}
+	return nil
+}
+
+func validRefName(value string) bool {
+	if value == "@" || strings.HasPrefix(value, "-") || strings.HasSuffix(value, ".") || strings.Contains(value, "..") || strings.Contains(value, "@{") {
+		return false
+	}
+	for _, component := range strings.Split(value, "/") {
+		if component == "" || strings.HasPrefix(component, ".") || strings.HasSuffix(component, ".lock") {
+			return false
+		}
 	}
 	for _, r := range value {
 		if r <= ' ' || r == 0x7f || strings.ContainsRune(`~^:?*[\`, r) {
-			return fmt.Errorf("%q is not a ref name", value)
+			return false
 		}
 	}
-	return nil
+	return true
 }
 
 func checkProjectSetting(name, value string) error {

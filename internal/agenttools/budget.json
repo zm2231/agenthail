@@ -1,6 +1,6 @@
 {
-  "mcpToolListBytes": 36720,
-  "alwaysLoadToolBytes": 10246,
+  "mcpToolListBytes": 36763,
+  "alwaysLoadToolBytes": 10289,
   "alwaysLoadTools": ["agenthail_ask", "agenthail_create", "agenthail_end_turn", "agenthail_pr", "agenthail_result", "agenthail_send", "agenthail_wait"],
   "cliCardBytes": 2161,
   "ownToolCardBytes": 2309,

@@ -94,9 +94,14 @@ func TestAWorktreeBaseTakesARefAndClearsBackToUnset(t *testing.T) {
 	if value, err := r.ProjectSettingValue(project, ProjectSettingWorktreeBase); err != nil || value != "" {
 		t.Fatalf("an unset base reads %q, %v", value, err)
 	}
-	for _, junk := range []string{"origin main", "-x", "origin/../main", "main~1", "refs:heads"} {
+	for _, junk := range []string{"origin main", "-x", "origin/../main", "main~1", "refs:heads", "origin/", "foo.lock/main", "origin/.hidden", "main."} {
 		if _, err := r.SetProjectSetting(project, ProjectSettingWorktreeBase, junk); err == nil {
 			t.Errorf("base %q was taken", junk)
+		}
+	}
+	for _, junk := range []string{"zm//", "zm.lock/", "/zm/", ".zm/"} {
+		if _, err := r.SetProjectSetting(project, ProjectSettingWorktreePrefix, junk); err == nil {
+			t.Errorf("prefix %q was taken", junk)
 		}
 	}
 	if _, err := r.SetProjectSetting(project, ProjectSettingWorktreeBase, "origin/main"); err != nil {

@@ -40,7 +40,7 @@ func fetchBase(ctx context.Context, cwd, base string) error {
 	} else {
 		var failed *gitError
 		if errors.As(err, &failed) && failed.stderr != "" {
-			err = errors.New(failed.stderr)
+			err = errors.New(strings.Join(strings.Fields(failed.stderr), " "))
 		}
 	}
 	return fmt.Errorf("fetch %s %s for the project's default base %s failed: %v; pass base to start elsewhere", remote, branch, base, err)
