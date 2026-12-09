@@ -470,6 +470,47 @@ func TestAnAgentPinningAPairedHostsSessionNamesItselfSoThatHostCanTellItStartedI
 	}
 }
 
+func TestAnAgentsSendToAnotherProjectOnAPairedHostCarriesItsCrossProjectDecision(t *testing.T) {
+	app, reg, _, api := federatedCLIFixture(t, true)
+	if err := reg.RecordObservedSession(surface.Session{ID: "lead", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop, Status: surface.StatusIdle}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGENTHAIL_SESSION_ID", "lead")
+	var notices []daemonapi.ScopeRequest
+	app.scopeOverride = func(request daemonapi.ScopeRequest) (*daemonapi.ScopeReply, error) {
+		if request.Action == "notice" {
+			notices = append(notices, request)
+			return &daemonapi.ScopeReply{}, nil
+		}
+		return &daemonapi.ScopeReply{TargetID: vpsBuilder.ID, ScopeProjectID: "repo:github.com/example/widget", ScopeCrossSend: "notify", Notice: "told-once-it-ran"}, nil
+	}
+	api.response = `{"ok":true,"result":{"status":"sent"},"controlDecision":"notify"}`
+	if _, err := captureStdout(t, func() error { return app.Run([]string{"send", "vps::@builder", "across projects"}) }); err != nil {
+		t.Fatal(err)
+	}
+	actions, _ := api.recorded()
+	if len(actions) != 1 || actions[0]["scopeCrossSend"] != "notify" || actions[0]["scopeProjectId"] != "repo:github.com/example/widget" {
+		t.Fatalf("actions=%v, want the send to carry the caller's cross-project decision", actions)
+	}
+	if len(notices) != 1 || notices[0].ControlDecision != "notify" {
+		t.Fatalf("notices=%+v, want one carrying the decision the paired host applied", notices)
+	}
+
+	app.scopeOverride = func(request daemonapi.ScopeRequest) (*daemonapi.ScopeReply, error) {
+		if request.Action == "notice" {
+			return &daemonapi.ScopeReply{}, nil
+		}
+		return &daemonapi.ScopeReply{TargetID: vpsBuilder.ID, ScopeCrossSend: "allow"}, nil
+	}
+	if _, err := captureStdout(t, func() error { return app.Run([]string{"send", "vps::@builder", "from no project"}) }); err != nil {
+		t.Fatal(err)
+	}
+	actions, _ = api.recorded()
+	if len(actions) != 2 || actions[1]["scopeCrossSend"] != "allow" || actions[1]["sourceSessionId"] != "lead" {
+		t.Fatalf("actions=%v, want a caller in no project to carry its decision and name itself", actions)
+	}
+}
+
 func TestAnAgentPinningASessionOnThisHostNamesThePinInItsNoticeAndAddsNoLimits(t *testing.T) {
 	app, reg, fake, api := federatedCLIFixture(t, true)
 	for _, id := range []string{"lead", "worker"} {

@@ -68,6 +68,8 @@ type dashboardActionRequest struct {
 	ScopeRank       string                     `json:"scopeRank"`
 	ScopeOverseen   string                     `json:"scopeOverseen"`
 	ScopeControl    string                     `json:"scopeControl"`
+	ScopeCrossSend  string                     `json:"scopeCrossSend"`
+	ScopeCrossSteer string                     `json:"scopeCrossSteer"`
 	ExceptHosts     []string                   `json:"exceptHosts"`
 	Project         string                     `json:"project"`
 	Path            string                     `json:"path"`

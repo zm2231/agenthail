@@ -28,12 +28,14 @@ type ScopeRequest struct {
 }
 
 type ScopeReply struct {
-	TargetID       string `json:"targetId,omitempty"`
-	ProjectID      string `json:"projectId,omitempty"`
-	ScopeProjectID string `json:"scopeProjectId,omitempty"`
-	ScopeRank      string `json:"scopeRank,omitempty"`
-	ScopeOverseen  string `json:"scopeOverseen,omitempty"`
-	ScopeControl   string `json:"scopeControl,omitempty"`
-	AskID          string `json:"askId,omitempty"`
-	Notice         string `json:"notice,omitempty"`
+	TargetID        string `json:"targetId,omitempty"`
+	ProjectID       string `json:"projectId,omitempty"`
+	ScopeProjectID  string `json:"scopeProjectId,omitempty"`
+	ScopeRank       string `json:"scopeRank,omitempty"`
+	ScopeOverseen   string `json:"scopeOverseen,omitempty"`
+	ScopeControl    string `json:"scopeControl,omitempty"`
+	ScopeCrossSend  string `json:"scopeCrossSend,omitempty"`
+	ScopeCrossSteer string `json:"scopeCrossSteer,omitempty"`
+	AskID           string `json:"askId,omitempty"`
+	Notice          string `json:"notice,omitempty"`
 }
