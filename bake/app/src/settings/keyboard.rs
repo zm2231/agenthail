@@ -79,8 +79,8 @@ fn wait(waits: &mut HashMap<&'static str, Wait>, timed_out: &mut HashSet<&'stati
             timed_out.remove(id)
         }
         Some(Wait::Until(at)) if now >= at => {
-            waits.insert(id, Wait::Late(at + LATE_KEY_SECS));
-            tx.wake_at(at + LATE_KEY_SECS);
+            waits.insert(id, Wait::Late(now + LATE_KEY_SECS));
+            tx.wake_at(now + LATE_KEY_SECS);
             timed_out.insert(id)
         }
         Some(Wait::Late(end)) if now >= end => {
