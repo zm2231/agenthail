@@ -20,7 +20,7 @@ func TestAnUpgradeGivesAProjectThatGainedARemoteBackItsLead(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := old.SetProjectSetting("p-alone", ProjectSettingMCP, ProjectMCPOff); err != nil {
+	if _, err := old.SetProjectSetting("p-alone", ProjectSettingMCP, ProjectMCPOff, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := old.SetCoordinator(CoordinatorSpec{ProjectID: "repo:github.com/example/clash", ProjectRoot: "/src/clash", Name: "clash-lead", Surface: "claude", Cwd: "/src/clash"}, CoordinatorChange{}); err != nil {

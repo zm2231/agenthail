@@ -23,6 +23,7 @@ const projectUsage = `usage: agenthail project list [--all] [--json]
        agenthail project link <joined: name|id|path> <into: name|id|path> [--json]
        agenthail project unlink <name|id|path> [--json]
        agenthail project mcp <name|id|path> on|off [--json]
+       agenthail project rules <name|id|path> [--file <md>|- | --clear] [--json]
        agenthail project worktree-base <name|id|path> <ref>|--clear [--json]
        agenthail project worktree-prefix <name|id|path> <prefix>|--clear [--json]
 
@@ -71,7 +72,14 @@ start is refused when the fetch fails. An explicit base still wins. Without
 it, the worktree starts from the HEAD of the folder it was started from.
 worktree-prefix starts the branch of such a session started without a branch
 name, in place of ah/. Both are read on the host that makes the worktree and
-hold where mcp off would.`
+hold where mcp off would.
+
+rules are the project's standing rules, at most 4096 bytes of text, read from
+--file (- for stdin). Every session in the project is given them when it
+starts, after a compaction or /clear, and at its next turn once they change;
+a resumed session is given them only if they changed. The person and the
+project's lead set them; like mcp, they hold on every paired host for a
+repository with a remote. Without --file or --clear it shows them.`
 
 type projectHost struct {
 	ID    string `json:"id"`
@@ -114,6 +122,7 @@ type projectRow struct {
 	MCP            string                       `json:"mcp,omitempty"`
 	WorktreeBase   string                       `json:"worktreeBase,omitempty"`
 	WorktreePrefix string                       `json:"worktreePrefix,omitempty"`
+	Rules          *projectRules                `json:"rules,omitempty"`
 }
 
 // lead names the project's coordinator as this host addresses it, "-" when it
@@ -228,6 +237,8 @@ func (a *App) cmdProject(args []string) error {
 		return a.cmdProjectLink(ctx, client, positional, jsonOut)
 	case "mcp":
 		return a.cmdProjectSetting(ctx, client, positional, jsonOut)
+	case "rules":
+		return a.cmdProjectRules(ctx, client, args, positional, jsonOut)
 	case registry.ProjectSettingWorktreeBase, registry.ProjectSettingWorktreePrefix:
 		return a.cmdProjectWorktreeSetting(ctx, client, positional, hasFlag(args, "--clear"), jsonOut)
 	case "add":

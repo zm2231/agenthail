@@ -17,7 +17,7 @@ func TestAnUpgradeGivesANeverAddedFolderThatGainedARemoteBackItsLead(t *testing.
 			t.Fatal(err)
 		}
 	}
-	if _, err := old.SetProjectSetting("implicit:/src/alone", ProjectSettingMCP, ProjectMCPOff); err != nil {
+	if _, err := old.SetProjectSetting("implicit:/src/alone", ProjectSettingMCP, ProjectMCPOff, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := old.SetCoordinator(CoordinatorSpec{ProjectID: "repo:github.com/example/clash", ProjectRoot: "/elsewhere/clash", Name: "clash-lead", Surface: "claude", Cwd: "/elsewhere/clash"}, CoordinatorChange{}); err != nil {

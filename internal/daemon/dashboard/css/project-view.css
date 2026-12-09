@@ -147,6 +147,15 @@ button.project-name:hover,
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.project-rules {
+  margin: 0;
+  max-height: 240px;
+  overflow: auto;
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+}
 .project-work {
   margin-top: 16px;
 }

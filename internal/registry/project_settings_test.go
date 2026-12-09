@@ -29,7 +29,7 @@ func TestProjectSettingsKeepTheLaterRecordWhicheverOrderTheyArrive(t *testing.T)
 				t.Fatalf("settings=%+v err=%v; want only the on from h-b, the later record", settings, err)
 			}
 			r.now = func() time.Time { return at }
-			again, err := r.SetProjectSetting(project, ProjectSettingMCP, ProjectMCPOff)
+			again, err := r.SetProjectSetting(project, ProjectSettingMCP, ProjectMCPOff, "")
 			if err != nil || !again.ChangedAt.After(on.ChangedAt) {
 				t.Fatalf("a setting made on a host whose clock is behind lost to the record it replaces: %+v err=%v", again, err)
 			}
@@ -45,7 +45,7 @@ func TestAnUnsetProjectHasTheToolsAndOnlyKnownValuesAreTaken(t *testing.T) {
 	if value, err := r.ProjectSettingValue("repo:github.com/example/app", ProjectSettingMCP); err != nil || value != ProjectMCPOn {
 		t.Fatalf("an unset project reads %q, %v", value, err)
 	}
-	if _, err := r.SetProjectSetting("repo:github.com/example/app", ProjectSettingMCP, "maybe"); err == nil {
+	if _, err := r.SetProjectSetting("repo:github.com/example/app", ProjectSettingMCP, "maybe", ""); err == nil {
 		t.Fatal("a value the setting does not have was taken")
 	}
 	if value, err := r.ProjectSettingValue("implicit:/home/me/notes", ProjectSettingMCP); err != nil || value != ProjectMCPOn {
@@ -55,7 +55,7 @@ func TestAnUnsetProjectHasTheToolsAndOnlyKnownValuesAreTaken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.SetProjectSetting("implicit:/home/me/notes", ProjectSettingMCP, ProjectMCPOff); err != nil {
+	if _, err := r.SetProjectSetting("implicit:/home/me/notes", ProjectSettingMCP, ProjectMCPOff, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, after, err := r.CatalogState(); err != nil || after != before {
@@ -69,7 +69,7 @@ func TestAnUnsetProjectHasTheToolsAndOnlyKnownValuesAreTaken(t *testing.T) {
 func TestAMovedProjectKeepsItsSettingsUnderItsNewKey(t *testing.T) {
 	const from, to = "repo:github.com/example/old", "repo:github.com/example/new"
 	r := openTestRegistry(t)
-	if _, err := r.SetProjectSetting(from, ProjectSettingMCP, ProjectMCPOff); err != nil {
+	if _, err := r.SetProjectSetting(from, ProjectSettingMCP, ProjectMCPOff, ""); err != nil {
 		t.Fatal(err)
 	}
 	move := ProjectMove{From: from, To: to, ChangedAt: time.Now().Add(time.Minute).Truncate(time.Millisecond), OriginHost: "h-a"}
@@ -95,25 +95,25 @@ func TestAWorktreeBaseTakesARefAndClearsBackToUnset(t *testing.T) {
 		t.Fatalf("an unset base reads %q, %v", value, err)
 	}
 	for _, junk := range []string{"origin main", "-x", "origin/../main", "main~1", "refs:heads", "origin/", "foo.lock/main", "origin/.hidden", "main."} {
-		if _, err := r.SetProjectSetting(project, ProjectSettingWorktreeBase, junk); err == nil {
+		if _, err := r.SetProjectSetting(project, ProjectSettingWorktreeBase, junk, ""); err == nil {
 			t.Errorf("base %q was taken", junk)
 		}
 	}
 	for _, junk := range []string{"zm//", "zm.lock/", "/zm/", ".zm/"} {
-		if _, err := r.SetProjectSetting(project, ProjectSettingWorktreePrefix, junk); err == nil {
+		if _, err := r.SetProjectSetting(project, ProjectSettingWorktreePrefix, junk, ""); err == nil {
 			t.Errorf("prefix %q was taken", junk)
 		}
 	}
-	if _, err := r.SetProjectSetting(project, ProjectSettingWorktreeBase, "origin/main"); err != nil {
+	if _, err := r.SetProjectSetting(project, ProjectSettingWorktreeBase, "origin/main", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.SetProjectSetting(project, ProjectSettingWorktreePrefix, "zm/"); err != nil {
+	if _, err := r.SetProjectSetting(project, ProjectSettingWorktreePrefix, "zm/", ""); err != nil {
 		t.Fatal(err)
 	}
 	if value, err := r.ProjectSettingValue(project, ProjectSettingWorktreeBase); err != nil || value != "origin/main" {
 		t.Fatalf("base = %q, %v", value, err)
 	}
-	if _, err := r.SetProjectSetting(project, ProjectSettingWorktreeBase, ""); err != nil {
+	if _, err := r.SetProjectSetting(project, ProjectSettingWorktreeBase, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if value, err := r.ProjectSettingValue(project, ProjectSettingWorktreeBase); err != nil || value != "" {

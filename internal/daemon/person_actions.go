@@ -275,6 +275,12 @@ func (d *Daemon) describePersonAction(api string, request personActionRequest) (
 	case "project-unlink":
 		return "Unlink " + project(request.ProjectID) + " from the project it is linked into", nil
 	case "project-setting":
+		if request.Setting == registry.ProjectSettingRules {
+			if rules := strings.TrimSpace(request.Value); rules != "" {
+				return fmt.Sprintf("Set the rules every session in project %s is given to: %q", project(request.ProjectID), clipText(rules, 400)), nil
+			}
+			return "Clear the rules of project " + project(request.ProjectID), nil
+		}
 		if request.Value == "" {
 			return fmt.Sprintf("Clear %s for project %s", request.Setting, project(request.ProjectID)), nil
 		}

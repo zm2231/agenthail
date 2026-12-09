@@ -8,23 +8,30 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // ProjectSetting is one named setting of a project. A shared project's
 // settings reach every paired host; of two records for one setting the later
-// wins, the origin host breaking a tie.
+// wins, the origin host breaking a tie. ChangedBy names who set it, as the
+// origin host worded it, empty for the person.
 type ProjectSetting struct {
 	Project    string    `json:"project"`
 	Name       string    `json:"name"`
 	Value      string    `json:"value"`
 	ChangedAt  time.Time `json:"changedAt"`
 	OriginHost string    `json:"originHost"`
+	ChangedBy  string    `json:"changedBy,omitempty"`
 }
 
 const (
 	ProjectSettingMCP = "mcp"
 	ProjectMCPOn      = "on"
 	ProjectMCPOff     = "off"
+	// ProjectSettingRules is the project's standing rules, given to every
+	// session in it; empty is none.
+	ProjectSettingRules = "rules"
+	ProjectRulesLimit   = 4096
 	// ProjectSettingWorktreeBase is the ref a worktree spawn given no base
 	// starts from, fetched first when it names a remote's branch; empty
 	// starts from the spawning checkout's HEAD.
@@ -45,6 +52,14 @@ var projectSettingKinds = map[string]projectSettingKind{
 	ProjectSettingMCP:            {Values: []string{ProjectMCPOn, ProjectMCPOff}},
 	ProjectSettingWorktreeBase:   {Valid: refName},
 	ProjectSettingWorktreePrefix: {Valid: branchPrefix},
+	ProjectSettingRules:          {Valid: rulesText},
+}
+
+func rulesText(value string) error {
+	if len(value) > ProjectRulesLimit || !utf8.ValidString(value) {
+		return fmt.Errorf("project rules are UTF-8 text of at most %d bytes", ProjectRulesLimit)
+	}
+	return nil
 }
 
 // refName follows git's check-ref-format rules.
@@ -119,16 +134,18 @@ func (s ProjectSetting) newerThan(other ProjectSetting) bool {
 	return s.OriginHost > other.OriginHost
 }
 
+const projectSettingColumns = `project_id,name,value,changed_at_ms,origin_host,changed_by`
+
 func (r *Registry) ProjectSettings() ([]ProjectSetting, error) {
-	rows, err := r.read.Query(`SELECT project_id,name,value,changed_at_ms,origin_host FROM project_settings ORDER BY project_id,name`)
+	rows, err := r.read.Query(`SELECT ` + projectSettingColumns + ` FROM project_settings ORDER BY project_id,name`)
 	if err != nil {
 		return nil, err
 	}
 	return appendRows([]ProjectSetting{}, rows, scanProjectSetting)
 }
 
-// ProjectSettingValue is the setting's value, or its first allowed value
-// when nobody has set it.
+// ProjectSettingValue is the setting's value, or its default when nobody has
+// set it.
 func (r *Registry) ProjectSettingValue(project, name string) (string, error) {
 	return projectSettingValue(r.read, project, name)
 }
@@ -142,7 +159,16 @@ func projectSettingValue(db *sql.DB, project, name string) (string, error) {
 	return value, err
 }
 
-func (r *Registry) SetProjectSetting(project, name, value string) (ProjectSetting, error) {
+// ProjectSettingRecord is the setting as last set, if anyone set it.
+func (r *Registry) ProjectSettingRecord(project, name string) (ProjectSetting, bool, error) {
+	setting, err := scanProjectSetting(r.read.QueryRow(`SELECT `+projectSettingColumns+` FROM project_settings WHERE project_id=? AND name=?`, project, name))
+	if errors.Is(err, sql.ErrNoRows) {
+		return ProjectSetting{}, false, nil
+	}
+	return setting, err == nil, err
+}
+
+func (r *Registry) SetProjectSetting(project, name, value, changedBy string) (ProjectSetting, error) {
 	if project == "" {
 		return ProjectSetting{}, fmt.Errorf("a setting needs its project")
 	}
@@ -153,7 +179,7 @@ func (r *Registry) SetProjectSetting(project, name, value string) (ProjectSettin
 	if err != nil {
 		return ProjectSetting{}, fmt.Errorf("read this host's identity: %w", err)
 	}
-	setting := ProjectSetting{Project: project, Name: name, Value: value, ChangedAt: r.now().Truncate(time.Millisecond), OriginHost: identity.ID}
+	setting := ProjectSetting{Project: project, Name: name, Value: value, ChangedAt: r.now().Truncate(time.Millisecond), OriginHost: identity.ID, ChangedBy: changedBy}
 	tx, err := r.db.Begin()
 	if err != nil {
 		return ProjectSetting{}, err
@@ -205,13 +231,13 @@ func (r *Registry) AdoptProjectSettings(settings []ProjectSetting) (bool, error)
 func scanProjectSetting(row rowScanner) (ProjectSetting, error) {
 	var setting ProjectSetting
 	var at int64
-	err := row.Scan(&setting.Project, &setting.Name, &setting.Value, &at, &setting.OriginHost)
+	err := row.Scan(&setting.Project, &setting.Name, &setting.Value, &at, &setting.OriginHost, &setting.ChangedBy)
 	setting.ChangedAt = time.UnixMilli(at)
 	return setting, err
 }
 
 func projectSettingTx(tx *sql.Tx, project, name string) (ProjectSetting, bool, error) {
-	setting, err := scanProjectSetting(tx.QueryRow(`SELECT project_id,name,value,changed_at_ms,origin_host FROM project_settings WHERE project_id=? AND name=?`, project, name))
+	setting, err := scanProjectSetting(tx.QueryRow(`SELECT `+projectSettingColumns+` FROM project_settings WHERE project_id=? AND name=?`, project, name))
 	if errors.Is(err, sql.ErrNoRows) {
 		return ProjectSetting{}, false, nil
 	}
@@ -219,9 +245,9 @@ func projectSettingTx(tx *sql.Tx, project, name string) (ProjectSetting, bool, e
 }
 
 func putProjectSettingTx(tx *sql.Tx, setting ProjectSetting) error {
-	if _, err := tx.Exec(`INSERT INTO project_settings(project_id,name,value,changed_at_ms,origin_host) VALUES(?,?,?,?,?)
-		ON CONFLICT(project_id,name) DO UPDATE SET value=excluded.value, changed_at_ms=excluded.changed_at_ms, origin_host=excluded.origin_host`,
-		setting.Project, setting.Name, setting.Value, setting.ChangedAt.UnixMilli(), setting.OriginHost); err != nil {
+	if _, err := tx.Exec(`INSERT INTO project_settings(`+projectSettingColumns+`) VALUES(?,?,?,?,?,?)
+		ON CONFLICT(project_id,name) DO UPDATE SET value=excluded.value, changed_at_ms=excluded.changed_at_ms, origin_host=excluded.origin_host, changed_by=excluded.changed_by`,
+		setting.Project, setting.Name, setting.Value, setting.ChangedAt.UnixMilli(), setting.OriginHost, setting.ChangedBy); err != nil {
 		return err
 	}
 	if !SharedProjectID(setting.Project) {
@@ -238,7 +264,7 @@ func putProjectSettingTx(tx *sql.Tx, setting ProjectSetting) error {
 // A moved project keeps its settings under its new key, except one the new
 // key already has.
 func moveProjectSettingsTx(tx *sql.Tx, move ProjectMove) error {
-	rows, err := tx.Query(`SELECT project_id,name,value,changed_at_ms,origin_host FROM project_settings WHERE project_id=?`, move.From)
+	rows, err := tx.Query(`SELECT `+projectSettingColumns+` FROM project_settings WHERE project_id=?`, move.From)
 	if err != nil {
 		return err
 	}
@@ -260,7 +286,7 @@ func moveProjectSettingsTx(tx *sql.Tx, move ProjectMove) error {
 		if !at.After(setting.ChangedAt) {
 			at = setting.ChangedAt.Add(time.Millisecond)
 		}
-		if err := putProjectSettingTx(tx, ProjectSetting{Project: move.To, Name: setting.Name, Value: setting.Value, ChangedAt: at, OriginHost: move.OriginHost}); err != nil {
+		if err := putProjectSettingTx(tx, ProjectSetting{Project: move.To, Name: setting.Name, Value: setting.Value, ChangedAt: at, OriginHost: move.OriginHost, ChangedBy: setting.ChangedBy}); err != nil {
 			return err
 		}
 	}

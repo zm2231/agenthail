@@ -28,7 +28,7 @@ func TestAProjectsToolsSettingReachesEveryPairedHostAndOneMadeOfflineWins(t *tes
 		})
 	}
 	const folder = "implicit:/home/me/notes"
-	if _, err := server.reg.SetProjectSetting(folder, registry.ProjectSettingMCP, registry.ProjectMCPOff); err != nil {
+	if _, err := server.reg.SetProjectSetting(folder, registry.ProjectSettingMCP, registry.ProjectMCPOff, ""); err != nil {
 		t.Fatal(err)
 	}
 	var snapshot struct {
