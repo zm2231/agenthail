@@ -61,6 +61,8 @@ Session commands:
                                  Link a project into another, or take it back out
   project mcp <name|id|path> on|off [--json]
                                  Give a project's sessions the Agenthail tools, or not
+  project <worktree-base|worktree-prefix> <name|id|path> <value>|--clear [--json]
+                                 Where a project's worktree sessions start, and their branch prefix
   runs [--json]                  Read verified Claude job and subagent records
   whoami [--json]                Who the calling session is, who it reports to, how it reaches the person
   help agent                    What the calling session can do through Agenthail

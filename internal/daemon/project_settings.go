@@ -68,17 +68,17 @@ func sharedProjectSettings(settings []registry.ProjectSetting) []registry.Projec
 	return shared
 }
 
-func setProjectMCP(projects []dashboardProject, settings []registry.ProjectSetting) {
-	values := map[string]string{}
+func setProjectSettings(projects []dashboardProject, settings []registry.ProjectSetting) {
+	values := map[[2]string]string{}
 	for _, setting := range settings {
-		if setting.Name == registry.ProjectSettingMCP {
-			values[setting.Project] = setting.Value
-		}
+		values[[2]string{setting.Project, setting.Name}] = setting.Value
 	}
 	for i := range projects {
 		projects[i].MCP = registry.ProjectMCPOn
-		if value, ok := values[projects[i].ID]; ok {
+		if value, ok := values[[2]string{projects[i].ID, registry.ProjectSettingMCP}]; ok {
 			projects[i].MCP = value
 		}
+		projects[i].WorktreeBase = values[[2]string{projects[i].ID, registry.ProjectSettingWorktreeBase}]
+		projects[i].WorktreePrefix = values[[2]string{projects[i].ID, registry.ProjectSettingWorktreePrefix}]
 	}
 }

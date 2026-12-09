@@ -661,6 +661,8 @@
         <label class="voice-route" data-project-field="title"><span>Name <small>optional when adding</small></span><input name="title" maxlength="120" autocomplete="off" /></label>
         <label class="voice-route" data-project-field="checkout"><span>Where it runs</span><select name="checkout"></select></label>
         <label class="voice-route" data-project-field="surface"><span>Agent</span><select name="surface"><option value="claude">Claude Code</option><option value="codex">Codex</option></select></label>
+        <label class="voice-route" data-project-field="worktreeBase"><span>Start worktrees from <small>empty: the folder's own HEAD</small></span><input name="worktreeBase" maxlength="200" autocomplete="off" spellcheck="false" placeholder="origin/main" /></label>
+        <label class="voice-route" data-project-field="worktreePrefix"><span>Branch prefix <small>empty: ah/</small></span><input name="worktreePrefix" maxlength="100" autocomplete="off" spellcheck="false" placeholder="ah/" /></label>
         <label class="voice-route" data-project-field="name"><span>Lead name <small>optional</small></span><input name="name" maxlength="80" autocomplete="off" placeholder="&lt;project&gt;-lead" /></label>
         <p class="voice-help" id="project-dialog-help" hidden></p>
         <p class="project-dialog-error" id="project-dialog-error" role="alert" hidden></p>

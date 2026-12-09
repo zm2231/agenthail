@@ -237,9 +237,20 @@ ledger stay with the project's other checkouts.
 ## Project settings
 
 A project setting is a named value every host holding the project agrees on.
-The one setting today is `mcp` (`on`, the default, or `off`), which keeps the
-Agenthail tools from the project's sessions that Agenthail did not start (see
-[mcp.md](mcp.md)).
+The settings are:
+
+- `mcp` (`on`, the default, or `off`), which keeps the Agenthail tools from the
+  project's sessions that Agenthail did not start (see [mcp.md](mcp.md)).
+- `worktree-base` (`agenthail project worktree-base <project> <ref>|--clear`),
+  the ref a session started in its own worktree without a `base` starts from,
+  such as `origin/main`; empty, the default, starts from the spawning folder's
+  `HEAD`. See [work-record.md](work-record.md).
+- `worktree-prefix` (`agenthail project worktree-prefix <project> <prefix>|--clear`),
+  which starts the branch of such a session given no branch name in place of
+  `ah/`.
+
+The two worktree settings take any text a ref name may hold, and an empty
+value clears them. The dashboard sets them from a project's menu (Worktrees…).
 
 - `project-setting` (`agenthail project mcp <project> on|off`) is a
   `POST /api/v1/actions` action, so every front end sends the same body:
@@ -256,7 +267,8 @@ Agenthail tools from the project's sessions that Agenthail did not start (see
   `409 project_linked` when the project is linked into another, since a linked
   project follows its survivor's settings and the setting goes there.
 - A client reads the current value from the snapshot's project rows: each row
-  in `projects` carries `mcp`, `on` or `off`. The snapshot's `projectSettings`
+  in `projects` carries `mcp`, `on` or `off`, and `worktreeBase` and
+  `worktreePrefix` when set; `agenthail project list` shows them too. The snapshot's `projectSettings`
   list is what paired hosts adopt and holds only keyed projects' records.
 - Settings are stored in `project_settings`, one record per project and
   setting, so two hosts changing different settings never overwrite each other.

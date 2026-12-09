@@ -71,3 +71,61 @@ func (a *App) settingTarget(ctx context.Context, client *daemonAPIClient, select
 	}
 	return projectRef{ID: project.ID, DisplayName: project.DisplayName}, nil
 }
+
+func (a *App) cmdProjectWorktreeSetting(ctx context.Context, client *daemonAPIClient, positional []string, clear, jsonOut bool) error {
+	value := ""
+	switch {
+	case clear && len(positional) == 2:
+	case !clear && len(positional) == 3 && positional[2] != "":
+		value = positional[2]
+	default:
+		return fmt.Errorf("%s", projectUsage)
+	}
+	target, err := a.settingTarget(ctx, client, positional[1])
+	if err != nil {
+		return err
+	}
+	var answer struct {
+		Setting struct {
+			Project string `json:"project"`
+			Name    string `json:"name"`
+			Value   string `json:"value"`
+		} `json:"setting"`
+	}
+	if err := a.gatedProjectAction(ctx, client, map[string]any{"action": "project-setting", "projectId": target.ID, "setting": positional[0], "value": value}, &answer); err != nil {
+		return err
+	}
+	if jsonOut {
+		return emit(answer)
+	}
+	where := "on this host"
+	if registry.SharedProjectID(answer.Setting.Project) {
+		where = "on every paired host"
+	}
+	fmt.Printf("%s: %s, %s\n", target.DisplayName, worktreeSettingWords(answer.Setting.Name, answer.Setting.Value), where)
+	return nil
+}
+
+func worktreeSettingWords(name, value string) string {
+	switch {
+	case name == registry.ProjectSettingWorktreeBase && value == "":
+		return "worktree sessions start from the HEAD of the folder they are started from"
+	case name == registry.ProjectSettingWorktreeBase:
+		return "worktree sessions start from " + value
+	case value == "":
+		return "worktree branches start with ah/"
+	default:
+		return "worktree branches start with " + value
+	}
+}
+
+func (p projectRow) worktreeNotes() []string {
+	var notes []string
+	if p.WorktreeBase != "" {
+		notes = append(notes, worktreeSettingWords(registry.ProjectSettingWorktreeBase, p.WorktreeBase))
+	}
+	if p.WorktreePrefix != "" {
+		notes = append(notes, worktreeSettingWords(registry.ProjectSettingWorktreePrefix, p.WorktreePrefix))
+	}
+	return notes
+}

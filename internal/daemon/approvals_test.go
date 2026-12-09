@@ -250,6 +250,9 @@ func TestACoordinatorRunsItsOwnProjectsChangesWithoutAsking(t *testing.T) {
 		{"the lead archives its project", f.lead.ID, `{"action":"project-archive","projectId":"` + project.ID + `"}`, http.StatusOK},
 		{"the lead removes its project", f.lead.ID, `{"action":"project-remove","projectId":"` + project.ID + `"}`, http.StatusOK},
 		{"the lead turns its project's tools off", f.lead.ID, `{"action":"project-setting","projectId":"` + project.ID + `","setting":"mcp","value":"off"}`, http.StatusOK},
+		{"the lead sets its project's worktree base", f.lead.ID, `{"action":"project-setting","projectId":"` + project.ID + `","setting":"worktree-base","value":"origin/main"}`, http.StatusOK},
+		{"a worker sets its project's worktree base", f.worker.ID, `{"action":"project-setting","projectId":"` + project.ID + `","setting":"worktree-base","value":"origin/main"}`, http.StatusForbidden},
+		{"the lead sets another project's worktree base", f.lead.ID, `{"action":"project-setting","projectId":"implicit:` + outside + `","setting":"worktree-base","value":"origin/main"}`, http.StatusForbidden},
 		{"the lead clears its project's coordinator", f.lead.ID, `{"action":"coordinator-clear","projectId":"` + project.ID + `"}`, http.StatusOK},
 	}
 	for _, c := range cases {
