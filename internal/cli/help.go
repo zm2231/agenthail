@@ -61,6 +61,8 @@ Session commands:
                                  Link a project into another, or take it back out
   project mcp <name|id|path> on|off [--json]
                                  Give a project's sessions the Agenthail tools, or not
+  project rules <name|id|path> [--file <md>|- | --clear] [--json]
+                                 Show, set or clear the rules every session in a project is given
   runs [--json]                  Read verified Claude job and subagent records
   whoami [--json]                Who the calling session is, who it reports to, how it reaches the person
   help agent                    What the calling session can do through Agenthail
