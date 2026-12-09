@@ -252,7 +252,7 @@ export async function syncLink(deps: Deps, config: ProjectConfig, states: Linear
       if (entry.kind === "comment") {
         const key = commentKey(entry.at, entry.actor, entry.text);
         if (deps.store.wasSent(linked.project, linked.item, "out", key)) continue;
-        const id = await deps.linear.comment(linked.issueId, `${entry.text}\n\n(sent from Agenthail)`);
+        const id = await deps.linear.comment(linked.issueId, entry.text);
         deps.store.markSent(linked.project, linked.item, "out", key, id);
       }
       const pr = entry.kind === "log" ? entry.text.match(PR_LINE) : null;

@@ -75,7 +75,7 @@ test("an item without the shareable label sends nothing to Linear, and once labe
   await poll(env);
   assert.equal(env.linear.stateOf(issue), "In Review");
   assert.deepEqual(issue.attachments.map((a) => a.title).sort(), ["Agenthail W1", "Pull request"]);
-  assert.deepEqual(issue.comments.map((c) => c.body), ["shared now\n\n(sent from Agenthail)"], "a comment made while the item was private went out");
+  assert.deepEqual(issue.comments.map((c) => c.body), ["shared now"], "a comment made while the item was private went out");
 });
 
 test("the ledger's phase picks a more specific Linear state, and Linear's states map back many to one", async () => {
@@ -173,7 +173,7 @@ test("comments cross once each way and never echo back", async () => {
   await poll(env);
   await poll(env);
   assert.deepEqual(item.timeline.filter((e) => e.kind === "comment").map((e) => e.text), [`Linked to Linear ${issue.identifier}`, "from the ledger", `Dana on Linear ${issue.identifier}: from the tracker`]);
-  assert.deepEqual(issue.comments.map((c) => c.body), ["from the tracker", "from the ledger\n\n(sent from Agenthail)"]);
+  assert.deepEqual(issue.comments.map((c) => c.body), ["from the tracker", "from the ledger"]);
 });
 
 test("a long Linear thread is read to its end, and only linked issues are asked about", async () => {
