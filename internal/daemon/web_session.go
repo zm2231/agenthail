@@ -6,11 +6,14 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/zm2231/agenthail/internal/registry"
 )
 
 // Each request re-authenticates the minting credential, so a revoked device's web sessions end at once.
@@ -129,6 +132,9 @@ func (d *Daemon) authorizeWebSession(dashboard *dashboardServer, r *http.Request
 		return r, webSessionAllowed
 	}
 	device, err := d.Registry.AuthenticateDevice(session.minter, scope)
+	if errors.Is(err, registry.ErrDeviceScope) {
+		return r, webSessionForbidden
+	}
 	if err != nil {
 		return r, webSessionDenied
 	}

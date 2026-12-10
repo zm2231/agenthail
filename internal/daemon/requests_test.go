@@ -112,7 +112,7 @@ func TestAPhoneAnswersAHostSessionsPermissionRequestOnceAndHistoryNamesIt(t *tes
 	behavior := map[string]any{"action": "respond", "sessionId": id, "requestId": request.ID, "decision": map[string]any{"behavior": "allow"}}
 	assertAPIV1Error(t, apiCall(t, handler, http.MethodPost, "/api/v1/actions", phone, behavior), http.StatusBadRequest, "invalid_request")
 	respond := map[string]any{"action": "respond", "sessionId": id, "requestId": request.ID, "decision": map[string]any{"choices": []string{"allow"}}}
-	assertAPIV1Error(t, apiCall(t, handler, http.MethodPost, "/api/v1/actions", reader, respond), http.StatusUnauthorized, "unauthorized")
+	assertAPIV1Error(t, apiCall(t, handler, http.MethodPost, "/api/v1/actions", reader, respond), http.StatusForbidden, "missing_scope")
 	response := apiCall(t, handler, http.MethodPost, "/api/v1/actions", phone, respond)
 	if response.Code != http.StatusOK || !bytes.Contains(response.Body.Bytes(), []byte(`"outcome":"allowed"`)) {
 		t.Fatalf("respond status=%d body=%s", response.Code, response.Body.String())
@@ -196,7 +196,7 @@ func TestAPermissionModeChangeTakesTheCreationGuardAndIsRecordedWithWhoChangedIt
 	reader := deviceToken(t, r, "Watcher", "read")
 
 	change := map[string]any{"action": "permission-mode", "sessionId": id, "permissionMode": "bypassPermissions"}
-	assertAPIV1Error(t, apiCall(t, handler, http.MethodPost, "/api/v1/actions", reader, change), http.StatusUnauthorized, "unauthorized")
+	assertAPIV1Error(t, apiCall(t, handler, http.MethodPost, "/api/v1/actions", reader, change), http.StatusForbidden, "missing_scope")
 	if response := apiCall(t, handler, http.MethodPost, "/api/v1/actions", phone, map[string]any{"action": "permission-mode", "sessionId": id, "permissionMode": "yolo"}); response.Code == http.StatusOK {
 		t.Fatalf("an unknown mode was accepted: %s", response.Body.String())
 	}
