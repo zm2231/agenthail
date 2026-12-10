@@ -401,7 +401,7 @@ func TestAPIV1SessionAttachmentServesReferencedBytesAndRejectsOversize(t *testin
 	request.Header.Set("Authorization", "Bearer "+controlToken)
 	response = httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
-	assertAPIV1Error(t, response, http.StatusUnauthorized, "unauthorized")
+	assertAPIV1Error(t, response, http.StatusForbidden, "missing_scope")
 	oversize := bytes.Repeat([]byte{0x01}, 10<<20+1)
 	encoded := base64.StdEncoding.EncodeToString(oversize)
 	overPath := filepath.Join(t.TempDir(), "oversize.jsonl")
