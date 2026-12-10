@@ -212,6 +212,10 @@ func TestEveryPhoneRouteTakesAPhoneToken(t *testing.T) {
 				} `json:"error"`
 			}
 			_ = json.Unmarshal(response.Body.Bytes(), &failure)
+			if unrouted(response) {
+				t.Errorf("%s %s reached no route: %s", probe.method, probe.path, response.Body.String())
+				continue
+			}
 			refused := response.Code == http.StatusUnauthorized && failure.Error.Code == "unauthorized" || failure.Error.Code == "missing_scope"
 			switch {
 			case probe.settings != "" && failure.Error.Code != "missing_scope":
@@ -219,6 +223,38 @@ func TestEveryPhoneRouteTakesAPhoneToken(t *testing.T) {
 			case probe.settings == "" && refused:
 				t.Errorf("%s %s refused a phone token: status=%d %+v", probe.method, probe.path, response.Code, failure.Error)
 			}
+		}
+	}
+}
+
+func unrouted(response *httptest.ResponseRecorder) bool {
+	if response.Code != http.StatusNotFound && response.Code != http.StatusMethodNotAllowed {
+		return false
+	}
+	var failure struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(response.Body.Bytes(), &failure) != nil {
+		return true
+	}
+	return failure.Error.Code == "unknown_route"
+}
+
+func TestAPhoneProbeOnAnUnknownPathIsCaught(t *testing.T) {
+	d, _, _, _, _ := daemonFixture(t)
+	handler := d.dashboardHandler(&dashboardServer{token: dashboardTestToken})
+	for _, probe := range []struct{ method, path string }{
+		{http.MethodGet, "/api/v1/no-such-route"},
+		{http.MethodGet, "/api/v1/extensions/build"},
+	} {
+		response := httptest.NewRecorder()
+		request := httptest.NewRequest(probe.method, probe.path, nil)
+		request.Header.Set("Authorization", "Bearer "+dashboardTestToken)
+		handler.ServeHTTP(response, request)
+		if !unrouted(response) {
+			t.Errorf("%s %s was not told apart from a handler's answer: status=%d body=%s", probe.method, probe.path, response.Code, response.Body.String())
 		}
 	}
 }
@@ -251,12 +287,20 @@ func TestAPhoneTokenMissingAScopeIsForbiddenNotUnauthorized(t *testing.T) {
 		{http.MethodPost, "/api/v1/ui?class=phone&device=Phone", `{"action":"set","set":["theme = dark"]}`},
 		{http.MethodPost, "/api/v1/ui?class=phone&device=Phone", `{"action":"set","set":["text.scale@device:Phone = 1.2","glass.blur = 4"]}`},
 		{http.MethodPost, "/api/v1/ui?class=phone&device=Phone", `{"action":"set","set":["text.scale = 1.2"]}`},
+		{http.MethodPost, "/api/v1/ui?class=phone&device=Studio", `{"action":"set","set":["text.scale@device:Studio = 1.2"]}`},
 		{http.MethodPost, "/api/v1/agents", `{}`},
 	} {
 		status, code, message := call(token, refused.method, refused.path, refused.body)
 		if status != http.StatusForbidden || code != "missing_scope" || message != "This device's token does not hold the settings scope." {
 			t.Errorf("%s %s %s: status=%d code=%q message=%q", refused.method, refused.path, refused.body, status, code, message)
 		}
+	}
+	store, err := d.ui.open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state, err := store.Current(); err != nil || strings.Contains(state.Text, "Studio") || strings.Contains(state.Text, "theme") {
+		t.Fatalf("a refused ui change was written: %q %v", state.Text, err)
 	}
 	if name, err := d.Registry.PersonNameSetting(); err != nil || name != "" {
 		t.Fatalf("a refused person-name change was applied: %q %v", name, err)
