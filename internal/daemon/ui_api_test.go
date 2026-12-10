@@ -110,11 +110,11 @@ func TestUIAPIScopesAndBackgroundPaths(t *testing.T) {
 	if code := reader.do(http.MethodGet, "/api/v1/ui?class=phone", "", nil); code != http.StatusOK {
 		t.Fatalf("read-scope get status=%d", code)
 	}
-	if code := reader.do(http.MethodPost, "/api/v1/ui", `{"action":"set","set":["theme = dark"]}`, nil); code != http.StatusUnauthorized {
-		t.Fatalf("read-scope post status=%d, want 401", code)
+	if code := reader.do(http.MethodPost, "/api/v1/ui", `{"action":"set","set":["theme = dark"]}`, nil); code != http.StatusForbidden {
+		t.Fatalf("read-scope post status=%d, want 403", code)
 	}
-	if code := reader.do(http.MethodPost, "/api/v1/ui/background?name=wall.png", "png bytes", nil); code != http.StatusUnauthorized {
-		t.Fatalf("read-scope upload status=%d, want 401", code)
+	if code := reader.do(http.MethodPost, "/api/v1/ui/background?name=wall.png", "png bytes", nil); code != http.StatusForbidden {
+		t.Fatalf("read-scope upload status=%d, want 403", code)
 	}
 	owner := signinAPIClient{t: t, handler: handler, token: "secret"}
 	for _, path := range []string{"ui.conf", "../registry.db", "backgrounds/../ui.conf", "art/../ui.conf"} {

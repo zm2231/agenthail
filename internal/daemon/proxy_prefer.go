@@ -20,11 +20,11 @@ import (
 
 const proxyPreferTimeout = 30 * time.Second
 
-// Host tokens carry no settings scope; the host that forwards a request
-// already required settings from its own client.
+// A forwarded request must come from a paired host; the host that forwards it
+// already required control from its own client.
 func (d *Daemon) proxyPreferGuard(dashboard *dashboardServer) http.HandlerFunc {
 	handler := apiV1JSONHandler(d.proxyPreferHandler)
-	fromClient := d.apiV1Guard(dashboard, "settings", handler)
+	fromClient := d.apiV1Guard(dashboard, "control", handler)
 	fromHost := d.apiV1Guard(dashboard, "control", d.hostOnly(handler))
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("forwarded") == "1" {

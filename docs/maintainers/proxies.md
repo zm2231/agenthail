@@ -192,7 +192,7 @@ the proxy and that host's running sessions on it, and a `planId` covering the
 proxy's current preferences. `POST /api/v1/proxies/prefer {proxy, account,
 set, now, planId}` reads the proxy again and refuses with `plan_stale` when
 anything changed since the preview; nothing is written then. Both need the
-`settings` scope.
+`control` scope, so a paired phone can change a preference.
 
 The change runs on the host that reads the proxy with its key. Any other host
 forwards the request over its pairing, so the key never leaves the machine it

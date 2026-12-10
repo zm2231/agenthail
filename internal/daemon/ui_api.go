@@ -79,13 +79,7 @@ func requestDevice(r *http.Request) uiconf.Device {
 }
 
 func (d *Daemon) registerUIAPI(mux *http.ServeMux, dashboard *dashboardServer) {
-	mux.HandleFunc("/api/v1/ui", func(w http.ResponseWriter, r *http.Request) {
-		scope := "read"
-		if r.Method == http.MethodPost {
-			scope = "settings"
-		}
-		d.apiV1Guard(dashboard, scope, d.apiUIHandler)(w, r)
-	})
+	mux.HandleFunc("/api/v1/ui", d.apiV1GuardBy(dashboard, uiChangeScope, d.apiUIHandler))
 	mux.HandleFunc("/api/v1/ui/log", d.apiV1Guard(dashboard, "read", d.apiUILogHandler))
 	mux.HandleFunc("/api/v1/ui/presets", d.apiV1Guard(dashboard, "read", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -101,6 +95,27 @@ func (d *Daemon) registerUIAPI(mux *http.ServeMux, dashboard *dashboardServer) {
 		}
 		d.apiV1Guard(dashboard, scope, d.apiUIBackgroundHandler)(w, r)
 	})
+}
+
+// A device may set its own text size with control; every other change to
+// ui.conf needs settings.
+func uiChangeScope(r *http.Request) string {
+	if r.Method != http.MethodPost {
+		return "read"
+	}
+	var request uiChangeRequest
+	peekJSONBody(r, &request)
+	own := requestDevice(r).Name
+	if request.Action != "set" || len(request.Set) == 0 || own == "" {
+		return "settings"
+	}
+	for _, line := range request.Set {
+		a, err := uiconf.ParseAssignment(line)
+		if err != nil || a.Key != "text.scale" || a.Device != "device:"+own {
+			return "settings"
+		}
+	}
+	return "control"
 }
 
 type uiChangeRequest struct {
