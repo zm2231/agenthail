@@ -696,10 +696,10 @@ final class AgenthailModel {
         }
     }
 
-    func moveToAccount(sessionID: String, root: String) async -> Bool {
+    func switchAccount(sessionID: String, account: String) async -> Bool {
         guard let api else { return false }
         do {
-            try await api.moveToAccount(sessionID: sessionID, root: root)
+            try await api.switchAccount(sessionID: sessionID, account: account)
             operationError = nil
             _ = await refresh(fresh: true)
             return true
@@ -1196,14 +1196,14 @@ final class AgenthailModel {
         }
     }
 
-    /// Whether this computer moves a session a usage limit stopped to a proxy with room; on unless turned off.
-    var movesAfterLimit: Bool { settings?.dashboard.moveAfterLimit != false }
+    /// Whether this computer switches a session a usage limit stopped to another account of its proxy with room; on unless turned off.
+    var switchesAfterLimit: Bool { settings?.dashboard.switchAfterLimit != false }
 
-    func setMoveAfterLimit(_ enabled: Bool) {
+    func setSwitchAfterLimit(_ enabled: Bool) {
         guard let api else { return }
         Task {
             do {
-                try await api.setMoveAfterLimit(enabled)
+                try await api.setSwitchAfterLimit(enabled)
                 settings = try await api.settings()
                 operationError = nil
             } catch {

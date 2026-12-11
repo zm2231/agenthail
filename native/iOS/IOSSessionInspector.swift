@@ -62,7 +62,6 @@ struct SessionInspector: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showingModels = false
     @State private var renamingClaude = false
-    @State private var movingTo: LimitResumeState.MoveOffer?
     @State private var movingHost = false
     // Not on the List rows: a row the List rebuilds takes its sheet's typed draft with it.
     @State private var editing: SessionEdit?
@@ -268,7 +267,7 @@ struct SessionInspector: View {
                         }
                         if let stop = detail.limitResume, !detail.readOnly {
                             Button("Resume now", systemImage: "play.fill") { model.action("limit-resume", session: session); dismiss() }
-                            if let offer = stop.moveTo { Button("Move to \(offer.name)", systemImage: "person.crop.circle.badge.checkmark") { movingTo = offer } }
+                            if let offer = stop.switchTo { Button("Switch to \(offer.name)", systemImage: "person.crop.circle.badge.checkmark") { model.switchAccount(session, account: offer.account); dismiss() } }
                         }
                         IOSForkSessionButton(model: model, session: liveSession, dismiss: dismiss)
                         if model.canMove(liveSession) {
@@ -292,12 +291,6 @@ struct SessionInspector: View {
                 Button("Rename") { model.action("rename", session: session, message: claudeName) }
                     .disabled(claudeName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             } message: { Text("Changes the Claude session name, not its Agenthail alias.") }
-            .confirmationDialog(movingTo.map { "Move this session to \($0.name)?" } ?? "", isPresented: Binding(get: { movingTo != nil }, set: { if !$0 { movingTo = nil } }), titleVisibility: .visible, presenting: movingTo) { offer in
-                Button("Move to \(offer.name)") { model.moveToAccount(session, root: offer.root); dismiss() }
-                Button("Cancel", role: .cancel) {}
-            } message: { offer in
-                Text(["It stops here and continues under that account.", offer.reason.map { "Chosen for \($0)." }].compactMap { $0 }.joined(separator: " "))
-            }
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .sheet(isPresented: $movingHost) { IOSMoveSessionSheet(model: model, session: liveSession) { dismiss() } }
             .sheet(item: $editing) { edit in

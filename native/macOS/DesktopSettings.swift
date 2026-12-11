@@ -171,7 +171,7 @@ struct GeneralSettings: View {
                     .foregroundStyle(DesktopPalette.text2)
             }
             Section {
-                Toggle("Move stopped sessions to a proxy with room", isOn: Binding(get: { model.movesAfterLimit }, set: { model.setMoveAfterLimit($0) }))
+                Toggle("Switch stopped sessions to another account of their proxy with room", isOn: Binding(get: { model.switchesAfterLimit }, set: { model.setSwitchAfterLimit($0) }))
                     .disabled(model.settings == nil)
             } footer: {
                 Text("Messages to a Claude session a usage limit stopped wait for the limit to reset. A session Agenthail runs can instead move to a Claude account proxy that has room and continue there.")

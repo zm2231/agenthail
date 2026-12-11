@@ -817,11 +817,11 @@ final class SessionPane: Identifiable {
         runControl(action: "limit-resume", sessionID: sessionID)
     }
 
-    func moveAfterLimit(to root: String) {
+    func switchAfterLimit(to account: String) {
         guard let sessionID = selectedSessionID, !controlPending, removedSession == nil else { return }
         controlPending = true
         Task {
-            let succeeded = await model.moveToAccount(sessionID: sessionID, root: root)
+            let succeeded = await model.switchAccount(sessionID: sessionID, account: account)
             controlPending = false
             if succeeded, !closed, selectedSessionID == sessionID, removedSession == nil { startMetadataLoad(sessionID) }
         }

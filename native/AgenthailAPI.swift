@@ -614,8 +614,8 @@ final class AgenthailAPI: @unchecked Sendable {
     }
 
 
-    func setMoveAfterLimit(_ enabled: Bool) async throws {
-        let _: EmptyResponse = try await request("/api/v1/settings", method: "POST", body: ["action": "move-after-limit", "moveAfterLimit": enabled])
+    func setSwitchAfterLimit(_ enabled: Bool) async throws {
+        let _: EmptyResponse = try await request("/api/v1/settings", method: "POST", body: ["action": "switch-after-limit", "switchAfterLimit": enabled])
     }
 
     func updateSettings(action: String) async throws {
@@ -784,8 +784,8 @@ final class AgenthailAPI: @unchecked Sendable {
         return response.result
     }
 
-    func moveToAccount(sessionID: String, root: String) async throws {
-        let _: EmptyResponse = try await post("/api/v1/actions", body: ["action": "limit-move", "sessionId": sessionID, "configRoot": root])
+    func switchAccount(sessionID: String, account: String) async throws {
+        let _: EmptyResponse = try await post("/api/v1/actions", body: ["action": "limit-switch", "sessionId": sessionID, "account": account])
     }
 
     func requests(sessionID: String) async throws -> SessionRequests {

@@ -2130,8 +2130,8 @@ struct DetailsTab: View {
                 VStack(alignment: .leading) {
                     Button("Resume now") { pane.resumeAfterLimit() }
                         .help("Send the session its queued messages, or ask it to continue, now")
-                    if let offer = stop.moveTo {
-                        LimitMoveButton(offer: offer) { pane.moveAfterLimit(to: $0) }
+                    if let offer = stop.switchTo {
+                        LimitSwitchButton(offer: offer) { pane.switchAfterLimit(to: $0) }
                     }
                 }
                 .disabled(pane.controlPending)

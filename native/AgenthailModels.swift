@@ -836,18 +836,18 @@ struct TurnStopState: Codable, Hashable {
 /// A session a usage limit stopped, holding its messages until the reset the
 /// refusal named.
 struct LimitResumeState: Codable, Hashable {
-    struct MoveOffer: Codable, Hashable {
-        let root: String
-        var account: String? = nil
+    struct SwitchOffer: Codable, Hashable {
+        let account: String
+        var label: String? = nil
         var reason: String? = nil
 
-        var name: String { account ?? root }
+        var name: String { label.flatMap { $0.isEmpty ? nil : $0 } ?? account }
     }
 
     var state: String
     var refusedAt: String? = nil
     var resetsAt: String? = nil
-    var moveTo: MoveOffer? = nil
+    var switchTo: SwitchOffer? = nil
 
     var label: String {
         guard state == "waiting" else { return "Stopped by usage limit" }
@@ -1859,7 +1859,7 @@ struct DashboardConfigState: Decodable {
     let listen: String
     let codexRecentHours: Int
     let busyDelivery: String
-    var moveAfterLimit: Bool? = nil
+    var switchAfterLimit: Bool? = nil
 }
 
 /// `set` is false while the name is the host account's own.
