@@ -67,6 +67,7 @@ struct SessionInspector: View {
     @State private var editing: SessionEdit?
     @State private var claudeName = ""
     @State private var adopting = false
+    @State private var account = SessionAccountLoad()
 
     init(model: AgenthailIOSModel, session: SessionState, initialDetail: SessionDetail, editing: SessionEdit? = nil) {
         self.model = model
@@ -250,6 +251,7 @@ struct SessionInspector: View {
                             .accessibilityIdentifier("session-permission-mode")
                             .disabled(model.pendingControls.contains(session.id))
                         }
+                        IOSSessionAccountRow(model: model, sessionID: session.id, load: account)
                         if detail.capabilities.commands {
                             Group {
                                 Button("Check runtime status") { model.action("status", session: session) }
@@ -301,6 +303,7 @@ struct SessionInspector: View {
                 }
             }
             .sheet(isPresented: $adopting) { IOSAdoptSessionSheet(model: model, session: model.routedSession(liveSession) ?? liveSession, sessionID: liveSession.id) }
+            .task(id: account.key(session.id)) { await account.load(session.id) { try await model.sessionAccount(session.id) } }
             .task(id: SubagentFetchKey(liveSession, revision: model.fetchedSubagents.revision(session.id))) { await model.loadSubagents(of: liveSession) }
             .sheet(isPresented: $showingModels) {
                 SearchableModelSelectionSheet(initialOptions: detail.modelOptions(), currentSelectedID: detail.selectedModelID, allowsDefault: false, onSelect: { value in

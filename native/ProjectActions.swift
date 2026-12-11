@@ -31,6 +31,7 @@ struct ProjectState: Decodable, Hashable, Identifiable {
     var activity: ProjectActivity? = nil
     var linked: [Ref]? = nil
     var mcp: String? = nil
+    var accounts: [String: ProjectAccountPin]? = nil
 
     var leads: [Lead] { coordinators ?? [] }
     var toolsOff: Bool? { mcp.map { $0 == "off" } }
@@ -60,6 +61,7 @@ enum ProjectMenuItem: Hashable {
     case clearLead
     case remove(projectID: String, label: String)
     case tools(off: Bool)
+    case accounts
 
     static let toolsHelp = "Claude sessions Agenthail did not start, such as Claude in a terminal"
 
@@ -86,6 +88,7 @@ enum ProjectMenu {
             items.append(.lead(change: !project.leads.isEmpty))
             if project.leads.count == 1 { items.append(.clearLead) }
         }
+        if toolsSettable, project.toolsOff != nil, project.archived != true { items.append(.accounts) }
         if toolsSettable, let off = project.toolsOff { items.append(.tools(off: off)) }
         for checkout in checkouts where checkout.added == true {
             items.append(.remove(projectID: checkout.projectId, label: "Remove" + place(checkout)))
@@ -165,12 +168,14 @@ enum ProjectSheet: Identifiable, Equatable {
     case add(host: String?, folder: String)
     case rename(ProjectState)
     case lead(ProjectState)
+    case accounts(ProjectState)
 
     var id: String {
         switch self {
         case .add: return "add"
         case .rename(let project): return "rename:" + project.id
         case .lead(let project): return "lead:" + project.id
+        case .accounts(let project): return "accounts:" + project.id
         }
     }
 }

@@ -1554,6 +1554,26 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
         }
     }
 
+    func sessionAccount(_ sessionID: String) async throws -> SessionAccountReading {
+        let (api, route) = try resolve(sessionID)
+        return try await api.sessionAccount(id: route.sessionID)
+    }
+
+    func setSessionAccount(_ sessionID: String, account: String) async -> Bool {
+        guard !pendingControls.contains(sessionID) else { return false }
+        pendingControls.insert(sessionID)
+        defer { pendingControls.remove(sessionID) }
+        do {
+            let (api, route) = try resolve(sessionID)
+            try await api.setSessionAccount(sessionID: route.sessionID, account: account)
+            operationError = nil
+            return true
+        } catch {
+            showFailure(error)
+            return false
+        }
+    }
+
     func setArchived(sessionID: String, _ archived: Bool) async {
         do {
             let (api, route) = try resolve(sessionID)

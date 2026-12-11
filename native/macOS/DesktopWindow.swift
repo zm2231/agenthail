@@ -2018,6 +2018,7 @@ struct DetailsTab: View {
     let session: SessionState
     @State private var showTokens = false
     @State private var pendingMode: TurnSettingChoice?
+    @State private var account = SessionAccountLoad()
     private var modelOptions: [ModelOption] {
         let catalog = pane.detail?.models.flatMap { $0.isEmpty ? nil : $0 } ?? model.modelCatalog[session.modelCatalogKey] ?? []
         return pane.detail?.modelOptions(catalog: catalog) ?? catalog
@@ -2065,17 +2066,7 @@ struct DetailsTab: View {
             InspectorAgentName(name: session.alias.map { "@\($0)" } ?? session.name) { pane.renamingSession = session }
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 9) {
                 detailRow("Surface", session.surface.capitalized)
-                if let configRoot = session.claudeConfigRoot {
-                    GridRow {
-                        Text("Account").foregroundStyle(DesktopPalette.text2)
-                        Text(configRoot.signedInAs.flatMap { $0.isEmpty ? nil : $0 } ?? configRoot.name)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        .font(.system(size: DesktopType.body))
-                        .textSelection(.enabled)
-                    }
-                    .help(configRoot.summary + "\n" + configRoot.root)
-                }
+                InspectorAccountRow(model: model, session: session, canControl: canControl, load: account)
                 if let detail = pane.detail {
                     detailRow("Exchanges", SessionFacts.exchangeLabel(detail.exchangeCount ?? 0))
                 }
@@ -2146,6 +2137,7 @@ struct DetailsTab: View {
             if catalogNeeded != nil { await model.loadModelCatalog(for: session) }
         }
         .task(id: SubagentFetchKey(session, revision: model.fetchedSubagents.revision(session.id))) { await model.loadSubagents(of: session) }
+        .task(id: account.key(session.id)) { await account.load(session.id) { try await model.sessionAccount(session.id) } }
         .confirmingTurnSetting($pendingMode) { pane.changeTurnSetting($0.key, to: $0.option.id) }
     }
 

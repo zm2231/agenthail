@@ -81,6 +81,7 @@ SOURCES=(
   RequestNotifications.swift
   SessionSelection.swift
   ProjectActions.swift
+  SessionAccount.swift
   ProjectTiles.swift
   TileOrderStore.swift
   AccentContrast.swift

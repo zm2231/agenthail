@@ -631,6 +631,11 @@ private final class SessionPreviewProtocol: URLProtocol, @unchecked Sendable {
             body = reply.body
         case "/api/v1/decisions" where TilesPreview.enabled: body = TilesPreview.decisionsJSON
         case "/api/v1/decisions" where AskPreview.enabled: body = AskPreview.decisionsJSON
+        case "/api/v1/session-settings" where SessionAccountPreview.enabled: body = SessionAccountPreview.settingsJSON()
+        case "/api/v1/actions" where SessionAccountPreview.enabled:
+            let reply = SessionAccountPreview.act(sentAction)
+            status = reply.status
+            body = reply.body
         case "/api/v1/usage": body = UsagePreview.json()
         case "/api/v1/proxies/prefer" where request.httpMethod == "GET":
             body = UsagePreview.preferPlan(only: URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "set" })?.value == "only")
