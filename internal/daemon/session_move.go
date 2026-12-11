@@ -755,14 +755,23 @@ func (d *Daemon) apiSessionMovesHandler(w http.ResponseWriter, r *http.Request) 
 			move = d.moveSessionToRoot
 		}
 		if request.FromItself {
+			if _, pending := d.selfMoves.LoadOrStore(request.SessionID, struct{}{}); pending {
+				writeMoveError(w, sessionMoveResult{}, MoveRefusedError{Reason: fmt.Sprintf("session %s already has a move waiting for its turn to end", request.SessionID)})
+				return
+			}
 			if _, _, err := d.movable(request); err != nil {
+				d.selfMoves.Delete(request.SessionID)
 				writeMoveError(w, sessionMoveResult{}, err)
 				return
 			}
 			if request.WaitSeconds == 0 {
 				request.WaitSeconds = int(selfMoveWait / time.Second)
 			}
-			if !d.background.start(func(lifetime context.Context) { d.moveAfterTurn(lifetime, move, request) }) {
+			if !d.background.start(func(lifetime context.Context) {
+				defer d.selfMoves.Delete(request.SessionID)
+				d.moveAfterTurn(lifetime, move, request)
+			}) {
+				d.selfMoves.Delete(request.SessionID)
 				writeAPIError(w, http.StatusServiceUnavailable, "daemon_stopping", "the daemon is stopping")
 				return
 			}

@@ -129,8 +129,13 @@ func TestASessionMovingItselfIsAnsweredDuringItsTurnAndMovesWhenTheTurnEnds(t *t
 			t.Fatalf("status=%d body=%s", response.Code, response.Body)
 		}
 	case <-time.After(10 * time.Second):
-		_ = os.WriteFile(release, nil, 0600)
+		if err := os.WriteFile(release, nil, 0600); err != nil {
+			t.Fatalf("the move answered only after the turn that asked for it, and the turn cannot be released: %v", err)
+		}
 		t.Fatal("the move answered only after the turn that asked for it")
+	}
+	if response := node.request(t, http.MethodPost, "/api/v1/session-moves", map[string]any{"sessionId": session.ID, "root": "work", "fromItself": true}); response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "already has a move waiting") {
+		t.Fatalf("a second move while the first waits answered %d %s", response.Code, response.Body)
 	}
 	if transcriptUnder(second, session.ID) != "" {
 		t.Fatal("the session moved while its turn ran")
