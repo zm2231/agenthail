@@ -101,10 +101,10 @@ export function bindSettingsEvents() {
       toast(error.message);
     }
   });
-  $("#settings-move-after-limit").addEventListener("change", async (event) => {
+  $("#settings-switch-after-limit").addEventListener("change", async (event) => {
     try {
-      await updateSettings({ action: "move-after-limit", moveAfterLimit: event.target.checked });
-      toast(event.target.checked ? "Stopped sessions move to a proxy with room." : "Stopped sessions wait on their own account.");
+      await updateSettings({ action: "switch-after-limit", switchAfterLimit: event.target.checked });
+      toast(event.target.checked ? "Stopped sessions switch to another account of their proxy with room." : "Stopped sessions wait for their own account's reset.");
     } catch (error) {
       event.target.checked = !event.target.checked;
       toast(error.message);

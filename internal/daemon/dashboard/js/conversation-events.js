@@ -24,7 +24,6 @@ import { loadSessionMetadata } from "./session-metadata.js";
 import { expandAgentsPreference, holdAgentRow, setExpandAgentsPreference } from "./agent-messages.js";
 import { renderChat } from "./chat.js";
 import { renderContextUsage } from "./context-usage.js";
-import { limitMoveQuestion } from "./limit-move.js";
 import { openProject, syncProjectPane } from "./project-pane.js";
 import { briefToast } from "./project-view.js";
 import { markUnread } from "./read-state.js";
@@ -327,19 +326,18 @@ export function bindConversationEvents() {
       loadSessionMetadata(app.selected.id, app.history);
       return;
     }
-    const move = event.target.closest("[data-limit-move]");
-    if (move) {
-      if (!window.confirm(limitMoveQuestion(move))) return;
-      move.disabled = true;
+    const swap = event.target.closest("[data-limit-switch]");
+    if (swap) {
+      swap.disabled = true;
       try {
-        await action("limit-move", { configRoot: move.dataset.limitMove });
-        toast(`Moved to ${move.dataset.limitMoveName}.`);
+        await action("limit-switch", { account: swap.dataset.limitSwitch });
+        toast(`Switched to ${swap.dataset.limitSwitchName}.`);
         await load();
         await selectSession(app.selected.id);
       } catch (error) {
         toast(error.message);
       } finally {
-        move.disabled = false;
+        swap.disabled = false;
       }
       return;
     }
