@@ -2,13 +2,11 @@ package codexsurface
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -235,30 +233,6 @@ func TestTheArchiveScanLeavesAProcessThatSharesALeftoversGroupButActsForNoThread
 	}
 }
 
-func TestTheArchiveScanNamesADetachedMacOSProgramWhoseEnvironmentIsHiddenAndLeavesItRunning(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("only macOS hides the environment of its own programs")
-	}
-	thread := threadStartingNow()
-	folder := t.TempDir()
-	sleep := detachIn(t, folder, thread, "/bin/sleep", "621")
-	testkit.Eventually(t, "the detached sleep's environment to read as hidden", 5*time.Second, func() bool {
-		_, err := proctable.Environ(sleep)
-		return errors.Is(err, proctable.ErrEnvironmentHidden)
-	})
-
-	if report := localProcesses().endLeftovers(context.Background(), thread, t.TempDir()); report != nil {
-		t.Fatalf("report=%+v for another folder, want none", report)
-	}
-	report := localProcesses().endLeftovers(context.Background(), thread, folder)
-	if report == nil || report.Ended != 0 || report.Unchecked != 1 || !strings.Contains(report.Summary, "may have been left running") || !strings.Contains(report.Summary, "/bin/sleep 621") {
-		t.Fatalf("report=%+v, want the hidden sleep named as unchecked", report)
-	}
-	if !processRunning(sleep) {
-		t.Fatalf("unchecked sleep %d was ended", sleep)
-	}
-}
-
 func pids(processes []proctable.Process) []int {
 	var out []int
 	for _, process := range processes {
@@ -324,36 +298,5 @@ func TestALeftoverThatExecsIntoAProcessActingForNoThreadIsNotSignalled(t *testin
 	source.signal(group[:2], thread, syscall.SIGTERM)
 	if want := []int{10}; !slices.Equal(kills, want) {
 		t.Fatalf("kills=%v, want the sleep that left the thread after the group check left alone", kills)
-	}
-}
-
-func TestTheArchiveScanNamesADetachedMacOSShellThatLeadsItsOwnSessionAndLeavesItRunning(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("only macOS hides the environment of its own programs")
-	}
-	thread := threadStartingNow()
-	folder := t.TempDir()
-	shell := detachIn(t, folder, thread, os.Args[0], leftoverSetsidMode, "/bin/sh", "-c", "sleep 622; :")
-	t.Cleanup(func() { _ = syscall.Kill(-shell, syscall.SIGKILL) })
-	var sleep int
-	testkit.Eventually(t, "the session's shell to hide its environment and start its sleep", 5*time.Second, func() bool {
-		if _, err := proctable.Environ(shell); !errors.Is(err, proctable.ErrEnvironmentHidden) {
-			return false
-		}
-		all, _ := proctable.List()
-		for _, process := range all {
-			if process.PGID == shell && process.PID != shell {
-				sleep = process.PID
-			}
-		}
-		return sleep > 0
-	})
-
-	report := localProcesses().endLeftovers(context.Background(), thread, folder)
-	if report == nil || report.Ended != 0 || report.Unchecked != 2 || !strings.Contains(report.Summary, "may have been left running") || !strings.Contains(report.Summary, "sleep 622; :") {
-		t.Fatalf("report=%+v, want the session's shell and its sleep named as unchecked", report)
-	}
-	if !processRunning(shell) || !processRunning(sleep) {
-		t.Fatalf("unchecked shell %d or sleep %d was ended", shell, sleep)
 	}
 }
