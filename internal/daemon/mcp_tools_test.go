@@ -164,6 +164,10 @@ func TestEveryActionErrorMapsToAnMCPCode(t *testing.T) {
 	}{
 		{409, "stale", "not_found", false, true},
 		{409, "move_busy", "busy", true, false},
+		{409, "switch_busy", "busy", true, false},
+		{409, "prefix_would_hide_account", "refused", false, false},
+		{502, "account_not_switched", "refused", true, false},
+		{502, "prefix_not_served", "refused", true, false},
 		{409, "moved", "moved", true, false},
 		{502, "control_failed", "busy", true, false},
 		{502, "create_unknown", "busy", false, false},

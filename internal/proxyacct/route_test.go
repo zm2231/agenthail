@@ -194,3 +194,29 @@ func TestRoutingNamesTheAccountTheProxySendsWorkTo(t *testing.T) {
 		t.Fatalf("a proxy with no live account routes nowhere: %+v", got)
 	}
 }
+
+func TestAnAccountHasRoomOnlyWhenActiveAndUnderItsCeilings(t *testing.T) {
+	now := time.Now()
+	account := func(status string, week, model float64) proxyacct.Account {
+		return proxyacct.Account{ID: "a", Provider: "claude", Status: status, Drain: []proxyacct.Drain{
+			{Kind: proxyacct.WindowWeek, Percent: week, HasPercent: true, Ceiling: 80, ResetsAt: now.Add(time.Hour)},
+			{Kind: proxyacct.WindowWeekModel, Percent: model, HasPercent: true, Ceiling: 80, ResetsAt: now.Add(time.Hour)},
+		}}
+	}
+	for _, tc := range []struct {
+		name    string
+		account proxyacct.Account
+		fable   bool
+		room    bool
+	}{
+		{"under its ceilings", account(proxyacct.StatusActive, 20, 20), false, true},
+		{"over its week", account(proxyacct.StatusActive, 90, 20), false, false},
+		{"over the Fable week, for another model", account(proxyacct.StatusActive, 20, 90), false, true},
+		{"over the Fable week, for Fable", account(proxyacct.StatusActive, 20, 90), true, false},
+		{"turned off", account(proxyacct.StatusDisabled, 20, 20), false, false},
+	} {
+		if got := proxyacct.HasRoom(tc.account, now, tc.fable); got != tc.room {
+			t.Errorf("%s: room=%v, want %v", tc.name, got, tc.room)
+		}
+	}
+}

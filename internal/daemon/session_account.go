@@ -414,8 +414,7 @@ func (d *Daemon) sessionAccountSetting(session *surface.Session) (*sessionAccoun
 		if account.Provider != route.Provider || account.Status == proxyacct.StatusDisabled {
 			continue
 		}
-		_, full := proxyacct.Full([]proxyacct.Account{account}, now, fable)
-		setting.Options = append(setting.Options, accountOption{Account: account.ID, Label: account.Label, Room: account.Status == proxyacct.StatusActive && !full})
+		setting.Options = append(setting.Options, accountOption{Account: account.ID, Label: account.Label, Room: proxyacct.HasRoom(account, now, fable)})
 	}
 	return setting, nil
 }
