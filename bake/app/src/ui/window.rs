@@ -476,15 +476,13 @@ pub enum Kind {
     Editor,
     Logs,
     LimitPick,
-    LimitConfirm,
-    LimitConsent,
     Activity,
     Accounts,
     AccountPlan,
     RoleMenu,
 }
 
-const KINDS: [Kind; 18] = [
+const KINDS: [Kind; 16] = [
     Kind::Jump,
     Kind::Note,
     Kind::Sheets,
@@ -497,8 +495,6 @@ const KINDS: [Kind; 18] = [
     Kind::Editor,
     Kind::Logs,
     Kind::LimitPick,
-    Kind::LimitConfirm,
-    Kind::LimitConsent,
     Kind::Activity,
     Kind::Accounts,
     Kind::AccountPlan,
@@ -520,8 +516,6 @@ pub fn is_open(s: &App, kind: Kind) -> bool {
         Kind::Editor => s.inspect.editing.is_some(),
         Kind::Logs => s.inspect.logs.is_some(),
         Kind::LimitPick => s.limits.picking.is_some(),
-        Kind::LimitConfirm => s.limits.confirm.is_some(),
-        Kind::LimitConsent => s.limits.consent.is_some(),
         Kind::Activity => crate::over::search::activity_open(s),
         Kind::Accounts => s.accounts.open,
         Kind::AccountPlan => s.accounts.planning.is_some(),
@@ -537,8 +531,6 @@ fn dialog_session(s: &App, kind: Kind) -> Option<String> {
         Kind::Editor => s.inspect.editing.as_ref().map(|e| e.session.clone()),
         Kind::Logs => s.inspect.logs.as_ref().map(|l| l.0.clone()),
         Kind::LimitPick => s.limits.picking.as_ref().map(|p| p.0.clone()),
-        Kind::LimitConfirm => s.limits.confirm.as_ref().map(|c| c.session.clone()),
-        Kind::LimitConsent => s.limits.consent.as_ref().map(|c| c.session.clone()),
         Kind::Queue => super::native_queue::dialog_session(s),
         Kind::RoleMenu => super::role::menu_session(s),
         _ => None,
@@ -553,8 +545,6 @@ fn drop_dialog(s: &mut App, kind: Kind) {
         Kind::Editor => s.inspect.editing = None,
         Kind::Logs => s.inspect.logs = None,
         Kind::LimitPick => s.limits.picking = None,
-        Kind::LimitConfirm => s.limits.confirm = None,
-        Kind::LimitConsent => s.limits.consent = None,
         Kind::Queue => super::native_queue::dismiss(s),
         Kind::RoleMenu => super::role::close_menu(s),
         _ => {}
