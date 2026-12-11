@@ -215,3 +215,23 @@ func TestAMoveToARootOffTheProxyLeavesTheAccountBehind(t *testing.T) {
 		t.Fatalf("a session on a directly signed-in root sends prefix %q", got)
 	}
 }
+
+func TestAMovedSessionKeepsItsAccountOnlyWhereItReachesTheSameProxy(t *testing.T) {
+	proxy := accountsProxy(t, 0.10, 0.10, map[string]string{"claude-dev.json": "dev"})
+	node, session, _ := proxySession(t, proxy)
+	moved := &moveAccount{Pin: registry.AccountPin{Provider: "claude", Proxy: "theirs", Account: "claude-dev.json", Prefix: "dev", Label: "dev@example.com"}, ProxyURL: "http://10.9.9.9:8317"}
+	node.daemon.takeMovedAccount(context.Background(), session, moved)
+	if pin, err := node.reg.SessionAccount(session.ID); err != nil || pin != nil {
+		t.Fatalf("pin=%+v err=%v from a host whose proxy this one does not reach", pin, err)
+	}
+
+	moved.ProxyURL = proxy.Server.URL + "/v1"
+	node.daemon.takeMovedAccount(context.Background(), session, moved)
+	pin, err := node.reg.SessionAccount(session.ID)
+	if err != nil || pin == nil || pin.Proxy != "shared" || pin.Prefix != "dev" {
+		t.Fatalf("pin=%+v err=%v, want dev under this host's name for the proxy", pin, err)
+	}
+	if got := hostPrefix(t, node, session.ID); got != "dev" {
+		t.Fatalf("the moved session sends prefix %q", got)
+	}
+}
