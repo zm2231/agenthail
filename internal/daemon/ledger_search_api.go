@@ -2,14 +2,11 @@ package daemon
 
 import (
 	"errors"
-	"maps"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/zm2231/agenthail/internal/ledger"
-	"github.com/zm2231/agenthail/internal/projectresolve"
 )
 
 type ledgerSearchItem struct {
@@ -43,9 +40,9 @@ func (d *Daemon) apiLedgerSearchHandler(w http.ResponseWriter, r *http.Request) 
 		req.States = append(req.States, ledger.WorkState(state))
 	}
 	if project := strings.TrimSpace(query.Get("project")); project != "" {
-		key, err := d.ledgerKeyNamed(project)
+		key, err := d.ledgerKeyNamed(project, false)
 		if err != nil {
-			writeAPIError(w, http.StatusInternalServerError, "projects_unavailable", err.Error())
+			writeLedgerKeyError(w, err)
 			return
 		}
 		req.Projects = []string{key}
@@ -66,7 +63,7 @@ func (d *Daemon) apiLedgerSearchHandler(w http.ResponseWriter, r *http.Request) 
 		writeAPIError(w, http.StatusInternalServerError, "projects_unavailable", err.Error())
 		return
 	}
-	names, err := keys.names()
+	names, err := keys.Names()
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "projects_unavailable", err.Error())
 		return
@@ -104,40 +101,4 @@ func commaSeparated(v string) []string {
 		}
 	}
 	return out
-}
-
-func (p *projectLedgerKeys) names() (map[string]string, error) {
-	names := map[string]string{}
-	add := func(id, name string) error {
-		if name == "" {
-			return nil
-		}
-		key, _, err := p.of(id)
-		if err == nil && key != "" && names[key] == "" {
-			names[key] = name
-		}
-		return err
-	}
-	listed := func(seen map[string]*projectresolve.CatalogProject) error {
-		for _, id := range slices.Sorted(maps.Keys(seen)) {
-			if err := add(id, seen[id].DisplayName); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	if err := listed(p.local); err != nil {
-		return nil, err
-	}
-	for _, record := range p.keys.Records() {
-		if record.Added {
-			if err := add(record.ID, record.Title); err != nil {
-				return nil, err
-			}
-		}
-	}
-	if err := listed(p.remote); err != nil {
-		return nil, err
-	}
-	return names, nil
 }

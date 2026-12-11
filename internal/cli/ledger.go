@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/zm2231/agenthail/internal/ledger"
+	"github.com/zm2231/agenthail/internal/ledgerkey"
 	"github.com/zm2231/agenthail/internal/projectresolve"
 	"github.com/zm2231/agenthail/internal/registry"
 )
@@ -86,6 +87,20 @@ func (a *App) cmdLedger(args []string) error {
 		return fmt.Errorf("unknown ledger command %q\n\n%s", positional[0], ledgerHelp)
 	}
 	return run(a, ledgerCall{store: store, args: args, positional: positional})
+}
+
+// ledgerKey is the key of the ledger --project names (a ledger key, a project
+// id or a project name), or the working directory's project's when it names none.
+func (a *App) ledgerKey(named string) (string, error) {
+	if strings.TrimSpace(named) == "" {
+		return ledgerProjectKey(a)
+	}
+	reg := a.registry()
+	identity, err := reg.HostIdentity()
+	if err != nil {
+		return "", err
+	}
+	return ledgerkey.Resolve(reg, ledger.NewStore(reg.WriteDB(), reg.ReadDB()), identity.ID, named)
 }
 
 func ledgerProjectKey(a *App) (string, error) {

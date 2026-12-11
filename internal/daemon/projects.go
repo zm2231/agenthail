@@ -458,7 +458,7 @@ func catalogProjects(rows []dashboardSession, unlisted []*projectresolve.Catalog
 		if _, listed := byID[links.IdOf(spec.ProjectID)]; listed || localRoots[spec.ProjectRoot] && !keptApart[spec.ProjectID] {
 			continue
 		}
-		found := coordinatorCatalogProject(spec)
+		found := projectresolve.CoordinatorCatalogProject(spec)
 		_, found.Archived = archived[found.LocalID]
 		checkout(entry(found), local, found)
 	}
@@ -507,17 +507,6 @@ func catalogProjects(rows []dashboardSession, unlisted []*projectresolve.Catalog
 		return projectNameBefore(projects[i].DisplayName, projects[i].ID, projects[j].DisplayName, projects[j].ID)
 	})
 	return projects
-}
-
-// coordinatorCatalogProject is the project of this host's coordinator spec
-// when no session or added project names it. Added projects are always
-// listed, so it is a repository's project, rooted at its main checkout.
-func coordinatorCatalogProject(spec registry.CoordinatorSpec) *projectresolve.CatalogProject {
-	found := &projectresolve.CatalogProject{ID: spec.ProjectID, LocalID: projectresolve.CatalogImplicitProjectID(spec.ProjectRoot), DisplayName: projectresolve.CatalogProjectName(spec.ProjectRoot), RootPath: spec.ProjectRoot, Kind: projectresolve.CatalogProjectGit}
-	if found.ID != found.LocalID {
-		found.Key = found.ID
-	}
-	return found
 }
 
 // coordinatorHostRef names a paired host for a mirrored coordinator. A host
@@ -738,7 +727,7 @@ func (d *Daemon) localProjectCheckouts(projectID string) ([]registry.ProjectReco
 		return nil, err
 	}
 	for _, spec := range coordinators {
-		found := coordinatorCatalogProject(spec)
+		found := projectresolve.CoordinatorCatalogProject(spec)
 		if found.ID != projectID && found.LocalID != projectID || seen[found.LocalID] || projectRootHeld(records, targets, spec) {
 			continue
 		}

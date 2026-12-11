@@ -3,17 +3,21 @@ package daemon
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
 
-	"github.com/zm2231/agenthail/internal/registry"
+	"github.com/zm2231/agenthail/internal/ledgerkey"
 )
 
-// ledgerProjectRoute lets a caller name a ledger by the id the snapshot lists
-// its project under: the server turns that id into the project's ledger key
-// before the route reads projectKey. A ledger key passes through unchanged,
-// and so does every paired host's request, which already speaks ledger keys.
+// ledgerProjectRoute lets a caller name a ledger by its project's name or by
+// the id the snapshot lists its project under: the server turns either into
+// the project's ledger key before the route reads projectKey. A ledger key
+// passes through unchanged, and so does every paired host's request, which
+// already speaks ledger keys. A name no ledger answers to is refused, except
+// in a write naming a session: the handler then also takes the ledgers that
+// session captures into.
 func (d *Daemon) ledgerProjectRoute(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if hostID, isHost := requestingHost(r.Context()); isHost && hostID != "" {
@@ -22,9 +26,9 @@ func (d *Daemon) ledgerProjectRoute(next http.HandlerFunc) http.HandlerFunc {
 		}
 		if r.Method == http.MethodGet {
 			query := r.URL.Query()
-			key, err := d.ledgerKeyNamed(query.Get("projectKey"))
+			key, err := d.ledgerKeyNamed(query.Get("projectKey"), false)
 			if err != nil {
-				writeAPIError(w, http.StatusInternalServerError, "projects_unavailable", err.Error())
+				writeLedgerKeyError(w, err)
 				return
 			}
 			if key != query.Get("projectKey") {
@@ -44,11 +48,12 @@ func (d *Daemon) ledgerProjectRoute(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		var fields map[string]json.RawMessage
-		var named string
+		var named, sessionID string
 		if json.Unmarshal(body, &fields) == nil && json.Unmarshal(fields["projectKey"], &named) == nil && named != "" {
-			key, err := d.ledgerKeyNamed(named)
+			_ = json.Unmarshal(fields["sessionId"], &sessionID)
+			key, err := d.ledgerKeyNamed(named, strings.TrimSpace(sessionID) != "")
 			if err != nil {
-				writeAPIError(w, http.StatusInternalServerError, "projects_unavailable", err.Error())
+				writeLedgerKeyError(w, err)
 				return
 			}
 			if key != named {
@@ -62,17 +67,26 @@ func (d *Daemon) ledgerProjectRoute(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-func (d *Daemon) ledgerKeyNamed(name string) (string, error) {
-	if name == "" || strings.HasPrefix(name, registry.LedgerProjectKey("")) {
+func (d *Daemon) ledgerKeyNamed(name string, unknownPasses bool) (string, error) {
+	if name == "" {
 		return name, nil
 	}
-	keys, err := d.projectLedgerKeys()
-	if err != nil {
-		return "", err
+	key, err := ledgerkey.Resolve(d.Registry, d.ledgerStore(), d.hostIdentity().ID, name)
+	var refusal *ledgerkey.Refusal
+	if unknownPasses && errors.As(err, &refusal) && refusal.Code == ledgerkey.CodeUnknown {
+		return name, nil
 	}
-	key, named, err := keys.of(name)
-	if err != nil || !named || key == "" {
-		return name, err
+	return key, err
+}
+
+func writeLedgerKeyError(w http.ResponseWriter, err error) {
+	var refusal *ledgerkey.Refusal
+	switch {
+	case errors.As(err, &refusal) && refusal.Code == ledgerkey.CodeAmbiguous:
+		writeAPIError(w, http.StatusBadRequest, refusal.Code, refusal.Message+".")
+	case errors.As(err, &refusal):
+		writeAPIError(w, http.StatusNotFound, refusal.Code, refusal.Message+".")
+	default:
+		writeAPIError(w, http.StatusInternalServerError, "projects_unavailable", err.Error())
 	}
-	return key, nil
 }

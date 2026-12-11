@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/zm2231/agenthail/internal/ledger"
+	"github.com/zm2231/agenthail/internal/registry"
 )
 
 func TestLedgerHelpListsEveryCommandWhereverItIsAskedFor(t *testing.T) {
@@ -60,7 +61,7 @@ func TestLedgerHelpIsAFlagNotAValue(t *testing.T) {
 }
 
 func TestLedgerTakesTDStyleShortFormsForWorkItems(t *testing.T) {
-	app, calls := ledgerWriteFixture(t, func(string, map[string]any) (int, any) {
+	app, calls := ledgerWriteFixtureFor(t, registry.ProjectRecord{ID: "proj", Title: "list", Key: "repo:github.com/acme/widget"}, func(string, map[string]any) (int, any) {
 		return http.StatusOK, ledger.WorkResult{Readback: "intent ledger: ok"}
 	})
 	cases := []struct {
@@ -83,7 +84,7 @@ func TestLedgerTakesTDStyleShortFormsForWorkItems(t *testing.T) {
 			t.Fatalf("ledger %v: %v", c.args, err)
 		}
 		last := (*calls)[len(*calls)-1]
-		if last["action"] != c.action || last["itemId"] != "widget-W1" {
+		if last["action"] != c.action || last["itemId"] != "widget-W1" || last["projectKey"] != "repo:github.com/acme/widget" {
 			t.Fatalf("ledger %v sent %v, want action %s", c.args, last, c.action)
 		}
 	}

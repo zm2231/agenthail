@@ -99,11 +99,9 @@ func (a *App) ledgerBacklog(args []string) error {
 	if limit := w.value("--limit"); limit != "" {
 		query.Set("limit", limit)
 	}
-	key := w.value("--project")
-	if key == "" {
-		if key, err = ledgerProjectKey(a); err != nil {
-			return err
-		}
+	key, err := a.ledgerKey(w.value("--project"))
+	if err != nil {
+		return err
 	}
 	query.Set("projectKey", key)
 	client, err := a.daemonAPI()
