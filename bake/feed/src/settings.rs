@@ -78,6 +78,19 @@ pub struct AccountSetting {
     pub project: Option<AccountChoice>,
     #[serde(default)]
     pub options: Vec<AccountOption>,
+    #[serde(default)]
+    pub options_problem: Option<AccountsProblem>,
+}
+
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountsProblem {
+    #[serde(default)]
+    pub problem: String,
+    #[serde(default)]
+    pub message: String,
+    #[serde(default)]
+    pub fix: String,
 }
 
 const AUTO: &str = "auto";
@@ -423,7 +436,8 @@ fn account_chip(account: &AccountSetting) -> Chip {
         let name = if account.current.label.is_empty() { &value } else { &account.current.label };
         choices.push(Choice::new(&value, name));
     }
-    Chip { key: "account", name: "Account", value, choices, changeable: true, next_turn: false, steps: false, note: None }
+    let note = account.options_problem.as_ref().map(|p| if p.fix.is_empty() { p.message.clone() } else { format!("{} {}", p.message, p.fix) });
+    Chip { key: "account", name: "Account", value, choices, changeable: true, next_turn: false, steps: false, note }
 }
 
 pub fn apply(settings: &mut SessionSettings, key: &str, value: &str) {
@@ -507,6 +521,14 @@ mod tests {
         apply(&mut settings, "account", "auto");
         assert_eq!(account(&settings).unwrap().label(), "Proxy picks");
         assert!(account(&claude_host()).is_none(), "a session on no proxy has no account to pick");
+        assert_eq!(chip.note, None);
+
+        settings.account = Some(crate::reply::parse(json!({
+            "provider": "claude", "proxy": "shared", "current": {}, "options": [],
+            "optionsProblem": {"problem": "key_missing", "message": "No management key for the shared proxy on this host.", "fix": "Add one with `agenthail proxies key shared --key-file <path>`."}
+        })).unwrap());
+        let chip = account(&settings).unwrap();
+        assert_eq!(chip.note.as_deref(), Some("No management key for the shared proxy on this host. Add one with `agenthail proxies key shared --key-file <path>`."), "an empty picker says why");
     }
 
     #[test]

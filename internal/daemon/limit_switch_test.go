@@ -340,3 +340,25 @@ func TestASessionMovingItselfToARootOffTheProxyLeavesTheAccountBehind(t *testing
 		t.Fatalf("a session on a directly signed-in root sends prefix %q", got)
 	}
 }
+
+func TestASessionOnAProxyWithNoKeySaysWhyItHasNoAccountsToPick(t *testing.T) {
+	proxy := accountsProxy(t, 0.10, 0.10, nil)
+	node, _, _ := limitNodeWith(t, "10", func(string) string {
+		return `{"name":"shared","url":"` + proxy.Server.URL + `"}`
+	})
+	started := startMovable(t, node)
+	if _, err := node.daemon.moveSessionToRoot(context.Background(), sessionMoveRequest{SessionID: started.ID, Root: "pool"}); err != nil {
+		t.Fatal(err)
+	}
+	var account map[string]any
+	testkit.Eventually(t, "the proxy's answer", 10*time.Second, func() bool {
+		account, _ = serveSessionSettings(t, node.daemon, started.ID)["account"].(map[string]any)
+		problem, _ := account["optionsProblem"].(map[string]any)
+		return problem != nil && problem["problem"] != "reading"
+	})
+	problem := account["optionsProblem"].(map[string]any)
+	fix, _ := problem["fix"].(string)
+	if problem["problem"] != "key_missing" || !strings.Contains(fix, "agenthail proxies key shared") || len(account["options"].([]any)) != 0 {
+		t.Fatalf("account=%+v", account)
+	}
+}

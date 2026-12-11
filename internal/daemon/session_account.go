@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zm2231/agenthail/internal/daemon/usage"
 	"github.com/zm2231/agenthail/internal/poll"
 	"github.com/zm2231/agenthail/internal/proxyacct"
 	"github.com/zm2231/agenthail/internal/registry"
@@ -375,11 +376,20 @@ func accountView(choice accountChoice) sessionAccountView {
 // that choice comes from, its project's default, and the accounts of its
 // proxy it can pick, as the proxy last answered.
 type sessionAccountSetting struct {
-	Provider string              `json:"provider"`
-	Proxy    string              `json:"proxy"`
-	Current  sessionAccountView  `json:"current"`
-	Project  *sessionAccountView `json:"project,omitempty"`
-	Options  []accountOption     `json:"options"`
+	Provider       string              `json:"provider"`
+	Proxy          string              `json:"proxy"`
+	Current        sessionAccountView  `json:"current"`
+	Project        *sessionAccountView `json:"project,omitempty"`
+	Options        []accountOption     `json:"options"`
+	OptionsProblem *accountsProblem    `json:"optionsProblem,omitempty"`
+}
+
+// accountsProblem is a proxyacct problem, or "reading" before the proxy's
+// first answer, or "no_accounts" when it has none of the provider's enabled.
+type accountsProblem struct {
+	Problem string `json:"problem"`
+	Message string `json:"message"`
+	Fix     string `json:"fix,omitempty"`
 }
 
 type accountOption struct {
@@ -406,7 +416,13 @@ func (d *Daemon) sessionAccountSetting(session *surface.Session) (*sessionAccoun
 	}
 	now := time.Now()
 	reading := d.proxyUsage.Cached(route.Proxy, now)
-	if reading == nil || reading.Err != nil {
+	if reading == nil {
+		setting.OptionsProblem = &accountsProblem{Problem: usage.ReadingProblem, Message: fmt.Sprintf("Reading the %s proxy's accounts.", route.Proxy.Name)}
+		return setting, nil
+	}
+	if reading.Err != nil {
+		message, fix := usage.ProxyProblemText(route.Proxy, reading.Err)
+		setting.OptionsProblem = &accountsProblem{Problem: string(proxyacct.ProblemOf(reading.Err)), Message: message, Fix: fix}
 		return setting, nil
 	}
 	fable := fableModel(session.ConfiguredModel)
@@ -415,6 +431,9 @@ func (d *Daemon) sessionAccountSetting(session *surface.Session) (*sessionAccoun
 			continue
 		}
 		setting.Options = append(setting.Options, accountOption{Account: account.ID, Label: account.Label, Room: proxyacct.HasRoom(account, now, fable)})
+	}
+	if len(setting.Options) == 0 {
+		setting.OptionsProblem = &accountsProblem{Problem: "no_accounts", Message: fmt.Sprintf("The %s proxy has no enabled %s account.", route.Proxy.Name, route.Provider)}
 	}
 	return setting, nil
 }

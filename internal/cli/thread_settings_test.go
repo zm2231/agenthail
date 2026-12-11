@@ -53,4 +53,9 @@ func TestThreadSettingsShowsWhereEachSettingCameFromAndWhatIsUnknown(t *testing.
 	if err != nil || !strings.Contains(out, `"unavailable":{"effort"`) {
 		t.Fatalf("json=%s err=%v", out, err)
 	}
+	body = `{"sessionId":"s1","surface":"claude","account":{"provider":"claude","proxy":"shared","current":{},"options":[],"optionsProblem":{"problem":"key_missing","message":"No management key for the shared proxy on this host; its accounts are not readable here.","fix":"Add one with agenthail proxies key shared --key-file <path>."}}}`
+	out, err = captureStdout(t, func() error { return app.Run([]string{"thread", "settings", "@builder"}) })
+	if err != nil || !strings.Contains(out, "no accounts to pick: No management key for the shared proxy") || !strings.Contains(out, "agenthail proxies key shared") {
+		t.Fatalf("output=%s err=%v", out, err)
+	}
 }

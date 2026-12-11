@@ -418,6 +418,15 @@ A running session switches at once; a closed one at its next open. A Claude
 terminal session cannot switch (`account_unroutable`). A session whose root
 signs in directly has no account to pick; its settings say why.
 
+The session settings' `account.options` are the proxy's enabled accounts for
+the provider, from its cached reading. When there are none,
+`account.optionsProblem{problem, message, fix}` says why: `reading` before the
+proxy's first answer, `no_accounts`, or the proxy's read problem
+(`key_missing`, `key_unreadable`, `key_refused`, `unreachable`, ...) with the
+Usage panel's text and fix, such as `agenthail proxies key <name>` for a proxy
+with no management key here. `thread settings`, the Mac app's Account chip,
+and the SwiftUI Mac inspector and iPhone account menus show it.
+
 Moving a session to another root drops a pin that the new root's proxy cannot
 serve. A move to a paired host carries the pin with the proxy's URL, and the
 target keeps it under its own name for the same proxy, else records that the
