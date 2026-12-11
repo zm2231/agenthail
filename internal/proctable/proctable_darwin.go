@@ -53,8 +53,9 @@ func fromKinfo(info *unix.KinfoProc) Process {
 }
 
 // environ reads no environment at all as hidden: the kernel leaves it out of
-// kern.procargs2 for a code-signing restricted process, and a process started
-// with none carries nothing to read either way.
+// kern.procargs2 for a code-signing restricted process while System Integrity
+// Protection is on, and a process started with none carries nothing to read
+// either way.
 func environ(pid int) ([]string, error) {
 	_, env, err := procArgs(pid)
 	if err == nil && len(env) == 0 {
