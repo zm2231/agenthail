@@ -3,6 +3,7 @@ package daemon
 import (
 	"cmp"
 	"context"
+	"os"
 
 	"github.com/zm2231/agenthail/internal/proxyacct"
 	"github.com/zm2231/agenthail/internal/registry"
@@ -68,24 +69,32 @@ func (d *Daemon) recordAccountLeftBehind(sessionID string, pin registry.AccountP
 	_ = d.Registry.RecordHistory(registry.HistoryEntry{Kind: "session-operation", SessionID: sessionID, Result: "left its account " + label + " on the " + pin.Proxy + " proxy: " + why})
 }
 
-// dropUnroutedAccountPin forgets a session's pin to a proxy its config root
-// no longer reaches, as after a move to another root.
-func (d *Daemon) dropUnroutedAccountPin(sessionID string) {
-	session, err := d.Registry.Session(sessionID)
+func (d *Daemon) claudeRootRouteNamed(choice string) accountRoute {
+	home, err := os.UserHomeDir()
+	if err == nil {
+		var path string
+		if path, err = surface.ResolveClaudeConfigRoot(home, choice); err == nil {
+			return d.claudeRootRoute(path)
+		}
+	}
+	return accountRoute{Provider: "claude", Why: "its Claude config directory is not known here: " + err.Error()}
+}
+
+// finishRootMove marks a session's move to another config root done,
+// forgetting in the same commit its pin to a proxy that root does not run
+// through.
+func (d *Daemon) finishRootMove(moveID, sessionID string, route accountRoute, detail string) error {
+	proxy := ""
+	if route.routed() {
+		proxy = route.Proxy.Name
+	}
+	dropped, err := d.Registry.CompleteRootMove(moveID, sessionID, detail, proxy, registry.MovePreparing)
 	if err != nil {
-		return
+		return err
 	}
-	pin, err := d.Registry.SessionAccount(sessionID)
-	if err != nil || pin == nil {
-		return
+	d.publishMove(sessionID)
+	if dropped != nil {
+		d.recordAccountLeftBehind(sessionID, *dropped, "its config directory no longer runs through that proxy")
 	}
-	route := d.sessionAccountRoute(session)
-	if route.routed() && route.Proxy.Name == pin.Proxy {
-		return
-	}
-	if err := d.Registry.SetSessionAccount(sessionID, nil); err != nil {
-		d.log.Printf("forget the account pin of %s: %s", sessionID, err)
-		return
-	}
-	d.recordAccountLeftBehind(sessionID, *pin, "its config directory no longer runs through that proxy")
+	return nil
 }

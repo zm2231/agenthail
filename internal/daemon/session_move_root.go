@@ -22,11 +22,6 @@ func (d *Daemon) moveSessionToRoot(ctx context.Context, request sessionMoveReque
 		return sessionMoveResult{}, err
 	}
 	read := *session
-	defer func() {
-		if err == nil {
-			d.dropUnroutedAccountPin(session.ID)
-		}
-	}()
 	mover, rootMover := adapter.(surface.SessionMover), adapter.(surface.RootMover)
 	d.moveHolds.hold(session.ID, session.Surface)
 	defer d.moveHolds.end(session.ID)
@@ -76,7 +71,11 @@ func (d *Daemon) moveSessionToRoot(ctx context.Context, request sessionMoveReque
 		moved = resumed.Transcript
 	}
 	d.followMovedRelaySource(read.Transcript, moved, request.Root)
-	if err := d.setMoveOutState(manifest.ID, session.ID, registry.MoveDone, detail, registry.MovePreparing); err != nil {
+	route := d.claudeRootRouteNamed(request.Root)
+	if moved != "" {
+		route = d.claudeRootRoute(filepath.Dir(filepath.Dir(filepath.Dir(moved))))
+	}
+	if err := d.finishRootMove(manifest.ID, session.ID, route, detail); err != nil {
 		return result, err
 	}
 	d.restartMovedJournal(manifest.ID, session.ID, func() error {
@@ -113,14 +112,15 @@ func (d *Daemon) recoverRootMove(move registry.SessionMove, manifest moveManifes
 		d.log.Printf("move %s: %s", move.ID, err)
 		return
 	}
-	state, detail := registry.MoveFailed, "the daemon stopped before the move finished"
 	if moved {
-		state, detail = registry.MoveDone, "the daemon stopped during the move; it finished when the daemon started"
 		if session, err := d.Registry.Session(move.Conversation); err == nil {
 			d.followMovedRelaySource(session.Transcript, "", manifest.Root)
 		}
+		err = d.finishRootMove(move.ID, move.Conversation, d.claudeRootRouteNamed(manifest.Root), "the daemon stopped during the move; it finished when the daemon started")
+	} else {
+		err = d.setMoveOutState(move.ID, move.Conversation, registry.MoveFailed, "the daemon stopped before the move finished", registry.MovePreparing)
 	}
-	if err := d.setMoveOutState(move.ID, move.Conversation, state, detail, registry.MovePreparing); err != nil {
+	if err != nil {
 		d.log.Printf("move %s: %s", move.ID, err)
 	}
 	d.settledRootMove()

@@ -29,8 +29,12 @@ func (p AccountPin) valid() error {
 }
 
 func (r *Registry) SessionAccount(sessionID string) (*AccountPin, error) {
+	return sessionAccount(r.read.QueryRow(`SELECT pin FROM session_accounts WHERE session_id=?`, sessionID), sessionID)
+}
+
+func sessionAccount(row *sql.Row, sessionID string) (*AccountPin, error) {
 	var raw string
-	err := r.read.QueryRow(`SELECT pin FROM session_accounts WHERE session_id=?`, sessionID).Scan(&raw)
+	err := row.Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -59,4 +63,33 @@ func (r *Registry) SetSessionAccount(sessionID string, pin *AccountPin) error {
 	}
 	_, err = r.db.Exec(`INSERT INTO session_accounts(session_id,pin) VALUES(?,?) ON CONFLICT(session_id) DO UPDATE SET pin=excluded.pin`, sessionID, string(raw))
 	return err
+}
+
+// CompleteRootMove marks a move of a session to another config root done
+// and, in the same transaction, drops the session's account pin unless it is
+// to proxy, the one the new root runs through ("" for none). No reader sees
+// the move done with a pin to a proxy the session no longer reaches. It
+// returns the pin it dropped.
+func (r *Registry) CompleteRootMove(id, sessionID, detail, proxy string, from ...string) (*AccountPin, error) {
+	tx, err := r.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if err := setMoveStateTx(tx, r.now(), id, MoveDone, detail, from...); err != nil {
+		return nil, err
+	}
+	pin, err := sessionAccount(tx.QueryRow(`SELECT pin FROM session_accounts WHERE session_id=?`, sessionID), sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if pin != nil && pin.Proxy == proxy {
+		pin = nil
+	}
+	if pin != nil {
+		if _, err := tx.Exec(`DELETE FROM session_accounts WHERE session_id=?`, sessionID); err != nil {
+			return nil, err
+		}
+	}
+	return pin, r.commitMoveIn(tx)
 }
