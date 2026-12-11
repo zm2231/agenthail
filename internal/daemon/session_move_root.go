@@ -17,9 +17,9 @@ import (
 const rootMoveRecoverTimeout = 30 * time.Second
 
 func (d *Daemon) moveSessionToRoot(ctx context.Context, request sessionMoveRequest) (_ sessionMoveResult, err error) {
-	session, err := d.Registry.Session(request.SessionID)
+	session, adapter, err := d.movable(request)
 	if err != nil {
-		return sessionMoveResult{}, MoveRefusedError{Reason: fmt.Sprintf("session %s not found", request.SessionID)}
+		return sessionMoveResult{}, err
 	}
 	read := *session
 	defer func() {
@@ -27,20 +27,7 @@ func (d *Daemon) moveSessionToRoot(ctx context.Context, request sessionMoveReque
 			d.dropUnroutedAccountPin(session.ID)
 		}
 	}()
-	if reason, err := d.Registry.SessionMoveRefusal(session.ID, false); err != nil {
-		return sessionMoveResult{}, err
-	} else if reason != "" {
-		return sessionMoveResult{}, MoveRefusedError{Reason: fmt.Sprintf("session %s cannot move: %s", session.ID, reason)}
-	}
-	adapter, err := d.adapters().For(session)
-	if err != nil {
-		return sessionMoveResult{}, err
-	}
-	mover, movable := adapter.(surface.SessionMover)
-	rootMover, rootMovable := adapter.(surface.RootMover)
-	if !movable || !rootMovable {
-		return sessionMoveResult{}, MoveRefusedError{Reason: fmt.Sprintf("%s sessions cannot move between accounts", session.Surface)}
-	}
+	mover, rootMover := adapter.(surface.SessionMover), adapter.(surface.RootMover)
 	d.moveHolds.hold(session.ID, session.Surface)
 	defer d.moveHolds.end(session.ID)
 	out, err := mover.PrepareMove(ctx, session, surface.AdoptRequest{StopTerminal: request.StopTerminal, Wait: time.Duration(request.WaitSeconds) * time.Second})

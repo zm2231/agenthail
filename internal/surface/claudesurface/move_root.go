@@ -12,6 +12,11 @@ import (
 	"github.com/zm2231/agenthail/internal/surface"
 )
 
+func (c *Claude) CheckRoot(root string) error {
+	_, err := surface.ResolveClaudeStartRoot(c.home, root)
+	return err
+}
+
 func (c *Claude) MoveToRoot(ctx context.Context, out *surface.MoveOut, moveID, root string) (*surface.Session, error) {
 	conversation := out.Conversation
 	if !surface.SafeFileName(conversation) || !surface.SafeFileName(moveID) {

@@ -319,3 +319,24 @@ func TestAStoppedSessionOnItsProjectsAccountSwitchesOnItsOwnAndKeepsItsProject(t
 		t.Fatalf("the project's account changed to %q (err %v); a session's switch is its own", value, err)
 	}
 }
+
+func TestASessionMovingItselfToARootOffTheProxyLeavesTheAccountBehind(t *testing.T) {
+	proxy := accountsProxy(t, 0.10, 0.10, map[string]string{"claude-dev.json": "dev"})
+	node, session, _ := proxySession(t, proxy)
+	if response := postAction(t, node.handler, map[string]any{"action": "session-account", "sessionId": session.ID, "account": "claude-dev.json"}); response.Code != http.StatusOK {
+		t.Fatalf("session-account status=%d body=%s", response.Code, response.Body.String())
+	}
+	if response := node.request(t, http.MethodPost, "/api/v1/session-moves", map[string]any{"sessionId": session.ID, "root": "work", "fromItself": true}); response.Code != http.StatusAccepted {
+		t.Fatalf("a self-move answered %d %s", response.Code, response.Body)
+	}
+	testkit.Eventually(t, "the self-move to finish", 30*time.Second, func() bool {
+		moves, err := node.reg.SessionMoves(false)
+		return err == nil && len(moves) == 2 && moves[0].State == registry.MoveDone && moves[1].State == registry.MoveDone
+	})
+	if pin, err := node.reg.SessionAccount(session.ID); err != nil || pin != nil {
+		t.Fatalf("pin=%+v err=%v after moving itself to a directly signed-in root", pin, err)
+	}
+	if got := hostPrefix(t, node, session.ID); got != "" {
+		t.Fatalf("a session on a directly signed-in root sends prefix %q", got)
+	}
+}

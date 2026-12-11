@@ -502,6 +502,19 @@ A Codex thread moves by the same protocol, with these differences.
 A goal's time and tokens used do not carry; the target starts them at zero.
 There is no `--root` for Codex threads.
 
+## A session that moves itself
+
+A session that runs `agenthail move` on itself does so inside its own turn,
+and that turn lasts until the command answers, so the hold above could never
+find it idle. When the caller's session identity names the session being
+moved, the CLI marks the request `fromItself`. The daemon refuses at once
+what no wait would fix (an unknown session, a refusal, an unpaired host, an
+unknown root), answers `202` with `{"ok": true, "pending": true}`, and runs
+the move in the background, where the hold waits for the turn to end:
+`--wait`, or 30 minutes when none is given. A move that then fails is logged
+and recorded in the session's history; one that lands shows in
+`agenthail move list` and its history like any other.
+
 ## Moving to another account on the same host
 
 `agenthail move <session> --root <name>` moves an idle conversation to
