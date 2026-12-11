@@ -78,8 +78,10 @@ type ProjectSettingsCarrier interface {
 	CarryProjectSettings(in MoveIn) (func() error, error)
 }
 
-// MoveToRoot runs under the hold PrepareMove returned.
+// MoveToRoot runs under the hold PrepareMove returned. CheckRoot refuses a
+// root no move could reach, before anything is held or stopped.
 type RootMover interface {
+	CheckRoot(root string) error
 	MoveToRoot(ctx context.Context, out *MoveOut, moveID, root string) (*Session, error)
 	RecoverRootMove(ctx context.Context, conversation, moveID, root string) (bool, error)
 }

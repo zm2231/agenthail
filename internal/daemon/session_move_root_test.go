@@ -115,6 +115,9 @@ func TestASessionMovingItselfIsAnsweredDuringItsTurnAndMovesWhenTheTurnEnds(t *t
 		t.Fatal(err)
 	}
 	testkit.Eventually(t, "the turn to start", 15*time.Second, func() bool { return hostState(t, client, session.ID) == "busy" })
+	if response := node.request(t, http.MethodPost, "/api/v1/session-moves", map[string]any{"sessionId": session.ID, "root": "nobody", "fromItself": true}); response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "move_refused") {
+		t.Fatalf("a move to an unknown account answered %d %s", response.Code, response.Body)
+	}
 
 	answered := make(chan *httptest.ResponseRecorder, 1)
 	go func() {

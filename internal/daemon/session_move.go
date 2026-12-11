@@ -189,27 +189,12 @@ func (e MoveUnknownError) Unwrap() error { return e.Err }
 // moveSession moves an idle local session to a paired host. It is the only
 // driver of the move: the target only answers it.
 func (d *Daemon) moveSession(ctx context.Context, request sessionMoveRequest) (result sessionMoveResult, err error) {
-	session, err := d.Registry.Session(request.SessionID)
-	if err != nil {
-		return sessionMoveResult{}, MoveRefusedError{Reason: fmt.Sprintf("session %s not found", request.SessionID)}
-	}
-	if reason, err := d.Registry.SessionMoveRefusal(session.ID, true); err != nil {
-		return sessionMoveResult{}, err
-	} else if reason != "" {
-		return sessionMoveResult{}, MoveRefusedError{Reason: fmt.Sprintf("session %s cannot move: %s", session.ID, reason)}
-	}
-	adapter, err := d.adapters().For(session)
+	session, adapter, err := d.movable(request)
 	if err != nil {
 		return sessionMoveResult{}, err
 	}
-	mover, ok := adapter.(surface.SessionMover)
-	if !ok {
-		return sessionMoveResult{}, MoveRefusedError{Reason: fmt.Sprintf("%s sessions cannot move between hosts", session.Surface)}
-	}
-	host, found := d.pairedHost(request.Host)
-	if !found {
-		return sessionMoveResult{}, MoveRefusedError{Reason: fmt.Sprintf("no paired host %q", request.Host)}
-	}
+	mover := adapter.(surface.SessionMover)
+	host, _ := d.pairedHost(request.Host)
 	if state, detail := host.status(); state != hostStateConnected {
 		return sessionMoveResult{}, MoveRefusedError{Reason: hostUnavailableReason(host.record.Name, state, detail)}
 	}
@@ -770,6 +755,10 @@ func (d *Daemon) apiSessionMovesHandler(w http.ResponseWriter, r *http.Request) 
 			move = d.moveSessionToRoot
 		}
 		if request.FromItself {
+			if _, _, err := d.movable(request); err != nil {
+				writeMoveError(w, sessionMoveResult{}, err)
+				return
+			}
 			if request.WaitSeconds == 0 {
 				request.WaitSeconds = int(selfMoveWait / time.Second)
 			}
@@ -781,27 +770,65 @@ func (d *Daemon) apiSessionMovesHandler(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		result, err := move(context.WithoutCancel(r.Context()), request)
-		var refused MoveRefusedError
-		var unknown MoveUnknownError
-		var busy *surface.AdoptBusyError
-		var consent *surface.AdoptConsentError
-		switch {
-		case err == nil:
-			writeDashboardJSON(w, http.StatusOK, map[string]any{"ok": true, "result": result})
-		case errors.As(err, &unknown):
-			writeAPIErrorWith(w, http.StatusAccepted, "move_outcome_unknown", err.Error(), map[string]any{"result": result})
-		case errors.As(err, &busy):
-			writeAPIErrorWith(w, http.StatusConflict, "move_busy", busy.Error(), map[string]any{"busy": busy.Reason})
-		case errors.As(err, &consent):
-			writeAPIErrorWith(w, http.StatusConflict, "move_needs_consent", consent.Error(), map[string]any{"question": moveConsentQuestion(consent)})
-		case errors.As(err, &refused):
-			writeAPIErrorWith(w, http.StatusConflict, "move_refused", err.Error(), map[string]any{"result": result})
-		default:
-			writeAPIErrorWith(w, http.StatusBadGateway, "move_failed", err.Error(), map[string]any{"result": result})
-		}
+		writeMoveError(w, result, err)
 	default:
 		writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "Use GET or POST for this endpoint.")
 	}
+}
+
+func writeMoveError(w http.ResponseWriter, result sessionMoveResult, err error) {
+	var refused MoveRefusedError
+	var unknown MoveUnknownError
+	var busy *surface.AdoptBusyError
+	var consent *surface.AdoptConsentError
+	switch {
+	case err == nil:
+		writeDashboardJSON(w, http.StatusOK, map[string]any{"ok": true, "result": result})
+	case errors.As(err, &unknown):
+		writeAPIErrorWith(w, http.StatusAccepted, "move_outcome_unknown", err.Error(), map[string]any{"result": result})
+	case errors.As(err, &busy):
+		writeAPIErrorWith(w, http.StatusConflict, "move_busy", busy.Error(), map[string]any{"busy": busy.Reason})
+	case errors.As(err, &consent):
+		writeAPIErrorWith(w, http.StatusConflict, "move_needs_consent", consent.Error(), map[string]any{"question": moveConsentQuestion(consent)})
+	case errors.As(err, &refused):
+		writeAPIErrorWith(w, http.StatusConflict, "move_refused", err.Error(), map[string]any{"result": result})
+	default:
+		writeAPIErrorWith(w, http.StatusBadGateway, "move_failed", err.Error(), map[string]any{"result": result})
+	}
+}
+
+func (d *Daemon) movable(request sessionMoveRequest) (*surface.Session, surface.Surface, error) {
+	session, err := d.Registry.Session(request.SessionID)
+	if err != nil {
+		return nil, nil, MoveRefusedError{Reason: fmt.Sprintf("session %s not found", request.SessionID)}
+	}
+	if reason, err := d.Registry.SessionMoveRefusal(session.ID, request.Host != ""); err != nil {
+		return nil, nil, err
+	} else if reason != "" {
+		return nil, nil, MoveRefusedError{Reason: fmt.Sprintf("session %s cannot move: %s", session.ID, reason)}
+	}
+	adapter, err := d.adapters().For(session)
+	if err != nil {
+		return nil, nil, err
+	}
+	_, movable := adapter.(surface.SessionMover)
+	if request.Host != "" {
+		if !movable {
+			return nil, nil, MoveRefusedError{Reason: fmt.Sprintf("%s sessions cannot move between hosts", session.Surface)}
+		}
+		if _, found := d.pairedHost(request.Host); !found {
+			return nil, nil, MoveRefusedError{Reason: fmt.Sprintf("no paired host %q", request.Host)}
+		}
+		return session, adapter, nil
+	}
+	rootMover, rootMovable := adapter.(surface.RootMover)
+	if !movable || !rootMovable {
+		return nil, nil, MoveRefusedError{Reason: fmt.Sprintf("%s sessions cannot move between accounts", session.Surface)}
+	}
+	if err := rootMover.CheckRoot(request.Root); err != nil {
+		return nil, nil, MoveRefusedError{Reason: fmt.Sprintf("session %s did not move to %s: %s", session.ID, request.Root, err)}
+	}
+	return session, adapter, nil
 }
 
 func (d *Daemon) moveAfterTurn(ctx context.Context, move func(context.Context, sessionMoveRequest) (sessionMoveResult, error), request sessionMoveRequest) {
