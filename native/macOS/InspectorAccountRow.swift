@@ -20,6 +20,10 @@ struct InspectorAccountRow: View {
                     }
                     .pickerStyle(.inline)
                     .labelsHidden()
+                    if let note = menu.note {
+                        Divider()
+                        Text(note)
+                    }
                 } label: {
                     HStack(spacing: 3) {
                         Text(menu.value).lineLimit(1).truncationMode(.middle)
@@ -36,7 +40,7 @@ struct InspectorAccountRow: View {
                 .disabled(disabled)
                 .accessibilityLabel("Account, \(menu.value)")
                 .accessibilityIdentifier("session-account")
-                .help(help(setting))
+                .help(help(setting, note: menu.note))
             }
         } else if let configRoot = session.claudeConfigRoot {
             GridRow {
@@ -53,8 +57,9 @@ struct InspectorAccountRow: View {
 
     private var disabled: Bool { !canControl || pending }
 
-    private func help(_ setting: SessionAccountSetting) -> String {
+    private func help(_ setting: SessionAccountSetting, note: String?) -> String {
         var lines = ["Through the \(setting.proxy) proxy"]
+        if let note { lines.append(note) }
         if let root = session.claudeConfigRoot { lines.append(root.summary + "\n" + root.root) }
         return lines.joined(separator: "\n")
     }

@@ -14,11 +14,15 @@ struct IOSSessionAccountRow: View {
                 }
                 .pickerStyle(.inline)
                 .labelsHidden()
+                if let note = menu.note {
+                    Divider()
+                    Text(note)
+                }
             } label: {
                 LabeledContent("Account", value: menu.value)
             }
             .accessibilityLabel("Account, \(menu.value)")
-            .accessibilityHint("Through the \(setting.proxy) proxy")
+            .accessibilityHint("Through the \(setting.proxy) proxy" + (menu.note.map { ". " + $0 } ?? ""))
             .accessibilityIdentifier("session-account")
             .disabled(model.pendingControls.contains(sessionID))
         }

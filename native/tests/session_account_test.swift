@@ -27,6 +27,10 @@ struct SessionAccountTest {
         let gone = SessionAccountMenu(reading(#"{"account":{"provider":"claude","proxy":"office","current":{"account":"claude-old.json","label":"old@example.com","prefix":"old","source":"session"},"options":[]}}"#).account!)
         expect(gone.selected == "claude-old.json" && gone.items.last?.title == "old@example.com", "a pin the proxy no longer lists stays shown and picked")
 
+        expect(following.account.map(SessionAccountMenu.init)?.note == nil, "a proxy that answered adds no note")
+        let keyless = SessionAccountMenu(reading(#"{"account":{"provider":"claude","proxy":"shared","current":{},"options":[],"optionsProblem":{"problem":"key_missing","message":"No management key for the shared proxy on this host.","fix":"Add one with `agenthail proxies key shared --key-file <path>`."}}}"#).account!)
+        expect(keyless.note == "No management key for the shared proxy on this host. Add one with agenthail proxies key shared --key-file <path>.", "a proxy with no key says why the menu lists no accounts: \(keyless.note ?? "nil")")
+
         let direct = reading(#"{"account":null,"unavailable":{"account":"the session's root signs in directly"}}"#)
         expect(direct.account == nil && direct.why == "the session's root signs in directly", "a session without a proxy says why")
 

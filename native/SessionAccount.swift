@@ -22,11 +22,18 @@ struct SessionAccountSetting: Decodable, Equatable {
         var name: String { label.flatMap { $0.isEmpty ? nil : $0 } ?? account }
     }
 
+    struct OptionsProblem: Decodable, Equatable {
+        let problem: String
+        let message: String
+        var fix: String? = nil
+    }
+
     let provider: String
     let proxy: String
     let current: Choice
     var project: Choice? = nil
     var options: [Option]? = nil
+    var optionsProblem: OptionsProblem? = nil
 }
 
 struct SessionAccountReading: Decodable, Equatable {
@@ -49,8 +56,12 @@ struct SessionAccountMenu: Equatable {
     let items: [Item]
     let selected: String
     let value: String
+    let note: String?
 
     init(_ setting: SessionAccountSetting) {
+        note = setting.optionsProblem.map { problem in
+            [problem.message, problem.fix ?? ""].filter { !$0.isEmpty }.joined(separator: " ").replacingOccurrences(of: "`", with: "")
+        }
         let current = setting.current
         var items = [Item(id: Self.followProject, title: "Project default (\(setting.project?.name ?? "Automatic"))"),
                      Item(id: Self.automatic, title: "Automatic")]

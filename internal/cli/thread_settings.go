@@ -44,6 +44,10 @@ type threadSettings struct {
 			Label   string `json:"label"`
 			Room    bool   `json:"room"`
 		} `json:"options"`
+		OptionsProblem *struct {
+			Message string `json:"message"`
+			Fix     string `json:"fix"`
+		} `json:"optionsProblem"`
 	} `json:"account"`
 	Ceiling *struct {
 		Permission string   `json:"permission"`
@@ -150,6 +154,12 @@ func formatThreadSettings(s threadSettings) string {
 				room = "  [no room]"
 			}
 			fmt.Fprintf(&b, "%-12s   %s  %s%s\n", "", option.Account, option.Label, room)
+		}
+		if problem := acct.OptionsProblem; problem != nil {
+			fmt.Fprintf(&b, "%-12s   no accounts to pick: %s\n", "", problem.Message)
+			if problem.Fix != "" {
+				fmt.Fprintf(&b, "%-12s   %s\n", "", problem.Fix)
+			}
 		}
 	}
 	if c := s.Ceiling; c != nil {
