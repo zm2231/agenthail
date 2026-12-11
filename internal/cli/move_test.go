@@ -49,3 +49,45 @@ func TestMoveToAnotherRootReachesTheDaemon(t *testing.T) {
 		t.Fatalf("moves=%v", moves)
 	}
 }
+
+func TestASessionMovingItselfIsToldItMovesWhenItsTurnEnds(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	session := surface.Session{ID: "lead", Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeHost, Name: "the lead"}
+	app, reg := cliFixture(t, &cliSurface{kind: surface.KindClaude, sessions: map[string]surface.Session{session.ID: session}})
+	if err := reg.RecordObservedSession(session); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGENTHAIL_SESSION_ID", session.ID)
+	var mu sync.Mutex
+	var moves []map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/session-moves" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"matches": []remoteTarget{}})
+			return
+		}
+		var request map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&request)
+		mu.Lock()
+		moves = append(moves, request)
+		mu.Unlock()
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = io.WriteString(w, `{"ok":true,"pending":true}`)
+	}))
+	t.Cleanup(server.Close)
+	app.catalogDaemonRunning = func() bool { return true }
+	app.daemonAPIOverride = func() (*daemonAPIClient, error) {
+		return &daemonAPIClient{baseURL: server.URL, token: "dashboard-synthetic", httpClient: server.Client()}, nil
+	}
+	output, err := captureStdout(t, func() error { return app.Run([]string{"move", "lead", "--root", "pool", "--wait", "30m"}) })
+	if err != nil || !strings.Contains(output, "the lead (lead) moves to account pool once this turn ends") {
+		t.Fatalf("output=%q err=%v", output, err)
+	}
+	if _, err := captureStdout(t, func() error { return app.Run([]string{"move", "lead", "--root", "pool", "--json"}) }); err != nil {
+		t.Fatalf("a pending move failed with --json: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(moves) != 2 || moves[0]["fromItself"] != true || moves[0]["waitSeconds"] != float64(1800) {
+		t.Fatalf("moves=%v", moves)
+	}
+}
