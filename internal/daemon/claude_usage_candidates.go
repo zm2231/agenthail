@@ -33,7 +33,7 @@ func (d *Daemon) claudeCachedUsageSets(roots []surface.ClaudeConfigRoot, now tim
 	return sets
 }
 
-func limitMoveCandidates(sets []usage.Set, now time.Time) []claudepick.Candidate {
+func claudeUsageCandidates(sets []usage.Set, now time.Time) []claudepick.Candidate {
 	candidates := make([]claudepick.Candidate, 0, len(sets))
 	for _, set := range sets {
 		candidate := claudepick.Candidate{Name: set.Name, Root: set.Root, Account: set.Account, Login: set.Login, Primary: set.Primary}

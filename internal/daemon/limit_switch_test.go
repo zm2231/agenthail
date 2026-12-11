@@ -70,7 +70,7 @@ func awaitProxyReading(t *testing.T, d *Daemon) {
 // reaches the shared proxy, after an explicit move there.
 func proxySession(t *testing.T, proxy *proxyaccttest.Proxy) (*moveNode, *surface.Session, string) {
 	t.Helper()
-	node, _, pool := limitMoveNodeWith(t, "10", proxyEntry(t, proxy))
+	node, _, pool := limitNodeWith(t, "10", proxyEntry(t, proxy))
 	started := startMovable(t, node)
 	if _, err := node.daemon.moveSessionToRoot(context.Background(), sessionMoveRequest{SessionID: started.ID, Root: "pool"}); err != nil {
 		t.Fatal(err)
@@ -120,7 +120,7 @@ func TestSwitchingASessionsAccountKeepsItsConfigRootAndGivesTheAccountAPrefix(t 
 
 func TestASessionSignedInDirectlyCannotPickAnAccount(t *testing.T) {
 	proxy := accountsProxy(t, 0.10, 0.10, nil)
-	node, _, _ := limitMoveNodeWith(t, "10", proxyEntry(t, proxy))
+	node, _, _ := limitNodeWith(t, "10", proxyEntry(t, proxy))
 	session := startMovable(t, node)
 	response := postAction(t, node.handler, map[string]any{"action": "session-account", "sessionId": session.ID, "account": "claude-dev.json"})
 	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "account_unroutable") {
@@ -178,15 +178,15 @@ func TestOnlyAPinnedStoppedSessionSwitchesOnItsOwn(t *testing.T) {
 	node, session, pool := proxySession(t, proxy)
 	stopAtLimit(t, node, session, pool, "u1", time.Now().Add(-time.Minute))
 	node.daemon.switchStoppedSessions(time.Now())
-	if claimed, switching := node.daemon.claimLimitMove(session.ID, "u1"); !claimed || switching {
+	if claimed, switching := node.daemon.claimLimitSwitch(session.ID, "u1"); !claimed || switching {
 		t.Fatalf("a session on the proxy's own pick was switched: claimed=%v switching=%v", claimed, switching)
 	}
-	node.daemon.unclaimLimitMove(session.ID)
+	node.daemon.unclaimLimitSwitch(session.ID)
 
 	if err := node.reg.SetSessionAccount(session.ID, &registry.AccountPin{Provider: "claude", Proxy: "shared", Account: "claude-dev.json", Prefix: "dev"}); err != nil {
 		t.Fatal(err)
 	}
-	node.daemon.limitStops.moves.forget()
+	node.daemon.limitStops.offers.forget()
 	node.daemon.switchStoppedSessions(time.Now())
 	testkit.Eventually(t, "the switch to team", 30*time.Second, func() bool {
 		return limitStopState(t, node, session.ID) == registry.LimitResumeReleased

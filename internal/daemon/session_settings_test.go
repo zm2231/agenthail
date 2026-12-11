@@ -102,6 +102,7 @@ func TestSessionSettingsSayWhereEachValueCameFromAndNameAMissingRoot(t *testing.
 		"permission": map[string]any{"mode": "acceptEdits", "source": "transcript"},
 		"configRoot": map[string]any{"name": "work", "root": work, "source": "config"},
 		"ceiling":    map[string]any{"permission": "edits", "roots": []any{"/work"}},
+		"account":    nil, "unavailable": map[string]any{"account": "its Claude config directory signs in directly, through no proxy"},
 	}
 	if got, wanted := mustJSON(t, body), mustJSON(t, want); string(got) != string(wanted) {
 		t.Fatalf("settings = %s\nwant %s", got, wanted)

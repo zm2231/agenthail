@@ -15,25 +15,25 @@ type limitSwitchOffer struct {
 	Reason  string `json:"reason"`
 }
 
-type limitMoves struct {
+type limitOffers struct {
 	mu     sync.Mutex
 	offers map[string]*limitSwitchOffer
 	readAt time.Time
 	fresh  bool
 }
 
-func newLimitMoves() *limitMoves {
-	return &limitMoves{}
+func newLimitOffers() *limitOffers {
+	return &limitOffers{}
 }
 
-func (m *limitMoves) forget() {
+func (m *limitOffers) forget() {
 	m.mu.Lock()
 	m.fresh = false
 	m.mu.Unlock()
 }
 
 func (d *Daemon) cachedLimitSwitchOffers(view proxyView, now time.Time) map[string]*limitSwitchOffer {
-	moves := d.limitStops.moves
+	moves := d.limitStops.offers
 	moves.mu.Lock()
 	if moves.fresh && now.Sub(moves.readAt) < limitSwitchOfferTTL {
 		offers := moves.offers

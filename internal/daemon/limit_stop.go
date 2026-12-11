@@ -21,12 +21,12 @@ const (
 type limitStops struct {
 	mu     sync.Mutex
 	seen   map[string]time.Time
-	moves  *limitMoves
-	claims limitMoveClaims
+	offers *limitOffers
+	claims limitSwitchClaims
 }
 
 func newLimitStops() *limitStops {
-	return &limitStops{seen: map[string]time.Time{}, moves: newLimitMoves()}
+	return &limitStops{seen: map[string]time.Time{}, offers: newLimitOffers()}
 }
 
 func (d *Daemon) runLimitStops(ctx context.Context) {
@@ -69,7 +69,7 @@ func (d *Daemon) releaseResetLimitStops(now time.Time) {
 			continue
 		}
 		var released bool
-		if !d.unlessLimitMoving(stop.SessionID, func() {
+		if !d.unlessLimitSwitching(stop.SessionID, func() {
 			released, err = d.Registry.ReleaseLimitStop(stop.SessionID, stop.TurnID, "", "", now)
 		}) {
 			continue
@@ -147,7 +147,7 @@ func (d *Daemon) sweepLimitStops(ctx context.Context, now time.Time) {
 			}
 		}
 	}
-	d.limitStops.moves.forget()
+	d.limitStops.offers.forget()
 }
 
 // releaseMovedLimitStop lets a stop go once its session moved to another
@@ -212,7 +212,7 @@ func (d *Daemon) releaseProxyLimitStops(proxy string, now time.Time) ([]string, 
 }
 
 func (d *Daemon) resumeLimitStop(stop registry.LimitResume) (released, moving bool, err error) {
-	if !d.unlessLimitMoving(stop.SessionID, func() {
+	if !d.unlessLimitSwitching(stop.SessionID, func() {
 		released, err = d.Registry.ReleaseLimitStop(stop.SessionID, stop.TurnID, surface.LimitResumeNotice(), "limit-resume:"+stop.SessionID+":"+stop.TurnID, time.Now())
 	}) {
 		return false, true, nil
@@ -224,7 +224,7 @@ func (d *Daemon) resumeLimitStop(stop registry.LimitResume) (released, moving bo
 }
 
 func (d *Daemon) limitStopChanged(sessionID string) {
-	d.limitStops.moves.forget()
+	d.limitStops.offers.forget()
 	d.publishEvent("state.changed", sessionID, map[string]string{"source": "limit-stop"})
 	d.requestObservation()
 }

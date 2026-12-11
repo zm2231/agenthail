@@ -38,7 +38,7 @@ type viewFixture struct {
 // served side holds can make both sides agree. Close it before the next write.
 type storedView struct {
 	reg   *registry.Registry
-	moves *limitMoves
+	offers *limitOffers
 }
 
 func (s *storedView) Close() { s.reg.Close() }
@@ -49,7 +49,7 @@ func (f *viewFixture) stored(t *testing.T) *storedView {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &storedView{reg: reg, moves: newLimitMoves()}
+	return &storedView{reg: reg, offers: newLimitOffers()}
 }
 
 func (f *viewFixture) read(t *testing.T, request sessionViewRequest, stored *storedView) (string, SessionViewSnapshot) {
@@ -57,9 +57,9 @@ func (f *viewFixture) read(t *testing.T, request sessionViewRequest, stored *sto
 	// A catalog pass starts a project sweep that reads d.Registry and writes rows.
 	f.d.background.wait()
 	if stored != nil {
-		reg, moves := f.d.Registry, f.d.limitStops.moves
-		f.d.Registry, f.d.limitStops.moves, f.d.presentation.uncached = stored.reg, stored.moves, true
-		defer func() { f.d.Registry, f.d.limitStops.moves, f.d.presentation.uncached = reg, moves, false }()
+		reg, offers := f.d.Registry, f.d.limitStops.offers
+		f.d.Registry, f.d.limitStops.offers, f.d.presentation.uncached = stored.reg, stored.offers, true
+		defer func() { f.d.Registry, f.d.limitStops.offers, f.d.presentation.uncached = reg, offers, false }()
 	}
 	state, err := f.d.readSessionView(f.ctx, request)
 	if err != nil {

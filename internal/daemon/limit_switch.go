@@ -136,13 +136,13 @@ func (d *Daemon) switchStoppedSessions(now time.Time) {
 // switchLimitedSession runs in the background so a slow proxy holds up no
 // other stop. A switch that fails counts as the stop's attempt.
 func (d *Daemon) switchLimitedSession(stop registry.LimitResume, target proxyacct.Account, now time.Time) {
-	claimed, _ := d.claimLimitMove(stop.SessionID, stop.TurnID)
+	claimed, _ := d.claimLimitSwitch(stop.SessionID, stop.TurnID)
 	if !claimed {
 		return
 	}
 	d.log.Printf("switch %s to %s: its usage limit stopped it and that account has room", d.resolveDisplay(stop.SessionID), target.Label)
 	started := d.background.start(func(ctx context.Context) {
-		defer d.unclaimLimitMove(stop.SessionID)
+		defer d.unclaimLimitSwitch(stop.SessionID)
 		if _, err := d.switchStoppedSession(ctx, stop.SessionID, target.ID); err != nil {
 			d.log.Printf("switch %s after its usage limit: %s", d.resolveDisplay(stop.SessionID), err)
 			if _, err := d.Registry.CountLimitAttempt(stop.SessionID, stop.TurnID, now); err != nil {
@@ -152,7 +152,7 @@ func (d *Daemon) switchLimitedSession(stop registry.LimitResume, target proxyacc
 		}
 	})
 	if !started {
-		d.unclaimLimitMove(stop.SessionID)
+		d.unclaimLimitSwitch(stop.SessionID)
 	}
 }
 
@@ -172,14 +172,14 @@ func (d *Daemon) switchStoppedSession(ctx context.Context, sessionID, account st
 // doLimitSwitch is the usage-limit card's switch: to the offered account, or
 // the one named.
 func (d *Daemon) doLimitSwitch(ctx context.Context, sessionID, account string) (actionResult, error) {
-	claimed, switching := d.claimLimitMove(sessionID, "")
+	claimed, switching := d.claimLimitSwitch(sessionID, "")
 	if switching {
 		return actionResult{}, actionFailed(http.StatusConflict, "switch_busy", "this session is already switching to another account")
 	}
 	if !claimed {
 		return actionResult{}, actionFailed(http.StatusConflict, "switch_refused", "this session is not waiting on a usage limit")
 	}
-	defer d.unclaimLimitMove(sessionID)
+	defer d.unclaimLimitSwitch(sessionID)
 	if account == "" {
 		now := time.Now()
 		if offer := d.cachedLimitSwitchOffers(d.readProxyView(now), now)[sessionID]; offer != nil {

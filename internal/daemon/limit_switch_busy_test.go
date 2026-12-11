@@ -18,9 +18,9 @@ import (
 	"github.com/zm2231/agenthail/internal/surface/claudesurface/claudetest"
 )
 
-// limitMoveNodeWith takes the proxy entries of the host's config, given the
+// limitNodeWith takes the proxy entries of the host's config, given the
 // home the node runs in, and any roots it lists after pool.
-func limitMoveNodeWith(t *testing.T, workPercent string, proxy func(home string) string, extraRoots ...func(home string) string) (*moveNode, string, string) {
+func limitNodeWith(t *testing.T, workPercent string, proxy func(home string) string, extraRoots ...func(home string) string) (*moveNode, string, string) {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
@@ -75,7 +75,7 @@ func stopAtLimit(t *testing.T, node *moveNode, session *surface.Session, account
 	if err := node.reg.RecordLimitStop(*session, account, surface.LimitStop{TurnID: turn, RefusedAt: refusedAt, ResetsAt: refusedAt.Add(3 * time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
-	node.daemon.limitStops.moves.forget()
+	node.daemon.limitStops.offers.forget()
 }
 
 func limitStopState(t *testing.T, node *moveNode, sessionID string) registry.LimitResumeState {
@@ -94,13 +94,13 @@ func TestASessionThatIsSwitchingCannotBeSwitchedAgain(t *testing.T) {
 	f.refused("worker", "/roots/work", "u1", refusedAt, refusedAt.Add(time.Hour))
 	f.pass(refusedAt.Add(time.Second))
 	handler := dashboardRouter(f.d)
-	if claimed, _ := f.d.claimLimitMove("worker", "u0"); claimed {
+	if claimed, _ := f.d.claimLimitSwitch("worker", "u0"); claimed {
 		t.Fatal("a move claimed a turn the stop is not on")
 	}
-	if claimed, _ := f.d.claimLimitMove("worker", "u1"); !claimed {
+	if claimed, _ := f.d.claimLimitSwitch("worker", "u1"); !claimed {
 		t.Fatal("a waiting stop was not claimed for its move")
 	}
-	if _, moving := f.d.claimLimitMove("worker", ""); !moving {
+	if _, moving := f.d.claimLimitSwitch("worker", ""); !moving {
 		t.Fatal("a second move claimed a session already moving")
 	}
 	if response := serveDashboardRequest(handler, http.MethodPost, "/api/v1/actions", `{"action":"limit-switch","sessionId":"worker","account":"claude-team.json"}`); response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "switch_busy") {
@@ -109,8 +109,8 @@ func TestASessionThatIsSwitchingCannotBeSwitchedAgain(t *testing.T) {
 	if state := f.state("worker"); state != registry.LimitResumeWaiting {
 		t.Fatalf("a stop changed while its session moved: %s", state)
 	}
-	f.d.unclaimLimitMove("worker")
-	if claimed, _ := f.d.claimLimitMove("worker", ""); !claimed {
+	f.d.unclaimLimitSwitch("worker")
+	if claimed, _ := f.d.claimLimitSwitch("worker", ""); !claimed {
 		t.Fatal("a waiting stop could not be claimed once the earlier move let go")
 	}
 }
