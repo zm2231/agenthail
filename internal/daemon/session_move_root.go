@@ -71,7 +71,11 @@ func (d *Daemon) moveSessionToRoot(ctx context.Context, request sessionMoveReque
 		moved = resumed.Transcript
 	}
 	d.followMovedRelaySource(read.Transcript, moved, request.Root)
-	if err := d.finishRootMove(manifest.ID, session.ID, request.Root, detail); err != nil {
+	route := d.claudeRootRouteNamed(request.Root)
+	if moved != "" {
+		route = d.claudeRootRoute(filepath.Dir(filepath.Dir(filepath.Dir(moved))))
+	}
+	if err := d.finishRootMove(manifest.ID, session.ID, route, detail); err != nil {
 		return result, err
 	}
 	d.restartMovedJournal(manifest.ID, session.ID, func() error {
@@ -112,7 +116,7 @@ func (d *Daemon) recoverRootMove(move registry.SessionMove, manifest moveManifes
 		if session, err := d.Registry.Session(move.Conversation); err == nil {
 			d.followMovedRelaySource(session.Transcript, "", manifest.Root)
 		}
-		err = d.finishRootMove(move.ID, move.Conversation, manifest.Root, "the daemon stopped during the move; it finished when the daemon started")
+		err = d.finishRootMove(move.ID, move.Conversation, d.claudeRootRouteNamed(manifest.Root), "the daemon stopped during the move; it finished when the daemon started")
 	} else {
 		err = d.setMoveOutState(move.ID, move.Conversation, registry.MoveFailed, "the daemon stopped before the move finished", registry.MovePreparing)
 	}

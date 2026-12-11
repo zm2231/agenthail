@@ -83,8 +83,7 @@ func (d *Daemon) claudeRootRouteNamed(choice string) accountRoute {
 // finishRootMove marks a session's move to another config root done,
 // forgetting in the same commit its pin to a proxy that root does not run
 // through.
-func (d *Daemon) finishRootMove(moveID, sessionID, root, detail string) error {
-	route := d.claudeRootRouteNamed(root)
+func (d *Daemon) finishRootMove(moveID, sessionID string, route accountRoute, detail string) error {
 	proxy := ""
 	if route.routed() {
 		proxy = route.Proxy.Name
