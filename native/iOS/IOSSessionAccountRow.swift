@@ -9,7 +9,7 @@ struct IOSSessionAccountRow: View {
         if let setting = load.current(sessionID)?.account {
             let menu = SessionAccountMenu(setting)
             Menu {
-                Picker("Account", selection: Binding(get: { menu.selected }, set: choose)) {
+                Picker("Account", selection: Binding(get: { menu.selected }, set: { choose($0) })) {
                     ForEach(menu.items) { item in Text(item.title).tag(item.id) }
                 }
                 .pickerStyle(.inline)

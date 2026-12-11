@@ -15,7 +15,7 @@ struct InspectorAccountRow: View {
             GridRow {
                 Text("Account").foregroundStyle(DesktopPalette.text2)
                 Menu {
-                    Picker("Account", selection: Binding(get: { menu.selected }, set: choose)) {
+                    Picker("Account", selection: Binding(get: { menu.selected }, set: { choose($0) })) {
                         ForEach(menu.items) { item in Text(item.title).tag(item.id) }
                     }
                     .pickerStyle(.inline)
