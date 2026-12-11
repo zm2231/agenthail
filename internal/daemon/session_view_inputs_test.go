@@ -38,6 +38,7 @@ var notSessionViewInputs = map[string]string{
 	"delivery_keys_covered": "notice keys a digest carried, read only by DeliveryKeyUsed before a notice is queued; the digest reaches a session view through the queue",
 	"move_dropped_relays":   "relays a move did not take over, read by doctor and the move's answer; the session view reads the delivery_history entry written with them",
 	"alias_reservations":    sessionOnly, "launcher_pending": sessionOnly, "pending_ceilings": sessionOnly, "session_ceilings": sessionOnly,
+	"session_accounts": "a session's pinned proxy account, read when the session opens or the inspector asks for its settings; no session view shows it",
 	"session_context": sessionOnly, "session_rekeys": sessionOnly,
 	"host_queue_dirty": queueMarks, "idle_compactions": idleAttempts,
 	"schema_migrations":       "the registry's own record of applied migrations; only an open reads it",

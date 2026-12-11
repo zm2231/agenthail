@@ -49,6 +49,7 @@
 -- migration 2026-12-04-script-runs-resumed-in-the-host-never-wait
 -- migration 2026-12-08-a-new-item-shows-its-past-repeats
 -- migration 2026-12-09-sessions-get-their-project-rules
+-- migration 2026-12-11-sessions-pin-a-proxy-account
 
 -- index action_receipts_updated
 CREATE INDEX action_receipts_updated ON action_receipts(updated_at) WHERE status='completed';
@@ -1069,6 +1070,12 @@ CREATE TABLE routes (
 CREATE TABLE schema_migrations (
 	name TEXT PRIMARY KEY, applied_at_ms INTEGER NOT NULL
 ) WITHOUT ROWID;
+
+-- table session_accounts
+CREATE TABLE session_accounts (
+	session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+	pin TEXT NOT NULL
+);
 
 -- table session_archive
 CREATE TABLE session_archive (

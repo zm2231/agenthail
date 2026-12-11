@@ -39,6 +39,10 @@ const (
 	// ProjectSettingWorktreePrefix starts the branch of a worktree spawn
 	// given no branch; empty is the "ah/" Agenthail uses by default.
 	ProjectSettingWorktreePrefix = "worktree-prefix"
+	// ProjectSettingAccounts is the proxy account each provider's sessions
+	// in the project start on, as a JSON object of AccountPin by provider;
+	// empty leaves every provider to its proxy's own pick.
+	ProjectSettingAccounts = "accounts"
 )
 
 // The first of Values is the value of a project nobody has set; a setting
@@ -53,6 +57,28 @@ var projectSettingKinds = map[string]projectSettingKind{
 	ProjectSettingWorktreeBase:   {Valid: refName},
 	ProjectSettingWorktreePrefix: {Valid: branchPrefix},
 	ProjectSettingRules:          {Valid: rulesText},
+	ProjectSettingAccounts:       {Valid: accountsValue},
+}
+
+func accountsValue(value string) error {
+	_, err := ParseProjectAccounts(value)
+	return err
+}
+
+func ParseProjectAccounts(value string) (map[string]AccountPin, error) {
+	accounts := map[string]AccountPin{}
+	if value == "" {
+		return accounts, nil
+	}
+	if err := json.Unmarshal([]byte(value), &accounts); err != nil {
+		return nil, fmt.Errorf("accounts is a JSON object of account pins by provider: %w", err)
+	}
+	for provider, pin := range accounts {
+		if err := pin.valid(); err != nil || pin.Provider != provider {
+			return nil, fmt.Errorf("the %s account pin needs provider %q, a proxy, an account and a prefix without a slash", provider, provider)
+		}
+	}
+	return accounts, nil
 }
 
 func rulesText(value string) error {
