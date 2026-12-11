@@ -32,15 +32,16 @@ struct SessionAccountTest {
 
         let report = try! JSONDecoder().decode(UsageReport.self, from: Data(#"""
         {"sets":[{"host":"laptop","hostId":"h1","local":true,"provider":"proxy","name":"office","accounts":[
-          {"id":"claude-team.json","provider":"claude","label":"team@example.com","status":"active"},
-          {"id":"claude-spare.json","provider":"claude","label":"spare@example.com","status":"cooling"},
+          {"id":"claude-team.json","provider":"claude","label":"team@example.com","status":"active","room":true},
+          {"id":"claude-spare.json","provider":"claude","label":"spare@example.com","status":"active","room":false},
+          {"id":"claude-older.json","provider":"claude","label":"older@example.com","status":"active"},
           {"id":"claude-off.json","provider":"claude","label":"off@example.com","status":"disabled"},
           {"id":"codex-main.json","provider":"codex","label":"main@example.com","status":"active"}]},
          {"host":"server","hostId":"h2","local":false,"provider":"proxy","name":"remote","accounts":[{"id":"claude-far.json","provider":"claude","label":"far@example.com","status":"active"}]}]}
         """#.utf8))
         let claude = ProjectAccountChoices(provider: "claude", report: report, pin: nil)
-        expect(claude.items.map(\.account) == ["claude-team.json", "claude-spare.json"], "a project offers this computer's enabled accounts of the provider: \(claude.items)")
-        expect(claude.items.map(\.title) == ["team@example.com · has room", "spare@example.com · no room"] && claude.selected == ProjectAccountChoices.automatic, "with no default the project is Automatic: \(claude.items)")
+        expect(claude.items.map(\.account) == ["claude-team.json", "claude-spare.json", "claude-older.json"], "a project offers this computer's enabled accounts of the provider: \(claude.items)")
+        expect(claude.items.map(\.title) == ["team@example.com · has room", "spare@example.com · no room", "older@example.com"] && claude.selected == ProjectAccountChoices.automatic, "with no default the project is Automatic: \(claude.items)")
         expect(claude.items[0].proxy == "office", "an account names the proxy it is set through")
 
         let codex = ProjectAccountChoices(provider: "codex", report: report, pin: ProjectAccountPin(proxy: "office", account: "codex-main.json", prefix: "main", label: "main@example.com"))

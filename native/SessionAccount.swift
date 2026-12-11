@@ -55,7 +55,7 @@ struct SessionAccountMenu: Equatable {
         var items = [Item(id: Self.followProject, title: "Project default (\(setting.project?.name ?? "Automatic"))"),
                      Item(id: Self.automatic, title: "Automatic")]
         for option in setting.options ?? [] {
-            items.append(Item(id: option.account, title: option.name + (option.room == false ? " · no room" : " · has room")))
+            items.append(Item(id: option.account, title: option.name + (option.room.map { $0 ? " · has room" : " · no room" } ?? "")))
         }
         let pinned = current.account.flatMap { $0.isEmpty ? nil : $0 }
         switch current.source {
@@ -117,7 +117,7 @@ struct ProjectAccountChoices: Equatable {
             guard let proxy = set.name else { continue }
             for account in set.accounts ?? [] where account.provider == provider && account.status != "disabled" {
                 let name = account.label.isEmpty ? account.id : account.label
-                let room = account.status == "active" ? " · has room" : " · no room"
+                let room = account.room.map { $0 ? " · has room" : " · no room" } ?? ""
                 items.append(Item(proxy: proxy, account: account.id, name: name, title: name + room + (several ? " (\(proxy))" : "")))
             }
         }

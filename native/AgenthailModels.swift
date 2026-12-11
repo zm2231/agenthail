@@ -213,6 +213,7 @@ struct UsageReport: Decodable, Hashable {
         let status: String
         var nextRetry: String? = nil
         var preferred: Bool? = nil
+        var room: Bool? = nil
         var routed: Bool? = nil
         var setOn: String? = nil
         var setAt: String? = nil
