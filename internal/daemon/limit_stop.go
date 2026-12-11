@@ -45,8 +45,8 @@ func (d *Daemon) runLimitStops(ctx context.Context) {
 
 // passLimitStops records the usage-limit stops of this host's sessions, lets
 // each go once the reset its refusal named has passed, and switches a stopped
-// session pinned to a proxy account to another account of that proxy with
-// room when switches are on.
+// session on a named proxy account, its own or its project's, to another
+// account of that proxy with room when switches are on.
 // Letting a stop go only releases the messages it held; nothing is sent to
 // continue the session. Only the host that runs a session acts on it; a
 // paired host shows what this one publishes.
