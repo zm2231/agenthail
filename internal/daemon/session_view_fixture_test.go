@@ -37,7 +37,7 @@ type viewFixture struct {
 // fixture's file and empty daemon caches of registry data, so no cache the
 // served side holds can make both sides agree. Close it before the next write.
 type storedView struct {
-	reg   *registry.Registry
+	reg    *registry.Registry
 	offers *limitOffers
 }
 
