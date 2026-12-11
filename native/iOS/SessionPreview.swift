@@ -165,7 +165,7 @@ struct SessionPreview: View {
     nonisolated static var previewDetailJSON: String { previewDetail(arguments: ProcessInfo.processInfo.arguments) }
 
     nonisolated static func previewDetail(arguments: [String]) -> String {
-        guard arguments.contains("--preview-unreachable") || arguments.contains("--preview-questions") || arguments.contains("--preview-limit-move") || arguments.contains("--preview-terminal-question") || SessionOperationsPreview.enabled || arguments.contains("--preview-roles") else { return basePreviewDetailJSON }
+        guard arguments.contains("--preview-unreachable") || arguments.contains("--preview-questions") || arguments.contains("--preview-limit-switch") || arguments.contains("--preview-terminal-question") || SessionOperationsPreview.enabled || arguments.contains("--preview-roles") else { return basePreviewDetailJSON }
         var detail = try! JSONSerialization.jsonObject(with: Data(basePreviewDetailJSON.utf8)) as! [String: Any]
         if arguments.contains("--preview-roles") { detail["role"] = AgentRolesPreview.sessionRole }
         if SessionOperationsPreview.enabled { SessionOperationsPreview.apply(detail: &detail) }
@@ -182,8 +182,8 @@ struct SessionPreview: View {
             timeline["items"] = items
             detail["timeline"] = timeline
         }
-        if arguments.contains("--preview-limit-move") {
-            detail["limitResume"] = ["state": "waiting", "resetsAt": "2026-09-12T18:20:00Z", "moveTo": ["root": "team", "account": "team@example.com", "reason": "most headroom, session 18%, week 40%"]]
+        if arguments.contains("--preview-limit-switch") {
+            detail["limitResume"] = ["state": "waiting", "resetsAt": "2026-09-12T18:20:00Z", "switchTo": ["account": "claude-team.json", "label": "team@example.com", "reason": "the most room on its proxy"]]
         }
         if arguments.contains("--preview-questions") {
             var session = detail["session"] as! [String: Any]
@@ -631,6 +631,11 @@ private final class SessionPreviewProtocol: URLProtocol, @unchecked Sendable {
             body = reply.body
         case "/api/v1/decisions" where TilesPreview.enabled: body = TilesPreview.decisionsJSON
         case "/api/v1/decisions" where AskPreview.enabled: body = AskPreview.decisionsJSON
+        case "/api/v1/session-settings" where SessionAccountPreview.enabled: body = SessionAccountPreview.settingsJSON()
+        case "/api/v1/actions" where SessionAccountPreview.enabled:
+            let reply = SessionAccountPreview.act(sentAction)
+            status = reply.status
+            body = reply.body
         case "/api/v1/usage": body = UsagePreview.json()
         case "/api/v1/proxies/prefer" where request.httpMethod == "GET":
             body = UsagePreview.preferPlan(only: URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "set" })?.value == "only")

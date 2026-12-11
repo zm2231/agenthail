@@ -915,6 +915,23 @@ test('a request does not outlive its host', async () => {
   d.close();
 });
 
+test('a model prefix sends every model as its wire id under the prefix while the session reports the model it was given', async () => {
+  const f = fixture();
+  await startHost(f);
+  const c = new Client(f.socket);
+  const id = randomUUID();
+  const opened = await c.call('open', { sessionId: id, cwd: f.cwd, modelPrefix: 'storyboard' });
+  assert.equal(opened.model, '');
+  assert.equal(opened.modelPrefix, 'storyboard');
+  assert.equal((await c.call('setModel', { sessionId: id, model: 'sonnet' })).model, 'sonnet');
+  assert.equal((await c.call('setModelPrefix', { sessionId: id, modelPrefix: '' })).modelPrefix, '');
+  await assert.rejects(c.call('setModelPrefix', { sessionId: id, modelPrefix: 'a/b' }), { code: 'invalid' });
+  const controls = fs.readFileSync(path.join(f.claudeDir, 'controls.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(controls.filter((r) => r.subtype === 'set_model').map((r) => r.model ?? null), ['storyboard/claude-opus-5-5', 'storyboard/claude-sonnet-5-5', 'sonnet']);
+  await c.call('close', { sessionId: id });
+  c.close();
+});
+
 test('model, effort and permission mode change live and a resume keeps them', async () => {
   const f = fixture();
   const first = await startHost(f);

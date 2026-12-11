@@ -107,6 +107,9 @@ func TestUsageShowsAProxysAccountsAndTheRootsThatUseIt(t *testing.T) {
 	if old.Status != proxyacct.StatusDisabled {
 		t.Fatalf("old=%+v", old)
 	}
+	if dev.Room || old.Room || !strings.Contains(raw, `"room":false`) {
+		t.Fatalf("an account over its ceiling and a turned-off one have no room: dev=%v old=%v", dev.Room, old.Room)
+	}
 	f.usage(t)
 	if n := f.proxy.Attempts.Load(); n != 1 {
 		t.Fatalf("the proxy is read once a minute however many polls ask: %d", n)

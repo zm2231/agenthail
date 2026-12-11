@@ -181,6 +181,10 @@ CREATE TABLE IF NOT EXISTS session_ceilings (
 	session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
 	ceiling TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS session_accounts (
+	session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+	pin TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS session_codex_config (
 	session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
 	overrides TEXT NOT NULL DEFAULT '{}',

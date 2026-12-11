@@ -815,90 +815,6 @@
     },
     "body": "{\"ok\":true,\"result\":{\"action\":\"stop\",\"sessionId\":\"to\"}}\n"
   },
-  "api/action limit-move": {
-    "status": 409,
-    "header": {
-      "Cache-Control": [
-        "no-store"
-      ],
-      "Content-Type": [
-        "application/json; charset=utf-8"
-      ]
-    },
-    "body": "{\"error\":{\"code\":\"move_refused\",\"message\":\"this session is not waiting on a usage limit\"}}\n"
-  },
-  "api/action limit-move busy": {
-    "status": 409,
-    "header": {
-      "Cache-Control": [
-        "no-store"
-      ],
-      "Content-Type": [
-        "application/json; charset=utf-8"
-      ]
-    },
-    "body": "{\"busy\":\"a turn is running\",\"error\":{\"code\":\"move_busy\",\"message\":\"Claude session to is busy (a turn is running); open it in Agenthail when it is idle, or pass a wait\"}}\n"
-  },
-  "api/action limit-move failing": {
-    "status": 502,
-    "header": {
-      "Cache-Control": [
-        "no-store"
-      ],
-      "Content-Type": [
-        "application/json; charset=utf-8"
-      ]
-    },
-    "body": "{\"error\":{\"code\":\"move_failed\",\"message\":\"the runtime broke\"}}\n"
-  },
-  "api/action limit-move needs consent": {
-    "status": 409,
-    "header": {
-      "Cache-Control": [
-        "no-store"
-      ],
-      "Content-Type": [
-        "application/json; charset=utf-8"
-      ]
-    },
-    "body": "{\"error\":{\"code\":\"move_needs_consent\",\"message\":\"Claude session to is open in a terminal (process 4242); confirm stopping it to open it in Agenthail\"},\"question\":\"Claude is running this conversation in a terminal (process 4242). Stop it and move the conversation?\"}\n"
-  },
-  "api/action limit-move of an unmovable surface": {
-    "status": 409,
-    "header": {
-      "Cache-Control": [
-        "no-store"
-      ],
-      "Content-Type": [
-        "application/json; charset=utf-8"
-      ]
-    },
-    "body": "{\"error\":{\"code\":\"move_refused\",\"message\":\"codex sessions cannot move between accounts\"}}\n"
-  },
-  "api/action limit-move refused": {
-    "status": 409,
-    "header": {
-      "Cache-Control": [
-        "no-store"
-      ],
-      "Content-Type": [
-        "application/json; charset=utf-8"
-      ]
-    },
-    "body": "{\"error\":{\"code\":\"move_refused\",\"message\":\"the session is archived\"}}\n"
-  },
-  "api/action limit-move while moving": {
-    "status": 409,
-    "header": {
-      "Cache-Control": [
-        "no-store"
-      ],
-      "Content-Type": [
-        "application/json; charset=utf-8"
-      ]
-    },
-    "body": "{\"error\":{\"code\":\"move_busy\",\"message\":\"this session is already moving to another Claude account\"}}\n"
-  },
   "api/action limit-release unknown proxy": {
     "status": 404,
     "header": {
@@ -946,6 +862,54 @@
       ]
     },
     "body": "{\"ok\":true}\n"
+  },
+  "api/action limit-switch": {
+    "status": 409,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"error\":{\"code\":\"switch_refused\",\"message\":\"this session is not waiting on a usage limit\"}}\n"
+  },
+  "api/action limit-switch to Automatic": {
+    "status": 400,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"error\":{\"code\":\"invalid_request\",\"message\":\"a usage-limit switch names an account, not \\\"auto\\\"\"}}\n"
+  },
+  "api/action limit-switch while switching": {
+    "status": 409,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"error\":{\"code\":\"switch_busy\",\"message\":\"this session is already switching to another account\"}}\n"
+  },
+  "api/action limit-switch with no account to switch to": {
+    "status": 409,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"error\":{\"code\":\"switch_refused\",\"message\":\"no other account of this session's proxy has room for it now\"}}\n"
   },
   "api/action model": {
     "status": 200,
@@ -1882,6 +1846,30 @@
       ]
     },
     "body": "{\"ok\":true,\"result\":{\"evidence\":\"delivered\",\"status\":\"sent\",\"sessionId\":\"to\",\"turnId\":\"turn\",\"deliveryId\":1,\"messageId\":\"\u003cuuid\u003e\",\"detail\":\"Sent to to.\",\"deliveredAs\":\"turn\"}}\n"
+  },
+  "api/action session-account": {
+    "status": 409,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"error\":{\"code\":\"account_unroutable\",\"message\":\"to cannot pick an account: this host runs no Codex\"}}\n"
+  },
+  "api/action session-account auto": {
+    "status": 409,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"error\":{\"code\":\"account_unroutable\",\"message\":\"to cannot pick an account: this host runs no Codex\"}}\n"
   },
   "api/action session-adopt": {
     "status": 200,
@@ -3575,90 +3563,6 @@
     },
     "body": "{\"ok\":true,\"result\":{\"action\":\"stop\",\"sessionId\":\"to\"}}\n"
   },
-  "api/v1/actions limit-move": {
-    "status": 409,
-    "header": {
-      "Cache-Control": [
-        "no-store"
-      ],
-      "Content-Type": [
-        "application/json; charset=utf-8"
-      ]
-    },
-    "body": "{\"error\":{\"code\":\"move_refused\",\"message\":\"this session is not waiting on a usage limit\"}}\n"
-  },
-  "api/v1/actions limit-move busy": {
-    "status": 409,
-    "header": {
-      "Cache-Control": [
-        "no-store"
-      ],
-      "Content-Type": [
-        "application/json; charset=utf-8"
-      ]
-    },
-    "body": "{\"busy\":\"a turn is running\",\"error\":{\"code\":\"move_busy\",\"message\":\"Claude session to is busy (a turn is running); open it in Agenthail when it is idle, or pass a wait\"}}\n"
-  },
-  "api/v1/actions limit-move failing": {
-    "status": 502,
-    "header": {
-      "Cache-Control": [
-        "no-store"
-      ],
-      "Content-Type": [
-        "application/json; charset=utf-8"
-      ]
-    },
-    "body": "{\"error\":{\"code\":\"move_failed\",\"message\":\"the runtime broke\"}}\n"
-  },
-  "api/v1/actions limit-move needs consent": {
-    "status": 409,
-    "header": {
-      "Cache-Control": [
-        "no-store"
-      ],
-      "Content-Type": [
-        "application/json; charset=utf-8"
-      ]
-    },
-    "body": "{\"error\":{\"code\":\"move_needs_consent\",\"message\":\"Claude session to is open in a terminal (process 4242); confirm stopping it to open it in Agenthail\"},\"question\":\"Claude is running this conversation in a terminal (process 4242). Stop it and move the conversation?\"}\n"
-  },
-  "api/v1/actions limit-move of an unmovable surface": {
-    "status": 409,
-    "header": {
-      "Cache-Control": [
-        "no-store"
-      ],
-      "Content-Type": [
-        "application/json; charset=utf-8"
-      ]
-    },
-    "body": "{\"error\":{\"code\":\"move_refused\",\"message\":\"codex sessions cannot move between accounts\"}}\n"
-  },
-  "api/v1/actions limit-move refused": {
-    "status": 409,
-    "header": {
-      "Cache-Control": [
-        "no-store"
-      ],
-      "Content-Type": [
-        "application/json; charset=utf-8"
-      ]
-    },
-    "body": "{\"error\":{\"code\":\"move_refused\",\"message\":\"the session is archived\"}}\n"
-  },
-  "api/v1/actions limit-move while moving": {
-    "status": 409,
-    "header": {
-      "Cache-Control": [
-        "no-store"
-      ],
-      "Content-Type": [
-        "application/json; charset=utf-8"
-      ]
-    },
-    "body": "{\"error\":{\"code\":\"move_busy\",\"message\":\"this session is already moving to another Claude account\"}}\n"
-  },
   "api/v1/actions limit-release unknown proxy": {
     "status": 404,
     "header": {
@@ -3706,6 +3610,54 @@
       ]
     },
     "body": "{\"ok\":true}\n"
+  },
+  "api/v1/actions limit-switch": {
+    "status": 409,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"error\":{\"code\":\"switch_refused\",\"message\":\"this session is not waiting on a usage limit\"}}\n"
+  },
+  "api/v1/actions limit-switch to Automatic": {
+    "status": 400,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"error\":{\"code\":\"invalid_request\",\"message\":\"a usage-limit switch names an account, not \\\"auto\\\"\"}}\n"
+  },
+  "api/v1/actions limit-switch while switching": {
+    "status": 409,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"error\":{\"code\":\"switch_busy\",\"message\":\"this session is already switching to another account\"}}\n"
+  },
+  "api/v1/actions limit-switch with no account to switch to": {
+    "status": 409,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"error\":{\"code\":\"switch_refused\",\"message\":\"no other account of this session's proxy has room for it now\"}}\n"
   },
   "api/v1/actions model": {
     "status": 200,
@@ -4642,6 +4594,30 @@
       ]
     },
     "body": "{\"ok\":true,\"result\":{\"evidence\":\"delivered\",\"status\":\"sent\",\"sessionId\":\"to\",\"turnId\":\"turn\",\"deliveryId\":1,\"messageId\":\"\u003cuuid\u003e\",\"detail\":\"Sent to to.\",\"deliveredAs\":\"turn\"}}\n"
+  },
+  "api/v1/actions session-account": {
+    "status": 409,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"error\":{\"code\":\"account_unroutable\",\"message\":\"to cannot pick an account: this host runs no Codex\"}}\n"
+  },
+  "api/v1/actions session-account auto": {
+    "status": 409,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"error\":{\"code\":\"account_unroutable\",\"message\":\"to cannot pick an account: this host runs no Codex\"}}\n"
   },
   "api/v1/actions session-adopt": {
     "status": 200,

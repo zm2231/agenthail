@@ -59,6 +59,20 @@ extension AgenthailIOSModel {
         }
     }
 
+    func projectAccountReport(_ project: ListedProject) async throws -> UsageReport {
+        guard let route = projectToolsRoute(project) else { throw AgenthailAPIError.unavailable("The computer that has \(project.state.displayName) can't be reached.") }
+        return try await reach(route.host).api.usage()
+    }
+
+    func setProjectAccount(_ project: ListedProject, provider: String, to item: ProjectAccountChoices.Item?) async -> ProjectChange {
+        await projectChange(refreshing: nil) {
+            guard let route = self.projectToolsRoute(project) else { throw AgenthailAPIError.unavailable("The computer that has \(project.state.displayName) can't be reached.") }
+            let (api, _) = try self.reach(route.host)
+            try await api.setProjectAccount(projectID: route.projectID, surface: provider, account: item?.account ?? "", proxy: item?.proxy)
+            return ProjectAccountChoices.changed(project.state.displayName, provider: provider, to: item)
+        }
+    }
+
     func clearLead(of project: ListedProject) async -> ProjectChange {
         let owners = project.state.leads.map { ProjectRouting.owner($0.host, of: project) }
         return await projectChange(refreshing: nil) {

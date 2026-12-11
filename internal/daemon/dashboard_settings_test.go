@@ -78,10 +78,10 @@ func TestSingleValueSettingsRefuseAMissingValue(t *testing.T) {
 	t.Cleanup(func() { r.Close() })
 	handler := dashboardRouter(newTestDaemon(t, r, nil))
 	off := false
-	if err := dashconfig.Save(dashconfig.Config{CodexRecentHours: 5, MoveAfterLimit: &off}); err != nil {
+	if err := dashconfig.Save(dashconfig.Config{CodexRecentHours: 5, SwitchAfterLimit: &off}); err != nil {
 		t.Fatal(err)
 	}
-	for _, action := range []string{"move-after-limit", "claude-default-root"} {
+	for _, action := range []string{"switch-after-limit", "claude-default-root"} {
 		if response := serveDashboardRequest(handler, http.MethodPost, "/api/settings", `{"action":"`+action+`"}`); response.Code != http.StatusBadRequest {
 			t.Fatalf("%s with no value: status=%d body=%s", action, response.Code, response.Body.String())
 		}
@@ -90,7 +90,7 @@ func TestSingleValueSettingsRefuseAMissingValue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.MoveAfterLimit == nil || *config.MoveAfterLimit {
-		t.Fatalf("a refused request changed the saved settings: move=%v", config.MoveAfterLimit)
+	if config.SwitchAfterLimit == nil || *config.SwitchAfterLimit {
+		t.Fatalf("a refused request changed the saved settings: switch=%v", config.SwitchAfterLimit)
 	}
 }

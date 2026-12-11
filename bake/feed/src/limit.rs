@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use time::OffsetDateTime;
 
 use crate::catalog::{Client, RespondError, Session, parse_time};
-use crate::create::ConfigRoot;
+use crate::settings::AccountSetting;
 
 #[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -14,18 +14,18 @@ pub struct UsageLimit {
 
 #[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct MoveOffer {
+pub struct SwitchOffer {
     #[serde(default)]
-    pub root: String,
+    pub account: String,
     #[serde(default)]
-    pub account: Option<String>,
+    pub label: String,
     #[serde(default)]
     pub reason: Option<String>,
 }
 
-impl MoveOffer {
+impl SwitchOffer {
     pub fn name(&self) -> String {
-        self.account.clone().filter(|a| !a.is_empty()).unwrap_or_else(|| self.root.clone())
+        if self.label.is_empty() { self.account.clone() } else { self.label.clone() }
     }
 }
 
@@ -39,7 +39,7 @@ pub struct LimitResume {
     #[serde(default)]
     pub resets_at: Option<String>,
     #[serde(default)]
-    pub move_to: Option<MoveOffer>,
+    pub switch_to: Option<SwitchOffer>,
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
@@ -56,7 +56,7 @@ pub struct Stop {
     pub label: String,
     pub waiting: bool,
     pub held: bool,
-    pub offer: Option<MoveOffer>,
+    pub offer: Option<SwitchOffer>,
     pub since: String,
 }
 
@@ -95,7 +95,7 @@ impl Session {
                 (true, Some(m)) if m <= 0 => "Usage limit, resetting now".into(),
                 (true, Some(m)) => format!("Usage limit, resets in {}", span(m)),
             };
-            return Some(Stop { label, waiting, held: true, offer: stop.move_to.clone().filter(|o| !o.root.is_empty()), since: stop.refused_at.clone().unwrap_or_default() });
+            return Some(Stop { label, waiting, held: true, offer: stop.switch_to.clone().filter(|o| !o.account.is_empty()), since: stop.refused_at.clone().unwrap_or_default() });
         }
         let limit = self.usage_limit.as_ref()?;
         let label = match minutes_until(limit.resets_at.as_deref(), now) {
@@ -109,59 +109,40 @@ impl Session {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Target {
-    pub root: String,
-    pub path: String,
+    pub account: String,
     pub name: String,
     pub detail: Option<String>,
     pub full: bool,
     pub offered: bool,
 }
 
-pub fn carry_usage(fresh: &mut [ConfigRoot], known: &[ConfigRoot]) {
-    for root in fresh.iter_mut().filter(|r| r.usage.is_none() && !r.full) {
-        if let Some(old) = known.iter().find(|k| k.same_account(root)) {
-            root.usage = old.usage.clone();
-            root.best = old.best.clone();
-            root.full = old.full;
-            root.full_until = old.full_until.clone();
-        }
-    }
-}
-
-pub fn targets(stop: &Stop, current: Option<&str>, roots: &[ConfigRoot], now: OffsetDateTime) -> Vec<Target> {
+pub fn targets(stop: &Stop, setting: &AccountSetting) -> Vec<Target> {
     let mut out = Vec::new();
-    let known = stop.offer.as_ref().and_then(|offer| roots.iter().find(|r| r.is(&offer.root)));
+    let room = |account: &str| setting.options.iter().find(|o| o.account == account).is_none_or(|o| o.room);
     if let Some(offer) = &stop.offer {
-        let usage = known.and_then(|r| r.usage_line(now));
-        let detail = [offer.reason.clone().filter(|r| !r.is_empty()), usage].into_iter().flatten().collect::<Vec<_>>().join(" · ");
-        let path = known.map_or_else(|| offer.root.clone(), |r| r.root.clone());
-        out.push(Target { root: offer.root.clone(), path, name: offer.name(), detail: (!detail.is_empty()).then_some(detail), full: known.is_some_and(|r| r.spent(now)), offered: true });
+        out.push(Target { account: offer.account.clone(), name: offer.name(), detail: offer.reason.clone().filter(|r| !r.is_empty()), full: !room(&offer.account), offered: true });
     }
-    let offered = known.map(|r| r.root.as_str()).or(stop.offer.as_ref().map(|o| o.root.as_str()));
-    for root in roots.iter().filter(|r| r.selectable() && Some(r.root.as_str()) != current && Some(r.root.as_str()) != offered) {
-        out.push(Target { root: root.root.clone(), path: root.root.clone(), name: root.title(), detail: root.usage_line(now), full: root.spent(now), offered: false });
+    let offered = stop.offer.as_ref().map(|o| o.account.as_str());
+    let current = Some(setting.current.account.as_str()).filter(|a| !a.is_empty());
+    for option in setting.options.iter().filter(|o| Some(o.account.as_str()) != current && Some(o.account.as_str()) != offered) {
+        let name = if option.label.is_empty() { option.account.clone() } else { option.label.clone() };
+        out.push(Target { account: option.account.clone(), name, detail: None, full: !option.room, offered: false });
     }
     out
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum Moved {
-    Done(Option<String>),
-    NeedsConsent(String),
+impl Client {
+    pub fn limit_switch(&self, session: &str, account: Option<&str>) -> Result<(), RespondError> {
+        let mut payload = json!({"sessionId": session});
+        if let Some(account) = account {
+            payload["account"] = Value::String(account.into());
+        }
+        self.action("limit-switch", payload).map(drop).map_err(not_switched)
+    }
 }
 
-impl Client {
-    pub fn limit_move(&self, session: &str, config_root: Option<&str>, stop_terminal: bool) -> Result<Moved, RespondError> {
-        let mut payload = json!({"sessionId": session, "stopTerminal": stop_terminal});
-        if let Some(root) = config_root {
-            payload["configRoot"] = Value::String(root.into());
-        }
-        match self.action("limit-move", payload) {
-            Ok(reply) => Ok(Moved::Done(reply["result"]["move"]["detail"].as_str().filter(|d| !d.is_empty()).map(String::from))),
-            Err(error) if error.code == "move_needs_consent" => Ok(Moved::NeedsConsent(crate::moves::question(&error.reply).unwrap_or_else(|| crate::moves::ASK.into()))),
-            Err(error) => Err(error),
-        }
-    }
+pub(crate) fn not_switched(error: RespondError) -> RespondError {
+    if error.code == "account_not_switched" { RespondError { maybe_delivered: false, ..error } } else { error }
 }
 
 #[cfg(test)]
@@ -182,11 +163,13 @@ mod tests {
     #[test]
     fn a_stop_the_computer_holds_reads_as_the_native_app_shows_it() {
         let now = at("2026-11-26T10:00:00Z");
-        let waiting = session(json!({"limitResume": {"state": "waiting", "refusedAt": "2026-11-26T09:00:00Z", "resetsAt": "2026-11-26T12:30:00Z", "moveTo": {"root": "/r/b", "account": "b@example.com", "reason": "most room"}}}));
+        let waiting = session(json!({"limitResume": {"state": "waiting", "refusedAt": "2026-11-26T09:00:00Z", "resetsAt": "2026-11-26T12:30:00Z", "switchTo": {"account": "claude-b.json", "label": "b@example.com", "reason": "most room"}}}));
         let stop = waiting.limit(now).unwrap();
         assert_eq!(stop.label, "Usage limit, resets in 2h 30m");
         assert!(stop.waiting && stop.held);
-        assert_eq!(stop.offer.as_ref().map(MoveOffer::name).as_deref(), Some("b@example.com"));
+        assert_eq!(stop.offer.as_ref().map(|o| (o.account.as_str(), o.name())), Some(("claude-b.json", "b@example.com".to_string())));
+        let unlabeled = session(json!({"limitResume": {"state": "waiting", "switchTo": {"account": "claude-b.json"}}}));
+        assert_eq!(unlabeled.limit(now).unwrap().offer.map(|o| o.name()).as_deref(), Some("claude-b.json"));
         let unknown = session(json!({"limitResume": {"state": "waiting"}}));
         assert_eq!(unknown.limit(now).unwrap().label, "Usage limit reached");
         assert_eq!(session(json!({"limitResume": {"state": "released"}})).limit(now), None);
@@ -224,18 +207,6 @@ mod tests {
     }
 
     #[test]
-    fn a_refreshed_account_list_keeps_what_was_known_until_new_readings_arrive() {
-        let mut full = root("c", "/r/c", Some("c@example.com"));
-        full.full = true;
-        let mut fresh = vec![root("c", "/r/c", Some("c@example.com")), root("d", "/r/d", Some("d@example.com"))];
-        carry_usage(&mut fresh, &[full.clone()]);
-        assert_eq!(fresh.iter().map(|r| r.full).collect::<Vec<_>>(), [true, false]);
-        let mut switched = vec![root("c", "/r/c", Some("other@example.com"))];
-        carry_usage(&mut switched, &[full]);
-        assert!(!switched[0].full, "another account signed in at the same root starts fresh");
-    }
-
-    #[test]
     fn a_stop_is_known_by_when_it_began() {
         let now = at("2026-11-26T10:00:00Z");
         let x = session(json!({"limitResume": {"state": "waiting", "refusedAt": "2026-11-26T09:00:00Z"}}));
@@ -247,49 +218,27 @@ mod tests {
         assert_eq!([span(0), span(1), span(60), span(61), span(1440 + 90)], ["now", "1m", "1h", "1h 1m", "1d 1h"]);
     }
 
-    fn root(name: &str, path: &str, email: Option<&str>) -> ConfigRoot {
-        let mut value = json!({"name": name, "root": path});
-        if let Some(email) = email {
-            value["signedInAs"] = json!({"email": email});
-        }
+    fn setting(value: Value) -> AccountSetting {
         crate::reply::parse(value).unwrap()
     }
 
     #[test]
     fn the_daemons_pick_comes_first_and_the_current_account_is_left_out() {
-        let stop = Stop { label: String::new(), waiting: true, held: true, offer: Some(MoveOffer { root: "/r/b".into(), account: Some("b@example.com".into()), reason: Some("most room".into()) }), since: String::new() };
-        let mut b = root("b", "/r/b", Some("b@example.com"));
-        b.take_usage(crate::reply::parse(json!({"root": "/r/b", "usage": {"limits": [{"kind": "5h", "percent": 12}]}})).unwrap());
-        let mut c = root("c", "/r/c", Some("c@example.com"));
-        c.full = true;
-        let roots = vec![root("a", "/r/a", Some("a@example.com")), b, c, root("x", "/r/x", None)];
-        let now = at("2026-11-26T10:00:00Z");
-        let got = targets(&stop, Some("/r/a"), &roots, now);
-        assert_eq!(got.iter().map(|t| (t.root.as_str(), t.name.as_str(), t.offered, t.full)).collect::<Vec<_>>(), [("/r/b", "b@example.com", true, false), ("/r/c", "c", false, true)]);
-        assert_eq!(got[0].detail.as_deref(), Some("most room · session 12%"));
-        let mut spent = roots.clone();
-        spent[1].full = true;
-        assert!(targets(&stop, Some("/r/a"), &spent, now)[0].full, "a suggested account that has run out can't be picked");
-        let mut exhausted = roots.clone();
-        exhausted[0].take_usage(crate::reply::parse(json!({"root": "/r/a", "usage": {"limits": [{"kind": "5h", "percent": 100, "resetsAt": "2026-11-26T11:00:00Z"}]}})).unwrap());
-        assert!(targets(&Stop { offer: None, ..stop.clone() }, None, &exhausted, now)[0].full, "a direct account at its limit can't be picked");
-        let no_offer = Stop { offer: None, ..stop };
-        assert_eq!(targets(&no_offer, None, &roots, now).iter().map(|t| t.root.as_str()).collect::<Vec<_>>(), ["/r/a", "/r/b", "/r/c"]);
-    }
-
-    #[test]
-    fn a_suggestion_by_account_name_is_the_same_row_as_that_account() {
-        let offer = MoveOffer { root: "b".into(), account: None, reason: Some("the forge proxy has room".into()) };
+        let offer = SwitchOffer { account: "b".into(), label: "b@example.com".into(), reason: Some("most room".into()) };
         let stop = Stop { label: String::new(), waiting: true, held: true, offer: Some(offer), since: String::new() };
-        let mut b: ConfigRoot = crate::reply::parse(json!({"name": "b", "root": "/r/b", "login": "proxy", "proxy": "forge"})).unwrap();
-        b.take_usage(crate::reply::parse(json!({"root": "/r/b", "usage": {"limits": [{"kind": "5h", "percent": 22}]}})).unwrap());
-        let roots = vec![root("a", "/r/a", Some("a@example.com")), b];
-        let now = at("2026-11-26T10:00:00Z");
-        let got = targets(&stop, Some("/r/a"), &roots, now);
-        assert_eq!(got.iter().map(|t| (t.root.as_str(), t.path.as_str(), t.name.as_str(), t.offered)).collect::<Vec<_>>(), [("b", "/r/b", "b", true)]);
-        assert_eq!(got[0].detail.as_deref(), Some("the forge proxy has room · session 22%"));
-        let mut spent = roots.clone();
-        spent[1].full = true;
-        assert!(targets(&stop, Some("/r/a"), &spent, now)[0].full, "a suggested account that has run out can't be picked, whichever way the daemon names it");
+        let proxy = setting(json!({"provider": "claude", "proxy": "forge", "current": {"account": "a", "label": "a@example.com", "source": "session"}, "options": [
+            {"account": "a", "label": "a@example.com", "room": false},
+            {"account": "b", "label": "b@example.com", "room": true},
+            {"account": "c", "label": "c@example.com", "room": false},
+            {"account": "d", "label": "", "room": true}
+        ]}));
+        let got = targets(&stop, &proxy);
+        assert_eq!(got.iter().map(|t| (t.account.as_str(), t.name.as_str(), t.offered, t.full)).collect::<Vec<_>>(), [("b", "b@example.com", true, false), ("c", "c@example.com", false, true), ("d", "d", false, false)]);
+        assert_eq!(got[0].detail.as_deref(), Some("most room"));
+        let mut spent = proxy.clone();
+        spent.options[1].room = false;
+        assert!(targets(&stop, &spent)[0].full, "a suggested account that has run out can't be picked");
+        let auto = setting(json!({"provider": "claude", "proxy": "forge", "current": {"source": "session"}, "options": [{"account": "a", "room": true}]}));
+        assert_eq!(targets(&Stop { offer: None, ..stop }, &auto).iter().map(|t| t.account.as_str()).collect::<Vec<_>>(), ["a"], "a session the proxy routes lists every account");
     }
 }

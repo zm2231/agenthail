@@ -60,6 +60,7 @@ const threadUsage = `usage: agenthail thread create <codex|claude|ACP agent> "me
        agenthail thread fork <target> [--model <model>] [--last-turn <id>] [--alias <name>] [--from <session>] [--json]
        agenthail thread <status|stop|resume|logs> <target> [--json]
        agenthail thread settings <target> [--json]
+       agenthail thread account <target> <account id|auto|project> [--json]
        agenthail thread <archive|unarchive|pin|unpin> <target> [--json]
        agenthail thread snooze <target> (--until <time|duration> | --until-finished) [--json]
        agenthail thread wake <target> [--json]
@@ -72,7 +73,8 @@ Codex threads start on Codex Desktop when its bridge is reachable and on Codex's
 --task, from an agent's shell, records the thread as a task of the calling session, here or on the --host computer; the calling session waits on it with agenthail_wait and reads it with agenthail_result.
 --item, from an agent's shell, starts the thread on a work item in the calling session's project: the thread holds it from its first turn, on whichever computer it runs, and its first message tells it to log to it. The item must be open or held by the calling session, which then hands it over.
 --worktree starts the thread in a new git worktree beside the checkout, under .worktrees/, on a new branch (--branch, or <prefix><alias>, the prefix being the project's worktree-prefix or ah/) from --base, else the project's worktree-base (a remote's branch is fetched first), else the checkout's HEAD.
-settings shows the model, effort, permission and Claude config root a thread runs with, and where each was read from, without waking it.
+settings shows the model, effort, permission, Claude config root and proxy account a thread runs with, and where each was read from, without waking it.
+account sends a thread's requests through one account of the proxy its config root or Codex home uses, keeping its config root: an account id from thread settings, auto to let the proxy choose, or project to follow its project's account.
 clean removes a thread's worktree and branch when nothing in them would be lost, and otherwise keeps them and says why. Reporting a task and archiving do the same. Ignored files in build and package folders (node_modules, build, dist, target and the like) never keep a worktree. A worktree kept for other ignored files lists them; --remove-ignored, once per listed file, deletes exactly those with it, and it is kept again if the ignored files have changed.`
 
 func (a *App) cmdThread(args []string) error {
@@ -94,6 +96,9 @@ func (a *App) cmdThread(args []string) error {
 	}
 	if len(args) > 0 && args[0] == "settings" {
 		return a.cmdThreadSettings(args)
+	}
+	if len(args) > 0 && args[0] == "account" {
+		return a.cmdThreadAccount(args)
 	}
 	if len(args) > 0 && args[0] != "create" {
 		return a.cmdThreadOperation(args)

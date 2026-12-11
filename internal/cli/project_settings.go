@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -126,6 +127,83 @@ func (p projectRow) worktreeNotes() []string {
 	}
 	if p.WorktreePrefix != "" {
 		notes = append(notes, worktreeSettingWords(registry.ProjectSettingWorktreePrefix, p.WorktreePrefix))
+	}
+	return notes
+}
+
+type projectAccountPin struct {
+	Proxy   string `json:"proxy"`
+	Account string `json:"account"`
+	Label   string `json:"label"`
+}
+
+func projectAccountWords(provider string, pin *projectAccountPin) string {
+	surface := map[string]string{"claude": "Claude", "codex": "Codex"}[provider]
+	if pin == nil {
+		return surface + " sessions start on whichever account their proxy chooses"
+	}
+	name := pin.Label
+	if name == "" {
+		name = pin.Account
+	}
+	return fmt.Sprintf("%s sessions start on %s through proxy %s", surface, name, pin.Proxy)
+}
+
+func (a *App) cmdProjectAccountSetting(ctx context.Context, client *daemonAPIClient, args, positional []string, jsonOut bool) error {
+	clear := hasFlag(args, "--clear")
+	value := ""
+	switch {
+	case clear && len(positional) == 3:
+	case !clear && len(positional) == 4 && positional[3] != "":
+		value = positional[3]
+	default:
+		return fmt.Errorf("%s", projectUsage)
+	}
+	provider := positional[2]
+	if provider != "claude" && provider != "codex" {
+		return fmt.Errorf("%s", projectUsage)
+	}
+	target, err := a.settingTarget(ctx, client, positional[1])
+	if err != nil {
+		return err
+	}
+	var answer struct {
+		Setting struct {
+			Project string `json:"project"`
+			Name    string `json:"name"`
+			Value   string `json:"value"`
+		} `json:"setting"`
+	}
+	payload := map[string]any{"action": "project-setting", "projectId": target.ID, "setting": registry.ProjectSettingAccounts, "surface": provider, "value": value}
+	if proxy := flagVal(args, "--proxy"); proxy != "" {
+		payload["proxy"] = proxy
+	}
+	if err := a.gatedProjectAction(ctx, client, payload, &answer); err != nil {
+		return err
+	}
+	if jsonOut {
+		return emit(answer)
+	}
+	var accounts map[string]*projectAccountPin
+	if answer.Setting.Value != "" {
+		if err := json.Unmarshal([]byte(answer.Setting.Value), &accounts); err != nil {
+			return fmt.Errorf("decode the accounts of %s: %w", target.DisplayName, err)
+		}
+	}
+	where := "on this host"
+	if registry.SharedProjectID(answer.Setting.Project) {
+		where = "on every paired host"
+	}
+	fmt.Printf("%s: %s, %s\n", target.DisplayName, projectAccountWords(provider, accounts[provider]), where)
+	return nil
+}
+
+func (p projectRow) accountNotes() []string {
+	var notes []string
+	for _, provider := range []string{"claude", "codex"} {
+		if pin := p.Accounts[provider]; pin != nil {
+			notes = append(notes, projectAccountWords(provider, pin))
+		}
 	}
 	return notes
 }

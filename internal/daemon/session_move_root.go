@@ -22,6 +22,11 @@ func (d *Daemon) moveSessionToRoot(ctx context.Context, request sessionMoveReque
 		return sessionMoveResult{}, err
 	}
 	read := *session
+	defer func() {
+		if err == nil {
+			d.dropUnroutedAccountPin(session.ID)
+		}
+	}()
 	mover, rootMover := adapter.(surface.SessionMover), adapter.(surface.RootMover)
 	d.moveHolds.hold(session.ID, session.Surface)
 	defer d.moveHolds.end(session.ID)

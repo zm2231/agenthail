@@ -35,11 +35,72 @@ pub struct SessionSettings {
     #[serde(default)]
     pub collaboration_mode: Option<Setting>,
     #[serde(default)]
+    pub account: Option<AccountSetting>,
+    #[serde(default)]
     pub unavailable: BTreeMap<String, String>,
     #[serde(skip)]
     pub agent_modes: Vec<String>,
     #[serde(skip)]
     pub agent_mode_unread: bool,
+}
+
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountChoice {
+    #[serde(default)]
+    pub account: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub source: String,
+}
+
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountOption {
+    pub account: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub room: bool,
+}
+
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountSetting {
+    #[serde(default)]
+    pub provider: String,
+    #[serde(default)]
+    pub proxy: String,
+    #[serde(default)]
+    pub current: AccountChoice,
+    #[serde(default)]
+    pub project: Option<AccountChoice>,
+    #[serde(default)]
+    pub options: Vec<AccountOption>,
+}
+
+const AUTO: &str = "auto";
+
+impl AccountSetting {
+    fn chosen(&self) -> String {
+        match self.current.source.as_str() {
+            "session" if self.current.account.is_empty() => AUTO.into(),
+            "session" => self.current.account.clone(),
+            _ => String::new(),
+        }
+    }
+
+    fn choose(&mut self, value: &str) {
+        self.current = match value {
+            "" => self.project.clone().unwrap_or_default(),
+            AUTO => AccountChoice { source: "session".into(), ..AccountChoice::default() },
+            id => {
+                let label = self.options.iter().find(|o| o.account == id).map(|o| o.label.clone()).unwrap_or_default();
+                AccountChoice { account: id.into(), label, source: "session".into() }
+            }
+        };
+    }
 }
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
@@ -217,6 +278,7 @@ impl Chip {
         match self.key {
             "effort" => "Effort".into(),
             "mode" => "Default mode".into(),
+            "account" => "Project default".into(),
             _ => "Default".into(),
         }
     }
@@ -340,7 +402,28 @@ fn offered(settings: &SessionSettings, models: &[ModelOption], caps: &crate::cat
             out.push(Chip { key: "mode", name: "Mode", value, choices, changeable, next_turn: false, steps: false, note: note("mode") });
         }
     }
+    if let Some(account) = &settings.account {
+        out.push(account_chip(account));
+    }
     out
+}
+
+fn account_chip(account: &AccountSetting) -> Chip {
+    let project = match account.project.as_ref().map(|p| p.label.as_str()).filter(|l| !l.is_empty()) {
+        Some(label) => format!("Project default ({label})"),
+        None => "Project default".into(),
+    };
+    let mut choices = vec![Choice::new("", &project), Choice::new(AUTO, "Proxy picks")];
+    for option in &account.options {
+        let name = if option.label.is_empty() { &option.account } else { &option.label };
+        choices.push(Choice::new(&option.account, &if option.room { name.clone() } else { format!("{name} (out of usage)") }));
+    }
+    let value = account.chosen();
+    if !choices.iter().any(|c| c.id == value) {
+        let name = if account.current.label.is_empty() { &value } else { &account.current.label };
+        choices.push(Choice::new(&value, name));
+    }
+    Chip { key: "account", name: "Account", value, choices, changeable: true, next_turn: false, steps: false, note: None }
 }
 
 pub fn apply(settings: &mut SessionSettings, key: &str, value: &str) {
@@ -353,6 +436,11 @@ pub fn apply(settings: &mut SessionSettings, key: &str, value: &str) {
         }
         "mode" if settings.surface == "codex" => settings.collaboration_mode = Some(set),
         "mode" => settings.permission = Some(Permission { mode: value.into() }),
+        "account" => {
+            if let Some(account) = settings.account.as_mut() {
+                account.choose(value);
+            }
+        }
         _ => {}
     }
 }
@@ -398,6 +486,27 @@ mod tests {
 
     fn ids(c: &Chip) -> Vec<&str> {
         c.choices.iter().map(|c| c.id.as_str()).collect()
+    }
+
+    #[test]
+    fn a_session_on_a_proxy_picks_its_account_and_can_follow_its_project_or_the_proxy() {
+        let mut settings = claude_host();
+        settings.account = Some(crate::reply::parse(json!({
+            "provider": "claude", "proxy": "forge",
+            "current": {"account": "team.json", "label": "team@example.com", "source": "project"},
+            "project": {"account": "team.json", "label": "team@example.com", "source": "project"},
+            "options": [{"account": "team.json", "label": "team@example.com", "room": true}, {"account": "solo.json", "label": "", "room": false}]
+        })).unwrap());
+        let account = |settings: &SessionSettings| chips(settings, &[], &all()).into_iter().find(|c| c.key == "account");
+        let chip = account(&settings).unwrap();
+        let choices: Vec<(&str, &str)> = chip.choices.iter().map(|c| (c.id.as_str(), c.label.as_str())).collect();
+        assert_eq!(choices, [("", "Project default (team@example.com)"), ("auto", "Proxy picks"), ("team.json", "team@example.com"), ("solo.json", "solo.json (out of usage)")]);
+        assert_eq!((chip.value.as_str(), chip.changeable), ("", true));
+        apply(&mut settings, "account", "solo.json");
+        assert_eq!(account(&settings).unwrap().label(), "solo.json (out of usage)");
+        apply(&mut settings, "account", "auto");
+        assert_eq!(account(&settings).unwrap().label(), "Proxy picks");
+        assert!(account(&claude_host()).is_none(), "a session on no proxy has no account to pick");
     }
 
     #[test]

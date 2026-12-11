@@ -24,6 +24,7 @@ type dashboardActionRequest struct {
 	PermissionMode  string                     `json:"permissionMode"`
 	ConfigRoot      string                     `json:"configRoot"`
 	Proxy           string                     `json:"proxy"`
+	Account         string                     `json:"account"`
 	StopTerminal    bool                       `json:"stopTerminal"`
 	WaitMS          int64                      `json:"waitMs"`
 	NoQueue         bool                       `json:"noQueue"`

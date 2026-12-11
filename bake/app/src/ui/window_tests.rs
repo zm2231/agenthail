@@ -287,46 +287,45 @@ fn press(s: &mut App, rt: &mut rune::Runtime<App>, key: &str, ev: rune::KeyEvent
 
 const ESCAPE: rune::KeyEvent = rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods { shift: false, cmd: false, alt: false, ctrl: false, logo: false } };
 
-fn confirm(session: &str) -> crate::ui::limit::Confirm {
-    let target = feed::limit::Target { root: "/r".into(), path: "/r".into(), name: "Work".into(), detail: None, full: false, offered: true };
-    crate::ui::limit::Confirm { session: session.into(), since: "t".into(), target }
+fn picking(session: &str) -> Option<(String, String)> {
+    Some((session.into(), "t".into()))
 }
 
 #[test]
 fn a_dialog_stays_with_its_window_when_another_window_opens_the_palette_and_keys_go_to_each_one_s_own() {
     let (mut s, mut main, mut win, w) = two_windows();
-    turn_with(&mut s, &mut win, &key(w), |s, _| s.limits.confirm = Some(confirm("b")));
+    turn_with(&mut s, &mut win, &key(w), |s, _| s.limits.picking = picking("b"));
     turn_with(&mut s, &mut main, "main", crate::over::open_jump);
     turn(&mut s, &mut win, &key(w));
     turn(&mut s, &mut main, "main");
-    assert_eq!((owner(&s, Kind::LimitConfirm), owner(&s, Kind::Jump)), (Some(w), Some(MAIN)));
-    assert_eq!((win.presented("limit-confirm-cancel").is_some(), main.presented("limit-confirm-cancel").is_some()), (true, false));
+    assert_eq!((owner(&s, Kind::LimitPick), owner(&s, Kind::Jump)), (Some(w), Some(MAIN)));
+    assert_eq!((win.presented("limit-pick-cancel").is_some(), main.presented("limit-pick-cancel").is_some()), (true, false));
     assert!(main.presented("jump-input").is_some() && win.presented("jump-input").is_none());
     press(&mut s, &mut win, &key(w), ESCAPE);
     assert!(s.ov.jump.is_some(), "Escape in the session window doesn't reach main's palette");
     press(&mut s, &mut main, "main", ESCAPE);
     assert!(s.ov.jump.is_none(), "Escape in main closes its palette");
-    assert_eq!((s.limits.confirm.as_ref().map(|c| c.session.as_str()), owner(&s, Kind::LimitConfirm)), (Some("b"), Some(w)), "the confirm never moved");
+    assert_eq!((s.limits.picking.as_ref().map(|p| p.0.as_str()), owner(&s, Kind::LimitPick)), (Some("b"), Some(w)), "the picker never moved");
 }
 
 #[test]
 fn opening_a_kind_another_window_has_open_leaves_it_there() {
     let (mut s, mut main, mut win, w) = two_windows();
-    turn_with(&mut s, &mut win, &key(w), |s, _| s.limits.confirm = Some(confirm("b")));
-    turn_with(&mut s, &mut main, "main", |s, _| assert!(!may_open(s, Kind::LimitConfirm), "main may not open a second confirm"));
+    turn_with(&mut s, &mut win, &key(w), |s, _| s.limits.picking = picking("b"));
+    turn_with(&mut s, &mut main, "main", |s, _| assert!(!may_open(s, Kind::LimitPick), "main may not open a second account picker"));
     assert!(may_open(&s, Kind::PrLink));
-    assert_eq!(owner(&s, Kind::LimitConfirm), Some(w));
+    assert_eq!(owner(&s, Kind::LimitPick), Some(w));
     close(&mut s, w);
-    assert!(s.limits.confirm.is_none() && owner(&s, Kind::LimitConfirm).is_none(), "with no other window on its session, a closed window's dialog closes with it");
+    assert!(s.limits.picking.is_none() && owner(&s, Kind::LimitPick).is_none(), "with no other window on its session, a closed window's dialog closes with it");
     let w = open(&mut s, "b");
-    within(&mut s, w, |s| s.limits.confirm = Some(confirm("b")));
-    give(&mut s, Kind::LimitConfirm, w);
+    within(&mut s, w, |s| s.limits.picking = picking("b"));
+    give(&mut s, Kind::LimitPick, w);
     crate::select(&mut s, "b");
     s.screen = Screen::Session;
     let other = open(&mut s, "a");
     close(&mut s, w);
-    assert_eq!(owner(&s, Kind::LimitConfirm), Some(MAIN), "it moves to a window still showing its session");
-    within(&mut s, other, |s| assert!(!shows(s, Kind::LimitConfirm), "and no other window draws it"));
+    assert_eq!(owner(&s, Kind::LimitPick), Some(MAIN), "it moves to a window still showing its session");
+    within(&mut s, other, |s| assert!(!shows(s, Kind::LimitPick), "and no other window draws it"));
 }
 
 #[test]
@@ -375,14 +374,6 @@ fn a_result_goes_to_the_window_that_asked_or_else_the_one_showing_its_session() 
     give(&mut s, Kind::Logs, w);
     assert_eq!(owner(&s, Kind::Logs), Some(w));
     assert!(is_open(&s, Kind::Logs), "a second logs result finds the kind open and goes to the Process section instead");
-}
-
-#[test]
-fn a_move_from_one_window_leaves_another_window_s_limit_dialog() {
-    let (mut s, mut main, mut win, w) = two_windows();
-    turn_with(&mut s, &mut win, &key(w), |s, _| s.limits.confirm = Some(confirm("b")));
-    turn_with(&mut s, &mut main, "main", |s, _| s.limits.picking = Some(("a".into(), "t".into())));
-    assert_eq!((owner(&s, Kind::LimitConfirm), owner(&s, Kind::LimitPick)), (Some(w), Some(MAIN)));
 }
 
 fn codex(id: &str) -> feed::catalog::Session {

@@ -1,6 +1,7 @@
 package claudesurface
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -12,7 +13,12 @@ import (
 )
 
 // The only caller of the host's open: every conversation it opens, except a sandboxed checker, carries its agenthail credential.
-func (c *Claude) hostOpen(ctx context.Context, request claudehost.OpenRequest) (claudehost.Session, error) {
+func (c *Claude) hostOpen(ctx context.Context, request claudehost.OpenRequest) (opened claudehost.Session, err error) {
+	defer func() {
+		if err == nil && request.ModelPrefix != opened.ModelPrefix {
+			log.Printf("Claude conversation %s opened on its proxy's own pick, not the account with prefix %q: %s", opened.SessionID, request.ModelPrefix, cmp.Or(opened.ModelPrefixError, "the Claude host predates per-session accounts"))
+		}
+	}()
 	if request.Checker != nil {
 		return c.host.client.Open(ctx, request)
 	}
@@ -24,6 +30,9 @@ func (c *Claude) hostOpen(ctx context.Context, request claudehost.OpenRequest) (
 	if id == "" {
 		id = request.SessionID
 	}
+	if request.Resume != "" {
+		request.ModelPrefix = c.ModelPrefix(id, request.ConfigDir)
+	}
 	if credentials == nil {
 		c.OpenedWithoutMCP(id, surface.ErrMCPServerNotRunning)
 		return c.host.client.Open(ctx, request)
@@ -31,14 +40,14 @@ func (c *Claude) hostOpen(ctx context.Context, request claudehost.OpenRequest) (
 	token, err := claudeHostToken(ctx, credentials, id, request.Resume != "")
 	if err != nil {
 		credentials.Unattached(id, err)
-		opened, openErr := c.host.client.Open(ctx, request)
-		if openErr == nil {
+		opened, err = c.host.client.Open(ctx, request)
+		if err == nil {
 			c.retryMCP(opened.SessionID)
 		}
-		return opened, openErr
+		return opened, err
 	}
 	request.MCP = &claudehost.MCPServer{URL: credentials.URL(), Token: token}
-	opened, err := c.host.client.Open(ctx, request)
+	opened, err = c.host.client.Open(ctx, request)
 	if err == nil && opened.MCPError != "" {
 		credentials.Unattached(id, errors.New(opened.MCPError))
 		c.retryMCP(opened.SessionID)

@@ -140,7 +140,7 @@ for that turn to end. `send --no-queue` refuses delayed delivery, while
 turn control. The setting is exposed by the dashboard/API settings endpoint and
 the `dashboard-config` settings action, which changes only the fields it names:
 a request with `busyDelivery` alone keeps `codexRecentHours`, and the reverse. The
-single-value actions (`move-after-limit`,
+single-value actions (`switch-after-limit`,
 `claude-default-root`) refuse a request without their value. Read-only targets fail before
 dispatch. An unknown delivery outcome must be inspected before an explicit retry;
 it is never resent automatically. A queued message records only a per-message
@@ -390,6 +390,47 @@ Observation reads a session whose process exited as idle when no other process h
 
 If creation returns a session, that session is registered before the initial-turn result is reported. An ambiguous initial-turn outcome records a durable `delivery_intents` row targeting that session and returns a neutral, non-retryable `submitted` result with its `deliveryId`; no automatic retry occurs. A definitive initial-turn failure records a failed delivery problem and returns a typed failure while preserving the created session. If the session identity is absent, the result is `{ok:false,status:"failed",retryable:false,unknown,error}`, where `unknown` is `true` when the initial-turn outcome is ambiguous and `false` for a definite failure; inspect the native catalog before any explicit retry of an unknown outcome. If the durable intent cannot be recorded, the result is an explicit bounded failure that carries the created session.
 
+## Proxy accounts
+
+A session whose Claude config root or Codex home sends its requests through a
+configured account proxy (`proxies` in `config.json`; a Claude
+root's `ANTHROPIC_BASE_URL`, Codex's `model_provider` base URL) can be pinned
+to one of that proxy's accounts for its provider without changing its config
+root. The pin routes by model prefix: an account whose auth file has prefix
+`dev` serves its models as `dev/<model>`, so a pinned session sends
+`dev/claude-opus-5-5` while its transcript, settings and model picker keep the
+bare name. When the account has no prefix, Agenthail writes one through the
+proxy's management API (`PATCH /v0/management/auth-files/fields`), made from
+the account's email local part or label and unique on that proxy, and waits
+until the proxy serves it. It refuses when the proxy sets
+`force-model-prefix`, which would take the account out of the unprefixed pool
+that Automatic sessions use.
+
+A session's account is, in order: its own pin (`session_accounts`), its
+project's default for the provider (the `accounts` project setting, a map of
+provider to pin that holds on every paired host like the other project
+settings), else Automatic, where the proxy picks. New sessions start on the
+project's default. A Claude host session gets the prefixed model at open,
+resume and every model change; the host resolves an alias such as `opus` or
+an unset model through the SDK's `supportedModels()` to the wire id the proxy
+knows. A Codex thread gets it on every turn's model and in its turn settings.
+A running session switches at once; a closed one at its next open. A Claude
+terminal session cannot switch (`account_unroutable`). A session whose root
+signs in directly has no account to pick; its settings say why.
+
+Moving a session to another root drops a pin that the new root's proxy cannot
+serve. A move to a paired host carries the pin with the proxy's URL, and the
+target keeps it under its own name for the same proxy, else records that the
+account was left behind.
+
+```sh
+agenthail thread account @builder claude-team.json   # pin
+agenthail thread account @builder auto               # let the proxy pick
+agenthail thread account @builder project            # follow the project
+agenthail project account storyboard claude claude-team.json
+agenthail project account storyboard claude --clear
+```
+
 ## Codex forks
 
 ```sh
@@ -447,7 +488,10 @@ Service tier and output schema survive the durable Agenthail queue, retries and 
 - `session-fork`: `sessionId`, `fork: {model, lastTurnId, beforeTurnId}`.
 - `native-queue`: `sessionId`, `nativeQueue: {queueAction, message, queuedSubmissionId, clientUserMessageId, queuedSubmissionIds, cursor}`.
 - `session-lifecycle-status`, `session-lifecycle-logs`, `session-lifecycle-stop`, `session-lifecycle-resume`: `sessionId`.
-- `session-adopt`: `sessionId`, `stopTerminal`. A busy session returns HTTP `409` `session_adopt_busy` with `busy`, the reason it is busy. A terminal session without `stopTerminal` returns `409` `session_adopt_needs_consent` with `question`, a plain question that clients show the person as the consent prompt; `error.message` is the refusal for logs and agents. A move or `limit-move` that needs the same consent returns `409` `move_needs_consent` with its own `question`.
+- `session-account`: `sessionId`, `account` (an account id of the session's proxy, `auto`, or empty to follow the project). Returns `{ok, account: {account, label, prefix, source}}`. Refusals: `account_unroutable`, `account_not_found`, `account_disabled`, `prefix_would_hide_account`, `prefix_not_served`; `account_not_switched` when the running session would not take it, and the earlier pin is restored.
+- `limit-switch`: `sessionId`, `account` (optional, the offer by default); see [host move](host-move.md#switching-accounts-at-a-usage-limit).
+- `project-setting` with `setting` `accounts`: `projectId`, `surface` (`claude` or `codex`), `value` (an account id, empty to clear), and `proxy` when several proxies are configured.
+- `session-adopt`: `sessionId`, `stopTerminal`. A busy session returns HTTP `409` `session_adopt_busy` with `busy`, the reason it is busy. A terminal session without `stopTerminal` returns `409` `session_adopt_needs_consent` with `question`, a plain question that clients show the person as the consent prompt; `error.message` is the refusal for logs and agents. A move that needs the same consent returns `409` `move_needs_consent` with its own `question`.
 
 Optional fields may be omitted. Fork, queue and lifecycle successes return `{ok: true, result: ...}`; failures return `{ok: false, unknown, error}`. A session is recorded, and its name bound, only once its provider confirms it opened. A session that opened but whose first message's outcome is ambiguous returns HTTP `202` and `{ok:true,status:"submitted",accepted:true,retryable:false,session,deliveryId,detail:"Submitted to <target>."}`; the CLI JSON shape uses the same status fields and exits successfully, while human output is exactly `Submitted to <target>.`. `agenthail_create` answers it, and a retry with the same `clientRequestId`, with `{sessionId,outcome:"unknown",detail}`. Definitive initial-turn failures return `{ok:false,status:"failed",code:"initial_turn_failed",retryable:false,session,deliveryId,error}` and remain non-retryable. Creation that returned no session reports `{ok:false,status:"failed",code:"create_failed",retryable:false,unknown:false,error}` when it definitely failed, and `{ok:false,status:"unknown",code:"create_unknown",retryable:false,unknown:true,error}` when Agenthail can't tell whether a session started. A Claude open the host does not confirm within its own open deadline is closed there and reported as `create_failed`; it is `create_unknown` only when the host does not answer that close either; a client keeps that request's idempotency key and asks the person to check the session list before trying again. A create forwarded to a paired host that never answered is unknown in the same way; it returns HTTP `504` with `{error:{code:"host_outcome_unknown",message}}`. Creation without a durable intent returns `{ok:false,status:"storage_failed",code:"create_storage_failed",retryable:false,session,error}`. None of these is an accepted receipt, and `error` is always a message string. A launcher that started a session Agenthail could not fully record (no location, or a registry write failed) returns HTTP `202` `{ok:true,status:"submitted",accepted:true,retryable:false,launcher,warning}`: the session runs in its terminal and discovery registers it, and `warning` says what was not kept, such as a name that did not bind. Every client shows that warning. CLI fork, queue and lifecycle successes print JSON even without `--json`. With `--json`, operation failures also emit a JSON error object on stdout and return a nonzero exit status; the CLI writes its diagnostic to stderr.
 

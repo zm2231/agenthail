@@ -47,7 +47,7 @@ func (c *Codex) SendWithOptions(ctx context.Context, sess *surface.Session, mess
 		"input":    codexUserInput(message, options.Images),
 	}
 	setCodexClientMessageID(ctx, params)
-	if err := applyCodexTurnOptions(options.Model, options.TurnOptions, params); err != nil {
+	if err := applyCodexTurnOptions(c.routedModel(sess.ID, options.Model), options.TurnOptions, params); err != nil {
 		return nil, surface.DeliveryUnavailable(err)
 	}
 	delivered := c.withTurnContext(ctx, conn, *sess, params)

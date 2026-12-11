@@ -191,3 +191,9 @@ func fullest(accounts []Account, now time.Time) (Account, bool) {
 	}
 	return best, found
 }
+
+// fable counts the per-model week, which only a Fable model draws on.
+func HasRoom(account Account, now time.Time, fable bool) bool {
+	_, full := Full([]Account{account}, now, fable)
+	return account.Status == StatusActive && !full
+}

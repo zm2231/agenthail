@@ -324,6 +324,7 @@ func New(reg *registry.Registry, surfaces []surface.Surface) *Daemon {
 			opener.OpensConversations(d.openedWithoutMCP)
 		}
 	}
+	d.routeAccounts(surfaces)
 	d.sources.prompts = d.backfillPrompt
 	d.sources.nativeQueueChanged = func(sessionID string) { d.publishNativeQueueChanged(sessionID, "codex") }
 	d.sources.hookCaptured = d.holdsUncheckedHookCapture

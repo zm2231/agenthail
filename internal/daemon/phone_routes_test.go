@@ -161,6 +161,7 @@ var phoneProbes = map[string][]phoneProbe{
 	"/api/v1/session-metadata":                  {{method: http.MethodGet, path: "/api/v1/session-metadata?id=missing"}},
 	"/api/v1/session-moves":                     {{method: http.MethodPost, path: "/api/v1/session-moves", body: `{}`}},
 	"/api/v1/session-options":                   {{method: http.MethodGet, path: "/api/v1/session-options?surface=claude"}},
+	"/api/v1/session-settings":                  {{method: http.MethodGet, path: "/api/v1/session-settings?id=x"}},
 	"/api/v1/session-options/claude-pick":       {{method: http.MethodGet, path: "/api/v1/session-options/claude-pick"}},
 	"/api/v1/session-options/claude-usage":      {{method: http.MethodGet, path: "/api/v1/session-options/claude-usage?root=x"}},
 	"/api/v1/session-stream":                    {{method: http.MethodGet, path: "/api/v1/session-stream?id=missing"}},

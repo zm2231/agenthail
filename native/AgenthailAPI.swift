@@ -188,6 +188,18 @@ final class AgenthailAPI: @unchecked Sendable {
         return try await get(path)
     }
 
+    func sessionAccount(id: String) async throws -> SessionAccountReading {
+        var components = URLComponents()
+        components.path = "/api/v1/session-settings"
+        components.queryItems = [URLQueryItem(name: "id", value: id)]
+        guard let path = components.string else { throw AgenthailAPIError.invalidResponse }
+        return try await get(path)
+    }
+
+    func setSessionAccount(sessionID: String, account: String) async throws {
+        let _: EmptyResponse = try await post("/api/v1/actions", body: ["action": "session-account", "sessionId": sessionID, "account": account])
+    }
+
     func sessionCommands(id: String) async throws -> RuntimeCommands {
         var components = URLComponents()
         components.path = "/api/v1/session-commands"
@@ -614,8 +626,8 @@ final class AgenthailAPI: @unchecked Sendable {
     }
 
 
-    func setMoveAfterLimit(_ enabled: Bool) async throws {
-        let _: EmptyResponse = try await request("/api/v1/settings", method: "POST", body: ["action": "move-after-limit", "moveAfterLimit": enabled])
+    func setSwitchAfterLimit(_ enabled: Bool) async throws {
+        let _: EmptyResponse = try await request("/api/v1/settings", method: "POST", body: ["action": "switch-after-limit", "switchAfterLimit": enabled])
     }
 
     func updateSettings(action: String) async throws {
@@ -784,8 +796,8 @@ final class AgenthailAPI: @unchecked Sendable {
         return response.result
     }
 
-    func moveToAccount(sessionID: String, root: String) async throws {
-        let _: EmptyResponse = try await post("/api/v1/actions", body: ["action": "limit-move", "sessionId": sessionID, "configRoot": root])
+    func switchAccount(sessionID: String, account: String) async throws {
+        let _: EmptyResponse = try await post("/api/v1/actions", body: ["action": "limit-switch", "sessionId": sessionID, "account": account])
     }
 
     func requests(sessionID: String) async throws -> SessionRequests {
@@ -837,6 +849,12 @@ final class AgenthailAPI: @unchecked Sendable {
 
     func projectSetting(projectID: String, setting: String, value: String) async throws {
         let _: EmptyResponse = try await projectRequest(["action": "project-setting", "projectId": projectID, "setting": setting, "value": value])
+    }
+
+    func setProjectAccount(projectID: String, surface: String, account: String, proxy: String?) async throws {
+        var body: [String: Any] = ["action": "project-setting", "projectId": projectID, "setting": "accounts", "surface": surface, "value": account]
+        if let proxy, !proxy.isEmpty { body["proxy"] = proxy }
+        let _: EmptyResponse = try await projectRequest(body)
     }
 
     func addProject(path: String, title: String? = nil, host: String? = nil) async throws -> (project: ProjectIdentity?, created: Bool) {

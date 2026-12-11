@@ -197,7 +197,7 @@ func (c *Claude) StartSession(ctx context.Context, options surface.SessionStartO
 	opened, err := c.hostOpen(ctx, claudehost.OpenRequest{
 		SessionID: id, Cwd: options.Cwd, Model: options.Model, PermissionMode: options.PermissionMode,
 		Effort: options.Effort, Agent: options.Agent, Name: options.Name,
-		ConfigDir: root,
+		ConfigDir: root, ModelPrefix: c.StartModelPrefix(options),
 	})
 	if err != nil {
 		failure := claudeHostDeliveryError(fmt.Errorf("Claude creation: %w", err))

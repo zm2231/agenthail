@@ -564,45 +564,47 @@ A move that succeeds releases the session's usage-limit stop, if it is
 still waiting, with the resume notice, so the session continues at once
 under its new root.
 
-### Moving at a usage limit
+### Switching accounts at a usage limit
 
-While a limit stop waits and the host has two or more roots, the dashboard
-projection's `limitResume.moveTo{root, account, reason}` names a target. The
-first root behind an account proxy with room for the session comes first
-(reason `the <proxy> proxy has room`), skipping the stop's own root and any
-other root through the same proxy, which reach the same accounts; otherwise `claudepick.MoveTarget` chooses from
-the cached usage readings: a claude.ai root other than the stop's, with a
-reading, under 90% of its session and week, the least loaded first. API-key,
-signed-out and unread roots are never offered. The offers are computed for
-every waiting stop at once and kept five seconds, or until a stop changes.
+A usage limit never moves a session to another config root: a root carries
+its own CLAUDE.md, memory, settings, hooks and plugins. It switches the
+session's proxy account instead (see [session operations](session-operations.md)
+for the account pin itself), and the root stays where it is.
 
-A proxy has room when the proxy itself would route new work for the session
-now: `proxyacct.Full` is false and `proxyacct.Pick` names a Claude account,
-both from the proxy's cached accounts (`proxyUsage.cached`, a minute old at
-most) and with the per-model week counted only for a Fable model, as the
-proxy does. Agenthail reads the proxy and never writes to it: it sets no
-preference and releases no session pinned to an account.
+While a limit stop waits on a session whose config root (Claude) or Codex
+home routes through an account proxy, the dashboard projection's
+`limitResume.switchTo{account, label, reason}` names another account of that
+proxy for the session's provider, skipping the account it is on. The proxy
+has room when it would route new work for the session now: `proxyacct.Full`
+is false for the other accounts and `proxyacct.Pick` names one, both from the
+proxy's cached accounts (`proxyUsage.cached`, a minute old at most) and with
+the per-model week counted only for a Fable model, as the proxy does. The
+offers are computed for every waiting stop at once and kept five seconds, or
+until a stop changes. A directly signed-in root has no offer.
 
-The `limit-move` action (`configRoot` optional, defaulting to the offer)
-runs the move above. It refuses a session whose stop is not waiting, and a
-`configRoot` behind a proxy that has no room for the session now;
-`agenthail move --root` moves there regardless. It claims the waiting stop
-first; while the claim holds, `limit-resume` on that session is refused, and
-a stop whose reset passes is let go only after the move finishes.
+The `limit-switch` action (`account` optional, defaulting to the offer) pins
+the session to that account through `session-account` and releases the stop
+with the resume notice. It refuses a session whose stop is not waiting
+(`switch_refused`), one already switching (`switch_busy`), a session with no
+offer and no named account, and `auto`. It claims the waiting stop first;
+while the claim holds, `limit-resume` on that session is refused, and a stop
+whose reset passes is let go only after the switch finishes.
 
 The stop pass also acts on its own, once per stop, for a session the Claude
-host runs (see [session operations](session-operations.md)). A stop that is
-still waiting, on a directly signed-in root, with `moveAfterLimit` on (the
-default, in `dashboard.json`, the `move-after-limit` settings action and both
-apps' settings), for a session that is no coordinator and whose own reset is
-at least 15 minutes away or unknown, moves to the first proxy root with room,
-logged as `move <session> from <root> to <root>: its usage limit stopped it
-and the <proxy> proxy has room`. The move runs in the background under the
-same claim as `limit-move`, and releases the stop with the resume notice when
-it lands. Otherwise the stop waits for its reset. A session is never moved to
-another directly signed-in root on its own, and a terminal session or a
-coordinator is never moved. A move that fails counts as the stop's attempt,
-so each stop is moved on its own at most once.
+host runs that is on a named account, its own pin or its project's default. A stop that is still waiting,
+with `switchAfterLimit` on (the default, in `dashboard.json`, the
+`switch-after-limit` settings action and both apps' settings), whose own
+reset is at least 15 minutes away or unknown, switches to the offered
+account, logged as `switch <session> to <account>: its usage limit stopped it
+and that account has room`. The switch runs in the background under the same
+claim as `limit-switch`. The switch pins the session itself to the new
+account and leaves the project's default as it was. A session on Automatic is
+left to the proxy, which already routes around a limited account. A switch that fails counts as the
+stop's attempt, so each stop is switched on its own at most once.
+
+Moving a session to another root stays its own action (`agenthail move
+--root`, and the inspector's root move): it changes the session's setup, not
+only its account, and drops an account pin the new root cannot route.
 
 The projection's `limitResume.resetsAt` is the reset the stop's own refusal
 named; a stop whose refusal named none shows none. Each pass, and each

@@ -46,6 +46,7 @@ type moveManifest struct {
 	Origin         *moveOrigin         `json:"origin,omitempty"`
 	registry.MoveCarry
 	ClaudeProject *moveClaudeProject `json:"claudeProject,omitempty"`
+	Account       *moveAccount       `json:"account,omitempty"`
 	HandoverSeq   uint64             `json:"handoverSeq,omitempty"`
 	Handovers     []hosts.Handover   `json:"handovers,omitempty"`
 }
@@ -249,6 +250,9 @@ func (d *Daemon) moveSession(ctx context.Context, request sessionMoveRequest) (r
 	manifest := moveManifest{HandoverSeq: handovers + 1, Handovers: hosts.TrimHandovers(chain), ID: moveID, Conversation: session.ID, SourceHost: d.hostIdentity().ID, Surface: session.Surface, Checkout: checkout, Alias: alias, PinnedAt: pinnedAt, Title: out.Title, Model: out.Model, PermissionMode: out.PermissionMode, Size: out.Size, SHA256: out.SHA256, PartsSize: out.PartsSize, State: out.State, Root: request.Root, Origin: origin, MoveCarry: carry}
 	if len(out.ProjectSettings) > 0 {
 		manifest.ClaudeProject = &moveClaudeProject{Settings: out.ProjectSettings, WithoutCredentials: out.SettingsWithoutCredentials}
+	}
+	if manifest.Account, err = d.movingAccount(session.ID); err != nil {
+		return sessionMoveResult{}, err
 	}
 	encoded, err := json.Marshal(manifest)
 	if err != nil {
@@ -1192,6 +1196,7 @@ func (d *Daemon) apiMoveTransferHandler(w http.ResponseWriter, r *http.Request) 
 	}
 	taken = true
 	_ = d.Registry.RecordHistory(registry.HistoryEntry{Kind: "session-operation", SessionID: session.ID, Result: "moved here from " + requestingHostName(r.Context())})
+	d.takeMovedAccount(ctx, session, manifest.Account)
 	d.invalidateDashboard()
 	d.requestCatalogDiscovery()
 	writeDashboardJSON(w, http.StatusOK, d.resumedMove(move, session))

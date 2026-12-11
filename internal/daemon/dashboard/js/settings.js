@@ -53,7 +53,7 @@ export function renderSettings() {
   const { dashboard, remoteAccess } = app.settings;
   $("#settings-codex-hours").value = String(dashboard.codexRecentHours);
   $("#settings-busy-delivery").value = String(dashboard.busyDelivery || "queue");
-  $("#settings-move-after-limit").checked = dashboard.moveAfterLimit !== false;
+  $("#settings-switch-after-limit").checked = dashboard.switchAfterLimit !== false;
   renderClaudeDefaultRoot(app.settings.claudeDefaultRoot, app.settings.claudeRoots || []);
   renderAgents(app.settings.agents || []);
   $("#settings-listener").textContent = dashboard.listen;
