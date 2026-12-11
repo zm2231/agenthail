@@ -273,6 +273,9 @@ type dashboardProject struct {
 	WorktreeBase   string                 `json:"worktreeBase,omitempty"`
 	WorktreePrefix string                 `json:"worktreePrefix,omitempty"`
 	Rules          *dashboardProjectRules `json:"rules,omitempty"`
+	// Accounts is the proxy account each surface's sessions in the project
+	// start on, by surface.
+	Accounts map[string]registry.AccountPin `json:"accounts,omitempty"`
 }
 
 // dashboardProjectCoordinator is one host's coordinator of a project.
@@ -573,7 +576,7 @@ func (d *Daemon) doProjectAction(ctx context.Context, p principal, request proje
 	case "project-unlink":
 		return d.doProjectUnlink(request)
 	case "project-setting":
-		return d.doProjectSetting(p, request)
+		return d.doProjectSetting(ctx, p, request)
 	case "project-remove", "project-archive", "project-unarchive", "project-rename":
 	default:
 		return actionResult{}, invalidRequest("unknown project action")
@@ -692,6 +695,8 @@ type projectRequest struct {
 	Survivor    string
 	Setting     string
 	Value       string
+	Surface     string
+	Proxy       string
 	Host        string
 	Join        string
 	JoinKey     string

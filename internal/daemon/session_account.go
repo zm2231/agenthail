@@ -2,11 +2,14 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/zm2231/agenthail/internal/poll"
@@ -366,4 +369,125 @@ func accountView(choice accountChoice) sessionAccountView {
 		view.Account, view.Label, view.Prefix = choice.Pin.Account, choice.Pin.Label, choice.Pin.Prefix
 	}
 	return view
+}
+
+// sessionAccountSetting is the account a session's requests go to now, where
+// that choice comes from, its project's default, and the accounts of its
+// proxy it can pick, as the proxy last answered.
+type sessionAccountSetting struct {
+	Provider string              `json:"provider"`
+	Proxy    string              `json:"proxy"`
+	Current  sessionAccountView  `json:"current"`
+	Project  *sessionAccountView `json:"project,omitempty"`
+	Options  []accountOption     `json:"options"`
+}
+
+type accountOption struct {
+	Account string `json:"account"`
+	Label   string `json:"label"`
+	Room    bool   `json:"room"`
+}
+
+func (d *Daemon) sessionAccountSetting(session *surface.Session) (*sessionAccountSetting, error) {
+	route := d.sessionAccountRoute(session)
+	if !route.routed() {
+		return nil, nil
+	}
+	current, err := d.sessionAccount(session, route)
+	if err != nil {
+		return nil, err
+	}
+	setting := &sessionAccountSetting{Provider: route.Provider, Proxy: route.Proxy.Name, Current: accountView(current), Options: []accountOption{}}
+	if project, _, err := d.recordedProject(session.ID); err == nil && project != nil {
+		if pin, err := d.projectAccount(project.ID, route); err == nil && pin != nil {
+			view := accountView(accountChoice{Pin: pin, Source: accountFromProject})
+			setting.Project = &view
+		}
+	}
+	now := time.Now()
+	reading := d.proxyUsage.Cached(route.Proxy, now)
+	if reading == nil || reading.Err != nil {
+		return setting, nil
+	}
+	fable := fableModel(session.ConfiguredModel)
+	for _, account := range reading.Accounts {
+		if account.Provider != route.Provider || account.Status == proxyacct.StatusDisabled {
+			continue
+		}
+		_, full := proxyacct.Full([]proxyacct.Account{account}, now, fable)
+		setting.Options = append(setting.Options, accountOption{Account: account.ID, Label: account.Label, Room: account.Status == proxyacct.StatusActive && !full})
+	}
+	return setting, nil
+}
+
+// projectAccountsValue is the project's accounts setting with one provider's
+// default changed: request.Value names an account of the proxy the provider
+// reaches here, "" leaves the provider to the proxy's own pick.
+func (d *Daemon) projectAccountsValue(ctx context.Context, request projectRequest) (string, error) {
+	provider := request.Surface
+	if provider != "claude" && provider != "codex" {
+		return "", invalidRequest("the accounts setting names the surface it is for: claude or codex")
+	}
+	current, err := d.Registry.ProjectSettingValue(request.ProjectID, registry.ProjectSettingAccounts)
+	if err != nil {
+		return "", err
+	}
+	accounts, err := registry.ParseProjectAccounts(current)
+	if err != nil {
+		return "", err
+	}
+	if request.Value == "" {
+		delete(accounts, provider)
+	} else {
+		route, err := d.providerRoute(provider, request.Proxy)
+		if err != nil {
+			return "", err
+		}
+		pin, err := d.accountPin(ctx, route, request.Value)
+		if err != nil {
+			return "", err
+		}
+		accounts[provider] = *pin
+	}
+	if len(accounts) == 0 {
+		return "", nil
+	}
+	encoded, err := json.Marshal(accounts)
+	return string(encoded), err
+}
+
+// providerRoute is the proxy a provider's sessions reach on this host: for
+// Claude, the one proxy its config directories run through, or the one named.
+func (d *Daemon) providerRoute(provider, proxy string) (accountRoute, error) {
+	if provider == "codex" {
+		route := d.codexRoute()
+		if !route.routed() {
+			return route, actionFailed(http.StatusConflict, "account_unroutable", route.Why)
+		}
+		if proxy != "" && proxy != route.Proxy.Name {
+			return route, actionFailed(http.StatusConflict, "account_unroutable", fmt.Sprintf("Codex here reaches the %s proxy, not %s", route.Proxy.Name, proxy))
+		}
+		return route, nil
+	}
+	var names []string
+	for _, root := range d.currentClaudeConfigRoots() {
+		if root.Proxy != "" && !slices.Contains(names, root.Proxy) {
+			names = append(names, root.Proxy)
+		}
+	}
+	switch {
+	case proxy != "" && !slices.Contains(names, proxy):
+		return accountRoute{}, actionFailed(http.StatusConflict, "account_unroutable", fmt.Sprintf("no Claude config directory here runs through the %s proxy", proxy))
+	case proxy == "" && len(names) == 1:
+		proxy = names[0]
+	case proxy == "" && len(names) == 0:
+		return accountRoute{}, actionFailed(http.StatusConflict, "account_unroutable", "no Claude config directory here runs through a proxy")
+	case proxy == "":
+		return accountRoute{}, invalidRequest(fmt.Sprintf("Claude config directories here run through %s; name the proxy", strings.Join(names, ", ")))
+	}
+	config, ok := proxyNamed(d.configuredProxies(), proxy)
+	if !ok {
+		return accountRoute{}, actionFailed(http.StatusConflict, "account_unroutable", fmt.Sprintf("the %s proxy is not configured here", proxy))
+	}
+	return accountRoute{Provider: "claude", Proxy: config}, nil
 }

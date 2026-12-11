@@ -198,3 +198,20 @@ func TestOnlyAPinnedStoppedSessionSwitchesOnItsOwn(t *testing.T) {
 		t.Fatal("the switch moved the session out of its config root")
 	}
 }
+
+func TestAMoveToARootOffTheProxyLeavesTheAccountBehind(t *testing.T) {
+	proxy := accountsProxy(t, 0.10, 0.10, map[string]string{"claude-dev.json": "dev"})
+	node, session, _ := proxySession(t, proxy)
+	if response := postAction(t, node.handler, map[string]any{"action": "session-account", "sessionId": session.ID, "account": "claude-dev.json"}); response.Code != http.StatusOK {
+		t.Fatalf("session-account status=%d body=%s", response.Code, response.Body.String())
+	}
+	if _, err := node.daemon.moveSessionToRoot(context.Background(), sessionMoveRequest{SessionID: session.ID, Root: "work"}); err != nil {
+		t.Fatal(err)
+	}
+	if pin, err := node.reg.SessionAccount(session.ID); err != nil || pin != nil {
+		t.Fatalf("pin=%+v err=%v after a move to a directly signed-in root", pin, err)
+	}
+	if got := hostPrefix(t, node, session.ID); got != "" {
+		t.Fatalf("a session on a directly signed-in root sends prefix %q", got)
+	}
+}

@@ -22,6 +22,11 @@ func (d *Daemon) moveSessionToRoot(ctx context.Context, request sessionMoveReque
 		return sessionMoveResult{}, MoveRefusedError{Reason: fmt.Sprintf("session %s not found", request.SessionID)}
 	}
 	read := *session
+	defer func() {
+		if err == nil {
+			d.dropUnroutedAccountPin(session.ID)
+		}
+	}()
 	if reason, err := d.Registry.SessionMoveRefusal(session.ID, false); err != nil {
 		return sessionMoveResult{}, err
 	} else if reason != "" {

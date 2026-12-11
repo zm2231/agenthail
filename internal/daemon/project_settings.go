@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strings"
@@ -12,7 +13,7 @@ import (
 	"github.com/zm2231/agenthail/internal/registry"
 )
 
-func (d *Daemon) doProjectSetting(p principal, request projectRequest) (actionResult, error) {
+func (d *Daemon) doProjectSetting(ctx context.Context, p principal, request projectRequest) (actionResult, error) {
 	if request.ProjectID == "" {
 		return actionResult{}, invalidRequest("projectId is required")
 	}
@@ -27,9 +28,14 @@ func (d *Daemon) doProjectSetting(p principal, request projectRequest) (actionRe
 		return actionResult{}, actionFailed(http.StatusConflict, "project_linked", fmt.Sprintf("%s is linked into %s, whose settings it follows; set it there", projectresolve.ProjectIDName(link.Joined, records), projectresolve.ProjectIDName(link.Survivor, records)))
 	}
 	value, changedBy := request.Value, ""
-	if request.Setting == registry.ProjectSettingRules {
+	switch request.Setting {
+	case registry.ProjectSettingRules:
 		value = strings.TrimSpace(value)
 		changedBy = d.rulesSetter(p, request)
+	case registry.ProjectSettingAccounts:
+		if value, err = d.projectAccountsValue(ctx, request); err != nil {
+			return actionResult{}, err
+		}
 	}
 	setting, err := d.Registry.SetProjectSetting(request.ProjectID, request.Setting, value, changedBy)
 	if err != nil {
@@ -126,6 +132,9 @@ func setProjectSettings(projects []dashboardProject, settings []registry.Project
 		projects[i].WorktreeBase = values[[2]string{projects[i].ID, registry.ProjectSettingWorktreeBase}]
 		projects[i].WorktreePrefix = values[[2]string{projects[i].ID, registry.ProjectSettingWorktreePrefix}]
 		projects[i].Rules = rules[projects[i].ID]
+		if accounts, err := registry.ParseProjectAccounts(values[[2]string{projects[i].ID, registry.ProjectSettingAccounts}]); err == nil && len(accounts) > 0 {
+			projects[i].Accounts = accounts
+		}
 	}
 }
 
