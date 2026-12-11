@@ -12,6 +12,9 @@ type Proxy interface {
 	SetPreference(ctx context.Context, account string, preference float64) error
 	ReleaseSessions(ctx context.Context, account string) error
 	SetDisabled(ctx context.Context, account string, disabled bool) error
+	Prefix(ctx context.Context, account string) (string, error)
+	SetPrefix(ctx context.Context, account, prefix string) error
+	ForcesPrefix(ctx context.Context) (bool, error)
 }
 
 const (
