@@ -3,16 +3,18 @@ package cli
 const ledgerHelp = `Intent ledger (agenthail ledger <command>; agenthail ledger help prints this):
 
  Every command:
-  ledger <command> [--project <key>] [--from <session>] [--json]
+  ledger <command> [--project <project>] [--from <session>] [--json]
                                  --json prints JSON. --project reads or writes another project's ledger, on
                                  every command but asks, ask, words, goals, questions, enable, disable and
-                                 check-report. --from acts as another session, on the commands that write,
+                                 check-report. It takes the project's name or id, as agenthail project list
+                                 shows them, or its ledger key (repo:<host>/<owner>/<repo>, project:<id>);
+                                 one that names no ledger is refused. --from acts as another session, on the commands that write,
                                  on status, and for --mine on list and search
 
  Work items (each is also "ledger work <command>"; an <item_id> can be an imported item's td id):
   ledger list | ledger work | ledger search <words>... [--all] [--state <s,...>] [--type <t,...>]
       [--priority <P0,...>] [--label <l>]... [--assignee <session> | --mine] [--clause <id>] [--found]
-      [--parent <id>] [--sort id|priority|created|updated] [--limit <n>] [--project <key>] [--from <session>] [--json]
+      [--parent <id>] [--sort id|priority|created|updated] [--limit <n>] [--project <project>] [--from <session>] [--json]
                                  List unfinished work items, or with search those with every word in their id,
                                  td id, text, description, acceptance, labels, comments or logs, in any state
                                  but deleted; --all adds done and closed ones, and every --label must match.
@@ -103,7 +105,7 @@ const ledgerHelp = `Intent ledger (agenthail ledger <command>; agenthail ledger 
   ledger delete <item_id> [--reason "..."] | ledger restore <item_id> [--reason "..."]
                                  Hide an item from every list, or bring it back
   ledger dep <item_id> --on <item_id> [--remove] | ledger work undep <item_id> --on <item_id>
-             [--project <key>] [--from <session>] [--json]
+             [--project <project>] [--from <session>] [--json]
                                  Record that one item waits on another, or that it no longer does.
                                  A parent waits on its children too: it is not ready, and cannot be
                                  submitted, approved, closed or deleted, while one is unfinished
@@ -167,7 +169,7 @@ const ledgerHelp = `Intent ledger (agenthail ledger <command>; agenthail ledger 
   ledger disable [@session]      Capture nothing in this project, or take back a session's grant
   ledger owner [<host>]          Keep this project's ledger on a paired host, which then plans every write and
                                  syncs its log back; without a host, show the owner, sync cursor and replay backlog
-  ledger import td [<path>] [--all] [--dry-run] [--project <key>] [--from <session>] [--json]
+  ledger import td [<path>] [--all] [--dry-run] [--project <project>] [--from <session>] [--json]
                                  Bring a td database's open issues over as found work, with their comments,
                                  logs, handoffs, reviews and dependencies; --all adds closed ones as done.
                                  The default path is .todos/issues.db here or above. Running it again skips

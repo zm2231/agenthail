@@ -356,7 +356,7 @@ On every pull, the owner sends a digest of its log through the laptop's new curs
 To check by hand, run on each host:
 
 ```
-agenthail ledger digest [--project <key>] [--through <owner position>]
+agenthail ledger digest [--project <project>] [--through <owner position>]
 ```
 
 It prints the number of events and a sha256 through an owner position. The default is the sync cursor on a replica, and the end of the log on the owner. Run it with the same `--through` on both hosts; equal digests mean equal logs.
@@ -381,7 +381,7 @@ GET /api/v1/ledger?projectKey=<key>&view=words&id=<utterance ref>&context=2
 GET /api/v1/ledger/events                                   # ledger.changed, one per project when it changes
 ```
 
-- **Projects.** `projectKey` takes a ledger key, or the `id` the snapshot lists a project under (`p-…`, `repo:…`, a checkout's local id), on this route and every ledger write. The daemon reads an id as that project's ledger, which is not always its repository key: an added project's ledger stays under `project:<id>` after it gains a repository. Each snapshot project carries that key as `ledgerKey`, and the answer's `projectKey` names it, so match `ledger.changed` events against it.
+- **Projects.** `projectKey` takes a ledger key, the `id` the snapshot lists a project under (`p-…`, `repo:…`, a checkout's local id), or a project's name, on this route, `/api/v1/ledger/g2`, every ledger write, and as `project` on `/api/v1/ledger/search`, as the CLI's `--project` does. A name several projects share is refused with `400 ambiguous_project` and their ids; a project that keeps no ledger, and a key no project or ledger answers to, are refused with `404` and the forms `projectKey` takes, never read as an empty ledger. The daemon reads an id as that project's ledger, which is not always its repository key: an added project's ledger stays under `project:<id>` after it gains a repository. Each snapshot project carries that key as `ledgerKey`, and the answer's `projectKey` names it, so match `ledger.changed` events against it.
 - **Views.** `view` is one of:
   - `board`, the default: capture state, sync state, counts, parked work by kind with how many can come back (`backlog`), the first page of goals, and the newest five provisional words with their total (`provisional`), how many messages were filed automatically and overridden (`autoFiled`), and, when a sorter is configured, its health (`sorter`);
   - one list, paged: `goals`, `asks`, `decisions`, `questions` or `work`;

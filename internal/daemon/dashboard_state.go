@@ -356,7 +356,7 @@ func (d *Daemon) dashboardState(ctx context.Context, pageRequest ...registry.Cat
 		state.Projects = catalogProjects(state.Sessions, held, projectRecords, coordinators, keptApart, links, view.archive.Projects, d.localHost(), d.coordinatorHostRef, d.catalogIdentities.RootHistory, d.hearingLead)
 		setProjectSettings(state.Projects, settings, d.hostNames())
 		for index := range state.Projects {
-			if state.Projects[index].LedgerKey, _, err = ledgerKeys.of(state.Projects[index].ID); err != nil {
+			if state.Projects[index].LedgerKey, _, err = ledgerKeys.Of(state.Projects[index].ID); err != nil {
 				return dashboardState{}, fmt.Errorf("read the ledger of %s: %w", state.Projects[index].ID, err)
 			}
 		}
