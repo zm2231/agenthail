@@ -37,6 +37,7 @@ type Codex struct {
 	loadedThreads   map[string]map[string]bool
 	terminals       codexTerminals
 	surface.MCPAttachment
+	surface.AccountRouting
 	codexConfigAttachment
 	turnContextAttachment
 	subscriptions codexSubscriptions

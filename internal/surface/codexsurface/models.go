@@ -15,7 +15,8 @@ func (c *Codex) Model(ctx context.Context, sess *surface.Session, name string) (
 			return "", err
 		}
 		defer client.Close()
-		return codexThreadModel(ctx, client, sess.ID)
+		model, err := codexThreadModel(ctx, client, sess.ID)
+		return c.bareModel(sess.ID, model), err
 	}
 	change, err := c.SetModel(ctx, sess, name)
 	if err != nil {

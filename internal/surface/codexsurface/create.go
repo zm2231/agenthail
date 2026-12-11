@@ -1,6 +1,7 @@
 package codexsurface
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -113,6 +114,14 @@ func (c *Codex) startSessionOnTransport(ctx context.Context, client codexClient,
 	if threadID == "" {
 		return nil, nil, fmt.Errorf("thread/start returned no thread id")
 	}
+	model := options.Model
+	if options.ModelPrefix != "" {
+		model = cmp.Or(model, transcript.String(thread, "model"), transcript.String(result, "model"))
+		if model == "" {
+			return nil, nil, fmt.Errorf("thread/start named no model to send through the account with prefix %s", options.ModelPrefix)
+		}
+		model = options.ModelPrefix + "/" + model
+	}
 	session := &surface.Session{
 		ID:         threadID,
 		Surface:    surface.KindCodex,
@@ -135,10 +144,10 @@ func (c *Codex) startSessionOnTransport(ctx context.Context, client codexClient,
 		"input":    []map[string]any{{"type": "text", "text": message}},
 	}
 	setCodexClientMessageID(ctx, turnParams)
-	if err := applyCodexTurnOptions(options.Model, options.TurnOptions, turnParams); err != nil {
+	if err := applyCodexTurnOptions(model, options.TurnOptions, turnParams); err != nil {
 		return session, nil, err
 	}
-	if err := applyCodexLaunchSettings(ctx, client, session, options.Model, options.LaunchSettings, turnParams); err != nil {
+	if err := applyCodexLaunchSettings(ctx, client, session, model, options.LaunchSettings, turnParams); err != nil {
 		return session, nil, err
 	}
 	delivered := c.withTurnContext(ctx, client, *session, turnParams)

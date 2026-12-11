@@ -30,9 +30,9 @@ func (a *AccountRouting) ModelPrefix(sessionID string) string {
 	return prefix(sessionID)
 }
 
-// AccountSwitcher moves a running session's requests to the account its
-// prefix names from its next request; a session no process holds takes it at
-// its next open.
+// AccountSwitcher moves a session's requests from the account prefix from
+// names to the one ModelPrefix answers now, to, from its next request; ""
+// is the proxy's own pick.
 type AccountSwitcher interface {
-	SwitchAccount(ctx context.Context, sess *Session, prefix string) error
+	SwitchAccount(ctx context.Context, sess *Session, from, to string) error
 }
