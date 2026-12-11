@@ -235,3 +235,59 @@ func TestAMovedSessionKeepsItsAccountOnlyWhereItReachesTheSameProxy(t *testing.T
 		t.Fatalf("the moved session sends prefix %q", got)
 	}
 }
+
+func TestASessionPinOutranksItsProjectsAccountWhichOutranksAutomatic(t *testing.T) {
+	proxy := accountsProxy(t, 0.10, 0.10, map[string]string{"claude-dev.json": "dev", "claude-team.json": "team"})
+	node, session, _ := proxySession(t, proxy)
+	testkit.Git(t, session.Cwd, "init", "-q")
+	testkit.Git(t, session.Cwd, "remote", "add", "origin", "https://github.com/example/storyboard.git")
+	settleCatalog(node.daemon)
+	project, _, err := node.daemon.recordedProject(session.ID)
+	if err != nil || project == nil {
+		t.Fatalf("project=%v err=%v", project, err)
+	}
+	account := func() map[string]any {
+		t.Helper()
+		view, _ := serveSessionSettings(t, node.daemon, session.ID)["account"].(map[string]any)
+		current, _ := view["current"].(map[string]any)
+		return current
+	}
+	if current := account(); current["account"] != nil {
+		t.Fatalf("an unpinned session in a project without a default shows %v", current)
+	}
+
+	response := postAction(t, node.handler, map[string]any{"action": "project-setting", "projectId": project.ID, "setting": "accounts", "surface": "claude", "value": "claude-team.json"})
+	if response.Code != http.StatusOK {
+		t.Fatalf("project-setting status=%d body=%s", response.Code, response.Body.String())
+	}
+	if current := account(); current["account"] != "claude-team.json" || current["source"] != "project" {
+		t.Fatalf("with a project default the session shows %v", current)
+	}
+
+	response = postAction(t, node.handler, map[string]any{"action": "session-account", "sessionId": session.ID, "account": "claude-dev.json"})
+	if response.Code != http.StatusOK {
+		t.Fatalf("session-account status=%d body=%s", response.Code, response.Body.String())
+	}
+	if current := account(); current["account"] != "claude-dev.json" || current["source"] != "session" {
+		t.Fatalf("with a session pin the session shows %v", current)
+	}
+
+	response = postAction(t, node.handler, map[string]any{"action": "session-account", "sessionId": session.ID, "account": "auto"})
+	if response.Code != http.StatusOK {
+		t.Fatalf("session-account auto status=%d body=%s", response.Code, response.Body.String())
+	}
+	if current := account(); current["account"] != nil || current["source"] != "session" || hostPrefix(t, node, session.ID) != "" {
+		t.Fatalf("a session pinned to Automatic shows %v and sends prefix %q", current, hostPrefix(t, node, session.ID))
+	}
+
+	response = postAction(t, node.handler, map[string]any{"action": "session-account", "sessionId": session.ID, "account": ""})
+	if response.Code != http.StatusOK {
+		t.Fatalf("session-account follow status=%d body=%s", response.Code, response.Body.String())
+	}
+	if current := account(); current["account"] != "claude-team.json" || hostPrefix(t, node, session.ID) != "team" {
+		t.Fatalf("a session following its project shows %v and sends prefix %q", current, hostPrefix(t, node, session.ID))
+	}
+	if prefix := node.daemon.startModelPrefix(surface.KindClaude, surface.SessionStartOptions{Cwd: session.Cwd, ConfigRoot: "pool"}); prefix != "team" {
+		t.Fatalf("a new session in the project starts on prefix %q", prefix)
+	}
+}
