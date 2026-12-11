@@ -68,7 +68,8 @@ func (a *App) cmdMove(args []string) (moveErr error) {
 	if err != nil {
 		return err
 	}
-	data, status, err := api.call(ctx, http.MethodPost, "/api/v1/session-moves", nil, map[string]any{"sessionId": session.ID, "host": host, "root": root, "stopTerminal": hasFlag(args, "--stop-terminal"), "waitSeconds": int(wait / time.Second)}, nil)
+	fromItself := a.callerSessionID() == session.ID
+	data, status, err := api.call(ctx, http.MethodPost, "/api/v1/session-moves", nil, map[string]any{"sessionId": session.ID, "host": host, "root": root, "stopTerminal": hasFlag(args, "--stop-terminal"), "waitSeconds": int(wait / time.Second), "fromItself": fromItself}, nil)
 	if err != nil && len(data) == 0 {
 		var answer struct {
 			Error string `json:"error"`
@@ -81,13 +82,18 @@ func (a *App) cmdMove(args []string) (moveErr error) {
 	if jsonOut {
 		answered = true
 		_, writeErr := os.Stdout.Write(append(data, '\n'))
-		if status != http.StatusOK {
+		var accepted struct {
+			Pending bool `json:"pending"`
+		}
+		_ = json.Unmarshal(data, &accepted)
+		if status != http.StatusOK && !accepted.Pending {
 			return errMoveNotDone
 		}
 		return writeErr
 	}
 	var answer struct {
 		OK      bool   `json:"ok"`
+		Pending bool   `json:"pending"`
 		Unknown bool   `json:"unknown"`
 		Error   string `json:"error"`
 		Result  struct {
@@ -112,6 +118,16 @@ func (a *App) cmdMove(args []string) (moveErr error) {
 		label = session.Name + " (" + session.ID + ")"
 	}
 	switch {
+	case answer.OK && answer.Pending:
+		where := "account " + root
+		if host != "" {
+			where = host
+			if root != "" {
+				where += " (account " + root + ")"
+			}
+		}
+		fmt.Printf("%s moves to %s once this turn ends; agenthail move list shows the move, and agenthail history %s says if it did not happen\n", label, where, session.ID)
+		return nil
 	case answer.OK:
 		if answer.Result.Stopped != "" {
 			fmt.Printf("stopped the %s that held %s\n", answer.Result.Stopped, label)

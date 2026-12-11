@@ -4,12 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/tidwall/gjson"
+	"github.com/zm2231/agenthail/internal/claudehost"
 	"github.com/zm2231/agenthail/internal/claudehost/claudehosttest"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
@@ -100,6 +104,45 @@ func TestAnIdleSessionMovesToAnotherAccountOnItsHostWithItsProjectConfig(t *test
 	if reason, _ := node.reg.SessionMoveRefusal(session.ID, false); reason != "" {
 		t.Fatalf("a finished move still holds the session: %s", reason)
 	}
+}
+
+func TestASessionMovingItselfIsAnsweredDuringItsTurnAndMovesWhenTheTurnEnds(t *testing.T) {
+	node, second, _ := rootMoveNode(t)
+	session := startMovable(t, node)
+	release := filepath.Join(t.TempDir(), "release")
+	client := claudehost.NewClient(node.host.Home)
+	if _, err := client.Send(context.Background(), claudehost.SendRequest{SessionID: session.ID, UUID: uuid.NewString(), Text: "WAIT " + release}); err != nil {
+		t.Fatal(err)
+	}
+	testkit.Eventually(t, "the turn to start", 15*time.Second, func() bool { return hostState(t, client, session.ID) == "busy" })
+
+	answered := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		answered <- node.request(t, http.MethodPost, "/api/v1/session-moves", map[string]any{"sessionId": session.ID, "root": "work", "waitSeconds": 600, "fromItself": true})
+	}()
+	select {
+	case response := <-answered:
+		if response.Code != http.StatusAccepted || !strings.Contains(response.Body.String(), `"pending":true`) {
+			t.Fatalf("status=%d body=%s", response.Code, response.Body)
+		}
+	case <-time.After(10 * time.Second):
+		_ = os.WriteFile(release, nil, 0600)
+		t.Fatal("the move answered only after the turn that asked for it")
+	}
+	if transcriptUnder(second, session.ID) != "" {
+		t.Fatal("the session moved while its turn ran")
+	}
+
+	if err := os.WriteFile(release, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	testkit.Eventually(t, "the session to move once its turn ended", 20*time.Second, func() bool {
+		return transcriptUnder(second, session.ID) != ""
+	})
+	testkit.Eventually(t, "the move to finish", 10*time.Second, func() bool {
+		moves, err := node.reg.SessionMoves(false)
+		return err == nil && len(moves) == 1 && moves[0].State == registry.MoveDone
+	})
 }
 
 func TestACoordinatorMovesToAnotherAccountKeepingItsRoleChannelsAndRelays(t *testing.T) {

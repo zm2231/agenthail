@@ -145,7 +145,13 @@ type sessionMoveRequest struct {
 	StopTerminal bool   `json:"stopTerminal,omitempty"`
 	WaitSeconds  int    `json:"waitSeconds,omitempty"`
 	Root         string `json:"root,omitempty"`
+	// FromItself is a move the session asked for in its own turn. That turn
+	// lasts until the request answers, so the move cannot run before the
+	// answer: it is answered at once and runs once the turn ends.
+	FromItself bool `json:"fromItself,omitempty"`
 }
+
+const selfMoveWait = 30 * time.Minute
 
 type sessionMoveResult struct {
 	Move                         registry.SessionMove    `json:"move"`
@@ -763,6 +769,17 @@ func (d *Daemon) apiSessionMovesHandler(w http.ResponseWriter, r *http.Request) 
 		if request.Host == "" {
 			move = d.moveSessionToRoot
 		}
+		if request.FromItself {
+			if request.WaitSeconds == 0 {
+				request.WaitSeconds = int(selfMoveWait / time.Second)
+			}
+			if !d.background.start(func(lifetime context.Context) { d.moveAfterTurn(lifetime, move, request) }) {
+				writeAPIError(w, http.StatusServiceUnavailable, "daemon_stopping", "the daemon is stopping")
+				return
+			}
+			writeDashboardJSON(w, http.StatusAccepted, map[string]any{"ok": true, "pending": true})
+			return
+		}
 		result, err := move(context.WithoutCancel(r.Context()), request)
 		var refused MoveRefusedError
 		var unknown MoveUnknownError
@@ -785,6 +802,19 @@ func (d *Daemon) apiSessionMovesHandler(w http.ResponseWriter, r *http.Request) 
 	default:
 		writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "Use GET or POST for this endpoint.")
 	}
+}
+
+func (d *Daemon) moveAfterTurn(ctx context.Context, move func(context.Context, sessionMoveRequest) (sessionMoveResult, error), request sessionMoveRequest) {
+	where := request.Host
+	if request.Root != "" {
+		where = strings.TrimPrefix(where+" account "+request.Root, " ")
+	}
+	if _, err := move(ctx, request); err != nil {
+		d.log.Printf("move of %s to %s, which it asked for itself, did not finish: %s", request.SessionID, where, err)
+		_ = d.Registry.RecordHistory(registry.HistoryEntry{Kind: "session-operation", SessionID: request.SessionID, Result: "did not move to " + where, Error: err.Error()})
+		return
+	}
+	d.log.Printf("moved %s to %s at the end of the turn that asked for it", request.SessionID, where)
 }
 
 // moveIn reads a move in this host holds for the requesting host.
