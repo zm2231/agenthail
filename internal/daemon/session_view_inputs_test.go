@@ -39,7 +39,7 @@ var notSessionViewInputs = map[string]string{
 	"move_dropped_relays":   "relays a move did not take over, read by doctor and the move's answer; the session view reads the delivery_history entry written with them",
 	"alias_reservations":    sessionOnly, "launcher_pending": sessionOnly, "pending_ceilings": sessionOnly, "session_ceilings": sessionOnly,
 	"session_accounts": "a session's pinned proxy account, read when the session opens or the inspector asks for its settings; no session view shows it",
-	"session_context": sessionOnly, "session_rekeys": sessionOnly,
+	"session_context":  sessionOnly, "session_rekeys": sessionOnly,
 	"host_queue_dirty": queueMarks, "idle_compactions": idleAttempts,
 	"schema_migrations":       "the registry's own record of applied migrations; only an open reads it",
 	"message_senders_unknown": "a moved session's cutoff, read only when the journal names who wrote a Codex message; the session view reads the journal row",
