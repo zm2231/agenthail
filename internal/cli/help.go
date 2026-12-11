@@ -25,7 +25,9 @@ Session commands:
   thread <status|stop|resume|logs> <target> [--timeout <duration>] [--json]
                                  Manage a Claude session (logs: claude-bg jobs)
   thread settings <target> [--json]
-                                 Show the model, effort, permission and config root a session runs with
+                                 Show the model, effort, permission, config root and account a session runs with
+  thread account <target> <account id|auto|project> [--json]
+                                 Send a session through one account of its proxy, keeping its config root
   thread <archive|unarchive> <target> [--json]
                                  Stop and hide a session until it is active again
   thread <pin|unpin> <target> [--json]
@@ -65,6 +67,8 @@ Session commands:
                                  Show, set or clear the rules every session in a project is given
   project <worktree-base|worktree-prefix> <name|id|path> <value>|--clear [--json]
                                  Where a project's worktree sessions start, and their branch prefix
+  project account <name|id|path> <claude|codex> <account id>|--clear [--proxy <name>] [--json]
+                                 The proxy account a project's sessions start on and follow
   runs [--json]                  Read verified Claude job and subagent records
   whoami [--json]                Who the calling session is, who it reports to, how it reaches the person
   help agent                    What the calling session can do through Agenthail

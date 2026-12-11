@@ -36,7 +36,16 @@ type threadSettings struct {
 		Source         string `json:"source"`
 	} `json:"permission"`
 	CollaborationMode *threadSettingValue `json:"collaborationMode"`
-	Ceiling           *struct {
+	Account           *struct {
+		Proxy   string            `json:"proxy"`
+		Current threadAccountView `json:"current"`
+		Options []struct {
+			Account string `json:"account"`
+			Label   string `json:"label"`
+			Room    bool   `json:"room"`
+		} `json:"options"`
+	} `json:"account"`
+	Ceiling *struct {
 		Permission string   `json:"permission"`
 		Roots      []string `json:"roots"`
 	} `json:"ceiling"`
@@ -132,6 +141,16 @@ func formatThreadSettings(s threadSettings) string {
 			value += "  [does not exist]"
 		}
 		line("config root", value, claudeRootSourceLabel(r.Source))
+	}
+	if acct := s.Account; acct != nil {
+		line("account", acct.Current.words()+" on proxy "+acct.Proxy, "")
+		for _, option := range acct.Options {
+			room := ""
+			if !option.Room {
+				room = "  [no room]"
+			}
+			fmt.Fprintf(&b, "%-12s   %s  %s%s\n", "", option.Account, option.Label, room)
+		}
 	}
 	if c := s.Ceiling; c != nil {
 		value := c.Permission

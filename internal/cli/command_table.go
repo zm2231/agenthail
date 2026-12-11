@@ -92,6 +92,7 @@ var commandTree = func() map[string]*command {
 		"fork":   cmd("--model= --last-turn= --alias= --from= --timeout= --json --help"),
 		"status": threadLifecycle, "stop": threadLifecycle, "resume": threadLifecycle, "logs": threadLifecycle,
 		"settings": threadMark,
+		"account":  threadMark,
 		"snooze":   cmd("--until= --until-finished --json --help"),
 		"wake":     threadMark,
 		"adopt":    cmd("--wait= --timeout= --stop-terminal --json --help"),
@@ -149,6 +150,7 @@ var commandTree = func() map[string]*command {
 		"link": projectChange, "unlink": projectChange, "mcp": projectChange,
 		"rules":         cmd("--file= --clear --json --help"),
 		"worktree-base": projectWorktreeSetting, "worktree-prefix": projectWorktreeSetting,
+		"account": cmd("--clear --proxy= --json --help"),
 	})
 	lastPage := cmd(readPage + " --full")
 	return map[string]*command{

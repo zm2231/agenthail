@@ -18,7 +18,7 @@ func TestThreadSettingsShowsWhereEachSettingCameFromAndWhatIsUnknown(t *testing.
 	if err := store.SetAlias("builder", "s1"); err != nil {
 		t.Fatal(err)
 	}
-	body := `{"sessionId":"s1","surface":"claude","configRoot":{"name":"work","root":"/home/me/.work/.claude","source":"config","missing":true},"model":{"value":"claude-private","source":"transcript","listed":false},"effort":null,"permission":{"mode":"acceptEdits","source":"transcript"},"ceiling":{"permission":"edits"},"unavailable":{"effort":"only a session the Claude host runs reports its effort"}}`
+	body := `{"sessionId":"s1","surface":"claude","configRoot":{"name":"work","root":"/home/me/.work/.claude","source":"config","missing":true},"model":{"value":"claude-private","source":"transcript","listed":false},"effort":null,"permission":{"mode":"acceptEdits","source":"transcript"},"ceiling":{"permission":"edits"},"account":{"provider":"claude","proxy":"shared","current":{"account":"claude-team.json","label":"team@example.com","prefix":"team","source":"project"},"options":[{"account":"claude-dev.json","label":"dev@example.com","room":false},{"account":"claude-team.json","label":"team@example.com","room":true}]},"unavailable":{"effort":"only a session the Claude host runs reports its effort"}}`
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/v1/session-settings" || r.URL.Query().Get("id") != "s1" {
 			http.NotFound(w, r)
@@ -41,6 +41,8 @@ func TestThreadSettingsShowsWhereEachSettingCameFromAndWhatIsUnknown(t *testing.
 		"permission   acceptEdits  (transcript)",
 		"config root  work  /home/me/.work/.claude  [does not exist]  (from claudeConfigDirs)",
 		"ceiling      edits",
+		"account      team@example.com (project) on proxy shared",
+		"claude-dev.json  dev@example.com  [no room]",
 		"effort       unknown: only a session the Claude host runs reports its effort",
 	} {
 		if !strings.Contains(out, want) {
