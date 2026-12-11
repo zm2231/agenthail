@@ -106,10 +106,10 @@ func (d *Daemon) limitSwitchTarget(view proxyView, sessionID string, now time.Ti
 	return limitSwitch{session: session, route: route, current: current, target: target}, ok
 }
 
-// switchStoppedSessions moves each waiting session pinned to an account on
-// to the account of the same proxy with room, once per stop, newest refusal
-// first. A session on the proxy's own pick is left to the proxy, and its
-// config root never changes.
+// switchStoppedSessions pins each waiting session on a named account, its own
+// or its project's, to another account of the same proxy with room, once per
+// stop. A session on the proxy's own pick is left to the proxy, and its config
+// root never changes.
 func (d *Daemon) switchStoppedSessions(now time.Time) {
 	stops, err := d.Registry.LimitResumes()
 	if err != nil {

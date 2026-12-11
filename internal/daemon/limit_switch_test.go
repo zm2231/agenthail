@@ -173,7 +173,7 @@ func TestAStoppedSessionIsOfferedAnotherAccountOfItsProxyAndSwitchesInPlace(t *t
 	}
 }
 
-func TestOnlyAPinnedStoppedSessionSwitchesOnItsOwn(t *testing.T) {
+func TestAStoppedSessionSwitchesOnItsOwnOnlyOffAutomatic(t *testing.T) {
 	proxy := accountsProxy(t, 0.70, 0.10, map[string]string{"claude-dev.json": "dev", "claude-team.json": "team"})
 	node, session, pool := proxySession(t, proxy)
 	stopAtLimit(t, node, session, pool, "u1", time.Now().Add(-time.Minute))
@@ -289,5 +289,33 @@ func TestASessionPinOutranksItsProjectsAccountWhichOutranksAutomatic(t *testing.
 	}
 	if prefix := node.daemon.startModelPrefix(surface.KindClaude, surface.SessionStartOptions{Cwd: session.Cwd, ConfigRoot: "pool"}); prefix != "team" {
 		t.Fatalf("a new session in the project starts on prefix %q", prefix)
+	}
+}
+
+func TestAStoppedSessionOnItsProjectsAccountSwitchesOnItsOwnAndKeepsItsProject(t *testing.T) {
+	proxy := accountsProxy(t, 0.70, 0.10, map[string]string{"claude-dev.json": "dev", "claude-team.json": "team"})
+	node, session, pool := proxySession(t, proxy)
+	testkit.Git(t, session.Cwd, "init", "-q")
+	testkit.Git(t, session.Cwd, "remote", "add", "origin", "https://github.com/example/storyboard.git")
+	settleCatalog(node.daemon)
+	project, _, err := node.daemon.recordedProject(session.ID)
+	if err != nil || project == nil {
+		t.Fatalf("project=%v err=%v", project, err)
+	}
+	if response := postAction(t, node.handler, map[string]any{"action": "project-setting", "projectId": project.ID, "setting": "accounts", "surface": "claude", "value": "claude-dev.json"}); response.Code != http.StatusOK {
+		t.Fatalf("project-setting status=%d body=%s", response.Code, response.Body.String())
+	}
+	stopAtLimit(t, node, session, pool, "u1", time.Now().Add(-time.Minute))
+	node.daemon.switchStoppedSessions(time.Now())
+	testkit.Eventually(t, "the switch to team", 30*time.Second, func() bool {
+		return limitStopState(t, node, session.ID) == registry.LimitResumeReleased
+	})
+	pin, err := node.reg.SessionAccount(session.ID)
+	if err != nil || pin == nil || pin.Account != "claude-team.json" || hostPrefix(t, node, session.ID) != "team" {
+		t.Fatalf("pin=%+v err=%v prefix=%q, want the session on team", pin, err, hostPrefix(t, node, session.ID))
+	}
+	value, err := node.reg.ProjectSettingValue(project.ID, registry.ProjectSettingAccounts)
+	if err != nil || !strings.Contains(value, "claude-dev.json") {
+		t.Fatalf("the project's account changed to %q (err %v); a session's switch is its own", value, err)
 	}
 }

@@ -33,9 +33,9 @@ type Config struct {
 	CodexRecentHours int                 `json:"codexRecentHours"`
 	BusyDelivery     deliverypolicy.Mode `json:"busyDelivery"`
 	RemoteAccess     RemoteAccess        `json:"remoteAccess"`
-	// SwitchAfterLimit turns off switching a session pinned to a proxy
-	// account that a usage limit stopped to another account of that proxy
-	// when it is false; unset leaves it on.
+	// SwitchAfterLimit turns off switching a session on a named proxy account
+	// that a usage limit stopped to another account of that proxy when it is
+	// false; unset leaves it on.
 	SwitchAfterLimit *bool           `json:"switchAfterLimit,omitempty"`
 	Claude           *ClaudeSettings `json:"claude,omitempty"`
 	// AskRemindMinutes is how long an agent holds an ask or a worker's wait before it is reminded once; unset is 10.
@@ -68,7 +68,7 @@ func (c *Config) SetAgentMode(agent string, mode agentswitch.Mode) {
 	c.AgentModes[agent] = mode
 }
 
-// SwitchesAfterLimit reports whether a session pinned to a proxy account that
+// SwitchesAfterLimit reports whether a session on a named proxy account that
 // a usage limit stopped switches to another account of that proxy with room
 // before its own reset.
 func (c Config) SwitchesAfterLimit() bool {

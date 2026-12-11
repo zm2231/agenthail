@@ -578,14 +578,15 @@ while the claim holds, `limit-resume` on that session is refused, and a stop
 whose reset passes is let go only after the switch finishes.
 
 The stop pass also acts on its own, once per stop, for a session the Claude
-host runs that is already pinned to an account. A stop that is still waiting,
+host runs that is on a named account, its own pin or its project's default. A stop that is still waiting,
 with `switchAfterLimit` on (the default, in `dashboard.json`, the
 `switch-after-limit` settings action and both apps' settings), whose own
 reset is at least 15 minutes away or unknown, switches to the offered
 account, logged as `switch <session> to <account>: its usage limit stopped it
 and that account has room`. The switch runs in the background under the same
-claim as `limit-switch`. A session on Automatic is left to the proxy, which
-already routes around a limited account. A switch that fails counts as the
+claim as `limit-switch`. The switch pins the session itself to the new
+account and leaves the project's default as it was. A session on Automatic is
+left to the proxy, which already routes around a limited account. A switch that fails counts as the
 stop's attempt, so each stop is switched on its own at most once.
 
 Moving a session to another root stays its own action (`agenthail move
