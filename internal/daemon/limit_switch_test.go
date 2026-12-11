@@ -1,50 +1,54 @@
 package daemon
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/zm2231/agenthail/internal/claudehost"
 	"github.com/zm2231/agenthail/internal/proxyacct/proxyaccttest"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
 	"github.com/zm2231/agenthail/internal/testkit"
 )
 
-// sharedProxy serves one Claude account whose session, week and Fable week
-// stand at the given utilizations, each under a 60% ceiling.
-func sharedProxy(t *testing.T, session, week, fableWeek float64) *proxyaccttest.Proxy {
+// accountsProxy serves two Claude accounts, dev and team, whose session
+// windows stand at the given utilizations under a 60% ceiling. A prefix
+// given is the account's already.
+func accountsProxy(t *testing.T, dev, team float64, prefixes map[string]string) *proxyaccttest.Proxy {
 	t.Helper()
 	proxy := proxyaccttest.New(t)
 	now := time.Now().UTC()
-	proxy.Files.Store(fmt.Sprintf(`{"files":[{"name":"claude-pool.json","provider":"claude","email":"pool@example.com","status":"active","quota_ceiling":{"5h":60,"7d":60,"7d_oi":60},
- "quota":{"observed_at":%q,"signals":{"Anthropic-Ratelimit-Unified-5h-Utilization":"%.2f","Anthropic-Ratelimit-Unified-5h-Reset":"%d","Anthropic-Ratelimit-Unified-7d-Utilization":"%.2f","Anthropic-Ratelimit-Unified-7d-Reset":"%d","Anthropic-Ratelimit-Unified-7d_oi-Utilization":"%.2f","Anthropic-Ratelimit-Unified-7d_oi-Reset":"%d"}}}]}`,
-		now.Format(time.RFC3339), session, now.Add(3*time.Hour).Unix(), week, now.Add(50*time.Hour).Unix(), fableWeek, now.Add(50*time.Hour).Unix()))
+	file := func(name, email string, session float64) map[string]any {
+		entry := map[string]any{"name": name, "provider": "claude", "email": email, "status": "active", "quota_ceiling": map[string]float64{"5h": 60, "7d": 60},
+			"quota": map[string]any{"observed_at": now.Format(time.RFC3339), "signals": map[string]string{
+				"Anthropic-Ratelimit-Unified-5h-Utilization": fmt.Sprintf("%.2f", session), "Anthropic-Ratelimit-Unified-5h-Reset": fmt.Sprint(now.Add(3 * time.Hour).Unix()),
+				"Anthropic-Ratelimit-Unified-7d-Utilization": "0.20", "Anthropic-Ratelimit-Unified-7d-Reset": fmt.Sprint(now.Add(50 * time.Hour).Unix()),
+			}}}
+		if prefix := prefixes[name]; prefix != "" {
+			entry["prefix"] = prefix
+		}
+		return entry
+	}
+	encoded, err := json.Marshal(map[string]any{"files": []any{file("claude-dev.json", "dev@example.com", dev), file("claude-team.json", "team@example.com", team)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy.Files.Store(string(encoded))
 	return proxy
 }
 
 func proxyEntry(t *testing.T, proxy *proxyaccttest.Proxy) func(string) string {
-	return namedProxyEntries(t, map[string]*proxyaccttest.Proxy{"shared": proxy})
-}
-
-func namedProxyEntries(t *testing.T, proxies map[string]*proxyaccttest.Proxy) func(string) string {
 	return func(home string) string {
 		key := proxyaccttest.KeyFile(t, home, proxyaccttest.Key, 0o600)
-		var entries []string
-		for name, proxy := range proxies {
-			entries = append(entries, `{"name":"`+name+`","url":"`+proxy.Server.URL+`","management":{"file":"`+key+`"}}`)
-		}
-		return strings.Join(entries, ",")
+		return `{"name":"shared","url":"` + proxy.Server.URL + `","management":{"file":"` + key + `"}}`
 	}
-}
-
-// moveStops runs the move half of a pass over the recorded stops; the full
-// pass would first read the fake transcripts, which hold no refusal.
-func moveStops(d *Daemon, now time.Time) {
-	d.moveStoppedSessions(now)
 }
 
 func awaitProxyReading(t *testing.T, d *Daemon) {
@@ -62,177 +66,135 @@ func awaitProxyReading(t *testing.T, d *Daemon) {
 	}
 }
 
-func TestAStoppedSessionMovesToAProxyWithRoomOnceRatherThanToAnotherAccount(t *testing.T) {
-	proxy := sharedProxy(t, 0.12, 0.30, 0.10)
-	node, second, pool := limitMoveNodeWith(t, "10", proxyEntry(t, proxy))
-	session := startMovable(t, node)
-	primary := filepath.Join(node.host.Home, ".claude")
-	stopAtLimit(t, node, session, primary, "u1", time.Now().Add(-time.Minute))
+// proxySession is a session the Claude host runs in the pool root, which
+// reaches the shared proxy, after an explicit move there.
+func proxySession(t *testing.T, proxy *proxyaccttest.Proxy) (*moveNode, *surface.Session, string) {
+	t.Helper()
+	node, _, pool := limitMoveNodeWith(t, "10", proxyEntry(t, proxy))
+	started := startMovable(t, node)
+	if _, err := node.daemon.moveSessionToRoot(context.Background(), sessionMoveRequest{SessionID: started.ID, Root: "pool"}); err != nil {
+		t.Fatal(err)
+	}
+	session, err := node.reg.Session(started.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	awaitProxyReading(t, node.daemon)
-	readClaudeUsage(t, node.daemon)
-	if offer := node.daemon.limitMoveOffer(session.ID, time.Now()); offer == nil || offer.Root != "pool" {
-		t.Fatalf("offer=%+v, want the proxy root", offer)
+	return node, session, pool
+}
+
+func hostPrefix(t *testing.T, node *moveNode, sessionID string) string {
+	t.Helper()
+	listed, err := claudehost.NewClient(node.host.Home).Session(context.Background(), sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return listed.ModelPrefix
+}
+
+func TestSwitchingASessionsAccountKeepsItsConfigRootAndGivesTheAccountAPrefix(t *testing.T) {
+	proxy := accountsProxy(t, 0.10, 0.10, nil)
+	node, session, pool := proxySession(t, proxy)
+
+	response := postAction(t, node.handler, map[string]any{"action": "session-account", "sessionId": session.ID, "account": "claude-dev.json"})
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"prefix":"dev"`) {
+		t.Fatalf("session-account status=%d body=%s", response.Code, response.Body.String())
+	}
+	if writes := proxy.Writes(); len(writes) != 1 || writes[0] != `fields {"name":"claude-dev.json","prefix":"dev"}` {
+		t.Fatalf("writes=%q", writes)
+	}
+	if transcriptUnder(pool, session.ID) == "" {
+		t.Fatal("switching the account moved the session out of its config root")
+	}
+	if got := hostPrefix(t, node, session.ID); got != "dev" {
+		t.Fatalf("the running session sends its model under prefix %q", got)
 	}
 
-	moveStops(node.daemon, time.Now())
-	testkit.Eventually(t, "the move to the proxy root", 30*time.Second, func() bool {
-		return transcriptUnder(pool, session.ID) != "" && limitStopState(t, node, session.ID) == registry.LimitResumeReleased
-	})
-	if transcriptUnder(primary, session.ID) != "" || transcriptUnder(second, session.ID) != "" {
-		t.Fatal("the session is left on, or went to, a directly signed-in root")
+	if response := postAction(t, node.handler, map[string]any{"action": "session-account", "sessionId": session.ID, "account": "auto"}); response.Code != http.StatusOK {
+		t.Fatalf("session-account auto status=%d body=%s", response.Code, response.Body.String())
 	}
-	spawns := len(node.host.Spawns(t, session.ID))
-	moveStops(node.daemon, time.Now().Add(time.Minute))
-	if again := len(node.host.Spawns(t, session.ID)); again != spawns {
-		t.Fatalf("a released stop was acted on again: %d spawns, then %d", spawns, again)
-	}
-	if writes := proxy.Writes(); len(writes) != 0 {
-		t.Fatalf("the switch wrote to the proxy: %v", writes)
+	if got := hostPrefix(t, node, session.ID); got != "" {
+		t.Fatalf("a session back on the proxy's own pick still sends prefix %q", got)
 	}
 }
 
-func TestAStoppedSessionWaitsWhenTheProxyIsFullEvenIfAnotherAccountHasRoom(t *testing.T) {
-	proxy := sharedProxy(t, 0.70, 0.30, 0.10)
-	node, second, _ := limitMoveNodeWith(t, "10", proxyEntry(t, proxy))
+func TestASessionSignedInDirectlyCannotPickAnAccount(t *testing.T) {
+	proxy := accountsProxy(t, 0.10, 0.10, nil)
+	node, _, _ := limitMoveNodeWith(t, "10", proxyEntry(t, proxy))
 	session := startMovable(t, node)
-	primary := filepath.Join(node.host.Home, ".claude")
-	stopAtLimit(t, node, session, primary, "u1", time.Now().Add(-time.Minute))
-	awaitProxyReading(t, node.daemon)
-	readClaudeUsage(t, node.daemon)
+	response := postAction(t, node.handler, map[string]any{"action": "session-account", "sessionId": session.ID, "account": "claude-dev.json"})
+	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "account_unroutable") {
+		t.Fatalf("session-account status=%d body=%s", response.Code, response.Body.String())
+	}
+	stopAtLimit(t, node, session, filepath.Join(node.host.Home, ".claude"), "u1", time.Now().Add(-time.Minute))
+	if row := node.daemon.limitResumeRow(session.ID); row == nil || row.SwitchTo != nil {
+		t.Fatalf("row=%+v, want a stop with no switch offered", row)
+	}
+	if writes := proxy.Writes(); len(writes) != 0 {
+		t.Fatalf("writes=%q", writes)
+	}
+}
 
-	moveStops(node.daemon, time.Now())
-	if claimed, moving := node.daemon.claimLimitMove(session.ID, "u1"); !claimed || moving {
-		t.Fatalf("a move started with the proxy full: claimed=%v moving=%v", claimed, moving)
+func TestAProxyThatForcesPrefixesKeepsAnUnprefixedAccountOutOfAPin(t *testing.T) {
+	proxy := accountsProxy(t, 0.10, 0.10, nil)
+	proxy.ForcePrefix.Store(true)
+	node, session, _ := proxySession(t, proxy)
+	response := postAction(t, node.handler, map[string]any{"action": "session-account", "sessionId": session.ID, "account": "claude-team.json"})
+	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "prefix_would_hide_account") {
+		t.Fatalf("session-account status=%d body=%s", response.Code, response.Body.String())
+	}
+	if writes := proxy.Writes(); len(writes) != 0 {
+		t.Fatalf("writes=%q", writes)
+	}
+}
+
+func TestAStoppedSessionIsOfferedAnotherAccountOfItsProxyAndSwitchesInPlace(t *testing.T) {
+	proxy := accountsProxy(t, 0.70, 0.10, map[string]string{"claude-dev.json": "dev", "claude-team.json": "team"})
+	node, session, pool := proxySession(t, proxy)
+	if response := postAction(t, node.handler, map[string]any{"action": "session-account", "sessionId": session.ID, "account": "claude-dev.json"}); response.Code != http.StatusOK {
+		t.Fatalf("session-account status=%d body=%s", response.Code, response.Body.String())
+	}
+	stopAtLimit(t, node, session, pool, "u1", time.Now().Add(-time.Minute))
+	row := node.daemon.limitResumeRow(session.ID)
+	if row == nil || row.SwitchTo == nil || row.SwitchTo.Account != "claude-team.json" || row.SwitchTo.Label != "team@example.com" {
+		t.Fatalf("row=%+v, want team offered", row)
+	}
+	if response := postAction(t, node.handler, map[string]any{"action": "limit-switch", "sessionId": session.ID}); response.Code != http.StatusOK {
+		t.Fatalf("limit-switch status=%d body=%s", response.Code, response.Body.String())
+	}
+	if state := limitStopState(t, node, session.ID); state != registry.LimitResumeReleased {
+		t.Fatalf("a switched session's stop is %s", state)
+	}
+	if got := hostPrefix(t, node, session.ID); got != "team" {
+		t.Fatalf("the switched session sends prefix %q", got)
+	}
+	if transcriptUnder(pool, session.ID) == "" {
+		t.Fatal("the switch moved the session out of its config root")
+	}
+}
+
+func TestOnlyAPinnedStoppedSessionSwitchesOnItsOwn(t *testing.T) {
+	proxy := accountsProxy(t, 0.70, 0.10, map[string]string{"claude-dev.json": "dev", "claude-team.json": "team"})
+	node, session, pool := proxySession(t, proxy)
+	stopAtLimit(t, node, session, pool, "u1", time.Now().Add(-time.Minute))
+	node.daemon.switchStoppedSessions(time.Now())
+	if claimed, switching := node.daemon.claimLimitMove(session.ID, "u1"); !claimed || switching {
+		t.Fatalf("a session on the proxy's own pick was switched: claimed=%v switching=%v", claimed, switching)
 	}
 	node.daemon.unclaimLimitMove(session.ID)
-	if transcriptUnder(primary, session.ID) == "" || transcriptUnder(second, session.ID) != "" || limitStopState(t, node, session.ID) != registry.LimitResumeWaiting {
-		t.Fatal("the session left its root with the proxy full")
-	}
-	if writes := proxy.Writes(); len(writes) != 0 {
-		t.Fatalf("the switch wrote to the proxy: %v", writes)
-	}
-}
 
-func TestAStopOnAProxyRootIsOfferedTheNextProxyWithRoomBeforeASignedInRoot(t *testing.T) {
-	shared, spare := sharedProxy(t, 0.12, 0.30, 0.10), sharedProxy(t, 0.12, 0.30, 0.10)
-	node, _, pool := limitMoveNodeWith(t, "10", namedProxyEntries(t, map[string]*proxyaccttest.Proxy{"shared": shared, "spare": spare}), func(home string) string {
-		root := filepath.Join(home, ".spare", ".claude")
-		writeUsageFixture(t, map[string]string{filepath.Join(root, ".claude.json"): `{}`})
-		return `{"path":"` + root + `","proxy":"spare"}`
+	if err := node.reg.SetSessionAccount(session.ID, &registry.AccountPin{Provider: "claude", Proxy: "shared", Account: "claude-dev.json", Prefix: "dev"}); err != nil {
+		t.Fatal(err)
+	}
+	node.daemon.limitStops.moves.forget()
+	node.daemon.switchStoppedSessions(time.Now())
+	testkit.Eventually(t, "the switch to team", 30*time.Second, func() bool {
+		return limitStopState(t, node, session.ID) == registry.LimitResumeReleased
 	})
-	session := startMovable(t, node)
-	stopAtLimit(t, node, session, pool, "u1", time.Now().Add(-time.Minute))
-	awaitProxyReading(t, node.daemon)
-	readClaudeUsage(t, node.daemon)
-	if offer := node.daemon.limitMoveOffer(session.ID, time.Now()); offer == nil || offer.Root != "spare" {
-		t.Fatalf("offer=%+v, want the spare proxy's root, not the stop's own proxy or a signed-in root", offer)
+	if got := hostPrefix(t, node, session.ID); got != "team" {
+		t.Fatalf("the switched session sends prefix %q", got)
 	}
-}
-
-func TestAStoppedSessionMovesToAFullProxyOnceItFrees(t *testing.T) {
-	proxy := sharedProxy(t, 0.70, 0.30, 0.10)
-	frees := time.Now().Add(3 * time.Hour)
-	node, second, pool := limitMoveNodeWith(t, "100", proxyEntry(t, proxy))
-	session := startMovable(t, node)
-	primary := filepath.Join(node.host.Home, ".claude")
-	refusedAt := time.Now().Add(-time.Minute).Truncate(time.Second)
-	if err := node.reg.RecordLimitStop(*session, primary, surface.LimitStop{TurnID: "u1", RefusedAt: refusedAt, ResetsAt: refusedAt.Add(30 * time.Hour)}); err != nil {
-		t.Fatal(err)
-	}
-	awaitProxyReading(t, node.daemon)
-
-	moveStops(node.daemon, time.Now())
-	if row := node.daemon.limitResumeRow(session.ID); row == nil || !row.ResetsAt.Equal(refusedAt.Add(30*time.Hour)) {
-		t.Fatalf("row=%+v, want the stop's own reset", row)
-	}
-	if transcriptUnder(pool, session.ID) != "" {
-		t.Fatal("the session moved while the proxy was full")
-	}
-	moveStops(node.daemon, frees.Add(time.Minute))
-	testkit.Eventually(t, "the move once the proxy frees", 30*time.Second, func() bool {
-		return transcriptUnder(pool, session.ID) != "" && limitStopState(t, node, session.ID) == registry.LimitResumeReleased
-	})
-	if transcriptUnder(primary, session.ID) != "" || transcriptUnder(second, session.ID) != "" {
-		t.Fatal("the session is left on, or went to, a directly signed-in root")
-	}
-	if writes := proxy.Writes(); len(writes) != 0 {
-		t.Fatalf("the switch wrote to the proxy: %v", writes)
-	}
-}
-
-// switchFixture is a limit fixture on a host whose roots are the primary,
-// signed in directly, and pool, which runs through the shared proxy.
-func switchFixture(t *testing.T, proxy *proxyaccttest.Proxy, ids ...string) (*limitFixture, string, string) {
-	t.Helper()
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("CLAUDE_CONFIG_DIR", "")
-	primary := filepath.Join(home, ".claude")
-	pool := filepath.Join(home, ".pool", ".claude")
-	writeUsageFixture(t, map[string]string{
-		filepath.Join(home, ".agenthail", "config.json"): `{"claudeConfigDirs":[{"path":"` + pool + `","proxy":"shared"}],"proxies":[` + proxyEntry(t, proxy)(home) + `]}`,
-		filepath.Join(home, ".claude.json"):              `{"oauthAccount":{"accountUuid":"acct-a","emailAddress":"me@example.com","organizationUuid":"org-a"}}`,
-		filepath.Join(pool, ".claude.json"):              `{}`,
-	})
-	f := newLimitFixture(t, ids...)
-	awaitProxyReading(t, f.d)
-	return f, primary, pool
-}
-
-func TestAHostedSessionOnAProxyRootWaitsForTheReset(t *testing.T) {
-	proxy := sharedProxy(t, 0.12, 0.30, 0.10)
-	f, _, pool := switchFixture(t, proxy, "stopped")
-	f.hosted("stopped")
-	refusedAt := time.Now().Add(-time.Minute).Truncate(time.Second)
-	f.refused("stopped", pool, "u1", refusedAt, refusedAt.Add(30*time.Hour))
-	f.pass(refusedAt.Add(time.Second))
-	f.pass(refusedAt.Add(time.Minute))
-	if state, queued := f.state("stopped"), f.queued("stopped"); state != registry.LimitResumeWaiting || len(queued) != 0 {
-		t.Fatalf("state=%q queued=%q, want the stop left waiting with nothing sent", state, queued)
-	}
-	if writes := proxy.Writes(); len(writes) != 0 {
-		t.Fatalf("the pass wrote to the proxy: %v", writes)
-	}
-}
-
-func TestOnlyAHostedSessionThatIsNoCoordinatorMovesAndOnlyWhileItsResetIsFar(t *testing.T) {
-	proxy := sharedProxy(t, 0.12, 0.30, 0.70)
-	f, primary, _ := switchFixture(t, proxy, "worker", "terminal", "lead", "fable", "soon")
-	for _, id := range []string{"worker", "lead", "fable", "soon"} {
-		f.hosted(id)
-	}
-	fable := f.fake.sessions["fable"]
-	fable.ConfiguredModel = "claude-fable-5-2"
-	if err := f.r.RecordObservedSession(fable); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.r.SetAlias("widget-lead", "lead"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.r.SetCoordinator(registry.CoordinatorSpec{ProjectID: "widget", Name: "widget-lead", Surface: "claude", ProjectRoot: f.dir, Cwd: f.dir}, registry.CoordinatorChange{SessionID: "lead", ChangedBy: "fixture"}); err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now()
-	stop := func(id string, resets time.Duration) registry.LimitResume {
-		return registry.LimitResume{SessionID: id, TurnID: "u1", AccountKey: primary, RefusedAt: now.Add(-time.Minute), ResetsAt: now.Add(resets), State: registry.LimitResumeWaiting}
-	}
-	for _, test := range []struct {
-		name string
-		stop registry.LimitResume
-		want bool
-	}{
-		{"a hosted session", stop("worker", time.Hour), true},
-		{"a terminal session", stop("terminal", time.Hour), false},
-		{"a coordinator", stop("lead", time.Hour), false},
-		{"a Fable session over the proxy's Fable week", stop("fable", time.Hour), false},
-		{"a stop whose reset is close", stop("soon", 10*time.Minute), false},
-	} {
-		root, ok := f.d.limitMoveTarget(f.d.readProxyView(now), test.stop, now)
-		if moved := ok && root.Name == "pool"; moved != test.want || ok && !moved {
-			t.Errorf("%s: root=%+v ok=%v, want a move to pool %v and nothing else", test.name, root, ok, test.want)
-		}
-	}
-	if writes := proxy.Writes(); len(writes) != 0 {
-		t.Fatalf("the switch wrote to the proxy: %v", writes)
+	if transcriptUnder(pool, session.ID) == "" {
+		t.Fatal("the switch moved the session out of its config root")
 	}
 }

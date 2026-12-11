@@ -10,7 +10,7 @@ import (
 // A Codex model name may hold a slash of its own, so only the session's own
 // prefix is ever added or taken off.
 func (c *Codex) routedModel(sessionID, model string) string {
-	prefix := c.ModelPrefix(sessionID)
+	prefix := c.ModelPrefix(sessionID, "")
 	if prefix == "" || model == "" || strings.HasPrefix(model, prefix+"/") {
 		return model
 	}
@@ -18,7 +18,7 @@ func (c *Codex) routedModel(sessionID, model string) string {
 }
 
 func (c *Codex) bareModel(sessionID, model string) string {
-	if prefix := c.ModelPrefix(sessionID); prefix != "" {
+	if prefix := c.ModelPrefix(sessionID, ""); prefix != "" {
 		return strings.TrimPrefix(model, prefix+"/")
 	}
 	return model

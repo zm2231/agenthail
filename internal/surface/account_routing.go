@@ -11,23 +11,41 @@ import (
 // every open.
 type AccountRouting struct {
 	mu     sync.Mutex
-	prefix func(sessionID string) string
+	routes AccountRoutes
 }
 
-func (a *AccountRouting) RouteAccounts(prefix func(sessionID string) string) {
+// AccountRoutes answers for a conversation that exists, by its id and the
+// Claude config directory it opens in ("" for the one it is recorded in),
+// and for one about to start, by its start options.
+type AccountRoutes struct {
+	Session func(sessionID, configDir string) string
+	Start   func(options SessionStartOptions) string
+}
+
+func (a *AccountRouting) RouteAccounts(routes AccountRoutes) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.prefix = prefix
+	a.routes = routes
 }
 
-func (a *AccountRouting) ModelPrefix(sessionID string) string {
+func (a *AccountRouting) ModelPrefix(sessionID, configDir string) string {
 	a.mu.Lock()
-	prefix := a.prefix
+	route := a.routes.Session
 	a.mu.Unlock()
-	if prefix == nil {
+	if route == nil {
 		return ""
 	}
-	return prefix(sessionID)
+	return route(sessionID, configDir)
+}
+
+func (a *AccountRouting) StartModelPrefix(options SessionStartOptions) string {
+	a.mu.Lock()
+	route := a.routes.Start
+	a.mu.Unlock()
+	if route == nil {
+		return ""
+	}
+	return route(options)
 }
 
 // AccountSwitcher moves a session's requests from the account prefix from

@@ -9,8 +9,6 @@ import (
 	"time"
 
 	"github.com/zm2231/agenthail/internal/claudehost/claudehosttest"
-	"github.com/zm2231/agenthail/internal/claudepick"
-	"github.com/zm2231/agenthail/internal/daemon/usage"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/registry/registrytest"
 	"github.com/zm2231/agenthail/internal/signin"
@@ -18,13 +16,7 @@ import (
 	"github.com/zm2231/agenthail/internal/surface/browsercookie"
 	"github.com/zm2231/agenthail/internal/surface/claudesurface"
 	"github.com/zm2231/agenthail/internal/surface/claudesurface/claudetest"
-	"github.com/zm2231/agenthail/internal/testkit"
 )
-
-func limitMoveNode(t *testing.T, workPercent string) (*moveNode, string, string) {
-	t.Helper()
-	return limitMoveNodeWith(t, workPercent, func(string) string { return `{"name":"shared","url":"http://127.0.0.1:9"}` })
-}
 
 // limitMoveNodeWith takes the proxy entries of the host's config, given the
 // home the node runs in, and any roots it lists after pool.
@@ -78,20 +70,6 @@ func extraRootEntries(home string, roots []func(string) string) string {
 	return entries
 }
 
-func readClaudeUsage(t *testing.T, d *Daemon) {
-	t.Helper()
-	roots := d.currentClaudeConfigRoots()
-	d.claudeCachedUsageSets(roots, time.Now())
-	testkit.Eventually(t, "the usage readings", 10*time.Second, func() bool {
-		for _, root := range roots {
-			if root.Proxy == "" && !d.claudeUsage.HasReading(root.Root) {
-				return false
-			}
-		}
-		return true
-	})
-}
-
 func stopAtLimit(t *testing.T, node *moveNode, session *surface.Session, account, turn string, refusedAt time.Time) {
 	t.Helper()
 	if err := node.reg.RecordLimitStop(*session, account, surface.LimitStop{TurnID: turn, RefusedAt: refusedAt, ResetsAt: refusedAt.Add(3 * time.Hour)}); err != nil {
@@ -109,89 +87,7 @@ func limitStopState(t *testing.T, node *moveNode, sessionID string) registry.Lim
 	return stop.State
 }
 
-func TestAStoppedSessionIsOfferedTheAccountWithRoomAndMovesThere(t *testing.T) {
-	node, second, _ := limitMoveNode(t, "10")
-	session := startMovable(t, node)
-	primary := filepath.Join(node.host.Home, ".claude")
-	stopAtLimit(t, node, session, primary, "u1", time.Now().Add(-time.Minute))
-	readClaudeUsage(t, node.daemon)
-	offer := node.daemon.limitMoveOffer(session.ID, time.Now())
-	if offer == nil || offer.Root != "work" || offer.Account != "work@example.com" || offer.Reason != "most headroom, session 10%" {
-		t.Fatalf("offer=%+v", offer)
-	}
-	if response := postAction(t, node.handler, map[string]any{"action": "limit-move", "sessionId": session.ID}); response.Code != http.StatusOK {
-		t.Fatalf("limit-move status=%d body=%s", response.Code, response.Body.String())
-	}
-	if transcriptUnder(primary, session.ID) != "" || transcriptUnder(second, session.ID) == "" {
-		t.Fatal("the session did not move to the offered account")
-	}
-	if state := limitStopState(t, node, session.ID); state != registry.LimitResumeReleased {
-		t.Fatalf("a moved session's stop is %s", state)
-	}
-}
-
-func TestAModelScopedWeekNeverHidesAFullWeekFromTheOffer(t *testing.T) {
-	now := time.Now()
-	meter := func(kind string, percent float64) usage.Meter {
-		return usage.Meter{Provider: "claude", Kind: kind, Percent: percent, ResetsAt: now.Add(time.Hour)}
-	}
-	sets := []usage.Set{
-		{Provider: "claude", Name: "default", Root: "/home/dev/.claude", Primary: true, Login: surface.ClaudeLoginClaudeAI, Meters: []usage.Meter{meter("session", 100)}},
-		{Provider: "claude", Name: "team", Root: "/home/dev/.team/.claude", Login: surface.ClaudeLoginClaudeAI, Meters: []usage.Meter{meter("session", 18), meter("weekly_all", 92), meter("weekly_scoped", 40)}},
-	}
-	candidates := limitMoveCandidates(sets, now)
-	if pick, ok := claudepick.MoveTarget(candidates, "/home/dev/.claude"); ok {
-		t.Fatalf("a root whose week is 92%% was offered by its scoped 40%%: %+v", pick)
-	}
-	sets[1].Meters[1].Percent = 40
-	if pick, ok := claudepick.MoveTarget(limitMoveCandidates(sets, now), "/home/dev/.claude"); !ok || pick.Reason != "most headroom, session 18%, week 40%" {
-		t.Fatalf("pick=%+v ok=%v", pick, ok)
-	}
-}
-
-func TestNoMoveIsOfferedWhenNoOtherAccountHasRoom(t *testing.T) {
-	node, _, _ := limitMoveNode(t, "95")
-	session := startMovable(t, node)
-	primary := filepath.Join(node.host.Home, ".claude")
-	stopAtLimit(t, node, session, primary, "u1", time.Now().Add(-time.Minute))
-	readClaudeUsage(t, node.daemon)
-	if offer := node.daemon.limitMoveOffer(session.ID, time.Now()); offer != nil {
-		t.Fatalf("an account over its ceiling was offered: %+v", offer)
-	}
-	response := postAction(t, node.handler, map[string]any{"action": "limit-move", "sessionId": session.ID})
-	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "no other Claude account has room") {
-		t.Fatalf("limit-move status=%d body=%s", response.Code, response.Body.String())
-	}
-	if transcriptUnder(primary, session.ID) == "" {
-		t.Fatal("a refused move took the transcript away")
-	}
-}
-
-func TestALimitMoveRefusesAProxyRootWithoutRoomThatAMoveByHandTakes(t *testing.T) {
-	node, _, pool := limitMoveNode(t, "95")
-	session := startMovable(t, node)
-	primary := filepath.Join(node.host.Home, ".claude")
-	stopAtLimit(t, node, session, primary, "u1", time.Now().Add(-time.Minute))
-	response := postAction(t, node.handler, map[string]any{"action": "limit-move", "sessionId": session.ID, "configRoot": "pool"})
-	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "the shared proxy that Claude config directory pool runs through has no account with room") {
-		t.Fatalf("limit-move status=%d body=%s", response.Code, response.Body.String())
-	}
-	if transcriptUnder(primary, session.ID) == "" {
-		t.Fatal("a refused limit move took the transcript away")
-	}
-	if _, err := node.daemon.moveSessionToRoot(context.Background(), sessionMoveRequest{SessionID: session.ID, Root: "pool"}); err != nil {
-		t.Fatal(err)
-	}
-	if transcriptUnder(primary, session.ID) != "" || transcriptUnder(pool, session.ID) == "" {
-		t.Fatal("the session did not move to the proxy root")
-	}
-	spawns := node.host.Spawns(t, session.ID)
-	if last := spawns[len(spawns)-1]; last.ConfigDir == nil || *last.ConfigDir != pool {
-		t.Fatalf("the session resumed in %v, want %s", last.ConfigDir, pool)
-	}
-}
-
-func TestASessionThatIsMovingCannotBeMovedAgain(t *testing.T) {
+func TestASessionThatIsSwitchingCannotBeSwitchedAgain(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	f := newLimitFixture(t, "worker")
 	refusedAt := time.Now().Add(-time.Minute).Truncate(time.Second)
@@ -207,8 +103,8 @@ func TestASessionThatIsMovingCannotBeMovedAgain(t *testing.T) {
 	if _, moving := f.d.claimLimitMove("worker", ""); !moving {
 		t.Fatal("a second move claimed a session already moving")
 	}
-	if response := serveDashboardRequest(handler, http.MethodPost, "/api/v1/actions", `{"action":"limit-move","sessionId":"worker","configRoot":"work"}`); response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "move_busy") {
-		t.Fatalf("limit-move during a move: status=%d body=%s", response.Code, response.Body.String())
+	if response := serveDashboardRequest(handler, http.MethodPost, "/api/v1/actions", `{"action":"limit-switch","sessionId":"worker","account":"claude-team.json"}`); response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "switch_busy") {
+		t.Fatalf("limit-switch during a switch: status=%d body=%s", response.Code, response.Body.String())
 	}
 	if state := f.state("worker"); state != registry.LimitResumeWaiting {
 		t.Fatalf("a stop changed while its session moved: %s", state)

@@ -74,7 +74,7 @@ func ParseProjectAccounts(value string) (map[string]AccountPin, error) {
 		return nil, fmt.Errorf("accounts is a JSON object of account pins by provider: %w", err)
 	}
 	for provider, pin := range accounts {
-		if err := pin.valid(); err != nil || pin.Provider != provider {
+		if err := pin.valid(); err != nil || pin.Provider != provider || pin.Automatic() {
 			return nil, fmt.Errorf("the %s account pin needs provider %q, a proxy, an account and a prefix without a slash", provider, provider)
 		}
 	}

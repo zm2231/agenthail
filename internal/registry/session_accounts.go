@@ -9,7 +9,8 @@ import (
 )
 
 // AccountPin names one account of a proxy a session's requests go to, by
-// the model prefix that proxy serves it under.
+// the model prefix that proxy serves it under. A pin with no account leaves
+// the session to the proxy's own pick whatever its project's default.
 type AccountPin struct {
 	Provider string `json:"provider"`
 	Proxy    string `json:"proxy"`
@@ -18,9 +19,11 @@ type AccountPin struct {
 	Label    string `json:"label,omitempty"`
 }
 
+func (p AccountPin) Automatic() bool { return p.Account == "" }
+
 func (p AccountPin) valid() error {
-	if p.Provider == "" || p.Proxy == "" || p.Account == "" || p.Prefix == "" || strings.Contains(p.Prefix, "/") {
-		return fmt.Errorf("an account pin needs a provider, proxy, account and a prefix without a slash")
+	if p.Provider == "" || p.Proxy == "" || (p.Account == "") != (p.Prefix == "") || strings.Contains(p.Prefix, "/") {
+		return fmt.Errorf("an account pin needs a provider, a proxy, and an account with a prefix without a slash or neither")
 	}
 	return nil
 }

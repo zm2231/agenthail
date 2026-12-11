@@ -292,8 +292,10 @@ func (d *Daemon) doSessionDirectAction(ctx context.Context, p principal, session
 	switch request.Action {
 	case "limit-resume":
 		result, err = d.doLimitResume(session.ID)
-	case "limit-move":
-		result, err = d.doLimitMove(ctx, session.ID, request.ConfigRoot, request.StopTerminal)
+	case "limit-switch":
+		result, err = d.doLimitSwitch(ctx, session.ID, request.Account)
+	case "session-account":
+		result, err = d.doSessionAccount(ctx, session, request.Account)
 	case "session-focus":
 		result, err = d.doSessionFocus(ctx, session)
 	case "session-archive", "session-unarchive":

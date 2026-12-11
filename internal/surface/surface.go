@@ -902,9 +902,6 @@ type SessionStartOptions struct {
 	Cwd            string `json:"cwd,omitempty"`
 	Model          string `json:"model,omitempty"`
 	ApprovalPolicy string `json:"approvalPolicy,omitempty"`
-	// ModelPrefix starts the conversation on the proxy account that prefix
-	// names; a conversation that exists asks AccountRouting instead.
-	ModelPrefix string `json:"modelPrefix,omitempty"`
 }
 
 type SessionStarter interface {

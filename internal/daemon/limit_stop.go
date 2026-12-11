@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"os"
-	"sort"
 	"sync"
 	"time"
 
@@ -45,16 +44,17 @@ func (d *Daemon) runLimitStops(ctx context.Context) {
 }
 
 // passLimitStops records the usage-limit stops of this host's sessions, lets
-// each go once the reset its refusal named has passed, and moves a stopped
-// session the Claude host runs to a proxy root with room when moves are on.
+// each go once the reset its refusal named has passed, and switches a stopped
+// session pinned to a proxy account to another account of that proxy with
+// room when switches are on.
 // Letting a stop go only releases the messages it held; nothing is sent to
 // continue the session. Only the host that runs a session acts on it; a
 // paired host shows what this one publishes.
 func (d *Daemon) passLimitStops(ctx context.Context, now time.Time) {
 	d.sweepLimitStops(ctx, now)
 	d.releaseResetLimitStops(now)
-	if d.moveAfterLimitEnabled() {
-		d.moveStoppedSessions(now)
+	if d.switchAfterLimitEnabled() {
+		d.switchStoppedSessions(now)
 	}
 }
 
@@ -80,31 +80,6 @@ func (d *Daemon) releaseResetLimitStops(now time.Time) {
 		}
 		if released {
 			d.limitStopChanged(stop.SessionID)
-		}
-	}
-}
-
-// moveStoppedSessions starts at most one move per account a pass, newest
-// refusal first, each only once per stop.
-func (d *Daemon) moveStoppedSessions(now time.Time) {
-	stops, err := d.Registry.LimitResumes()
-	if err != nil {
-		d.log.Printf("read usage-limit stops: %s", err)
-		return
-	}
-	sort.SliceStable(stops, func(i, j int) bool { return stops[i].RefusedAt.After(stops[j].RefusedAt) })
-	var view *proxyView
-	moved := map[string]bool{}
-	for _, stop := range stops {
-		if stop.State != registry.LimitResumeWaiting || stop.Attempts > 0 || moved[stop.AccountKey] {
-			continue
-		}
-		if view == nil {
-			read := d.readProxyView(now)
-			view = &read
-		}
-		if root, ok := d.limitMoveTarget(*view, stop, now); ok && d.moveLimitedSession(stop, root, now) {
-			moved[stop.AccountKey] = true
 		}
 	}
 }
@@ -289,14 +264,14 @@ type dashboardLimitResume struct {
 	State     registry.LimitResumeState `json:"state"`
 	RefusedAt time.Time                 `json:"refusedAt"`
 	ResetsAt  time.Time                 `json:"resetsAt,omitzero"`
-	MoveTo    *limitMoveOffer           `json:"moveTo,omitempty"`
+	SwitchTo  *limitSwitchOffer         `json:"switchTo,omitempty"`
 }
 
 func sameLimitResume(a, b *dashboardLimitResume) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
-	return a.State == b.State && a.RefusedAt.Equal(b.RefusedAt) && a.ResetsAt.Equal(b.ResetsAt) && sameLimitMoveOffer(a.MoveTo, b.MoveTo)
+	return a.State == b.State && a.RefusedAt.Equal(b.RefusedAt) && a.ResetsAt.Equal(b.ResetsAt) && sameLimitSwitchOffer(a.SwitchTo, b.SwitchTo)
 }
 
 func (d *Daemon) limitResumeRow(sessionID string) *dashboardLimitResume {
@@ -337,7 +312,7 @@ type limitResumeProjection struct {
 	d      *Daemon
 	now    time.Time
 	read   bool
-	offers map[string]*limitMoveOffer
+	offers map[string]*limitSwitchOffer
 }
 
 func (d *Daemon) newLimitResumeProjection(now time.Time) *limitResumeProjection {
@@ -351,8 +326,8 @@ func (p *limitResumeProjection) row(stop registry.LimitResume) *dashboardLimitRe
 	}
 	if !p.read {
 		p.read = true
-		p.offers = p.d.cachedLimitMoveOffers(p.d.readProxyView(p.now), p.now)
+		p.offers = p.d.cachedLimitSwitchOffers(p.d.readProxyView(p.now), p.now)
 	}
-	row.MoveTo = p.offers[stop.SessionID]
+	row.SwitchTo = p.offers[stop.SessionID]
 	return row
 }
