@@ -114,6 +114,7 @@ func (parityMover) ReceiveMove(context.Context, surface.MoveIn, io.Reader, func(
 func (parityMover) DropMoveIn(context.Context, string, string, func() error, func() error) error {
 	return errors.New("unused")
 }
+func (parityMover) CheckRoot(string) error { return nil }
 func (parityMover) MoveToRoot(context.Context, *surface.MoveOut, string, string) (*surface.Session, error) {
 	return nil, errors.New("unused")
 }
