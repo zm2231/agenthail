@@ -29,7 +29,10 @@ func (d *Daemon) moveSessionToRoot(ctx context.Context, request sessionMoveReque
 	if err != nil {
 		return sessionMoveResult{}, err
 	}
-	moveID := uuid.NewString()
+	moveID := request.moveID
+	if moveID == "" {
+		moveID = uuid.NewString()
+	}
 	defer func() {
 		out.Release()
 		if err != nil && out.Restart != nil && d.moveLeftSessionHere(moveID) {

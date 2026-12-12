@@ -50,7 +50,7 @@ func TestMoveToAnotherRootReachesTheDaemon(t *testing.T) {
 	}
 }
 
-func TestASessionMovingItselfIsToldItMovesWhenItsTurnEnds(t *testing.T) {
+func TestASessionMovingItselfIsToldItsMoveWaitsUntilItIsIdle(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	session := surface.Session{ID: "lead", Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeHost, Name: "the lead"}
 	app, reg := cliFixture(t, &cliSurface{kind: surface.KindClaude, sessions: map[string]surface.Session{session.ID: session}})
@@ -71,7 +71,7 @@ func TestASessionMovingItselfIsToldItMovesWhenItsTurnEnds(t *testing.T) {
 		moves = append(moves, request)
 		mu.Unlock()
 		w.WriteHeader(http.StatusAccepted)
-		_, _ = io.WriteString(w, `{"ok":true,"pending":true}`)
+		_, _ = io.WriteString(w, `{"ok":true,"pending":true,"busy":"a turn is running","move":{"id":"m1","state":"waiting"}}`)
 	}))
 	t.Cleanup(server.Close)
 	app.catalogDaemonRunning = func() bool { return true }
@@ -79,7 +79,7 @@ func TestASessionMovingItselfIsToldItMovesWhenItsTurnEnds(t *testing.T) {
 		return &daemonAPIClient{baseURL: server.URL, token: "dashboard-synthetic", httpClient: server.Client()}, nil
 	}
 	output, err := captureStdout(t, func() error { return app.Run([]string{"move", "lead", "--root", "pool", "--wait", "30m"}) })
-	if err != nil || !strings.Contains(output, "the lead (lead) moves to account pool once this turn ends") {
+	if err != nil || !strings.Contains(output, "the lead (lead) is busy (a turn is running), so it moves to account pool once it is idle") || !strings.Contains(output, "agenthail move cancel m1") {
 		t.Fatalf("output=%q err=%v", output, err)
 	}
 	if _, err := captureStdout(t, func() error { return app.Run([]string{"move", "lead", "--root", "pool", "--json"}) }); err != nil {
@@ -87,7 +87,7 @@ func TestASessionMovingItselfIsToldItMovesWhenItsTurnEnds(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(moves) != 2 || moves[0]["fromItself"] != true || moves[0]["waitSeconds"] != float64(1800) {
+	if len(moves) != 2 || moves[0]["waitSeconds"] != float64(1800) || moves[1]["waitSeconds"] != float64(0) {
 		t.Fatalf("moves=%v", moves)
 	}
 }

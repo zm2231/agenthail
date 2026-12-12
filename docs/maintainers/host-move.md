@@ -502,18 +502,39 @@ A Codex thread moves by the same protocol, with these differences.
 A goal's time and tokens used do not carry; the target starts them at zero.
 There is no `--root` for Codex threads.
 
-## A session that moves itself
+## A move that waits for its session
 
-A session that runs `agenthail move` on itself does so inside its own turn,
-and that turn lasts until the command answers, so the hold above could never
-find it idle. When the caller's session identity names the session being
-moved, the CLI marks the request `fromItself`. The daemon refuses at once
-what no wait would fix (an unknown session, a refusal, an unpaired host, an
-unknown root), answers `202` with `{"ok": true, "pending": true}`, and runs
-the move in the background, where the hold waits for the turn to end:
-`--wait`, or 30 minutes when none is given. A move that then fails is logged
-and recorded in the session's history; one that lands shows in
-`agenthail move list` and its history like any other.
+A move needs its session idle: no turn, no question or permission prompt
+open, no background task running (a move restarts the process, which would
+end the task) and no background job still starting. The daemon tries the move
+at once without waiting. If the session is busy, it records the move in
+`session_moves` as `waiting`, with what it waits for in `detail` and the
+request (host, root, terminal consent, deadline) in `manifest`, and answers
+`202` with `{"ok": true, "pending": true, "busy": "<reason>", "move": {...}}`.
+`--wait` sets the deadline; without it the move waits 24 hours.
+
+A waiting move holds nothing: no conversation lock, no move marker, no send
+hold, so the session's turns, sends and background tasks carry on. Only
+`preparing` and `sent` count as a move in progress anywhere else. Every two
+seconds the daemon reads whether the session is still busy, from the Claude
+host's listing for a hosted session, since its record stays busy while
+background work runs. A move to another host also waits while that host is
+not connected. Something that refuses the move for now, such as a delivery
+in flight, keeps it waiting too. Once the session is idle the move runs as
+any other, with a ten-second hold for a turn that starts in between, and
+takes over its own record, which goes `waiting` → `preparing` → … under the
+same id. If the session is busy again, the move goes back to waiting.
+
+A session has at most one unfinished move out. A second move of a session
+with a waiting move is refused and names it. `agenthail move cancel <id>`
+(`DELETE /api/v1/session-moves?id=<id>`) ends a waiting move as `failed`
+with `cancelled`. A move still waiting at its deadline, or one that fails
+once it runs, ends as `failed` with why, and is logged and recorded in the
+session's history. A daemon that starts finds the moves the last one left
+waiting and waits for them again.
+
+A session that runs `agenthail move` on itself is busy with the turn that
+runs the command, so its move waits and runs once that turn ends.
 
 ## Moving to another account on the same host
 

@@ -152,7 +152,6 @@ type Daemon struct {
 	delivered       deliveredWords
 	notPerson       promptMarks
 	moveHolds       moveHolds
-	selfMoves       sync.Map
 	// movedRowPatience is how long a completed move's placeholder waits for
 	// the target to list the session before the source asks it; zero is two
 	// discovery intervals.

@@ -47,7 +47,7 @@ func mcpCodeFor(status int, code string) (mcpRefusal, bool) {
 		return mcpRefusal{Code: startItemHeldCode}, true
 	case status == http.StatusConflict && code == "stale":
 		return mcpRefusal{Code: "not_found", Detail: map[string]any{"stale": true}}, true
-	case status == http.StatusConflict && (code == "move_busy" || code == "switch_busy" || code == "session_adopt_busy"):
+	case status == http.StatusConflict && (code == "switch_busy" || code == "session_adopt_busy"):
 		return mcpRefusal{Code: "busy", Retryable: true}, true
 	case status == http.StatusConflict && (slices.Contains(refusedConflicts, code) || strings.HasSuffix(code, "_refused") || strings.HasSuffix(code, "_needs_consent")):
 		return mcpRefusal{Code: "refused"}, true

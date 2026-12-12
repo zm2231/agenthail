@@ -15,7 +15,12 @@ import (
 
 const moveUsage = `usage: agenthail move <target> --to <host> [--root <account>] [--wait <duration>] [--stop-terminal] [--json]
        agenthail move <target> --root <account> [--wait <duration>] [--stop-terminal] [--json]
-       agenthail move list [--unfinished] [--json]`
+       agenthail move list [--unfinished] [--json]
+       agenthail move cancel <move id> [--json]
+
+A session that is busy (a turn, a background task, an open question) is not
+moved now: the move waits, recorded in the daemon, and runs once the session
+is idle. --wait sets how long it may wait (default 24h).`
 
 func (a *App) cmdMove(args []string) (moveErr error) {
 	if hasFlag(args, "--help") {
@@ -26,6 +31,9 @@ func (a *App) cmdMove(args []string) (moveErr error) {
 	positional := stripFlags(args)
 	if len(positional) >= 1 && positional[0] == "list" {
 		return a.cmdMoveList(args)
+	}
+	if len(positional) >= 1 && positional[0] == "cancel" {
+		return a.cmdMoveCancel(args, positional[1:])
 	}
 	answered := false
 	defer func() {
@@ -45,7 +53,7 @@ func (a *App) cmdMove(args []string) (moveErr error) {
 		}
 		wait = parsed
 	}
-	timeout, err := commandTimeout(args, 30*time.Minute+wait)
+	timeout, err := commandTimeout(args, 30*time.Minute)
 	if err != nil {
 		return err
 	}
@@ -68,8 +76,7 @@ func (a *App) cmdMove(args []string) (moveErr error) {
 	if err != nil {
 		return err
 	}
-	fromItself := a.callerSessionID() == session.ID
-	data, status, err := api.call(ctx, http.MethodPost, "/api/v1/session-moves", nil, map[string]any{"sessionId": session.ID, "host": host, "root": root, "stopTerminal": hasFlag(args, "--stop-terminal"), "waitSeconds": int(wait / time.Second), "fromItself": fromItself}, nil)
+	data, status, err := api.call(ctx, http.MethodPost, "/api/v1/session-moves", nil, map[string]any{"sessionId": session.ID, "host": host, "root": root, "stopTerminal": hasFlag(args, "--stop-terminal"), "waitSeconds": int(wait / time.Second)}, nil)
 	if err != nil && len(data) == 0 {
 		var answer struct {
 			Error string `json:"error"`
@@ -94,9 +101,13 @@ func (a *App) cmdMove(args []string) (moveErr error) {
 	var answer struct {
 		OK      bool   `json:"ok"`
 		Pending bool   `json:"pending"`
+		Busy    string `json:"busy"`
 		Unknown bool   `json:"unknown"`
 		Error   string `json:"error"`
-		Result  struct {
+		Move    struct {
+			ID string `json:"id"`
+		} `json:"move"`
+		Result struct {
 			Move struct {
 				ID string `json:"id"`
 			} `json:"move"`
@@ -126,7 +137,7 @@ func (a *App) cmdMove(args []string) (moveErr error) {
 				where += " (account " + root + ")"
 			}
 		}
-		fmt.Printf("%s moves to %s once this turn ends; agenthail move list shows the move, and agenthail history %s says if it did not happen\n", label, where, session.ID)
+		fmt.Printf("%s is busy (%s), so it moves to %s once it is idle; agenthail move list shows the waiting move, agenthail move cancel %s drops it, and agenthail history %s says if it did not happen\n", label, answer.Busy, where, answer.Move.ID, session.ID)
 		return nil
 	case answer.OK:
 		if answer.Result.Stopped != "" {
@@ -157,6 +168,43 @@ func (a *App) cmdMove(args []string) (moveErr error) {
 
 var errMoveNotDone = errors.New("the move did not finish")
 
+func (a *App) cmdMoveCancel(args, positional []string) error {
+	if len(positional) != 1 {
+		return errors.New(moveUsage)
+	}
+	timeout, err := commandTimeout(args, a.DefaultTimeout)
+	if err != nil {
+		return err
+	}
+	ctx, cancel, err := a.deadlineContext(timeout)
+	if err != nil {
+		return err
+	}
+	defer cancel()
+	api, err := a.daemonAPI()
+	if err != nil {
+		return err
+	}
+	var cancelled struct {
+		Move struct {
+			ID           string `json:"id"`
+			Conversation string `json:"conversation"`
+		} `json:"move"`
+	}
+	data, _, err := api.call(ctx, http.MethodDelete, "/api/v1/session-moves", url.Values{"id": {positional[0]}}, nil, nil)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(data, &cancelled); err != nil {
+		return err
+	}
+	if hasFlag(args, "--json") {
+		return emit(map[string]any{"ok": true, "move": cancelled.Move})
+	}
+	fmt.Printf("cancelled move %s; %s stays where it is\n", cancelled.Move.ID, cancelled.Move.Conversation)
+	return nil
+}
+
 func (a *App) cmdMoveList(args []string) error {
 	timeout, err := commandTimeout(args, a.DefaultTimeout)
 	if err != nil {
@@ -185,6 +233,7 @@ func (a *App) cmdMoveList(args []string) error {
 			Role         string    `json:"role"`
 			State        string    `json:"state"`
 			Detail       string    `json:"detail"`
+			Deadline     time.Time `json:"deadline"`
 			UpdatedAt    time.Time `json:"updatedAt"`
 		} `json:"moves"`
 	}
@@ -213,6 +262,9 @@ func (a *App) cmdMoveList(args []string) error {
 		line := fmt.Sprintf("%s  %s %s %s  %s  %s", move.UpdatedAt.Local().Format("2006-01-02 15:04"), move.Conversation, direction, peer, move.State, move.ID)
 		if move.Detail != "" {
 			line += "  " + move.Detail
+		}
+		if !move.Deadline.IsZero() {
+			line += ", until " + move.Deadline.Local().Format("2006-01-02 15:04")
 		}
 		fmt.Println(line)
 	}

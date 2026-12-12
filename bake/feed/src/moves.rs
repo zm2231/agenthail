@@ -66,7 +66,7 @@ pub struct Moved {
 pub enum Outcome {
     Moved(Moved),
     Unsettled,
-    Busy(String),
+    Waiting(String),
     NeedsConsent(Option<String>),
     Refused(String),
     Failed(String),
@@ -106,12 +106,12 @@ pub(crate) fn question(reply: &Value) -> Option<String> {
 impl Outcome {
     fn of(result: Result<Value, RespondError>, host_name: &str) -> Outcome {
         let error = match result {
+            Ok(reply) if reply["pending"].as_bool() == Some(true) => return Outcome::Waiting(reply["busy"].as_str().unwrap_or_default().to_string()),
             Ok(reply) => return Outcome::Moved(moved(&reply, host_name)),
             Err(error) => error,
         };
         match error.code.as_str() {
             "move_outcome_unknown" => Outcome::Unsettled,
-            "move_busy" => Outcome::Busy(error.reply["busy"].as_str().filter(|b| !b.is_empty()).map(str::to_string).unwrap_or(error.message)),
             "move_needs_consent" => Outcome::NeedsConsent(question(&error.reply)),
             "move_refused" => Outcome::Refused(error.message),
             "move_failed" => Outcome::Failed(error.message),
@@ -136,7 +136,10 @@ impl Outcome {
                 (format!("Moved to {}", m.host_name), lines.join("\n\n"), false)
             }
             Outcome::Unsettled => (format!("The move to {host_name} hasn't settled"), format!("No computer writes to this conversation until {host_name} answers. It settles when {host_name} reconnects."), false),
-            Outcome::Busy(reason) => (format!("Couldn't move {title}"), format!("{title} is busy ({reason}). Move it once it's idle."), false),
+            Outcome::Waiting(reason) => {
+                let why = if reason.is_empty() { "busy".to_string() } else { format!("busy ({reason})") };
+                (format!("{title} moves to {host_name} once it's idle"), format!("{title} is {why}. The move waits on {here} and runs when it's idle; agenthail move list shows it."), false)
+            }
             Outcome::NeedsConsent(question) => ("Stop the terminal and move?".to_string(), question.clone().unwrap_or_else(|| format!("A terminal is running {title}. Moving it stops that terminal.")), true),
             Outcome::Refused(message) => (format!("Couldn't move {title}"), format!("{message}\n\nIt stays on {here}."), false),
             Outcome::Failed(message) => (format!("Couldn't finish moving {title}"), format!("{message}\n\nThe session's row shows where it is now."), false),
@@ -211,7 +214,7 @@ mod tests {
         let (client, seen) = daemon(replies(&[
             (200, r#"{"ok":true,"result":{"host":{"id":"h1","name":"forge"},"stopped":"terminal","mcpServersWithoutCredentials":["linear"],"droppedRelays":[{"relayId":7,"toSession":"s9"}]}}"#),
             (202, r#"{"error":{"code":"move_outcome_unknown","message":"unresolved"},"result":{}}"#),
-            (409, r#"{"error":{"code":"move_busy","message":"busy"},"busy":"a turn is running"}"#),
+            (202, r#"{"ok":true,"pending":true,"busy":"a background task is running","move":{"id":"m1","state":"waiting"}}"#),
             (409, r#"{"error":{"code":"move_needs_consent","message":"terminal"}}"#),
             (409, r#"{"error":{"code":"move_needs_consent","message":"Claude session s1 is open in a terminal (process 4242); confirm stopping it to open it in Agenthail"},"question":"Claude is running this conversation in a terminal (process 4242). Stop it and move the conversation?"}"#),
             (409, r#"{"error":{"code":"move_refused","message":"forge is on an older version"}}"#),
@@ -223,7 +226,7 @@ mod tests {
         assert_eq!(seen.recv().unwrap(), ("/api/v1/session-moves".to_string(), json!({"sessionId": "s1", "host": "h1"})));
         assert_eq!(client.move_session("s1", "h1", "forge", true), Outcome::Unsettled);
         assert_eq!(seen.recv().unwrap().1, json!({"sessionId": "s1", "host": "h1", "stopTerminal": true}));
-        assert_eq!(client.move_session("s1", "h1", "forge", false), Outcome::Busy("a turn is running".into()));
+        assert_eq!(client.move_session("s1", "h1", "forge", false), Outcome::Waiting("a background task is running".into()));
         assert_eq!(client.move_session("s1", "h1", "forge", false), Outcome::NeedsConsent(None));
         assert_eq!(client.move_session("s1", "h1", "forge", false), Outcome::NeedsConsent(Some("Claude is running this conversation in a terminal (process 4242). Stop it and move the conversation?".into())));
         assert_eq!(client.move_session("s1", "h1", "forge", false), Outcome::Refused("forge is on an older version".into()));
@@ -256,7 +259,8 @@ mod tests {
         assert_eq!(Outcome::Refused("no room".into()).notice("s1", "@scout", "h1", "forge", "mac").message, "no room\n\nIt stays on mac.");
         let failed = Outcome::Failed("record the sent move: disk full".into()).notice("s1", "@scout", "h1", "forge", "mac");
         assert_eq!((failed.title.as_str(), failed.message.as_str()), ("Couldn't finish moving @scout", "record the sent move: disk full\n\nThe session's row shows where it is now."), "a failure can come after the conversation left, so it doesn't say where it is");
-        assert_eq!(Outcome::Busy("a turn is running".into()).notice("s1", "@scout", "h1", "forge", "mac").message, "@scout is busy (a turn is running). Move it once it's idle.");
+        let waiting = Outcome::Waiting("a turn is running".into()).notice("s1", "@scout", "h1", "forge", "mac");
+        assert_eq!((waiting.title.as_str(), waiting.message.as_str(), waiting.retry), ("@scout moves to forge once it's idle", "@scout is busy (a turn is running). The move waits on mac and runs when it's idle; agenthail move list shows it.", false));
         assert_eq!(Outcome::Unsettled.notice("s1", "@scout", "h1", "forge", "mac").title, "The move to forge hasn't settled");
         let lost = Outcome::Lost.notice("s1", "@scout", "h1", "forge", "mac");
         assert_eq!((lost.title.as_str(), lost.message.as_str()), ("Lost the connection during the move", "This app can't tell whether the move to forge went through. The session's row shows how it ends."));

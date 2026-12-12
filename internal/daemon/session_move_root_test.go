@@ -115,13 +115,13 @@ func TestASessionMovingItselfIsAnsweredDuringItsTurnAndMovesWhenTheTurnEnds(t *t
 		t.Fatal(err)
 	}
 	testkit.Eventually(t, "the turn to start", 15*time.Second, func() bool { return hostState(t, client, session.ID) == "busy" })
-	if response := node.request(t, http.MethodPost, "/api/v1/session-moves", map[string]any{"sessionId": session.ID, "root": "nobody", "fromItself": true}); response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "move_refused") {
+	if response := node.request(t, http.MethodPost, "/api/v1/session-moves", map[string]any{"sessionId": session.ID, "root": "nobody"}); response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "move_refused") {
 		t.Fatalf("a move to an unknown account answered %d %s", response.Code, response.Body)
 	}
 
 	answered := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
-		answered <- node.request(t, http.MethodPost, "/api/v1/session-moves", map[string]any{"sessionId": session.ID, "root": "work", "waitSeconds": 600, "fromItself": true})
+		answered <- node.request(t, http.MethodPost, "/api/v1/session-moves", map[string]any{"sessionId": session.ID, "root": "work", "waitSeconds": 600})
 	}()
 	select {
 	case response := <-answered:
@@ -134,7 +134,7 @@ func TestASessionMovingItselfIsAnsweredDuringItsTurnAndMovesWhenTheTurnEnds(t *t
 		}
 		t.Fatal("the move answered only after the turn that asked for it")
 	}
-	if response := node.request(t, http.MethodPost, "/api/v1/session-moves", map[string]any{"sessionId": session.ID, "root": "work", "fromItself": true}); response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "already has a move waiting") {
+	if response := node.request(t, http.MethodPost, "/api/v1/session-moves", map[string]any{"sessionId": session.ID, "root": "work"}); response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "already waiting for it to be idle") {
 		t.Fatalf("a second move while the first waits answered %d %s", response.Code, response.Body)
 	}
 	if transcriptUnder(second, session.ID) != "" {

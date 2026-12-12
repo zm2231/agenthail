@@ -256,6 +256,7 @@ func (d *Daemon) startFederation(ctx context.Context) {
 		d.followMoveIns(ctx)
 	}()
 	d.failInterruptedMoves()
+	d.resumeWaitingMoves()
 	paired, err := d.Registry.ListHosts()
 	if err != nil {
 		d.log.Printf("paired hosts: %s", err)
