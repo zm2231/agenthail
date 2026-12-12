@@ -113,6 +113,19 @@ func (c *cdpConn) close() error { return c.ws.Close() }
 // cancelled caller closes the connection to stop the read at once, since
 // Close is the one call that may run alongside a read.
 func (c *cdpConn) evaluate(ctx context.Context, expr string, timeout time.Duration) (any, error) {
+	result, err := c.command(ctx, "Runtime.evaluate", map[string]any{
+		"expression":    expr,
+		"awaitPromise":  true,
+		"returnByValue": true,
+	}, timeout)
+	if err != nil {
+		return nil, err
+	}
+	res, _ := result["result"].(map[string]any)
+	return res["value"], nil
+}
+
+func (c *cdpConn) command(ctx context.Context, method string, params map[string]any, timeout time.Duration) (map[string]any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -121,15 +134,7 @@ func (c *cdpConn) evaluate(ctx context.Context, expr string, timeout time.Durati
 	c.next++
 	c.mu.Unlock()
 
-	req := map[string]any{
-		"id":     id,
-		"method": "Runtime.evaluate",
-		"params": map[string]any{
-			"expression":    expr,
-			"awaitPromise":  true,
-			"returnByValue": true,
-		},
-	}
+	req := map[string]any{"id": id, "method": method, "params": params}
 	c.mu.Lock()
 	err := c.ws.WriteJSON(req)
 	c.mu.Unlock()
@@ -165,6 +170,10 @@ func (c *cdpConn) evaluate(ctx context.Context, expr string, timeout time.Durati
 		if int(msgID) != id {
 			continue
 		}
+		if failure, _ := msg["error"].(map[string]any); failure != nil {
+			text, _ := failure["message"].(string)
+			return nil, fmt.Errorf("%s: %s", method, text)
+		}
 		result, _ := msg["result"].(map[string]any)
 		if details, _ := result["exceptionDetails"].(map[string]any); details != nil {
 			text, _ := details["text"].(string)
@@ -180,7 +189,7 @@ func (c *cdpConn) evaluate(ctx context.Context, expr string, timeout time.Durati
 			desc, _ := res["description"].(string)
 			return nil, fmt.Errorf("eval error: %s", desc)
 		}
-		return res["value"], nil
+		return result, nil
 	}
 	return nil, fmt.Errorf("timeout waiting for eval response: %w", os.ErrDeadlineExceeded)
 }

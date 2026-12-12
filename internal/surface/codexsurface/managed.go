@@ -385,6 +385,11 @@ func (c *Codex) ensureDesktopHook(ctx context.Context, conn *cdpConn) error {
 		c.bridgeRetry = now.Add(10 * time.Second)
 		return err
 	}
+	if unsupported := (*codexDesktopUnsupportedError)(nil); errors.As(err, &unsupported) {
+		c.bridgeErr = err
+		c.bridgeRetry = now.Add(time.Minute)
+		return err
+	}
 	c.bridgeErr = nil
 	c.bridgeRetry = time.Time{}
 	return err

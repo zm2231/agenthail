@@ -19,7 +19,12 @@ import (
 // it replaces the hook a running Desktop already holds.
 const codexHookSource = `
 (() => {
-  if (!globalThis.electronBridge || typeof globalThis.electronBridge.sendMessageFromView !== 'function') return 'no-renderer-bridge';
+  const appServer = () => {
+    const holder = globalThis.__agenthailCodexAppServices;
+    const services = holder && holder.exports[holder.name];
+    return services && services.appServer && typeof services.appServer.request === 'function' ? services.appServer : null;
+  };
+  if (!appServer()) return 'no-app-services';
   const current = globalThis.__agenthailCodexDesktopRendererV2;
   if (current && current.abi === __ABI__ && typeof current.request === 'function') return 'already';
   const bridge = {
@@ -44,7 +49,7 @@ const codexHookSource = `
   const wake = () => { for (const waiter of [...bridge.waiters]) waiter(false); };
   const stopped = host => ({error: {code: 'app_server_stopped', message: 'Codex Desktop app-server stopped: ' + host.fatal}});
   const down = host => ({error: {code: 'app_server_down', message: 'Codex Desktop app-server stopped: ' + host.fatal}});
-  // Desktop answers request-app-server-state asynchronously; one that never answers costs only the first second.
+  // Host state arrives only with Desktop's connection events; a hook that sees none waits just its first second.
   const stateAsked = Date.now();
   bridge.settled = () => new Promise(resolve => {
     const check = () => bridge.hosts.local || Date.now() - stateAsked >= 1000 ? resolve() : setTimeout(check, 20);
@@ -135,23 +140,28 @@ const codexHookSource = `
     const request = bridge.toolRequests.get(key);
     if (!request) throw Error('Dynamic tool request is no longer available');
     if (request.threadId !== threadId) throw Error('Dynamic tool response thread does not match its request');
-    await globalThis.electronBridge.sendMessageFromView({type:'mcp-response', hostId:'local', threadId, response:{id:request.id, result:{success:Boolean(success), contentItems:[{type:'inputText', text:String(text || '')}]}}});
+    const server = appServer();
+    if (!server) throw Error('Codex Desktop app-server service is unavailable');
+    await server.respond({hostId:'local', threadId, response:{id:request.id, result:{success:Boolean(success), contentItems:[{type:'inputText', text:String(text || '')}]}}});
     bridge.toolRequests.delete(key);
   };
   bridge.request = (method, params, timeoutMs) => bridge.settled().then(() => new Promise(resolve => {
     const local = bridge.hosts.local;
     if (local && local.fatal) return resolve(down(local));
+    const server = appServer();
+    if (!server) return resolve({error:{code:'bridge_unavailable', message:'Codex Desktop app-server service is unavailable'}});
     const id = 'agenthail-' + Date.now() + '-' + (++bridge.next);
     const timer = setTimeout(() => {
       if (bridge.pending.delete(id)) resolve({error:{code:'timeout', message:'Codex Desktop app-server request timed out'}});
     }, timeoutMs);
     bridge.pending.set(id, response => { clearTimeout(timer); resolve(response); });
-    Promise.resolve(globalThis.electronBridge.sendMessageFromView({type:'mcp-request', hostId:'local', request:{id, method, params:params||{}}, timeoutMs, retainResponse:false})).catch(error => {
+    Promise.resolve(server.request({hostId:'local', request:{id, method, params:params||{}}, timeoutMs, retainResponse:false})).then(reply => {
+      if (reply && reply.type === 'mcp-response' && reply.message && bridge.pending.delete(id)) { clearTimeout(timer); resolve(reply.message); }
+    }, error => {
       if (bridge.pending.delete(id)) { clearTimeout(timer); resolve({error:{code:'write_failed', message:String(error && error.message || error)}}); }
     });
   }));
   globalThis.__agenthailCodexDesktopRendererV2 = bridge;
-  Promise.resolve(globalThis.electronBridge.sendMessageFromView({type:'request-app-server-state'})).catch(() => {});
   return 'hooked';
 })()
 `
@@ -198,6 +208,9 @@ func strconvQuote(value string) string {
 }
 
 func (c *Codex) ensureHooked(ctx context.Context, conn *cdpConn) error {
+	if err := c.ensureAppServices(ctx, conn); err != nil {
+		return err
+	}
 	var lastResult string
 	var lastErr error
 	for attempt := 0; attempt < 3; attempt++ {
@@ -215,7 +228,7 @@ func (c *Codex) ensureHooked(ctx context.Context, conn *cdpConn) error {
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
-	if lastResult == "no-renderer-bridge" {
+	if lastResult == "no-app-services" {
 		return fmt.Errorf("Codex Desktop renderer bridge was not found; wait for Codex to finish launching or relaunch it with 'agenthail launch codex'")
 	}
 	if lastErr != nil {
