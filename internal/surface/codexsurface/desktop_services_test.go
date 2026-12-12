@@ -239,7 +239,7 @@ func TestCodexAppServicesWalkOutOfTimeIsCachedAsUnsupported(t *testing.T) {
 	codexServicesWalkTime = 300 * time.Millisecond
 	t.Cleanup(func() { codexServicesWalkTime = budget })
 	renderer := chainRenderer(1000)
-	renderer.delay = 400 * time.Millisecond
+	renderer.delay = 50 * time.Millisecond
 	conn := renderer.serve(t)
 	codex := &Codex{}
 	started := time.Now()
@@ -248,7 +248,7 @@ func TestCodexAppServicesWalkOutOfTimeIsCachedAsUnsupported(t *testing.T) {
 	if !errors.As(err, &unsupported) || unsupported.Version != "26.1209.22210" {
 		t.Fatalf("err = %v, want the unsupported build named once the walk runs out of time", err)
 	}
-	if elapsed := time.Since(started); elapsed > 3*time.Second {
+	if elapsed := time.Since(started); elapsed > codexServicesWalkTime+150*time.Millisecond {
 		t.Fatalf("walk took %s past its %s budget", elapsed, codexServicesWalkTime)
 	}
 	renderer.mu.Lock()

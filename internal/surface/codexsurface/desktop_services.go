@@ -58,7 +58,7 @@ func (e *codexDesktopUnsupportedError) Error() string {
 	return fmt.Sprintf("Codex Desktop %s: its app-server service was not found in the renderer, so Agenthail cannot reach its sessions; Agenthail does not support this Codex Desktop build yet", e.Version)
 }
 
-// The budget is checked between commands, never as a read timeout: a timed-out read leaves the connection unusable.
+// A command starts only if its whole timeout fits the budget: a timed-out read leaves the connection unusable.
 func (c *Codex) adoptAppServices(ctx context.Context, conn *cdpConn) error {
 	walk := &codexServicesWalk{conn: conn, deadline: time.Now().Add(codexServicesWalkTime)}
 	listeners, err := walk.command(ctx, "Runtime.evaluate", map[string]any{
@@ -104,10 +104,11 @@ type codexServicesWalk struct {
 }
 
 func (w *codexServicesWalk) command(ctx context.Context, method string, params map[string]any) (map[string]any, error) {
-	if !time.Now().Before(w.deadline) {
+	step := min(2*time.Second, codexServicesWalkTime/4)
+	if time.Until(w.deadline) < step {
 		return nil, errCodexServicesMissing
 	}
-	return w.conn.command(ctx, method, params, 2*time.Second)
+	return w.conn.command(ctx, method, params, step)
 }
 
 func cdpObjectID(value any) string {
