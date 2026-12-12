@@ -239,17 +239,23 @@ func TestCodexAppServicesWalkOutOfTimeIsCachedAsUnsupported(t *testing.T) {
 	codexServicesWalkTime = 300 * time.Millisecond
 	t.Cleanup(func() { codexServicesWalkTime = budget })
 	renderer := chainRenderer(1000)
-	renderer.delay = 20 * time.Millisecond
+	renderer.delay = 400 * time.Millisecond
 	conn := renderer.serve(t)
 	codex := &Codex{}
 	started := time.Now()
 	err := codex.ensureDesktopHook(context.Background(), conn)
 	var unsupported *codexDesktopUnsupportedError
-	if !errors.As(err, &unsupported) {
-		t.Fatalf("err = %v, want unsupported once the walk runs out of time", err)
+	if !errors.As(err, &unsupported) || unsupported.Version != "26.1209.22210" {
+		t.Fatalf("err = %v, want the unsupported build named once the walk runs out of time", err)
 	}
-	if elapsed := time.Since(started); elapsed > 2*time.Second {
+	if elapsed := time.Since(started); elapsed > 3*time.Second {
 		t.Fatalf("walk took %s past its %s budget", elapsed, codexServicesWalkTime)
+	}
+	renderer.mu.Lock()
+	released := append([]string(nil), renderer.released...)
+	renderer.mu.Unlock()
+	if len(released) != 1 || released[0] != codexServicesGroup {
+		t.Fatalf("released %v after a walk out of time, want its object group", released)
 	}
 	walked := renderer.count("Runtime.getProperties")
 	if err := codex.ensureDesktopHook(context.Background(), conn); !errors.As(err, &unsupported) {
@@ -282,6 +288,28 @@ func TestCodexDesktopHookCachesEachTargetsMiss(t *testing.T) {
 	}
 	if first.count("Runtime.callFunctionOn") != 0 || second.count("Runtime.callFunctionOn") != 0 {
 		t.Fatalf("cached targets walked again: %d, %d", first.count("Runtime.callFunctionOn"), second.count("Runtime.callFunctionOn"))
+	}
+}
+
+func TestCodexDesktopHookStateHeldByACallerSurvivesPruning(t *testing.T) {
+	codex := &Codex{}
+	held, release := codex.desktopHookState("first")
+	held.retry = time.Now().Add(-time.Second)
+	_, releaseOther := codex.desktopHookState("second")
+	releaseOther()
+	again, releaseAgain := codex.desktopHookState("first")
+	if again != held {
+		t.Fatal("a state a caller still holds was pruned and replaced")
+	}
+	releaseAgain()
+	release()
+	_, releaseThird := codex.desktopHookState("third")
+	releaseThird()
+	codex.bridgeMu.Lock()
+	_, kept := codex.bridgeTargets["first"]
+	codex.bridgeMu.Unlock()
+	if kept {
+		t.Fatal("an idle expired state was never pruned")
 	}
 }
 

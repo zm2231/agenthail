@@ -35,6 +35,12 @@ func (c *Codex) ensureAppServices(ctx context.Context, conn *cdpConn) error {
 	if present, err := conn.evaluate(ctx, codexServicesPresentJS, 2*time.Second); err == nil && present == true {
 		return nil
 	}
+	version := "this build"
+	if ua, _ := conn.evaluate(ctx, codexDesktopVersionJS, time.Second); ua != nil {
+		if match := codexDesktopVersionPattern.FindStringSubmatch(fmt.Sprint(ua)); match != nil {
+			version = match[1]
+		}
+	}
 	err := c.adoptAppServices(ctx, conn)
 	_, _ = conn.command(context.Background(), "Runtime.releaseObjectGroup", map[string]any{"objectGroup": codexServicesGroup}, time.Second)
 	if err == nil {
@@ -42,12 +48,6 @@ func (c *Codex) ensureAppServices(ctx context.Context, conn *cdpConn) error {
 	}
 	if !errors.Is(err, errCodexServicesMissing) {
 		return fmt.Errorf("find Codex Desktop's app-server service: %w", err)
-	}
-	version := "this build"
-	if ua, _ := conn.evaluate(ctx, codexDesktopVersionJS, time.Second); ua != nil {
-		if match := codexDesktopVersionPattern.FindStringSubmatch(fmt.Sprint(ua)); match != nil {
-			version = match[1]
-		}
 	}
 	return &codexDesktopUnsupportedError{Version: version}
 }
@@ -58,7 +58,7 @@ func (e *codexDesktopUnsupportedError) Error() string {
 	return fmt.Sprintf("Codex Desktop %s: its app-server service was not found in the renderer, so Agenthail cannot reach its sessions; Agenthail does not support this Codex Desktop build yet", e.Version)
 }
 
-// The budget is checked between commands: cancelling a CDP command closes its connection.
+// The budget is checked between commands, never as a read timeout: a timed-out read leaves the connection unusable.
 func (c *Codex) adoptAppServices(ctx context.Context, conn *cdpConn) error {
 	walk := &codexServicesWalk{conn: conn, deadline: time.Now().Add(codexServicesWalkTime)}
 	listeners, err := walk.command(ctx, "Runtime.evaluate", map[string]any{
@@ -104,15 +104,10 @@ type codexServicesWalk struct {
 }
 
 func (w *codexServicesWalk) command(ctx context.Context, method string, params map[string]any) (map[string]any, error) {
-	remaining := time.Until(w.deadline)
-	if remaining <= 0 {
+	if !time.Now().Before(w.deadline) {
 		return nil, errCodexServicesMissing
 	}
-	result, err := w.conn.command(ctx, method, params, min(remaining, 2*time.Second))
-	if err != nil && ctx.Err() == nil && !time.Now().Before(w.deadline) {
-		return nil, errCodexServicesMissing
-	}
-	return result, err
+	return w.conn.command(ctx, method, params, 2*time.Second)
 }
 
 func cdpObjectID(value any) string {

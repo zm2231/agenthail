@@ -373,12 +373,14 @@ func (c *Codex) openDesktop(ctx context.Context) (codexClient, error) {
 
 type desktopHookState struct {
 	busy  chan struct{}
+	users int
 	err   error
 	retry time.Time
 }
 
 func (c *Codex) ensureDesktopHook(ctx context.Context, conn *cdpConn) error {
-	state := c.desktopHookState(conn.target)
+	state, release := c.desktopHookState(conn.target)
+	defer release()
 	select {
 	case state.busy <- struct{}{}:
 	case <-ctx.Done():
@@ -405,24 +407,29 @@ func (c *Codex) ensureDesktopHook(ctx context.Context, conn *cdpConn) error {
 	return err
 }
 
-func (c *Codex) desktopHookState(target string) *desktopHookState {
+func (c *Codex) desktopHookState(target string) (*desktopHookState, func()) {
 	c.bridgeMu.Lock()
 	defer c.bridgeMu.Unlock()
 	if c.bridgeTargets == nil {
 		c.bridgeTargets = map[string]*desktopHookState{}
 	}
-	if state := c.bridgeTargets[target]; state != nil {
-		return state
-	}
-	now := time.Now()
-	for key, state := range c.bridgeTargets {
-		if len(state.busy) == 0 && !now.Before(state.retry) {
-			delete(c.bridgeTargets, key)
+	state := c.bridgeTargets[target]
+	if state == nil {
+		now := time.Now()
+		for key, idle := range c.bridgeTargets {
+			if idle.users == 0 && !now.Before(idle.retry) {
+				delete(c.bridgeTargets, key)
+			}
 		}
+		state = &desktopHookState{busy: make(chan struct{}, 1)}
+		c.bridgeTargets[target] = state
 	}
-	state := &desktopHookState{busy: make(chan struct{}, 1)}
-	c.bridgeTargets[target] = state
-	return state
+	state.users++
+	return state, func() {
+		c.bridgeMu.Lock()
+		state.users--
+		c.bridgeMu.Unlock()
+	}
 }
 
 func (c *Codex) EnsureWritable(ctx context.Context, sess *surface.Session) error {
