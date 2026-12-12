@@ -125,6 +125,26 @@ func (c *Claude) PrepareMove(ctx context.Context, sess *surface.Session, request
 	return out, nil
 }
 
+func (c *Claude) MoveBusy(ctx context.Context, sess *surface.Session) (string, error) {
+	root, err := c.conversationRoot(ctx, sess.ID)
+	if err != nil || root == "" {
+		return "", err
+	}
+	pass := c.readRecords()
+	if pass.err != nil {
+		return "", pass.err
+	}
+	if len(pass.unreadable) > 0 {
+		first := pass.unreadable[0]
+		return fmt.Sprintf("Claude process %d may hold it, but its session record %s cannot be read yet", first.pid, first.path), nil
+	}
+	holder, err := c.adoptHolder(ctx, sess.ID, root, pass)
+	if err != nil || holder == nil {
+		return "", err
+	}
+	return c.holderBusy(ctx, holder), nil
+}
+
 func (c *Claude) MoveCwd(ctx context.Context, sess *surface.Session) (string, error) {
 	if !surface.SafeFileName(sess.ID) {
 		return "", fmt.Errorf("Claude session %q is not a conversation id", sess.ID)

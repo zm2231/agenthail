@@ -86,6 +86,14 @@ type RootMover interface {
 	RecoverRootMove(ctx context.Context, conversation, moveID, root string) (bool, error)
 }
 
+// MoveBusyProbe names what a move of sess would have to wait for, such as a
+// turn or a background task, read without holding the conversation so a
+// waiting move does not get in the way of the work it waits on. Empty means
+// the move could start now.
+type MoveBusyProbe interface {
+	MoveBusy(ctx context.Context, sess *Session) (string, error)
+}
+
 // SessionMover moves an idle conversation between machines. The source holds
 // it with PrepareMove, takes its files out of the runtime's reach with
 // ArchiveMove and streams them with WriteMoveArchive; RestoreMove puts them
