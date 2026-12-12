@@ -34,11 +34,13 @@ const codexHookSource = `
     next: current && Number.isSafeInteger(current.next) ? current.next : 0,
     pending: current && current.pending instanceof Map ? current.pending : new Map(),
     toolRequests: new Map(),
+    toolCalls: current && current.toolCalls instanceof Map ? current.toolCalls : new Map(),
+    toolCallTimeoutMs: 60000,
     hosts: current && current.hosts && typeof current.hosts === 'object' ? {...current.hosts} : {},
   };
   if (current && current.toolRequests instanceof Map) {
     for (const [key, request] of current.toolRequests) {
-      if (request && request.id != null) bridge.toolRequests.set(key, {id: request.id, threadId: request.threadId, at: Number.isFinite(request.at) ? request.at : Date.now()});
+      if (request && request.id != null) bridge.toolRequests.set(key, {id: request.id, threadId: request.threadId, at: Number.isFinite(request.at) ? request.at : Date.now(), executor: request.executor === true});
     }
   }
   if (current) {
@@ -101,20 +103,43 @@ const codexHookSource = `
       return;
     }
     if (data.type === 'mcp-request' && data.request && data.request.method === 'item/tool/call' && data.request.id != null) {
-      const params = data.request.params || {};
-      // Desktop answers its own threads' tool calls where this bridge can't
-      // see it, so requests expire by age; one being answered is far younger.
-      const now = Date.now();
-      for (const [key, request] of bridge.toolRequests) {
-        if (now - request.at < 600000 && bridge.toolRequests.size < 4096) break;
-        bridge.toolRequests.delete(key);
-      }
-      bridge.toolRequests.set(String(data.request.id), {id: data.request.id, threadId: params.threadId, at: now});
-      bridge.events.push({sequence: ++bridge.sequence, method: 'item/tool/call', params: {...params, requestId: String(data.request.id)}});
-      if (bridge.events.length > 1000) bridge.events.splice(0, bridge.events.length - 1000);
-      wake();
+      noteToolRequest(data.request.id, data.request.params || {}, false);
     }
   });
+  // Desktop answers its own threads' tool calls where this bridge can't
+  // see it, so requests expire by age; one being answered is far younger.
+  const noteToolRequest = (id, params, executor) => {
+    const now = Date.now();
+    for (const [key, request] of bridge.toolRequests) {
+      if (now - request.at < 600000 && bridge.toolRequests.size < 4096) break;
+      bridge.toolRequests.delete(key);
+    }
+    bridge.toolRequests.set(String(id), {id, threadId: params.threadId, at: now, executor});
+    bridge.events.push({sequence: ++bridge.sequence, method: 'item/tool/call', params: {...params, requestId: String(id)}});
+    if (bridge.events.length > 1000) bridge.events.splice(0, bridge.events.length - 1000);
+    wake();
+  };
+  // Desktop's tool executor hands over Agenthail's calls here; the promise is Desktop's answer to Codex.
+  const toolCalls = bridge.toolCalls;
+  bridge.claimToolCall = params => new Promise(resolve => {
+    const key = String(params.callId);
+    const prior = toolCalls.get(key);
+    if (prior) prior.settle(null);
+    const timer = setTimeout(() => settle({success: false, contentItems: [{type: 'inputText', text: 'Agenthail did not answer this tool call within ' + Math.round(bridge.toolCallTimeoutMs / 1000) + ' seconds.'}]}), bridge.toolCallTimeoutMs);
+    const settle = result => {
+      if (toolCalls.get(key) !== entry) return;
+      toolCalls.delete(key);
+      clearTimeout(timer);
+      resolve(result);
+    };
+    const entry = {threadId: params.threadId, settle};
+    toolCalls.set(key, entry);
+    noteToolRequest(key, params, true);
+  });
+  bridge.cancelToolCall = params => {
+    const entry = toolCalls.get(String(params && params.callId));
+    if (entry) entry.settle(null);
+  };
   // voiceBatch is a voice call's events after a cursor; voiceEvents waits up
   // to waitMs for the first of them.
   bridge.voiceBatch = (after, threadId) => ({
@@ -140,9 +165,17 @@ const codexHookSource = `
     const request = bridge.toolRequests.get(key);
     if (!request) throw Error('Dynamic tool request is no longer available');
     if (request.threadId !== threadId) throw Error('Dynamic tool response thread does not match its request');
+    const result = {success: Boolean(success), contentItems: [{type: 'inputText', text: String(text || '')}]};
+    if (request.executor) {
+      const call = toolCalls.get(key);
+      bridge.toolRequests.delete(key);
+      if (!call) throw Error('Dynamic tool request is no longer available');
+      call.settle(result);
+      return;
+    }
     const server = appServer();
     if (!server) throw Error('Codex Desktop app-server service is unavailable');
-    await server.respond({hostId:'local', threadId, response:{id:request.id, result:{success:Boolean(success), contentItems:[{type:'inputText', text:String(text || '')}]}}});
+    await server.respond({hostId:'local', threadId, response:{id:request.id, result}});
     bridge.toolRequests.delete(key);
   };
   bridge.request = (method, params, timeoutMs) => bridge.settled().then(() => new Promise(resolve => {

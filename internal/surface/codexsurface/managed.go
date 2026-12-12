@@ -372,10 +372,12 @@ func (c *Codex) openDesktop(ctx context.Context) (codexClient, error) {
 }
 
 type desktopHookState struct {
-	busy  chan struct{}
-	users int
-	err   error
-	retry time.Time
+	busy          chan struct{}
+	users         int
+	err           error
+	retry         time.Time
+	executorErr   error
+	executorRetry time.Time
 }
 
 func (c *Codex) ensureDesktopHook(ctx context.Context, conn *cdpConn) error {
@@ -396,7 +398,6 @@ func (c *Codex) ensureDesktopHook(ctx context.Context, conn *cdpConn) error {
 	c.bridgeMu.Unlock()
 	err := c.ensureHooked(ctx, conn)
 	c.bridgeMu.Lock()
-	defer c.bridgeMu.Unlock()
 	state.err, state.retry = nil, time.Time{}
 	switch unsupported := (*codexDesktopUnsupportedError)(nil); {
 	case err != nil && strings.Contains(err.Error(), "renderer bridge was not found"):
@@ -404,7 +405,30 @@ func (c *Codex) ensureDesktopHook(ctx context.Context, conn *cdpConn) error {
 	case errors.As(err, &unsupported):
 		state.err, state.retry = err, time.Now().Add(time.Minute)
 	}
+	tryExecutor := err == nil && (state.executorErr == nil || !time.Now().Before(state.executorRetry))
+	c.bridgeMu.Unlock()
+	if tryExecutor {
+		executorErr := c.ensureToolExecutor(ctx, conn)
+		c.bridgeMu.Lock()
+		state.executorErr, state.executorRetry = executorErr, time.Now().Add(time.Minute)
+		c.bridgeMu.Unlock()
+	}
 	return err
+}
+
+func (c *Codex) desktopToolExecutor(ctx context.Context, conn *cdpConn) error {
+	if present, err := conn.evaluate(ctx, codexToolExecutorPresentJS, 2*time.Second); err == nil && present == true {
+		return nil
+	}
+	state, release := c.desktopHookState(conn.target)
+	defer release()
+	c.bridgeMu.Lock()
+	cached := state.executorErr
+	c.bridgeMu.Unlock()
+	if cached != nil {
+		return cached
+	}
+	return c.ensureToolExecutor(ctx, conn)
 }
 
 func (c *Codex) desktopHookState(target string) (*desktopHookState, func()) {

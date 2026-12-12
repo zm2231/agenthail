@@ -1,0 +1,160 @@
+package codexsurface
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"os/exec"
+	"strings"
+	"testing"
+
+	"github.com/zm2231/agenthail/internal/testnode"
+)
+
+func TestCodexToolExecutorHandsAgenthailCallsToTheBridge(t *testing.T) {
+	node := testnode.Path(t)
+	programs, err := json.Marshal(map[string]string{"hook": codexHookJS, "patch": codexToolExecutorPatchJS, "present": codexToolExecutorPresentJS, "find": codexToolExecutorFindJS, "services": codexWindowServicesJS, "events": codexEventsJS(0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(node, "-e", `
+const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
+const programs=JSON.parse(fs.readFileSync(0,'utf8'));
+const responded=[],desktop=[];
+const appServer={request:async()=>({}),respond:async m=>{responded.push(m)}};
+const context=vm.createContext({window:{addEventListener(){}},__agenthailCodexAppServices:{exports:{appServices:{appServer}},name:'appServices'},setTimeout,clearTimeout});
+class Executor{
+  discover(){return 'discovered'}
+  async canCallTool(r){desktop.push(['can',r.params.namespace]);return true}
+  async callTool(r){desktop.push(['call',r.params.namespace]);return {success:false,contentItems:[{type:'inputText',text:'Unsupported dynamic tool namespace: '+r.params.namespace}]}}
+  async cancelToolCall(r){desktop.push(['cancel',r.params.namespace])}
+}
+const executor=new Executor(),decoy={};
+const original=Executor.prototype.callTool;
+const fn=src=>vm.runInContext('('+src+')',context);
+const patch=fn(programs.patch),find=fn(programs.find);
+const services=fn(programs.services);
+const windowServices={dynamicAppTools:executor};
+assert.equal(services.call({raw:{hook:{entry:{session:{exports:[{hook:{payload:{value:windowServices}}}]}}}}}),windowServices);
+assert.equal(services.call(function(){}),undefined);
+assert.equal(find.call(windowServices),executor);
+assert.equal(find.call({dynamicAppTools:decoy}),undefined);
+assert.equal(find.call(undefined),undefined);
+assert.equal(vm.runInContext(programs.present,context),false);
+assert.equal(vm.runInContext(programs.hook,context),'hooked');
+assert.equal(patch.call(executor),true);
+const wrapped=Executor.prototype.callTool;
+assert.equal(patch.call(executor),true);
+assert.equal(Executor.prototype.callTool,wrapped);
+assert.notEqual(wrapped,original);
+assert.equal(vm.runInContext(programs.present,context),true);
+const call=(callId,extra={})=>({hostId:'local',callerSource:'codex',transport:'dynamic',params:{threadId:'t1',turnId:'u1',callId,namespace:'agenthail',tool:'voice_transfer',arguments:{project:'p'}},...extra});
+const events=()=>JSON.parse(vm.runInContext(programs.events,context)).events;
+(async()=>{
+  assert.equal(await executor.canCallTool({hostId:'local',params:{namespace:'codex_app',threadId:'t1',callId:'x'}}),true);
+  const other=await executor.callTool({hostId:'local',params:{namespace:'codex_app',threadId:'t1',callId:'x'}});
+  assert.match(other.contentItems[0].text,/codex_app/);
+  await executor.callTool(call('remote',{hostId:'ssh:box'}));
+  await executor.callTool(call('chatgpt',{callerSource:'chatgpt'}));
+  assert.equal(JSON.stringify(desktop),JSON.stringify([['can','codex_app'],['call','codex_app'],['call','agenthail'],['call','agenthail']]));
+  assert.equal(executor.discover(),'discovered');
+
+  assert.equal(await executor.canCallTool(call('c1')),true);
+  const answer=executor.callTool(call('c1'));
+  const seen=events().filter(e=>e.method==='item/tool/call');
+  assert.equal(seen.length,1);
+  assert.equal(seen[0].params.requestId,'c1');
+  assert.equal(seen[0].params.tool,'voice_transfer');
+  const bridge=context.__agenthailCodexDesktopRendererV2;
+  assert.equal(bridge.voiceBatch(0,'t1').events.length,1);
+  await assert.rejects(bridge.respondDynamicToolCall('c1','t2',true,'x'),/thread does not match/);
+  await bridge.respondDynamicToolCall('c1','t1',true,'Voice transferred to p.');
+  assert.equal(JSON.stringify(await answer),JSON.stringify({success:true,contentItems:[{type:'inputText',text:'Voice transferred to p.'}]}));
+  assert.equal(responded.length,0);
+  await assert.rejects(bridge.respondDynamicToolCall('c1','t1',true,'again'),/no longer available/);
+
+  const carried=executor.callTool(call('c2'));
+  bridge.abi='older';
+  assert.equal(vm.runInContext(programs.hook,context),'hooked');
+  const next=context.__agenthailCodexDesktopRendererV2;
+  assert.notEqual(next,bridge);
+  await next.respondDynamicToolCall('c2','t1',false,'no such session');
+  assert.equal(JSON.stringify(await carried),JSON.stringify({success:false,contentItems:[{type:'inputText',text:'no such session'}]}));
+
+  const cancelled=executor.callTool(call('c3'));
+  await executor.cancelToolCall(call('c3'));
+  assert.equal(await cancelled,null);
+  assert.equal(desktop.filter(d=>d[0]==='cancel').length,0);
+
+  next.toolCallTimeoutMs=20;
+  const late=await executor.callTool(call('c4'));
+  assert.equal(late.success,false);
+  assert.match(late.contentItems[0].text,/did not answer/);
+  assert.equal(next.toolCalls.size,0);
+
+  next.retired=true;
+  const orphan=await executor.callTool(call('c5'));
+  assert.match(orphan.contentItems[0].text,/not connected/);
+})().catch(error=>{console.error(error);process.exit(1)});
+`)
+	cmd.Stdin = bytes.NewReader(programs)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, output)
+	}
+}
+
+func executorRenderer(found bool) *fakeRenderer {
+	renderer := rendererGraph(true)
+	renderer.executor = found
+	return renderer
+}
+
+func TestCodexDesktopHookInstallsTheToolExecutorOnce(t *testing.T) {
+	renderer := executorRenderer(true)
+	conn := renderer.serve(t)
+	codex := &Codex{}
+	if err := codex.ensureDesktopHook(context.Background(), conn); err != nil {
+		t.Fatal(err)
+	}
+	if !renderer.executorPatched {
+		t.Fatal("the tool executor was not patched")
+	}
+	if err := codex.desktopToolExecutor(context.Background(), conn); err != nil {
+		t.Fatalf("executor err = %v", err)
+	}
+	searched := renderer.count("Runtime.getProperties")
+	if err := codex.ensureDesktopHook(context.Background(), conn); err != nil {
+		t.Fatal(err)
+	}
+	if renderer.count("Runtime.getProperties") != searched {
+		t.Fatal("a page that still holds the patch was searched again")
+	}
+	renderer.mu.Lock()
+	released := append([]string(nil), renderer.released...)
+	renderer.mu.Unlock()
+	if !strings.Contains(strings.Join(released, ","), codexToolExecutorGroup) {
+		t.Fatalf("released %v, want the executor search's object group", released)
+	}
+}
+
+func TestCodexToolExecutorMissDoesNotBlockTheBridgeAndNamesTheBuild(t *testing.T) {
+	renderer := executorRenderer(false)
+	conn := renderer.serve(t)
+	codex := &Codex{}
+	if err := codex.ensureDesktopHook(context.Background(), conn); err != nil {
+		t.Fatalf("a missing tool executor blocked the bridge: %v", err)
+	}
+	err := codex.desktopToolExecutor(context.Background(), conn)
+	var missing *codexToolExecutorMissingError
+	if !errors.As(err, &missing) || missing.Version != "26.1209.22210" {
+		t.Fatalf("err = %v, want the build named", err)
+	}
+	searched := renderer.count("Runtime.getProperties")
+	if err := codex.ensureDesktopHook(context.Background(), conn); err != nil {
+		t.Fatal(err)
+	}
+	if renderer.count("Runtime.getProperties") != searched {
+		t.Fatal("a target whose executor was just missed was searched again")
+	}
+}

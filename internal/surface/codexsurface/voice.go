@@ -177,6 +177,9 @@ func (v *CodexVoice) desktopCursor(ctx context.Context) (voice.Cursor, error) {
 		return voice.Cursor{}, err
 	}
 	defer conn.close()
+	if err := v.Codex.desktopToolExecutor(ctx, conn); err != nil {
+		return voice.Cursor{}, err
+	}
 	value, err := conn.evaluate(ctx, codexEventCursorJS, 3*time.Second)
 	position, ok := value.(float64)
 	if err != nil {
