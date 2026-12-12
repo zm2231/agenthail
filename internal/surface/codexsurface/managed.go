@@ -371,28 +371,58 @@ func (c *Codex) openDesktop(ctx context.Context) (codexClient, error) {
 	return &desktopCodexClient{owner: c, conn: conn}, nil
 }
 
+type desktopHookState struct {
+	busy  chan struct{}
+	err   error
+	retry time.Time
+}
+
 func (c *Codex) ensureDesktopHook(ctx context.Context, conn *cdpConn) error {
+	state := c.desktopHookState(conn.target)
+	select {
+	case state.busy <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-state.busy }()
+	c.bridgeMu.Lock()
+	if state.err != nil && time.Now().Before(state.retry) {
+		err := state.err
+		c.bridgeMu.Unlock()
+		return err
+	}
+	c.bridgeMu.Unlock()
+	err := c.ensureHooked(ctx, conn)
 	c.bridgeMu.Lock()
 	defer c.bridgeMu.Unlock()
-	now := time.Now()
-	if c.bridgeTarget == conn.target && c.bridgeErr != nil && now.Before(c.bridgeRetry) {
-		return c.bridgeErr
+	state.err, state.retry = nil, time.Time{}
+	switch unsupported := (*codexDesktopUnsupportedError)(nil); {
+	case err != nil && strings.Contains(err.Error(), "renderer bridge was not found"):
+		state.err, state.retry = err, time.Now().Add(10*time.Second)
+	case errors.As(err, &unsupported):
+		state.err, state.retry = err, time.Now().Add(time.Minute)
 	}
-	err := c.ensureHooked(ctx, conn)
-	c.bridgeTarget = conn.target
-	if err != nil && strings.Contains(err.Error(), "renderer bridge was not found") {
-		c.bridgeErr = err
-		c.bridgeRetry = now.Add(10 * time.Second)
-		return err
-	}
-	if unsupported := (*codexDesktopUnsupportedError)(nil); errors.As(err, &unsupported) {
-		c.bridgeErr = err
-		c.bridgeRetry = now.Add(time.Minute)
-		return err
-	}
-	c.bridgeErr = nil
-	c.bridgeRetry = time.Time{}
 	return err
+}
+
+func (c *Codex) desktopHookState(target string) *desktopHookState {
+	c.bridgeMu.Lock()
+	defer c.bridgeMu.Unlock()
+	if c.bridgeTargets == nil {
+		c.bridgeTargets = map[string]*desktopHookState{}
+	}
+	if state := c.bridgeTargets[target]; state != nil {
+		return state
+	}
+	now := time.Now()
+	for key, state := range c.bridgeTargets {
+		if len(state.busy) == 0 && !now.Before(state.retry) {
+			delete(c.bridgeTargets, key)
+		}
+	}
+	state := &desktopHookState{busy: make(chan struct{}, 1)}
+	c.bridgeTargets[target] = state
+	return state
 }
 
 func (c *Codex) EnsureWritable(ctx context.Context, sess *surface.Session) error {

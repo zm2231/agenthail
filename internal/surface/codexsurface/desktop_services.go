@@ -10,9 +10,10 @@ import (
 
 const (
 	codexServicesWalkVisits = 2000
-	codexServicesWalkTime   = 8 * time.Second
 	codexServicesGroup      = "agenthail-codex-services"
 )
+
+var codexServicesWalkTime = 8 * time.Second
 
 const codexServicesPresentJS = `(()=>{const h=globalThis.__agenthailCodexAppServices;try{const s=h&&h.exports[h.name];return !!(s&&s.appServer&&typeof s.appServer.request==='function'&&typeof s.appServer.respond==='function')}catch{return false}})()`
 
@@ -57,18 +58,18 @@ func (e *codexDesktopUnsupportedError) Error() string {
 	return fmt.Sprintf("Codex Desktop %s: its app-server service was not found in the renderer, so Agenthail cannot reach its sessions; Agenthail does not support this Codex Desktop build yet", e.Version)
 }
 
+// The budget is checked between commands: cancelling a CDP command closes its connection.
 func (c *Codex) adoptAppServices(ctx context.Context, conn *cdpConn) error {
-	ctx, cancel := context.WithTimeout(ctx, codexServicesWalkTime)
-	defer cancel()
-	listeners, err := conn.command(ctx, "Runtime.evaluate", map[string]any{
+	walk := &codexServicesWalk{conn: conn, deadline: time.Now().Add(codexServicesWalkTime)}
+	listeners, err := walk.command(ctx, "Runtime.evaluate", map[string]any{
 		"expression":            codexServicesListenersJS,
 		"includeCommandLineAPI": true,
 		"objectGroup":           codexServicesGroup,
-	}, codexServicesWalkTime)
+	})
 	if err != nil {
 		return err
 	}
-	queue, err := conn.elementIDs(ctx, cdpObjectID(listeners["result"]))
+	queue, err := walk.elementIDs(ctx, cdpObjectID(listeners["result"]))
 	if err != nil {
 		return err
 	}
@@ -76,10 +77,10 @@ func (c *Codex) adoptAppServices(ctx context.Context, conn *cdpConn) error {
 	for visits := 0; len(queue) > 0 && visits < codexServicesWalkVisits; visits++ {
 		fn := queue[0]
 		queue = queue[1:]
-		if ok, err := conn.callOn(ctx, fn, codexModuleRuntimeTestJS); err != nil {
+		if ok, err := walk.callOn(ctx, fn, codexModuleRuntimeTestJS); err != nil {
 			return err
 		} else if ok == true {
-			adopted, err := conn.callOn(ctx, fn, codexServicesAdoptJS)
+			adopted, err := walk.callOn(ctx, fn, codexServicesAdoptJS)
 			if err != nil {
 				return err
 			}
@@ -88,7 +89,7 @@ func (c *Codex) adoptAppServices(ctx context.Context, conn *cdpConn) error {
 			}
 			return errCodexServicesMissing
 		}
-		closures, err := conn.closureFunctions(ctx, fn, seen)
+		closures, err := walk.closureFunctions(ctx, fn, seen)
 		if err != nil {
 			return err
 		}
@@ -97,17 +98,34 @@ func (c *Codex) adoptAppServices(ctx context.Context, conn *cdpConn) error {
 	return errCodexServicesMissing
 }
 
+type codexServicesWalk struct {
+	conn     *cdpConn
+	deadline time.Time
+}
+
+func (w *codexServicesWalk) command(ctx context.Context, method string, params map[string]any) (map[string]any, error) {
+	remaining := time.Until(w.deadline)
+	if remaining <= 0 {
+		return nil, errCodexServicesMissing
+	}
+	result, err := w.conn.command(ctx, method, params, min(remaining, 2*time.Second))
+	if err != nil && ctx.Err() == nil && !time.Now().Before(w.deadline) {
+		return nil, errCodexServicesMissing
+	}
+	return result, err
+}
+
 func cdpObjectID(value any) string {
 	object, _ := value.(map[string]any)
 	id, _ := object["objectId"].(string)
 	return id
 }
 
-func (c *cdpConn) properties(ctx context.Context, objectID string) (map[string]any, error) {
-	return c.command(ctx, "Runtime.getProperties", map[string]any{"objectId": objectID, "ownProperties": true}, 2*time.Second)
+func (c *codexServicesWalk) properties(ctx context.Context, objectID string) (map[string]any, error) {
+	return c.command(ctx, "Runtime.getProperties", map[string]any{"objectId": objectID, "ownProperties": true})
 }
 
-func (c *cdpConn) elementIDs(ctx context.Context, arrayID string) ([]string, error) {
+func (c *codexServicesWalk) elementIDs(ctx context.Context, arrayID string) ([]string, error) {
 	if arrayID == "" {
 		return nil, nil
 	}
@@ -127,7 +145,7 @@ func (c *cdpConn) elementIDs(ctx context.Context, arrayID string) ([]string, err
 	return ids, nil
 }
 
-func (c *cdpConn) closureFunctions(ctx context.Context, fn string, seen map[string]bool) ([]string, error) {
+func (c *codexServicesWalk) closureFunctions(ctx context.Context, fn string, seen map[string]bool) ([]string, error) {
 	props, err := c.properties(ctx, fn)
 	if err != nil {
 		return nil, err
@@ -172,13 +190,13 @@ func (c *cdpConn) closureFunctions(ctx context.Context, fn string, seen map[stri
 	return found, nil
 }
 
-func (c *cdpConn) callOn(ctx context.Context, objectID, declaration string) (any, error) {
+func (c *codexServicesWalk) callOn(ctx context.Context, objectID, declaration string) (any, error) {
 	result, err := c.command(ctx, "Runtime.callFunctionOn", map[string]any{
 		"objectId":            objectID,
 		"functionDeclaration": declaration,
 		"returnByValue":       true,
 		"awaitPromise":        true,
-	}, 2*time.Second)
+	})
 	if err != nil {
 		return nil, err
 	}

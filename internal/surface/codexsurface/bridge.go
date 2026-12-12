@@ -155,7 +155,7 @@ const codexHookSource = `
       if (bridge.pending.delete(id)) resolve({error:{code:'timeout', message:'Codex Desktop app-server request timed out'}});
     }, timeoutMs);
     bridge.pending.set(id, response => { clearTimeout(timer); resolve(response); });
-    Promise.resolve(server.request({hostId:'local', request:{id, method, params:params||{}}, timeoutMs, retainResponse:false})).then(reply => {
+    new Promise(sent => sent(server.request({hostId:'local', request:{id, method, params:params||{}}, timeoutMs, retainResponse:false}))).then(reply => {
       if (reply && reply.type === 'mcp-response' && reply.message && bridge.pending.delete(id)) { clearTimeout(timer); resolve(reply.message); }
     }, error => {
       if (bridge.pending.delete(id)) { clearTimeout(timer); resolve({error:{code:'write_failed', message:String(error && error.message || error)}}); }

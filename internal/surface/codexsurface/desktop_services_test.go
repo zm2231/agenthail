@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gorilla/websocket"
 	"github.com/zm2231/agenthail/internal/testnode"
@@ -37,6 +38,10 @@ type fakeRenderer struct {
 	present  bool
 	released []string
 	calls    map[string]int
+	delay    time.Duration
+	gate     chan struct{}
+	walking  chan struct{}
+	walkOnce sync.Once
 }
 
 func (f *fakeRenderer) serve(t *testing.T) *cdpConn {
@@ -70,6 +75,15 @@ func (f *fakeRenderer) serve(t *testing.T) *cdpConn {
 }
 
 func (f *fakeRenderer) answer(method string, params map[string]any) map[string]any {
+	if method == "Runtime.getProperties" {
+		if f.walking != nil {
+			f.walkOnce.Do(func() { close(f.walking) })
+		}
+		if f.gate != nil {
+			<-f.gate
+		}
+		time.Sleep(f.delay)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls[method]++
@@ -82,6 +96,8 @@ func (f *fakeRenderer) answer(method string, params map[string]any) map[string]a
 			return value(f.present)
 		case codexServicesListenersJS:
 			return map[string]any{"result": map[string]any{"type": "object", "objectId": "listeners"}}
+		case codexHookJS:
+			return value("hooked")
 		case codexDesktopVersionJS:
 			return value("Mozilla/5.0 (Macintosh) Codex Desktop/26.1209.22210 (darwin; arm64)")
 		}
@@ -202,6 +218,103 @@ func TestCodexAppServicesWalkStopsAtItsVisitCap(t *testing.T) {
 	}
 }
 
+func chainRenderer(length int) *fakeRenderer {
+	renderer := &fakeRenderer{calls: map[string]int{}, objects: map[string]*fakeObject{"listeners": {elements: []string{"f0"}}}}
+	for i := 0; i < length; i++ {
+		renderer.objects[fmt.Sprintf("f%d", i)] = &fakeObject{scopes: fmt.Sprintf("s%d", i)}
+		renderer.objects[fmt.Sprintf("s%d", i)] = &fakeObject{scope: []fakeScope{{fmt.Sprintf("Closure (%d)", i), fmt.Sprintf("v%d", i)}}}
+		renderer.objects[fmt.Sprintf("v%d", i)] = &fakeObject{vars: map[string]string{"next": fmt.Sprintf("f%d", i+1)}}
+	}
+	return renderer
+}
+
+func (f *fakeRenderer) count(method string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls[method]
+}
+
+func TestCodexAppServicesWalkOutOfTimeIsCachedAsUnsupported(t *testing.T) {
+	budget := codexServicesWalkTime
+	codexServicesWalkTime = 300 * time.Millisecond
+	t.Cleanup(func() { codexServicesWalkTime = budget })
+	renderer := chainRenderer(1000)
+	renderer.delay = 20 * time.Millisecond
+	conn := renderer.serve(t)
+	codex := &Codex{}
+	started := time.Now()
+	err := codex.ensureDesktopHook(context.Background(), conn)
+	var unsupported *codexDesktopUnsupportedError
+	if !errors.As(err, &unsupported) {
+		t.Fatalf("err = %v, want unsupported once the walk runs out of time", err)
+	}
+	if elapsed := time.Since(started); elapsed > 2*time.Second {
+		t.Fatalf("walk took %s past its %s budget", elapsed, codexServicesWalkTime)
+	}
+	walked := renderer.count("Runtime.getProperties")
+	if err := codex.ensureDesktopHook(context.Background(), conn); !errors.As(err, &unsupported) {
+		t.Fatalf("second dial err = %v", err)
+	}
+	if renderer.count("Runtime.getProperties") != walked {
+		t.Fatal("a target that just ran out of time was walked again")
+	}
+}
+
+func TestCodexDesktopHookCachesEachTargetsMiss(t *testing.T) {
+	first, second := rendererGraph(false), rendererGraph(false)
+	firstConn, secondConn := first.serve(t), second.serve(t)
+	codex := &Codex{}
+	for round := 0; round < 2; round++ {
+		for _, conn := range []*cdpConn{firstConn, secondConn} {
+			var unsupported *codexDesktopUnsupportedError
+			if err := codex.ensureDesktopHook(context.Background(), conn); !errors.As(err, &unsupported) {
+				t.Fatalf("round %d: err = %v", round, err)
+			}
+		}
+		if round == 0 {
+			first.mu.Lock()
+			first.calls = map[string]int{}
+			first.mu.Unlock()
+			second.mu.Lock()
+			second.calls = map[string]int{}
+			second.mu.Unlock()
+		}
+	}
+	if first.count("Runtime.callFunctionOn") != 0 || second.count("Runtime.callFunctionOn") != 0 {
+		t.Fatalf("cached targets walked again: %d, %d", first.count("Runtime.callFunctionOn"), second.count("Runtime.callFunctionOn"))
+	}
+}
+
+func TestCodexDesktopHookWaitEndsWithTheCallersContext(t *testing.T) {
+	blocked := rendererGraph(true)
+	blocked.gate, blocked.walking = make(chan struct{}), make(chan struct{})
+	blockedConn := blocked.serve(t)
+	codex := &Codex{}
+	done := make(chan error, 1)
+	go func() { done <- codex.ensureDesktopHook(context.Background(), blockedConn) }()
+	<-blocked.walking
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	started := time.Now()
+	if err := codex.ensureDesktopHook(ctx, blockedConn); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("waiting caller err = %v, want its own deadline", err)
+	}
+	if waited := time.Since(started); waited > time.Second {
+		t.Fatalf("waiting caller held %s past its deadline", waited)
+	}
+
+	other := rendererGraph(true)
+	if err := codex.ensureDesktopHook(context.Background(), other.serve(t)); err != nil {
+		t.Fatalf("another target waited on the blocked walk: %v", err)
+	}
+
+	close(blocked.gate)
+	if err := <-done; err != nil {
+		t.Fatalf("blocked walk: %v", err)
+	}
+}
+
 func TestCodexAppServicesAdoptionReadsOnlyInitializedModules(t *testing.T) {
 	node := testnode.Path(t)
 	programs, err := json.Marshal(map[string]string{"runtime": codexModuleRuntimeTestJS, "adopt": codexServicesAdoptJS, "present": codexServicesPresentJS, "hook": codexHookJS})
@@ -251,10 +364,13 @@ func TestCodexDesktopBridgeTakesAnInlineReply(t *testing.T) {
 const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
 const programs=JSON.parse(fs.readFileSync(0,'utf8')),listeners=[];
 let mode='inline';
-const appServer={request:async m=>{
+const appServer={request:m=>{
+  if(mode==='syncthrow')throw Error('stub gone');
+  return (async()=>{
   if(mode==='inline')return {type:'mcp-response',hostId:'local',message:{id:m.request.id,error:{code:-32000,message:'Desktop app server request failed'}}};
   if(mode==='throw')throw Error('stub disposed');
   setTimeout(()=>listeners[0]({data:{type:'mcp-response',hostId:'local',message:{id:m.request.id,result:{data:['t1']}}}}),0);
+  })();
 },respond:async()=>{}};
 const context=vm.createContext({window:{addEventListener:(name,f)=>listeners.push(f)},__agenthailCodexAppServices:{exports:{appServices:{appServer}},name:'appServices'},setTimeout,clearTimeout});
 assert.equal(vm.runInContext(programs.hook,context),'hooked');
@@ -266,6 +382,10 @@ bridge.hosts.local={hostId:'local',state:'connected',fatal:null};
   mode='throw';
   const thrown=await bridge.request('thread/loaded/list',{},5000);
   assert.equal(JSON.stringify(thrown.error),JSON.stringify({code:'write_failed',message:'stub disposed'}));
+  mode='syncthrow';
+  const syncThrown=await bridge.request('thread/loaded/list',{},5000);
+  assert.equal(JSON.stringify(syncThrown.error),JSON.stringify({code:'write_failed',message:'stub gone'}));
+  assert.equal(bridge.pending.size,0);
   mode='event';
   const evented=await bridge.request('thread/loaded/list',{},5000);
   assert.equal(JSON.stringify(evented.result.data),'["t1"]');
