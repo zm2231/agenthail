@@ -147,6 +147,7 @@ func (d *Daemon) doSessionAction(ctx context.Context, p principal, request dashb
 		mark := d.markChatReply(session.ID)
 		receipt, actionErr := deliver(ctx, adapter, session, request.Message, "", options)
 		if actionErr != nil {
+			d.log.Printf("send to %s failed: %s", d.resolveDisplay(session.ID), actionErr)
 			return actionResult{}, d.sendFailed(http.StatusBadGateway, "bad_gateway", actionErr)
 		}
 		d.linkChatReply(p, session, request.Author, mark, request.Message, receipt)
