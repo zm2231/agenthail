@@ -52,6 +52,21 @@ func (c *Codex) dial(ctx context.Context) (*cdpConn, error) {
 	return nil, fmt.Errorf("connect Codex Desktop renderer bridge: %s", strings.Join(failures, "; "))
 }
 
+func (c *Codex) dialWindow(ctx context.Context, target string) (*cdpConn, error) {
+	if err := c.DesktopScope(); err != nil {
+		return nil, err
+	}
+	conn, err := dialCDPTarget(ctx, target)
+	if err != nil {
+		return nil, fmt.Errorf("connect Codex Desktop renderer bridge: %s: %w", target, err)
+	}
+	if err := c.ensureDesktopHook(ctx, conn); err != nil {
+		_ = conn.close()
+		return nil, fmt.Errorf("connect Codex Desktop renderer bridge: %s: Desktop app-server bridge unavailable (%w)", target, err)
+	}
+	return conn, nil
+}
+
 // A failed dial with Desktop's debugging port still open is a Desktop that is starting or busy, not one that quit.
 func (c *Codex) desktopListening(ctx context.Context) bool {
 	endpoint, err := url.Parse(c.desktopURL)

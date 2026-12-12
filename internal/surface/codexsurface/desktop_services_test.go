@@ -45,6 +45,7 @@ type fakeRenderer struct {
 
 	executor        bool
 	executorPatched bool
+	voiceCalls      int
 }
 
 func (f *fakeRenderer) serve(t *testing.T) *cdpConn {
@@ -107,6 +108,13 @@ func (f *fakeRenderer) answer(method string, params map[string]any) map[string]a
 			return value(f.executorPatched)
 		case codexAppHostJS:
 			return map[string]any{"result": map[string]any{"type": "function", "objectId": "app-host"}}
+		}
+		if strings.Contains(expression, "b.voiceEvents(") || strings.Contains(expression, "respondDynamicToolCall(") {
+			f.voiceCalls++
+			if strings.Contains(expression, "respondDynamicToolCall(") {
+				return value("ok")
+			}
+			return value(`{"cursor":1,"events":[],"lost":false}`)
 		}
 	case "Runtime.getProperties":
 		id, _ := params["objectId"].(string)

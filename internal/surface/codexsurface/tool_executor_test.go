@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/zm2231/agenthail/internal/testnode"
+	"github.com/zm2231/agenthail/internal/voice"
 )
 
 func TestCodexToolExecutorHandsAgenthailCallsToTheBridge(t *testing.T) {
@@ -237,5 +238,30 @@ func TestCodexToolExecutorMissDoesNotBlockTheBridgeAndNamesTheBuild(t *testing.T
 	waitForExecutorIdle(t, codex, conn.target)
 	if renderer.count("Runtime.getProperties") != searched {
 		t.Fatal("a target whose executor was just missed was searched again")
+	}
+}
+
+func TestADesktopVoiceCallStaysInTheWindowItStartedIn(t *testing.T) {
+	first, second := executorRenderer(true), executorRenderer(true)
+	firstConn, secondConn := first.serve(t), second.serve(t)
+	v := &CodexVoice{Codex: &Codex{desktopURL: firstConn.target}, windows: map[string]string{"operator": secondConn.target}}
+	batch, err := v.Poll(context.Background(), voice.Cursor{Source: secondConn.target}, "operator", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if batch.Lost || batch.Cursor.Source != secondConn.target {
+		t.Fatalf("batch = %+v, want the call's own window", batch)
+	}
+	if err := v.RespondDynamicToolCall(context.Background(), "c1", "operator", true, "done"); err != nil {
+		t.Fatal(err)
+	}
+	first.mu.Lock()
+	firstCalls := first.voiceCalls
+	first.mu.Unlock()
+	second.mu.Lock()
+	secondCalls := second.voiceCalls
+	second.mu.Unlock()
+	if firstCalls != 0 || secondCalls != 2 {
+		t.Fatalf("voice calls: first window %d, second %d; want all in the second", firstCalls, secondCalls)
 	}
 }
