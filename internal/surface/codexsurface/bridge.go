@@ -253,8 +253,6 @@ func codexStagedRPCJS(id, method string, timeout time.Duration) string {
 	return fmt.Sprintf(`(async()=>{try{const b=globalThis.__agenthailCodexDesktopRendererV2,p=globalThis.__agenthailPayloads;if(!b||typeof b.request!=='function')return JSON.stringify({error:{code:'bridge_unavailable',message:'Codex Desktop renderer bridge is unavailable'}});if(!p||typeof p[%s]!=='string')return JSON.stringify({error:{code:'missing_payload',message:'staged request payload is unavailable'}});const encoded=p[%s];delete p[%s];const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));const params=JSON.parse(new TextDecoder().decode(bytes));return JSON.stringify(await b.request(%s,params,%d))}catch(e){return JSON.stringify({error:{code:'desktop_error',message:e&&e.message?e.message:String(e)}})}})()`, strconvQuote(id), strconvQuote(id), strconvQuote(id), strconvQuote(method), timeout.Milliseconds())
 }
 
-const codexEventCursorJS = `(()=>{const b=globalThis.__agenthailCodexDesktopRendererV2;return b?b.sequence:0})()`
-
 func codexVoiceCursorJS(threadID string) string {
 	return fmt.Sprintf(`(()=>{const b=globalThis.__agenthailCodexDesktopRendererV2;if(!b)return 0;if(typeof b.claimVoiceThread==='function')b.claimVoiceThread(%s,Date.now());return b.sequence})()`, strconvQuote(threadID))
 }
