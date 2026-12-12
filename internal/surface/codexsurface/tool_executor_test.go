@@ -60,13 +60,18 @@ const events=()=>JSON.parse(vm.runInContext(programs.events,context)).events;
   assert.equal(JSON.stringify(desktop),JSON.stringify([['can','codex_app'],['call','codex_app'],['call','agenthail'],['call','agenthail']]));
   assert.equal(executor.discover(),'discovered');
 
+  const bridge=context.__agenthailCodexDesktopRendererV2;
+  assert.equal(await executor.canCallTool(call('c0')),false);
+  assert.equal(await executor.callTool(call('c0')),null);
+  assert.equal(events().filter(e=>e.method==='item/tool/call').length,0);
+  await bridge.voiceEvents(0,'t1',0);
   assert.equal(await executor.canCallTool(call('c1')),true);
+  assert.equal(await executor.canCallTool({...call('c1'),params:{...call('c1').params,threadId:'other'}}),false);
   const answer=executor.callTool(call('c1'));
   const seen=events().filter(e=>e.method==='item/tool/call');
   assert.equal(seen.length,1);
   assert.equal(seen[0].params.requestId,'c1');
   assert.equal(seen[0].params.tool,'voice_transfer');
-  const bridge=context.__agenthailCodexDesktopRendererV2;
   assert.equal(bridge.voiceBatch(0,'t1').events.length,1);
   await assert.rejects(bridge.respondDynamicToolCall('c1','t2',true,'x'),/thread does not match/);
   await bridge.respondDynamicToolCall('c1','t1',true,'Voice transferred to p.');
@@ -87,15 +92,26 @@ const events=()=>JSON.parse(vm.runInContext(programs.events,context)).events;
   assert.equal(await cancelled,null);
   assert.equal(desktop.filter(d=>d[0]==='cancel').length,0);
 
+  assert.equal(next.voiceBatch(0,'t1').events.some(e=>e.params.requestId==='c3'),false);
   next.toolCallTimeoutMs=20;
   const late=await executor.callTool(call('c4'));
   assert.equal(late.success,false);
   assert.match(late.contentItems[0].text,/did not answer/);
   assert.equal(next.toolCalls.size,0);
+  assert.equal(next.voiceBatch(0,'t1').events.some(e=>e.params.requestId==='c4'),false);
+  await assert.rejects(next.respondDynamicToolCall('c4','t1',true,'late'),/no longer available/);
+  next.toolCallTimeoutMs=60000;
+  const stale=executor.callTool(call('c6'));
+  next.toolCalls.get('c6').settle(null);
+  await stale;
+  next.abi='older';
+  assert.equal(vm.runInContext(programs.hook,context),'hooked');
+  assert.equal(context.__agenthailCodexDesktopRendererV2.toolRequests.has('c6'),false);
+  const third=context.__agenthailCodexDesktopRendererV2;
 
-  next.retired=true;
-  const orphan=await executor.callTool(call('c5'));
-  assert.match(orphan.contentItems[0].text,/not connected/);
+  third.retired=true;
+  assert.equal(await executor.canCallTool(call('c5')),false);
+  assert.equal(await executor.callTool(call('c5')),null);
 })().catch(error=>{console.error(error);process.exit(1)});
 `)
 	cmd.Stdin = bytes.NewReader(programs)

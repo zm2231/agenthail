@@ -36,11 +36,13 @@ const codexHookSource = `
     toolRequests: new Map(),
     toolCalls: current && current.toolCalls instanceof Map ? current.toolCalls : new Map(),
     toolCallTimeoutMs: 60000,
+    voiceThreads: current && current.voiceThreads instanceof Map ? current.voiceThreads : new Map(),
     hosts: current && current.hosts && typeof current.hosts === 'object' ? {...current.hosts} : {},
   };
   if (current && current.toolRequests instanceof Map) {
     for (const [key, request] of current.toolRequests) {
-      if (request && request.id != null) bridge.toolRequests.set(key, {id: request.id, threadId: request.threadId, at: Number.isFinite(request.at) ? request.at : Date.now(), executor: request.executor === true});
+      if (!request || request.id == null || (request.executor === true && !bridge.toolCalls.has(key))) continue;
+      bridge.toolRequests.set(key, {id: request.id, threadId: request.threadId, at: Number.isFinite(request.at) ? request.at : Date.now(), executor: request.executor === true});
     }
   }
   if (current) {
@@ -130,12 +132,18 @@ const codexHookSource = `
       if (toolCalls.get(key) !== entry) return;
       toolCalls.delete(key);
       clearTimeout(timer);
+      for (const b of [bridge, globalThis.__agenthailCodexDesktopRendererV2]) if (b && b.toolRequests instanceof Map) b.toolRequests.delete(key);
       resolve(result);
     };
     const entry = {threadId: params.threadId, settle};
     toolCalls.set(key, entry);
     noteToolRequest(key, params, true);
   });
+  // Only the window whose bridge voice is polling for the thread claims its calls; Desktop then asks its next window.
+  bridge.ownsToolCall = params => {
+    const at = bridge.voiceThreads.get(params && params.threadId);
+    return Number.isFinite(at) && Date.now() - at < 30000;
+  };
   bridge.cancelToolCall = params => {
     const entry = toolCalls.get(String(params && params.callId));
     if (entry) entry.settle(null);
@@ -149,9 +157,12 @@ const codexHookSource = `
   });
   bridge.voiceEvents = (after, threadId, waitMs) => new Promise(resolve => {
     let timer = null;
+    bridge.voiceThreads.set(threadId, Date.now() + Math.max(0, waitMs));
+    if (bridge.voiceThreads.size > 64) bridge.voiceThreads.delete(bridge.voiceThreads.keys().next().value);
     const check = final => {
       const batch = bridge.voiceBatch(after, threadId);
       if (!final && !bridge.retired && !batch.lost && batch.events.length === 0) return;
+      bridge.voiceThreads.set(threadId, Date.now());
       bridge.waiters.delete(check);
       if (timer !== null) clearTimeout(timer);
       resolve(batch);

@@ -109,6 +109,16 @@ func resolveCodexRendererEndpoint(ctx context.Context, endpoint string) ([]codex
 
 func (c *cdpConn) close() error { return c.ws.Close() }
 
+func dialCDPTarget(ctx context.Context, target string) (*cdpConn, error) {
+	url := strings.Replace(strings.Replace(target, "http://", "ws://", 1), "https://", "wss://", 1)
+	d := websocket.Dialer{HandshakeTimeout: 5 * time.Second}
+	ws, _, err := d.DialContext(ctx, url, http.Header{})
+	if err != nil {
+		return nil, err
+	}
+	return &cdpConn{ws: ws, next: 1, target: target}, nil
+}
+
 // evaluate waits for the result until timeout, or until ctx ends: a
 // cancelled caller closes the connection to stop the read at once, since
 // Close is the one call that may run alongside a read.

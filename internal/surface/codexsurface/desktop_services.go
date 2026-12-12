@@ -72,13 +72,17 @@ const codexToolExecutorPatchJS = `function(){
       const b = globalThis.__agenthailCodexDesktopRendererV2;
       return b && !b.retired && typeof b.claimToolCall === 'function' ? b : null;
     };
+    const owner = request => {
+      const b = bridge();
+      return b && typeof b.ownsToolCall === 'function' && b.ownsToolCall(request.params) ? b : null;
+    };
     proto.canCallTool = function(request) {
-      return ours(request) ? Promise.resolve(true) : original.canCallTool.apply(this, arguments);
+      return ours(request) ? Promise.resolve(!!owner(request)) : original.canCallTool.apply(this, arguments);
     };
     proto.callTool = function(request) {
       if (!ours(request)) return original.callTool.apply(this, arguments);
-      const b = bridge();
-      return b ? b.claimToolCall(request.params) : Promise.resolve({success: false, contentItems: [{type: 'inputText', text: 'Agenthail is not connected to Codex Desktop.'}]});
+      const b = owner(request);
+      return b ? b.claimToolCall(request.params) : Promise.resolve(null);
     };
     proto.cancelToolCall = function(request) {
       if (!ours(request)) return original.cancelToolCall.apply(this, arguments);
@@ -100,18 +104,24 @@ func (e *codexToolExecutorMissingError) Error() string {
 
 // Desktop answers every local dynamic tool call itself and turns an unanswered one into a failure, so Agenthail's are taken in its tool executor.
 func (c *Codex) ensureToolExecutor(ctx context.Context, conn *cdpConn) error {
-	if present, err := conn.evaluate(ctx, codexToolExecutorPresentJS, 2*time.Second); err == nil && present == true {
+	// Its own connection: a read that times out leaves its connection unusable, and the caller's carries sends.
+	search, err := dialCDPTarget(ctx, conn.target)
+	if err != nil {
+		return fmt.Errorf("find Codex Desktop's tool executor: %w", err)
+	}
+	defer search.close()
+	if present, err := search.evaluate(ctx, codexToolExecutorPresentJS, 2*time.Second); err == nil && present == true {
 		return nil
 	}
-	err := c.patchToolExecutor(ctx, conn)
-	_, _ = conn.command(context.Background(), "Runtime.releaseObjectGroup", map[string]any{"objectGroup": codexToolExecutorGroup}, time.Second)
+	err = c.patchToolExecutor(ctx, search)
+	_, _ = search.command(context.Background(), "Runtime.releaseObjectGroup", map[string]any{"objectGroup": codexToolExecutorGroup}, time.Second)
 	if err == nil {
 		return nil
 	}
 	if !errors.Is(err, errCodexServicesMissing) {
 		return fmt.Errorf("find Codex Desktop's tool executor: %w", err)
 	}
-	return &codexToolExecutorMissingError{Version: codexDesktopVersion(ctx, conn)}
+	return &codexToolExecutorMissingError{Version: codexDesktopVersion(ctx, search)}
 }
 
 func (c *Codex) patchToolExecutor(ctx context.Context, conn *cdpConn) error {

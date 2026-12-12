@@ -409,8 +409,12 @@ func (c *Codex) ensureDesktopHook(ctx context.Context, conn *cdpConn) error {
 	c.bridgeMu.Unlock()
 	if tryExecutor {
 		executorErr := c.ensureToolExecutor(ctx, conn)
+		var missing *codexToolExecutorMissingError
 		c.bridgeMu.Lock()
-		state.executorErr, state.executorRetry = executorErr, time.Now().Add(time.Minute)
+		state.executorErr, state.executorRetry = nil, time.Time{}
+		if errors.As(executorErr, &missing) {
+			state.executorErr, state.executorRetry = executorErr, time.Now().Add(time.Minute)
+		}
 		c.bridgeMu.Unlock()
 	}
 	return err
