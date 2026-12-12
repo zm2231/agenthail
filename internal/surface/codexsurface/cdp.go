@@ -52,6 +52,21 @@ func (c *Codex) dial(ctx context.Context) (*cdpConn, error) {
 	return nil, fmt.Errorf("connect Codex Desktop renderer bridge: %s", strings.Join(failures, "; "))
 }
 
+func (c *Codex) dialWindow(ctx context.Context, target string) (*cdpConn, error) {
+	if err := c.DesktopScope(); err != nil {
+		return nil, err
+	}
+	conn, err := dialCDPTarget(ctx, target)
+	if err != nil {
+		return nil, fmt.Errorf("connect Codex Desktop renderer bridge: %s: %w", target, err)
+	}
+	if err := c.ensureDesktopHook(ctx, conn); err != nil {
+		_ = conn.close()
+		return nil, fmt.Errorf("connect Codex Desktop renderer bridge: %s: Desktop app-server bridge unavailable (%w)", target, err)
+	}
+	return conn, nil
+}
+
 // A failed dial with Desktop's debugging port still open is a Desktop that is starting or busy, not one that quit.
 func (c *Codex) desktopListening(ctx context.Context) bool {
 	endpoint, err := url.Parse(c.desktopURL)
@@ -108,6 +123,16 @@ func resolveCodexRendererEndpoint(ctx context.Context, endpoint string) ([]codex
 }
 
 func (c *cdpConn) close() error { return c.ws.Close() }
+
+func dialCDPTarget(ctx context.Context, target string) (*cdpConn, error) {
+	url := strings.Replace(strings.Replace(target, "http://", "ws://", 1), "https://", "wss://", 1)
+	d := websocket.Dialer{HandshakeTimeout: 5 * time.Second}
+	ws, _, err := d.DialContext(ctx, url, http.Header{})
+	if err != nil {
+		return nil, err
+	}
+	return &cdpConn{ws: ws, next: 1, target: target}, nil
+}
 
 // evaluate waits for the result until timeout, or until ctx ends: a
 // cancelled caller closes the connection to stop the read at once, since

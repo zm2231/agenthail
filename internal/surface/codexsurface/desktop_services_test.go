@@ -42,6 +42,10 @@ type fakeRenderer struct {
 	gate     chan struct{}
 	walking  chan struct{}
 	walkOnce sync.Once
+
+	executor        bool
+	executorPatched bool
+	voiceCalls      int
 }
 
 func (f *fakeRenderer) serve(t *testing.T) *cdpConn {
@@ -100,9 +104,26 @@ func (f *fakeRenderer) answer(method string, params map[string]any) map[string]a
 			return value("hooked")
 		case codexDesktopVersionJS:
 			return value("Mozilla/5.0 (Macintosh) Codex Desktop/26.1209.22210 (darwin; arm64)")
+		case codexToolExecutorPresentJS:
+			return value(f.executorPatched)
+		case codexAppHostJS:
+			return map[string]any{"result": map[string]any{"type": "function", "objectId": "app-host"}}
+		}
+		if strings.Contains(expression, "b.voiceEvents(") || strings.Contains(expression, "respondDynamicToolCall(") {
+			f.voiceCalls++
+			if strings.Contains(expression, "respondDynamicToolCall(") {
+				return value("ok")
+			}
+			return value(`{"cursor":1,"events":[],"lost":false}`)
 		}
 	case "Runtime.getProperties":
 		id, _ := params["objectId"].(string)
+		switch id {
+		case "app-host":
+			return map[string]any{"result": []any{}, "internalProperties": []any{map[string]any{"name": "[[Target]]", "value": map[string]any{"type": "function", "objectId": "app-host-target"}}}}
+		case "window-services":
+			return map[string]any{"result": []any{map[string]any{"name": "ping", "value": map[string]any{"type": "function", "objectId": "ping"}}}, "privateProperties": []any{map[string]any{"name": "#eQ", "value": map[string]any{"type": "object", "objectId": "services"}}}}
+		}
 		object := f.objects[id]
 		var result []any
 		var internal []any
@@ -137,6 +158,20 @@ func (f *fakeRenderer) answer(method string, params map[string]any) map[string]a
 				f.present = true
 			}
 			return value(f.present)
+		case codexWindowServicesJS:
+			if id == "app-host-target" {
+				return map[string]any{"result": map[string]any{"type": "object", "objectId": "window-services"}}
+			}
+		case codexToolExecutorFindJS:
+			if id == "services" && f.executor {
+				return map[string]any{"result": map[string]any{"type": "object", "objectId": "tool-executor"}}
+			}
+			return map[string]any{"result": map[string]any{"type": "undefined"}}
+		case codexToolExecutorPatchJS:
+			if id == "tool-executor" {
+				f.executorPatched = true
+			}
+			return value(f.executorPatched)
 		}
 	case "Runtime.releaseObjectGroup":
 		group, _ := params["objectGroup"].(string)

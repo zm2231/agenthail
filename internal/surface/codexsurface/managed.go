@@ -372,10 +372,13 @@ func (c *Codex) openDesktop(ctx context.Context) (codexClient, error) {
 }
 
 type desktopHookState struct {
-	busy  chan struct{}
-	users int
-	err   error
-	retry time.Time
+	busy          chan struct{}
+	users         int
+	err           error
+	retry         time.Time
+	executorErr   error
+	executorRetry time.Time
+	executorBusy  bool
 }
 
 func (c *Codex) ensureDesktopHook(ctx context.Context, conn *cdpConn) error {
@@ -396,7 +399,6 @@ func (c *Codex) ensureDesktopHook(ctx context.Context, conn *cdpConn) error {
 	c.bridgeMu.Unlock()
 	err := c.ensureHooked(ctx, conn)
 	c.bridgeMu.Lock()
-	defer c.bridgeMu.Unlock()
 	state.err, state.retry = nil, time.Time{}
 	switch unsupported := (*codexDesktopUnsupportedError)(nil); {
 	case err != nil && strings.Contains(err.Error(), "renderer bridge was not found"):
@@ -404,6 +406,56 @@ func (c *Codex) ensureDesktopHook(ctx context.Context, conn *cdpConn) error {
 	case errors.As(err, &unsupported):
 		state.err, state.retry = err, time.Now().Add(time.Minute)
 	}
+	tryExecutor := err == nil && !state.executorBusy && (state.executorErr == nil || !time.Now().Before(state.executorRetry))
+	if tryExecutor {
+		state.executorBusy = true
+		state.users++
+	}
+	c.bridgeMu.Unlock()
+	if tryExecutor {
+		go c.installToolExecutor(state, conn.target)
+	}
+	return err
+}
+
+// Off the dial's path: a slow search must not delay a send.
+func (c *Codex) installToolExecutor(state *desktopHookState, target string) {
+	ctx, cancel := context.WithTimeout(context.Background(), codexServicesWalkTime+5*time.Second)
+	defer cancel()
+	c.recordToolExecutor(state, c.ensureToolExecutor(ctx, &cdpConn{target: target}))
+	c.bridgeMu.Lock()
+	state.executorBusy = false
+	state.users--
+	c.bridgeMu.Unlock()
+}
+
+func (c *Codex) recordToolExecutor(state *desktopHookState, err error) {
+	var missing *codexToolExecutorMissingError
+	c.bridgeMu.Lock()
+	defer c.bridgeMu.Unlock()
+	state.executorErr, state.executorRetry = nil, time.Time{}
+	if errors.As(err, &missing) {
+		state.executorErr, state.executorRetry = err, time.Now().Add(time.Minute)
+	}
+}
+
+func (c *Codex) desktopToolExecutor(ctx context.Context, conn *cdpConn) error {
+	if present, err := conn.evaluate(ctx, codexToolExecutorPresentJS, 2*time.Second); err == nil && present == true {
+		return nil
+	}
+	state, release := c.desktopHookState(conn.target)
+	defer release()
+	c.bridgeMu.Lock()
+	cached := state.executorErr
+	if !time.Now().Before(state.executorRetry) {
+		cached = nil
+	}
+	c.bridgeMu.Unlock()
+	if cached != nil {
+		return cached
+	}
+	err := c.ensureToolExecutor(ctx, conn)
+	c.recordToolExecutor(state, err)
 	return err
 }
 

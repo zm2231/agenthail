@@ -34,15 +34,20 @@ const codexHookSource = `
     next: current && Number.isSafeInteger(current.next) ? current.next : 0,
     pending: current && current.pending instanceof Map ? current.pending : new Map(),
     toolRequests: new Map(),
+    toolCalls: current && current.toolCalls instanceof Map ? current.toolCalls : new Map(),
+    toolCallTimeoutMs: 60000,
+    voiceThreads: current && current.voiceThreads instanceof Map ? current.voiceThreads : new Map(),
     hosts: current && current.hosts && typeof current.hosts === 'object' ? {...current.hosts} : {},
   };
   if (current && current.toolRequests instanceof Map) {
     for (const [key, request] of current.toolRequests) {
-      if (request && request.id != null) bridge.toolRequests.set(key, {id: request.id, threadId: request.threadId, at: Number.isFinite(request.at) ? request.at : Date.now()});
+      if (!request || request.id == null || (request.executor === true && !bridge.toolCalls.has(key))) continue;
+      bridge.toolRequests.set(key, {id: request.id, threadId: request.threadId, at: Number.isFinite(request.at) ? request.at : Date.now(), executor: request.executor === true});
     }
   }
   if (current) {
     current.retired = true;
+    try { if (current.voiceChannel) current.voiceChannel.close(); } catch {}
     if (current.waiters instanceof Set) for (const waiter of [...current.waiters]) waiter(false);
   }
   bridge.waiters = new Set();
@@ -101,20 +106,62 @@ const codexHookSource = `
       return;
     }
     if (data.type === 'mcp-request' && data.request && data.request.method === 'item/tool/call' && data.request.id != null) {
-      const params = data.request.params || {};
-      // Desktop answers its own threads' tool calls where this bridge can't
-      // see it, so requests expire by age; one being answered is far younger.
-      const now = Date.now();
-      for (const [key, request] of bridge.toolRequests) {
-        if (now - request.at < 600000 && bridge.toolRequests.size < 4096) break;
-        bridge.toolRequests.delete(key);
-      }
-      bridge.toolRequests.set(String(data.request.id), {id: data.request.id, threadId: params.threadId, at: now});
-      bridge.events.push({sequence: ++bridge.sequence, method: 'item/tool/call', params: {...params, requestId: String(data.request.id)}});
-      if (bridge.events.length > 1000) bridge.events.splice(0, bridge.events.length - 1000);
-      wake();
+      noteToolRequest(data.request.id, data.request.params || {}, false);
     }
   });
+  // Desktop answers its own threads' tool calls where this bridge can't
+  // see it, so requests expire by age; one being answered is far younger.
+  const noteToolRequest = (id, params, executor) => {
+    const now = Date.now();
+    for (const [key, request] of bridge.toolRequests) {
+      if (now - request.at < 600000 && bridge.toolRequests.size < 4096) break;
+      bridge.toolRequests.delete(key);
+    }
+    bridge.toolRequests.set(String(id), {id, threadId: params.threadId, at: now, executor});
+    bridge.events.push({sequence: ++bridge.sequence, method: 'item/tool/call', params: {...params, requestId: String(id)}});
+    if (bridge.events.length > 1000) bridge.events.splice(0, bridge.events.length - 1000);
+    wake();
+  };
+  // Desktop's tool executor hands over Agenthail's calls here; the promise is Desktop's answer to Codex.
+  const toolCalls = bridge.toolCalls;
+  bridge.claimToolCall = params => new Promise(resolve => {
+    const key = String(params.callId);
+    const prior = toolCalls.get(key);
+    if (prior) prior.settle(null);
+    const timer = setTimeout(() => settle({success: false, contentItems: [{type: 'inputText', text: 'Agenthail did not answer this tool call within ' + Math.round(bridge.toolCallTimeoutMs / 1000) + ' seconds.'}]}), bridge.toolCallTimeoutMs);
+    const settle = result => {
+      if (toolCalls.get(key) !== entry) return;
+      toolCalls.delete(key);
+      clearTimeout(timer);
+      for (const b of [bridge, globalThis.__agenthailCodexDesktopRendererV2]) if (b && b.toolRequests instanceof Map) b.toolRequests.delete(key);
+      resolve(result);
+    };
+    const entry = {threadId: params.threadId, settle};
+    toolCalls.set(key, entry);
+    noteToolRequest(key, params, true);
+  });
+  // Only the window whose bridge voice is polling for the thread claims its calls; Desktop then asks its next window.
+  bridge.id = Date.now().toString(36) + Math.random().toString(36).slice(2);
+  try { bridge.voiceChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('agenthail-codex-voice') : null; } catch { bridge.voiceChannel = null; }
+  if (bridge.voiceChannel) bridge.voiceChannel.onmessage = event => {
+    const data = event && event.data;
+    if (data && data.owner !== bridge.id && typeof data.threadId === 'string') bridge.voiceThreads.delete(data.threadId);
+  };
+  bridge.claimVoiceThread = (threadId, until) => {
+    const taken = bridge.voiceThreads.has(threadId);
+    bridge.voiceThreads.delete(threadId);
+    bridge.voiceThreads.set(threadId, until);
+    if (bridge.voiceThreads.size > 64) bridge.voiceThreads.delete(bridge.voiceThreads.keys().next().value);
+    if (!taken && bridge.voiceChannel) try { bridge.voiceChannel.postMessage({threadId, owner: bridge.id}); } catch {}
+  };
+  bridge.ownsToolCall = params => {
+    const at = bridge.voiceThreads.get(params && params.threadId);
+    return Number.isFinite(at) && Date.now() - at < 30000;
+  };
+  bridge.cancelToolCall = params => {
+    const entry = toolCalls.get(String(params && params.callId));
+    if (entry) entry.settle(null);
+  };
   // voiceBatch is a voice call's events after a cursor; voiceEvents waits up
   // to waitMs for the first of them.
   bridge.voiceBatch = (after, threadId) => ({
@@ -124,9 +171,11 @@ const codexHookSource = `
   });
   bridge.voiceEvents = (after, threadId, waitMs) => new Promise(resolve => {
     let timer = null;
+    bridge.claimVoiceThread(threadId, Date.now() + Math.max(0, waitMs));
     const check = final => {
       const batch = bridge.voiceBatch(after, threadId);
       if (!final && !bridge.retired && !batch.lost && batch.events.length === 0) return;
+      if (bridge.voiceThreads.has(threadId)) bridge.voiceThreads.set(threadId, Date.now());
       bridge.waiters.delete(check);
       if (timer !== null) clearTimeout(timer);
       resolve(batch);
@@ -140,9 +189,17 @@ const codexHookSource = `
     const request = bridge.toolRequests.get(key);
     if (!request) throw Error('Dynamic tool request is no longer available');
     if (request.threadId !== threadId) throw Error('Dynamic tool response thread does not match its request');
+    const result = {success: Boolean(success), contentItems: [{type: 'inputText', text: String(text || '')}]};
+    if (request.executor) {
+      const call = toolCalls.get(key);
+      bridge.toolRequests.delete(key);
+      if (!call) throw Error('Dynamic tool request is no longer available');
+      call.settle(result);
+      return;
+    }
     const server = appServer();
     if (!server) throw Error('Codex Desktop app-server service is unavailable');
-    await server.respond({hostId:'local', threadId, response:{id:request.id, result:{success:Boolean(success), contentItems:[{type:'inputText', text:String(text || '')}]}}});
+    await server.respond({hostId:'local', threadId, response:{id:request.id, result}});
     bridge.toolRequests.delete(key);
   };
   bridge.request = (method, params, timeoutMs) => bridge.settled().then(() => new Promise(resolve => {
@@ -196,7 +253,9 @@ func codexStagedRPCJS(id, method string, timeout time.Duration) string {
 	return fmt.Sprintf(`(async()=>{try{const b=globalThis.__agenthailCodexDesktopRendererV2,p=globalThis.__agenthailPayloads;if(!b||typeof b.request!=='function')return JSON.stringify({error:{code:'bridge_unavailable',message:'Codex Desktop renderer bridge is unavailable'}});if(!p||typeof p[%s]!=='string')return JSON.stringify({error:{code:'missing_payload',message:'staged request payload is unavailable'}});const encoded=p[%s];delete p[%s];const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));const params=JSON.parse(new TextDecoder().decode(bytes));return JSON.stringify(await b.request(%s,params,%d))}catch(e){return JSON.stringify({error:{code:'desktop_error',message:e&&e.message?e.message:String(e)}})}})()`, strconvQuote(id), strconvQuote(id), strconvQuote(id), strconvQuote(method), timeout.Milliseconds())
 }
 
-const codexEventCursorJS = `(()=>{const b=globalThis.__agenthailCodexDesktopRendererV2;return b?b.sequence:0})()`
+func codexVoiceCursorJS(threadID string) string {
+	return fmt.Sprintf(`(()=>{const b=globalThis.__agenthailCodexDesktopRendererV2;if(!b)return 0;if(typeof b.claimVoiceThread==='function')b.claimVoiceThread(%s,Date.now());return b.sequence})()`, strconvQuote(threadID))
+}
 
 func codexEventsJS(after int64) string {
 	return fmt.Sprintf(`(()=>{const b=globalThis.__agenthailCodexDesktopRendererV2;if(!b)return JSON.stringify({cursor:0,events:[]});return JSON.stringify({cursor:b.sequence,events:b.events.filter(x=>x.sequence>%d)})})()`, after)
