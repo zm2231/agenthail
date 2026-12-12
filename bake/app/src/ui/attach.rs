@@ -676,7 +676,7 @@ pub fn button(s: &App, id: &str, k: &Kit) -> Option<El> {
             .hover(crate::theme::ink(0.08))
             .label("Attach files or images")
             .help("Attach files or images")
-            .on_press_tx(choose)
+            .on_press(choose)
             .child(icon(&icons::PAPERCLIP, k.text_size(15.0)).color(muted()))
     })
 }
@@ -764,7 +764,7 @@ pub fn image_el(s: &App, session: &str, a: &Attachment, k: &Kit) -> El {
                 .pixels_fit(image.pixels(), SurfaceFit::Fit)
                 .label("Image")
                 .help("Double-click to open")
-                .on_double_press_tx(move |s: &mut App, tx: &mut Tx| open_picture(s, &from, &open, Then::Open, tx))
+                .on_double_press(move |s: &mut App, tx: &mut Tx| open_picture(s, &from, &open, Then::Open, tx))
                 .on_secondary_press(menu_at(target))
         }
         Some(Picture::Failed(_)) => {
@@ -814,10 +814,10 @@ pub fn file_el(s: &App, session: &str, item: &Item, k: &Kit) -> El {
     card = card.on_secondary_press(menu_at(target));
     if reason.is_none() {
         let (session, item) = (session.to_string(), item.clone());
-        card = card.hover(crate::theme::ink(0.08)).help(format!("Preview {name}")).on_press_tx(move |s: &mut App, tx: &mut Tx| fetch_sent(s, &session, &item, Then::Look, tx));
+        card = card.hover(crate::theme::ink(0.08)).help(format!("Preview {name}")).on_press(move |s: &mut App, tx: &mut Tx| fetch_sent(s, &session, &item, Then::Look, tx));
     } else if item.files.first().is_some_and(|f| !f.path.is_empty()) {
         let (key, path) = (item.id.clone(), item.files[0].path.clone());
-        card = card.help(reason.unwrap_or_default()).child(row().key(format!("copy-path-{}", item.id)).px(6.0).py(2.0).radius(5.0).hover(crate::theme::ink(0.08)).on_press_tx(move |s: &mut App, tx: &mut Tx| copy_path(s, &key, &path, tx)).child(text("Copy Path").font(k.text(META)).color(theme::accent())));
+        card = card.help(reason.unwrap_or_default()).child(row().key(format!("copy-path-{}", item.id)).px(6.0).py(2.0).radius(5.0).hover(crate::theme::ink(0.08)).on_press(move |s: &mut App, tx: &mut Tx| copy_path(s, &key, &path, tx)).child(text("Copy Path").font(k.text(META)).color(theme::accent())));
     }
     row().w_full().child(card)
 }
@@ -854,7 +854,7 @@ pub fn files_el(s: &App, block: &str, files: &[AttachedFile], k: &Kit) -> El {
         });
         if !file.path.is_empty() {
             let path = file.path.clone();
-            chip = chip.hover(crate::theme::ink(0.08)).on_press_tx(move |s: &mut App, tx: &mut Tx| match attach::local_reason(&path) {
+            chip = chip.hover(crate::theme::ink(0.08)).on_press(move |s: &mut App, tx: &mut Tx| match attach::local_reason(&path) {
                 None => act(tx, Then::Open, Path::new(&path)),
                 Some(_) => copy_path(s, &key, &path, tx),
             });

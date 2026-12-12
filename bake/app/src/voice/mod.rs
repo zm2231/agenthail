@@ -22,7 +22,7 @@ use feed::voice::{Action, Activity, Call, Effect, Failure, Job, Pick, Req, State
 #[cfg(target_os = "macos")]
 use feed::voice::Setup;
 use feed::wake::Sender;
-use rune::{AppSpec, Chrome, CloseResponse, MicPermission, NativeView, TextEdit, Tx, Voice, WindowHandle, WindowOptions, WindowSpec};
+use rune::{AppSpec, Chrome, CloseResponse, MicPermission, NativeView, Recorder, TextEdit, Tx, WindowHandle, WindowOptions, WindowSpec};
 
 use crate::wake::voice_channel;
 
@@ -354,11 +354,11 @@ pub(super) fn same_pick(a: &Pick, b: &Pick) -> bool {
 }
 
 fn ask_mic(tx: Sender<Mic>, attempt: String) {
-    match Voice::permission() {
+    match Recorder::permission() {
         MicPermission::Granted => {
             let _ = tx.send((attempt, true));
         }
-        MicPermission::Undetermined => Voice::request_permission(move |answer| {
+        MicPermission::Undetermined => Recorder::request_permission(move |answer| {
             let _ = tx.send((attempt, answer == MicPermission::Granted));
         }),
         _ => {
@@ -381,7 +381,7 @@ pub fn open(target: &str, name: &str) {
     let window = WindowSpec::new("voice", spec())
         .state(Win::new(target, name))
         .chrome(CHROME)
-        .options(WindowOptions { transparent: true, resizable: true, visible: true, ..Default::default() })
+        .options(WindowOptions::default().transparent(true).resizable(true).visible(true))
         .srgb_blend(true)
         .map_app(|app| app.on_close_request(close_request).on_close(closed).on_visibility(seen).on_focus(focused).ambient_fps(crate::AMBIENT_FPS));
     reset_shared();
@@ -409,7 +409,7 @@ pub fn run_alone(quiet: bool) {
     crate::wake::connect(&crate::wake::VOICE, app.handle());
     ALONE.with(|slot| *slot.borrow_mut() = Some(app.handle()));
     app.chrome(CHROME)
-        .window_options(WindowOptions { transparent: true, resizable: true, visible: true, ..Default::default() })
+        .window_options(WindowOptions::default().transparent(true).resizable(true).visible(true))
         .srgb_blend(true)
         .on_close_request(close_request)
         .on_close(closed)

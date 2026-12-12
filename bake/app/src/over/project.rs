@@ -175,7 +175,7 @@ fn need_card(n: &crate::over::Need, k: &Kit) -> El {
         .fill(k.c.surface_base)
         .border(1.0, k.c.warning.icon.alpha(0.35))
         .hover(k.c.surface_raised_hover)
-        .on_press_tx(move |s: &mut App, tx: &mut Tx| crate::over::open_need(s, &t, tx))
+        .on_press(move |s: &mut App, tx: &mut Tx| crate::over::open_need(s, &t, tx))
         .child(text(ui::short_title(&crate::over::preview(&n.title), 90)).font(k.text(BODY_MED)).color(strong(k)).max_lines(2).wrap())
         .child(row().w_full().gap(6.0).items_center().child(text(n.wanted()).font(k.text(META_MED)).color(ui::needs_color(k))).child(ui::spacer()).child(text(n.who.clone()).font(k.text(META)).color(weak(k)).truncate().shrink()))
 }
@@ -227,7 +227,7 @@ fn needs_you(s: &App, key: &str, items: &[&Work], k: &Kit) -> El {
     for n in &needs {
         let t = n.target.clone();
         let meta = text(n.wanted()).font(k.text(META_MED)).color(ui::needs_color(k));
-        c = c.child(line_row(format!("project-need-{}", crate::over::rows::target_id(&n.target)), &ui::short_title(&crate::over::preview(&n.title), 90), meta, strong(k), k).on_press_tx(move |s: &mut App, tx: &mut Tx| crate::over::open_need(s, &t, tx)));
+        c = c.child(line_row(format!("project-need-{}", crate::over::rows::target_id(&n.target)), &ui::short_title(&crate::over::preview(&n.title), 90), meta, strong(k), k).on_press(move |s: &mut App, tx: &mut Tx| crate::over::open_need(s, &t, tx)));
     }
     let room = PANEL_ROWS.saturating_sub(needs.len()).max(1);
     for w in items.iter().take(room) {
@@ -407,7 +407,7 @@ pub fn lead(s: &App, cx: &mut Cx<App>, key: &str, _layer: &mut Vec<El>, main_kit
                 .child(col().gap(1.0).child(text(format!("{}, the lead", p.lead_name)).font(k.text(BODY_MED)).color(strong(&k))).child(text(s.ov.d.session(lead).map(|x| s.ov.d.gist(x)).unwrap_or_default()).font(k.text(META)).color(weak(&k)).truncate().max_w(620.0)))
                 .child(ui::spacer())
                 .children(crate::ui::ready::link(s, key, &k))
-                .child(Button::new("Workers").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).icon(&icons::BULLET_LIST).on_press_tx(|s: &mut App, tx: &mut Tx| crate::over::open_jump(s, tx)).build(&k));
+                .child(Button::new("Workers").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).icon(&icons::BULLET_LIST).on_press(|s: &mut App, tx: &mut Tx| crate::over::open_jump(s, tx)).build(&k));
             crate::ui::attach::drop_target(col()
                 .w_full()
                 .h_full()
@@ -423,7 +423,7 @@ pub fn lead(s: &App, cx: &mut Cx<App>, key: &str, _layer: &mut Vec<El>, main_kit
         None => {
             let pk = key.to_string();
             let label = if p.lead_pending.is_some() { "Change Lead…" } else { "Set Lead…" };
-            let start = Button::new(label).variant(if p.lead_pending.is_some() { ButtonVariant::Ghost } else { ButtonVariant::Contrast }).control_size(ControlSize::Small).on_press_tx(move |s: &mut App, tx: &mut Tx| crate::over::projects::set_lead(s, &pk, tx)).build(&k).key("set-lead");
+            let start = Button::new(label).variant(if p.lead_pending.is_some() { ButtonVariant::Ghost } else { ButtonVariant::Contrast }).control_size(ControlSize::Small).on_press(move |s: &mut App, tx: &mut Tx| crate::over::projects::set_lead(s, &pk, tx)).build(&k).key("set-lead");
             match &p.lead_pending {
                 Some((surface, note)) => col()
                     .w_full()
@@ -641,7 +641,7 @@ fn composer(s: &App, placeholder: &str, lead: &str, k: &Kit, main_kit: &Kit) -> 
     };
     let lead_session = crate::session(s, lead);
     let controls = controls
-        .child(IconButton::new(&icons::ARROW_UP).variant(IconButtonVariant::Submit).label("Send").on_press_tx(move |s: &mut App, tx: &mut Tx| crate::ui::complete::submit(s, &to2, tx)).build(k));
+        .child(IconButton::new(&icons::ARROW_UP).variant(IconButtonVariant::Submit).label("Send").on_press(move |s: &mut App, tx: &mut Tx| crate::ui::complete::submit(s, &to2, tx)).build(k));
     col()
         .w_full()
         .max_w(780.0)

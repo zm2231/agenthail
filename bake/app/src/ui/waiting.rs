@@ -164,7 +164,7 @@ fn pick_el(request: &str, (qi, count): (usize, usize), siblings: Vec<String>, op
         return el.opacity(0.5);
     }
     let (request, id) = (request.to_string(), option.id.clone());
-    el = el.on_press_tx(move |s: &mut App, tx: &mut Tx| {
+    el = el.on_press(move |s: &mut App, tx: &mut Tx| {
         put_down_composer(s, tx);
         s.asks.step.insert(request.clone(), if multi || count < 2 { qi } else { qi + 1 });
         let was_typed = s.typed.remove(&format!("{request}|{qi}")).is_some_and(|t| !t.text.trim().is_empty());
@@ -247,7 +247,7 @@ fn compound_el(s: &App, request: &OpenRequest, route: &Route, busy: bool, k: &Ki
                 .py(if questions.len() > 1 { 8.0 } else { 0.0 })
                 .radius(12.0)
                 .border(1.0, if current { attention().alpha(0.45) } else { rune::Color::TRANSPARENT })
-                .on_press_tx(move |s: &mut App, tx: &mut Tx| {
+                .on_press(move |s: &mut App, tx: &mut Tx| {
                     put_down_composer(s, tx);
                     s.asks.step.insert(rid.clone(), at);
                 })
@@ -609,11 +609,11 @@ pub(crate) fn waiting_card(s: &App, x: &Session, k: &Kit) -> El {
     let offers = shown.is_some();
     let reply = Button::new(if offers { "Something else" } else { "Reply" }).variant(if offers { ButtonVariant::Neutral } else { ButtonVariant::Submit }).icon(&icons::CORNER).build(k).key("waiting-reply");
     let reply = match shown.map(|r| (r.id.clone(), answer_field(s, r))) {
-        None => Some(reply.on_press_tx(|_: &mut App, tx: &mut Tx| tx.focus("composer", true))),
+        None => Some(reply.on_press(|_: &mut App, tx: &mut Tx| tx.focus("composer", true))),
         Some((_, None)) => None,
-        Some((id, Some(field))) => Some(reply.on_press_tx(move |s: &mut App, tx: &mut Tx| focus_answer(s, &id, &field, tx))),
+        Some((id, Some(field))) => Some(reply.on_press(move |s: &mut App, tx: &mut Tx| focus_answer(s, &id, &field, tx))),
     };
-    let next = Button::new("Next waiting").variant(ButtonVariant::Ghost).icon(&icons::ARROW_RIGHT).build(k).key("waiting-next").on_press_tx(crate::over::next_need);
+    let next = Button::new("Next waiting").variant(ButtonVariant::Ghost).icon(&icons::ARROW_RIGHT).build(k).key("waiting-next").on_press(crate::over::next_need);
     let dismiss = (shown.is_none() && crate::over::inbox::can_dismiss(s, &x.id, None)).then(|| {
         let id = x.id.clone();
         Button::new("Dismiss").variant(ButtonVariant::Neutral).build(k).key("waiting-dismiss").on_press(move |s: &mut App| crate::over::inbox::dismiss_in_session(s, &id, None))
@@ -660,7 +660,7 @@ fn unreached_card(s: &App, x: &Session, place: feed::inspect::Unreached, k: &Kit
         let variant = if place == feed::inspect::Unreached::Restart { ButtonVariant::Neutral } else { ButtonVariant::Submit };
         actions = actions.child(Button::new("Open in terminal").variant(variant).icon(&icons::TERMINAL).build(k).key("waiting-terminal").on_press(move |s: &mut App| super::session_menu::run(s, &id, feed::menu::Act::Terminal)));
     }
-    let next = Button::new("Next waiting").variant(ButtonVariant::Ghost).icon(&icons::ARROW_RIGHT).build(k).key("waiting-next").on_press_tx(crate::over::next_need);
+    let next = Button::new("Next waiting").variant(ButtonVariant::Ghost).icon(&icons::ARROW_RIGHT).build(k).key("waiting-next").on_press(crate::over::next_need);
     let dismiss = crate::over::inbox::can_dismiss(s, &x.id, None).then(|| {
         let id = x.id.clone();
         Button::new("Dismiss").variant(ButtonVariant::Neutral).build(k).key("waiting-dismiss").on_press(move |s: &mut App| crate::over::inbox::dismiss_in_session(s, &id, None))
@@ -682,7 +682,7 @@ pub(crate) fn card_shell(body: El, route: Route, key: String, k: &Kit) -> El {
         .border_gradient(1.0, attention().alpha(0.55), attention().alpha(0.12))
         .shadow(8.0, 28.0, attention().alpha(if dark { 0.10 } else { 0.03 }))
         .transition(Transition::scale(0.97))
-        .on_press_tx(put_down_composer)
+        .on_press(put_down_composer)
         .key(key)
         .focusable(true)
         .on_key(move |s: &mut App, ev: &KeyEvent, _: &mut Tx| pager_key(s, ev, &route))

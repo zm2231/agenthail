@@ -1,4 +1,5 @@
 use super::*;
+use rune_kit::TextRole;
 
 #[test]
 fn the_same_appearance_problem_posted_again_does_not_redraw() {
@@ -47,16 +48,15 @@ fn dim_text(dark: bool) -> Color {
 #[test]
 fn kits_follow_the_system_increased_contrast_and_keep_colours_that_already_read() {
     for paint in [Paint::dark(), Paint::light()] {
-        let roles = Kit::neutral(paint.dark).roles;
+        let roles = Roles::of(&Kit::neutral(paint.dark));
         let behind = paint.card_deep;
         let behinds = [behind; 3];
         for translucent in [false, true] {
             let normal = KitEnv::new(paint.dark);
             let increased = normal.increased_contrast(true);
-            let plain = main_kit(&normal, &paint, roles, translucent, behinds);
-            let main = main_kit(&increased, &paint, roles, translucent, behinds);
-            assert!(!plain.increased_contrast);
-            assert!(main.increased_contrast, "code and diffs in the main kit hold 7:1");
+            let plain = main_kit(&normal, &paint, roles, translucent, behinds, 1.0);
+            let main = main_kit(&increased, &paint, roles, translucent, behinds, 1.0);
+            assert!(reads(main.role_color(TextRole::Code), &kit_surfaces(&main, behind), 7.0), "code and diffs in the main kit hold 7:1");
             assert_ne!(main.c.icon_muted, plain.c.icon_muted, "the kit's own muted icons lift");
             assert_eq!((plain.c.text_base, plain.c.text_muted, plain.c.text_faint), (paint.text, paint.muted, paint.faint), "colours that read come back as they are");
             let on = kit_surfaces(&main, behind);
@@ -64,10 +64,9 @@ fn kits_follow_the_system_increased_contrast_and_keep_colours_that_already_read(
                 assert!(reads(got, &on, min), "under increased contrast text reads at {min}:1");
                 assert_eq!(got == served, reads(served, &on, min), "only a colour that falls short moves");
             }
-            let plain = chrome_kit(&normal, &paint, roles, translucent, true, behinds);
-            let chrome = chrome_kit(&increased, &paint, roles, translucent, true, behinds);
-            assert!(!plain.increased_contrast);
-            assert!(chrome.increased_contrast, "code and diffs in the chrome kit hold 7:1");
+            let plain = chrome_kit(&normal, &paint, roles, translucent, true, behinds, 1.0);
+            let chrome = chrome_kit(&increased, &paint, roles, translucent, true, behinds, 1.0);
+            assert!(reads(chrome.role_color(TextRole::Code), &kit_surfaces(&chrome, behind), 7.0), "code and diffs in the chrome kit hold 7:1");
             assert_eq!((plain.c.text_base, plain.c.text_weak), (paint.text, paint.muted));
             assert!(reads(chrome.c.text_weak, &kit_surfaces(&chrome, behind), 7.0));
         }
@@ -79,17 +78,17 @@ fn served_text_that_falls_short_is_lifted_to_body_contrast() {
     for dark in [true, false] {
         let mut paint = if dark { Paint::dark() } else { Paint::light() };
         paint.muted = dim_text(dark);
-        let mut roles = Kit::neutral(dark).roles;
+        let mut roles = Roles::of(&Kit::neutral(dark));
         roles.meta = dim_text(dark);
         let behind = paint.card_deep;
         for (env, min) in [(KitEnv::new(dark), 4.5), (KitEnv::new(dark).increased_contrast(true), 7.0)] {
-            let main = main_kit(&env, &paint, roles, false, [behind; 3]);
+            let main = main_kit(&env, &paint, roles, false, [behind; 3], 1.0);
             let on = kit_surfaces(&main, behind);
             assert!(!reads(paint.muted, &on, min), "the served colour starts below {min}:1");
             assert!(reads(main.c.text_muted, &on, min), "muted text is lifted to {min}:1");
-            assert!(reads(main.roles.meta, &on, min), "timestamps are lifted to {min}:1");
-            assert_eq!(main.roles.link == roles.link, reads(roles.link, &on, min), "only a role that falls short moves");
-            let chrome = chrome_kit(&env, &paint, roles, false, true, [behind; 3]);
+            assert!(reads(main.role_color(TextRole::Meta), &on, min), "timestamps are lifted to {min}:1");
+            assert_eq!(main.role_color(TextRole::Link) == roles.link, reads(roles.link, &on, min), "only a role that falls short moves");
+            let chrome = chrome_kit(&env, &paint, roles, false, true, [behind; 3], 1.0);
             assert!(reads(chrome.c.text_weak, &kit_surfaces(&chrome, behind), min));
         }
     }
@@ -104,7 +103,7 @@ fn text_on_the_apps_own_cards_and_glass_is_held_to_body_contrast() {
             paint.failed = dim_text(dark);
             paint.accent = if dark { rune::oklch(0.38, 0.12, 268.0) } else { rune::oklch(0.8, 0.1, 268.0) };
             let text = paint.text;
-            let mut roles = Kit::neutral(dark).roles;
+            let mut roles = Roles::of(&Kit::neutral(dark));
             roles.meta = dim_text(dark);
             let floor = paint.card_deep;
             hold_paint(&mut paint, &mut roles, &[floor], min, increased);
@@ -119,9 +118,9 @@ fn text_on_the_apps_own_cards_and_glass_is_held_to_body_contrast() {
 #[test]
 fn light_text_on_dark_glass_is_measured_on_what_shows_through() {
     let paint = Paint { pane: rune::oklch(0.16, 0.008, 275.0).alpha(0.5), ..Paint::dark() };
-    let roles = Kit::neutral(true).roles;
+    let roles = Roles::of(&Kit::neutral(true));
     let behind = rune::oklch(0.2, 0.02, 250.0);
-    let main = main_kit(&KitEnv::new(true), &paint, roles, true, [behind; 3]);
+    let main = main_kit(&KitEnv::new(true), &paint, roles, true, [behind; 3], 1.0);
     assert_eq!(main.c.bg_base, WASH, "the kit keeps its translucent surfaces");
     assert_eq!((main.c.text_base, main.c.text_muted), (paint.text, paint.muted), "a faint white wash is not read as a white surface");
 }
@@ -139,10 +138,10 @@ fn a_translucent_surface_is_measured_as_the_window_blends_it() {
 #[test]
 fn kits_are_rebuilt_when_any_colour_they_draw_with_moves() {
     let paint = Paint::dark();
-    let roles = Kit::neutral(true).roles;
+    let roles = Roles::of(&Kit::neutral(true));
     let behind = paint.card_deep;
-    let key = kit_key(&paint, &roles, true, true, [behind; 3]);
-    assert_eq!(key, kit_key(&paint, &roles, true, true, [behind; 3]));
+    let key = kit_key(&paint, &roles, true, true, [behind; 3], 1.0);
+    assert_eq!(key, kit_key(&paint, &roles, true, true, [behind; 3], 1.0));
     let nudged = |c: Color| c.mix(Color { r: 0.2, g: 0.2, b: 0.2, a: c.a }, 0.3);
     for moved in [
         Paint { accent: nudged(paint.accent), ..paint },
@@ -151,11 +150,11 @@ fn kits_are_rebuilt_when_any_colour_they_draw_with_moves() {
         Paint { border: Color::WHITE.alpha(0.2), ..paint },
         Paint { card_deep: nudged(paint.card_deep), ..paint },
     ] {
-        assert_ne!(kit_key(&moved, &roles, true, true, [behind; 3]), key, "a lifted accent, text or surface reaches the kit");
+        assert_ne!(kit_key(&moved, &roles, true, true, [behind; 3], 1.0), key, "a lifted accent, text or surface reaches the kit");
     }
-    assert_ne!(kit_key(&paint, &roles, true, true, [behind, behind, nudged(behind)]), key, "what shows through the glass reaches the kit");
-    let link = TextRoles { link: nudged(roles.link), ..roles };
-    assert_ne!(kit_key(&paint, &link, true, true, [behind; 3]), key);
+    assert_ne!(kit_key(&paint, &roles, true, true, [behind, behind, nudged(behind)], 1.0), key, "what shows through the glass reaches the kit");
+    let link = Roles { link: nudged(roles.link), ..roles };
+    assert_ne!(kit_key(&paint, &link, true, true, [behind; 3], 1.0), key);
 }
 
 #[test]
@@ -189,16 +188,16 @@ fn text_no_colour_can_hold_to_the_floor_on_every_surface_gets_the_most_contrast_
 #[test]
 fn kit_text_over_glass_on_a_light_and_a_dark_part_of_the_wallpaper_reads_on_both() {
     let paint = Paint { pane: rune::oklch(0.16, 0.008, 275.0).alpha(0.3), ..Paint::dark() };
-    let roles = Kit::neutral(true).roles;
+    let roles = Roles::of(&Kit::neutral(true));
     let behinds = [Color { r: 0.85, g: 0.85, b: 0.85, a: 1.0 }, Color { r: 0.004, g: 0.004, b: 0.005, a: 1.0 }, Color { r: 0.85, g: 0.85, b: 0.85, a: 1.0 }];
     for (env, min) in [(KitEnv::new(true), 4.5), (KitEnv::new(true).increased_contrast(true), 7.0)] {
-        for k in [main_kit(&env, &paint, roles, true, behinds), chrome_kit(&env, &paint, roles, true, true, behinds)] {
+        for k in [main_kit(&env, &paint, roles, true, behinds, 1.0), chrome_kit(&env, &paint, roles, true, true, behinds, 1.0)] {
             let on: Vec<Color> = behinds.iter().flat_map(|&b| kit_surfaces(&k, b)).collect();
             for got in [k.c.text_base, k.c.text_muted, k.c.text_weak] {
                 assert!(as_well_as_any(got, &on, min), "{got:?} reads on every part of the glass as well as any colour can");
             }
-            for role in rune_kit::TextRole::ALL {
-                assert!(as_well_as_any(k.roles.get(role), &on, min), "{role:?} reads on every part of the glass as well as any colour can");
+            for role in TextRole::ALL {
+                assert!(as_well_as_any(k.role_color(role), &on, min), "{role:?} reads on every part of the glass as well as any colour can");
             }
         }
     }
@@ -316,11 +315,11 @@ fn a_fixture_run_never_reads_the_daemons_appearance() {
 fn only_light_kits_are_warmed() {
     for dark in [true, false] {
         let paint = if dark { Paint::dark() } else { Paint::light() };
-        let roles = Kit::neutral(dark).roles;
+        let roles = Roles::of(&Kit::neutral(dark));
         let behinds = [paint.card_deep; 3];
-        let main = main_kit(&KitEnv::new(dark), &paint, roles, false, behinds);
-        let chrome = chrome_kit(&KitEnv::new(dark), &paint, roles, false, true, behinds);
-        let raw = rune_theme_opencode::kit(&KitEnv::new(dark));
+        let main = main_kit(&KitEnv::new(dark), &paint, roles, false, behinds, 1.0);
+        let chrome = chrome_kit(&KitEnv::new(dark), &paint, roles, false, true, behinds, 1.0);
+        let raw = rune_theme_opencode::kit(dark);
         assert_eq!(main.c.page == Kit::neutral(dark).c.page, dark, "the main kit's page (dark: {dark})");
         assert_eq!(chrome.c.surface_raised == raw.c.surface_raised, dark, "the chrome kit's raised surface (dark: {dark})");
     }
@@ -359,9 +358,9 @@ fn served_light_colours_read_at_least_as_clearly_on_the_warm_paper() {
 
 fn light_kits() -> (Paint, Kit, Kit) {
     let paint = Paint::light();
-    let roles = Kit::neutral(false).roles;
+    let roles = Roles::of(&Kit::neutral(false));
     let behinds = [paint.card_deep; 3];
-    (paint, main_kit(&KitEnv::new(false), &paint, roles, false, behinds), chrome_kit(&KitEnv::new(false), &paint, roles, false, true, behinds))
+    (paint, main_kit(&KitEnv::new(false), &paint, roles, false, behinds, 1.0), chrome_kit(&KitEnv::new(false), &paint, roles, false, true, behinds, 1.0))
 }
 
 #[test]

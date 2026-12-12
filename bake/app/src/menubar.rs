@@ -15,18 +15,14 @@ pub struct Bar {
     tray: Option<Tray>,
     app: Option<AppHandle<App>>,
     shown: Option<(MenuBar, Link)>,
-    keys: Option<MenuState>,
+    keys: Option<(crate::ui::window::Id, MenuState)>,
+    retried: Option<(crate::ui::window::Id, MenuState)>,
     warning: bool,
-    revision: u64,
 }
 
 impl Bar {
     pub fn due(&self, status: &str) -> bool {
         self.shown.as_ref().is_none_or(|(_, link)| *link != Link::of(status))
-    }
-
-    pub fn revision(&self) -> u64 {
-        self.revision
     }
 }
 
@@ -40,6 +36,8 @@ pub fn install(app: rune::App<App>) -> rune::App<App> {
         return app;
     }
     let handle = app.handle();
+    let own = handle.clone();
+    handle.update(move |s, _| s.bar.app = Some(own));
     let picks = handle.clone();
     let spec = match icon(ICON) {
         Ok(icon) => TraySpec::new("com.agenthail.app", "Agenthail", icon).tooltip("Agenthail").menu(tray_items(&MenuBar::default(), Link::Connecting)).menu_on_primary_click(true),
@@ -50,11 +48,7 @@ pub fn install(app: rune::App<App>) -> rune::App<App> {
     };
     match Tray::new(spec, move |event| on_event(&picks, event)) {
         Ok(tray) => {
-            let own = handle.clone();
-            handle.update(move |s, _| {
-                s.bar.tray = Some(tray);
-                s.bar.app = Some(own);
-            });
+            handle.update(move |s, _| s.bar.tray = Some(tray));
             app.keep_running()
         }
         Err(error) => {
@@ -95,20 +89,33 @@ pub fn refresh(s: &mut App) {
         tray.set_menu(tray_items(&bar, link));
     }
     s.bar.shown = Some((bar, link));
-    s.bar.revision += 1;
     s.bar.keys = None;
+    s.bar.retried = None;
     sync_keys(s);
 }
 
 pub fn sync_keys(s: &mut App) {
-    let state = keys::menu_state(s);
-    if s.bar.keys == Some(state) {
+    let w = s.windows.current();
+    if w != s.windows.focused() {
         return;
     }
-    if let (Some(app), Some(items)) = (&s.bar.app, items(s, state)) {
-        let _ = app.set_menu(items);
+    let Some(app) = s.bar.app.clone() else { return };
+    let errors = app.take_menu_errors();
+    if !errors.is_empty() {
+        eprintln!("agenthail: menu not installed: {errors:?}");
+        if s.bar.keys.is_some() && s.bar.retried != s.bar.keys {
+            s.bar.retried = s.bar.keys.take();
+        }
     }
-    s.bar.keys = Some(state);
+    let state = keys::menu_state(s);
+    if s.bar.keys == Some((w, state)) {
+        return;
+    }
+    let Some(items) = items(s, state) else { return };
+    match app.set_menu(items) {
+        Ok(()) => s.bar.keys = Some((w, state)),
+        Err(error) => eprintln!("agenthail: menu not updated: {error:?}"),
+    }
 }
 
 pub fn items(s: &App, state: MenuState) -> Option<Vec<MenuItem<App>>> {

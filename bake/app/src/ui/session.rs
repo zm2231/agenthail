@@ -64,7 +64,7 @@ pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
         .shadow(2.0, 10.0, if ready { accent().alpha(0.45) } else { Color::TRANSPARENT })
         .press_scale(0.92)
         .motion(SPRING)
-        .on_press_tx(|s: &mut App, tx: &mut Tx| {
+        .on_press(|s: &mut App, tx: &mut Tx| {
             if let Some(id) = s.selected.clone() {
                 super::complete::submit(s, &id, tx);
             }
@@ -349,7 +349,7 @@ fn refused_reply(index: usize, words: String, k: &Kit) -> El {
     let copy = words.clone();
     let buttons = row()
         .gap(6.0)
-        .child(Button::new("Copy").variant(ButtonVariant::Ghost).build(k).key(format!("refused-reply-copy-{index}")).on_press_tx(move |_: &mut App, tx: &mut Tx| tx.copy(copy.clone())))
+        .child(Button::new("Copy").variant(ButtonVariant::Ghost).build(k).key(format!("refused-reply-copy-{index}")).on_press(move |_: &mut App, tx: &mut Tx| tx.copy(copy.clone())))
         .child(Button::new("Dismiss").variant(ButtonVariant::Ghost).build(k).key(format!("refused-reply-dismiss-{index}")).on_press(move |s: &mut App| crate::notify::forget_refused(s, index)));
     col()
         .key(format!("refused-reply-{index}"))
@@ -412,10 +412,10 @@ fn stuck_actions(s: &App, id: &str, k: &Kit) -> Vec<El> {
     }
     out.push(Button::new(crate::confirm_label(s, id, Confirm::Discard)).variant(ButtonVariant::Ghost).build(k).key("send-dismiss").on_press(move |s: &mut App| crate::dismiss_unsent(s, &drop)));
     if crate::offers_new_send(s, id) {
-        out.push(Button::new(crate::confirm_label(s, id, Confirm::SendNew)).variant(ButtonVariant::Ghost).build(k).key("send-new").on_press_tx(move |s: &mut App, tx: &mut Tx| crate::send_as_new(s, &new, tx)));
+        out.push(Button::new(crate::confirm_label(s, id, Confirm::SendNew)).variant(ButtonVariant::Ghost).build(k).key("send-new").on_press(move |s: &mut App, tx: &mut Tx| crate::send_as_new(s, &new, tx)));
     }
     if crate::can_retry(s, id) {
-        out.push(Button::new("Retry").variant(ButtonVariant::Ghost).icon(&icons::ROTATE).build(k).key("send-retry").on_press_tx(move |s: &mut App, tx: &mut Tx| crate::retry(s, &again, tx)));
+        out.push(Button::new("Retry").variant(ButtonVariant::Ghost).icon(&icons::ROTATE).build(k).key("send-retry").on_press(move |s: &mut App, tx: &mut Tx| crate::retry(s, &again, tx)));
     }
     out
 }

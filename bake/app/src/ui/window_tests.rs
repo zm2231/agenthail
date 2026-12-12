@@ -131,16 +131,20 @@ fn a_window_saves_where_it_is_and_a_maximized_one_its_normal_frame() {
     assert_eq!(saved_frame(None, zoomed).width, 3000);
 }
 
+fn spec() -> rune::AppSpec<App> {
+    rune::AppSpec { poll: Some(poll), on_key: Some(crate::on_key), ..rune::AppSpec::new("Session", (900.0, 820.0), crate::placeholder, crate::ui::session_window) }
+}
+
 fn turn(s: &mut App, rt: &mut rune::Runtime<App>, key: &str) {
     turn_with(s, rt, key, |_, _| {});
 }
 
 fn turn_with(s: &mut App, rt: &mut rune::Runtime<App>, key: &str, f: impl FnOnce(&mut App, &mut rune::Tx) + 'static) {
     std::mem::swap(s, &mut rt.state);
-    on_enter(&mut rt.state, key);
+    on_enter(&mut rt.state, Some(key));
     rt.update(f);
     rt.frame(1.0 / 60.0);
-    on_leave(&mut rt.state, key);
+    on_leave(&mut rt.state, Some(key));
     std::mem::swap(s, &mut rt.state);
 }
 
@@ -191,10 +195,10 @@ fn two_windows_take_turns_over_one_app() {
     assert!(main.presented("session-tabs").is_some() && win.presented("session-tabs").is_none());
     assert_eq!(win.state.windows.open.len(), 0, "the window holds a placeholder outside its turn");
     std::mem::swap(&mut s, &mut win.state);
-    on_enter(&mut win.state, &key(w));
+    on_enter(&mut win.state, Some(&key(w)));
     assert_eq!(win.state.selected.as_deref(), Some("b"));
     typed(&mut win.state, "from the window");
-    on_leave(&mut win.state, &key(w));
+    on_leave(&mut win.state, Some(&key(w)));
     std::mem::swap(&mut s, &mut win.state);
     assert_eq!(s.drafts.get("b"), "from the window");
     assert_eq!(s.windows.open[0].title, "b", "the window is named for its session");
@@ -1153,4 +1157,30 @@ fn a_session_moved_in_a_window_keeps_its_pane_when_every_other_pane_is_held_open
     crate::follow_rekeys(&mut s, HashMap::from([("w4".to_string(), "hb::w4".to_string())]));
     assert!(s.panes.contains_key("hb::w4"), "the moved session's pane isn't the one evicted to make room");
     assert!(s.windows.of("hb::w4").is_some(), "the window follows the move");
+}
+
+#[test]
+fn shared_session_windows_draw_and_type_their_own_session() {
+    let mut s = app();
+    s.sessions = ["alpha-sess", "beta-sess", "gamma-sess"].iter().map(|id| serde_json::from_value(serde_json::json!({"id": id, "surface": "claude", "name": id, "status": "idle", "open": true})).unwrap()).collect::<Vec<_>>().into();
+    crate::select(&mut s, "alpha-sess");
+    let (b, c) = (show(&mut s, "beta-sess"), show(&mut s, "gamma-sess"));
+    let env = rune::Env { system_dark: true, scale: 1.0 };
+    let main = rune::AppSpec::<App> { poll: Some(crate::poll), ..rune::AppSpec::new("Agenthail", (1440.0, 900.0), crate::placeholder, crate::ui::view) };
+    let mut rt = rune::App::new(main).init(crate::placeholder).turn_scope_with_key(on_enter, on_leave).headless_runtime((1440.0, 900.0), env);
+    std::mem::swap(&mut rt.state, &mut s);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.shared_window_keys(), [key(b).as_str(), key(c).as_str()]);
+    let tree = |rt: &mut rune::Runtime<App>, k: &str| rt.with_window(k, |w| { w.frame(1.0 / 60.0); w.a11y_json() }).expect("window open");
+    let (tb, tc) = (tree(&mut rt, &key(b)), tree(&mut rt, &key(c)));
+    assert!(tb.contains("beta-sess") && !tb.contains("gamma-sess"), "the first window draws its own session");
+    assert!(tc.contains("gamma-sess") && !tc.contains("beta-sess"), "the second window draws its own session");
+    rt.with_window(&key(b), |w| w.update(|s, _| typed(s, "only in beta"))).expect("window open");
+    let draft = |rt: &mut rune::Runtime<App>, k: &str| rt.with_window(k, |w| { w.frame(1.0 / 60.0); let mut d = String::new(); w.update(|s, _| d = paste::draft(s)); d }).expect("window open");
+    assert_eq!((draft(&mut rt, &key(b)), draft(&mut rt, &key(c))), ("only in beta".to_string(), String::new()), "typing in one window leaves the other's composer alone");
+    assert_eq!((rt.state.windows.current(), rt.state.selected.as_deref()), (MAIN, Some("alpha-sess")), "outside a turn the app is the main window's");
+    assert_eq!(paste::draft(&rt.state), "");
+    assert!(rt.request_close_window(&key(b)));
+    assert_eq!(rt.shared_window_keys(), [key(c).as_str()]);
+    assert!(!rt.state.windows.holds("beta-sess") && rt.state.windows.holds("gamma-sess"), "closing a window closes that window only");
 }

@@ -35,7 +35,7 @@ fn chevron(key: &'static str, glyph: &'static rune::Icon, label: &'static str, t
         .variant(IconButtonVariant::GhostMuted)
         .control_size(ControlSize::Small)
         .label(label)
-        .on_press_tx(move |_: &mut Prefs, tx: &mut Tx| {
+        .on_press(move |_: &mut Prefs, tx: &mut Tx| {
             let at = SCROLLED.get();
             tx.scroll_to_x(STRIP, (at.offset + toward * at.viewport[0] * PAGE).clamp(0.0, at.max));
         })

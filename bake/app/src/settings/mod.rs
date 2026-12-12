@@ -44,6 +44,8 @@ pub use overview::sessions_changed;
 pub use agents::{drafted as drafted_agent_role, show as show_agent_roles};
 #[cfg(test)]
 pub use keyboard::{PAGE as KEYBOARD_PAGE, opened as keyboard_opened, recorder as keyboard_recorder};
+#[cfg(test)]
+pub use keyboard::{NOTHING_ARRIVED as KEYBOARD_NOTHING_ARRIVED, timed_out as keyboard_timed_out};
 
 const ALL: [Read; 6] = [Read::Base, Read::Settings, Read::Remote, Read::Compaction, Read::Preferences, Read::Devices];
 
@@ -641,7 +643,7 @@ pub(crate) fn poll(s: &mut Prefs, _: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
     changed |= devices::poll(s, tx);
-    changed |= keyboard::poll(s, tx.clock());
+    changed |= keyboard::poll(s, tx);
     if crate::look::poll(crate::look::Window::Settings, tx) {
         appearance::changed(s);
         changed = true;
