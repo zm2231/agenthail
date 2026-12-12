@@ -175,6 +175,15 @@ func (r *Registry) BeginMoveOut(id, conversation, peerHost string, manifest []by
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
+	if waiting != id {
+		var state string
+		switch err := tx.QueryRow(`SELECT state FROM session_moves WHERE id=?`, id).Scan(&state); {
+		case err == nil:
+			return MoveConflictError{ID: id, State: state, Want: MoveWaiting}
+		case !errors.Is(err, sql.ErrNoRows):
+			return err
+		}
+	}
 	stamp := formatTimestamp(r.now())
 	switch {
 	case waiting == id:

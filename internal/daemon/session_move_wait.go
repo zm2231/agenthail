@@ -187,7 +187,7 @@ func (d *Daemon) waitingMoveBusy(ctx context.Context, request sessionMoveRequest
 }
 
 // endWaitingMove changes only a still waiting record: a move that got past
-// waiting settles its own.
+// waiting settles its own. A cancelled move says nothing more.
 func (d *Daemon) endWaitingMove(move registry.SessionMove, why string) {
 	waiting, _ := waitingRequestOf(move)
 	if err := d.setMoveOutState(move.ID, move.Conversation, registry.MoveFailed, why, registry.MoveWaiting); err != nil {
@@ -196,9 +196,14 @@ func (d *Daemon) endWaitingMove(move registry.SessionMove, why string) {
 			d.logRuntimeError("move "+move.ID, err)
 		}
 	}
+	if current, err := d.Registry.SessionMove(move.ID); err == nil && current.Detail == moveCancelled {
+		return
+	}
 	d.log.Printf("move %s of %s to %s did not happen: %s", move.ID, move.Conversation, waiting.where(), why)
 	_ = d.Registry.RecordHistory(registry.HistoryEntry{Kind: "session-operation", SessionID: move.Conversation, Result: "did not move to " + waiting.where(), Error: why})
 }
+
+const moveCancelled = "cancelled"
 
 func (d *Daemon) apiCancelMove(w http.ResponseWriter, r *http.Request) {
 	id := r.URL.Query().Get("id")
@@ -215,7 +220,7 @@ func (d *Daemon) apiCancelMove(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusConflict, "move_not_waiting", fmt.Sprintf("move %s is %s; only a waiting move can be cancelled", id, move.State))
 		return
 	}
-	if err := d.setMoveOutState(id, move.Conversation, registry.MoveFailed, "cancelled", registry.MoveWaiting); err != nil {
+	if err := d.setMoveOutState(id, move.Conversation, registry.MoveFailed, moveCancelled, registry.MoveWaiting); err != nil {
 		var conflict registry.MoveConflictError
 		if errors.As(err, &conflict) {
 			writeAPIError(w, http.StatusConflict, "move_not_waiting", fmt.Sprintf("move %s is %s; only a waiting move can be cancelled", id, conflict.State))

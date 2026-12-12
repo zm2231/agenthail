@@ -406,3 +406,22 @@ func TestWhatCannotFollowASessionThatMovedIsRefusedWhenQueued(t *testing.T) {
 		})
 	}
 }
+
+func TestAWaitingMoveCancelledWhileItsSessionStopsDoesNotBegin(t *testing.T) {
+	r := moveRegistry(t)
+	if err := r.QueueMoveOut("waits", moveConversation, moveTarget, []byte(`{}`), "waiting: a turn is running"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.BeginMoveOut("other", moveConversation, moveTarget, []byte(`{}`), MoveCarry{}, ""); err == nil {
+		t.Fatal("another move began while one waits")
+	}
+	if err := r.SetMoveState("waits", MoveFailed, "cancelled", MoveWaiting); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.BeginMoveOut("waits", moveConversation, moveTarget, []byte(`{}`), MoveCarry{}, ""); !errors.As(err, &MoveConflictError{}) {
+		t.Fatalf("a cancelled waiting move began: %v", err)
+	}
+	if err := r.BeginMoveOut("next", moveConversation, moveTarget, []byte(`{}`), MoveCarry{}, ""); err != nil {
+		t.Fatalf("a move after the cancelled one: %v", err)
+	}
+}
