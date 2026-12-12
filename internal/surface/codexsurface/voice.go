@@ -168,10 +168,10 @@ func (v *CodexVoice) Cursor(ctx context.Context, s *surface.Session) (voice.Curs
 		v.mu.Unlock()
 		return voice.Cursor{Source: link.source}, nil
 	}
-	return v.desktopCursor(ctx)
+	return v.desktopCursor(ctx, s.ID)
 }
 
-func (v *CodexVoice) desktopCursor(ctx context.Context) (voice.Cursor, error) {
+func (v *CodexVoice) desktopCursor(ctx context.Context, threadID string) (voice.Cursor, error) {
 	conn, err := v.Codex.dial(ctx)
 	if err != nil {
 		return voice.Cursor{}, err
@@ -180,7 +180,7 @@ func (v *CodexVoice) desktopCursor(ctx context.Context) (voice.Cursor, error) {
 	if err := v.Codex.desktopToolExecutor(ctx, conn); err != nil {
 		return voice.Cursor{}, err
 	}
-	value, err := conn.evaluate(ctx, codexEventCursorJS, 3*time.Second)
+	value, err := conn.evaluate(ctx, codexVoiceCursorJS(threadID), 3*time.Second)
 	position, ok := value.(float64)
 	if err != nil {
 		return voice.Cursor{}, err

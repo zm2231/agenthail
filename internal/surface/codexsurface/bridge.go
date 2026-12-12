@@ -47,6 +47,7 @@ const codexHookSource = `
   }
   if (current) {
     current.retired = true;
+    try { if (current.voiceChannel) current.voiceChannel.close(); } catch {}
     if (current.waiters instanceof Set) for (const waiter of [...current.waiters]) waiter(false);
   }
   bridge.waiters = new Set();
@@ -140,6 +141,19 @@ const codexHookSource = `
     noteToolRequest(key, params, true);
   });
   // Only the window whose bridge voice is polling for the thread claims its calls; Desktop then asks its next window.
+  bridge.id = Date.now().toString(36) + Math.random().toString(36).slice(2);
+  try { bridge.voiceChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('agenthail-codex-voice') : null; } catch { bridge.voiceChannel = null; }
+  if (bridge.voiceChannel) bridge.voiceChannel.onmessage = event => {
+    const data = event && event.data;
+    if (data && data.owner !== bridge.id && typeof data.threadId === 'string') bridge.voiceThreads.delete(data.threadId);
+  };
+  bridge.claimVoiceThread = (threadId, until) => {
+    const taken = bridge.voiceThreads.has(threadId);
+    bridge.voiceThreads.delete(threadId);
+    bridge.voiceThreads.set(threadId, until);
+    if (bridge.voiceThreads.size > 64) bridge.voiceThreads.delete(bridge.voiceThreads.keys().next().value);
+    if (!taken && bridge.voiceChannel) try { bridge.voiceChannel.postMessage({threadId, owner: bridge.id}); } catch {}
+  };
   bridge.ownsToolCall = params => {
     const at = bridge.voiceThreads.get(params && params.threadId);
     return Number.isFinite(at) && Date.now() - at < 30000;
@@ -157,12 +171,11 @@ const codexHookSource = `
   });
   bridge.voiceEvents = (after, threadId, waitMs) => new Promise(resolve => {
     let timer = null;
-    bridge.voiceThreads.set(threadId, Date.now() + Math.max(0, waitMs));
-    if (bridge.voiceThreads.size > 64) bridge.voiceThreads.delete(bridge.voiceThreads.keys().next().value);
+    bridge.claimVoiceThread(threadId, Date.now() + Math.max(0, waitMs));
     const check = final => {
       const batch = bridge.voiceBatch(after, threadId);
       if (!final && !bridge.retired && !batch.lost && batch.events.length === 0) return;
-      bridge.voiceThreads.set(threadId, Date.now());
+      if (bridge.voiceThreads.has(threadId)) bridge.voiceThreads.set(threadId, Date.now());
       bridge.waiters.delete(check);
       if (timer !== null) clearTimeout(timer);
       resolve(batch);
@@ -241,6 +254,10 @@ func codexStagedRPCJS(id, method string, timeout time.Duration) string {
 }
 
 const codexEventCursorJS = `(()=>{const b=globalThis.__agenthailCodexDesktopRendererV2;return b?b.sequence:0})()`
+
+func codexVoiceCursorJS(threadID string) string {
+	return fmt.Sprintf(`(()=>{const b=globalThis.__agenthailCodexDesktopRendererV2;if(!b)return 0;if(typeof b.claimVoiceThread==='function')b.claimVoiceThread(%s,Date.now());return b.sequence})()`, strconvQuote(threadID))
+}
 
 func codexEventsJS(after int64) string {
 	return fmt.Sprintf(`(()=>{const b=globalThis.__agenthailCodexDesktopRendererV2;if(!b)return JSON.stringify({cursor:0,events:[]});return JSON.stringify({cursor:b.sequence,events:b.events.filter(x=>x.sequence>%d)})})()`, after)
