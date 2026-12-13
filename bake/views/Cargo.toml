@@ -14,16 +14,16 @@ feed = { path = "../feed" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 time = { version = "0.3", features = ["parsing", "formatting"] }
-rune = { git = "https://github.com/anomalyco/rune", rev = "43cf61152dfef33c074ebe063853400f2c7001a5", features = ["tooling"] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "43cf61152dfef33c074ebe063853400f2c7001a5", features = ["markdown"] }
-rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "43cf61152dfef33c074ebe063853400f2c7001a5" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "bc651f185b8528aadde0a3967a2a80b42dfbf712", features = ["tooling"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "bc651f185b8528aadde0a3967a2a80b42dfbf712", features = ["markdown"] }
+rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "bc651f185b8528aadde0a3967a2a80b42dfbf712" }
 
 [patch.crates-io]
-winit = { git = "https://github.com/anomalyco/rune", rev = "43cf61152dfef33c074ebe063853400f2c7001a5" }
-sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "43cf61152dfef33c074ebe063853400f2c7001a5" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "43cf61152dfef33c074ebe063853400f2c7001a5" }
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "43cf61152dfef33c074ebe063853400f2c7001a5" }
-naga = { git = "https://github.com/anomalyco/rune", rev = "43cf61152dfef33c074ebe063853400f2c7001a5" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "bc651f185b8528aadde0a3967a2a80b42dfbf712" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "bc651f185b8528aadde0a3967a2a80b42dfbf712" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "bc651f185b8528aadde0a3967a2a80b42dfbf712" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "bc651f185b8528aadde0a3967a2a80b42dfbf712" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "bc651f185b8528aadde0a3967a2a80b42dfbf712" }
 
 [profile.release]
 debug = false
