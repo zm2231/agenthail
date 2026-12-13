@@ -449,6 +449,7 @@ class Session {
       openedAt: this.openedAt,
       permissionMode: this.permissionMode,
       model: this.model,
+      modelPrefix: this.modelPrefix ?? '',
       effort: this.effort ?? '',
       ...(this.checker ? { checker: this.checker } : {}),
       contextWindow: this.context?.window ?? 0,
@@ -512,7 +513,7 @@ const methods = {
   setModel: async ({ sessionId, model }) => {
     if (typeof model !== 'string' || model === '' || /\s/.test(model)) throw new HostError('invalid', 'model must be one model name');
     const s = unsandboxed(sessionId);
-    await s.query.setModel(model);
+    await s.query.setModel(await prefixedModel(s, s.modelPrefix, model));
     s.model = model;
     s.remember();
     return s.describe();
@@ -530,6 +531,15 @@ const methods = {
     const s = unsandboxed(sessionId);
     await s.opening;
     await s.attachAgenthail(mcp);
+    return s.describe();
+  },
+  setModelPrefix: async ({ sessionId, modelPrefix }) => {
+    validModelPrefix(modelPrefix);
+    const s = unsandboxed(sessionId);
+    await s.opening;
+    const model = await prefixedModel(s, modelPrefix, s.model);
+    await s.query.setModel(model || undefined);
+    s.modelPrefix = modelPrefix;
     return s.describe();
   },
   setEffort: async ({ sessionId, effort }) => {
@@ -663,6 +673,7 @@ async function open(params) {
   if (params.configDir !== undefined && (typeof params.configDir !== 'string' || !path.isAbsolute(params.configDir))) {
     throw new HostError('invalid', `configDir must be an absolute path: ${params.configDir}`);
   }
+  if (params.modelPrefix !== undefined) validModelPrefix(params.modelPrefix);
   if (params.mcp !== undefined) {
     validMcp(params.mcp);
     if (params.checker !== undefined) throw new HostError('invalid', 'a checker runs without the agenthail MCP server');
@@ -782,6 +793,7 @@ async function open(params) {
   s.setCommands(init.commands);
   // The credential goes over the control channel: --mcp-config would put it in Claude's argv.
   let mcpError = '';
+  let modelPrefixError = '';
   if (params.mcp) {
     const gone = exit.then((status) => Promise.reject(new StartError(`Claude exited while starting: ${s.stderr.trim() || 'no output'}`, status)));
     try {
@@ -795,11 +807,34 @@ async function open(params) {
       mcpError = error.message;
     }
   }
+  if (params.modelPrefix && !s.checker) {
+    try {
+      await s.query.setModel(await prefixedModel(s, params.modelPrefix, model));
+      s.modelPrefix = params.modelPrefix;
+    } catch (error) {
+      modelPrefixError = error.message;
+    }
+  }
   if (params.permissionMode || params.model || s.checker || pendingWindow !== undefined) s.remember();
   s.setState('idle');
   opened.resolve();
   if (s.checker) await take(s, { uuid: randomUUID(), text: params.checker.prompt });
-  return mcpError ? { ...s.describe(), mcpError } : s.describe();
+  return { ...s.describe(), ...(mcpError ? { mcpError } : {}), ...(modelPrefixError ? { modelPrefixError } : {}) };
+}
+
+function validModelPrefix(prefix) {
+  if (typeof prefix !== 'string' || /[\s/]/.test(prefix)) throw new HostError('invalid', 'modelPrefix must be one name without a slash');
+}
+
+// A proxy serves a pinned account's models only under the account's prefix,
+// and knows no aliases, so an alias or the default goes as Claude's wire id.
+async function prefixedModel(s, prefix, model) {
+  if (!prefix) return model;
+  const wanted = model || 'default';
+  const row = (await s.query.supportedModels()).find((r) => r.value === wanted);
+  const wire = row?.resolvedModel || (wanted.startsWith('claude-') ? wanted : '');
+  if (!wire) throw new HostError('invalid', `Claude names no model id for ${wanted}, so it cannot go through the account with prefix ${prefix}`);
+  return `${prefix}/${wire}`;
 }
 
 // runnableCommands is one entry per name a person can type. Rows can share a

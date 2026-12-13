@@ -269,7 +269,13 @@ type dashboardProject struct {
 	// folder's repository key.
 	MoveRefused *registry.ProjectMoveRefusal `json:"moveRefused,omitempty"`
 	// MCP is "off" when terminal sessions of the project get no Agenthail tools.
-	MCP string `json:"mcp"`
+	MCP            string                 `json:"mcp"`
+	WorktreeBase   string                 `json:"worktreeBase,omitempty"`
+	WorktreePrefix string                 `json:"worktreePrefix,omitempty"`
+	Rules          *dashboardProjectRules `json:"rules,omitempty"`
+	// Accounts is the proxy account each surface's sessions in the project
+	// start on, by surface.
+	Accounts map[string]registry.AccountPin `json:"accounts,omitempty"`
 }
 
 // dashboardProjectCoordinator is one host's coordinator of a project.
@@ -452,7 +458,7 @@ func catalogProjects(rows []dashboardSession, unlisted []*projectresolve.Catalog
 		if _, listed := byID[links.IdOf(spec.ProjectID)]; listed || localRoots[spec.ProjectRoot] && !keptApart[spec.ProjectID] {
 			continue
 		}
-		found := coordinatorCatalogProject(spec)
+		found := projectresolve.CoordinatorCatalogProject(spec)
 		_, found.Archived = archived[found.LocalID]
 		checkout(entry(found), local, found)
 	}
@@ -503,17 +509,6 @@ func catalogProjects(rows []dashboardSession, unlisted []*projectresolve.Catalog
 	return projects
 }
 
-// coordinatorCatalogProject is the project of this host's coordinator spec
-// when no session or added project names it. Added projects are always
-// listed, so it is a repository's project, rooted at its main checkout.
-func coordinatorCatalogProject(spec registry.CoordinatorSpec) *projectresolve.CatalogProject {
-	found := &projectresolve.CatalogProject{ID: spec.ProjectID, LocalID: projectresolve.CatalogImplicitProjectID(spec.ProjectRoot), DisplayName: projectresolve.CatalogProjectName(spec.ProjectRoot), RootPath: spec.ProjectRoot, Kind: projectresolve.CatalogProjectGit}
-	if found.ID != found.LocalID {
-		found.Key = found.ID
-	}
-	return found
-}
-
 // coordinatorHostRef names a paired host for a mirrored coordinator. A host
 // removed since keeps its id as its name until its rows are dropped.
 func (d *Daemon) coordinatorHostRef(hostID string) dashboardHost {
@@ -540,7 +535,7 @@ func (d *Daemon) requestCatalogDiscovery() {
 	}
 }
 
-func (d *Daemon) doProjectAction(ctx context.Context, _ principal, request projectRequest) (actionResult, error) {
+func (d *Daemon) doProjectAction(ctx context.Context, p principal, request projectRequest) (actionResult, error) {
 	switch request.Action {
 	case "project-add":
 		if request.Join != "" {
@@ -570,7 +565,7 @@ func (d *Daemon) doProjectAction(ctx context.Context, _ principal, request proje
 	case "project-unlink":
 		return d.doProjectUnlink(request)
 	case "project-setting":
-		return d.doProjectSetting(request)
+		return d.doProjectSetting(ctx, p, request)
 	case "project-remove", "project-archive", "project-unarchive", "project-rename":
 	default:
 		return actionResult{}, invalidRequest("unknown project action")
@@ -689,11 +684,15 @@ type projectRequest struct {
 	Survivor    string
 	Setting     string
 	Value       string
+	Surface     string
+	Proxy       string
 	Host        string
 	Join        string
 	JoinKey     string
 	LedgerOwner string
 	Check       bool
+	// SourceSessionID is the session that ran the command, if one did.
+	SourceSessionID string
 }
 
 // localProjectCheckouts lists this host's projects a project id names: the
@@ -728,7 +727,7 @@ func (d *Daemon) localProjectCheckouts(projectID string) ([]registry.ProjectReco
 		return nil, err
 	}
 	for _, spec := range coordinators {
-		found := coordinatorCatalogProject(spec)
+		found := projectresolve.CoordinatorCatalogProject(spec)
 		if found.ID != projectID && found.LocalID != projectID || seen[found.LocalID] || projectRootHeld(records, targets, spec) {
 			continue
 		}

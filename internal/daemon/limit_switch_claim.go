@@ -6,41 +6,41 @@ import (
 	"github.com/zm2231/agenthail/internal/registry"
 )
 
-type limitMoveClaims struct {
-	mu     sync.Mutex
-	moving map[string]bool
+type limitSwitchClaims struct {
+	mu        sync.Mutex
+	switching map[string]bool
 }
 
-func (d *Daemon) claimLimitMove(sessionID, turnID string) (claimed, moving bool) {
+func (d *Daemon) claimLimitSwitch(sessionID, turnID string) (claimed, moving bool) {
 	claims := &d.limitStops.claims
 	claims.mu.Lock()
 	defer claims.mu.Unlock()
-	if claims.moving[sessionID] {
+	if claims.switching[sessionID] {
 		return false, true
 	}
 	stop, found, err := d.Registry.LimitResumeFor(sessionID)
 	if err != nil || !found || stop.State != registry.LimitResumeWaiting || turnID != "" && stop.TurnID != turnID {
 		return false, false
 	}
-	if claims.moving == nil {
-		claims.moving = map[string]bool{}
+	if claims.switching == nil {
+		claims.switching = map[string]bool{}
 	}
-	claims.moving[sessionID] = true
+	claims.switching[sessionID] = true
 	return true, false
 }
 
-func (d *Daemon) unclaimLimitMove(sessionID string) {
+func (d *Daemon) unclaimLimitSwitch(sessionID string) {
 	claims := &d.limitStops.claims
 	claims.mu.Lock()
-	delete(claims.moving, sessionID)
+	delete(claims.switching, sessionID)
 	claims.mu.Unlock()
 }
 
-func (d *Daemon) unlessLimitMoving(sessionID string, change func()) bool {
+func (d *Daemon) unlessLimitSwitching(sessionID string, change func()) bool {
 	claims := &d.limitStops.claims
 	claims.mu.Lock()
 	defer claims.mu.Unlock()
-	if claims.moving[sessionID] {
+	if claims.switching[sessionID] {
 		return false
 	}
 	change()

@@ -129,7 +129,7 @@ func (d *Daemon) buildSessionView(ctx context.Context, request sessionViewReques
 		if limit, ok := read.Limits[record.ID]; ok {
 			row.LimitResume = limits.row(limit)
 			if limit.State == registry.LimitResumeWaiting {
-				build.expire(now.Add(limitMoveOfferTTL))
+				build.expire(now.Add(limitSwitchOfferTTL))
 			}
 		} else if record.HostID == "" {
 			row.LimitResume = nil

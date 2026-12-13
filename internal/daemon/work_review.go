@@ -217,7 +217,7 @@ func (d *Daemon) reviewProjects(rows []dashboardSession) map[string]reviewProjec
 		if !d.hearingLead(spec) {
 			continue
 		}
-		found := coordinatorCatalogProject(spec)
+		found := projectresolve.CoordinatorCatalogProject(spec)
 		key, err := projectresolve.LedgerKey(d.Registry, found)
 		if err != nil || key == "" || projects[key].lead != "" {
 			continue

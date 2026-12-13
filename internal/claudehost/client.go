@@ -75,17 +75,20 @@ type Hello struct {
 }
 
 type OpenRequest struct {
-	SessionID      string       `json:"sessionId,omitempty"`
-	Resume         string       `json:"resume,omitempty"`
-	Cwd            string       `json:"cwd"`
-	Model          string       `json:"model,omitempty"`
-	PermissionMode string       `json:"permissionMode,omitempty"`
-	Effort         string       `json:"effort,omitempty"`
-	Agent          string       `json:"agent,omitempty"`
-	Name           string       `json:"name,omitempty"`
-	ConfigDir      string       `json:"configDir,omitempty"`
-	Checker        *CheckerOpen `json:"checker,omitempty"`
-	MCP            *MCPServer   `json:"mcp,omitempty"`
+	SessionID      string `json:"sessionId,omitempty"`
+	Resume         string `json:"resume,omitempty"`
+	Cwd            string `json:"cwd"`
+	Model          string `json:"model,omitempty"`
+	PermissionMode string `json:"permissionMode,omitempty"`
+	Effort         string `json:"effort,omitempty"`
+	Agent          string `json:"agent,omitempty"`
+	Name           string `json:"name,omitempty"`
+	ConfigDir      string `json:"configDir,omitempty"`
+	// ModelPrefix sends every model the conversation runs as
+	// "<prefix>/<wire id>", which a proxy routes to one account.
+	ModelPrefix string       `json:"modelPrefix,omitempty"`
+	Checker     *CheckerOpen `json:"checker,omitempty"`
+	MCP         *MCPServer   `json:"mcp,omitempty"`
 	// Preface goes before the first message the opened conversation takes.
 	Preface string `json:"preface,omitempty"`
 }
@@ -112,6 +115,8 @@ type Session struct {
 	Effort                   string       `json:"effort"`
 	Checker                  string       `json:"checker,omitempty"`
 	MCPError                 string       `json:"mcpError,omitempty"`
+	ModelPrefix              string       `json:"modelPrefix"`
+	ModelPrefixError         string       `json:"modelPrefixError,omitempty"`
 	ContextWindow            int64        `json:"contextWindow"`
 	ContextModel             string       `json:"contextModel"`
 	AutoCompact              *AutoCompact `json:"autoCompact"`
@@ -476,6 +481,17 @@ func (c Client) fromOwnListing(ctx context.Context, sessionID, method string) (j
 		}
 	}
 	return nil, &Error{Code: "not_open", Message: fmt.Sprintf("Claude session %s is not open in the host", sessionID)}
+}
+
+func (c Client) SetModelPrefix(ctx context.Context, sessionID, prefix string) (Session, error) {
+	var out Session
+	if err := c.sessionCall(ctx, "setModelPrefix", map[string]string{"sessionId": sessionID, "modelPrefix": prefix}, &out); err != nil {
+		return out, err
+	}
+	if out.ModelPrefix != prefix {
+		return out, fmt.Errorf("the Claude host kept model prefix %q instead of %q; it predates per-session accounts", out.ModelPrefix, prefix)
+	}
+	return out, nil
 }
 
 func (c Client) SetModel(ctx context.Context, sessionID, model string) (Session, error) {

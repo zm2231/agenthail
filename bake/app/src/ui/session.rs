@@ -4,6 +4,9 @@ use feed::composer::Busy;
 use crate::Confirm;
 
 const COMPOSER_BELOW: f32 = 18.0;
+const COMPOSER_OVER: f32 = 120.0;
+// Taller than the composer's overlap, so the composer covers only conversation, never a waiting card.
+const CONVERSATION_MIN: f32 = COMPOSER_OVER + 48.0;
 const REFUSED_MAX: f32 = 220.0;
 
 pub(crate) fn header(s: &App, x: &Session, k: &Kit) -> El {
@@ -158,7 +161,7 @@ pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
         Some(room) => box_el.max_h(room),
         None => box_el,
     };
-    col().w_full().items_center().px(28.0).pb(COMPOSER_BELOW).mt(-120.0).child(box_el)
+    col().w_full().items_center().px(28.0).pb(COMPOSER_BELOW).mt(-COMPOSER_OVER).child(box_el)
 }
 
 pub(crate) fn counts(diff: &rune_kit::diff::FileDiff) -> (usize, usize) {
@@ -280,6 +283,14 @@ pub(crate) fn changes_view(s: &App, id: &str, k: &Kit) -> El {
 }
 
 pub(crate) fn waiting_part(s: &App, x: &Session, k: &Kit) -> Option<El> {
+    waiting_content(s, x, k).map(card_region)
+}
+
+pub(crate) fn card_region(card: El) -> El {
+    col().key("card-region").w_full().shrink().min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(card)
+}
+
+fn waiting_content(s: &App, x: &Session, k: &Kit) -> Option<El> {
     let open = open_request(s, x).is_some();
     let sent = has_settled(s, x);
     if let Some(stop) = x.limit(s.now).filter(|_| !open) {
@@ -366,21 +377,22 @@ pub(crate) fn read_only(s: &App, x: &Session, why: String, k: &Kit) -> El {
         .children(crate::ui::background::dock(s, x, k))
         .child(closed_note(why, k))
         .on_layout(|s: &mut App, r: [f32; 4]| s.cover.set_composer(r));
-    col().w_full().items_center().px(28.0).pb(COMPOSER_BELOW).mt(-120.0).child(notice)
+    col().w_full().items_center().px(28.0).pb(COMPOSER_BELOW).mt(-COMPOSER_OVER).child(notice)
 }
 
 pub(crate) fn conversation(s: &App, id: &str, center: El, k: &Kit) -> El {
     let center = center.child(tabs(s, id, k)).child(el().w_full().h(1.0).fill(line()).on_layout(|s: &mut App, r: [f32; 4]| s.cover.set_top(r[1] + r[3])));
     let empty = s.panes.get(id).is_none_or(|p| p.blocks.is_empty());
-    if s.tab == Tab::Changes && !empty {
-        center.child(changes_view(s, id, k))
+    let body = if s.tab == Tab::Changes && !empty {
+        changes_view(s, id, k)
     } else if empty {
         let status = s.panes.get(id).map(|p| p.status.clone()).unwrap_or_default();
         let note = if matches!(status.as_str(), "" | "loading" | "live") { "Loading the transcript…".to_string() } else { status };
-        center.child(transcript::empty(s, id, note, k))
+        transcript::empty(s, id, note, k)
     } else {
-        center.child(transcript::view(s, id, k))
-    }
+        transcript::view(s, id, k)
+    };
+    center.child(col().w_full().grow(1.0).min_h(CONVERSATION_MIN).child(body))
 }
 
 pub(crate) fn stuck(s: &App, id: &str, status: El, k: &Kit) -> El {

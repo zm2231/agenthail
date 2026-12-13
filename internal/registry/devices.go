@@ -23,6 +23,7 @@ var (
 	ErrPairingCancelled = errors.New("pairing code was cancelled")
 	ErrPairingUsed      = errors.New("pairing code was already used")
 	ErrDeviceDenied     = errors.New("device token is invalid or revoked")
+	ErrDeviceScope      = errors.New("device token lacks the required scope")
 )
 
 type Device struct {
@@ -304,7 +305,7 @@ func (r *Registry) AuthenticateDevice(token, requiredScope string) (Device, erro
 	}
 	device.Scopes = splitDeviceScopes(scopes)
 	if requiredScope != "" && !deviceHasScope(device.Scopes, requiredScope) {
-		return Device{}, ErrDeviceDenied
+		return Device{}, ErrDeviceScope
 	}
 	// Each authenticated request would otherwise be a write; last-seen is
 	// shown to the minute, so a recent stamp is left as is.

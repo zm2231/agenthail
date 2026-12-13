@@ -46,6 +46,7 @@ type moveManifest struct {
 	Origin         *moveOrigin         `json:"origin,omitempty"`
 	registry.MoveCarry
 	ClaudeProject *moveClaudeProject `json:"claudeProject,omitempty"`
+	Account       *moveAccount       `json:"account,omitempty"`
 	HandoverSeq   uint64             `json:"handoverSeq,omitempty"`
 	Handovers     []hosts.Handover   `json:"handovers,omitempty"`
 }
@@ -145,6 +146,8 @@ type sessionMoveRequest struct {
 	StopTerminal bool   `json:"stopTerminal,omitempty"`
 	WaitSeconds  int    `json:"waitSeconds,omitempty"`
 	Root         string `json:"root,omitempty"`
+	// moveID is the waiting move this request runs, when it waited.
+	moveID string
 }
 
 type sessionMoveResult struct {
@@ -183,31 +186,19 @@ func (e MoveUnknownError) Unwrap() error { return e.Err }
 // moveSession moves an idle local session to a paired host. It is the only
 // driver of the move: the target only answers it.
 func (d *Daemon) moveSession(ctx context.Context, request sessionMoveRequest) (result sessionMoveResult, err error) {
-	session, err := d.Registry.Session(request.SessionID)
-	if err != nil {
-		return sessionMoveResult{}, MoveRefusedError{Reason: fmt.Sprintf("session %s not found", request.SessionID)}
-	}
-	if reason, err := d.Registry.SessionMoveRefusal(session.ID, true); err != nil {
-		return sessionMoveResult{}, err
-	} else if reason != "" {
-		return sessionMoveResult{}, MoveRefusedError{Reason: fmt.Sprintf("session %s cannot move: %s", session.ID, reason)}
-	}
-	adapter, err := d.adapters().For(session)
+	session, adapter, err := d.movable(request)
 	if err != nil {
 		return sessionMoveResult{}, err
 	}
-	mover, ok := adapter.(surface.SessionMover)
-	if !ok {
-		return sessionMoveResult{}, MoveRefusedError{Reason: fmt.Sprintf("%s sessions cannot move between hosts", session.Surface)}
-	}
-	host, found := d.pairedHost(request.Host)
-	if !found {
-		return sessionMoveResult{}, MoveRefusedError{Reason: fmt.Sprintf("no paired host %q", request.Host)}
-	}
+	mover := adapter.(surface.SessionMover)
+	host, _ := d.pairedHost(request.Host)
 	if state, detail := host.status(); state != hostStateConnected {
 		return sessionMoveResult{}, MoveRefusedError{Reason: hostUnavailableReason(host.record.Name, state, detail)}
 	}
-	moveID := uuid.NewString()
+	moveID := request.moveID
+	if moveID == "" {
+		moveID = uuid.NewString()
+	}
 	if err := d.checkMoveOnHost(ctx, host, mover, moveID, session, request.Root); err != nil {
 		return sessionMoveResult{}, err
 	}
@@ -258,6 +249,9 @@ func (d *Daemon) moveSession(ctx context.Context, request sessionMoveRequest) (r
 	manifest := moveManifest{HandoverSeq: handovers + 1, Handovers: hosts.TrimHandovers(chain), ID: moveID, Conversation: session.ID, SourceHost: d.hostIdentity().ID, Surface: session.Surface, Checkout: checkout, Alias: alias, PinnedAt: pinnedAt, Title: out.Title, Model: out.Model, PermissionMode: out.PermissionMode, Size: out.Size, SHA256: out.SHA256, PartsSize: out.PartsSize, State: out.State, Root: request.Root, Origin: origin, MoveCarry: carry}
 	if len(out.ProjectSettings) > 0 {
 		manifest.ClaudeProject = &moveClaudeProject{Settings: out.ProjectSettings, WithoutCredentials: out.SettingsWithoutCredentials}
+	}
+	if manifest.Account, err = d.movingAccount(session.ID); err != nil {
+		return sessionMoveResult{}, err
 	}
 	encoded, err := json.Marshal(manifest)
 	if err != nil {
@@ -727,14 +721,20 @@ func (d *Daemon) apiSessionMovesHandler(w http.ResponseWriter, r *http.Request) 
 		}
 		type listedMove struct {
 			registry.SessionMove
-			PeerHostName string `json:"peerHostName,omitempty"`
-			Root         string `json:"root,omitempty"`
+			PeerHostName string    `json:"peerHostName,omitempty"`
+			Root         string    `json:"root,omitempty"`
+			Deadline     time.Time `json:"deadline,omitzero"`
 		}
 		listed := make([]listedMove, 0, len(moves))
 		for _, move := range moves {
 			view := listedMove{SessionMove: move}
 			manifest, local := localRootMove(move)
 			view.Root = manifest.Root
+			if move.State == registry.MoveWaiting {
+				waiting, _ := waitingRequestOf(move)
+				view.Root, view.Deadline = waiting.Root, waiting.Deadline
+				local = move.PeerHost == d.hostIdentity().ID
+			}
 			if host, found := d.pairedHost(move.PeerHost); found {
 				view.PeerHostName = host.record.Name
 			} else if local {
@@ -763,28 +763,84 @@ func (d *Daemon) apiSessionMovesHandler(w http.ResponseWriter, r *http.Request) 
 		if request.Host == "" {
 			move = d.moveSessionToRoot
 		}
-		result, err := move(context.WithoutCancel(r.Context()), request)
-		var refused MoveRefusedError
-		var unknown MoveUnknownError
-		var busy *surface.AdoptBusyError
-		var consent *surface.AdoptConsentError
-		switch {
-		case err == nil:
-			writeDashboardJSON(w, http.StatusOK, map[string]any{"ok": true, "result": result})
-		case errors.As(err, &unknown):
-			writeAPIErrorWith(w, http.StatusAccepted, "move_outcome_unknown", err.Error(), map[string]any{"result": result})
-		case errors.As(err, &busy):
-			writeAPIErrorWith(w, http.StatusConflict, "move_busy", busy.Error(), map[string]any{"busy": busy.Reason})
-		case errors.As(err, &consent):
-			writeAPIErrorWith(w, http.StatusConflict, "move_needs_consent", consent.Error(), map[string]any{"question": moveConsentQuestion(consent)})
-		case errors.As(err, &refused):
-			writeAPIErrorWith(w, http.StatusConflict, "move_refused", err.Error(), map[string]any{"result": result})
-		default:
-			writeAPIErrorWith(w, http.StatusBadGateway, "move_failed", err.Error(), map[string]any{"result": result})
+		if waiting, found, err := d.Registry.WaitingMove(request.SessionID); err != nil {
+			writeAPIError(w, http.StatusInternalServerError, "moves_unavailable", err.Error())
+			return
+		} else if found {
+			writeMoveError(w, sessionMoveResult{}, MoveRefusedError{Reason: registry.WaitingMoveError{Move: waiting}.Error()})
+			return
 		}
+		now := request
+		now.WaitSeconds = 0
+		result, err := move(context.WithoutCancel(r.Context()), now)
+		var busy *surface.AdoptBusyError
+		if !errors.As(err, &busy) {
+			writeMoveError(w, result, err)
+			return
+		}
+		queued, err := d.queueMove(request, busy.Reason)
+		if err != nil {
+			writeMoveError(w, sessionMoveResult{}, err)
+			return
+		}
+		writeDashboardJSON(w, http.StatusAccepted, map[string]any{"ok": true, "pending": true, "busy": busy.Reason, "move": queued})
+	case http.MethodDelete:
+		d.apiCancelMove(w, r)
 	default:
-		writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "Use GET or POST for this endpoint.")
+		writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "Use GET, POST or DELETE for this endpoint.")
 	}
+}
+
+func writeMoveError(w http.ResponseWriter, result sessionMoveResult, err error) {
+	var refused MoveRefusedError
+	var unknown MoveUnknownError
+	var consent *surface.AdoptConsentError
+	switch {
+	case err == nil:
+		writeDashboardJSON(w, http.StatusOK, map[string]any{"ok": true, "result": result})
+	case errors.As(err, &unknown):
+		writeAPIErrorWith(w, http.StatusAccepted, "move_outcome_unknown", err.Error(), map[string]any{"result": result})
+	case errors.As(err, &consent):
+		writeAPIErrorWith(w, http.StatusConflict, "move_needs_consent", consent.Error(), map[string]any{"question": moveConsentQuestion(consent)})
+	case errors.As(err, &refused):
+		writeAPIErrorWith(w, http.StatusConflict, "move_refused", err.Error(), map[string]any{"result": result})
+	default:
+		writeAPIErrorWith(w, http.StatusBadGateway, "move_failed", err.Error(), map[string]any{"result": result})
+	}
+}
+
+func (d *Daemon) movable(request sessionMoveRequest) (*surface.Session, surface.Surface, error) {
+	session, err := d.Registry.Session(request.SessionID)
+	if err != nil {
+		return nil, nil, MoveRefusedError{Reason: fmt.Sprintf("session %s not found", request.SessionID)}
+	}
+	if reason, err := d.Registry.SessionMoveRefusal(session.ID, request.Host != ""); err != nil {
+		return nil, nil, err
+	} else if reason != "" {
+		return nil, nil, MoveRefusedError{Reason: fmt.Sprintf("session %s cannot move: %s", session.ID, reason)}
+	}
+	adapter, err := d.adapters().For(session)
+	if err != nil {
+		return nil, nil, err
+	}
+	_, movable := adapter.(surface.SessionMover)
+	if request.Host != "" {
+		if !movable {
+			return nil, nil, MoveRefusedError{Reason: fmt.Sprintf("%s sessions cannot move between hosts", session.Surface)}
+		}
+		if _, found := d.pairedHost(request.Host); !found {
+			return nil, nil, MoveRefusedError{Reason: fmt.Sprintf("no paired host %q", request.Host)}
+		}
+		return session, adapter, nil
+	}
+	rootMover, rootMovable := adapter.(surface.RootMover)
+	if !movable || !rootMovable {
+		return nil, nil, MoveRefusedError{Reason: fmt.Sprintf("%s sessions cannot move between accounts", session.Surface)}
+	}
+	if err := rootMover.CheckRoot(request.Root); err != nil {
+		return nil, nil, MoveRefusedError{Reason: fmt.Sprintf("session %s did not move to %s: %s", session.ID, request.Root, err)}
+	}
+	return session, adapter, nil
 }
 
 // moveIn reads a move in this host holds for the requesting host.
@@ -1126,6 +1182,7 @@ func (d *Daemon) apiMoveTransferHandler(w http.ResponseWriter, r *http.Request) 
 	}
 	taken = true
 	_ = d.Registry.RecordHistory(registry.HistoryEntry{Kind: "session-operation", SessionID: session.ID, Result: "moved here from " + requestingHostName(r.Context())})
+	d.takeMovedAccount(ctx, session, manifest.Account)
 	d.invalidateDashboard()
 	d.requestCatalogDiscovery()
 	writeDashboardJSON(w, http.StatusOK, d.resumedMove(move, session))

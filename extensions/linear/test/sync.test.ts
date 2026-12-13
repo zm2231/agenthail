@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { Store } from "../lib/store.ts";
 import { backfill, configure, importIssue, link, planInbound, syncProject, unlink } from "../lib/sync.ts";
 import { setup, TEAM } from "./fakes.ts";
 
@@ -73,7 +75,7 @@ test("an item without the shareable label sends nothing to Linear, and once labe
   await poll(env);
   assert.equal(env.linear.stateOf(issue), "In Review");
   assert.deepEqual(issue.attachments.map((a) => a.title).sort(), ["Agenthail W1", "Pull request"]);
-  assert.deepEqual(issue.comments.map((c) => c.body), ["shared now\n\n(sent from Agenthail)"], "a comment made while the item was private went out");
+  assert.deepEqual(issue.comments.map((c) => c.body), ["shared now"], "a comment made while the item was private went out");
 });
 
 test("the ledger's phase picks a more specific Linear state, and Linear's states map back many to one", async () => {
@@ -171,7 +173,7 @@ test("comments cross once each way and never echo back", async () => {
   await poll(env);
   await poll(env);
   assert.deepEqual(item.timeline.filter((e) => e.kind === "comment").map((e) => e.text), [`Linked to Linear ${issue.identifier}`, "from the ledger", `Dana on Linear ${issue.identifier}: from the tracker`]);
-  assert.deepEqual(issue.comments.map((c) => c.body), ["from the tracker", "from the ledger\n\n(sent from Agenthail)"]);
+  assert.deepEqual(issue.comments.map((c) => c.body), ["from the tracker", "from the ledger"]);
 });
 
 test("a long Linear thread is read to its end, and only linked issues are asked about", async () => {
@@ -278,6 +280,67 @@ test("with shareNew, every item added from then on is shareable, and nothing tha
   assert.ok(added.labels.includes("linear"));
   assert.deepEqual([...env.linear.issues.values()].map((i) => i.title), ["Added with shareNew on"]);
   await assert.rejects(configure(env.deps, { project: "widgets", teamKey: TEAM.key, shareNew: "yes" }), /shareNew is true or false/);
+});
+
+async function sharingNew() {
+  const env = setup();
+  await configure(env.deps, { project: "widgets", teamKey: TEAM.key, ...TEAM_RULES, create: [{ feature: "*" }], shareNew: true });
+  env.clock.tick();
+  return env;
+}
+
+const unlabel = (item: { labels: string[] }, label: string) => {
+  item.labels = item.labels.filter((l) => l !== label);
+};
+
+test("shareNew labels a new item once, and removing the label keeps it out of Linear", async () => {
+  const env = await sharingNew();
+  const item = env.ledger.add("Added with shareNew on");
+  await poll(env);
+  assert.ok(item.labels.includes("linear"));
+  assert.equal(env.linear.issues.size, 1);
+
+  await unlink(env.deps, env.ledger.key, item.id);
+  unlabel(item, "linear");
+  for (let i = 0; i < 3; i++) {
+    env.clock.tick();
+    await poll(env);
+  }
+  assert.deepEqual(item.labels, [], "a removed shareable label came back");
+  assert.equal(env.linear.issues.size, 1, "an item taken out of Linear got a new issue");
+  assert.deepEqual((await backfill(env.deps, env.ledger.key, true)).items, []);
+
+  const never = env.ledger.add("Kept out before its first sync");
+  const labelled = env.ledger.add("Labelled by hand", { labels: ["linear"] });
+  await poll(env);
+  unlabel(labelled, "linear");
+  env.clock.tick();
+  await poll(env);
+  assert.ok(never.labels.includes("linear"), "a new item never seen was not shared");
+  assert.ok(!labelled.labels.includes("linear"), "an item first seen with the label was relabelled");
+});
+
+test("after an upgrade, items already shared as new stay as the person left them", async () => {
+  const env = await sharingNew();
+  const db = new DatabaseSync(":memory:");
+  const table = (name: string) => `linear_${name}`;
+  env.deps.store = new Store(db, table);
+  await configure(env.deps, { project: "widgets", teamKey: TEAM.key, ...TEAM_RULES, shareNew: true });
+  env.clock.tick();
+  const optedOut = env.ledger.add("Shared, then taken out");
+  const stillShared = env.ledger.add("Shared and kept", { labels: ["linear"] });
+  const fresh = env.ledger.add("Never seen");
+  env.deps.store.note(env.ledger.key, optedOut.id, "Shared as a new item");
+  env.deps.store.note(env.ledger.key, stillShared.id, "Shared as a new item");
+  env.deps.store = new Store(db, table);
+
+  await poll(env);
+  assert.deepEqual([optedOut.labels, stillShared.labels, fresh.labels], [[], ["linear"], ["linear"]]);
+  unlabel(stillShared, "linear");
+  unlabel(fresh, "linear");
+  env.clock.tick();
+  await poll(env);
+  assert.deepEqual([optedOut.labels, stillShared.labels, fresh.labels], [[], [], []], "a removed shareable label came back");
 });
 
 test("backfill creates one issue for each existing item a rule covers, and a run cut short never makes a second", async () => {

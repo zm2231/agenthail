@@ -306,7 +306,7 @@ func TestANeverAddedProjectWhoseSessionsAreAllRetiredIsListedWhileItHoldsSomethi
 	}
 	listed("its worktree gone", false)
 
-	if _, err := reg.SetProjectSetting(project, registry.ProjectSettingMCP, registry.ProjectMCPOff); err != nil {
+	if _, err := reg.SetProjectSetting(project, registry.ProjectSettingMCP, registry.ProjectMCPOff, ""); err != nil {
 		t.Fatal(err)
 	}
 	listed("a setting of its own", true)

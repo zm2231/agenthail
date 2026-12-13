@@ -243,10 +243,10 @@ func TestSigninAPINeedsTheSettingsScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	api := signinAPIClient{t: t, handler: dashboardRouter(d), token: token}
-	if code := api.do(http.MethodGet, "/api/v1/signin", "", nil); code != http.StatusUnauthorized {
+	if code := api.do(http.MethodGet, "/api/v1/signin", "", nil); code != http.StatusForbidden {
 		t.Fatalf("a control-only device read sign-in settings: status=%d", code)
 	}
-	if code := api.do(http.MethodPut, "/api/v1/signin/bindings", `{"consumer":"notion","profileId":"none"}`, nil); code != http.StatusUnauthorized {
+	if code := api.do(http.MethodPut, "/api/v1/signin/bindings", `{"consumer":"notion","profileId":"none"}`, nil); code != http.StatusForbidden {
 		t.Fatalf("a control-only device changed sign-in settings: status=%d", code)
 	}
 }

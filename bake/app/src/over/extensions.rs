@@ -368,8 +368,6 @@ fn covered(s: &App) -> bool {
         || s.accounts.planning.is_some()
         || !s.limits.warnings.is_empty()
         || s.limits.picking.is_some()
-        || s.limits.confirm.is_some()
-        || s.limits.consent.is_some()
         || s.prs.linking.is_some()
 }
 

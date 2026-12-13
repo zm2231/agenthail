@@ -16,9 +16,7 @@ type Codex struct {
 	desktopURL      string
 	managed         bool
 	bridgeMu        sync.Mutex
-	bridgeTarget    string
-	bridgeErr       error
-	bridgeRetry     time.Time
+	bridgeTargets   map[string]*desktopHookState
 	runtimeMu       sync.Mutex
 	contextMu       sync.Mutex
 	contextState    map[string]*codexContextState
@@ -37,6 +35,7 @@ type Codex struct {
 	loadedThreads   map[string]map[string]bool
 	terminals       codexTerminals
 	surface.MCPAttachment
+	surface.AccountRouting
 	codexConfigAttachment
 	turnContextAttachment
 	subscriptions codexSubscriptions

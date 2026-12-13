@@ -69,6 +69,7 @@ func TestAnAgentInAProjectReachesAnIdentityHereAndOnAPairedHost(t *testing.T) {
 	if got := inbox(t, h.local, "notes"); len(got) != 2 || !strings.Contains(got[1].Message, "sent now here") {
 		t.Fatalf("the identity's inbox after a message sent now: %+v", got)
 	}
+	crossProjectAsks(t, h.local.reg)
 	out, refused := h.send(t, "vps::remote-b", "to another project", nil)
 	refusedFor(t, out, refused, "out_of_scope", "different_project")
 }

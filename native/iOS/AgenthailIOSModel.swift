@@ -1533,7 +1533,7 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
         }
     }
 
-    func moveToAccount(_ session: SessionState, root: String) {
+    func switchAccount(_ session: SessionState, account: String) {
         guard !pendingControls.contains(session.id) else { return }
         let api: AgenthailAPI
         let route: SessionRoute
@@ -1545,12 +1545,32 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
         Task {
             defer { pendingControls.remove(session.id) }
             do {
-                try await api.moveToAccount(sessionID: route.sessionID, root: root)
+                try await api.switchAccount(sessionID: route.sessionID, account: account)
                 await refresh(host: route.hostID)
                 await refreshSession(session.id)
             } catch {
                 showFailure(error)
             }
+        }
+    }
+
+    func sessionAccount(_ sessionID: String) async throws -> SessionAccountReading {
+        let (api, route) = try resolve(sessionID)
+        return try await api.sessionAccount(id: route.sessionID)
+    }
+
+    func setSessionAccount(_ sessionID: String, account: String) async -> Bool {
+        guard !pendingControls.contains(sessionID) else { return false }
+        pendingControls.insert(sessionID)
+        defer { pendingControls.remove(sessionID) }
+        do {
+            let (api, route) = try resolve(sessionID)
+            try await api.setSessionAccount(sessionID: route.sessionID, account: account)
+            operationError = nil
+            return true
+        } catch {
+            showFailure(error)
+            return false
         }
     }
 

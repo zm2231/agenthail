@@ -249,4 +249,9 @@ context.app.state.projects.push({ id: "p-notes", displayName: "notes", checkouts
 context.app.sessionOrder["project:all:p-notes"] = { ...projectListing, view: { projects: [{ id: "p-notes", collapsedFamilyIds: [] }] }, families: [] };
 assert.match(run("renderProjectView(app.state.projects[1])"), /Kept apart from github\.com\/demo\/fieldnotes: github\.com\/demo\/fieldnotes already has its own lead on this computer; clear one of the two leads to join them\./, "a project that kept its own identity says why on its page");
 assert.doesNotMatch(run("renderProjectView(app.state.projects[0])"), /data-project-move-refused/, "a project that took its repository's identity shows no such note");
+assert.doesNotMatch(run("renderProjectView(app.state.projects[1])"), /data-project-rules/, "a project without rules shows no rules card");
+context.app.state.projects[1].rules = { text: "Run tests on <forge> only.", changedBy: "the project's lead, @notes-lead", changedAt: new Date().toISOString(), host: "studio-mac" };
+const withRules = run("renderProjectView(app.state.projects[1])");
+assert.match(withRules, /data-project-rules>Run tests on &lt;forge&gt; only\.<\/pre>/, "the project's rules show as their text, escaped");
+assert.match(withRules, /Set by the project&#039;s lead, @notes-lead on studio-mac/, "the rules say who set them and where");
 console.log("dashboard project view tests passed");

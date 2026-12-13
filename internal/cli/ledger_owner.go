@@ -7,7 +7,7 @@ import (
 	"github.com/zm2231/agenthail/internal/ledger"
 )
 
-const ledgerOwnerUsage = `usage: agenthail ledger owner [<host>] [--project <key>]`
+const ledgerOwnerUsage = `usage: agenthail ledger owner [<host>] [--project <project>]`
 
 type ledgerOwnerRequest struct {
 	ProjectKey string `json:"projectKey"`
@@ -31,11 +31,9 @@ func (a *App) ledgerOwner(store *ledger.Store, args []string) error {
 	if len(w.positional) > 2 {
 		return fmt.Errorf("%s", ledgerOwnerUsage)
 	}
-	key := w.value("--project")
-	if key == "" {
-		if key, err = ledgerProjectKey(a); err != nil {
-			return err
-		}
+	key, err := a.ledgerKey(w.value("--project"))
+	if err != nil {
+		return err
 	}
 	if len(w.positional) == 1 {
 		status, err := store.Status(key)

@@ -148,7 +148,7 @@ func (d *Daemon) launchProjects() ([]launchProject, error) {
 		if projectRootHeld(records, listed, spec) {
 			continue
 		}
-		found := coordinatorCatalogProject(spec)
+		found := projectresolve.CoordinatorCatalogProject(spec)
 		if _, archived := archive.Projects[found.LocalID]; archived {
 			continue
 		}

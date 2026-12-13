@@ -35,7 +35,7 @@ func TestTheTileOrderIsReadFromTheBaseSnapshotAndReplacedOnlyAgainstItsCurrentRe
 	order := `{"order":["repo:github.com/example/app","other-host::implicit:/srv/notes"],"pinned":["other-host::implicit:/srv/notes"],"revision":0}`
 
 	var refused reply
-	if code := viewer.do(http.MethodPut, projectTilesPath, order, &refused); code != http.StatusUnauthorized {
+	if code := viewer.do(http.MethodPut, projectTilesPath, order, &refused); code != http.StatusForbidden {
 		t.Fatalf("a read-only device changed the order: %d %+v", code, refused)
 	}
 	var missing reply

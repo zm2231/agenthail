@@ -17,7 +17,7 @@ import { renderTimeline, timelineSignature } from "./timeline.js";
 import { exchangePrompt, renderMessage } from "./messages.js";
 import { alignTranscriptTop } from "./transcript-scroll.js";
 import { expandAgentsPreference, markClampedAgentRows } from "./agent-messages.js";
-import { limitMoveButton } from "./limit-move.js";
+import { limitSwitchButton } from "./limit-switch.js";
 import { renderTurnSettings } from "./turn-settings.js";
 import { unread } from "./read-state.js";
 
@@ -39,8 +39,8 @@ export function renderChat() {
     );
   if (session.limitResume) {
     controls.push('<button data-action="limit-resume" type="button">Resume now</button>');
-    if (session.limitResume.moveTo)
-      controls.push(limitMoveButton(session.limitResume.moveTo));
+    if (session.limitResume.switchTo)
+      controls.push(limitSwitchButton(session.limitResume.switchTo));
   }
   const expandAgents = expandAgentsPreference();
   controls.push(`<button data-expand-agents aria-pressed="${expandAgents}" type="button">${expandAgents ? "Collapse agent messages" : "Expand agent messages"}</button>`);

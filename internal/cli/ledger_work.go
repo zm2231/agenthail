@@ -219,12 +219,9 @@ func workChange(w ledgerWriteArgs) (ledger.WorkChange, error) {
 }
 
 func (a *App) workBoard(store *ledger.Store, w ledgerWriteArgs) (*ledger.Board, error) {
-	key := w.value("--project")
-	if key == "" {
-		var err error
-		if key, err = ledgerProjectKey(a); err != nil {
-			return nil, err
-		}
+	key, err := a.ledgerKey(w.value("--project"))
+	if err != nil {
+		return nil, err
 	}
 	return store.Board(key)
 }

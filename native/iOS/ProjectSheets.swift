@@ -46,6 +46,9 @@ struct IOSProjectMenuItems: View {
                 }
                 .accessibilityHint(ProjectMenuItem.toolsHelp)
                 .accessibilityIdentifier("project-tools-" + project.id)
+            case .accounts:
+                Button("Accounts…", systemImage: "person.2.badge.key") { sheet = .accounts(project.state) }
+                    .accessibilityIdentifier("project-accounts-" + project.id)
             }
         }
     }
@@ -64,6 +67,8 @@ struct IOSProjectSheetView: View {
                 if let project = model.listed(state) { IOSRenameProjectForm(model: model, project: project) }
             case .lead(let state):
                 if let project = model.listed(state) { IOSProjectLeadForm(model: model, project: project) }
+            case .accounts(let state):
+                if let project = model.listed(state) { IOSProjectAccountsForm(model: model, project: project) }
             }
         }
     }
@@ -271,6 +276,71 @@ struct IOSSessionProjectControls: View {
         Task {
             let change = await model.makeLead(session.id, replace: replace)
             if case .confirmReplace(let message) = change { replacing = message } else { model.settle(change) }
+        }
+    }
+}
+
+private struct IOSProjectAccountsForm: View {
+    var model: AgenthailIOSModel
+    let project: ListedProject
+    @State private var report: UsageReport?
+    @State private var picks: [String: String] = [:]
+    @State private var loading = true
+    @State private var saving = false
+    @State private var error: String?
+    @Environment(\.dismiss) private var dismiss
+
+    private var choices: [ProjectAccountChoices] {
+        ProjectAccountChoices.providers.map { ProjectAccountChoices(provider: $0, report: report, pin: project.state.accounts?[$0]) }
+            .filter { !$0.items.isEmpty }
+    }
+
+    private var changed: [ProjectAccountChoices] { choices.filter { choice in picks[choice.provider].map { $0 != choice.selected } ?? false } }
+
+    var body: some View { content.holdsDraft(!changed.isEmpty) }
+
+    @ViewBuilder private var content: some View {
+        Form {
+            Section {
+                if loading { ProgressView() }
+                ForEach(choices, id: \.provider) { choice in
+                    Picker(choice.providerName, selection: Binding(get: { picks[choice.provider] ?? choice.selected }, set: { picks[choice.provider] = $0 })) {
+                        Text("Automatic").tag(ProjectAccountChoices.automatic)
+                        ForEach(choice.items) { item in Text(item.title).tag(item.id) }
+                    }
+                    .accessibilityIdentifier("project-account-" + choice.provider)
+                }
+                if !loading && choices.isEmpty { Text("No account proxy on this computer reports its accounts.").foregroundStyle(PhonePalette.muted) }
+            } footer: {
+                Text("New sessions in this project start on these accounts of their proxy. A session can still pick its own.")
+            }
+            if let error { Text(error).font(.footnote).foregroundStyle(PhonePalette.failed) }
+        }
+        .navigationTitle("Accounts").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            ToolbarItem(placement: .confirmationAction) { Button(saving ? "Saving…" : "Save", action: save).disabled(changed.isEmpty || saving) }
+        }
+        .task {
+            do { report = try await model.projectAccountReport(project) } catch { self.error = error.localizedDescription }
+            loading = false
+        }
+    }
+
+    private func save() {
+        saving = true
+        let pending = changed
+        Task {
+            for choice in pending {
+                let item = picks[choice.provider].flatMap(choice.item)
+                if case .failed(let message) = await model.setProjectAccount(project, provider: choice.provider, to: item) {
+                    error = message
+                    saving = false
+                    return
+                }
+            }
+            saving = false
+            dismiss()
         }
     }
 }

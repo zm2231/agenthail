@@ -86,14 +86,14 @@ fn recent(s: &Prefs, hours: i64, writable: bool, layer: &mut Vec<El>, k: &Kit) -
 }
 
 fn limits(s: &Prefs, d: &prefs::Dashboard, writable: bool, k: &Kit) -> El {
-    let moves = d.moves_after_limit();
-    let mv = parts::switch("move-after-limit", "Move stopped sessions to a proxy with room", moves, !writable || busy(s), move |s| {
-        write(s, "move", Section::General, GENERAL, move |c| c.set_move_after_limit(!moves));
+    let on = d.switches_after_limit();
+    let toggle = parts::switch("switch-after-limit", "Switch a stopped session to another account of its proxy with room", on, !writable || busy(s), move |s| {
+        write(s, "switch", Section::General, GENERAL, move |c| c.set_switch_after_limit(!on));
     }, k);
     section(
         "After a usage limit",
-        vec![line("Move stopped sessions to a proxy with room", None, mv, k)],
-        Some("Messages to a Claude session a usage limit stopped wait for the limit to reset. A session Agenthail runs can instead move to a Claude account proxy that has room and continue there.".into()), k)
+        vec![line("Switch a stopped session to another account of its proxy with room", None, toggle, k)],
+        Some("Messages to a Claude session a usage limit stopped wait for the limit to reset. A session Agenthail runs through an account proxy can instead switch to another account of that proxy with room and continue there, under the same Claude config root.".into()), k)
 }
 
 fn default_root(s: &Prefs, settings: &prefs::Settings, layer: &mut Vec<El>, k: &Kit) -> Option<El> {

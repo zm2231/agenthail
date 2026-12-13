@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"errors"
-	"io"
 	"testing"
 	"time"
 
@@ -89,43 +88,8 @@ func withAliasHeld(name string) paritySetup {
 	}
 }
 
-func withMoveInFlight(_ *testing.T, d *Daemon, _ *registry.Registry) {
-	d.limitStops.claims.moving = map[string]bool{"to": true}
-}
-
-type parityMover struct {
-	paritySurface
-	prepare error
-}
-
-func (m parityMover) PrepareMove(context.Context, *surface.Session, surface.AdoptRequest) (*surface.MoveOut, error) {
-	return nil, m.prepare
-}
-func (parityMover) MoveCwd(_ context.Context, session *surface.Session) (string, error) {
-	return session.Cwd, nil
-}
-func (parityMover) ArchiveMove(string, string) error                 { return errors.New("unused") }
-func (parityMover) RestoreMove(string, string) error                 { return errors.New("unused") }
-func (parityMover) WriteMoveArchive(io.Writer, string, string) error { return errors.New("unused") }
-func (parityMover) CheckMoveIn(surface.MoveIn) error                 { return errors.New("unused") }
-func (parityMover) ReceiveMove(context.Context, surface.MoveIn, io.Reader, func() error) (*surface.Session, error) {
-	return nil, errors.New("unused")
-}
-func (parityMover) DropMoveIn(context.Context, string, string, func() error, func() error) error {
-	return errors.New("unused")
-}
-func (parityMover) MoveToRoot(context.Context, *surface.MoveOut, string, string) (*surface.Session, error) {
-	return nil, errors.New("unused")
-}
-func (parityMover) RecoverRootMove(context.Context, string, string, string) (bool, error) {
-	return false, errors.New("unused")
-}
-
-func withMoverPreparing(err error) paritySetup {
-	return func(t *testing.T, d *Daemon, _ *registry.Registry) {
-		t.Helper()
-		d.Surfaces = []surface.Surface{parityMover{paritySurface: d.Surfaces[0].(paritySurface), prepare: err}}
-	}
+func withSwitchInFlight(_ *testing.T, d *Daemon, _ *registry.Registry) {
+	d.limitStops.claims.switching = map[string]bool{"to": true}
 }
 
 func withSendFailing(t *testing.T, d *Daemon, _ *registry.Registry) {
@@ -159,12 +123,9 @@ func parityFailureCases() []parityCase {
 		session("session-adopt refused", "session-adopt", ``, failing("adopt", surface.DeliveryTerminal(errors.New("the session ended")))),
 		session("session-adopt outcome unknown", "session-adopt", ``, failing("adopt", surface.DeliveryOutcomeUnknown(errors.New("the runtime stopped answering")))),
 		session("session-adopt failing", "session-adopt", ``, failing("adopt", broken)),
-		session("limit-move while moving", "limit-move", `,"configRoot":"work"`, all(withLimitStop, withMoveInFlight)),
-		session("limit-move of an unmovable surface", "limit-move", `,"configRoot":"work"`, withLimitStop),
-		session("limit-move busy", "limit-move", `,"configRoot":"work"`, all(withLimitStop, withMoverPreparing(&surface.AdoptBusyError{Session: "to", Reason: "a turn is running"}))),
-		session("limit-move needs consent", "limit-move", `,"configRoot":"work"`, all(withLimitStop, withMoverPreparing(&surface.AdoptConsentError{Session: "to", PID: 4242}))),
-		session("limit-move refused", "limit-move", `,"configRoot":"work"`, all(withLimitStop, withMoverPreparing(MoveRefusedError{Reason: "the session is archived"}))),
-		session("limit-move failing", "limit-move", `,"configRoot":"work"`, all(withLimitStop, withMoverPreparing(broken))),
+		session("limit-switch while switching", "limit-switch", ``, all(withLimitStop, withSwitchInFlight)),
+		session("limit-switch with no account to switch to", "limit-switch", ``, withLimitStop),
+		session("limit-switch to Automatic", "limit-switch", `,"account":"auto"`, withLimitStop),
 		session("model control failed", "model", `,"model":"gpt"`, failing("control", broken)),
 		session("interrupt control failed", "interrupt", ``, failing("control", broken)),
 		session("permission-mode control failed", "permission-mode", `,"permissionMode":"plan"`, failing("control", broken)),

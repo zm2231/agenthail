@@ -223,6 +223,7 @@ func rekeySessionTx(tx *sql.Tx, tables map[string]bool, oldID, newID string) err
 		{"work_records", workRecordsRekey, false},
 		{"session_prs", `UPDATE OR IGNORE session_prs SET session_id=?2 WHERE session_id=?1`, false},
 		{"session_ceilings", `INSERT OR IGNORE INTO session_ceilings(session_id,ceiling) SELECT ?2,ceiling FROM session_ceilings WHERE session_id=?1`, false},
+		{"session_accounts", `INSERT OR IGNORE INTO session_accounts(session_id,pin) SELECT ?2,pin FROM session_accounts WHERE session_id=?1`, false},
 		{"session_codex_config", `INSERT OR IGNORE INTO session_codex_config(session_id,overrides,updated_at_ms) SELECT ?2,overrides,updated_at_ms FROM session_codex_config WHERE session_id=?1`, false},
 		{"codex_read_states", `UPDATE OR IGNORE codex_read_states SET session_id=?2 WHERE session_id=?1`, false},
 		{"limit_resumes", `UPDATE OR IGNORE limit_resumes SET session_id=?2 WHERE session_id=?1`, false},

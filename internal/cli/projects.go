@@ -23,6 +23,10 @@ const projectUsage = `usage: agenthail project list [--all] [--json]
        agenthail project link <joined: name|id|path> <into: name|id|path> [--json]
        agenthail project unlink <name|id|path> [--json]
        agenthail project mcp <name|id|path> on|off [--json]
+       agenthail project rules <name|id|path> [--file <md>|- | --clear] [--json]
+       agenthail project worktree-base <name|id|path> <ref>|--clear [--json]
+       agenthail project worktree-prefix <name|id|path> <prefix>|--clear [--json]
+       agenthail project account <name|id|path> <claude|codex> <account id>|--clear [--proxy <name>] [--json]
 
 A project is a folder you add, and it may be a folder inside a repository. A
 session belongs to the deepest added project that holds its folder, reading a
@@ -61,7 +65,30 @@ own again.
 mcp off keeps the Agenthail tools from the project's Claude sessions that
 Agenthail did not start, such as Claude in a plain terminal; sessions
 Agenthail starts keep them. Like a link, it holds on every paired host for a
-repository with a remote and on this host for a folder without one.`
+repository with a remote and on this host for a folder without one.
+
+worktree-base is the ref a session started in its own worktree without a base
+starts from, such as origin/main; a remote's branch is fetched first, and the
+start is refused when the fetch fails. An explicit base still wins. Without
+it, the worktree starts from the HEAD of the folder it was started from.
+worktree-prefix starts the branch of such a session started without a branch
+name, in place of ah/. Both are read on the host that makes the worktree and
+hold where mcp off would.
+
+rules are the project's standing rules, at most 4096 bytes of text, read from
+--file (- for stdin). Every session in the project is given them when it
+starts, after a compaction or /clear, and at its next turn once they change;
+a resumed session is given them only if they changed. The person and the
+project's lead set them; like mcp, they hold on every paired host for a
+repository with a remote. Without --file or --clear it shows them.
+
+account sets the proxy account the project's Claude or Codex sessions use,
+from the accounts of the proxy their config root or Codex home goes through
+(--proxy names the proxy when several are configured). New sessions start on
+it, and a session follows it until 'thread account' pins one of its own;
+switching never changes a session's config root. Agenthail gives the account
+a model prefix on its proxy if it has none. Like mcp, it holds on every
+paired host for a repository with a remote.`
 
 type projectHost struct {
 	ID    string `json:"id"`
@@ -89,18 +116,23 @@ type projectCoordinator struct {
 }
 
 type projectRow struct {
-	ID           string                       `json:"id"`
-	DisplayName  string                       `json:"displayName"`
-	Kind         string                       `json:"kind"`
-	Checkouts    []projectCheckout            `json:"checkouts"`
-	Coordinators []projectCoordinator         `json:"coordinators"`
-	LastActive   time.Time                    `json:"lastActive,omitzero"`
-	SessionCount int                          `json:"sessionCount"`
-	Archived     bool                         `json:"archived"`
-	Linked       []projectRef                 `json:"linked,omitempty"`
-	LinkHeld     string                       `json:"linkHeld,omitempty"`
-	SameHistory  []projectRef                 `json:"sameHistory,omitempty"`
-	MoveRefused  *registry.ProjectMoveRefusal `json:"moveRefused,omitempty"`
+	ID             string                        `json:"id"`
+	DisplayName    string                        `json:"displayName"`
+	Kind           string                        `json:"kind"`
+	Checkouts      []projectCheckout             `json:"checkouts"`
+	Coordinators   []projectCoordinator          `json:"coordinators"`
+	LastActive     time.Time                     `json:"lastActive,omitzero"`
+	SessionCount   int                           `json:"sessionCount"`
+	Archived       bool                          `json:"archived"`
+	Linked         []projectRef                  `json:"linked,omitempty"`
+	LinkHeld       string                        `json:"linkHeld,omitempty"`
+	SameHistory    []projectRef                  `json:"sameHistory,omitempty"`
+	MoveRefused    *registry.ProjectMoveRefusal  `json:"moveRefused,omitempty"`
+	MCP            string                        `json:"mcp,omitempty"`
+	WorktreeBase   string                        `json:"worktreeBase,omitempty"`
+	WorktreePrefix string                        `json:"worktreePrefix,omitempty"`
+	Rules          *projectRules                 `json:"rules,omitempty"`
+	Accounts       map[string]*projectAccountPin `json:"accounts,omitempty"`
 }
 
 // lead names the project's coordinator as this host addresses it, "-" when it
@@ -203,7 +235,7 @@ func (a *App) cmdProject(args []string) error {
 				name += " (archived)"
 			}
 			fmt.Printf("%-24s %-20s %-24s %-8d %-10s %s\n", truncate(name, 24), truncate(project.hostNames(), 20), truncate(project.lead(), 24), project.SessionCount, relTime(project.LastActive), project.rootPath())
-			for _, note := range project.linkNotes() {
+			for _, note := range append(project.linkNotes(), append(project.worktreeNotes(), project.accountNotes()...)...) {
 				fmt.Printf("  %s\n", note)
 			}
 			if refused := project.MoveRefused; refused != nil {
@@ -215,6 +247,12 @@ func (a *App) cmdProject(args []string) error {
 		return a.cmdProjectLink(ctx, client, positional, jsonOut)
 	case "mcp":
 		return a.cmdProjectSetting(ctx, client, positional, jsonOut)
+	case "rules":
+		return a.cmdProjectRules(ctx, client, args, positional, jsonOut)
+	case "account":
+		return a.cmdProjectAccountSetting(ctx, client, args, positional, jsonOut)
+	case registry.ProjectSettingWorktreeBase, registry.ProjectSettingWorktreePrefix:
+		return a.cmdProjectWorktreeSetting(ctx, client, positional, hasFlag(args, "--clear"), jsonOut)
 	case "add":
 		if len(positional) != 2 {
 			return fmt.Errorf("%s", projectUsage)

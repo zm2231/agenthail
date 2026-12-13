@@ -51,12 +51,9 @@ func (w ledgerWriteArgs) value(flag string) string {
 }
 
 func (a *App) ledgerWriteContext(ctx context.Context, w ledgerWriteArgs) (string, string, error) {
-	key := w.value("--project")
-	if key == "" {
-		var err error
-		if key, err = ledgerProjectKey(a); err != nil {
-			return "", "", err
-		}
+	key, err := a.ledgerKey(w.value("--project"))
+	if err != nil {
+		return "", "", err
 	}
 	session, err := a.callerID(ctx, w.value("--from"))
 	if err != nil {

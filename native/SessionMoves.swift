@@ -49,7 +49,7 @@ struct SessionMoveSummary: Equatable {
 enum SessionMoveOutcome: Equatable {
     case moved(SessionMoveSummary)
     case unsettled
-    case busy(String)
+    case waiting(String)
     case needsConsent
     case refused(String)
     case lost
@@ -71,6 +71,7 @@ enum SessionMoveOutcome: Equatable {
             let droppedRelays: [DroppedRelay]?
         }
         let error: Failure?
+        let pending: Bool?
         let busy: String?
         let result: Result?
     }
@@ -87,7 +88,7 @@ enum SessionMoveOutcome: Equatable {
                 mcpServers: result.mcpServersWithoutCredentials ?? [],
                 droppedRelays: (result.droppedRelays ?? []).map { "Relay #\($0.relayId) was not taken over: session \($0.toSession), which it sends to, left this computer's view during the move." }))
         case (202, "move_outcome_unknown"): self = .unsettled
-        case (409, "move_busy"): self = .busy(answer.busy ?? message)
+        case (202, nil) where answer.pending == true: self = .waiting(answer.busy ?? "")
         case (409, "move_needs_consent"): self = .needsConsent
         case (409, "move_refused"), (502, "move_failed"): self = .refused(message)
         default: return nil
@@ -124,8 +125,9 @@ struct SessionMoveNotice: Identifiable, Equatable {
             return SessionMoveNotice(title: "Moved to \(summary.hostName)", message: lines.joined(separator: "\n\n"))
         case .unsettled:
             return SessionMoveNotice(title: "The move to \(hostName) hasn't settled", message: "No computer writes to this conversation until \(hostName) answers. It settles when \(hostName) reconnects.")
-        case .busy(let reason):
-            return SessionMoveNotice(title: "Couldn't move \(session)", message: "\(session) is busy (\(reason)). Move it once it's idle.")
+        case .waiting(let reason):
+            let why = reason.isEmpty ? "busy" : "busy (\(reason))"
+            return SessionMoveNotice(title: "\(session) moves to \(hostName) once it's idle", message: "\(session) is \(why). The move waits on \(here) and runs when it's idle; agenthail move list shows it.")
         case .needsConsent:
             var retry = request
             retry.stopTerminal = true

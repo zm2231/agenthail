@@ -93,7 +93,7 @@ func (d *Daemon) ledgerPageTarget(projectID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	key, _, err := keys.of(projectID)
+	key, _, err := keys.Of(projectID)
 	return key, err
 }
 
@@ -115,7 +115,7 @@ func (d *Daemon) catalogProjectOf(projectID string) (*projectresolve.CatalogProj
 		return nil, err
 	}
 	for _, spec := range coordinators {
-		if lead := coordinatorCatalogProject(spec); lead.LocalID == projectID {
+		if lead := projectresolve.CoordinatorCatalogProject(spec); lead.LocalID == projectID {
 			return links.Apply(lead), nil
 		}
 	}

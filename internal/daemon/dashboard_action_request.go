@@ -24,6 +24,7 @@ type dashboardActionRequest struct {
 	PermissionMode  string                     `json:"permissionMode"`
 	ConfigRoot      string                     `json:"configRoot"`
 	Proxy           string                     `json:"proxy"`
+	Account         string                     `json:"account"`
 	StopTerminal    bool                       `json:"stopTerminal"`
 	WaitMS          int64                      `json:"waitMs"`
 	NoQueue         bool                       `json:"noQueue"`
@@ -68,6 +69,8 @@ type dashboardActionRequest struct {
 	ScopeRank       string                     `json:"scopeRank"`
 	ScopeOverseen   string                     `json:"scopeOverseen"`
 	ScopeControl    string                     `json:"scopeControl"`
+	ScopeCrossSend  string                     `json:"scopeCrossSend"`
+	ScopeCrossSteer string                     `json:"scopeCrossSteer"`
 	ExceptHosts     []string                   `json:"exceptHosts"`
 	Project         string                     `json:"project"`
 	Path            string                     `json:"path"`

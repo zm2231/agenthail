@@ -10,19 +10,6 @@ import (
 
 var now = time.Date(2026, 10, 26, 12, 0, 0, 0, time.UTC)
 
-func reading(percent float64, resetsIn time.Duration) *Window {
-	return &Window{Percent: percent, ResetsAt: now.Add(resetsIn)}
-}
-
-func roots() []Candidate {
-	return []Candidate{
-		{Name: "default", Root: "/home/dev/.claude", Account: "work@example.com", Login: surface.ClaudeLoginClaudeAI, Primary: true, Session: reading(70, 2*time.Hour), Weekly: reading(40, 72*time.Hour)},
-		{Name: "team", Root: "/home/dev/.team", Account: "team@example.com", Login: surface.ClaudeLoginClaudeAI, Session: reading(20, time.Hour), Weekly: reading(27, 48*time.Hour)},
-		{Name: "keys", Root: "/home/dev/.keys", Login: surface.ClaudeLoginAPIKey},
-		{Name: "spare", Root: "/home/dev/.spare", Login: surface.ClaudeLoginSignedOut},
-	}
-}
-
 func configured() []surface.ClaudeConfigRoot {
 	return []surface.ClaudeConfigRoot{
 		{Name: "default", Root: "/home/dev/.claude", Primary: true, SignedInAs: &surface.ClaudeLogin{Email: "work@example.com"}},

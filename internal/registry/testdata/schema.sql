@@ -48,6 +48,8 @@
 -- migration 2026-12-04-delivery-intents-by-queue
 -- migration 2026-12-04-script-runs-resumed-in-the-host-never-wait
 -- migration 2026-12-08-a-new-item-shows-its-past-repeats
+-- migration 2026-12-09-sessions-get-their-project-rules
+-- migration 2026-12-11-sessions-pin-a-proxy-account
 
 -- index action_receipts_updated
 CREATE INDEX action_receipts_updated ON action_receipts(updated_at) WHERE status='completed';
@@ -942,6 +944,7 @@ CREATE TABLE project_settings (
 	value TEXT NOT NULL,
 	changed_at_ms INTEGER NOT NULL,
 	origin_host TEXT NOT NULL,
+	changed_by TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY (project_id, name)
 );
 
@@ -1068,6 +1071,12 @@ CREATE TABLE schema_migrations (
 	name TEXT PRIMARY KEY, applied_at_ms INTEGER NOT NULL
 ) WITHOUT ROWID;
 
+-- table session_accounts
+CREATE TABLE session_accounts (
+	session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+	pin TEXT NOT NULL
+);
+
 -- table session_archive
 CREATE TABLE session_archive (
 	session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
@@ -1095,7 +1104,8 @@ CREATE TABLE session_context (
 	fingerprint TEXT NOT NULL,
 	start_key TEXT NOT NULL DEFAULT '',
 	context_key TEXT NOT NULL DEFAULT '',
-	delivered_at_ms INTEGER NOT NULL
+	delivered_at_ms INTEGER NOT NULL,
+	rules_given TEXT NOT NULL DEFAULT ''
 );
 
 -- table session_credentials

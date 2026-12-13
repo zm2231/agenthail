@@ -104,6 +104,9 @@ func TestEveryAgentWriteAsksBeforeItActs(t *testing.T) {
 	server := &scopeServer{refusal: `{"scope":true,"error":{"code":"out_of_scope","message":"no"},"detail":{"rule":"different_project"}}`}
 	app, fake := scopedFixture(t, server)
 	t.Setenv("AGENTHAIL_SESSION_ID", "worker")
+	if _, err := app.registry().AddProject(registry.ProjectRecord{ID: "other", WorkspaceRoot: t.TempDir(), Title: "other", Key: "repo:github.com/example/other"}, ""); err != nil {
+		t.Fatal(err)
+	}
 	cases := []struct {
 		command []string
 		action  string

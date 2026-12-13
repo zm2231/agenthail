@@ -84,7 +84,7 @@ func (a *App) sessionContext(input io.Reader, kind surface.SurfaceKind, parent i
 	if err != nil {
 		return nil
 	}
-	text := ""
+	text, rules := "", ""
 	var ledgerContext string
 	switch {
 	case kind == surface.KindCodex && card.EndsTurns:
@@ -98,6 +98,7 @@ func (a *App) sessionContext(input io.Reader, kind surface.SurfaceKind, parent i
 		if err == nil && claimed {
 			text = agentcard.Render(card)
 			ledgerContext = a.ledgerStartContext(ctx, session.ID, card.MCP)
+			rules = startRules(store, sources, card, hook.Source)
 		}
 	default:
 		change, err := store.ClaimContextChange(session.ID, card.Fingerprint(), now)
@@ -109,8 +110,12 @@ func (a *App) sessionContext(input io.Reader, kind surface.SurfaceKind, parent i
 			// compaction.
 			text = agentcard.Render(card)
 			ledgerContext = a.ledgerStartContext(ctx, session.ID, card.MCP)
+			rules = startRules(store, sources, card, claudehooks.SourceStartup)
 		case change == registry.ContextChanged:
 			text = agentcard.RenderChange(card)
+		}
+		if err == nil && change != registry.ContextNew {
+			rules = changedRules(store, sources, card)
 		}
 	}
 	if hook.PromptID == "" {
@@ -126,7 +131,7 @@ func (a *App) sessionContext(input io.Reader, kind surface.SurfaceKind, parent i
 	}
 
 	combined := ""
-	for _, part := range []string{text, ledgerContext, captured, backlog} {
+	for _, part := range []string{text, rules, ledgerContext, captured, backlog} {
 		if part == "" {
 			continue
 		}
@@ -139,6 +144,54 @@ func (a *App) sessionContext(input io.Reader, kind surface.SurfaceKind, parent i
 		return nil
 	}
 	return map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": hook.Event, "additionalContext": combined}}
+}
+
+// startRules gives a starting session its project's rules. A compaction or a
+// clear leaves the conversation without them, so it hears them again; a
+// resume, or a fork that starts with its parent's history, already holds what
+// it was given and hears them only if they changed.
+func startRules(store *registry.Registry, sources agentcard.Sources, card agentcard.Card, source string) string {
+	rules, err := sources.Rules(card.Project)
+	if err != nil {
+		return ""
+	}
+	previous, inherited, err := store.RulesGiven(card.Session)
+	if err != nil {
+		return ""
+	}
+	mark := rules.Mark()
+	if source == claudehooks.SourceResume && previous != "" || source == claudehooks.SourceStartup && inherited {
+		if previous == mark {
+			_, _ = store.ClaimRulesGiven(card.Session, previous, mark)
+			return ""
+		}
+		if claimed, err := store.ClaimRulesGiven(card.Session, previous, mark); err != nil || !claimed {
+			return ""
+		}
+		return agentcard.RenderRules(rules, true)
+	}
+	if _, err := store.ClaimRulesGiven(card.Session, previous, mark); err != nil {
+		return ""
+	}
+	return agentcard.RenderRules(rules, false)
+}
+
+// changedRules tells a running session its project's rules changed since it
+// was given them, once.
+func changedRules(store *registry.Registry, sources agentcard.Sources, card agentcard.Card) string {
+	rules, err := sources.Rules(card.Project)
+	if err != nil {
+		return ""
+	}
+	previous, _, err := store.RulesGiven(card.Session)
+	mark := rules.Mark()
+	if err != nil || previous == mark {
+		return ""
+	}
+	if claimed, err := store.ClaimRulesGiven(card.Session, previous, mark); err != nil || !claimed {
+		return ""
+	}
+	return agentcard.RenderRules(rules, previous != "")
 }
 
 func (a *App) captureTerminalUtterance(ctx context.Context, session *surface.Session, hook claudeHookInput) string {

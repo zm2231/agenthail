@@ -114,6 +114,7 @@ impl Client {
 
     pub fn session_setting(&self, session: &str, surface: &str, setting: &str, value: &str) -> Outcome<()> {
         match setting {
+            "account" => self.action("session-account", json!({"sessionId": session, "account": value})).map(drop).map_err(crate::limit::not_switched),
             _ if !crate::create::is_acp(surface) => self.turn_setting(session, setting, value),
             "mode" => self.action("permission-mode", json!({"sessionId": session, "permissionMode": value})).map(drop),
             "model" => self.action("model", json!({"sessionId": session, "model": value})).map(drop),
@@ -288,8 +289,10 @@ mod tests {
             (Box::new(|c| c.dismiss_decision(Dismiss::Request { session: "s1", request: "ask-1" })), json!({"action": "dismiss-decision", "sessionId": "s1", "requestId": "ask-1"})),
             (Box::new(|c| c.dismiss_decision(Dismiss::Parked { work_item: "w-1", host: "" })), json!({"action": "dismiss-decision", "workItem": "w-1", "host": ""})),
             (Box::new(|c| c.limit_resume("s1")), json!({"action": "limit-resume", "sessionId": "s1"})),
-            (Box::new(|c| c.limit_move("s1", None, false).map(drop)), json!({"action": "limit-move", "sessionId": "s1", "stopTerminal": false})),
-            (Box::new(|c| c.limit_move("s1", Some("/home/a/.claude-b"), true).map(drop)), json!({"action": "limit-move", "sessionId": "s1", "configRoot": "/home/a/.claude-b", "stopTerminal": true})),
+            (Box::new(|c| c.limit_switch("s1", None)), json!({"action": "limit-switch", "sessionId": "s1"})),
+            (Box::new(|c| c.limit_switch("s1", Some("claude-team.json"))), json!({"action": "limit-switch", "sessionId": "s1", "account": "claude-team.json"})),
+            (Box::new(|c| c.session_setting("s1", "claude", "account", "auto")), json!({"action": "session-account", "sessionId": "s1", "account": "auto"})),
+            (Box::new(|c| c.session_setting("s1", "claude", "account", "")), json!({"action": "session-account", "sessionId": "s1", "account": ""})),
             (Box::new(|c| c.pr("s1", PrOp::Watch, "https://github.com/o/r/pull/12").map(drop)), json!({"action": "pr", "sessionId": "s1", "op": "watch", "pr": "https://github.com/o/r/pull/12"})),
             (Box::new(|c| c.pr("s1", PrOp::Link, "34").map(drop)), json!({"action": "pr", "sessionId": "s1", "op": "link", "pr": "34"})),
             (Box::new(|c| c.pr("s1", PrOp::Unlink, "34").map(drop)), json!({"action": "pr", "sessionId": "s1", "op": "unlink", "pr": "34"})),
@@ -367,11 +370,10 @@ mod tests {
             (200, r#"{"ok":true,"sessionId":"s1","prs":[{"repo":"o/r","number":12,"url":"https://github.com/o/r/pull/12","watch":true,"checks":"failing"}]}"#),
             (200, r#"{"ok":true,"result":{"sessionId":"s2"}}"#),
             (500, r#"{"error":{"code":"internal_error","message":"database is locked"}}"#),
-            (200, r#"{"ok":true,"sessionId":"s1"}"#),
-            (200, r#"{"ok":true,"result":{"move":{"state":"done","detail":"its resume under the new account is unconfirmed: timeout"}}}"#),
-            (409, r#"{"error":{"code":"move_needs_consent","message":"Claude session s1 is open in a terminal (process 4242); confirm stopping it to open it in Agenthail"},"question":"Claude is running this conversation in a terminal (process 4242). Stop it and move the conversation?"}"#),
-            (409, r#"{"error":{"code":"move_needs_consent","message":"delivery rejected [invalid request]: Claude session s1 is open in a terminal (process 4242); confirm stopping it to open it in Agenthail"}}"#),
-            (409, r#"{"error":{"code":"move_refused","message":"no other Claude account has room for this session now"}}"#),
+            (200, r#"{"ok":true,"result":{"ok":true,"account":{"account":"claude-b.json","label":"b@example.com","source":"session"}}}"#),
+            (409, r#"{"error":{"code":"switch_refused","message":"no other account of this session's proxy has room for it now"}}"#),
+            (409, r#"{"error":{"code":"switch_busy","message":"this session is already switching to another account"}}"#),
+            (502, r#"{"error":{"code":"account_not_switched","message":"the Claude host did not restart the session"}}"#),
         ]);
         assert_eq!(client.queue_cancel(7, "").unwrap(), "take this back");
         assert_eq!(client.alias("s1", "@scout").unwrap(), "scout");
@@ -382,12 +384,11 @@ mod tests {
         assert!(unread.maybe_delivered && unread.code == "unreadable_reply", "{unread:?}");
         let half = client.pr("s1", PrOp::Watch, "13").unwrap_err();
         assert!(half.maybe_delivered, "the daemon changes the watch before it reads the list back: {half:?}");
-        use crate::limit::Moved;
-        assert_eq!(client.limit_move("s1", Some("/r/b"), false).unwrap(), Moved::Done(None));
-        assert_eq!(client.limit_move("s1", Some("/r/b"), false).unwrap(), Moved::Done(Some("its resume under the new account is unconfirmed: timeout".into())));
-        assert_eq!(client.limit_move("s1", Some("/r/b"), false).unwrap(), Moved::NeedsConsent("Claude is running this conversation in a terminal (process 4242). Stop it and move the conversation?".into()));
-        assert_eq!(client.limit_move("s1", Some("/r/b"), false).unwrap(), Moved::NeedsConsent(crate::moves::ASK.into()));
-        assert_eq!(client.limit_move("s1", None, false).unwrap_err().code, "move_refused");
+        client.limit_switch("s1", Some("claude-b.json")).unwrap();
+        assert_eq!(client.limit_switch("s1", None).unwrap_err().code, "switch_refused");
+        assert_eq!(client.limit_switch("s1", None).unwrap_err().code, "switch_busy");
+        let failed = client.limit_switch("s1", Some("claude-b.json")).unwrap_err();
+        assert_eq!((failed.code.as_str(), failed.maybe_delivered), ("account_not_switched", false));
     }
 
     #[test]

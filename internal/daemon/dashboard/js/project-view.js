@@ -119,6 +119,12 @@ function folders(project) {
   return card("Folders", `<ul class="project-folders">${lines}</ul>${refused}`);
 }
 
+function rules(project) {
+  if (!project.rules) return "";
+  const by = project.rules.changedBy || "the person";
+  return card("Rules", `<pre class="project-rules" data-project-rules>${escape(project.rules.text)}</pre><p class="project-note">Every session in this project is given these. Set by ${escape(by)} on ${escape(shortHostName(project.rules.host))} ${escape(timeAgo(project.rules.changedAt))}; change them with agenthail project rules.</p>`);
+}
+
 export function renderProjectView(project) {
   if (!orderReady([projectKey(project.id)])) return `<header class="project-view-header"><h1>${escape(project.displayName)}</h1></header><div class="empty-state compact"><p>Loading this project.</p></div>`;
   const contents = projectContents(project);
@@ -132,5 +138,5 @@ export function renderProjectView(project) {
     contents.worktrees.length ? card(`Worktrees · ${contents.worktrees.length}`, rows(contents.worktrees, "", renderSettledWorktree)) : "",
     showEarlier ? card("Earlier", rows(contents.earlier, "No earlier sessions")) : "",
   ].join("");
-  return `<header class="project-view-header"><h1>${escape(project.displayName)}</h1><span class="project-note">${count} ${count === 1 ? "session" : "sessions"}${computers > 1 ? ` on ${computers} computers` : ""}</span><div class="project-actions">${contents.lead ? `<button class="soft-button" type="button" data-project-brief="${id}">Catch me up</button>` : ""}<button class="soft-button" type="button" data-project-lead="${id}">${contents.lead ? "Change lead…" : "New lead…"}</button>${firstCheckout >= 0 ? `<button class="primary-button" type="button" data-project-start="${id}" data-checkout="${firstCheckout}">New session</button>` : ""}</div></header><div class="project-view-columns"><div class="project-view-main">${left}</div><div class="project-view-side">${leadCard(project, contents)}${folders(project)}</div></div>`;
+  return `<header class="project-view-header"><h1>${escape(project.displayName)}</h1><span class="project-note">${count} ${count === 1 ? "session" : "sessions"}${computers > 1 ? ` on ${computers} computers` : ""}</span><div class="project-actions">${contents.lead ? `<button class="soft-button" type="button" data-project-brief="${id}">Catch me up</button>` : ""}<button class="soft-button" type="button" data-project-lead="${id}">${contents.lead ? "Change lead…" : "New lead…"}</button>${firstCheckout >= 0 ? `<button class="primary-button" type="button" data-project-start="${id}" data-checkout="${firstCheckout}">New session</button>` : ""}</div></header><div class="project-view-columns"><div class="project-view-main">${left}</div><div class="project-view-side">${leadCard(project, contents)}${rules(project)}${folders(project)}</div></div>`;
 }

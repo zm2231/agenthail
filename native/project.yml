@@ -80,6 +80,7 @@ targets:
       - path: ComposerCompletion.swift
       - path: SessionSelection.swift
       - path: ProjectActions.swift
+      - path: SessionAccount.swift
       - path: ProjectTiles.swift
       - path: TileOrderStore.swift
       - path: AccentContrast.swift

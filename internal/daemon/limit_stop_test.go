@@ -76,16 +76,6 @@ func (f *limitFixture) refused(id, account, turn string, refusedAt, resetsAt tim
 	f.observe(id, refusedAt, &surface.TurnObservation{Status: surface.StatusIdle, UsageAccount: account, LimitStop: &surface.LimitStop{TurnID: turn, RefusedAt: refusedAt, ResetsAt: resetsAt}})
 }
 
-func (f *limitFixture) hosted(id string) {
-	f.t.Helper()
-	session := f.fake.sessions[id]
-	session.RuntimeKind = surface.RuntimeClaudeHost
-	if err := f.r.RecordObservedSession(session); err != nil {
-		f.t.Fatal(err)
-	}
-	f.fake.sessions[id] = session
-}
-
 func (f *limitFixture) pass(now time.Time) {
 	f.d.passLimitStops(context.Background(), now)
 }

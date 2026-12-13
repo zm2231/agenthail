@@ -22,6 +22,11 @@ type Spec struct {
 	Cwd    string
 	Branch string
 	Base   string
+	// DefaultBase is the project's base for a spawn given none; a remote's
+	// branch is fetched before the worktree starts from it.
+	DefaultBase string
+	// Prefix starts a branch named after Name; empty is "ah/".
+	Prefix string
 	Name   string
 	// Holder is a checkout of the same repository whose worktrees folder
 	// takes the worktree, and which then stands for the repository in the
@@ -79,12 +84,21 @@ func resolvePlan(ctx context.Context, spec Spec) (Plan, error) {
 		plan.RepoRoot = spec.Holder
 	}
 	if plan.Branch == "" {
-		plan.Branch = defaultBranch(spec.Name)
+		plan.Branch = defaultBranch(spec.Prefix, spec.Name)
 	}
 	if _, err := git(ctx, cwd, "check-ref-format", "--branch", plan.Branch); err != nil {
 		return Plan{}, fmt.Errorf("%q is not a valid branch name", plan.Branch)
 	}
-	if spec.Base == "" {
+	switch {
+	case spec.Base == "" && spec.DefaultBase != "":
+		if err := fetchBase(ctx, cwd, spec.DefaultBase); err != nil {
+			return Plan{}, err
+		}
+		if plan.BaseCommit, err = git(ctx, cwd, "rev-parse", "--verify", spec.DefaultBase+"^{commit}"); err != nil {
+			return Plan{}, fmt.Errorf("the project's default base %s is not a commit here", spec.DefaultBase)
+		}
+		plan.BaseRef = spec.DefaultBase
+	case spec.Base == "":
 		if plan.BaseCommit, err = git(ctx, cwd, "rev-parse", "--verify", "HEAD^{commit}"); err != nil {
 			return Plan{}, fmt.Errorf("the checkout has no commit to start from: %w", err)
 		}
@@ -94,7 +108,7 @@ func resolvePlan(ctx context.Context, spec Spec) (Plan, error) {
 		} else if behind, err := git(ctx, cwd, "rev-list", "--count", "HEAD..@{upstream}"); err == nil {
 			plan.Behind, _ = strconv.Atoi(behind)
 		}
-	} else {
+	default:
 		if plan.BaseCommit, err = git(ctx, cwd, "rev-parse", "--verify", spec.Base+"^{commit}"); err != nil {
 			return Plan{}, fmt.Errorf("base %s is not a commit here", spec.Base)
 		}
@@ -271,14 +285,17 @@ func excludeWorktrees(ctx context.Context, repoRoot string) error {
 	return file.Close()
 }
 
-func defaultBranch(name string) string {
+func defaultBranch(prefix, name string) string {
 	name = strings.TrimPrefix(strings.TrimSpace(name), "@")
 	if name == "" {
 		buf := make([]byte, 4)
 		_, _ = rand.Read(buf)
 		name = hex.EncodeToString(buf)
 	}
-	return "ah/" + name
+	if prefix == "" {
+		prefix = "ah/"
+	}
+	return prefix + name
 }
 
 // Slug is the folder name for a branch: its slashes become dashes.

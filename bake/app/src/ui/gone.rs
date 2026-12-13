@@ -261,7 +261,7 @@ pub fn screen(s: &App, id: &str, k: &Kit) -> El {
         Look::Pending => transcript::loading("Looking for this session…".into(), k),
         Look::Deleted(e) | Look::Failed(e) => failed_view(e, k),
         Look::Found(g) => {
-            let center = col().grow(1.0).h_full().min_w(0.0).child(header(s, &g.row, k)).child(banner(s, m, g, k)).children(crate::over::session_ask(s, id).map(|d| crate::over::decisions::ask_card(s, d, k)));
+            let center = col().grow(1.0).h_full().min_w(0.0).child(header(s, &g.row, k)).child(banner(s, m, g, k)).children(crate::over::session_ask(s, id).map(|d| super::session::card_region(crate::over::decisions::ask_card(s, d, k))));
             if !g.exchanges.is_empty() {
                 center.child(exchanges(g, k))
             } else if s.panes.get(id).is_some_and(|p| !p.blocks.is_empty()) {

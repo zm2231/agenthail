@@ -70,6 +70,7 @@ let package = Package(
                 "ComposerCompletion.swift",
                 "SessionSelection.swift",
                 "ProjectActions.swift",
+                "SessionAccount.swift",
                 "ProjectTiles.swift",
                 "TileOrderStore.swift",
                 "AccentContrast.swift",

@@ -78,10 +78,20 @@ type ProjectSettingsCarrier interface {
 	CarryProjectSettings(in MoveIn) (func() error, error)
 }
 
-// MoveToRoot runs under the hold PrepareMove returned.
+// MoveToRoot runs under the hold PrepareMove returned. CheckRoot refuses a
+// root no move could reach, before anything is held or stopped.
 type RootMover interface {
+	CheckRoot(root string) error
 	MoveToRoot(ctx context.Context, out *MoveOut, moveID, root string) (*Session, error)
 	RecoverRootMove(ctx context.Context, conversation, moveID, root string) (bool, error)
+}
+
+// MoveBusyProbe names what a move of sess would have to wait for, such as a
+// turn or a background task, read without holding the conversation so a
+// waiting move does not get in the way of the work it waits on. Empty means
+// the move could start now.
+type MoveBusyProbe interface {
+	MoveBusy(ctx context.Context, sess *Session) (string, error)
 }
 
 // SessionMover moves an idle conversation between machines. The source holds

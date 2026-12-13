@@ -16,9 +16,10 @@ import (
 // CodexVoice runs voice calls on Codex's managed app-server, and on Codex
 // Desktop only for an operator Desktop has loaded.
 type CodexVoice struct {
-	Codex *Codex
-	mu    sync.Mutex
-	links map[string]*voiceLink
+	Codex   *Codex
+	mu      sync.Mutex
+	links   map[string]*voiceLink
+	windows map[string]string
 }
 
 const voiceOperatorName = "Agenthail voice orchestrator"
@@ -140,6 +141,11 @@ func (v *CodexVoice) Release(threadID string, cursor voice.Cursor) {
 	if link := v.link(threadID); link != nil && link.source == cursor.Source {
 		v.dropLink(threadID, link)
 	}
+	v.mu.Lock()
+	if v.windows[threadID] == cursor.Source {
+		delete(v.windows, threadID)
+	}
+	v.mu.Unlock()
 }
 
 func (v *CodexVoice) Interrupt(ctx context.Context, s *surface.Session) error {
@@ -168,16 +174,19 @@ func (v *CodexVoice) Cursor(ctx context.Context, s *surface.Session) (voice.Curs
 		v.mu.Unlock()
 		return voice.Cursor{Source: link.source}, nil
 	}
-	return v.desktopCursor(ctx)
+	return v.desktopCursor(ctx, s.ID)
 }
 
-func (v *CodexVoice) desktopCursor(ctx context.Context) (voice.Cursor, error) {
+func (v *CodexVoice) desktopCursor(ctx context.Context, threadID string) (voice.Cursor, error) {
 	conn, err := v.Codex.dial(ctx)
 	if err != nil {
 		return voice.Cursor{}, err
 	}
 	defer conn.close()
-	value, err := conn.evaluate(ctx, codexEventCursorJS, 3*time.Second)
+	if err := v.Codex.desktopToolExecutor(ctx, conn); err != nil {
+		return voice.Cursor{}, err
+	}
+	value, err := conn.evaluate(ctx, codexVoiceCursorJS(threadID), 3*time.Second)
 	position, ok := value.(float64)
 	if err != nil {
 		return voice.Cursor{}, err
@@ -185,7 +194,21 @@ func (v *CodexVoice) desktopCursor(ctx context.Context) (voice.Cursor, error) {
 	if !ok {
 		return voice.Cursor{}, fmt.Errorf("Codex event cursor is unavailable")
 	}
+	v.mu.Lock()
+	if v.windows == nil {
+		v.windows = map[string]string{}
+	}
+	v.windows[threadID] = conn.target
+	v.mu.Unlock()
 	return voice.Cursor{Source: conn.target, Position: int64(position)}, nil
+}
+
+// desktopWindow is the window a Desktop voice call started in: its tool calls are claimed there.
+func (v *CodexVoice) desktopWindow(ctx context.Context, target string) (*cdpConn, error) {
+	if target == "" {
+		return v.Codex.dial(ctx)
+	}
+	return v.Codex.dialWindow(ctx, target)
 }
 
 func (v *CodexVoice) Poll(ctx context.Context, after voice.Cursor, threadID string, wait time.Duration) (voice.Batch, error) {
@@ -206,7 +229,7 @@ func (v *CodexVoice) Poll(ctx context.Context, after voice.Cursor, threadID stri
 	if strings.HasPrefix(after.Source, "managed:") {
 		return voice.Batch{Cursor: after, Lost: true}, nil
 	}
-	conn, err := v.Codex.dial(ctx)
+	conn, err := v.desktopWindow(ctx, after.Source)
 	if err != nil {
 		return voice.Batch{}, err
 	}
@@ -236,7 +259,10 @@ func (v *CodexVoice) RespondDynamicToolCall(ctx context.Context, requestID, thre
 	if link := v.link(threadID); link != nil {
 		return link.respond(requestID, threadID, success, text)
 	}
-	conn, err := v.Codex.dial(ctx)
+	v.mu.Lock()
+	window := v.windows[threadID]
+	v.mu.Unlock()
+	conn, err := v.desktopWindow(ctx, window)
 	if err != nil {
 		return err
 	}

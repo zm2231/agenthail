@@ -90,3 +90,27 @@ func TestAWriteToAMissingAccountSaysSo(t *testing.T) {
 		t.Fatalf("err=%v", err)
 	}
 }
+
+func TestAPrefixWrittenToAnAccountIsReadBackFromTheModelsItServes(t *testing.T) {
+	proxy := proxyaccttest.New(t)
+	client := New(proxy.Server.URL, keyFile(t, proxyaccttest.Key, 0o600), nil)
+	ctx := context.Background()
+	if prefix, err := client.Prefix(ctx, "claude-dev.json"); err != nil || prefix != "" {
+		t.Fatalf("before: prefix=%q err=%v", prefix, err)
+	}
+	if err := client.SetPrefix(ctx, "claude-dev.json", "dev"); err != nil {
+		t.Fatal(err)
+	}
+	if writes := proxy.Writes(); len(writes) != 1 || writes[0] != `fields {"name":"claude-dev.json","prefix":"dev"}` {
+		t.Fatalf("writes=%q", writes)
+	}
+	for _, force := range []bool{false, true} {
+		proxy.ForcePrefix.Store(force)
+		if prefix, err := client.Prefix(ctx, "claude-dev.json"); err != nil || prefix != "dev" {
+			t.Fatalf("force=%v: prefix=%q err=%v", force, prefix, err)
+		}
+		if got, err := client.ForcesPrefix(ctx); err != nil || got != force {
+			t.Fatalf("ForcesPrefix=%v err=%v, want %v", got, err, force)
+		}
+	}
+}

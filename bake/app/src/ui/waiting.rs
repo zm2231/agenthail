@@ -445,13 +445,19 @@ fn reply_box(s: &App, request: &OpenRequest, route: &Route, busy: bool, k: &Kit)
     row().w_full().gap(8.0).items_center().child(col().grow(1.0).min_w(0.0).child(input)).child(button)
 }
 
-pub(crate) fn request_body(s: &App, request: &OpenRequest, route: Route, busy: bool, k: &Kit) -> El {
+pub(crate) const QUESTIONS_MAX: f32 = 420.0;
+
+pub(crate) fn request_body(s: &App, request: &OpenRequest, route: Route, busy: bool, questions_max: Option<f32>, k: &Kit) -> El {
     let mut c = col().w_full().gap(8.0).children(clock_line(s, request, k)).children(replaced_note(s, request, &route, busy, k));
     if let Some(e) = request.elicitation.as_ref().filter(|_| request.is_input()) {
         return c.child(input_el(s, request, e, &route, busy, k));
     }
     if request.uses_pager() {
-        return c.child(col().key("compound-scroll").w_full().max_h(420.0).scroll(ScrollSpec { stick_bottom: false }).child(compound_el(s, request, &route, busy, k)));
+        let questions = compound_el(s, request, &route, busy, k);
+        return c.child(match questions_max {
+            Some(most) => col().key("compound-scroll").w_full().max_h(most).scroll(ScrollSpec { stick_bottom: false }).child(questions),
+            None => questions,
+        });
     }
     let question = single_question(request);
     if let Some(q) = question {
@@ -620,7 +626,7 @@ pub(crate) fn waiting_card(s: &App, x: &Session, k: &Kit) -> El {
         .child(row().w_full().gap(8.0).items_center().child(text("WAITING ON YOU").font(k.text(LABEL)).color(attention())).children(source.map(|t| text(t).font(k.text(META)).color(faint()))).child(spacer()).children(shown.and_then(|r| switcher(&x.id, &open, &r.id, k))))
         .child(text(question).font(k.text(TITLE)).color(theme::text()).wrap());
     if let Some(request) = shown {
-        body = body.child(request_body(s, request, Route::Session(x.id.clone()), busy, k));
+        body = body.child(request_body(s, request, Route::Session(x.id.clone()), busy, None, k));
     }
     body = body.child(row().gap(8.0).pt(4.0).items_center().children(reply).children(dismiss).child(next).child(spacer()).child(keys(&["⌘", "J"], k)));
     card_shell(body, Route::Session(x.id.clone()), "waiting-card".into(), k)

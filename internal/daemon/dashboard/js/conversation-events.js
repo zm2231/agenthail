@@ -24,7 +24,6 @@ import { loadSessionMetadata } from "./session-metadata.js";
 import { expandAgentsPreference, holdAgentRow, setExpandAgentsPreference } from "./agent-messages.js";
 import { renderChat } from "./chat.js";
 import { renderContextUsage } from "./context-usage.js";
-import { limitMoveQuestion } from "./limit-move.js";
 import { openProject, syncProjectPane } from "./project-pane.js";
 import { briefToast } from "./project-view.js";
 import { markUnread } from "./read-state.js";
@@ -259,12 +258,13 @@ export function bindConversationEvents() {
       }
       return;
     }
-    const projectControl = event.target.closest("[data-project-new], [data-project-rename], [data-project-start], [data-project-lead], [data-project-clear-lead], [data-make-lead]");
+    const projectControl = event.target.closest("[data-project-new], [data-project-rename], [data-project-worktrees], [data-project-start], [data-project-lead], [data-project-clear-lead], [data-make-lead]");
     if (projectControl) {
       projectControl.closest("details.project-menu")?.removeAttribute("open");
-      const project = (app.state.projects || []).find((item) => item.id === (projectControl.dataset.projectRename || projectControl.dataset.projectStart || projectControl.dataset.projectLead || projectControl.dataset.projectClearLead));
+      const project = (app.state.projects || []).find((item) => item.id === (projectControl.dataset.projectRename || projectControl.dataset.projectWorktrees || projectControl.dataset.projectStart || projectControl.dataset.projectLead || projectControl.dataset.projectClearLead));
       if (projectControl.dataset.projectNew !== undefined) openProjectDialog("add");
       else if (projectControl.dataset.projectRename && project) openProjectDialog("rename", project);
+      else if (projectControl.dataset.projectWorktrees && project) openProjectDialog("worktrees", project);
       else if (projectControl.dataset.projectLead && project) openProjectDialog("lead", project);
       else if (projectControl.dataset.projectStart && project) {
         const checkout = project.checkouts[Number(projectControl.dataset.checkout)];
@@ -326,19 +326,18 @@ export function bindConversationEvents() {
       loadSessionMetadata(app.selected.id, app.history);
       return;
     }
-    const move = event.target.closest("[data-limit-move]");
-    if (move) {
-      if (!window.confirm(limitMoveQuestion(move))) return;
-      move.disabled = true;
+    const swap = event.target.closest("[data-limit-switch]");
+    if (swap) {
+      swap.disabled = true;
       try {
-        await action("limit-move", { configRoot: move.dataset.limitMove });
-        toast(`Moved to ${move.dataset.limitMoveName}.`);
+        await action("limit-switch", { account: swap.dataset.limitSwitch });
+        toast(`Switched to ${swap.dataset.limitSwitchName}.`);
         await load();
         await selectSession(app.selected.id);
       } catch (error) {
         toast(error.message);
       } finally {
-        move.disabled = false;
+        swap.disabled = false;
       }
       return;
     }

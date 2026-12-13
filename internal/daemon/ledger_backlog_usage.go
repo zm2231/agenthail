@@ -37,7 +37,7 @@ func parkHeadroom(sets []usage.Set, target ledger.ParkUsageTarget, now time.Time
 	if !ok || slices.ContainsFunc(set.Meters, func(m usage.Meter) bool { return m.Aged }) {
 		return ledger.Headroom{}
 	}
-	read, room, frees := claudepick.Headroom(limitMoveCandidates([]usage.Set{set}, now)[0])
+	read, room, frees := claudepick.Headroom(claudeUsageCandidates([]usage.Set{set}, now)[0])
 	return ledger.Headroom{Known: read, Room: room, Frees: frees}
 }
 

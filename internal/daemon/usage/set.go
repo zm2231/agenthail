@@ -63,6 +63,7 @@ type Account struct {
 	Preference float64   `json:"preference"`
 	Preferred  bool      `json:"preferred,omitempty"`
 	Routed     bool      `json:"routed,omitempty"`
+	Room       bool      `json:"room"`
 	SetOn      string    `json:"setOn,omitempty"`
 	SetAt      time.Time `json:"setAt,omitzero"`
 	Meters     []Meter   `json:"meters"`
@@ -70,7 +71,7 @@ type Account struct {
 }
 
 func ProxyAccount(account proxyacct.Account, now time.Time) Account {
-	view := Account{ID: account.ID, Provider: account.Provider, Label: account.Label, Status: account.Status, NextRetry: account.NextRetry, Preference: account.Preference, Meters: []Meter{}}
+	view := Account{ID: account.ID, Provider: account.Provider, Label: account.Label, Status: account.Status, NextRetry: account.NextRetry, Preference: account.Preference, Room: proxyacct.HasRoom(account, now, false), Meters: []Meter{}}
 	for _, window := range account.Windows {
 		kind := map[string]string{proxyacct.WindowSession: "session", proxyacct.WindowWeek: "weekly", proxyacct.WindowWeekModel: "weekly_scoped"}[window.Kind]
 		usage := &surface.Usage{FetchedAt: window.ObservedAt, Limits: []surface.UsageWindow{{Kind: kind, Percent: window.Percent, ResetsAt: window.ResetsAt}}}
@@ -111,7 +112,7 @@ func ProxyProblemText(config proxyacct.Config, err error) (string, string) {
 	case proxyacct.Unreachable:
 		return fmt.Sprintf("%s proxy unreachable at %s: %v", config.Name, config.URL, err), ""
 	case proxyacct.KeyMissing:
-		return fmt.Sprintf("No management key for the %s proxy on this host; its accounts are not readable here.", config.Name), fmt.Sprintf("Add one with `agenthail proxies key %s --key-file <path>`. A paired host that has a key shows the accounts instead.", config.Name)
+		return fmt.Sprintf("No management key for the %s proxy on this host; its accounts are not readable here.", config.Name), fmt.Sprintf("Add one with `agenthail proxies key %s --key-file <path>` (or --keychain-service <service> --keychain-account <account>, --key-env <name>, or --key-command -- <argv...>).", config.Name)
 	case proxyacct.KeyUnreadable:
 		return fmt.Sprintf("%s proxy: %v", config.Name, err), keyFix
 	case proxyacct.KeyRefused:

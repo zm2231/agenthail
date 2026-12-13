@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/zm2231/agenthail/internal/ledger"
+	"github.com/zm2231/agenthail/internal/ledgerkey"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
 )
@@ -156,7 +157,7 @@ func (d *Daemon) knownLedgerProject(w http.ResponseWriter, r *http.Request, key,
 		return false
 	}
 	if !known {
-		writeAPIError(w, http.StatusNotFound, "project_not_found", "No project "+key+" in this Agenthail; see agenthail projects.")
+		writeAPIError(w, http.StatusNotFound, ledgerkey.CodeUnknown, ledgerkey.Unknown(key).Message+".")
 	}
 	return known
 }

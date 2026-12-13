@@ -83,8 +83,10 @@ func StartDesktop(t testing.TB, respond func(method string) string) *Desktop {
 			expression, _ := params["expression"].(string)
 			value := any("")
 			switch match := desktopRPCMethod.FindStringSubmatch(expression); {
-			case strings.Contains(expression, "electronBridge.sendMessageFromView"):
+			case strings.Contains(expression, "no-app-services"):
 				value = "hooked"
+			case strings.Contains(expression, "__agenthailCodexAppServices"):
+				value = true
 			case match != nil:
 				bridge.mu.Lock()
 				bridge.methods = append(bridge.methods, match[1])

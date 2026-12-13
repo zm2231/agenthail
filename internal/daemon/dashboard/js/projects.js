@@ -33,6 +33,7 @@ export function projectMenu(project) {
   }
   if (!project.id.includes("::")) {
     const off = project.mcp === "off";
+    items.push(`<button type="button" data-project-worktrees="${id}">Worktrees…</button>`);
     items.push(`<button type="button" data-project-action="project-setting" data-project-id="${id}" data-setting="mcp" data-value="${off ? "on" : "off"}" title="Claude sessions Agenthail did not start, such as Claude in a terminal">${off ? "Give terminal sessions the Agenthail tools" : "Keep the Agenthail tools from terminal sessions"}</button>`);
   }
   checkouts.forEach((checkout) => {

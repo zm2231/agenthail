@@ -181,6 +181,10 @@ CREATE TABLE IF NOT EXISTS session_ceilings (
 	session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
 	ceiling TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS session_accounts (
+	session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+	pin TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS session_codex_config (
 	session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
 	overrides TEXT NOT NULL DEFAULT '{}',
@@ -195,7 +199,8 @@ CREATE TABLE IF NOT EXISTS session_context (
 	fingerprint TEXT NOT NULL,
 	start_key TEXT NOT NULL DEFAULT '',
 	context_key TEXT NOT NULL DEFAULT '',
-	delivered_at_ms INTEGER NOT NULL
+	delivered_at_ms INTEGER NOT NULL,
+	rules_given TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS launcher_pending (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -975,6 +980,7 @@ CREATE TABLE IF NOT EXISTS project_settings (
 	value TEXT NOT NULL,
 	changed_at_ms INTEGER NOT NULL,
 	origin_host TEXT NOT NULL,
+	changed_by TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY (project_id, name)
 );
 CREATE TABLE IF NOT EXISTS agent_roles (

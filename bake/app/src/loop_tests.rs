@@ -38,6 +38,8 @@ mod cream;
 mod thin_panel;
 #[path = "open_need_tests.rs"]
 mod open_need;
+#[path = "card_scroll_tests.rs"]
+mod card_scroll;
 #[path = "lead_ask_tests.rs"]
 mod lead_ask;
 #[path = "nav_tests.rs"]

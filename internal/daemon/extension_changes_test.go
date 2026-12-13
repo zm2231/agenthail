@@ -193,7 +193,7 @@ func TestAPairedDeviceThatMayOnlyControlCanUndoAChangeButNotReloadOrApprove(t *t
 	control := deviceToken(t, f.d.Registry, "Phone", "control")
 
 	for _, body := range []map[string]string{{"action": "reload"}, {"action": "approve", "id": "notes"}} {
-		if response, answer := f.request(t, http.MethodPost, "/api/v1/extensions", control, body); response.StatusCode != http.StatusUnauthorized {
+		if response, answer := f.request(t, http.MethodPost, "/api/v1/extensions", control, body); response.StatusCode != http.StatusForbidden {
 			t.Fatalf("a control-only device sent %v and got %d %s", body, response.StatusCode, answer)
 		}
 	}

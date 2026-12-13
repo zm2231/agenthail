@@ -37,7 +37,7 @@ func relayCommand(t *testing.T) string {
 
 func setProjectTools(t *testing.T, app *App, value string) {
 	t.Helper()
-	if _, err := app.Registry.SetProjectSetting("project-card", registry.ProjectSettingMCP, value); err != nil {
+	if _, err := app.Registry.SetProjectSetting("project-card", registry.ProjectSettingMCP, value, ""); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -35,6 +35,9 @@ type Remote struct {
 	// StartedBy is the session's starter chain, nearest first, as the host
 	// that runs it records it.
 	StartedBy []string `json:"startedBy,omitempty"`
+	// Mirrored is set when the host did not answer and the match comes from
+	// this host's mirror, which records no project.
+	Mirrored bool `json:"-"`
 }
 
 func (t Remote) Label() string {

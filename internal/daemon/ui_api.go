@@ -79,13 +79,7 @@ func requestDevice(r *http.Request) uiconf.Device {
 }
 
 func (d *Daemon) registerUIAPI(mux *http.ServeMux, dashboard *dashboardServer) {
-	mux.HandleFunc("/api/v1/ui", func(w http.ResponseWriter, r *http.Request) {
-		scope := "read"
-		if r.Method == http.MethodPost {
-			scope = "settings"
-		}
-		d.apiV1Guard(dashboard, scope, d.apiUIHandler)(w, r)
-	})
+	mux.HandleFunc("/api/v1/ui", d.apiV1GuardBy(dashboard, d.uiChangeScope, d.apiUIHandler))
 	mux.HandleFunc("/api/v1/ui/log", d.apiV1Guard(dashboard, "read", d.apiUILogHandler))
 	mux.HandleFunc("/api/v1/ui/presets", d.apiV1Guard(dashboard, "read", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -101,6 +95,35 @@ func (d *Daemon) registerUIAPI(mux *http.ServeMux, dashboard *dashboardServer) {
 		}
 		d.apiV1Guard(dashboard, scope, d.apiUIBackgroundHandler)(w, r)
 	})
+}
+
+// With control a paired device may set only its own text size: the named
+// device must be the one the token was paired as.
+func (d *Daemon) uiChangeScope(r *http.Request) string {
+	if r.Method != http.MethodPost {
+		return "read"
+	}
+	var request uiChangeRequest
+	peekJSONBody(r, &request)
+	own := requestDevice(r).Name
+	if request.Action != "set" || len(request.Set) == 0 || own == "" {
+		return "settings"
+	}
+	token := bearerToken(r)
+	if token == "" {
+		return "settings"
+	}
+	device, err := d.Registry.AuthenticateDevice(token, "")
+	if err != nil || device.IsHost() || device.Name != own {
+		return "settings"
+	}
+	for _, line := range request.Set {
+		a, err := uiconf.ParseAssignment(line)
+		if err != nil || a.Key != "text.scale" || a.Device != "device:"+own {
+			return "settings"
+		}
+	}
+	return "control"
 }
 
 type uiChangeRequest struct {

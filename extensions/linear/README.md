@@ -20,10 +20,11 @@ Linear's changes still reach a linked item, since that sends nothing out.
 
 To share new work by default, turn on `shareNew` for the project (`"shareNew":
 true` in its config, or **Share new items** on the page). Every item added
-after you turn it on gets the shareable label; items that were already there
-are left as they are. Saving the config again keeps that time while `shareNew`
-stays on; turning it off and on again starts from the new time. It is off
-unless you turn it on.
+after you turn it on gets the shareable label once; items that were already
+there are left as they are. Taking the label off such an item keeps it out of
+Linear: it is not labelled again and gets no new issue. Saving the config
+again keeps that time while `shareNew` stays on; turning it off and on again
+starts from the new time. It is off unless you turn it on.
 
 ## Install
 

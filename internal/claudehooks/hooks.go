@@ -33,6 +33,11 @@ var (
 	All           = []Hook{Prompt, Start, PromptSubmit, SubagentStart, SubagentTool}
 )
 
+const (
+	SourceStartup = "startup"
+	SourceResume  = "resume"
+)
+
 // The states of Agenthail's hooks in a settings file. An outdated hook is
 // one install wrote before it ran hooks with exec, with another timeout, or
 // under a matcher that narrows it; a file with some of the hooks, or with an

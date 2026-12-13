@@ -45,6 +45,7 @@ type Claude struct {
 	mcpRetryMu   sync.Mutex
 	mcpRetrying  map[string]bool
 	surface.MCPAttachment
+	surface.AccountRouting
 }
 
 type ClaudeRequest func(context.Context, string, string, map[string]string, string, browsercookie.Source, time.Duration) (int, string, error)

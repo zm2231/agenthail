@@ -24,6 +24,7 @@ type sessionSettingsView struct {
 	Transport         string                     `json:"transport,omitempty"`
 	Cwd               string                     `json:"cwd,omitempty"`
 	ConfigRoot        *sessionSettingsRoot       `json:"configRoot"`
+	Account           *sessionAccountSetting     `json:"account"`
 	Model             *surface.ModelSetting      `json:"model"`
 	Effort            *surface.SettingValue      `json:"effort"`
 	Permission        *surface.PermissionSetting `json:"permission"`
@@ -88,6 +89,11 @@ func (d *Daemon) sessionSettings(ctx context.Context, session *surface.Session) 
 		}
 	} else {
 		view.unavailable("configRoot", "only Claude sessions run in a config root")
+	}
+	if view.Account, err = d.sessionAccountSetting(session); err != nil {
+		return view, err
+	} else if view.Account == nil {
+		view.unavailable("account", d.sessionAccountRoute(session).Why)
 	}
 	return view, nil
 }

@@ -34,9 +34,8 @@ pub fn wall(s: &App) -> OffsetDateTime {
 }
 
 pub fn deadlines(s: &App) -> Vec<OffsetDateTime> {
-    let roots = s.limits.roots.values().flat_map(|r| r.iter().flatten()).flat_map(|r| r.deadlines());
     let meters = s.ov.d.usage.iter().filter_map(|m| m.until.as_deref().and_then(feed::catalog::parse_time));
-    s.sessions.iter().flat_map(|x| x.deadlines()).chain(roots).chain(meters).collect()
+    s.sessions.iter().flat_map(|x| x.deadlines()).chain(meters).collect()
 }
 
 pub fn shown_minute(s: &App) -> Option<OffsetDateTime> {

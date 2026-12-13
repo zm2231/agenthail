@@ -187,20 +187,43 @@ func adoptBusy(holder *claudeAdoptHolder) string {
 	return ""
 }
 
+// holderBusy is adoptBusy, except that a hosted session is judged by its
+// host's listing: its record stays busy while background work runs, so only
+// the host tells a turn from a background task.
+func (c *Claude) holderBusy(ctx context.Context, holder *claudeAdoptHolder) string {
+	if !holder.hosted || holder.starting {
+		return adoptBusy(holder)
+	}
+	listed, ok := c.host.session(ctx, holder.session.ID, holder.session.PID)
+	switch {
+	case !ok:
+		return adoptBusy(holder)
+	case len(listed.Requests) > 0:
+		return "it is waiting on a question or permission"
+	case surface.BackgroundRunning(listedBackground(listed)):
+		return "a background task is running"
+	case listed.State != "idle" || listed.Turn == "running":
+		return "a turn is running"
+	}
+	return ""
+}
+
 // quiesce stops the process that holds the conversation once it is idle,
 // and waits until no process holds it. A terminal process is only stopped
 // with the person's consent.
 func (c *Claude) quiesce(ctx context.Context, conversation, root string, holder *claudeAdoptHolder, request surface.AdoptRequest) (string, error) {
 	deadline := time.Now().Add(request.Wait)
 	for {
-		reason := adoptBusy(holder)
+		reason := c.holderBusy(ctx, holder)
 		if reason == "" && holder.hosted {
 			// A turn can start after the check, from a send or from Claude
 			// itself, so the host closes the session only if it is still idle.
 			err := c.host.client.CloseIdle(ctx, conversation)
 			switch {
 			case claudehost.IsCode(err, "busy"):
-				reason = "a turn is running"
+				if reason = c.holderBusy(ctx, holder); reason == "" {
+					reason = "a turn is running"
+				}
 			case err != nil && !claudehost.IsCode(err, "not_open"):
 				return "", claudeHostDeliveryError(err)
 			}

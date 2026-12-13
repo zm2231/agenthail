@@ -88,7 +88,7 @@ func (d *Daemon) projectLedgerKey(named broadcast.Project) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	key, _, err := keys.of(named.ID)
+	key, _, err := keys.Of(named.ID)
 	return key, err
 }
 
