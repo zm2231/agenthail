@@ -28,7 +28,8 @@ impl Marks {
 pub fn drawn_marks(m: Marks, k: &Kit) -> El {
     let mut r = row().gap(4.0).items_center();
     if m.unread {
-        r = r.child(el().size(7.0, 7.0).radius(3.5).fill(accent()));
+        let d = k.text_size(7.0);
+        r = r.child(el().size(d, d).radius(d / 2.0).fill(accent()));
     }
     if m.pinned {
         r = r.child(icon(&icons::PIN, k.text_size(11.0)).color(faint()));
