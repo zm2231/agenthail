@@ -18,6 +18,7 @@ var typedActions = map[string]actionOperation{
 	"channel-send":         (*Daemon).doChannelSend,
 	"channel-deliver":      (*Daemon).doChannelDeliver,
 	"condition-signal":     (*Daemon).doConditionSignal,
+	"wakeup":               (*Daemon).doWakeup,
 	"channel-rename":       (*Daemon).doChannelRename,
 	"channel-add":          (*Daemon).doChannelMembership,
 	"channel-remove":       (*Daemon).doChannelMembership,

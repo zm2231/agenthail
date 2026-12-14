@@ -209,6 +209,7 @@ type Daemon struct {
 	eventMisses              eventWaitMisses
 	startHolds               startHolds
 	workLogNudgedAt          atomic.Int64
+	wakeupSweeping           atomic.Bool
 	turnStopNoticeMu         sync.Mutex
 	taskRequestsRead         map[string]taskRequestRead
 	heldTaskNotices          map[string]int

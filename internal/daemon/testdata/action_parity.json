@@ -2735,6 +2735,18 @@
     },
     "body": "{\"ok\":true,\"result\":{\"sessionId\":\"to\",\"action\":\"usage\",\"evidence\":\"delivered\",\"source\":\"parity\"}}\n"
   },
+  "api/action wakeup from no session": {
+    "status": 400,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"error\":{\"code\":\"invalid_request\",\"message\":\"a wakeup is set by an agent session: run agenthail wakeup inside one\"}}\n"
+  },
   "api/action work-clean": {
     "status": 404,
     "header": {
@@ -5494,6 +5506,18 @@
       ]
     },
     "body": "{\"ok\":true,\"result\":{\"sessionId\":\"to\",\"action\":\"usage\",\"evidence\":\"delivered\",\"source\":\"parity\"}}\n"
+  },
+  "api/v1/actions wakeup from no session": {
+    "status": 400,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"error\":{\"code\":\"invalid_request\",\"message\":\"a wakeup is set by an agent session: run agenthail wakeup inside one\"}}\n"
   },
   "api/v1/actions work-clean": {
     "status": 404,

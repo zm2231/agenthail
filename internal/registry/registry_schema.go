@@ -606,6 +606,18 @@ CREATE TABLE IF NOT EXISTS peer_host_keys (
 	revoked_at_ms INTEGER NOT NULL DEFAULT 0,
 	PRIMARY KEY(host_id,key_id)
 );
+CREATE TABLE IF NOT EXISTS wakeups (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	source_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+	target_session_id TEXT NOT NULL,
+	message TEXT NOT NULL DEFAULT '',
+	due_at_ms INTEGER NOT NULL,
+	created_at_ms INTEGER NOT NULL,
+	fired_at_ms INTEGER NOT NULL DEFAULT 0,
+	cancelled_at_ms INTEGER NOT NULL DEFAULT 0,
+	outcome TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS wakeups_pending ON wakeups(due_at_ms) WHERE fired_at_ms=0 AND cancelled_at_ms=0;
 CREATE TABLE IF NOT EXISTS tasks (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	parent_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,

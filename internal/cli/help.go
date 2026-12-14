@@ -112,6 +112,12 @@ Session commands:
                                  Hold a worker's wait's reminders; with neither, for an hour
   signal <condition> <message> [--project name] [--json] [--timeout 30s]
                                  Wake every session of the project whose turn waits on the condition
+  wakeup <me|target> (--at <time with zone offset> | --in <duration>) [message] [--json] [--timeout 30s]
+                                 Wake yourself or a session you may message at a time, even if it exited
+  wakeup list [--json] [--timeout 30s]
+                                 Your pending wakeups, and those set for you
+  wakeup cancel <id> [--json] [--timeout 30s]
+                                 Cancel a pending wakeup you set or that is for you
   ask <title> --option <label>[: does]... [--question text] [--multi] [--recommend n] [--link title=url]
       [--item <work item>] [--default <n> --default-after <minutes>] [--json]
                                  Raise an ask for this session; it goes to your lead, else the person;

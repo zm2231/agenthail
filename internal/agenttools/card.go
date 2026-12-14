@@ -41,6 +41,8 @@ var cardLines = []cardLine{
 		arg:  func(in CardInput) string { return in.ReportTo },
 	},
 	{use: "end every turn, then write your reply", mcp: EndTurn + ` {"headline":"<what changed for the person, under 80 characters>"}`, when: func(in CardInput) bool { return in.Tools == GivenTools }},
+	{use: "hold until later: end with nothing, or sleep until a time", mcp: EndTurn + ` {"headline":"<where it stands>","until":{"kind":"time","after":"<minutes>"}}`, when: func(in CardInput) bool { return in.Tools == GivenTools }},
+	{use: "hold until later: end with nothing, or be woken at a time", cli: `agenthail wakeup me --in <duration> "<why>"`, mcp: `agenthail_wakeup {"target":"me","after":"<minutes>","message":"<why>"}`, when: func(in CardInput) bool { return in.Tools != GivenTools }},
 	{use: "put a decision to the person or your lead", cli: `agenthail ask "<title>" --option <label> --option <label>`, mcp: Ask + ` {"title":"<one line>","questions":[{"question":"<question>","options":[{"label":"<label>"}]}]}`},
 	{use: "message another session", cli: `agenthail send <@alias|session-id> "<message>"`, mcp: `agenthail_send {"target":"<@alias|session-id>","message":"<message>"}`},
 	{use: "find sessions and their aliases", cli: "agenthail list --json", mcp: "agenthail_sessions"},

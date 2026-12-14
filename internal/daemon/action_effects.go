@@ -32,6 +32,7 @@ var actionScopes = map[string]actionScope{
 	"session-focus":            scopeReads,
 	"session-lifecycle-status": scopeReads,
 	"session-lifecycle-logs":   scopeReads,
+	"wakeup":                   scopeReads,
 
 	"alias":                    scopeSession,
 	"compact":                  scopeSession,

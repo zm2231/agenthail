@@ -153,6 +153,7 @@ func (d *Daemon) mcpHandlers() map[string]mcpRegistrar {
 		"agenthail_result":           bindMCP(d, d.mcpResult),
 		"agenthail_wait":             bindMCP(d, d.mcpWait),
 		"agenthail_send":             bindMCP(d, d.mcpSend),
+		"agenthail_wakeup":           bindMCP(d, d.mcpWakeup),
 		"agenthail_steer":            bindMCP(d, d.mcpSteer),
 		"agenthail_interrupt":        bindMCP(d, d.mcpInterrupt),
 		"agenthail_goal":             bindMCP(d, d.mcpGoal),

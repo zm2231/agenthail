@@ -59,20 +59,25 @@ func (d *Daemon) mcpSend(ctx context.Context, caller *mcpCaller, input mcpSendIn
 		}
 		return d.mcpAskOnRefusal(ctx, caller, err, input.mcpAskPerson, dashboardActionRequest{Action: "send", Message: input.Message, BusyDelivery: busyDelivery})
 	}
-	leads, err := d.Registry.Leads(target.ID)
-	if err != nil {
-		return nil, err
-	}
-	busyDelivery, err := d.sendBusyDelivery(caller, input.Mode, leads)
-	if err != nil {
-		return nil, err
-	}
-	result, err := d.mcpAction(ctx, caller, "agenthail_send", input.mcpWrite, dashboardActionRequest{Action: "send", SessionID: target.ID, Message: input.Message, SourceSessionID: caller.session.ID, BusyDelivery: busyDelivery})
-	d.noticeAfter(ctx, caller, notice.done, err)
+	result, err := d.sendReached(ctx, caller, target, notice, input.Message, input.Mode, input.mcpWrite)
 	if err != nil {
 		return nil, err
 	}
 	return json.RawMessage(result), nil
+}
+
+func (d *Daemon) sendReached(ctx context.Context, caller *mcpCaller, target *surface.Session, notice agentAction, message, mode string, write mcpWrite) (json.RawMessage, error) {
+	leads, err := d.Registry.Leads(target.ID)
+	if err != nil {
+		return nil, err
+	}
+	busyDelivery, err := d.sendBusyDelivery(caller, mode, leads)
+	if err != nil {
+		return nil, err
+	}
+	result, err := d.mcpAction(ctx, caller, "agenthail_send", write, dashboardActionRequest{Action: "send", SessionID: target.ID, Message: message, SourceSessionID: caller.session.ID, BusyDelivery: busyDelivery})
+	d.noticeAfter(ctx, caller, notice.done, err)
+	return result, err
 }
 
 // sendBusyDelivery is how a send reaches a busy session: its mode, else

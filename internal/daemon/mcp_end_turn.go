@@ -16,7 +16,7 @@ type mcpEndTurnInput struct {
 	WaitingOn  string         `json:"waitingOn,omitempty" jsonschema:"Only if the work stops until someone acts: what must happen, in 120 characters. Not a status update or a question already asked. For a choice, use agenthail_ask; for an event no one has to act on, until."`
 	WaitingFor string         `json:"waitingFor,omitempty" jsonschema:"Who must act: lead (your default if you have one), person, or a session's @alias or id."`
 	Item       string         `json:"item,omitempty" jsonschema:"The item it holds up; default your one in progress."`
-	Until      *mcpUntilInput `json:"until,omitempty" jsonschema:"For an event no one acts on, instead of waitingOn: you get a message when it happens, and no one is asked or reminded."`
+	Until      *mcpUntilInput `json:"until,omitempty" jsonschema:"For an event no one acts on, or a time to sleep until, instead of waitingOn: you get one message when it happens, and no one is asked or reminded."`
 }
 
 const waitingOnRunes = 120
