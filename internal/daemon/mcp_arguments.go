@@ -15,7 +15,9 @@ import (
 )
 
 func mcpInputSchema[In any]() *jsonschema.Schema {
-	schema, err := jsonschema.ForType(reflect.TypeFor[In](), &jsonschema.ForOptions{})
+	schema, err := jsonschema.ForType(reflect.TypeFor[In](), &jsonschema.ForOptions{TypeSchemas: map[reflect.Type]*jsonschema.Schema{
+		reflect.TypeFor[minutesText](): {Types: []string{"string", "integer"}},
+	}})
 	if err != nil {
 		panic(fmt.Sprintf("agenthail MCP input %v: %v", reflect.TypeFor[In](), err))
 	}

@@ -191,6 +191,7 @@ func seedVersion13(t *testing.T, r *Registry) {
 	exec(`INSERT INTO session_credentials(pending_ref,claimed_session_id,token_hash,created_at_ms,idle_expires_at_ms,max_expires_at_ms) VALUES('ref',?,'pending-hash',1,2,3)`, rekeyedBridge)
 	exec(`INSERT INTO session_origins(session_id,via,creator_session_id) VALUES(?,'agent',?)`, rekeyedBridge, collidedBridge)
 	exec(`INSERT INTO tasks(parent_session_id,child_session_id,task,created_at_ms) VALUES(?,?,'work',1)`, collidedBridge, rekeyedBridge)
+	exec(`INSERT INTO wakeups(source_session_id,target_session_id,message,due_at_ms,created_at_ms) VALUES(?,?,'wake',1,1)`, rekeyedBridge, rekeyedBridge)
 	exec(`INSERT INTO work_records(worktree_path,session_id,repo_root,branch,base_ref,base_commit,state,created_at_ms) VALUES('/repo/.worktrees/ah-x',?,'/repo','ah/x','main','abc','active',1)`, rekeyedBridge)
 	exec(`INSERT INTO session_prs(session_id,repo,number,url,source,linked_at_ms) VALUES(?,'github.com/acme/app',1,'https://github.com/acme/app/pull/1','agent',1)`, rekeyedBridge)
 	exec(`INSERT INTO session_ceilings(session_id,ceiling) VALUES(?,'{"permission":"edits"}')`, rekeyedBridge)

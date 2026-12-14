@@ -128,6 +128,16 @@ export function hostDown(session) {
 
 export const unavailable = (session) => hostDown(session) || ["unknown", "notLoaded"].includes(session.status);
 
+export function turnWord(session, now = Date.now()) {
+  if (session.display?.kind !== "idle" || !session.display.label || !session.turnState) return "";
+  const turn = session.turnState;
+  if (turn.source !== "sleep" || !turn.until) return session.display.label;
+  const until = new Date(turn.until);
+  const day = until.toDateString() === new Date(now).toDateString() ? "" : `${until.toLocaleDateString([], { weekday: "short" })} `;
+  const time = until.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", timeZoneName: "short" });
+  return `Sleeping until ${day}${time}${turn.reason ? ` · ${turn.reason}` : ""}`;
+}
+
 export function presenceLabel(session, now = Date.now()) {
   if (session.archived) return "Archived";
   if (unavailable(session)) return "Unavailable";
@@ -136,7 +146,7 @@ export function presenceLabel(session, now = Date.now()) {
   if (stopLabel(session)) return stopLabel(session);
   if (backgroundWaiting(session)) return "Waiting on background work";
   if (session.status === "busy") return workingLabel(session, now);
-  if (session.display?.kind === "idle" && session.display.label && session.turnState) return session.display.label;
+  if (turnWord(session, now)) return turnWord(session, now);
   return (
     {
       working: "Working",

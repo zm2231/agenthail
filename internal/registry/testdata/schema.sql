@@ -51,6 +51,7 @@
 -- migration 2026-12-09-sessions-get-their-project-rules
 -- migration 2026-12-11-sessions-pin-a-proxy-account
 -- migration 2026-12-14-waits-remind-until-answered
+-- migration 2026-12-14-wakeups-scheduled-for-sessions
 
 -- index action_receipts_updated
 CREATE INDEX action_receipts_updated ON action_receipts(updated_at) WHERE status='completed';
@@ -230,6 +231,9 @@ CREATE INDEX turn_ends_open ON turn_ends(started_at_ms) WHERE completed_turn_id=
 
 -- index turn_judgments_ended
 CREATE INDEX turn_judgments_ended ON turn_judgments(ended_at_ms);
+
+-- index wakeups_pending
+CREATE INDEX wakeups_pending ON wakeups(due_at_ms) WHERE fired_at_ms=0 AND cancelled_at_ms=0;
 
 -- index work_records_session
 CREATE UNIQUE INDEX work_records_session ON work_records(session_id) WHERE session_id<>'';
@@ -1427,6 +1431,20 @@ CREATE TABLE turn_waits (
 	snooze_event TEXT NOT NULL DEFAULT '',
 	snoozed_by TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY (session_id, origin_turn)
+);
+
+-- table wakeups
+CREATE TABLE wakeups (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	source_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+	target_session_id TEXT NOT NULL,
+	message TEXT NOT NULL DEFAULT '',
+	due_at_ms INTEGER NOT NULL,
+	created_at_ms INTEGER NOT NULL,
+	claimed_at_ms INTEGER NOT NULL DEFAULT 0,
+	fired_at_ms INTEGER NOT NULL DEFAULT 0,
+	cancelled_at_ms INTEGER NOT NULL DEFAULT 0,
+	outcome TEXT NOT NULL DEFAULT ''
 );
 
 -- table work_records

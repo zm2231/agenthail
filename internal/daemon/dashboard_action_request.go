@@ -87,6 +87,7 @@ type dashboardActionRequest struct {
 	Note            string                     `json:"note"`
 	Decision        surface.Response           `json:"decision"`
 	WaitSnooze      *waitSnoozeRequest         `json:"waitSnooze,omitempty"`
+	Wakeup          *mcpWakeupInput            `json:"wakeup,omitempty"`
 	Condition       string                     `json:"condition,omitempty"`
 	Instructions    *string                    `json:"instructions"`
 	Replace         bool                       `json:"replace"`

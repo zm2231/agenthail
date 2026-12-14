@@ -94,11 +94,11 @@ func sessionDisplayState(row dashboardSession, now time.Time) daemonapi.SessionD
 	if row.QueueCount > 0 {
 		return daemonapi.SessionDisplay{Kind: "queued", Label: "Queued", Detail: daemonapi.CountText(row.QueueCount, "message") + " waiting"}
 	}
-	if row.Status == surface.StatusOffline {
+	if row.Status == surface.StatusOffline && (row.TurnState == nil || row.TurnState.Source != turnSourceSleep) {
 		return daemonapi.SessionDisplay{Kind: "offline", Label: "Offline"}
 	}
 	if row.TurnState != nil {
-		return daemonapi.SessionDisplay{Kind: "idle", Label: turnStateLabel(row.TurnState)}
+		return daemonapi.SessionDisplay{Kind: "idle", Label: turnStateLabel(row.TurnState, now)}
 	}
 	label := "Closed"
 	if row.Open {

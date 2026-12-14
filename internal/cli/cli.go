@@ -181,6 +181,8 @@ func (a *App) Run(args []string) (err error) {
 		return a.cmdSend(rest)
 	case "signal":
 		return a.cmdSignal(rest)
+	case "wakeup":
+		return a.cmdWakeup(rest)
 	case "reply":
 		return a.cmdReply(rest)
 	case "last", "tail":

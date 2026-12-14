@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/zm2231/agenthail/internal/coordinator"
 	"github.com/zm2231/agenthail/internal/daemonapi"
@@ -25,6 +26,7 @@ const (
 	turnSourceEndTurn = "endTurn"
 	// turnSourceEvent is a turn that ended waiting on an event through end_turn's until: it waits on no one.
 	turnSourceEvent = "event"
+	turnSourceSleep = "sleep"
 )
 
 type dashboardTurnState struct {
@@ -41,6 +43,8 @@ type dashboardTurnState struct {
 	// Parked marks a wait on a hearer carried on unchanged from an earlier turn: its hearer was told of it then, so it is
 	// not told again and does not hold the wait in Needs you.
 	Parked bool `json:"parked,omitempty"`
+	// Until is when a sleeping turn wakes; each viewer shows it in its own zone.
+	Until time.Time `json:"until,omitzero"`
 }
 
 type leadRef struct {
@@ -175,6 +179,9 @@ func (l leadDirectory) named(sessionID string) string {
 func turnStateOf(row *dashboardSession, judgment *registry.TurnJudgment, leads leadDirectory) *dashboardTurnState {
 	if row.Ask.asksPerson() {
 		return &dashboardTurnState{State: turnWaitingPerson, Source: turnSourceFacts}
+	}
+	if end := row.EndTurn; end != nil && !end.SleepsUntil.IsZero() {
+		return &dashboardTurnState{State: turnWaitingWork, Reason: end.Headline, Source: turnSourceSleep, TurnID: end.TurnID, Until: end.SleepsUntil}
 	}
 	if end := row.EndTurn; end != nil && end.Until != "" {
 		return &dashboardTurnState{State: turnWaitingWork, Reason: end.Until, Source: turnSourceEvent, TurnID: end.TurnID}
@@ -311,7 +318,7 @@ func (end *dashboardEndTurn) personWait(hasHearer bool) *dashboardTurnState {
 	return &dashboardTurnState{State: turnWaitingPerson, Reason: reason, Source: turnSourceEndTurn, TurnID: end.TurnID, Pushed: end.WaitPushed, Headline: shownLine(reason, headlineShownRunes), Escalated: end.Escalated && hasHearer}
 }
 
-func turnStateLabel(state *dashboardTurnState) string {
+func turnStateLabel(state *dashboardTurnState, now time.Time) string {
 	switch state.State {
 	case turnDone:
 		return "Done"
@@ -322,8 +329,11 @@ func turnStateLabel(state *dashboardTurnState) string {
 	case turnUnjudged:
 		return "Ended, not checked"
 	case turnWaitingWork:
-		if state.Source == turnSourceEvent {
-			return "Blocked on " + state.Reason
+		switch state.Source {
+		case turnSourceSleep:
+			return sleepingLabel(state, now, time.Local)
+		case turnSourceEvent:
+			return "Waiting for " + state.Reason
 		}
 		if state.Parked {
 			return "Parked on " + state.Reason
@@ -334,4 +344,17 @@ func turnStateLabel(state *dashboardTurnState) string {
 		return "Waiting"
 	}
 	return ""
+}
+
+func sleepingLabel(state *dashboardTurnState, now time.Time, zone *time.Location) string {
+	until, today := state.Until.In(zone), now.In(zone)
+	format := "15:04 MST"
+	if until.YearDay() != today.YearDay() || until.Year() != today.Year() {
+		format = "Mon 15:04 MST"
+	}
+	label := "Sleeping until " + until.Format(format)
+	if state.Reason != "" {
+		label += " · " + state.Reason
+	}
+	return label
 }
