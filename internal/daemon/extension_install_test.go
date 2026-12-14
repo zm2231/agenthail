@@ -71,10 +71,14 @@ func (f *fakeLinear) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		data["teams"] = map[string]any{"nodes": []any{team}}
 	case "LinearIssue":
 		data["issue"] = f.issue()
-	case "LinearUpdated":
+	case "LinearPresence", "LinearIssues":
 		nodes := []any{}
-		if since, err := time.Parse(time.RFC3339Nano, body.Variables["since"].(string)); err == nil && f.updated.After(since) {
-			nodes = append(nodes, f.issue())
+		if ids, _ := body.Variables["ids"].([]any); slices.Contains(ids, any("issue-1")) {
+			issue := f.issue()
+			if body.Operation == "LinearPresence" {
+				issue = map[string]any{"id": issue["id"], "trashed": nil, "updatedAt": issue["updatedAt"]}
+			}
+			nodes = append(nodes, issue)
 		}
 		data["issues"] = map[string]any{"nodes": nodes, "pageInfo": map[string]any{"hasNextPage": false}}
 	case "LinearSetState":
