@@ -54,6 +54,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
       - name: Isolate self-hosted job
         if: runner.environment == 'self-hosted'
         run: scripts/ci-self-hosted.sh prepare >> "$GITHUB_ENV"

@@ -35,7 +35,12 @@ func init() {
 		if err != nil || !found {
 			return err
 		}
-		_, err = tx.Exec(`ALTER TABLE turn_ends DROP COLUMN wait_answered_by`)
-		return err
+		if err := dropPresentationTriggers(tx); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`ALTER TABLE turn_ends DROP COLUMN wait_answered_by`); err != nil {
+			return err
+		}
+		return createPresentationTriggers(tx)
 	})
 }
