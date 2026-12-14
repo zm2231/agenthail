@@ -110,7 +110,7 @@ Session commands:
                                  Answer the oldest open request, or the one --request names
   answer <worker> snooze --request turn:<id> [--minutes N | --until <kind>:<target>]
                                  Hold a worker's wait's reminders; with neither, for an hour
-  signal <condition> <message> [--project name] [--json]
+  signal <condition> <message> [--project name] [--json] [--timeout 30s]
                                  Wake every session of the project whose turn waits on the condition
   ask <title> --option <label>[: does]... [--question text] [--multi] [--recommend n] [--link title=url]
       [--item <work item>] [--default <n> --default-after <minutes>] [--json]
