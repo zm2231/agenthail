@@ -577,3 +577,160 @@ test("Linear never hears the project's key or repository", async () => {
     }
   }
 });
+
+test("a linked issue deleted in Linear is marked as differing once, is no longer tried, and holds up nothing else", async () => {
+  const env = await configured();
+  const deleted = env.linear.add("Deleted later");
+  const kept = env.linear.add("Kept");
+  const gone = env.ledger.add("Deleted later", { labels: ["linear"] });
+  const other = env.ledger.add("Kept", { labels: ["linear"] });
+  await link(env.deps, "widgets", gone.id, deleted.identifier);
+  await link(env.deps, "widgets", other.id, kept.identifier);
+  await poll(env);
+
+  env.linear.remove(deleted);
+  env.clock.tick();
+  env.ledger.note(gone, "worker", "comment", "one more thing");
+  env.ledger.refuseNext = (req) => req.action === "comment" && req.itemId === gone.id;
+  const refused = await syncProject(env.deps, env.ledger.key, { poll: false });
+  assert.match(refused.error ?? "", /the ledger is busy/);
+  assert.equal(env.store.link(env.ledger.key, gone.id)!.diverged, "", "a difference the ledger refused was recorded");
+  const ledgerOnly = await syncProject(env.deps, env.ledger.key, { poll: false });
+  assert.equal(ledgerOnly.error, undefined, "a deleted issue failed the run");
+  const reason = "the Linear issue is gone: deleted, or out of this key's reach";
+  assert.equal(env.store.link(env.ledger.key, gone.id)!.diverged, reason);
+  assert.deepEqual(env.ledger.notes(gone).filter((n) => n.includes("differs")), [`Linear ${deleted.identifier} differs: ${reason}`]);
+
+  env.clock.tick(180);
+  env.linear.move(kept, "Backlog");
+  env.ledger.note(gone, "worker", "comment", "and another");
+  const before = env.store.since(env.ledger.key);
+  env.linear.calls.length = 0;
+  const polled = await poll(env);
+  assert.equal(polled.error, undefined);
+  assert.equal(other.state, "parked", "the other link stopped syncing");
+  assert.notEqual(env.store.since(env.ledger.key), before, "the poll cursor did not move");
+  assert.deepEqual(env.linear.writes(), [], "the deleted issue was tried again");
+  const fresh = env.ledger.add("Not linked yet");
+  await assert.rejects(link(env.deps, "widgets", fresh.id, deleted.identifier), new RegExp(`no Linear issue ${deleted.identifier} for this key`));
+  await assert.rejects(importIssue(env.deps, "widgets", deleted.identifier), new RegExp(`no Linear issue ${deleted.identifier} for this key`));
+  assert.equal(env.ledger.notes(gone).filter((n) => n.includes("differs")).length, 1, "the difference was noted again");
+});
+
+test("a linked issue in Linear's trash stops syncing, and picks up where it left off once restored", async () => {
+  const env = await configured();
+  const issue = env.linear.add("Trashed for a while");
+  const item = env.ledger.add("Trashed for a while", { labels: ["linear"] });
+  await link(env.deps, "widgets", item.id, issue.identifier);
+  await poll(env);
+
+  env.clock.tick(180);
+  env.linear.trash(issue);
+  const trashed = await poll(env);
+  assert.equal(trashed.error, undefined);
+  assert.equal(env.store.link(env.ledger.key, item.id)!.diverged, "the Linear issue is gone: it is in Linear's trash, and restoring it there resumes the sync");
+
+  env.clock.tick(180);
+  env.ledger.note(item, "worker", "comment", "said while it was in the trash");
+  item.state = "blocked";
+  env.linear.calls.length = 0;
+  await poll(env);
+  await syncProject(env.deps, env.ledger.key, { poll: false });
+  assert.deepEqual(env.linear.writes(), [], "a trashed issue was written to");
+
+  env.clock.tick(180);
+  env.linear.restore(issue);
+  const restored = await poll(env);
+  assert.equal(restored.error, undefined);
+  assert.equal(env.store.link(env.ledger.key, item.id)!.diverged, "");
+  assert.ok(env.ledger.notes(item).includes(`Linear ${issue.identifier} is back; syncing again`));
+  assert.deepEqual(issue.comments.map((c) => c.body), ["said while it was in the trash"]);
+  assert.equal(env.linear.stateOf(issue), "Waiting");
+});
+
+test("a link whose sync fails reads its issue again next time, while the cursor moves on for the rest", async () => {
+  const env = await configured();
+  const failing = env.linear.add("Fails once");
+  const fine = env.linear.add("Fine");
+  const first = env.ledger.add("Fails once", { labels: ["linear"] });
+  const second = env.ledger.add("Fine", { labels: ["linear"] });
+  await link(env.deps, "widgets", first.id, failing.identifier);
+  await link(env.deps, "widgets", second.id, fine.identifier);
+  await poll(env);
+
+  env.clock.tick(180);
+  env.linear.say(failing, "Ana", "please look");
+  env.linear.move(fine, "Backlog");
+  env.ledger.refuseNext = (req) => req.action === "comment" && req.itemId === first.id;
+  const before = env.store.since(env.ledger.key);
+  const failed = await poll(env);
+  assert.match(failed.error ?? "", new RegExp(`^${first.id} \\(${failing.identifier}\\): the ledger is busy`));
+  assert.equal(second.state, "parked");
+  assert.notEqual(env.store.since(env.ledger.key), before, "one link's failure held the cursor for every link");
+
+  env.clock.tick(180);
+  const retried = await poll(env);
+  assert.equal(retried.error, undefined);
+  assert.ok(first.timeline.some((e) => e.text === `Ana on Linear ${failing.identifier}: please look`), "the Linear comment read before the failure was lost");
+
+  env.clock.tick(180);
+  env.linear.calls.length = 0;
+  await poll(env);
+  assert.deepEqual(env.linear.calls, ["LinearPresence"], "a link that synced was read again without a change in Linear");
+});
+
+test("an issue Linear archived by itself is still read, and keeps syncing", async () => {
+  const env = await configured();
+  const issue = env.linear.add("Long done", "Done");
+  const item = env.ledger.add("Long done", { labels: ["linear"], state: "done" });
+  await link(env.deps, "widgets", item.id, issue.identifier);
+  await poll(env);
+
+  env.clock.tick(180);
+  env.linear.archive(issue);
+  env.clock.tick(180);
+  env.linear.say(issue, "Ana", "one more note");
+  const result = await poll(env);
+  assert.equal(result.error, undefined);
+  assert.equal(env.store.link(env.ledger.key, item.id)!.diverged, "");
+  assert.ok(item.timeline.some((e) => e.text === `Ana on Linear ${issue.identifier}: one more note`), "an archived issue's comment never arrived");
+});
+
+test("deleting a ledger item cancels its issue once with a comment, and restoring it moves the issue back", async () => {
+  const env = await configured();
+  const issue = env.linear.add("Dropped");
+  const item = env.ledger.add("Dropped", { labels: ["linear"], state: "blocked" });
+  const quiet = env.linear.add("Not shared");
+  const unshared = env.ledger.add("Not shared");
+  await link(env.deps, "widgets", item.id, issue.identifier);
+  await link(env.deps, "widgets", unshared.id, quiet.identifier);
+  await poll(env);
+  assert.equal(env.linear.stateOf(issue), "Waiting");
+
+  env.clock.tick(180);
+  item.state = "deleted";
+  unshared.state = "deleted";
+  const deleted = await poll(env);
+  assert.equal(deleted.error, undefined);
+  assert.equal(env.linear.stateOf(issue), "Canceled");
+  assert.ok(env.linear.issues.has(issue.id), "the issue was deleted in Linear");
+  assert.deepEqual(issue.comments.map((c) => c.body), [`Agenthail ${item.id} was deleted, so this issue is canceled. Restoring the item moves it back.`]);
+  assert.equal(env.store.link(env.ledger.key, item.id)!.diverged, "");
+  assert.equal(env.linear.stateOf(quiet), "Todo", "an item that is not shareable moved its issue");
+
+  env.clock.tick(180);
+  env.linear.move(issue, "Done");
+  env.linear.calls.length = 0;
+  const again = await poll(env);
+  assert.equal(again.error, undefined);
+  assert.deepEqual(env.linear.writes(), [], "a deleted item was synced again");
+  assert.equal(item.state, "deleted", "Linear moved a deleted item");
+  assert.equal(issue.comments.length, 1);
+
+  env.clock.tick(180);
+  item.state = "open";
+  const restored = await poll(env);
+  assert.equal(restored.error, undefined);
+  assert.equal(env.linear.stateOf(issue), "Todo");
+  assert.equal(item.state, "open");
+});

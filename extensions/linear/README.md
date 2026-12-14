@@ -108,6 +108,23 @@ last look. A change in the ledger is sent at once, without asking Linear
 anything. Each linked issue gets an attachment naming its ledger item by its
 id alone; the project's key and repository are not sent.
 
+## Deletion
+
+The sync never deletes anything. Deleting a shareable ledger item moves its
+issue to the team's canceled state, with a comment saying the item was
+deleted, and the item is left out of the sync from then on; restoring the
+item moves the issue to where its state maps.
+
+When a linked issue is deleted in Linear, moved to Linear's trash, or out of
+the key's reach, the item is noted as differing ("the Linear issue is gone"),
+listed under **Differs from Linear**, and otherwise left as it is; the rest
+keep syncing. Restoring the issue from the trash picks the link up again at
+the next look, and sends what was said in the ledger meanwhile. An issue
+Linear archives by itself is still read and keeps syncing.
+
+A link that fails to sync is tried again at the next look without holding up
+the others.
+
 ## New items
 
 A project's create rules make a Linear issue for each new shareable item they
