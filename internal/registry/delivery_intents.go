@@ -553,3 +553,12 @@ func finishQueuedDeliveryIntent(tx *sql.Tx, queueID int64, failure string) error
 	_, err = failDeliveryIntent(tx, id, failure)
 	return err
 }
+
+// DeliveredFromSince is whether sender's own message, not one a relay forwarded,
+// reached target at or after since.
+func (r *Registry) DeliveredFromSince(sender, target string, since time.Time) (bool, error) {
+	var found bool
+	err := r.read.QueryRow(`SELECT EXISTS(SELECT 1 FROM delivery_intents WHERE sender_session_id=? AND target_session_id=? AND relayed=0 AND status IN (?,?) AND updated_at>=?)`,
+		sender, target, DeliveryIntentSent, DeliveryIntentDelivered, since.UTC().Format(time.DateTime)).Scan(&found)
+	return found, err
+}
