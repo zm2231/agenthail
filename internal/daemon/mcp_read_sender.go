@@ -20,10 +20,10 @@ const senderReadWindow = 72 * time.Hour
 // names, here or on a paired host, sent the caller a message of its own in
 // the last senderReadWindow and the caller's role holds sender-read. The
 // delivery record on the caller's host proves the message for either.
-func (d *Daemon) mcpReadSender(ctx context.Context, caller *mcpCaller, ref string, refused error) (*surface.Session, *targets.Remote, string, error) {
+func (d *Daemon) mcpReadSender(ctx context.Context, caller *mcpCaller, ref string, refused error) (*senderGrant, error) {
 	var refusal *mcpRefusal
 	if !errors.As(refused, &refusal) || refusal.Code != "out_of_scope" || refusal.Detail["rule"] != "not_visible" {
-		return nil, nil, "", refused
+		return nil, refused
 	}
 	var session *surface.Session
 	var remote *targets.Remote
@@ -31,43 +31,58 @@ func (d *Daemon) mcpReadSender(ctx context.Context, caller *mcpCaller, ref strin
 	if _, rawID, qualified := hosts.Split(sender); qualified {
 		_, found, err := d.mcpTargets(caller).Resolve(ctx, strings.TrimSpace(ref))
 		if err != nil || found == nil || found.ID != refusal.target {
-			return nil, nil, "", refused
+			return nil, refused
 		}
 		remote, sender = found, rawID
 	} else {
 		owner, err := d.Registry.SessionHost(sender)
 		if err != nil {
-			return nil, nil, "", err
+			return nil, err
 		}
 		archived, err := d.Registry.SessionArchived(sender)
 		if err != nil {
-			return nil, nil, "", err
+			return nil, err
 		}
 		if owner != "" || archived {
-			return nil, nil, "", refused
+			return nil, refused
 		}
 		if session, err = d.Registry.Session(sender); err != nil {
-			return nil, nil, "", refused
+			return nil, refused
 		}
 	}
 	if _, agenthail := surface.AgenthailSender(sender, ""); agenthail {
-		return nil, nil, "", refused
+		return nil, refused
 	}
 	messaged, err := d.Registry.DeliveredFromSince(sender, caller.session.ID, time.Now().Add(-senderReadWindow))
 	if err != nil {
-		return nil, nil, "", err
+		return nil, err
 	}
 	if !messaged {
 		unsent := *refusal
 		unsent.Message = strings.TrimSuffix(refusal.Message, ".") + ", and has not messaged you in the last 72 hours."
-		return nil, nil, "", &unsent
+		return nil, &unsent
 	}
-	notice, err := roleGate(caller, agentroles.SenderRead, fmt.Sprintf("Read %s, which messaged it", ref), fmt.Sprintf("%s messaged you, but your role does not read the sessions that message it; a lead role does (sender-read).", ref))
+	grant := &senderGrant{session: session, remote: remote, target: refusal.target}
+	grant.notice, err = roleGate(caller, agentroles.SenderRead, fmt.Sprintf("Read %s, which messaged it", ref), fmt.Sprintf("%s messaged you, but your role does not read the sessions that message it; a lead role does (sender-read).", ref))
 	if err != nil {
-		return nil, nil, "", err
+		return nil, err
 	}
-	if err := d.Registry.RecordHistory(registry.HistoryEntry{Kind: "mcp", SessionID: refusal.target, SourceSessionID: caller.session.ID, Message: "agenthail_read rule=sender", Result: "ok"}); err != nil {
+	return grant, nil
+}
+
+type senderGrant struct {
+	session *surface.Session
+	remote  *targets.Remote
+	notice  string
+	target  string
+}
+
+func (d *Daemon) senderReadDone(ctx context.Context, caller *mcpCaller, grant *senderGrant, err error) {
+	if err != nil {
+		return
+	}
+	if err := d.Registry.RecordHistory(registry.HistoryEntry{Kind: "mcp", SessionID: grant.target, SourceSessionID: caller.session.ID, Message: "agenthail_read rule=sender", Result: "ok"}); err != nil {
 		d.log.Printf("mcp: audit agenthail_read: %s", err)
 	}
-	return session, remote, notice, nil
+	d.noticeAfter(ctx, caller, grant.notice, nil)
 }

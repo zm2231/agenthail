@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"net/http"
-	"slices"
 	"strings"
 	"testing"
 
@@ -52,16 +51,24 @@ func TestALeadReadsASessionInAnotherProjectOnlyOnceItHasMessagedTheLead(t *testi
 	out, refused = callMCP(t, workerMCP, "agenthail_read", map[string]any{"sessionId": sender.ID, "since": 0})
 	refusedSaying(t, "a worker reading a session that messaged it", out, refused, "capability_missing", "a lead role does")
 
-	history, err := r.ListHistory(50, sender.ID)
+	if granted := senderReadsRecorded(t, r, sender.ID, lead.ID); granted != 1 {
+		t.Fatalf("the delivery history holds %d granted reads of the sender, want 1", granted)
+	}
+}
+
+func senderReadsRecorded(t *testing.T, r *registry.Registry, target, reader string) int {
+	t.Helper()
+	history, err := r.ListHistory(50, target)
 	if err != nil {
 		t.Fatal(err)
 	}
-	granted := slices.ContainsFunc(history, func(entry registry.HistoryEntry) bool {
-		return entry.Kind == "mcp" && entry.SourceSessionID == lead.ID && entry.Message == "agenthail_read rule=sender" && entry.Result == "ok"
-	})
-	if !granted {
-		t.Fatalf("the read the sender's message allowed is not in the delivery history: %+v", history)
+	granted := 0
+	for _, entry := range history {
+		if entry.Kind == "mcp" && entry.SourceSessionID == reader && entry.Message == "agenthail_read rule=sender" && entry.Result == "ok" {
+			granted++
+		}
 	}
+	return granted
 }
 
 func TestALeadReadsASessionOnAPairedHostOnlyOnceItHasMessagedTheLead(t *testing.T) {
@@ -82,7 +89,15 @@ func TestALeadReadsASessionOnAPairedHostOnlyOnceItHasMessagedTheLead(t *testing.
 	if got := lastSender(t, laptop); got != "vps-a" {
 		t.Fatalf("the laptop delivered from %q, want its mirror of vps-a", got)
 	}
+	out, refused = callMCP(t, lead, "agenthail_read", map[string]any{"sessionId": sender, "since": 0})
+	refusedSaying(t, "the lead reading a paired host's session since a cursor", out, refused, "invalid", "since reads only sessions on this computer")
+	if granted := senderReadsRecorded(t, laptop.reg, sender, "laptop-a"); granted != 0 {
+		t.Fatalf("a refused read is in the delivery history as %d granted reads", granted)
+	}
 	out, refused = callMCP(t, lead, "agenthail_read", map[string]any{"sessionId": sender})
+	if granted := senderReadsRecorded(t, laptop.reg, sender, "laptop-a"); granted != 1 {
+		t.Fatalf("the delivery history holds %d granted reads of the sender, want 1", granted)
+	}
 	if refused || out["sessionId"] != sender {
 		t.Fatalf("the lead reading the paired host's session that messaged it: refused=%v out=%v", refused, out)
 	}

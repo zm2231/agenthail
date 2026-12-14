@@ -61,15 +61,15 @@ func (d *Daemon) mcpRead(ctx context.Context, caller *mcpCaller, input mcpReadIn
 		return d.mcpReadInbox(identity, input.Ack)
 	}
 	session, remote, err := d.mcpReadable(ctx, caller, input.SessionID)
-	notice := ""
-	if err != nil {
-		session, remote, notice, err = d.mcpReadSender(ctx, caller, input.SessionID, err)
+	if err == nil {
+		return d.mcpReadFrom(ctx, session, remote, input)
 	}
+	grant, err := d.mcpReadSender(ctx, caller, input.SessionID, err)
 	if err != nil {
 		return nil, err
 	}
-	out, err := d.mcpReadFrom(ctx, session, remote, input)
-	d.noticeAfter(ctx, caller, notice, err)
+	out, err := d.mcpReadFrom(ctx, grant.session, grant.remote, input)
+	d.senderReadDone(ctx, caller, grant, err)
 	return out, err
 }
 
