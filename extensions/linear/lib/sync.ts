@@ -384,9 +384,9 @@ function goneFrom(presence: Map<string, Presence>, issueId: string): Gone | unde
 }
 
 async function markGone(deps: Deps, linked: Link, why: Gone) {
+  await diverge(deps, linked, GONE_REASON[why]);
   deps.store.setGone(linked.project, linked.item, true);
   deps.store.setRefetch(linked.project, linked.item, false);
-  await diverge(deps, linked, GONE_REASON[why]);
   deps.store.updateLink(linked);
 }
 

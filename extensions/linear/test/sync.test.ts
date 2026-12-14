@@ -591,6 +591,10 @@ test("a linked issue deleted in Linear is marked as differing once, is no longer
   env.linear.remove(deleted);
   env.clock.tick();
   env.ledger.note(gone, "worker", "comment", "one more thing");
+  env.ledger.refuseNext = (req) => req.action === "comment" && req.itemId === gone.id;
+  const refused = await syncProject(env.deps, env.ledger.key, { poll: false });
+  assert.match(refused.error ?? "", /the ledger is busy/);
+  assert.equal(env.store.link(env.ledger.key, gone.id)!.diverged, "", "a difference the ledger refused was recorded");
   const ledgerOnly = await syncProject(env.deps, env.ledger.key, { poll: false });
   assert.equal(ledgerOnly.error, undefined, "a deleted issue failed the run");
   const reason = "the Linear issue is gone: deleted, or out of this key's reach";
@@ -607,6 +611,9 @@ test("a linked issue deleted in Linear is marked as differing once, is no longer
   assert.equal(other.state, "parked", "the other link stopped syncing");
   assert.notEqual(env.store.since(env.ledger.key), before, "the poll cursor did not move");
   assert.deepEqual(env.linear.writes(), [], "the deleted issue was tried again");
+  const fresh = env.ledger.add("Not linked yet");
+  await assert.rejects(link(env.deps, "widgets", fresh.id, deleted.identifier), new RegExp(`no Linear issue ${deleted.identifier} for this key`));
+  await assert.rejects(importIssue(env.deps, "widgets", deleted.identifier), new RegExp(`no Linear issue ${deleted.identifier} for this key`));
   assert.equal(env.ledger.notes(gone).filter((n) => n.includes("differs")).length, 1, "the difference was noted again");
 });
 
