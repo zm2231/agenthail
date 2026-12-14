@@ -14,6 +14,7 @@ const (
 	WaitEventTask      = "task"
 	WaitEventTurn      = "turn"
 	WaitEventCondition = "condition"
+	WaitEventTime      = "time"
 )
 
 // A WaitEvent holds what end_turn read when it began, so the event is judged against that: the release tag then
@@ -33,6 +34,7 @@ type WaitEvent struct {
 	Condition     string    `json:"condition,omitempty"`
 	Project       string    `json:"project,omitempty"`
 	Signaled      time.Time `json:"signaled,omitzero"`
+	At            time.Time `json:"at,omitzero"`
 	Deadline      time.Time `json:"deadline"`
 }
 

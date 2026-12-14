@@ -51,7 +51,7 @@ func TestAWorkerWaitingOnAPullRequestIsBlockedOnItInNobodysNeedsYouAndWakesOnceI
 	workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "The login fix is ready", "until": map[string]any{"kind": "pr", "target": ref.URL()}})
 
 	row := f.row(t, "worker")
-	if row.TurnState == nil || turnStateLabel(row.TurnState) != "Blocked on PR #1485" {
+	if row.TurnState == nil || turnStateLabel(row.TurnState, time.Now()) != "Waiting for PR #1485" {
 		t.Fatalf("the row of a worker waiting on a pull request reads %+v", row.TurnState)
 	}
 	for _, after := range []time.Duration{0, 3 * time.Hour} {
@@ -80,6 +80,57 @@ func TestAWorkerWaitingOnAPullRequestIsBlockedOnItInNobodysNeedsYouAndWakesOnceI
 	}
 }
 
+func TestAWorkerSleepingUntilATimeIsInNobodysNeedsYouAndWakesOnceAtItsTimeEvenAfterItExited(t *testing.T) {
+	f, pushes, _ := eventWaitFixture(t)
+	workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Back once the release is out", "until": map[string]any{"kind": "time", "after": 90}})
+	ended := time.Now()
+
+	row := f.row(t, "worker")
+	if row.TurnState == nil || row.TurnState.Source != turnSourceSleep || row.TurnState.Until.Sub(ended.Add(90*time.Minute)).Abs() > time.Minute {
+		t.Fatalf("the row of a sleeping worker reads %+v", row.TurnState)
+	}
+	if label := turnStateLabel(row.TurnState, ended); !strings.HasPrefix(label, "Sleeping until ") || !strings.HasSuffix(label, " · Back once the release is out") {
+		t.Fatalf("a sleeping worker reads %q", label)
+	}
+	row.Status = surface.StatusOffline
+	if display := sessionDisplay(row, ended); display.Kind != "idle" || !strings.HasPrefix(display.Label, "Sleeping until ") {
+		t.Fatalf("a sleeping worker that exited shows %+v, not its sleep", display)
+	}
+	for _, after := range []time.Duration{0, 3 * time.Hour} {
+		page := f.sweepLeadWaits(t, after)
+		if turns := waitingTurns(page); len(turns) != 0 || len(page.LeadHandling) != 0 {
+			t.Fatalf("a sleep is someone's to act on: %+v, held %+v", turns, page.LeadHandling)
+		}
+	}
+	if notices := f.waitNotices(t, "lead"); len(notices) != 0 || pushes.count(turnNeedsYouEvent) != 0 {
+		t.Fatalf("the lead was told or the person pushed: %q, %d pushes", notices, pushes.count(turnNeedsYouEvent))
+	}
+
+	f.d.sweepEventWaits(ended.Add(89 * time.Minute))
+	if wakes := eventWakes(t, f.r, "worker"); len(wakes) != 0 {
+		t.Fatalf("the worker woke before its time: %q", wakes)
+	}
+	f.d.sweepEventWaits(ended.Add(4 * time.Hour))
+	f.d.sweepEventWaits(ended.Add(5 * time.Hour))
+	wakes := eventWakes(t, f.r, "worker")
+	if len(wakes) != 1 || !strings.Contains(wakes[0], "the time your last turn slept until") || !strings.Contains(wakes[0], "late: Agenthail was not running then") || !strings.HasSuffix(wakes[0], "\nThat turn ended: Back once the release is out") {
+		t.Fatalf("the worker woke with %q, want one wake that names the sleep and how late it is", wakes)
+	}
+	if row := f.row(t, "worker"); row.TurnState != nil && row.TurnState.Source == turnSourceSleep {
+		t.Fatalf("the row still sleeps once it woke: %+v", row.TurnState)
+	}
+}
+
+func TestANewTurnEndsTheSleepOfTheOneBefore(t *testing.T) {
+	f, _, _ := eventWaitFixture(t)
+	workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Back at the release", "until": map[string]any{"kind": "time", "at": time.Now().Add(time.Hour).Format(time.RFC3339)}})
+	workerTurn(t, f, f.worker, "turn-2", map[string]any{"headline": "Answered the lead"})
+	f.d.sweepEventWaits(time.Now().Add(2 * time.Hour))
+	if wakes := eventWakes(t, f.r, "worker"); len(wakes) != 0 {
+		t.Fatalf("a sleep a later turn replaced still woke the worker: %q", wakes)
+	}
+}
+
 func TestEndTurnRefusesAWaitOnAnEventThatAlreadyHappenedOrThatAlsoNamesSomeone(t *testing.T) {
 	f, _, fake := eventWaitFixture(t)
 	merged := openPR(fake, 7)
@@ -102,6 +153,11 @@ func TestEndTurnRefusesAWaitOnAnEventThatAlreadyHappenedOrThatAlsoNamesSomeone(t
 		{until: map[string]any{"kind": "release", "target": "acme/app", "after": "v1.2.0"}, says: "already v1.3.0, not v1.2.0"},
 		{until: map[string]any{"kind": "task", "target": fmt.Sprint(task.ID)}, says: "is already done"},
 		{until: map[string]any{"kind": "turn", "target": "worker"}, says: "names you"},
+		{until: map[string]any{"kind": "turn", "target": "lead"}, says: "lead is your spawner: its messages already wake you"},
+		{until: map[string]any{"kind": "time", "at": "18:47"}, says: "A clock time alone is refused"},
+		{until: map[string]any{"kind": "time", "after": 8 * 24 * 60}, says: "more than 7 days away"},
+		{until: map[string]any{"kind": "time", "after": "30", "hours": 2}, says: "ends at its time"},
+		{until: map[string]any{"kind": "time", "at": time.Now().Add(-time.Hour).Format(time.RFC3339)}, says: "has passed"},
 		{until: map[string]any{"kind": "pr", "target": open.URL()}, extra: map[string]any{"waitingOn": "Merge it"}, says: "not both"},
 		{until: map[string]any{"kind": "pr", "target": open.URL(), "hours": 200}, says: "1 to 168"},
 	}
@@ -123,7 +179,7 @@ func TestAWaitOnTheNextReleaseReadsItWithTheWatchedPullRequestsAndWakesOnANewTag
 	watched := linkWatched(t, f.r, "lead", 12)
 	fake.setStatus(openStatus(watched, "aaaaaaa1111"))
 	workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "The fix is merged", "until": map[string]any{"kind": "release", "target": "acme/app"}})
-	if row := f.row(t, "worker"); row.TurnState == nil || turnStateLabel(row.TurnState) != "Blocked on the next app release" {
+	if row := f.row(t, "worker"); row.TurnState == nil || turnStateLabel(row.TurnState, time.Now()) != "Waiting for the next app release" {
 		t.Fatalf("the row of a worker waiting on a release reads %+v", row.TurnState)
 	}
 
@@ -145,19 +201,28 @@ func TestAWaitOnTheNextReleaseReadsItWithTheWatchedPullRequestsAndWakesOnANewTag
 
 func TestAWaitOnAnotherSessionsTurnWakesWithWhatThatTurnSaid(t *testing.T) {
 	f, _, _ := eventWaitFixture(t)
-	workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Asked the lead to merge", "until": map[string]any{"kind": "turn", "target": "lead"}})
-	if row := f.row(t, "worker"); row.TurnState == nil || turnStateLabel(row.TurnState) != "Blocked on @captain's turn" {
-		t.Fatalf("the row of a worker waiting on a turn reads %+v", row.TurnState)
+	endTurnAs(t, f, f.lead, "lead", "lead-1", map[string]any{"headline": "Handed the schema change over", "until": map[string]any{"kind": "turn", "target": "worker"}})
+	if row := f.row(t, "lead"); row.TurnState == nil || turnStateLabel(row.TurnState, time.Now()) != "Waiting for "+f.d.answerTarget("worker")+"'s turn" {
+		t.Fatalf("the row of a lead waiting on a turn reads %+v", row.TurnState)
+	}
+	turnEnds := func() []string {
+		var said []string
+		for _, wake := range eventWakes(t, f.r, "lead") {
+			if strings.Contains(wake, "ended a turn") {
+				said = append(said, wake)
+			}
+		}
+		return said
 	}
 	f.d.sweepEventWaits(time.Now())
-	if wakes := eventWakes(t, f.r, "worker"); len(wakes) != 0 {
-		t.Fatalf("the lead's earlier turns woke the worker: %q", wakes)
+	if wakes := turnEnds(); len(wakes) != 0 {
+		t.Fatalf("the worker's earlier turns woke the lead: %q", wakes)
 	}
-	endTurnAs(t, f, f.lead, "lead", "lead-1", map[string]any{"headline": "Merged the schema change"})
+	workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Merged the schema change"})
 	f.d.sweepEventWaits(time.Now())
 	f.d.sweepEventWaits(time.Now())
-	if wakes := eventWakes(t, f.r, "worker"); len(wakes) != 1 || !strings.Contains(wakes[0], `@captain ended a turn: "Merged the schema change"`) {
-		t.Fatalf("the lead's turn woke the worker with %q", wakes)
+	if wakes := turnEnds(); len(wakes) != 1 || !strings.Contains(wakes[0], `ended a turn: "Merged the schema change"`) {
+		t.Fatalf("the worker's turn woke the lead with %q", wakes)
 	}
 }
 
@@ -219,7 +284,7 @@ func TestATurnWaitingOnAnEventIsNotToldItAskedNoOne(t *testing.T) {
 	if told := f.askedNotices(t, "worker"); len(told) != 0 {
 		t.Fatalf("a turn that waits on an event was told it asked no one: %q", told)
 	}
-	if row := f.row(t, "worker"); row.TurnState == nil || turnStateLabel(row.TurnState) != "Blocked on PR #1485" {
+	if row := f.row(t, "worker"); row.TurnState == nil || turnStateLabel(row.TurnState, time.Now()) != "Waiting for PR #1485" {
 		t.Fatalf("the judge moved the row of a turn waiting on an event: %+v", row.TurnState)
 	}
 }

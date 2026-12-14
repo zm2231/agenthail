@@ -15,14 +15,16 @@ import (
 	"github.com/zm2231/agenthail/internal/hosts"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
+	"github.com/zm2231/agenthail/internal/targets"
 )
 
 type mcpUntilInput struct {
-	Kind   string `json:"kind" jsonschema:"pr (merged or closed), release (next one published), task (settled), turn (a session's next turn ends; not someone's word) or condition (signaled by name)."`
-	Target string `json:"target,omitempty" jsonschema:"pr: number or URL. release: owner/name, default your repo. task: taskId. turn: @alias or id. condition: its name."`
-	Repo   string `json:"repo,omitempty" jsonschema:"pr: owner/name, outside your repo."`
-	After  string `json:"after,omitempty" jsonschema:"release: the tag you have; default the latest now."`
-	Hours  int    `json:"hours,omitempty" jsonschema:"Give up after: 1 to 168, default 24."`
+	Kind   string      `json:"kind" jsonschema:"time (sleep until then), pr (merged or closed), release (next one published), task (settled), turn (another session's next turn ends; never your lead's) or condition (signaled by name)."`
+	Target string      `json:"target,omitempty" jsonschema:"pr: number or URL. release: owner/name, default your repo. task: taskId. turn: @alias or id. condition: its name."`
+	Repo   string      `json:"repo,omitempty" jsonschema:"pr: owner/name, outside your repo."`
+	At     string      `json:"at,omitempty" jsonschema:"time: when, with its zone offset, such as 2026-12-14T18:47:00-06:00."`
+	After  minutesText `json:"after,omitempty" jsonschema:"time: minutes from now, instead of at. release: the tag you have; default the latest now."`
+	Hours  int         `json:"hours,omitempty" jsonschema:"Give up after: 1 to 168, default 24. Not for time."`
 }
 
 const (
@@ -46,6 +48,12 @@ func (d *Daemon) waitEventFor(ctx context.Context, caller *mcpCaller, until mcpU
 
 // untilEvent checks what every wait on an event takes, reads the event with read, and sets its deadline.
 func (d *Daemon) untilEvent(until mcpUntilInput, now time.Time, read func(kind, target string) (*registry.WaitEvent, error)) (*registry.WaitEvent, error) {
+	if until.Kind == registry.WaitEventTime {
+		return sleepEvent(until, now)
+	}
+	if strings.TrimSpace(until.At) != "" {
+		return nil, refuse("invalid", "until.at is when a wait on a time ends; only kind time takes it.")
+	}
 	hours := until.Hours
 	if hours == 0 {
 		hours = waitEventDefaultHours
@@ -62,7 +70,7 @@ func (d *Daemon) untilEvent(until mcpUntilInput, now time.Time, read func(kind, 
 	switch until.Kind {
 	case registry.WaitEventPR, registry.WaitEventRelease, registry.WaitEventTask, registry.WaitEventTurn, registry.WaitEventCondition:
 	default:
-		return nil, refuse("invalid", "until.kind is pr, release, task, turn or condition.")
+		return nil, refuse("invalid", "until.kind is time, pr, release, task, turn or condition.")
 	}
 	event, err := read(until.Kind, strings.TrimSpace(until.Target))
 	if err != nil {
@@ -72,6 +80,20 @@ func (d *Daemon) untilEvent(until mcpUntilInput, now time.Time, read func(kind, 
 	return event, nil
 }
 
+func sleepEvent(until mcpUntilInput, now time.Time) (*registry.WaitEvent, error) {
+	switch {
+	case until.Hours != 0:
+		return nil, refuse("invalid", "until.hours is how long to wait on an event; a wait on a time ends at its time, so give at or after alone.")
+	case strings.TrimSpace(until.Target) != "" || strings.TrimSpace(until.Repo) != "":
+		return nil, refuse("invalid", "A wait on a time takes at or after, not target or repo.")
+	}
+	at, err := scheduledTime(until.At, string(until.After), now)
+	if err != nil {
+		return nil, err
+	}
+	return &registry.WaitEvent{Kind: registry.WaitEventTime, Label: "until " + dueText(at), At: at, Deadline: at}, nil
+}
+
 // sharedWaitEvent reads an event that reads the same from any session of the project: a pull request, a release or
 // a condition.
 func (d *Daemon) sharedWaitEvent(ctx context.Context, session *surface.Session, until mcpUntilInput, target string) (*registry.WaitEvent, error) {
@@ -79,11 +101,11 @@ func (d *Daemon) sharedWaitEvent(ctx context.Context, session *surface.Session, 
 	case registry.WaitEventPR:
 		return d.prWaitEvent(ctx, session, target, strings.TrimSpace(until.Repo))
 	case registry.WaitEventRelease:
-		return d.releaseWaitEvent(ctx, session, target, strings.TrimSpace(until.After))
+		return d.releaseWaitEvent(ctx, session, target, strings.TrimSpace(string(until.After)))
 	case registry.WaitEventCondition:
 		return d.conditionWaitEvent(*session, target)
 	}
-	return nil, refuse("invalid", "until.kind "+until.Kind+" is not one a snooze takes: use pr, release, task or condition.")
+	return nil, refuse("invalid", "until.kind "+until.Kind+" is not one a snooze takes: use pr, release, task or condition, or minutes for a time.")
 }
 
 func (d *Daemon) conditionWaitEvent(session surface.Session, target string) (*registry.WaitEvent, error) {
@@ -182,6 +204,9 @@ func (d *Daemon) turnWaitEvent(ctx context.Context, caller *mcpCaller, target st
 	if err != nil {
 		return nil, err
 	}
+	if refusal := d.waitOnOwnHearer(caller, session, remote, target); refusal != nil {
+		return nil, refusal
+	}
 	if remote != nil {
 		return nil, refuse("invalid", fmt.Sprintf("%s runs on another computer, and a wait on a turn reads only sessions on this one: start it as a task and wait on that, or use waitingOn.", target))
 	}
@@ -193,6 +218,32 @@ func (d *Daemon) turnWaitEvent(ctx context.Context, caller *mcpCaller, target st
 		return nil, err
 	}
 	return &registry.WaitEvent{Kind: registry.WaitEventTurn, Label: d.answerTarget(session.ID) + "'s turn", Session: session.ID, CompletedTurn: runtime.CompletedTurnID}, nil
+}
+
+func (d *Daemon) waitOnOwnHearer(caller *mcpCaller, session *surface.Session, remote *targets.Remote, target string) *mcpRefusal {
+	id := ""
+	switch {
+	case remote != nil:
+		id = remote.ID
+	case session != nil:
+		id = session.ID
+	}
+	leads, err := d.loadLeadDirectory()
+	if err != nil || id == "" {
+		return nil
+	}
+	for _, hearer := range leads.hearersOf(caller.session.ID, caller.project) {
+		if bareSessionID(hearer.sessionID) != bareSessionID(id) {
+			continue
+		}
+		return refuse("invalid", fmt.Sprintf("%s is your %s: its messages already wake you, and a wait on its turn would wake you at each of its turns. To hold, end with nothing, or until {kind: \"time\"}.", target, hearer.role))
+	}
+	return nil
+}
+
+func bareSessionID(id string) string {
+	_, raw, _ := hosts.Split(id)
+	return raw
 }
 
 // eventWaitMisses counts, per wait, the sweeps in a row whose read of a pull request's host did not return it.
@@ -351,6 +402,12 @@ func (d *Daemon) sweepEventWaits(now time.Time) {
 		return
 	}
 	for _, end := range waits {
+		if end.Event.Kind == registry.WaitEventTime {
+			if !now.Before(end.Event.At) {
+				d.fireEventWait(end, sleepOverMessage(end, now), now)
+			}
+			continue
+		}
 		if message, happened, err := d.eventHappened(end.SessionID, end.Event); err != nil {
 			d.log.Printf("event wait of %s: %s", d.resolveDisplay(end.SessionID), err)
 			continue
@@ -416,6 +473,14 @@ func (d *Daemon) eventHappened(sessionID string, event *registry.WaitEvent) (str
 		return conditionSignaledMessage(d.resolveDisplay(signal.By), signal), true, nil
 	}
 	return "", false, nil
+}
+
+func sleepOverMessage(end registry.TurnEnd, now time.Time) string {
+	message := fmt.Sprintf("[agenthail] It is %s, the time your last turn slept until.%s", dueText(end.Event.At), lateText(end.Event.At, now))
+	if end.Headline != "" {
+		message += "\nThat turn ended: " + end.Headline
+	}
+	return message
 }
 
 func conditionSignaledMessage(by string, signal registry.ConditionSignal) string {

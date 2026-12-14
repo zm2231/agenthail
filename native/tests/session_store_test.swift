@@ -132,7 +132,17 @@ struct SessionStoreTest {
         var unarchived = detail("W")
         unarchived.archived = false
         check(SessionDisplayKind.label(unarchived.shown(over: archivedRow, host: nil)) == "Idle", "a cached archived row stops reading Archived once its detail says unarchived")
-        for (turn, label) in [(SessionTurnState(state: "waiting_work", reason: "CI"), "Waiting on CI"), (SessionTurnState(state: "done"), "Done"), (SessionTurnState(state: "waiting_work", reason: "PR #7", source: "event"), "Blocked on PR #7"), (SessionTurnState(state: "waiting_work", reason: "@collab", parked: true), "Parked on @collab")] {
+        let sleeping = SessionTurnState(state: "waiting_work", reason: "Back after the release", source: "sleep", until: "2026-12-14T18:47:00Z")
+        let central = TimeZone(identifier: "America/Chicago")!
+        check(SessionDisplayKind.sleepingLabel(sleeping, now: TimestampParser.date("2026-12-14T15:00:00Z")!, zone: central) == "Sleeping until 12:47 PM CST · Back after the release", "a sleeping turn reads its time in the viewer's zone")
+        check(SessionDisplayKind.sleepingLabel(sleeping, now: TimestampParser.date("2026-12-13T15:00:00Z")!, zone: central) == "Sleeping until Mon 12:47 PM CST · Back after the release", "a sleeping turn names the day when it wakes on another")
+        var asleep = detail("W")
+        asleep.turnState = sleeping
+        var exited = asleep.sessionState(open: false)
+        exited.status = "offline"
+        exited.display = try! JSONDecoder().decode(SessionDisplay.self, from: Data(#"{"kind":"idle","label":"Sleeping until 18:47 UTC · Back after the release"}"#.utf8))
+        check(SessionDisplayKind.label(exited).hasPrefix("Sleeping until "), "a sleeping session that exited reads as sleeping, in this device's zone")
+        for (turn, label) in [(SessionTurnState(state: "waiting_work", reason: "CI"), "Waiting on CI"), (SessionTurnState(state: "done"), "Done"), (SessionTurnState(state: "waiting_work", reason: "PR #7", source: "event"), "Waiting for PR #7"), (SessionTurnState(state: "waiting_work", reason: "@collab", parked: true), "Parked on @collab")] {
             var left = archivedRow
             left.turnState = turn
             var back = unarchived
