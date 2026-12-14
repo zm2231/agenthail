@@ -69,10 +69,10 @@ func recentReleaseTags(t *testing.T) []string {
 	t.Helper()
 	out, err := exec.Command("git", "tag", "--merged", "HEAD", "--list", "v*", "--sort=-v:refname").Output()
 	tags := strings.Fields(string(out))
-	if err == nil && len(tags) > 0 {
-		return tags[:min(upgradedReleases, len(tags))]
+	if err == nil && len(tags) >= upgradedReleases {
+		return tags[:upgradedReleases]
 	}
-	why := "no v* release tags reachable from HEAD; fetch them with git fetch --tags"
+	why := fmt.Sprintf("%d of the %d v* release tags this test upgrades from are reachable from HEAD; fetch them with git fetch --tags", len(tags), upgradedReleases)
 	if err != nil {
 		why = fmt.Sprintf("listing release tags: %v", err)
 	}
@@ -96,6 +96,9 @@ func writeReleasedRegistry(t *testing.T, path, dump string) []string {
 		if name, ok := strings.CutPrefix(line, "-- migration "); ok {
 			applied = append(applied, name)
 		}
+	}
+	if len(applied) == 0 {
+		t.Fatal("the release schema records no migrations, so the registry it leaves cannot be rebuilt from it")
 	}
 	byKind := map[string][]string{}
 	for _, block := range strings.Split(strings.TrimSpace(body), ";\n\n") {
