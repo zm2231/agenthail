@@ -22,6 +22,12 @@ func (c *Codex) StartSession(ctx context.Context, options surface.SessionStartOp
 	defer releaseCodexWriteLock(lock)
 	if client, desktopErr := c.openDesktop(ctx); desktopErr == nil {
 		defer client.Close()
+		if managed, err := c.dialManaged(ctx); err == nil {
+			defer managed.Close()
+			if c.desktopShared(ctx, client, managed) {
+				return c.startSessionOnTransport(ctx, managed, options, codexTransportManaged)
+			}
+		}
 		return c.startSessionOnTransport(ctx, client, options, codexTransportDesktop)
 	} else if client, managedErr := c.openManaged(ctx); managedErr == nil {
 		defer client.Close()

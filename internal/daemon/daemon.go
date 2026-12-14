@@ -168,6 +168,7 @@ type Daemon struct {
 	sourceHolds              map[string]map[string]func()
 	dashboard                atomic.Pointer[dashboardServer]
 	voice                    atomic.Pointer[voice.Service]
+	codexForward             atomic.Pointer[codexDesktopForward]
 	voiceGateOff             sync.Map
 	transportResolver        *SessionTransportResolver
 	claudeHost               *claudehost.Manager
@@ -475,6 +476,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	loops.Go(func() { d.sweepUploads(ctx) })
 	loops.Go(func() { d.runActionReceiptPrunes(ctx) })
 	loops.Go(func() { trimCodexRolloutCache(ctx) })
+	loops.Go(func() { d.serveCodexDesktopForward(ctx) })
 	loops.Go(func() { d.sweepSimulatorLeases(ctx) })
 	loops.Go(func() { d.runLimitStops(ctx) })
 	loops.Go(func() { d.runRemoteInboxNotices(ctx) })

@@ -158,7 +158,7 @@ func (c *Codex) unheld(ctx context.Context, runtimes *codexRuntimes, sess *surfa
 	if len(runtimes.loadFailures) > 0 {
 		return false
 	}
-	if c.desktopURL != "" && (runtimes.desktop == nil || runtimes.desktopLoaded == nil || runtimes.desktopLoaded[sess.ID]) {
+	if c.desktopURL != "" && !runtimes.shared && (runtimes.desktop == nil || runtimes.desktopLoaded == nil || runtimes.desktopLoaded[sess.ID]) {
 		return false
 	}
 	if runtimes.managed == nil {

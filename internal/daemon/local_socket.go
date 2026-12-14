@@ -37,6 +37,7 @@ func (d *Daemon) startLocalSocket() (func(), error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/agents", d.localAgentRolesHandler)
 	mux.HandleFunc(daemonapi.IdentitySettingsPath, d.localIdentitySettingsHandler)
+	mux.HandleFunc(daemonapi.CodexDesktopForwardPath, d.localCodexDesktopForwardHandler)
 	server := &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
