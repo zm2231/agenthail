@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"cmp"
 	"context"
 	"os"
 
@@ -65,8 +64,7 @@ func (d *Daemon) takeMovedAccount(ctx context.Context, session *surface.Session,
 }
 
 func (d *Daemon) recordAccountLeftBehind(sessionID string, pin registry.AccountPin, why string) {
-	label := cmp.Or(pin.Label, pin.Account, "the proxy's own pick")
-	_ = d.Registry.RecordHistory(registry.HistoryEntry{Kind: "session-operation", SessionID: sessionID, Result: "left its account " + label + " on the " + pin.Proxy + " proxy: " + why})
+	_ = d.Registry.RecordHistory(registry.AccountLeftBehind(sessionID, pin, why))
 }
 
 func (d *Daemon) claudeRootRouteNamed(choice string) accountRoute {
@@ -81,20 +79,16 @@ func (d *Daemon) claudeRootRouteNamed(choice string) accountRoute {
 }
 
 // finishRootMove marks a session's move to another config root done,
-// forgetting in the same commit its pin to a proxy that root does not run
-// through.
-func (d *Daemon) finishRootMove(moveID, sessionID string, route accountRoute, detail string) error {
+// recording it in the session's history and forgetting its pin to a proxy
+// that root does not run through, all in one commit.
+func (d *Daemon) finishRootMove(moveID, sessionID, root string, route accountRoute, detail string) error {
 	proxy := ""
 	if route.routed() {
 		proxy = route.Proxy.Name
 	}
-	dropped, err := d.Registry.CompleteRootMove(moveID, sessionID, detail, proxy, registry.MovePreparing)
-	if err != nil {
+	if _, err := d.Registry.CompleteRootMove(moveID, sessionID, root, detail, proxy, registry.MovePreparing); err != nil {
 		return err
 	}
 	d.publishMove(sessionID)
-	if dropped != nil {
-		d.recordAccountLeftBehind(sessionID, *dropped, "its config directory no longer runs through that proxy")
-	}
 	return nil
 }

@@ -59,10 +59,15 @@ func moveNodeOn(t *testing.T, host *claudehosttest.Fixture) *moveNode {
 
 func moveNodeThrough(t *testing.T, host *claudehosttest.Fixture, adapter func(*claudesurface.Claude) surface.Surface) *moveNode {
 	t.Helper()
+	return moveNodeAt(t, registrytest.Path(t), host, adapter)
+}
+
+func moveNodeAt(t *testing.T, path string, host *claudehosttest.Fixture, adapter func(*claudesurface.Claude) surface.Surface) *moveNode {
+	t.Helper()
 	allowLoopbackHosts(t)
 	host.Start(t)
 	claude := claudesurface.NewClaude(nil, host.Home)
-	reg, err := registry.Open(registrytest.Path(t))
+	reg, err := registry.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -271,7 +271,7 @@ func (d *Daemon) moveSession(ctx context.Context, request sessionMoveRequest) (r
 		result.MCPServersWithoutCredentials = manifest.ClaudeProject.WithoutCredentials
 	}
 	if err := d.prepareMoveOnHost(ctx, host, manifest); err != nil {
-		_ = d.setMoveOutState(manifest.ID, session.ID, registry.MoveFailed, err.Error(), registry.MovePreparing)
+		_ = d.failMoveOut(manifest.ID, session.ID, err.Error(), registry.MovePreparing)
 		result.Move, _ = d.Registry.SessionMove(manifest.ID)
 		return result, MoveRefusedError{Reason: fmt.Sprintf("%s did not accept the move: %s", host.record.Name, err)}
 	}
@@ -487,20 +487,52 @@ func (d *Daemon) restoreMoveOut(mover surface.SessionMover, moveID, conversation
 		return fmt.Errorf("move %s: put the conversation back: %w", moveID, err)
 	}
 	d.restartMovedJournal(moveID, conversation, nil)
-	if err := d.setMoveOutState(moveID, conversation, registry.MoveFailed, detail, registry.MoveSent, registry.MovePreparing); err != nil {
+	if err := d.failMoveOut(moveID, conversation, detail, registry.MoveSent, registry.MovePreparing); err != nil {
 		return err
 	}
 	d.requestCatalogDiscovery()
 	return nil
 }
 
-// Every change to a move out goes through here, so no row keeps a move that ended.
+// Every change to a move out goes through here or failMoveOut, so no row
+// keeps a move that ended.
 func (d *Daemon) setMoveOutState(id, conversation, state, detail string, from ...string) error {
 	if err := d.Registry.SetMoveState(id, state, detail, from...); err != nil {
 		return err
 	}
 	d.publishMove(conversation)
 	return nil
+}
+
+// failMoveOut ends a move out as failed, with why in the session's history
+// in the same commit.
+func (d *Daemon) failMoveOut(id, conversation, why string, from ...string) error {
+	move, err := d.Registry.SessionMove(id)
+	if err != nil {
+		return err
+	}
+	outcome := registry.HistoryEntry{Kind: "session-operation", SessionID: conversation, Result: "did not move to " + d.moveDestination(move), Error: why}
+	if err := d.Registry.EndMove(id, registry.MoveFailed, why, outcome, from...); err != nil {
+		return err
+	}
+	d.publishMove(conversation)
+	return nil
+}
+
+// moveDestination names where a move out was going: a waiting move's record
+// holds its request, a started one its manifest.
+func (d *Daemon) moveDestination(move registry.SessionMove) string {
+	if move.State == registry.MoveWaiting {
+		waiting, _ := waitingRequestOf(move)
+		return destination(waiting.Host, waiting.Root)
+	}
+	var manifest moveManifest
+	_ = json.Unmarshal(move.Manifest, &manifest)
+	host := ""
+	if move.PeerHost != d.hostIdentity().ID {
+		host = d.hostName(move.PeerHost)
+	}
+	return destination(host, manifest.Root)
 }
 
 func (d *Daemon) publishMove(conversation string) {
@@ -531,7 +563,6 @@ func (d *Daemon) completeMoveOut(ctx context.Context, host *pairedHost, moveID s
 				d.logRuntimeError("move "+moveID+" mirror", err)
 			}
 		}
-		_ = d.Registry.RecordHistory(registry.HistoryEntry{Kind: "session-operation", SessionID: move.Conversation, Result: "moved to " + host.record.Name})
 	}
 	d.invalidateDashboard()
 	d.requestCatalogDiscovery()
@@ -612,7 +643,7 @@ func (d *Daemon) failInterruptedMoves() {
 		}
 		mover := d.moverOf(move)
 		if mover == nil {
-			_ = d.setMoveOutState(move.ID, move.Conversation, registry.MoveFailed, "the daemon stopped before the move was sent", registry.MovePreparing)
+			_ = d.failMoveOut(move.ID, move.Conversation, "the daemon stopped before the move was sent", registry.MovePreparing)
 			continue
 		}
 		if err := d.restoreMoveOut(mover, move.ID, move.Conversation, "the daemon stopped before the move was sent"); err != nil {
@@ -1181,7 +1212,6 @@ func (d *Daemon) apiMoveTransferHandler(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	taken = true
-	_ = d.Registry.RecordHistory(registry.HistoryEntry{Kind: "session-operation", SessionID: session.ID, Result: "moved here from " + requestingHostName(r.Context())})
 	d.takeMovedAccount(ctx, session, manifest.Account)
 	d.invalidateDashboard()
 	d.requestCatalogDiscovery()

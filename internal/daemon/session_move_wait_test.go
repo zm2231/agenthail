@@ -6,14 +6,74 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/zm2231/agenthail/internal/claudehost"
 	"github.com/zm2231/agenthail/internal/registry"
+	"github.com/zm2231/agenthail/internal/registry/registrytest"
+	"github.com/zm2231/agenthail/internal/surface"
+	"github.com/zm2231/agenthail/internal/surface/claudesurface"
 	"github.com/zm2231/agenthail/internal/testkit"
+	sqlite "modernc.org/sqlite"
 )
+
+const historyLag = 300 * time.Millisecond
+
+var (
+	historyLagOnce  sync.Once
+	historyLagPaths sync.Map
+)
+
+// historyLaggingRootMoveNode is a rootMoveNode whose registry holds back,
+// by historyLag, every commit that writes the history without changing a
+// move. A move that records its outcome apart from its state then shows the
+// state with no entry for as long as the lag.
+func historyLaggingRootMoveNode(t *testing.T) (*moveNode, string, string) {
+	t.Helper()
+	historyLagOnce.Do(func() {
+		sqlite.RegisterConnectionHook(func(conn sqlite.ExecQuerierContext, dsn string) error {
+			hooks, ok := conn.(sqlite.HookRegisterer)
+			if _, lag := historyLagPaths.Load(strings.SplitN(dsn, "?", 2)[0]); !lag || !ok {
+				return nil
+			}
+			var history, moves bool
+			hooks.RegisterPreUpdateHook(func(change sqlite.SQLitePreUpdateData) {
+				history = history || change.TableName == "delivery_history"
+				moves = moves || change.TableName == "session_moves"
+			})
+			hooks.RegisterCommitHook(func() int32 {
+				if history && !moves {
+					time.Sleep(historyLag)
+				}
+				history, moves = false, false
+				return 0
+			})
+			hooks.RegisterRollbackHook(func() { history, moves = false, false })
+			return nil
+		})
+	})
+	path := registrytest.Path(t)
+	historyLagPaths.Store(path, true)
+	t.Cleanup(func() { historyLagPaths.Delete(path) })
+	return rootMoveNodeAt(t, path, func(claude *claudesurface.Claude) surface.Surface { return claude })
+}
+
+func historyHas(t *testing.T, node *moveNode, session, result string) bool {
+	t.Helper()
+	history, err := node.reg.ListHistory(50, session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range history {
+		if strings.Contains(entry.Result, result) {
+			return true
+		}
+	}
+	return false
+}
 
 func startBackgroundTask(t *testing.T, node *moveNode, session string, ms int) {
 	t.Helper()
@@ -47,7 +107,7 @@ func waitingMoveOf(t *testing.T, node *moveNode, session string) registry.Sessio
 }
 
 func TestAMoveOfASessionWithABackgroundTaskWaitsInTheDaemonAndRunsWhenTheTaskEnds(t *testing.T) {
-	node, second, _ := rootMoveNode(t)
+	node, second, _ := historyLaggingRootMoveNode(t)
 	session := startMovable(t, node)
 	startBackgroundTask(t, node, session.ID, 4000)
 
@@ -80,13 +140,16 @@ func TestAMoveOfASessionWithABackgroundTaskWaitsInTheDaemonAndRunsWhenTheTaskEnd
 		move, err := node.reg.SessionMove(answer.Move.ID)
 		return err == nil && move.State == registry.MoveDone
 	})
+	if !historyHas(t, node, session.ID, "moved to account work") {
+		t.Fatal("the move shows done before the session's history says it moved")
+	}
 	if moves, _ := node.reg.SessionMoves(false); len(moves) != 1 {
 		t.Fatalf("moves=%+v, want the one waiting move", moves)
 	}
 }
 
 func TestAWaitingMoveEndsAtItsDeadlineOrWhenCancelledAndTheSessionStays(t *testing.T) {
-	node, second, _ := rootMoveNode(t)
+	node, second, _ := historyLaggingRootMoveNode(t)
 	session := startMovable(t, node)
 	startBackgroundTask(t, node, session.ID, 60000)
 

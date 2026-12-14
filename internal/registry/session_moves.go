@@ -265,33 +265,65 @@ func (r *Registry) SetMoveState(id, state, detail string, from ...string) error 
 		return err
 	}
 	defer tx.Rollback()
-	if err := setMoveStateTx(tx, r.now(), id, state, detail, from...); err != nil {
+	if _, err := setMoveStateTx(tx, r.now(), id, state, detail, from...); err != nil {
 		return err
 	}
 	return r.commitMoveIn(tx)
 }
 
-func setMoveStateTx(tx *sql.Tx, now time.Time, id, state, detail string, from ...string) error {
-	var current string
-	err := tx.QueryRow(`SELECT state FROM session_moves WHERE id=?`, id).Scan(&current)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrMoveNotFound
-	}
+// EndMove settles a move as state and records its outcome in the session's
+// history in the same commit, so a reader that sees how the move ended also
+// sees the entry. A move already in state records nothing again.
+func (r *Registry) EndMove(id, state, detail string, outcome HistoryEntry, from ...string) error {
+	tx, err := r.db.Begin()
 	if err != nil {
 		return err
 	}
+	defer tx.Rollback()
+	if err := endMoveTx(tx, r.now(), id, state, detail, outcome, from...); err != nil {
+		return err
+	}
+	return r.commitMoveIn(tx)
+}
+
+func endMoveTx(tx *sql.Tx, now time.Time, id, state, detail string, outcome HistoryEntry, from ...string) error {
+	changed, err := setMoveStateTx(tx, now, id, state, detail, from...)
+	if err != nil || !changed {
+		return err
+	}
+	return recordHistory(tx, outcome)
+}
+
+// hostNameTx names a paired host, or gives its id when it is not paired.
+func hostNameTx(tx *sql.Tx, hostID string) (string, error) {
+	name := hostID
+	if err := tx.QueryRow(`SELECT name FROM hosts WHERE host_id=?`, hostID).Scan(&name); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	return name, nil
+}
+
+func setMoveStateTx(tx *sql.Tx, now time.Time, id, state, detail string, from ...string) (bool, error) {
+	var current string
+	err := tx.QueryRow(`SELECT state FROM session_moves WHERE id=?`, id).Scan(&current)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, ErrMoveNotFound
+	}
+	if err != nil {
+		return false, err
+	}
 	if current == state {
-		return nil
+		return false, nil
 	}
 	allowed := len(from) == 0
 	for _, candidate := range from {
 		allowed = allowed || candidate == current
 	}
 	if !allowed {
-		return MoveConflictError{ID: id, State: current, Want: fmt.Sprint(from)}
+		return false, MoveConflictError{ID: id, State: current, Want: fmt.Sprint(from)}
 	}
 	_, err = tx.Exec(`UPDATE session_moves SET state=?,detail=?,updated_at=?,outcome_unknown_at='' WHERE id=?`, state, detail, formatTimestamp(now), id)
-	return err
+	return err == nil, err
 }
 
 // PrepareMoveIn records a move in as prepared with the manifest the source
@@ -362,7 +394,7 @@ func (r *Registry) AbortMoveIn(id, conversation, sourceHost string) (SessionMove
 	case existing.State == MoveAborted:
 		return existing, nil
 	default:
-		if err := setMoveStateTx(tx, r.now(), id, MoveAborted, "aborted by the source", MovePrepared, MoveReceived); err != nil {
+		if _, err := setMoveStateTx(tx, r.now(), id, MoveAborted, "aborted by the source", MovePrepared, MoveReceived); err != nil {
 			return SessionMove{}, err
 		}
 	}
@@ -453,7 +485,12 @@ func (r *Registry) TakeMovedSession(moveID string, session surface.Session, alia
 			return err
 		}
 	}
-	if err := setMoveStateTx(tx, r.now(), moveID, MoveResumed, "", MoveReceived); err != nil {
+	source, err := hostNameTx(tx, move.PeerHost)
+	if err != nil {
+		return err
+	}
+	arrived := HistoryEntry{Kind: "session-operation", SessionID: session.ID, Result: "moved here from " + source}
+	if err := endMoveTx(tx, r.now(), moveID, MoveResumed, "", arrived, MoveReceived); err != nil {
 		return err
 	}
 	return r.commitMoveIn(tx)
@@ -575,7 +612,12 @@ func (r *Registry) completeMoveOutTx(move SessionMove, items []MovedQueueItem, h
 			return nil, true, nil
 		}
 	}
-	if err := setMoveStateTx(tx, r.now(), move.ID, MoveDone, "", MoveSent); err != nil {
+	target, err := hostNameTx(tx, move.PeerHost)
+	if err != nil {
+		return nil, false, err
+	}
+	outcome := HistoryEntry{Kind: "session-operation", SessionID: move.Conversation, Result: "moved to " + target}
+	if err := endMoveTx(tx, r.now(), move.ID, MoveDone, "", outcome, MoveSent); err != nil {
 		return nil, false, err
 	}
 	if err := cancelTaskTx(tx, move.Conversation, "", r.now()); err != nil {

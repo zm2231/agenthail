@@ -21,7 +21,7 @@ func TestARootMoveKeepsOnlyAPinToTheProxyTheNewRootRunsThrough(t *testing.T) {
 			if err := r.BeginMoveOut("move-1", moveConversation, self, []byte(`{"root":"work"}`), MoveCarry{}, self); err != nil {
 				t.Fatal(err)
 			}
-			dropped, err := r.CompleteRootMove("move-1", moveConversation, "", tc.proxy, MovePreparing)
+			dropped, err := r.CompleteRootMove("move-1", moveConversation, "work", "", tc.proxy, MovePreparing)
 			if err != nil {
 				t.Fatal(err)
 			}
