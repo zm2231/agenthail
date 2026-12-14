@@ -176,7 +176,8 @@ var commandTree = func() map[string]*command {
 		"model":           turnControl,
 		"permission-mode": turnControl,
 		"requests":        turnControl,
-		"answer":          cmd("--request= --reason= --answers= --timeout= --json"),
+		"answer":          cmd("--request= --reason= --answers= --minutes= --until= --timeout= --json"),
+		"signal":          cmd("--project= --timeout= --json"),
 		"ask": cmd("--question=* --multi* --option=* --recommend=* --link=* --item= --default= --default-after= --json --help", subcommands{
 			"list": cmd("--json"), "show": cmd("--json"), "answer": cmd(""), "escalate": cmd(""), "withdraw": cmd(""),
 		}),

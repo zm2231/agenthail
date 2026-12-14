@@ -13,10 +13,11 @@ import (
 
 type mcpSendInput struct {
 	mcpWrite
-	Target  string `json:"target,omitempty" jsonschema:"A session id or @alias. Give exactly one of target or project."`
-	Project string `json:"project,omitempty" jsonschema:"A project name or id, as agenthail_projects lists it, to reach its coordinator (starting its conversation if it has none)."`
-	Message string `json:"message"`
-	Mode    string `json:"mode,omitempty" jsonschema:"queue: a busy session gets it when its turn ends. now: steered into a busy session's turn where possible. Omitted: your identity's send mode if set, else the person's busy-delivery setting."`
+	Target    string `json:"target,omitempty" jsonschema:"A session id or @alias. Give exactly one of target, project or condition."`
+	Project   string `json:"project,omitempty" jsonschema:"A project name or id, as agenthail_projects lists it, to reach its coordinator (starting its conversation if it has none)."`
+	Condition string `json:"condition,omitempty" jsonschema:"A condition's name, such as forge free: signals it once, waking with message every session in your project whose turn waits on it with until."`
+	Message   string `json:"message"`
+	Mode      string `json:"mode,omitempty" jsonschema:"queue: a busy session gets it when its turn ends. now: steered into a busy session's turn where possible. Omitted: your identity's send mode if set, else the person's busy-delivery setting."`
 	mcpAskPerson
 }
 
@@ -28,8 +29,20 @@ func (d *Daemon) mcpSend(ctx context.Context, caller *mcpCaller, input mcpSendIn
 	if input.Mode != "" && input.Mode != registry.SendModeQueue && input.Mode != registry.SendModeNow {
 		return nil, refuse("invalid", "mode is queue or now.")
 	}
-	if (strings.TrimSpace(input.Target) == "") == (strings.TrimSpace(input.Project) == "") {
-		return nil, refuse("invalid", "Give exactly one of target or project.")
+	given := 0
+	for _, field := range []string{input.Target, input.Project, input.Condition} {
+		if strings.TrimSpace(field) != "" {
+			given++
+		}
+	}
+	if given != 1 {
+		return nil, refuse("invalid", "Give exactly one of target, project or condition.")
+	}
+	if strings.TrimSpace(input.Condition) != "" {
+		if input.Mode != "" {
+			return nil, refuse("invalid", "mode is for a message to a session; a condition's signal wakes its waiters at once.")
+		}
+		return d.mcpSignalCondition(ctx, caller, input)
 	}
 	if strings.TrimSpace(input.Project) != "" {
 		busyDelivery, err := d.sendBusyDelivery(caller, input.Mode, true)

@@ -18,7 +18,7 @@ func TestAWaitOnTheLeadStaysWithItWhileItIsBusyOrWaitsOnThePersonUntilItPassesIt
 
 	f.open(t, "lead", "lead-prompt")
 	endTurnAs(t, f, f.lead, "lead", "lead-1", map[string]any{"headline": "Blocked", "waitingOn": "Sign in to the build service"})
-	for _, after := range []time.Duration{0, 3 * time.Hour} {
+	for _, after := range []time.Duration{0, beforeThePerson} {
 		page := f.sweepLeadWaits(t, after)
 		held := false
 		for _, item := range page.LeadHandling {
@@ -36,8 +36,8 @@ func TestAWaitOnTheLeadStaysWithItWhileItIsBusyOrWaitsOnThePersonUntilItPassesIt
 	if pushes.count(turnNeedsYouEvent) != 1 {
 		t.Fatalf("pushes: %d, want only the lead's own wait", pushes.count(turnNeedsYouEvent))
 	}
-	if notices := f.waitNotices(t, "lead"); len(notices) != 2 || !strings.Contains(notices[0], "is waiting on you: Merge the schema change") {
-		t.Fatalf("the lead was not told and reminded once: %q", notices)
+	if notices := f.waitNotices(t, "lead"); len(notices) != 1 || !strings.Contains(notices[0], "is still waiting on you: Merge the schema change") {
+		t.Fatalf("the lead's one notice is not its reminder: %q", notices)
 	}
 
 	request := map[string]any{"requestId": "turn:turn-1", "sessionId": "worker", "decision": "escalate", "message": "only you can merge"}

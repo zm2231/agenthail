@@ -9,14 +9,16 @@ import (
 )
 
 const (
-	WaitEventPR      = "pr"
-	WaitEventRelease = "release"
-	WaitEventTask    = "task"
-	WaitEventTurn    = "turn"
+	WaitEventPR        = "pr"
+	WaitEventRelease   = "release"
+	WaitEventTask      = "task"
+	WaitEventTurn      = "turn"
+	WaitEventCondition = "condition"
 )
 
 // A WaitEvent holds what end_turn read when it began, so the event is judged against that: the release tag then
-// current (Tag), or the last turn the session it waits on had completed (CompletedTurn). Label names it on the row.
+// current (Tag), the last turn the session it waits on had completed (CompletedTurn), or the condition's last signal
+// (Signaled), which a later one passes. Label names it on the row.
 type WaitEvent struct {
 	Kind          string    `json:"kind"`
 	Label         string    `json:"label"`
@@ -28,6 +30,9 @@ type WaitEvent struct {
 	Task          int64     `json:"task,omitempty"`
 	Session       string    `json:"session,omitempty"`
 	CompletedTurn string    `json:"completedTurn,omitempty"`
+	Condition     string    `json:"condition,omitempty"`
+	Project       string    `json:"project,omitempty"`
+	Signaled      time.Time `json:"signaled,omitzero"`
 	Deadline      time.Time `json:"deadline"`
 }
 

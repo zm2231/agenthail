@@ -61,6 +61,8 @@ var notSessionViewInputs = map[string]string{
 	"identity_settings":       "an identity's default send mode, read only when it sends and by agenthail identity",
 	"mcp_remote_epoch":        "a counter of remote credential changes, read only by the remote MCP notifier and verifier",
 	"mcp_event_subscriptions": "a remote identity's webhook subscriptions, read only by the remote MCP event methods and the webhook delivery loop",
+	"turn_waits":              "a wait's reminder schedule and snooze, read only by the wait sweep that notifies its hearer; the session view reads the wait from turn_ends",
+	"conditions":              "a named condition's last signal, read only when a wait on it is checked or set; a wait on it reaches a session view through turn_ends",
 }
 
 // Dropping session_archive or projects from the registry's presentation inputs

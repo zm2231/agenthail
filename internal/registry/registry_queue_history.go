@@ -236,3 +236,22 @@ func (r *Registry) MessagedSince(sessionID string, senders []string, since time.
 		AND kind IN ('queued','transport-accepted','sent','delivered') AND source_session_id IN (?`+strings.Repeat(",?", len(senders)-1)+`))`, args...).Scan(&found)
 	return found == 1, err
 }
+
+// LastMessagedAt is when any of senders last sent the session a message at or after since, to the second history keeps.
+func (r *Registry) LastMessagedAt(sessionID string, senders []string, since time.Time) (time.Time, bool, error) {
+	if len(senders) == 0 {
+		return time.Time{}, false, nil
+	}
+	args := []any{since.UTC().Format(time.DateTime), sessionID}
+	for _, sender := range senders {
+		args = append(args, sender)
+	}
+	var last sql.NullString
+	err := r.read.QueryRow(`SELECT MAX(created_at) FROM delivery_history WHERE created_at>=? AND session_id=?
+		AND kind IN ('queued','transport-accepted','sent','delivered') AND source_session_id IN (?`+strings.Repeat(",?", len(senders)-1)+`)`, args...).Scan(&last)
+	if err != nil || !last.Valid {
+		return time.Time{}, false, err
+	}
+	at, err := time.ParseInLocation(time.DateTime, last.String, time.UTC)
+	return at, err == nil, err
+}

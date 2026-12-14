@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -68,6 +69,9 @@ func (a *App) cmdAnswer(args []string) error {
 		return err
 	}
 	if requestID := flagVal(args, "--request"); strings.HasPrefix(requestID, turnWaitRequestPrefix) {
+		if reply == "snooze" {
+			return a.snoozeWait(ctx, positional[0], requestID, flagVal(args, "--minutes"), flagVal(args, "--until"), hasFlag(args, "--json"))
+		}
 		return a.passOnWait(ctx, positional[0], requestID, reply, flagVal(args, "--reason"), hasFlag(args, "--json"))
 	}
 	state, label, err := a.requestState(ctx, positional[0])
@@ -218,11 +222,16 @@ func (a *App) daemonRequests(ctx context.Context, sessionID, label string) (surf
 }
 
 func (a *App) respond(ctx context.Context, target, requestID string, decision surface.Response) (string, error) {
+	return a.respondWith(ctx, target, requestID, decision, nil)
+}
+
+func (a *App) respondWith(ctx context.Context, target, requestID string, decision surface.Response, extra map[string]any) (string, error) {
 	sess, _, remote, err := a.resolveAnyTarget(ctx, target)
 	if err != nil {
 		return "", err
 	}
 	payload := map[string]any{"action": "respond", "requestId": requestID, "decision": decision}
+	maps.Copy(payload, extra)
 	caller, err := a.requestCaller(ctx)
 	if err != nil {
 		return "", err
@@ -523,9 +532,38 @@ const turnWaitRequestPrefix = "turn:"
 // answer of its own, since the worker reads the answer as a message.
 func (a *App) passOnWait(ctx context.Context, target, requestID, reply, reason string, asJSON bool) error {
 	if reply != "escalate" || strings.TrimSpace(reason) == "" {
-		return fmt.Errorf(`a wait is answered with agenthail send %s "<answer>"; pass it to the person with agenthail answer %s escalate --request %s --reason "<why the person must decide>"`, target, target, requestID)
+		return fmt.Errorf(`a wait is answered with agenthail send %s "<answer>"; hold its reminders with agenthail answer %s snooze --request %s [--minutes N | --until <kind>:<target>]; pass it to the person with agenthail answer %s escalate --request %s --reason "<why the person must decide>"`, target, target, requestID, target, requestID)
 	}
 	outcome, err := a.respond(ctx, target, requestID, surface.Response{Choices: []string{"escalate"}, Message: reason})
+	if err != nil {
+		return err
+	}
+	if asJSON {
+		return emit(map[string]string{"requestId": requestID, "outcome": outcome})
+	}
+	fmt.Printf("%s %s for %s\n", requestID, outcome, target)
+	return nil
+}
+
+// snoozeWait holds a worker's wait's reminders for --minutes, until an event --until names as kind:target (pr:123,
+// release:owner/name, task:7, condition:forge free), or for an hour when neither is given.
+func (a *App) snoozeWait(ctx context.Context, target, requestID, minutes, until string, asJSON bool) error {
+	snooze := map[string]any{}
+	if minutes != "" {
+		count, err := strconv.Atoi(minutes)
+		if err != nil {
+			return fmt.Errorf("--minutes takes a whole number of minutes, not %q", minutes)
+		}
+		snooze["minutes"] = count
+	}
+	if until != "" {
+		kind, event, found := strings.Cut(until, ":")
+		if !found || strings.TrimSpace(kind) == "" {
+			return fmt.Errorf(`--until takes kind:target, such as pr:123 or condition:"forge free", not %q`, until)
+		}
+		snooze["until"] = map[string]any{"kind": strings.TrimSpace(kind), "target": strings.TrimSpace(event)}
+	}
+	outcome, err := a.respondWith(ctx, target, requestID, surface.Response{Choices: []string{"snooze"}}, map[string]any{"waitSnooze": snooze})
 	if err != nil {
 		return err
 	}

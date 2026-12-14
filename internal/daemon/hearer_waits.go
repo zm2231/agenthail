@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,11 +18,15 @@ import (
 
 const turnWaitRequestPrefix = "turn:"
 
-// A worker's wait stays with its hearer, as its asks do: the hearer is told when the wait appears and reminded once after the
-// ask window. The hearer's own state never moves it, since a hearer busy or itself waiting on the person still gets to it.
-// The wait moves to the person only when the hearer passes it on with a reason, or cannot be reached (unreachableHearer);
-// a wait moved because its hearer could not be reached goes back to it once it can be.
+// A worker's wait stays with its hearer, as its asks do: the hearer is told when the wait appears and reminded on a
+// widening schedule while it stays unanswered (advanceTurnWait). The hearer's own state never moves it, since a hearer
+// busy or itself waiting on the person still gets to it. The wait moves to the person when it goes unanswered for
+// turnWaitPersonAfter, when the hearer passes it on with a reason, or when the hearer cannot be reached
+// (unreachableHearer); a wait moved because its hearer could not be reached goes back to it once it can be.
 func (d *Daemon) sweepLeadWaits(ctx context.Context, now time.Time) {
+	if err := d.Registry.PruneTurnWaits(); err != nil {
+		d.log.Printf("worker waits: drop the waits no turn carries: %s", err)
+	}
 	ends, err := d.Registry.CurrentTurnEnds()
 	if err != nil {
 		d.log.Printf("worker waits: read turn ends: %s", err)
@@ -80,7 +85,7 @@ func (d *Daemon) sweepLeadWaits(ctx context.Context, now time.Time) {
 		case explicit && row.EndTurn != nil:
 			wait.since, wait.what = row.EndTurn.EndedAt, row.EndTurn.WaitingOn
 			if state.Parked {
-				wait.toldTurnID, wait.since, wait.parked, wait.answeredBy = row.EndTurn.WaitOrigin, row.EndTurn.WaitSince, true, row.EndTurn.WaitAnsweredBy
+				wait.toldTurnID, wait.since = row.EndTurn.WaitOrigin, row.EndTurn.WaitSince
 			}
 		case !explicit && judged && judgment.TurnID == state.TurnID:
 			wait.since, wait.what = judgment.EndedAt, judgedWords(&judgment)
@@ -93,9 +98,7 @@ func (d *Daemon) sweepLeadWaits(ctx context.Context, now time.Time) {
 			told = leads.waitTargets(row.ID, row.Project, row.EndTurn.WaitingFor)
 		}
 		for _, hearer := range told {
-			for _, key := range turnWaitNoticeKeys(wait.sessionID, wait.toldTurnID, hearer.sessionID) {
-				standing[key] = true
-			}
+			standing[turnWaitNoticeKey(wait.sessionID, wait.toldTurnID, hearer.sessionID)] = true
 		}
 		target, ok, why := d.reachableHearer(told, window, now)
 		if !ok {
@@ -106,38 +109,156 @@ func (d *Daemon) sweepLeadWaits(ctx context.Context, now time.Time) {
 		if state.Source == turnSourceFacts {
 			continue
 		}
-		// A parked wait was carried on by a turn its hearer may have started by answering: once the hearer has messaged
-		// the worker since the wait first ended, it is neither told again, though that answer withdrew its notice, nor reminded.
-		if wait.parked && d.turnWaitAnswered(wait, target) {
-			continue
+		if !d.advanceTurnWait(wait, target, told, now) && !named {
+			d.escalateTurnWait(wait, target.label()+" could not be told", told, now)
 		}
-		if !d.tellTurnWaitHearer(wait, target, false) {
-			if !named {
-				d.escalateTurnWait(wait, target.label()+" could not be told", told, now)
-			}
-			continue
-		}
-		d.remindTurnWait(wait, target, window, now)
 	}
 	d.withdrawLapsedTurnWaitNotices(standing)
 }
 
+// turnWaitGaps are the minutes from a wait's last notice, or the hearer's answer if later, to its next reminder: each
+// reminder waits longer than the last, and the last gap repeats. A hearer's answer keeps the step it reached.
+var turnWaitGaps = []time.Duration{5 * time.Minute, 15 * time.Minute, 30 * time.Minute, 60 * time.Minute}
+
+// turnWaitPersonAfter is how long a wait may go with no word from its hearer, nor a snooze, before it reaches the person.
+const turnWaitPersonAfter = 2 * time.Hour
+
+func turnWaitGap(step int) time.Duration {
+	return turnWaitGaps[min(step, len(turnWaitGaps)-1)]
+}
+
+// advanceTurnWait tells the hearer of a wait it has not been told of, records its answers, holds the wait while it is
+// snoozed and reminds the hearer at once when the snooze ends, reminds it on the widening schedule, and moves a wait
+// unanswered for turnWaitPersonAfter to the person. It reports false only when a notice could not be queued.
+func (d *Daemon) advanceTurnWait(wait turnWait, hearer leadRef, told []leadRef, now time.Time) bool {
+	state, err := d.Registry.OpenTurnWait(wait.sessionID, wait.toldTurnID, wait.since)
+	if err != nil {
+		d.log.Printf("worker waits: read the wait of %s: %s", d.resolveDisplay(wait.sessionID), err)
+		return true
+	}
+	if at, answered := d.turnWaitAnswer(wait, told, state); answered {
+		if err := d.Registry.MarkTurnWaitAnswered(wait.sessionID, wait.toldTurnID, at); err != nil {
+			d.log.Printf("worker waits: record that %s was answered: %s", d.resolveDisplay(wait.sessionID), err)
+			return true
+		}
+		d.withdrawTurnWaitNotices(wait, told)
+		if state, err = d.Registry.OpenTurnWait(wait.sessionID, wait.toldTurnID, wait.since); err != nil {
+			return true
+		}
+	}
+	if state.Snoozed() {
+		if !d.turnWaitSnoozeEnds(state, now) {
+			return true
+		}
+		ended, err := d.Registry.EndTurnWaitSnooze(wait.sessionID, wait.toldTurnID, state.SnoozedAt, now)
+		if err != nil || !ended {
+			return true
+		}
+		state.ToldAt, state.QuietSince, state.Step = time.Time{}, now, 0
+	}
+	if state.ToldAt.IsZero() || state.ToldTo != hearer.sessionID {
+		return d.tellTurnWait(wait, hearer, told, state, now, false)
+	}
+	if !now.Before(state.QuietSince.Add(turnWaitPersonAfter)) {
+		d.escalateTurnWait(wait, fmt.Sprintf("%s has not answered in %s", hearer.label(), hoursText(int(turnWaitPersonAfter.Hours()))), told, now)
+		return true
+	}
+	if now.Before(later(state.QuietSince, state.ToldAt).Add(turnWaitGap(state.Step))) {
+		return true
+	}
+	return d.tellTurnWait(wait, hearer, told, state, now, true)
+}
+
+func later(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
+}
+
+// tellTurnWait queues the one notice of the wait that stands, withdrawing any earlier one not yet delivered.
+func (d *Daemon) tellTurnWait(wait turnWait, hearer leadRef, told []leadRef, state registry.TurnWait, now time.Time, scheduled bool) bool {
+	key, numbered := d.turnWaitNoticeKeyFor(wait, hearer, state)
+	d.withdrawTurnWaitNotices(wait, told)
+	if !d.tellTurnWaitHearer(wait, hearer, key, state.ToldTo == hearer.sessionID) {
+		return false
+	}
+	if err := d.Registry.MarkTurnWaitTold(wait.sessionID, wait.toldTurnID, hearer.sessionID, now, numbered, scheduled); err != nil {
+		d.log.Printf("worker waits: record the notice of %s: %s", d.resolveDisplay(wait.sessionID), err)
+	}
+	return true
+}
+
+// turnWaitNoticeKeyFor is the key of the wait's next notice to hearer: its first, or one numbered after it. A notice
+// reads as a reminder only to a hearer already told of the wait since it last started over.
+func (d *Daemon) turnWaitNoticeKeyFor(wait turnWait, hearer leadRef, state registry.TurnWait) (string, bool) {
+	base := turnWaitNoticeKey(wait.sessionID, wait.toldTurnID, hearer.sessionID)
+	if used, err := d.Registry.DeliveryKeyUsed(base); err == nil && !used {
+		return base, false
+	}
+	return fmt.Sprintf("%s-again-%d", base, state.Reminders+1), true
+}
+
+// turnWaitAnswer is the newest message any of the wait's hearers sent the worker since the wait began, when it is newer
+// than the last one recorded.
+func (d *Daemon) turnWaitAnswer(wait turnWait, told []leadRef, state registry.TurnWait) (time.Time, bool) {
+	var senders []string
+	for _, hearer := range told {
+		senders = append(senders, hearer.sessionID)
+		if public := d.publicSessionID(hearer.sessionID); public != hearer.sessionID {
+			senders = append(senders, public)
+		}
+	}
+	at, found, err := d.Registry.LastMessagedAt(wait.sessionID, senders, wait.since)
+	if err != nil {
+		d.log.Printf("worker waits: read whether %s was answered: %s", d.resolveDisplay(wait.sessionID), err)
+		return time.Time{}, false
+	}
+	return at, found && at.After(state.AnsweredAt)
+}
+
+func (d *Daemon) withdrawTurnWaitNotices(wait turnWait, told []leadRef) {
+	for _, hearer := range told {
+		base := turnWaitNoticeKey(wait.sessionID, wait.toldTurnID, hearer.sessionID)
+		keys, err := d.Registry.PendingKeysWithPrefix(base)
+		if err != nil {
+			d.log.Printf("worker waits: read the notices of %s: %s", d.resolveDisplay(wait.sessionID), err)
+			continue
+		}
+		for _, key := range keys {
+			if !turnWaitKeyOf(key, base) {
+				continue
+			}
+			if _, err := d.Registry.CancelPendingByKey(key); err != nil {
+				d.log.Printf("worker waits: withdraw the notice %s: %s", key, err)
+			}
+		}
+	}
+}
+
+// turnWaitKeyOf says whether key is one of the notices of the wait whose first notice is base.
+func turnWaitKeyOf(key, base string) bool {
+	return key == base || strings.HasPrefix(key, base+"-again-")
+}
+
 // standRunOnWait keeps the notices of a wait standing while its worker runs the turn after the one that ended with it,
-// as a worker held to a goal does at once: that turn may carry the wait on. A hearer that has answered the worker since
-// the wait began has its notice withdrawn.
+// as a worker held to a goal does at once: that turn may carry the wait on. A wait whose hearers have answered the
+// worker since the last answer recorded has its notices withdrawn.
 func (d *Daemon) standRunOnWait(row dashboardSession, end registry.TurnEnd, leads leadDirectory, standing map[string]bool) {
 	told := leads.hearersOf(row.ID, row.Project)
 	if end.WaitingFor != "" {
 		told = leads.waitTargets(row.ID, row.Project, end.WaitingFor)
 	}
-	wait := turnWait{sessionID: row.ID, toldTurnID: end.WaitOrigin, parked: true, since: end.WaitSince, answeredBy: end.WaitAnsweredBy}
+	wait := turnWait{sessionID: row.ID, toldTurnID: end.WaitOrigin, since: end.WaitSince}
+	state, found, err := d.Registry.TurnWait(wait.sessionID, wait.toldTurnID)
+	if err != nil {
+		d.log.Printf("worker waits: read the wait of %s: %s", d.resolveDisplay(wait.sessionID), err)
+	}
+	if _, answered := d.turnWaitAnswer(wait, told, state); answered && found {
+		return
+	}
 	for _, hearer := range told {
-		if d.turnWaitAnswered(wait, hearer) {
-			continue
-		}
-		for _, key := range turnWaitNoticeKeys(wait.sessionID, wait.toldTurnID, hearer.sessionID) {
-			standing[key] = true
-		}
+		standing[turnWaitNoticeKey(wait.sessionID, wait.toldTurnID, hearer.sessionID)] = true
 	}
 }
 
@@ -179,6 +300,13 @@ func (d *Daemon) returnUnreachedWait(row dashboardSession, judgments map[string]
 		return
 	}
 	if returned {
+		origin := state.TurnID
+		if explicit && row.EndTurn.repeated() {
+			origin = row.EndTurn.WaitOrigin
+		}
+		if err := d.Registry.RestartTurnWait(row.ID, origin, now); err != nil {
+			d.log.Printf("worker waits: start the returned wait of %s over: %s", d.resolveDisplay(row.ID), err)
+		}
 		d.requestCatalogDiscovery()
 		d.publishEvent("state.changed", row.ID, map[string]string{"source": "lead-wait-returned"})
 	}
@@ -197,38 +325,6 @@ func (d *Daemon) reachableHearer(hearers []leadRef, window time.Duration, now ti
 		why = hearers[0].label() + why
 	}
 	return target, ok, why
-}
-
-// A wait still open after the window reminds its hearer once.
-func (d *Daemon) remindTurnWait(wait turnWait, hearer leadRef, window time.Duration, now time.Time) {
-	if now.Sub(wait.since) >= window {
-		d.tellTurnWaitHearer(wait, hearer, true)
-	}
-}
-
-// The answer is read from delivery history, which keeps only recent deliveries, so it is recorded on the wait as soon
-// as a sweep sees it and carried on with the wait from then.
-func (d *Daemon) turnWaitAnswered(wait turnWait, hearer leadRef) bool {
-	senders := []string{hearer.sessionID}
-	if public := d.publicSessionID(hearer.sessionID); public != hearer.sessionID {
-		senders = append(senders, public)
-	}
-	for _, sender := range senders {
-		if slices.Contains(wait.answeredBy, sender) {
-			return true
-		}
-	}
-	answered, err := d.Registry.MessagedSince(wait.sessionID, senders, wait.since)
-	if err != nil {
-		d.log.Printf("worker waits: read whether %s answered %s: %s", d.resolveDisplay(hearer.sessionID), d.resolveDisplay(wait.sessionID), err)
-		return true
-	}
-	if answered {
-		if err := d.Registry.MarkWaitAnswered(wait.sessionID, wait.toldTurnID, hearer.sessionID); err != nil {
-			d.log.Printf("worker waits: record that %s answered %s: %s", d.resolveDisplay(hearer.sessionID), d.resolveDisplay(wait.sessionID), err)
-		}
-	}
-	return answered
 }
 
 const (
@@ -290,12 +386,10 @@ func (d *Daemon) unreachableHearer(sessionID string, window time.Duration, now t
 	return hearerSilent + last.UTC().Format("15:04 UTC on Jan 2")
 }
 
-// A parked wait's hearer was told of it under the turn that first ended with it, toldTurnID; any other wait's is its own.
+// A carried-on wait's hearer was told of it under the turn that first ended with it, toldTurnID; any other wait's is its own.
 type turnWait struct {
 	sessionID, turnID string
 	toldTurnID        string
-	parked            bool
-	answeredBy        []string
 	explicit          bool
 	judgment          registry.TurnJudgment
 	since             time.Time
@@ -337,7 +431,7 @@ func (d *Daemon) withdrawLapsedTurnWaitNotices(standing map[string]bool) {
 		return
 	}
 	for _, key := range keys {
-		if standing[key] {
+		if turnWaitKeyStands(key, standing) {
 			continue
 		}
 		if _, err := d.Registry.CancelPendingByKey(key); err != nil {
@@ -348,46 +442,30 @@ func (d *Daemon) withdrawLapsedTurnWaitNotices(standing map[string]bool) {
 
 const turnWaitNoticePrefix = "turn-wait-"
 
-func turnWaitNoticeKey(sessionID, turnID, hearerID string, again bool) string {
-	key := turnWaitNoticePrefix + sessionID + "-" + turnID + "-" + hearerID
-	if again {
-		key += "-again"
+// turnWaitNoticeKey is the key of the first notice to hearerID of the wait that began with turnID; each reminder adds a
+// suffix to it.
+func turnWaitNoticeKey(sessionID, turnID, hearerID string) string {
+	return turnWaitNoticePrefix + sessionID + "-" + turnID + "-" + hearerID
+}
+
+func turnWaitKeyStands(key string, standing map[string]bool) bool {
+	for base := range standing {
+		if turnWaitKeyOf(key, base) {
+			return true
+		}
 	}
-	return key
+	return false
 }
 
-// A first notice withdrawn before it was delivered, as when its wait moved to the person, told no one, so a wait back
-// with its hearer is told once more under its own key.
-func turnWaitRetoldKey(sessionID, turnID, hearerID string) string {
-	return turnWaitNoticeKey(sessionID, turnID, hearerID, false) + "-retold"
-}
-
-func turnWaitNoticeKeys(sessionID, turnID, hearerID string) []string {
-	return []string{turnWaitNoticeKey(sessionID, turnID, hearerID, false), turnWaitRetoldKey(sessionID, turnID, hearerID), turnWaitNoticeKey(sessionID, turnID, hearerID, true)}
-}
-
-// tellTurnWaitHearer queues the hearer's notice once per wait, hearer and reminder; it reports false only when it could not be queued.
-func (d *Daemon) tellTurnWaitHearer(wait turnWait, hearer leadRef, again bool) bool {
+// tellTurnWaitHearer queues the hearer's notice under key; it reports false only when it could not be queued.
+func (d *Daemon) tellTurnWaitHearer(wait turnWait, hearer leadRef, key string, again bool) bool {
 	target, mcp := d.askAddress(wait.sessionID, hearer.sessionID)
 	message := turnWaitNotice(d.resolveDisplay(wait.sessionID), target, wait.turnID, wait.what, mcp, again)
-	key := turnWaitNoticeKey(wait.sessionID, wait.toldTurnID, hearer.sessionID, again)
-	if !again && d.noticeWithdrawn(key) {
-		key = turnWaitRetoldKey(wait.sessionID, wait.toldTurnID, hearer.sessionID)
-	}
 	if _, err := d.sendNotice(noticeRecipient{sessionID: hearer.sessionID, role: "lead"}, message, key); err != nil {
 		d.log.Printf("worker waits: tell %s that %s is waiting: %s", d.resolveDisplay(hearer.sessionID), d.resolveDisplay(wait.sessionID), err)
 		return false
 	}
 	return true
-}
-
-func (d *Daemon) noticeWithdrawn(key string) bool {
-	used, err := d.Registry.DeliveryKeyUsed(key)
-	if err != nil || !used {
-		return false
-	}
-	stands, err := d.Registry.DeliveryKeyStands(key)
-	return err == nil && !stands
 }
 
 func turnWaitNotice(name, target, turnID, what string, mcp, again bool) string {
@@ -396,12 +474,14 @@ func turnWaitNotice(name, target, turnID, what string, mcp, again bool) string {
 		header = fmt.Sprintf("[agenthail] Reminder: %s is still waiting on you: %s", name, what)
 	}
 	answer := fmt.Sprintf(`agenthail send %s "<your answer>"`, target)
+	snooze := fmt.Sprintf(`agenthail answer %s snooze --request %s%s [--minutes N | --until condition:"<name>"]`, target, turnWaitRequestPrefix, turnID)
 	pass := fmt.Sprintf(`agenthail answer %s escalate --request %s%s --reason "<why the person must decide>"`, target, turnWaitRequestPrefix, turnID)
 	if mcp {
 		answer = fmt.Sprintf(`agenthail_send {"target":%q,"message":"<your answer>"}`, target)
+		snooze = fmt.Sprintf(`agenthail_answer {"requestId":%q,"sessionId":%q,"decision":"snooze","minutes":N}, or "until":{...} for an event`, turnWaitRequestPrefix+turnID, target)
 		pass = fmt.Sprintf(`agenthail_answer {"requestId":%q,"sessionId":%q,"decision":"escalate","message":"<why the person must decide>"}`, turnWaitRequestPrefix+turnID, target)
 	}
-	return fmt.Sprintf("%s\nAnswer it: %s. Its next turn clears the wait.\nOnly if the person must decide, pass it to them, saying why: %s", header, answer, pass)
+	return fmt.Sprintf("%s\nAnswer it: %s. Its next turn clears the wait.\nNot yet? Snooze it, with no minutes for \"I'll answer\" (60): %s\nOnly if the person must decide, pass it to them, saying why: %s", header, answer, snooze, pass)
 }
 
 func (d *Daemon) escalateTurnWait(wait turnWait, note string, told []leadRef, now time.Time) bool {
@@ -419,13 +499,7 @@ func (d *Daemon) escalateTurnWait(wait turnWait, note string, told []leadRef, no
 	if !moved {
 		return false
 	}
-	for _, hearer := range told {
-		for _, key := range turnWaitNoticeKeys(wait.sessionID, wait.toldTurnID, hearer.sessionID) {
-			if _, err := d.Registry.CancelPendingByKey(key); err != nil {
-				d.log.Printf("worker waits: withdraw the notice of %s turn %s: %s", d.resolveDisplay(wait.sessionID), wait.turnID, err)
-			}
-		}
-	}
+	d.withdrawTurnWaitNotices(wait, told)
 	d.requestCatalogDiscovery()
 	d.publishEvent("state.changed", wait.sessionID, map[string]string{"source": "lead-wait-escalated"})
 	if wait.explicit {
@@ -443,16 +517,51 @@ func (d *Daemon) escalateTurnWait(wait turnWait, note string, told []leadRef, no
 	return true
 }
 
-// passOnTurnWait is a hearer handing a worker's wait to the person, with its reason; only a hearer still running may.
-func (d *Daemon) passOnTurnWait(session *surface.Session, requestID string, response surface.Response, p principal, source string) (actionResult, error) {
-	turnID := strings.TrimPrefix(requestID, turnWaitRequestPrefix)
-	if !slices.Equal(response.Choices, []string{askEscalate}) {
-		return actionResult{}, invalidRequest("answer a wait by sending the session a message; escalate, with a reason, passes it to the person")
+const waitSnoozeChoice = "snooze"
+
+// waitSnoozeRequest holds a wait's reminders for minutes, or until an event. With neither, the hearer says it will
+// answer, and is reminded after waitSnoozeDefault.
+type waitSnoozeRequest struct {
+	Minutes int            `json:"minutes,omitempty"`
+	Until   *mcpUntilInput `json:"until,omitempty"`
+}
+
+const (
+	waitSnoozeDefault      = 60 * time.Minute
+	waitSnoozeLeastMinutes = 5
+	waitSnoozeMostMinutes  = 24 * 60
+)
+
+// answerTurnWait is a hearer acting on a worker's wait without answering it: snoozing its reminders, or passing it to
+// the person with its reason. Only a hearer still running may.
+func (d *Daemon) answerTurnWait(ctx context.Context, session *surface.Session, requestID string, request dashboardActionRequest, p principal) (actionResult, error) {
+	choices := request.Decision.Choices
+	snooze := slices.Equal(choices, []string{waitSnoozeChoice})
+	if !snooze && !slices.Equal(choices, []string{askEscalate}) {
+		return actionResult{}, invalidRequest("answer a wait by sending the session a message; snooze holds its reminders; escalate, with a reason, passes it to the person")
 	}
-	reason := oneLine(response.Message)
-	if reason == "" {
+	if !snooze && request.WaitSnooze != nil {
+		return actionResult{}, invalidRequest("minutes and until go with decision snooze")
+	}
+	reason := oneLine(request.Decision.Message)
+	if !snooze && reason == "" {
 		return actionResult{}, invalidRequest("say in message why the person must decide")
 	}
+	wait, hearer, told, err := d.heardWait(session, strings.TrimPrefix(requestID, turnWaitRequestPrefix), p, request.SourceSessionID)
+	if err != nil {
+		return actionResult{}, err
+	}
+	if snooze {
+		return d.snoozeTurnWait(ctx, session, requestID, wait, hearer, told, request.WaitSnooze)
+	}
+	if !d.escalateTurnWait(wait, hearer.label()+": "+reason, told, time.Now()) {
+		return actionResult{}, staleRequest()
+	}
+	return actionOK(map[string]any{"ok": true, "result": map[string]any{"requestId": requestID, "outcome": "escalated", "routedTo": registry.AskToPerson}}), nil
+}
+
+// heardWait is the wait the worker's turn turnID stands on, and the hearer p that acts on it.
+func (d *Daemon) heardWait(session *surface.Session, turnID string, p principal, source string) (turnWait, leadRef, []leadRef, error) {
 	by := ""
 	switch {
 	case p.Kind == principalHost && source != "":
@@ -460,45 +569,121 @@ func (d *Daemon) passOnTurnWait(session *surface.Session, requestID string, resp
 	case p.Kind == principalSession && !p.ForPerson:
 		by = p.Claimed
 	default:
-		return actionResult{}, invalidRequest("the person answers a wait in the session; only its hearer passes it on")
+		return turnWait{}, leadRef{}, nil, invalidRequest("the person answers a wait in the session; only its hearer snoozes it or passes it on")
 	}
 	project, err := d.sessionProject(*session)
 	if err != nil {
-		return actionResult{}, actionFailed(http.StatusInternalServerError, "registry_error", err.Error())
+		return turnWait{}, leadRef{}, nil, actionFailed(http.StatusInternalServerError, "registry_error", err.Error())
 	}
 	leads, err := d.loadLeadDirectory()
 	if err != nil {
-		return actionResult{}, actionFailed(http.StatusInternalServerError, "registry_error", err.Error())
+		return turnWait{}, leadRef{}, nil, actionFailed(http.StatusInternalServerError, "registry_error", err.Error())
 	}
 	told := leads.hearersOf(session.ID, project)
 	wait := turnWait{sessionID: session.ID, turnID: turnID, toldTurnID: turnID, explicit: true}
 	end, found, err := d.Registry.CompletedTurnEnd(session.ID, turnID)
 	if err != nil {
-		return actionResult{}, actionFailed(http.StatusInternalServerError, "registry_error", err.Error())
+		return turnWait{}, leadRef{}, nil, actionFailed(http.StatusInternalServerError, "registry_error", err.Error())
 	}
 	if found && end.WaitingOn != "" && end.WaitingFor != "" {
 		told = leads.waitTargets(session.ID, project, end.WaitingFor)
 	}
-	if found && end.WaitOrigin != "" {
-		wait.toldTurnID = end.WaitOrigin
+	if found && end.WaitingOn != "" {
+		wait.toldTurnID, wait.since, wait.what = end.WaitOrigin, end.WaitSince, end.WaitingOn
 	}
 	hearer, ok := firstActing(told, func(id string) bool { return id == by && !d.coordinator().Archived(id) })
 	if !ok {
-		return actionResult{}, actionFailed(http.StatusForbidden, "forbidden", "this wait is not yours to pass on")
+		return turnWait{}, leadRef{}, nil, actionFailed(http.StatusForbidden, "forbidden", "this wait is not yours to act on")
 	}
 	if !found || end.WaitingOn == "" {
 		judgments, err := d.Registry.CurrentTurnJudgments()
 		if err != nil {
-			return actionResult{}, actionFailed(http.StatusInternalServerError, "registry_error", err.Error())
+			return turnWait{}, leadRef{}, nil, actionFailed(http.StatusInternalServerError, "registry_error", err.Error())
 		}
 		judgment, judged := judgments[session.ID]
 		if !judged || judgment.TurnID != turnID {
-			return actionResult{}, staleRequest()
+			return turnWait{}, leadRef{}, nil, staleRequest()
 		}
-		wait.explicit, wait.judgment = false, judgment
+		wait.explicit, wait.judgment, wait.since, wait.what = false, judgment, judgment.EndedAt, judgedWords(&judgment)
 	}
-	if !d.escalateTurnWait(wait, hearer.label()+": "+reason, told, time.Now()) {
+	return wait, hearer, told, nil
+}
+
+func (d *Daemon) snoozeTurnWait(ctx context.Context, session *surface.Session, requestID string, wait turnWait, hearer leadRef, told []leadRef, request *waitSnoozeRequest) (actionResult, error) {
+	if request == nil {
+		request = &waitSnoozeRequest{}
+	}
+	now := time.Now()
+	until := now.Add(waitSnoozeDefault)
+	var event *registry.WaitEvent
+	switch {
+	case request.Minutes != 0 && request.Until != nil:
+		return actionResult{}, invalidRequest("snooze for minutes or until an event, not both")
+	case request.Minutes != 0:
+		if request.Minutes < waitSnoozeLeastMinutes || request.Minutes > waitSnoozeMostMinutes {
+			return actionResult{}, invalidRequest(fmt.Sprintf("minutes is %d to %d", waitSnoozeLeastMinutes, waitSnoozeMostMinutes))
+		}
+		until = now.Add(time.Duration(request.Minutes) * time.Minute)
+	case request.Until != nil:
+		read, err := d.untilEvent(*request.Until, now, func(kind, target string) (*registry.WaitEvent, error) {
+			if kind == registry.WaitEventTask {
+				return d.snoozeTaskEvent(target)
+			}
+			return d.sharedWaitEvent(ctx, session, *request.Until, target)
+		})
+		if err != nil {
+			return actionResult{}, invalidRequest(err.Error())
+		}
+		event, until = read, read.Deadline
+	}
+	if _, err := d.Registry.OpenTurnWait(wait.sessionID, wait.toldTurnID, wait.since); err != nil {
+		return actionResult{}, actionFailed(http.StatusInternalServerError, "registry_error", err.Error())
+	}
+	snoozed, err := d.Registry.SnoozeTurnWait(wait.sessionID, wait.toldTurnID, hearer.sessionID, until, event, now)
+	if err != nil {
+		return actionResult{}, actionFailed(http.StatusInternalServerError, "registry_error", err.Error())
+	}
+	if !snoozed {
 		return actionResult{}, staleRequest()
 	}
-	return actionOK(map[string]any{"ok": true, "result": map[string]any{"requestId": requestID, "outcome": "escalated", "routedTo": registry.AskToPerson}}), nil
+	d.withdrawTurnWaitNotices(wait, told)
+	result := map[string]any{"requestId": requestID, "outcome": "snoozed", "until": until.UTC().Format(time.RFC3339)}
+	if event != nil {
+		result["event"] = event.Label
+	}
+	return actionOK(map[string]any{"ok": true, "result": result}), nil
+}
+
+func (d *Daemon) snoozeTaskEvent(target string) (*registry.WaitEvent, error) {
+	id, err := strconv.ParseInt(strings.TrimPrefix(target, "#"), 10, 64)
+	if err != nil || id < 1 {
+		return nil, refuse("invalid", "until.target for a task is its taskId.")
+	}
+	task, found, err := d.Registry.TaskByID(id)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, refuse("not_found", fmt.Sprintf("No task %d on the computer the waiting session runs on.", id))
+	}
+	if task.State != registry.TaskRunning {
+		return nil, refuse("invalid", fmt.Sprintf("Task %d is already %s: nothing to snooze until.", id, task.State))
+	}
+	return &registry.WaitEvent{Kind: registry.WaitEventTask, Label: fmt.Sprintf("task %d", id), Task: id, Session: task.Child}, nil
+}
+
+// turnWaitSnoozeEnds says whether a snoozed wait's snooze is over: its time came, or the event it was snoozed until
+// happened or ran out. A pull request or release is read by the pull request watcher, which ends the snooze itself.
+func (d *Daemon) turnWaitSnoozeEnds(state registry.TurnWait, now time.Time) bool {
+	if !state.SnoozedUntil.IsZero() && !now.Before(state.SnoozedUntil) {
+		return true
+	}
+	if state.SnoozeEvent == nil {
+		return false
+	}
+	_, happened, err := d.eventHappened("", state.SnoozeEvent)
+	if err != nil {
+		d.log.Printf("worker waits: read the event %s of %s was snoozed until: %s", state.SnoozeEvent.Label, d.resolveDisplay(state.SessionID), err)
+	}
+	return happened
 }

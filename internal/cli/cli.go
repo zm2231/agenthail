@@ -179,6 +179,8 @@ func (a *App) Run(args []string) (err error) {
 		return a.cmdSearch(rest)
 	case "send":
 		return a.cmdSend(rest)
+	case "signal":
+		return a.cmdSignal(rest)
 	case "reply":
 		return a.cmdReply(rest)
 	case "last", "tail":

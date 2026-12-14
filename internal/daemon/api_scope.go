@@ -178,6 +178,22 @@ func (d *Daemon) agentScope(r *http.Request, caller *mcpCaller, request daemonap
 			return daemonapi.ScopeReply{}, refuse("not_found", err.Error())
 		}
 		return daemonapi.ScopeReply{ProjectID: project.ID}, nil
+	case conditionSignalAction:
+		own := d.sourceProjectID(caller.session.ID)
+		if strings.TrimSpace(request.Project) == "" {
+			if own == "" {
+				return daemonapi.ScopeReply{}, refuse("invalid", "A condition is signaled within a project, and this session is in none.")
+			}
+			return daemonapi.ScopeReply{ProjectID: own}, nil
+		}
+		project, err := broadcast.FindProject(d.Registry, request.Project)
+		if err != nil {
+			return daemonapi.ScopeReply{}, refuse("not_found", err.Error())
+		}
+		if project.ID != own && !caller.has("control.all") {
+			return daemonapi.ScopeReply{}, scopeRefusal("project:"+project.ID, "different_project", "You may signal only your own project's conditions.")
+		}
+		return daemonapi.ScopeReply{ProjectID: project.ID}, nil
 	case "channel-send":
 		if target, err := broadcast.Resolve(d.Registry, d.localChannelRef(request.Channel)); err == nil && target.ProjectID != "" {
 			if refusal := mcpProjectPostScope(caller, target); refusal != nil {

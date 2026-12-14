@@ -74,6 +74,7 @@ var actionScopes = map[string]actionScope{
 	"queue-cancel": scopeQueued,
 
 	"channel-deliver":   scopeProject,
+	"condition-signal":  scopeProject,
 	"coordinator-brief": scopeProject,
 	"coordinator-clear": scopeProject,
 	"coordinator-new":   scopeProject,

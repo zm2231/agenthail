@@ -14,11 +14,12 @@ import (
 	"github.com/zm2231/agenthail/internal/github"
 	"github.com/zm2231/agenthail/internal/hosts"
 	"github.com/zm2231/agenthail/internal/registry"
+	"github.com/zm2231/agenthail/internal/surface"
 )
 
 type mcpUntilInput struct {
-	Kind   string `json:"kind" jsonschema:"pr (merged or closed), release (next one published), task (settled) or turn (a session's next turn ends)."`
-	Target string `json:"target,omitempty" jsonschema:"pr: number or URL. release: owner/name, default your repo. task: taskId. turn: @alias or id."`
+	Kind   string `json:"kind" jsonschema:"pr (merged or closed), release (next one published), task (settled), turn (a session's next turn ends; not someone's word) or condition (signaled by name)."`
+	Target string `json:"target,omitempty" jsonschema:"pr: number or URL. release: owner/name, default your repo. task: taskId. turn: @alias or id. condition: its name."`
 	Repo   string `json:"repo,omitempty" jsonschema:"pr: owner/name, outside your repo."`
 	After  string `json:"after,omitempty" jsonschema:"release: the tag you have; default the latest now."`
 	Hours  int    `json:"hours,omitempty" jsonschema:"Give up after: 1 to 168, default 24."`
@@ -32,6 +33,19 @@ const (
 )
 
 func (d *Daemon) waitEventFor(ctx context.Context, caller *mcpCaller, until mcpUntilInput, now time.Time) (*registry.WaitEvent, error) {
+	return d.untilEvent(until, now, func(kind, target string) (*registry.WaitEvent, error) {
+		switch kind {
+		case registry.WaitEventTask:
+			return d.taskWaitEvent(caller, target)
+		case registry.WaitEventTurn:
+			return d.turnWaitEvent(ctx, caller, target)
+		}
+		return d.sharedWaitEvent(ctx, &caller.session, until, target)
+	})
+}
+
+// untilEvent checks what every wait on an event takes, reads the event with read, and sets its deadline.
+func (d *Daemon) untilEvent(until mcpUntilInput, now time.Time, read func(kind, target string) (*registry.WaitEvent, error)) (*registry.WaitEvent, error) {
 	hours := until.Hours
 	if hours == 0 {
 		hours = waitEventDefaultHours
@@ -39,27 +53,18 @@ func (d *Daemon) waitEventFor(ctx context.Context, caller *mcpCaller, until mcpU
 	if hours < 1 || hours > waitEventMostHours {
 		return nil, refuse("invalid", fmt.Sprintf("until.hours is 1 to %d.", waitEventMostHours))
 	}
-	target := strings.TrimSpace(until.Target)
 	if until.Repo != "" && until.Kind != registry.WaitEventPR {
 		return nil, refuse("invalid", "until.repo names the repository of a pull request; only kind pr takes it.")
 	}
 	if until.After != "" && until.Kind != registry.WaitEventRelease {
 		return nil, refuse("invalid", "until.after is the release tag you have now; only kind release takes it.")
 	}
-	var event *registry.WaitEvent
-	var err error
 	switch until.Kind {
-	case registry.WaitEventPR:
-		event, err = d.prWaitEvent(ctx, caller, target, strings.TrimSpace(until.Repo))
-	case registry.WaitEventRelease:
-		event, err = d.releaseWaitEvent(ctx, caller, target, strings.TrimSpace(until.After))
-	case registry.WaitEventTask:
-		event, err = d.taskWaitEvent(caller, target)
-	case registry.WaitEventTurn:
-		event, err = d.turnWaitEvent(ctx, caller, target)
+	case registry.WaitEventPR, registry.WaitEventRelease, registry.WaitEventTask, registry.WaitEventTurn, registry.WaitEventCondition:
 	default:
-		return nil, refuse("invalid", "until.kind is pr, release, task or turn.")
+		return nil, refuse("invalid", "until.kind is pr, release, task, turn or condition.")
 	}
+	event, err := read(until.Kind, strings.TrimSpace(until.Target))
 	if err != nil {
 		return nil, mcpRefusalFor(err)
 	}
@@ -67,8 +72,41 @@ func (d *Daemon) waitEventFor(ctx context.Context, caller *mcpCaller, until mcpU
 	return event, nil
 }
 
-func (d *Daemon) prWaitEvent(ctx context.Context, caller *mcpCaller, target, repo string) (*registry.WaitEvent, error) {
-	ref, err := d.resolvePRRef(ctx, &caller.session, target, repo)
+// sharedWaitEvent reads an event that reads the same from any session of the project: a pull request, a release or
+// a condition.
+func (d *Daemon) sharedWaitEvent(ctx context.Context, session *surface.Session, until mcpUntilInput, target string) (*registry.WaitEvent, error) {
+	switch until.Kind {
+	case registry.WaitEventPR:
+		return d.prWaitEvent(ctx, session, target, strings.TrimSpace(until.Repo))
+	case registry.WaitEventRelease:
+		return d.releaseWaitEvent(ctx, session, target, strings.TrimSpace(until.After))
+	case registry.WaitEventCondition:
+		return d.conditionWaitEvent(*session, target)
+	}
+	return nil, refuse("invalid", "until.kind "+until.Kind+" is not one a snooze takes: use pr, release, task or condition.")
+}
+
+func (d *Daemon) conditionWaitEvent(session surface.Session, target string) (*registry.WaitEvent, error) {
+	name := registry.NormalCondition(target)
+	if name == "" {
+		return nil, refuse("invalid", `until.target for a condition is its name, such as "forge free".`)
+	}
+	project, err := d.sessionProject(session)
+	if err != nil {
+		return nil, err
+	}
+	if project == nil {
+		return nil, refuse("invalid", "A condition is signaled within a project, and this session is in none.")
+	}
+	signal, _, err := d.Registry.Condition(project.ID, name)
+	if err != nil {
+		return nil, err
+	}
+	return &registry.WaitEvent{Kind: registry.WaitEventCondition, Label: strconv.Quote(name), Condition: name, Project: project.ID, Signaled: signal.At}, nil
+}
+
+func (d *Daemon) prWaitEvent(ctx context.Context, session *surface.Session, target, repo string) (*registry.WaitEvent, error) {
+	ref, err := d.resolvePRRef(ctx, session, target, repo)
 	if err != nil {
 		return nil, err
 	}
@@ -87,10 +125,10 @@ func (d *Daemon) prWaitEvent(ctx context.Context, caller *mcpCaller, target, rep
 	return &registry.WaitEvent{Kind: registry.WaitEventPR, Label: fmt.Sprintf("PR #%d", ref.Number), Repo: ref.Repo.String(), Number: ref.Number, URL: pr.URL, Title: pr.Title}, nil
 }
 
-func (d *Daemon) releaseWaitEvent(ctx context.Context, caller *mcpCaller, target, after string) (*registry.WaitEvent, error) {
+func (d *Daemon) releaseWaitEvent(ctx context.Context, session *surface.Session, target, after string) (*registry.WaitEvent, error) {
 	var repo github.Repo
 	if target == "" {
-		found, err := d.sessionRepo(ctx, &caller.session)
+		found, err := d.sessionRepo(ctx, session)
 		if err != nil {
 			return nil, err
 		}
@@ -202,16 +240,27 @@ func (h prHost) EventWaits() ([]github.Ref, []github.Repo, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	snoozes, err := h.d.Registry.SnoozedTurnWaits()
+	if err != nil {
+		return nil, nil, err
+	}
+	events := make([]*registry.WaitEvent, 0, len(waits)+len(snoozes))
+	for _, end := range waits {
+		events = append(events, end.Event)
+	}
+	for _, snooze := range snoozes {
+		events = append(events, snooze.SnoozeEvent)
+	}
 	var refs []github.Ref
 	var releases []github.Repo
-	for _, end := range waits {
-		repo, ok := github.ParseRepo(end.Event.Repo)
+	for _, event := range events {
+		repo, ok := github.ParseRepo(event.Repo)
 		if !ok {
 			continue
 		}
-		switch end.Event.Kind {
+		switch event.Kind {
 		case registry.WaitEventPR:
-			refs = append(refs, github.Ref{Repo: repo, Number: end.Event.Number})
+			refs = append(refs, github.Ref{Repo: repo, Number: event.Number})
 		case registry.WaitEventRelease:
 			releases = append(releases, repo)
 		}
@@ -224,6 +273,7 @@ func (h prHost) EventsRead(host string, watch github.Watch, now time.Time) {
 }
 
 func (d *Daemon) eventsRead(host string, watch github.Watch, now time.Time) {
+	d.endSnoozesRead(host, watch, now)
 	waits, err := d.localEventWaits()
 	if err != nil {
 		d.log.Printf("event waits: %s", err)
@@ -260,6 +310,38 @@ func (d *Daemon) eventsRead(host string, watch github.Watch, now time.Time) {
 	}
 }
 
+// endSnoozesRead ends the snoozes of waits held until a pull request merged or closed, or a release was published; a
+// pull request GitHub stops returning holds the snooze until its deadline.
+func (d *Daemon) endSnoozesRead(host string, watch github.Watch, now time.Time) {
+	snoozes, err := d.Registry.SnoozedTurnWaits()
+	if err != nil {
+		d.log.Printf("snoozed waits: %s", err)
+		return
+	}
+	for _, snooze := range snoozes {
+		event := snooze.SnoozeEvent
+		repo, ok := github.ParseRepo(event.Repo)
+		if !ok || repo.Host != host {
+			continue
+		}
+		happened := false
+		switch event.Kind {
+		case registry.WaitEventPR:
+			status, found := watch.Statuses[github.Ref{Repo: repo, Number: event.Number}]
+			happened = found && (status.State == "merged" || status.State == "closed")
+		case registry.WaitEventRelease:
+			latest, read := watch.Releases[repo]
+			happened = read && latest.Tag != event.Tag
+		}
+		if !happened {
+			continue
+		}
+		if _, err := d.Registry.EndTurnWaitSnooze(snooze.SessionID, snooze.Origin, snooze.SnoozedAt, now); err != nil {
+			d.log.Printf("snoozed waits: end the snooze of %s: %s", d.resolveDisplay(snooze.SessionID), err)
+		}
+	}
+}
+
 // sweepEventWaits runs every observer pass: it tells waits on a task or another session's turn, and ends any wait past
 // its deadline. Pull requests and releases are read by the pull request watcher's sweep (eventsRead).
 func (d *Daemon) sweepEventWaits(now time.Time) {
@@ -269,7 +351,7 @@ func (d *Daemon) sweepEventWaits(now time.Time) {
 		return
 	}
 	for _, end := range waits {
-		if message, happened, err := d.eventHappened(end); err != nil {
+		if message, happened, err := d.eventHappened(end.SessionID, end.Event); err != nil {
 			d.log.Printf("event wait of %s: %s", d.resolveDisplay(end.SessionID), err)
 			continue
 		} else if happened {
@@ -282,10 +364,10 @@ func (d *Daemon) sweepEventWaits(now time.Time) {
 	}
 }
 
-// eventHappened reads a wait on a task or turn. A parent waiting on its own task is woken by the task's notice when
-// that is armed: the wait ends silently once the notice is queued, and holds until then.
-func (d *Daemon) eventHappened(end registry.TurnEnd) (string, bool, error) {
-	event := end.Event
+// eventHappened reads a wait of sessionID on a task, a turn or a condition; a hearer's snooze names no session. A
+// parent waiting on its own task is woken by the task's notice when that is armed: the wait ends silently once the
+// notice is queued, and holds until then.
+func (d *Daemon) eventHappened(sessionID string, event *registry.WaitEvent) (string, bool, error) {
 	switch event.Kind {
 	case registry.WaitEventTask:
 		task, found, err := d.Registry.TaskByID(event.Task)
@@ -298,7 +380,7 @@ func (d *Daemon) eventHappened(end registry.TurnEnd) (string, bool, error) {
 		if task.State == registry.TaskRunning {
 			return "", false, nil
 		}
-		if task.Parent == end.SessionID {
+		if sessionID != "" && task.Parent == sessionID {
 			notified, err := d.Registry.DeliveryKeyUsed(taskWakeKey(task.ID))
 			if err != nil || notified {
 				return "", notified, err
@@ -326,8 +408,22 @@ func (d *Daemon) eventHappened(end registry.TurnEnd) (string, bool, error) {
 			said = fmt.Sprintf(": %q", shownLine(turn.Headline, headlineShownRunes))
 		}
 		return fmt.Sprintf("[agenthail] %s ended a turn%s. Your last turn waited on it.\nRead it with agenthail_read {sessionId: %q}.", name, said, target), true, nil
+	case registry.WaitEventCondition:
+		signal, found, err := d.Registry.Condition(event.Project, event.Condition)
+		if err != nil || !found || !signal.At.After(event.Signaled) {
+			return "", false, err
+		}
+		return conditionSignaledMessage(d.resolveDisplay(signal.By), signal), true, nil
 	}
 	return "", false, nil
+}
+
+func conditionSignaledMessage(by string, signal registry.ConditionSignal) string {
+	message := fmt.Sprintf("[agenthail] %s signaled %q. Your last turn waited on it.", by, signal.Name)
+	if signal.Message != "" {
+		message += "\n" + signal.Message
+	}
+	return message
 }
 
 func (d *Daemon) eventTimedOut(end registry.TurnEnd) string {
@@ -344,6 +440,8 @@ func (d *Daemon) eventTimedOut(end registry.TurnEnd) string {
 		what = "The task your last turn waited on has not settled"
 	case registry.WaitEventTurn:
 		what = d.resolveDisplay(event.Session) + " has not ended a turn"
+	case registry.WaitEventCondition:
+		what = fmt.Sprintf("No one signaled %q", event.Condition)
 	}
 	message := fmt.Sprintf("[agenthail] %s in %s, so the wait on it ended", what, hoursText(hours))
 	problem := ""
