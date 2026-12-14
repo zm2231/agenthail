@@ -4,62 +4,83 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 )
 
-func TestARegistryFromTheLastReleaseUpgradesAndOpens(t *testing.T) {
-	const regenerate = "internal/registry/testdata/release/generate.sh"
-	fixtures, err := filepath.Glob(filepath.Join("testdata", "release", "*.sql"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(fixtures) != 1 {
-		t.Fatalf("testdata/release holds %v; it holds exactly the schema of the last release, written by %s", fixtures, regenerate)
-	}
-	released, err := os.ReadFile(fixtures[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "registry.db")
-	applied := writeReleasedRegistry(t, path, string(released))
+// A machine can skip releases, and a prerelease that was never installed may
+// already carry a later schema, so several past releases are upgraded.
+const upgradedReleases = 5
 
-	r, err := Open(path)
+func TestARegistryFromARecentReleaseUpgradesAndOpens(t *testing.T) {
+	tags := recentReleaseTags(t)
+	freshTriggers := schemaTriggers(t, openTestRegistry(t).db)
+	for _, tag := range tags {
+		t.Run(tag, func(t *testing.T) {
+			t.Parallel()
+			released, err := exec.Command("git", "show", tag+":internal/registry/testdata/schema.sql").Output()
+			if err != nil {
+				t.Fatalf("reading the schema of %s: %v", tag, err)
+			}
+			path := filepath.Join(t.TempDir(), "registry.db")
+			applied := writeReleasedRegistry(t, path, string(released))
+
+			r, err := Open(path)
+			if err != nil {
+				t.Fatalf("upgrading a registry from %s: %v", tag, err)
+			}
+			if err := r.Close(); err != nil {
+				t.Fatal(err)
+			}
+			r, err = Open(path)
+			if err != nil {
+				t.Fatalf("reopening the registry upgraded from %s: %v", tag, err)
+			}
+			defer r.Close()
+			recorded, err := appliedMigrations(r.db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := knownMigrationNames(); !slices.Equal(recorded, want) {
+				t.Fatalf("upgraded registry records migrations %v, want %v (%s had %v)", recorded, want, tag, applied)
+			}
+			assertSchemaMatchesFreshRegistry(t, r)
+			got := schemaTriggers(t, r.db)
+			for name, definition := range freshTriggers {
+				if got[name] != definition {
+					t.Errorf("trigger %s after the upgrade is\n%s\nwant\n%s", name, got[name], definition)
+				}
+			}
+			for name := range got {
+				if _, ok := freshTriggers[name]; !ok {
+					t.Errorf("trigger %s exists only in the upgraded registry", name)
+				}
+			}
+		})
+	}
+}
+
+// recentReleaseTags are the newest release tags HEAD contains. CI checks out
+// the tags, so there a missing tag is a failure; a local clone without them skips.
+func recentReleaseTags(t *testing.T) []string {
+	t.Helper()
+	out, err := exec.Command("git", "tag", "--merged", "HEAD", "--list", "v*", "--sort=-v:refname").Output()
+	tags := strings.Fields(string(out))
+	if err == nil && len(tags) > 0 {
+		return tags[:min(upgradedReleases, len(tags))]
+	}
+	why := "no v* release tags reachable from HEAD; fetch them with git fetch --tags"
 	if err != nil {
-		t.Fatalf("upgrading a registry from %s: %v", filepath.Base(fixtures[0]), err)
+		why = fmt.Sprintf("listing release tags: %v", err)
 	}
-	if err := r.Close(); err != nil {
-		t.Fatal(err)
+	if os.Getenv("CI") != "" {
+		t.Fatal(why + "; the CI checkout needs fetch-depth: 0")
 	}
-	r, err = Open(path)
-	if err != nil {
-		t.Fatalf("reopening the upgraded registry: %v", err)
-	}
-	defer r.Close()
-	recorded, err := appliedMigrations(r.db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := knownMigrationNames(); !slices.Equal(recorded, want) {
-		t.Fatalf("upgraded registry records migrations %v, want %v (release had %v)", recorded, want, applied)
-	}
-	created := openTestRegistry(t)
-	if got, want := schemaObjects(t, r.db), schemaObjects(t, created.db); !slices.Equal(got, want) {
-		t.Errorf("indexes and triggers after the upgrade differ from a new registry's:\n%s", lineDiff(got, want))
-	}
-	upgraded, fresh := columnsByTable(t, r.db), columnsByTable(t, created.db)
-	for table, columns := range fresh {
-		if got := upgraded[table]; !slices.Equal(got, columns) {
-			t.Errorf("table %s has columns %v after the upgrade, a new registry has %v", table, got, columns)
-		}
-	}
-	for table := range upgraded {
-		if _, ok := fresh[table]; !ok {
-			t.Errorf("table %s is left after the upgrade, a new registry has no such table", table)
-		}
-	}
+	t.Skip(why)
+	return nil
 }
 
 // writeReleasedRegistry builds the registry a release leaves on disk from its
@@ -90,9 +111,14 @@ func writeReleasedRegistry(t *testing.T, path, dump string) []string {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
 	for _, kind := range []string{"table", "index", "view", "trigger"} {
 		for _, statement := range byKind[kind] {
-			if _, err := db.Exec(statement); err != nil {
+			if _, err := tx.Exec(statement); err != nil {
 				t.Fatalf("release %s: %v\n%s", kind, err, statement)
 			}
 		}
@@ -102,69 +128,36 @@ func writeReleasedRegistry(t *testing.T, path, dump string) []string {
 		t.Fatalf("release schema has objects of unknown kinds %v", byKind)
 	}
 	for _, name := range applied {
-		if _, err := db.Exec(`INSERT INTO schema_migrations(name, applied_at_ms) VALUES(?, 1)`, name); err != nil {
+		if _, err := tx.Exec(`INSERT INTO schema_migrations(name, applied_at_ms) VALUES(?, 1)`, name); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := db.Exec(fmt.Sprintf(`PRAGMA user_version=%d`, schemaVersion)); err != nil {
+	if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version=%d`, schemaVersion)); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
 	return applied
 }
 
-func columnsByTable(t *testing.T, db queryer) map[string][]string {
+func schemaTriggers(t *testing.T, db queryer) map[string]string {
 	t.Helper()
-	rows, err := db.Query(`SELECT m.name, p.name FROM sqlite_master m, pragma_table_info(m.name) p WHERE m.type='table' AND m.name NOT LIKE 'sqlite_%' ORDER BY m.name, p.name`)
+	rows, err := db.Query(`SELECT name, sql FROM sqlite_master WHERE type='trigger'`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer rows.Close()
-	columns := map[string][]string{}
+	triggers := map[string]string{}
 	for rows.Next() {
-		var table, column string
-		if err := rows.Scan(&table, &column); err != nil {
+		var name, definition string
+		if err := rows.Scan(&name, &definition); err != nil {
 			t.Fatal(err)
 		}
-		columns[table] = append(columns[table], column)
+		triggers[name] = definition
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	return columns
-}
-
-func schemaObjects(t *testing.T, db queryer) []string {
-	t.Helper()
-	rows, err := db.Query(`SELECT type || ' ' || name || ': ' || sql FROM sqlite_master WHERE type IN ('index','trigger') AND sql IS NOT NULL ORDER BY type, name`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	var objects []string
-	for rows.Next() {
-		var object string
-		if err := rows.Scan(&object); err != nil {
-			t.Fatal(err)
-		}
-		objects = append(objects, object)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
-	}
-	return objects
-}
-
-func lineDiff(got, want []string) string {
-	var diff strings.Builder
-	for _, line := range got {
-		if !slices.Contains(want, line) {
-			fmt.Fprintf(&diff, "+ %s\n", line)
-		}
-	}
-	for _, line := range want {
-		if !slices.Contains(got, line) {
-			fmt.Fprintf(&diff, "- %s\n", line)
-		}
-	}
-	return diff.String()
+	return triggers
 }
