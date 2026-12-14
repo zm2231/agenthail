@@ -768,10 +768,32 @@ CREATE TABLE IF NOT EXISTS turn_ends (
 	escalation_note TEXT NOT NULL DEFAULT '',
 	stopped_at_ms INTEGER NOT NULL DEFAULT 0,
 	wait_origin_ms INTEGER NOT NULL DEFAULT 0,
-	wait_answered_by TEXT NOT NULL DEFAULT '[]',
 	wait_event TEXT NOT NULL DEFAULT '',
 	wait_event_fired_at_ms INTEGER NOT NULL DEFAULT 0,
 	PRIMARY KEY (session_id, started_at_ms)
+);
+CREATE TABLE IF NOT EXISTS turn_waits (
+	session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+	origin_turn TEXT NOT NULL,
+	quiet_since_ms INTEGER NOT NULL,
+	step INTEGER NOT NULL DEFAULT 0,
+	reminders INTEGER NOT NULL DEFAULT 0,
+	told_at_ms INTEGER NOT NULL DEFAULT 0,
+	told_to TEXT NOT NULL DEFAULT '',
+	answered_at_ms INTEGER NOT NULL DEFAULT 0,
+	snoozed_at_ms INTEGER NOT NULL DEFAULT 0,
+	snoozed_until_ms INTEGER NOT NULL DEFAULT 0,
+	snooze_event TEXT NOT NULL DEFAULT '',
+	snoozed_by TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (session_id, origin_turn)
+);
+CREATE TABLE IF NOT EXISTS conditions (
+	project_id TEXT NOT NULL,
+	name TEXT NOT NULL,
+	signaled_at_ms INTEGER NOT NULL,
+	signaled_by TEXT NOT NULL DEFAULT '',
+	message TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (project_id, name)
 );
 CREATE TABLE IF NOT EXISTS asks (
 	id TEXT PRIMARY KEY,

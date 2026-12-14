@@ -50,6 +50,7 @@
 -- migration 2026-12-08-a-new-item-shows-its-past-repeats
 -- migration 2026-12-09-sessions-get-their-project-rules
 -- migration 2026-12-11-sessions-pin-a-proxy-account
+-- migration 2026-12-14-waits-remind-until-answered
 
 -- index action_receipts_updated
 CREATE INDEX action_receipts_updated ON action_receipts(updated_at) WHERE status='completed';
@@ -445,6 +446,16 @@ CREATE TABLE codex_read_states (
 	first_unread TEXT NOT NULL DEFAULT '',
 	revision TEXT NOT NULL,
 	updated_at_ms INTEGER NOT NULL
+);
+
+-- table conditions
+CREATE TABLE conditions (
+	project_id TEXT NOT NULL,
+	name TEXT NOT NULL,
+	signaled_at_ms INTEGER NOT NULL,
+	signaled_by TEXT NOT NULL DEFAULT '',
+	message TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (project_id, name)
 );
 
 -- table coordinator_history
@@ -1371,7 +1382,6 @@ CREATE TABLE turn_ends (
 	escalation_note TEXT NOT NULL DEFAULT '',
 	stopped_at_ms INTEGER NOT NULL DEFAULT 0,
 	wait_origin_ms INTEGER NOT NULL DEFAULT 0,
-	wait_answered_by TEXT NOT NULL DEFAULT '[]',
 	wait_event TEXT NOT NULL DEFAULT '',
 	wait_event_fired_at_ms INTEGER NOT NULL DEFAULT 0,
 	PRIMARY KEY (session_id, started_at_ms)
@@ -1400,6 +1410,23 @@ CREATE TABLE turn_judgments (
 	lead_escalated_at_ms INTEGER NOT NULL DEFAULT 0,
 	escalation_note TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY(session_id, turn_id)
+);
+
+-- table turn_waits
+CREATE TABLE turn_waits (
+	session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+	origin_turn TEXT NOT NULL,
+	quiet_since_ms INTEGER NOT NULL,
+	step INTEGER NOT NULL DEFAULT 0,
+	reminders INTEGER NOT NULL DEFAULT 0,
+	told_at_ms INTEGER NOT NULL DEFAULT 0,
+	told_to TEXT NOT NULL DEFAULT '',
+	answered_at_ms INTEGER NOT NULL DEFAULT 0,
+	snoozed_at_ms INTEGER NOT NULL DEFAULT 0,
+	snoozed_until_ms INTEGER NOT NULL DEFAULT 0,
+	snooze_event TEXT NOT NULL DEFAULT '',
+	snoozed_by TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (session_id, origin_turn)
 );
 
 -- table work_records
@@ -1899,7 +1926,7 @@ BEGIN
 END;
 
 -- trigger catalog_presentation_version_turn_ends_update
-CREATE TRIGGER catalog_presentation_version_turn_ends_update AFTER UPDATE OF completed_turn_id,ended_at_ms,escalation_note,headline,lead_escalated_at_ms,ledger_key,next_json,session_id,source,started_at_ms,stopped_at_ms,turn_id,typed,wait_answered_by,wait_event,wait_event_fired_at_ms,wait_origin_ms,waiting_for,waiting_person,waiting_pushed_at_ms,work_item ON turn_ends WHEN (NEW.completed_turn_id IS NOT OLD.completed_turn_id OR NEW.ended_at_ms IS NOT OLD.ended_at_ms OR NEW.escalation_note IS NOT OLD.escalation_note OR NEW.headline IS NOT OLD.headline OR NEW.lead_escalated_at_ms IS NOT OLD.lead_escalated_at_ms OR NEW.ledger_key IS NOT OLD.ledger_key OR NEW.next_json IS NOT OLD.next_json OR NEW.session_id IS NOT OLD.session_id OR NEW.source IS NOT OLD.source OR NEW.started_at_ms IS NOT OLD.started_at_ms OR NEW.stopped_at_ms IS NOT OLD.stopped_at_ms OR NEW.turn_id IS NOT OLD.turn_id OR NEW.typed IS NOT OLD.typed OR NEW.wait_answered_by IS NOT OLD.wait_answered_by OR NEW.wait_event IS NOT OLD.wait_event OR NEW.wait_event_fired_at_ms IS NOT OLD.wait_event_fired_at_ms OR NEW.wait_origin_ms IS NOT OLD.wait_origin_ms OR NEW.waiting_for IS NOT OLD.waiting_for OR NEW.waiting_person IS NOT OLD.waiting_person OR NEW.waiting_pushed_at_ms IS NOT OLD.waiting_pushed_at_ms OR NEW.work_item IS NOT OLD.work_item)
+CREATE TRIGGER catalog_presentation_version_turn_ends_update AFTER UPDATE OF completed_turn_id,ended_at_ms,escalation_note,headline,lead_escalated_at_ms,ledger_key,next_json,session_id,source,started_at_ms,stopped_at_ms,turn_id,typed,wait_event,wait_event_fired_at_ms,wait_origin_ms,waiting_for,waiting_person,waiting_pushed_at_ms,work_item ON turn_ends WHEN (NEW.completed_turn_id IS NOT OLD.completed_turn_id OR NEW.ended_at_ms IS NOT OLD.ended_at_ms OR NEW.escalation_note IS NOT OLD.escalation_note OR NEW.headline IS NOT OLD.headline OR NEW.lead_escalated_at_ms IS NOT OLD.lead_escalated_at_ms OR NEW.ledger_key IS NOT OLD.ledger_key OR NEW.next_json IS NOT OLD.next_json OR NEW.session_id IS NOT OLD.session_id OR NEW.source IS NOT OLD.source OR NEW.started_at_ms IS NOT OLD.started_at_ms OR NEW.stopped_at_ms IS NOT OLD.stopped_at_ms OR NEW.turn_id IS NOT OLD.turn_id OR NEW.typed IS NOT OLD.typed OR NEW.wait_event IS NOT OLD.wait_event OR NEW.wait_event_fired_at_ms IS NOT OLD.wait_event_fired_at_ms OR NEW.wait_origin_ms IS NOT OLD.wait_origin_ms OR NEW.waiting_for IS NOT OLD.waiting_for OR NEW.waiting_person IS NOT OLD.waiting_person OR NEW.waiting_pushed_at_ms IS NOT OLD.waiting_pushed_at_ms OR NEW.work_item IS NOT OLD.work_item)
 BEGIN
 	UPDATE catalog_presentation_version SET version=version+1;
 END;

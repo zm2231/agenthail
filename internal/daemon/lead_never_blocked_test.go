@@ -59,7 +59,7 @@ func leadHoldsItsWorker(t *testing.T, raise, lead func(*testing.T, *mcpAnswerFix
 	lead(t, f)
 	before := pushes.count(turnNeedsYouEvent)
 
-	for _, after := range []time.Duration{0, 3 * time.Hour} {
+	for _, after := range []time.Duration{0, beforeThePerson} {
 		page := f.sweepLeadWaits(t, after)
 		for _, turn := range waitingTurns(page) {
 			if turn.SessionID == "worker" {
@@ -80,8 +80,8 @@ func leadHoldsItsWorker(t *testing.T, raise, lead func(*testing.T, *mcpAnswerFix
 	if got := pushes.count(turnNeedsYouEvent); got != before {
 		t.Fatalf("the worker's wait pushed to the person: %d pushes, %d before", got, before)
 	}
-	if notices := f.waitNotices(t, "lead"); len(notices) != 2 || !strings.Contains(notices[0], "is waiting on you") {
-		t.Fatalf("the lead was not told and reminded once: %q", notices)
+	if notices := f.waitNotices(t, "lead"); len(notices) != 1 || !strings.Contains(notices[0], "is still waiting on you") {
+		t.Fatalf("the lead's one notice is not its reminder: %q", notices)
 	}
 
 	if out, refused := callMCP(t, f.worker, "agenthail_ask", map[string]any{"title": "Which branch", "questions": []any{map[string]any{"question": "Main or a release branch?", "options": []any{map[string]any{"label": "Main"}, map[string]any{"label": "Release"}}}}}); refused {

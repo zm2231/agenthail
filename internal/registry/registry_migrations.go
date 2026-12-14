@@ -513,7 +513,6 @@ func migrateTx(tx *sql.Tx) error {
 		{"stopped_at_ms", `INTEGER NOT NULL DEFAULT 0`},
 		{"waiting_for", `TEXT NOT NULL DEFAULT ''`},
 		{"wait_origin_ms", `INTEGER NOT NULL DEFAULT 0`},
-		{"wait_answered_by", `TEXT NOT NULL DEFAULT '[]'`},
 		{"wait_event", `TEXT NOT NULL DEFAULT ''`},
 		{"wait_event_fired_at_ms", `INTEGER NOT NULL DEFAULT 0`},
 	} {
