@@ -53,14 +53,15 @@ func scheduledTime(at, after string, now time.Time) (time.Time, error) {
 	default:
 		return time.Time{}, refuse("invalid", "Say when: "+scheduledForms+".")
 	}
-	due = due.UTC().Truncate(time.Second)
 	switch {
 	case !due.After(now):
-		return time.Time{}, refuse("invalid", fmt.Sprintf("%s has passed: give a time still to come.", due.Format(time.RFC3339)))
+		return time.Time{}, refuse("invalid", fmt.Sprintf("%s has passed: give a time still to come.", due.UTC().Format(time.RFC3339)))
+	case due.Sub(now) < time.Minute:
+		return time.Time{}, refuse("invalid", fmt.Sprintf("%s is less than a minute away: give a time at least a minute ahead.", due.UTC().Format(time.RFC3339)))
 	case due.Sub(now) > scheduledMost:
 		return time.Time{}, refuse("invalid", fmt.Sprintf("%s is more than 7 days away; the latest is %s.", due.Format(time.RFC3339), now.Add(scheduledMost).UTC().Truncate(time.Second).Format(time.RFC3339)))
 	}
-	return due, nil
+	return due.UTC().Truncate(time.Millisecond), nil
 }
 
 func lateText(due, now time.Time) string {

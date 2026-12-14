@@ -157,6 +157,7 @@ func TestEndTurnRefusesAWaitOnAnEventThatAlreadyHappenedOrThatAlsoNamesSomeone(t
 		{until: map[string]any{"kind": "time", "at": "18:47"}, says: "A clock time alone is refused"},
 		{until: map[string]any{"kind": "time", "after": 8 * 24 * 60}, says: "more than 7 days away"},
 		{until: map[string]any{"kind": "time", "after": "30", "hours": 2}, says: "ends at its time"},
+		{until: map[string]any{"kind": "time", "at": time.Now().Add(30 * time.Second).Format(time.RFC3339)}, says: "less than a minute away"},
 		{until: map[string]any{"kind": "time", "at": time.Now().Add(-time.Hour).Format(time.RFC3339)}, says: "has passed"},
 		{until: map[string]any{"kind": "pr", "target": open.URL()}, extra: map[string]any{"waitingOn": "Merge it"}, says: "not both"},
 		{until: map[string]any{"kind": "pr", "target": open.URL(), "hours": 200}, says: "1 to 168"},

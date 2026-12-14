@@ -93,6 +93,8 @@ func (d *Daemon) cancelWakeup(sessionID string, id int64) (any, error) {
 	switch {
 	case errors.Is(err, registry.ErrWakeupNotFound):
 		return nil, refuse("not_found", fmt.Sprintf("No pending wakeup has id %d: it fired, was cancelled, or never was. List them with agenthail_wakeup {list: true}.", id))
+	case errors.Is(err, registry.ErrWakeupFiring):
+		return nil, refuse("conflict", fmt.Sprintf("Wakeup %d is due and being delivered now, so it can no longer be cancelled.", id))
 	case errors.Is(err, registry.ErrWakeupNotYours):
 		return nil, refuse("refused", fmt.Sprintf("Wakeup %d was set by another session for another session: only the one that set it or the one it is for may cancel it.", id))
 	case err != nil:
@@ -119,17 +121,31 @@ func (d *Daemon) startWakeupSweep() {
 }
 
 func (d *Daemon) sweepWakeups(ctx context.Context, now time.Time) {
-	due, err := d.Registry.DueWakeups(now)
+	due, err := d.Registry.DueWakeups(now, now.Add(-wakeupClaimStale))
 	if err != nil {
 		d.log.Printf("wakeups: %s", err)
 		return
 	}
 	for _, w := range due {
+		claimed, err := d.Registry.ClaimWakeup(w, now)
+		if err != nil || !claimed {
+			if err != nil {
+				d.log.Printf("wakeup %d: claim it: %s", w.ID, err)
+			}
+			continue
+		}
 		if err := d.fireWakeup(ctx, w, now); err != nil {
 			d.log.Printf("wakeup %d for %s: %s; tried again on the next pass", w.ID, d.resolveDisplay(w.Target), err)
+			if err := d.Registry.ReleaseWakeup(w.ID); err != nil {
+				d.log.Printf("wakeup %d: release it: %s", w.ID, err)
+			}
 		}
 	}
 }
+
+// wakeupClaimStale is how long a claimed wakeup waits for its sweep before another takes it over, as after a stop
+// mid-delivery; every delivery is keyed, so the second cannot deliver it twice.
+const wakeupClaimStale = 2 * time.Minute
 
 func wakeupKey(id int64) string { return fmt.Sprintf("wakeup:%d", id) }
 
@@ -192,7 +208,10 @@ func (d *Daemon) endWakeup(w registry.Wakeup, now time.Time, outcome, tell strin
 	return err
 }
 
-func (d *Daemon) doWakeup(ctx context.Context, _ principal, request dashboardActionRequest) (actionResult, error) {
+func (d *Daemon) doWakeup(ctx context.Context, p principal, request dashboardActionRequest) (actionResult, error) {
+	if _, fromHost := requestingHost(ctx); fromHost || p.Kind != principalPerson {
+		return actionResult{}, actionFailed(http.StatusForbidden, "forbidden", "a wakeup is set by a session on this computer, through agenthail wakeup or agenthail_wakeup")
+	}
 	if request.Wakeup == nil {
 		return actionResult{}, invalidRequest("wakeup is required")
 	}
@@ -216,6 +235,8 @@ func (d *Daemon) doWakeup(ctx context.Context, _ principal, request dashboardAct
 			status = http.StatusNotFound
 		case "refused", "out_of_scope", "exceeds_ceiling":
 			status = http.StatusForbidden
+		case "conflict":
+			status = http.StatusConflict
 		}
 		return actionResult{}, actionFailed(status, refusal.Code, refusal.Message)
 	}

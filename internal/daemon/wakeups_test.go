@@ -153,6 +153,7 @@ func TestAWakeupIsRefusedWithoutATimeAgenthailCanReadOrATarget(t *testing.T) {
 		{map[string]any{"target": "me"}, "Say when"},
 		{map[string]any{"after": 5}, "target is who to wake"},
 		{map[string]any{"target": "me", "after": 8 * 24 * 60}, "more than 7 days away"},
+		{map[string]any{"target": "me", "at": time.Now().Add(30 * time.Second).Format(time.RFC3339)}, "less than a minute away"},
 		{map[string]any{"target": "nobody-here", "after": 5}, ""},
 		{map[string]any{"list": true, "cancel": 3}, "one at a time"},
 	} {
@@ -173,5 +174,43 @@ func TestAWakeupReachesALeadOnAPairedHostAsTheSettersMessage(t *testing.T) {
 	testkit.Eventually(t, "the wakeup reached the lead on the paired host", 15*time.Second, func() bool { return h.reached("the nightly build is due") })
 	if !slices.Contains(h.remote.fake.senders(), surface.UnrepliableSender(mustHostID(t, h.local), "local-a", "").ID) {
 		t.Fatalf("senders=%q, want the setter named by its host", h.remote.fake.senders())
+	}
+}
+
+func TestAWakeupBeingDeliveredCannotBeCancelledAndOneLeftClaimedIsTakenOverOnce(t *testing.T) {
+	f, _, _ := eventWaitFixture(t)
+	id := setWakeup(t, f, map[string]any{"target": "me", "after": 1, "message": "Look again"})
+	w, err := f.r.Wakeup(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claimed, err := f.r.ClaimWakeup(w, time.Now()); err != nil || !claimed {
+		t.Fatalf("claim = %v, %v", claimed, err)
+	}
+	if out, refused := callMCP(t, f.worker, "agenthail_wakeup", map[string]any{"cancel": id}); !refused || !strings.Contains(fmt.Sprint(out), "being delivered now") {
+		t.Fatalf("a cancel while the wakeup is being delivered answered %v", out)
+	}
+	f.d.sweepWakeups(t.Context(), time.Now().Add(90*time.Second))
+	if wakes := queuedFor(t, f.r, "worker", "Look again"); len(wakes) != 0 {
+		t.Fatalf("a sweep took over a delivery still in its claim: %v", wakes)
+	}
+	f.d.sweepWakeups(t.Context(), time.Now().Add(time.Hour))
+	f.d.sweepWakeups(t.Context(), time.Now().Add(2*time.Hour))
+	if wakes := queuedFor(t, f.r, "worker", "Look again"); len(wakes) != 1 {
+		t.Fatalf("a delivery left claimed was delivered %d times, want once: %v", len(wakes), wakes)
+	}
+}
+
+func TestOnlyThisComputersCLICanActAsASessionOnItsWakeups(t *testing.T) {
+	f, _, _ := eventWaitFixture(t)
+	request := dashboardActionRequest{Action: "wakeup", SourceSessionID: "worker", Wakeup: &mcpWakeupInput{List: true}}
+	if reply := f.d.doAction(t.Context(), principal{ID: "host:vps", Kind: principalHost, HostID: "vps"}, request); reply.Status != 403 {
+		t.Fatalf("a paired host acting as a session here got %d %s", reply.Status, reply.Body)
+	}
+	if reply := f.d.doAction(t.Context(), principal{ID: "device:phone", Kind: principalDevice}, request); reply.Status != 403 {
+		t.Fatalf("a device acting as a session here got %d %s", reply.Status, reply.Body)
+	}
+	if reply := f.d.doAction(t.Context(), principal{ID: localDashboardPrincipal, Kind: principalPerson}, request); reply.Status != 200 {
+		t.Fatalf("the local CLI listing a session's wakeups got %d %s", reply.Status, reply.Body)
 	}
 }

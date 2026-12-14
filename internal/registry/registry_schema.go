@@ -613,6 +613,7 @@ CREATE TABLE IF NOT EXISTS wakeups (
 	message TEXT NOT NULL DEFAULT '',
 	due_at_ms INTEGER NOT NULL,
 	created_at_ms INTEGER NOT NULL,
+	claimed_at_ms INTEGER NOT NULL DEFAULT 0,
 	fired_at_ms INTEGER NOT NULL DEFAULT 0,
 	cancelled_at_ms INTEGER NOT NULL DEFAULT 0,
 	outcome TEXT NOT NULL DEFAULT ''
