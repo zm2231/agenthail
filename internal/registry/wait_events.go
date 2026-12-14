@@ -9,9 +9,9 @@ import (
 )
 
 const (
-	WaitEventPR      = "pr"
-	WaitEventRelease = "release"
-	WaitEventTask    = "task"
+	WaitEventPR        = "pr"
+	WaitEventRelease   = "release"
+	WaitEventTask      = "task"
 	WaitEventTurn      = "turn"
 	WaitEventCondition = "condition"
 )

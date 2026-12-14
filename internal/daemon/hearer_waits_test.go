@@ -827,4 +827,3 @@ func TestAWaitAWorkerCarriesOnThroughTurnsThatStartAtOnceIsToldOnce(t *testing.T
 		t.Fatalf("the carried-on wait's reminder did not take the place of its undelivered notice: %q", queued)
 	}
 }
-
