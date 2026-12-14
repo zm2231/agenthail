@@ -34,6 +34,10 @@ function commentOf(c: any): LinearComment {
   return { id: c.id, body: c.body ?? "", createdAt: c.createdAt, author: c.user?.name ?? c.botActor?.name ?? "someone" };
 }
 
+export type Presence = { trashed: boolean; updatedAt: string };
+
+const ISSUE_NOT_FOUND = "Entity not found: Issue";
+
 export class LinearError extends Error {
   code: string;
   constructor(code: string, message: string) {
@@ -82,7 +86,10 @@ export class Linear {
       throw new LinearError("linear", `Linear answered HTTP ${response.status} without JSON`);
     }
     if (response.status === 401 || response.status === 403) throw new LinearError("refused", "Linear refused the key; name it again with agenthail extensions key linear api");
-    if (body?.errors?.length) throw new LinearError("linear", `Linear: ${body.errors.map((e: any) => e.message).join("; ")}`);
+    if (body?.errors?.length) {
+      const messages: string[] = body.errors.map((e: any) => e.message);
+      throw new LinearError(messages.every((m) => m === ISSUE_NOT_FOUND) ? "gone" : "linear", `Linear: ${messages.join("; ")}`);
+    }
     if (!response.ok) throw new LinearError("linear", `Linear answered HTTP ${response.status}`);
     return body.data;
   }
@@ -97,17 +104,39 @@ export class Linear {
   }
 
   async issue(ref: string, signal?: AbortSignal): Promise<LinearIssue | null> {
-    const data = await this.request("LinearIssue", `query LinearIssue($id: String!) { issue(id: $id) { ${ISSUE_FIELDS} } }`, { id: ref }, signal);
+    let data: any;
+    try {
+      data = await this.request("LinearIssue", `query LinearIssue($id: String!) { issue(id: $id) { ${ISSUE_FIELDS} } }`, { id: ref }, signal);
+    } catch (error) {
+      if (error instanceof LinearError && error.code === "gone") return null;
+      throw error;
+    }
     return data.issue ? this.withAllComments(data.issue, signal) : null;
   }
 
-  async updatedSince(issueIds: string[], since: string, signal?: AbortSignal): Promise<LinearIssue[]> {
-    const query = `query LinearUpdated($ids: [ID!]!, $since: DateTimeOrDuration!) {
-      issues(first: ${ID_CHUNK}, filter: { id: { in: $ids }, updatedAt: { gt: $since } }) {
-        nodes { ${ISSUE_FIELDS} } pageInfo { hasNextPage } } }`;
+  // Which of the issues still exist for this key, archived ones included. An
+  // issue Linear deleted, or one the key can no longer see, is left out; one
+  // in the trash is archived and marked trashed until it is restored.
+  async presence(issueIds: string[], signal?: AbortSignal): Promise<Map<string, Presence>> {
+    const query = `query LinearPresence($ids: [ID!]!) {
+      issues(first: ${ID_CHUNK}, includeArchived: true, filter: { id: { in: $ids } }) { nodes { id trashed updatedAt } pageInfo { hasNextPage } } }`;
+    const found = new Map<string, Presence>();
+    for (let at = 0; at < issueIds.length; at += ID_CHUNK) {
+      const data = await this.request("LinearPresence", query, { ids: issueIds.slice(at, at + ID_CHUNK) }, signal);
+      if (data.issues?.pageInfo?.hasNextPage) throw new LinearError("linear", "Linear answered more issues than were asked for");
+      for (const raw of data.issues?.nodes ?? []) found.set(raw.id, { trashed: raw.trashed === true, updatedAt: raw.updatedAt });
+    }
+    return found;
+  }
+
+  // Asking for an issue by an id Linear does not know fails, where a filter
+  // finds nothing.
+  async issues(issueIds: string[], signal?: AbortSignal): Promise<LinearIssue[]> {
+    const query = `query LinearIssues($ids: [ID!]!) {
+      issues(first: ${ID_CHUNK}, includeArchived: true, filter: { id: { in: $ids } }) { nodes { ${ISSUE_FIELDS} } pageInfo { hasNextPage } } }`;
     const issues: LinearIssue[] = [];
     for (let at = 0; at < issueIds.length; at += ID_CHUNK) {
-      const data = await this.request("LinearUpdated", query, { ids: issueIds.slice(at, at + ID_CHUNK), since }, signal);
+      const data = await this.request("LinearIssues", query, { ids: issueIds.slice(at, at + ID_CHUNK) }, signal);
       if (data.issues?.pageInfo?.hasNextPage) throw new LinearError("linear", "Linear answered more issues than were asked for");
       for (const raw of data.issues?.nodes ?? []) issues.push(await this.withAllComments(raw, signal));
     }
@@ -145,12 +174,8 @@ export class Linear {
     if (!data.attachmentCreate?.success) throw new LinearError("linear", "Linear did not attach the link");
   }
 
-  // Asking for an issue by an id Linear does not know fails, where a filter
-  // finds nothing.
   async issueById(id: string): Promise<LinearIssue | null> {
-    const data = await this.request("LinearIssueById", `query LinearIssueById($id: ID!) { issues(first: 1, filter: { id: { eq: $id } }) { nodes { ${ISSUE_FIELDS} } } }`, { id });
-    const raw = data.issues?.nodes?.[0];
-    return raw ? this.withAllComments(raw) : null;
+    return (await this.issues([id]))[0] ?? null;
   }
 
   // id is a UUID the caller chooses, so a create whose answer was lost can be

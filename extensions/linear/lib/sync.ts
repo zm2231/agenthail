@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { createRuleFor, keepCutoffs, linearFor, linkLabel, mappingFor, normalizeConfig, placeFor, placeKey, profileForIssue, samePlace, type CreateRule, type Place, type ProjectConfig } from "./config.ts";
 import { placeOf, type Item, type Ledger } from "./ledger.ts";
-import { issueRef, type Linear, type LinearIssue, type LinearState } from "./linear.ts";
+import { issueRef, type Linear, type LinearIssue, type LinearState, type Presence } from "./linear.ts";
 import { SHARED_NOTE, type Link, type Store } from "./store.ts";
 
 export type Deps = { ledger: Ledger; linear: Linear; store: Store; actor: string; now: () => Date };
@@ -344,15 +344,59 @@ export async function backfill(deps: Deps, project: string, dryRun: boolean): Pr
 
 export type ProjectResult = { project: string; checked: number; error?: string };
 
+type Gone = "trashed" | "deleted";
+
+const GONE_REASON: Record<Gone, string> = {
+  trashed: "the issue is in Linear's trash; restoring it there resumes the sync",
+  deleted: "the issue is gone from Linear: deleted, or out of this key's reach",
+};
+
+function goneFrom(presence: Map<string, Presence>, issueId: string): Gone | undefined {
+  const found = presence.get(issueId);
+  if (!found) return "deleted";
+  return found.trashed ? "trashed" : undefined;
+}
+
+async function markGone(deps: Deps, linked: Link, why: Gone) {
+  deps.store.setGone(linked.project, linked.item, true);
+  deps.store.setRefetch(linked.project, linked.item, false);
+  await diverge(deps, linked, GONE_REASON[why]);
+  deps.store.updateLink(linked);
+}
+
+async function markBack(deps: Deps, linked: Link) {
+  await deps.ledger.work(linked.project, { action: "comment", itemId: linked.item, text: `Linear ${linked.identifier} is back; syncing again` });
+  deps.store.setGone(linked.project, linked.item, false);
+  linked.diverged = "";
+  deps.store.updateLink(linked);
+  deps.store.note(linked.project, linked.item, `${linked.identifier} is back in Linear`);
+}
+
 // Without poll, Linear is taken as unchanged since the last poll: a ledger
 // change sends what moved there without asking Linear for anything.
+//
+// The cursor covers only what a poll read from Linear. A link that fails after
+// its issue was read is read again by the next poll, so one link's failure
+// never holds the cursor for the others.
 export async function syncProject(deps: Deps, project: string, options: { poll: boolean; signal?: AbortSignal }): Promise<ProjectResult> {
   const { config, states } = saved(deps, project);
   const started = deps.now();
   const links = deps.store.links(project);
+  const gone = deps.store.gone(project);
+  const refetch = deps.store.refetch(project);
   const since = deps.store.since(project) ?? links.reduce((oldest, l) => (l.linkedAt < oldest ? l.linkedAt : oldest), started.toISOString());
-  const polled = options.poll && links.length ? await deps.linear.updatedSince(links.map((l) => l.issueId), since, options.signal) : [];
-  const updated = new Map(polled.map((issue) => [issue.id, issue]));
+  const missing = new Map<string, Gone>();
+  const updated = new Map<string, LinearIssue>();
+  if (options.poll && links.length) {
+    const presence = await deps.linear.presence(links.map((l) => l.issueId), options.signal);
+    const read: string[] = [];
+    for (const l of links) {
+      const why = goneFrom(presence, l.issueId);
+      if (why) missing.set(l.issueId, why);
+      else if (gone.has(l.item) || refetch.has(l.item) || Date.parse(presence.get(l.issueId)!.updatedAt) > Date.parse(since)) read.push(l.issueId);
+    }
+    for (const issue of read.length ? await deps.linear.issues(read, options.signal) : []) updated.set(issue.id, issue);
+  }
   const items = new Map((await deps.ledger.items(project)).map((item) => [item.id, item]));
   let failure = "";
   if (config.shareNew) {
@@ -374,14 +418,37 @@ export async function syncProject(deps: Deps, project: string, options: { poll: 
   }
   for (const linked of links) {
     const item = items.get(linked.item);
+    const issue = updated.get(linked.issueId) ?? null;
     try {
       if (!item) {
         await diverge(deps, linked, "the ledger item is gone");
         deps.store.updateLink(linked);
         continue;
       }
-      await syncLink(deps, config, states, linked, item, updated.get(linked.issueId) ?? null);
+      const why = missing.get(linked.issueId);
+      if (why) {
+        await markGone(deps, linked, why);
+        continue;
+      }
+      if (gone.has(linked.item)) {
+        if (!issue) continue;
+        await markBack(deps, linked);
+      }
+      await syncLink(deps, config, states, linked, item, issue);
+      if (issue) deps.store.setRefetch(project, linked.item, false);
     } catch (error: any) {
+      if (error?.code === "gone") {
+        try {
+          const why = goneFrom(await deps.linear.presence([linked.issueId], options.signal), linked.issueId);
+          if (why) {
+            await markGone(deps, linked, why);
+            continue;
+          }
+        } catch (confirm: any) {
+          error = confirm;
+        }
+      }
+      if (issue) deps.store.setRefetch(project, linked.item, true);
       failure ||= `${linked.item} (${linked.identifier}): ${error?.message ?? error}`;
     }
   }
@@ -394,6 +461,6 @@ export async function syncProject(deps: Deps, project: string, options: { poll: 
       failure ||= `${item.id}: ${error?.message ?? error}`;
     }
   }
-  if (!failure && options.poll) deps.store.setSince(project, new Date(started.getTime() - POLL_OVERLAP_MS).toISOString());
+  if (options.poll) deps.store.setSince(project, new Date(started.getTime() - POLL_OVERLAP_MS).toISOString());
   return failure ? { project, checked: links.length, error: failure } : { project, checked: links.length };
 }

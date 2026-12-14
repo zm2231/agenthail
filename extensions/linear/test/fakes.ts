@@ -30,6 +30,7 @@ type FakeIssue = {
   comments: { id: string; body: string; createdAt: string; user: { name: string } }[];
   attachments: { url: string; title: string }[];
   labels: string[];
+  trashed?: boolean;
   created?: { teamId: string; projectId?: string };
 };
 
@@ -66,6 +67,20 @@ export class FakeLinear {
     issue.updatedAt = this.clock().toISOString();
   }
 
+  trash(issue: FakeIssue) {
+    issue.trashed = true;
+    issue.updatedAt = this.clock().toISOString();
+  }
+
+  restore(issue: FakeIssue) {
+    issue.trashed = false;
+    issue.updatedAt = this.clock().toISOString();
+  }
+
+  remove(issue: FakeIssue) {
+    this.issues.delete(issue.id);
+  }
+
   states = STATES.slice();
 
   dropState(name: string) {
@@ -77,7 +92,7 @@ export class FakeLinear {
   }
 
   writes(): string[] {
-    return this.calls.filter((c) => !["LinearTeams", "LinearTeam", "LinearIssue", "LinearIssueById", "LinearUpdated"].includes(c));
+    return this.calls.filter((c) => !["LinearTeams", "LinearTeam", "LinearIssue", "LinearPresence", "LinearIssues"].includes(c));
   }
 
   private view(issue: FakeIssue) {
@@ -98,12 +113,19 @@ export class FakeLinear {
     return this.issues.get(ref) ?? [...this.issues.values()].find((i) => i.identifier === ref);
   }
 
+  private live(ref: string): FakeIssue | undefined {
+    const issue = this.find(ref);
+    return issue && !issue.trashed ? issue : undefined;
+  }
+
   fetch = async (path: string, init: any) => {
     if (path !== "/graphql" || init.method !== "POST") throw new Error(`unexpected ${init.method} ${path}`);
     const { operationName: op, variables: v } = init.body;
     this.calls.push(op);
     this.bodies.push(JSON.stringify(init.body));
     const ok = (data: unknown) => ({ status: 200, ok: true, json: () => ({ data }), text: () => "" });
+    const notFound = { status: 200, ok: true, json: () => ({ data: null, errors: [{ message: "Entity not found: Issue", extensions: { type: "invalid input", userPresentableMessage: "Could not find referenced Issue." } }] }), text: () => "" };
+    const listed = () => [...this.issues.values()].filter((i) => v.ids.includes(i.id));
     const team = { id: TEAM.id, key: TEAM.key, states: { nodes: this.states } };
     switch (op) {
       case "LinearTeams":
@@ -112,38 +134,37 @@ export class FakeLinear {
         return ok({ team: v.id === TEAM.id ? team : null });
       case "LinearIssue": {
         const issue = this.find(v.id);
-        return ok({ issue: issue ? this.view(issue) : null });
+        return issue ? ok({ issue: this.view(issue) }) : notFound;
       }
-      case "LinearUpdated": {
-        const nodes = [...this.issues.values()].filter((i) => v.ids.includes(i.id) && Date.parse(i.updatedAt) > Date.parse(v.since)).map((i) => this.view(i));
-        return ok({ issues: { nodes, pageInfo: { hasNextPage: false } } });
-      }
+      case "LinearPresence":
+        return ok({ issues: { nodes: listed().map((i) => ({ id: i.id, trashed: i.trashed ? true : null, updatedAt: i.updatedAt })), pageInfo: { hasNextPage: false } } });
+      case "LinearIssues":
+        return ok({ issues: { nodes: listed().map((i) => this.view(i)), pageInfo: { hasNextPage: false } } });
       case "LinearComments": {
         const issue = this.find(v.id)!;
         const start = Number(v.after);
         return ok({ issue: { comments: this.commentPage(issue, start) } });
       }
       case "LinearSetState": {
-        const issue = this.find(v.id)!;
+        const issue = this.live(v.id);
+        if (!issue) return notFound;
         issue.stateId = v.state;
         issue.updatedAt = this.clock().toISOString();
         return ok({ issueUpdate: { success: true } });
       }
       case "LinearComment": {
-        const issue = this.find(v.issue)!;
+        const issue = this.live(v.issue);
+        if (!issue) return notFound;
         const comment = { id: `c-${this.next++}`, body: v.body, createdAt: this.clock().toISOString(), user: { name: "Agenthail bot" } };
         issue.comments.push(comment);
         issue.updatedAt = comment.createdAt;
         return ok({ commentCreate: { success: true, comment: { id: comment.id } } });
       }
       case "LinearAttach": {
-        const issue = this.find(v.issue)!;
+        const issue = this.live(v.issue);
+        if (!issue) return notFound;
         issue.attachments = issue.attachments.filter((a) => a.url !== v.url).concat({ url: v.url, title: v.title });
         return ok({ attachmentCreate: { success: true } });
-      }
-      case "LinearIssueById": {
-        const issue = this.issues.get(v.id);
-        return ok({ issues: { nodes: issue ? [this.view(issue)] : [] } });
       }
       case "LinearCreate": {
         this.onCreate();
@@ -190,6 +211,8 @@ export class FakeLedger {
   writes: Record<string, any>[] = [];
   reads: number[] = [];
   outputLimit = 16384;
+  // Set to refuse the next write it matches, once.
+  refuseNext: ((req: any) => boolean) | null = null;
   clock: () => Date;
   private next = 1;
 
@@ -238,6 +261,10 @@ export class FakeLedger {
     if (tool !== "agenthail_ledger_write" || args.op !== "work") throw refusal("invalid", `unexpected ${tool}`);
     const req = args.request;
     if (!EXTENSION_ACTIONS.includes(req.action)) throw refusal("capability_missing", `${req.action} is not for extensions`);
+    if (this.refuseNext?.(req)) {
+      this.refuseNext = null;
+      throw refusal("unavailable", "the ledger is busy");
+    }
     this.writes.push(req);
     const actor = "extension:linear";
     if (req.action === "add") {

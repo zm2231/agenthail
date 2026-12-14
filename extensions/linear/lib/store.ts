@@ -28,7 +28,7 @@ export class Store {
 
   constructor(db: any, table: (name: string) => string) {
     this.db = db;
-    this.t = { config: table("config"), links: table("links"), sent: table("sent"), cursor: table("cursor"), activity: table("activity"), shared: table("shared") };
+    this.t = { config: table("config"), links: table("links"), sent: table("sent"), cursor: table("cursor"), activity: table("activity"), shared: table("shared"), gone: table("gone"), refetch: table("refetch") };
     db.exec(`CREATE TABLE IF NOT EXISTS ${this.t.config} (project TEXT PRIMARY KEY, config TEXT NOT NULL, states TEXT NOT NULL)`);
     db.exec(`CREATE TABLE IF NOT EXISTS ${this.t.links} (project TEXT NOT NULL, item TEXT NOT NULL, issue_id TEXT NOT NULL, identifier TEXT NOT NULL, url TEXT NOT NULL,
       linked_at TEXT NOT NULL, last_ledger TEXT NOT NULL DEFAULT '', last_linear TEXT NOT NULL DEFAULT '', diverged TEXT NOT NULL DEFAULT '', profile TEXT NOT NULL DEFAULT '',
@@ -38,6 +38,8 @@ export class Store {
     db.exec(`CREATE TABLE IF NOT EXISTS ${this.t.cursor} (project TEXT PRIMARY KEY, since TEXT NOT NULL)`);
     db.exec(`CREATE TABLE IF NOT EXISTS ${this.t.activity} (at TEXT NOT NULL, project TEXT NOT NULL, item TEXT NOT NULL, text TEXT NOT NULL)`);
     db.exec(`CREATE TABLE IF NOT EXISTS ${this.t.shared} (project TEXT NOT NULL, item TEXT NOT NULL, PRIMARY KEY (project, item))`);
+    db.exec(`CREATE TABLE IF NOT EXISTS ${this.t.gone} (project TEXT NOT NULL, item TEXT NOT NULL, PRIMARY KEY (project, item))`);
+    db.exec(`CREATE TABLE IF NOT EXISTS ${this.t.refetch} (project TEXT NOT NULL, item TEXT NOT NULL, PRIMARY KEY (project, item))`);
     db.exec(`INSERT OR IGNORE INTO ${this.t.shared} (project, item) SELECT DISTINCT project, item FROM ${this.t.activity} WHERE text = '${SHARED_NOTE}'`);
   }
 
@@ -56,7 +58,7 @@ export class Store {
   }
 
   removeConfig(project: string): void {
-    for (const table of [this.t.config, this.t.links, this.t.sent, this.t.cursor, this.t.activity, this.t.shared]) {
+    for (const table of [this.t.config, this.t.links, this.t.sent, this.t.cursor, this.t.activity, this.t.shared, this.t.gone, this.t.refetch]) {
       this.db.prepare(`DELETE FROM ${table} WHERE project = ?`).run(project);
     }
   }
@@ -87,7 +89,36 @@ export class Store {
 
   removeLink(project: string, item: string): void {
     this.db.prepare(`DELETE FROM ${this.t.links} WHERE project = ? AND item = ?`).run(project, item);
-    this.db.prepare(`DELETE FROM ${this.t.sent} WHERE project = ? AND item = ?`).run(project, item);
+    for (const table of [this.t.sent, this.t.gone, this.t.refetch]) this.db.prepare(`DELETE FROM ${table} WHERE project = ? AND item = ?`).run(project, item);
+  }
+
+  // Linked items whose Linear issue was deleted, trashed or put out of the
+  // key's reach. The sync leaves them alone until the issue is back.
+  gone(project: string): Set<string> {
+    return this.items(this.t.gone, project);
+  }
+
+  setGone(project: string, item: string, gone: boolean): void {
+    this.flag(this.t.gone, project, item, gone);
+  }
+
+  // Linked items whose sync failed after their issue was read, so the next
+  // poll reads it again whether or not Linear changed it.
+  refetch(project: string): Set<string> {
+    return this.items(this.t.refetch, project);
+  }
+
+  setRefetch(project: string, item: string, refetch: boolean): void {
+    this.flag(this.t.refetch, project, item, refetch);
+  }
+
+  private items(table: string, project: string): Set<string> {
+    return new Set(this.db.prepare(`SELECT item FROM ${table} WHERE project = ?`).all(project).map((row: any) => row.item));
+  }
+
+  private flag(table: string, project: string, item: string, on: boolean): void {
+    if (on) this.db.prepare(`INSERT OR IGNORE INTO ${table} (project, item) VALUES (?, ?)`).run(project, item);
+    else this.db.prepare(`DELETE FROM ${table} WHERE project = ? AND item = ?`).run(project, item);
   }
 
   wasSent(project: string, item: string, kind: string, key: string): boolean {

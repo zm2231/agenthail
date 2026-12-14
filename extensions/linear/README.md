@@ -108,6 +108,13 @@ last look. A change in the ledger is sent at once, without asking Linear
 anything. Each linked issue gets an attachment naming its ledger item by its
 id alone; the project's key and repository are not sent.
 
+When a linked issue is deleted in Linear, moved to Linear's trash, or out of
+the key's reach, its item is noted as differing, listed under **Differs from
+Linear**, and left alone; the rest keep syncing. Restoring the issue from the
+trash picks the link up again at the next look, and sends what was said in
+the ledger meanwhile. A link that fails to sync is tried again at the next
+look without holding up the others.
+
 ## New items
 
 A project's create rules make a Linear issue for each new shareable item they
