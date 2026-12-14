@@ -131,7 +131,7 @@ func turnWaitGap(step int) time.Duration {
 // snoozed and reminds the hearer at once when the snooze ends, reminds it on the widening schedule, and moves a wait
 // unanswered for turnWaitPersonAfter to the person. It reports false only when a notice could not be queued.
 func (d *Daemon) advanceTurnWait(wait turnWait, hearer leadRef, told []leadRef, now time.Time) bool {
-	state, err := d.Registry.OpenTurnWait(wait.sessionID, wait.toldTurnID, wait.since)
+	state, err := d.Registry.OpenTurnWait(wait.sessionID, wait.toldTurnID, now)
 	if err != nil {
 		d.log.Printf("worker waits: read the wait of %s: %s", d.resolveDisplay(wait.sessionID), err)
 		return true
@@ -142,7 +142,7 @@ func (d *Daemon) advanceTurnWait(wait turnWait, hearer leadRef, told []leadRef, 
 			return true
 		}
 		d.withdrawTurnWaitNotices(wait, told)
-		if state, err = d.Registry.OpenTurnWait(wait.sessionID, wait.toldTurnID, wait.since); err != nil {
+		if state, err = d.Registry.OpenTurnWait(wait.sessionID, wait.toldTurnID, now); err != nil {
 			return true
 		}
 	}
@@ -636,7 +636,7 @@ func (d *Daemon) snoozeTurnWait(ctx context.Context, session *surface.Session, r
 		}
 		event, until = read, read.Deadline
 	}
-	if _, err := d.Registry.OpenTurnWait(wait.sessionID, wait.toldTurnID, wait.since); err != nil {
+	if _, err := d.Registry.OpenTurnWait(wait.sessionID, wait.toldTurnID, now); err != nil {
 		return actionResult{}, actionFailed(http.StatusInternalServerError, "registry_error", err.Error())
 	}
 	snoozed, err := d.Registry.SnoozeTurnWait(wait.sessionID, wait.toldTurnID, hearer.sessionID, until, event, now)

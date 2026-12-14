@@ -31,9 +31,11 @@ func (w TurnWait) Snoozed() bool {
 	return !w.SnoozedAt.IsZero()
 }
 
-// OpenTurnWait reads the wait that first ended with origin, starting it quiet since since when it is new.
-func (r *Registry) OpenTurnWait(sessionID, origin string, since time.Time) (TurnWait, error) {
-	if _, err := r.db.Exec(`INSERT OR IGNORE INTO turn_waits(session_id,origin_turn,quiet_since_ms) VALUES(?,?,?)`, sessionID, origin, since.UnixMilli()); err != nil {
+// OpenTurnWait reads the wait that first ended with origin. A new one is quiet from adopted, when the daemon takes it
+// up, not from when its turn ended: a wait older than the build that adopts it starts the schedule then rather than
+// past the point where it reaches the person.
+func (r *Registry) OpenTurnWait(sessionID, origin string, adopted time.Time) (TurnWait, error) {
+	if _, err := r.db.Exec(`INSERT OR IGNORE INTO turn_waits(session_id,origin_turn,quiet_since_ms) VALUES(?,?,?)`, sessionID, origin, adopted.UnixMilli()); err != nil {
 		return TurnWait{}, err
 	}
 	wait, found, err := r.TurnWait(sessionID, origin)
