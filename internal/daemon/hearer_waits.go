@@ -178,18 +178,19 @@ func later(a, b time.Time) time.Time {
 
 // tellTurnWait queues the one notice of the wait that stands, withdrawing any earlier one not yet delivered.
 func (d *Daemon) tellTurnWait(wait turnWait, hearer leadRef, told []leadRef, state registry.TurnWait, now time.Time, scheduled bool) bool {
-	key, again := d.turnWaitNoticeKeyFor(wait, hearer, state)
+	key, numbered := d.turnWaitNoticeKeyFor(wait, hearer, state)
 	d.withdrawTurnWaitNotices(wait, told)
-	if !d.tellTurnWaitHearer(wait, hearer, key, again) {
+	if !d.tellTurnWaitHearer(wait, hearer, key, state.ToldTo == hearer.sessionID) {
 		return false
 	}
-	if err := d.Registry.MarkTurnWaitTold(wait.sessionID, wait.toldTurnID, hearer.sessionID, now, again, scheduled); err != nil {
+	if err := d.Registry.MarkTurnWaitTold(wait.sessionID, wait.toldTurnID, hearer.sessionID, now, numbered, scheduled); err != nil {
 		d.log.Printf("worker waits: record the notice of %s: %s", d.resolveDisplay(wait.sessionID), err)
 	}
 	return true
 }
 
-// turnWaitNoticeKeyFor is the key of the wait's next notice to hearer: its first, or a reminder.
+// turnWaitNoticeKeyFor is the key of the wait's next notice to hearer: its first, or one numbered after it. A notice
+// reads as a reminder only to a hearer already told of the wait since it last started over.
 func (d *Daemon) turnWaitNoticeKeyFor(wait turnWait, hearer leadRef, state registry.TurnWait) (string, bool) {
 	base := turnWaitNoticeKey(wait.sessionID, wait.toldTurnID, hearer.sessionID)
 	if used, err := d.Registry.DeliveryKeyUsed(base); err == nil && !used {

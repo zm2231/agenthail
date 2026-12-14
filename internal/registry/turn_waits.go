@@ -138,7 +138,7 @@ func (r *Registry) EndTurnWaitSnooze(sessionID, origin string, snoozedAt, at tim
 
 // RestartTurnWait starts the wait over from at, as one its hearer is to be told of again.
 func (r *Registry) RestartTurnWait(sessionID, origin string, at time.Time) error {
-	_, err := r.db.Exec(`UPDATE turn_waits SET quiet_since_ms=?,step=0,told_at_ms=0 WHERE session_id=? AND origin_turn=?`, at.UnixMilli(), sessionID, origin)
+	_, err := r.db.Exec(`UPDATE turn_waits SET quiet_since_ms=?,step=0,told_at_ms=0,told_to='' WHERE session_id=? AND origin_turn=?`, at.UnixMilli(), sessionID, origin)
 	return err
 }
 
