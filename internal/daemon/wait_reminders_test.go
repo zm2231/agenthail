@@ -240,3 +240,31 @@ func TestASnoozeUntilAConditionEndsWhenItIsSignaled(t *testing.T) {
 		t.Fatalf("the hearer was not reminded once the condition it snoozed until was signaled: %q", standing)
 	}
 }
+
+// An upgrade finds waits that ended turns long before it, with none of them yet opened by a sweep, as two waits from
+// two weeks earlier were on the first build with these reminders.
+func TestAWaitFromBeforeTheUpgradeIsToldOnceAndRemindedOnTheScheduleFromThenNotPassedStraightToThePerson(t *testing.T) {
+	f, pushes := leadWaitFixture(t)
+	workerTurn(t, f, f.worker, "turn-1", waitOn("the pull request is merged"))
+	const upgraded = 14 * 24 * time.Hour
+
+	for _, after := range []time.Duration{upgraded, upgraded + time.Minute, upgraded + 4*time.Minute} {
+		page := f.sweepLeadWaits(t, after)
+		if queued := f.queuedWaitNotices(t, "lead"); len(queued) != 1 || !strings.Contains(queued[0], "is waiting on you: the pull request is merged") {
+			t.Fatalf("%s after the wait began, its hearer has the notices %q, want the one first notice", after, queued)
+		}
+		if turns := waitingTurns(page); len(turns) != 0 || pushes.count(turnNeedsYouEvent) != 0 {
+			t.Fatalf("a wait the upgrade found reached the person at once: %+v", turns)
+		}
+	}
+	f.sweepLeadWaits(t, upgraded+6*time.Minute)
+	if standing := f.waitNotices(t, "lead"); len(standing) != 1 || !strings.Contains(standing[0], "still waiting on you") {
+		t.Fatalf("the hearer was not reminded on the first step after the upgrade: %q", standing)
+	}
+	if page := f.sweepLeadWaits(t, upgraded+119*time.Minute); len(waitingTurns(page)) != 0 || pushes.count(turnNeedsYouEvent) != 0 {
+		t.Fatal("the wait reached the person before two hours from the upgrade")
+	}
+	if page := f.sweepLeadWaits(t, upgraded+121*time.Minute); len(waitingTurns(page)) != 1 || pushes.count(turnNeedsYouEvent) != 1 {
+		t.Fatalf("a wait unanswered two hours after the upgrade did not reach the person: %+v", page)
+	}
+}
