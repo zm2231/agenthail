@@ -241,7 +241,7 @@ fn focus_card<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
             .child(ui::need_pill(n, k))
             .child(text(match total { Some(total) => format!("{} · {} of {total} that need you", n.group.label(), ix + 1), None => format!("{} · {} of {listed} found so far", n.group.label(), ix + 1) }).font(k.text(META)).color(weak(k)))
             .child(ui::spacer())
-            .child(Button::new("Next").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).shortcut("⌘J").on_press_tx(|s: &mut App, tx: &mut rune::Tx| next_need(s, tx)).build(k));
+            .child(Button::new("Next").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).shortcut("⌘J").on_press(|s: &mut App, tx: &mut rune::Tx| next_need(s, tx)).build(k));
         let mut meta = row().gap(8.0).items_center().child(ui::avatar(n.avatar_name(), 16.0)).child(text(n.project.clone()).font(k.text(META_MED)).color(base(k))).child(text(format!("{} · {ago}", n.who_on())).font(k.text(META)).color(weak(k)));
         if let Some(l) = &n.label {
             meta = meta.child(ui::id_label(l, k));

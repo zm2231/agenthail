@@ -13,6 +13,7 @@ mod notify;
 mod over;
 mod quiet;
 mod settings;
+mod text_roles;
 mod theme;
 mod trace;
 mod transcript;
@@ -410,6 +411,7 @@ fn empty(live: Overview, persist: bool) -> App {
     }
 }
 
+#[cfg(test)]
 fn placeholder() -> App {
     empty(Overview::default(), false)
 }
@@ -1828,7 +1830,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     if s.ov.live.stale() {
         changed |= rebuild(s);
     }
-    ui::window::open_shown(s);
+    ui::window::open_shown(s, tx);
     ui::window::note_frames(s);
     switch_composer(s);
     if let Some(id) = s.composer_for.clone() {
@@ -1884,8 +1886,9 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     ui::new_session::on_key(s, ev) || over::on_key(s, ev, tx)
 }
 
-fn on_focus(_: &mut App, focused: bool, _: &mut Tx) {
+fn on_focus(s: &mut App, focused: bool, _: &mut Tx) {
     hotkey::focus(feed::hotkey::Window::Main, focused);
+    ui::window::note_focus(s, ui::window::MAIN, focused);
 }
 
 fn on_quit(s: &mut App, _: &mut Tx) {
@@ -1903,10 +1906,9 @@ pub const AMBIENT_FPS: f32 = 30.0;
 
 fn main() {
     // An installer reopens the app with MAC_APP_QUIET set, to come back behind the app in front.
+    let quiet = std::env::var_os("MAC_APP_QUIET").is_some();
     #[cfg(target_os = "macos")]
-    let quiet = rune_mac::launch();
-    #[cfg(not(target_os = "macos"))]
-    let quiet = false;
+    rune_mac::launch();
     if let Some(code) = notify::helper() {
         std::process::exit(code);
     }
@@ -1923,7 +1925,6 @@ fn main() {
         return;
     }
     notify::listen();
-    let shared = ui::window::share(init());
     let main = rune::App::new(AppSpec::<App> {
         poll: Some(poll),
         on_key: Some(on_key),
@@ -1933,11 +1934,10 @@ fn main() {
         min_size: Some((1100.0, 700.0)),
         ..AppSpec::new("Agenthail", (1440.0, 900.0), init, ui::view)
     });
-    let mut app = rune::WindowSpec::from_app("main", main)
-        .shared(&shared)
-        .app
+    let mut app = main
+        .turn_scope_with_key(ui::window::on_enter, ui::window::on_leave)
         .chrome(Chrome { full_size_content: true, traffic_lights: Some((20.0, 20.0)), drag_regions: true })
-        .window_options(WindowOptions { transparent: true, resizable: true, visible: true, ..Default::default() })
+        .window_options(WindowOptions::default().transparent(true).resizable(true).visible(true))
         .srgb_blend(true)
         .ambient_fps(AMBIENT_FPS)
         .on_quit(on_quit)
@@ -1947,7 +1947,7 @@ fn main() {
     hotkey::keep(app.handle());
     app.handle().update(|_, _| hotkey::sync());
     let mut prefs = settings::spec();
-    prefs.options = WindowOptions { visible: false, resizable: true, ..Default::default() };
+    prefs.options = WindowOptions::default().visible(false).resizable(true);
     let (handle, window) = app.window(prefs);
     settings::keep(handle, window);
     if quiet {

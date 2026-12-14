@@ -16,6 +16,7 @@ pub const SPRING: Spring = Spring::new(0.32, 0.08);
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Paint {
     pub dark: bool,
+    pub increased: bool,
     pub text: Color,
     pub muted: Color,
     pub faint: Color,
@@ -40,6 +41,7 @@ impl Paint {
     pub fn dark() -> Paint {
         Paint {
             dark: true,
+            increased: false,
             text: oklch(0.96, 0.004, 270.0),
             muted: oklch(0.74, 0.012, 270.0),
             faint: oklch(0.58, 0.012, 270.0),
@@ -69,6 +71,7 @@ impl Paint {
     pub fn plain_light() -> Paint {
         Paint {
             dark: false,
+            increased: false,
             text: oklch(0.22, 0.006, 265.0),
             muted: oklch(0.45, 0.012, 270.0),
             faint: oklch(0.55, 0.012, 270.0),
@@ -207,7 +210,7 @@ fn key_of(p: &Paint) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     (p.dark, p.text, p.muted, p.faint, p.card, p.card_deep, p.raised, p.line, p.wash, p.accent, p.accent_deep, p.attention).hash(&mut h);
-    (p.done, p.failed, p.glass_tint, p.ground, p.pane, p.border, p.blur.to_bits()).hash(&mut h);
+    (p.increased, p.done, p.failed, p.glass_tint, p.ground, p.pane, p.border, p.blur.to_bits()).hash(&mut h);
     h.finish()
 }
 

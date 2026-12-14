@@ -385,6 +385,6 @@ fn main() {
         ..AppSpec::new("Agenthail", (1280.0, 800.0), init, view)
     })
     .chrome(chrome)
-    .window_options(WindowOptions { transparent: true, resizable: true, visible: true, ..Default::default() })
+    .window_options(WindowOptions::default().transparent(true).resizable(true).visible(true))
     .run();
 }

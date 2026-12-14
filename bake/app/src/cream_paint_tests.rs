@@ -1,6 +1,5 @@
 use rune::Color;
-use rune::theme::over;
-use rune_kit::{Kit, KitEnv};
+use rune_kit::{Kit, over};
 
 use super::{cream, kit};
 use crate::theme::Paint;
@@ -63,7 +62,7 @@ fn status_and_accent_colours_keep_their_hue() {
 }
 
 fn kits() -> [Kit; 2] {
-    [Kit::neutral(false), rune_theme_opencode::kit(&KitEnv::new(false))]
+    [Kit::neutral(false), rune_theme_opencode::kit(false).clone()]
 }
 
 #[test]

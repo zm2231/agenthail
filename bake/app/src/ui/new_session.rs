@@ -871,7 +871,7 @@ pub fn page(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
         foot = if sheet.uncertain {
             foot.child(Button::new("Start again").variant(ButtonVariant::Ghost).on_press(start_again).build(k))
         } else {
-            foot.child(Button::new("Start another").variant(ButtonVariant::Ghost).on_press_tx(start_another).build(k))
+            foot.child(Button::new("Start another").variant(ButtonVariant::Ghost).on_press(start_another).build(k))
         };
         foot = foot
             .child(Button::new("Done").variant(ButtonVariant::Contrast).on_press(close).build(k));
@@ -886,7 +886,7 @@ pub fn page(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
         foot = foot.child(text(hint).font(k.text(META)).color(faint()).grow(1.0).shrink().truncate());
         if sheet.existing.is_some() {
             foot = foot
-                .child(Button::new("Start another").variant(ButtonVariant::Ghost).on_press_tx(start_another).build(k))
+                .child(Button::new("Start another").variant(ButtonVariant::Ghost).on_press(start_another).build(k))
                 .child(Button::new("Open the session").variant(ButtonVariant::Contrast).on_press(open_existing).build(k));
         } else {
             foot = foot

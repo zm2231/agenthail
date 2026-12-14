@@ -27,7 +27,8 @@ pub fn dark() -> bool {
 
 pub fn theme() -> KitTheme {
     KitTheme::new(|env| {
-        let mut k = rune_theme_opencode::kit(env);
+        let base = rune_theme_opencode::kit(env.dark);
+        let mut k = if env.increased_contrast { base.increased_contrast() } else { base.clone() };
         if env.dark {
             k.c.bg_deep = Color::TRANSPARENT;
             k.c.border_muted = Color::WHITE.alpha(0.09);

@@ -1,5 +1,7 @@
 use rune::{Color, oklch};
-use rune_kit::{Kit, StateColors, TextRole, TextRoles};
+use rune_kit::{Kit, StateColors};
+
+use crate::text_roles::Roles;
 
 const PAPER: (f32, f32, f32) = (0.984, 0.003, 80.0);
 const GREY: f32 = 0.4;
@@ -59,11 +61,8 @@ pub fn inset() -> Color {
     cream(Color { r: y, g: y, b: y, a: 1.0 })
 }
 
-pub fn roles(mut r: TextRoles) -> TextRoles {
-    for role in TextRole::ALL {
-        r.set(role, cream(r.get(role)));
-    }
-    r
+pub fn roles(r: Roles) -> Roles {
+    r.map(cream)
 }
 
 fn state(s: &mut StateColors) {

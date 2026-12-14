@@ -377,7 +377,7 @@ pub fn new_session_button(project: Option<&str>, k: &Kit) -> El {
         .control_size(ControlSize::Small)
         .icon(&icons::PLUS)
         .shortcut("⌘N")
-        .on_press_tx(start_session(project))
+        .on_press(start_session(project))
         .build(k)
 }
 
@@ -387,7 +387,7 @@ pub fn new_session_icon(project: Option<&str>, k: &Kit) -> El {
         .control_size(ControlSize::Small)
         .label("New session")
         .shortcut("⌘N")
-        .on_press_tx(start_session(project))
+        .on_press(start_session(project))
         .build(k)
         .key("new-session")
 }
@@ -534,7 +534,7 @@ fn needs_labelled(label: String, counted: bool, k: &Kit) -> El {
         .icon(&icons::NOTIFICATIONS)
         .shortcut("⌘J")
         .help(if counted { "Next thing that needs you (⌘J)" } else { "Looking for what needs you on this computer (⌘J)" })
-        .on_press_tx(|s: &mut App, tx: &mut rune::Tx| next_need(s, tx))
+        .on_press(|s: &mut App, tx: &mut rune::Tx| next_need(s, tx))
         .build(k)
 }
 

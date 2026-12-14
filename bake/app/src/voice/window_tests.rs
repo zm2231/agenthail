@@ -32,7 +32,7 @@ fn main_window(dark: bool) -> Runtime<()> {
 }
 
 fn voice_window(dark: bool, scene: &str) -> Runtime<Win> {
-    let app = rune::App::new(spec()).window_options(rune::WindowOptions { transparent: true, resizable: true, visible: true, ..Default::default() }).srgb_blend(true);
+    let app = rune::App::new(spec()).window_options(rune::WindowOptions::default().transparent(true).resizable(true).visible(true)).srgb_blend(true);
     let mut rt = app.headless_runtime(VOICE, Env { system_dark: dark, scale: 1.0 });
     let (_, play) = scenes::SCENES.iter().find(|(name, _)| *name == scene).expect("the scene exists");
     rt.update(|w, _| {

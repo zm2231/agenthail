@@ -245,7 +245,7 @@ pub fn menu_items(state: MenuState) -> Vec<MenuItem<App>> {
                 _ => true,
             };
             let title = if act == Act::ToggleInspector && state.inspector { "Hide Inspector" } else { title };
-            let item = MenuItem::with_action(title, move |s: &mut App, tx| run(s, act, tx)).id(format!("key-{act:?}")).menu(menu).keys_first().enabled(enabled);
+            let item = MenuItem::with_action(title, move |s: &mut App, tx| super::window::menu_act(s, act, tx)).id(format!("key-{act:?}")).menu(menu).keys_first().enabled(enabled);
             Some(match bindings::shortcut(b.id) {
                 Some(shortcut) => item.key_equivalent(shortcut),
                 None => item,
@@ -264,7 +264,7 @@ fn close_shortcut(state: MenuState) -> Option<rune::Shortcut> {
 }
 
 fn close_item(state: MenuState) -> MenuItem<App> {
-    let item = MenuItem::with_action(close_title(state), |s: &mut App, tx| run(s, Act::CloseTab, tx)).id("key-Close").menu("File").keys_first();
+    let item = MenuItem::with_action(close_title(state), |s: &mut App, tx| super::window::menu_act(s, Act::CloseTab, tx)).id("key-Close").menu("File").keys_first();
     match close_shortcut(state) {
         Some(shortcut) => item.key_equivalent(shortcut),
         None => item,
