@@ -179,6 +179,7 @@ func parityCases() []parityCase {
 		{name: "channel-remove", action: "channel-remove", body: `{"action":"channel-remove","channel":"team","targetId":"to"}`, setup: withChannel},
 		{name: "channel-send", action: "channel-send", body: `{"action":"channel-send","channel":"team","message":"standup","sourceSessionId":"from"}`, setup: withChannel},
 		{name: "channel-deliver not from a host", action: "channel-deliver", body: `{"action":"channel-deliver","projectId":"repo:github.com/example/widget","message":"standup"}`},
+		{name: "condition-signal with no project", action: "condition-signal", body: `{"action":"condition-signal","condition":"forge free","message":"forge is yours"}`},
 		{name: "relay-add", action: "relay-add", body: `{"action":"relay-add","fromId":"from","toId":"to","pattern":".*"}`},
 		{name: "relay-remove", action: "relay-remove", body: `{"action":"relay-remove","relayId":1}`, setup: withRelay},
 		{name: "relay-pause", action: "relay-pause", body: `{"action":"relay-pause","relayId":1}`, setup: withRelay},

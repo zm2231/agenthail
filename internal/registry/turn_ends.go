@@ -224,6 +224,19 @@ func (r *Registry) CompletedTurnEnd(sessionID, completedTurnID string) (TurnEnd,
 	return ends[0], true, nil
 }
 
+// LastCompletedTurnEnd is the end of the session's newest completed turn.
+func (r *Registry) LastCompletedTurnEnd(sessionID string) (TurnEnd, bool, error) {
+	rows, err := r.read.Query(`SELECT `+turnEndColumns+` FROM turn_ends te WHERE te.session_id=? AND te.completed_turn_id<>'' AND te.ended_at_ms>0 ORDER BY te.started_at_ms DESC LIMIT 1`, sessionID)
+	if err != nil {
+		return TurnEnd{}, false, err
+	}
+	ends, err := scanTurnEnds(rows)
+	if err != nil || len(ends) == 0 {
+		return TurnEnd{}, false, err
+	}
+	return ends[0], true, nil
+}
+
 // PreviousTurn is the completed turn id of the session's turn opened just before the one that completed as completedTurnID, "" when there is none.
 func (r *Registry) PreviousTurn(sessionID, completedTurnID string) (string, error) {
 	var previous string

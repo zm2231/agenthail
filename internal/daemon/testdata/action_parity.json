@@ -215,6 +215,18 @@
     },
     "body": "{\"error\":{\"code\":\"bad_gateway\",\"message\":\"compaction refused\"}}\n"
   },
+  "api/action condition-signal with no project": {
+    "status": 400,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"error\":{\"code\":\"invalid_request\",\"message\":\"say which project's condition this is with projectId, or signal from a session in a project\"}}\n"
+  },
   "api/action context": {
     "status": 200,
     "header": {
@@ -2962,6 +2974,18 @@
       ]
     },
     "body": "{\"error\":{\"code\":\"bad_gateway\",\"message\":\"compaction refused\"}}\n"
+  },
+  "api/v1/actions condition-signal with no project": {
+    "status": 400,
+    "header": {
+      "Cache-Control": [
+        "no-store"
+      ],
+      "Content-Type": [
+        "application/json; charset=utf-8"
+      ]
+    },
+    "body": "{\"error\":{\"code\":\"invalid_request\",\"message\":\"say which project's condition this is with projectId, or signal from a session in a project\"}}\n"
   },
   "api/v1/actions context": {
     "status": 200,

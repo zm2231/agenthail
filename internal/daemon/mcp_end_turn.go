@@ -44,6 +44,9 @@ func (d *Daemon) mcpEndTurn(ctx context.Context, caller *mcpCaller, input mcpEnd
 		if err != nil {
 			return nil, err
 		}
+		if refusal := d.signaledThisTurn(session.ID, event); refusal != nil {
+			return nil, refusal
+		}
 		end.Event = event
 	case end.WaitingOn != "":
 		waitingFor, err := d.waitingFor(ctx, caller, input.WaitingFor)
@@ -140,4 +143,29 @@ func clipRunes(text string, limit int) string {
 		return text
 	}
 	return string([]rune(text)[:limit])
+}
+
+// signaledThisTurn refuses a wait on a condition signaled since the session's last turn ended, unless that turn's wait
+// on it was what the signal woke: a signal reaches only the waits that stand when it comes, so waiting for the next one
+// would miss it.
+func (d *Daemon) signaledThisTurn(sessionID string, event *registry.WaitEvent) *mcpRefusal {
+	if event.Kind != registry.WaitEventCondition || event.Signaled.IsZero() {
+		return nil
+	}
+	last, found, err := d.Registry.LastCompletedTurnEnd(sessionID)
+	if err != nil || !found || !event.Signaled.After(last.EndedAt) {
+		return nil
+	}
+	if last.Event != nil && last.Event.Kind == registry.WaitEventCondition && last.Event.Condition == event.Condition && !last.EventFired.Before(event.Signaled) {
+		return nil
+	}
+	signal, _, err := d.Registry.Condition(event.Project, event.Condition)
+	if err != nil {
+		return nil
+	}
+	message := fmt.Sprintf("%q was signaled at %s by %s, since your last turn ended, so there is nothing to wait for: carry on.", signal.Name, signal.At.UTC().Format("15:04 UTC"), d.resolveDisplay(signal.By))
+	if signal.Message != "" {
+		message += " It said: " + signal.Message
+	}
+	return refuse("invalid", message)
 }

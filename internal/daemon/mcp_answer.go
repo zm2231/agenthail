@@ -15,10 +15,12 @@ type mcpAnswerInput struct {
 	mcpWrite
 	RequestID string            `json:"requestId" jsonschema:"The open request's id, as agenthail_requests lists it."`
 	SessionID string            `json:"sessionId,omitempty" jsonschema:"For a request on another host: its session, as the notice names it."`
-	Decision  string            `json:"decision,omitempty" jsonschema:"A permission request: allow, always (keep allowing with the rule the request offers; for the person's voice operator only), deny, never (keep denying) or stop (deny and end the turn). Any other ask: the id of the option you pick, as agenthail_requests lists it, or omit it and give answers or a message. Any: escalate passes it on. An agent's question: dismiss closes it without an answer, and message is an optional note its asker reads. A worker's wait (requestId turn:<id>, from its notice): escalate, with message saying why the person must decide, passes it to the person."`
+	Decision  string            `json:"decision,omitempty" jsonschema:"A permission request: allow, always (keep allowing with the rule the request offers; for the person's voice operator only), deny, never (keep denying) or stop (deny and end the turn). Any other ask: the id of the option you pick, as agenthail_requests lists it, or omit it and give answers or a message. Any: escalate passes it on. An agent's question: dismiss closes it without an answer, and message is an optional note its asker reads. A worker's wait (requestId turn:<id>, from its notice): snooze holds its reminders (default 60 minutes: I'll answer); escalate, with message saying why the person must decide, passes it to the person."`
 	Message   string            `json:"message,omitempty" jsonschema:"With deny: why, which the session reads. On an agent's ask: a note. With escalate on a worker's wait: why the person must decide."`
 	Answers   map[string]string `json:"answers,omitempty" jsonschema:"One answer per question, keyed by its text."`
 	Content   json.RawMessage   `json:"content,omitempty" jsonschema:"With allow on an MCP server's input request: its form's field values."`
+	Minutes   int               `json:"minutes,omitempty" jsonschema:"With snooze on a wait: remind again after 5 to 1440 minutes."`
+	Until     *mcpUntilInput    `json:"until,omitempty" jsonschema:"With snooze on a wait, instead of minutes: remind again when this pr, release, task or condition happens."`
 }
 
 // An ask routed to a session is that session's to answer; the routing, not a
@@ -33,6 +35,9 @@ func (d *Daemon) mcpAnswer(ctx context.Context, caller *mcpCaller, input mcpAnsw
 	choice := strings.TrimSpace(input.Decision)
 	if choice != "" {
 		response.Choices = []string{choice}
+	}
+	if (input.Minutes != 0 || input.Until != nil) && (!strings.HasPrefix(askID, turnWaitRequestPrefix) || choice != waitSnoozeChoice) {
+		return nil, refuse("invalid", "minutes and until snooze a worker's wait: give them with decision snooze on requestId turn:<id>.")
 	}
 	if strings.HasPrefix(askID, turnWaitRequestPrefix) {
 		if choice == askDismissChoice {
@@ -107,6 +112,9 @@ func (d *Daemon) mcpPassOnTurnWait(ctx context.Context, caller *mcpCaller, input
 		return nil, mcpTargetRefusal(err)
 	}
 	request := dashboardActionRequest{Action: "respond", RequestID: requestID, Decision: response}
+	if response.Choices != nil && response.Choices[0] == waitSnoozeChoice {
+		request.WaitSnooze = &waitSnoozeRequest{Minutes: input.Minutes, Until: input.Until}
+	}
 	switch {
 	case remote != nil:
 		request.SessionID, request.SourceSessionID = remote.ID, caller.session.ID
