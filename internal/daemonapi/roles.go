@@ -35,11 +35,12 @@ type AgentRoleExplanation struct {
 }
 
 type AgentActionView struct {
-	Name       string `json:"name"`
-	Default    string `json:"default"`
-	Detail     string `json:"detail"`
-	OwnProject bool   `json:"ownProject"`
-	AllReach   string `json:"allReach,omitempty"`
+	Name             string `json:"name"`
+	Default          string `json:"default"`
+	Detail           string `json:"detail"`
+	OwnProject       bool   `json:"ownProject"`
+	AllReach         string `json:"allReach,omitempty"`
+	DescendantsReach string `json:"descendantsReach,omitempty"`
 }
 
 type AgentRolesView struct {

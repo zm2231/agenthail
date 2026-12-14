@@ -43,6 +43,8 @@ const (
 
 const LedgersAll = "all"
 
+const SenderRead = "sender-read"
+
 // Role holds only the decisions that differ from each action's default for
 // the role's reach. Tools null means every agenthail tool the role may use,
 // and an empty list none; a limit of 0 is the default. Ledgers names the projects whose ledgers
@@ -69,6 +71,9 @@ type Action struct {
 	// AllReach is the default for a role that reaches every session, when it
 	// differs from Default.
 	AllReach string `json:"allReach,omitempty"`
+	// DescendantsReach is the default for a role that reaches only the
+	// sessions it started, when it differs from Default.
+	DescendantsReach string `json:"descendantsReach,omitempty"`
 }
 
 func forPerson(name, detail string) Action {
@@ -108,6 +113,7 @@ var Actions = []Action{
 	{Name: "remote-project-control", Default: Notify, Detail: "Steer, interrupt or change a session in its own project on a paired computer that it neither started nor leads, within its ceiling", OwnProject: true},
 	{Name: "cross-project-message", Default: Allow, Detail: "Send a message to a session in another project, on any computer"},
 	{Name: "cross-project-steer", Default: Notify, Detail: "Steer or interrupt a session in another project, on any computer, within its ceiling"},
+	{Name: SenderRead, Default: Allow, Detail: "Read the transcript of a session in another project or on another computer that sent it a message in the last 72 hours", DescendantsReach: Ask},
 	{Name: "session-create-full", Default: Notify, Detail: "From a session the person started outside Agenthail, start one in bypassPermissions or never-approval mode"},
 	forPerson("project-any", "Add, change, archive or remove any project, on any computer"),
 	forPerson("coordinator-any", "Set, start or clear the lead of any project"),
@@ -167,6 +173,8 @@ func (r Role) DefaultDecision(action Action) string {
 	switch {
 	case r.Reach == ReachAll && action.AllReach != "":
 		return action.AllReach
+	case r.Reach == ReachDescendants && action.DescendantsReach != "":
+		return action.DescendantsReach
 	case action.OwnProject && r.Reach == ReachDescendants:
 		return Ask
 	}

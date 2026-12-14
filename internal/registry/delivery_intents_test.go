@@ -458,3 +458,57 @@ func TestATargetIsWatchedForAnHourForTheTurnThatReadsADeliveryOnlyItsTransportTo
 		t.Fatal("a held message once read still keeps its target watched")
 	}
 }
+
+func TestOnlyAMessageThatReachedItsTargetWithinTheWindowCountsAsDeliveredFromItsSender(t *testing.T) {
+	r := openTestRegistry(t)
+	register(t, r, "sender", "unsure", "target", "other")
+	if _, err := r.RecordDeliveryIntent(DeliveryIntentInput{SenderSessionID: "unsure", TargetSessionID: "target", ProviderKey: "unconfirmed", Status: DeliveryIntentUnknown, Evidence: surface.EvidenceUnknown}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.RecordDeliveryIntent(DeliveryIntentInput{SenderSessionID: "sender", TargetSessionID: "target", Status: DeliveryIntentSent, Evidence: surface.EvidenceTransportAccepted}); err != nil {
+		t.Fatal(err)
+	}
+	window := time.Now().Add(-72 * time.Hour)
+	for _, check := range []struct {
+		sender, target string
+		since          time.Time
+		want           bool
+	}{
+		{"sender", "target", window, true},
+		{"sender", "target", time.Now().Add(time.Minute), false},
+		{"sender", "other", window, false},
+		{"unsure", "target", window, false},
+	} {
+		if got, err := r.DeliveredFromSince(check.sender, check.target, check.since); err != nil || got != check.want {
+			t.Errorf("%s to %s since %s: got %v err=%v, want %v", check.sender, check.target, check.since.Format(time.DateTime), got, err, check.want)
+		}
+	}
+}
+
+func TestADeliveryCountsFromItsSenderUntilTheWindowPassesTheSecondItReachedItsTarget(t *testing.T) {
+	r := openTestRegistry(t)
+	register(t, r, "sender", "target")
+	intent, err := r.RecordDeliveryIntent(DeliveryIntentInput{SenderSessionID: "sender", TargetSessionID: "target", Status: DeliveryIntentSent, Evidence: surface.EvidenceTransportAccepted})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reached := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	if _, err := r.db.Exec(`UPDATE delivery_intents SET updated_at=? WHERE id=?`, reached.Format(time.DateTime), intent.ID); err != nil {
+		t.Fatal(err)
+	}
+	elsewhere := time.FixedZone("UTC-5", -5*60*60)
+	for _, check := range []struct {
+		since time.Time
+		want  bool
+	}{
+		{reached.Add(-time.Second), true},
+		{reached, true},
+		{reached.In(elsewhere), true},
+		{reached.Add(time.Second), false},
+		{reached.Add(time.Second).In(elsewhere), false},
+	} {
+		if got, err := r.DeliveredFromSince("sender", "target", check.since); err != nil || got != check.want {
+			t.Errorf("since %s: got %v err=%v, want %v", check.since.Format(time.RFC3339), got, err, check.want)
+		}
+	}
+}

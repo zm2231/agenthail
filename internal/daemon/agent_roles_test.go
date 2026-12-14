@@ -319,6 +319,7 @@ var decisionsBeforeRoles = map[string][2]string{
 	"remote-project-control": {agentroles.Ask, agentroles.Notify},
 	"cross-project-message":  {agentroles.Allow, agentroles.Allow},
 	"cross-project-steer":    {agentroles.Notify, agentroles.Notify},
+	agentroles.SenderRead:    {agentroles.Ask, agentroles.Allow},
 	"session-create-full":    {agentroles.Notify, agentroles.Notify},
 	"project-any":            {agentroles.Ask, agentroles.Ask},
 	"coordinator-any":        {agentroles.Ask, agentroles.Ask},
