@@ -193,6 +193,31 @@ async function diverge(deps: Deps, linked: Link, reason: string) {
   deps.store.note(linked.project, linked.item, `Differs from ${linked.identifier}: ${reason}`);
 }
 
+function canceledState(states: LinearState[]): LinearState | undefined {
+  const canceled = states.filter((s) => s.type === "canceled");
+  return canceled.find((s) => s.name.toLowerCase() === "canceled") ?? canceled[0];
+}
+
+// A deleted item cancels its issue once, and is otherwise left out of the
+// sync until it is restored. Nothing is deleted in Linear.
+async function syncDeleted(deps: Deps, states: LinearState[], linked: Link, shareable: boolean, linearId: string) {
+  if (shareable && linked.lastLedger !== "deleted") {
+    const canceled = canceledState(states);
+    if (!canceled) {
+      await diverge(deps, linked, "the ledger item is deleted, and the Linear team has no canceled state to move the issue to");
+    } else {
+      if (canceled.id !== linearId) await deps.linear.setState(linked.issueId, canceled.id);
+      linearId = canceled.id;
+      const id = await deps.linear.comment(linked.issueId, `Agenthail ${linked.item} was deleted, so this issue is canceled. Restoring the item moves it back.`);
+      deps.store.markSent(linked.project, linked.item, "out", `deleted|${deps.now().toISOString()}`, id);
+      deps.store.note(linked.project, linked.item, `Deleted; ${linked.identifier} moved to ${canceled.name}`);
+    }
+  }
+  linked.lastLedger = "deleted";
+  linked.lastLinear = linearId;
+  deps.store.updateLink(linked);
+}
+
 // issue is null when Linear has not changed it since the last poll.
 export async function syncLink(deps: Deps, config: ProjectConfig, states: LinearState[], linked: Link, item: Item, issue: LinearIssue | null): Promise<void> {
   const shareable = item.labels.includes(config.label);
@@ -205,6 +230,7 @@ export async function syncLink(deps: Deps, config: ProjectConfig, states: Linear
   const wanted = linearName ? placeFor(mapping, linearName) : undefined;
   if (remapped && linked.lastLedger) deps.store.note(linked.project, linked.item, mapping.profile ? `Maps by the ${mapping.profile} rules` : "Maps by the project's rules");
   let current = item;
+  if (item.state === "deleted") return syncDeleted(deps, states, linked, shareable, linearId);
 
   if (wanted && samePlace(placeOf(item), wanted)) {
     linked.diverged = "";
@@ -347,8 +373,8 @@ export type ProjectResult = { project: string; checked: number; error?: string }
 type Gone = "trashed" | "deleted";
 
 const GONE_REASON: Record<Gone, string> = {
-  trashed: "the issue is in Linear's trash; restoring it there resumes the sync",
-  deleted: "the issue is gone from Linear: deleted, or out of this key's reach",
+  trashed: "the Linear issue is gone: it is in Linear's trash, and restoring it there resumes the sync",
+  deleted: "the Linear issue is gone: deleted, or out of this key's reach",
 };
 
 function goneFrom(presence: Map<string, Presence>, issueId: string): Gone | undefined {

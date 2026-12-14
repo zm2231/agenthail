@@ -593,7 +593,7 @@ test("a linked issue deleted in Linear is marked as differing once, is no longer
   env.ledger.note(gone, "worker", "comment", "one more thing");
   const ledgerOnly = await syncProject(env.deps, env.ledger.key, { poll: false });
   assert.equal(ledgerOnly.error, undefined, "a deleted issue failed the run");
-  const reason = "the issue is gone from Linear: deleted, or out of this key's reach";
+  const reason = "the Linear issue is gone: deleted, or out of this key's reach";
   assert.equal(env.store.link(env.ledger.key, gone.id)!.diverged, reason);
   assert.deepEqual(env.ledger.notes(gone).filter((n) => n.includes("differs")), [`Linear ${deleted.identifier} differs: ${reason}`]);
 
@@ -621,7 +621,7 @@ test("a linked issue in Linear's trash stops syncing, and picks up where it left
   env.linear.trash(issue);
   const trashed = await poll(env);
   assert.equal(trashed.error, undefined);
-  assert.equal(env.store.link(env.ledger.key, item.id)!.diverged, "the issue is in Linear's trash; restoring it there resumes the sync");
+  assert.equal(env.store.link(env.ledger.key, item.id)!.diverged, "the Linear issue is gone: it is in Linear's trash, and restoring it there resumes the sync");
 
   env.clock.tick(180);
   env.ledger.note(item, "worker", "comment", "said while it was in the trash");
@@ -670,4 +670,60 @@ test("a link whose sync fails reads its issue again next time, while the cursor 
   env.linear.calls.length = 0;
   await poll(env);
   assert.deepEqual(env.linear.calls, ["LinearPresence"], "a link that synced was read again without a change in Linear");
+});
+
+test("an issue Linear archived by itself is still read, and keeps syncing", async () => {
+  const env = await configured();
+  const issue = env.linear.add("Long done", "Done");
+  const item = env.ledger.add("Long done", { labels: ["linear"], state: "done" });
+  await link(env.deps, "widgets", item.id, issue.identifier);
+  await poll(env);
+
+  env.clock.tick(180);
+  env.linear.archive(issue);
+  env.clock.tick(180);
+  env.linear.say(issue, "Ana", "one more note");
+  const result = await poll(env);
+  assert.equal(result.error, undefined);
+  assert.equal(env.store.link(env.ledger.key, item.id)!.diverged, "");
+  assert.ok(item.timeline.some((e) => e.text === `Ana on Linear ${issue.identifier}: one more note`), "an archived issue's comment never arrived");
+});
+
+test("deleting a ledger item cancels its issue once with a comment, and restoring it moves the issue back", async () => {
+  const env = await configured();
+  const issue = env.linear.add("Dropped");
+  const item = env.ledger.add("Dropped", { labels: ["linear"], state: "blocked" });
+  const quiet = env.linear.add("Not shared");
+  const unshared = env.ledger.add("Not shared");
+  await link(env.deps, "widgets", item.id, issue.identifier);
+  await link(env.deps, "widgets", unshared.id, quiet.identifier);
+  await poll(env);
+  assert.equal(env.linear.stateOf(issue), "Waiting");
+
+  env.clock.tick(180);
+  item.state = "deleted";
+  unshared.state = "deleted";
+  const deleted = await poll(env);
+  assert.equal(deleted.error, undefined);
+  assert.equal(env.linear.stateOf(issue), "Canceled");
+  assert.ok(env.linear.issues.has(issue.id), "the issue was deleted in Linear");
+  assert.deepEqual(issue.comments.map((c) => c.body), [`Agenthail ${item.id} was deleted, so this issue is canceled. Restoring the item moves it back.`]);
+  assert.equal(env.store.link(env.ledger.key, item.id)!.diverged, "");
+  assert.equal(env.linear.stateOf(quiet), "Todo", "an item that is not shareable moved its issue");
+
+  env.clock.tick(180);
+  env.linear.move(issue, "Done");
+  env.linear.calls.length = 0;
+  const again = await poll(env);
+  assert.equal(again.error, undefined);
+  assert.deepEqual(env.linear.writes(), [], "a deleted item was synced again");
+  assert.equal(item.state, "deleted", "Linear moved a deleted item");
+  assert.equal(issue.comments.length, 1);
+
+  env.clock.tick(180);
+  item.state = "open";
+  const restored = await poll(env);
+  assert.equal(restored.error, undefined);
+  assert.equal(env.linear.stateOf(issue), "Todo");
+  assert.equal(item.state, "open");
 });

@@ -31,6 +31,7 @@ type FakeIssue = {
   attachments: { url: string; title: string }[];
   labels: string[];
   trashed?: boolean;
+  archived?: boolean;
   created?: { teamId: string; projectId?: string };
 };
 
@@ -74,6 +75,12 @@ export class FakeLinear {
 
   restore(issue: FakeIssue) {
     issue.trashed = false;
+    issue.updatedAt = this.clock().toISOString();
+  }
+
+  // Archived, as Linear does by itself to issues long closed.
+  archive(issue: FakeIssue) {
+    issue.archived = true;
     issue.updatedAt = this.clock().toISOString();
   }
 
@@ -125,7 +132,8 @@ export class FakeLinear {
     this.bodies.push(JSON.stringify(init.body));
     const ok = (data: unknown) => ({ status: 200, ok: true, json: () => ({ data }), text: () => "" });
     const notFound = { status: 200, ok: true, json: () => ({ data: null, errors: [{ message: "Entity not found: Issue", extensions: { type: "invalid input", userPresentableMessage: "Could not find referenced Issue." } }] }), text: () => "" };
-    const listed = () => [...this.issues.values()].filter((i) => v.ids.includes(i.id));
+    const archivedToo = /includeArchived: true/.test(init.body.query);
+    const listed = () => [...this.issues.values()].filter((i) => v.ids.includes(i.id) && (archivedToo || !(i.archived || i.trashed)));
     const team = { id: TEAM.id, key: TEAM.key, states: { nodes: this.states } };
     switch (op) {
       case "LinearTeams":
