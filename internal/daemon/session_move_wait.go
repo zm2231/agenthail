@@ -40,11 +40,14 @@ func waitingRequestOf(move registry.SessionMove) (waitingMoveRequest, error) {
 }
 
 func (r waitingMoveRequest) where() string {
-	where := r.Host
-	if r.Root != "" {
-		where = strings.TrimPrefix(where+" account "+r.Root, " ")
+	return destination(r.Host, r.Root)
+}
+
+func destination(host, root string) string {
+	if root == "" {
+		return host
 	}
-	return where
+	return strings.TrimPrefix(host+" account "+root, " ")
 }
 
 // queueMove records a move its session is too busy for and starts waiting
@@ -80,7 +83,7 @@ func (d *Daemon) queueMove(request sessionMoveRequest, busy string) (registry.Se
 	d.publishMove(request.SessionID)
 	d.log.Printf("move %s of %s to %s waits until it is idle (%s), at most until %s", id, request.SessionID, waiting.where(), busy, waiting.Deadline.Format(time.RFC3339))
 	if !d.background.start(func(lifetime context.Context) { d.runWaitingMove(lifetime, move) }) {
-		_ = d.setMoveOutState(id, request.SessionID, registry.MoveFailed, "the daemon stopped", registry.MoveWaiting)
+		_ = d.failMoveOut(id, request.SessionID, "the daemon stopped", registry.MoveWaiting)
 		return registry.SessionMove{}, errDaemonStopping
 	}
 	return move, nil
@@ -104,7 +107,7 @@ func (d *Daemon) resumeWaitingMoves() {
 // runWaitingMove runs a waiting move once its session is idle, until the
 // move's deadline. A cancel ends the wait; a move that ends without moving
 // is recorded as failed, with why, in the move, the log and the session's
-// history.
+// history. Once a run takes the record past waiting, the run settles it.
 func (d *Daemon) runWaitingMove(lifetime context.Context, move registry.SessionMove) {
 	waiting, err := waitingRequestOf(move)
 	if err != nil {
@@ -187,20 +190,17 @@ func (d *Daemon) waitingMoveBusy(ctx context.Context, request sessionMoveRequest
 }
 
 // endWaitingMove changes only a still waiting record: a move that got past
-// waiting settles its own. A cancelled move says nothing more.
+// waiting settled its own, and a cancelled move says nothing more.
 func (d *Daemon) endWaitingMove(move registry.SessionMove, why string) {
-	waiting, _ := waitingRequestOf(move)
-	if err := d.setMoveOutState(move.ID, move.Conversation, registry.MoveFailed, why, registry.MoveWaiting); err != nil {
+	if err := d.failMoveOut(move.ID, move.Conversation, why, registry.MoveWaiting); err != nil {
 		var conflict registry.MoveConflictError
 		if !errors.As(err, &conflict) {
 			d.logRuntimeError("move "+move.ID, err)
 		}
-	}
-	if current, err := d.Registry.SessionMove(move.ID); err == nil && current.Detail == moveCancelled {
 		return
 	}
+	waiting, _ := waitingRequestOf(move)
 	d.log.Printf("move %s of %s to %s did not happen: %s", move.ID, move.Conversation, waiting.where(), why)
-	_ = d.Registry.RecordHistory(registry.HistoryEntry{Kind: "session-operation", SessionID: move.Conversation, Result: "did not move to " + waiting.where(), Error: why})
 }
 
 const moveCancelled = "cancelled"

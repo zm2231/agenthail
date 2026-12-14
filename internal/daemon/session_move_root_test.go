@@ -16,6 +16,7 @@ import (
 	"github.com/zm2231/agenthail/internal/claudehost"
 	"github.com/zm2231/agenthail/internal/claudehost/claudehosttest"
 	"github.com/zm2231/agenthail/internal/registry"
+	"github.com/zm2231/agenthail/internal/registry/registrytest"
 	"github.com/zm2231/agenthail/internal/surface"
 	"github.com/zm2231/agenthail/internal/surface/claudesurface"
 	"github.com/zm2231/agenthail/internal/surface/claudesurface/claudetest"
@@ -61,10 +62,15 @@ func rootMoveNode(t *testing.T) (*moveNode, string, string) {
 
 func rootMoveNodeThrough(t *testing.T, adapter func(*claudesurface.Claude) surface.Surface) (*moveNode, string, string) {
 	t.Helper()
+	return rootMoveNodeAt(t, registrytest.Path(t), adapter)
+}
+
+func rootMoveNodeAt(t *testing.T, path string, adapter func(*claudesurface.Claude) surface.Surface) (*moveNode, string, string) {
+	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	claudetest.New(t)
-	node := moveNodeThrough(t, claudehosttest.New(t, ""), adapter)
+	node := moveNodeAt(t, path, claudehosttest.New(t, ""), adapter)
 	second := addClaudeRoot(t, node.host.Home)
 	cwd, err := filepath.EvalSymlinks(node.host.Cwd)
 	if err != nil {

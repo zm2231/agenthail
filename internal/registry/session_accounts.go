@@ -1,6 +1,7 @@
 package registry
 
 import (
+	"cmp"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -68,16 +69,23 @@ func (r *Registry) SetSessionAccount(sessionID string, pin *AccountPin) error {
 // CompleteRootMove marks a move of a session to another config root done
 // and, in the same transaction, drops the session's account pin unless it is
 // to proxy, the one the new root runs through ("" for none). No reader sees
-// the move done with a pin to a proxy the session no longer reaches. It
-// returns the pin it dropped.
-func (r *Registry) CompleteRootMove(id, sessionID, detail, proxy string, from ...string) (*AccountPin, error) {
+// the move done with a pin to a proxy the session no longer reaches, or
+// without the session's history saying it moved and which pin it dropped.
+// It returns the pin it dropped.
+func (r *Registry) CompleteRootMove(id, sessionID, root, detail, proxy string, from ...string) (*AccountPin, error) {
 	tx, err := r.db.Begin()
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
-	if err := setMoveStateTx(tx, r.now(), id, MoveDone, detail, from...); err != nil {
+	changed, err := setMoveStateTx(tx, r.now(), id, MoveDone, detail, from...)
+	if err != nil {
 		return nil, err
+	}
+	if changed {
+		if err := recordHistory(tx, HistoryEntry{Kind: "session-operation", SessionID: sessionID, Result: "moved to account " + root}); err != nil {
+			return nil, err
+		}
 	}
 	pin, err := sessionAccount(tx.QueryRow(`SELECT pin FROM session_accounts WHERE session_id=?`, sessionID), sessionID)
 	if err != nil {
@@ -90,6 +98,16 @@ func (r *Registry) CompleteRootMove(id, sessionID, detail, proxy string, from ..
 		if _, err := tx.Exec(`DELETE FROM session_accounts WHERE session_id=?`, sessionID); err != nil {
 			return nil, err
 		}
+		if err := recordHistory(tx, AccountLeftBehind(sessionID, *pin, "its config directory no longer runs through that proxy")); err != nil {
+			return nil, err
+		}
 	}
 	return pin, r.commitMoveIn(tx)
+}
+
+// AccountLeftBehind is the history entry of a session that lost its account
+// pin, and why.
+func AccountLeftBehind(sessionID string, pin AccountPin, why string) HistoryEntry {
+	label := cmp.Or(pin.Label, pin.Account, "the proxy's own pick")
+	return HistoryEntry{Kind: "session-operation", SessionID: sessionID, Result: "left its account " + label + " on the " + pin.Proxy + " proxy: " + why}
 }
