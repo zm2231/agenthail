@@ -13,27 +13,30 @@ import (
 )
 
 type Codex struct {
-	desktopURL      string
-	managed         bool
-	bridgeMu        sync.Mutex
-	bridgeTargets   map[string]*desktopHookState
-	runtimeMu       sync.Mutex
-	contextMu       sync.Mutex
-	contextState    map[string]*codexContextState
-	sweepMu         sync.Mutex
-	lastSweep       time.Time
-	usageMu         sync.Mutex
-	usageReads      map[string]*codexUsageRead
-	planMu          sync.Mutex
-	planState       map[string]*codexPlanState
-	turnMu          sync.Mutex
-	turnState       map[string]*codexLiveTurnState
-	backgroundMu    sync.Mutex
-	backgroundState map[string]*codexBackgroundState
-	steeredMu       sync.Mutex
-	steeredInputs   map[string]*codexSteeredInputs
-	loadedThreads   map[string]map[string]bool
-	terminals       codexTerminals
+	desktopURL         string
+	managed            bool
+	bridgeMu           sync.Mutex
+	bridgeTargets      map[string]*desktopHookState
+	runtimeMu          sync.Mutex
+	sharedMu           sync.Mutex
+	sharedVerdict      *codexSharedVerdict
+	desktopConnections func() int
+	contextMu          sync.Mutex
+	contextState       map[string]*codexContextState
+	sweepMu            sync.Mutex
+	lastSweep          time.Time
+	usageMu            sync.Mutex
+	usageReads         map[string]*codexUsageRead
+	planMu             sync.Mutex
+	planState          map[string]*codexPlanState
+	turnMu             sync.Mutex
+	turnState          map[string]*codexLiveTurnState
+	backgroundMu       sync.Mutex
+	backgroundState    map[string]*codexBackgroundState
+	steeredMu          sync.Mutex
+	steeredInputs      map[string]*codexSteeredInputs
+	loadedThreads      map[string]map[string]bool
+	terminals          codexTerminals
 	surface.MCPAttachment
 	surface.AccountRouting
 	codexConfigAttachment

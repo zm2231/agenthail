@@ -7,12 +7,13 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/zm2231/agenthail/internal/codexconfig"
+	"github.com/zm2231/agenthail/internal/codexforward"
+	"github.com/zm2231/agenthail/internal/daemonapi"
 	"github.com/zm2231/agenthail/internal/poll"
 	"github.com/zm2231/agenthail/internal/surface"
 	"github.com/zm2231/agenthail/internal/surface/codexsurface"
@@ -29,7 +30,7 @@ func (a *App) cmdLaunch(args []string) error {
 	}
 	switch target {
 	case "codex":
-		return launchCodex(a.adapters().ForSurface(surface.KindCodex))
+		return launchCodex(a.adapters().ForSurface(surface.KindCodex), a.attachCodexForward)
 	case "claude":
 		return fmt.Errorf("claude must be launched manually (open the app or visit claude.ai/code)")
 	case "notion":
@@ -39,7 +40,7 @@ func (a *App) cmdLaunch(args []string) error {
 	}
 }
 
-func launchCodex(codex surface.Surface) error {
+func launchCodex(codex surface.Surface, attachForward func(surface.Surface) *daemonapi.CodexDesktopForward) error {
 	if codex == nil {
 		return fmt.Errorf("Codex surface is unavailable")
 	}
@@ -62,17 +63,39 @@ func launchCodex(codex surface.Surface) error {
 		return errors.New(message)
 	}
 
-	pid := findCodexPID()
-	if pid > 0 {
-		if err := probeCodexDesktop(codex); err == nil {
-			fmt.Println("Codex is ready for Agenthail")
-			return nil
+	adapter, _ := codex.(*codexsurface.Codex)
+	if codexsurface.RunningDesktopPID() > 0 {
+		forward := attachForward(codex)
+		if err := probeCodexDesktop(codex); err != nil {
+			if forward != nil && forward.Forward.DesktopConnections > 0 {
+				fmt.Println("Codex runs on Codex's shared app-server without its debugging port; Agenthail reaches its conversations")
+				fmt.Println("For Codex's own windows and terminals, quit Codex, then run 'agenthail launch codex'")
+				return nil
+			}
+			return fmt.Errorf("Codex is already open without Agenthail's Desktop bridge; quit Codex, then run 'agenthail launch codex'")
 		}
-		return fmt.Errorf("Codex is already open without Agenthail's Desktop bridge; quit Codex, then run 'agenthail launch codex'")
+		fmt.Println("Codex is ready for Agenthail")
+		if reportCodexAppServer(codex) == surface.AppServerPrivate && adapter != nil && adapter.ServesDesktopForward() {
+			if _, err := sharedDesktopURL(adapter); err == nil {
+				fmt.Println("To put it on the shared app-server, quit Codex, then run 'agenthail launch codex'")
+			}
+		}
+		return nil
 	}
 
+	url, shareErr := "", errors.New("Agenthail does not drive Codex Desktop from this Codex home")
+	if adapter != nil && adapter.ServesDesktopForward() {
+		url, shareErr = sharedDesktopURL(adapter)
+	}
+	if shareErr == nil {
+		retireHandForwarder(home)
+		fmt.Println("Opening Codex on Codex's shared app-server")
+	} else {
+		fmt.Printf("Opening Codex with its own app-server, because %s.\n", shareErr)
+		fmt.Println("It keeps its in-thread app tools and workspace switching, but conversations Agenthail starts on Codex's app-server daemon don't stream live in the Codex window.")
+	}
 	cmd := exec.Command(exe, codexLaunchArgs()...)
-	cmd.Env = home.ChildEnv(surface.AgentEnv(os.Environ()))
+	cmd.Env = codexDesktopEnv(home.ChildEnv(surface.AgentEnv(os.Environ())), url)
 	cmd.Stdout = nil
 	cmd.Stderr = nil
 	cmd.Stdin = nil
@@ -81,7 +104,7 @@ func launchCodex(codex surface.Surface) error {
 		return fmt.Errorf("launch codex: %w", err)
 	}
 	cmd.Process.Release()
-	fmt.Println("Opening Codex and waiting for it to connect")
+	fmt.Println("Waiting for Codex to connect")
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	if err := poll.Until(ctx, 200*time.Millisecond, func() (bool, error) {
@@ -89,12 +112,76 @@ func launchCodex(codex surface.Surface) error {
 			return true, nil
 		}
 		return false, nil
-	}); err == nil {
-		fmt.Println("Codex is ready for Agenthail")
-		fmt.Println("Run 'agenthail doctor' to check every connection")
-		return nil
+	}); err != nil {
+		return fmt.Errorf("Codex opened but its Desktop bridge did not become ready; run 'agenthail doctor' for details")
 	}
-	return fmt.Errorf("Codex opened but its Desktop bridge did not become ready; run 'agenthail doctor' for details")
+	fmt.Println("Codex is ready for Agenthail")
+	if reportCodexAppServer(codex) != surface.AppServerShared && url != "" {
+		fmt.Println("Codex was given the shared app-server but did not report using it; run 'agenthail doctor' for details")
+	}
+	fmt.Println("Run 'agenthail doctor' to check every connection")
+	return nil
+}
+
+const codexShareTimeout = 75 * time.Second
+
+func sharedDesktopURL(adapter *codexsurface.Codex) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), codexShareTimeout)
+	defer cancel()
+	return adapter.SharedDesktopURL(ctx)
+}
+
+func codexDesktopEnv(env []string, url string) []string {
+	out := make([]string, 0, len(env)+1)
+	for _, entry := range env {
+		if !strings.HasPrefix(entry, codexforward.DesktopURLEnv+"=") {
+			out = append(out, entry)
+		}
+	}
+	if url != "" {
+		out = append(out, codexforward.DesktopURLEnv+"="+url)
+	}
+	return out
+}
+
+// Removing the hand-made forwarder is safe here: no Codex Desktop is
+// running, so none can be connected through it.
+func retireHandForwarder(home codexsurface.CodexHome) {
+	userHome, err := os.UserHomeDir()
+	if err != nil {
+		return
+	}
+	forwarder := codexforward.NewHandForwarder(userHome, home.State)
+	if !forwarder.Present() {
+		return
+	}
+	if err := forwarder.Remove(); err != nil {
+		fmt.Printf("Could not remove the hand-made Codex forwarder: %s\n", err)
+		return
+	}
+	fmt.Println("Removed the hand-made Codex forwarder; Agenthail's daemon serves Codex Desktop now")
+}
+
+func reportCodexAppServer(codex surface.Surface) surface.AppServerMode {
+	provider, ok := codex.(interface {
+		RuntimeStatus(context.Context) surface.RuntimeStatus
+	})
+	if !ok {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), codexLaunchProbeTimeout)
+	defer cancel()
+	status := provider.RuntimeStatus(ctx)
+	if status.AppServer == nil {
+		return ""
+	}
+	switch status.AppServer.Mode {
+	case surface.AppServerShared:
+		fmt.Println("Codex runs on Codex's shared app-server: conversations Agenthail starts stream live in Codex, and its in-thread app tools and workspace switching are off")
+	case surface.AppServerPrivate:
+		fmt.Println("Codex runs its own app-server, separate from Codex's daemon")
+	}
+	return status.AppServer.Mode
 }
 
 const codexLaunchProbeTimeout = 5 * time.Second
@@ -133,34 +220,6 @@ func envOr(key, def string) string {
 		return v
 	}
 	return def
-}
-
-func findCodexPID() int {
-	output, err := exec.Command("ps", "-axo", "pid=,command=").Output()
-	if err != nil {
-		return 0
-	}
-	return selectCodexPID(string(output), codexsurface.CodexDesktopExecutables)
-}
-
-func selectCodexPID(output string, expectedExecutables []string) int {
-	for _, line := range strings.Split(output, "\n") {
-		fields := strings.Fields(strings.TrimSpace(line))
-		if len(fields) < 2 {
-			continue
-		}
-		pid, err := strconv.Atoi(fields[0])
-		if err != nil || pid <= 0 {
-			continue
-		}
-		command := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), fields[0]))
-		for _, expectedExecutable := range expectedExecutables {
-			if command == expectedExecutable || strings.HasPrefix(command, expectedExecutable+" ") {
-				return pid
-			}
-		}
-	}
-	return 0
 }
 
 func truncate(s string, n int) string {

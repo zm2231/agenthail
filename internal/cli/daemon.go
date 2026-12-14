@@ -13,9 +13,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zm2231/agenthail/internal/codexforward"
 	"github.com/zm2231/agenthail/internal/daemonctl"
 	"github.com/zm2231/agenthail/internal/dashconfig"
 	"github.com/zm2231/agenthail/internal/poll"
+	"github.com/zm2231/agenthail/internal/surface"
 	"github.com/zm2231/agenthail/internal/surface/codexsurface"
 )
 
@@ -26,7 +28,24 @@ func (a *App) daemonStart() error {
 }
 
 func (a *App) daemonStop() error {
-	return a.service().Stop()
+	if err := a.service().Stop(); err != nil {
+		return err
+	}
+	a.releaseCodexDesktopURL()
+	return nil
+}
+
+// releaseCodexDesktopURL keeps a Codex Desktop launched while Agenthail's
+// daemon is stopped from dialing a forward nobody serves. A restart keeps the
+// URL: launchd brings the daemon back on it.
+func (a *App) releaseCodexDesktopURL() {
+	codex, ok := a.adapters().ForSurface(surface.KindCodex).(*codexsurface.Codex)
+	if !ok || !codex.ServesDesktopForward() {
+		return
+	}
+	if err := codexforward.NewDesktopEnv().Unset(); err != nil {
+		fmt.Printf("Codex Desktop launches may still look for Agenthail's forward: %s\n", err)
+	}
 }
 
 func (a *App) daemonRestart() error {
@@ -245,6 +264,7 @@ func (a *App) daemonUninstallService() error {
 	if err := a.service().Uninstall(); err != nil {
 		return err
 	}
+	a.releaseCodexDesktopURL()
 	if err := claudeMCPAt("uninstall", false); err != nil {
 		fmt.Printf("Claude may show a failed agenthail MCP server until it is removed with agenthail mcp uninstall: %s\n", err)
 	}

@@ -134,7 +134,11 @@ func (a *App) cmdDoctor(args []string) error {
 		}
 		result := doctorResult{Surface: e.Name, Capabilities: enabled, Sessions: len(sessions), WritePath: "checked immediately before delivery", OK: err == nil, SigninOff: signinOff, SigninUnavailable: signinUnavailable}
 		if provider, ok := e.Surface.(surface.RuntimeStatusProvider); ok {
+			forward := a.attachCodexForward(e.Surface)
 			runtimeStatus := provider.RuntimeStatus(ctx)
+			if forward != nil {
+				runtimeStatus.Notes = append(runtimeStatus.Notes, codexShareNotes(runtimeStatus, forward, codexsurface.RunningDesktopPID() > 0)...)
+			}
 			if runtimeStatus.Name != "" {
 				if runtimeStatus.Reachable && !runtimeStatus.Durable && runtimeStatus.Backend == "pid" && a.isDaemonServiceLoaded() {
 					runtimeStatus.Durable = true

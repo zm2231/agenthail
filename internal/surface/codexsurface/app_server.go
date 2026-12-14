@@ -3,6 +3,7 @@ package codexsurface
 import (
 	"context"
 	"fmt"
+	"os"
 
 	"github.com/zm2231/agenthail/internal/surface"
 )
@@ -52,21 +53,71 @@ func (c *Codex) desktopAppServerMode(ctx context.Context, desktop codexClient) s
 	if !c.managed {
 		return ""
 	}
-	desktopProcess, err := codexServerProcess(ctx, desktop)
-	if err != nil {
-		return ""
-	}
 	managed, err := c.dialManaged(ctx)
 	if err != nil {
+		if _, err := codexServerProcess(ctx, desktop); err != nil {
+			return ""
+		}
 		return surface.AppServerPrivate
 	}
 	defer managed.Close()
-	daemonProcess, err := codexServerProcess(ctx, managed)
-	if err != nil {
+	shared, known := c.sharedVerdictFor(ctx, desktop, managed)
+	switch {
+	case !known:
 		return ""
-	}
-	if daemonProcess == desktopProcess {
+	case shared:
 		return surface.AppServerShared
+	default:
+		return surface.AppServerPrivate
 	}
-	return surface.AppServerPrivate
+}
+
+func (c *Codex) desktopShared(ctx context.Context, desktop, managed codexClient) bool {
+	shared, _ := c.sharedVerdictFor(ctx, desktop, managed)
+	return shared
+}
+
+// The verdict holds until Desktop's renderer target or the daemon's socket
+// changes, since either means a relaunched process. An app-server that cannot
+// name its process is remembered too, so it is not asked on every pass.
+type codexSharedVerdict struct {
+	target string
+	socket os.FileInfo
+	shared bool
+	known  bool
+}
+
+func (c *Codex) sharedVerdictFor(ctx context.Context, desktop, managed codexClient) (bool, bool) {
+	if connected, known := c.forwardVerdict(); known {
+		return connected, true
+	}
+	target := ""
+	if bridge, ok := desktop.(*desktopCodexClient); ok && bridge.conn != nil {
+		target = bridge.conn.target
+	}
+	var socket os.FileInfo
+	if client, ok := managed.(*managedCodexClient); ok && client.server != nil {
+		socket = client.server.info
+	}
+	cacheable := target != "" && socket != nil
+	if cacheable {
+		c.sharedMu.Lock()
+		verdict := c.sharedVerdict
+		c.sharedMu.Unlock()
+		if verdict != nil && verdict.target == target && os.SameFile(verdict.socket, socket) && verdict.socket.ModTime().Equal(socket.ModTime()) {
+			return verdict.shared, verdict.known
+		}
+	}
+	shared, known := false, false
+	if desktopProcess, err := codexServerProcess(ctx, desktop); err == nil {
+		if daemonProcess, err := codexServerProcess(ctx, managed); err == nil {
+			shared, known = desktopProcess == daemonProcess, true
+		}
+	}
+	if cacheable && ctx.Err() == nil {
+		c.sharedMu.Lock()
+		c.sharedVerdict = &codexSharedVerdict{target: target, socket: socket, shared: shared, known: known}
+		c.sharedMu.Unlock()
+	}
+	return shared, known
 }
