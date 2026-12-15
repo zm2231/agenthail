@@ -203,35 +203,8 @@ pub(crate) fn file_totals(s: &App, id: &str) -> Vec<FileTotal> {
     out
 }
 
-pub(crate) fn tabs(s: &App, id: &str, k: &Kit) -> El {
-    let files = file_totals(s, id).len();
-    let tab = |key: &'static str, glyph: &'static Icon, title: String, on: bool| {
-        let mut t = row()
-            .key(key)
-            .gap(6.0)
-            .items_center()
-            .px(11.0)
-            .py(5.0)
-            .radius(8.0)
-            .motion(SPRING)
-            .hover(crate::theme::ink(0.06))
-            .child(icon(glyph, k.text_size(13.0)).color(if on { theme::text() } else { faint() }))
-            .child(text(title).font(k.text(META_BOLD)).color(if on { theme::text() } else { faint() }));
-        if on {
-            t = t.fill(crate::theme::ink(0.10)).border(1.0, crate::theme::ink(0.08));
-        }
-        t
-    };
-    row()
-        .w_full()
-        .gap(4.0)
-        .flex_wrap()
-        .px(28.0)
-        .pb(10.0)
-        .child(tab("tab-conversation", &icons::MESSAGE, "Conversation".into(), s.tab == Tab::Conversation).on_press(|s: &mut App| s.tab = Tab::Conversation))
-        .child(tab("tab-changes", &icons::BRANCH, if files == 0 { "Changes".into() } else { format!("Changes · {files} files") }, s.tab == Tab::Changes).on_press(show_changes))
-        .child(spacer())
-        .children((s.tab == Tab::Conversation).then(|| focus_switch(k)))
+pub(crate) fn tabs(_: &App, _: &str, k: &Kit) -> El {
+    row().w_full().gap(4.0).px(28.0).pb(10.0).child(spacer()).child(focus_switch(k))
 }
 
 fn focus_switch(k: &Kit) -> El {
@@ -256,7 +229,7 @@ fn focus_switch(k: &Kit) -> El {
         .child(side("focus-off", "Show work", !on, false))
 }
 
-pub(crate) fn changes_view(s: &App, id: &str, k: &Kit) -> El {
+pub(crate) fn changes_panel(s: &App, id: &str, k: &Kit) -> El {
     if session_edits(s, id).is_empty() {
         let note = session(s, id).and_then(|x| feed::edits::checkout_note(x, &s.sessions)).map(|n| format!("{n} Only edits made in this conversation show here."));
         return col()
@@ -264,22 +237,14 @@ pub(crate) fn changes_view(s: &App, id: &str, k: &Kit) -> El {
             .grow(1.0)
             .items_center()
             .justify_center()
-            .gap(10.0)
-            .child(col().size(44.0, 44.0).radius(14.0).items_center().justify_center().fill(wash()).child(icon(&icons::BRANCH, k.text_size(20.0)).color(faint())))
+            .gap(8.0)
+            .padding(24.0)
+            .child(icon(&icons::BRANCH, k.text_size(22.0)).color(faint()))
             .child(text("No file edits in this conversation yet").font(k.text(BODY_BOLD)).color(muted()))
-            .child(text("Edits the agent makes show here as diffs, newest first.").font(k.text(META)).color(faint()))
-            .children(note.map(|n| text(n).font(k.text(META)).color(attention()).key("changes-checkout-note")))
-            .child(el().h(80.0));
+            .child(text("Edits the agent makes show here as diffs, newest first.").font(k.text(META)).color(faint()).wrap().max_w(260.0))
+            .children(note.map(|n| text(n).font(k.text(META)).color(attention()).wrap().max_w(260.0).key("changes-checkout-note")));
     }
-    col()
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .px(20.0)
-        .pt(10.0)
-        .pb(s.cover.reserve())
-        .on_layout(|s: &mut App, r: [f32; 4]| s.cover.set_view(r))
-        .child(rune_kit::diff::DiffView::new(|s: &App| &s.diff, |s: &mut App| &mut s.diff).key("diff").build(s, k))
+    col().key("changes-panel").w_full().grow(1.0).min_h(0.0).px(8.0).pt(8.0).pb(8.0).child(rune_kit::diff::DiffView::new(|s: &App| &s.diff, |s: &mut App| &mut s.diff).key("diff").build(s, k))
 }
 
 pub(crate) fn waiting_part(s: &App, x: &Session, k: &Kit) -> Option<El> {
@@ -383,9 +348,7 @@ pub(crate) fn read_only(s: &App, x: &Session, why: String, k: &Kit) -> El {
 pub(crate) fn conversation(s: &App, id: &str, center: El, k: &Kit) -> El {
     let center = center.child(tabs(s, id, k)).child(el().w_full().h(1.0).fill(line()).on_layout(|s: &mut App, r: [f32; 4]| s.cover.set_top(r[1] + r[3])));
     let empty = s.panes.get(id).is_none_or(|p| p.blocks.is_empty());
-    let body = if s.tab == Tab::Changes && !empty {
-        changes_view(s, id, k)
-    } else if empty {
+    let body = if empty {
         let status = s.panes.get(id).map(|p| p.status.clone()).unwrap_or_default();
         let note = if matches!(status.as_str(), "" | "loading" | "live") { "Loading the transcript…".to_string() } else { status };
         transcript::empty(s, id, note, k)

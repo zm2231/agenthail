@@ -525,6 +525,7 @@ fn block_el(cx: &Cx, block: &Block, open: bool, gap: f32, last: bool, k: &Kit) -
         Kind::Image(attachment) => crate::ui::attach::image_el(cx.app, cx.session, attachment, k),
         Kind::File(item) => crate::ui::attach::file_el(cx.app, cx.session, item, k),
         Kind::Files(files) => crate::ui::attach::files_el(cx.app, &block.id, files, k),
+        Kind::View { view, latest } => view_el(cx, view, *latest, k),
         Kind::Unknown { title, kind, text: body } => {
             let head = row().w_full().gap(8.0).items_center().child(text(title.clone()).font(k.text(META_BOLD)).color(theme::text()).truncate().min_w(0.0)).child(row().px(5.0).py(1.0).radius(8.0).fill(wash()).child(text(kind.clone()).font(k.text(META.mono())).color(muted())));
             let content = if body.trim().is_empty() { text("No recorded content.").font(k.text(META)).color(faint()) } else { markdown(body, k) };
@@ -536,6 +537,38 @@ fn block_el(cx: &Cx, block: &Block, open: bool, gap: f32, last: bool, k: &Kit) -
         row_el = row_el.hover_group().child(footer);
     }
     if last { row_el.streaming(true) } else { row_el }
+}
+
+fn block_view_name(block: &Block) -> &str {
+    match &block.kind {
+        Kind::View { view, .. } => &view.name,
+        _ => "",
+    }
+}
+
+fn view_el(cx: &Cx, view: &feed::item::ViewRef, latest: bool, k: &Kit) -> El {
+    let title = if view.title.trim().is_empty() { view.name.clone() } else { view.title.clone() };
+    if !latest {
+        return row()
+            .key(format!("view-old-{}", cx.block))
+            .gap(6.0)
+            .items_center()
+            .child(icon(&crate::icons::VIEW, k.text_size(12.0)).color(faint()))
+            .child(text(format!("{title} · shown again below")).font(k.text(META)).color(faint()).truncate());
+    }
+    let key = crate::views::Key::new(cx.session, &view.name, crate::views::Place::Inline);
+    let height = cx.app.views.height(&key, view.height);
+    let (open, pin, session) = (view.name.clone(), view.name.clone(), cx.session.to_string());
+    let pinned = crate::ui::panel::view_pinned(cx.app, cx.session, &view.name);
+    let head = row()
+        .w_full()
+        .gap(8.0)
+        .items_center()
+        .child(icon(&crate::icons::VIEW, k.text_size(13.0)).color(faint()))
+        .child(text(title).font(k.text(META_BOLD)).color(muted()).truncate().grow(1.0).min_w(0.0))
+        .child(action(format!("view-open-{}", view.name), &crate::icons::PANEL_RIGHT, "Open in panel", k).on_press(move |s: &mut crate::App| crate::ui::panel::open_view(s, &open)))
+        .child(action(format!("view-pin-{}", view.name), &crate::icons::PIN, if pinned { "Pinned" } else { "Pin as tab" }, k).on_press(move |s: &mut crate::App| crate::ui::panel::pin_view(s, &session, &pin)));
+    col().key(format!("view-{}", cx.block)).w_full().gap(6.0).child(head).child(crate::ui::panel::frame(cx.app, &key, Some(height), k))
 }
 
 fn action(key: String, glyph: &'static rune::Icon, label: &str, k: &Kit) -> El {
@@ -659,6 +692,7 @@ pub fn view(s: &App, id: &str, k: &Kit) -> El {
             let images = match (&block.kind, block.id.strip_prefix("item:")) {
                 (Kind::User(_), Some(item)) => pane.transcript.images_with(item),
                 (Kind::Image(_) | Kind::File(_) | Kind::Files(_), _) => s.attach.rev as usize,
+                (Kind::View { .. }, _) => s.views.rev as usize ^ ((crate::ui::panel::view_pinned(s, &key, block_view_name(block)) as usize) << 48),
                 _ => 0,
             };
             memo(&block.id, (pane.revs[i], pane.held, open, last, gap.to_bits(), images, crate::theme::paint_key(), row_kit.text_scale().to_bits(), roles, today), || block_el(&cx, block, open, gap, last, &row_kit))

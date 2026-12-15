@@ -1,5 +1,5 @@
 use crate::focus::{self, AskRuns};
-use crate::item::{AgentMessage, AttachedFile, Attachment, Item};
+use crate::item::{AgentMessage, AttachedFile, Attachment, Item, ViewRef};
 use crate::summary;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -33,6 +33,7 @@ pub enum Kind {
     Image(Attachment),
     File(Item),
     Files(Vec<AttachedFile>),
+    View { view: ViewRef, latest: bool },
     Unknown { title: String, kind: String, text: String },
 }
 
@@ -181,6 +182,11 @@ pub fn build(items: &[Item], options: &Options) -> Vec<Block> {
             blocks.push(Block::new(format!("item:{}", item.id), Kind::Agent(AgentEntry { item: item.clone(), agent: agent.clone(), result: None }), item.timestamp.clone()));
             continue;
         }
+        if let Some(view) = &item.view {
+            flush!();
+            blocks.push(Block::new(format!("view:{}", item.id), Kind::View { view: view.clone(), latest: true }, item.timestamp.clone()));
+            continue;
+        }
         if item.kind == "toolResult" {
             if let Some(at) = item.call_id.as_ref().and_then(|c| sends.get(c)).copied() {
                 if let Kind::Agent(entry) = &mut blocks[at].kind {
@@ -286,7 +292,17 @@ pub fn build(items: &[Item], options: &Options) -> Vec<Block> {
             }
         }
     }
+    mark_latest_views(&mut blocks);
     if options.fold_agents { fold_agents(blocks) } else { blocks }
+}
+
+fn mark_latest_views(blocks: &mut [Block]) {
+    let mut seen = std::collections::HashSet::new();
+    for block in blocks.iter_mut().rev() {
+        if let Kind::View { view, latest } = &mut block.kind {
+            *latest = seen.insert(view.name.clone());
+        }
+    }
 }
 
 pub fn fold_label(agents: &[&AgentMessage]) -> String {

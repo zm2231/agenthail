@@ -1,0 +1,357 @@
+use std::collections::HashMap;
+use std::sync::mpsc::Receiver;
+
+use feed::blocks::Kind;
+use feed::views::Message;
+use feed::wake::Sender;
+use rune::NativeView;
+
+use crate::App;
+
+const KEPT: usize = 8;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Place {
+    Inline,
+    Tab,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Key {
+    pub session: String,
+    pub name: String,
+    pub place: Place,
+}
+
+impl Key {
+    pub fn new(session: &str, name: &str, place: Place) -> Key {
+        Key { session: session.to_string(), name: name.to_string(), place }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum State {
+    Loading,
+    Ready,
+    Failed(String),
+}
+
+struct Page {
+    slot: NativeView,
+    #[cfg(target_os = "macos")]
+    view: Option<wry::WebView>,
+    loaded: Option<feed::views::Page>,
+    wanted: u64,
+    fetching: bool,
+    shown_version: u64,
+    height: Option<f32>,
+    theme: u64,
+    state: State,
+    messages: (Sender<String>, Receiver<String>),
+}
+
+impl Page {
+    fn new() -> Page {
+        Page {
+            slot: NativeView::new(),
+            #[cfg(target_os = "macos")]
+            view: None,
+            loaded: None,
+            wanted: 0,
+            fetching: false,
+            shown_version: 0,
+            height: None,
+            theme: 0,
+            state: State::Loading,
+            messages: crate::wake::channel(),
+        }
+    }
+}
+
+enum Done {
+    Html(Key, Result<feed::views::Page, String>),
+    Reply(Key, u64, Result<String, String>),
+}
+
+pub struct Views {
+    pages: HashMap<Key, Page>,
+    recent: Vec<Key>,
+    done: (Sender<Done>, Receiver<Done>),
+    pub rev: u64,
+}
+
+impl Default for Views {
+    fn default() -> Views {
+        Views { pages: HashMap::new(), recent: Vec::new(), done: crate::wake::channel(), rev: 0 }
+    }
+}
+
+impl Views {
+    pub fn slot(&self, key: &Key) -> Option<&NativeView> {
+        let page = self.pages.get(key)?;
+        (self.state(key) == State::Ready).then_some(&page.slot)
+    }
+
+    pub fn state(&self, key: &Key) -> State {
+        let Some(page) = self.pages.get(key) else { return State::Loading };
+        #[cfg(target_os = "macos")]
+        if page.view.is_none() && page.state == State::Ready {
+            return State::Loading;
+        }
+        page.state.clone()
+    }
+
+    pub fn height(&self, key: &Key, fallback: u32) -> f32 {
+        let reported = self.pages.get(key).and_then(|p| p.height);
+        feed::views::clamp_height(reported.unwrap_or(fallback as f32))
+    }
+
+    pub fn retry(&mut self, key: &Key) {
+        if let Some(page) = self.pages.get_mut(key) {
+            page.loaded = None;
+            page.state = State::Loading;
+            page.fetching = false;
+            self.rev += 1;
+        }
+    }
+}
+
+pub fn wanted(s: &App) -> Vec<(Key, u64)> {
+    let mut out = Vec::new();
+    for (_, session) in crate::ui::window::shown(s) {
+        let Some(pane) = s.panes.get(&session) else { continue };
+        for block in &pane.blocks {
+            if let Kind::View { view, latest: true } = &block.kind {
+                out.push((Key::new(&session, &view.name, Place::Inline), view.version));
+            }
+        }
+        if let Some(name) = crate::ui::panel::view_tab(s) {
+            let version = latest_version(s, &session, name).unwrap_or(0);
+            out.push((Key::new(&session, name, Place::Tab), version));
+        }
+    }
+    out
+}
+
+pub fn latest_version(s: &App, session: &str, name: &str) -> Option<u64> {
+    s.panes.get(session)?.blocks.iter().rev().find_map(|b| match &b.kind {
+        Kind::View { view, .. } if view.name == name => Some(view.version),
+        _ => None,
+    })
+}
+
+pub fn listed(s: &App, session: &str) -> Vec<feed::item::ViewRef> {
+    let Some(pane) = s.panes.get(session) else { return Vec::new() };
+    let mut out: Vec<feed::item::ViewRef> = Vec::new();
+    for block in pane.blocks.iter().rev() {
+        if let Kind::View { view, .. } = &block.kind
+            && !out.iter().any(|v| v.name == view.name)
+        {
+            out.push(view.clone());
+        }
+    }
+    out
+}
+
+pub fn pump(s: &mut App) -> bool {
+    let mut changed = false;
+    let wanted = wanted(s);
+    for (key, version) in &wanted {
+        let views = &mut s.views;
+        views.recent.retain(|k| k != key);
+        views.recent.push(key.clone());
+        let page = views.pages.entry(key.clone()).or_insert_with(|| {
+            changed = true;
+            Page::new()
+        });
+        page.wanted = page.wanted.max(*version);
+    }
+    while s.views.recent.len() > KEPT {
+        let old = s.views.recent.remove(0);
+        if wanted.iter().any(|(k, _)| *k == old) {
+            s.views.recent.push(old);
+            break;
+        }
+        s.views.pages.remove(&old);
+        changed = true;
+    }
+    while let Ok(done) = s.views.done.1.try_recv() {
+        changed = true;
+        match done {
+            Done::Html(key, result) => {
+                let Some(page) = s.views.pages.get_mut(&key) else { continue };
+                page.fetching = false;
+                match result {
+                    Ok(loaded) => {
+                        page.state = State::Ready;
+                        page.loaded = Some(loaded);
+                    }
+                    Err(error) => page.state = State::Failed(error),
+                }
+            }
+            Done::Reply(key, id, result) => reply(s, &key, id, &result),
+        }
+    }
+    let fetch: Vec<Key> = s
+        .views
+        .pages
+        .iter()
+        .filter(|(_, p)| !p.fetching && !matches!(p.state, State::Failed(_)) && p.loaded.as_ref().is_none_or(|l| l.version < p.wanted))
+        .map(|(k, _)| k.clone())
+        .collect();
+    for key in fetch {
+        let Some(client) = s.client.clone() else { continue };
+        if let Some(page) = s.views.pages.get_mut(&key) {
+            page.fetching = true;
+        }
+        let out = s.views.done.0.clone();
+        std::thread::spawn(move || {
+            let result = client.session_view(&key.session, &key.name);
+            let _ = out.send(Done::Html(key, result));
+        });
+    }
+    let keys: Vec<Key> = s.views.pages.keys().cloned().collect();
+    for key in keys {
+        changed |= messages(s, &key);
+        changed |= show(s, &key);
+    }
+    if changed {
+        s.views.rev += 1;
+    }
+    changed
+}
+
+fn messages(s: &mut App, key: &Key) -> bool {
+    let Some(page) = s.views.pages.get_mut(key) else { return false };
+    let raw: Vec<String> = page.messages.1.try_iter().collect();
+    let mut changed = false;
+    for raw in raw {
+        match feed::views::message(&raw) {
+            Some(Message::Height(h)) => {
+                let Some(page) = s.views.pages.get_mut(key) else { continue };
+                let h = feed::views::clamp_height(h);
+                if page.height.is_none_or(|old| (old - h).abs() > 0.5) {
+                    page.height = Some(h);
+                    changed = true;
+                }
+            }
+            Some(Message::Call { id, body }) => {
+                let Some(client) = s.client.clone() else {
+                    reply(s, key, id, &Err("Not connected to Agenthail.".into()));
+                    continue;
+                };
+                let (out, key) = (s.views.done.0.clone(), key.clone());
+                std::thread::spawn(move || {
+                    let result = client.session_view_call(&key.session, &key.name, &body);
+                    let _ = out.send(Done::Reply(key, id, result));
+                });
+            }
+            Some(Message::Link(url)) => crate::open_link(&url),
+            None => {}
+        }
+    }
+    changed
+}
+
+pub fn style() -> String {
+    let p = crate::theme::paint();
+    let charts = [p.accent, p.done, p.attention, p.failed, rune::oklch(0.72, 0.13, 210.0), rune::oklch(0.72, 0.14, 320.0)];
+    let mut vars = vec![
+        ("--ah-text", p.text.hex()),
+        ("--ah-muted", p.muted.hex()),
+        ("--ah-faint", p.faint.hex()),
+        ("--ah-card", p.card.hex()),
+        ("--ah-raised", p.raised.hex()),
+        ("--ah-line", p.line.hex()),
+        ("--ah-wash", p.wash.hex()),
+        ("--ah-accent", p.accent.hex()),
+        ("--ah-done", p.done.hex()),
+        ("--ah-failed", p.failed.hex()),
+        ("--ah-attention", p.attention.hex()),
+    ];
+    let names = ["--ah-chart-1", "--ah-chart-2", "--ah-chart-3", "--ah-chart-4", "--ah-chart-5", "--ah-chart-6"];
+    vars.extend(names.into_iter().zip(charts.map(|c| c.hex())));
+    let declared: String = vars.iter().map(|(k, v)| format!("{k}:{v};")).collect();
+    let scheme = if p.dark { "dark" } else { "light" };
+    format!(
+        ":root{{{declared}--ah-radius:10px;--ah-font:-apple-system,BlinkMacSystemFont,\"SF Pro Text\",sans-serif;--ah-mono:\"SF Mono\",ui-monospace,Menlo,monospace;color-scheme:{scheme}}}html,body{{margin:0;padding:0;background:var(--ah-card);color:var(--ah-text);font:13.5px/1.5 var(--ah-font)}}html{{padding:8px;box-sizing:border-box}}*{{scrollbar-width:thin}}"
+    )
+}
+
+fn reply(s: &mut App, key: &Key, id: u64, result: &Result<String, String>) {
+    #[cfg(target_os = "macos")]
+    if let Some(view) = s.views.pages.get(key).and_then(|p| p.view.as_ref()) {
+        let _ = view.evaluate_script(&feed::views::reply_script(id, result));
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (s, key, id, result);
+}
+
+#[cfg(target_os = "macos")]
+fn show(s: &mut App, key: &Key) -> bool {
+    let theme = crate::theme::paint_key();
+    let Some(page) = s.views.pages.get_mut(key) else { return false };
+    let Some(loaded) = page.loaded.as_ref() else { return false };
+    if !crate::hold::in_window(&page.slot) {
+        return false;
+    }
+    let document = feed::views::document(&loaded.html, &style());
+    match &page.view {
+        None => match build(&page.slot, &document, page.messages.0.clone()) {
+            Ok(view) => {
+                page.view = Some(view);
+                page.shown_version = loaded.version;
+                page.theme = theme;
+                page.height = None;
+                true
+            }
+            Err(error) => {
+                page.state = State::Failed(error);
+                true
+            }
+        },
+        Some(view) if page.shown_version != loaded.version => {
+            let _ = view.load_html(&document);
+            page.shown_version = loaded.version;
+            page.theme = theme;
+            page.height = None;
+            true
+        }
+        Some(view) if page.theme != theme => {
+            let _ = view.evaluate_script(&feed::views::theme_script(&style()));
+            page.theme = theme;
+            false
+        }
+        Some(_) => false,
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn show(s: &mut App, key: &Key) -> bool {
+    let Some(page) = s.views.pages.get_mut(key) else { return false };
+    if page.loaded.is_some() && page.state == State::Ready {
+        page.state = State::Failed("Views show in the Mac app for now.".into());
+        return true;
+    }
+    false
+}
+
+#[cfg(target_os = "macos")]
+fn build(slot: &NativeView, document: &str, messages: Sender<String>) -> Result<wry::WebView, String> {
+    wry::WebViewBuilder::new()
+        .with_focused(false)
+        .with_initialization_script_for_main_only(feed::views::BRIDGE, true)
+        .with_html(document)
+        .with_ipc_handler(move |request| {
+            let _ = messages.send(request.body().clone());
+        })
+        .with_navigation_handler(|url| url.starts_with("about:") || url.starts_with("data:") || url.starts_with("blob:"))
+        .with_new_window_req_handler(|url, _| {
+            if url.starts_with("https://") || url.starts_with("http://") {
+                crate::open_link(&url);
+            }
+            wry::NewWindowResponse::Deny
+        })
+        .build_as_child(slot)
+        .map_err(|e| format!("Couldn't show the view: {e}"))
+}

@@ -156,6 +156,8 @@ var phoneProbes = map[string][]phoneProbe{
 	"/api/v1/search":                            {{method: http.MethodGet, path: "/api/v1/search?q=x"}},
 	"/api/v1/session":                           {{method: http.MethodGet, path: "/api/v1/session?id=missing"}},
 	"/api/v1/session-attachment":                {{method: http.MethodGet, path: "/api/v1/session-attachment?id=missing"}},
+	"/api/v1/session-view":                      {{method: http.MethodGet, path: "/api/v1/session-view?sessionId=missing&name=x"}},
+	"/api/v1/session-view/call":                 {{method: http.MethodPost, path: "/api/v1/session-view/call?sessionId=missing&name=x", body: `{}`}},
 	"/api/v1/session-commands":                  {{method: http.MethodGet, path: "/api/v1/session-commands?id=missing"}},
 	"/api/v1/session-files":                     {{method: http.MethodGet, path: "/api/v1/session-files?id=missing"}},
 	"/api/v1/session-metadata":                  {{method: http.MethodGet, path: "/api/v1/session-metadata?id=missing"}},

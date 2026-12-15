@@ -35,6 +35,18 @@ impl AgentMessage {
     }
 }
 
+#[derive(Deserialize, Clone, Debug, PartialEq, Eq, Hash, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ViewRef {
+    pub name: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub height: u32,
+    #[serde(default)]
+    pub version: u64,
+}
+
 #[derive(Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(from = "Wire")]
 pub struct Item {
@@ -53,6 +65,7 @@ pub struct Item {
     pub agent: Option<AgentMessage>,
     pub attachment: Option<Attachment>,
     pub files: Vec<AttachedFile>,
+    pub view: Option<ViewRef>,
 }
 
 #[derive(Deserialize)]
@@ -88,6 +101,8 @@ struct Wire {
     files: Vec<AttachedFile>,
     #[serde(default)]
     shown: Option<String>,
+    #[serde(default)]
+    view: Option<ViewRef>,
 }
 
 impl From<Wire> for Item {
@@ -110,6 +125,7 @@ impl From<Wire> for Item {
             agent: w.agent,
             attachment: w.attachment,
             files: w.files,
+            view: w.view.filter(|v| !v.name.is_empty()),
         }
     }
 }

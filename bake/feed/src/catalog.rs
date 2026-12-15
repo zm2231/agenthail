@@ -990,6 +990,36 @@ impl Client {
         Ok(data)
     }
 
+    pub fn session_view(&self, session: &str, name: &str) -> std::result::Result<crate::views::Page, String> {
+        let path = format!("/api/v1/session-view?sessionId={}&name={}", enc(session), enc(name));
+        let request = self.timed(Duration::from_secs(30)).agent.get(&format!("{}{path}", self.base));
+        let response = match request.set("Authorization", &format!("Bearer {}", self.token)).call() {
+            Ok(response) => response,
+            Err(ureq::Error::Status(code, response)) => return Err(RespondError::from_status("view", code, &response.into_string().unwrap_or_default()).message),
+            Err(ureq::Error::Transport(error)) => return Err(RespondError::from_transport(&error).message),
+        };
+        let header = |name: &str| response.header(name).unwrap_or_default().to_string();
+        let (title, version, height) = (header("X-Agenthail-View-Title"), header("X-Agenthail-View-Version"), header("X-Agenthail-View-Height"));
+        let mut html = String::new();
+        std::io::Read::read_to_string(&mut std::io::Read::take(response.into_reader(), crate::views::MAX_BYTES + 1), &mut html).map_err(|e| body_failure(&e))?;
+        Ok(crate::views::Page::new(name, &title, version.parse().unwrap_or_default(), height.parse().unwrap_or_default(), html))
+    }
+
+    pub fn session_views(&self, session: &str) -> Result<Vec<crate::views::Listed>> {
+        let value = self.get(&format!("/api/v1/session-view?sessionId={}", enc(session)))?;
+        Ok(crate::reply::parse(value["views"].clone())?)
+    }
+
+    pub fn session_view_call(&self, session: &str, name: &str, body: &str) -> std::result::Result<String, String> {
+        let path = format!("/api/v1/session-view/call?sessionId={}&name={}", enc(session), enc(name));
+        let request = self.timed(Duration::from_secs(30)).agent.post(&format!("{}{path}", self.base));
+        match request.set("Authorization", &format!("Bearer {}", self.token)).set("Content-Type", "application/json").send_string(body) {
+            Ok(response) => response.into_string().map_err(|e| body_failure(&e)),
+            Err(ureq::Error::Status(code, response)) => Err(RespondError::from_status("view call", code, &response.into_string().unwrap_or_default()).message),
+            Err(ureq::Error::Transport(error)) => Err(RespondError::from_transport(&error).message),
+        }
+    }
+
     pub fn snapshot(&self) -> Result<Snapshot> {
         let response = self.agent.get(&format!("{}/api/v1/snapshot", self.base)).set("Authorization", &format!("Bearer {}", self.token)).set("Accept", "application/json").call().map_err(|e| anyhow!(read_failure(e)))?;
         Ok(crate::reply::parse(response.into_json().map_err(|e| anyhow!(body_failure(&e)))?)?)

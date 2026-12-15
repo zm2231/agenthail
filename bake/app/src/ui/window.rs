@@ -44,7 +44,7 @@ impl Local {
         Local {
             selected,
             screen,
-            tab: Tab::Conversation,
+            tab: crate::ui::panel::OVERVIEW.to_string(),
             composer: TextEdit::new(""),
             composer_for: None,
             diff: DiffState::new(Vec::new()),
@@ -245,7 +245,7 @@ pub fn shown(s: &App) -> Vec<(Id, String)> {
 }
 
 pub fn diff_due(s: &App, w: Id, changed: bool) -> bool {
-    let due = |tab: &Tab, key: &(String, usize), selected: &Option<String>| *tab == Tab::Changes && (changed || key.0 != selected.clone().unwrap_or_default());
+    let due = |tab: &Tab, key: &(String, usize), selected: &Option<String>| crate::ui::panel::changes_shown(tab) && (changed || key.0 != selected.clone().unwrap_or_default());
     if w == s.windows.current { due(&s.tab, &s.diff_key, &s.selected) } else { s.windows.stash.get(&w).is_some_and(|l| due(&l.tab, &l.diff_key, &l.selected)) }
 }
 
