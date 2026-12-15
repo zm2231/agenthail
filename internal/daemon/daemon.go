@@ -30,6 +30,7 @@ import (
 	"github.com/zm2231/agenthail/internal/simhost"
 	"github.com/zm2231/agenthail/internal/surface"
 	"github.com/zm2231/agenthail/internal/uploads"
+	"github.com/zm2231/agenthail/internal/views"
 	"github.com/zm2231/agenthail/internal/voice"
 )
 
@@ -196,6 +197,7 @@ type Daemon struct {
 	remoteIdle               time.Duration
 	remoteExtensions         *remoteExtensions
 	uploads                  *uploads.Store
+	views                    *views.Store
 	limitStops               *limitStops
 	goalSweep                *goalSweeper
 	workClean                sync.Mutex
@@ -298,6 +300,7 @@ func New(reg *registry.Registry, surfaces []surface.Surface) *Daemon {
 		federation:        newFederation(),
 		remoteExtensions:  newRemoteExtensions(),
 		uploads:           uploads.New(uploadsDir(reg)),
+		views:             views.New(viewsDir(reg)),
 		background:        newBackgroundWork(),
 		triggers:          newTriggerService(),
 		limitStops:        newLimitStops(),

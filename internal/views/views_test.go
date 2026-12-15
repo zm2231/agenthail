@@ -1,0 +1,87 @@
+package views
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestShowingANameAgainReplacesItAndCountsTheVersion(t *testing.T) {
+	store := New(t.TempDir())
+	first, err := store.Put("s-1", "sales", "  Sales\nby   month ", 0, []byte("<p>one</p>"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Version != 1 || first.Title != "Sales by month" || first.Height != DefaultHeight {
+		t.Fatalf("first=%+v", first)
+	}
+	second, err := store.Put("s-1", "sales", "", 9000, []byte("<p>two</p>"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Version != 2 || second.Title != "sales" || second.Height != MaxHeight {
+		t.Fatalf("second=%+v", second)
+	}
+	view, html, err := store.Get("s-1", "sales")
+	if err != nil || string(html) != "<p>two</p>" || view.Version != 2 {
+		t.Fatalf("view=%+v html=%q err=%v", view, html, err)
+	}
+	if _, _, err := store.Get("s-2", "sales"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("another session reads it: %v", err)
+	}
+}
+
+func TestRefusesWhatAFrameCannotShow(t *testing.T) {
+	store := New(t.TempDir())
+	cases := map[string]struct {
+		name string
+		html string
+		want error
+	}{
+		"bad name":      {"Sales Chart", "<p>x</p>", ErrInvalidName},
+		"path name":     {"../x", "<p>x</p>", ErrInvalidName},
+		"empty":         {"a", "  \n", ErrEmpty},
+		"too large":     {"a", strings.Repeat("x", MaxBytes+1), ErrTooLarge},
+		"viewport":      {"a", "<div style='height:100vh'></div>", ErrViewportUnit},
+		"dynamic units": {"a", "<style>.x{min-height: 50 dvh}</style>", ErrViewportUnit},
+	}
+	for label, c := range cases {
+		if _, err := store.Put("s", c.name, "", 0, []byte(c.html)); !errors.Is(err, c.want) {
+			t.Errorf("%s: err=%v want %v", label, err, c.want)
+		}
+	}
+	for _, ok := range []string{"<!-- 100vh --><p>fine</p>", "<p>vh is a unit</p>", "<div style='width:50vw'></div>"} {
+		if _, err := store.Put("s", "ok", "", 0, []byte(ok)); err != nil {
+			t.Errorf("%q refused: %v", ok, err)
+		}
+	}
+}
+
+func TestListsNewestFirstAndKeepsABoundedNumber(t *testing.T) {
+	store := New(t.TempDir())
+	clock := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
+	store.now = func() time.Time { clock = clock.Add(time.Second); return clock }
+	for i := range MaxPerSession + 3 {
+		if _, err := store.Put("s", fmt.Sprintf("v%d", i), "", 0, []byte("<p>x</p>")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all, err := store.List("s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != MaxPerSession || all[0].Name != fmt.Sprintf("v%d", MaxPerSession+2) {
+		t.Fatalf("listed %d, first %q", len(all), all[0].Name)
+	}
+	if _, _, err := store.Get("s", "v0"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("the oldest view is kept: %v", err)
+	}
+	if err := store.Remove("s"); err != nil {
+		t.Fatal(err)
+	}
+	if all, _ := store.List("s"); len(all) != 0 {
+		t.Fatalf("after remove: %d", len(all))
+	}
+}

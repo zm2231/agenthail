@@ -71,6 +71,7 @@ func PresentTimelineItem(item TimelineItem) TimelineItem {
 		item.Shown = shown
 	}
 	item.Agent = agentMessage(item, channel)
+	item.View = viewRef(item)
 	return item
 }
 

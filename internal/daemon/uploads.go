@@ -29,6 +29,10 @@ func uploadsDir(reg *registry.Registry) string {
 	return filepath.Join(filepath.Dir(path), "uploads")
 }
 
+func viewsDir(reg *registry.Registry) string {
+	return filepath.Join(filepath.Dir(uploadsDir(reg)), "views")
+}
+
 func (d *Daemon) sweepUploads(ctx context.Context) {
 	ticker := time.NewTicker(time.Hour)
 	defer ticker.Stop()
