@@ -67,6 +67,9 @@ func launchCodex(codex surface.Surface, attachForward func(surface.Surface) *dae
 	if codexsurface.RunningDesktopPID() > 0 {
 		forward := attachForward(codex)
 		if err := probeCodexDesktop(codex); err != nil {
+			if adapter != nil && adapter.DesktopStranded() {
+				return fmt.Errorf("Codex is open but has no app-server: it was opened with a shared address that did not answer, and it does not try again; quit Codex, then run 'agenthail launch codex'")
+			}
 			if forward != nil && forward.Forward.DesktopConnections > 0 {
 				fmt.Println("Codex runs on Codex's shared app-server without its debugging port; Agenthail reaches its conversations")
 				fmt.Println("For Codex's own windows and terminals, quit Codex, then run 'agenthail launch codex'")

@@ -77,10 +77,23 @@ func runCodexDaemon(ctx context.Context, home CodexHome, action string) ([]byte,
 }
 
 func (c *Codex) RuntimeStatus(ctx context.Context) surface.RuntimeStatus {
-	install := DetectCodexInstallation(c.home)
 	desktopCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	appServer, desktopErr := c.desktopAppServer(desktopCtx)
 	cancel()
+	status := c.runtimeStatus(ctx, appServer, desktopErr)
+	if desktopErr != nil && c.DesktopStranded() {
+		status.AppServer = &surface.AppServer{Mode: surface.AppServerStranded}
+		status.Notes = append(status.Notes, surface.RuntimeNote{
+			Problem:     surface.RuntimeDesktopUnreachable,
+			Message:     "Codex Desktop is running without an app-server: it was opened with a shared address that did not answer, and it does not try again",
+			Remediation: "quit Codex and open it again",
+		})
+	}
+	return status
+}
+
+func (c *Codex) runtimeStatus(ctx context.Context, appServer *surface.AppServer, desktopErr error) surface.RuntimeStatus {
+	install := DetectCodexInstallation(c.home)
 	if desktopErr == nil {
 		detail := "renderer read path reachable; direct input is verified per target before delivery"
 		if appServer != nil && appServer.Mode == surface.AppServerShared {

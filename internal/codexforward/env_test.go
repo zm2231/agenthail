@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -121,7 +122,7 @@ func TestAForwardThatCannotHoldItsPortTakesTheURLOutOfLaunchd(t *testing.T) {
 	}
 }
 
-func TestEnvKeeperLeavesTheURLSetWhenTheDaemonShutsDown(t *testing.T) {
+func TestStoppingTheDaemonTakesTheURLOutOfLaunchd(t *testing.T) {
 	home := codextest.Home(t)
 	codextest.Serve(t, home, nil)
 	statePath := filepath.Join(t.TempDir(), "forward.json")
@@ -137,8 +138,21 @@ func TestEnvKeeperLeavesTheURLSetWhenTheDaemonShutsDown(t *testing.T) {
 	waitFor(t, "the URL in launchd", func() bool { return launchd.url() != "" })
 	cancel()
 	<-done
-	if launchd.url() == "" {
-		t.Fatal("shutdown removed the URL; a Desktop launched before launchd restarts the daemon would run its own app-server")
+	if launchd.url() != "" {
+		t.Fatal("a stopped daemon left its URL in launchd; a Codex Desktop opened now would have no app-server, since it never retries the URL")
+	}
+}
+
+func TestADaemonStoppedBeforeItsForwardServesClearsAURLLeftByACrash(t *testing.T) {
+	statePath := filepath.Join(t.TempDir(), "forward.json")
+	forward := New(statePath, filepath.Join(t.TempDir(), "none.sock"), nil, (&logLines{}).printf)
+	launchd := &fakeLaunchd{env: map[string]string{DesktopURLEnv: "ws://127.0.0.1:1/left-by-a-crash"}}
+	keeper := NewEnvKeeper(forward, DesktopEnv{launchctl: launchd.run}, func(context.Context) error { return nil }, time.Hour, (&logLines{}).printf)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	keeper.Run(ctx)
+	if launchd.url() != "" {
+		t.Fatal("a leftover URL survived the daemon stopping")
 	}
 }
 
@@ -171,5 +185,49 @@ func TestDesktopConnectingWhileTheDaemonIsStoppedStartsIt(t *testing.T) {
 	_ = initialize(t, state.URL()).Close()
 	if n := starts.Load(); n != 1 {
 		t.Fatalf("started the daemon %d times, want once", n)
+	}
+}
+
+func TestAStalledLaunchctlDoesNotHoldUpTheDaemonStopping(t *testing.T) {
+	restore := releaseWait
+	releaseWait = 50 * time.Millisecond
+	t.Cleanup(func() { releaseWait = restore })
+	stall := make(chan struct{})
+	t.Cleanup(func() { close(stall) })
+	var unsetAsked atomic.Bool
+	launchctl := func(args ...string) (string, error) {
+		if args[0] == "unsetenv" {
+			unsetAsked.Store(true)
+			<-stall
+		}
+		return "", nil
+	}
+	forward := New(filepath.Join(t.TempDir(), "forward.json"), filepath.Join(t.TempDir(), "none.sock"), nil, (&logLines{}).printf)
+	keeper := NewEnvKeeper(forward, DesktopEnv{launchctl: launchctl}, func(context.Context) error { return nil }, time.Hour, (&logLines{}).printf)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	started := time.Now()
+	keeper.Run(ctx)
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("stopping waited %s on a stalled launchctl", elapsed)
+	}
+	if !unsetAsked.Load() {
+		t.Fatal("stopping never asked launchd to drop the URL")
+	}
+}
+
+func TestLaunchctlThatHangsIsStoppedWithAnError(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "launchctl"), []byte("#!/bin/sh\nexec /bin/sleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	restore := launchctlTimeout
+	launchctlTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { launchctlTimeout = restore })
+	started := time.Now()
+	_, err := runLaunchctl("print", "gui/501/"+handForwarderLabel)
+	if err == nil || !strings.Contains(err.Error(), "did not finish") || time.Since(started) > 5*time.Second {
+		t.Fatalf("err=%v after %s", err, time.Since(started))
 	}
 }

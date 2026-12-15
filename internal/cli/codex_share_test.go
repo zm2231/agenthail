@@ -33,6 +33,7 @@ func TestDoctorSaysWhyCodexDesktopIsNotShared(t *testing.T) {
 		{name: "not running, next launch shares", status: surface.RuntimeStatus{}, forward: serving(0, "", codexforward.EnvStatus{Set: true})},
 		{name: "not running, next launch is private", status: surface.RuntimeStatus{}, forward: &daemonapi.CodexDesktopForward{Forward: &codexforward.Status{Problem: "port 51234 on 127.0.0.1 is in use by pid 7 (python3)"}, Env: &codexforward.EnvStatus{}}, want: "New Codex Desktop launches will run their own app-server: Agenthail's forward to Codex's app-server is not serving: port 51234"},
 		{name: "no forward on this host", status: private, running: true},
+		{name: "stranded is said by the app-server line", status: surface.RuntimeStatus{AppServer: &surface.AppServer{Mode: surface.AppServerStranded}}, forward: serving(0, "", codexforward.EnvStatus{Set: true}), running: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			notes := codexShareNotes(test.status, test.forward, test.running)

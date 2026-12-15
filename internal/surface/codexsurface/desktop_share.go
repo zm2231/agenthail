@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"time"
 
 	"github.com/zm2231/agenthail/internal/codexforward"
 )
@@ -72,6 +73,20 @@ func (c *Codex) SetDesktopConnections(count func() int) {
 	c.sharedMu.Unlock()
 }
 
+// DesktopStranded is a running Codex Desktop that reaches no app-server:
+// none of its own, and no connection through Agenthail's forward. Codex
+// Desktop tries its shared address only at launch, so it stays this way.
+// A Desktop younger than this may still be connecting or starting its own.
+const desktopSettleTime = 30 * time.Second
+
+func (c *Codex) DesktopStranded() bool {
+	if connected, known := c.forwardVerdict(); !known || connected || !c.ServesDesktopForward() {
+		return false
+	}
+	desktop, running := runningDesktop()
+	return running && desktop.age >= desktopSettleTime && !desktopRunsAppServer(desktop.pid)
+}
+
 func (c *Codex) desktopConnected() bool {
 	connected, _ := c.forwardVerdict()
 	return connected
@@ -79,8 +94,8 @@ func (c *Codex) desktopConnected() bool {
 
 // forwardVerdict is whether Codex Desktop runs through Agenthail's forward,
 // and whether this process can tell. Only Desktop is given the forward's
-// URL, so where the count is known it settles shared without asking either
-// app-server.
+// URL, so a live connection proves it shared; none proves nothing, since
+// Desktop may reach the daemon some other way.
 func (c *Codex) forwardVerdict() (connected, known bool) {
 	c.sharedMu.Lock()
 	count := c.desktopConnections

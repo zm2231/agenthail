@@ -47,8 +47,9 @@ func (e DesktopEnv) Unset() error {
 }
 
 // EnvKeeper holds the launchd URL to the forward while Codex Desktop can
-// use it. It does not unset on shutdown: Desktop retries its URL, and
-// launchd restarts the daemon on the same port and secret.
+// use it, and takes it out when the daemon stops: Codex Desktop tries the
+// URL only at launch, so one opened while nothing answers is left with no
+// app-server, while one opened without the URL runs its own.
 type EnvKeeper struct {
 	forward  *Forward
 	env      DesktopEnv
@@ -83,10 +84,39 @@ func (k *EnvKeeper) Run(ctx context.Context) {
 		k.sync(ctx)
 		select {
 		case <-ctx.Done():
+			k.release()
 			return
 		case <-ticker.C:
 		case <-k.forward.Changes():
 		}
+	}
+}
+
+var releaseWait = 2 * time.Second
+
+// release clears the URL as the daemon stops, with a single unsetenv; it is
+// harmless when the URL is absent. Shutdown waits for it at most releaseWait.
+func (k *EnvKeeper) release() {
+	k.mu.Lock()
+	k.set, k.problem = false, "Agenthail's daemon is stopped"
+	k.mu.Unlock()
+	cleared := make(chan error, 1)
+	go func() {
+		output, err := k.env.launchctl("unsetenv", DesktopURLEnv)
+		if err != nil {
+			err = fmt.Errorf("launchctl unsetenv %s: %w (%s)", DesktopURLEnv, err, strings.TrimSpace(output))
+		}
+		cleared <- err
+	}()
+	select {
+	case err := <-cleared:
+		if err != nil {
+			k.logf("codex desktop forward: %s", err)
+			return
+		}
+		k.logf("codex desktop forward: new Codex Desktop launches run their own app-server until the daemon is back")
+	case <-time.After(releaseWait):
+		k.logf("codex desktop forward: launchctl unsetenv %s did not finish in %s; a Codex Desktop opened now may find no app-server", DesktopURLEnv, releaseWait)
 	}
 }
 
