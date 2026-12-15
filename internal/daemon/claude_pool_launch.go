@@ -102,8 +102,6 @@ func (d *Daemon) defaultClaudeRoot() string {
 	return filepath.Clean(surface.ClaudeConfigDir(home))
 }
 
-// poolLaunchRoute is the pool's route for a process starting in root, or nil
-// and why the process signs in on its own instead.
 func (d *Daemon) poolLaunchRoute(ctx context.Context, root string) (accountRoute, *registry.ClaudePool, string) {
 	pool, err := d.Registry.ClaudePool()
 	switch {
@@ -136,8 +134,6 @@ func (d *Daemon) poolProxyConfig(pool registry.ClaudePool) proxyacct.Config {
 	return proxyacct.Config{Name: pool.Proxy, Kind: "cliproxyapi", URL: pool.URL}
 }
 
-// proxyConfigNamed is a proxy this host configures, or the pool's proxy
-// under the name the pool gives it.
 func (d *Daemon) proxyConfigNamed(name string) (proxyacct.Config, bool) {
 	if config, ok := proxyNamed(d.configuredProxies(), name); ok {
 		return config, true
@@ -159,8 +155,6 @@ func (d *Daemon) poolRoute(name string) accountRoute {
 	return route
 }
 
-// launchedRoute is the pool's route for a session whose process last started
-// through it, else the route of the root it runs in.
 func (d *Daemon) launchedRoute(sessionID string, root func() accountRoute) accountRoute {
 	if launch, found, err := d.Registry.SessionLaunch(sessionID); err == nil && found && launch.Pooled() {
 		return d.poolRoute(launch.Proxy)
@@ -186,8 +180,6 @@ func headerValue(value string) string {
 	return strings.NewReplacer("\r", "", "\n", "").Replace(value)
 }
 
-// launchRole is agent for a session another session started, main for one
-// the person or a lead runs.
 func (d *Daemon) launchRole(ctx context.Context, request surface.ClaudeLaunchRequest) string {
 	if request.Start {
 		if source := surface.SourceSessionID(ctx); source != "" && source != surface.PersonSessionID {

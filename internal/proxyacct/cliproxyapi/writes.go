@@ -70,8 +70,6 @@ func (c *Client) ForcesPrefix(ctx context.Context) (bool, error) {
 	return *answer.Force, nil
 }
 
-// ClientKeys are the keys the proxy takes from clients in place of an
-// Anthropic token.
 func (c *Client) ClientKeys(ctx context.Context) ([]string, error) {
 	body, err := c.manage(ctx, http.MethodGet, "/v0/management/api-keys", nil)
 	if err != nil {

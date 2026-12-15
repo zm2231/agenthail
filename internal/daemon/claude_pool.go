@@ -14,8 +14,8 @@ import (
 
 type mcpClaudePoolInput struct {
 	mcpWrite
-	Proxy string `json:"proxy,omitempty" jsonschema:"A configured Claude account proxy, by name; required with on."`
-	On    *bool  `json:"on,omitempty" jsonschema:"true routes every Claude session Agenthail opens on any paired host through the proxy from its next start, false stops it. Leave it out to read the pool."`
+	Proxy string `json:"proxy,omitempty" jsonschema:"A configured Claude account proxy, by name; needed with on."`
+	On    *bool  `json:"on,omitempty" jsonschema:"Turn the pool on or off; leave out to read it."`
 }
 
 func (d *Daemon) mcpClaudePool(ctx context.Context, caller *mcpCaller, input mcpClaudePoolInput) (any, error) {

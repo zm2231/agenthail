@@ -19,6 +19,8 @@ import (
 
 func allowLoopbackPool(t *testing.T) {
 	t.Helper()
+	t.Setenv("ANTHROPIC_BASE_URL", "")
+	t.Setenv("ANTHROPIC_AUTH_TOKEN", "")
 	refuseLoopbackPool = false
 	t.Cleanup(func() { refuseLoopbackPool = true })
 }
@@ -128,6 +130,7 @@ func TestASessionStartsOnItsOwnSignInAndSaysWhyWhenThePoolDoesNotAnswer(t *testi
 }
 
 func TestThePoolRefusesAProxyOnlyThisComputerCanReach(t *testing.T) {
+	t.Setenv("ANTHROPIC_BASE_URL", "")
 	proxy := accountsProxy(t, 0.10, 0.10, nil)
 	node, _, _ := limitNodeWith(t, "10", proxyEntry(t, proxy))
 	response := postAction(t, node.handler, map[string]any{"action": "claude-pool", "proxy": "shared", "value": "on"})
@@ -175,4 +178,3 @@ func TestThePoolReachesPairedHostsButNoDeviceAndAPairedHostPinsThroughThePoolsHo
 		return err == nil && pool != nil && !pool.On
 	})
 }
-

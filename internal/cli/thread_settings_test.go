@@ -58,4 +58,14 @@ func TestThreadSettingsShowsWhereEachSettingCameFromAndWhatIsUnknown(t *testing.
 	if err != nil || !strings.Contains(out, "no accounts to pick: No management key for the shared proxy") || !strings.Contains(out, "agenthail proxies key shared") {
 		t.Fatalf("output=%s err=%v", out, err)
 	}
+	body = `{"sessionId":"s1","surface":"claude","launch":{"proxy":"shared","at":"2026-12-15T10:00:00Z"},"account":{"provider":"claude","proxy":"shared","pool":true,"current":{"source":"session"},"options":[]}}`
+	out, err = captureStdout(t, func() error { return app.Run([]string{"thread", "settings", "@builder"}) })
+	if err != nil || !strings.Contains(out, "account      via pool shared, account Automatic (this session)") || strings.Contains(out, "pool  ") {
+		t.Fatalf("a pooled session reads:\n%s err=%v", out, err)
+	}
+	body = `{"sessionId":"s1","surface":"claude","launch":{"why":"the Claude pool is off","at":"2026-12-15T10:00:00Z"},"account":null,"unavailable":{"account":"it last started on its own sign-in, not the Claude pool: the Claude pool is off"}}`
+	out, err = captureStdout(t, func() error { return app.Run([]string{"thread", "settings", "@builder"}) })
+	if err != nil || !strings.Contains(out, "pool         not used: the Claude pool is off") {
+		t.Fatalf("a session off the pool reads:\n%s err=%v", out, err)
+	}
 }

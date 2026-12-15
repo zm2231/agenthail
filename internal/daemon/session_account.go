@@ -418,8 +418,6 @@ func (d *Daemon) sessionAccountSetting(ctx context.Context, session *surface.Ses
 	return setting, nil
 }
 
-// accountOptions are the accounts of the route's proxy a session can pick,
-// as the proxy last answered.
 func (d *Daemon) accountOptions(route accountRoute, fable bool) ([]accountOption, *accountsProblem) {
 	now := time.Now()
 	reading := d.proxyUsage.Cached(route.Proxy, now)
