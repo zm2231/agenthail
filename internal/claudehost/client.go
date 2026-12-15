@@ -86,9 +86,12 @@ type OpenRequest struct {
 	ConfigDir      string `json:"configDir,omitempty"`
 	// ModelPrefix sends every model the conversation runs as
 	// "<prefix>/<wire id>", which a proxy routes to one account.
-	ModelPrefix string       `json:"modelPrefix,omitempty"`
-	Checker     *CheckerOpen `json:"checker,omitempty"`
-	MCP         *MCPServer   `json:"mcp,omitempty"`
+	ModelPrefix string `json:"modelPrefix,omitempty"`
+	// Env is added to the Claude process's environment; an env its config
+	// directory's settings.json sets still wins.
+	Env     map[string]string `json:"env,omitempty"`
+	Checker *CheckerOpen      `json:"checker,omitempty"`
+	MCP     *MCPServer        `json:"mcp,omitempty"`
 	// Preface goes before the first message the opened conversation takes.
 	Preface string `json:"preface,omitempty"`
 }

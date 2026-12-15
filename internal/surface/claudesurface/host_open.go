@@ -30,9 +30,8 @@ func (c *Claude) hostOpen(ctx context.Context, request claudehost.OpenRequest) (
 	if id == "" {
 		id = request.SessionID
 	}
-	if request.Resume != "" {
-		request.ModelPrefix = c.ModelPrefix(id, request.ConfigDir)
-	}
+	launch := c.Launch(ctx, surface.ClaudeLaunchRequest{SessionID: id, ConfigDir: request.ConfigDir, Cwd: request.Cwd, Start: request.Resume == ""})
+	request.Env, request.ModelPrefix = launch.Env, launch.ModelPrefix
 	if credentials == nil {
 		c.OpenedWithoutMCP(id, surface.ErrMCPServerNotRunning)
 		return c.host.client.Open(ctx, request)

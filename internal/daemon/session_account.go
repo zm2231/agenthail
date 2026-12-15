@@ -102,6 +102,17 @@ func (d *Daemon) codexRoute() accountRoute {
 func (d *Daemon) sessionAccountRoute(session *surface.Session) accountRoute {
 	switch session.Surface {
 	case surface.KindClaude:
+		if launch, found, err := d.Registry.SessionLaunch(session.ID); err != nil {
+			d.log.Printf("read how Claude session %s started: %s", session.ID, err)
+		} else if found && launch.Pooled() {
+			return d.poolRoute(launch.Proxy)
+		} else if found && session.Transcript != "" {
+			route := d.claudeRootRoute(filepath.Dir(filepath.Dir(filepath.Dir(session.Transcript))))
+			if !route.routed() {
+				route.Why = "it last started on its own sign-in, not the Claude pool: " + launch.Why
+			}
+			return route
+		}
 		if session.Transcript == "" {
 			return accountRoute{Provider: "claude", Why: "the conversation has no transcript in a Claude config directory yet"}
 		}
@@ -156,48 +167,26 @@ func (d *Daemon) sessionAccount(session *surface.Session, route accountRoute) (a
 	return accountChoice{Pin: pin, Source: accountFromProject}, nil
 }
 
-// A Claude conversation opening in another config directory, as a root move
-// does, goes through that directory's proxy, not the one it was recorded in.
-func (d *Daemon) sessionModelPrefix(sessionID, configDir string) string {
+func (d *Daemon) sessionModelPrefix(sessionID string) string {
 	session, err := d.Registry.Session(sessionID)
 	if err != nil {
 		return ""
 	}
-	route := d.sessionAccountRoute(session)
-	if configDir != "" && session.Surface == surface.KindClaude {
-		route = d.claudeRootRoute(configDir)
-	}
-	choice, err := d.sessionAccount(session, route)
+	choice, err := d.sessionAccount(session, d.sessionAccountRoute(session))
 	if err != nil {
 		d.log.Printf("read the proxy account of %s: %s", sessionID, err)
 	}
 	return choice.prefix()
 }
 
-// startModelPrefix is the project default a new conversation starts on,
-// when the root or home it starts in reaches that default's proxy.
-func (d *Daemon) startModelPrefix(kind surface.SurfaceKind, options surface.SessionStartOptions) string {
-	var route accountRoute
-	switch kind {
-	case surface.KindClaude:
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return ""
-		}
-		root := filepath.Clean(surface.ClaudeConfigDir(home))
-		if options.ConfigRoot != "" {
-			if root, err = surface.ResolveClaudeStartRoot(home, options.ConfigRoot); err != nil {
-				return ""
-			}
-		}
-		route = d.claudeRootRoute(root)
-	case surface.KindCodex:
-		route = d.codexRoute()
-	}
+// codexStartModelPrefix is the project default a new Codex thread starts on,
+// when Codex here reaches that default's proxy.
+func (d *Daemon) codexStartModelPrefix(options surface.SessionStartOptions) string {
+	route := d.codexRoute()
 	if !route.routed() || options.Cwd == "" {
 		return ""
 	}
-	project, err := d.sessionProject(surface.Session{Surface: kind, Cwd: options.Cwd})
+	project, err := d.sessionProject(surface.Session{Surface: surface.KindCodex, Cwd: options.Cwd})
 	if err != nil || project == nil {
 		return ""
 	}
@@ -214,11 +203,12 @@ func (d *Daemon) routeAccounts(adapters []surface.Surface) {
 		if !ok {
 			continue
 		}
-		kind := adapter.Name()
-		router.RouteAccounts(surface.AccountRoutes{
-			Session: d.sessionModelPrefix,
-			Start:   func(options surface.SessionStartOptions) string { return d.startModelPrefix(kind, options) },
-		})
+		switch adapter.Name() {
+		case surface.KindClaude:
+			router.RouteAccounts(surface.AccountRoutes{Launch: d.claudeLaunch})
+		case surface.KindCodex:
+			router.RouteAccounts(surface.AccountRoutes{Session: d.sessionModelPrefix, Start: d.codexStartModelPrefix})
+		}
 	}
 }
 

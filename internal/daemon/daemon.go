@@ -63,6 +63,7 @@ type Daemon struct {
 	claudeConfigRootList []surface.ClaudeConfigRoot
 	claudeUsage          usage.ClaudeCache
 	proxyUsage           usage.ProxyCache
+	claudePoolHealth     claudePoolHealth
 	coordinatorMu        sync.Mutex
 	pollInterval         time.Duration
 	Surfaces             []surface.Surface

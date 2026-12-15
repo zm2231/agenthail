@@ -69,3 +69,19 @@ func (c *Client) ForcesPrefix(ctx context.Context) (bool, error) {
 	}
 	return *answer.Force, nil
 }
+
+// ClientKeys are the keys the proxy takes from clients in place of an
+// Anthropic token.
+func (c *Client) ClientKeys(ctx context.Context) ([]string, error) {
+	body, err := c.manage(ctx, http.MethodGet, "/v0/management/api-keys", nil)
+	if err != nil {
+		return nil, err
+	}
+	var answer struct {
+		Keys []string `json:"api-keys"`
+	}
+	if err := json.Unmarshal(body, &answer); err != nil {
+		return nil, &proxyacct.Error{Problem: proxyacct.UnknownAnswer, Err: fmt.Errorf("api-keys answer is not the expected JSON: %w", err)}
+	}
+	return answer.Keys, nil
+}

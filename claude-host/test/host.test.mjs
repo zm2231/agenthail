@@ -932,6 +932,26 @@ test('a model prefix sends every model as its wire id under the prefix while the
   c.close();
 });
 
+test("an open's env reaches Claude over the host's own and a resume can drop it", async () => {
+  const f = fixture();
+  await startHost(f, { env: { ANTHROPIC_BASE_URL: 'http://host.example' } });
+  const c = new Client(f.socket);
+  const id = randomUUID();
+  await assert.rejects(c.call('open', { sessionId: id, cwd: f.cwd, env: { 'BAD NAME': 'x' } }), { code: 'invalid' });
+  await assert.rejects(c.call('open', { sessionId: id, cwd: f.cwd, env: { ANTHROPIC_BASE_URL: 1 } }), { code: 'invalid' });
+  await c.call('open', { sessionId: id, cwd: f.cwd, env: { ANTHROPIC_BASE_URL: 'http://pool.example:8317', ANTHROPIC_CUSTOM_HEADERS: 'X-Agenthail-Session: a\nX-Agenthail-Role: main' } });
+  await c.call('close', { sessionId: id });
+  await c.call('open', { resume: id, cwd: f.cwd });
+  const spawned = fs.readFileSync(path.join(f.claudeDir, 'spawns.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((s) => s.sessionId === id);
+  const env = (s) => Object.fromEntries(s.env.map((name, i) => [name, s.envValues[i]]));
+  assert.equal(spawned.length, 2);
+  assert.equal(env(spawned[0]).ANTHROPIC_BASE_URL, 'http://pool.example:8317');
+  assert.equal(env(spawned[0]).ANTHROPIC_CUSTOM_HEADERS, 'X-Agenthail-Session: a\nX-Agenthail-Role: main');
+  assert.equal(env(spawned[1]).ANTHROPIC_BASE_URL, 'http://host.example', 'a resume without env runs on the host environment');
+  await c.call('close', { sessionId: id });
+  c.close();
+});
+
 test('model, effort and permission mode change live and a resume keeps them', async () => {
   const f = fixture();
   const first = await startHost(f);

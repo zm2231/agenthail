@@ -21,7 +21,7 @@ func (d *Daemon) movingAccount(sessionID string) (*moveAccount, error) {
 	if err != nil || pin == nil {
 		return nil, err
 	}
-	config, ok := proxyNamed(d.configuredProxies(), pin.Proxy)
+	config, ok := d.proxyConfigNamed(pin.Proxy)
 	if !ok {
 		return nil, nil
 	}

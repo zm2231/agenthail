@@ -105,6 +105,7 @@ var actionScopes = map[string]actionScope{
 	"notion-create":        scopeDaemon,
 	"relay-add":            scopeDaemon,
 	"limit-release":        scopeDaemon,
+	"claude-pool":          scopeDaemon,
 	"relay-remove":         scopeDaemon,
 	"relay-pause":          scopeDaemon,
 	"relay-resume":         scopeDaemon,

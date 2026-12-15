@@ -20,6 +20,7 @@ var extensionTools = map[string]bool{
 	"agenthail_send":          true,
 	"agenthail_channel_send":  true,
 	"agenthail_limit_release": true,
+	"agenthail_claude_pool":   true,
 	"agenthail_ledger_read":   false,
 	"agenthail_ledger_write":  true,
 }
