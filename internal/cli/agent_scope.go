@@ -30,26 +30,22 @@ func (r *agentScopeRefusal) Error() string {
 	return fmt.Sprintf("refused (%s): %s", reason, r.Message)
 }
 
-var errUnnamedAgent = errors.New("this command runs inside an agent session that names no session, so Agenthail cannot check what it may reach; set AGENTHAIL_SESSION_ID to that session")
-
 var errAgentScopeDaemonDown = errors.New("this command runs as an agent session, whose reach the Agenthail daemon checks, and the daemon is not running; start it with: agenthail daemon start")
 
-// An agent identity only names the sender: it keeps the reach the CLI has without one.
+// A command run with every caller identity variable unset acts as the person,
+// even in an agent's shell. An agent identity only names the sender: it keeps
+// the reach the CLI has without one.
 func (a *App) agentEnvironment() bool {
 	for _, source := range surface.CallerIdentity {
 		if id := os.Getenv(source.Variable); id != "" {
 			return source.Surface != "" || !a.namesAgentIdentity(id)
 		}
 	}
-	return surface.InsideAgentSession(os.Getenv)
+	return false
 }
 
 func (a *App) agentCaller(ctx context.Context) (string, error) {
-	caller, err := a.sourceSessionID(ctx, "")
-	if err == nil && caller == "" {
-		err = errUnnamedAgent
-	}
-	return caller, err
+	return a.sourceSessionID(ctx, "")
 }
 
 func (a *App) namesAgentIdentity(selector string) bool {

@@ -1,6 +1,6 @@
 # Agent identities: a name and an inbox for an agent outside Agenthail
 
-An agent that is not an Agenthail session, such as an assistant that runs shell commands on a machine with Agenthail installed, can send with `agenthail send`. Without an identity its messages come from the Agenthail CLI, which nothing reads, so no one can answer it. An agent identity gives it a durable `@name`: its sends name it, and messages sent to it wait in an inbox it reads with the CLI. No model runs behind an identity.
+An agent that is not an Agenthail session, such as an assistant that runs shell commands on a machine with Agenthail installed, can send with `agenthail send`. Without an identity its messages are the person's, so no one can answer it. An agent identity gives it a durable `@name`: its sends name it, and messages sent to it wait in an inbox it reads with the CLI. No model runs behind an identity.
 
 ## Use
 
