@@ -385,7 +385,8 @@ Targets: @name, PID, session id prefix, cwd/name fragment, surface:target, or ho
         A target that matches on more than one host is an error; qualify it as host::target.
         send, steer, interrupt, reply, last, stream and thread create --host reach paired hosts.
 Sender: --from resolves a session or agent identity; otherwise identity comes from AGENTHAIL_SESSION_ID,
-        CLAUDE_CODE_SESSION_ID, then CODEX_THREAD_ID. Outside every agent session the sender is the person.
+        CLAUDE_CODE_SESSION_ID, then CODEX_THREAD_ID. With none of them set, even in an agent's shell,
+        the sender is the person, with the person's reach.
         Native Claude peers require the daemon and register automatically before sending.
 `
 

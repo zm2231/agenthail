@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -44,12 +43,11 @@ func TestAQueuedMessageNamesTheAgentThatQueuedIt(t *testing.T) {
 		t.Fatalf("a message queued outside any agent session names sender %q (intent %q)", source, sender)
 	}
 	t.Setenv("CLAUDECODE", "1")
-	if _, err := captureStdout(t, func() error { return app.Run([]string{"queue", "claude:busy", "from an agent with no session id"}) }); !errors.Is(err, errUnnamedAgent) {
-		t.Fatalf("a command Claude Code runs without naming its session queued: %v", err)
+	if source, sender := queue("from Claude's shell with its session unset", 2); source != "" || sender != surface.PersonSessionID {
+		t.Fatalf("a message queued with every caller identity variable unset names sender %q (intent %q), want the person", source, sender)
 	}
-	t.Setenv("CLAUDECODE", "")
 	t.Setenv("AGENTHAIL_SESSION_ID", "worker")
-	if source, sender := queue("from the worker", 2); source != "worker" || sender != "worker" {
+	if source, sender := queue("from the worker", 3); source != "worker" || sender != "worker" {
 		t.Fatalf("a message an agent queued names sender %q (intent %q), want worker", source, sender)
 	}
 }

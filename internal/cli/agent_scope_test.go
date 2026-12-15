@@ -2,12 +2,10 @@ package cli
 
 import (
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 
 	"github.com/zm2231/agenthail/internal/daemonapi"
@@ -281,40 +279,37 @@ func TestAnAgentsThreadCreateWithTaskAsksForATaskOnTheHostItNames(t *testing.T) 
 	}
 }
 
-func TestAnAgentThatNamesNoSessionIsRefusedBeforeAnyRequestThatCarriesAuthority(t *testing.T) {
-	app, _ := scopedFixture(t, &scopeServer{})
-	var requests atomic.Int32
-	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		requests.Add(1)
-		w.WriteHeader(http.StatusTeapot)
-	}))
-	t.Cleanup(daemon.Close)
-	app.daemonAPIOverride = func() (*daemonAPIClient, error) {
-		return &daemonAPIClient{baseURL: daemon.URL, token: "dashboard-synthetic", httpClient: daemon.Client()}, nil
+func TestACommandWithItsSessionUnsetActsAsThePersonEvenInClaudesShell(t *testing.T) {
+	for _, identity := range surface.CallerIdentity {
+		t.Setenv(identity.Variable, "")
 	}
-	if _, err := app.registry().AddHost(registry.PairedHost{ID: "h00000000bbbb", Name: "vps", Endpoint: "https://vps.example.ts.net", Address: "100.64.0.2", Token: "ahd_synthetic"}); err != nil {
+	server := &scopeServer{}
+	app, fake := scopedFixture(t, server)
+	if err := app.registry().RecordObservedSession(surface.Session{ID: "claude-worker", Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeCLI, Status: surface.StatusIdle}); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("CLAUDECODE", "1")
 	for _, command := range [][]string{
-		{"requests", "vps::@worker"},
-		{"answer", "vps::@worker", "allow"},
-		{"send", "vps::@worker", "hello"},
-		{"permission-mode", "vps::@worker", "plan"},
-		{"extensions", "approve", "notes"},
-		{"extensions", "key", "notes", "mount", "--clear"},
-		{"extensions", "call", "notes", "sync"},
-		{"extensions", "run", "notes", "nightly"},
-		{"extensions", "build", "a", "notes", "page"},
 		{"send", "codex:target", "hello"},
 		{"steer", "codex:target", "change course"},
 		{"queue", "codex:target", "later"},
 	} {
-		if _, err := captureStdout(t, func() error { return app.Run(command) }); !errors.Is(err, errUnnamedAgent) {
-			t.Errorf("%v: err=%v, want it refused as an agent that names no session", command, err)
+		if _, err := captureStdout(t, func() error { return app.Run(command) }); err != nil {
+			t.Fatalf("%v: %v", command, err)
 		}
 	}
-	if got := requests.Load(); got != 0 {
-		t.Fatalf("the daemon was asked %d times", got)
+	if asked := server.requests(); len(asked) != 0 {
+		t.Fatalf("the person's commands were scoped as an agent's: %+v", asked)
+	}
+	if len(fake.sent) == 0 || len(fake.steered) == 0 {
+		t.Fatalf("the person's commands did not reach the session: sent=%q steered=%q", fake.sent, fake.steered)
+	}
+	server.refusal = `{"scope":true,"error":{"code":"out_of_scope","message":"no"},"detail":{"rule":"not_spawned_or_led"}}`
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "claude-worker")
+	if _, err := captureStdout(t, func() error { return app.Run([]string{"steer", "codex:target", "change course"}) }); err == nil || !strings.Contains(err.Error(), "refused (out_of_scope") {
+		t.Fatalf("a steer from a named Claude session: err=%v, want it scoped and refused", err)
+	}
+	if asked := server.requests(); len(asked) != 1 || asked[0].SessionID != "claude-worker" {
+		t.Fatalf("scope requests=%+v, want one as claude-worker", asked)
 	}
 }
