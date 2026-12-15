@@ -114,7 +114,8 @@ func openInFolders(folders []folder, path string) (*os.File, *mcpRefusal) {
 		if err != nil {
 			continue
 		}
-		if info, err := root.Lstat(rel); err != nil || !info.Mode().IsRegular() {
+		named, err := root.Lstat(rel)
+		if err != nil || !named.Mode().IsRegular() {
 			root.Close()
 			return nil, refuse("invalid", path+" is not a regular file in your folders; a link is not followed.")
 		}
@@ -122,6 +123,10 @@ func openInFolders(folders []folder, path string) (*os.File, *mcpRefusal) {
 		root.Close()
 		if err != nil {
 			return nil, refuse("invalid", path+" is not a regular file in your folders; a link is not followed.")
+		}
+		if opened, err := file.Stat(); err != nil || !os.SameFile(named, opened) {
+			file.Close()
+			return nil, refuse("invalid", path+" changed while it was opened.")
 		}
 		if !insideFolders(file, reals) {
 			file.Close()
