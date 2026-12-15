@@ -97,6 +97,25 @@ impl Views {
         self.issued
     }
 
+    fn settle(&mut self, done: Done) -> Option<(Key, u64, Result<String, String>)> {
+        match done {
+            Done::Html(key, fetch, result) => {
+                let page = self.pages.get_mut(&key).filter(|p| p.fetching == Some(fetch))?;
+                page.fetching = None;
+                match result {
+                    Ok(loaded) if page.loaded.as_ref().is_some_and(|old| old.version > loaded.version) => {}
+                    Ok(loaded) => {
+                        page.state = State::Ready;
+                        page.loaded = Some(loaded);
+                    }
+                    Err(error) => page.state = State::Failed(error),
+                }
+                None
+            }
+            Done::Reply(key, generation, id, result) => self.pages.get(&key).is_some_and(|p| p.generation == generation).then_some((key, id, result)),
+        }
+    }
+
     pub fn is_live(&self, key: &Key) -> bool {
         self.live.contains(key)
     }
@@ -201,24 +220,8 @@ pub fn pump(s: &mut App) -> bool {
     }
     while let Ok(done) = s.views.done.1.try_recv() {
         changed = true;
-        match done {
-            Done::Html(key, fetch, result) => {
-                let Some(page) = s.views.pages.get_mut(&key).filter(|p| p.fetching == Some(fetch)) else { continue };
-                page.fetching = None;
-                match result {
-                    Ok(loaded) if page.loaded.as_ref().is_some_and(|old| old.version > loaded.version) => {}
-                    Ok(loaded) => {
-                        page.state = State::Ready;
-                        page.loaded = Some(loaded);
-                    }
-                    Err(error) => page.state = State::Failed(error),
-                }
-            }
-            Done::Reply(key, generation, id, result) => {
-                if s.views.pages.get(&key).is_some_and(|p| p.generation == generation) {
-                    reply(s, &key, id, &result);
-                }
-            }
+        if let Some((key, id, result)) = s.views.settle(done) {
+            reply(s, &key, id, &result);
         }
     }
     let fetch: Vec<Key> = s
@@ -390,4 +393,57 @@ fn build(slot: &NativeView, document: &str, messages: Sender<String>) -> Result<
         })
         .build_as_child(slot)
         .map_err(|e| format!("Couldn't show the view: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn page(version: u64) -> feed::views::Page {
+        feed::views::Page { name: "board".into(), html: format!("<p>{version}</p>"), title: String::new(), height: 320, version }
+    }
+
+    #[test]
+    fn a_page_made_again_after_eviction_takes_no_fetch_or_reply_meant_for_the_old_one() {
+        let mut views = Views::default();
+        let key = Key::new("s", "board", Place::Inline);
+        let old_fetch = views.issue();
+        let old_generation = views.issue();
+        let mut first = Page::new();
+        first.fetching = Some(old_fetch);
+        first.generation = old_generation;
+        views.pages.insert(key.clone(), first);
+        views.pages.remove(&key);
+
+        let new_fetch = views.issue();
+        let new_generation = views.issue();
+        let mut again = Page::new();
+        again.fetching = Some(new_fetch);
+        again.generation = new_generation;
+        views.pages.insert(key.clone(), again);
+
+        assert!(views.settle(Done::Html(key.clone(), old_fetch, Ok(page(1)))).is_none());
+        assert_eq!(views.state(&key), State::Loading);
+        assert!(views.pages[&key].loaded.is_none());
+        assert!(views.settle(Done::Reply(key.clone(), old_generation, 1, Ok("old".into()))).is_none());
+
+        views.settle(Done::Html(key.clone(), new_fetch, Ok(page(2))));
+        assert_eq!(views.pages[&key].loaded.as_ref().map(|p| p.version), Some(2));
+        let (_, id, result) = views.settle(Done::Reply(key.clone(), new_generation, 7, Ok("new".into()))).expect("the live page's reply");
+        assert_eq!((id, result), (7, Ok("new".to_string())));
+    }
+
+    #[test]
+    fn an_older_version_arriving_late_does_not_replace_a_newer_one() {
+        let mut views = Views::default();
+        let key = Key::new("s", "board", Place::Tab);
+        let fetch = views.issue();
+        let mut p = Page::new();
+        p.loaded = Some(page(3));
+        p.fetching = Some(fetch);
+        views.pages.insert(key.clone(), p);
+        views.settle(Done::Html(key.clone(), fetch, Ok(page(2))));
+        assert_eq!(views.pages[&key].loaded.as_ref().map(|p| p.version), Some(3));
+        assert_eq!(views.pages[&key].fetching, None);
+    }
 }

@@ -131,3 +131,38 @@ fn only_the_newest_views_stay_live_and_older_ones_open_in_the_panel() {
     assert_eq!(rt.state.tab, "view:v0");
     assert!(rt.state.views.is_live(&crate::views::Key::new("a", "v0", crate::views::Place::Tab)), "opening it in the panel makes it live there");
 }
+
+#[test]
+fn each_window_drives_the_extension_tab_its_own_panel_shows() {
+    if !isolated("panel_tabs::each_window_drives_the_extension_tab_its_own_panel_shows") {
+        return;
+    }
+    let dir = Dir::new("panel-tabs-windows");
+    let mut rt = super::text_scale::laid_out(1.0, "session", &dir);
+    rt.update(|s, _| {
+        s.panel.extensions = vec!["notes".into(), "board".into()];
+        crate::ui::panel::select(s, "ext:notes");
+        let main = s.windows.current();
+        let other = crate::ui::window::open(s, "a");
+        crate::ui::window::within(s, other, |s| crate::ui::panel::select(s, "ext:board"));
+
+        let mut shown = crate::ui::window::extension_panels(s);
+        shown.sort();
+        let mut both = vec![main, other];
+        both.sort();
+        assert_eq!(shown, both, "both windows show an extension tab");
+        let mut tabs = Vec::new();
+        for w in crate::ui::window::extension_panels(s) {
+            crate::ui::window::within(s, w, |s| tabs.push((w, crate::ui::panel::extension_tab(s).map(str::to_string))));
+        }
+        tabs.sort();
+        let mut want = vec![(main, Some("notes".to_string())), (other, Some("board".to_string()))];
+        want.sort();
+        assert_eq!(tabs, want, "each window drives its own tab's extension");
+        assert_eq!(s.windows.current(), main, "driving the other window returns to this one");
+        assert_eq!(crate::ui::panel::extension_tab(s), Some("notes"));
+
+        crate::ui::window::within(s, other, |s| s.ov.inspector.set_open(false));
+        assert_eq!(crate::ui::window::extension_panels(s), vec![main], "a window whose panel is closed drives nothing");
+    });
+}
