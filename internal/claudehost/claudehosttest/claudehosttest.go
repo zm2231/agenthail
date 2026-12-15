@@ -314,6 +314,18 @@ type Spawn struct {
 	Argv      []string `json:"argv"`
 	Cwd       string   `json:"cwd"`
 	ConfigDir *string  `json:"configDir"` // nil when the CLI ran without CLAUDE_CONFIG_DIR
+	EnvNames  []string `json:"env"`
+	EnvValues []string `json:"envValues"`
+}
+
+func (s Spawn) Env() map[string]string {
+	env := make(map[string]string, len(s.EnvNames))
+	for i, name := range s.EnvNames {
+		if i < len(s.EnvValues) {
+			env[name] = s.EnvValues[i]
+		}
+	}
+	return env
 }
 
 // Spawns are the fake CLIs the host started for a session, in order.

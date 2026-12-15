@@ -217,6 +217,9 @@ func (d *Daemon) routeAccounts(adapters []surface.Surface) {
 // under their prefix would drop that account from its own pick, so it is not
 // given one there.
 func (d *Daemon) accountPin(ctx context.Context, route accountRoute, accountID string) (*registry.AccountPin, error) {
+	if pool, ok := d.poolForward(route); ok {
+		return d.poolHolderPin(ctx, pool, route, accountID)
+	}
 	entry := d.proxyUsage.Entry(route.Proxy)
 	reading := d.proxyUsage.Read(ctx, route.Proxy, time.Now())
 	if reading.Err != nil {
@@ -368,6 +371,7 @@ func accountView(choice accountChoice) sessionAccountView {
 type sessionAccountSetting struct {
 	Provider       string              `json:"provider"`
 	Proxy          string              `json:"proxy"`
+	Pool           bool                `json:"pool,omitempty"`
 	Current        sessionAccountView  `json:"current"`
 	Project        *sessionAccountView `json:"project,omitempty"`
 	Options        []accountOption     `json:"options"`
@@ -388,7 +392,7 @@ type accountOption struct {
 	Room    bool   `json:"room"`
 }
 
-func (d *Daemon) sessionAccountSetting(session *surface.Session) (*sessionAccountSetting, error) {
+func (d *Daemon) sessionAccountSetting(ctx context.Context, session *surface.Session) (*sessionAccountSetting, error) {
 	route := d.sessionAccountRoute(session)
 	if !route.routed() {
 		return nil, nil
@@ -404,28 +408,39 @@ func (d *Daemon) sessionAccountSetting(session *surface.Session) (*sessionAccoun
 			setting.Project = &view
 		}
 	}
+	setting.Pool = setting.Proxy == d.launchedPoolProxy(session.ID)
+	fable := fableModel(session.ConfiguredModel)
+	if pool, ok := d.poolForward(route); ok {
+		setting.Options, setting.OptionsProblem = d.poolHolderOptions(ctx, pool, route, fable)
+	} else {
+		setting.Options, setting.OptionsProblem = d.accountOptions(route, fable)
+	}
+	return setting, nil
+}
+
+// accountOptions are the accounts of the route's proxy a session can pick,
+// as the proxy last answered.
+func (d *Daemon) accountOptions(route accountRoute, fable bool) ([]accountOption, *accountsProblem) {
 	now := time.Now()
 	reading := d.proxyUsage.Cached(route.Proxy, now)
 	if reading == nil {
-		setting.OptionsProblem = &accountsProblem{Problem: usage.ReadingProblem, Message: fmt.Sprintf("Reading the %s proxy's accounts.", route.Proxy.Name)}
-		return setting, nil
+		return []accountOption{}, &accountsProblem{Problem: usage.ReadingProblem, Message: fmt.Sprintf("Reading the %s proxy's accounts.", route.Proxy.Name)}
 	}
 	if reading.Err != nil {
 		message, fix := usage.ProxyProblemText(route.Proxy, reading.Err)
-		setting.OptionsProblem = &accountsProblem{Problem: string(proxyacct.ProblemOf(reading.Err)), Message: message, Fix: fix}
-		return setting, nil
+		return []accountOption{}, &accountsProblem{Problem: string(proxyacct.ProblemOf(reading.Err)), Message: message, Fix: fix}
 	}
-	fable := fableModel(session.ConfiguredModel)
+	options := []accountOption{}
 	for _, account := range reading.Accounts {
 		if account.Provider != route.Provider || account.Status == proxyacct.StatusDisabled {
 			continue
 		}
-		setting.Options = append(setting.Options, accountOption{Account: account.ID, Label: account.Label, Room: proxyacct.HasRoom(account, now, fable)})
+		options = append(options, accountOption{Account: account.ID, Label: account.Label, Room: proxyacct.HasRoom(account, now, fable)})
 	}
-	if len(setting.Options) == 0 {
-		setting.OptionsProblem = &accountsProblem{Problem: "no_accounts", Message: fmt.Sprintf("The %s proxy has no enabled %s account.", route.Proxy.Name, route.Provider)}
+	if len(options) == 0 {
+		return options, &accountsProblem{Problem: "no_accounts", Message: fmt.Sprintf("The %s proxy has no enabled %s account.", route.Proxy.Name, route.Provider)}
 	}
-	return setting, nil
+	return options, nil
 }
 
 // projectAccountsValue is the project's accounts setting with one provider's
@@ -465,7 +480,8 @@ func (d *Daemon) projectAccountsValue(ctx context.Context, request projectReques
 }
 
 // providerRoute is the proxy a provider's sessions reach on this host: for
-// Claude, the one proxy its config directories run through, or the one named.
+// Claude, the one proxy its config directories or the pool run through, or
+// the one named.
 func (d *Daemon) providerRoute(provider, proxy string) (accountRoute, error) {
 	if provider == "codex" {
 		route := d.codexRoute()
@@ -483,17 +499,22 @@ func (d *Daemon) providerRoute(provider, proxy string) (accountRoute, error) {
 			names = append(names, root.Proxy)
 		}
 	}
+	if pool, err := d.Registry.ClaudePool(); err == nil && pool != nil && pool.On {
+		if name := d.poolProxyConfig(*pool).Name; !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
 	switch {
 	case proxy != "" && !slices.Contains(names, proxy):
-		return accountRoute{}, actionFailed(http.StatusConflict, "account_unroutable", fmt.Sprintf("no Claude config directory here runs through the %s proxy", proxy))
+		return accountRoute{}, actionFailed(http.StatusConflict, "account_unroutable", fmt.Sprintf("no Claude config directory or pool here runs through the %s proxy", proxy))
 	case proxy == "" && len(names) == 1:
 		proxy = names[0]
 	case proxy == "" && len(names) == 0:
-		return accountRoute{}, actionFailed(http.StatusConflict, "account_unroutable", "no Claude config directory here runs through a proxy")
+		return accountRoute{}, actionFailed(http.StatusConflict, "account_unroutable", "no Claude config directory or pool here runs through a proxy")
 	case proxy == "":
 		return accountRoute{}, invalidRequest(fmt.Sprintf("Claude config directories here run through %s; name the proxy", strings.Join(names, ", ")))
 	}
-	config, ok := proxyNamed(d.configuredProxies(), proxy)
+	config, ok := d.proxyConfigNamed(proxy)
 	if !ok {
 		return accountRoute{}, actionFailed(http.StatusConflict, "account_unroutable", fmt.Sprintf("the %s proxy is not configured here", proxy))
 	}

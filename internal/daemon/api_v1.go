@@ -168,6 +168,7 @@ func (d *Daemon) registerAPIV1(mux *http.ServeMux, dashboard *dashboardServer) {
 	mux.HandleFunc(daemonapi.IdentitySettingsPath, d.apiV1Guard(dashboard, "settings", apiV1JSONHandler(d.identitySettingsHandler)))
 	mux.HandleFunc("/api/v1/notification-preferences", d.apiV1Guard(dashboard, "control", apiV1JSONHandler(d.notificationPreferencesHandler)))
 	mux.HandleFunc("/api/v1/proxies/prefer", d.proxyPreferGuard(dashboard))
+	mux.HandleFunc(claudePoolAccountsPath, d.apiV1Guard(dashboard, "control", d.hostOnly(apiV1JSONHandler(d.claudePoolAccountsHandler))))
 	mux.HandleFunc("/api/v1/claude/compact-settings", d.apiV1Guard(dashboard, "settings", apiV1JSONHandler(d.claudeCompactSettingsHandler)))
 	mux.HandleFunc("/api/v1/claude/remote-control", d.apiV1Guard(dashboard, "settings", apiV1JSONHandler(d.claudeRemoteControlHandler)))
 	mux.HandleFunc("/api/v1/pairings", d.apiV1Guard(dashboard, "settings", d.apiPairingsHandler))

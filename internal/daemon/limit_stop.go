@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -194,10 +195,14 @@ func (d *Daemon) releaseProxyLimitStops(proxy string, now time.Time) ([]string, 
 	if err != nil {
 		return nil, err
 	}
+	pooled, err := d.Registry.PooledSessions(proxy)
+	if err != nil {
+		return nil, err
+	}
 	view := d.readProxyView(now)
 	released := []string{}
 	for _, stop := range stops {
-		if stop.State != registry.LimitResumeWaiting || view.rootProxy(stop.AccountKey) != proxy {
+		if stop.State != registry.LimitResumeWaiting || (view.rootProxy(stop.AccountKey) != proxy && !slices.Contains(pooled, stop.SessionID)) {
 			continue
 		}
 		ok, _, err := d.resumeLimitStop(stop)

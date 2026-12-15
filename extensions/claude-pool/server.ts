@@ -23,6 +23,9 @@ export default function (ah: any) {
     release: async (name) => ((await ah.call("agenthail_limit_release", { proxy: name })) as { released?: string[] }).released ?? [],
   };
   const proxyCall: ProxyCall = { fetch: (p, init) => ah.fetch(MOUNT, p, init), sleep: (ms) => new Promise((done) => setTimeout(done, ms)) };
+  ah.action("pool", (input: { on?: unknown }) =>
+    ah.call("agenthail_claude_pool", typeof input?.on === "boolean" ? { proxy, on: input.on } : {}),
+  );
   ah.action("signin-start", () => signinStart(proxyCall));
   ah.action("signin-finish", (input: { redirect_url?: unknown }) => signinFinish(proxyCall, typeof input?.redirect_url === "string" ? input.redirect_url : ""));
   ah.source({

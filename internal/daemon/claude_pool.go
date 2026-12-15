@@ -91,7 +91,7 @@ func (d *Daemon) readClaudePool(ctx context.Context, name string) (registry.Clau
 	if !ok {
 		return registry.ClaudePool{}, actionFailed(http.StatusNotFound, "not_found", "no Claude account proxy named "+name+" is configured on this computer")
 	}
-	if loopbackURL(config.URL) {
+	if refuseLoopbackPool && loopbackURL(config.URL) {
 		return registry.ClaudePool{}, actionFailed(http.StatusConflict, "proxy_loopback", fmt.Sprintf("the %s proxy's address %s names this computer only, which paired computers cannot reach; configure it by an address they can", name, config.URL))
 	}
 	keys, ok := d.proxyUsage.Entry(config).Client().(interface {
@@ -113,6 +113,8 @@ func (d *Daemon) readClaudePool(ctx context.Context, name string) (registry.Clau
 	}
 	return registry.ClaudePool{}, actionFailed(http.StatusConflict, "proxy_no_client_key", fmt.Sprintf("the %s proxy takes no client key; add one to its api-keys", name))
 }
+
+var refuseLoopbackPool = true
 
 func loopbackURL(raw string) bool {
 	parsed, err := url.Parse(raw)
