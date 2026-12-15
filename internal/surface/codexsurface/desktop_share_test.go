@@ -195,3 +195,61 @@ func TestDesktopWithoutItsDebuggingPortSharesThroughTheForward(t *testing.T) {
 		})
 	}
 }
+
+func TestDesktopOnAnotherRouteToTheDaemonIsSharedThoughTheForwardHasNoConnection(t *testing.T) {
+	startManagedCodex(t, func(method string, _ map[string]any) map[string]any {
+		if method == "server/diagnostics" {
+			return map[string]any{"gauges": []any{}, "process": map[string]any{"id": 4242}}
+		}
+		return nil
+	})
+	codex := surfacetest.InDaemon(NewCodex(desktopAnsweringDiagnostics(t, "4242")))
+	codex.managed = true
+	codex.SetDesktopConnections(func() int { return 0 })
+	status := codex.RuntimeStatus(context.Background())
+	if status.AppServer == nil || status.AppServer.Mode != surface.AppServerShared {
+		t.Fatalf("status=%+v, want shared from the process comparison", status)
+	}
+}
+
+func fakeProcesses(t *testing.T, ps string) {
+	t.Helper()
+	restoreList, restoreExecutables := listProcesses, CodexDesktopExecutables
+	t.Cleanup(func() { listProcesses, CodexDesktopExecutables = restoreList, restoreExecutables })
+	CodexDesktopExecutables = []string{"/Applications/ChatGPT.app/Contents/MacOS/ChatGPT"}
+	listProcesses = func() string { return ps }
+}
+
+func TestDoctorSaysADesktopStuckWithoutAnAppServerMustBeReopened(t *testing.T) {
+	desktop := "  700     1    02:10 /Applications/ChatGPT.app/Contents/MacOS/ChatGPT --no-first-run\n  701   700    02:09 /Applications/ChatGPT.app/Contents/Frameworks/ChatGPT Helper (Renderer).app/Contents/MacOS/ChatGPT Helper (Renderer) --type=renderer\n"
+	justOpened := "  700     1    00:04 /Applications/ChatGPT.app/Contents/MacOS/ChatGPT\n"
+	privateChild := "  702   700 1-02:00:09 /Applications/ChatGPT.app/Contents/Resources/codex app-server --listen stdio://\n"
+	for _, test := range []struct {
+		name        string
+		ps          string
+		connections int
+		stranded    bool
+	}{
+		{name: "no app-server and nothing through the forward", ps: desktop, stranded: true},
+		{name: "Desktop runs its own app-server", ps: desktop + privateChild},
+		{name: "Desktop is connected through the forward", ps: desktop, connections: 1},
+		{name: "Desktop is not running", ps: "  9     1    10:00 /usr/sbin/cron\n"},
+		{name: "Desktop opened seconds ago", ps: justOpened},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			codex, _ := desktopForwardHere(t, "codex_cli_rs/0.177.4")
+			fakeProcesses(t, test.ps)
+			codex.SetDesktopConnections(func() int { return test.connections })
+			status := codex.RuntimeStatus(context.Background())
+			stranded := status.AppServer != nil && status.AppServer.Mode == surface.AppServerStranded
+			if stranded != test.stranded {
+				t.Fatalf("stranded=%v want %v: %+v", stranded, test.stranded, status)
+			}
+			if test.stranded && !slices.ContainsFunc(status.Notes, func(note surface.RuntimeNote) bool {
+				return note.Remediation == "quit Codex and open it again"
+			}) {
+				t.Fatalf("notes=%+v", status.Notes)
+			}
+		})
+	}
+}

@@ -2,6 +2,7 @@ package codexforward
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // HandForwarder is the launchd agent set up by hand to forward Codex Desktop
@@ -25,8 +27,15 @@ func NewHandForwarder(userHome, agenthailState string) HandForwarder {
 	return HandForwarder{UserHome: userHome, AgenthailState: agenthailState, launchctl: runLaunchctl}
 }
 
+var launchctlTimeout = 10 * time.Second
+
 func runLaunchctl(args ...string) (string, error) {
-	output, err := exec.Command("launchctl", args...).CombinedOutput()
+	ctx, cancel := context.WithTimeout(context.Background(), launchctlTimeout)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, "launchctl", args...).CombinedOutput()
+	if ctx.Err() != nil {
+		return string(output), fmt.Errorf("launchctl %s did not finish in %s", strings.Join(args, " "), launchctlTimeout)
+	}
 	return string(output), err
 }
 

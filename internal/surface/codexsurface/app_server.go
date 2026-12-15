@@ -88,8 +88,8 @@ type codexSharedVerdict struct {
 }
 
 func (c *Codex) sharedVerdictFor(ctx context.Context, desktop, managed codexClient) (bool, bool) {
-	if connected, known := c.forwardVerdict(); known {
-		return connected, true
+	if connected, _ := c.forwardVerdict(); connected {
+		return true, true
 	}
 	target := ""
 	if bridge, ok := desktop.(*desktopCodexClient); ok && bridge.conn != nil {

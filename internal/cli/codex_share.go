@@ -42,7 +42,7 @@ func (a *App) attachCodexForward(codex surface.Surface) *daemonapi.CodexDesktopF
 // codexShareNotes says why a running Codex Desktop is not on the shared
 // app-server, or why new launches will not be.
 func codexShareNotes(status surface.RuntimeStatus, forward *daemonapi.CodexDesktopForward, desktopRunning bool) []surface.RuntimeNote {
-	if forward == nil || forward.Forward == nil || status.AppServer != nil && status.AppServer.Mode == surface.AppServerShared {
+	if forward == nil || forward.Forward == nil || status.AppServer != nil && (status.AppServer.Mode == surface.AppServerShared || status.AppServer.Mode == surface.AppServerStranded) {
 		return nil
 	}
 	envSet := forward.Env != nil && forward.Env.Set
