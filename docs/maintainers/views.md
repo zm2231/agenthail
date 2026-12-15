@@ -63,7 +63,7 @@ The daemon refuses a call for a view the session does not have.
 
 `bake/app/src/views.rs` keeps one WKWebView per shown view and place
 (inline in the transcript, or a panel tab). The six newest views of each
-shown session are live inline; an older one is a row with Open in panel. Each
+session whose transcript is on screen are live inline; an older one is a row with Open in panel. Each
 window's panel adds its open view tab. At most 16 web views exist; one no
 longer wanted is dropped first.
 
@@ -78,7 +78,8 @@ page reloaded with a newer version never gets an answer meant for the old one.
   base) and a theme sheet of `--ah-*` variables built from the current paint
   (`views::style`). A theme change re-sends the sheet into the open page.
 - An init script (`feed::views::BRIDGE`) defines `window.agenthail`, reports
-  the page's height through a ResizeObserver, and sends link clicks out. The
+  the height of the page's content box (the root element's box, never the
+  viewport) through a ResizeObserver, and sends link clicks out. The
   navigation handler refuses any load but `about:`, `data:` and `blob:`.
 - The frame's height is the page's reported height, or the height the agent
   gave until the page reports, clamped to 80 to 20,000 points. The transcript

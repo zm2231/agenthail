@@ -143,7 +143,7 @@ pub fn wanted(s: &App) -> Vec<(Key, u64)> {
         }
     }
     for (_, session) in crate::ui::window::shown(s) {
-        let Some(pane) = s.panes.get(&session) else { continue };
+        let Some(pane) = s.panes.get(&session).filter(|_| crate::session(s, &session).is_some_and(|x| !x.archived)) else { continue };
         let newest = pane.blocks.iter().rev().filter_map(|b| match &b.kind {
             Kind::View { view, latest: true } => Some((Key::new(&session, &view.name, Place::Inline), view.version)),
             _ => None,

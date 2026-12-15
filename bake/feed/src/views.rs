@@ -127,8 +127,7 @@ pub const BRIDGE: &str = r#"(() => {
   });
   let last = 0;
   const report = () => {
-    const root = document.documentElement;
-    const height = Math.ceil(Math.max(root.scrollHeight, document.body ? document.body.scrollHeight : 0));
+    const height = Math.ceil(document.documentElement.getBoundingClientRect().height);
     if (height && Math.abs(height - last) > 1) {
       last = height;
       post({ t: "height", h: height });
