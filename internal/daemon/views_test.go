@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/zm2231/agenthail/internal/surface"
@@ -137,6 +138,12 @@ func TestAViewFileIsReadInItsFolderAndALinkOutIsRefused(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(work, "dir.html"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Symlink(filepath.Join(work, "page.html"), filepath.Join(work, "inside.html")); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(work, "pipe.html"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	caller := &mcpCaller{session: surface.Session{ID: "s", Cwd: work}}
 	real, err := filepath.EvalSymlinks(work)
 	if err != nil {
@@ -146,7 +153,7 @@ func TestAViewFileIsReadInItsFolderAndALinkOutIsRefused(t *testing.T) {
 	if refusal != nil || string(html) != "<p>page</p>" {
 		t.Fatalf("a file in the folder: %q %+v", html, refusal)
 	}
-	for _, name := range []string{"link.html", "dir.html", "missing.html"} {
+	for _, name := range []string{"link.html", "inside.html", "pipe.html", "dir.html", "missing.html"} {
 		if html, refusal := viewHTML(caller, mcpViewInput{Path: filepath.Join(real, name)}); refusal == nil {
 			t.Errorf("%s was read: %q", name, html)
 		}
