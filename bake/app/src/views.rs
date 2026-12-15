@@ -43,7 +43,7 @@ struct Page {
     view: Option<wry::WebView>,
     loaded: Option<feed::views::Page>,
     wanted: u64,
-    fetching: bool,
+    fetching: Option<u64>,
     shown_version: u64,
     height: Option<f32>,
     theme: u64,
@@ -60,7 +60,7 @@ impl Page {
             view: None,
             loaded: None,
             wanted: 0,
-            fetching: false,
+            fetching: None,
             shown_version: 0,
             height: None,
             theme: 0,
@@ -72,7 +72,7 @@ impl Page {
 }
 
 enum Done {
-    Html(Key, Result<feed::views::Page, String>),
+    Html(Key, u64, Result<feed::views::Page, String>),
     Reply(Key, u64, u64, Result<String, String>),
 }
 
@@ -81,16 +81,22 @@ pub struct Views {
     recent: Vec<Key>,
     live: HashSet<Key>,
     done: (Sender<Done>, Receiver<Done>),
+    issued: u64,
     pub rev: u64,
 }
 
 impl Default for Views {
     fn default() -> Views {
-        Views { pages: HashMap::new(), recent: Vec::new(), live: HashSet::new(), done: crate::wake::channel(), rev: 0 }
+        Views { pages: HashMap::new(), recent: Vec::new(), live: HashSet::new(), done: crate::wake::channel(), issued: 0, rev: 0 }
     }
 }
 
 impl Views {
+    fn issue(&mut self) -> u64 {
+        self.issued += 1;
+        self.issued
+    }
+
     pub fn is_live(&self, key: &Key) -> bool {
         self.live.contains(key)
     }
@@ -122,7 +128,7 @@ impl Views {
         if let Some(page) = self.pages.get_mut(key) {
             page.loaded = None;
             page.state = State::Loading;
-            page.fetching = false;
+            page.fetching = None;
             self.rev += 1;
         }
     }
@@ -196,9 +202,9 @@ pub fn pump(s: &mut App) -> bool {
     while let Ok(done) = s.views.done.1.try_recv() {
         changed = true;
         match done {
-            Done::Html(key, result) => {
-                let Some(page) = s.views.pages.get_mut(&key) else { continue };
-                page.fetching = false;
+            Done::Html(key, fetch, result) => {
+                let Some(page) = s.views.pages.get_mut(&key).filter(|p| p.fetching == Some(fetch)) else { continue };
+                page.fetching = None;
                 match result {
                     Ok(loaded) if page.loaded.as_ref().is_some_and(|old| old.version > loaded.version) => {}
                     Ok(loaded) => {
@@ -219,18 +225,19 @@ pub fn pump(s: &mut App) -> bool {
         .views
         .pages
         .iter()
-        .filter(|(_, p)| !p.fetching && !matches!(p.state, State::Failed(_)) && p.loaded.as_ref().is_none_or(|l| l.version < p.wanted))
+        .filter(|(_, p)| p.fetching.is_none() && !matches!(p.state, State::Failed(_)) && p.loaded.as_ref().is_none_or(|l| l.version < p.wanted))
         .map(|(k, _)| k.clone())
         .collect();
     for key in fetch {
         let Some(client) = s.client.clone() else { continue };
+        let fetch = s.views.issue();
         if let Some(page) = s.views.pages.get_mut(&key) {
-            page.fetching = true;
+            page.fetching = Some(fetch);
         }
         let out = s.views.done.0.clone();
         std::thread::spawn(move || {
             let result = client.session_view(&key.session, &key.name);
-            let _ = out.send(Done::Html(key, result));
+            let _ = out.send(Done::Html(key, fetch, result));
         });
     }
     let keys: Vec<Key> = s.views.pages.keys().cloned().collect();
@@ -314,18 +321,19 @@ fn reply(s: &mut App, key: &Key, id: u64, result: &Result<String, String>) {
 #[cfg(target_os = "macos")]
 fn show(s: &mut App, key: &Key) -> bool {
     let theme = crate::theme::paint_key();
-    let Some(page) = s.views.pages.get_mut(key) else { return false };
+    let Some(page) = s.views.pages.get(key) else { return false };
     let Some(loaded) = page.loaded.as_ref() else { return false };
     if !crate::hold::in_window(&page.slot) {
         return false;
     }
     let reload = page.view.is_none() || page.shown_version != loaded.version;
-    if reload {
-        page.generation += 1;
-    }
-    let document = feed::views::document(&loaded.html, &style(), page.generation);
+    let generation = if reload { s.views.issue() } else { page.generation };
+    let Some(page) = s.views.pages.get_mut(key) else { return false };
+    page.generation = generation;
+    let Some(loaded) = page.loaded.as_ref() else { return false };
+    let document = || feed::views::document(&loaded.html, &style(), generation);
     match &page.view {
-        None => match build(&page.slot, &document, page.messages.0.clone()) {
+        None => match build(&page.slot, &document(), page.messages.0.clone()) {
             Ok(view) => {
                 page.view = Some(view);
                 page.shown_version = loaded.version;
@@ -339,7 +347,7 @@ fn show(s: &mut App, key: &Key) -> bool {
             }
         },
         Some(view) if page.shown_version != loaded.version => {
-            let _ = view.load_html(&document);
+            let _ = view.load_html(&document());
             page.shown_version = loaded.version;
             page.theme = theme;
             page.height = None;

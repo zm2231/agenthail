@@ -55,10 +55,6 @@ the call with its own credential:
   the view's session: the same role, reach and limits that session has, through
   the same checks as an MCP call (`callMCPTool`). Write tools are refused with
   `not_for_views`.
-- `agenthail.source(extension, name)` reads a loaded extension's source, the
-  same data its own page reads from `/s`, when the view's session holds
-  `read.all`; any other session is refused with `capability_missing`, since
-  its own tools can't read extension data either.
 - `agenthail.open(url)` opens an http(s) link in the browser.
 
 The daemon refuses a call for a view the session does not have.

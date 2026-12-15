@@ -123,7 +123,6 @@ pub const BRIDGE: &str = r#"(() => {
   });
   window.agenthail = Object.freeze({
     read: (tool, args) => call({ op: "read", tool: String(tool), args: args || {} }),
-    source: (extension, name) => call({ op: "source", extension: String(extension), source: name ? String(name) : "" }),
     open: (url) => post({ t: "link", url: String(url) }),
   });
   let last = 0;

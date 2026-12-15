@@ -32,7 +32,7 @@ pub enum Done {
 #[derive(Clone, Copy)]
 pub enum Which {
     Screen,
-    Panel,
+    Panel(crate::ui::window::Id),
 }
 
 pub struct Catalog {
@@ -59,7 +59,6 @@ pub struct State {
     pub settings: bool,
     pub acting: Option<String>,
     pub web: Web,
-    pub panel_web: Web,
     pub sheets: Sheets,
     pub pins: BTreeSet<String>,
     fetched_at: Option<Instant>,
@@ -77,7 +76,7 @@ pub struct State {
 impl State {
     pub fn new() -> State {
         let (tx, rx) = channel();
-        State { catalogs: Vec::new(), hosts_error: None, settings: false, acting: None, web: Web::new(), panel_web: Web::new(), sheets: Sheets::new(), pins: BTreeSet::new(), fetched_at: None, ages: Vec::new(), hosts_pending: false, hosts_failed_at: None, again: false, listing: HashSet::new(), stale: HashSet::new(), generation: HashMap::new(), tx, rx }
+        State { catalogs: Vec::new(), hosts_error: None, settings: false, acting: None, web: Web::new(), sheets: Sheets::new(), pins: BTreeSet::new(), fetched_at: None, ages: Vec::new(), hosts_pending: false, hosts_failed_at: None, again: false, listing: HashSet::new(), stale: HashSet::new(), generation: HashMap::new(), tx, rx }
     }
 }
 
@@ -102,10 +101,18 @@ fn kept(s: &App) -> bool {
     shown(s) || !s.ov.ext.pins.is_empty() || !s.panel.extensions.is_empty()
 }
 
-fn web(ext: &mut State, which: Which) -> &mut Web {
+fn web(s: &mut App, which: Which) -> &mut Web {
     match which {
-        Which::Screen => &mut ext.web,
-        Which::Panel => &mut ext.panel_web,
+        Which::Screen => &mut s.ov.ext.web,
+        Which::Panel(_) => &mut s.panel_web,
+    }
+}
+
+fn in_web(s: &mut App, which: Which, f: impl FnOnce(&mut Web)) {
+    match which {
+        Which::Screen => f(&mut s.ov.ext.web),
+        Which::Panel(w) if crate::ui::window::alive(s, w) => crate::ui::window::within(s, w, |s| f(&mut s.panel_web)),
+        Which::Panel(_) => {}
     }
 }
 
@@ -198,6 +205,11 @@ fn reload_all(s: &mut App) {
 }
 
 fn take(s: &mut App, done: Done) {
+    let done = match done {
+        Done::Signed(which, result) => return in_web(s, which, |web| web.signed(result, time::OffsetDateTime::now_utc())),
+        Done::Checked(which, page, value, known) => return in_web(s, which, |web| web.checked(&page, &value, known)),
+        other => other,
+    };
     match &done {
         Done::Hosts(result) => {
             s.ov.ext.hosts_pending = false;
@@ -270,8 +282,7 @@ fn take(s: &mut App, done: Done) {
                 Err(error) => s.ov.notice = Some(format!("{what} didn't work: {}", error.message)),
             }
         }
-        Done::Signed(which, result) => web(ext, which).signed(result, time::OffsetDateTime::now_utc()),
-        Done::Checked(which, page, value, known) => web(ext, which).checked(&page, &value, known),
+        Done::Signed(..) | Done::Checked(..) => {}
     }
 }
 
@@ -338,28 +349,33 @@ pub fn drain(s: &mut App) -> bool {
     }
     let want = current_entry(s).and_then(|e| e.url);
     changed |= drive(s, Which::Screen, want);
-    let want = crate::ui::panel::extension_tab(s).and_then(|id| find(s, id)).and_then(|e| e.url);
-    changed | drive(s, Which::Panel, want)
+    for w in crate::ui::window::extension_panels(s) {
+        crate::ui::window::within(s, w, |s| {
+            let want = crate::ui::panel::extension_tab(s).and_then(|id| find(s, id)).and_then(|e| e.url);
+            changed |= drive(s, Which::Panel(w), want);
+        });
+    }
+    changed
 }
 
 fn drive(s: &mut App, which: Which, want: Option<String>) -> bool {
     if let Some(client) = s.client.clone()
         && want.is_some()
-        && web(&mut s.ov.ext, which).sign_in_due(time::OffsetDateTime::now_utc())
+        && web(s, which).sign_in_due(time::OffsetDateTime::now_utc())
     {
         let tx = s.ov.ext.tx.clone();
         std::thread::spawn(move || {
             let _ = tx.send(Done::Signed(which, client.web_session().map_err(|e| e.message)));
         });
     }
-    if let Some((page, cookie)) = web(&mut s.ov.ext, which).check_due(want.as_deref()) {
+    if let Some((page, cookie)) = web(s, which).check_due(want.as_deref()) {
         let tx = s.ov.ext.tx.clone();
         std::thread::spawn(move || {
             let known = feed::extensions::session_known(&page, &cookie);
             let _ = tx.send(Done::Checked(which, page, cookie.value, known));
         });
     }
-    web(&mut s.ov.ext, which).pump(want.as_deref())
+    web(s, which).pump(want.as_deref())
 }
 
 pub fn changed(s: &mut App) {
@@ -373,7 +389,9 @@ pub fn changed(s: &mut App) {
 
 pub fn reopened(s: &mut App) {
     s.ov.ext.web.recheck();
-    s.ov.ext.panel_web.recheck();
+    for w in crate::ui::window::extension_panels(s) {
+        crate::ui::window::within(s, w, |s| s.panel_web.recheck());
+    }
     changed(s);
 }
 
@@ -718,7 +736,7 @@ pub fn panel_page(s: &App, id: &str, k: &Kit) -> El {
     let Some(entry) = find(s, id) else {
         return col().w_full().h_full().items_center().justify_center().padding(24.0).child(text("This app isn't on any computer this app can reach.".to_string()).font(k.text(META)).color(weak(k)).wrap().max_w(260.0));
     };
-    let web = &s.ov.ext.panel_web;
+    let web = &s.panel_web;
     let slot = entry.url.as_deref().filter(|url| web.shows(url)).and_then(|url| web.slot_for(url));
     let body = match (&entry.url, web.phase(), slot) {
         (Some(_), Phase::Failed(message), _) => col()
@@ -729,7 +747,7 @@ pub fn panel_page(s: &App, id: &str, k: &Kit) -> El {
             .gap(8.0)
             .padding(24.0)
             .child(text(message).font(k.text(META)).color(weak(k)).wrap().max_w(260.0))
-            .child(Button::new("Reload").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(|s: &mut App| s.ov.ext.panel_web.reload()).build(k).key("panel-ext-retry")),
+            .child(Button::new("Reload").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(|s: &mut App| s.panel_web.reload()).build(k).key("panel-ext-retry")),
         (Some(_), _, Some(slot)) => el().key("panel-ext-page").w_full().h_full().radius(10.0).native_view_under(slot),
         (Some(_), _, _) => col().w_full().h_full().items_center().justify_center().child(Spinner::new().size(k.text_size(14.0)).build(k)),
         (None, _, _) => closed(&entry.label, entry.closed_reason(), entry.approval_session.clone(), k),

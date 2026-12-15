@@ -36,6 +36,7 @@ pub struct Local {
     popup: super::complete::Popup,
     inspector: rune_kit::shell::PaneState,
     inspector_chosen: crate::over::ui::Fit,
+    panel_web: crate::web::Web,
     look: u64,
 }
 
@@ -70,6 +71,7 @@ impl Local {
                 p
             },
             inspector_chosen: Default::default(),
+            panel_web: crate::web::Web::new(),
             look: u64::MAX,
         }
     }
@@ -189,6 +191,7 @@ fn swap_in(s: &mut App, l: &mut Local) {
     s.complete.swap_popup(&mut l.popup);
     swap(&mut s.ov.inspector, &mut l.inspector);
     swap(&mut s.ov.chosen.inspector, &mut l.inspector_chosen);
+    swap(&mut s.panel_web, &mut l.panel_web);
     swap(&mut s.windows.look, &mut l.look);
 }
 
@@ -627,6 +630,17 @@ pub fn shown_sessions(s: &App) -> Vec<String> {
             out.push(id);
         }
     }
+    out
+}
+
+pub fn alive(s: &App, w: Id) -> bool {
+    w == s.windows.current || w == MAIN || s.windows.open.iter().any(|o| o.id == w)
+}
+
+pub fn extension_panels(s: &App) -> Vec<Id> {
+    let shows = |screen: &Screen, tab: &Tab, inspector: &rune_kit::shell::PaneState| *screen == Screen::Session && inspector.is_open() && crate::ui::panel::is_extension(tab);
+    let mut out: Vec<Id> = shows(&s.screen, &s.tab, &s.ov.inspector).then_some(s.windows.current).into_iter().collect();
+    out.extend(s.windows.stash.iter().filter(|(id, l)| **id != s.windows.current && shows(&l.screen, &l.tab, &l.inspector)).map(|(id, _)| *id));
     out
 }
 

@@ -153,12 +153,11 @@ func TestAViewFileIsReadInItsFolderAndALinkOutIsRefused(t *testing.T) {
 	}
 }
 
-func TestOnlyASessionThatReadsEverythingReadsExtensionDataFromAView(t *testing.T) {
+func TestAViewCannotReadExtensionData(t *testing.T) {
 	f := newAskFixture(t)
 	callMCP(t, f.person, "agenthail_view", map[string]any{"name": "board", "title": "Board", "html": "<p>x</p>"})
 	path := "/api/v1/session-view/call?sessionId=" + url.QueryEscape(f.from.ID) + "&name=board"
-	refused := viewRequest(t, f, http.MethodPost, path, `{"op":"source","extension":"notes"}`)
-	if refused.Code != http.StatusForbidden || !strings.Contains(refused.Body.String(), "read.all") {
-		t.Fatalf("a worker's view read extension data: %d %s", refused.Code, refused.Body.String())
+	if refused := viewRequest(t, f, http.MethodPost, path, `{"op":"source","extension":"notes"}`); refused.Code != http.StatusBadRequest {
+		t.Fatalf("a view read extension data: %d %s", refused.Code, refused.Body.String())
 	}
 }

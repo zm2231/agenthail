@@ -78,6 +78,10 @@ pub fn changes_shown(tab: &str) -> bool {
     tab == CHANGES
 }
 
+pub fn is_extension(tab: &str) -> bool {
+    tab.starts_with(EXTENSION)
+}
+
 pub fn view_name(tab: &str) -> Option<&str> {
     tab.strip_prefix(VIEW)
 }
