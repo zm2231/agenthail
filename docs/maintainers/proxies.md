@@ -103,8 +103,10 @@ transcripts stay where they are; the proxy picks an account for each request,
 so a usage limit on one account moves the next request to another with no
 restart.
 
-Turn it on from the claude-pool extension's page, or with the extension-only
-tool `agenthail_claude_pool {proxy, on}` (needs `control.all`). The host that
+Turn it on from the claude-pool extension's page. Only that extension, holding
+`control.all`, may call `agenthail_claude_pool {proxy, on}`; sessions are
+never offered the tool and the `claude-pool` action refuses any other caller
+(`forbidden`). The host that
 sets it reads the proxy's client key from the proxy itself
 (`GET /v0/management/api-keys`), so it needs the proxy's management key. A
 proxy addressed by a loopback address is refused (`proxy_loopback`), because
