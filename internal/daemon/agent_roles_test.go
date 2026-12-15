@@ -376,7 +376,9 @@ func TestTheBuiltInRolesGiveEveryAgentTheAccessItHadBeforeRoles(t *testing.T) {
 	}
 	var everyTool []string
 	for _, tool := range agenttools.Tools {
-		everyTool = append(everyTool, tool.Name)
+		if !tool.ExtensionOnly {
+			everyTool = append(everyTool, tool.Name)
+		}
 	}
 	slices.Sort(everyTool)
 	for name, session := range sessions {
