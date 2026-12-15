@@ -74,10 +74,12 @@ func (d *Daemon) moveSessionToRoot(ctx context.Context, request sessionMoveReque
 		moved = resumed.Transcript
 	}
 	d.followMovedRelaySource(read.Transcript, moved, request.Root)
-	route := d.claudeRootRouteNamed(request.Root)
-	if moved != "" {
-		route = d.claudeRootRoute(filepath.Dir(filepath.Dir(filepath.Dir(moved))))
-	}
+	route := d.launchedRoute(session.ID, func() accountRoute {
+		if moved != "" {
+			return d.claudeRootRoute(filepath.Dir(filepath.Dir(filepath.Dir(moved))))
+		}
+		return d.claudeRootRouteNamed(request.Root)
+	})
 	if err := d.finishRootMove(manifest.ID, session.ID, request.Root, route, detail); err != nil {
 		return result, err
 	}
@@ -118,7 +120,7 @@ func (d *Daemon) recoverRootMove(move registry.SessionMove, manifest moveManifes
 		if session, err := d.Registry.Session(move.Conversation); err == nil {
 			d.followMovedRelaySource(session.Transcript, "", manifest.Root)
 		}
-		err = d.finishRootMove(move.ID, move.Conversation, manifest.Root, d.claudeRootRouteNamed(manifest.Root), "the daemon stopped during the move; it finished when the daemon started")
+		err = d.finishRootMove(move.ID, move.Conversation, manifest.Root, d.launchedRoute(move.Conversation, func() accountRoute { return d.claudeRootRouteNamed(manifest.Root) }), "the daemon stopped during the move; it finished when the daemon started")
 	} else {
 		err = d.failMoveOut(move.ID, move.Conversation, "the daemon stopped before the move finished", registry.MovePreparing)
 	}

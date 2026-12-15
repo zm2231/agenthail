@@ -43,6 +43,14 @@ func (d *Daemon) proxyReach(ctx context.Context, sets []usage.Set, id string) ([
 		}
 		hosts[index].Roots = append(hosts[index].Roots, set.Root)
 	}
+	local := d.localHost()
+	var pooled []string
+	if config, ok := d.localProxyConfig(id); ok {
+		pooled, _ = d.Registry.PooledSessions(config.Name)
+	}
+	if len(pooled) > 0 && !slices.ContainsFunc(hosts, func(host usage.PreferHost) bool { return host.HostID == local.ID }) {
+		hosts = append(hosts, usage.PreferHost{Host: local.Name, HostID: local.ID, Roots: []string{}, Sessions: []usage.PreferSession{}})
+	}
 	if len(hosts) == 0 {
 		return hosts, nil
 	}
@@ -55,7 +63,7 @@ func (d *Daemon) proxyReach(ctx context.Context, sets []usage.Set, id string) ([
 			continue
 		}
 		for i := range hosts {
-			if hosts[i].HostID == row.Host.ID && slices.Contains(hosts[i].Roots, row.ClaudeConfigRoot.Root) {
+			if hosts[i].HostID == row.Host.ID && (slices.Contains(hosts[i].Roots, row.ClaudeConfigRoot.Root) || (row.Host.ID == local.ID && slices.Contains(pooled, row.ID))) {
 				name := row.Alias
 				if name == "" {
 					name = row.Name

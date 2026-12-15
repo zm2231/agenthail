@@ -674,6 +674,10 @@ async function open(params) {
     throw new HostError('invalid', `configDir must be an absolute path: ${params.configDir}`);
   }
   if (params.modelPrefix !== undefined) validModelPrefix(params.modelPrefix);
+  if (params.env !== undefined) {
+    validEnv(params.env);
+    if (params.checker !== undefined) throw new HostError('invalid', 'a checker runs with its own environment');
+  }
   if (params.mcp !== undefined) {
     validMcp(params.mcp);
     if (params.checker !== undefined) throw new HostError('invalid', 'a checker runs without the agenthail MCP server');
@@ -762,7 +766,7 @@ async function open(params) {
         // hooks in the person's settings stand aside for the host's own
         // when AGENTHAIL_CLAUDE_HOSTED names their own conversation; a Claude
         // the conversation's tools start inherits it under another id.
-        env: inRoot(checker ? checkerEnv : { CLAUDE_CODE_ENABLE_TODO_TOOLS: '1', ...process.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', AGENTHAIL_CLAUDE_HOSTED: id }, params.configDir),
+        env: inRoot(checker ? checkerEnv : { CLAUDE_CODE_ENABLE_TODO_TOOLS: '1', ...process.env, ...params.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', AGENTHAIL_CLAUDE_HOSTED: id }, params.configDir),
         pathToClaudeCodeExecutable: args.claude,
         ...conduct,
         onElicitation: (elicitation, options) => s.elicit(elicitation, options),
@@ -820,6 +824,13 @@ async function open(params) {
   opened.resolve();
   if (s.checker) await take(s, { uuid: randomUUID(), text: params.checker.prompt });
   return { ...s.describe(), ...(mcpError ? { mcpError } : {}), ...(modelPrefixError ? { modelPrefixError } : {}) };
+}
+
+function validEnv(env) {
+  if (env === null || typeof env !== 'object' || Array.isArray(env)) throw new HostError('invalid', 'env must be an object of names to strings');
+  for (const [name, value] of Object.entries(env)) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || typeof value !== 'string' || value.includes('\0')) throw new HostError('invalid', `env ${name} must be a name with a string value`);
+  }
 }
 
 function validModelPrefix(prefix) {

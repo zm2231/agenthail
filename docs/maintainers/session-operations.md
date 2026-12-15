@@ -415,8 +415,10 @@ resume and every model change; the host resolves an alias such as `opus` or
 an unset model through the SDK's `supportedModels()` to the wire id the proxy
 knows. A Codex thread gets it on every turn's model and in its turn settings.
 A running session switches at once; a closed one at its next open. A Claude
-terminal session cannot switch (`account_unroutable`). A session whose root
-signs in directly has no account to pick; its settings say why.
+terminal session cannot switch (`account_unroutable`). A session that started
+through the Claude pool picks from the pool's proxy (see
+[proxies.md](proxies.md#the-claude-pool)). A session whose root signs in
+directly, outside the pool, has no account to pick; its settings say why.
 
 The session settings' `account.options` are the proxy's enabled accounts for
 the provider, from its cached reading. When there are none,

@@ -14,12 +14,27 @@ type AccountRouting struct {
 	routes AccountRoutes
 }
 
-// AccountRoutes answers for a conversation that exists, by its id and the
-// Claude config directory it opens in ("" for the one it is recorded in),
-// and for one about to start, by its start options.
+// AccountRoutes answers for a Codex thread that exists, by its id, and for
+// one about to start, by its start options.
 type AccountRoutes struct {
-	Session func(sessionID, configDir string) string
+	Session func(sessionID string) string
 	Start   func(options SessionStartOptions) string
+	// Launch decides how a Claude process the adapter is about to start
+	// reaches its models, and records it, before the prefix it answers is
+	// worked out against that same route.
+	Launch func(ctx context.Context, request ClaudeLaunchRequest) ClaudeLaunch
+}
+
+type ClaudeLaunchRequest struct {
+	SessionID string
+	ConfigDir string
+	Cwd       string
+	Start     bool
+}
+
+type ClaudeLaunch struct {
+	Env         map[string]string
+	ModelPrefix string
 }
 
 func (a *AccountRouting) RouteAccounts(routes AccountRoutes) {
@@ -28,14 +43,14 @@ func (a *AccountRouting) RouteAccounts(routes AccountRoutes) {
 	a.routes = routes
 }
 
-func (a *AccountRouting) ModelPrefix(sessionID, configDir string) string {
+func (a *AccountRouting) ModelPrefix(sessionID string) string {
 	a.mu.Lock()
 	route := a.routes.Session
 	a.mu.Unlock()
 	if route == nil {
 		return ""
 	}
-	return route(sessionID, configDir)
+	return route(sessionID)
 }
 
 func (a *AccountRouting) StartModelPrefix(options SessionStartOptions) string {
@@ -46,6 +61,16 @@ func (a *AccountRouting) StartModelPrefix(options SessionStartOptions) string {
 		return ""
 	}
 	return route(options)
+}
+
+func (a *AccountRouting) Launch(ctx context.Context, request ClaudeLaunchRequest) ClaudeLaunch {
+	a.mu.Lock()
+	route := a.routes.Launch
+	a.mu.Unlock()
+	if route == nil {
+		return ClaudeLaunch{}
+	}
+	return route(ctx, request)
 }
 
 // AccountSwitcher moves a session's requests from the account prefix from

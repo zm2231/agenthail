@@ -238,7 +238,7 @@ func TestAMovedSessionKeepsItsAccountOnlyWhereItReachesTheSameProxy(t *testing.T
 
 func TestASessionPinOutranksItsProjectsAccountWhichOutranksAutomatic(t *testing.T) {
 	proxy := accountsProxy(t, 0.10, 0.10, map[string]string{"claude-dev.json": "dev", "claude-team.json": "team"})
-	node, session, _ := proxySession(t, proxy)
+	node, session, pool := proxySession(t, proxy)
 	testkit.Git(t, session.Cwd, "init", "-q")
 	testkit.Git(t, session.Cwd, "remote", "add", "origin", "https://github.com/example/storyboard.git")
 	settleCatalog(node.daemon)
@@ -287,7 +287,7 @@ func TestASessionPinOutranksItsProjectsAccountWhichOutranksAutomatic(t *testing.
 	if current := account(); current["account"] != "claude-team.json" || hostPrefix(t, node, session.ID) != "team" {
 		t.Fatalf("a session following its project shows %v and sends prefix %q", current, hostPrefix(t, node, session.ID))
 	}
-	if prefix := node.daemon.startModelPrefix(surface.KindClaude, surface.SessionStartOptions{Cwd: session.Cwd, ConfigRoot: "pool"}); prefix != "team" {
+	if prefix := node.daemon.claudeLaunch(context.Background(), surface.ClaudeLaunchRequest{SessionID: "new-session", ConfigDir: pool, Cwd: session.Cwd, Start: true}).ModelPrefix; prefix != "team" {
 		t.Fatalf("a new session in the project starts on prefix %q", prefix)
 	}
 }

@@ -10,6 +10,8 @@ type Tool struct {
 	// another session or the person. A subagent's call carries its session's
 	// credential, so any other tool would act in that session's name.
 	Subagents bool
+	// ExtensionOnly tools are never listed to, nor callable by, a session.
+	ExtensionOnly bool
 }
 
 const (
@@ -47,6 +49,7 @@ var Tools = []Tool{
 	{Name: "agenthail_session_settings", Description: "Read a session's effective settings, or change the model, permission mode or effort of a session you spawned or, as coordinator, lead, or compact its context. A permission mode cannot exceed the session's ceiling."},
 	{Name: "agenthail_alias", Description: "Name a session you spawned or, as coordinator, lead, so it can be reached as @name."},
 	{Name: "agenthail_limit_release", Description: "Let every session a usage limit stopped on a root behind the named Claude account proxy continue now, as when an account there has room again. Needs control.all."},
+	{Name: "agenthail_claude_pool", ExtensionOnly: true, Description: "Read the Claude pool, or turn it on or off for every paired host's Claude sessions from their next start. Needs control.all."},
 	{Name: "agenthail_queue", Description: "Retry or cancel a queued instruction, or clear a session's pending ones."},
 	{Name: "agenthail_relay", Description: "Add, remove or list relays that pass one session's replies to another."},
 	{Name: "agenthail_channel", Description: "Create, delete, rename or list channels, and add or remove their members."},

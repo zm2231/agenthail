@@ -56,13 +56,18 @@ func claudeRootProxies(home string, roots []ClaudeConfigRoot) {
 }
 
 func claudeRootBaseURL(root string) string {
+	if url := ClaudeRootSettingsBaseURL(root); url != "" {
+		return url
+	}
+	return strings.TrimSpace(os.Getenv("ANTHROPIC_BASE_URL"))
+}
+
+func ClaudeRootSettingsBaseURL(root string) string {
 	var settings struct {
 		Env map[string]string `json:"env"`
 	}
 	if readClaudeJSON(filepath.Join(root, "settings.json"), &settings) {
-		if url := strings.TrimSpace(settings.Env["ANTHROPIC_BASE_URL"]); url != "" {
-			return url
-		}
+		return strings.TrimSpace(settings.Env["ANTHROPIC_BASE_URL"])
 	}
-	return strings.TrimSpace(os.Getenv("ANTHROPIC_BASE_URL"))
+	return ""
 }

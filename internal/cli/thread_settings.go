@@ -36,8 +36,13 @@ type threadSettings struct {
 		Source         string `json:"source"`
 	} `json:"permission"`
 	CollaborationMode *threadSettingValue `json:"collaborationMode"`
-	Account           *struct {
+	Launch            *struct {
+		Proxy string `json:"proxy"`
+		Why   string `json:"why"`
+	} `json:"launch"`
+	Account *struct {
 		Proxy   string            `json:"proxy"`
+		Pool    bool              `json:"pool"`
 		Current threadAccountView `json:"current"`
 		Options []struct {
 			Account string `json:"account"`
@@ -146,8 +151,15 @@ func formatThreadSettings(s threadSettings) string {
 		}
 		line("config root", value, claudeRootSourceLabel(r.Source))
 	}
-	if acct := s.Account; acct != nil {
+	if l := s.Launch; l != nil && l.Proxy == "" {
+		line("pool", "not used: "+l.Why, "")
+	}
+	if acct := s.Account; acct != nil && acct.Pool {
+		line("account", "via pool "+acct.Proxy+", account "+acct.Current.words(), "")
+	} else if acct != nil {
 		line("account", acct.Current.words()+" on proxy "+acct.Proxy, "")
+	}
+	if acct := s.Account; acct != nil {
 		for _, option := range acct.Options {
 			room := ""
 			if !option.Room {

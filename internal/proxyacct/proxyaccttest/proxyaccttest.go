@@ -17,6 +17,8 @@ import (
 
 const Key = "fixture-management-key"
 
+const ClientKey = "fixture-client-key"
+
 const AuthFiles = `{"observed_at":"2026-10-26T12:00:00Z","files":[
  {"name":"claude-dev.json","provider":"claude","email":"dev@example.com","status":"active","quota_preference":10,
   "quota_ceiling":{"5h":60,"7d":60,"7d_oi":60},
@@ -59,7 +61,7 @@ func New(t *testing.T) *Proxy {
 			w.Write([]byte(`{"status":"ok"}`))
 			return
 		}
-		route := map[string]string{"GET /v0/management/auth-files": "read", "PATCH /v0/management/auth-files/fields": "fields", "POST /v0/management/auth-files/release-sessions": "release", "PATCH /v0/management/auth-files/status": "status", "GET /v0/management/auth-files/models": "models", "GET /v0/management/force-model-prefix": "force"}[r.Method+" "+r.URL.Path]
+		route := map[string]string{"GET /v0/management/auth-files": "read", "PATCH /v0/management/auth-files/fields": "fields", "POST /v0/management/auth-files/release-sessions": "release", "PATCH /v0/management/auth-files/status": "status", "GET /v0/management/auth-files/models": "models", "GET /v0/management/force-model-prefix": "force", "GET /v0/management/api-keys": "keys"}[r.Method+" "+r.URL.Path]
 		if route == "" {
 			http.NotFound(w, r)
 			return
@@ -86,6 +88,9 @@ func New(t *testing.T) *Proxy {
 			return
 		case "force":
 			json.NewEncoder(w).Encode(map[string]bool{"force-model-prefix": proxy.ForcePrefix.Load()})
+			return
+		case "keys":
+			json.NewEncoder(w).Encode(map[string][]string{"api-keys": {ClientKey}})
 			return
 		}
 		proxy.write(w, r, route)

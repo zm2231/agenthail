@@ -133,6 +133,7 @@ type dashboardState struct {
 	AgentRoleAssignments []registry.AgentRoleAssignment `json:"agentRoleAssignments"`
 	TileOrder            registry.TileOrder             `json:"tileOrder"`
 	MovedSessions        []registry.MovedSession        `json:"movedSessions,omitempty"`
+	ClaudePool           *registry.ClaudePool           `json:"claudePool,omitempty"`
 	LeadReplacements     []dashboardLeadReplacement     `json:"leadReplacements"`
 	Person               dashboardPerson                `json:"person"`
 	DecisionsRev         string                         `json:"decisionsRev"`

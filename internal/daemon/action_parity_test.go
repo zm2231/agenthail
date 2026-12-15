@@ -116,6 +116,7 @@ func parityCases() []parityCase {
 		session("session-account auto", "session-account", `,"account":"auto"`),
 		{name: "limit-release unknown proxy", action: "limit-release", body: `{"action":"limit-release","proxy":"nowhere"}`},
 		{name: "limit-release without a proxy", action: "limit-release", body: `{"action":"limit-release"}`},
+		{name: "claude-pool from a client", action: "claude-pool", body: `{"action":"claude-pool","proxy":"shared","value":"on"}`},
 		session("session-focus", "session-focus", ``),
 		session("session-archive", "session-archive", ``),
 		session("session-unarchive", "session-unarchive", ``),

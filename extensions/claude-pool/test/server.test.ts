@@ -22,6 +22,7 @@ function load(answer: (p: string) => Promise<any>) {
   const sources = new Map<string, any>();
   const jobs: string[] = [];
   const calls: [string, unknown][] = [];
+  const actions = new Map<string, (input: any) => any>();
   const fetched: [string, string][] = [];
   server({
     id: "claude-pool",
@@ -31,17 +32,17 @@ function load(answer: (p: string) => Promise<any>) {
     log: () => {},
     source: (s: any) => sources.set(s.name, s),
     job: (j: any) => jobs.push(j.name),
-    action: () => {},
+    action: (name: string, run: (input: any) => any) => actions.set(name, run),
     fetch: async (mount: string, p: string) => {
       fetched.push([mount, p]);
       return answer(p);
     },
     call: async (tool: string, args: unknown) => {
       calls.push([tool, args]);
-      return { released: ["worker"] };
+      return tool === "agenthail_claude_pool" ? { proxy: "pool", on: (args as { on?: boolean }).on ?? false } : { released: ["worker"] };
     },
   });
-  return { home, sources, jobs, calls, fetched, done: () => fs.rmSync(home, { recursive: true, force: true }) };
+  return { home, sources, jobs, calls, actions, fetched, done: () => fs.rmSync(home, { recursive: true, force: true }) };
 }
 
 function reply(status: number, body: unknown) {
@@ -95,6 +96,23 @@ test("the console link uses the ports the daemon recorded for the page and the m
     assert.equal((await source.collect({})).console, null);
     fs.writeFileSync(path.join(ext.home, "extensions-data", "mounts.json"), JSON.stringify({ "claude-pool": { port: 34133 }, "claude-pool/proxy": { port: 45305, published: true } }));
     assert.deepEqual((await source.collect({})).console, { port: 45305, pagePort: 34133, entry: "/management.html" });
+  } finally {
+    ext.done();
+  }
+});
+
+test("the pool switch turns the pool on and off for the proxy pool.json names, and reads it without changing it", async () => {
+  const ext = load(async () => reply(200, { files: [] }));
+  try {
+    const pool = ext.actions.get("pool")!;
+    assert.deepEqual(await pool({ on: true }), { proxy: "pool", on: true });
+    assert.deepEqual(await pool({}), { proxy: "pool", on: false });
+    await pool({ on: false });
+    assert.deepEqual(ext.calls, [
+      ["agenthail_claude_pool", { proxy: "pool", on: true }],
+      ["agenthail_claude_pool", {}],
+      ["agenthail_claude_pool", { proxy: "pool", on: false }],
+    ]);
   } finally {
     ext.done();
   }

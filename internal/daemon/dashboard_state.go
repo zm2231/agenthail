@@ -112,6 +112,9 @@ func (d *Daemon) dashboardState(ctx context.Context, pageRequest ...registry.Cat
 		if state.MovedSessions, err = d.Registry.MovedOutSessions(); err != nil {
 			return dashboardState{}, fmt.Errorf("read moved sessions: %w", err)
 		}
+		if state.ClaudePool, err = d.Registry.ClaudePool(); err != nil {
+			return dashboardState{}, fmt.Errorf("read the Claude pool: %w", err)
+		}
 	}
 	for _, consumer := range signin.Consumers {
 		state.Signin = append(state.Signin, d.signinConsumer(consumer))

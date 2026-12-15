@@ -94,6 +94,53 @@ show `out of usage` with no time when `fullUntil` is missing.
 The pick only reads what the proxy reports; the proxy still chooses the
 account for each request.
 
+## The Claude pool
+
+The pool is one switch that sends every Claude session Agenthail hosts, on
+every paired host, through one configured proxy without moving it to another
+root. Sessions keep their own config root, so their tools, MCP servers and
+transcripts stay where they are; the proxy picks an account for each request,
+so a usage limit on one account moves the next request to another with no
+restart.
+
+Turn it on from the claude-pool extension's page. Only that extension, holding
+`control.all`, may call `agenthail_claude_pool {proxy, on}`; sessions are
+never offered the tool and the `claude-pool` action refuses any other caller
+(`forbidden`). The host that
+sets it reads the proxy's client key from the proxy itself
+(`GET /v0/management/api-keys`), so it needs the proxy's management key. A
+proxy addressed by a loopback address is refused (`proxy_loopback`), because
+paired hosts could not reach it. The record (proxy name, address, client key,
+on or off) goes to every paired host the way project settings do, newest
+write wins; devices never receive it.
+
+Each time the Claude host opens or resumes a conversation, the daemon decides:
+
+- Pool on, and the root has no proxy of its own: Claude starts with
+  `ANTHROPIC_BASE_URL` (the proxy), `ANTHROPIC_AUTH_TOKEN` (its client key)
+  and `ANTHROPIC_CUSTOM_HEADERS` carrying `X-Agenthail-Session`,
+  `X-Agenthail-Project` (when the folder belongs to one) and
+  `X-Agenthail-Role` (`agent` for a session another session started, `main`
+  otherwise).
+- A root that already runs through a proxy (see above), or whose
+  `settings.json` sets `ANTHROPIC_BASE_URL`, keeps its own route.
+- Pool off, or the proxy's `/healthz` does not answer within 3 seconds: Claude
+  starts on its root's own sign-in.
+
+The session records which it was, and why when it is not pooled. A change
+applies at each session's next process start; a running process keeps the
+route it started with. Terminal sessions and checkers are never pooled.
+
+Account choice works on pooled sessions as on proxy roots: `thread account`,
+`project account`, Prefer and Disable. A pooled session's route is the pool's
+proxy, so its pin becomes the model prefix it starts with. A host without the
+proxy's management key asks the pool's host for the accounts and the pin
+(`/api/v1/claude-pool/accounts`, paired hosts only), through one paired host
+in between when it is not paired with the pool's host directly. `thread
+settings` shows `account  via pool <proxy>, account <choice>`, or
+`pool  not used: <why>`; the session settings API carries `launch {proxy,
+why, at}` and `account.pool`.
+
 ## Reading a proxy
 
 The daemon asks each configured proxy at most once a minute, shared by every

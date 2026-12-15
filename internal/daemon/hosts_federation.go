@@ -589,6 +589,7 @@ type remoteSnapshot struct {
 	ProjectMoves []registry.ProjectMove         `json:"projectMoves"`
 	Refusals     []registry.ProjectMoveRefusal  `json:"projectMoveRefusals"`
 	Settings     []registry.ProjectSetting      `json:"projectSettings"`
+	ClaudePool   *registry.ClaudePool           `json:"claudePool"`
 	AgentRoles   []registry.AgentRoleRecord     `json:"agentRoles"`
 	Assignments  []registry.AgentRoleAssignment `json:"agentRoleAssignments"`
 	MovedOut     []registry.MovedSession        `json:"movedSessions"`
@@ -718,6 +719,9 @@ func (d *Daemon) reconcileHost(ctx context.Context, host *pairedHost) (uint64, e
 		return 0, localMirror(err)
 	}
 	if err := d.adoptProjectSettings(snapshot.Settings); err != nil {
+		return 0, localMirror(err)
+	}
+	if err := d.adoptClaudePool(snapshot.ClaudePool); err != nil {
 		return 0, localMirror(err)
 	}
 	if err := d.adoptAgentRoles(snapshot.AgentRoles); err != nil {
@@ -874,6 +878,12 @@ func (d *Daemon) applyHostCatalogEvent(host *pairedHost, envelope catalogStreamE
 			return err
 		}
 		return d.adoptProjectLinks([]registry.ProjectLink{link})
+	case registry.ClaudePoolEvent:
+		var pool registry.ClaudePool
+		if err := json.Unmarshal(envelope.Data, &pool); err != nil {
+			return err
+		}
+		return d.adoptClaudePool(&pool)
 	case "project.setting":
 		var setting registry.ProjectSetting
 		if err := json.Unmarshal(envelope.Data, &setting); err != nil {

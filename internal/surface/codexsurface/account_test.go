@@ -11,7 +11,7 @@ import (
 func TestAPinnedCodexThreadSendsItsModelUnderTheAccountPrefixAndReportsItBare(t *testing.T) {
 	fake, codex, session := settingsThread(t, settingsModels)
 	prefix := "acct"
-	codex.RouteAccounts(surface.AccountRoutes{Session: func(string, string) string { return prefix }})
+	codex.RouteAccounts(surface.AccountRoutes{Session: func(string) string { return prefix }})
 	ctx := context.Background()
 	if err := codex.SwitchAccount(ctx, session, "", "acct"); err != nil {
 		t.Fatal(err)

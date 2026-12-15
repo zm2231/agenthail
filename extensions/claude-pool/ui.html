@@ -19,6 +19,11 @@
 </dl>
 <p id="console"></p>
 </section>
+<section id="sessions">
+<h2>Sessions</h2>
+<p><label><input type="checkbox" id="pool-on"> Run every Claude session Agenthail starts, on every paired computer, through this pool</label></p>
+<p class="muted" id="pool-state" role="status"></p>
+</section>
 <section id="signin">
 <h2>Add an account</h2>
 <p class="muted">On the Mac, use Add account in the app's Usage panel. Anywhere else, start here, sign in, then paste the address the browser ends on. That page won't load; its address holds the sign-in code.</p>
@@ -64,6 +69,30 @@ source('proxy', (state) => {
   text('version', build.length ? build.join(', commit ') : 'Unknown');
   text('accounts', status.reach === 'ok' ? `${status.accounts} Claude account(s), ${status.full} full` : '');
   consoleLink(status);
+});
+
+const poolOn = document.getElementById('pool-on');
+
+function showPool(pool) {
+  poolOn.checked = !!pool.on;
+  text('pool-state', pool.proxy
+    ? `${pool.on ? 'On' : 'Off'} for ${pool.proxy} (${pool.url}), set on ${pool.host}. A change applies at each session's next start; a folder whose own Claude settings name a base URL keeps it.`
+    : 'Off. No pool is set up.');
+}
+
+action('pool', {}).then(showPool, (error) => text('pool-state', error.message));
+
+poolOn.addEventListener('change', async () => {
+  poolOn.disabled = true;
+  try {
+    const answer = await action('pool', { on: poolOn.checked });
+    showPool(answer.pool ?? answer);
+  } catch (error) {
+    poolOn.checked = !poolOn.checked;
+    text('pool-state', error.message);
+  } finally {
+    poolOn.disabled = false;
+  }
 });
 
 const result = document.getElementById('signin-result');

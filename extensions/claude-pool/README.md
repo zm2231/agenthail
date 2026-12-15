@@ -16,7 +16,11 @@ The extension:
 - mounts the proxy's console, where you remove and turn off accounts;
 - notices when an account that was full has room again, because its limit
   reset early or it was signed in again, and lets the sessions a usage limit
-  stopped behind the proxy continue at once instead of waiting for the reset.
+  stopped behind the proxy continue at once instead of waiting for the reset;
+- turns the Claude pool on or off: while on, every Claude session Agenthail
+  starts on any paired computer runs through this proxy from its next start,
+  in its own config folder, and still takes the account you pick for it
+  ([the Claude pool](../../docs/maintainers/proxies.md#the-claude-pool)).
 
 It reads the proxy's accounts every 15 seconds and changes the proxy only to
 sign in an account you add. Each account's usage, which
@@ -25,11 +29,12 @@ proxy configured in [account proxies](../../docs/maintainers/proxies.md).
 
 ## Install
 
-1. Configure the proxy in Agenthail and point a Claude root at it, as
-   [account proxies](../../docs/maintainers/proxies.md) describes:
+1. Configure the proxy in Agenthail, by an address your other computers can
+   reach, as [account proxies](../../docs/maintainers/proxies.md) describes.
+   With the pool on, no Claude root needs to point at it:
 
    ```
-   agenthail proxies add pool http://127.0.0.1:8317 --key-file ~/.config/agenthail/pool-proxy.key
+   agenthail proxies add pool http://pool-host:8317 --key-file ~/.config/agenthail/pool-proxy.key
    ```
 
 2. Copy this folder into your extensions:

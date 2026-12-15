@@ -102,6 +102,17 @@ func (d *Daemon) codexRoute() accountRoute {
 func (d *Daemon) sessionAccountRoute(session *surface.Session) accountRoute {
 	switch session.Surface {
 	case surface.KindClaude:
+		if launch, found, err := d.Registry.SessionLaunch(session.ID); err != nil {
+			d.log.Printf("read how Claude session %s started: %s", session.ID, err)
+		} else if found && launch.Pooled() {
+			return d.poolRoute(launch.Proxy)
+		} else if found && session.Transcript != "" {
+			route := d.claudeRootRoute(filepath.Dir(filepath.Dir(filepath.Dir(session.Transcript))))
+			if !route.routed() {
+				route.Why = "it last started on its own sign-in, not the Claude pool: " + launch.Why
+			}
+			return route
+		}
 		if session.Transcript == "" {
 			return accountRoute{Provider: "claude", Why: "the conversation has no transcript in a Claude config directory yet"}
 		}
@@ -156,48 +167,26 @@ func (d *Daemon) sessionAccount(session *surface.Session, route accountRoute) (a
 	return accountChoice{Pin: pin, Source: accountFromProject}, nil
 }
 
-// A Claude conversation opening in another config directory, as a root move
-// does, goes through that directory's proxy, not the one it was recorded in.
-func (d *Daemon) sessionModelPrefix(sessionID, configDir string) string {
+func (d *Daemon) sessionModelPrefix(sessionID string) string {
 	session, err := d.Registry.Session(sessionID)
 	if err != nil {
 		return ""
 	}
-	route := d.sessionAccountRoute(session)
-	if configDir != "" && session.Surface == surface.KindClaude {
-		route = d.claudeRootRoute(configDir)
-	}
-	choice, err := d.sessionAccount(session, route)
+	choice, err := d.sessionAccount(session, d.sessionAccountRoute(session))
 	if err != nil {
 		d.log.Printf("read the proxy account of %s: %s", sessionID, err)
 	}
 	return choice.prefix()
 }
 
-// startModelPrefix is the project default a new conversation starts on,
-// when the root or home it starts in reaches that default's proxy.
-func (d *Daemon) startModelPrefix(kind surface.SurfaceKind, options surface.SessionStartOptions) string {
-	var route accountRoute
-	switch kind {
-	case surface.KindClaude:
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return ""
-		}
-		root := filepath.Clean(surface.ClaudeConfigDir(home))
-		if options.ConfigRoot != "" {
-			if root, err = surface.ResolveClaudeStartRoot(home, options.ConfigRoot); err != nil {
-				return ""
-			}
-		}
-		route = d.claudeRootRoute(root)
-	case surface.KindCodex:
-		route = d.codexRoute()
-	}
+// codexStartModelPrefix is the project default a new Codex thread starts on,
+// when Codex here reaches that default's proxy.
+func (d *Daemon) codexStartModelPrefix(options surface.SessionStartOptions) string {
+	route := d.codexRoute()
 	if !route.routed() || options.Cwd == "" {
 		return ""
 	}
-	project, err := d.sessionProject(surface.Session{Surface: kind, Cwd: options.Cwd})
+	project, err := d.sessionProject(surface.Session{Surface: surface.KindCodex, Cwd: options.Cwd})
 	if err != nil || project == nil {
 		return ""
 	}
@@ -214,11 +203,12 @@ func (d *Daemon) routeAccounts(adapters []surface.Surface) {
 		if !ok {
 			continue
 		}
-		kind := adapter.Name()
-		router.RouteAccounts(surface.AccountRoutes{
-			Session: d.sessionModelPrefix,
-			Start:   func(options surface.SessionStartOptions) string { return d.startModelPrefix(kind, options) },
-		})
+		switch adapter.Name() {
+		case surface.KindClaude:
+			router.RouteAccounts(surface.AccountRoutes{Launch: d.claudeLaunch})
+		case surface.KindCodex:
+			router.RouteAccounts(surface.AccountRoutes{Session: d.sessionModelPrefix, Start: d.codexStartModelPrefix})
+		}
 	}
 }
 
@@ -227,6 +217,9 @@ func (d *Daemon) routeAccounts(adapters []surface.Surface) {
 // under their prefix would drop that account from its own pick, so it is not
 // given one there.
 func (d *Daemon) accountPin(ctx context.Context, route accountRoute, accountID string) (*registry.AccountPin, error) {
+	if pool, ok := d.poolForward(route); ok {
+		return d.poolHolderPin(ctx, pool, route, accountID)
+	}
 	entry := d.proxyUsage.Entry(route.Proxy)
 	reading := d.proxyUsage.Read(ctx, route.Proxy, time.Now())
 	if reading.Err != nil {
@@ -378,6 +371,7 @@ func accountView(choice accountChoice) sessionAccountView {
 type sessionAccountSetting struct {
 	Provider       string              `json:"provider"`
 	Proxy          string              `json:"proxy"`
+	Pool           bool                `json:"pool,omitempty"`
 	Current        sessionAccountView  `json:"current"`
 	Project        *sessionAccountView `json:"project,omitempty"`
 	Options        []accountOption     `json:"options"`
@@ -398,7 +392,7 @@ type accountOption struct {
 	Room    bool   `json:"room"`
 }
 
-func (d *Daemon) sessionAccountSetting(session *surface.Session) (*sessionAccountSetting, error) {
+func (d *Daemon) sessionAccountSetting(ctx context.Context, session *surface.Session) (*sessionAccountSetting, error) {
 	route := d.sessionAccountRoute(session)
 	if !route.routed() {
 		return nil, nil
@@ -414,28 +408,37 @@ func (d *Daemon) sessionAccountSetting(session *surface.Session) (*sessionAccoun
 			setting.Project = &view
 		}
 	}
+	setting.Pool = setting.Proxy == d.launchedPoolProxy(session.ID)
+	fable := fableModel(session.ConfiguredModel)
+	if pool, ok := d.poolForward(route); ok {
+		setting.Options, setting.OptionsProblem = d.poolHolderOptions(ctx, pool, route, fable)
+	} else {
+		setting.Options, setting.OptionsProblem = d.accountOptions(route, fable)
+	}
+	return setting, nil
+}
+
+func (d *Daemon) accountOptions(route accountRoute, fable bool) ([]accountOption, *accountsProblem) {
 	now := time.Now()
 	reading := d.proxyUsage.Cached(route.Proxy, now)
 	if reading == nil {
-		setting.OptionsProblem = &accountsProblem{Problem: usage.ReadingProblem, Message: fmt.Sprintf("Reading the %s proxy's accounts.", route.Proxy.Name)}
-		return setting, nil
+		return []accountOption{}, &accountsProblem{Problem: usage.ReadingProblem, Message: fmt.Sprintf("Reading the %s proxy's accounts.", route.Proxy.Name)}
 	}
 	if reading.Err != nil {
 		message, fix := usage.ProxyProblemText(route.Proxy, reading.Err)
-		setting.OptionsProblem = &accountsProblem{Problem: string(proxyacct.ProblemOf(reading.Err)), Message: message, Fix: fix}
-		return setting, nil
+		return []accountOption{}, &accountsProblem{Problem: string(proxyacct.ProblemOf(reading.Err)), Message: message, Fix: fix}
 	}
-	fable := fableModel(session.ConfiguredModel)
+	options := []accountOption{}
 	for _, account := range reading.Accounts {
 		if account.Provider != route.Provider || account.Status == proxyacct.StatusDisabled {
 			continue
 		}
-		setting.Options = append(setting.Options, accountOption{Account: account.ID, Label: account.Label, Room: proxyacct.HasRoom(account, now, fable)})
+		options = append(options, accountOption{Account: account.ID, Label: account.Label, Room: proxyacct.HasRoom(account, now, fable)})
 	}
-	if len(setting.Options) == 0 {
-		setting.OptionsProblem = &accountsProblem{Problem: "no_accounts", Message: fmt.Sprintf("The %s proxy has no enabled %s account.", route.Proxy.Name, route.Provider)}
+	if len(options) == 0 {
+		return options, &accountsProblem{Problem: "no_accounts", Message: fmt.Sprintf("The %s proxy has no enabled %s account.", route.Proxy.Name, route.Provider)}
 	}
-	return setting, nil
+	return options, nil
 }
 
 // projectAccountsValue is the project's accounts setting with one provider's
@@ -475,7 +478,8 @@ func (d *Daemon) projectAccountsValue(ctx context.Context, request projectReques
 }
 
 // providerRoute is the proxy a provider's sessions reach on this host: for
-// Claude, the one proxy its config directories run through, or the one named.
+// Claude, the one proxy its config directories or the pool run through, or
+// the one named.
 func (d *Daemon) providerRoute(provider, proxy string) (accountRoute, error) {
 	if provider == "codex" {
 		route := d.codexRoute()
@@ -493,17 +497,22 @@ func (d *Daemon) providerRoute(provider, proxy string) (accountRoute, error) {
 			names = append(names, root.Proxy)
 		}
 	}
+	if pool, err := d.Registry.ClaudePool(); err == nil && pool != nil && pool.On {
+		if name := d.poolProxyConfig(*pool).Name; !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
 	switch {
 	case proxy != "" && !slices.Contains(names, proxy):
-		return accountRoute{}, actionFailed(http.StatusConflict, "account_unroutable", fmt.Sprintf("no Claude config directory here runs through the %s proxy", proxy))
+		return accountRoute{}, actionFailed(http.StatusConflict, "account_unroutable", fmt.Sprintf("no Claude config directory or pool here runs through the %s proxy", proxy))
 	case proxy == "" && len(names) == 1:
 		proxy = names[0]
 	case proxy == "" && len(names) == 0:
-		return accountRoute{}, actionFailed(http.StatusConflict, "account_unroutable", "no Claude config directory here runs through a proxy")
+		return accountRoute{}, actionFailed(http.StatusConflict, "account_unroutable", "no Claude config directory or pool here runs through a proxy")
 	case proxy == "":
 		return accountRoute{}, invalidRequest(fmt.Sprintf("Claude config directories here run through %s; name the proxy", strings.Join(names, ", ")))
 	}
-	config, ok := proxyNamed(d.configuredProxies(), proxy)
+	config, ok := d.proxyConfigNamed(proxy)
 	if !ok {
 		return accountRoute{}, actionFailed(http.StatusConflict, "account_unroutable", fmt.Sprintf("the %s proxy is not configured here", proxy))
 	}

@@ -396,7 +396,7 @@ func (d *Daemon) listedCatalogEvents(batch []registry.CatalogEvent) ([]registry.
 	}
 	listed := make([]registry.CatalogEvent, 0, len(batch))
 	for _, event := range batch {
-		if event.Type == registry.TaskChangedEvent {
+		if event.Type == registry.TaskChangedEvent || event.Type == registry.ClaudePoolEvent {
 			continue
 		}
 		if event.Type == "session.upserted" && !listing.CurrentEntity(event.EntityID) {

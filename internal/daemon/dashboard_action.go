@@ -32,6 +32,7 @@ var typedActions = map[string]actionOperation{
 	"codex-launch":         (*Daemon).doCodexLaunch,
 	"runtime-ensure":       (*Daemon).doRuntimeEnsure,
 	"limit-release":        (*Daemon).doLimitRelease,
+	"claude-pool":          (*Daemon).doClaudePool,
 }
 
 func (d *Daemon) dispatchAction(ctx context.Context, p principal, request dashboardActionRequest) (actionResult, error) {

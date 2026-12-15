@@ -52,6 +52,7 @@
 -- migration 2026-12-11-sessions-pin-a-proxy-account
 -- migration 2026-12-14-waits-remind-until-answered
 -- migration 2026-12-14-wakeups-scheduled-for-sessions
+-- migration 2026-12-15-claude-sessions-run-through-the-pool
 
 -- index action_receipts_updated
 CREATE INDEX action_receipts_updated ON action_receipts(updated_at) WHERE status='completed';
@@ -442,6 +443,14 @@ CREATE TABLE channel_members (
 CREATE TABLE channels (
 	id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE,
 	created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- table claude_pool
+CREATE TABLE claude_pool (
+	id INTEGER PRIMARY KEY CHECK (id = 1),
+	proxy TEXT NOT NULL, url TEXT NOT NULL, client_key TEXT NOT NULL,
+	enabled INTEGER NOT NULL,
+	changed_at_ms INTEGER NOT NULL, origin_host TEXT NOT NULL
 );
 
 -- table codex_read_states
@@ -1190,6 +1199,13 @@ CREATE TABLE session_journal_state (
 	derived_version INTEGER NOT NULL DEFAULT 0,
 	transcript_checkpoint TEXT NOT NULL DEFAULT '',
 	swept_seq INTEGER NOT NULL DEFAULT 0
+);
+
+-- table session_launches
+CREATE TABLE session_launches (
+	session_id TEXT PRIMARY KEY,
+	proxy TEXT NOT NULL, why TEXT NOT NULL,
+	at_ms INTEGER NOT NULL
 );
 
 -- table session_moves
@@ -2187,6 +2203,12 @@ END;
 CREATE TRIGGER message_queue_host_count_update AFTER UPDATE OF status,session_id ON message_queue
 BEGIN
 	INSERT OR IGNORE INTO host_queue_dirty(session_id) SELECT id FROM sessions WHERE id IN (OLD.session_id,NEW.session_id) AND host_id<>'';
+END;
+
+-- trigger session_launches_session_gone
+CREATE TRIGGER session_launches_session_gone AFTER DELETE ON sessions
+BEGIN
+	DELETE FROM session_launches WHERE session_id=OLD.id;
 END;
 
 -- trigger sessions_host_count_insert
