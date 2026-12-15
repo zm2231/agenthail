@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/zm2231/agenthail/internal/surface"
 	"github.com/zm2231/agenthail/internal/views"
@@ -38,7 +39,6 @@ func (d *Daemon) mcpView(_ context.Context, caller *mcpCaller, input mcpViewInpu
 	if err != nil {
 		return nil, err
 	}
-	d.publishEvent("session.view", caller.session.ID, map[string]any{"name": view.Name, "version": view.Version})
 	return surface.ViewResult{View: surface.ViewRef{Name: view.Name, Title: view.Title, Height: view.Height, Version: view.Version}, Then: viewThen}, nil
 }
 
@@ -64,9 +64,17 @@ func viewHTML(caller *mcpCaller, input mcpViewInput) ([]byte, *mcpRefusal) {
 		}
 		return nil, refuse("invalid", err.Error())
 	}
-	file, err := os.Open(allowed)
+	folder, err := os.OpenRoot(filepath.Dir(allowed))
 	if err != nil {
 		return nil, refuse("not_found", "No file is at "+path+".")
+	}
+	defer folder.Close()
+	if info, err := folder.Lstat(filepath.Base(allowed)); err != nil || !info.Mode().IsRegular() {
+		return nil, refuse("invalid", path+" is not a regular file; a link is not followed.")
+	}
+	file, err := folder.OpenFile(filepath.Base(allowed), os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, refuse("invalid", path+" is not a regular file; a link is not followed.")
 	}
 	defer file.Close()
 	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {

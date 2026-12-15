@@ -10,7 +10,8 @@ a tab.
 
 `agenthail_view` takes `name`, `title`, and either `html` (a document or a
 fragment) or `path` (an absolute `.html` path inside the session's folders,
-checked like the browser tool's screenshot path), plus an optional `height`.
+checked like the browser tool's screenshot path, and opened through
+`os.OpenRoot` with no link followed), plus an optional `height`.
 
 - A name is 1 to 64 lowercase letters, digits or dashes. Showing the same name
   again replaces the page and counts its version up; earlier rows of that name
@@ -55,7 +56,9 @@ the call with its own credential:
   the same checks as an MCP call (`callMCPTool`). Write tools are refused with
   `not_for_views`.
 - `agenthail.source(extension, name)` reads a loaded extension's source, the
-  same data its own page reads from `/s`.
+  same data its own page reads from `/s`, when the view's session holds
+  `read.all`; any other session is refused with `capability_missing`, since
+  its own tools can't read extension data either.
 - `agenthail.open(url)` opens an http(s) link in the browser.
 
 The daemon refuses a call for a view the session does not have.
@@ -63,7 +66,15 @@ The daemon refuses a call for a view the session does not have.
 ## Showing a page (Mac app)
 
 `bake/app/src/views.rs` keeps one WKWebView per shown view and place
-(inline in the transcript, or a panel tab), at most 8, newest first.
+(inline in the transcript, or a panel tab). The six newest views of each
+shown session are live inline; an older one is a row with Open in panel. Each
+window's panel adds its open view tab. At most 16 web views exist; one no
+longer wanted is dropped first.
+
+Each load of a page gets a new generation, written into the document as
+`<meta name="agenthail-generation">`. The bridge stamps every message with it,
+and the app drops a message or a call's reply from an earlier generation, so a
+page reloaded with a newer version never gets an answer meant for the old one.
 
 - The page is loaded with `with_html`, so it has no origin of its own. The app
   wraps it with a Content-Security-Policy (inline and https scripts and

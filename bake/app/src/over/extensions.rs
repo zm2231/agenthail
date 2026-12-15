@@ -719,7 +719,8 @@ pub fn panel_page(s: &App, id: &str, k: &Kit) -> El {
         return col().w_full().h_full().items_center().justify_center().padding(24.0).child(text("This app isn't on any computer this app can reach.".to_string()).font(k.text(META)).color(weak(k)).wrap().max_w(260.0));
     };
     let web = &s.ov.ext.panel_web;
-    let body = match (&entry.url, web.phase(), web.slot()) {
+    let slot = entry.url.as_deref().filter(|url| web.shows(url)).and_then(|url| web.slot_for(url));
+    let body = match (&entry.url, web.phase(), slot) {
         (Some(_), Phase::Failed(message), _) => col()
             .w_full()
             .h_full()
@@ -729,7 +730,7 @@ pub fn panel_page(s: &App, id: &str, k: &Kit) -> El {
             .padding(24.0)
             .child(text(message).font(k.text(META)).color(weak(k)).wrap().max_w(260.0))
             .child(Button::new("Reload").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(|s: &mut App| s.ov.ext.panel_web.reload()).build(k).key("panel-ext-retry")),
-        (Some(url), _, Some(slot)) if web.shows(url) => el().key("panel-ext-page").w_full().h_full().radius(10.0).native_view_under(slot),
+        (Some(_), _, Some(slot)) => el().key("panel-ext-page").w_full().h_full().radius(10.0).native_view_under(slot),
         (Some(_), _, _) => col().w_full().h_full().items_center().justify_center().child(Spinner::new().size(k.text_size(14.0)).build(k)),
         (None, _, _) => closed(&entry.label, entry.closed_reason(), entry.approval_session.clone(), k),
     };

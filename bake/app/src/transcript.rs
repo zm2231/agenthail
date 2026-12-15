@@ -559,6 +559,21 @@ fn view_el(cx: &Cx, view: &feed::item::ViewRef, latest: bool, k: &Kit) -> El {
     let key = crate::views::Key::new(cx.session, &view.name, crate::views::Place::Inline);
     let height = cx.app.views.height(&key, view.height);
     let (open, pin, session) = (view.name.clone(), view.name.clone(), cx.session.to_string());
+    if !cx.app.views.is_live(&key) {
+        let open = view.name.clone();
+        return row()
+            .key(format!("view-parked-{}", cx.block))
+            .w_full()
+            .gap(8.0)
+            .items_center()
+            .px(10.0)
+            .py(7.0)
+            .radius(10.0)
+            .border(1.0, line())
+            .child(icon(&crate::icons::VIEW, k.text_size(13.0)).color(faint()))
+            .child(text(title).font(k.text(META_BOLD)).color(muted()).truncate().grow(1.0).min_w(0.0))
+            .child(action(format!("view-open-{}", view.name), &crate::icons::PANEL_RIGHT, "Open in panel", k).on_press(move |s: &mut crate::App| crate::ui::panel::open_view(s, &open)));
+    }
     let pinned = crate::ui::panel::view_pinned(cx.app, cx.session, &view.name);
     let head = row()
         .w_full()

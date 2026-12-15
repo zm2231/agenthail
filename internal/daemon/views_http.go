@@ -14,7 +14,10 @@ import (
 	"github.com/zm2231/agenthail/internal/views"
 )
 
-const viewCallBodyLimit = 64 << 10
+const (
+	viewCallBodyLimit    = 64 << 10
+	viewSourceCapability = "read.all"
+)
 
 type viewRead func(ctx context.Context, caller *mcpCaller, args json.RawMessage) (*mcp.CallToolResult, *mcpRefusal, error)
 
@@ -112,7 +115,7 @@ func (d *Daemon) apiSessionViewCallHandler(w http.ResponseWriter, r *http.Reques
 	case "read":
 		d.viewReadCall(w, r, sessionID, call)
 	case "source":
-		d.viewSourceCall(w, r, call)
+		d.viewSourceCall(w, r, sessionID, call)
 	default:
 		writeAPIError(w, http.StatusBadRequest, "view_call_invalid", "op is read or source.")
 	}
@@ -155,9 +158,23 @@ func (d *Daemon) viewReadCall(w http.ResponseWriter, r *http.Request, sessionID 
 	_ = json.NewEncoder(w).Encode(result.StructuredContent)
 }
 
-func (d *Daemon) viewSourceCall(w http.ResponseWriter, r *http.Request, call viewCall) {
+func (d *Daemon) viewSourceCall(w http.ResponseWriter, r *http.Request, sessionID string, call viewCall) {
 	if strings.TrimSpace(call.Extension) == "" {
 		writeAPIError(w, http.StatusBadRequest, "view_call_invalid", "A source call names its extension.")
+		return
+	}
+	record, err := d.Registry.Caller(sessionID)
+	if err != nil {
+		writeAPIError(w, http.StatusNotFound, "session_not_found", "The view's session was not found.")
+		return
+	}
+	caller, err := d.agentCaller(record)
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "caller_unavailable", "Reading the session's permissions failed.")
+		return
+	}
+	if !caller.has(viewSourceCapability) {
+		writeAPIError(w, http.StatusForbidden, "capability_missing", "Reading an extension's data from a view needs "+viewSourceCapability+", which "+caller.role.Name+" sessions don't have.")
 		return
 	}
 	query := r.URL.Query()

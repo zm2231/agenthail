@@ -73,7 +73,7 @@ fn a_view_shows_in_the_conversation_and_pins_as_a_closable_tab() {
     press(&mut rt, "view-pin-sales");
     assert!(rt.find("panel-tab-view:sales").is_some(), "pinning adds a tab");
     assert_eq!(rt.state.tab, "view:sales", "and opens it");
-    assert!(crate::ui::panel::view_tab(&rt.state) == Some("sales"));
+    assert!(crate::ui::panel::view_name(&rt.state.tab) == Some("sales"));
     let wanted: Vec<_> = crate::views::wanted(&rt.state).into_iter().map(|(k, v)| (k.name, k.place, v)).collect();
     assert!(wanted.contains(&("sales".into(), crate::views::Place::Inline, 2)) && wanted.contains(&("sales".into(), crate::views::Place::Tab, 2)), "both the row and the tab want version 2: {wanted:?}");
     press(&mut rt, "panel-tab-close-view:sales");
@@ -97,4 +97,37 @@ fn an_app_added_to_the_panel_is_a_tab_that_closes_and_is_kept() {
     assert_eq!(serde_json::from_str::<serde_json::Value>(&crate::over::layout::encode(&rt.state)).unwrap()["panelExtensions"], json!(["local/forge/page"]), "the tab is kept with the layout");
     press(&mut rt, "panel-tab-close-ext:local/forge/page");
     assert!(rt.find("panel-tab-ext:local/forge/page").is_none() && rt.state.panel.extensions.is_empty(), "closing removes it");
+}
+
+#[test]
+fn only_the_newest_views_stay_live_and_older_ones_open_in_the_panel() {
+    if !isolated("panel_tabs::only_the_newest_views_stay_live_and_older_ones_open_in_the_panel") {
+        return;
+    }
+    let dir = Dir::new("panel-many-views");
+    let mut rt = super::text_scale::laid_out(1.0, "session", &dir);
+    rt.update(|s, _| {
+        let items: Vec<feed::Item> = (0..9)
+            .map(|i| serde_json::from_value(json!({"id": format!("r{i}"), "kind": "toolResult", "callId": format!("k{i}"), "text": "{}", "view": {"name": format!("v{i}"), "title": format!("View {i}"), "version": 1}})).unwrap())
+            .collect();
+        if let Some(pane) = s.panes.get_mut("a") {
+            pane.transcript.prepend(items);
+            let mut counter = 0;
+            pane.rebuild(&mut counter);
+        }
+    });
+    for _ in 0..40 {
+        rt.frame(DT);
+    }
+    let live: Vec<bool> = (0..9).map(|i| rt.state.views.is_live(&crate::views::Key::new("a", &format!("v{i}"), crate::views::Place::Inline))).collect();
+    assert_eq!(live, [false, false, false, true, true, true, true, true, true], "the six newest views are live");
+    assert!(rt.state.views.pages() <= 16, "web views stay bounded: {}", rt.state.views.pages());
+    assert!(rt.find("view-parked-view:r0").is_some(), "an older view waits behind Open in panel");
+    assert!(rt.find("view-open-v0").is_some(), "it offers Open in panel");
+    rt.update(|s, _| crate::ui::panel::open_view(s, "v0"));
+    for _ in 0..20 {
+        rt.frame(DT);
+    }
+    assert_eq!(rt.state.tab, "view:v0");
+    assert!(rt.state.views.is_live(&crate::views::Key::new("a", "v0", crate::views::Place::Tab)), "opening it in the panel makes it live there");
 }

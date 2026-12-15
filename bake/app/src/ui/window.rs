@@ -630,6 +630,15 @@ pub fn shown_sessions(s: &App) -> Vec<String> {
     out
 }
 
+pub fn panels(s: &App) -> Vec<(String, String)> {
+    let open = |screen: &Screen, selected: &Option<String>, tab: &Tab, inspector: &rune_kit::shell::PaneState| selected.clone().filter(|_| *screen == Screen::Session && inspector.is_open()).map(|id| (id, tab.clone()));
+    let mut out: Vec<(String, String)> = open(&s.screen, &s.selected, &s.tab, &s.ov.inspector).into_iter().collect();
+    for (_, l) in s.windows.stash.iter().filter(|(id, _)| **id != s.windows.current) {
+        out.extend(open(&l.screen, &l.selected, &l.tab, &l.inspector));
+    }
+    out
+}
+
 pub fn showing(s: &App, session: &str) -> Option<Id> {
     let shows = |screen: &Screen, selected: &Option<String>| *screen == Screen::Session && selected.as_deref() == Some(session);
     if shows(&s.screen, &s.selected) {

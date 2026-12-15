@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::Receiver;
 
 use feed::blocks::Kind;
@@ -8,7 +8,8 @@ use rune::NativeView;
 
 use crate::App;
 
-const KEPT: usize = 8;
+const INLINE: usize = 6;
+const KEPT: usize = 16;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Place {
@@ -46,6 +47,7 @@ struct Page {
     shown_version: u64,
     height: Option<f32>,
     theme: u64,
+    generation: u64,
     state: State,
     messages: (Sender<String>, Receiver<String>),
 }
@@ -62,6 +64,7 @@ impl Page {
             shown_version: 0,
             height: None,
             theme: 0,
+            generation: 0,
             state: State::Loading,
             messages: crate::wake::channel(),
         }
@@ -70,23 +73,32 @@ impl Page {
 
 enum Done {
     Html(Key, Result<feed::views::Page, String>),
-    Reply(Key, u64, Result<String, String>),
+    Reply(Key, u64, u64, Result<String, String>),
 }
 
 pub struct Views {
     pages: HashMap<Key, Page>,
     recent: Vec<Key>,
+    live: HashSet<Key>,
     done: (Sender<Done>, Receiver<Done>),
     pub rev: u64,
 }
 
 impl Default for Views {
     fn default() -> Views {
-        Views { pages: HashMap::new(), recent: Vec::new(), done: crate::wake::channel(), rev: 0 }
+        Views { pages: HashMap::new(), recent: Vec::new(), live: HashSet::new(), done: crate::wake::channel(), rev: 0 }
     }
 }
 
 impl Views {
+    pub fn is_live(&self, key: &Key) -> bool {
+        self.live.contains(key)
+    }
+
+    pub fn pages(&self) -> usize {
+        self.pages.len()
+    }
+
     pub fn slot(&self, key: &Key) -> Option<&NativeView> {
         let page = self.pages.get(key)?;
         (self.state(key) == State::Ready).then_some(&page.slot)
@@ -118,18 +130,21 @@ impl Views {
 
 pub fn wanted(s: &App) -> Vec<(Key, u64)> {
     let mut out = Vec::new();
-    for (_, session) in crate::ui::window::shown(s) {
-        let Some(pane) = s.panes.get(&session) else { continue };
-        for block in &pane.blocks {
-            if let Kind::View { view, latest: true } = &block.kind {
-                out.push((Key::new(&session, &view.name, Place::Inline), view.version));
-            }
-        }
-        if let Some(name) = crate::ui::panel::view_tab(s) {
+    for (session, tab) in crate::ui::window::panels(s) {
+        if let Some(name) = crate::ui::panel::view_name(&tab) {
             let version = latest_version(s, &session, name).unwrap_or(0);
             out.push((Key::new(&session, name, Place::Tab), version));
         }
     }
+    for (_, session) in crate::ui::window::shown(s) {
+        let Some(pane) = s.panes.get(&session) else { continue };
+        let newest = pane.blocks.iter().rev().filter_map(|b| match &b.kind {
+            Kind::View { view, latest: true } => Some((Key::new(&session, &view.name, Place::Inline), view.version)),
+            _ => None,
+        });
+        out.extend(newest.take(INLINE));
+    }
+    out.truncate(KEPT);
     out
 }
 
@@ -166,12 +181,15 @@ pub fn pump(s: &mut App) -> bool {
         });
         page.wanted = page.wanted.max(*version);
     }
-    while s.views.recent.len() > KEPT {
-        let old = s.views.recent.remove(0);
-        if wanted.iter().any(|(k, _)| *k == old) {
-            s.views.recent.push(old);
-            break;
-        }
+    let live: HashSet<Key> = wanted.iter().map(|(k, _)| k.clone()).collect();
+    if live != s.views.live {
+        s.views.live = live;
+        changed = true;
+    }
+    let mut spare: Vec<Key> = s.views.recent.iter().filter(|k| !s.views.live.contains(*k)).cloned().collect();
+    while s.views.pages.len() > KEPT && !spare.is_empty() {
+        let old = spare.remove(0);
+        s.views.recent.retain(|k| *k != old);
         s.views.pages.remove(&old);
         changed = true;
     }
@@ -182,6 +200,7 @@ pub fn pump(s: &mut App) -> bool {
                 let Some(page) = s.views.pages.get_mut(&key) else { continue };
                 page.fetching = false;
                 match result {
+                    Ok(loaded) if page.loaded.as_ref().is_some_and(|old| old.version > loaded.version) => {}
                     Ok(loaded) => {
                         page.state = State::Ready;
                         page.loaded = Some(loaded);
@@ -189,7 +208,11 @@ pub fn pump(s: &mut App) -> bool {
                     Err(error) => page.state = State::Failed(error),
                 }
             }
-            Done::Reply(key, id, result) => reply(s, &key, id, &result),
+            Done::Reply(key, generation, id, result) => {
+                if s.views.pages.get(&key).is_some_and(|p| p.generation == generation) {
+                    reply(s, &key, id, &result);
+                }
+            }
         }
     }
     let fetch: Vec<Key> = s
@@ -224,9 +247,10 @@ pub fn pump(s: &mut App) -> bool {
 fn messages(s: &mut App, key: &Key) -> bool {
     let Some(page) = s.views.pages.get_mut(key) else { return false };
     let raw: Vec<String> = page.messages.1.try_iter().collect();
+    let generation = page.generation;
     let mut changed = false;
     for raw in raw {
-        match feed::views::message(&raw) {
+        match feed::views::message(&raw, generation) {
             Some(Message::Height(h)) => {
                 let Some(page) = s.views.pages.get_mut(key) else { continue };
                 let h = feed::views::clamp_height(h);
@@ -243,7 +267,7 @@ fn messages(s: &mut App, key: &Key) -> bool {
                 let (out, key) = (s.views.done.0.clone(), key.clone());
                 std::thread::spawn(move || {
                     let result = client.session_view_call(&key.session, &key.name, &body);
-                    let _ = out.send(Done::Reply(key, id, result));
+                    let _ = out.send(Done::Reply(key, generation, id, result));
                 });
             }
             Some(Message::Link(url)) => crate::open_link(&url),
@@ -295,7 +319,11 @@ fn show(s: &mut App, key: &Key) -> bool {
     if !crate::hold::in_window(&page.slot) {
         return false;
     }
-    let document = feed::views::document(&loaded.html, &style());
+    let reload = page.view.is_none() || page.shown_version != loaded.version;
+    if reload {
+        page.generation += 1;
+    }
+    let document = feed::views::document(&loaded.html, &style(), page.generation);
     match &page.view {
         None => match build(&page.slot, &document, page.messages.0.clone()) {
             Ok(view) => {

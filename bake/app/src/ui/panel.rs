@@ -78,8 +78,8 @@ pub fn changes_shown(tab: &str) -> bool {
     tab == CHANGES
 }
 
-pub fn view_tab(s: &App) -> Option<&str> {
-    (s.screen == Screen::Session && s.ov.inspector.is_open()).then(|| s.tab.strip_prefix(VIEW)).flatten()
+pub fn view_name(tab: &str) -> Option<&str> {
+    tab.strip_prefix(VIEW)
 }
 
 pub fn extension_tab(s: &App) -> Option<&str> {

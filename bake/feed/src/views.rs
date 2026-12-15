@@ -40,8 +40,8 @@ pub fn clamp_height(height: f32) -> f32 {
 
 const CSP: &str = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https:; style-src 'unsafe-inline' https:; img-src https: data: blob:; font-src https: data:; connect-src https:; media-src https: data: blob:; worker-src blob:; frame-src 'none'; form-action 'none'; base-uri 'none'";
 
-pub fn document(html: &str, style: &str) -> String {
-    let head = format!("<meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"{CSP}\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><style id=\"agenthail-theme\">{style}</style>");
+pub fn document(html: &str, style: &str, generation: u64) -> String {
+    let head = format!("<meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"{CSP}\"><meta name=\"agenthail-generation\" content=\"{generation}\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><style id=\"agenthail-theme\">{style}</style>");
     let lower = html.to_ascii_lowercase();
     if let Some(at) = tag_end(&lower, "<head") {
         return format!("{}{head}{}", &html[..at], &html[at..]);
@@ -67,8 +67,11 @@ pub enum Message {
     Link(String),
 }
 
-pub fn message(raw: &str) -> Option<Message> {
+pub fn message(raw: &str, generation: u64) -> Option<Message> {
     let value: serde_json::Value = serde_json::from_str(raw).ok()?;
+    if value.get("g").and_then(|g| g.as_str()).and_then(|g| g.parse::<u64>().ok()) != Some(generation) {
+        return None;
+    }
     match value.get("t")?.as_str()? {
         "height" => value.get("h")?.as_f64().map(|h| Message::Height(h as f32)),
         "call" => {
@@ -99,7 +102,11 @@ pub fn theme_script(style: &str) -> String {
 }
 
 pub const BRIDGE: &str = r#"(() => {
-  const post = (message) => window.ipc.postMessage(JSON.stringify(message));
+  const generation = () => {
+    const meta = document.querySelector('meta[name="agenthail-generation"]');
+    return meta ? meta.content : "";
+  };
+  const post = (message) => window.ipc.postMessage(JSON.stringify(Object.assign({ g: generation() }, message)));
   const pending = new Map();
   let next = 1;
   window.__agenthailReply = (id, ok, value) => {
@@ -154,30 +161,32 @@ mod tests {
 
     #[test]
     fn a_fragment_becomes_a_document_with_the_policy_and_theme_first() {
-        let doc = document("<p>hi</p>", ":root{--ah-text:#fff}");
+        let doc = document("<p>hi</p>", ":root{--ah-text:#fff}", 1);
         assert!(doc.starts_with("<!doctype html><html><head><meta charset"), "{doc}");
-        assert!(doc.contains("Content-Security-Policy") && doc.contains("--ah-text:#fff") && doc.ends_with("<body><p>hi</p></body></html>"), "{doc}");
+        assert!(doc.contains("content=\"1\"") && doc.contains("Content-Security-Policy") && doc.contains("--ah-text:#fff") && doc.ends_with("<body><p>hi</p></body></html>"), "{doc}");
     }
 
     #[test]
     fn a_full_document_gets_the_policy_as_the_first_thing_in_its_head() {
-        let doc = document("<!DOCTYPE html><html lang=en><HEAD><title>x</title></HEAD><body>b</body></html>", "");
+        let doc = document("<!DOCTYPE html><html lang=en><HEAD><title>x</title></HEAD><body>b</body></html>", "", 1);
         let policy = doc.find("Content-Security-Policy").unwrap();
         assert!(doc.find("<HEAD>").unwrap() < policy && policy < doc.find("<title>").unwrap(), "{doc}");
-        let headless = document("<html><body>b</body></html>", "");
+        let headless = document("<html><body>b</body></html>", "", 1);
         assert!(headless.starts_with("<html><head><meta charset"), "{headless}");
-        let header = document("<header>not a head</header>", "");
+        let header = document("<header>not a head</header>", "", 1);
         assert!(header.starts_with("<!doctype html>"), "{header}");
     }
 
     #[test]
     fn only_known_messages_with_safe_links_are_taken() {
-        assert!(matches!(message(r#"{"t":"height","h":412.5}"#), Some(Message::Height(h)) if h == 412.5));
-        assert!(matches!(message(r#"{"t":"call","id":3,"body":{"op":"read","tool":"agenthail_whoami"}}"#), Some(Message::Call { id: 3, ref body }) if body.contains("agenthail_whoami")));
-        assert!(message(r#"{"t":"call","id":3,"body":"x"}"#).is_none());
-        assert!(message(r#"{"t":"link","url":"javascript:alert(1)"}"#).is_none());
-        assert!(matches!(message(r#"{"t":"link","url":"https://example.com"}"#), Some(Message::Link(_))));
-        assert!(message("not json").is_none());
+        assert!(matches!(message(r#"{"g":"4","t":"height","h":412.5}"#, 4), Some(Message::Height(h)) if h == 412.5));
+        assert!(matches!(message(r#"{"g":"4","t":"call","id":3,"body":{"op":"read","tool":"agenthail_whoami"}}"#, 4), Some(Message::Call { id: 3, ref body }) if body.contains("agenthail_whoami")));
+        assert!(message(r#"{"g":"4","t":"call","id":3,"body":"x"}"#, 4).is_none());
+        assert!(message(r#"{"g":"4","t":"link","url":"javascript:alert(1)"}"#, 4).is_none());
+        assert!(matches!(message(r#"{"g":"4","t":"link","url":"https://example.com"}"#, 4), Some(Message::Link(_))));
+        assert!(message("not json", 4).is_none());
+        assert!(message(r#"{"g":"3","t":"call","id":1,"body":{}}"#, 4).is_none(), "a message from the page before a reload is dropped");
+        assert!(message(r#"{"t":"call","id":1,"body":{}}"#, 4).is_none(), "a message with no generation is dropped");
     }
 
     #[test]

@@ -121,3 +121,44 @@ func TestAViewFromAFileMustBeInTheSessionsFolders(t *testing.T) {
 		}
 	}
 }
+
+func TestAViewFileIsReadInItsFolderAndALinkOutIsRefused(t *testing.T) {
+	work := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "secret.html")
+	if err := os.WriteFile(outside, []byte("<p>secret</p>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(work, "page.html"), []byte("<p>page</p>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(work, "link.html")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(work, "dir.html"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	caller := &mcpCaller{session: surface.Session{ID: "s", Cwd: work}}
+	real, err := filepath.EvalSymlinks(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	html, refusal := viewHTML(caller, mcpViewInput{Path: filepath.Join(real, "page.html")})
+	if refusal != nil || string(html) != "<p>page</p>" {
+		t.Fatalf("a file in the folder: %q %+v", html, refusal)
+	}
+	for _, name := range []string{"link.html", "dir.html", "missing.html"} {
+		if html, refusal := viewHTML(caller, mcpViewInput{Path: filepath.Join(real, name)}); refusal == nil {
+			t.Errorf("%s was read: %q", name, html)
+		}
+	}
+}
+
+func TestOnlyASessionThatReadsEverythingReadsExtensionDataFromAView(t *testing.T) {
+	f := newAskFixture(t)
+	callMCP(t, f.person, "agenthail_view", map[string]any{"name": "board", "title": "Board", "html": "<p>x</p>"})
+	path := "/api/v1/session-view/call?sessionId=" + url.QueryEscape(f.from.ID) + "&name=board"
+	refused := viewRequest(t, f, http.MethodPost, path, `{"op":"source","extension":"notes"}`)
+	if refused.Code != http.StatusForbidden || !strings.Contains(refused.Body.String(), "read.all") {
+		t.Fatalf("a worker's view read extension data: %d %s", refused.Code, refused.Body.String())
+	}
+}

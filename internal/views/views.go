@@ -35,6 +35,7 @@ var (
 	namePattern   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 	viewportUnits = regexp.MustCompile(`(?i)[0-9.]\s*(?:s|l|d)?vh\b`)
 )
+
 type View struct {
 	Name    string    `json:"name"`
 	Title   string    `json:"title"`
