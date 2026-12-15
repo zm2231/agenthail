@@ -46,7 +46,9 @@ func TestTheToolListAgentsSeeStaysAtItsPinnedSize(t *testing.T) {
 	}
 	var specs []string
 	for _, tool := range agenttools.Tools {
-		specs = append(specs, tool.Name)
+		if !tool.ExtensionOnly {
+			specs = append(specs, tool.Name)
+		}
 	}
 	slices.Sort(names)
 	slices.Sort(specs)

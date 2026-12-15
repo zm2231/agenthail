@@ -167,8 +167,8 @@
     },
     "body": "{\"error\":{\"code\":\"invalid_request\",\"message\":\"#team has no members other than the sender\"}}\n"
   },
-  "api/action claude-pool unknown proxy": {
-    "status": 404,
+  "api/action claude-pool from a client": {
+    "status": 403,
     "header": {
       "Cache-Control": [
         "no-store"
@@ -177,19 +177,7 @@
         "application/json; charset=utf-8"
       ]
     },
-    "body": "{\"error\":{\"code\":\"not_found\",\"message\":\"no Claude account proxy named nowhere is configured on this computer\"}}\n"
-  },
-  "api/action claude-pool without on or off": {
-    "status": 400,
-    "header": {
-      "Cache-Control": [
-        "no-store"
-      ],
-      "Content-Type": [
-        "application/json; charset=utf-8"
-      ]
-    },
-    "body": "{\"error\":{\"code\":\"invalid_request\",\"message\":\"value is on or off\"}}\n"
+    "body": "{\"error\":{\"code\":\"forbidden\",\"message\":\"only the claude-pool extension turns the Claude pool on or off\"}}\n"
   },
   "api/action codex-launch": {
     "status": 200,
@@ -2963,8 +2951,8 @@
     },
     "body": "{\"error\":{\"code\":\"invalid_request\",\"message\":\"#team has no members other than the sender\"}}\n"
   },
-  "api/v1/actions claude-pool unknown proxy": {
-    "status": 404,
+  "api/v1/actions claude-pool from a client": {
+    "status": 403,
     "header": {
       "Cache-Control": [
         "no-store"
@@ -2973,19 +2961,7 @@
         "application/json; charset=utf-8"
       ]
     },
-    "body": "{\"error\":{\"code\":\"not_found\",\"message\":\"no Claude account proxy named nowhere is configured on this computer\"}}\n"
-  },
-  "api/v1/actions claude-pool without on or off": {
-    "status": 400,
-    "header": {
-      "Cache-Control": [
-        "no-store"
-      ],
-      "Content-Type": [
-        "application/json; charset=utf-8"
-      ]
-    },
-    "body": "{\"error\":{\"code\":\"invalid_request\",\"message\":\"value is on or off\"}}\n"
+    "body": "{\"error\":{\"code\":\"forbidden\",\"message\":\"only the claude-pool extension turns the Claude pool on or off\"}}\n"
   },
   "api/v1/actions codex-launch": {
     "status": 200,

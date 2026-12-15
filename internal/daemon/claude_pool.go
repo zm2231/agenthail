@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/zm2231/agenthail/internal/registry"
+	"github.com/zm2231/agenthail/internal/surface"
 )
 
 type mcpClaudePoolInput struct {
@@ -18,9 +19,11 @@ type mcpClaudePoolInput struct {
 	On    *bool  `json:"on,omitempty" jsonschema:"Turn the pool on or off; leave out to read it."`
 }
 
+const claudePoolExtension = "claude-pool"
+
 func (d *Daemon) mcpClaudePool(ctx context.Context, caller *mcpCaller, input mcpClaudePoolInput) (any, error) {
-	if !caller.has("control.all") {
-		refusal := refuse("forbidden", "agenthail_claude_pool needs control.all.")
+	if caller.extension != claudePoolExtension || !caller.has("control.all") {
+		refusal := refuse("forbidden", "agenthail_claude_pool is for the claude-pool extension with control.all.")
 		d.recordMCPWrite(caller, "agenthail_claude_pool", "", input.ClientRequestID, refusal)
 		refusal.audited = true
 		return nil, refusal
@@ -54,7 +57,12 @@ func (d *Daemon) claudePoolView(pool *registry.ClaudePool) claudePoolView {
 	return claudePoolView{Proxy: pool.Proxy, URL: pool.URL, On: pool.On, ChangedAt: pool.ChangedAt.UTC(), Host: d.hostNames()(pool.OriginHost)}
 }
 
-func (d *Daemon) doClaudePool(ctx context.Context, _ principal, request dashboardActionRequest) (actionResult, error) {
+// Only the claude-pool extension turns the pool on or off: its MCP calls act
+// as its extension sender, which no client or session can claim.
+func (d *Daemon) doClaudePool(ctx context.Context, p principal, request dashboardActionRequest) (actionResult, error) {
+	if p.Kind != principalSession || p.Claimed != surface.ExtensionSender(claudePoolExtension, "").ID {
+		return actionResult{}, actionFailed(http.StatusForbidden, "forbidden", "only the claude-pool extension turns the Claude pool on or off")
+	}
 	name := strings.TrimSpace(request.Proxy)
 	if name == "" {
 		return actionResult{}, invalidRequest("proxy is required")

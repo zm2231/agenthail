@@ -100,14 +100,14 @@ func (d *Daemon) roleToolList(next mcp.MethodHandler) mcp.MethodHandler {
 				return nil, err
 			}
 		}
-		if caller == nil || caller.role == nil {
-			return result, nil
-		}
+		extension := caller != nil && caller.extension != ""
 		seen := make([]*mcp.Tool, 0, len(list.Tools))
 		for _, tool := range list.Tools {
-			if _, agenthail := agenttools.Lookup(tool.Name); !agenthail || caller.role.Sees(tool.Name) {
-				seen = append(seen, tool)
+			spec, agenthail := agenttools.Lookup(tool.Name)
+			if agenthail && (spec.ExtensionOnly && !extension || caller != nil && caller.role != nil && !caller.role.Sees(tool.Name)) {
+				continue
 			}
+			seen = append(seen, tool)
 		}
 		filtered := *list
 		filtered.Tools = seen
@@ -200,6 +200,9 @@ func (d *Daemon) mcpCallAllowed(ctx context.Context, caller *mcpCaller, tool str
 	}
 	if _, allowed := extensionTools[tool]; caller.extension != "" && !allowed {
 		return &mcpRefusal{Code: "not_for_extensions", Message: tool + " belongs to agent sessions; extensions cannot call it."}
+	}
+	if spec, _ := agenttools.Lookup(tool); spec.ExtensionOnly && caller.extension == "" {
+		return &mcpRefusal{Code: "extensions_only", Message: tool + " belongs to extensions; sessions cannot call it."}
 	}
 	if refusal := d.voiceBoundRefusal(caller, tool, trigger); refusal != nil {
 		return refusal
