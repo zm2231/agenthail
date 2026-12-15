@@ -37,7 +37,7 @@ the API and may return a cleanup function, called before the next reload.
 |---|---|
 | `ah.id`, `ah.dir` | The extension's id and folder |
 | `ah.action(name, handler)` | Registers an action the page calls. `handler(input, {caller})` returns JSON. `caller.kind` is `person`, `device`, `host` or, for `agenthail extensions call` run inside a session, `session`; `caller.actor` names who it was. |
-| `ah.source({name, everySeconds, timeoutSeconds, collect})` | Registers a source: data a page shows (below). |
+| `ah.source({name, everySeconds, timeoutSeconds, collect, views})` | Registers a source: data a page shows (below). `views: true` also lets agents' views read it (`agenthail.source(id, name)`, see [views](views.md)); leave it off for anything private. |
 | `ah.sources()` | Every source's stored state, `{name: {name, state, value, at, error, errorAt, tookMs}}` |
 | `ah.job({name, everySeconds, run})` | Registers a background job. The daemon runs it once the extension loads and then every `everySeconds` (at least 60) after the previous run ends, never two at once, for at most 10 minutes. |
 | `ah.on(type, handler)` | Receives daemon events of `type`, or every event for `'*'`: `{id, type, timestamp, entityId, data}`, the same as `/api/v1/events`. Only an extension that holds `read.all` receives events. |

@@ -29,6 +29,7 @@ type extensionJob struct {
 	Name         string `json:"name"`
 	EverySeconds int    `json:"everySeconds"`
 	Source       bool   `json:"source,omitempty"`
+	Views        bool   `json:"views,omitempty"`
 }
 
 type extensionHostSummary struct {

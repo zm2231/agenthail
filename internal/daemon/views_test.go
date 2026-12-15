@@ -207,11 +207,14 @@ func TestAViewFileIsCheckedWhereItWasOpenedNotWhereItWasNamed(t *testing.T) {
 	}
 }
 
-func TestAViewCannotReadExtensionData(t *testing.T) {
+func TestAViewReadsNoExtensionSourceThatIsNotShared(t *testing.T) {
 	f := newAskFixture(t)
 	callMCP(t, f.person, "agenthail_view", map[string]any{"name": "board", "title": "Board", "html": "<p>x</p>"})
 	path := "/api/v1/session-view/call?sessionId=" + url.QueryEscape(f.from.ID) + "&name=board"
+	if refused := viewRequest(t, f, http.MethodPost, path, `{"op":"source","extension":"notes","source":"all"}`); refused.Code != http.StatusForbidden || !strings.Contains(refused.Body.String(), "not_shared_with_views") {
+		t.Fatalf("a view read an unshared source: %d %s", refused.Code, refused.Body.String())
+	}
 	if refused := viewRequest(t, f, http.MethodPost, path, `{"op":"source","extension":"notes"}`); refused.Code != http.StatusBadRequest {
-		t.Fatalf("a view read extension data: %d %s", refused.Code, refused.Body.String())
+		t.Fatalf("a source read without a name: %d %s", refused.Code, refused.Body.String())
 	}
 }

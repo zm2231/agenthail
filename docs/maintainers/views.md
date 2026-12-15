@@ -55,6 +55,12 @@ the call with its own credential:
   the view's session: the same role, reach and limits that session has, through
   the same checks as an MCP call (`callMCPTool`). Write tools are refused with
   `not_for_views`.
+- `agenthail.source(extension, name)` reads an extension source its server
+  shares with views (`ah.source({name, views: true, ...})`), the same answer
+  as the extension page's `GET /s?name=<name>`. Every other source, and every
+  source of an extension that isn't loaded, is refused with
+  `not_shared_with_views`. Sharing is the extension's choice because a view
+  runs any session's page: anything shared is readable by every view.
 - `agenthail.open(url)` opens an http(s) link in the browser.
 
 The daemon refuses a call for a view the session does not have.

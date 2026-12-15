@@ -84,9 +84,11 @@ func (d *Daemon) apiSessionViewHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 type viewCall struct {
-	Op   string          `json:"op"`
-	Tool string          `json:"tool,omitempty"`
-	Args json.RawMessage `json:"args,omitempty"`
+	Op        string          `json:"op"`
+	Tool      string          `json:"tool,omitempty"`
+	Args      json.RawMessage `json:"args,omitempty"`
+	Extension string          `json:"extension,omitempty"`
+	Source    string          `json:"source,omitempty"`
 }
 
 func (d *Daemon) apiSessionViewCallHandler(w http.ResponseWriter, r *http.Request) {
@@ -109,8 +111,10 @@ func (d *Daemon) apiSessionViewCallHandler(w http.ResponseWriter, r *http.Reques
 	switch call.Op {
 	case "read":
 		d.viewReadCall(w, r, sessionID, call)
+	case "source":
+		d.viewSourceCall(w, r, call)
 	default:
-		writeAPIError(w, http.StatusBadRequest, "view_call_invalid", "op is read.")
+		writeAPIError(w, http.StatusBadRequest, "view_call_invalid", "op is read or source.")
 	}
 }
 
@@ -149,4 +153,30 @@ func (d *Daemon) viewReadCall(w http.ResponseWriter, r *http.Request, sessionID 
 		return
 	}
 	_ = json.NewEncoder(w).Encode(result.StructuredContent)
+}
+
+func (d *Daemon) viewSourceCall(w http.ResponseWriter, r *http.Request, call viewCall) {
+	if call.Extension == "" || call.Source == "" {
+		writeAPIError(w, http.StatusBadRequest, "view_call_invalid", "A source read names its extension and source.")
+		return
+	}
+	shared := false
+	if d.extensions != nil {
+		loaded, _ := d.extensions.snapshot(call.Extension)
+		for _, job := range loaded.host.Jobs {
+			if job.Source && job.Views && job.Name == call.Source {
+				shared = true
+			}
+		}
+	}
+	if !shared {
+		writeAPIError(w, http.StatusForbidden, "not_shared_with_views", "Extension "+call.Extension+" does not share a source named "+call.Source+" with views; its server registers it with ah.source({name, views: true, ...}) to share it.")
+		return
+	}
+	query := r.URL.Query()
+	query.Set("name", call.Source)
+	read := r.Clone(r.Context())
+	read.URL.RawQuery = query.Encode()
+	read.SetPathValue("id", call.Extension)
+	d.extensionSourcesHandler(w, read)
 }
