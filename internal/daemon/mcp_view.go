@@ -8,6 +8,8 @@ import (
 	"strings"
 	"syscall"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/zm2231/agenthail/internal/surface"
 	"github.com/zm2231/agenthail/internal/views"
 )
@@ -114,20 +116,17 @@ func openInFolders(folders []folder, path string) (*os.File, *mcpRefusal) {
 		if err != nil {
 			continue
 		}
-		named, err := root.Lstat(rel)
-		if err != nil || !named.Mode().IsRegular() {
-			root.Close()
-			return nil, refuse("invalid", path+" is not a regular file in your folders; a link is not followed.")
-		}
-		file, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+		dir, err := root.OpenFile(filepath.Dir(rel), os.O_RDONLY|unix.O_DIRECTORY|unix.O_NONBLOCK, 0)
 		root.Close()
+		if err != nil {
+			return nil, refuse("not_found", "No file is at "+path+".")
+		}
+		fd, err := unix.Openat(int(dir.Fd()), filepath.Base(rel), unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+		dir.Close()
 		if err != nil {
 			return nil, refuse("invalid", path+" is not a regular file in your folders; a link is not followed.")
 		}
-		if opened, err := file.Stat(); err != nil || !os.SameFile(named, opened) {
-			file.Close()
-			return nil, refuse("invalid", path+" changed while it was opened.")
-		}
+		file := os.NewFile(uintptr(fd), path)
 		if !insideFolders(file, reals) {
 			file.Close()
 			return nil, refuse("out_of_scope", "That file is not a single-linked regular file inside the folders you may work in.")
