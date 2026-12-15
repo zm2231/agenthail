@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -56,15 +55,11 @@ func viewHTML(caller *mcpCaller, input mcpViewInput) ([]byte, *mcpRefusal) {
 	if err != nil {
 		return nil, refuse("not_found", "No file is at "+path+".")
 	}
-	allowed, err := inCallerFolders(caller, parent, filepath.Base(path))
+	folders, err := callerFolders(caller)
 	if err != nil {
-		var refusal *mcpRefusal
-		if errors.As(err, &refusal) {
-			return nil, refusal
-		}
 		return nil, refuse("invalid", err.Error())
 	}
-	file, refusal := openInRoot(caller, allowed)
+	file, refusal := openInFolders(folders, filepath.Join(parent, filepath.Base(path)))
 	if refusal != nil {
 		return nil, refusal
 	}
@@ -79,37 +74,68 @@ func viewHTML(caller *mcpCaller, input mcpViewInput) ([]byte, *mcpRefusal) {
 	return html, nil
 }
 
-func openInRoot(caller *mcpCaller, allowed string) (*os.File, *mcpRefusal) {
+type folder struct {
+	root string
+	real string
+}
+
+func callerFolders(caller *mcpCaller) ([]folder, error) {
 	ceiling, err := parseCeiling(caller.ceiling)
 	if err != nil {
-		return nil, refuse("invalid", err.Error())
+		return nil, err
 	}
 	roots := ceiling.Roots
 	if len(roots) == 0 && caller.session.Cwd != "" {
 		roots = []string{caller.session.Cwd}
 	}
+	out := make([]folder, 0, len(roots))
 	for _, root := range roots {
-		real, err := filepath.EvalSymlinks(root)
-		if err != nil || !underRoot(allowed, []string{real}) {
+		if real, err := filepath.EvalSymlinks(root); err == nil {
+			out = append(out, folder{root: root, real: real})
+		}
+	}
+	return out, nil
+}
+
+func openInFolders(folders []folder, path string) (*os.File, *mcpRefusal) {
+	reals := make([]string, len(folders))
+	for i, f := range folders {
+		reals[i] = f.real
+	}
+	for _, f := range folders {
+		if !underRoot(path, []string{f.real}) {
 			continue
 		}
-		rel, err := filepath.Rel(real, allowed)
+		rel, err := filepath.Rel(f.real, path)
 		if err != nil {
 			continue
 		}
-		folder, err := os.OpenRoot(root)
+		root, err := os.OpenRoot(f.root)
 		if err != nil {
 			continue
 		}
-		defer folder.Close()
-		if info, err := folder.Lstat(rel); err != nil || !info.Mode().IsRegular() {
-			return nil, refuse("invalid", allowed+" is not a regular file in your folders; a link is not followed.")
-		}
-		file, err := folder.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+		file, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+		root.Close()
 		if err != nil {
-			return nil, refuse("invalid", allowed+" is not a regular file in your folders; a link is not followed.")
+			return nil, refuse("invalid", path+" is not a regular file in your folders; a link is not followed.")
+		}
+		if !insideFolders(file, reals) {
+			file.Close()
+			return nil, refuse("out_of_scope", "That file is not a single-linked regular file inside the folders you may work in.")
 		}
 		return file, nil
 	}
 	return nil, refuse("out_of_scope", "That path is outside the folders you may work in.")
+}
+
+func insideFolders(file *os.File, reals []string) bool {
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	if stat, ok := info.Sys().(*syscall.Stat_t); !ok || stat.Nlink != 1 {
+		return false
+	}
+	at, err := openedPath(file)
+	return err == nil && underRoot(at, reals)
 }

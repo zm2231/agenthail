@@ -153,6 +153,53 @@ func TestAViewFileIsReadInItsFolderAndALinkOutIsRefused(t *testing.T) {
 	}
 }
 
+func TestAViewFileIsCheckedWhereItWasOpenedNotWhereItWasNamed(t *testing.T) {
+	base := t.TempDir()
+	work := filepath.Join(base, "work")
+	outside := filepath.Join(base, "outside")
+	for _, dir := range []string{work, outside} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "page.html"), []byte("<p>"+filepath.Base(dir)+"</p>"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	folders, err := callerFolders(&mcpCaller{session: surface.Session{ID: "s", Cwd: work}})
+	if err != nil || len(folders) != 1 {
+		t.Fatalf("folders=%v err=%v", folders, err)
+	}
+	named := filepath.Join(folders[0].real, "page.html")
+	if file, refusal := openInFolders(folders, named); refusal != nil {
+		t.Fatalf("the folder's own page: %+v", refusal)
+	} else {
+		file.Close()
+	}
+	if err := os.Rename(work, work+"-moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, work); err != nil {
+		t.Fatal(err)
+	}
+	if file, refusal := openInFolders(folders, named); refusal == nil {
+		file.Close()
+		t.Fatal("after the folder was swapped for a link out, the outside page was read")
+	}
+	if err := os.Remove(work); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(work+"-moved", work); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(outside, "page.html"), filepath.Join(work, "linked.html")); err != nil {
+		t.Fatal(err)
+	}
+	if file, refusal := openInFolders(folders, filepath.Join(folders[0].real, "linked.html")); refusal == nil {
+		file.Close()
+		t.Fatal("a hard link to an outside file was read")
+	}
+}
+
 func TestAViewCannotReadExtensionData(t *testing.T) {
 	f := newAskFixture(t)
 	callMCP(t, f.person, "agenthail_view", map[string]any{"name": "board", "title": "Board", "html": "<p>x</p>"})
