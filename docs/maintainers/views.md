@@ -57,9 +57,10 @@ the call with its own credential:
   `not_for_views`.
 - `agenthail.source(extension, name)` reads an extension source its server
   shares with views (`ah.source({name, views: true, ...})`), the same answer
-  as the extension page's `GET /s?name=<name>`. Every other source, and every
-  source of an extension that isn't loaded, is refused with
-  `not_shared_with_views`. The extension host checks the flag in the same
+  as the extension page's `GET /s?name=<name>`. Any other source, and any
+  extension the daemon doesn't have, is refused with `not_shared_with_views`;
+  an extension that is loading or failed answers `unavailable` (503), so a
+  page can try again. The extension host checks the flag in the same
   step that reads the value, so a reload that stops sharing a source takes
   effect on the next read. Sharing is the extension's choice because a view
   runs any session's page: anything shared is readable by every view.
