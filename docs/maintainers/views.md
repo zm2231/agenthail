@@ -59,7 +59,9 @@ the call with its own credential:
   shares with views (`ah.source({name, views: true, ...})`), the same answer
   as the extension page's `GET /s?name=<name>`. Every other source, and every
   source of an extension that isn't loaded, is refused with
-  `not_shared_with_views`. Sharing is the extension's choice because a view
+  `not_shared_with_views`. The extension host checks the flag in the same
+  step that reads the value, so a reload that stops sharing a source takes
+  effect on the next read. Sharing is the extension's choice because a view
   runs any session's page: anything shared is readable by every view.
 - `agenthail.open(url)` opens an http(s) link in the browser.
 

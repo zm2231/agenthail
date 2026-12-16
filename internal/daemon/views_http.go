@@ -160,23 +160,9 @@ func (d *Daemon) viewSourceCall(w http.ResponseWriter, r *http.Request, call vie
 		writeAPIError(w, http.StatusBadRequest, "view_call_invalid", "A source read names its extension and source.")
 		return
 	}
-	shared := false
-	if d.extensions != nil {
-		loaded, _ := d.extensions.snapshot(call.Extension)
-		for _, job := range loaded.host.Jobs {
-			if job.Source && job.Views && job.Name == call.Source {
-				shared = true
-			}
-		}
-	}
-	if !shared {
-		writeAPIError(w, http.StatusForbidden, "not_shared_with_views", "Extension "+call.Extension+" does not share a source named "+call.Source+" with views; its server registers it with ah.source({name, views: true, ...}) to share it.")
+	if d.extensions == nil {
+		writeAPIError(w, http.StatusForbidden, "not_shared_with_views", "Extension "+call.Extension+" does not share a source named "+call.Source+" with views.")
 		return
 	}
-	query := r.URL.Query()
-	query.Set("name", call.Source)
-	read := r.Clone(r.Context())
-	read.URL.RawQuery = query.Encode()
-	read.SetPathValue("id", call.Extension)
-	d.extensionSourcesHandler(w, read)
+	d.readExtensionSources(w, r.Context(), call.Extension, call.Source, true)
 }

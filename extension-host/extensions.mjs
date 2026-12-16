@@ -280,11 +280,13 @@ export class Extensions {
     }
   }
 
-  sources({ id, name }) {
+  sources({ id, name, views = false }) {
     const extension = this.ready(id);
-    const declared = [...extension.jobs.values()].filter(job => job.source);
+    const declared = [...extension.jobs.values()].filter(job => job.source && (!views || job.views));
+    if (views && name === undefined) throw failure('invalid', 'a read for a view names its source');
     if (name !== undefined) {
       const job = declared.find(job => job.name === name);
+      if (!job && views) throw failure('not_shared', `extension ${id} shares no source ${name} with views`);
       if (!job) throw failure('not_found', `extension ${id} has no source ${name}`);
       return { source: { ...readSources(this.database(), id, true, [name])[name], everySeconds: job.everySeconds } };
     }

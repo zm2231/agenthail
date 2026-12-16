@@ -290,6 +290,21 @@ export default function (ah: any) {
 			t.Fatalf("%s/%s answered %d %s", refused[0], refused[1], response.StatusCode, body)
 		}
 	}
+	unshared := `
+export default function (ah: any) {
+  ah.source({ name: 'board', everySeconds: 600, collect: () => ({ open: 3 }) });
+}
+`
+	if err := os.WriteFile(filepath.Join(f.workdir, "server.ts"), []byte(unshared), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.d.reloadExtensions(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.awaitState(t, "loaded")
+	if response, body := call("fixture", "board"); response.StatusCode != http.StatusForbidden || strings.Contains(string(body), `"open"`) {
+		t.Fatalf("a source no longer shared answered %d %s", response.StatusCode, body)
+	}
 	if response, body := f.request(t, http.MethodPost, "/api/v1/session-view/call?sessionId="+session+"&name=gone", "secret", map[string]string{"op": "source", "extension": "fixture", "source": "board"}); response.StatusCode != http.StatusNotFound {
 		t.Fatalf("a source read without a view answered %d %s", response.StatusCode, body)
 	}

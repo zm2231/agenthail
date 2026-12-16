@@ -354,9 +354,19 @@ func (d *Daemon) apiExtensionUndoHandler(w http.ResponseWriter, r *http.Request)
 }
 
 func (d *Daemon) extensionSourcesHandler(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
+	d.readExtensionSources(w, r.Context(), r.PathValue("id"), r.URL.Query().Get("name"), false)
+}
+
+func (d *Daemon) readExtensionSources(w http.ResponseWriter, ctx context.Context, id, name string, forViews bool) {
+	notShared := func() {
+		writeAPIError(w, http.StatusForbidden, "not_shared_with_views", "Extension "+id+" does not share a source named "+name+" with views; its server registers it with ah.source({name, views: true, ...}) to share it.")
+	}
 	loaded, ok := d.extensions.snapshot(id)
 	if !ok {
+		if forViews {
+			notShared()
+			return
+		}
 		writeAPIError(w, http.StatusNotFound, "not_found", "No extension "+id+".")
 		return
 	}
@@ -365,16 +375,25 @@ func (d *Daemon) extensionSourcesHandler(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	params := map[string]any{"id": id}
-	if name := r.URL.Query().Get("name"); name != "" {
+	if name != "" {
 		params["name"] = name
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	if forViews {
+		params["views"] = true
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	var reply json.RawMessage
 	if err := d.extensions.host.Client().Call(ctx, "sources", params, &reply); err != nil {
-		if hostErr, ok := errors.AsType[*nodehost.Error](err); ok && hostErr.Code == "not_found" {
-			writeAPIError(w, http.StatusNotFound, "not_found", hostErr.Message)
-			return
+		if hostErr, ok := errors.AsType[*nodehost.Error](err); ok {
+			switch {
+			case forViews && (hostErr.Code == "not_shared" || hostErr.Code == "not_found"):
+				notShared()
+				return
+			case hostErr.Code == "not_found":
+				writeAPIError(w, http.StatusNotFound, "not_found", hostErr.Message)
+				return
+			}
 		}
 		writeAPIError(w, http.StatusServiceUnavailable, "unavailable", "The extension host did not answer: "+err.Error())
 		return
