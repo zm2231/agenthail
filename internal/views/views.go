@@ -137,18 +137,22 @@ func (s *Store) Put(session, name, title string, height int, html []byte) (View,
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.put(session, View{Name: name, Title: title, Height: height}, html)
+	return s.put(session, View{Name: name, Title: title, Height: height}, html, true)
 }
 
-func (s *Store) Import(session, name, title, path string, html []byte) (View, error) {
+func (s *Store) Import(session, name, title, path string, read func() ([]byte, error)) (View, error) {
 	if !ValidName(name) {
 		return View{}, ErrInvalidName
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	html, err := read()
+	if err != nil {
+		return View{}, err
 	}
 	if err := Check(html); err != nil {
 		return View{}, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	dir := s.dir(session)
 	earlier, err := readMeta(dir, name)
 	if err == nil && earlier.Source != path {
@@ -159,10 +163,10 @@ func (s *Store) Import(session, name, title, path string, html []byte) (View, er
 			return earlier, nil
 		}
 	}
-	return s.put(session, View{Name: name, Title: title, Source: path}, html)
+	return s.put(session, View{Name: name, Title: title, Source: path}, html, false)
 }
 
-func (s *Store) put(session string, view View, html []byte) (View, error) {
+func (s *Store) put(session string, view View, html []byte, prune bool) (View, error) {
 	dir := s.dir(session)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return View{}, err
@@ -186,7 +190,9 @@ func (s *Store) put(session string, view View, html []byte) (View, error) {
 		return View{}, err
 	}
 	_ = os.Remove(filepath.Join(dir, view.Name+".gone"))
-	s.prune(dir)
+	if prune {
+		s.prune(dir)
+	}
 	return view, nil
 }
 
@@ -318,7 +324,6 @@ func (s *Store) prune(dir string) {
 		_ = writeAtomic(filepath.Join(dir, view.Name+".gone"), []byte(strconv.Itoa(view.Version)))
 		_ = os.Remove(filepath.Join(dir, view.Name+".json"))
 		_ = os.Remove(filepath.Join(dir, view.Name+".html"))
-		_ = os.Remove(filepath.Join(dir, view.Name+".state.json"))
 	}
 }
 

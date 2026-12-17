@@ -63,9 +63,12 @@ still sees what was shown. The Mac app draws the views after the shown text.
 Views live in `~/.agenthail/views/<hex session id>/<name>.html` and
 `<name>.json` (title, height, version, bytes, updated, and for an imported file
 its path, size and modification time), with what the page saved in
-`<name>.state.json`. A session keeps its 64 most recently shown views; pruning one leaves `<name>.gone` with its last
+`<name>.state.json`. A session keeps its 64 most recently shown views. Pruning one leaves `<name>.gone` with its last
 version, so the name shown again counts on from there and an app still holding
-the old page takes the new one.
+the old page takes the new one, and keeps its saved state. Files imported from
+visualize lines never prune, so reading a long history removes nothing; the
+file is read under the store's lock, so two reads at once can't store an older
+copy as the newer version.
 
 | Route | What it does |
 |---|---|

@@ -67,6 +67,11 @@ func TestListsNewestFirstAndKeepsABoundedNumber(t *testing.T) {
 		if _, err := store.Put("s", fmt.Sprintf("v%d", i), "", 0, []byte("<p>x</p>")); err != nil {
 			t.Fatal(err)
 		}
+		if i == 0 {
+			if _, err := store.SetState("s", "v0", []byte(`{"kept":true}`)); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 	all, err := store.List("s")
 	if err != nil {
@@ -80,6 +85,23 @@ func TestListsNewestFirstAndKeepsABoundedNumber(t *testing.T) {
 	}
 	if again, err := store.Put("s", "v0", "", 0, []byte("<p>y</p>")); err != nil || again.Version != 2 {
 		t.Fatalf("a pruned view shown again counts on from its old version, so an app holding that one takes the new page: %+v %v", again, err)
+	}
+	if state, err := store.State("s", "v0"); err != nil || string(state.State) != `{"kept":true}` {
+		t.Fatalf("a pruned view shown again lost its state: %+v %v", state, err)
+	}
+	before, err := store.List("s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range MaxPerSession + 3 {
+		if _, err := store.Import("s", fmt.Sprintf("file%d", i), "", fmt.Sprintf("/v/%d.html", i), func() ([]byte, error) { return []byte("<p>f</p>"), nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, view := range before {
+		if _, _, err := store.Get("s", view.Name); err != nil {
+			t.Fatalf("pages imported while history is read pruned %s: %v", view.Name, err)
+		}
 	}
 	if err := store.Remove("s"); err != nil {
 		t.Fatal(err)
@@ -101,7 +123,7 @@ func TestAFileIsNamedByItsPathAndANewVersionNeedsNewContent(t *testing.T) {
 	store := New(t.TempDir())
 	load := func(title, html string) View {
 		t.Helper()
-		view, err := store.Import("s", "p", title, "/v/p.html", []byte(html))
+		view, err := store.Import("s", "p", title, "/v/p.html", func() ([]byte, error) { return []byte(html), nil })
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -116,7 +138,7 @@ func TestAFileIsNamedByItsPathAndANewVersionNeedsNewContent(t *testing.T) {
 	if retitled := load("Q", "<p>2</p>"); retitled.Version != 3 || retitled.Title != "Q" {
 		t.Fatalf("a new title: %+v", retitled)
 	}
-	if _, err := store.Import("s", "p", "P", "/w/p.html", []byte("<p>other</p>")); !errors.Is(err, ErrNameTaken) {
+	if _, err := store.Import("s", "p", "P", "/w/p.html", func() ([]byte, error) { return []byte("<p>other</p>"), nil }); !errors.Is(err, ErrNameTaken) {
 		t.Fatalf("another file took the view: %v", err)
 	}
 	first, err := store.SetState("s", "p", []byte(`{"a":1}`))
