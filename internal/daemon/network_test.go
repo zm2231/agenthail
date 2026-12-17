@@ -497,3 +497,40 @@ func TestLeavingTheNetworkWhileAPairingIsBeingSavedDropsThatPairingToo(t *testin
 		t.Fatalf("charlie paired with %v after leaving", got)
 	}
 }
+
+func TestAMemberRemovedWhileAPairingWithItIsBeingSavedIsNotKept(t *testing.T) {
+	nodes := networkNodes(t, "alpha", "bravo", "charlie")
+	alpha, bravo, charlie := nodes[0], nodes[1], nodes[2]
+	alpha.pair(t, bravo, "bravo")
+	awaitPaired(t, bravo, "alpha")
+	held, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	charlie.daemon.network.committing = func() {
+		once.Do(func() {
+			close(held)
+			<-release
+		})
+	}
+	charlie.pair(t, alpha, "alpha")
+	select {
+	case <-held:
+	case <-time.After(20 * time.Second):
+		t.Fatal("charlie never started saving a pairing")
+	}
+
+	removal := registry.NetworkMember{Subject: mustHostID(t, bravo), Kind: registry.NetworkHost, Name: "bravo", State: registry.NetworkRemoved, ChangedAt: time.Now().Add(time.Hour).UnixNano(), ChangedBy: mustHostID(t, alpha)}
+	if err := charlie.daemon.mergeNetwork([]registry.NetworkMember{removal}); err != nil {
+		close(release)
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	close(release)
+
+	testkit.Eventually(t, "charlie keeps only alpha", 20*time.Second, func() bool {
+		return slices.Equal(pairedNames(t, charlie), []string{"alpha"})
+	})
+	time.Sleep(300 * time.Millisecond)
+	if got := pairedNames(t, charlie); !slices.Equal(got, []string{"alpha"}) {
+		t.Fatalf("charlie paired with %v after bravo was removed", got)
+	}
+}

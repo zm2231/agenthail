@@ -150,11 +150,11 @@ func (d *Daemon) removeHostHandler(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusNotFound, "host_not_found", err.Error())
 		return
 	}
+	d.markNetwork(record.ID, registry.NetworkHost, record.Name, registry.NetworkRemoved)
 	if err := d.unpairHost(record); err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "host_remove_failed", err.Error())
 		return
 	}
-	d.markNetwork(record.ID, registry.NetworkHost, record.Name, registry.NetworkRemoved)
 	writeDashboardJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 

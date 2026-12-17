@@ -201,10 +201,8 @@ func (d *Daemon) applyNetwork(changed []registry.NetworkMember) {
 }
 
 func (d *Daemon) dropNetworkHost(hostID string) {
-	if record, err := d.Registry.Host(hostID); err == nil && record.ID == hostID {
-		if err := d.unpairHost(record); err != nil {
-			d.log.Printf("network: removing %s: %s", record.Name, err)
-		}
+	if err := d.unpairHost(registry.PairedHost{ID: hostID}); err != nil {
+		d.log.Printf("network: removing %s: %s", hostID, err)
 	}
 	revoked, err := d.Registry.RevokeHostDevices(hostID)
 	if err != nil {
