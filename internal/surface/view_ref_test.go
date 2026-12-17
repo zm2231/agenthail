@@ -18,4 +18,7 @@ func TestVisualizeLinesOutsideCodeAreTakenFromAnAssistantMessage(t *testing.T) {
 	if found, _ := VisualizeDirectives(TimelineItem{Kind: "message", Role: "user", Text: text}); found != nil {
 		t.Fatalf("a person's message: %+v", found)
 	}
+	if found, _ := VisualizeDirectives(TimelineItem{Kind: "message", Role: "assistant", Text: text, Truncated: true}); found != nil {
+		t.Fatalf("a clipped message, whose shown text must stay the start of its body: %+v", found)
+	}
 }

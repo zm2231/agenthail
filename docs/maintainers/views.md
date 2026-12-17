@@ -34,7 +34,8 @@ Codex's visualize skill writes a page to a file and puts a line
 `visualize{"path":"<absolute path>.html"}` (with an optional `title` and
 `mode`) on its own in its final message. When the daemon presents an assistant
 message (`journalItemReader` and the provider history page), it takes each such
-line outside a code fence (`surface.VisualizeDirectives`), shows the file as a
+line outside a code fence (`surface.VisualizeDirectives`; a clipped message is
+left as it is, since its shown text must stay the start of its full body), shows the file as a
 view named after it and its path (`views.NameFor`: the file's name and twelve
 hex characters of its path's hash; a name another file already holds is
 refused),
@@ -107,11 +108,9 @@ the call with its own credential:
   `{"state","rev"}`), later than any before it for that view. The app sends one
   view's saves one at a time, from any of its copies; a newer save replaces a
   waiting one, and every call it replaced gets the newer save's answer. The
-  queue outlives a copy being closed. When the queue is empty, every open copy
-  but the one holding the stored state gets the last stored state as
-  `openai:set_globals` and `agenthail:state` events, so a refused save leaves
-  no copy showing it. A page loads with the newer of what its fetch read and
-  the last save the app stored.
+  queue outlives a copy being closed. A save is optimistic in the page that made
+  it; other open copies pick it up when they load again. A page loads with the
+  newest stored state the app knows of, from its own fetch or a save.
 - `agenthail.followUp(text)` puts a prompt in the person's composer for the
   view's session, ahead of anything they had typed, up to 8,000 characters. The
   person sends it, so a page never speaks for them.

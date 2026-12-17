@@ -54,10 +54,9 @@ fn a_view_marker_with_no_name_is_ignored() {
 fn views_a_message_names_follow_its_text_and_a_message_of_only_views_keeps_them() {
     let list = items(serde_json::json!([
         {"id": "u1", "kind": "message", "role": "user", "text": "show me"},
-        {"id": "a1", "kind": "message", "role": "assistant", "text": "Latency by route.\nvisualize{\"path\":\"/v/latency.html\"}", "shown": "Latency by route.", "truncated": true, "bodyRef": "b1", "views": [{"name": "latency", "version": 1}, {"name": "errors", "version": 2}]},
+        {"id": "a1", "kind": "message", "role": "assistant", "text": "Latency by route.\nvisualize{\"path\":\"/v/latency.html\"}", "shown": "Latency by route.", "views": [{"name": "latency", "version": 1}, {"name": "errors", "version": 2}]},
         {"id": "a2", "kind": "message", "role": "assistant", "text": "visualize{\"path\":\"/v/latency.html\"}", "views": [{"name": "latency", "version": 2}]}
     ]));
-    assert!(list[1].truncated && list[1].body_ref.as_deref() == Some("b1"), "a clipped message still offers the rest of its text");
     let blocks = build(&list, &Options::default());
     let text = blocks.iter().position(|b| b.id == "item:a1").expect("the message's text");
     assert!(matches!(&blocks[text].kind, Kind::Assistant(t) if t == "Latency by route."));

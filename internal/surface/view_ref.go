@@ -44,7 +44,7 @@ type Visualize struct {
 }
 
 func VisualizeDirectives(item TimelineItem) ([]Visualize, string) {
-	if (item.Kind != "message" && item.Kind != "text") || item.Role != "assistant" || !strings.Contains(item.Text, visualizePrefix) {
+	if (item.Kind != "message" && item.Kind != "text") || item.Role != "assistant" || item.Truncated || !strings.Contains(item.Text, visualizePrefix) {
 		return nil, ""
 	}
 	var found []Visualize

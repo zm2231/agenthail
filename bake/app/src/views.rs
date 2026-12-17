@@ -122,10 +122,10 @@ impl Views {
                 match result {
                     Ok(loaded) if page.loaded.as_ref().is_some_and(|old| old.version > loaded.version) => {}
                     Ok(mut loaded) => {
-                        if let Some((rev, state)) = self.saves.get(&(key.session.clone(), key.name.clone())).and_then(|v| v.saved.clone())
-                            && rev > loaded.rev
-                        {
-                            (loaded.rev, loaded.state) = (rev, state);
+                        let view = self.saves.entry((key.session.clone(), key.name.clone())).or_default();
+                        match &view.saved {
+                            Some((rev, state)) if *rev > loaded.rev => (loaded.rev, loaded.state) = (*rev, state.clone()),
+                            _ => view.saved = Some((loaded.rev, loaded.state.clone())),
                         }
                         page.state = State::Ready;
                         page.loaded = Some(loaded);
@@ -369,30 +369,23 @@ fn finish(s: &mut App, save: Save, result: Result<String, String>) {
     {
         view.saved = Some((rev, save.state.clone()));
     }
-    let (next, stored) = (view.queued.take(), view.saved.clone());
+    let next = view.queued.take();
     answer(s, &save.waiters, &result);
+    if let Some(rev) = rev {
+        keep_state(s, &save.key, rev, &save.state);
+    }
     if let Some(next) = next {
         start(s, next);
-        return;
-    }
-    if let Some((kept, state)) = stored {
-        let holder = (rev == Some(kept)).then_some(&save.key);
-        share_state(s, &save.key, kept, &state, holder);
     }
 }
 
-fn share_state(s: &mut App, view: &Key, rev: i64, state: &str, holder: Option<&Key>) {
-    let same: Vec<Key> = s.views.pages.keys().filter(|k| k.session == view.session && k.name == view.name).cloned().collect();
-    for key in same {
-        let Some(page) = s.views.pages.get_mut(&key) else { continue };
-        if let Some(loaded) = page.loaded.as_mut() {
-            (loaded.rev, loaded.state) = (rev, state.to_string());
-        }
-        #[cfg(target_os = "macos")]
-        if Some(&key) != holder
-            && let Some(web) = page.view.as_ref()
+fn keep_state(s: &mut App, view: &Key, rev: i64, state: &str) {
+    for (key, page) in s.views.pages.iter_mut() {
+        if key.session == view.session
+            && key.name == view.name
+            && let Some(loaded) = page.loaded.as_mut().filter(|l| l.rev < rev)
         {
-            let _ = web.evaluate_script(&feed::views::state_script(state));
+            (loaded.rev, loaded.state) = (rev, state.to_string());
         }
     }
 }
@@ -589,6 +582,8 @@ mod tests {
         };
         assert_eq!(fetched(&mut views, 10, r#"{"n":1}"#), (20, r#"{"n":2}"#.to_string()), "a fetch that read before the save");
         assert_eq!(fetched(&mut views, 30, r#"{"n":9}"#), (30, r#"{"n":9}"#.to_string()), "a later state stored elsewhere");
+        assert_eq!(views.saves[&("s".to_string(), "board".to_string())].saved, Some((30, r#"{"n":9}"#.to_string())), "and is what the app now knows");
+        assert_eq!(fetched(&mut views, 25, r#"{"n":5}"#), (30, r#"{"n":9}"#.to_string()), "an older read after it");
         assert_eq!(saved_state(r#"{"op":"setState","state":{"a":1}}"#).as_deref(), Some(r#"{"a":1}"#));
         assert_eq!(saved_state(r#"{"op":"setState"}"#).as_deref(), Some("null"));
         assert!(saved_state(r#"{"op":"read","tool":"x"}"#).is_none());
