@@ -182,6 +182,27 @@ If nobody answers by the deadline:
 - Any other `scope` or `framing` question records its default as a cut the person must acknowledge. Its ask stays open.
 - An `outward` question never acts on its own. Its ask stays open.
 
+### Decisions
+
+A question with `decides` is a decision, with revisions, comments and the views it rests on. Its kind sets who decides it:
+
+| `decides` | Decided by | Rests on |
+| --- | --- | --- |
+| `spending` | the person; an outward question, default "don't" | a scoped work item and at least one view |
+| `user-facing`, `feature` | the person | a scoped work item and at least one view |
+| `intent` | the person: one direct question when their words leave the intent open | anything |
+| `routine` | the project's lead, with its reason and basis | anything |
+
+A decision has no deadline unless it is given one. Over HTTP and MCP, `/api/v1/ledger/question` (op `question`) takes an `action`:
+
+- `ask` (the default) records it, at revision 1, with `options` [{label, does}] and `views` [{sessionId, name, version}].
+- `revise` is the asker's: what `changed`, the comments it `answers`, and any new text, recommendation, options or views. It becomes the next revision.
+- `comment` adds a comment on the revision shown, general or on a `view` with the `quote` it is about. An open comment on the current revision blocks answering it until a revision answers the comment.
+- `dismiss` needs a `reason`, which the asker is told.
+- `decide` is the lead's, with `asLead`, for a routine decision: the `answer`, the `reason` and the `basis` it rests on.
+
+An answer names the revision it read (`attach --as answers --revision <n>`); an answer to an older revision is refused as stale.
+
 ## Work items
 
 Work items are the project's tasks. *Asked* work hangs off a clause, so it traces to the person's words. *Found* work is work a session came across, such as a bug it hit: it has no clause, and it stays out of the person's intent (goals, asks, the turn gate and the checker) until it is linked to one.

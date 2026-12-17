@@ -41,6 +41,7 @@ type AttachRequest struct {
 	Delegate    string           `json:"delegate,omitempty"`
 	Covers      []string         `json:"covers,omitempty"`
 	Idea        *ParkIdeaShape   `json:"idea,omitempty"`
+	Revision    int              `json:"revision,omitempty"`
 	Expected    string           `json:"expected,omitempty"`
 	Readings    []ExampleReading `json:"readings,omitempty"`
 }

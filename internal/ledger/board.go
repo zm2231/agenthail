@@ -231,6 +231,12 @@ func (b *Board) dispatch(event Event) error {
 		err = b.applyQuestionResolved(event.Payload)
 	case EventQuestionEsc:
 		err = b.applyQuestionEscalated(event.Payload)
+	case EventQuestionRevised:
+		err = b.applyQuestionRevised(event)
+	case EventQuestionComment:
+		err = b.applyQuestionComment(event)
+	case EventQuestionDismissed:
+		err = b.applyQuestionDismissed(event)
 	case EventGate:
 		err = b.gates.applyGate(event)
 	case EventWaiver:
