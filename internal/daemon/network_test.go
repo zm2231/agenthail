@@ -170,14 +170,17 @@ func TestAMemberThatWasOffDuringARemovalAppliesItWhenItIsBack(t *testing.T) {
 
 	bravo.cancel()
 	bravo.daemon.stopFederation()
+	bravo.gate.proxyDown.Store(true)
 	if response := alpha.request(t, http.MethodDelete, "/api/v1/hosts", map[string]string{"host": "charlie"}); response.Code != http.StatusOK {
 		t.Fatalf("remove status=%d body=%s", response.Code, response.Body.String())
 	}
 	awaitPaired(t, alpha, "bravo")
+	time.Sleep(300 * time.Millisecond)
 	if got := pairedNames(t, bravo); !slices.Equal(got, []string{"alpha", "charlie"}) {
 		t.Fatalf("bravo, while off, paired with %v", got)
 	}
 
+	bravo.gate.proxyDown.Store(false)
 	bravo.start(t, testRoots(bravo.server))
 
 	awaitPaired(t, bravo, "alpha")
@@ -330,6 +333,7 @@ func TestARemovedComputerLearnsItWasRemovedEvenIfItWasAway(t *testing.T) {
 			if away {
 				bravo.cancel()
 				bravo.daemon.stopFederation()
+				bravo.gate.proxyDown.Store(true)
 			}
 
 			if response := alpha.request(t, http.MethodDelete, "/api/v1/hosts", map[string]string{"host": "bravo"}); response.Code != http.StatusOK {
@@ -337,6 +341,11 @@ func TestARemovedComputerLearnsItWasRemovedEvenIfItWasAway(t *testing.T) {
 			}
 			awaitPaired(t, alpha)
 			if away {
+				time.Sleep(300 * time.Millisecond)
+				if self, _, _ := bravo.reg.NetworkMember(mustHostID(t, bravo)); !self.Active() {
+					t.Fatal("bravo heard of its removal while it was away")
+				}
+				bravo.gate.proxyDown.Store(false)
 				bravo.start(t, testRoots(bravo.server))
 			}
 
