@@ -505,6 +505,10 @@ func (d *Daemon) pairNetworkHost(ctx context.Context, link hosts.PairingLink, ad
 		d.discardPairing("", existing.Name, token, link.Endpoint, address)
 		return nil
 	}
+	if !d.networkActive(identity.ID) || !d.networkActive(hostID) {
+		d.federation.lifecycle.Unlock()
+		return errors.New(d.discardPairing("left the network while pairing", version.HostName, token, link.Endpoint, address))
+	}
 	record, err := d.Registry.AddHost(registry.PairedHost{ID: version.HostID, Name: d.freeHostName(version.HostName, version.HostID), Endpoint: link.Endpoint, Address: address, Token: token})
 	if err != nil {
 		d.federation.lifecycle.Unlock()

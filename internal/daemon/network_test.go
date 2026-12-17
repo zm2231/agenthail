@@ -421,3 +421,42 @@ func TestRemovingAComputerWhileTheNetworkIsPairingDoesNotHang(t *testing.T) {
 	}
 	close(release)
 }
+
+func TestAPairingInFlightWhenThisComputerIsRemovedIsNotKept(t *testing.T) {
+	nodes := networkNodes(t, "alpha", "bravo", "charlie")
+	alpha, bravo, charlie := nodes[0], nodes[1], nodes[2]
+	alpha.pair(t, bravo, "bravo")
+	awaitPaired(t, bravo, "alpha")
+	held, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	charlie.daemon.network.beforePair = func() {
+		once.Do(func() {
+			close(held)
+			<-release
+		})
+	}
+	charlie.pair(t, alpha, "alpha")
+	select {
+	case <-held:
+	case <-time.After(20 * time.Second):
+		t.Fatal("charlie never started pairing with bravo")
+	}
+
+	if response := alpha.request(t, http.MethodDelete, "/api/v1/hosts", map[string]string{"host": "charlie"}); response.Code != http.StatusOK {
+		close(release)
+		t.Fatalf("remove status=%d body=%s", response.Code, response.Body.String())
+	}
+	testkit.Eventually(t, "charlie learns it was removed and leaves", 20*time.Second, func() bool {
+		self, _, _ := charlie.reg.NetworkMember(mustHostID(t, charlie))
+		return !self.Active() && len(pairedNames(t, charlie)) == 0
+	})
+	close(release)
+
+	time.Sleep(500 * time.Millisecond)
+	if got := pairedNames(t, charlie); len(got) != 0 {
+		t.Fatalf("charlie kept a pairing made while it was being removed: %v", got)
+	}
+	testkit.Eventually(t, "charlie holds no token on bravo", 20*time.Second, func() bool {
+		return activeTokens(t, bravo, "charlie") == 0
+	})
+}
