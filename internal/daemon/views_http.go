@@ -89,6 +89,7 @@ type viewCall struct {
 	Args      json.RawMessage `json:"args,omitempty"`
 	Extension string          `json:"extension,omitempty"`
 	Source    string          `json:"source,omitempty"`
+	State     json.RawMessage `json:"state,omitempty"`
 }
 
 func (d *Daemon) apiSessionViewCallHandler(w http.ResponseWriter, r *http.Request) {
@@ -113,8 +114,12 @@ func (d *Daemon) apiSessionViewCallHandler(w http.ResponseWriter, r *http.Reques
 		d.viewReadCall(w, r, sessionID, call)
 	case "source":
 		d.viewSourceCall(w, r, call)
+	case "state":
+		d.viewStateCall(w, sessionID, name)
+	case "setState":
+		d.viewSetStateCall(w, sessionID, name, call.State)
 	default:
-		writeAPIError(w, http.StatusBadRequest, "view_call_invalid", "op is read or source.")
+		writeAPIError(w, http.StatusBadRequest, "view_call_invalid", "op is read, source, state or setState.")
 	}
 }
 
@@ -165,4 +170,33 @@ func (d *Daemon) viewSourceCall(w http.ResponseWriter, r *http.Request, call vie
 		return
 	}
 	d.readExtensionSources(w, r.Context(), call.Extension, call.Source, true)
+}
+
+func (d *Daemon) viewStateCall(w http.ResponseWriter, sessionID, name string) {
+	state, err := d.views.State(sessionID, name)
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "view_state_unreadable", "Reading the view's state failed.")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(state)
+}
+
+func (d *Daemon) viewSetStateCall(w http.ResponseWriter, sessionID, name string, state json.RawMessage) {
+	if len(state) == 0 {
+		state = json.RawMessage("null")
+	}
+	err := d.views.SetState(sessionID, name, state)
+	switch {
+	case errors.Is(err, views.ErrStateTooLarge), errors.Is(err, views.ErrStateInvalid):
+		writeAPIError(w, http.StatusBadRequest, "view_state_invalid", err.Error()+".")
+	case errors.Is(err, views.ErrNotFound):
+		writeAPIError(w, http.StatusNotFound, "view_not_found", "This session has no view named "+name+".")
+	case err != nil:
+		writeAPIError(w, http.StatusInternalServerError, "view_state_unwritable", "Saving the view's state failed.")
+	default:
+		writeDashboardJSON(w, http.StatusOK, map[string]any{"saved": true})
+	}
 }

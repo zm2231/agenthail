@@ -28,11 +28,37 @@ only as text, and the daemon turns it into `item.view` on the tool result
 (`surface.PresentTimelineItem`), the way `agenthail_send` calls get
 `item.agent`. Clients never parse the result themselves.
 
+## Codex visualizations
+
+Codex's visualize skill writes a page to a file and puts a line
+`visualize{"path":"<absolute path>.html"}` (with an optional `title` and
+`mode`) on its own in its final message. When the daemon presents an assistant
+message (`journalItemReader` and the provider history page), it takes each such
+line outside a code fence (`surface.VisualizeDirectives`), shows the file as a
+view named after it (`views.NameFor`), and lists the views on the item as
+`item.views`; the line leaves the message's text. The Mac app draws them after
+the message's text.
+
+- The file must be inside `$CODEX_HOME/visualizations` or the session's
+  folders, opened as `agenthail_view` opens a path (`openInFolders`). One that
+  isn't, or that fails the page checks, adds a line to the message saying it
+  couldn't be shown.
+- The file is read again only when its size or modification time changed since
+  the last read (`Store.Import`), so presenting the message again costs a stat.
+  A changed file is a new version.
+- Codex's page globals map onto the bridge: `window.openai.widgetState` and
+  `setWidgetState` are the view's state, `sendFollowUpMessage({prompt})` is a
+  follow-up, `openExternal({href})` opens a link. Its theme variables
+  (`--background`, `--foreground`, `--muted-foreground`, `--border`,
+  `--viz-series-1` to `-6` and the rest) are set from the `--ah-*` ones. Its
+  base classes (`.card`, `.btn`) are not provided.
+
 ## Storage and routes
 
 Views live in `~/.agenthail/views/<hex session id>/<name>.html` and
-`<name>.json` (title, height, version, bytes, updated). A session keeps its 64
-most recently shown views.
+`<name>.json` (title, height, version, bytes, updated, and for an imported file
+its path, size and modification time), with what the page saved in
+`<name>.state.json`. A session keeps its 64 most recently shown views.
 
 | Route | What it does |
 |---|---|
@@ -65,6 +91,18 @@ the call with its own credential:
   effect on the next read. Sharing is the extension's choice because a view
   runs any session's page: anything shared is readable by every view.
 - `agenthail.open(url)` opens an http(s) link in the browser.
+
+## What a page keeps and sends back
+
+- `agenthail.state` is what the page last saved, or `null`;
+  `agenthail.setState(value)` saves any JSON up to 16 KiB (`null` clears it).
+  It is kept per view and session (`op: "state"` and `op: "setState"` on the
+  call route), so it is there when the page loads again, in the transcript or
+  a tab, and after the app restarts. The app reads it with the page and puts it
+  in the document as `<script type="application/json" id="agenthail-state">`.
+- `agenthail.followUp(text)` puts a prompt in the person's composer for the
+  view's session, ahead of anything they had typed, up to 8,000 characters. The
+  person sends it, so a page never speaks for them.
 
 The daemon refuses a call for a view the session does not have.
 

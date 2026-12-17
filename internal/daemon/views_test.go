@@ -218,3 +218,78 @@ func TestAViewReadsNoExtensionSourceThatIsNotShared(t *testing.T) {
 		t.Fatalf("a source read without a name: %d %s", refused.Code, refused.Body.String())
 	}
 }
+
+func TestACodexVisualizeLineShowsItsFileAsAViewAndLeavesTheRestOfTheMessage(t *testing.T) {
+	codex := t.TempDir()
+	t.Setenv("CODEX_HOME", codex)
+	dir := filepath.Join(codex, "visualizations", "2026", "12", "17", "thread")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	page := filepath.Join(dir, "Latency_by-Route.html")
+	if err := os.WriteFile(page, []byte(`<div id="r">p95</div>`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "secret.html")
+	if err := os.WriteFile(outside, []byte("<p>secret</p>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := newAskFixture(t)
+	message := func() surface.TimelineItem {
+		return f.d.withVisualizations(f.from.ID, surface.TimelineItem{Kind: "message", Role: "assistant", Text: "p95 doubled on /search.\n\nvisualize{\"path\":\"" + page + "\",\"title\":\"Latency\"}\nvisualize{\"path\":\"" + outside + "\"}"})
+	}
+	item := message()
+	if len(item.Views) != 1 || item.Views[0].Name != "latency-by-route" || item.Views[0].Title != "Latency" || item.Views[0].Version != 1 {
+		t.Fatalf("views=%+v", item.Views)
+	}
+	if !strings.HasPrefix(item.Text, "p95 doubled on /search.\n\nCouldn't show secret.html: ") || strings.Contains(item.Text, "visualize{") {
+		t.Fatalf("text=%q", item.Text)
+	}
+	if again := message(); again.Views[0].Version != 1 {
+		t.Fatalf("reading the message again made version %d", again.Views[0].Version)
+	}
+	if err := os.WriteFile(page, []byte(`<div id="r">p95 by hour</div>`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if changed := message(); changed.Views[0].Version != 2 {
+		t.Fatalf("a rewritten file kept version %d", changed.Views[0].Version)
+	}
+	served := viewRequest(t, f, http.MethodGet, "/api/v1/session-view?sessionId="+url.QueryEscape(f.from.ID)+"&name=latency-by-route", "")
+	if served.Code != http.StatusOK || served.Body.String() != `<div id="r">p95 by hour</div>` {
+		t.Fatalf("served %d %q", served.Code, served.Body.String())
+	}
+	if user := f.d.withVisualizations(f.from.ID, surface.TimelineItem{Kind: "message", Role: "user", Text: "visualize{\"path\":\"" + page + "\"}"}); len(user.Views) != 0 {
+		t.Fatalf("a person's message showed a view")
+	}
+}
+
+func TestAViewKeepsTheStateItsPageSaves(t *testing.T) {
+	f := newAskFixture(t)
+	if _, refused := callMCP(t, f.person, "agenthail_view", map[string]any{"name": "board", "title": "Board", "html": "<p>x</p>"}); refused {
+		t.Fatal("refused")
+	}
+	call := func(name, body string) *httptest.ResponseRecorder {
+		return viewRequest(t, f, http.MethodPost, "/api/v1/session-view/call?sessionId="+url.QueryEscape(f.from.ID)+"&name="+name, body)
+	}
+	if got := call("board", `{"op":"state"}`); got.Code != http.StatusOK || strings.TrimSpace(got.Body.String()) != "null" {
+		t.Fatalf("fresh state %d %q", got.Code, got.Body.String())
+	}
+	if got := call("board", `{"op":"setState","state":{"modelContent":{"range":"7d"},"privateContent":{"tab":2}}}`); got.Code != http.StatusOK {
+		t.Fatalf("save %d %q", got.Code, got.Body.String())
+	}
+	if got := call("board", `{"op":"state"}`); got.Body.String() != `{"modelContent":{"range":"7d"},"privateContent":{"tab":2}}` {
+		t.Fatalf("saved state %q", got.Body.String())
+	}
+	if got := call("board", `{"op":"setState","state":"`+strings.Repeat("a", 17<<10)+`"}`); got.Code != http.StatusBadRequest {
+		t.Fatalf("an oversized state answered %d", got.Code)
+	}
+	if got := call("nope", `{"op":"setState","state":{}}`); got.Code != http.StatusNotFound {
+		t.Fatalf("a state for a view the session doesn't have answered %d", got.Code)
+	}
+	if got := call("board", `{"op":"setState","state":null}`); got.Code != http.StatusOK {
+		t.Fatalf("clear %d", got.Code)
+	}
+	if got := call("board", `{"op":"state"}`); strings.TrimSpace(got.Body.String()) != "null" {
+		t.Fatalf("cleared state %q", got.Body.String())
+	}
+}

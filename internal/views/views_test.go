@@ -3,6 +3,8 @@ package views
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -83,5 +85,49 @@ func TestListsNewestFirstAndKeepsABoundedNumber(t *testing.T) {
 	}
 	if all, _ := store.List("s"); len(all) != 0 {
 		t.Fatalf("after remove: %d", len(all))
+	}
+}
+
+func TestAFileIsNamedAfterItselfAndReadAgainOnlyWhenItChanges(t *testing.T) {
+	for path, want := range map[string]string{"/v/Latency by Route.html": "latency-by-route", "/v/__.html": "visual", "/v/" + strings.Repeat("a", 80) + ".html": strings.Repeat("a", 64)} {
+		if got := NameFor(path); got != want {
+			t.Errorf("NameFor(%q) = %q", path, got)
+		}
+	}
+	store := New(t.TempDir())
+	page := filepath.Join(t.TempDir(), "p.html")
+	if err := os.WriteFile(page, []byte("<p>1</p>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reads := 0
+	load := func() View {
+		t.Helper()
+		info, err := os.Stat(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		view, err := store.Import("s", "p", "P", page, info, func() ([]byte, error) { reads++; return os.ReadFile(page) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		return view
+	}
+	if first, again := load(), load(); first.Version != 1 || again.Version != 1 || reads != 1 {
+		t.Fatalf("versions %d %d after %d reads", first.Version, again.Version, reads)
+	}
+	if err := os.WriteFile(page, []byte("<p>two</p>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if changed := load(); changed.Version != 2 || reads != 2 {
+		t.Fatalf("version %d after %d reads", changed.Version, reads)
+	}
+	if err := store.SetState("s", "p", []byte(`{"a":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Remove("s"); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := store.State("s", "p"); err != nil || string(state) != "null" {
+		t.Fatalf("state after removal %q %v", state, err)
 	}
 }

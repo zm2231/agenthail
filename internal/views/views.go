@@ -1,6 +1,7 @@
 package views
 
 import (
+	"bytes"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -21,18 +22,22 @@ const (
 	DefaultHeight = 320
 	MaxTitleRunes = 120
 	MaxPerSession = 64
+	MaxStateBytes = 16 << 10
 )
 
 var (
-	ErrNotFound     = errors.New("view not found")
-	ErrInvalidName  = errors.New("a view name is 1 to 64 lowercase letters, digits or dashes, starting with a letter or digit")
-	ErrTooLarge     = fmt.Errorf("a view is at most %d bytes", MaxBytes)
-	ErrEmpty        = errors.New("a view needs HTML")
-	ErrViewportUnit = errors.New("the page sizes something by the viewport's height (vh, svh, lvh or dvh); the frame grows to fit the page, so such a size grows the frame again and again. Use pixels, or let the content set its height")
+	ErrNotFound      = errors.New("view not found")
+	ErrInvalidName   = errors.New("a view name is 1 to 64 lowercase letters, digits or dashes, starting with a letter or digit")
+	ErrTooLarge      = fmt.Errorf("a view is at most %d bytes", MaxBytes)
+	ErrEmpty         = errors.New("a view needs HTML")
+	ErrStateTooLarge = fmt.Errorf("a view's state is at most %d bytes", MaxStateBytes)
+	ErrStateInvalid  = errors.New("a view's state is JSON")
+	ErrViewportUnit  = errors.New("the page sizes something by the viewport's height (vh, svh, lvh or dvh); the frame grows to fit the page, so such a size grows the frame again and again. Use pixels, or let the content set its height")
 )
 
 var (
 	namePattern   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
+	nameRun       = regexp.MustCompile(`[^a-z0-9]+`)
 	viewportUnits = regexp.MustCompile(`(?i)[0-9.]\s*(?:s|l|d)?vh\b`)
 )
 
@@ -43,6 +48,10 @@ type View struct {
 	Version int       `json:"version"`
 	Bytes   int       `json:"bytes"`
 	Updated time.Time `json:"updated"`
+
+	Source         string    `json:"source,omitempty"`
+	SourceSize     int64     `json:"sourceSize,omitempty"`
+	SourceModified time.Time `json:"sourceModified,omitzero"`
 }
 
 type Store struct {
@@ -57,6 +66,18 @@ func New(root string) *Store {
 
 func ValidName(name string) bool {
 	return namePattern.MatchString(name)
+}
+
+func NameFor(path string) string {
+	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	name := strings.Trim(nameRun.ReplaceAllString(strings.ToLower(base), "-"), "-")
+	if len(name) > 64 {
+		name = strings.TrimRight(name[:64], "-")
+	}
+	if !ValidName(name) {
+		return "visual"
+	}
+	return name
 }
 func Check(html []byte) error {
 	switch {
@@ -113,26 +134,85 @@ func (s *Store) Put(session, name, title string, height int, html []byte) (View,
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.put(session, View{Name: name, Title: title, Height: height}, html)
+}
+
+func (s *Store) Import(session, name, title, path string, info os.FileInfo, read func() ([]byte, error)) (View, error) {
+	if !ValidName(name) {
+		return View{}, ErrInvalidName
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if earlier, err := readMeta(s.dir(session), name); err == nil && earlier.Source == path && earlier.SourceSize == info.Size() && earlier.SourceModified.Equal(info.ModTime().UTC()) {
+		return earlier, nil
+	}
+	html, err := read()
+	if err != nil {
+		return View{}, err
+	}
+	if err := Check(html); err != nil {
+		return View{}, err
+	}
+	return s.put(session, View{Name: name, Title: title, Source: path, SourceSize: info.Size(), SourceModified: info.ModTime().UTC()}, html)
+}
+
+func (s *Store) put(session string, view View, html []byte) (View, error) {
 	dir := s.dir(session)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return View{}, err
 	}
-	view := View{Name: name, Title: CleanTitle(title, name), Height: ClampHeight(height), Version: 1, Bytes: len(html), Updated: s.now().UTC()}
-	if earlier, err := readMeta(dir, name); err == nil {
+	view.Title, view.Height, view.Version, view.Bytes, view.Updated = CleanTitle(view.Title, view.Name), ClampHeight(view.Height), 1, len(html), s.now().UTC()
+	if earlier, err := readMeta(dir, view.Name); err == nil {
 		view.Version = earlier.Version + 1
 	}
-	if err := writeAtomic(filepath.Join(dir, name+".html"), html); err != nil {
+	if err := writeAtomic(filepath.Join(dir, view.Name+".html"), html); err != nil {
 		return View{}, err
 	}
 	meta, err := json.Marshal(view)
 	if err != nil {
 		return View{}, err
 	}
-	if err := writeAtomic(filepath.Join(dir, name+".json"), meta); err != nil {
+	if err := writeAtomic(filepath.Join(dir, view.Name+".json"), meta); err != nil {
 		return View{}, err
 	}
 	s.prune(dir)
 	return view, nil
+}
+
+func (s *Store) State(session, name string) (json.RawMessage, error) {
+	if !ValidName(name) {
+		return nil, ErrNotFound
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	data, err := os.ReadFile(filepath.Join(s.dir(session), name+".state.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return json.RawMessage("null"), nil
+	}
+	return data, err
+}
+
+func (s *Store) SetState(session, name string, state json.RawMessage) error {
+	if len(state) > MaxStateBytes {
+		return ErrStateTooLarge
+	}
+	if !json.Valid(state) {
+		return ErrStateInvalid
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	dir := s.dir(session)
+	if _, err := readMeta(dir, name); err != nil {
+		return err
+	}
+	path := filepath.Join(dir, name+".state.json")
+	if string(bytes.TrimSpace(state)) == "null" {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	return writeAtomic(path, state)
 }
 
 func (s *Store) Get(session, name string) (View, []byte, error) {
@@ -201,6 +281,7 @@ func (s *Store) prune(dir string) {
 	for _, view := range all[MaxPerSession:] {
 		_ = os.Remove(filepath.Join(dir, view.Name+".json"))
 		_ = os.Remove(filepath.Join(dir, view.Name+".html"))
+		_ = os.Remove(filepath.Join(dir, view.Name+".state.json"))
 	}
 }
 
