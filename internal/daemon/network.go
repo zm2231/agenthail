@@ -389,10 +389,21 @@ func (d *Daemon) fillNetwork(ctx context.Context) {
 	}
 	d.network.mu.Unlock()
 	active := map[string]bool{}
+	var removed []registry.NetworkMember
 	for _, member := range members {
-		if member.Kind == registry.NetworkHost && member.Active() {
-			active[member.Subject] = true
+		if member.Kind != registry.NetworkHost {
+			continue
 		}
+		if member.Active() {
+			active[member.Subject] = true
+			continue
+		}
+		if _, ok := paired[member.Subject]; ok || member.Subject == self.ID {
+			removed = append(removed, member)
+		}
+	}
+	if len(removed) > 0 {
+		d.applyNetwork(removed)
 	}
 	if !active[self.ID] {
 		return

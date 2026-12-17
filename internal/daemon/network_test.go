@@ -543,3 +543,19 @@ func TestAMemberRemovedWhileAPairingWithItIsBeingSavedIsNotKept(t *testing.T) {
 		t.Fatalf("charlie paired with %v after bravo was removed", got)
 	}
 }
+
+func TestAPairingTheNetworkRemovedIsDroppedOnTheNextSyncIfTheFirstTryMissedIt(t *testing.T) {
+	nodes := networkNodes(t, "alpha", "bravo")
+	alpha, bravo := nodes[0], nodes[1]
+	alpha.pair(t, bravo, "bravo")
+	awaitPaired(t, bravo, "alpha")
+	removal := registry.NetworkMember{Subject: mustHostID(t, bravo), Kind: registry.NetworkHost, Name: "bravo", State: registry.NetworkRemoved, ChangedAt: time.Now().Add(time.Hour).UnixNano(), ChangedBy: mustHostID(t, alpha)}
+	if _, err := alpha.reg.MergeNetworkMembers([]registry.NetworkMember{removal}); err != nil {
+		t.Fatal(err)
+	}
+
+	awaitPaired(t, alpha)
+	testkit.Eventually(t, "bravo's token signed out on alpha", 20*time.Second, func() bool {
+		return activeTokens(t, alpha, "bravo") == 0
+	})
+}
