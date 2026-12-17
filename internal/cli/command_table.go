@@ -254,6 +254,7 @@ var commandTree = func() map[string]*command {
 		"hook": cmd("", subcommands{
 			"session-context":    cmd("--surface= --claude-pid="),
 			"subagent":           cmd("--host"),
+			"ask":                cmd(""),
 			"permission-request": cmd(""),
 			"stop":               cmd("--surface= --terminal"),
 		}),

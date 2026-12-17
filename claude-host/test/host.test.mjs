@@ -796,6 +796,22 @@ test('a question is answered with an answer to each of its questions', async () 
   c.close();
 });
 
+test("a session with Agenthail's tools is told to ask with agenthail_ask, and nothing is held", async () => {
+  const f = fixture();
+  await startHost(f);
+  const c = new Client(f.socket);
+  await c.call('subscribe');
+  const id = randomUUID();
+  await c.call('open', { sessionId: id, cwd: f.cwd, mcp: { url: 'http://127.0.0.1:7412/mcp', token: 'ahs_first' } });
+  const uuid = randomUUID();
+  await c.call('send', { sessionId: id, uuid, text: 'QUESTION' });
+  await c.event(turnResult(id, uuid));
+  const reply = transcript(f, id)[0].reply;
+  assert.match(reply, /^question:deny:Agenthail did not show this to the person\. Ask with agenthail_ask instead/);
+  assert.deepEqual((await c.call('list')).sessions.find((s) => s.sessionId === id)?.pending ?? [], []);
+  c.close();
+});
+
 test("an MCP server's form is answered with a value for its fields", async () => {
   const f = fixture();
   await startHost(f);

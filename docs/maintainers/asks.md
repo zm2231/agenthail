@@ -109,7 +109,8 @@ A question in the intent ledger (`agenthail ledger question`) is an ask of origi
 `agenthail_ask` with `decides` records a decision in the project's ledger instead of an agent's ask (see [ledger decisions](../ledger.md#decisions)). It takes one question with its options and `recommended`, the work item it rests on (`item`, default the one held in progress), and `views`: names of views the conversation showed with `agenthail_view`. A name the conversation never showed is refused. The daemon pins each view at the version shown, with `decision:<project>:<question>@<revision>` as the holder, so later versions and pruning leave it readable.
 
 - Each revision is its own ask: the ref is `ledger:<project>:<question>@<revision>`, and a new revision withdraws the last one's ask. An answer to a withdrawn revision is stale (`409`); an answer names the revision its ask carries.
-- The ask goes to the asker's hearer first, the lead, which passes it on with `escalate`, comments, or, for a `routine` decision, decides it with `agenthail_ledger_write` op `question`, action `decide`. Only the person answers a person's decision; a session that tries is refused with a pointer to those three.
+- The ask goes to the asker's hearer first, the lead, which passes it on with `escalate`, comments, or, for a `routine` decision, decides it with `agenthail_ledger_write` op `question`, action `decide`. Only the person answers a person's decision; a session that tries is refused with a pointer to those three. A session with no hearer, in a project without a lead, asks the person directly, routine decisions included, since no one else can decide them.
+- Pins are never released: a decision keeps every revision's views readable, so what it rested on can be read after it is answered, dismissed or revised. A pinned version costs one page (at most 2 MiB).
 - Options are numbered `1`, `2`, ...; the recommended option is the one whose label is the recommendation. A picked option is recorded as its label.
 - `revise` with the decision's id, `changed`, the comment ids it `answers` and any new question or views records the next revision. A dismissed decision withdraws its ask.
 
@@ -125,6 +126,14 @@ An agent refused an action that is the person's (`detail.rule: person_only`, `de
 - A send, steer, interrupt, archive or unarchive refused because its target is in another project ([mcp.md](mcp.md#control-scope)) is asked for the same way. The daemon rebuilds the body from that action's fields alone: the target, the message, `busyDelivery` for a send, and the asking session as `sourceSessionId`. Whatever else the request carried is dropped, and the scope is checked again from the rebuilt body. Run with the person's reach, an allowed message is still the agent's: its sender is the asking session, not the person.
 - An approval is answered within 24 hours or expires (`state` `expired`); the agent is told it was not done.
 - An allowed body the daemon had not run when it stopped is never run later: at start it is recorded `not_run` and the agent is told to ask again.
+
+## Questions that would hold the turn
+
+A provider question tool that holds the turn open is turned back to `agenthail_ask` when the session has Agenthail's tools, so a question reaches the person as a decision with its basis, and the turn does not wait on it. The agent reads: "Agenthail did not show this to the person. Ask with agenthail_ask instead: ..."
+
+- Claude run by Agenthail: the host denies `AskUserQuestion` with that message, once the session has Agenthail's MCP server. Nothing is held and no ask is raised.
+- Claude in a terminal: the `PreToolUse` hook `agenthail hook ask` (matcher `AskUserQuestion`, installed with the others) denies it the same way, adding that a session without `agenthail_ask` puts the question in its reply.
+- Codex: a `request_user_input` that holds the turn is answered by the daemon before anyone is told, with that message as the answer to each question. `request_user_input_async` holds nothing and is unchanged.
 
 ## Provider questions
 

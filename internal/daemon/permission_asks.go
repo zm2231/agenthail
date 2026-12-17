@@ -116,6 +116,9 @@ func (d *Daemon) tellPermission(ask registry.Ask) {
 	d.permissionTold[ask.ID] = ask.RoutedTo
 	d.permissionMu.Unlock()
 	started := d.background.start(func(ctx context.Context) {
+		if d.redirectHeldQuestion(ctx, ask) {
+			return
+		}
 		if ask.RoutedTo == registry.AskToPerson {
 			d.announcePermission(ctx, ask)
 		} else {

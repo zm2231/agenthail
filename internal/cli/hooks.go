@@ -114,13 +114,27 @@ func (a *App) cmdHook(args []string) error {
 		}
 		return nil
 	}
+	if len(args) == 1 && args[0] == "ask" {
+		var hook struct {
+			SessionID string `json:"session_id"`
+			Event     string `json:"hook_event_name"`
+			ToolName  string `json:"tool_name"`
+		}
+		if json.NewDecoder(io.LimitReader(os.Stdin, claudeHookInputLimit)).Decode(&hook) != nil || claudeHostedConversation(hook.SessionID) {
+			return nil
+		}
+		if output := claudehooks.AskOutput(hook.Event, hook.ToolName); output != nil {
+			_ = emit(output)
+		}
+		return nil
+	}
 	// Agenthail no longer installs a Stop hook, but settings an earlier install wrote run this until the daemon or hooks install removes them, so it reads its input and does nothing.
 	if len(args) > 0 && args[0] == "stop" {
 		_, _ = io.Copy(io.Discard, io.LimitReader(os.Stdin, claudeHookInputLimit))
 		return nil
 	}
 	if len(args) != 1 || args[0] != "permission-request" {
-		return errors.New("usage: agenthail hook permission-request|session-context|subagent")
+		return errors.New("usage: agenthail hook permission-request|session-context|subagent|ask")
 	}
 	if os.Getenv(claudeEntrypointEnv) != "cli" {
 		return nil

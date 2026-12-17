@@ -65,6 +65,7 @@ const LISTING_TIMEOUT_MS = Number(process.env.AGENTHAIL_CLAUDE_HOST_LISTING_TIME
 const MAX_LISTINGS = 64;
 const DECLINED = 'The person declined this request.';
 const WITHDRAWN = 'The request was withdrawn before anyone answered it.';
+const ASK_THROUGH_AGENTHAIL = 'Agenthail did not show this to the person. Ask with agenthail_ask instead: a decision for the person (spending, a change to how they use the system, a new feature) takes decides, your scoped item and the views it rests on; a direct question about what the person meant takes decides: intent. Your turn does not wait on it.';
 
 const { values: args } = parseArgs({
   options: {
@@ -405,6 +406,7 @@ class Session {
 
   // ask holds a permission request or question until a person answers it.
   ask(tool, input, options) {
+    if (tool === 'AskUserQuestion' && this.agenthail === 'attached') return Promise.resolve({ behavior: 'deny', message: ASK_THROUGH_AGENTHAIL });
     return this.hold(permissionRequest(tool, input, options), { input, suggestions: options.suggestions }, options.signal, { behavior: 'deny', message: WITHDRAWN });
   }
 

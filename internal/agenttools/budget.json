@@ -3,6 +3,6 @@
   "alwaysLoadToolBytes": 10916,
   "alwaysLoadTools": ["agenthail_ask", "agenthail_create", "agenthail_end_turn", "agenthail_pr", "agenthail_result", "agenthail_send", "agenthail_wait"],
   "cliCardBytes": 2285,
-  "ownToolCardBytes": 2441,
-  "mcpCardBytes": 2592
+  "ownToolCardBytes": 2680,
+  "mcpCardBytes": 2831
 }
