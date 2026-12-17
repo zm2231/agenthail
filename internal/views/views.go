@@ -336,12 +336,16 @@ func (s *Store) Unpin(session, name string, version int, holder string) error {
 	}
 	key := strconv.Itoa(version)
 	pins[key] = slices.DeleteFunc(pins[key], func(h string) bool { return h == holder })
-	if len(pins[key]) == 0 {
+	last := len(pins[key]) == 0
+	if last {
 		delete(pins, key)
-		_ = os.Remove(filepath.Join(dir, kept(name, version)+".html"))
-		_ = os.Remove(filepath.Join(dir, kept(name, version)+".json"))
 	}
-	return writePins(dir, name, pins)
+	if err := writePins(dir, name, pins); err != nil || !last {
+		return err
+	}
+	_ = os.Remove(filepath.Join(dir, kept(name, version)+".json"))
+	_ = os.Remove(filepath.Join(dir, kept(name, version)+".html"))
+	return nil
 }
 
 func (s *Store) MarkLive(session, name string, version int) error {
