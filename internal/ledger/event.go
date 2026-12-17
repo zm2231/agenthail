@@ -102,7 +102,16 @@ const (
 	StateRejected     ClauseState = "rejected"
 )
 
-const ClauseKindConstraint = "constraint"
+const (
+	ClauseKindConstraint = "constraint"
+	ClauseKindPreserve   = "preserve"
+	ClauseKindExample    = "example"
+)
+
+type ExampleReading struct {
+	Reading  string `json:"reading"`
+	Predicts string `json:"predicts"`
+}
 
 type ClauseSource string
 

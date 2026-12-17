@@ -47,7 +47,7 @@ var ledgerWork = func() *command {
 
 var ledgerCommand = func() *command {
 	status := cmd("--from=" + ledgerReadFlags)
-	attach := cmd("--as= --to= --clause=* --type= --source= --adopt --reject --ack --session= --covers=* --goal= --plan= --first-test= --and" + ledgerWriteFlags)
+	attach := cmd("--as= --to= --clause=* --type= --source= --adopt --reject --ack --session= --covers=* --goal= --plan= --first-test= --expected= --reading=* --and" + ledgerWriteFlags)
 	attach.separator = "--and"
 	subs := subcommands{
 		"work":         ledgerWork,

@@ -26,21 +26,23 @@ type Ask struct {
 }
 
 type Clause struct {
-	ID             string       `json:"id"`
-	AskID          string       `json:"askId,omitempty"`
-	GoalID         string       `json:"goalId,omitempty"`
-	Kind           string       `json:"kind,omitempty"`
-	Text           string       `json:"text"`
-	State          ClauseState  `json:"state"`
-	Source         ClauseSource `json:"source,omitempty"`
-	OwnerSessionID string       `json:"ownerSessionId,omitempty"`
-	ProposedBy     string       `json:"proposedBy,omitempty"`
-	Sources        []string     `json:"sourceUtteranceIds,omitempty"`
-	SelfReported   bool         `json:"selfReported,omitempty"`
-	ProgressRef    string       `json:"progressRef,omitempty"`
-	Cuts           []Cut        `json:"cuts,omitempty"`
-	Waits          []Wait       `json:"waits,omitempty"`
-	WorkItems      []*WorkItem  `json:"workItems,omitempty"`
+	ID             string           `json:"id"`
+	AskID          string           `json:"askId,omitempty"`
+	GoalID         string           `json:"goalId,omitempty"`
+	Kind           string           `json:"kind,omitempty"`
+	Text           string           `json:"text"`
+	State          ClauseState      `json:"state"`
+	Source         ClauseSource     `json:"source,omitempty"`
+	OwnerSessionID string           `json:"ownerSessionId,omitempty"`
+	ProposedBy     string           `json:"proposedBy,omitempty"`
+	Expected       string           `json:"expected,omitempty"`
+	Readings       []ExampleReading `json:"readings,omitempty"`
+	Sources        []string         `json:"sourceUtteranceIds,omitempty"`
+	SelfReported   bool             `json:"selfReported,omitempty"`
+	ProgressRef    string           `json:"progressRef,omitempty"`
+	Cuts           []Cut            `json:"cuts,omitempty"`
+	Waits          []Wait           `json:"waits,omitempty"`
+	WorkItems      []*WorkItem      `json:"workItems,omitempty"`
 }
 
 type UtteranceView struct {
@@ -463,6 +465,8 @@ func (b *Board) applyClause(data []byte) error {
 		Source:         p.Source,
 		OwnerSessionID: p.OwnerSessionID,
 		ProposedBy:     p.ProposedBy,
+		Expected:       p.Expected,
+		Readings:       p.Readings,
 	}
 	if p.SourceUtteranceID != "" {
 		c.Sources = []string{p.SourceUtteranceID}

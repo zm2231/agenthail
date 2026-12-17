@@ -127,8 +127,12 @@ const ledgerHelp = `Intent ledger (agenthail ledger <command>; agenthail ledger 
   ledger attach <utterance_id> [--to <id|project>] [--clause "..."] [--as <how>] [--and <utterance_id> ...]...
              [--type build|inquiry|decision] [--source stated|proposed|adopted|delegated|inferred]
              [--adopt|--reject] [--ack] [--session <id>] [--covers <cut>]... [--goal|--plan|--first-test "..."]
+             [--expected "..."] [--reading "<reading> => <what it predicts>"]...
                                  Attach the person's words, several fragments in one call with --and:
                                  new-ask, extends, constrains, refines,
+                                 preserves (behavior the ask must leave as it is),
+                                 example (--clause "<situation>" --expected "<result>", or two or more
+                                 --reading to show where readings of the ask disagree),
                                  reacts (--adopt|--reject a clause, --ack a cut), delegates [--session],
                                  decides, idea (--clause "<title>" [--goal|--plan|--first-test "..."],
                                  parked found work in the person's words), conversation;

@@ -33,16 +33,18 @@ type AskPayload struct {
 }
 
 type ClausePayload struct {
-	ClauseID          string       `json:"clauseId"`
-	AskID             string       `json:"askId"`
-	GoalID            string       `json:"goalId,omitempty"`
-	Kind              string       `json:"kind,omitempty"`
-	Text              string       `json:"text"`
-	State             ClauseState  `json:"state"`
-	Source            ClauseSource `json:"source,omitempty"`
-	OwnerSessionID    string       `json:"ownerSessionId,omitempty"`
-	ProposedBy        string       `json:"proposedBy,omitempty"`
-	SourceUtteranceID string       `json:"sourceUtteranceId,omitempty"`
+	ClauseID          string           `json:"clauseId"`
+	AskID             string           `json:"askId"`
+	GoalID            string           `json:"goalId,omitempty"`
+	Kind              string           `json:"kind,omitempty"`
+	Text              string           `json:"text"`
+	State             ClauseState      `json:"state"`
+	Source            ClauseSource     `json:"source,omitempty"`
+	OwnerSessionID    string           `json:"ownerSessionId,omitempty"`
+	ProposedBy        string           `json:"proposedBy,omitempty"`
+	SourceUtteranceID string           `json:"sourceUtteranceId,omitempty"`
+	Expected          string           `json:"expected,omitempty"`
+	Readings          []ExampleReading `json:"readings,omitempty"`
 }
 
 type ClauseSourcePayload struct {

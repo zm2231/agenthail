@@ -43,6 +43,17 @@ A message that carries several intents is attached in one call, one fragment per
 agenthail ledger attach <utterance> --as extends --to <ask> --clause "and the docs" --and <utterance> --as decides --to project --clause "use sqlite"
 ```
 
+An ask also records what must not change and the examples that show what the person means:
+
+```
+agenthail ledger attach <utterance> --as preserves --to <ask> --clause "a permission prompt still blocks its tool call"
+agenthail ledger attach <utterance> --as example --to <ask> --clause "the person messages an agent with an open question" --expected "the message is delivered; the question stays open"
+agenthail ledger attach --as example --to <ask> --source proposed --clause "a permission prompt is open when the person messages" \
+  --reading "every open ask blocks => the message waits" --reading "an approval blocks only its operation => the message is delivered"
+```
+
+An example is one situation with the result expected in it, or two or more readings of the ask with what each predicts there; such an example shows where the readings disagree. Examples and preserves are clauses of kind `example` and `preserve`, so they follow the clause rules: a proposed one binds no one until the person adopts it, and `--to` a clause or a goal with one ask means that ask.
+
 `--to` takes any goal, ask, clause or work item, or `project`, and `attach` reads it as the anchor the relation needs. The readback names each step it took:
 
 - A work item stands for the clause it serves. Found work, which serves no clause, stands for the project.
