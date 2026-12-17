@@ -30,7 +30,7 @@ var notSessionViewInputs = map[string]string{
 	"claude_pool": "the pool is read at each Claude launch, never by a session row", "session_launches": "how a process started is read by the settings view and routing, never by a session row",
 	"session_journal": journalTables, "session_journal_bodies": journalTables, "session_journal_body_tail": journalTables, "session_journal_state": journalTables,
 	"browser_push_subscriptions": deviceTables, "device_connection_drops": deviceTables, "device_streams": deviceTables, "device_pairings": deviceTables, "device_push_targets": deviceTables,
-	"paired_devices": deviceTables, "push_outcomes": deviceTables, "push_sends": deviceTables, "signin_bindings": deviceTables, "signin_off": deviceTables,
+	"paired_devices": deviceTables, "network_members": deviceTables, "push_outcomes": deviceTables, "push_sends": deviceTables, "signin_bindings": deviceTables, "signin_off": deviceTables,
 	"signin_profiles": deviceTables, "session_credentials": deviceTables,
 	"channel_members": routingTables, "channels": routingTables, "remote_channels": routingTables, "routes": routingTables, "relay_deliveries": routingTables, "relay_events": routingTables,
 	"relay_provenance": routingTables, "relay_sources": routingTables, "action_receipts": routingTables,

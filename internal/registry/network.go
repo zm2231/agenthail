@@ -279,3 +279,17 @@ func (r *Registry) CreateNetworkPairing(name string, scopes []string, ttl time.D
 	}
 	return r.createDevicePairing(name, scopes, ttl, "", subject)
 }
+
+// RevokedHostToken names the computer a signed-out host token belonged to, so
+// a computer removed while it was away can still learn that it was removed.
+func (r *Registry) RevokedHostToken(token string) (string, bool) {
+	if !strings.HasPrefix(token, deviceTokenPrefix) {
+		return "", false
+	}
+	var hostID, scopes, revokedAt string
+	err := r.read.QueryRow(`SELECT host_id, scopes, revoked_at FROM paired_devices WHERE token_hash=?`, hashDeviceSecret(token)).Scan(&hostID, &scopes, &revokedAt)
+	if err != nil || revokedAt == "" || hostID == "" || !deviceScopesInclude(splitDeviceScopes(scopes), HostScope) {
+		return "", false
+	}
+	return hostID, true
+}

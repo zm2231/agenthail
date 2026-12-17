@@ -69,10 +69,28 @@ type networkHostAddress struct {
 }
 
 func (d *Daemon) registerNetworkAPI(mux *http.ServeMux, dashboard *dashboardServer) {
-	mux.HandleFunc("/api/v1/network", d.apiV1Guard(dashboard, "read", d.apiNetworkHandler))
+	mux.HandleFunc("/api/v1/network", d.removedHostAnswer(d.apiV1Guard(dashboard, "read", d.apiNetworkHandler)))
 	mux.HandleFunc("/api/v1/network/invite", d.apiV1Guard(dashboard, "read", d.hostOnly(d.apiNetworkInviteHandler)))
 	mux.HandleFunc("/api/v1/network/offer", d.apiV1Guard(dashboard, "read", d.hostOnly(d.apiNetworkOfferHandler)))
 	mux.HandleFunc("/api/v1/network/introduce", d.apiV1Guard(dashboard, "read", d.apiNetworkIntroduceHandler))
+}
+
+// removedHostAnswer tells a computer whose token was signed out because the
+// network removed it that it was removed, and nothing else.
+func (d *Daemon) removedHostAnswer(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		hostID, revoked := d.Registry.RevokedHostToken(bearerToken(r))
+		if !revoked || r.Method != http.MethodPost {
+			next(w, r)
+			return
+		}
+		member, found, err := d.Registry.NetworkMember(hostID)
+		if err != nil || !found || member.Active() {
+			next(w, r)
+			return
+		}
+		writeDashboardJSON(w, http.StatusOK, networkView{Self: d.hostIdentity().ID, Members: []registry.NetworkMember{member}, Paired: []string{}})
+	}
 }
 
 func (d *Daemon) seedNetwork() {
@@ -222,7 +240,7 @@ func (d *Daemon) runHostNetworkSync(ctx context.Context, host *pairedHost) {
 	ticker := time.NewTicker(d.federation.networkSyncEvery)
 	defer ticker.Stop()
 	for {
-		if state, _ := host.status(); state == hostStateConnected {
+		if state, _ := host.status(); state == hostStateConnected || state == hostStateUnauthorized {
 			d.syncNetworkHost(ctx, host)
 		}
 		select {
@@ -241,7 +259,11 @@ func (d *Daemon) syncNetworkHost(ctx context.Context, host *pairedHost) {
 		return
 	}
 	var remote networkView
-	if err := networkCall(ctx, host.client, "/api/v1/network", map[string]any{"members": view.Members}, &remote); err != nil {
+	send := networkCall
+	if state, _ := host.status(); state == hostStateUnauthorized {
+		send = removedNetworkCall
+	}
+	if err := send(ctx, host.client, "/api/v1/network", map[string]any{"members": view.Members}, &remote); err != nil {
 		var status hosts.StatusError
 		if !errors.As(err, &status) || status.Code != "unknown_route" {
 			d.log.Printf("network sync with %s: %s", host.record.Name, err)
@@ -256,6 +278,9 @@ func (d *Daemon) syncNetworkHost(ctx context.Context, host *pairedHost) {
 		d.log.Printf("network sync with %s: %s", host.record.Name, err)
 		return
 	}
+	if state, _ := host.status(); state != hostStateConnected {
+		return
+	}
 	d.network.mu.Lock()
 	if d.network.paired == nil {
 		d.network.paired = map[string][]string{}
@@ -263,6 +288,24 @@ func (d *Daemon) syncNetworkHost(ctx context.Context, host *pairedHost) {
 	d.network.paired[host.record.ID] = remote.Paired
 	d.network.mu.Unlock()
 	d.fillNetwork(ctx)
+}
+
+func removedNetworkCall(ctx context.Context, client *hosts.Client, _ string, request, answer any) error {
+	payload, err := json.Marshal(request)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, networkRequestWindow)
+	defer cancel()
+	response, err := client.PostNetwork(ctx, payload)
+	if err != nil {
+		return err
+	}
+	body, err := hosts.ReadResponse(response)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(body, answer)
 }
 
 func networkCall(ctx context.Context, client *hosts.Client, path string, request, answer any) error {

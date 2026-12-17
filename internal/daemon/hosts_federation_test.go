@@ -1607,7 +1607,7 @@ func TestFederationOverlappingAttachesLeaveOneLoopPairAndRemoveStopsIt(t *testin
 		}()
 	}
 	wg.Wait()
-	waitHostLoops(t, "after overlapping attaches", 3)
+	waitHostLoops(t, "after overlapping attaches", 4)
 	response := local.request(t, http.MethodDelete, "/api/v1/hosts", map[string]string{"host": "vps"})
 	if response.Code != http.StatusOK {
 		t.Fatalf("remove status=%d body=%s", response.Code, response.Body.String())

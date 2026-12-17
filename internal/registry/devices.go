@@ -223,6 +223,9 @@ func (r *Registry) completeDevicePairing(secret, name, hostID string, browser bo
 		return Device{}, "", fmt.Errorf("pairing host id %q is not a host id", hostID)
 	}
 	networkID, forDevice := NetworkDeviceID(networkSubject)
+	if !forDevice {
+		networkID = ""
+	}
 	if networkSubject != "" && !forDevice && (browser || hostID != networkSubject) {
 		return Device{}, "", ErrPairingInvalid
 	}

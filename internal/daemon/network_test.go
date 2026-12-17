@@ -306,7 +306,81 @@ func TestAPairingMadeForOneComputerCannotBeRedeemedByAnother(t *testing.T) {
 	if _, _, err := node.reg.CompleteDevicePairing(pairing.Secret, "mallory", "h0000000000c1"); err == nil {
 		t.Fatal("another computer redeemed the pairing")
 	}
-	if _, _, err := node.reg.CompleteDevicePairing(pairing.Secret, "bravo", "h0000000000b1"); err != nil {
+	device, _, err := node.reg.CompleteDevicePairing(pairing.Secret, "bravo", "h0000000000b1")
+	if err != nil {
 		t.Fatalf("the named computer could not redeem it: %s", err)
+	}
+	if device.HostID != "h0000000000b1" || device.NetworkID != "" {
+		t.Fatalf("device=%+v, want bound to its computer with no device network id", device)
+	}
+}
+
+func TestARemovedComputerLearnsItWasRemovedEvenIfItWasAway(t *testing.T) {
+	for _, away := range []bool{false, true} {
+		name := "online"
+		if away {
+			name = "away"
+		}
+		t.Run(name, func(t *testing.T) {
+			nodes := networkNodes(t, "alpha", "bravo")
+			alpha, bravo := nodes[0], nodes[1]
+			alpha.pair(t, bravo, "bravo")
+			awaitPaired(t, bravo, "alpha")
+			if away {
+				bravo.cancel()
+				bravo.daemon.stopFederation()
+			}
+
+			if response := alpha.request(t, http.MethodDelete, "/api/v1/hosts", map[string]string{"host": "bravo"}); response.Code != http.StatusOK {
+				t.Fatalf("remove status=%d body=%s", response.Code, response.Body.String())
+			}
+			awaitPaired(t, alpha)
+			if away {
+				bravo.start(t, testRoots(bravo.server))
+			}
+
+			awaitPaired(t, bravo)
+			self, found, err := bravo.reg.NetworkMember(mustHostID(t, bravo))
+			if err != nil || !found || self.Active() {
+				t.Fatalf("bravo's own entry=%+v found=%v err=%v, want removed", self, found, err)
+			}
+		})
+	}
+}
+
+func TestASignedOutComputerLearnsOnlyItsOwnRemoval(t *testing.T) {
+	nodes := networkNodes(t, "alpha", "bravo", "charlie")
+	alpha, bravo, charlie := nodes[0], nodes[1], nodes[2]
+	alpha.pair(t, bravo, "bravo")
+	charlie.pair(t, alpha, "alpha")
+	awaitPaired(t, charlie, "alpha", "bravo")
+	record, err := charlie.reg.Host("alpha")
+	if err != nil {
+		t.Fatal(err)
+	}
+	charlie.cancel()
+	charlie.daemon.stopFederation()
+	if response := alpha.request(t, http.MethodDelete, "/api/v1/hosts", map[string]string{"host": "charlie"}); response.Code != http.StatusOK {
+		t.Fatalf("remove status=%d body=%s", response.Code, response.Body.String())
+	}
+	awaitPaired(t, alpha, "bravo")
+	testkit.Eventually(t, "charlie's token signed out on alpha", 20*time.Second, func() bool {
+		return activeTokens(t, alpha, "charlie") == 0
+	})
+
+	forged := registry.NetworkMember{Subject: mustHostID(t, bravo), Kind: registry.NetworkHost, State: registry.NetworkRemoved, ChangedAt: time.Now().Add(time.Hour).UnixNano(), ChangedBy: mustHostID(t, charlie)}
+	response := deviceRequest(t, alpha, http.MethodPost, "/api/v1/network", record.Token, map[string]any{"members": []registry.NetworkMember{forged}})
+	var view networkView
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &view) != nil {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
+	}
+	if len(view.Members) != 1 || view.Members[0].Subject != mustHostID(t, charlie) || view.Members[0].Active() {
+		t.Fatalf("a removed computer was shown %+v", view.Members)
+	}
+	if bravoEntry, _, _ := alpha.reg.NetworkMember(mustHostID(t, bravo)); !bravoEntry.Active() {
+		t.Fatal("a removed computer's copy removed bravo")
+	}
+	if got := deviceRequest(t, alpha, http.MethodGet, "/api/v1/network", record.Token, nil); got.Code != http.StatusUnauthorized {
+		t.Fatalf("a removed computer read the network: status=%d", got.Code)
 	}
 }
