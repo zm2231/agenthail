@@ -273,6 +273,12 @@ func TestACodexVisualizeLineShowsItsFileAsAViewAndLeavesTheRestOfTheMessage(t *t
 	if served.Code != http.StatusOK || served.Body.String() != `<div id="r">p95 by hour</div>` {
 		t.Fatalf("served %d %q", served.Code, served.Body.String())
 	}
+	if err := os.WriteFile(page, []byte(`<div style="height:50vh"></div>`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if refused := message(); len(refused.Views) != 0 || !strings.Contains(refused.Shown, "Couldn't show Latency_by-Route.html") {
+		t.Fatalf("an update the page checks refuse shows the old copy: %+v %q", refused.Views, refused.Shown)
+	}
 	if err := os.Remove(page); err != nil {
 		t.Fatal(err)
 	}

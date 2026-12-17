@@ -3,6 +3,8 @@ package daemon
 import (
 	"errors"
 	"io"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -20,8 +22,9 @@ func (d *Daemon) withVisualizations(sessionID string, item surface.TimelineItem)
 	for _, directive := range directives {
 		view, err := d.importVisualization(sessionID, folders, directive)
 		if err != nil {
+			_, statErr := os.Lstat(directive.Path)
 			kept, _, keptErr := d.views.Get(sessionID, views.NameFor(directive.Path))
-			if keptErr != nil || kept.Source != directive.Path {
+			if !errors.Is(statErr, fs.ErrNotExist) || keptErr != nil || kept.Source != directive.Path {
 				text += "\n\nCouldn't show " + filepath.Base(directive.Path) + ": " + err.Error()
 				continue
 			}
