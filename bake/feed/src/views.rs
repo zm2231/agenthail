@@ -4,6 +4,7 @@ pub const MAX_BYTES: u64 = 2 << 20;
 pub const MIN_HEIGHT: f32 = 80.0;
 pub const MAX_HEIGHT: f32 = 20_000.0;
 pub const DEFAULT_HEIGHT: f32 = 320.0;
+pub const MAX_FOLLOW_UP: usize = 8_000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Page {
@@ -12,12 +13,13 @@ pub struct Page {
     pub version: u64,
     pub height: u32,
     pub html: String,
+    pub state: String,
 }
 
 impl Page {
     pub fn new(name: &str, title: &str, version: u64, height: u32, html: String) -> Page {
         let title = serde_json::from_str::<String>(title).unwrap_or_else(|_| title.to_string());
-        Page { name: name.to_string(), title: if title.trim().is_empty() { name.to_string() } else { title }, version, height, html }
+        Page { name: name.to_string(), title: if title.trim().is_empty() { name.to_string() } else { title }, version, height, html, state: "null".into() }
     }
 }
 
@@ -40,8 +42,9 @@ pub fn clamp_height(height: f32) -> f32 {
 
 const CSP: &str = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https:; style-src 'unsafe-inline' https:; img-src https: data: blob:; font-src https: data:; connect-src https:; media-src https: data: blob:; worker-src blob:; frame-src 'none'; form-action 'none'; base-uri 'none'";
 
-pub fn document(html: &str, style: &str, generation: u64) -> String {
-    let head = format!("<meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"{CSP}\"><meta name=\"agenthail-generation\" content=\"{generation}\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><style id=\"agenthail-theme\">{style}</style>");
+pub fn document(html: &str, style: &str, state: &str, generation: u64) -> String {
+    let state = serde_json::from_str::<serde_json::Value>(state).unwrap_or(serde_json::Value::Null).to_string().replace('<', "\\u003c");
+    let head = format!("<meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"{CSP}\"><meta name=\"agenthail-generation\" content=\"{generation}\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><style id=\"agenthail-theme\">{style}</style><script type=\"application/json\" id=\"agenthail-state\">{state}</script>");
     let lower = html.to_ascii_lowercase();
     if let Some(at) = tag_end(&lower, "<head") {
         return format!("{}{head}{}", &html[..at], &html[at..]);
@@ -65,6 +68,7 @@ pub enum Message {
     Height(f32),
     Call { id: u64, body: String },
     Link(String),
+    FollowUp(String),
 }
 
 pub fn message(raw: &str, generation: u64) -> Option<Message> {
@@ -78,6 +82,10 @@ pub fn message(raw: &str, generation: u64) -> Option<Message> {
             let id = value.get("id")?.as_u64()?;
             let body = value.get("body")?;
             body.is_object().then(|| Message::Call { id, body: body.to_string() })
+        }
+        "followUp" => {
+            let text = value.get("text")?.as_str()?.trim();
+            (!text.is_empty()).then(|| Message::FollowUp(text.chars().take(MAX_FOLLOW_UP).collect()))
         }
         "link" => {
             let url = value.get("url")?.as_str()?;
@@ -121,10 +129,41 @@ pub const BRIDGE: &str = r#"(() => {
     pending.set(id, { resolve, reject });
     post({ t: "call", id, body });
   });
+  let state = null;
+  let stateRead = false;
+  const readState = () => {
+    if (!stateRead) {
+      const saved = document.getElementById("agenthail-state");
+      if (!saved) return null;
+      stateRead = true;
+      try { state = JSON.parse(saved.textContent); } catch (_) { state = null; }
+    }
+    return state;
+  };
+  const setState = (value) => {
+    state = value === undefined ? null : value;
+    stateRead = true;
+    return call({ op: "setState", state }).then(() => undefined);
+  };
+  const followUp = (text) => {
+    post({ t: "followUp", text: String(text) });
+    return Promise.resolve();
+  };
+  const open = (url) => post({ t: "link", url: String(url) });
   window.agenthail = Object.freeze({
     read: (tool, args) => call({ op: "read", tool: String(tool), args: args || {} }),
     source: (extension, name) => call({ op: "source", extension: String(extension), source: String(name) }),
-    open: (url) => post({ t: "link", url: String(url) }),
+    open,
+    get state() { return readState(); },
+    setState,
+    followUp,
+  });
+  window.openai = Object.freeze({
+    get widgetState() { return readState(); },
+    setWidgetState: setState,
+    sendFollowUpMessage: (message) => followUp(message && typeof message === "object" ? message.prompt : message),
+    openExternal: (target) => open(target && typeof target === "object" ? target.href : target),
+    get theme() { return getComputedStyle(document.documentElement).colorScheme === "dark" ? "dark" : "light"; },
   });
   let last = 0;
   const report = () => {
@@ -160,19 +199,19 @@ mod tests {
 
     #[test]
     fn a_fragment_becomes_a_document_with_the_policy_and_theme_first() {
-        let doc = document("<p>hi</p>", ":root{--ah-text:#fff}", 1);
+        let doc = document("<p>hi</p>", ":root{--ah-text:#fff}", "null", 1);
         assert!(doc.starts_with("<!doctype html><html><head><meta charset"), "{doc}");
         assert!(doc.contains("content=\"1\"") && doc.contains("Content-Security-Policy") && doc.contains("--ah-text:#fff") && doc.ends_with("<body><p>hi</p></body></html>"), "{doc}");
     }
 
     #[test]
     fn a_full_document_gets_the_policy_as_the_first_thing_in_its_head() {
-        let doc = document("<!DOCTYPE html><html lang=en><HEAD><title>x</title></HEAD><body>b</body></html>", "", 1);
+        let doc = document("<!DOCTYPE html><html lang=en><HEAD><title>x</title></HEAD><body>b</body></html>", "", "null", 1);
         let policy = doc.find("Content-Security-Policy").unwrap();
         assert!(doc.find("<HEAD>").unwrap() < policy && policy < doc.find("<title>").unwrap(), "{doc}");
-        let headless = document("<html><body>b</body></html>", "", 1);
+        let headless = document("<html><body>b</body></html>", "", "null", 1);
         assert!(headless.starts_with("<html><head><meta charset"), "{headless}");
-        let header = document("<header>not a head</header>", "", 1);
+        let header = document("<header>not a head</header>", "", "null", 1);
         assert!(header.starts_with("<!doctype html>"), "{header}");
     }
 
@@ -186,6 +225,21 @@ mod tests {
         assert!(message("not json", 4).is_none());
         assert!(message(r#"{"g":"3","t":"call","id":1,"body":{}}"#, 4).is_none(), "a message from the page before a reload is dropped");
         assert!(message(r#"{"t":"call","id":1,"body":{}}"#, 4).is_none(), "a message with no generation is dropped");
+    }
+
+    #[test]
+    fn saved_state_is_data_in_the_head_and_cannot_close_its_script() {
+        let doc = document("<p>x</p>", "", r#"{"privateContent":{"note":"</script><script>alert(1)</script>"}}"#, 1);
+        assert!(doc.contains(r#"<script type="application/json" id="agenthail-state">{"privateContent":{"note":"\u003c/script>\u003cscript>alert(1)\u003c/script>"}}</script>"#), "{doc}");
+        assert!(document("<p>x</p>", "", "not json", 1).contains(r#"id="agenthail-state">null</script>"#));
+    }
+
+    #[test]
+    fn a_follow_up_is_taken_only_with_text_and_is_capped() {
+        assert!(matches!(message(r#"{"g":"4","t":"followUp","text":"  Why did p95 jump?  "}"#, 4), Some(Message::FollowUp(ref t)) if t == "Why did p95 jump?"));
+        assert!(message(r#"{"g":"4","t":"followUp","text":"   "}"#, 4).is_none());
+        let long = format!(r#"{{"g":"4","t":"followUp","text":"{}"}}"#, "a".repeat(MAX_FOLLOW_UP + 50));
+        assert!(matches!(message(&long, 4), Some(Message::FollowUp(ref t)) if t.chars().count() == MAX_FOLLOW_UP));
     }
 
     #[test]

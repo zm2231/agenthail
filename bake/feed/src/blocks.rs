@@ -205,7 +205,7 @@ pub fn build(items: &[Item], options: &Options) -> Vec<Block> {
         match item.kind.as_str() {
             "message" | "text" => {
                 flush!();
-                if item.text.trim().is_empty() && item.files.is_empty() {
+                if item.text.trim().is_empty() && item.files.is_empty() && item.views.is_empty() {
                     continue;
                 }
                 if item.role_is("user") {
@@ -221,7 +221,12 @@ pub fn build(items: &[Item], options: &Options) -> Vec<Block> {
                         blocks.push(Block::new(format!("images:{}", item.id), Kind::Annotation(note), None));
                     }
                 } else {
-                    blocks.push(Block::new(format!("item:{}", item.id), Kind::Assistant(item.text.clone()), item.timestamp.clone()));
+                    if !item.text.trim().is_empty() {
+                        blocks.push(Block::new(format!("item:{}", item.id), Kind::Assistant(item.text.clone()), item.timestamp.clone()));
+                    }
+                    for (index, view) in item.views.iter().enumerate() {
+                        blocks.push(Block::new(format!("view:{}:{index}", item.id), Kind::View { view: view.clone(), latest: true }, item.timestamp.clone()));
+                    }
                 }
             }
             "file" => {

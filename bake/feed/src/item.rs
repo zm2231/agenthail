@@ -66,6 +66,7 @@ pub struct Item {
     pub attachment: Option<Attachment>,
     pub files: Vec<AttachedFile>,
     pub view: Option<ViewRef>,
+    pub views: Vec<ViewRef>,
 }
 
 #[derive(Deserialize)]
@@ -103,6 +104,8 @@ struct Wire {
     shown: Option<String>,
     #[serde(default)]
     view: Option<ViewRef>,
+    #[serde(default)]
+    views: Vec<ViewRef>,
 }
 
 impl From<Wire> for Item {
@@ -126,6 +129,7 @@ impl From<Wire> for Item {
             attachment: w.attachment,
             files: w.files,
             view: w.view.filter(|v| !v.name.is_empty()),
+            views: w.views.into_iter().filter(|v| !v.name.is_empty()).collect(),
         }
     }
 }

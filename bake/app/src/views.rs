@@ -239,7 +239,10 @@ pub fn pump(s: &mut App) -> bool {
         }
         let out = s.views.done.0.clone();
         std::thread::spawn(move || {
-            let result = client.session_view(&key.session, &key.name);
+            let result = client.session_view(&key.session, &key.name).and_then(|mut page| {
+                page.state = client.session_view_call(&key.session, &key.name, r#"{"op":"state"}"#)?;
+                Ok(page)
+            });
             let _ = out.send(Done::Html(key, fetch, result));
         });
     }
@@ -281,6 +284,10 @@ fn messages(s: &mut App, key: &Key) -> bool {
                 });
             }
             Some(Message::Link(url)) => crate::open_link(&url),
+            Some(Message::FollowUp(text)) => {
+                crate::put_in_composer(s, &key.session, &text);
+                changed = true;
+            }
             None => {}
         }
     }
@@ -305,7 +312,36 @@ pub fn style() -> String {
     ];
     let names = ["--ah-chart-1", "--ah-chart-2", "--ah-chart-3", "--ah-chart-4", "--ah-chart-5", "--ah-chart-6"];
     vars.extend(names.into_iter().zip(charts.map(|c| c.hex())));
-    let declared: String = vars.iter().map(|(k, v)| format!("{k}:{v};")).collect();
+    let aliases = [
+        ("--background", "--ah-card"),
+        ("--foreground", "--ah-text"),
+        ("--card", "--ah-raised"),
+        ("--card-foreground", "--ah-text"),
+        ("--popover", "--ah-raised"),
+        ("--popover-foreground", "--ah-text"),
+        ("--primary", "--ah-accent"),
+        ("--primary-foreground", "--ah-card"),
+        ("--secondary", "--ah-wash"),
+        ("--secondary-foreground", "--ah-text"),
+        ("--muted", "--ah-wash"),
+        ("--muted-foreground", "--ah-muted"),
+        ("--accent", "--ah-wash"),
+        ("--accent-foreground", "--ah-text"),
+        ("--destructive", "--ah-failed"),
+        ("--border", "--ah-line"),
+        ("--input", "--ah-line"),
+        ("--ring", "--ah-accent"),
+        ("--green", "--ah-done"),
+        ("--red", "--ah-failed"),
+        ("--orange", "--ah-attention"),
+        ("--blue", "--ah-chart-5"),
+        ("--purple", "--ah-chart-6"),
+        ("--yellow", "--ah-attention"),
+    ];
+    let mut declared: String = vars.iter().map(|(k, v)| format!("{k}:{v};")).collect();
+    declared.extend(aliases.iter().map(|(k, v)| format!("{k}:var({v});")));
+    declared.extend((1..=6).map(|n| format!("--viz-series-{n}:var(--ah-chart-{n});")));
+    declared.push_str("--font-size-base:13.5px;");
     let scheme = if p.dark { "dark" } else { "light" };
     format!(
         ":root{{{declared}--ah-radius:10px;--ah-font:-apple-system,BlinkMacSystemFont,\"SF Pro Text\",sans-serif;--ah-mono:\"SF Mono\",ui-monospace,Menlo,monospace;color-scheme:{scheme}}}html,body{{margin:0;padding:0;background:var(--ah-card);color:var(--ah-text);font:13.5px/1.5 var(--ah-font)}}html{{padding:8px;box-sizing:border-box}}*{{scrollbar-width:thin}}"
@@ -334,7 +370,7 @@ fn show(s: &mut App, key: &Key) -> bool {
     let Some(page) = s.views.pages.get_mut(key) else { return false };
     page.generation = generation;
     let Some(loaded) = page.loaded.as_ref() else { return false };
-    let document = || feed::views::document(&loaded.html, &style(), generation);
+    let document = || feed::views::document(&loaded.html, &style(), &loaded.state, generation);
     match &page.view {
         None => match build(&page.slot, &document(), page.messages.0.clone()) {
             Ok(view) => {
@@ -400,7 +436,7 @@ mod tests {
     use super::*;
 
     fn page(version: u64) -> feed::views::Page {
-        feed::views::Page { name: "board".into(), html: format!("<p>{version}</p>"), title: String::new(), height: 320, version }
+        feed::views::Page { name: "board".into(), html: format!("<p>{version}</p>"), title: String::new(), height: 320, version, state: "null".into() }
     }
 
     #[test]

@@ -1306,6 +1306,17 @@ pub fn composer_note(s: &App, id: &str) -> Option<String> {
     }
 }
 
+pub fn put_in_composer(s: &mut App, id: &str, text: &str) {
+    let merged = feed::composer::put_back(&shown_text(s, id), text);
+    if s.composer_for.as_deref() == Some(id) {
+        ui::paste::set_composer(s, &merged);
+        s.composer.focused = true;
+    } else {
+        s.drafts.set(id, &merged);
+    }
+    over::layout::save(s);
+}
+
 fn shown_text(s: &App, id: &str) -> String {
     if s.composer_for.as_deref() == Some(id) { ui::paste::draft(s) } else { s.drafts.get(id).to_string() }
 }

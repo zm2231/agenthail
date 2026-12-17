@@ -49,3 +49,25 @@ fn a_view_marker_with_no_name_is_ignored() {
     ]));
     assert!(views(&list, false).is_empty());
 }
+
+#[test]
+fn views_a_message_names_follow_its_text_and_a_message_of_only_views_keeps_them() {
+    let list = items(serde_json::json!([
+        {"id": "u1", "kind": "message", "role": "user", "text": "show me"},
+        {"id": "a1", "kind": "message", "role": "assistant", "text": "Latency by route.", "views": [{"name": "latency", "version": 1}, {"name": "errors", "version": 2}]},
+        {"id": "a2", "kind": "message", "role": "assistant", "text": "", "views": [{"name": "latency", "version": 2}]}
+    ]));
+    let blocks = build(&list, &Options::default());
+    let text = blocks.iter().position(|b| b.id == "item:a1").expect("the message's text");
+    assert!(matches!(&blocks[text].kind, Kind::Assistant(t) if t == "Latency by route."));
+    assert_eq!(
+        views(&list, false),
+        vec![
+            ("view:a1:0".to_string(), "latency".to_string(), 1, false),
+            ("view:a1:1".to_string(), "errors".to_string(), 2, true),
+            ("view:a2:0".to_string(), "latency".to_string(), 2, true),
+        ]
+    );
+    assert!(blocks.iter().position(|b| b.id == "view:a1:0").unwrap() > text);
+    assert!(!blocks.iter().any(|b| b.id == "item:a2"), "no empty text row for a message that is only a view");
+}
