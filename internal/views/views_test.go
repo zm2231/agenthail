@@ -171,3 +171,66 @@ func TestAFileIsNamedByItsPathAndANewVersionNeedsNewContent(t *testing.T) {
 		t.Fatalf("a view made again counts on from the old revisions: %d after %d, %v", again.Rev, cleared.Rev, err)
 	}
 }
+
+func TestAPinnedVersionStaysReadableThroughNewVersionsAndPruning(t *testing.T) {
+	store := New(t.TempDir())
+	clock := time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC)
+	store.now = func() time.Time { clock = clock.Add(time.Second); return clock }
+	if _, err := store.Put("s", "scope", "Scope", 0, []byte("<p>v1</p>")); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MarkLive("s", "scope"); err != nil {
+		t.Fatal(err)
+	}
+	pinned, err := store.Pin("s", "scope", 0, "decision-1")
+	if err != nil || pinned.Version != 1 || !pinned.Live {
+		t.Fatalf("pinned %+v %v", pinned, err)
+	}
+	if _, err := store.Pin("s", "scope", 1, "decision-2"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Put("s", "scope", "Scope", 0, []byte("<p>v2</p>")); err != nil {
+		t.Fatal(err)
+	}
+	if current, html, err := store.Get("s", "scope"); err != nil || current.Version != 2 || current.Live || string(html) != "<p>v2</p>" {
+		t.Fatalf("current %+v %q %v", current, html, err)
+	}
+	if old, html, err := store.GetVersion("s", "scope", 1); err != nil || old.Version != 1 || !old.Live || string(html) != "<p>v1</p>" {
+		t.Fatalf("pinned v1 %+v %q %v", old, html, err)
+	}
+	if _, _, err := store.GetVersion("s", "scope", 3); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a version never made: %v", err)
+	}
+	if _, err := store.Pin("s", "scope", 7, "decision-3"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("pinned a version that isn't kept: %v", err)
+	}
+	if _, err := store.Pin("s", "scope", 0, " "); !errors.Is(err, ErrNoHolder) {
+		t.Fatalf("a pin with no holder: %v", err)
+	}
+	for i := range MaxPerSession + 1 {
+		if _, err := store.Put("s", fmt.Sprintf("other%d", i), "", 0, []byte("<p>x</p>")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := store.Get("s", "scope"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("the unpinned current page outlived pruning: %v", err)
+	}
+	if _, html, err := store.GetVersion("s", "scope", 1); err != nil || string(html) != "<p>v1</p>" {
+		t.Fatalf("pruning took a pinned version: %q %v", html, err)
+	}
+	if err := store.Unpin("s", "scope", 1, "decision-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.GetVersion("s", "scope", 1); err != nil {
+		t.Fatalf("a version another holder still pins was dropped: %v", err)
+	}
+	if err := store.Unpin("s", "scope", 1, "decision-2"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.GetVersion("s", "scope", 1); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a version no one pins is kept: %v", err)
+	}
+	if all, _ := store.List("s"); len(all) != MaxPerSession {
+		t.Fatalf("kept copies are listed as views: %d", len(all))
+	}
+}

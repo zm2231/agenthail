@@ -335,3 +335,47 @@ func TestAViewKeepsTheStateItsPageSaves(t *testing.T) {
 		t.Fatalf("cleared state %+v", got)
 	}
 }
+
+func TestADecisionPinsAViewVersionAndReadsItBackAndALiveViewSaysSo(t *testing.T) {
+	f := newAskFixture(t)
+	show := func(html string) {
+		if _, refused := callMCP(t, f.person, "agenthail_view", map[string]any{"name": "scope", "title": "Scope", "html": html}); refused {
+			t.Fatal("refused")
+		}
+	}
+	session := url.QueryEscape(f.from.ID)
+	page := func(query string) *httptest.ResponseRecorder {
+		return viewRequest(t, f, http.MethodGet, "/api/v1/session-view?sessionId="+session+"&name=scope"+query, "")
+	}
+	show("<p>v1</p>")
+	if got := page(""); got.Header().Get("X-Agenthail-View-Live") != "false" {
+		t.Fatalf("a page that read nothing is live: %q", got.Header().Get("X-Agenthail-View-Live"))
+	}
+	viewRequest(t, f, http.MethodPost, "/api/v1/session-view/call?sessionId="+session+"&name=scope", `{"op":"read","tool":"agenthail_whoami"}`)
+	if got := page(""); got.Header().Get("X-Agenthail-View-Live") != "true" {
+		t.Fatalf("a page that read data is not live")
+	}
+	pin := viewRequest(t, f, http.MethodPost, "/api/v1/session-view/pin?sessionId="+session, `{"name":"scope","holder":"ask-1"}`)
+	if pin.Code != http.StatusOK || !strings.Contains(pin.Body.String(), `"version":1`) {
+		t.Fatalf("pin %d %q", pin.Code, pin.Body.String())
+	}
+	show("<p>v2</p>")
+	if got := page("&version=1"); got.Code != http.StatusOK || got.Body.String() != "<p>v1</p>" || got.Header().Get("X-Agenthail-View-Version") != "1" || got.Header().Get("X-Agenthail-View-Live") != "true" {
+		t.Fatalf("pinned v1 %d %q %v", got.Code, got.Body.String(), got.Header())
+	}
+	if got := page(""); got.Body.String() != "<p>v2</p>" || got.Header().Get("X-Agenthail-View-Live") != "false" {
+		t.Fatalf("current %q live=%q", got.Body.String(), got.Header().Get("X-Agenthail-View-Live"))
+	}
+	if got := page("&version=x"); got.Code != http.StatusBadRequest {
+		t.Fatalf("a bad version answered %d", got.Code)
+	}
+	if got := viewRequest(t, f, http.MethodPost, "/api/v1/session-view/pin?sessionId="+session, `{"name":"scope","version":1,"holder":"ask-1","unpin":true}`); got.Code != http.StatusOK {
+		t.Fatalf("unpin %d %q", got.Code, got.Body.String())
+	}
+	if got := page("&version=1"); got.Code != http.StatusNotFound || !strings.Contains(got.Body.String(), "view_version_gone") {
+		t.Fatalf("an unpinned old version %d %q", got.Code, got.Body.String())
+	}
+	if got := viewRequest(t, f, http.MethodPost, "/api/v1/session-view/pin?sessionId="+session, `{"name":"scope"}`); got.Code != http.StatusBadRequest {
+		t.Fatalf("a pin with no holder answered %d", got.Code)
+	}
+}

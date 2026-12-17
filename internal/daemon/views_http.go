@@ -63,7 +63,20 @@ func (d *Daemon) apiSessionViewHandler(w http.ResponseWriter, r *http.Request) {
 		writeDashboardJSON(w, http.StatusOK, map[string]any{"views": all})
 		return
 	}
-	view, html, err := d.views.Get(sessionID, name)
+	version := 0
+	if raw := strings.TrimSpace(r.URL.Query().Get("version")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed <= 0 {
+			writeAPIError(w, http.StatusBadRequest, "view_query_invalid", "version is a positive number.")
+			return
+		}
+		version = parsed
+	}
+	view, html, err := d.views.GetVersion(sessionID, name, version)
+	if errors.Is(err, views.ErrNotFound) && version > 0 {
+		writeAPIError(w, http.StatusNotFound, "view_version_gone", "This session's view "+name+" no longer has version "+strconv.Itoa(version)+"; only pinned versions are kept.")
+		return
+	}
 	if errors.Is(err, views.ErrNotFound) {
 		writeAPIError(w, http.StatusNotFound, "view_not_found", "This session has no view named "+name+".")
 		return
@@ -79,6 +92,7 @@ func (d *Daemon) apiSessionViewHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Agenthail-View-Title", strconv.Quote(view.Title))
 	w.Header().Set("X-Agenthail-View-Version", strconv.Itoa(view.Version))
 	w.Header().Set("X-Agenthail-View-Height", strconv.Itoa(view.Height))
+	w.Header().Set("X-Agenthail-View-Live", strconv.FormatBool(view.Live))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(html)
 }
@@ -108,6 +122,11 @@ func (d *Daemon) apiSessionViewCallHandler(w http.ResponseWriter, r *http.Reques
 	if err := decoder.Decode(&call); err != nil {
 		writeAPIError(w, http.StatusBadRequest, "view_call_invalid", "The call is not valid JSON: "+err.Error())
 		return
+	}
+	if call.Op == "read" || call.Op == "source" {
+		if err := d.views.MarkLive(sessionID, name); err != nil {
+			d.log.Printf("view %s: marking live: %s", name, err)
+		}
 	}
 	switch call.Op {
 	case "read":
@@ -196,4 +215,44 @@ func (d *Daemon) viewSetStateCall(w http.ResponseWriter, sessionID, name string,
 	default:
 		writeDashboardJSON(w, http.StatusOK, map[string]any{"saved": true, "rev": saved.Rev})
 	}
+}
+
+type viewPin struct {
+	Name    string `json:"name"`
+	Version int    `json:"version,omitempty"`
+	Holder  string `json:"holder"`
+	Unpin   bool   `json:"unpin,omitempty"`
+}
+
+func (d *Daemon) apiSessionViewPinHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "Use POST for this endpoint.")
+		return
+	}
+	sessionID := strings.TrimSpace(r.URL.Query().Get("sessionId"))
+	var pin viewPin
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, viewCallBodyLimit))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&pin); err != nil || sessionID == "" || strings.TrimSpace(pin.Holder) == "" || (pin.Unpin && pin.Version <= 0) {
+		writeAPIError(w, http.StatusBadRequest, "view_pin_invalid", "A pin names sessionId, the view's name and its holder; an unpin also names the version.")
+		return
+	}
+	if pin.Unpin {
+		if err := d.views.Unpin(sessionID, pin.Name, pin.Version, pin.Holder); err != nil {
+			writeAPIError(w, http.StatusInternalServerError, "view_unpin_failed", "Unpinning the view failed.")
+			return
+		}
+		writeDashboardJSON(w, http.StatusOK, map[string]any{"unpinned": true})
+		return
+	}
+	view, err := d.views.Pin(sessionID, pin.Name, pin.Version, pin.Holder)
+	if errors.Is(err, views.ErrNotFound) {
+		writeAPIError(w, http.StatusNotFound, "view_version_gone", "This session's view "+pin.Name+" has no such version to pin.")
+		return
+	}
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "view_pin_failed", "Pinning the view failed.")
+		return
+	}
+	writeDashboardJSON(w, http.StatusOK, map[string]any{"view": view})
 }

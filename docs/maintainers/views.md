@@ -74,10 +74,27 @@ so two reads at once can't store an older copy as the newer version.
 |---|---|
 | `GET /api/v1/session-view?sessionId=` | The session's views, newest first |
 | `GET /api/v1/session-view?sessionId=&name=` | The page, sent with `Content-Security-Policy: sandbox allow-scripts`, its title, version and height in `X-Agenthail-View-*` headers |
+| `GET /api/v1/session-view?sessionId=&name=&version=` | That version of the page: the current one, or one kept by a pin; `view_version_gone` (404) otherwise |
 | `POST /api/v1/session-view/call?sessionId=&name=` | A data call from the page (below) |
+| `POST /api/v1/session-view/pin?sessionId=` | Pin `{name, version?, holder}` (the current version when none is given) or unpin `{name, version, holder, unpin: true}`; needs `control` |
 
 Both are host-routed by `sessionId`, so a session on a paired computer is
 served by the daemon that runs it.
+
+## Pinned versions and live pages
+
+Showing a name again replaces its page, so a decision that rests on a view
+pins the version it saw. A pin keeps that version as its own copy,
+`<name>.v<N>.html` and `.json`, with the holders that pin it in
+`<name>.pins.json`. Later versions and pruning leave the copy alone; it goes
+when its last holder unpins it. The pin route is host-routed like the others,
+so the session's own daemon keeps the copy; a decision that must outlive the
+session or its host copies the pinned version where it needs it.
+
+A view is `live` from the first `read` or `source` call its page makes, since
+it then shows data as it is now rather than as it was when shown. A new version
+starts not live. The page route answers it as `X-Agenthail-View-Live`, the
+list as `live`, and a pinned copy keeps the flag of its version.
 
 ## Data: what a page can read
 

@@ -35,6 +35,7 @@ var (
 	ErrStateTooLarge = fmt.Errorf("a view's state is at most %d bytes", MaxStateBytes)
 	ErrStateInvalid  = errors.New("a view's state is JSON")
 	ErrNameTaken     = errors.New("another page already has this view's name")
+	ErrNoHolder      = errors.New("a pin names its holder")
 	ErrViewportUnit  = errors.New("the page sizes something by the viewport's height (vh, svh, lvh or dvh); the frame grows to fit the page, so such a size grows the frame again and again. Use pixels, or let the content set its height")
 )
 
@@ -53,6 +54,7 @@ type View struct {
 	Updated time.Time `json:"updated"`
 
 	Source string `json:"source,omitempty"`
+	Live   bool   `json:"live,omitempty"`
 }
 
 type Store struct {
@@ -258,17 +260,126 @@ func readState(dir, name string) (Saved, error) {
 }
 
 func (s *Store) Get(session, name string) (View, []byte, error) {
+	return s.GetVersion(session, name, 0)
+}
+
+func (s *Store) GetVersion(session, name string, version int) (View, []byte, error) {
 	if !ValidName(name) {
 		return View{}, nil, ErrNotFound
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	dir := s.dir(session)
-	view, err := readMeta(dir, name)
+	if version > 0 {
+		if view, html, err := readPage(dir, kept(name, version)); err == nil {
+			return view, html, nil
+		}
+	}
+	view, html, err := readPage(dir, name)
 	if err != nil {
 		return View{}, nil, err
 	}
-	html, err := os.ReadFile(filepath.Join(dir, name+".html"))
+	if version > 0 && view.Version != version {
+		return View{}, nil, ErrNotFound
+	}
+	return view, html, nil
+}
+
+func (s *Store) Pin(session, name string, version int, holder string) (View, error) {
+	if !ValidName(name) {
+		return View{}, ErrNotFound
+	}
+	if strings.TrimSpace(holder) == "" {
+		return View{}, ErrNoHolder
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	dir := s.dir(session)
+	view, _, err := readPage(dir, kept(name, version))
+	if err != nil || version <= 0 {
+		current, html, currentErr := readPage(dir, name)
+		if currentErr != nil {
+			return View{}, currentErr
+		}
+		if version > 0 && current.Version != version {
+			return View{}, ErrNotFound
+		}
+		view, version = current, current.Version
+		if err := writePage(dir, kept(name, version), view, html); err != nil {
+			return View{}, err
+		}
+	}
+	pins, err := readPins(dir, name)
+	if err != nil {
+		return View{}, err
+	}
+	key := strconv.Itoa(version)
+	if !slices.Contains(pins[key], holder) {
+		pins[key] = append(pins[key], holder)
+	}
+	return view, writePins(dir, name, pins)
+}
+
+func (s *Store) Unpin(session, name string, version int, holder string) error {
+	if !ValidName(name) {
+		return ErrNotFound
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	dir := s.dir(session)
+	pins, err := readPins(dir, name)
+	if err != nil {
+		return err
+	}
+	key := strconv.Itoa(version)
+	pins[key] = slices.DeleteFunc(pins[key], func(h string) bool { return h == holder })
+	if len(pins[key]) == 0 {
+		delete(pins, key)
+		_ = os.Remove(filepath.Join(dir, kept(name, version)+".html"))
+		_ = os.Remove(filepath.Join(dir, kept(name, version)+".json"))
+	}
+	return writePins(dir, name, pins)
+}
+
+func (s *Store) MarkLive(session, name string) error {
+	if !ValidName(name) {
+		return ErrNotFound
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	dir := s.dir(session)
+	view, err := readMeta(dir, name)
+	if err != nil || view.Live {
+		return err
+	}
+	view.Live = true
+	for _, file := range []string{name, kept(name, view.Version)} {
+		if file != name {
+			if _, err := os.Stat(filepath.Join(dir, file+".json")); err != nil {
+				continue
+			}
+		}
+		meta, err := json.Marshal(view)
+		if err != nil {
+			return err
+		}
+		if err := writeAtomic(filepath.Join(dir, file+".json"), meta); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func kept(name string, version int) string {
+	return name + ".v" + strconv.Itoa(version)
+}
+
+func readPage(dir, file string) (View, []byte, error) {
+	view, err := readMeta(dir, file)
+	if err != nil {
+		return View{}, nil, err
+	}
+	html, err := os.ReadFile(filepath.Join(dir, file+".html"))
 	if errors.Is(err, os.ErrNotExist) {
 		return View{}, nil, ErrNotFound
 	}
@@ -276,6 +387,44 @@ func (s *Store) Get(session, name string) (View, []byte, error) {
 		return View{}, nil, err
 	}
 	return view, html, nil
+}
+
+func writePage(dir, file string, view View, html []byte) error {
+	if err := writeAtomic(filepath.Join(dir, file+".html"), html); err != nil {
+		return err
+	}
+	meta, err := json.Marshal(view)
+	if err != nil {
+		return err
+	}
+	return writeAtomic(filepath.Join(dir, file+".json"), meta)
+}
+
+func readPins(dir, name string) (map[string][]string, error) {
+	pins := map[string][]string{}
+	data, err := os.ReadFile(filepath.Join(dir, name+".pins.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return pins, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return pins, json.Unmarshal(data, &pins)
+}
+
+func writePins(dir, name string, pins map[string][]string) error {
+	path := filepath.Join(dir, name+".pins.json")
+	if len(pins) == 0 {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	data, err := json.Marshal(pins)
+	if err != nil {
+		return err
+	}
+	return writeAtomic(path, data)
 }
 func (s *Store) List(session string) ([]View, error) {
 	s.mu.Lock()
