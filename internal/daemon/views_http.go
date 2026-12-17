@@ -112,10 +112,11 @@ func (d *Daemon) apiSessionViewCallHandler(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	sessionID, name := strings.TrimSpace(r.URL.Query().Get("sessionId")), strings.TrimSpace(r.URL.Query().Get("name"))
-	if _, _, err := d.views.Get(sessionID, name); err != nil {
+	if !d.views.Has(sessionID, name) {
 		writeAPIError(w, http.StatusNotFound, "view_not_found", "This session has no view named "+name+".")
 		return
 	}
+	version, _ := strconv.Atoi(r.URL.Query().Get("version"))
 	var call viewCall
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, viewCallBodyLimit))
 	decoder.DisallowUnknownFields()
@@ -124,7 +125,7 @@ func (d *Daemon) apiSessionViewCallHandler(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if call.Op == "read" || call.Op == "source" {
-		if err := d.views.MarkLive(sessionID, name); err != nil {
+		if err := d.views.MarkLive(sessionID, name, version); err != nil {
 			d.log.Printf("view %s: marking live: %s", name, err)
 		}
 	}

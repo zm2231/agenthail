@@ -3,6 +3,8 @@ package views
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -179,7 +181,7 @@ func TestAPinnedVersionStaysReadableThroughNewVersionsAndPruning(t *testing.T) {
 	if _, err := store.Put("s", "scope", "Scope", 0, []byte("<p>v1</p>")); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.MarkLive("s", "scope"); err != nil {
+	if err := store.MarkLive("s", "scope", 0); err != nil {
 		t.Fatal(err)
 	}
 	pinned, err := store.Pin("s", "scope", 0, "decision-1")
@@ -194,6 +196,30 @@ func TestAPinnedVersionStaysReadableThroughNewVersionsAndPruning(t *testing.T) {
 	}
 	if current, html, err := store.Get("s", "scope"); err != nil || current.Version != 2 || current.Live || string(html) != "<p>v2</p>" {
 		t.Fatalf("current %+v %q %v", current, html, err)
+	}
+	if _, err := store.Pin("s", "scope", 0, "decision-4"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MarkLive("s", "scope", 1); err != nil {
+		t.Fatal(err)
+	}
+	if current, _, _ := store.Get("s", "scope"); current.Live {
+		t.Fatal("a data call from the version 1 page marked version 2 live")
+	}
+	if err := os.WriteFile(filepath.Join(store.dir("s"), "scope.v2.html"), []byte("<p>v2 as approved</p>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Pin("s", "scope", 0, "decision-5"); err != nil {
+		t.Fatal(err)
+	}
+	if _, html, _ := store.GetVersion("s", "scope", 2); string(html) != "<p>v2 as approved</p>" {
+		t.Fatalf("pinning the current version again rewrote the kept copy: %q", html)
+	}
+	if err := store.Unpin("s", "scope", 2, "decision-4"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Unpin("s", "scope", 2, "decision-5"); err != nil {
+		t.Fatal(err)
 	}
 	if old, html, err := store.GetVersion("s", "scope", 1); err != nil || old.Version != 1 || !old.Live || string(html) != "<p>v1</p>" {
 		t.Fatalf("pinned v1 %+v %q %v", old, html, err)
@@ -217,6 +243,12 @@ func TestAPinnedVersionStaysReadableThroughNewVersionsAndPruning(t *testing.T) {
 	}
 	if _, html, err := store.GetVersion("s", "scope", 1); err != nil || string(html) != "<p>v1</p>" {
 		t.Fatalf("pruning took a pinned version: %q %v", html, err)
+	}
+	if !store.Has("s", "scope") {
+		t.Fatal("a view known only by a pinned version doesn't exist for its page's calls")
+	}
+	if _, err := store.SetState("s", "scope", []byte(`{"a":1}`)); err != nil {
+		t.Fatalf("a pinned page can't save its state after pruning: %v", err)
 	}
 	if err := store.Unpin("s", "scope", 1, "decision-1"); err != nil {
 		t.Fatal(err)

@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -366,8 +367,19 @@ func TestADecisionPinsAViewVersionAndReadsItBackAndALiveViewSaysSo(t *testing.T)
 	if got := page(""); got.Body.String() != "<p>v2</p>" || got.Header().Get("X-Agenthail-View-Live") != "false" {
 		t.Fatalf("current %q live=%q", got.Body.String(), got.Header().Get("X-Agenthail-View-Live"))
 	}
+	for i := range views.MaxPerSession + 1 {
+		if _, err := f.d.views.Put(f.from.ID, fmt.Sprintf("other%d", i), "", 0, []byte("<p>x</p>")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := viewRequest(t, f, http.MethodPost, "/api/v1/session-view/call?sessionId="+session+"&name=scope&version=1", `{"op":"read","tool":"agenthail_whoami"}`); got.Code != http.StatusOK {
+		t.Fatalf("the pinned page's data call after its view was pruned: %d %q", got.Code, got.Body.String())
+	}
 	if got := page("&version=x"); got.Code != http.StatusBadRequest {
 		t.Fatalf("a bad version answered %d", got.Code)
+	}
+	if got := page("&version=1"); got.Code != http.StatusOK || got.Body.String() != "<p>v1</p>" {
+		t.Fatalf("pinned v1 after pruning %d %q", got.Code, got.Body.String())
 	}
 	if got := viewRequest(t, f, http.MethodPost, "/api/v1/session-view/pin?sessionId="+session, `{"name":"scope","version":1,"holder":"ask-1","unpin":true}`); got.Code != http.StatusOK {
 		t.Fatalf("unpin %d %q", got.Code, got.Body.String())

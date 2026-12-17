@@ -1010,8 +1010,11 @@ impl Client {
         Ok(crate::reply::parse(value["views"].clone())?)
     }
 
-    pub fn session_view_call(&self, session: &str, name: &str, body: &str) -> std::result::Result<String, String> {
-        let path = format!("/api/v1/session-view/call?sessionId={}&name={}", enc(session), enc(name));
+    pub fn session_view_call(&self, session: &str, name: &str, version: u64, body: &str) -> std::result::Result<String, String> {
+        let mut path = format!("/api/v1/session-view/call?sessionId={}&name={}", enc(session), enc(name));
+        if version > 0 {
+            path.push_str(&format!("&version={version}"));
+        }
         let request = self.timed(Duration::from_secs(30)).agent.post(&format!("{}{path}", self.base));
         match request.set("Authorization", &format!("Bearer {}", self.token)).set("Content-Type", "application/json").send_string(body) {
             Ok(response) => response.into_string().map_err(|e| body_failure(&e)),

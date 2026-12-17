@@ -265,7 +265,7 @@ pub fn pump(s: &mut App) -> bool {
         let out = s.views.done.0.clone();
         std::thread::spawn(move || {
             let result = client.session_view(&key.session, &key.name).and_then(|mut page| {
-                let saved = client.session_view_call(&key.session, &key.name, r#"{"op":"state"}"#)?;
+                let saved = client.session_view_call(&key.session, &key.name, 0, r#"{"op":"state"}"#)?;
                 let saved: serde_json::Value = serde_json::from_str(&saved).map_err(|e| format!("The view's state didn't read: {e}"))?;
                 (page.state, page.rev) = (saved["state"].to_string(), saved["rev"].as_i64().unwrap_or_default());
                 Ok(page)
@@ -317,9 +317,10 @@ fn messages(s: &mut App, key: &Key) -> bool {
                     reply(s, key, id, &Err("Not connected to Agenthail.".into()));
                     continue;
                 };
+                let version = s.views.pages.get(key).map(|p| p.shown_version).unwrap_or_default();
                 let (out, key) = (s.views.done.0.clone(), key.clone());
                 std::thread::spawn(move || {
-                    let result = client.session_view_call(&key.session, &key.name, &body);
+                    let result = client.session_view_call(&key.session, &key.name, version, &body);
                     let _ = out.send(Done::Reply(key, generation, id, result));
                 });
             }
@@ -347,7 +348,7 @@ fn start(s: &mut App, save: Save) {
     s.views.saves.entry((save.key.session.clone(), save.key.name.clone())).or_default().saving = true;
     let out = s.views.done.0.clone();
     std::thread::spawn(move || {
-        let result = client.session_view_call(&save.key.session, &save.key.name, &save.body);
+        let result = client.session_view_call(&save.key.session, &save.key.name, 0, &save.body);
         let _ = out.send(Done::Saved(save, result));
     });
 }

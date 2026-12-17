@@ -222,8 +222,8 @@ func (s *Store) SetState(session, name string, state json.RawMessage) (Saved, er
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	dir := s.dir(session)
-	if _, err := readMeta(dir, name); err != nil {
-		return Saved{}, err
+	if !has(dir, name) {
+		return Saved{}, ErrNotFound
 	}
 	earlier, err := readState(dir, name)
 	if err != nil {
@@ -295,16 +295,19 @@ func (s *Store) Pin(session, name string, version int, holder string) (View, err
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	dir := s.dir(session)
-	view, _, err := readPage(dir, kept(name, version))
-	if err != nil || version <= 0 {
-		current, html, currentErr := readPage(dir, name)
+	current, html, currentErr := readPage(dir, name)
+	if version <= 0 {
 		if currentErr != nil {
 			return View{}, currentErr
 		}
-		if version > 0 && current.Version != version {
+		version = current.Version
+	}
+	view, _, err := readPage(dir, kept(name, version))
+	if err != nil {
+		if currentErr != nil || current.Version != version {
 			return View{}, ErrNotFound
 		}
-		view, version = current, current.Version
+		view = current
 		if err := writePage(dir, kept(name, version), view, html); err != nil {
 			return View{}, err
 		}
@@ -341,24 +344,30 @@ func (s *Store) Unpin(session, name string, version int, holder string) error {
 	return writePins(dir, name, pins)
 }
 
-func (s *Store) MarkLive(session, name string) error {
+func (s *Store) MarkLive(session, name string, version int) error {
 	if !ValidName(name) {
 		return ErrNotFound
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	dir := s.dir(session)
-	view, err := readMeta(dir, name)
-	if err != nil || view.Live {
-		return err
-	}
-	view.Live = true
-	for _, file := range []string{name, kept(name, view.Version)} {
-		if file != name {
-			if _, err := os.Stat(filepath.Join(dir, file+".json")); err != nil {
-				continue
-			}
+	current, currentErr := readMeta(dir, name)
+	if version <= 0 {
+		if currentErr != nil {
+			return currentErr
 		}
+		version = current.Version
+	}
+	files := []string{kept(name, version)}
+	if currentErr == nil && current.Version == version {
+		files = append(files, name)
+	}
+	for _, file := range files {
+		view, err := readMeta(dir, file)
+		if err != nil || view.Live {
+			continue
+		}
+		view.Live = true
 		meta, err := json.Marshal(view)
 		if err != nil {
 			return err
@@ -368,6 +377,23 @@ func (s *Store) MarkLive(session, name string) error {
 		}
 	}
 	return nil
+}
+
+func (s *Store) Has(session, name string) bool {
+	if !ValidName(name) {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return has(s.dir(session), name)
+}
+
+func has(dir, name string) bool {
+	if _, err := readMeta(dir, name); err == nil {
+		return true
+	}
+	pins, err := readPins(dir, name)
+	return err == nil && len(pins) > 0
 }
 
 func kept(name string, version int) string {

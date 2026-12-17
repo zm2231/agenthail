@@ -92,8 +92,12 @@ so the session's own daemon keeps the copy; a decision that must outlive the
 session or its host copies the pinned version where it needs it.
 
 A view is `live` from the first `read` or `source` call its page makes, since
-it then shows data as it is now rather than as it was when shown. A new version
-starts not live. The page route answers it as `X-Agenthail-View-Live`, the
+it then shows data as it is now rather than as it was when shown. The app sends
+the version of the page making the call (`&version=` on the call route), so an
+older open or pinned page marks its own version, not the newest. A new version
+starts not live. A page's calls work while its view has a current page or any
+pinned version, so a pinned page keeps reading and saving after pruning, and
+pinning a version already kept never rewrites the copy. The page route answers it as `X-Agenthail-View-Live`, the
 list as `live`, and a pinned copy keeps the flag of its version.
 
 ## Data: what a page can read
