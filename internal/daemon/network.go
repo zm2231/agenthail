@@ -37,6 +37,7 @@ type networkState struct {
 	endpoint   func() (string, error)
 	addressOf  func(host string) (string, error)
 	beforePair func()
+	committing func()
 }
 
 type networkAttempt struct {
@@ -217,10 +218,26 @@ func (d *Daemon) dropNetworkHost(hostID string) {
 // leaveNetwork runs when another member removed this computer: every
 // pairing goes, without marking those computers removed for the others.
 func (d *Daemon) leaveNetwork() {
+	d.federation.lifecycle.Lock()
 	paired, err := d.Registry.ListHosts()
 	if err != nil {
+		d.federation.lifecycle.Unlock()
 		d.log.Printf("network: leaving: %s", err)
 		return
+	}
+	var cleanups []func()
+	for _, record := range paired {
+		after, err := d.unpairHostLocked(record.ID)
+		if err != nil {
+			d.log.Printf("network: removing %s: %s", record.Name, err)
+		}
+		if after != nil {
+			cleanups = append(cleanups, after)
+		}
+	}
+	d.federation.lifecycle.Unlock()
+	for _, after := range cleanups {
+		after()
 	}
 	for _, record := range paired {
 		d.dropNetworkHost(record.ID)
@@ -508,6 +525,9 @@ func (d *Daemon) pairNetworkHost(ctx context.Context, link hosts.PairingLink, ad
 	if !d.networkActive(identity.ID) || !d.networkActive(hostID) {
 		d.federation.lifecycle.Unlock()
 		return errors.New(d.discardPairing("left the network while pairing", version.HostName, token, link.Endpoint, address))
+	}
+	if d.network.committing != nil {
+		d.network.committing()
 	}
 	record, err := d.Registry.AddHost(registry.PairedHost{ID: version.HostID, Name: d.freeHostName(version.HostName, version.HostID), Endpoint: link.Endpoint, Address: address, Token: token})
 	if err != nil {

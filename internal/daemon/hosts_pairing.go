@@ -166,12 +166,21 @@ func (d *Daemon) joinedHere(record registry.PairedHost) {
 
 func (d *Daemon) unpairHost(record registry.PairedHost) error {
 	d.federation.lifecycle.Lock()
-	current, err := d.Registry.Host(record.ID)
-	if err != nil || current.ID != record.ID {
-		d.federation.lifecycle.Unlock()
-		return nil
+	after, err := d.unpairHostLocked(record.ID)
+	d.federation.lifecycle.Unlock()
+	if after != nil {
+		after()
 	}
-	record = current
+	return err
+}
+
+// unpairHostLocked removes the pairing while the caller holds
+// federation.lifecycle, and returns what to do once it is released.
+func (d *Daemon) unpairHostLocked(hostID string) (func(), error) {
+	record, err := d.Registry.Host(hostID)
+	if err != nil || record.ID != hostID {
+		return nil, nil
+	}
 	d.detachHostLocked(record.ID)
 	d.catalog.mu.Lock()
 	_, err = d.Registry.RemoveHost(record.ID)
@@ -184,19 +193,18 @@ func (d *Daemon) unpairHost(record registry.PairedHost) error {
 		if attachErr := d.attachHostLocked(record); attachErr != nil {
 			err = errors.Join(err, attachErr)
 		}
-		d.federation.lifecycle.Unlock()
-		return err
+		return nil, err
 	}
-	d.federation.lifecycle.Unlock()
-	if flushErr != nil {
-		d.logRuntimeError("host "+record.Name+" removal catalog", flushErr)
-	}
-	d.revokeRemoteDevice(record.Token, record.Endpoint, record.Address)
-	d.decisions.setPeer(record.ID, "")
-	d.forgetRemoteExtensions(record.ID)
-	d.network.mu.Lock()
-	delete(d.network.paired, record.ID)
-	d.network.mu.Unlock()
-	d.publishEvent("host.removed", record.ID, map[string]any{"id": record.ID, "name": record.Name})
-	return nil
+	return func() {
+		if flushErr != nil {
+			d.logRuntimeError("host "+record.Name+" removal catalog", flushErr)
+		}
+		d.revokeRemoteDevice(record.Token, record.Endpoint, record.Address)
+		d.decisions.setPeer(record.ID, "")
+		d.forgetRemoteExtensions(record.ID)
+		d.network.mu.Lock()
+		delete(d.network.paired, record.ID)
+		d.network.mu.Unlock()
+		d.publishEvent("host.removed", record.ID, map[string]any{"id": record.ID, "name": record.Name})
+	}, nil
 }
