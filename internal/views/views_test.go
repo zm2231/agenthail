@@ -103,6 +103,14 @@ func TestListsNewestFirstAndKeepsABoundedNumber(t *testing.T) {
 			t.Fatalf("pages imported while history is read pruned %s: %v", view.Name, err)
 		}
 	}
+	if _, err := store.Put("s", "after", "", 0, []byte("<p>z</p>")); err != nil {
+		t.Fatal(err)
+	}
+	for i := range MaxPerSession + 3 {
+		if _, _, err := store.Get("s", fmt.Sprintf("file%d", i)); err != nil {
+			t.Fatalf("a shown view pruned imported file%d: %v", i, err)
+		}
+	}
 	if err := store.Remove("s"); err != nil {
 		t.Fatal(err)
 	}

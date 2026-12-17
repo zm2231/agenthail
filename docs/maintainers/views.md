@@ -66,9 +66,9 @@ its path, size and modification time), with what the page saved in
 `<name>.state.json`. A session keeps its 64 most recently shown views. Pruning one leaves `<name>.gone` with its last
 version, so the name shown again counts on from there and an app still holding
 the old page takes the new one, and keeps its saved state. Files imported from
-visualize lines never prune, so reading a long history removes nothing; the
-file is read under the store's lock, so two reads at once can't store an older
-copy as the newer version.
+visualize lines neither prune nor count toward the 64, so reading a long
+history removes nothing; the file is opened and read under the store's lock,
+so two reads at once can't store an older copy as the newer version.
 
 | Route | What it does |
 |---|---|

@@ -61,20 +61,20 @@ func (d *Daemon) importVisualization(sessionID string, folders []folder, directi
 	if path != directive.Path || filepath.Ext(path) != ".html" {
 		return views.View{}, errors.New("the path is not a clean path to an .html file")
 	}
-	parent, err := filepath.EvalSymlinks(filepath.Dir(path))
-	if err != nil {
-		return views.View{}, errors.New("the file is not there")
-	}
-	file, refusal := openInFolders(folders, filepath.Join(parent, filepath.Base(path)))
-	if refusal != nil {
-		return views.View{}, errors.New(refusal.Message)
-	}
-	defer file.Close()
 	title := directive.Title
 	if title == "" {
 		title = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	}
 	return d.views.Import(sessionID, views.NameFor(path), title, path, func() ([]byte, error) {
+		parent, err := filepath.EvalSymlinks(filepath.Dir(path))
+		if err != nil {
+			return nil, errors.New("the file is not there")
+		}
+		file, refusal := openInFolders(folders, filepath.Join(parent, filepath.Base(path)))
+		if refusal != nil {
+			return nil, errors.New(refusal.Message)
+		}
+		defer file.Close()
 		return io.ReadAll(io.LimitReader(file, views.MaxBytes+1))
 	})
 }

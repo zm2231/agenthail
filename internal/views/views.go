@@ -317,10 +317,14 @@ func list(dir string) ([]View, error) {
 
 func (s *Store) prune(dir string) {
 	all, err := list(dir)
-	if err != nil || len(all) <= MaxPerSession {
+	if err != nil {
 		return
 	}
-	for _, view := range all[MaxPerSession:] {
+	shown := slices.DeleteFunc(all, func(v View) bool { return v.Source != "" })
+	if len(shown) <= MaxPerSession {
+		return
+	}
+	for _, view := range shown[MaxPerSession:] {
 		_ = writeAtomic(filepath.Join(dir, view.Name+".gone"), []byte(strconv.Itoa(view.Version)))
 		_ = os.Remove(filepath.Join(dir, view.Name+".json"))
 		_ = os.Remove(filepath.Join(dir, view.Name+".html"))
