@@ -24,7 +24,6 @@ const (
 	MaxTitleRunes = 120
 	MaxPerSession = 64
 	MaxStateBytes = 16 << 10
-	importSettle  = 2 * time.Second
 )
 
 var (
@@ -34,6 +33,7 @@ var (
 	ErrEmpty         = errors.New("a view needs HTML")
 	ErrStateTooLarge = fmt.Errorf("a view's state is at most %d bytes", MaxStateBytes)
 	ErrStateInvalid  = errors.New("a view's state is JSON")
+	ErrNameTaken     = errors.New("another page already has this view's name")
 	ErrViewportUnit  = errors.New("the page sizes something by the viewport's height (vh, svh, lvh or dvh); the frame grows to fit the page, so such a size grows the frame again and again. Use pixels, or let the content set its height")
 )
 
@@ -51,9 +51,7 @@ type View struct {
 	Bytes   int       `json:"bytes"`
 	Updated time.Time `json:"updated"`
 
-	Source         string    `json:"source,omitempty"`
-	SourceSize     int64     `json:"sourceSize,omitempty"`
-	SourceModified time.Time `json:"sourceModified,omitzero"`
+	Source string `json:"source,omitempty"`
 }
 
 type Store struct {
@@ -72,11 +70,11 @@ func ValidName(name string) bool {
 
 func NameFor(path string) string {
 	sum := sha256.Sum256([]byte(path))
-	tag := hex.EncodeToString(sum[:3])
+	tag := hex.EncodeToString(sum[:6])
 	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	name := strings.Trim(nameRun.ReplaceAllString(strings.ToLower(base), "-"), "-")
-	if len(name) > 57 {
-		name = strings.TrimRight(name[:57], "-")
+	if len(name) > 51 {
+		name = strings.TrimRight(name[:51], "-")
 	}
 	if name == "" {
 		name = "visual"
@@ -141,36 +139,26 @@ func (s *Store) Put(session, name, title string, height int, html []byte) (View,
 	return s.put(session, View{Name: name, Title: title, Height: height}, html)
 }
 
-func (s *Store) Import(session, name, title, path string, info os.FileInfo, read func() ([]byte, error)) (View, error) {
+func (s *Store) Import(session, name, title, path string, html []byte) (View, error) {
 	if !ValidName(name) {
 		return View{}, ErrInvalidName
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	dir, modified := s.dir(session), info.ModTime().UTC()
-	earlier, err := readMeta(dir, name)
-	same := err == nil && earlier.Source == path && earlier.Title == CleanTitle(title, name)
-	if same && earlier.SourceSize == info.Size() && earlier.SourceModified.Equal(modified) && s.now().Sub(modified) > importSettle {
-		return earlier, nil
-	}
-	html, err := read()
-	if err != nil {
-		return View{}, err
 	}
 	if err := Check(html); err != nil {
 		return View{}, err
 	}
-	if same {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	dir := s.dir(session)
+	earlier, err := readMeta(dir, name)
+	if err == nil && earlier.Source != path {
+		return View{}, ErrNameTaken
+	}
+	if err == nil && earlier.Title == CleanTitle(title, name) {
 		if kept, err := os.ReadFile(filepath.Join(dir, name+".html")); err == nil && bytes.Equal(kept, html) {
-			earlier.SourceSize, earlier.SourceModified = info.Size(), modified
-			meta, err := json.Marshal(earlier)
-			if err != nil {
-				return View{}, err
-			}
-			return earlier, writeAtomic(filepath.Join(dir, name+".json"), meta)
+			return earlier, nil
 		}
 	}
-	return s.put(session, View{Name: name, Title: title, Source: path, SourceSize: info.Size(), SourceModified: modified}, html)
+	return s.put(session, View{Name: name, Title: title, Source: path}, html)
 }
 
 func (s *Store) put(session string, view View, html []byte) (View, error) {

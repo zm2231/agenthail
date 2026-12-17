@@ -50,8 +50,6 @@ struct Page {
     generation: u64,
     state: State,
     messages: (Sender<String>, Receiver<String>),
-    saving: bool,
-    queued: Option<(u64, String)>,
 }
 
 impl Page {
@@ -69,8 +67,6 @@ impl Page {
             generation: 0,
             state: State::Loading,
             messages: crate::wake::channel(),
-            saving: false,
-            queued: None,
         }
     }
 }
@@ -78,7 +74,23 @@ impl Page {
 enum Done {
     Html(Key, u64, Result<feed::views::Page, String>),
     Reply(Key, u64, u64, Result<String, String>),
-    Saved(Key, u64, u64, Result<String, String>),
+    Saved(Save, Result<String, String>),
+}
+
+#[derive(Clone, Debug)]
+struct Save {
+    key: Key,
+    generation: u64,
+    id: u64,
+    body: String,
+    state: String,
+}
+
+#[derive(Default)]
+struct Saves {
+    saving: bool,
+    queued: Option<Save>,
+    saved: Option<String>,
 }
 
 pub struct Views {
@@ -86,13 +98,14 @@ pub struct Views {
     recent: Vec<Key>,
     live: HashSet<Key>,
     done: (Sender<Done>, Receiver<Done>),
+    saves: HashMap<(String, String), Saves>,
     issued: u64,
     pub rev: u64,
 }
 
 impl Default for Views {
     fn default() -> Views {
-        Views { pages: HashMap::new(), recent: Vec::new(), live: HashSet::new(), done: crate::wake::channel(), issued: 0, rev: 0 }
+        Views { pages: HashMap::new(), recent: Vec::new(), live: HashSet::new(), done: crate::wake::channel(), saves: HashMap::new(), issued: 0, rev: 0 }
     }
 }
 
@@ -109,7 +122,10 @@ impl Views {
                 page.fetching = None;
                 match result {
                     Ok(loaded) if page.loaded.as_ref().is_some_and(|old| old.version > loaded.version) => {}
-                    Ok(loaded) => {
+                    Ok(mut loaded) => {
+                        if let Some(saved) = self.saves.get(&(key.session.clone(), key.name.clone())).and_then(|v| v.saved.clone()) {
+                            loaded.state = saved;
+                        }
                         page.state = State::Ready;
                         page.loaded = Some(loaded);
                     }
@@ -118,10 +134,13 @@ impl Views {
                 None
             }
             Done::Reply(key, generation, id, result) => self.pages.get(&key).is_some_and(|p| p.generation == generation).then_some((key, id, result)),
-            Done::Saved(key, generation, id, result) => {
-                let page = self.pages.get_mut(&key)?;
-                page.saving = false;
-                (page.generation == generation).then_some((key, id, result))
+            Done::Saved(save, result) => {
+                let view = self.saves.entry((save.key.session.clone(), save.key.name.clone())).or_default();
+                view.saving = false;
+                if result.is_ok() {
+                    view.saved = Some(save.state.clone());
+                }
+                self.pages.get(&save.key).is_some_and(|p| p.generation == save.generation).then_some((save.key, save.id, result))
             }
         }
     }
@@ -231,16 +250,20 @@ pub fn pump(s: &mut App) -> bool {
     while let Ok(done) = s.views.done.1.try_recv() {
         changed = true;
         let saved = match &done {
-            Done::Saved(key, ..) => Some(key.clone()),
+            Done::Saved(save, Ok(_)) => Some((save.key.clone(), save.state.clone(), true)),
+            Done::Saved(save, Err(_)) => Some((save.key.clone(), save.state.clone(), false)),
             _ => None,
         };
         if let Some((key, id, result)) = s.views.settle(done) {
             reply(s, &key, id, &result);
         }
-        if let Some(key) = saved {
-            let next = s.views.pages.get_mut(&key).and_then(|p| p.queued.take());
-            if let Some((id, body)) = next {
-                save(s, &key, id, body);
+        if let Some((key, state, ok)) = saved {
+            let next = s.views.saves.get_mut(&(key.session.clone(), key.name.clone())).and_then(|v| v.queued.take());
+            if ok {
+                share_state(s, &key, &state, next.is_none());
+            }
+            if let Some(next) = next {
+                save(s, next);
             }
         }
     }
@@ -294,12 +317,12 @@ fn messages(s: &mut App, key: &Key) -> bool {
             }
             Some(Message::Call { id, body }) if saved_state(&body).is_some() => {
                 let state = saved_state(&body).unwrap_or_default();
-                share_state(s, key, &state);
-                let Some(page) = s.views.pages.get_mut(key) else { continue };
-                if !page.saving {
-                    save(s, key, id, body);
-                } else if let Some((superseded, _)) = page.queued.replace((id, body)) {
-                    reply(s, key, superseded, &Ok(r#"{"saved":true}"#.into()));
+                let next = Save { key: key.clone(), generation, id, body, state };
+                let view = s.views.saves.entry((key.session.clone(), key.name.clone())).or_default();
+                if !view.saving {
+                    save(s, next);
+                } else if let Some(superseded) = view.queued.replace(next) {
+                    reply_if_live(s, &superseded, &Ok(r#"{"saved":true}"#.into()));
                 }
             }
             Some(Message::Call { id, body }) => {
@@ -329,22 +352,26 @@ fn saved_state(body: &str) -> Option<String> {
     (value.get("op")?.as_str()? == "setState").then(|| value.get("state").cloned().unwrap_or(serde_json::Value::Null).to_string())
 }
 
-fn save(s: &mut App, key: &Key, id: u64, body: String) {
-    let Some(page) = s.views.pages.get_mut(key) else { return };
-    let generation = page.generation;
+fn save(s: &mut App, save: Save) {
     let Some(client) = s.client.clone() else {
-        reply(s, key, id, &Err("Not connected to Agenthail.".into()));
+        reply_if_live(s, &save, &Err("Not connected to Agenthail.".into()));
         return;
     };
-    page.saving = true;
-    let (out, key) = (s.views.done.0.clone(), key.clone());
+    s.views.saves.entry((save.key.session.clone(), save.key.name.clone())).or_default().saving = true;
+    let out = s.views.done.0.clone();
     std::thread::spawn(move || {
-        let result = client.session_view_call(&key.session, &key.name, &body);
-        let _ = out.send(Done::Saved(key, generation, id, result));
+        let result = client.session_view_call(&save.key.session, &save.key.name, &save.body);
+        let _ = out.send(Done::Saved(save, result));
     });
 }
 
-fn share_state(s: &mut App, from: &Key, state: &str) {
+fn reply_if_live(s: &mut App, save: &Save, result: &Result<String, String>) {
+    if s.views.pages.get(&save.key).is_some_and(|p| p.generation == save.generation) {
+        reply(s, &save.key, save.id, result);
+    }
+}
+
+fn share_state(s: &mut App, from: &Key, state: &str, push: bool) {
     let same: Vec<Key> = s.views.pages.keys().filter(|k| k.session == from.session && k.name == from.name).cloned().collect();
     for key in same {
         let Some(page) = s.views.pages.get_mut(&key) else { continue };
@@ -352,7 +379,8 @@ fn share_state(s: &mut App, from: &Key, state: &str) {
             loaded.state = state.to_string();
         }
         #[cfg(target_os = "macos")]
-        if key != *from
+        if push
+            && key != *from
             && let Some(view) = page.view.as_ref()
         {
             let _ = view.evaluate_script(&feed::views::state_script(state));
@@ -536,18 +564,32 @@ mod tests {
     }
 
     #[test]
-    fn a_save_ending_frees_the_page_for_the_next_and_answers_only_its_own_load() {
+    fn a_save_is_kept_for_its_view_and_wins_over_an_older_fetch() {
         let mut views = Views::default();
-        let key = Key::new("s", "board", Place::Inline);
+        let (inline, tab) = (Key::new("s", "board", Place::Inline), Key::new("s", "board", Place::Tab));
         let mut p = Page::new();
         p.generation = 5;
-        p.saving = true;
-        views.pages.insert(key.clone(), p);
-        assert_eq!(views.settle(Done::Saved(key.clone(), 5, 1, Ok("{}".into()))).map(|(_, id, _)| id), Some(1));
-        assert!(!views.pages[&key].saving);
-        views.pages.get_mut(&key).unwrap().saving = true;
-        assert!(views.settle(Done::Saved(key.clone(), 4, 2, Ok("{}".into()))).is_none(), "a reload drops the old page's answer");
-        assert!(!views.pages[&key].saving, "but the save is over");
+        views.pages.insert(inline.clone(), p);
+        views.saves.entry(("s".into(), "board".into())).or_default().saving = true;
+        let save = Save { key: inline.clone(), generation: 5, id: 1, body: String::new(), state: r#"{"n":2}"#.into() };
+        assert_eq!(views.settle(Done::Saved(save.clone(), Ok("{}".into()))).map(|(_, id, _)| id), Some(1));
+        let shared = &views.saves[&("s".to_string(), "board".to_string())];
+        assert!(!shared.saving && shared.saved.as_deref() == Some(r#"{"n":2}"#));
+        views.pages.remove(&inline);
+        assert!(views.settle(Done::Saved(Save { id: 2, ..save.clone() }, Ok("{}".into()))).is_none(), "a closed copy's save gets no answer");
+
+        let fetch = views.issue();
+        let mut t = Page::new();
+        t.fetching = Some(fetch);
+        views.pages.insert(tab.clone(), t);
+        let mut old = page(1);
+        old.state = r#"{"n":1}"#.into();
+        views.settle(Done::Html(tab.clone(), fetch, Ok(old)));
+        assert_eq!(views.pages[&tab].loaded.as_ref().map(|l| l.state.as_str()), Some(r#"{"n":2}"#), "a fetch that read before the save does not bring the old state back");
+
+        views.saves.entry(("s".into(), "board".into())).or_default().saving = true;
+        views.settle(Done::Saved(Save { state: r#"{"n":3}"#.into(), ..save }, Err("too large".into())));
+        assert_eq!(views.saves[&("s".to_string(), "board".to_string())].saved.as_deref(), Some(r#"{"n":2}"#), "a refused save is not taken as saved");
         assert_eq!(saved_state(r#"{"op":"setState","state":{"a":1}}"#).as_deref(), Some(r#"{"a":1}"#));
         assert_eq!(saved_state(r#"{"op":"setState"}"#).as_deref(), Some("null"));
         assert!(saved_state(r#"{"op":"read","tool":"x"}"#).is_none());

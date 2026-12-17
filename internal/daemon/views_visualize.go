@@ -63,7 +63,7 @@ func (d *Daemon) importVisualization(sessionID string, folders []folder, directi
 		return views.View{}, errors.New(refusal.Message)
 	}
 	defer file.Close()
-	info, err := file.Stat()
+	html, err := io.ReadAll(io.LimitReader(file, views.MaxBytes+1))
 	if err != nil {
 		return views.View{}, err
 	}
@@ -71,7 +71,5 @@ func (d *Daemon) importVisualization(sessionID string, folders []folder, directi
 	if title == "" {
 		title = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	}
-	return d.views.Import(sessionID, views.NameFor(path), title, path, info, func() ([]byte, error) {
-		return io.ReadAll(io.LimitReader(file, views.MaxBytes+1))
-	})
+	return d.views.Import(sessionID, views.NameFor(path), title, path, html)
 }

@@ -35,8 +35,9 @@ Codex's visualize skill writes a page to a file and puts a line
 `mode`) on its own in its final message. When the daemon presents an assistant
 message (`journalItemReader` and the provider history page), it takes each such
 line outside a code fence (`surface.VisualizeDirectives`), shows the file as a
-view named after it and its path (`views.NameFor`: the file's name and six hex
-characters of its path's hash, so two files of one name never share a view),
+view named after it and its path (`views.NameFor`: the file's name and twelve
+hex characters of its path's hash; a name another file already holds is
+refused),
 and lists the views on the item as `item.views`. The message's `shown` text
 leaves the lines out; its `text` keeps them, so an agent reading the transcript
 still sees what was shown. The Mac app draws the views after the shown text.
@@ -45,10 +46,9 @@ still sees what was shown. The Mac app draws the views after the shown text.
   folders, opened as `agenthail_view` opens a path (`openInFolders`). One that
   isn't, or that fails the page checks, adds a line to the shown text saying it
   couldn't be shown.
-- The file is read again when its size, modification time or title changed
-  since the last read, or when it was modified in the last two seconds
-  (`Store.Import`); otherwise presenting the message again costs a stat. Only
-  different content makes a new version.
+- The file is read each time the message is presented and compared with the
+  stored page (`Store.Import`); only different content or a new title makes a
+  new version.
 - Codex's page globals map onto the bridge: `window.openai.widgetState` and
   `setWidgetState` are the view's state, `sendFollowUpMessage({prompt})` is a
   follow-up, `openExternal({href})` opens a link. Its theme variables
@@ -103,9 +103,12 @@ the call with its own credential:
   call route), so it is there when the page loads again, in the transcript or
   a tab, and after the app restarts. The app reads it with the page and puts it
   in the document as `<script type="application/json" id="agenthail-state">`.
-  One page's saves go out one at a time and a newer one replaces a waiting
-  one, so the last save wins. A save also reaches the view's other open copy
-  (inline or tab) as `openai:set_globals` and `agenthail:state` events.
+  The app sends one view's saves one at a time, from any of its copies, and a
+  newer one replaces a waiting one, so the last save wins; the queue outlives a
+  copy being closed. Once a save is stored and none waits behind it, the
+  view's other open copies get it as `openai:set_globals` and
+  `agenthail:state` events, and a page loaded later starts from it even if its
+  fetch read the state before the save.
 - `agenthail.followUp(text)` puts a prompt in the person's composer for the
   view's session, ahead of anything they had typed, up to 8,000 characters. The
   person sends it, so a page never speaks for them.

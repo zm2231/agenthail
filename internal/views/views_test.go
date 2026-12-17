@@ -3,8 +3,6 @@ package views
 import (
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -88,61 +86,35 @@ func TestListsNewestFirstAndKeepsABoundedNumber(t *testing.T) {
 	}
 }
 
-func TestAFileIsNamedAfterItselfAndReadAgainOnlyWhenItChanges(t *testing.T) {
-	for path, want := range map[string]string{"/v/Latency by Route.html": "latency-by-route-", "/v/__.html": "visual-", "/v/" + strings.Repeat("a", 80) + ".html": strings.Repeat("a", 57) + "-"} {
-		if got := NameFor(path); !strings.HasPrefix(got, want) || len(got) != len(want)+6 || !ValidName(got) {
+func TestAFileIsNamedByItsPathAndANewVersionNeedsNewContent(t *testing.T) {
+	for path, want := range map[string]string{"/v/Latency by Route.html": "latency-by-route-", "/v/__.html": "visual-", "/v/" + strings.Repeat("a", 80) + ".html": strings.Repeat("a", 51) + "-"} {
+		if got := NameFor(path); !strings.HasPrefix(got, want) || len(got) != len(want)+12 || !ValidName(got) {
 			t.Errorf("NameFor(%q) = %q", path, got)
 		}
 	}
-	if NameFor("/a/report.html") == NameFor("/b/report.html") {
+	if NameFor("/tmp/4069/report.html") == NameFor("/tmp/4684/report.html") {
 		t.Error("two files of one name share a view")
 	}
 	store := New(t.TempDir())
-	now := time.Now().Add(time.Hour)
-	store.now = func() time.Time { return now }
-	page := filepath.Join(t.TempDir(), "p.html")
-	if err := os.WriteFile(page, []byte("<p>1</p>"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	reads := 0
-	load := func() View {
+	load := func(title, html string) View {
 		t.Helper()
-		info, err := os.Stat(page)
-		if err != nil {
-			t.Fatal(err)
-		}
-		view, err := store.Import("s", "p", "P", page, info, func() ([]byte, error) { reads++; return os.ReadFile(page) })
+		view, err := store.Import("s", "p", title, "/v/p.html", []byte(html))
 		if err != nil {
 			t.Fatal(err)
 		}
 		return view
 	}
-	if first, again := load(), load(); first.Version != 1 || again.Version != 1 || reads != 1 {
-		t.Fatalf("versions %d %d after %d reads", first.Version, again.Version, reads)
+	if first, again := load("P", "<p>1</p>"), load("P", "<p>1</p>"); first.Version != 1 || again.Version != 1 {
+		t.Fatalf("the same content made versions %d %d", first.Version, again.Version)
 	}
-	if err := os.WriteFile(page, []byte("<p>two</p>"), 0o600); err != nil {
-		t.Fatal(err)
+	if changed := load("P", "<p>2</p>"); changed.Version != 2 {
+		t.Fatalf("same-size new content kept version %d", changed.Version)
 	}
-	if changed := load(); changed.Version != 2 || reads != 2 {
-		t.Fatalf("version %d after %d reads", changed.Version, reads)
+	if retitled := load("Q", "<p>2</p>"); retitled.Version != 3 || retitled.Title != "Q" {
+		t.Fatalf("a new title: %+v", retitled)
 	}
-	info, _ := os.Stat(page)
-	now = info.ModTime().Add(time.Second)
-	if err := os.WriteFile(page, []byte("<p>2wo</p>"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chtimes(page, info.ModTime(), info.ModTime()); err != nil {
-		t.Fatal(err)
-	}
-	if fresh := load(); fresh.Version != 3 || reads != 3 {
-		t.Fatalf("a same-size rewrite within the settle time: version %d after %d reads", fresh.Version, reads)
-	}
-	if unchanged := load(); unchanged.Version != 3 || reads != 4 {
-		t.Fatalf("an unsettled file read again with the same content: version %d after %d reads", unchanged.Version, reads)
-	}
-	now = info.ModTime().Add(time.Minute)
-	if settled := load(); settled.Version != 3 || reads != 4 {
-		t.Fatalf("a settled file: version %d after %d reads", settled.Version, reads)
+	if _, err := store.Import("s", "p", "P", "/w/p.html", []byte("<p>other</p>")); !errors.Is(err, ErrNameTaken) {
+		t.Fatalf("another file took the view: %v", err)
 	}
 	if err := store.SetState("s", "p", []byte(`{"a":1}`)); err != nil {
 		t.Fatal(err)
