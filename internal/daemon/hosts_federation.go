@@ -248,8 +248,16 @@ func (d *Daemon) startFederation(ctx context.Context) {
 	d.federation.mu.Lock()
 	d.federation.ctx = ctx
 	d.federation.running = true
-	d.federation.wg.Add(2)
+	d.federation.wg.Add(3)
+	fillWake := make(chan struct{}, 1)
+	d.network.mu.Lock()
+	d.network.fillWake = fillWake
+	d.network.mu.Unlock()
 	d.federation.mu.Unlock()
+	go func() {
+		defer d.federation.wg.Done()
+		d.runNetworkFill(ctx, fillWake)
+	}()
 	go func() {
 		defer d.federation.wg.Done()
 		d.followHostDeliveries(ctx)

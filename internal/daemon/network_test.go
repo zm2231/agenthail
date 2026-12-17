@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"sort"
+	"sync"
 	"testing"
 	"time"
 
@@ -383,4 +384,40 @@ func TestASignedOutComputerLearnsOnlyItsOwnRemoval(t *testing.T) {
 	if got := deviceRequest(t, alpha, http.MethodGet, "/api/v1/network", record.Token, nil); got.Code != http.StatusUnauthorized {
 		t.Fatalf("a removed computer read the network: status=%d", got.Code)
 	}
+}
+
+func TestRemovingAComputerWhileTheNetworkIsPairingDoesNotHang(t *testing.T) {
+	nodes := networkNodes(t, "alpha", "bravo", "charlie")
+	alpha, bravo, charlie := nodes[0], nodes[1], nodes[2]
+	alpha.pair(t, bravo, "bravo")
+	awaitPaired(t, bravo, "alpha")
+	held, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	charlie.daemon.network.beforePair = func() {
+		once.Do(func() {
+			close(held)
+			<-release
+		})
+	}
+	charlie.pair(t, alpha, "alpha")
+	select {
+	case <-held:
+	case <-time.After(20 * time.Second):
+		t.Fatal("charlie never started pairing with bravo")
+	}
+
+	removed := make(chan int, 1)
+	go func() {
+		removed <- charlie.request(t, http.MethodDelete, "/api/v1/hosts", map[string]string{"host": "alpha"}).Code
+	}()
+	select {
+	case code := <-removed:
+		if code != http.StatusOK {
+			t.Fatalf("remove status=%d", code)
+		}
+	case <-time.After(10 * time.Second):
+		close(release)
+		t.Fatal("removing alpha hung while charlie was pairing with bravo")
+	}
+	close(release)
 }

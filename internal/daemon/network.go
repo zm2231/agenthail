@@ -31,10 +31,12 @@ type networkState struct {
 	paired   map[string][]string
 	attempts map[string]networkAttempt
 	removals sync.WaitGroup
+	fillWake chan struct{}
 	retryMin time.Duration
 	// endpoint and addressOf stand in for Tailscale in tests.
-	endpoint  func() (string, error)
-	addressOf func(host string) (string, error)
+	endpoint   func() (string, error)
+	addressOf  func(host string) (string, error)
+	beforePair func()
 }
 
 type networkAttempt struct {
@@ -259,11 +261,11 @@ func (d *Daemon) syncNetworkHost(ctx context.Context, host *pairedHost) {
 		return
 	}
 	var remote networkView
-	send := networkCall
+	send, members := networkCall, view.Members
 	if state, _ := host.status(); state == hostStateUnauthorized {
-		send = removedNetworkCall
+		send, members = removedNetworkCall, []registry.NetworkMember{}
 	}
-	if err := send(ctx, host.client, "/api/v1/network", map[string]any{"members": view.Members}, &remote); err != nil {
+	if err := send(ctx, host.client, "/api/v1/network", map[string]any{"members": members}, &remote); err != nil {
 		var status hosts.StatusError
 		if !errors.As(err, &status) || status.Code != "unknown_route" {
 			d.log.Printf("network sync with %s: %s", host.record.Name, err)
@@ -286,8 +288,26 @@ func (d *Daemon) syncNetworkHost(ctx context.Context, host *pairedHost) {
 		d.network.paired = map[string][]string{}
 	}
 	d.network.paired[host.record.ID] = remote.Paired
+	wake := d.network.fillWake
 	d.network.mu.Unlock()
-	d.fillNetwork(ctx)
+	select {
+	case wake <- struct{}{}:
+	default:
+	}
+}
+
+// runNetworkFill pairs with missing members outside every host's loops:
+// pairing takes federation.lifecycle, which a removal holds while it waits
+// for the removed host's loops to end.
+func (d *Daemon) runNetworkFill(ctx context.Context, wake <-chan struct{}) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-wake:
+			d.fillNetwork(ctx)
+		}
+	}
 }
 
 func removedNetworkCall(ctx context.Context, client *hosts.Client, _ string, request, answer any) error {
@@ -475,6 +495,9 @@ func (d *Daemon) pairNetworkHost(ctx context.Context, link hosts.PairingLink, ad
 	token, version, err := hosts.Pair(ctx, link, address, identity.Name, identity.ID, hosts.ClientOptions{RootCAs: d.federation.rootCAs, HostID: hostID})
 	if err != nil {
 		return err
+	}
+	if d.network.beforePair != nil {
+		d.network.beforePair()
 	}
 	d.federation.lifecycle.Lock()
 	if existing, err := d.Registry.Host(hostID); err == nil && existing.ID == hostID {
