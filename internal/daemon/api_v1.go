@@ -433,6 +433,10 @@ func (d *Daemon) apiPairHandler(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "The pairing request is invalid.")
 		return
 	}
+	if strings.TrimSpace(request.HostID) != "" {
+		d.federation.lifecycle.Lock()
+		defer d.federation.lifecycle.Unlock()
+	}
 	device, token, err := d.Registry.CompleteDevicePairing(request.Secret, request.Name, request.HostID)
 	if errors.Is(err, registry.ErrPairingExpired) {
 		writeAPIError(w, http.StatusGone, "pairing_expired", err.Error())

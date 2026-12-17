@@ -76,9 +76,9 @@ func (d *Daemon) addHostHandler(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusInternalServerError, "host_attach_failed", d.discardPairing(err.Error(), version.HostName, token, link.Endpoint, address))
 		return
 	}
+	d.joinedHere(record)
 	d.federation.lifecycle.Unlock()
 	d.publishEvent("host.paired", record.ID, map[string]any{"id": record.ID, "name": record.Name})
-	d.joinedHere(record)
 	writeDashboardJSON(w, http.StatusCreated, map[string]any{"host": hostView{PairedHost: record}})
 }
 
@@ -108,13 +108,13 @@ func (d *Daemon) repairHostLocked(w http.ResponseWriter, existing registry.Paire
 		writeAPIError(w, http.StatusInternalServerError, "host_attach_failed", d.discardPairing(err.Error(), existing.Name, token, endpoint, address))
 		return
 	}
+	d.joinedHere(record)
 	d.federation.lifecycle.Unlock()
 	view := hostView{PairedHost: record}
 	if err := d.revokeRemoteDevice(previous.Token, previous.Endpoint, previous.Address); err != nil {
 		view.Notice = hosts.Unrevoked("the token this host held before", record.Name, err)
 	}
 	d.publishEvent("host.paired", record.ID, map[string]any{"id": record.ID, "name": record.Name})
-	d.joinedHere(record)
 	writeDashboardJSON(w, http.StatusOK, map[string]any{"host": view, "repaired": true})
 }
 

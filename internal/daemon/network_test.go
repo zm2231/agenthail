@@ -559,3 +559,53 @@ func TestAPairingTheNetworkRemovedIsDroppedOnTheNextSyncIfTheFirstTryMissedIt(t 
 		return activeTokens(t, alpha, "bravo") == 0
 	})
 }
+
+func TestAStaleRemovalDoesNotUndoAPairingMadeAfterIt(t *testing.T) {
+	for _, self := range []bool{false, true} {
+		name := "of the other computer"
+		if self {
+			name = "of this computer"
+		}
+		t.Run(name, func(t *testing.T) {
+			nodes := networkNodes(t, "alpha", "bravo")
+			alpha, bravo := nodes[0], nodes[1]
+			alpha.pair(t, bravo, "bravo")
+			awaitPaired(t, bravo, "alpha")
+			bravo.cancel()
+			bravo.daemon.stopFederation()
+			bravo.gate.proxyDown.Store(true)
+			held, release := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			alpha.daemon.network.removing = func() {
+				once.Do(func() {
+					close(held)
+					<-release
+				})
+			}
+			subject, label := mustHostID(t, bravo), "bravo"
+			if self {
+				subject, label = mustHostID(t, alpha), "alpha"
+			}
+			removal := registry.NetworkMember{Subject: subject, Kind: registry.NetworkHost, Name: label, State: registry.NetworkRemoved, ChangedAt: time.Now().UnixNano(), ChangedBy: mustHostID(t, bravo)}
+			if _, err := alpha.reg.MergeNetworkMembers([]registry.NetworkMember{removal}); err != nil {
+				t.Fatal(err)
+			}
+			alpha.daemon.applyNetwork([]registry.NetworkMember{removal})
+			select {
+			case <-held:
+			case <-time.After(20 * time.Second):
+				t.Fatal("alpha never scheduled the removal")
+			}
+			alpha.daemon.markNetwork(subject, registry.NetworkHost, label, registry.NetworkJoined)
+			close(release)
+
+			time.Sleep(500 * time.Millisecond)
+			if got := pairedNames(t, alpha); !slices.Equal(got, []string{"bravo"}) {
+				t.Fatalf("alpha paired with %v; the stale removal undid the pairing", got)
+			}
+			if activeTokens(t, alpha, "bravo") == 0 {
+				t.Fatal("the stale removal signed bravo out of alpha")
+			}
+		})
+	}
+}

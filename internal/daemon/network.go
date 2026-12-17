@@ -38,6 +38,7 @@ type networkState struct {
 	addressOf  func(host string) (string, error)
 	beforePair func()
 	committing func()
+	removing   func()
 }
 
 type networkAttempt struct {
@@ -181,6 +182,9 @@ func (d *Daemon) applyNetwork(changed []registry.NetworkMember) {
 		case registry.NetworkHost:
 			subject := member.Subject
 			d.network.removals.Go(func() {
+				if d.network.removing != nil {
+					d.network.removing()
+				}
 				if subject == self {
 					d.leaveNetwork()
 					return
@@ -201,12 +205,22 @@ func (d *Daemon) applyNetwork(changed []registry.NetworkMember) {
 }
 
 func (d *Daemon) dropNetworkHost(hostID string) {
-	if err := d.unpairHost(registry.PairedHost{ID: hostID}); err != nil {
+	d.federation.lifecycle.Lock()
+	if d.networkActive(hostID) {
+		d.federation.lifecycle.Unlock()
+		return
+	}
+	after, err := d.unpairHostLocked(hostID)
+	if err != nil {
 		d.log.Printf("network: removing %s: %s", hostID, err)
 	}
 	revoked, err := d.Registry.RevokeHostDevices(hostID)
+	d.federation.lifecycle.Unlock()
 	if err != nil {
 		d.log.Printf("network: signing out %s: %s", hostID, err)
+	}
+	if after != nil {
+		after()
 	}
 	for _, device := range revoked {
 		d.publishEvent("device.revoked", device, map[string]string{"id": device})
@@ -217,6 +231,10 @@ func (d *Daemon) dropNetworkHost(hostID string) {
 // pairing goes, without marking those computers removed for the others.
 func (d *Daemon) leaveNetwork() {
 	d.federation.lifecycle.Lock()
+	if d.networkActive(d.hostIdentity().ID) {
+		d.federation.lifecycle.Unlock()
+		return
+	}
 	paired, err := d.Registry.ListHosts()
 	if err != nil {
 		d.federation.lifecycle.Unlock()
@@ -224,6 +242,7 @@ func (d *Daemon) leaveNetwork() {
 		return
 	}
 	var cleanups []func()
+	var revoked []string
 	for _, record := range paired {
 		after, err := d.unpairHostLocked(record.ID)
 		if err != nil {
@@ -232,13 +251,18 @@ func (d *Daemon) leaveNetwork() {
 		if after != nil {
 			cleanups = append(cleanups, after)
 		}
+		ids, err := d.Registry.RevokeHostDevices(record.ID)
+		if err != nil {
+			d.log.Printf("network: signing out %s: %s", record.Name, err)
+		}
+		revoked = append(revoked, ids...)
 	}
 	d.federation.lifecycle.Unlock()
 	for _, after := range cleanups {
 		after()
 	}
-	for _, record := range paired {
-		d.dropNetworkHost(record.ID)
+	for _, device := range revoked {
+		d.publishEvent("device.revoked", device, map[string]string{"id": device})
 	}
 }
 
