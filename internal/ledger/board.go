@@ -107,6 +107,7 @@ type Board struct {
 	workItems          map[string]*WorkItem
 	projectDefaultCuts int
 	phaseLabels        map[Phase]string
+	procedures         map[WorkType][]string
 	gates              gateState
 	reviews            reviewState
 	checks             checkState
@@ -134,6 +135,7 @@ func NewBoard() *Board {
 func (b *Board) reset() {
 	b.goals = map[string]*Goal{}
 	b.phaseLabels = map[Phase]string{}
+	b.procedures = map[WorkType][]string{}
 	b.asks = map[string]*Ask{}
 	b.clauses = map[string]*Clause{}
 	b.decisions = map[string]*Decision{}
@@ -267,6 +269,10 @@ func (b *Board) dispatch(event Event) error {
 		err = b.applyWorkQuestion(event)
 	case EventWorkQuestionRes:
 		err = b.applyWorkQuestionResolved(event)
+	case EventWorkScope:
+		err = b.applyWorkScope(event)
+	case EventWorkProcedure:
+		err = b.applyWorkProcedure(event)
 	}
 	return err
 }

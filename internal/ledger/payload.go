@@ -100,6 +100,7 @@ type WorkItemPayload struct {
 	WorkFields
 	ImportedFrom string       `json:"importedFrom,omitempty"`
 	History      *WorkHistory `json:"history,omitempty"`
+	Procedure    int          `json:"procedure,omitempty"`
 }
 
 type WorkItemStatePayload struct {

@@ -85,6 +85,11 @@ const ledgerHelp = `Intent ledger (agenthail ledger <command>; agenthail ledger 
                                  What the person reads first: what changed for them, how they see it,
                                  and what was checked live and how; the holder writes it, the lead
                                  can rewrite it with --as-lead once the item is in review
+  ledger scope <item_id> [--section "<name>=<text>"]... [--assumption "<claim> => <check>"]... [--kill "<claim> => <check>"]... [--drop <id>]... [--as-lead]
+                                 Write what a feature, ui-change, bug, research or model-run item needs
+                                 before it is submitted; ledger work <item_id> lists what is missing
+  ledger procedure --type <type> [--section <name>]... --as-lead
+                                 Sections every item of that type in this project also needs
   ledger approve <item_id>... [--utterance <id> | --as-lead] [--submit <n> | --submit <item_id>=<n>]... [--reason "..."]
   ledger reject <item_id> --reason "..." [--utterance <id> | --as-lead] [--submit <n>]
                                  Review submitted work: another session, the project's lead with

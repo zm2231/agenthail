@@ -46,10 +46,14 @@ func (b *Board) planWork(req WorkRequest, ids *idIssuer) (EventType, any, string
 		return b.planReviewPass(req)
 	case WorkBrief:
 		return b.planBrief(req)
+	case WorkScope:
+		return b.planWorkScope(req)
+	case WorkProcedure:
+		return b.planWorkProcedure(req)
 	}
 	transition, ok := workTransitions[req.Action]
 	if !ok {
-		return "", nil, "", refuse("unknown work action %q; use add, claim, block, unblock, park, unpark, submit, approve, reject, review-pass, brief, reopen, handoff, release, takeover, dep, undep, comment or log", req.Action)
+		return "", nil, "", refuse("unknown work action %q; use add, claim, block, unblock, park, unpark, scope, submit, approve, reject, review-pass, brief, reopen, handoff, release, takeover, dep, undep, comment or log", req.Action)
 	}
 	item := b.workItems[req.ItemID]
 	if item == nil {
@@ -94,6 +98,9 @@ func (b *Board) planWork(req WorkRequest, ids *idIssuer) (EventType, any, string
 	case WorkSubmit:
 		if item.Assignee != req.SessionID {
 			return "", nil, "", refuse("%s is claimed by %s; only its assignee submits it", item.ID, item.Assignee)
+		}
+		if missing := b.scopeMissing(item); len(missing) > 0 {
+			return "", nil, "", refuse("%s is a %s and is not scoped yet; it still needs %s. Write them with: agenthail ledger work scope %s", item.ID, item.Type, strings.Join(missing, "; "), item.ID)
 		}
 		if req.Brief != nil {
 			brief, err := req.Brief.normalized()
@@ -250,7 +257,7 @@ func (b *Board) planWorkAdd(req WorkRequest, ids *idIssuer) (EventType, any, str
 	if err != nil {
 		return "", nil, "", err
 	}
-	payload := WorkItemPayload{ItemID: id, ClauseID: req.ClauseID, Text: text, CreatedBy: req.SessionID, WorkFields: fields}
+	payload := WorkItemPayload{ItemID: id, ClauseID: req.ClauseID, Text: text, CreatedBy: req.SessionID, WorkFields: fields, Procedure: workProcedureVersion}
 	under := ""
 	if fields.Parent != "" {
 		under = ", a child of " + fields.Parent

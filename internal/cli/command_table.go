@@ -33,6 +33,8 @@ var ledgerWork = func() *command {
 		"reopen": reasonOnly, "restore": reasonOnly, "delete": reasonOnly, "close": reasonOnly,
 		"submit": submit, "review": submit,
 		"brief":       cmd("--changed= --see= --checked= --as-lead" + ledgerWriteFlags),
+		"scope":       cmd("--section=* --assumption=* --kill=* --drop=* --as-lead" + ledgerWriteFlags),
+		"procedure":   cmd("--type= --section=* --as-lead" + ledgerWriteFlags),
 		"approve":     cmd("--utterance= --as-lead --submit=* --reason=" + ledgerWriteFlags),
 		"reject":      cmd("--reason= --utterance= --as-lead --submit=*" + ledgerWriteFlags),
 		"review-pass": reasonOnly,

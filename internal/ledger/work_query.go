@@ -184,7 +184,7 @@ func (b *Board) QueryWork(q WorkQuery) ([]WorkItem, error) {
 	}
 	out := make([]WorkItem, len(kept))
 	for i, item := range kept {
-		out[i] = item.snapshot()
+		out[i] = b.view(item)
 	}
 	return out, nil
 }

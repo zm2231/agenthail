@@ -2,6 +2,8 @@ package cli
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/zm2231/agenthail/internal/ledger"
@@ -26,6 +28,22 @@ func (a *App) ledgerWorkShow(store *ledger.Store, w ledgerWriteArgs, id string) 
 	}
 	printWorkText("description", item.Description)
 	printWorkText("acceptance", item.Acceptance)
+	for _, name := range slices.Sorted(maps.Keys(item.Sections)) {
+		printWorkText(name, item.Sections[name])
+	}
+	for _, as := range item.Assumptions {
+		kill := ""
+		if as.Kill {
+			kill = ", kill"
+		}
+		fmt.Printf("assumption %s [%s%s]: %s\n  check: %s\n", as.ID, as.Status, kill, as.Claim, as.Check)
+	}
+	if len(item.ScopeMissing) > 0 {
+		fmt.Printf("not scoped yet; a %s still needs:\n", item.Type)
+		for _, m := range item.ScopeMissing {
+			fmt.Println("  " + m)
+		}
+	}
 	if c := ctx.Clause; c != nil {
 		printClauseRef("for", c)
 	} else {

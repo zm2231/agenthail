@@ -48,6 +48,8 @@ const (
 	EventWorkBrief       EventType = "work_item.brief"
 	EventWorkQuestion    EventType = "work_item.question"
 	EventWorkQuestionRes EventType = "work_item.question.resolved"
+	EventWorkScope       EventType = "work_item.scope"
+	EventWorkProcedure   EventType = "work_procedure"
 )
 
 const (
