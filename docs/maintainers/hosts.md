@@ -164,6 +164,13 @@ holds, without `host`.
 back only a pairing link for the asker, never an action, so the
 one-boundary rule for actions, reads and streams stays as it is.
 
+Membership changes merged from a peer are not taken under
+`federation.lifecycle`, since that merge runs in a host's loop and removal
+waits for those loops. So if one member removes a computer while another
+re-adds it at the same moment, the removal can win on some members even
+though the re-add came later. Pairing the computer again with
+`agenthail hosts add` settles it.
+
 A device joins the rest of the network by reading `GET /api/v1/network` with
 its token and calling `introduce` for each member it is not paired with. The
 first call gives the device its network id and adds it to the list. A browser
