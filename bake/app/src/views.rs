@@ -50,6 +50,8 @@ struct Page {
     generation: u64,
     state: State,
     messages: (Sender<String>, Receiver<String>),
+    saving: bool,
+    queued: Option<(u64, String)>,
 }
 
 impl Page {
@@ -67,6 +69,8 @@ impl Page {
             generation: 0,
             state: State::Loading,
             messages: crate::wake::channel(),
+            saving: false,
+            queued: None,
         }
     }
 }
@@ -74,6 +78,7 @@ impl Page {
 enum Done {
     Html(Key, u64, Result<feed::views::Page, String>),
     Reply(Key, u64, u64, Result<String, String>),
+    Saved(Key, u64, u64, Result<String, String>),
 }
 
 pub struct Views {
@@ -113,6 +118,11 @@ impl Views {
                 None
             }
             Done::Reply(key, generation, id, result) => self.pages.get(&key).is_some_and(|p| p.generation == generation).then_some((key, id, result)),
+            Done::Saved(key, generation, id, result) => {
+                let page = self.pages.get_mut(&key)?;
+                page.saving = false;
+                (page.generation == generation).then_some((key, id, result))
+            }
         }
     }
 
@@ -220,8 +230,18 @@ pub fn pump(s: &mut App) -> bool {
     }
     while let Ok(done) = s.views.done.1.try_recv() {
         changed = true;
+        let saved = match &done {
+            Done::Saved(key, ..) => Some(key.clone()),
+            _ => None,
+        };
         if let Some((key, id, result)) = s.views.settle(done) {
             reply(s, &key, id, &result);
+        }
+        if let Some(key) = saved {
+            let next = s.views.pages.get_mut(&key).and_then(|p| p.queued.take());
+            if let Some((id, body)) = next {
+                save(s, &key, id, body);
+            }
         }
     }
     let fetch: Vec<Key> = s
@@ -272,6 +292,16 @@ fn messages(s: &mut App, key: &Key) -> bool {
                     changed = true;
                 }
             }
+            Some(Message::Call { id, body }) if saved_state(&body).is_some() => {
+                let state = saved_state(&body).unwrap_or_default();
+                share_state(s, key, &state);
+                let Some(page) = s.views.pages.get_mut(key) else { continue };
+                if !page.saving {
+                    save(s, key, id, body);
+                } else if let Some((superseded, _)) = page.queued.replace((id, body)) {
+                    reply(s, key, superseded, &Ok(r#"{"saved":true}"#.into()));
+                }
+            }
             Some(Message::Call { id, body }) => {
                 let Some(client) = s.client.clone() else {
                     reply(s, key, id, &Err("Not connected to Agenthail.".into()));
@@ -292,6 +322,42 @@ fn messages(s: &mut App, key: &Key) -> bool {
         }
     }
     changed
+}
+
+fn saved_state(body: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(body).ok()?;
+    (value.get("op")?.as_str()? == "setState").then(|| value.get("state").cloned().unwrap_or(serde_json::Value::Null).to_string())
+}
+
+fn save(s: &mut App, key: &Key, id: u64, body: String) {
+    let Some(page) = s.views.pages.get_mut(key) else { return };
+    let generation = page.generation;
+    let Some(client) = s.client.clone() else {
+        reply(s, key, id, &Err("Not connected to Agenthail.".into()));
+        return;
+    };
+    page.saving = true;
+    let (out, key) = (s.views.done.0.clone(), key.clone());
+    std::thread::spawn(move || {
+        let result = client.session_view_call(&key.session, &key.name, &body);
+        let _ = out.send(Done::Saved(key, generation, id, result));
+    });
+}
+
+fn share_state(s: &mut App, from: &Key, state: &str) {
+    let same: Vec<Key> = s.views.pages.keys().filter(|k| k.session == from.session && k.name == from.name).cloned().collect();
+    for key in same {
+        let Some(page) = s.views.pages.get_mut(&key) else { continue };
+        if let Some(loaded) = page.loaded.as_mut() {
+            loaded.state = state.to_string();
+        }
+        #[cfg(target_os = "macos")]
+        if key != *from
+            && let Some(view) = page.view.as_ref()
+        {
+            let _ = view.evaluate_script(&feed::views::state_script(state));
+        }
+    }
 }
 
 pub fn style() -> String {
@@ -467,6 +533,24 @@ mod tests {
         assert_eq!(views.pages[&key].loaded.as_ref().map(|p| p.version), Some(2));
         let (_, id, result) = views.settle(Done::Reply(key.clone(), new_generation, 7, Ok("new".into()))).expect("the live page's reply");
         assert_eq!((id, result), (7, Ok("new".to_string())));
+    }
+
+    #[test]
+    fn a_save_ending_frees_the_page_for_the_next_and_answers_only_its_own_load() {
+        let mut views = Views::default();
+        let key = Key::new("s", "board", Place::Inline);
+        let mut p = Page::new();
+        p.generation = 5;
+        p.saving = true;
+        views.pages.insert(key.clone(), p);
+        assert_eq!(views.settle(Done::Saved(key.clone(), 5, 1, Ok("{}".into()))).map(|(_, id, _)| id), Some(1));
+        assert!(!views.pages[&key].saving);
+        views.pages.get_mut(&key).unwrap().saving = true;
+        assert!(views.settle(Done::Saved(key.clone(), 4, 2, Ok("{}".into()))).is_none(), "a reload drops the old page's answer");
+        assert!(!views.pages[&key].saving, "but the save is over");
+        assert_eq!(saved_state(r#"{"op":"setState","state":{"a":1}}"#).as_deref(), Some(r#"{"a":1}"#));
+        assert_eq!(saved_state(r#"{"op":"setState"}"#).as_deref(), Some("null"));
+        assert!(saved_state(r#"{"op":"read","tool":"x"}"#).is_none());
     }
 
     #[test]

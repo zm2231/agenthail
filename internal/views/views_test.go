@@ -89,12 +89,17 @@ func TestListsNewestFirstAndKeepsABoundedNumber(t *testing.T) {
 }
 
 func TestAFileIsNamedAfterItselfAndReadAgainOnlyWhenItChanges(t *testing.T) {
-	for path, want := range map[string]string{"/v/Latency by Route.html": "latency-by-route", "/v/__.html": "visual", "/v/" + strings.Repeat("a", 80) + ".html": strings.Repeat("a", 64)} {
-		if got := NameFor(path); got != want {
+	for path, want := range map[string]string{"/v/Latency by Route.html": "latency-by-route-", "/v/__.html": "visual-", "/v/" + strings.Repeat("a", 80) + ".html": strings.Repeat("a", 57) + "-"} {
+		if got := NameFor(path); !strings.HasPrefix(got, want) || len(got) != len(want)+6 || !ValidName(got) {
 			t.Errorf("NameFor(%q) = %q", path, got)
 		}
 	}
+	if NameFor("/a/report.html") == NameFor("/b/report.html") {
+		t.Error("two files of one name share a view")
+	}
 	store := New(t.TempDir())
+	now := time.Now().Add(time.Hour)
+	store.now = func() time.Time { return now }
 	page := filepath.Join(t.TempDir(), "p.html")
 	if err := os.WriteFile(page, []byte("<p>1</p>"), 0o600); err != nil {
 		t.Fatal(err)
@@ -120,6 +125,24 @@ func TestAFileIsNamedAfterItselfAndReadAgainOnlyWhenItChanges(t *testing.T) {
 	}
 	if changed := load(); changed.Version != 2 || reads != 2 {
 		t.Fatalf("version %d after %d reads", changed.Version, reads)
+	}
+	info, _ := os.Stat(page)
+	now = info.ModTime().Add(time.Second)
+	if err := os.WriteFile(page, []byte("<p>2wo</p>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(page, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if fresh := load(); fresh.Version != 3 || reads != 3 {
+		t.Fatalf("a same-size rewrite within the settle time: version %d after %d reads", fresh.Version, reads)
+	}
+	if unchanged := load(); unchanged.Version != 3 || reads != 4 {
+		t.Fatalf("an unsettled file read again with the same content: version %d after %d reads", unchanged.Version, reads)
+	}
+	now = info.ModTime().Add(time.Minute)
+	if settled := load(); settled.Version != 3 || reads != 4 {
+		t.Fatalf("a settled file: version %d after %d reads", settled.Version, reads)
 	}
 	if err := store.SetState("s", "p", []byte(`{"a":1}`)); err != nil {
 		t.Fatal(err)

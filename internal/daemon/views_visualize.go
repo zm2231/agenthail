@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"path/filepath"
+	"strings"
 
 	"github.com/zm2231/agenthail/internal/surface"
 	"github.com/zm2231/agenthail/internal/surface/codexsurface"
@@ -24,10 +25,7 @@ func (d *Daemon) withVisualizations(sessionID string, item surface.TimelineItem)
 		}
 		item.Views = append(item.Views, surface.ViewRef{Name: view.Name, Title: view.Title, Height: view.Height, Version: view.Version})
 	}
-	item.Text = text
-	if item.Shown != "" {
-		item.Shown = text
-	}
+	item.Shown = text
 	return item
 }
 
@@ -69,7 +67,11 @@ func (d *Daemon) importVisualization(sessionID string, folders []folder, directi
 	if err != nil {
 		return views.View{}, err
 	}
-	return d.views.Import(sessionID, views.NameFor(path), directive.Title, path, info, func() ([]byte, error) {
+	title := directive.Title
+	if title == "" {
+		title = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	}
+	return d.views.Import(sessionID, views.NameFor(path), title, path, info, func() ([]byte, error) {
 		return io.ReadAll(io.LimitReader(file, views.MaxBytes+1))
 	})
 }

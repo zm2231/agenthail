@@ -110,8 +110,9 @@ struct Wire {
 
 impl From<Wire> for Item {
     fn from(w: Wire) -> Item {
-        let shown = w.shown.filter(|s| !s.trim().is_empty());
-        let whole = shown.is_some() && w.kind == "event";
+        let views: Vec<ViewRef> = w.views.into_iter().filter(|v| !v.name.is_empty()).collect();
+        let shown = if views.is_empty() { w.shown.filter(|s| !s.trim().is_empty()) } else { Some(w.shown.unwrap_or_default()) };
+        let whole = shown.is_some() && (w.kind == "event" || !views.is_empty());
         Item {
             id: w.id,
             kind: w.kind,
@@ -129,7 +130,7 @@ impl From<Wire> for Item {
             attachment: w.attachment,
             files: w.files,
             view: w.view.filter(|v| !v.name.is_empty()),
-            views: w.views.into_iter().filter(|v| !v.name.is_empty()).collect(),
+            views,
         }
     }
 }

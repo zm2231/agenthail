@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/zm2231/agenthail/internal/surface"
+	"github.com/zm2231/agenthail/internal/views"
 )
 
 func viewRequest(t *testing.T, f askFixture, method, path string, body string) *httptest.ResponseRecorder {
@@ -239,14 +240,28 @@ func TestACodexVisualizeLineShowsItsFileAsAViewAndLeavesTheRestOfTheMessage(t *t
 		return f.d.withVisualizations(f.from.ID, surface.TimelineItem{Kind: "message", Role: "assistant", Text: "p95 doubled on /search.\n\nvisualize{\"path\":\"" + page + "\",\"title\":\"Latency\"}\nvisualize{\"path\":\"" + outside + "\"}"})
 	}
 	item := message()
-	if len(item.Views) != 1 || item.Views[0].Name != "latency-by-route" || item.Views[0].Title != "Latency" || item.Views[0].Version != 1 {
+	name := views.NameFor(page)
+	if len(item.Views) != 1 || !strings.HasPrefix(name, "latency-by-route-") || item.Views[0].Name != name || item.Views[0].Title != "Latency" || item.Views[0].Version != 1 {
 		t.Fatalf("views=%+v", item.Views)
 	}
-	if !strings.HasPrefix(item.Text, "p95 doubled on /search.\n\nCouldn't show secret.html: ") || strings.Contains(item.Text, "visualize{") {
-		t.Fatalf("text=%q", item.Text)
+	if !strings.HasPrefix(item.Shown, "p95 doubled on /search.\n\nCouldn't show secret.html: ") || strings.Contains(item.Shown, "visualize{") {
+		t.Fatalf("shown=%q", item.Shown)
+	}
+	if !strings.Contains(item.Text, "visualize{") || !strings.Contains(mcpItem(item).Text, "visualize{") {
+		t.Fatalf("an agent reading the transcript loses the visualize lines: %q", item.Text)
 	}
 	if again := message(); again.Views[0].Version != 1 {
 		t.Fatalf("reading the message again made version %d", again.Views[0].Version)
+	}
+	other := filepath.Join(codex, "visualizations", "elsewhere", "Latency_by-Route.html")
+	if err := os.MkdirAll(filepath.Dir(other), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(other, []byte(`<p>another</p>`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if elsewhere := f.d.withVisualizations(f.from.ID, surface.TimelineItem{Kind: "message", Role: "assistant", Text: "visualize{\"path\":\"" + other + "\"}"}); len(elsewhere.Views) != 1 || elsewhere.Views[0].Name == name {
+		t.Fatalf("a file of the same name elsewhere shares its view: %+v", elsewhere.Views)
 	}
 	if err := os.WriteFile(page, []byte(`<div id="r">p95 by hour</div>`), 0o600); err != nil {
 		t.Fatal(err)
@@ -254,7 +269,7 @@ func TestACodexVisualizeLineShowsItsFileAsAViewAndLeavesTheRestOfTheMessage(t *t
 	if changed := message(); changed.Views[0].Version != 2 {
 		t.Fatalf("a rewritten file kept version %d", changed.Views[0].Version)
 	}
-	served := viewRequest(t, f, http.MethodGet, "/api/v1/session-view?sessionId="+url.QueryEscape(f.from.ID)+"&name=latency-by-route", "")
+	served := viewRequest(t, f, http.MethodGet, "/api/v1/session-view?sessionId="+url.QueryEscape(f.from.ID)+"&name="+name, "")
 	if served.Code != http.StatusOK || served.Body.String() != `<div id="r">p95 by hour</div>` {
 		t.Fatalf("served %d %q", served.Code, served.Body.String())
 	}

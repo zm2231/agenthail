@@ -105,6 +105,11 @@ pub fn reply_script(id: u64, result: &Result<String, String>) -> String {
     }
 }
 
+pub fn state_script(state: &str) -> String {
+    let value = serde_json::from_str::<serde_json::Value>(state).unwrap_or(serde_json::Value::Null);
+    format!("window.__agenthailState&&window.__agenthailState({value})")
+}
+
 pub fn theme_script(style: &str) -> String {
     format!("(()=>{{const s=document.getElementById('agenthail-theme');if(s)s.textContent={};}})()", serde_json::Value::String(style.to_string()))
 }
@@ -144,6 +149,12 @@ pub const BRIDGE: &str = r#"(() => {
     state = value === undefined ? null : value;
     stateRead = true;
     return call({ op: "setState", state }).then(() => undefined);
+  };
+  window.__agenthailState = (value) => {
+    state = value;
+    stateRead = true;
+    window.dispatchEvent(new CustomEvent("openai:set_globals", { detail: { globals: { widgetState: value } } }));
+    window.dispatchEvent(new CustomEvent("agenthail:state", { detail: { state: value } }));
   };
   const followUp = (text) => {
     post({ t: "followUp", text: String(text) });

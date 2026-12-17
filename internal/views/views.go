@@ -2,6 +2,7 @@ package views
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -23,6 +24,7 @@ const (
 	MaxTitleRunes = 120
 	MaxPerSession = 64
 	MaxStateBytes = 16 << 10
+	importSettle  = 2 * time.Second
 )
 
 var (
@@ -69,15 +71,17 @@ func ValidName(name string) bool {
 }
 
 func NameFor(path string) string {
+	sum := sha256.Sum256([]byte(path))
+	tag := hex.EncodeToString(sum[:3])
 	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	name := strings.Trim(nameRun.ReplaceAllString(strings.ToLower(base), "-"), "-")
-	if len(name) > 64 {
-		name = strings.TrimRight(name[:64], "-")
+	if len(name) > 57 {
+		name = strings.TrimRight(name[:57], "-")
 	}
-	if !ValidName(name) {
-		return "visual"
+	if name == "" {
+		name = "visual"
 	}
-	return name
+	return name + "-" + tag
 }
 func Check(html []byte) error {
 	switch {
@@ -143,7 +147,10 @@ func (s *Store) Import(session, name, title, path string, info os.FileInfo, read
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if earlier, err := readMeta(s.dir(session), name); err == nil && earlier.Source == path && earlier.SourceSize == info.Size() && earlier.SourceModified.Equal(info.ModTime().UTC()) {
+	dir, modified := s.dir(session), info.ModTime().UTC()
+	earlier, err := readMeta(dir, name)
+	same := err == nil && earlier.Source == path && earlier.Title == CleanTitle(title, name)
+	if same && earlier.SourceSize == info.Size() && earlier.SourceModified.Equal(modified) && s.now().Sub(modified) > importSettle {
 		return earlier, nil
 	}
 	html, err := read()
@@ -153,7 +160,17 @@ func (s *Store) Import(session, name, title, path string, info os.FileInfo, read
 	if err := Check(html); err != nil {
 		return View{}, err
 	}
-	return s.put(session, View{Name: name, Title: title, Source: path, SourceSize: info.Size(), SourceModified: info.ModTime().UTC()}, html)
+	if same {
+		if kept, err := os.ReadFile(filepath.Join(dir, name+".html")); err == nil && bytes.Equal(kept, html) {
+			earlier.SourceSize, earlier.SourceModified = info.Size(), modified
+			meta, err := json.Marshal(earlier)
+			if err != nil {
+				return View{}, err
+			}
+			return earlier, writeAtomic(filepath.Join(dir, name+".json"), meta)
+		}
+	}
+	return s.put(session, View{Name: name, Title: title, Source: path, SourceSize: info.Size(), SourceModified: modified}, html)
 }
 
 func (s *Store) put(session string, view View, html []byte) (View, error) {
