@@ -53,6 +53,7 @@
 -- migration 2026-12-14-waits-remind-until-answered
 -- migration 2026-12-14-wakeups-scheduled-for-sessions
 -- migration 2026-12-15-claude-sessions-run-through-the-pool
+-- migration 2026-12-17-computers-form-one-network
 
 -- index action_receipts_updated
 CREATE INDEX action_receipts_updated ON action_receipts(updated_at) WHERE status='completed';
@@ -611,7 +612,8 @@ CREATE TABLE device_pairings (
 	consumed_at TEXT NOT NULL DEFAULT '',
 	device_id TEXT NOT NULL DEFAULT '',
 	cancelled_at TEXT NOT NULL DEFAULT '',
-	kind TEXT NOT NULL DEFAULT ''
+	kind TEXT NOT NULL DEFAULT '',
+	network_subject TEXT NOT NULL DEFAULT ''
 );
 
 -- table device_push_targets
@@ -882,6 +884,16 @@ CREATE TABLE move_dropped_relays (
 	PRIMARY KEY (move_id, relay_id)
 );
 
+-- table network_members
+CREATE TABLE network_members (
+	subject TEXT PRIMARY KEY,
+	kind TEXT NOT NULL,
+	name TEXT NOT NULL DEFAULT '',
+	state TEXT NOT NULL,
+	changed_at INTEGER NOT NULL,
+	changed_by TEXT NOT NULL
+);
+
 -- table notification_withdrawals
 CREATE TABLE notification_withdrawals (
 	ask_id TEXT PRIMARY KEY,
@@ -898,7 +910,8 @@ CREATE TABLE paired_devices (
 	created_at TEXT NOT NULL DEFAULT (datetime('now')),
 	last_seen_at TEXT NOT NULL DEFAULT '',
 	revoked_at TEXT NOT NULL DEFAULT '',
-	browser INTEGER NOT NULL DEFAULT 0
+	browser INTEGER NOT NULL DEFAULT 0,
+	network_id TEXT NOT NULL DEFAULT ''
 );
 
 -- table peer_host_keys

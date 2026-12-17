@@ -191,6 +191,7 @@ type Daemon struct {
 	identityMu               sync.RWMutex
 	identity                 registry.HostIdentity
 	federation               *federation
+	network                  networkState
 	remoteOnce               sync.Once
 	remote                   *remoteMCP
 	remoteIdle               time.Duration

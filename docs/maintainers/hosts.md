@@ -107,6 +107,68 @@ logs or CLI output. `agenthail hosts remove <host>` revokes the device on the
 remote, then drops the pairing, every mirrored session and the host's mirrored
 coordinators.
 
+## The network
+
+Paired hosts form one network. A host that pairs with any member ends up
+paired with every member, in both directions, and the phone and other devices
+can join every member through one. Each pairing is still direct, so a request
+crosses one host boundary as before and a host being down hides only its own
+sessions.
+
+Every daemon keeps the member list in `network_members`: one entry per host
+(its host id) and per device that joined through a member (`device:` plus the
+id the device's copies share, `paired_devices.network_id`). An entry is
+`member` or `removed`, with the time it changed and the host that changed it.
+Two copies merge entry by entry and the later change wins; equal times go to
+the higher host id, then to the removal. A change made here is stamped later
+than the entry it replaces, so a peer whose clock runs ahead cannot keep it.
+On start, a daemon adds itself and every host it is already paired with to its
+list unless the list already holds them, so hosts paired before the network
+existed form one.
+
+What changes an entry:
+
+- `agenthail hosts add` (or the Mac app's pairing) makes this host and the
+  paired host members, and so does a host redeeming a pairing link here.
+- `agenthail hosts remove` removes the host from the network. Every member
+  then drops its pairing with that host and signs out the tokens it held.
+- Signing out a device that has a network id removes it on every member.
+- When another member removed this host, it drops all its pairings.
+
+Each paired host has a network loop. When the host is connected, and every
+`networkSyncInterval` (30 s) or whenever this daemon's list changes, it posts
+its list to `POST /api/v1/network`, which only a paired host may call, and
+merges the answer. The answer also names the hosts the peer is paired with.
+A member that was off merges what it missed on its first sync. A peer from
+before the network answers `unknown_route`, and the loop leaves it alone.
+
+After each sync the daemon fills in the network:
+
+- A peer that is not paired back gets a one-time link from this host through
+  `POST /api/v1/network/offer`. The peer resolves the link's address on the
+  tailnet and pairs, and keeps the pairing only if the host it reaches is the
+  one that offered it.
+- For a member it is not paired with, the daemon asks a peer that is paired
+  with that member through `POST /api/v1/network/introduce`. The peer asks the
+  member for a link through `POST /api/v1/network/invite` and passes it back
+  with the member's endpoint and address, and the daemon pairs directly.
+
+A failed attempt is retried after a minute, doubling to 30 minutes. Invites
+are made only for active members, at a paired host's request. A host's link
+is bound to the host it was made for: `device_pairings.network_subject` holds
+that host id, and redeeming the link as any other host fails. A device's link
+carries its network id, which its new copy takes, and the scopes it already
+holds, without `host`.
+
+`introduce` is the one request a host passes on to a third host: it carries
+back only a pairing link for the asker, never an action, so the
+one-boundary rule for actions, reads and streams stays as it is.
+
+A device joins the rest of the network by reading `GET /api/v1/network` with
+its token and calling `introduce` for each member it is not paired with. The
+first call gives the device its network id and adds it to the list. A browser
+signed in with a login link does not join.
+
 ## Ownership and the mirror
 
 Sessions are keyed by their raw conversation id. `sessions.host_id` names the

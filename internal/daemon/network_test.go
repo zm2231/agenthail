@@ -1,0 +1,312 @@
+package daemon
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"sort"
+	"testing"
+	"time"
+
+	"github.com/zm2231/agenthail/internal/hosts"
+	"github.com/zm2231/agenthail/internal/registry"
+	"github.com/zm2231/agenthail/internal/testkit"
+)
+
+func networkNodes(t *testing.T, names ...string) []*federationNode {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	nodes := make([]*federationNode, 0, len(names))
+	for _, name := range names {
+		node := newFederationNode(t, name+"-session")
+		if response := node.request(t, http.MethodPut, "/api/v1/host", map[string]string{"name": name}); response.Code != http.StatusOK {
+			t.Fatalf("rename status=%d body=%s", response.Code, response.Body.String())
+		}
+		node.daemon.federation.networkSyncEvery = 50 * time.Millisecond
+		node.daemon.network.retryMin = 50 * time.Millisecond
+		node.daemon.network.addressOf = func(string) (string, error) { return "127.0.0.1", nil }
+		node.serve(t, nil)
+		nodes = append(nodes, node)
+	}
+	for _, node := range nodes {
+		node.daemon.network.endpoint = func() (string, error) { return node.endpoint(), nil }
+		node.start(t, testRoots(node.server))
+	}
+	return nodes
+}
+
+func pairedNames(t *testing.T, node *federationNode) []string {
+	t.Helper()
+	paired, err := node.reg.ListHosts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{}
+	for _, host := range paired {
+		names = append(names, host.Name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+func awaitPaired(t *testing.T, node *federationNode, want ...string) {
+	t.Helper()
+	sort.Strings(want)
+	identity, _ := node.reg.HostIdentity()
+	testkit.Eventually(t, identity.Name+" paired with "+join(want), 20*time.Second, func() bool {
+		return slices.Equal(pairedNames(t, node), want)
+	})
+}
+
+func join(names []string) string {
+	out := ""
+	for i, name := range names {
+		if i > 0 {
+			out += ", "
+		}
+		out += name
+	}
+	if out == "" {
+		return "nothing"
+	}
+	return out
+}
+
+func activeTokens(t *testing.T, node *federationNode, hostName string) int {
+	t.Helper()
+	active, _ := tokensFor(t, node, hostName)
+	return len(active)
+}
+
+func deviceRequest(t *testing.T, node *federationNode, method, target, token string, body any) *httptest.ResponseRecorder {
+	t.Helper()
+	encoded, _ := json.Marshal(body)
+	request := httptest.NewRequest(method, target, bytes.NewReader(encoded))
+	if token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
+	response := httptest.NewRecorder()
+	node.handler.ServeHTTP(response, request)
+	return response
+}
+
+func TestAComputerThatPairsWithOneMemberIsPairedWithEveryMember(t *testing.T) {
+	nodes := networkNodes(t, "alpha", "bravo", "charlie")
+	alpha, bravo, charlie := nodes[0], nodes[1], nodes[2]
+	alpha.pair(t, bravo, "bravo")
+	awaitPaired(t, bravo, "alpha")
+
+	charlie.pair(t, alpha, "alpha")
+
+	awaitPaired(t, alpha, "bravo", "charlie")
+	awaitPaired(t, bravo, "alpha", "charlie")
+	awaitPaired(t, charlie, "alpha", "bravo")
+	for _, node := range nodes {
+		members, err := node.reg.NetworkMembers()
+		if err != nil {
+			t.Fatal(err)
+		}
+		active := 0
+		for _, member := range members {
+			if member.Active() {
+				active++
+			}
+		}
+		if active != 3 {
+			t.Fatalf("members=%+v, want the three computers", members)
+		}
+	}
+}
+
+func TestTwoNetworksMergeWhenOneOfEachPairs(t *testing.T) {
+	nodes := networkNodes(t, "alpha", "bravo", "charlie", "delta")
+	alpha, bravo, charlie, delta := nodes[0], nodes[1], nodes[2], nodes[3]
+	alpha.pair(t, bravo, "bravo")
+	charlie.pair(t, delta, "delta")
+	awaitPaired(t, bravo, "alpha")
+	awaitPaired(t, delta, "charlie")
+
+	bravo.pair(t, charlie, "charlie")
+
+	awaitPaired(t, alpha, "bravo", "charlie", "delta")
+	awaitPaired(t, bravo, "alpha", "charlie", "delta")
+	awaitPaired(t, charlie, "alpha", "bravo", "delta")
+	awaitPaired(t, delta, "alpha", "bravo", "charlie")
+}
+
+func TestRemovingAComputerOnOneMemberRemovesItEverywhere(t *testing.T) {
+	nodes := networkNodes(t, "alpha", "bravo", "charlie")
+	alpha, bravo, charlie := nodes[0], nodes[1], nodes[2]
+	alpha.pair(t, bravo, "bravo")
+	charlie.pair(t, alpha, "alpha")
+	awaitPaired(t, bravo, "alpha", "charlie")
+	awaitPaired(t, charlie, "alpha", "bravo")
+
+	if response := alpha.request(t, http.MethodDelete, "/api/v1/hosts", map[string]string{"host": "charlie"}); response.Code != http.StatusOK {
+		t.Fatalf("remove status=%d body=%s", response.Code, response.Body.String())
+	}
+
+	awaitPaired(t, alpha, "bravo")
+	awaitPaired(t, bravo, "alpha")
+	testkit.Eventually(t, "charlie's tokens signed out on alpha and bravo", 20*time.Second, func() bool {
+		return activeTokens(t, alpha, "charlie") == 0 && activeTokens(t, bravo, "charlie") == 0
+	})
+	time.Sleep(300 * time.Millisecond)
+	if got := pairedNames(t, alpha); !slices.Equal(got, []string{"bravo"}) {
+		t.Fatalf("alpha paired with %v after the removal settled; the network paired charlie again", got)
+	}
+}
+
+func TestAMemberThatWasOffDuringARemovalAppliesItWhenItIsBack(t *testing.T) {
+	nodes := networkNodes(t, "alpha", "bravo", "charlie")
+	alpha, bravo, charlie := nodes[0], nodes[1], nodes[2]
+	alpha.pair(t, bravo, "bravo")
+	charlie.pair(t, alpha, "alpha")
+	awaitPaired(t, bravo, "alpha", "charlie")
+	awaitPaired(t, alpha, "bravo", "charlie")
+
+	bravo.cancel()
+	bravo.daemon.stopFederation()
+	if response := alpha.request(t, http.MethodDelete, "/api/v1/hosts", map[string]string{"host": "charlie"}); response.Code != http.StatusOK {
+		t.Fatalf("remove status=%d body=%s", response.Code, response.Body.String())
+	}
+	awaitPaired(t, alpha, "bravo")
+	if got := pairedNames(t, bravo); !slices.Equal(got, []string{"alpha", "charlie"}) {
+		t.Fatalf("bravo, while off, paired with %v", got)
+	}
+
+	bravo.start(t, testRoots(bravo.server))
+
+	awaitPaired(t, bravo, "alpha")
+	testkit.Eventually(t, "charlie's token signed out on bravo", 20*time.Second, func() bool {
+		return activeTokens(t, bravo, "charlie") == 0
+	})
+}
+
+func pairDevice(t *testing.T, node *federationNode, name string) string {
+	t.Helper()
+	pairing, err := node.reg.CreateDevicePairing(name, []string{"read", "control"}, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, token, err := node.reg.CompleteDevicePairing(pairing.Secret, name, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return token
+}
+
+func networkIDOf(t *testing.T, node *federationNode, name string) (string, bool) {
+	t.Helper()
+	devices, err := node.reg.ListDevices(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, device := range devices {
+		if device.Name == name {
+			return device.NetworkID, device.RevokedAt == ""
+		}
+	}
+	return "", false
+}
+
+func TestAPhoneJoinsEveryComputerThroughOneAndIsSignedOutEverywhereFromAny(t *testing.T) {
+	nodes := networkNodes(t, "alpha", "bravo")
+	alpha, bravo := nodes[0], nodes[1]
+	alpha.pair(t, bravo, "bravo")
+	awaitPaired(t, bravo, "alpha")
+	phone := pairDevice(t, alpha, "phone")
+
+	members := deviceRequest(t, alpha, http.MethodGet, "/api/v1/network", phone, nil)
+	if members.Code != http.StatusOK {
+		t.Fatalf("network status=%d body=%s", members.Code, members.Body.String())
+	}
+	var introduction networkIntroduction
+	bravoID, _ := bravo.reg.HostIdentity()
+	testkit.Eventually(t, "alpha introduces the phone to bravo", 20*time.Second, func() bool {
+		response := deviceRequest(t, alpha, http.MethodPost, "/api/v1/network/introduce", phone, map[string]string{"host": bravoID.ID})
+		return response.Code == http.StatusOK && json.Unmarshal(response.Body.Bytes(), &introduction) == nil
+	})
+	if introduction.Host.ID != bravoID.ID || introduction.Host.Address == "" || introduction.Host.Endpoint == "" {
+		t.Fatalf("introduction=%+v", introduction)
+	}
+	link, err := hosts.ParsePairingLink(introduction.PairingURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	redeemed := deviceRequest(t, bravo, http.MethodPost, "/api/v1/pair", "", map[string]string{"secret": link.Secret, "name": "phone"})
+	if redeemed.Code != http.StatusCreated {
+		t.Fatalf("pair on bravo status=%d body=%s", redeemed.Code, redeemed.Body.String())
+	}
+	var completed struct {
+		Device registry.Device `json:"device"`
+		Token  string          `json:"token"`
+	}
+	if err := json.Unmarshal(redeemed.Body.Bytes(), &completed); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(completed.Device.Scopes, []string{"control", "read"}) {
+		t.Fatalf("scopes on bravo=%v, want the phone's own", completed.Device.Scopes)
+	}
+	alphaCopy, _ := networkIDOf(t, alpha, "phone")
+	if alphaCopy == "" || completed.Device.NetworkID != alphaCopy {
+		t.Fatalf("network ids alpha=%q bravo=%q, want one shared id", alphaCopy, completed.Device.NetworkID)
+	}
+	if again := deviceRequest(t, bravo, http.MethodPost, "/api/v1/pair", "", map[string]string{"secret": link.Secret, "name": "phone"}); again.Code == http.StatusCreated {
+		t.Fatal("the link paired a second time")
+	}
+
+	if response := bravo.request(t, http.MethodDelete, "/api/v1/devices", map[string]string{"id": completed.Device.ID}); response.Code != http.StatusOK {
+		t.Fatalf("revoke status=%d body=%s", response.Code, response.Body.String())
+	}
+	testkit.Eventually(t, "the phone signed out on alpha", 20*time.Second, func() bool {
+		_, active := networkIDOf(t, alpha, "phone")
+		return !active
+	})
+	if response := deviceRequest(t, alpha, http.MethodGet, "/api/v1/network", phone, nil); response.Code != http.StatusUnauthorized {
+		t.Fatalf("revoked phone read the network: status=%d", response.Code)
+	}
+}
+
+func TestOnlyAMemberComputerGetsALinkMadeAndOnlyForAMember(t *testing.T) {
+	nodes := networkNodes(t, "alpha", "bravo")
+	alpha, bravo := nodes[0], nodes[1]
+	alpha.pair(t, bravo, "bravo")
+	awaitPaired(t, bravo, "alpha")
+	phone := pairDevice(t, bravo, "phone")
+	stranger := registry.NetworkMember{Subject: "h0123456789ab", Kind: registry.NetworkHost}
+
+	if response := deviceRequest(t, bravo, http.MethodPost, "/api/v1/network/invite", phone, networkInvite{Kind: registry.NetworkHost, Subject: stranger.Subject}); response.Code != http.StatusForbidden {
+		t.Fatalf("a phone asked bravo for a computer's link: status=%d body=%s", response.Code, response.Body.String())
+	}
+	bravoID, _ := bravo.reg.HostIdentity()
+	host, ok := alpha.daemon.connectedHost(bravoID.ID)
+	if !ok {
+		t.Fatal("alpha is not connected to bravo")
+	}
+	var answer map[string]any
+	err := networkCall(t.Context(), host.client, "/api/v1/network/invite", networkInvite{Kind: registry.NetworkHost, Subject: stranger.Subject, Name: "stranger"}, &answer)
+	if err == nil {
+		t.Fatalf("bravo made a link for a computer outside the network: %v", answer)
+	}
+	if response := deviceRequest(t, bravo, http.MethodPost, "/api/v1/network/offer", phone, map[string]string{"pairingUrl": "agenthail://pair?endpoint=https://example.com&secret=x"}); response.Code != http.StatusForbidden {
+		t.Fatalf("a phone offered bravo a pairing: status=%d", response.Code)
+	}
+}
+
+func TestAPairingMadeForOneComputerCannotBeRedeemedByAnother(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	node := newFederationNode(t)
+	pairing, err := node.reg.CreateNetworkPairing("bravo", networkHostScopes, time.Minute, "h0000000000b1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := node.reg.CompleteDevicePairing(pairing.Secret, "mallory", "h0000000000c1"); err == nil {
+		t.Fatal("another computer redeemed the pairing")
+	}
+	if _, _, err := node.reg.CompleteDevicePairing(pairing.Secret, "bravo", "h0000000000b1"); err != nil {
+		t.Fatalf("the named computer could not redeem it: %s", err)
+	}
+}

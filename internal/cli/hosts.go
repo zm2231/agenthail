@@ -29,6 +29,8 @@ const hostsUsage = `usage: agenthail hosts [list] [--json]
        agenthail hosts rotate-key [--revoke]
 
 Paired hosts are other Agenthail daemons, reached over Tailscale. Target their sessions as host::target.
+Paired hosts form one network: a host that pairs with any member is paired with every member, and
+remove takes the host out of the network on every member.
 rotate-key makes a new key for signing session handovers; --revoke also disowns what the old key signed.`
 
 type hostRef = targets.Host
@@ -594,6 +596,7 @@ func (a *App) cmdHosts(args []string) error {
 			fmt.Printf("paired %s (%s) again at %s; its sessions, held sends and ledger sync carry on\n", added.Host.Name, added.Host.ID, added.Host.Address)
 		} else {
 			fmt.Printf("paired %s (%s) at %s; target its sessions as %s::<target>\n", added.Host.Name, added.Host.ID, added.Host.Address, added.Host.Name)
+			fmt.Println("the other hosts in each network pair with each other in the next minute; 'agenthail hosts' lists them")
 		}
 		if added.Host.Notice != "" {
 			fmt.Println(added.Host.Notice)
@@ -606,7 +609,7 @@ func (a *App) cmdHosts(args []string) error {
 		if _, _, err := client.call(ctx, http.MethodDelete, "/api/v1/hosts", nil, map[string]string{"host": positional[0]}, nil); err != nil {
 			return fmt.Errorf("remove host: %w", err)
 		}
-		fmt.Printf("removed %s and its sessions from this host\n", positional[0])
+		fmt.Printf("removed %s and its sessions; every other host in the network removes it too\n", positional[0])
 		return nil
 	case "name":
 		var self struct {

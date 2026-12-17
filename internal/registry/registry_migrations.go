@@ -154,6 +154,12 @@ func migrateTx(tx *sql.Tx) error {
 	if err := ensureHostSigningKey(tx, time.Now()); err != nil {
 		return err
 	}
+	if err := ensureColumn(tx, "device_pairings", "network_subject", `TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+	if err := ensureColumn(tx, "paired_devices", "network_id", `TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
 	if err := ensureColumn(tx, "routes", "once_only", `INTEGER NOT NULL DEFAULT 0`); err != nil {
 		return err
 	}

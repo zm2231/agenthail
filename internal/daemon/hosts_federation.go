@@ -56,8 +56,9 @@ type federation struct {
 	downGrace time.Duration
 	// ledgerSyncEvery bounds how long a change on a project's owner waits to
 	// reach this host, which pulls it.
-	ledgerSyncEvery time.Duration
-	retryMin        time.Duration
+	ledgerSyncEvery  time.Duration
+	networkSyncEvery time.Duration
+	retryMin         time.Duration
 	// Set before the per-host loops start; they read it unlocked.
 	patience time.Duration
 }
@@ -81,6 +82,8 @@ type pairedHost struct {
 	// token on the host does not speak for this host.
 	tokenProblem string
 
+	networkWake chan struct{}
+
 	ledgerMu        sync.Mutex
 	ledgerWake      chan struct{}
 	ledgerConfirmed map[string]bool
@@ -94,7 +97,7 @@ type pairedHost struct {
 }
 
 func newFederation() *federation {
-	return &federation{hosts: map[string]*pairedHost{}, downGrace: hostDownGrace, ledgerSyncEvery: ledgerSyncInterval, retryMin: hostRetryMin, patience: hostDeliveryPatience}
+	return &federation{hosts: map[string]*pairedHost{}, downGrace: hostDownGrace, ledgerSyncEvery: ledgerSyncInterval, networkSyncEvery: networkSyncInterval, retryMin: hostRetryMin, patience: hostDeliveryPatience}
 }
 
 func (h *pairedHost) status() (string, string) {
@@ -257,6 +260,7 @@ func (d *Daemon) startFederation(ctx context.Context) {
 	}()
 	d.failInterruptedMoves()
 	d.resumeWaitingMoves()
+	d.seedNetwork()
 	paired, err := d.Registry.ListHosts()
 	if err != nil {
 		d.log.Printf("paired hosts: %s", err)
@@ -277,6 +281,7 @@ func (d *Daemon) stopFederation() {
 	}
 	d.federation.mu.Unlock()
 	d.federation.wg.Wait()
+	d.network.removals.Wait()
 	d.remoteExtensions.close()
 }
 
@@ -305,11 +310,16 @@ func (d *Daemon) attachHostLocked(record registry.PairedHost) error {
 		parent = context.Background()
 	}
 	ctx, cancel := context.WithCancel(parent)
-	host := &pairedHost{record: record, client: client, ctx: ctx, cancel: cancel, state: hostStateConnecting, wake: make(chan struct{}, 1), ledgerWake: make(chan struct{}, 1)}
+	host := &pairedHost{record: record, client: client, ctx: ctx, cancel: cancel, state: hostStateConnecting, wake: make(chan struct{}, 1), ledgerWake: make(chan struct{}, 1), networkWake: make(chan struct{}, 1)}
 	d.federation.hosts[record.ID] = host
 	if d.federation.running {
-		d.federation.wg.Add(3)
-		host.done.Add(3)
+		d.federation.wg.Add(4)
+		host.done.Add(4)
+		go func() {
+			defer d.federation.wg.Done()
+			defer host.done.Done()
+			d.runHostNetworkSync(ctx, host)
+		}()
 		go func() {
 			defer d.federation.wg.Done()
 			defer host.done.Done()
