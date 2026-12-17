@@ -105,7 +105,9 @@ the call with its own credential:
   a tab, and after the app restarts. The app reads it with the page and puts it
   in the document as `<script type="application/json" id="agenthail-state">`.
   Every save gets a revision (`{"saved":true,"rev":n}`; `op: "state"` answers
-  `{"state","rev"}`), later than any before it for that view. The app sends one
+  `{"state","rev"}`), later than any before it for that view. A view with no
+saved state answers the time it was last written as its revision, so a view
+pruned and shown again starts after every state the old one had. The app sends one
   view's saves one at a time, from any of its copies; a newer save replaces a
   waiting one, and every call it replaced gets the newer save's answer. The
   queue outlives a copy being closed. A save is optimistic in the page that made

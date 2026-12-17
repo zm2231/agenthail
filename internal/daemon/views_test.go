@@ -299,7 +299,7 @@ func TestAViewKeepsTheStateItsPageSaves(t *testing.T) {
 		}
 		return out
 	}
-	if fresh := read(); string(fresh.State) != "null" || fresh.Rev != 0 {
+	if fresh := read(); string(fresh.State) != "null" || fresh.Rev == 0 {
 		t.Fatalf("fresh state %+v", fresh)
 	}
 	stored := call("board", `{"op":"setState","state":{"modelContent":{"range":"7d"},"privateContent":{"tab":2}}}`)

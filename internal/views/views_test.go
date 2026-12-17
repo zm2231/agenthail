@@ -131,6 +131,9 @@ func TestAFileIsNamedByItsPathAndANewVersionNeedsNewContent(t *testing.T) {
 		t.Fatalf("state after removal %+v %v", state, err)
 	}
 	load("P", "<p>again</p>")
+	if made, err := store.State("s", "p"); err != nil || string(made.State) != "null" || made.Rev <= cleared.Rev {
+		t.Fatalf("a view made again starts after every state the old one had, so no copy keeps that: %+v after %d, %v", made, cleared.Rev, err)
+	}
 	if again, err := store.SetState("s", "p", []byte(`{"b":1}`)); err != nil || again.Rev <= cleared.Rev {
 		t.Fatalf("a view made again counts on from the old revisions: %d after %d, %v", again.Rev, cleared.Rev, err)
 	}

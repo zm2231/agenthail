@@ -226,7 +226,11 @@ func (s *Store) SetState(session, name string, state json.RawMessage) (Saved, er
 func readState(dir, name string) (Saved, error) {
 	data, err := os.ReadFile(filepath.Join(dir, name+".state.json"))
 	if errors.Is(err, os.ErrNotExist) {
-		return Saved{State: json.RawMessage("null")}, nil
+		saved := Saved{State: json.RawMessage("null")}
+		if view, err := readMeta(dir, name); err == nil {
+			saved.Rev = view.Updated.UnixNano()
+		}
+		return saved, nil
 	}
 	if err != nil {
 		return Saved{}, err
