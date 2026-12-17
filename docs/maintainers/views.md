@@ -62,7 +62,9 @@ still sees what was shown. The Mac app draws the views after the shown text.
 Views live in `~/.agenthail/views/<hex session id>/<name>.html` and
 `<name>.json` (title, height, version, bytes, updated, and for an imported file
 its path, size and modification time), with what the page saved in
-`<name>.state.json`. A session keeps its 64 most recently shown views.
+`<name>.state.json`. A session keeps its 64 most recently shown views; pruning one leaves `<name>.gone` with its last
+version, so the name shown again counts on from there and an app still holding
+the old page takes the new one.
 
 | Route | What it does |
 |---|---|

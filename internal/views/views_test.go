@@ -78,6 +78,9 @@ func TestListsNewestFirstAndKeepsABoundedNumber(t *testing.T) {
 	if _, _, err := store.Get("s", "v0"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("the oldest view is kept: %v", err)
 	}
+	if again, err := store.Put("s", "v0", "", 0, []byte("<p>y</p>")); err != nil || again.Version != 2 {
+		t.Fatalf("a pruned view shown again counts on from its old version, so an app holding that one takes the new page: %+v %v", again, err)
+	}
 	if err := store.Remove("s"); err != nil {
 		t.Fatal(err)
 	}

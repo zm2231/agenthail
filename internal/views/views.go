@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -169,6 +170,10 @@ func (s *Store) put(session string, view View, html []byte) (View, error) {
 	view.Title, view.Height, view.Version, view.Bytes, view.Updated = CleanTitle(view.Title, view.Name), ClampHeight(view.Height), 1, len(html), s.now().UTC()
 	if earlier, err := readMeta(dir, view.Name); err == nil {
 		view.Version = earlier.Version + 1
+	} else if gone, err := os.ReadFile(filepath.Join(dir, view.Name+".gone")); err == nil {
+		if last, err := strconv.Atoi(strings.TrimSpace(string(gone))); err == nil {
+			view.Version = last + 1
+		}
 	}
 	if err := writeAtomic(filepath.Join(dir, view.Name+".html"), html); err != nil {
 		return View{}, err
@@ -180,6 +185,7 @@ func (s *Store) put(session string, view View, html []byte) (View, error) {
 	if err := writeAtomic(filepath.Join(dir, view.Name+".json"), meta); err != nil {
 		return View{}, err
 	}
+	_ = os.Remove(filepath.Join(dir, view.Name+".gone"))
 	s.prune(dir)
 	return view, nil
 }
@@ -309,6 +315,7 @@ func (s *Store) prune(dir string) {
 		return
 	}
 	for _, view := range all[MaxPerSession:] {
+		_ = writeAtomic(filepath.Join(dir, view.Name+".gone"), []byte(strconv.Itoa(view.Version)))
 		_ = os.Remove(filepath.Join(dir, view.Name+".json"))
 		_ = os.Remove(filepath.Join(dir, view.Name+".html"))
 		_ = os.Remove(filepath.Join(dir, view.Name+".state.json"))
