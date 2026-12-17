@@ -14,12 +14,13 @@ pub struct Page {
     pub height: u32,
     pub html: String,
     pub state: String,
+    pub rev: i64,
 }
 
 impl Page {
     pub fn new(name: &str, title: &str, version: u64, height: u32, html: String) -> Page {
         let title = serde_json::from_str::<String>(title).unwrap_or_else(|_| title.to_string());
-        Page { name: name.to_string(), title: if title.trim().is_empty() { name.to_string() } else { title }, version, height, html, state: "null".into() }
+        Page { name: name.to_string(), title: if title.trim().is_empty() { name.to_string() } else { title }, version, height, html, state: "null".into(), rev: 0 }
     }
 }
 

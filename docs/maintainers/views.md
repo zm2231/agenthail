@@ -103,12 +103,15 @@ the call with its own credential:
   call route), so it is there when the page loads again, in the transcript or
   a tab, and after the app restarts. The app reads it with the page and puts it
   in the document as `<script type="application/json" id="agenthail-state">`.
-  The app sends one view's saves one at a time, from any of its copies, and a
-  newer one replaces a waiting one, so the last save wins; the queue outlives a
-  copy being closed. Once a save is stored and none waits behind it, the
-  view's other open copies get it as `openai:set_globals` and
-  `agenthail:state` events, and a page loaded later starts from it even if its
-  fetch read the state before the save.
+  Every save gets a revision (`{"saved":true,"rev":n}`; `op: "state"` answers
+  `{"state","rev"}`), later than any before it for that view. The app sends one
+  view's saves one at a time, from any of its copies; a newer save replaces a
+  waiting one, and every call it replaced gets the newer save's answer. The
+  queue outlives a copy being closed. When the queue is empty, every open copy
+  but the one holding the stored state gets the last stored state as
+  `openai:set_globals` and `agenthail:state` events, so a refused save leaves
+  no copy showing it. A page loads with the newer of what its fetch read and
+  the last save the app stored.
 - `agenthail.followUp(text)` puts a prompt in the person's composer for the
   view's session, ahead of anything they had typed, up to 8,000 characters. The
   person sends it, so a page never speaks for them.

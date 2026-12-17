@@ -112,7 +112,7 @@ impl From<Wire> for Item {
     fn from(w: Wire) -> Item {
         let views: Vec<ViewRef> = w.views.into_iter().filter(|v| !v.name.is_empty()).collect();
         let shown = if views.is_empty() { w.shown.filter(|s| !s.trim().is_empty()) } else { Some(w.shown.unwrap_or_default()) };
-        let whole = shown.is_some() && (w.kind == "event" || !views.is_empty());
+        let whole = shown.is_some() && w.kind == "event";
         Item {
             id: w.id,
             kind: w.kind,

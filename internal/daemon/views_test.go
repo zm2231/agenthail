@@ -286,14 +286,29 @@ func TestAViewKeepsTheStateItsPageSaves(t *testing.T) {
 	call := func(name, body string) *httptest.ResponseRecorder {
 		return viewRequest(t, f, http.MethodPost, "/api/v1/session-view/call?sessionId="+url.QueryEscape(f.from.ID)+"&name="+name, body)
 	}
-	if got := call("board", `{"op":"state"}`); got.Code != http.StatusOK || strings.TrimSpace(got.Body.String()) != "null" {
-		t.Fatalf("fresh state %d %q", got.Code, got.Body.String())
+	type saved struct {
+		State json.RawMessage `json:"state"`
+		Rev   int64           `json:"rev"`
 	}
-	if got := call("board", `{"op":"setState","state":{"modelContent":{"range":"7d"},"privateContent":{"tab":2}}}`); got.Code != http.StatusOK {
-		t.Fatalf("save %d %q", got.Code, got.Body.String())
+	read := func() saved {
+		t.Helper()
+		got := call("board", `{"op":"state"}`)
+		var out saved
+		if got.Code != http.StatusOK || json.Unmarshal(got.Body.Bytes(), &out) != nil {
+			t.Fatalf("state %d %q", got.Code, got.Body.String())
+		}
+		return out
 	}
-	if got := call("board", `{"op":"state"}`); got.Body.String() != `{"modelContent":{"range":"7d"},"privateContent":{"tab":2}}` {
-		t.Fatalf("saved state %q", got.Body.String())
+	if fresh := read(); string(fresh.State) != "null" || fresh.Rev != 0 {
+		t.Fatalf("fresh state %+v", fresh)
+	}
+	stored := call("board", `{"op":"setState","state":{"modelContent":{"range":"7d"},"privateContent":{"tab":2}}}`)
+	var answer saved
+	if stored.Code != http.StatusOK || json.Unmarshal(stored.Body.Bytes(), &answer) != nil || answer.Rev == 0 {
+		t.Fatalf("save %d %q", stored.Code, stored.Body.String())
+	}
+	if got := read(); string(got.State) != `{"modelContent":{"range":"7d"},"privateContent":{"tab":2}}` || got.Rev != answer.Rev {
+		t.Fatalf("saved state %+v", got)
 	}
 	if got := call("board", `{"op":"setState","state":"`+strings.Repeat("a", 17<<10)+`"}`); got.Code != http.StatusBadRequest {
 		t.Fatalf("an oversized state answered %d", got.Code)
@@ -304,7 +319,7 @@ func TestAViewKeepsTheStateItsPageSaves(t *testing.T) {
 	if got := call("board", `{"op":"setState","state":null}`); got.Code != http.StatusOK {
 		t.Fatalf("clear %d", got.Code)
 	}
-	if got := call("board", `{"op":"state"}`); strings.TrimSpace(got.Body.String()) != "null" {
-		t.Fatalf("cleared state %q", got.Body.String())
+	if got := read(); string(got.State) != "null" || got.Rev <= answer.Rev {
+		t.Fatalf("cleared state %+v", got)
 	}
 }

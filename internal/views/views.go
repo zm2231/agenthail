@@ -184,40 +184,61 @@ func (s *Store) put(session string, view View, html []byte) (View, error) {
 	return view, nil
 }
 
-func (s *Store) State(session, name string) (json.RawMessage, error) {
+type Saved struct {
+	State json.RawMessage `json:"state"`
+	Rev   int64           `json:"rev"`
+}
+
+func (s *Store) State(session, name string) (Saved, error) {
 	if !ValidName(name) {
-		return nil, ErrNotFound
+		return Saved{}, ErrNotFound
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	data, err := os.ReadFile(filepath.Join(s.dir(session), name+".state.json"))
-	if errors.Is(err, os.ErrNotExist) {
-		return json.RawMessage("null"), nil
-	}
-	return data, err
+	return readState(s.dir(session), name)
 }
 
-func (s *Store) SetState(session, name string, state json.RawMessage) error {
+func (s *Store) SetState(session, name string, state json.RawMessage) (Saved, error) {
 	if len(state) > MaxStateBytes {
-		return ErrStateTooLarge
+		return Saved{}, ErrStateTooLarge
 	}
 	if !json.Valid(state) {
-		return ErrStateInvalid
+		return Saved{}, ErrStateInvalid
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	dir := s.dir(session)
 	if _, err := readMeta(dir, name); err != nil {
-		return err
+		return Saved{}, err
 	}
-	path := filepath.Join(dir, name+".state.json")
-	if string(bytes.TrimSpace(state)) == "null" {
-		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		return nil
+	earlier, err := readState(dir, name)
+	if err != nil {
+		return Saved{}, err
 	}
-	return writeAtomic(path, state)
+	saved := Saved{State: state, Rev: max(earlier.Rev+1, s.now().UnixNano())}
+	data, err := json.Marshal(saved)
+	if err != nil {
+		return Saved{}, err
+	}
+	return saved, writeAtomic(filepath.Join(dir, name+".state.json"), data)
+}
+
+func readState(dir, name string) (Saved, error) {
+	data, err := os.ReadFile(filepath.Join(dir, name+".state.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return Saved{State: json.RawMessage("null")}, nil
+	}
+	if err != nil {
+		return Saved{}, err
+	}
+	var saved Saved
+	if err := json.Unmarshal(data, &saved); err != nil {
+		return Saved{}, err
+	}
+	if len(saved.State) == 0 {
+		saved.State = json.RawMessage("null")
+	}
+	return saved, nil
 }
 
 func (s *Store) Get(session, name string) (View, []byte, error) {

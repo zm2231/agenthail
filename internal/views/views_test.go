@@ -116,13 +116,22 @@ func TestAFileIsNamedByItsPathAndANewVersionNeedsNewContent(t *testing.T) {
 	if _, err := store.Import("s", "p", "P", "/w/p.html", []byte("<p>other</p>")); !errors.Is(err, ErrNameTaken) {
 		t.Fatalf("another file took the view: %v", err)
 	}
-	if err := store.SetState("s", "p", []byte(`{"a":1}`)); err != nil {
+	first, err := store.SetState("s", "p", []byte(`{"a":1}`))
+	if err != nil {
 		t.Fatal(err)
+	}
+	cleared, err := store.SetState("s", "p", []byte(`null`))
+	if err != nil || cleared.Rev <= first.Rev {
+		t.Fatalf("clearing: rev %d after %d, %v", cleared.Rev, first.Rev, err)
 	}
 	if err := store.Remove("s"); err != nil {
 		t.Fatal(err)
 	}
-	if state, err := store.State("s", "p"); err != nil || string(state) != "null" {
-		t.Fatalf("state after removal %q %v", state, err)
+	if state, err := store.State("s", "p"); err != nil || string(state.State) != "null" || state.Rev != 0 {
+		t.Fatalf("state after removal %+v %v", state, err)
+	}
+	load("P", "<p>again</p>")
+	if again, err := store.SetState("s", "p", []byte(`{"b":1}`)); err != nil || again.Rev <= cleared.Rev {
+		t.Fatalf("a view made again counts on from the old revisions: %d after %d, %v", again.Rev, cleared.Rev, err)
 	}
 }

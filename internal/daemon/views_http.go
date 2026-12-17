@@ -173,22 +173,19 @@ func (d *Daemon) viewSourceCall(w http.ResponseWriter, r *http.Request, call vie
 }
 
 func (d *Daemon) viewStateCall(w http.ResponseWriter, sessionID, name string) {
-	state, err := d.views.State(sessionID, name)
+	saved, err := d.views.State(sessionID, name)
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "view_state_unreadable", "Reading the view's state failed.")
 		return
 	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(state)
+	writeDashboardJSON(w, http.StatusOK, saved)
 }
 
 func (d *Daemon) viewSetStateCall(w http.ResponseWriter, sessionID, name string, state json.RawMessage) {
 	if len(state) == 0 {
 		state = json.RawMessage("null")
 	}
-	err := d.views.SetState(sessionID, name, state)
+	saved, err := d.views.SetState(sessionID, name, state)
 	switch {
 	case errors.Is(err, views.ErrStateTooLarge), errors.Is(err, views.ErrStateInvalid):
 		writeAPIError(w, http.StatusBadRequest, "view_state_invalid", err.Error()+".")
@@ -197,6 +194,6 @@ func (d *Daemon) viewSetStateCall(w http.ResponseWriter, sessionID, name string,
 	case err != nil:
 		writeAPIError(w, http.StatusInternalServerError, "view_state_unwritable", "Saving the view's state failed.")
 	default:
-		writeDashboardJSON(w, http.StatusOK, map[string]any{"saved": true})
+		writeDashboardJSON(w, http.StatusOK, map[string]any{"saved": true, "rev": saved.Rev})
 	}
 }
