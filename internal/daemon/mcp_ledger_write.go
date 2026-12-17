@@ -80,6 +80,13 @@ func (d *Daemon) mcpLedgerWrite(ctx context.Context, caller *mcpCaller, input mc
 		return nil, refusal
 	}
 	d.noticeAfter(ctx, caller, notice, nil)
+	if op == "question" {
+		var q ledger.Question
+		if json.Unmarshal(result, &q) == nil && q.Decides != "" {
+			d.pinDecisionViews(projectKey, q)
+			d.wakeLedgerAsks(projectKey)
+		}
+	}
 	if op == "work" {
 		result = withoutTimelines(result)
 	}

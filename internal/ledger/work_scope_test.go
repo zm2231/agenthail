@@ -48,6 +48,9 @@ func TestAModelRunCannotBeSubmittedUntilItsTypeIsScoped(t *testing.T) {
 	if len(item.ScopeMissing) != 0 || item.Assumptions[0].ID != "A1" || item.Assumptions[0].Status != ledger.AssumptionUnverified || !item.Assumptions[0].Kill {
 		t.Fatalf("item = %+v", item)
 	}
+	workRefused(t, s, ledger.WorkRequest{Action: ledger.WorkSubmit, ItemID: "widget-W1"}, "counts once the person adopts it")
+	capture(t, s, project, "claude-prompt:2", "yes, that's the case that matters")
+	attach(t, s, ledger.AttachRequest{UtteranceID: "claude-prompt:2", As: ledger.AsReacts, To: "widget-C2", Adopt: true})
 	work(t, s, ledger.WorkRequest{Action: ledger.WorkSubmit, ItemID: "widget-W1"})
 }
 
@@ -101,5 +104,19 @@ func TestPartsOfAScopedFeatureNeedNoScopingOfTheirOwn(t *testing.T) {
 	scopeAll(t, s, goal, "builder")
 	if item, _ := board(t, s).WorkItem(part); len(item.ScopeMissing) != 0 {
 		t.Fatalf("a part of a scoped feature is covered by it: %v", item.ScopeMissing)
+	}
+}
+
+func TestAnAssumptionIDIsNeverReusedAfterADrop(t *testing.T) {
+	s := newStore(t)
+	runAsk(t, s)
+	work(t, s, ledger.WorkRequest{Action: ledger.WorkAdd, ClauseID: "widget-C1", Text: "run", Fields: ledger.WorkFields{Type: ledger.WorkModelRun}})
+	work(t, s, ledger.WorkRequest{Action: ledger.WorkClaim, ItemID: "widget-W1"})
+	work(t, s, ledger.WorkRequest{Action: ledger.WorkScope, ItemID: "widget-W1", Scope: &ledger.ScopeWrite{Assumptions: []ledger.Assumption{{Claim: "one", Check: "c"}, {Claim: "two", Check: "c"}}}})
+	work(t, s, ledger.WorkRequest{Action: ledger.WorkScope, ItemID: "widget-W1", Scope: &ledger.ScopeWrite{Drop: []string{"A1"}}})
+	work(t, s, ledger.WorkRequest{Action: ledger.WorkScope, ItemID: "widget-W1", Scope: &ledger.ScopeWrite{Assumptions: []ledger.Assumption{{Claim: "three", Check: "c"}}}})
+	item, _ := board(t, s).WorkItem("widget-W1")
+	if len(item.Assumptions) != 2 || item.Assumptions[0].ID != "A2" || item.Assumptions[0].Claim != "two" || item.Assumptions[1].ID != "A3" {
+		t.Fatalf("assumptions = %+v", item.Assumptions)
 	}
 }

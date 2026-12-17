@@ -104,6 +104,15 @@ A question in the intent ledger (`agenthail ledger question`) is an ask of origi
 - A voice answer is the person's transcribed speech, so when the voice path answers ledger asks it must reach the ledger as a person capture, not as a session's words. The 403 is for agent sessions only.
 - At the deadline, a default that applies itself expires the ask (`state` `expired`), and the asking session gets one message naming the default. A default that would narrow the work, and an `outward` question, leave the ask open with the person; nothing is announced again.
 
+### Decisions
+
+`agenthail_ask` with `decides` records a decision in the project's ledger instead of an agent's ask (see [ledger decisions](../ledger.md#decisions)). It takes one question with its options and `recommended`, the work item it rests on (`item`, default the one held in progress), and `views`: names of views the conversation showed with `agenthail_view`. A name the conversation never showed is refused. The daemon pins each view at the version shown, with `decision:<project>:<question>@<revision>` as the holder, so later versions and pruning leave it readable.
+
+- Each revision is its own ask: the ref is `ledger:<project>:<question>@<revision>`, and a new revision withdraws the last one's ask. An answer to a withdrawn revision is stale (`409`); an answer names the revision its ask carries.
+- The ask goes to the asker's hearer first, the lead, which passes it on with `escalate`, comments, or, for a `routine` decision, decides it with `agenthail_ledger_write` op `question`, action `decide`. Only the person answers a person's decision; a session that tries is refused with a pointer to those three.
+- Options are numbered `1`, `2`, ...; the recommended option is the one whose label is the recommendation. A picked option is recorded as its label.
+- `revise` with the decision's id, `changed`, the comment ids it `answers` and any new question or views records the next revision. A dismissed decision withdraws its ask.
+
 ## Approvals
 
 An agent refused an action that is the person's (`detail.rule: person_only`, `detail.approvable: true`, [mcp.md](mcp.md#the-cli-from-an-agents-shell)) asks for it by sending the same request again with `askPerson: true` and a `reason`; the CLI does this when the command is run again with `--ask-person [--reason "..."]`. That raises an ask of origin `approval` on the asking session's row, routed to the person only (`approvals.go`, `person_actions.go`).

@@ -111,10 +111,12 @@ func TestADismissalKeepsItsReasonAndTheLeadDecidesOnlyRoutineQuestionsWithABasis
 	item := scopedRun(t, s)
 	feature := act(t, s, ledger.QuestionRequest{Decides: ledger.DecidesSpending, To: item, Text: "Run?", Recommendation: "run", Views: []ledger.ViewPin{methodView}})
 	actRefused(t, s, ledger.QuestionRequest{Action: ledger.QuestionDecide, QuestionID: feature.ID, SessionID: "lead", AsLead: true, Answer: "run", Reason: "r", Basis: []string{"b"}}, "the person's to decide")
-	actRefused(t, s, ledger.QuestionRequest{Action: ledger.QuestionDismiss, QuestionID: feature.ID, SessionID: "person"}, "needs the reason")
-	act(t, s, ledger.QuestionRequest{Action: ledger.QuestionDismiss, QuestionID: feature.ID, SessionID: "person", Reason: "the corpus changes next week"})
-	if got := question(t, s, feature.ID); got.State != ledger.QuestionDismissed || got.Dismissed == nil || got.Dismissed.Reason != "the corpus changes next week" {
-		t.Fatalf("dismissed = %+v", got)
+	actRefused(t, s, ledger.QuestionRequest{Action: ledger.QuestionDismiss, QuestionID: feature.ID, SessionID: "person", ByPerson: true}, "needs the reason")
+	actRefused(t, s, ledger.QuestionRequest{Action: ledger.QuestionDismiss, QuestionID: feature.ID, SessionID: "another-worker", Reason: "mine now"}, "dismissed by the person, its asker")
+	dismissed := act(t, s, ledger.QuestionRequest{Action: ledger.QuestionDismiss, QuestionID: feature.ID, SessionID: "person", ByPerson: true, Reason: "the corpus changes next week"})
+	got := question(t, s, feature.ID)
+	if got.State != ledger.QuestionDismissed || got.Dismissed == nil || got.Dismissed.Reason != "the corpus changes next week" || !got.Dismissed.At.Equal(dismissed.Dismissed.At) {
+		t.Fatalf("dismissed = %+v, answered with %+v", got, dismissed.Dismissed)
 	}
 
 	routine := act(t, s, ledger.QuestionRequest{Decides: ledger.DecidesRoutine, To: item, Text: "Which shard first?", Recommendation: "A",

@@ -218,22 +218,27 @@ func (s *Store) ActOnQuestion(req QuestionRequest, now time.Time) (Question, err
 	if err != nil {
 		return Question{}, err
 	}
-	event := Event{ProjectKey: req.ProjectKey, Type: typ, Payload: data, ActorSessionID: req.SessionID, CreatedAt: now.UTC()}
+	event := Event{ProjectKey: req.ProjectKey, Type: typ, Payload: data, ActorSessionID: req.SessionID, CreatedAt: now.UTC().Truncate(time.Second)}
 	if _, err := insertEvent(tx, `INSERT`, event); err != nil {
 		return Question{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return Question{}, err
 	}
-	after := *q
-	after.Revisions, after.Comments = slices.Clone(q.Revisions), slices.Clone(q.Comments)
+	after := q.clone()
+	at := event.CreatedAt
 	switch typ {
 	case EventQuestionRevised:
-		after.applyRevision(payload.(QuestionRevisedPayload).Revision)
+		r := payload.(QuestionRevisedPayload).Revision
+		r.At = at
+		after.applyRevision(r)
 	case EventQuestionComment:
-		after.Comments = append(after.Comments, payload.(QuestionCommentPayload).Comment)
+		c := payload.(QuestionCommentPayload).Comment
+		c.At = at
+		after.Comments = append(after.Comments, c)
 	case EventQuestionDismissed:
-		after.State = QuestionDismissed
+		p := payload.(QuestionDismissedPayload)
+		after.State, after.Dismissed = QuestionDismissed, &Dismissal{Reason: p.Reason, By: p.By, At: at}
 	case EventQuestionRes:
 		p := payload.(QuestionResolvedPayload)
 		after.State, after.Answer, after.AnsweredRevision, after.DecidedBy, after.Reason, after.Basis = QuestionAnswered, p.Answer, p.Revision, p.By, p.Reason, p.Basis
@@ -308,6 +313,9 @@ func planQuestionAction(req QuestionRequest, q *Question) (EventType, any, error
 		reason := strings.TrimSpace(req.Reason)
 		if reason == "" {
 			return "", nil, refuse("dismissing %s needs the reason; the asker is told it", q.ID)
+		}
+		if !req.ByPerson && req.SessionID != q.OwnerSessionID && !(req.AsLead && q.Decider == DecidedByLead) {
+			return "", nil, refuse("%s is dismissed by the person, its asker or, for a routine decision, the project's lead", q.ID)
 		}
 		return EventQuestionDismissed, QuestionDismissedPayload{QuestionID: q.ID, Reason: reason, By: req.SessionID}, nil
 	case QuestionDecide:
@@ -438,6 +446,35 @@ func (s *Store) askDecision(req QuestionRequest, now time.Time) (Question, error
 		return Question{}, err
 	}
 	q.Revision = 1
-	q.Revisions = []QuestionRevision{{Revision: 1, Text: q.Text, Recommendation: q.Recommendation, Options: q.Options, Views: q.Views, By: q.OwnerSessionID, At: now.UTC()}}
+	q.Revisions = []QuestionRevision{{Revision: 1, Text: q.Text, Recommendation: q.Recommendation, Options: q.Options, Views: q.Views, By: q.OwnerSessionID, At: now.UTC().Truncate(time.Second)}}
 	return q, tx.Commit()
+}
+
+func (q *Question) clone() Question {
+	c := *q
+	c.Options, c.Views, c.Basis = slices.Clone(q.Options), slices.Clone(q.Views), slices.Clone(q.Basis)
+	c.Revisions = make([]QuestionRevision, len(q.Revisions))
+	for i, r := range q.Revisions {
+		r.Options, r.Views, r.Answers = slices.Clone(r.Options), slices.Clone(r.Views), slices.Clone(r.Answers)
+		c.Revisions[i] = r
+	}
+	c.Comments = make([]QuestionNote, len(q.Comments))
+	for i, n := range q.Comments {
+		if n.View != nil {
+			v := *n.View
+			n.View = &v
+		}
+		c.Comments[i] = n
+	}
+	if q.Dismissed != nil {
+		d := *q.Dismissed
+		c.Dismissed = &d
+	}
+	if len(q.Revisions) == 0 {
+		c.Revisions = nil
+	}
+	if len(q.Comments) == 0 {
+		c.Comments = nil
+	}
+	return c
 }

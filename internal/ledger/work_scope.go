@@ -136,7 +136,7 @@ func (b *Board) planWorkScope(req WorkRequest) (EventType, any, string, error) {
 		}
 		sections[name] = text
 	}
-	next := len(item.Assumptions)
+	next := item.AssumptionSeq
 	var assumptions []Assumption
 	for _, a := range req.Scope.Assumptions {
 		a.Claim, a.Why, a.Check = strings.TrimSpace(a.Claim), strings.TrimSpace(a.Why), strings.TrimSpace(a.Check)
@@ -248,6 +248,10 @@ func (item *WorkItem) applyScope(p WorkScopePayload) {
 		} else {
 			item.Assumptions = append(item.Assumptions, a)
 		}
+		var n int
+		if _, err := fmt.Sscanf(a.ID, "A%d", &n); err == nil && n > item.AssumptionSeq {
+			item.AssumptionSeq = n
+		}
 	}
 	item.Assumptions = slices.DeleteFunc(item.Assumptions, func(a Assumption) bool { return slices.Contains(p.Drop, a.ID) })
 }
@@ -307,20 +311,28 @@ func (b *Board) scopeRequired(item *WorkItem) bool {
 }
 
 func (b *Board) scopeMissing(item *WorkItem) []string {
-	if !b.scopeRequired(item) || b.scopedByFeature(item, 0) {
-		return nil
-	}
-	return b.requiredMissing(item)
+	return b.missingScope(item, false)
 }
 
-func (b *Board) requiredMissing(item *WorkItem) []string {
+func (b *Board) submitMissing(item *WorkItem) []string {
+	return b.missingScope(item, true)
+}
+
+func (b *Board) missingScope(item *WorkItem, bound bool) []string {
+	if !b.scopeRequired(item) || b.scopedByFeature(item, bound, 0) {
+		return nil
+	}
+	return b.requiredMissing(item, bound)
+}
+
+func (b *Board) requiredMissing(item *WorkItem, bound bool) []string {
 	var ask *Ask
 	if c := b.clauses[item.ClauseID]; c != nil && c.State != StateRejected {
 		ask = b.asks[c.AskID]
 	}
 	var missing []string
 	for _, name := range b.requiredSections(item.Type) {
-		if !b.hasSection(item, ask, name) {
+		if !b.hasSection(item, ask, name, bound) {
 			label := sectionName[name]
 			if label == "" {
 				label = name
@@ -331,14 +343,15 @@ func (b *Board) requiredMissing(item *WorkItem) []string {
 	return missing
 }
 
-func (b *Board) hasSection(item *WorkItem, ask *Ask, name string) bool {
+func (b *Board) hasSection(item *WorkItem, ask *Ask, name string, bound bool) bool {
+	counts := func(c *Clause) bool { return !bound || c.Source != SourceProposed }
 	switch name {
 	case SectionPreserve:
-		return item.Sections[name] != "" || askHas(ask, func(c *Clause) bool { return c.Kind == ClauseKindPreserve })
+		return item.Sections[name] != "" || askHas(ask, func(c *Clause) bool { return c.Kind == ClauseKindPreserve && counts(c) })
 	case SectionExamples:
-		return item.Sections[name] != "" || askHas(ask, func(c *Clause) bool { return c.Kind == ClauseKindExample })
+		return item.Sections[name] != "" || askHas(ask, func(c *Clause) bool { return c.Kind == ClauseKindExample && counts(c) })
 	case SectionSplittingExample:
-		return item.Sections[name] != "" || askHas(ask, func(c *Clause) bool { return c.Kind == ClauseKindExample && len(c.Readings) >= 2 })
+		return item.Sections[name] != "" || askHas(ask, func(c *Clause) bool { return c.Kind == ClauseKindExample && len(c.Readings) >= 2 && counts(c) })
 	case SectionAssumptions:
 		return len(item.Assumptions) > 0
 	case SectionKillAssumption:
@@ -372,13 +385,13 @@ func (b *Board) view(item *WorkItem) WorkItem {
 	return out
 }
 
-func (b *Board) scopedByFeature(item *WorkItem, depth int) bool {
+func (b *Board) scopedByFeature(item *WorkItem, bound bool, depth int) bool {
 	parent := b.workItems[item.Parent]
 	if parent == nil || depth > 16 || !parent.isFeature() {
 		return false
 	}
-	if b.scopeRequired(parent) && len(b.requiredMissing(parent)) == 0 {
+	if b.scopeRequired(parent) && len(b.requiredMissing(parent, bound)) == 0 {
 		return true
 	}
-	return b.scopedByFeature(parent, depth+1)
+	return b.scopedByFeature(parent, bound, depth+1)
 }

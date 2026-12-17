@@ -66,6 +66,14 @@ func TestTheCachedBoardEqualsABoardRebuiltFromTheLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	attach(t, cached, ledger.AttachRequest{UtteranceID: "claude-prompt:2", As: ledger.AsExtends, To: "widget-A1", Clauses: []string{"excel export"}, Covers: checked.Cuts})
+	attach(t, cached, ledger.AttachRequest{UtteranceID: "claude-prompt:2", As: ledger.AsExample, To: "widget-A1", Clauses: []string{"export 3 rows"}, Expected: "a 3-row csv"})
+	run := work(t, cached, ledger.WorkRequest{Action: ledger.WorkAdd, ClauseID: "widget-C2", Text: "export run", Fields: ledger.WorkFields{Type: ledger.WorkModelRun}}).Item.ID
+	work(t, cached, ledger.WorkRequest{Action: ledger.WorkClaim, ItemID: run, SessionID: "worker"})
+	scopeAll(t, cached, run, "worker")
+	decision := act(t, cached, ledger.QuestionRequest{Decides: ledger.DecidesSpending, To: run, Text: "Run the export?", Recommendation: "run", Views: []ledger.ViewPin{methodView}})
+	note := act(t, cached, ledger.QuestionRequest{Action: ledger.QuestionComment, QuestionID: decision.ID, SessionID: "person", Comment: "which rows?", View: &methodView, Quote: "3 rows"})
+	act(t, cached, ledger.QuestionRequest{Action: ledger.QuestionRevise, QuestionID: decision.ID, Changed: "named the rows", Answers: []string{note.Comments[0].ID}})
+	act(t, cached, ledger.QuestionRequest{Action: ledger.QuestionDismiss, QuestionID: decision.ID, SessionID: "person", ByPerson: true, Reason: "not now"})
 	if _, err := cached.Attach(ledger.AttachRequest{ProjectKey: project, SessionID: "s1", UtteranceID: "claude-prompt:404", As: ledger.AsConversation}); err == nil {
 		t.Fatal("a refused attach was accepted")
 	}

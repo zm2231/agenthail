@@ -99,8 +99,8 @@ func (b *Board) planWork(req WorkRequest, ids *idIssuer) (EventType, any, string
 		if item.Assignee != req.SessionID {
 			return "", nil, "", refuse("%s is claimed by %s; only its assignee submits it", item.ID, item.Assignee)
 		}
-		if missing := b.scopeMissing(item); len(missing) > 0 {
-			return "", nil, "", refuse("%s is a %s and is not scoped yet; it still needs %s. Write them with: agenthail ledger work scope %s", item.ID, item.Type, strings.Join(missing, "; "), item.ID)
+		if missing := b.submitMissing(item); len(missing) > 0 {
+			return "", nil, "", refuse("%s is a %s and is not scoped yet; it still needs %s. Write them with: agenthail ledger work scope %s; a proposed example or preserve counts once the person adopts it", item.ID, item.Type, strings.Join(missing, "; "), item.ID)
 		}
 		if req.Brief != nil {
 			brief, err := req.Brief.normalized()

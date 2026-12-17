@@ -127,8 +127,8 @@ func (r *Registry) RaiseAsk(ask Ask, at time.Time) (Ask, error) {
 		ask.Deadline = time.UnixMilli(ask.Deadline.UnixMilli()).UTC()
 		deadline = ask.Deadline.UnixMilli()
 	}
-	_, err = r.db.Exec(`INSERT INTO asks(id,session_id,origin,title,questions_json,routed_to,routed_at_ms,route_json,state,created_at_ms,answerable,work_item,ledger_key,deadline_ms) VALUES(?,?,?,?,?,?,?,?,?,?,1,?,?,?)`,
-		ask.ID, ask.SessionID, ask.Origin, ask.Title, string(questions), ask.RoutedTo, at.UnixMilli(), string(route), AskOpen, at.UnixMilli(), ask.WorkItem, ask.LedgerKey, deadline)
+	_, err = r.db.Exec(`INSERT INTO asks(id,session_id,origin,title,questions_json,routed_to,routed_at_ms,route_json,state,created_at_ms,answerable,work_item,ledger_key,deadline_ms,ref) VALUES(?,?,?,?,?,?,?,?,?,?,1,?,?,?,?)`,
+		ask.ID, ask.SessionID, ask.Origin, ask.Title, string(questions), ask.RoutedTo, at.UnixMilli(), string(route), AskOpen, at.UnixMilli(), ask.WorkItem, ask.LedgerKey, deadline, ask.Ref)
 	if err != nil {
 		return Ask{}, err
 	}

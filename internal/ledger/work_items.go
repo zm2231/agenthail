@@ -71,33 +71,34 @@ type WorkItem struct {
 	ClauseID string `json:"clauseId,omitempty"`
 	Text     string `json:"text"`
 	WorkFields
-	ImportedFrom string            `json:"importedFrom,omitempty"`
-	State        WorkState         `json:"state"`
-	Assignee     string            `json:"assignee,omitempty"`
-	DoneBy       string            `json:"doneBy,omitempty"`
-	CreatedBy    string            `json:"createdBy"`
-	CreatedAt    time.Time         `json:"createdAt"`
-	Reason       string            `json:"reason,omitempty"`
-	Reviewer     string            `json:"reviewer,omitempty"`
-	ReviewedFor  string            `json:"reviewedFor,omitempty"`
-	DependsOn    []string          `json:"dependsOn,omitempty"`
-	Children     []string          `json:"children,omitempty"`
-	Handoff      *Handoff          `json:"handoff,omitempty"`
-	Park         *Park             `json:"park,omitempty"`
-	Timeline     []WorkEntry       `json:"timeline,omitempty"`
-	Phase        Phase             `json:"phase,omitempty"`
-	PhaseSince   time.Time         `json:"phaseSince,omitzero"`
-	Proof        []ProofStep       `json:"proof,omitempty"`
-	ReviewPass   *ReviewPass       `json:"reviewPass,omitempty"`
-	Brief        *Brief            `json:"brief,omitempty"`
-	Questions    []ItemQuestion    `json:"questions,omitempty"`
-	Procedure    int               `json:"procedure,omitempty"`
-	Sections     map[string]string `json:"sections,omitempty"`
-	Assumptions  []Assumption      `json:"assumptions,omitempty"`
-	ScopeMissing []string          `json:"scopeMissing,omitempty"`
-	Submit       int               `json:"submit,omitempty"`
-	proofIssued  int
-	round        int
+	ImportedFrom  string            `json:"importedFrom,omitempty"`
+	State         WorkState         `json:"state"`
+	Assignee      string            `json:"assignee,omitempty"`
+	DoneBy        string            `json:"doneBy,omitempty"`
+	CreatedBy     string            `json:"createdBy"`
+	CreatedAt     time.Time         `json:"createdAt"`
+	Reason        string            `json:"reason,omitempty"`
+	Reviewer      string            `json:"reviewer,omitempty"`
+	ReviewedFor   string            `json:"reviewedFor,omitempty"`
+	DependsOn     []string          `json:"dependsOn,omitempty"`
+	Children      []string          `json:"children,omitempty"`
+	Handoff       *Handoff          `json:"handoff,omitempty"`
+	Park          *Park             `json:"park,omitempty"`
+	Timeline      []WorkEntry       `json:"timeline,omitempty"`
+	Phase         Phase             `json:"phase,omitempty"`
+	PhaseSince    time.Time         `json:"phaseSince,omitzero"`
+	Proof         []ProofStep       `json:"proof,omitempty"`
+	ReviewPass    *ReviewPass       `json:"reviewPass,omitempty"`
+	Brief         *Brief            `json:"brief,omitempty"`
+	Questions     []ItemQuestion    `json:"questions,omitempty"`
+	Procedure     int               `json:"procedure,omitempty"`
+	Sections      map[string]string `json:"sections,omitempty"`
+	Assumptions   []Assumption      `json:"assumptions,omitempty"`
+	AssumptionSeq int               `json:"assumptionSeq,omitempty"`
+	ScopeMissing  []string          `json:"scopeMissing,omitempty"`
+	Submit        int               `json:"submit,omitempty"`
+	proofIssued   int
+	round         int
 }
 
 type WorkRequest struct {

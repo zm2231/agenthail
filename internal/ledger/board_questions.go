@@ -2,7 +2,6 @@ package ledger
 
 import (
 	"encoding/json"
-	"slices"
 	"time"
 )
 
@@ -59,9 +58,9 @@ type TargetCut struct {
 	Target string `json:"target"`
 }
 
-func (b *Board) applyQuestion(data []byte) error {
+func (b *Board) applyQuestion(event Event) error {
 	var p QuestionPayload
-	if err := json.Unmarshal(data, &p); err != nil {
+	if err := json.Unmarshal(event.Payload, &p); err != nil {
 		return err
 	}
 	b.questions[p.QuestionID] = &Question{
@@ -73,7 +72,7 @@ func (b *Board) applyQuestion(data []byte) error {
 	if p.Decides != "" {
 		q := b.questions[p.QuestionID]
 		q.Revision = 1
-		q.Revisions = []QuestionRevision{{Revision: 1, Text: p.Text, Recommendation: p.Recommendation, Options: p.Options, Views: p.Views, By: p.OwnerSessionID}}
+		q.Revisions = []QuestionRevision{{Revision: 1, Text: p.Text, Recommendation: p.Recommendation, Options: p.Options, Views: p.Views, By: p.OwnerSessionID, At: event.CreatedAt}}
 	}
 	return nil
 }
@@ -146,9 +145,7 @@ func (b *Board) Questions() []Question {
 	defer b.mu.RUnlock()
 	out := make([]Question, 0, len(b.questions))
 	for _, q := range b.questions {
-		c := *q
-		c.Options, c.Views, c.Revisions, c.Comments, c.Basis = slices.Clone(q.Options), slices.Clone(q.Views), slices.Clone(q.Revisions), slices.Clone(q.Comments), slices.Clone(q.Basis)
-		out = append(out, c)
+		out = append(out, q.clone())
 	}
 	return out
 }

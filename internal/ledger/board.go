@@ -226,7 +226,7 @@ func (b *Board) dispatch(event Event) error {
 	case EventClauseSource:
 		err = b.applyClauseSource(event.Payload)
 	case EventQuestion:
-		err = b.applyQuestion(event.Payload)
+		err = b.applyQuestion(event)
 	case EventQuestionRes:
 		err = b.applyQuestionResolved(event.Payload)
 	case EventQuestionEsc:

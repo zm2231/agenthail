@@ -33,6 +33,7 @@ type QuestionRequest struct {
 	Basis      []string         `json:"basis,omitempty"`
 	Answer     string           `json:"answer,omitempty"`
 	AsLead     bool             `json:"asLead,omitempty"`
+	ByPerson   bool             `json:"-"`
 }
 
 func OutwardWord(text string) string {
