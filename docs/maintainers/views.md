@@ -46,7 +46,8 @@ still sees what was shown. The Mac app draws the views after the shown text.
 - The file must be inside `$CODEX_HOME/visualizations` or the session's
   folders, opened as `agenthail_view` opens a path (`openInFolders`). One that
   isn't, or that fails the page checks, adds a line to the shown text saying it
-  couldn't be shown.
+  couldn't be shown, unless the view already holds an earlier copy of that
+  file, which is shown instead (as when Codex has since removed the file).
 - The file is read each time the message is presented and compared with the
   stored page (`Store.Import`); only different content or a new title makes a
   new version.

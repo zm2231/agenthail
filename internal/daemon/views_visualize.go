@@ -20,8 +20,12 @@ func (d *Daemon) withVisualizations(sessionID string, item surface.TimelineItem)
 	for _, directive := range directives {
 		view, err := d.importVisualization(sessionID, folders, directive)
 		if err != nil {
-			text += "\n\nCouldn't show " + filepath.Base(directive.Path) + ": " + err.Error()
-			continue
+			kept, _, keptErr := d.views.Get(sessionID, views.NameFor(directive.Path))
+			if keptErr != nil || kept.Source != directive.Path {
+				text += "\n\nCouldn't show " + filepath.Base(directive.Path) + ": " + err.Error()
+				continue
+			}
+			view = kept
 		}
 		item.Views = append(item.Views, surface.ViewRef{Name: view.Name, Title: view.Title, Height: view.Height, Version: view.Version})
 	}

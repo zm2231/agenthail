@@ -273,6 +273,12 @@ func TestACodexVisualizeLineShowsItsFileAsAViewAndLeavesTheRestOfTheMessage(t *t
 	if served.Code != http.StatusOK || served.Body.String() != `<div id="r">p95 by hour</div>` {
 		t.Fatalf("served %d %q", served.Code, served.Body.String())
 	}
+	if err := os.Remove(page); err != nil {
+		t.Fatal(err)
+	}
+	if gone := message(); len(gone.Views) != 1 || gone.Views[0].Name != name || gone.Views[0].Version != 2 {
+		t.Fatalf("a view whose file was removed since it was shown: %+v %q", gone.Views, gone.Shown)
+	}
 	if user := f.d.withVisualizations(f.from.ID, surface.TimelineItem{Kind: "message", Role: "user", Text: "visualize{\"path\":\"" + page + "\"}"}); len(user.Views) != 0 {
 		t.Fatalf("a person's message showed a view")
 	}
