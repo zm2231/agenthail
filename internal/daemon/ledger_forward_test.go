@@ -87,6 +87,8 @@ func TestEveryWorkActionFromAnotherHostIsRecordedByTheLedgersOwner(t *testing.T)
 		}},
 		{"local-a", ledger.WorkRequest{Action: ledger.WorkUnpark}, func(i ledger.WorkItem) bool { return i.State == ledger.WorkOpen }},
 		{"local-a", ledger.WorkRequest{Action: ledger.WorkClaim}, func(i ledger.WorkItem) bool { return i.State == ledger.WorkInProgress }},
+		{"local-a", ledger.WorkRequest{Action: ledger.WorkScope, Scope: &ledger.ScopeWrite{Sections: map[string]string{"problem": "the flag is read twice", "current-behavior": "two reads",
+			"before-after": "two reads, then one", "preserve": "the flag's value", "examples": "start with the flag set: one read"}}}, func(i ledger.WorkItem) bool { return len(i.ScopeMissing) == 0 }},
 		{"local-a", ledger.WorkRequest{Action: ledger.WorkProof, Proof: &ledger.ProofWrite{Op: ledger.ProofAdd, OperationID: "proof-1", Step: ledger.ProofStep{Title: "Read the flag", Expected: "one read", Observed: "one read", Outcome: ledger.ProofPass}}}, func(i ledger.WorkItem) bool { return len(i.Proof) == 1 }},
 		{"local-a", ledger.WorkRequest{Action: ledger.WorkSubmit}, func(i ledger.WorkItem) bool { return i.State == ledger.WorkInReview }},
 		{"lead", ledger.WorkRequest{Action: ledger.WorkReject, Reason: "needs the test"}, func(i ledger.WorkItem) bool { return i.State == ledger.WorkInProgress }},

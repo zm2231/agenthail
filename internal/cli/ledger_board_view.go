@@ -70,7 +70,17 @@ func clauseLine(c *ledger.Clause) string {
 	if owner == "" {
 		owner = "unassigned"
 	}
-	line := fmt.Sprintf("%s: %s  [%s, %s] owner=%s", c.ID, c.Text, state, c.Source, owner)
+	text := c.Text
+	switch c.Kind {
+	case ledger.ClauseKindPreserve:
+		text = "preserve: " + text
+	case ledger.ClauseKindExample:
+		text = "example: " + text
+		if c.Expected != "" {
+			text += " => " + c.Expected
+		}
+	}
+	line := fmt.Sprintf("%s: %s  [%s, %s] owner=%s", c.ID, text, state, c.Source, owner)
 	if c.ProposedBy != "" {
 		line += " proposed by " + c.ProposedBy
 	}
@@ -82,6 +92,9 @@ func clauseLine(c *ledger.Clause) string {
 
 func printClause(indent string, c *ledger.Clause) {
 	fmt.Println(indent + clauseLine(c))
+	for _, r := range c.Readings {
+		fmt.Printf("%s  reading %q => %s\n", indent, r.Reading, r.Predicts)
+	}
 	for _, cut := range c.Cuts {
 		fmt.Printf("%s  cut %s: %s (%s)\n", indent, cut.ID, cut.Reason, cutStatus(cut))
 	}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/zm2231/agenthail/internal/ledger"
 	"github.com/zm2231/agenthail/internal/surface"
 )
 
@@ -35,6 +36,8 @@ type dashboardActionRequest struct {
 	SentAt          time.Time                  `json:"sentAt,omitzero"`
 	SessionID       string                     `json:"sessionId"`
 	Message         string                     `json:"message"`
+	Quote           string                     `json:"quote,omitempty"`
+	View            *ledger.ViewPin            `json:"view,omitempty"`
 	Alias           string                     `json:"alias"`
 	Unalias         string                     `json:"unalias"`
 	Model           string                     `json:"model"`

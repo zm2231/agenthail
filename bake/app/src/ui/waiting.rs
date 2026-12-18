@@ -9,6 +9,8 @@ use super::*;
 
 #[derive(Default)]
 pub struct Asks {
+    pub(crate) quotes: HashMap<String, String>,
+    pub(crate) comment_views: HashMap<String, feed::basis::ViewPin>,
     shown: HashMap<String, String>,
     step: HashMap<String, usize>,
     forms: HashMap<String, Form>,
@@ -178,9 +180,9 @@ fn pick_el(request: &str, (qi, count): (usize, usize), siblings: Vec<String>, op
     el
 }
 
-type Submit = Box<dyn Fn(&mut App, String)>;
+pub(crate) type Submit = Box<dyn Fn(&mut App, String)>;
 
-fn own_words(s: &App, key: String, placeholder: &str, submit: Option<Submit>, k: &Kit) -> El {
+pub(crate) fn own_words(s: &App, key: String, placeholder: &str, submit: Option<Submit>, k: &Kit) -> El {
     let empty = rune::TextEdit::new("");
     let edit = s.typed.get(&key).unwrap_or(&empty);
     let lens = key.clone();
@@ -448,6 +450,17 @@ fn reply_box(s: &App, request: &OpenRequest, route: &Route, busy: bool, k: &Kit)
 pub(crate) const QUESTIONS_MAX: f32 = 420.0;
 
 pub(crate) fn request_body(s: &App, request: &OpenRequest, route: Route, busy: bool, questions_max: Option<f32>, k: &Kit) -> El {
+    let session = match &route {
+        Route::Session(id) => id.clone(),
+        Route::Decision(d) => d.session_id.clone(),
+    };
+    if let Some(basis) = super::basis::basis_el(s, request, &session, busy, k) {
+        return col().w_full().gap(12.0).child(basis).child(request_body_plain(s, request, route, busy, questions_max, k));
+    }
+    request_body_plain(s, request, route, busy, questions_max, k)
+}
+
+fn request_body_plain(s: &App, request: &OpenRequest, route: Route, busy: bool, questions_max: Option<f32>, k: &Kit) -> El {
     let mut c = col().w_full().gap(8.0).children(clock_line(s, request, k)).children(replaced_note(s, request, &route, busy, k));
     if let Some(e) = request.elicitation.as_ref().filter(|_| request.is_input()) {
         return c.child(input_el(s, request, e, &route, busy, k));

@@ -15,6 +15,7 @@ struct RequestCard: View {
     var actionTint: AnyShapeStyle? = nil
     var focusesPager = false
     var agentSurface = ""
+    var basisActions: DecisionBasisActions? = nil
     @State private var form = ElicitationForm()
     @State private var replying = false
     @State private var reply = ""
@@ -65,8 +66,11 @@ struct RequestCard: View {
                         .accessibilityIdentifier("request-deadline")
                 }
                 if request.usesPager {
+                    if let basis = request.basis, let basisActions {
+                        DecisionBasisView(request: request, basis: basis, actions: basisActions, accent: accent)
+                    }
                     QuestionPagerView(request: request, answering: answering, accent: accent, actionTint: actionTint, focusOnAppear: focusesPager, respond: respond)
-                    if request.isAsk, let dismiss {
+                    if request.isAsk, request.basis == nil || basisActions == nil, let dismiss {
                         Button("Dismiss", action: dismiss)
                             .buttonStyle(.bordered)
                             .disabled(answering)

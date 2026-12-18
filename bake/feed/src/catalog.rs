@@ -824,9 +824,15 @@ pub struct OpenRequest {
     pub blocked_path: String,
     #[serde(default)]
     pub input: Option<serde_json::Value>,
+    #[serde(default)]
+    pub ask: Option<crate::basis::RequestAsk>,
 }
 
 impl OpenRequest {
+    pub fn basis(&self) -> Option<&crate::basis::Basis> {
+        self.ask.as_ref().and_then(|a| a.decision.as_ref())
+    }
+
     pub fn is_compound(&self) -> bool {
         self.questions.as_ref().is_some_and(|qs| qs.len() > 1 || qs.iter().any(|q| q.multi_select))
     }
@@ -991,7 +997,14 @@ impl Client {
     }
 
     pub fn session_view(&self, session: &str, name: &str) -> std::result::Result<crate::views::Page, String> {
-        let path = format!("/api/v1/session-view?sessionId={}&name={}", enc(session), enc(name));
+        self.session_view_at(session, name, 0)
+    }
+
+    pub fn session_view_at(&self, session: &str, name: &str, version: u64) -> std::result::Result<crate::views::Page, String> {
+        let mut path = format!("/api/v1/session-view?sessionId={}&name={}", enc(session), enc(name));
+        if version > 0 {
+            path.push_str(&format!("&version={version}"));
+        }
         let request = self.timed(Duration::from_secs(30)).agent.get(&format!("{}{path}", self.base));
         let response = match request.set("Authorization", &format!("Bearer {}", self.token)).call() {
             Ok(response) => response,

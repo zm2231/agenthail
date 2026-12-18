@@ -17,6 +17,23 @@ type QuestionRequest struct {
 	DeadlineMs     int64        `json:"deadlineMs"`
 	Kind           QuestionKind `json:"kind"`
 	KeepsBreadth   bool         `json:"keepsBreadth,omitempty"`
+
+	Action     QuestionAction   `json:"action,omitempty"`
+	QuestionID string           `json:"questionId,omitempty"`
+	Decides    DecisionKind     `json:"decides,omitempty"`
+	Options    []DecisionOption `json:"options,omitempty"`
+	Views      []ViewPin        `json:"views,omitempty"`
+	Changed    string           `json:"changed,omitempty"`
+	Answers    []string         `json:"answers,omitempty"`
+	Revision   int              `json:"revision,omitempty"`
+	Comment    string           `json:"comment,omitempty"`
+	View       *ViewPin         `json:"view,omitempty"`
+	Quote      string           `json:"quote,omitempty"`
+	Reason     string           `json:"reason,omitempty"`
+	Basis      []string         `json:"basis,omitempty"`
+	Answer     string           `json:"answer,omitempty"`
+	AsLead     bool             `json:"asLead,omitempty"`
+	ByPerson   bool             `json:"byPerson,omitempty"`
 }
 
 func OutwardWord(text string) string {
@@ -28,6 +45,9 @@ var outwardWords = regexp.MustCompile(`(?i)\b(send\w*|sent|e-?mail\w*|ship\w*|me
 var narrowingWords = regexp.MustCompile(`(?i)\b(drop\w*|defer\w*|skip\w*|later|postpon\w*|smaller|minimal\w*|minimum|only|without|exclud\w*|cut\w*|omit\w*|leav(e|es|ing) out|left out|not now|remov\w*|limit\w*|restrict\w*|narrow\w*|reduc\w*|simplif\w*|fewer|less|subset|partial\w*|stub\w*|mvp|instead|descop\w*|de-scop\w*|punt\w*|shelv\w*|backlog\w*|out of scope|trim\w*|strip\w*|lighter|cheaper|quick(er)? version)\b`)
 
 func (s *Store) AskQuestion(req QuestionRequest, now time.Time) (Question, error) {
+	if req.Decides != "" {
+		return s.askDecision(req, now)
+	}
 	q, err := req.question(now)
 	if err != nil {
 		return Question{}, err

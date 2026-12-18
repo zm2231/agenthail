@@ -2,6 +2,7 @@ pub mod action;
 pub mod activity;
 pub mod attach;
 pub mod background;
+pub mod basis;
 pub mod blocks;
 pub mod brief;
 pub mod question;

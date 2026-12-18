@@ -26,21 +26,23 @@ type Ask struct {
 }
 
 type Clause struct {
-	ID             string       `json:"id"`
-	AskID          string       `json:"askId,omitempty"`
-	GoalID         string       `json:"goalId,omitempty"`
-	Kind           string       `json:"kind,omitempty"`
-	Text           string       `json:"text"`
-	State          ClauseState  `json:"state"`
-	Source         ClauseSource `json:"source,omitempty"`
-	OwnerSessionID string       `json:"ownerSessionId,omitempty"`
-	ProposedBy     string       `json:"proposedBy,omitempty"`
-	Sources        []string     `json:"sourceUtteranceIds,omitempty"`
-	SelfReported   bool         `json:"selfReported,omitempty"`
-	ProgressRef    string       `json:"progressRef,omitempty"`
-	Cuts           []Cut        `json:"cuts,omitempty"`
-	Waits          []Wait       `json:"waits,omitempty"`
-	WorkItems      []*WorkItem  `json:"workItems,omitempty"`
+	ID             string           `json:"id"`
+	AskID          string           `json:"askId,omitempty"`
+	GoalID         string           `json:"goalId,omitempty"`
+	Kind           string           `json:"kind,omitempty"`
+	Text           string           `json:"text"`
+	State          ClauseState      `json:"state"`
+	Source         ClauseSource     `json:"source,omitempty"`
+	OwnerSessionID string           `json:"ownerSessionId,omitempty"`
+	ProposedBy     string           `json:"proposedBy,omitempty"`
+	Expected       string           `json:"expected,omitempty"`
+	Readings       []ExampleReading `json:"readings,omitempty"`
+	Sources        []string         `json:"sourceUtteranceIds,omitempty"`
+	SelfReported   bool             `json:"selfReported,omitempty"`
+	ProgressRef    string           `json:"progressRef,omitempty"`
+	Cuts           []Cut            `json:"cuts,omitempty"`
+	Waits          []Wait           `json:"waits,omitempty"`
+	WorkItems      []*WorkItem      `json:"workItems,omitempty"`
 }
 
 type UtteranceView struct {
@@ -105,6 +107,7 @@ type Board struct {
 	workItems          map[string]*WorkItem
 	projectDefaultCuts int
 	phaseLabels        map[Phase]string
+	procedures         map[WorkType][]string
 	gates              gateState
 	reviews            reviewState
 	checks             checkState
@@ -132,6 +135,7 @@ func NewBoard() *Board {
 func (b *Board) reset() {
 	b.goals = map[string]*Goal{}
 	b.phaseLabels = map[Phase]string{}
+	b.procedures = map[WorkType][]string{}
 	b.asks = map[string]*Ask{}
 	b.clauses = map[string]*Clause{}
 	b.decisions = map[string]*Decision{}
@@ -222,11 +226,17 @@ func (b *Board) dispatch(event Event) error {
 	case EventClauseSource:
 		err = b.applyClauseSource(event.Payload)
 	case EventQuestion:
-		err = b.applyQuestion(event.Payload)
+		err = b.applyQuestion(event)
 	case EventQuestionRes:
 		err = b.applyQuestionResolved(event.Payload)
 	case EventQuestionEsc:
 		err = b.applyQuestionEscalated(event.Payload)
+	case EventQuestionRevised:
+		err = b.applyQuestionRevised(event)
+	case EventQuestionComment:
+		err = b.applyQuestionComment(event)
+	case EventQuestionDismissed:
+		err = b.applyQuestionDismissed(event)
 	case EventGate:
 		err = b.gates.applyGate(event)
 	case EventWaiver:
@@ -265,6 +275,10 @@ func (b *Board) dispatch(event Event) error {
 		err = b.applyWorkQuestion(event)
 	case EventWorkQuestionRes:
 		err = b.applyWorkQuestionResolved(event)
+	case EventWorkScope:
+		err = b.applyWorkScope(event)
+	case EventWorkProcedure:
+		err = b.applyWorkProcedure(event)
 	}
 	return err
 }
@@ -463,6 +477,8 @@ func (b *Board) applyClause(data []byte) error {
 		Source:         p.Source,
 		OwnerSessionID: p.OwnerSessionID,
 		ProposedBy:     p.ProposedBy,
+		Expected:       p.Expected,
+		Readings:       p.Readings,
 	}
 	if p.SourceUtteranceID != "" {
 		c.Sources = []string{p.SourceUtteranceID}

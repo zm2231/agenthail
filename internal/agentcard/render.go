@@ -165,12 +165,19 @@ func decideLine(card Card) string {
 // A session that reports to an agent asks it, so the person hears one voice
 // per piece of work; one that reports to the person asks them directly.
 func askLine(card Card) string {
+	decide := ""
+	if card.MCP {
+		decide = " A decision the person must make, spending, a change to how they use the system or a new feature, goes through agenthail_ask with decides, your scoped item and the views it rests on; your lead reads it first. Your turn does not wait on it."
+	}
 	if card.ReportTo != "" {
-		return fmt.Sprintf("Questions go to %s with %s, not to the person.", card.ReportTo, agenttools.Name(card.MCP, "agenthail_send", "agenthail send"))
+		return fmt.Sprintf("Questions go to %s with %s, not to the person.", card.ReportTo, agenttools.Name(card.MCP, "agenthail_send", "agenthail send")) + decide
 	}
 	ask := card.Ask
 	if ask == nil {
 		return ""
+	}
+	if card.MCP {
+		return "To ask the person, use agenthail_ask, not your own question tool, which Agenthail refuses: it reaches them in Agenthail" + phoneWhere(ask) + ". When their words leave the intent open, ask one direct question with decides: intent before you scope." + decide
 	}
 	phone := ""
 	switch {
@@ -215,4 +222,16 @@ func CodexGuide() string {
 		fmt.Fprintf(&b, "  %s: %s\n", line.Use, line.Line)
 	}
 	return b.String()
+}
+
+func phoneWhere(ask *Ask) string {
+	switch {
+	case ask.Phone && ask.Browser:
+		return " and on their phone and browser"
+	case ask.Phone:
+		return " and on their phone"
+	case ask.Browser:
+		return " and in their browser"
+	}
+	return ""
 }

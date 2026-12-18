@@ -33,16 +33,18 @@ type AskPayload struct {
 }
 
 type ClausePayload struct {
-	ClauseID          string       `json:"clauseId"`
-	AskID             string       `json:"askId"`
-	GoalID            string       `json:"goalId,omitempty"`
-	Kind              string       `json:"kind,omitempty"`
-	Text              string       `json:"text"`
-	State             ClauseState  `json:"state"`
-	Source            ClauseSource `json:"source,omitempty"`
-	OwnerSessionID    string       `json:"ownerSessionId,omitempty"`
-	ProposedBy        string       `json:"proposedBy,omitempty"`
-	SourceUtteranceID string       `json:"sourceUtteranceId,omitempty"`
+	ClauseID          string           `json:"clauseId"`
+	AskID             string           `json:"askId"`
+	GoalID            string           `json:"goalId,omitempty"`
+	Kind              string           `json:"kind,omitempty"`
+	Text              string           `json:"text"`
+	State             ClauseState      `json:"state"`
+	Source            ClauseSource     `json:"source,omitempty"`
+	OwnerSessionID    string           `json:"ownerSessionId,omitempty"`
+	ProposedBy        string           `json:"proposedBy,omitempty"`
+	SourceUtteranceID string           `json:"sourceUtteranceId,omitempty"`
+	Expected          string           `json:"expected,omitempty"`
+	Readings          []ExampleReading `json:"readings,omitempty"`
 }
 
 type ClauseSourcePayload struct {
@@ -64,16 +66,20 @@ type AttachPayload struct {
 }
 
 type QuestionPayload struct {
-	QuestionID     string       `json:"questionId"`
-	Target         string       `json:"target"`
-	GoalID         string       `json:"goalId,omitempty"`
-	Kind           QuestionKind `json:"kind"`
-	Text           string       `json:"text"`
-	Recommendation string       `json:"recommendation"`
-	DefaultAnswer  string       `json:"defaultAnswer"`
-	DeadlineMs     int64        `json:"deadlineMs"`
-	KeepsBreadth   bool         `json:"keepsBreadth,omitempty"`
-	OwnerSessionID string       `json:"ownerSessionId"`
+	QuestionID     string           `json:"questionId"`
+	Target         string           `json:"target"`
+	GoalID         string           `json:"goalId,omitempty"`
+	Kind           QuestionKind     `json:"kind"`
+	Text           string           `json:"text"`
+	Recommendation string           `json:"recommendation"`
+	DefaultAnswer  string           `json:"defaultAnswer"`
+	DeadlineMs     int64            `json:"deadlineMs"`
+	KeepsBreadth   bool             `json:"keepsBreadth,omitempty"`
+	OwnerSessionID string           `json:"ownerSessionId"`
+	Decides        DecisionKind     `json:"decides,omitempty"`
+	Decider        Decider          `json:"decider,omitempty"`
+	Options        []DecisionOption `json:"options,omitempty"`
+	Views          []ViewPin        `json:"views,omitempty"`
 }
 
 type QuestionResolvedPayload struct {
@@ -83,6 +89,10 @@ type QuestionResolvedPayload struct {
 	Applied           bool     `json:"applied"`
 	Auto              bool     `json:"auto,omitempty"`
 	Effects           []string `json:"effects,omitempty"`
+	Revision          int      `json:"revision,omitempty"`
+	By                string   `json:"by,omitempty"`
+	Reason            string   `json:"reason,omitempty"`
+	Basis             []string `json:"basis,omitempty"`
 }
 
 type QuestionEscalatedPayload struct {
@@ -98,6 +108,7 @@ type WorkItemPayload struct {
 	WorkFields
 	ImportedFrom string       `json:"importedFrom,omitempty"`
 	History      *WorkHistory `json:"history,omitempty"`
+	Procedure    int          `json:"procedure,omitempty"`
 }
 
 type WorkItemStatePayload struct {

@@ -15,6 +15,7 @@ const KEPT: usize = 16;
 pub enum Place {
     Inline,
     Tab,
+    Pinned(u64),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -121,6 +122,10 @@ impl Views {
                 page.fetching = None;
                 match result {
                     Ok(loaded) if page.loaded.as_ref().is_some_and(|old| old.version > loaded.version) => {}
+                    Ok(loaded) if matches!(key.place, Place::Pinned(_)) => {
+                        page.state = State::Ready;
+                        page.loaded = Some(loaded);
+                    }
                     Ok(mut loaded) => {
                         let view = self.saves.entry((key.session.clone(), key.name.clone())).or_default();
                         match &view.saved {
@@ -177,7 +182,7 @@ impl Views {
 }
 
 pub fn wanted(s: &App) -> Vec<(Key, u64)> {
-    let mut out = Vec::new();
+    let mut out = decision_views(s);
     for (session, tab) in crate::ui::window::panels(s) {
         if let Some(name) = crate::ui::panel::view_name(&tab) {
             let version = latest_version(s, &session, name).unwrap_or(0);
@@ -194,6 +199,12 @@ pub fn wanted(s: &App) -> Vec<(Key, u64)> {
     }
     out.truncate(KEPT);
     out
+}
+
+fn decision_views(s: &App) -> Vec<(Key, u64)> {
+    let Some(open) = s.ov.inbox.open.as_deref() else { return Vec::new() };
+    let Some(d) = s.ov.inbox.inbox.as_ref().and_then(|i| i.decisions.iter().find(|d| d.id() == open)) else { return Vec::new() };
+    d.requests.iter().filter_map(|r| r.basis()).flat_map(|b| b.views.iter()).filter(|v| v.version > 0).map(|v| (Key::new(&v.session_id, &v.name, Place::Pinned(v.version)), v.version)).collect()
 }
 
 pub fn latest_version(s: &App, session: &str, name: &str) -> Option<u64> {
@@ -264,7 +275,15 @@ pub fn pump(s: &mut App) -> bool {
         }
         let out = s.views.done.0.clone();
         std::thread::spawn(move || {
-            let result = client.session_view(&key.session, &key.name).and_then(|mut page| {
+            let pinned = match key.place {
+                Place::Pinned(version) => version,
+                _ => 0,
+            };
+            let is_pinned = matches!(key.place, Place::Pinned(_));
+            let result = client.session_view_at(&key.session, &key.name, pinned).and_then(|mut page| {
+                if is_pinned {
+                    return Ok(page);
+                }
                 let saved = client.session_view_call(&key.session, &key.name, 0, r#"{"op":"state"}"#)?;
                 let saved: serde_json::Value = serde_json::from_str(&saved).map_err(|e| format!("The view's state didn't read: {e}"))?;
                 (page.state, page.rev) = (saved["state"].to_string(), saved["rev"].as_i64().unwrap_or_default());
@@ -298,6 +317,9 @@ fn messages(s: &mut App, key: &Key) -> bool {
                     page.height = Some(h);
                     changed = true;
                 }
+            }
+            Some(Message::Call { id, .. }) if matches!(key.place, Place::Pinned(_)) => {
+                reply(s, key, id, &Err("This is the version a decision rests on; it shows what the agent showed and keeps no changes.".into()));
             }
             Some(Message::Call { id, body }) if saved_state(&body).is_some() => {
                 let state = saved_state(&body).unwrap_or_default();
@@ -384,6 +406,7 @@ fn keep_state(s: &mut App, view: &Key, rev: i64, state: &str) {
     for (key, page) in s.views.pages.iter_mut() {
         if key.session == view.session
             && key.name == view.name
+            && !matches!(key.place, Place::Pinned(_))
             && let Some(loaded) = page.loaded.as_mut().filter(|l| l.rev < rev)
         {
             (loaded.rev, loaded.state) = (rev, state.to_string());

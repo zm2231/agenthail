@@ -140,6 +140,11 @@ func attachFields(w ledgerWriteArgs) ledger.AttachRequest {
 	if shape := (ledger.ParkIdeaShape{Goal: w.value("--goal"), Plan: w.value("--plan"), FirstTest: w.value("--first-test")}); shape != (ledger.ParkIdeaShape{}) {
 		req.Idea = &shape
 	}
+	req.Expected = w.value("--expected")
+	for _, r := range w.values["--reading"] {
+		reading, predicts, _ := strings.Cut(r, "=>")
+		req.Readings = append(req.Readings, ledger.ExampleReading{Reading: strings.TrimSpace(reading), Predicts: strings.TrimSpace(predicts)})
+	}
 	return req
 }
 
@@ -165,7 +170,7 @@ func attachSegments(args []string) [][]string {
 	return segments
 }
 
-const attachUsage = `usage: agenthail ledger attach <utterance_id> [--as <new-ask|extends|constrains|refines|reacts|delegates|decides|idea|conversation>] [--to <goal|ask|clause|item|project>] [--clause "..."] [--and <utterance_id> ...]...`
+const attachUsage = `usage: agenthail ledger attach <utterance_id> [--as <new-ask|extends|constrains|preserves|example|refines|reacts|delegates|decides|idea|conversation>] [--to <goal|ask|clause|item|project>] [--clause "..."] [--and <utterance_id> ...]...`
 
 func (a *App) ledgerAttach(args []string, propose bool) error {
 	segments := attachSegments(args)

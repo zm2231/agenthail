@@ -38,3 +38,12 @@ func SubagentOutput(event, agentID, toolName string) map[string]any {
 	}
 	return nil
 }
+
+const AskThroughAgenthail = "Agenthail did not show this to the person. Ask with agenthail_ask instead: a decision for the person (spending, a change to how they use the system, a new feature) takes decides, your scoped item and the views it rests on; a direct question about what the person meant takes decides: intent. Your turn does not wait on it. If agenthail_ask is not among your tools, put the question in your reply."
+
+func AskOutput(event, toolName string) map[string]any {
+	if event != AskTool.Event || toolName != AskTool.Matcher {
+		return nil
+	}
+	return map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": event, "permissionDecision": "deny", "permissionDecisionReason": AskThroughAgenthail}}
+}

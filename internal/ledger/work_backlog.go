@@ -42,7 +42,7 @@ func (b *Board) Backlog(q BacklogQuery, now time.Time, readings Readings) []Back
 		if item.State != WorkParked || item.Park == nil || (len(q.Kinds) > 0 && !slices.Contains(q.Kinds, item.Park.Kind)) {
 			continue
 		}
-		entry := BacklogEntry{Item: item.snapshot()}
+		entry := BacklogEntry{Item: b.view(item)}
 		entry.Ready, entry.Why, entry.ReadyAt = parkReadiness(*item.Park, now, readings)
 		if waits := b.openDeps(item); entry.Ready && len(waits) > 0 {
 			entry.Ready, entry.Why = false, "waits on "+waits[0]
@@ -120,7 +120,7 @@ func (b *Board) Triage(now time.Time, idle time.Duration) []WorkItem {
 	items := []WorkItem{}
 	for _, item := range b.workItems {
 		if (item.State == WorkOpen || item.State == WorkBlocked) && item.Assignee == "" && !item.updated().After(now.Add(-idle)) {
-			items = append(items, item.snapshot())
+			items = append(items, b.view(item))
 		}
 	}
 	sort.Slice(items, func(i, j int) bool { return CompareIDs(items[i].ID, items[j].ID) < 0 })

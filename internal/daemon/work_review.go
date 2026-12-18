@@ -234,6 +234,13 @@ func (d *Daemon) reviewProjects(rows []dashboardSession) map[string]reviewProjec
 
 // The ledger does not know who leads a project, so this host checks a review-pass, and a write marked asLead, against its coordinator records before the write is recorded here or sent to the ledger's owner, and marks an asLead write by the lead itself byLead.
 func (d *Daemon) stampLeadWrite(path string, body []byte) ([]byte, error) {
+	if path == "/api/v1/ledger/question" {
+		var req ledger.QuestionRequest
+		if json.Unmarshal(body, &req) == nil && req.AsLead && !d.leadsLedger(req.SessionID, req.ProjectKey) {
+			return nil, fmt.Errorf("only the lead of the project whose ledger is %s decides its routine questions", req.ProjectKey)
+		}
+		return body, nil
+	}
 	if path != "/api/v1/ledger/work" {
 		return body, nil
 	}
@@ -738,4 +745,23 @@ func reviewedTitles(works []ledger.WorkItem) string {
 		named[i] = fmt.Sprintf("%s (%q)", work.ID, work.Text)
 	}
 	return strings.Join(named, ", ")
+}
+
+func stampPersonWrite(path string, body []byte, person bool) []byte {
+	if path != "/api/v1/ledger/question" {
+		return body
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(body, &fields) != nil {
+		return body
+	}
+	delete(fields, "byPerson")
+	if person {
+		fields["byPerson"] = json.RawMessage("true")
+	}
+	out, err := json.Marshal(fields)
+	if err != nil {
+		return body
+	}
+	return out
 }

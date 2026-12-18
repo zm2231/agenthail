@@ -18,7 +18,7 @@ const (
 	WorkIdea    WorkType = "idea"
 )
 
-var workTypes = []WorkType{WorkTask, WorkBug, WorkFeature, WorkIdea}
+var workTypes = []WorkType{WorkTask, WorkBug, WorkFeature, WorkIdea, WorkResearch, WorkModelRun, WorkUIChange}
 
 var workPriorities = []string{"P0", "P1", "P2", "P3"}
 
@@ -77,7 +77,7 @@ func workType(s string) (WorkType, error) {
 	if t == "" || slices.Contains(workTypes, t) {
 		return t, nil
 	}
-	return "", refuse("unknown work type %q; use task, bug, feature or idea", s)
+	return "", refuse("unknown work type %q; use task, bug, feature, ui-change, research, model-run or idea", s)
 }
 
 func workPriority(s string) (string, error) {
