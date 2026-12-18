@@ -87,11 +87,15 @@ export function renderDecisionBasis(request) {
   return `<article class="decision-basis" data-decision-basis>${head}${views(decision)}${intent(decision)}${scoping(decision)}${history(decision)}${comments(decision)}</article>`;
 }
 
-export function renderDecisionComposer(request) {
+export function renderDecisionComposer(request, draft = {}) {
   const decision = decisionOf(request);
   if (!decision) return "";
-  const onView = (decision.views || []).map((view) => `<option value="${escape(JSON.stringify({ sessionId: view.sessionId, name: view.name, version: view.version }))}">On ${escape(view.title || view.name)}</option>`).join("");
-  return `<div class="decision-compose"><p class="decision-note">Select text above to comment on it, or write a general comment. An open comment holds the decision until the asker revises it.</p><div class="decision-quote" data-decision-quote hidden></div><textarea rows="3" data-decision-comment-text placeholder="Comment, or the reason you dismiss it"></textarea><div class="request-actions"><select data-decision-comment-view><option value="">General</option>${onView}</select><button class="soft-button" type="button" data-decision-comment="${escape(request.id)}">Comment</button></div></div>`;
+  const onView = (decision.views || []).map((view) => {
+    const value = JSON.stringify({ sessionId: view.sessionId, name: view.name, version: view.version });
+    return `<option value="${escape(value)}"${draft.view === value ? " selected" : ""}>On ${escape(view.title || view.name)}</option>`;
+  }).join("");
+  const quote = draft.quote ? `<div class="decision-quote" data-decision-quote>On: “${escape(draft.quote)}”</div>` : `<div class="decision-quote" data-decision-quote hidden></div>`;
+  return `<div class="decision-compose"><p class="decision-note">Select text above to comment on it, or write a general comment. An open comment holds the decision until the asker revises it.</p>${quote}<textarea rows="3" data-decision-comment-text placeholder="Comment, or the reason you dismiss it">${escape(draft.text || "")}</textarea><div class="request-actions"><select data-decision-comment-view><option value="">General</option>${onView}</select><button class="soft-button" type="button" data-decision-comment="${escape(request.id)}">Comment</button></div></div>`;
 }
 
 export function openComments(request) {

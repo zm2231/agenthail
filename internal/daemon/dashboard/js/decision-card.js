@@ -98,7 +98,7 @@ export function renderDecisionPane() {
   const request = item.answerable ? (item.requests || [])[0] : null;
   const count = request && item.requests.length > 1 ? `<p class="decision-note">1 of ${item.requests.length}</p>` : "";
   const accept = request && recommended(request) && !openComments(request) ? `<button class="soft-button" type="button" data-decision-accept="${escape(request.id)}" title="Shift+Enter">Accept recommended</button>` : "";
-  pane.innerHTML = `<header class="decision-card-head"><p class="decision-group-name">${escape(decisionGroups.find(([key]) => key === item.group)?.[1] || "")}</p><h2>${escape(nameOf(item.sessionId))}</h2><p>${escape([project, item.since ? timeAgo(item.since) : ""].filter(Boolean).join(" · "))}</p><p>${escape(item.reason)}</p>${work}${holds}</header>${count}${request ? renderDecisionBasis(request) + renderRequest(item, request) + renderDecisionComposer(request) : item.requestError ? `<p class="decision-note">${escape(item.requestError)}</p>` : ""}${failure}<div class="request-actions">${accept}<button class="soft-button" type="button" data-session="${escape(item.sessionId)}">Open session</button><button class="soft-button" type="button" data-decision-dismiss>${dismissLabel(item)}</button></div>`;
+  pane.innerHTML = `<header class="decision-card-head"><p class="decision-group-name">${escape(decisionGroups.find(([key]) => key === item.group)?.[1] || "")}</p><h2>${escape(nameOf(item.sessionId))}</h2><p>${escape([project, item.since ? timeAgo(item.since) : ""].filter(Boolean).join(" · "))}</p><p>${escape(item.reason)}</p>${work}${holds}</header>${count}${request ? renderDecisionBasis(request) + renderRequest(item, request) + renderDecisionComposer(request, draftFor(request)) : item.requestError ? `<p class="decision-note">${escape(item.requestError)}</p>` : ""}${failure}<div class="request-actions">${accept}<button class="soft-button" type="button" data-session="${escape(item.sessionId)}">Open session</button><button class="soft-button" type="button" data-decision-dismiss>${dismissLabel(item)}</button></div>`;
 }
 
 export function renderInboxScope() {
@@ -145,6 +145,19 @@ function dismissLabel(item) {
   return count > 1 ? `Dismiss all ${count}` : "Dismiss";
 }
 
+function draftFor(request) {
+  const draft = app.decisionDraft || {};
+  return draft.requestId === request.id ? { ...draft, quote: app.decisionQuote || "" } : { quote: app.decisionQuote || "" };
+}
+
+function keepDraft(event) {
+  const field = event.target;
+  if (!field?.matches?.("[data-decision-comment-text], [data-decision-comment-view]")) return;
+  const requestId = document.querySelector("[data-decision-comment]")?.dataset.decisionComment || "";
+  const draft = app.decisionDraft?.requestId === requestId ? app.decisionDraft : { requestId };
+  app.decisionDraft = field.matches("[data-decision-comment-text]") ? { ...draft, text: field.value } : { ...draft, view: field.value };
+}
+
 function decisionReason(targets) {
   if (!targets.some((target) => decisionOf(decisionRequest(target.requestId)))) return { ok: true, message: "" };
   const message = (document.querySelector("[data-decision-comment-text]")?.value || "").trim();
@@ -165,6 +178,7 @@ async function commentDecision(requestId, reload) {
   try {
     await postAction({ action: "decision-comment", sessionId: item.sessionId, requestId, message: text, quote: app.decisionQuote || "", ...(view ? { view: JSON.parse(view) } : {}) }, crypto.randomUUID());
     app.decisionQuote = "";
+    app.decisionDraft = null;
     toast("Commented. The asker revises it.");
   } catch (error) {
     app.decisionFailure = error.message;
@@ -208,6 +222,7 @@ async function dismissDecision(item, targets, reload) {
       }
     }
     toast("Dismissed.");
+    app.decisionDraft = null;
     const order = shownDecisions().filter((shown) => decisionKey(shown) !== decisionKey(item));
     app.decisionSelected = order[0] ? decisionKey(order[0]) : null;
   } catch (error) {
@@ -227,6 +242,8 @@ function decisionRequest(id) {
 export function bindDecisionCard(reload) {
   bindQuestionPager((requestId, decision) => respondDecision(requestId, decision, { reload }), { card: decisionCard, lookup: decisionRequest });
   document.addEventListener("mouseup", trackQuote);
+  document.addEventListener("input", keepDraft);
+  document.addEventListener("change", keepDraft);
   document.addEventListener("click", async (event) => {
     const comment = event.target.closest("[data-decision-comment]");
     if (comment) {
@@ -238,6 +255,7 @@ export function bindDecisionCard(reload) {
       app.decisionSelected = select.dataset.decisionSelect;
       app.decisionFailure = "";
       app.decisionQuote = "";
+      app.decisionDraft = null;
       renderInboxScope();
       return;
     }
