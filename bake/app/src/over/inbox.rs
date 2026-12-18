@@ -93,6 +93,7 @@ pub struct State {
     rev: Option<String>,
     ask: Option<std::sync::mpsc::Sender<Ask>>,
     pub open: Option<String>,
+    commenting: HashMap<String, String>,
     pub replies: HashMap<String, TextEdit>,
     pub replying: HashSet<String>,
     pub replied: HashMap<String, String>,
@@ -111,7 +112,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         let (tx, rx) = channel();
-        State { tx, rx, inbox: None, acting: HashSet::new(), unconfirmed: HashSet::new(), unconfirmed_at: HashMap::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, read_here: None, decided: HashMap::new(), permissions: HashMap::new(), review_old: HashMap::new(), note: None, daemon: None, fresh: Fresh::default(), reading: Reading::default(), rev: None, ask: None, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), covers: HashMap::new(), moved: HashMap::new(), words: HashMap::new(), refused: Default::default(), hurried: Hurried::default() }
+        State { tx, rx, inbox: None, commenting: HashMap::new(), acting: HashSet::new(), unconfirmed: HashSet::new(), unconfirmed_at: HashMap::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, read_here: None, decided: HashMap::new(), permissions: HashMap::new(), review_old: HashMap::new(), note: None, daemon: None, fresh: Fresh::default(), reading: Reading::default(), rev: None, ask: None, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), covers: HashMap::new(), moved: HashMap::new(), words: HashMap::new(), refused: Default::default(), hurried: Hurried::default() }
     }
 }
 
@@ -233,6 +234,14 @@ pub fn rev_seen(s: &mut crate::App, rev: &str) {
 }
 
 pub fn drain(s: &mut crate::App) -> bool {
+    let changed = drain_done(s);
+    if changed {
+        forget_drafts(s);
+    }
+    changed
+}
+
+fn drain_done(s: &mut crate::App) -> bool {
     let decided = s.ov.inbox.decided.clone();
     let mut changed = false;
     let held = s.ov.inbox.review_old.len();
@@ -372,6 +381,9 @@ pub fn drain(s: &mut crate::App) -> bool {
                 }
                 if let Some(key) = back {
                     crate::over::worksearch::read_back(s, &key);
+                }
+                if outcome == COMMENTED {
+                    settle_comment(s, &acted_id, settled);
                 }
                 acted_on_host(s, OnNeed::Decision(acted_id), acted_host);
             }
@@ -643,14 +655,31 @@ pub fn comment_key(request: &str) -> String {
     format!("{request}|decision")
 }
 
-fn dismiss_reason(s: &mut crate::App, d: &Decision, request: Option<&str>) -> Option<String> {
-    let needs = d.requests.iter().filter(|r| request.is_none_or(|id| r.id == id)).find(|r| r.basis().is_some())?;
-    let reason = s.typed.get(&comment_key(&needs.id)).map(|t| t.text.trim().to_string()).unwrap_or_default();
-    if reason.is_empty() {
-        s.ov.inbox.notes.insert(d.id(), (d.hold_key(), "Say why you dismiss it: write the reason in the comment box under Answer…; the asker is told.".into()));
-        return Some(String::new());
+fn dismiss_reasons(s: &mut crate::App, d: &Decision, request: Option<&str>) -> Option<HashMap<String, String>> {
+    let mut reasons = HashMap::new();
+    for r in d.requests.iter().filter(|r| request.is_none_or(|id| r.id == id) && r.basis().is_some()) {
+        let reason = s.typed.get(&comment_key(&r.id)).map(|t| t.text.trim().to_string()).unwrap_or_default();
+        if reason.is_empty() {
+            s.ov.inbox.notes.insert(d.id(), (d.hold_key(), "Say why you dismiss it: write the reason in the comment box under Answer…; the asker is told.".into()));
+            return None;
+        }
+        reasons.insert(r.id.clone(), reason);
     }
-    Some(reason)
+    Some(reasons)
+}
+
+fn reason_for<'a>(reasons: &'a HashMap<String, String>, target: &feed::action::Dismiss) -> &'a str {
+    match target {
+        feed::action::Dismiss::Request { request, .. } => reasons.get(*request).map(String::as_str).unwrap_or(""),
+        _ => "",
+    }
+}
+
+pub fn forget_drafts(s: &mut crate::App) {
+    let Some(inbox) = s.ov.inbox.inbox.as_ref().filter(|i| !i.failed && !i.pending && i.parts.iter().all(|p| !p.failed)) else { return };
+    let open: HashSet<String> = inbox.decisions.iter().flat_map(|d| d.requests.iter().map(|r| r.id.clone())).collect();
+    s.asks.quotes.retain(|id, _| open.contains(id));
+    s.asks.comment_views.retain(|id, _| open.contains(id));
 }
 
 pub fn comment(s: &mut crate::App, session: &str, request: &str) {
@@ -661,17 +690,25 @@ pub fn comment(s: &mut crate::App, session: &str, request: &str) {
         s.ov.inbox.notes.insert(d.id(), (d.hold_key(), "Write the comment first.".into()));
         return;
     }
-    let quote = s.asks.quotes.remove(request).unwrap_or_default();
-    let view = s.asks.comment_views.remove(request);
-    s.typed.remove(&key);
+    let quote = s.asks.quotes.get(request).cloned().unwrap_or_default();
+    let view = s.asks.comment_views.get(request).cloned();
+    s.ov.inbox.commenting.insert(d.id(), request.to_string());
     let (session, request) = (session.to_string(), request.to_string());
-    act(s, &d, "Commented", Vec::new(), move |client, d| {
-        client.comment_decision(&session, &request, &text, &quote, view.as_ref()).map_err(|mut e| {
-            e.message = format!("{} Your comment was: {text}", e.message);
-            (e, d.hold_key())
-        })?;
+    act(s, &d, COMMENTED, Vec::new(), move |client, d| {
+        client.comment_decision(&session, &request, &text, &quote, view.as_ref()).map_err(|e| (e, d.hold_key()))?;
         Ok(None)
     });
+}
+
+const COMMENTED: &str = "Commented";
+
+fn settle_comment(s: &mut crate::App, id: &str, sent: bool) {
+    let Some(request) = s.ov.inbox.commenting.remove(id) else { return };
+    if sent {
+        s.typed.remove(&comment_key(&request));
+        s.asks.quotes.remove(&request);
+        s.asks.comment_views.remove(&request);
+    }
 }
 
 pub fn not_now(s: &mut crate::App, d: &Decision) {
@@ -679,13 +716,11 @@ pub fn not_now(s: &mut crate::App, d: &Decision) {
     if d.open_dismissals(&held).is_empty() {
         return;
     }
-    let reason = match dismiss_reason(s, d, None) {
-        Some(r) if r.is_empty() => return,
-        r => r.unwrap_or_default(),
-    };
+    let Some(reasons) = dismiss_reasons(s, d, None) else { return };
     act(s, d, "Not now", d.seen_for(&held), move |client, d| {
         for target in d.open_dismissals(&held) {
             let hold = d.hold_of(&target);
+            let reason = reason_for(&reasons, &target).to_string();
             match client.dismiss_decision_because(target, &reason) {
                 Ok(()) => {}
                 Err(e) if gone(&e) => {}
@@ -717,14 +752,12 @@ pub fn dismiss_in_session(s: &mut crate::App, session: &str, request: Option<&st
     if d.dismissals_of(&held, request).is_empty() {
         return;
     }
-    let reason = match dismiss_reason(s, &d, request) {
-        Some(r) if r.is_empty() => return,
-        r => r.unwrap_or_default(),
-    };
+    let Some(reasons) = dismiss_reasons(s, &d, request) else { return };
     let request = request.map(String::from);
     act(s, &d, "Dismissed", d.seen_of(&held, request.as_deref()), move |client, d| {
         for target in d.dismissals_of(&held, request.as_deref()) {
             let hold = d.hold_of(&target);
+            let reason = reason_for(&reasons, &target).to_string();
             match client.dismiss_decision_because(target, &reason) {
                 Ok(()) => {}
                 Err(e) if gone(&e) => {}
