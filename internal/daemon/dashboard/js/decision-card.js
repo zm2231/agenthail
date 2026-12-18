@@ -82,6 +82,7 @@ function renderRequest(item, request) {
 export function renderDecisionPane() {
   const pane = $("#decision-pane");
   if (!pane) return;
+  pruneDrafts();
   const item = selectedDecision();
   if (!item) {
     pane.innerHTML = `<div class="empty-state"><p>${app.decisions ? "Nothing needs you." : "Looking for decisions."}</p></div>`;
@@ -146,8 +147,16 @@ function dismissLabel(item) {
 }
 
 function setDraft(requestId, change) {
-  const drafts = app.decisionDrafts || {};
-  app.decisionDrafts = { ...drafts, [requestId]: change ? { ...(drafts[requestId] || {}), ...change } : undefined };
+  const drafts = { ...(app.decisionDrafts || {}) };
+  if (change) drafts[requestId] = { ...(drafts[requestId] || {}), ...change };
+  else delete drafts[requestId];
+  app.decisionDrafts = drafts;
+}
+
+function pruneDrafts() {
+  if (!app.decisionDrafts || !app.decisions) return;
+  const open = new Set(shownDecisions().flatMap((item) => (item.requests || []).map((request) => request.id)));
+  app.decisionDrafts = Object.fromEntries(Object.entries(app.decisionDrafts).filter(([id]) => open.has(id)));
 }
 
 function draftFor(request) {
