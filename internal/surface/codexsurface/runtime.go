@@ -118,7 +118,8 @@ func (c *Codex) runtimeStatus(ctx context.Context, appServer *surface.AppServer,
 	if !c.managed {
 		return bridge
 	}
-	desktopExpected := install.Desktop != "" || c.desktopURL != "" && !codexDesktopRunsHere
+	connected := c.desktopConnected()
+	desktopExpected := connected || install.Desktop != "" || c.desktopURL != "" && !codexDesktopRunsHere
 	if install.Daemon == "" {
 		if desktopExpected {
 			return bridge
@@ -157,7 +158,7 @@ func (c *Codex) runtimeStatus(ctx context.Context, appServer *surface.AppServer,
 	if !desktopExpected {
 		return daemon
 	}
-	if daemon.Reachable && c.desktopConnected() {
+	if daemon.Reachable && connected {
 		daemon.AppServer = &surface.AppServer{Mode: surface.AppServerShared, Transport: "websocket"}
 		daemon.Notes = append(daemon.Notes, surface.RuntimeNote{
 			Message:     "Codex Desktop runs on Codex's app-server daemon through Agenthail's forward, without its debugging port; Agenthail reaches its conversations, but not Desktop's own windows and terminals",
