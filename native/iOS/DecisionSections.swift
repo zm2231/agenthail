@@ -144,6 +144,7 @@ struct DecisionSheet: View {
     @State private var reply = ""
     @State private var sending = false
     @State private var commentDirty = false
+    @State private var commented: Set<String> = []
 
     private var dirty: Bool { !reply.isEmpty || commentDirty }
 
@@ -190,7 +191,7 @@ struct DecisionSheet: View {
                                     agentSurface: model.session(item.sessionId)?.surface ?? "",
                                     basisActions: basisActions(for: request))
                             .id(request.id)
-                        if let recommended = DecisionInbox.recommended(request) {
+                        if !commented.contains(request.id), let recommended = DecisionInbox.recommended(request) {
                             Button("Accept recommended") { Task { await answer(request, recommended) } }
                                 .buttonStyle(.bordered)
                                 .disabled(model.answeringRequest != nil)
@@ -302,7 +303,10 @@ struct DecisionSheet: View {
         return DecisionBasisActions(
             comment: { text, quote, view in
                 let failure = await model.commentDecision(shown, requestID: request.id, text: text, quote: quote, view: view)
-                if failure == nil { await reread([request.id]) }
+                if failure == nil {
+                    commented.insert(request.id)
+                    await reread([request.id])
+                }
                 return failure
             },
             dismiss: { reason in
