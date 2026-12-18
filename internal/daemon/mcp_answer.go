@@ -66,7 +66,7 @@ func (d *Daemon) mcpAnswer(ctx context.Context, caller *mcpCaller, input mcpAnsw
 		}
 	}
 	p := sessionPrincipal(caller.session.ID)
-	p.ForPerson = forPerson
+	p.ForPerson = forPerson && choice != askEscalate
 	result, err := d.mcpActionAs(ctx, caller, p, "agenthail_answer", input.mcpWrite, dashboardActionRequest{Action: "respond", SessionID: ask.SessionID, RequestID: askID, Decision: response})
 	if decision == agentroles.Notify {
 		d.noticeAfter(ctx, caller, "Answered "+d.resolveDisplay(ask.SessionID)+"'s request as the person", err)

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/zm2231/agenthail/internal/agentroles"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -649,5 +650,17 @@ func TestASingleSelectAskRefusesTwoPicks(t *testing.T) {
 	}
 	if len(f.fake.sent) != 0 {
 		t.Fatalf("sent %q", f.fake.sent)
+	}
+}
+
+func TestALeadThatAnswersForThePersonStillPassesAnAskOn(t *testing.T) {
+	f := newAskFixture(t)
+	grantRole(t, f.r, f.from.ID, "answer-for-person", agentroles.Allow)
+	passed, _ := f.raise(t, f.worker, deployAsk)["askId"].(string)
+	if out, refused := callMCP(t, f.person, "agenthail_answer", map[string]any{"requestId": passed, "decision": "escalate", "clientRequestId": "pass"}); refused {
+		t.Fatalf("escalate: %v", out)
+	}
+	if ask := f.ask(t, passed); ask.RoutedTo != registry.AskToPerson || ask.State != registry.AskOpen {
+		t.Fatalf("passed on: %+v", ask)
 	}
 }
