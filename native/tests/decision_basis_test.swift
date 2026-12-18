@@ -15,6 +15,7 @@ struct DecisionBasisTest {
         check(basis.openComments == 1 && DecisionInbox.recommended(request) == nil, "an open comment holds back the recommended answer")
         let plain = try! JSONDecoder().decode(SessionRequests.self, from: Data(json.replacingOccurrences(of: #","ask":{"#, with: #","other":{"#).utf8)).requests[0]
         check(plain.basis == nil && DecisionInbox.recommended(plain) != nil, "an ask without a decision has no basis and keeps its recommendation")
+        check(DecisionInbox.viewSession("s1", routedAs: "mac::s1") == "mac::s1" && DecisionInbox.viewSession("s1", routedAs: "s1") == "s1", "a view is read through the same host route as its decision")
         print("decision basis ok")
     }
 

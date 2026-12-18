@@ -84,7 +84,9 @@ struct DecisionSections: View {
         .onTapGesture { answer(item) }
         .swipeActions(edge: .trailing) {
             Button(DecisionInbox.notNowTitle(item)) {
-                Task { if let failure = await model.dismissDecision(item) { model.operationError = failure } }
+                if DecisionInbox.needsReason(item) { answer(item) } else {
+                    Task { if let failure = await model.dismissDecision(item) { model.operationError = failure } }
+                }
             }
                 .tint(PhonePalette.muted)
                 .accessibilityIdentifier("decision-not-now-\(item.id)")
@@ -141,8 +143,9 @@ struct DecisionSheet: View {
     @State private var failure: String?
     @State private var reply = ""
     @State private var sending = false
+    @State private var commentDirty = false
 
-    private var dirty: Bool { !reply.isEmpty }
+    private var dirty: Bool { !reply.isEmpty || commentDirty }
 
     var body: some View {
         if item.isReview {
@@ -280,14 +283,28 @@ struct DecisionSheet: View {
     }
 
     private func dismiss() async {
+        if DecisionInbox.needsReason(current) {
+            failure = "Write why you dismiss it in the comment box, then tap Dismiss with this reason; the asker is told."
+            return
+        }
         failure = await model.dismissDecision(current)
         if failure == nil { done() }
+    }
+
+    private func reread(_ ids: Set<String>) async {
+        guard let fresh = await model.openRequests(of: item.sessionId)?.requests else { return }
+        let byID = Dictionary(fresh.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        remaining = remaining.map { ids.contains($0.id) ? (byID[$0.id] ?? $0) : $0 }
     }
 
     private func basisActions(for request: SessionRequest) -> DecisionBasisActions {
         let shown = current
         return DecisionBasisActions(
-            comment: { text, quote, view in await model.commentDecision(shown, requestID: request.id, text: text, quote: quote, view: view) },
+            comment: { text, quote, view in
+                let failure = await model.commentDecision(shown, requestID: request.id, text: text, quote: quote, view: view)
+                if failure == nil { await reread([request.id]) }
+                return failure
+            },
             dismiss: { reason in
                 var only = shown
                 only.requests = [request]
@@ -295,6 +312,7 @@ struct DecisionSheet: View {
                 if failure == nil { done() }
                 return failure
             },
+            draftChanged: { commentDirty = $0 },
             loadView: { view in try await model.decisionViewPage(shown, view: view) }
         )
     }

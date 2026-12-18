@@ -4,6 +4,7 @@ import WebKit
 struct DecisionBasisActions {
     let comment: (_ text: String, _ quote: String, _ view: DecisionViewPin?) async -> String?
     let dismiss: (_ reason: String) async -> String?
+    var draftChanged: (Bool) -> Void = { _ in }
     let loadView: (DecisionBasis.View) async throws -> String
 }
 
@@ -43,6 +44,7 @@ struct DecisionBasisView: View {
             composer
         }
         .accessibilityIdentifier("decision-basis")
+        .onChange(of: draft) { _, value in actions.draftChanged(!value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
     }
 
     private var header: some View {

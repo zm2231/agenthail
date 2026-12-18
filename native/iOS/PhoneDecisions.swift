@@ -44,8 +44,8 @@ extension AgenthailIOSModel {
     }
 
     func decisionViewPage(_ item: DecisionItem, view: DecisionBasis.View) async throws -> String {
-        let (api, _) = try resolve(item.sessionId)
-        return try await api.sessionViewPage(sessionID: view.sessionId, name: view.name, version: view.version)
+        let (api, route) = try resolve(item.sessionId)
+        return try await api.sessionViewPage(sessionID: DecisionInbox.viewSession(view.sessionId, routedAs: route.sessionID), name: view.name, version: view.version)
     }
 
     func dismissDecision(_ item: DecisionItem, reason: String? = nil) async -> String? {
