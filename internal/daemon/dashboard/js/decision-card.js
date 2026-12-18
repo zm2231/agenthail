@@ -145,17 +145,21 @@ function dismissLabel(item) {
   return count > 1 ? `Dismiss all ${count}` : "Dismiss";
 }
 
+function setDraft(requestId, change) {
+  const drafts = app.decisionDrafts || {};
+  app.decisionDrafts = { ...drafts, [requestId]: change ? { ...(drafts[requestId] || {}), ...change } : undefined };
+}
+
 function draftFor(request) {
-  const draft = app.decisionDraft || {};
-  return draft.requestId === request.id ? draft : {};
+  return (app.decisionDrafts || {})[request.id] || {};
 }
 
 function keepDraft(event) {
   const field = event.target;
   if (!field?.matches?.("[data-decision-comment-text], [data-decision-comment-view]")) return;
   const requestId = document.querySelector("[data-decision-comment]")?.dataset.decisionComment || "";
-  const draft = app.decisionDraft?.requestId === requestId ? app.decisionDraft : { requestId };
-  app.decisionDraft = field.matches("[data-decision-comment-text]") ? { ...draft, text: field.value } : { ...draft, view: field.value };
+  if (!requestId) return;
+  setDraft(requestId, field.matches("[data-decision-comment-text]") ? { text: field.value } : { view: field.value });
 }
 
 function decisionReason(targets) {
@@ -177,7 +181,7 @@ async function commentDecision(requestId, reload) {
   app.decisionFailure = "";
   try {
     await postAction({ action: "decision-comment", sessionId: item.sessionId, requestId, message: text, quote: draftFor({ id: requestId }).quote || "", ...(view ? { view: JSON.parse(view) } : {}) }, crypto.randomUUID());
-    app.decisionDraft = null;
+    setDraft(requestId, null);
     toast("Commented. The asker revises it.");
   } catch (error) {
     app.decisionFailure = error.message;
@@ -196,8 +200,7 @@ function trackQuote() {
   if (!quote) return;
   const requestId = document.querySelector("[data-decision-comment]")?.dataset.decisionComment || "";
   if (!requestId) return;
-  const draft = app.decisionDraft?.requestId === requestId ? app.decisionDraft : { requestId };
-  app.decisionDraft = { ...draft, quote };
+  setDraft(requestId, { quote });
   const shown = document.querySelector("[data-decision-quote]");
   if (shown) {
     shown.hidden = false;
@@ -224,7 +227,7 @@ async function dismissDecision(item, targets, reload) {
       }
     }
     toast("Dismissed.");
-    app.decisionDraft = null;
+    for (const target of targets) if (target.requestId) setDraft(target.requestId, null);
     const order = shownDecisions().filter((shown) => decisionKey(shown) !== decisionKey(item));
     app.decisionSelected = order[0] ? decisionKey(order[0]) : null;
   } catch (error) {
@@ -256,7 +259,6 @@ export function bindDecisionCard(reload) {
     if (select) {
       app.decisionSelected = select.dataset.decisionSelect;
       app.decisionFailure = "";
-      app.decisionDraft = null;
       renderInboxScope();
       return;
     }
