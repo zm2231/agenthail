@@ -15,6 +15,7 @@ const KEPT: usize = 16;
 pub enum Place {
     Inline,
     Tab,
+    Pinned(u64),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -192,8 +193,15 @@ pub fn wanted(s: &App) -> Vec<(Key, u64)> {
         });
         out.extend(newest.take(INLINE));
     }
+    out.extend(decision_views(s));
     out.truncate(KEPT);
     out
+}
+
+fn decision_views(s: &App) -> Vec<(Key, u64)> {
+    let Some(open) = s.ov.inbox.open.as_deref() else { return Vec::new() };
+    let Some(d) = s.ov.inbox.inbox.as_ref().and_then(|i| i.decisions.iter().find(|d| d.id() == open)) else { return Vec::new() };
+    d.requests.iter().filter_map(|r| r.basis()).flat_map(|b| b.views.iter()).map(|v| (Key::new(&v.session_id, &v.name, Place::Pinned(v.version)), v.version)).collect()
 }
 
 pub fn latest_version(s: &App, session: &str, name: &str) -> Option<u64> {
@@ -264,8 +272,12 @@ pub fn pump(s: &mut App) -> bool {
         }
         let out = s.views.done.0.clone();
         std::thread::spawn(move || {
-            let result = client.session_view(&key.session, &key.name).and_then(|mut page| {
-                let saved = client.session_view_call(&key.session, &key.name, 0, r#"{"op":"state"}"#)?;
+            let pinned = match key.place {
+                Place::Pinned(version) => version,
+                _ => 0,
+            };
+            let result = client.session_view_at(&key.session, &key.name, pinned).and_then(|mut page| {
+                let saved = client.session_view_call(&key.session, &key.name, pinned, r#"{"op":"state"}"#)?;
                 let saved: serde_json::Value = serde_json::from_str(&saved).map_err(|e| format!("The view's state didn't read: {e}"))?;
                 (page.state, page.rev) = (saved["state"].to_string(), saved["rev"].as_i64().unwrap_or_default());
                 Ok(page)

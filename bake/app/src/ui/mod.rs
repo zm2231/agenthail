@@ -11,6 +11,7 @@ use crate::{App, Bg, Screen, answer_request, pick_work, session_edits, short_pat
 
 pub mod accounts;
 pub mod attach;
+pub(crate) mod basis;
 pub mod bindings;
 pub(crate) mod background;
 mod chips;

@@ -639,15 +639,54 @@ pub fn accept_first(s: &mut crate::App) -> bool {
     }
 }
 
+pub fn comment_key(request: &str) -> String {
+    format!("{request}|decision")
+}
+
+fn dismiss_reason(s: &mut crate::App, d: &Decision, request: Option<&str>) -> Option<String> {
+    let needs = d.requests.iter().filter(|r| request.is_none_or(|id| r.id == id)).find(|r| r.basis().is_some())?;
+    let reason = s.typed.get(&comment_key(&needs.id)).map(|t| t.text.trim().to_string()).unwrap_or_default();
+    if reason.is_empty() {
+        s.ov.inbox.notes.insert(d.id(), (d.hold_key(), "Say why you dismiss it: write the reason in the comment box under Answer…; the asker is told.".into()));
+        return Some(String::new());
+    }
+    Some(reason)
+}
+
+pub fn comment(s: &mut crate::App, session: &str, request: &str) {
+    let Some(d) = dismissed(s, session, Some(request)).cloned() else { return };
+    let key = comment_key(request);
+    let text = s.typed.get(&key).map(|t| t.text.trim().to_string()).unwrap_or_default();
+    if text.is_empty() {
+        s.ov.inbox.notes.insert(d.id(), (d.hold_key(), "Write the comment first.".into()));
+        return;
+    }
+    let quote = s.asks.quotes.remove(request).unwrap_or_default();
+    let view = s.asks.comment_views.remove(request);
+    s.typed.remove(&key);
+    let (session, request) = (session.to_string(), request.to_string());
+    act(s, &d, "Commented", Vec::new(), move |client, d| {
+        client.comment_decision(&session, &request, &text, &quote, view.as_ref()).map_err(|mut e| {
+            e.message = format!("{} Your comment was: {text}", e.message);
+            (e, d.hold_key())
+        })?;
+        Ok(None)
+    });
+}
+
 pub fn not_now(s: &mut crate::App, d: &Decision) {
     let held = s.ov.inbox.unconfirmed.clone();
     if d.open_dismissals(&held).is_empty() {
         return;
     }
+    let reason = match dismiss_reason(s, d, None) {
+        Some(r) if r.is_empty() => return,
+        r => r.unwrap_or_default(),
+    };
     act(s, d, "Not now", d.seen_for(&held), move |client, d| {
         for target in d.open_dismissals(&held) {
             let hold = d.hold_of(&target);
-            match client.dismiss_decision(target) {
+            match client.dismiss_decision_because(target, &reason) {
                 Ok(()) => {}
                 Err(e) if gone(&e) => {}
                 Err(e) => return Err((e, hold)),
@@ -678,11 +717,15 @@ pub fn dismiss_in_session(s: &mut crate::App, session: &str, request: Option<&st
     if d.dismissals_of(&held, request).is_empty() {
         return;
     }
+    let reason = match dismiss_reason(s, &d, request) {
+        Some(r) if r.is_empty() => return,
+        r => r.unwrap_or_default(),
+    };
     let request = request.map(String::from);
     act(s, &d, "Dismissed", d.seen_of(&held, request.as_deref()), move |client, d| {
         for target in d.dismissals_of(&held, request.as_deref()) {
             let hold = d.hold_of(&target);
-            match client.dismiss_decision(target) {
+            match client.dismiss_decision_because(target, &reason) {
                 Ok(()) => {}
                 Err(e) if gone(&e) => {}
                 Err(e) => return Err((e, hold)),

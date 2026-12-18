@@ -139,6 +139,29 @@ impl Client {
         self.action("dismiss-decision", payload).and_then(crate::catalog::confirmed).map(drop)
     }
 
+    pub fn dismiss_decision_because(&self, target: Dismiss, reason: &str) -> Outcome<()> {
+        let mut payload = match target {
+            Dismiss::Stopped { session } => json!({"sessionId": session}),
+            Dismiss::Request { session, request } => json!({"sessionId": session, "requestId": request}),
+            Dismiss::Parked { work_item, host } => json!({"workItem": work_item, "host": host}),
+        };
+        if !reason.trim().is_empty() {
+            payload["message"] = json!(reason.trim());
+        }
+        self.action("dismiss-decision", payload).and_then(crate::catalog::confirmed).map(drop)
+    }
+
+    pub fn comment_decision(&self, session: &str, request: &str, text: &str, quote: &str, view: Option<&crate::basis::ViewPin>) -> Outcome<()> {
+        let mut payload = json!({"sessionId": session, "requestId": request, "message": text.trim()});
+        if !quote.trim().is_empty() {
+            payload["quote"] = json!(quote.trim());
+        }
+        if let Some(view) = view {
+            payload["view"] = json!(view);
+        }
+        self.action("decision-comment", payload).and_then(crate::catalog::confirmed).map(drop)
+    }
+
     pub fn limit_resume(&self, session: &str) -> Outcome<()> {
         self.action("limit-resume", json!({"sessionId": session})).map(drop)
     }
@@ -287,6 +310,8 @@ mod tests {
             (Box::new(|c| c.session_focus("s1")), json!({"action": "session-focus", "sessionId": "s1"})),
             (Box::new(|c| c.dismiss_decision(Dismiss::Stopped { session: "s1" })), json!({"action": "dismiss-decision", "sessionId": "s1"})),
             (Box::new(|c| c.dismiss_decision(Dismiss::Request { session: "s1", request: "ask-1" })), json!({"action": "dismiss-decision", "sessionId": "s1", "requestId": "ask-1"})),
+            (Box::new(|c| c.dismiss_decision_because(Dismiss::Request { session: "s1", request: "ask-1" }, " not now ")), json!({"action": "dismiss-decision", "sessionId": "s1", "requestId": "ask-1", "message": "not now"})),
+            (Box::new(|c| c.comment_decision("s1", "ask-1", "why?", "12 unreadable", Some(&crate::basis::ViewPin { session_id: "s1".into(), name: "method".into(), version: 3 }))), json!({"action": "decision-comment", "sessionId": "s1", "requestId": "ask-1", "message": "why?", "quote": "12 unreadable", "view": {"sessionId": "s1", "name": "method", "version": 3}})),
             (Box::new(|c| c.dismiss_decision(Dismiss::Parked { work_item: "w-1", host: "" })), json!({"action": "dismiss-decision", "workItem": "w-1", "host": ""})),
             (Box::new(|c| c.limit_resume("s1")), json!({"action": "limit-resume", "sessionId": "s1"})),
             (Box::new(|c| c.limit_switch("s1", None)), json!({"action": "limit-switch", "sessionId": "s1"})),
