@@ -187,6 +187,9 @@ assert.ok(!elsewhere.includes("what about the 12 unreadable?") && !elsewhere.inc
 await click((selector) => (selector === "[data-decision-select]" ? { dataset: { decisionSelect: "ask:ask-d" } } : null));
 assert.ok(pane().includes("what about the 12 unreadable?</textarea>") && pane().includes("On: “12 unreadable”"), "going back to a decision shows its unsent draft again");
 app.decisionDrafts = { ...app.decisionDrafts, "ask-e": { text: "second" } };
+app.decisions = { decisions: [spend], leadHandling: [], unreachable: ["laptop"], outdated: [] };
+pane();
+assert.deepEqual(Object.keys(app.decisionDrafts).sort(), ["ask-d", "ask-e"], "while a computer isn't answering, its decisions' drafts are kept");
 app.decisions = { decisions: [spend], leadHandling: [], unreachable: [], outdated: [] };
 pane();
 assert.deepEqual(Object.keys(app.decisionDrafts), ["ask-d"], "a draft whose decision is gone is dropped; the open one's stays");

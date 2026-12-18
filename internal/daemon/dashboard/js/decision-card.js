@@ -154,7 +154,7 @@ function setDraft(requestId, change) {
 }
 
 function pruneDrafts() {
-  if (!app.decisionDrafts || !app.decisions) return;
+  if (!app.decisionDrafts || !app.decisions || app.decisions.unreachable?.length || app.decisions.outdated?.length) return;
   const open = new Set(shownDecisions().flatMap((item) => (item.requests || []).map((request) => request.id)));
   app.decisionDrafts = Object.fromEntries(Object.entries(app.decisionDrafts).filter(([id]) => open.has(id)));
 }
