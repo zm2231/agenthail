@@ -112,6 +112,7 @@ func (d *Daemon) readOpenRequests(ctx context.Context, session *surface.Session,
 	for _, ask := range asking {
 		view := viewOpenRequest(askRequest(ask), "")
 		view.Ask = newRequestAsk(ask)
+		view.Ask.Decision = d.decisionDetailFor(ask)
 		requests = append(requests, view)
 	}
 	return openRequests{requests: requests, permissionMode: state.PermissionMode, providerError: providerError}, nil
@@ -165,6 +166,7 @@ type requestAsk struct {
 	Questions []registry.AskQuestion `json:"questions"`
 	DefaultAt time.Time              `json:"defaultAt,omitzero"`
 	WorkItem  string                 `json:"workItem,omitempty"`
+	Decision  *decisionDetail        `json:"decision,omitempty"`
 }
 
 func newRequestAsk(ask registry.Ask) *requestAsk {

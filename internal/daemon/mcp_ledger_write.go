@@ -67,6 +67,18 @@ func (d *Daemon) mcpLedgerWrite(ctx context.Context, caller *mcpCaller, input mc
 	if err != nil {
 		return nil, err
 	}
+	var held pendingPins
+	var refusal *mcpRefusal
+	if op == "question" {
+		var asked struct {
+			Views []ledger.ViewPin `json:"views"`
+		}
+		if json.Unmarshal(body, &asked) == nil && len(asked.Views) > 0 {
+			if held, refusal = d.holdViews(asked.Views); refusal != nil {
+				return nil, refusal
+			}
+		}
+	}
 	call, err := http.NewRequestWithContext(sessionPrincipal(caller.session.ID).context(ctx), http.MethodPost, "/api/v1/ledger/"+op, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -77,14 +89,17 @@ func (d *Daemon) mcpLedgerWrite(ctx context.Context, caller *mcpCaller, input mc
 	result, refusal := mcpActionOutcome(recorder.reply())
 	d.recordMCPWrite(caller, "agenthail_ledger_write", "", input.ClientRequestID, refusal)
 	if refusal != nil {
+		d.releaseViews(held)
 		return nil, refusal
 	}
 	d.noticeAfter(ctx, caller, notice, nil)
 	if op == "question" {
 		var q ledger.Question
 		if json.Unmarshal(result, &q) == nil && q.Decides != "" {
-			d.pinDecisionViews(projectKey, q)
+			d.pinDecisionViews(projectKey, q, held)
 			d.wakeLedgerAsks(projectKey)
+		} else {
+			d.releaseViews(held)
 		}
 	}
 	if op == "work" {

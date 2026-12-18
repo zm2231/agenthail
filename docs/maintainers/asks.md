@@ -113,6 +113,9 @@ A question in the intent ledger (`agenthail ledger question`) is an ask of origi
 - Pins are never released: a decision keeps every revision's views readable, so what it rested on can be read after it is answered, dismissed or revised. A pinned version costs one page (at most 2 MiB).
 - Options are numbered `1`, `2`, ...; the recommended option is the one whose label is the recommendation. A picked option is recorded as its label.
 - `revise` with the decision's id, `changed`, the comment ids it `answers` and any new question or views records the next revision. A dismissed decision withdraws its ask.
+- Views are kept before the decision is recorded: a view that changed between being named and being kept refuses the ask ("ask again"), and a refused write keeps nothing.
+- The request's `ask.decision` carries what the Decisions view shows: the revision and whether it is current, the kind and decider, the question, recommendation and options of that revision, its views (with a `url` to the pinned version, title and `live`), comments, revisions, the asker, the work item's type, sections, assumptions and what scoping still misses, and the intent: the person's words, the ask's clauses, what must not change and its examples.
+- The person comments with the action `decision-comment` (`requestId`, `message`, optional `quote` and `view` {sessionId, name, version}); the asker is told and revises. Dismissing a decision (`dismiss-decision`) needs `message`, the reason, which the asker is told. Ledger writes stamp `byPerson` from the caller: only the person's own requests carry it.
 
 ## Approvals
 

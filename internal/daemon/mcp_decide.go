@@ -3,7 +3,10 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -34,14 +37,55 @@ func (d *Daemon) decisionViews(session surface.Session, names []string) ([]ledge
 	return pins, nil
 }
 
-func (d *Daemon) pinDecisionViews(key string, q ledger.Question) {
-	holder := decisionHolder(key, q.ID, q.Revision)
-	for _, pin := range q.Views {
-		if host, err := d.Registry.SessionHost(pin.SessionID); err != nil || host != "" {
+type pendingPins struct {
+	holder string
+	pins   []ledger.ViewPin
+}
+
+func (d *Daemon) localPin(pin ledger.ViewPin) bool {
+	host, err := d.Registry.SessionHost(pin.SessionID)
+	return err == nil && host == ""
+}
+
+func (d *Daemon) holdViews(pins []ledger.ViewPin) (pendingPins, *mcpRefusal) {
+	var nonce [8]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return pendingPins{}, refuse("internal_error", err.Error())
+	}
+	held := pendingPins{holder: "decision-pending:" + hex.EncodeToString(nonce[:])}
+	for _, pin := range pins {
+		if !d.localPin(pin) {
 			continue
 		}
-		if _, err := d.views.Pin(pin.SessionID, pin.Name, pin.Version, holder); err != nil && err != views.ErrNotFound {
-			d.log.Printf("ledger decisions: pin %s v%d for %s: %s", pin.Name, pin.Version, q.ID, err)
+		if _, err := d.views.Pin(pin.SessionID, pin.Name, pin.Version, held.holder); err != nil {
+			d.releaseViews(held)
+			if errors.Is(err, views.ErrNotFound) {
+				return pendingPins{}, refuse("invalid", fmt.Sprintf("view %q changed while you asked; ask again to show the version you mean", pin.Name))
+			}
+			return pendingPins{}, refuse("internal_error", fmt.Sprintf("keep view %q for the decision: %s", pin.Name, err))
+		}
+		held.pins = append(held.pins, pin)
+	}
+	return held, nil
+}
+
+func (d *Daemon) releaseViews(held pendingPins) {
+	for _, pin := range held.pins {
+		if err := d.views.Unpin(pin.SessionID, pin.Name, pin.Version, held.holder); err != nil {
+			d.log.Printf("ledger decisions: release %s v%d: %s", pin.Name, pin.Version, err)
+		}
+	}
+}
+
+func (d *Daemon) pinDecisionViews(key string, q ledger.Question, held pendingPins) {
+	holder := decisionHolder(key, q.ID, q.Revision)
+	for _, pin := range held.pins {
+		if _, err := d.views.Pin(pin.SessionID, pin.Name, pin.Version, holder); err != nil {
+			d.log.Printf("ledger decisions: pin %s v%d for %s, kept under %s: %s", pin.Name, pin.Version, q.ID, held.holder, err)
+			continue
+		}
+		if err := d.views.Unpin(pin.SessionID, pin.Name, pin.Version, held.holder); err != nil {
+			d.log.Printf("ledger decisions: release %s v%d: %s", pin.Name, pin.Version, err)
 		}
 	}
 }
@@ -115,14 +159,19 @@ func (d *Daemon) mcpDecide(ctx context.Context, caller *mcpCaller, input mcpAskI
 		}
 		request["decides"], request["to"] = strings.TrimSpace(input.Decides), to
 	}
-	q, refusal, err := d.ledgerQuestionWrite(ctx, caller.session, request)
-	if err != nil {
-		return nil, err
-	}
+	held, refusal := d.holdViews(pins)
 	if refusal != nil {
 		return nil, refusal
 	}
-	d.pinDecisionViews(key, q)
+	q, refusal, err := d.ledgerQuestionWrite(ctx, caller.session, request)
+	if err != nil || refusal != nil {
+		d.releaseViews(held)
+		if err != nil {
+			return nil, err
+		}
+		return nil, refusal
+	}
+	d.pinDecisionViews(key, q, held)
 	d.wakeLedgerAsks(key)
 	reply := map[string]any{"ok": true, "questionId": q.ID, "revision": q.Revision, "decider": q.Decider}
 	if hearer, routed := d.askHearer(caller.session.ID); routed && q.Decider == ledger.DecidedByPerson {

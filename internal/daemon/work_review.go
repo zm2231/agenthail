@@ -746,3 +746,22 @@ func reviewedTitles(works []ledger.WorkItem) string {
 	}
 	return strings.Join(named, ", ")
 }
+
+func stampPersonWrite(path string, body []byte, person bool) []byte {
+	if path != "/api/v1/ledger/question" {
+		return body
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(body, &fields) != nil {
+		return body
+	}
+	delete(fields, "byPerson")
+	if person {
+		fields["byPerson"] = json.RawMessage("true")
+	}
+	out, err := json.Marshal(fields)
+	if err != nil {
+		return body
+	}
+	return out
+}

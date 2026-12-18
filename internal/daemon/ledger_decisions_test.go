@@ -1,8 +1,10 @@
 package daemon
 
 import (
+	"fmt"
+	"net/http/httptest"
+	"strings"
 	"testing"
-	"time"
 
 	"github.com/zm2231/agenthail/internal/ledger"
 	"github.com/zm2231/agenthail/internal/registry"
@@ -75,8 +77,24 @@ func TestADecisionReachesThePersonWithItsPinnedViewsAndIsAnsweredByRevision(t *t
 		t.Fatalf("pinned page = %q err=%v", html, err)
 	}
 
-	if _, err := d.ledgerStore().ActOnQuestion(ledger.QuestionRequest{ProjectKey: p.key, SessionID: "person", ByPerson: true, Action: ledger.QuestionComment, QuestionID: id, Comment: "which sources can't it open?"}, time.Now()); err != nil {
-		t.Fatal(err)
+	detail := d.decisionDetailFor(first)
+	if detail == nil || detail.Revision != 1 || !detail.Current || detail.Work == nil || detail.Work.ID != item || detail.Work.Sections["method"] != "method written" ||
+		len(detail.Views) != 1 || detail.Views[0].Title != "Method" || !strings.Contains(detail.Views[0].URL, "version=1") ||
+		detail.Intent == nil || len(detail.Intent.Words) == 0 || detail.Intent.Words[0].Text != "run the full corpus" {
+		t.Fatalf("the decision as the person sees it = %+v", detail)
+	}
+	if response := postActionAs(t, handler, "test-token", fmt.Sprintf(`{"action":"decision-comment","sessionId":"s1","requestId":%q}`, first.ID)); response.Code != 400 {
+		t.Fatalf("an empty comment status=%d body=%s", response.Code, response.Body.String())
+	}
+	comment := fmt.Sprintf(`{"action":"decision-comment","sessionId":"s1","requestId":%q,"message":"which sources can't it open?","quote":"reader, extraction","view":{"sessionId":"s1","name":"method","version":1}}`, first.ID)
+	if response := postActionAs(t, handler, "test-token", comment); response.Code != 200 {
+		t.Fatalf("comment status=%d body=%s", response.Code, response.Body.String())
+	}
+	if q := boardQuestion(t, p, id); len(q.Comments) != 1 || q.Comments[0].By != ledger.PersonActor || q.Comments[0].View == nil || q.Comments[0].Quote != "reader, extraction" {
+		t.Fatalf("comment = %+v", q.Comments)
+	}
+	if response := postActionAs(t, handler, "test-token", respondTo(first, `{"choices":["1"]}`)); response.Code != 409 {
+		t.Fatalf("an answer with an open comment status=%d body=%s, want a conflict", response.Code, response.Body.String())
 	}
 	out, refused = callMCP(t, agent, "agenthail_ask", map[string]any{"revise": id, "changed": "added the sources it can't open", "answers": []string{ledger.ShortID(id) + "-n1"}, "views": []string{"method"}})
 	if refused || out["revision"] != float64(2) {
@@ -96,5 +114,55 @@ func TestADecisionReachesThePersonWithItsPinnedViewsAndIsAnsweredByRevision(t *t
 	}
 	if q := boardQuestion(t, p, id); q.State != ledger.QuestionAnswered || q.Answer != "Run it" || q.AnsweredRevision != 2 {
 		t.Fatalf("question = %+v", q)
+	}
+
+	out, refused = callMCP(t, agent, "agenthail_ask", decision)
+	if refused {
+		t.Fatalf("a second decision refused: %v", out)
+	}
+	again := out["questionId"].(string)
+	d.background.wait()
+	third := decisionAskFor(t, r, p.key, again, 1)
+	dismiss := func(note string) *httptest.ResponseRecorder {
+		return postActionAs(t, handler, "test-token", fmt.Sprintf(`{"action":"dismiss-decision","sessionId":"s1","requestId":%q,"message":%q}`, third.ID, note))
+	}
+	if response := dismiss(""); response.Code != 400 {
+		t.Fatalf("a dismissal with no reason status=%d body=%s", response.Code, response.Body.String())
+	}
+	if response := dismiss("the corpus changes next week"); response.Code != 200 {
+		t.Fatalf("dismiss status=%d body=%s", response.Code, response.Body.String())
+	}
+	if q := boardQuestion(t, p, again); q.State != ledger.QuestionDismissed || q.Dismissed.Reason != "the corpus changes next week" || q.Dismissed.By != ledger.PersonActor {
+		t.Fatalf("dismissed = %+v", q)
+	}
+	if got := noticesTo(t, r, "s1", "The person dismissed "+ledger.ShortID(again)+": the corpus changes next week"); got != 1 {
+		t.Fatalf("asker told %d times", got)
+	}
+}
+
+func TestARefusedDecisionKeepsNoViewAndAChangedViewIsRefused(t *testing.T) {
+	d, _, handler, fake, _, p := questionDaemon(t)
+	session := fake.sessions["s1"]
+	agent := mcpSession(t, mcpServer(t, d), issueMCPToken(t, d, session))
+	ledgerWrite(t, handler, "/api/v1/ledger/goal", ledgerGoalRequest{ProjectKey: p.key, SessionID: "s1", Name: "Corpus"}, nil)
+	var added ledger.WorkResult
+	ledgerWrite(t, handler, "/api/v1/ledger/work", ledger.WorkRequest{ProjectKey: p.key, SessionID: "s1", Action: ledger.WorkAdd, Text: "full run", Fields: ledger.WorkFields{Type: ledger.WorkModelRun}}, &added)
+	ledgerWrite(t, handler, "/api/v1/ledger/work", ledger.WorkRequest{ProjectKey: p.key, SessionID: "s1", Action: ledger.WorkClaim, ItemID: added.Item.ID}, nil)
+	if _, err := d.views.Put("s1", "method", "Method", 200, []byte("<p>first</p>")); err != nil {
+		t.Fatal(err)
+	}
+	decision := map[string]any{"decides": "spending", "item": added.Item.ID, "views": []string{"method"},
+		"questions": []map[string]any{{"question": "Run it?", "options": []map[string]any{{"label": "Run"}, {"label": "Wait"}}, "recommended": 0}}}
+	if out, refused := callMCP(t, agent, "agenthail_ask", decision); !refused || !strings.Contains(fmt.Sprint(out), "not scoped yet") {
+		t.Fatalf("an unscoped spending decision = %v refused=%v", out, refused)
+	}
+	if _, err := d.views.Put("s1", "method", "Method", 200, []byte("<p>second</p>")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := d.views.GetVersion("s1", "method", 1); err == nil {
+		t.Fatal("a refused decision left its view's first version kept")
+	}
+	if _, refusal := d.holdViews([]ledger.ViewPin{{SessionID: "s1", Name: "method", Version: 1}}); refusal == nil || !strings.Contains(refusal.Message, "changed while you asked") {
+		t.Fatalf("holding a version that is gone = %+v", refusal)
 	}
 }
