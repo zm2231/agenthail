@@ -215,12 +215,21 @@ fn extension_body(s: &App, _: &Session, id: &str, k: &Kit) -> El {
 }
 
 pub fn frame(s: &App, key: &Key, height: Option<f32>, k: &Kit) -> El {
+    placed(s, key, height, crate::over::pages_covered(s), k)
+}
+
+pub fn frame_on_top(s: &App, key: &Key, height: Option<f32>, k: &Kit) -> El {
+    placed(s, key, height, false, k)
+}
+
+fn placed(s: &App, key: &Key, height: Option<f32>, covered: bool, k: &Kit) -> El {
     let sized = |e: El| match height {
         Some(h) => e.w_full().h(h),
         None => e.w_full().h_full(),
     };
     match (s.views.state(key), s.views.slot(key)) {
-        (State::Ready, Some(slot)) => sized(el().key(format!("view-frame-{}-{:?}", key.name, key.place)).radius(10.0).fill(crate::theme::card()).native_view_under(slot)),
+        (State::Ready | State::Loading, Some(_)) if covered => sized(el().key(format!("view-frame-{}-{:?}", key.name, key.place)).radius(10.0).fill(crate::theme::card())),
+        (State::Ready | State::Loading, Some(slot)) => sized(el().key(format!("view-frame-{}-{:?}", key.name, key.place)).radius(10.0).fill(crate::theme::card()).native_view(slot)),
         (State::Failed(why), _) => {
             let retry = key.clone();
             sized(
@@ -233,6 +242,18 @@ pub fn frame(s: &App, key: &Key, height: Option<f32>, k: &Kit) -> El {
                     .border(1.0, crate::theme::ink(0.08))
                     .child(text(why).font(k.text(META)).color(muted()).wrap().max_w(320.0))
                     .child(rune_kit::Button::new("Try again").variant(rune_kit::ButtonVariant::Ghost).control_size(rune_kit::ControlSize::Small).on_press(move |s: &mut App| s.views.retry(&retry)).build(k)),
+            )
+        }
+        _ if !s.views.is_live(key) => {
+            let ask = key.clone();
+            sized(
+                col()
+                    .key(format!("view-parked-{}", key.name))
+                    .items_center()
+                    .justify_center()
+                    .radius(10.0)
+                    .fill(crate::theme::card())
+                    .child(rune_kit::Button::new("Show the view").variant(rune_kit::ButtonVariant::Ghost).control_size(rune_kit::ControlSize::Small).on_press(move |s: &mut App| s.views.ask(&ask)).build(k)),
             )
         }
         _ => sized(col().key(format!("view-loading-{}", key.name)).items_center().justify_center().radius(10.0).fill(crate::theme::card()).child(rune_kit::Spinner::new().size(k.text_size(14.0)).build(k))),

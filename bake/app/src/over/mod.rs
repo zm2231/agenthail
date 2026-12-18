@@ -487,8 +487,34 @@ pub fn open_jump(s: &mut App, tx: &mut Tx) {
     }
 }
 
+thread_local! {
+    static OVERLAID: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub fn set_overlaid(overlaid: bool) {
+    OVERLAID.with(|o| o.set(overlaid));
+}
+
+pub fn pages_covered(s: &App) -> bool {
+    let menus = &s.menus;
+    OVERLAID.with(|o| o.get())
+        || crate::ui::window::open_in(s, s.windows.current())
+        || s.ov.notice.is_some()
+        || menus.open.is_some()
+        || menus.chip.is_some()
+        || menus.confirm.is_some()
+        || menus.renaming.is_some()
+        || s.attach.menu.is_some()
+        || s.holder_menu.is_some()
+        || s.accounts.open
+        || s.accounts.planning.is_some()
+        || !s.limits.warnings.is_empty()
+        || s.limits.picking.is_some()
+        || (s.screen == crate::Screen::Sessions && (s.ov.list.status_open || s.ov.list.surface_open || s.ov.sessions_project_open))
+}
+
 pub fn note_open(s: &App) -> bool {
-    s.ov.inbox.note.is_some() || s.ov.work.words.is_some()
+    s.ov.inbox.note.is_some() || s.ov.work.words.is_some() || s.asks.enlarged.is_some()
 }
 
 pub fn work_review(s: &App, key: &WorkKey) -> Option<feed::decisions::Decision> {
@@ -532,6 +558,7 @@ pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
     if shows(s, Kind::Note) {
         decisions::note_dialog(s, layer, k);
         work::words_dialog(s, layer, k);
+        crate::ui::basis::enlarged_dialog(s, layer, k);
     }
     if shows(s, Kind::Projects) {
         projects::overlays(s, layer, k);
@@ -556,6 +583,13 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if s.ov.inbox.note.is_some() && shows(s, Kind::Note) {
         if matches!(ev.key, Key::Escape) {
             s.ov.inbox.note = None;
+            return true;
+        }
+        return false;
+    }
+    if s.asks.enlarged.is_some() && shows(s, Kind::Note) {
+        if matches!(ev.key, Key::Escape) {
+            s.asks.enlarged = None;
             return true;
         }
         return false;

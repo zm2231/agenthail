@@ -748,7 +748,8 @@ pub fn panel_page(s: &App, id: &str, k: &Kit) -> El {
             .padding(24.0)
             .child(text(message).font(k.text(META)).color(weak(k)).wrap().max_w(260.0))
             .child(Button::new("Reload").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(|s: &mut App| s.panel_web.reload()).build(k).key("panel-ext-retry")),
-        (Some(_), _, Some(slot)) => el().key("panel-ext-page").w_full().h_full().radius(10.0).native_view_under(slot),
+        (Some(_), _, Some(_)) if crate::over::pages_covered(s) => el().w_full().h_full(),
+        (Some(_), _, Some(slot)) => el().key("panel-ext-page").w_full().h_full().radius(10.0).native_view(slot),
         (Some(_), _, _) => col().w_full().h_full().items_center().justify_center().child(Spinner::new().size(k.text_size(14.0)).build(k)),
         (None, _, _) => closed(&entry.label, entry.closed_reason(), entry.approval_session.clone(), k),
     };
@@ -774,8 +775,8 @@ pub fn page(s: &App, cx: &mut Cx<App>, id: &str, main_kit: &Kit) -> El {
                     .child(text(message.clone()).font(k.text(BODY)).color(weak(&k)).wrap().max_w(520.0))
                     .child(Button::new("Reload").variant(ButtonVariant::Contrast).control_size(ControlSize::Small).on_press(|s: &mut App| s.ov.ext.web.reload()).build(&k).key("ext-retry"))
             }
-            (Some(url), _, Some(_)) if !s.ov.ext.web.shows(url) => el().w_full().h_full(),
-            (Some(_), _, Some(slot)) => el().key("ext-page").w_full().h_full().radius(10.0).native_view_under(slot),
+            (Some(url), _, Some(_)) if crate::over::pages_covered(s) || !s.ov.ext.web.shows(url) => el().w_full().h_full(),
+            (Some(_), _, Some(slot)) => el().key("ext-page").w_full().h_full().radius(10.0).native_view(slot),
             (Some(_), _, None) => el().w_full().h_full(),
             (None, _, _) => closed(&entry.label, entry.closed_reason(), entry.approval_session.clone(), &k),
         },
