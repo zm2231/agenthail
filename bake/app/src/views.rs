@@ -204,7 +204,7 @@ pub fn wanted(s: &App) -> Vec<(Key, u64)> {
 fn decision_views(s: &App) -> Vec<(Key, u64)> {
     let Some(open) = s.ov.inbox.open.as_deref() else { return Vec::new() };
     let Some(d) = s.ov.inbox.inbox.as_ref().and_then(|i| i.decisions.iter().find(|d| d.id() == open)) else { return Vec::new() };
-    d.requests.iter().filter_map(|r| r.basis()).flat_map(|b| b.views.iter()).map(|v| (Key::new(&v.session_id, &v.name, Place::Pinned(v.version)), v.version)).collect()
+    d.requests.iter().filter_map(|r| r.basis()).flat_map(|b| b.views.iter()).filter(|v| v.version > 0).map(|v| (Key::new(&v.session_id, &v.name, Place::Pinned(v.version)), v.version)).collect()
 }
 
 pub fn latest_version(s: &App, session: &str, name: &str) -> Option<u64> {
@@ -279,8 +279,9 @@ pub fn pump(s: &mut App) -> bool {
                 Place::Pinned(version) => version,
                 _ => 0,
             };
+            let is_pinned = matches!(key.place, Place::Pinned(_));
             let result = client.session_view_at(&key.session, &key.name, pinned).and_then(|mut page| {
-                if pinned > 0 {
+                if is_pinned {
                     return Ok(page);
                 }
                 let saved = client.session_view_call(&key.session, &key.name, 0, r#"{"op":"state"}"#)?;

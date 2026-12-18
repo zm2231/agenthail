@@ -93,7 +93,7 @@ pub struct State {
     rev: Option<String>,
     ask: Option<std::sync::mpsc::Sender<Ask>>,
     pub open: Option<String>,
-    commenting: HashMap<String, String>,
+    commenting: HashMap<String, Comment>,
     pub replies: HashMap<String, TextEdit>,
     pub replying: HashSet<String>,
     pub replied: HashMap<String, String>,
@@ -342,7 +342,7 @@ fn drain_done(s: &mut crate::App) -> bool {
                                 }
                             }
                         }
-                        if let Some(inbox) = &mut st.inbox {
+                        if let Some(inbox) = st.inbox.as_mut().filter(|_| outcome != COMMENTED) {
                             inbox.settled(&id, answered.as_deref(), &covered, &shown);
                         }
                     }
@@ -692,7 +692,7 @@ pub fn comment(s: &mut crate::App, session: &str, request: &str) {
     }
     let quote = s.asks.quotes.get(request).cloned().unwrap_or_default();
     let view = s.asks.comment_views.get(request).cloned();
-    s.ov.inbox.commenting.insert(d.id(), request.to_string());
+    s.ov.inbox.commenting.insert(d.id(), Comment { request: request.to_string(), text: text.clone(), quote: quote.clone(), view: view.clone() });
     let (session, request) = (session.to_string(), request.to_string());
     act(s, &d, COMMENTED, Vec::new(), move |client, d| {
         client.comment_decision(&session, &request, &text, &quote, view.as_ref()).map_err(|e| (e, d.hold_key()))?;
@@ -702,12 +702,24 @@ pub fn comment(s: &mut crate::App, session: &str, request: &str) {
 
 const COMMENTED: &str = "Commented";
 
+struct Comment {
+    request: String,
+    text: String,
+    quote: String,
+    view: Option<feed::basis::ViewPin>,
+}
+
 fn settle_comment(s: &mut crate::App, id: &str, sent: bool) {
-    let Some(request) = s.ov.inbox.commenting.remove(id) else { return };
-    if sent {
-        s.typed.remove(&comment_key(&request));
-        s.asks.quotes.remove(&request);
-        s.asks.comment_views.remove(&request);
+    let Some(c) = s.ov.inbox.commenting.remove(id).filter(|_| sent) else { return };
+    let key = comment_key(&c.request);
+    if s.typed.get(&key).is_some_and(|t| t.text.trim() == c.text) {
+        s.typed.remove(&key);
+    }
+    if s.asks.quotes.get(&c.request).cloned().unwrap_or_default() == c.quote {
+        s.asks.quotes.remove(&c.request);
+    }
+    if s.asks.comment_views.get(&c.request) == c.view.as_ref() {
+        s.asks.comment_views.remove(&c.request);
     }
 }
 
