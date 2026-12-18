@@ -65,12 +65,56 @@ fn view_el(s: &App, request: &str, view: &BasisView, k: &Kit) -> El {
                 s.asks.comment_views.insert(request_id.clone(), pin.clone());
             }
         });
+    let big = view.clone();
+    let enlarged = s.asks.enlarged.as_ref() == Some(view);
+    let enlarge = row()
+        .key(format!("basis-view-enlarge-{}-{}", view.name, view.version))
+        .px(6.0)
+        .py(2.0)
+        .radius(6.0)
+        .hover(wash())
+        .child(text("Enlarge".to_string()).font(k.text(META)).color(faint()))
+        .on_press(move |s: &mut App| s.asks.enlarged = Some(big.clone()));
+    let shown = if enlarged {
+        placeholder(&key, "Shown enlarged", k)
+    } else if s.views.is_live(&key) {
+        crate::ui::panel::frame(s, &key, Some(height), k)
+    } else {
+        let ask = key.clone();
+        placeholder(&key, "Show the view", k).hover(wash()).on_press(move |s: &mut App| s.views.ask(&ask))
+    };
     col()
         .key(format!("basis-view-{}-{}", view.name, view.version))
         .w_full()
         .gap(6.0)
-        .child(row().w_full().gap(8.0).items_center().child(icon(&icons::VIEW, k.text_size(13.0)).color(faint())).child(text(format!("{title} · version {}{live}", view.version)).font(k.text(META_BOLD)).color(muted()).truncate().grow(1.0).min_w(0.0)).child(on))
-        .child(crate::ui::panel::frame(s, &key, Some(height), k))
+        .child(row().w_full().gap(8.0).items_center().child(icon(&icons::VIEW, k.text_size(13.0)).color(faint())).child(text(format!("{title} · version {}{live}", view.version)).font(k.text(META_BOLD)).color(muted()).truncate().grow(1.0).min_w(0.0)).children(s.views.is_live(&key).then_some(enlarge)).child(on))
+        .child(shown)
+}
+
+fn placeholder(key: &Key, label: &str, k: &Kit) -> El {
+    col()
+        .key(format!("basis-view-parked-{}-{:?}", key.name, key.place))
+        .w_full()
+        .h(64.0)
+        .items_center()
+        .justify_center()
+        .radius(10.0)
+        .border(1.0, line())
+        .child(text(label.to_string()).font(k.text(META)).color(faint()))
+}
+
+pub(crate) fn enlarged_dialog(s: &App, layer: &mut Vec<El>, k: &Kit) {
+    let Some(view) = &s.asks.enlarged else { return };
+    let key = Key::new(&view.session_id, &view.name, Place::Pinned(view.version));
+    let body = if s.views.is_live(&key) { crate::ui::panel::frame_on_top(s, &key, Some(640.0), k) } else { placeholder(&key, "This decision is no longer open", k) };
+    rune_kit::Dialog::new("basis-view-enlarged", format!("{} · version {}", view.shown_title(), view.version))
+        .description("The version this decision rests on.")
+        .open(true)
+        .fit()
+        .width(960.0)
+        .on_close(|s: &mut App| s.asks.enlarged = None)
+        .child(col().w_full().px(16.0).pb(16.0).child(body))
+        .build(k, layer);
 }
 
 fn intent_el(request: &str, basis: &Basis, k: &Kit) -> Vec<El> {
@@ -189,12 +233,16 @@ pub(crate) fn basis_el(s: &App, request: &OpenRequest, session: &str, busy: bool
         .w_full()
         .gap(4.0)
         .child(text(format!("{} · revision {}{}", basis.kind_label(), basis.revision, if basis.decider == "lead" { " · the lead decides" } else { "" })).font(k.text(META_BOLD)).color(muted()))
-        .child(text(basis.text.clone()).font(k.text(BODY_BOLD)).color(theme::text()).wrap());
-    if !basis.recommendation.is_empty() {
+        ;
+    let answered_below = request.questions.as_ref().is_some_and(|q| !q.is_empty());
+    if !answered_below {
+        head = head.child(text(basis.text.clone()).font(k.text(BODY_BOLD)).color(theme::text()).wrap());
+    }
+    if !answered_below && !basis.recommendation.is_empty() {
         head = head.child(text(format!("Recommended: {}", basis.recommendation)).font(k.text(BODY)).color(theme::text()).wrap());
     }
     let options: Vec<String> = basis.options.iter().map(|o| if o.does.is_empty() { o.label.clone() } else { format!("{}: {}", o.label, o.does) }).collect();
-    if !options.is_empty() {
+    if !answered_below && !options.is_empty() {
         head = head.child(bullets(&options, k));
     }
     if !basis.current {

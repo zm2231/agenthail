@@ -7,9 +7,11 @@ use feed::wake::Sender;
 use rune::NativeView;
 
 use crate::App;
+use feed::catalog::OpenRequest;
 
 const INLINE: usize = 6;
 const KEPT: usize = 16;
+const ASKED: usize = 2;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Place {
@@ -100,12 +102,13 @@ pub struct Views {
     done: (Sender<Done>, Receiver<Done>),
     saves: HashMap<(String, String), Saves>,
     issued: u64,
+    asked: Vec<Key>,
     pub rev: u64,
 }
 
 impl Default for Views {
     fn default() -> Views {
-        Views { pages: HashMap::new(), recent: Vec::new(), live: HashSet::new(), done: crate::wake::channel(), saves: HashMap::new(), issued: 0, rev: 0 }
+        Views { pages: HashMap::new(), recent: Vec::new(), live: HashSet::new(), done: crate::wake::channel(), saves: HashMap::new(), issued: 0, asked: Vec::new(), rev: 0 }
     }
 }
 
@@ -148,13 +151,20 @@ impl Views {
         self.live.contains(key)
     }
 
+    pub fn ask(&mut self, key: &Key) {
+        self.asked.retain(|k| k != key);
+        self.asked.insert(0, key.clone());
+        self.asked.truncate(ASKED);
+        self.rev += 1;
+    }
+
     pub fn pages(&self) -> usize {
         self.pages.len()
     }
 
     pub fn slot(&self, key: &Key) -> Option<&NativeView> {
         let page = self.pages.get(key)?;
-        (self.state(key) == State::Ready).then_some(&page.slot)
+        (page.loaded.is_some() && page.state == State::Ready).then_some(&page.slot)
     }
 
     pub fn state(&self, key: &Key) -> State {
@@ -182,13 +192,15 @@ impl Views {
 }
 
 pub fn wanted(s: &App) -> Vec<(Key, u64)> {
-    let mut out = decision_views(s);
+    let mut out: Vec<(Key, u64)> = s.views.asked.iter().map(|k| (k.clone(), pinned_version(k))).collect();
     for (session, tab) in crate::ui::window::panels(s) {
         if let Some(name) = crate::ui::panel::view_name(&tab) {
             let version = latest_version(s, &session, name).unwrap_or(0);
             out.push((Key::new(&session, name, Place::Tab), version));
         }
     }
+    let (shown, rest) = decision_views(s);
+    out.extend(shown.into_iter().flatten());
     for (_, session) in crate::ui::window::shown(s) {
         let Some(pane) = s.panes.get(&session).filter(|_| crate::session(s, &session).is_some_and(|x| !x.archived)) else { continue };
         let newest = pane.blocks.iter().rev().filter_map(|b| match &b.kind {
@@ -197,14 +209,66 @@ pub fn wanted(s: &App) -> Vec<(Key, u64)> {
         });
         out.extend(newest.take(INLINE));
     }
+    let room = KEPT.saturating_sub(unique(&out).len()).min(KEPT / 2);
+    out.extend(in_turns(rest, room));
+    let mut out = unique(&out);
     out.truncate(KEPT);
     out
 }
 
-fn decision_views(s: &App) -> Vec<(Key, u64)> {
-    let Some(open) = s.ov.inbox.open.as_deref() else { return Vec::new() };
-    let Some(d) = s.ov.inbox.inbox.as_ref().and_then(|i| i.decisions.iter().find(|d| d.id() == open)) else { return Vec::new() };
-    d.requests.iter().filter_map(|r| r.basis()).flat_map(|b| b.views.iter()).filter(|v| v.version > 0).map(|v| (Key::new(&v.session_id, &v.name, Place::Pinned(v.version)), v.version)).collect()
+fn pinned_version(key: &Key) -> u64 {
+    match key.place {
+        Place::Pinned(version) => version,
+        _ => 0,
+    }
+}
+
+fn unique(all: &[(Key, u64)]) -> Vec<(Key, u64)> {
+    let mut out: Vec<(Key, u64)> = Vec::new();
+    for (key, version) in all {
+        match out.iter_mut().find(|(k, _)| k == key) {
+            Some((_, kept)) => *kept = (*kept).max(*version),
+            None => out.push((key.clone(), *version)),
+        }
+    }
+    out
+}
+
+type Lists = Vec<Vec<(Key, u64)>>;
+
+fn decision_views(s: &App) -> (Lists, Lists) {
+    let views = |r: &OpenRequest| -> Vec<(Key, u64)> { r.basis().into_iter().flat_map(|b| b.views.iter().filter(|v| v.version > 0).map(|v| (Key::new(&v.session_id, &v.name, Place::Pinned(v.version)), v.version)).collect::<Vec<_>>()).collect() };
+    let inbox = s.ov.inbox.inbox.as_ref().map(|i| i.decisions.as_slice()).unwrap_or_default();
+    let mut shown: Vec<&OpenRequest> = Vec::new();
+    if let Some(d) = s.ov.inbox.open.as_deref().and_then(|id| inbox.iter().find(|d| d.id() == id)) {
+        shown.extend(d.requests.iter());
+    }
+    for (_, id) in crate::ui::window::shown(s) {
+        if let Some(x) = crate::session(s, &id) {
+            shown.extend(crate::ui::waiting::open_request(s, x));
+        }
+    }
+    if let crate::Screen::Project(key) = &s.screen {
+        shown.extend(crate::over::crew_asks(s, key).into_iter().flat_map(|d| d.requests.iter()));
+    }
+    let rest = inbox.iter().filter(|d| !d.requests.iter().any(|r| shown.iter().any(|x| x.id == r.id))).map(|d| d.requests.iter().flat_map(views).collect()).collect();
+    (shown.into_iter().map(views).collect(), rest)
+}
+
+fn in_turns(rest: Lists, room: usize) -> Vec<(Key, u64)> {
+    let mut out: Vec<(Key, u64)> = Vec::new();
+    let longest = rest.iter().map(Vec::len).max().unwrap_or(0);
+    for turn in 0..longest {
+        for (key, version) in rest.iter().filter_map(|views| views.get(turn)) {
+            if out.len() >= room {
+                return out;
+            }
+            if !out.iter().any(|(k, _)| k == key) {
+                out.push((key.clone(), *version));
+            }
+        }
+    }
+    out
 }
 
 pub fn latest_version(s: &App, session: &str, name: &str) -> Option<u64> {
@@ -482,7 +546,7 @@ fn show(s: &mut App, key: &Key) -> bool {
     let theme = crate::theme::paint_key();
     let Some(page) = s.views.pages.get(key) else { return false };
     let Some(loaded) = page.loaded.as_ref() else { return false };
-    if !crate::hold::in_window(&page.slot) {
+    if !page.slot.in_window() {
         return false;
     }
     let reload = page.view.is_none() || page.shown_version != loaded.version;
@@ -557,6 +621,18 @@ mod tests {
 
     fn page(version: u64) -> feed::views::Page {
         feed::views::Page { name: "board".into(), html: format!("<p>{version}</p>"), title: String::new(), height: 320, version, state: "null".into(), rev: 0 }
+    }
+
+    #[test]
+    fn background_decisions_take_turns_in_the_room_left() {
+        let view = |s: &str, n: usize| (Key::new(s, &format!("v{n}"), Place::Pinned(1)), 1);
+        let rest: Lists = (0..7).map(|n| vec![view(&format!("bg{n}"), 0), view(&format!("bg{n}"), 1)]).collect();
+        assert_eq!(in_turns(rest.clone(), 3), vec![view("bg0", 0), view("bg1", 0), view("bg2", 0)]);
+        assert_eq!(in_turns(rest, 0), Vec::new());
+        assert_eq!(in_turns(vec![vec![view("a", 0), view("b", 0)], vec![view("a", 0)]], 8), vec![view("a", 0), view("b", 0)]);
+        assert_eq!(unique(&[view("a", 0), view("a", 0), view("b", 0)]), vec![view("a", 0), view("b", 0)]);
+        let tab = Key::new("s", "board", Place::Tab);
+        assert_eq!(unique(&[(tab.clone(), 0), (tab.clone(), 3)]), vec![(tab, 3)]);
     }
 
     #[test]

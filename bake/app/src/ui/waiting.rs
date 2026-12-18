@@ -11,6 +11,7 @@ use super::*;
 pub struct Asks {
     pub(crate) quotes: HashMap<String, String>,
     pub(crate) comment_views: HashMap<String, feed::basis::ViewPin>,
+    pub(crate) enlarged: Option<feed::basis::BasisView>,
     shown: HashMap<String, String>,
     step: HashMap<String, usize>,
     forms: HashMap<String, Form>,
