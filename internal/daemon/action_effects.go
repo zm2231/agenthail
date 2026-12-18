@@ -37,6 +37,7 @@ var actionScopes = map[string]actionScope{
 	"alias":                    scopeSession,
 	"compact":                  scopeSession,
 	"dismiss-decision":         scopeSession,
+	"decision-comment":         scopeSession,
 	"effort":                   scopeSession,
 	"goal-budget":              scopeSession,
 	"goal-clear":               scopeSession,

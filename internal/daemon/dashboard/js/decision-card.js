@@ -11,6 +11,7 @@ import { inboxStops } from "./inbox-stops.js";
 import { renderQuestionCard } from "./question-pager.js";
 import { bindQuestionPager } from "./question-pager-events.js";
 import { renderReviewBatch, sendReview } from "./review-card.js";
+import { decisionOf, openComments, renderDecisionBasis, renderDecisionComposer } from "./decision-basis.js";
 
 export const decisionCard = { question: "decision-question", respond: "decision-respond" };
 
@@ -96,8 +97,8 @@ export function renderDecisionPane() {
   const work = item.workItem ? `<p class="decision-note">${escape([item.workItem, item.workTitle].filter(Boolean).join(": "))}</p>` : "";
   const request = item.answerable ? (item.requests || [])[0] : null;
   const count = request && item.requests.length > 1 ? `<p class="decision-note">1 of ${item.requests.length}</p>` : "";
-  const accept = request && recommended(request) ? `<button class="soft-button" type="button" data-decision-accept="${escape(request.id)}" title="Shift+Enter">Accept recommended</button>` : "";
-  pane.innerHTML = `<header class="decision-card-head"><p class="decision-group-name">${escape(decisionGroups.find(([key]) => key === item.group)?.[1] || "")}</p><h2>${escape(nameOf(item.sessionId))}</h2><p>${escape([project, item.since ? timeAgo(item.since) : ""].filter(Boolean).join(" · "))}</p><p>${escape(item.reason)}</p>${work}${holds}</header>${count}${request ? renderRequest(item, request) : item.requestError ? `<p class="decision-note">${escape(item.requestError)}</p>` : ""}${failure}<div class="request-actions">${accept}<button class="soft-button" type="button" data-session="${escape(item.sessionId)}">Open session</button><button class="soft-button" type="button" data-decision-dismiss>${dismissLabel(item)}</button></div>`;
+  const accept = request && recommended(request) && !openComments(request) ? `<button class="soft-button" type="button" data-decision-accept="${escape(request.id)}" title="Shift+Enter">Accept recommended</button>` : "";
+  pane.innerHTML = `<header class="decision-card-head"><p class="decision-group-name">${escape(decisionGroups.find(([key]) => key === item.group)?.[1] || "")}</p><h2>${escape(nameOf(item.sessionId))}</h2><p>${escape([project, item.since ? timeAgo(item.since) : ""].filter(Boolean).join(" · "))}</p><p>${escape(item.reason)}</p>${work}${holds}</header>${count}${request ? renderDecisionBasis(request) + renderRequest(item, request) + renderDecisionComposer(request) : item.requestError ? `<p class="decision-note">${escape(item.requestError)}</p>` : ""}${failure}<div class="request-actions">${accept}<button class="soft-button" type="button" data-session="${escape(item.sessionId)}">Open session</button><button class="soft-button" type="button" data-decision-dismiss>${dismissLabel(item)}</button></div>`;
 }
 
 export function renderInboxScope() {
@@ -144,14 +145,64 @@ function dismissLabel(item) {
   return count > 1 ? `Dismiss all ${count}` : "Dismiss";
 }
 
+function decisionReason(targets) {
+  if (!targets.some((target) => decisionOf(decisionRequest(target.requestId)))) return { ok: true, message: "" };
+  const message = (document.querySelector("[data-decision-comment-text]")?.value || "").trim();
+  return { ok: Boolean(message), message };
+}
+
+async function commentDecision(requestId, reload) {
+  const item = selectedDecision();
+  const text = (document.querySelector("[data-decision-comment-text]")?.value || "").trim();
+  if (!item || !text || app.decisionAnswering) {
+    if (!text) app.decisionFailure = "Write the comment first.";
+    if (app.scope === "inbox") renderInboxScope();
+    return;
+  }
+  const view = document.querySelector("[data-decision-comment-view]")?.value || "";
+  app.decisionAnswering = true;
+  app.decisionFailure = "";
+  try {
+    await postAction({ action: "decision-comment", sessionId: item.sessionId, requestId, message: text, quote: app.decisionQuote || "", ...(view ? { view: JSON.parse(view) } : {}) }, crypto.randomUUID());
+    app.decisionQuote = "";
+    toast("Commented. The asker revises it.");
+  } catch (error) {
+    app.decisionFailure = error.message;
+  } finally {
+    app.decisionAnswering = false;
+  }
+  if (app.scope === "inbox") renderInboxScope();
+  app.decisionsKey = undefined;
+  if (reload) await reload();
+}
+
+function trackQuote() {
+  const selection = document.getSelection();
+  const basis = document.querySelector("[data-decision-basis]");
+  const quote = selection && !selection.isCollapsed && basis?.contains(selection.anchorNode) && basis.contains(selection.focusNode) ? selection.toString().trim().slice(0, 500) : "";
+  if (!quote) return;
+  app.decisionQuote = quote;
+  const shown = document.querySelector("[data-decision-quote]");
+  if (shown) {
+    shown.hidden = false;
+    shown.textContent = `On: “${quote}”`;
+  }
+}
+
 async function dismissDecision(item, targets, reload) {
   if (app.decisionAnswering) return;
+  const reason = decisionReason(targets);
+  if (!reason.ok) {
+    app.decisionFailure = "Say why you dismiss it in the box below; the asker is told.";
+    if (app.scope === "inbox") renderInboxScope();
+    return;
+  }
   app.decisionAnswering = true;
   app.decisionFailure = "";
   try {
     for (const target of targets) {
       try {
-        await postAction({ action: "dismiss-decision", ...target }, crypto.randomUUID());
+        await postAction({ action: "dismiss-decision", ...target, ...(reason.message ? { message: reason.message } : {}) }, crypto.randomUUID());
       } catch (error) {
         if (!/already answered or has expired|not found/.test(error.message)) throw error;
       }
@@ -175,11 +226,18 @@ function decisionRequest(id) {
 
 export function bindDecisionCard(reload) {
   bindQuestionPager((requestId, decision) => respondDecision(requestId, decision, { reload }), { card: decisionCard, lookup: decisionRequest });
+  document.addEventListener("mouseup", trackQuote);
   document.addEventListener("click", async (event) => {
+    const comment = event.target.closest("[data-decision-comment]");
+    if (comment) {
+      await commentDecision(comment.dataset.decisionComment, reload);
+      return;
+    }
     const select = event.target.closest("[data-decision-select]");
     if (select) {
       app.decisionSelected = select.dataset.decisionSelect;
       app.decisionFailure = "";
+      app.decisionQuote = "";
       renderInboxScope();
       return;
     }
@@ -220,7 +278,7 @@ export function bindDecisionCard(reload) {
   document.addEventListener("keydown", async (event) => {
     if (app.scope !== "inbox" || !acceptsRecommended(event) || event.target.matches?.("input, textarea, select")) return;
     const request = (selectedDecision()?.answerable && selectedDecision().requests?.[0]) || null;
-    const answer = recommended(request);
+    const answer = openComments(request) ? null : recommended(request);
     if (!answer) return;
     event.preventDefault();
     await respondDecision(request.id, answer, { reload });

@@ -14,6 +14,10 @@ import (
 	"github.com/zm2231/agenthail/internal/registry"
 )
 
+type personLedgerWriteKey struct{}
+
+var errNotThePersonsComment = actionFailed(http.StatusForbidden, "forbidden", "only the person comments on a decision this way; an agent revises it with agenthail_ask")
+
 type decisionView struct {
 	ledger.ViewPin
 	Title string `json:"title,omitempty"`
@@ -147,7 +151,7 @@ func (d *Daemon) personQuestionWrite(ctx context.Context, request map[string]any
 	if err != nil {
 		return err
 	}
-	call, err := http.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/ledger/question", bytes.NewReader(body))
+	call, err := http.NewRequestWithContext(context.WithValue(ctx, personLedgerWriteKey{}, true), http.MethodPost, "/api/v1/ledger/question", bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -170,7 +174,7 @@ func (d *Daemon) personQuestionWrite(ctx context.Context, request map[string]any
 
 func (d *Daemon) doDecisionComment(ctx context.Context, p principal, request dashboardActionRequest) (actionResult, error) {
 	if !p.forThePerson() {
-		return actionResult{}, actionFailed(http.StatusForbidden, "forbidden", "only the person comments on a decision this way; an agent revises it with agenthail_ask")
+		return actionResult{}, errNotThePersonsComment
 	}
 	ask, found, err := d.Registry.Ask(strings.TrimSpace(request.RequestID))
 	if err != nil {
@@ -197,7 +201,7 @@ func (d *Daemon) doDecisionComment(ctx context.Context, p principal, request das
 }
 
 func (d *Daemon) dismissLedgerDecision(ctx context.Context, ask registry.Ask, note string) (bool, error) {
-	key, questionID, _, ok := decisionAskTarget(ask)
+	key, questionID, revision, ok := decisionAskTarget(ask)
 	if !ok {
 		return false, nil
 	}
@@ -205,7 +209,7 @@ func (d *Daemon) dismissLedgerDecision(ctx context.Context, ask registry.Ask, no
 	if reason == "" {
 		return true, invalidRequest("dismissing a decision needs the reason; its asker is told it")
 	}
-	if err := d.personQuestionWrite(ctx, map[string]any{"projectKey": key, "sessionId": ask.SessionID, "action": ledger.QuestionDismiss, "questionId": questionID, "reason": reason}); err != nil {
+	if err := d.personQuestionWrite(ctx, map[string]any{"projectKey": key, "sessionId": ask.SessionID, "action": ledger.QuestionDismiss, "questionId": questionID, "revision": revision, "reason": reason}); err != nil {
 		return true, err
 	}
 	d.wakeLedgerAsks(key)

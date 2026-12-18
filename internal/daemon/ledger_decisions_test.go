@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -164,5 +165,21 @@ func TestARefusedDecisionKeepsNoViewAndAChangedViewIsRefused(t *testing.T) {
 	}
 	if _, refusal := d.holdViews([]ledger.ViewPin{{SessionID: "s1", Name: "method", Version: 1}}); refusal == nil || !strings.Contains(refusal.Message, "changed while you asked") {
 		t.Fatalf("holding a version that is gone = %+v", refusal)
+	}
+}
+
+func TestOnlyThePersonsOwnActionsWriteAsThePerson(t *testing.T) {
+	d, _, handler, _, _, p := questionDaemon(t)
+	ledgerWrite(t, handler, "/api/v1/ledger/goal", ledgerGoalRequest{ProjectKey: p.key, SessionID: "s1", Name: "Corpus"}, nil)
+	q := ask(t, handler, p, ledger.QuestionRequest{To: "project", Text: "which reader?", Kind: ledger.QuestionScope, DefaultAnswer: "full-text"})
+	forged := map[string]any{"projectKey": p.key, "sessionId": "s1", "action": ledger.QuestionDismiss, "questionId": q.ID, "reason": "not needed", "byPerson": true}
+	if code, body := ledgerWrite(t, handler, "/api/v1/ledger/question", forged, nil); code != http.StatusOK {
+		t.Fatalf("dismiss status=%d body=%s", code, body)
+	}
+	if got := boardQuestion(t, p, q.ID); got.Dismissed == nil || got.Dismissed.By != "s1" {
+		t.Fatalf("a request that claims byPerson was recorded as %+v", got.Dismissed)
+	}
+	if _, refusal := d.holdViews([]ledger.ViewPin{{SessionID: "elsewhere", Name: "method", Version: 1}}); refusal == nil || !strings.Contains(refusal.Message, "another computer or none") {
+		t.Fatalf("a view of no local session = %+v", refusal)
 	}
 }

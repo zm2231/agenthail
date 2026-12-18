@@ -55,7 +55,8 @@ func (d *Daemon) holdViews(pins []ledger.ViewPin) (pendingPins, *mcpRefusal) {
 	held := pendingPins{holder: "decision-pending:" + hex.EncodeToString(nonce[:])}
 	for _, pin := range pins {
 		if !d.localPin(pin) {
-			continue
+			d.releaseViews(held)
+			return pendingPins{}, refuse("invalid", fmt.Sprintf("view %q belongs to a session on another computer or none; a decision rests on views shown on this one", pin.Name))
 		}
 		if _, err := d.views.Pin(pin.SessionID, pin.Name, pin.Version, held.holder); err != nil {
 			d.releaseViews(held)

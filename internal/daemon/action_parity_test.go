@@ -142,6 +142,7 @@ func parityCases() []parityCase {
 		session("respond stale", "respond", `,"requestId":"ask-gone","decision":{"choices":["allow"]}`),
 		session("dismiss-decision stale", "dismiss-decision", `,"requestId":"ask-gone"`),
 		session("dismiss-decision no card", "dismiss-decision", ``),
+		session("decision-comment stale", "decision-comment", `,"requestId":"ask-gone","message":"why"`),
 		session("respond choice", "respond", `,"requestId":"ask-r1","decision":{"choices":["o9"]}`),
 		session("respond choice stale", "respond", `,"requestId":"ask-gone","decision":{"choices":["o0"]}`),
 		session("request-withdraw from a current session", "request-withdraw", `,"requestId":"ask-r1"`),

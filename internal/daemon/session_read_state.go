@@ -15,7 +15,7 @@ const readOpenTimeout = 30 * time.Second
 
 var errNotThePersonsMark = actionFailed(http.StatusForbidden, "person_only", "only the person marks a conversation read or unread")
 
-var personOnlyActions = map[string]error{dismissDecisionAction: errNotThePersonsDismissal, "session-read": errNotThePersonsMark, "session-unread": errNotThePersonsMark}
+var personOnlyActions = map[string]error{dismissDecisionAction: errNotThePersonsDismissal, "decision-comment": errNotThePersonsComment, "session-read": errNotThePersonsMark, "session-unread": errNotThePersonsMark}
 
 func (d *Daemon) doSessionReadState(ctx context.Context, p principal, session *surface.Session, unread bool, revision string) (actionResult, error) {
 	if !p.forThePerson() {

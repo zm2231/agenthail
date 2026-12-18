@@ -317,6 +317,9 @@ func planQuestionAction(req QuestionRequest, q *Question) (EventType, any, error
 		if !req.ByPerson && req.SessionID != q.OwnerSessionID && !(req.AsLead && q.Decider == DecidedByLead) {
 			return "", nil, refuse("%s is dismissed by the person, its asker or, for a routine decision, the project's lead", q.ID)
 		}
+		if req.Revision != 0 && req.Revision != q.Revision {
+			return "", nil, refuse("%s is at revision %d now; read it again before dismissing it", q.ID, q.Revision)
+		}
 		return EventQuestionDismissed, QuestionDismissedPayload{QuestionID: q.ID, Reason: reason, By: req.actor()}, nil
 	case QuestionDecide:
 		if q.Decider != DecidedByLead {
