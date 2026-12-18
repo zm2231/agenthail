@@ -147,7 +147,7 @@ function dismissLabel(item) {
 
 function draftFor(request) {
   const draft = app.decisionDraft || {};
-  return draft.requestId === request.id ? { ...draft, quote: app.decisionQuote || "" } : { quote: app.decisionQuote || "" };
+  return draft.requestId === request.id ? draft : {};
 }
 
 function keepDraft(event) {
@@ -176,8 +176,7 @@ async function commentDecision(requestId, reload) {
   app.decisionAnswering = true;
   app.decisionFailure = "";
   try {
-    await postAction({ action: "decision-comment", sessionId: item.sessionId, requestId, message: text, quote: app.decisionQuote || "", ...(view ? { view: JSON.parse(view) } : {}) }, crypto.randomUUID());
-    app.decisionQuote = "";
+    await postAction({ action: "decision-comment", sessionId: item.sessionId, requestId, message: text, quote: draftFor({ id: requestId }).quote || "", ...(view ? { view: JSON.parse(view) } : {}) }, crypto.randomUUID());
     app.decisionDraft = null;
     toast("Commented. The asker revises it.");
   } catch (error) {
@@ -195,7 +194,10 @@ function trackQuote() {
   const basis = document.querySelector("[data-decision-basis]");
   const quote = selection && !selection.isCollapsed && basis?.contains(selection.anchorNode) && basis.contains(selection.focusNode) ? selection.toString().trim().slice(0, 500) : "";
   if (!quote) return;
-  app.decisionQuote = quote;
+  const requestId = document.querySelector("[data-decision-comment]")?.dataset.decisionComment || "";
+  if (!requestId) return;
+  const draft = app.decisionDraft?.requestId === requestId ? app.decisionDraft : { requestId };
+  app.decisionDraft = { ...draft, quote };
   const shown = document.querySelector("[data-decision-quote]");
   if (shown) {
     shown.hidden = false;
@@ -254,7 +256,6 @@ export function bindDecisionCard(reload) {
     if (select) {
       app.decisionSelected = select.dataset.decisionSelect;
       app.decisionFailure = "";
-      app.decisionQuote = "";
       app.decisionDraft = null;
       renderInboxScope();
       return;
