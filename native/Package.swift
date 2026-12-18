@@ -161,6 +161,8 @@ let package = Package(
                 "QuestionPagerParts.swift",
                 "ChipFlow.swift",
                 "RequestCard.swift",
+                "DecisionBasis.swift",
+                "DecisionBasisView.swift",
                 "AgenthailModel.swift",
                 "AgenthailModelPaging.swift",
                 "AgenthailModelMoves.swift",

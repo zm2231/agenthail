@@ -32,7 +32,23 @@ extension AgenthailIOSModel {
         if let failure = await dismissDecision(item) { operationError = failure }
     }
 
-    func dismissDecision(_ item: DecisionItem) async -> String? {
+    func commentDecision(_ item: DecisionItem, requestID: String, text: String, quote: String, view: DecisionViewPin?) async -> String? {
+        do {
+            let (api, route) = try resolve(item.sessionId)
+            try await api.commentDecision(sessionID: route.sessionID, requestID: requestID, text: text, quote: quote, view: view)
+        } catch {
+            return AgenthailAPIError.userMessage(error)
+        }
+        decisionFeed.reload()
+        return nil
+    }
+
+    func decisionViewPage(_ item: DecisionItem, view: DecisionBasis.View) async throws -> String {
+        let (api, _) = try resolve(item.sessionId)
+        return try await api.sessionViewPage(sessionID: view.sessionId, name: view.name, version: view.version)
+    }
+
+    func dismissDecision(_ item: DecisionItem, reason: String? = nil) async -> String? {
         guard decisionFeed.startDismissing(item.id) else { return nil }
         var failure: String?
         do {
@@ -42,7 +58,7 @@ extension AgenthailIOSModel {
                         try await reporter.api.dismissDecision(sessionID: DecisionInbox.localised(item.sessionId, own: reporter.id), workItem: dismissal.workItem, requestID: nil, host: reporter.remote ?? "")
                     } else {
                         let (api, route) = try resolve(item.sessionId)
-                        try await api.dismissDecision(sessionID: route.sessionID, workItem: dismissal.workItem, requestID: dismissal.requestID)
+                        try await api.dismissDecision(sessionID: route.sessionID, workItem: dismissal.workItem, requestID: dismissal.requestID, reason: reason)
                     }
                 } catch where DecisionInbox.settled(error) {}
             }

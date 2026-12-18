@@ -184,7 +184,8 @@ struct DecisionSheet: View {
                         RequestCard(request: request, answering: model.answeringRequest != nil, accent: AnyShapeStyle(PhonePalette.accentText),
                                     respond: { decision in Task { await answer(request, decision) } },
                                     asker: title, attention: AnyShapeStyle(PhonePalette.attention), actionTint: AnyShapeStyle(PhonePalette.accent),
-                                    agentSurface: model.session(item.sessionId)?.surface ?? "")
+                                    agentSurface: model.session(item.sessionId)?.surface ?? "",
+                                    basisActions: basisActions(for: request))
                             .id(request.id)
                         if let recommended = DecisionInbox.recommended(request) {
                             Button("Accept recommended") { Task { await answer(request, recommended) } }
@@ -281,6 +282,21 @@ struct DecisionSheet: View {
     private func dismiss() async {
         failure = await model.dismissDecision(current)
         if failure == nil { done() }
+    }
+
+    private func basisActions(for request: SessionRequest) -> DecisionBasisActions {
+        let shown = current
+        return DecisionBasisActions(
+            comment: { text, quote, view in await model.commentDecision(shown, requestID: request.id, text: text, quote: quote, view: view) },
+            dismiss: { reason in
+                var only = shown
+                only.requests = [request]
+                let failure = await model.dismissDecision(only, reason: reason)
+                if failure == nil { done() }
+                return failure
+            },
+            loadView: { view in try await model.decisionViewPage(shown, view: view) }
+        )
     }
 
     private func sendReply() async {

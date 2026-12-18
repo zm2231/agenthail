@@ -78,6 +78,8 @@ SOURCES=(
   QuestionPagerParts.swift
   ChipFlow.swift
   RequestCard.swift
+  DecisionBasis.swift
+  DecisionBasisView.swift
   RequestNotifications.swift
   SessionSelection.swift
   ProjectActions.swift

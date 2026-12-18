@@ -819,12 +819,30 @@ final class AgenthailAPI: @unchecked Sendable {
         let _: EmptyResponse = try await post("/api/v1/actions", body: ["action": "request-withdraw", "sessionId": sessionID, "requestId": requestID])
     }
 
-    func dismissDecision(sessionID: String, workItem: String?, requestID: String?, host: String? = nil) async throws {
+    func dismissDecision(sessionID: String, workItem: String?, requestID: String?, host: String? = nil, reason: String? = nil) async throws {
         var body: [String: Any] = ["action": "dismiss-decision", "sessionId": sessionID]
         if let workItem { body["workItem"] = workItem }
         if let host { body["host"] = host }
         if let requestID { body["requestId"] = requestID }
+        if let reason = reason?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty { body["message"] = reason }
         let _: EmptyResponse = try await post("/api/v1/actions", body: body)
+    }
+
+    func commentDecision(sessionID: String, requestID: String, text: String, quote: String, view: DecisionViewPin?) async throws {
+        var body: [String: Any] = ["action": "decision-comment", "sessionId": sessionID, "requestId": requestID, "message": text.trimmingCharacters(in: .whitespacesAndNewlines)]
+        if !quote.isEmpty { body["quote"] = quote }
+        if let view { body["view"] = ["sessionId": view.sessionId, "name": view.name, "version": view.version] }
+        let _: EmptyResponse = try await post("/api/v1/actions", body: body)
+    }
+
+    func sessionViewPage(sessionID: String, name: String, version: Int) async throws -> String {
+        var query = URLComponents()
+        query.queryItems = [URLQueryItem(name: "sessionId", value: sessionID), URLQueryItem(name: "name", value: name), URLQueryItem(name: "version", value: String(version))]
+        var request = authorizedRequest(path: "/api/v1/session-view?" + (query.percentEncodedQuery ?? ""))
+        request.setValue("text/html", forHTTPHeaderField: "Accept")
+        let (data, response) = try await session.data(for: request)
+        try validate(response: response, data: data)
+        return String(decoding: data, as: UTF8.self)
     }
 
     func workReview(ledgerKey: String, workItems: [String], verdict: ReviewVerdict, submits: [String: Int]? = nil, note: String? = nil, host: String? = nil) async throws {
