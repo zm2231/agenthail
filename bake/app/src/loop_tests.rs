@@ -58,6 +58,8 @@ mod goal_queue;
 mod draft_import;
 #[path = "panel_toggle_tests.rs"]
 mod panel_toggle;
+#[path = "panel_tabs_tests.rs"]
+mod panel_tabs;
 #[cfg(feature = "frame-profile")]
 #[path = "live_shape_tests.rs"]
 mod live_shape;

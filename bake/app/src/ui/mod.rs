@@ -7,7 +7,7 @@ use crate::theme::{
     self, BODY, BODY_BOLD, HEADING, LABEL, META, META_BOLD, SPRING, TITLE, accent, accent_deep, attention, done, failed, faint, line, muted, raised, wash,
 };
 use crate::transcript::{self, session_avatar};
-use crate::{App, Bg, Screen, Tab, answer_request, pick_work, session_edits, short_path, show_changes, send, session, toggle_pick, open_link};
+use crate::{App, Bg, Screen, answer_request, pick_work, session_edits, short_path, show_changes, send, session, toggle_pick, open_link};
 
 pub mod accounts;
 pub mod attach;
@@ -30,6 +30,7 @@ pub(crate) mod queue;
 pub mod limit;
 pub mod new_session;
 pub(crate) mod notice;
+pub mod panel;
 pub mod paste;
 pub mod pr_link;
 pub(crate) mod ready;
@@ -196,7 +197,7 @@ fn session_body(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, with_sidebar: bool
     let x = selected.and_then(|id| gone::shown(s, id));
     let project = x.and_then(|x| crate::over::ui::project_for(s, x));
     let screen = session_screen(s, &k);
-    let rail = x.map(|x| rail(s, x, &k));
+    let rail = x.map(|x| panel::panel(s, x, &k));
     cx.with_kit(chrome, |cx| {
         let c = cx.kit();
         let sidebar = with_sidebar.then(|| crate::over::ui::sidebar(s, project.as_deref(), selected, &c));

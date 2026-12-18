@@ -48,6 +48,7 @@ pub mod menu;
 pub mod models;
 pub mod notice;
 pub mod moves;
+pub mod views;
 pub mod native_queue;
 pub mod nav;
 pub mod notify;

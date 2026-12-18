@@ -86,7 +86,7 @@ func (d *Daemon) journalItemReader(sessionID string) func(sessionJournalPayload)
 		})
 	}
 	return func(payload sessionJournalPayload) surface.TimelineItem {
-		return surface.PresentTimelineItem(read(payload))
+		return d.withVisualizations(sessionID, surface.PresentTimelineItem(read(payload)))
 	}
 }
 
@@ -197,6 +197,9 @@ func (d *Daemon) readProviderHistoryPage(ctx context.Context, session *surface.S
 		cursor = read.NextBefore
 	}
 	result.Items = surface.PresentTimelineItems(items)
+	for index := range result.Items {
+		result.Items[index] = d.withVisualizations(session.ID, result.Items[index])
+	}
 	result.Exchanges = surface.ExchangesFromItems(result.Items, result.Source)
 	result.NextBefore = encodeProviderHistoryCursor(result.NextBefore)
 	return result, nil

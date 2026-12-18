@@ -103,7 +103,7 @@ impl Over {
             looked: HashMap::new(),
             persist,
             sidebar: PaneState::new(300.0).range(200.0, 480.0),
-            inspector: PaneState::new(340.0).range(260.0, 520.0),
+            inspector: PaneState::new(340.0).range(260.0, 900.0),
             chosen: Default::default(),
             jump: None,
             jump_ix: (String::new(), 0),
@@ -366,7 +366,6 @@ pub fn open_need(s: &mut App, t: &Target, tx: &mut Tx) {
     };
     let Some(id) = open else { return open_target(s, t) };
     close_palette(s);
-    s.tab = crate::Tab::Conversation;
     let answers = crate::session(s, &id).and_then(|x| crate::ui::waiting::open_request(s, x)).map(|r| (r.id.clone(), crate::ui::waiting::answer_field(s, r).unwrap_or_else(|| "waiting-card".into())));
     match answers {
         Some((request, field)) => crate::ui::waiting::focus_answer(s, &request, &field, tx),

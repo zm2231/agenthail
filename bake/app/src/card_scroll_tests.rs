@@ -114,8 +114,8 @@ fn a_tall_waiting_card_scrolls_to_every_control_above_the_composer() {
     shot(&mut rt, "session-card.png");
     let composer = rt.presented("composer-box").expect("the composer is shown").0;
     assert!(composer[1] + composer[3] <= SIZE.1, "the composer stays inside the window: {composer:?}");
-    let (tx, ty) = rt.find("tab-conversation").expect("the tabs are shown");
-    assert!(rt.element_at(tx, ty).is_some_and(|p| p.path().contains("tab-conversation")), "the tabs are not covered");
+    let (tx, ty) = rt.find("focus-switch").expect("the focus switch is shown");
+    assert!(rt.element_at(tx, ty).is_some_and(|p| p.path().contains("focus-switch")), "the focus switch is not covered");
     let missed = unreached_controls(&mut rt);
     shot(&mut rt, "session-card-scrolled.png");
     assert!(missed.is_empty(), "scrolling the card never uncovers {missed:#?}");

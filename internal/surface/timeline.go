@@ -36,6 +36,8 @@ type TimelineItem struct {
 	Files            []AttachedFile `json:"files,omitempty"`
 	Turn             *TurnMetadata  `json:"turn,omitempty"`
 	Agent            *AgentMessage  `json:"agent,omitempty"`
+	View             *ViewRef       `json:"view,omitempty"`
+	Views            []ViewRef      `json:"views,omitempty"`
 }
 
 // AttachedFile is a file a person sent with a message that the agent received

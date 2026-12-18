@@ -36,14 +36,12 @@ fn a_needs_row_for_the_open_session_shows_what_it_wants() {
     assert_eq!(rt.state.ov.needs.iter().map(|n| n.target.clone()).collect::<Vec<_>>(), [crate::over::Target::Session("c".into())]);
     rt.update(|s, _| {
         crate::over::open_session(s, "c");
-        s.tab = crate::Tab::Changes;
         s.composer.focused = false;
     });
     settle(&mut rt);
     assert!(!says(&rt, "is already open"));
     press(&mut rt, "need-s:c");
     assert!(rt.state.screen == Screen::Session && rt.state.selected.as_deref() == Some("c"), "it stays on the session");
-    assert!(rt.state.tab == crate::Tab::Conversation, "the conversation shows");
     assert!(rt.state.composer.focused, "the reply box takes the keyboard");
     assert!(says(&rt, "Charlie three is already open. Wants your answer: Which branch should this land on?"), "it says what the session wants");
 }
