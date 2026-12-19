@@ -27,7 +27,7 @@ pub(crate) fn invalidate(s: &mut App, id: &str) {
 }
 
 pub(crate) fn fetch(s: &mut App, id: &str) {
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     if s.queue_fetching.get(id).is_some_and(|&asked| asked >= valid_from(s, id)) {
         return;
     }
@@ -70,7 +70,7 @@ pub(crate) fn take(s: &mut App, id: String, asked: u64, result: Result<feed::que
 }
 
 pub(crate) fn run(s: &mut App, id: &str, row: Queued, op: Op) {
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     let working = (row.host.clone(), row.id);
     if !s.queue_working.insert(working.clone()) {
         return;
@@ -168,7 +168,7 @@ pub(crate) fn recover(s: &mut App) {
     if leftover.is_empty() {
         return;
     }
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         let back = leftover.iter().map(|t| (t.clone(), Recovered::Restore { text: t.text.clone(), may_have_arrived: true })).collect();
         restore(s, back);
         return;

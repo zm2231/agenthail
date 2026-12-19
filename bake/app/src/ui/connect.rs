@@ -4,7 +4,6 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 use feed::catalog::Client;
-use feed::host::Endpoint;
 use feed::connect::{self, Problem};
 use feed::watch::{Catalog, SAFETY};
 use rune::{Cx, El, col, el, icon, row, text};
@@ -32,7 +31,7 @@ pub struct Link {
 }
 
 pub fn start(s: &mut App) {
-    match Endpoint::local().map_err(|_| Problem::NoToken).and_then(|e| connect::open(&e)) {
+    match s.hosts.endpoint().ok_or(Problem::NoToken).and_then(connect::open) {
         Ok(client) => attach(s, client),
         Err(problem) => down(s, problem),
     }
@@ -48,7 +47,7 @@ fn attach(s: &mut App, client: Client) {
     crate::watch_overview(client.clone(), s.outbox.clone(), poked, stream);
     s.overview_poke = Some(poke);
     crate::over::inbox::start(&mut s.ov.inbox, &client);
-    s.client = Some(client);
+    s.hosts.connected(client);
     if s.ov.live.kept() {
         crate::fetch_tails(s);
     }
@@ -234,7 +233,7 @@ pub fn retry(s: &mut App) {
     if matches!(s.link.problem, Some(Problem::StartFailed(_))) {
         s.link.problem = None;
     }
-    if s.client.is_none() {
+    if s.hosts.client().is_none() {
         return start(s);
     }
     if let Some(poke) = &s.link.poke {

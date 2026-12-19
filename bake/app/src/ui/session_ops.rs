@@ -64,7 +64,7 @@ pub fn offer(s: &App, id: &str) -> Offer {
 }
 
 fn spawn(s: &App, job: impl FnOnce(&feed::catalog::Client) -> Done + Send + 'static) {
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     let tx = s.menus.ops.tx.clone();
     std::thread::spawn(move || {
         let _ = tx.send(job(&client));

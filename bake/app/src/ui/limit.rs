@@ -41,13 +41,13 @@ impl Limits {
 }
 
 fn spawn(s: &App, job: impl FnOnce(&Client, &Sender<Done>) + Send + 'static) {
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     let tx = s.limits.tx.clone();
     std::thread::spawn(move || job(&client, &tx));
 }
 
 fn not_sent(s: &mut App) -> bool {
-    if s.client.is_none() {
+    if s.hosts.client().is_none() {
         s.ov.notice = Some("Fixture mode: not sent".into());
         return true;
     }
@@ -98,7 +98,7 @@ fn open_picker(s: &mut App, id: &str) {
         return;
     }
     s.limits.picking = Some((id.to_string(), stop));
-    if s.client.is_none() {
+    if s.hosts.client().is_none() {
         return;
     }
     s.limits.generation += 1;
@@ -278,7 +278,7 @@ fn picker(s: &App, id: &str, since: &str, layer: &mut Vec<El>, k: &Kit) {
     let mut body = col().w_full().gap(6.0).px(16.0).pb(16.0);
     let mut now_on = None;
     match s.limits.accounts.get(id) {
-        None if s.client.is_some() => body = body.child(text("Reading the accounts of its proxy…").font(k.text(META)).color(muted())),
+        None if s.hosts.client().is_some() => body = body.child(text("Reading the accounts of its proxy…").font(k.text(META)).color(muted())),
         None => {}
         Some(Err(error)) => body = body.child(text(format!("Couldn't read the accounts: {error}")).font(k.text(META)).color(failed()).wrap()),
         Some(Ok(settings)) => match &settings.account {

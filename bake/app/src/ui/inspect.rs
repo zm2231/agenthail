@@ -72,7 +72,7 @@ fn showing(s: &App, id: &str) -> bool {
 }
 
 fn spawn(s: &App, job: impl FnOnce(&feed::catalog::Client) -> Done + Send + 'static) -> bool {
-    let Some(client) = s.client.clone() else { return false };
+    let Some(client) = s.hosts.client().cloned() else { return false };
     let tx = s.inspect.tx.clone();
     std::thread::spawn(move || {
         let _ = tx.send(job(&client));
@@ -316,7 +316,7 @@ pub(crate) fn returned(s: &mut App, id: &str) {
 }
 
 pub(crate) fn metadata_moved(s: &mut App, id: &str) {
-    if !showing(s, id) || s.client.is_none() || !s.inspect.reads.want(id) {
+    if !showing(s, id) || s.hosts.client().is_none() || !s.inspect.reads.want(id) {
         return;
     }
     let ticket = super::session_menu::reread(s, id);
@@ -324,7 +324,7 @@ pub(crate) fn metadata_moved(s: &mut App, id: &str) {
 }
 
 fn goal_act(s: &mut App, id: &str, act: GoalAct, typed: &str) -> bool {
-    if s.client.is_none() {
+    if s.hosts.client().is_none() {
         s.ov.notice = Some("Fixture mode: not sent".into());
         return false;
     }
@@ -381,7 +381,7 @@ fn save_editor(s: &mut App) {
 }
 
 pub(crate) fn run(s: &mut App, id: &str, act: LifecycleAct, tell: bool) {
-    if s.client.is_none() {
+    if s.hosts.client().is_none() {
         s.ov.notice = Some("Fixture mode: not sent".into());
         return;
     }

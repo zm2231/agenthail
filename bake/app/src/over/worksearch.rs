@@ -151,7 +151,7 @@ fn ask(s: &mut App, q: String) {
     st.stale = false;
     st.basis = s.ov.d.jump_basis();
     let seq = st.requests;
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         s.ov.worksearch.answered = seq;
         s.ov.worksearch.asked = Some((q, seq, Some(Err("Work search needs a running Agenthail.".into()))));
         return;
@@ -303,7 +303,7 @@ fn loaded(s: &App, key: &WorkKey) -> bool {
 }
 
 fn read(s: &mut App, key: &WorkKey) {
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         s.ov.worksearch.opening.insert(key.clone(), Some("Opening this work item needs a running Agenthail.".into()));
         return;
     };
@@ -343,7 +343,7 @@ pub fn read_back(s: &mut App, key: &WorkKey) {
         }
         return;
     }
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     let (tx, key, started) = (s.ov.worksearch.tx.clone(), key.clone(), std::time::Instant::now());
     std::thread::spawn(move || {
         let read = client.found_work(&key.ledger, &key.id);

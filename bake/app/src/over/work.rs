@@ -425,7 +425,7 @@ fn send(s: &mut App, item: &WorkKey, m: Move, words: &str) {
 
 fn post(s: &mut App, item: &WorkKey, m: Move, words: &str) {
     let Some(w) = s.ov.d.work.get(item) else { return };
-    if s.client.is_none() {
+    if s.hosts.client().is_none() {
         s.ov.work.notes.insert(item.clone(), (true, "Fixture mode: not sent".into()));
         return;
     }
@@ -434,7 +434,7 @@ fn post(s: &mut App, item: &WorkKey, m: Move, words: &str) {
 }
 
 fn fly(s: &mut App, item: &WorkKey, m: Move, key: String, body: Value) {
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     s.ov.work.acting.insert(item.clone());
     s.ov.work.notes.remove(item);
     let (tx, item) = (s.ov.work.tx.clone(), item.clone());

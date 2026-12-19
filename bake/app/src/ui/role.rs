@@ -62,7 +62,7 @@ pub fn open_menu(s: &mut App, id: &str) {
         }
         return;
     }
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         s.ov.notice = Some("Fixture mode: not sent".into());
         return;
     };
@@ -89,7 +89,7 @@ fn choose(s: &mut App, id: &str, request: Request) {
     if s.roles.writing.is_some() {
         return;
     }
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     s.roles.writing = Some(id.to_string());
     let (id, tx) = (id.to_string(), s.roles.wrote.0.clone());
     std::thread::spawn(move || {
@@ -154,7 +154,7 @@ pub fn load(s: &mut App, id: &str) {
 }
 
 pub fn refresh(s: &mut App, id: &str) {
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     s.roles.seq += 1;
     let (id, seq, tx) = (id.to_string(), s.roles.seq, s.roles.tx.clone());
     s.roles.newest.insert(id.clone(), seq);

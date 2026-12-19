@@ -164,8 +164,8 @@ fn reviewing_with(name: &str, reads_fail: Arc<std::sync::atomic::AtomicBool>) ->
     let verdicts = Arc::new(Mutex::new(Vec::new()));
     let base = review_api(verdicts.clone(), reads_fail);
     rt.update(|s, _| {
-        s.client = Some(feed::catalog::Client::new(&base, "t"));
-        crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox);
+        s.hosts.connected(feed::catalog::Client::new(&base, "t"));
+        crate::over::inbox::refresh(s.hosts.client().unwrap(), &s.ov.inbox);
     });
     let (w1, w2) = (zk("project:p1", "W1"), zk("project:p1", "W2"));
     until(&mut rt, |s| s.ov.d.work.contains_key(&w1) && s.ov.d.work.contains_key(&w2) && crate::over::work_review(s, &w1).is_some() && crate::over::work_review(s, &w2).is_some());

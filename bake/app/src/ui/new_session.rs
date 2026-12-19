@@ -333,12 +333,12 @@ fn show_with(s: &mut App, prefill: Prefill) {
 
 fn start_form(s: &mut App, prefill: Prefill) {
     let mut sheet = Sheet::new(prefill);
-    if s.client.is_none() {
+    if s.hosts.client().is_none() {
         sheet.load_error = Some("Agenthail isn't connected, so nothing can start from here.".into());
     }
     let id = sheet.id;
     s.new_session = Some(sheet);
-    if let Some(client) = s.client.clone() {
+    if let Some(client) = s.hosts.client().cloned() {
         let out = s.outbox.clone();
         std::thread::spawn(move || {
             let _ = out.send(Bg::NewSession(Loaded::Hosts(id, client.hosts().map_err(|e| e.to_string()))));
@@ -403,7 +403,7 @@ fn opened(s: &mut App, session: &str, note: Option<String>) {
 fn reload(s: &mut App) {
     let Some(sheet) = s.new_session.as_mut() else { return };
     let generation = sheet.restart_loads();
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     let (out, host) = (s.outbox.clone(), sheet.launch.host.clone());
     std::thread::spawn(move || {
         let _ = out.send(Bg::NewSession(Loaded::Options(generation, client.session_options(&host).map_err(|e| e.to_string()))));
@@ -417,7 +417,7 @@ fn load_models(s: &mut App) {
     if surface.is_empty() || surface == create::NOTION || sheet.models.contains_key(&surface) {
         return;
     }
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     let (out, generation, host) = (s.outbox.clone(), sheet.generation, sheet.launch.host.clone());
     std::thread::spawn(move || {
         let models = client.models(&surface, &host).map_err(|e| e.to_string());
@@ -427,7 +427,7 @@ fn load_models(s: &mut App) {
 
 fn load_accounts(s: &mut App) {
     let Some(sheet) = s.new_session.as_ref() else { return };
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     let roots = sheet.options.as_ref().map(|o| o.claude_config_roots.clone()).unwrap_or_default();
     let (generation, host) = (sheet.generation, sheet.launch.host.clone());
     if roots.len() > 1 {
@@ -558,7 +558,7 @@ fn start(s: &mut App) {
     if !sheet.can_start() {
         return;
     }
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     sheet.starting = true;
     sheet.error = None;
     sheet.existing = None;

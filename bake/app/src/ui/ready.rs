@@ -51,7 +51,7 @@ fn wanted(s: &App) -> Option<String> {
 }
 
 fn read(s: &mut App, project: &str) {
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     s.readies.seq += 1;
     let seq = s.readies.seq;
     let count = s.readies.counts.entry(project.to_string()).or_default();
