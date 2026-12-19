@@ -256,7 +256,7 @@ fn history_row(s: &App, session: &str, o: &Outcome, k: &Kit) -> El {
 }
 
 fn caption(label: &str, k: &Kit) -> El {
-    text(label.to_uppercase()).font(k.text(crate::theme::LABEL)).color(faint()).pt(4.0)
+    text(label.to_string()).font(k.text(super::chat_look::META)).color(super::chat_look::ink3()).pt(4.0)
 }
 
 pub(crate) fn section(s: &App, x: &Session, k: &Kit) -> Option<El> {

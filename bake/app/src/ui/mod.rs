@@ -67,7 +67,7 @@ pub(crate) fn spacer() -> El {
 }
 
 pub(crate) fn label(value: &str, k: &Kit) -> El {
-    text(value.to_uppercase()).font(k.text(LABEL)).color(faint())
+    text(value.to_string()).font(k.text(chat_look::META)).color(chat_look::ink3())
 }
 
 pub(crate) fn keys(keys: &[&str], k: &Kit) -> El {

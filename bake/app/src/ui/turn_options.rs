@@ -6,7 +6,7 @@ use rune::{El, row, text};
 use rune_kit::Kit;
 
 use crate::App;
-use crate::theme::{META_BOLD, muted};
+use crate::ui::chat_look as look;
 
 #[derive(Default)]
 pub struct Turns {
@@ -45,14 +45,14 @@ pub fn chip(s: &App, x: &Session, k: &Kit) -> Option<El> {
     let id = x.id.clone();
     let mut chip = row()
         .key("composer-turn-speed")
-        .px(8.0)
-        .py(3.0)
-        .radius(7.0)
+        .px(6.0)
+        .py(2.0)
+        .radius(6.0)
         .role("button")
         .label(format!("Speed, {label}"))
         .help(if on { "Messages you send here ask for the fast tier. Press for normal." } else { "Messages you send here use the session's own tier. Press for fast." })
         .on_press(move |s: &mut App| toggle(s, &id))
-        .child(text(label).font(k.text(META_BOLD)).color(if on { crate::theme::text() } else { muted() }));
-    chip = if on { chip.fill(crate::theme::ink(0.10)) } else { chip.hover(crate::theme::ink(0.08)) };
+        .child(text(label).font(k.text(look::META)).color(if on { look::ink() } else { look::ink2() }));
+    chip = if on { chip.fill(look::selected()) } else { chip.hover(look::hover()) };
     Some(chip)
 }

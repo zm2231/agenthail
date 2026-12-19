@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use feed::catalog::Session;
-use rune::{El, Icon, ScrollSpec, col, el, icon, row, text};
+use rune::{El, ScrollSpec, col, el, icon, row, text};
 use rune_kit::Kit;
 
 use crate::icons;
@@ -18,13 +18,12 @@ const EXTENSION: &str = "ext:";
 pub struct Entry {
     pub id: String,
     pub title: String,
-    pub icon: &'static Icon,
     pub closes: bool,
 }
 
 impl Entry {
-    fn fixed(id: &str, title: impl Into<String>, icon: &'static Icon) -> Entry {
-        Entry { id: id.to_string(), title: title.into(), icon, closes: false }
+    fn fixed(id: &str, title: impl Into<String>) -> Entry {
+        Entry { id: id.to_string(), title: title.into(), closes: false }
     }
 }
 
@@ -38,7 +37,7 @@ pub struct Kind {
 fn no_close(_: &mut App, _: &str, _: &str) {}
 
 pub static KINDS: &[Kind] = &[
-    Kind { entries: |_, _| vec![Entry::fixed(OVERVIEW, "Overview", &icons::LAYERS)], owns: |id| id == OVERVIEW, body: |s, x, _, k| super::rail::rail(s, x, k), close: no_close },
+    Kind { entries: |_, _| vec![Entry::fixed(OVERVIEW, "Overview")], owns: |id| id == OVERVIEW, body: |s, x, _, k| super::rail::rail(s, x, k), close: no_close },
     Kind { entries: super::panel_decisions::entries, owns: |id| id == super::panel_decisions::DECISIONS, body: super::panel_decisions::body, close: no_close },
     Kind { entries: changes_entries, owns: |id| id == CHANGES, body: |s, x, _, k| super::session::changes_panel(s, &x.id, k), close: no_close },
     Kind { entries: views_entries, owns: |id| id == VIEWS, body: views_body, close: no_close },
@@ -140,12 +139,12 @@ fn close_extension(s: &mut App, _: &str, id: &str) {
 
 fn changes_entries(s: &App, x: &Session) -> Vec<Entry> {
     let files = super::session::file_totals(s, &x.id).len();
-    vec![Entry::fixed(CHANGES, if files == 0 { "Changes".to_string() } else { format!("Changes · {files}") }, &icons::BRANCH)]
+    vec![Entry::fixed(CHANGES, if files == 0 { "Changes".to_string() } else { format!("Changes · {files}") })]
 }
 
 fn views_entries(s: &App, x: &Session) -> Vec<Entry> {
     let count = crate::views::listed(s, &x.id).len();
-    vec![Entry::fixed(VIEWS, if count == 0 { "Views".to_string() } else { format!("Views · {count}") }, &icons::VIEW)]
+    vec![Entry::fixed(VIEWS, if count == 0 { "Views".to_string() } else { format!("Views · {count}") })]
 }
 
 fn view_entries(s: &App, x: &Session) -> Vec<Entry> {
@@ -155,11 +154,11 @@ fn view_entries(s: &App, x: &Session) -> Vec<Entry> {
     if let Some(open) = s.tab.strip_prefix(VIEW).filter(|n| !names.iter().any(|p| p == n) && listed.iter().any(|v| v.name == *n)) {
         names.push(open.to_string());
     }
-    names.into_iter().map(|name| Entry { id: format!("{VIEW}{name}"), title: title(&name), icon: &icons::VIEW, closes: true }).collect()
+    names.into_iter().map(|name| Entry { id: format!("{VIEW}{name}"), title: title(&name), closes: true }).collect()
 }
 
 fn extension_entries(s: &App, _: &Session) -> Vec<Entry> {
-    s.panel.extensions.iter().map(|id| Entry { id: format!("{EXTENSION}{id}"), title: crate::over::extensions::label(s, id), icon: &icons::PUZZLE, closes: true }).collect()
+    s.panel.extensions.iter().map(|id| Entry { id: format!("{EXTENSION}{id}"), title: crate::over::extensions::label(s, id), closes: true }).collect()
 }
 
 fn views_body(s: &App, x: &Session, _: &str, k: &Kit) -> El {
@@ -279,7 +278,6 @@ pub fn panel(s: &App, x: &Session, k: &Kit) -> El {
             .role("tab")
             .label(entry.title.clone())
             .on_press(move |s: &mut App| select(s, &pick))
-            .child(icon(entry.icon, k.text_size(12.0)).color(if on { look::ink() } else { look::ink3() }))
             .child(text(entry.title).font(k.text(look::META)).color(if on { look::ink() } else { look::ink2() }).truncate().max_w(140.0));
         if entry.closes {
             tab = tab.child(

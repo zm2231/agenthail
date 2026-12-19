@@ -26,11 +26,10 @@ pub(crate) fn header(s: &App, x: &Session, k: &Kit) -> El {
         .gap(8.0)
         .items_center()
         .child(icon(&icons::SPARKLES, k.text_size(14.0)).color(look::ink3()).help(x.surface.clone()))
-        .child(text(x.title()).font(k.text(look::TITLE)).color(look::ink()).truncate().shrink().min_w(0.0))
+        .child(text(x.title()).font(k.text(look::TITLE)).color(look::ink()).truncate().max_w(k.text_size(360.0)))
         .children(super::ready::led_by(s, &x.id).map(|_| look::lead_pill(k)))
         .child(look::state_glyph(tone).help(label_value).key("session-status"))
-        .child(text(place.join(" · ")).font(k.text(look::META)).color(look::ink3()).truncate().shrink().min_w(0.0))
-        .children(dirty);
+        .child(row().grow(1.0).w(1.0).min_w(0.0).gap(4.0).items_center().child(text(place.join(" · ")).font(k.text(look::META)).color(look::ink3()).truncate().shrink().min_w(0.0)).children(dirty));
     row()
         .key("session-header")
         .w_full()
@@ -134,7 +133,7 @@ pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
         .items_center()
         .children(super::attach::button(s, &x.id, k))
         .child(row().key("composer-agent").gap(4.0).px(6.0).items_center().child(icon(&icons::SPARKLES, k.text_size(12.0)).color(look::ink3())).child(text(x.surface.clone()).font(k.text(look::META)).color(look::ink2())))
-        .child(crate::ui::chips::turn(s, x, k))
+        .children(crate::ui::chips::turn(s, x, k))
         .children(super::turn_options::chip(s, x, k))
         .children(super::holders::picker(s, x, k));
     if let Some(choice) = busy {
@@ -294,7 +293,7 @@ pub(crate) fn changes_panel(s: &App, id: &str, k: &Kit) -> El {
 }
 
 pub(crate) fn waiting_part(s: &App, x: &Session, k: &Kit) -> Option<El> {
-    waiting_content(s, x, k).map(card_region)
+    waiting_content(s, x, k).map(|card| card_region(col().w_full().items_center().child(col().w_full().max_w(look::COLUMN).child(card))))
 }
 
 pub(crate) fn card_region(card: El) -> El {
