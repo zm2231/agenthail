@@ -44,6 +44,10 @@ mod card_scroll;
 mod lead_ask;
 #[path = "decisions_page_tests.rs"]
 mod decisions_page;
+#[path = "catchup_tests.rs"]
+mod catchup;
+#[path = "written_catchup_tests.rs"]
+mod written_catchup;
 #[path = "nav_tests.rs"]
 mod nav;
 #[path = "tab_move_tests.rs"]
@@ -60,6 +64,8 @@ mod goal_queue;
 mod draft_import;
 #[path = "panel_toggle_tests.rs"]
 mod panel_toggle;
+#[path = "lanes_tests.rs"]
+mod lanes;
 #[path = "panel_tabs_tests.rs"]
 mod panel_tabs;
 #[cfg(feature = "frame-profile")]

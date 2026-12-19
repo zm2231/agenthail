@@ -6,14 +6,16 @@ pub mod extension_sheets;
 pub mod extensions;
 pub mod inbox;
 pub mod jump;
+pub mod lanes;
 pub mod layout;
 pub mod listing;
 pub mod nav;
 pub mod worktrees;
 pub(crate) mod need_acts;
 mod now;
+pub mod overview;
 pub mod panel;
-mod project;
+pub(crate) mod project;
 pub mod projects;
 mod revisions;
 pub mod rows;
@@ -21,6 +23,7 @@ pub mod search;
 pub mod sessions;
 pub mod ui;
 pub mod work;
+pub mod work_row;
 pub mod worksearch;
 
 use rune_kit::Kit;
@@ -51,6 +54,7 @@ pub struct Over {
     pub now_centre_hidden: bool,
     pub now_focus: Option<(usize, [bool; 3])>,
     pub boards: HashMap<String, bool>,
+    pub lanes: Option<lanes::Lanes>,
     pub looked_now: Option<String>,
     pub looked: HashMap<String, String>,
     pub persist: bool,
@@ -100,6 +104,7 @@ impl Over {
             now_centre_hidden: false,
             now_focus: None,
             boards: HashMap::new(),
+            lanes: None,
             looked_now: None,
             listed: Vec::new(),
             looked: HashMap::new(),
@@ -265,12 +270,17 @@ pub fn arrive(s: &mut App) {
 }
 
 pub fn go(s: &mut App, to: Screen) {
+    go_to(s, to, None);
+}
+
+pub fn go_to(s: &mut App, to: Screen, lanes: Option<lanes::Lanes>) {
     crate::link::moved();
     let from = nav::here(s);
     if s.screen != to {
         leave(s);
         s.screen = to;
     }
+    s.ov.lanes = lanes;
     left_overlays(s);
     crate::switch_composer(s);
     arrive(s);
@@ -437,7 +447,7 @@ pub fn requested_needs(s: &mut App, focused: Option<Target>) {
 
 fn lead_chat_shown(s: &App) -> Option<String> {
     match &s.screen {
-        Screen::Project(key) if !layout::board_for(s, key) => composer_target(s),
+        Screen::Project(key) if !layout::board_for(s, key) && lanes::shown(s).is_none() => composer_target(s),
         _ => None,
     }
 }
@@ -552,10 +562,13 @@ fn review_key(s: &mut App, key: &WorkKey, verdict: feed::review::Verdict) {
 }
 
 pub fn view(s: &App, cx: &mut Cx<App>, layer: &mut Vec<El>, main_kit: &Kit) -> El {
+    if let Some(l) = lanes::shown(s) {
+        return lanes::view(s, cx, l, main_kit);
+    }
     match &s.screen {
         Screen::Now if s.ov.now_brief => now::brief(s, cx, layer, main_kit),
         Screen::Now => now::panes(s, cx, layer, main_kit),
-        Screen::Project(key) if layout::board_for(s, key) => project::board(s, cx, key, layer, main_kit),
+        Screen::Project(key) if layout::board_for(s, key) => overview::page(s, cx, key, main_kit),
         Screen::Project(key) => project::lead(s, cx, key, layer, main_kit),
         Screen::Decisions(key) => decisions_page::view(s, cx, key, main_kit),
         Screen::Work(key) => work::view(s, cx, key, layer, main_kit),

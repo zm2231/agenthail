@@ -475,9 +475,10 @@ fn now_keeps_its_title_and_notes_when_more_things_need_you_or_the_brief_shows() 
     let mut rt = laid_out_in(1.6, "work", &dir, SMALLEST, Some(LONG_TITLE));
     rt.frame(DT);
     rt.frame(DT);
-    let rail = said(&rt, "Who's working");
+    let side = rect(&rt, "work-side");
     let note = said(&rt, "No checks recorded");
-    assert!(note[0] + note[2] <= rail[0], "the evidence note {note:?} wraps before the rail {rail:?}");
+    let edge = if side[1] > note[1] { side[0] + side[2] } else { side[0] };
+    assert!(note[0] + note[2] <= edge + 0.5, "the proof note {note:?} wraps inside its column, clear of the side column {side:?}");
 }
 
 #[test]
@@ -855,11 +856,11 @@ fn a_review_in_decisions_keeps_its_title_and_line_readable_at_larger_text() {
 }
 
 #[test]
-fn the_project_toolbar_truncates_its_title_and_keeps_every_button_clear_of_it() {
-    if !isolated("text_scale::the_project_toolbar_truncates_its_title_and_keeps_every_button_clear_of_it") {
+fn the_overview_header_truncates_its_title_and_keeps_every_button_clear_of_it() {
+    if !isolated("text_scale::the_overview_header_truncates_its_title_and_keeps_every_button_clear_of_it") {
         return;
     }
-    let dir = Dir::new("text-scale-project-toolbar");
+    let dir = Dir::new("text-scale-overview-header");
     for name in ["Round Seven", "Round Seven importer cleanup and the long tail of follow-ups"] {
         for size in [SIZE, SMALLEST, (960.0, 640.0)] {
             for scale in [1.0, 1.5, 1.6] {
@@ -868,25 +869,16 @@ fn the_project_toolbar_truncates_its_title_and_keeps_every_button_clear_of_it() 
                     rt.frame(DT);
                 }
                 let what = format!("{name:?} in {size:?} at {scale}x");
-                let title = rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("project-leading") && e.text.as_deref() == Some(name)).unwrap_or_else(|| panic!("{what}: the title is on screen")).rect;
-                let trailing = rect(&rt, "project-trailing");
-                assert!(title[0] + title[2] <= trailing[0] + 0.5, "{what}: the title {title:?} runs into the buttons {trailing:?}");
-                let shown: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("project-trailing/") && e.rect[2] > 0.0).map(|e| e.rect).collect();
-                for r in &shown {
-                    assert!(r[0] >= title[0] + title[2] - 0.5 && r[0] + r[2] <= size.0 + 0.5, "{what}: a button {r:?} leaves its place right of the title {title:?}");
-                }
-                let brief = rect(&rt, "brief-p1");
-                let start = rt.presented("new-session").map(|p| p.0).or_else(|| rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("project-trailing/") && e.text.as_deref() == Some("New session")).map(|e| e.rect));
-                let start = start.unwrap_or_else(|| panic!("{what}: New session is on screen"));
-                assert!(brief[0] + brief[2] <= start[0] + 0.5, "{what}: Catch me up {brief:?} and New session {start:?} overlap");
-                if size == SIZE && scale == 1.0 {
-                    let labelled = rt.elements().into_iter().any(|e| !e.exiting && e.path.contains("project-trailing/") && e.text.as_deref() == Some("New session"));
-                    assert!(labelled, "{what}: a wide window keeps the labelled buttons, however long the name");
-                }
+                let title = rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("overview-header") && e.text.as_deref() == Some(name)).unwrap_or_else(|| panic!("{what}: the title is on screen")).rect;
+                let actions = rect(&rt, "overview-actions");
+                assert!(title[0] + title[2] <= actions[0] + 0.5, "{what}: the title {title:?} runs into the buttons {actions:?}");
+                assert!(actions[0] + actions[2] <= size.0 + 0.5, "{what}: the buttons {actions:?} leave the window");
+                let brief = rect(&rt, "overview-catch-me-up");
+                let start = rect(&rt, "overview-new-chat");
+                assert!(brief[2] > 0.0 && brief[0] + brief[2] <= start[0] + 0.5, "{what}: Catch me up {brief:?} and New chat {start:?} overlap");
             }
         }
     }
-    crate::look::hold_text_scale(None);
 }
 
 #[test]

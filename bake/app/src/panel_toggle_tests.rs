@@ -24,7 +24,7 @@ fn every_screen_with_a_side_panel_has_a_toolbar_button_and_shortcut_to_hide_and_
         return;
     }
     let dir = Dir::new("panel-toggle");
-    for (screen, content) in [("lead", Some("work-panel")), ("session", None), ("work", Some("work-rail")), ("now", Some("now-rail"))] {
+    for (screen, content) in [("lead", Some("work-panel")), ("session", None), ("now", Some("now-rail"))] {
         let mut rt = super::text_scale::laid_out(1.0, screen, &dir);
         assert!(open(&rt), "{screen} opens with its panel shown");
         assert!(rt.find("inspector-toggle").is_some(), "{screen} has the panel button in its toolbar");
@@ -65,6 +65,9 @@ fn screens_without_a_panel_have_no_panel_button() {
         rt.frame(DT);
     }
     assert!(rt.find("inspector-toggle").is_none(), "the board has no panel button");
+    let rt = super::text_scale::laid_out(1.0, "work", &dir);
+    assert!(rt.find("inspector-toggle").is_none(), "a work item keeps its side column in the page, with no panel button");
+    assert!(rt.find("work-side").is_some(), "the work item's side column is on the page");
     let mut rt = super::text_scale::laid_out(1.0, "brief", &dir);
     assert!(rt.find("inspector-toggle").is_none(), "the Now brief has no panel button");
     rt.update(|s, _| s.ov.now_brief = false);

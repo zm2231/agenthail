@@ -108,7 +108,12 @@ fn spawn(s: &App, job: impl FnOnce(&feed::catalog::Client) -> Done + Send + 'sta
 }
 
 fn can(s: &App, x: &Session) -> Can {
-    Can { stop: crate::can_stop(s, &x.id), steer: crate::busy_now(s, &x.id) && x.capabilities.steer }
+    Can { stop: crate::can_stop(s, &x.id), steer: crate::busy_now(s, &x.id) && x.capabilities.steer, catch_up: led_project(s, &x.id).is_some() }
+}
+
+fn led_project(s: &App, id: &str) -> Option<String> {
+    let current = feed::composer::current(&s.rekeyed, id);
+    s.ov.d.projects.iter().find(|p| p.lead.as_deref().is_some_and(|l| feed::composer::current(&s.rekeyed, l) == current)).map(|p| p.key.clone())
 }
 
 fn models(s: &App, id: &str) -> Option<(Vec<(String, String)>, String)> {
@@ -729,6 +734,7 @@ pub fn run(s: &mut App, id: &str, tx: &mut Tx) -> bool {
         Slash::Stop => s.stopping.contains(id).then(|| "Stopping is already on its way.".to_string()),
         Slash::Name => (s.menus.rename_saving || super::session_menu::changing(s, id)).then(|| "Another change to this session is still on its way.".to_string()),
         Slash::Steer | Slash::Goal => None,
+        Slash::Catchup => led_project(s, id).filter(|p| s.ov.inbox.briefs.get(p).is_some_and(|b| b.asking)).map(|_| "A catch-up is already on its way.".to_string()),
     };
     if let Some(wait) = pending {
         crate::note(s, id, wait);
@@ -743,6 +749,11 @@ pub fn run(s: &mut App, id: &str, tx: &mut Tx) -> bool {
         Slash::Steer => crate::steer_text(s, id, typed_argument, tx),
         Slash::Model => pick_model(s, id, &argument),
         Slash::Goal => {}
+        Slash::Catchup => {
+            if let Some(project) = led_project(s, id) {
+                crate::over::inbox::ask_brief(s, &project);
+            }
+        }
     }
     true
 }

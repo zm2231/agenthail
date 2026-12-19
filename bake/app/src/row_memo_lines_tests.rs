@@ -112,17 +112,17 @@ fn a_work_change_rebuilds_only_its_digest_line() {
 }
 
 #[test]
-fn a_work_change_rebuilds_only_its_since_card() {
-    if !isolated("rows_memo_lines::a_work_change_rebuilds_only_its_since_card") {
+fn a_work_change_rebuilds_only_its_catch_up_line() {
+    if !isolated("rows_memo_lines::a_work_change_rebuilds_only_its_catch_up_line") {
         return;
     }
     let dir = Dir::new("rows-since");
     let mut rt = world(&dir);
     board(&mut rt);
-    let card = |id: &str| format!("since-Shipped-w:p1|{id}");
+    let card = |id: &str| format!("digest-Shipped-w:p1|{id}");
     shown(&rt, &card("W1"));
-    assert_eq!(rebuilt(&mut rt, "since-", |_| {}), Vec::<String>::new(), "nothing changed");
-    let changed = rebuilt(&mut rt, "since-", |s| work(s, "W1").text = "Wire the export again".into());
+    assert_eq!(rebuilt(&mut rt, "digest-", |_| {}), Vec::<String>::new(), "nothing changed");
+    let changed = rebuilt(&mut rt, "digest-", |s| work(s, "W1").text = "Wire the export again".into());
     assert_eq!(changed, [card("W1")], "its text");
 }
 
@@ -163,7 +163,12 @@ fn a_session_change_rebuilds_only_its_earlier_row() {
     let dir = Dir::new("rows-earlier");
     let mut rt = world(&dir);
     board(&mut rt);
-    let (x0, y0) = rt.find("earlier-toggle-p1").expect("the Earlier toggle is on the board");
+    let (x0, y0) = rt.find("earlier-disclosure").expect("the Earlier disclosure is in the Overview");
+    rt.pointer_move(x0, y0);
+    rt.pointer_down(x0, y0);
+    rt.pointer_up(x0, y0);
+    settle(&mut rt);
+    let (x0, y0) = rt.find("earlier-toggle-p1").expect("the Earlier toggle is in the Overview");
     rt.pointer_move(x0, y0);
     rt.pointer_down(x0, y0);
     rt.pointer_up(x0, y0);

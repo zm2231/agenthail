@@ -101,16 +101,18 @@ pub enum Slash {
     Steer,
     Model,
     Goal,
+    Catchup,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Can {
     pub stop: bool,
     pub steer: bool,
+    pub catch_up: bool,
 }
 
 impl Slash {
-    pub const ALL: [Slash; 6] = [Slash::Name, Slash::Compact, Slash::Stop, Slash::Steer, Slash::Model, Slash::Goal];
+    pub const ALL: [Slash; 7] = [Slash::Name, Slash::Compact, Slash::Stop, Slash::Steer, Slash::Model, Slash::Goal, Slash::Catchup];
 
     pub fn word(self) -> &'static str {
         match self {
@@ -120,6 +122,7 @@ impl Slash {
             Slash::Steer => "steer",
             Slash::Model => "model",
             Slash::Goal => "goal",
+            Slash::Catchup => "catchup",
         }
     }
 
@@ -143,6 +146,7 @@ impl Slash {
             Slash::Steer => "Redirect the current turn",
             Slash::Model => "Choose the active model",
             Slash::Goal => "Set the session goal",
+            Slash::Catchup => "Ask the lead to catch you up",
         }
     }
 
@@ -156,6 +160,7 @@ impl Slash {
                 Slash::Steer => can.steer,
                 Slash::Model => caps.model,
                 Slash::Goal => caps.goal_set,
+                Slash::Catchup => can.catch_up,
             })
             .collect()
     }
@@ -643,7 +648,7 @@ mod tests {
         let caps = Capabilities { compact: true, model: true, ..Capabilities::default() };
         let idle = Slash::available(&caps, Can::default());
         assert_eq!(idle, vec![Slash::Name, Slash::Compact, Slash::Model]);
-        let busy = Slash::available(&Capabilities { goal_set: true, ..caps }, Can { stop: true, steer: true });
+        let busy = Slash::available(&Capabilities { goal_set: true, ..caps }, Can { stop: true, steer: true, catch_up: true });
         assert_eq!(busy, Slash::ALL.to_vec());
         assert_eq!(Slash::Steer.item().insertion, "/steer ");
         assert_eq!(Slash::Model.item().insertion, "/model ");
