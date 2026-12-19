@@ -245,11 +245,7 @@ func (r *Registry) DropEndedLaunches(sessionID, name string, cutoff time.Time) (
 }
 
 func (r *Registry) launches(where string, args ...any) ([]Launch, error) {
-	return queryLaunches(r.read, where, args...)
-}
-
-func queryLaunches(q rowQuerier, where string, args ...any) ([]Launch, error) {
-	return queryRows(q, nil, scanLaunch, `SELECT `+launchColumns+` FROM work_launches `+where+` ORDER BY started_at_ms,id`, args...)
+	return queryRows(r.read, nil, scanLaunch, `SELECT `+launchColumns+` FROM work_launches `+where+` ORDER BY started_at_ms,id`, args...)
 }
 
 func scanLaunch(row rowScanner) (Launch, error) {
@@ -318,7 +314,7 @@ func launchesBySession(launches []Launch) map[string][]Launch {
 }
 
 func presentationLaunches(ctx context.Context, tx *sql.Tx) (map[string][]Launch, error) {
-	launches, err := queryPresentedLaunches(tx)
+	launches, err := queryPresentedLaunches(tx, ``)
 	if err != nil {
 		return nil, err
 	}
@@ -327,15 +323,15 @@ func presentationLaunches(ctx context.Context, tx *sql.Tx) (map[string][]Launch,
 
 // SessionLaunchesAll is every session's launches as a session row shows them.
 func (r *Registry) SessionLaunchesAll() (map[string][]Launch, error) {
-	launches, err := queryPresentedLaunches(r.read)
+	launches, err := queryPresentedLaunches(r.read, ``)
 	if err != nil {
 		return nil, err
 	}
 	return launchesBySession(launches), nil
 }
 
-func queryPresentedLaunches(q rowQuerier) ([]Launch, error) {
-	return queryRows(q, nil, scanPresentedLaunch, `SELECT `+presentationLaunchColumns+` FROM work_launches ORDER BY started_at_ms,id`)
+func queryPresentedLaunches(q rowQuerier, where string, args ...any) ([]Launch, error) {
+	return queryRows(q, nil, scanPresentedLaunch, `SELECT `+presentationLaunchColumns+` FROM work_launches `+where+` ORDER BY started_at_ms,id`, args...)
 }
 
 // WorkContaining is the worktree, not yet removed, whose folder holds path.

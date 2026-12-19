@@ -117,7 +117,7 @@ func (r *Registry) CatalogRowMetadata(sessionIDs []string) (CatalogRowMetadata, 
 	for _, pr := range prs {
 		meta.prs[pr.SessionID] = append(meta.prs[pr.SessionID], pr)
 	}
-	launches, err := queryLaunches(r.read, `WHERE session_id`+sessionIDsIn, string(ids))
+	launches, err := queryPresentedLaunches(r.read, `WHERE session_id`+sessionIDsIn, string(ids))
 	if err != nil {
 		return CatalogRowMetadata{}, err
 	}
