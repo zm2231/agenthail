@@ -7,6 +7,7 @@ use crate::{icons, theme};
 const LETTER: TextStyle = TextStyle::new(11.0, 600.0).lh(14.0);
 const TILE: f32 = 18.0;
 const TILE_RADIUS: f32 = 5.0;
+const TILE_BLEED: f32 = 2.0;
 const SLOT: f32 = 14.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -73,7 +74,7 @@ pub fn monogram(name: &str, k: &Kit) -> El {
     let letter: String = clean.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
     let hue = theme::hue_for(clean);
     let fill = if theme::paint().dark { oklch(0.30, 0.045, hue) } else { crate::cream::cream(oklch(0.90, 0.040, hue)) };
-    let side = k.text_size(TILE);
+    let side = k.text_size(TILE - TILE_BLEED) + TILE_BLEED;
     row().size(side, side).radius(side * TILE_RADIUS / TILE).center().fill(fill).key("monogram").child(text(letter).font(k.text(LETTER)).color(theme::ink()))
 }
 
