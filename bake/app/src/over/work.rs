@@ -15,7 +15,7 @@ use feed::derive::work::{commit, pr, unchecked};
 use feed::wake::Sender;
 
 use crate::over::{WorkKey, plain, short_id};
-use crate::over::ui::{self, BODY, BODY_MED, HEAD, META, META_MED, TITLE, base, strong, weak};
+use crate::over::ui::{self, BODY, BODY_STRONG, CAPTION, TITLE, META, PAGE, base, strong, weak};
 use crate::over::go;
 use crate::{App, Screen};
 use crate::wake::channel;
@@ -38,7 +38,7 @@ fn tile(i: usize, step: &Step, k: &Kit) -> El {
     let ran = matches!(outcome, Outcome::Passed | Outcome::Failed);
     let observed = if step.observed.is_empty() { "Nothing observed yet.".to_string() } else { plain(&step.observed) };
     let heading = if step.revision.is_empty() { plain(&step.title) } else { format!("{} · {}", plain(&step.title), step.revision.chars().take(9).collect::<String>()) };
-    let section = |t: &str| text(t.to_uppercase()).font(k.text(rune::TextStyle::new(10.5, 600.0))).color(weak(k));
+    let section = |t: &str| text(t.to_string()).font(k.text(CAPTION)).color(weak(k));
     col()
         .key(format!("tile-{i}"))
         .w(380.0)
@@ -48,7 +48,7 @@ fn tile(i: usize, step: &Step, k: &Kit) -> El {
         .radius(12.0)
         .fill(k.c.surface_base)
         .border(1.0, if ran { color.alpha(0.3) } else { ui::rule(k) })
-        .child(row().w_full().gap(8.0).items_center().child(text(heading).font(k.text(META_MED)).color(base(k)).truncate().shrink()).child(ui::spacer()).child(ui::pill(glyph, outcome.label(), color, k)))
+        .child(row().w_full().gap(8.0).items_center().child(text(heading).font(k.text(META)).color(base(k)).truncate().shrink()).child(ui::spacer()).child(ui::pill(glyph, outcome.label(), color, k)))
         .child(section("Expected"))
         .child(text(plain(&step.expected)).font(k.text(BODY)).color(strong(k)).wrap())
         .child(section("Observed").mt(4.0))
@@ -98,7 +98,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
             }
             r
         })
-        .child(text(plain(&w.text)).font(k.text(TITLE.lh(30.0))).color(strong(&k)).wrap())
+        .child(text(plain(&w.text)).font(k.text(PAGE.lh(30.0))).color(strong(&k)).wrap())
         .children((!w.description.trim().is_empty()).then(|| text(plain(&w.description)).font(k.text(BODY)).color(base(&k)).wrap().max_lines(3)))
         .children(moves(s, read, &k).map(|m| m.pt(4.0)))
         .children(crate::over::worksearch::note(s, key).map(|n| text(n).font(k.text(META)).color(ui::needs_color(&k)).wrap()))
@@ -128,14 +128,14 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
                 "now" => "submitted just now".into(),
                 ago => format!("submitted {ago} ago"),
             }).font(k.text(META)).color(weak(&k))))
-            .child(text("Does this revision do what was agreed?".to_string()).font(k.text(HEAD.lh(22.0))).color(strong(&k)))
+            .child(text("Does this revision do what was agreed?".to_string()).font(k.text(TITLE.lh(22.0))).color(strong(&k)))
             .children((!w.acceptance.trim().is_empty()).then(|| {
                 col()
                     .w_full()
                     .gap(4.0)
                     .pl(12.0)
                     .border_sides([0.0, 0.0, 0.0, 2.0], k.c.border_strong)
-                    .child(text("What was asked".to_string()).font(k.text(META_MED)).color(weak(&k)))
+                    .child(text("What was asked".to_string()).font(k.text(META)).color(weak(&k)))
                     .child(text(plain(&w.acceptance)).font(k.text(BODY)).color(base(&k)).wrap())
             }))
             .child(verdict_row(s, w, listed.as_ref(), &revision, &k))
@@ -149,7 +149,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
             _ if w.state == "done" => "Done. Nothing waits on you.".to_string(),
             "You" => "Your move. You hold it.".to_string(),
             whose => format!("{whose}'s move. Nothing waits on you yet."),
-        }).font(k.text(BODY_MED)).color(strong(&k))).child(links), &k)
+        }).font(k.text(BODY_STRONG)).color(strong(&k))).child(links))
     };
 
     let brief_rows = feed::derive::review_brief::rows(w);
@@ -162,11 +162,11 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
                 .items_start()
                 .padding(10.0)
                 .radius(8.0)
-                .child(text(format!("{}", i + 1)).font(k.text(META_MED)).color(weak(&k)).w(14.0))
-                .child(col().grow(1.0).w(1.0).gap(3.0).child(text(t.to_uppercase()).font(k.text(rune::TextStyle::new(11.0, 600.0))).color(k.c.text_accent)).child(text(b.clone()).font(k.text(BODY)).color(strong(&k)).wrap())),
+                .child(text(format!("{}", i + 1)).font(k.text(META)).color(weak(&k)).w(14.0))
+                .child(col().grow(1.0).w(1.0).gap(3.0).child(text(t.to_string()).font(k.text(BODY_STRONG)).color(strong(&k))).child(text(b.clone()).font(k.text(BODY)).color(strong(&k)).wrap())),
         );
     }
-    let brief = col().w_full().gap(10.0).child(ui::section_head("Review brief", None, Some(ui::section_note("read this before the evidence", &k)), &k)).child(ui::card(brief, &k));
+    let brief = col().w_full().gap(10.0).child(ui::section_head("Review brief", None, Some(ui::section_note("read this before the evidence", &k)), &k)).child(ui::card(brief));
     let mut tiles = row().w_full().gap(12.0).flex_wrap().items_stretch();
     for (i, p) in steps.iter().enumerate() {
         tiles = tiles.child(tile(i, p, &k));
@@ -195,9 +195,9 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
         .gap(26.0)
         .px(28.0)
         .pt(22.0)
-        .pb(48.0)
+        .pb(crate::theme::space::S48)
         .child(goal)
-        .children(shown_step(&w.phase, &w.state).is_some().then(|| ui::card(col().w_full().padding(18.0).child(ui::stepper(w, &k)), &k)))
+        .children(shown_step(&w.phase, &w.state).is_some().then(|| ui::card(col().w_full().padding(18.0).child(ui::stepper(w, &k)))))
         .child(waiting)
         .child(brief)
         .child(proof)
@@ -215,7 +215,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
     let mut who = col().w_full().gap(8.0).child(ui::label("Who's working", &k));
     for (i, n) in people.iter().take(4).enumerate() {
         let role = if Some(n) == w.assignee.as_ref().map(|a| s.ov.d.name_of(a)).as_ref() { "Holds it" } else if i == 0 { "Last to act" } else { "Worked on it" };
-        who = who.child(row().w_full().gap(8.0).items_center().child(ui::avatar(n, 20.0)).child(text(n.clone()).font(k.text(META_MED)).color(strong(&k)).truncate().shrink()).child(ui::spacer()).child(text(role.to_string()).font(k.text(META)).color(weak(&k))));
+        who = who.child(row().w_full().gap(8.0).items_center().child(crate::marks::kind("", &k)).child(text(n.clone()).font(k.text(META)).color(strong(&k)).truncate().shrink()).child(ui::spacer()).child(text(role.to_string()).font(k.text(META)).color(weak(&k))));
     }
     let rail = col()
         .key("work-rail")
@@ -230,7 +230,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
             row()
                 .gap(14.0)
                 .items_center()
-                .child(ui::avatar(&project, 18.0))
+                .child(ui::avatar(&project, &k))
                 .child(row().on_press(move |s: &mut App| go(s, Screen::Project(pkey.clone()))).child(ui::crumb(&[(&project, false), ("Work", false), (&ui::short_title(&plain(&w.text), 34), true)], &k))),
         )
         .trailing(row().gap(6.0).items_center().child(ui::needs_button(s, &k)).child(crate::over::panel::button(s, &k)));
@@ -257,7 +257,7 @@ fn also_held(s: &App, w: &crate::over::Work, k: &Kit) -> Option<El> {
                 .radius(7.0)
                 .hover(k.c.surface_raised_hover)
                 .on_press(move |s: &mut App| go(s, Screen::Work(open.clone())))
-                .child(text(plain(&o.text)).font(k.text(META_MED)).color(strong(k)).truncate().grow(1.0).min_w(0.0))
+                .child(text(plain(&o.text)).font(k.text(META)).color(strong(k)).truncate().grow(1.0).min_w(0.0))
                 .child(text(ui::mini_shown(o).1).font(k.text(META)).color(weak(k)))
                 .child(ui::id_label(&short_id(&o.id), k)),
         );
@@ -284,7 +284,7 @@ fn verdict_row(s: &App, w: &crate::over::Work, d: Option<&feed::decisions::Decis
         .gap(8.0)
         .items_center()
         .flex_wrap()
-        .child(Button::new(approve).variant(ButtonVariant::Contrast).shortcut("A").disabled(!ready).on_press(move |s: &mut App| crate::over::inbox::review(s, &da, feed::review::Verdict::Approve, "")).build(k).key("work-approve"))
+        .child(Button::new(approve).variant(ButtonVariant::Submit).shortcut("A").disabled(!ready).on_press(move |s: &mut App| crate::over::inbox::review(s, &da, feed::review::Verdict::Approve, "")).build(k).key("work-approve"))
         .child(ui::ghost_keys(&["A"], k))
         .child(Button::new("Ask for changes").variant(ButtonVariant::Outline).control_size(ControlSize::Regular).shortcut("C").disabled(!ready).on_press(move |s: &mut App| crate::over::inbox::ask_changes(s, &dc)).build(k).key("work-changes"))
         .child(ui::ghost_keys(&["C"], k));
@@ -328,7 +328,7 @@ fn timeline(s: &App, w: &crate::over::Work, max: usize, k: &Kit) -> El {
                         .min_w(0.0)
                         .gap(2.0)
                         .pb(12.0)
-                        .child(row().gap(6.0).child(text(s.ov.d.name_of(&t.actor)).font(k.text(META_MED)).color(base(k)).truncate().shrink()).child(text(s.ov.d.ago(&t.at)).font(k.text(META)).color(weak(k))))
+                        .child(row().gap(6.0).child(text(s.ov.d.name_of(&t.actor)).font(k.text(META)).color(base(k)).truncate().shrink()).child(text(s.ov.d.ago(&t.at)).font(k.text(META)).color(weak(k))))
                         .child(text(clip(&step.what, 180)).font(k.text(META)).color(weak(k)).wrap().max_lines(3)),
                 ),
         );
@@ -531,7 +531,7 @@ fn moves(s: &App, w: &crate::over::Work, k: &Kit) -> Option<El> {
         r = r.child(Button::new("Send as new").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).help("Sends it again as a fresh request, so it can show up twice if the first one landed").on_press(move |s: &mut App| send_new(s, &id, m)).build(k).key("work-send-new"));
     }
     if let Some(v) = verdict {
-        r = r.child(text(v.to_string()).font(k.text(META_MED)).color(strong(k)).key("work-verdict"));
+        r = r.child(text(v.to_string()).font(k.text(META)).color(strong(k)).key("work-verdict"));
     }
     if busy {
         r = r.child(text("Sending…".to_string()).font(k.text(META)).color(weak(k)));

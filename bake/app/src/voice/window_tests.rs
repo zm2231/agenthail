@@ -19,7 +19,7 @@ fn page<S>(cx: &mut rune::Cx<S>) -> rune::El {
         let mut page = col().w_full().h_full().child(crate::look::backdrop(false));
         let mut lines = col().absolute(40.0, 40.0).gap(10.0);
         for i in 0..34 {
-            lines = lines.child(text(format!("Waiting on you · Next 2-minute phone run, line {i} of the busy window behind")).font(k.text(theme::TITLE)).color(theme::text()));
+            lines = lines.child(text(format!("Waiting on you · Next 2-minute phone run, line {i} of the busy window behind")).font(k.text(theme::TITLE)).color(theme::ink()));
         }
         page = page.child(lines);
         page
@@ -69,10 +69,10 @@ fn the_call_window_stays_solid_while_the_main_window_is_glass() {
         let mut voice = voice_window(dark, "transferred");
         main.frame(DT);
         if dark {
-            assert!(theme::card_deep().a < 1.0, "the main window draws glass in dark mode");
+            assert!(theme::paint().side.a < 1.0, "the main window draws glass in dark mode");
         }
         voice.frame(DT);
-        let solid = theme::card_deep().a;
+        let solid = theme::paint().side.a;
         if let Some(mut shots) = Shots::new() {
             shots.take(dark);
         }

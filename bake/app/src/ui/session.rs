@@ -1,46 +1,83 @@
+use crate::theme::{space, radius};
 use rune_kit::Kit;
 use super::*;
 use feed::composer::Busy;
 use crate::Confirm;
+use super::chat_look as look;
 
 const COMPOSER_BELOW: f32 = 18.0;
 const COMPOSER_OVER: f32 = 120.0;
 // Taller than the composer's overlap, so the composer covers only conversation, never a waiting card.
 const CONVERSATION_MIN: f32 = COMPOSER_OVER + 48.0;
 const REFUSED_MAX: f32 = 220.0;
+const SENDS_AS_YOU: &str = "Sends as you";
+const SEND_KEYS: &str = "Return to send · Shift-Return for a new line";
 
 pub(crate) fn header(s: &App, x: &Session, k: &Kit) -> El {
     let (label_value, tone) = x.status(feed::derive::sessions::listed_need(x, &s.ov.needs), s.ov.d.shown);
-    let mut chips = row().w_full().flex_wrap().gap(6.0).items_center().child(chip(&icons::FOLDER, x.project_name(), k));
-    if let Some(branch) = &x.checkout.branch {
-        chips = chips.child(chip(&icons::BRANCH, branch.clone(), k));
-    }
-    chips = chips.child(chip(&icons::SERVER, x.host.name.clone(), k)).child(chip(&icons::SPARKLES, x.surface.clone(), k));
-    if x.checkout.dirty {
+    let mark = if tone == feed::catalog::Tone::NeedsYou { Some(crate::marks::Mark::YourMove) } else { crate::marks::Mark::of(x, tone == feed::catalog::Tone::Working) };
+    let place: Vec<String> = std::iter::once(x.project_name()).chain(x.checkout.branch.clone()).chain(std::iter::once(x.host.name.clone())).filter(|p| !p.trim().is_empty()).collect();
+    let dirty = x.checkout.dirty.then(|| {
         let note = feed::edits::checkout_note(x, &s.sessions).unwrap_or_default();
-        chips = chips.child(row().gap(5.0).items_center().px(8.0).py(3.0).radius(7.0).fill(attention().alpha(0.10)).help(note).child(el().size(6.0, 6.0).radius(3.0).fill(attention())).child(text("uncommitted").font(k.text(META)).color(attention())));
-    }
-    row()
-        .w_full()
-        .gap(14.0)
+        text("· uncommitted").font(k.text(crate::theme::META)).color(crate::theme::ink2()).help(note).key("checkout-dirty")
+    });
+    let title = row()
+        .grow(1.0)
+        .w(1.0)
+        .min_w(0.0)
+        .gap(space::S8)
         .items_center()
-        .px(32.0)
-        .pt(22.0)
-        .pb(16.0)
+        .child(crate::marks::kind(&x.surface, k).help(x.surface.clone()))
+        .child(text(x.title()).font(k.text(crate::theme::TITLE)).color(crate::theme::ink()).truncate().max_w(k.text_size(360.0)))
+        .children(super::ready::led_by(s, &x.id).map(|_| look::lead_pill(k)))
+        .child(row().key("session-status").help(label_value).children(mark.map(|m| crate::marks::glyph(m, k))))
+        .child(row().grow(1.0).w(1.0).min_w(0.0).gap(space::S4).items_center().child(text(place.join(" · ")).font(k.text(crate::theme::META)).color(crate::theme::ink3()).truncate().shrink().min_w(0.0)).children(dirty));
+    row()
+        .key("session-header")
+        .w_full()
+        .min_h(44.0)
+        .gap(space::S8)
+        .items_center()
+        .px(space::S32)
+        .py(space::S4)
         .window_drag()
-        .child(avatar_with_state(&x.title(), tone, 40.0))
-        .child(
-            row()
-                .grow(1.0)
-                .w(1.0)
-                .min_w(0.0)
-                .flex_wrap()
-                .gap(12.0)
-                .items_center()
-                .child(col().grow(1.0).w(1.0).min_w(260.0).gap(7.0).child(text(x.title()).font(k.text(HEADING)).color(theme::text()).truncate()).child(chips).child(crate::ui::chips::turn(s, x, k)))
-                .child(pill(tone_icon(tone), label_value.clone(), tone_color(tone), k).help(label_value).key("session-status")),
-        )
+        .child(title)
+        .child(focus_switch(k))
+        .child(crate::over::panel::button(s, k))
         .child(session_menu::button(x, k))
+}
+
+fn lead_strip(s: &App, x: &Session, k: &Kit) -> Option<El> {
+    let project = super::ready::led_by(s, &x.id)?;
+    let working = s.ov.d.crew(&x.id).into_iter().filter(|c| c.state(s.ov.d.shown) == State::Working).count();
+    let words = match working {
+        0 => format!("Leads {}", project.name),
+        n => format!("Leads {} · {n} crew working", project.name),
+    };
+    let key = project.key.clone();
+    Some(
+        row()
+            .key("lead-strip")
+            .w_full()
+            .max_w(look::COLUMN)
+            .px(look::COLUMN_PAD)
+            .pb(space::S8)
+            .child(
+                row()
+                    .gap(space::S4)
+                    .items_center()
+                    .radius(radius::CONTROL)
+                    .role("link")
+                    .label(words.clone())
+                    .hover(crate::theme::hover())
+                    .on_press(move |s: &mut App| {
+                        crate::over::nav::set_board(s, &key, true);
+                        crate::over::go(s, Screen::Project(key.clone()));
+                    })
+                    .child(text(words).font(k.text(crate::theme::META)).color(crate::theme::ink2()))
+                    .child(icon(&icons::ARROW_RIGHT, k.text_size(12.0)).color(crate::theme::ink3())),
+            ),
+    )
 }
 
 pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
@@ -48,20 +85,21 @@ pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
         .key("composer")
         .w_full()
         .min_h(26.0)
-        .color(theme::text())
-        .placeholder(format!("Message {}", x.title()), faint())
+        .color(crate::theme::ink())
+        .placeholder(placeholder(s, x), crate::theme::ink3())
         .on_edit(|s: &mut App| &mut s.composer))
         .on_input_key(super::complete::key)
         .on_submit(|s: &mut App, tx: &mut Tx| send(s, tx));
     let ready = !s.composer.text.trim().is_empty() || super::attach::has(s, &x.id);
     let send_button = col()
         .key("send")
-        .size(30.0, 30.0)
-        .radius(15.0)
+        .size(k.text_size(24.0), k.text_size(24.0))
+        .radius(k.text_size(12.0))
         .items_center()
         .justify_center()
-        .linear_gradient(150.0, [(0.0, if ready { accent() } else { raised() }), (1.0, if ready { accent_deep() } else { raised() })])
-        .shadow(2.0, 10.0, if ready { accent().alpha(0.45) } else { Color::TRANSPARENT })
+        .fill(if ready { crate::theme::ink() } else { crate::theme::ink3().alpha(0.4) })
+        .role("button")
+        .label("Send")
         .press_scale(0.92)
         .motion(SPRING)
         .on_press(|s: &mut App, tx: &mut Tx| {
@@ -69,72 +107,88 @@ pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
                 super::complete::submit(s, &id, tx);
             }
         })
-        .child(icon(&icons::ARROW_UP, k.text_size(15.0)).color(if ready { theme::on_accent() } else { faint() }));
+        .child(icon(&icons::ARROW_UP, k.text_size(14.0)).color(crate::theme::ground()));
     let busy = crate::busy_delivery(s, &x.id);
     let unsent = s.unsent.has(&x.id);
     let status = match crate::composer_note(s, &x.id) {
         note if x.moving.is_some() => {
-            let moving = text(feed::moves::COMPOSER_NOTE).font(k.text(META)).color(muted()).key("move-note");
+            let moving = text(feed::moves::COMPOSER_NOTE).font(k.text(crate::theme::META)).color(crate::theme::ink2()).key("move-note");
             match note {
                 Some(note) => moving.help(note),
                 None => moving,
             }
         }
-        Some(note) => text(note).font(k.text(META)).color(if unsent { attention() } else { muted() }),
-        None if x.capabilities.reaches_as_note => text(feed::notice::SENDS_AS_NOTE).font(k.text(META)).color(faint()),
-        None => text(crate::send_busy(s, &x.id).map(|b| b.hint()).unwrap_or("Return to send · Shift-Return for a new line")).font(k.text(META)).color(faint()),
+        Some(note) => text(note).font(k.text(crate::theme::META)).color(if unsent { crate::theme::you() } else { crate::theme::ink2() }),
+        None if x.capabilities.reaches_as_note => text(feed::notice::SENDS_AS_NOTE).font(k.text(crate::theme::META)).color(crate::theme::ink3()),
+        None => match crate::send_busy(s, &x.id) {
+            Some(b) => text(b.hint()).font(k.text(crate::theme::META)).color(crate::theme::ink3()),
+            None => text(SENDS_AS_YOU).font(k.text(crate::theme::META)).color(crate::theme::ink3()).help(SEND_KEYS),
+        },
     };
-    let mut controls = row().w_full().px(10.0).pb(10.0).gap(8.0).items_center().children(super::attach::button(s, &x.id, k)).child(chip(&icons::SPARKLES, x.surface.clone(), k)).children(super::turn_options::chip(s, x, k)).children(super::holders::picker(s, x, k));
+    let mut tools = row()
+        .key("composer-tools")
+        .grow(1.0)
+        .w(1.0)
+        .min_w(0.0)
+        .flex_wrap()
+        .gap(space::S4)
+        .items_center()
+        .children(super::attach::button(s, &x.id, k))
+        .child(row().key("composer-agent").gap(space::S4).px(6.0).items_center().child(crate::marks::kind(&x.surface, k)).child(text(x.surface.clone()).font(k.text(crate::theme::META)).color(crate::theme::ink2())))
+        .children(crate::ui::chips::turn(s, x, k))
+        .children(super::turn_options::chip(s, x, k))
+        .children(super::holders::picker(s, x, k));
     if let Some(choice) = busy {
         let id = x.id.clone();
-        controls = controls.child(
+        tools = tools.child(
             row()
                 .key("busy-delivery")
-                .gap(5.0)
+                .gap(space::S4)
                 .items_center()
-                .px(8.0)
-                .py(3.0)
-                .radius(7.0)
-                .fill(wash())
-                .hover(crate::theme::ink(0.08))
+                .px(6.0)
+                .py(space::S2)
+                .radius(radius::CONTROL)
+                .hover(crate::theme::hover())
                 .motion(SPRING)
                 .on_press(move |s: &mut App| crate::pick_busy(s, &id, choice.other()))
-                .child(icon(if choice == Busy::Steer { &icons::BOLT } else { &icons::CLOCK }, k.text_size(12.0)).color(accent()))
-                .child(text(choice.label()).font(k.text(META_BOLD)).color(theme::text())),
+                .child(icon(if choice == Busy::Steer { &icons::BOLT } else { &icons::CLOCK }, k.text_size(12.0)).color(crate::theme::ink2()))
+                .child(text(choice.label()).font(k.text(crate::theme::META)).color(crate::theme::ink())),
         );
     }
+    let mut sending = row().gap(space::S8).items_center().shrink().min_w(0.0);
     let stuck = if unsent {
         Some(stuck(s, &x.id, status, k))
     } else {
-        controls = controls.child(status.truncate());
+        sending = sending.child(status.truncate().shrink().min_w(0.0).max_w(260.0));
         None
     };
-    controls = controls.child(spacer());
     if crate::can_stop(s, &x.id) {
         let id = x.id.clone();
-        controls = controls.child(
+        sending = sending.child(
             col()
                 .key("stop")
-                .size(30.0, 30.0)
-                .radius(15.0)
+                .size(k.text_size(24.0), k.text_size(24.0))
+                .radius(k.text_size(12.0))
                 .items_center()
                 .justify_center()
-                .fill(failed().alpha(if s.stopping.contains(&x.id) { 0.35 } else { 0.85 }))
+                .fill(crate::theme::fail().alpha(if s.stopping.contains(&x.id) { 0.35 } else { 0.9 }))
+                .role("button")
+                .label("Stop")
                 .press_scale(0.92)
                 .motion(SPRING)
                 .on_press(move |s: &mut App| crate::stop(s, &id))
-                .child(icon(&icons::STOP, k.text_size(13.0)).color(Color::WHITE)),
+                .child(icon(&icons::STOP, k.text_size(11.0)).color(crate::theme::ground())),
         );
     }
+    let controls = row().w_full().px(space::S8).pb(space::S8).gap(space::S8).items_end().child(tools).child(sending.child(send_button));
     let box_el = col()
         .key("composer-box")
         .w_full()
-        .max_w(780.0)
-        .radius(18.0)
-        .backdrop_blur(theme::paint().blur)
-        .fill(theme::glass_tint())
-        .border(if s.attach.dropping { 1.5 } else { 1.0 }, if s.attach.dropping { accent() } else { theme::line() })
-        .shadow(10.0, 34.0, Color::BLACK.alpha(0.45))
+        .max_w(look::COLUMN)
+        .min_h(56.0)
+        .radius(radius::CARD)
+        .fill(crate::theme::raised())
+        .border(if s.attach.dropping { 1.5 } else { 1.0 }, if s.attach.dropping { crate::theme::focus() } else { crate::theme::line() })
         .child(
             col()
                 .key("composer-stack")
@@ -145,14 +199,14 @@ pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
                 .children(super::notice::above(s, x, k))
                 .children(crate::ui::background::dock(s, x, k))
                 .children(crate::ui::queue::dock(s, x, k))
-                .children(super::attach::chips(s, &x.id, k).map(|c| col().w_full().px(12.0).pt(10.0).child(c))),
+                .children(super::attach::chips(s, &x.id, k).map(|c| col().w_full().px(space::S12).pt(10.0).child(c))),
         )
         .children(super::complete::search(s, x, k))
         .children(super::complete::menu(s, x, k))
         .children(super::paste::editor(s, k))
-        .child(col().w_full().px(16.0).pt(13.0).pb(4.0).child(input))
+        .child(col().w_full().px(space::S16).pt(space::S12).pb(space::S4).child(input))
         .children(stuck)
-        .child(controls.child(send_button))
+        .child(controls)
         .on_layout(|s: &mut App, r: [f32; 4]| {
             s.cover.set_composer(r);
             crate::trace::composer(r);
@@ -161,7 +215,14 @@ pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
         Some(room) => box_el.max_h(room),
         None => box_el,
     };
-    col().w_full().items_center().px(28.0).pb(COMPOSER_BELOW).mt(-COMPOSER_OVER).child(box_el)
+    col().w_full().items_center().px(space::S24).pb(COMPOSER_BELOW).mt(-COMPOSER_OVER).child(box_el)
+}
+
+fn placeholder(s: &App, x: &Session) -> String {
+    match &s.link.problem {
+        Some(problem) => format!("{} · Message {}…", problem.bar(None), x.title()),
+        _ => format!("Message {}…", x.title()),
+    }
 }
 
 pub(crate) fn counts(diff: &rune_kit::diff::FileDiff) -> (usize, usize) {
@@ -203,27 +264,13 @@ pub(crate) fn file_totals(s: &App, id: &str) -> Vec<FileTotal> {
     out
 }
 
-pub(crate) fn tabs(_: &App, _: &str, k: &Kit) -> El {
-    row().w_full().gap(4.0).px(28.0).pb(10.0).child(spacer()).child(focus_switch(k))
-}
-
 fn focus_switch(k: &Kit) -> El {
     let on = transcript::focused();
-    let side = |key: &'static str, label: &'static str, chosen: bool, to: bool| {
-        let mut t = row().key(key).px(9.0).py(4.0).radius(7.0).role("button").label(label).on_press(move |s: &mut App| transcript::set_focus(s, to)).child(text(label).font(k.text(META_BOLD)).color(if chosen { theme::text() } else { faint() }));
-        if chosen {
-            t = t.fill(crate::theme::ink(0.10));
-        } else {
-            t = t.hover(crate::theme::ink(0.06));
-        }
-        t
-    };
+    let side = |key: &'static str, label: &'static str, chosen: bool, to: bool| look::segment(key, label, chosen, k).role("button").on_press(move |s: &mut App| transcript::set_focus(s, to));
     row()
         .key("focus-switch")
-        .gap(2.0)
-        .padding(2.0)
-        .radius(9.0)
-        .border(1.0, crate::theme::ink(0.08))
+        .gap(space::S2)
+        .items_center()
         .help(if on { "Show each turn's tool work where it happened" } else { "Fold each turn's tool work just before its reply" })
         .child(side("focus-on", "Focus", on, true))
         .child(side("focus-off", "Show work", !on, false))
@@ -237,45 +284,80 @@ pub(crate) fn changes_panel(s: &App, id: &str, k: &Kit) -> El {
             .grow(1.0)
             .items_center()
             .justify_center()
-            .gap(8.0)
-            .padding(24.0)
-            .child(icon(&icons::BRANCH, k.text_size(22.0)).color(faint()))
-            .child(text("No file edits in this conversation yet").font(k.text(BODY_BOLD)).color(muted()))
-            .child(text("Edits the agent makes show here as diffs, newest first.").font(k.text(META)).color(faint()).wrap().max_w(260.0))
-            .children(note.map(|n| text(n).font(k.text(META)).color(attention()).wrap().max_w(260.0).key("changes-checkout-note")));
+            .gap(space::S8)
+            .padding(space::S24)
+            .child(icon(&icons::BRANCH, k.text_size(22.0)).color(ink3()))
+            .child(text("No file edits in this conversation yet").font(k.text(BODY_STRONG)).color(ink2()))
+            .child(text("Edits the agent makes show here as diffs, newest first.").font(k.text(META)).color(ink3()).wrap().max_w(260.0))
+            .children(note.map(|n| text(n).font(k.text(META)).color(you()).wrap().max_w(260.0).key("changes-checkout-note")));
     }
-    col().key("changes-panel").w_full().grow(1.0).min_h(0.0).px(8.0).pt(8.0).pb(8.0).child(rune_kit::diff::DiffView::new(|s: &App| &s.diff, |s: &mut App| &mut s.diff).key("diff").build(s, k))
+    col().key("changes-panel").w_full().grow(1.0).min_h(0.0).px(space::S8).pt(space::S8).pb(space::S8).child(rune_kit::diff::DiffView::new(|s: &App| &s.diff, |s: &mut App| &mut s.diff).key("diff").build(s, k))
 }
 
+const CARD_MOST: f32 = 400.0;
+
 pub(crate) fn waiting_part(s: &App, x: &Session, k: &Kit) -> Option<El> {
-    waiting_content(s, x, k).map(card_region)
+    waiting_content(s, x, k).map(|(card, washed)| match washed {
+        true => col().w_full().shrink().min_h(0.0).items_center().px(space::S32).pb(space::S12).child(card_region(card).max_w(look::COLUMN).max_h(k.text_size(CARD_MOST)).radius(radius::CARD).fill(crate::theme::you_wash())),
+        false => card_region(col().w_full().items_center().child(col().w_full().max_w(look::COLUMN).child(card))),
+    })
 }
 
 pub(crate) fn card_region(card: El) -> El {
     col().key("card-region").w_full().shrink().min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(card)
 }
 
-fn waiting_content(s: &App, x: &Session, k: &Kit) -> Option<El> {
+fn waiting_content(s: &App, x: &Session, k: &Kit) -> Option<(El, bool)> {
     let open = open_request(s, x).is_some();
     let sent = has_settled(s, x);
     if let Some(stop) = x.limit(s.now).filter(|_| !open) {
-        return Some(super::limit::card(s, x, &stop, k));
+        return Some((super::limit::card(s, x, &stop, k), false));
     }
     let listed = crate::over::need_acts::first_for(s, &x.id).is_some();
+    if open && let Some(card) = in_panel(s, x) {
+        return Some((answer_in_panel(s, x, card, k), false));
+    }
     if open || feed::inspect::unreached(x).is_some() || ((x.state(s.ov.d.shown) == State::NeedsYou || listed) && !sent) {
-        return Some(waiting_card(s, x, k));
+        return Some((waiting_card(s, x, k), true));
     }
     if !sent {
         return None;
     }
     let request = settled_request(s, x).map(|r| r.id.clone()).unwrap_or_default();
     let in_flight = s.answering.as_deref() == Some(request.as_str());
-    let (glyph, label, color) = match (in_flight, s.answer_status.get(&request)) {
-        (true, _) => (&icons::CLOCK, "Sending your answer…", muted()),
-        (_, Some(status)) if status.starts_with("Sent, not confirmed") => (&icons::CLOCK, "Answer sent, not confirmed yet", attention()),
-        _ => (&icons::CHECK_CIRCLE, "Answer sent, waiting for the agent", done()),
+    let (glyph, label) = match (in_flight, s.answer_status.get(&request)) {
+        (true, _) => (&icons::CLOCK, "Sending your answer…"),
+        (_, Some(status)) if status.starts_with("Sent, not confirmed") => (&icons::CLOCK, "Answer sent, not confirmed yet"),
+        _ => (&icons::CHECK_CIRCLE, "Answer sent, waiting for the agent"),
     };
-    Some(col().w_full().items_center().px(32.0).pb(12.0).child(pill(glyph, label, color, k)))
+    let line = row().gap(6.0).items_center().child(icon(glyph, k.text_size(12.0)).color(crate::theme::ink3())).child(text(label).font(k.text(crate::theme::META)).color(crate::theme::ink2()));
+    Some((col().key("answer-sent").w_full().items_center().px(space::S24).pb(space::S12).child(line), false))
+}
+
+fn in_panel(s: &App, x: &Session) -> Option<String> {
+    let me = feed::composer::current(&s.rekeyed, &x.id);
+    let here = s.screen == Screen::Session && s.selected.as_deref().is_some_and(|id| feed::composer::current(&s.rekeyed, id) == me);
+    if !here || !crate::over::panel::is_open(s) || super::panel::selected(s, x) != super::panel_decisions::DECISIONS {
+        return None;
+    }
+    super::panel_decisions::open(s, x).into_iter().find(|d| feed::composer::current(&s.rekeyed, &d.session_id) == me).map(|d| format!("ask-card-{}", d.id()))
+}
+
+fn answer_in_panel(s: &App, x: &Session, card: String, k: &Kit) -> El {
+    let questions: usize = open_requests(s, x).iter().map(|r| if r.uses_pager() { r.questions.as_ref().map_or(1, |q| q.len().max(1)) } else { 1 }).sum();
+    let count = if questions == 1 { "1 question".to_string() } else { format!("{questions} questions") };
+    let line = row()
+        .key("answer-in-panel")
+        .gap(space::S8)
+        .items_center()
+        .px(space::S8)
+        .py(space::S4)
+        .radius(radius::CONTROL)
+        .hover(crate::theme::hover())
+        .child(icon(&icons::HAND, k.text_size(13.0)).color(crate::theme::you()))
+        .child(text(format!("Waiting on you · {count} · answer in the panel")).font(k.text(crate::theme::META)).color(crate::theme::you()))
+        .on_press(move |_: &mut App, tx: &mut Tx| tx.focus(card.clone(), true));
+    col().w_full().items_center().pb(space::S12).child(col().w_full().max_w(look::COLUMN).px(look::COLUMN_PAD - space::S8).child(line))
 }
 
 pub(crate) fn session_screen(s: &App, k: &Kit) -> El {
@@ -288,7 +370,7 @@ pub(crate) fn session_screen(s: &App, k: &Kit) -> El {
             None => gone,
         };
     };
-    let center = col().grow(1.0).h_full().min_w(0.0).child(header(s, x, k)).children(refused).children(waiting_part(s, x, k));
+    let center = col().grow(1.0).h_full().min_w(0.0).fill(crate::theme::ground()).child(header(s, x, k)).children(lead_strip(s, x, k).map(|strip| col().w_full().items_center().child(strip))).children(refused).children(waiting_part(s, x, k));
     let bottom = match feed::notice::read_only(x) {
         Some(why) => read_only(s, x, why, k),
         None => composer(s, x, k),
@@ -307,7 +389,7 @@ fn refused_replies(s: &App, id: &str, k: &Kit) -> Option<El> {
 
 fn refused_panel(rows: Vec<(usize, String)>, k: &Kit) -> Option<El> {
     let list = col().w_full().children(rows.iter().map(|(i, words)| refused_reply(*i, words.clone(), k)));
-    (!rows.is_empty()).then(|| col().key("refused-replies").w_full().max_h(REFUSED_MAX).px(32.0).pb(8.0).scroll(ScrollSpec { stick_bottom: false }).child(list))
+    (!rows.is_empty()).then(|| col().key("refused-replies").w_full().max_h(REFUSED_MAX).px(space::S24).pb(space::S8).scroll(ScrollSpec { stick_bottom: false }).child(list))
 }
 
 fn refused_reply(index: usize, words: String, k: &Kit) -> El {
@@ -320,33 +402,32 @@ fn refused_reply(index: usize, words: String, k: &Kit) -> El {
         .key(format!("refused-reply-{index}"))
         .w_full()
         .gap(6.0)
-        .py(8.0)
-        .child(text("Your reply from a notification wasn't sent:").font(k.text(META)).color(attention()))
-        .child(text(words).font(k.text(BODY)).wrap())
+        .py(space::S8)
+        .child(text("Your reply from a notification wasn't sent:").font(k.text(crate::theme::META)).color(crate::theme::you()))
+        .child(text(words).font(k.text(BODY)).color(crate::theme::ink()).wrap())
         .child(buttons)
 }
 
 pub(crate) fn closed_note(why: String, k: &Kit) -> El {
-    col().w_full().px(15.0).py(13.0).child(text(why).font(k.text(BODY)).color(muted()).wrap())
+    col().w_full().px(space::S16).py(space::S12).child(text(why).font(k.text(BODY)).color(crate::theme::ink2()).wrap())
 }
 
 pub(crate) fn read_only(s: &App, x: &Session, why: String, k: &Kit) -> El {
     let notice = col()
         .key("read-only")
         .w_full()
-        .max_w(780.0)
-        .radius(18.0)
-        .backdrop_blur(theme::paint().blur)
-        .fill(theme::glass_tint())
-        .border(1.0, theme::line())
+        .max_w(look::COLUMN)
+        .radius(radius::CARD)
+        .fill(crate::theme::raised())
+        .border(1.0, crate::theme::line())
         .children(crate::ui::background::dock(s, x, k))
         .child(closed_note(why, k))
         .on_layout(|s: &mut App, r: [f32; 4]| s.cover.set_composer(r));
-    col().w_full().items_center().px(28.0).pb(COMPOSER_BELOW).mt(-COMPOSER_OVER).child(notice)
+    col().w_full().items_center().px(space::S24).pb(COMPOSER_BELOW).mt(-COMPOSER_OVER).child(notice)
 }
 
 pub(crate) fn conversation(s: &App, id: &str, center: El, k: &Kit) -> El {
-    let center = center.child(tabs(s, id, k)).child(el().w_full().h(1.0).fill(line()).on_layout(|s: &mut App, r: [f32; 4]| s.cover.set_top(r[1] + r[3])));
+    let center = center.child(el().w_full().h(0.0).on_layout(|s: &mut App, r: [f32; 4]| s.cover.set_top(r[1] + r[3])));
     let empty = s.panes.get(id).is_none_or(|p| p.blocks.is_empty());
     let body = if empty {
         let status = s.panes.get(id).map(|p| p.status.clone()).unwrap_or_default();
@@ -360,11 +441,11 @@ pub(crate) fn conversation(s: &App, id: &str, center: El, k: &Kit) -> El {
 
 pub(crate) fn stuck(s: &App, id: &str, status: El, k: &Kit) -> El {
     let status = match crate::confirm_question(s, id) {
-        Some(q) => text(q).font(k.text(META_BOLD)).color(theme::text()).key("send-confirm"),
+        Some(q) => text(q).font(k.text(CAPTION)).color(theme::ink()).key("send-confirm"),
         None => status,
     };
     let actions = stuck_actions(s, id, k);
-    col().key(format!("send-stuck-{id}")).w_full().px(10.0).pb(6.0).gap(4.0).child(status.wrap().max_lines(2).w_full()).child(row().w_full().gap(8.0).items_center().flex_wrap().children(actions))
+    col().key(format!("send-stuck-{id}")).w_full().px(10.0).pb(6.0).gap(space::S4).child(status.wrap().max_lines(2).w_full()).child(row().w_full().gap(space::S8).items_center().flex_wrap().children(actions))
 }
 
 fn stuck_actions(s: &App, id: &str, k: &Kit) -> Vec<El> {

@@ -17,12 +17,12 @@ fn warm(c: Color) -> bool {
     c.r > c.b * 1.01
 }
 
-fn surfaces(p: &Paint) -> [Color; 5] {
-    [p.card, p.card_deep, p.raised, p.ground, p.pane]
+fn surfaces(p: &Paint) -> [Color; 4] {
+    [p.ground, p.side, p.raised, p.float]
 }
 
-fn inks(p: &Paint) -> [Color; 9] {
-    [p.text, p.muted, p.faint, p.accent, p.attention, p.done, p.failed, p.line, p.wash]
+fn inks(p: &Paint) -> [Color; 10] {
+    [p.ink, p.ink2, p.ink3, p.you, p.fail, p.pass, p.focus, p.line, p.hover, p.selected]
 }
 
 #[test]
@@ -43,15 +43,16 @@ fn light_surfaces_are_one_warm_paper_and_never_pure_white() {
         assert!(warm(s), "surface {i} is warm: {s:?}");
         assert!(s.luminance() < 0.997, "surface {i} is off-white: {s:?}");
     }
-    assert!(p.card.luminance() > p.card_deep.luminance() && p.card_deep.luminance() > p.raised.luminance(), "panels step darker in the same hue");
-    let plain = Paint::plain_light().text;
-    assert!(p.text.b / p.text.r < plain.b / plain.r, "text loses its cool cast: {:?} -> {:?}", plain, p.text);
+    let l = |c: Color| c.luminance();
+    assert!(l(p.float) > l(p.ground) && l(p.ground) > l(p.raised) && l(p.raised) > l(p.side), "surfaces step by tone in the same hue");
+    let plain = Paint::plain_light().ink;
+    assert!(p.ink.b / p.ink.r < plain.b / plain.r, "text loses its cool cast: {:?} -> {:?}", plain, p.ink);
 }
 
 #[test]
-fn status_and_accent_colours_keep_their_hue() {
+fn status_colours_keep_their_hue() {
     let (plain, cream) = (Paint::plain_light(), Paint::light());
-    for (was, now) in [(plain.accent, cream.accent), (plain.attention, cream.attention), (plain.done, cream.done), (plain.failed, cream.failed)] {
+    for (was, now) in [(plain.you, cream.you), (plain.you_fill, cream.you_fill), (plain.pass, cream.pass), (plain.fail, cream.fail)] {
         let order = |c: Color| {
             let mut v = [(c.r, 0), (c.g, 1), (c.b, 2)];
             v.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -124,5 +125,5 @@ fn the_paper_stays_near_white_and_never_reads_beige() {
         let spread = gamma(s.r) - gamma(s.b);
         assert!(spread < 0.02, "surface {i} is a hint warm, not tan: {spread}");
     }
-    assert!(gamma(p.card.luminance()) > 0.97, "the page is near-white");
+    assert!(gamma(p.ground.luminance()) > 0.97, "the page is near-white");
 }

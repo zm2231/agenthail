@@ -10,6 +10,7 @@ mod instance;
 mod kept;
 mod link;
 mod look;
+mod marks;
 mod menubar;
 mod notify;
 mod over;
@@ -100,6 +101,7 @@ pub enum Screen {
     Session,
     NewSession,
     Project(String),
+    Decisions(String),
     Work(WorkKey),
     Sessions,
     Extensions,
@@ -457,6 +459,9 @@ fn init() -> App {
     ui::tabs::show_restored(&mut app);
     if let Some(project) = arg("--project") {
         over::go(&mut app, Screen::Project(project));
+    }
+    if let Some(project) = arg("--decisions") {
+        over::go(&mut app, Screen::Decisions(project));
     }
     if let Some(id) = arg("--select") {
         over::open_session(&mut app, &id);

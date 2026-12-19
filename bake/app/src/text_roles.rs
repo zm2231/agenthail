@@ -40,12 +40,12 @@ impl Roles {
             meta: k.role_color(TextRole::Meta),
             link: k.role_color(TextRole::Link),
             code: k.role_color(TextRole::Code),
-            working: c.info.fg,
+            working: c.text_muted,
             added: k.role_color(TextRole::Added),
             removed: k.role_color(TextRole::Removed),
             peer: c.text_base,
             needs_attention: c.warning.fg,
-            done: c.success.fg,
+            done: c.text_faint,
             error: k.role_color(TextRole::Error),
         }
     }

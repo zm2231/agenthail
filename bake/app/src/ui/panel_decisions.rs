@@ -4,7 +4,6 @@ use rune::{El, ScrollSpec, col};
 use rune_kit::Kit;
 
 use crate::App;
-use crate::icons;
 
 use super::panel::Entry;
 
@@ -29,7 +28,7 @@ pub fn entries(s: &App, x: &Session) -> Vec<Entry> {
     if n == 0 {
         return Vec::new();
     }
-    vec![Entry { id: DECISIONS.to_string(), title: format!("Decisions · {n}"), icon: &icons::HAND, closes: false }]
+    vec![Entry { id: DECISIONS.to_string(), title: format!("Decisions · {n}"), closes: false }]
 }
 
 pub fn body(s: &App, x: &Session, _: &str, k: &Kit) -> El {
@@ -38,5 +37,5 @@ pub fn body(s: &App, x: &Session, _: &str, k: &Kit) -> El {
         .w_full()
         .h_full()
         .scroll(ScrollSpec { stick_bottom: false })
-        .child(col().w_full().pt(12.0).children(open(s, x).into_iter().map(|d| crate::over::decisions::ask_card(s, d, k))))
+        .child(col().w_full().pt(12.0).children(open(s, x).into_iter().map(|d| crate::over::decision_card::card(s, d, None, k, k))))
 }

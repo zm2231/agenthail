@@ -4,7 +4,7 @@ use rune::{Color, El, col, el, row, text};
 
 use super::controls::chosen;
 use super::{Prefs, set, writing};
-use crate::theme::{self, META, META_BOLD, muted};
+use crate::theme::{self, META, CAPTION, ink2};
 
 const TILE_COLUMNS: usize = 5;
 const TILE_WIDTH: f32 = 104.0;
@@ -26,7 +26,7 @@ pub(super) fn swatch_fill(s: &Prefs, value: &str) -> El {
     };
     match s.appearance.thumbs.get(&key) {
         Some(p) => el().pixels_fit(p, rune::SurfaceFit::Fill),
-        None => el().fill(theme::wash()),
+        None => el().fill(theme::hover()),
     }
 }
 
@@ -42,7 +42,7 @@ pub(super) fn tile(name: &str, key: String, fill: El, selected: bool, press: imp
         .checked(selected)
         .on_press(press)
         .child(el().w_full().h(56.0).radius(10.0).padding(2.0).border(border.0, border.1).child(fill.w_full().h_full().radius(7.0)))
-        .child(text(name.to_string()).font(k.text(if selected { META_BOLD } else { META })).color(if selected { theme::text() } else { muted() }).truncate())
+        .child(text(name.to_string()).font(k.text(if selected { CAPTION } else { META })).color(if selected { theme::ink() } else { ink2() }).truncate())
 }
 
 pub(super) fn grid(s: &Prefs, view: &View, k: &Kit) -> El {
@@ -63,7 +63,7 @@ pub(super) fn grid(s: &Prefs, view: &View, k: &Kit) -> El {
             }
         }, k));
     }
-    tiles.push(tile("Desktop", "appearance-bg-desktop".into(), el().fill(theme::wash()), current == "desktop", |s: &mut Prefs, _| {
+    tiles.push(tile("Desktop", "appearance-bg-desktop".into(), el().fill(theme::hover()), current == "desktop", |s: &mut Prefs, _| {
         if !writing(s) {
             set(s, "background", "desktop", "background to the desktop picture");
         }
@@ -75,13 +75,13 @@ pub(super) fn grid(s: &Prefs, view: &View, k: &Kit) -> El {
     }, k));
     let preset = presets.iter().any(|p| p.value == current);
     let custom = current.starts_with("mesh:") || current.starts_with("gradient:") && !preset;
-    let custom_fill = if custom { swatch_fill(s, &current) } else { el().fill(theme::wash()).center().child(text("Make…").font(k.text(META)).color(muted())) };
+    let custom_fill = if custom { swatch_fill(s, &current) } else { el().fill(theme::hover()).center().child(text("Make…").font(k.text(META)).color(ink2())) };
     tiles.push(tile("Custom…", "appearance-bg-custom".into(), custom_fill, custom, |s: &mut Prefs, _| {
         if !writing(s) {
             super::custom::open_mesh(s);
         }
     }, k));
-    let image_fill = if current.starts_with("image:") { swatch_fill(s, &current) } else { el().fill(theme::wash()).center().child(text("Choose…").font(k.text(META)).color(muted())) };
+    let image_fill = if current.starts_with("image:") { swatch_fill(s, &current) } else { el().fill(theme::hover()).center().child(text("Choose…").font(k.text(META)).color(ink2())) };
     tiles.push(tile("Image…", "appearance-bg-image".into(), image_fill, current.starts_with("image:"), super::choose_image, k));
     let mut grid = col().w_full().gap(12.0).px(14.0).py(12.0).key("appearance-backgrounds");
     let mut it = tiles.into_iter().peekable();
@@ -93,10 +93,10 @@ pub(super) fn grid(s: &Prefs, view: &View, k: &Kit) -> El {
         grid = grid.child(r);
     }
     if s.appearance.presets.is_none() {
-        grid = grid.child(text("Reading the built-in backgrounds…").font(k.text(META)).color(muted()));
+        grid = grid.child(text("Reading the built-in backgrounds…").font(k.text(META)).color(ink2()));
     }
     if let Some(Err(f)) = &s.appearance.presets {
-        grid = grid.child(text(format!("Couldn't read the built-in backgrounds: {}", f.message)).font(k.text(META)).color(theme::failed()).wrap());
+        grid = grid.child(text(format!("Couldn't read the built-in backgrounds: {}", f.message)).font(k.text(META)).color(theme::fail()).wrap());
     }
     grid
 }

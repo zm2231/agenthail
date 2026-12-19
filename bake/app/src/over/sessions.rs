@@ -3,10 +3,12 @@ use feed::derive::needs::need_of as find_need;
 use feed::derive::sessions::live;
 use feed::listing::{Choice, SCOPES, STATUSES, TreeCheckout, TreeProject, project_choices, status_label, tree};
 use rune::{Color, Cx, El, ScrollSpec, TextStyle, col, el, icon, row, text, text_input};
-use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Kit, KitCx, SegmentedControl, Select, Spinner};
+use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Kit, KitCx, SegmentedControl, Select};
 use rune_theme_opencode::icons;
 
-use crate::over::ui::{self, BODY_MED, HEAD, META, META_MED, base, strong, weak};
+use crate::marks::Mark;
+use crate::theme::space::{S8, S12, S24};
+use crate::over::ui::{self, BODY_STRONG, TITLE, META, base, strong, weak};
 use crate::over::go;
 use crate::{App, Screen};
 
@@ -25,7 +27,7 @@ pub fn status_line(s: &App, x: &Session, k: &Kit) -> (String, Color, bool) {
     }
     if let Some(m) = &x.moving {
         let label = if x.archived { format!("Archived · {}", m.label()) } else { m.label() };
-        return (label, k.c.text_accent, true);
+        return (label, weak(k), true);
     }
     if x.archived {
         let gist = s.ov.d.gist(x);
@@ -37,21 +39,13 @@ pub fn status_line(s: &App, x: &Session, k: &Kit) -> (String, Color, bool) {
     }
     if live(x, &s.ov.needs) {
         let verb = Some(crate::over::preview(&x.display.detail)).filter(|t| !t.is_empty()).unwrap_or_else(|| "Working".to_string());
-        return (verb, k.c.text_accent, true);
+        return (verb, weak(k), true);
     }
     (s.ov.d.gist(x), base(k), false)
 }
 
-fn state_color(s: &App, x: &Session, k: &Kit) -> Color {
-    if need_of(s, x).is_some() || x.waits_on_person() {
-        ui::needs_color(k)
-    } else if live(x, &s.ov.needs) {
-        k.c.text_accent
-    } else if x.state(s.ov.d.shown) == State::Done {
-        k.c.success.icon
-    } else {
-        k.c.text_weak
-    }
+fn mark(s: &App, x: &Session) -> Option<Mark> {
+    if need_of(s, x).is_some() { Some(Mark::YourMove) } else { Mark::of(x, live(x, &s.ov.needs)) }
 }
 
 #[derive(Hash)]
@@ -76,7 +70,7 @@ pub fn session_row(s: &App, x: &Session, depth: u8, selected: bool, k: &Kit) -> 
         place.push(branch);
     }
     let place = place.join(" · ");
-    let (line, color, spinning) = status_line(s, x, k);
+    let (line, color, _) = status_line(s, x, k);
     let trailing = if x.archived {
         Trailing::Archived(s.ov.d.ago(&x.last_active))
     } else if live(x, &s.ov.needs) {
@@ -89,37 +83,32 @@ pub fn session_row(s: &App, x: &Session, depth: u8, selected: bool, k: &Kit) -> 
     let title = s.ov.d.title(x);
     let marks = crate::ui::session_menu::Marks::of(x);
     let headline = feed::derive::needs::headline(x).filter(|_| need_of(s, x).is_some() || x.waits_on_person() || live(x, &s.ov.needs)).map(|(h, _)| ui::short_title(&crate::over::preview(&h), 60));
-    let dot = state_color(s, x, k);
-    let shows = (&x.id, depth, selected, &place, &line, color, spinning, &trailing, &title, marks, &headline, dot);
+    let dot = mark(s, x);
+    let shows = (&x.id, depth, selected, &place, &line, color, &trailing, &title, marks, &headline, dot, &x.surface);
     crate::over::rows::memo(format!("srow-{}", x.id), shows, || {
         let id = x.id.clone();
         let menu_id = x.id.clone();
         let trailing = match &trailing {
-            Trailing::Live => row().gap(5.0).items_center().child(el().size(6.0, 6.0).radius(3.0).fill(k.c.text_accent)).child(text("live".to_string()).font(k.text(META)).color(k.c.text_accent)),
-            Trailing::Done(ago) => row().gap(5.0).items_center().child(icon(&icons::CIRCLE_CHECK, k.text_size(12.0)).color(k.c.success.icon)).child(text(format!("done {ago}")).font(k.text(META)).color(weak(k))),
+            Trailing::Live => text("live".to_string()).font(k.text(META)).color(weak(k)),
+            Trailing::Done(ago) => text(format!("done {ago}")).font(k.text(META)).color(weak(k)),
             Trailing::Idle(ago) => text(format!("idle {ago}")).font(k.text(META)).color(weak(k)),
             Trailing::Archived(ago) => text(format!("active {ago}")).font(k.text(META)).color(weak(k)),
         };
-        let mut status = row().gap(6.0).items_center();
-        if spinning {
-            status = status.child(Spinner::new().size(k.text_size(11.0)).build(k));
-        }
-        status = status.child(text(crate::over::preview(&line)).font(k.text(META)).color(color).truncate().shrink());
-        let mut head = row().w_full().gap(8.0).items_center().child(text(title.clone()).font(k.text(BODY_MED)).color(strong(k)).truncate().shrink()).child(crate::ui::session_menu::drawn_marks(marks, k));
+        let status = row().gap(6.0).items_center().children(dot.map(|m| crate::marks::glyph(m, k))).child(text(crate::over::preview(&line)).font(k.text(META)).color(color).truncate().shrink());
+        let mut head = row().w_full().gap(8.0).items_center().child(text(title.clone()).font(k.text(BODY_STRONG)).color(strong(k)).truncate().shrink()).child(crate::ui::session_menu::drawn_marks(marks, k));
         if let Some(h) = &headline {
             head = head.child(text(h.clone()).font(k.text(META)).color(weak(k)).truncate().shrink());
         }
         head = head.child(ui::spacer()).child(trailing);
-        let dot = el().size(10.0, 10.0).radius(5.0).fill(dot).border(2.0, k.c.bg_base);
         let r = row()
             .key(format!("srow-{}", x.id))
             .w_full()
-            .gap(12.0)
+            .gap(S12)
             .items_start()
-            .pl(12.0 + 28.0 * depth as f32)
-            .pr(12.0)
-            .py(9.0)
-            .radius(10.0)
+            .pl(S12 + S24 * depth as f32)
+            .pr(S12)
+            .py(S8)
+            .radius(crate::theme::radius::CONTROL)
             .on_press(move |s: &mut App| {
                 if let Some(row) = paged(s, &id) {
                     crate::over::search::pin_read(s, row);
@@ -132,7 +121,7 @@ pub fn session_row(s: &App, x: &Session, depth: u8, selected: bool, k: &Kit) -> 
                 }
                 crate::ui::session_menu::open_at(s, &menu_id, p)
             })
-            .child(col().size(28.0, 28.0).child(ui::avatar(&title, 28.0)).child(dot.absolute(20.0, 20.0)))
+            .child(row().pt(k.text_size(2.0)).child(crate::marks::kind(&x.surface, k)))
             .child(
                 col()
                     .grow(1.0)
@@ -177,18 +166,18 @@ fn project_group(s: &App, p: &TreeProject, k: &Kit) -> El {
         .items_center()
         .px(12.0)
         .pb(4.0)
-        .child(ui::avatar(&p.name, 20.0))
-        .child(text(p.name.clone()).font(k.text(HEAD)).color(strong(k)))
+        .child(ui::avatar(&p.name, k))
+        .child(text(p.name.clone()).font(k.text(TITLE)).color(strong(k)))
         .child(Badge::new(p.sessions_label()).variant(BadgeVariant::Subtle).build(k));
     let hosts = p.hosts();
     if !hosts.is_empty() {
         head = head.child(text(format!("on {}", hosts.join(", "))).font(k.text(META)).color(weak(k)));
     }
     if needs > 0 {
-        head = head.child(text(format!("{needs} need you{}", if s.ov.needs_count().is_some() { "" } else { " so far" })).font(k.text(META_MED)).color(ui::needs_color(k)));
+        head = head.child(text(format!("{needs} need you{}", if s.ov.needs_count().is_some() { "" } else { " so far" })).font(k.text(META)).color(ui::needs_color(k)));
     }
     if working > 0 {
-        head = head.child(text(format!("{working} working")).font(k.text(META_MED)).color(k.c.text_accent));
+        head = head.child(text(format!("{working} working")).font(k.text(META)).color(k.c.text_accent));
     }
     head = head.child(ui::spacer());
     if s.ov.d.project(&p.id).is_some() {
@@ -222,7 +211,7 @@ fn project_group(s: &App, p: &TreeProject, k: &Kit) -> El {
                 .key(format!("more-{}", p.id)),
         );
     }
-    col().key(format!("group-{}", p.id)).w_full().gap(6.0).child(head).child(ui::card(body, k))
+    col().key(format!("group-{}", p.id)).w_full().gap(6.0).child(head).child(ui::card(body))
 }
 
 fn project_choice(s: &App, id: &str, name: &str) -> Choice {

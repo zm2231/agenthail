@@ -1,11 +1,12 @@
+use crate::theme::{space, radius};
 use std::collections::HashMap;
 
 use feed::catalog::Session;
-use rune::{El, Icon, ScrollSpec, col, el, icon, row, text};
+use rune::{El, ScrollSpec, col, el, icon, row, text};
 use rune_kit::Kit;
 
 use crate::icons;
-use crate::theme::{self, BODY_BOLD, META, META_BOLD, SPRING, faint, muted};
+use crate::theme::{self, BODY_STRONG, META, CAPTION, SPRING, ink3, ink2};
 use crate::views::{Key, Place, State};
 use crate::{App, Screen};
 
@@ -18,13 +19,12 @@ const EXTENSION: &str = "ext:";
 pub struct Entry {
     pub id: String,
     pub title: String,
-    pub icon: &'static Icon,
     pub closes: bool,
 }
 
 impl Entry {
-    fn fixed(id: &str, title: impl Into<String>, icon: &'static Icon) -> Entry {
-        Entry { id: id.to_string(), title: title.into(), icon, closes: false }
+    fn fixed(id: &str, title: impl Into<String>) -> Entry {
+        Entry { id: id.to_string(), title: title.into(), closes: false }
     }
 }
 
@@ -38,7 +38,7 @@ pub struct Kind {
 fn no_close(_: &mut App, _: &str, _: &str) {}
 
 pub static KINDS: &[Kind] = &[
-    Kind { entries: |_, _| vec![Entry::fixed(OVERVIEW, "Overview", &icons::LAYERS)], owns: |id| id == OVERVIEW, body: |s, x, _, k| super::rail::rail(s, x, k), close: no_close },
+    Kind { entries: |_, _| vec![Entry::fixed(OVERVIEW, "Overview")], owns: |id| id == OVERVIEW, body: |s, x, _, k| super::rail::rail(s, x, k), close: no_close },
     Kind { entries: super::panel_decisions::entries, owns: |id| id == super::panel_decisions::DECISIONS, body: super::panel_decisions::body, close: no_close },
     Kind { entries: changes_entries, owns: |id| id == CHANGES, body: |s, x, _, k| super::session::changes_panel(s, &x.id, k), close: no_close },
     Kind { entries: views_entries, owns: |id| id == VIEWS, body: views_body, close: no_close },
@@ -140,12 +140,12 @@ fn close_extension(s: &mut App, _: &str, id: &str) {
 
 fn changes_entries(s: &App, x: &Session) -> Vec<Entry> {
     let files = super::session::file_totals(s, &x.id).len();
-    vec![Entry::fixed(CHANGES, if files == 0 { "Changes".to_string() } else { format!("Changes · {files}") }, &icons::BRANCH)]
+    vec![Entry::fixed(CHANGES, if files == 0 { "Changes".to_string() } else { format!("Changes · {files}") })]
 }
 
 fn views_entries(s: &App, x: &Session) -> Vec<Entry> {
     let count = crate::views::listed(s, &x.id).len();
-    vec![Entry::fixed(VIEWS, if count == 0 { "Views".to_string() } else { format!("Views · {count}") }, &icons::VIEW)]
+    vec![Entry::fixed(VIEWS, if count == 0 { "Views".to_string() } else { format!("Views · {count}") })]
 }
 
 fn view_entries(s: &App, x: &Session) -> Vec<Entry> {
@@ -155,11 +155,11 @@ fn view_entries(s: &App, x: &Session) -> Vec<Entry> {
     if let Some(open) = s.tab.strip_prefix(VIEW).filter(|n| !names.iter().any(|p| p == n) && listed.iter().any(|v| v.name == *n)) {
         names.push(open.to_string());
     }
-    names.into_iter().map(|name| Entry { id: format!("{VIEW}{name}"), title: title(&name), icon: &icons::VIEW, closes: true }).collect()
+    names.into_iter().map(|name| Entry { id: format!("{VIEW}{name}"), title: title(&name), closes: true }).collect()
 }
 
 fn extension_entries(s: &App, _: &Session) -> Vec<Entry> {
-    s.panel.extensions.iter().map(|id| Entry { id: format!("{EXTENSION}{id}"), title: crate::over::extensions::label(s, id), icon: &icons::PUZZLE, closes: true }).collect()
+    s.panel.extensions.iter().map(|id| Entry { id: format!("{EXTENSION}{id}"), title: crate::over::extensions::label(s, id), closes: true }).collect()
 }
 
 fn views_body(s: &App, x: &Session, _: &str, k: &Kit) -> El {
@@ -170,29 +170,29 @@ fn views_body(s: &App, x: &Session, _: &str, k: &Kit) -> El {
             .grow(1.0)
             .items_center()
             .justify_center()
-            .gap(8.0)
-            .padding(24.0)
-            .child(icon(&icons::VIEW, k.text_size(22.0)).color(faint()))
-            .child(text("No views in this conversation yet").font(k.text(BODY_BOLD)).color(muted()))
-            .child(text("Charts, diagrams and pages the agent shows land here, and can be pinned as tabs.").font(k.text(META)).color(faint()).wrap().max_w(260.0));
+            .gap(space::S8)
+            .padding(space::S24)
+            .child(icon(&icons::VIEW, k.text_size(22.0)).color(ink3()))
+            .child(text("No views in this conversation yet").font(k.text(BODY_STRONG)).color(ink2()))
+            .child(text("Charts, diagrams and pages the agent shows land here, and can be pinned as tabs.").font(k.text(META)).color(ink3()).wrap().max_w(260.0));
     }
     let session = x.id.clone();
-    col().key("views-list").w_full().h_full().scroll(ScrollSpec { stick_bottom: false }).child(col().w_full().px(12.0).py(12.0).gap(4.0).children(listed.into_iter().map(|v| {
+    col().key("views-list").w_full().h_full().scroll(ScrollSpec { stick_bottom: false }).child(col().w_full().px(space::S12).py(space::S12).gap(space::S4).children(listed.into_iter().map(|v| {
         let (open, pin, name) = (v.name.clone(), v.name.clone(), v.name.clone());
         let pinned = view_pinned(s, &session, &v.name);
         let session = session.clone();
         row()
             .key(format!("view-row-{name}"))
             .w_full()
-            .gap(8.0)
+            .gap(space::S8)
             .items_center()
-            .px(8.0)
+            .px(space::S8)
             .py(7.0)
             .radius(8.0)
-            .hover(crate::theme::ink(0.06))
+            .hover(crate::theme::tone(0.06))
             .on_press(move |s: &mut App| open_view(s, &open))
-            .child(icon(&icons::VIEW, k.text_size(13.0)).color(faint()))
-            .child(col().grow(1.0).min_w(0.0).child(text(if v.title.is_empty() { v.name.clone() } else { v.title.clone() }).font(k.text(META_BOLD)).color(theme::text()).truncate()).child(text(format!("{} · version {}", v.name, v.version)).font(k.text(META)).color(faint()).truncate()))
+            .child(icon(&icons::VIEW, k.text_size(13.0)).color(ink3()))
+            .child(col().grow(1.0).min_w(0.0).child(text(if v.title.is_empty() { v.name.clone() } else { v.title.clone() }).font(k.text(CAPTION)).color(theme::ink()).truncate()).child(text(format!("{} · version {}", v.name, v.version)).font(k.text(META)).color(ink3()).truncate()))
             .child(
                 rune_kit::IconButton::new(&icons::PIN)
                     .label(if pinned { "Pinned as a tab" } else { "Pin as a tab" })
@@ -229,8 +229,8 @@ fn placed(s: &App, key: &Key, height: Option<f32>, covered: bool, k: &Kit) -> El
         None => e.w_full().h_full(),
     };
     match (s.views.state(key), s.views.slot(key)) {
-        (State::Ready | State::Loading, Some(_)) if covered => sized(el().key(format!("view-frame-{}-{:?}", key.name, key.place)).radius(10.0).fill(crate::theme::card())),
-        (State::Ready | State::Loading, Some(slot)) => sized(el().key(format!("view-frame-{}-{:?}", key.name, key.place)).radius(10.0).fill(crate::theme::card()).native_view(slot)),
+        (State::Ready | State::Loading, Some(_)) if covered => sized(el().key(format!("view-frame-{}-{:?}", key.name, key.place)).radius(radius::CARD).fill(crate::theme::raised())),
+        (State::Ready | State::Loading, Some(slot)) => sized(el().key(format!("view-frame-{}-{:?}", key.name, key.place)).radius(radius::CARD).fill(crate::theme::raised()).native_view(slot)),
         (State::Failed(why), _) => {
             let retry = key.clone();
             sized(
@@ -238,10 +238,10 @@ fn placed(s: &App, key: &Key, height: Option<f32>, covered: bool, k: &Kit) -> El
                     .key(format!("view-failed-{}", key.name))
                     .items_center()
                     .justify_center()
-                    .gap(8.0)
-                    .radius(10.0)
-                    .border(1.0, crate::theme::ink(0.08))
-                    .child(text(why).font(k.text(META)).color(muted()).wrap().max_w(320.0))
+                    .gap(space::S8)
+                    .radius(radius::CARD)
+                    .border(1.0, crate::theme::tone(0.08))
+                    .child(text(why).font(k.text(META)).color(ink2()).wrap().max_w(320.0))
                     .child(rune_kit::Button::new("Try again").variant(rune_kit::ButtonVariant::Ghost).control_size(rune_kit::ControlSize::Small).on_press(move |s: &mut App| s.views.retry(&retry)).build(k)),
             )
         }
@@ -252,53 +252,52 @@ fn placed(s: &App, key: &Key, height: Option<f32>, covered: bool, k: &Kit) -> El
                     .key(format!("view-parked-{}", key.name))
                     .items_center()
                     .justify_center()
-                    .radius(10.0)
-                    .fill(crate::theme::card())
+                    .radius(radius::CARD)
+                    .fill(crate::theme::raised())
                     .child(rune_kit::Button::new("Show the view").variant(rune_kit::ButtonVariant::Ghost).control_size(rune_kit::ControlSize::Small).on_press(move |s: &mut App| s.views.ask(&ask)).build(k)),
             )
         }
-        _ => sized(col().key(format!("view-loading-{}", key.name)).items_center().justify_center().radius(10.0).fill(crate::theme::card()).child(rune_kit::Spinner::new().size(k.text_size(14.0)).build(k))),
+        _ => sized(col().key(format!("view-loading-{}", key.name)).items_center().justify_center().radius(radius::CARD).fill(crate::theme::raised()).child(rune_kit::Spinner::new().size(k.text_size(14.0)).build(k))),
     }
 }
 
 pub fn panel(s: &App, x: &Session, k: &Kit) -> El {
+    use super::chat_look as look;
     let chosen = selected(s, x);
     let session = x.id.clone();
-    let tabs = row().key("panel-tabs").w_full().gap(4.0).flex_wrap().px(10.0).pt(8.0).pb(6.0).children(entries(s, x).into_iter().map(|entry| {
+    let tabs = row().key("panel-tabs").w_full().gap(space::S2).flex_wrap().items_center().px(space::S12).pt(space::S8).pb(space::S8).children(entries(s, x).into_iter().map(|entry| {
         let on = entry.id == chosen;
         let (pick, shut, session) = (entry.id.clone(), entry.id.clone(), session.clone());
         let mut tab = row()
             .key(format!("panel-tab-{}", entry.id))
-            .gap(5.0)
+            .gap(space::S4)
             .items_center()
-            .px(8.0)
-            .py(4.0)
-            .radius(7.0)
+            .px(space::S8)
+            .py(space::S4)
+            .radius(radius::CONTROL)
             .motion(SPRING)
             .role("tab")
             .label(entry.title.clone())
-            .hover(crate::theme::ink(0.06))
             .on_press(move |s: &mut App| select(s, &pick))
-            .child(icon(entry.icon, k.text_size(12.0)).color(if on { theme::text() } else { faint() }))
-            .child(text(entry.title).font(k.text(META_BOLD)).color(if on { theme::text() } else { faint() }).truncate().max_w(140.0));
+            .child(text(entry.title).font(k.text(crate::theme::META)).color(if on { crate::theme::ink() } else { crate::theme::ink2() }).truncate().max_w(140.0));
         if entry.closes {
             tab = tab.child(
                 row()
                     .key(format!("panel-tab-close-{}", entry.id))
-                    .radius(4.0)
+                    .radius(radius::PILL)
                     .role("button")
                     .label("Close tab")
-                    .hover(crate::theme::ink(0.10))
+                    .hover(crate::theme::selected())
                     .on_press(move |s: &mut App| {
                         if let Some(kind) = kind(&shut) {
                             (kind.close)(s, &session, &shut);
                         }
                     })
-                    .child(icon(&icons::CLOSE, k.text_size(10.0)).color(faint())),
+                    .child(icon(&icons::CLOSE, k.text_size(10.0)).color(crate::theme::ink3())),
             );
         }
-        if on { tab.fill(crate::theme::ink(0.10)).border(1.0, crate::theme::ink(0.08)) } else { tab }
+        if on { tab.fill(crate::theme::selected()) } else { tab.hover(crate::theme::hover()) }
     }));
     let body = kind(&chosen).map(|kind| (kind.body)(s, x, &chosen, k)).unwrap_or_else(|| super::rail::rail(s, x, k));
-    col().key("panel").w_full().h_full().child(tabs).child(el().w_full().h(1.0).fill(crate::theme::line())).child(col().key(format!("panel-body-{chosen}")).w_full().grow(1.0).min_h(0.0).child(body))
+    col().key("panel").w_full().h_full().fill(look::side()).child(tabs).child(col().key(format!("panel-body-{chosen}")).w_full().grow(1.0).min_h(0.0).child(body))
 }

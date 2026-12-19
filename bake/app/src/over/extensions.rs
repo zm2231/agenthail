@@ -12,7 +12,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Kit, KitCx, Spinner};
 use rune_theme_opencode::icons;
 
 use crate::over::extension_sheets::{self, Sheets};
-use crate::over::ui::{self, BODY, BODY_MED, HEAD, META, META_MED, strong, weak};
+use crate::over::ui::{self, BODY, BODY_STRONG, TITLE, META, strong, weak};
 use crate::over::{go, open_session};
 use crate::wake::channel;
 use crate::web::{Phase, Web};
@@ -417,7 +417,7 @@ fn tone_color(tone: Tone, k: &Kit) -> Color {
     match tone {
         Tone::Good => k.c.success.icon,
         Tone::Waiting => ui::needs_color(k),
-        Tone::Failed => crate::theme::failed(),
+        Tone::Failed => crate::theme::fail(),
         Tone::Quiet => weak(k),
     }
 }
@@ -483,7 +483,7 @@ fn entry_row(entry: &Entry, pinned: bool, k: &Kit) -> El {
                 .shrink()
                 .min_w(0.0)
                 .gap(2.0)
-                .child(row().gap(6.0).items_center().child(text(entry.label.clone()).font(k.text(BODY_MED)).color(strong(k)).truncate().shrink()).children(entry.badge.clone().map(|b| text(b).font(k.text(META_MED)).color(ui::needs_color(k)))))
+                .child(row().gap(6.0).items_center().child(text(entry.label.clone()).font(k.text(BODY_STRONG)).color(strong(k)).truncate().shrink()).children(entry.badge.clone().map(|b| text(b).font(k.text(META)).color(ui::needs_color(k)))))
                 .child(text(entry.subtitle()).font(k.text(META)).color(if entry.awaits_approval { ui::needs_color(k) } else { weak(k) }).truncate()),
         );
     r = r.child(pin_button(entry, pinned, k)).child(icon(&icons::CHEVRON_RIGHT, k.text_size(12.0)).color(weak(k)));
@@ -526,7 +526,7 @@ fn capability_line(title: &str, caps: &[String], asked: bool, k: &Kit) -> Option
     if caps.is_empty() {
         return None;
     }
-    let mut line = row().w_full().gap(6.0).items_center().wrap().child(text(title.to_string()).font(k.text(META_MED)).color(weak(k)));
+    let mut line = row().w_full().gap(6.0).items_center().wrap().child(text(title.to_string()).font(k.text(META)).color(weak(k)));
     for cap in caps {
         let chip = row().px(7.0).py(2.0).radius(6.0);
         line = line.child(if asked {
@@ -545,12 +545,12 @@ fn extension_card(s: &App, ext: &Extension, own: &[&Entry], host: &Host, k: &Kit
         .gap(10.0)
         .items_center()
         .child(icon(&icons::EXTENSIONS, k.text_size(16.0)).color(strong(k)))
-        .child(text(ext.name()).font(k.text(HEAD)).color(strong(k)).truncate().shrink());
+        .child(text(ext.name()).font(k.text(TITLE)).color(strong(k)).truncate().shrink());
     if let Some((state, tone)) = status(ext) {
         head = head.child(ui::pill(&icons::STATUS, &state, tone_color(tone, k), k));
     }
     if !ext.badge.is_empty() && !own.iter().any(|e| e.badge.is_some()) {
-        head = head.child(text(ext.badge.clone()).font(k.text(META_MED)).color(ui::needs_color(k)));
+        head = head.child(text(ext.badge.clone()).font(k.text(META)).color(ui::needs_color(k)));
     }
     let mut body = col().w_full().gap(8.0).padding(14.0).child(head);
     if !ext.description.is_empty() {
@@ -558,7 +558,7 @@ fn extension_card(s: &App, ext: &Extension, own: &[&Entry], host: &Host, k: &Kit
     }
     body = body.children(capability_line("Allowed to", &ext.capabilities, false, k)).children(capability_line("Asks to", &ext.pending_capabilities, true, k));
     for p in problems(ext) {
-        let line = text(p.text).font(k.text(META)).color(if p.failed { crate::theme::failed() } else { ui::needs_color(k) }).wrap().w_full();
+        let line = text(p.text).font(k.text(META)).color(if p.failed { crate::theme::fail() } else { ui::needs_color(k) }).wrap().w_full();
         body = body.child(match p.detail {
             Some(detail) => line.help(detail),
             None => line,
@@ -607,7 +607,7 @@ fn catalog_block(s: &App, catalog: &Catalog, titled: bool, origin: &str, k: &Kit
     let mut head = row().w_full().gap(8.0).items_center().pt(6.0);
     if titled {
         let title = if catalog.host.is_local() { "On this computer".to_string() } else { format!("On {}", catalog.host.name) };
-        head = head.child(text(title).font(k.text(HEAD)).color(strong(k)));
+        head = head.child(text(title).font(k.text(TITLE)).color(strong(k)));
     }
     head = head.child(ui::spacer());
     if let Some(at) = catalog.fetched {
@@ -616,7 +616,7 @@ fn catalog_block(s: &App, catalog: &Catalog, titled: bool, origin: &str, k: &Kit
     }
     block = block.child(head.children(host_tools(s, catalog, k)));
     if let Some(error) = &catalog.error {
-        block = block.child(text(error.clone()).font(k.text(META)).color(crate::theme::failed()).wrap().w_full());
+        block = block.child(text(error.clone()).font(k.text(META)).color(crate::theme::fail()).wrap().w_full());
     }
     let Some(list) = &catalog.list else {
         if catalog.error.is_none() {
@@ -659,12 +659,12 @@ pub fn hub(s: &App, cx: &mut Cx<App>, main_kit: &Kit) -> El {
     let k = cx.kit();
     let origin = s.client.as_ref().map(|c| c.origin().to_string()).unwrap_or_default();
     let mut list = col().w_full().max_w(880.0).gap(16.0).px(24.0).pt(16.0).pb(32.0);
-    list = list.child(row().w_full().items_center().child(text("Apps".to_string()).font(k.text(ui::TITLE)).color(strong(&k))).child(ui::spacer()).children(reload_button(s, &k)));
+    list = list.child(row().w_full().items_center().child(text("Apps".to_string()).font(k.text(ui::PAGE)).color(strong(&k))).child(ui::spacer()).children(reload_button(s, &k)));
     if s.client.is_none() {
         list = list.child(text("Fixture mode: no daemon to list extensions from.".to_string()).font(k.text(BODY)).color(weak(&k)));
     }
     if let Some(error) = &s.ov.ext.hosts_error {
-        list = list.child(text(error.clone()).font(k.text(META)).color(crate::theme::failed()).wrap().w_full());
+        list = list.child(text(error.clone()).font(k.text(META)).color(crate::theme::fail()).wrap().w_full());
     }
     let shown = sections(s);
     let titled = shown.len() > 1 || shown.iter().any(|c| !c.host.is_local());
@@ -689,7 +689,7 @@ fn closed(title: &str, detail: String, session: Option<String>, k: &Kit) -> El {
         .gap(10.0)
         .padding(32.0)
         .child(icon(&icons::EXTENSIONS, 28.0).color(weak(k)))
-        .child(text(title.to_string()).font(k.text(HEAD)).color(strong(k)))
+        .child(text(title.to_string()).font(k.text(TITLE)).color(strong(k)))
         .child(text(detail).font(k.text(BODY)).color(weak(k)).wrap().max_w(520.0))
         .child(actions)
 }
@@ -770,8 +770,8 @@ pub fn page(s: &App, cx: &mut Cx<App>, id: &str, main_kit: &Kit) -> El {
                     .justify_center()
                     .gap(10.0)
                     .padding(32.0)
-                    .child(icon(&icons::WARNING, 28.0).color(crate::theme::failed()))
-                    .child(text(entry.label.clone()).font(k.text(HEAD)).color(strong(&k)))
+                    .child(icon(&icons::WARNING, 28.0).color(crate::theme::fail()))
+                    .child(text(entry.label.clone()).font(k.text(TITLE)).color(strong(&k)))
                     .child(text(message.clone()).font(k.text(BODY)).color(weak(&k)).wrap().max_w(520.0))
                     .child(Button::new("Reload").variant(ButtonVariant::Contrast).control_size(ControlSize::Small).on_press(|s: &mut App| s.ov.ext.web.reload()).build(&k).key("ext-retry"))
             }
@@ -784,7 +784,7 @@ pub fn page(s: &App, cx: &mut Cx<App>, id: &str, main_kit: &Kit) -> El {
         None => closed("This extension was removed", "It is no longer on any computer this app can reach.".into(), None, &k),
     };
     let host = entry.as_ref().map(|e| format!("on {}", e.host_name)).unwrap_or_default();
-    let crumb = row().gap(8.0).items_center().child(row().on_press(|s: &mut App| go(s, Screen::Extensions)).child(ui::crumb(&[("Apps", false)], &k))).child(text("/".to_string()).font(k.text(BODY)).color(weak(&k))).child(text(label).font(k.text(BODY_MED)).color(strong(&k)).truncate().max_w(380.0)).child(text(host).font(k.text(META)).color(weak(&k)));
+    let crumb = row().gap(8.0).items_center().child(row().on_press(|s: &mut App| go(s, Screen::Extensions)).child(ui::crumb(&[("Apps", false)], &k))).child(text("/".to_string()).font(k.text(BODY)).color(weak(&k))).child(text(label).font(k.text(BODY_STRONG)).color(strong(&k)).truncate().max_w(380.0)).child(text(host).font(k.text(META)).color(weak(&k)));
     let mut trailing = row().gap(10.0).items_center();
     if entry.as_ref().is_some_and(|e| e.url.is_some()) {
         trailing = trailing.children(phase_note(&s.ov.ext.web, entry.as_ref().map_or("the computer", |e| e.host_name.as_str()), &k)).child(page_tools(s, id, &k));
