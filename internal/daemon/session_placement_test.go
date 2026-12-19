@@ -120,6 +120,9 @@ var placementIgnoredMutations = map[string]func(*dashboardSession, time.Time){
 	"PRs": func(r *dashboardSession, _ time.Time) {
 		r.PRs = []prwatch.View{{Repo: "github.com/acme/app", Number: 1}}
 	},
+	"Launches": func(r *dashboardSession, _ time.Time) {
+		r.Launches = []launchView{{ID: "run-1", Name: "web", State: registry.LaunchRunning}}
+	},
 	"Move": func(r *dashboardSession, _ time.Time) {
 		r.Move = &moveView{State: "copying", Host: "h0123456789ab"}
 	},

@@ -72,11 +72,11 @@ type Launch struct {
 	EndedAt     time.Time
 }
 
-const launchColumns = `id,session_id,worktree_path,name,kind,argv,cwd,lifetime,pid,pgid,process_start,marker,ports,listening,compose_project,compose_args,volumes,output_dirs,state,stop_reason,stop_detail,exit_code,log_path,started_at_ms,ended_at_ms`
-
 // presentationLaunchColumns are the work_launches columns a session row
 // shows; changing one moves the presentation version.
-const presentationLaunchColumns = `id,session_id,name,kind,cwd,lifetime,pid,ports,listening,compose_project,volumes,output_dirs,state,stop_reason,stop_detail,exit_code,log_path,ended_at_ms`
+const presentationLaunchColumns = `id,session_id,name,kind,cwd,lifetime,pid,ports,listening,compose_project,volumes,output_dirs,state,stop_reason,stop_detail,exit_code,log_path,started_at_ms,ended_at_ms`
+
+const launchColumns = presentationLaunchColumns + `,worktree_path,argv,pgid,process_start,marker,compose_args`
 
 func encodeLaunchList[T any](values []T) (string, error) {
 	if len(values) == 0 {
@@ -253,24 +253,43 @@ func queryLaunches(q rowQuerier, where string, args ...any) ([]Launch, error) {
 }
 
 func scanLaunch(row rowScanner) (Launch, error) {
-	var launch Launch
-	var argv, ports, listening, composeArgs, volumes, outputs string
-	var exitCode sql.NullInt64
-	var started, ended int64
-	if err := row.Scan(&launch.ID, &launch.SessionID, &launch.WorktreePath, &launch.Name, &launch.Kind, &argv, &launch.Cwd, &launch.Lifetime, &launch.PID, &launch.PGID, &launch.ProcessStart, &launch.Marker, &ports, &listening, &launch.ComposeProject, &composeArgs, &volumes, &outputs, &launch.State, &launch.StopReason, &launch.StopDetail, &exitCode, &launch.LogPath, &started, &ended); err != nil {
+	var argv, composeArgs, worktree, start, marker string
+	var pgid int
+	launch, err := scanLaunchFields(row, &worktree, &argv, &pgid, &start, &marker, &composeArgs)
+	if err != nil {
 		return Launch{}, err
 	}
-	var err error
+	launch.WorktreePath, launch.PGID, launch.ProcessStart, launch.Marker = worktree, pgid, start, marker
 	if launch.Argv, err = decodeLaunchList[string](argv); err != nil {
 		return Launch{}, err
 	}
+	if launch.ComposeArgs, err = decodeLaunchList[string](composeArgs); err != nil {
+		return Launch{}, err
+	}
+	return launch, nil
+}
+
+func scanPresentedLaunch(row rowScanner) (Launch, error) {
+	return scanLaunchFields(row)
+}
+
+// scanLaunchFields reads presentationLaunchColumns and then hidden, the
+// columns a query selected after them.
+func scanLaunchFields(row rowScanner, hidden ...any) (Launch, error) {
+	var launch Launch
+	var ports, listening, volumes, outputs string
+	var exitCode sql.NullInt64
+	var started, ended int64
+	fields := []any{&launch.ID, &launch.SessionID, &launch.Name, &launch.Kind, &launch.Cwd, &launch.Lifetime, &launch.PID, &ports, &listening, &launch.ComposeProject, &volumes, &outputs,
+		&launch.State, &launch.StopReason, &launch.StopDetail, &exitCode, &launch.LogPath, &started, &ended}
+	if err := row.Scan(append(fields, hidden...)...); err != nil {
+		return Launch{}, err
+	}
+	var err error
 	if launch.Ports, err = decodeLaunchList[LaunchPort](ports); err != nil {
 		return Launch{}, err
 	}
 	if launch.Listening, err = decodeLaunchList[int](listening); err != nil {
-		return Launch{}, err
-	}
-	if launch.ComposeArgs, err = decodeLaunchList[string](composeArgs); err != nil {
 		return Launch{}, err
 	}
 	if launch.Volumes, err = decodeLaunchList[string](volumes); err != nil {
@@ -299,19 +318,24 @@ func launchesBySession(launches []Launch) map[string][]Launch {
 }
 
 func presentationLaunches(ctx context.Context, tx *sql.Tx) (map[string][]Launch, error) {
-	launches, err := queryLaunches(tx, ``)
+	launches, err := queryPresentedLaunches(tx)
 	if err != nil {
 		return nil, err
 	}
 	return launchesBySession(launches), ctx.Err()
 }
 
+// SessionLaunchesAll is every session's launches as a session row shows them.
 func (r *Registry) SessionLaunchesAll() (map[string][]Launch, error) {
-	launches, err := r.launches(``)
+	launches, err := queryPresentedLaunches(r.read)
 	if err != nil {
 		return nil, err
 	}
 	return launchesBySession(launches), nil
+}
+
+func queryPresentedLaunches(q rowQuerier) ([]Launch, error) {
+	return queryRows(q, nil, scanPresentedLaunch, `SELECT `+presentationLaunchColumns+` FROM work_launches ORDER BY started_at_ms,id`)
 }
 
 // WorkContaining is the worktree, not yet removed, whose folder holds path.
