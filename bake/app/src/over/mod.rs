@@ -17,6 +17,7 @@ mod revisions;
 pub mod rows;
 pub mod search;
 pub mod sessions;
+pub mod chat_row;
 pub mod ui;
 pub mod work;
 pub mod worksearch;

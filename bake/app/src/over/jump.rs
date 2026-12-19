@@ -8,7 +8,8 @@ use feed::worksearch::Found;
 
 use crate::icons as ah;
 use crate::over::search;
-use crate::over::ui::{self, BODY_STRONG, META, strong, weak};
+use crate::over::ui::{self, BODY, CAPTION, META};
+use crate::theme;
 use crate::over::{Target, WorkKey, open_target};
 use crate::App;
 
@@ -261,16 +262,20 @@ pub fn key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
 }
 
+fn group_label(group: &str) -> &str {
+    if group == "Sessions" { "Chats" } else { group }
+}
+
 pub fn view(s: &App, layer: &mut Vec<El>, k: &Kit) {
     let Some(edit) = &s.ov.jump else { return };
-    let input = text_input(edit, k.text(TextStyle::new(16.0, 450.0).lh(22.0)))
+    let input = text_input(edit, k.text(TextStyle::new(15.0, 450.0).lh(20.0)))
         .single_line()
         .key("jump-input")
         .label("Jump to")
         .grow(1.0)
         .shrink()
-        .color(strong(k))
-        .placeholder("Jump to a project, work item or session, or run a command".to_string(), weak(k))
+        .color(theme::ink())
+        .placeholder("Jump to a project, work item or chat, or run a command".to_string(), theme::ink3())
         .on_edit(|s: &mut App| {
             if s.ov.jump_ix.0 != query(s) {
                 s.ov.jump_ix = (query(s).to_string(), 0);
@@ -278,27 +283,27 @@ pub fn view(s: &App, layer: &mut Vec<El>, k: &Kit) {
             s.ov.jump.as_mut().expect("jump open")
         })
         .on_input_key(|s: &mut App, ev: &KeyEvent, tx: &mut Tx| key(s, ev, tx));
-    let search = row().w_full().gap(10.0).items_center().px(16.0).py(14.0).border_sides([0.0, 0.0, 1.0, 0.0], ui::rule(k)).child(icon(&icons::MAGNIFYING_GLASS, k.text_size(18.0)).color(k.c.icon_base)).child(input).child(ui::ghost_keys(&["esc"], k));
-    let mut list = col().w_full().gap(2.0).padding(8.0);
+    let search = row().w_full().gap(theme::space::S12).items_center().px(theme::space::S16).py(theme::space::S12).border_sides([0.0, 0.0, 1.0, 0.0], theme::line()).child(icon(&icons::MAGNIFYING_GLASS, k.text_size(16.0)).color(theme::ink3())).child(input).child(ui::ghost_keys(&["esc"], k));
+    let mut list = col().w_full().gap(theme::space::S2).padding(theme::space::S8);
     let mut last = "";
     let found = entries(s);
     let ix = highlighted(s).min(found.iter().filter(|e| e.pick.is_some()).count().saturating_sub(1));
     let mut i = 0;
     for h in found {
         if h.group != last {
-            list = list.child(text(h.group.to_string()).font(k.text(META)).color(weak(k)).px(10.0).pt(if last.is_empty() { 4.0 } else { 12.0 }).pb(4.0));
+            list = list.child(text(group_label(h.group).to_string()).font(k.text(META)).color(theme::ink3()).px(theme::space::S8).pt(if last.is_empty() { theme::space::S4 } else { theme::space::S12 }).pb(theme::space::S4));
             last = h.group;
         }
         let mark = |look: &Look| match look {
-            Look::Avatar(name) => ui::avatar(name, k),
-            Look::Icon(glyph) => row().w(k.text_size(22.0)).h(k.text_size(22.0)).items_center().justify_center().child(icon(glyph, k.text_size(15.0)).color(k.c.icon_base)),
+            Look::Avatar(name) => crate::marks::monogram(name, k),
+            Look::Icon(glyph) => row().size(k.text_size(18.0), k.text_size(18.0)).center().child(icon(glyph, k.text_size(14.0)).color(theme::ink3())),
         };
         let look = match &h.look {
             Look::Avatar(name) => (name.as_str(), 0),
             Look::Icon(glyph) => ("", *glyph as *const Icon as usize),
         };
         let Some(pick) = &h.pick else {
-            list = list.child(row().w_full().gap(12.0).items_center().px(10.0).py(6.0).child(mark(&h.look)).child(text(h.title).font(k.text(META)).color(weak(k)).wrap().shrink()));
+            list = list.child(row().w_full().gap(theme::space::S8).items_center().px(theme::space::S8).py(theme::space::S8).child(mark(&h.look)).child(text(h.title).font(k.text(META)).color(theme::ink2()).wrap().shrink()));
             continue;
         };
         let active = i == ix;
@@ -306,47 +311,46 @@ pub fn view(s: &App, layer: &mut Vec<El>, k: &Kit) {
         let key = hit_key(pick);
         let shows = (active, &h.title, &h.status, &h.badge, look, format!("{pick:?}"));
         list = list.child(crate::over::rows::memo(key.clone(), shows, || {
-            let mut body = col().grow(1.0).shrink().min_w(0.0).gap(2.0).child(text(crate::over::preview(&h.title)).font(k.text(BODY_STRONG)).color(strong(k)).truncate());
+            let mut body = col().grow(1.0).shrink().min_w(0.0).gap(theme::space::S2).child(text(crate::over::preview(&h.title)).font(k.text(BODY)).color(theme::ink()).truncate());
             if !h.status.is_empty() {
-                body = body.child(text(crate::over::preview(&h.status)).font(k.text(META)).color(weak(k)).truncate());
+                body = body.child(text(crate::over::preview(&h.status)).font(k.text(META)).color(theme::ink2()).truncate());
             }
             let r = row()
                 .key(key.clone())
                 .w_full()
-                .gap(12.0)
+                .h(k.text_size(if h.status.is_empty() { 30.0 } else { 44.0 }))
+                .gap(theme::space::S8)
                 .items_center()
-                .px(10.0)
-                .py(8.0)
-                .radius(8.0)
+                .px(theme::space::S8)
+                .radius(theme::radius::CONTROL)
                 .on_press({
                     let pick = pick.clone();
                     move |s: &mut App, tx: &mut Tx| run(s, pick.clone(), tx)
                 })
                 .child(mark(&h.look))
                 .child(body)
-                .child(text(crate::over::preview(&h.badge)).font(k.text(META)).color(weak(k)));
-            if active { r.fill(k.c.surface_raised_hover).child(icon(&icons::ENTER, k.text_size(14.0)).color(k.c.icon_base)) } else { r.hover(k.c.surface_raised_hover) }
+                .child(text(crate::over::preview(&h.badge)).font(k.text(CAPTION)).color(theme::ink3()));
+            if active { r.fill(theme::selected()).child(icon(&icons::ENTER, k.text_size(12.0)).color(theme::ink3())) } else { r.hover(theme::hover()) }
         }));
     }
     let foot = row()
         .w_full()
-        .gap(14.0)
+        .gap(theme::space::S12)
         .items_center()
-        .px(16.0)
-        .py(10.0)
-        .border_sides([1.0, 0.0, 0.0, 0.0], ui::rule(k))
-        .child(row().gap(6.0).items_center().child(ui::ghost_keys(&["↑", "↓"], k)).child(text("move".to_string()).font(k.text(META)).color(weak(k))))
-        .child(row().gap(6.0).items_center().child(ui::ghost_keys(&["⏎"], k)).child(text("open".to_string()).font(k.text(META)).color(weak(k))))
+        .px(theme::space::S16)
+        .py(theme::space::S8)
+        .border_sides([1.0, 0.0, 0.0, 0.0], theme::line())
+        .child(row().gap(theme::space::S4).items_center().child(ui::ghost_keys(&["↑", "↓"], k)).child(text("move".to_string()).font(k.text(CAPTION)).color(theme::ink3())))
+        .child(row().gap(theme::space::S4).items_center().child(ui::ghost_keys(&["⏎"], k)).child(text("open".to_string()).font(k.text(CAPTION)).color(theme::ink3())))
         .child(ui::spacer())
-        .child(text("Projects, work, sessions and commands, then older Codex threads".to_string()).font(k.text(META)).color(weak(k)).wrap().shrink().min_w(0.0).key("jump-hint"));
+        .child(text("Projects, work, chats and commands, then older Codex threads".to_string()).font(k.text(CAPTION)).color(theme::ink3()).wrap().shrink().min_w(0.0).key("jump-hint"));
     let panel = col()
         .key("jump")
         .w_full()
-        .max_w(k.text_size(680.0))
-        .radius(16.0)
-        .fill(k.c.surface_raised)
-        .border(1.0, k.c.border_base)
-        .shadow(0.0, 24.0, Color::BLACK.alpha(0.55))
+        .max_w(k.text_size(640.0))
+        .radius(theme::radius::CARD)
+        .fill(theme::paint().float)
+        .box_shadow(theme::float_shadow(theme::paint().dark))
         .child(search)
         .child(col().key("jump-list").w_full().max_h(520.0).scroll(ScrollSpec { stick_bottom: false }).child(list))
         .child(foot);
@@ -358,7 +362,7 @@ pub fn view(s: &App, layer: &mut Vec<El>, k: &Kit) {
             .items_center()
             .pt(84.0)
             .px(24.0)
-            .fill(Color::BLACK.alpha(0.45))
+            .fill(Color::BLACK.alpha(if theme::paint().dark { 0.45 } else { 0.18 }))
             .on_press(|s: &mut App| s.ov.jump = None)
             .child(panel.on_press(|_: &mut App| {})),
     );
