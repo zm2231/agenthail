@@ -349,7 +349,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, layer: &mut Vec<El>, main_kit: &Kit) -> E
     }
     let main = col().key("sessions").w_full().h_full().scroll(ScrollSpec { stick_bottom: false }).child(list);
     let toolbar = crate::over::nav::toolbar(s, &k).leading(ui::crumb(&[("Sessions", true)], &k)).trailing(ui::needs_button(s, &k));
-    ui::frame(cx, s, Some(ui::sidebar(s, None, None, &k)), main, None, toolbar, main_kit)
+    ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, None, None, &k)), main, None, toolbar, main_kit)
 }
 
 pub fn show_surface(s: &mut App, surface: &str) {

@@ -212,7 +212,7 @@ fn current_project(s: &App) -> Option<String> {
 fn step(s: &mut App, by: isize) -> bool {
     let selected = search::selected(s);
     let project = current_project(s);
-    let order = over::ui::sidebar_order(s, project.as_deref(), selected.as_deref());
+    let order = crate::shell::rows::order(s, project.as_deref(), selected.as_deref());
     let Some(next) = stepped(&order, selected.as_deref(), by).map(str::to_string) else { return false };
     over::open_session(s, &next);
     true

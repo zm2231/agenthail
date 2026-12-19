@@ -906,6 +906,11 @@ fn capitalized(value: &str) -> String {
 }
 
 #[cfg(test)]
+pub fn folder_for_test(s: &App) -> Option<&str> {
+    s.new_session.as_ref().map(|sheet| sheet.folder.text.as_str())
+}
+
+#[cfg(test)]
 pub fn touch_for_test(s: &mut App) {
     if let Some(sheet) = s.new_session.as_mut() {
         sheet.message = TextEdit::new("Fix the build");

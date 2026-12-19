@@ -113,13 +113,14 @@ fn pasted(s: &App, drafts: &feed::composer::Drafts) -> Value {
 
 pub(crate) fn encode(s: &App) -> String {
     let drafts = drafts(s);
-    let boards: serde_json::Map<String, Value> = s.ov.boards.iter().map(|(k, v)| (k.clone(), Value::Bool(*v))).collect();
+    let flags = |m: &HashMap<String, bool>| m.iter().map(|(k, v)| (k.clone(), Value::Bool(*v))).collect::<serde_json::Map<String, Value>>();
     json!({
         "brief": s.ov.now_brief,
         "transcriptFocus": crate::transcript::focused(),
         "collapsed": collapsed(s),
         "focus": s.ov.now_focus.map(|(i, before)| json!({ "pane": i, "before": before })),
-        "boards": boards,
+        "boards": flags(&s.ov.boards),
+        "sidebarGroups": flags(&s.ov.groups),
         "looked": { "now": s.ov.looked_now, "projects": s.ov.looked },
         "drafts": drafts.to_json(),
         "pasted": pasted(s, &drafts),
@@ -168,8 +169,12 @@ pub fn load(s: &mut App) {
     if let (Some(i), Some(before)) = (v["focus"]["pane"].as_u64(), flags(&v["focus"]["before"])) {
         s.ov.now_focus = Some(((i as usize).min(2), before));
     }
-    if let Some(m) = v["boards"].as_object() {
-        s.ov.boards = m.iter().filter_map(|(k, b)| b.as_bool().map(|b| (k.clone(), b))).collect::<HashMap<_, _>>();
+    let read_flags = |v: &Value| v.as_object().map(|m| m.iter().filter_map(|(k, b)| b.as_bool().map(|b| (k.clone(), b))).collect::<HashMap<_, _>>());
+    if let Some(m) = read_flags(&v["boards"]) {
+        s.ov.boards = m;
+    }
+    if let Some(m) = read_flags(&v["sidebarGroups"]) {
+        s.ov.groups = m;
     }
     s.ov.looked_now = v["looked"]["now"].as_str().map(str::to_string);
     if let Some(m) = v["looked"]["projects"].as_object() {

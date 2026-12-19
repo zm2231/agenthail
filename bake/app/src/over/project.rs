@@ -438,7 +438,7 @@ pub fn lead(s: &App, cx: &mut Cx<App>, key: &str, _layer: &mut Vec<El>, main_kit
             }
         }
     };
-    ui::frame(cx, s, Some(ui::sidebar(s, Some(key), p.lead.as_deref(), &k)), main, Some(panel), toolbar(s, key, &k), main_kit)
+    ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, Some(key), p.lead.as_deref(), &k)), main, Some(panel), toolbar(s, key, &k), main_kit)
 }
 
 pub fn board(s: &App, cx: &mut Cx<App>, key: &str, _layer: &mut Vec<El>, main_kit: &Kit) -> El {
@@ -534,7 +534,7 @@ pub fn board(s: &App, cx: &mut Cx<App>, key: &str, _layer: &mut Vec<El>, main_ki
                 .child(row().w_full().max_w(780.0).px(28.0).pb(10.0).child(hint)),
         );
     }
-    ui::frame(cx, s, Some(ui::sidebar(s, Some(key), None, &k)), main, None, toolbar(s, key, &k), main_kit)
+    ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, Some(key), None, &k)), main, None, toolbar(s, key, &k), main_kit)
 }
 
 fn pending_composer(s: &App, key: &str, lead: &str, k: &Kit) -> El {

@@ -436,7 +436,7 @@ pub fn strip(s: &App, k: &Kit, sizes: bool) -> Option<El> {
 struct Shown {
     id: String,
     title: String,
-    project: String,
+    surface: String,
     status: u8,
     marked: bool,
 }
@@ -462,7 +462,7 @@ pub fn strip_part<'a>(s: &'a App, k: &'a Kit, sizes: bool) -> Option<Part<'a>> {
         .map(|t| Shown {
             id: t.id.clone(),
             title: title(s, &t.id, &label),
-            project: crate::session(s, &t.id).map(|x| x.project_name()).unwrap_or_default(),
+            surface: crate::session(s, &t.id).map(|x| x.surface.clone()).unwrap_or_default(),
             status: if needs_you(s, &t.id) {
                 2
             } else if s.ov.d.session(&t.id).is_some_and(feed::derive::sessions::busy) {
@@ -484,7 +484,7 @@ pub fn strip_part<'a>(s: &'a App, k: &'a Kit, sizes: bool) -> Option<Part<'a>> {
             };
             let id = t.id.clone();
             let item = TabItem::new(t.id, t.title);
-            let item = if id == tabs::NEW_SESSION { item.icon(&crate::icons::PENCIL) } else { item.avatar(crate::over::ui::avatar(&t.project, k)) };
+            let item = if id == tabs::NEW_SESSION { item.icon(&crate::icons::PENCIL) } else { item.avatar(crate::marks::kind(&t.surface, k)) };
             item
                 .status(status)
                 .marked(t.marked)
@@ -493,7 +493,7 @@ pub fn strip_part<'a>(s: &'a App, k: &'a Kit, sizes: bool) -> Option<Part<'a>> {
         let strip = TabStrip::<App>::new("session-tabs", TabOrientation::Horizontal)
             .tabs(items)
             .active(active.as_deref())
-            .label("Sessions")
+            .label("Chats")
             .busy_indicator(|k| crate::marks::glyph(crate::marks::Mark::Working, k))
             .on_select(|s: &mut App, id, _| activate(s, id))
             .on_close(|s: &mut App, id, _| close(s, id))
