@@ -39,6 +39,7 @@ fn no_close(_: &mut App, _: &str, _: &str) {}
 
 pub static KINDS: &[Kind] = &[
     Kind { entries: |_, _| vec![Entry::fixed(OVERVIEW, "Overview", &icons::LAYERS)], owns: |id| id == OVERVIEW, body: |s, x, _, k| super::rail::rail(s, x, k), close: no_close },
+    Kind { entries: super::panel_decisions::entries, owns: |id| id == super::panel_decisions::DECISIONS, body: super::panel_decisions::body, close: no_close },
     Kind { entries: changes_entries, owns: |id| id == CHANGES, body: |s, x, _, k| super::session::changes_panel(s, &x.id, k), close: no_close },
     Kind { entries: views_entries, owns: |id| id == VIEWS, body: views_body, close: no_close },
     Kind { entries: view_entries, owns: |id| id.starts_with(VIEW), body: view_body, close: close_view },

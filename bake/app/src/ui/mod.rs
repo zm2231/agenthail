@@ -32,6 +32,7 @@ pub mod limit;
 pub mod new_session;
 pub(crate) mod notice;
 pub mod panel;
+pub(crate) mod panel_decisions;
 pub mod paste;
 pub mod pr_link;
 pub(crate) mod ready;

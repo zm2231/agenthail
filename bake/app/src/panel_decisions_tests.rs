@@ -1,0 +1,182 @@
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
+
+use super::rows_memo_lines::settle;
+use super::*;
+
+const DECISIONS_TAB: &str = "panel-tab-decisions";
+
+fn ask(session: &str, question: &str) -> serde_json::Value {
+    let (yes, no) = (format!("{session}-yes"), format!("{session}-no"));
+    json!({"id": format!("ask-{session}"), "kind": "ask", "title": question, "questions": [{"question": question, "options": [{"id": yes, "label": "Yes"}, {"id": no, "label": "No"}]}], "actions": [{"id": yes, "title": "Yes"}, {"id": no, "title": "No"}]})
+}
+
+fn listed(session: &str, question: &str) -> serde_json::Value {
+    json!({"group": "waiting", "key": format!("ask:ask-{session}"), "sessionId": session, "projectId": "p1", "kind": "ask", "reason": question, "since": "2026-12-19T08:58:00Z", "answerable": true, "requests": [ask(session, question)]})
+}
+
+fn asking(id: &str, minutes_ago: u64, question: &str) -> Session {
+    session(id, minutes_ago, json!({"attention": {"kind": "ask", "reason": question}, "ask": {"id": format!("ask-{id}"), "routedTo": "person", "askedAt": "2026-12-19T08:58:00Z"}, "turnState": {"state": "waiting_person", "source": "facts"}}))
+}
+
+const ASKS: [(&str, &str); 2] = [("w1", "Ship the parser first?"), ("w2", "Drop the old flag?")];
+
+type Answered = Arc<Mutex<HashSet<String>>>;
+
+fn daemon(answered: Answered) -> String {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let path = line.split_whitespace().nth(1).unwrap_or_default().to_string();
+            let mut length = 0usize;
+            loop {
+                let mut header = String::new();
+                if reader.read_line(&mut header).unwrap() == 0 || header.trim_end().is_empty() {
+                    break;
+                }
+                if let Some((name, value)) = header.trim_end().split_once(':')
+                    && name.eq_ignore_ascii_case("content-length")
+                {
+                    length = value.trim().parse().unwrap_or(0);
+                }
+            }
+            let mut sent = vec![0; length];
+            std::io::Read::read_exact(&mut reader, &mut sent).unwrap();
+            let open: Vec<(&str, &str)> = ASKS.into_iter().filter(|(id, _)| !answered.lock().unwrap().contains(*id)).collect();
+            let (status, body) = match path.split('?').next().unwrap_or_default() {
+                "/api/v1/requests" => (200, json!({"requests": open.iter().filter(|(id, _)| path.contains(&format!("sessionId={id}"))).map(|(id, q)| ask(id, q)).collect::<Vec<_>>()})),
+                "/api/v1/decisions" => (200, json!({"decisions": open.iter().map(|(id, q)| listed(id, q)).collect::<Vec<_>>(), "leadHandling": []})),
+                "/api/v1/actions" => {
+                    let action: serde_json::Value = serde_json::from_slice(&sent).unwrap_or_default();
+                    answered.lock().unwrap().insert(action["sessionId"].as_str().unwrap_or_default().to_string());
+                    (200, json!({"ok": true}))
+                }
+                _ => (404, json!({"error": {"code": "unknown_route", "message": "no"}})),
+            };
+            let body = body.to_string();
+            let _ = write!(stream, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        }
+    });
+    base
+}
+
+fn crew(dir: &Dir) -> (Runtime<App>, Answered) {
+    let mut raw = recorded(1, vec![session("lead", 0, json!({})), asking("w1", 1, ASKS[0].1), asking("w2", 2, ASKS[1].1), session("quiet", 3, json!({}))]);
+    raw.projects[0].coordinators = serde_json::from_value(json!([{"name": "lead", "sessionId": "lead", "surface": "claude"}])).unwrap();
+    let mut app = app(Vec::new(), dir);
+    app.ov = crate::over::Over::new(Overview::recorded(raw), false);
+    app.sessions = app.ov.d.sessions.clone();
+    let mut rt = runtime(app, (1440.0, 900.0));
+    let answered = Answered::default();
+    let base = daemon(answered.clone());
+    let decisions: Vec<feed::decisions::Decision> = ASKS.iter().map(|(id, q)| serde_json::from_value(listed(id, q)).unwrap()).collect();
+    rt.update(move |s, _| {
+        s.client = Some(feed::catalog::Client::new(&base, "t"));
+        let here = feed::decisions::Part { read: true, decided: true, ..Default::default() };
+        s.ov.inbox.inbox = Some(feed::decisions::Inbox { read: vec![String::new()], decided: vec![String::new()], parts: vec![here], decisions, ..Default::default() });
+        let now = std::time::Instant::now();
+        s.ov.inbox.read_here = Some(now);
+        s.ov.inbox.decided.insert(String::new(), now);
+        crate::rebuild(s);
+    });
+    settle(&mut rt);
+    (rt, answered)
+}
+
+fn open_panel(rt: &mut Runtime<App>, id: &str) {
+    rt.update(|s, _| crate::over::open_session(s, id));
+    settle(rt);
+    rt.update(|s, _| s.ov.inspector.set_open(true));
+    settle(rt);
+}
+
+fn card(rt: &Runtime<App>, session: &str) -> String {
+    let d = rt.state.ov.inbox.inbox.as_ref().unwrap().decisions.iter().find(|d| d.session_id == session).unwrap_or_else(|| panic!("{session} has a listed decision"));
+    format!("ask-card-{}", d.id())
+}
+
+fn within(rt: &Runtime<App>, scope: &str, key: &str) -> Option<(f32, f32)> {
+    rt.elements().iter().find(|e| !e.exiting && e.path.contains(&format!("{scope}/")) && e.key.as_deref() == Some(key)).map(|e| (e.rect[0] + e.rect[2] / 2.0, e.rect[1] + e.rect[3] / 2.0))
+}
+
+fn shown_in(rt: &Runtime<App>, scope: &str, key: &str) -> bool {
+    within(rt, scope, key).is_some()
+}
+
+fn press_in(rt: &mut Runtime<App>, scope: &str, key: &str) {
+    let (x, y) = within(rt, scope, key).unwrap_or_else(|| panic!("{key} is on screen inside {scope}"));
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(rt);
+}
+
+fn tab_title(rt: &Runtime<App>) -> Option<String> {
+    let x = crate::session(&rt.state, rt.state.selected.as_deref()?)?;
+    crate::ui::panel::entries(&rt.state, x).into_iter().find(|e| e.id == crate::ui::panel_decisions::DECISIONS).map(|e| e.title)
+}
+
+#[test]
+fn a_leads_decisions_tab_lists_its_crews_asks_and_an_answer_anywhere_clears_both_places() {
+    if !isolated("panel_decisions::a_leads_decisions_tab_lists_its_crews_asks_and_an_answer_anywhere_clears_both_places") {
+        return;
+    }
+    let dir = Dir::new("panel-decisions-lead");
+    let (mut rt, answered) = crew(&dir);
+    let (w1, w2) = (card(&rt, "w1"), card(&rt, "w2"));
+    open_panel(&mut rt, "lead");
+    assert_eq!(tab_title(&rt).as_deref(), Some("Decisions · 2"), "the lead's tab counts both routed crew asks");
+    rt.update(|s, _| crate::ui::panel::select(s, crate::ui::panel_decisions::DECISIONS));
+    settle(&mut rt);
+    assert!(shown_in(&rt, "panel-decisions", &w1) && shown_in(&rt, "panel-decisions", &w2), "both asks are cards in the tab");
+
+    press_in(&mut rt, &w1, "pick-w1-yes");
+    press_in(&mut rt, &w1, "pick-submit");
+    until(&mut rt, |s| s.ov.inbox.inbox.as_ref().is_some_and(|i| i.decisions.iter().all(|d| d.session_id != "w1")));
+    settle(&mut rt);
+    assert_eq!(*answered.lock().unwrap(), HashSet::from(["w1".to_string()]), "the answer went to w1's ask");
+    assert!(!shown_in(&rt, "panel-decisions", &w1), "the answered ask leaves the tab");
+    assert!(shown_in(&rt, "panel-decisions", &w2), "the other ask stays");
+    assert_eq!(tab_title(&rt).as_deref(), Some("Decisions · 1"));
+
+    rt.update(|s, _| crate::over::go(s, Screen::Project("p1".into())));
+    settle(&mut rt);
+    assert!(rt.find(&w1).is_none(), "the project page no longer shows the ask answered from the tab");
+    assert!(rt.find(&w2).is_some(), "and still shows the open one");
+    press_in(&mut rt, &w2, "pick-w2-no");
+    press_in(&mut rt, &w2, "pick-submit");
+    until(&mut rt, |s| s.ov.inbox.inbox.as_ref().is_some_and(|i| i.decisions.is_empty()));
+
+    open_panel(&mut rt, "lead");
+    assert_eq!(tab_title(&rt), None, "answered on the project page, the last ask takes the tab away");
+    assert!(rt.find(DECISIONS_TAB).is_none());
+    let lead = crate::session(&rt.state, "lead").unwrap();
+    assert_eq!(crate::ui::panel::selected(&rt.state, lead), crate::ui::panel::OVERVIEW, "the panel falls back to Overview");
+    assert!(rt.find("rail").is_some(), "and draws it");
+}
+
+#[test]
+fn a_chat_shows_the_decisions_tab_only_while_it_has_an_open_decision() {
+    if !isolated("panel_decisions::a_chat_shows_the_decisions_tab_only_while_it_has_an_open_decision") {
+        return;
+    }
+    let dir = Dir::new("panel-decisions-own");
+    let (mut rt, _) = crew(&dir);
+    open_panel(&mut rt, "quiet");
+    assert!(rt.find("panel-tab-overview").is_some(), "the panel is open");
+    assert!(rt.find(DECISIONS_TAB).is_none(), "a chat with nothing open has no Decisions tab");
+
+    let w2 = card(&rt, "w2");
+    open_panel(&mut rt, "w2");
+    assert_eq!(tab_title(&rt).as_deref(), Some("Decisions · 1"), "a worker's tab holds its own ask");
+    rt.update(|s, _| crate::ui::panel::select(s, crate::ui::panel_decisions::DECISIONS));
+    settle(&mut rt);
+    assert!(shown_in(&rt, "panel-decisions", &w2), "drawn as its ask card");
+    assert!(!shown_in(&rt, "panel-decisions", &card(&rt, "w1")), "and not another worker's");
+}

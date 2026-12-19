@@ -68,7 +68,7 @@ pub fn replies(s: &App, d: &Decision) -> bool {
     d.is_parked() && !d.session_id.is_empty() && !crate::closed(s, &d.session_id)
 }
 
-fn answers(d: &Decision) -> bool {
+pub(crate) fn answers(d: &Decision) -> bool {
     !d.is_review() && d.answerable && !d.requests.is_empty()
 }
 

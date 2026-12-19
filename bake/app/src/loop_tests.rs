@@ -60,6 +60,8 @@ mod draft_import;
 mod panel_toggle;
 #[path = "panel_tabs_tests.rs"]
 mod panel_tabs;
+#[path = "panel_decisions_tests.rs"]
+mod panel_decisions;
 #[cfg(feature = "frame-profile")]
 #[path = "live_shape_tests.rs"]
 mod live_shape;
