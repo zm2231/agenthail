@@ -30,7 +30,7 @@ pub fn work_row(s: &App, w: &Work, k: &Kit) -> El {
     let key = w.key();
     let whose = s.ov.d.whose_move(w);
     let yours = whose == "You";
-    let who = if yours { "Your move".to_string() } else { ui::short_title(&whose, 22) };
+    let who = if yours { "Your move".to_string() } else if whose == "Anyone" { String::new() } else { ui::short_title(&whose, 22) };
     let (phase, label) = ui::mini_shown(w);
     let fit = format!("work-row-{}-{}", w.ledger_key(), w.id);
     let width = ui::fit_width(s, &fit);

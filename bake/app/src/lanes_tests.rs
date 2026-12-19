@@ -68,6 +68,7 @@ fn the_work_page_lists_every_item_in_a_lane_holding_more_than_five() {
         let columns = size.0 >= 1440.0;
         assert_eq!((rt.presented("lanes-columns").is_some(), rt.presented("lanes-stacked").is_some()), (columns, !columns), "lanes sit in columns only when the page is wide enough, at {size:?}");
         assert_eq!(rows_shown(&rt), UP_NEXT, "all {UP_NEXT} items up next are listed at {size:?}");
+        assert!(!rt.elements().into_iter().any(|e| e.text.as_deref() == Some("Anyone")), "rows nobody holds name no holder at {size:?}");
         let rt = opened(&dir, size, |s| crate::over::lanes::open(s, "p1", Some(2)));
         assert_eq!(rows_shown(&rt), UP_NEXT, "the Up next filter lists all {UP_NEXT} at {size:?}");
         assert!(rt.presented("lane-1").is_none(), "the filter hides the other lanes");
