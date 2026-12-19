@@ -6,6 +6,7 @@ use crate::catalog::{Client, Session, enc};
 pub const CODEX_MIN_CHARS: usize = 3;
 pub const HISTORY_PAGE: usize = 25;
 pub const HISTORY_MAX_QUERY: usize = 200;
+pub const CODEX_UNSEARCHABLE: &str = "Older Codex threads can't be searched on this computer.";
 
 pub fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -35,7 +36,7 @@ impl Codex {
 
     pub fn note(&self, shown: usize) -> Option<String> {
         match &self.remote_error {
-            Some(e) => Some(format!("Only Agenthail's saved Codex conversations were searched: {e}")),
+            Some(_) => Some(CODEX_UNSEARCHABLE.into()),
             None if shown == 0 => Some("No older matches.".into()),
             None => None,
         }
@@ -430,7 +431,7 @@ mod tests {
         assert_eq!(named.hits[0].session.title(), "Port the export to the new schema");
         assert_eq!(one_line(" Fix\nthe   importer "), "Fix the importer");
         assert!(found.hits[0].session.capabilities.lifecycle.resume);
-        assert_eq!(found.note(1).unwrap(), "Only Agenthail's saved Codex conversations were searched: Codex history search is unavailable in this Codex version");
+        assert_eq!(found.note(1).as_deref(), Some(CODEX_UNSEARCHABLE));
         let empty = read_codex(&json!({"results": [], "remoteError": ""})).unwrap();
         assert_eq!(empty.remote_error, None);
         assert_eq!(empty.note(0).as_deref(), Some("No older matches."));

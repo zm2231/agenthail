@@ -1388,6 +1388,56 @@ fn jump_opens_a_session_only_the_daemon_lists_on_a_middle_click() {
     assert_eq!(crate::session(&rt.state, "dead1-id").and_then(|x| x.alias.clone()).as_deref(), Some("dead1"), "the session reads from the daemon's row");
 }
 
+#[test]
+fn jump_keeps_a_codex_search_failure_out_of_the_palette() {
+    if !isolated("jump_keeps_a_codex_search_failure_out_of_the_palette") {
+        return;
+    }
+    let failure = "stat /home/someone/.codex/sessions: no such file or directory";
+    let refused = (500, json!({"error": failure}).to_string());
+    let partial = (200, json!({"results": [], "remoteError": failure}).to_string());
+    for (n, (status, codex)) in [refused, partial].into_iter().enumerate() {
+        let dir = Dir::new(&format!("jump-codex-failure-{n}"));
+        let mut a = app(sessions(&["a"]), &dir);
+        a.client = Some(codex_answering(status, codex));
+        let mut rt = runtime(a, (1440.0, 900.0));
+        rt.state.ov.jump = Some(rune::TextEdit::new("importer"));
+        rt.frame(DT);
+        rt.frame(0.26);
+        until(&mut rt, |s| crate::over::search::codex_for(s).is_some_and(|f| f.is_some()));
+        rt.frame(DT);
+        let texts: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect();
+        assert!(texts.iter().any(|t| t == feed::search::CODEX_UNSEARCHABLE), "the palette says older Codex threads can't be searched: {texts:?}");
+        assert!(!texts.iter().any(|t| t.contains("stat ") || t.contains("/home") || t.contains("/.codex")), "no part of the daemon's error reaches the palette: {texts:?}");
+    }
+}
+
+fn codex_answering(status: u16, codex: String) -> feed::catalog::Client {
+    use std::io::{BufRead, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let codex = codex.clone();
+            std::thread::spawn(move || {
+                let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+                let mut request = String::new();
+                let _ = reader.read_line(&mut request);
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                }
+                let (status, body) = if request.contains("surface=codex") { (status, codex) } else { (200, r#"{"sessions": [], "view": {}}"#.to_string()) };
+                let mut stream = stream;
+                let _ = write!(stream, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            });
+        }
+    });
+    feed::catalog::Client::new(&base, "t")
+}
+
 const HELD: u64 = u64::MAX;
 
 fn sessions_api(replies: Vec<(u64, &'static str)>) -> feed::catalog::Client {

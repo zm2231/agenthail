@@ -67,7 +67,7 @@ fn entries(s: &App) -> Vec<Entry> {
         let note = |text: String| Entry { group, title: text, status: String::new(), badge: String::new(), look: Look::Icon(&ah::CLOCK), pick: None };
         match found {
             None => out.push(note("Searching older Codex threads…".into())),
-            Some(Err(e)) => out.push(note(e.clone())),
+            Some(Err(_)) => out.push(note(feed::search::CODEX_UNSEARCHABLE.into())),
             Some(Ok(codex)) => {
                 let listed = |id: &str| out.iter().any(|e| shows_session(e, id));
                 let fresh: Vec<Entry> = codex
@@ -303,7 +303,7 @@ pub fn view(s: &App, layer: &mut Vec<El>, k: &Kit) {
             Look::Icon(glyph) => ("", *glyph as *const Icon as usize),
         };
         let Some(pick) = &h.pick else {
-            list = list.child(row().w_full().gap(theme::space::S8).items_center().px(theme::space::S8).py(theme::space::S8).child(mark(&h.look)).child(text(h.title).font(k.text(META)).color(theme::ink2()).wrap().shrink()));
+            list = list.child(row().w_full().gap(theme::space::S8).items_center().px(theme::space::S8).py(theme::space::S8).child(mark(&h.look)).child(text(h.title).font(k.text(META)).color(theme::ink3()).wrap().shrink()));
             continue;
         };
         let active = i == ix;
