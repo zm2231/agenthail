@@ -136,7 +136,7 @@ fn handled_card(s: &App, h: &LeadHandled, k: &Kit) -> El {
     c.child(row().w_full().justify_end().child(open))
 }
 
-fn skeleton(k: &Kit) -> El {
+pub(crate) fn skeleton(k: &Kit) -> El {
     let bar = |w: f32, h: f32| el().w(w).h(k.text_size(h)).radius(crate::theme::radius::PILL).fill(crate::theme::selected());
     col().w_full().max_w(MAX_W).gap(10.0).padding(crate::theme::space::S16).radius(crate::theme::radius::CARD).fill(crate::theme::raised()).child(bar(180.0, 10.0)).child(bar(420.0, 14.0)).child(bar(260.0, 10.0))
 }

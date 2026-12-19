@@ -189,14 +189,14 @@ pub const NOW: &str = "shift+mod+n";
 pub const FIXED: &[(&str, &str)] = &[
     ("mod+comma", "Settings"),
     ("shift+mod+s", "Sessions"),
-    (NOW, "Now"),
+    (NOW, "Home"),
     ("mod+j", "Next session that needs you"),
     ("mod+1", "Hands-on session 1"),
     ("mod+2", "Hands-on session 2"),
     ("mod+3", "Hands-on session 3"),
     ("mod+4", "Hands-on session 4"),
     ("mod+5", "Hands-on session 5"),
-    ("alt+mod+b", "Show or hide the brief"),
+    ("alt+mod+b", "Switch a project between its overview and lead chat"),
     ("ctrl+1", "Project shortcut 1"),
     ("ctrl+2", "Project shortcut 2"),
     ("ctrl+3", "Project shortcut 3"),
@@ -485,7 +485,7 @@ mod tests {
         assert_eq!(sc.get("textActual"), None, "the Mac app's saved ⌘0 keeps it");
         assert_eq!(sc.default_blocker("textActual"), Some("New tab"));
         assert_eq!(sc.spec("refresh").as_deref(), Some("shift+mod+n"));
-        assert_eq!(sc.command_on(NOW), Some("Refresh"), "the Mac app's saved ⇧⌘N takes Now's keys");
+        assert_eq!(sc.command_on(NOW), Some("Refresh"), "the Mac app's saved ⇧⌘N takes Home's keys");
         assert_eq!(Shortcuts::default().command_on(NOW), None);
         assert_eq!(sc.spec("textBigger").as_deref(), Some("mod+equal"), "untaken defaults stay");
         let mut freed = sc.clone();

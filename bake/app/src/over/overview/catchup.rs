@@ -127,7 +127,7 @@ fn glyph(kind: Happened, k: &Kit) -> El {
     row().size(size, size).center().child(mark)
 }
 
-fn verb(l: &Line) -> String {
+pub(crate) fn verb(l: &Line) -> String {
     match l.kind {
         Happened::Shipped => "Shipped".into(),
         Happened::Waiting => "Waiting on you".into(),

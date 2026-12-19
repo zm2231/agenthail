@@ -1,0 +1,246 @@
+use super::*;
+
+const SIZE: (f32, f32) = (1440.0, 900.0);
+const TALL: (f32, f32) = (1440.0, 2400.0);
+
+fn project(id: &str, name: &str, last: &str) -> serde_json::Value {
+    json!({"id": id, "displayName": name, "lastActive": last})
+}
+
+fn shipped(id: &str, text: &str, at: &str) -> serde_json::Value {
+    json!({"id": id, "text": text, "state": "done", "type": "task", "timeline": [{"kind": "state", "state": "done", "at": at, "actor": "a"}]})
+}
+
+fn started(id: &str, text: &str, at: &str) -> serde_json::Value {
+    json!({"id": id, "text": text, "state": "in_progress", "type": "task", "timeline": [{"kind": "state", "state": "in_progress", "at": at, "actor": "a"}]})
+}
+
+fn ask(id: &str, session: &str, project: &str, title: &str, options: [&str; 2]) -> serde_json::Value {
+    let request = json!({"id": id, "kind": "ask", "title": title, "questions": [{"question": title, "options": [{"id": format!("{id}-a"), "label": options[0]}, {"id": format!("{id}-b"), "label": options[1]}], "suggested": 0}], "actions": [{"id": format!("{id}-a"), "title": options[0]}, {"id": format!("{id}-b"), "title": options[1]}]});
+    json!({"key": format!("ask:{id}"), "group": "waiting", "sessionId": session, "sessionAlias": session, "projectId": project, "kind": "ask", "reason": title, "since": "2026-11-27T09:20:00Z", "answerable": true, "requests": [request]})
+}
+
+fn review(item: &str, project: &str, session: &str, title: &str) -> serde_json::Value {
+    json!({"key": format!("review:{project}:{item}"), "group": "review", "workItem": item, "workTitle": title, "ledgerKey": project, "sessionId": session, "projectId": project, "since": "2026-11-27T09:40:00Z", "submit": 1, "reason": "Checked on the installed build; over to you", "proof": {"pass": 3, "fail": 0, "pending": 0}})
+}
+
+fn many_projects() -> Vec<serde_json::Value> {
+    vec![
+        project("p1", "agenthail", "2026-11-27T10:00:00Z"),
+        project("p2", "kalshi-stuff", "2026-11-27T08:10:00Z"),
+        project("p3", "merchantry", "2026-11-26T15:00:00Z"),
+        project("p4", "nannylogic", "2026-11-24T12:00:00Z"),
+        project("p5", "dotfiles", "2026-11-21T09:00:00Z"),
+        project("p6", "old-blog", "2026-11-10T09:00:00Z"),
+        project("p7", "thesis", "2026-10-02T09:00:00Z"),
+    ]
+}
+
+fn crew() -> Vec<Session> {
+    let on = |id: &str, project: &str, name: &str, minutes: u64, busy: bool| session(id, minutes, json!({"name": name, "status": if busy { "busy" } else { "idle" }, "project": {"id": project, "name": project}}));
+    vec![
+        on("a", "p1", "@collab", 0, true),
+        on("b", "p1", "@fe-home", 1, true),
+        on("c", "p1", "@fe-nav", 2, true),
+        on("d", "p1", "@fe-overview", 3, false),
+        on("e", "p2", "@markets", 4, true),
+        on("f", "p3", "@merch-lead", 5, false),
+        on("g", "p4", "@nanny", 6, false),
+    ]
+}
+
+fn ledgers() -> Vec<(&'static str, serde_json::Value)> {
+    vec![
+        ("p1", json!([shipped("W1", "Composer keeps -- and quotes as typed", "2026-11-27T09:35:00Z"), shipped("W2", "Overview replaces the Board", "2026-11-27T08:20:00Z"), started("W3", "One-column Home", "2026-11-27T09:50:00Z")])),
+        ("p2", json!([started("W4", "Hedge the election book", "2026-11-27T07:30:00Z")])),
+        ("p3", json!([shipped("W5", "Stripe live keys", "2026-11-27T01:30:00Z")])),
+    ]
+}
+
+fn decisions() -> Vec<serde_json::Value> {
+    vec![
+        ask("ask-1", "e", "p2", "Stripe is on 2020-03-02; the keys in the code are another account's. Which account should the app use?", ["Use the live account", "Keep the test account"]),
+        review("W6", "p1", "b", "Home replaces Now"),
+        ask("ask-2", "f", "p3", "Ship the price change today or wait for the Monday batch?", ["Ship today", "Wait for Monday"]),
+        ask("ask-3", "g", "p4", "Keep the nightly backup at 2am?", ["Keep 2am", "Move to 4am"]),
+        ask("ask-4", "c", "p1", "Rename Screen::Now in this change or the next?", ["This change", "The next"]),
+    ]
+}
+
+struct Scene {
+    projects: Vec<serde_json::Value>,
+    sessions: Vec<Session>,
+    ledgers: Vec<(&'static str, serde_json::Value)>,
+    decisions: Option<Vec<serde_json::Value>>,
+}
+
+fn busy() -> Scene {
+    Scene { projects: many_projects(), sessions: crew(), ledgers: ledgers(), decisions: Some(decisions()) }
+}
+
+fn opened(dir: &Dir, size: (f32, f32), dark: bool, scene: Scene) -> Runtime<App> {
+    let mut raw = recorded(1, scene.sessions);
+    raw.projects = serde_json::from_value(serde_json::Value::Array(scene.projects)).unwrap();
+    for (key, items) in scene.ledgers {
+        raw.ledgers.insert(key.into(), serde_json::from_value(items).unwrap());
+    }
+    let mut app = crate::empty(Overview::recorded(raw), false);
+    app.sessions = app.ov.d.sessions.clone();
+    app.now = app.ov.d.now;
+    app.fixtures = Some(Fixtures { dir: dir.path(), streams: HashMap::new(), speed: 1.0 });
+    app.status = "fixtures".into();
+    if let Some(decisions) = scene.decisions {
+        let decisions: Vec<feed::decisions::Decision> = serde_json::from_value(serde_json::Value::Array(decisions)).unwrap();
+        app.ov.inbox.inbox = Some(feed::decisions::Inbox { decisions, ..Default::default() });
+    }
+    let spec = AppSpec::<App> {
+        poll: Some(crate::poll),
+        on_key: Some(crate::on_key),
+        fonts: rune_theme_opencode::FONTS,
+        families: rune_theme_opencode::FAMILIES,
+        ..AppSpec::new("Agenthail", size, crate::init, crate::ui::view)
+    };
+    let mut rt = rune::App::new(spec).init(move || app).headless_runtime(size, Env { system_dark: dark, scale: 1.0 });
+    rt.frame(DT);
+    rt.update(|s, _| crate::over::go(s, Screen::Now));
+    rt.settle_all();
+    for _ in 0..4 {
+        rt.frame(DT);
+    }
+    rt
+}
+
+fn press(rt: &mut Runtime<App>, key: &str) {
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} is on screen"));
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    for _ in 0..4 {
+        rt.frame(DT);
+    }
+}
+
+fn says(rt: &Runtime<App>, words: &str) -> bool {
+    rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some(words))
+}
+
+fn project_rows(rt: &Runtime<App>) -> Vec<String> {
+    let mut rows: Vec<(f32, String)> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.key.filter(|k| k.starts_with("home-project-") && k != "home-projects").map(|k| (e.rect[1], k))).collect();
+    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+    rows.into_iter().map(|(_, k)| k.trim_start_matches("home-project-").to_string()).collect()
+}
+
+fn cards(rt: &Runtime<App>) -> usize {
+    let ids = ["ask:ask-1", "review:p1:W6", "ask:ask-2", "ask:ask-3", "ask:ask-4"].map(|id| format!("ask-card-{id}"));
+    rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_ref().is_some_and(|k| ids.contains(k))).count()
+}
+
+fn texts(rt: &Runtime<App>) -> Vec<String> {
+    rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect()
+}
+
+#[test]
+fn home_lists_the_weeks_projects_newest_first_and_folds_the_quiet_ones() {
+    if !isolated("home::home_lists_the_weeks_projects_newest_first_and_folds_the_quiet_ones") {
+        return;
+    }
+    let dir = Dir::new("home-projects");
+    let mut rt = opened(&dir, TALL, true, busy());
+    assert_eq!(project_rows(&rt), ["p1", "p2", "p3", "p4", "p5"], "every project active in the last 7 days, most recent first");
+    assert!(says(&rt, "Quiet projects (2)"), "the rest fold under one line");
+    assert!(says(&rt, "3 working") && says(&rt, "shipped 26m ago"), "a row says what is running and when it last shipped: {:?}", texts(&rt));
+    assert!(rt.elements().iter().any(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.starts_with("Shipped \u{201c}Composer keeps"))), "and its digest line names what shipped");
+    press(&mut rt, "home-quiet");
+    assert_eq!(project_rows(&rt), ["p1", "p2", "p3", "p4", "p5", "p6", "p7"], "opening the fold lists the quiet projects too");
+    press(&mut rt, "home-project-p2");
+    assert!(rt.state.screen == Screen::Project("p2".into()), "a row opens its project");
+    assert!(crate::over::layout::board_for(&rt.state, "p2"), "on its Overview");
+}
+
+#[test]
+fn your_move_shows_three_answerable_cards_and_the_rest_on_request() {
+    if !isolated("home::your_move_shows_three_answerable_cards_and_the_rest_on_request") {
+        return;
+    }
+    let dir = Dir::new("home-your-move");
+    let mut rt = opened(&dir, TALL, true, busy());
+    assert!(says(&rt, "5 need you"), "the header counts what needs you");
+    assert_eq!(cards(&rt), 3, "three decision cards show");
+    assert!(says(&rt, "Use the live account"), "a question is answerable in place");
+    assert!(says(&rt, "Show 2 more"));
+    press(&mut rt, "home-more-moves");
+    assert_eq!(cards(&rt), 5, "Show more lists every decision");
+    assert!(rt.find("ask-card-review:p1:W6-approve").is_some(), "and a review is answerable in place too");
+    assert!(says(&rt, "Show fewer"));
+}
+
+#[test]
+fn the_working_count_opens_the_working_chats() {
+    if !isolated("home::the_working_count_opens_the_working_chats") {
+        return;
+    }
+    let dir = Dir::new("home-working");
+    let mut rt = opened(&dir, SIZE, true, busy());
+    assert!(says(&rt, "4 working"));
+    press(&mut rt, "home-count-working");
+    assert!(rt.state.screen == Screen::Sessions, "the count opens the chat list");
+    assert_eq!(rt.state.ov.list.status.as_deref(), Some("working"), "filtered to the working ones");
+}
+
+#[test]
+fn with_nothing_to_decide_home_says_so_and_with_no_projects_it_offers_to_add_one() {
+    if !isolated("home::with_nothing_to_decide_home_says_so_and_with_no_projects_it_offers_to_add_one") {
+        return;
+    }
+    let dir = Dir::new("home-empty");
+    let rt = opened(&dir, SIZE, true, Scene { decisions: Some(Vec::new()), ..busy() });
+    assert!(says(&rt, "Nothing needs you. 4 agents are working."));
+    assert_eq!(cards(&rt), 0);
+    assert_eq!(project_rows(&rt).len(), 5, "the projects still list below");
+    let rt = opened(&dir, SIZE, true, Scene { projects: Vec::new(), sessions: Vec::new(), ledgers: Vec::new(), decisions: Some(Vec::new()) });
+    assert!(says(&rt, "Add a project to start") && rt.find("home-add-project").is_some());
+    assert!(says(&rt, "Nothing needs you."));
+}
+
+fn snap(rt: &mut Runtime<App>, size: (f32, f32), path: &std::path::Path) {
+    let gpu = rune::render::Gpu::headless();
+    let mut renderer = rune::render::Renderer::new(&gpu.device, rune::render::OFFSCREEN_FORMAT);
+    let target = rune::render::Offscreen::new(&gpu.device, size.0 as u32, size.1 as u32);
+    rt.frame(DT);
+    renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, rt);
+    rune::render::write_png(path, size.0 as u32, size.1 as u32, &target.read(&gpu.device)).unwrap();
+}
+
+#[test]
+fn shot() {
+    let Some(out) = std::env::var_os("AGENTHAIL_SHOT_DIR") else { return };
+    if !isolated("home::shot") {
+        return;
+    }
+    let out = std::path::PathBuf::from(out);
+    let dir = Dir::new("home-shot");
+    for (name, dark) in [("dark", true), ("light", false)] {
+        for size in [(1440.0, 900.0), (1100.0, 800.0)] {
+            let tag = format!("{name}-{}", size.0 as u32);
+            let mut rt = opened(&dir, size, dark, busy());
+            snap(&mut rt, size, &out.join(format!("home-busy-{tag}.png")));
+            let tall = (size.0, 2200.0);
+            let mut rt = opened(&dir, tall, dark, busy());
+            press(&mut rt, "home-quiet");
+            snap(&mut rt, tall, &out.join(format!("home-busy-full-{tag}.png")));
+            let mut rt = opened(&dir, size, dark, Scene { decisions: Some(Vec::new()), ..busy() });
+            snap(&mut rt, size, &out.join(format!("home-nothing-{tag}.png")));
+            let mut rt = opened(&dir, size, dark, Scene { projects: Vec::new(), sessions: Vec::new(), ledgers: Vec::new(), decisions: Some(Vec::new()) });
+            snap(&mut rt, size, &out.join(format!("home-no-projects-{tag}.png")));
+            let mut rt = opened(&dir, size, dark, Scene { decisions: None, ..busy() });
+            rt.update(|s, _| {
+                s.fixtures = None;
+                s.client = Some(super::answering("{}"));
+            });
+            for _ in 0..3 {
+                rt.frame(DT);
+            }
+            snap(&mut rt, size, &out.join(format!("home-loading-{tag}.png")));
+        }
+    }
+}

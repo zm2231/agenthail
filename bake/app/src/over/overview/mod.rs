@@ -1,6 +1,6 @@
 pub mod catchup;
 mod lanes;
-mod parts;
+pub(crate) mod parts;
 mod side;
 
 use rune::{Cx, El, ScrollSpec, Tx, col, row};
@@ -32,7 +32,7 @@ fn as_of(s: &App) -> Option<String> {
     Some(format!("as of {}", crate::ui::background::clock().show(local.hour(), local.minute())))
 }
 
-fn working(s: &App, p: &Project) -> usize {
+pub(crate) fn working(s: &App, p: &Project) -> usize {
     let lead = p.lead.as_deref().and_then(|id| s.ov.d.session(id)).filter(|x| feed::derive::sessions::live(x, &s.ov.needs));
     s.ov.d.agents(p, &s.ov.needs).iter().filter(|(_, st)| *st == Standing::Working).count() + usize::from(lead.is_some())
 }
@@ -110,7 +110,7 @@ fn header(s: &App, p: &Project, archived: bool, needs: usize, k: &Kit) -> El {
         .child(sentence(s, p, needs, k).pl(24.0 + space::S12))
 }
 
-fn need_card(n: &Need, k: &Kit) -> El {
+pub(crate) fn need_card(n: &Need, k: &Kit) -> El {
     let t = n.target.clone();
     let about = col()
         .grow(1.0)
@@ -148,7 +148,8 @@ fn decisions(s: &App, key: &str, k: &Kit, main_kit: &Kit) -> Option<El> {
         });
     }
     if capped.hidden > 0 {
-        c = c.child(parts::text_button(&format!("All {total} decisions →"), "decisions-all".into(), k).on_press(|s: &mut App| crate::over::go(s, crate::Screen::Now)));
+        let key = key.to_string();
+        c = c.child(parts::text_button(&format!("All {total} decisions →"), "decisions-all".into(), k).on_press(move |s: &mut App| crate::over::go(s, crate::Screen::Decisions(key.clone()))));
     }
     Some(c)
 }

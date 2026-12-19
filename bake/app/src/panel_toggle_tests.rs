@@ -11,7 +11,7 @@ fn press(rt: &mut Runtime<App>, key: &str) {
 }
 
 fn open(rt: &Runtime<App>) -> bool {
-    if rt.state.screen == Screen::Now { rt.state.ov.now_rail.is_open() } else { rt.state.ov.inspector.is_open() }
+    rt.state.ov.inspector.is_open()
 }
 
 fn shown(rt: &Runtime<App>, key: &str) -> bool {
@@ -24,7 +24,7 @@ fn every_screen_with_a_side_panel_has_a_toolbar_button_and_shortcut_to_hide_and_
         return;
     }
     let dir = Dir::new("panel-toggle");
-    for (screen, content) in [("lead", Some("work-panel")), ("session", None), ("now", Some("now-rail"))] {
+    for (screen, content) in [("lead", Some("work-panel")), ("session", None)] {
         let mut rt = super::text_scale::laid_out(1.0, screen, &dir);
         assert!(open(&rt), "{screen} opens with its panel shown");
         assert!(rt.find("inspector-toggle").is_some(), "{screen} has the panel button in its toolbar");
@@ -43,8 +43,7 @@ fn every_screen_with_a_side_panel_has_a_toolbar_button_and_shortcut_to_hide_and_
         assert!(!open(&rt), "the shortcut hides the panel on {screen}");
         rt.update(|s, tx| crate::ui::keys::run(s, crate::ui::keys::Act::ToggleInspector, tx));
         assert!(open(&rt), "the shortcut shows the panel again on {screen}");
-        let side = rt.state.screen == Screen::Now;
-        let sidebar_open = |rt: &Runtime<App>| if side { rt.state.ov.now_side.is_open() } else { rt.state.ov.sidebar.is_open() };
+        let sidebar_open = |rt: &Runtime<App>| rt.state.ov.sidebar.is_open();
         assert!(sidebar_open(&rt), "{screen} opens with its sidebar shown");
         press(&mut rt, "sidebar-toggle");
         assert!(!sidebar_open(&rt), "the sidebar button hides the sidebar on {screen}");
@@ -68,13 +67,11 @@ fn screens_without_a_panel_have_no_panel_button() {
     let rt = super::text_scale::laid_out(1.0, "work", &dir);
     assert!(rt.find("inspector-toggle").is_none(), "a work item keeps its side column in the page, with no panel button");
     assert!(rt.find("work-side").is_some(), "the work item's side column is on the page");
-    let mut rt = super::text_scale::laid_out(1.0, "brief", &dir);
-    assert!(rt.find("inspector-toggle").is_none(), "the Now brief has no panel button");
-    rt.update(|s, _| s.ov.now_brief = false);
-    for _ in 0..4 {
-        rt.frame(DT);
-    }
-    assert!(rt.find("inspector-toggle").is_some(), "the Now panes have the panel button");
+    let mut rt = super::text_scale::laid_out(1.0, "now", &dir);
+    assert!(rt.find("inspector-toggle").is_none(), "Home has no panel button");
+    assert!(rt.find("sidebar-toggle").is_some(), "Home keeps the sidebar button");
+    press(&mut rt, "sidebar-toggle");
+    assert!(!rt.state.ov.sidebar.is_open(), "and it hides the sidebar on Home");
 }
 
 #[test]

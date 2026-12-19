@@ -4,6 +4,7 @@ pub mod decisions_page;
 pub mod earlier;
 pub mod extension_sheets;
 pub mod extensions;
+pub mod home;
 pub mod inbox;
 pub mod jump;
 pub mod lanes;
@@ -12,7 +13,6 @@ pub mod listing;
 pub mod nav;
 pub mod worktrees;
 pub(crate) mod need_acts;
-mod now;
 pub mod overview;
 pub mod panel;
 pub(crate) mod project;
@@ -48,11 +48,6 @@ pub struct Over {
     pub hands_on: Vec<String>,
     pub history: nav::History,
     pub walking: bool,
-    pub now_brief: bool,
-    pub now_side: PaneState,
-    pub now_rail: PaneState,
-    pub now_centre_hidden: bool,
-    pub now_focus: Option<(usize, [bool; 3])>,
     pub boards: HashMap<String, bool>,
     pub lanes: Option<lanes::Lanes>,
     pub looked_now: Option<String>,
@@ -98,11 +93,6 @@ impl Over {
             d,
             history: nav::History::default(),
             walking: false,
-            now_brief: false,
-            now_side: PaneState::new(300.0).range(200.0, 480.0),
-            now_rail: PaneState::new(340.0).range(260.0, 520.0),
-            now_centre_hidden: false,
-            now_focus: None,
             boards: HashMap::new(),
             lanes: None,
             looked_now: None,
@@ -566,8 +556,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, layer: &mut Vec<El>, main_kit: &Kit) -> E
         return lanes::view(s, cx, l, main_kit);
     }
     match &s.screen {
-        Screen::Now if s.ov.now_brief => now::brief(s, cx, layer, main_kit),
-        Screen::Now => now::panes(s, cx, layer, main_kit),
+        Screen::Now => home::page(s, cx, main_kit),
         Screen::Project(key) if layout::board_for(s, key) => overview::page(s, cx, key, main_kit),
         Screen::Project(key) => project::lead(s, cx, key, layer, main_kit),
         Screen::Decisions(key) => decisions_page::view(s, cx, key, main_kit),
@@ -674,22 +663,10 @@ fn ordinary(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if ev.mods.cmd && ev.mods.alt {
         let base = tx.key_base().map(|c| c.to_ascii_lowercase());
-        match (&s.screen, base) {
-            (Screen::Now, Some(c @ ('1' | '2' | '3'))) => {
-                let i = c as usize - '1' as usize;
-                if ev.mods.shift { layout::focus_pane(s, i) } else { layout::toggle_pane(s, i) }
-                return true;
-            }
-            (Screen::Now, Some('b')) => {
-                s.ov.now_brief = !s.ov.now_brief;
-                return true;
-            }
-            (Screen::Project(key), Some('b')) => {
-                let key = key.clone();
-                layout::toggle_board(s, &key);
-                return true;
-            }
-            _ => {}
+        if let (Screen::Project(key), Some('b')) = (&s.screen, base) {
+            let key = key.clone();
+            layout::toggle_board(s, &key);
+            return true;
         }
     }
     if ev.is_command('s') && ev.mods.shift {
@@ -734,11 +711,7 @@ fn ordinary(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     if shell::is_sidebar_toggle(ev) {
-        if s.screen == Screen::Now && !s.ov.now_brief {
-            layout::toggle_pane(s, 0);
-        } else {
-            s.ov.sidebar.toggle();
-        }
+        s.ov.sidebar.toggle();
         return true;
     }
     if s.composer.focused {
@@ -746,9 +719,6 @@ fn ordinary(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     match &ev.key {
         Key::Escape => {
-            if s.screen == Screen::Now && !s.ov.now_brief && layout::restore(s) {
-                return true;
-            }
             nav::back(s);
             true
         }
@@ -762,10 +732,6 @@ fn ordinary(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 true
             }
             "v" => match s.screen.clone() {
-                Screen::Now => {
-                    s.ov.now_brief = !s.ov.now_brief;
-                    true
-                }
                 Screen::Project(key) => {
                     layout::toggle_board(s, &key);
                     true
@@ -783,21 +749,6 @@ fn ordinary(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             }
             _ => false,
         },
-        Key::Enter if s.screen == Screen::Now && ev.mods.shift => inbox::accept_first(s),
-        Key::Enter if s.screen == Screen::Now => {
-            if let Some(t) = s.ov.needs.get(s.ov.need_ix).map(|n| n.target.clone()) {
-                open_target(s, &t);
-            }
-            true
-        }
-        Key::Down if s.screen == Screen::Now => {
-            s.ov.need_ix = (s.ov.need_ix + 1).min(s.ov.needs.len().saturating_sub(1));
-            true
-        }
-        Key::Up if s.screen == Screen::Now => {
-            s.ov.need_ix = s.ov.need_ix.saturating_sub(1);
-            true
-        }
         _ => false,
     }
 }

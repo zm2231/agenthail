@@ -152,10 +152,6 @@ fn arrow(icon: &'static rune::Icon, label: &str, command: &str, enabled: bool) -
 const ARROW_GAP: f32 = 2.0;
 pub const GAP: f32 = 12.0;
 
-pub fn shown(s: &App) -> (bool, bool, u64) {
-    (can_back(s), can_forward(s), bindings::generation())
-}
-
 const MEASURED: &str = "nav-arrows-width";
 
 pub fn width(s: &App) -> f32 {

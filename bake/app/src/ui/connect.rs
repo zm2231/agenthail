@@ -286,6 +286,10 @@ fn drawn(s: &App) -> bool {
     s.snapshots > 0 || s.ov.live.reads() > 0 || s.ov.live.kept()
 }
 
+pub(crate) fn catalog_shown(s: &App) -> bool {
+    drawn(s) || s.fixtures.is_some()
+}
+
 fn kept_for(s: &App) -> Option<Duration> {
     if !s.ov.live.kept() {
         return None;
@@ -296,7 +300,7 @@ fn kept_for(s: &App) -> Option<Duration> {
 
 pub fn screen(s: &App, cx: &mut Cx<App>, chrome: &KitTheme) -> Option<El> {
     let k = cx.kit();
-    if drawn(s) || s.fixtures.is_some() {
+    if catalog_shown(s) {
         return None;
     }
     let problem = s.link.problem.as_ref()?;

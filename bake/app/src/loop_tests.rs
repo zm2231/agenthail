@@ -66,6 +66,8 @@ mod draft_import;
 mod panel_toggle;
 #[path = "lanes_tests.rs"]
 mod lanes;
+#[path = "home_tests.rs"]
+mod home;
 #[path = "panel_tabs_tests.rs"]
 mod panel_tabs;
 #[cfg(feature = "frame-profile")]

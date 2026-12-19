@@ -74,17 +74,16 @@ pub(super) fn x<'a>(s: &'a mut App, id: &str) -> &'a mut Session {
     feed::shared::own(&mut s.ov.d.sessions).iter_mut().find(|x| x.id == id).unwrap()
 }
 
+fn said(rt: &Runtime<App>) -> Vec<String> {
+    rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect()
+}
+
 fn shown(rt: &Runtime<App>, key: &str) {
     assert!(rt.presented(key).is_some(), "{key} is on screen");
 }
 
-pub(super) fn now(rt: &mut Runtime<App>, brief: bool) {
-    rt.update(|s, _| {
-        crate::over::go(s, Screen::Now);
-        s.ov.now_brief = brief;
-        crate::over::layout::set_collapsed(s, [false, false, false]);
-        s.ov.hands_on = vec!["a".into(), "c".into()];
-    });
+pub(super) fn home(rt: &mut Runtime<App>) {
+    rt.update(|s, _| crate::over::go(s, Screen::Now));
     settle(rt);
 }
 
@@ -97,18 +96,19 @@ fn board(rt: &mut Runtime<App>) {
 }
 
 #[test]
-fn a_work_change_rebuilds_only_its_digest_line() {
-    if !isolated("rows_memo_lines::a_work_change_rebuilds_only_its_digest_line") {
+fn a_work_change_rebuilds_only_its_project_row_on_home() {
+    if !isolated("rows_memo_lines::a_work_change_rebuilds_only_its_project_row_on_home") {
         return;
     }
     let dir = Dir::new("rows-digest");
     let mut rt = world(&dir);
-    now(&mut rt, false);
-    let line = |id: &str| format!("d-p1-Shipped-w:p1|{id}");
-    shown(&rt, &line("W1"));
-    shown(&rt, &line("W2"));
-    assert_eq!(rebuilt(&mut rt, "d-", |_| {}), Vec::<String>::new(), "nothing changed");
-    assert_eq!(rebuilt(&mut rt, "d-", |s| work(s, "W2").text = "Check the import again".into()), [line("W2")], "its text");
+    home(&mut rt);
+    shown(&rt, "home-project-p1");
+    shown(&rt, "home-project-p2");
+    assert_eq!(rebuilt(&mut rt, "home-project-", |_| {}), Vec::<String>::new(), "nothing changed");
+    assert_eq!(rebuilt(&mut rt, "home-project-", |s| work(s, "W2").text = "Check the import again".into()), ["home-project-p1"], "a shipped title in its digest line");
+    assert!(said(&rt).iter().any(|t| t.contains("Check the import again")), "the new title shows: {:?}", said(&rt));
+    assert_eq!(rebuilt(&mut rt, "home-project-", |s| work(s, "W3").text = "Fix the menu again".into()), Vec::<String>::new(), "a third shipped item, past the two the row shows");
 }
 
 #[test]
@@ -127,32 +127,15 @@ fn a_work_change_rebuilds_only_its_catch_up_line() {
 }
 
 #[test]
-fn a_busy_change_rebuilds_only_its_project_chip() {
-    if !isolated("rows_memo_lines::a_busy_change_rebuilds_only_its_project_chip") {
+fn a_busy_change_rebuilds_only_its_project_row_on_home() {
+    if !isolated("rows_memo_lines::a_busy_change_rebuilds_only_its_project_row_on_home") {
         return;
     }
     let dir = Dir::new("rows-chips");
     let mut rt = world(&dir);
-    now(&mut rt, false);
-    shown(&rt, "chip-p1");
-    shown(&rt, "chip-p2");
-    assert_eq!(rebuilt(&mut rt, "chip-", |_| {}), Vec::<String>::new(), "nothing changed");
-    assert_eq!(rebuilt(&mut rt, "chip-", |s| x(s, "c").status = "busy".into()), ["chip-p1"], "its count");
-}
-
-#[test]
-fn a_session_change_rebuilds_only_its_strip_tab() {
-    if !isolated("rows_memo_lines::a_session_change_rebuilds_only_its_strip_tab") {
-        return;
-    }
-    let dir = Dir::new("rows-tabs");
-    let mut rt = world(&dir);
-    now(&mut rt, true);
-    shown(&rt, "tab-a");
-    shown(&rt, "tab-c");
-    assert_eq!(rebuilt(&mut rt, "tab-", |_| {}), Vec::<String>::new(), "nothing changed");
-    assert_eq!(rebuilt(&mut rt, "tab-", |s| x(s, "c").status = "busy".into()), ["tab-c"], "busy");
-    assert_eq!(rebuilt(&mut rt, "tab-", |s| x(s, "a").project.as_mut().unwrap().display_name = "Renamed".into()), ["tab-a"], "its project");
+    home(&mut rt);
+    assert_eq!(rebuilt(&mut rt, "home-project-", |s| x(s, "c").status = "busy".into()), ["home-project-p1"], "its working count");
+    assert_eq!(rebuilt(&mut rt, "home-project-", |s| s.ov.d.projects[1].name = "Beta renamed".into()), ["home-project-p2"], "its name");
 }
 
 #[test]
@@ -196,30 +179,34 @@ fn a_worktree_change_rebuilds_only_its_worktree_row() {
 }
 
 #[test]
-fn digest_lines_follow_the_minute_and_the_last_look_without_a_poll() {
-    if !isolated("rows_memo_lines::digest_lines_follow_the_minute_and_the_last_look_without_a_poll") {
+fn project_rows_follow_the_minute_and_the_projects_last_look_without_a_poll() {
+    if !isolated("rows_memo_lines::project_rows_follow_the_minute_and_the_projects_last_look_without_a_poll") {
         return;
     }
     let dir = Dir::new("rows-digest-minute");
     let mut rt = world(&dir);
-    now(&mut rt, false);
-    let line = |id: &str| format!("d-p1-Shipped-w:p1|{id}");
-    assert_eq!(rt.state.ov.d.ago("2026-11-27T09:50:00Z"), "10m");
-    let ticked = rebuilt(&mut rt, "d-", |s| s.outbox.send(Bg::Snapshot("2026-11-27T10:01:00Z".into(), EPOCH.into(), 2, people(), None)).unwrap());
+    home(&mut rt);
+    assert!(said(&rt).iter().any(|t| t == "shipped 10m ago"), "{:?}", said(&rt));
+    let ticked = rebuilt(&mut rt, "home-project-", |s| s.outbox.send(Bg::Snapshot("2026-11-27T10:01:00Z".into(), EPOCH.into(), 2, people(), None)).unwrap());
     assert_eq!(rt.state.ov.d.ago("2026-11-27T09:50:00Z"), "11m", "a snapshot in the next minute moves the clock");
-    assert_eq!(ticked, [line("W1"), line("W2")], "every shown age moves on");
-    rt.update(|s, _| s.ov.looked_now = Some("2026-11-27T09:45:00Z".into()));
+    assert!(ticked.contains(&"home-project-p1".to_string()) && said(&rt).iter().any(|t| t == "shipped 11m ago"), "the shipped age moves on: {ticked:?}");
+    let import = |rt: &Runtime<App>| said(rt).iter().any(|t| t.contains("Check the import"));
+    assert!(import(&rt), "both shipped items show before a look");
+    rt.update(|s, _| {
+        s.ov.looked.insert("p1".into(), "2026-11-27T09:45:00Z".into());
+    });
     settle(&mut rt);
-    shown(&rt, &line("W1"));
-    assert!(rt.presented(&line("W2")).is_none(), "a line from before the last look leaves Since you left");
-    rt.update(|s, _| s.ov.looked_now = None);
+    assert!(!import(&rt), "an item shipped before the project's last look leaves its row, as on the project page");
+    rt.update(|s, _| {
+        s.ov.looked.remove("p1");
+    });
     settle(&mut rt);
-    shown(&rt, &line("W2"));
+    assert!(import(&rt));
 }
 
 #[test]
-fn a_review_need_rebuilds_when_its_review_changes_and_acts_on_the_review_it_showed() {
-    if !isolated("rows_memo_lines::a_review_need_rebuilds_when_its_review_changes_and_acts_on_the_review_it_showed") {
+fn a_review_on_home_acts_on_the_review_it_showed() {
+    if !isolated("rows_memo_lines::a_review_on_home_acts_on_the_review_it_showed") {
         return;
     }
     use crate::over::{Group, Need, NeedKind, Target};
@@ -239,31 +226,13 @@ fn a_review_need_rebuilds_when_its_review_changes_and_acts_on_the_review_it_show
         s.ov.needs = vec![need(NeedKind::Approval, "W2", "Approve the import"), need(NeedKind::Check, "W1", "Check the export"), need(NeedKind::CiFailing, "W3", "Fix the menu build")];
         listed(s, review("2026-11-27T09:00:00Z"));
     });
-    now(&mut rt, false);
-    let row = "need-w:p1|W1".to_string();
-    shown(&rt, &row);
-    shown(&rt, "need-row-review:p1:W1-approve");
+    home(&mut rt);
+    let approve = format!("ask-card-{}-approve", review("").id());
+    shown(&rt, &approve);
     let id = review("").id();
-    assert_eq!(rebuilt(&mut rt, "need-", |_| {}), Vec::<String>::new(), "nothing changed");
-    assert_eq!(rebuilt(&mut rt, "need-", |s| { s.ov.inbox.acting.insert(id.clone()); }), [row.as_str()], "sending");
-    assert_eq!(rebuilt(&mut rt, "need-", |s| { s.ov.inbox.acting.clear(); }), [row.as_str()], "sent");
-    let hold = review("2026-11-27T09:00:00Z").hold_key();
-    assert_eq!(rebuilt(&mut rt, "need-", |s| { s.ov.inbox.unconfirmed.insert(hold.clone()); }), [row.as_str()], "not confirmed");
-    assert_eq!(rebuilt(&mut rt, "need-", |s| { s.ov.inbox.unconfirmed.clear(); }), [row.as_str()], "confirmed");
-    assert_eq!(rebuilt(&mut rt, "need-", |s| { s.ov.inbox.notes.insert(id.clone(), (hold.clone(), "Try again".into())); }), [row.as_str()], "a note on it");
-    assert_eq!(rebuilt(&mut rt, "need-", |s| listed(s, review("2026-11-27T09:30:00Z"))), [row.as_str()], "a resubmitted review no longer holds the note");
-    assert_eq!(rebuilt(&mut rt, "need-", |s| s.ov.inbox.inbox = None), [row.as_str()], "no review listed");
-    let pr = "need-w:p1|W3".to_string();
-    let failing = |s: &mut App| {
-        let id = work(s, "W3").id.clone();
-        let failing: feed::catalog::Pr = serde_json::from_value(json!({"number": 7, "url": "https://github.com/o/r/pull/7", "item": id, "itemLedger": "p1", "state": "open", "checks": "failing"})).unwrap();
-        std::sync::Arc::make_mut(&mut s.ov.d.sessions)[0].prs.push(failing);
-    };
-    assert_eq!(rebuilt(&mut rt, "need-", failing), [pr], "the pull request a failing build opens");
-
     rt.update(|s, _| listed(s, review("2026-11-27T09:40:00Z")));
     settle(&mut rt);
-    let (x, y) = rt.find("need-row-review:p1:W1-approve").expect("approve is on screen");
+    let (x, y) = rt.find(&approve).expect("approve is on screen");
     rt.update(|s, _| {
         s.ov.inbox.notes.clear();
         s.ov.inbox.inbox = Some(Inbox { decisions: vec![review("2026-11-27T09:45:00Z")], ..Default::default() });
@@ -272,13 +241,11 @@ fn a_review_need_rebuilds_when_its_review_changes_and_acts_on_the_review_it_show
     rt.pointer_up(x, y);
     rt.frame(DT);
     assert!(!rt.state.ov.inbox.notes.contains_key(&id) &&rt.state.ov.inbox.acting.is_empty(), "approve on the review it showed sends nothing once a resubmission is listed, so the new submit isn't approved unseen");
-    settle(&mut rt);
-    assert_eq!(rebuilt(&mut rt, "need-", |s| listed(s, review("2026-11-27T09:50:00Z"))), [row.as_str()], "a resubmission rebuilds the row its buttons act on");
 }
 
 #[test]
-fn a_listed_review_offers_approve_on_now_as_in_decisions_before_its_item_loads() {
-    if !isolated("rows_memo_lines::a_listed_review_offers_approve_on_now_as_in_decisions_before_its_item_loads") {
+fn a_listed_review_offers_approve_on_home_as_in_decisions_before_its_item_loads() {
+    if !isolated("rows_memo_lines::a_listed_review_offers_approve_on_home_as_in_decisions_before_its_item_loads") {
         return;
     }
     use crate::over::{Group, Need, NeedKind, Target};
@@ -291,15 +258,15 @@ fn a_listed_review_offers_approve_on_now_as_in_decisions_before_its_item_loads()
         s.ov.needs = vec![Need { kind: NeedKind::Check, group: Group::Waiting, project: "Alpha".into(), project_key: "p1".into(), title: "Filed by a worker".into(), who: "a".into(), at: review.since.clone(), target: Target::Work(key.clone()), host: String::new(), label: Some("W9".into()), questions: 0 }];
         s.ov.inbox.inbox = Some(Inbox { decisions: vec![review.clone()], ..Default::default() });
     });
-    now(&mut rt, false);
+    home(&mut rt);
     assert!(!rt.state.ov.d.work.contains_key(&key), "the item itself isn't loaded");
-    assert!(rt.presented(&format!("decision-{}", review.id())).is_none(), "Decisions doesn't list it a second time");
-    shown(&rt, "need-focus-review:p1:W9-approve");
-    let (x, y) = rt.find("need-focus-review:p1:W9-approve").expect("approve is on Now");
+    assert_eq!(rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref() == Some(format!("ask-card-{}", review.id()).as_str())).count(), 1, "the review shows once");
+    shown(&rt, "ask-card-review:p1:W9-approve");
+    let (x, y) = rt.find("ask-card-review:p1:W9-approve").expect("approve is on Home");
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(DT);
-    assert_eq!(rt.state.ov.inbox.notes.get(&review.id()).map(|(_, n)| n.as_str()), Some("Fixture mode: not sent"), "approve on Now acts on the listed review, as Decisions does");
+    assert_eq!(rt.state.ov.inbox.notes.get(&review.id()).map(|(_, n)| n.as_str()), Some("Fixture mode: not sent"), "approve on Home acts on the listed review, as Decisions does");
 
     let unnumbered = Decision { submit: None, ..review.clone() };
     rt.update(|s, _| {
@@ -307,13 +274,13 @@ fn a_listed_review_offers_approve_on_now_as_in_decisions_before_its_item_loads()
         s.ov.inbox.inbox = Some(Inbox { decisions: vec![unnumbered.clone()], ..Default::default() });
     });
     settle(&mut rt);
-    let (x, y) = rt.find("need-focus-review:p1:W9-approve").expect("approve stays on Now");
+    let (x, y) = rt.find("ask-card-review:p1:W9-approve").expect("approve stays on Home");
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(DT);
     assert!(rt.state.ov.inbox.notes.is_empty(), "with no submit number neither card can tell which submission it would approve");
     let said: Vec<String> = rt.elements().iter().filter(|e| !e.exiting).filter_map(|e| e.text.clone()).collect();
-    assert_eq!(said.iter().filter(|t| **t == feed::review::needs_newer_note()).count(), 1, "Now says why, once: {said:?}");
+    assert_eq!(said.iter().filter(|t| **t == feed::review::needs_newer_note()).count(), 1, "Home says why, once: {said:?}");
 }
 
 #[test]
@@ -334,7 +301,7 @@ fn a_review_with_no_submit_number_cant_be_decided_even_with_its_item_loaded() {
         s.ov.needs = vec![Need { kind: NeedKind::Check, group: Group::Waiting, project: "Alpha".into(), project_key: "p1".into(), title: "Wire the export".into(), who: "a".into(), at: review.since.clone(), target: Target::Work(key.clone()), host: String::new(), label: Some("W1".into()), questions: 0 }];
         s.ov.inbox.inbox = Some(Inbox { decisions: vec![Decision { submit: Some(1), ..review.clone() }], ..Default::default() });
     });
-    now(&mut rt, false);
+    home(&mut rt);
     let numbered = Decision { submit: Some(1), ..review.clone() };
     rt.update(|s, _| crate::over::inbox::ask_changes(s, &numbered));
     rt.update(|s, _| s.ov.inbox.note.as_mut().expect("a numbered review opens its changes dialog").text = rune::TextEdit::new("Say why a write failed"));
@@ -348,7 +315,7 @@ fn a_review_with_no_submit_number_cant_be_decided_even_with_its_item_loaded() {
     settle(&mut rt);
     assert!(crate::over::inbox::note_outdated(&rt.state.ov.inbox, rt.state.ov.inbox.note.as_ref().unwrap()), "the open note's review is listed without a number");
     let said: Vec<String> = rt.elements().iter().filter(|e| !e.exiting).filter_map(|e| e.text.clone()).collect();
-    assert_eq!(said.iter().filter(|t| **t == feed::review::needs_newer_note()).count(), 2, "the open dialog says to update, as Now does: {said:?}");
+    assert_eq!(said.iter().filter(|t| **t == feed::review::needs_newer_note()).count(), 2, "the open dialog says to update, as Home does: {said:?}");
     assert_eq!(send(&rt), Some(false), "and its send button is disabled");
     rt.update(|s, _| s.ov.inbox.note = None);
     rt.update(|s, _| crate::over::inbox::review(s, &numbered, feed::review::Verdict::Approve, ""));
@@ -357,7 +324,7 @@ fn a_review_with_no_submit_number_cant_be_decided_even_with_its_item_loaded() {
     assert!(rt.state.ov.inbox.note.is_none(), "nor does a changes dialog open");
     settle(&mut rt);
     assert!(feed::review::current(&review, &rt.state.ov.d.work[&key]), "the loaded item matches the listing");
-    let button = "need-focus-review:p1:W1-approve";
+    let button = "ask-card-review:p1:W1-approve";
     let (x, y) = rt.find(button).unwrap_or_else(|| panic!("{button} is on screen"));
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
@@ -366,7 +333,7 @@ fn a_review_with_no_submit_number_cant_be_decided_even_with_its_item_loaded() {
     rt.update(|s, _| crate::over::inbox::ask_changes(s, &review));
     assert!(rt.state.ov.inbox.notes.get(&review.id()).is_some_and(|(_, n)| n != "Fixture mode: not sent") && rt.state.ov.inbox.note.is_none(), "nothing is approved or sent back without a submit number");
     let said: Vec<String> = rt.elements().iter().filter(|e| !e.exiting).filter_map(|e| e.text.clone()).collect();
-    assert_eq!(said.iter().filter(|t| **t == feed::review::needs_newer_note()).count(), 1, "Now says to update, over an older error: {said:?}");
+    assert_eq!(said.iter().filter(|t| **t == feed::review::needs_newer_note()).count(), 1, "Home says to update, over an older error: {said:?}");
     rt.update(|s, _| crate::over::go(s, Screen::Work(key.clone())));
     settle(&mut rt);
     let said: Vec<String> = rt.elements().iter().filter(|e| !e.exiting).filter_map(|e| e.text.clone()).collect();
@@ -375,59 +342,8 @@ fn a_review_with_no_submit_number_cant_be_decided_even_with_its_item_loaded() {
 
 
 #[test]
-fn a_decision_change_rebuilds_only_its_line_on_now() {
-    if !isolated("rows_memo_lines::a_decision_change_rebuilds_only_its_line_on_now") {
-        return;
-    }
-    use feed::decisions::{Decision, Inbox, LeadHandled};
-    let dir = Dir::new("rows-decisions");
-    let mut rt = world(&dir);
-    let review = |item: &str| Decision { group: "review".into(), key: format!("review:p1:{item}"), work_item: item.into(), ledger_key: "p1".into(), session_id: "a".into(), project_id: "p1".into(), since: "2026-11-27T09:00:00Z".into(), submit: Some(1), ..Default::default() };
-    let waiting = Decision { group: "waiting".into(), kind: "turn".into(), session_id: "c".into(), project_id: "p1".into(), reason: "Which branch?".into(), since: "2026-11-27T09:10:00Z".into(), ..Default::default() };
-    let lead = |item: &str| LeadHandled { session_id: "b".into(), held_by: "a".into(), reason: "Checking it first".into(), work_item: item.into(), ledger_key: "p1".into(), ..Default::default() };
-    rt.update(|s, _| s.ov.inbox.inbox = Some(Inbox { decisions: vec![review("W1"), review("W2"), waiting.clone()], lead_handling: vec![lead("W3"), lead("W4")], read: vec![String::new()], decided: vec![String::new()], ..Default::default() }));
-    crate::rebuild(&mut rt.state);
-    now(&mut rt, true);
-    let line = |rt: &Runtime<App>, d: &Decision| {
-        let s = &rt.state;
-        s.ov.needs.iter().find(|n| crate::over::need_acts::backing(s, n).is_some_and(|b| b.id() == d.id())).map_or_else(|| format!("decision-{}", d.id()), |n| format!("need-{}", crate::over::rows::target_id(&n.target)))
-    };
-    let [w1, w2, wait] = [review("W1"), review("W2"), waiting.clone()].map(|d| line(&rt, &d));
-    for key in [&w1, &w2, &wait] {
-        shown(&rt, key);
-    }
-    let built = |rt: &mut Runtime<App>, change: &dyn Fn(&mut App)| {
-        let mut ids: Vec<String> = rebuilt(rt, "", change).into_iter().filter(|id| id.starts_with("decision-") || id.starts_with("lead-handled-") || id.starts_with("need-") && !id.starts_with("need-group") && !id.starts_with("need-new")).collect();
-        ids.sort();
-        ids
-    };
-    assert_eq!(built(&mut rt, &|_| {}), Vec::<String>::new(), "nothing changed");
-    assert_eq!(built(&mut rt, &|s| s.ov.inbox.inbox.as_mut().unwrap().decisions[1].work_title = "Check the import again".into()), [w2.as_str()], "its title");
-    assert_eq!(built(&mut rt, &|s| s.ov.inbox.inbox.as_mut().unwrap().decisions[2].reason = "Which branch, again?".into()), [wait.as_str()], "its reason");
-    assert_eq!(built(&mut rt, &|s| { s.ov.inbox.acting.insert(review("W1").id()); }), [w1.as_str()], "sending");
-    assert_eq!(built(&mut rt, &|s| { let hold = s.ov.inbox.inbox.as_ref().unwrap().decisions[2].hold_key(); s.ov.inbox.unconfirmed.insert(hold); }), [wait.as_str()], "not confirmed");
-    assert_eq!(built(&mut rt, &|s| { s.ov.inbox.notes.insert(review("W2").id(), (review("W2").hold_key(), "Not sent".into())); }), [w2.as_str()], "a note on it");
-    let renamed = |s: &mut App| {
-        let mut all = people();
-        all[2].name = "Charlie renamed".into();
-        s.outbox.send(Bg::Snapshot("2026-11-27T10:00:00Z".into(), EPOCH.into(), 2, all, None)).unwrap();
-    };
-    assert_eq!(built(&mut rt, &renamed), [wait.as_str()], "who it waits on");
-    let mut all: Vec<String> = [&wait, &w1, &w2].into_iter().filter(|k| k.starts_with("decision-")).cloned().collect();
-    all.sort();
-    assert_eq!(built(&mut rt, &|s| s.ov.d.projects.iter_mut().for_each(|p| p.name = "Renamed".into())), all, "its project, for the lines that read it from the project; a need takes it when needs are derived again");
-    rt.update(|s, _| s.ov.inbox.inbox.as_mut().unwrap().decisions.insert(0, review("W0")));
-    settle(&mut rt);
-    let w0 = line(&rt, &review("W0"));
-    rt.update(|s, _| { s.ov.inbox.inbox.as_mut().unwrap().decisions.remove(0); });
-    settle(&mut rt);
-    assert_eq!(built(&mut rt, &|s| s.ov.inbox.inbox.as_mut().unwrap().decisions.insert(0, review("W0"))), [w0], "a decision arriving above the others builds only itself");
-    assert_eq!(built(&mut rt, &|s| s.ov.inbox.inbox.as_mut().unwrap().lead_handling[0].reason = "Still checking".into()), Vec::<String>::new(), "a lead's reason, which Now doesn't show");
-}
-
-#[test]
-fn a_review_with_failing_checks_keeps_approve_and_ask_for_changes_on_now() {
-    if !isolated("rows_memo_lines::a_review_with_failing_checks_keeps_approve_and_ask_for_changes_on_now") {
+fn a_review_with_failing_checks_keeps_approve_and_ask_for_changes_on_home() {
+    if !isolated("rows_memo_lines::a_review_with_failing_checks_keeps_approve_and_ask_for_changes_on_home") {
         return;
     }
     use crate::over::{Group, Need, NeedKind, Target};
@@ -440,9 +356,9 @@ fn a_review_with_failing_checks_keeps_approve_and_ask_for_changes_on_now() {
         s.ov.needs = vec![Need { kind: NeedKind::CiFailing, group: Group::Waiting, project: "Alpha".into(), project_key: "p1".into(), title: "Checks fail".into(), who: "a".into(), at: review.since.clone(), target: Target::Work(key.clone()), host: String::new(), label: Some("W9".into()), questions: 0 }];
         s.ov.inbox.inbox = Some(Inbox { decisions: vec![review.clone()], ..Default::default() });
     });
-    now(&mut rt, false);
-    assert!(rt.presented(&format!("decision-{}", review.id())).is_none(), "the review shows once");
-    shown(&rt, "need-focus-review:p1:W9-approve");
+    home(&mut rt);
+    assert_eq!(rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref() == Some(format!("ask-card-{}", review.id()).as_str())).count(), 1, "the review shows once");
+    shown(&rt, "ask-card-review:p1:W9-approve");
     rt.update(|s, _| { s.ov.inbox.notes.insert(review.id(), (review.hold_key(), "It didn't send: the daemon timed out".into())); });
     settle(&mut rt);
     let said = rt.elements().into_iter().filter(|e| !e.exiting && e.text.as_deref() == Some("It didn't send: the daemon timed out")).count();
