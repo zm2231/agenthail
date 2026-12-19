@@ -263,10 +263,10 @@ pub fn strip_part<'a>(s: &'a App, k: &'a Kit) -> Option<Part<'a>> {
                 Look::Kind(surface) => item.avatar(crate::marks::kind(surface, k)),
                 Look::Avatar(name) => item.avatar(crate::over::ui::avatar(name, k)),
                 Look::Icon(1) => item.icon(&agenthail_ui::icons::PENCIL),
-                Look::Icon(2) => item.icon(&icons::BULLET_LIST),
+                Look::Icon(2) => item.icon(&agenthail_ui::icons::MESSAGE),
                 Look::Icon(3) => item.icon(&icons::EXTENSIONS),
                 Look::Icon(4) => item.icon(&icons::CHECKLIST),
-                Look::Icon(_) => item.icon(&icons::DOT_GRID),
+                Look::Icon(_) => item.icon(&agenthail_ui::icons::HOME),
             };
             item.status(status).marked(t.marked).decorate(move |el, _| el.on_secondary_press(move |s: &mut App, at, _: &mut Tx| s.tabs.menu = Some((id, at))))
         });
