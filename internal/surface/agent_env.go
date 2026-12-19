@@ -1,6 +1,11 @@
 package surface
 
-import "strings"
+import (
+	"os"
+	"strings"
+
+	"github.com/zm2231/agenthail/internal/buildtrack"
+)
 
 // callerIdentityVariables name the session a process's commands act for.
 // Claude and Codex set them for their own tool commands; an agent Agenthail
@@ -34,8 +39,14 @@ var CallerIdentity = []struct{ Variable, Surface string }{
 	{"CODEX_THREAD_ID", "codex"},
 }
 
-// AgentEnv returns env without the caller identity variables.
+// AgentEnv returns env without the caller identity variables, with the Rust
+// build wrapper set (buildtrack.Env).
 func AgentEnv(env []string) []string {
+	home, _ := os.UserHomeDir()
+	return buildtrack.Env(withoutCallerIdentity(env), home)
+}
+
+func withoutCallerIdentity(env []string) []string {
 	out := make([]string, 0, len(env))
 	for _, entry := range env {
 		name, _, _ := strings.Cut(entry, "=")
@@ -54,10 +65,12 @@ func AgentEnv(env []string) []string {
 // variables even when another process, such as a tmux server started
 // earlier, supplies its environment.
 func AgentEnvArgv(argv []string) []string {
-	args := make([]string, 0, 1+2*len(callerIdentityVariables)+len(argv))
+	args := make([]string, 0, 5+2*len(callerIdentityVariables)+len(argv))
 	args = append(args, "env")
 	for _, variable := range callerIdentityVariables {
 		args = append(args, "-u", variable)
 	}
+	home, _ := os.UserHomeDir()
+	args = append(args, buildtrack.EnvArgs(os.Environ(), home)...)
 	return append(args, argv...)
 }
