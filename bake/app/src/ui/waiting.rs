@@ -31,6 +31,13 @@ impl Route {
             Route::Decision(d) => crate::over::inbox::answer(s, d, request, response),
         }
     }
+
+    fn sending(&self, s: &App, request: &str) -> bool {
+        match self {
+            Route::Session(_) => s.answering.as_deref() == Some(request),
+            Route::Decision(d) => s.ov.inbox.acting.contains(&d.id()),
+        }
+    }
 }
 
 pub(crate) struct Choice {
@@ -279,7 +286,7 @@ fn compound_el(s: &App, request: &OpenRequest, route: &Route, busy: bool, k: &Ki
         list = list.child(own_words(s, format!("{}|note", request.id), "Add a note for the agent (optional)", None, k));
     }
     let response = if busy { None } else { compound_answer(s, request) };
-    let submit = Button::new("Send answers").variant(ButtonVariant::Submit).build(k).key("pick-submit");
+    let submit = Button::new(if route.sending(s, &request.id) { "Sending…" } else { "Send answers" }).variant(ButtonVariant::Submit).build(k).key("pick-submit");
     let (id, to) = (request.id.clone(), route.clone());
     let submit = match response {
         Some(response) => submit.on_press(move |s: &mut App| to.answer(s, &id, response.clone())),

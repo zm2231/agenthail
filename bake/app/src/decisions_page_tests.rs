@@ -12,7 +12,7 @@ fn listed(id: &str, title: &str, session: &str) -> serde_json::Value {
     json!({"key": format!("ask:{id}"), "group": "waiting", "sessionId": session, "sessionAlias": session, "projectId": "p1", "kind": "ask", "reason": title, "since": "2026-11-27T08:58:00Z", "answerable": true, "requests": [ask(id, title)]})
 }
 
-fn daemon(open: Arc<Mutex<Vec<serde_json::Value>>>, actions: Actions) -> String {
+fn daemon(open: Arc<Mutex<Vec<serde_json::Value>>>, actions: Actions, held: Option<std::sync::mpsc::Receiver<()>>) -> String {
     use std::io::{BufRead, BufReader, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
@@ -41,6 +41,9 @@ fn daemon(open: Arc<Mutex<Vec<serde_json::Value>>>, actions: Actions) -> String 
                 "/api/v1/requests" => (200, json!({"requests": []})),
                 "/api/v1/decisions" => (200, json!({"decisions": open.lock().unwrap().clone(), "leadHandling": []})),
                 "/api/v1/actions" => {
+                    if let Some(held) = &held {
+                        let _ = held.recv();
+                    }
                     let action: serde_json::Value = serde_json::from_slice(&sent).unwrap_or_default();
                     let request = action["requestId"].clone();
                     open.lock().unwrap().retain(|d| d["requests"][0]["id"] != request);
@@ -101,7 +104,8 @@ fn answering_or_dismissing_a_decision_on_one_screen_clears_it_from_every_screen(
     let mut rt = runtime(app, (1440.0, 900.0));
     let open = Arc::new(Mutex::new(vec![listed("ask-1", "Ship it", "w1"), listed("ask-2", "Rename it", "w2")]));
     let actions = Actions::default();
-    let base = daemon(open, actions.clone());
+    let (release, held) = std::sync::mpsc::channel();
+    let base = daemon(open, actions.clone(), Some(held));
     rt.update(|s, _| {
         s.client = Some(feed::catalog::Client::new(&base, "t"));
         crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox);
@@ -118,6 +122,8 @@ fn answering_or_dismissing_a_decision_on_one_screen_clears_it_from_every_screen(
     on(&mut rt, Screen::Decisions("p1".into()));
     press(&mut rt, "pick-ask-1-a");
     press(&mut rt, "pick-submit");
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Sending…")), "Send answers says it is sending while the answer is in flight");
+    release.send(()).unwrap();
     until(&mut rt, |_| !actions.lock().unwrap().is_empty());
     until(&mut rt, |s| s.ov.inbox.inbox.as_ref().is_some_and(|i| i.decisions.len() == 1));
     drawn(&mut rt);
@@ -127,6 +133,7 @@ fn answering_or_dismissing_a_decision_on_one_screen_clears_it_from_every_screen(
     on(&mut rt, Screen::Project("p1".into()));
     assert!(!shown(&rt, "ask-card-ask:ask-1") && shown(&rt, "ask-card-ask:ask-2"), "it is gone from the lead view too");
 
+    release.send(()).unwrap();
     press(&mut rt, "decision-menu-ask:ask-2-trigger");
     press(&mut rt, "decision-dismiss");
     until(&mut rt, |s| s.ov.inbox.inbox.as_ref().is_some_and(|i| i.decisions.is_empty()));
@@ -318,7 +325,7 @@ fn a_decision_menu_closes_when_its_decision_goes_and_keys_work_again() {
     app.sessions = app.ov.d.sessions.clone();
     let mut rt = runtime(app, (1440.0, 900.0));
     let open = Arc::new(Mutex::new(vec![listed("ask-1", "Ship it", "w1")]));
-    let base = daemon(open.clone(), Actions::default());
+    let base = daemon(open.clone(), Actions::default(), None);
     rt.update(|s, _| {
         s.client = Some(feed::catalog::Client::new(&base, "t"));
         crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox);
