@@ -49,13 +49,6 @@ fn mark(s: &App, x: &Session) -> Option<Mark> {
     if need_of(s, x).is_some() { Some(Mark::YourMove) } else { Mark::of(x, live(x, &s.ov.needs)) }
 }
 
-fn paged(s: &App, id: &str) -> Option<Session> {
-    if s.ov.d.session(id).is_some() {
-        return None;
-    }
-    s.ov.list.listing.as_ref().and_then(|l| l.rows.get(id)).cloned()
-}
-
 pub fn session_row(s: &App, x: &Session, depth: u8, selected: bool, k: &Kit) -> El {
     let branch = x.checkout.branch.clone().unwrap_or_default();
     let mut place = vec![s.ov.d.role(x).to_string(), agent(x), x.host.name.clone()];
@@ -76,25 +69,7 @@ pub fn session_row(s: &App, x: &Session, depth: u8, selected: bool, k: &Kit) -> 
     } else {
         None
     };
-    crate::over::rows::memo(format!("srow-{}", x.id), (&c, &place), || {
-        let id = x.id.clone();
-        let menu_id = x.id.clone();
-        crate::shell::sidebar::chat_row(&c, k)
-            .key(format!("srow-{}", x.id))
-            .help(place.clone())
-            .on_press(move |s: &mut App| {
-                if let Some(row) = paged(s, &id) {
-                    crate::over::search::pin_read(s, row);
-                }
-                crate::over::open_session(s, &id)
-            })
-            .on_secondary_press(move |s: &mut App, p, _: &mut rune::Tx| {
-                if let Some(row) = paged(s, &menu_id) {
-                    crate::over::search::pin_read(s, row);
-                }
-                crate::ui::session_menu::open_at(s, &menu_id, p)
-            })
-    })
+    crate::over::rows::memo(format!("srow-{}", x.id), (&c, &place), || crate::shell::sidebar::chat_row(&c, k).key(format!("srow-{}", x.id)).help(place.clone()))
 }
 
 const ALL_PROJECTS: &str = "All projects";

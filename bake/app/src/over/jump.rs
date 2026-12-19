@@ -317,8 +317,14 @@ pub fn view(s: &App, layer: &mut Vec<El>, k: &Kit) {
                 c.second = Some(crate::shell::rows::Second::Gist(crate::over::preview(&h.status)));
             }
             c.trailing = Some(crate::over::preview(&h.badge)).filter(|b| !b.is_empty());
-            let pick = pick.clone();
-            list = list.child(crate::over::rows::memo(key.clone(), &c, || crate::shell::sidebar::chat_row(&c, k).key(key.clone()).on_press(move |s: &mut App, tx: &mut Tx| run(s, pick.clone(), tx))));
+            let (a, b, c2) = (pick.clone(), pick.clone(), pick.clone());
+            list = list.child(crate::over::rows::memo(key.clone(), &c, || {
+                crate::shell::sidebar::chat_row(&c, k)
+                    .key(key.clone())
+                    .on_press(move |s: &mut App, tx: &mut Tx| run(s, a.clone(), tx))
+                    .on_press_with(rune::Mods::CMD, move |s: &mut App, tx: &mut Tx| run(s, b.clone(), tx))
+                    .on_middle_press(move |s: &mut App, tx: &mut Tx| run(s, c2.clone(), tx))
+            }));
             continue;
         }
         let shows = (active, &h.title, &h.status, &h.badge, look, format!("{pick:?}"));

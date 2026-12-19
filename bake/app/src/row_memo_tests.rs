@@ -301,3 +301,28 @@ fn a_need_arriving_above_the_focused_one_builds_only_its_row() {
     assert_eq!(snapshot_rebuilt(&mut rt, 3, "need-", three()), Vec::<String>::new(), "it leaving builds nothing");
     assert_eq!(focused(&rt), Some(Target::Session("b".into())), "focus still on the same need");
 }
+
+#[test]
+fn a_chat_only_the_listing_knows_is_kept_when_opened_in_a_tab() {
+    if !isolated("rows_memo::a_chat_only_the_listing_knows_is_kept_when_opened_in_a_tab") {
+        return;
+    }
+    let dir = Dir::new("rows-listed");
+    let mut rt = runtime(app(three(), &dir), SIZE);
+    rt.update(|s, _| {
+        crate::over::go(s, Screen::Sessions);
+        let mut older = s.ov.d.sessions[0].clone();
+        older.id = "z".into();
+        let view = serde_json::from_value(json!({
+            "projects": [{"id": "p1", "name": "Alpha", "counts": {"families": 1, "sessions": 1}, "collapsedFamilyIds": ["z"]}],
+            "families": [{"id": "z", "rootId": "z", "projectId": "p1", "members": [{"id": "z"}]}],
+        }))
+        .unwrap();
+        let page = feed::listing::Page { sessions: vec![older], view, next: None };
+        crate::over::listing::show(s, feed::listing::Listing::first(page));
+    });
+    settle(&mut rt);
+    assert!(rt.state.ov.d.session("z").is_none(), "only the listing has it");
+    rt.update(|s, _| crate::shell::go::chat_in_tab(s, "z"));
+    assert!(!matches!(crate::over::search::pinned(&rt.state, "z"), feed::search::Pinned::Unpinned), "a new tab keeps the listed row");
+}

@@ -46,15 +46,26 @@ pub fn add_project(s: &mut App) {
     over::projects::add(s);
 }
 
+fn listed(s: &mut App, id: &str) {
+    if s.ov.d.session(id).is_none()
+        && let Some(row) = s.ov.list.listing.as_ref().and_then(|l| l.rows.get(id)).cloned()
+    {
+        over::search::pin_read(s, row);
+    }
+}
+
 pub fn chat(s: &mut App, id: &str) {
+    listed(s, id);
     over::open_session(s, id);
 }
 
 pub fn chat_in_tab(s: &mut App, id: &str) {
+    listed(s, id);
     crate::ui::tabs::add(s, id);
 }
 
 pub fn chat_menu(s: &mut App, id: &str, at: PointerPress) {
+    listed(s, id);
     crate::ui::session_menu::open_at(s, id, at);
 }
 
