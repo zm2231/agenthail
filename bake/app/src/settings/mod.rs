@@ -5,7 +5,6 @@ mod devices;
 mod general;
 mod handoffs;
 mod keyboard;
-mod look;
 mod notify;
 mod overview;
 mod parts;
@@ -26,6 +25,7 @@ use rune::{AppHandle, Cx, El, Icon, KeyEvent, ScrollSpec, TextEdit, Tx, WindowHa
 use rune_kit::KitCx;
 use rune_theme_opencode::icons;
 
+use crate::theme;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Read {
@@ -696,7 +696,7 @@ fn unfollowed(s: &Prefs, k: &Kit) -> Option<El> {
         (_, Some(why)) => Failure { uncertain: true, ..Failure::new(format!("Can't follow changes made elsewhere right now ({why}), so what shows may be out of date. Settings keeps trying.")) },
         _ => return None,
     };
-    Some(col().w_full().px(look::GUTTER).pt(16.0).child(parts::failure(s, &note, k).max_w(parts::WIDTH)))
+    Some(col().w_full().px(theme::space::S32).pt(16.0).child(parts::failure(s, &note, k).max_w(parts::WIDTH)))
 }
 
 pub const SIZE: (f32, f32) = (820.0, 640.0);
@@ -705,6 +705,8 @@ pub const TABS: [&str; 7] = ["Overview", "General", "Appearance", "Devices", "De
 const TAB_ICONS: [&Icon; 7] = [&icons::STATUS, &icons::SLIDERS, &icons::APPEARANCE, &icons::MONITOR, &icons::SHARE, &icons::BRAIN, &icons::PROVIDERS];
 pub const GENERAL_TAB: usize = 1;
 pub const CLAUDE_TAB: usize = 5;
+const SIDE_WIDTH: f32 = 180.0;
+const ROW_HEIGHT: f32 = 30.0;
 pub const TAB_LIST: &str = "settings-tabs";
 
 pub fn tab_key(i: usize) -> String {
@@ -734,27 +736,27 @@ pub fn view(s: &Prefs, cx: &mut Cx<Prefs>) -> El {
 }
 
 fn tab_row(i: usize, open: bool, k: &rune_kit::Kit) -> El {
-    let color = if open { look::ink() } else { look::ink2() };
+    let color = if open { theme::ink() } else { theme::ink2() };
     let item = row()
         .key(tab_key(i))
         .w_full()
-        .h(k.text_size(look::ROW_HEIGHT))
+        .h(k.text_size(ROW_HEIGHT))
         .gap(8.0)
         .px(8.0)
         .items_center()
-        .radius(look::ROW_RADIUS)
+        .radius(theme::radius::CONTROL)
         .role("button")
         .label(TABS[i])
         .focusable(true)
         .child(icon(TAB_ICONS[i], k.text_size(14.0)).color(color))
-        .child(text(TABS[i]).font(k.text(look::BODY)).color(color).truncate().min_w(0.0))
+        .child(text(TABS[i]).font(k.text(theme::BODY)).color(color).truncate().min_w(0.0))
         .on_press(move |s: &mut Prefs| open_tab(s, i));
-    if open { item.fill(look::selected()) } else { item.hover(look::hover()) }
+    if open { item.fill(theme::selected()) } else { item.hover(theme::hover()) }
 }
 
 fn tab_list(s: &Prefs, k: &rune_kit::Kit) -> El {
     let rows = col().w_full().gap(2.0).px(8.0).pt(12.0).pb(12.0).children((0..TABS.len()).map(|i| tab_row(i, s.tab == i, k)));
-    col().key(TAB_LIST).w(k.text_size(look::SIDE_WIDTH)).h_full().fill(look::side()).scroll(ScrollSpec { stick_bottom: false }).child(rows)
+    col().key(TAB_LIST).w(k.text_size(SIDE_WIDTH)).h_full().fill(theme::paint().side).scroll(ScrollSpec { stick_bottom: false }).child(rows)
 }
 
 fn window(s: &Prefs, cx: &mut Cx<Prefs>) -> El {
@@ -769,7 +771,7 @@ fn window(s: &Prefs, cx: &mut Cx<Prefs>) -> El {
         agents::TAB => agents::page(s, &mut layer, &k),
         _ => general_pages(s, &mut layer, &k),
     };
-    let content = col().grow(1.0).min_w(0.0).h_full().fill(look::ground()).children(unfollowed(s, &k)).child(parts::scroll(page));
+    let content = col().grow(1.0).min_w(0.0).h_full().fill(theme::ground()).children(unfollowed(s, &k)).child(parts::scroll(page));
     let body = row().w_full().h_full().child(tab_list(s, &k)).child(content);
     rune_kit::root(body, layer).on_window_focus(|s: &mut Prefs, focused, _| {
         crate::hotkey::focus(feed::hotkey::Window::Settings, focused);

@@ -2,13 +2,13 @@ use feed::prefs::Failure;
 use rune::{El, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonSkin, Kit, Select, SelectAppearance, Switch};
 
-use super::look::{self, BODY, CARD_RADIUS, GUTTER, META, TITLE};
+use crate::theme::{self, BODY, META, TITLE};
 use super::{Prefs, toggle_select};
 
 pub const WIDTH: f32 = 560.0;
 
 pub fn scroll(page: El) -> El {
-    col().key("settings-scroll").w_full().grow(1.0).min_w(0.0).scroll(ScrollSpec { stick_bottom: false }).child(col().w_full().px(GUTTER).pt(24.0).pb(32.0).child(page.w_full().max_w(WIDTH)))
+    col().key("settings-scroll").w_full().grow(1.0).min_w(0.0).scroll(ScrollSpec { stick_bottom: false }).child(col().w_full().px(theme::space::S32).pt(24.0).pb(32.0).child(page.w_full().max_w(WIDTH)))
 }
 
 pub fn button(label: impl Into<String>) -> Button {
@@ -16,15 +16,15 @@ pub fn button(label: impl Into<String>) -> Button {
 }
 
 pub fn secondary(s: ButtonSkin) -> ButtonSkin {
-    skin(s, look::ink())
+    skin(s, theme::ink())
 }
 
 pub fn danger(s: ButtonSkin) -> ButtonSkin {
-    skin(s, look::fail())
+    skin(s, theme::fail())
 }
 
 fn skin(s: ButtonSkin, ink: rune::Color) -> ButtonSkin {
-    ButtonSkin { fill: look::selected(), sheen: None, shadows: Vec::new(), ring: None, hover: look::hover(), pressed: look::selected(), ink, icon: ink, ..s }
+    ButtonSkin { fill: theme::selected(), sheen: None, shadows: Vec::new(), ring: None, hover: theme::hover(), pressed: theme::selected(), ink, icon: ink, ..s }
 }
 
 pub fn page() -> El {
@@ -32,52 +32,52 @@ pub fn page() -> El {
 }
 
 pub fn section(title: &str, rows: Vec<El>, footer: Option<String>, k: &Kit) -> El {
-    let mut card = col().w_full().radius(CARD_RADIUS).fill(look::raised());
+    let mut card = col().w_full().radius(theme::radius::CARD).fill(theme::raised());
     for (i, r) in rows.into_iter().enumerate() {
         if i > 0 {
-            card = card.child(row().w_full().pl(16.0).child(el().w_full().h(1.0).fill(look::line())));
+            card = card.child(row().w_full().pl(16.0).child(el().w_full().h(1.0).fill(theme::line())));
         }
         card = card.child(r);
     }
     let mut out = col().w_full().gap(8.0);
     if !title.is_empty() {
-        out = out.child(text(title.to_string()).font(k.text(TITLE)).color(look::ink()));
+        out = out.child(text(title.to_string()).font(k.text(TITLE)).color(theme::ink()));
     }
     out = out.child(card);
     if let Some(footer) = footer {
-        out = out.child(text(footer).font(k.text(META)).color(look::ink2()).wrap());
+        out = out.child(text(footer).font(k.text(META)).color(theme::ink2()).wrap());
     }
     out
 }
 
 pub fn line(label: &str, detail: Option<String>, control: El, k: &Kit) -> El {
-    let mut words = col().gap(2.0).grow(1.0).min_w(0.0).child(text(label.to_string()).font(k.text(BODY)).color(look::ink()).wrap());
+    let mut words = col().gap(2.0).grow(1.0).min_w(0.0).child(text(label.to_string()).font(k.text(BODY)).color(theme::ink()).wrap());
     if let Some(detail) = detail.filter(|d| !d.is_empty()) {
-        words = words.child(text(detail).font(k.text(META)).color(look::ink2()).wrap());
+        words = words.child(text(detail).font(k.text(META)).color(theme::ink2()).wrap());
     }
     row().w_full().gap(16.0).items_center().px(16.0).py(12.0).child(words).child(control)
 }
 
 pub fn fact(label: &str, value: String, k: &Kit) -> El {
-    row().w_full().gap(16.0).items_center().px(16.0).py(8.0).child(text(label.to_string()).font(k.text(BODY)).color(look::ink()).grow(1.0)).child(text(value).font(k.text(BODY)).color(look::ink2()))
+    row().w_full().gap(16.0).items_center().px(16.0).py(8.0).child(text(label.to_string()).font(k.text(BODY)).color(theme::ink()).grow(1.0)).child(text(value).font(k.text(BODY)).color(theme::ink2()))
 }
 
 pub fn words(value: impl Into<String>, k: &Kit) -> El {
-    row().w_full().px(16.0).py(12.0).child(text(value.into()).font(k.text(META)).color(look::ink2()).wrap().grow(1.0))
+    row().w_full().px(16.0).py(12.0).child(text(value.into()).font(k.text(META)).color(theme::ink2()).wrap().grow(1.0))
 }
 
 pub fn problem(value: impl Into<String>, k: &Kit) -> El {
-    row().w_full().px(16.0).py(12.0).child(text(value.into()).font(k.text(META)).color(look::fail()).wrap().grow(1.0))
+    row().w_full().px(16.0).py(12.0).child(text(value.into()).font(k.text(META)).color(theme::fail()).wrap().grow(1.0))
 }
 
 pub fn failure(s: &Prefs, f: &Failure, k: &Kit) -> El {
     let f = &super::explain(s, f);
-    let color = if f.denied || f.uncertain { look::you() } else { look::fail() };
+    let color = if f.denied || f.uncertain { theme::you() } else { theme::fail() };
     text(f.message.clone()).font(k.text(META)).color(color).wrap()
 }
 
 pub fn reading(what: &str, k: &Kit) -> El {
-    text(format!("Reading {what}…")).font(k.text(META)).color(look::ink3())
+    text(format!("Reading {what}…")).font(k.text(META)).color(theme::ink3())
 }
 
 pub fn switch(key: &str, label: &str, on: bool, disabled: bool, flip: impl Fn(&mut Prefs) + 'static, k: &Kit) -> El {

@@ -59,6 +59,7 @@ struct State {
     increased: bool,
     screen: u32,
     held_scale: Option<f32>,
+    accent: Option<Rgb>,
 }
 
 thread_local! {
@@ -67,6 +68,10 @@ thread_local! {
 
 pub fn view() -> Option<View> {
     STATE.with_borrow(|s| s.view.clone())
+}
+
+pub fn accent() -> Option<Color> {
+    STATE.with_borrow(|s| s.accent.map(rgb))
 }
 
 pub fn text_scale() -> Option<f32> {
@@ -613,6 +618,7 @@ pub fn frame<S, R>(cx: &mut Cx<S>, session: bool, glass: bool, build: impl FnOnc
         }
         let dark = s.look.dark(system_dark);
         let (mut paint, mut roles, accent_rgb) = served(&s.look, dark, system_accent);
+        s.accent = Some(accent_rgb);
         paint.increased = increased;
         let translucent = glass && s.look.translucent(dark);
         let drawn = s.look.drawn(dark);

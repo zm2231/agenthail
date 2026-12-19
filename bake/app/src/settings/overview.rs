@@ -9,7 +9,7 @@ use rune_kit::{ControlSize, Kit, Spinner};
 
 use super::parts::{self, section};
 use super::{Prefs, Read, Section, WINDOW, busy, fetch, reread, saving, write};
-use crate::settings::look::{self, BODY, BODY_STRONG, META};
+use crate::theme::{self, BODY, BODY_STRONG, META};
 
 pub const TAB: usize = 0;
 
@@ -93,12 +93,12 @@ fn fix(s: &mut Prefs, card: &Card, fix: &Fix) {
 }
 
 fn dot(label: String, color: Color, k: &Kit) -> El {
-    row().gap(4.0).items_center().child(el().size(7.0, 7.0).radius(3.5).fill(color)).child(text(label).font(k.text(META)).color(look::ink2()))
+    row().gap(4.0).items_center().child(el().size(7.0, 7.0).radius(3.5).fill(color)).child(text(label).font(k.text(META)).color(theme::ink2()))
 }
 
 fn grant_row(g: &Grant, k: &Kit) -> El {
-    let color = if g.granted() { look::ink2() } else { look::fail() };
-    let mut line = row().w_full().gap(12.0).items_center().px(16.0).py(8.0).child(text(g.title()).font(k.text(BODY)).color(look::ink())).child(dot(g.state_label(), color, k)).child(el().grow(1.0));
+    let color = if g.granted() { theme::ink2() } else { theme::fail() };
+    let mut line = row().w_full().gap(12.0).items_center().px(16.0).py(8.0).child(text(g.title()).font(k.text(BODY)).color(theme::ink())).child(dot(g.state_label(), color, k)).child(el().grow(1.0));
     if !g.granted() && !g.url.is_empty() {
         let url = g.url.clone();
         line = line.child(
@@ -134,7 +134,7 @@ fn permissions(s: &Prefs, k: &Kit) -> Option<El> {
                 .items_center()
                 .px(16.0)
                 .py(8.0)
-                .child(text(health::ASK_NOTE).font(k.text(META)).color(look::ink2()).wrap().grow(1.0).min_w(0.0))
+                .child(text(health::ASK_NOTE).font(k.text(META)).color(theme::ink2()).wrap().grow(1.0).min_w(0.0))
                 .children(asking.then(|| Spinner::new().size(k.text_size(11.0)).build(k)))
                 .child(button),
         );
@@ -161,14 +161,14 @@ fn details(s: &Prefs, card: &Card, lines: &[String], k: &Kit) -> Option<El> {
     let mut out = col().w_full().gap(4.0).child(row().child(toggle));
     if open {
         for line in lines {
-            out = out.child(text(line.clone()).font(k.text(META)).color(look::ink2()).wrap());
+            out = out.child(text(line.clone()).font(k.text(META)).color(theme::ink2()).wrap());
         }
     }
     Some(out)
 }
 
 fn problem_line(s: &Prefs, card: &Card, sentence: &str, k: &Kit) -> El {
-    let mut line = row().w_full().gap(12.0).items_center().child(text(sentence.to_string()).font(k.text(META)).color(look::ink2()).wrap().grow(1.0).min_w(0.0));
+    let mut line = row().w_full().gap(12.0).items_center().child(text(sentence.to_string()).font(k.text(META)).color(theme::ink2()).wrap().grow(1.0).min_w(0.0));
     if let Some(f) = card.problem.as_ref().and_then(|p| p.fix.clone()) {
         let key = format!("repair-{}", card.surface);
         let repairing = saving(s, &key);
@@ -183,11 +183,11 @@ fn problem_line(s: &Prefs, card: &Card, sentence: &str, k: &Kit) -> El {
 
 fn card_view(s: &Prefs, card: &Card, k: &Kit) -> El {
     let color = match card.health.tone() {
-        Tone::Done => look::ink2(),
-        Tone::Failed => look::fail(),
-        Tone::Quiet => look::ink2(),
+        Tone::Done => theme::ink2(),
+        Tone::Failed => theme::fail(),
+        Tone::Quiet => theme::ink2(),
     };
-    let mut head = row().w_full().gap(12.0).items_center().child(text(card.name.clone()).font(k.text(BODY_STRONG)).color(look::ink())).child(dot(card.health.label().into(), color, k)).child(el().grow(1.0));
+    let mut head = row().w_full().gap(12.0).items_center().child(text(card.name.clone()).font(k.text(BODY_STRONG)).color(theme::ink())).child(dot(card.health.label().into(), color, k)).child(el().grow(1.0));
     let surface = card.surface.clone();
     head = head.child(
         parts::button("Show chats")
@@ -198,7 +198,7 @@ fn card_view(s: &Prefs, card: &Card, k: &Kit) -> El {
             .key(format!("settings-sessions-{}", card.surface)),
     );
     let counts = format!("{} working · {} {} · {} queued", card.working, card.current, card.current_label.to_lowercase(), card.queued);
-    let stats = row().gap(8.0).items_center().child(text(counts).font(k.text(META)).color(look::ink2())).child(text(card.current_window.clone()).font(k.text(META)).color(look::ink3()));
+    let stats = row().gap(8.0).items_center().child(text(counts).font(k.text(META)).color(theme::ink2())).child(text(card.current_window.clone()).font(k.text(META)).color(theme::ink3()));
     let mut body = col().w_full().gap(8.0).px(16.0).py(12.0).child(head).child(stats);
     match &card.problem {
         Some(p) => {
@@ -206,9 +206,9 @@ fn card_view(s: &Prefs, card: &Card, k: &Kit) -> El {
             body = body.children(details(s, card, &p.details, k));
         }
         None => {
-            body = body.child(text(card.detail.clone()).font(k.text(META)).color(look::ink2()).wrap());
+            body = body.child(text(card.detail.clone()).font(k.text(META)).color(theme::ink2()).wrap());
             if let Some(a) = &card.availability {
-                body = body.child(text(a.clone()).font(k.text(META)).color(look::ink2()).wrap());
+                body = body.child(text(a.clone()).font(k.text(META)).color(theme::ink2()).wrap());
             }
             body = body.children(details(s, card, &card.advice, k));
         }
@@ -224,7 +224,7 @@ pub fn page(s: &Prefs, k: &Kit) -> El {
         Some(Ok(b)) => b,
     };
     let (line, stale) = health::summary(&base.daemon, &base.surfaces, &s.overview.tally, s.overview.needs);
-    out = out.child(section("Agenthail", vec![row().w_full().px(16.0).py(12.0).child(text(line).font(k.text(BODY)).color(if stale { look::fail() } else { look::ink2() }).wrap().grow(1.0))], None, k));
+    out = out.child(section("Agenthail", vec![row().w_full().px(16.0).py(12.0).child(text(line).font(k.text(BODY)).color(if stale { theme::fail() } else { theme::ink2() }).wrap().grow(1.0))], None, k));
     out = out.children(permissions(s, k));
     let cards = health::cards(&base.surfaces, &s.overview.tally, base.codex_recent_hours);
     let rows = if cards.is_empty() { vec![parts::words(health::NO_APPS, k)] } else { cards.iter().map(|c| card_view(s, c, k)).collect() };

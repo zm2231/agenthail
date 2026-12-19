@@ -7,7 +7,7 @@ use rune_kit::{ControlSize, Dialog, Kit, SegmentedControl, Select, SelectAppeara
 
 use super::parts::{self, line, section};
 use super::{Done, Prefs, Read, Section};
-use crate::settings::look::{self, BODY, META};
+use crate::theme::{self, BODY, META};
 
 pub const TAB: usize = 6;
 
@@ -303,7 +303,7 @@ fn small(label: &str, key: &str, disabled: bool, press: impl Fn(&mut Prefs) + 's
 fn notices(s: &Prefs, k: &Kit) -> Vec<El> {
     let mut out = Vec::new();
     if let Some(reason) = &s.agents.read_only {
-        out.push(text(reason.clone()).font(k.text(META)).color(look::ink2()).wrap().px(4.0).key("agent-roles-read-only"));
+        out.push(text(reason.clone()).font(k.text(META)).color(theme::ink2()).wrap().px(4.0).key("agent-roles-read-only"));
     }
     if let Some(Err(f)) = &s.agents.read {
         let f = Failure { message: format!("Couldn't read the agent roles. {}", f.message), ..f.clone() };
@@ -313,15 +313,15 @@ fn notices(s: &Prefs, k: &Kit) -> Vec<El> {
 }
 
 fn role_list(s: &Prefs, r: &Roles, k: &Kit) -> El {
-    let mut list = col().w(170.0).radius(10.0).fill(look::raised()).border(1.0, look::line()).py(4.0);
+    let mut list = col().w(170.0).radius(10.0).fill(theme::raised()).border(1.0, theme::line()).py(4.0);
     for role in &r.roles {
         let chosen = s.agents.selected.as_deref() == Some(role.name.as_str());
         let name = role.name.clone();
         let kind = if s.agents.kept.contains_key(&role.name) { format!("{} · not saved", agents::role_kind(role)) } else { agents::role_kind(role).to_string() };
-        let note = text(kind).font(k.text(META)).color(if role.edited { look::ink() } else { look::ink2() }).wrap();
-        let mut item = col().w_full().gap(2.0).px(12.0).py(8.0).radius(6.0).child(text(role.name.clone()).font(k.text(BODY)).color(look::ink()).wrap_anywhere()).child(note);
+        let note = text(kind).font(k.text(META)).color(if role.edited { theme::ink() } else { theme::ink2() }).wrap();
+        let mut item = col().w_full().gap(2.0).px(12.0).py(8.0).radius(6.0).child(text(role.name.clone()).font(k.text(BODY)).color(theme::ink()).wrap_anywhere()).child(note);
         if chosen {
-            item = item.fill(look::selected());
+            item = item.fill(theme::selected());
         }
         list = list.child(
             item.role("button")
@@ -340,8 +340,8 @@ fn decision_row(s: &Prefs, d: &Draft, role: &RoleView, a: &ActionView, locked: b
     let current = chosen.map_or(choices[0].clone(), |x| x.title().to_string());
     let name = a.name.clone();
     let control = picker(s, Picker { key: format!("agent-decision-{}", a.name), label: &a.title(), width: k.text_size(150.0), disabled: locked }, choices, Some(&current), layer, move |s, i| edit(s, |d| d.set_decision(&name, i.checked_sub(1).map(|i| Decision::ALL[i]))), k);
-    let dot = el().w(6.0).h(6.0).radius(3.0).fill(if chosen.is_some() { look::ink() } else { look::line() });
-    let words = col().grow(1.0).min_w(0.0).child(text(a.title()).font(k.text(BODY)).color(look::ink()).wrap());
+    let dot = el().w(6.0).h(6.0).radius(3.0).fill(if chosen.is_some() { theme::ink() } else { theme::line() });
+    let words = col().grow(1.0).min_w(0.0).child(text(a.title()).font(k.text(BODY)).color(theme::ink()).wrap());
     row().w_full().gap(12.0).items_center().px(16.0).py(8.0).child(dot).child(words).child(control)
 }
 
@@ -352,7 +352,7 @@ struct Limit {
 }
 
 fn limit_row(label: &str, key: &str, Limit { value, fallback, range }: Limit, locked: bool, set: fn(&mut Draft, i64), k: &Kit) -> El {
-    let shown = text(agents::limit_label(value, fallback)).font(k.text(BODY)).color(look::ink2());
+    let shown = text(agents::limit_label(value, fallback)).font(k.text(BODY)).color(theme::ink2());
     let less = small("−", &format!("{key}-less"), locked || value <= *range.start(), move |s| edit(s, |d| set(d, value - 1)), k);
     let more = small("+", &format!("{key}-more"), locked || value >= *range.end(), move |s| edit(s, |d| set(d, value + 1)), k);
     line(label, None, row().gap(8.0).items_center().child(shown).child(less).child(more), k)
@@ -396,7 +396,7 @@ fn detail(s: &Prefs, r: &Roles, role: &RoleView, d: &Draft, layer: &mut Vec<El>,
             let sees = d.sees(tool);
             let (name, every) = (tool.clone(), r.tools.clone());
             let switch = Switch::new(sees).label(tool.clone()).hide_label().disabled(locked).on_toggle(move |s: &mut Prefs| edit(s, |d| d.set_tool(&name, !sees, &every))).build(k).key(format!("settings-agent-tool-{tool}"));
-            tools.push(row().w_full().gap(16.0).items_center().px(16.0).py(8.0).child(text(tool.clone()).font(k.text(META)).color(look::ink()).grow(1.0)).child(switch));
+            tools.push(row().w_full().gap(16.0).items_center().px(16.0).py(8.0).child(text(tool.clone()).font(k.text(META)).color(theme::ink()).grow(1.0)).child(switch));
         }
     }
     out = out.child(section("Agenthail tools", tools, None, k));
@@ -406,7 +406,7 @@ fn detail(s: &Prefs, r: &Roles, role: &RoleView, d: &Draft, layer: &mut Vec<El>,
 fn footer(s: &Prefs, role: &RoleView, d: &Draft, locked: bool, k: &Kit) -> El {
     let mut out = col().w_full().gap(8.0);
     if d.conflicts(role) {
-        out = out.child(text(format!("{} changed elsewhere while you edited it. Save replaces that change; Revert shows it.", role.name)).font(k.text(META)).color(look::ink2()).wrap().key("agent-role-conflict"));
+        out = out.child(text(format!("{} changed elsewhere while you edited it. Save replaces that change; Revert shows it.", role.name)).font(k.text(META)).color(theme::ink2()).wrap().key("agent-role-conflict"));
     }
     if let Some(f) = &s.agents.save_error {
         out = out.child(parts::failure(s, f, k).key("agent-role-error"));
@@ -505,7 +505,7 @@ fn new_dialog(s: &Prefs, r: &Roles, from: &RoleView, layer: &mut Vec<El>, k: &Ki
             .key("agent-role-new-name"),
     );
     if let Some(hint) = agents::name_hint(&edit.text, &taken) {
-        body = body.child(text(hint).font(k.text(META)).color(look::ink2()).wrap());
+        body = body.child(text(hint).font(k.text(META)).color(theme::ink2()).wrap());
     }
     if let Some(f) = &s.agents.save_error {
         body = body.child(parts::failure(s, f, k));
@@ -542,7 +542,7 @@ fn orphans(s: &Prefs, k: &Kit) -> Option<El> {
                 write(s, After::Created(name.clone()), move |c| c.create_agent_role(&name, &from));
             }, k);
             let discard = small("Discard", &format!("agent-orphan-discard-{}", d.name), false, move |s| s.agents.orphans.retain(|x| x.name != drop), k);
-            let words = text(format!("{} was removed elsewhere while it had changes you hadn't saved.", d.name)).font(k.text(META)).color(look::ink()).wrap();
+            let words = text(format!("{} was removed elsewhere while it had changes you hadn't saved.", d.name)).font(k.text(META)).color(theme::ink()).wrap();
             row().w_full().gap(8.0).items_center().px(16.0).py(12.0).child(col().grow(1.0).min_w(0.0).child(words)).child(discard).child(recreate)
         })
         .collect();
@@ -561,7 +561,7 @@ fn roles_page(s: &Prefs, r: &Roles, layer: &mut Vec<El>, k: &Kit) -> El {
             new_dialog(s, r, role, layer, k);
             detail(s, r, role, d, layer, k)
         }
-        _ => col().w_full().py(24.0).items_center().child(text("Choose a role.").font(k.text(BODY)).color(look::ink2())),
+        _ => col().w_full().py(24.0).items_center().child(text("Choose a role.").font(k.text(BODY)).color(theme::ink2())),
     };
     let split = row().w_full().gap(16.0).items_start().child(role_list(s, r, k)).child(col().grow(1.0).min_w(0.0).child(right));
     col().w_full().gap(16.0).children(orphans(s, k)).child(split)
@@ -572,13 +572,13 @@ fn session_name(s: &Prefs, id: &str) -> Option<String> {
 }
 
 fn assignment_row(s: &Prefs, a: &Assignment, locked: bool, k: &Kit) -> El {
-    let mut words = col().gap(2.0).grow(1.0).min_w(0.0).child(text(agents::assignment_line(a, |id| session_name(s, id))).font(k.text(BODY)).color(look::ink())).child(text(agents::assignment_kind(a)).font(k.text(META)).color(look::ink2()));
+    let mut words = col().gap(2.0).grow(1.0).min_w(0.0).child(text(agents::assignment_line(a, |id| session_name(s, id))).font(k.text(BODY)).color(theme::ink())).child(text(agents::assignment_kind(a)).font(k.text(META)).color(theme::ink2()));
     if let Some(stale) = a.stale.as_deref().filter(|x| !x.is_empty()) {
-        words = words.child(text(format!("Applies to no session: {stale}")).font(k.text(META)).color(look::fail()).wrap());
+        words = words.child(text(format!("Applies to no session: {stale}")).font(k.text(META)).color(theme::fail()).wrap());
     }
     let gone = a.clone();
     let unassign = small("Unassign", &format!("agent-unassign-{}", a.target), locked, move |s| send(s, Request::Unassign(gone.clone()), After::Unassigned), k);
-    row().w_full().gap(12.0).items_center().px(16.0).py(12.0).child(words).child(text(a.role.clone()).font(k.text(BODY)).color(look::ink2())).child(unassign).key(format!("agent-assignment-{}", a.target))
+    row().w_full().gap(12.0).items_center().px(16.0).py(12.0).child(words).child(text(a.role.clone()).font(k.text(BODY)).color(theme::ink2())).child(unassign).key(format!("agent-assignment-{}", a.target))
 }
 
 fn target(s: &Prefs) -> String {
@@ -649,8 +649,8 @@ fn this_mac(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {
                 let (id, mode) = (id.clone(), feed::prefs::AGENT_MODES[i].0);
                 super::write(s, format!("agent-mode-{id}"), Section::Agents, &[Read::Settings], move |c| c.set_agent_mode(&id, mode));
             }, k);
-            let state = text(a.state_line()).font(k.text(META)).color(if a.missing() { look::fail() } else { look::ink2() }).wrap();
-            row().w_full().gap(16.0).items_center().px(16.0).py(12.0).child(col().gap(2.0).grow(1.0).min_w(0.0).child(text(a.label.clone()).font(k.text(BODY)).color(look::ink())).child(state)).child(control)
+            let state = text(a.state_line()).font(k.text(META)).color(if a.missing() { theme::fail() } else { theme::ink2() }).wrap();
+            row().w_full().gap(16.0).items_center().px(16.0).py(12.0).child(col().gap(2.0).grow(1.0).min_w(0.0).child(text(a.label.clone()).font(k.text(BODY)).color(theme::ink())).child(state)).child(control)
         })
         .collect();
     out = out.child(section("Agents", rows, None, k));

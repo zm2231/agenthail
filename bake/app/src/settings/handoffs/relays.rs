@@ -6,7 +6,7 @@ use time::OffsetDateTime;
 use super::super::parts::{self, line};
 use super::super::{Prefs, Section, busy, saving};
 use super::{Field, Who, change, draft, edited, field, matches, note, remove, small, status};
-use crate::settings::look::{self, BODY, META};
+use crate::theme::{self, BODY, META};
 
 const NO_WORDS: &str = "Say which words to look for.";
 
@@ -116,14 +116,14 @@ fn relay(s: &Prefs, r: &Relay, now: OffsetDateTime, off: bool, k: &Kit) -> El {
         .gap(2.0)
         .grow(1.0)
         .min_w(0.0)
-        .child(text(r.route()).font(k.text(BODY)).color(look::ink()).wrap())
-        .child(text(r.rule()).font(k.text(META)).color(look::ink2()).wrap())
-        .child(text(r.state(now)).font(k.text(META)).color(look::ink2()).wrap());
+        .child(text(r.route()).font(k.text(BODY)).color(theme::ink()).wrap())
+        .child(text(r.rule()).font(k.text(META)).color(theme::ink2()).wrap())
+        .child(text(r.state(now)).font(k.text(META)).color(theme::ink2()).wrap());
     if r.paused && r.active {
-        words = words.child(text("Replies said while it's paused won't hand off.".to_string()).font(k.text(META)).color(look::ink2()).wrap());
+        words = words.child(text("Replies said while it's paused won't hand off.".to_string()).font(k.text(META)).color(theme::ink2()).wrap());
     }
     if let Some(problem) = r.problem() {
-        words = words.child(text(problem).font(k.text(META)).color(look::you()).wrap());
+        words = words.child(text(problem).font(k.text(META)).color(theme::you()).wrap());
     }
     let id = r.id;
     let mut buttons = row().gap(8.0).items_center();

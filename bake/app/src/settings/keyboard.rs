@@ -277,10 +277,10 @@ pub fn page(s: &Prefs, k: &Kit) -> El {
         .key("settings-shortcuts-restore");
     let current = s.keyboard.kept_at == bindings::generation();
     for (title, owner) in s.keyboard.kept.iter().filter(|_| current) {
-        out = out.child(text(format!("{title} kept its shortcut: its default is used by {owner}.")).font(k.text(crate::settings::look::META)).color(crate::settings::look::ink2()).wrap().px(4.0));
+        out = out.child(text(format!("{title} kept its shortcut: its default is used by {owner}.")).font(k.text(crate::theme::META)).color(crate::theme::ink2()).wrap().px(4.0));
     }
     if let Some(unsaved) = &s.keyboard.unsaved {
-        out = out.child(text(unsaved.clone()).font(k.text(crate::settings::look::META)).color(crate::settings::look::ink2()).wrap().px(4.0));
+        out = out.child(text(unsaved.clone()).font(k.text(crate::theme::META)).color(crate::theme::ink2()).wrap().px(4.0));
     }
     out.child(row().w_full().child(el().grow(1.0)).child(restore))
 }

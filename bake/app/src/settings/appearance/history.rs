@@ -4,7 +4,7 @@ use rune_kit::{ControlSize, Kit};
 
 use super::{Prefs, scope, write, writing};
 use crate::settings::parts;
-use crate::settings::look::{self, BODY, META};
+use crate::theme::{self, BODY, META};
 
 pub(super) fn history(s: &Prefs, k: &Kit) -> El {
     let now = time::OffsetDateTime::now_utc();
@@ -13,8 +13,8 @@ pub(super) fn history(s: &Prefs, k: &Kit) -> El {
         _ => Vec::new(),
     };
     let last = match entries.first() {
-        Some(e) => col().gap(2.0).grow(1.0).min_w(0.0).child(text(fl::shown_message(&e.message)).font(k.text(BODY)).color(look::ink()).truncate()).child(text(fl::describe(e, now)).font(k.text(META)).color(look::ink2())),
-        None => col().grow(1.0).child(text("No changes yet").font(k.text(BODY)).color(look::ink2())),
+        Some(e) => col().gap(2.0).grow(1.0).min_w(0.0).child(text(fl::shown_message(&e.message)).font(k.text(BODY)).color(theme::ink()).truncate()).child(text(fl::describe(e, now)).font(k.text(META)).color(theme::ink2())),
+        None => col().grow(1.0).child(text("No changes yet").font(k.text(BODY)).color(theme::ink2())),
     };
     let busy = writing(s);
     let target = fl::undo_target(&entries).map(|e| (e.rev.clone(), fl::shown_message(&e.message)));
@@ -40,7 +40,7 @@ pub(super) fn history(s: &Prefs, k: &Kit) -> El {
                 .px(16.0)
                 .py(12.0)
                 .key("appearance-reset-confirm")
-                .child(col().grow(1.0).min_w(0.0).gap(2.0).child(text("Reset appearance to the defaults?").font(k.text(BODY)).color(look::ink())).child(text(message).font(k.text(META)).color(look::ink2()).wrap()))
+                .child(col().grow(1.0).min_w(0.0).gap(2.0).child(text("Reset appearance to the defaults?").font(k.text(BODY)).color(theme::ink())).child(text(message).font(k.text(META)).color(theme::ink2()).wrap()))
                 .child(cancel.build(k).key("appearance-reset-cancel"))
                 .child(confirm.build(k).key("appearance-reset-go")),
         );
@@ -55,7 +55,7 @@ pub(super) fn history(s: &Prefs, k: &Kit) -> El {
                 .key("appearance-history-toggle")
                 .role("button")
                 .on_press(|s: &mut Prefs| s.appearance.history_open = !s.appearance.history_open)
-                .child(text(if open { "Hide history" } else { "Show history" }).font(k.text(BODY)).color(look::ink())),
+                .child(text(if open { "Hide history" } else { "Show history" }).font(k.text(BODY)).color(theme::ink())),
         );
         if open {
             for (i, e) in entries.iter().enumerate().skip(1) {
@@ -68,7 +68,7 @@ pub(super) fn history(s: &Prefs, k: &Kit) -> El {
                         .items_center()
                         .px(16.0)
                         .py(8.0)
-                        .child(col().grow(1.0).min_w(0.0).gap(2.0).child(text(fl::shown_message(&e.message)).font(k.text(BODY)).color(look::ink()).truncate()).child(text(fl::describe(e, now)).font(k.text(META)).color(look::ink2())))
+                        .child(col().grow(1.0).min_w(0.0).gap(2.0).child(text(fl::shown_message(&e.message)).font(k.text(BODY)).color(theme::ink()).truncate()).child(text(fl::describe(e, now)).font(k.text(META)).color(theme::ink2())))
                         .child(undo),
                 );
             }

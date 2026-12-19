@@ -4,7 +4,7 @@ use rune_kit::{ColorPicker, ControlSize, Hsv, Kit};
 
 use super::controls::chosen;
 use super::{Prefs, set, writing};
-use crate::settings::look::{self, META};
+use crate::theme::{self, META};
 use crate::settings::parts;
 
 const MESH: usize = 3;
@@ -27,7 +27,7 @@ fn pick(hsv: Hsv) -> Pick {
 pub(super) fn open_accent(s: &mut Prefs) {
     let Some(view) = crate::look::view() else { return };
     let current = chosen(&view, "theme.accent", "system");
-    let hsv = Hsv::from_hex(current).unwrap_or_else(|| Hsv::from_color(look::ink()));
+    let hsv = Hsv::from_hex(current).unwrap_or_else(|| Hsv::from_color(crate::look::accent().unwrap_or_else(theme::ink)));
     s.appearance.accent_edit = Some(pick(hsv));
 }
 
@@ -67,7 +67,7 @@ fn mesh_colors(value: &str) -> Option<Vec<Hsv>> {
 
 pub(super) fn open_mesh(s: &mut Prefs) {
     let Some(view) = crate::look::view() else { return };
-    let dark = crate::theme::paint().dark;
+    let dark = theme::paint().dark;
     let current = view.values.get(if dark { "background" } else { "background.light" }).and_then(|v| v.as_str()).or_else(|| view.values.get("background").and_then(|v| v.as_str())).unwrap_or_default();
     let fallback = match &s.appearance.presets {
         Some(Ok(p)) => p.iter().find(|p| p.value == "gradient: dusk").map(|p| if dark { p.dark.clone() } else { p.light.clone() }),
@@ -89,7 +89,7 @@ pub(super) fn mesh_editor(s: &Prefs, k: &Kit) -> Option<El> {
         let mut line = row().gap(8.0);
         for c in 0..MESH {
             let i = r * MESH + c;
-            let ring = if i == m.cell { k.c.border_focus } else { look::line() };
+            let ring = if i == m.cell { k.c.border_focus } else { theme::line() };
             line = line.child(
                 el().size(36.0, 36.0)
                     .radius(10.0)
@@ -146,7 +146,7 @@ pub(super) fn mesh_editor(s: &Prefs, k: &Kit) -> Option<El> {
             .py(12.0)
             .gap(12.0)
             .key("appearance-mesh-editor")
-            .child(text("Pick each corner and edge of a 3 by 3 gradient.").font(k.text(META)).color(look::ink2()))
+            .child(text("Pick each corner and edge of a 3 by 3 gradient.").font(k.text(META)).color(theme::ink2()))
             .child(row().gap(16.0).child(left).child(picker))
             .child(row().w_full().justify_end().child(actions)),
     )

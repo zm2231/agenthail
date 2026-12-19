@@ -8,7 +8,7 @@ use super::controls::{Segments, Slide, accents, chosen, segmented, slider, switc
 use super::custom::{accent_editor, mesh_editor};
 use super::history::history;
 use crate::settings::parts;
-use crate::settings::look::{self, META};
+use crate::theme::{self, META};
 
 pub fn page(s: &Prefs, k: &Kit) -> El {
     let mut out = parts::page().key("appearance-page");
@@ -24,7 +24,7 @@ pub fn page(s: &Prefs, k: &Kit) -> El {
         out = out.child(parts::section("Problems in ui.conf", rows, Some("These lines are skipped; the rest of the file still applies.".into()), k));
     }
     if let Some(p) = crate::look::problem() {
-        out = out.child(text(p).font(k.text(META)).color(look::you()).wrap().px(4.0));
+        out = out.child(text(p).font(k.text(META)).color(theme::you()).wrap().px(4.0));
     }
     if let Some(f) = s.appearance.error.clone() {
         out = out.child(parts::failure(s, &f, k));
