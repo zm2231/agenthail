@@ -85,12 +85,12 @@ fn ago(d: time::Duration) -> String {
 pub fn summary(needs: usize, handled: usize, lead: Option<&str>) -> String {
     let mut parts = Vec::new();
     if needs > 0 {
-        parts.push(format!("{needs} need{} you", if needs == 1 { "s" } else { "" }));
+        parts.push(if needs == 1 { "1 decision needs you".into() } else { format!("{needs} decisions need you") });
     }
     if handled > 0 {
         parts.push(format!("{handled} handled by {}", lead.unwrap_or("the lead")));
     }
-    if parts.is_empty() { "Nothing open".into() } else { parts.join(" · ") }
+    if parts.is_empty() { "No open decisions".into() } else { parts.join(" · ") }
 }
 
 pub fn empty_note(project: &str) -> String {
