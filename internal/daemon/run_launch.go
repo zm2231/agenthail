@@ -193,7 +193,7 @@ func (d *Daemon) startLaunch(ctx context.Context, caller *mcpCaller, request run
 	if err != nil {
 		return runReply{}, err
 	}
-	record := registry.Launch{ID: id, SessionID: caller.session.ID, Name: name, Cwd: cwd, Lifetime: until, OutputDirs: outputs, LogPath: filepath.Join(dir, id+".log"), StartedAt: time.Now()}
+	record := registry.Launch{ID: id, SessionID: caller.session.ID, Name: name, Cwd: cwd, State: registry.LaunchRunning, Lifetime: until, OutputDirs: outputs, LogPath: filepath.Join(dir, id+".log"), StartedAt: time.Now()}
 	if work, found, err := d.Registry.WorkForSession(caller.session.ID); err == nil && found && work.State != registry.WorkSettled && underRoot(cwd, []string{work.WorktreePath}) {
 		record.WorktreePath = work.WorktreePath
 	}
@@ -358,7 +358,7 @@ func (d *Daemon) checkLaunches() {
 		return
 	}
 	for _, record := range running {
-		if record.Kind == registry.LaunchCompose || record.PGID == 0 && time.Since(record.StartedAt) < launchMonitorEvery {
+		if record.Kind == registry.LaunchCompose || record.StopReason != "" || record.PGID == 0 && time.Since(record.StartedAt) < launchMonitorEvery {
 			continue
 		}
 		pids, err := launchGroup(record).PIDs()

@@ -54,6 +54,7 @@
 -- migration 2026-12-14-wakeups-scheduled-for-sessions
 -- migration 2026-12-15-claude-sessions-run-through-the-pool
 -- migration 2026-12-17-computers-form-one-network
+-- migration 2026-12-19-agents-launch-servers-through-agenthail
 
 -- index action_receipts_updated
 CREATE INDEX action_receipts_updated ON action_receipts(updated_at) WHERE status='completed';
@@ -236,6 +237,12 @@ CREATE INDEX turn_judgments_ended ON turn_judgments(ended_at_ms);
 
 -- index wakeups_pending
 CREATE INDEX wakeups_pending ON wakeups(due_at_ms) WHERE fired_at_ms=0 AND cancelled_at_ms=0;
+
+-- index work_launches_live
+CREATE INDEX work_launches_live ON work_launches(state) WHERE state IN ('running','kept');
+
+-- index work_launches_session
+CREATE INDEX work_launches_session ON work_launches(session_id);
 
 -- index work_records_session
 CREATE UNIQUE INDEX work_records_session ON work_records(session_id) WHERE session_id<>'';
@@ -1476,6 +1483,34 @@ CREATE TABLE wakeups (
 	outcome TEXT NOT NULL DEFAULT ''
 );
 
+-- table work_launches
+CREATE TABLE work_launches (
+	id TEXT PRIMARY KEY,
+	session_id TEXT NOT NULL,
+	worktree_path TEXT NOT NULL DEFAULT '',
+	name TEXT NOT NULL,
+	kind TEXT NOT NULL,
+	argv TEXT NOT NULL,
+	cwd TEXT NOT NULL,
+	lifetime TEXT NOT NULL,
+	pid INTEGER NOT NULL DEFAULT 0,
+	pgid INTEGER NOT NULL DEFAULT 0,
+	process_start TEXT NOT NULL DEFAULT '',
+	ports TEXT NOT NULL DEFAULT '',
+	listening TEXT NOT NULL DEFAULT '',
+	compose_project TEXT NOT NULL DEFAULT '',
+	compose_args TEXT NOT NULL DEFAULT '',
+	volumes TEXT NOT NULL DEFAULT '',
+	output_dirs TEXT NOT NULL DEFAULT '',
+	state TEXT NOT NULL,
+	stop_reason TEXT NOT NULL DEFAULT '',
+	stop_detail TEXT NOT NULL DEFAULT '',
+	exit_code INTEGER,
+	log_path TEXT NOT NULL,
+	started_at_ms INTEGER NOT NULL,
+	ended_at_ms INTEGER NOT NULL DEFAULT 0
+);
+
 -- table work_records
 CREATE TABLE work_records (
 	worktree_path TEXT PRIMARY KEY,
@@ -1994,6 +2029,30 @@ END;
 CREATE TRIGGER catalog_presentation_version_turn_judgments_update AFTER UPDATE OF attempts,ended_at_ms,ending,error,escalation_note,facts_json,headline,judged_at_ms,lead_escalated_at_ms,model,ms,needs,promise,promise_model,pushed_at_ms,reply,session_id,state,state_json,turn_id ON turn_judgments WHEN (NEW.attempts IS NOT OLD.attempts OR NEW.ended_at_ms IS NOT OLD.ended_at_ms OR NEW.ending IS NOT OLD.ending OR NEW.error IS NOT OLD.error OR NEW.escalation_note IS NOT OLD.escalation_note OR NEW.facts_json IS NOT OLD.facts_json OR NEW.headline IS NOT OLD.headline OR NEW.judged_at_ms IS NOT OLD.judged_at_ms OR NEW.lead_escalated_at_ms IS NOT OLD.lead_escalated_at_ms OR NEW.model IS NOT OLD.model OR NEW.ms IS NOT OLD.ms OR NEW.needs IS NOT OLD.needs OR NEW.promise IS NOT OLD.promise OR NEW.promise_model IS NOT OLD.promise_model OR NEW.pushed_at_ms IS NOT OLD.pushed_at_ms OR NEW.reply IS NOT OLD.reply OR NEW.session_id IS NOT OLD.session_id OR NEW.state IS NOT OLD.state OR NEW.state_json IS NOT OLD.state_json OR NEW.turn_id IS NOT OLD.turn_id)
 BEGIN
 	UPDATE catalog_presentation_version SET version=version+1;
+END;
+
+-- trigger catalog_presentation_version_work_launches_delete
+CREATE TRIGGER catalog_presentation_version_work_launches_delete AFTER DELETE ON work_launches
+BEGIN
+	UPDATE catalog_presentation_version SET version=version+1;
+	DELETE FROM catalog_row_changes WHERE session_id IN (SELECT id FROM (SELECT OLD.session_id AS id) WHERE id<>'');
+	INSERT INTO catalog_row_changes(session_id) SELECT id FROM (SELECT OLD.session_id AS id) WHERE id<>'';
+END;
+
+-- trigger catalog_presentation_version_work_launches_insert
+CREATE TRIGGER catalog_presentation_version_work_launches_insert AFTER INSERT ON work_launches
+BEGIN
+	UPDATE catalog_presentation_version SET version=version+1;
+	DELETE FROM catalog_row_changes WHERE session_id IN (SELECT id FROM (SELECT NEW.session_id AS id) WHERE id<>'');
+	INSERT INTO catalog_row_changes(session_id) SELECT id FROM (SELECT NEW.session_id AS id) WHERE id<>'';
+END;
+
+-- trigger catalog_presentation_version_work_launches_update
+CREATE TRIGGER catalog_presentation_version_work_launches_update AFTER UPDATE OF id,session_id,name,kind,cwd,lifetime,pid,ports,listening,compose_project,volumes,output_dirs,state,stop_reason,stop_detail,exit_code,log_path,ended_at_ms ON work_launches WHEN (NEW.id IS NOT OLD.id OR NEW.session_id IS NOT OLD.session_id OR NEW.name IS NOT OLD.name OR NEW.kind IS NOT OLD.kind OR NEW.cwd IS NOT OLD.cwd OR NEW.lifetime IS NOT OLD.lifetime OR NEW.pid IS NOT OLD.pid OR NEW.ports IS NOT OLD.ports OR NEW.listening IS NOT OLD.listening OR NEW.compose_project IS NOT OLD.compose_project OR NEW.volumes IS NOT OLD.volumes OR NEW.output_dirs IS NOT OLD.output_dirs OR NEW.state IS NOT OLD.state OR NEW.stop_reason IS NOT OLD.stop_reason OR NEW.stop_detail IS NOT OLD.stop_detail OR NEW.exit_code IS NOT OLD.exit_code OR NEW.log_path IS NOT OLD.log_path OR NEW.ended_at_ms IS NOT OLD.ended_at_ms)
+BEGIN
+	UPDATE catalog_presentation_version SET version=version+1;
+	DELETE FROM catalog_row_changes WHERE session_id IN (SELECT id FROM (SELECT NEW.session_id AS id UNION SELECT OLD.session_id) WHERE id<>'');
+	INSERT INTO catalog_row_changes(session_id) SELECT id FROM (SELECT NEW.session_id AS id UNION SELECT OLD.session_id) WHERE id<>'';
 END;
 
 -- trigger catalog_presentation_version_work_records_delete

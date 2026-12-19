@@ -243,7 +243,7 @@ func TestAThreadAnAgentStartsTakesItsCeiling(t *testing.T) {
 	}
 }
 
-func daemonAt(t *testing.T, app *App, server *scopeServer) {
+func daemonAt(t *testing.T, app *App, server http.Handler) {
 	t.Helper()
 	app.scopeOverride = nil
 	http := httptest.NewServer(server)
