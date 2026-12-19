@@ -94,14 +94,11 @@ fn sentence(s: &App, mine: Option<usize>, projects: usize, k: &Kit) -> El {
         },
         k,
     );
-    let across = (projects > 0).then(|| clause(format!("across {}", plural(projects, "project", "projects")), theme::ink2(), "home-count-projects", scroll_to(PROJECTS), k));
+    let across = clause(format!("across {}", plural(projects, "project", "projects")), theme::ink2(), "home-count-projects", scroll_to(PROJECTS), k);
     let dot = || parts::words("·", META, theme::ink3(), k);
     let mut r = row().key("home-sentence").gap(space::S4).items_center().flex_wrap().child(needs);
     if crate::ui::connect::catalog_shown(s) {
-        r = r.child(dot()).child(working);
-    }
-    if let Some(across) = across {
-        r = r.child(dot()).child(across);
+        r = r.child(dot()).child(working).child(dot()).child(across);
     }
     r
 }

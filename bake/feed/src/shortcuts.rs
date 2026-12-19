@@ -208,12 +208,6 @@ pub const FIXED: &[(&str, &str)] = &[
     ("ctrl+9", "Project shortcut 9"),
     ("ctrl+tab", "Next hands-on session"),
     ("ctrl+shift+tab", "Previous hands-on session"),
-    ("alt+mod+1", "Show or hide the first pane"),
-    ("alt+mod+2", "Show or hide the second pane"),
-    ("alt+mod+3", "Show or hide the third pane"),
-    ("shift+alt+mod+1", "Focus the first pane"),
-    ("shift+alt+mod+2", "Focus the second pane"),
-    ("shift+alt+mod+3", "Focus the third pane"),
     ("mod+q", "Quit Agenthail"),
     ("mod+h", "Hide Agenthail"),
     ("mod+m", "Minimize"),
@@ -525,16 +519,15 @@ mod tests {
     }
 
     #[test]
-    fn the_mac_apps_own_commands_and_pane_keys_are_taken() {
+    fn the_mac_apps_own_commands_are_taken() {
         let mut sc = Shortcuts::default();
         assert_eq!(sc.set("refresh", Some(s("mod+enter"))), Err("Send"));
-        assert_eq!(sc.set("refresh", Some(s("alt+mod+2"))), Err("Show or hide the second pane"));
-        assert_eq!(sc.set("refresh", Some(s("shift+alt+mod+3"))), Err("Focus the third pane"));
         let mut moved = Shortcuts::load(Some(br#"{"send":{"carbonKeyCode":36,"carbonModifiers":4352},"toggleSidebar":null}"#), None);
         assert_eq!(moved.set("refresh", Some(s("mod+enter"))), Ok(()), "the Mac app moved Send elsewhere");
         assert_eq!(moved.set("stop", Some(s("ctrl+mod+enter"))), Err("Send"));
         assert_eq!(moved.set("stop", Some(s("ctrl+mod+s"))), Ok(()), "the Mac app cleared its sidebar shortcut");
         assert_eq!(sc.set("refresh", Some(s("mod+t"))), Err("New tab"));
+        assert_eq!(sc.set("refresh", Some(s("alt+mod+2"))), Ok(()), "the app has no panes to toggle");
     }
 
     #[test]

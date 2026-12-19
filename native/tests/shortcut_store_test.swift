@@ -76,7 +76,7 @@ struct ShortcutStoreTest {
         check(store.set(commandJ, for: .refresh) == .taken(.sharedApp("Next session that needs you")), "a shared command cannot take the other app's fixed keys")
         check(store.set(commandJ, for: .showRunning) == .saved, "a command only this app has can use the other app's fixed keys")
         check(store.owner(of: commandJ, except: .anyApp) == .command(.showRunning), "the any-app recorder names this app's owner first")
-        check(store.owner(of: StoredShortcut(carbonKeyCode: kVK_ANSI_B, carbonModifiers: cmdKey | optionKey), except: .anyApp) == .sharedApp("Show or hide the brief"), "the any-app shortcut cannot take the other app's fixed keys")
+        check(store.owner(of: StoredShortcut(carbonKeyCode: kVK_ANSI_B, carbonModifiers: cmdKey | optionKey), except: .anyApp) == .sharedApp("Switch a project between its overview and lead chat"), "the any-app shortcut cannot take the other app's fixed keys")
 
         defaults.set(Data(#"{"textBigger":{"carbonKeyCode":5,"carbonModifiers":256},"futureCommand":null}"#.utf8), forKey: ShortcutStore.defaultsKey)
         let moved = ShortcutStore(defaults: defaults)
