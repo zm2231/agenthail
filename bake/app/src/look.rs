@@ -188,11 +188,11 @@ fn follow(tx: Sender<Got>) {
             }
         }
     };
-    let device = fl::device_name();
+    let device = feed::platform::current().device_name();
     if tx.send(Got::Device(device.clone())).is_err() {
         return;
     }
-    let reader = RefCell::new(Reader { class: fl::device_class(), device, decoded_at: 0, fetched: Vec::new(), tx: tx.clone() });
+    let reader = RefCell::new(Reader { class: feed::platform::current().device_class(), device, decoded_at: 0, fetched: Vec::new(), tx: tx.clone() });
     let mut cursor: Option<u64> = None;
     let mut reconnect = Reconnect::default();
     loop {

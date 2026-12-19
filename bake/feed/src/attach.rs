@@ -8,6 +8,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::item::Item;
+use crate::platform::{Convert, Picked};
 
 pub const MAX_COUNT: usize = 8;
 pub const MAX_FILE_BYTES: u64 = 25 << 20;
@@ -121,14 +122,11 @@ fn looks_like_image(name: &str) -> bool {
 
 pub fn file(path: &Path) -> Result<Prepared, Problem> {
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "file".into());
-    let meta = std::fs::metadata(path).map_err(|_| Problem::Unreadable(name.clone()))?;
-    if meta.is_dir() {
-        return Err(Problem::Folder);
-    }
-    if meta.len() > MAX_FILE_BYTES {
-        return Err(Problem::TooLarge(name));
-    }
-    let data = std::fs::read(path).map_err(|_| Problem::Unreadable(name.clone()))?;
+    let data = crate::platform::current().read_picked(path, MAX_FILE_BYTES).map_err(|picked| match picked {
+        Picked::Folder => Problem::Folder,
+        Picked::TooLarge => Problem::TooLarge(name.clone()),
+        Picked::Unreadable => Problem::Unreadable(name.clone()),
+    })?;
     if let Some(picture) = image(&name, &data) {
         return Ok(picture);
     }
@@ -143,28 +141,9 @@ pub fn file(path: &Path) -> Result<Prepared, Problem> {
     Ok(Prepared { media_type: media_type(&name).into(), name, data: data.into() })
 }
 
-#[cfg(target_os = "macos")]
 fn system_image(path: &Path, name: &str) -> Option<Prepared> {
-    let dir = std::env::temp_dir().join(format!("agenthail-attach-{}-{}", std::process::id(), crate::catalog::request_key()));
-    std::fs::create_dir_all(&dir).ok()?;
-    let out = dir.join("image.jpg");
-    let done = std::process::Command::new("/usr/bin/sips")
-        .args(["-s", "format", "jpeg", "-s", "formatOptions", "85", "-Z", &MAX_IMAGE_EDGE.to_string()])
-        .arg(path)
-        .arg("--out")
-        .arg(&out)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success());
-    let data = done.then(|| std::fs::read(&out).ok()).flatten();
-    let _ = std::fs::remove_dir_all(&dir);
-    image(name, &data?)
-}
-
-#[cfg(not(target_os = "macos"))]
-fn system_image(_: &Path, _: &str) -> Option<Prepared> {
-    None
+    let data = crate::platform::current().convert_image(path, Convert::Jpeg { quality: 85, max_edge: MAX_IMAGE_EDGE }).ok()?;
+    image(name, &data)
 }
 
 pub fn picture(name: &str, png: &[u8]) -> Result<Prepared, Problem> {

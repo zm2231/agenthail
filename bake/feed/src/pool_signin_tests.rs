@@ -80,7 +80,7 @@ fn the_browsers_redirect_is_caught_here_and_finished_on_the_pools_holder() {
         });
     };
     let steps = std::sync::Mutex::new(Vec::new());
-    let account = client.pool_sign_in(&holder, callback, open, Arc::new(AtomicBool::new(false)), |s| steps.lock().unwrap().push(s)).unwrap();
+    let account = client.pool_sign_in(&holder, Box::new(callback), open, Arc::new(AtomicBool::new(false)), |s| steps.lock().unwrap().push(s)).unwrap();
 
     assert_eq!(account.as_deref(), Some("new@example.com"));
     assert_eq!(*steps.lock().unwrap(), [Step::Browser, Step::Finishing]);

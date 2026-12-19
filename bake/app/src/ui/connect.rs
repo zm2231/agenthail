@@ -249,7 +249,7 @@ pub fn start_daemon(s: &mut App) {
     s.link.starting = true;
     let tx = s.outbox.clone();
     std::thread::spawn(move || {
-        let result = connect::start_daemon();
+        let result = feed::platform::current().restart_daemon();
         if result.is_ok() {
             std::thread::sleep(SETTLE);
         }

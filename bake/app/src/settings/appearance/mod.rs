@@ -122,7 +122,7 @@ pub fn write(s: &mut Prefs, change: Change) {
             turn.wait();
         }
         let ticket = crate::look::ticket();
-        Got::Wrote(ticket, c.ui_change(fl::device_class(), &device, &change))
+        Got::Wrote(ticket, c.ui_change(feed::platform::current().device_class(), &device, &change))
     }) {
         s.appearance.writing = true;
     }
@@ -225,7 +225,7 @@ fn upload(s: &mut Prefs, path: std::path::PathBuf) {
             Err(f) => return Got::Wrote(0, Err(f)),
         };
         let ticket = crate::look::ticket();
-        Got::Wrote(ticket, c.ui_change(fl::device_class(), &device, &Change::set(&scope, "background", &format!("image: {stored}"), &format!("background to {name}"))))
+        Got::Wrote(ticket, c.ui_change(feed::platform::current().device_class(), &device, &Change::set(&scope, "background", &format!("image: {stored}"), &format!("background to {name}"))))
     });
     s.appearance.writing = started;
     if !started {
