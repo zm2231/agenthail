@@ -242,7 +242,7 @@ fn exchanges(g: &Gone, k: &Kit) -> El {
     let turn = |who: &str, body: &str, color: Color| col().w_full().gap(4.0).child(label(who, k)).child(text(body.to_string()).font(k.text(BODY)).color(color).wrap());
     let mut head = row().w_full().gap(10.0).items_center();
     head = head.child(text(g.history.note()).font(k.text(META)).color(faint()));
-    let list = col().w_full().max_w(780.0).gap(18.0).px(32.0).py(16.0).child(head).children(g.exchanges.iter().map(|e| {
+    let list = col().w_full().max_w(agenthail_ui::page::metrics().column_max).gap(18.0).px(32.0).py(16.0).child(head).children(g.exchanges.iter().map(|e| {
         let mut c = col().w_full().gap(10.0);
         if !e.user.is_empty() {
             c = c.child(turn(&e.from, &e.user, theme::text()));

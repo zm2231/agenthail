@@ -973,7 +973,7 @@ fn the_smallest_window_keeps_the_centre_roomy_and_the_status_bar_whole() {
             rt.frame(DT);
         }
         let centre = rect(&rt, "main-pane");
-        assert!(centre[2] + 24.0 >= crate::over::ui::CENTRE_MIN, "{screen}: the centre keeps its room at the smallest window: {centre:?}");
+        assert!(centre[2] + 24.0 >= agenthail_ui::page::metrics().centre_min, "{screen}: the centre keeps its room at the smallest window: {centre:?}");
         let working = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("status-bar") && e.text.as_deref().is_some_and(|t| t.ends_with(" working"))).map(|e| e.rect).next().unwrap_or_else(|| panic!("{screen}: the working count shows"));
         assert!(working[0] + working[2] <= SMALLEST.0 + 0.5, "{screen}: the working count isn't cut off: {working:?}");
         rt.update(|s, _| {
@@ -1017,7 +1017,7 @@ fn the_smallest_window_keeps_the_centre_roomy_and_the_status_bar_whole() {
         assert_eq!(summary.label.as_deref(), Some("6 computers"), "{screen}: many computers read as a count");
         assert!(summary.help.as_deref().is_some_and(|h| h.contains("a-rather-long-computer-name-5.example.net: connected")), "{screen}: and every one, the last too, is named with its state on hover: {:?}", summary.help);
         let (side, rail) = if screen == "now" { (rt.state.ov.now_side, rt.state.ov.now_rail) } else { (rt.state.ov.sidebar, rt.state.ov.inspector) };
-        assert!(side.shown_width() + rail.shown_width() + crate::over::ui::CENTRE_MIN <= SMALLEST.0 + 0.5, "the panes themselves hold the fitted width, so a drag starts where the edge is drawn: {side:?} {rail:?}");
+        assert!(side.shown_width() + rail.shown_width() + agenthail_ui::page::metrics().centre_min <= SMALLEST.0 + 0.5, "the panes themselves hold the fitted width, so a drag starts where the edge is drawn: {side:?} {rail:?}");
     }
 }
 
@@ -1052,7 +1052,7 @@ fn narrowed_panes_spring_back_to_the_persons_widths_when_the_window_grows() {
     rt.set_viewport(SMALLEST, 1.0);
     settle(&mut rt);
     let (side, rail) = widths(&rt);
-    assert!(side + rail + crate::over::ui::CENTRE_MIN <= SMALLEST.0 + 0.5, "the smallest window narrows them: {side} {rail}");
+    assert!(side + rail + agenthail_ui::page::metrics().centre_min <= SMALLEST.0 + 0.5, "the smallest window narrows them: {side} {rail}");
     rt.set_viewport(SIZE, 1.0);
     settle(&mut rt);
     assert_eq!(widths(&rt), (300.0, 420.0), "growing the window again gives back the widths the person chose");

@@ -5,10 +5,8 @@ use rune_kit::{Kit, Select, SelectAppearance, Switch};
 use super::{Prefs, toggle_select};
 use agenthail_ui::theme::{self, BODY, BODY_BOLD, META, attention, failed, faint, muted};
 
-pub const WIDTH: f32 = 600.0;
-
 pub fn scroll(page: El) -> El {
-    col().key("settings-scroll").w_full().grow(1.0).items_center().scroll(ScrollSpec { stick_bottom: false }).child(page.w(WIDTH).pb(28.0))
+    col().key("settings-scroll").w_full().grow(1.0).items_center().scroll(ScrollSpec { stick_bottom: false }).child(page.w(agenthail_ui::page::metrics().settings_width).pb(28.0))
 }
 
 pub fn page() -> El {

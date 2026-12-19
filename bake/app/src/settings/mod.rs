@@ -698,7 +698,7 @@ fn unfollowed(s: &Prefs, k: &Kit) -> Option<El> {
         (_, Some(why)) => Failure { uncertain: true, ..Failure::new(format!("Can't follow changes made elsewhere right now ({why}), so what shows may be out of date. Settings keeps trying.")) },
         _ => return None,
     };
-    Some(col().w_full().items_center().pb(8.0).child(parts::failure(s, &note, k).w(parts::WIDTH)))
+    Some(col().w_full().items_center().pb(8.0).child(parts::failure(s, &note, k).w(agenthail_ui::page::metrics().settings_width)))
 }
 
 pub const TABS: [&str; 7] = ["Overview", "General", "Appearance", "Devices", "Delivery", "Claude", "Agents"];

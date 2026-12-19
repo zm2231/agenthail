@@ -532,7 +532,7 @@ fn block_el(cx: &Cx, block: &Block, open: bool, gap: f32, last: bool, k: &Kit) -
             col().key(format!("unknown-{}", block.id)).w_full().gap(4.0).px(12.0).py(9.0).radius(12.0).fill(agenthail_ui::theme::ink(0.04)).border(1.0, line()).child(head).child(content)
         }
     };
-    let mut row_el = col().w_full().max_w(780.0).px(36.0).pt(gap).child(body);
+    let mut row_el = col().w_full().max_w(agenthail_ui::page::metrics().column_max).px(36.0).pt(gap).child(body);
     if let Some(footer) = footer(cx, block, k) {
         row_el = row_el.hover_group().child(footer);
     }

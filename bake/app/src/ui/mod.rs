@@ -8,6 +8,7 @@ use agenthail_ui::theme::{
 };
 use crate::transcript::{self, session_avatar};
 
+use agenthail_ui::page::Page;
 pub(crate) use agenthail_ui::parts::{chip, keys, label, pill, spacer, state_color, status_mark, tone_color, tone_icon};
 use crate::{App, Bg, Screen, answer_request, pick_work, session_edits, short_path, show_changes, send, session, toggle_pick, open_link};
 
@@ -132,7 +133,7 @@ fn session_body(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, with_sidebar: bool
     cx.with_kit(chrome, |cx| {
         let c = cx.kit();
         let sidebar = with_sidebar.then(|| crate::over::ui::sidebar(s, project.as_deref(), selected, &c));
-        crate::over::ui::frame(cx, s, sidebar, screen, rail, session_toolbar(s, x, &c), &k)
+        crate::over::ui::frame(cx, s, sidebar, session_page(s, x, screen, &c).detail(rail), &k)
     })
 }
 
@@ -142,29 +143,26 @@ fn new_session_body(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, layer: &mut Ve
     cx.with_kit(chrome, |cx| {
         let c = cx.kit();
         let sidebar = crate::over::ui::sidebar(s, None, None, &c);
-        crate::over::ui::frame(cx, s, Some(sidebar), page, None, session_toolbar(s, None, &c), &k)
+        crate::over::ui::frame(cx, s, Some(sidebar), session_page(s, None, page, &c), &k)
     })
 }
 
-fn session_toolbar(s: &App, x: Option<&Session>, c: &Kit) -> rune_kit::shell::Toolbar {
+fn session_page(s: &App, x: Option<&Session>, body: El, c: &Kit) -> Page {
     let mut trailing = row().gap(6.0).items_center().child(crate::over::ui::needs_button(s, c));
     if x.is_some() {
         trailing = trailing.child(crate::over::panel::button(s, c));
     }
     if let Some(strip) = tabs::strip(s, c, true) {
         let trailing = trailing.on_layout(|s: &mut App, r: [f32; 4]| tabs::trailing_at(s, r));
-        return rune_kit::shell::Toolbar::new().trailing(trailing).leading(crate::over::nav::lead_wide(s, c, strip));
+        return Page::new(body).title(crate::over::nav::lead_wide(s, c, strip)).actions(trailing);
     }
-    let bar = rune_kit::shell::Toolbar::new().trailing(trailing);
+    let page = Page { title: None, actions: Some(trailing), body, detail: None };
     let Some(x) = x else {
-        return match crate::over::nav::arrows(s, c) {
-            Some(arrows) => bar.leading(arrows),
-            None => bar,
-        };
+        return Page { title: crate::over::nav::arrows(s, c), ..page };
     };
     let (name, key) = (x.project_name(), x.project_key());
     let title = s.ov.d.session(&x.id).map(|w| s.ov.d.title(w)).unwrap_or_else(|| x.title());
     let crumb = crate::over::ui::crumb(&[(&name, false), (&crate::over::ui::short_title(&title, 40), true)], c);
     let crumb = if s.ov.d.project(&key).is_some() { row().on_press(move |s: &mut App| crate::over::go(s, Screen::Project(key.clone()))).child(crumb) } else { crumb };
-    bar.leading(crate::over::nav::lead(s, c, row().gap(14.0).items_center().child(crate::over::ui::avatar(&name, 18.0)).child(crumb)))
+    page.title(crate::over::nav::lead(s, c, row().gap(14.0).items_center().child(crate::over::ui::avatar(&name, 18.0)).child(crumb)))
 }

@@ -1,5 +1,5 @@
 use rune::{Cx, El, ScrollSpec, col, icon, row, text};
-use rune_kit::shell::Toolbar;
+use agenthail_ui::page::Page;
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, KitCx, SegmentedControl, Spinner};
 use rune_theme_opencode::icons;
 
@@ -301,15 +301,7 @@ fn toolbar<'a>(s: &'a App, strip: bool, k: &'a Kit) -> ui::Bar<'a> {
             ui::keep_width(s, TRAILING_END, b[0] + b[2]);
         })
     });
-    ui::Bar { leading, center: None, trailing }
-}
-
-fn toolbar_of(bar: ui::Bar) -> Toolbar {
-    let mut t = Toolbar::new().leading(bar.leading.el()).trailing(bar.trailing.el());
-    if let Some(c) = bar.center {
-        t = t.center(c.el());
-    }
-    t
+    ui::Bar { leading, trailing }
 }
 
 fn talk_icon(k: &Kit) -> El {
@@ -472,6 +464,6 @@ pub fn brief(s: &App, cx: &mut Cx<App>, _layer: &mut Vec<El>, main_kit: &Kit) ->
     }
     c = c.child(ui::section_head("What's moving", Some(moving.len()), None, &k).mt(10.0)).child(ui::card(mv, &k));
     let main = col().key("now-b").w_full().h_full().items_center().scroll(ScrollSpec { stick_bottom: false }).child(c);
-    let bar = toolbar_of(toolbar(s, true, &k));
-    ui::frame(cx, s, None, main, None, bar, main_kit)
+    let bar = toolbar(s, true, &k);
+    ui::frame(cx, s, None, Page::new(main).title(bar.leading.el()).actions(bar.trailing.el()), main_kit)
 }

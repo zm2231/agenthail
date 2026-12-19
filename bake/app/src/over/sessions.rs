@@ -6,6 +6,7 @@ use rune::{Color, Cx, El, ScrollSpec, TextStyle, col, el, icon, row, text, text_
 use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Kit, KitCx, SegmentedControl, Select, Spinner};
 use rune_theme_opencode::icons;
 
+use agenthail_ui::page::Page;
 use crate::over::ui::{self, BODY_MED, HEAD, META, META_MED, base, strong, weak};
 use crate::over::go;
 use crate::{App, Screen};
@@ -359,8 +360,8 @@ pub fn view(s: &App, cx: &mut Cx<App>, layer: &mut Vec<El>, main_kit: &Kit) -> E
         list = list.child(Button::new("Show more").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(crate::over::listing::more).build(&k).key("sessions-more"));
     }
     let main = col().key("sessions").w_full().h_full().scroll(ScrollSpec { stick_bottom: false }).child(list);
-    let toolbar = crate::over::nav::toolbar(s, &k).leading(ui::crumb(&[("Sessions", true)], &k)).trailing(ui::needs_button(s, &k));
-    ui::frame(cx, s, Some(ui::sidebar(s, None, None, &k)), main, None, toolbar, main_kit)
+    let page = Page::new(main).title(crate::over::nav::title(s, &k, ui::crumb(&[("Sessions", true)], &k))).actions(ui::needs_button(s, &k));
+    ui::frame(cx, s, Some(ui::sidebar(s, None, None, &k)), page, main_kit)
 }
 
 pub fn show_surface(s: &mut App, surface: &str) {

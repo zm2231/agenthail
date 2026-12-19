@@ -3,13 +3,17 @@ use std::cell::Cell;
 use rune::{Color, Spring, TextStyle, oklch};
 use rune_kit::KitTheme;
 
-pub const META: TextStyle = TextStyle::new(12.0, 450.0);
-pub const META_BOLD: TextStyle = TextStyle::new(12.0, 600.0);
-pub const BODY: TextStyle = TextStyle::new(13.5, 420.0);
-pub const BODY_BOLD: TextStyle = TextStyle::new(13.5, 600.0);
-pub const LABEL: TextStyle = TextStyle::new(10.5, 680.0);
-pub const TITLE: TextStyle = TextStyle::new(15.0, 650.0);
-pub const HEADING: TextStyle = TextStyle::new(22.0, 680.0);
+use crate::page::{Metrics, TypeScale};
+
+const DESKTOP: TypeScale = Metrics::DESKTOP.ty;
+
+pub const META: TextStyle = DESKTOP.meta;
+pub const META_BOLD: TextStyle = DESKTOP.meta_bold;
+pub const BODY: TextStyle = DESKTOP.body;
+pub const BODY_BOLD: TextStyle = DESKTOP.body_bold;
+pub const LABEL: TextStyle = DESKTOP.label;
+pub const TITLE: TextStyle = DESKTOP.title;
+pub const HEADING: TextStyle = DESKTOP.heading;
 
 pub const SPRING: Spring = Spring::new(0.32, 0.08);
 

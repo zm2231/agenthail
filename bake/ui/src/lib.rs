@@ -2,6 +2,7 @@ pub mod cream;
 pub mod icons;
 pub mod legible;
 pub mod nav;
+pub mod page;
 pub mod parts;
 pub mod revisions;
 pub mod rows;

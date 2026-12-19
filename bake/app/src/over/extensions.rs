@@ -12,6 +12,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Kit, KitCx, Spinner};
 use rune_theme_opencode::icons;
 
 use crate::over::extension_sheets::{self, Sheets};
+use agenthail_ui::page::Page;
 use crate::over::ui::{self, BODY, BODY_MED, HEAD, META, META_MED, strong, weak};
 use crate::over::{go, open_session};
 use agenthail_ui::wake::channel;
@@ -672,8 +673,8 @@ pub fn hub(s: &App, cx: &mut Cx<App>, main_kit: &Kit) -> El {
         list = list.child(catalog_block(s, catalog, titled, &origin, &k));
     }
     let main = col().key("extensions").w_full().h_full().items_center().scroll(ScrollSpec { stick_bottom: false }).child(list);
-    let toolbar = crate::over::nav::toolbar(s, &k).leading(ui::crumb(&[("Apps", true)], &k)).trailing(ui::needs_button(s, &k));
-    ui::frame(cx, s, Some(ui::sidebar(s, None, None, &k)), main, None, toolbar, main_kit)
+    let page = Page::new(main).title(crate::over::nav::title(s, &k, ui::crumb(&[("Apps", true)], &k))).actions(ui::needs_button(s, &k));
+    ui::frame(cx, s, Some(ui::sidebar(s, None, None, &k)), page, main_kit)
 }
 
 fn closed(title: &str, detail: String, session: Option<String>, k: &Kit) -> El {
@@ -789,8 +790,8 @@ pub fn page(s: &App, cx: &mut Cx<App>, id: &str, main_kit: &Kit) -> El {
     if entry.as_ref().is_some_and(|e| e.url.is_some()) {
         trailing = trailing.children(phase_note(&s.ov.ext.web, entry.as_ref().map_or("the computer", |e| e.host_name.as_str()), &k)).child(page_tools(s, id, &k));
     }
-    let toolbar = crate::over::nav::toolbar(s, &k).leading(crumb).trailing(trailing.child(ui::needs_button(s, &k)));
-    ui::frame(cx, s, Some(ui::sidebar(s, None, None, &k)), col().w_full().h_full().padding(6.0).child(main), None, toolbar, main_kit)
+    let page = Page::new(col().w_full().h_full().padding(6.0).child(main)).title(crate::over::nav::title(s, &k, crumb)).actions(trailing.child(ui::needs_button(s, &k)));
+    ui::frame(cx, s, Some(ui::sidebar(s, None, None, &k)), page, main_kit)
 }
 
 #[cfg(test)]
