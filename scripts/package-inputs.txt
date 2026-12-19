@@ -19,11 +19,12 @@ docs/brand/**
 native/GenerateIcon.swift
 bake/app/**
 bake/feed/**
+bake/rust-toolchain.toml
 bake/scripts/release-bundle.sh
 bake/scripts/release-entitlements.plist
 scripts/build-*
-scripts/ci-package-inputs.sh
-scripts/test-ci-package-inputs.sh
+scripts/ci-inputs.sh
+scripts/test-ci-inputs.sh
 scripts/package-inputs.txt
 scripts/codesign-with-retry.sh
 scripts/fetch-node.sh

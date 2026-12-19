@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Writes package=true|false: true unless a pull request changes nothing scripts/package-inputs.txt names.
+# Usage: ci-inputs.sh <job>
+# Writes <job>=true|false: true unless a pull request changes nothing scripts/<job>-inputs.txt names.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
+job="${1:?usage: scripts/ci-inputs.sh <job>}"
 
-package=true
+run=true
 if [ "$EVENT" = pull_request ] && [[ "$HEAD_REF" != train/* ]]; then
 	base="$BASE"
 	if [ "$STACKED" = true ]; then
@@ -23,12 +25,12 @@ if [ "$EVENT" = pull_request ] && [[ "$HEAD_REF" != train/* ]]; then
 			!*) spec+=(":(glob,exclude)${line#!}") ;;
 			*) spec+=(":(glob)$line") ;;
 			esac
-		done <scripts/package-inputs.txt
+		done <"scripts/$job-inputs.txt"
 		from="$(git merge-base "$base" HEAD)"
 		if git diff --quiet "$from" HEAD -- "${spec[@]}"; then
-			package=false
+			run=false
 		fi
 	fi
 fi
-echo "package=$package" >>"$GITHUB_OUTPUT"
-echo "package job: $package"
+echo "$job=$run" >>"$GITHUB_OUTPUT"
+echo "$job job: $run"

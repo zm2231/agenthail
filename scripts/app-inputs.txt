@@ -1,0 +1,15 @@
+!cmd/agenthail/**
+.github/workflows/ci.yml
+bake/app/**
+bake/feed/**
+bake/rust-toolchain.toml
+bake/scripts/release-bundle.sh
+bake/scripts/release-entitlements.plist
+docs/brand/logo-512.png
+native/GenerateIcon.swift
+scripts/app-inputs.txt
+scripts/build-macos-icon.sh
+scripts/ci-inputs.sh
+scripts/codesign-with-retry.sh
+scripts/test-ci-inputs.sh
+scripts/test-macos-app-voice.sh

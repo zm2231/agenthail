@@ -8,14 +8,14 @@ on:
     paths:
       - bake/app/Cargo.lock
       - bake/app/Cargo.toml
-      - bake/app/rust-toolchain.toml
+      - bake/rust-toolchain.toml
       - bake/feed/Cargo.toml
       - .github/workflows/mac-build-cache.yml
   pull_request:
     paths:
       - bake/app/Cargo.lock
       - bake/app/Cargo.toml
-      - bake/app/rust-toolchain.toml
+      - bake/rust-toolchain.toml
       - bake/feed/Cargo.toml
       - .github/workflows/mac-build-cache.yml
   schedule:

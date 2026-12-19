@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# Checks which changes run the package and app jobs, and that every file those jobs' scripts name is one of their inputs.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/agenthail-ci-inputs.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+failures=0
+fail() {
+	echo "FAIL: $*"
+	failures=$((failures + 1))
+}
+
+repo="$WORK/repo"
+git init -q -b main "$repo"
+mkdir -p "$repo/scripts"
+cp "$ROOT/scripts/ci-inputs.sh" "$ROOT/scripts/package-inputs.txt" "$ROOT/scripts/app-inputs.txt" "$repo/scripts/"
+git -C "$repo" add -A
+git -C "$repo" -c user.name=t -c user.email=t@t commit -q -m base
+git clone -q --bare "$repo" "$WORK/origin"
+git -C "$repo" remote add origin "$WORK/origin"
+base="$(git -C "$repo" rev-parse HEAD)"
+
+# check <job> <name> <want> <event> <head ref> <stacked> <stack base> <changed path>...
+check() {
+	local job="$1" name="$2" want="$3" event="$4" head="$5" stacked="$6" stack_base="$7"
+	shift 7
+	git -C "$repo" checkout -q --detach "$base"
+	local path
+	for path in "$@"; do
+		mkdir -p "$repo/$(dirname "$path")"
+		echo "$name" >>"$repo/$path"
+	done
+	git -C "$repo" add -A
+	git -C "$repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "$name"
+	rm -f "$WORK/out"
+	(env GITHUB_OUTPUT="$WORK/out" EVENT="$event" HEAD_REF="$head" BASE="$base" STACKED="$stacked" STACK_BASE_REF="$stack_base" bash "$repo/scripts/ci-inputs.sh" "$job" >/dev/null 2>&1) || fail "$job, $name: the script failed"
+	local got
+	got="$(cat "$WORK/out" 2>/dev/null || true)"
+	[ "$got" = "$job=$want" ] || fail "$job, $name: got '$got', want $job=$want"
+}
+
+check package "a push runs it" true push "" false "" README.md
+check package "a merge train runs it" true pull_request train/1 false "" README.md
+check package "a docs change skips it" false pull_request feature false "" docs/guide.md native/README.md
+check package "an iOS-only change skips it" false pull_request feature false "" native/iOS/App.swift native/Agenthail.xcodeproj/project.pbxproj native/project.yml
+check package "a Go change outside the commands the install test runs skips it" false pull_request feature false "" internal/cli/run.go
+check package "a registry change runs it" true pull_request feature false "" internal/registry/migrate.go
+check package "a daemon control change runs it" true pull_request feature false "" internal/daemonctl/daemonctl.go
+check package "a document the package ships runs it" true pull_request feature false "" THIRD_PARTY_NOTICES.md
+check package "a Mac app change runs it" true pull_request feature false "" bake/app/src/main.rs
+check package "a change to the retired Swift Mac app skips it" false pull_request feature false "" native/macOS/App.swift native/Package.swift
+check package "a packaging change runs it" true pull_request feature false "" packaging/scripts/postinstall
+check package "a build script change runs it" true pull_request feature false "" scripts/build-pkg.sh
+check package "a change to the input list runs it" true pull_request feature false "" scripts/package-inputs.txt
+check package "a stack with no base runs it" true pull_request feature true "" docs/guide.md
+check package "a stack diffs against its base" false pull_request feature true main docs/guide.md
+check app "a push runs it" true push "" false "" README.md
+check app "a merge train runs it" true pull_request train/1 false "" README.md
+check app "an app change runs it" true pull_request feature false "" bake/app/src/main.rs
+check app "a change to the app's library runs it" true pull_request feature false "" bake/feed/src/lib.rs
+check app "a toolchain change runs it" true pull_request feature false "" bake/rust-toolchain.toml
+check app "a bundle script change runs it" true pull_request feature false "" bake/scripts/release-bundle.sh
+check app "a Go change skips it" false pull_request feature false "" internal/daemon/daemon.go go.mod
+check app "a change to the retired prototypes skips it" false pull_request feature false "" bake/gpui/src/view.rs bake/rune/src/main.rs bake/views/src/lib.rs
+check app "a change to the input list runs it" true pull_request feature false "" scripts/app-inputs.txt
+check app "a stack diffs against its base" false pull_request feature true main internal/cli/run.go
+
+NOT_PATHS="ci native"
+git -C "$ROOT" ls-files >"$WORK/tracked"
+refs() {
+	sed -E 's/(^|[[:space:]])#.*$//' |
+		{ grep -oE '[A-Za-z0-9_.${}/-]+' || true; } |
+		sed -E -e 's#^.*\$\{?[A-Za-z_]*ROOT\}?/##' -e 's#^\./##' -e 's#[}/]+$##' |
+		sort -u |
+		awk -v words="$NOT_PATHS" 'NR == FNR { tracked[$0] = 1; files[++n] = $0; next }
+			$0 == "" || $0 == "." || index(" " words " ", " " $0 " ") { next }
+			$0 in tracked { print; next }
+			{ prefix = $0 "/"; for (i = 1; i <= n; i++) if (index(files[i], prefix) == 1) print files[i] }' "$WORK/tracked" -
+}
+
+# covered <inputs list> <ci.yml job>...: every tracked file those jobs or a script they run names, transitively, must be an input
+# or excluded by a ! line; a directory stands for its files, and NOT_PATHS lists words such as `npm ci` that only look like one.
+covered() {
+	local list="$1" spec=() excluded=() line job path queue=() seen=" "
+	shift
+	while read -r line; do
+		[ -n "$line" ] || continue
+		case "$line" in
+		!*)
+			spec+=(":(glob,exclude)${line#!}")
+			excluded+=(":(glob)${line#!}")
+			;;
+		*) spec+=(":(glob)$line") ;;
+		esac
+	done <"$ROOT/scripts/$list"
+	{
+		git -C "$ROOT" ls-files -- "${spec[@]}"
+		[ "${#excluded[@]}" -eq 0 ] || git -C "$ROOT" ls-files -- "${excluded[@]}"
+	} >"$WORK/covered"
+	for job in "$@"; do
+		queue+=($(awk -v job="  $job:" '$0 == job {on=1; next} on && /^  [a-z]/ {exit} on' "$ROOT/.github/workflows/ci.yml" | refs))
+	done
+	[ "${#queue[@]}" -gt 0 ] || fail "found no files the $* jobs run"
+	while [ "${#queue[@]}" -gt 0 ]; do
+		path="${queue[0]}"
+		queue=("${queue[@]:1}")
+		case "$seen" in *" $path "*) continue ;; esac
+		seen+="$path "
+		grep -qxF "$path" "$WORK/covered" || fail "the $* jobs read $path, which scripts/$list does not name"
+		case "$path" in *.sh) queue+=($(refs <"$ROOT/$path")) ;; esac
+	done
+}
+covered package-inputs.txt package
+covered app-inputs.txt app-test app-build
+
+[ "$failures" -eq 0 ] || exit 1
+echo "ci-inputs ok"

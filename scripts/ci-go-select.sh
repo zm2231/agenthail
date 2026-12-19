@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Decides which Go test jobs a run needs, from scripts/go-test-select, and writes daemon,
-# surfaces, packages, skippable and selected (every selected package and suite) to
+# surfaces, packages, skippable, selected (every selected package and suite) and go to
 # GITHUB_OUTPUT. A push, a merge-train branch and a stack whose base is unknown select
-# everything.
+# everything. go=false when a pull request changes nothing outside bake/, the app, which
+# the app jobs check, so the jobs that check the Go code and its tools skip.
 # Needs EVENT, HEAD_REF, BASE, STACKED and STACK_BASE_REF.
 set -euo pipefail
 
@@ -17,6 +18,10 @@ elif [ "$STACKED" = true ]; then
 	fi
 else
 	args=(-base "$BASE")
+fi
+go=true
+if [ "${args[0]}" = -base ] && git diff --quiet "$(git merge-base "${args[1]}" HEAD)" HEAD -- . ':(exclude)bake/**'; then
+	go=false
 fi
 module="$(go list -m)"
 selected="$(go run ./scripts/go-test-select "${args[@]}")"
@@ -33,11 +38,13 @@ done <<<"$selected"
 skippable=()
 [ "$daemon" = true ] || skippable+=('"verify-linux-daemon"')
 [ "$surfaces" = true ] || skippable+=('"verify-linux-surfaces"')
-echo "internal/daemon: $daemon; surfaces and Node hosts: $surfaces; other packages: ${#packages[@]}"
+[ "$go" = true ] || skippable+=('"verify-linux-rest"')
+echo "internal/daemon: $daemon; surfaces and Node hosts: $surfaces; other packages: ${#packages[@]}; Go checks: $go"
 {
 	echo "daemon=$daemon"
 	echo "surfaces=$surfaces"
 	echo "packages=${packages[*]+"${packages[*]}"}"
 	echo "skippable=[$(IFS=,; echo "${skippable[*]+"${skippable[*]}"}")]"
 	echo "selected=$(tr '\n' ' ' <<<"$selected" | sed 's/ *$//')"
+	echo "go=$go"
 } >>"$GITHUB_OUTPUT"
