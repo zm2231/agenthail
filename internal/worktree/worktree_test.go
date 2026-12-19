@@ -201,6 +201,79 @@ func TestIgnoredFilesAndCommitsOffTheBranchKeepTheWorktree(t *testing.T) {
 	}
 }
 
+func writeFiles(t *testing.T, root string, files map[string]string) {
+	t.Helper()
+	for path, body := range files {
+		full := filepath.Join(root, filepath.FromSlash(path))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+const cacheDirTag = "Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag.\n"
+
+func TestIgnoredOutputMarkedRebuildableNeverKeepsTheWorktree(t *testing.T) {
+	checkout := repository(t)
+	writeFiles(t, checkout, map[string]string{
+		".gitignore":     "/runtime/\n/out/\n.env\n/scratch/\n.cache/\n/CACHEDIR.TAG\n",
+		".gitattributes": "/runtime/** " + RebuildableAttribute + "\n",
+	})
+	run(t, checkout, "add", ".")
+	run(t, checkout, "commit", "--quiet", "-m", "ignore build output")
+	run(t, checkout, "push", "--quiet", "origin", "HEAD:main")
+	if err := os.WriteFile(filepath.Join(checkout, ".git", "info", "attributes"), []byte("/out/** "+RebuildableAttribute+"\n*.blob "+RebuildableAttribute+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(checkout, ".git", "info", "exclude"), []byte("/.worktrees/\n*.blob\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	built := map[string]string{
+		"runtime/node/LICENSE":             "MIT",
+		"out/report.html":                  "<p>",
+		" leading.blob":                    "x",
+		".ruff_cache/CACHEDIR.TAG":         cacheDirTag,
+		".ruff_cache/.gitignore":           "# Automatically created by ruff.\n*\n",
+		".ruff_cache/0.17.1/825721673674":  "x",
+		"crates/core/.cache/CACHEDIR.TAG":  cacheDirTag,
+		"crates/core/.cache/deep/object.o": "x",
+	}
+
+	output := made(t, Spec{Cwd: checkout, Branch: "ah/output"})
+	writeFiles(t, output.WorktreePath, built)
+	if outcome, err := cleanOf(record(output)); err != nil || !outcome.Removed {
+		t.Fatalf("output the repository marks rebuildable and caches a tool tagged: %+v err=%v", outcome, err)
+	}
+
+	secret := made(t, Spec{Cwd: checkout, Branch: "ah/secret"})
+	writeFiles(t, secret.WorktreePath, built)
+	writeFiles(t, secret.WorktreePath, map[string]string{
+		".env":                    "TOKEN=x\n",
+		"scratch/.gitignore":      "*\n",
+		"scratch/notes.md":        "mine",
+		"fake/.gitignore":         "*\n",
+		"fake/CACHEDIR.TAG":       "Signature: not the spec\n",
+		"fake/draft.txt":          "mine",
+		"CACHEDIR.TAG":            cacheDirTag,
+		"runtime/linked/.git":     "gitdir: elsewhere\n",
+		"runtime/linked/work.go":  "package lib\n",
+		"runtime/vendor/lib/a.go": "package lib\n",
+	})
+	run(t, secret.WorktreePath, "init", "--quiet", "runtime/vendor/lib")
+	want := []string{".env", "CACHEDIR.TAG", "fake/.gitignore", "fake/CACHEDIR.TAG", "fake/draft.txt", "runtime/linked/work.go", "runtime/vendor/lib/", "scratch/.gitignore", "scratch/notes.md"}
+	outcome, err := cleanOf(record(secret))
+	got := slices.Sorted(slices.Values(outcome.IgnoredPaths))
+	if err != nil || outcome.KeptReason != KeptIgnored || !slices.Equal(got, want) {
+		t.Fatalf("hand-made ignored files beside marked output keep the worktree and are the only ones named: %+v err=%v\ngot  %q\nwant %q", outcome, err, got, want)
+	}
+	if _, err := os.Stat(filepath.Join(secret.WorktreePath, ".env")); err != nil {
+		t.Fatalf("the .env was removed: %v", err)
+	}
+}
+
 func TestASubmoduleGetsWorktreesBesideItsOwnCheckout(t *testing.T) {
 	library := repository(t)
 	parent := filepath.Join(t.TempDir(), "parent")
