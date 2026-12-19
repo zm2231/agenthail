@@ -20,7 +20,7 @@ def token():
 
 
 TOKEN = token()
-OUT = os.path.join(os.path.dirname(__file__), "..", "fixture", "data.json")
+OUT = os.path.join(os.path.dirname(__file__), "..", "feed", "fixture", "data.json")
 
 
 def get(path, timeout=30):
