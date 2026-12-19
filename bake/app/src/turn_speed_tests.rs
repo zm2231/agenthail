@@ -76,7 +76,7 @@ fn a_codex_message_is_normal_or_fast_and_a_fast_one_carries_the_tier() {
     let codex = session("c", 0, json!({"surface": "codex"}));
     let mut a = app(vec![codex, session("a", 1, json!({}))], &dir);
     let (client, heard) = heard_posts();
-    a.client = Some(client);
+    a.hosts.connected(client);
     a.fixtures = None;
     let mut rt = runtime(a, (1440.0, 900.0));
     rt.update(|s, _| crate::over::open_session(s, "c"));
@@ -131,7 +131,7 @@ fn an_older_flex_message_replays_as_sent_but_a_new_send_of_it_is_normal() {
     let dir = Dir::new("turn-speed-legacy");
     let mut a = app(vec![session("c", 0, json!({"surface": "codex"}))], &dir);
     let (client, heard) = heard_posts();
-    a.client = Some(client);
+    a.hosts.connected(client);
     a.fixtures = None;
     let mut rt = runtime(a, (1440.0, 900.0));
     rt.update(|s, _| crate::over::open_session(s, "c"));

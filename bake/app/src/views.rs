@@ -336,7 +336,7 @@ pub fn pump(s: &mut App) -> bool {
         .map(|(k, _)| k.clone())
         .collect();
     for key in fetch {
-        let Some(client) = s.client.clone() else { continue };
+        let Some(client) = s.hosts.client().cloned() else { continue };
         let fetch = s.views.issue();
         if let Some(page) = s.views.pages.get_mut(&key) {
             page.fetching = Some(fetch);
@@ -403,7 +403,7 @@ fn messages(s: &mut App, key: &Key) -> bool {
                 }
             }
             Some(Message::Call { id, body }) => {
-                let Some(client) = s.client.clone() else {
+                let Some(client) = s.hosts.client().cloned() else {
                     reply(s, key, id, &Err("Not connected to Agenthail.".into()));
                     continue;
                 };
@@ -431,7 +431,7 @@ fn saved_state(body: &str) -> Option<String> {
 }
 
 fn start(s: &mut App, save: Save) {
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         answer(s, &save.waiters, &Err("Not connected to Agenthail.".into()));
         return;
     };

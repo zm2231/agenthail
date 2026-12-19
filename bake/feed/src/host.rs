@@ -57,6 +57,35 @@ impl Endpoint {
     }
 }
 
+struct Connection {
+    endpoint: Option<Endpoint>,
+    client: Option<Client>,
+}
+
+pub struct Hosts {
+    list: Vec<Connection>,
+}
+
+impl Hosts {
+    pub fn local() -> Self {
+        Self { list: vec![Connection { endpoint: Endpoint::local().ok(), client: None }] }
+    }
+
+    pub fn endpoint(&self) -> Option<&Endpoint> {
+        self.list.first()?.endpoint.as_ref()
+    }
+
+    pub fn client(&self) -> Option<&Client> {
+        self.list.first()?.client.as_ref()
+    }
+
+    pub fn connected(&mut self, client: Client) {
+        if let Some(first) = self.list.first_mut() {
+            first.client = Some(client);
+        }
+    }
+}
+
 fn dashboard_token_path(home: &str) -> PathBuf {
     PathBuf::from(home).join(DASHBOARD_TOKEN)
 }

@@ -62,7 +62,7 @@ fn open(s: &mut App, reference: &str) {
         crate::over::open_session(s, &id);
         return;
     }
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         crate::over::open_session(s, &reference);
         return;
     };

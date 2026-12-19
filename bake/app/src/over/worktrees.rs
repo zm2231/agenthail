@@ -34,7 +34,7 @@ fn wanted(s: &App) -> Option<String> {
 }
 
 fn read(s: &mut App) {
-    let (Some(client), Some(key)) = (s.client.clone(), s.worktrees.key.clone()) else { return };
+    let (Some(client), Some(key)) = (s.hosts.client().cloned(), s.worktrees.key.clone()) else { return };
     if s.worktrees.asked.is_some() {
         s.worktrees.again = true;
         return;
@@ -112,7 +112,7 @@ mod tests {
     #[test]
     fn a_failed_read_is_shown_for_its_project_and_dropped_on_leaving_it() {
         let mut s = crate::empty(Overview::default(), false);
-        s.client = Some(feed::catalog::Client::new("http://127.0.0.1:9", "t"));
+        s.hosts.connected(feed::catalog::Client::new("http://127.0.0.1:9", "t"));
         s.screen = Screen::Project("p".into());
         poll(&mut s);
         assert_eq!(s.worktrees.seq, 1, "opening the project sends one read");

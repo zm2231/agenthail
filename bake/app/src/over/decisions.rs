@@ -299,7 +299,7 @@ pub fn section_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
             return Part::row("decisions", (), col);
         }
         let head = Part::row("decisions-head", (), move || ui::section_head("Decisions", None, Some(ui::section_note("from every connected computer", k)), k));
-        let note = if s.client.is_some() { "Looking for decisions…" } else { "Decisions show when the app is connected to the daemon." };
+        let note = if s.hosts.client().is_some() { "Looking for decisions…" } else { "Decisions show when the app is connected to the daemon." };
         return Part::group("decisions", crate::over::rows::version(note, [&head]), move || col().w_full().gap(6.0).child(head.el()).child(text(note.to_string()).font(k.text(META)).color(weak(k)).wrap()));
     };
     let backed = crate::over::need_acts::backed(s);

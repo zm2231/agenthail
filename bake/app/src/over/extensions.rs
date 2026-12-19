@@ -134,7 +134,7 @@ pub fn pinned(s: &App) -> Vec<Entry> {
     if s.ov.ext.pins.is_empty() {
         return Vec::new();
     }
-    let origin = s.client.as_ref().map(|c| c.origin().to_string()).unwrap_or_default();
+    let origin = s.hosts.client().map(|c| c.origin().to_string()).unwrap_or_default();
     feed::extensions::pinned(s.ov.ext.catalogs.iter().flat_map(|c| c.entries(&origin)).collect(), &s.ov.ext.pins)
 }
 
@@ -145,7 +145,7 @@ fn toggle_pin(s: &mut App, id: String) {
 }
 
 pub fn refresh(s: &mut App) {
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     s.ov.ext.settings = feed::extensions::holds_settings(&client);
     s.ov.ext.fetched_at = Some(Instant::now());
     if !s.ov.ext.catalogs.iter().any(|c| c.host.is_local()) {
@@ -167,7 +167,7 @@ fn read_hosts(s: &mut App, client: feed::catalog::Client) {
 }
 
 fn list(s: &mut App, host: &Host) {
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     let key = host_key(host);
     if !s.ov.ext.listing.insert(key.clone()) {
         return;
@@ -182,7 +182,7 @@ fn list(s: &mut App, host: &Host) {
 }
 
 fn act(s: &mut App, what: &str, call: impl FnOnce(&feed::catalog::Client) -> Result<List, RespondError> + Send + 'static) {
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         s.ov.notice = Some("Fixture mode: not sent".into());
         return;
     };
@@ -292,7 +292,7 @@ pub fn current_entry(s: &App) -> Option<Entry> {
 }
 
 fn find(s: &App, id: &str) -> Option<Entry> {
-    let origin = s.client.as_ref().map(|c| c.origin().to_string()).unwrap_or_default();
+    let origin = s.hosts.client().map(|c| c.origin().to_string()).unwrap_or_default();
     s.ov.ext.catalogs.iter().flat_map(|c| c.entries(&origin)).find(|e| e.id() == id)
 }
 
@@ -314,7 +314,7 @@ pub fn drain(s: &mut App) -> bool {
         Some(at) => {
             let retry = |since: Option<Instant>, after: Duration| since.is_some_and(|t| crate::wake::due_after(t, after));
             if retry(s.ov.ext.hosts_failed_at, PAIRED_EVERY)
-                && let Some(client) = s.client.clone()
+                && let Some(client) = s.hosts.client().cloned()
             {
                 read_hosts(s, client);
             }
@@ -359,7 +359,7 @@ pub fn drain(s: &mut App) -> bool {
 }
 
 fn drive(s: &mut App, which: Which, want: Option<String>) -> bool {
-    if let Some(client) = s.client.clone()
+    if let Some(client) = s.hosts.client().cloned()
         && want.is_some()
         && web(s, which).sign_in_due(time::OffsetDateTime::now_utc())
     {
@@ -578,7 +578,7 @@ fn sections(s: &App) -> Vec<&Catalog> {
 }
 
 fn host_tools(s: &App, catalog: &Catalog, k: &Kit) -> Option<El> {
-    s.client.as_ref()?;
+    s.hosts.client()?;
     let key = catalog.key();
     let blocked = build_blocked(catalog.list.is_some(), catalog.error.as_deref(), &catalog.host.name);
     let (history_host, build_host) = (catalog.host.clone(), catalog.host.clone());
@@ -657,10 +657,10 @@ fn reload_button(s: &App, k: &Kit) -> Option<El> {
 
 pub fn hub(s: &App, cx: &mut Cx<App>, main_kit: &Kit) -> El {
     let k = cx.kit();
-    let origin = s.client.as_ref().map(|c| c.origin().to_string()).unwrap_or_default();
+    let origin = s.hosts.client().map(|c| c.origin().to_string()).unwrap_or_default();
     let mut list = col().w_full().max_w(880.0).gap(16.0).px(24.0).pt(16.0).pb(32.0);
     list = list.child(row().w_full().items_center().child(text("Apps".to_string()).font(k.text(ui::TITLE)).color(strong(&k))).child(ui::spacer()).children(reload_button(s, &k)));
-    if s.client.is_none() {
+    if s.hosts.client().is_none() {
         list = list.child(text("Fixture mode: no daemon to list extensions from.".to_string()).font(k.text(BODY)).color(weak(&k)));
     }
     if let Some(error) = &s.ov.ext.hosts_error {

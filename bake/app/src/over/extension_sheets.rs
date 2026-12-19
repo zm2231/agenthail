@@ -80,7 +80,7 @@ pub fn open_history(s: &mut App, host: Host) {
 
 fn load(s: &mut App) {
     let Some(host) = s.ov.ext.sheets.history.as_ref().map(|h| h.host.clone()) else { return };
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         if let Some(h) = s.ov.ext.sheets.history.as_mut() {
             h.changes = Some(Err("Fixture mode: no daemon to read history from.".into()));
         }
@@ -103,7 +103,7 @@ fn toggle_patch(s: &mut App, rev: String) {
         return;
     }
     let host = h.host.clone();
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     let (tx, seq) = (s.ov.ext.sheets.tx.clone(), next(s));
     if let Some(h) = s.ov.ext.sheets.history.as_mut() {
         h.patch = Some((rev.clone(), seq, None));
@@ -119,7 +119,7 @@ fn undo(s: &mut App, rev: String) {
     if h.undoing.is_some() {
         return;
     }
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         s.ov.notice = Some("Fixture mode: not sent".into());
         return;
     };
@@ -156,7 +156,7 @@ fn start(s: &mut App) {
     if b.starting || message.is_empty() {
         return;
     }
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         s.ov.notice = Some("Fixture mode: not sent".into());
         return;
     };

@@ -125,7 +125,7 @@ pub fn chips_for(s: &App, id: &str) -> Vec<Chip> {
 }
 
 fn spawn(s: &App, after: Duration, job: impl FnOnce(&Client) -> Option<Done> + Send + 'static) {
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     let tx = s.menus.tx.clone();
     std::thread::spawn(move || {
         std::thread::sleep(after);
@@ -182,7 +182,7 @@ pub fn load(s: &mut App, id: &str) {
 }
 
 pub(crate) fn changed(s: &mut App, id: &str) {
-    if s.client.is_none() || !super::window::shown_sessions(s).iter().any(|x| x == id) {
+    if s.hosts.client().is_none() || !super::window::shown_sessions(s).iter().any(|x| x == id) {
         return;
     }
     s.menus.refreshed.insert(id.to_string(), Instant::now());
@@ -191,7 +191,7 @@ pub(crate) fn changed(s: &mut App, id: &str) {
 }
 
 pub(crate) fn agent_mode_changed(s: &mut App, id: &str) {
-    if s.client.is_some() && session(s, id).is_some_and(|x| feed::create::is_acp(&x.surface)) {
+    if s.hosts.client().is_some() && session(s, id).is_some_and(|x| feed::create::is_acp(&x.surface)) {
         fetch_settings(s, id, Duration::ZERO);
     }
 }
@@ -214,7 +214,7 @@ pub(crate) fn streamed_context(s: &mut App, id: &str, usage: Option<ContextUsage
 }
 
 pub fn ensure_models(s: &mut App, id: &str) {
-    if s.client.is_none() || session(s, id).is_none() {
+    if s.hosts.client().is_none() || session(s, id).is_none() {
         return;
     }
     if !s.menus.settings.contains_key(id) && s.menus.settings_asked.get(id).is_none_or(|at| crate::wake::due_after(*at, RETRY)) {
@@ -232,7 +232,7 @@ pub fn ensure_models(s: &mut App, id: &str) {
 
 fn fetch_models(s: &mut App, id: &str) {
     let surface = session(s, id).map(|x| x.surface.clone()).unwrap_or_default();
-    if surface.is_empty() || s.client.is_none() || !s.menus.models_loading.insert(id.to_string()) {
+    if surface.is_empty() || s.hosts.client().is_none() || !s.menus.models_loading.insert(id.to_string()) {
         return;
     }
     s.menus.models_asked.insert(id.to_string(), Instant::now());
@@ -248,7 +248,7 @@ fn failed_now(s: &mut App, id: &str) {
 }
 
 fn refresh_shown(s: &mut App) {
-    if s.client.is_none() {
+    if s.hosts.client().is_none() {
         return;
     }
     let shown = super::window::shown_sessions(s);
@@ -281,7 +281,7 @@ fn refresh_one(s: &mut App, id: &str) {
 }
 
 pub(super) fn not_sent(s: &mut App) -> bool {
-    if s.client.is_none() {
+    if s.hosts.client().is_none() {
         s.ov.notice = Some("Fixture mode: not sent".into());
         return true;
     }

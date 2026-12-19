@@ -786,7 +786,7 @@ fn a_module_result_wakes_the_loop_and_shows_in_one_frame() {
     let rings = rings();
     let dir = Dir::new("module");
     let mut a = app(sessions(&["a"]), &dir);
-    a.client = Some(answering(r#"{"role":{"label":"worker","source":"assigned"}}"#));
+    a.hosts.connected(answering(r#"{"role":{"label":"worker","source":"assigned"}}"#));
     let mut rt = unframed(a);
     rt.frame(DT);
     settle(&mut rt);
@@ -1314,7 +1314,7 @@ fn read_here(rt: &mut Runtime<App>) {
     let asked = std::time::Instant::now();
     while !rt.state.ov.inbox.read_here.is_some_and(|at| at >= asked) {
         assert!(asked.elapsed() < WAIT, "this computer's decisions were not read again");
-        rt.update(|s, _| crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox));
+        rt.update(|s, _| crate::over::inbox::refresh(s.hosts.client().unwrap(), &s.ov.inbox));
         std::thread::sleep(std::time::Duration::from_millis(5));
         rt.frame(DT);
     }
@@ -1342,7 +1342,7 @@ fn jump_finds_a_session_only_the_daemon_lists_and_opens_it() {
     }
     let dir = Dir::new("jump-daemon-sessions");
     let mut a = app(sessions(&["a"]), &dir);
-    a.client = Some(answering(r#"{"sessions": [{"id": "dead1-id", "surface": "claude", "name": "Ended work", "alias": "dead1", "display": {"kind": "offline", "label": "Offline"}}], "view": {}}"#));
+    a.hosts.connected(answering(r#"{"sessions": [{"id": "dead1-id", "surface": "claude", "name": "Ended work", "alias": "dead1", "display": {"kind": "offline", "label": "Offline"}}], "view": {}}"#));
     let mut rt = runtime(a, (1440.0, 900.0));
     rt.state.ov.jump = Some(rune::TextEdit::new("d1"));
     rt.frame(DT);
@@ -1430,7 +1430,7 @@ fn an_open_jump_asks_again_when_sessions_or_a_ledger_change_and_keeps_its_text_a
     let dir = Dir::new("jump-asks-again");
     let mut a = app(sessions(&["ended-a", "ended-b"]), &dir);
     let (client, heard) = sessions_api_heard(vec![(0, "first"), (0, "second"), (0, "third"), (0, "fourth")], true);
-    a.client = Some(client);
+    a.hosts.connected(client);
     let mut rt = runtime(a, (1440.0, 900.0));
     rt.state.ov.jump = Some(rune::TextEdit::new("ended"));
     rt.frame(DT);
@@ -1537,7 +1537,7 @@ fn a_change_before_the_session_search_asks_still_asks_the_work_search_again() {
     let dir = Dir::new("jump-work-before-sessions");
     let mut a = app(sessions(&["ended-a", "ended-b"]), &dir);
     let (client, heard) = sessions_api_heard(vec![(0, "first")], true);
-    a.client = Some(client);
+    a.hosts.connected(client);
     let mut rt = runtime(a, (1440.0, 900.0));
     rt.state.ov.jump = Some(rune::TextEdit::new("ended"));
     rt.frame(DT);
@@ -1560,7 +1560,7 @@ fn a_match_removed_while_jump_waits_for_the_daemon_is_asked_for_again() {
     let dir = Dir::new("jump-removed-in-flight");
     let mut a = app(sessions(&["a"]), &dir);
     let (client, heard, release) = sessions_api_holding(vec![(HELD, "first"), (0, "second")]);
-    a.client = Some(client);
+    a.hosts.connected(client);
     let mut rt = runtime(a, (1440.0, 900.0));
     rt.state.ov.jump = Some(rune::TextEdit::new("ended"));
     rt.frame(DT);
@@ -1584,7 +1584,7 @@ fn a_removal_while_jump_waits_that_the_reply_does_not_list_asks_nothing_again() 
     let dir = Dir::new("jump-unrelated-removal");
     let mut a = app(sessions(&["a"]), &dir);
     let (client, heard, release) = sessions_api_holding(vec![(HELD, "first"), (0, "second")]);
-    a.client = Some(client);
+    a.hosts.connected(client);
     let mut rt = runtime(a, (1440.0, 900.0));
     rt.state.ov.jump = Some(rune::TextEdit::new("ended"));
     rt.frame(DT);
@@ -1677,7 +1677,7 @@ fn an_open_jump_shows_the_new_name_of_a_match_only_the_daemon_finds() {
     let dir = Dir::new("jump-daemon-match-renamed");
     let mut a = app(sessions(&["a"]), &dir);
     let (client, heard, release) = held_sessions_api(vec![ended("dead1", "old"), ended("dead1", "renamed"), ended("a", "a")]);
-    a.client = Some(client);
+    a.hosts.connected(client);
     let mut rt = runtime(a, (1440.0, 900.0));
     release.send(()).unwrap();
     rt.state.ov.jump = Some(rune::TextEdit::new("ended"));
@@ -1723,7 +1723,7 @@ fn naming_a_hidden_match_only_the_daemon_finds_brings_it_into_an_open_jump() {
     let ghost = json!({"id": "ghost1", "surface": "claude", "name": unnamed});
     let named = json!({"id": "ghost1", "surface": "claude", "name": unnamed, "alias": "named"});
     let (client, heard, release) = held_sessions_api(vec![ghost, named]);
-    a.client = Some(client);
+    a.hosts.connected(client);
     let mut rt = runtime(a, (1440.0, 900.0));
     release.send(()).unwrap();
     rt.state.ov.jump = Some(rune::TextEdit::new("ended"));
@@ -1748,7 +1748,7 @@ fn a_change_while_jump_waits_for_the_daemon_asks_again_only_for_a_match_the_repl
     let dir = Dir::new("jump-changed-in-flight");
     let mut a = app(sessions(&["a"]), &dir);
     let (client, heard, release) = held_sessions_api(vec![ended("dead1", "old"), ended("dead1", "renamed"), ended("dead1", "renamed again")]);
-    a.client = Some(client);
+    a.hosts.connected(client);
     let mut rt = runtime(a, (1440.0, 900.0));
     rt.state.ov.jump = Some(rune::TextEdit::new("ended"));
     rt.frame(DT);
@@ -1779,7 +1779,7 @@ fn an_older_session_search_reply_is_dropped() {
     let dir = Dir::new("jump-session-replies");
     let mut a = app(sessions(&["a"]), &dir);
     let (client, heard, release) = sessions_api_holding(vec![(HELD, "older"), (0, "newer")]);
-    a.client = Some(client);
+    a.hosts.connected(client);
     let mut rt = runtime(a, (1440.0, 900.0));
     let typed = |rt: &mut Runtime<App>, q: &str| {
         rt.state.ov.jump = Some(rune::TextEdit::new(q));
@@ -1807,7 +1807,7 @@ fn a_late_session_match_keeps_the_highlighted_row() {
     let dir = Dir::new("jump-session-highlight");
     let mut a = app(sessions(&["a"]), &dir);
     let (client, heard, release) = sessions_api_holding(vec![(HELD, "late")]);
-    a.client = Some(client);
+    a.hosts.connected(client);
     let mut rt = runtime(a, (1440.0, 900.0));
     rt.state.ov.jump = Some(rune::TextEdit::new("ssion"));
     rt.frame(DT);
@@ -1829,7 +1829,7 @@ fn a_highlighted_daemon_match_stays_highlighted_once_the_session_is_listed_here(
     }
     let dir = Dir::new("jump-listed-becomes-target");
     let mut a = app(vec![session("other", 30, json!({"name": "late other", "alias": "other"}))], &dir);
-    a.client = Some(sessions_api(vec![(0, "late")]));
+    a.hosts.connected(sessions_api(vec![(0, "late")]));
     let mut rt = runtime(a, (1440.0, 900.0));
     rt.state.ov.jump = Some(rune::TextEdit::new("late"));
     rt.frame(DT);
@@ -1859,7 +1859,7 @@ fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() 
     let (release, held) = std::sync::mpsc::channel();
     let holding = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let mut a = app(sessions(&["a", "exporter"]), &dir);
-    a.client = Some(feed::catalog::Client::new(&ledger_api(tx, held, holding.clone()), "t"));
+    a.hosts.connected(feed::catalog::Client::new(&ledger_api(tx, held, holding.clone()), "t"));
     let mut rt = runtime(a, (1440.0, 900.0));
     let typed = |rt: &mut Runtime<App>, q: &str| {
         rt.state.ov.jump = Some(rune::TextEdit::new(q));
@@ -2154,7 +2154,7 @@ fn a_turn_event_for_the_shown_session_rereads_its_deliveries() {
     let mut rt = unframed(app(sessions(&["a", "b"]), &dir));
     let (client, heard) = history_api();
     rt.update(|s, _| {
-        s.client = Some(client);
+        s.hosts.connected(client);
         s.fixtures = None;
         crate::over::open_session(s, "a");
     });
@@ -2182,7 +2182,7 @@ fn a_background_session_window_keeps_its_own_deliveries() {
     let mut rt = unframed(app(sessions(&["a", "b"]), &dir));
     let (client, heard) = history_api();
     rt.update(|s, _| {
-        s.client = Some(client);
+        s.hosts.connected(client);
         s.fixtures = None;
         crate::over::open_session(s, "a");
         crate::ui::window::open(s, "b");

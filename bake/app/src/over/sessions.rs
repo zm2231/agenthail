@@ -317,7 +317,7 @@ fn bar(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
 }
 
 fn empty_note(s: &App) -> &'static str {
-    if s.client.is_none() {
+    if s.hosts.client().is_none() {
         "Connect to Agenthail to list sessions."
     } else if s.ov.list.loading() || !crate::over::listing::current(s) && s.ov.list.error.is_none() {
         "Loading…"

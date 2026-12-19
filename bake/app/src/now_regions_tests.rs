@@ -362,7 +362,7 @@ fn catch_me_up_shows_the_leads_reply_once_its_turn_ends_and_opens_the_conversati
     }
     let dir = Dir::new("brief-reply");
     let mut rt = world(&dir);
-    rt.update(|s, _| s.client = Some(super::answering(r#"{"ok": true, "ref": "@a", "result": {"evidence": "delivered", "sessionId": "a"}}"#)));
+    rt.update(|s, _| s.hosts.connected(super::answering(r#"{"ok": true, "ref": "@a", "result": {"evidence": "delivered", "sessionId": "a"}}"#)));
     now(&mut rt, true);
     rt.update(|s, _| {
         x(s, "a").status = "idle".into();

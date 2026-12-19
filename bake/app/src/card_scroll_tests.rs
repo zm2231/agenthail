@@ -55,7 +55,7 @@ fn waiting_session(dir: &Dir, lead: bool) -> Runtime<App> {
     stream.send(feed::source::Message::CaughtUp).unwrap();
     let base = daemon(permission_ask());
     rt.update(|s, _| {
-        s.client = Some(feed::catalog::Client::new(&base, "t"));
+        s.hosts.connected(feed::catalog::Client::new(&base, "t"));
         if lead {
             crate::over::go(s, Screen::Project("p1".into()));
         } else {
