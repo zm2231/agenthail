@@ -317,6 +317,7 @@ pub fn dismiss_window_notice(s: &mut App, session: &str) {
 
 fn left_overlays(s: &mut App) {
     close_palette(s);
+    s.ov.inbox.menu = None;
     if s.windows.current() == crate::ui::window::MAIN {
         s.ov.notice = None;
     }
@@ -531,7 +532,7 @@ pub fn pages_covered(s: &App) -> bool {
 }
 
 pub fn note_open(s: &App) -> bool {
-    s.ov.inbox.note.is_some() || s.ov.inbox.menu.is_some() || s.ov.work.words.is_some() || s.asks.enlarged.is_some()
+    s.ov.inbox.note.is_some() || decision_card::menu_open(s) || s.ov.work.words.is_some() || s.asks.enlarged.is_some()
 }
 
 pub fn work_review(s: &App, key: &WorkKey) -> Option<feed::decisions::Decision> {
@@ -599,7 +600,7 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return false;
     }
-    if s.ov.inbox.menu.is_some() && shows(s, Kind::Note) {
+    if decision_card::menu_open(s) && shows(s, Kind::Note) {
         if matches!(ev.key, Key::Escape) {
             s.ov.inbox.menu = None;
             return true;

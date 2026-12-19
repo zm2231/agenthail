@@ -212,9 +212,25 @@ fn dismiss_label(d: &Decision, held: &std::collections::HashSet<String>) -> Stri
     }
 }
 
+fn listed<'a>(s: &'a App, id: &str) -> Option<&'a Decision> {
+    s.ov.inbox.inbox.as_ref()?.decisions.iter().find(|d| d.id() == id)
+}
+
+pub fn menu_open(s: &App) -> bool {
+    s.ov.inbox.menu.as_deref().is_some_and(|id| listed(s, id).is_some())
+}
+
+pub fn forget_gone_menu(s: &mut App) -> bool {
+    let gone = s.ov.inbox.menu.is_some() && !menu_open(s);
+    if gone {
+        s.ov.inbox.menu = None;
+    }
+    gone
+}
+
 pub fn menu(s: &App, layer: &mut Vec<El>, k: &Kit) {
     let Some(id) = s.ov.inbox.menu.as_deref() else { return };
-    let Some(d) = s.ov.inbox.inbox.as_ref().and_then(|i| i.decisions.iter().find(|d| d.id() == id)) else { return };
+    let Some(d) = listed(s, id) else { return };
     let mut m = Menu::new(menu_key(id)).open(true).min_width(200.0).on_close(|s: &mut App| s.ov.inbox.menu = None);
     if !d.session_id.is_empty() {
         let session = d.session_id.clone();

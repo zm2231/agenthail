@@ -304,3 +304,36 @@ fn decision_cards_in_every_state_fit_the_page_in_dark_and_light() {
     }
     assert!(over.is_empty(), "{over:#?}");
 }
+
+#[test]
+fn a_decision_menu_closes_when_its_decision_goes_and_keys_work_again() {
+    if !isolated("decisions_page::a_decision_menu_closes_when_its_decision_goes_and_keys_work_again") {
+        return;
+    }
+    let dir = Dir::new("decisions-menu-gone");
+    let mut raw = recorded(1, vec![session("w1", 2, json!({}))]);
+    raw.projects[0].coordinators = Vec::new();
+    let mut app = app(Vec::new(), &dir);
+    app.ov = crate::over::Over::new(Overview::recorded(raw), false);
+    app.sessions = app.ov.d.sessions.clone();
+    let mut rt = runtime(app, (1440.0, 900.0));
+    let open = Arc::new(Mutex::new(vec![listed("ask-1", "Ship it", "w1")]));
+    let base = daemon(open.clone(), Actions::default());
+    rt.update(|s, _| {
+        s.client = Some(feed::catalog::Client::new(&base, "t"));
+        crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox);
+    });
+    until(&mut rt, |s| s.ov.inbox.inbox.as_ref().is_some_and(|i| i.decisions.len() == 1));
+    on(&mut rt, Screen::Decisions("p1".into()));
+    press(&mut rt, "decision-menu-ask:ask-1-trigger");
+    assert!(shown(&rt, "decision-dismiss"), "the menu is open");
+
+    open.lock().unwrap().clear();
+    rt.update(|s, _| crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox));
+    until(&mut rt, |s| s.ov.inbox.inbox.as_ref().is_some_and(|i| i.decisions.is_empty()));
+    drawn(&mut rt);
+    assert_eq!(rt.state.ov.inbox.menu, None, "answered elsewhere, its menu closes");
+    rt.key(rune::KeyEvent { key: rune::Key::Command('s'), mods: rune::Mods { cmd: true, shift: true, ..rune::Mods::default() } });
+    drawn(&mut rt);
+    assert!(matches!(rt.state.screen, Screen::Sessions), "and the next shortcut is not swallowed");
+}

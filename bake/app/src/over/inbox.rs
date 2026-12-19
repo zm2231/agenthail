@@ -460,6 +460,7 @@ fn drain_done(s: &mut crate::App) -> bool {
             }
         }
     }
+    changed |= crate::over::decision_card::forget_gone_menu(s);
     if s.ov.inbox.note.is_none()
         && let Some((decision, title, words)) = s.ov.inbox.refused.pop_front()
     {
