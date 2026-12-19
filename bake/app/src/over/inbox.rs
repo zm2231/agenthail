@@ -107,12 +107,15 @@ pub struct State {
     words: HashMap<String, (Decision, String, String)>,
     refused: std::collections::VecDeque<(Decision, String, String)>,
     hurried: Hurried,
+    pub menu: Option<String>,
+    pub shown: crate::over::decisions_page::Shown,
+    pub settled_log: crate::over::decisions_page::Answered,
 }
 
 impl Default for State {
     fn default() -> Self {
         let (tx, rx) = channel();
-        State { tx, rx, inbox: None, commenting: HashMap::new(), acting: HashSet::new(), unconfirmed: HashSet::new(), unconfirmed_at: HashMap::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, read_here: None, decided: HashMap::new(), permissions: HashMap::new(), review_old: HashMap::new(), note: None, daemon: None, fresh: Fresh::default(), reading: Reading::default(), rev: None, ask: None, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), covers: HashMap::new(), moved: HashMap::new(), words: HashMap::new(), refused: Default::default(), hurried: Hurried::default() }
+        State { tx, rx, inbox: None, commenting: HashMap::new(), acting: HashSet::new(), unconfirmed: HashSet::new(), unconfirmed_at: HashMap::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, read_here: None, decided: HashMap::new(), permissions: HashMap::new(), review_old: HashMap::new(), note: None, daemon: None, fresh: Fresh::default(), reading: Reading::default(), rev: None, ask: None, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), covers: HashMap::new(), moved: HashMap::new(), words: HashMap::new(), refused: Default::default(), hurried: Hurried::default(), menu: None, shown: Default::default(), settled_log: Default::default() }
     }
 }
 
@@ -343,6 +346,9 @@ fn drain_done(s: &mut crate::App) -> bool {
                             }
                         }
                         if let Some(inbox) = st.inbox.as_mut().filter(|_| outcome != COMMENTED) {
+                            if let Some(d) = inbox.decisions.iter().find(|d| d.id() == id) {
+                                st.settled_log.note(&s.ov.d, d, &outcome);
+                            }
                             inbox.settled(&id, answered.as_deref(), &covered, &shown);
                         }
                     }

@@ -1,4 +1,6 @@
+pub mod decision_card;
 pub mod decisions;
+pub mod decisions_page;
 pub mod earlier;
 pub mod extension_sheets;
 pub mod extensions;
@@ -198,6 +200,21 @@ impl Over {
             _ => None,
         }
     }
+}
+
+pub fn decisions_project(s: &App) -> Option<String> {
+    match &s.screen {
+        Screen::Project(key) | Screen::Decisions(key) => Some(key.clone()),
+        Screen::Work(key) => s.ov.d.work.get(key).map(|w| w.project.clone()),
+        Screen::Session => s.selected.as_deref().and_then(|id| crate::session(s, id)).filter(|x| x.project.is_some()).map(feed::catalog::Session::project_key),
+        _ => None,
+    }
+}
+
+pub fn open_decisions(s: &mut App) -> bool {
+    let Some(key) = decisions_project(s).filter(|key| s.ov.d.project(key).is_some()) else { return false };
+    go(s, Screen::Decisions(key));
+    true
 }
 
 pub fn back(s: &mut App) {
@@ -514,7 +531,7 @@ pub fn pages_covered(s: &App) -> bool {
 }
 
 pub fn note_open(s: &App) -> bool {
-    s.ov.inbox.note.is_some() || s.ov.work.words.is_some() || s.asks.enlarged.is_some()
+    s.ov.inbox.note.is_some() || s.ov.inbox.menu.is_some() || s.ov.work.words.is_some() || s.asks.enlarged.is_some()
 }
 
 pub fn work_review(s: &App, key: &WorkKey) -> Option<feed::decisions::Decision> {
@@ -539,6 +556,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, layer: &mut Vec<El>, main_kit: &Kit) -> E
         Screen::Now => now::panes(s, cx, layer, main_kit),
         Screen::Project(key) if layout::board_for(s, key) => project::board(s, cx, key, layer, main_kit),
         Screen::Project(key) => project::lead(s, cx, key, layer, main_kit),
+        Screen::Decisions(key) => decisions_page::view(s, cx, key, main_kit),
         Screen::Work(key) => work::view(s, cx, key, layer, main_kit),
         Screen::Sessions => sessions::view(s, cx, layer, main_kit),
         Screen::Extensions => extensions::hub(s, cx, main_kit),
@@ -557,6 +575,7 @@ pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
     }
     if shows(s, Kind::Note) {
         decisions::note_dialog(s, layer, k);
+        decision_card::menu(s, layer, k);
         work::words_dialog(s, layer, k);
         crate::ui::basis::enlarged_dialog(s, layer, k);
     }
@@ -576,6 +595,13 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if projects::open(s) && shows(s, Kind::Projects) {
         if matches!(ev.key, Key::Escape) {
             projects::close_top(s);
+            return true;
+        }
+        return false;
+    }
+    if s.ov.inbox.menu.is_some() && shows(s, Kind::Note) {
+        if matches!(ev.key, Key::Escape) {
+            s.ov.inbox.menu = None;
             return true;
         }
         return false;
@@ -655,6 +681,9 @@ fn ordinary(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if ev.is_command('s') && ev.mods.shift {
         go(s, Screen::Sessions);
         return true;
+    }
+    if ev.is_command('d') && ev.mods.shift && !ev.mods.alt && !ev.mods.ctrl {
+        return open_decisions(s);
     }
     if ev.is_command('j') {
         next_need(s, tx);
