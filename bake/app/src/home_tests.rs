@@ -157,6 +157,25 @@ fn home_lists_the_weeks_projects_newest_first_and_folds_the_quiet_ones() {
 }
 
 #[test]
+fn a_middle_click_on_a_project_row_opens_its_overview_in_a_new_tab() {
+    if !isolated("home::a_middle_click_on_a_project_row_opens_its_overview_in_a_new_tab") {
+        return;
+    }
+    let dir = Dir::new("home-project-tab");
+    let mut rt = opened(&dir, TALL, true, busy());
+    let tabs = rt.state.nav.ids().len();
+    let (x, y) = rt.find("home-project-p3").expect("p3 is listed");
+    rt.pointer_move(x, y);
+    rt.frame(DT);
+    rt.button_down(x, y, rune::PointerButton::Middle);
+    rt.button_up(x, y, rune::PointerButton::Middle);
+    rt.settle_all();
+    rt.frame(DT);
+    assert_eq!(rt.state.nav.ids().len(), tabs + 1, "a middle click opens a new tab");
+    assert_eq!(rt.state.route(), Some(&agenthail_ui::nav::Route::project("p3")), "showing the project's Overview");
+}
+
+#[test]
 fn your_move_shows_three_answerable_cards_and_the_rest_on_request() {
     if !isolated("home::your_move_shows_three_answerable_cards_and_the_rest_on_request") {
         return;
