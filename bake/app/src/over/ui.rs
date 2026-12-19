@@ -930,13 +930,7 @@ pub fn frame(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, main_ki
     let k = cx.kit();
     let Page { title, actions, body, detail } = page;
     let shown = Shown::Main(sidebar.is_some(), detail.is_some());
-    let mut toolbar = Toolbar::new();
-    if let Some(title) = title {
-        toolbar = toolbar.leading(title);
-    }
-    if let Some(actions) = actions {
-        toolbar = toolbar.trailing(actions);
-    }
+    let toolbar = actions.into_iter().fold(title.into_iter().fold(Toolbar::new(), Toolbar::leading), Toolbar::trailing);
     let mut v = SplitView::new(body);
     if let Some(sb) = sidebar {
         v = v.sidebar(&s.ov.sidebar, |s: &mut App| &mut s.ov.sidebar, sb).sidebar_toggle(SidebarToggle::new().size(ControlSize::Large).past_lights(16.0).edge(18.0).gap(4.0).in_header());

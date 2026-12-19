@@ -2,8 +2,6 @@ use std::cell::Cell;
 
 use rune::{El, TextStyle};
 
-/// A screen as the shell lays it out. The desktop puts `title` and `actions` in the toolbar,
-/// `body` in the main pane and `detail` in the right panel.
 pub struct Page {
     pub title: Option<El>,
     pub actions: Option<El>,
@@ -46,9 +44,7 @@ pub struct TypeScale {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Metrics {
     pub ty: TypeScale,
-    /// The widest a reading column (a transcript, a composer, a project page) grows.
     pub column_max: f32,
-    /// The narrowest the main pane gets before the side panes give way.
     pub centre_min: f32,
     pub settings_width: f32,
 }
