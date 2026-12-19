@@ -1,3 +1,4 @@
+use crate::theme::{space, radius};
 use feed::derive::PHASES;
 use rune_kit::Kit;
 use super::*;
@@ -8,30 +9,30 @@ pub(crate) fn rail_section(title: &str, body: El, k: &Kit) -> El {
 }
 
 pub(crate) fn rail_section_with(title: &str, trailing: Vec<El>, body: El, k: &Kit) -> El {
-    let head = row().w_full().min_h(k.text_size(20.0)).gap(8.0).items_center().child(text(title.to_string()).font(k.text(look::TITLE)).color(look::ink())).child(spacer()).children(trailing);
-    col().w_full().gap(12.0).pt(24.0).child(head).child(col().w_full().child(body))
+    let head = row().w_full().min_h(k.text_size(20.0)).gap(space::S8).items_center().child(text(title.to_string()).font(k.text(crate::theme::TITLE)).color(crate::theme::ink())).child(spacer()).children(trailing);
+    col().w_full().gap(space::S12).pt(space::S24).child(head).child(col().w_full().child(body))
 }
 
 pub(crate) fn phase_stepper(phase: &str, state: &str, steps: &feed::derive::phase::Steps, yours: bool, k: &Kit) -> El {
     let Some(current) = feed::derive::phase::shown_step(phase, state) else {
-        return row().w_full().child(text(feed::derive::phase::step_word(phase, state, steps)).font(k.text(look::META)).color(look::ink2()));
+        return row().w_full().child(text(feed::derive::phase::step_word(phase, state, steps)).font(k.text(crate::theme::META)).color(crate::theme::ink2()));
     };
-    let now = if yours { look::you() } else { look::ink() };
+    let now = if yours { crate::theme::you() } else { crate::theme::ink() };
     let mut nodes = row().w_full().items_center();
     for i in 0..PHASES.len() {
         let size = if i == current { 10.0 } else { 6.0 };
         let fill = match i.cmp(&current) {
-            std::cmp::Ordering::Less => look::ink2(),
+            std::cmp::Ordering::Less => crate::theme::ink2(),
             std::cmp::Ordering::Equal => now,
-            std::cmp::Ordering::Greater => look::line(),
+            std::cmp::Ordering::Greater => crate::theme::line(),
         };
         nodes = nodes.child(col().size(10.0, 10.0).items_center().justify_center().child(el().size(size, size).radius(size / 2.0).fill(fill)));
         if i + 1 < PHASES.len() {
-            nodes = nodes.child(el().grow(1.0).h(1.0).fill(if i < current { look::ink3() } else { look::line() }));
+            nodes = nodes.child(el().grow(1.0).h(1.0).fill(if i < current { crate::theme::ink3() } else { crate::theme::line() }));
         }
     }
     let names = row().w_full().children(steps.names().enumerate().map(|(i, name)| {
-        let t = text(name.to_string()).font(k.text(look::CAPTION)).color(if i == current { now } else { look::ink3() });
+        let t = text(name.to_string()).font(k.text(crate::theme::CAPTION)).color(if i == current { now } else { crate::theme::ink3() });
         let cell = col().grow(1.0);
         match i {
             0 => cell.items_start().child(t),
@@ -39,19 +40,19 @@ pub(crate) fn phase_stepper(phase: &str, state: &str, steps: &feed::derive::phas
             _ => cell.items_center().child(t),
         }
     }));
-    col().key("phase-stepper").w_full().gap(4.0).child(nodes).child(names)
+    col().key("phase-stepper").w_full().gap(space::S4).child(nodes).child(names)
 }
 
 pub(crate) fn note(title: &str, body: String, k: &Kit) -> El {
     row()
         .w_full()
-        .gap(12.0)
-        .child(el().w(2.0).fill(look::ink3()).self_stretch())
-        .child(col().grow(1.0).min_w(0.0).gap(2.0).child(text(title.to_string()).font(k.text(look::META)).color(look::ink2())).child(text(body).font(k.text(look::META)).color(look::ink()).wrap_anywhere().max_lines(6)))
+        .gap(space::S12)
+        .child(el().w(2.0).fill(crate::theme::ink3()).self_stretch())
+        .child(col().grow(1.0).min_w(0.0).gap(space::S2).child(text(title.to_string()).font(k.text(crate::theme::META)).color(crate::theme::ink2())).child(text(body).font(k.text(crate::theme::META)).color(crate::theme::ink()).wrap_anywhere().max_lines(6)))
 }
 
 fn link_text(key: String, words: String, k: &Kit) -> El {
-    row().key(key).radius(4.0).role("link").label(words.clone()).hover(look::hover()).child(text(words).font(k.text(look::META)).color(look::ink2()))
+    row().key(key).radius(radius::PILL).role("link").label(words.clone()).hover(crate::theme::hover()).child(text(words).font(k.text(crate::theme::META)).color(crate::theme::ink2()))
 }
 
 fn on_this_work(s: &App, x: &Session, work: &feed::catalog::HeldWork, yours: bool, k: &Kit) -> Vec<El> {
@@ -65,14 +66,14 @@ fn on_this_work(s: &App, x: &Session, work: &feed::catalog::HeldWork, yours: boo
     if let Some(i) = item {
         facts.extend([i.priority.clone(), i.kind.clone()].into_iter().filter(|f| !f.is_empty()));
     }
-    let mut meta = row().w_full().flex_wrap().gap(8.0).items_center().child(text(facts.join(" · ")).font(k.text(look::META)).color(look::ink3()));
+    let mut meta = row().w_full().flex_wrap().gap(space::S8).items_center().child(text(facts.join(" · ")).font(k.text(crate::theme::META)).color(crate::theme::ink3()));
     for p in x.prs.iter().take(2) {
         let url = p.url.clone();
         meta = meta.child(link_text(format!("work-pr-{}", p.number), format!("PR #{}", p.number), k).help(p.title.clone()).on_press(move |_: &mut App| open_link(&url)));
     }
     let open = key.clone();
     meta = meta.child(spacer()).child(link_text("open-work-page".into(), "Open work page".into(), k).on_press(move |s: &mut App| crate::over::go(s, Screen::Work(open.clone()))));
-    let mut body = col().w_full().gap(12.0).child(text(work.text.clone()).font(k.text(look::BODY_STRONG)).color(look::ink()).wrap_anywhere().max_lines(3)).child(phase_stepper(phase, &state, &steps, yours, k)).child(meta);
+    let mut body = col().w_full().gap(space::S12).child(text(work.text.clone()).font(k.text(crate::theme::BODY_STRONG)).color(crate::theme::ink()).wrap_anywhere().max_lines(3)).child(phase_stepper(phase, &state, &steps, yours, k)).child(meta);
     if let Some(i) = item.filter(|i| !i.acceptance.is_empty()) {
         body = body.child(note("Expected", i.acceptance.clone(), k));
     }
@@ -82,22 +83,22 @@ fn on_this_work(s: &App, x: &Session, work: &feed::catalog::HeldWork, yours: boo
     let mut out = vec![rail_section("On this work", body, k)];
     let others: Vec<_> = x.held_work.iter().filter(|w| w.key() != key).collect();
     if !others.is_empty() {
-        let rows = col().w_full().gap(2.0).children(others.into_iter().take(6).map(|w| {
+        let rows = col().w_full().gap(space::S2).children(others.into_iter().take(6).map(|w| {
             let item = w.key();
             row()
                 .key(format!("held-{}-{}", w.project_key, w.item_id))
                 .w_full()
-                .gap(8.0)
+                .gap(space::S8)
                 .items_center()
-                .px(8.0)
-                .py(4.0)
-                .ml(-8.0)
-                .radius(6.0)
-                .hover(look::hover())
+                .px(space::S8)
+                .py(space::S4)
+                .ml(-space::S8)
+                .radius(radius::CONTROL)
+                .hover(crate::theme::hover())
                 .on_press(move |s: &mut App| pick_work(s, &item))
-                .child(text(feed::derive::text::short_id(&w.item_id)).font(k.text(look::META)).color(look::ink3()))
-                .child(text(w.text.clone()).font(k.text(look::META)).color(look::ink()).truncate().grow(1.0).min_w(0.0))
-                .child(text(feed::derive::phase::state_name(&w.state)).font(k.text(look::META)).color(look::ink3()))
+                .child(text(feed::derive::text::short_id(&w.item_id)).font(k.text(crate::theme::META)).color(crate::theme::ink3()))
+                .child(text(w.text.clone()).font(k.text(crate::theme::META)).color(crate::theme::ink()).truncate().grow(1.0).min_w(0.0))
+                .child(text(feed::derive::phase::state_name(&w.state)).font(k.text(crate::theme::META)).color(crate::theme::ink3()))
         }));
         out.push(rail_section("Also holds", rows, k));
     }
@@ -105,15 +106,15 @@ fn on_this_work(s: &App, x: &Session, work: &feed::catalog::HeldWork, yours: boo
         let renamed = feed::derive::timeline::latest_rename(i.timeline.iter().map(|e| (e.kind.as_str(), e.text.as_deref())));
         let back = feed::derive::timeline::moved_back(i.timeline.iter().map(|e| (e.kind.as_str(), e.state.as_deref())));
         let entries: Vec<_> = i.timeline.iter().enumerate().rev().filter(|(_, e)| feed::derive::timeline::listed(&e.kind)).take(6).collect();
-        let list = col().key("timeline").w_full().gap(8.0).children(entries.into_iter().map(|(at, e)| {
+        let list = col().key("timeline").w_full().gap(space::S8).children(entries.into_iter().map(|(at, e)| {
             let what = feed::derive::timeline::said(&e.kind, e.state.as_deref(), e.text.as_deref(), back[at], if Some(at) == renamed { &i.text } else { "" });
             row()
                 .w_full()
-                .gap(8.0)
+                .gap(space::S8)
                 .items_start()
-                .child(col().size(6.0, k.text_size(16.0)).justify_center().child(el().size(6.0, 6.0).radius(3.0).fill(look::ink3())))
-                .child(text(what).font(k.text(look::META)).color(look::ink()).wrap().max_lines(2).grow(1.0).min_w(0.0))
-                .child(text(catalog::ago(&e.at, s.now)).font(k.text(look::CAPTION)).color(look::ink3()))
+                .child(col().size(6.0, k.text_size(16.0)).justify_center().child(el().size(6.0, 6.0).radius(3.0).fill(crate::theme::ink3())))
+                .child(text(what).font(k.text(crate::theme::META)).color(crate::theme::ink()).wrap().max_lines(2).grow(1.0).min_w(0.0))
+                .child(text(catalog::ago(&e.at, s.now)).font(k.text(crate::theme::CAPTION)).color(crate::theme::ink3()))
         }));
         out.push(rail_section("Timeline", list, k));
     }
@@ -127,30 +128,30 @@ fn changes(s: &App, x: &Session, k: &Kit) -> Option<El> {
     }
     let total_add: usize = files.iter().map(|f| f.added).sum();
     let total_del: usize = files.iter().map(|f| f.removed).sum();
-    let count = |n: String| text(n).font(k.text(look::META)).color(look::ink2());
+    let count = |n: String| text(n).font(k.text(crate::theme::META)).color(crate::theme::ink2());
     let list = col()
         .w_full()
-        .gap(2.0)
-        .child(row().w_full().pb(4.0).gap(8.0).items_center().child(text(format!("{} files", files.len())).font(k.text(look::META)).color(look::ink())).child(spacer()).child(count(format!("+{total_add}"))).child(count(format!("−{total_del}"))))
+        .gap(space::S2)
+        .child(row().w_full().pb(space::S4).gap(space::S8).items_center().child(text(format!("{} files", files.len())).font(k.text(crate::theme::META)).color(crate::theme::ink())).child(spacer()).child(count(format!("+{total_add}"))).child(count(format!("−{total_del}"))))
         .children(files.iter().take(8).map(|f| {
             let name = f.path.rsplit('/').next().unwrap_or(&f.path).to_string();
             row()
                 .key(format!("file-{}", f.path))
                 .w_full()
-                .gap(8.0)
+                .gap(space::S8)
                 .items_center()
-                .px(8.0)
-                .py(4.0)
-                .ml(-8.0)
-                .radius(6.0)
-                .hover(look::hover())
+                .px(space::S8)
+                .py(space::S4)
+                .ml(-space::S8)
+                .radius(radius::CONTROL)
+                .hover(crate::theme::hover())
                 .on_press(show_changes)
-                .child(col().grow(1.0).min_w(0.0).child(text(name).font(k.text(look::META)).color(look::ink()).truncate()).child(text(f.path.clone()).font(k.text(look::CAPTION)).color(look::ink3()).truncate()))
+                .child(col().grow(1.0).min_w(0.0).child(text(name).font(k.text(crate::theme::META)).color(crate::theme::ink()).truncate()).child(text(f.path.clone()).font(k.text(crate::theme::CAPTION)).color(crate::theme::ink3()).truncate()))
                 .child(count(format!("+{}", f.added)))
                 .child(count(format!("−{}", f.removed)))
-                .children((f.edits > 1).then(|| text(format!("×{}", f.edits)).font(k.text(look::META)).color(look::ink3())))
+                .children((f.edits > 1).then(|| text(format!("×{}", f.edits)).font(k.text(crate::theme::META)).color(crate::theme::ink3())))
         }))
-        .children((files.len() > 8).then(|| text(format!("and {} more", files.len() - 8)).font(k.text(look::META)).color(look::ink3()).pt(4.0)));
+        .children((files.len() > 8).then(|| text(format!("and {} more", files.len() - 8)).font(k.text(crate::theme::META)).color(crate::theme::ink3()).pt(space::S4)));
     Some(rail_section("Changes", list, k))
 }
 
@@ -160,31 +161,31 @@ fn session_facts(s: &App, x: &Session, k: &Kit) -> El {
         let role = if super::role::writing(s, &x.id) { "Changing…".to_string() } else { role.to_string() };
         facts.insert(1, ("Role", role, source));
     }
-    let rows = col().w_full().gap(4.0).children(facts.into_iter().map(|(name, v, why)| {
+    let rows = col().w_full().gap(space::S4).children(facts.into_iter().map(|(name, v, why)| {
         let picks = name == "Role";
         let fact = row()
             .w_full()
             .min_h(k.text_size(24.0))
-            .gap(8.0)
+            .gap(space::S8)
             .items_center()
-            .child(text(name.to_string()).font(k.text(look::META)).color(look::ink3()))
+            .child(text(name.to_string()).font(k.text(crate::theme::META)).color(crate::theme::ink3()))
             .child(spacer())
-            .child(text(v).font(k.text(look::META)).color(look::ink()).truncate().max_w(180.0))
-            .children(picks.then(|| icon(&icons::CHEVRON_DOWN, k.text_size(10.0)).color(look::ink3())));
+            .child(text(v).font(k.text(crate::theme::META)).color(crate::theme::ink()).truncate().max_w(180.0))
+            .children(picks.then(|| icon(&icons::CHEVRON_DOWN, k.text_size(10.0)).color(crate::theme::ink3())));
         let fact = if why.is_empty() { fact } else { fact.help(why.to_string()) };
         if !picks {
             return fact;
         }
         let id = x.id.clone();
-        let fact = fact.key(format!("{}-trigger", super::role::MENU)).px(8.0).mx(-8.0).radius(6.0).role("button").label("Change role");
-        if super::role::busy(s) { fact.opacity(0.6) } else { fact.hover(look::hover()).on_press(move |s: &mut App| super::role::open_menu(s, &id)) }
+        let fact = fact.key(format!("{}-trigger", super::role::MENU)).px(space::S8).mx(-space::S8).radius(radius::CONTROL).role("button").label("Change role");
+        if super::role::busy(s) { fact.opacity(0.6) } else { fact.hover(crate::theme::hover()).on_press(move |s: &mut App| super::role::open_menu(s, &id)) }
     }));
     rail_section("Session", rows, k)
 }
 
 pub(crate) fn rail(s: &App, x: &Session, k: &Kit) -> El {
     let mut parts: Vec<El> = Vec::new();
-    parts.extend(super::ready::led_by(s, &x.id).and_then(|p| super::ready::link(s, &p.key, k)).map(|link| row().w_full().pt(16.0).gap(8.0).items_center().child(look::lead_pill(k)).child(spacer()).child(link)));
+    parts.extend(super::ready::led_by(s, &x.id).and_then(|p| super::ready::link(s, &p.key, k)).map(|link| row().w_full().pt(space::S16).gap(space::S8).items_center().child(look::lead_pill(k)).child(spacer()).child(link)));
     if let Some(work) = x.primary_work(s.work_pick.get(&x.id)) {
         let yours = x.state(s.ov.d.shown) == State::NeedsYou;
         parts.extend(on_this_work(s, x, work, yours, k));
@@ -192,26 +193,26 @@ pub(crate) fn rail(s: &App, x: &Session, k: &Kit) -> El {
     parts.extend(changes(s, x, k));
     if let Some(plan) = &x.plan {
         let total = plan.total.max(1) as f32;
-        let bar = row().w_full().h(3.0).radius(2.0).fill(look::line()).child(el().w(240.0 * plan.done as f32 / total).h(3.0).radius(2.0).fill(look::ink2()).motion(SPRING));
-        parts.push(rail_section("Progress", col().w_full().gap(8.0).child(text(format!("{} of {} tasks done", plan.done, plan.total)).font(k.text(look::META)).color(look::ink())).child(bar), k));
+        let bar = row().w_full().h(3.0).radius(2.0).fill(crate::theme::line()).child(el().w(240.0 * plan.done as f32 / total).h(3.0).radius(2.0).fill(crate::theme::ink2()).motion(SPRING));
+        parts.push(rail_section("Progress", col().w_full().gap(space::S8).child(text(format!("{} of {} tasks done", plan.done, plan.total)).font(k.text(crate::theme::META)).color(crate::theme::ink())).child(bar), k));
     }
     if !x.prs.is_empty() {
-        let rows = col().w_full().gap(2.0).children(x.prs.iter().map(|p| {
+        let rows = col().w_full().gap(space::S2).children(x.prs.iter().map(|p| {
             let url = p.url.clone();
             row()
                 .key(format!("pr-{}", p.number))
                 .w_full()
-                .gap(8.0)
+                .gap(space::S8)
                 .items_center()
-                .px(8.0)
-                .py(4.0)
-                .ml(-8.0)
-                .radius(6.0)
-                .hover(look::hover())
+                .px(space::S8)
+                .py(space::S4)
+                .ml(-space::S8)
+                .radius(radius::CONTROL)
+                .hover(crate::theme::hover())
                 .on_press(move |_: &mut App| open_link(&url))
-                .child(icon(&icons::PULL, k.text_size(14.0)).color(look::ink2()))
-                .child(text(format!("#{}", p.number)).font(k.text(look::META)).color(look::ink2()))
-                .child(text(p.title.clone()).font(k.text(look::META)).color(look::ink()).truncate().min_w(0.0))
+                .child(icon(&icons::PULL, k.text_size(14.0)).color(crate::theme::ink2()))
+                .child(text(format!("#{}", p.number)).font(k.text(crate::theme::META)).color(crate::theme::ink2()))
+                .child(text(p.title.clone()).font(k.text(crate::theme::META)).color(crate::theme::ink()).truncate().min_w(0.0))
         }));
         parts.push(rail_section("Pull requests", rows, k));
     }
@@ -221,5 +222,5 @@ pub(crate) fn rail(s: &App, x: &Session, k: &Kit) -> El {
     parts.extend(super::inspect::below(s, x, k));
     parts.extend(super::delivery::section(s, x, k));
     parts.push(session_facts(s, x, k));
-    col().key("rail").w_full().h_full().scroll(ScrollSpec { stick_bottom: false }).child(col().w_full().px(16.0).pb(24.0).children(parts))
+    col().key("rail").w_full().h_full().scroll(ScrollSpec { stick_bottom: false }).child(col().w_full().px(space::S16).pb(space::S24).children(parts))
 }

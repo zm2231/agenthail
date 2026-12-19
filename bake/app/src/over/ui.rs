@@ -1,4 +1,4 @@
-use rune::{Color, Cx, El, Icon, Spring, TextStyle, col, el, icon, oklch, row, text};
+use rune::{Color, Cx, El, Icon, Spring, TextStyle, col, el, icon, row, text};
 use rune_kit::shell::{PaneMotion, PaneState, RowStatus, Sidebar, SidebarRow, SidebarSection, SidebarToggle, SplitView, Toolbar};
 use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Keybind, KeybindVariant, Kit, KitCx, Spinner};
 use feed::derive::sessions::live;
@@ -11,16 +11,10 @@ use crate::over::{Group, Happened, Need, NeedKind, PHASES, Target};
 use crate::over::{go, next_need, open_target};
 use crate::{App, Screen};
 
-pub const TITLE: TextStyle = TextStyle::new(22.0, 640.0);
-pub const HEAD: TextStyle = TextStyle::new(15.0, 600.0);
-pub const BODY: TextStyle = TextStyle::new(14.0, 430.0);
-pub const BODY_MED: TextStyle = TextStyle::new(14.0, 560.0);
-pub const META: TextStyle = TextStyle::new(12.5, 440.0);
-pub const META_MED: TextStyle = TextStyle::new(12.5, 560.0);
-pub const LABEL: TextStyle = TextStyle::new(11.0, 600.0);
+pub use crate::theme::{BODY, BODY_STRONG, CAPTION, META, PAGE, TITLE};
 
 pub fn edge() -> Color {
-    crate::theme::paint().border
+    crate::theme::paint().edge
 }
 
 pub fn strong(k: &Kit) -> Color {
@@ -39,25 +33,8 @@ pub fn rule(k: &Kit) -> Color {
     k.c.border_weak
 }
 
-pub fn hue(name: &str) -> f32 {
-    let h = name.bytes().fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619));
-    (h % 360) as f32
-}
-
-pub fn avatar(name: &str, size: f32) -> El {
-    let clean = name.trim_start_matches('@');
-    let initial = clean.chars().next().unwrap_or('?').to_ascii_uppercase().to_string();
-    row()
-        .size(size, size)
-        .radius(size * 0.26)
-        .center()
-        .fill(oklch(0.52, 0.13, hue(clean)))
-        .child(text(initial).font(TextStyle::new(size * 0.62, 640.0)).color(Color::WHITE))
-}
-
-// Overhangs Rune's text_size(16) sidebar avatar slot by 1 pt a side at every text size.
-fn row_avatar(name: &str, k: &Kit) -> El {
-    avatar(name, k.text_size(16.0) + 2.0).key("chip")
+pub fn avatar(name: &str, k: &Kit) -> El {
+    crate::marks::monogram(name, k)
 }
 
 fn cut_to(word: &str, style: TextStyle, width: f32) -> String {
@@ -198,7 +175,7 @@ pub fn spacer() -> El {
 }
 
 pub fn label(value: &str, k: &Kit) -> El {
-    text(value.to_uppercase()).font(k.text(LABEL)).color(weak(k))
+    text(value.to_string()).font(k.text(TITLE)).color(strong(k))
 }
 
 pub fn ghost_keys(keys: &[&str], k: &Kit) -> El {
@@ -208,18 +185,14 @@ pub fn ghost_keys(keys: &[&str], k: &Kit) -> El {
 pub fn kind_color(kind: NeedKind, k: &Kit) -> Color {
     let c = &k.c;
     match kind {
-        NeedKind::Question => c.info.icon,
-        NeedKind::Waiting => c.warning.icon,
-        NeedKind::Approval => c.success.icon,
-        NeedKind::Stopped => c.warning.icon,
-        NeedKind::Check => c.warning.icon,
+        NeedKind::Question | NeedKind::Waiting | NeedKind::Approval | NeedKind::Stopped | NeedKind::Check => c.warning.icon,
         NeedKind::CiFailing => c.danger.icon,
         NeedKind::Parked => c.text_weak,
     }
 }
 
-pub fn needs_color(k: &Kit) -> Color {
-    k.c.warning.icon
+pub fn needs_color(_k: &Kit) -> Color {
+    crate::theme::you()
 }
 
 pub fn kind_icon(kind: NeedKind) -> &'static Icon {
@@ -243,7 +216,7 @@ pub fn pill(glyph: &'static Icon, value: &str, color: Color, k: &Kit) -> El {
         .radius(6.0)
         .fill(color.alpha(0.13))
         .child(icon(glyph, k.text_size(12.0)).color(color))
-        .child(text(value.to_string()).font(k.text(META_MED)).color(color))
+        .child(text(value.to_string()).font(k.text(META)).color(color))
 }
 
 pub fn need_pill(n: &Need, k: &Kit) -> El {
@@ -258,9 +231,9 @@ pub fn chip(glyph: &'static Icon, value: &str, k: &Kit) -> El {
         .py(4.0)
         .radius(7.0)
         .fill(k.c.surface_base)
-        .border(1.0, if crate::theme::paint().dark { edge() } else { crate::theme::outline() })
+        .border(1.0, if crate::theme::paint().dark { edge() } else { crate::theme::line() })
         .child(icon(glyph, k.text_size(13.0)).color(k.c.icon_base))
-        .child(text(value.to_string()).font(k.text(META_MED)).color(base(k)))
+        .child(text(value.to_string()).font(k.text(META)).color(base(k)))
 }
 
 pub fn id_label(id: &str, k: &Kit) -> El {
@@ -311,7 +284,7 @@ fn steps(phase: usize, names: &feed::derive::phase::Steps, k: &Kit) -> El {
             .items_center()
             .gap(7.0)
             .child(row().w_full().items_center().child(line_l).child(dot).child(line_r))
-            .child(text(name.to_string()).font(k.text(if current { META_MED } else { META })).color(if current { strong(k) } else if done { base(k) } else { weak(k) }));
+            .child(text(name.to_string()).font(k.text(if current { META } else { META })).color(if current { strong(k) } else if done { base(k) } else { weak(k) }));
         r = r.child(step);
     }
     r
@@ -341,7 +314,7 @@ pub fn mini_phase(phase: Option<usize>, label: &str, k: &Kit) -> El {
 }
 
 pub fn section_head(title: &str, count: Option<usize>, trailing: Option<El>, k: &Kit) -> El {
-    let mut r = row().w_full().items_center().gap(8.0).flex_wrap().child(text(title.to_string()).font(k.text(HEAD)).color(strong(k)));
+    let mut r = row().w_full().items_center().gap(8.0).flex_wrap().child(text(title.to_string()).font(k.text(TITLE)).color(strong(k)));
     if let Some(n) = count {
         r = r.child(Badge::new(n.to_string()).variant(BadgeVariant::Subtle).build(k));
     }
@@ -356,8 +329,8 @@ pub fn section_note(note: impl Into<String>, k: &Kit) -> El {
     text(note.into()).font(k.text(META)).color(weak(k)).wrap().shrink().min_w(0.0)
 }
 
-pub fn card(content: El, k: &Kit) -> El {
-    col().w_full().radius(12.0).fill(k.c.surface_base).border(1.0, edge()).child(content)
+pub fn card(content: El) -> El {
+    col().w_full().radius(crate::theme::radius::CARD).fill(crate::theme::raised()).child(content)
 }
 
 fn start_session(project: Option<&str>) -> impl Fn(&mut App, &mut rune::Tx) + 'static {
@@ -441,30 +414,30 @@ pub fn need_part<'a>(s: &'a App, n: &'a Need, focused: bool, k: &'a Kit, main_ki
 }
 
 fn need_info(n: &Need, who: &str, fit: &str, width: Option<f32>, details: Option<El>, k: &Kit) -> El {
-    let mut meta = row().gap(8.0).items_center().child(need_pill(n, k)).child(text(n.project.clone()).font(k.text(META_MED)).color(base(k)));
+    let mut meta = row().gap(8.0).items_center().child(need_pill(n, k)).child(text(n.project.clone()).font(k.text(META)).color(base(k)));
     meta = meta.child(text(who.to_string()).font(k.text(META)).color(weak(k)));
     if let Some(l) = &n.label {
         meta = meta.child(id_label(l, k));
     }
-    let mut body = col().grow(1.0).shrink().min_w(0.0).gap(6.0).child(fitted(fit, &n.title, width, BODY_MED, strong(k), 2, k)).child(meta);
+    let mut body = col().grow(1.0).shrink().min_w(0.0).gap(6.0).child(fitted(fit, &n.title, width, BODY_STRONG, strong(k), 2, k)).child(meta);
     if let Some(d) = details {
         body = body.child(d);
     }
-    row().grow(1.0).shrink().min_w(0.0).items_center().gap(16.0).child(avatar(n.avatar_name(), 22.0)).child(body)
+    row().grow(1.0).shrink().min_w(0.0).items_center().gap(16.0).child(avatar(n.avatar_name(), k)).child(body)
 }
 
 pub fn group_head(g: Group, n: Option<usize>, k: &Kit) -> El {
     let color = if g == Group::Holding { needs_color(k) } else { weak(k) };
-    let head = row().w_full().gap(8.0).items_center().px(10.0).pt(8.0).pb(2.0).child(text(g.label().to_uppercase()).font(k.text(LABEL)).color(color));
+    let head = row().w_full().gap(8.0).items_center().px(10.0).pt(8.0).pb(2.0).child(text(g.label().to_string()).font(k.text(BODY_STRONG)).color(color));
     match n {
-        Some(n) => head.child(text(n.to_string()).font(k.text(LABEL)).color(weak(k))),
+        Some(n) => head.child(text(n.to_string()).font(k.text(META)).color(weak(k))),
         None => head,
     }
 }
 
 pub fn new_divider(key: String, k: &Kit) -> El {
     let line = || el().h(1.0).grow(1.0).fill(k.c.text_accent.alpha(0.4));
-    row().key(key).w_full().gap(8.0).items_center().px(10.0).py(4.0).child(line()).child(text("New since you looked".to_string()).font(k.text(LABEL)).color(k.c.text_accent)).child(line())
+    row().key(key).w_full().gap(8.0).items_center().px(10.0).py(4.0).child(line()).child(text("New since you looked".to_string()).font(k.text(CAPTION)).color(weak(k))).child(line())
 }
 
 pub enum Slot<'a> {
@@ -514,7 +487,7 @@ pub fn needs_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
         for p in parts {
             c = c.child(p.el());
         }
-        card(c, k)
+        card(c)
     })
 }
 
@@ -556,14 +529,14 @@ pub fn strip(s: &App, current: Option<&str>, k: &Kit) -> El {
             let id2 = id.clone();
             let mut tab = row()
                 .key(format!("tab-{id}"))
-                .gap(7.0)
+                .gap(crate::theme::space::S8)
                 .items_center()
-                .px(9.0)
-                .py(5.0)
-                .radius(8.0)
+                .px(crate::theme::space::S8)
+                .py(crate::theme::space::S4)
+                .radius(crate::theme::radius::CONTROL)
                 .max_w(176.0)
-                .child(avatar(&project, 16.0))
-                .child(text(title.clone()).font(k.text(if on { META_MED } else { META })).color(if on { strong(k) } else { base(k) }).truncate().shrink())
+                .child(avatar(&project, k))
+                .child(text(title.clone()).font(k.text(if on { META } else { META })).color(if on { strong(k) } else { base(k) }).truncate().shrink())
                 .on_press(move |s: &mut App| crate::over::open_session(s, &id2));
             if busy {
                 tab = tab.child(Spinner::new().size(k.text_size(11.0)).build(k));
@@ -594,24 +567,26 @@ fn session_row<'a>(s: &App, x: &'a feed::catalog::Session, depth: u8, lead: bool
     let marks = crate::ui::session_menu::Marks::of(x);
     let busy = live(x, &s.ov.needs);
     let key = session_key(&x.id);
-    let shows = crate::over::rows::hash(&(&x.id, &title, depth, &subtitle, waiting, on, marks, busy));
+    let shows = crate::over::rows::hash(&(&x.id, &title, depth, &subtitle, waiting, on, marks, crate::marks::Mark::of(x, busy), &x.surface));
     Part::row(key.clone(), shows, move || {
         let id = x.id.clone();
         let mut r = SidebarRow::new(short_title(&title, 40))
             .height(k.text_size(44.0))
             .depth(depth)
-            .avatar(row_avatar(&title, k))
+            .avatar(crate::marks::kind(&x.surface, k))
             .subtitle(crate::over::preview(&subtitle))
             .selected(on)
             .on_select(move |s: &mut App, _| crate::over::open_session(s, &id));
         if marks.any() {
             r = r.trailing(crate::ui::session_menu::drawn_marks(marks, k));
         }
-        if busy {
-            r = r.status(RowStatus::Busy);
-        }
-        if waiting {
-            r = r.subtitle_color(k.c.warning.icon);
+        if let Some(mark) = crate::marks::Mark::of(x, busy) {
+            r = r.status(RowStatus::Other(crate::marks::glyph(mark, k)));
+            r = match mark {
+                crate::marks::Mark::YourMove if waiting => r.subtitle_color(crate::theme::you()),
+                crate::marks::Mark::OnAgent => r.subtitle_color(crate::theme::ink2()),
+                _ => r,
+            };
         }
         with_menu(r.build(k).key(key), &x.id)
     })
@@ -746,7 +721,8 @@ pub fn sidebar_part<'a>(s: &'a App, current_project: Option<&str>, selected: Opt
                 let t = n.target.clone();
                 let mut need = SidebarRow::new(short_title(&crate::over::preview(&n.title), 60))
                     .height(k.text_size(44.0))
-                    .avatar(row_avatar(n.avatar_name(), k))
+                    .avatar(avatar(n.avatar_name(), k))
+                    .status(RowStatus::Other(crate::marks::glyph(crate::marks::Mark::YourMove, k)))
                     .subtitle(n.wanted())
                     .subtitle_color(needs_color(k))
                     .selected(sel)
@@ -813,7 +789,7 @@ pub fn sidebar_part<'a>(s: &'a App, current_project: Option<&str>, selected: Opt
             let menu_key = key.clone();
             let mut r = SidebarRow::new(name.clone())
                 .height(k.text_size(32.0))
-                .avatar(row_avatar(&name, k))
+                .avatar(avatar(&name, k))
                 .detail(ago)
                 .selected(on)
                 .on_select(move |s: &mut App, _| go(s, Screen::Project(key.clone())));
@@ -1002,7 +978,7 @@ pub fn frame_now<'a>(cx: &mut Cx<App>, s: &'a App, Panes { sidebar, main, inspec
 pub fn pane_strip(i: usize, glyph: &'static Icon, count: Option<(usize, Color)>, k: &Kit) -> El {
     let name = crate::over::layout::PANES[i];
     let (len, line) = (k.text_size(140.0), k.text_size(16.0));
-    let label = el().w(line).h(len).child(text(name.to_string()).font(k.text(META_MED)).color(base(k)).w(len).h(line).absolute((line - len) / 2.0, (len - line) / 2.0).rotate(std::f32::consts::FRAC_PI_2));
+    let label = el().w(line).h(len).child(text(name.to_string()).font(k.text(META)).color(base(k)).w(len).h(line).absolute((line - len) / 2.0, (len - line) / 2.0).rotate(std::f32::consts::FRAC_PI_2));
     let mut c = col()
         .key(format!("strip-{i}"))
         .w(40.0)
@@ -1017,7 +993,7 @@ pub fn pane_strip(i: usize, glyph: &'static Icon, count: Option<(usize, Color)>,
         .on_press(move |s: &mut App| crate::over::layout::expand_pane(s, i))
         .child(icon(glyph, k.text_size(15.0)).color(k.c.icon_base));
     if let Some((n, color)) = count {
-        c = c.child(row().min_w(k.text_size(20.0)).h(k.text_size(18.0)).px(5.0).radius(k.text_size(9.0)).center().fill(color.alpha(0.18)).child(text(n.to_string()).font(k.text(LABEL)).color(color)));
+        c = c.child(row().min_w(k.text_size(20.0)).h(k.text_size(18.0)).px(5.0).radius(k.text_size(9.0)).center().fill(color.alpha(0.18)).child(text(n.to_string()).font(k.text(CAPTION)).color(color)));
     }
     c.child(label).child(spacer()).child(ghost_keys(&[format!("⌥⌘{}", i + 1).as_str()], k).pb(12.0))
 }
@@ -1102,7 +1078,7 @@ pub fn status_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
                     .items_center()
                     .child(text(m.who.clone()).font(k.text(META)).color(weak(k)))
                     .child(bar)
-                    .child(text(m.pct.clone()).font(k.text(META_MED)).color(color))
+                    .child(text(m.pct.clone()).font(k.text(META)).color(color))
                     .child(text(m.until.clone()).font(k.text(META)).color(weak(k))),
             );
         }
@@ -1114,7 +1090,7 @@ pub fn status_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
             let restart = Button::new(if s.link.starting { "Restarting…" } else { "Restart for this version" }).variant(ButtonVariant::GhostMuted).control_size(ControlSize::Small).disabled(s.link.starting).on_press(crate::ui::connect::start_daemon).build(k).key("version-restart");
             r = r.child(row().gap(6.0).items_center().shrink().min_w(0.0).child(icon(&rune_theme_opencode::icons::INFO, k.text_size(12.0)).color(k.c.warning.icon)).child(text(v.clone()).font(k.text(META)).color(k.c.warning.icon).truncate().shrink()).child(restart));
         }
-        r = r.child(row().key("status-working").gap(6.0).items_center().child(el().size(7.0, 7.0).radius(3.5).fill(crate::theme::accent())).child(text(format!("{working} working")).font(k.text(META)).color(base(k))));
+        r = r.child(row().key("status-working").gap(6.0).items_center().child(crate::marks::glyph(crate::marks::Mark::Working, k)).child(text(format!("{working} working")).font(k.text(META)).color(base(k))));
         let dot = |up: bool| el().size(7.0, 7.0).radius(3.5).fill(if up { k.c.success.icon } else { k.c.text_weak });
         if hosts.len() > COMPUTERS_NAMED {
             let down = hosts.iter().filter(|(_, _, _, up)| !up).count();
@@ -1144,7 +1120,7 @@ pub fn crumb_within(parts: &[(&str, bool)], most: f32, k: &Kit) -> El {
         if i > 0 {
             r = r.child(text("/".to_string()).font(k.text(BODY)).color(weak(k)));
         }
-        r = r.child(text(p.to_string()).font(k.text(if *strong_ { BODY_MED } else { BODY })).color(if *strong_ { strong(k) } else { weak(k) }).truncate().max_w(most).shrink().min_w(0.0));
+        r = r.child(text(p.to_string()).font(k.text(if *strong_ { BODY_STRONG } else { BODY })).color(if *strong_ { strong(k) } else { weak(k) }).truncate().max_w(most).shrink().min_w(0.0));
     }
     r
 }
@@ -1178,9 +1154,9 @@ pub fn sessions_part<'a>(s: &App, compact: bool, k: &'a Kit) -> Part<'a> {
                         s.ov.list.scope = 0;
                         go(s, Screen::Sessions);
                     })
-                    .child(avatar(&name, 14.0))
+                    .child(avatar(&name, k))
                     .child(text(name.clone()).font(k.text(META)).color(base(k)))
-                    .child(text(n.to_string()).font(k.text(META_MED)).color(k.c.text_accent))
+                    .child(text(n.to_string()).font(k.text(META)).color(k.c.text_accent))
             })
         })
         .collect();
@@ -1195,12 +1171,12 @@ pub fn sessions_part<'a>(s: &App, compact: bool, k: &'a Kit) -> Part<'a> {
             .gap(8.0)
             .flex_wrap()
             .items_center()
-            .child(text("Sessions".to_string()).font(k.text(HEAD)).color(strong(k)))
+            .child(text("Sessions".to_string()).font(k.text(TITLE)).color(strong(k)))
             .child(text(format!("{total} working of {listed}")).font(k.text(META)).color(weak(k)).key("sessions-count"))
             .child(spacer())
             .child(open);
         let c = col().w_full().gap(8.0).child(head).child(row_);
-        if compact { c } else { card(c.padding(14.0), k) }
+        if compact { c } else { card(c.padding(14.0)) }
     })
 }
 

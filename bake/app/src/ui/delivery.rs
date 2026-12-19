@@ -13,7 +13,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 use crate::wake::channel;
 use super::rail::rail_section;
 use crate::icons;
-use crate::theme::{self, BODY, META, META_BOLD, accent, attention, failed, faint, muted};
+use crate::theme::{self, BODY, META, CAPTION, ink, you, fail, ink3, ink2};
 use crate::{App, Screen};
 
 pub enum Asked {
@@ -194,7 +194,7 @@ fn queued_row(s: &App, x: &Session, item: &Queued, k: &Kit) -> El {
         let (id, ask) = (x.id.clone(), item.ask_id.clone());
         actions = actions.child(small("Answer", format!("delivery-answer-{}-{}", item.host, item.id), false, "Open the decision this message is waiting on", move |s: &mut App| answer(s, &id, &ask), k));
     }
-    let tone = if problem { attention() } else { muted() };
+    let tone = if problem { you() } else { ink2() };
     let title = if item.target.trim().is_empty() { x.title() } else { feed::delivery::who(&item.target) };
     col()
         .key(format!("delivery-q-{}-{}", item.host, item.id))
@@ -203,10 +203,10 @@ fn queued_row(s: &App, x: &Session, item: &Queued, k: &Kit) -> El {
         .px(10.0)
         .py(8.0)
         .radius(10.0)
-        .fill(if problem { attention().alpha(0.08) } else { theme::ink(0.03) })
-        .border(1.0, if problem { attention().alpha(0.35) } else { theme::ink(0.07) })
-        .child(row().w_full().gap(8.0).items_center().child(text(title).font(k.text(META_BOLD)).color(theme::text()).truncate().grow(1.0).min_w(0.0)).child(text(item.status_label()).font(k.text(META)).color(tone)))
-        .child(text(item.headline()).font(k.text(META)).color(muted()).truncate())
+        .fill(if problem { you().alpha(0.08) } else { theme::tone(0.03) })
+        .border(1.0, if problem { you().alpha(0.35) } else { theme::tone(0.07) })
+        .child(row().w_full().gap(8.0).items_center().child(text(title).font(k.text(CAPTION)).color(theme::ink()).truncate().grow(1.0).min_w(0.0)).child(text(item.status_label()).font(k.text(META)).color(tone)))
+        .child(text(item.headline()).font(k.text(META)).color(ink2()).truncate())
         .child(text(if working { "Working…".to_string() } else { item.summary(s.now) }).font(k.text(META)).color(tone).wrap().max_lines(3))
         .child(actions)
 }
@@ -226,13 +226,13 @@ fn history_row(s: &App, session: &str, o: &Outcome, k: &Kit) -> El {
                 .w_full()
                 .gap(8.0)
                 .items_center()
-                .child(el().size(6.0, 6.0).radius(3.0).fill(if problem { failed() } else { faint() }))
-                .child(text(o.label.clone()).font(k.text(META_BOLD)).color(theme::text()).truncate().grow(1.0).min_w(0.0))
-                .child(text(feed::catalog::ago(&o.created_at, s.now)).font(k.text(META)).color(faint())),
+                .child(el().size(6.0, 6.0).radius(3.0).fill(if problem { fail() } else { ink3() }))
+                .child(text(o.label.clone()).font(k.text(CAPTION)).color(theme::ink()).truncate().grow(1.0).min_w(0.0))
+                .child(text(feed::catalog::ago(&o.created_at, s.now)).font(k.text(META)).color(ink3())),
         )
-        .child(text(o.route.clone()).font(k.text(META)).color(muted()).truncate());
+        .child(text(o.route.clone()).font(k.text(META)).color(ink2()).truncate());
     if let Some(why) = &o.problem {
-        c = c.child(text(why.clone()).font(k.text(META)).color(failed()).wrap());
+        c = c.child(text(why.clone()).font(k.text(META)).color(fail()).wrap());
     }
     let Some(detail) = o.detail.clone() else { return c };
     let toggle = row()
@@ -246,17 +246,17 @@ fn history_row(s: &App, session: &str, o: &Outcome, k: &Kit) -> El {
                 panel.expanded.insert(id);
             }
         })
-        .child(icon(if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, k.text_size(11.0)).color(accent()))
-        .child(text(if open { "Hide message" } else { "Show message" }.to_string()).font(k.text(META)).color(accent()));
+        .child(icon(if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, k.text_size(11.0)).color(ink()))
+        .child(text(if open { "Hide message" } else { "Show message" }.to_string()).font(k.text(META)).color(ink()));
     c = c.child(toggle);
     if open {
-        c = c.child(text(detail).font(k.text(BODY)).color(theme::text()).wrap_anywhere().max_lines(20));
+        c = c.child(text(detail).font(k.text(BODY)).color(theme::ink()).wrap_anywhere().max_lines(20));
     }
     c
 }
 
 fn caption(label: &str, k: &Kit) -> El {
-    text(label.to_string()).font(k.text(super::chat_look::META)).color(super::chat_look::ink3()).pt(4.0)
+    text(label.to_string()).font(k.text(crate::theme::BODY_STRONG)).color(crate::theme::ink()).pt(4.0)
 }
 
 pub(crate) fn section(s: &App, x: &Session, k: &Kit) -> Option<El> {
@@ -269,11 +269,11 @@ pub(crate) fn section(s: &App, x: &Session, k: &Kit) -> Option<El> {
     }
     let queue_failed = s.queue_note.get(&x.id).filter(|n| n.starts_with(feed::queue::READ_FAILED));
     for problem in queue_failed.into_iter().chain(panel.history.as_ref().and_then(|r| r.as_ref().err())) {
-        body = body.child(text(problem.clone()).font(k.text(META)).color(attention()).wrap());
+        body = body.child(text(problem.clone()).font(k.text(META)).color(you()).wrap());
     }
     match &panel.history {
-        None => body = body.child(text("Loading…".to_string()).font(k.text(META)).color(faint())),
-        Some(Ok(_)) if queued.is_empty() && history.is_empty() && queue_failed.is_none() => body = body.child(text("No deliveries for this session yet.".to_string()).font(k.text(META)).color(muted())),
+        None => body = body.child(text("Loading…".to_string()).font(k.text(META)).color(ink3())),
+        Some(Ok(_)) if queued.is_empty() && history.is_empty() && queue_failed.is_none() => body = body.child(text("No deliveries for this session yet.".to_string()).font(k.text(META)).color(ink2())),
         _ if !history.is_empty() => body = body.child(caption("Recent", k)).children(history.iter().map(|e| history_row(s, &x.id, e, k))),
         _ => {}
     }

@@ -7,7 +7,7 @@ use feed::activity::{Ready, ready_label};
 use feed::wake::Sender;
 use rune::{El, row, text};
 
-use crate::theme::{META_BOLD, accent};
+use crate::theme::{CAPTION, ink};
 use crate::{App, Screen};
 use crate::wake::channel;
 
@@ -162,13 +162,13 @@ pub fn link(s: &App, project: &str, k: &Kit) -> Option<El> {
             .px(8.0)
             .py(3.0)
             .radius(6.0)
-            .hover(crate::theme::ink(0.06))
+            .hover(crate::theme::tone(0.06))
             .help("Open this project's work list".to_string())
             .on_press(move |s: &mut App| {
                 crate::over::nav::set_board(s, &key, true);
                 crate::over::go(s, Screen::Project(key.clone()));
             })
-            .child(text(label).font(k.text(META_BOLD)).color(accent())),
+            .child(text(label).font(k.text(CAPTION)).color(ink())),
     )
 }
 

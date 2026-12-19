@@ -3,9 +3,7 @@ use rune::{Color, Cx, El, ScrollSpec, Transition, Tx, col, el, icon, row, text, 
 use rune_kit::{Button, ButtonVariant, Keybind, KeybindVariant, Kit, KitCx, KitTheme};
 
 use crate::icons;
-use crate::theme::{
-    self, BODY, BODY_BOLD, LABEL, META, META_BOLD, SPRING, TITLE, accent, attention, done, failed, faint, line, muted, wash,
-};
+use crate::theme::{self, BODY, BODY_STRONG, META, CAPTION, SPRING, TITLE, ink, you, fail, ink3, line, ink2, hover};
 use crate::transcript;
 use crate::{App, Bg, Screen, answer_request, pick_work, session_edits, short_path, show_changes, send, session, toggle_pick, open_link};
 
@@ -55,10 +53,10 @@ use waiting::*;
 
 pub(crate) fn state_color(state: State) -> Color {
     match state {
-        State::NeedsYou => attention(),
-        State::Working => accent(),
-        State::Done => done(),
-        State::Idle => faint(),
+        State::NeedsYou => you(),
+        State::Working => ink2(),
+        State::Done => ink3(),
+        State::Idle => ink3(),
     }
 }
 
@@ -67,12 +65,13 @@ pub(crate) fn spacer() -> El {
 }
 
 pub(crate) fn label(value: &str, k: &Kit) -> El {
-    text(value.to_string()).font(k.text(chat_look::META)).color(chat_look::ink3())
+    text(value.to_string()).font(k.text(TITLE)).color(ink())
 }
 
 pub(crate) fn keys(keys: &[&str], k: &Kit) -> El {
     Keybind::new(keys).variant(KeybindVariant::Ghost).build(k)
 }
+
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     #[cfg(test)]
@@ -180,5 +179,5 @@ fn session_toolbar(s: &App, x: Option<&Session>, c: &Kit) -> rune_kit::shell::To
     let title = s.ov.d.session(&x.id).map(|w| s.ov.d.title(w)).unwrap_or_else(|| x.title());
     let crumb = crate::over::ui::crumb(&[(&name, false), (&crate::over::ui::short_title(&title, 40), true)], c);
     let crumb = if s.ov.d.project(&key).is_some() { row().on_press(move |s: &mut App| crate::over::go(s, Screen::Project(key.clone()))).child(crumb) } else { crumb };
-    bar.leading(crate::over::nav::lead(s, c, row().gap(14.0).items_center().child(crate::over::ui::avatar(&name, 18.0)).child(crumb)))
+    bar.leading(crate::over::nav::lead(s, c, row().gap(14.0).items_center().child(crate::over::ui::avatar(&name, c)).child(crumb)))
 }

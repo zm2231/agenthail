@@ -5,7 +5,7 @@ use feed::create::{self, Host, Launch, Launcher, ModelOption, Outcome, RootPick,
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, row, text, text_input};
 use rune_kit::{Button, ButtonVariant, Kit, Select, SelectAppearance, Switch};
 
-use crate::theme::{self, BODY, META, failed, faint, muted};
+use crate::theme::{self, BODY, META, fail, ink3, ink2};
 use crate::{App, Bg, Screen, session};
 
 pub enum Loaded {
@@ -699,7 +699,7 @@ fn select(key: &'static str, which: Choice, choices: &[(String, String)], curren
 }
 
 fn field(name: &str, control: El, k: &Kit) -> El {
-    col().gap(5.0).child(text(name.to_string()).font(k.text(META)).color(faint())).child(control)
+    col().gap(5.0).child(text(name.to_string()).font(k.text(META)).color(ink3())).child(control)
 }
 
 fn line_input(edit: &TextEdit, key: &'static str, placeholder: &str, pick: fn(&mut Sheet) -> &mut TextEdit, k: &Kit) -> El {
@@ -711,10 +711,10 @@ fn line_input(edit: &TextEdit, key: &'static str, placeholder: &str, pick: fn(&m
         .px(10.0)
         .py(6.0)
         .radius(6.0)
-        .fill(theme::wash())
+        .fill(theme::hover())
         .border(1.0, theme::line())
-        .color(theme::text())
-        .placeholder(placeholder.to_string(), faint())
+        .color(theme::ink())
+        .placeholder(placeholder.to_string(), ink3())
         .on_edit(move |s: &mut App| pick(sheet_mut(s)))
 }
 
@@ -726,7 +726,7 @@ pub fn page(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
     let Some(sheet) = &s.new_session else { return col().w_full().grow(1.0) };
     let mut popups = Vec::new();
     let request = sheet.request();
-    let mut body = col().w_full().max_w(600.0).gap(14.0).px(16.0).pt(20.0).pb(24.0).child(text("New session".to_string()).font(k.text(theme::BODY_BOLD)).color(theme::text()));
+    let mut body = col().w_full().max_w(600.0).gap(14.0).px(16.0).pt(20.0).pb(24.0).child(text("New session".to_string()).font(k.text(theme::BODY_STRONG)).color(theme::ink()));
 
     let mut first = row().w_full().gap(12.0).flex_wrap();
     if sheet.hosts.len() > 1 {
@@ -806,10 +806,10 @@ pub fn page(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
             .px(10.0)
             .py(8.0)
             .radius(6.0)
-            .fill(theme::wash())
+            .fill(theme::hover())
             .border(1.0, theme::line())
-            .color(theme::text())
-            .placeholder("Optional JSON object".to_string(), faint())
+            .color(theme::ink())
+            .placeholder("Optional JSON object".to_string(), ink3())
             .on_edit(|s: &mut App| &mut sheet_mut(s).schema);
         body = body.child(field("Output JSON schema", schema, k));
     }
@@ -846,28 +846,28 @@ pub fn page(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
         .px(10.0)
         .py(8.0)
         .radius(6.0)
-        .fill(theme::wash())
+        .fill(theme::hover())
         .border(1.0, theme::line())
-        .color(theme::text())
-        .placeholder("What should the agent do?".to_string(), faint())
+        .color(theme::ink())
+        .placeholder("What should the agent do?".to_string(), ink3())
         .on_edit(|s: &mut App| &mut sheet_mut(s).message)
         .on_submit(|s: &mut App, _: &mut Tx| start(s));
     body = body.child(field("First message", message, k));
 
     if sheet.options.is_none() && sheet.load_error.is_none() {
-        body = body.child(note(&format!("Loading what {} can start…", sheet.host_name()), muted(), k));
+        body = body.child(note(&format!("Loading what {} can start…", sheet.host_name()), ink2(), k));
     }
     for line in [&sheet.load_error, &sheet.model_error].into_iter().flatten() {
-        body = body.child(note(line, muted(), k));
+        body = body.child(note(line, ink2(), k));
     }
     if let Some(error) = &sheet.error {
-        body = body.child(note(error, failed(), k));
+        body = body.child(note(error, fail(), k));
     }
 
     let mut foot = row().w_full().gap(8.0).items_center().pt(4.0);
     if let Some(submitted) = &sheet.submitted {
         foot = foot
-            .child(note(submitted, muted(), k).shrink());
+            .child(note(submitted, ink2(), k).shrink());
         foot = if sheet.uncertain {
             foot.child(Button::new("Start again").variant(ButtonVariant::Ghost).on_press(start_again).build(k))
         } else {
@@ -883,7 +883,7 @@ pub fn page(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
         } else {
             request.problem().unwrap_or_default().to_string()
         };
-        foot = foot.child(text(hint).font(k.text(META)).color(faint()).grow(1.0).shrink().truncate());
+        foot = foot.child(text(hint).font(k.text(META)).color(ink3()).grow(1.0).shrink().truncate());
         if sheet.existing.is_some() {
             foot = foot
                 .child(Button::new("Start another").variant(ButtonVariant::Ghost).on_press(start_another).build(k))

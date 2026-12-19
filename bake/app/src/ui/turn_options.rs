@@ -1,3 +1,4 @@
+use crate::theme::{space, radius};
 use std::collections::HashMap;
 
 use feed::catalog::Session;
@@ -6,7 +7,6 @@ use rune::{El, row, text};
 use rune_kit::Kit;
 
 use crate::App;
-use crate::ui::chat_look as look;
 
 #[derive(Default)]
 pub struct Turns {
@@ -46,13 +46,13 @@ pub fn chip(s: &App, x: &Session, k: &Kit) -> Option<El> {
     let mut chip = row()
         .key("composer-turn-speed")
         .px(6.0)
-        .py(2.0)
-        .radius(6.0)
+        .py(space::S2)
+        .radius(radius::CONTROL)
         .role("button")
         .label(format!("Speed, {label}"))
         .help(if on { "Messages you send here ask for the fast tier. Press for normal." } else { "Messages you send here use the session's own tier. Press for fast." })
         .on_press(move |s: &mut App| toggle(s, &id))
-        .child(text(label).font(k.text(look::META)).color(if on { look::ink() } else { look::ink2() }));
-    chip = if on { chip.fill(look::selected()) } else { chip.hover(look::hover()) };
+        .child(text(label).font(k.text(crate::theme::META)).color(if on { crate::theme::ink() } else { crate::theme::ink2() }));
+    chip = if on { chip.fill(crate::theme::selected()) } else { chip.hover(crate::theme::hover()) };
     Some(chip)
 }

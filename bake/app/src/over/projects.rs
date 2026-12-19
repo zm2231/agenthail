@@ -11,7 +11,7 @@ use rune_kit::{Button, ButtonVariant, Combobox, ComboboxEvent, ComboboxOption, C
 use rune_theme_opencode::icons;
 
 use crate::App;
-use crate::over::ui::{self, BODY, META, META_MED, base, strong, weak};
+use crate::over::ui::{self, BODY, META, base, strong, weak};
 use crate::wake::channel;
 
 const SURFACES: [(&str, &str); 2] = [("claude", "Claude"), ("codex", "Codex")];
@@ -765,7 +765,7 @@ fn line_input(edit: &TextEdit, key: &'static str, label: &str, pick: fn(&mut She
         .px(10.0)
         .py(7.0)
         .radius(8.0)
-        .fill(crate::theme::wash())
+        .fill(crate::theme::hover())
         .border(1.0, crate::theme::line())
         .color(strong(k))
         .placeholder(label.to_string(), weak(k))
@@ -852,7 +852,7 @@ fn sheet_view(s: &App, sheet: &Sheet, layer: &mut Vec<El>, k: &Kit) {
                     .px(10.0)
                     .py(7.0)
                     .radius(8.0)
-                    .fill(crate::theme::wash())
+                    .fill(crate::theme::hover())
                     .border(1.0, crate::theme::line())
                     .child(rune::text(text.text.clone()).font(k.text(BODY)).color(weak(k)).wrap().w_full()),
                 None => col().w_full().child(
@@ -864,7 +864,7 @@ fn sheet_view(s: &App, sheet: &Sheet, layer: &mut Vec<El>, k: &Kit) {
                         .px(10.0)
                         .py(7.0)
                         .radius(8.0)
-                        .fill(crate::theme::wash())
+                        .fill(crate::theme::hover())
                         .border(1.0, crate::theme::line())
                         .color(strong(k))
                         .placeholder("Message".to_string(), weak(k))
@@ -905,7 +905,7 @@ fn sheet_view(s: &App, sheet: &Sheet, layer: &mut Vec<El>, k: &Kit) {
             let current = record(s, project).map(|p| p.name().to_string()).unwrap_or_default();
             let mut body = col().w_full().gap(12.0).child(line_input(name, "project-name", "Name", |sh| if let Sheet::Rename { name, .. } = sh { Some(name) } else { None }, k));
             if let Some(problem) = projects::rename_problem(&name.text, &current).filter(|p| !p.is_empty()) {
-                body = body.child(text(problem.to_string()).font(k.text(META)).color(crate::theme::failed()));
+                body = body.child(text(problem.to_string()).font(k.text(META)).color(crate::theme::fail()));
             }
             (format!("Rename {current}"), Some("The name applies on every computer where this project was added.".to_string()), body, "Save")
         }
@@ -933,13 +933,13 @@ fn sheet_view(s: &App, sheet: &Sheet, layer: &mut Vec<El>, k: &Kit) {
                 .build(k);
             body = body.child(field("Agent", agents, k)).child(field("Name (optional)", line_input(name, "lead-name", "Name", |sh| if let Sheet::Lead { name, .. } = sh { Some(name) } else { None }, k), k));
             if places.is_empty() {
-                body = body.child(text("No computer with this project is connected.".to_string()).font(k.text(META)).color(crate::theme::failed()).wrap().w_full());
+                body = body.child(text("No computer with this project is connected.".to_string()).font(k.text(META)).color(crate::theme::fail()).wrap().w_full());
             }
             (format!("Lead of {}", p.name()), Some(p.lead_note()), body, "Start Lead")
         }
     };
     if let Some(error) = &s.ov.projects.error {
-        body = body.child(text(error.clone()).font(k.text(META)).color(crate::theme::failed()).wrap().w_full());
+        body = body.child(text(error.clone()).font(k.text(META)).color(crate::theme::fail()).wrap().w_full());
     }
     let mut dialog = Dialog::new("project-sheet", title).open(true).fit().width(440.0).on_close(|s: &mut App| {
         if !locked(s) {
@@ -1038,7 +1038,7 @@ fn settled_card(id: String, cleaning: bool, title: &str, ago: &str, kept: Option
         .radius(10.0)
         .fill(k.c.surface_base)
         .border(1.0, ui::edge())
-        .child(row().w_full().gap(8.0).items_center().child(text(title.to_string()).font(k.text(META_MED)).color(strong(k)).truncate().shrink()).child(ui::spacer()).child(text(ago.to_string()).font(k.text(META)).color(weak(k))))
+        .child(row().w_full().gap(8.0).items_center().child(text(title.to_string()).font(k.text(META)).color(strong(k)).truncate().shrink()).child(ui::spacer()).child(text(ago.to_string()).font(k.text(META)).color(weak(k))))
         .child(text(w.name().to_string()).font(k.text(META)).color(base(k)).truncate());
     let offer = w.offer();
     if let Some(h) = &w.hint {

@@ -125,7 +125,6 @@ pub struct Look {
     pub text_scale: f32,
     pub target: f32,
     pub roles: HashMap<String, (Rgb, Rgb)>,
-    pub accent_roles: Vec<String>,
 }
 
 impl Default for Look {
@@ -193,6 +192,14 @@ fn number(values: &Map<String, Value>, key: &str, fallback: f32, range: (f32, f3
     n.clamp(range.0, range.1)
 }
 
+fn picked(view: &View, role: &str) -> bool {
+    match view.chosen.get(&format!("color.{role}")).map(String::as_str) {
+        None | Some("default") => false,
+        Some("accent") => view.colors.get("accent").is_some_and(|a| !a.system_accent),
+        Some(_) => true,
+    }
+}
+
 fn pair(served: &Served) -> Option<(Rgb, Rgb)> {
     Some((hex(&served.dark)?, hex(&served.light)?))
 }
@@ -202,7 +209,7 @@ impl Look {
         let v = &view.values;
         let background = parse_background(text(v, "background", "none")).unwrap_or(Wallpaper::None);
         let background_light = v.get("background.light").and_then(Value::as_str).and_then(parse_background).unwrap_or_else(|| background.clone());
-        let roles = view.colors.iter().filter(|(name, _)| name.as_str() != "accent").filter_map(|(name, served)| Some((name.clone(), pair(served)?))).collect();
+        let roles = view.colors.iter().filter(|(name, _)| picked(view, name)).filter_map(|(name, served)| Some((name.clone(), pair(served)?))).collect();
         Look {
             rev: view.rev.clone(),
             theme: match text(v, "theme", "system") {
@@ -245,7 +252,6 @@ impl Look {
             text_scale: number(v, "text.scale", 1.0, (0.8, 1.6)),
             target: number(v, "contrast.target", 4.5, (4.5, 7.0)),
             roles,
-            accent_roles: view.colors.iter().filter(|(name, c)| name.as_str() != "accent" && c.system_accent).map(|(name, _)| name.clone()).collect(),
         }
     }
 
@@ -253,7 +259,7 @@ impl Look {
         let mut look = Look::from_view(view);
         look.readable = true;
         look.target = look.target.max(7.0);
-        for (name, served) in &view.colors {
+        for (name, served) in view.colors.iter().filter(|(name, _)| name.as_str() == "accent" || picked(view, name)) {
             if let Some(p) = served.increased.as_ref().and_then(|i| Some((hex(&i.dark)?, hex(&i.light)?))) {
                 if name == "accent" {
                     look.accent = Some(p);

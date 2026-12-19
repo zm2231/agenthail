@@ -9,7 +9,7 @@ use rune::{El, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 
 use crate::App;
-use crate::over::ui::{self, META, META_MED, base, strong, weak};
+use crate::over::ui::{self, META, base, strong, weak};
 use crate::wake::channel;
 
 #[derive(Default)]
@@ -208,7 +208,7 @@ fn session_row(s: &App, key: &str, x: &Session, k: &Kit) -> El {
             .radius(8.0)
             .hover(k.c.surface_raised_hover)
             .on_press(move |s: &mut App| open(s, &key, &id))
-            .child(row().w_full().gap(6.0).items_center().child(text(title.clone()).font(k.text(META_MED)).color(strong(k)).truncate().shrink()).child(ui::spacer()).child(text(ago.clone()).font(k.text(META)).color(weak(k))))
+            .child(row().w_full().gap(6.0).items_center().child(text(title.clone()).font(k.text(META)).color(strong(k)).truncate().shrink()).child(ui::spacer()).child(text(ago.clone()).font(k.text(META)).color(weak(k))))
             .children((!place.is_empty()).then(|| text(place.clone()).font(k.text(META)).color(weak(k)).truncate()))
     })
 }

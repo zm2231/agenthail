@@ -1,3 +1,4 @@
+use crate::theme::{space, radius};
 use feed::catalog::Session;
 use feed::holders::{self, pins};
 use rune::{El, icon, row, text};
@@ -21,15 +22,15 @@ pub fn picker(s: &App, x: &Session, k: &Kit) -> Option<El> {
             .gap(5.0)
             .items_center()
             .px(6.0)
-            .py(2.0)
-            .radius(6.0)
-            .hover(crate::ui::chat_look::hover())
+            .py(space::S2)
+            .radius(radius::CONTROL)
+            .hover(crate::theme::hover())
             .role("button")
             .label(said)
             .help(holders::summary(shared))
             .on_press(move |s: &mut App| s.holder_menu = if open { None } else { Some(id.clone()) })
-            .child(icon(&icons::TERMINAL, k.text_size(12.0)).color(crate::ui::chat_look::ink3()))
-            .child(text(words).font(k.text(crate::ui::chat_look::META)).color(crate::ui::chat_look::ink2())),
+            .child(icon(&icons::TERMINAL, k.text_size(12.0)).color(crate::theme::ink3()))
+            .child(text(words).font(k.text(crate::theme::META)).color(crate::theme::ink2())),
     )
 }
 
