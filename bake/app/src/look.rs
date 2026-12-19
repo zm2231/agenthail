@@ -563,6 +563,7 @@ fn toned(k: &mut Kit, p: &Paint, roles: Roles, drawn: bool) {
     let float = vec![theme::float_shadow(p.dark)];
     (k.elevation.floating, k.elevation.overlay, k.elevation.md) = (float.clone(), float.clone(), float);
     (k.elevation.raised, k.elevation.button_neutral, k.elevation.button_contrast) = (Vec::new(), Vec::new(), Vec::new());
+    k.metrics.radio_look = Some(rune_kit::RadioLook { border_width: 1.0, unchecked_border: Some(p.ink3), ..rune_kit::RadioLook::kit(k) });
     k.roles = roles.kit();
     k.c.warning.fg = roles.needs_attention;
 }

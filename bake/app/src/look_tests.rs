@@ -152,7 +152,7 @@ fn a_picked_working_and_done_colour_reach_the_marks_and_the_diffs() {
 }
 
 #[test]
-fn a_switch_that_is_on_reads_as_on_in_graphite() {
+fn on_and_off_controls_read_in_graphite() {
     for paint in [Paint::dark(), Paint::light()] {
         let roles = Roles::of(&Kit::neutral(paint.dark));
         let env = KitEnv::new(paint.dark);
@@ -164,6 +164,11 @@ fn a_switch_that_is_on_reads_as_on_in_graphite() {
             assert!(tracks >= 3.0, "an on track against an off one is {tracks}:1 in the {name} kit (dark: {})", paint.dark);
             let knob = contrast(k.c.knob_on, on);
             assert!(knob >= 3.0, "the knob on an on track is {knob}:1 in the {name} kit (dark: {})", paint.dark);
+            let ring = k.metrics.radio_look.and_then(|r| r.unchecked_border).expect("an off radio has its own ring");
+            for (under, surface) in [("ground", paint.ground), ("raised", paint.raised)] {
+                let off = contrast(over(ring, surface), surface);
+                assert!(off >= 3.0, "an off radio's ring on {under} is {off}:1 in the {name} kit (dark: {})", paint.dark);
+            }
         }
     }
 }
