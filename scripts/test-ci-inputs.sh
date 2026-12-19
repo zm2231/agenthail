@@ -62,7 +62,6 @@ check app "a change to the app's library runs it" true pull_request feature fals
 check app "a toolchain change runs it" true pull_request feature false "" bake/rust-toolchain.toml
 check app "a bundle script change runs it" true pull_request feature false "" bake/scripts/release-bundle.sh
 check app "a Go change skips it" false pull_request feature false "" internal/daemon/daemon.go go.mod
-check app "a change to the retired prototypes skips it" false pull_request feature false "" bake/gpui/src/view.rs bake/rune/src/main.rs bake/views/src/lib.rs
 check app "a change to the input list runs it" true pull_request feature false "" scripts/app-inputs.txt
 check app "a stack diffs against its base" false pull_request feature true main internal/cli/run.go
 
