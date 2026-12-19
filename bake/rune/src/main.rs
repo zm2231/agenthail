@@ -2,7 +2,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::Receiver;
 
 use feed::blocks::{AgentEntry, Block, Kind, Work};
-use feed::source::{Live, Message};
+use feed::host::Endpoint;
+use feed::source::Message;
 use feed::summary::Entry;
 use feed::wire::{Outcome, Rebuild, Sse, Wire};
 use feed::Transcript;
@@ -73,7 +74,7 @@ fn init() -> App {
         app.status = "replay".into();
     } else if let Some(id) = value("--session") {
         let (tx, rx) = std::sync::mpsc::channel();
-        match Live::from_env(id) {
+        match Endpoint::local().and_then(|e| e.live(id)) {
             Ok(live) => {
                 std::thread::spawn(move || live.run(tx));
                 app.live = Some(rx);

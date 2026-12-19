@@ -2,7 +2,8 @@ use std::collections::HashSet;
 use std::time::Instant;
 
 use feed::blocks::{AgentEntry, Block, Kind, Work};
-use feed::source::{Live, Message, Replay};
+use feed::host::Endpoint;
+use feed::source::{Message, Replay};
 use feed::summary::Entry;
 use feed::Transcript;
 use gpui::{
@@ -41,7 +42,7 @@ fn start(source: Source) -> async_channel::Receiver<(Instant, Message)> {
         }
     });
     std::thread::spawn(move || match source {
-        Source::Live(id) => match Live::from_env(id) {
+        Source::Live(id) => match Endpoint::local().and_then(|e| e.live(id)) {
             Ok(live) => live.run(std_tx),
             Err(error) => {
                 let _ = std_tx.send(Message::Status(error.to_string()));
