@@ -46,8 +46,9 @@ type Options struct {
 const KeptPathLimit = 50
 
 // Clean removes a worktree and its branch when nothing in them is lost: no
-// changed or untracked files, no ignored files outside regenerable folders
-// that are not marked rebuildable, and every commit the branch or the
+// changed or untracked files, no nested repository wherever it sits, no
+// ignored files outside regenerable folders that are not marked rebuildable,
+// and every commit the branch or the
 // worktree's own HEAD reaches either merged into the base or on a remote.
 // Otherwise it keeps both and says why. The worktree is removed without
 // force, so git refuses anything this check missed.
@@ -121,36 +122,34 @@ func madeHere(record Record) error {
 }
 
 func statusKept(ctx context.Context, root, status string, options Options) (Outcome, error) {
-	var ignored []string
+	marks := newMarked(root)
+	var nested, output []string
 	for _, entry := range strings.Split(status, "\x00") {
 		path, isIgnored := strings.CutPrefix(entry, "!! ")
 		switch {
 		case entry == "":
 		case !isIgnored:
 			return Outcome{KeptReason: KeptDirty}, nil
+		case marks.inNested(path):
+			nested = append(nested, path)
 		case !Regenerable(path):
+			output = append(output, path)
+		}
+	}
+	if err := marks.readAttribute(ctx, output); err != nil {
+		return Outcome{}, err
+	}
+	ignored := nested
+	for _, path := range output {
+		if !marks.rebuildable(path) {
 			ignored = append(ignored, path)
 		}
 	}
-	marks, err := markedIn(ctx, root, ignored)
-	if err != nil {
-		return Outcome{}, err
-	}
-	var paths []string
-	count := 0
-	for _, path := range ignored {
-		if marks.rebuildable(path) {
-			continue
-		}
-		count++
-		if len(paths) < KeptPathLimit {
-			paths = append(paths, path)
-		}
-	}
+	paths := ignored[:min(len(ignored), KeptPathLimit)]
 	switch {
-	case count == 0:
+	case len(ignored) == 0:
 		return Outcome{}, nil
-	case count > KeptPathLimit:
+	case len(ignored) > KeptPathLimit:
 		return Outcome{KeptReason: KeptIgnoredMany, IgnoredPaths: paths}, nil
 	case sameSet(paths, options.RemoveIgnored):
 		return Outcome{}, nil

@@ -274,6 +274,69 @@ func TestIgnoredOutputMarkedRebuildableNeverKeepsTheWorktree(t *testing.T) {
 	}
 }
 
+func TestANestedRepositoryKeepsTheWorktreeWhereverItSits(t *testing.T) {
+	checkout := repository(t)
+	writeFiles(t, checkout, map[string]string{
+		".gitignore":     "target/\nnode_modules/\nbin/\n.cache/\n/runtime/\n",
+		".gitattributes": "/runtime/** " + RebuildableAttribute + "\n",
+	})
+	run(t, checkout, "add", ".")
+	run(t, checkout, "commit", "--quiet", "-m", "ignore build output")
+	run(t, checkout, "push", "--quiet", "origin", "HEAD:main")
+	output := map[string]string{
+		"target/debug/app":                "x",
+		"target/release/.fingerprint/a/b": "x",
+		"node_modules/left-pad/index.js":  "x",
+		"node_modules/.bin/left-pad":      "x",
+		"bin/tool":                        "x",
+		".cache/CACHEDIR.TAG":             cacheDirTag,
+		".cache/objects/a":                "x",
+		"runtime/node/LICENSE":            "MIT",
+	}
+	committed := func(t *testing.T, dir string, args ...string) {
+		t.Helper()
+		run(t, filepath.Dir(dir), append([]string{"init", "--quiet"}, append(args, dir)...)...)
+		writeFiles(t, dir, map[string]string{"work.go": "package work\n"})
+		run(t, dir, "add", ".")
+		run(t, dir, "commit", "--quiet", "-m", "unpublished")
+	}
+
+	built := made(t, Spec{Cwd: checkout, Branch: "ah/built"})
+	writeFiles(t, built.WorktreePath, output)
+	if outcome, err := cleanOf(record(built)); err != nil || !outcome.Removed {
+		t.Fatalf("build output alone: %+v err=%v", outcome, err)
+	}
+
+	for _, tc := range []struct {
+		name, repo string
+		args       []string
+	}{
+		{"target", "target/nested", nil},
+		{"node_modules", "node_modules/a/b/deep", nil},
+		{"bin", "bin", nil},
+		{"submodule", "bin/sub", []string{"--separate-git-dir", filepath.Join(t.TempDir(), "sub.git")}},
+		{"cache", ".cache/clone", nil},
+		{"rebuildable", "runtime/vendor/lib", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			work := made(t, Spec{Cwd: checkout, Branch: "ah/" + tc.name})
+			writeFiles(t, work.WorktreePath, output)
+			nested := filepath.Join(work.WorktreePath, filepath.FromSlash(tc.repo))
+			if err := os.MkdirAll(nested, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			committed(t, nested, tc.args...)
+			outcome, err := cleanOf(record(work))
+			if err != nil || outcome.Removed || outcome.KeptReason != KeptIgnored || !slices.Equal(outcome.IgnoredPaths, []string{tc.repo + "/"}) {
+				t.Fatalf("a repository at %s: %+v err=%v", tc.repo, outcome, err)
+			}
+			if _, err := os.Lstat(filepath.Join(nested, ".git")); err != nil {
+				t.Fatalf("the nested repository was removed: %v", err)
+			}
+		})
+	}
+}
+
 func TestASubmoduleGetsWorktreesBesideItsOwnCheckout(t *testing.T) {
 	library := repository(t)
 	parent := filepath.Join(t.TempDir(), "parent")
