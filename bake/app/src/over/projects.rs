@@ -596,8 +596,16 @@ fn project_menu(s: &App, key: &str, at: Option<PointerPress>, layer: &mut Vec<El
         Some(p) => m.at(p.x, p.y),
         None => m.placement(Placement::BottomEnd),
     };
+    let decisions = !p.archived && s.ov.d.project(key).is_some();
+    if decisions {
+        let key = key.to_string();
+        m = m.item(MenuItem::new("Open Decisions").shortcut("⌘⇧D").key("project-open-decisions").on_select(move |s: &mut App| {
+            s.ov.projects.menu = None;
+            crate::over::go(s, crate::Screen::Decisions(key.clone()));
+        }));
+    }
     for (i, group) in projects::entries(p, &s.ov.projects.tiles.arrangement, &arranged(s)).into_iter().enumerate() {
-        if i > 0 {
+        if i > 0 || decisions {
             m = m.separator();
         }
         for entry in group {

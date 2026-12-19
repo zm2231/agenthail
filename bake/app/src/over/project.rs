@@ -571,7 +571,7 @@ fn pending_composer(s: &App, key: &str, lead: &str, k: &Kit) -> El {
 }
 
 fn crew_asks(s: &App, key: &str, k: &Kit) -> Option<El> {
-    let cards: Vec<El> = crate::over::crew_asks(s, key).into_iter().map(|d| crate::over::decisions::ask_card(s, d, k)).collect();
+    let cards: Vec<El> = crate::over::crew_asks(s, key).into_iter().map(|d| crate::over::decision_card::placed(crate::over::decisions::ask_card(s, d, k))).collect();
     (!cards.is_empty()).then(|| col().key("crew-asks").w_full().max_h(CREW_ASKS_MAX).shrink().scroll(ScrollSpec { stick_bottom: false }).children(cards))
 }
 
