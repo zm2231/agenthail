@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 
 	"github.com/zm2231/agenthail/internal/acphost"
 	"github.com/zm2231/agenthail/internal/agentinbox"
+	"github.com/zm2231/agenthail/internal/buildtrack"
 	"github.com/zm2231/agenthail/internal/bundleswap"
 	"github.com/zm2231/agenthail/internal/claudepeer"
 	"github.com/zm2231/agenthail/internal/cli"
@@ -27,6 +29,11 @@ var (
 )
 
 func main() {
+	if filepath.Base(os.Args[0]) == buildtrack.WrapperName {
+		home, _ := os.UserHomeDir()
+		fmt.Fprintln(os.Stderr, buildtrack.RunWrapper(home, os.Args[1:]))
+		os.Exit(1)
+	}
 	if len(os.Args) == 4 && os.Args[1] == "package-swap-bundle" {
 		if err := bundleswap.Swap(os.Args[2], os.Args[3]); err != nil {
 			fmt.Fprintln(os.Stderr, err)

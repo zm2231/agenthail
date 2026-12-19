@@ -17,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/zm2231/agenthail/internal/acp/acptest"
+	"github.com/zm2231/agenthail/internal/buildtrack"
 	"github.com/zm2231/agenthail/internal/surface"
 	"github.com/zm2231/agenthail/internal/testkit"
 )
@@ -365,6 +366,34 @@ func TestHostServesTwoAgentsFromTheirOwnEntries(t *testing.T) {
 	for _, s := range []State{a, b} {
 		if records, err := DefaultStore(h.home).Records(s.Agent); err != nil || len(records) != 1 || records[0].SessionID != s.SessionID {
 			t.Fatalf("records for %s = %+v err=%v", s.Agent, records, err)
+		}
+	}
+}
+
+func TestAnAgentsConfiguredRustWrapperRunsAfterTheRecordingOne(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := buildtrack.Install(home, os.Args[0]); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Remove(buildtrack.WrapperPath(home)) })
+	agent := fakeAgent(t, "fake")
+	agent.Env["RUSTC_WRAPPER"] = "/opt/cache-wrapper"
+	h := startHost(t, agent)
+	state := h.create("fake", "", "")
+	for name, want := range map[string]string{"RUSTC_WRAPPER": buildtrack.WrapperPath(home), "AGENTHAIL_RUSTC_WRAPPER_NEXT": "/opt/cache-wrapper"} {
+		turn := h.send(state.SessionID, "env:"+name)
+		h.waitFor(state.SessionID, func(s State) bool { return idle(s) && s.LastTurnID == turn })
+		var got string
+		for id, item := range h.items("fake", state.SessionID) {
+			if strings.HasPrefix(id, turn+":") && item.Role == "assistant" {
+				got = item.Text
+			}
+		}
+		if got != "env="+want {
+			t.Errorf("%s: agent saw %q, want %q", name, got, want)
 		}
 	}
 }

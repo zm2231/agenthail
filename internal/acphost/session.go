@@ -342,10 +342,11 @@ func (s *session) startProcess(ctx context.Context) error {
 	}
 	cmd := exec.Command(path, argv[1:]...)
 	cmd.Dir = s.state.Cwd
-	cmd.Env = surface.AgentEnv(os.Environ())
+	env := os.Environ()
 	for name, value := range s.agent.Env {
-		cmd.Env = append(cmd.Env, name+"="+value)
+		env = append(env, name+"="+value)
 	}
+	cmd.Env = surface.AgentEnv(env)
 	cmd.Env = append(cmd.Env, "AGENTHAIL_SESSION_ID="+s.state.SessionID)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	stdin, err := cmd.StdinPipe()

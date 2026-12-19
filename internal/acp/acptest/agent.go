@@ -293,6 +293,9 @@ func (a *Agent) run(ctx context.Context, s *session, text string, cancel chan st
 		}
 		return "nothing", acp.StopEndTurn
 	}
+	if name := word("env:"); name != "" {
+		return "env=" + os.Getenv(name), acp.StopEndTurn
+	}
 	if reply := word("reply:"); reply != "" {
 		return reply, acp.StopEndTurn
 	}

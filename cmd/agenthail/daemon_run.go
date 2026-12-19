@@ -1,12 +1,14 @@
 package main
 
 import (
+	"log"
 	"os"
 	"path/filepath"
 	"time"
 
 	"github.com/zm2231/agenthail/internal/acphost"
 	"github.com/zm2231/agenthail/internal/browserhost"
+	"github.com/zm2231/agenthail/internal/buildtrack"
 	"github.com/zm2231/agenthail/internal/claudehost"
 	"github.com/zm2231/agenthail/internal/cli"
 	"github.com/zm2231/agenthail/internal/daemon"
@@ -31,6 +33,11 @@ func runDaemon(run cli.DaemonRun) error {
 		return err
 	}
 	d.SetBuild(run.Build)
+	if executable, err := os.Executable(); err != nil {
+		log.Printf("rust build tracking: %s", err)
+	} else if err := buildtrack.Install(home, executable); err != nil {
+		log.Printf("rust build tracking: %s", err)
+	}
 	d.SetClaudeHost(&claudehost.Manager{Home: home, Launch: func() (claudehost.Launch, error) {
 		return claudesurface.ClaudeHostLaunch(home, run.HostVersion)
 	}})
