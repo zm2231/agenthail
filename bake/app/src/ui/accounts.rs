@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use feed::catalog::{Client, RespondError};
 use feed::limit::span;
-use feed::pool_signin::{Callback, CALLBACK_PORT, Holder, Step};
+use feed::pool_signin::{Holder, Step};
 use feed::prefer::{self, Meter, Plan, Prefer, ProxyAccount, ProxyGroup, Set};
 use feed::wake::Sender;
 use rune::{El, ScrollSpec, col, el, row, text};
@@ -122,7 +122,7 @@ fn add_account(s: &mut App) {
     s.accounts.seq += 1;
     let seq = s.accounts.seq;
     let cancel = Arc::new(AtomicBool::new(false));
-    let callback = match Callback::bind(CALLBACK_PORT) {
+    let callback = match feed::platform::current().sign_in_return() {
         Ok(callback) => callback,
         Err(error) => {
             s.accounts.adding = Some(Adding { seq, step: None, result: Some(Err(error)), cancel });

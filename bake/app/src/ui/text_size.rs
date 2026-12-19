@@ -136,7 +136,7 @@ pub fn pump(s: &mut App) -> bool {
     let turn = turn();
     std::thread::spawn(move || {
         turn.wait();
-        let _ = tx.send((asker, client.ui_change(fl::device_class(), &device, &Change::text_scale(scale, &device)).map(drop)));
+        let _ = tx.send((asker, client.ui_change(feed::platform::current().device_class(), &device, &Change::text_scale(scale, &device)).map(drop)));
     });
     changed
 }
