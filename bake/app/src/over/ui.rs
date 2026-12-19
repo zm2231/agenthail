@@ -1,6 +1,6 @@
 use rune::{Color, Cx, El, Icon, Spring, TextStyle, col, el, icon, row, text};
 use rune_kit::shell::{PaneMotion, PaneState, RowStatus, Sidebar, SidebarRow, SidebarSection, SidebarToggle, SplitView, Toolbar};
-use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Keybind, KeybindVariant, Kit, KitCx, Spinner};
+use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Keybind, KeybindVariant, Kit, KitCx};
 use feed::derive::sessions::live;
 use rune_theme_opencode::icons;
 
@@ -536,10 +536,10 @@ pub fn strip(s: &App, current: Option<&str>, k: &Kit) -> El {
                 .radius(crate::theme::radius::CONTROL)
                 .max_w(176.0)
                 .child(avatar(&project, k))
-                .child(text(title.clone()).font(k.text(if on { META } else { META })).color(if on { strong(k) } else { base(k) }).truncate().shrink())
+                .child(text(title.clone()).font(k.text(META)).color(if on { strong(k) } else { base(k) }).truncate().shrink())
                 .on_press(move |s: &mut App| crate::over::open_session(s, &id2));
             if busy {
-                tab = tab.child(Spinner::new().size(k.text_size(11.0)).build(k));
+                tab = tab.child(crate::marks::glyph(crate::marks::Mark::Working, k));
             }
             if keyed {
                 tab = tab.child(ghost_keys(&[format!("⌘{}", i + 1).as_str()], k));

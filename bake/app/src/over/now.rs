@@ -1,6 +1,6 @@
 use rune::{Cx, El, ScrollSpec, col, icon, row, text};
 use rune_kit::shell::Toolbar;
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, KitCx, SegmentedControl, Spinner};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, KitCx, SegmentedControl};
 use rune_theme_opencode::icons;
 
 use feed::derive::digest::{HAPPENED, count, cut, pick};
@@ -169,9 +169,9 @@ pub fn hands_on_card<'a>(s: &App, i: usize, id: &'a str, k: &'a Kit) -> Part<'a>
     Part::row(format!("hands-{id}"), shows, move || {
         let idc = id.to_string();
         let status = if busy {
-            row().gap(6.0).items_center().child(Spinner::new().size(k.text_size(11.0)).build(k)).child(text("Working".to_string()).font(k.text(META)).color(k.c.text_accent))
+            row().gap(6.0).items_center().child(crate::marks::glyph(crate::marks::Mark::Working, k)).child(text("Working".to_string()).font(k.text(META)).color(weak(k)))
         } else {
-            row().gap(6.0).items_center().child(icon(&icons::CIRCLE_CHECK, k.text_size(12.0)).color(weak(k))).child(text(format!("Idle {idle}")).font(k.text(META)).color(weak(k)))
+            row().gap(6.0).items_center().child(text(format!("Idle {idle}")).font(k.text(META)).color(weak(k)))
         };
         let c = col()
             .w_full()
@@ -211,7 +211,7 @@ pub fn moving_row<'a>(s: &App, id: &'a str, k: &'a Kit) -> Part<'a> {
             .radius(8.0)
             .hover(k.c.surface_raised_hover)
             .on_press(move |s: &mut App| crate::over::open_session(s, &idc))
-            .child(row().pt(3.0).child(Spinner::new().size(k.text_size(12.0)).build(k)))
+            .child(row().pt(3.0).child(crate::marks::glyph(crate::marks::Mark::Working, k)))
             .child(
                 col()
                     .grow(1.0)
