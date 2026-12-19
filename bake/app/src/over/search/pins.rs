@@ -7,7 +7,7 @@ use feed::search::{Pinned, Recheck};
 use feed::wake::Sender;
 
 use crate::App;
-use crate::wake::channel;
+use agenthail_ui::wake::channel;
 
 const RETRY: Duration = Duration::from_secs(20);
 
@@ -85,7 +85,7 @@ impl Pins {
             && match self.checked.get(id) {
                 None => true,
                 Some(None) => false,
-                Some(Some(failed)) => crate::wake::due_after(*failed, RETRY),
+                Some(Some(failed)) => agenthail_ui::wake::due_after(*failed, RETRY),
             }
     }
 

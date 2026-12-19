@@ -6,7 +6,7 @@ use feed::wake::Sender;
 use rune::TextEdit;
 
 use crate::{App, session};
-use crate::wake::channel;
+use agenthail_ui::wake::channel;
 
 mod view;
 

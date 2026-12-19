@@ -6,7 +6,7 @@ use feed::catalog::Session;
 use feed::search::{Command, Selected, commands, commands_lead, one_line};
 use feed::worksearch::Found;
 
-use crate::icons as ah;
+use agenthail_ui::icons as ah;
 use crate::over::search;
 use crate::over::ui::{self, BODY_MED, META, META_MED, strong, weak};
 use crate::over::{Target, WorkKey, open_target};
@@ -203,8 +203,8 @@ fn highlight(s: &mut App, ix: usize, tx: &mut Tx) {
 
 pub fn hit_key(p: &Pick) -> String {
     match p {
-        Pick::Target(t) => format!("hit-{}", crate::over::rows::target_id(t)),
-        Pick::Found(w) => format!("hit-{}", crate::over::rows::target_id(&Target::Work(w.clone()))),
+        Pick::Target(t) => format!("hit-{}", agenthail_ui::rows::target_id(t)),
+        Pick::Found(w) => format!("hit-{}", agenthail_ui::rows::target_id(&Target::Work(w.clone()))),
         Pick::Codex(x) => format!("hit-c:{}", x.id),
         Pick::Listed(x) => format!("hit-l:{}", x.id),
         Pick::Command(c) => format!("hit-cmd:{c:?}"),
@@ -305,7 +305,7 @@ pub fn view(s: &App, layer: &mut Vec<El>, k: &Kit) {
         i += 1;
         let key = hit_key(pick);
         let shows = (active, &h.title, &h.status, &h.badge, look, format!("{pick:?}"));
-        list = list.child(crate::over::rows::memo(key.clone(), shows, || {
+        list = list.child(agenthail_ui::rows::memo(key.clone(), shows, || {
             let mut body = col().grow(1.0).shrink().min_w(0.0).gap(2.0).child(text(crate::over::preview(&h.title)).font(k.text(BODY_MED)).color(strong(k)).truncate());
             if !h.status.is_empty() {
                 body = body.child(text(crate::over::preview(&h.status)).font(k.text(META)).color(weak(k)).truncate());

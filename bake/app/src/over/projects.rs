@@ -12,7 +12,7 @@ use rune_theme_opencode::icons;
 
 use crate::App;
 use crate::over::ui::{self, BODY, META, META_MED, base, strong, weak};
-use crate::wake::channel;
+use agenthail_ui::wake::channel;
 
 const SURFACES: [(&str, &str); 2] = [("claude", "Claude"), ("codex", "Codex")];
 
@@ -567,7 +567,7 @@ pub fn open_menu(s: &mut App, key: &str, at: Option<PointerPress>) {
 
 pub fn menu_button(key: &str, k: &Kit) -> El {
     let key = key.to_string();
-    IconButton::new(&crate::icons::MORE)
+    IconButton::new(&agenthail_ui::icons::MORE)
         .variant(IconButtonVariant::Ghost)
         .label("Project actions")
         .on_press(move |s: &mut App| open_menu(s, &key, None))
@@ -725,14 +725,14 @@ fn archived_menu(s: &App, layer: &mut Vec<El>, k: &Kit) {
     let _ = m.build(k, layer);
 }
 
-pub fn sidebar_parts<'a>(s: &App, hidden: Vec<String>, k: &'a Kit) -> Vec<crate::over::rows::Part<'a>> {
-    use crate::over::rows::Part;
+pub fn sidebar_parts<'a>(s: &App, hidden: Vec<String>, k: &'a Kit) -> Vec<agenthail_ui::rows::Part<'a>> {
+    use agenthail_ui::rows::Part;
     let mut rows = Vec::new();
     if !hidden.is_empty() {
-        rows.push(Part::row("more-projects-trigger", crate::over::rows::hash(&hidden), move || {
+        rows.push(Part::row("more-projects-trigger", agenthail_ui::rows::hash(&hidden), move || {
             let count = hidden.len();
             rune_kit::SidebarRow::new("More projects")
-                .icon(&crate::icons::MORE)
+                .icon(&agenthail_ui::icons::MORE)
                 .height(k.text_size(30.0))
                 .detail(count.to_string())
                 .on_select(move |s: &mut App, _| toggle_more(s, hidden.clone()))
@@ -745,7 +745,7 @@ pub fn sidebar_parts<'a>(s: &App, hidden: Vec<String>, k: &'a Kit) -> Vec<crate:
     if count > 0 {
         rows.push(Part::row("archived-projects-trigger", count, move || {
             rune_kit::SidebarRow::new("Archived projects")
-                .icon(&crate::icons::INBOX)
+                .icon(&agenthail_ui::icons::INBOX)
                 .height(k.text_size(30.0))
                 .detail(count.to_string())
                 .on_select(|s: &mut App, _| open_archived(s))
@@ -765,8 +765,8 @@ fn line_input(edit: &TextEdit, key: &'static str, label: &str, pick: fn(&mut She
         .px(10.0)
         .py(7.0)
         .radius(8.0)
-        .fill(crate::theme::wash())
-        .border(1.0, crate::theme::line())
+        .fill(agenthail_ui::theme::wash())
+        .border(1.0, agenthail_ui::theme::line())
         .color(strong(k))
         .placeholder(label.to_string(), weak(k))
         .on_edit(move |s: &mut App| match s.ov.projects.sheet.as_mut().and_then(pick) {
@@ -852,8 +852,8 @@ fn sheet_view(s: &App, sheet: &Sheet, layer: &mut Vec<El>, k: &Kit) {
                     .px(10.0)
                     .py(7.0)
                     .radius(8.0)
-                    .fill(crate::theme::wash())
-                    .border(1.0, crate::theme::line())
+                    .fill(agenthail_ui::theme::wash())
+                    .border(1.0, agenthail_ui::theme::line())
                     .child(rune::text(text.text.clone()).font(k.text(BODY)).color(weak(k)).wrap().w_full()),
                 None => col().w_full().child(
                     text_input(text, k.text(BODY))
@@ -864,8 +864,8 @@ fn sheet_view(s: &App, sheet: &Sheet, layer: &mut Vec<El>, k: &Kit) {
                         .px(10.0)
                         .py(7.0)
                         .radius(8.0)
-                        .fill(crate::theme::wash())
-                        .border(1.0, crate::theme::line())
+                        .fill(agenthail_ui::theme::wash())
+                        .border(1.0, agenthail_ui::theme::line())
                         .color(strong(k))
                         .placeholder("Message".to_string(), weak(k))
                         .on_edit(|s: &mut App| match s.ov.projects.sheet.as_mut() {
@@ -905,7 +905,7 @@ fn sheet_view(s: &App, sheet: &Sheet, layer: &mut Vec<El>, k: &Kit) {
             let current = record(s, project).map(|p| p.name().to_string()).unwrap_or_default();
             let mut body = col().w_full().gap(12.0).child(line_input(name, "project-name", "Name", |sh| if let Sheet::Rename { name, .. } = sh { Some(name) } else { None }, k));
             if let Some(problem) = projects::rename_problem(&name.text, &current).filter(|p| !p.is_empty()) {
-                body = body.child(text(problem.to_string()).font(k.text(META)).color(crate::theme::failed()));
+                body = body.child(text(problem.to_string()).font(k.text(META)).color(agenthail_ui::theme::failed()));
             }
             (format!("Rename {current}"), Some("The name applies on every computer where this project was added.".to_string()), body, "Save")
         }
@@ -933,13 +933,13 @@ fn sheet_view(s: &App, sheet: &Sheet, layer: &mut Vec<El>, k: &Kit) {
                 .build(k);
             body = body.child(field("Agent", agents, k)).child(field("Name (optional)", line_input(name, "lead-name", "Name", |sh| if let Sheet::Lead { name, .. } = sh { Some(name) } else { None }, k), k));
             if places.is_empty() {
-                body = body.child(text("No computer with this project is connected.".to_string()).font(k.text(META)).color(crate::theme::failed()).wrap().w_full());
+                body = body.child(text("No computer with this project is connected.".to_string()).font(k.text(META)).color(agenthail_ui::theme::failed()).wrap().w_full());
             }
             (format!("Lead of {}", p.name()), Some(p.lead_note()), body, "Start Lead")
         }
     };
     if let Some(error) = &s.ov.projects.error {
-        body = body.child(text(error.clone()).font(k.text(META)).color(crate::theme::failed()).wrap().w_full());
+        body = body.child(text(error.clone()).font(k.text(META)).color(agenthail_ui::theme::failed()).wrap().w_full());
     }
     let mut dialog = Dialog::new("project-sheet", title).open(true).fit().width(440.0).on_close(|s: &mut App| {
         if !locked(s) {
@@ -1026,7 +1026,7 @@ fn settled_row(s: &App, x: &feed::catalog::Session, w: &Worktree, k: &Kit) -> El
     let ago = s.ov.d.ago(&x.last_active);
     let kept = s.ov.projects.kept.get(&id).cloned();
     let shows = (&id, cleaning, &title, &ago, &kept, format!("{w:?}"));
-    crate::over::rows::memo(format!("worktree-{id}"), shows, || settled_card(id.clone(), cleaning, &title, &ago, kept.as_deref(), w, k))
+    agenthail_ui::rows::memo(format!("worktree-{id}"), shows, || settled_card(id.clone(), cleaning, &title, &ago, kept.as_deref(), w, k))
 }
 
 fn settled_card(id: String, cleaning: bool, title: &str, ago: &str, kept: Option<&str>, w: &Worktree, k: &Kit) -> El {

@@ -1,5 +1,5 @@
 use super::*;
-use crate::over::rows::built;
+use agenthail_ui::rows::built;
 
 const SIZE: (f32, f32) = (1440.0, 900.0);
 
@@ -385,7 +385,7 @@ fn a_decision_change_rebuilds_only_its_line_on_now() {
     now(&mut rt, true);
     let line = |rt: &Runtime<App>, d: &Decision| {
         let s = &rt.state;
-        s.ov.needs.iter().find(|n| crate::over::need_acts::backing(s, n).is_some_and(|b| b.id() == d.id())).map_or_else(|| format!("decision-{}", d.id()), |n| format!("need-{}", crate::over::rows::target_id(&n.target)))
+        s.ov.needs.iter().find(|n| crate::over::need_acts::backing(s, n).is_some_and(|b| b.id() == d.id())).map_or_else(|| format!("decision-{}", d.id()), |n| format!("need-{}", agenthail_ui::rows::target_id(&n.target)))
     };
     let [w1, w2, wait] = [review("W1"), review("W2"), waiting.clone()].map(|d| line(&rt, &d));
     for key in [&w1, &w2, &wait] {

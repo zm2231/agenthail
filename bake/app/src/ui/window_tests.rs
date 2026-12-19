@@ -730,13 +730,13 @@ fn a_missed_stream_still_pending_wakes_for_its_next_catch_up() {
     crate::ui::inspect::streamed(&mut s, "a", goal("first"));
     s.screen = Screen::Now;
     crate::ui::inspect::streamed(&mut s, "a", goal("while hidden"));
-    crate::wake::begin(crate::wake::Window::Main);
+    agenthail_ui::wake::begin(agenthail_ui::wake::Window::Main);
     crate::ui::inspect::drain(&mut s);
-    assert_eq!(crate::wake::next(crate::wake::Window::Main), None, "a hidden session's catch-up waits for it to show, not for a timer");
+    assert_eq!(agenthail_ui::wake::next(agenthail_ui::wake::Window::Main), None, "a hidden session's catch-up waits for it to show, not for a timer");
     s.screen = Screen::Session;
-    crate::wake::begin(crate::wake::Window::Main);
+    agenthail_ui::wake::begin(agenthail_ui::wake::Window::Main);
     crate::ui::inspect::drain(&mut s);
-    let next = crate::wake::next(crate::wake::Window::Main).expect("the next catch-up is woken for while it is pending");
+    let next = agenthail_ui::wake::next(agenthail_ui::wake::Window::Main).expect("the next catch-up is woken for while it is pending");
     let left = next.saturating_duration_since(std::time::Instant::now()).as_secs();
     assert!((29..=30).contains(&left), "{left}");
 }

@@ -4,7 +4,7 @@ use rune::{Color, El, col, el, row, text};
 
 use super::controls::chosen;
 use super::{Prefs, set, writing};
-use crate::theme::{self, META, META_BOLD, muted};
+use agenthail_ui::theme::{self, META, META_BOLD, muted};
 
 const TILE_COLUMNS: usize = 5;
 const TILE_WIDTH: f32 = 104.0;

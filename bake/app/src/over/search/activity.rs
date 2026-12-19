@@ -8,7 +8,7 @@ use rune::{Color, El, Key, KeyEvent, ScrollSpec, TextEdit, TextStyle, Tx, col, e
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Select, Spinner};
 use rune_theme_opencode::icons;
 
-use crate::wake::channel;
+use agenthail_ui::wake::channel;
 use super::SETTLE;
 use crate::App;
 use crate::over::ui::{self, BODY, BODY_MED, META, strong, weak};
@@ -103,10 +103,10 @@ fn settle(s: &mut App) -> bool {
     let f = filter(p);
     if p.typed.0 != f {
         p.typed = (f, Instant::now());
-        crate::wake::due_after(Instant::now(), SETTLE);
+        agenthail_ui::wake::due_after(Instant::now(), SETTLE);
         return false;
     }
-    if p.asked.as_ref() != Some(&f) && crate::wake::due_after(p.typed.1, SETTLE) {
+    if p.asked.as_ref() != Some(&f) && agenthail_ui::wake::due_after(p.typed.1, SETTLE) {
         load(s, true);
         return true;
     }
@@ -177,7 +177,7 @@ fn entry_row(s: &App, e: &feed::search::Entry, k: &Kit) -> El {
     let failed = e.is_error();
     let open = s.ov.search.activity.panel.as_ref().is_some_and(|p| p.expanded.contains(&e.id));
     let id = e.id;
-    let dot = el().w(6.0).h(6.0).radius(3.0).fill(if failed { crate::theme::failed() } else { weak(k) });
+    let dot = el().w(6.0).h(6.0).radius(3.0).fill(if failed { agenthail_ui::theme::failed() } else { weak(k) });
     let head = row()
         .w_full()
         .gap(8.0)
@@ -201,7 +201,7 @@ fn entry_row(s: &App, e: &feed::search::Entry, k: &Kit) -> El {
         .child(text(if open { "Hide details" } else { "View details" }.to_string()).font(k.text(META)).color(k.c.text_accent));
     let mut c = col().key(format!("activity-{id}")).w_full().gap(4.0).px(12.0).py(10.0).radius(8.0).hover(k.c.surface_raised_hover).child(head).child(text(e.route()).font(k.text(META)).color(weak(k)).truncate()).child(toggle);
     if open {
-        c = c.child(text(e.content().to_string()).font(k.text(BODY)).color(if failed { crate::theme::failed() } else { strong(k) }).wrap().pt(4.0));
+        c = c.child(text(e.content().to_string()).font(k.text(BODY)).color(if failed { agenthail_ui::theme::failed() } else { strong(k) }).wrap().pt(4.0));
     }
     c
 }
@@ -275,7 +275,7 @@ pub fn view(s: &App, layer: &mut Vec<El>, k: &Kit) {
     };
     foot = foot.child(text(shown).font(k.text(META)).color(weak(k)));
     if let Some(e) = p.error.as_ref().filter(|_| !pending(p) && !long) {
-        foot = foot.child(text(e.clone()).font(k.text(META)).color(crate::theme::failed()).wrap().shrink());
+        foot = foot.child(text(e.clone()).font(k.text(META)).color(agenthail_ui::theme::failed()).wrap().shrink());
     }
     foot = foot.child(ui::spacer());
     if p.loading || pending(p) {

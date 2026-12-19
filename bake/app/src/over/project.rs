@@ -99,7 +99,7 @@ pub fn work_card(s: &App, w: &Work, k: &Kit) -> El {
     let card = format!("w-{}-{}", w.ledger_key(), w.id);
     let yours = who == feed::derive::phase::move_of("You");
     let shows = (&key, phase, &who, width.map(f32::to_bits), &title, &mini, &last, &id);
-    crate::over::rows::memo(card.clone(), shows, || {
+    agenthail_ui::rows::memo(card.clone(), shows, || {
         let open = key.clone();
         col()
             .key(card)
@@ -167,7 +167,7 @@ fn project_needs<'a>(s: &'a App, key: &str) -> Vec<&'a crate::over::Need> {
 fn need_card(n: &crate::over::Need, k: &Kit) -> El {
     let t = n.target.clone();
     col()
-        .key(format!("project-need-{}", crate::over::rows::target_id(&n.target)))
+        .key(format!("project-need-{}", agenthail_ui::rows::target_id(&n.target)))
         .w_full()
         .gap(3.0)
         .padding(12.0)
@@ -227,7 +227,7 @@ fn needs_you(s: &App, key: &str, items: &[&Work], k: &Kit) -> El {
     for n in &needs {
         let t = n.target.clone();
         let meta = text(n.wanted()).font(k.text(META_MED)).color(ui::needs_color(k));
-        c = c.child(line_row(format!("project-need-{}", crate::over::rows::target_id(&n.target)), &ui::short_title(&crate::over::preview(&n.title), 90), meta, strong(k), k).on_press(move |s: &mut App, tx: &mut Tx| crate::over::open_need(s, &t, tx)));
+        c = c.child(line_row(format!("project-need-{}", agenthail_ui::rows::target_id(&n.target)), &ui::short_title(&crate::over::preview(&n.title), 90), meta, strong(k), k).on_press(move |s: &mut App, tx: &mut Tx| crate::over::open_need(s, &t, tx)));
     }
     let room = PANEL_ROWS.saturating_sub(needs.len()).max(1);
     for w in items.iter().take(room) {
@@ -450,11 +450,11 @@ pub fn board(s: &App, cx: &mut Cx<App>, key: &str, _layer: &mut Vec<El>, main_ki
     let looked = s.ov.looked.get(key).map(String::as_str);
     let lines = s.ov.d.digest(p, s.ov.d.window(looked));
     let card = |l: &Line| {
-        let fit = format!("since-{:?}-{}", l.kind, crate::over::rows::target_id(&l.target));
+        let fit = format!("since-{:?}-{}", l.kind, agenthail_ui::rows::target_id(&l.target));
         let width = ui::fit_width(s, &fit);
         let ago = s.ov.d.ago(&l.at);
         let shows = (l.kind, &l.target, &l.text, &ago, width.map(f32::to_bits));
-        crate::over::rows::memo(fit.clone(), shows, || {
+        agenthail_ui::rows::memo(fit.clone(), shows, || {
             let (glyph, color) = ui::happened_style(l.kind, &k);
             let t = l.target.clone();
             col()
@@ -660,7 +660,7 @@ fn composer(s: &App, placeholder: &str, lead: &str, k: &Kit, main_kit: &Kit) -> 
                 .padding(12.0)
                 .radius(14.0)
                 .fill(k.c.surface_raised)
-                .border(1.0, if s.attach.dropping { crate::theme::accent() } else { ui::edge() })
+                .border(1.0, if s.attach.dropping { agenthail_ui::theme::accent() } else { ui::edge() })
                 .children(lead_session.and_then(|x| crate::ui::complete::search(s, x, k)))
                 .children(lead_session.and_then(|x| crate::ui::complete::menu(s, x, k)))
                 .children(crate::ui::attach::chips(s, lead, main_kit))

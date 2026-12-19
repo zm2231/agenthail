@@ -1,11 +1,9 @@
-mod cream;
 mod history;
 #[cfg(target_os = "macos")]
 mod hold;
 mod hotkey;
 #[cfg(target_os = "macos")]
 mod wheel;
-mod icons;
 mod instance;
 mod kept;
 mod link;
@@ -15,13 +13,10 @@ mod notify;
 mod over;
 mod quiet;
 mod settings;
-mod text_roles;
-mod theme;
 mod trace;
 mod transcript;
 mod ui;
 mod voice;
-mod wake;
 mod views;
 mod web;
 
@@ -41,6 +36,8 @@ use feed::derive::tails::{self, Tail};
 use feed::source::{Live, Message};
 use rune::{AppSpec, Chrome, KeyEvent, TextEdit, Tx, WindowOptions};
 use time::OffsetDateTime;
+
+use agenthail_ui::wake;
 
 use crate::over::Over;
 use crate::transcript::{Pane, Replay};

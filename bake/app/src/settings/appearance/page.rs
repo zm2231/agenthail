@@ -8,7 +8,7 @@ use super::controls::{Segments, Slide, accents, chosen, segmented, slider, switc
 use super::custom::{accent_editor, mesh_editor};
 use super::history::history;
 use crate::settings::parts;
-use crate::theme::{self, META};
+use agenthail_ui::theme::{self, META};
 
 pub fn page(s: &Prefs, k: &Kit) -> El {
     let mut out = parts::page().key("appearance-page");

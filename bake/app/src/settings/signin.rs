@@ -5,7 +5,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Kit, SegmentedControl, TextIn
 
 use super::parts::{self, line, section};
 use super::{Prefs, Read, Section, busy, fetch, write};
-use crate::theme::{self, BODY, META, failed, muted};
+use agenthail_ui::theme::{self, BODY, META, failed, muted};
 
 pub const TAB: usize = 3;
 pub const PAGE: usize = 1;

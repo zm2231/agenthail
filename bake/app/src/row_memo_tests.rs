@@ -1,5 +1,5 @@
 use super::*;
-use crate::over::rows::built;
+use agenthail_ui::rows::built;
 use crate::over::{Group, Need, NeedKind, Target};
 
 const SIZE: (f32, f32) = (1440.0, 900.0);

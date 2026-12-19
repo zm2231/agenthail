@@ -6,7 +6,7 @@ use feed::composer::GoalWait;
 use feed::complete::{self, Can, Found, History, Input, Item, Prompt, RuntimeCommands, SessionFiles, Slash, Token, Trigger};
 use rune::{Color, El, Key, KeyEvent, TextEdit, Tx, col, row, text, text_input};
 
-use crate::theme::{self, BODY, META, META_BOLD, SPRING, accent, failed, faint, muted, wash};
+use agenthail_ui::theme::{self, BODY, META, META_BOLD, SPRING, accent, failed, faint, muted, wash};
 use crate::{App, Bg, session};
 
 const SHOWN: usize = 8;
@@ -184,7 +184,7 @@ pub fn menu(s: &App, x: &Session, k: &Kit) -> Option<El> {
             .py(5.0)
             .radius(8.0)
             .motion(SPRING)
-            .hover(crate::theme::ink(0.06))
+            .hover(agenthail_ui::theme::ink(0.06))
             .label(format!("{} {}", item.title, item.detail))
             .on_press(move |s: &mut App, _: &mut Tx| accept(s, &picked))
             .child(text(item.title.clone()).font(k.text(META_BOLD)).color(if on { theme::text() } else { muted() }).truncate().max_w(320.0))
@@ -1064,7 +1064,7 @@ pub fn search(s: &App, x: &Session, k: &Kit) -> Option<El> {
             .py(3.0)
             .radius(7.0)
             .fill(if on { wash() } else { Color::TRANSPARENT })
-            .hover(crate::theme::ink(0.06))
+            .hover(agenthail_ui::theme::ink(0.06))
             .on_press(move |s: &mut App| {
                 if let Some(q) = s.complete.search.as_mut() {
                     q.all = all;
@@ -1105,7 +1105,7 @@ pub fn search(s: &App, x: &Session, k: &Kit) -> Option<El> {
                     .px(10.0)
                     .py(5.0)
                     .radius(8.0)
-                    .hover(crate::theme::ink(0.06))
+                    .hover(agenthail_ui::theme::ink(0.06))
                     .on_press(move |s: &mut App| use_prompt(s, &chosen))
                     .child(body);
                 if forks && p.session_id == x.id && complete::forkable(p) {

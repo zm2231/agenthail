@@ -96,7 +96,7 @@ pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
                 .py(3.0)
                 .radius(7.0)
                 .fill(wash())
-                .hover(crate::theme::ink(0.08))
+                .hover(agenthail_ui::theme::ink(0.08))
                 .motion(SPRING)
                 .on_press(move |s: &mut App| crate::pick_busy(s, &id, choice.other()))
                 .child(icon(if choice == Busy::Steer { &icons::BOLT } else { &icons::CLOCK }, k.text_size(12.0)).color(accent()))
@@ -212,9 +212,9 @@ fn focus_switch(k: &Kit) -> El {
     let side = |key: &'static str, label: &'static str, chosen: bool, to: bool| {
         let mut t = row().key(key).px(9.0).py(4.0).radius(7.0).role("button").label(label).on_press(move |s: &mut App| transcript::set_focus(s, to)).child(text(label).font(k.text(META_BOLD)).color(if chosen { theme::text() } else { faint() }));
         if chosen {
-            t = t.fill(crate::theme::ink(0.10));
+            t = t.fill(agenthail_ui::theme::ink(0.10));
         } else {
-            t = t.hover(crate::theme::ink(0.06));
+            t = t.hover(agenthail_ui::theme::ink(0.06));
         }
         t
     };
@@ -223,7 +223,7 @@ fn focus_switch(k: &Kit) -> El {
         .gap(2.0)
         .padding(2.0)
         .radius(9.0)
-        .border(1.0, crate::theme::ink(0.08))
+        .border(1.0, agenthail_ui::theme::ink(0.08))
         .help(if on { "Show each turn's tool work where it happened" } else { "Fold each turn's tool work just before its reply" })
         .child(side("focus-on", "Focus", on, true))
         .child(side("focus-off", "Show work", !on, false))

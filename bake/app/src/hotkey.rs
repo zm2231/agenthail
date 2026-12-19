@@ -71,7 +71,7 @@ fn shown(refused: Option<Refusal>, tried: Option<Stored>) {
 }
 
 pub fn keep(handle: AppHandle<App>) {
-    let (tx, rx) = crate::wake::to_thread();
+    let (tx, rx) = agenthail_ui::wake::to_thread();
     let worker = handle.clone();
     let spawned = std::thread::Builder::new().name("agenthail-shortcut".into()).spawn(move || run(worker, rx));
     if let Err(error) = spawned {

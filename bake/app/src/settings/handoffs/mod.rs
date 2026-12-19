@@ -15,7 +15,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextInput};
 
 use super::parts;
 use super::{Prefs, Read, Section, WINDOW, busy, explain, reread, token_verified, write};
-use crate::theme::{META, failed, muted};
+use agenthail_ui::theme::{META, failed, muted};
 
 pub const TAB: usize = 4;
 

@@ -503,11 +503,15 @@ jobs:
         with:
           workspaces: |
             bake/feed -> target
+            bake/ui -> target
             bake/app -> target
           shared-key: app-test
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Test the app's library
         working-directory: bake/feed
+        run: cargo test --locked
+      - name: Test the app's shared screens
+        working-directory: bake/ui
         run: cargo test --locked
       - name: Test the app
         working-directory: bake/app

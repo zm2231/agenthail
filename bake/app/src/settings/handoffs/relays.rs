@@ -6,7 +6,7 @@ use time::OffsetDateTime;
 use super::super::parts::{self, line};
 use super::super::{Prefs, Section, busy, saving};
 use super::{Field, Who, change, draft, edited, field, matches, note, remove, small, status};
-use crate::theme::{self, BODY, META, attention, muted};
+use agenthail_ui::theme::{self, BODY, META, attention, muted};
 
 const NO_WORDS: &str = "Say which words to look for.";
 

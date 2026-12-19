@@ -5,8 +5,8 @@ use rune_kit::shell::{TabItem, TabItemStatus, TabOrientation, TabStrip};
 use rune_kit::{Kit, Menu, MenuItem};
 
 use super::window::{self, MAIN};
-use crate::theme::{META, accent, muted};
-use crate::over::rows::Part;
+use agenthail_ui::theme::{META, accent, muted};
+use agenthail_ui::rows::Part;
 use crate::{App, Screen};
 
 pub const REOPEN_SECS: f64 = 6.0;
@@ -421,10 +421,10 @@ pub fn expire(s: &mut App) -> bool {
         s.tabs.archived = None;
         crate::over::open_session(s, &a.id);
     }
-    if s.tabs.closed.take_if(|(_, _, until)| crate::wake::due_clock(*until, clock)).is_some() {
+    if s.tabs.closed.take_if(|(_, _, until)| agenthail_ui::wake::due_clock(*until, clock)).is_some() {
         s.tabs.closed_titles.clear();
     }
-    s.tabs.archived.take_if(|a| !a.unarchiving && !a.failed && crate::wake::due_clock(a.until, clock));
+    s.tabs.archived.take_if(|a| !a.unarchiving && !a.failed && agenthail_ui::wake::due_clock(a.until, clock));
     before != (s.tabs.closed.is_some(), s.tabs.archived.clone().map(|a| (a.unarchiving, a.failed, a.unsure)))
 }
 
@@ -451,7 +451,7 @@ pub fn strip_part<'a>(s: &'a App, k: &'a Kit, sizes: bool) -> Option<Part<'a>> {
         if closed.is_none() && archived.is_none() {
             return None;
         }
-        return Some(Part::row("tab-notices", crate::over::rows::hash(&(&closed, &archived)), move || row().shrink().min_w(0.0).children(notice(s, k))));
+        return Some(Part::row("tab-notices", agenthail_ui::rows::hash(&(&closed, &archived)), move || row().shrink().min_w(0.0).children(notice(s, k))));
     }
     let label = crate::look::tabs().label;
     let shown: Vec<Shown> = s
@@ -474,7 +474,7 @@ pub fn strip_part<'a>(s: &'a App, k: &'a Kit, sizes: bool) -> Option<Part<'a>> {
         })
         .collect();
     let active = s.tabs.tabs.active().filter(|_| on_tab_screen(s)).map(str::to_string);
-    let v = crate::over::rows::hash(&(sizes, &shown, &active, &closed, &archived));
+    let v = agenthail_ui::rows::hash(&(sizes, &shown, &active, &closed, &archived));
     Some(Part::row("tab-strip", v, move || {
         let items = shown.into_iter().map(|t| {
             let status = match t.status {
@@ -484,7 +484,7 @@ pub fn strip_part<'a>(s: &'a App, k: &'a Kit, sizes: bool) -> Option<Part<'a>> {
             };
             let id = t.id.clone();
             let item = TabItem::new(t.id, t.title);
-            let item = if id == tabs::NEW_SESSION { item.icon(&crate::icons::PENCIL) } else { item.avatar(crate::over::ui::avatar(&t.project, 16.0)) };
+            let item = if id == tabs::NEW_SESSION { item.icon(&agenthail_ui::icons::PENCIL) } else { item.avatar(crate::over::ui::avatar(&t.project, 16.0)) };
             item
                 .status(status)
                 .marked(t.marked)

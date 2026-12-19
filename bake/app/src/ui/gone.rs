@@ -43,9 +43,9 @@ fn due(m: &Missing, clock: f64) -> bool {
         return true;
     }
     match &m.look {
-        Look::Found(g) => g.incomplete && crate::wake::due_clock(m.asked + RETRY, clock),
+        Look::Found(g) => g.incomplete && agenthail_ui::wake::due_clock(m.asked + RETRY, clock),
         Look::Deleted(_) => false,
-        Look::Pending | Look::Failed(_) => crate::wake::due_clock(m.asked + RETRY, clock),
+        Look::Pending | Look::Failed(_) => agenthail_ui::wake::due_clock(m.asked + RETRY, clock),
     }
 }
 

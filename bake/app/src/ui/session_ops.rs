@@ -13,9 +13,9 @@ use time::{OffsetDateTime, UtcOffset};
 
 use crate::App;
 use crate::ui::window::{Id, Kind, may_open, shows};
-use crate::icons;
-use crate::theme::{self, BODY, META, failed, faint, muted};
-use crate::wake::channel;
+use agenthail_ui::icons;
+use agenthail_ui::theme::{self, BODY, META, failed, faint, muted};
+use agenthail_ui::wake::channel;
 
 pub enum Done {
     Adopted(String, Result<Adopted, RespondError>),

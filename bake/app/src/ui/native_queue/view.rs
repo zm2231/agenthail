@@ -5,8 +5,8 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, IconButton, IconButto
 
 use super::{Editor, act, close_editor, fetch, open_editor, reload, save_editor};
 use crate::App;
-use crate::icons;
-use crate::theme::{self, BODY, META, accent, failed, faint, muted, wash};
+use agenthail_ui::icons;
+use agenthail_ui::theme::{self, BODY, META, accent, failed, faint, muted, wash};
 use crate::ui::rail::rail_section_with;
 
 fn small(label: &str, key: &str, disabled: bool, on: impl Fn(&mut App) + 'static, k: &Kit) -> El {

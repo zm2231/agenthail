@@ -4,8 +4,8 @@ use rune::{El, icon, row, text};
 use rune_kit::{Kit, ProgressCircle};
 
 use crate::App;
-use crate::icons;
-use crate::theme::{META, faint, muted, wash};
+use agenthail_ui::icons;
+use agenthail_ui::theme::{META, faint, muted, wash};
 use crate::ui::session_menu::{chips_for, compact};
 
 fn chip_el(s: &App, x: &Session, chip: &Chip, k: &Kit) -> El {
@@ -19,7 +19,7 @@ fn chip_el(s: &App, x: &Session, chip: &Chip, k: &Kit) -> El {
         .py(3.0)
         .radius(7.0)
         .fill(wash())
-        .border(1.0, crate::theme::outline())
+        .border(1.0, agenthail_ui::theme::outline())
         .label(format!("{}, {}", chip.name, chip.label()))
         .child(text(label).font(k.text(META)).color(muted()).truncate().max_w(200.0));
     if let Some(note) = &chip.note {
@@ -29,7 +29,7 @@ fn chip_el(s: &App, x: &Session, chip: &Chip, k: &Kit) -> El {
         return el;
     }
     let (id, key) = (x.id.clone(), chip.key);
-    el.hover(crate::theme::ink(0.08))
+    el.hover(agenthail_ui::theme::ink(0.08))
         .on_press(move |s: &mut App| {
             s.menus.open = None;
             s.menus.chip = match &s.menus.chip {
@@ -59,11 +59,11 @@ fn compact_el(s: &App, x: &Session, k: &Kit) -> El {
         .px(8.0)
         .py(3.0)
         .radius(7.0)
-        .border(1.0, crate::theme::outline())
+        .border(1.0, agenthail_ui::theme::outline())
         .child(icon(&icons::SHRINK, k.text_size(11.0)).color(faint()))
         .child(text(if busy { "Compacting…" } else { "Compact" }).font(k.text(META)).color(muted()));
     if !busy {
-        b = b.hover(crate::theme::ink(0.08)).on_press(move |s: &mut App| compact(s, &id));
+        b = b.hover(agenthail_ui::theme::ink(0.08)).on_press(move |s: &mut App| compact(s, &id));
     }
     b
 }

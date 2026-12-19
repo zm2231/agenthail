@@ -2,19 +2,19 @@ use std::hash::Hash;
 
 use rune::El;
 
-use crate::over::Target;
+use feed::derive::Target;
 
 pub fn memo(id: impl Into<String>, shows: impl Hash, build: impl FnOnce() -> El) -> El {
     let id = id.into();
-    #[cfg(test)]
+    #[cfg(feature = "probe")]
     let named = id.clone();
-    #[cfg(all(test, feature = "frame-profile"))]
+    #[cfg(all(feature = "probe", feature = "frame-profile"))]
     built::called(&id);
     let v = fx(&(shows, crate::theme::paint_key()));
     rune::memo::memo_with_hash(id, v, move || {
-        #[cfg(all(test, feature = "frame-profile"))]
+        #[cfg(all(feature = "probe", feature = "frame-profile"))]
         built::rebuilt(&named);
-        #[cfg(test)]
+        #[cfg(feature = "probe")]
         built::note(named);
         build()
     })
@@ -47,18 +47,18 @@ impl<'a> Part<'a> {
     pub fn el(self) -> El {
         let Part { id, v, row, build } = self;
         let Some(v) = v else { return build() };
-        #[cfg(all(test, feature = "frame-profile"))]
+        #[cfg(all(feature = "probe", feature = "frame-profile"))]
         built::called(&id);
-        #[cfg(all(test, feature = "frame-profile"))]
+        #[cfg(all(feature = "probe", feature = "frame-profile"))]
         let any = id.clone();
-        #[cfg(test)]
+        #[cfg(feature = "probe")]
         let named = row.then(|| id.clone());
-        #[cfg(not(test))]
+        #[cfg(not(feature = "probe"))]
         let _ = row;
         rune::memo::memo_with_hash(id, fx(&(v, crate::theme::paint_key())), move || {
-            #[cfg(all(test, feature = "frame-profile"))]
+            #[cfg(all(feature = "probe", feature = "frame-profile"))]
             built::rebuilt(&any);
-            #[cfg(test)]
+            #[cfg(feature = "probe")]
             if let Some(named) = named {
                 built::note(named);
             }
@@ -122,7 +122,7 @@ impl std::hash::Hasher for Fx {
     }
 }
 
-#[cfg(test)]
+#[cfg(feature = "probe")]
 pub mod built {
     use std::cell::RefCell;
 

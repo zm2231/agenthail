@@ -9,7 +9,7 @@ use time::OffsetDateTime;
 
 use super::parts::{self, line, section};
 use super::{Done, Prefs, Read, Section, busy, saving, write};
-use crate::theme::{self, BODY, META, done, failed, muted};
+use agenthail_ui::theme::{self, BODY, META, done, failed, muted};
 
 const CHECK_EVERY: Duration = Duration::from_millis(1500);
 const QR_SHOWN: Duration = Duration::from_secs(60);
@@ -335,7 +335,7 @@ pub fn poll(s: &mut Prefs, tx: &mut Tx) -> bool {
     }
     let next = [s.dev.next_check, s.dev.expires, s.dev.copied_until, s.dev.link_qr.as_ref().map(|(_, at)| *at)].into_iter().flatten().min();
     if let Some(at) = next {
-        crate::wake::by(at.max(now + Duration::from_millis(16)));
+        agenthail_ui::wake::by(at.max(now + Duration::from_millis(16)));
     }
     changed
 }

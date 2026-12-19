@@ -6,7 +6,7 @@ use feed::decisions::Decision;
 use feed::review::{self, Verdict};
 
 use crate::App;
-use crate::over::rows::Part;
+use agenthail_ui::rows::Part;
 use crate::over::inbox;
 use crate::ui::waiting::{self, Route};
 use crate::over::ui::{self, BODY, BODY_MED, META, META_MED, base, strong, weak};
@@ -58,7 +58,7 @@ fn line<'a>(s: &'a App, d: &'a Decision, id: String, shift: bool, k: &'a Kit, ma
         return Part::always(format!("decision-{id}"), move || line_of(s, d, &id, &shown, k, main_kit));
     }
     let rev = s.ov.inbox.drawn.borrow_mut().of(&id, d);
-    Part::row(format!("decision-{id}"), crate::over::rows::hash(&(rev, &shown)), move || line_of(s, d, &id, &shown, k, main_kit))
+    Part::row(format!("decision-{id}"), agenthail_ui::rows::hash(&(rev, &shown)), move || line_of(s, d, &id, &shown, k, main_kit))
 }
 
 fn line_of(s: &App, d: &Decision, id: &str, shown: &Shown, k: &Kit, main_kit: &Kit) -> El {
@@ -300,7 +300,7 @@ pub fn section_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
         }
         let head = Part::row("decisions-head", (), move || ui::section_head("Decisions", None, Some(ui::section_note("from every connected computer", k)), k));
         let note = if s.client.is_some() { "Looking for decisions…" } else { "Decisions show when the app is connected to the daemon." };
-        return Part::group("decisions", crate::over::rows::version(note, [&head]), move || col().w_full().gap(6.0).child(head.el()).child(text(note.to_string()).font(k.text(META)).color(weak(k)).wrap()));
+        return Part::group("decisions", agenthail_ui::rows::version(note, [&head]), move || col().w_full().gap(6.0).child(head.el()).child(text(note.to_string()).font(k.text(META)).color(weak(k)).wrap()));
     };
     let backed = crate::over::need_acts::backed(s);
     let rest: Vec<&Decision> = found.decisions.iter().filter(|d| !backed.contains(&d.id()) && !crate::over::need_acts::stale(s, d)).collect();
@@ -341,7 +341,7 @@ pub fn section_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
             row().gap(8.0).items_center().px(14.0).py(10.0).child(icon(&icons::CIRCLE_CHECK, k.text_size(14.0)).color(weak(k))).child(text(said.to_string()).font(k.text(BODY)).color(weak(k)))
         }));
     }
-    let v = crate::over::rows::version(&notes, list.iter().chain([&head]));
+    let v = agenthail_ui::rows::version(&notes, list.iter().chain([&head]));
     Part::group("decisions", v, move || {
         let mut c = col().w_full().gap(6.0).child(head.el());
         for n in notes {
@@ -423,7 +423,7 @@ pub fn brief_button(s: &App, project: &str, k: &Kit) -> El {
 
 pub fn brief_icon(s: &App, project: &str, k: &Kit) -> El {
     let key = project.to_string();
-    IconButton::new(&crate::icons::MESSAGE)
+    IconButton::new(&agenthail_ui::icons::MESSAGE)
         .variant(IconButtonVariant::Ghost)
         .control_size(ControlSize::Small)
         .disabled(asking(s, project))

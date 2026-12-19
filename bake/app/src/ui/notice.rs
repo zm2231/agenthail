@@ -4,8 +4,10 @@ use feed::catalog::{LeadReplacement, Session};
 use rune::{El, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
-use crate::theme::{self, BODY, BODY_BOLD, META, accent, attention, faint, muted};
-use crate::{App, Bg, icons};
+use agenthail_ui::theme::{self, BODY, BODY_BOLD, META, accent, attention, faint, muted};
+use agenthail_ui::icons;
+
+use crate::{App, Bg};
 
 #[derive(Default)]
 pub struct Notices {
@@ -110,7 +112,7 @@ fn turn(x: &Session, k: &Kit) -> Option<El> {
         .radius(5.0)
         .items_center()
         .justify_center()
-        .hover(crate::theme::ink(0.08))
+        .hover(agenthail_ui::theme::ink(0.08))
         .label("Hide for this session")
         .help("Hide for this session")
         .on_press(move |s: &mut App| {

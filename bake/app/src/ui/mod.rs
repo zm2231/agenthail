@@ -1,12 +1,14 @@
 use feed::catalog::{self, Session, State};
 use rune::{Color, Cx, El, Icon, ScrollSpec, Transition, Tx, col, el, icon, row, text, text_input};
-use rune_kit::{Button, ButtonVariant, Keybind, KeybindVariant, Kit, KitCx, KitTheme};
+use rune_kit::{Button, ButtonVariant, Kit, KitCx, KitTheme};
 
-use crate::icons;
-use crate::theme::{
+use agenthail_ui::icons;
+use agenthail_ui::theme::{
     self, BODY, BODY_BOLD, HEADING, LABEL, META, META_BOLD, SPRING, TITLE, accent, accent_deep, attention, done, failed, faint, line, muted, raised, wash,
 };
 use crate::transcript::{self, session_avatar};
+
+pub(crate) use agenthail_ui::parts::{chip, keys, label, pill, spacer, state_color, status_mark, tone_color, tone_icon};
 use crate::{App, Bg, Screen, answer_request, pick_work, session_edits, short_path, show_changes, send, session, toggle_pick, open_link};
 
 pub mod accounts;
@@ -51,88 +53,13 @@ use session::*;
 
 use waiting::*;
 
-pub(crate) fn state_color(state: State) -> Color {
-    match state {
-        State::NeedsYou => attention(),
-        State::Working => accent(),
-        State::Done => done(),
-        State::Idle => faint(),
-    }
-}
-
-pub(crate) fn tone_color(tone: feed::catalog::Tone) -> Color {
-    use feed::catalog::Tone;
-    match tone {
-        Tone::NeedsYou => attention(),
-        Tone::Working => accent(),
-        Tone::Done => done(),
-        Tone::Trouble => failed(),
-        Tone::Quiet => faint(),
-    }
-}
-
-pub(crate) fn tone_icon(tone: feed::catalog::Tone) -> &'static Icon {
-    use feed::catalog::Tone;
-    match tone {
-        Tone::NeedsYou => &icons::HAND,
-        Tone::Working => &icons::BOLT,
-        Tone::Done => &icons::CHECK_CIRCLE,
-        Tone::Trouble => &rune_theme_opencode::icons::WARNING,
-        Tone::Quiet => &icons::CLOCK,
-    }
-}
-
-pub(crate) fn spacer() -> El {
-    el().grow(1.0)
-}
-
-pub(crate) fn label(value: &str, k: &Kit) -> El {
-    text(value.to_uppercase()).font(k.text(LABEL)).color(faint())
-}
-
-pub(crate) fn chip(glyph: &'static Icon, value: impl Into<String>, k: &Kit) -> El {
-    row()
-        .gap(5.0)
-        .items_center()
-        .px(8.0)
-        .py(3.0)
-        .radius(7.0)
-        .fill(wash())
-        .border(1.0, crate::theme::outline())
-        .child(icon(glyph, k.text_size(12.0)).color(faint()))
-        .child(text(value.into()).font(k.text(META)).color(muted()).truncate().max_w(220.0))
-}
-
-pub(crate) fn pill(glyph: &'static Icon, value: impl Into<String>, color: Color, k: &Kit) -> El {
-    row()
-        .gap(5.0)
-        .items_center()
-        .px(10.0)
-        .py(5.0)
-        .radius(20.0)
-        .fill(color.alpha(0.14))
-        .border(1.0, color.alpha(0.30))
-        .child(icon(glyph, k.text_size(12.0)).color(color))
-        .child(text(value.into()).font(k.text(META_BOLD)).color(color).truncate().max_w(240.0))
-}
-
-pub(crate) fn keys(keys: &[&str], k: &Kit) -> El {
-    Keybind::new(keys).variant(KeybindVariant::Ghost).build(k)
-}
-
-pub(crate) fn status_mark(tone: feed::catalog::Tone) -> El {
-    let color = tone_color(tone);
-    let dot = el().size(10.0, 10.0).radius(5.0).fill(color).border(2.0, theme::card_deep());
-    if tone == feed::catalog::Tone::NeedsYou { dot.shadow(0.0, 8.0, color.alpha(0.8)) } else { dot }
-}
-
 pub(crate) fn avatar_with_state(name: &str, tone: feed::catalog::Tone, size: f32) -> El {
     col().size(size, size).child(session_avatar(name, size)).child(status_mark(tone).absolute(size - 9.0, size - 9.0))
 }
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     #[cfg(test)]
-    crate::over::rows::built::viewed();
+    agenthail_ui::rows::built::viewed();
     let in_session = matches!(s.screen, Screen::Session | Screen::NewSession);
     crate::look::frame(cx, in_session, true, |cx, themes| window(s, cx, &themes.chrome, in_session, true))
 }

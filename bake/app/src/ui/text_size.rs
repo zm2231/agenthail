@@ -9,7 +9,7 @@ use feed::prefs::Failure;
 use feed::wake::Sender;
 
 use crate::App;
-use crate::wake::channel;
+use agenthail_ui::wake::channel;
 
 const WRITE_AFTER: Duration = Duration::from_secs(1);
 
@@ -104,7 +104,7 @@ pub fn pump(s: &mut App) -> bool {
         if !wrote.is_empty() {
             st.writing = false;
         }
-        let due = st.due.filter(|(_, at)| !st.writing && crate::wake::due(*at)).map(|(scale, _)| scale);
+        let due = st.due.filter(|(_, at)| !st.writing && agenthail_ui::wake::due(*at)).map(|(scale, _)| scale);
         if due.is_some() {
             st.due = None;
             st.writing = true;

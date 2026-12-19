@@ -8,7 +8,7 @@ use time::OffsetDateTime;
 use super::super::parts;
 use super::super::{Prefs, Section, saving};
 use super::{change, status};
-use crate::theme::{self, BODY, META, attention, failed, muted};
+use agenthail_ui::theme::{self, BODY, META, attention, failed, muted};
 
 fn take_back(s: &mut Prefs, row: &Queued) {
     crate::ui::delivery::ask(crate::ui::delivery::Asked::TakeBack(Box::new(row.clone())));

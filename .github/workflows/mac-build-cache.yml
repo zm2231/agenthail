@@ -10,6 +10,7 @@ on:
       - bake/app/Cargo.toml
       - bake/rust-toolchain.toml
       - bake/feed/Cargo.toml
+      - bake/ui/Cargo.toml
       - .github/workflows/mac-build-cache.yml
   pull_request:
     paths:
@@ -17,6 +18,7 @@ on:
       - bake/app/Cargo.toml
       - bake/rust-toolchain.toml
       - bake/feed/Cargo.toml
+      - bake/ui/Cargo.toml
       - .github/workflows/mac-build-cache.yml
   schedule:
     - cron: "17 5 * * *"

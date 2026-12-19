@@ -327,7 +327,7 @@ fn child_row(s: &App, c: &Session, k: &Kit) -> El {
         .px(6.0)
         .py(5.0)
         .radius(7.0)
-        .hover(crate::theme::ink(0.06))
+        .hover(agenthail_ui::theme::ink(0.06))
         .help(if c.archived { "Archived" } else { state.label() })
         .on_press(move |s: &mut App| crate::select(s, &id))
         .child(el().size(7.0, 7.0).radius(3.5).fill(state_color(state)))
@@ -375,7 +375,7 @@ pub(crate) fn section(s: &App, x: &Session, k: &Kit) -> Option<El> {
                 .px(6.0)
                 .py(5.0)
                 .radius(7.0)
-                .hover(crate::theme::ink(0.06))
+                .hover(agenthail_ui::theme::ink(0.06))
                 .on_press(move |s: &mut App| crate::select(s, &id))
                 .child(icon(&icons::CORNER, k.text_size(12.0)).color(accent()))
                 .child(text(format!("Spawned by {}", p.title())).font(k.text(META_BOLD)).color(accent()).truncate().min_w(0.0)),

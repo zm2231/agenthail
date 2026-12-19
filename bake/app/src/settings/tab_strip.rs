@@ -5,7 +5,7 @@ use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit};
 use rune_theme_opencode::icons;
 
 use super::Prefs;
-use crate::theme;
+use agenthail_ui::theme;
 
 const SIDE: f32 = 28.0;
 const STRIP: &str = "settings-tabs";
@@ -26,7 +26,7 @@ fn watch(at: ScrollPos) {
     let next = Scrolled { offset: at.offset[0], max: at.max[0], viewport: at.viewport };
     if SCROLLED.get() != next {
         SCROLLED.set(next);
-        crate::wake::SETTINGS.ring();
+        agenthail_ui::wake::SETTINGS.ring();
     }
 }
 

@@ -39,7 +39,7 @@ pub fn toggle(s: &mut App) {
 pub fn button(s: &App, k: &Kit) -> El {
     let open = is_open(s);
     let shortcut = bindings::shortcut("toggleInspector").map(|keys| crate::hotkey::keycaps(&keys));
-    rune_kit::IconButton::new(&crate::icons::PANEL_RIGHT)
+    rune_kit::IconButton::new(&agenthail_ui::icons::PANEL_RIGHT)
         .label(if open { "Hide inspector" } else { "Show inspector" })
         .help(match &shortcut {
             Some(keys) => format!("Inspector ({keys})"),

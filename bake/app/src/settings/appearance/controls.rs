@@ -4,7 +4,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Kit, SegmentedControl, Slider
 
 use super::{Prefs, number, set, slide, write, writing};
 use crate::settings::parts;
-use crate::theme::{self, META, muted};
+use agenthail_ui::theme::{self, META, muted};
 
 const ACCENTS: [&str; 6] = ["#4f8ff7", "#3fb68b", "#e9a23b", "#e5534b", "#a371f7", "#e86ba5"];
 

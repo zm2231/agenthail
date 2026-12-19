@@ -9,7 +9,7 @@ use feed::worksearch::{Search, work_query};
 
 use crate::over::go;
 use crate::{App, Screen};
-use crate::wake::channel;
+use agenthail_ui::wake::channel;
 
 pub const SETTLE: Duration = Duration::from_millis(200);
 const AGAIN: Duration = Duration::from_millis(500);
@@ -112,7 +112,7 @@ pub fn requery(s: &mut App) {
     let st = &mut s.ov.worksearch;
     if st.asked.is_some() {
         st.stale = true;
-        crate::wake::by(st.landed.map_or_else(std::time::Instant::now, |at| at + AGAIN));
+        agenthail_ui::wake::by(st.landed.map_or_else(std::time::Instant::now, |at| at + AGAIN));
     }
 }
 
@@ -193,7 +193,7 @@ fn settle(s: &mut App) -> bool {
 
 fn due_again(st: &State) -> bool {
     let waiting = st.asked.as_ref().is_some_and(|(_, seq, _)| *seq != st.answered);
-    st.stale && !waiting && st.landed.is_none_or(|at| crate::wake::due_after(at, AGAIN))
+    st.stale && !waiting && st.landed.is_none_or(|at| agenthail_ui::wake::due_after(at, AGAIN))
 }
 
 pub fn wait(s: &App) -> Option<f64> {
@@ -287,7 +287,7 @@ pub fn drain(s: &mut App) -> bool {
     let reads = &s.ov.worksearch.reads;
     s.ov.worksearch.retries.retain(|k, (at, _)| at.is_finite() || reads.contains_key(k));
     let clock = s.clock;
-    let due: Vec<WorkKey> = s.ov.worksearch.retries.iter().filter(|(_, (at, _))| crate::wake::due_clock(*at, clock)).map(|(k, _)| k.clone()).collect();
+    let due: Vec<WorkKey> = s.ov.worksearch.retries.iter().filter(|(_, (at, _))| agenthail_ui::wake::due_clock(*at, clock)).map(|(k, _)| k.clone()).collect();
     for key in due {
         s.ov.worksearch.retries.entry(key.clone()).and_modify(|(at, _)| *at = f64::INFINITY);
         if !loaded(s, &key) && s.ov.worksearch.found.contains_key(&key) && !s.ov.worksearch.reads.contains_key(&key) {

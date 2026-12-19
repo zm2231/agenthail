@@ -7,7 +7,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit, SegmentedControl
 
 use super::parts::{self, line, section};
 use super::{Done, Prefs, Read, Section};
-use crate::theme::{self, BODY, META, accent, failed, muted};
+use agenthail_ui::theme::{self, BODY, META, accent, failed, muted};
 
 pub const TAB: usize = 6;
 

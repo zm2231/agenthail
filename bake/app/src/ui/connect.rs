@@ -9,11 +9,11 @@ use feed::watch::{Catalog, SAFETY};
 use rune::{Cx, El, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, KitCx, KitTheme};
 
-use crate::icons;
+use agenthail_ui::icons;
 use crate::ui::watch::{self, Feed};
-use crate::theme::{BODY, HEADING, META, failed, faint, muted};
+use agenthail_ui::theme::{BODY, HEADING, META, failed, faint, muted};
 use crate::{App, Bg};
-use crate::wake::to_thread;
+use agenthail_ui::wake::to_thread;
 
 const RECONNECT: Duration = Duration::from_secs(5);
 const SETTLE: Duration = Duration::from_secs(2);
@@ -474,7 +474,7 @@ mod tests {
     fn a_change_rereads_the_session_list_once_things_go_quiet_not_a_second_later() {
         use std::time::{Duration, Instant};
         let (client, reads) = snapshot_reads(0);
-        let (outbox, _inbox) = crate::wake::channel();
+        let (outbox, _inbox) = agenthail_ui::wake::channel();
         let (poke, poked) = std::sync::mpsc::channel();
         super::sessions(client, outbox, poke.clone(), poked);
         reads.recv_timeout(Duration::from_secs(10)).expect("the first read never came");
@@ -747,7 +747,7 @@ mod tests {
     fn an_answered_overview_rereads_the_session_list_at_once_after_a_failed_read() {
         use std::time::{Duration, Instant};
         let (client, reads) = snapshot_reads(1);
-        let (outbox, _inbox) = crate::wake::channel();
+        let (outbox, _inbox) = agenthail_ui::wake::channel();
         let (poke, poked) = std::sync::mpsc::channel();
         super::sessions(client, outbox, poke.clone(), poked);
         reads.recv_timeout(Duration::from_secs(10)).expect("the first read never came");

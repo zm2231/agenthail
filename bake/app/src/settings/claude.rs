@@ -5,7 +5,7 @@ use time::OffsetDateTime;
 
 use super::parts::{self, fact, line, section};
 use super::{Prefs, Read, Section, busy, send_compaction, write};
-use crate::theme::{META, failed, muted};
+use agenthail_ui::theme::{META, failed, muted};
 
 fn remote(s: &Prefs, rc: &RemoteControl, k: &Kit) -> El {
     let titles = prefs::root_titles(&rc.roots.iter().map(|r| r.root.as_str()).collect::<Vec<_>>(), &s.home);

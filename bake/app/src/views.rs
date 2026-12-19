@@ -73,7 +73,7 @@ impl Page {
             theme: 0,
             generation: 0,
             state: State::Loading,
-            messages: crate::wake::channel(),
+            messages: agenthail_ui::wake::channel(),
         }
     }
 }
@@ -112,7 +112,7 @@ pub struct Views {
 
 impl Default for Views {
     fn default() -> Views {
-        Views { pages: HashMap::new(), recent: Vec::new(), live: HashSet::new(), done: crate::wake::channel(), saves: HashMap::new(), issued: 0, asked: Vec::new(), rev: 0 }
+        Views { pages: HashMap::new(), recent: Vec::new(), live: HashSet::new(), done: agenthail_ui::wake::channel(), saves: HashMap::new(), issued: 0, asked: Vec::new(), rev: 0 }
     }
 }
 
@@ -483,7 +483,7 @@ fn keep_state(s: &mut App, view: &Key, rev: i64, state: &str) {
 }
 
 pub fn style() -> String {
-    let p = crate::theme::paint();
+    let p = agenthail_ui::theme::paint();
     let charts = [p.accent, p.done, p.attention, p.failed, rune::oklch(0.72, 0.13, 210.0), rune::oklch(0.72, 0.14, 320.0)];
     let mut vars = vec![
         ("--ah-text", p.text.hex()),
@@ -547,7 +547,7 @@ fn reply(s: &mut App, key: &Key, id: u64, result: &Result<String, String>) {
 
 #[cfg(target_os = "macos")]
 fn show(s: &mut App, key: &Key) -> bool {
-    let theme = crate::theme::paint_key();
+    let theme = agenthail_ui::theme::paint_key();
     let Some(page) = s.views.pages.get(key) else { return false };
     let Some(loaded) = page.loaded.as_ref() else { return false };
     if !page.slot.in_window() {

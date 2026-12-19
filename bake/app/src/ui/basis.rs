@@ -123,7 +123,7 @@ fn intent_el(request: &str, basis: &Basis, k: &Kit) -> Vec<El> {
     let said: Vec<String> = intent.words.iter().map(|w| w.text.clone()).chain(intent.clauses.iter().cloned()).collect();
     if !said.is_empty() {
         let quote = said.join(" ");
-        out.push(part(request, "What you asked for", col().w_full().gap(3.0).px(10.0).py(6.0).radius(8.0).fill(crate::theme::ink(0.04)).children(said.iter().map(|w| para(w, k))), &quote, k));
+        out.push(part(request, "What you asked for", col().w_full().gap(3.0).px(10.0).py(6.0).radius(8.0).fill(agenthail_ui::theme::ink(0.04)).children(said.iter().map(|w| para(w, k))), &quote, k));
     }
     if !intent.preserves.is_empty() {
         out.push(part(request, "What must not change", bullets(&intent.preserves, k), &intent.preserves.join("; "), k));

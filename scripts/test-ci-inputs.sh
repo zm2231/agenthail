@@ -49,6 +49,7 @@ check package "a registry change runs it" true pull_request feature false "" int
 check package "a daemon control change runs it" true pull_request feature false "" internal/daemonctl/daemonctl.go
 check package "a document the package ships runs it" true pull_request feature false "" THIRD_PARTY_NOTICES.md
 check package "a Mac app change runs it" true pull_request feature false "" bake/app/src/main.rs
+check package "a change to the app's shared screens runs it" true pull_request feature false "" bake/ui/src/nav/mod.rs
 check package "a change to the retired Swift Mac app skips it" false pull_request feature false "" native/macOS/App.swift native/Package.swift
 check package "a packaging change runs it" true pull_request feature false "" packaging/scripts/postinstall
 check package "a build script change runs it" true pull_request feature false "" scripts/build-pkg.sh
@@ -59,6 +60,7 @@ check app "a push runs it" true push "" false "" README.md
 check app "a merge train runs it" true pull_request train/1 false "" README.md
 check app "an app change runs it" true pull_request feature false "" bake/app/src/main.rs
 check app "a change to the app's library runs it" true pull_request feature false "" bake/feed/src/lib.rs
+check app "a change to the app's shared screens runs it" true pull_request feature false "" bake/ui/src/lib.rs
 check app "a toolchain change runs it" true pull_request feature false "" bake/rust-toolchain.toml
 check app "a bundle script change runs it" true pull_request feature false "" bake/scripts/release-bundle.sh
 check app "a Go change skips it" false pull_request feature false "" internal/daemon/daemon.go go.mod

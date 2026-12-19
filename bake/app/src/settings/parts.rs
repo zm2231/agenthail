@@ -3,7 +3,7 @@ use rune::{El, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{Kit, Select, SelectAppearance, Switch};
 
 use super::{Prefs, toggle_select};
-use crate::theme::{self, BODY, BODY_BOLD, META, attention, failed, faint, muted};
+use agenthail_ui::theme::{self, BODY, BODY_BOLD, META, attention, failed, faint, muted};
 
 pub const WIDTH: f32 = 600.0;
 

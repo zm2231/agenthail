@@ -3,7 +3,7 @@ use rune::{ClipboardContent, El, Key, KeyEvent, Mark, MarkRange, PillStyle, Text
 use rune_kit::{Button, ButtonVariant, Kit};
 
 use crate::App;
-use crate::theme::{self, BODY, META, faint, line, wash};
+use agenthail_ui::theme::{self, BODY, META, faint, line, wash};
 
 pub struct Editing {
     marker: String,

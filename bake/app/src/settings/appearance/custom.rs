@@ -4,7 +4,7 @@ use rune_kit::{Button, ButtonVariant, ColorPicker, ControlSize, Hsv, Kit};
 
 use super::controls::chosen;
 use super::{Prefs, set, writing};
-use crate::theme::{self, META, muted};
+use agenthail_ui::theme::{self, META, muted};
 
 const MESH: usize = 3;
 

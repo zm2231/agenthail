@@ -3,7 +3,7 @@ use std::sync::mpsc::Receiver;
 use feed::catalog::Session;
 use feed::wake::Sender;
 
-use crate::wake::channel;
+use agenthail_ui::wake::channel;
 use crate::{App, Screen};
 
 type Got = (String, u64, Result<Vec<Session>, String>);

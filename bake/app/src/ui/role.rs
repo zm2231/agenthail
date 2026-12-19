@@ -9,7 +9,7 @@ use rune::El;
 use rune_kit::{Kit, Menu, MenuItem, Placement};
 
 use crate::App;
-use crate::wake::channel;
+use agenthail_ui::wake::channel;
 
 type Read = (String, u64, Result<Option<SessionRole>, String>);
 type Listed = (u64, Result<Loaded, String>);
@@ -216,7 +216,7 @@ pub fn drain(s: &mut App) -> bool {
         }
     }
     let shown = super::window::shown_sessions(s);
-    let due: Vec<String> = s.roles.failed.iter().filter(|(id, at)| shown.contains(id) && crate::wake::due_after(**at, RETRY)).map(|(id, _)| id.clone()).collect();
+    let due: Vec<String> = s.roles.failed.iter().filter(|(id, at)| shown.contains(id) && agenthail_ui::wake::due_after(**at, RETRY)).map(|(id, _)| id.clone()).collect();
     for id in due {
         s.roles.failed.remove(&id);
         refresh(s, &id);
