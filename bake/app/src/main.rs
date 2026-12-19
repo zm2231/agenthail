@@ -34,11 +34,12 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
 use feed::catalog::{Client, OpenRequest, Session, WorkItem};
+use feed::host::Endpoint;
 use feed::composer::{Busy, Delivered, Drafts, TurnOptions, Unconfirmed, Unsent};
 use feed::derive::{Recorded, WorkKey};
 use feed::derive::live::{Fetched, Ledger, Overview};
 use feed::derive::tails::{self, Tail};
-use feed::source::{Live, Message};
+use feed::source::Message;
 use rune::{AppSpec, Chrome, KeyEvent, TextEdit, Tx, WindowOptions};
 use time::OffsetDateTime;
 
@@ -428,7 +429,7 @@ fn init() -> App {
     let (live, world_error) = match recording.as_deref().map(load_recorded) {
         Some(Ok(raw)) => (Overview::recorded(raw), None),
         Some(Err(error)) => (Overview::default(), Some(error)),
-        None => (kept::load(&feed::daemon_base()).unwrap_or_default(), None),
+        None => (Endpoint::local().ok().and_then(|e| kept::load(&e.base)).unwrap_or_default(), None),
     };
     let mut app = empty(live, recording.is_none());
     if recording.is_some() || app.ov.live.kept() {
@@ -525,7 +526,7 @@ pub fn load_pane(s: &mut App, id: &str) {
                 }
                 None => pane.status = "no recording for this session".into(),
             }
-        } else if let Ok(live) = Live::from_env(id.to_string()) {
+        } else if let Ok(live) = Endpoint::local().and_then(|e| e.live(id.to_string())) {
             let (tx, rx) = wake::channel();
             std::thread::spawn(move || live.run(tx));
             pane.live = Some(rx);

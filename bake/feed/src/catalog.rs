@@ -860,11 +860,6 @@ pub(crate) fn enc(value: &str) -> String {
 pub const STREAM_GAP: &str = "the session stream no longer holds that position";
 
 impl Client {
-    pub fn from_env() -> Result<Self> {
-        let (base, token) = crate::daemon()?;
-        Ok(Self::new(&base, &token))
-    }
-
     pub fn new(base: &str, token: &str) -> Self {
         let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(5)).timeout(Duration::from_secs(30)).build();
         Self { base: base.trim_end_matches('/').into(), token: token.into(), agent, picks: None }

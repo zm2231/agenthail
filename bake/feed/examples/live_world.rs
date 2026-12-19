@@ -1,5 +1,5 @@
 fn main() -> anyhow::Result<()> {
-    let client = feed::catalog::Client::from_env()?;
+    let client = feed::host::Endpoint::local()?.client()?;
     let t = std::time::Instant::now();
     let mut overview = feed::derive::live::Overview::default();
     overview.refresh(feed::derive::live::fetch(&client, &Default::default(), None)?);

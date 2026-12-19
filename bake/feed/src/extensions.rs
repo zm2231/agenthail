@@ -532,7 +532,7 @@ pub fn age_moves_at(secs: u64) -> u64 {
 }
 
 pub fn holds_settings(client: &Client) -> bool {
-    crate::dashboard_token().is_some_and(|token| token == client.token)
+    crate::host::dashboard_token().is_some_and(|token| token == client.token)
 }
 
 impl Client {

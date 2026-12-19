@@ -4,6 +4,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 use feed::catalog::Client;
+use feed::host::Endpoint;
 use feed::connect::{self, Problem};
 use feed::watch::{Catalog, SAFETY};
 use rune::{Cx, El, col, el, icon, row, text};
@@ -31,7 +32,7 @@ pub struct Link {
 }
 
 pub fn start(s: &mut App) {
-    match connect::open() {
+    match Endpoint::local().map_err(|_| Problem::NoToken).and_then(|e| connect::open(&e)) {
         Ok(client) => attach(s, client),
         Err(problem) => down(s, problem),
     }
