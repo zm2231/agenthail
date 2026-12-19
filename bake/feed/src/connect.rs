@@ -5,6 +5,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::catalog::Client;
+use crate::host::Endpoint;
 use crate::version::Build;
 
 pub const PROTOCOL: i64 = 1;
@@ -94,8 +95,8 @@ pub fn last_seen(problem: Option<&Problem>, for_: Duration) -> String {
     format!("{said} · as of {}", age(for_))
 }
 
-pub fn open() -> Result<Client, Problem> {
-    Client::from_env().map_err(|_| Problem::NoToken).and_then(keyed)
+pub fn open(endpoint: &Endpoint) -> Result<Client, Problem> {
+    endpoint.client().map_err(|_| Problem::NoToken).and_then(keyed)
 }
 
 fn keyed(client: Client) -> Result<Client, Problem> {

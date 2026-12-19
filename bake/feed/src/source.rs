@@ -35,11 +35,6 @@ pub struct Live {
 }
 
 impl Live {
-    pub fn from_env(session: String) -> Result<Self> {
-        let (base, token) = crate::daemon()?;
-        Ok(Self { base: base.trim_end_matches('/').into(), token, session })
-    }
-
     pub fn run(self, tx: impl Post<Message>) {
         let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(5)).build();
         let id: String = url::form_urlencoded::byte_serialize(self.session.as_bytes()).collect();

@@ -7,6 +7,7 @@ mod page;
 use std::collections::{HashMap, HashSet};
 
 use feed::catalog::Client;
+use feed::host::Endpoint;
 use feed::look::{self as fl, Change, Entry, Preset, Scope, View};
 use feed::prefs::Failure;
 use rune::{FileDialogOptions, Pixels, Tx};
@@ -52,7 +53,7 @@ fn spawn(s: &mut Prefs, job: impl FnOnce(&Client) -> Got + Send + 'static) -> bo
         s.appearance.error = Some(super::unread(s));
         return false;
     };
-    let client = Client::from_env().unwrap_or(client);
+    let client = Endpoint::local().and_then(|e| e.client()).unwrap_or(client);
     s.in_flight += 1;
     let tx = s.tx.clone();
     std::thread::spawn(move || {
