@@ -202,11 +202,12 @@ fn second_line(second: &Second, k: &Kit) -> El {
         Second::Asks(t) => (t, theme::you()),
         Second::OnAgent(t) => (t, theme::ink2()),
         Second::Error(t) => (t, theme::fail()),
+        Second::Gist(t) => (t, theme::ink2()),
     };
     text(words.clone()).key("second").font(k.text(META)).color(color).truncate().w_full().a11y_hidden()
 }
 
-fn chat_row(c: &ChatRow, k: &Kit) -> El {
+pub fn chat_row(c: &ChatRow, k: &Kit) -> El {
     let height = if c.second.is_some() { TWO_LINES } else { ONE_LINE };
     let indent = CHILD + c.depth as f32 * CREW;
     let glyph = row().key("state").size(k.text_size(GLYPH), k.text_size(GLYPH)).center().children(c.mark.map(|m| marks::glyph(m, k)));
@@ -226,6 +227,9 @@ fn chat_row(c: &ChatRow, k: &Kit) -> El {
     let mut r = line(rows::chat_key(&c.id), height, indent, c.selected, k).gap(k.text_size(TEXT_GAP)).label(c.title.clone()).help(c.gist.clone()).child(glyph).child(lines);
     if let Some(words) = state_words(c) {
         r = r.description(words);
+    }
+    if let Some(t) = &c.trailing {
+        r = r.child(text(t.clone()).key("trailing").font(k.text(CAPTION)).color(theme::ink3()).a11y_hidden());
     }
     if c.marks.any() {
         let d = k.text_size(MARK_DOT);
@@ -248,7 +252,7 @@ fn state_words(c: &ChatRow) -> Option<String> {
     };
     Some(match &c.second {
         Some(Second::Asks(t) | Second::OnAgent(t) | Second::Error(t)) => format!("{state}: {t}"),
-        None => state.to_string(),
+        Some(Second::Gist(_)) | None => state.to_string(),
     })
 }
 

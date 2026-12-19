@@ -309,6 +309,18 @@ pub fn view(s: &App, layer: &mut Vec<El>, k: &Kit) {
         let active = i == ix;
         i += 1;
         let key = hit_key(pick);
+        if let Pick::Target(Target::Session(id)) = pick
+            && let Some(x) = s.ov.d.session(id)
+        {
+            let mut c = crate::shell::rows::chat_row(s, x, 0, s.ov.d.is_lead(&x.id), active.then_some(x.id.as_str()));
+            if c.second.is_none() && !h.status.is_empty() {
+                c.second = Some(crate::shell::rows::Second::Gist(crate::over::preview(&h.status)));
+            }
+            c.trailing = Some(crate::over::preview(&h.badge)).filter(|b| !b.is_empty());
+            let pick = pick.clone();
+            list = list.child(crate::over::rows::memo(key.clone(), &c, || crate::shell::sidebar::chat_row(&c, k).key(key.clone()).on_press(move |s: &mut App, tx: &mut Tx| run(s, pick.clone(), tx))));
+            continue;
+        }
         let shows = (active, &h.title, &h.status, &h.badge, look, format!("{pick:?}"));
         list = list.child(crate::over::rows::memo(key.clone(), shows, || {
             let mut body = col().grow(1.0).shrink().min_w(0.0).gap(theme::space::S2).child(text(crate::over::preview(&h.title)).font(k.text(BODY)).color(theme::ink()).truncate());

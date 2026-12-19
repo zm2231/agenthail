@@ -473,7 +473,7 @@ fn app_icon(glyph: &'static rune::Icon, side: f32, k: &Kit) -> El {
 }
 
 fn entry_row(entry: &Entry, pinned: bool, k: &Kit) -> El {
-    let mut words = col().grow(1.0).shrink().min_w(0.0).gap(theme::space::S2).child(row().gap(theme::space::S8).items_center().child(text(entry.label.clone()).font(k.text(BODY)).color(theme::ink()).truncate().shrink()).children(entry.badge.clone().map(|b| text(b).font(k.text(META)).color(theme::you()))));
+    let mut words = col().grow(1.0).shrink().min_w(0.0).gap(theme::space::S2).child(row().gap(theme::space::S8).items_center().child(text(entry.label.clone()).font(k.text(BODY)).color(theme::ink()).truncate().shrink()).children(entry.badge.clone().map(|b| text(b).font(k.text(META)).color(theme::ink2()))));
     words = words.child(text(entry.subtitle()).font(k.text(META)).color(if entry.awaits_approval { theme::you() } else { theme::ink2() }).truncate());
     let e = entry.clone();
     row()
@@ -540,11 +540,10 @@ fn scope_words(own: &[&Entry]) -> String {
 
 fn extension_row(s: &App, ext: &Extension, own: &[&Entry], host: &Host, k: &Kit) -> El {
     let host_local = host.is_local();
-    let single = (own.len() == 1).then(|| own[0]);
-    let glyph = single.map_or(&icons::EXTENSIONS, |e| entry_icon(e));
+    let glyph = own.first().map_or(&icons::EXTENSIONS, |e| entry_icon(e));
     let mut name = row().gap(theme::space::S8).items_center().child(text(ext.name()).font(k.text(BODY_STRONG)).color(theme::ink()).truncate().shrink());
     if !ext.badge.is_empty() && !own.iter().any(|e| e.badge.is_some()) {
-        name = name.child(text(ext.badge.clone()).font(k.text(META)).color(theme::you()));
+        name = name.child(text(ext.badge.clone()).font(k.text(META)).color(theme::ink2()));
     }
     let mut words = col().grow(1.0).shrink().min_w(0.0).gap(theme::space::S2).child(name);
     if !ext.description.is_empty() {
@@ -558,7 +557,7 @@ fn extension_row(s: &App, ext: &Extension, own: &[&Entry], host: &Host, k: &Kit)
     if let Some((state, tone)) = status(ext) {
         facts.push(text(state).font(k.text(META)).color(tone_color(tone)));
     }
-    let mut head = row()
+    let head = row()
         .key(format!("ext-row-{}", ext.id))
         .w_full()
         .h(k.text_size(52.0))
@@ -568,16 +567,10 @@ fn extension_row(s: &App, ext: &Extension, own: &[&Entry], host: &Host, k: &Kit)
         .child(app_icon(glyph, 24.0, k))
         .child(words)
         .children(facts);
-    if let Some(e) = single {
-        let open_it = e.clone();
-        head = head.child(pin_button(e, s.ov.ext.pins.contains(&e.id()), k)).hover(theme::hover()).on_press(move |s: &mut App| open(s, &open_it));
-    }
     let indent = theme::space::S16 + k.text_size(24.0) + theme::space::S12;
     let mut more = col().w_full().gap(theme::space::S4).pl(indent).pr(theme::space::S16);
-    let mut any = false;
     for line in capability_line("Allowed to", &ext.capabilities, false, k).into_iter().chain(capability_line("Asks to", &ext.pending_capabilities, true, k)) {
         more = more.child(line);
-        any = true;
     }
     for p in problems(ext) {
         let line = text(p.text).font(k.text(META)).color(if p.failed { theme::fail() } else { theme::you() }).wrap().w_full();
@@ -585,24 +578,16 @@ fn extension_row(s: &App, ext: &Extension, own: &[&Entry], host: &Host, k: &Kit)
             Some(detail) => line.help(detail),
             None => line,
         });
-        any = true;
     }
     if let Some(line) = approval_line(s, ext, host_local, &host.name, k) {
         more = more.child(row().w_full().child(line));
-        any = true;
     }
     if own.is_empty() {
         more = more.child(text("No page. Its jobs and actions run in the background.".to_string()).font(k.text(META)).color(theme::ink3()));
-        any = true;
-    } else if single.is_none() {
+    } else {
         more = more.child(col().w_full().gap(theme::space::S2).ml(-theme::space::S8).children(own.iter().map(|e| entry_row(e, s.ov.ext.pins.contains(&e.id()), k))));
-        any = true;
     }
-    let mut out = col().key(format!("ext-card-{}", ext.id)).w_full().child(head);
-    if any {
-        out = out.child(more.pb(theme::space::S12));
-    }
-    out
+    col().key(format!("ext-card-{}", ext.id)).w_full().child(head).child(more.pb(theme::space::S12))
 }
 
 fn sections(s: &App) -> Vec<&Catalog> {

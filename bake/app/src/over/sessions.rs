@@ -7,7 +7,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Kit, KitCx, SegmentedControl,
 use rune_theme_opencode::icons;
 
 use crate::marks::Mark;
-use crate::over::chat_row::{self, ChatRow};
+use crate::shell::rows::{self, Second};
 use crate::over::ui::{self, BODY, BODY_STRONG, CAPTION, META, PAGE, base, weak};
 use crate::theme;
 use crate::over::go;
@@ -49,14 +49,6 @@ fn mark(s: &App, x: &Session) -> Option<Mark> {
     if need_of(s, x).is_some() { Some(Mark::YourMove) } else { Mark::of(x, live(x, &s.ov.needs)) }
 }
 
-#[derive(Hash)]
-enum Trailing {
-    Live,
-    Done(String),
-    Idle(String),
-    Archived(String),
-}
-
 fn paged(s: &App, id: &str) -> Option<Session> {
     if s.ov.d.session(id).is_some() {
         return None;
@@ -71,49 +63,23 @@ pub fn session_row(s: &App, x: &Session, depth: u8, selected: bool, k: &Kit) -> 
         place.push(branch);
     }
     let place = place.join(" · ");
-    let (line, _, _) = status_line(s, x, k);
-    let trailing = if x.archived {
-        Trailing::Archived(s.ov.d.ago(&x.last_active))
-    } else if live(x, &s.ov.needs) {
-        Trailing::Live
-    } else if x.state(s.ov.d.shown) == State::Done {
-        Trailing::Done(s.ov.d.ago(&x.last_active))
+    let mut c = rows::chat_row(s, x, depth, s.ov.d.is_lead(&x.id), selected.then_some(x.id.as_str()));
+    c.mark = mark(s, x);
+    if c.second.is_none() {
+        let (line, _, _) = status_line(s, x, k);
+        c.second = Some(Second::Gist(crate::over::preview(&line)));
+    }
+    c.trailing = if x.archived || !live(x, &s.ov.needs) && x.state(s.ov.d.shown) != State::Done {
+        Some(s.ov.d.ago(&x.last_active))
+    } else if !live(x, &s.ov.needs) {
+        Some(format!("done {}", s.ov.d.ago(&x.last_active)))
     } else {
-        Trailing::Idle(s.ov.d.ago(&x.last_active))
+        None
     };
-    let title = s.ov.d.title(x);
-    let marks = crate::ui::session_menu::Marks::of(x);
-    let dot = mark(s, x);
-    let lead = s.ov.d.is_lead(&x.id);
-    let color = if need_of(s, x).is_some() || x.waits_on_person() {
-        theme::you()
-    } else if dot == Some(Mark::Failed) {
-        theme::fail()
-    } else {
-        theme::ink2()
-    };
-    let shows = (&x.id, depth, selected, &place, &line, color, &trailing, &title, marks, dot, lead, &x.surface);
-    crate::over::rows::memo(format!("srow-{}", x.id), shows, || {
+    crate::over::rows::memo(format!("srow-{}", x.id), (&c, &place), || {
         let id = x.id.clone();
         let menu_id = x.id.clone();
-        let trailing = match &trailing {
-            Trailing::Live => None,
-            Trailing::Done(ago) => Some(format!("done {ago}")),
-            Trailing::Idle(ago) => Some(ago.clone()),
-            Trailing::Archived(ago) => Some(ago.clone()),
-        };
-        let row = ChatRow {
-            mark: dot,
-            title: title.clone(),
-            lead,
-            surface: x.surface.clone(),
-            second: Some((crate::over::preview(&line), color)),
-            trailing,
-            marks: Some(crate::ui::session_menu::drawn_marks(marks, k)),
-            depth,
-            selected,
-        };
-        chat_row::view(row, k)
+        crate::shell::sidebar::chat_row(&c, k)
             .key(format!("srow-{}", x.id))
             .help(place.clone())
             .on_press(move |s: &mut App| {

@@ -4,7 +4,7 @@ use rune::{El, Tx, col, el, icon, row, text, text_input};
 use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit, Menu, MenuEntry, MenuItem, Placement};
 
 use crate::icons;
-use crate::theme::{self, BODY, META, ink, fail, ink3, ink2};
+use crate::theme::{self, BODY, META, fail, ink3, ink2};
 use crate::ui::session_menu::{Confirm, Open, chips_for, choose, close_rename, current_alias, run, save_rename, set};
 use crate::App;
 
@@ -23,21 +23,6 @@ impl Marks {
     pub fn any(self) -> bool {
         self.unread || self.pinned || self.snoozed
     }
-}
-
-pub fn drawn_marks(m: Marks, k: &Kit) -> El {
-    let mut r = row().gap(4.0).items_center();
-    if m.unread {
-        let d = k.text_size(7.0);
-        r = r.child(el().size(d, d).radius(d / 2.0).fill(ink()));
-    }
-    if m.pinned {
-        r = r.child(icon(&icons::PIN, k.text_size(11.0)).color(ink3()));
-    }
-    if m.snoozed {
-        r = r.child(icon(&icons::CLOCK, k.text_size(11.0)).color(ink3()).label("Snoozed"));
-    }
-    r
 }
 
 pub fn button(x: &Session, k: &Kit) -> El {

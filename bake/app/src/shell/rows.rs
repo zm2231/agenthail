@@ -14,6 +14,7 @@ pub enum Second {
     Asks(String),
     OnAgent(String),
     Error(String),
+    Gist(String),
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -28,6 +29,7 @@ pub struct ChatRow {
     pub marks: Marks,
     pub selected: bool,
     pub gist: String,
+    pub trailing: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -110,6 +112,7 @@ pub fn chat_row(s: &App, x: &Session, depth: u8, lead: bool, selected: Option<&s
         marks: Marks::of(x),
         selected: selected == Some(x.id.as_str()),
         gist: s.ov.d.gist(x),
+        trailing: None,
     }
 }
 
