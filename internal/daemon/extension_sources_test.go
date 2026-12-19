@@ -201,8 +201,9 @@ func TestASourceReloadedMidRunRunsTheNewCodeAsSoonAsTheOldRunEnds(t *testing.T) 
 
 func TestASourceMustRunAtLeastTenSecondsApartAndTimeOutWithinItsInterval(t *testing.T) {
 	for name, server := range map[string]string{
-		"too often":        `export default function (ah: any) { ah.source({ name: 'cpu', everySeconds: 5, collect: () => 1 }); }`,
-		"timeout too long": `export default function (ah: any) { ah.source({ name: 'cpu', everySeconds: 10, timeoutSeconds: 10, collect: () => 1 }); }`,
+		"too often":           `export default function (ah: any) { ah.source({ name: 'cpu', everySeconds: 5, collect: () => 1 }); }`,
+		"timeout too long":    `export default function (ah: any) { ah.source({ name: 'cpu', everySeconds: 10, timeoutSeconds: 10, collect: () => 1 }); }`,
+		"views not a boolean": `export default function (ah: any) { ah.source({ name: 'cpu', everySeconds: 10, views: 'yes', collect: () => 1 }); }`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			home := extensionTestHome(t)
@@ -256,5 +257,55 @@ func TestAPageDrawsEachSourceAsItLandsWithoutWaitingForTheSlowest(t *testing.T) 
 	})
 	if _, after := snapshot(); after != before {
 		t.Fatalf("the page reloaded to show the slow source: %q then %q", before, after)
+	}
+}
+
+func TestAViewReadsOnlyTheSourcesAnExtensionSharesWithViews(t *testing.T) {
+	f := startExtensionFixtureWith(t, map[string]string{"server.ts": `
+export default function (ah: any) {
+  ah.source({ name: 'board', everySeconds: 600, views: true, collect: () => ({ open: 3 }) });
+  ah.source({ name: 'billing', everySeconds: 600, collect: () => ({ card: '4242' }) });
+}
+`})
+	eventually(t, "both sources are collected", func() bool {
+		return f.source(t, "board").State == "ok" && f.source(t, "billing").State == "ok"
+	})
+	session := "11111111-2222-3333-4444-555555555555"
+	if _, err := f.d.views.Put(session, "status", "Status", 200, []byte("<p>x</p>")); err != nil {
+		t.Fatal(err)
+	}
+	call := func(extension, source string) (*http.Response, []byte) {
+		return f.request(t, http.MethodPost, "/api/v1/session-view/call?sessionId="+session+"&name=status", "secret", map[string]string{"op": "source", "extension": extension, "source": source})
+	}
+	response, body := call("fixture", "board")
+	var shared struct {
+		Source sourceView `json:"source"`
+	}
+	if response.StatusCode != http.StatusOK || json.Unmarshal(body, &shared) != nil || shared.Source.State != "ok" || string(shared.Source.Value) != `{"open":3}` {
+		t.Fatalf("a shared source answered %d %s", response.StatusCode, body)
+	}
+	for _, refused := range [][2]string{{"fixture", "billing"}, {"fixture", "missing"}, {"elsewhere", "board"}} {
+		response, body := call(refused[0], refused[1])
+		if response.StatusCode != http.StatusForbidden || !strings.Contains(string(body), "not_shared_with_views") || strings.Contains(string(body), "4242") {
+			t.Fatalf("%s/%s answered %d %s", refused[0], refused[1], response.StatusCode, body)
+		}
+	}
+	unshared := `
+export default function (ah: any) {
+  ah.source({ name: 'board', everySeconds: 600, collect: () => ({ open: 3 }) });
+}
+`
+	if err := os.WriteFile(filepath.Join(f.workdir, "server.ts"), []byte(unshared), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.d.reloadExtensions(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.awaitState(t, "loaded")
+	if response, body := call("fixture", "board"); response.StatusCode != http.StatusForbidden || strings.Contains(string(body), `"open"`) {
+		t.Fatalf("a source no longer shared answered %d %s", response.StatusCode, body)
+	}
+	if response, body := f.request(t, http.MethodPost, "/api/v1/session-view/call?sessionId="+session+"&name=gone", "secret", map[string]string{"op": "source", "extension": "fixture", "source": "board"}); response.StatusCode != http.StatusNotFound {
+		t.Fatalf("a source read without a view answered %d %s", response.StatusCode, body)
 	}
 }

@@ -3,6 +3,7 @@ package ledger
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -90,7 +91,7 @@ func (b *Board) WorkItem(id string) (WorkItem, bool) {
 	if item == nil {
 		return WorkItem{}, false
 	}
-	return item.snapshot(), true
+	return b.view(item), true
 }
 
 func (h *Handoff) clone() *Handoff {
@@ -108,6 +109,9 @@ func (item *WorkItem) snapshot() WorkItem {
 	out.Timeline = slices.Clone(item.Timeline)
 	out.Proof = slices.Clone(item.Proof)
 	out.Questions = slices.Clone(item.Questions)
+	out.Sections = maps.Clone(item.Sections)
+	out.Assumptions = slices.Clone(item.Assumptions)
+	out.ScopeMissing = slices.Clone(item.ScopeMissing)
 	if item.Handoff != nil {
 		out.Handoff = item.Handoff.clone()
 	}
@@ -143,7 +147,7 @@ func (b *Board) Ready() []WorkItem {
 	var ready []WorkItem
 	for _, item := range b.workItems {
 		if item.State == WorkOpen && len(b.openDeps(item)) == 0 && len(b.openChildren(item)) == 0 {
-			ready = append(ready, item.snapshot())
+			ready = append(ready, b.view(item))
 		}
 	}
 	sort.Slice(ready, func(i, j int) bool {

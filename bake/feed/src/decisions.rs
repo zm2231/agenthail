@@ -442,6 +442,9 @@ impl Decision {
             return None;
         }
         let request = self.requests.first()?;
+        if request.basis().is_some_and(|b| b.open_comments() > 0) {
+            return None;
+        }
         let questions = request.questions.as_ref().filter(|q| !q.is_empty())?;
         let choices = questions.iter().map(|q| q.suggested.and_then(|i| q.options.get(i)).map(|o| o.id.clone())).collect::<Option<Vec<String>>>()?;
         Some((request.id.clone(), choices))

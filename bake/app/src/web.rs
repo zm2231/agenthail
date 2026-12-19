@@ -223,6 +223,10 @@ impl Web {
         self.page().and_then(|p| p.slot.as_ref())
     }
 
+    pub fn slot_for(&self, url: &str) -> Option<&NativeView> {
+        self.pages.get(url).and_then(|p| p.slot.as_ref())
+    }
+
     pub fn slow(&self) -> bool {
         !self.failed() && self.page().is_some_and(Page::slow)
     }

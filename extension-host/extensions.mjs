@@ -122,7 +122,7 @@ class Loaded {
       state: this.state,
       error: this.error || undefined,
       actions: [...this.actions.keys()].sort(),
-      jobs: [...this.jobs.values()].map(job => ({ name: job.name, everySeconds: job.everySeconds, source: job.source || undefined })),
+      jobs: [...this.jobs.values()].map(job => ({ name: job.name, everySeconds: job.everySeconds, source: job.source || undefined, views: job.views || undefined })),
       tools: [...this.tools.values()].map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
       events: this.handlers.length > 0,
       lastEventError: this.lastEventError || undefined,
@@ -160,7 +160,7 @@ class Loaded {
         if (self.jobs.has(name)) throw failure('invalid', `${name} is registered twice as a job or source`);
         self.jobs.set(name, { name, everySeconds, run });
       },
-      source({ name, everySeconds = 60, timeoutSeconds, collect }) {
+      source({ name, everySeconds = 60, timeoutSeconds, collect, views = false }) {
         registering();
         if (!NAME.test(name) || typeof collect !== 'function') throw failure('invalid', `source({name, everySeconds, timeoutSeconds, collect}): name must match ${NAME}`);
         if (!Number.isInteger(everySeconds) || everySeconds < MIN_SOURCE_SECONDS) throw failure('invalid', `source ${name}: everySeconds must be a whole number of at least ${MIN_SOURCE_SECONDS}`);
@@ -168,8 +168,9 @@ class Loaded {
         if (!Number.isInteger(timeout) || timeout < 1 || timeout >= everySeconds || timeout > MAX_SOURCE_TIMEOUT_SECONDS) {
           throw failure('invalid', `source ${name}: timeoutSeconds must be a whole number from 1 to ${MAX_SOURCE_TIMEOUT_SECONDS} and below everySeconds`);
         }
+        if (typeof views !== 'boolean') throw failure('invalid', `source ${name}: views must be true or false`);
         if (self.jobs.has(name)) throw failure('invalid', `${name} is registered twice as a job or source`);
-        self.jobs.set(name, { name, everySeconds, source: true, run: () => collectSource(db, self.id, name, timeout, collect, holds) });
+        self.jobs.set(name, { name, everySeconds, source: true, views, run: () => collectSource(db, self.id, name, timeout, collect, holds) });
       },
       sources: () => readSources(db, self.id, true),
       tool({ name, description, inputSchema = { type: 'object' }, run }) {
@@ -279,11 +280,13 @@ export class Extensions {
     }
   }
 
-  sources({ id, name }) {
+  sources({ id, name, views = false }) {
     const extension = this.ready(id);
-    const declared = [...extension.jobs.values()].filter(job => job.source);
+    const declared = [...extension.jobs.values()].filter(job => job.source && (!views || job.views));
+    if (views && name === undefined) throw failure('invalid', 'a read for a view names its source');
     if (name !== undefined) {
       const job = declared.find(job => job.name === name);
+      if (!job && views) throw failure('not_shared', `extension ${id} shares no source ${name} with views`);
       if (!job) throw failure('not_found', `extension ${id} has no source ${name}`);
       return { source: { ...readSources(this.database(), id, true, [name])[name], everySeconds: job.everySeconds } };
     }

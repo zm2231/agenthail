@@ -171,13 +171,20 @@ func TestSharedDesktopCreatesConversationsOnTheDaemon(t *testing.T) {
 func TestDesktopWithoutItsDebuggingPortSharesThroughTheForward(t *testing.T) {
 	for _, test := range []struct {
 		name        string
+		installed   bool
 		connections int
 		want        string
 	}{
 		{name: "Desktop connected through the forward", connections: 1, want: codexTransportManaged},
+		{name: "Desktop connected through the forward from its standard install", installed: true, connections: 1, want: codexTransportManaged},
 		{name: "no Desktop on the forward", connections: 0, want: codexTransportReadOnly},
+		{name: "no Desktop on the forward though it is installed", installed: true, connections: 0, want: codexTransportReadOnly},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			restoreRuns := codexDesktopRunsHere
+			t.Cleanup(func() { codexDesktopRunsHere = restoreRuns })
+			codexDesktopRunsHere = true
+			isolateCodexInstalls(t, test.installed)
 			daemon := startManagedCodex(t, nil)
 			daemon.AddThread(codextest.Thread{ID: managedThreadID, Originator: codexDesktopOriginator})
 			installStandaloneCodex(t, daemon.Home, "#!/bin/sh\nprintf '{\"status\":\"running\",\"backend\":\"launchd\"}'\n")
@@ -214,10 +221,12 @@ func TestDesktopOnAnotherRouteToTheDaemonIsSharedThoughTheForwardHasNoConnection
 
 func fakeProcesses(t *testing.T, ps string) {
 	t.Helper()
-	restoreList, restoreExecutables := listProcesses, CodexDesktopExecutables
-	t.Cleanup(func() { listProcesses, CodexDesktopExecutables = restoreList, restoreExecutables })
-	CodexDesktopExecutables = []string{"/Applications/ChatGPT.app/Contents/MacOS/ChatGPT"}
-	listProcesses = func() string { return ps }
+	isolateCodexInstalls(t, false)
+	apps := t.TempDir()
+	CodexDesktopExecutables = []string{filepath.Join(apps, "ChatGPT.app", "Contents", "MacOS", "ChatGPT")}
+	restoreList := listProcesses
+	t.Cleanup(func() { listProcesses = restoreList })
+	listProcesses = func() string { return strings.ReplaceAll(ps, "/Applications/", apps+"/") }
 }
 
 func TestDoctorSaysADesktopStuckWithoutAnAppServerMustBeReopened(t *testing.T) {

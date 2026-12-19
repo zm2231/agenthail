@@ -222,6 +222,15 @@ struct DecisionInbox: Equatable {
         return false
     }
 
+    static func viewSession(_ raw: String, routedAs routed: String) -> String {
+        guard let cut = routed.range(of: "::", options: .backwards) else { return raw }
+        return String(routed[..<cut.upperBound]) + raw
+    }
+
+    static func needsReason(_ item: DecisionItem) -> Bool {
+        item.answerable && item.openRequests.contains { $0.basis != nil }
+    }
+
     static func notNowTitle(_ item: DecisionItem) -> String {
         let count = item.answerable ? item.openRequests.count : 0
         return count > 1 ? "Not now for all \(count)" : "Not now"
@@ -245,7 +254,7 @@ struct DecisionInbox: Equatable {
 
     // Offered only when every question names a suggestion, so accepting never guesses.
     static func recommended(_ request: SessionRequest) -> RequestDecision? {
-        guard request.usesPager, let questions = request.questions, !questions.isEmpty else { return nil }
+        guard request.usesPager, (request.basis?.openComments ?? 0) == 0, let questions = request.questions, !questions.isEmpty else { return nil }
         var choices: [String] = []
         for question in questions {
             guard let suggested = question.suggested, question.options.indices.contains(suggested) else { return nil }

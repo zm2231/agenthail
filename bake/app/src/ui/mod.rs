@@ -7,10 +7,11 @@ use crate::theme::{
     self, BODY, BODY_BOLD, HEADING, LABEL, META, META_BOLD, SPRING, TITLE, accent, accent_deep, attention, done, failed, faint, line, muted, raised, wash,
 };
 use crate::transcript::{self, session_avatar};
-use crate::{App, Bg, Screen, Tab, answer_request, pick_work, session_edits, short_path, show_changes, send, session, toggle_pick, open_link};
+use crate::{App, Bg, Screen, answer_request, pick_work, session_edits, short_path, show_changes, send, session, toggle_pick, open_link};
 
 pub mod accounts;
 pub mod attach;
+pub(crate) mod basis;
 pub mod bindings;
 pub(crate) mod background;
 mod chips;
@@ -30,6 +31,7 @@ pub(crate) mod queue;
 pub mod limit;
 pub mod new_session;
 pub(crate) mod notice;
+pub mod panel;
 pub mod paste;
 pub mod pr_link;
 pub(crate) mod ready;
@@ -149,6 +151,30 @@ fn notice_here(s: &App, main: bool) -> Option<&str> {
 fn window(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, in_session: bool, main: bool) -> El {
     use self::window::Kind;
     let k = cx.kit();
+    let c = cx.with_kit(chrome, |cx| cx.kit());
+    let mut top = Vec::new();
+    match (notice_here(s, main), s.selected.clone().filter(|_| !main)) {
+        (Some(n), Some(session)) => top.push(crate::over::ui::session_notice(n, session, &c)),
+        (Some(n), None) => top.push(crate::over::ui::notice(n, &c)),
+        _ => {}
+    }
+    crate::over::overlays(s, &mut top, &c);
+    session_ops::overlays(s, &mut top, &k);
+    if self::window::shows(s, Kind::PrLink) {
+        pr_link::overlays(s, &mut top, &k);
+    }
+    inspect::overlays(s, &mut top, &k);
+    if self::window::shows(s, Kind::Queue) {
+        native_queue::overlays(s, &mut top, &k);
+    }
+    limit::overlays(s, &mut top, &k, main);
+    accounts::overlays(s, &mut top, &k);
+    session_menu::overlays(s, &mut top, &k);
+    attach::overlays(s, &mut top, &k);
+    holders::overlays(s, &mut top, &k);
+    role::overlays(s, &mut top, &k);
+    tabs::overlays(s, &mut top, &k);
+    crate::over::set_overlaid(!top.is_empty());
     let mut layer = Vec::new();
     let body = match (connect::screen(s, cx, chrome), &s.screen) {
         (Some(body), _) => match session::every_refused_reply(s, &k) {
@@ -160,28 +186,7 @@ fn window(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, in_session: bool, main: 
         (None, Screen::NewSession) => new_session_body(s, cx, chrome, &mut layer),
         (None, _) => cx.with_kit(chrome, |cx| crate::over::view(s, cx, &mut layer, &k)),
     };
-    let c = cx.with_kit(chrome, |cx| cx.kit());
-    match (notice_here(s, main), s.selected.clone().filter(|_| !main)) {
-        (Some(n), Some(session)) => layer.push(crate::over::ui::session_notice(n, session, &c)),
-        (Some(n), None) => layer.push(crate::over::ui::notice(n, &c)),
-        _ => {}
-    }
-    crate::over::overlays(s, &mut layer, &c);
-    session_ops::overlays(s, &mut layer, &k);
-    if self::window::shows(s, Kind::PrLink) {
-        pr_link::overlays(s, &mut layer, &k);
-    }
-    inspect::overlays(s, &mut layer, &k);
-    if self::window::shows(s, Kind::Queue) {
-        native_queue::overlays(s, &mut layer, &k);
-    }
-    limit::overlays(s, &mut layer, &k, main);
-    accounts::overlays(s, &mut layer, &k);
-    session_menu::overlays(s, &mut layer, &k);
-    attach::overlays(s, &mut layer, &k);
-    holders::overlays(s, &mut layer, &k);
-    role::overlays(s, &mut layer, &k);
-    tabs::overlays(s, &mut layer, &k);
+    layer.extend(top);
     let root = col()
         .w_full()
         .h_full()
@@ -196,7 +201,7 @@ fn session_body(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, with_sidebar: bool
     let x = selected.and_then(|id| gone::shown(s, id));
     let project = x.and_then(|x| crate::over::ui::project_for(s, x));
     let screen = session_screen(s, &k);
-    let rail = x.map(|x| rail(s, x, &k));
+    let rail = x.map(|x| panel::panel(s, x, &k));
     cx.with_kit(chrome, |cx| {
         let c = cx.kit();
         let sidebar = with_sidebar.then(|| crate::over::ui::sidebar(s, project.as_deref(), selected, &c));

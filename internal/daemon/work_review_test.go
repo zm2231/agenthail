@@ -461,6 +461,11 @@ func TestAFeatureReachesThePersonAsOneReviewWithItsItemsAndOneApprovalFinishesTh
 	}
 	goal := write(ledger.WorkRequest{SessionID: "lead", Action: ledger.WorkAdd, Text: "Imports run in the window you pick", Fields: ledger.WorkFields{Type: ledger.WorkFeature}}).Item.ID
 	write(ledger.WorkRequest{SessionID: "lead", Action: ledger.WorkClaim, ItemID: goal})
+	sections := map[string]string{}
+	for _, name := range []string{"problem", "prior-art", "current-behavior", "before-after", "preserve", "examples", "splitting-example", "alternatives", "authority"} {
+		sections[name] = name + " written"
+	}
+	write(ledger.WorkRequest{SessionID: "lead", Action: ledger.WorkScope, ItemID: goal, Scope: &ledger.ScopeWrite{Sections: sections, Assumptions: []ledger.Assumption{{Claim: "the window is stored per user", Check: "read the settings table"}}}})
 	step := func(parent, text string, typ ledger.WorkType, by string) string {
 		id := write(ledger.WorkRequest{SessionID: by, Action: ledger.WorkAdd, Text: text, Fields: ledger.WorkFields{Parent: parent, Type: typ}}).Item.ID
 		write(ledger.WorkRequest{SessionID: by, Action: ledger.WorkClaim, ItemID: id})

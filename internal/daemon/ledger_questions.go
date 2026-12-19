@@ -15,7 +15,7 @@ func (d *Daemon) apiLedgerQuestionHandler(w http.ResponseWriter, r *http.Request
 	if !decodeLedgerWrite(w, r, &req) || !d.knownLedgerSession(w, r, req.SessionID) || !d.knownLedgerProject(w, r, req.ProjectKey, req.SessionID) {
 		return
 	}
-	q, err := d.ledgerStore().AskQuestion(req, time.Now())
+	q, err := d.ledgerStore().ActOnQuestion(req, time.Now())
 	if err != nil {
 		writeLedgerError(w, err)
 		return

@@ -24,6 +24,10 @@ func (p *attachPlan) addClauses() error {
 	if err != nil {
 		return err
 	}
+	expected, readings, err := p.exampleShape(kind)
+	if err != nil {
+		return err
+	}
 	owner, proposedBy, err := p.provenance(source, askID)
 	if err != nil {
 		return err
@@ -46,6 +50,7 @@ func (p *attachPlan) addClauses() error {
 		if err := p.add(EventClause, ClausePayload{
 			ClauseID: id, AskID: askID, GoalID: p.goalID, Kind: kind, Text: strings.TrimSpace(text),
 			State: StateCaptured, Source: source, OwnerSessionID: owner, ProposedBy: proposedBy, SourceUtteranceID: p.utteranceID(),
+			Expected: expected, Readings: readings,
 		}); err != nil {
 			return err
 		}
@@ -71,6 +76,16 @@ func (p *attachPlan) clauseTarget() (string, string, error) {
 		}
 		p.goalID = ask.GoalID
 		return ask.ID, "", nil
+	case AsPreserves, AsExample:
+		ask := p.board.asks[req.To]
+		if ask == nil {
+			return "", "", refuse("--as %s needs --to <ask>; %q is not an ask in %s", req.As, req.To, req.ProjectKey)
+		}
+		p.goalID = ask.GoalID
+		if req.As == AsPreserves {
+			return ask.ID, ClauseKindPreserve, nil
+		}
+		return ask.ID, ClauseKindExample, nil
 	}
 	switch {
 	case req.To == ProjectTarget:
@@ -127,8 +142,13 @@ func (p *attachPlan) newAsk(source ClauseSource) (string, error) {
 
 func (p *attachPlan) clauseSummary(askID, kind string, ids []string, source ClauseSource) string {
 	noun := "clause"
-	if kind == ClauseKindConstraint {
+	switch kind {
+	case ClauseKindConstraint:
 		noun = "constraint"
+	case ClauseKindPreserve:
+		noun = "preserve"
+	case ClauseKindExample:
+		noun = "example"
 	}
 	if len(ids) != 1 {
 		noun += "s"
@@ -145,4 +165,29 @@ func (p *attachPlan) clauseSummary(askID, kind string, ids []string, source Clau
 		text += ", proposed: binds once the person adopts it"
 	}
 	return text
+}
+
+func (p *attachPlan) exampleShape(kind string) (string, []ExampleReading, error) {
+	if kind != ClauseKindExample {
+		return "", nil, nil
+	}
+	expected := strings.TrimSpace(p.req.Expected)
+	if len(p.req.Clauses) != 1 {
+		return "", nil, refuse("--as example takes one --clause: the situation")
+	}
+	var readings []ExampleReading
+	for _, r := range p.req.Readings {
+		r = ExampleReading{Reading: strings.TrimSpace(r.Reading), Predicts: strings.TrimSpace(r.Predicts)}
+		if r.Reading == "" || r.Predicts == "" {
+			return "", nil, refuse("a --reading is \"<reading> => <what it predicts here>\"")
+		}
+		readings = append(readings, r)
+	}
+	switch {
+	case len(readings) == 1:
+		return "", nil, refuse("one --reading tells nothing apart; give two or more, or none")
+	case expected == "" && len(readings) == 0:
+		return "", nil, refuse("--as example needs --expected: what should happen in this situation")
+	}
+	return expected, readings, nil
 }

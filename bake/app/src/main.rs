@@ -20,6 +20,7 @@ mod transcript;
 mod ui;
 mod voice;
 mod wake;
+mod views;
 mod web;
 
 #[cfg(test)]
@@ -87,11 +88,7 @@ pub enum Confirm {
     SendNew,
 }
 
-#[derive(Clone, Copy, PartialEq)]
-pub enum Tab {
-    Conversation,
-    Changes,
-}
+pub type Tab = String;
 
 const OVERVIEW_FAILED: &str = "Couldn't refresh the overview: ";
 
@@ -159,6 +156,9 @@ pub struct App {
     pub asks: ui::waiting::Asks,
     pub requests_at: HashMap<String, std::time::Instant>,
     pub tab: Tab,
+    pub panel: ui::panel::Pins,
+    pub views: views::Views,
+    pub panel_web: web::Web,
     pub work_pick: HashMap<String, WorkKey>,
     pub diff: rune_kit::diff::DiffState,
     pub diff_key: (String, usize),
@@ -366,7 +366,10 @@ fn empty(live: Overview, persist: bool) -> App {
         typed: HashMap::new(),
         asks: Default::default(),
         requests_at: HashMap::new(),
-        tab: Tab::Conversation,
+        tab: ui::panel::OVERVIEW.to_string(),
+        panel: Default::default(),
+        views: Default::default(),
+        panel_web: web::Web::new(),
         work_pick: HashMap::new(),
         diff: rune_kit::diff::DiffState::new(Vec::new()),
         diff_key: (String::new(), usize::MAX),
@@ -458,8 +461,9 @@ fn init() -> App {
     }
     (app.ov.looked_now, app.ov.looked) = looked;
     app.ov.arrange();
-    if arg("--tab").as_deref() == Some("changes") {
-        app.tab = Tab::Changes;
+    if let Some(tab) = arg("--tab") {
+        app.tab = tab;
+        app.ov.inspector.set_open(true);
     }
     app
 }
@@ -488,7 +492,6 @@ pub fn select(s: &mut App, id: &str) {
     let id = &feed::composer::current(&s.rekeyed, id).to_string();
     s.selected = Some(id.to_string());
     s.screen = Screen::Session;
-    s.tab = Tab::Conversation;
     switch_composer(s);
     ui::tabs::shown(s, id);
     s.composer.focused = true;
@@ -777,8 +780,7 @@ pub fn refresh_diff(s: &mut App) {
 }
 
 pub fn show_changes(s: &mut App) {
-    s.tab = Tab::Changes;
-    refresh_diff(s);
+    ui::panel::select(s, ui::panel::CHANGES);
 }
 
 pub fn send_text(s: &mut App, message: String, tx: &mut Tx) {
@@ -1304,6 +1306,17 @@ pub fn composer_note(s: &App, id: &str) -> Option<String> {
     }
 }
 
+pub fn put_in_composer(s: &mut App, id: &str, text: &str) {
+    let merged = feed::composer::put_back(&shown_text(s, id), text);
+    if s.composer_for.as_deref() == Some(id) {
+        ui::paste::set_composer(s, &merged);
+        s.composer.focused = true;
+    } else {
+        s.drafts.set(id, &merged);
+    }
+    over::layout::save(s);
+}
+
 fn shown_text(s: &App, id: &str) -> String {
     if s.composer_for.as_deref() == Some(id) { ui::paste::draft(s) } else { s.drafts.get(id).to_string() }
 }
@@ -1812,6 +1825,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     changed |= ui::role::drain(s);
     changed |= ui::native_queue::drain(s);
     changed |= ui::attach::pump(s);
+    changed |= views::pump(s);
     changed |= ui::text_size::pump(s);
     changed |= redeliver(s, tx);
     changed |= transcript::take_behind_moved();

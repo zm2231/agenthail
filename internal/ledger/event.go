@@ -48,6 +48,8 @@ const (
 	EventWorkBrief       EventType = "work_item.brief"
 	EventWorkQuestion    EventType = "work_item.question"
 	EventWorkQuestionRes EventType = "work_item.question.resolved"
+	EventWorkScope       EventType = "work_item.scope"
+	EventWorkProcedure   EventType = "work_procedure"
 )
 
 const (
@@ -102,7 +104,16 @@ const (
 	StateRejected     ClauseState = "rejected"
 )
 
-const ClauseKindConstraint = "constraint"
+const (
+	ClauseKindConstraint = "constraint"
+	ClauseKindPreserve   = "preserve"
+	ClauseKindExample    = "example"
+)
+
+type ExampleReading struct {
+	Reading  string `json:"reading"`
+	Predicts string `json:"predicts"`
+}
 
 type ClauseSource string
 

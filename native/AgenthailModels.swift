@@ -2455,6 +2455,7 @@ struct SessionRequest: Decodable, Hashable, Identifiable {
     var createdAt: String? = nil
     var optionsOnly = false
     var deadline: String? = nil
+    var basis: DecisionBasis? = nil
 
     var isQuestion: Bool { kind == "question" }
     var isAsk: Bool { kind == "ask" }
@@ -2462,7 +2463,7 @@ struct SessionRequest: Decodable, Hashable, Identifiable {
     var summary: String { [title, displayName].compactMap { $0 }.first { !$0.isEmpty } ?? tool }
 
     private enum CodingKeys: String, CodingKey {
-        case id, kind, tool, title, displayName, description, reason, blockedPath, questions, alwaysAllow, input, detail, elicitation, replacedBy, actions, createdAt, optionsOnly, deadline
+        case id, kind, tool, title, displayName, description, reason, blockedPath, questions, alwaysAllow, input, detail, elicitation, replacedBy, actions, createdAt, optionsOnly, deadline, ask
     }
 
     init(id: String, kind: String, tool: String, title: String? = nil, questions: [Question]? = nil, alwaysAllow: Bool = false, input: String? = nil, actions: [Action] = []) {
@@ -2488,6 +2489,7 @@ struct SessionRequest: Decodable, Hashable, Identifiable {
         optionsOnly = try container.decodeIfPresent(Bool.self, forKey: .optionsOnly) ?? false
         deadline = try container.decodeIfPresent(String.self, forKey: .deadline)
         detail = try container.decodeIfPresent(String.self, forKey: .detail)
+        basis = (try? container.decodeIfPresent(DecisionAskEnvelope.self, forKey: .ask))?.decision
         if let raw = try container.decodeIfPresent(RequestInput.self, forKey: .input), let data = try? JSONEncoder().encode(raw) {
             input = String(data: data, encoding: .utf8)
         }

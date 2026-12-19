@@ -35,6 +35,18 @@ impl AgentMessage {
     }
 }
 
+#[derive(Deserialize, Clone, Debug, PartialEq, Eq, Hash, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ViewRef {
+    pub name: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub height: u32,
+    #[serde(default)]
+    pub version: u64,
+}
+
 #[derive(Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(from = "Wire")]
 pub struct Item {
@@ -53,6 +65,8 @@ pub struct Item {
     pub agent: Option<AgentMessage>,
     pub attachment: Option<Attachment>,
     pub files: Vec<AttachedFile>,
+    pub view: Option<ViewRef>,
+    pub views: Vec<ViewRef>,
 }
 
 #[derive(Deserialize)]
@@ -88,11 +102,16 @@ struct Wire {
     files: Vec<AttachedFile>,
     #[serde(default)]
     shown: Option<String>,
+    #[serde(default)]
+    view: Option<ViewRef>,
+    #[serde(default)]
+    views: Vec<ViewRef>,
 }
 
 impl From<Wire> for Item {
     fn from(w: Wire) -> Item {
-        let shown = w.shown.filter(|s| !s.trim().is_empty());
+        let views: Vec<ViewRef> = w.views.into_iter().filter(|v| !v.name.is_empty()).collect();
+        let shown = if views.is_empty() { w.shown.filter(|s| !s.trim().is_empty()) } else { Some(w.shown.unwrap_or_default()) };
         let whole = shown.is_some() && w.kind == "event";
         Item {
             id: w.id,
@@ -110,6 +129,8 @@ impl From<Wire> for Item {
             agent: w.agent,
             attachment: w.attachment,
             files: w.files,
+            view: w.view.filter(|v| !v.name.is_empty()),
+            views,
         }
     }
 }

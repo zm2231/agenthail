@@ -85,6 +85,11 @@ const ledgerHelp = `Intent ledger (agenthail ledger <command>; agenthail ledger 
                                  What the person reads first: what changed for them, how they see it,
                                  and what was checked live and how; the holder writes it, the lead
                                  can rewrite it with --as-lead once the item is in review
+  ledger scope <item_id> [--section "<name>=<text>"]... [--assumption "<claim> => <check>"]... [--kill "<claim> => <check>"]... [--drop <id>]... [--as-lead]
+                                 Write what a feature, ui-change, bug, research or model-run item needs
+                                 before it is submitted; ledger work <item_id> lists what is missing
+  ledger procedure --type <type> [--section <name>]... --as-lead
+                                 Sections every item of that type in this project also needs
   ledger approve <item_id>... [--utterance <id> | --as-lead] [--submit <n> | --submit <item_id>=<n>]... [--reason "..."]
   ledger reject <item_id> --reason "..." [--utterance <id> | --as-lead] [--submit <n>]
                                  Review submitted work: another session, the project's lead with
@@ -127,8 +132,12 @@ const ledgerHelp = `Intent ledger (agenthail ledger <command>; agenthail ledger 
   ledger attach <utterance_id> [--to <id|project>] [--clause "..."] [--as <how>] [--and <utterance_id> ...]...
              [--type build|inquiry|decision] [--source stated|proposed|adopted|delegated|inferred]
              [--adopt|--reject] [--ack] [--session <id>] [--covers <cut>]... [--goal|--plan|--first-test "..."]
+             [--expected "..."] [--reading "<reading> => <what it predicts>"]...
                                  Attach the person's words, several fragments in one call with --and:
                                  new-ask, extends, constrains, refines,
+                                 preserves (behavior the ask must leave as it is),
+                                 example (--clause "<situation>" --expected "<result>", or two or more
+                                 --reading to show where readings of the ask disagree),
                                  reacts (--adopt|--reject a clause, --ack a cut), delegates [--session],
                                  decides, idea (--clause "<title>" [--goal|--plan|--first-test "..."],
                                  parked found work in the person's words), conversation;

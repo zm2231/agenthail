@@ -75,7 +75,7 @@ func (d *Daemon) routeActionRequest(ctx context.Context, request map[string]any)
 		}
 	}
 	action, _ := request["action"].(string)
-	if (action == "respond" || action == dismissDecisionAction) && d.holdsAsk(request) {
+	if (action == "respond" || action == dismissDecisionAction || action == "decision-comment") && d.holdsAsk(request) {
 		sourceRewritten, err := d.routeSource(ctx, request, nil)
 		return nil, rewritten || sourceRewritten, err
 	}

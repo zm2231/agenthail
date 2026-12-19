@@ -173,6 +173,8 @@ targets:
       - path: QuestionPagerParts.swift
       - path: ChipFlow.swift
       - path: RequestCard.swift
+      - path: DecisionBasis.swift
+      - path: DecisionBasisView.swift
       - path: PairedCredential.swift
       - path: PushReceipts.swift
       - path: iOS

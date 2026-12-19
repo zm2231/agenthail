@@ -30,7 +30,8 @@ var (
 	PromptSubmit  = Hook{Event: "UserPromptSubmit", Args: "hook session-context", Timeout: 10}
 	SubagentStart = Hook{Event: "SubagentStart", Args: "hook subagent", Timeout: 10}
 	SubagentTool  = Hook{Event: "PreToolUse", Args: "hook subagent", Matcher: "mcp__" + claudemcp.Name + "__.*", Timeout: 10}
-	All           = []Hook{Prompt, Start, PromptSubmit, SubagentStart, SubagentTool}
+	AskTool       = Hook{Event: "PreToolUse", Args: "hook ask", Matcher: "AskUserQuestion", Timeout: 10}
+	All           = []Hook{Prompt, Start, PromptSubmit, SubagentStart, SubagentTool, AskTool}
 )
 
 const (

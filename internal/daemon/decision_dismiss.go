@@ -183,6 +183,10 @@ func (d *Daemon) dismissRequest(ctx context.Context, p principal, sessionID, req
 		by = dismissingSession(p)
 	}
 	switch ask.Origin {
+	case registry.AskOriginLedger:
+		if handled, err := d.dismissLedgerDecision(ctx, ask, note); handled {
+			return err
+		}
 	case registry.AskOriginPermission:
 		return d.denyForThePerson(ctx, session, ask, p.actor())
 	case registry.AskOriginDelivery:

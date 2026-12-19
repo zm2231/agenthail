@@ -11,6 +11,7 @@ type actionOperation func(*Daemon, context.Context, principal, dashboardActionRe
 
 var typedActions = map[string]actionOperation{
 	"lead-replacement-ack": (*Daemon).doLeadReplacementAck,
+	"decision-comment":     (*Daemon).doDecisionComment,
 	"queue-cancel":         (*Daemon).doQueueCancel,
 	"queue-clear":          (*Daemon).doQueueClear,
 	"channel-create":       (*Daemon).doChannelCreate,

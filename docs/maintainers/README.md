@@ -26,6 +26,7 @@ A test that runs a host whose packages are missing fails at once and names the `
 - [Browser host: Chromium on first use, supervision and status](browser-host.md)
 - [Simulator host: shared iOS simulators, leases and actions](simulator-host.md)
 - [Extensions: pages, actions, jobs and the extension host](extensions.md)
+- [Views: pages agents show in their conversations, and the session panel's tabs](views.md)
 - [Claude goals: transcript records, statuses and clients](claude-goals.md)
 - [Codex integration decisions](../codex-protocol.md)
 - [Codex Voice orchestrator: setup, flow, limits, and verification](codex-voice.md)

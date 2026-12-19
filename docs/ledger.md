@@ -43,6 +43,17 @@ A message that carries several intents is attached in one call, one fragment per
 agenthail ledger attach <utterance> --as extends --to <ask> --clause "and the docs" --and <utterance> --as decides --to project --clause "use sqlite"
 ```
 
+An ask also records what must not change and the examples that show what the person means:
+
+```
+agenthail ledger attach <utterance> --as preserves --to <ask> --clause "a permission prompt still blocks its tool call"
+agenthail ledger attach <utterance> --as example --to <ask> --clause "the person messages an agent with an open question" --expected "the message is delivered; the question stays open"
+agenthail ledger attach --as example --to <ask> --source proposed --clause "a permission prompt is open when the person messages" \
+  --reading "every open ask blocks => the message waits" --reading "an approval blocks only its operation => the message is delivered"
+```
+
+An example is one situation with the result expected in it, or two or more readings of the ask with what each predicts there; such an example shows where the readings disagree. Examples and preserves are clauses of kind `example` and `preserve`, so they follow the clause rules: a proposed one binds no one until the person adopts it, and `--to` a clause or a goal with one ask means that ask.
+
 `--to` takes any goal, ask, clause or work item, or `project`, and `attach` reads it as the anchor the relation needs. The readback names each step it took:
 
 - A work item stands for the clause it serves. Found work, which serves no clause, stands for the project.
@@ -171,6 +182,27 @@ If nobody answers by the deadline:
 - Any other `scope` or `framing` question records its default as a cut the person must acknowledge. Its ask stays open.
 - An `outward` question never acts on its own. Its ask stays open.
 
+### Decisions
+
+A question with `decides` is a decision, with revisions, comments and the views it rests on. Its kind sets who decides it:
+
+| `decides` | Decided by | Rests on |
+| --- | --- | --- |
+| `spending` | the person; an outward question, default "don't" | a scoped work item and at least one view |
+| `user-facing`, `feature` | the person | a scoped work item and at least one view |
+| `intent` | the person: one direct question when their words leave the intent open | anything |
+| `routine` | the project's lead, with its reason and basis | anything |
+
+A decision has no deadline unless it is given one. Over HTTP and MCP, `/api/v1/ledger/question` (op `question`) takes an `action`:
+
+- `ask` (the default) records it, at revision 1, with `options` [{label, does}] and `views` [{sessionId, name, version}].
+- `revise` is the asker's: what `changed`, the comments it `answers`, and any new text, recommendation, options or views. It becomes the next revision.
+- `comment` adds a comment on the revision shown, general or on a `view` with the `quote` it is about. An open comment on the current revision blocks answering it until a revision answers the comment.
+- `dismiss` needs a `reason`, which the asker is told.
+- `decide` is the lead's, with `asLead`, for a routine decision: the `answer`, the `reason` and the `basis` it rests on.
+
+An answer names the revision it read (`attach --as answers --revision <n>`); an answer to an older revision is refused as stale.
+
 ## Work items
 
 Work items are the project's tasks. *Asked* work hangs off a clause, so it traces to the person's words. *Found* work is work a session came across, such as a bug it hit: it has no clause, and it stays out of the person's intent (goals, asks, the turn gate and the checker) until it is linked to one.
@@ -191,7 +223,7 @@ agenthail ledger work handoff <item> --done "..." --remaining "..."
 agenthail ledger work release <item>        # give back an item you hold, open for the next session
 ```
 
-Every `ledger work <command>` can also be written without `work`, as in td: `ledger list`, `ledger show <item>`, `ledger add` (or `create`, `new`), `ledger edit` (or `update`), `ledger start` (claim), `ledger review` (submit), `ledger close`, `ledger delete`, `ledger reopen` and the rest. `agenthail ledger help` lists them all, and so does an unknown command. Every item has a type (`task`, the default, `bug` or `feature`) and a priority from `P0`, the most urgent, to `P3` (default `P2`), and can carry a description, acceptance criteria and labels. `--found-in` names the item or clause the work was found from. Any session may move an item that hangs off a clause to another live clause with `work link` and a `--reason`; the item's timeline records the move and the reason, and the item then shows under the new clause only. When the move leaves the old clause with no work that is not closed or deleted, the reply says so (`C139 now has no work`), so an ask is not left without work by accident. A moved item belongs to the clause it moved to: if the person's words behind the clause it moved off are later reclassified, the item stays; if the words behind the clause it moved to are reclassified, the item becomes found work again rather than going back.
+Every `ledger work <command>` can also be written without `work`, as in td: `ledger list`, `ledger show <item>`, `ledger add` (or `create`, `new`), `ledger edit` (or `update`), `ledger start` (claim), `ledger review` (submit), `ledger close`, `ledger delete`, `ledger reopen` and the rest. `agenthail ledger help` lists them all, and so does an unknown command. Every item has a type (`task`, the default, `bug`, `feature`, `ui-change`, `research`, `model-run` or `idea`) and a priority from `P0`, the most urgent, to `P3` (default `P2`), and can carry a description, acceptance criteria and labels. `--found-in` names the item or clause the work was found from. Any session may move an item that hangs off a clause to another live clause with `work link` and a `--reason`; the item's timeline records the move and the reason, and the item then shows under the new clause only. When the move leaves the old clause with no work that is not closed or deleted, the reply says so (`C139 now has no work`), so an ask is not left without work by accident. A moved item belongs to the clause it moved to: if the person's words behind the clause it moved off are later reclassified, the item stays; if the words behind the clause it moved to are reclassified, the item becomes found work again rather than going back.
 
 An item moves through `open`, `in_progress`, `blocked`, `parked`, `in_review` and `done`. Work that will not be done is closed instead, with a reason: `agenthail ledger work close <item> --reason "duplicate of <item>"` (the reason starts with `duplicate`, `wontfix` or `obsolete`). Work nobody holds that was finished elsewhere, such as an imported issue that already shipped, is closed as done with what finished it: `agenthail ledger close <item> --reason "done: PR #12"` takes an open or blocked item with no assignee straight to `done`. A reason that starts with none of these words, such as `--reason "finished in PR #12"`, is read as done, and the readback says so. Claimed work is finished through `submit` and review. `delete` hides an item from every list and `restore` brings it back; `reopen` takes a done or closed item back to open. Closing or deleting an item frees the items that wait on it, and closing work never closes the clause above it.
 
@@ -225,6 +257,27 @@ It is about the calling session; `ledger status <session|@alias>` shows another 
 Every command that takes an item also takes an imported item's td id, with or without the `td:` prefix: `ledger show td-1a2b3c`, `ledger close td-1a2b3c --reason "done: PR #12"`, `ledger dep td-1a2b3c --on td-4d5e6f`. Only the whole id matches.
 
 Comments and logs stay on the item when the clause above it is cut, and they survive a rebuild. When the person's words behind a clause are retracted, asked work added under that clause goes with them, notes included, and the board lists it among the retractions; found work that was linked to the clause goes back to found.
+
+### Scoping before a change
+
+Before a change is made, the item's type says what has to be mapped out, and `submit` is refused until it is. `agenthail ledger work <item>` lists what is still missing.
+
+| Type | Needs before submit |
+| --- | --- |
+| `feature` | problem, prior art, current behavior, before and after, what must not change, examples, an example where two readings of the ask disagree, an assumption, alternatives, authority |
+| `ui-change` | prior art, current behavior, before and after, what must not change, examples, an assumption, authority |
+| `bug` | problem, current behavior, before and after (expected against actual), what must not change, examples |
+| `research` | problem, prior art, method, examples, a splitting example, an assumption |
+| `model-run` | problem, prior art, method, the dataset (counts, sources, gaps, how it was verified), a pilot, the cost, examples, a splitting example, an assumption including one that would make the run worthless if false (`--kill`), authority |
+| `task`, `idea` | nothing |
+
+```
+agenthail ledger work scope <item> --section "prior-art=the shared selector already picks an account" --section "method=..." \
+  --assumption "the reader opens full text => count excerpt reads in the pilot log" --kill "every source is in the corpus => compare counts with the source list"
+agenthail ledger work procedure --type model-run --section dataset-sources --as-lead   # this project's model runs also need dataset-sources
+```
+
+What must not change, examples and splitting examples count when they are on the item's ask (`attach --as preserves` and `--as example`) or written as a section of the same name. An assumption is unverified until evidence settles it. Items under a feature that is scoped need no scoping of their own, and items added before scoping existed need none.
 
 ### Repeats on add
 

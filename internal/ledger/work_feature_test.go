@@ -25,6 +25,7 @@ func TestAFeatureIsApprovedWithItsFinishedItemsOnTheFeaturesOwnLiveCheck(t *test
 	searchAsk(t, s)
 	goal := feature(t, s, ledger.WorkRequest{ClauseID: "widget-C1", Text: "Search finds notes by any word"}).Item.ID
 	work(t, s, ledger.WorkRequest{Action: ledger.WorkClaim, ItemID: goal, SessionID: "builder"})
+	scopeAll(t, s, goal, "builder")
 	index := underway(t, s, goal, "add the index", holder)
 	endpoint := underway(t, s, goal, "wire the endpoint", "helper")
 	if item := ownItem(t, s, endpoint); item.ClauseID != "widget-C1" {
@@ -67,6 +68,7 @@ func TestAnItemsHolderCannotApproveItThroughItsFeature(t *testing.T) {
 	s := newStore(t)
 	goal := feature(t, s, ledger.WorkRequest{Text: "Imports run in the window you pick"}).Item.ID
 	work(t, s, ledger.WorkRequest{Action: ledger.WorkClaim, ItemID: goal, SessionID: "builder"})
+	scopeAll(t, s, goal, "builder")
 	theirs := underway(t, s, goal, "wait for the window", "helper")
 	mine := underway(t, s, goal, "store the window", "lead")
 	for _, step := range []struct{ id, by string }{{mine, "lead"}, {theirs, "helper"}, {goal, "builder"}} {
@@ -86,6 +88,7 @@ func TestAskedWorkUnderAFoundFeatureIsApprovedForThePerson(t *testing.T) {
 	searchAsk(t, s)
 	goal := feature(t, s, ledger.WorkRequest{Text: "Search is fast"}).Item.ID
 	work(t, s, ledger.WorkRequest{Action: ledger.WorkClaim, ItemID: goal, SessionID: "builder"})
+	scopeAll(t, s, goal, "builder")
 	asked := work(t, s, ledger.WorkRequest{Action: ledger.WorkAdd, ClauseID: "widget-C1", Text: "find notes by any word"}).Item.ID
 	work(t, s, ledger.WorkRequest{Action: ledger.WorkEdit, ItemID: asked, Change: ledger.WorkChange{Parent: &goal}})
 	work(t, s, ledger.WorkRequest{Action: ledger.WorkClaim, ItemID: asked, SessionID: holder})
@@ -108,6 +111,7 @@ func TestThePersonsWordsApproveAFeatureAndTheItemsInReviewUnderIt(t *testing.T) 
 	s := newStore(t)
 	goal := feature(t, s, ledger.WorkRequest{Text: "Imports run in the window you pick"}).Item.ID
 	work(t, s, ledger.WorkRequest{Action: ledger.WorkClaim, ItemID: goal, SessionID: "builder"})
+	scopeAll(t, s, goal, "builder")
 	child := underway(t, s, goal, "store the window", "helper")
 	work(t, s, ledger.WorkRequest{Action: ledger.WorkSubmit, ItemID: child, SessionID: "helper"})
 	work(t, s, ledger.WorkRequest{Action: ledger.WorkSubmit, ItemID: goal, SessionID: "builder"})
@@ -161,6 +165,7 @@ func TestOneApprovalOfAFeatureFinishesTheFeaturesUnderItInOneEvent(t *testing.T)
 	s := newStore(t)
 	goal := feature(t, s, ledger.WorkRequest{Text: "Imports run in the window you pick"}).Item.ID
 	work(t, s, ledger.WorkRequest{Action: ledger.WorkClaim, ItemID: goal, SessionID: "builder"})
+	scopeAll(t, s, goal, "builder")
 	part := feature(t, s, ledger.WorkRequest{Text: "The window survives a restart", Fields: ledger.WorkFields{Parent: goal}}).Item.ID
 	work(t, s, ledger.WorkRequest{Action: ledger.WorkClaim, ItemID: part, SessionID: "builder"})
 	deep := underway(t, s, part, "store the window", "helper")
@@ -197,6 +202,7 @@ func TestOneUtteranceApprovesAFeatureAndOtherWorkNamedWithIt(t *testing.T) {
 	s := newStore(t)
 	goal := feature(t, s, ledger.WorkRequest{Text: "Imports run in the window you pick"}).Item.ID
 	work(t, s, ledger.WorkRequest{Action: ledger.WorkClaim, ItemID: goal, SessionID: "builder"})
+	scopeAll(t, s, goal, "builder")
 	child := underway(t, s, goal, "store the window", "helper")
 	other := underway(t, s, "", "fix the import log", "helper")
 	stray := underway(t, s, "", "rename the import button", "helper")

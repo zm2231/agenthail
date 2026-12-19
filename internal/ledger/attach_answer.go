@@ -16,8 +16,14 @@ func (p *attachPlan) answer() error {
 	if len(p.req.Clauses) > 1 {
 		return refuse("--as answers takes at most one --clause: what the answer changes")
 	}
+	if p.req.Revision != 0 && p.req.Revision != q.Revision {
+		return refuse("%s is at revision %d; an answer to revision %d is stale", q.ID, q.Revision, p.req.Revision)
+	}
+	if open := q.OpenComments(); len(open) > 0 {
+		return refuse("%s has %d open comment(s) on revision %d; the asker revises it before it is answered", q.ID, len(open), q.Revision)
+	}
 	p.goalID = q.GoalID
-	resolved := QuestionResolvedPayload{QuestionID: q.ID, Answer: p.utterance.Text, SourceUtteranceID: p.utterance.ID}
+	resolved := QuestionResolvedPayload{QuestionID: q.ID, Answer: p.utterance.Text, SourceUtteranceID: p.utterance.ID, Revision: q.Revision, By: p.utterance.SpeakerID}
 	p.summary = q.ID + " answered"
 	if len(p.req.Clauses) == 1 {
 		text := strings.TrimSpace(p.req.Clauses[0])
