@@ -223,19 +223,6 @@ pub fn need_pill(n: &Need, k: &Kit) -> El {
     pill(kind_icon(n.kind), &n.wanted(), kind_color(n.kind, k), k)
 }
 
-pub fn chip(glyph: &'static Icon, value: &str, k: &Kit) -> El {
-    row()
-        .gap(6.0)
-        .items_center()
-        .px(9.0)
-        .py(4.0)
-        .radius(7.0)
-        .fill(k.c.surface_base)
-        .border(1.0, if crate::theme::paint().dark { edge() } else { crate::theme::line() })
-        .child(icon(glyph, k.text_size(13.0)).color(k.c.icon_base))
-        .child(text(value.to_string()).font(k.text(META)).color(base(k)))
-}
-
 pub fn id_label(id: &str, k: &Kit) -> El {
     text(id.to_string()).font(k.text(META)).color(weak(k))
 }
@@ -251,9 +238,9 @@ pub fn happened_style(kind: Happened, k: &Kit) -> (&'static Icon, Color) {
     }
 }
 
-pub fn stepper(w: &feed::derive::Work, k: &Kit) -> El {
+pub fn stepper(w: &feed::derive::Work, yours: bool, k: &Kit) -> El {
     match feed::derive::phase::shown_step(&w.phase, &w.state) {
-        Some(phase) => steps(phase, &w.steps, k),
+        Some(phase) => steps(phase, yours, &w.steps, k),
         None => step_word(w, k),
     }
 }
@@ -262,29 +249,29 @@ pub fn step_word(w: &feed::derive::Work, k: &Kit) -> El {
     text(feed::derive::phase::step_word(&w.phase, &w.state, &w.steps)).font(k.text(META)).color(weak(k))
 }
 
-fn steps(phase: usize, names: &feed::derive::phase::Steps, k: &Kit) -> El {
+fn steps(phase: usize, yours: bool, names: &feed::derive::phase::Steps, k: &Kit) -> El {
     let mut r = row().w_full().items_start();
+    let dot_size = k.text_size(16.0);
     for (i, name) in names.names().enumerate() {
         let done = i < phase;
         let current = i == phase;
-        let you = current && i == 4;
-        let accent = if you { k.c.warning.icon } else { k.c.text_accent };
+        let now = if yours { crate::theme::you() } else { crate::theme::ink() };
         let dot = if done {
-            row().size(k.text_size(20.0), k.text_size(20.0)).radius(k.text_size(10.0)).center().fill(k.c.success.icon.alpha(0.18)).child(icon(&icons::CHECK_SMALL, k.text_size(14.0)).color(k.c.success.icon))
+            row().size(dot_size, dot_size).radius(dot_size / 2.0).center().fill(crate::theme::selected()).child(icon(&icons::CHECK_SMALL, k.text_size(12.0)).color(crate::theme::ink2()))
         } else if current {
-            row().size(k.text_size(20.0), k.text_size(20.0)).radius(k.text_size(10.0)).center().fill(accent.alpha(0.18)).border(1.5, accent).child(el().size(8.0, 8.0).radius(4.0).fill(accent))
+            row().size(dot_size, dot_size).radius(dot_size / 2.0).center().border(1.5, now).child(el().size(6.0, 6.0).radius(3.0).fill(now))
         } else {
-            row().size(k.text_size(20.0), k.text_size(20.0)).radius(k.text_size(10.0)).center().border(1.5, k.c.border_base)
+            row().size(dot_size, dot_size).radius(dot_size / 2.0).center().border(1.0, crate::theme::line())
         };
-        let line_l = el().h(1.5).grow(1.0).fill(if i == 0 { Color::TRANSPARENT } else if done || current { k.c.success.icon.alpha(0.5) } else { k.c.border_base });
-        let line_r = el().h(1.5).grow(1.0).fill(if i + 1 == PHASES.len() { Color::TRANSPARENT } else if done { k.c.success.icon.alpha(0.5) } else { k.c.border_base });
+        let line_l = el().h(1.0).grow(1.0).fill(if i == 0 { Color::TRANSPARENT } else if done || current { crate::theme::ink3() } else { crate::theme::line() });
+        let line_r = el().h(1.0).grow(1.0).fill(if i + 1 == PHASES.len() { Color::TRANSPARENT } else if done { crate::theme::ink3() } else { crate::theme::line() });
         let step = col()
             .grow(1.0)
             .w(1.0)
             .items_center()
-            .gap(7.0)
+            .gap(8.0)
             .child(row().w_full().items_center().child(line_l).child(dot).child(line_r))
-            .child(text(name.to_string()).font(k.text(if current { META } else { META })).color(if current { strong(k) } else if done { base(k) } else { weak(k) }));
+            .child(text(name.to_string()).font(k.text(if current { BODY_STRONG } else { META })).color(if current { if yours { crate::theme::you() } else { crate::theme::ink() } } else if done { crate::theme::ink2() } else { crate::theme::ink3() }));
         r = r.child(step);
     }
     r

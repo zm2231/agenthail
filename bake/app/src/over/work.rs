@@ -9,59 +9,101 @@ use serde_json::Value;
 use feed::catalog::RespondError;
 use feed::ledger::{self, Move};
 
-use feed::derive::phase::{CHECK, SHIP, phase, shown_step, step_word};
+use feed::derive::phase::{CHECK, phase};
 use feed::derive::proof::{Outcome, ProofCounts, Step, shown};
 use feed::derive::work::{commit, pr, unchecked};
 use feed::wake::Sender;
 
+use crate::over::work_row::TABULAR;
+use crate::theme::{self, BODY, BODY_STRONG, CAPTION, META, PAGE, READ, TITLE, radius, space};
 use crate::over::{WorkKey, plain, short_id};
-use crate::over::ui::{self, BODY, BODY_STRONG, TITLE, META, PAGE, base, strong, weak};
+use crate::over::ui::{self, strong, weak};
 use crate::over::go;
 use crate::{App, Screen};
 use crate::wake::channel;
 
-fn phase_badge(w: &feed::derive::Work, k: &Kit) -> El {
-    let Some(phase) = shown_step(&w.phase, &w.state) else {
-        return ui::pill(&icons::STATUS, &step_word(&w.phase, &w.state, &w.steps), weak(k), k);
-    };
-    let color = if phase == CHECK { k.c.warning.icon } else if phase == SHIP { k.c.success.icon } else { k.c.text_accent };
-    ui::pill(&icons::STATUS, w.steps.name(phase), color, k)
+const MAIN_MAX: f32 = 760.0;
+const SIDE: f32 = 280.0;
+const TWO_COLUMNS_FROM: f32 = 1000.0;
+const MEASURED: &str = "work-page-width";
+const TIMELINE_MAX: usize = 20;
+
+fn heading(t: &str, note: Option<String>, k: &Kit) -> El {
+    row()
+        .w_full()
+        .gap(space::S8)
+        .items_center()
+        .flex_wrap()
+        .child(text(t.to_string()).font(k.text(TITLE)).color(theme::ink()))
+        .children(note.map(|n| text(n).font(k.text(META)).color(theme::ink2()).wrap().shrink().min_w(0.0)))
 }
 
-fn tile(i: usize, step: &Step, k: &Kit) -> El {
+fn section(t: &str, note: Option<String>, body: El, k: &Kit) -> El {
+    col().w_full().gap(space::S12).child(heading(t, note, k)).child(body)
+}
+
+fn proof_row(i: usize, step: &Step, k: &Kit) -> El {
     let outcome = step.outcome();
     let (glyph, color) = match outcome {
-        Outcome::Passed => (&icons::CIRCLE_CHECK, k.c.success.icon),
-        Outcome::Failed => (&icons::CIRCLE_X, k.c.danger.icon),
-        Outcome::NotRun | Outcome::Stale => (&icons::DASH, k.c.text_weak),
+        Outcome::Passed => (&icons::CIRCLE_CHECK, theme::pass()),
+        Outcome::Failed => (&icons::CIRCLE_X, theme::fail()),
+        Outcome::NotRun | Outcome::Stale => (&icons::DASH, theme::ink3()),
     };
-    let ran = matches!(outcome, Outcome::Passed | Outcome::Failed);
     let observed = if step.observed.is_empty() { "Nothing observed yet.".to_string() } else { plain(&step.observed) };
-    let heading = if step.revision.is_empty() { plain(&step.title) } else { format!("{} · {}", plain(&step.title), step.revision.chars().take(9).collect::<String>()) };
-    let section = |t: &str| text(t.to_uppercase()).font(k.text(rune::TextStyle::new(10.5, 600.0))).color(weak(k));
-    col()
-        .key(format!("tile-{i}"))
-        .w(380.0)
-        .grow(1.0)
-        .gap(8.0)
-        .padding(14.0)
-        .radius(12.0)
-        .fill(k.c.surface_base)
-        .border(1.0, if ran { color.alpha(0.3) } else { ui::rule(k) })
-        .child(row().w_full().gap(8.0).items_center().child(text(heading).font(k.text(META)).color(base(k)).truncate().shrink()).child(ui::spacer()).child(ui::pill(glyph, outcome.label(), color, k)))
-        .child(section("Expected"))
-        .child(text(plain(&step.expected)).font(k.text(BODY)).color(strong(k)).wrap())
-        .child(section("Observed").mt(4.0))
-        .child(text(observed).font(k.text(META.lh(18.0))).color(if ran { base(k) } else { weak(k) }).wrap())
+    let revision: String = step.revision.chars().take(9).collect();
+    let r = row()
+        .key(format!("proof-{i}"))
+        .w_full()
+        .gap(space::S12)
+        .items_start()
+        .py(space::S12)
+        .child(row().pt(space::S2).child(icon(glyph, k.text_size(14.0)).color(color)))
+        .child(
+            col()
+                .grow(1.0)
+                .w(1.0)
+                .min_w(0.0)
+                .gap(space::S4)
+                .child(
+                    row()
+                        .w_full()
+                        .gap(space::S8)
+                        .items_center()
+                        .child(text(plain(&step.title)).font(k.text(BODY_STRONG)).color(theme::ink()).wrap().grow(1.0).w(1.0).min_w(0.0))
+                        .children((!revision.is_empty()).then(|| text(revision).font(k.text(CAPTION)).color(theme::ink3())))
+                        .child(text(outcome.label().to_string()).font(k.text(CAPTION)).color(color)),
+                )
+                .child(text(format!("Expected: {}", plain(&step.expected))).font(k.text(META)).color(theme::ink2()).wrap())
+                .child(text(format!("Observed: {observed}")).font(k.text(META)).color(if step.observed.is_empty() { theme::ink3() } else { theme::ink2() }).wrap()),
+        );
+    if i == 0 { r } else { r.border_sides([1.0, 0.0, 0.0, 0.0], theme::line()) }
+}
+
+fn meta_line(s: &App, w: &crate::over::Work) -> String {
+    let holder = w.assignee.as_deref().map(|a| s.ov.d.name_of(a));
+    [Some(short_id(&w.id)), Some(w.priority.clone()), Some(w.kind.clone()), holder].into_iter().flatten().filter(|p| !p.trim().is_empty()).collect::<Vec<_>>().join(" · ")
+}
+
+fn standing(s: &App, w: &crate::over::Work) -> (String, bool) {
+    match s.ov.d.whose_move(w).as_str() {
+        _ if w.state == "parked" => ("Parked. It's off the board until someone unparks it.".into(), false),
+        _ if w.state == "closed" => ("Closed without shipping. Reopen it to put it back on the board.".into(), false),
+        _ if w.state == "done" => ("Done. Nothing waits on you.".into(), false),
+        "You" => ("Your move. You hold it.".into(), true),
+        whose => (format!("{whose}'s move. Nothing waits on you yet."), false),
+    }
+}
+
+fn not_found(s: &App, cx: &mut Cx<App>, key: &WorkKey, main_kit: &Kit) -> El {
+    let k = cx.kit();
+    let note = col().key("work-note").w_full().padding(space::S24).children(crate::over::worksearch::note(s, key).map(|n| text(n).font(k.text(BODY)).color(weak(&k)).wrap()));
+    let toolbar = crate::over::nav::toolbar(s, &k).trailing(ui::needs_button(s, &k));
+    ui::frame(cx, s, Some(ui::sidebar(s, None, None, &k)), note, None, toolbar, main_kit)
 }
 
 pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main_kit: &Kit) -> El {
+    let Some(w) = s.ov.d.work.get(key) else { return not_found(s, cx, key, main_kit) };
     let k = cx.kit();
-    let Some(w) = s.ov.d.work.get(key) else {
-        let note = col().key("work-note").w_full().padding(24.0).children(crate::over::worksearch::note(s, key).map(|n| text(n).font(k.text(BODY)).color(weak(&k)).wrap()));
-        let toolbar = crate::over::nav::toolbar(s, &k).trailing(ui::needs_button(s, &k));
-        return ui::frame(cx, s, Some(ui::sidebar(s, None, None, &k)), note, None, toolbar, main_kit);
-    };
     let read = w;
     let decided;
     let w = match crate::over::inbox::sent_for(&s.ov.inbox, w).and_then(feed::review::from_outcome).filter(|_| phase(w) == CHECK) {
@@ -73,168 +115,220 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
     };
     let project = s.ov.d.project_name(&w.project);
     let phase = phase(w);
-    let pr = pr(w);
     let commit = commit(w);
     let revision = commit.clone().map(|c| c.chars().take(9).collect::<String>()).unwrap_or_else(|| "the latest revision".into());
-    let steps = shown(w);
-    let unchecked = unchecked(w);
-    let counts = ProofCounts::of(&w.proof);
-    let gaps_shown: Vec<String> = steps.iter().filter_map(|p| p.gap()).collect();
-
     let listed = crate::over::work_review(s, key);
     let review = listed.clone().unwrap_or_default();
-    let linked = pr_of(s, w, &review, pr.as_deref());
-    let goal = col()
+    let linked = pr_of(s, w, &review, pr(w).as_deref());
+
+    let notes: Vec<String> = crate::over::worksearch::note(s, key).into_iter().chain(listed.is_none().then(|| crate::over::inbox::moved_for(&s.ov.inbox, w)).flatten()).collect();
+    let header = col()
         .w_full()
-        .gap(8.0)
-        .child({
-            let mut r = row().gap(8.0).items_center().child(phase_badge(w, &k)).child(ui::id_label(&short_id(&w.id), &k)).child(ui::chip(&icons::TASK, &format!("{} · {}", w.priority, w.kind), &k));
-            if let Some(c) = &commit {
-                r = r.child(ui::chip(&icons::BRANCH, c, &k));
-            }
-            if let Some(n) = linked.as_ref().filter(|p| p.number > 0).map(|p| p.number) {
-                let checks = linked.as_ref().and_then(feed::derive::work::checks_word);
-                r = r.child(ui::chip(&icons::GITHUB, &checks.map_or(format!("PR #{n}"), |c| format!("PR #{n} · {c}")), &k));
-            }
-            r
-        })
-        .child(text(plain(&w.text)).font(k.text(PAGE.lh(30.0))).color(strong(&k)).wrap())
-        .children((!w.description.trim().is_empty()).then(|| text(plain(&w.description)).font(k.text(BODY)).color(base(&k)).wrap().max_lines(3)))
-        .children(moves(s, read, &k).map(|m| m.pt(4.0)))
-        .children(crate::over::worksearch::note(s, key).map(|n| text(n).font(k.text(META)).color(ui::needs_color(&k)).wrap()))
-        .children(crate::over::work_review(s, key).is_none().then(|| crate::over::inbox::moved_for(&s.ov.inbox, w)).flatten().map(|n| text(n).font(k.text(META)).color(ui::needs_color(&k)).wrap()));
+        .gap(space::S8)
+        .child(text(plain(&w.text)).font(k.text(PAGE)).color(theme::ink()).wrap())
+        .child(text(meta_line(s, w)).font(k.text(META)).color(theme::ink2()).wrap())
+        .child(row().w_full().pt(space::S8).child(ui::stepper(w, s.ov.d.whose_move(w) == "You", &k)))
+        .children((phase != CHECK).then(|| standing(s, w)).map(|(n, yours)| text(n).font(k.text(META)).color(if yours { theme::you() } else { theme::ink2() }).wrap()))
+        .children(notes.into_iter().map(|n| text(n).font(k.text(META)).color(theme::you()).wrap()));
 
-    let mut links = row().gap(4.0).items_center();
-    if let Some(p) = linked {
-        let label = if p.number > 0 { format!("Open PR #{}", p.number) } else { "Open PR".into() };
-        links = links.child(Button::new(label).variant(ButtonVariant::Ghost).icon(&icons::GITHUB).on_press(move |_: &mut App| crate::open_link(&p.url)).build(&k).key("work-open-pr"));
-    }
-
-    let waiting = if phase == CHECK {
-        let held = listed.is_none().then(|| s.ov.inbox.inbox.as_ref().and_then(|i| feed::review::lead_of(&i.lead_handling, w))).flatten();
-        let sent = listed.is_none().then(|| crate::over::inbox::sent_for(&s.ov.inbox, w)).flatten();
-        let heading = match (held, sent) {
-            (Some(h), _) => format!("With {}", s.ov.d.name_of(&h.held_by)),
-            (None, Some(outcome)) => outcome.to_string(),
-            (None, None) if listed.is_some() => "Waiting on you".into(),
-            (None, None) => "In review".into(),
-        };
-        let c = col()
-            .w_full()
-            .gap(14.0)
-            .padding(20.0)
-            .child(row().gap(8.0).items_center().child(ui::pill(&icons::CHECKLIST, &heading, if held.is_some() || sent.is_some() { k.c.text_accent } else { k.c.warning.icon }, &k)).child(text(match s.ov.d.ago(&w.submitted_at()).as_str() {
-                "" => String::new(),
-                "now" => "submitted just now".into(),
-                ago => format!("submitted {ago} ago"),
-            }).font(k.text(META)).color(weak(&k))))
-            .child(text("Does this revision do what was agreed?".to_string()).font(k.text(TITLE.lh(22.0))).color(strong(&k)))
-            .children((!w.acceptance.trim().is_empty()).then(|| {
-                col()
-                    .w_full()
-                    .gap(4.0)
-                    .pl(12.0)
-                    .border_sides([0.0, 0.0, 0.0, 2.0], k.c.border_strong)
-                    .child(text("What was asked".to_string()).font(k.text(META)).color(weak(&k)))
-                    .child(text(plain(&w.acceptance)).font(k.text(BODY)).color(base(&k)).wrap())
-            }))
-            .child(verdict_row(s, w, listed.as_ref(), &revision, &k))
-            .child(links.w_full().child(ui::spacer()).child(Button::new("Next waiting").variant(ButtonVariant::Ghost).icon(&icons::ARROW_RIGHT).build(&k).key("work-next").on_press(crate::over::next_need)).child(ui::ghost_keys(&["⌘", "J"], &k)))
-            .child(row().gap(6.0).items_center().child(icon(&icons::INFO, k.text_size(13.0)).color(weak(&k))).child(text(format!("Approval covers {revision} only. A new commit asks again. Merging is a separate step.").to_string()).font(k.text(META)).color(weak(&k))));
-        col().w_full().radius(14.0).fill(k.c.surface_raised).border(1.0, k.c.warning.icon.alpha(0.4)).child(c)
+    let goal = if w.description.trim().is_empty() {
+        text("No description was recorded for this item.".to_string()).font(k.text(META)).color(theme::ink3())
     } else {
-        ui::card(col().w_full().padding(16.0).gap(8.0).child(text(match s.ov.d.whose_move(w).as_str() {
-            _ if w.state == "parked" => "Parked. It's off the board until someone unparks it.".to_string(),
-            _ if w.state == "closed" => "Closed without shipping. Reopen it to put it back on the board.".to_string(),
-            _ if w.state == "done" => "Done. Nothing waits on you.".to_string(),
-            "You" => "Your move. You hold it.".to_string(),
-            whose => format!("{whose}'s move. Nothing waits on you yet."),
-        }).font(k.text(BODY_STRONG)).color(strong(&k))).child(links))
+        text(plain(&w.description)).font(k.text(READ)).color(theme::ink()).wrap().max_w(680.0)
     };
 
-    let brief_rows = feed::derive::review_brief::rows(w);
-    let mut brief = col().w_full().gap(2.0).padding(8.0);
-    for (i, (t, b)) in brief_rows.iter().enumerate() {
-        brief = brief.child(
-            row()
-                .w_full()
-                .gap(14.0)
-                .items_start()
-                .padding(10.0)
-                .radius(8.0)
-                .child(text(format!("{}", i + 1)).font(k.text(META)).color(weak(&k)).w(14.0))
-                .child(col().grow(1.0).w(1.0).gap(3.0).child(text(t.to_uppercase()).font(k.text(rune::TextStyle::new(11.0, 600.0))).color(k.c.text_accent)).child(text(b.clone()).font(k.text(BODY)).color(strong(&k)).wrap())),
-        );
-    }
-    let brief = col().w_full().gap(10.0).child(ui::section_head("Review brief", None, Some(ui::section_note("read this before the evidence", &k)), &k)).child(ui::card(brief));
-    let mut tiles = row().w_full().gap(12.0).flex_wrap().items_stretch();
-    for (i, p) in steps.iter().enumerate() {
-        tiles = tiles.child(tile(i, p, &k));
-    }
-    let note = match counts.line() {
-        Some(line) => format!("{line} · from the item's recorded proof"),
-        None if steps.is_empty() => "No checks recorded on this item".to_string(),
-        None => "Every recorded check is from before it was sent back or changed hands".to_string(),
-    };
-    let proof = col().w_full().gap(10.0).child(ui::section_head("Evidence", Some(counts.total()), Some(ui::section_note(note, &k)), &k)).children((!steps.is_empty()).then_some(tiles));
-
-    let mut gaps = col().w_full().gap(8.0).child(ui::section_head("What wasn't checked", Some(unchecked.len() + gaps_shown.len()), None, &k));
-    for g in &gaps_shown {
-        gaps = gaps.child(gap_line(g, &k));
-    }
-    for u in &unchecked {
-        gaps = gaps.child(gap_line(&format!("Raised after it was submitted: {u}"), &k));
-    }
-    if unchecked.is_empty() && gaps_shown.is_empty() {
-        gaps = gaps.child(text(if steps.is_empty() { "Nothing was recorded as checked." } else { "Every recorded check passed." }.to_string()).font(k.text(BODY)).color(weak(&k)));
-    }
-
-    let body = col()
+    let main = col()
         .w_full()
-        .max_w(860.0)
-        .gap(26.0)
-        .px(28.0)
-        .pt(22.0)
-        .pb(crate::theme::space::S48)
-        .child(goal)
-        .children(shown_step(&w.phase, &w.state).is_some().then(|| ui::card(col().w_full().padding(18.0).child(ui::stepper(w, &k)))))
-        .child(waiting)
-        .child(brief)
-        .child(proof)
-        .child(gaps);
-    let main = col().key(format!("work-{}-{}", key.ledger, key.id)).w_full().h_full().items_center().scroll(ScrollSpec { stick_bottom: false }).child(body);
+        .min_w(0.0)
+        .gap(space::S32)
+        .children((phase == CHECK).then(|| your_move(s, w, listed.as_ref(), &revision, linked.clone(), &k)))
+        .children((phase == CHECK).then(|| brief(w, &k)).flatten())
+        .child(section("Goal", None, goal, &k))
+        .child(proof(w, &k))
+        .child(section("Timeline", None, timeline(s, w, TIMELINE_MAX, &k), &k));
 
-    let mut people: Vec<String> = Vec::new();
-    let mut seen = BTreeSet::new();
-    for t in w.timeline.iter().rev() {
-        let n = s.ov.d.name_of(&t.actor);
-        if seen.insert(n.clone()) {
-            people.push(n);
-        }
-    }
-    let mut who = col().w_full().gap(8.0).child(ui::label("Who's working", &k));
-    for (i, n) in people.iter().take(4).enumerate() {
-        let role = if Some(n) == w.assignee.as_ref().map(|a| s.ov.d.name_of(a)).as_ref() { "Holds it" } else if i == 0 { "Last to act" } else { "Worked on it" };
-        who = who.child(row().w_full().gap(8.0).items_center().child(crate::marks::kind("", &k)).child(text(n.clone()).font(k.text(META)).color(strong(&k)).truncate().shrink()).child(ui::spacer()).child(text(role.to_string()).font(k.text(META)).color(weak(&k))));
-    }
-    let rail = col()
-        .key("work-rail")
+    let side = col()
+        .key("work-side")
+        .w_full()
+        .gap(space::S32)
+        .child(agents(s, w, &k))
+        .children(also_held(s, w, &k))
+        .child(pull_request(linked, commit.as_deref(), &k))
+        .children(moves(s, read, &k).map(|m| section("Actions", None, m, &k)));
+
+    let two = ui::fit_width(s, MEASURED).is_some_and(|x| x >= TWO_COLUMNS_FROM);
+    let columns = if two {
+        row().w_full().gap(space::S32).items_start().child(main.grow(1.0).w(1.0).max_w(MAIN_MAX)).child(side.w(SIDE))
+    } else {
+        col().w_full().gap(space::S32).child(main).child(side)
+    };
+    let page = col().w_full().max_w(MAIN_MAX + space::S32 + SIDE + space::S32 * 2.0).gap(space::S32).px(space::S32).pt(space::S24).pb(space::S48).child(header).child(columns);
+    let body = col()
+        .key(format!("work-{}-{}", key.ledger, key.id))
         .w_full()
         .h_full()
         .scroll(ScrollSpec { stick_bottom: false })
-        .child(col().w_full().gap(14.0).px(16.0).pt(14.0).pb(24.0).child(who).children(also_held(s, w, &k)).child(el().h(1.0).w_full().fill(ui::rule(&k))).child(ui::label("Timeline", &k)).child(timeline(s, w, 12, &k)));
+        .on_layout(|s: &mut App, r: [f32; 4]| ui::keep_width(s, MEASURED, r[2]))
+        .child(page);
 
     let pkey = w.project.clone();
     let toolbar = crate::over::nav::toolbar(s, &k)
         .leading(
             row()
-                .gap(14.0)
+                .gap(space::S12)
                 .items_center()
-                .child(ui::avatar(&project, &k))
-                .child(row().on_press(move |s: &mut App| go(s, Screen::Project(pkey.clone()))).child(ui::crumb(&[(&project, false), ("Work", false), (&ui::short_title(&plain(&w.text), 34), true)], &k))),
+                .child(crate::marks::monogram(&project, &k))
+                .child(row().on_press(move |s: &mut App| crate::over::lanes::open(s, &pkey, None)).child(ui::crumb(&[(&project, false), ("Work", false), (&ui::short_title(&plain(&w.text), 34), true)], &k))),
         )
-        .trailing(row().gap(6.0).items_center().child(ui::needs_button(s, &k)).child(crate::over::panel::button(s, &k)));
-    ui::frame(cx, s, Some(ui::sidebar(s, Some(&w.project), None, &k)), main, Some(rail), toolbar, main_kit)
+        .trailing(ui::needs_button(s, &k));
+    ui::frame(cx, s, Some(ui::sidebar(s, Some(&w.project), None, &k)), body, None, toolbar, main_kit)
+}
+
+fn your_move(s: &App, w: &crate::over::Work, listed: Option<&feed::decisions::Decision>, revision: &str, linked: Option<feed::catalog::Pr>, k: &Kit) -> El {
+    let held = listed.is_none().then(|| s.ov.inbox.inbox.as_ref().and_then(|i| feed::review::lead_of(&i.lead_handling, w))).flatten();
+    let sent = listed.is_none().then(|| crate::over::inbox::sent_for(&s.ov.inbox, w)).flatten();
+    let heading = match (held, sent) {
+        (Some(h), _) => format!("With {}", s.ov.d.name_of(&h.held_by)),
+        (None, Some(outcome)) => outcome.to_string(),
+        (None, None) if listed.is_some() => "Your move".into(),
+        (None, None) => "In review".into(),
+    };
+    let yours = listed.is_some() && held.is_none() && sent.is_none();
+    let submitted = match s.ov.d.ago(&w.submitted_at()).as_str() {
+        "" => String::new(),
+        "now" => "submitted just now".into(),
+        ago => format!("submitted {ago} ago"),
+    };
+    let mut links = row().gap(space::S4).items_center();
+    if let Some(p) = linked {
+        let label = if p.number > 0 { format!("Open PR #{}", p.number) } else { "Open PR".into() };
+        links = links.child(Button::new(label).variant(ButtonVariant::Ghost).icon(&icons::GITHUB).on_press(move |_: &mut App| crate::open_link(&p.url)).build(k).key("work-open-pr"));
+    }
+    col()
+        .key("work-your-move")
+        .w_full()
+        .gap(space::S12)
+        .padding(space::S16)
+        .radius(radius::CARD)
+        .fill(if yours { theme::you_wash() } else { theme::raised() })
+        .child(row().gap(space::S8).items_center().child(text(heading).font(k.text(BODY_STRONG)).color(if yours { theme::you() } else { theme::ink2() })).child(text(submitted).font(k.text(META)).color(theme::ink3())))
+        .child(text("Does this revision do what was agreed?".to_string()).font(k.text(TITLE)).color(theme::ink()))
+        .children((!w.acceptance.trim().is_empty()).then(|| {
+            col()
+                .w_full()
+                .gap(space::S4)
+                .pl(space::S12)
+                .border_sides([0.0, 0.0, 0.0, 2.0], theme::ink3())
+                .child(text("What was asked".to_string()).font(k.text(META)).color(theme::ink2()))
+                .child(text(plain(&w.acceptance)).font(k.text(BODY)).color(theme::ink()).wrap())
+        }))
+        .child(verdict_row(s, w, listed, revision, k))
+        .child(links.w_full().child(ui::spacer()).child(Button::new("Next waiting").variant(ButtonVariant::Ghost).icon(&icons::ARROW_RIGHT).build(k).key("work-next").on_press(crate::over::next_need)).child(ui::ghost_keys(&["⌘", "J"], k)))
+        .child(text(format!("Approval covers {revision} only. A new commit asks again. Merging is a separate step.")).font(k.text(META)).color(theme::ink3()).wrap())
+}
+
+fn brief(w: &crate::over::Work, k: &Kit) -> Option<El> {
+    let rows: Vec<_> = feed::derive::review_brief::rows(w).into_iter().filter(|(t, _)| *t != "What was asked" || w.acceptance.trim().is_empty()).collect();
+    if rows.is_empty() {
+        return None;
+    }
+    let mut c = col().w_full().gap(space::S12);
+    for (t, b) in &rows {
+        c = c.child(col().w_full().gap(space::S2).child(text(t.to_string()).font(k.text(META)).color(theme::ink2())).child(text(b.clone()).font(k.text(BODY)).color(theme::ink()).wrap()));
+    }
+    Some(section("Review brief", Some("read this before the proof".into()), c, k))
+}
+
+fn proof(w: &crate::over::Work, k: &Kit) -> El {
+    let steps = shown(w);
+    let counts = ProofCounts::of(&w.proof);
+    let note = match counts.line() {
+        Some(line) => line,
+        None if steps.is_empty() => "No checks recorded on this item".to_string(),
+        None => "Every recorded check is from before it was sent back or changed hands".to_string(),
+    };
+    let mut rows = col().w_full().key("work-proof");
+    for (i, p) in steps.iter().enumerate() {
+        rows = rows.child(proof_row(i, p, k));
+    }
+    let gaps: Vec<String> = steps.iter().filter_map(|p| p.gap()).chain(unchecked(w).iter().map(|u| format!("Raised after it was submitted: {u}"))).collect();
+    let mut not_checked = col().w_full().gap(space::S4).pt(space::S8).child(text("Not checked".to_string()).font(k.text(BODY_STRONG)).color(theme::ink()));
+    for g in &gaps {
+        not_checked = not_checked.child(text(g.clone()).font(k.text(META)).color(theme::ink2()).wrap());
+    }
+    if gaps.is_empty() {
+        not_checked = not_checked.child(text(if steps.is_empty() { "Nothing was recorded as checked." } else { "Every recorded check passed." }.to_string()).font(k.text(META)).color(theme::ink3()));
+    }
+    section("Proof", Some(note), col().w_full().child(rows).child(not_checked), k)
+}
+
+fn agents(s: &App, w: &crate::over::Work, k: &Kit) -> El {
+    let mut people: Vec<(String, String)> = Vec::new();
+    let mut seen = BTreeSet::new();
+    for t in w.timeline.iter().rev() {
+        let n = s.ov.d.name_of(&t.actor);
+        if seen.insert(n.clone()) {
+            people.push((n, t.actor.clone()));
+        }
+    }
+    let holder = w.assignee.as_ref().map(|a| s.ov.d.name_of(a));
+    let mut c = col().w_full().gap(space::S4);
+    if people.is_empty() {
+        c = c.child(text("No one has worked on it yet.".to_string()).font(k.text(META)).color(theme::ink3()));
+    }
+    for (i, (n, actor)) in people.iter().take(4).enumerate() {
+        let role = if Some(n) == holder.as_ref() { "Holds it" } else if i == 0 { "Last to act" } else { "Worked on it" };
+        let session = s.ov.d.session(actor);
+        let mark = session.and_then(|x| crate::marks::Mark::of(x, feed::derive::sessions::live(x, &s.ov.needs)));
+        c = c.child(
+            row()
+                .w_full()
+                .gap(space::S8)
+                .items_center()
+                .py(space::S4)
+                .child(crate::marks::kind(session.map_or("", |x| x.surface.as_str()), k))
+                .child(text(n.clone()).font(k.text(BODY)).color(theme::ink()).truncate().shrink().min_w(0.0))
+                .children(mark.map(|m| crate::marks::glyph(m, k)))
+                .child(ui::spacer())
+                .child(text(role.to_string()).font(k.text(META)).color(theme::ink3())),
+        );
+    }
+    section("Agents", None, c, k)
+}
+
+fn pull_request(linked: Option<feed::catalog::Pr>, commit: Option<&str>, k: &Kit) -> El {
+    let mut c = col().w_full().gap(space::S4);
+    match linked {
+        Some(p) => {
+            let checks = feed::derive::work::checks_word(&p);
+            let failing = checks.is_some_and(|c| c.contains("failing"));
+            let label = if p.number > 0 { format!("PR #{}", p.number) } else { "Pull request".into() };
+            let url = p.url.clone();
+            c = c.child(
+                row()
+                    .key("work-pr")
+                    .w_full()
+                    .gap(space::S8)
+                    .items_center()
+                    .py(space::S4)
+                    .radius(radius::CONTROL)
+                    .hover(theme::hover())
+                    .on_press(move |_: &mut App| crate::open_link(&url))
+                    .child(icon(&icons::GITHUB, k.text_size(14.0)).color(theme::ink2()))
+                    .child(text(label).font(k.text(BODY)).color(theme::ink()))
+                    .child(ui::spacer())
+                    .children(checks.map(|w| text(w.to_string()).font(k.text(META)).color(if failing { theme::fail() } else if w == "merged" || w == "CI passed" { theme::pass() } else { theme::ink3() }))),
+            );
+            if !p.title.trim().is_empty() {
+                c = c.child(text(p.title.clone()).font(k.text(META)).color(theme::ink2()).wrap());
+            }
+        }
+        None => c = c.child(text("No pull request yet.".to_string()).font(k.text(META)).color(theme::ink3())),
+    }
+    if let Some(sha) = commit {
+        c = c.child(text(format!("Commit {sha}")).font(k.text(META.features(TABULAR))).color(theme::ink3()));
+    }
+    section("Pull request", None, c, k)
 }
 
 fn also_held(s: &App, w: &crate::over::Work, k: &Kit) -> Option<El> {
@@ -243,26 +337,25 @@ fn also_held(s: &App, w: &crate::over::Work, k: &Kit) -> Option<El> {
     if others.is_empty() {
         return None;
     }
-    let mut c = col().w_full().gap(2.0).child(ui::label(&format!("{} also holds", s.ov.d.title(holder)), k));
+    let mut c = col().w_full().gap(space::S2);
     for o in others {
         let open = o.key();
         c = c.child(
             row()
                 .key(format!("also-{}-{}", o.ledger_key(), o.id))
                 .w_full()
-                .gap(8.0)
+                .gap(space::S8)
                 .items_center()
-                .px(6.0)
-                .py(5.0)
-                .radius(7.0)
-                .hover(k.c.surface_raised_hover)
+                .px(space::S8)
+                .py(space::S4)
+                .radius(radius::CONTROL)
+                .hover(theme::hover())
                 .on_press(move |s: &mut App| go(s, Screen::Work(open.clone())))
-                .child(text(plain(&o.text)).font(k.text(META)).color(strong(k)).truncate().grow(1.0).min_w(0.0))
-                .child(text(ui::mini_shown(o).1).font(k.text(META)).color(weak(k)))
-                .child(ui::id_label(&short_id(&o.id), k)),
+                .child(text(plain(&o.text)).font(k.text(BODY)).color(theme::ink()).truncate().grow(1.0).min_w(0.0))
+                .child(text(ui::mini_shown(o).1).font(k.text(META)).color(theme::ink3())),
         );
     }
-    Some(c)
+    Some(section(&format!("{} also holds", s.ov.d.title(holder)), None, c, k))
 }
 
 pub fn pr_of(s: &App, w: &crate::over::Work, review: &feed::decisions::Decision, number: Option<&str>) -> Option<feed::catalog::Pr> {
@@ -294,13 +387,9 @@ fn verdict_row(s: &App, w: &crate::over::Work, d: Option<&feed::decisions::Decis
         crate::over::inbox::outdated(st, d).then(feed::review::needs_newer_note).or_else(|| crate::over::inbox::note_of(st, d))
     };
     if let Some(n) = note {
-        r = r.child(text(n).font(k.text(META)).color(ui::needs_color(k)).wrap());
+        r = r.child(text(n).font(k.text(META)).color(theme::you()).wrap());
     }
     r
-}
-
-fn gap_line(t: &str, k: &Kit) -> El {
-    row().w_full().gap(10.0).items_start().child(row().pt(3.0).child(icon(&icons::WARNING, k.text_size(14.0)).color(k.c.warning.icon))).child(text(t.to_string()).font(k.text(BODY)).color(base(k)).wrap().grow(1.0).w(1.0))
 }
 
 fn clip(t: &str, n: usize) -> String {
@@ -311,14 +400,17 @@ fn timeline(s: &App, w: &crate::over::Work, max: usize, k: &Kit) -> El {
     let mut c = col().w_full().gap(0.0);
     let steps = feed::derive::timeline::timeline(w, max);
     let n = steps.len();
+    if n == 0 {
+        return text("Nothing has happened on it yet.".to_string()).font(k.text(META)).color(theme::ink3());
+    }
     for (i, step) in steps.iter().enumerate() {
         let t = step.entry;
-        let dot = el().size(7.0, 7.0).radius(3.5).fill(if step.moved_back { k.c.warning.icon } else if t.kind == "state" { k.c.text_accent } else if t.kind == "comment" { k.c.info.icon } else { k.c.border_strong });
-        let rail = col().w(7.0).h_full().items_center().child(dot.mt(5.0)).child(el().w(1.0).grow(1.0).fill(if i + 1 < n { ui::rule(k) } else { rune::Color::TRANSPARENT }));
+        let dot = el().size(7.0, 7.0).radius(3.5).fill(if step.moved_back { theme::fail() } else if t.kind == "state" { theme::ink() } else { theme::ink3() });
+        let rail = col().w(7.0).h_full().items_center().child(dot.mt(5.0)).child(el().w(1.0).grow(1.0).fill(if i + 1 < n { theme::line() } else { rune::Color::TRANSPARENT }));
         c = c.child(
             row()
                 .w_full()
-                .gap(10.0)
+                .gap(space::S12)
                 .items_stretch()
                 .child(rail)
                 .child(
@@ -326,10 +418,10 @@ fn timeline(s: &App, w: &crate::over::Work, max: usize, k: &Kit) -> El {
                         .grow(1.0)
                         .shrink()
                         .min_w(0.0)
-                        .gap(2.0)
-                        .pb(12.0)
-                        .child(row().gap(6.0).child(text(s.ov.d.name_of(&t.actor)).font(k.text(META)).color(base(k)).truncate().shrink()).child(text(s.ov.d.ago(&t.at)).font(k.text(META)).color(weak(k))))
-                        .child(text(clip(&step.what, 180)).font(k.text(META)).color(weak(k)).wrap().max_lines(3)),
+                        .gap(space::S2)
+                        .pb(space::S12)
+                        .child(row().gap(space::S8).items_center().child(text(s.ov.d.name_of(&t.actor)).font(k.text(BODY_STRONG)).color(theme::ink()).truncate().shrink()).child(text(s.ov.d.ago(&t.at)).font(k.text(CAPTION.features(TABULAR))).color(theme::ink3())))
+                        .child(text(clip(&step.what, 180)).font(k.text(META)).color(theme::ink2()).wrap().max_lines(3)),
                 ),
         );
     }
@@ -531,12 +623,12 @@ fn moves(s: &App, w: &crate::over::Work, k: &Kit) -> Option<El> {
         r = r.child(Button::new("Send as new").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).help("Sends it again as a fresh request, so it can show up twice if the first one landed").on_press(move |s: &mut App| send_new(s, &id, m)).build(k).key("work-send-new"));
     }
     if let Some(v) = verdict {
-        r = r.child(text(v.to_string()).font(k.text(META)).color(strong(k)).key("work-verdict"));
+        r = r.child(text(v.to_string()).font(k.text(BODY_STRONG)).color(theme::ink()).key("work-verdict"));
     }
     if busy {
-        r = r.child(text("Sending…".to_string()).font(k.text(META)).color(weak(k)));
+        r = r.child(text("Sending…".to_string()).font(k.text(META)).color(theme::ink3()));
     } else if let Some((failed, n)) = note {
-        r = r.child(text(n.clone()).font(k.text(META)).color(if *failed { ui::needs_color(k) } else { base(k) }).wrap().shrink());
+        r = r.child(text(n.clone()).font(k.text(META)).color(if *failed { theme::fail() } else { theme::ink2() }).wrap().shrink());
     }
     Some(r)
 }

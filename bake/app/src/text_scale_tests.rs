@@ -475,9 +475,10 @@ fn now_keeps_its_title_and_notes_when_more_things_need_you_or_the_brief_shows() 
     let mut rt = laid_out_in(1.6, "work", &dir, SMALLEST, Some(LONG_TITLE));
     rt.frame(DT);
     rt.frame(DT);
-    let rail = said(&rt, "Who's working");
+    let side = rect(&rt, "work-side");
     let note = said(&rt, "No checks recorded");
-    assert!(note[0] + note[2] <= rail[0], "the evidence note {note:?} wraps before the rail {rail:?}");
+    let edge = if side[1] > note[1] { side[0] + side[2] } else { side[0] };
+    assert!(note[0] + note[2] <= edge + 0.5, "the proof note {note:?} wraps inside its column, clear of the side column {side:?}");
 }
 
 #[test]

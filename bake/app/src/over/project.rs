@@ -490,12 +490,17 @@ pub fn board(s: &App, cx: &mut Cx<App>, key: &str, _layer: &mut Vec<El>, main_ki
     for (i, title) in LANES.iter().enumerate() {
         let items = &cols[i];
         let asked: &[&crate::over::Need] = if i == 0 { &needs } else { &[] };
+        let open = key.to_string();
         let mut c = col().grow(1.0).w(1.0).min_w(0.0).gap(8.0).child(
             row()
+                .key(format!("board-lane-{i}"))
                 .w_full()
                 .gap(8.0)
                 .items_center()
                 .pb(2.0)
+                .radius(6.0)
+                .hover(k.c.surface_raised_hover)
+                .on_press(move |s: &mut App| crate::over::lanes::open(s, &open, Some(i)))
                 .child(text(title.to_string()).font(k.text(META)).color(if i == 0 { k.c.warning.icon } else { base(&k) }))
                 .child(Badge::new((asked.len() + items.len()).to_string()).variant(BadgeVariant::Subtle).build(&k)),
         );
@@ -516,7 +521,8 @@ pub fn board(s: &App, cx: &mut Cx<App>, key: &str, _layer: &mut Vec<El>, main_ki
         .children(crate::over::decisions::brief_note(s, key, &k))
         .child(since)
         .children(rows_note(s, key, &k))
-        .child(board.mt(8.0))
+        .child(all_work(key, &k).mt(8.0))
+        .child(board)
         .children(crate::over::projects::worktrees(s, key, &k).map(|m| m.mt(8.0)))
         .child(crate::over::earlier::section(s, key, &k).mt(8.0))
         .children(crate::over::earlier::folders(s, key, &k).map(|f| f.mt(8.0)));
@@ -538,6 +544,27 @@ pub fn board(s: &App, cx: &mut Cx<App>, key: &str, _layer: &mut Vec<El>, main_ki
         );
     }
     ui::frame(cx, s, Some(ui::sidebar(s, Some(key), None, &k)), main, None, toolbar(s, key, &k), main_kit)
+}
+
+fn all_work(key: &str, k: &Kit) -> El {
+    let open = key.to_string();
+    row()
+        .w_full()
+        .items_center()
+        .child(ui::spacer())
+        .child(
+            row()
+                .key("board-all-work")
+                .gap(4.0)
+                .items_center()
+                .px(8.0)
+                .py(4.0)
+                .radius(6.0)
+                .hover(k.c.surface_raised_hover)
+                .on_press(move |s: &mut App| crate::over::lanes::open(s, &open, None))
+                .child(text("All work".to_string()).font(k.text(META)).color(base(k)))
+                .child(rune::icon(&icons::CHEVRON_RIGHT, k.text_size(12.0)).color(weak(k))),
+        )
 }
 
 fn pending_composer(s: &App, key: &str, lead: &str, k: &Kit) -> El {
