@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 
 use feed::derive::Target;
-use feed::derive::menubar::{self, Link, MenuBar};
+use feed::derive::menubar::{self, Link, MenuBar, More};
 use rune::{AppHandle, MenuItem, Taskbar, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, WindowHandle};
 
 use crate::App;
@@ -138,15 +138,23 @@ fn show_link(tray: &Tray, link: Link) -> bool {
     }
 }
 
+const WAITING: &str = "● ";
+
 fn tray_items(bar: &MenuBar, link: Link) -> Vec<TrayItem> {
-    let mut items = vec![TrayItem::action("status", link.label()).enabled(false), TrayItem::Separator];
-    for (i, (title, rows)) in bar.sections().into_iter().enumerate() {
-        items.push(TrayItem::action(format!("section-{i}"), title).enabled(false));
-        items.extend(rows.iter().map(|r| TrayItem::action(menubar::item_id(&r.target), r.label.clone())));
+    let mut items = vec![TrayItem::action("status", bar.status(link)).enabled(false), TrayItem::Separator];
+    for (i, section) in bar.sections().into_iter().enumerate() {
+        items.push(TrayItem::action(format!("section-{i}"), section.title).enabled(false));
+        items.extend(section.rows.iter().map(|r| TrayItem::action(menubar::item_id(&r.target), if section.waits_on_you { format!("{WAITING}{}", r.label) } else { r.label.clone() })));
+        items.extend(section.more.map(|m| TrayItem::action(m.id(), m.label())));
+        items.push(TrayItem::Separator);
+    }
+    if !bar.usage.is_empty() {
+        items.push(TrayItem::action("usage", "Usage").enabled(false));
+        items.extend(bar.usage.iter().enumerate().map(|(i, line)| TrayItem::action(format!("usage-{i}"), line.clone()).enabled(false)));
         items.push(TrayItem::Separator);
     }
     items.extend([
-        TrayItem::action("new-session", "New Session"),
+        TrayItem::action("new-session", "New Chat"),
         TrayItem::action("open", "Open Agenthail"),
         TrayItem::action("talk", "Talk to Orchestrator…"),
         TrayItem::action("settings", "Settings…"),
@@ -169,17 +177,29 @@ fn settings_item() -> MenuItem<App> {
 
 fn dock_items(bar: &MenuBar) -> Vec<MenuItem<App>> {
     let mut items = vec![settings_item()];
-    for (i, (title, rows)) in bar.sections().into_iter().enumerate() {
+    for (i, section) in bar.sections().into_iter().enumerate() {
         if i > 0 {
             items.push(MenuItem::separator().dock());
         }
-        items.push(MenuItem::with_action(title, |_: &mut App, _| {}).id(format!("dock-section-{i}")).enabled(false).dock());
-        for r in rows {
+        items.push(MenuItem::with_action(section.title, |_: &mut App, _| {}).id(format!("dock-section-{i}")).enabled(false).dock());
+        for r in section.rows {
             let target = r.target.clone();
             items.push(MenuItem::with_action(r.label.clone(), move |s: &mut App, _| open_target(s, &target)).id(format!("dock-{}", menubar::item_id(&r.target))).dock());
         }
+        if let Some(more) = section.more {
+            items.push(MenuItem::with_action(more.label(), move |s: &mut App, _| open_more(s, more)).id(format!("dock-{}", more.id())).dock());
+        }
     }
     items
+}
+
+fn open_more(s: &mut App, more: More) {
+    front(s);
+    let screen = match more {
+        More::Needs(_) => crate::Screen::Now,
+        More::Working(_) => crate::Screen::Sessions,
+    };
+    crate::ui::window::within(s, crate::ui::window::MAIN, |s| crate::over::go(s, screen));
 }
 
 fn open_target(s: &mut App, target: &Target) {
@@ -212,6 +232,11 @@ fn on_event(app: &AppHandle<App>, event: TrayEvent) {
                     crate::ui::new_session::open(s, prefill, tx);
                 });
             }
+            More::NEEDS_ID | More::WORKING_ID => {
+                let more = if id == More::NEEDS_ID { More::Needs(0) } else { More::Working(0) };
+                app.open();
+                app.update(move |s, _| open_more(s, more));
+            }
             _ => {
                 if let Some(target) = menubar::target_of(&id) {
                     app.open();
@@ -243,7 +268,33 @@ fn icon(art: &[u8]) -> Result<TrayIcon, String> {
 
 #[cfg(test)]
 mod tests {
+    use feed::derive::Target;
     use feed::derive::live::Overview;
+    use feed::derive::menubar::{Link, MenuBar, Row};
+    use rune::TrayItem;
+
+    fn labels(items: &[TrayItem]) -> Vec<(String, bool)> {
+        items
+            .iter()
+            .filter_map(|i| match i {
+                TrayItem::Action { label, enabled, .. } => Some((label.clone(), *enabled)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_tray_menu_leads_with_what_needs_you_then_working_then_usage() {
+        let row = |id: &str| Row { label: id.to_string(), target: Target::Session(id.to_string()) };
+        let bar = MenuBar { needs_you: Some(6), needs: (0..5).map(|i| row(&format!("ask-{i}"))).collect(), working: vec![row("busy")], working_count: 1, recent: Vec::new(), usage: vec!["Claude wk 11% · resets in 3d 0h".into()] };
+        let shown = labels(&super::tray_items(&bar, Link::Connected));
+        let at = |label: &str| shown.iter().position(|(l, _)| l == label).unwrap_or_else(|| panic!("{label} is in {shown:?}"));
+        assert_eq!(shown[0], ("Agenthail · 6 need you · 1 working".to_string(), false));
+        assert!(at("Needs you (6)") < at("● ask-0") && at("● ask-4") < at("1 more…"), "{shown:?}");
+        assert!(at("1 more…") < at("Working") && at("busy") < at("Usage"), "{shown:?}");
+        assert_eq!(shown[at("Claude wk 11% · resets in 3d 0h")].1, false, "usage rows are read-only");
+        assert!(at("Usage") < at("New Chat") && at("New Chat") < at("Quit Agenthail"));
+    }
 
     #[test]
     fn the_menu_says_agenthail_is_down_as_soon_as_the_link_drops() {
