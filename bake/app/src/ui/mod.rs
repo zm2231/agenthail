@@ -1,20 +1,19 @@
 use feed::catalog::{self, Session, State};
-use rune::{Color, Cx, El, Icon, ScrollSpec, Transition, Tx, col, el, icon, row, text, text_input};
-use rune_kit::{Button, ButtonVariant, Kit, KitCx, KitTheme};
+use rune::{Color, Cx, El, ScrollSpec, Transition, Tx, col, el, icon, row, text, text_input};
+use rune_kit::{Button, ButtonSkin, ButtonVariant, Kit, KitCx, KitTheme};
 
 use agenthail_ui::icons;
-use agenthail_ui::theme::{
-    self, BODY, BODY_BOLD, HEADING, LABEL, META, META_BOLD, SPRING, TITLE, accent, accent_deep, attention, done, failed, faint, line, muted, raised, wash,
-};
-use crate::transcript::{self, session_avatar};
+use agenthail_ui::theme::{self, BODY, BODY_STRONG, META, CAPTION, SPRING, TITLE, ink, you, fail, ink3, line, ink2, hover};
+use crate::transcript;
 
 use agenthail_ui::page::Page;
-pub(crate) use agenthail_ui::parts::{chip, keys, label, pill, spacer, state_color, status_mark, tone_color, tone_icon};
-use crate::{App, Bg, Screen, answer_request, pick_work, session_edits, short_path, show_changes, send, session, toggle_pick, open_link};
+pub(crate) use agenthail_ui::parts::{keys, label, spacer, state_color};
+use crate::{App, Bg, answer_request, pick_work, session_edits, short_path, show_changes, send, session, toggle_pick, open_link};
 
 pub mod accounts;
 pub mod attach;
 pub(crate) mod basis;
+pub(crate) mod chat_look;
 pub mod bindings;
 pub(crate) mod background;
 mod chips;
@@ -35,6 +34,7 @@ pub mod limit;
 pub mod new_session;
 pub(crate) mod notice;
 pub mod panel;
+pub(crate) mod panel_decisions;
 pub mod paste;
 pub mod pr_link;
 pub(crate) mod ready;
@@ -54,14 +54,11 @@ use session::*;
 
 use waiting::*;
 
-pub(crate) fn avatar_with_state(name: &str, tone: feed::catalog::Tone, size: f32) -> El {
-    col().size(size, size).child(session_avatar(name, size)).child(status_mark(tone).absolute(size - 9.0, size - 9.0))
-}
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     #[cfg(test)]
     agenthail_ui::rows::built::viewed();
-    let in_session = matches!(s.screen, Screen::Session | Screen::NewSession);
+    let in_session = s.selected().is_some() || matches!(s.route(), Some(agenthail_ui::nav::Route::NewSession { .. }));
     crate::look::frame(cx, in_session, true, |cx, themes| window(s, cx, &themes.chrome, in_session, true))
 }
 
@@ -73,7 +70,7 @@ fn notice_here(s: &App, main: bool) -> Option<&str> {
     if main {
         return s.ov.notice.as_deref();
     }
-    crate::over::window_notice(s, s.selected.as_deref()?)
+    crate::over::window_notice(s, s.selected()?)
 }
 
 fn window(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, in_session: bool, main: bool) -> El {
@@ -81,7 +78,7 @@ fn window(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, in_session: bool, main: 
     let k = cx.kit();
     let c = cx.with_kit(chrome, |cx| cx.kit());
     let mut top = Vec::new();
-    match (notice_here(s, main), s.selected.clone().filter(|_| !main)) {
+    match (notice_here(s, main), s.selected().map(str::to_string).filter(|_| !main)) {
         (Some(n), Some(session)) => top.push(crate::over::ui::session_notice(n, session, &c)),
         (Some(n), None) => top.push(crate::over::ui::notice(n, &c)),
         _ => {}
@@ -104,14 +101,15 @@ fn window(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, in_session: bool, main: 
     tabs::overlays(s, &mut top, &k);
     crate::over::set_overlaid(!top.is_empty());
     let mut layer = Vec::new();
-    let body = match (connect::screen(s, cx, chrome), &s.screen) {
+    let form = matches!(s.route(), Some(agenthail_ui::nav::Route::NewSession { .. }));
+    let body = match (connect::screen(s, cx, chrome), s.selected()) {
         (Some(body), _) => match session::every_refused_reply(s, &k) {
             Some(panel) => col().w_full().h_full().child(panel).child(body),
             None => body,
         },
         (None, _) if !main => session_body(s, cx, chrome, false),
-        (None, Screen::Session) => session_body(s, cx, chrome, true),
-        (None, Screen::NewSession) => new_session_body(s, cx, chrome, &mut layer),
+        (None, Some(_)) => session_body(s, cx, chrome, true),
+        (None, None) if form => new_session_body(s, cx, chrome, &mut layer),
         (None, _) => cx.with_kit(chrome, |cx| crate::over::view(s, cx, &mut layer, &k)),
     };
     layer.extend(top);
@@ -125,14 +123,14 @@ fn window(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, in_session: bool, main: 
 
 fn session_body(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, with_sidebar: bool) -> El {
     let k = cx.kit();
-    let selected = s.selected.as_deref();
+    let selected = s.selected();
     let x = selected.and_then(|id| gone::shown(s, id));
     let project = x.and_then(|x| crate::over::ui::project_for(s, x));
     let screen = session_screen(s, &k);
     let rail = x.map(|x| panel::panel(s, x, &k));
     cx.with_kit(chrome, |cx| {
         let c = cx.kit();
-        let sidebar = with_sidebar.then(|| crate::over::ui::sidebar(s, project.as_deref(), selected, &c));
+        let sidebar = with_sidebar.then(|| crate::shell::sidebar::sidebar(s, project.as_deref(), selected, &c));
         crate::over::ui::frame(cx, s, sidebar, session_page(s, x, screen, &c).detail(rail), &k)
     })
 }
@@ -142,18 +140,14 @@ fn new_session_body(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, layer: &mut Ve
     let page = new_session::page(s, layer, &k);
     cx.with_kit(chrome, |cx| {
         let c = cx.kit();
-        let sidebar = crate::over::ui::sidebar(s, None, None, &c);
+        let sidebar = crate::shell::sidebar::sidebar(s, None, None, &c);
         crate::over::ui::frame(cx, s, Some(sidebar), session_page(s, None, page, &c), &k)
     })
 }
 
 fn session_page(s: &App, x: Option<&Session>, body: El, c: &Kit) -> Page {
-    let mut trailing = row().gap(6.0).items_center().child(crate::over::ui::needs_button(s, c));
-    if x.is_some() {
-        trailing = trailing.child(crate::over::panel::button(s, c));
-    }
-    if let Some(strip) = tabs::strip(s, c, true) {
-        let trailing = trailing.on_layout(|s: &mut App, r: [f32; 4]| tabs::trailing_at(s, r));
+    let trailing = row().gap(6.0).items_center().child(crate::over::ui::needs_button(s, c));
+    if let Some(strip) = tabs::strip(s, c) {
         return Page::new(body).title(crate::over::nav::lead_wide(s, c, strip)).actions(trailing);
     }
     let page = Page { title: None, actions: Some(trailing), body, detail: None };
@@ -163,6 +157,19 @@ fn session_page(s: &App, x: Option<&Session>, body: El, c: &Kit) -> Page {
     let (name, key) = (x.project_name(), x.project_key());
     let title = s.ov.d.session(&x.id).map(|w| s.ov.d.title(w)).unwrap_or_else(|| x.title());
     let crumb = crate::over::ui::crumb(&[(&name, false), (&crate::over::ui::short_title(&title, 40), true)], c);
-    let crumb = if s.ov.d.project(&key).is_some() { row().on_press(move |s: &mut App| crate::over::go(s, Screen::Project(key.clone()))).child(crumb) } else { crumb };
-    page.title(crate::over::nav::lead(s, c, row().gap(14.0).items_center().child(crate::over::ui::avatar(&name, 18.0)).child(crumb)))
+    let crumb = if s.ov.d.project(&key).is_some() { row().on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::project(key.clone()))).child(crumb) } else { crumb };
+    page.title(crate::over::nav::lead(s, c, row().gap(14.0).items_center().child(crate::over::ui::avatar(&name, c)).child(crumb)))
+}
+
+pub fn send_button(button: Button, ready: bool, k: &Kit) -> Button {
+    if ready {
+        return button.variant(ButtonVariant::Submit);
+    }
+    let quiet = ButtonSkin { fill: agenthail_ui::theme::selected(), ink: agenthail_ui::theme::ink3(), icon: agenthail_ui::theme::ink3(), disabled_opacity: 1.0, ..ButtonSkin::for_variant(k, ButtonVariant::Neutral) };
+    button.variant(ButtonVariant::Neutral).skin(quiet).disabled(true)
+}
+
+pub fn quiet_button(button: Button, k: &Kit) -> Button {
+    let skin = ButtonSkin { fill: agenthail_ui::theme::selected(), ring: None, shadows: Vec::new(), sheen: None, ink: agenthail_ui::theme::ink(), icon: agenthail_ui::theme::ink2(), ..ButtonSkin::for_variant(k, ButtonVariant::Neutral) };
+    button.variant(ButtonVariant::Neutral).skin(skin)
 }

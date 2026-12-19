@@ -22,6 +22,15 @@ fn press(rt: &mut Runtime<App>, key: &str) {
     settle(rt);
 }
 
+fn next_need(rt: &mut Runtime<App>) {
+    let button = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.ends_with("need you"))).expect("the toolbar offers what needs you");
+    let (x, y) = (button.rect[0] + button.rect[2] / 2.0, button.rect[1] + button.rect[3] / 2.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(rt);
+}
+
 fn says(rt: &Runtime<App>, words: &str) -> bool {
     rt.elements().iter().any(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.contains(words)))
 }
@@ -35,13 +44,13 @@ fn a_needs_row_for_the_open_session_shows_what_it_wants() {
     let mut rt = asking(&dir);
     assert_eq!(rt.state.ov.needs.iter().map(|n| n.target.clone()).collect::<Vec<_>>(), [crate::over::Target::Session("c".into())]);
     rt.update(|s, _| {
-        crate::over::open_session(s, "c");
+        crate::over::nav::go(s, agenthail_ui::nav::Route::session("c"));
         s.composer.focused = false;
     });
     settle(&mut rt);
     assert!(!says(&rt, "is already open"));
-    press(&mut rt, "need-s:c");
-    assert!(rt.state.screen == Screen::Session && rt.state.selected.as_deref() == Some("c"), "it stays on the session");
+    next_need(&mut rt);
+    assert!(rt.state.selected().is_some() && rt.state.selected() == Some("c"), "it stays on the session");
     assert!(rt.state.composer.focused, "the reply box takes the keyboard");
     assert!(says(&rt, "Charlie three is already open. Wants your answer: Which branch should this land on?"), "it says what the session wants");
 }
@@ -53,10 +62,10 @@ fn a_needs_row_for_another_session_opens_it() {
     }
     let dir = Dir::new("open-other-need");
     let mut rt = asking(&dir);
-    rt.update(|s, _| crate::over::open_session(s, "a"));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("a")));
     settle(&mut rt);
-    press(&mut rt, "need-s:c");
-    assert_eq!(rt.state.selected.as_deref(), Some("c"));
+    next_need(&mut rt);
+    assert_eq!(rt.state.selected(), Some("c"));
     assert!(!says(&rt, "is already open"));
 }
 
@@ -188,7 +197,7 @@ fn nows_need_card_answers_a_form_inline_and_the_list_below_leaves_it_to_the_card
     let id = waiting.id();
     rt.update(|s, _| {
         s.ov.inbox.inbox = Some(feed::decisions::Inbox { decisions: vec![waiting], ..Default::default() });
-        crate::over::go(s, Screen::Now);
+        crate::over::nav::go(s, agenthail_ui::nav::Route::Home);
     });
     settle(&mut rt);
     assert_eq!(rt.state.ov.needs.iter().map(|n| n.target.clone()).collect::<Vec<_>>(), [crate::over::Target::Session("c".into())]);
@@ -338,7 +347,7 @@ fn now_lists_each_ask_once_with_its_decision_actions_on_the_need() {
     let ids = [charlie.id(), alice.id(), loose.id()];
     rt.update(|s, _| {
         s.ov.inbox.inbox = Some(feed::decisions::Inbox { decisions: vec![charlie, alice, loose], read: vec![String::new()], decided: vec![String::new()], ..Default::default() });
-        crate::over::go(s, Screen::Now);
+        crate::over::nav::go(s, agenthail_ui::nav::Route::Home);
     });
     crate::rebuild(&mut rt.state);
     settle(&mut rt);
@@ -384,7 +393,7 @@ fn a_need_acts_on_the_decision_it_shows_and_names_what_a_group_covers() {
     let ids = [parked.id(), ask.id()];
     rt.update(|s, _| {
         s.ov.inbox.inbox = Some(feed::decisions::Inbox { decisions: vec![parked, ask], read: vec![String::new()], decided: vec![String::new()], ..Default::default() });
-        crate::over::go(s, Screen::Now);
+        crate::over::nav::go(s, agenthail_ui::nav::Route::Home);
     });
     crate::rebuild(&mut rt.state);
     settle(&mut rt);

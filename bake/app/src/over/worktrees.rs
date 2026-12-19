@@ -4,7 +4,7 @@ use feed::catalog::Session;
 use feed::wake::Sender;
 
 use agenthail_ui::wake::channel;
-use crate::{App, Screen};
+use crate::App;
 
 type Got = (String, u64, Result<Vec<Session>, String>);
 
@@ -27,8 +27,8 @@ impl Default for Worktrees {
 }
 
 fn wanted(s: &App) -> Option<String> {
-    match &s.screen {
-        Screen::Project(key) => Some(key.clone()),
+    match s.route() {
+        Some(agenthail_ui::nav::Route::Project { key, .. }) => Some(key.clone()),
         _ => None,
     }
 }
@@ -113,13 +113,13 @@ mod tests {
     fn a_failed_read_is_shown_for_its_project_and_dropped_on_leaving_it() {
         let mut s = crate::empty(Overview::default(), false);
         s.client = Some(feed::catalog::Client::new("http://127.0.0.1:9", "t"));
-        s.screen = Screen::Project("p".into());
+        s.nav = agenthail_ui::nav::Nav::new(agenthail_ui::nav::Route::project("p"));
         poll(&mut s);
         assert_eq!(s.worktrees.seq, 1, "opening the project sends one read");
         settle(&mut s);
         assert!(error(&s, "p").is_some_and(|e| !e.is_empty()));
         assert!(error(&s, "q").is_none());
-        s.screen = Screen::Now;
+        s.nav = agenthail_ui::nav::Nav::new(agenthail_ui::nav::Route::Home);
         poll(&mut s);
         assert!(error(&s, "p").is_none() && s.worktrees.asked.is_none());
     }

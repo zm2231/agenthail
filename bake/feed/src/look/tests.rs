@@ -18,8 +18,7 @@ fn reads_the_daemon_view() {
     assert_eq!((look.blur, look.pane_opacity, look.float_opacity), (0.0, 0.0, 0.3));
     assert!(look.glass && look.readable);
     assert_eq!(look.accent, None);
-    assert_eq!(look.role("body", true), Some([0xec as f32 / 255.0, 0xec as f32 / 255.0, 0xee as f32 / 255.0]));
-    assert_eq!(look.role("muted", false), hex("#55565c"));
+    assert_eq!(look.role("body", true), None, "a colour the person left at its default is the app's own");
     assert!(look.translucent(true));
     assert!(!look.translucent(false));
     assert_eq!(view.overrides.get("glass.blur").map(String::as_str), Some("mac"));
@@ -205,7 +204,7 @@ fn sampling_keeps_the_brightest_and_darkest_pixel_of_each_area() {
 
 #[test]
 fn increase_contrast_forces_readability_and_the_stronger_colours() {
-    let view: View = serde_json::from_str(r##"{"rev":"r","values":{"glass.readability":"off","contrast.target":4.5},"colors":{"muted":{"dark":"#a3a3a8","light":"#55565c","increased":{"dark":"#b0b0b4","light":"#4b4c51"}}}}"##).unwrap();
+    let view: View = serde_json::from_str(r##"{"rev":"r","values":{"glass.readability":"off","contrast.target":4.5},"colors":{"muted":{"dark":"#a3a3a8","light":"#55565c","increased":{"dark":"#b0b0b4","light":"#4b4c51"}}},"chosen":{"color.muted":"#a3a3a8/#55565c"}}"##).unwrap();
     assert!(!Look::from_view(&view).readable);
     let look = Look::with_increased_contrast(&view);
     assert!(look.readable);
@@ -215,11 +214,16 @@ fn increase_contrast_forces_readability_and_the_stronger_colours() {
 }
 
 #[test]
-fn roles_on_the_system_accent_are_named() {
-    let view: View = serde_json::from_str(r##"{"colors":{"accent":{"systemAccent":true},"body":{"systemAccent":true},"link":{"systemAccent":true},"muted":{"dark":"#a3a3a8","light":"#55565c"}}}"##).unwrap();
-    let mut roles = Look::from_view(&view).accent_roles;
-    roles.sort();
-    assert_eq!(roles, vec!["body".to_string(), "link".to_string()]);
+fn only_colours_the_person_picked_replace_the_apps_own() {
+    let view: View = serde_json::from_str(r##"{"colors":{"accent":{"systemAccent":true},"body":{"dark":"#ececee","light":"#1d1d1f"},"link":{"systemAccent":true},"working":{"dark":"#7aa7ff","light":"#2459b8"},"done":{"dark":"#4cc38a","light":"#157146"}},
+        "chosen":{"color.body":"default","color.link":"accent","color.working":"#7aa7ff/#2459b8","theme.accent":"system"}}"##).unwrap();
+    let look = Look::from_view(&view);
+    assert_eq!(look.role("working", true), hex("#7aa7ff"), "a picked colour is used");
+    assert_eq!(look.role("body", true), None, "a default is not");
+    assert_eq!(look.role("done", true), None, "a role missing from ui.conf is not");
+    assert_eq!(look.role("link", true), None, "the system accent colours nothing");
+    let chosen: View = serde_json::from_str(r##"{"colors":{"accent":{"dark":"#ff8800","light":"#aa5500"},"link":{"dark":"#ff8800","light":"#aa5500"}},"chosen":{"color.link":"accent","theme.accent":"#ff8800/#aa5500"}}"##).unwrap();
+    assert_eq!(Look::from_view(&chosen).role("link", true), hex("#ff8800"), "a picked accent colours the roles set to it");
 }
 
 #[test]
@@ -235,7 +239,7 @@ fn text_in_the_system_accent_counts_toward_pane_tint() {
 #[test]
 fn every_drawn_text_colour_counts_toward_pane_tint() {
     let quiet: View = serde_json::from_str(r##"{"colors":{"body":{"dark":"#ececee","light":"#1d1d1f"}}}"##).unwrap();
-    let loud: View = serde_json::from_str(r##"{"colors":{"body":{"dark":"#ececee","light":"#1d1d1f"},"error":{"dark":"#b03030","light":"#b3241a"}}}"##).unwrap();
+    let loud: View = serde_json::from_str(r##"{"colors":{"body":{"dark":"#ececee","light":"#1d1d1f"},"error":{"dark":"#b03030","light":"#b3241a"}},"chosen":{"color.error":"#b03030/#b3241a"}}"##).unwrap();
     let ground = hex("#161618").unwrap();
     let a = Look::from_view(&quiet).pane_tint(true, [0.9; 3], [0.5; 3], ground, ground, 1.0, 0.0).0;
     let b = Look::from_view(&loud).pane_tint(true, [0.9; 3], [0.5; 3], ground, ground, 1.0, 0.0).0;

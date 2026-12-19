@@ -68,7 +68,7 @@ fn probe() {
     }
     let mut rt = runtime(app, (1440.0, 900.0));
     rt.update(|s, _| {
-        crate::over::go(s, Screen::Now);
+        crate::over::nav::go(s, agenthail_ui::nav::Route::Home);
         s.ov.now_brief = false;
         crate::over::layout::set_collapsed(s, [false, false, false]);
     });

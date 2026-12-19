@@ -1,30 +1,26 @@
 use time::OffsetDateTime;
 
-use crate::{App, Screen};
+use crate::App;
 
 #[derive(PartialEq)]
 pub struct Outside {
     sessions: *const Vec<feed::catalog::Session>,
-    screen: Screen,
-    selected: Option<String>,
+    nav: agenthail_ui::nav::Nav,
     problem: Option<String>,
     status: String,
     activity_missing: bool,
-    tabs: feed::tabs::Tabs,
-    archived: Option<(String, String, bool, bool, bool)>,
+    closed: bool,
     ready: Vec<String>,
 }
 
 pub fn outside(s: &App) -> Outside {
     Outside {
         sessions: std::sync::Arc::as_ptr(&s.sessions),
-        screen: s.screen.clone(),
-        selected: s.selected.clone(),
+        nav: s.nav.clone(),
         problem: s.link.problem.as_ref().map(|p| p.detail()),
         status: s.status.clone(),
         activity_missing: s.earlier.activity_missing,
-        tabs: s.tabs.tabs.clone(),
-        archived: s.tabs.archived.as_ref().map(|a| (a.id.clone(), a.title.clone(), a.unarchiving, a.failed, a.unsure)),
+        closed: s.tabs.closed.is_some(),
         ready: crate::ui::ready::counted(s),
     }
 }

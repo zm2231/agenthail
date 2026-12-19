@@ -36,7 +36,7 @@ pub fn step(s: &mut App, steps: Option<i32>) {
     };
     let next = fl::text_scale_step(scale, steps);
     crate::look::hold_text_scale(Some(next));
-    let asker = s.selected.clone().filter(|_| s.windows.current() != crate::ui::window::MAIN);
+    let asker = s.selected().map(str::to_string).filter(|_| s.windows.current() != crate::ui::window::MAIN);
     STATE.with_borrow_mut(|st| {
         st.asker = asker;
         st.due = Some((next, Instant::now() + WRITE_AFTER));

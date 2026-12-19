@@ -23,7 +23,7 @@ fn one_changed_row_on_a_now_of_a_hundred_rows() {
     let all: Vec<Session> = (0..ROWS).map(|i| session(&format!("s{i}"), (i % 60) as u64, json!({"name": format!("Session {i}"), "status": if i % 10 == 0 { "busy" } else { "idle" }}))).collect();
     let mut rt = runtime(app(all, &dir), (1440.0, 900.0));
     rt.update(|s, _| {
-        crate::over::go(s, Screen::Now);
+        crate::over::nav::go(s, agenthail_ui::nav::Route::Home);
         s.ov.now_brief = false;
         crate::over::layout::set_collapsed(s, [false, false, false]);
         s.ov.hands_on = (0..6).map(|i| format!("s{}", i * 7 + 1)).collect();

@@ -9,15 +9,22 @@ pub fn step(nav: &mut Nav, facts: &Facts, ev: Event) -> Effects<Effect> {
     let mut fx = Effects::none();
     match ev {
         Event::Go(route) => go(nav, facts, route, &mut fx),
+        Event::Replace(route) => replace(nav, facts, route, &mut fx),
         Event::ProjectRow(key) => go(nav, facts, Route::project(key), &mut fx),
         Event::Back => walk(nav, facts, Walk::Back, &mut fx),
         Event::Forward => walk(nav, facts, Walk::Forward, &mut fx),
         Event::NewTab(route) => new_tab(nav, facts, route, &mut fx),
+        Event::OpenBehind(route) => open_behind(nav, facts, route, &mut fx),
         Event::CloseTab(i) => close_tab(nav, facts, i, &mut fx),
         Event::ActivateTab(i) => activate(nav, facts, i, &mut fx),
         Event::MoveTab(from, to) => move_tab(nav, from, to, &mut fx),
         Event::Link { link, now } => follow(nav, facts, link, now, &mut fx),
-        Event::Rekeyed { from, to } => rekey(nav, &from, &to, &mut fx),
+        Event::Rekeyed { from, to } => {
+            if from != to {
+                remap(nav, |r| r.rekey(&from, &to), |w| w.rekey(&from, &to), &mut fx);
+            }
+        }
+        Event::LedgerMoved { from, to } => remap(nav, |r| r.move_ledger(&from, &to), |_| {}, &mut fx),
         Event::Catalog => catalog(nav, facts, &mut fx),
         Event::Due { attempt, now } => due(nav, attempt, now, &mut fx),
     }
@@ -89,6 +96,18 @@ fn go(nav: &mut Nav, facts: &Facts, to: Route, fx: &mut Effects<Effect>) {
     fx.push(Effect::Persist);
 }
 
+fn replace(nav: &mut Nav, facts: &Facts, to: Route, fx: &mut Effects<Effect>) {
+    let tab = &mut nav.tabs[nav.active];
+    if shown(tab) == Some(&to) {
+        return;
+    }
+    let before = tab.route().cloned();
+    let (_, back, fwd) = take(tab);
+    *tab = arrive_at(to, back, fwd, facts);
+    switch(before.as_ref(), tab.route(), facts, fx);
+    fx.push(Effect::Persist);
+}
+
 #[derive(Clone, Copy)]
 enum Walk {
     Back,
@@ -121,8 +140,18 @@ fn walk(nav: &mut Nav, facts: &Facts, way: Walk, fx: &mut Effects<Effect>) {
 fn new_tab(nav: &mut Nav, facts: &Facts, route: Route, fx: &mut Effects<Effect>) {
     let before = nav.route().cloned();
     nav.tabs.push(arrive_at(route, Vec::new(), Vec::new(), facts));
+    let id = nav.push_id();
+    nav.ids.push(id);
     nav.active = nav.tabs.len() - 1;
     switch(before.as_ref(), nav.route(), facts, fx);
+    fx.push(Effect::Persist);
+}
+
+fn open_behind(nav: &mut Nav, facts: &Facts, route: Route, fx: &mut Effects<Effect>) {
+    let at = nav.active + 1;
+    nav.tabs.insert(at, arrive_at(route, Vec::new(), Vec::new(), facts));
+    let id = nav.push_id();
+    nav.ids.insert(at, id);
     fx.push(Effect::Persist);
 }
 
@@ -133,8 +162,10 @@ fn close_tab(nav: &mut Nav, facts: &Facts, i: usize, fx: &mut Effects<Effect>) {
     let before = nav.route().cloned();
     if nav.tabs.len() == 1 {
         nav.tabs[0] = State::showing(Route::Home);
+        nav.ids[0] = nav.push_id();
     } else {
         nav.tabs.remove(i);
+        nav.ids.remove(i);
         if i < nav.active || nav.active == nav.tabs.len() {
             nav.active -= 1;
         }
@@ -160,6 +191,8 @@ fn move_tab(nav: &mut Nav, from: usize, to: usize, fx: &mut Effects<Effect>) {
     }
     let tab = nav.tabs.remove(from);
     nav.tabs.insert(to, tab);
+    let id = nav.ids.remove(from);
+    nav.ids.insert(to, id);
     let a = nav.active;
     nav.active = if a == from {
         to
@@ -214,25 +247,18 @@ fn select_panel(want: &Want, route: &Route, fx: &mut Effects<Effect>) {
     }
 }
 
-fn rekey(nav: &mut Nav, from: &str, to: &str, fx: &mut Effects<Effect>) {
-    if from == to {
-        return;
-    }
+fn remap(nav: &mut Nav, route: impl Fn(&mut Route), want: impl Fn(&mut Want), fx: &mut Effects<Effect>) {
     let before = nav.tabs.clone();
     for tab in &mut nav.tabs {
         match tab {
-            State::Showing { route, back, fwd } | State::Gone { route, back, fwd, .. } => {
-                route.rekey(from, to);
-                back.iter_mut().chain(fwd.iter_mut()).for_each(|r| r.rekey(from, to));
-                tidy(Some(route), back, fwd);
+            State::Showing { route: here, back, fwd } | State::Gone { route: here, back, fwd, .. } => {
+                route(here);
+                back.iter_mut().chain(fwd.iter_mut()).for_each(&route);
+                tidy(Some(here), back, fwd);
             }
-            State::Resolving { want, back, fwd, .. } => {
-                if let Want::Session { reference, .. } = want
-                    && reference == from
-                {
-                    *reference = to.to_string();
-                }
-                back.iter_mut().chain(fwd.iter_mut()).for_each(|r| r.rekey(from, to));
+            State::Resolving { want: wanted, back, fwd, .. } => {
+                want(wanted);
+                back.iter_mut().chain(fwd.iter_mut()).for_each(&route);
                 tidy(None, back, fwd);
             }
         }

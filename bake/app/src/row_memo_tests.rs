@@ -76,7 +76,7 @@ fn a_session_change_rebuilds_only_its_sidebar_row() {
     }
     let dir = Dir::new("rows-sidebar");
     let mut rt = runtime(app(three(), &dir), SIZE);
-    rt.update(|s, _| crate::over::go(s, Screen::Project("p1".into())));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::project("p1")));
     settle(&mut rt);
     for id in ["s-a", "s-b", "s-c"] {
         shown(&rt, id);
@@ -85,7 +85,7 @@ fn a_session_change_rebuilds_only_its_sidebar_row() {
     assert_eq!(snapshot_rebuilt(&mut rt, 3, "s-", with("b", json!({"name": "Bravo renamed"}))), ["s-b"], "a new title");
     assert_eq!(snapshot_rebuilt(&mut rt, 4, "s-", with("b", json!({"name": "Bravo renamed", "status": "busy"}))), ["s-b"], "busy");
     assert_eq!(snapshot_rebuilt(&mut rt, 5, "s-", with("b", json!({"name": "Bravo renamed", "status": "busy", "display": {"label": "Waiting on you"}}))), ["s-b"], "waiting");
-    assert_eq!(rebuilt(&mut rt, "s-", |s| crate::over::open_session(s, "c")), ["s-c"], "selection draws on the opened row only");
+    assert_eq!(rebuilt(&mut rt, "s-", |s| crate::over::nav::go(s, agenthail_ui::nav::Route::session("c"))), ["s-c"], "selection draws on the opened row only");
     assert_eq!(rebuilt(&mut rt, "s-", |_| crate::look::hold_text_scale(Some(1.2))), ["s-a", "s-b", "s-c"], "a new text size redraws every row");
 }
 
@@ -96,7 +96,7 @@ fn a_project_change_rebuilds_only_its_sidebar_project_row() {
     }
     let dir = Dir::new("rows-projects");
     let mut rt = runtime(app(three(), &dir), SIZE);
-    rt.update(|s, _| crate::over::go(s, Screen::Sessions));
+    rt.update(|s, _| crate::over::nav::go(s, crate::over::sessions::route()));
     settle(&mut rt);
     shown(&rt, "p-p1");
     assert_eq!(rebuilt(&mut rt, "p-", |_| {}), Vec::<String>::new(), "nothing changed");
@@ -114,7 +114,7 @@ fn a_session_change_rebuilds_only_its_row_in_the_sessions_list() {
     let dir = Dir::new("rows-list");
     let mut rt = runtime(app(three(), &dir), SIZE);
     rt.update(|s, _| {
-        crate::over::go(s, Screen::Sessions);
+        crate::over::nav::go(s, crate::over::sessions::route());
         let view = serde_json::from_value(json!({
             "projects": [{"id": "p1", "name": "Alpha", "counts": {"families": 3, "sessions": 3}, "collapsedFamilyIds": ["a", "b", "c"]}],
             "families": [{"id": "a", "rootId": "a", "projectId": "p1", "members": [{"id": "a"}]}, {"id": "b", "rootId": "b", "projectId": "p1", "members": [{"id": "b"}]}, {"id": "c", "rootId": "c", "projectId": "p1", "members": [{"id": "c"}]}],
@@ -138,7 +138,7 @@ fn a_session_change_rebuilds_only_its_row_in_the_sessions_list() {
 
 fn now_with(rt: &mut Runtime<App>) {
     rt.update(|s, _| {
-        crate::over::go(s, Screen::Now);
+        crate::over::nav::go(s, agenthail_ui::nav::Route::Home);
         s.ov.now_brief = false;
         crate::over::layout::set_collapsed(s, [false, false, false]);
         for id in ["c", "d", "e"] {
@@ -242,30 +242,29 @@ fn board(dir: &Dir) -> Runtime<App> {
     app.status = "fixtures".into();
     let mut rt = runtime(app, SIZE);
     rt.update(|s, _| {
-        s.ov.boards.insert("p1".into(), true);
-        crate::over::go(s, Screen::Project("p1".into()));
+        crate::over::nav::go(s, agenthail_ui::nav::Route::project("p1"));
     });
     settle(&mut rt);
     rt
 }
 
 #[test]
-fn a_work_change_rebuilds_only_its_board_card() {
-    if !isolated("rows_memo::a_work_change_rebuilds_only_its_board_card") {
+fn a_work_change_rebuilds_only_its_overview_row() {
+    if !isolated("rows_memo::a_work_change_rebuilds_only_its_overview_row") {
         return;
     }
     let dir = Dir::new("rows-board");
     let mut rt = board(&dir);
     let card = |rt: &Runtime<App>, id: &str| {
         let w = rt.state.ov.d.work.values().find(|w| w.id == id).unwrap();
-        format!("w-{}-{}", w.ledger_key(), w.id)
+        format!("work-row-{}-{}", w.ledger_key(), w.id)
     };
     for id in ["W1", "W2", "W3"] {
         shown(&rt, &card(&rt, id));
     }
-    assert_eq!(rebuilt(&mut rt, "w-", |_| {}), Vec::<String>::new(), "nothing changed");
-    assert_eq!(rebuilt(&mut rt, "w-", |s| work(s, "W2").text = "Check the import again".into()), [card(&rt, "W2")], "its text");
-    assert_eq!(rebuilt(&mut rt, "w-", |s| work(s, "W1").phase = "review".into()), [card(&rt, "W1")], "its step");
+    assert_eq!(rebuilt(&mut rt, "work-row-", |_| {}), Vec::<String>::new(), "nothing changed");
+    assert_eq!(rebuilt(&mut rt, "work-row-", |s| work(s, "W2").text = "Check the import again".into()), [card(&rt, "W2")], "its text");
+    assert_eq!(rebuilt(&mut rt, "work-row-", |s| work(s, "W1").phase = "review".into()), [card(&rt, "W1")], "its step");
 }
 
 fn asking(id: &str, minute: u64) -> Session {
@@ -281,7 +280,7 @@ fn a_need_arriving_above_the_focused_one_builds_only_its_row() {
     let three = || vec![asking("a", 20), asking("b", 30), asking("c", 40)];
     let mut rt = runtime(app(three(), &dir), SIZE);
     rt.update(|s, _| {
-        crate::over::go(s, Screen::Now);
+        crate::over::nav::go(s, agenthail_ui::nav::Route::Home);
         s.ov.now_brief = false;
         crate::over::layout::set_collapsed(s, [false, false, false]);
         s.ov.need_ix = 1;

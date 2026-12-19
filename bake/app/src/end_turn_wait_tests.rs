@@ -19,7 +19,7 @@ fn card_after(reply: &str) -> Runtime<App> {
     ]))
     .unwrap();
     rt.update(|s, _| {
-        crate::over::open_session(s, "a");
+        crate::over::nav::go(s, agenthail_ui::nav::Route::session("a"));
         if let Some(pane) = s.panes.get_mut("a") {
             pane.transcript.prepend(items);
             let mut counter = 0;

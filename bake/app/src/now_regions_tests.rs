@@ -193,7 +193,7 @@ fn a_session_crossing_into_idle_within_the_minute_shows_as_a_fresh_build_would()
     send(&rt, overview("2026-11-27T10:00:20Z", sessions.clone(), &mut sent, false));
     rt.frame(DT);
     rt.update(|s, _| {
-        crate::over::go(s, Screen::Sessions);
+        crate::over::nav::go(s, crate::over::sessions::route());
         let view = serde_json::from_value(json!({
             "projects": [{"id": "p1", "name": "Alpha", "counts": {"families": 1, "sessions": 1}, "collapsedFamilyIds": ["a"]}],
             "families": [{"id": "a", "rootId": "a", "projectId": "p1", "members": [{"id": "a"}]}],
@@ -211,8 +211,7 @@ fn a_session_crossing_into_idle_within_the_minute_shows_as_a_fresh_build_would()
     assert_eq!(built::views(), views, "a refresh later in the same minute skips the view");
     matches_fresh(&mut rt, "three hours since the session's turn, passed within the minute");
     let done = |rt: &Runtime<App>| {
-        let mark = rt.elements().into_iter().find(|e| e.path.ends_with("srow-a/#0/#1")).expect("the row's status mark");
-        mark.fill.g > 0.9 && mark.fill.r < 0.1
+        rt.elements().into_iter().any(|e| !e.exiting && e.path.contains("srow-a") && e.text.as_deref().is_some_and(|t| t.starts_with("done ")))
     };
     assert!(done(&rt), "within the minute the row still shows the session done, as of the shown minute");
     send(&rt, overview("2026-11-27T10:01:05Z", people_done(), &mut sent, false));
@@ -281,7 +280,7 @@ fn leaving_now_marks_the_moment_it_was_left() {
     let before = time::OffsetDateTime::now_utc().replace_nanosecond(0).unwrap();
     rt.update(|s, _| {
         let fixtures = s.fixtures.take();
-        crate::over::go(s, Screen::Sessions);
+        crate::over::nav::go(s, crate::over::sessions::route());
         s.fixtures = fixtures;
     });
     let looked = rt.state.ov.looked_now.clone().expect("leaving Now records a look");
@@ -305,7 +304,7 @@ fn a_clock_set_back_turns_the_minute_and_marks_looks_by_the_wall() {
         assert!(s.now < ahead, "the app clock follows the clock back");
         assert_eq!(Some(s.now), crate::quiet::shown_minute(s), "the app clock sits on the minute ages and states read, so a session header and its list row agree");
         s.ov.d.now = ahead;
-        crate::over::go(s, Screen::Sessions);
+        crate::over::nav::go(s, crate::over::sessions::route());
         s.fixtures = fixtures;
     });
     let looked = feed::catalog::parse_time(rt.state.ov.looked_now.as_deref().expect("leaving Now records a look")).unwrap();
@@ -397,5 +396,5 @@ fn catch_me_up_shows_the_leads_reply_once_its_turn_ends_and_opens_the_conversati
     rt.pointer_down(x0, y0);
     rt.pointer_up(x0, y0);
     rt.frame(DT);
-    assert!(rt.state.screen == Screen::Session && rt.state.selected.as_deref() == Some("a"), "Open conversation opens the lead");
+    assert!(rt.state.selected().is_some() && rt.state.selected() == Some("a"), "Open conversation opens the lead");
 }

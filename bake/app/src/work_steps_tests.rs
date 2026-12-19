@@ -8,7 +8,7 @@ fn holding(dir: &Dir, item: serde_json::Value) -> Runtime<App> {
     let held = json!({"heldWork": [{"itemId": id, "projectKey": "p1", "state": item["state"]}]});
     let mut rt = runtime(app(vec![session("a", 0, held)], dir), SIZE);
     rt.update(|s, _| {
-        crate::over::open_session(s, "a");
+        crate::over::nav::go(s, agenthail_ui::nav::Route::session("a"));
         crate::load_pane(s, "a");
     });
     rt.settle_all();
@@ -130,7 +130,7 @@ fn renamed(dir: &Dir, item_labels: Option<serde_json::Value>) -> Runtime<App> {
     app.status = "fixtures".into();
     let mut rt = runtime(app, SIZE);
     rt.update(|s, _| {
-        crate::over::open_session(s, "a");
+        crate::over::nav::go(s, agenthail_ui::nav::Route::session("a"));
         crate::load_pane(s, "a");
     });
     rt.settle_all();

@@ -32,13 +32,13 @@ impl Page {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TypeScale {
+    pub caption: TextStyle,
     pub meta: TextStyle,
-    pub meta_bold: TextStyle,
     pub body: TextStyle,
-    pub body_bold: TextStyle,
-    pub label: TextStyle,
+    pub body_strong: TextStyle,
     pub title: TextStyle,
-    pub heading: TextStyle,
+    pub page: TextStyle,
+    pub read: TextStyle,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -52,13 +52,13 @@ pub struct Metrics {
 impl Metrics {
     pub const DESKTOP: Metrics = Metrics {
         ty: TypeScale {
-            meta: TextStyle::new(12.0, 450.0),
-            meta_bold: TextStyle::new(12.0, 600.0),
-            body: TextStyle::new(13.5, 420.0),
-            body_bold: TextStyle::new(13.5, 600.0),
-            label: TextStyle::new(10.5, 680.0),
-            title: TextStyle::new(15.0, 650.0),
-            heading: TextStyle::new(22.0, 680.0),
+            caption: TextStyle::new(11.0, 500.0).lh(14.0),
+            meta: TextStyle::new(12.0, 450.0).lh(16.0),
+            body: TextStyle::new(13.5, 430.0).lh(19.0),
+            body_strong: TextStyle::new(13.5, 600.0).lh(19.0),
+            title: TextStyle::new(15.0, 620.0).lh(20.0),
+            page: TextStyle::new(22.0, 650.0).lh(28.0).tracking(-0.22),
+            read: TextStyle::new(14.5, 420.0).lh(22.0),
         },
         column_max: 780.0,
         centre_min: 640.0,

@@ -6,7 +6,7 @@ use feed::listing::{Listing, Page, RECENT, Request, SCOPES};
 use feed::wake::Sender;
 use feed::watch::Removal;
 
-use crate::{App, Screen};
+use crate::App;
 use agenthail_ui::wake::channel;
 
 const SETTLE: Duration = Duration::from_millis(300);
@@ -266,7 +266,7 @@ pub fn poll(s: &mut App) -> bool {
         }
         take(s, read, request, got);
     }
-    let visible = matches!(s.screen, Screen::Sessions);
+    let visible = matches!(s.route(), Some(agenthail_ui::nav::Route::Sessions { .. }));
     s.ov.list.visible = visible;
     if !visible || s.client.is_none() {
         return changed;

@@ -11,7 +11,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit};
 use agenthail_ui::wake::channel;
 use super::spacer;
 use agenthail_ui::icons;
-use agenthail_ui::theme::{self, BODY_BOLD, LABEL, META, TITLE, attention, failed, faint, muted};
+use agenthail_ui::theme::{self, BODY_STRONG, META, TITLE, you, fail, ink3, ink2};
 use crate::{App, session};
 
 pub enum Done {
@@ -196,10 +196,10 @@ pub(crate) fn card(s: &App, x: &Session, stop: &Stop, k: &Kit) -> El {
         .grow(1.0)
         .min_w(0.0)
         .gap(8.0)
-        .child(text("USAGE LIMIT").font(k.text(LABEL)).color(attention()))
-        .child(text(stop.label.clone()).font(k.text(TITLE)).color(theme::text()).wrap());
+        .child(text("Usage limit").font(k.text(BODY_STRONG)).color(you()))
+        .child(text(stop.label.clone()).font(k.text(TITLE)).color(theme::ink()).wrap());
     if !x.display.detail.is_empty() && x.display.detail != stop.label {
-        body = body.child(text(x.display.detail.clone()).font(k.text(META)).color(muted()).wrap());
+        body = body.child(text(x.display.detail.clone()).font(k.text(META)).color(ink2()).wrap());
     }
     if stop.held && !x.read_only {
         let mut actions = row().gap(8.0).pt(4.0).items_center().flex_wrap();
@@ -226,7 +226,7 @@ pub(crate) fn card(s: &App, x: &Session, stop: &Stop, k: &Kit) -> El {
         body = body.child(actions);
     }
     if let Some((note, bad, _)) = s.limits.note.get(&x.id).filter(|n| n.2 == stop.since) {
-        body = body.child(text(note.clone()).font(k.text(META)).color(if *bad { failed() } else { muted() }).wrap());
+        body = body.child(text(note.clone()).font(k.text(META)).color(if *bad { fail() } else { ink2() }).wrap());
     }
     let card_el = row()
         .key("limit-card")
@@ -237,18 +237,18 @@ pub(crate) fn card(s: &App, x: &Session, stop: &Stop, k: &Kit) -> El {
         .px(18.0)
         .py(16.0)
         .radius(16.0)
-        .linear_gradient(135.0, [(0.0, attention().alpha(0.14)), (1.0, attention().alpha(0.03))])
-        .border_gradient(1.0, attention().alpha(0.5), attention().alpha(0.12))
-        .child(col().size(34.0, 34.0).radius(10.0).items_center().justify_center().fill(attention().alpha(0.18)).child(icon(&icons::GAUGE, k.text_size(17.0)).color(attention())))
+        .linear_gradient(135.0, [(0.0, you().alpha(0.14)), (1.0, you().alpha(0.03))])
+        .border_gradient(1.0, you().alpha(0.5), you().alpha(0.12))
+        .child(col().size(34.0, 34.0).radius(10.0).items_center().justify_center().fill(you().alpha(0.18)).child(icon(&icons::GAUGE, k.text_size(17.0)).color(you())))
         .child(body);
     col().w_full().items_center().px(32.0).pb(12.0).child(card_el)
 }
 
 fn target_row(id: &str, since: &str, t: &Target, busy: bool, k: &Kit) -> El {
     let usable = !t.full && !busy;
-    let mut name = row().gap(8.0).items_center().child(text(t.name.clone()).font(k.text(BODY_BOLD)).color(if usable { theme::text() } else { faint() }).truncate());
+    let mut name = row().gap(8.0).items_center().child(text(t.name.clone()).font(k.text(BODY_STRONG)).color(if usable { theme::ink() } else { ink3() }).truncate());
     if t.offered {
-        name = name.child(row().px(7.0).py(2.0).radius(6.0).fill(attention().alpha(0.2)).child(text("Suggested").font(k.text(META)).color(attention())));
+        name = name.child(row().px(7.0).py(2.0).radius(6.0).fill(you().alpha(0.2)).child(text("Suggested").font(k.text(META)).color(you())));
     }
     let detail = if t.full { Some("Out of usage".to_string()) } else { t.detail.clone() };
     let mut r = row()
@@ -259,13 +259,13 @@ fn target_row(id: &str, since: &str, t: &Target, busy: bool, k: &Kit) -> El {
         .px(12.0)
         .py(9.0)
         .radius(10.0)
-        .fill(agenthail_ui::theme::ink(0.04))
-        .border(1.0, agenthail_ui::theme::ink(0.08))
-        .child(col().grow(1.0).min_w(0.0).gap(2.0).child(name).children(detail.map(|d| text(d).font(k.text(META)).color(muted()).truncate())));
+        .fill(agenthail_ui::theme::tone(0.04))
+        .border(1.0, agenthail_ui::theme::tone(0.08))
+        .child(col().grow(1.0).min_w(0.0).gap(2.0).child(name).children(detail.map(|d| text(d).font(k.text(META)).color(ink2()).truncate())));
     if usable {
         let (id, since, account, name) = (id.to_string(), since.to_string(), t.account.clone(), t.name.clone());
-        r = r.hover(agenthail_ui::theme::ink(0.09)).on_press(move |s: &mut App| switch(s, &id, &since, account.clone(), name.clone()));
-        r = r.child(icon(&icons::ARROW_RIGHT, k.text_size(13.0)).color(faint()));
+        r = r.hover(agenthail_ui::theme::tone(0.09)).on_press(move |s: &mut App| switch(s, &id, &since, account.clone(), name.clone()));
+        r = r.child(icon(&icons::ARROW_RIGHT, k.text_size(13.0)).color(ink3()));
     } else {
         r = r.opacity(0.6);
     }
@@ -278,19 +278,19 @@ fn picker(s: &App, id: &str, since: &str, layer: &mut Vec<El>, k: &Kit) {
     let mut body = col().w_full().gap(6.0).px(16.0).pb(16.0);
     let mut now_on = None;
     match s.limits.accounts.get(id) {
-        None if s.client.is_some() => body = body.child(text("Reading the accounts of its proxy…").font(k.text(META)).color(muted())),
+        None if s.client.is_some() => body = body.child(text("Reading the accounts of its proxy…").font(k.text(META)).color(ink2())),
         None => {}
-        Some(Err(error)) => body = body.child(text(format!("Couldn't read the accounts: {error}")).font(k.text(META)).color(failed()).wrap()),
+        Some(Err(error)) => body = body.child(text(format!("Couldn't read the accounts: {error}")).font(k.text(META)).color(fail()).wrap()),
         Some(Ok(settings)) => match &settings.account {
             None => {
                 let why = settings.unavailable.get("account").cloned().unwrap_or_else(|| "it doesn't run through an account proxy".into());
-                body = body.child(text(format!("This session can't switch accounts: {why}")).font(k.text(META)).color(muted()).wrap());
+                body = body.child(text(format!("This session can't switch accounts: {why}")).font(k.text(META)).color(ink2()).wrap());
             }
             Some(account) => {
                 let offer = x.limit(s.now).and_then(|stop| stop.offer);
                 let list = targets(&Stop { label: String::new(), waiting: true, held: true, offer, since: since.to_string() }, account);
                 if list.is_empty() {
-                    body = body.child(text("Its proxy has no other account.").font(k.text(META)).color(muted()).wrap());
+                    body = body.child(text("Its proxy has no other account.").font(k.text(META)).color(ink2()).wrap());
                 }
                 body = body.children(list.iter().map(|t| target_row(id, since, t, busy, k)));
                 now_on = Some(account.current.label.clone()).filter(|l| !l.is_empty());
@@ -298,12 +298,12 @@ fn picker(s: &App, id: &str, since: &str, layer: &mut Vec<El>, k: &Kit) {
         },
     }
     if let Some(error) = s.limits.refresh_error.get(id) {
-        body = body.child(text(format!("Couldn't refresh the accounts, so this list may be out of date: {error}")).font(k.text(META)).color(failed()).wrap());
+        body = body.child(text(format!("Couldn't refresh the accounts, so this list may be out of date: {error}")).font(k.text(META)).color(fail()).wrap());
     } else if s.limits.reading.contains_key(id) && s.limits.accounts.contains_key(id) {
-        body = body.child(text("Checking for changes…").font(k.text(META)).color(faint()));
+        body = body.child(text("Checking for changes…").font(k.text(META)).color(ink3()));
     }
     if let Some(label) = now_on {
-        body = body.child(text(format!("Now under {label}")).font(k.text(META)).color(faint()).pt(4.0));
+        body = body.child(text(format!("Now under {label}")).font(k.text(META)).color(ink3()).pt(4.0));
     }
     body = body.child(row().w_full().pt(6.0).child(el().grow(1.0)).child(Button::new("Cancel").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(|s: &mut App| s.limits.picking = None).build(k).key("limit-pick-cancel")));
     Dialog::new("limit-pick", format!("Switch {} to another account", x.title()))

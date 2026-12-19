@@ -7,8 +7,8 @@ use feed::activity::{Ready, ready_label};
 use feed::wake::Sender;
 use rune::{El, row, text};
 
-use agenthail_ui::theme::{META_BOLD, accent};
-use crate::{App, Screen};
+use agenthail_ui::theme::{CAPTION, ink};
+use crate::App;
 use agenthail_ui::wake::channel;
 
 pub const RETRY: Duration = Duration::from_secs(10);
@@ -42,9 +42,9 @@ pub fn led_by<'a>(s: &'a App, session: &str) -> Option<&'a crate::over::Project>
 }
 
 fn wanted(s: &App) -> Option<String> {
-    let lead = match &s.screen {
-        Screen::Session => s.selected.clone()?,
-        Screen::Project(key) => s.ov.d.project(key)?.lead.clone()?,
+    let lead = match s.route() {
+        Some(agenthail_ui::nav::Route::Session { id }) => id.clone(),
+        Some(agenthail_ui::nav::Route::Project { key, .. }) => s.ov.d.project(key)?.lead.clone()?,
         _ => return None,
     };
     led_by(s, &lead).map(|p| p.key.clone())
@@ -162,13 +162,12 @@ pub fn link(s: &App, project: &str, k: &Kit) -> Option<El> {
             .px(8.0)
             .py(3.0)
             .radius(6.0)
-            .hover(agenthail_ui::theme::ink(0.06))
+            .hover(agenthail_ui::theme::tone(0.06))
             .help("Open this project's work list".to_string())
             .on_press(move |s: &mut App| {
-                crate::over::nav::set_board(s, &key, true);
-                crate::over::go(s, Screen::Project(key.clone()));
+                crate::over::nav::send(s, agenthail_ui::nav::Event::ProjectRow(key.clone()));
             })
-            .child(text(label).font(k.text(META_BOLD)).color(accent())),
+            .child(text(label).font(k.text(CAPTION)).color(ink())),
     )
 }
 

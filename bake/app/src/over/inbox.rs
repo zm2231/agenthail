@@ -107,12 +107,15 @@ pub struct State {
     words: HashMap<String, (Decision, String, String)>,
     refused: std::collections::VecDeque<(Decision, String, String)>,
     hurried: Hurried,
+    pub menu: Option<String>,
+    pub shown: crate::over::decisions_page::Shown,
+    pub settled_log: crate::over::decisions_page::Answered,
 }
 
 impl Default for State {
     fn default() -> Self {
         let (tx, rx) = channel();
-        State { tx, rx, inbox: None, commenting: HashMap::new(), acting: HashSet::new(), unconfirmed: HashSet::new(), unconfirmed_at: HashMap::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, read_here: None, decided: HashMap::new(), permissions: HashMap::new(), review_old: HashMap::new(), note: None, daemon: None, fresh: Fresh::default(), reading: Reading::default(), rev: None, ask: None, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), covers: HashMap::new(), moved: HashMap::new(), words: HashMap::new(), refused: Default::default(), hurried: Hurried::default() }
+        State { tx, rx, inbox: None, commenting: HashMap::new(), acting: HashSet::new(), unconfirmed: HashSet::new(), unconfirmed_at: HashMap::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, read_here: None, decided: HashMap::new(), permissions: HashMap::new(), review_old: HashMap::new(), note: None, daemon: None, fresh: Fresh::default(), reading: Reading::default(), rev: None, ask: None, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), covers: HashMap::new(), moved: HashMap::new(), words: HashMap::new(), refused: Default::default(), hurried: Hurried::default(), menu: None, shown: Default::default(), settled_log: Default::default() }
     }
 }
 
@@ -343,6 +346,9 @@ fn drain_done(s: &mut crate::App) -> bool {
                             }
                         }
                         if let Some(inbox) = st.inbox.as_mut().filter(|_| outcome != COMMENTED) {
+                            if let Some(d) = inbox.decisions.iter().find(|d| d.id() == id) {
+                                st.settled_log.note(&s.ov.d, d, &outcome);
+                            }
                             inbox.settled(&id, answered.as_deref(), &covered, &shown);
                         }
                     }
@@ -374,7 +380,7 @@ fn drain_done(s: &mut crate::App) -> bool {
                 if settled {
                     s.ov.live.touch();
                 }
-                if let Some(key) = back.as_ref().filter(|key| !decided.is_empty() && s.screen == crate::Screen::Work((*key).clone())) {
+                if let Some(key) = back.as_ref().filter(|key| !decided.is_empty() && s.route() == Some(&agenthail_ui::nav::Route::Work { key: (*key).clone() })) {
                     let who = s.ov.d.work.get(key).and_then(|w| w.assignee.clone()).map(|a| s.ov.d.name_of(&a));
                     let said = who.map_or_else(|| outcome.clone(), |who| format!("{outcome} for {who}"));
                     crate::over::advance(s, &decided, said);
@@ -454,6 +460,7 @@ fn drain_done(s: &mut crate::App) -> bool {
             }
         }
     }
+    changed |= crate::over::decision_card::forget_gone_menu(s);
     if s.ov.inbox.note.is_none()
         && let Some((decision, title, words)) = s.ov.inbox.refused.pop_front()
     {
@@ -919,6 +926,6 @@ pub fn ask_brief(s: &mut crate::App, project: &str) {
 }
 
 fn shown_review(s: &crate::App) -> Option<WorkKey> {
-    let crate::Screen::Work(key) = &s.screen else { return None };
+    let Some(agenthail_ui::nav::Route::Work { key }) = s.route() else { return None };
     crate::over::listed_review(s, key).map(|_| key.clone())
 }

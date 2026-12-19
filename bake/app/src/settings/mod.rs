@@ -754,7 +754,7 @@ fn window(s: &Prefs, cx: &mut Cx<Prefs>) -> El {
     let body = col()
         .w_full()
         .h_full()
-        .child(el().absolute(0.0, 0.0).w_full().h_full().fill(theme::card_deep()))
+        .child(el().absolute(0.0, 0.0).w_full().h_full().fill(theme::ground()))
         .child(tab_strip::strip(tabs.build(&k), &k))
         .children(unfollowed(s, &k))
         .child(parts::scroll(page));

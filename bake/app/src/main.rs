@@ -8,11 +8,13 @@ mod instance;
 mod kept;
 mod link;
 mod look;
+mod marks;
 mod menubar;
 mod notify;
 mod over;
 mod quiet;
 mod settings;
+mod shell;
 mod trace;
 mod transcript;
 mod ui;
@@ -91,18 +93,6 @@ pub type Tab = String;
 
 const OVERVIEW_FAILED: &str = "Couldn't refresh the overview: ";
 
-#[derive(Clone, PartialEq)]
-pub enum Screen {
-    Now,
-    Session,
-    NewSession,
-    Project(String),
-    Work(WorkKey),
-    Sessions,
-    Extensions,
-    Extension(String),
-}
-
 pub struct Fixtures {
     dir: String,
     streams: HashMap<String, String>,
@@ -112,8 +102,8 @@ pub struct Fixtures {
 pub struct App {
     pub sessions: std::sync::Arc<Vec<Session>>,
     pub now: OffsetDateTime,
-    pub selected: Option<String>,
-    pub screen: Screen,
+    pub nav: agenthail_ui::nav::Nav,
+    pub nav_due: Option<f64>,
     pub panes: HashMap<String, Pane>,
     lru: Vec<String>,
     pub open: HashSet<String>,
@@ -323,8 +313,8 @@ fn empty(live: Overview, persist: bool) -> App {
     App {
         sessions: Default::default(),
         now: feed::wake::minute_of(OffsetDateTime::now_utc()),
-        selected: None,
-        screen: Screen::Now,
+        nav: agenthail_ui::nav::Nav::new(agenthail_ui::nav::Route::Home),
+        nav_due: None,
         panes: HashMap::new(),
         lru: Vec::new(),
         open: HashSet::new(),
@@ -452,12 +442,15 @@ fn init() -> App {
     }
     app.ov.notice = world_error.or(app.ov.notice.take());
     let looked = (app.ov.looked_now.clone(), app.ov.looked.clone());
-    ui::tabs::show_restored(&mut app);
+    over::nav::restored(&mut app);
     if let Some(project) = arg("--project") {
-        over::go(&mut app, Screen::Project(project));
+        over::nav::send(&mut app, agenthail_ui::nav::Event::ProjectRow(project));
+    }
+    if let Some(project) = arg("--decisions") {
+        over::nav::go(&mut app, agenthail_ui::nav::Route::Project { key: project, view: agenthail_ui::nav::ProjectView::Decisions });
     }
     if let Some(id) = arg("--select") {
-        over::open_session(&mut app, &id);
+        over::nav::go(&mut app, agenthail_ui::nav::Route::session(id));
     }
     (app.ov.looked_now, app.ov.looked) = looked;
     app.ov.arrange();
@@ -486,14 +479,23 @@ pub fn session<'a>(s: &'a App, id: &str) -> Option<&'a Session> {
     feed::search::lookup(s.sessions.iter().find(|x| x.id == id), over::search::pinned(s, id), || ui::subagents::fetched(s, id))
 }
 
+impl App {
+    pub fn route(&self) -> Option<&agenthail_ui::nav::Route> {
+        self.nav.route()
+    }
+
+    pub fn selected(&self) -> Option<&str> {
+        over::nav::session_of(&self.nav)
+    }
+}
+
+pub fn listed(s: &App) -> bool {
+    s.snapshots > 0 || s.fixtures.is_some()
+}
+
 pub fn select(s: &mut App, id: &str) {
-    link::moved();
-    let from = over::nav::here(s);
     let id = &feed::composer::current(&s.rekeyed, id).to_string();
-    s.selected = Some(id.to_string());
-    s.screen = Screen::Session;
     switch_composer(s);
-    ui::tabs::shown(s, id);
     s.composer.focused = true;
     load_pane(s, id);
     if let Some(work) = session(s, id).and_then(|x| x.primary_work(s.work_pick.get(id)).cloned()) {
@@ -506,7 +508,6 @@ pub fn select(s: &mut App, id: &str) {
     ui::inspect::load(s, id);
     ui::native_queue::load(s, id);
     ui::role::load(s, id);
-    over::nav::went(s, from);
 }
 
 pub fn load_pane(s: &mut App, id: &str) {
@@ -531,7 +532,7 @@ pub fn load_pane(s: &mut App, id: &str) {
         s.panes.insert(id.to_string(), pane);
     }
     while s.lru.len() > 8 {
-        let Some(at) = s.lru.iter().position(|x| x != id && !s.windows.holds(x) && s.selected.as_ref() != Some(x)) else { break };
+        let Some(at) = s.lru.iter().position(|x| x != id && !s.windows.holds(x) && s.selected() != Some(x.as_str())) else { break };
         let old = s.lru.remove(at);
         s.panes.remove(&old);
     }
@@ -634,7 +635,7 @@ fn changed_elsewhere(s: &mut App, wants: feed::watch::Wants) {
 }
 
 fn lead_requests_changed(s: &mut App, touched: Option<&[String]>) {
-    let Some(lead) = over::project_lead_shown(s) else { return };
+    let Some(lead) = over::composer_target(s).filter(|_| matches!(s.route(), Some(agenthail_ui::nav::Route::Project { .. }))) else { return };
     if touched.is_none_or(|t| t.iter().any(|id| feed::composer::current(&s.rekeyed, id) == lead)) {
         fetch_requests(s, &lead);
     }
@@ -748,7 +749,7 @@ fn settle_request(s: &mut App, session: &str, request: &str, run: impl FnOnce(&C
 }
 
 pub fn pick_work(s: &mut App, item: &WorkKey) {
-    let Some(id) = s.selected.clone() else { return };
+    let Some(id) = s.selected().map(str::to_string) else { return };
     s.work_pick.insert(id.clone(), item.clone());
     if session(s, &id).is_some_and(|x| x.held_work.iter().any(|w| w.key() == *item)) {
         fetch_item(s, item);
@@ -769,7 +770,7 @@ pub fn short_path(s: &App, id: &str, path: &str) -> String {
 }
 
 pub fn refresh_diff(s: &mut App) {
-    let Some(id) = s.selected.clone() else { return };
+    let Some(id) = s.selected().map(str::to_string) else { return };
     let edits = session_edits(s, &id);
     if s.diff_key == (id.clone(), edits.len()) {
         return;
@@ -826,7 +827,7 @@ fn read_item(s: &mut App, key: &WorkKey) {
 }
 
 pub fn send(s: &mut App, tx: &mut Tx) {
-    if let Some(id) = s.selected.clone() {
+    if let Some(id) = s.selected().map(str::to_string) {
         send_to(s, &id, tx);
     }
 }
@@ -1445,9 +1446,7 @@ fn follow_rekeys(s: &mut App, learned: impl IntoIterator<Item = (String, String)
     }
     let retired: Vec<(String, String)> = s.rekeyed.keys().map(|old| (old.clone(), feed::composer::current(&s.rekeyed, old).to_string())).filter(|(old, new)| old != new).collect();
     for (old, new) in retired {
-        if s.selected.as_deref() == Some(old.as_str()) {
-            s.selected = Some(new.clone());
-        }
+        over::nav::rekeyed(s, &old, &new);
         if s.composer_for.as_deref() == Some(old.as_str()) {
             s.composer_for = Some(new.clone());
         }
@@ -1473,7 +1472,6 @@ fn follow_rekeys(s: &mut App, learned: impl IntoIterator<Item = (String, String)
         ui::turn_options::rekey(s, &old, &new);
         if feed::composer::current(&before, &old) != new {
             ui::inspect::rekey(s, &old, &new);
-            ui::tabs::rekeyed(s, &old, &new);
         }
         move_key(&mut s.work_pick, &old, &new);
         move_member(&mut s.stopping, &old, &new);
@@ -1482,8 +1480,6 @@ fn follow_rekeys(s: &mut App, learned: impl IntoIterator<Item = (String, String)
         s.queue_fetching.remove(&old);
         ui::queue::invalidate(s, &new);
     }
-    over::nav::rekey_sessions(s);
-    ui::tabs::reconcile(s, false);
     if let Some(id) = s.composer_for.clone()
         && s.drafts.get(&id) != ui::paste::draft(s)
     {
@@ -1531,20 +1527,16 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                 }
                 if taken && s.ov.live.stale() {
                     s.sessions = s.ov.live.shared_sessions();
-                    ui::tabs::listed(s);
                     feed::holders::pins().prune(&s.sessions);
-                    ui::tabs::reconcile(s, touched.is_none());
+                    over::nav::catalog(s);
                     fetch_tails(s);
                     for project in s.ov.live.missing_ledgers() {
                         fetch_ledger(s, &project);
                     }
-                } else if taken && touched.is_none() && ui::tabs::settles(s) {
-                    ui::tabs::reconcile(s, true);
                 }
                 over::projects::catch_up(s);
                 s.status = "live".into();
                 ui::connect::up(s);
-                link::listed(s);
                 lead_requests_changed(s, touched.as_deref());
                 for (w, id) in ui::window::shown(s).into_iter().filter(|(_, id)| touched.as_ref().is_none_or(|t| t.contains(id))) {
                     changed |= touched.is_some();
@@ -1604,9 +1596,8 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                 kept::save(s);
                 ui::connect::answered(s);
                 s.sessions = s.ov.live.shared_sessions();
-                ui::tabs::listed(s);
                 feed::holders::pins().prune(&s.sessions);
-                ui::tabs::reconcile(s, false);
+                over::nav::catalog(s);
                 fetch_tails(s);
                 for project in s.ov.live.missing_ledgers() {
                     fetch_ledger(s, &project);
@@ -1635,8 +1626,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                 s.snapshots += 1;
                 s.queue_rows = queue;
                 s.busy_default = Busy::parse(&busy);
-                follow_rekeys(s, rekeyed.clone());
-                ui::tabs::listed_moves(s, &rekeyed);
+                follow_rekeys(s, rekeyed);
                 ui::complete::goals_moved(s);
                 let (rows, keys, seen) = (&s.queue_rows, &s.rekeyed, s.snapshots);
                 let mut left = Vec::new();
@@ -1789,20 +1779,20 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
         changed |= rebuild(s);
     }
     if arrived {
-        over::arrive(s);
+        over::nav::refresh(s);
     }
     let due: Vec<ui::window::Id> = ui::window::ids(s).into_iter().filter(|w| ui::window::diff_due(s, *w, changed)).collect();
     for w in due {
         ui::window::within(s, w, refresh_diff);
     }
-    if s.screen != Screen::Session {
+    if s.selected().is_none() {
         s.revealed = None;
-    } else if s.revealed != s.selected
+    } else if s.revealed.as_deref() != s.selected()
         && s.ov.sidebar.is_open()
-        && let Some(id) = s.selected.clone()
+        && let Some(id) = s.selected().map(str::to_string)
         && (s.ov.d.session(&id).is_some() || ui::gone::shown(s, &id).is_some())
     {
-        tx.scroll_into_view_in("sidebar-scroll", over::ui::session_key(&id));
+        tx.scroll_into_view_in("sidebar-scroll", crate::shell::rows::chat_key(&id));
         s.revealed = Some(id);
     }
     voice::share(s.built_at, &s.ov.d, &s.ov.needs);
@@ -1811,7 +1801,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     }
     if let Some(id) = voice::take_opened_session() {
         menubar::front(s);
-        over::open_session(s, &id);
+        over::nav::go(s, agenthail_ui::nav::Route::session(id));
         changed = true;
     }
     changed |= ui::session_menu::drain(s);
@@ -1837,10 +1827,10 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     }
     changed |= ui::complete::pump(s);
     changed |= look::poll(look::Window::Main, tx);
-    changed |= ui::tabs::settle_restore(s, ui::tabs::setting(s, look::tabs_setting()));
     ui::paste::settle(s);
     changed |= ui::notice::poll(s);
     changed |= ui::tabs::expire(s);
+    changed |= over::nav::due(s);
     if s.ov.live.stale() {
         changed |= rebuild(s);
     }

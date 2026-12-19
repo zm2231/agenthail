@@ -40,7 +40,7 @@ fn chevron(key: &'static str, glyph: &'static rune::Icon, label: &'static str, t
             tx.scroll_to_x(STRIP, (at.offset + toward * at.viewport[0] * PAGE).clamp(0.0, at.max));
         })
         .build(k);
-    row().key(key).absolute(x, 0.0).w(SIDE).h(height).items_center().justify_center().fill(theme::card_deep()).child(button)
+    row().key(key).absolute(x, 0.0).w(SIDE).h(height).items_center().justify_center().fill(theme::ground()).child(button)
 }
 
 pub fn strip(tabs: El, k: &Kit) -> El {

@@ -51,7 +51,7 @@ pub fn open_menu(s: &mut App, id: &str) {
     if let Some(open) = s.roles.menu.clone() {
         s.roles.menu = Some(feed::composer::current(&s.rekeyed, &open).to_string());
     }
-    let shown_here = s.roles.menu.as_deref().is_some_and(|m| s.selected.as_deref() == Some(feed::composer::current(&s.rekeyed, m)));
+    let shown_here = s.roles.menu.as_deref().is_some_and(|m| s.selected() == Some(feed::composer::current(&s.rekeyed, m)));
     if s.roles.menu.is_some() && !shown_here && super::window::owner(s, super::window::Kind::RoleMenu).is_none_or(|w| w == here) {
         s.roles.menu = None;
     }
@@ -120,7 +120,7 @@ pub fn menu_open(s: &App) -> bool {
 }
 
 pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
-    let Some(id) = s.roles.menu.clone().filter(|id| super::window::shows(s, super::window::Kind::RoleMenu) && s.selected.as_deref() == Some(feed::composer::current(&s.rekeyed, id))) else { return };
+    let Some(id) = s.roles.menu.clone().filter(|id| super::window::shows(s, super::window::Kind::RoleMenu) && s.selected() == Some(feed::composer::current(&s.rekeyed, id))) else { return };
     let id = feed::composer::current(&s.rekeyed, &id).to_string();
     let mut m = Menu::new(MENU).open(true).min_width(220.0).placement(Placement::BottomEnd).group_label("Role").on_close(|s: &mut App| s.roles.menu = None);
     match &s.roles.list {

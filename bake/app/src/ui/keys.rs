@@ -3,7 +3,7 @@ use rune::{Chord, KeyEvent, MenuItem, Tx};
 
 use super::bindings;
 use crate::over::{self, search};
-use crate::{App, Screen};
+use crate::App;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
@@ -82,7 +82,7 @@ fn close(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if is(Act::CloseTab, ev, tx) && close_tab(s) {
         return true;
     }
-    if super::tabs::active_tab(s).is_none() && CLOSE_WINDOW.parse::<Chord>().is_ok_and(|c| c.matches_tx(ev, tx)) {
+    if !super::tabs::closes_tab(s) && CLOSE_WINDOW.parse::<Chord>().is_ok_and(|c| c.matches_tx(ev, tx)) {
         close_window(s, tx);
         return true;
     }
@@ -90,7 +90,7 @@ fn close(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn close_window(s: &mut App, tx: &mut Tx) {
-    if s.screen == Screen::NewSession && s.new_session.is_some() {
+    if matches!(s.route(), Some(agenthail_ui::nav::Route::NewSession { .. })) && s.new_session.is_some() {
         super::new_session::cancel(s);
     } else {
         tx.close_window();
@@ -150,7 +150,7 @@ pub fn run(s: &mut App, act: Act, tx: &mut Tx) {
             }
         }
         Act::Find => {
-            over::go(s, Screen::Sessions);
+            crate::over::nav::go(s, crate::over::sessions::route());
             s.composer.focused = false;
             s.ov.sessions_query.focused = true;
             tx.focus("sessions-search", false);
@@ -159,6 +159,7 @@ pub fn run(s: &mut App, act: Act, tx: &mut Tx) {
         Act::TextBigger => super::text_size::step(s, Some(1)),
         Act::TextSmaller => super::text_size::step(s, Some(-1)),
         Act::TextActual => super::text_size::step(s, None),
+        Act::NewTab if super::tabs::strip_on(s) => over::nav::send(s, agenthail_ui::nav::Event::NewTab(agenthail_ui::nav::Route::Home)),
         Act::NewTab => search::run(s, Command::NewSession, tx),
         Act::CloseTab => {
             if !close_tab(s) {
@@ -188,8 +189,10 @@ pub fn run(s: &mut App, act: Act, tx: &mut Tx) {
 }
 
 fn close_tab(s: &mut App) -> bool {
-    let Some(id) = super::tabs::active_tab(s).map(str::to_string) else { return false };
-    super::tabs::close(s, &id);
+    if !super::tabs::closes_tab(s) {
+        return false;
+    }
+    super::tabs::close_active(s);
     true
 }
 
@@ -201,10 +204,10 @@ pub fn stepped<'a>(order: &'a [String], current: Option<&str>, by: isize) -> Opt
 }
 
 fn current_project(s: &App) -> Option<String> {
-    match (&s.screen, search::selected(s)) {
+    match (s.route(), search::selected(s)) {
         (_, Some(id)) => crate::ui::gone::shown(s, &id).and_then(|x| over::ui::project_for(s, x)),
-        (Screen::Project(key), None) => Some(key.clone()),
-        (Screen::Work(key), None) => s.ov.d.work.get(key).map(|w| w.project.clone()),
+        (Some(agenthail_ui::nav::Route::Project { key, .. }), None) => Some(key.clone()),
+        (Some(agenthail_ui::nav::Route::Work { key }), None) => s.ov.d.work.get(key).map(|w| w.project.clone()),
         _ => None,
     }
 }
@@ -212,9 +215,9 @@ fn current_project(s: &App) -> Option<String> {
 fn step(s: &mut App, by: isize) -> bool {
     let selected = search::selected(s);
     let project = current_project(s);
-    let order = over::ui::sidebar_order(s, project.as_deref(), selected.as_deref());
+    let order = crate::shell::rows::order(s, project.as_deref(), selected.as_deref());
     let Some(next) = stepped(&order, selected.as_deref(), by).map(str::to_string) else { return false };
-    over::open_session(s, &next);
+    crate::over::nav::go(s, agenthail_ui::nav::Route::session(&next));
     true
 }
 
@@ -230,7 +233,7 @@ pub struct MenuState {
 }
 
 pub fn menu_state(s: &App) -> MenuState {
-    MenuState { stop: search::selected(s).is_some_and(|id| search::can_stop(s, &id)), focus: crate::transcript::focused(), inspector: over::panel::is_open(s), tab: super::tabs::active_tab(s).is_some(), back: over::nav::can_back(s), forward: over::nav::can_forward(s), keys: bindings::generation() }
+    MenuState { stop: search::selected(s).is_some_and(|id| search::can_stop(s, &id)), focus: crate::transcript::focused(), inspector: over::panel::is_open(s), tab: super::tabs::closes_tab(s), back: over::nav::can_back(s), forward: over::nav::can_forward(s), keys: bindings::generation() }
 }
 
 pub fn menu_items(state: MenuState) -> Vec<MenuItem<App>> {

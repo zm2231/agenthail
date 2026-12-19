@@ -58,7 +58,7 @@ pub fn backed(s: &App) -> std::collections::HashSet<String> {
 }
 
 pub fn focus_answers(s: &App) -> Option<String> {
-    if s.screen != crate::Screen::Now || s.ov.now_brief {
+    if s.route() != Some(&agenthail_ui::nav::Route::Home) || s.ov.now_brief {
         return None;
     }
     backing(s, s.ov.needs.get(s.ov.need_ix)?).map(Decision::id)
@@ -68,7 +68,7 @@ pub fn replies(s: &App, d: &Decision) -> bool {
     d.is_parked() && !d.session_id.is_empty() && !crate::closed(s, &d.session_id)
 }
 
-fn answers(d: &Decision) -> bool {
+pub(crate) fn answers(d: &Decision) -> bool {
     !d.is_review() && d.answerable && !d.requests.is_empty()
 }
 
@@ -236,12 +236,12 @@ impl Acts {
                 let key = format!("{}-{id}", if compact { "need-row" } else { "need-focus" });
                 shown_review_buttons(shown, size, &key, r, k, approve, changes).child(opens(ButtonVariant::Ghost))
             }
-            Acts::OpenOnly => r.child(opens(ButtonVariant::Contrast)),
+            Acts::OpenOnly => r.child(opens(ButtonVariant::Submit)),
             Acts::Pr(url) => {
                 let (t, url) = (n.target.clone(), url.clone());
                 r.child(
                     Button::new(n.kind.primary())
-                        .variant(ButtonVariant::Contrast)
+                        .variant(ButtonVariant::Submit)
                         .control_size(size)
                         .on_press(move |s: &mut App| match &url {
                             Some(url) => crate::open_link(url),
@@ -263,11 +263,11 @@ impl Acts {
                         tx.scroll_into_view(format!("decision-answer-{}", d.id()));
                     }
                 };
-                r.child(Button::new(if *open { "Hide" } else { "Answer…" }).variant(ButtonVariant::Contrast).control_size(size).on_press(toggle).build(k).key(key)).child(opens(ButtonVariant::Ghost))
+                r.child(Button::new(if *open { "Hide" } else { "Answer…" }).variant(ButtonVariant::Submit).control_size(size).on_press(toggle).build(k).key(key)).child(opens(ButtonVariant::Ghost))
             }
             Acts::Primary { open } => {
                 let t = n.target.clone();
-                let r = r.child(Button::new(n.kind.primary()).variant(ButtonVariant::Contrast).control_size(size).on_press(move |s: &mut App| open_target(s, &t)).build(k));
+                let r = r.child(Button::new(n.kind.primary()).variant(ButtonVariant::Submit).control_size(size).on_press(move |s: &mut App| open_target(s, &t)).build(k));
                 if *open { r.child(opens(ButtonVariant::Ghost)) } else { r }
             }
         }

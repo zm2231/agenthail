@@ -34,7 +34,7 @@ fn a_queued_goal_says_so_only_while_it_waits() {
     }
     let dir = Dir::new("goal-queue");
     let mut rt = unframed(app(sessions(&["a"]), &dir));
-    rt.update(|s, _| crate::over::open_session(s, "a"));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("a")));
     send(&rt, goal("k1", 3));
     rt.frame(DT);
     assert_eq!(note(&rt), WAITING);
@@ -72,7 +72,7 @@ fn a_goal_on_another_computer_follows_that_computers_queue() {
     let dir = Dir::new("goal-queue-remote");
     let far = session("r", 1, serde_json::json!({"host": {"id": "h1", "name": "buildbox", "state": "connected"}}));
     let mut rt = unframed(app(vec![far], &dir));
-    rt.update(|s, _| crate::over::open_session(s, "r"));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("r")));
     let note = |rt: &Runtime<App>| crate::composer_note(&rt.state, "r").unwrap_or_default();
     let read = |rt: &mut Runtime<App>, rows: Vec<feed::queue::Queued>, partial: Option<String>| {
         let epoch = rt.state.queue_epoch;
@@ -151,7 +151,7 @@ fn a_goal_on_another_computer_reads_its_queue_without_looping() {
     rt.update(|s, _| {
         s.client = Some(client);
         s.fixtures = None;
-        crate::over::open_session(s, "r");
+        crate::over::nav::go(s, agenthail_ui::nav::Route::session("r"));
     });
     send(&rt, Bg::Complete(Done::Goal("r".into(), "/goal ship it".into(), "ship it".into(), "k1".into(), crate::ui::window::MAIN, Some("h1".into()), Ok(Delivered::Queued(Some(8))))));
     let started = std::time::Instant::now();
@@ -176,7 +176,7 @@ fn a_read_asked_before_a_session_moved_says_nothing_about_its_goal() {
     let dir = Dir::new("goal-queue-moved-read");
     let far = session("r", 1, serde_json::json!({"host": {"id": "h1", "name": "buildbox", "state": "connected"}}));
     let mut rt = unframed(app(vec![far], &dir));
-    rt.update(|s, _| crate::over::open_session(s, "r"));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("r")));
     send(&rt, Bg::Complete(Done::Goal("r".into(), "/goal ship it".into(), "ship it".into(), "k1".into(), crate::ui::window::MAIN, Some("h1".into()), Ok(Delivered::Queued(Some(8))))));
     rt.frame(DT);
     send(&rt, Bg::SendSettings(String::new(), HashMap::from([("r".to_string(), "r2".to_string())]), Vec::new()));

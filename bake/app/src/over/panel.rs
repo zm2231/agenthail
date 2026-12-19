@@ -2,7 +2,7 @@ use rune::El;
 use rune_kit::Kit;
 
 use crate::ui::bindings;
-use crate::{App, Screen};
+use crate::App;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Panel {
@@ -11,11 +11,11 @@ pub enum Panel {
 }
 
 pub fn shown(s: &App) -> Option<Panel> {
-    match &s.screen {
-        Screen::Session => s.selected.as_deref().and_then(|id| crate::ui::gone::shown(s, id)).map(|_| Panel::Inspector),
-        Screen::Project(key) => (s.ov.d.project(key).is_some() && !super::layout::board_for(s, key)).then_some(Panel::Inspector),
-        Screen::Work(key) => s.ov.d.work.contains_key(key).then_some(Panel::Inspector),
-        Screen::Now => (!s.ov.now_brief).then_some(Panel::NowRail),
+    if let Some(id) = s.selected() {
+        return crate::ui::gone::shown(s, id).map(|_| Panel::Inspector);
+    }
+    match s.route()? {
+        agenthail_ui::nav::Route::Home => (!s.ov.now_brief).then_some(Panel::NowRail),
         _ => None,
     }
 }

@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 use std::sync::{Mutex, OnceLock};
@@ -38,15 +37,6 @@ pub fn set_collapsed(s: &mut App, c: [bool; 3]) {
     s.ov.now_side.set_open(!c[0]);
     s.ov.now_centre_hidden = c[1];
     s.ov.now_rail.set_open(!c[2]);
-}
-
-pub fn board_for(s: &App, key: &str) -> bool {
-    s.ov.boards.get(key).copied().unwrap_or_else(|| s.ov.d.project(key).is_none_or(|p| p.lead.is_none() && p.lead_pending.is_none()))
-}
-
-pub fn toggle_board(s: &mut App, key: &str) {
-    let now = board_for(s, key);
-    crate::over::nav::set_board(s, key, !now);
 }
 
 pub fn toggle_pane(s: &mut App, i: usize) {
@@ -113,13 +103,12 @@ fn pasted(s: &App, drafts: &feed::composer::Drafts) -> Value {
 
 pub(crate) fn encode(s: &App) -> String {
     let drafts = drafts(s);
-    let boards: serde_json::Map<String, Value> = s.ov.boards.iter().map(|(k, v)| (k.clone(), Value::Bool(*v))).collect();
     json!({
         "brief": s.ov.now_brief,
         "transcriptFocus": crate::transcript::focused(),
         "collapsed": collapsed(s),
         "focus": s.ov.now_focus.map(|(i, before)| json!({ "pane": i, "before": before })),
-        "boards": boards,
+        "sidebarGroups": s.ov.groups.iter().map(|(k, v)| (k.clone(), Value::Bool(*v))).collect::<serde_json::Map<String, Value>>(),
         "looked": { "now": s.ov.looked_now, "projects": s.ov.looked },
         "drafts": drafts.to_json(),
         "pasted": pasted(s, &drafts),
@@ -134,7 +123,7 @@ pub(crate) fn encode(s: &App) -> String {
         "panelExtensions": s.panel.extensions,
         "projectTiles": serde_json::to_value(s.ov.projects.tiles.saved()).unwrap_or(Value::Null),
         "projectKeys": s.ov.projects.keys.to_json(),
-        "tabs": crate::ui::tabs::saved(s),
+        "navTabs": crate::ui::tabs::saved(s),
         "windows": feed::windows::write(&s.windows.saved()),
         "nativeDraftsImported": s.attach.native_imported,
         "importingFiles": feed::draft_import::File::list_json(&s.attach.importing),
@@ -168,8 +157,8 @@ pub fn load(s: &mut App) {
     if let (Some(i), Some(before)) = (v["focus"]["pane"].as_u64(), flags(&v["focus"]["before"])) {
         s.ov.now_focus = Some(((i as usize).min(2), before));
     }
-    if let Some(m) = v["boards"].as_object() {
-        s.ov.boards = m.iter().filter_map(|(k, b)| b.as_bool().map(|b| (k.clone(), b))).collect::<HashMap<_, _>>();
+    if let Some(m) = v["sidebarGroups"].as_object() {
+        s.ov.groups = m.iter().filter_map(|(k, b)| b.as_bool().map(|b| (k.clone(), b))).collect::<std::collections::HashMap<_, _>>();
     }
     s.ov.looked_now = v["looked"]["now"].as_str().map(str::to_string);
     if let Some(m) = v["looked"]["projects"].as_object() {
@@ -215,7 +204,7 @@ pub fn load(s: &mut App) {
         s.ov.projects.lead_drafts = m.iter().filter_map(|(k, t)| t.as_str().map(|t| (k.clone(), rune::TextEdit::new(t)))).collect();
     }
     crate::ui::queue::recover(s);
-    crate::ui::tabs::load(s, &v["tabs"]);
+    crate::ui::tabs::load(s, &v["navTabs"], &v["tabs"]);
     crate::ui::window::restore(s, &feed::windows::read(&v["windows"]));
     s.ov.arrange();
     *LAST.lock().expect("layout lock") = encode(s);

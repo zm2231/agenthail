@@ -80,7 +80,7 @@ fn shown(rt: &Runtime<App>, key: &str) {
 
 pub(super) fn now(rt: &mut Runtime<App>, brief: bool) {
     rt.update(|s, _| {
-        crate::over::go(s, Screen::Now);
+        crate::over::nav::go(s, agenthail_ui::nav::Route::Home);
         s.ov.now_brief = brief;
         crate::over::layout::set_collapsed(s, [false, false, false]);
         s.ov.hands_on = vec!["a".into(), "c".into()];
@@ -90,8 +90,7 @@ pub(super) fn now(rt: &mut Runtime<App>, brief: bool) {
 
 fn board(rt: &mut Runtime<App>) {
     rt.update(|s, _| {
-        s.ov.boards.insert("p1".into(), true);
-        crate::over::go(s, Screen::Project("p1".into()));
+        crate::over::nav::go(s, agenthail_ui::nav::Route::project("p1"));
     });
     settle(rt);
 }
@@ -112,17 +111,17 @@ fn a_work_change_rebuilds_only_its_digest_line() {
 }
 
 #[test]
-fn a_work_change_rebuilds_only_its_since_card() {
-    if !isolated("rows_memo_lines::a_work_change_rebuilds_only_its_since_card") {
+fn a_work_change_rebuilds_only_its_catch_up_line() {
+    if !isolated("rows_memo_lines::a_work_change_rebuilds_only_its_catch_up_line") {
         return;
     }
     let dir = Dir::new("rows-since");
     let mut rt = world(&dir);
     board(&mut rt);
-    let card = |id: &str| format!("since-Shipped-w:p1|{id}");
+    let card = |id: &str| format!("digest-Shipped-w:p1|{id}");
     shown(&rt, &card("W1"));
-    assert_eq!(rebuilt(&mut rt, "since-", |_| {}), Vec::<String>::new(), "nothing changed");
-    let changed = rebuilt(&mut rt, "since-", |s| work(s, "W1").text = "Wire the export again".into());
+    assert_eq!(rebuilt(&mut rt, "digest-", |_| {}), Vec::<String>::new(), "nothing changed");
+    let changed = rebuilt(&mut rt, "digest-", |s| work(s, "W1").text = "Wire the export again".into());
     assert_eq!(changed, [card("W1")], "its text");
 }
 
@@ -163,7 +162,12 @@ fn a_session_change_rebuilds_only_its_earlier_row() {
     let dir = Dir::new("rows-earlier");
     let mut rt = world(&dir);
     board(&mut rt);
-    let (x0, y0) = rt.find("earlier-toggle-p1").expect("the Earlier toggle is on the board");
+    let (x0, y0) = rt.find("earlier-disclosure").expect("the Earlier disclosure is in the Overview");
+    rt.pointer_move(x0, y0);
+    rt.pointer_down(x0, y0);
+    rt.pointer_up(x0, y0);
+    settle(&mut rt);
+    let (x0, y0) = rt.find("earlier-toggle-p1").expect("the Earlier toggle is in the Overview");
     rt.pointer_move(x0, y0);
     rt.pointer_down(x0, y0);
     rt.pointer_up(x0, y0);
@@ -362,7 +366,7 @@ fn a_review_with_no_submit_number_cant_be_decided_even_with_its_item_loaded() {
     assert!(rt.state.ov.inbox.notes.get(&review.id()).is_some_and(|(_, n)| n != "Fixture mode: not sent") && rt.state.ov.inbox.note.is_none(), "nothing is approved or sent back without a submit number");
     let said: Vec<String> = rt.elements().iter().filter(|e| !e.exiting).filter_map(|e| e.text.clone()).collect();
     assert_eq!(said.iter().filter(|t| **t == feed::review::needs_newer_note()).count(), 1, "Now says to update, over an older error: {said:?}");
-    rt.update(|s, _| crate::over::go(s, Screen::Work(key.clone())));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::Work { key: key.clone() }));
     settle(&mut rt);
     let said: Vec<String> = rt.elements().iter().filter(|e| !e.exiting).filter_map(|e| e.text.clone()).collect();
     assert!(said.iter().any(|t| *t == feed::review::needs_newer_note()), "the Work page says it too: {said:?}");

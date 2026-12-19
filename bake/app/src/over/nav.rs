@@ -1,130 +1,276 @@
-use rune::{El, row};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit};
+use agenthail_ui::nav::{Effect, Event, Facts, GoneWhy, Panel, ProjectFacts, ProjectView, Route, SlotId, State, Want, step};
+use rune::{El, col, el, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, KitCx};
 
-use super::WorkKey;
+use crate::App;
 use crate::ui::{bindings, window};
-use crate::{App, Screen};
+use agenthail_ui::theme::{BODY_STRONG, ink2};
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum Place {
-    Now,
-    Session(String),
-    Project(String, bool),
-    Work(WorkKey),
-    Sessions,
-    Apps,
-    App(String),
+pub fn facts(s: &App) -> Facts {
+    let projects = s.ov.d.projects.iter().map(|p| (p.key.clone(), ProjectFacts { archived: false, lead: p.lead.as_ref().map(|l| feed::composer::current(&s.rekeyed, l).to_string()) })).collect();
+    let sessions = s.sessions.iter().map(|x| (x.id.clone(), x.alias.clone())).collect();
+    Facts { listed: crate::listed(s), projects, sessions, removed: Default::default(), slots: super::extensions::slots(s) }
 }
 
-pub type History = feed::nav::History<Place>;
+pub fn session_of(nav: &agenthail_ui::nav::Nav) -> Option<&str> {
+    session_in(nav.state())
+}
 
-pub fn here(s: &App) -> Option<Place> {
-    Some(match &s.screen {
-        Screen::Now => Place::Now,
-        Screen::Session => Place::Session(s.selected.clone()?),
-        Screen::NewSession => return None,
-        Screen::Project(key) => Place::Project(key.clone(), super::layout::board_for(s, key)),
-        Screen::Work(key) => Place::Work(key.clone()),
-        Screen::Sessions => Place::Sessions,
-        Screen::Extensions => Place::Apps,
-        Screen::Extension(id) => Place::App(id.clone()),
-    })
+fn session_in(tab: &State) -> Option<&str> {
+    match tab {
+        State::Showing { route: Route::Session { id }, .. } | State::Gone { route: Route::Session { id }, why: GoneWhy::SessionRemoved, .. } => Some(id),
+        _ => None,
+    }
+}
+
+pub fn open_sessions(nav: &agenthail_ui::nav::Nav) -> impl Iterator<Item = &str> {
+    nav.tabs().iter().filter_map(session_in)
+}
+
+pub fn open_page(s: &mut App, entry: &str) {
+    if let Some(slot) = slot_of(entry) {
+        go(s, Route::Page { slot });
+    }
+}
+
+pub fn slot_of(entry: &str) -> Option<SlotId> {
+    let mut parts = entry.splitn(3, '/');
+    let (host, ext, name) = (parts.next()?, parts.next()?, parts.next()?);
+    Some(SlotId { host: host.to_string(), ext: ext.to_string(), name: name.to_string() })
+}
+
+pub fn entry_of(slot: &SlotId) -> String {
+    format!("{}/{}/{}", slot.host, slot.ext, slot.name)
+}
+
+fn current(s: &App, route: Route) -> Route {
+    match route {
+        Route::Session { id } => Route::session(feed::composer::current(&s.rekeyed, &id)),
+        route => route,
+    }
+}
+
+fn shown_elsewhere(s: &App, route: &Route) -> Option<usize> {
+    if !crate::ui::tabs::strip_on(s) {
+        return None;
+    }
+    s.nav.tabs().iter().position(|t| t.route() == Some(route)).filter(|i| *i != s.nav.active())
+}
+
+pub fn send(s: &mut App, ev: Event) {
+    let tabbed = crate::ui::tabs::strip_on(s);
+    let ev = match ev {
+        Event::Go(route) => {
+            let route = current(s, route);
+            left_overlays(s);
+            match shown_elsewhere(s, &route) {
+                Some(i) => Event::ActivateTab(i),
+                None => Event::Go(route),
+            }
+        }
+        Event::ProjectRow(key) => {
+            left_overlays(s);
+            match shown_elsewhere(s, &Route::project(key.clone())) {
+                Some(i) => Event::ActivateTab(i),
+                None => Event::ProjectRow(key),
+            }
+        }
+        Event::Replace(route) => Event::Replace(current(s, route)),
+        Event::NewTab(route) if !tabbed => return send(s, Event::Go(route)),
+        Event::NewTab(route) => {
+            left_overlays(s);
+            Event::NewTab(current(s, route))
+        }
+        Event::OpenBehind(_) if !tabbed => return,
+        Event::OpenBehind(route) => Event::OpenBehind(current(s, route)),
+        ev => ev,
+    };
+    let opened = matches!(ev, Event::NewTab(_) | Event::OpenBehind(_));
+    let facts = facts(s);
+    for fx in step(&mut s.nav, &facts, ev) {
+        run(s, fx);
+    }
+    crate::ui::tabs::seen(s);
+    if opened {
+        crate::ui::tabs::opened(s);
+    }
+}
+
+pub fn restored(s: &mut App) {
+    if let Some(route) = s.route().cloned() {
+        arrive(s, &route);
+    }
+    crate::switch_composer(s);
+    crate::ui::tabs::seen(s);
+}
+
+pub fn opens_tabs(el: El, route: Route) -> El {
+    let other = route.clone();
+    el.on_press_with(rune::Mods::CMD, move |s: &mut App| send(s, Event::NewTab(route.clone()))).on_middle_press(move |s: &mut App| send(s, Event::NewTab(other.clone())))
+}
+
+pub fn go(s: &mut App, route: Route) {
+    if s.route() == Some(&route) {
+        arrive(s, &route);
+        return;
+    }
+    send(s, Event::Go(route));
+}
+
+fn run(s: &mut App, fx: Effect) {
+    match fx {
+        Effect::Leave(route) => leave(s, &route),
+        Effect::Arrive(route) => arrive(s, &route),
+        Effect::SwitchComposer { .. } => crate::switch_composer(s),
+        Effect::MountPage(_) => super::extensions::arrived(s),
+        Effect::UnmountPage(_) => {}
+        Effect::SelectPanel { panel: Panel::Decisions, .. } => show_decisions(s),
+        Effect::Resolve(want) => crate::link::resolve(s, want),
+        Effect::WakeAt(at) => s.nav_due = Some(s.nav_due.map_or(at, |due| due.min(at))),
+        Effect::Persist => super::layout::save(s),
+    }
+}
+
+fn left_overlays(s: &mut App) {
+    super::close_palette(s);
+    s.ov.inbox.menu = None;
+    if s.windows.current() == window::MAIN {
+        s.ov.notice = None;
+    }
+}
+
+fn leave(s: &mut App, route: &Route) {
+    left_overlays(s);
+    if matches!(route, Route::NewSession { .. }) {
+        crate::ui::new_session::left(s);
+    }
+    let Ok(at) = crate::quiet::wall(s).format(&time::format_description::well_known::Rfc3339) else { return };
+    match route {
+        Route::Home => {
+            s.ov.looked_now = Some(at);
+            s.ov.arrange();
+        }
+        Route::Project { key, .. } => {
+            s.ov.looked.insert(key.clone(), at);
+        }
+        _ => {}
+    }
+}
+
+fn arrive(s: &mut App, route: &Route) {
+    match route {
+        Route::Project { key, view } => {
+            crate::fetch_ledger(s, key);
+            if let Some(lead) = super::lead_of(s, key) {
+                let lead = feed::composer::current(&s.rekeyed, &lead).to_string();
+                crate::load_pane(s, &lead);
+                crate::fetch_requests(s, &lead);
+            }
+            if matches!(view, ProjectView::Page(_)) {
+                super::extensions::arrived(s);
+            }
+        }
+        Route::Session { id } => crate::select(s, id),
+        Route::Work { key } => super::worksearch::reread(s, key),
+        Route::Apps | Route::Page { .. } => super::extensions::arrived(s),
+        Route::NewSession { .. } => crate::ui::new_session::arrived(s),
+        Route::Home | Route::Sessions { .. } => {}
+    }
+}
+
+pub fn catalog(s: &mut App) {
+    let notice = s.ov.notice.clone();
+    for w in window::ids(s) {
+        window::within(s, w, |s| send(s, Event::Catalog));
+    }
+    if s.ov.notice.is_none() {
+        s.ov.notice = notice;
+    }
+}
+
+pub fn refresh(s: &mut App) {
+    match s.route().cloned() {
+        Some(route @ Route::Project { .. }) => arrive(s, &route),
+        Some(Route::Session { id }) => crate::load_pane(s, &id),
+        Some(Route::Apps | Route::Page { .. }) => super::extensions::arrived(s),
+        _ => {}
+    }
+}
+
+pub fn due(s: &mut App) -> bool {
+    let Some(at) = s.nav_due.filter(|at| agenthail_ui::wake::due_clock(*at, s.clock)) else { return false };
+    s.nav_due = None;
+    let waiting: Vec<_> = s.nav.tabs().iter().filter_map(|t| match t {
+        State::Resolving { attempt, due, .. } => Some((*attempt, *due)),
+        _ => None,
+    }).collect();
+    let mut changed = false;
+    for (attempt, due) in waiting {
+        if due <= at.max(s.clock) {
+            send(s, Event::Due { attempt, now: s.clock });
+            changed = true;
+        } else {
+            s.nav_due = Some(s.nav_due.map_or(due, |d| d.min(due)));
+        }
+    }
+    changed
+}
+
+pub fn back(s: &mut App) -> bool {
+    if !can_back(s) {
+        return false;
+    }
+    send(s, Event::Back);
+    true
+}
+
+pub fn forward(s: &mut App) -> bool {
+    if !can_forward(s) {
+        return false;
+    }
+    send(s, Event::Forward);
+    true
 }
 
 fn main(s: &App) -> bool {
     s.windows.current() == window::MAIN
 }
 
-pub fn went(s: &mut App, from: Option<Place>) {
-    if !main(s) || s.ov.walking {
-        return;
-    }
-    match here(s) {
-        Some(to) => s.ov.history.visit(from.as_ref(), &to),
-        None => s.ov.history.leave(from.as_ref()),
-    }
-}
-
-fn open(d: &super::World, place: &Place) -> bool {
-    match place {
-        Place::Project(key, _) => d.project(key).is_some(),
-        _ => true,
-    }
-}
-
 pub fn can_back(s: &App) -> bool {
-    main(s) && s.ov.history.can_back(here(s).as_ref(), |p| open(&s.ov.d, p))
+    main(s) && s.nav.state().can_back(&facts(s))
 }
 
 pub fn can_forward(s: &App) -> bool {
-    main(s) && s.ov.history.can_forward(|p| open(&s.ov.d, p))
+    main(s) && s.nav.state().can_forward(&facts(s))
 }
 
-pub fn back(s: &mut App) -> bool {
-    if !main(s) {
-        return false;
+pub fn rekeyed(s: &mut App, from: &str, to: &str) {
+    let ev = Event::Rekeyed { from: from.to_string(), to: to.to_string() };
+    let facts = facts(s);
+    for fx in step(&mut s.nav, &facts, ev) {
+        run(s, fx);
     }
-    let here = here(s);
-    let ov = &mut s.ov;
-    let Some(to) = ov.history.back(here.as_ref(), |p| open(&ov.d, p)) else { return false };
-    show(s, to);
-    true
+    crate::ui::tabs::seen(s);
+    crate::ui::tabs::rekeyed(s, from, to);
 }
 
-pub fn forward(s: &mut App) -> bool {
-    if !main(s) {
-        return false;
+pub fn show_decisions(s: &mut App) {
+    crate::ui::panel::select(s, crate::ui::panel_decisions::DECISIONS);
+    s.ov.inspector.set_open(true);
+}
+
+pub fn ledgers_moved(s: &mut App, moved: &std::collections::HashMap<String, String>) {
+    for w in window::ids(s) {
+        window::within(s, w, |s| {
+            let before = s.route().cloned();
+            for (from, to) in moved {
+                send(s, Event::LedgerMoved { from: from.clone(), to: to.clone() });
+            }
+            if let Some(route) = s.route().cloned().filter(|r| Some(r) != before.as_ref()) {
+                arrive(s, &route);
+            }
+        });
     }
-    let here = here(s);
-    let ov = &mut s.ov;
-    let Some(to) = ov.history.forward(here.as_ref(), |p| open(&ov.d, p)) else { return false };
-    show(s, to);
-    true
-}
-
-pub fn redirect(s: &mut App, to: impl FnOnce(&mut App)) {
-    s.ov.walking = true;
-    to(s);
-    s.ov.walking = false;
-    if main(s) {
-        let here = here(s);
-        s.ov.history.settle(here.as_ref());
-    }
-}
-
-fn show(s: &mut App, to: Place) {
-    s.ov.walking = true;
-    land(s, to);
-    s.ov.walking = false;
-}
-
-fn land(s: &mut App, to: Place) {
-    match to {
-        Place::Now => super::go(s, Screen::Now),
-        Place::Session(id) => super::open_session(s, &id),
-        Place::Project(key, board) => {
-            s.ov.boards.insert(key.clone(), board);
-            super::go(s, Screen::Project(key));
-        }
-        Place::Work(key) => super::go(s, Screen::Work(key)),
-        Place::Sessions => super::go(s, Screen::Sessions),
-        Place::Apps => super::go(s, Screen::Extensions),
-        Place::App(id) => super::go(s, Screen::Extension(id)),
-    }
-}
-
-pub fn set_board(s: &mut App, key: &str, on: bool) {
-    let from = here(s);
-    s.ov.boards.insert(key.to_string(), on);
-    went(s, from);
-}
-
-pub fn rekey_sessions(s: &mut App) {
-    let rekeyed = s.rekeyed.clone();
-    s.ov.history.map(|p| match p {
-        Place::Session(id) => Some(Place::Session(feed::composer::current(&rekeyed, id).to_string())).filter(|moved| moved != p),
-        _ => None,
-    });
 }
 
 fn arrow(icon: &'static rune::Icon, label: &str, command: &str, enabled: bool) -> IconButton {
@@ -185,6 +331,9 @@ pub fn lead_wide(s: &App, k: &Kit, content: El) -> El {
 }
 
 pub fn title(s: &App, k: &Kit, content: El) -> El {
+    if let Some(strip) = crate::ui::tabs::strip(s, k) {
+        return lead_wide(s, k, strip);
+    }
     match arrows(s, k) {
         Some(arrows) => row().gap(TOOLBAR_GAP).center_y().shrink().min_w(0.0).child(arrows).child(content),
         None => content,
@@ -197,4 +346,47 @@ pub fn on_button(s: &mut App, button: rune::PointerButton) -> bool {
         rune::PointerButton::Forward => forward(s),
         _ => false,
     }
+}
+
+fn gone_words(route: &Route, why: GoneWhy) -> String {
+    match why {
+        GoneWhy::ProjectMissing => "This project isn't in Agenthail.".into(),
+        GoneWhy::ProjectArchived => "This project was archived.".into(),
+        GoneWhy::SessionRemoved => "This session was removed.".into(),
+        GoneWhy::SlotMissing => "This app isn't installed anymore.".into(),
+        GoneWhy::NoLead => "This project has no lead.".into(),
+        GoneWhy::NotFound => match route {
+            Route::Session { id } => format!("Agenthail couldn't find the session {id}."),
+            _ => "Agenthail couldn't find what this link names.".into(),
+        },
+    }
+}
+
+fn want_words(want: &Want) -> String {
+    match want {
+        Want::Lead { project } => format!("Looking for the lead of {project}…"),
+        Want::Session { reference, .. } => format!("Looking for {reference}…"),
+    }
+}
+
+pub fn elsewhere(s: &App, cx: &mut rune::Cx<App>, main_kit: &Kit) -> El {
+    let k = cx.kit();
+    let said = match s.nav.state() {
+        State::Gone { route, why, .. } => gone_words(route, *why),
+        State::Resolving { want, .. } => want_words(want),
+        State::Showing { .. } => String::new(),
+    };
+    let body = col()
+        .key("nav-gone")
+        .w_full()
+        .grow(1.0)
+        .items_center()
+        .justify_center()
+        .gap(12.0)
+        .child(text(said).font(k.text(BODY_STRONG)).color(ink2()).wrap())
+        .child(Button::new("Go to Home").variant(ButtonVariant::Ghost).build(&k).key("gone-now").on_press(|s: &mut App| go(s, Route::Home)))
+        .child(el().h(80.0));
+    let sidebar = crate::shell::sidebar::sidebar(s, None, None, &k);
+    let page = agenthail_ui::page::Page::new(body).title(title(s, &k, super::ui::crumb(&[("Agenthail", true)], &k)));
+    super::ui::frame(cx, s, Some(sidebar), page, main_kit)
 }

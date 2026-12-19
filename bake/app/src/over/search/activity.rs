@@ -11,7 +11,7 @@ use rune_theme_opencode::icons;
 use agenthail_ui::wake::channel;
 use super::SETTLE;
 use crate::App;
-use crate::over::ui::{self, BODY, BODY_MED, META, strong, weak};
+use crate::over::ui::{self, BODY, BODY_STRONG, META, strong, weak};
 
 const ALL_EVENTS: &str = "All events";
 
@@ -177,13 +177,13 @@ fn entry_row(s: &App, e: &feed::search::Entry, k: &Kit) -> El {
     let failed = e.is_error();
     let open = s.ov.search.activity.panel.as_ref().is_some_and(|p| p.expanded.contains(&e.id));
     let id = e.id;
-    let dot = el().w(6.0).h(6.0).radius(3.0).fill(if failed { agenthail_ui::theme::failed() } else { weak(k) });
+    let dot = el().w(6.0).h(6.0).radius(3.0).fill(if failed { agenthail_ui::theme::fail() } else { weak(k) });
     let head = row()
         .w_full()
         .gap(8.0)
         .items_center()
         .child(dot)
-        .child(text(e.heading()).font(k.text(BODY_MED)).color(strong(k)).truncate().shrink())
+        .child(text(e.heading()).font(k.text(BODY_STRONG)).color(strong(k)).truncate().shrink())
         .child(ui::spacer())
         .child(text(feed::catalog::ago(&e.created_at, s.now)).font(k.text(META)).color(weak(k)));
     let toggle = row()
@@ -201,7 +201,7 @@ fn entry_row(s: &App, e: &feed::search::Entry, k: &Kit) -> El {
         .child(text(if open { "Hide details" } else { "View details" }.to_string()).font(k.text(META)).color(k.c.text_accent));
     let mut c = col().key(format!("activity-{id}")).w_full().gap(4.0).px(12.0).py(10.0).radius(8.0).hover(k.c.surface_raised_hover).child(head).child(text(e.route()).font(k.text(META)).color(weak(k)).truncate()).child(toggle);
     if open {
-        c = c.child(text(e.content().to_string()).font(k.text(BODY)).color(if failed { agenthail_ui::theme::failed() } else { strong(k) }).wrap().pt(4.0));
+        c = c.child(text(e.content().to_string()).font(k.text(BODY)).color(if failed { agenthail_ui::theme::fail() } else { strong(k) }).wrap().pt(4.0));
     }
     c
 }
@@ -275,7 +275,7 @@ pub fn view(s: &App, layer: &mut Vec<El>, k: &Kit) {
     };
     foot = foot.child(text(shown).font(k.text(META)).color(weak(k)));
     if let Some(e) = p.error.as_ref().filter(|_| !pending(p) && !long) {
-        foot = foot.child(text(e.clone()).font(k.text(META)).color(agenthail_ui::theme::failed()).wrap().shrink());
+        foot = foot.child(text(e.clone()).font(k.text(META)).color(agenthail_ui::theme::fail()).wrap().shrink());
     }
     foot = foot.child(ui::spacer());
     if p.loading || pending(p) {
@@ -283,14 +283,13 @@ pub fn view(s: &App, layer: &mut Vec<El>, k: &Kit) {
     } else if p.list.has_more && !long {
         foot = foot.child(Button::new("Load more").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).build(k).key("activity-more").on_press(|s: &mut App| load(s, false)));
     }
-    let title = row().w_full().gap(10.0).items_center().px(16.0).pt(14.0).child(text("Activity history".to_string()).font(k.text(BODY_MED)).color(strong(k))).child(ui::spacer());
+    let title = row().w_full().gap(10.0).items_center().px(16.0).pt(14.0).child(text("Activity history".to_string()).font(k.text(BODY_STRONG)).color(strong(k))).child(ui::spacer());
     let panel = col()
         .key("activity")
         .w(720.0)
-        .radius(16.0)
-        .fill(k.c.surface_raised)
-        .border(1.0, k.c.border_base)
-        .shadow(0.0, 24.0, Color::BLACK.alpha(0.55))
+        .radius(agenthail_ui::theme::radius::CARD)
+        .fill(agenthail_ui::theme::paint().float)
+        .box_shadow(agenthail_ui::theme::float_shadow(agenthail_ui::theme::paint().dark))
         .child(title)
         .child(search)
         .child(col().key("activity-list").w_full().max_h(560.0).scroll(ScrollSpec { stick_bottom: false }).child(list))

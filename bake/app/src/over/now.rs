@@ -1,6 +1,6 @@
 use rune::{Cx, El, ScrollSpec, col, icon, row, text};
 use agenthail_ui::page::Page;
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, KitCx, SegmentedControl, Spinner};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, KitCx, SegmentedControl};
 use rune_theme_opencode::icons;
 
 use feed::derive::digest::{HAPPENED, count, cut, pick};
@@ -8,9 +8,9 @@ use feed::derive::sessions::live;
 
 use agenthail_ui::rows::Part;
 use crate::over::{Happened, Line, Project};
-use crate::over::ui::{self, BODY, BODY_MED, HEAD, META, META_MED, Room, TITLE, base, strong, weak};
-use crate::over::{go, next_need, open_target};
-use crate::{App, Screen};
+use crate::over::ui::{self, BODY, BODY_STRONG, TITLE, META, Room, PAGE, base, strong, weak};
+use crate::over::{next_need, open_target};
+use crate::App;
 
 pub const WINDOW: f64 = feed::derive::WINDOW_HOURS;
 
@@ -58,10 +58,9 @@ fn trailing_key(room: Room, needs: Option<usize>, brief: bool, k: &Kit) -> Strin
 
 fn room(s: &App, needs: Option<usize>, brief: bool, tabs: bool, k: &Kit) -> Room {
     let (Some(start), Some(end)) = (ui::fit_width(s, LEADING_START), ui::fit_width(s, TRAILING_END)) else { return Room::Labels };
-    let title = crate::over::nav::width(s) + rune::text::advance("Now", k.text(BODY_MED));
+    let title = crate::over::nav::width(s) + rune::text::advance("Home", k.text(BODY_STRONG));
     let lead = if tabs {
-        let strip = if s.tabs.tabs.tabs().is_empty() { 0.0 } else { k.text_size(TOOLBAR_TABS_MIN) };
-        ui::fit_width(s, LEADING_WIDTH).unwrap_or(title) + TOOLBAR_GAP + strip + crate::ui::tabs::notice_room(s, k)
+        ui::fit_width(s, LEADING_WIDTH).unwrap_or(title) + TOOLBAR_GAP + k.text_size(TOOLBAR_TABS_MIN) + crate::ui::tabs::notice_room(s, k)
     } else {
         title
     };
@@ -79,7 +78,7 @@ fn line_part<'a>(s: &App, key: String, l: &'a Line, k: &'a Kit) -> Part<'a> {
             row()
                 .gap(8.0)
                 .items_center()
-                .child(text(l.kind.label().to_string()).font(k.text(META_MED)).color(color))
+                .child(text(l.kind.label().to_string()).font(k.text(META)).color(color))
                 .child(text(l.text.clone()).font(k.text(BODY)).color(strong(k)).truncate().shrink()),
         );
         if !l.detail.is_empty() {
@@ -117,12 +116,12 @@ pub fn digest_block<'a>(s: &'a App, p: &'a Project, lines: &'a [Line], max: usiz
             .w_full()
             .gap(10.0)
             .items_center()
-            .child(ui::avatar(&p.name, 22.0))
-            .child(text(p.name.clone()).font(k.text(HEAD)).color(strong(k)))
+            .child(ui::avatar(&p.name, k))
+            .child(text(p.name.clone()).font(k.text(TITLE)).color(strong(k)))
             .child(text(summary).font(k.text(META)).color(weak(k)).truncate().shrink())
             .child(ui::spacer())
             .children(catch_up.then(|| crate::over::decisions::brief_button(s, &p.key, k)))
-            .child(Button::new("Open project").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(move |s: &mut App| go(s, Screen::Project(key.clone()))).build(k));
+            .child(Button::new("Open project").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::project(key.clone()))).build(k));
         c = c.child(head.mb(6.0));
         if catch_up && let Some(note) = crate::over::decisions::brief_note(s, &p.key, k) {
             c = c.child(note.pl(32.0).pb(6.0));
@@ -153,7 +152,7 @@ pub fn digest_block<'a>(s: &'a App, p: &'a Project, lines: &'a [Line], max: usiz
         for part in parts {
             c = c.child(part.el());
         }
-        ui::card(c, k)
+        ui::card(c)
     })
 }
 
@@ -165,13 +164,14 @@ pub fn hands_on_card<'a>(s: &App, i: usize, id: &'a str, k: &'a Kit) -> Part<'a>
     let gist = s.ov.d.gist(x);
     let gist = if gist == x.display.label { "No summary yet".to_string() } else { gist };
     let project = x.project_name();
-    let shows = agenthail_ui::rows::hash(&(i, id, busy, &idle, &title, &gist, &project));
+    let mark = crate::marks::Mark::of(x, busy);
+    let shows = agenthail_ui::rows::hash(&(i, id, busy, &idle, &title, &gist, &project, mark));
     Part::row(format!("hands-{id}"), shows, move || {
         let idc = id.to_string();
         let status = if busy {
-            row().gap(6.0).items_center().child(Spinner::new().size(k.text_size(11.0)).build(k)).child(text("Working".to_string()).font(k.text(META_MED)).color(k.c.text_accent))
+            row().gap(6.0).items_center().children(mark.map(|m| crate::marks::glyph(m, k))).child(text("Working".to_string()).font(k.text(META)).color(weak(k)))
         } else {
-            row().gap(6.0).items_center().child(icon(&icons::CIRCLE_CHECK, k.text_size(12.0)).color(weak(k))).child(text(format!("Idle {idle}")).font(k.text(META)).color(weak(k)))
+            row().gap(6.0).items_center().children(mark.map(|m| crate::marks::glyph(m, k))).child(text(format!("Idle {idle}")).font(k.text(META)).color(weak(k)))
         };
         let c = col()
             .w_full()
@@ -182,14 +182,14 @@ pub fn hands_on_card<'a>(s: &App, i: usize, id: &'a str, k: &'a Kit) -> Part<'a>
                     .w_full()
                     .gap(8.0)
                     .items_center()
-                    .child(ui::avatar(&project, 18.0))
-                    .child(text(title.clone()).font(k.text(BODY_MED)).color(strong(k)).truncate().shrink())
+                    .child(ui::avatar(&project, k))
+                    .child(text(title.clone()).font(k.text(BODY_STRONG)).color(strong(k)).truncate().shrink())
                     .child(ui::spacer())
                     .child(ui::ghost_keys(&[format!("⌘{}", i + 1).as_str()], k)),
             )
             .child(text(gist.clone()).font(k.text(META)).color(weak(k)).max_lines(2).wrap())
             .child(row().w_full().items_center().child(status).child(ui::spacer()).child(text(project.clone()).font(k.text(META)).color(weak(k))));
-        ui::card(c, k).key(format!("hands-{id}")).on_press(move |s: &mut App| crate::over::open_session(s, &idc))
+        ui::card(c).key(format!("hands-{id}")).on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::session(&idc)))
     })
 }
 
@@ -198,7 +198,8 @@ pub fn moving_row<'a>(s: &App, id: &'a str, k: &'a Kit) -> Part<'a> {
     let what = crate::over::preview(&if !x.display.detail.is_empty() { x.display.detail.clone() } else { s.ov.d.gist(x) });
     let title = ui::short_title(&s.ov.d.title(x), 34);
     let project = x.project_name();
-    let shows = agenthail_ui::rows::hash(&(id, &what, &title, &project));
+    let mark = crate::marks::Mark::of(x, live(x, &s.ov.needs));
+    let shows = agenthail_ui::rows::hash(&(id, &what, &title, &project, mark));
     Part::row(format!("moving-{id}"), shows, move || {
         let idc = id.to_string();
         row()
@@ -210,15 +211,15 @@ pub fn moving_row<'a>(s: &App, id: &'a str, k: &'a Kit) -> Part<'a> {
             .py(8.0)
             .radius(8.0)
             .hover(k.c.surface_raised_hover)
-            .on_press(move |s: &mut App| crate::over::open_session(s, &idc))
-            .child(row().pt(3.0).child(Spinner::new().size(k.text_size(12.0)).build(k)))
+            .on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::session(&idc)))
+            .child(row().pt(3.0).child(crate::marks::slot(mark, k)))
             .child(
                 col()
                     .grow(1.0)
                     .shrink()
                     .min_w(0.0)
                     .gap(2.0)
-                    .child(row().gap(6.0).items_center().child(text(title.clone()).font(k.text(META_MED)).color(strong(k)).truncate().shrink()).child(text(project.clone()).font(k.text(META)).color(weak(k))))
+                    .child(row().gap(6.0).items_center().child(text(title.clone()).font(k.text(META)).color(strong(k)).truncate().shrink()).child(text(project.clone()).font(k.text(META)).color(weak(k))))
                     .child(text(what.clone()).font(k.text(META)).color(weak(k)).max_lines(2).wrap()),
             )
     })
@@ -242,7 +243,7 @@ fn focus_card<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
             .child(text(match total { Some(total) => format!("{} · {} of {total} that need you", n.group.label(), ix + 1), None => format!("{} · {} of {listed} found so far", n.group.label(), ix + 1) }).font(k.text(META)).color(weak(k)))
             .child(ui::spacer())
             .child(Button::new("Next").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).shortcut("⌘J").on_press(|s: &mut App, tx: &mut rune::Tx| next_need(s, tx)).build(k));
-        let mut meta = row().gap(8.0).items_center().child(ui::avatar(n.avatar_name(), 16.0)).child(text(n.project.clone()).font(k.text(META_MED)).color(base(k))).child(text(format!("{} · {ago}", n.who_on())).font(k.text(META)).color(weak(k)));
+        let mut meta = row().gap(8.0).items_center().child(ui::avatar(n.avatar_name(), k)).child(text(n.project.clone()).font(k.text(META)).color(base(k))).child(text(format!("{} · {ago}", n.who_on())).font(k.text(META)).color(weak(k)));
         if let Some(l) = &n.label {
             meta = meta.child(ui::id_label(l, k));
         }
@@ -251,7 +252,7 @@ fn focus_card<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
             .gap(12.0)
             .padding(18.0)
             .child(head)
-            .child(text(n.title.clone()).font(k.text(TITLE.lh(30.0))).color(strong(k)).wrap())
+            .child(text(n.title.clone()).font(k.text(PAGE.lh(30.0))).color(strong(k)).wrap())
             .child(text(n.kind.ask().to_string()).font(k.text(BODY)).color(base(k)))
             .child(meta);
         if let Some(d) = extras.details(k) {
@@ -262,7 +263,7 @@ fn focus_card<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
             Some(p) => c.child(p),
             None => c,
         };
-        col().key("focus-card").w_full().radius(14.0).fill(k.c.surface_raised).border(1.0, ui::kind_color(n.kind, k).alpha(0.35)).child(c)
+        col().key("focus-card").w_full().radius(agenthail_ui::theme::radius::CARD).fill(agenthail_ui::theme::you_wash()).child(c)
     };
     if answering { Part::always("focus-card", draw) } else { Part::row("focus-card", shows, draw) }
 }
@@ -275,11 +276,11 @@ fn toolbar<'a>(s: &'a App, strip: bool, k: &'a Kit) -> ui::Bar<'a> {
         })
     };
     let leading = if strip {
-        Part::always("now-leading", move || start(row().key("now-leading").gap(12.0).items_center().shrink().min_w(0.0).children(crate::over::nav::arrows(s, k)).child(text("Now".to_string()).font(k.text(BODY_MED)).color(strong(k)).truncate().shrink().min_w(0.0)).child(ui::strip(s, None, k))))
+        Part::always("now-leading", move || start(row().key("now-leading").gap(12.0).items_center().shrink().min_w(0.0).children(crate::over::nav::arrows(s, k)).child(text("Home".to_string()).font(k.text(BODY_STRONG)).color(strong(k)).truncate().shrink().min_w(0.0)).child(ui::strip(s, None, k))))
     } else {
-        Part::row("now-leading", crate::over::nav::shown(s), move || start(crate::over::nav::lead(s, k, ui::crumb(&[("Now", true)], k))))
+        Part::row("now-leading", crate::over::nav::shown(s), move || start(crate::over::nav::lead(s, k, ui::crumb(&[("Home", true)], k))))
     };
-    let tabs = crate::ui::tabs::strip_part(s, k, false);
+    let tabs = crate::ui::tabs::strip_part(s, k);
     let needs = s.ov.needs_count();
     let brief = s.ov.now_brief;
     let room = room(s, needs, brief, tabs.is_some(), k);
@@ -400,7 +401,7 @@ pub fn panes(s: &App, cx: &mut Cx<App>, _layer: &mut Vec<El>, main_kit: &Kit) ->
     });
 
     let (inspector, rail_in_main) = if rail_in_split { (Some(rail), None) } else { (None, (!rail_c).then_some(rail)) };
-    let side_in_main = (!side_c && !side_in_split).then(|| (ui::pane_head_part(s, 0, crate::over::layout::PANES[0], k), ui::sidebar_part(s, None, None, k)));
+    let side_in_main = (!side_c && !side_in_split).then(|| (ui::pane_head_part(s, 0, crate::over::layout::PANES[0], k), crate::shell::sidebar::sidebar_part(s, None, None, k)));
     let centre = (!centre_c).then_some(centre);
     let counts = (s.ov.needs_count(), s.ov.hands_on.len());
     let v = agenthail_ui::rows::version((side_c, centre_c, rail_c, counts), centre.iter().chain(&rail_in_main).chain(side_in_main.iter().flat_map(|(h, b)| [h, b])));
@@ -424,7 +425,7 @@ pub fn panes(s: &App, cx: &mut Cx<App>, _layer: &mut Vec<El>, main_kit: &Kit) ->
         }
         main
     });
-    let sidebar = side_in_split.then(|| ui::sidebar_part(s, None, None, k));
+    let sidebar = side_in_split.then(|| crate::shell::sidebar::sidebar_part(s, None, None, k));
     ui::frame_now(cx, s, ui::Panes { sidebar, main, inspector }, toolbar(s, false, k), k, main_kit)
 }
 
@@ -437,7 +438,7 @@ pub fn brief(s: &App, cx: &mut Cx<App>, _layer: &mut Vec<El>, main_kit: &Kit) ->
     let intro = col()
         .w_full()
         .gap(6.0)
-        .child(text("Since you left".to_string()).font(k.text(TITLE)).color(strong(&k)))
+        .child(text("Since you left".to_string()).font(k.text(PAGE)).color(strong(&k)))
         .child(text(format!("{} · {} shipped · {} working · {} across {} projects", s.ov.needs_count().map_or_else(|| "Looking for what needs you".into(), |n| format!("{n} need you")), shipped, s.ov.d.working(&feed::derive::needs::needy(&s.ov.needs, None)), since_note(s, looked).to_lowercase(), digests.len())).font(k.text(BODY)).color(base(&k)));
     let mut c = col()
         .w_full()
@@ -445,7 +446,7 @@ pub fn brief(s: &App, cx: &mut Cx<App>, _layer: &mut Vec<El>, main_kit: &Kit) ->
         .gap(14.0)
         .px(28.0)
         .pt(26.0)
-        .pb(48.0)
+        .pb(agenthail_ui::theme::space::S48)
         .child(intro)
         .child(ui::sessions_block(s, false, &k))
         .child(ui::section_head("Needs you", s.ov.needs_count(), Some(row().gap(6.0).items_center().child(text("Next".to_string()).font(k.text(META)).color(weak(&k))).child(ui::ghost_keys(&["⌘J"], &k))), &k).mt(10.0))
@@ -462,7 +463,7 @@ pub fn brief(s: &App, cx: &mut Cx<App>, _layer: &mut Vec<El>, main_kit: &Kit) ->
     for x in moving.iter().take(6) {
         mv = mv.child(moving_row(s, &x.id, &k).el());
     }
-    c = c.child(ui::section_head("What's moving", Some(moving.len()), None, &k).mt(10.0)).child(ui::card(mv, &k));
+    c = c.child(ui::section_head("What's moving", Some(moving.len()), None, &k).mt(10.0)).child(ui::card(mv));
     let main = col().key("now-b").w_full().h_full().items_center().scroll(ScrollSpec { stick_bottom: false }).child(c);
     let bar = toolbar(s, true, &k);
     ui::frame(cx, s, None, Page::new(main).title(bar.leading.el()).actions(bar.trailing.el()), main_kit)
