@@ -10,6 +10,8 @@ pub enum Place {
     Now,
     Session(String),
     Project(String, bool),
+    Decisions(String),
+    Lanes(String, Option<usize>),
     Work(WorkKey),
     Sessions,
     Apps,
@@ -23,7 +25,11 @@ pub fn here(s: &App) -> Option<Place> {
         Screen::Now => Place::Now,
         Screen::Session => Place::Session(s.selected.clone()?),
         Screen::NewSession => return None,
-        Screen::Project(key) => Place::Project(key.clone(), super::layout::board_for(s, key)),
+        Screen::Project(key) => match super::lanes::shown(s) {
+            Some(l) => Place::Lanes(key.clone(), l.lane),
+            None => Place::Project(key.clone(), super::layout::board_for(s, key)),
+        },
+        Screen::Decisions(key) => Place::Decisions(key.clone()),
         Screen::Work(key) => Place::Work(key.clone()),
         Screen::Sessions => Place::Sessions,
         Screen::Extensions => Place::Apps,
@@ -47,7 +53,7 @@ pub fn went(s: &mut App, from: Option<Place>) {
 
 fn open(d: &super::World, place: &Place) -> bool {
     match place {
-        Place::Project(key, _) => d.project(key).is_some(),
+        Place::Project(key, _) | Place::Decisions(key) | Place::Lanes(key, _) => d.project(key).is_some(),
         _ => true,
     }
 }
@@ -106,6 +112,8 @@ fn land(s: &mut App, to: Place) {
             s.ov.boards.insert(key.clone(), board);
             super::go(s, Screen::Project(key));
         }
+        Place::Decisions(key) => super::go(s, Screen::Decisions(key)),
+        Place::Lanes(key, lane) => super::lanes::open(s, &key, lane),
         Place::Work(key) => super::go(s, Screen::Work(key)),
         Place::Sessions => super::go(s, Screen::Sessions),
         Place::Apps => super::go(s, Screen::Extensions),
@@ -115,6 +123,7 @@ fn land(s: &mut App, to: Place) {
 
 pub fn set_board(s: &mut App, key: &str, on: bool) {
     let from = here(s);
+    s.ov.lanes = None;
     s.ov.boards.insert(key.to_string(), on);
     went(s, from);
 }
@@ -142,10 +151,6 @@ fn arrow(icon: &'static rune::Icon, label: &str, command: &str, enabled: bool) -
 
 const ARROW_GAP: f32 = 2.0;
 pub const GAP: f32 = 12.0;
-
-pub fn shown(s: &App) -> (bool, bool, u64) {
-    (can_back(s), can_forward(s), bindings::generation())
-}
 
 const MEASURED: &str = "nav-arrows-width";
 

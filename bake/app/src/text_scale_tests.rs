@@ -69,10 +69,6 @@ fn laid_out_in(scale: f32, screen: &str, dir: &Dir, size: (f32, f32), name: Opti
             crate::over::go(s, Screen::Work(key));
         }
         "apps" => crate::over::go(s, Screen::Extensions),
-        "brief" => {
-            crate::over::go(s, Screen::Now);
-            s.ov.now_brief = true;
-        }
         "jump" => crate::over::open_jump(s, tx),
         _ => {}
     });
@@ -99,7 +95,7 @@ fn a_larger_text_size_grows_the_text_and_keeps_the_window_layout_at_1440_by_900(
         let (before, after) = (rect(&normal, key), rect(&larger, key));
         assert!(after[3] > before[3] * 1.1, "{key} holds larger text: {before:?} -> {after:?}");
     }
-    for key in ["sidebar-scroll", "now-a", "now-rail"] {
+    for key in ["sidebar-scroll", "home-page"] {
         let (before, after) = (rect(&normal, key), rect(&larger, key));
         assert_eq!((before[0], before[2]), (after[0], after[2]), "{key} keeps its place and width");
     }
@@ -348,20 +344,20 @@ fn every_settings_tab_can_be_reached_when_larger_text_makes_the_tabs_scroll() {
 }
 
 #[test]
-fn the_now_toolbar_keeps_its_title_at_larger_text_and_its_labels_after_going_back() {
-    if !isolated("text_scale::the_now_toolbar_keeps_its_title_at_larger_text_and_its_labels_after_going_back") {
+fn the_home_toolbar_keeps_its_title_at_larger_text_and_its_labels_after_going_back() {
+    if !isolated("text_scale::the_home_toolbar_keeps_its_title_at_larger_text_and_its_labels_after_going_back") {
         return;
     }
     let dir = Dir::new("text-scale-now-bar");
     let normal = laid_out(1.0, "now", &dir);
-    let now_title = |rt: &Runtime<App>| rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("now-leading") && e.text.as_deref() == Some("Now")).expect("the title is on screen").rect;
+    let now_title = |rt: &Runtime<App>| rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("home-leading") && e.text.as_deref() == Some("Home")).expect("the title is on screen").rect;
     let (plain, plain_title) = (rect(&normal, "talk"), now_title(&normal));
     let mut rt = laid_out(1.6, "now", &dir);
     rt.frame(DT);
     rt.frame(DT);
     let title = now_title(&rt);
-    let needs = rect(&rt, "now-trailing");
-    assert!(title[2] >= plain_title[2] * 1.5, "Now keeps its whole title at 1.6: {title:?} vs {plain_title:?}");
+    let needs = rect(&rt, "home-trailing");
+    assert!(title[2] >= plain_title[2] * 1.5, "Home keeps its whole title at 1.6: {title:?} vs {plain_title:?}");
     assert!(title[0] + title[2] <= needs[0], "the title {title:?} sits clear of the buttons {needs:?}");
     crate::look::hold_text_scale(Some(1.0));
     for _ in 0..4 {
@@ -371,20 +367,6 @@ fn the_now_toolbar_keeps_its_title_at_larger_text_and_its_labels_after_going_bac
     rt.frame(DT);
     let back = rect(&rt, "talk");
     assert!((back[2] - plain[2]).abs() < 0.5, "Talk gets its label back at 1.0: {back:?} vs {plain:?}");
-}
-
-#[test]
-fn the_rail_shows_how_many_sessions_are_working_at_larger_text() {
-    if !isolated("text_scale::the_rail_shows_how_many_sessions_are_working_at_larger_text") {
-        return;
-    }
-    let dir = Dir::new("text-scale-rail");
-    let plain = rect(&laid_out(1.0, "now", &dir), "sessions-count");
-    let rt = laid_out(1.6, "now", &dir);
-    let count = rect(&rt, "sessions-count");
-    let rail = rect(&rt, "now-rail");
-    assert!(count[2] >= plain[2] * 1.5, "the count shows whole: {count:?} vs {plain:?}");
-    assert!(count[0] + count[2] <= rail[0] + rail[2] + 0.5, "inside the rail {rail:?}");
 }
 
 #[test]
@@ -428,29 +410,27 @@ fn a_session_at_larger_text_in_the_smallest_window_keeps_its_controls_and_messag
 }
 
 #[test]
-fn now_at_larger_text_in_the_smallest_window_keeps_its_title_buttons_and_notes_inside() {
-    if !isolated("text_scale::now_at_larger_text_in_the_smallest_window_keeps_its_title_buttons_and_notes_inside") {
+fn home_at_larger_text_in_the_smallest_window_keeps_its_title_buttons_and_lines_inside() {
+    if !isolated("text_scale::home_at_larger_text_in_the_smallest_window_keeps_its_title_buttons_and_lines_inside") {
         return;
     }
-    let dir = Dir::new("text-scale-small-now");
+    let dir = Dir::new("text-scale-small-home");
     let mut rt = laid_out_in(1.6, "now", &dir, SMALLEST, Some(LONG_TITLE));
     rt.frame(DT);
     rt.frame(DT);
-    let head = rect(&rt, "decisions-head");
-    assert!(rect(&rt, "now-leading")[2] > 40.0, "Now keeps its title");
-    let trailing = rect(&rt, "now-trailing");
-    assert!(trailing[0] + trailing[2] <= head[0] + head[2] + 30.0, "the toolbar buttons {trailing:?} end inside the pane {head:?}");
-    for note in ["from every connected computer", "Decisions show when", "Last 12 hours"] {
-        let r = said(&rt, note);
-        assert!(r[0] + r[2] <= head[0] + head[2] + 0.5, "{note} {r:?} stays inside the pane {head:?}");
+    let page = rect(&rt, "home-page");
+    assert!(rect(&rt, "home-leading")[2] > 40.0, "Home keeps its title");
+    let trailing = rect(&rt, "home-trailing");
+    assert!(trailing[0] + trailing[2] <= page[0] + page[2] + 0.5, "the toolbar buttons {trailing:?} end inside the page {page:?}");
+    for key in ["home-sentence", "home-nothing", "home-project-p1"] {
+        let r = rect(&rt, key);
+        assert!(r[0] + r[2] <= page[0] + page[2] + 0.5, "{key} {r:?} stays inside the page {page:?}");
     }
-    let since = rect(&rt, "since-note");
-    assert!(since[0] + since[2] <= head[0] + head[2] + 0.5, "the Since you left note {since:?} stays inside the pane {head:?}");
 }
 
 #[test]
-fn now_keeps_its_title_and_notes_when_more_things_need_you_or_the_brief_shows() {
-    if !isolated("text_scale::now_keeps_its_title_and_notes_when_more_things_need_you_or_the_brief_shows") {
+fn home_and_work_keep_their_title_and_notes_when_more_things_need_you() {
+    if !isolated("text_scale::home_and_work_keep_their_title_and_notes_when_more_things_need_you") {
         return;
     }
     use crate::over::{Group, Need, NeedKind, Target};
@@ -463,21 +443,17 @@ fn now_keeps_its_title_and_notes_when_more_things_need_you_or_the_brief_shows() 
     for _ in 0..3 {
         rt.frame(DT);
     }
-    assert!(rect(&rt, "now-leading")[2] > 40.0, "Now keeps its title with 12 needs");
-
-    let mut rt = laid_out_in(1.6, "brief", &dir, SMALLEST, Some(LONG_TITLE));
-    rt.frame(DT);
-    rt.frame(DT);
-    let pane = rect(&rt, "now-b");
-    let note = said(&rt, "From the ledger");
-    assert!(note[0] + note[2] <= pane[0] + pane[2] + 0.5, "the brief's note {note:?} stays inside {pane:?}");
+    assert!(rect(&rt, "home-leading")[2] > 40.0, "Home keeps its title with 12 needs");
+    let (page, more) = (rect(&rt, "home-page"), rect(&rt, "home-more-moves"));
+    assert!(more[0] + more[2] <= page[0] + page[2] + 0.5, "Show more {more:?} stays inside the page {page:?}");
 
     let mut rt = laid_out_in(1.6, "work", &dir, SMALLEST, Some(LONG_TITLE));
     rt.frame(DT);
     rt.frame(DT);
-    let rail = said(&rt, "Who's working");
+    let side = rect(&rt, "work-side");
     let note = said(&rt, "No checks recorded");
-    assert!(note[0] + note[2] <= rail[0], "the evidence note {note:?} wraps before the rail {rail:?}");
+    let edge = if side[1] > note[1] { side[0] + side[2] } else { side[0] };
+    assert!(note[0] + note[2] <= edge + 0.5, "the proof note {note:?} wraps inside its column, clear of the side column {side:?}");
 }
 
 #[test]
@@ -488,7 +464,7 @@ fn the_sidebar_shows_nows_keys_only_while_no_command_holds_them() {
     let dir = Dir::new("text-scale-now-keys");
     let hint = |rt: &Runtime<App>| rt.elements().into_iter().any(|e| !e.exiting && e.path.contains("home") && e.text.as_deref() == Some("⌘⇧N"));
     let rt = laid_out(1.0, "session", &dir);
-    assert!(hint(&rt), "the sidebar shows ⌘⇧N for Now");
+    assert!(hint(&rt), "the sidebar shows ⌘⇧N for Home");
     crate::ui::bindings::change(|sc| *sc = feed::shortcuts::Shortcuts::load(Some(br#"{"refresh":{"carbonKeyCode":45,"carbonModifiers":768}}"#), None)).unwrap();
     let mut rt = laid_out(1.0, "session", &dir);
     assert!(!hint(&rt), "a Refresh saved on ⇧⌘N takes the hint away");
@@ -566,33 +542,33 @@ fn the_settings_tabs_show_which_side_has_more_when_larger_text_makes_them_scroll
 }
 
 #[test]
-fn now_keeps_every_toolbar_button_clear_of_the_title_and_fade_at_every_width() {
-    if !isolated("text_scale::now_keeps_every_toolbar_button_clear_of_the_title_and_fade_at_every_width") {
+fn home_keeps_every_toolbar_button_clear_of_the_title_and_fade_at_every_width() {
+    if !isolated("text_scale::home_keeps_every_toolbar_button_clear_of_the_title_and_fade_at_every_width") {
         return;
     }
     let dir = Dir::new("text-scale-now-widths");
     for scale in [1.0, 1.5, 1.6] {
         let k = rune_kit::Kit::neutral(true).with_text_scale(scale);
         let (floor, fade) = (k.text_size(96.0), k.text_size(16.0).max(16.0));
-        for (screen, w) in ["now", "brief"].into_iter().flat_map(|screen| (1100..=1440).step_by(20).map(move |w| (screen, w))) {
+        for (screen, w) in ["now"].into_iter().flat_map(|screen| (1100..=1440).step_by(20).map(move |w| (screen, w))) {
             let mut rt = laid_out_in(scale, screen, &dir, (w as f32, 900.0), None);
             rt.update(|s, _| s.ov.hands_on = vec!["a".into(), "b".into(), "q".into()]);
             for _ in 0..4 {
                 rt.frame(DT);
             }
-            let (title, buttons) = (rect(&rt, "now-leading"), rect(&rt, "now-trailing"));
+            let (title, buttons) = (rect(&rt, "home-leading"), rect(&rt, "home-trailing"));
             assert!(buttons[0] >= title[0] + title[2].max(floor) + fade - 0.5, "{scale} {screen} at {w}: the buttons {buttons:?} start clear of the title's room {title:?} and the fade");
             for _ in 0..4 {
                 rt.frame(DT);
-                assert_eq!(rect(&rt, "now-trailing"), buttons, "{scale} {screen} at {w}: the buttons hold still once laid out");
+                assert_eq!(rect(&rt, "home-trailing"), buttons, "{scale} {screen} at {w}: the buttons hold still once laid out");
             }
         }
     }
 }
 
 #[test]
-fn now_drops_its_button_labels_in_steps_as_room_runs_out() {
-    if !isolated("text_scale::now_drops_its_button_labels_in_steps_as_room_runs_out") {
+fn home_drops_its_button_labels_in_steps_as_room_runs_out() {
+    if !isolated("text_scale::home_drops_its_button_labels_in_steps_as_room_runs_out") {
         return;
     }
     let dir = Dir::new("text-scale-now-steps");
@@ -601,12 +577,15 @@ fn now_drops_its_button_labels_in_steps_as_room_runs_out() {
         for _ in 0..3 {
             rt.frame(DT);
         }
-        let labelled = |starts: &str| rt.elements().into_iter().any(|e| !e.exiting && e.path.contains("now-trailing") && e.text.as_deref().is_some_and(|t| t.starts_with(starts)));
-        (labelled("Talk"), labelled("Three panes"), labelled("0 need you"), rect(&rt, "now-leading")[2] > 30.0)
+        let labelled = |starts: &str| rt.elements().into_iter().any(|e| !e.exiting && e.path.contains("home-trailing") && e.text.as_deref().is_some_and(|t| t.starts_with(starts)));
+        (labelled("Talk"), labelled("New chat"), rect(&rt, "home-leading")[2] > 30.0)
     };
-    assert_eq!(shown(1.0, SIZE), (true, true, true, true), "at 1.0 every label shows");
-    assert_eq!(shown(1.5, SIZE), (false, true, true, true), "at 1.5 Talk and New session go to icons first");
-    assert_eq!(shown(1.6, SMALLEST), (false, false, false, true), "in the smallest window everything is an icon and Now keeps its title");
+    assert_eq!(shown(1.0, SIZE), (true, true, true), "at 1.0 every label shows");
+    let steps: Vec<_> = (560..=1440).step_by(40).map(|w| shown(1.5, (w as f32, 900.0))).collect();
+    let (all, icons) = ((true, true, true), (false, false, true));
+    assert!(steps.iter().all(|s| [all, icons].contains(s)), "Talk and New chat drop their labels together and the title stays: {steps:?}");
+    assert!(steps.contains(&all) && steps.contains(&icons), "at 1.5 wide windows keep the labels and narrow ones show icons: {steps:?}");
+    assert!(shown(1.6, SMALLEST).2, "in the smallest window at the largest text Home keeps its title");
 }
 
 #[test]
@@ -697,15 +676,15 @@ fn within(rgba: &[u8], r: [f32; 4]) -> Vec<u8> {
 }
 
 #[test]
-fn now_keeps_its_session_tabs_clear_of_the_toolbar_buttons_at_every_width() {
-    if !isolated("text_scale::now_keeps_its_session_tabs_clear_of_the_toolbar_buttons_at_every_width") {
+fn home_keeps_its_session_tabs_clear_of_the_toolbar_buttons_at_every_width() {
+    if !isolated("text_scale::home_keeps_its_session_tabs_clear_of_the_toolbar_buttons_at_every_width") {
         return;
     }
     let dir = Dir::new("text-scale-now-tabs");
     let cases: [(&[&str], bool); 4] = [(&["a"], false), (&["a", "b", "q"], false), (&["a", "b", "q"], true), (&[], true)];
     for scale in [1.0, 1.6] {
         let least = rune_kit::Kit::neutral(true).with_text_scale(scale).text_size(160.0);
-        for screen in ["now", "brief"] {
+        for screen in ["now"] {
             for (open, notice) in cases {
                 for w in (1100..=1700).step_by(40) {
                     let mut rt = laid_out_in(scale, screen, &dir, (w as f32, 900.0), None);
@@ -724,7 +703,7 @@ fn now_keeps_its_session_tabs_clear_of_the_toolbar_buttons_at_every_width() {
                         rt.settle_all();
                     }
                     let at = format!("{scale} {screen} {} tabs{} at {w}", open.len(), if notice { " and a notice" } else { "" });
-                    let (title, buttons) = (rect(&rt, "now-leading"), rect(&rt, "now-trailing"));
+                    let (title, buttons) = (rect(&rt, "home-leading"), rect(&rt, "home-trailing"));
                     let shown = if open.is_empty() { "tab-reopen" } else { "session-tabs" };
                     let tabs = rect(&rt, shown);
                     assert!(tabs[0] >= title[0] + title[2] - 0.5, "{at}: {shown} {tabs:?} starts after the title {title:?}");
@@ -734,14 +713,14 @@ fn now_keeps_its_session_tabs_clear_of_the_toolbar_buttons_at_every_width() {
                         let (reopen, word) = (rect(&rt, "tab-reopen"), rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("tab-reopen") && e.text.as_deref() == Some("Reopen")).map(|e| e.rect));
                         assert!(word.is_some_and(|r| r[0] + r[2] <= reopen[0] + reopen[2] + 0.5), "{at}: the notice keeps Reopen in view {word:?} within {reopen:?} beside {title:?} {tabs:?} {buttons:?}");
                     }
-                    let icons = !rt.elements().into_iter().any(|e| !e.exiting && e.path.contains("now-trailing") && e.text.as_deref() == Some("Three panes"));
+                    let icons = !rt.elements().into_iter().any(|e| !e.exiting && e.path.contains("home-trailing") && e.text.as_deref() == Some("New chat"));
                     if !open.is_empty() && !icons {
                         assert!(tabs[2] >= least.min(224.0 * scale) - 0.5, "{at}: the buttons go to icons before the tabs have less than {least}, not {tabs:?}");
                     }
                     for _ in 0..4 {
                         rt.frame(DT);
                         rt.settle_all();
-                        assert_eq!((rect(&rt, shown), rect(&rt, "now-trailing")), (tabs, buttons), "{at}: the tabs and buttons hold still once laid out");
+                        assert_eq!((rect(&rt, shown), rect(&rt, "home-trailing")), (tabs, buttons), "{at}: the tabs and buttons hold still once laid out");
                     }
                 }
             }
@@ -750,12 +729,12 @@ fn now_keeps_its_session_tabs_clear_of_the_toolbar_buttons_at_every_width() {
 }
 
 #[test]
-fn now_keeps_its_session_tabs_clear_of_the_toolbar_buttons_while_the_window_resizes() {
-    if !isolated("text_scale::now_keeps_its_session_tabs_clear_of_the_toolbar_buttons_while_the_window_resizes") {
+fn home_keeps_its_session_tabs_clear_of_the_toolbar_buttons_while_the_window_resizes() {
+    if !isolated("text_scale::home_keeps_its_session_tabs_clear_of_the_toolbar_buttons_while_the_window_resizes") {
         return;
     }
     let dir = Dir::new("text-scale-now-tabs-resize");
-    for screen in ["now", "brief"] {
+    for screen in ["now"] {
         let mut rt = laid_out_in(1.0, screen, &dir, (1700.0, 900.0), None);
         rt.update(|s, _| {
             s.ov.hands_on = vec!["a".into(), "b".into(), "q".into()];
@@ -770,7 +749,7 @@ fn now_keeps_its_session_tabs_clear_of_the_toolbar_buttons_while_the_window_resi
                 rt.frame(DT);
                 rt.settle_all();
             }
-            let (tabs, buttons) = (rect(&rt, "session-tabs"), rect(&rt, "now-trailing"));
+            let (tabs, buttons) = (rect(&rt, "session-tabs"), rect(&rt, "home-trailing"));
             assert!(tabs[0] + tabs[2] <= buttons[0] + 0.5, "{screen} resized to {w}: the tabs {tabs:?} end before the buttons {buttons:?}");
         }
     }
@@ -839,27 +818,28 @@ fn a_review_in_decisions_keeps_its_title_and_line_readable_at_larger_text() {
             for _ in 0..4 {
                 rt.frame(DT);
             }
-            assert!(rt.presented("decision-review:shared:p1:p1-W1").is_none(), "{size:?} at {scale}: the review shows once, in the card");
-            let row = rect(&rt, "focus-card");
-            let texts: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("focus-card/") && e.text.as_deref().is_some_and(|t| !t.is_empty())).collect();
+            let card = "ask-card-review:shared:p1:p1-W1";
+            assert_eq!(rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref() == Some(card)).count(), 1, "{size:?} at {scale}: the review shows once, in its card");
+            let row = rect(&rt, card);
+            let texts: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains(&format!("{card}/")) && e.text.as_deref().is_some_and(|t| !t.is_empty())).collect();
             assert!(texts.len() >= 2, "{size:?} at {scale}: the row shows its title and its line");
             for e in &texts {
                 let t = e.text.clone().unwrap_or_default();
                 let want = e.text_size.map_or(0.0, |s| s[0]).min(row[2] * 0.5);
                 assert!(e.rect[2] + 0.5 >= want, "{size:?} at {scale}: {t:?} is squeezed to {:?} in a row {row:?}", e.rect);
             }
-            let approve = rect(&rt, "need-focus-review:shared:p1:p1-W1-approve");
+            let approve = rect(&rt, &format!("{card}-approve"));
             assert!(approve[0] + approve[2] <= row[0] + row[2] + 0.5, "{size:?} at {scale}: Approve {approve:?} stays inside {row:?}");
         }
     }
 }
 
 #[test]
-fn the_project_toolbar_truncates_its_title_and_keeps_every_button_clear_of_it() {
-    if !isolated("text_scale::the_project_toolbar_truncates_its_title_and_keeps_every_button_clear_of_it") {
+fn the_overview_header_truncates_its_title_and_keeps_every_button_clear_of_it() {
+    if !isolated("text_scale::the_overview_header_truncates_its_title_and_keeps_every_button_clear_of_it") {
         return;
     }
-    let dir = Dir::new("text-scale-project-toolbar");
+    let dir = Dir::new("text-scale-overview-header");
     for name in ["Round Seven", "Round Seven importer cleanup and the long tail of follow-ups"] {
         for size in [SIZE, SMALLEST, (960.0, 640.0)] {
             for scale in [1.0, 1.5, 1.6] {
@@ -868,25 +848,16 @@ fn the_project_toolbar_truncates_its_title_and_keeps_every_button_clear_of_it() 
                     rt.frame(DT);
                 }
                 let what = format!("{name:?} in {size:?} at {scale}x");
-                let title = rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("project-leading") && e.text.as_deref() == Some(name)).unwrap_or_else(|| panic!("{what}: the title is on screen")).rect;
-                let trailing = rect(&rt, "project-trailing");
-                assert!(title[0] + title[2] <= trailing[0] + 0.5, "{what}: the title {title:?} runs into the buttons {trailing:?}");
-                let shown: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("project-trailing/") && e.rect[2] > 0.0).map(|e| e.rect).collect();
-                for r in &shown {
-                    assert!(r[0] >= title[0] + title[2] - 0.5 && r[0] + r[2] <= size.0 + 0.5, "{what}: a button {r:?} leaves its place right of the title {title:?}");
-                }
-                let brief = rect(&rt, "brief-p1");
-                let start = rt.presented("new-session").map(|p| p.0).or_else(|| rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("project-trailing/") && e.text.as_deref() == Some("New session")).map(|e| e.rect));
-                let start = start.unwrap_or_else(|| panic!("{what}: New session is on screen"));
-                assert!(brief[0] + brief[2] <= start[0] + 0.5, "{what}: Catch me up {brief:?} and New session {start:?} overlap");
-                if size == SIZE && scale == 1.0 {
-                    let labelled = rt.elements().into_iter().any(|e| !e.exiting && e.path.contains("project-trailing/") && e.text.as_deref() == Some("New session"));
-                    assert!(labelled, "{what}: a wide window keeps the labelled buttons, however long the name");
-                }
+                let title = rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("overview-header") && e.text.as_deref() == Some(name)).unwrap_or_else(|| panic!("{what}: the title is on screen")).rect;
+                let actions = rect(&rt, "overview-actions");
+                assert!(title[0] + title[2] <= actions[0] + 0.5, "{what}: the title {title:?} runs into the buttons {actions:?}");
+                assert!(actions[0] + actions[2] <= size.0 + 0.5, "{what}: the buttons {actions:?} leave the window");
+                let brief = rect(&rt, "overview-catch-me-up");
+                let start = rect(&rt, "overview-new-chat");
+                assert!(brief[2] > 0.0 && brief[0] + brief[2] <= start[0] + 0.5, "{what}: Catch me up {brief:?} and New chat {start:?} overlap");
             }
         }
     }
-    crate::look::hold_text_scale(None);
 }
 
 #[test]
@@ -1017,8 +988,9 @@ fn the_smallest_window_keeps_the_centre_roomy_and_the_status_bar_whole() {
         let summary = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("status-computers")).expect("the computers show");
         assert_eq!(summary.label.as_deref(), Some("6 computers"), "{screen}: many computers read as a count");
         assert!(summary.help.as_deref().is_some_and(|h| h.contains("a-rather-long-computer-name-5.example.net: connected")), "{screen}: and every one, the last too, is named with its state on hover: {:?}", summary.help);
-        let (side, rail) = if screen == "now" { (rt.state.ov.now_side, rt.state.ov.now_rail) } else { (rt.state.ov.sidebar, rt.state.ov.inspector) };
-        assert!(side.shown_width() + rail.shown_width() + crate::over::ui::CENTRE_MIN <= SMALLEST.0 + 0.5, "the panes themselves hold the fitted width, so a drag starts where the edge is drawn: {side:?} {rail:?}");
+        let (side, rail) = (rt.state.ov.sidebar, rt.state.ov.inspector);
+        let rail_width = if screen == "now" { 0.0 } else { rail.shown_width() };
+        assert!(side.shown_width() + rail_width + crate::over::ui::CENTRE_MIN <= SMALLEST.0 + 0.5, "{screen}: the panes themselves hold the fitted width, so a drag starts where the edge is drawn: {side:?} {rail:?}");
     }
 }
 
@@ -1028,7 +1000,7 @@ fn a_screen_without_a_pane_leaves_that_panes_width_alone() {
         return;
     }
     let dir = Dir::new("text-scale-smallest-keep");
-    for screen in ["sessions", "brief"] {
+    for screen in ["sessions", "now"] {
         let rt = laid_out_in(1.0, screen, &dir, SMALLEST, Some(LONG_TITLE));
         assert_eq!(rt.state.ov.inspector.width(), 340.0, "{screen}: the session inspector, which this screen doesn't show, keeps the person's width");
     }

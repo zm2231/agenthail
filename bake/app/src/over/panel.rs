@@ -7,15 +7,12 @@ use crate::{App, Screen};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Panel {
     Inspector,
-    NowRail,
 }
 
 pub fn shown(s: &App) -> Option<Panel> {
     match &s.screen {
         Screen::Session => s.selected.as_deref().and_then(|id| crate::ui::gone::shown(s, id)).map(|_| Panel::Inspector),
-        Screen::Project(key) => (s.ov.d.project(key).is_some() && !super::layout::board_for(s, key)).then_some(Panel::Inspector),
-        Screen::Work(key) => s.ov.d.work.contains_key(key).then_some(Panel::Inspector),
-        Screen::Now => (!s.ov.now_brief).then_some(Panel::NowRail),
+        Screen::Project(key) => (s.ov.d.project(key).is_some() && !super::layout::board_for(s, key) && super::lanes::shown(s).is_none()).then_some(Panel::Inspector),
         _ => None,
     }
 }
@@ -23,7 +20,6 @@ pub fn shown(s: &App) -> Option<Panel> {
 pub fn is_open(s: &App) -> bool {
     match shown(s) {
         Some(Panel::Inspector) => s.ov.inspector.is_open(),
-        Some(Panel::NowRail) => s.ov.now_rail.is_open(),
         None => false,
     }
 }
@@ -31,7 +27,6 @@ pub fn is_open(s: &App) -> bool {
 pub fn toggle(s: &mut App) {
     match shown(s) {
         Some(Panel::Inspector) => s.ov.inspector.toggle(),
-        Some(Panel::NowRail) => super::layout::toggle_pane(s, 2),
         None => {}
     }
 }

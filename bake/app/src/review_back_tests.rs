@@ -180,7 +180,7 @@ fn reviewing(name: &str, reads_fail: bool) -> (Runtime<App>, Verdicts, Dir) {
 fn open(rt: &mut Runtime<App>, key: &feed::derive::WorkKey) -> feed::decisions::Decision {
     rt.update(|s, _| crate::over::go(s, Screen::Work(key.clone())));
     rt.frame(DT);
-    assert!(shown_texts(rt).iter().any(|t| t == "Waiting on you"));
+    assert!(shown_texts(rt).iter().any(|t| t == "Your move"));
     crate::over::work_review(&rt.state, key).unwrap()
 }
 
@@ -204,7 +204,7 @@ fn approving_on_the_work_page_shows_it_approved_at_once() {
     let texts = shown_texts(&rt);
     assert!(texts.iter().any(|t| t == "You approved it."), "{texts:?}");
     assert!(texts.iter().any(|t| t == "Done. Nothing waits on you."), "{texts:?}");
-    assert!(!texts.iter().any(|t| t == "Waiting on you" || t == feed::review::UNLISTED), "{texts:?}");
+    assert!(!texts.iter().any(|t| t == "Your move" || t == feed::review::UNLISTED), "{texts:?}");
     assert_eq!(verdicts.lock().unwrap().as_slice(), [("W1".to_string(), "approve".to_string())]);
 
     send(&rt, Bg::Ledger("p1".into(), stale, Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(in_review("W1")).unwrap())], actors: Default::default(), asked: Vec::new(), actors_at: stale, steps: Default::default() })));
@@ -235,7 +235,7 @@ fn asking_for_changes_on_the_work_page_shows_it_sent_back_at_once() {
     rt.frame(DT);
     let texts = shown_texts(&rt);
     assert!(texts.iter().any(|t| t == "You sent it back with your note."), "{texts:?}");
-    assert!(!texts.iter().any(|t| t == "Waiting on you" || t == feed::review::UNLISTED), "{texts:?}");
+    assert!(!texts.iter().any(|t| t == "Your move" || t == feed::review::UNLISTED), "{texts:?}");
     assert_eq!(verdicts.lock().unwrap().as_slice(), [("W2".to_string(), "reject".to_string())]);
 }
 
@@ -259,7 +259,7 @@ fn a_confirmed_review_whose_item_cant_be_read_back_says_what_was_sent() {
     let texts = shown_texts(&rt);
     assert!(texts.iter().any(|t| t == "You approved it."), "the page shows what was sent before the item is read again: {texts:?}");
     assert!(texts.iter().any(|t| t == "Done. Nothing waits on you."), "{texts:?}");
-    assert!(!texts.iter().any(|t| t == "Waiting on you" || t == feed::review::UNLISTED), "{texts:?}");
+    assert!(!texts.iter().any(|t| t == "Your move" || t == feed::review::UNLISTED), "{texts:?}");
 
     let now = std::time::Instant::now();
     let mut done: serde_json::Value = in_review("W1");
@@ -307,13 +307,13 @@ fn a_later_submit_brings_the_review_back_to_needs_you() {
     rt.frame(DT);
     let texts = shown_texts(&rt);
     assert!(texts.iter().any(|t| t == "In review") && texts.iter().any(|t| t == feed::review::UNLISTED), "an unlisted review doesn't claim it waits on you: {texts:?}");
-    assert!(!texts.iter().any(|t| t == "Asked for changes" || t == "You sent it back with your note." || t == "Waiting on you"), "{texts:?}");
+    assert!(!texts.iter().any(|t| t == "Asked for changes" || t == "You sent it back with your note." || t == "Your move"), "{texts:?}");
     verdicts.lock().unwrap().clear();
     read_here(&mut rt);
     until(&mut rt, |s| s.ov.d.work.contains_key(&w1) && crate::over::work_review(s, &w1).is_some());
     rt.frame(DT);
     assert!(needs_for(&rt.state, &w1), "once your reviews list the new submit, Now asks for it");
-    assert!(shown_texts(&rt).iter().any(|t| t == "Waiting on you"), "and its page takes the review");
+    assert!(shown_texts(&rt).iter().any(|t| t == "Your move"), "and its page takes the review");
 }
 
 #[test]
@@ -674,7 +674,7 @@ fn an_item_resubmitted_before_you_press_is_left_undecided_and_said_plainly() {
     let newer = crate::over::work_review(&rt.state, &w1).unwrap();
     assert_eq!(newer.proof_line().as_deref(), Some("1 passed"), "the newer submit's proof is what's listed");
     let texts = shown_texts(&rt);
-    assert!(texts.iter().any(|t| t == "Waiting on you") && texts.contains(&note), "the Work page says it changed: {texts:?}");
+    assert!(texts.iter().any(|t| t == "Your move") && texts.contains(&note), "the Work page says it changed: {texts:?}");
     assert!(needs_for(&rt.state, &w1), "Now still asks for it");
     rt.update(|s, _| crate::over::go(s, Screen::Now));
     rt.frame(DT);

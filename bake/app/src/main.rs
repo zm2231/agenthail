@@ -101,6 +101,7 @@ pub enum Screen {
     Session,
     NewSession,
     Project(String),
+    Decisions(String),
     Work(WorkKey),
     Sessions,
     Extensions,
@@ -459,6 +460,9 @@ fn init() -> App {
     if let Some(project) = arg("--project") {
         over::go(&mut app, Screen::Project(project));
     }
+    if let Some(project) = arg("--decisions") {
+        over::go(&mut app, Screen::Decisions(project));
+    }
     if let Some(id) = arg("--select") {
         over::open_session(&mut app, &id);
     }
@@ -495,6 +499,7 @@ pub fn select(s: &mut App, id: &str) {
     let id = &feed::composer::current(&s.rekeyed, id).to_string();
     s.selected = Some(id.to_string());
     s.screen = Screen::Session;
+    s.ov.lanes = None;
     switch_composer(s);
     ui::tabs::shown(s, id);
     s.composer.focused = true;
