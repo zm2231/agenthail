@@ -1,6 +1,6 @@
 use feed::catalog::{self, Session, State};
 use rune::{Color, Cx, El, Icon, ScrollSpec, Transition, Tx, col, el, icon, row, text, text_input};
-use rune_kit::{Button, ButtonVariant, Keybind, KeybindVariant, Kit, KitCx, KitTheme};
+use rune_kit::{Button, ButtonSkin, ButtonVariant, Keybind, KeybindVariant, Kit, KitCx, KitTheme};
 
 use crate::icons;
 use crate::theme::{self, BODY, BODY_STRONG, PAGE, META, CAPTION, SPRING, TITLE, ink, you, pass, fail, ink3, line, ink2, hover};
@@ -227,4 +227,12 @@ fn session_toolbar(s: &App, x: Option<&Session>, c: &Kit) -> rune_kit::shell::To
     let crumb = crate::over::ui::crumb(&[(&name, false), (&crate::over::ui::short_title(&title, 40), true)], c);
     let crumb = if s.ov.d.project(&key).is_some() { row().on_press(move |s: &mut App| crate::over::go(s, Screen::Project(key.clone()))).child(crumb) } else { crumb };
     bar.leading(crate::over::nav::lead(s, c, row().gap(14.0).items_center().child(crate::over::ui::avatar(&name, c)).child(crumb)))
+}
+
+pub fn send_button(button: Button, ready: bool, k: &Kit) -> Button {
+    if ready {
+        return button.variant(ButtonVariant::Submit);
+    }
+    let quiet = ButtonSkin { fill: crate::theme::selected(), ink: crate::theme::ink3(), icon: crate::theme::ink3(), disabled_opacity: 1.0, ..ButtonSkin::for_variant(k, ButtonVariant::Neutral) };
+    button.variant(ButtonVariant::Neutral).skin(quiet).disabled(true)
 }
