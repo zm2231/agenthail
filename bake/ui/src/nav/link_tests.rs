@@ -70,6 +70,11 @@ fn anything_else_is_refused() {
         "agenthail://session/a#x",
         "agenthail://user@session/a",
         "agenthail://session:1/a",
+        "agenthail://project//p",
+        "agenthail://session//s1",
+        "agenthail://page/forge//map",
+        "agenthail://session/s1//",
+        "agenthail:////project/p",
     ] {
         assert_eq!(link(url), None, "{url}");
     }

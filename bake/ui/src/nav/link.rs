@@ -23,7 +23,17 @@ impl Link {
         if host.contains(['@', ':']) {
             return None;
         }
-        let parts: Vec<String> = std::iter::once(host).chain(tail.split('/')).filter(|p| !p.is_empty()).map(decode).collect::<Option<_>>()?;
+        let mut raw: Vec<&str> = std::iter::once(host).chain(tail.split('/')).collect();
+        if raw.first() == Some(&"") {
+            raw.remove(0);
+        }
+        if raw.last() == Some(&"") {
+            raw.pop();
+        }
+        if raw.contains(&"") {
+            return None;
+        }
+        let parts: Vec<String> = raw.into_iter().map(decode).collect::<Option<_>>()?;
         let parts: Vec<&str> = parts.iter().map(|p| p.as_str()).collect();
         let head = parts.first().map(|h| h.to_ascii_lowercase());
         if query.is_some() && head.as_deref() != Some("new") {
