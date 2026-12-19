@@ -4,6 +4,7 @@ pub mod decisions_page;
 pub mod earlier;
 pub mod extension_sheets;
 pub mod extensions;
+pub mod home;
 pub mod inbox;
 pub mod jump;
 pub mod lanes;
@@ -13,7 +14,6 @@ pub mod listing;
 pub mod nav;
 pub mod worktrees;
 pub(crate) mod need_acts;
-mod now;
 pub mod overview;
 pub mod panel;
 pub(crate) mod project;
@@ -35,7 +35,7 @@ use rune_kit::shell::{self, PaneState};
 
 pub use feed::derive::text::{plain, preview, short_id};
 pub use feed::derive::live::Overview;
-pub use feed::derive::{GROUPS, Group, Happened, Line, Need, NeedKind, PHASES, Project, Target, Work, WorkKey, World};
+pub use feed::derive::{Happened, Line, Need, NeedKind, PHASES, Project, Target, Work, WorkKey, World};
 
 use agenthail_ui::nav::{ProjectView, Route};
 
@@ -47,11 +47,6 @@ pub struct Over {
     pub needs: Vec<Need>,
     pub listed: Vec<Need>,
     pub hands_on: Vec<String>,
-    pub now_brief: bool,
-    pub now_side: PaneState,
-    pub now_rail: PaneState,
-    pub now_centre_hidden: bool,
-    pub now_focus: Option<(usize, [bool; 3])>,
     pub lanes: HashMap<String, Option<usize>>,
     pub groups: HashMap<String, bool>,
     pub looked_now: Option<String>,
@@ -95,11 +90,6 @@ impl Over {
             needs,
             live,
             d,
-            now_brief: false,
-            now_side: PaneState::new(300.0).range(200.0, 480.0),
-            now_rail: PaneState::new(340.0).range(260.0, 520.0),
-            now_centre_hidden: false,
-            now_focus: None,
             lanes: HashMap::new(),
             groups: HashMap::new(),
             looked_now: None,
@@ -466,8 +456,7 @@ fn review_key(s: &mut App, key: &WorkKey, verdict: feed::review::Verdict) {
 pub fn view(s: &App, cx: &mut Cx<App>, layer: &mut Vec<El>, main_kit: &Kit) -> El {
     match s.route() {
         None => nav::elsewhere(s, cx, main_kit),
-        Some(Route::Home) if s.ov.now_brief => now::brief(s, cx, layer, main_kit),
-        Some(Route::Home) => now::panes(s, cx, layer, main_kit),
+        Some(Route::Home) => home::page(s, cx, main_kit),
         Some(Route::Project { view: ProjectView::Work, .. }) => match lanes::shown(s) {
             Some(l) => lanes::view(s, cx, &l, main_kit),
             None => rune::col(),
@@ -575,21 +564,6 @@ fn ordinary(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if crate::ui::keys::on_key(s, ev, tx) {
         return true;
     }
-    if ev.mods.cmd && ev.mods.alt {
-        let base = tx.key_base().map(|c| c.to_ascii_lowercase());
-        match (s.route(), base) {
-            (Some(Route::Home), Some(c @ ('1' | '2' | '3'))) => {
-                let i = c as usize - '1' as usize;
-                if ev.mods.shift { layout::focus_pane(s, i) } else { layout::toggle_pane(s, i) }
-                return true;
-            }
-            (Some(Route::Home), Some('b')) => {
-                s.ov.now_brief = !s.ov.now_brief;
-                return true;
-            }
-            _ => {}
-        }
-    }
     if ev.is_command('s') && ev.mods.shift {
         nav::go(s, sessions::route());
         return true;
@@ -632,11 +606,7 @@ fn ordinary(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     if shell::is_sidebar_toggle(ev) {
-        if s.route() == Some(&Route::Home) && !s.ov.now_brief {
-            layout::toggle_pane(s, 0);
-        } else {
-            s.ov.sidebar.toggle();
-        }
+        s.ov.sidebar.toggle();
         return true;
     }
     if s.composer.focused {
@@ -644,17 +614,10 @@ fn ordinary(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     match &ev.key {
         Key::Escape => {
-            if s.route() == Some(&Route::Home) && !s.ov.now_brief && layout::restore(s) {
-                return true;
-            }
             nav::back(s);
             true
         }
         Key::Text(t) if !ev.mods.cmd && !ev.mods.ctrl => match t.to_lowercase().as_str() {
-            "v" if s.route() == Some(&Route::Home) => {
-                s.ov.now_brief = !s.ov.now_brief;
-                true
-            }
             "a" | "c" if matches!(s.route(), Some(Route::Work { .. })) => {
                 if let Some(Route::Work { key }) = s.route().cloned()
                     && s.ov.d.work.get(&key).is_some_and(|w| feed::derive::phase(w) == feed::derive::phase::CHECK)
@@ -666,21 +629,6 @@ fn ordinary(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             }
             _ => false,
         },
-        Key::Enter if s.route() == Some(&Route::Home) && ev.mods.shift => inbox::accept_first(s),
-        Key::Enter if s.route() == Some(&Route::Home) => {
-            if let Some(t) = s.ov.needs.get(s.ov.need_ix).map(|n| n.target.clone()) {
-                open_target(s, &t);
-            }
-            true
-        }
-        Key::Down if s.route() == Some(&Route::Home) => {
-            s.ov.need_ix = (s.ov.need_ix + 1).min(s.ov.needs.len().saturating_sub(1));
-            true
-        }
-        Key::Up if s.route() == Some(&Route::Home) => {
-            s.ov.need_ix = s.ov.need_ix.saturating_sub(1);
-            true
-        }
         _ => false,
     }
 }

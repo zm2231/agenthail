@@ -313,10 +313,10 @@ mod tests {
         assert_eq!(press(Key::Up, Mods::default()), None);
         assert_eq!(press(Key::Text(".".into()), Mods::default()), None);
         assert_eq!(press(Key::Command('s'), Mods { shift: true, ..CMD }), None, "⇧⌘S stays the Sessions screen's");
-        assert_eq!(press(Key::Command('n'), Mods { shift: true, ..CMD }), None, "⇧⌘N stays Now");
+        assert_eq!(press(Key::Command('n'), Mods { shift: true, ..CMD }), None, "⇧⌘N stays Home");
         assert_eq!(press(Key::Command('j'), CMD), None, "⌘J stays next need");
         assert_eq!(press(Key::Command('t'), CMD), Some(Act::NewTab), "⌘T opens a new tab, as the Mac app does");
-        assert_eq!(press(Key::Command('b'), Mods { alt: true, ..CMD }), None, "⌥⌘B stays the brief toggle");
+        assert_eq!(press(Key::Command('b'), Mods { alt: true, ..CMD }), None, "⌥⌘B stays the project overview toggle");
     }
 
     #[test]

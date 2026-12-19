@@ -1,5 +1,6 @@
 use super::*;
-use crate::over::{Group, Need, NeedKind, Target};
+use crate::over::{Need, NeedKind, Target};
+use feed::derive::Group;
 
 const ROWS: usize = 100;
 const FRAMES: usize = 200;
@@ -14,9 +15,9 @@ fn median(mut v: Vec<f64>) -> f64 {
 }
 
 #[test]
-fn one_changed_row_on_a_now_of_a_hundred_rows() {
+fn one_changed_need_on_a_home_with_a_hundred_needs() {
     let Some(out) = std::env::var_os("AGENTHAIL_ROW_COST") else { return };
-    if !isolated("row_cost::one_changed_row_on_a_now_of_a_hundred_rows") {
+    if !isolated("row_cost::one_changed_need_on_a_home_with_a_hundred_needs") {
         return;
     }
     let dir = Dir::new("row-cost");
@@ -24,9 +25,6 @@ fn one_changed_row_on_a_now_of_a_hundred_rows() {
     let mut rt = runtime(app(all, &dir), (1440.0, 900.0));
     rt.update(|s, _| {
         crate::over::nav::go(s, agenthail_ui::nav::Route::Home);
-        s.ov.now_brief = false;
-        crate::over::layout::set_collapsed(s, [false, false, false]);
-        s.ov.hands_on = (0..6).map(|i| format!("s{}", i * 7 + 1)).collect();
         s.ov.needs = (0..ROWS).map(need).collect();
     });
     for _ in 0..10 {
@@ -36,7 +34,7 @@ fn one_changed_row_on_a_now_of_a_hundred_rows() {
     rune::take_frame_phases();
     let (mut view, mut commit, mut apply, mut frame) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for f in 0..FRAMES {
-        rt.update(|s, _| s.ov.needs[ROWS / 2].title = format!("Question {f} about the export"));
+        rt.update(|s, _| s.ov.needs[0].title = format!("Question {f} about the export"));
         let at = std::time::Instant::now();
         rt.frame(DT);
         frame.push(at.elapsed().as_secs_f64() * 1e3);

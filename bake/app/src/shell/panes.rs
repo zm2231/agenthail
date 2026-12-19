@@ -29,8 +29,6 @@ impl Fit {
 pub struct Chosen {
     pub sidebar: Fit,
     pub inspector: Fit,
-    pub now_side: Fit,
-    pub now_rail: Fit,
 }
 
 fn apart_from_default(p: &PaneState, chosen: f32, target: f32) -> f32 {
@@ -65,22 +63,15 @@ pub fn fit_panes(window: f32, side: Option<(&mut PaneState, &mut Fit)>, rail: Op
     }
 }
 
-#[derive(Clone, Copy)]
-pub enum Shown {
-    Main(bool, bool),
-    Now(bool, bool),
-}
-
-pub fn window_measured(e: El, shown: Shown) -> El {
-    e.on_layout(move |s: &mut App, r: [f32; 4]| {
+// Rune reports a layout only when an element first lays out or moves, and the window keeps its
+// rect when a screen adds or drops a pane, so the probe is keyed by the panes shown.
+pub fn window_measured(e: El, has_side: bool, has_rail: bool) -> El {
+    let probe = rune::el().key(format!("window-fit-{has_side}-{has_rail}")).absolute(0.0, 0.0).w_full().h(0.0).on_layout(move |s: &mut App, r: [f32; 4]| {
         if crate::over::ui::fit_width(s, WINDOW_WIDTH).is_none_or(|w| (w - r[2]).abs() > 0.5) {
             s.ov.widths.insert(WINDOW_WIDTH.to_string(), r[2]);
         }
         let ov = &mut s.ov;
-        let ((side, side_chosen), (rail, rail_chosen), (has_side, has_rail)) = match shown {
-            Shown::Main(a, b) => ((&mut ov.sidebar, &mut ov.chosen.sidebar), (&mut ov.inspector, &mut ov.chosen.inspector), (a, b)),
-            Shown::Now(a, b) => ((&mut ov.now_side, &mut ov.chosen.now_side), (&mut ov.now_rail, &mut ov.chosen.now_rail), (a, b)),
-        };
-        fit_panes(r[2], has_side.then_some((side, side_chosen)), has_rail.then_some((rail, rail_chosen)));
-    })
+        fit_panes(r[2], has_side.then_some((&mut ov.sidebar, &mut ov.chosen.sidebar)), has_rail.then_some((&mut ov.inspector, &mut ov.chosen.inspector)));
+    });
+    e.child(probe)
 }

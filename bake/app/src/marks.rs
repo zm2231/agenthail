@@ -57,13 +57,6 @@ pub fn glyph(mark: Mark, k: &Kit) -> El {
     row().key(format!("mark-{mark:?}")).size(side, side).center().child(shown).a11y_hidden()
 }
 
-pub fn slot(mark: Option<Mark>, k: &Kit) -> El {
-    match mark {
-        Some(mark) => glyph(mark, k),
-        None => row().size(k.text_size(SLOT), k.text_size(SLOT)).a11y_hidden(),
-    }
-}
-
 pub fn kind_icon(surface: &str) -> &'static Icon {
     match surface {
         "claude" => &icons::KIND_CLAUDE,

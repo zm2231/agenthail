@@ -1,5 +1,5 @@
 use super::*;
-use super::rows_memo_lines::{now, settle, world, x};
+use super::rows_memo_lines::{home, settle, world, x};
 use feed::decisions::{Decision, Inbox, LeadHandled};
 
 fn drawn(rt: &Runtime<App>) -> Vec<String> {
@@ -39,13 +39,13 @@ fn shows(rt: &mut Runtime<App>, what: &str, change: impl FnOnce(&mut App)) {
     let before = drawn(rt);
     rt.update(|s, _| change(s));
     settle(rt);
-    assert_ne!(drawn(rt), before, "{what} changes what Now shows");
+    assert_ne!(drawn(rt), before, "{what} changes what Home shows");
     matches_fresh(rt, what);
 }
 
 #[test]
-fn every_region_on_now_shows_each_change_as_a_fresh_build_would() {
-    if !isolated("now_regions::every_region_on_now_shows_each_change_as_a_fresh_build_would") {
+fn every_region_on_home_shows_each_change_as_a_fresh_build_would() {
+    if !isolated("now_regions::every_region_on_home_shows_each_change_as_a_fresh_build_would") {
         return;
     }
     let dir = Dir::new("now-regions");
@@ -57,10 +57,10 @@ fn every_region_on_now_shows_each_change_as_a_fresh_build_would() {
         s.ov.d.usage = vec![serde_json::from_value(json!({"provider": "claude", "label": "5h", "percent": 40.0})).unwrap()];
         s.ov.d.hosts = vec![serde_json::from_value(json!({"id": "h1", "name": "studio", "state": "local"})).unwrap()];
     });
-    now(&mut rt, false);
+    home(&mut rt);
     let need = |s: &App, title: &str| crate::over::Need {
         kind: crate::over::NeedKind::Question,
-        group: crate::over::Group::Waiting,
+        group: feed::derive::Group::Waiting,
         project: "Alpha".into(),
         project_key: "p1".into(),
         title: title.into(),
@@ -80,56 +80,26 @@ fn every_region_on_now_shows_each_change_as_a_fresh_build_would() {
     shows(&mut rt, "a new daemon version", |s| s.ov.inbox.version = Some("A newer daemon is running".into()));
     shows(&mut rt, "a restart starting", |s| s.link.starting = true);
     shows(&mut rt, "the focused need's title", |s| s.ov.needs[0].title = "first, reworded".into());
-    shows(&mut rt, "focus moving to the next need", |s| s.ov.need_ix = 1);
     shows(&mut rt, "a need leaving", |s| {
         s.ov.needs.remove(0);
         s.ov.need_ix = 0;
     });
-    shows(&mut rt, "a focused pane", |s| s.ov.now_focus = Some((1, [false, false, false])));
-    shows(&mut rt, "the panes restored", |s| s.ov.now_focus = None);
     shows(&mut rt, "a project renamed in the sidebar", |s| s.ov.d.projects[1].name = "Beta renamed".into());
     shows(&mut rt, "activity that couldn't be read", |s| s.earlier.activity_missing = true);
     shows(&mut rt, "a session that stops working", |s| x(s, "a").status = "idle".into());
-    shows(&mut rt, "a session hands-on", |s| s.ov.hands_on = vec!["c".into()]);
     shows(&mut rt, "a note from a computer", |s| s.ov.inbox.inbox.as_mut().unwrap().notes = vec!["studio isn't answering, so its decisions aren't shown.".into()]);
     shows(&mut rt, "a second decision in the group", |s| s.ov.inbox.inbox.as_mut().unwrap().decisions.push(review("W2")));
     settle(&mut rt);
     let before = drawn(&rt);
-    assert!(!before.iter().any(|e| e.contains("Checking it first") || e.contains("Handled by a lead")), "work a lead holds stays off Now");
+    assert!(!before.iter().any(|e| e.contains("Checking it first") || e.contains("Handled by a lead")), "work a lead holds stays off Home");
     rt.update(|s, _| s.ov.inbox.inbox.as_mut().unwrap().lead_handling[0].reason = "Running the tests".into());
     settle(&mut rt);
-    assert_eq!(drawn(&rt), before, "a lead's reason leaves Now as it was");
-    shows(&mut rt, "the last look", |s| s.ov.looked_now = Some("2026-11-27T09:45:00Z".into()));
-    shows(&mut rt, "a newer last look", |s| s.ov.looked_now = Some("2026-11-27T09:55:00Z".into()));
-    shows(&mut rt, "the rail collapsed", |s| crate::over::layout::set_collapsed(s, [false, false, true]));
-    shows(&mut rt, "the sidebar collapsed", |s| crate::over::layout::set_collapsed(s, [true, false, true]));
-    shows(&mut rt, "the centre collapsed", |s| crate::over::layout::set_collapsed(s, [false, true, false]));
-    shows(&mut rt, "every pane back", |s| crate::over::layout::set_collapsed(s, [false, false, false]));
-    shows(&mut rt, "the sidebar narrower", |s| s.ov.now_side = rune_kit::shell::PaneState::new(240.0).range(200.0, 480.0));
-    shows(&mut rt, "the brief layout", |s| s.ov.now_brief = true);
-    shows(&mut rt, "the three panes again", |s| s.ov.now_brief = false);
-}
-
-#[test]
-fn the_brief_layout_shows_each_change_as_a_fresh_build_would() {
-    if !isolated("now_regions::the_brief_layout_shows_each_change_as_a_fresh_build_would") {
-        return;
-    }
-    let dir = Dir::new("now-regions-brief");
-    let mut rt = world(&dir);
-    now(&mut rt, true);
-    quiet(&mut rt);
-    matches_fresh(&mut rt, "the first build");
+    assert_eq!(drawn(&rt), before, "a lead's reason leaves Home as it was");
     shows(&mut rt, "a digest line's text", |s| super::rows_memo_lines::work(s, "W2").text = "Check the import twice".into());
-    shows(&mut rt, "a catch-up being asked", |s| s.ov.inbox.briefs.entry("p1".into()).or_default().asking = true);
-    shows(&mut rt, "a catch-up's note", |s| {
-        let b = s.ov.inbox.briefs.entry("p1".into()).or_default();
-        b.asking = false;
-        b.notice = Some("The lead is writing it".into());
+    shows(&mut rt, "a project's last look", |s| {
+        s.ov.looked.insert("p1".into(), "2026-11-27T09:45:00Z".into());
     });
-    shows(&mut rt, "a moving session's detail", |s| x(s, "b").display.detail = "Running the import tests".into());
-    shows(&mut rt, "a session that stops working", |s| x(s, "b").status = "idle".into());
-    shows(&mut rt, "the last look", |s| s.ov.looked_now = Some("2026-11-27T09:45:00Z".into()));
+    shows(&mut rt, "the sidebar narrower", |s| s.ov.sidebar = rune_kit::shell::PaneState::new(240.0).range(200.0, 480.0));
 }
 
 fn overview(updated: &str, sessions: Vec<Session>, sent: &mut std::sync::Arc<Vec<Session>>, activity_missing: bool) -> Bg {
@@ -154,7 +124,7 @@ fn a_refresh_that_changes_nothing_shown_skips_the_view() {
     use agenthail_ui::rows::built;
     let dir = Dir::new("now-regions-skip");
     let mut rt = world(&dir);
-    now(&mut rt, false);
+    home(&mut rt);
     let mut sent = std::sync::Arc::default();
     let runs = |rt: &mut Runtime<App>, message: Bg| {
         let before = built::views();
@@ -229,7 +199,7 @@ fn the_app_clock_turning_runs_the_view_at_each_minute_and_each_deadline() {
     use agenthail_ui::rows::built;
     let dir = Dir::new("now-regions-clock");
     let mut rt = world(&dir);
-    now(&mut rt, false);
+    home(&mut rt);
     let fixtures = rt.state.fixtures.take();
     rt.state.now -= time::Duration::hours(3);
     let views = built::views();
@@ -276,16 +246,16 @@ fn leaving_now_marks_the_moment_it_was_left() {
     }
     let dir = Dir::new("now-regions-left");
     let mut rt = world(&dir);
-    now(&mut rt, false);
+    home(&mut rt);
     let before = time::OffsetDateTime::now_utc().replace_nanosecond(0).unwrap();
     rt.update(|s, _| {
         let fixtures = s.fixtures.take();
         crate::over::nav::go(s, crate::over::sessions::route());
         s.fixtures = fixtures;
     });
-    let looked = rt.state.ov.looked_now.clone().expect("leaving Now records a look");
+    let looked = rt.state.ov.looked_now.clone().expect("leaving Home records a look");
     let looked = feed::catalog::parse_time(&looked).expect("the look is a time");
-    assert!(looked >= before, "the look is when Now was left ({looked}), not when the overview was last rebuilt ({})", rt.state.ov.d.now);
+    assert!(looked >= before, "the look is when Home was left ({looked}), not when the overview was last rebuilt ({})", rt.state.ov.d.now);
 }
 
 #[test]
@@ -295,7 +265,7 @@ fn a_clock_set_back_turns_the_minute_and_marks_looks_by_the_wall() {
     }
     let dir = Dir::new("now-regions-back");
     let mut rt = world(&dir);
-    now(&mut rt, false);
+    home(&mut rt);
     rt.update(|s, _| {
         let fixtures = s.fixtures.take();
         let ahead = time::OffsetDateTime::now_utc() + time::Duration::hours(3);
@@ -307,7 +277,7 @@ fn a_clock_set_back_turns_the_minute_and_marks_looks_by_the_wall() {
         crate::over::nav::go(s, crate::over::sessions::route());
         s.fixtures = fixtures;
     });
-    let looked = feed::catalog::parse_time(rt.state.ov.looked_now.as_deref().expect("leaving Now records a look")).unwrap();
+    let looked = feed::catalog::parse_time(rt.state.ov.looked_now.as_deref().expect("leaving Home records a look")).unwrap();
     assert!(looked < rt.state.ov.d.now, "the look is the wall clock, not a world from a clock since set back");
 }
 
@@ -318,7 +288,7 @@ fn a_theme_or_text_size_change_rebuilds_every_row_and_nothing_else_does() {
     }
     let dir = Dir::new("now-theme");
     let mut rt = world(&dir);
-    now(&mut rt, false);
+    home(&mut rt);
     quiet(&mut rt);
     matches_fresh(&mut rt, "the first build");
     let rows = || {
@@ -336,7 +306,7 @@ fn a_theme_or_text_size_change_rebuilds_every_row_and_nothing_else_does() {
     rt.set_system_dark(false);
     settle(&mut rt);
     let light = rows();
-    assert_ne!(drawn(&rt), shown, "the light appearance changes what Now shows");
+    assert_ne!(drawn(&rt), shown, "the light appearance changes what Home shows");
     matches_fresh(&mut rt, "the light appearance");
     agenthail_ui::rows::built::take();
 
@@ -344,7 +314,7 @@ fn a_theme_or_text_size_change_rebuilds_every_row_and_nothing_else_does() {
     crate::look::hold_text_scale(Some(1.2));
     settle(&mut rt);
     let larger = rows();
-    assert_ne!(drawn(&rt), shown, "larger text changes what Now shows");
+    assert_ne!(drawn(&rt), shown, "larger text changes what Home shows");
     matches_fresh(&mut rt, "larger text");
     agenthail_ui::rows::built::take();
 
@@ -355,14 +325,18 @@ fn a_theme_or_text_size_change_rebuilds_every_row_and_nothing_else_does() {
 }
 
 #[test]
-fn catch_me_up_shows_the_leads_reply_once_its_turn_ends_and_opens_the_conversation() {
-    if !isolated("now_regions::catch_me_up_shows_the_leads_reply_once_its_turn_ends_and_opens_the_conversation") {
+fn catch_me_up_shows_the_leads_reply_in_its_chat_once_its_turn_ends() {
+    if !isolated("now_regions::catch_me_up_shows_the_leads_reply_in_its_chat_once_its_turn_ends") {
         return;
     }
     let dir = Dir::new("brief-reply");
     let mut rt = world(&dir);
-    rt.update(|s, _| s.client = Some(super::answering(r#"{"ok": true, "ref": "@a", "result": {"evidence": "delivered", "sessionId": "a"}}"#)));
-    now(&mut rt, true);
+    rt.update(|s, _| {
+        s.client = Some(super::answering(r#"{"ok": true, "ref": "@a", "result": {"evidence": "delivered", "sessionId": "a"}}"#));
+        s.ov.d.projects[0].lead = Some("a".into());
+        crate::over::nav::go(s, agenthail_ui::nav::Route::session("a"));
+    });
+    settle(&mut rt);
     rt.update(|s, _| {
         x(s, "a").status = "idle".into();
         crate::over::inbox::ask_brief(s, "p1");
@@ -392,9 +366,4 @@ fn catch_me_up_shows_the_leads_reply_once_its_turn_ends_and_opens_the_conversati
     });
     settle(&mut rt);
     assert!(said(&rt, "@a replied: Two items shipped since you wrote."), "a reply stays once the ask scrolls out of the lead's recent transcript");
-    let (x0, y0) = rt.find("brief-open-p1").expect("Open conversation is on screen");
-    rt.pointer_down(x0, y0);
-    rt.pointer_up(x0, y0);
-    rt.frame(DT);
-    assert!(rt.state.selected().is_some() && rt.state.selected() == Some("a"), "Open conversation opens the lead");
 }

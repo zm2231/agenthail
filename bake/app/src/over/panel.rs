@@ -7,23 +7,16 @@ use crate::App;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Panel {
     Inspector,
-    NowRail,
 }
 
 pub fn shown(s: &App) -> Option<Panel> {
-    if let Some(id) = s.selected() {
-        return crate::ui::gone::shown(s, id).map(|_| Panel::Inspector);
-    }
-    match s.route()? {
-        agenthail_ui::nav::Route::Home => (!s.ov.now_brief).then_some(Panel::NowRail),
-        _ => None,
-    }
+    let id = s.selected()?;
+    crate::ui::gone::shown(s, id).map(|_| Panel::Inspector)
 }
 
 pub fn is_open(s: &App) -> bool {
     match shown(s) {
         Some(Panel::Inspector) => s.ov.inspector.is_open(),
-        Some(Panel::NowRail) => s.ov.now_rail.is_open(),
         None => false,
     }
 }
@@ -31,7 +24,6 @@ pub fn is_open(s: &App) -> bool {
 pub fn toggle(s: &mut App) {
     match shown(s) {
         Some(Panel::Inspector) => s.ov.inspector.toggle(),
-        Some(Panel::NowRail) => super::layout::toggle_pane(s, 2),
         None => {}
     }
 }

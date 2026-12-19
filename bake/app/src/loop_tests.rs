@@ -64,6 +64,8 @@ mod draft_import;
 mod panel_toggle;
 #[path = "lanes_tests.rs"]
 mod lanes;
+#[path = "home_tests.rs"]
+mod home;
 #[path = "panel_tabs_tests.rs"]
 mod panel_tabs;
 #[path = "panel_decisions_tests.rs"]
@@ -952,7 +954,8 @@ fn previous_and_next_session_from_now_walk_needs_you_from_its_first_session() {
     if !isolated("previous_and_next_session_from_now_walk_needs_you_from_its_first_session") {
         return;
     }
-    use crate::over::{Group, Need, NeedKind, Target};
+    use crate::over::{Need, NeedKind, Target};
+    use feed::derive::Group;
     let dir = Dir::new("now-step");
     let mut rt = runtime(app(sessions(&["a", "b", "c"]), &dir), (1440.0, 900.0));
     let need = |target: Target, title: &str| Need { kind: NeedKind::Question, group: Group::Waiting, project: "Alpha".into(), project_key: "p1".into(), title: title.into(), who: "a".into(), at: "2026-11-27T08:50:00Z".into(), target, host: String::new(), label: None, questions: 0 };

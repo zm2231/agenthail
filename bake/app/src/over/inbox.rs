@@ -559,19 +559,6 @@ fn act(s: &mut crate::App, d: &Decision, outcome: &str, shown: Vec<(String, Stri
     });
 }
 
-pub fn accept(s: &mut crate::App, d: &Decision) {
-    if d.recommended().is_none() || s.ov.inbox.unconfirmed.contains(&d.hold_key()) {
-        return;
-    }
-    if let Some((request, _)) = d.recommended().filter(|_| !s.ov.inbox.acting.contains(&d.id()) && s.client.is_some()) {
-        s.ov.inbox.answered.insert(d.id(), request);
-    }
-    act(s, d, "Accepted the recommended answer", d.seen(), |client, d| {
-        let (request, choices) = d.recommended().expect("checked above");
-        client.respond(&d.session_id, &request, choices, Default::default()).map(|_| None).map_err(|e| (e, d.hold_key()))
-    });
-}
-
 pub fn held(s: &crate::App, d: &Decision, request: &str) -> bool {
     let st = &s.ov.inbox;
     st.acting.contains(&d.id()) || st.unconfirmed.contains(&request_hold(&d.session_id, request))
@@ -587,17 +574,6 @@ pub fn answer(s: &mut crate::App, d: &Decision, request: &str, response: Respons
     }
     let outcome = if response.choices.is_empty() { "Answered in your own words" } else { "Answered" };
     act(s, d, outcome, d.seen(), move |client, d| client.answer(&d.session_id, &request, &response).map(|_| None).map_err(|e| (e, request_hold(&d.session_id, &request))));
-}
-
-pub fn toggle_open(s: &mut crate::App, d: &Decision, tx: &mut rune::Tx) {
-    let id = d.id();
-    crate::ui::waiting::put_down_composer(s, tx);
-    if s.ov.inbox.open.as_ref() == Some(&id) {
-        s.ov.inbox.open = None;
-        return;
-    }
-    tx.focus_when_shown(format!("decision-answer-{id}"), false);
-    s.ov.inbox.open = Some(id);
 }
 
 pub fn reply(s: &mut crate::App, d: &Decision) {
@@ -641,21 +617,6 @@ fn send_reply(s: &mut crate::App, d: &Decision) {
         });
         let _ = tx.send(Done::Replied(id, who, words, host, result));
     });
-}
-
-pub fn shift_target(s: &crate::App) -> Option<&Decision> {
-    let st = &s.ov.inbox;
-    st.inbox.as_ref()?.decisions.iter().find(|d| d.recommended().is_some() && !st.unconfirmed.contains(&d.hold_key()) && !st.acting.contains(&d.id()) && !crate::over::need_acts::stale(s, d))
-}
-
-pub fn accept_first(s: &mut crate::App) -> bool {
-    match shift_target(s).cloned() {
-        Some(d) => {
-            accept(s, &d);
-            true
-        }
-        None => false,
-    }
 }
 
 pub fn comment_key(request: &str) -> String {

@@ -121,6 +121,9 @@ fn more_projects_filters_as_you_type() {
     }
     let dir = Dir::new("project-more-filter");
     let mut rt = many_projects(&dir);
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::Apps));
+    rt.settle_all();
+    rt.frame(DT);
     let rest = more(&rt);
     assert_eq!(rest.len(), 4, "12 projects leave 4 under More: {rest:?}");
     let (a, b) = (rest[0].clone(), rest[1].clone());

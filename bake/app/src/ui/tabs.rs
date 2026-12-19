@@ -39,7 +39,7 @@ pub fn strip_on(s: &App) -> bool {
     on() && in_main(s)
 }
 
-fn shown(s: &App) -> bool {
+pub fn shown(s: &App) -> bool {
     strip_on(s) && (s.nav.tabs().len() > 1 || s.tabs.closed.is_some())
 }
 
