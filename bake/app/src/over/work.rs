@@ -2,7 +2,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::mpsc::Receiver;
 
 use rune::{Cx, El, ScrollSpec, TextEdit, Tx, col, el, icon, row, text, text_input};
-use rune_kit::{Button, ButtonSkin, ButtonVariant, ControlSize, Dialog, Kit, KitCx};
+use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit, KitCx};
 use rune_theme_opencode::icons;
 use serde_json::Value;
 
@@ -82,11 +82,6 @@ fn proof_row(i: usize, step: &Step, k: &Kit) -> El {
 fn meta_line(s: &App, w: &crate::over::Work) -> String {
     let holder = w.assignee.as_deref().map(|a| s.ov.d.name_of(a));
     [Some(short_id(&w.id)), Some(w.priority.clone()), Some(w.kind.clone()), holder].into_iter().flatten().filter(|p| !p.trim().is_empty()).collect::<Vec<_>>().join(" · ")
-}
-
-fn quiet(button: Button, k: &Kit) -> Button {
-    let skin = ButtonSkin { fill: theme::selected(), ring: None, shadows: Vec::new(), sheen: None, ink: theme::ink(), icon: theme::ink2(), ..ButtonSkin::for_variant(k, ButtonVariant::Neutral) };
-    button.variant(ButtonVariant::Neutral).skin(skin)
 }
 
 fn under_review(w: &crate::over::Work) -> bool {
@@ -388,7 +383,7 @@ fn verdict_row(s: &App, w: &crate::over::Work, d: Option<&feed::decisions::Decis
         .flex_wrap()
         .child(crate::ui::send_button(Button::new(approve).shortcut("A").on_press(move |s: &mut App| crate::over::inbox::review(s, &da, feed::review::Verdict::Approve, "")), ready, k).build(k).key("work-approve"))
         .child(ui::ghost_keys(&["A"], k))
-        .child(quiet(Button::new("Ask for changes"), k).control_size(ControlSize::Regular).shortcut("C").disabled(!ready).on_press(move |s: &mut App| crate::over::inbox::ask_changes(s, &dc)).build(k).key("work-changes"))
+        .child(crate::ui::quiet_button(Button::new("Ask for changes"), k).control_size(ControlSize::Regular).shortcut("C").disabled(!ready).on_press(move |s: &mut App| crate::over::inbox::ask_changes(s, &dc)).build(k).key("work-changes"))
         .child(ui::ghost_keys(&["C"], k));
     let note = if missing {
         Some(feed::review::unlisted_note(st.inbox.as_ref(), w, |id| s.ov.d.name_of(id)))
@@ -621,7 +616,7 @@ fn moves(s: &App, w: &crate::over::Work, k: &Kit) -> Option<El> {
     let mut r = row().w_full().gap(8.0).items_center().flex_wrap();
     for m in offered {
         let id = item.clone();
-        r = r.child(quiet(Button::new(m.label()), k).control_size(ControlSize::Small).disabled(busy || held.is_some_and(|h| h != m || !s.ov.work.sends.asks_again(&item, m))).on_press(move |s: &mut App| start(s, &id, m)).build(k).key(format!("work-move-{m:?}")));
+        r = r.child(crate::ui::quiet_button(Button::new(m.label()), k).control_size(ControlSize::Small).disabled(busy || held.is_some_and(|h| h != m || !s.ov.work.sends.asks_again(&item, m))).on_press(move |s: &mut App| start(s, &id, m)).build(k).key(format!("work-move-{m:?}")));
     }
     if let Some(m) = held.filter(|_| !busy) {
         let (id, words) = (item.clone(), s.ov.work.sends.held_words(&item, m).unwrap_or_default().to_string());

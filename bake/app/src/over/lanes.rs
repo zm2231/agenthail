@@ -9,7 +9,7 @@ use crate::over::{Work, go, ui, work_row};
 use crate::{App, Screen};
 
 const COLUMNS_FROM: f32 = 1100.0;
-const PAGE_MAX: f32 = 1120.0;
+pub(crate) const PAGE_MAX: f32 = 1120.0;
 const MEASURED: &str = "lanes-width";
 const EMPTY: [&str; 4] = ["Nothing waits on you.", "Nothing in flight.", "Nothing up next.", "Nothing shipped this week."];
 pub const NO_LEDGER: &str = "No ledger yet. Work appears here when agents file items.";

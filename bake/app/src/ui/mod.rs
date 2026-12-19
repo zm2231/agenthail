@@ -236,3 +236,8 @@ pub fn send_button(button: Button, ready: bool, k: &Kit) -> Button {
     let quiet = ButtonSkin { fill: crate::theme::selected(), ink: crate::theme::ink3(), icon: crate::theme::ink3(), disabled_opacity: 1.0, ..ButtonSkin::for_variant(k, ButtonVariant::Neutral) };
     button.variant(ButtonVariant::Neutral).skin(quiet).disabled(true)
 }
+
+pub fn quiet_button(button: Button, k: &Kit) -> Button {
+    let skin = ButtonSkin { fill: crate::theme::selected(), ring: None, shadows: Vec::new(), sheen: None, ink: crate::theme::ink(), icon: crate::theme::ink2(), ..ButtonSkin::for_variant(k, ButtonVariant::Neutral) };
+    button.variant(ButtonVariant::Neutral).skin(skin)
+}

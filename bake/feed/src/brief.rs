@@ -68,6 +68,19 @@ impl Brief {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Hash)]
+pub struct Written {
+    pub by: String,
+    pub at: String,
+    pub markdown: String,
+}
+
+pub fn written(world: &crate::derive::World, asked: Option<&crate::derive::brief_reply::Asked>, reply: Option<&crate::derive::brief_reply::Reply>) -> Option<Written> {
+    let (a, crate::derive::brief_reply::Reply::Replied { who, text }) = (asked?, reply?) else { return None };
+    let (markdown, at) = world.brief_said(a).unwrap_or_else(|| (text.clone(), a.at.clone()));
+    Some(Written { by: who.clone(), at, markdown })
+}
+
 fn segment(value: &str) -> String {
     value.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
