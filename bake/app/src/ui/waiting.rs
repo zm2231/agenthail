@@ -686,7 +686,7 @@ pub(crate) fn card_shell(body: El, route: Route, key: String, k: &Kit) -> El {
     let dark = agenthail_ui::theme::paint().dark;
     let card_el = row()
         .w_full()
-        .max_w(780.0)
+        .max_w(agenthail_ui::page::metrics().column_max)
         .gap(14.0)
         .items_start()
         .px(18.0)

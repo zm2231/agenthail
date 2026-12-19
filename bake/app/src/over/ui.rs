@@ -6,6 +6,7 @@ use rune_theme_opencode::icons;
 
 use feed::derive::needs::is_new;
 
+use agenthail_ui::page::Page;
 use agenthail_ui::rows::Part;
 use crate::over::{Group, Happened, Need, NeedKind, PHASES, Target};
 use crate::over::{go, next_need, open_target};
@@ -842,7 +843,6 @@ pub fn sidebar_part<'a>(s: &'a App, current_project: Option<&str>, selected: Opt
     })
 }
 
-pub const CENTRE_MIN: f32 = 640.0;
 const COMPUTERS_NAMED: usize = 3;
 const WINDOW_WIDTH: &str = "window-width";
 
@@ -891,7 +891,7 @@ pub fn fit_panes(window: f32, side: Option<(&mut PaneState, &mut Fit)>, rail: Op
             (p, fit, w)
         })
         .collect();
-    let mut over = panes.iter().filter(|(p, _, _)| p.is_open()).map(|(_, _, w)| *w).sum::<f32>() + CENTRE_MIN - window;
+    let mut over = panes.iter().filter(|(p, _, _)| p.is_open()).map(|(_, _, w)| *w).sum::<f32>() + agenthail_ui::page::metrics().centre_min - window;
     for (p, fit, w) in panes.iter_mut() {
         if p.is_resizing() {
             continue;
@@ -926,16 +926,24 @@ fn window_measured(e: El, shown: Shown) -> El {
     })
 }
 
-pub fn frame(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, main: El, inspector: Option<El>, toolbar: Toolbar, main_kit: &Kit) -> El {
+pub fn frame(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, main_kit: &Kit) -> El {
     let k = cx.kit();
-    let shown = Shown::Main(sidebar.is_some(), inspector.is_some());
-    let mut v = SplitView::new(main);
+    let Page { title, actions, body, detail } = page;
+    let shown = Shown::Main(sidebar.is_some(), detail.is_some());
+    let mut toolbar = Toolbar::new();
+    if let Some(title) = title {
+        toolbar = toolbar.leading(title);
+    }
+    if let Some(actions) = actions {
+        toolbar = toolbar.trailing(actions);
+    }
+    let mut v = SplitView::new(body);
     if let Some(sb) = sidebar {
         v = v.sidebar(&s.ov.sidebar, |s: &mut App| &mut s.ov.sidebar, sb).sidebar_toggle(SidebarToggle::new().size(ControlSize::Large).past_lights(16.0).edge(18.0).gap(4.0).in_header());
     } else {
         v = v.hide_sidebar_toggle();
     }
-    if let Some(i) = inspector {
+    if let Some(i) = detail {
         v = v.inspector(&s.ov.inspector, |s: &mut App| &mut s.ov.inspector, i);
     }
     let split = v
@@ -952,7 +960,6 @@ pub fn frame(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, main: El, inspector
 
 pub struct Bar<'a> {
     pub leading: Part<'a>,
-    pub center: Option<Part<'a>>,
     pub trailing: Part<'a>,
 }
 
@@ -968,7 +975,7 @@ pub fn frame_now<'a>(cx: &mut Cx<App>, s: &'a App, Panes { sidebar, main, inspec
     let status = status_part(s, k, main_kit);
     let panes = format!("{:?}{:?}", s.ov.now_side, s.ov.now_rail);
     let shown = Shown::Now(sidebar.is_some(), inspector.is_some());
-    let parts = [Some(&main), sidebar.as_ref(), inspector.as_ref(), Some(&bar.leading), bar.center.as_ref(), Some(&bar.trailing), Some(&status)];
+    let parts = [Some(&main), sidebar.as_ref(), inspector.as_ref(), Some(&bar.leading), Some(&bar.trailing), Some(&status)];
     let shape: Vec<bool> = parts.iter().map(Option::is_some).collect();
     let v = agenthail_ui::rows::version((inset.to_bits(), reduced, &panes, shape), parts.into_iter().flatten());
     Part::group("now-frame", v, move || {
@@ -981,10 +988,7 @@ pub fn frame_now<'a>(cx: &mut Cx<App>, s: &'a App, Panes { sidebar, main, inspec
         if let Some(i) = inspector {
             v = v.inspector(&s.ov.now_rail, |s: &mut App| &mut s.ov.now_rail, i.el());
         }
-        let mut t = Toolbar::new().leading(bar.leading.el()).trailing(bar.trailing.el());
-        if let Some(c) = bar.center {
-            t = t.center(c.el());
-        }
+        let t = Toolbar::new().leading(bar.leading.el()).trailing(bar.trailing.el());
         let split = v
             .toolbar(t)
             .titlebar_inset(inset)

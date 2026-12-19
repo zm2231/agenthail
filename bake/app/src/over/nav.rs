@@ -142,6 +142,7 @@ fn arrow(icon: &'static rune::Icon, label: &str, command: &str, enabled: bool) -
 
 const ARROW_GAP: f32 = 2.0;
 pub const GAP: f32 = 12.0;
+const TOOLBAR_GAP: f32 = 4.0;
 
 pub fn shown(s: &App) -> (bool, bool, u64) {
     (can_back(s), can_forward(s), bindings::generation())
@@ -183,11 +184,10 @@ pub fn lead_wide(s: &App, k: &Kit, content: El) -> El {
     }
 }
 
-pub fn toolbar(s: &App, k: &Kit) -> rune_kit::shell::Toolbar {
-    let t = rune_kit::shell::Toolbar::new();
+pub fn title(s: &App, k: &Kit, content: El) -> El {
     match arrows(s, k) {
-        Some(arrows) => t.leading(arrows),
-        None => t,
+        Some(arrows) => row().gap(TOOLBAR_GAP).center_y().shrink().min_w(0.0).child(arrows).child(content),
+        None => content,
     }
 }
 

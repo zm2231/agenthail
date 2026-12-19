@@ -419,6 +419,7 @@ fn placeholder() -> App {
 }
 
 fn init() -> App {
+    agenthail_ui::page::set_metrics(agenthail_ui::page::Metrics::DESKTOP);
     let fixture = arg("--fixture");
     let fixtures = arg("--fixtures").or_else(|| std::env::var("AGENTHAIL_FIXTURES").ok());
     let recording = fixtures.as_ref().map(|dir| format!("{dir}/snapshot.json")).or_else(|| fixture.clone());

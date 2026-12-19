@@ -15,6 +15,7 @@ use feed::derive::work::{commit, pr, unchecked};
 use feed::wake::Sender;
 
 use crate::over::{WorkKey, plain, short_id};
+use agenthail_ui::page::Page;
 use crate::over::ui::{self, BODY, BODY_MED, HEAD, META, META_MED, TITLE, base, strong, weak};
 use crate::over::go;
 use crate::{App, Screen};
@@ -59,8 +60,8 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
     let k = cx.kit();
     let Some(w) = s.ov.d.work.get(key) else {
         let note = col().key("work-note").w_full().padding(24.0).children(crate::over::worksearch::note(s, key).map(|n| text(n).font(k.text(BODY)).color(weak(&k)).wrap()));
-        let toolbar = crate::over::nav::toolbar(s, &k).trailing(ui::needs_button(s, &k));
-        return ui::frame(cx, s, Some(ui::sidebar(s, None, None, &k)), note, None, toolbar, main_kit);
+        let page = Page { title: crate::over::nav::arrows(s, &k), actions: Some(ui::needs_button(s, &k)), body: note, detail: None };
+        return ui::frame(cx, s, Some(ui::sidebar(s, None, None, &k)), page, main_kit);
     };
     let read = w;
     let decided;
@@ -225,16 +226,16 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
         .child(col().w_full().gap(14.0).px(16.0).pt(14.0).pb(24.0).child(who).children(also_held(s, w, &k)).child(el().h(1.0).w_full().fill(ui::rule(&k))).child(ui::label("Timeline", &k)).child(timeline(s, w, 12, &k)));
 
     let pkey = w.project.clone();
-    let toolbar = crate::over::nav::toolbar(s, &k)
-        .leading(
-            row()
-                .gap(14.0)
-                .items_center()
-                .child(ui::avatar(&project, 18.0))
-                .child(row().on_press(move |s: &mut App| go(s, Screen::Project(pkey.clone()))).child(ui::crumb(&[(&project, false), ("Work", false), (&ui::short_title(&plain(&w.text), 34), true)], &k))),
-        )
-        .trailing(row().gap(6.0).items_center().child(ui::needs_button(s, &k)).child(crate::over::panel::button(s, &k)));
-    ui::frame(cx, s, Some(ui::sidebar(s, Some(&w.project), None, &k)), main, Some(rail), toolbar, main_kit)
+    let crumb = row()
+        .gap(14.0)
+        .items_center()
+        .child(ui::avatar(&project, 18.0))
+        .child(row().on_press(move |s: &mut App| go(s, Screen::Project(pkey.clone()))).child(ui::crumb(&[(&project, false), ("Work", false), (&ui::short_title(&plain(&w.text), 34), true)], &k)));
+    let page = Page::new(main)
+        .title(crate::over::nav::title(s, &k, crumb))
+        .actions(row().gap(6.0).items_center().child(ui::needs_button(s, &k)).child(crate::over::panel::button(s, &k)))
+        .detail(Some(rail));
+    ui::frame(cx, s, Some(ui::sidebar(s, Some(&w.project), None, &k)), page, main_kit)
 }
 
 fn also_held(s: &App, w: &crate::over::Work, k: &Kit) -> Option<El> {

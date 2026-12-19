@@ -231,7 +231,7 @@ pub(crate) fn card(s: &App, x: &Session, stop: &Stop, k: &Kit) -> El {
     let card_el = row()
         .key("limit-card")
         .w_full()
-        .max_w(780.0)
+        .max_w(agenthail_ui::page::metrics().column_max)
         .gap(14.0)
         .items_start()
         .px(18.0)

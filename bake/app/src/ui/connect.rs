@@ -301,7 +301,7 @@ pub fn screen(s: &App, cx: &mut Cx<App>, chrome: &KitTheme) -> Option<El> {
     }
     let problem = s.link.problem.as_ref()?;
     let panel = panel(s, problem, &k);
-    Some(cx.with_kit(chrome, |cx| crate::over::ui::frame(cx, s, None, panel, None, rune_kit::shell::Toolbar::new(), &k)))
+    Some(cx.with_kit(chrome, |cx| crate::over::ui::frame(cx, s, None, agenthail_ui::page::Page::new(panel), &k)))
 }
 
 fn actions(s: &App, problem: &Problem, size: ControlSize, k: &Kit) -> El {
