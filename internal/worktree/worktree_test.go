@@ -225,15 +225,16 @@ func TestIgnoredOutputMarkedRebuildableNeverKeepsTheWorktree(t *testing.T) {
 	run(t, checkout, "add", ".")
 	run(t, checkout, "commit", "--quiet", "-m", "ignore build output")
 	run(t, checkout, "push", "--quiet", "origin", "HEAD:main")
-	if err := os.WriteFile(filepath.Join(checkout, ".git", "info", "attributes"), []byte("/out/** "+RebuildableAttribute+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(checkout, ".git", "info", "attributes"), []byte("/out/** "+RebuildableAttribute+"\n*.blob "+RebuildableAttribute+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(checkout, ".git", "info", "exclude"), []byte("/.worktrees/\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(checkout, ".git", "info", "exclude"), []byte("/.worktrees/\n*.blob\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	built := map[string]string{
 		"runtime/node/LICENSE":             "MIT",
 		"out/report.html":                  "<p>",
+		" leading.blob":                    "x",
 		".ruff_cache/CACHEDIR.TAG":         cacheDirTag,
 		".ruff_cache/.gitignore":           "# Automatically created by ruff.\n*\n",
 		".ruff_cache/0.17.1/825721673674":  "x",
