@@ -250,22 +250,22 @@ fn board(dir: &Dir) -> Runtime<App> {
 }
 
 #[test]
-fn a_work_change_rebuilds_only_its_board_card() {
-    if !isolated("rows_memo::a_work_change_rebuilds_only_its_board_card") {
+fn a_work_change_rebuilds_only_its_overview_row() {
+    if !isolated("rows_memo::a_work_change_rebuilds_only_its_overview_row") {
         return;
     }
     let dir = Dir::new("rows-board");
     let mut rt = board(&dir);
     let card = |rt: &Runtime<App>, id: &str| {
         let w = rt.state.ov.d.work.values().find(|w| w.id == id).unwrap();
-        format!("w-{}-{}", w.ledger_key(), w.id)
+        format!("work-row-{}-{}", w.ledger_key(), w.id)
     };
     for id in ["W1", "W2", "W3"] {
         shown(&rt, &card(&rt, id));
     }
-    assert_eq!(rebuilt(&mut rt, "w-", |_| {}), Vec::<String>::new(), "nothing changed");
-    assert_eq!(rebuilt(&mut rt, "w-", |s| work(s, "W2").text = "Check the import again".into()), [card(&rt, "W2")], "its text");
-    assert_eq!(rebuilt(&mut rt, "w-", |s| work(s, "W1").phase = "review".into()), [card(&rt, "W1")], "its step");
+    assert_eq!(rebuilt(&mut rt, "work-row-", |_| {}), Vec::<String>::new(), "nothing changed");
+    assert_eq!(rebuilt(&mut rt, "work-row-", |s| work(s, "W2").text = "Check the import again".into()), [card(&rt, "W2")], "its text");
+    assert_eq!(rebuilt(&mut rt, "work-row-", |s| work(s, "W1").phase = "review".into()), [card(&rt, "W1")], "its step");
 }
 
 fn asking(id: &str, minute: u64) -> Session {

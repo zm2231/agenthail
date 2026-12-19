@@ -165,6 +165,13 @@ impl World {
         self.brief(a, needs).0
     }
 
+    pub fn brief_said(&self, a: &Asked) -> Option<(String, String)> {
+        let f = self.find_ask(a)?;
+        let items: &[Item] = self.transcripts.get(&a.session).map_or(&[], |t| t);
+        let i = said(own_turn(after_ask(items, &f), &f.turn), &f.turn)?;
+        Some((i.text.trim().to_string(), i.timestamp.clone().unwrap_or_else(|| f.at.clone())))
+    }
+
     pub fn brief_final(&self, a: &Asked) -> Option<Reply> {
         let (reply, last) = self.brief(a, &[]);
         last.then_some(reply)

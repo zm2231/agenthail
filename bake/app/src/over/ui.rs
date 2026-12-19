@@ -284,22 +284,6 @@ pub fn mini_shown(w: &feed::derive::Work) -> (Option<usize>, String) {
     }
 }
 
-pub fn mini_phase(phase: Option<usize>, label: &str, k: &Kit) -> El {
-    let Some(phase) = phase else { return text(label.to_string()).font(k.text(META)).color(weak(k)) };
-    let mut r = row().gap(3.0).items_center();
-    for i in 0..PHASES.len() {
-        let color = if i < phase {
-            k.c.success.icon
-        } else if i == phase {
-            if i == 4 { k.c.warning.icon } else { k.c.text_accent }
-        } else {
-            k.c.border_base
-        };
-        r = r.child(el().size(if i == phase { 14.0 } else { 8.0 }, 4.0).radius(2.0).fill(color));
-    }
-    r.child(text(label.to_string()).font(k.text(META)).color(weak(k)).ml(6.0))
-}
-
 pub fn section_head(title: &str, count: Option<usize>, trailing: Option<El>, k: &Kit) -> El {
     let mut r = row().w_full().items_center().gap(8.0).flex_wrap().child(text(title.to_string()).font(k.text(TITLE)).color(strong(k)));
     if let Some(n) = count {

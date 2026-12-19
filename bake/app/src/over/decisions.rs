@@ -364,7 +364,7 @@ pub struct BriefShown {
     open: Option<String>,
 }
 
-fn brief_reply(s: &App, project: &str) -> Option<feed::derive::brief_reply::Reply> {
+pub(crate) fn brief_reply(s: &App, project: &str) -> Option<feed::derive::brief_reply::Reply> {
     let b = s.ov.inbox.briefs.get(project)?;
     let asked = b.asked.as_ref()?;
     Some(b.replied.clone().unwrap_or_else(|| s.ov.d.brief_reply_with(asked, &s.ov.needs)))

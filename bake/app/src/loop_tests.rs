@@ -42,6 +42,10 @@ mod open_need;
 mod card_scroll;
 #[path = "lead_ask_tests.rs"]
 mod lead_ask;
+#[path = "catchup_tests.rs"]
+mod catchup;
+#[path = "written_catchup_tests.rs"]
+mod written_catchup;
 #[path = "nav_tests.rs"]
 mod nav;
 #[path = "tab_move_tests.rs"]

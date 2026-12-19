@@ -4,14 +4,14 @@ use std::sync::mpsc::Receiver;
 use feed::catalog::{Client, RespondError};
 use feed::create::Host;
 use feed::derive::world::ProjectRecord;
-use feed::projects::{self, Confirm, Entry, Item, Offer, TileChange, TileOrder, TileReply, Tiles, Worktree};
+use feed::projects::{self, Confirm, Entry, Item, TileChange, TileOrder, TileReply, Tiles};
 use feed::wake::Sender;
 use rune::{El, PointerPress, TextEdit, Tx, col, el, row, text, text_input};
 use rune_kit::{Button, ButtonVariant, Combobox, ComboboxEvent, ComboboxOption, ComboboxState, ControlSize, Dialog, IconButton, IconButtonVariant, Kit, Menu, MenuEntry, MenuItem, Placement, SegmentedControl, Select, SelectAppearance};
 use rune_theme_opencode::icons;
 
 use crate::App;
-use crate::over::ui::{self, BODY, META, base, strong, weak};
+use crate::over::ui::{BODY, META, base, strong, weak};
 use crate::wake::channel;
 
 const SURFACES: [(&str, &str); 2] = [("claude", "Claude"), ("codex", "Codex")];
@@ -143,8 +143,8 @@ pub struct State {
     shortcut_menu: bool,
     hosts: Vec<Host>,
     folders: HashMap<String, Vec<String>>,
-    cleaning: HashSet<String>,
-    kept: HashMap<String, String>,
+    pub(crate) cleaning: HashSet<String>,
+    pub(crate) kept: HashMap<String, String>,
     behind: Vec<String>,
     tx: Sender<Done>,
     rx: Receiver<Done>,
@@ -223,7 +223,7 @@ fn run(s: &mut App, job: Job, from_sheet: Option<u64>) {
     });
 }
 
-fn ask(s: &mut App, confirm: Confirm, job: Job, from_sheet: Option<u64>) {
+pub(crate) fn ask(s: &mut App, confirm: Confirm, job: Job, from_sheet: Option<u64>) {
     s.ov.projects.menu = None;
     s.ov.projects.confirm = Some((confirm, job, from_sheet));
 }
@@ -1017,83 +1017,4 @@ pub fn close_top(s: &mut App) {
         return;
     }
     close_sheet(s);
-}
-
-fn settled_row(s: &App, x: &feed::catalog::Session, w: &Worktree, k: &Kit) -> El {
-    let id = x.id.clone();
-    let cleaning = s.ov.projects.cleaning.contains(&id);
-    let title = ui::short_title(&s.ov.d.title(x), 30);
-    let ago = s.ov.d.ago(&x.last_active);
-    let kept = s.ov.projects.kept.get(&id).cloned();
-    let shows = (&id, cleaning, &title, &ago, &kept, format!("{w:?}"));
-    crate::over::rows::memo(format!("worktree-{id}"), shows, || settled_card(id.clone(), cleaning, &title, &ago, kept.as_deref(), w, k))
-}
-
-fn settled_card(id: String, cleaning: bool, title: &str, ago: &str, kept: Option<&str>, w: &Worktree, k: &Kit) -> El {
-    let mut c = col()
-        .key(format!("worktree-{id}"))
-        .w_full()
-        .gap(6.0)
-        .padding(10.0)
-        .radius(10.0)
-        .fill(k.c.surface_base)
-        .border(1.0, ui::edge())
-        .child(row().w_full().gap(8.0).items_center().child(text(title.to_string()).font(k.text(META)).color(strong(k)).truncate().shrink()).child(ui::spacer()).child(text(ago.to_string()).font(k.text(META)).color(weak(k))))
-        .child(text(w.name().to_string()).font(k.text(META)).color(base(k)).truncate());
-    let offer = w.offer();
-    if let Some(h) = &w.hint {
-        c = c.child(text(h.reason.clone()).font(k.text(META)).color(weak(k)).wrap());
-        if !h.command.is_empty() {
-            c = c.child(text(h.command.clone()).font(k.text(META)).color(base(k)).wrap());
-        }
-    }
-    if offer == Offer::Remove {
-        c = c.child(text("Remove deletes its folder and branch if nothing in them would be lost.".to_string()).font(k.text(META)).color(weak(k)).wrap());
-    }
-    if let Some(note) = kept {
-        c = c.child(text(note.to_string()).font(k.text(META)).color(ui::needs_color(k)).wrap());
-    }
-    let button = |label: &str, key: String, job: Job, confirm: Confirm| {
-        Button::new(if cleaning { "Removing…" } else { label })
-            .variant(ButtonVariant::Ghost)
-            .control_size(ControlSize::Small)
-            .disabled(cleaning)
-            .on_press(move |s: &mut App| ask(s, confirm.clone(), job.clone(), None))
-            .build(k)
-            .key(key)
-    };
-    let clean = Job::Clean { session: id.clone(), ignored: Vec::new() };
-    let mut actions = row().gap(6.0).items_center();
-    actions = match &offer {
-        Offer::Remove => actions.child(button("Remove…", format!("worktree-{id}-remove"), clean, projects::confirm_worktree(w))),
-        Offer::Check | Offer::Ignored(_) => actions.child(button("Check again…", format!("worktree-{id}-check"), clean, projects::confirm_worktree(w))),
-    };
-    if let Offer::Ignored(paths) = &offer {
-        actions = actions.child(button("Remove anyway…", format!("worktree-{id}-ignored"), Job::Clean { session: id.clone(), ignored: paths.clone() }, projects::confirm_ignored(w, paths)));
-    }
-    c.child(actions)
-}
-
-pub fn worktrees(s: &App, key: &str, k: &Kit) -> Option<El> {
-    let rows = projects::settled_rows(&s.ov.d.sessions, crate::over::worktrees::archived(s, key), key);
-    let failed = crate::over::worktrees::error(s, key);
-    if rows.is_empty() && failed.is_none() {
-        return None;
-    }
-    let mut c = col().w_full().gap(8.0).child(ui::section_head("Worktrees", Some(rows.len()), Some(ui::section_note("left behind", k)), k));
-    if let Some(error) = failed {
-        let again = Button::new("Try again").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(crate::over::worktrees::changed).build(k).key("worktrees-retry");
-        c = c.child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .items_center()
-                .child(text(format!("Couldn't read the worktrees of archived sessions: {error}")).font(k.text(META)).color(ui::needs_color(k)).wrap().grow(1.0).min_w(0.0))
-                .child(again),
-        );
-    }
-    for (x, w) in &rows {
-        c = c.child(settled_row(s, x, w, k));
-    }
-    Some(c)
 }

@@ -11,8 +11,9 @@ pub mod nav;
 pub mod worktrees;
 pub(crate) mod need_acts;
 mod now;
+pub mod overview;
 pub mod panel;
-mod project;
+pub(crate) mod project;
 pub mod projects;
 mod revisions;
 pub mod rows;
@@ -549,7 +550,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, layer: &mut Vec<El>, main_kit: &Kit) -> E
     match &s.screen {
         Screen::Now if s.ov.now_brief => now::brief(s, cx, layer, main_kit),
         Screen::Now => now::panes(s, cx, layer, main_kit),
-        Screen::Project(key) if layout::board_for(s, key) => project::board(s, cx, key, layer, main_kit),
+        Screen::Project(key) if layout::board_for(s, key) => overview::page(s, cx, key, main_kit),
         Screen::Project(key) => project::lead(s, cx, key, layer, main_kit),
         Screen::Work(key) => work::view(s, cx, key, layer, main_kit),
         Screen::Sessions => sessions::view(s, cx, layer, main_kit),
