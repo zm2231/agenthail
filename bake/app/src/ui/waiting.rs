@@ -31,6 +31,13 @@ impl Route {
             Route::Decision(d) => crate::over::inbox::answer(s, d, request, response),
         }
     }
+
+    fn sending(&self, s: &App, request: &str) -> bool {
+        match self {
+            Route::Session(_) => s.answering.as_deref() == Some(request),
+            Route::Decision(d) => s.ov.inbox.acting.contains(&d.id()),
+        }
+    }
 }
 
 pub(crate) struct Choice {
@@ -149,20 +156,7 @@ struct PickState {
 
 fn pick_el(request: &str, (qi, count): (usize, usize), siblings: Vec<String>, option: &feed::catalog::RequestOption, PickState { multi, picked, recommended, busy }: PickState, k: &Kit) -> El {
     let label = option.label.replace(" (Recommended)", "").replace(" (recommended)", "");
-    let mut el = row()
-        .key(format!("pick-{}", option.id))
-        .w_full()
-        .gap(10.0)
-        .items_center()
-        .px(12.0)
-        .py(8.0)
-        .radius(10.0)
-        .fill(if picked { you().alpha(0.22) } else { crate::theme::tone(0.05) })
-        .border(1.0, if picked { you().alpha(0.6) } else { crate::theme::tone(0.10) })
-        .hover(crate::theme::tone(0.10))
-        .child(icon(if picked { &icons::CHECK_CIRCLE } else { &icons::TARGET }, k.text_size(14.0)).color(if picked { you() } else { ink3() }))
-        .child(col().grow(1.0).min_w(0.0).gap(2.0).child(text(label).font(k.text(BODY_STRONG)).color(theme::ink()).wrap()).children((!option.description.is_empty()).then(|| text(option.description.clone()).font(k.text(META)).color(ink2()).wrap().max_lines(2))))
-        .children(recommended.then(|| row().px(7.0).py(2.0).radius(6.0).fill(you().alpha(0.2)).child(text("Recommended").font(k.text(CAPTION)).color(you()))));
+    let mut el = option_row(format!("pick-{}", option.id), picked, label, &option.description, recommended, k);
     if busy {
         return el.opacity(0.5);
     }
@@ -181,22 +175,47 @@ fn pick_el(request: &str, (qi, count): (usize, usize), siblings: Vec<String>, op
     el
 }
 
+fn option_row(key: String, picked: bool, label: String, detail: &str, recommended: bool, k: &Kit) -> El {
+    let size = k.text_size(14.0);
+    let mut radio = col().size(size, size).radius(size / 2.0).items_center().justify_center().border(1.5, if picked { crate::theme::you() } else { crate::theme::ink3() });
+    if picked {
+        let inner = size * 0.5;
+        radio = radio.child(el().size(inner, inner).radius(inner / 2.0).fill(crate::theme::you()));
+    }
+    let pill = recommended.then(|| row().key("recommended").px(5.0).py(1.0).radius(crate::theme::radius::PILL).fill(crate::theme::raised()).child(text("Recommended").font(k.text(crate::theme::CAPTION)).color(crate::theme::ink2())));
+    let title = row().w_full().flex_wrap().gap(6.0).items_center().child(text(label).font(k.text(BODY)).color(crate::theme::ink()).wrap().shrink().min_w(0.0)).children(pill);
+    let words = col().grow(1.0).min_w(0.0).gap(2.0).child(title).children((!detail.is_empty()).then(|| text(detail.to_string()).font(k.text(META)).color(crate::theme::ink2()).wrap()));
+    row()
+        .key(key)
+        .w_full()
+        .min_h(k.text_size(36.0))
+        .gap(10.0)
+        .items_center()
+        .px(8.0)
+        .py(6.0)
+        .radius(crate::theme::radius::CONTROL)
+        .fill(if picked { crate::theme::selected() } else { rune::Color::TRANSPARENT })
+        .hover(crate::theme::hover())
+        .child(radio)
+        .child(words)
+}
+
 pub(crate) type Submit = Box<dyn Fn(&mut App, String)>;
 
 pub(crate) fn own_words(s: &App, key: String, placeholder: &str, submit: Option<Submit>, k: &Kit) -> El {
     let empty = rune::TextEdit::new("");
     let edit = s.typed.get(&key).unwrap_or(&empty);
     let lens = key.clone();
-    let input = text_input(edit, k.text(META))
+    let input = text_input(edit, k.text(crate::theme::BODY))
         .key(format!("other-{key}"))
         .w_full()
         .px(12.0)
         .py(8.0)
-        .radius(10.0)
-        .fill(crate::theme::tone(0.04))
-        .border(1.0, crate::theme::tone(0.10))
-        .color(theme::ink())
-        .placeholder(placeholder.to_string(), ink3())
+        .radius(crate::theme::radius::CONTROL)
+        .fill(crate::theme::raised())
+        .border(1.0, crate::theme::line())
+        .color(crate::theme::ink())
+        .placeholder(placeholder.to_string(), crate::theme::ink3())
         .on_edit(move |s: &mut App| s.typed.entry(lens.clone()).or_insert_with(|| rune::TextEdit::new("")));
     match submit {
         Some(send) => input.on_submit(move |s: &mut App, _: &mut Tx| {
@@ -267,7 +286,7 @@ fn compound_el(s: &App, request: &OpenRequest, route: &Route, busy: bool, k: &Ki
         list = list.child(own_words(s, format!("{}|note", request.id), "Add a note for the agent (optional)", None, k));
     }
     let response = if busy { None } else { compound_answer(s, request) };
-    let submit = Button::new("Send answers").variant(if response.is_some() { ButtonVariant::Submit } else { ButtonVariant::Neutral }).icon(&icons::ARROW_UP).build(k).key("pick-submit");
+    let submit = Button::new(if route.sending(s, &request.id) { "Sending…" } else { "Send answers" }).variant(ButtonVariant::Submit).build(k).key("pick-submit");
     let (id, to) = (request.id.clone(), route.clone());
     let submit = match response {
         Some(response) => submit.on_press(move |s: &mut App| to.answer(s, &id, response.clone())),
@@ -496,33 +515,7 @@ fn request_body_plain(s: &App, request: &OpenRequest, route: Route, busy: bool, 
 }
 
 pub(crate) fn choice_el(i: usize, c: Choice, busy: bool, route: &Route, k: &Kit) -> El {
-    let accent_on = c.recommended;
-    let mut card_el = row()
-        .key(format!("choice-{i}"))
-        .w_full()
-        .gap(12.0)
-        .items_center()
-        .px(12.0)
-        .py(10.0)
-        .radius(12.0)
-        .fill(if accent_on { you().alpha(0.14) } else { crate::theme::tone(0.05) })
-        .border(1.0, if accent_on { you().alpha(0.45) } else { crate::theme::tone(0.10) })
-        .hover(if accent_on { you().alpha(0.22) } else { crate::theme::tone(0.10) })
-        .press_scale(0.985)
-        .motion(SPRING)
-        .child(col().size(k.text_size(24.0), k.text_size(24.0)).radius(7.0).items_center().justify_center().fill(crate::theme::tone(0.08)).child(text((i + 1).to_string()).font(k.text(CAPTION)).color(theme::ink())))
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(2.0)
-                .child(text(c.label.clone()).font(k.text(BODY_STRONG)).color(theme::ink()).wrap())
-                .children((!c.detail.is_empty()).then(|| text(c.detail.clone()).font(k.text(META)).color(ink2()).wrap().max_lines(2))),
-        );
-    if accent_on {
-        card_el = card_el.child(row().px(7.0).py(2.0).radius(6.0).fill(you().alpha(0.2)).child(text("Recommended").font(k.text(CAPTION)).color(you())));
-    }
-    card_el = card_el.child(icon(&icons::ARROW_RIGHT, k.text_size(13.0)).color(ink3()));
+    let card_el = option_row(format!("choice-{i}"), false, c.label.clone(), &c.detail, c.recommended, k).child(text((i + 1).to_string()).font(k.text(crate::theme::CAPTION)).color(crate::theme::ink3()));
     if busy {
         return card_el.opacity(0.5);
     }
