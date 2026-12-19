@@ -578,12 +578,12 @@ fn home_drops_its_button_labels_in_steps_as_room_runs_out() {
             rt.frame(DT);
         }
         let labelled = |starts: &str| rt.elements().into_iter().any(|e| !e.exiting && e.path.contains("home-trailing") && e.text.as_deref().is_some_and(|t| t.starts_with(starts)));
-        (labelled("Talk"), labelled("New session"), rect(&rt, "home-leading")[2] > 30.0)
+        (labelled("Talk"), labelled("New chat"), rect(&rt, "home-leading")[2] > 30.0)
     };
     assert_eq!(shown(1.0, SIZE), (true, true, true), "at 1.0 every label shows");
     let steps: Vec<_> = (560..=1440).step_by(40).map(|w| shown(1.5, (w as f32, 900.0))).collect();
     let (all, icons) = ((true, true, true), (false, false, true));
-    assert!(steps.iter().all(|s| [all, icons].contains(s)), "Talk and New session drop their labels together and the title stays: {steps:?}");
+    assert!(steps.iter().all(|s| [all, icons].contains(s)), "Talk and New chat drop their labels together and the title stays: {steps:?}");
     assert!(steps.contains(&all) && steps.contains(&icons), "at 1.5 wide windows keep the labels and narrow ones show icons: {steps:?}");
     assert!(shown(1.6, SMALLEST).2, "in the smallest window at the largest text Home keeps its title");
 }
@@ -713,7 +713,7 @@ fn home_keeps_its_session_tabs_clear_of_the_toolbar_buttons_at_every_width() {
                         let (reopen, word) = (rect(&rt, "tab-reopen"), rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("tab-reopen") && e.text.as_deref() == Some("Reopen")).map(|e| e.rect));
                         assert!(word.is_some_and(|r| r[0] + r[2] <= reopen[0] + reopen[2] + 0.5), "{at}: the notice keeps Reopen in view {word:?} within {reopen:?} beside {title:?} {tabs:?} {buttons:?}");
                     }
-                    let icons = !rt.elements().into_iter().any(|e| !e.exiting && e.path.contains("home-trailing") && e.text.as_deref() == Some("New session"));
+                    let icons = !rt.elements().into_iter().any(|e| !e.exiting && e.path.contains("home-trailing") && e.text.as_deref() == Some("New chat"));
                     if !open.is_empty() && !icons {
                         assert!(tabs[2] >= least.min(224.0 * scale) - 0.5, "{at}: the buttons go to icons before the tabs have less than {least}, not {tabs:?}");
                     }

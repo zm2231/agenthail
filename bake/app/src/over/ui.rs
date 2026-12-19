@@ -272,7 +272,7 @@ fn start_session(project: Option<&str>) -> impl Fn(&mut App, &mut rune::Tx) + 's
 }
 
 pub fn new_session_button(project: Option<&str>, k: &Kit) -> El {
-    Button::new("New session")
+    Button::new("New chat")
         .variant(ButtonVariant::Ghost)
         .control_size(ControlSize::Small)
         .icon(&icons::PLUS)
@@ -285,7 +285,7 @@ pub fn new_session_icon(project: Option<&str>, k: &Kit) -> El {
     rune_kit::IconButton::new(&icons::PLUS)
         .variant(rune_kit::IconButtonVariant::Ghost)
         .control_size(ControlSize::Small)
-        .label("New session")
+        .label("New chat")
         .shortcut("⌘N")
         .on_press(start_session(project))
         .build(k)

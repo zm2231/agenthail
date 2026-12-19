@@ -174,6 +174,28 @@ fn your_move_shows_three_answerable_cards_and_the_rest_on_request() {
     assert!(says(&rt, "Show fewer"));
 }
 
+fn rect(rt: &Runtime<App>, key: &str) -> [f32; 4] {
+    rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("{key} is laid out")).rect
+}
+
+#[test]
+fn in_a_short_window_your_move_leaves_the_projects_heading_in_view() {
+    if !isolated("home::in_a_short_window_your_move_leaves_the_projects_heading_in_view") {
+        return;
+    }
+    let dir = Dir::new("home-short");
+    let mut rt = opened(&dir, (1100.0, 800.0), true, busy());
+    for _ in 0..4 {
+        rt.frame(DT);
+    }
+    let shown = cards(&rt);
+    assert!((1..3).contains(&shown), "fewer cards than in a tall window, never none: {shown}");
+    let page = rect(&rt, "home-page");
+    let heading = rect(&rt, "home-projects");
+    assert!(heading[1] + 30.0 <= page[1] + page[3], "the Projects heading is in view: {heading:?} in {page:?}");
+    assert!(says(&rt, &format!("Show {} more", 5 - shown)), "the rest are one press away: {:?}", texts(&rt));
+}
+
 #[test]
 fn the_working_count_opens_the_working_chats() {
     if !isolated("home::the_working_count_opens_the_working_chats") {
@@ -195,6 +217,7 @@ fn with_nothing_to_decide_home_says_so_and_with_no_projects_it_offers_to_add_one
     let dir = Dir::new("home-empty");
     let rt = opened(&dir, SIZE, true, Scene { decisions: Some(Vec::new()), ..busy() });
     assert!(says(&rt, "Nothing needs you. 4 agents are working."));
+    assert!(rt.find("home-count-needs").is_none() && says(&rt, "4 working"), "the header leaves out a zero need count: {:?}", texts(&rt));
     assert_eq!(cards(&rt), 0);
     assert_eq!(project_rows(&rt).len(), 5, "the projects still list below");
     let rt = opened(&dir, SIZE, true, Scene { projects: Vec::new(), sessions: Vec::new(), ledgers: Vec::new(), decisions: Some(Vec::new()) });
