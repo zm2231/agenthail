@@ -25,7 +25,9 @@ Session commands:
   thread <status|stop|resume|logs> <target> [--timeout <duration>] [--json]
                                  Manage a Claude session (logs: claude-bg jobs)
   thread settings <target> [--json]
-                                 Show the model, effort, permission and config root a session runs with
+                                 Show the model, effort, permission, config root and account a session runs with
+  thread account <target> <account id|auto|project> [--json]
+                                 Send a session through one account of its proxy, keeping its config root
   thread <archive|unarchive> <target> [--json]
                                  Stop and hide a session until it is active again
   thread <pin|unpin> <target> [--json]
@@ -61,8 +63,12 @@ Session commands:
                                  Link a project into another, or take it back out
   project mcp <name|id|path> on|off [--json]
                                  Give a project's sessions the Agenthail tools, or not
-  project limit-resume <name|id|path> host|on|off [--json]
-                                 Resume a project's sessions after usage limits as the host does, always or never
+  project rules <name|id|path> [--file <md>|- | --clear] [--json]
+                                 Show, set or clear the rules every session in a project is given
+  project <worktree-base|worktree-prefix> <name|id|path> <value>|--clear [--json]
+                                 Where a project's worktree sessions start, and their branch prefix
+  project account <name|id|path> <claude|codex> <account id>|--clear [--proxy <name>] [--json]
+                                 The proxy account a project's sessions start on and follow
   runs [--json]                  Read verified Claude job and subagent records
   whoami [--json]                Who the calling session is, who it reports to, how it reaches the person
   help agent                    What the calling session can do through Agenthail
@@ -102,11 +108,21 @@ Session commands:
   answer <target> <allow|always|deny|never|stop|"answer"> [--request id] [--reason text] [--answers json]
       [--json] [--timeout 30s]
                                  Answer the oldest open request, or the one --request names
-  ask <title> --option <label>[: does]... [--question text] [--recommend n] [--link title=url]
+  answer <worker> snooze --request turn:<id> [--minutes N | --until <kind>:<target>]
+                                 Hold a worker's wait's reminders; with neither, for an hour
+  signal <condition> <message> [--project name] [--json] [--timeout 30s]
+                                 Wake every session of the project whose turn waits on the condition
+  wakeup <me|target> (--at <time with zone offset> | --in <duration>) [message] [--json] [--timeout 30s]
+                                 Wake yourself or a session you may message at a time, even if it exited
+  wakeup list [--json] [--timeout 30s]
+                                 Your pending wakeups, and those set for you
+  wakeup cancel <id> [--json] [--timeout 30s]
+                                 Cancel a pending wakeup you set or that is for you
+  ask <title> --option <label>[: does]... [--question text] [--multi] [--recommend n] [--link title=url]
       [--item <work item>] [--default <n> --default-after <minutes>] [--json]
                                  Raise an ask for this session; it goes to your lead, else the person;
                                  --default is taken if nobody answers within --default-after
-  ask list [--json] | ask show <id> [--json] | ask answer <id> <answer> | ask escalate <id> | ask withdraw <id>
+  ask list [--json] | ask show <id> [--json] | ask answer <id> <answer | option id...> | ask escalate <id> | ask withdraw <id>
                                  Read, answer, pass on or withdraw asks
   brief [<project>] [--from <session>] [--json]
                                  Ask a project's coordinator to catch you up on what happened since you last wrote
@@ -123,12 +139,6 @@ Session commands:
   queue clear <target>          Cancel all pending messages for a target
   history [target] [count] [--json]
                                  Show delivery history (default 50)
-  limit-resume [list] [--json]  Show sessions a usage limit stopped and when they resume
-  limit-resume resume <target> [--timeout <duration>]
-                                 Resume a stopped session now
-  limit-resume cancel <target> [--timeout <duration>]
-                                 Do not resume a stopped session for its current stop
-  limit-resume on|off           Resume stopped sessions once their limit resets (default on)
   roles [list] [--json]         The roles agents act under: worker, lead, operator, remote and yours
   roles show <role> [--json]    What a role may do on its own, do and tell you, or must ask you; its tools and limits
   roles explain <@alias|session-id|identity> [--json]
@@ -331,8 +341,6 @@ Interface preferences (ui.conf, versioned; every change is a commit):
                                 History, what a change did, and revert
   ui show-defaults [--docs]     Every key with its default and documentation
   ui path | ui help             Where ui.conf is, and the ui commands
-  ui snapshot [--session <id>] [--size <W>x<H>] [--view <views>] [--name <device>] <out.png>
-                                Write a picture of the Mac app's main window
 
 Other:
   launch <surface>              Launch a surface app with debug settings
@@ -352,8 +360,12 @@ Other:
                                 Run an action against the folder as it is now
   extensions run <id> <job> [--json]
                                 Run a job once now
+  extensions install <id> [--json]
+                                Copy an extension Agenthail ships into the extensions folder; it waits for your approval
   extensions approve <id> [--json]
                                 Grant an extension the capabilities its extension.json declares
+  extensions ledgers <id> +<project> -<project> ... [--json]
+                                Choose the projects whose ledger an extension with the ledger capability reaches
   extensions reload [--json]    Load every extension again from disk
   extensions history [<id>] [--json]
                                 List changes to the extensions folder, or to one extension, newest first
@@ -373,7 +385,8 @@ Targets: @name, PID, session id prefix, cwd/name fragment, surface:target, or ho
         A target that matches on more than one host is an error; qualify it as host::target.
         send, steer, interrupt, reply, last, stream and thread create --host reach paired hosts.
 Sender: --from resolves a session or agent identity; otherwise identity comes from AGENTHAIL_SESSION_ID,
-        CLAUDE_CODE_SESSION_ID, then CODEX_THREAD_ID. Outside any session the sender is agenthail-cli.
+        CLAUDE_CODE_SESSION_ID, then CODEX_THREAD_ID. With none of them set, even in an agent's shell,
+        the sender is the person, with the person's reach.
         Native Claude peers require the daemon and register automatically before sending.
 `
 

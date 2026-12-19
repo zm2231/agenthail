@@ -75,17 +75,23 @@ type Hello struct {
 }
 
 type OpenRequest struct {
-	SessionID      string       `json:"sessionId,omitempty"`
-	Resume         string       `json:"resume,omitempty"`
-	Cwd            string       `json:"cwd"`
-	Model          string       `json:"model,omitempty"`
-	PermissionMode string       `json:"permissionMode,omitempty"`
-	Effort         string       `json:"effort,omitempty"`
-	Agent          string       `json:"agent,omitempty"`
-	Name           string       `json:"name,omitempty"`
-	ConfigDir      string       `json:"configDir,omitempty"`
-	Checker        *CheckerOpen `json:"checker,omitempty"`
-	MCP            *MCPServer   `json:"mcp,omitempty"`
+	SessionID      string `json:"sessionId,omitempty"`
+	Resume         string `json:"resume,omitempty"`
+	Cwd            string `json:"cwd"`
+	Model          string `json:"model,omitempty"`
+	PermissionMode string `json:"permissionMode,omitempty"`
+	Effort         string `json:"effort,omitempty"`
+	Agent          string `json:"agent,omitempty"`
+	Name           string `json:"name,omitempty"`
+	ConfigDir      string `json:"configDir,omitempty"`
+	// ModelPrefix sends every model the conversation runs as
+	// "<prefix>/<wire id>", which a proxy routes to one account.
+	ModelPrefix string `json:"modelPrefix,omitempty"`
+	// Env is added to the Claude process's environment; an env its config
+	// directory's settings.json sets still wins.
+	Env     map[string]string `json:"env,omitempty"`
+	Checker *CheckerOpen      `json:"checker,omitempty"`
+	MCP     *MCPServer        `json:"mcp,omitempty"`
 	// Preface goes before the first message the opened conversation takes.
 	Preface string `json:"preface,omitempty"`
 }
@@ -112,6 +118,8 @@ type Session struct {
 	Effort                   string       `json:"effort"`
 	Checker                  string       `json:"checker,omitempty"`
 	MCPError                 string       `json:"mcpError,omitempty"`
+	ModelPrefix              string       `json:"modelPrefix"`
+	ModelPrefixError         string       `json:"modelPrefixError,omitempty"`
 	ContextWindow            int64        `json:"contextWindow"`
 	ContextModel             string       `json:"contextModel"`
 	AutoCompact              *AutoCompact `json:"autoCompact"`
@@ -124,6 +132,13 @@ type Session struct {
 	// predates them leaves it nil.
 	Tasks        []Task `json:"tasks"`
 	TaskTurnOwed bool   `json:"taskTurnOwed"`
+	// Turn is "running" or "ended": the foreground turn, which ends with its
+	// result while background work Claude started runs on. A host that
+	// predates it leaves it empty and its state follows Claude's.
+	Turn string `json:"turn,omitempty"`
+	// IdleSince is when the session's turn last ended, as the host saw its
+	// result; a host that predates it leaves it zero.
+	IdleSince time.Time `json:"idleSince,omitzero"`
 	// Commands are listed only by hosts that predate SessionCommands.
 	Commands []Command `json:"commands,omitempty"`
 }
@@ -469,6 +484,17 @@ func (c Client) fromOwnListing(ctx context.Context, sessionID, method string) (j
 		}
 	}
 	return nil, &Error{Code: "not_open", Message: fmt.Sprintf("Claude session %s is not open in the host", sessionID)}
+}
+
+func (c Client) SetModelPrefix(ctx context.Context, sessionID, prefix string) (Session, error) {
+	var out Session
+	if err := c.sessionCall(ctx, "setModelPrefix", map[string]string{"sessionId": sessionID, "modelPrefix": prefix}, &out); err != nil {
+		return out, err
+	}
+	if out.ModelPrefix != prefix {
+		return out, fmt.Errorf("the Claude host kept model prefix %q instead of %q; it predates per-session accounts", out.ModelPrefix, prefix)
+	}
+	return out, nil
 }
 
 func (c Client) SetModel(ctx context.Context, sessionID, model string) (Session, error) {
@@ -823,6 +849,15 @@ type SubscribeStart struct {
 // Subscribe streams events after the given sequence number until ctx ends or
 // the connection drops. On a gap it returns at once without streaming.
 func (c Client) Subscribe(ctx context.Context, after uint64, onEvent func(Event)) (start SubscribeStart, err error) {
+	return c.subscribe(ctx, after, nil, onEvent)
+}
+
+// Follow is Subscribe that first reports which host pid answers, since a host retiring mid-subscribe may keep it.
+func (c Client) Follow(ctx context.Context, after uint64, onHello func(Hello), onEvent func(Event)) (SubscribeStart, error) {
+	return c.subscribe(ctx, after, onHello, onEvent)
+}
+
+func (c Client) subscribe(ctx context.Context, after uint64, onHello func(Hello), onEvent func(Event)) (start SubscribeStart, err error) {
 	conn, err := c.dial(ctx)
 	if err != nil {
 		return start, err
@@ -831,11 +866,18 @@ func (c Client) Subscribe(ctx context.Context, after uint64, onEvent func(Event)
 	_ = conn.SetDeadline(time.Time{})
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
+	reader := bufio.NewReaderSize(conn, 64<<10)
+	if onHello != nil {
+		hello, err := helloOn(conn, reader)
+		if err != nil {
+			return start, err
+		}
+		onHello(hello)
+	}
 	payload, _ := json.Marshal(request{ID: 1, Method: "subscribe", Params: map[string]uint64{"after": after}})
 	if _, err := conn.Write(append(payload, '\n')); err != nil {
 		return start, err
 	}
-	reader := bufio.NewReaderSize(conn, 64<<10)
 	line, err := readLine(reader)
 	if err != nil {
 		return start, err
@@ -867,6 +909,27 @@ func (c Client) Subscribe(ctx context.Context, after uint64, onEvent func(Event)
 			onEvent(*message.Event)
 		}
 	}
+}
+
+func helloOn(conn net.Conn, reader *bufio.Reader) (Hello, error) {
+	var hello Hello
+	payload, _ := json.Marshal(request{ID: 0, Method: "hello"})
+	if _, err := conn.Write(append(payload, '\n')); err != nil {
+		return hello, err
+	}
+	line, err := readLine(reader)
+	if err != nil {
+		return hello, err
+	}
+	var reply response
+	if err := json.Unmarshal(line, &reply); err != nil {
+		return hello, err
+	}
+	if reply.Error != nil {
+		return hello, reply.Error
+	}
+	err = json.Unmarshal(reply.Result, &hello)
+	return hello, err
 }
 
 func readLine(reader *bufio.Reader) ([]byte, error) {

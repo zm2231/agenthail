@@ -8,7 +8,7 @@ enum AgentFoldGroups {
     static func repeated(_ groups: [TimelineGroup]) -> [TimelineGroup] {
         let keys = groups.map { group -> String? in
             guard group.items.count == 1, group.foldLabel == nil else { return nil }
-            return group.items[0].agent?.repeatKey
+            return group.items[0].agentRepeatKey
         }
         var merged: [TimelineGroup] = []
         var next = 0
@@ -64,7 +64,7 @@ struct IOSAgentMessageRow: View {
 
     private var rowKey: String { memoryID ?? TranscriptRowID.item(item.id) }
     private var files: [AttachedFile] { item.files ?? [] }
-    private var expandable: Bool { AgentRowStyle.expandable(text: item.text, truncated: truncated, files: files.count) }
+    private var expandable: Bool { AgentRowStyle.expandable(text: item.text, shown: item.shown, truncated: truncated, files: files.count) }
     private var expanded: Bool { expandAll || (rows.current(opened) ?? rows.isOpen(rowKey) ?? false) }
     private var chip: String { AgentMessage.chip(agentChip(item, agent), repeats: repeats) }
 

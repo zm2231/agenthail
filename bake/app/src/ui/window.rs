@@ -1,16 +1,14 @@
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::mem::swap;
 
 use feed::composer::Cover;
 use feed::windows::{Frame, Saved};
-use rune::{AppSpec, Chrome, TextEdit, Tx, WindowOptions, WindowPlacement, WindowSpec};
+use rune::{Chrome, SharedWindowSpec, TextEdit, Tx, WindowOptions, WindowPlacement};
 use rune_kit::diff::DiffState;
 
 use crate::{App, Screen, Tab};
 
 pub type Id = u64;
-type MenuShown = (super::keys::MenuState, u64);
 pub const MAIN: Id = 0;
 
 pub struct Local {
@@ -37,6 +35,8 @@ pub struct Local {
     rename_seq: u64,
     popup: super::complete::Popup,
     inspector: rune_kit::shell::PaneState,
+    inspector_chosen: crate::over::ui::Fit,
+    panel_web: crate::web::Web,
     look: u64,
 }
 
@@ -45,7 +45,7 @@ impl Local {
         Local {
             selected,
             screen,
-            tab: Tab::Conversation,
+            tab: crate::ui::panel::OVERVIEW.to_string(),
             composer: TextEdit::new(""),
             composer_for: None,
             diff: DiffState::new(Vec::new()),
@@ -70,6 +70,8 @@ impl Local {
                 p.set_open(false);
                 p
             },
+            inspector_chosen: Default::default(),
+            panel_web: crate::web::Web::new(),
             look: u64::MAX,
         }
     }
@@ -95,7 +97,6 @@ pub struct Opened {
     pub frame: Option<Frame>,
     title: String,
     handle: Option<rune::WindowHandle>,
-    menu: Option<(rune::AppHandle<App>, Option<MenuShown>)>,
 }
 
 impl Opened {
@@ -135,11 +136,17 @@ pub struct Windows {
     to_show: Vec<(Id, bool)>,
     look: u64,
     owners: [Option<Id>; KINDS.len()],
+    focused: Id,
+    acts: Vec<(Id, super::keys::Act)>,
 }
 
 impl Windows {
     pub fn current(&self) -> Id {
         self.current
+    }
+
+    pub fn focused(&self) -> Id {
+        self.focused
     }
 
     pub fn holds(&self, session: &str) -> bool {
@@ -183,6 +190,8 @@ fn swap_in(s: &mut App, l: &mut Local) {
     s.menus.swap_rename_seq(&mut l.rename_seq);
     s.complete.swap_popup(&mut l.popup);
     swap(&mut s.ov.inspector, &mut l.inspector);
+    swap(&mut s.ov.chosen.inspector, &mut l.inspector_chosen);
+    swap(&mut s.panel_web, &mut l.panel_web);
     swap(&mut s.windows.look, &mut l.look);
 }
 
@@ -239,7 +248,7 @@ pub fn shown(s: &App) -> Vec<(Id, String)> {
 }
 
 pub fn diff_due(s: &App, w: Id, changed: bool) -> bool {
-    let due = |tab: &Tab, key: &(String, usize), selected: &Option<String>| *tab == Tab::Changes && (changed || key.0 != selected.clone().unwrap_or_default());
+    let due = |tab: &Tab, key: &(String, usize), selected: &Option<String>| crate::ui::panel::changes_shown(tab) && (changed || key.0 != selected.clone().unwrap_or_default());
     if w == s.windows.current { due(&s.tab, &s.diff_key, &s.selected) } else { s.windows.stash.get(&w).is_some_and(|l| due(&l.tab, &l.diff_key, &l.selected)) }
 }
 
@@ -250,7 +259,7 @@ pub fn open(s: &mut App, session: &str) -> Id {
     }
     s.windows.next += 1;
     let id = s.windows.next;
-    s.windows.open.push(Opened { id, session: session.clone(), frame: None, title: String::new(), handle: None, menu: None });
+    s.windows.open.push(Opened { id, session: session.clone(), frame: None, title: String::new(), handle: None });
     s.windows.stash.insert(id, Local::blank(id, Some(session.clone()), Screen::Session));
     let back = s.windows.current;
     enter(s, id);
@@ -318,6 +327,10 @@ pub fn close(s: &mut App, id: Id) {
         s.windows.owners[kind as usize] = if is_open(s, kind) { elsewhere.flatten().or(Some(MAIN)) } else { None };
     }
     s.windows.to_show.retain(|(o, _)| *o != id);
+    s.windows.acts.retain(|(o, _)| *o != id);
+    if s.windows.focused == id {
+        s.windows.focused = MAIN;
+    }
     super::inspect::keep_shown(s);
 }
 
@@ -325,37 +338,45 @@ fn closed(s: &mut App, tx: &mut Tx) {
     if rune::quitting() {
         return;
     }
-    if let Some(id) = tx.window().map(id_of) {
+    if let Some(id) = tx.window_key().map(id_of).filter(|id| *id != MAIN) {
         crate::hotkey::closed(feed::hotkey::Window::Session(id));
         close(s, id);
     }
 }
 
-fn focused(_: &mut App, focused: bool, tx: &mut Tx) {
-    if let Some(id) = tx.window().map(id_of).filter(|id| *id != MAIN) {
+fn focused(s: &mut App, focused: bool, tx: &mut Tx) {
+    if let Some(id) = tx.window_key().map(id_of).filter(|id| *id != MAIN) {
         crate::hotkey::focus(feed::hotkey::Window::Session(id), focused);
+        note_focus(s, id, focused);
     }
 }
 
-thread_local! {
-    static SHARED: RefCell<Option<rune::SharedState<App>>> = const { RefCell::new(None) };
-}
-
-pub fn share(app: App) -> rune::SharedState<App> {
-    let shared = rune::SharedState::with_placeholder(app, crate::placeholder).on_enter(on_enter).on_leave(on_leave);
-    SHARED.with_borrow_mut(|s| *s = Some(shared.clone()));
-    shared
-}
-
-fn spec() -> AppSpec<App> {
-    AppSpec {
-        poll: Some(poll),
-        on_key: Some(crate::on_key),
-        fonts: rune_theme_opencode::FONTS,
-        families: rune_theme_opencode::FAMILIES,
-        min_size: Some((620.0, 480.0)),
-        ..AppSpec::new("Session", (900.0, 820.0), crate::placeholder, super::session_window)
+pub fn note_focus(s: &mut App, id: Id, focused: bool) {
+    if focused {
+        s.windows.focused = id;
     }
+}
+
+pub fn menu_act(s: &mut App, act: super::keys::Act, tx: &mut Tx) {
+    let w = s.windows.focused;
+    if w == s.windows.current || !exists(s, w) {
+        super::keys::run(s, act, tx);
+    } else {
+        s.windows.acts.push((w, act));
+    }
+}
+
+fn run_acts(s: &mut App, tx: &mut Tx) -> bool {
+    let w = s.windows.current;
+    if !s.windows.acts.iter().any(|(o, _)| *o == w) {
+        return false;
+    }
+    let (mine, rest) = std::mem::take(&mut s.windows.acts).into_iter().partition(|(o, _)| *o == w);
+    s.windows.acts = rest;
+    for (_, act) in mine {
+        super::keys::run(s, act, tx);
+    }
+    true
 }
 
 pub fn note_frames(s: &mut App) {
@@ -364,47 +385,33 @@ pub fn note_frames(s: &mut App) {
     }
 }
 
-pub fn open_shown(s: &mut App) {
-    let Some(shared) = SHARED.with_borrow(Clone::clone) else { return };
+pub fn open_shown(s: &mut App, tx: &mut Tx) {
     for (id, restored) in take_to_show(s) {
         let Some(o) = s.windows.open.iter().find(|o| o.id == id) else { continue };
-        let mut options = WindowOptions { transparent: true, resizable: true, visible: true, ..Default::default() };
-        let mut spec = WindowSpec::new(key(id), spec());
-        if let Some(f) = o.frame {
-            options.position = Some((f.x, f.y));
-            options.physical_size = Some((f.width, f.height));
-            spec = spec.maximized(f.maximized).full_screen(f.full_screen);
-        }
-        spec = spec
-            .options(options)
-            .shared(&shared)
+        let mut spec = SharedWindowSpec::new(key(id), "Session", (900.0, 820.0), super::session_window)
+            .min_size((620.0, 480.0))
+            .options(WindowOptions::default().transparent(true).resizable(true).visible(true))
             .chrome(Chrome { full_size_content: true, traffic_lights: Some((20.0, 20.0)), drag_regions: true })
             .srgb_blend(true)
+            .poll(poll)
+            .on_key(crate::on_key)
             .on_close(closed)
-            .on_focus(focused)
-            .on_quit(crate::on_quit)
-            .map_app(|app| crate::menubar::with_menus(app).ambient_fps(crate::AMBIENT_FPS));
-        if restored {
-            spec = spec.inactive();
+            .on_focus(focused);
+        if let Some(f) = o.frame {
+            spec = spec.window_placement(frame_placement(f));
         }
-        let app = spec.app.handle();
-        let handle = rune::open_window(spec);
+        if restored {
+            spec = spec.open_inactive();
+        }
+        let handle = tx.open_shared_window(spec);
         if let Some(o) = s.windows.open.iter_mut().find(|o| o.id == id) {
             o.handle = Some(handle);
-            o.menu = Some((app, None));
         }
     }
 }
 
-fn sync_menu(s: &mut App) {
-    let id = s.windows.current;
-    let state = (super::keys::menu_state(s), s.bar.revision());
-    let stale = s.windows.open.iter().find(|o| o.id == id).and_then(|o| o.menu.as_ref()).is_some_and(|(_, shown)| *shown != Some(state));
-    let Some(items) = crate::menubar::items(s, state.0).filter(|_| stale) else { return };
-    if let Some((app, shown)) = s.windows.open.iter_mut().find(|o| o.id == id).and_then(|o| o.menu.as_mut()) {
-        let _ = app.set_menu(items);
-        *shown = Some(state);
-    }
+fn frame_placement(f: Frame) -> WindowPlacement {
+    WindowPlacement { position: (f.x, f.y), content_size: (f.width, f.height), scale: f.scale, maximized: f.maximized, full_screen: f.full_screen, ..Default::default() }
 }
 
 fn retitle(s: &mut App, tx: &mut Tx) {
@@ -450,11 +457,11 @@ fn id_of(key: &str) -> Id {
     key.strip_prefix("session-").and_then(|n| n.parse().ok()).unwrap_or(MAIN)
 }
 
-pub fn on_enter(s: &mut App, key: &str) {
-    enter(s, id_of(key));
+pub fn on_enter(s: &mut App, key: Option<&str>) {
+    enter(s, key.map_or(MAIN, id_of));
 }
 
-pub fn on_leave(s: &mut App, _: &str) {
+pub fn on_leave(s: &mut App, _: Option<&str>) {
     claim(s);
     enter(s, MAIN);
 }
@@ -473,15 +480,13 @@ pub enum Kind {
     Editor,
     Logs,
     LimitPick,
-    LimitConfirm,
-    LimitConsent,
     Activity,
     Accounts,
     AccountPlan,
     RoleMenu,
 }
 
-const KINDS: [Kind; 18] = [
+const KINDS: [Kind; 16] = [
     Kind::Jump,
     Kind::Note,
     Kind::Sheets,
@@ -494,8 +499,6 @@ const KINDS: [Kind; 18] = [
     Kind::Editor,
     Kind::Logs,
     Kind::LimitPick,
-    Kind::LimitConfirm,
-    Kind::LimitConsent,
     Kind::Activity,
     Kind::Accounts,
     Kind::AccountPlan,
@@ -517,8 +520,6 @@ pub fn is_open(s: &App, kind: Kind) -> bool {
         Kind::Editor => s.inspect.editing.is_some(),
         Kind::Logs => s.inspect.logs.is_some(),
         Kind::LimitPick => s.limits.picking.is_some(),
-        Kind::LimitConfirm => s.limits.confirm.is_some(),
-        Kind::LimitConsent => s.limits.consent.is_some(),
         Kind::Activity => crate::over::search::activity_open(s),
         Kind::Accounts => s.accounts.open,
         Kind::AccountPlan => s.accounts.planning.is_some(),
@@ -534,8 +535,6 @@ fn dialog_session(s: &App, kind: Kind) -> Option<String> {
         Kind::Editor => s.inspect.editing.as_ref().map(|e| e.session.clone()),
         Kind::Logs => s.inspect.logs.as_ref().map(|l| l.0.clone()),
         Kind::LimitPick => s.limits.picking.as_ref().map(|p| p.0.clone()),
-        Kind::LimitConfirm => s.limits.confirm.as_ref().map(|c| c.session.clone()),
-        Kind::LimitConsent => s.limits.consent.as_ref().map(|c| c.session.clone()),
         Kind::Queue => super::native_queue::dialog_session(s),
         Kind::RoleMenu => super::role::menu_session(s),
         _ => None,
@@ -550,8 +549,6 @@ fn drop_dialog(s: &mut App, kind: Kind) {
         Kind::Editor => s.inspect.editing = None,
         Kind::Logs => s.inspect.logs = None,
         Kind::LimitPick => s.limits.picking = None,
-        Kind::LimitConfirm => s.limits.confirm = None,
-        Kind::LimitConsent => s.limits.consent = None,
         Kind::Queue => super::native_queue::dismiss(s),
         Kind::RoleMenu => super::role::close_menu(s),
         _ => {}
@@ -636,6 +633,26 @@ pub fn shown_sessions(s: &App) -> Vec<String> {
     out
 }
 
+pub fn alive(s: &App, w: Id) -> bool {
+    w == s.windows.current || w == MAIN || s.windows.open.iter().any(|o| o.id == w)
+}
+
+pub fn extension_panels(s: &App) -> Vec<Id> {
+    let shows = |screen: &Screen, tab: &Tab, inspector: &rune_kit::shell::PaneState| *screen == Screen::Session && inspector.is_open() && crate::ui::panel::is_extension(tab);
+    let mut out: Vec<Id> = shows(&s.screen, &s.tab, &s.ov.inspector).then_some(s.windows.current).into_iter().collect();
+    out.extend(s.windows.stash.iter().filter(|(id, l)| **id != s.windows.current && shows(&l.screen, &l.tab, &l.inspector)).map(|(id, _)| *id));
+    out
+}
+
+pub fn panels(s: &App) -> Vec<(String, String)> {
+    let open = |screen: &Screen, selected: &Option<String>, tab: &Tab, inspector: &rune_kit::shell::PaneState| selected.clone().filter(|_| *screen == Screen::Session && inspector.is_open()).map(|id| (id, tab.clone()));
+    let mut out: Vec<(String, String)> = open(&s.screen, &s.selected, &s.tab, &s.ov.inspector).into_iter().collect();
+    for (_, l) in s.windows.stash.iter().filter(|(id, _)| **id != s.windows.current) {
+        out.extend(open(&l.screen, &l.selected, &l.tab, &l.inspector));
+    }
+    out
+}
+
 pub fn showing(s: &App, session: &str) -> Option<Id> {
     let shows = |screen: &Screen, selected: &Option<String>| *screen == Screen::Session && selected.as_deref() == Some(session);
     if shows(&s.screen, &s.selected) {
@@ -654,7 +671,8 @@ pub fn poll(s: &mut App, _: f64, tx: &mut rune::Tx) -> bool {
     }
     changed |= crate::look::poll_seen(&mut s.windows.look, tx);
     retitle(s, tx);
-    sync_menu(s);
+    changed |= run_acts(s, tx);
+    crate::menubar::sync_keys(s);
     let id = s.windows.current;
     if let Some(o) = s.windows.open.iter_mut().find(|o| o.id == id) {
         o.note_normal();

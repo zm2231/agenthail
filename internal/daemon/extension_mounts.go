@@ -59,18 +59,20 @@ func (c *mountConfig) same(other *mountConfig) bool {
 }
 
 type mountState struct {
-	Name      string         `json:"name"`
-	Label     string         `json:"label"`
-	Port      int            `json:"port,omitempty"`
-	Entry     string         `json:"entry"`
-	Upstream  string         `json:"upstream"`
-	State     string         `json:"state"`
-	Error     string         `json:"error,omitempty"`
-	Published bool           `json:"published,omitempty"`
-	Key       string         `json:"key,omitempty"`
-	Signin    bool           `json:"signin,omitempty"`
-	App       *extension.App `json:"app,omitempty"`
-	Badge     string         `json:"badge,omitempty"`
+	Name        string         `json:"name"`
+	Label       string         `json:"label"`
+	DisplayName string         `json:"displayName"`
+	Port        int            `json:"port,omitempty"`
+	Entry       string         `json:"entry"`
+	Upstream    string         `json:"upstream"`
+	State       string         `json:"state"`
+	StateText   string         `json:"stateText"`
+	Error       string         `json:"error,omitempty"`
+	Published   bool           `json:"published,omitempty"`
+	Key         string         `json:"key,omitempty"`
+	Signin      bool           `json:"signin,omitempty"`
+	App         *extension.App `json:"app,omitempty"`
+	Badge       string         `json:"badge,omitempty"`
 }
 
 type pageState struct {

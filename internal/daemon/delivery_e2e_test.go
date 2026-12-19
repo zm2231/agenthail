@@ -278,17 +278,9 @@ func startRunningDaemon(t *testing.T, agent *scriptedAgent) *runningDaemon {
 	}
 	d := newTestDaemon(t, store, []surface.Surface{agent})
 	d.pollInterval = 10 * time.Millisecond
-	server := httptest.NewServer(d.dashboardHandler(&dashboardServer{token: e2eToken}))
-	ctx, cancel := context.WithCancel(context.Background())
-	stopped := make(chan struct{})
-	go func() {
-		defer close(stopped)
-		_ = d.Run(ctx)
-	}()
+	server, stop := serveTestDaemon(t, d)
 	t.Cleanup(func() {
-		cancel()
-		<-stopped
-		server.Close()
+		stop()
 		store.Close()
 	})
 	return &runningDaemon{t: t, agent: agent, server: server, store: store}
@@ -635,8 +627,15 @@ func TestAMessageItsSenderCannotSendHoldsOnlyThatSendersLaterMessages(t *testing
 	agent.failSendsFrom("sim", surface.DeliveryUnavailable(errors.New("register Claude peer: sender is offline")))
 	agent.setStatus("target", surface.StatusIdle)
 	h.awaitQueueItem(fromLead, "the lead's message delivered past the held one", delivered)
-	if item := h.queueItem(stuck); item.Historical || item.Status != "pending" || item.LastError == "" {
-		t.Fatalf("held message=%+v, want it pending with its deferral", item)
+	// The held message is retried on a backoff, so it is pending between
+	// attempts and inflight during one; either way it keeps its deferral.
+	if item := h.queueItem(stuck); item.Historical || (item.Status != "pending" && item.Status != "inflight") || item.LastError == "" {
+		t.Fatalf("held message=%+v, want it still queued with its deferral", item)
+	}
+	for _, message := range agent.deliveredTo("target") {
+		if message.text == "first from sim" {
+			t.Fatal("the held message was delivered while its sender could not send")
+		}
 	}
 	if item := h.queueItem(followUp); item.Historical {
 		t.Fatalf("the held sender's later message went first: %+v", item)

@@ -67,8 +67,9 @@ type claudeProcess struct {
 // its subagents. A lookup by id, name or process needs none of them, so only
 // the sessions a caller returns are read.
 func (c *Claude) enrich(ctx context.Context, process *claudeProcess) {
-	c.applyRecordStatus(ctx, &process.session, process.record)
-	applyHoldersStatus(&process.session)
+	if !c.applyRecordStatus(ctx, &process.session, process.record) {
+		applyHoldersStatus(&process.session)
+	}
 	if process.session.HasLocal {
 		if rollup, err := c.subagents.rollup(ctx, &process.session); err == nil {
 			process.session.Subagents = rollup
@@ -150,6 +151,11 @@ func (c *Claude) process(ctx context.Context, record claudeSessionRecord, transc
 	sess.HasLocal = sess.Transcript != "" && transcript.FileExists(sess.Transcript)
 	if sess.HasLocal {
 		sess.ForkedFrom = claudeForkedFrom(sess.Transcript)
+		// The record names the running process, which for a conversation resumed in the host is the host's; the
+		// transcript's first entry names how the conversation started.
+		if first := c.ConversationEntrypoint(sess.Transcript); first != "" {
+			sess.Entrypoint = first
+		}
 	}
 	if sess.Name == "" {
 		sess.Name = c.firstUserMessage(sess.Transcript)

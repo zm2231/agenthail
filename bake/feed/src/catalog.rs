@@ -2,12 +2,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use anyhow::{Result, anyhow};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Named {
     #[serde(default)]
@@ -24,7 +24,7 @@ pub struct Named {
     pub root_path: String,
 }
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Display {
     #[serde(default)]
@@ -35,7 +35,7 @@ pub struct Display {
     pub detail: String,
 }
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Attention {
     #[serde(default)]
@@ -44,7 +44,7 @@ pub struct Attention {
     pub reason: String,
 }
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Headline {
     #[serde(default)]
@@ -67,7 +67,7 @@ impl Headline {
     }
 }
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Checkout {
     #[serde(default)]
@@ -78,7 +78,7 @@ pub struct Checkout {
     pub dirty: bool,
 }
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct HeldWork {
     #[serde(default)]
@@ -99,7 +99,7 @@ impl HeldWork {
     }
 }
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Plan {
     #[serde(default)]
@@ -108,7 +108,7 @@ pub struct Plan {
     pub total: u32,
 }
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Pr {
     #[serde(default)]
@@ -135,7 +135,7 @@ pub struct Pr {
     pub last_read_at: Option<String>,
 }
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct TurnState {
     #[serde(default)]
@@ -148,7 +148,7 @@ pub struct TurnState {
     pub escalated: bool,
 }
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Session {
     pub id: String,
@@ -176,6 +176,8 @@ pub struct Session {
     pub attention: Option<Attention>,
     #[serde(default)]
     pub turn_state: Option<TurnState>,
+    #[serde(default)]
+    pub set_aside: String,
     #[serde(default)]
     pub turn_completion: Option<Headline>,
     #[serde(default)]
@@ -206,7 +208,7 @@ pub struct Session {
     pub placement: Option<String>,
     #[serde(default)]
     pub started_by: Option<String>,
-    #[serde(default)]
+    #[serde(default, serialize_with = "identity_keys")]
     pub subagent: Option<Value>,
     #[serde(default)]
     pub subagents: Option<crate::subagents::Rollup>,
@@ -248,13 +250,13 @@ pub struct Session {
     pub moving: Option<crate::moves::Move>,
     #[serde(default)]
     pub worktree: Option<crate::projects::Worktree>,
-    #[serde(default)]
+    #[serde(default, serialize_with = "waiting_keys")]
     pub waiting_on: Option<Value>,
-    #[serde(default)]
+    #[serde(default, serialize_with = "ask_keys")]
     pub ask: Option<Value>,
 }
 
-#[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Capabilities {
     #[serde(default)]
@@ -279,7 +281,7 @@ pub struct Capabilities {
     pub steer_images: Option<bool>,
     #[serde(default)]
     pub lifecycle: Lifecycle,
-    #[serde(default, rename = "personMessage", deserialize_with = "is_note")]
+    #[serde(default, rename = "personMessage", deserialize_with = "is_note", serialize_with = "as_note")]
     pub reaches_as_note: bool,
     #[serde(default)]
     pub remote_control: bool,
@@ -287,7 +289,7 @@ pub struct Capabilities {
     pub permission_mode: bool,
 }
 
-#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, Default, PartialEq)]
 pub struct Lifecycle {
     #[serde(default)]
     pub status: bool,
@@ -306,6 +308,30 @@ fn is_note<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<bool, 
     Ok(Option::<String>::deserialize(d)?.as_deref() == Some("note"))
 }
 
+fn read_keys<S: serde::Serializer>(value: &Option<Value>, read: &[&str], s: S) -> std::result::Result<S::Ok, S::Error> {
+    let only = value.as_ref().map(|v| match v.as_object() {
+        Some(fields) => Value::Object(fields.iter().filter(|(k, _)| read.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect()),
+        None => v.clone(),
+    });
+    serde::Serialize::serialize(&only, s)
+}
+
+fn identity_keys<S: serde::Serializer>(value: &Option<Value>, s: S) -> std::result::Result<S::Ok, S::Error> {
+    read_keys(value, &["parentId", "rootId", "depth", "nickname", "role"], s)
+}
+
+fn waiting_keys<S: serde::Serializer>(value: &Option<Value>, s: S) -> std::result::Result<S::Ok, S::Error> {
+    read_keys(value, &["kind", "since"], s)
+}
+
+fn ask_keys<S: serde::Serializer>(value: &Option<Value>, s: S) -> std::result::Result<S::Ok, S::Error> {
+    read_keys(value, &["id", "routedTo", "answeredAt", "askedAt"], s)
+}
+
+fn as_note<S: serde::Serializer>(note: &bool, s: S) -> std::result::Result<S::Ok, S::Error> {
+    if *note { s.serialize_some("note") } else { s.serialize_none() }
+}
+
 pub(crate) fn null_list<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(d: D) -> std::result::Result<Vec<T>, D::Error> {
     Ok(Option::<Vec<T>>::deserialize(d)?.unwrap_or_default())
 }
@@ -320,7 +346,7 @@ impl Default for Capabilities {
     }
 }
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Runtime {
     #[serde(default)]
@@ -333,6 +359,26 @@ pub enum State {
     Working,
     Done,
     Idle,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Tone {
+    NeedsYou,
+    Working,
+    Done,
+    Trouble,
+    Quiet,
+}
+
+impl Tone {
+    pub fn of(state: State) -> Tone {
+        match state {
+            State::NeedsYou => Tone::NeedsYou,
+            State::Working => Tone::Working,
+            State::Done => Tone::Done,
+            State::Idle => Tone::Quiet,
+        }
+    }
 }
 
 impl State {
@@ -398,11 +444,31 @@ impl Session {
     }
 
     pub fn waits_on_person(&self) -> bool {
-        self.attention.as_ref().is_some_and(|a| a.kind != "replacedRequest")
+        !self.archived && self.attention.as_ref().is_some_and(|a| a.kind != "replacedRequest")
+    }
+
+    pub fn status(&self, needs_you: bool, now: OffsetDateTime) -> (String, Tone) {
+        if self.archived {
+            return ("Archived".into(), Tone::Quiet);
+        }
+        let state = if needs_you { State::NeedsYou } else { self.state(now) };
+        if state == State::NeedsYou || self.display.label.trim().is_empty() {
+            return (state.label().to_string(), Tone::of(state));
+        }
+        let tone = match self.display.kind.as_str() {
+            "waiting" => Tone::NeedsYou,
+            "working" | "starting" | "finishing" => Tone::Working,
+            "limited" | "stopped" | "unavailable" | "offline" => Tone::Trouble,
+            _ => Tone::Quiet,
+        };
+        (self.display.label.clone(), tone)
     }
 
     pub fn state(&self, now: OffsetDateTime) -> State {
-        if self.waits_on_person() || self.turn_state.as_ref().is_some_and(|t| t.state == "waiting_person") {
+        if self.archived {
+            return State::Idle;
+        }
+        if self.waits_on_person() || self.set_aside.is_empty() && self.turn_state.as_ref().is_some_and(|t| t.state == "waiting_person") {
             return State::NeedsYou;
         }
         if crate::derive::sessions::moving(self) {
@@ -563,7 +629,7 @@ impl RespondError {
         let reply = serde_json::from_str::<Value>(body).unwrap_or_default();
         let error = reply["error"].clone();
         let code = error["code"].as_str().unwrap_or_default().to_string();
-        let message = error["message"].as_str().map(str::to_string).unwrap_or_else(|| format!("status code {status}"));
+        let message = error["message"].as_str().map(str::to_string).unwrap_or_else(|| status_words(status));
         let released_answer = action == "respond" && code == "bad_gateway" && !message.starts_with("the answer may have reached");
         let maybe_delivered = match status {
             504 => true,
@@ -588,6 +654,40 @@ fn unsent(error: &ureq::Transport) -> bool {
     matches!(error.kind(), InvalidUrl | UnknownScheme | Dns | InsecureRequestHttpsOnly | ConnectionFailed | InvalidProxyUrl | ProxyConnect | ProxyUnauthorized)
 }
 
+#[derive(Debug)]
+pub struct TimedOut(String);
+
+impl std::fmt::Display for TimedOut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for TimedOut {}
+
+fn failed(words: String, slow: bool) -> anyhow::Error {
+    if slow { anyhow::Error::new(TimedOut(words)) } else { anyhow!(words) }
+}
+
+const ERROR_BODY_LIMIT: u64 = 1 << 20;
+
+fn get_failure(error: ureq::Error) -> anyhow::Error {
+    match error {
+        ureq::Error::Status(code, response) => {
+            let mut body = String::new();
+            match std::io::Read::read_to_string(&mut std::io::Read::take(response.into_reader(), ERROR_BODY_LIMIT), &mut body) {
+                Err(e) if body_timed_out(&e) => failed(body_failure(&e), true),
+                _ => failed(status_failure(code, &serde_json::from_str(&body).unwrap_or_default()), matches!(code, 408 | 504)),
+            }
+        }
+        ureq::Error::Transport(t) => failed(transport_words(&t).into(), crate::connect::timed_out(&t)),
+    }
+}
+
+fn body_timed_out(error: &std::io::Error) -> bool {
+    matches!(error.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock)
+}
+
 pub(crate) fn transport_words(error: &ureq::Transport) -> &'static str {
     if crate::connect::timed_out(error) {
         "Agenthail timed out"
@@ -600,21 +700,32 @@ pub(crate) fn transport_words(error: &ureq::Transport) -> &'static str {
 
 pub(crate) fn body_failure(error: &std::io::Error) -> String {
     match error.kind() {
-        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock => "Agenthail timed out",
+        _ if body_timed_out(error) => "Agenthail timed out",
         std::io::ErrorKind::InvalidData => "Agenthail sent a reply this app can't read",
         _ => "Agenthail stopped answering partway through",
     }
     .into()
 }
 
+pub fn status_words(code: u16) -> String {
+    match code {
+        401 | 403 => "This app isn't allowed to do that in Agenthail.".into(),
+        404 => "This Agenthail doesn't offer that; it may need an update.".into(),
+        408 | 504 => "Agenthail took too long to answer.".into(),
+        500..=599 => "Agenthail hit a problem answering. Try again in a moment.".into(),
+        _ => "Agenthail turned the request down.".into(),
+    }
+}
+
 pub(crate) fn read_failure(error: ureq::Error) -> String {
     match error {
-        ureq::Error::Status(code, response) => {
-            let reply: Value = response.into_json().unwrap_or_default();
-            reply["error"]["message"].as_str().map(str::trim).filter(|m| !m.is_empty()).map_or_else(|| format!("status code {code}"), str::to_string)
-        }
+        ureq::Error::Status(code, response) => status_failure(code, &response.into_json().unwrap_or_default()),
         ureq::Error::Transport(t) => transport_words(&t).into(),
     }
+}
+
+fn status_failure(code: u16, reply: &Value) -> String {
+    reply["error"]["message"].as_str().map(str::trim).filter(|m| !m.is_empty()).map_or_else(|| status_words(code), str::to_string)
 }
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
@@ -713,34 +824,18 @@ pub struct OpenRequest {
     pub blocked_path: String,
     #[serde(default)]
     pub input: Option<serde_json::Value>,
+    #[serde(default)]
+    pub ask: Option<crate::basis::RequestAsk>,
 }
 
 impl OpenRequest {
+    pub fn basis(&self) -> Option<&crate::basis::Basis> {
+        self.ask.as_ref().and_then(|a| a.decision.as_ref())
+    }
+
     pub fn is_compound(&self) -> bool {
         self.questions.as_ref().is_some_and(|qs| qs.len() > 1 || qs.iter().any(|q| q.multi_select))
     }
-}
-
-pub fn numbered_options(body: &str) -> Vec<String> {
-    let mut found = Vec::new();
-    let mut expect = 1;
-    for line in body.lines() {
-        let t = line.trim();
-        let digits: String = t.chars().take_while(|c| c.is_ascii_digit()).collect();
-        let rest = &t[digits.len()..];
-        if !digits.is_empty() && (rest.starts_with(". ") || rest.starts_with(") ")) && digits.parse::<usize>().ok() == Some(expect) {
-            let label = rest[2..].replace("**", "").replace('`', "");
-            found.push(label.trim().to_string());
-            expect += 1;
-        } else if expect > 1 && !t.is_empty() && !line.starts_with(' ') {
-            if found.len() >= 2 {
-                break;
-            }
-            found.clear();
-            expect = 1;
-        }
-    }
-    if found.len() >= 2 && found.len() <= 6 { found } else { Vec::new() }
 }
 
 pub struct Client {
@@ -775,7 +870,7 @@ impl Client {
         Self { base: base.trim_end_matches('/').into(), token: token.into(), agent, picks: None }
     }
 
-    pub(crate) fn base(&self) -> &str {
+    pub fn base(&self) -> &str {
         &self.base
     }
 
@@ -795,8 +890,8 @@ impl Client {
             .set("Authorization", &format!("Bearer {}", self.token))
             .set("Accept", "application/json")
             .call()
-            .map_err(|e| anyhow!(read_failure(e)))?;
-        response.into_json().map_err(|e| anyhow!(body_failure(&e)))
+            .map_err(get_failure)?;
+        response.into_json().map_err(|e| failed(body_failure(&e), body_timed_out(&e)))
     }
 
     pub(crate) fn get_json(&self, path: &str) -> Result<Value> {
@@ -899,6 +994,46 @@ impl Client {
             return Err(format!("Too large to open here, {}.", crate::attach::size_label(data.len() as u64)));
         }
         Ok(data)
+    }
+
+    pub fn session_view(&self, session: &str, name: &str) -> std::result::Result<crate::views::Page, String> {
+        self.session_view_at(session, name, 0)
+    }
+
+    pub fn session_view_at(&self, session: &str, name: &str, version: u64) -> std::result::Result<crate::views::Page, String> {
+        let mut path = format!("/api/v1/session-view?sessionId={}&name={}", enc(session), enc(name));
+        if version > 0 {
+            path.push_str(&format!("&version={version}"));
+        }
+        let request = self.timed(Duration::from_secs(30)).agent.get(&format!("{}{path}", self.base));
+        let response = match request.set("Authorization", &format!("Bearer {}", self.token)).call() {
+            Ok(response) => response,
+            Err(ureq::Error::Status(code, response)) => return Err(RespondError::from_status("view", code, &response.into_string().unwrap_or_default()).message),
+            Err(ureq::Error::Transport(error)) => return Err(RespondError::from_transport(&error).message),
+        };
+        let header = |name: &str| response.header(name).unwrap_or_default().to_string();
+        let (title, version, height) = (header("X-Agenthail-View-Title"), header("X-Agenthail-View-Version"), header("X-Agenthail-View-Height"));
+        let mut html = String::new();
+        std::io::Read::read_to_string(&mut std::io::Read::take(response.into_reader(), crate::views::MAX_BYTES + 1), &mut html).map_err(|e| body_failure(&e))?;
+        Ok(crate::views::Page::new(name, &title, version.parse().unwrap_or_default(), height.parse().unwrap_or_default(), html))
+    }
+
+    pub fn session_views(&self, session: &str) -> Result<Vec<crate::views::Listed>> {
+        let value = self.get(&format!("/api/v1/session-view?sessionId={}", enc(session)))?;
+        Ok(crate::reply::parse(value["views"].clone())?)
+    }
+
+    pub fn session_view_call(&self, session: &str, name: &str, version: u64, body: &str) -> std::result::Result<String, String> {
+        let mut path = format!("/api/v1/session-view/call?sessionId={}&name={}", enc(session), enc(name));
+        if version > 0 {
+            path.push_str(&format!("&version={version}"));
+        }
+        let request = self.timed(Duration::from_secs(30)).agent.post(&format!("{}{path}", self.base));
+        match request.set("Authorization", &format!("Bearer {}", self.token)).set("Content-Type", "application/json").send_string(body) {
+            Ok(response) => response.into_string().map_err(|e| body_failure(&e)),
+            Err(ureq::Error::Status(code, response)) => Err(RespondError::from_status("view call", code, &response.into_string().unwrap_or_default()).message),
+            Err(ureq::Error::Transport(error)) => Err(RespondError::from_transport(&error).message),
+        }
     }
 
     pub fn snapshot(&self) -> Result<Snapshot> {
@@ -1049,7 +1184,7 @@ mod respond_error_tests {
         assert!(!stale.maybe_delivered);
         assert_eq!(stale.message, "this request was already answered or has expired");
         assert_eq!(stale.code, "stale");
-        assert_eq!(RespondError::from_status("respond", 500, "not json").message, "status code 500");
+        assert_eq!(RespondError::from_status("respond", 500, "not json").message, "Agenthail hit a problem answering. Try again in a moment.");
     }
 
     #[test]
@@ -1131,5 +1266,53 @@ mod time_tests {
         assert_eq!(read(with("0001-01-01T00:00:00.000000000Z")), "");
         assert_eq!(read(base.clone()), "");
         assert_eq!(read(with("2026-11-26T21:00:00Z")), "2026-11-26T21:00:00Z");
+    }
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::{Session, Tone, parse_time};
+
+    fn session(json: &str) -> Session {
+        serde_json::from_str(&format!(r#"{{"id":"s","lastActive":"2026-11-26T21:50:00Z","endTurn":{{"headline":"Done with it"}}{json}}}"#)).unwrap()
+    }
+
+    #[test]
+    fn a_status_looks_like_what_its_words_say() {
+        let now = parse_time("2026-11-26T22:00:00Z").unwrap();
+        let look = |json: &str, needs: bool| session(json).status(needs, now);
+        assert_eq!(look(r#","display":{"kind":"idle","label":"Waiting"}"#, false), ("Waiting".into(), Tone::Quiet), "an idle worker waiting for a message is not finished");
+        assert_eq!(look(r#","display":{"kind":"idle","label":"Closed"}"#, false), ("Closed".into(), Tone::Quiet));
+        assert_eq!(look(r#","display":{"kind":"waiting","label":"Waiting on you"}"#, false), ("Waiting on you".into(), Tone::NeedsYou));
+        assert_eq!(look(r#","status":"busy","display":{"kind":"working","label":"Working"}"#, false), ("Working".into(), Tone::Working));
+        assert_eq!(look(r#","display":{"kind":"limited","label":"Usage limit"}"#, false), ("Usage limit".into(), Tone::Trouble));
+        assert_eq!(look(r#","display":{"kind":"stopped","label":"Stopped"}"#, false), ("Stopped".into(), Tone::Trouble));
+        assert_eq!(look(r#","display":{"kind":"idle","label":"Ready"}"#, true), ("Needs you".into(), Tone::NeedsYou));
+        let archived = r#","archived":true,"display":{"kind":"idle","label":"Archived"},"turnState":{"state":"waiting_person","reason":"Say which"},"attention":{"kind":"turn","reason":"Say which"}"#;
+        assert_eq!(look(archived, false), ("Archived".into(), Tone::Quiet), "an archived session asks nothing of the person");
+        let left_busy = r#","archived":true,"status":"busy","display":{"kind":"idle","label":"Archived"}"#;
+        assert_eq!(look(left_busy, false), ("Archived".into(), Tone::Quiet), "an archived session left busy is not working");
+        assert_eq!(session(left_busy).state(now), super::State::Idle);
+        let patched = r#","archived":true,"display":{"kind":"idle","label":"Waiting"}"#;
+        assert_eq!(look(patched, false), ("Archived".into(), Tone::Quiet), "a row archived here before the daemon's row arrives says Archived");
+        for (left, word) in [(r#","status":"busy""#, "Working"), (r#","attention":{"kind":"turn","reason":"Say which"}"#, "Needs you"), ("", "Done")] {
+            let mut x = session(&format!(r#","archived":true,"display":{{"kind":"idle","label":"Archived"}}{left}"#));
+            crate::menu::Patch::Archived(false).apply(&mut x);
+            assert_eq!(x.status(false, now).0, word, "unarchiving starts the session again, so until the daemon's row lands the word comes from what the row shows now");
+        }
+        let mut x = session(r#","display":{"kind":"idle","label":"Waiting"}"#);
+        crate::menu::Patch::Archived(true).apply(&mut x);
+        assert_eq!((x.display.label.as_str(), x.status(false, now).0.as_str()), ("Archived", "Archived"));
+        assert!(!session(r#","archived":true,"attention":{"kind":"request","reason":"Which port?"}"#).waits_on_person(), "an archived session with leftover attention waits on no one");
+        assert_eq!(look("", false), ("Done".into(), Tone::Done), "with no words from the daemon, a finished turn says Done and looks done");
+    }
+
+    #[test]
+    fn a_wait_the_person_dismissed_no_longer_needs_them() {
+        let now = parse_time("2026-11-26T22:00:00Z").unwrap();
+        let waiting = r#","turnState":{"state":"waiting_person","reason":"Say which org"}"#;
+        assert_eq!(session(waiting).state(now), super::State::NeedsYou);
+        let dismissed = session(&format!(r#"{waiting},"setAside":"turn""#));
+        assert_ne!(dismissed.state(now), super::State::NeedsYou, "a dismissed wait leaves the session's card and its Needs you look");
     }
 }

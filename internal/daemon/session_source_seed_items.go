@@ -23,6 +23,10 @@ func (s *sessionSource) appendSeedItems(items []surface.TimelineItem) error {
 			continue
 		}
 		event := seedEvent(s.session.Surface, item)
+		if err := s.attributeCodexInput(&event); err != nil {
+			return err
+		}
+		item.Origin = event.Origin
 		if s.mergeSeedIntoAuthoritativeRow(event.ProviderKey, event.Operation, item) {
 			continue
 		}

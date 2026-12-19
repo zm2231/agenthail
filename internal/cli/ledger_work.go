@@ -16,7 +16,7 @@ const ledgerWorkUsage = `usage: agenthail ledger work [list] [--state <s,...>] [
        agenthail ledger work <item_id>
        agenthail ledger work <critical-path|ready|next>
        agenthail ledger work tree [<item_id>] [--all]
-       agenthail ledger work add "<text>" [--clause <clause_id> | --found-in <item|clause>] [--parent <item_id>] [--type task|bug|feature] [--priority P0-P3]
+       agenthail ledger work add "<text>" [--clause <clause_id> | --found-in <item|clause>] [--parent <item_id>] [--type task|bug|feature|ui-change|research|model-run] [--priority P0-P3]
                                           [--description "..."] [--acceptance "..."] [--label <label>]...
        (work create and work new are short for work add)
        agenthail ledger work edit <item_id>... [--text "..."] [--type ...] [--priority ...] [--description "..."] [--acceptance "..."] [--label ...] [--unlabel ...]
@@ -26,6 +26,10 @@ const ledgerWorkUsage = `usage: agenthail ledger work [list] [--state <s,...>] [
        agenthail ledger work log <item_id> "<text>" [--type progress|blocker|decision|hypothesis|tried|result|verify]
        agenthail ledger work verify <item_id> "<what you are checking>"   (a verify log: building is over, the work is being checked)
        agenthail ledger work <claim|block|unblock|release|reopen|restore> <item_id> [--reason "..."]
+       agenthail ledger work scope <item_id> [--section "<name>=<text>"]... [--assumption "<claim> => <check>"]... [--kill "<claim> => <check>"]... [--drop <A1>]... [--as-lead]
+                                          (what a feature, ui-change, bug, research or model-run item needs before it is submitted or a decision rests on it;
+                                           its show lists what is still missing)
+       agenthail ledger work procedure --type <type> [--section <name>]... --as-lead   (sections every item of that type in this project also needs; none clears them)
        agenthail ledger work submit <item_id> [--changed "..." --see "..." --checked "..."]
        agenthail ledger work brief <item_id> --changed "<what changed for the person>" --see "<how they see it>" --checked "<what was checked live, and how>" [--as-lead]
        agenthail ledger work close <item_id> --reason "done: <what finished it>|duplicate|wontfix|obsolete ..."
@@ -33,7 +37,7 @@ const ledgerWorkUsage = `usage: agenthail ledger work [list] [--state <s,...>] [
        agenthail ledger work approve <item_id>... [--utterance <the person's words> | --as-lead] [--submit <n> | --submit <item_id>=<n>...]
                                           (one utterance approves the items named with it; the lead approves asked work for the person with --as-lead;
                                            --submit names the submit you read, the item's submit count, and is refused once the item has moved on)
-       agenthail ledger work reject <item_id> --reason "..." [--utterance <the person's words>] [--submit <n>]
+       agenthail ledger work reject <item_id> --reason "..." [--utterance <the person's words> | --as-lead] [--submit <n>]
        agenthail ledger work review-pass <item_id> --reason "<what the person decides>"   (the project's lead hands the person only what it can't do)
        agenthail ledger work takeover <item_id> --then release|submit|done --reason "..." [--utterance <the person's words> [--force]]
        agenthail ledger work dep <item_id> --on <item_id> [--remove]
@@ -102,6 +106,11 @@ func (a *App) ledgerWork(store *ledger.Store, args []string) error {
 		}
 		req.Brief = &ledger.Brief{Changed: changed, See: see, Checked: checked}
 	}
+	if action == ledger.WorkScope {
+		if req.Scope, err = scopeWrite(w); err != nil {
+			return err
+		}
+	}
 	if action == ledger.WorkTakeover {
 		req.Takeover = &ledger.Takeover{Then: w.value("--then"), Force: w.bools["--force"]}
 	}
@@ -120,6 +129,7 @@ func (a *App) ledgerWork(store *ledger.Store, args []string) error {
 		req.ClauseID, req.Text, req.LogType = w.value("--clause"), strings.Join(w.positional[2:], " "), ""
 		req.Fields = ledger.WorkFields{Type: ledger.WorkType(w.value("--type")), Priority: w.value("--priority"), Description: w.value("--description"),
 			Acceptance: w.value("--acceptance"), Labels: w.values["--label"], From: w.value("--found-in"), Parent: w.value("--parent")}
+		req.ConfirmNew = w.bools["--confirm-new"]
 	case action == ledger.WorkEdit && len(w.positional) >= 3:
 		req.ItemID, req.LogType = w.positional[2], ""
 		if req.Change, err = workChange(w); err != nil {
@@ -134,7 +144,9 @@ func (a *App) ledgerWork(store *ledger.Store, args []string) error {
 		req.ItemID, req.Text = w.positional[2], strings.Join(w.positional[3:], " ")
 	case action == ledger.WorkApprove && len(w.positional) > 3:
 		req.ItemIDs = w.positional[2:]
-	case action != ledger.WorkAdd && action != ledger.WorkEdit && action != ledger.WorkLink && !note && len(w.positional) == 3:
+	case action == ledger.WorkProcedure && len(w.positional) == 2:
+		req.Fields.Type, req.Procedure, req.LogType = ledger.WorkType(w.value("--type")), w.values["--section"], ""
+	case action != ledger.WorkAdd && action != ledger.WorkEdit && action != ledger.WorkLink && action != ledger.WorkProcedure && !note && len(w.positional) == 3:
 		req.ItemID = w.positional[2]
 	default:
 		return fmt.Errorf("%s", ledgerWorkUsage)
@@ -163,6 +175,9 @@ func (a *App) ledgerWork(store *ledger.Store, args []string) error {
 	fmt.Println(result.Readback)
 	if result.Guidance != "" {
 		fmt.Println(result.Guidance)
+	}
+	if len(result.Similar) > 0 {
+		fmt.Print("Similar items already filed:\n" + ledger.FormatSimilar(result.Similar))
 	}
 	if checkpoint != "" {
 		fmt.Println("\n" + checkpoint)
@@ -215,12 +230,9 @@ func workChange(w ledgerWriteArgs) (ledger.WorkChange, error) {
 }
 
 func (a *App) workBoard(store *ledger.Store, w ledgerWriteArgs) (*ledger.Board, error) {
-	key := w.value("--project")
-	if key == "" {
-		var err error
-		if key, err = ledgerProjectKey(a); err != nil {
-			return nil, err
-		}
+	key, err := a.ledgerKey(w.value("--project"))
+	if err != nil {
+		return nil, err
 	}
 	return store.Board(key)
 }
@@ -269,7 +281,7 @@ func (a *App) workQuery(w ledgerWriteArgs, terms []string) (ledger.WorkQuery, er
 		q.Limit = n
 	}
 	if w.bools["--mine"] {
-		mine, err := a.callerOrCLI(context.Background(), w.value("--from"))
+		mine, err := a.callerID(context.Background(), w.value("--from"))
 		if err != nil {
 			return q, err
 		}
@@ -312,6 +324,7 @@ var workActions = map[ledger.WorkAction]bool{
 	ledger.WorkApprove: true, ledger.WorkReject: true, ledger.WorkReopen: true, ledger.WorkHandoff: true, ledger.WorkRelease: true, ledger.WorkDep: true,
 	ledger.WorkComment: true, ledger.WorkLog: true, ledger.WorkEdit: true, ledger.WorkLink: true, ledger.WorkClose: true,
 	ledger.WorkDelete: true, ledger.WorkRestore: true, ledger.WorkPark: true, ledger.WorkUnpark: true, ledger.WorkTakeover: true, ledger.WorkReviewPass: true, ledger.WorkBrief: true,
+	ledger.WorkScope: true, ledger.WorkProcedure: true,
 }
 
 func workLine(item ledger.WorkItem) string {
@@ -369,4 +382,26 @@ func workNoteCounts(item ledger.WorkItem) (comments, logs int) {
 		}
 	}
 	return comments, logs
+}
+
+func scopeWrite(w ledgerWriteArgs) (*ledger.ScopeWrite, error) {
+	scope := &ledger.ScopeWrite{Sections: map[string]string{}, Drop: w.values["--drop"]}
+	for _, s := range w.values["--section"] {
+		name, text, ok := strings.Cut(s, "=")
+		if !ok {
+			return nil, fmt.Errorf("--section is name=text, such as --section \"prior-art=the shared selector already does this\"")
+		}
+		scope.Sections[strings.TrimSpace(name)] = text
+	}
+	for _, flag := range []string{"--assumption", "--kill"} {
+		kill := flag == "--kill"
+		for _, s := range w.values[flag] {
+			claim, check, ok := strings.Cut(s, "=>")
+			if !ok {
+				return nil, fmt.Errorf("%s is \"<claim> => <the cheapest check that settles it>\"", flag)
+			}
+			scope.Assumptions = append(scope.Assumptions, ledger.Assumption{Claim: claim, Check: check, Kill: kill})
+		}
+	}
+	return scope, nil
 }

@@ -22,7 +22,7 @@ import (
 	"github.com/zm2231/agenthail/internal/testkit"
 )
 
-func TestAHostSessionSteerCarriesImagesAtPriorityNow(t *testing.T) {
+func TestThePersonsSteerCarriesImagesToAHostSessionAtPriorityNow(t *testing.T) {
 	picture, _ := surfacetest.StoredUploads(t)
 	c, fixture := hostedClaude(t)
 	client := fixture.Start(t)
@@ -34,7 +34,7 @@ func TestAHostSessionSteerCarriesImagesAtPriorityNow(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(200 * time.Millisecond)
-	if _, err := surface.SteerWithEvidence(ctx, c, sess, "look", surface.Uploads{picture}); err != nil {
+	if _, err := surface.SteerWithEvidence(surface.WithSourceSessionID(ctx, surface.PersonSessionID), c, sess, "look", surface.Uploads{picture}); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.Interrupt(ctx, sess); err != nil {

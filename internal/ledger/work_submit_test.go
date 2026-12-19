@@ -62,6 +62,7 @@ func TestAFeatureApprovalIsRefusedWhenAnItemJoinedOrMovedUnderItSinceItWasRead(t
 	s := newStore(t)
 	goal := feature(t, s, ledger.WorkRequest{Text: "Reports reach the team"}).Item.ID
 	work(t, s, ledger.WorkRequest{Action: ledger.WorkClaim, ItemID: goal, SessionID: "builder"})
+	scopeAll(t, s, goal, "builder")
 	csv := underway(t, s, goal, "export the report as CSV", holder)
 	work(t, s, ledger.WorkRequest{Action: ledger.WorkSubmit, ItemID: csv, SessionID: holder})
 	work(t, s, ledger.WorkRequest{Action: ledger.WorkSubmit, ItemID: goal, SessionID: "builder"})

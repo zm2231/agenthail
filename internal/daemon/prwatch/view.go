@@ -22,9 +22,9 @@ type View struct {
 	Checks    string `json:"checks,omitempty"`
 	Problem   string `json:"problem,omitempty"`
 	// LastReadAt is when a read last changed this copy of the pull request,
-	// or first read it. A read that finds nothing new leaves it, so it moves
-	// only when the row does. A watched open copy is read when its watch
-	// starts, and every watched copy on every sweep unless Problem says why
+	// or first read it since its watch last turned on. A read that finds nothing new leaves it, so it moves
+	// only when the row does. A watched open copy is read on each watch or link
+	// call, and every watched copy on every sweep unless Problem says why
 	// not, so of two sessions' copies of one pull request a watched one holds
 	// what GitHub has now; between two watched or two unwatched copies, the
 	// later one does. An unwatched copy can be changed later than a watched one

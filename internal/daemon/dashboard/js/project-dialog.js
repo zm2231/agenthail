@@ -29,13 +29,13 @@ export async function changeLead(send) {
   }
 }
 
-export const projectDialogFields = { add: ["host", "folder", "title"], rename: ["title"], lead: ["checkout", "surface", "name"] };
+export const projectDialogFields = { add: ["host", "folder", "title"], rename: ["title"], worktrees: ["worktreeBase", "worktreePrefix"], lead: ["checkout", "surface", "name"] };
 
 export function openProjectDialog(mode, project) {
   const form = $("#project-form");
   form.reset();
   app.projectDialog = { mode, project };
-  $("#project-dialog-title").textContent = { add: "Add project", rename: `Rename ${project?.displayName}`, lead: `Lead of ${project?.displayName}` }[mode];
+  $("#project-dialog-title").textContent = { add: "Add project", rename: `Rename ${project?.displayName}`, worktrees: `Worktrees of ${project?.displayName}`, lead: `Lead of ${project?.displayName}` }[mode];
   $("#project-dialog-error").hidden = true;
   const help = $("#project-dialog-help");
   help.hidden = true;
@@ -57,6 +57,11 @@ export function openProjectDialog(mode, project) {
       help.textContent = "The name applies on every host where this project was added.";
       help.hidden = false;
     }
+  } else if (mode === "worktrees") {
+    form.elements.worktreeBase.value = project.worktreeBase || "";
+    form.elements.worktreePrefix.value = project.worktreePrefix || "";
+    help.textContent = "A session started in its own worktree without a base starts from this ref, fetched first when it is a remote's branch. Read on the host that makes the worktree.";
+    help.hidden = false;
   } else {
     const usable = (project.checkouts || []).map((checkout, index) => ({ checkout, index })).filter(({ checkout }) => !checkout.archived && ["local", "connected"].includes(checkout.host?.state));
     form.elements.checkout.innerHTML = usable.map(({ checkout, index }) => `<option value="${index}">${escape(`${checkout.host?.name || "This machine"}: ${checkout.rootPath}`)}</option>`).join("");
@@ -101,6 +106,12 @@ export function bindProjectEvents() {
       } else if (mode === "rename") {
         await action("project-rename", { projectId: project.id, title }, crypto.randomUUID(), "");
         toast(`Renamed to ${title}.`);
+      } else if (mode === "worktrees") {
+        for (const [setting, field, current] of [["worktree-base", "worktreeBase", project.worktreeBase], ["worktree-prefix", "worktreePrefix", project.worktreePrefix]]) {
+          const value = form.elements[field].value.trim();
+          if (value !== (current || "")) await action("project-setting", { projectId: project.id, setting, value }, crypto.randomUUID(), "");
+        }
+        toast(`Saved the worktree settings of ${project.displayName}.`);
       } else if (mode === "lead") {
         const checkout = project.checkouts[Number(form.elements.checkout.value)];
         if (!checkout) throw Error("No host of this project is connected.");

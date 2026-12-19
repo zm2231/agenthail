@@ -321,12 +321,12 @@ func (a *App) cmdSteer(args []string) error {
 	if _, err := a.payloadScope(ctx, "control", map[string]any{"action": "steer", "sessionId": relayEnd(sess, remote), "message": message}); err != nil {
 		return err
 	}
-	sourceID, err := a.sourceSessionID(ctx, "")
+	caller, err := a.sender(ctx, "")
 	if err != nil {
 		return err
 	}
 	if remote != nil {
-		return a.steerRemote(ctx, remote, sourceID, message, hasFlag(args, "--json"))
+		return a.steerRemote(ctx, remote, caller, message, hasFlag(args, "--json"))
 	}
 	if !surface.EffectiveCapabilities(surf, sess).Steer {
 		return fmt.Errorf("%s does not support steer", surf.Name())
@@ -334,10 +334,10 @@ func (a *App) cmdSteer(args []string) error {
 	if err := a.ensureLiveTarget(ctx, sess, surf); err != nil {
 		return err
 	}
-	if sourceID != "" {
-		ctx = surface.WithSourceSessionID(ctx, sourceID)
+	if caller.session != "" {
+		ctx = surface.WithSourceSessionID(ctx, caller.session)
 	}
-	receipt, err := a.dispatcher().Steer(ctx, surf, sess, message, "")
+	receipt, err := a.dispatcher().Steer(ctx, surf, sess, message, caller.author())
 	if err != nil && isNothingToSteer(err) {
 		return idleSteerRefusal(positional[0])
 	}

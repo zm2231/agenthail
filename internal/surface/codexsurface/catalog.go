@@ -28,7 +28,7 @@ func (c *Codex) CatalogList(ctx context.Context) ([]surface.Session, bool, error
 }
 
 func (c *Codex) listedWithout(runtimes *codexRuntimes) string {
-	if runtimes.desktop != nil || c.DesktopScope() != nil || len(runtimes.failures) == 0 {
+	if runtimes.desktop != nil || runtimes.shared || c.DesktopScope() != nil || len(runtimes.failures) == 0 {
 		return ""
 	}
 	return "Codex Desktop (" + runtimes.failures[0] + ")"

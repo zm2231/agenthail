@@ -126,7 +126,7 @@ func (s *Store) RaiseItemQuestion(req ItemQuestionRaise, now time.Time) (string,
 	}
 	ref := itemQuestionRef(req.AskHostID, req.AskID)
 	var held string
-	switch err := tx.QueryRow(`SELECT payload FROM ledger_events WHERE project_key=? AND ref=?`, req.ProjectKey, ref).Scan(&held); {
+	switch err := tx.QueryRow(`SELECT payload FROM ledger_events WHERE `+byRef, req.ProjectKey, ref).Scan(&held); {
 	case err == nil:
 		var payload WorkQuestionPayload
 		if err := json.Unmarshal([]byte(held), &payload); err != nil {
@@ -187,7 +187,7 @@ func (s *Store) ResolveItemQuestion(req ItemQuestionResolve, now time.Time) erro
 	}
 	ref := itemQuestionResolvedRef(req.AskHostID, req.AskID)
 	var seen int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM ledger_events WHERE project_key=? AND ref=?`, req.ProjectKey, ref).Scan(&seen); err != nil || seen > 0 {
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM ledger_events WHERE `+byRef, req.ProjectKey, ref).Scan(&seen); err != nil || seen > 0 {
 		return err
 	}
 	question, found := board.ItemQuestionOfAsk(req.AskHostID, req.AskID)

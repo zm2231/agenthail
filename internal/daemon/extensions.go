@@ -29,6 +29,7 @@ type extensionJob struct {
 	Name         string `json:"name"`
 	EverySeconds int    `json:"everySeconds"`
 	Source       bool   `json:"source,omitempty"`
+	Views        bool   `json:"views,omitempty"`
 }
 
 type extensionHostSummary struct {
@@ -84,17 +85,23 @@ type extensionRuntime struct {
 	// long as the call runs.
 	callers    map[string]*mcpCaller
 	tools      []offeredExtensionTool
+	catalog    extensionCatalog
+	unchecked  map[string]string
+	differs    map[string]bool
 	toolServer *mcp.Server
 	hostErr    string
 	loggedErr  string
 	up         bool
 	reloading  bool
+	// stale is set by a reload asked for while a load reads the folder and
+	// approvals or the host starts, so that load is followed by another.
+	stale bool
 	// generation counts loads; a run that saw it change may have run other code.
 	generation uint64
 }
 
 func (d *Daemon) SetExtensionHost(home string, launch func() (nodehost.Launch, error)) {
-	runtime := &extensionRuntime{home: home, approvals: extension.NewApprovals(home), mounts: newExtensionMounts(home), changes: newExtensionChanges(home), calls: &extensionCalls{path: filepath.Join(extension.DataDir(home), "calls.json")}, grants: &extensionGrants{path: filepath.Join(extension.DataDir(home), "grants.json")}, loaded: map[string]*loadedExtension{}, tokens: map[string]string{}, callers: map[string]*mcpCaller{}}
+	runtime := &extensionRuntime{home: home, approvals: extension.NewApprovals(home), mounts: newExtensionMounts(home), changes: newExtensionChanges(home), calls: &extensionCalls{path: filepath.Join(extension.DataDir(home), "calls.json")}, grants: &extensionGrants{path: filepath.Join(extension.DataDir(home), "grants.json")}, loaded: map[string]*loadedExtension{}, tokens: map[string]string{}, callers: map[string]*mcpCaller{}, catalog: shippedCatalog{}, unchecked: map[string]string{}, differs: map[string]bool{}}
 	runtime.host = &nodehost.Supervisor{
 		Name:     "extension host",
 		StateDir: extensionHostDir(home),
@@ -134,16 +141,15 @@ func (d *Daemon) superviseExtensions(ctx context.Context) {
 	if err := d.seedExtensionWorkspace(true); err != nil {
 		d.logExtensionHistory(err)
 	}
-	turns := make(chan struct{})
-	go func() {
-		defer close(turns)
-		d.runExtensionTurns(ctx)
-	}()
-	go d.runExtensionJobs(ctx)
-	go d.runExtensionMounts(ctx)
-	go d.pumpExtensionEvents(ctx)
+	d.updateCatalogExtensions(ctx)
+	var loops sync.WaitGroup
+	loops.Go(func() { d.runExtensionTurns(ctx) })
+	loops.Go(func() { d.runExtensionJobs(ctx) })
+	loops.Go(func() { d.runExtensionMounts(ctx) })
+	loops.Go(func() { d.pumpExtensionEvents(ctx) })
+	loops.Go(func() { d.pumpExtensionLedgerChanges(ctx) })
 	d.extensions.host.Run(ctx)
-	<-turns
+	loops.Wait()
 }
 
 func extensionToken() string { return "ext_" + rand.Text() + rand.Text() }
@@ -153,11 +159,30 @@ func extensionToken() string { return "ext_" + rand.Text() + rand.Text() }
 // One load runs at a time, so the host's extensions and the daemon's tokens
 // always come from the same load. Events wait until a load succeeds, since
 // until then the host may hold no handlers; a failed load is followed by a
-// host restart, whose own load ends the wait.
+// host restart, whose own load ends the wait. A reload asked for while a load
+// runs is done once that load ends, so an approval saved meanwhile applies.
 func (d *Daemon) loadExtensions(ctx context.Context) error {
 	r := d.extensions
 	r.loading.Lock()
 	defer r.loading.Unlock()
+	for {
+		r.mu.Lock()
+		r.stale = false
+		r.mu.Unlock()
+		if err := d.loadExtensionsOnce(ctx); err != nil {
+			return err
+		}
+		r.mu.Lock()
+		again := r.stale
+		r.mu.Unlock()
+		if !again {
+			return nil
+		}
+	}
+}
+
+func (d *Daemon) loadExtensionsOnce(ctx context.Context) error {
+	r := d.extensions
 	trees := d.extensionTrees()
 	found, err := extension.Discover(extension.Workspace(r.home))
 	if err != nil {
@@ -187,6 +212,13 @@ func (d *Daemon) loadExtensions(ctx context.Context) error {
 		next[ext.ID] = loaded
 		if ext.Err != nil {
 			loaded.host = extensionHostSummary{ID: ext.ID, State: "invalid", Error: ext.Err.Error()}
+			continue
+		}
+		r.mu.Lock()
+		reason, unchecked := r.unchecked[ext.ID]
+		r.mu.Unlock()
+		if unchecked {
+			loaded.host = extensionHostSummary{ID: ext.ID, State: "invalid", Error: reason}
 			continue
 		}
 		granted, err := r.approvals.Granted(ext.ID)
@@ -275,6 +307,7 @@ func (d *Daemon) reloadExtensions(ctx context.Context) error {
 		return errExtensionsOff
 	}
 	d.extensions.mu.Lock()
+	d.extensions.stale = true
 	up := d.extensions.up
 	d.extensions.mu.Unlock()
 	if !up {
@@ -321,17 +354,19 @@ func (r *extensionRuntime) find(id string) (*loadedExtension, bool) {
 func (d *Daemon) runExtensionJobs(ctx context.Context) {
 	ticker := time.NewTicker(extensionJobTick)
 	defer ticker.Stop()
+	var jobs sync.WaitGroup
+	defer jobs.Wait()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case now := <-ticker.C:
-			d.startDueExtensionJobs(ctx, now)
+			d.startDueExtensionJobs(ctx, now, &jobs)
 		}
 	}
 }
 
-func (d *Daemon) startDueExtensionJobs(ctx context.Context, now time.Time) {
+func (d *Daemon) startDueExtensionJobs(ctx context.Context, now time.Time, jobs *sync.WaitGroup) {
 	r := d.extensions
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -348,7 +383,7 @@ func (d *Daemon) startDueExtensionJobs(ctx context.Context, now time.Time) {
 				continue
 			}
 			state.running = true
-			go func() { _ = d.runExtensionJob(ctx, id, job, state) }()
+			jobs.Go(func() { _ = d.runExtensionJob(ctx, id, job, state) })
 		}
 	}
 }
@@ -447,22 +482,69 @@ func (d *Daemon) deliverExtensionEvents(ctx context.Context, events []apiEvent) 
 
 type extensionView struct {
 	ID           string                        `json:"id"`
+	Name         string                        `json:"name"`
 	Label        string                        `json:"label"`
 	Description  string                        `json:"description,omitempty"`
 	State        string                        `json:"state"`
+	StateText    string                        `json:"stateText"`
 	Error        string                        `json:"error,omitempty"`
 	Page         *pageState                    `json:"page,omitempty"`
 	App          *extension.App                `json:"app,omitempty"`
 	Badge        string                        `json:"badge,omitempty"`
 	Capabilities []string                      `json:"capabilities"`
 	Pending      []string                      `json:"pendingCapabilities,omitempty"`
+	CapWords     []string                      `json:"capabilityWords"`
+	PendingWords []string                      `json:"pendingCapabilityWords,omitempty"`
 	Actions      []string                      `json:"actions"`
 	Tools        []string                      `json:"tools,omitempty"`
 	ToolsNote    string                        `json:"toolsNote,omitempty"`
 	Jobs         map[string]*extensionJobState `json:"jobs,omitempty"`
 	EventError   string                        `json:"lastEventError,omitempty"`
 	Mounts       []mountState                  `json:"mounts,omitempty"`
+	Ledgers      []string                      `json:"ledgers,omitempty"`
 	ApprovalAsk  *extensionApprovalAsk         `json:"approvalAsk,omitempty"`
+	Differs      bool                          `json:"differsFromShipped,omitempty"`
+}
+
+func (v *extensionView) named() {
+	v.Name = v.Label
+	if v.Name == "" {
+		v.Name = v.ID
+	}
+	v.StateText = extension.StateWords(v.State, v.failing())
+	v.CapWords = capabilityWords(v.Capabilities)
+	if len(v.Pending) > 0 {
+		v.PendingWords = capabilityWords(v.Pending)
+	}
+	for i := range v.Mounts {
+		v.Mounts[i].DisplayName = extension.Mount{Name: v.Mounts[i].Name, Label: v.Mounts[i].Label}.MountName()
+		v.Mounts[i].StateText = extension.MountStateWords(v.Mounts[i].State)
+	}
+}
+
+func (v *extensionView) failing() bool {
+	if v.Error != "" || v.EventError != "" || (v.Page != nil && v.Page.Error != "") {
+		return true
+	}
+	for _, mount := range v.Mounts {
+		if mount.Error != "" {
+			return true
+		}
+	}
+	for _, job := range v.Jobs {
+		if job.LastError != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func capabilityWords(capabilities []string) []string {
+	words := make([]string, len(capabilities))
+	for i, capability := range capabilities {
+		words[i] = extension.CapabilityWords(capability)
+	}
+	return words
 }
 
 type extensionApprovalAsk struct {
@@ -510,6 +592,7 @@ func (d *Daemon) extensionsView() extensionsView {
 			Badge:        r.badges.get(loaded.ext.ID, ""),
 			Tools:        slices.Clone(loaded.offered),
 			ToolsNote:    loaded.toolsNote,
+			Differs:      r.differs[loaded.ext.ID],
 		}
 		if item.Label == "" {
 			item.Label = loaded.ext.ID
@@ -519,6 +602,11 @@ func (d *Daemon) extensionsView() extensionsView {
 		}
 		if ask, ok := approvalAsks[loaded.ext.ID]; ok {
 			item.ApprovalAsk = &ask
+		}
+		if slices.Contains(loaded.held, extension.LedgerCapability) {
+			if grant, err := r.approvals.Granted(loaded.ext.ID); err == nil {
+				item.Ledgers = grant.Ledgers
+			}
 		}
 		item.Mounts = mounts[loaded.ext.ID]
 		for i := range item.Mounts {
@@ -540,6 +628,9 @@ func (d *Daemon) extensionsView() extensionsView {
 			item.ApprovalAsk = &ask
 		}
 		view.Extensions = append(view.Extensions, item)
+	}
+	for i := range view.Extensions {
+		view.Extensions[i].named()
 	}
 	slices.SortFunc(view.Extensions, func(a, b extensionView) int {
 		if a.ID < b.ID {

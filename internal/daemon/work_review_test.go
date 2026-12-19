@@ -335,6 +335,28 @@ func TestALeadThatHoldsItsOwnWorkIsToldToStartAReviewerAndOnlyItAndSessionsItSta
 	if proof := f.workItem(t, key, other).Proof; len(proof) != 2 {
 		t.Fatalf("proof after the lead's step = %+v", proof)
 	}
+
+	if out, refused := ledgerWork(t, f.worker, "worker-self-approve", map[string]any{"action": "approve", "itemId": other, "asLead": true, "byLead": true}); !refused || !strings.Contains(fmt.Sprint(out), "another session reviews it") {
+		t.Fatalf("a session the lead started approved its own item by claiming byLead: %v", out)
+	}
+	if out, refused := ledgerWork(t, f.worker, "worker-pass", map[string]any{"action": "review-pass", "itemId": other, "asLead": true, "reason": "Pick the import window"}); !refused || !strings.Contains(fmt.Sprint(out), "passes a review on to the person") {
+		t.Fatalf("a session the lead started passed a review on to the person: %v", out)
+	}
+	if out, refused := ledgerWork(t, lead, "lead-self-reject", map[string]any{"action": "reject", "itemId": id, "asLead": true, "reason": "the totals are off by one"}); refused {
+		t.Fatalf("the lead's rejection of an item it holds was refused: %v", out)
+	}
+	if item := f.workItem(t, key, id); item.State != ledger.WorkInProgress || item.Assignee != "lead" {
+		t.Fatalf("the lead's own item after its rejection = %+v", item)
+	}
+	if _, err := store.Work(ledger.WorkRequest{ProjectKey: key, SessionID: "lead", Action: ledger.WorkSubmit, ItemID: id}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if out, refused := ledgerWork(t, lead, "lead-self-approve", map[string]any{"action": "approve", "itemId": id, "asLead": true}); refused {
+		t.Fatalf("the lead's approval of an item it holds was refused: %v", out)
+	}
+	if item := f.workItem(t, key, id); item.State != ledger.WorkDone || item.Reviewer != "lead" {
+		t.Fatalf("the lead's own item after its approval = %+v", item)
+	}
 }
 
 func TestThePersonApprovesABatchAcrossHoldersAndSendsBackOneItemInTheirOwnWords(t *testing.T) {
@@ -425,10 +447,13 @@ func (f *mcpAnswerFixture) workItem(t *testing.T, key, id string) ledger.WorkIte
 func TestAFeatureReachesThePersonAsOneReviewWithItsItemsAndOneApprovalFinishesThem(t *testing.T) {
 	f := newMCPAnswerFixture(t)
 	store, key := f.d.ledgerStore(), ledgerKeyAt(t, f.r, f.surface.sessions["worker"].Cwd)
+	// The ledger keeps whole seconds; a second per write gives every submit its own time.
+	at := time.Now().Add(-time.Minute)
 	write := func(req ledger.WorkRequest) ledger.WorkResult {
 		t.Helper()
 		req.ProjectKey = key
-		result, err := store.Work(req, time.Now())
+		at = at.Add(time.Second)
+		result, err := store.Work(req, at)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -436,6 +461,11 @@ func TestAFeatureReachesThePersonAsOneReviewWithItsItemsAndOneApprovalFinishesTh
 	}
 	goal := write(ledger.WorkRequest{SessionID: "lead", Action: ledger.WorkAdd, Text: "Imports run in the window you pick", Fields: ledger.WorkFields{Type: ledger.WorkFeature}}).Item.ID
 	write(ledger.WorkRequest{SessionID: "lead", Action: ledger.WorkClaim, ItemID: goal})
+	sections := map[string]string{}
+	for _, name := range []string{"problem", "prior-art", "current-behavior", "before-after", "preserve", "examples", "splitting-example", "alternatives", "authority"} {
+		sections[name] = name + " written"
+	}
+	write(ledger.WorkRequest{SessionID: "lead", Action: ledger.WorkScope, ItemID: goal, Scope: &ledger.ScopeWrite{Sections: sections, Assumptions: []ledger.Assumption{{Claim: "the window is stored per user", Check: "read the settings table"}}}})
 	step := func(parent, text string, typ ledger.WorkType, by string) string {
 		id := write(ledger.WorkRequest{SessionID: by, Action: ledger.WorkAdd, Text: text, Fields: ledger.WorkFields{Parent: parent, Type: typ}}).Item.ID
 		write(ledger.WorkRequest{SessionID: by, Action: ledger.WorkClaim, ItemID: id})
@@ -444,7 +474,7 @@ func TestAFeatureReachesThePersonAsOneReviewWithItsItemsAndOneApprovalFinishesTh
 	window := step(goal, "store the window", "", "worker")
 	restart := step(goal, "The window survives a restart", ledger.WorkFeature, "lead")
 	reload := step(restart, "reload the window on start", "", "worker")
-	steps := []string{window, restart, reload}
+	steps := []string{window, reload, restart}
 	for _, id := range []string{window, reload} {
 		write(ledger.WorkRequest{SessionID: "worker", Action: ledger.WorkSubmit, ItemID: id})
 	}
@@ -509,5 +539,119 @@ func TestAReviewOfASubmitThePersonReadIsRefusedOnceTheItemWasSubmittedAgain(t *t
 	approve.Submits = map[string]int{id: batch.Reviews[0].Submit}
 	if reply := f.d.doAction(t.Context(), person, approve); reply.Status != http.StatusOK || f.workItem(t, key, id).State != ledger.WorkDone {
 		t.Fatalf("approving the submit the person read answered %d %s", reply.Status, reply.Body)
+	}
+}
+
+func TestAReviewNoticeThatCannotBeSentIsLoggedOnceNotOnEverySweep(t *testing.T) {
+	f := newMCPAnswerFixture(t)
+	store, key := f.d.ledgerStore(), ledgerKeyAt(t, f.r, f.surface.sessions["worker"].Cwd)
+	added, err := store.Work(ledger.WorkRequest{ProjectKey: key, SessionID: "worker", Action: ledger.WorkAdd, Text: "Import the March export"}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []ledger.WorkAction{ledger.WorkClaim, ledger.WorkSubmit} {
+		if _, err := store.Work(ledger.WorkRequest{ProjectKey: key, SessionID: "gone", Action: action, ItemID: added.Item.ID}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	logged := captureLog(f.d)
+	for range 3 {
+		f.sweepReviews(t)
+	}
+	if failures := strings.Count(logged.String(), "reviews: ask "); failures != 1 {
+		t.Fatalf("a brief request that cannot reach its holder was logged %d times over three sweeps:\n%s", failures, logged)
+	}
+}
+
+func ledgerNotices(t *testing.T, d *Daemon, sessionID string) []string {
+	t.Helper()
+	rows, err := d.Registry.ListQueue(true, d.adapters())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var notices []string
+	for _, row := range rows {
+		if row.SessionID == sessionID && strings.HasPrefix(row.Message, "[intent ledger]") {
+			notices = append(notices, row.Message)
+		}
+	}
+	return notices
+}
+
+func (f *mcpAnswerFixture) leadHoldsInReview(t *testing.T, text string, at time.Time) string {
+	t.Helper()
+	store, key := f.d.ledgerStore(), ledgerKeyAt(t, f.r, f.surface.sessions["lead"].Cwd)
+	added, err := store.Work(ledger.WorkRequest{ProjectKey: key, SessionID: "lead", Action: ledger.WorkAdd, Text: text}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []ledger.WorkAction{ledger.WorkClaim, ledger.WorkSubmit} {
+		if _, err := store.Work(ledger.WorkRequest{ProjectKey: key, SessionID: "lead", Action: action, ItemID: added.Item.ID}, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return added.Item.ID
+}
+
+func TestABacklogOfFiftyOverdueReviewNoticesReachesTheLeadAsOneTurnAndANewReviewStillOnItsOwn(t *testing.T) {
+	f := newMCPAnswerFixture(t)
+	f.asProjectLead(t, "lead")
+	hold := func(text string, at time.Time) string { return f.leadHoldsInReview(t, text, at) }
+	overdue := time.Now().Add(-time.Hour)
+	var backlog []string
+	for i := range 50 {
+		backlog = append(backlog, hold(fmt.Sprintf("Import export %d", i), overdue))
+	}
+
+	f.sweepReviews(t)
+	notices := ledgerNotices(t, f.d, "lead")
+	if len(notices) != 1 || !strings.Contains(notices[0], "50 review notices") {
+		t.Fatalf("a backlog of 50 reached the lead as %d notices: %q", len(notices), notices)
+	}
+	for _, id := range backlog {
+		if !strings.Contains(notices[0]+"\n", "\n- "+id+"\n") {
+			t.Fatalf("the digest leaves out %s: %s", id, notices[0])
+		}
+	}
+	f.sweepReviews(t)
+	if again := ledgerNotices(t, f.d, "lead"); len(again) != 1 {
+		t.Fatalf("the next sweep told the lead again: %q", again[1:])
+	}
+
+	late := hold("Import the May export", overdue)
+	f.sweepReviews(t)
+	notices = ledgerNotices(t, f.d, "lead")
+	if len(notices) != 2 || !strings.Contains(notices[1], "You hold "+ledger.ShortID(late)+" and it is in review") {
+		t.Fatalf("an overdue review after the digest was not told on its own, without the 50 again: %q", notices[1:])
+	}
+
+	fresh := hold("Import the June export", time.Now())
+	f.sweepReviews(t)
+	notices = ledgerNotices(t, f.d, "lead")
+	if len(notices) != 3 || !strings.Contains(notices[2], "You hold "+ledger.ShortID(fresh)+" and it is in review") {
+		t.Fatalf("a review that just started was not told on its own: %q", notices[1:])
+	}
+}
+
+func TestABacklogForAnArchivedLeadWaitsForTheLeadInsteadOfCountingAsTold(t *testing.T) {
+	f := newMCPAnswerFixture(t)
+	f.asProjectLead(t, "lead")
+	overdue := time.Now().Add(-time.Hour)
+	first, second := f.leadHoldsInReview(t, "Import the March export", overdue), f.leadHoldsInReview(t, "Import the April export", overdue)
+	if err := f.r.ArchiveSession("lead", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	f.sweepReviews(t)
+	if notices := ledgerNotices(t, f.d, "lead"); len(notices) != 0 {
+		t.Fatalf("an archived lead was told: %q", notices)
+	}
+
+	if _, err := f.r.UnarchiveSession("lead"); err != nil {
+		t.Fatal(err)
+	}
+	f.sweepReviews(t)
+	notices := ledgerNotices(t, f.d, "lead")
+	if len(notices) != 1 || !strings.Contains(notices[0], "\n- "+first) || !strings.Contains(notices[0], "\n- "+second) {
+		t.Fatalf("the lead back from the archive was not told of the reviews that waited for it: %q", notices)
 	}
 }

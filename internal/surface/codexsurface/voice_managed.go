@@ -69,7 +69,7 @@ func (v *CodexVoice) openVoiceLink(ctx context.Context, session *surface.Session
 	if thread, _ := result["thread"].(map[string]any); transcript.String(thread, "name") != voiceOperatorName {
 		if err := nameVoiceOperator(ctx, managed, session.ID); err != nil {
 			_ = managed.Close()
-			return nil, classifyCodexWrite(fmt.Errorf("name the voice operator: %w", err))
+			return nil, classifyCodexWrite(fmt.Errorf("name the voice orchestrator conversation: %w", err))
 		}
 	}
 	link := &voiceLink{client: managed, threadID: session.ID, source: "managed:" + uuid.NewString(), requests: map[string]voiceToolRequest{}, followed: make(chan struct{}), appended: make(chan struct{})}

@@ -119,7 +119,7 @@ func newSessionViewPlan(rows []dashboardSession, scope string, filters SessionVi
 const sessionHold = 10 * time.Minute
 
 func presentationNeedsYou(row *dashboardSession) bool {
-	return row.Attention != nil && row.Attention.Kind != daemonapi.AttentionReplacedRequest
+	return !row.Archived && row.Attention != nil && row.Attention.Kind != daemonapi.AttentionReplacedRequest
 }
 
 func presentationWaitingSince(row *dashboardSession) time.Time {

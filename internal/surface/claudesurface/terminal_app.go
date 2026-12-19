@@ -1,6 +1,10 @@
 package claudesurface
 
-import "bytes"
+import (
+	"strings"
+
+	"github.com/zm2231/agenthail/internal/proctable"
+)
 
 var terminalPrograms = map[string]string{
 	"Apple_Terminal": "Terminal",
@@ -23,14 +27,11 @@ func terminalApp(pid int) string {
 	return program
 }
 
-func envValue(entries [][]byte, name string) string {
-	prefix := []byte(name + "=")
-	for _, entry := range entries {
-		if len(entry) == 0 {
-			break
-		}
-		if value, ok := bytes.CutPrefix(entry, prefix); ok {
-			return string(value)
+func processEnv(pid int, name string) string {
+	env, _ := proctable.Environ(pid)
+	for _, entry := range env {
+		if value, ok := strings.CutPrefix(entry, name+"="); ok {
+			return value
 		}
 	}
 	return ""

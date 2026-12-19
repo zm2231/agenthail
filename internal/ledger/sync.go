@@ -226,9 +226,9 @@ func (s *Store) AcceptEvents(projectKey, fromHost string, events []Event) ([]int
 
 func existingEvent(tx querier, projectKey, host string, e Event) (int64, error) {
 	var seq int64
-	err := tx.QueryRow(`SELECT seq FROM ledger_events WHERE project_key=? AND actor_host_id=? AND origin_seq=?`, projectKey, host, e.OriginSeq).Scan(&seq)
+	err := tx.QueryRow(`SELECT seq FROM ledger_events WHERE `+byOrigin, projectKey, host, e.OriginSeq).Scan(&seq)
 	if errors.Is(err, sql.ErrNoRows) && e.Ref != "" {
-		err = tx.QueryRow(`SELECT seq FROM ledger_events WHERE project_key=? AND ref=?`, projectKey, e.Ref).Scan(&seq)
+		err = tx.QueryRow(`SELECT seq FROM ledger_events WHERE `+byRef, projectKey, e.Ref).Scan(&seq)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
@@ -274,7 +274,7 @@ func (s *Store) MarkReplayed(projectKey string, events []Event, ownerSeqs []int6
 			return err
 		}
 		for i, e := range events {
-			if _, err := tx.Exec(`UPDATE ledger_events SET owner_seq=? WHERE project_key=? AND actor_host_id=? AND origin_seq=?`, ownerSeqs[i], projectKey, self, e.OriginSeq); err != nil {
+			if _, err := tx.Exec(`UPDATE ledger_events SET owner_seq=? WHERE `+byOrigin, ownerSeqs[i], projectKey, self, e.OriginSeq); err != nil {
 				return err
 			}
 		}
@@ -302,7 +302,7 @@ func (s *Store) ApplyPulled(projectKey, owner string, events []Event) error {
 			if e.OriginSeq <= 0 || e.ActorHostID == "" {
 				return fmt.Errorf("owner event %d has no origin", e.Seq)
 			}
-			result, err := tx.Exec(`UPDATE ledger_events SET owner_seq=? WHERE project_key=? AND actor_host_id=? AND origin_seq=?`, e.Seq, projectKey, e.ActorHostID, e.OriginSeq)
+			result, err := tx.Exec(`UPDATE ledger_events SET owner_seq=? WHERE `+byOrigin, e.Seq, projectKey, e.ActorHostID, e.OriginSeq)
 			if err != nil {
 				return err
 			}
@@ -317,7 +317,7 @@ func (s *Store) ApplyPulled(projectKey, owner string, events []Event) error {
 				return err
 			}
 			if inserted.Seq == 0 && e.Ref != "" {
-				if _, err := tx.Exec(`UPDATE ledger_events SET owner_seq=? WHERE project_key=? AND ref=?`, e.Seq, projectKey, e.Ref); err != nil {
+				if _, err := tx.Exec(`UPDATE ledger_events SET owner_seq=? WHERE `+byRef, e.Seq, projectKey, e.Ref); err != nil {
 					return err
 				}
 			}

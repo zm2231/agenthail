@@ -48,7 +48,7 @@ def apply(action):
     elif name == "prepare":
         state["session"] = OPERATOR
     elif name == "start":
-        state.update(phase="negotiating", attemptId=action["attemptId"], sdp="v=0 fixture-answer", audioProvider="openai-realtime-via-codex")
+        state.update(phase="negotiating", attemptId=action["attemptId"], sdp="v=0 fixture-answer", audioProvider="openai-realtime-via-codex", routeMove=0)
     elif name == "connected":
         state.update(phase="connected", sdp=None)
         state["events"] = [
@@ -58,10 +58,29 @@ def apply(action):
     elif name == "transfer":
         if state["phase"] != "connected":
             raise ValueError("voice transfer requires the current connected call")
-        state["target"] = target(action.get("targetId", "").strip())
+        moved = target(action.get("targetId", "").strip())
+        before = state.get("target")
+        if (moved or {}).get("id") != (before or {}).get("id"):
+            state["routeMove"] = state.get("routeMove", 0) + 1
+            params = {"move": state["routeMove"]}
+            if before:
+                params.update(fromId=before["id"], fromName=before["name"], fromLabel=state.get("targetLabel"))
+            if moved:
+                params.update(targetId=moved["id"], targetName=moved["name"], targetLabel="@" + moved["alias"])
+            state["events"].append({"sequence": 0, "method": "voice/target/changed", "params": params})
+        state["target"] = moved
+        state["targetLabel"] = "@" + moved["alias"] if moved else None
+        state.update(message=f"Voice transferred to @{moved['alias']}." if moved else "Voice is with the Agenthail orchestrator.", messageLevel="info")
+    elif name == "say":
+        if state["phase"] != "connected":
+            raise ValueError("only a connected call has words")
+        sequence = max([e["sequence"] for e in state["events"]] + [0]) + 1
+        state["events"].append({"sequence": sequence, "method": "thread/realtime/transcript/done", "params": {"role": action["role"], "text": action["text"]}})
     elif name == "target-interrupt":
         if not state.get("target"):
             raise ValueError("no selected session")
+        if action.get("attemptId") != state.get("attemptId") or action.get("targetId") != state["target"]["id"] or action.get("routeMove") != state.get("routeMove", 0):
+            raise ValueError("the stop was confirmed for another session")
     elif name == "heartbeat":
         if state["phase"] not in ("starting", "negotiating", "connected", "stopping") or action.get("attemptId") != state.get("attemptId"):
             raise ValueError("heartbeat requires the current active voice call")

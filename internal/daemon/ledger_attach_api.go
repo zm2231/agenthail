@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/zm2231/agenthail/internal/ledger"
+	"github.com/zm2231/agenthail/internal/ledgerkey"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
 )
@@ -30,18 +31,20 @@ type ledgerGoalResponse struct {
 	Created bool        `json:"created"`
 }
 
-func (d *Daemon) ledgerStore() *ledger.Store {
-	d.ledgerOnce.Do(func() {
-		d.ledger = ledger.NewCachedStore(d.Registry.WriteDB(), d.Registry.ReadDB())
-		d.ledgerHub = newLedgerChangeHub(ledgerChangeWait, d.ledgerVersion, d.log.Printf)
-		d.ledger.OnChange(func(key string) {
-			d.ledgerHub.changed(key)
-			d.wakeLedgerAsks(key)
-			d.republishHeldWork()
-			d.decisions.poke()
-		})
-		d.ledger.OnRecord(d.wakeLedgerOwner)
+func (d *Daemon) attachLedger(reg *registry.Registry) {
+	d.ledger = ledger.NewCachedStore(reg.WriteDB(), reg.ReadDB())
+	d.ledgerHub = newLedgerChangeHub(ledgerChangeWait, d.ledgerVersion, func(format string, args ...any) { d.log.Printf(format, args...) })
+	d.ledger.OnChange(func(key string) {
+		d.ledgerHub.changed(key)
+		d.wakeLedgerAsks(key)
+		d.republishHeldWork()
+		d.decisions.poke()
+		d.embedder.poke(key)
 	})
+	d.ledger.OnRecord(d.wakeLedgerOwner)
+}
+
+func (d *Daemon) ledgerStore() *ledger.Store {
 	return d.ledger
 }
 
@@ -123,7 +126,7 @@ func unknownLedgerKey(body []byte, into any, key string) string {
 
 func (d *Daemon) knownLedgerSession(w http.ResponseWriter, r *http.Request, sessionID string) bool {
 	if sessionID == "" {
-		writeAPIError(w, http.StatusBadRequest, "invalid_request", "sessionId is required: the calling session, or "+surface.CLISessionID+" for a call from outside any session.")
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", "sessionId is required: the calling session, or "+surface.PersonSessionID+" for the person.")
 		return false
 	}
 	if ledgerProxiedBy(r) != "" {
@@ -154,7 +157,7 @@ func (d *Daemon) knownLedgerProject(w http.ResponseWriter, r *http.Request, key,
 		return false
 	}
 	if !known {
-		writeAPIError(w, http.StatusNotFound, "project_not_found", "No project "+key+" in this Agenthail; see agenthail projects.")
+		writeAPIError(w, http.StatusNotFound, ledgerkey.CodeUnknown, ledgerkey.Unknown(key).Message+".")
 	}
 	return known
 }
@@ -216,11 +219,20 @@ func (d *Daemon) apiLedgerWorkHandler(w http.ResponseWriter, r *http.Request) {
 	if to := strings.TrimSpace(req.Handoff.To); to != "" && !d.knownLedgerSession(w, r, to) {
 		return
 	}
+	var similar []ledger.SimilarItem
+	if req.Action == ledger.WorkAdd {
+		var hold bool
+		if similar, hold = d.similarToAdd(r.Context(), req); hold {
+			writeAPIError(w, http.StatusConflict, "similar_items", similarHoldMessage(similar))
+			return
+		}
+	}
 	result, err := d.ledgerStore().Work(req, time.Now())
 	if err != nil {
 		writeLedgerError(w, err)
 		return
 	}
+	result.Similar = similar
 	writeDashboardJSON(w, http.StatusOK, result)
 }
 

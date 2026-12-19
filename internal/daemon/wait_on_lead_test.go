@@ -18,7 +18,7 @@ func TestAWaitOnTheLeadStaysWithItWhileItIsBusyOrWaitsOnThePersonUntilItPassesIt
 
 	f.open(t, "lead", "lead-prompt")
 	endTurnAs(t, f, f.lead, "lead", "lead-1", map[string]any{"headline": "Blocked", "waitingOn": "Sign in to the build service"})
-	for _, after := range []time.Duration{0, 3 * time.Hour} {
+	for _, after := range []time.Duration{0, beforeThePerson} {
 		page := f.sweepLeadWaits(t, after)
 		held := false
 		for _, item := range page.LeadHandling {
@@ -36,8 +36,8 @@ func TestAWaitOnTheLeadStaysWithItWhileItIsBusyOrWaitsOnThePersonUntilItPassesIt
 	if pushes.count(turnNeedsYouEvent) != 1 {
 		t.Fatalf("pushes: %d, want only the lead's own wait", pushes.count(turnNeedsYouEvent))
 	}
-	if notices := f.waitNotices(t, "lead"); len(notices) != 2 || !strings.Contains(notices[0], "is waiting on you: Merge the schema change") {
-		t.Fatalf("the lead was not told and reminded once: %q", notices)
+	if notices := f.waitNotices(t, "lead"); len(notices) != 1 || !strings.Contains(notices[0], "is still waiting on you: Merge the schema change") {
+		t.Fatalf("the lead's one notice is not its reminder: %q", notices)
 	}
 
 	request := map[string]any{"requestId": "turn:turn-1", "sessionId": "worker", "decision": "escalate", "message": "only you can merge"}
@@ -127,9 +127,29 @@ func TestAWaitOnASessionGoneFromAConnectedComputerFallsThroughToTheLeadAtOnce(t 
 
 func mirrorPeerSession(t *testing.T, f *mcpAnswerFixture, hostID, id string) {
 	t.Helper()
-	entity := hostID + "::" + id
-	if _, _, err := f.r.ApplyHostCatalogRow(hostID, registry.HostCatalogRow{Session: surface.Session{ID: id, Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeCLI, Status: surface.StatusIdle, LastActive: time.Now()}, EntityID: entity, Projection: []byte(`{"id":"` + entity + `"}`), ObservedAt: time.Now().UTC()}); err != nil {
+	mirrorPeerRow(t, f, hostID, id, `{"id":"`+hostID+"::"+id+`"}`)
+}
+
+func mirrorPeerRow(t *testing.T, f *mcpAnswerFixture, hostID, id, projection string) {
+	t.Helper()
+	if _, _, err := f.r.ApplyHostCatalogRow(hostID, registry.HostCatalogRow{Session: surface.Session{ID: id, Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeCLI, Status: surface.StatusIdle, LastActive: time.Now()}, EntityID: hostID + "::" + id, Projection: []byte(projection), ObservedAt: time.Now().UTC()}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAWaitOnASessionArchivedOnItsComputerFallsThroughToTheLeadAtOnce(t *testing.T) {
+	f, pushes := leadWaitFixture(t)
+	if _, err := f.r.AddHost(registry.PairedHost{ID: "h0123456789ab", Name: "peer", Endpoint: "https://peer.invalid", Address: "100.64.0.2", Token: "synthetic", State: hostStateConnected}); err != nil {
+		t.Fatal(err)
+	}
+	mirrorPeerRow(t, f, "h0123456789ab", "devin", `{"id":"h0123456789ab::devin","archived":true}`)
+	endWorkerTurnWaitingFor(t, f, "turn-1", "Devin's run on the fix branch", "h0123456789ab::devin")
+	page := f.sweepLeadWaits(t, 0)
+	if len(waitingTurns(page)) != 0 || pushes.count(turnNeedsYouEvent) != 0 {
+		t.Fatalf("the wait skipped the lead and reached the person: %+v", page)
+	}
+	if notices := f.waitNotices(t, "lead"); len(notices) != 1 || !strings.Contains(notices[0], "is waiting on you: Devin's run on the fix branch") {
+		t.Fatalf("a wait on a session its computer archived did not fall through to the lead at once: %q", notices)
 	}
 }
 

@@ -137,7 +137,7 @@ fn focus_card(s: &App, k: &Kit) -> El {
         .w_full()
         .gap(10.0)
         .items_center()
-        .child(ui::kind_pill(n.kind, k))
+        .child(ui::need_pill(n, k))
         .child(text(format!("{} of {total} that need you", s.need_ix + 1)).font(META).color(weak(k)))
         .child(ui::spacer())
         .child(Button::new("Next").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).shortcut("⌘J").on_press(|s: &mut App| next_need(s)).build(k));

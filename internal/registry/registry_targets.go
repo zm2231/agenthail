@@ -191,7 +191,7 @@ func (r *Registry) resolveSubagentPath(path string) (string, error) {
 		return "", fmt.Errorf("subagent target %q: %w", "@"+path, err)
 	}
 	for _, segment := range segments[1:] {
-		rows, err := r.read.Query(`SELECT id,agent_nickname FROM sessions WHERE parent_session_id=? ORDER BY id`, current)
+		rows, err := r.read.Query(childSessionsQuery, current)
 		if err != nil {
 			return "", err
 		}

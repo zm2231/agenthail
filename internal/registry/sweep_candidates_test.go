@@ -139,7 +139,8 @@ func watchedRows(t *testing.T, r *Registry, query string, args []any) []string {
 	for rows.Next() {
 		var id, kind string
 		var armed, turnOnly bool
-		if err := rows.Scan(&id, &kind, &armed, &turnOnly); err != nil {
+		var newest int64
+		if err := rows.Scan(&id, &kind, &armed, &turnOnly, &newest); err != nil {
 			t.Fatal(err)
 		}
 		why := "work"

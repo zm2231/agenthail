@@ -19,6 +19,7 @@ const sessions = [
 
 assert.equal(workingNow(sessions[0]), true);
 assert.equal(workingNow(sessions[1]), false, "a session waiting on the person is not working");
+assert.equal(workingNow({ ...sessions[0], archived: true }), false, "an archived session left busy is not working");
 assert.equal(overviewWorking({ workingFamilies: 4, attentionFamilies: 1 }, sessions), 4, "the daemon's working families are the working number");
 assert.equal(overviewWorking(undefined, sessions), 1, "without a summary, sessions waiting on the person are left out");
 assert.equal(

@@ -17,32 +17,22 @@ import (
 const rootMoveRecoverTimeout = 30 * time.Second
 
 func (d *Daemon) moveSessionToRoot(ctx context.Context, request sessionMoveRequest) (_ sessionMoveResult, err error) {
-	session, err := d.Registry.Session(request.SessionID)
+	session, adapter, err := d.movable(request)
 	if err != nil {
-		return sessionMoveResult{}, MoveRefusedError{Reason: fmt.Sprintf("session %s not found", request.SessionID)}
+		return sessionMoveResult{}, err
 	}
 	read := *session
-	if reason, err := d.Registry.SessionMoveRefusal(session.ID, false); err != nil {
-		return sessionMoveResult{}, err
-	} else if reason != "" {
-		return sessionMoveResult{}, MoveRefusedError{Reason: fmt.Sprintf("session %s cannot move: %s", session.ID, reason)}
-	}
-	adapter, err := d.adapters().For(session)
-	if err != nil {
-		return sessionMoveResult{}, err
-	}
-	mover, movable := adapter.(surface.SessionMover)
-	rootMover, rootMovable := adapter.(surface.RootMover)
-	if !movable || !rootMovable {
-		return sessionMoveResult{}, MoveRefusedError{Reason: fmt.Sprintf("%s sessions cannot move between accounts", session.Surface)}
-	}
+	mover, rootMover := adapter.(surface.SessionMover), adapter.(surface.RootMover)
 	d.moveHolds.hold(session.ID, session.Surface)
 	defer d.moveHolds.end(session.ID)
 	out, err := mover.PrepareMove(ctx, session, surface.AdoptRequest{StopTerminal: request.StopTerminal, Wait: time.Duration(request.WaitSeconds) * time.Second})
 	if err != nil {
 		return sessionMoveResult{}, err
 	}
-	moveID := uuid.NewString()
+	moveID := request.moveID
+	if moveID == "" {
+		moveID = uuid.NewString()
+	}
 	defer func() {
 		out.Release()
 		if err != nil && out.Restart != nil && d.moveLeftSessionHere(moveID) {
@@ -69,7 +59,7 @@ func (d *Daemon) moveSessionToRoot(ctx context.Context, request sessionMoveReque
 		result.Move, _ = d.Registry.SessionMove(manifest.ID)
 		return result, fmt.Errorf("move %s of %s is unsettled; it settles when the daemon next starts: %w", manifest.ID, session.ID, err)
 	case err != nil && !errors.Is(err, surface.ErrMoveInPlaced):
-		_ = d.setMoveOutState(manifest.ID, session.ID, registry.MoveFailed, err.Error(), registry.MovePreparing)
+		_ = d.failMoveOut(manifest.ID, session.ID, err.Error(), registry.MovePreparing)
 		d.restartMovedJournal(manifest.ID, session.ID, nil)
 		result.Move, _ = d.Registry.SessionMove(manifest.ID)
 		return result, MoveRefusedError{Reason: fmt.Sprintf("session %s did not move to %s: %s", session.ID, request.Root, err)}
@@ -84,7 +74,13 @@ func (d *Daemon) moveSessionToRoot(ctx context.Context, request sessionMoveReque
 		moved = resumed.Transcript
 	}
 	d.followMovedRelaySource(read.Transcript, moved, request.Root)
-	if err := d.setMoveOutState(manifest.ID, session.ID, registry.MoveDone, detail, registry.MovePreparing); err != nil {
+	route := d.launchedRoute(session.ID, func() accountRoute {
+		if moved != "" {
+			return d.claudeRootRoute(filepath.Dir(filepath.Dir(filepath.Dir(moved))))
+		}
+		return d.claudeRootRouteNamed(request.Root)
+	})
+	if err := d.finishRootMove(manifest.ID, session.ID, request.Root, route, detail); err != nil {
 		return result, err
 	}
 	d.restartMovedJournal(manifest.ID, session.ID, func() error {
@@ -93,7 +89,6 @@ func (d *Daemon) moveSessionToRoot(ctx context.Context, request sessionMoveReque
 		}
 		return d.Registry.RecordLearnedSession(&read, *resumed)
 	})
-	_ = d.Registry.RecordHistory(registry.HistoryEntry{Kind: "session-operation", SessionID: session.ID, Result: "moved to account " + request.Root})
 	d.releaseMovedLimitStop(session.ID)
 	d.settledRootMove()
 	result.Move, _ = d.Registry.SessionMove(manifest.ID)
@@ -111,7 +106,7 @@ func localRootMove(move registry.SessionMove) (moveManifest, bool) {
 func (d *Daemon) recoverRootMove(move registry.SessionMove, manifest moveManifest) {
 	mover, ok := d.adapters().ForSurface(manifest.Surface).(surface.RootMover)
 	if !ok {
-		_ = d.setMoveOutState(move.ID, move.Conversation, registry.MoveFailed, "no adapter can settle the move", registry.MovePreparing)
+		_ = d.failMoveOut(move.ID, move.Conversation, "no adapter can settle the move", registry.MovePreparing)
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), rootMoveRecoverTimeout)
@@ -121,14 +116,15 @@ func (d *Daemon) recoverRootMove(move registry.SessionMove, manifest moveManifes
 		d.log.Printf("move %s: %s", move.ID, err)
 		return
 	}
-	state, detail := registry.MoveFailed, "the daemon stopped before the move finished"
 	if moved {
-		state, detail = registry.MoveDone, "the daemon stopped during the move; it finished when the daemon started"
 		if session, err := d.Registry.Session(move.Conversation); err == nil {
 			d.followMovedRelaySource(session.Transcript, "", manifest.Root)
 		}
+		err = d.finishRootMove(move.ID, move.Conversation, manifest.Root, d.launchedRoute(move.Conversation, func() accountRoute { return d.claudeRootRouteNamed(manifest.Root) }), "the daemon stopped during the move; it finished when the daemon started")
+	} else {
+		err = d.failMoveOut(move.ID, move.Conversation, "the daemon stopped before the move finished", registry.MovePreparing)
 	}
-	if err := d.setMoveOutState(move.ID, move.Conversation, state, detail, registry.MovePreparing); err != nil {
+	if err != nil {
 		d.log.Printf("move %s: %s", move.ID, err)
 	}
 	d.settledRootMove()

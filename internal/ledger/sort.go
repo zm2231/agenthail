@@ -163,13 +163,15 @@ func (s *Store) SortInputFor(projectKey, utteranceID string) (SortInput, bool, e
 	return SortInput{UtteranceID: utteranceID, TargetID: u.TargetID, Text: u.Text, At: spoken, Goals: then.sortGoals(events[:at], utteranceID), Context: context}, true, nil
 }
 
+const localProvisionalSinceQuery = `SELECT u.ref, u.seq, json_extract(u.payload,'$.ts') FROM ledger_events u WHERE u.project_key=? AND u.type=? AND u.actor_host_id=COALESCE((SELECT host_id FROM host_identity WHERE id=1),'')
+	AND json_extract(u.payload,'$.ts')>=? AND NOT EXISTS (SELECT 1 FROM ledger_events a WHERE a.project_key=u.project_key AND a.ref<>'' AND a.ref=? || u.ref) ORDER BY u.seq`
+
 // Only this host's captures: two hosts sorting one message would collide on its ref when they sync.
 func (s *Store) LocalProvisionalSince(projectKey string, notBefore time.Time) ([]OwedSort, error) {
 	if whole := notBefore.Truncate(time.Second); whole.Before(notBefore) {
 		notBefore = whole.Add(time.Second)
 	}
-	rows, err := s.read.Query(`SELECT u.ref, u.seq, json_extract(u.payload,'$.ts') FROM ledger_events u WHERE u.project_key=? AND u.type=? AND u.actor_host_id=COALESCE((SELECT host_id FROM host_identity WHERE id=1),'')
-		AND json_extract(u.payload,'$.ts')>=? AND NOT EXISTS (SELECT 1 FROM ledger_events a WHERE a.project_key=u.project_key AND a.ref=? || u.ref) ORDER BY u.seq`,
+	rows, err := s.read.Query(localProvisionalSinceQuery,
 		projectKey, string(EventUtterance), notBefore.UTC().Format(time.RFC3339), unfiledRef(""))
 	if err != nil {
 		return nil, err

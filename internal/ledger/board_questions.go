@@ -29,6 +29,19 @@ type Question struct {
 	Answer         string        `json:"answer,omitempty"`
 	AnsweredBy     string        `json:"answeredBy,omitempty"`
 	Applied        bool          `json:"applied,omitempty"`
+
+	Decides          DecisionKind       `json:"decides,omitempty"`
+	Decider          Decider            `json:"decider,omitempty"`
+	Options          []DecisionOption   `json:"options,omitempty"`
+	Views            []ViewPin          `json:"views,omitempty"`
+	Revision         int                `json:"revision,omitempty"`
+	Revisions        []QuestionRevision `json:"revisions,omitempty"`
+	Comments         []QuestionNote     `json:"comments,omitempty"`
+	Dismissed        *Dismissal         `json:"dismissed,omitempty"`
+	AnsweredRevision int                `json:"answeredRevision,omitempty"`
+	DecidedBy        string             `json:"decidedBy,omitempty"`
+	Reason           string             `json:"reason,omitempty"`
+	Basis            []string           `json:"basis,omitempty"`
 }
 
 // AutoApplies is the never-resolve-toward-less rule: only a default declared to keep breadth applies itself.
@@ -37,7 +50,7 @@ func (q Question) AutoApplies() bool {
 }
 
 func (q Question) Expired(now time.Time) bool {
-	return q.State == QuestionOpen && now.UnixMilli() >= q.DeadlineMs
+	return q.State == QuestionOpen && q.DeadlineMs > 0 && now.UnixMilli() >= q.DeadlineMs
 }
 
 type TargetCut struct {
@@ -45,15 +58,21 @@ type TargetCut struct {
 	Target string `json:"target"`
 }
 
-func (b *Board) applyQuestion(data []byte) error {
+func (b *Board) applyQuestion(event Event) error {
 	var p QuestionPayload
-	if err := json.Unmarshal(data, &p); err != nil {
+	if err := json.Unmarshal(event.Payload, &p); err != nil {
 		return err
 	}
 	b.questions[p.QuestionID] = &Question{
 		ID: p.QuestionID, Target: p.Target, GoalID: p.GoalID, Kind: p.Kind, Text: p.Text,
 		Recommendation: p.Recommendation, DefaultAnswer: p.DefaultAnswer, DeadlineMs: p.DeadlineMs,
 		KeepsBreadth: p.KeepsBreadth, OwnerSessionID: p.OwnerSessionID, State: QuestionOpen,
+		Decides: p.Decides, Decider: p.Decider, Options: p.Options, Views: p.Views,
+	}
+	if p.Decides != "" {
+		q := b.questions[p.QuestionID]
+		q.Revision = 1
+		q.Revisions = []QuestionRevision{{Revision: 1, Text: p.Text, Recommendation: p.Recommendation, Options: p.Options, Views: p.Views, By: p.OwnerSessionID, At: event.CreatedAt}}
 	}
 	return nil
 }
@@ -68,6 +87,7 @@ func (b *Board) applyQuestionResolved(data []byte) error {
 		return nil
 	}
 	q.State, q.Answer, q.AnsweredBy, q.Applied = QuestionAnswered, p.Answer, p.SourceUtteranceID, p.Applied
+	q.AnsweredRevision, q.DecidedBy, q.Reason, q.Basis = p.Revision, p.By, p.Reason, p.Basis
 	if p.Auto {
 		q.State = QuestionDefaulted
 	}
@@ -125,7 +145,7 @@ func (b *Board) Questions() []Question {
 	defer b.mu.RUnlock()
 	out := make([]Question, 0, len(b.questions))
 	for _, q := range b.questions {
-		out = append(out, *q)
+		out = append(out, q.clone())
 	}
 	return out
 }

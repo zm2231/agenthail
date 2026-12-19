@@ -3,8 +3,9 @@ package surface
 type AppServerMode string
 
 const (
-	AppServerShared  AppServerMode = "shared"
-	AppServerPrivate AppServerMode = "private"
+	AppServerShared   AppServerMode = "shared"
+	AppServerPrivate  AppServerMode = "private"
+	AppServerStranded AppServerMode = "stranded"
 )
 
 // Shared means Desktop drives Codex's app-server daemon, the one Agenthail dials.

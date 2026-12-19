@@ -1,9 +1,12 @@
 package daemon
 
 import (
+	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -142,7 +145,7 @@ func TestATurnThatEndedWithoutWaitingOnIsNotInNeedsYouAndItsAgentIsToldOnce(t *t
 	judge := func(turnID string) {
 		t.Helper()
 		f.d.recordTurnJudgment(registry.TurnJudgment{SessionID: "lead", TurnID: turnID, EndedAt: time.Now(), JudgedAt: time.Now(), State: turnWaitingPerson,
-			Needs: 0.78, NeedsTail: 0.77, Headline: headline, Ending: "The final test sets run after the nightly. Your decision on shipping versus continuing to iterate is still open."})
+			Needs: 0.78, Headline: headline, Ending: "The final test sets run after the nightly. Your decision on shipping versus continuing to iterate is still open."})
 		f.d.background.wait()
 	}
 	endTurnAs(t, f, f.lead, "lead", "turn-1", map[string]any{"headline": headline})
@@ -245,6 +248,34 @@ func TestABusySessionWhoseLastTurnWaitsOnThePersonIsInNeedsYouNotWorking(t *test
 
 	if got := f.seen(t, "lead"); got.attention != attentionTurn || !needsThePerson(got) {
 		t.Fatalf("a busy session whose turn waits on the person reads %+v", got)
+	}
+}
+
+func TestALeadsWaitOnThePersonOutranksItsWorkingCrew(t *testing.T) {
+	f, _ := leadWaitFixture(t)
+	endTurnAs(t, f, f.lead, "lead", "turn-1", map[string]any{"headline": "Proposed a cleanup", "waitingOn": "Pick which cuts to make"})
+	f.d.recordTurnJudgment(registry.TurnJudgment{SessionID: "lead", TurnID: "turn-1", EndedAt: time.Now(), JudgedAt: time.Now(), State: turnWaitingWork, Headline: "Proposed a cleanup", Facts: registry.TurnFacts{ChildrenWorking: 2, Children: []string{"worker", "other-worker"}}})
+
+	if got := f.seen(t, "lead"); got.label != "Needs you" || got.attention != attentionTurn || !needsThePerson(got) {
+		t.Fatalf("a lead waiting on the person while its crew works reads %+v", got)
+	}
+	if row := f.snapshotRow(t, "lead"); row.TurnState == nil || row.TurnState.State != turnWaitingPerson || row.TurnState.Reason != "Pick which cuts to make" || row.Display.Label != "Needs you" {
+		t.Fatalf("the snapshot shows %+v %+v", row.TurnState, row.Display)
+	}
+}
+
+func TestAWaitItsHearerPassedOnOutranksTheWorkersOwnCrew(t *testing.T) {
+	f, _ := leadWaitFixture(t)
+	workerTurn(t, f, f.worker, "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Approve the schema change"})
+	f.sweepLeadWaits(t, 0)
+	if out, refused := callMCP(t, f.lead, "agenthail_answer", map[string]any{"requestId": "turn:turn-1", "sessionId": "worker", "decision": "escalate", "message": "it changes billing"}); refused {
+		t.Fatalf("the hearer could not pass the wait on: %v", out)
+	}
+	f.d.background.wait()
+	f.d.recordTurnJudgment(registry.TurnJudgment{SessionID: "worker", TurnID: "turn-1", EndedAt: time.Now(), JudgedAt: time.Now(), State: turnWaitingWork, Headline: "Ready", Facts: registry.TurnFacts{ChildrenWorking: 1, Children: []string{"helper"}}})
+
+	if got := f.seen(t, "worker"); got.label != "Needs you" || !needsThePerson(got) {
+		t.Fatalf("a passed-on wait whose session has a working child reads %+v", got)
 	}
 }
 
@@ -380,5 +411,72 @@ func TestAJudgedWaitMovedToThePersonWithNoWordsIsNotInNeedsYouAndDoesNotPush(t *
 	}
 	if f.d.pushJudgedTurn(judged[0]) || pushes.count(turnNeedsYouEvent) != 0 {
 		t.Fatalf("an escalated wait with no words pushed %d times", pushes.count(turnNeedsYouEvent))
+	}
+}
+
+func TestAnOfflineSessionsDismissedWaitNoLongerReadsNeedsYou(t *testing.T) {
+	f, _ := leadWaitFixture(t)
+	endTurnAs(t, f, f.lead, "lead", "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Approve the schema change"})
+	f.setSession(t, "lead", func(session *surface.Session) { session.Status = surface.StatusOffline })
+	if got := f.seen(t, "lead"); got.label != "Needs you" {
+		t.Fatalf("before the dismissal the row reads %+v", got)
+	}
+	mustDismiss(t, f.d, dashboardActionRequest{SessionID: "lead"})
+	got := f.seen(t, "lead")
+	t.Logf("after: %+v snapshot=%+v", got, f.snapshotRow(t, "lead").Display)
+	if got.label == "Needs you" || needsThePerson(got) {
+		t.Fatalf("a dismissed offline wait reads %+v", got)
+	}
+	if row := f.snapshotRow(t, "lead"); row.Display.Label == "Needs you" {
+		t.Fatalf("the snapshot shows %+v", row.Display)
+	}
+}
+
+func TestAnOfflineSessionsDismissedWaitStreamsItsNewLabel(t *testing.T) {
+	f, _ := leadWaitFixture(t)
+	endTurnAs(t, f, f.lead, "lead", "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Approve the schema change"})
+	f.setSession(t, "lead", func(session *surface.Session) { session.Status = surface.StatusOffline })
+	f.d.discoverCatalog(t.Context())
+	f.d.publishCatalogPresence()
+	_, before, err := f.r.CatalogState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustDismiss(t, f.d, dashboardActionRequest{SessionID: "lead"})
+	_, latest, err := f.r.CatalogState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(f.d.dashboardHandler(&dashboardServer{token: "secret"}))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/api/v1/catalog-events?after=%d", server.URL, before), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Authorization", "Bearer secret")
+	response, err := http.DefaultClient.Do(request)
+	if err != nil || response.StatusCode != http.StatusOK {
+		t.Fatalf("catalog events: %v", err)
+	}
+	defer response.Body.Close()
+	reader := bufio.NewReader(response.Body)
+	var last *dashboardSession
+	for seq := before; seq < latest; {
+		event := receiveCatalogSSE(t, reader)
+		seq = event.Seq
+		var data struct {
+			Session dashboardSession `json:"session"`
+		}
+		if event.Type == "session.upserted" && json.Unmarshal(event.Data, &data) == nil && data.Session.ID == "lead" {
+			last = &data.Session
+		}
+	}
+	if last == nil {
+		t.Fatalf("the dismissal streamed no change to the session's row (events %d..%d)", before, latest)
+	}
+	if last.Display == nil || last.Display.Label == "Needs you" || last.Attention != nil {
+		t.Fatalf("the streamed row reads %+v attention %+v", last.Display, last.Attention)
 	}
 }

@@ -67,7 +67,9 @@ fn every_region_on_now_shows_each_change_as_a_fresh_build_would() {
         who: "Charlie three".into(),
         at: s.ov.d.sessions[0].last_active.clone(),
         target: crate::over::Target::Session(title.into()),
+        host: String::new(),
         label: None,
+        questions: 0,
     };
     rt.update(|s, _| s.ov.needs = vec![need(s, "first"), need(s, "second")]);
     quiet(&mut rt);
@@ -169,7 +171,7 @@ fn a_refresh_that_changes_nothing_shown_skips_the_view() {
     renamed[2] = session("c", 2, json!({"name": "Charlie renamed"}));
     assert!(runs(&mut rt, overview("2026-11-27T10:01:40Z", renamed.clone(), &mut sent, false)), "a session renamed");
     assert!(runs(&mut rt, overview("2026-11-27T10:01:45Z", renamed.clone(), &mut sent, true)), "activity that couldn't be read");
-    assert!(runs(&mut rt, Bg::OverviewError("offline".into())), "anything else that arrives");
+    assert!(runs(&mut rt, Bg::OverviewError("offline".into(), false)), "anything else that arrives");
 }
 
 fn people_done() -> Vec<Session> {

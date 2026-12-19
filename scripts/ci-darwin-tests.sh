@@ -36,12 +36,13 @@ if [ -n "$packages" ]; then
 fi
 
 if selected "$module/internal/daemon"; then
+	seconds=scripts/go-test-shard/seconds/internal-daemon.tsv
 	bin="$work/daemon.test"
 	go test -c -o "$bin" ./internal/daemon
 	"$bin" -test.list '.*' | grep -E '^(Test|Example|Fuzz)' | sort >"$work/listed"
 	for ((shard = 0; shard < shards; shard++)); do
-		go run ./scripts/go-test-shard "$shard" "$shards" ./internal/daemon >"$work/shard-$shard"
-		go run ./scripts/go-test-shard -names "$shard" "$shards" ./internal/daemon
+		go run ./scripts/go-test-shard -seconds "$seconds" "$shard" "$shards" ./internal/daemon >"$work/shard-$shard"
+		go run ./scripts/go-test-shard -names -seconds "$seconds" "$shard" "$shards" ./internal/daemon
 	done | sort >"$work/sharded"
 	diff "$work/listed" "$work/sharded"
 	for ((shard = 0; shard < shards; shard++)); do

@@ -165,7 +165,7 @@ func TestLedgerWorkRefusesATitleOverEightyCharactersOnAddAndEdit(t *testing.T) {
 	}
 }
 
-func TestLedgerWorkFromATerminalOutsideAnySessionActsAsTheCLI(t *testing.T) {
+func TestLedgerWorkFromATerminalOutsideAnySessionActsAsThePerson(t *testing.T) {
 	app, calls := ledgerWriteFixture(t, func(string, map[string]any) (int, any) {
 		return http.StatusOK, ledger.WorkResult{Readback: "intent ledger: ok"}
 	})
@@ -173,7 +173,7 @@ func TestLedgerWorkFromATerminalOutsideAnySessionActsAsTheCLI(t *testing.T) {
 	if _, err := captureStdout(t, func() error { return app.runLedger([]string{"work", "add", "fix", "the", "export"}) }); err != nil {
 		t.Fatal(err)
 	}
-	if got := (*calls)[0]; got["sessionId"] != surface.CLISessionID {
-		t.Fatalf("add from a plain terminal was sent as %v, want %s", got["sessionId"], surface.CLISessionID)
+	if got := (*calls)[0]; got["sessionId"] != surface.PersonSessionID {
+		t.Fatalf("add from a plain terminal was sent as %v, want %s", got["sessionId"], surface.PersonSessionID)
 	}
 }

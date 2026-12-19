@@ -68,7 +68,7 @@ struct SurfaceOverview: Identifiable, Equatable {
                 availability: surface.runtime.map(availability),
                 advice: surface.runtime?.advice ?? [],
                 problem: problem(surface),
-                working: owned.filter { $0.isWorking && $0.waitingOn == nil }.count,
+                working: owned.filter { $0.isWorking && $0.waitingOn == nil && $0.archived != true }.count,
                 current: current,
                 currentWindow: surface.name == "claude" ? "Open now" : "Past \(codexRecentHours)h",
                 queued: owned.reduce(0) { $0 + $1.queueCount }
@@ -211,7 +211,7 @@ struct DeliveryOutcome: Identifiable, Equatable {
         history.compactMap { entry in
             guard let evidence = entry.evidence, !evidence.isEmpty else { return nil }
             let error = entry.error.flatMap { $0.isEmpty ? nil : $0 }
-            let detail = error ?? [entry.message, entry.result].compactMap { $0 }.first { !$0.isEmpty } ?? "No details recorded"
+            let detail = error ?? [entry.shownMessage, entry.result].compactMap { $0 }.first { !$0.isEmpty } ?? "No details recorded"
             return DeliveryOutcome(id: entry.id, label: label(evidence, kind: entry.kind), target: entry.target.flatMap { $0.isEmpty ? nil : $0 } ?? "Agenthail", detail: detail, isError: error != nil, tone: tone(evidence), createdAt: entry.createdAt)
         }
         .prefix(limit)

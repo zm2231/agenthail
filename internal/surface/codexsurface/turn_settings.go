@@ -26,6 +26,7 @@ var codexModeOptions = []surface.TurnSettingOption{{ID: "default", Label: "Defau
 
 func (c *Codex) TurnSettings(ctx context.Context, sess *surface.Session) ([]surface.TurnSetting, error) {
 	current, _ := readCodexThreadSettings(ctx, c.home.existingRollout(sess))
+	current.Model = c.bareModel(sess.ID, current.Model)
 	if current.Model == "" {
 		model, err := c.Model(ctx, sess, "")
 		if err != nil {
@@ -101,7 +102,7 @@ func (c *Codex) SetTurnSetting(ctx context.Context, sess *surface.Session, key, 
 	params := map[string]any{"threadId": sess.ID}
 	switch key {
 	case surface.TurnSettingModel:
-		params["model"] = value
+		params["model"] = c.routedModel(sess.ID, value)
 	case surface.TurnSettingEffort:
 		params["effort"] = value
 	case surface.TurnSettingMode:
@@ -109,7 +110,7 @@ func (c *Codex) SetTurnSetting(ctx context.Context, sess *surface.Session, key, 
 		for _, setting := range settings {
 			switch {
 			case setting.Key == surface.TurnSettingModel:
-				model = setting.Value
+				model = c.routedModel(sess.ID, setting.Value)
 			case setting.Key == surface.TurnSettingEffort && setting.Value != "":
 				effort = setting.Value
 			}

@@ -66,6 +66,33 @@ func TestAClaimForAnAlreadyRegisteredSessionBindsAtOnce(t *testing.T) {
 	}
 }
 
+func TestAClaudeBranchIsBoundedByTheConversationItBranchedFrom(t *testing.T) {
+	r, session := credentialFixture(t)
+	now := time.Now()
+	ceiling := json.RawMessage(`{"permission":"edits","roots":["/work"]}`)
+	pending, err := r.IssuePendingCredential(ceiling, now, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claimed, err := r.ClaimPendingCredential(pending.Ref, session, now); err != nil || !claimed {
+		t.Fatalf("claim=%v err=%v", claimed, err)
+	}
+	branch := surface.Session{ID: "branch", Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeCLI, Cwd: "/work"}
+	if err := r.RecordObservedSession(branch); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.SessionCeiling(branch.ID); err != nil || string(got) != `{}` {
+		t.Fatalf("before discovery read its transcript the branch had ceiling %s err=%v", got, err)
+	}
+	branch.ForkedFrom = session
+	if err := r.RecordObservedSession(branch); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.SessionCeiling(branch.ID); err != nil || string(got) != string(ceiling) {
+		t.Fatalf("branch ceiling=%s err=%v, want %s", got, err, ceiling)
+	}
+}
+
 func TestAPendingCeilingBecomesTheSessionsCeilingWhenItBinds(t *testing.T) {
 	r, session := credentialFixture(t)
 	now := time.Now()

@@ -84,11 +84,8 @@ impl Change {
         Change(json!({"action": "unset", "unset": KEYS.iter().map(|k| scope.name(k)).collect::<Vec<_>>(), "message": format!("Reset appearance{}", scope.suffix())}))
     }
 
-    pub fn undo(rev: Option<&str>) -> Change {
-        match rev {
-            Some(rev) => Change(json!({"action": "undo", "rev": rev})),
-            None => Change(json!({"action": "undo"})),
-        }
+    pub fn undo(rev: &str) -> Change {
+        Change(json!({"action": "undo", "rev": rev}))
     }
 
     pub fn text_scale(scale: f32, device: &str) -> Change {
@@ -101,8 +98,13 @@ impl Change {
         ["set", "unset"].iter().flat_map(|field| self.0[*field].as_array().into_iter().flatten()).filter_map(Value::as_str).any(|line| line.trim_start().starts_with(key))
     }
 
-    pub fn clear_override(key: &str, line: &str, owner: &str) -> Change {
-        Change(json!({"action": "unset", "unset": [format!("{key}@{line}")], "message": format!("Reset {key} for {owner}")}))
+    pub fn clear_override(key: &str, label: &str, line: &str) -> Change {
+        let place = match line.strip_prefix("device:") {
+            Some(device) => device.to_string(),
+            None if line == "mac" => "all Macs".into(),
+            None => line.to_string(),
+        };
+        Change(json!({"action": "unset", "unset": [format!("{key}@{line}")], "message": format!("Clear the {} set for {place}", label.to_lowercase())}))
     }
 }
 
@@ -116,6 +118,10 @@ pub struct Entry {
     pub time: String,
     #[serde(default)]
     pub message: String,
+    #[serde(default)]
+    pub reverts: String,
+    #[serde(default)]
+    pub root: bool,
 }
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
@@ -128,6 +134,75 @@ pub struct Preset {
     pub dark: String,
     #[serde(default)]
     pub light: String,
+}
+
+pub const LOG: usize = 50;
+
+fn same_rev(a: &str, b: &str) -> bool {
+    !a.is_empty() && !b.is_empty() && (a.starts_with(b) || b.starts_with(a))
+}
+
+pub fn undo_target(entries: &[Entry]) -> Option<&Entry> {
+    let mut undone: Vec<&str> = Vec::new();
+    for e in entries {
+        if let Some(at) = undone.iter().position(|r| same_rev(r, &e.rev)) {
+            undone.remove(at);
+            continue;
+        }
+        if !e.reverts.is_empty() {
+            undone.push(&e.reverts);
+            continue;
+        }
+        return (!e.root).then_some(e);
+    }
+    None
+}
+
+const KEY_LABELS: [(&str, &str); 17] = [
+    ("theme", "appearance"),
+    ("theme.accent", "accent"),
+    ("background", "background"),
+    ("background.fit", "background fit"),
+    ("background.position", "background position"),
+    ("background.dim", "background dim"),
+    ("background.opacity", "background strength on empty views"),
+    ("background.session-opacity", "background strength in a session"),
+    ("glass", "translucent panes"),
+    ("glass.blur", "blur"),
+    ("glass.tint", "tint colour"),
+    ("glass.opacity", "pane tint"),
+    ("glass.composer.opacity", "floating controls tint"),
+    ("glass.readability", "keep text readable"),
+    ("texture", "texture"),
+    ("texture.strength", "texture strength"),
+    ("text.scale", "text size"),
+];
+
+fn label_of(word: &str) -> String {
+    let core = word.trim_end_matches([',', ';', '.', ':']);
+    let tail = &word[core.len()..];
+    let key = core.split('@').next().unwrap_or(core);
+    let keyish = key.contains('.') && key.starts_with(|c: char| c.is_ascii_lowercase()) && key.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-'));
+    match KEY_LABELS.iter().find(|(k, _)| *k == key && (core.contains('@') || k.contains('.'))) {
+        Some((_, label)) => format!("{label}{tail}"),
+        None if keyish => format!("{}{tail}", key.replace(['.', '-'], " ")),
+        None => word.to_string(),
+    }
+}
+
+pub fn shown_message(message: &str) -> String {
+    let (main, cleared) = message.split_once("; cleared ").unwrap_or((message, ""));
+    let main = main.split(' ').map(label_of).collect::<Vec<_>>().join(" ");
+    let cleared: Vec<&str> = cleared.split(", ").filter(|c| !c.trim().is_empty()).collect();
+    let macs = cleared.iter().any(|c| c.trim().ends_with("@mac"));
+    let devices = cleared.iter().any(|c| c.contains("@device:"));
+    match (macs, devices) {
+        (true, true) => format!("{main}, clearing the values set for all Macs and for single computers"),
+        (true, false) => format!("{main}, clearing the value set for all Macs"),
+        (false, true) => format!("{main}, clearing values set for single computers"),
+        (false, false) if !cleared.is_empty() => format!("{main}, clearing values set elsewhere"),
+        _ => main,
+    }
 }
 
 pub fn describe(entry: &Entry, now: OffsetDateTime) -> String {

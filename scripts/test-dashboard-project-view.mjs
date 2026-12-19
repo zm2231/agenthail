@@ -165,6 +165,15 @@ context.app.state.sessions = [{ ...sessions[0], lastActive: "0001-01-01T00:00:00
 html = run("renderProjectView(app.state.projects[0])");
 assert.match(html, /data-project-lead-status>Codex · Idle</, "a lead with no known activity reads as idle alone");
 context.app.state.sessions = sessions;
+for (const left of [{ status: "busy" }, { status: "idle" }, { status: "busy", waitingOn: { kind: "question", id: "q", answerable: true } }]) {
+  context.app.state.sessions = [{ ...sessions[0], ...left, archived: true }, ...sessions.slice(1)];
+  html = run("renderProjectView(app.state.projects[0])");
+  assert.match(html, /data-project-lead-status>Codex · Archived · 3 days ago</, "an archived lead says it is archived, whatever it was left doing");
+}
+context.app.state.sessions = [{ ...sessions[0], turnState: { state: "waiting_work", reason: "CI" }, display: { kind: "idle", label: "Waiting on CI" } }, ...sessions.slice(1)];
+html = run("renderProjectView(app.state.projects[0])");
+assert.match(html, /data-project-lead-status>Codex · Waiting on CI · 3 days ago</, "a lead whose turn ended waiting keeps the daemon's word");
+context.app.state.sessions = sessions;
 
 context.app.state.projects = [{ ...projects[0], coordinators: [] }];
 html = run("renderProjectView(app.state.projects[0])");
@@ -240,4 +249,9 @@ context.app.state.projects.push({ id: "p-notes", displayName: "notes", checkouts
 context.app.sessionOrder["project:all:p-notes"] = { ...projectListing, view: { projects: [{ id: "p-notes", collapsedFamilyIds: [] }] }, families: [] };
 assert.match(run("renderProjectView(app.state.projects[1])"), /Kept apart from github\.com\/demo\/fieldnotes: github\.com\/demo\/fieldnotes already has its own lead on this computer; clear one of the two leads to join them\./, "a project that kept its own identity says why on its page");
 assert.doesNotMatch(run("renderProjectView(app.state.projects[0])"), /data-project-move-refused/, "a project that took its repository's identity shows no such note");
+assert.doesNotMatch(run("renderProjectView(app.state.projects[1])"), /data-project-rules/, "a project without rules shows no rules card");
+context.app.state.projects[1].rules = { text: "Run tests on <forge> only.", changedBy: "the project's lead, @notes-lead", changedAt: new Date().toISOString(), host: "studio-mac" };
+const withRules = run("renderProjectView(app.state.projects[1])");
+assert.match(withRules, /data-project-rules>Run tests on &lt;forge&gt; only\.<\/pre>/, "the project's rules show as their text, escaped");
+assert.match(withRules, /Set by the project&#039;s lead, @notes-lead on studio-mac/, "the rules say who set them and where");
 console.log("dashboard project view tests passed");

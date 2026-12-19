@@ -145,9 +145,17 @@ fn changes_are_the_lines_the_daemon_checks() {
     assert_eq!(reset["unset"].as_array().unwrap().len(), KEYS.len());
     assert_eq!(reset["unset"][0], "theme@device:Studio");
     assert_eq!(reset["message"], "Reset appearance on Studio");
-    assert_eq!(Change::undo(None).0, json!({"action": "undo"}));
-    assert_eq!(Change::undo(Some("abc")).0, json!({"action": "undo", "rev": "abc"}));
-    assert_eq!(Change::clear_override("glass.blur", "mac", "All Macs").0, json!({"action": "unset", "unset": ["glass.blur@mac"], "message": "Reset glass.blur for All Macs"}));
+    assert_eq!(Change::undo("abc").0, json!({"action": "undo", "rev": "abc"}));
+    assert_eq!(Change::clear_override("glass.blur", "Blur", "mac").0, json!({"action": "unset", "unset": ["glass.blur@mac"], "message": "Clear the blur set for all Macs"}));
+    assert_eq!(Change::clear_override("theme", "Appearance", "device:Studio").0["message"], "Clear the appearance set for Studio");
+    assert_eq!(shown_message("Set background to art: field; cleared background@mac, background@device:Studio"), "Set background to art: field, clearing the values set for all Macs and for single computers");
+    assert_eq!(shown_message("Set theme to dark; cleared theme@mac"), "Set theme to dark, clearing the value set for all Macs");
+    assert_eq!(shown_message("Set theme to dark; cleared theme@device:Studio"), "Set theme to dark, clearing values set for single computers");
+    assert_eq!(shown_message("Set background.fit, theme.accent"), "Set background fit, accent");
+    assert_eq!(shown_message("Set glass.border, contrast.target@mac"), "Set glass border, contrast target");
+    assert_eq!(shown_message("Text size 1.25"), "Text size 1.25");
+    assert_eq!(shown_message("Reset glass.blur for This computer"), "Reset blur for This computer");
+    assert_eq!(shown_message("Set appearance to dark"), "Set appearance to dark");
     assert_eq!(owner("mac", "Studio"), "All Macs");
     assert_eq!(owner("device:Studio", "Studio"), "This computer");
     assert_eq!(owner("device:Pocket", "Studio"), "Pocket");
@@ -156,7 +164,7 @@ fn changes_are_the_lines_the_daemon_checks() {
 #[test]
 fn history_names_who_and_when() {
     let now = parse_time("2026-11-26T12:00:00Z").unwrap();
-    let e = |author: &str, time: &str| Entry { rev: "r".into(), author: author.into(), time: time.into(), message: "m".into() };
+    let e = |author: &str, time: &str| Entry { rev: "r".into(), author: author.into(), time: time.into(), message: "m".into(), ..Default::default() };
     assert_eq!(describe(&e("person", "2026-11-26T11:55:00Z"), now), "You · 5 min ago");
     assert_eq!(describe(&e("@collab", "2026-11-16T16:46:27-05:00"), now), "@collab · 9 d ago");
     assert_eq!(describe(&e("person", "2026-11-26T09:00:00Z"), now), "You · 3 h ago");
@@ -344,7 +352,7 @@ fn text_size_steps_by_a_tenth_within_its_range_and_writes_for_this_computer() {
     assert!(Change::set(&Scope::Everywhere, "text.scale", "1.3", "Text size").touches("text.scale"));
     assert!(Change::reset(&Scope::Everywhere).touches("text.scale"));
     assert!(!Change::set(&Scope::Everywhere, "glass.blur", "3", "Blur").touches("text.scale"));
-    assert!(!Change::undo(None).touches("text.scale"));
+    assert!(!Change::undo("abc").touches("text.scale"));
 }
 
 #[test]
@@ -355,4 +363,22 @@ fn a_pictures_samples_keep_each_pixels_alpha() {
     let rgba = [255u8, 255, 255, 200, 30, 30, 30, 255];
     let (_, _, bright) = extreme(&rgba, 2, 1, 1, true);
     assert_eq!(bright, [255, 255, 255, 200], "a mostly solid white is the bright part, alpha kept");
+}
+
+#[test]
+fn undo_steps_back_past_the_changes_earlier_undos_named() {
+    let log = |changes: &[(&str, &str)]| -> Vec<Entry> { changes.iter().enumerate().map(|(i, (m, r))| Entry { rev: format!("r{i}abcdef"), message: m.to_string(), reverts: r.to_string(), root: *m == "Start", ..Default::default() }).collect() };
+    let target = |entries: &[Entry]| undo_target(entries).map(|e| e.rev.clone());
+    let first = log(&[("Set appearance to dark", ""), ("Set appearance to light", ""), ("Set text size", ""), ("Start", "")]);
+    assert_eq!(target(&first).as_deref(), Some("r0abcdef"));
+    let once = log(&[("Undo Set appearance to dark", "r1abcdef00"), ("Set appearance to dark", ""), ("Set appearance to light", ""), ("Start", "")]);
+    assert_eq!(target(&once).as_deref(), Some("r2abcdef"));
+    let all = log(&[("Undo Set appearance to light", "r1abcdef00"), ("Set appearance to light", ""), ("Start", "")]);
+    assert_eq!(target(&all), None, "the first change can't be undone");
+    let window: Vec<Entry> = log(&vec![("Set glass", ""); LOG]);
+    assert_eq!(undo_target(&window[LOG - 1..]).map(|e| e.rev.as_str()), Some(window[LOG - 1].rev.as_str()), "a log cut off before the first change still offers its oldest change");
+    let older = log(&[("Undo Set appearance to dark", "r3abcdef00"), ("Set appearance to dark", ""), ("Set text size", ""), ("Set appearance to dark", ""), ("Start", "")]);
+    assert_eq!(target(&older).as_deref(), Some("r1abcdef"), "an undo made anywhere names the change it reverted, even when two share a subject");
+    let back = log(&[("Undo Undo Set text size", "r1abcdef00"), ("Undo Set text size", "r2abcdef00"), ("Set text size", ""), ("Start", "")]);
+    assert_eq!(target(&back).as_deref(), Some("r2abcdef"), "undoing an undo puts the change back within reach");
 }

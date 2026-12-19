@@ -39,6 +39,9 @@ type extensionGrant struct {
 	Mount     string             `json:"mount,omitempty"`
 	Upstream  string             `json:"upstream,omitempty"`
 	Key       *proxyacct.KeyRef  `json:"key,omitempty"`
+	// Ledger keys, resolved when the person was asked.
+	AddLedgers    []string `json:"addLedgers,omitempty"`
+	RemoveLedgers []string `json:"removeLedgers,omitempty"`
 }
 
 type extensionGrants struct {
@@ -72,7 +75,8 @@ func (g *extensionGrants) write(grants map[string]extensionGrant) error {
 // askPersonToGrant refuses an approve or key run from inside a session and
 // raises an ask the person answers with one tap instead. The same request
 // while its ask is open gets that ask back.
-func (d *Daemon) askPersonToGrant(sessionID, kind, id, mountName string, key *proxyacct.KeyRef) error {
+func (d *Daemon) askPersonToGrant(sessionID string, want extensionGrantRequest) error {
+	kind, id, mountName, key := want.Kind, want.ID, want.Mount, want.Key
 	session, err := d.Registry.Session(strings.TrimSpace(sessionID))
 	if err != nil {
 		return actionFailed(http.StatusForbidden, "ask_the_person", "Only the person approves extensions and names keys; ask them.")
@@ -90,8 +94,8 @@ func (d *Daemon) askPersonToGrant(sessionID, kind, id, mountName string, key *pr
 		if waits == "" {
 			return invalidRequest("extension " + id + " has nothing waiting for approval")
 		}
-		question = fmt.Sprintf("Approve extension %s? It gets %s", id, waits)
-		does = "Grant what " + id + "/extension.json declares now"
+		question = fmt.Sprintf("Approve %s? It asks to %s.", ext.Manifest.Label, waits)
+		does = "Grant what " + ext.Manifest.Label + " asks for now"
 	case "key":
 		index := slices.IndexFunc(ext.Manifest.Mounts, func(mount extension.Mount) bool { return mount.Name == mountName })
 		if index < 0 {
@@ -105,14 +109,22 @@ func (d *Daemon) askPersonToGrant(sessionID, kind, id, mountName string, key *pr
 		}
 		grant.Mount, grant.Upstream, grant.Key = mount.Name, mount.Upstream, key
 		if key == nil {
-			question = fmt.Sprintf("Forget the key of %s's mount %s?", id, mount.Name)
+			question = fmt.Sprintf("Forget the key %s uses for %s?", ext.Manifest.Label, mount.MountName())
 		} else {
-			question = fmt.Sprintf("Send %s to %s for %s's mount %s?", key.Describe(), mount.Upstream, id, mount.Name)
-		}
-		if len([]rune(question)) > registry.MaxAskQuestion {
-			return actionFailed(http.StatusForbidden, "ask_the_person", "Only the person names keys, and this one is too long to show in an ask; ask them to run the command from their own shell.")
+			question = fmt.Sprintf("Send %s to %s for %s's %s?", key.Describe(), mount.Upstream, ext.Manifest.Label, mount.MountName())
 		}
 		does = "Agenthail reads it when a request needs it"
+	case "ledgers":
+		change, err := d.extensionLedgerChange(ext, want.Add, want.Remove)
+		if err != nil {
+			return invalidRequest(err.Error())
+		}
+		grant.AddLedgers, grant.RemoveLedgers = change.add, change.remove
+		question = change.question(ext.Manifest.Label)
+		does = "Applies to " + ext.Manifest.Label + " only"
+	}
+	if len([]rune(question)) > registry.MaxAskQuestion {
+		return actionFailed(http.StatusForbidden, "ask_the_person", "Only the person can do this, and it is too long to show in an ask; ask them to approve it in the Apps page or run the command from their own shell.")
 	}
 	g := d.extensions.grants
 	g.mu.Lock()
@@ -129,12 +141,15 @@ func (d *Daemon) askPersonToGrant(sessionID, kind, id, mountName string, key *pr
 			return actionFailed(http.StatusForbidden, "ask_the_person", "Only the person can do this. They were already asked ("+askID+").")
 		}
 	}
-	title := "Approve " + id
-	if kind == "key" {
-		title = "Name a key for " + id
+	title := "Approve " + ext.Manifest.Label
+	switch kind {
+	case "key":
+		title = "Name a key for " + ext.Manifest.Label
+	case "ledgers":
+		title = "Choose the projects " + ext.Manifest.Label + " reaches"
 	}
 	ask, err := d.Registry.RaiseAsk(registry.Ask{SessionID: session.ID, Origin: registry.AskOriginExtensionGrant, Title: clipText(title, registry.MaxAskTitle), Questions: []registry.AskQuestion{{
-		Question:    clipText(question, registry.MaxAskQuestion),
+		Question:    question,
 		Options:     []registry.AskOption{{ID: extensionGrantYes, Label: "Approve", Does: clipText(does, registry.MaxAskDoes)}, {ID: extensionGrantNo, Label: "Decline"}},
 		Recommended: extensionGrantNo,
 	}}, RoutedTo: registry.AskToPerson}, time.Now())
@@ -200,31 +215,45 @@ func (d *Daemon) answerExtensionGrant(ctx context.Context, ask registry.Ask, res
 	defer g.mu.Unlock()
 	grants, err := g.read()
 	if err != nil {
-		return actionResult{}, actionFailed(http.StatusInternalServerError, "internal_error", err.Error())
+		d.log.Printf("extensions: read the pending requests: %s", err)
+		return actionResult{}, actionFailed(http.StatusInternalServerError, "internal_error", "Agenthail couldn't read this request, so nothing changed; try again.")
 	}
 	grant, ok := grants[ask.ID]
 	if !ok {
 		return actionResult{}, staleRequest()
 	}
+	var mount extension.Mount
+	var label string
 	if choice == extensionGrantYes {
-		if err := d.applyExtensionGrant(grant); err != nil {
+		if mount, label, err = d.checkExtensionGrant(grant); err != nil {
 			return actionResult{}, conflict(err.Error())
 		}
 	}
 	claimed, err := d.Registry.ClaimAsk(ask.ID, registry.AskAnswer{Answers: map[string]string{ask.Questions[0].Question: choice}}, registry.AskToPerson, p.actor(), time.Now())
 	if err != nil {
-		return actionResult{}, actionFailed(http.StatusInternalServerError, "registry_error", err.Error())
+		d.log.Printf("extensions: close answered request %s: %s", ask.ID, err)
+		return actionResult{}, actionFailed(http.StatusInternalServerError, "registry_error", "Agenthail couldn't record your answer, so nothing changed; try again.")
 	}
 	if !claimed {
 		return actionResult{}, staleRequest()
 	}
-	delete(grants, ask.ID)
-	if err := g.write(grants); err != nil {
-		d.log.Printf("extensions: forget answered grant %s: %s", ask.ID, err)
+	if choice == extensionGrantYes {
+		if err := d.writeExtensionGrant(grant, mount); err != nil {
+			d.log.Printf("extensions: save %s for %s: %s", grant.Kind, grant.ID, err)
+			said := "Agenthail couldn't save the approval for " + label + ", so nothing was approved."
+			if grant.Kind == "key" {
+				said = "Agenthail couldn't save the key for " + label + ", so no key was named."
+			}
+			if releaseErr := d.Registry.ReleaseAsk(ask.ID); releaseErr != nil {
+				d.log.Printf("extensions: reopen %s: %s", ask.ID, releaseErr)
+				said += " It shows as answered until Agenthail restarts and asks again."
+			} else {
+				said += " Try again."
+			}
+			return actionResult{}, actionFailed(http.StatusInternalServerError, "internal_error", said)
+		}
 	}
-	if err := d.Registry.RecordAskApplied(ask.ID, "applied", "", time.Now()); err != nil {
-		d.log.Printf("extensions: record the answer to %s: %s", ask.ID, err)
-	}
+	d.finishExtensionGrant(grants, ask.ID)
 	d.sendWithdraws()
 	d.publishAsk(ask.SessionID)
 	outcome := "declined"
@@ -245,26 +274,182 @@ func (d *Daemon) answerExtensionGrant(ctx context.Context, ask registry.Ask, res
 }
 
 // The folder may have changed since the ask was raised; the person approved
-// what they were shown, so anything else is refused.
-func (d *Daemon) applyExtensionGrant(grant extensionGrant) error {
+// what they were shown, so anything else is refused, before the ask is
+// claimed, so the ask stays open to be declined.
+func (d *Daemon) checkExtensionGrant(grant extensionGrant) (extension.Mount, string, error) {
 	ext, err := d.onDisk(grant.ID)
 	if err != nil {
-		return err
+		d.log.Printf("extensions: answer for %s: %s", grant.ID, err)
+		return extension.Mount{}, "", errors.New("This extension can't load any more or was removed since you were asked, so nothing changed")
 	}
+	label := ext.Manifest.Label
 	switch grant.Kind {
 	case "approve":
 		if !reflect.DeepEqual(ext.Manifest, grant.Manifest) {
-			return errors.New(grant.ID + "/extension.json changed after you were asked; nothing was approved")
+			return extension.Mount{}, label, errors.New(label + " asks for something different since you were asked, so nothing was approved")
 		}
-		return d.extensions.approvals.Grant(grant.ID, grant.Manifest)
+		return extension.Mount{}, label, nil
 	case "key":
 		index := slices.IndexFunc(ext.Manifest.Mounts, func(mount extension.Mount) bool { return mount.Name == grant.Mount })
 		if index < 0 || ext.Manifest.Mounts[index].Upstream != grant.Upstream {
-			return errors.New("the mount " + grant.Mount + " of " + grant.ID + " changed after you were asked; no key was named")
+			return extension.Mount{}, label, errors.New(label + " changed where it sends the key since you were asked, so no key was named")
 		}
-		return d.extensions.approvals.SetKey(grant.ID, ext.Manifest.Mounts[index], grant.Key)
+		mount := ext.Manifest.Mounts[index]
+		granted, err := d.extensions.approvals.Granted(grant.ID)
+		if err != nil {
+			d.log.Printf("extensions: read approvals for %s: %s", grant.ID, err)
+			return extension.Mount{}, label, errors.New("Agenthail couldn't read what " + label + " is approved for, so no key was named")
+		}
+		if _, approved := granted.MountApproved(mount); !approved {
+			return extension.Mount{}, label, errors.New("Approve " + label + "'s " + mount.MountName() + " first; no key was named")
+		}
+		return mount, label, nil
+	case "ledgers":
+		granted, err := d.extensions.approvals.Granted(grant.ID)
+		if err != nil {
+			d.log.Printf("extensions: read approvals for %s: %s", grant.ID, err)
+			return extension.Mount{}, label, errors.New("Agenthail couldn't read what " + label + " is approved for, so nothing changed")
+		}
+		if !slices.Contains(ext.Manifest.Capabilities, extension.LedgerCapability) || !slices.Contains(granted.Capabilities, extension.LedgerCapability) {
+			return extension.Mount{}, label, errors.New("Approve " + label + "'s ledger access first; nothing changed")
+		}
+		return extension.Mount{}, label, nil
 	}
-	return errors.New("unknown grant " + grant.Kind)
+	return extension.Mount{}, label, errors.New("unknown grant " + grant.Kind)
+}
+
+func (d *Daemon) writeExtensionGrant(grant extensionGrant, mount extension.Mount) error {
+	switch grant.Kind {
+	case "key":
+		return d.extensions.approvals.SetKey(grant.ID, mount, grant.Key)
+	case "ledgers":
+		_, err := d.extensions.approvals.SetLedgers(grant.ID, grant.AddLedgers, grant.RemoveLedgers)
+		return err
+	}
+	return d.extensions.approvals.Grant(grant.ID, grant.Manifest)
+}
+
+func (d *Daemon) extensionGrantInEffect(grant extensionGrant) (bool, error) {
+	granted, err := d.extensions.approvals.Granted(grant.ID)
+	if err != nil {
+		return false, err
+	}
+	switch grant.Kind {
+	case "key":
+		held, ok := granted.Mounts[grant.Mount]
+		return ok && held.Upstream == grant.Upstream && reflect.DeepEqual(held.Key, grant.Key), nil
+	case "ledgers":
+		for _, key := range grant.AddLedgers {
+			if !granted.ReachesLedger(key) {
+				return false, nil
+			}
+		}
+		return !slices.ContainsFunc(grant.RemoveLedgers, granted.ReachesLedger), nil
+	}
+	if !slices.Equal(granted.Capabilities, slices.Sorted(slices.Values(grant.Manifest.Capabilities))) || len(granted.Mounts) != len(grant.Manifest.Mounts) {
+		return false, nil
+	}
+	for _, mount := range grant.Manifest.Mounts {
+		if _, ok := granted.MountApproved(mount); !ok {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// finishExtensionGrant forgets a settled grant and records its ask applied;
+// the caller holds the grants lock.
+func (d *Daemon) finishExtensionGrant(grants map[string]extensionGrant, askID string) {
+	delete(grants, askID)
+	if err := d.extensions.grants.write(grants); err != nil {
+		d.log.Printf("extensions: forget answered grant %s: %s", askID, err)
+	}
+	if err := d.Registry.RecordAskApplied(askID, "applied", "", time.Now()); err != nil {
+		d.log.Printf("extensions: record the answer to %s: %s", askID, err)
+	}
+}
+
+// settleExtensionGrants finishes each grant ask a stopped daemon left
+// answered but not applied: a decline, or an approval already saved, is
+// recorded; an approval that was not saved reopens its ask. An open ask the
+// person already granted another way, in the Apps page or with agenthail
+// extensions, is closed as approved by them.
+func (d *Daemon) settleExtensionGrants() {
+	if d.extensions == nil {
+		return
+	}
+	g := d.extensions.grants
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	grants, err := g.read()
+	if err != nil {
+		d.log.Printf("extensions: read grants: %s", err)
+		return
+	}
+	finished := false
+	defer func() {
+		if finished {
+			d.sendWithdraws()
+		}
+	}()
+	for _, askID := range slices.Sorted(maps.Keys(grants)) {
+		ask, found, err := d.Registry.Ask(askID)
+		if err != nil || !found || len(ask.Questions) == 0 {
+			continue
+		}
+		if ask.State == registry.AskOpen {
+			if d.closeGrantInEffect(grants, ask) {
+				finished = true
+			}
+			continue
+		}
+		if ask.State != registry.AskAnswered || !ask.AppliedAt.IsZero() {
+			continue
+		}
+		applied := ask.Answer.Answers[ask.Questions[0].Question] != extensionGrantYes
+		if !applied {
+			if applied, err = d.extensionGrantInEffect(grants[askID]); err != nil {
+				d.log.Printf("extensions: read approvals for %s: %s", askID, err)
+				continue
+			}
+		}
+		if applied {
+			d.finishExtensionGrant(grants, askID)
+			finished = true
+			continue
+		}
+		if err := d.Registry.ReleaseAsk(askID); err != nil {
+			d.log.Printf("extensions: reopen %s: %s", askID, err)
+			continue
+		}
+		d.publishAsk(ask.SessionID)
+	}
+}
+
+func (d *Daemon) closeGrantInEffect(grants map[string]extensionGrant, ask registry.Ask) bool {
+	grant := grants[ask.ID]
+	if grant.Kind == "" {
+		return false
+	}
+	inEffect, err := d.extensionGrantInEffect(grant)
+	if err != nil {
+		d.log.Printf("extensions: read approvals for %s: %s", ask.ID, err)
+		return false
+	}
+	if !inEffect {
+		return false
+	}
+	claimed, err := d.Registry.ClaimAsk(ask.ID, registry.AskAnswer{Answers: map[string]string{ask.Questions[0].Question: extensionGrantYes}}, registry.AskToPerson, "granted outside the ask", time.Now())
+	if err != nil {
+		d.log.Printf("extensions: close granted request %s: %s", ask.ID, err)
+		return false
+	}
+	if !claimed {
+		return false
+	}
+	d.finishExtensionGrant(grants, ask.ID)
+	d.publishAsk(ask.SessionID)
+	return true
 }
 
 func clipText(text string, limit int) string {

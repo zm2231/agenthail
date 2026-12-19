@@ -103,11 +103,11 @@ func (d *Daemon) drainClaimedMessage(ctx context.Context, adapter surface.Surfac
 	route := surface.RouteFor(adapter, session, options.RouteAuthor())
 	steers := route != surface.RoutePeer && d.Registry.Steers(item.BusyDelivery)
 	steerText, steerImages, canSteer := surface.SteerParts(adapter, session, surface.WithSentAge(item.Message, item.QueuedAt, now), options)
-	steer := steers && canSteer && session.Status == surface.StatusBusy && session.WaitingOn == nil && surface.EffectiveCapabilities(adapter, session).Steer
+	steer := steers && canSteer && session.Status == surface.StatusBusy && !session.WaitingOn.HoldsTurn() && surface.EffectiveCapabilities(adapter, session).Steer
 	if steer {
 		steered, sendErr = d.dispatcher().SteerTurn(operationCtx, adapter, session, steerText, steerImages)
 		if sendErr == nil {
-			result = &surface.SendResult{UUID: steered.RequestID, Accepted: true}
+			result = &surface.SendResult{UUID: steered.ProviderKey(), Accepted: true}
 		}
 	}
 	if !steer || errors.Is(sendErr, surface.ErrNothingToSteer) || errors.Is(sendErr, surface.ErrRouteChanged) {
@@ -171,7 +171,12 @@ func (d *Daemon) drainClaimedMessage(ctx context.Context, adapter surface.Surfac
 		return
 	}
 	d.log.Printf("delivered queue item %d to %s", item.ID, d.resolveDisplay(session.ID))
-	_ = d.Registry.RecordHistory(registry.HistoryEntry{SendTrace: trace, Kind: historyKind, SessionID: session.ID, SourceSessionID: item.SourceSessionID, QueueID: item.ID, Message: item.Message, Result: result.UUID})
+	d.answerAsksInChat()
+	sent := registry.HistoryEntry{SendTrace: trace, Kind: historyKind, SessionID: session.ID, SourceSessionID: item.SourceSessionID, QueueID: item.ID, Message: item.Message, Result: result.UUID}
+	if steered != nil {
+		sent.Operation = registry.HistoryOperationSteer
+	}
+	_ = d.Registry.RecordHistory(sent)
 	if result.Notice != "" {
 		_ = d.Registry.RecordHistory(registry.HistoryEntry{SendTrace: trace, Kind: "model", SessionID: session.ID, QueueID: item.ID, Message: result.Notice, Result: result.UUID})
 	}

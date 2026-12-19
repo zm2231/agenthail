@@ -1,6 +1,8 @@
 use rune::Color;
-pub use rune::theme::over;
-use rune_kit::{Kit, TextRole, TextRoles, legible_on_all};
+pub use rune_kit::over;
+use rune_kit::{Kit, legible_on_all};
+
+use crate::text_roles::Roles;
 
 use crate::theme::Paint;
 
@@ -45,15 +47,13 @@ pub fn surfaces(paint: &Paint, floors: &[Color]) -> Vec<Color> {
     floors.iter().flat_map(|&f| [f, over(paint.card, f), over(paint.card_deep, f), over(paint.raised, f), over(paint.glass_tint, f)]).collect()
 }
 
-pub fn hold_paint(paint: &mut Paint, roles: &mut TextRoles, floors: &[Color], body: f32, increased: bool) {
+pub fn hold_paint(paint: &mut Paint, roles: &mut Roles, floors: &[Color], body: f32, increased: bool) {
     let on = surfaces(paint, floors);
     for c in [&mut paint.text, &mut paint.muted, &mut paint.accent, &mut paint.attention, &mut paint.done, &mut paint.failed] {
         *c = held(*c, &on, body);
     }
     paint.faint = held(paint.faint, &on, faint_floor(increased));
-    for role in TextRole::ALL {
-        roles.set(role, held(roles.get(role), &on, body));
-    }
+    *roles = roles.map(|c| held(c, &on, body));
 }
 
 fn kit_surfaces(k: &Kit, behind: Color) -> [Color; 3] {
@@ -61,16 +61,17 @@ fn kit_surfaces(k: &Kit, behind: Color) -> [Color; 3] {
     [over(k.c.bg_base, deep), deep, over(k.c.layer_01, deep)]
 }
 
-pub fn hold_kit(mut k: Kit, behinds: Backdrops) -> Kit {
+pub fn hold_kit(mut k: Kit, increased: bool, behinds: Backdrops) -> Kit {
     let all: Vec<Color> = behinds.iter().flat_map(|&b| kit_surfaces(&k, b)).collect();
-    let (body, faint) = if k.increased_contrast { (7.0, 4.5) } else { (4.5, 3.0) };
+    let (body, faint) = if increased { (7.0, 4.5) } else { (4.5, 3.0) };
     let c = &mut k.c;
     for token in [&mut c.text_strong, &mut c.text_base, &mut c.text_weak, &mut c.text_muted, &mut c.text_accent] {
         *token = held(*token, &all, body);
     }
     c.text_faint = held(c.text_faint, &all, faint);
-    for role in TextRole::ALL {
-        k.roles.set(role, held(k.roles.get(role), &all, body));
-    }
+    let roles = Roles::of(&k).map(|c| held(c, &all, body));
+    k.roles = roles.kit();
+    k.c.warning.fg = roles.needs_attention;
+    k.c.danger.fg = roles.error;
     k
 }

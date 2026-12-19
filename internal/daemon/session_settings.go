@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"github.com/zm2231/agenthail/internal/registry"
 	"net/http"
 	"path/filepath"
 	"time"
@@ -24,6 +25,8 @@ type sessionSettingsView struct {
 	Transport         string                     `json:"transport,omitempty"`
 	Cwd               string                     `json:"cwd,omitempty"`
 	ConfigRoot        *sessionSettingsRoot       `json:"configRoot"`
+	Account           *sessionAccountSetting     `json:"account"`
+	Launch            *registry.SessionLaunch    `json:"launch,omitempty"`
 	Model             *surface.ModelSetting      `json:"model"`
 	Effort            *surface.SettingValue      `json:"effort"`
 	Permission        *surface.PermissionSetting `json:"permission"`
@@ -82,12 +85,22 @@ func (d *Daemon) sessionSettings(ctx context.Context, session *surface.Session) 
 		delete(view.Unavailable, "model")
 	}
 	if session.Surface == surface.KindClaude {
+		if launch, found, err := d.Registry.SessionLaunch(session.ID); err != nil {
+			return view, err
+		} else if found {
+			view.Launch = &launch
+		}
 		view.ConfigRoot = d.sessionSettingsRoot(session)
 		if view.ConfigRoot == nil {
 			view.unavailable("configRoot", "the conversation's transcript is in no configured Claude root")
 		}
 	} else {
 		view.unavailable("configRoot", "only Claude sessions run in a config root")
+	}
+	if view.Account, err = d.sessionAccountSetting(ctx, session); err != nil {
+		return view, err
+	} else if view.Account == nil {
+		view.unavailable("account", d.sessionAccountRoute(session).Why)
 	}
 	return view, nil
 }

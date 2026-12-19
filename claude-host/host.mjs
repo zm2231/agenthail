@@ -65,6 +65,7 @@ const LISTING_TIMEOUT_MS = Number(process.env.AGENTHAIL_CLAUDE_HOST_LISTING_TIME
 const MAX_LISTINGS = 64;
 const DECLINED = 'The person declined this request.';
 const WITHDRAWN = 'The request was withdrawn before anyone answered it.';
+const ASK_THROUGH_AGENTHAIL = 'Agenthail did not show this to the person. Ask with agenthail_ask instead: a decision for the person (spending, a change to how they use the system, a new feature) takes decides, your scoped item and the views it rests on; a direct question about what the person meant takes decides: intent. Your turn does not wait on it.';
 
 const { values: args } = parseArgs({
   options: {
@@ -73,11 +74,14 @@ const { values: args } = parseArgs({
     claude: { type: 'string' },
     version: { type: 'string' },
     agenthail: { type: 'string' },
+    'owner-grace-ms': { type: 'string' },
   },
 });
-for (const name of ['socket', 'state', 'claude', 'version']) {
+for (const name of ['socket', 'state', 'claude', 'version', 'owner-grace-ms']) {
   if (!args[name]) fail(`--${name} is required`);
 }
+const OWNER_GRACE_MS = Number(args['owner-grace-ms']);
+if (!(OWNER_GRACE_MS > 0)) fail(`--owner-grace-ms must be a positive number of milliseconds, not ${args['owner-grace-ms']}`);
 holdLock(path.join(args.state, 'lock'));
 
 const sessions = new Map();
@@ -96,6 +100,14 @@ let exiting = false;
 let listening = args.socket;
 let retiring = null;
 let stateEventsMissing = false;
+// The daemon follows this host with a subscription. A host none follows for
+// the owner grace retires, letting its sessions go at their next idle point,
+// and closes those still open after another grace, so a daemon that stopped
+// or crashed leaves no host behind.
+let ownerTimer = null;
+let ownerless = false;
+let ownerExpiries = 0;
+let shuttingDown = false;
 
 class HostError extends Error {
   constructor(code, message) {
@@ -145,6 +157,9 @@ class Session {
     this.taskSince = new Map();
     this.owed = new Set();
     this.running = false;
+    this.turnRunning = false;
+    this.passed = new Map();
+    this.results = 0;
     this.interruptOwed = false;
     this.human = [];
     this.preface = '';
@@ -264,6 +279,23 @@ class Session {
     this.owed.add(key);
   }
 
+  // foreground is whether a turn runs. Claude 2.1.325 stays running while a
+  // background agent runs after its turn's result, and takes a message then at
+  // once, so the session's state follows its turns: one starts as Claude
+  // leaves idle, as the host passes it a message, or as Claude answers in the
+  // main thread again without having gone idle; it ends with its result. A
+  // prompt from a background agent does not start one. A turn that ends
+  // while a message the host passed is still untaken leaves Claude about to
+  // start the next: passed holds those until a turn names them in its
+  // user_message_uuids, or Claude, idle with its queue empty, has taken all.
+  // Claude reports idle just after a turn's result, so its idle covers only
+  // the messages passed before that result: one passed after it is still
+  // Claude's next turn, and the session stays busy for it.
+  foreground(running) {
+    this.turnRunning = running;
+    this.setState(running ? 'busy' : 'idle');
+  }
+
   turnStarted() {
     const owedTask = this.taskTurnOwed();
     this.owed.clear();
@@ -293,6 +325,7 @@ class Session {
   setState(state) {
     if (this.state === state) return;
     this.state = state;
+    if (state === 'idle') this.idleSince = new Date().toISOString();
     if (state !== 'idle') this.unrelease();
     this.activeAt = Date.now();
     this.armGrace();
@@ -309,10 +342,18 @@ class Session {
   // A Claude that ended a turn without reporting its states leaves idle a
   // guess that a turn it started itself may still be running, so such a
   // session retires only as a turn result arrives.
-  // settled is Claude idle with no open request, no background task and no
+  // settled is no turn running, no open request, no background task and no
   // turn owed.
   settled() {
     return this.state === 'idle' && this.pending.size === 0 && this.tasks.length === 0 && this.owed.size === 0;
+  }
+
+  // A turn ends at its result, but Claude reports itself idle only later, and
+  // keeps running while a background agent does. A message passed in that gap
+  // starts Claude's next turn, so the host leaves a session only once Claude
+  // itself is idle.
+  leavable() {
+    return this.settled() && !this.running;
   }
 
   // A release holds for what the daemon saw when it decided. New work or a
@@ -342,14 +383,14 @@ class Session {
   // tasks no longer keep it; it still retires only idle with no open request
   // and no turn owed.
   retirable() {
-    if (this.settled()) return true;
-    return this.graceOver() && this.state === 'idle' && this.pending.size === 0 && this.owed.size === 0;
+    if (this.leavable()) return true;
+    return this.graceOver() && this.state === 'idle' && !this.running && this.pending.size === 0 && this.owed.size === 0;
   }
 
   retireIfDone({ turnEnded = false } = {}) {
     if (this.guessesIdle && !turnEnded && !this.quiet) return;
-    const free = this.released || this.graceOver();
-    const leaving = draining ? free && this.retirable() : this.pendingWindow !== undefined && free && this.settled();
+    const free = this.released || ownerless || this.graceOver();
+    const leaving = draining ? free && this.retirable() : this.pendingWindow !== undefined && free && this.leavable();
     if (this.ended || !this.query || !leaving) return;
     if (this.measuring) {
       this.measuring.then(() => this.retireIfDone({ turnEnded }));
@@ -365,6 +406,7 @@ class Session {
 
   // ask holds a permission request or question until a person answers it.
   ask(tool, input, options) {
+    if (tool === 'AskUserQuestion' && this.agenthail === 'attached') return Promise.resolve({ behavior: 'deny', message: ASK_THROUGH_AGENTHAIL });
     return this.hold(permissionRequest(tool, input, options), { input, suggestions: options.suggestions }, options.signal, { behavior: 'deny', message: WITHDRAWN });
   }
 
@@ -409,6 +451,7 @@ class Session {
       openedAt: this.openedAt,
       permissionMode: this.permissionMode,
       model: this.model,
+      modelPrefix: this.modelPrefix ?? '',
       effort: this.effort ?? '',
       ...(this.checker ? { checker: this.checker } : {}),
       contextWindow: this.context?.window ?? 0,
@@ -421,6 +464,8 @@ class Session {
       requests: [...this.pending.values()].map((p) => p.request),
       tasks: this.describeTasks(),
       taskTurnOwed: this.taskTurnOwed(),
+      turn: this.turnRunning ? 'running' : 'ended',
+      ...(this.idleSince ? { idleSince: this.idleSince } : {}),
     };
   }
 
@@ -451,8 +496,12 @@ const methods = {
   hello: () => ({ protocol: PROTOCOL, hostVersion: args.version, pid: process.pid, closeStops: true }),
   open,
   send,
+  // interrupt stops the running turn and is refused when none runs: Claude
+  // 2.1.325 stops the background agents of a session whose turn has ended.
   interrupt: async ({ sessionId }) => {
-    await session(sessionId).interrupt();
+    const s = session(sessionId);
+    if (!s.turnRunning) throw new HostError('idle', `Claude session ${s.id} has no turn running`);
+    await s.interrupt();
     return {};
   },
   respond: ({ sessionId, requestId, decision }) => {
@@ -466,7 +515,7 @@ const methods = {
   setModel: async ({ sessionId, model }) => {
     if (typeof model !== 'string' || model === '' || /\s/.test(model)) throw new HostError('invalid', 'model must be one model name');
     const s = unsandboxed(sessionId);
-    await s.query.setModel(model);
+    await s.query.setModel(await prefixedModel(s, s.modelPrefix, model));
     s.model = model;
     s.remember();
     return s.describe();
@@ -484,6 +533,15 @@ const methods = {
     const s = unsandboxed(sessionId);
     await s.opening;
     await s.attachAgenthail(mcp);
+    return s.describe();
+  },
+  setModelPrefix: async ({ sessionId, modelPrefix }) => {
+    validModelPrefix(modelPrefix);
+    const s = unsandboxed(sessionId);
+    await s.opening;
+    const model = await prefixedModel(s, modelPrefix, s.model);
+    await s.query.setModel(model || undefined);
+    s.modelPrefix = modelPrefix;
     return s.describe();
   },
   setEffort: async ({ sessionId, effort }) => {
@@ -617,6 +675,11 @@ async function open(params) {
   if (params.configDir !== undefined && (typeof params.configDir !== 'string' || !path.isAbsolute(params.configDir))) {
     throw new HostError('invalid', `configDir must be an absolute path: ${params.configDir}`);
   }
+  if (params.modelPrefix !== undefined) validModelPrefix(params.modelPrefix);
+  if (params.env !== undefined) {
+    validEnv(params.env);
+    if (params.checker !== undefined) throw new HostError('invalid', 'a checker runs with its own environment');
+  }
   if (params.mcp !== undefined) {
     validMcp(params.mcp);
     if (params.checker !== undefined) throw new HostError('invalid', 'a checker runs without the agenthail MCP server');
@@ -703,8 +766,9 @@ async function open(params) {
         // session only when asked too, though a terminal session has them;
         // the host's own environment can still turn them off. Agenthail's
         // hooks in the person's settings stand aside for the host's own
-        // when they see AGENTHAIL_CLAUDE_HOSTED.
-        env: inRoot(checker ? checkerEnv : { CLAUDE_CODE_ENABLE_TODO_TOOLS: '1', ...process.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', AGENTHAIL_CLAUDE_HOSTED: '1' }, params.configDir),
+        // when AGENTHAIL_CLAUDE_HOSTED names their own conversation; a Claude
+        // the conversation's tools start inherits it under another id.
+        env: inRoot(checker ? checkerEnv : { CLAUDE_CODE_ENABLE_TODO_TOOLS: '1', ...process.env, ...params.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', AGENTHAIL_CLAUDE_HOSTED: id }, params.configDir),
         pathToClaudeCodeExecutable: args.claude,
         ...conduct,
         onElicitation: (elicitation, options) => s.elicit(elicitation, options),
@@ -735,6 +799,7 @@ async function open(params) {
   s.setCommands(init.commands);
   // The credential goes over the control channel: --mcp-config would put it in Claude's argv.
   let mcpError = '';
+  let modelPrefixError = '';
   if (params.mcp) {
     const gone = exit.then((status) => Promise.reject(new StartError(`Claude exited while starting: ${s.stderr.trim() || 'no output'}`, status)));
     try {
@@ -748,11 +813,41 @@ async function open(params) {
       mcpError = error.message;
     }
   }
+  if (params.modelPrefix && !s.checker) {
+    try {
+      await s.query.setModel(await prefixedModel(s, params.modelPrefix, model));
+      s.modelPrefix = params.modelPrefix;
+    } catch (error) {
+      modelPrefixError = error.message;
+    }
+  }
   if (params.permissionMode || params.model || s.checker || pendingWindow !== undefined) s.remember();
   s.setState('idle');
   opened.resolve();
   if (s.checker) await take(s, { uuid: randomUUID(), text: params.checker.prompt });
-  return mcpError ? { ...s.describe(), mcpError } : s.describe();
+  return { ...s.describe(), ...(mcpError ? { mcpError } : {}), ...(modelPrefixError ? { modelPrefixError } : {}) };
+}
+
+function validEnv(env) {
+  if (env === null || typeof env !== 'object' || Array.isArray(env)) throw new HostError('invalid', 'env must be an object of names to strings');
+  for (const [name, value] of Object.entries(env)) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || typeof value !== 'string' || value.includes('\0')) throw new HostError('invalid', `env ${name} must be a name with a string value`);
+  }
+}
+
+function validModelPrefix(prefix) {
+  if (typeof prefix !== 'string' || /[\s/]/.test(prefix)) throw new HostError('invalid', 'modelPrefix must be one name without a slash');
+}
+
+// A proxy serves a pinned account's models only under the account's prefix,
+// and knows no aliases, so an alias or the default goes as Claude's wire id.
+async function prefixedModel(s, prefix, model) {
+  if (!prefix) return model;
+  const wanted = model || 'default';
+  const row = (await s.query.supportedModels()).find((r) => r.value === wanted);
+  const wire = row?.resolvedModel || (wanted.startsWith('claude-') ? wanted : '');
+  if (!wire) throw new HostError('invalid', `Claude names no model id for ${wanted}, so it cannot go through the account with prefix ${prefix}`);
+  return `${prefix}/${wire}`;
 }
 
 // runnableCommands is one entry per name a person can type. Rows can share a
@@ -1048,6 +1143,8 @@ async function take(s, params) {
   s.owe(params.uuid);
   if (message.origin?.kind === 'human') s.human = [...s.human, { uuid: params.uuid, text: params.text.trim() }].slice(-HUMAN_KEPT);
   const taken = s.push(message);
+  s.passed.set(params.uuid, s.results);
+  s.turnRunning = true;
   s.setState('busy');
   try {
     await Promise.race([taken, timeout(TAKE_TIMEOUT_MS, 'Claude did not take the message')]);
@@ -1217,7 +1314,11 @@ async function run(s, exit) {
   let error = '';
   try {
     for await (const message of s.query) {
-      for (const uuid of message.user_message_uuids ?? []) s.owed.delete(uuid);
+      for (const uuid of message.user_message_uuids ?? []) {
+        s.owed.delete(uuid);
+        s.passed.delete(uuid);
+      }
+      if (message.type === 'result') s.results++;
       if (message.type !== 'system') s.quiet = message.type === 'result';
       if (message.type === 'result') s.measureAfter(message);
       if (message.type === 'system' && (message.subtype === 'init' || message.subtype === 'status') && PERMISSION_MODES.has(message.permissionMode) && message.permissionMode !== s.permissionMode) {
@@ -1233,10 +1334,15 @@ async function run(s, exit) {
       }
       if (message.type === 'system' && message.subtype === 'session_state_changed') {
         s.stateEvents = true;
+        const leftIdle = !s.running;
         s.running = message.state !== 'idle';
-        if (!s.running) s.interruptOwed = false;
-        if (message.state === 'running') s.turnStarted();
-        s.setState(message.state === 'idle' ? 'idle' : 'busy');
+        if (!s.running) {
+          for (const [uuid, at] of s.passed) if (at < s.results) s.passed.delete(uuid);
+          if (s.passed.size === 0) s.interruptOwed = false;
+        }
+        if (message.state === 'running' && leftIdle) s.turnStarted();
+        s.foreground(s.running ? leftIdle || s.turnRunning : s.passed.size > 0);
+        if (!s.running) s.retireIfDone();
       } else if (message.type === 'system' && message.subtype === 'background_tasks_changed') {
         const tasks = Array.isArray(message.tasks) ? message.tasks : [];
         const live = new Set(tasks.map((task) => task.task_id));
@@ -1255,6 +1361,11 @@ async function run(s, exit) {
           s.owe(`task:${message.task_id}`);
           if (!owedTask) s.emitTasks();
         }
+      } else if (s.stateEvents && message.type === 'result') {
+        s.foreground(s.passed.size > 0);
+      } else if (s.stateEvents && s.running && !s.turnRunning && (message.type === 'assistant' || message.type === 'stream_event') && !message.parent_tool_use_id) {
+        s.turnStarted();
+        s.foreground(true);
       } else if (message.type === 'result' && !s.stateEvents && s.inbox.length === 0) {
         // A result while the host thought Claude idle is a turn Claude
         // started itself, which the daemon has not decided on yet.
@@ -1265,6 +1376,7 @@ async function run(s, exit) {
         }
         s.guessesIdle = true;
         s.interruptOwed = false;
+        s.passed.clear();
         s.turnStarted();
         if (!stateEventsMissing) {
           stateEventsMissing = true;
@@ -1318,11 +1430,43 @@ function emit(sessionId, kind, data) {
 }
 
 function subscribe(socket, id, after) {
+  if (draining && !socket.ownSocket) {
+    const message = `pid ${process.pid} has retired; subscribe through ${args.socket} again to follow the host that replaced it`;
+    socket.end(JSON.stringify({ id, error: { code: 'retired', message } }) + '\n');
+    return;
+  }
   const oldest = events.length ? events[0].seq : seq + 1;
   const gap = Number.isInteger(after) && after < oldest - 1;
   socket.write(JSON.stringify({ id, result: { seq, gap } }) + '\n');
   for (const event of events) if (event.seq > (after ?? seq)) socket.write(JSON.stringify({ event }) + '\n');
   subscribers.add(socket);
+  clearTimeout(ownerTimer);
+  ownerTimer = null;
+  ownerless = false;
+  ownerExpiries = 0;
+}
+
+function armOwner() {
+  if (subscribers.size > 0 || ownerTimer) return;
+  ownerTimer = setTimeout(unowned, OWNER_GRACE_MS);
+}
+
+// A retire that cannot listen on its own socket still counts, so the next
+// expiry closes the sessions and exits either way.
+async function unowned() {
+  ownerTimer = null;
+  if (subscribers.size > 0) return;
+  ownerless = true;
+  if (!draining && ownerExpiries++ === 0) {
+    log(`no daemon has followed this host for ${OWNER_GRACE_MS} ms; retiring`);
+    await methods.drain().catch((error) => log(`retire with no daemon: ${error.message}`));
+    armOwner();
+    return;
+  }
+  log(`no daemon has followed this host for another ${OWNER_GRACE_MS} ms; closing its ${sessions.size} sessions`);
+  const closes = [...sessions.values()].map((s) => methods.close({ sessionId: s.id }).catch((error) => log(`close ${s.id}: ${error.message}`)));
+  await Promise.all(closes);
+  if (subscribers.size === 0) shutdown(0);
 }
 
 // A client may hang up before its reply is written. The write then fails
@@ -1330,7 +1474,10 @@ function subscribe(socket, id, after) {
 // both are that client's loss, not the host's, so neither may end the host.
 function serve(socket) {
   socket.on('error', () => {});
-  socket.on('close', () => subscribers.delete(socket));
+  socket.on('close', () => {
+    subscribers.delete(socket);
+    armOwner();
+  });
   const lines = readline.createInterface({ input: socket, crlfDelay: Infinity });
   lines.on('error', () => {});
   lines.on('line', async (line) => {
@@ -1576,6 +1723,8 @@ function exitWhenDrained() {
 // for a session a retiring host closed, before the process exits, and waits
 // at most SUBSCRIBER_FLUSH_MS for a subscriber that does not read.
 function shutdown(code) {
+  if (shuttingDown) return;
+  shuttingDown = true;
   server.close();
   try {
     fs.unlinkSync(listening);
@@ -1598,7 +1747,10 @@ function retiredNotice(tasks) {
 // pid beside the daemon's, until the last one closes. It refuses new sessions.
 async function retire() {
   const socket = `${args.socket.replace(/\.sock$/, '')}.${process.pid}.sock`;
-  const next = net.createServer(serve);
+  const next = net.createServer((client) => {
+    client.ownSocket = true;
+    serve(client);
+  });
   next.on('error', (error) => log(`${error.message}`));
   try {
     fs.unlinkSync(socket);
@@ -1623,6 +1775,7 @@ async function retire() {
   // follows this one on its own socket if it still wants to.
   const following = [...subscribers];
   subscribers.clear();
+  armOwner();
   setImmediate(() => {
     for (const subscriber of following) subscriber.end();
   });
@@ -1650,6 +1803,7 @@ server.listen(args.socket, () => {
   fs.chmodSync(args.socket, 0o600);
   setInterval(() => recheckOrphans().catch(() => {}), ORPHAN_RECHECK_MS).unref();
   writeState();
+  armOwner();
   log(`pid ${process.pid} protocol ${PROTOCOL} version ${args.version} listening on ${args.socket}`);
 });
 process.on('exit', () => {

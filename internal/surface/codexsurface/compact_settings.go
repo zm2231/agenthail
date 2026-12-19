@@ -66,9 +66,12 @@ func (c *Codex) SetCompactSetting(ctx context.Context, sess *surface.Session, ke
 
 // A reload Codex refused is undone before any follower resumes with it.
 func (c *Codex) reloadThread(ctx context.Context, client codexClient, sess *surface.Session, undo func() error) error {
-	if busy, err := c.turnInFlight(ctx, client, sess.ID); err != nil || busy {
-		if err == nil {
+	if err := c.reloadRefused(ctx, client, sess.ID); err != nil {
+		switch {
+		case errors.Is(err, errTurnInFlight):
 			err = errCompactWhileWorking()
+		case errors.Is(err, errGoalActive):
+			err = fmt.Errorf("%w: the thread's %v; change its compact window once the goal is paused or complete", surface.ErrInvalidTurnSetting, err)
 		}
 		if undoErr := undo(); undoErr != nil {
 			err = fmt.Errorf("%w; restoring the previous compact window also failed: %v", err, undoErr)
@@ -76,18 +79,7 @@ func (c *Codex) reloadThread(ctx context.Context, client codexClient, sess *surf
 		return err
 	}
 	release := c.subscriptions.exclusive(sess.ID)
-	var dropped []codexClient
-	for _, follower := range c.subscriptions.clients(sess.ID) {
-		if follower == client {
-			continue
-		}
-		c.subscriptions.remove(sess.ID, follower)
-		if _, err := follower.Request(ctx, "thread/unsubscribe", map[string]any{"threadId": sess.ID}, codexAppServerWait); err != nil {
-			_ = follower.Close()
-			continue
-		}
-		dropped = append(dropped, follower)
-	}
+	dropped := c.dropFollowers(ctx, client, sess.ID)
 	sent, err := c.resumeAlone(ctx, client, sess)
 	var refused *codexRPCError
 	switch {
@@ -99,14 +91,59 @@ func (c *Codex) reloadThread(ctx context.Context, client codexClient, sess *surf
 	default:
 		err = fmt.Errorf("%w; Codex may have taken the new compact window, so it stays set and applies the next time Codex loads this thread", err)
 	}
-	// Restored under the gate, so a follower leaving meanwhile leaves after it is restored.
+	c.restoreFollowers(ctx, dropped, sess.ID)
+	release()
+	return err
+}
+
+// dropFollowers unsubscribes this process's other connections from the
+// thread, since Codex rebuilds a thread only once no connection subscribes
+// it. Call it under the thread's exclusive gate.
+func (c *Codex) dropFollowers(ctx context.Context, client codexClient, threadID string) []codexClient {
+	var dropped []codexClient
+	for _, follower := range c.subscriptions.clients(threadID) {
+		if follower == client {
+			continue
+		}
+		c.subscriptions.remove(threadID, follower)
+		if _, err := follower.Request(ctx, "thread/unsubscribe", map[string]any{"threadId": threadID}, codexAppServerWait); err != nil {
+			_ = follower.Close()
+			continue
+		}
+		dropped = append(dropped, follower)
+	}
+	return dropped
+}
+
+// restoreFollowers runs under the same gate, so a follower leaving meanwhile leaves after it is restored.
+func (c *Codex) restoreFollowers(ctx context.Context, dropped []codexClient, threadID string) {
 	for _, follower := range dropped {
-		if !c.followLoadedThread(ctx, follower, sess.ID) {
+		if !c.followLoadedThread(ctx, follower, threadID) {
 			_ = follower.Close()
 		}
 	}
-	release()
-	return err
+}
+
+var (
+	errTurnInFlight = errors.New("a turn is starting or running")
+	errGoalActive   = errors.New("its goal is active, and Codex starts the goal's next turn on its own")
+)
+
+// reloadRefused says why the thread cannot be reloaded now. A reload aborts
+// a turn that starts during it, so the thread must have no turn starting or
+// running and no active goal.
+func (c *Codex) reloadRefused(ctx context.Context, client codexClient, threadID string) error {
+	if busy, err := c.turnInFlight(ctx, client, threadID); err != nil {
+		return err
+	} else if busy {
+		return errTurnInFlight
+	}
+	if active, err := codexGoalActive(ctx, client, threadID); err != nil {
+		return err
+	} else if active {
+		return errGoalActive
+	}
+	return nil
 }
 
 func errCompactWhileWorking() error {

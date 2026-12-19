@@ -7,7 +7,9 @@ import (
 
 // LimitResumeText is what Agenthail tells a session a usage limit stopped,
 // once the limit resets, to continue the work it was doing.
-const LimitResumeText = "Your usage limit has reset. Continue the work that was interrupted."
+const LimitResumeText = LimitResumeNews + "\nContinue the work that was interrupted."
+
+const LimitResumeNews = "Your usage limit has reset."
 
 // NoticeLimitResume is the kind of the notice that resumes a session after its
 // usage limit resets.
@@ -27,9 +29,11 @@ func LimitResumeNotice() string {
 // origin is Agenthail's; an agent's text is always wrapped.
 const NoticePrefix = "[agenthail] "
 
+const LedgerNoticePrefix = "[intent ledger] "
+
 func IsAgenthailNotice(text string) bool {
 	text = strings.TrimSpace(text)
-	return strings.HasPrefix(text, NoticePrefix) || strings.HasPrefix(text, "[agenthail delivery ")
+	return strings.HasPrefix(text, NoticePrefix) || strings.HasPrefix(text, LedgerNoticePrefix) || strings.HasPrefix(text, "[agenthail delivery ")
 }
 
 const CLIPeerPreamble = "Sent with agenthail send from outside any session; no one reads replies to it.\n\n"
@@ -55,6 +59,21 @@ func NoticeTitle(kind string) string {
 	return "Agenthail notice"
 }
 
+func CLIPeerBody(text string) string {
+	body := strings.TrimSpace(text)
+	body = strings.TrimSpace(strings.TrimPrefix(body, strings.TrimSpace(CLIPeerPreamble)))
+	if marker, rest, ok := strings.Cut(body, ") "); ok && strings.HasPrefix(marker, "(sent ") && strings.HasSuffix(marker, " ago") && !strings.Contains(marker, "\n") {
+		return marker + ") " + CLIPeerBody(rest)
+	}
+	for {
+		rest, tagged := strings.CutPrefix(body, "[agenthail]")
+		if !tagged {
+			return body
+		}
+		body = strings.TrimSpace(rest)
+	}
+}
+
 func CLINotice(text string) (TimelineItem, bool) {
 	body := strings.TrimSpace(text)
 	body = strings.TrimSpace(strings.TrimPrefix(body, strings.TrimSpace(CLIPeerPreamble)))
@@ -62,5 +81,5 @@ func CLINotice(text string) (TimelineItem, bool) {
 	if !ok {
 		return TimelineItem{}, false
 	}
-	return TimelineItem{Kind: "event", Role: "system", Origin: OriginAgenthailNotice, Title: NoticeTitle(kind), Text: notice}, true
+	return TimelineItem{Kind: "event", Role: "system", Origin: OriginAgenthailNotice, Sender: CLIPeerSender, Title: NoticeTitle(kind), Text: notice}, true
 }

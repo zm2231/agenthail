@@ -148,28 +148,40 @@ func (d *Daemon) settleArchiveActivity(rows []dashboardSession, view catalogView
 }
 
 // archiveActivity is why a row archived at archivedAt is active again, empty
-// when it is not. A Claude turn its archive closed can leave the row busy with
-// no process, so only a current row counts as working. A message delivered
-// after the archive counts on its own: its turn can end before any pass sees
-// it, and Claude's session record does not move LastActive. A request opened
-// after the archive counts even on a row that reads as unavailable, so it is
-// never hidden.
+// when it is not. A row counts as working only when its busy status was read
+// from the surface after the archive: the archive stops the run first, and a
+// row read before the stop (a stored projection, a pass that listed before it)
+// still shows the turn the stop ended. A Claude turn its archive closed can
+// leave the row busy with no process, so only a current row counts. A message
+// delivered after the archive counts on its own: its turn can end before any
+// pass sees it, and Claude's session record does not move LastActive. A
+// request opened after the archive counts even on a row that reads as
+// unavailable, so it is never hidden.
 func archiveActivity(row dashboardSession, archivedAt time.Time, queued bool, deliveredAt, askedAt time.Time) string {
+	after := func(at time.Time) bool { return afterArchive(at, archivedAt) }
 	switch {
 	case queued:
 		return "work was queued for it"
-	case deliveredAt.After(archivedAt):
+	case after(deliveredAt):
 		return "a message was delivered to it"
-	case row.WaitingOn != nil && row.WaitingOn.Since.After(archivedAt):
+	case row.WaitingOn != nil && after(row.WaitingOn.Since):
 		return "it is waiting on the person"
-	case row.Status == surface.StatusBusy && row.Current:
+	case row.Status == surface.StatusBusy && row.Current && after(row.StatusReadAt):
 		return "it is working"
-	case askedAt.After(archivedAt):
+	case after(askedAt):
 		return "it asked the person"
-	case row.LastActive.After(archivedAt):
+	case after(row.LastActive):
 		return "it was active after the archive"
 	}
 	return ""
+}
+
+// afterArchive reports whether at falls in a later millisecond than an
+// archive recorded at archivedAt. The registry keeps archive times to the
+// millisecond, so an instant earlier in the archive's own millisecond would
+// otherwise read as after it.
+func afterArchive(at, archivedAt time.Time) bool {
+	return at.Truncate(time.Millisecond).After(archivedAt)
 }
 
 // applyCatalogView sets the row's archive flags and turn from the view.
@@ -257,7 +269,13 @@ type dashboardProject struct {
 	// folder's repository key.
 	MoveRefused *registry.ProjectMoveRefusal `json:"moveRefused,omitempty"`
 	// MCP is "off" when terminal sessions of the project get no Agenthail tools.
-	MCP string `json:"mcp"`
+	MCP            string                 `json:"mcp"`
+	WorktreeBase   string                 `json:"worktreeBase,omitempty"`
+	WorktreePrefix string                 `json:"worktreePrefix,omitempty"`
+	Rules          *dashboardProjectRules `json:"rules,omitempty"`
+	// Accounts is the proxy account each surface's sessions in the project
+	// start on, by surface.
+	Accounts map[string]registry.AccountPin `json:"accounts,omitempty"`
 }
 
 // dashboardProjectCoordinator is one host's coordinator of a project.
@@ -270,6 +288,7 @@ type dashboardProjectCoordinator struct {
 	ChangedBy string                    `json:"changedBy,omitempty"`
 	ChangedAt time.Time                 `json:"changedAt"`
 	Replaced  *dashboardLeadReplacement `json:"replaced,omitempty"`
+	Hears     bool                      `json:"hears,omitempty"`
 }
 
 type dashboardProjectCheckout struct {
@@ -358,7 +377,7 @@ func catalogScopeCounts(rows []dashboardSession) map[string]int {
 // another project, after its repository's origin changed, belongs to no
 // listed project; 'coordinator list' marks it. One whose project was kept
 // apart from that project (keptApart) stays listed as its own.
-func catalogProjects(rows []dashboardSession, unlisted []*projectresolve.CatalogProject, records []registry.ProjectRecord, coordinators []registry.CoordinatorSpec, keptApart map[string]bool, links projectresolve.ProjectLinkSet, archived map[string]time.Time, local dashboardHost, hostRef func(string) dashboardHost, rootHistory func(string) *projectresolve.CatalogHistory) []dashboardProject {
+func catalogProjects(rows []dashboardSession, unlisted []*projectresolve.CatalogProject, records []registry.ProjectRecord, coordinators []registry.CoordinatorSpec, keptApart map[string]bool, links projectresolve.ProjectLinkSet, archived map[string]time.Time, local dashboardHost, hostRef func(string) dashboardHost, rootHistory func(string) *projectresolve.CatalogHistory, hears func(registry.CoordinatorSpec) bool) []dashboardProject {
 	byID := map[string]*dashboardProject{}
 	order := []string{}
 	named := map[string]bool{}
@@ -439,7 +458,7 @@ func catalogProjects(rows []dashboardSession, unlisted []*projectresolve.Catalog
 		if _, listed := byID[links.IdOf(spec.ProjectID)]; listed || localRoots[spec.ProjectRoot] && !keptApart[spec.ProjectID] {
 			continue
 		}
-		found := coordinatorCatalogProject(spec)
+		found := projectresolve.CoordinatorCatalogProject(spec)
 		_, found.Archived = archived[found.LocalID]
 		checkout(entry(found), local, found)
 	}
@@ -452,7 +471,7 @@ func catalogProjects(rows []dashboardSession, unlisted []*projectresolve.Catalog
 		if spec.HostID != "" {
 			host = hostRef(spec.HostID)
 		}
-		project.Coordinators = append(project.Coordinators, dashboardProjectCoordinator{Host: host, Name: spec.Name, Surface: spec.Surface, SessionID: spec.SessionID, ChangedBy: spec.ChangedBy, ChangedAt: spec.ChangedAt})
+		project.Coordinators = append(project.Coordinators, dashboardProjectCoordinator{Host: host, Name: spec.Name, Surface: spec.Surface, SessionID: spec.SessionID, ChangedBy: spec.ChangedBy, ChangedAt: spec.ChangedAt, Hears: hears(spec)})
 	}
 	histories.suggest(byID, order)
 	projects := make([]dashboardProject, 0, len(order))
@@ -490,17 +509,6 @@ func catalogProjects(rows []dashboardSession, unlisted []*projectresolve.Catalog
 	return projects
 }
 
-// coordinatorCatalogProject is the project of this host's coordinator spec
-// when no session or added project names it. Added projects are always
-// listed, so it is a repository's project, rooted at its main checkout.
-func coordinatorCatalogProject(spec registry.CoordinatorSpec) *projectresolve.CatalogProject {
-	found := &projectresolve.CatalogProject{ID: spec.ProjectID, LocalID: projectresolve.CatalogImplicitProjectID(spec.ProjectRoot), DisplayName: projectresolve.CatalogProjectName(spec.ProjectRoot), RootPath: spec.ProjectRoot, Kind: projectresolve.CatalogProjectGit}
-	if found.ID != found.LocalID {
-		found.Key = found.ID
-	}
-	return found
-}
-
 // coordinatorHostRef names a paired host for a mirrored coordinator. A host
 // removed since keeps its id as its name until its rows are dropped.
 func (d *Daemon) coordinatorHostRef(hostID string) dashboardHost {
@@ -527,7 +535,7 @@ func (d *Daemon) requestCatalogDiscovery() {
 	}
 }
 
-func (d *Daemon) doProjectAction(ctx context.Context, _ principal, request projectRequest) (actionResult, error) {
+func (d *Daemon) doProjectAction(ctx context.Context, p principal, request projectRequest) (actionResult, error) {
 	switch request.Action {
 	case "project-add":
 		if request.Join != "" {
@@ -557,7 +565,7 @@ func (d *Daemon) doProjectAction(ctx context.Context, _ principal, request proje
 	case "project-unlink":
 		return d.doProjectUnlink(request)
 	case "project-setting":
-		return d.doProjectSetting(request)
+		return d.doProjectSetting(ctx, p, request)
 	case "project-remove", "project-archive", "project-unarchive", "project-rename":
 	default:
 		return actionResult{}, invalidRequest("unknown project action")
@@ -676,11 +684,15 @@ type projectRequest struct {
 	Survivor    string
 	Setting     string
 	Value       string
+	Surface     string
+	Proxy       string
 	Host        string
 	Join        string
 	JoinKey     string
 	LedgerOwner string
 	Check       bool
+	// SourceSessionID is the session that ran the command, if one did.
+	SourceSessionID string
 }
 
 // localProjectCheckouts lists this host's projects a project id names: the
@@ -715,7 +727,7 @@ func (d *Daemon) localProjectCheckouts(projectID string) ([]registry.ProjectReco
 		return nil, err
 	}
 	for _, spec := range coordinators {
-		found := coordinatorCatalogProject(spec)
+		found := projectresolve.CoordinatorCatalogProject(spec)
 		if found.ID != projectID && found.LocalID != projectID || seen[found.LocalID] || projectRootHeld(records, targets, spec) {
 			continue
 		}
@@ -1115,7 +1127,7 @@ func (d *Daemon) archiveGated(sessionID, projectID string, stop func() (bool, er
 	if err := d.Registry.ArchiveStoppedSession(sessionID, projectID, stopped, time.Now().UTC()); err != nil {
 		return err
 	}
-	go d.closeBrowserTabs(sessionID)
+	d.background.start(func(ctx context.Context) { d.closeBrowserTabs(ctx, sessionID) })
 	d.releaseSimulators(sessionID)
 	return nil
 }
@@ -1217,15 +1229,20 @@ func (d *Daemon) resumeRun(ctx context.Context, session *surface.Session) *runRe
 	return result
 }
 
-// resumable reports whether the session's surface can bring a stopped run
-// back. A Codex thread has nothing to bring back: its next send loads it.
-func (d *Daemon) resumable(session *surface.Session) bool {
+// resumable reports whether unarchiving brings back what stopping the run
+// ended: a process the surface can resume, or a goal the stop paused. An
+// interrupted Codex turn has nothing to bring back: the thread's next send
+// loads it.
+func (d *Daemon) resumable(session *surface.Session, run surface.RunStop) bool {
+	if run.GoalPaused {
+		return true
+	}
 	adapter, err := d.adapters().For(session)
 	if err != nil {
 		return false
 	}
 	_, ok := adapter.(surface.SessionLifecycle)
-	return ok
+	return run.Stopped && ok
 }
 
 func (d *Daemon) resumeStoppedRun(ctx context.Context, session *surface.Session) error {
@@ -1233,17 +1250,20 @@ func (d *Daemon) resumeStoppedRun(ctx context.Context, session *surface.Session)
 	if err != nil {
 		return err
 	}
-	lifecycle, ok := adapter.(surface.SessionLifecycle)
-	if !ok {
-		return fmt.Errorf("%s sessions cannot be resumed", session.Surface)
-	}
 	ctx, cancel := context.WithTimeout(ctx, surfaceOperationTimeout)
 	defer cancel()
-	addressed := *session
-	if _, err := lifecycle.SessionAction(ctx, session, "resume"); err != nil {
-		return err
+	switch adapter := adapter.(type) {
+	case surface.SessionLifecycle:
+		addressed := *session
+		if _, err := adapter.SessionAction(ctx, session, "resume"); err != nil {
+			return err
+		}
+		return d.dispatcher().RegisterReached(&addressed, session)
+	case surface.GoalController:
+		active := surface.GoalStatusActive
+		return d.dispatcher().UpdateGoal(ctx, adapter, session, surface.GoalUpdate{Status: &active})
 	}
-	return d.dispatcher().RegisterReached(&addressed, session)
+	return fmt.Errorf("%s sessions cannot be resumed", session.Surface)
 }
 
 type runStopError struct{ err error }
@@ -1276,7 +1296,7 @@ func (d *Daemon) archiveSessionGated(ctx context.Context, p principal, session *
 		if run, stopErr = d.stopRun(ctx, session); stopErr == nil {
 			d.cancelTaskByParent(p, session.ID)
 		}
-		return run.Stopped && d.resumable(session), stopErr
+		return d.resumable(session, run), stopErr
 	})
 	if stopErr != nil {
 		return run, nil, &runStopError{err: stopErr}
@@ -1308,10 +1328,19 @@ func (d *Daemon) stopRun(ctx context.Context, session *surface.Session) (surface
 	ctx, cancel := context.WithTimeout(ctx, surfaceOperationTimeout)
 	defer cancel()
 	run, err := stopper.StopRun(ctx, session)
-	if err == nil && run.Stopped {
+	if err != nil {
+		return run, err
+	}
+	if run.Stopped {
 		_ = d.Registry.RecordHistory(registry.HistoryEntry{Kind: "session-operation", SessionID: session.ID, Result: "session-archive: stopped its run"})
 	}
-	return run, err
+	if run.GoalPaused {
+		_ = d.Registry.RecordHistory(registry.HistoryEntry{Kind: "session-operation", SessionID: session.ID, Result: "session-archive: paused its goal"})
+	}
+	if run.Leftovers != nil {
+		_ = d.Registry.RecordHistory(registry.HistoryEntry{Kind: "session-operation", SessionID: session.ID, Result: "session-archive: " + run.Leftovers.Summary})
+	}
+	return run, nil
 }
 
 // addProject adds a folder as a project of this host. A folder in a linked

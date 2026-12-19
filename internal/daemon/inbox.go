@@ -23,6 +23,7 @@ type inboxItem struct {
 	SourceSessionID string                        `json:"sourceSessionId"`
 	Source          string                        `json:"source"`
 	Message         string                        `json:"message"`
+	Shown           string                        `json:"shown,omitempty"`
 	Truncated       bool                          `json:"truncated,omitempty"`
 	Status          registry.DeliveryIntentStatus `json:"status"`
 	Evidence        surface.DeliveryEvidence      `json:"evidence"`
@@ -82,6 +83,7 @@ func (d *Daemon) inboxItem(item registry.InboxItem) inboxItem {
 		SourceSessionID: d.publicSessionID(item.SourceSessionID),
 		Source:          d.resolveDisplay(item.SourceSessionID),
 		Message:         item.Message,
+		Shown:           surface.ShownMessage(item.SourceSessionID, item.Message),
 		Truncated:       item.Truncated,
 		Status:          item.Status,
 		Evidence:        item.Evidence,

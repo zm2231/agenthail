@@ -9,7 +9,7 @@ export const lanes = [
 ];
 
 const holderWords = { working: "working", idle: "idle", ended: "ended" };
-const checkWords = { failing: "checks failing", pending: "checks running", passing: "checks pass" };
+const checkWords = { failing: "checks failing", pending: "checks running", passing: "checks pass", optional_failing: "required checks pass, an optional one failed" };
 const reviewWords = { approved: "approved", changes_requested: "changes asked" };
 const endedWords = { merged: "merged", closed: "closed" };
 
@@ -31,7 +31,7 @@ export function prChip(flight) {
   const pr = prs.find((each) => each.state === "open") || prs.at(-1);
   if (!pr) return null;
   const words = endedWords[pr.state] || checkWords[pr.checks] || reviewWords[pr.review] || "";
-  const tone = pr.state === "merged" ? "good" : pr.state === "closed" ? "quiet" : pr.checks === "failing" ? "bad" : pr.checks === "pending" ? "warn" : pr.checks === "passing" ? "good" : "quiet";
+  const tone = pr.state === "merged" ? "good" : pr.state === "closed" ? "quiet" : pr.checks === "failing" ? "bad" : pr.checks === "pending" ? "warn" : pr.checks === "passing" || pr.checks === "optional_failing" ? "good" : "quiet";
   return { text: [prName(pr), words].filter(Boolean).join(" "), tone };
 }
 

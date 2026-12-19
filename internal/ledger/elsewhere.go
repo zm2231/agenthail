@@ -34,11 +34,12 @@ func attachedElsewhere(q querier, projectKey, utteranceID string) (*Elsewhere, e
 	return &e, nil
 }
 
+const attachedElsewhereAllQuery = `SELECT a.project_key, json_extract(a.payload,'$.utteranceId'), COALESCE(json_extract(a.payload,'$.goalId'),'')
+	FROM ledger_events a JOIN ledger_events u ON u.project_key=? AND u.type=? AND u.ref<>'' AND u.ref=json_extract(a.payload,'$.utteranceId')
+	WHERE a.type=? AND a.project_key<>? ORDER BY a.seq`
+
 func attachedElsewhereAll(q querier, projectKey string) (map[string]Elsewhere, error) {
-	rows, err := q.Query(`SELECT a.project_key, json_extract(a.payload,'$.utteranceId'), COALESCE(json_extract(a.payload,'$.goalId'),'')
-		FROM ledger_events a JOIN ledger_events u ON u.project_key=? AND u.type=? AND u.ref=json_extract(a.payload,'$.utteranceId')
-		WHERE a.type=? AND a.project_key<>? ORDER BY a.seq`,
-		projectKey, string(EventUtterance), string(EventAttach), projectKey)
+	rows, err := q.Query(attachedElsewhereAllQuery, projectKey, string(EventUtterance), string(EventAttach), projectKey)
 	if err != nil {
 		return nil, err
 	}

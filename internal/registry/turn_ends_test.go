@@ -1,7 +1,6 @@
 package registry
 
 import (
-	"slices"
 	"testing"
 	"time"
 
@@ -102,29 +101,29 @@ func TestWithoutAStartHookANewTurnIsToldByItsCompletionOrItsRuntimeTurn(t *testi
 	}
 }
 
-func TestAnAnswerRecordedOnAWaitReachesTheTurnThatCarriedItOnMeanwhile(t *testing.T) {
+func TestAWaitRewordedEveryTurnIsCarriedOnUntilItNamesSomeoneElse(t *testing.T) {
 	r := coordinatorRegistry(t, "worker")
 	now := time.Now()
-	wait := TurnEnd{SessionID: "worker", Headline: "Ready", Source: TurnSourceTool, WaitingOn: "Merge the flag table PR", WaitingFor: WaitForLead}
-	for i, reply := range []string{"reply-1", "reply-2", "reply-3"} {
+	for i, step := range []struct{ reply, waitingOn, waitingFor, origin string }{
+		{"reply-1", "the ladder run is done", WaitForLead, "reply-1"},
+		{"reply-2", "the ladder run and its replay are done", WaitForLead, "reply-1"},
+		{"reply-3", "forge is yours", WaitForLead, "reply-1"},
+		{"reply-4", "forge is yours", "boss", "reply-4"},
+	} {
 		at := now.Add(time.Duration(i) * time.Minute)
 		if err := r.OpenTurn("worker", at); err != nil {
 			t.Fatal(err)
 		}
+		wait := TurnEnd{SessionID: "worker", Headline: "Holding", Source: TurnSourceTool, WaitingOn: step.waitingOn, WaitingFor: step.waitingFor}
 		if _, err := r.EndTurn(wait, "", at.Add(time.Second)); err != nil {
 			t.Fatal(err)
 		}
-		if err := r.BindTurnCompletion("worker", reply, time.Time{}, 0); err != nil {
+		if err := r.BindTurnCompletion("worker", step.reply, time.Time{}, 0); err != nil {
 			t.Fatal(err)
 		}
-	}
-	for _, hearer := range []string{"lead", "boss", "lead"} {
-		if err := r.MarkWaitAnswered("worker", "reply-1", hearer); err != nil {
-			t.Fatal(err)
+		end, found, err := r.CompletedTurnEnd("worker", step.reply)
+		if err != nil || !found || end.WaitOrigin != step.origin {
+			t.Fatalf("%s carries the wait of %q, want %q (found=%v err=%v)", step.reply, end.WaitOrigin, step.origin, found, err)
 		}
-	}
-	newest, found, err := r.CompletedTurnEnd("worker", "reply-3")
-	if err != nil || !found || newest.WaitOrigin != "reply-1" || !slices.Equal(newest.WaitAnsweredBy, []string{"lead", "boss"}) || !newest.Repeated() {
-		t.Fatalf("the newest turn carrying the wait = %+v found=%v err=%v", newest, found, err)
 	}
 }

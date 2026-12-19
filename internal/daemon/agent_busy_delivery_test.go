@@ -14,7 +14,7 @@ import (
 	"github.com/zm2231/agenthail/internal/surface"
 )
 
-func TestAnAgentsSendToABusySessionFollowsTheBusyDeliverySetting(t *testing.T) {
+func TestAnAgentsSendToABusySessionFollowsTheBusyDeliverySettingExceptToItsLead(t *testing.T) {
 	pairs := []struct{ name, from, to string }{
 		{"worker to lead", "worker", "boss"},
 		{"peer to peer", "worker", "peer"},
@@ -38,12 +38,12 @@ func TestAnAgentsSendToABusySessionFollowsTheBusyDeliverySetting(t *testing.T) {
 					t.Fatalf("send refused: %v", reply)
 				}
 				labelled := "[from @" + addressOf[pair.from] + "] " + message
-				switch policy {
-				case deliverypolicy.Steer:
+				switch {
+				case policy == deliverypolicy.Steer || pair.to == "boss":
 					if !slices.Contains(fake.steeredAs, labelled) || !strings.HasPrefix(out["detail"].(string), "Steered into ") || r.QueueCount(pair.to) != 0 {
 						t.Fatalf("receipt=%v steered=%q queued=%d, want it steered into the running turn under the sender's name", out, fake.steeredAs, r.QueueCount(pair.to))
 					}
-				case deliverypolicy.Queue:
+				default:
 					if len(fake.steered) != 0 || out["evidence"] != string(surface.EvidenceQueued) || r.QueueCount(pair.to) != 1 {
 						t.Fatalf("receipt=%v steered=%q queued=%d, want it queued for the turn's end", out, fake.steered, r.QueueCount(pair.to))
 					}

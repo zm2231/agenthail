@@ -113,6 +113,10 @@ pub fn tick() {
     RETURN.with_borrow_mut(Return::tick);
 }
 
+pub fn any_focused() -> bool {
+    RETURN.with_borrow(Return::any_focused)
+}
+
 pub fn closed(window: Window) {
     RETURN.with_borrow_mut(|r| r.closed(window));
 }

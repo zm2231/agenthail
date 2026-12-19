@@ -60,7 +60,7 @@ struct QueueTailRows: View {
                 if compact { heading.lineLimit(1).fixedSize() }
                 Button { reading = row } label: {
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(PeerEnvelope(item.message).body.split(separator: "\n").first.map(String.init) ?? "")
+                        Text(PeerEnvelope(item.shownMessage).body.split(separator: "\n").first.map(String.init) ?? "")
                             .font(.subheadline).lineLimit(1).truncationMode(.tail)
                         if !names.isEmpty {
                             Label(names, systemImage: "paperclip").font(.footnote).foregroundStyle(PhonePalette.muted).lineLimit(1)

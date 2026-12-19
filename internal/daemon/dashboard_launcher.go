@@ -75,11 +75,10 @@ func (d *Daemon) doSessionCreate(ctx context.Context, _ principal, request dashb
 		return actionResult{}, err
 	}
 	defer func() { _ = d.Registry.ReleaseAliasReservation(reservation) }()
-	ctx, cancel := context.WithTimeout(ctx, surfaceOperationTimeout)
-	defer cancel()
 	var work *worktree.Plan
 	if isolated {
-		plan, err := d.beginWork(ctx, request, cwd, alias)
+		plan, release, err := d.beginWork(ctx, request, cwd, alias)
+		defer release()
 		if err != nil {
 			return actionResult{}, err
 		}
@@ -89,6 +88,8 @@ func (d *Daemon) doSessionCreate(ctx context.Context, _ principal, request dashb
 		}
 		work, cwd = &plan, plan.Cwd
 	}
+	ctx, cancel := context.WithTimeout(ctx, surfaceOperationTimeout)
+	defer cancel()
 	messageUUID := uuid.NewString()
 	ctx = surface.WithMessageUUID(ctx, messageUUID)
 	ctx = surface.WithSourceSessionID(ctx, surface.SendOptions{SourceSessionID: creator, Author: surface.AuthorPerson}.Sender())
@@ -146,7 +147,10 @@ func (d *Daemon) doSessionCreate(ctx context.Context, _ principal, request dashb
 		if startErr == nil {
 			startErr = errors.New("session starter returned no session")
 		}
-		if work != nil {
+		// A start whose outcome is unknown may have a session running in the
+		// worktree that the create never learned of. Its row stays creating
+		// for the reconcile, which gives the worktree to a session found in it.
+		if work != nil && !surface.IsDeliveryOutcomeUnknown(startErr) {
 			d.abandonWork(*work)
 		}
 		return actionResult{}, d.unstartedSession(request.Message, startErr)

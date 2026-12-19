@@ -77,14 +77,31 @@ func runCodexDaemon(ctx context.Context, home CodexHome, action string) ([]byte,
 }
 
 func (c *Codex) RuntimeStatus(ctx context.Context) surface.RuntimeStatus {
-	install := DetectCodexInstallation(c.home)
 	desktopCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	appServer, desktopErr := c.desktopAppServer(desktopCtx)
 	cancel()
+	status := c.runtimeStatus(ctx, appServer, desktopErr)
+	if desktopErr != nil && c.DesktopStranded() {
+		status.AppServer = &surface.AppServer{Mode: surface.AppServerStranded}
+		status.Notes = append(status.Notes, surface.RuntimeNote{
+			Problem:     surface.RuntimeDesktopUnreachable,
+			Message:     "Codex Desktop is running without an app-server: it was opened with a shared address that did not answer, and it does not try again",
+			Remediation: "quit Codex and open it again",
+		})
+	}
+	return status
+}
+
+func (c *Codex) runtimeStatus(ctx context.Context, appServer *surface.AppServer, desktopErr error) surface.RuntimeStatus {
+	install := DetectCodexInstallation(c.home)
 	if desktopErr == nil {
+		detail := "renderer read path reachable; direct input is verified per target before delivery"
+		if appServer != nil && appServer.Mode == surface.AppServerShared {
+			detail = "Codex Desktop runs on Codex's app-server daemon; Agenthail reaches its conversations over the daemon's socket"
+		}
 		return surface.RuntimeStatus{
 			Name:      "Codex Desktop bridge",
-			Detail:    "renderer read path reachable; direct input is verified per target before delivery",
+			Detail:    detail,
 			Reachable: true,
 			Durable:   true,
 			Backend:   "desktop",
@@ -101,7 +118,8 @@ func (c *Codex) RuntimeStatus(ctx context.Context) surface.RuntimeStatus {
 	if !c.managed {
 		return bridge
 	}
-	desktopExpected := install.Desktop != "" || c.desktopURL != "" && !codexDesktopRunsHere
+	connected := c.desktopConnected()
+	desktopExpected := connected || install.Desktop != "" || c.desktopURL != "" && !codexDesktopRunsHere
 	if install.Daemon == "" {
 		if desktopExpected {
 			return bridge
@@ -138,6 +156,14 @@ func (c *Codex) RuntimeStatus(ctx context.Context) surface.RuntimeStatus {
 		}
 	}
 	if !desktopExpected {
+		return daemon
+	}
+	if daemon.Reachable && connected {
+		daemon.AppServer = &surface.AppServer{Mode: surface.AppServerShared, Transport: "websocket"}
+		daemon.Notes = append(daemon.Notes, surface.RuntimeNote{
+			Message:     "Codex Desktop runs on Codex's app-server daemon through Agenthail's forward, without its debugging port; Agenthail reaches its conversations, but not Desktop's own windows and terminals",
+			Remediation: "for those, quit Codex, then run 'agenthail launch codex'",
+		})
 		return daemon
 	}
 	if daemon.Reachable {

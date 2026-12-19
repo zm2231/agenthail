@@ -7,7 +7,7 @@ import (
 	"github.com/zm2231/agenthail/internal/ledger"
 )
 
-const ledgerDigestUsage = `usage: agenthail ledger digest [--project <key>] [--through <owner position>] [--json]`
+const ledgerDigestUsage = `usage: agenthail ledger digest [--project <project>] [--through <owner position>] [--json]`
 
 func (a *App) ledgerDigest(store *ledger.Store, args []string) error {
 	w, err := parseLedgerWrite(args)
@@ -17,11 +17,9 @@ func (a *App) ledgerDigest(store *ledger.Store, args []string) error {
 	if len(w.positional) > 1 {
 		return fmt.Errorf("%s", ledgerDigestUsage)
 	}
-	key := w.value("--project")
-	if key == "" {
-		if key, err = ledgerProjectKey(a); err != nil {
-			return err
-		}
+	key, err := a.ledgerKey(w.value("--project"))
+	if err != nil {
+		return err
 	}
 	through, err := store.DigestThrough(key)
 	if err != nil {

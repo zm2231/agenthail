@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"context"
+	"fmt"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -13,18 +15,17 @@ import (
 	"github.com/zm2231/agenthail/internal/surface"
 )
 
-// limitMoveLead is how far a stop's own reset must lie ahead for a move to
-// another root to be worth more than waiting for it.
-const limitMoveLead = 15 * time.Minute
+// limitSwitchLead is how far a stop's own reset must lie ahead for a switch
+// to another account to be worth more than waiting for it.
+const limitSwitchLead = 15 * time.Minute
 
-// moveAfterLimitEnabled reads the host's setting; it is on unless turned off.
-func (d *Daemon) moveAfterLimitEnabled() bool {
+func (d *Daemon) switchAfterLimitEnabled() bool {
 	config, err := dashconfig.Load()
 	if err != nil {
-		d.log.Printf("read move after limit setting: %s", err)
+		d.log.Printf("read switch after limit setting: %s", err)
 		return true
 	}
-	return config.MovesAfterLimit()
+	return config.SwitchesAfterLimit()
 }
 
 // proxyView is the host's Claude config roots and the cached accounts of
@@ -37,15 +38,7 @@ type proxyView struct {
 
 func (d *Daemon) readProxyView(now time.Time) proxyView {
 	view := proxyView{roots: d.currentClaudeConfigRoots(), readings: map[string]*usage.ProxyReading{}}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return view
-	}
-	configs, err := surface.ConfiguredProxies(home)
-	if err != nil {
-		return view
-	}
-	for _, config := range configs {
+	for _, config := range d.configuredProxies() {
 		if reading := d.proxyUsage.Cached(config, now); reading != nil && reading.Err == nil {
 			view.readings[config.Name] = reading
 		}
@@ -53,184 +46,151 @@ func (d *Daemon) readProxyView(now time.Time) proxyView {
 	return view
 }
 
-// room reports whether the named proxy would route new work for a session
-// now, by the proxy's own selection: some Claude account it would pick is
-// live and under every ceiling that binds the session's model. An unread or
-// unreadable proxy has no room.
-func (v proxyView) room(name string, fable bool, now time.Time) bool {
-	reading := v.readings[name]
-	if reading == nil {
-		return false
+// rootProxy is the proxy the named or given root runs through, "" for a
+// directly signed-in or unknown one.
+func (v proxyView) rootProxy(choice string) string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
 	}
-	if _, full := proxyacct.Full(reading.Accounts, now, fable); full {
-		return false
+	path, err := surface.ResolveClaudeConfigRoot(home, choice)
+	if err != nil {
+		return ""
 	}
-	_, ok := proxyacct.Pick(reading.Accounts, "claude", now, fable)
-	return ok
-}
-
-// freesAt is when the named proxy, full now, next has an account with room
-// for a session of that model; zero when it has room, is unread, or cannot
-// say.
-func (v proxyView) freesAt(name string, fable bool, now time.Time) time.Time {
-	reading := v.readings[name]
-	if reading == nil {
-		return time.Time{}
-	}
-	if frees, full := proxyacct.Full(reading.Accounts, now, fable); full && frees.After(now) {
-		return frees
-	}
-	return time.Time{}
-}
-
-// proxyRootsBut is the usable roots that run through a proxy, in order, other
-// than from and any root through from's own proxy, which reach the same
-// accounts.
-func (v proxyView) proxyRootsBut(from string) []surface.ClaudeConfigRoot {
-	own, _ := surface.ClaudeConfigRootFor(v.roots, from)
-	var out []surface.ClaudeConfigRoot
-	for _, root := range v.roots {
-		if root.Proxy == "" || root.Error != "" || root.Missing || surface.SameClaudeRoot(root.Root, from) || own.Proxy != "" && root.Proxy == own.Proxy {
-			continue
-		}
-		out = append(out, root)
-	}
-	return out
-}
-
-// rootWithRoom is the first of proxyRootsBut whose proxy has room for a
-// session of that model.
-func (v proxyView) rootWithRoom(from string, fable bool, now time.Time) (surface.ClaudeConfigRoot, bool) {
-	for _, root := range v.proxyRootsBut(from) {
-		if v.room(root.Proxy, fable, now) {
-			return root, true
-		}
-	}
-	return surface.ClaudeConfigRoot{}, false
+	root, _ := surface.ClaudeConfigRootFor(v.roots, path)
+	return root.Proxy
 }
 
 func fableModel(model string) bool {
 	return strings.Contains(strings.ToLower(model), "fable")
 }
 
-// limitSwitchPlan is what limitSwitch may do for a stop: restart it on its
-// own root, at once when settled, else when ownProxy has room; or move it to
-// the first of moveTo whose proxy has room.
-type limitSwitchPlan struct {
-	fable    bool
-	settled  bool
-	ownProxy string
-	moveTo   []surface.ClaudeConfigRoot
+// limitSwitch is the account of a stopped session's own proxy it can go on
+// in: the one that proxy would pick among the rest, when that one has room
+// for the session's model. A session on no proxy has none.
+type limitSwitch struct {
+	session *surface.Session
+	route   accountRoute
+	current accountChoice
+	target  proxyacct.Account
 }
 
-// planLimitSwitch is the switch open to a waiting stop that has not been
-// acted on, before its own reset: a restart when its own root has room (a
-// proxy root counts the proxy's room, a direct root a turn that ended there
-// without an error), else a move to a proxy root with room. A restart on a
-// turn that ended is open to any session, so one the host does not run gets
-// its note; the proxy's room and a move are only for a session the Claude
-// host runs. A move is never for a coordinator, never to a directly
-// signed-in root, and not when the stop's reset is close.
-func (d *Daemon) planLimitSwitch(view proxyView, stop registry.LimitResume, moveEnabled bool, now time.Time) (limitSwitchPlan, bool) {
-	session, err := d.Registry.Session(stop.SessionID)
-	if err != nil {
-		return limitSwitchPlan{}, false
-	}
-	hosted := session.RuntimeKind == surface.RuntimeClaudeHost
-	plan := limitSwitchPlan{fable: fableModel(session.ConfiguredModel)}
-	own, _ := surface.ClaudeConfigRootFor(view.roots, stop.AccountKey)
-	if hosted && own.Proxy != "" {
-		plan.ownProxy = own.Proxy
-		return plan, true
-	}
-	if d.limitResumes.settledAfter(stop.AccountKey, stop.RefusedAt) {
-		plan.settled = true
-		return plan, true
-	}
-	if !hosted || !moveEnabled || !stop.ResetsAt.IsZero() && stop.ResetsAt.Sub(now) < limitMoveLead {
-		return limitSwitchPlan{}, false
-	}
-	if _, lead, err := d.Registry.CoordinatorOfSession(stop.SessionID); err != nil || lead {
-		return limitSwitchPlan{}, false
-	}
-	plan.moveTo = view.proxyRootsBut(stop.AccountKey)
-	return plan, len(plan.moveTo) > 0
-}
-
-func (d *Daemon) limitSwitch(view proxyView, stop registry.LimitResume, moveEnabled bool, now time.Time) (limitRelease, bool) {
-	plan, ok := d.planLimitSwitch(view, stop, moveEnabled, now)
-	switch {
-	case !ok:
-		return limitRelease{}, false
-	case plan.settled:
-		return limitRelease{stop: stop, restart: true}, true
-	case plan.ownProxy != "":
-		return limitRelease{stop: stop, restart: true}, view.room(plan.ownProxy, plan.fable, now)
-	}
-	for _, root := range plan.moveTo {
-		if view.room(root.Proxy, plan.fable, now) {
-			return limitRelease{stop: stop, moveTo: root.Name, moveVia: root.Proxy}, true
-		}
-	}
-	return limitRelease{}, false
-}
-
-// limitResumesAt is when a waiting stop is next acted on: its own reset, or
-// sooner, when a full proxy that limitSwitch would act through frees an
-// account first. A move counts only while the stop's reset is then still far.
-// A stop with no reset is probed on its own schedule, so it shows none.
-func (d *Daemon) limitResumesAt(view proxyView, stop registry.LimitResume, enabled, moveEnabled bool, now time.Time) time.Time {
-	at := stop.ResetsAt
-	if at.IsZero() || !enabled || stop.State != registry.LimitResumeWaiting || stop.Attempts > 0 {
-		return at
-	}
-	plan, ok := d.planLimitSwitch(view, stop, moveEnabled, now)
-	if !ok || plan.settled {
-		return at
-	}
-	if plan.ownProxy != "" {
-		if frees := view.freesAt(plan.ownProxy, plan.fable, now); !frees.IsZero() && frees.Before(at) {
-			at = frees
-		}
-		return at
-	}
-	by := stop.ResetsAt.Add(-limitMoveLead)
-	for _, root := range plan.moveTo {
-		if frees := view.freesAt(root.Proxy, plan.fable, now); !frees.IsZero() && frees.Before(by) && frees.Before(at) {
-			at = frees
-		}
-	}
-	return at
-}
-
-func (d *Daemon) sessionIsFable(sessionID string) bool {
+func (d *Daemon) limitSwitchTarget(view proxyView, sessionID string, now time.Time) (limitSwitch, bool) {
 	session, err := d.Registry.Session(sessionID)
-	return err == nil && fableModel(session.ConfiguredModel)
+	if err != nil {
+		return limitSwitch{}, false
+	}
+	route := d.sessionAccountRoute(session)
+	if !route.routed() {
+		return limitSwitch{}, false
+	}
+	current, err := d.sessionAccount(session, route)
+	if err != nil {
+		return limitSwitch{}, false
+	}
+	reading := view.readings[route.Proxy.Name]
+	if reading == nil {
+		return limitSwitch{}, false
+	}
+	var others []proxyacct.Account
+	for _, account := range reading.Accounts {
+		if account.Provider == route.Provider && (current.Pin == nil || account.ID != current.Pin.Account) {
+			others = append(others, account)
+		}
+	}
+	fable := fableModel(session.ConfiguredModel)
+	if _, full := proxyacct.Full(others, now, fable); full {
+		return limitSwitch{}, false
+	}
+	target, ok := proxyacct.Pick(others, route.Provider, now, fable)
+	return limitSwitch{session: session, route: route, current: current, target: target}, ok
 }
 
-// moveLimitedSession moves a waiting session to a proxy root with room, in
-// the background so a slow move holds up no other stop; the move resumes it
-// there. A move that fails counts as the stop's attempt, so the stop then
-// waits for its own reset. It reports whether it acted.
-func (d *Daemon) moveLimitedSession(release limitRelease, now time.Time) bool {
-	stop, root := release.stop, release.moveTo
-	claimed, _ := d.claimLimitMove(stop.SessionID, stop.TurnID)
-	if !claimed {
-		return false
+// switchStoppedSessions pins each waiting session on a named account, its own
+// or its project's, to another account of the same proxy with room, once per
+// stop. A session on the proxy's own pick is left to the proxy, and its config
+// root never changes.
+func (d *Daemon) switchStoppedSessions(now time.Time) {
+	stops, err := d.Registry.LimitResumes()
+	if err != nil {
+		d.log.Printf("read usage-limit stops: %s", err)
+		return
 	}
-	d.log.Printf("move %s from %s to %s: its usage limit stopped it and the %s proxy has room", d.resolveDisplay(stop.SessionID), stop.AccountKey, root, release.moveVia)
+	var view *proxyView
+	for _, stop := range stops {
+		if stop.State != registry.LimitResumeWaiting || stop.Attempts > 0 || !stop.ResetsAt.IsZero() && stop.ResetsAt.Sub(now) < limitSwitchLead {
+			continue
+		}
+		if view == nil {
+			read := d.readProxyView(now)
+			view = &read
+		}
+		target, ok := d.limitSwitchTarget(*view, stop.SessionID, now)
+		if !ok || target.current.Pin == nil || target.session.RuntimeKind != surface.RuntimeClaudeHost {
+			continue
+		}
+		d.switchLimitedSession(stop, target.target, now)
+	}
+}
+
+// switchLimitedSession runs in the background so a slow proxy holds up no
+// other stop. A switch that fails counts as the stop's attempt.
+func (d *Daemon) switchLimitedSession(stop registry.LimitResume, target proxyacct.Account, now time.Time) {
+	claimed, _ := d.claimLimitSwitch(stop.SessionID, stop.TurnID)
+	if !claimed {
+		return
+	}
+	d.log.Printf("switch %s to %s: its usage limit stopped it and that account has room", d.resolveDisplay(stop.SessionID), target.Label)
 	started := d.background.start(func(ctx context.Context) {
-		defer d.unclaimLimitMove(stop.SessionID)
-		if _, err := d.moveSessionToRoot(ctx, sessionMoveRequest{SessionID: stop.SessionID, Root: root}); err != nil {
-			d.log.Printf("move %s after its usage limit: %s", d.resolveDisplay(stop.SessionID), err)
+		defer d.unclaimLimitSwitch(stop.SessionID)
+		if _, err := d.switchStoppedSession(ctx, stop.SessionID, target.ID); err != nil {
+			d.log.Printf("switch %s after its usage limit: %s", d.resolveDisplay(stop.SessionID), err)
 			if _, err := d.Registry.CountLimitAttempt(stop.SessionID, stop.TurnID, now); err != nil {
-				d.log.Printf("count the move of %s: %s", d.resolveDisplay(stop.SessionID), err)
+				d.log.Printf("count the switch of %s: %s", d.resolveDisplay(stop.SessionID), err)
 			}
-			d.limitResumeChanged(stop.SessionID)
+			d.limitStopChanged(stop.SessionID)
 		}
 	})
 	if !started {
-		d.unclaimLimitMove(stop.SessionID)
+		d.unclaimLimitSwitch(stop.SessionID)
 	}
-	return started
+}
+
+func (d *Daemon) switchStoppedSession(ctx context.Context, sessionID, account string) (actionResult, error) {
+	session, err := d.Registry.Session(sessionID)
+	if err != nil {
+		return actionResult{}, actionFailed(http.StatusNotFound, "not_found", "session not found")
+	}
+	result, err := d.doSessionAccount(ctx, session, account)
+	if err != nil {
+		return result, err
+	}
+	d.releaseMovedLimitStop(sessionID)
+	return result, nil
+}
+
+// doLimitSwitch is the usage-limit card's switch: to the offered account, or
+// the one named.
+func (d *Daemon) doLimitSwitch(ctx context.Context, sessionID, account string) (actionResult, error) {
+	claimed, switching := d.claimLimitSwitch(sessionID, "")
+	if switching {
+		return actionResult{}, actionFailed(http.StatusConflict, "switch_busy", "this session is already switching to another account")
+	}
+	if !claimed {
+		return actionResult{}, actionFailed(http.StatusConflict, "switch_refused", "this session is not waiting on a usage limit")
+	}
+	defer d.unclaimLimitSwitch(sessionID)
+	if account == "" {
+		now := time.Now()
+		if offer := d.cachedLimitSwitchOffers(d.readProxyView(now), now)[sessionID]; offer != nil {
+			account = offer.Account
+		}
+	}
+	if account == "" {
+		return actionResult{}, actionFailed(http.StatusConflict, "switch_refused", "no other account of this session's proxy has room for it now")
+	}
+	if account == "auto" {
+		return actionResult{}, invalidRequest(fmt.Sprintf("a usage-limit switch names an account, not %q", account))
+	}
+	return d.switchStoppedSession(context.WithoutCancel(ctx), sessionID, account)
 }

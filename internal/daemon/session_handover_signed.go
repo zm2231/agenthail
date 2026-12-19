@@ -88,8 +88,8 @@ func (d *Daemon) apiSessionHandoverHandler(w http.ResponseWriter, r *http.Reques
 	}
 }
 
-func (d *Daemon) claimSignedHandover(host *pairedHost, sessionID string) {
-	ctx, cancel := context.WithTimeout(context.Background(), handoverFetchTimeout)
+func (d *Daemon) claimSignedHandover(ctx context.Context, host *pairedHost, sessionID string) {
+	ctx, cancel := context.WithTimeout(ctx, handoverFetchTimeout)
 	defer cancel()
 	var served servedHandovers
 	if err := host.client.GetJSON(ctx, "/api/v1/session-handover", url.Values{"sessionId": []string{sessionID}}, &served); err != nil {

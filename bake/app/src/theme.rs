@@ -1,7 +1,7 @@
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 
 use rune::{Color, Spring, TextStyle, oklch};
-use rune_kit::{Kit, KitEnv, KitTheme};
+use rune_kit::KitTheme;
 
 pub const META: TextStyle = TextStyle::new(12.0, 450.0);
 pub const META_BOLD: TextStyle = TextStyle::new(12.0, 600.0);
@@ -16,6 +16,7 @@ pub const SPRING: Spring = Spring::new(0.32, 0.08);
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Paint {
     pub dark: bool,
+    pub increased: bool,
     pub text: Color,
     pub muted: Color,
     pub faint: Color,
@@ -40,6 +41,7 @@ impl Paint {
     pub fn dark() -> Paint {
         Paint {
             dark: true,
+            increased: false,
             text: oklch(0.96, 0.004, 270.0),
             muted: oklch(0.74, 0.012, 270.0),
             faint: oklch(0.58, 0.012, 270.0),
@@ -61,14 +63,20 @@ impl Paint {
         }
     }
 
+    #[cfg(test)]
     pub fn light() -> Paint {
+        Paint::plain_light().map(crate::cream::cream)
+    }
+
+    pub fn plain_light() -> Paint {
         Paint {
             dark: false,
+            increased: false,
             text: oklch(0.22, 0.006, 265.0),
             muted: oklch(0.45, 0.012, 270.0),
             faint: oklch(0.55, 0.012, 270.0),
             card: Color::WHITE,
-            card_deep: oklch(0.965, 0.004, 265.0),
+            card_deep: oklch(0.985, 0.0, 0.0),
             raised: oklch(0.94, 0.005, 265.0),
             line: Color::BLACK.alpha(0.09),
             wash: Color::BLACK.alpha(0.045),
@@ -84,13 +92,29 @@ impl Paint {
             blur: 0.0,
         }
     }
-}
 
-fn first_chrome(env: &KitEnv) -> Kit {
-    let mut k = rune_theme_opencode::kit(&env.dark(true));
-    k.c.bg_deep = Color::TRANSPARENT;
-    k.c.border_muted = Color::WHITE.alpha(0.09);
-    k
+    pub fn map(self, f: impl Fn(Color) -> Color) -> Paint {
+        Paint {
+            text: f(self.text),
+            muted: f(self.muted),
+            faint: f(self.faint),
+            card: f(self.card),
+            card_deep: f(self.card_deep),
+            raised: f(self.raised),
+            line: f(self.line),
+            wash: f(self.wash),
+            accent: f(self.accent),
+            accent_deep: f(self.accent_deep),
+            attention: f(self.attention),
+            done: f(self.done),
+            failed: f(self.failed),
+            glass_tint: f(self.glass_tint),
+            ground: f(self.ground),
+            pane: f(self.pane),
+            border: f(self.border),
+            ..self
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -99,26 +123,14 @@ pub struct Themes {
     pub chrome: KitTheme,
 }
 
-impl Themes {
-    fn first() -> Themes {
-        Themes { main: KitTheme::new(|env| if env.increased_contrast { Kit::neutral(true).increased_contrast() } else { Kit::neutral(true) }), chrome: KitTheme::new(first_chrome) }
-    }
-}
-
 thread_local! {
     static PAINT: Cell<Paint> = Cell::new(Paint::dark());
     static PAINT_KEY: Cell<u64> = Cell::new(key_of(&Paint::dark()));
-    static THEMES: RefCell<Option<Themes>> = const { RefCell::new(None) };
 }
 
-pub fn set(paint: Paint, themes: Themes) {
+pub fn set(paint: Paint) {
     PAINT_KEY.set(key_of(&paint));
     PAINT.set(paint);
-    THEMES.set(Some(themes));
-}
-
-pub fn themes() -> Themes {
-    THEMES.with_borrow_mut(|t| t.get_or_insert_with(Themes::first).clone())
 }
 
 pub fn paint() -> Paint {
@@ -198,8 +210,13 @@ fn key_of(p: &Paint) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     (p.dark, p.text, p.muted, p.faint, p.card, p.card_deep, p.raised, p.line, p.wash, p.accent, p.accent_deep, p.attention).hash(&mut h);
-    (p.done, p.failed, p.glass_tint, p.ground, p.pane, p.border, p.blur.to_bits()).hash(&mut h);
+    (p.increased, p.done, p.failed, p.glass_tint, p.ground, p.pane, p.border, p.blur.to_bits()).hash(&mut h);
     h.finish()
+}
+
+pub fn outline() -> Color {
+    let p = paint();
+    if p.dark { p.line } else { crate::cream::cream(oklch(0.6, 0.004, 265.0)) }
 }
 
 pub fn on_accent() -> Color {

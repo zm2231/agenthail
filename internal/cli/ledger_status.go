@@ -22,7 +22,7 @@ func (a *App) ledgerStatus(store *ledger.Store, args []string) error {
 	if len(w.positional) == 2 {
 		selector = w.positional[1]
 	}
-	session, err := a.callerOrCLI(context.Background(), selector)
+	session, err := a.callerID(context.Background(), selector)
 	if err != nil {
 		return err
 	}

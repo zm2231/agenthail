@@ -28,6 +28,7 @@ type fixtureProvider struct {
 	requests     []string
 	params       []map[string]any
 	err          error
+	failMethod   map[string]error
 	createErr    error
 	pending      []Batch
 	consumed     time.Time
@@ -63,6 +64,7 @@ type targetFixture struct {
 	perTurn         bool
 	quiet           bool
 	movesTo         string
+	alias           string
 	turns           int
 	replies         map[string]chan string
 	session         surface.Session
@@ -120,6 +122,9 @@ func (f *targetFixture) Send(ctx context.Context, session *surface.Session, mess
 	}
 	f.mu.Lock()
 	f.sent = append(f.sent, message)
+	f.mu.Unlock()
+	_ = f.gate.wait(context.WithoutCancel(ctx), "Sent")
+	f.mu.Lock()
 	if f.movesTo != "" {
 		session.ID = f.movesTo
 	}
@@ -339,6 +344,9 @@ func (p *fixtureProvider) Request(ctx context.Context, _ *surface.Session, metho
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if err := p.failMethod[method]; err != nil {
+		return err
+	}
 	p.requests = append(p.requests, method)
 	p.params = append(p.params, params)
 	return p.err
@@ -522,7 +530,7 @@ func newFixture(t *testing.T, options fixtureOptions) *voiceFixture {
 			if err != nil {
 				return nil, err
 			}
-			return &Target{Session: resolved, Adapter: target}, nil
+			return &Target{Session: resolved, Adapter: target, Alias: target.alias}, nil
 		}
 	}
 	manual := clock{
@@ -653,8 +661,47 @@ func targetSelected(t *testing.T, target *targetFixture) *voiceFixture {
 	return f
 }
 
-func hasEventWith(v State, method, key, value string) bool {
-	for _, event := range v.Events {
+func delegation(sequence int64) Event {
+	return Event{Sequence: sequence, Method: "thread/realtime/itemAdded", Params: map[string]any{"item": map[string]any{"type": "handoff_request", "handoff_id": fmt.Sprint("handoff-", sequence), "input_transcript": "deliver"}}}
+}
+
+// events is every event the current call logged. It never takes s.mu, which
+// a test may hold, and waits briefly for the file to reach the published
+// logSeq, since log writes run after s.mu is released.
+func (f *voiceFixture) events() []Event {
+	f.t.Helper()
+	s := f.service
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		published := s.published.Load().state
+		attemptID, want := published.AttemptID, published.LogSeq
+		var events []Event
+		var last int64
+		for after := int64(0); ; {
+			page, err := s.Log(attemptID, after, 0)
+			if err != nil && time.Now().Before(deadline) {
+				break
+			}
+			if err != nil {
+				f.t.Fatalf("read the call log: %v", err)
+			}
+			for _, entry := range page.Entries {
+				events = append(events, entry.Event)
+				after, last = entry.Seq, entry.Seq
+			}
+			if len(page.Entries) == 0 {
+				break
+			}
+		}
+		if last >= want || time.Now().After(deadline) {
+			return events
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func hasEventWith(events []Event, method, key, value string) bool {
+	for _, event := range events {
 		if event.Method == method && event.Params[key] == value {
 			return true
 		}
@@ -662,8 +709,8 @@ func hasEventWith(v State, method, key, value string) bool {
 	return false
 }
 
-func hasEvent(v State, method string) bool {
-	for _, event := range v.Events {
+func hasEvent(events []Event, method string) bool {
+	for _, event := range events {
 		if event.Method == method {
 			return true
 		}
@@ -683,6 +730,7 @@ func TestPersistentOperatorLoadsLiteralSkillWithoutStartingTurn(t *testing.T) {
 		t.Fatal("operator did not receive its instructions")
 	}
 	reopened := New(f.path, p, nil)
+	t.Cleanup(reopened.Close)
 	if v, err := reopened.Apply(context.Background(), "phone", Action{Action: "prepare"}); err != nil || v.Session.ID != "operator" || p.creates != 1 {
 		t.Fatalf("resume v=%+v err=%v creates=%d", v, err, p.creates)
 	}
@@ -701,21 +749,22 @@ func TestNewOperatorCreatesDistinctPersistentThreadAndRetainsOldThread(t *testin
 	connectFixture(t, f)
 	hangUp(t, f)
 	first := f.View()
-	if len(first.Events) == 0 {
+	if len(f.events()) == 0 {
 		t.Fatal("call left no conversation events to clear")
 	}
 	second := apply(t, f, Action{Action: "new"})
 	if first.Session.ID == second.Session.ID || second.Session.ID != "operator-2" || f.provider.creates != 2 {
 		t.Fatalf("new operator was not distinct: first=%+v second=%+v creates=%d", first.Session, second.Session, f.provider.creates)
 	}
-	if len(second.Events) != 0 || second.Phase != "ready" {
+	if calls, err := f.service.Calls(); err != nil || len(calls) != 0 || second.Phase != "ready" || second.LogSeq != 0 {
 		t.Fatalf("new operator inherited prior conversation state: %+v", second)
 	}
 	if !reflect.DeepEqual(registered, []string{"operator", "operator-2"}) {
 		t.Fatalf("old and new operators were not both registered: %v", registered)
 	}
 	reopened := New(f.path, f.provider, nil)
-	if got := reopened.View("phone"); got.Session == nil || got.Session.ID != "operator-2" || len(got.Events) != 0 {
+	t.Cleanup(reopened.Close)
+	if got := reopened.View("phone"); got.Session == nil || got.Session.ID != "operator-2" || got.LogSeq != 0 {
 		t.Fatalf("new operator identity was not durable: %+v", got)
 	}
 }
@@ -787,6 +836,7 @@ func TestUnknownStartupIsNotReplayed(t *testing.T) {
 		t.Fatal("late acceptance did not reconcile")
 	}
 	reopened := New(f.path, p, nil)
+	t.Cleanup(reopened.Close)
 	if reopened.View("phone").Phase != "unknown" || reopened.View("phone").SDP != "" {
 		t.Fatal("restart pretended to retain a physical audio connection")
 	}
@@ -884,8 +934,8 @@ func TestDelegationEmptyButCompletedTurnIsNotFailure(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("tool-only delegation did not finish")
 	}
-	if v := f.View(); hasEvent(v, "voice/delegation/failed") {
-		t.Fatalf("completed tool-only turn surfaced a delegation failure: %+v", v.Events)
+	if hasEvent(f.events(), "voice/delegation/failed") {
+		t.Fatalf("completed tool-only turn surfaced a delegation failure: %+v", f.events())
 	}
 	if spoken := f.provider.spoken(); len(spoken) != 0 {
 		t.Fatalf("empty turn handed text to realtime audio: %q", spoken)
@@ -918,7 +968,7 @@ func TestDirectDelegationFailsOnCancelledTerminal(t *testing.T) {
 	}
 	f := targetSelected(t, target)
 	apply(t, f, Action{Action: "text", AttemptID: "call-a", MessageID: "voice-request-a", Text: "Run the task"})
-	testkit.Eventually(t, "delegation failure", 5*time.Second, func() bool { return hasEvent(f.View(), "voice/delegation/failed") })
+	testkit.Eventually(t, "delegation failure", 5*time.Second, func() bool { return hasEvent(f.events(), "voice/delegation/failed") })
 }
 
 func TestADirectTurnRefusedByTheAPIFailsTheDelegationWithTheRefusal(t *testing.T) {
@@ -930,7 +980,7 @@ func TestADirectTurnRefusedByTheAPIFailsTheDelegationWithTheRefusal(t *testing.T
 	f := targetSelected(t, target)
 	apply(t, f, Action{Action: "text", AttemptID: "call-a", MessageID: "voice-request-a", Text: "Run the task"})
 	testkit.Eventually(t, "the refused delegation to fail", 5*time.Second, func() bool {
-		for _, event := range f.View().Events {
+		for _, event := range f.events() {
 			if event.Method == "voice/delegation/failed" && strings.Contains(fmt.Sprint(event.Params["error"]), "out of usage") {
 				return true
 			}
@@ -946,7 +996,7 @@ func TestDelegationToClaudePeerDeliversAndSaysItCannotFollowTheReply(t *testing.
 	if err != nil || !reflect.DeepEqual(target.sent, []string{"Do work"}) {
 		t.Fatalf("err=%v sends=%v", err, target.sent)
 	}
-	if !strings.Contains(state.Message, "cannot follow this session's reply") || !hasEvent(state, "voice/delegation/held") || hasEvent(state, "voice/delegation/dispatched") {
+	if !strings.Contains(state.Message, "cannot follow this session's reply") || !hasEvent(f.events(), "voice/delegation/held") || hasEvent(f.events(), "voice/delegation/dispatched") {
 		t.Fatalf("state=%+v", state)
 	}
 }
@@ -955,8 +1005,8 @@ func TestSpokenTranscriptDelegatesToSelectedTargetOnce(t *testing.T) {
 	target := &targetFixture{session: surface.Session{ID: "target-a", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop, Name: "Disposable Codex", Transport: "desktop"}}
 	f := targetSelected(t, target)
 	spoken := Event{Sequence: 27, Method: "thread/realtime/transcript/done", Params: map[string]any{"role": "user", "text": "Inspect this session"}}
-	f.observe(spoken)
-	f.observe(spoken)
+	f.observe(spoken, delegation(28))
+	f.observe(spoken, delegation(29))
 	testkit.Eventually(t, "the spoken request", 5*time.Second, func() bool { return len(target.sends()) > 0 })
 	f.service.Close()
 	if sends := target.sends(); !reflect.DeepEqual(sends, []string{"Inspect this session"}) {
@@ -967,7 +1017,7 @@ func TestSpokenTranscriptDelegatesToSelectedTargetOnce(t *testing.T) {
 func TestCloseStopsADelegationWatchBeforeReturning(t *testing.T) {
 	target := &targetFixture{session: surface.Session{ID: "target-a", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop, Name: "Disposable Codex", Transport: "desktop"}, streaming: make(chan struct{})}
 	f := targetSelected(t, target)
-	f.observe(Event{Sequence: 27, Method: "thread/realtime/transcript/done", Params: map[string]any{"role": "user", "text": "Inspect this session"}})
+	f.observe(Event{Sequence: 27, Method: "thread/realtime/transcript/done", Params: map[string]any{"role": "user", "text": "Inspect this session"}}, delegation(28))
 	select {
 	case <-target.streaming:
 	case <-time.After(2 * time.Second):
@@ -1047,7 +1097,7 @@ func TestSpeechWaitingOnTheOperatorLeavesViewAndActionsResponsive(t *testing.T) 
 		t.Fatal("a hangup waited on speech the operator had not accepted")
 	}
 	f.service.Close()
-	if v := f.View(); hasEvent(v, "voice/delegation/final") || hasEvent(v, "voice/delegation/final-failed") || v.Phase == "connected" {
+	if v := f.View(); hasEvent(f.events(), "voice/delegation/final") || hasEvent(f.events(), "voice/delegation/final-failed") || v.Phase == "connected" {
 		t.Fatalf("speech the hangup cancelled was recorded: %+v", v)
 	}
 }
@@ -1110,24 +1160,42 @@ func TestDynamicVoiceToolsTransferAndReturnThroughSharedState(t *testing.T) {
 func TestTargetInterruptRequiresConfirmedSelectedTurn(t *testing.T) {
 	target := &targetFixture{session: surface.Session{ID: "target-a", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop, Name: "Build session", Transport: "desktop"}, capabilities: surface.Capabilities{Send: true, Stream: true, Interrupt: true}, observation: &surface.TurnObservation{Status: surface.StatusBusy, ActiveTurnID: "turn-a"}, activeTurnID: "turn-a"}
 	f := targetSelected(t, target)
-	apply(t, f, Action{Action: "target-interrupt", AttemptID: "call-a"})
-	if v := f.View(); target.interrupts != 1 || target.interruptTurnID != "turn-a" || !hasEventWith(v, "voice/target/interrupt", "turnId", "turn-a") {
+	route := f.View().RouteMove
+	apply(t, f, Action{Action: "target-interrupt", AttemptID: "call-a", TargetID: "target-a", RouteMove: &route})
+	if v := f.View(); target.interrupts != 1 || target.interruptTurnID != "turn-a" || !hasEventWith(f.events(), "voice/target/interrupt", "turnId", "turn-a") {
 		t.Fatalf("interrupts=%d state=%+v", target.interrupts, v)
 	}
 	target.observation = &surface.TurnObservation{Status: surface.StatusBusy}
-	if _, err := f.Apply(Action{Action: "target-interrupt", AttemptID: "call-a"}); err == nil || target.interrupts != 1 {
+	if _, err := f.Apply(Action{Action: "target-interrupt", AttemptID: "call-a", TargetID: "target-a", RouteMove: &route}); err == nil || target.interrupts != 1 {
 		t.Fatalf("unconfirmed target was interrupted: err=%v interrupts=%d", err, target.interrupts)
 	}
 	target.observation = &surface.TurnObservation{Status: surface.StatusBusy, ActiveTurnID: "turn-b"}
 	target.capabilities = surface.Capabilities{Send: true, Stream: true}
-	if _, err := f.Apply(Action{Action: "target-interrupt", AttemptID: "call-a"}); err == nil || target.interrupts != 1 {
+	if _, err := f.Apply(Action{Action: "target-interrupt", AttemptID: "call-a", TargetID: "target-a", RouteMove: &route}); err == nil || target.interrupts != 1 {
 		t.Fatalf("unsupported target was interrupted: err=%v interrupts=%d", err, target.interrupts)
 	}
 	target.capabilities = surface.Capabilities{Send: true, Stream: true, Interrupt: true}
 	target.observation = &surface.TurnObservation{Status: surface.StatusBusy, ActiveTurnID: "turn-a"}
 	target.activeTurnID = "turn-b"
-	if _, err := f.Apply(Action{Action: "target-interrupt", AttemptID: "call-a"}); err == nil || target.interrupts != 1 {
+	if _, err := f.Apply(Action{Action: "target-interrupt", AttemptID: "call-a", TargetID: "target-a", RouteMove: &route}); err == nil || target.interrupts != 1 {
 		t.Fatalf("replacement turn was interrupted: err=%v interrupts=%d", err, target.interrupts)
+	}
+}
+
+func TestTargetInterruptOnlyStopsTheSessionItWasConfirmedFor(t *testing.T) {
+	target := &targetFixture{session: surface.Session{ID: "target-a", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop, Name: "Build session", Transport: "desktop"}, capabilities: surface.Capabilities{Send: true, Stream: true, Interrupt: true}, observation: &surface.TurnObservation{Status: surface.StatusBusy, ActiveTurnID: "turn-a"}, activeTurnID: "turn-a"}
+	f := targetSelected(t, target)
+	route := f.View().RouteMove
+	stale := route - 1
+	for _, stop := range []Action{{AttemptID: "call-a", TargetID: "target-b", RouteMove: &route}, {AttemptID: "call-a", RouteMove: &route}, {AttemptID: "call-a", TargetID: "target-a"}, {AttemptID: "call-a", TargetID: "target-a", RouteMove: &stale}, {AttemptID: "call-earlier", TargetID: "target-a", RouteMove: &route}} {
+		stop.Action = "target-interrupt"
+		if _, err := f.Apply(stop); err == nil || target.interrupts != 0 {
+			t.Fatalf("a stop confirmed for %+v interrupted target-a: err=%v interrupts=%d", stop, err, target.interrupts)
+		}
+	}
+	apply(t, f, Action{Action: "target-interrupt", AttemptID: "call-a", TargetID: "target-a", RouteMove: &route})
+	if target.interrupts != 1 {
+		t.Fatalf("interrupts=%d", target.interrupts)
 	}
 }
 
@@ -1146,6 +1214,7 @@ func TestCorruptStateFailsClosedAndUnknownCreateDoesNotDuplicate(t *testing.T) {
 		t.Fatal(err)
 	}
 	broken := New(f.path, p, nil)
+	t.Cleanup(broken.Close)
 	if broken.View("phone").Phase != "blocked" {
 		t.Fatal("corrupt identity was silently replaced")
 	}
@@ -1169,15 +1238,15 @@ func TestRealtimeSettingsUseAudioOnlyTargetUpdatesAndNoCredentials(t *testing.T)
 		}
 	}
 	initial := p["initialItems"].([]map[string]any)
-	if text, _ := initial[0]["text"].(string); len(initial) != 1 || initial[0]["role"] != "developer" || !strings.Contains(text, "must be handed to the operator thread. Never answer one yourself") || !strings.Contains(text, "You have no tools") || strings.Contains(text, "directly with the user") {
-		t.Fatalf("an orchestrator call must tell the realtime model to hand every request to the operator thread: %v", initial)
+	if text, _ := initial[0]["text"].(string); len(initial) != 1 || initial[0]["role"] != "developer" || !strings.Contains(text, "must be delegated. Never answer one yourself") || !strings.Contains(text, "you have no tools") || strings.Contains(text, "directly with the user") {
+		t.Fatalf("an orchestrator call must tell the realtime model to delegate every request: %v", initial)
 	}
 	if _, ok := p["prompt"]; ok || p["includeStartupContext"] != true {
 		t.Fatalf("an orchestrator call replaced Codex's realtime prompt: %v", p)
 	}
 	bound := StartParams("operator", "call", "offer", true, "")
 	prompt, _ := bound["prompt"].(string)
-	if !strings.Contains(prompt, "never do the work, hand it to anyone else") || bound["includeStartupContext"] != false || bound["initialItems"] != nil {
+	if !strings.Contains(prompt, "never answer it or make up its outcome") || bound["includeStartupContext"] != false || bound["initialItems"] != nil {
 		t.Fatalf("a session-bound call must replace Codex's delegating prompt: %v", bound)
 	}
 }
@@ -1186,8 +1255,8 @@ func TestDelegationHoldsWhenTargetDoesNotProvideAnAuthoritativeTurnID(t *testing
 	target := &targetFixture{session: surface.Session{ID: "target-a", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop, Name: "Codex", Transport: "desktop"}, turnID: "target-a", quiet: true}
 	f := targetSelected(t, target)
 	apply(t, f, Action{Action: "delegate", AttemptID: "call-a", MessageID: "voice-request-a", Text: "Inspect the target"})
-	if v := f.View(); !hasEventWith(v, "voice/delegation/held", "turnId", "target-a") || hasEvent(v, "voice/delegation/dispatched") {
-		t.Fatalf("uncorrelated receipt was not held: %+v", v.Events)
+	if !hasEventWith(f.events(), "voice/delegation/held", "turnId", "target-a") || hasEvent(f.events(), "voice/delegation/dispatched") {
+		t.Fatalf("uncorrelated receipt was not held: %+v", f.events())
 	}
 	if spoken := f.provider.spoken(); len(spoken) != 0 {
 		t.Fatalf("held delegation spoke: %q", spoken)
@@ -1308,7 +1377,7 @@ func TestAnUnconfirmedHangupAfterAPhoneDisconnectGivesUpAndReleasesTheCall(t *te
 	}
 	f.advance(21 * time.Second)
 	f.tick()
-	if got := f.View(); got.Phase != "unknown" || !strings.Contains(got.Message, "did not confirm") {
+	if got := f.View(); got.Phase != "unknown" || !strings.Contains(got.Message, "did not confirm") || !strings.Contains(got.Message, "orchestrator conversation") || strings.Contains(got.Message, "operator") {
 		t.Fatalf("view=%+v", got)
 	}
 	waitForRelease(t, p, "operator")
@@ -1353,7 +1422,7 @@ func TestSDPRequiresMatchingStartAndEventLossPreventsReattachment(t *testing.T) 
 		t.Fatal("accepted an unbound SDP")
 	}
 	f.loseEvents(Event{Method: "thread/realtime/started", Params: map[string]any{"realtimeSessionId": "call-a"}}, Event{Method: "thread/realtime/sdp", Params: map[string]any{"sdp": "v=0 untrusted"}})
-	if v := f.View(); v.Phase != "unknown" || v.SDP != "" || !v.Truncated {
+	if v := f.View(); v.Phase != "unknown" || v.SDP != "" || !hasEvent(f.events(), callLogGap) {
 		t.Fatalf("loss not surfaced: %+v", v)
 	}
 }
@@ -1424,15 +1493,15 @@ func TestAnOperatorCreatedWithOtherToolsSaysOnceThatANewConversationGetsTheCurre
 	}
 
 	older := newFixture(t, fixtureOptions{path: f.path})
-	if v := older.View(); v.Message != toolsOutdatedNotice {
-		t.Fatalf("message=%q", v.Message)
+	if v := older.View(); v.Message != toolsOutdatedNotice || v.MessageLevel != "" {
+		t.Fatalf("message=%q level=%q", v.Message, v.MessageLevel)
 	}
 	connectFixture(t, older)
 	if v := older.View(); v.Message != toolsOutdatedNotice {
 		t.Fatalf("message during the call=%q", v.Message)
 	}
 	older.observe(Event{Method: "thread/realtime/error", Params: map[string]any{"message": "Realtime audio failed."}})
-	if v := older.View(); !strings.HasPrefix(v.Message, "Realtime audio failed.") || !strings.HasSuffix(v.Message, toolsOutdatedNotice) {
+	if v := older.View(); !strings.HasPrefix(v.Message, "Realtime audio failed.") || !strings.HasSuffix(v.Message, toolsOutdatedNotice) || v.MessageLevel != "error" {
 		t.Fatalf("another message hid the notice: %q", v.Message)
 	}
 	hangUp(t, older)
@@ -1456,7 +1525,9 @@ func TestCodexsRefusalOfAToolAnswerIsKeptOnItsOperatorAcrossARestart(t *testing.
 	testkit.Eventually(t, "the refusal", 5*time.Second, func() bool { return strings.Contains(f.View().Message, refusal) })
 	hangUp(t, f)
 	f.service.Close()
-	if got := New(f.path, p, nil).View("phone").Message; !strings.Contains(got, refusal) {
+	restarted := New(f.path, p, nil)
+	t.Cleanup(restarted.Close)
+	if got := restarted.View("phone").Message; !strings.Contains(got, refusal) {
 		t.Fatalf("after restart message=%q", got)
 	}
 }
@@ -1483,11 +1554,11 @@ func TestEachCallStartsWithOnlyItsOwnEvents(t *testing.T) {
 	f, _ := fixture(t)
 	connectFixture(t, f)
 	hangUp(t, f)
-	if len(f.View().Events) == 0 {
+	if len(f.events()) == 0 {
 		t.Fatal("the first call recorded no events")
 	}
 	apply(t, f, Action{Action: "start", AttemptID: "call-b", SDP: "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n"})
-	if events := f.View().Events; len(events) != 0 {
+	if events := f.events(); len(events) != 1 || events[0].Method != callLogStarted {
 		t.Fatalf("a new call kept the previous call's events: %+v", events)
 	}
 	f.observe(
@@ -1496,10 +1567,10 @@ func TestEachCallStartsWithOnlyItsOwnEvents(t *testing.T) {
 		Event{Method: "thread/realtime/item/started", Params: map[string]any{"realtimeSessionId": "call-b", "item": "current"}},
 	)
 	var kept []string
-	for _, event := range f.View().Events {
+	for _, event := range f.events() {
 		kept = append(kept, fmt.Sprint(event.Method, " ", event.Params["realtimeSessionId"]))
 	}
-	if strings.Join(kept, ",") != "thread/realtime/started call-b,thread/realtime/item/started call-b" {
+	if strings.Join(kept, ",") != "voice/call/started <nil>,thread/realtime/started call-b,thread/realtime/item/started call-b" {
 		t.Fatalf("events=%v", kept)
 	}
 }

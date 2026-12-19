@@ -57,11 +57,13 @@ func (r *Registry) handOverTx(tx *sql.Tx, from, sessionID, to string, seq uint64
 	if _, err := tx.Exec(`UPDATE sessions SET host_id=?,handover_seq=MAX(handover_seq,?),updated_at=datetime('now') WHERE id=? AND host_id=?`, to, seq, sessionID, from); err != nil {
 		return false, err
 	}
+	if err := recordHistory(tx, HistoryEntry{Kind: "session-operation", SessionID: sessionID, Result: fmt.Sprintf("moved from host %s to host %s", fromName, toName)}); err != nil {
+		return false, err
+	}
 	if err := tx.Commit(); err != nil {
 		return false, err
 	}
 	r.signalChange(ChangeHostDeliveries)
-	_ = r.RecordHistory(HistoryEntry{Kind: "session-operation", SessionID: sessionID, Result: fmt.Sprintf("moved from host %s to host %s", fromName, toName)})
 	return true, nil
 }
 

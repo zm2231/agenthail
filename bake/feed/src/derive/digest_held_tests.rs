@@ -118,3 +118,17 @@ fn a_clock_moving_back_works_the_lines_out_again() {
     assert_eq!(back, fresh(&w, 12.0));
     assert_eq!(back.len(), 1, "an hour earlier it is 47.5 hours old: {back:?}");
 }
+
+#[test]
+fn a_held_digest_follows_who_holds_the_reviews() {
+    let mut w = world();
+    let mut held = Held::default();
+    let yours = shown(&w, &mut held, 12.0);
+    assert!(yours[0].contains("Review the menu"), "{yours:?}");
+    w.projects.iter_mut().for_each(|p| p.reviews_with_lead = true);
+    let led = shown(&w, &mut held, 12.0);
+    assert_eq!(led, fresh(&w, 12.0));
+    assert!(!led.iter().any(|l| l.contains("Review the menu")), "the lead holds it now: {led:?}");
+    w.projects.iter_mut().for_each(|p| p.reviews_with_lead = false);
+    assert_eq!(shown(&w, &mut held, 12.0), yours, "and it comes back once the person holds it again");
+}

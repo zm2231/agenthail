@@ -6,13 +6,10 @@ import UniformTypeIdentifiers
 struct DesktopWindow: View {
     var model: AgenthailModel
     var pane: SessionPane
-    private let snapshot: SnapshotProbe?
 
-    /// A snapshot draws an offscreen copy that leaves the person's window, focus and saved layout alone.
-    init(model: AgenthailModel, snapshot: SnapshotProbe? = nil) {
+    init(model: AgenthailModel) {
         self.model = model
-        self.pane = snapshot?.pane ?? model.mainPane
-        self.snapshot = snapshot
+        self.pane = model.mainPane
     }
 
     var body: some View {
@@ -21,11 +18,6 @@ struct DesktopWindow: View {
             splitView.paneFrame([.horizontal, .bottom])
         }
         .overlay(alignment: .top) { TransientNoticeView(notice: model.projectNotice) }
-        .background {
-            BackdropProbe { [weak model] backdrop in
-                if let snapshot { snapshot.backdrop = backdrop } else { model?.mainBackdrop = backdrop }
-            }
-        }
         .disabled(model.paletteVisible)
         .windowBackdrop(model.interface)
         .environment(model)
@@ -59,9 +51,9 @@ struct DesktopWindow: View {
             }
         }
         .focusedSceneValue(pane)
-        .background { if snapshot == nil { MainWindowReader(model: model) } }
-        .onAppear { if snapshot == nil { model.windowAppeared() } }
-        .onDisappear { if snapshot == nil { model.windowDisappeared() } }
+        .background { MainWindowReader(model: model) }
+        .onAppear { model.windowAppeared() }
+        .onDisappear { model.windowDisappeared() }
     }
 
     private var contentGaps: Edge.Set {
@@ -916,7 +908,7 @@ struct TranscriptView: View {
                     .transcriptScrimRow()
                     .padding(.top, DesktopSpace.m)
                 }
-                if session.isWaitingOnBackground, let background = session.backgroundTasks {
+                if session.isWaitingOnBackground, session.archived != true, let background = session.backgroundTasks {
                     HStack(spacing: DesktopSpace.s) {
                         StatusIndicator(session: session, needsYou: false)
                         Text("Waiting on background work · \(background.summary)")
@@ -944,7 +936,7 @@ struct TranscriptView: View {
             .transcriptScrimContent()
             .transcriptScrimOrigin()
             .environment(\.transcriptRows, TranscriptRows(memory: pane.rowMemory, session: session.id))
-            .environment(\.toolCallStates, ToolCallStates(items: pane.timelineItems, active: session.isWorking || session.isWaitingOnYou))
+            .environment(\.toolCallStates, ToolCallStates(items: pane.timelineItems, active: session.archived != true && (session.isWorking || session.isWaitingOnYou)))
             .environment(\.transcriptOverhang, layout.overhang)
             .environment(\.expandAgentMessages, expandAgents)
             .environment(\.focusWork, focus)
@@ -1836,7 +1828,7 @@ struct QueueDock: View {
     var body: some View {
         VStack(spacing: 0) {
             ForEach(items) { item in
-                let envelope = PeerEnvelope(item.message)
+                let envelope = PeerEnvelope(item.shownMessage)
                 let steerRefusal = QueueSteer.refusal(item, capabilities: target.capabilities)
                 HStack(spacing: 10) {
                     Image(systemName: "text.line.last.and.arrowtriangle.forward")
@@ -2026,6 +2018,7 @@ struct DetailsTab: View {
     let session: SessionState
     @State private var showTokens = false
     @State private var pendingMode: TurnSettingChoice?
+    @State private var account = SessionAccountLoad()
     private var modelOptions: [ModelOption] {
         let catalog = pane.detail?.models.flatMap { $0.isEmpty ? nil : $0 } ?? model.modelCatalog[session.modelCatalogKey] ?? []
         return pane.detail?.modelOptions(catalog: catalog) ?? catalog
@@ -2073,17 +2066,7 @@ struct DetailsTab: View {
             InspectorAgentName(name: session.alias.map { "@\($0)" } ?? session.name) { pane.renamingSession = session }
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 9) {
                 detailRow("Surface", session.surface.capitalized)
-                if let configRoot = session.claudeConfigRoot {
-                    GridRow {
-                        Text("Account").foregroundStyle(DesktopPalette.text2)
-                        Text(configRoot.signedInAs.flatMap { $0.isEmpty ? nil : $0 } ?? configRoot.name)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        .font(.system(size: DesktopType.body))
-                        .textSelection(.enabled)
-                    }
-                    .help(configRoot.summary + "\n" + configRoot.root)
-                }
+                InspectorAccountRow(model: model, session: session, canControl: canControl, load: account)
                 if let detail = pane.detail {
                     detailRow("Exchanges", SessionFacts.exchangeLabel(detail.exchangeCount ?? 0))
                 }
@@ -2136,16 +2119,10 @@ struct DetailsTab: View {
             }
             if canControl, let stop = session.limitResume {
                 VStack(alignment: .leading) {
-                    HStack {
-                        Button("Resume now") { pane.resumeAfterLimit(true) }
-                            .help("Send the session its queued messages, or ask it to continue, now")
-                        if stop.isWaiting {
-                            Button("Don't resume") { pane.resumeAfterLimit(false) }
-                                .help("Keep the session stopped when its usage limit resets")
-                        }
-                    }
-                    if let offer = stop.moveTo {
-                        LimitMoveButton(offer: offer) { pane.moveAfterLimit(to: $0) }
+                    Button("Resume now") { pane.resumeAfterLimit() }
+                        .help("Send the session its queued messages, or ask it to continue, now")
+                    if let offer = stop.switchTo {
+                        LimitSwitchButton(offer: offer) { pane.switchAfterLimit(to: $0) }
                     }
                 }
                 .disabled(pane.controlPending)
@@ -2160,6 +2137,7 @@ struct DetailsTab: View {
             if catalogNeeded != nil { await model.loadModelCatalog(for: session) }
         }
         .task(id: SubagentFetchKey(session, revision: model.fetchedSubagents.revision(session.id))) { await model.loadSubagents(of: session) }
+        .task(id: account.key(session.id)) { await account.load(session.id) { try await model.sessionAccount(session.id) } }
         .confirmingTurnSetting($pendingMode) { pane.changeTurnSetting($0.key, to: $0.option.id) }
     }
 
@@ -2189,7 +2167,7 @@ struct DeliveryTab: View {
                 SidebarCaption("Undelivered").padding(.horizontal, -8)
                 ForEach(queued) { item in
                     VStack(alignment: .leading, spacing: DesktopSpace.xs) {
-                        deliveryCard(title: item.target, status: QueueFacts.statusLabel(item.status), text: item.message, detail: QueueFacts.summary(item, target: session, age: relativeAge(item.queuedAt)), problem: item.status == "dead")
+                        deliveryCard(title: item.target, status: QueueFacts.statusLabel(item.status), text: item.shownMessage, detail: QueueFacts.summary(item, target: session, age: relativeAge(item.queuedAt)), problem: item.status == "dead")
                         HStack { QueueItemActions(model: model, item: item) }
                             .controlSize(.small)
                     }

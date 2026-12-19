@@ -235,7 +235,7 @@ func (r *Registry) StoreInboxMessage(message InboxMessage) (InboxMessage, bool, 
 		return InboxMessage{}, false, err
 	}
 	if stored == 0 {
-		existing, err := scanInboxMessage(tx.QueryRow(inboxSelect+` WHERE m.identity_id=? AND m.message_uuid=?`, message.Identity, message.UUID))
+		existing, err := scanInboxMessage(tx.QueryRow(inboxSelect+inboxByUUID, message.Identity, message.UUID))
 		if err != nil {
 			return InboxMessage{}, false, err
 		}

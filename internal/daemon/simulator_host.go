@@ -49,7 +49,7 @@ func (d *Daemon) releaseSimulators(sessionID string) {
 	previous := owner.release
 	owner.release = released
 	d.simOwnersMu.Unlock()
-	go func() {
+	release := func(ctx context.Context) {
 		defer done()
 		defer close(released)
 		if previous != nil {
@@ -58,12 +58,15 @@ func (d *Daemon) releaseSimulators(sessionID string) {
 		owner.mu.Lock()
 		defer owner.mu.Unlock()
 		if !d.simHost.Local() {
-			d.releaseForwardedSimulators(sessionID)
+			d.releaseForwardedSimulators(ctx, sessionID)
 			return
 		}
 		d.simHost.Release(sessionID, "")
 		d.simHost.RemoveIdleOwner(sessionID)
-	}()
+	}
+	if !d.background.start(release) {
+		release(d.background.ctx)
+	}
 }
 
 func (d *Daemon) holdSimulatorOwner(id string) (*simulatorOwner, func()) {

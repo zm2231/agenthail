@@ -38,7 +38,7 @@ func TestAHostWithoutAGitHubSignInReadsPullRequestsThroughAPairedHost(t *testing
 
 	ctx := context.Background()
 	ref := github.Ref{Repo: acmeApp, Number: 42}
-	watch, err := forge.daemon.github.Watch(ctx, "github.com", []github.Ref{ref})
+	watch, err := forge.daemon.github.Watch(ctx, "github.com", []github.Ref{ref}, nil)
 	if err != nil || watch.Viewer != "person" || watch.Statuses[ref].Checks[0].State != github.CheckPassed {
 		t.Fatalf("watch = %+v, %v", watch, err)
 	}

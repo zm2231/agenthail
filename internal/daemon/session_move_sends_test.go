@@ -37,7 +37,6 @@ func TestASendThatArrivesWhileItsSessionIsHeldForAMoveReachesItOnceOnTheNewHost(
 	pairMoveNodes(t, source, target)
 	session := startMovable(t, source)
 	claudetest.ListenPeerManager(t, source.host.Home)
-	onTarget := claudetest.ListenPeerManager(t, target.host.Home)
 
 	moved := make(chan error, 1)
 	go func() {
@@ -71,10 +70,10 @@ func TestASendThatArrivesWhileItsSessionIsHeldForAMoveReachesItOnceOnTheNewHost(
 	host := mustPairedHost(t, source, mustHostID(t, target.federationNode))
 	testkit.Eventually(t, "the send to reach the session on its new host", 15*time.Second, func() bool {
 		source.daemon.drainHostDeliveries(context.Background(), host)
-		return onTarget.Containing("while it moves") >= 1
+		return target.host.Containing(t, "while it moves") >= 1
 	})
 	source.daemon.drainHostDeliveries(context.Background(), host)
-	if got := onTarget.Containing("while it moves"); got != 1 {
+	if got := target.host.Containing(t, "while it moves"); got != 1 {
 		t.Fatalf("the send reached the moved session %d times", got)
 	}
 }
@@ -127,7 +126,6 @@ func TestASendFromAThirdHostThatHasNotSeenTheMoveReachesTheSessionOnItsNewHost(t
 	third.pair(t, target.federationNode, "server")
 	session := startMovable(t, source)
 	claudetest.ListenPeerManager(t, source.host.Home)
-	onTarget := claudetest.ListenPeerManager(t, target.host.Home)
 	mirroredOn(t, third, source, toSource.ID, session.ID)
 
 	stale.frozen.Store(true)
@@ -143,9 +141,9 @@ func TestASendFromAThirdHostThatHasNotSeenTheMoveReachesTheSessionOnItsNewHost(t
 		t.Fatalf("a send to the session's former host answered %d: %s", reply.Status, reply.Body)
 	}
 	testkit.Eventually(t, "the send to reach the session on its new host", 15*time.Second, func() bool {
-		return onTarget.Containing("to where it was") >= 1
+		return target.host.Containing(t, "to where it was") >= 1
 	})
-	if got := onTarget.Containing("to where it was"); got != 1 {
+	if got := target.host.Containing(t, "to where it was"); got != 1 {
 		t.Fatalf("the send reached the moved session %d times", got)
 	}
 }

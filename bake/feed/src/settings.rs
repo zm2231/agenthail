@@ -35,11 +35,85 @@ pub struct SessionSettings {
     #[serde(default)]
     pub collaboration_mode: Option<Setting>,
     #[serde(default)]
+    pub account: Option<AccountSetting>,
+    #[serde(default)]
     pub unavailable: BTreeMap<String, String>,
     #[serde(skip)]
     pub agent_modes: Vec<String>,
     #[serde(skip)]
     pub agent_mode_unread: bool,
+}
+
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountChoice {
+    #[serde(default)]
+    pub account: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub source: String,
+}
+
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountOption {
+    pub account: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub room: bool,
+}
+
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountSetting {
+    #[serde(default)]
+    pub provider: String,
+    #[serde(default)]
+    pub proxy: String,
+    #[serde(default)]
+    pub current: AccountChoice,
+    #[serde(default)]
+    pub project: Option<AccountChoice>,
+    #[serde(default)]
+    pub options: Vec<AccountOption>,
+    #[serde(default)]
+    pub options_problem: Option<AccountsProblem>,
+}
+
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountsProblem {
+    #[serde(default)]
+    pub problem: String,
+    #[serde(default)]
+    pub message: String,
+    #[serde(default)]
+    pub fix: String,
+}
+
+const AUTO: &str = "auto";
+
+impl AccountSetting {
+    fn chosen(&self) -> String {
+        match self.current.source.as_str() {
+            "session" if self.current.account.is_empty() => AUTO.into(),
+            "session" => self.current.account.clone(),
+            _ => String::new(),
+        }
+    }
+
+    fn choose(&mut self, value: &str) {
+        self.current = match value {
+            "" => self.project.clone().unwrap_or_default(),
+            AUTO => AccountChoice { source: "session".into(), ..AccountChoice::default() },
+            id => {
+                let label = self.options.iter().find(|o| o.account == id).map(|o| o.label.clone()).unwrap_or_default();
+                AccountChoice { account: id.into(), label, source: "session".into() }
+            }
+        };
+    }
 }
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
@@ -54,6 +128,26 @@ pub struct ModelOption {
     pub supported_reasoning_efforts: Vec<String>,
     #[serde(default)]
     pub default_reasoning_effort: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+impl ModelOption {
+    fn names(&self, name: &str) -> bool {
+        self.display_name == name || self.description.split(" · ").next() == Some(name)
+    }
+}
+
+impl crate::models::Listed for ModelOption {
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn name(&mut self) -> &mut String {
+        &mut self.display_name
+    }
+    fn is_default(&self) -> bool {
+        self.default
+    }
 }
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
@@ -128,7 +222,9 @@ impl Client {
 
     pub fn session_models(&self, surface: &str, session: &str) -> Result<Vec<ModelOption>> {
         let value = self.get_json(&format!("/api/v1/models?surface={}&id={}", enc(surface), enc(session)))?;
-        Ok(crate::reply::parse(value["models"].clone()).unwrap_or_default())
+        let mut models = crate::reply::parse(value["models"].clone()).unwrap_or_default();
+        crate::models::arrange(surface, &mut models);
+        Ok(models)
     }
 
     pub fn context_read(&self, session: &str) -> ContextRead {
@@ -195,6 +291,7 @@ impl Chip {
         match self.key {
             "effort" => "Effort".into(),
             "mode" => "Default mode".into(),
+            "account" => "Project default".into(),
             _ => "Default".into(),
         }
     }
@@ -263,7 +360,11 @@ fn offered(settings: &SessionSettings, models: &[ModelOption], caps: &crate::cat
     }
     let mut model_choices: Vec<Choice> = models.iter().map(|m| Choice::new(&m.id, if m.display_name.is_empty() { &m.id } else { &m.display_name })).collect();
     if !model.is_empty() && !model_choices.iter().any(|c| c.id == model) {
-        model_choices.push(Choice::new(&model, &model));
+        let name = crate::prefs::model_name(&model);
+        match models.iter().find(|m| !m.default && m.names(&name)) {
+            Some(listed) => model = listed.id.clone(),
+            None => model_choices.push(Choice::new(&model, &name)),
+        }
     }
     if !model_choices.is_empty() {
         let changeable = caps.model && !models.is_empty();
@@ -314,7 +415,29 @@ fn offered(settings: &SessionSettings, models: &[ModelOption], caps: &crate::cat
             out.push(Chip { key: "mode", name: "Mode", value, choices, changeable, next_turn: false, steps: false, note: note("mode") });
         }
     }
+    if let Some(account) = &settings.account {
+        out.push(account_chip(account));
+    }
     out
+}
+
+fn account_chip(account: &AccountSetting) -> Chip {
+    let project = match account.project.as_ref().map(|p| p.label.as_str()).filter(|l| !l.is_empty()) {
+        Some(label) => format!("Project default ({label})"),
+        None => "Project default".into(),
+    };
+    let mut choices = vec![Choice::new("", &project), Choice::new(AUTO, "Proxy picks")];
+    for option in &account.options {
+        let name = if option.label.is_empty() { &option.account } else { &option.label };
+        choices.push(Choice::new(&option.account, &if option.room { name.clone() } else { format!("{name} (out of usage)") }));
+    }
+    let value = account.chosen();
+    if !choices.iter().any(|c| c.id == value) {
+        let name = if account.current.label.is_empty() { &value } else { &account.current.label };
+        choices.push(Choice::new(&value, name));
+    }
+    let note = account.options_problem.as_ref().map(|p| if p.fix.is_empty() { p.message.clone() } else { format!("{} {}", p.message, p.fix) });
+    Chip { key: "account", name: "Account", value, choices, changeable: true, next_turn: false, steps: false, note }
 }
 
 pub fn apply(settings: &mut SessionSettings, key: &str, value: &str) {
@@ -327,6 +450,11 @@ pub fn apply(settings: &mut SessionSettings, key: &str, value: &str) {
         }
         "mode" if settings.surface == "codex" => settings.collaboration_mode = Some(set),
         "mode" => settings.permission = Some(Permission { mode: value.into() }),
+        "account" => {
+            if let Some(account) = settings.account.as_mut() {
+                account.choose(value);
+            }
+        }
         _ => {}
     }
 }
@@ -375,6 +503,35 @@ mod tests {
     }
 
     #[test]
+    fn a_session_on_a_proxy_picks_its_account_and_can_follow_its_project_or_the_proxy() {
+        let mut settings = claude_host();
+        settings.account = Some(crate::reply::parse(json!({
+            "provider": "claude", "proxy": "forge",
+            "current": {"account": "team.json", "label": "team@example.com", "source": "project"},
+            "project": {"account": "team.json", "label": "team@example.com", "source": "project"},
+            "options": [{"account": "team.json", "label": "team@example.com", "room": true}, {"account": "solo.json", "label": "", "room": false}]
+        })).unwrap());
+        let account = |settings: &SessionSettings| chips(settings, &[], &all()).into_iter().find(|c| c.key == "account");
+        let chip = account(&settings).unwrap();
+        let choices: Vec<(&str, &str)> = chip.choices.iter().map(|c| (c.id.as_str(), c.label.as_str())).collect();
+        assert_eq!(choices, [("", "Project default (team@example.com)"), ("auto", "Proxy picks"), ("team.json", "team@example.com"), ("solo.json", "solo.json (out of usage)")]);
+        assert_eq!((chip.value.as_str(), chip.changeable), ("", true));
+        apply(&mut settings, "account", "solo.json");
+        assert_eq!(account(&settings).unwrap().label(), "solo.json (out of usage)");
+        apply(&mut settings, "account", "auto");
+        assert_eq!(account(&settings).unwrap().label(), "Proxy picks");
+        assert!(account(&claude_host()).is_none(), "a session on no proxy has no account to pick");
+        assert_eq!(chip.note, None);
+
+        settings.account = Some(crate::reply::parse(json!({
+            "provider": "claude", "proxy": "shared", "current": {}, "options": [],
+            "optionsProblem": {"problem": "key_missing", "message": "No management key for the shared proxy on this host.", "fix": "Add one with `agenthail proxies key shared --key-file <path>`."}
+        })).unwrap());
+        let chip = account(&settings).unwrap();
+        assert_eq!(chip.note.as_deref(), Some("No management key for the shared proxy on this host. Add one with `agenthail proxies key shared --key-file <path>`."), "an empty picker says why");
+    }
+
+    #[test]
     fn a_hosted_claude_session_offers_its_models_efforts_and_permission_modes() {
         let models = opts(json!([
             {"id": "default", "displayName": "Default (recommended)", "default": true, "supportedReasoningEfforts": ["low", "medium", "high", "xhigh", "max"]},
@@ -382,8 +539,8 @@ mod tests {
         ]));
         let chips = chips(&claude_host(), &models, &all());
         assert_eq!(chips.iter().map(|c| c.key).collect::<Vec<_>>(), vec!["model", "effort", "mode"]);
-        assert_eq!(ids(&chips[0]), vec!["default", "opus", "claude-opus-5-5"]);
-        assert_eq!(chips[0].label(), "claude-opus-5-5");
+        assert_eq!(ids(&chips[0]), vec!["default", "opus"], "a model set by its full id is the listed one of the same name, not a second entry");
+        assert_eq!((chips[0].value.as_str(), chips[0].label().as_str()), ("opus", "Opus 5.5"));
         assert!(chips[0].changeable && !chips[0].next_turn);
         assert_eq!(ids(&chips[1]), vec!["low", "medium", "high", "xhigh", "max"]);
         assert_eq!(chips[1].label(), "Effort");
@@ -393,6 +550,30 @@ mod tests {
         assert_eq!(chips[2].pick("plan"), Pick::Apply);
         assert_eq!(chips[2].pick("dontAsk"), Pick::Confirm);
         assert_eq!(chips[2].pick("bypassPermissions"), Pick::Unchanged);
+    }
+
+    #[test]
+    fn a_claude_model_missing_from_the_list_is_named_not_shown_as_its_id() {
+        let models = opts(json!([{"id": "default", "displayName": "Default (recommended)", "default": true}, {"id": "opus", "displayName": "Opus 5.5"}]));
+        let mut s = claude_host();
+        s.model = Some(Setting { value: "claude-opus-4-1".into() });
+        let chips = chips(&s, &models, &all());
+        assert_eq!(ids(&chips[0]), vec!["default", "opus", "claude-opus-4-1"]);
+        assert_eq!(chips[0].label(), "Opus 4.1");
+        s.model = Some(Setting { value: "claude-opus-5-5[1m]".into() });
+        assert_eq!(super::chips(&s, &models, &all())[0].label(), "Opus 5.5 [1m]");
+    }
+
+    #[test]
+    fn a_catalog_that_names_versions_only_in_descriptions_still_holds_the_running_model() {
+        let models = opts(json!([
+            {"id": "default", "displayName": "Default (recommended)", "description": "Use the default model (currently Opus 5.5)", "default": true},
+            {"id": "opus", "displayName": "Opus", "description": "Opus 5.5 · Best for everyday, complex tasks"},
+            {"id": "fable", "displayName": "Fable", "description": "Fable 5.2 · Most capable"}
+        ]));
+        let chips = chips(&claude_host(), &models, &all());
+        assert_eq!(ids(&chips[0]), vec!["default", "opus", "fable"]);
+        assert_eq!(chips[0].value, "opus");
     }
 
     #[test]
@@ -532,7 +713,7 @@ mod tests {
         });
         let client = Client::new(&base, "secret");
         assert_eq!(client.session_settings("h1::s 1").unwrap().model.unwrap().value, "gpt-6.1-sol");
-        assert_eq!(client.session_models("codex", "h1::s 1").unwrap()[0].display_name, "GPT-6.1-Sol");
+        assert_eq!(client.session_models("codex", "h1::s 1").unwrap()[0].display_name, "GPT-6.1 Sol", "a model read for the menu is named like the others");
         let read = client.context_read("h1::s 1");
         assert_eq!(read.context.unwrap().unwrap().fraction(), Some(0.1));
         assert!(read.metadata.is_ok());

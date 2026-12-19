@@ -24,7 +24,7 @@ cd "$ROOT"
 work="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/ci-daemon-race.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
-seconds=scripts/go-test-shard/seconds/internal-daemon.tsv
+seconds=scripts/go-test-shard/seconds/internal-daemon-race.tsv
 shards=$((JOBS * PROCESSES))
 bin="$work/daemon.test"
 # No workflow race-instruments sqlite's generated C; plain go test -race does.

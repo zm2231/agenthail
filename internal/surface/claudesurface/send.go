@@ -53,6 +53,9 @@ func (c *Claude) Send(ctx context.Context, sess *surface.Session, message string
 	if err != nil {
 		return nil, err
 	}
+	if claudeHosted(sess) {
+		return nil, surface.DeliveryUnavailable(fmt.Errorf("%w: Claude conversation %s resumed in the Claude host", surface.ErrRouteChanged, sess.ID))
+	}
 	if sess.Transport == "uds" {
 		if err := peerSlashCommand(sess, message); err != nil {
 			return nil, err
@@ -122,13 +125,16 @@ func claudeUserContent(message string, images surface.Uploads) (any, error) {
 // Route sends a person's message as their own turn through the session host or the
 // session's web bridge identity, the routes that record it as the user's turn. A
 // session with no live process resumes in the host, so a person's message to it
-// is a turn too. Other messages to a session with a native peer socket take that
-// socket.
+// is a turn too. Every other message to a session the host runs, or will run
+// once it resumes, is a turn in the host's input under its sender's label:
+// Claude's cross-session policy holds a peer message to it with no prompt to
+// approve one, so it would expire. Other messages to a session with a native
+// peer socket take that socket.
 func (c *Claude) Route(sess *surface.Session, author surface.Author) surface.Route {
 	if author == surface.AuthorPerson && c.canSendHumanTurn(sess) {
 		return surface.RouteHumanTurn
 	}
-	if author == surface.AuthorAgenthail && sess != nil && claudeHosted(sess) {
+	if claudeHosted(sess) || sess != nil && !claudeProcessAlive(sess.PID) {
 		return surface.RouteAgenthailTurn
 	}
 	if sess != nil && sess.Transport == "uds" {

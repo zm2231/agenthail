@@ -109,21 +109,25 @@ func LabelCLI(ctx context.Context, message string) string {
 	return message
 }
 
+func LabelName(address, source string) string {
+	if name := strings.Map(func(r rune) rune {
+		if r == ']' || r == '[' || r == '\n' || r == '\r' {
+			return -1
+		}
+		return r
+	}, strings.TrimSpace(address)); name != "" {
+		return name
+	}
+	return source
+}
+
 // The label comes from who sent the message, never from its text.
 func LabelSender(ctx context.Context, message string) string {
 	source := SourceSessionID(ctx)
 	if _, agenthail := AgenthailSender(source, ""); agenthail || source == "" || message == "" {
 		return LabelCLI(ctx, message)
 	}
-	name := SenderAddress(ctx)
-	if name = strings.Map(func(r rune) rune {
-		if r == ']' || r == '[' || r == '\n' || r == '\r' {
-			return -1
-		}
-		return r
-	}, strings.TrimSpace(name)); name == "" {
-		name = source
-	}
+	name := LabelName(SenderAddress(ctx), source)
 	if strings.HasPrefix(message, "[from "+name+"] ") || strings.HasPrefix(message, "[from "+name+channelSeparator) {
 		return message
 	}

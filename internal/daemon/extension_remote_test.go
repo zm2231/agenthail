@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,6 +26,7 @@ import (
 	"github.com/zm2231/agenthail/internal/extension"
 	"github.com/zm2231/agenthail/internal/hosts"
 	"github.com/zm2231/agenthail/internal/nodehost"
+	"github.com/zm2231/agenthail/internal/portholder"
 	"github.com/zm2231/agenthail/internal/proxyacct"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/testkit"
@@ -378,26 +380,61 @@ func TestAPairedHostsPortsSurviveItBeingDownAndAreFreedWhenItIsUnpaired(t *testi
 		t.Fatalf("a host that was down lost its page port: %d, was %d", again, pagePort)
 	}
 
+	if !listensHere(t, pagePort) {
+		t.Fatalf("the page's port %d is not seen as listening in this process, so its release could not be checked", pagePort)
+	}
 	f.list(`{"host":"running","extensions":[]}`)
 	_ = f.view(t)
 	if stored, _ := os.ReadFile(path); strings.Contains(string(stored), f.record.ID) {
 		t.Fatalf("entries the host no longer lists keep ports: %s", stored)
 	}
-	if _, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", pagePort)); err == nil {
-		t.Fatal("a dropped entry's port still listens")
+	testkit.Eventually(t, fmt.Sprintf("the daemon to stop listening on the dropped entry's port %d", pagePort), 5*time.Second, func() bool {
+		return !listensHere(t, pagePort)
+	})
+}
+
+// listensHere reports whether this process, which runs the daemon, listens on
+// port. Another process that takes the port once it is freed does not count.
+func listensHere(t *testing.T, port int) bool {
+	t.Helper()
+	holders, err := portholder.Find(port)
+	if err != nil {
+		t.Fatal(err)
 	}
+	for _, holder := range holders {
+		if holder.PID == os.Getpid() && holder.Listening {
+			return true
+		}
+	}
+	return false
 }
 
 func TestAFullRemotePoolRefusesTheEntryAndKeepsTheOthers(t *testing.T) {
-	f := newRemoteExtensionFixture(t)
 	free, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	remoteExtensionPortBase = free.Addr().(*net.TCPAddr).Port
-	_ = free.Close()
-	remoteExtensionPortCount = 1
-	t.Cleanup(func() { remoteExtensionPortBase, remoteExtensionPortCount = 0, 200 })
+	base := free.Addr().(*net.TCPAddr).Port
+	var mu sync.Mutex
+	listen := listenPoolPort
+	t.Cleanup(func() {
+		remoteExtensionPortBase, remoteExtensionPortCount, listenPoolPort = 0, 200, listen
+		if free != nil {
+			free.Close()
+		}
+	})
+	f := newRemoteExtensionFixture(t)
+	listenPoolPort = func(port int) (net.Listener, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if port == base && free != nil {
+			handed := free
+			free = nil
+			return handed, nil
+		}
+		return listen(port)
+	}
+	remoteExtensionPortBase, remoteExtensionPortCount = base, 1
 	view := f.view(t)
 	page, mount := view.Extensions[0].Page, view.Extensions[1].Mounts[0]
 	served := 0
@@ -658,7 +695,8 @@ func TestAPairedHostCannotPointOneEntrysPortAtAnother(t *testing.T) {
 	}
 }
 
-func TestAPairedHostsKeyedMountGetsItsKeyThroughTheLocalPortAndNoOtherBearerCrosses(t *testing.T) {
+func pairedKeyedMount(t *testing.T) (*remoteExtensionFixture, int, *upstreamSeen) {
+	t.Helper()
 	f := newRemoteExtensionFixture(t)
 	upstream, seen := startUpstream(t)
 	remote := f.remote.daemon
@@ -671,8 +709,11 @@ func TestAPairedHostsKeyedMountGetsItsKeyThroughTheLocalPortAndNoOtherBearerCros
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	manifest := fmt.Sprintf(`{"label": "Keyed", "mounts": [{"name": "app", "label": "App", "upstream": %q, "entry": "/"}]}`, upstream.URL)
-	for name, body := range map[string]string{"server.ts": "export default function () {}", "extension.json": manifest} {
+	if err := os.MkdirAll(filepath.Join(dir, "assets"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	manifest := fmt.Sprintf(`{"label": "Keyed", "mounts": [{"name": "app", "label": "App", "upstream": %q, "entry": "/", "signin": "assets/signin.js"}]}`, upstream.URL)
+	for name, body := range map[string]string{"server.ts": "export default function () {}", "extension.json": manifest, "assets/signin.js": "signIn()"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -713,8 +754,19 @@ func TestAPairedHostsKeyedMountGetsItsKeyThroughTheLocalPortAndNoOtherBearerCros
 	if len(view.Extensions) != 1 || len(view.Extensions[0].Mounts) != 1 || view.Extensions[0].Mounts[0].Port == 0 {
 		t.Fatalf("the list is %+v", view)
 	}
-	port := view.Extensions[0].Mounts[0].Port
+	return f, view.Extensions[0].Mounts[0].Port, seen
+}
 
+func TestAPairedHostsKeyedMountGetsItsKeyAndATypedKeyButNoAgenthailBearer(t *testing.T) {
+	f, port, seen := pairedKeyedMount(t)
+	pairing, err := f.local.daemon.Registry.CreateDevicePairing("Phone", []string{"read"}, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, device, err := f.local.daemon.Registry.CompleteDevicePairing(pairing.Secret, "Phone", "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	send := func(authorizations ...string) string {
 		t.Helper()
 		request, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/api", port), nil)
@@ -737,10 +789,39 @@ func TestAPairedHostsKeyedMountGetsItsKeyThroughTheLocalPortAndNoOtherBearerCros
 	if got := send(placeholder); got != "Bearer the-real-key" {
 		t.Fatalf("the app got Authorization %q, want the host's key for its own page's placeholder", got)
 	}
-	for _, sent := range [][]string{{"Bearer " + dashboardTestToken}, {"Bearer typed-by-hand"}, {"bearer agenthail-key"}, {placeholder, "Bearer " + dashboardTestToken}} {
+	if got := send("Bearer typed-by-hand"); got != "Bearer typed-by-hand" {
+		t.Fatalf("the app got Authorization %q, want the key the person typed", got)
+	}
+	basic := "Basic " + base64.StdEncoding.EncodeToString([]byte("person:"+device))
+	for _, sent := range [][]string{{"Bearer " + dashboardTestToken}, {"Bearer " + device}, {"Bearer typed-by-hand", "Bearer " + device}, {placeholder, "Bearer " + dashboardTestToken}, {"Basic " + dashboardTestToken}, {"Bearer\t" + device}, {basic}, {"Bearer typed-by-hand " + strings.Repeat("ahd_padding ", authorizationTokenLimit)}} {
 		if got := send(sent...); got != "" {
 			t.Fatalf("sending %q, the app got Authorization %q, want none", sent, got)
 		}
+	}
+}
+
+func TestAPairedHostsSigninPageIsSignedInEachTimeTheAppOpensIt(t *testing.T) {
+	f, port, seen := pairedKeyedMount(t)
+	request, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/", port), nil)
+	request.AddCookie(&http.Cookie{Name: webSessionCookieName, Value: f.session.Value})
+	request.Header.Set("Sec-Fetch-Site", "none")
+	request.Header.Set("Sec-Fetch-Dest", "document")
+	request.Header.Set("If-Modified-Since", "Thu, 03 Dec 2026 17:23:40 GMT")
+	request.Header.Set("If-None-Match", `"kept-without-the-script"`)
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body := readAll(t, response)
+	if response.StatusCode != http.StatusOK || !strings.Contains(body, `<script src="`+extensionSigninPath+`"></script>`) {
+		t.Fatalf("the app's page answered %d %q, want it with the sign-in script", response.StatusCode, body)
+	}
+	if asked := seen.last(t).Header; asked.Get("If-Modified-Since") != "" || asked.Get("If-None-Match") != "" {
+		t.Fatalf("the app was asked %v, want a whole page to sign in, not a check of a kept copy", asked)
+	}
+	if got := response.Header.Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("the page came back with Cache-Control %q, want no-store so no copy without the script is kept", got)
 	}
 }
 
@@ -751,5 +832,8 @@ func TestAPairedHostsEntriesGetNoPortWhileExtensionPortsAreOff(t *testing.T) {
 	page, mount := view.Extensions[0].Page, view.Extensions[1].Mounts[0]
 	if page.Port != 0 || page.Error != extensionPortsOffError || mount.Port != 0 || mount.Error != extensionPortsOffError {
 		t.Fatalf("with extension ports off a paired host's entries are page %+v mount %+v", page, mount)
+	}
+	if mount.State != "failed" || mount.StateText != "Failed" || mount.DisplayName == "" || view.Extensions[1].StateText == "" {
+		t.Fatalf("a paired host's mount this host cannot serve reads %+v in %+v", mount, view.Extensions[1])
 	}
 }

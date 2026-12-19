@@ -12,6 +12,7 @@ struct InboxMessage: Decodable, Identifiable, Equatable {
     var sourceSessionId: String?
     let source: String?
     let message: String
+    var shown: String? = nil
     var truncated: Bool? = nil
     let status: String
     let evidence: String
@@ -26,10 +27,11 @@ struct InboxMessage: Decodable, Identifiable, Equatable {
     var hostID: String? = nil
 
     private enum CodingKeys: String, CodingKey {
-        case id, sessionId, target, sourceSessionId, source, message, truncated, status, evidence, pending, failure, queueId, queueStatus, attempts, lastError, createdAt, askId
+        case id, sessionId, target, sourceSessionId, source, message, shown, truncated, status, evidence, pending, failure, queueId, queueStatus, attempts, lastError, createdAt, askId
     }
 
     var listID: String { "\(hostID ?? "")/\(id)" }
+    var shownMessage: String { shown.flatMap { $0.isEmpty ? nil : $0 } ?? message }
     var createdDate: Date? { TimestampParser.date(createdAt) }
     var reason: String? { [lastError, failure].compactMap { $0 }.first { !$0.isEmpty } }
 

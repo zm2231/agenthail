@@ -45,6 +45,14 @@ enum AskPreview {
 
     // Accepts only the contract's payload, so a wrong body surfaces as an error on screen.
     nonisolated static func answer(_ action: [String: Any]) -> (status: Int, body: String) {
+        if action["action"] as? String == "dismiss-decision" {
+            guard action["requestId"] as? String == requestID, action["workItem"] == nil else {
+                return (400, #"{"ok":false,"error":{"code":"invalid_request","message":"dismiss names the ask"}}"#)
+            }
+            if answered { return (409, #"{"ok":false,"error":{"code":"stale","message":"already answered"}}"#) }
+            answered = true
+            return (200, #"{"ok":true,"result":{"outcome":"dismissed"}}"#)
+        }
         let decision = action["decision"] as? [String: Any] ?? [:]
         let noted = decision["choices"] as? [String] == ["o1"] && decision["answers"] == nil && decision["message"] as? String == "After lunch."
         let recommended = decision["choices"] as? [String] == ["o0"] && decision.count == 1

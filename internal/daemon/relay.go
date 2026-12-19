@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -108,10 +109,15 @@ func backgroundHold(ctx context.Context, observed *sessionObservation, from *sur
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("waiting for background work to finish; its state is unavailable: %w", err)
+		return relayWait("waiting for background work to finish; its state is unavailable: " + err.Error())
 	}
-	return fmt.Errorf("waiting for background work to finish")
+	return relayWait("waiting for background work to finish")
 }
+
+// relayWait holds a relay until its source gets there; any other error fails it.
+type relayWait string
+
+func (w relayWait) Error() string { return string(w) }
 
 // relayScan is one scan's relay reads: each adapter that reads many sessions'
 // completions in one pass gives the scan a single reader, shared by the
@@ -137,13 +143,6 @@ func (s *relayScan) observeOnce(adapter surface.Surface, session *surface.Sessio
 }
 
 // seen is a time no later than the reads behind an observation made now.
-func (s *relayScan) seen() time.Time {
-	if s == nil {
-		return time.Now()
-	}
-	return s.shared.Started()
-}
-
 func (s *relayScan) reader(adapter surface.Surface) (surface.CompletionReader, bool) {
 	if scanner, ok := adapter.(surface.CompletionScanner); ok && s != nil {
 		s.mu.Lock()
@@ -249,25 +248,25 @@ func (d *Daemon) consumeRelays(ctx context.Context, adapter surface.Surface, fro
 				if goalErr != nil {
 					err = fmt.Errorf("goal state unavailable: %w", goalErr)
 				} else if goal == nil || goal.Status != surface.GoalStatusComplete && !goalStopped(goal.Status) || goal.CreatedAt.IsZero() {
-					err = fmt.Errorf("waiting for explicit goal completion")
+					err = relayWait("waiting for explicit goal completion")
 				} else {
 					observation, observeErr := observed.get(ctx)
 					if observeErr != nil {
 						err = observeErr
 					} else if observation == nil || observation.ActiveTurnID != "" || observation.CompletedTurnID != events[len(events)-1].CompletionID {
-						err = fmt.Errorf("waiting for the goal's final turn to finish")
+						err = relayWait("waiting for the goal's final turn to finish")
 					}
 					latest := events[len(events)-1]
 					if err == nil && (latest.CompletedAt.IsZero() || latest.CompletedAt.Before(goalStart(goal))) {
-						err = fmt.Errorf("waiting for a completion timestamp within this goal")
+						err = relayWait("waiting for a completion timestamp within this goal")
 					}
 					goalKey = goalKeyOf(goal)
 					if err == nil {
 						switch {
 						case goalKey == route.LastGoalKey && goalStopped(goal.Status):
-							err = fmt.Errorf("the goal is %s; waiting for it to resume", goal.Status)
+							err = relayWait(fmt.Sprintf("the goal is %s; waiting for it to resume", goal.Status))
 						case goalKey == route.LastGoalKey:
-							err = fmt.Errorf("waiting for a new completed goal")
+							err = relayWait("waiting for a new completed goal")
 						default:
 							events = events[goalReplyIndex(events, goalStart(goal)):]
 							if goalStopped(goal.Status) {
@@ -304,10 +303,12 @@ func (d *Daemon) consumeRelays(ctx context.Context, adapter surface.Surface, fro
 					if len(text) > maxRelayText {
 						text = text[:maxRelayText] + "\n[relay text truncated by agenthail]"
 					}
+					marker := ""
 					if stopped != nil {
-						text = goalStopNote(d.noticeTarget(from.ID, target.ID), stopped) + "\n\n" + text
+						marker = " " + surface.RelayGoalStopped
+						text = strings.ReplaceAll(goalResumeHow(d.noticeTarget(from.ID, target.ID), stopped), "\n", " ") + "\n" + goalStopNews(stopped) + "\n\n" + text
 					}
-					payload = fmt.Sprintf("[agenthail relay hops=%d id=%d turn=%s source=%s] %s", event.RelayHops+1, route.ID, event.CompletionID, d.resolveDisplay(from.ID), text)
+					payload = fmt.Sprintf("[agenthail relay hops=%d id=%d turn=%s%s source=%s] %s", event.RelayHops+1, route.ID, event.CompletionID, marker, surface.RelaySourceName(d.resolveDisplay(from.ID)), text)
 				}
 				if stopped != nil {
 					_, err = d.Registry.ConsumeRelayReport(route, event, payload, busy, goalKey)
@@ -328,17 +329,18 @@ func (d *Daemon) consumeRelays(ctx context.Context, adapter surface.Surface, fro
 		if err == nil {
 			err = captureErr
 		}
-		message := ""
+		message, failed := "", false
 		if err != nil {
-			message = err.Error()
+			var wait relayWait
+			message, failed = err.Error(), !errors.As(err, &wait)
 		}
-		if message == route.LastError {
+		if message == route.LastError && failed == route.Failed {
 			continue
 		}
 		if message != "" {
 			d.log.Printf("relay %d: %s", route.ID, err)
 		}
-		if saveErr := d.Registry.SetRelayError(route.ID, message); saveErr != nil {
+		if saveErr := d.Registry.SetRelayError(route.ID, message, failed); saveErr != nil {
 			d.log.Printf("record relay status %d: %s", route.ID, saveErr)
 		} else {
 			d.publishEvent("state.changed", from.ID, map[string]string{"source": "relay-status"})

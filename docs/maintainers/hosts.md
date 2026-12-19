@@ -284,7 +284,7 @@ busy rules, and answers with its recipients. It accepts `channel-deliver` only
 from a paired host and passes it on to no one. A sender that is a session must
 come with `sourceProjectId`: the host refuses a missing one
 (`project_unconfirmed`) or another project's (`different_project`) with that
-`rule` in the error's `detail`, the reach a direct send across hosts has. The
+`rule` in the error's `detail`, the reach a project post has on one host. The
 person, the CLI and Agenthail reach any project. A `channel-send` routed to a
 paired host with `host` carries the sender's `sourceProjectId` the same way,
 and that host applies the same rule to a project send.

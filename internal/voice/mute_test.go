@@ -51,8 +51,8 @@ func TestSpeechWhileMutedIsNotSentToTheSession(t *testing.T) {
 	selectAndConnect(t, f, target)
 	muteCall(t, f, true, 1)
 	f.observe(Event{Sequence: 4, Method: "thread/realtime/transcript/done", Params: map[string]any{"role": "user", "text": "Ghost input"}})
-	if !hasEventWith(f.View(), "voice/delegation/held", "messageId", "voice-transcript:4") {
-		t.Fatalf("muted speech was not recorded as held: %+v", f.View().Events)
+	if !hasEventWith(f.events(), "voice/delegation/held", "messageId", "voice-transcript:4") {
+		t.Fatalf("muted speech was not recorded as held: %+v", f.events())
 	}
 	f.service.Close()
 	if sends := target.sends(); len(sends) != 0 {
@@ -127,16 +127,37 @@ func TestAMuteDuringASpokenRequestHoldsItAndUnmutingDoesNotReplayIt(t *testing.T
 	f := newFixture(t, fixtureOptions{target: target})
 	selectAndConnect(t, f, target)
 	f.gate.hold("Resolve")
-	f.observe(Event{Sequence: 7, Method: "thread/realtime/transcript/done", Params: map[string]any{"role": "user", "text": "Ghost input"}})
+	f.observe(Event{Sequence: 7, Method: "thread/realtime/transcript/done", Params: map[string]any{"role": "user", "text": "Ghost input"}}, delegation(8))
 	f.gate.reached(t, "Resolve")
 	muteCall(t, f, true, 1)
 	f.gate.release("Resolve")
 	testkit.Eventually(t, "the held request", 5*time.Second, func() bool {
-		return hasEventWith(f.View(), "voice/delegation/held", "messageId", "voice-transcript:7")
+		return hasEventWith(f.events(), "voice/delegation/held", "messageId", "voice-transcript:7")
 	})
 	muteCall(t, f, false, 2)
 	f.service.Close()
 	if sends := target.sends(); len(sends) != 0 {
 		t.Fatalf("speech the person muted reached the session: %v", sends)
+	}
+}
+
+func TestAMutedTranscriptSeenTwiceIsHeldOnce(t *testing.T) {
+	target := &targetFixture{session: surface.Session{ID: "target-a", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop, Name: "Fieldnotes build", Transport: "desktop"}}
+	f := targetSelected(t, target)
+	muted := true
+	apply(t, f, Action{Action: "input-state", AttemptID: "call-a", Muted: &muted, InputRevision: 1})
+	spoken := Event{Sequence: 60, Method: "thread/realtime/transcript/done", Params: map[string]any{"role": "user", "text": "Push the branch"}}
+	f.observe(spoken, delegation(61))
+	muted = false
+	apply(t, f, Action{Action: "input-state", AttemptID: "call-a", Muted: &muted, InputRevision: 2})
+	f.observe(spoken, delegation(61))
+	held := 0
+	for _, event := range f.events() {
+		if event.Method == "voice/delegation/held" && event.Params["messageId"] == "voice-transcript:60" {
+			held++
+		}
+	}
+	if held != 1 || len(target.sends()) != 0 {
+		t.Fatalf("held=%d sends=%q", held, target.sends())
 	}
 }

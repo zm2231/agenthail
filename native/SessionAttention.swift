@@ -42,6 +42,7 @@ struct SessionAttention: Equatable {
 extension SessionState {
     // A daemon that sends display decides the need in attention; an older one leaves the wait itself to say.
     var needsPerson: Bool {
+        if archived == true { return false }
         if let attention { return SessionAttention(attention).needsPerson }
         return display == nil && (waitingOn != nil || pendingAskID != nil)
     }

@@ -178,6 +178,10 @@ func TestUndoingTheTurnThatCreatedAnExtensionRemovesItsTablesAndPortsWhileALater
 	if slices.Contains(storeTables(t, f.home), "notes_extra_items") {
 		t.Fatal("undoing notes-extra's creation left its table")
 	}
+	history := f.historyOf(t, "")
+	if !strings.HasPrefix(history[0].Reverts, extra.Rev) || !strings.HasPrefix(history[1].Reverts, created.Rev) || history[2].Reverts != "" {
+		t.Fatalf("the undos do not name what they reverted: %+v", history[:3])
+	}
 }
 
 func TestAPairedDeviceThatMayOnlyControlCanUndoAChangeButNotReloadOrApprove(t *testing.T) {
@@ -189,7 +193,7 @@ func TestAPairedDeviceThatMayOnlyControlCanUndoAChangeButNotReloadOrApprove(t *t
 	control := deviceToken(t, f.d.Registry, "Phone", "control")
 
 	for _, body := range []map[string]string{{"action": "reload"}, {"action": "approve", "id": "notes"}} {
-		if response, answer := f.request(t, http.MethodPost, "/api/v1/extensions", control, body); response.StatusCode != http.StatusUnauthorized {
+		if response, answer := f.request(t, http.MethodPost, "/api/v1/extensions", control, body); response.StatusCode != http.StatusForbidden {
 			t.Fatalf("a control-only device sent %v and got %d %s", body, response.StatusCode, answer)
 		}
 	}

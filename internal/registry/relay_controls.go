@@ -82,7 +82,7 @@ func (r *Registry) ResumeRelayRoute(id int64, goalKey string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	if _, err := tx.Exec(`UPDATE routes SET paused_at_ms=0,last_error='',event_cursor=MAX(event_cursor,?),last_goal_key=CASE WHEN ?<>'' THEN ? ELSE last_goal_key END WHERE id=? AND from_session=?`, latest.Int64, goalKey, goalKey, id, from); err != nil {
+	if _, err := tx.Exec(`UPDATE routes SET paused_at_ms=0,last_error='',failed=0,event_cursor=MAX(event_cursor,?),last_goal_key=CASE WHEN ?<>'' THEN ? ELSE last_goal_key END WHERE id=? AND from_session=?`, latest.Int64, goalKey, goalKey, id, from); err != nil {
 		return 0, err
 	}
 	return skipped, tx.Commit()
@@ -133,7 +133,7 @@ func (r *Registry) EditRelayRoute(id int64, edit RelayEdit) error {
 	if edit.Once != nil {
 		once = b2i(*edit.Once)
 	}
-	_, err = tx.Exec(`UPDATE routes SET to_session=COALESCE(?,to_session),pattern=COALESCE(?,pattern),once_only=COALESCE(?,once_only),handoff=COALESCE(?,handoff),last_error='' WHERE id=?`, edit.ToSession, edit.Pattern, once, edit.Handoff, id)
+	_, err = tx.Exec(`UPDATE routes SET to_session=COALESCE(?,to_session),pattern=COALESCE(?,pattern),once_only=COALESCE(?,once_only),handoff=COALESCE(?,handoff),last_error='',failed=0 WHERE id=?`, edit.ToSession, edit.Pattern, once, edit.Handoff, id)
 	if err != nil {
 		return err
 	}

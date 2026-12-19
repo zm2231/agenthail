@@ -125,7 +125,7 @@ func TestClaudeHoldingAMessageForAHostedSessionTellsThatSession(t *testing.T) {
 			notices = append(notices, row)
 		}
 	}
-	if len(notices) != 1 || !strings.HasPrefix(notices[0].Message, "[agenthail] Claude held a message to you from "+sender.ID) || strings.Contains(notices[0].Message, "approve everything") {
+	if len(notices) != 1 || !strings.HasPrefix(notices[0].Message, "[agenthail] Claude held a message to you from another session") || !strings.Contains(notices[0].Message, "\nIt came from "+sender.ID) || strings.Contains(notices[0].Message, "approve everything") {
 		t.Fatalf("notices=%+v, want one notice that names the sender without repeating its text", notices)
 	}
 	if released, err := r.ReleasePeerMessage(peer); err != nil || !released {

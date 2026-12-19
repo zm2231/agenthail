@@ -63,6 +63,9 @@ func registerSessionRowTx(tx *sql.Tx, s surface.Session) (bool, error) {
 	if _, err := tx.Exec(sessionUpsertSQL, sessionWriteValues(s)...); err != nil {
 		return false, err
 	}
+	if err := inheritForkCeilingTx(tx, s.ID); err != nil {
+		return false, err
+	}
 	if s.Runtime != nil {
 		if err := upsertSessionRuntimeTx(tx, s); err != nil {
 			return false, err

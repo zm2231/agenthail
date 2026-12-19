@@ -113,7 +113,7 @@ func TestAnAgentAsksThePersonForARefusedActionAndItRunsOnceWhenAllowed(t *testin
 	if reply := f.respond(t, thePerson, askID, registry.ApprovalAllow); reply.Status != http.StatusConflict {
 		t.Fatalf("a second answer answered %d %s, want it stale", reply.Status, reply.Body)
 	}
-	if got := noticesTo(t, f.r, f.worker.ID, "The person allowed: Create channel #release (ask "+askID+"). It ran"); got != 1 {
+	if got := noticesTo(t, f.r, f.worker.ID, "The person allowed: Create channel #release. It ran.\nIts ask was "+askID+"."); got != 1 {
 		t.Fatalf("the agent was told %d times, want once", got)
 	}
 	stored, _, err := f.r.Approval(askID)
@@ -131,14 +131,14 @@ func TestADeniedApprovalRunsNothingAndTellsTheAgent(t *testing.T) {
 	if exists, _ := f.r.ChannelExists("denied"); exists {
 		t.Fatal("a denied action ran")
 	}
-	if got := noticesTo(t, f.r, f.worker.ID, "The person denied: Create channel #denied (ask "+askID+")."); got != 1 {
+	if got := noticesTo(t, f.r, f.worker.ID, "The person denied: Create channel #denied.\nIts ask was "+askID+"."); got != 1 {
 		t.Fatalf("the agent was told %d times, want once", got)
 	}
 	again := f.askPerson(t, `{"action":"channel-create","channel":"denied"}`)
 	if reply := f.respond(t, thePerson, again, registry.ApprovalDeny); again == askID || reply.Status != http.StatusOK {
 		t.Fatalf("the second ask %s answered %d %s", again, reply.Status, reply.Body)
 	}
-	if got := noticesTo(t, f.r, f.worker.ID, "The person denied: Create channel #denied (ask "+again+")."); got != 1 {
+	if got := noticesTo(t, f.r, f.worker.ID, "The person denied: Create channel #denied.\nIts ask was "+again+"."); got != 1 {
 		t.Fatalf("the second denial reached the agent %d times, want once and apart from the first", got)
 	}
 }
@@ -250,6 +250,9 @@ func TestACoordinatorRunsItsOwnProjectsChangesWithoutAsking(t *testing.T) {
 		{"the lead archives its project", f.lead.ID, `{"action":"project-archive","projectId":"` + project.ID + `"}`, http.StatusOK},
 		{"the lead removes its project", f.lead.ID, `{"action":"project-remove","projectId":"` + project.ID + `"}`, http.StatusOK},
 		{"the lead turns its project's tools off", f.lead.ID, `{"action":"project-setting","projectId":"` + project.ID + `","setting":"mcp","value":"off"}`, http.StatusOK},
+		{"the lead sets its project's worktree base", f.lead.ID, `{"action":"project-setting","projectId":"` + project.ID + `","setting":"worktree-base","value":"origin/main"}`, http.StatusOK},
+		{"a worker sets its project's worktree base", f.worker.ID, `{"action":"project-setting","projectId":"` + project.ID + `","setting":"worktree-base","value":"origin/main"}`, http.StatusForbidden},
+		{"the lead sets another project's worktree base", f.lead.ID, `{"action":"project-setting","projectId":"implicit:` + outside + `","setting":"worktree-base","value":"origin/main"}`, http.StatusForbidden},
 		{"the lead clears its project's coordinator", f.lead.ID, `{"action":"coordinator-clear","projectId":"` + project.ID + `"}`, http.StatusOK},
 	}
 	for _, c := range cases {

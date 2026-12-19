@@ -84,6 +84,11 @@ final class ComposerSession {
         get { router?.operationError }
         set { router?.operationError = newValue }
     }
+
+    private func showFailure(_ error: Error) {
+        guard !error.isCancellation else { return }
+        operationError = AgenthailAPIError.userMessage(error)
+    }
     private var rekeys: SessionRekeys { router?.rekeys ?? SessionRekeys() }
 
     private func resolve(_ sessionID: String) throws -> (api: AgenthailAPI, route: SessionRoute) {
@@ -336,7 +341,7 @@ final class ComposerSession {
                     operationError = SettledAsk.resentNotice
                     dropRefusedSend(refused, in: rekeys.resolve(sessionID))
                 case nil:
-                    operationError = AgenthailAPIError.userMessage(error)
+                    showFailure(error)
                     readRefusedAsk(refused, in: rekeys.resolve(sessionID))
                 }
             }

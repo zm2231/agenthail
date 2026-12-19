@@ -26,6 +26,7 @@ const (
 	AgentKindSend         = "send"
 
 	OriginPerson           = "person"
+	OriginHostedPrompt     = "sdk"
 	OriginTaskNotification = "task-notification"
 
 	agentSummaryRunes = 400
@@ -40,11 +41,15 @@ var injectedNoticeKinds = map[string]string{
 func PresentTimelineItem(item TimelineItem) TimelineItem {
 	channel := ""
 	fromCLI := item.Kind == "message" && item.Role == "peer" && item.Sender == CLIPeerSender
-	if (item.Kind == "message" || item.Kind == "text") && item.Role == "user" && (item.Origin == "" || item.Origin == AgentKindPeer) {
+	if (item.Kind == "message" || item.Kind == "text") && item.Role == "user" && item.Origin == OriginAgenthailNotice {
+		item.Kind, item.Role, item.Origin, item.Title = "event", "system", OriginAgenthailNotice, NoticeTitle("")
+	}
+	if (item.Kind == "message" || item.Kind == "text") && item.Role == "user" && (item.Origin == "" || item.Origin == AgentKindPeer || item.Origin == OriginHostedPrompt) {
 		fromCLI = strings.HasPrefix(item.Text, CLILabel)
 		if envelope, ok := ParsePeerEnvelope(item.Text); ok {
 			item.Role, item.Origin, item.Sender, item.Title, item.Text = "peer", AgentKindPeer, envelope.Sender, envelope.Sender, envelope.Body
 			channel = envelope.Channel
+			fromCLI = fromCLI || cliChannel(envelope)
 		}
 	}
 	if item.Kind == "message" && item.Role == "peer" && channel == "" {
@@ -54,20 +59,46 @@ func PresentTimelineItem(item TimelineItem) TimelineItem {
 	}
 	if fromCLI {
 		if notice, ok := CLINotice(item.Text); ok {
-			item.Kind, item.Role, item.Origin, item.Sender, item.Title, item.Text = notice.Kind, notice.Role, notice.Origin, "", notice.Title, notice.Text
+			item.Kind, item.Role, item.Origin, item.Sender, item.Title, item.Text = notice.Kind, notice.Role, notice.Origin, notice.Sender, notice.Title, notice.Text
+		} else if item.Kind == "message" && item.Role == "peer" {
+			item.Text = CLIPeerBody(item.Text)
 		}
 	}
+	if item.Kind == "event" && item.Origin == OriginAgenthailNotice {
+		item.Shown = NoticeNews(item.Text)
+	}
+	if shown, relayed := RelayShown(item.Text); relayed && (item.Kind == "message" || item.Kind == "text") && (item.Role == "peer" || item.Role == "user" && item.Origin != OriginPerson) {
+		item.Shown = shown
+	}
 	item.Agent = agentMessage(item, channel)
+	item.View = viewRef(item)
 	return item
+}
+
+func cliChannel(envelope PeerEnvelope) bool {
+	return envelope.Channel != "" && envelope.Sender == CLIChannelSender
 }
 
 func PresentExchanges(exchanges []Exchange) []Exchange {
 	for index := range exchanges {
-		if exchange := exchanges[index]; exchange.Command || exchange.Origin != "" && (exchange.Origin != AgentKindPeer || exchange.Sender != "") {
+		if exchanges[index].Origin == AgentKindPeer && exchanges[index].Sender == CLIPeerSender {
+			exchanges[index].User = CLIPeerBody(exchanges[index].User)
+			continue
+		}
+		if exchange := exchanges[index]; exchange.Command || exchange.Origin != "" && exchange.Origin != OriginHostedPrompt && (exchange.Origin != AgentKindPeer || exchange.Sender != "") {
+			if shown, relayed := RelayShown(exchange.User); relayed && exchange.Origin == AgentKindPeer && exchange.Shown == "" {
+				exchanges[index].Shown = shown
+			}
 			continue
 		}
 		if envelope, ok := ParsePeerEnvelope(exchanges[index].User); ok {
+			if strings.HasPrefix(exchanges[index].User, CLILabel) || cliChannel(envelope) {
+				envelope.Body = CLIPeerBody(envelope.Body)
+			}
 			exchanges[index].Origin, exchanges[index].Sender, exchanges[index].User = AgentKindPeer, envelope.Sender, envelope.Body
+			if shown, relayed := RelayShown(envelope.Body); relayed {
+				exchanges[index].Shown = shown
+			}
 		}
 	}
 	return exchanges
@@ -83,9 +114,12 @@ func PresentTimelineItems(items []TimelineItem) []TimelineItem {
 func agentMessage(item TimelineItem, channel string) *AgentMessage {
 	switch {
 	case item.Kind == "message" && item.Role == "peer":
-		return &AgentMessage{Direction: AgentIn, Kind: AgentKindPeer, Peer: PeerDisplayName(item.Sender), Channel: channel, Summary: AgentSummary(item.Text)}
+		return &AgentMessage{Direction: AgentIn, Kind: AgentKindPeer, Peer: PeerDisplayName(item.Sender), Channel: channel, Summary: AgentSummary(shownText(item))}
 	case item.Kind == "event" && item.Role == "system" && injectedNoticeKinds[item.Origin] != "":
 		lead, _, _ := strings.Cut(strings.TrimSpace(item.Text), "\n\n")
+		if item.Shown != "" {
+			lead = item.Shown
+		}
 		return &AgentMessage{Direction: AgentIn, Kind: injectedNoticeKinds[item.Origin], Peer: item.Title, Summary: AgentSummary(lead)}
 	case isToolCallKind(item.Kind):
 		if send, ok := ParseOutgoingSend(item.Title, item.Text); ok {

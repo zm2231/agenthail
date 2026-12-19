@@ -21,7 +21,7 @@ func (c *Codex) SessionSettings(ctx context.Context, sess *surface.Session) (sur
 		return settings, nil
 	}
 	models, _ := c.Models(ctx)
-	settings.Model = surface.NewModelSetting(current.Model, surface.SettingFromRollout, models)
+	settings.Model = surface.NewModelSetting(c.bareModel(sess.ID, current.Model), surface.SettingFromRollout, models)
 	if settings.Model == nil {
 		settings.Missing("model", "the rollout names no model")
 	}

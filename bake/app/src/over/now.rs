@@ -58,7 +58,7 @@ fn trailing_key(room: Room, needs: Option<usize>, brief: bool, k: &Kit) -> Strin
 
 fn room(s: &App, needs: Option<usize>, brief: bool, tabs: bool, k: &Kit) -> Room {
     let (Some(start), Some(end)) = (ui::fit_width(s, LEADING_START), ui::fit_width(s, TRAILING_END)) else { return Room::Labels };
-    let title = rune::text::advance("Now", k.text(BODY_MED));
+    let title = crate::over::nav::width(s) + rune::text::advance("Now", k.text(BODY_MED));
     let lead = if tabs {
         let strip = if s.tabs.tabs.tabs().is_empty() { 0.0 } else { k.text_size(TOOLBAR_TABS_MIN) };
         ui::fit_width(s, LEADING_WIDTH).unwrap_or(title) + TOOLBAR_GAP + strip + crate::ui::tabs::notice_room(s, k)
@@ -230,32 +230,36 @@ fn focus_card<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
     let ix = s.ov.need_ix;
     let ago = s.ov.d.ago(&n.at);
     let acts = crate::over::need_acts::Acts::of(s, n);
-    let shows = crate::over::rows::hash(&(n.kind, n.group, ix, total, listed, &n.project, &n.who, &ago, &n.label, &n.title, &n.target, &acts));
-    let answering = matches!(acts, crate::over::need_acts::Acts::Answer { open: true, .. });
+    let extras = crate::over::need_acts::Extras::of(s, n);
+    let shows = crate::over::rows::hash(&((n.kind, n.questions), n.group, ix, total, listed, &n.project, (&n.who, &n.host, n.avatar_name()), &ago, &n.label, &n.title, &n.target, (&acts, &extras)));
+    let answering = crate::over::need_acts::backing(s, n).is_some_and(|d| s.ov.inbox.open.as_deref() == Some(d.id().as_str()));
     let draw = move || {
         let head = row()
             .w_full()
             .gap(10.0)
             .items_center()
-            .child(ui::kind_pill(n.kind, k))
+            .child(ui::need_pill(n, k))
             .child(text(match total { Some(total) => format!("{} · {} of {total} that need you", n.group.label(), ix + 1), None => format!("{} · {} of {listed} found so far", n.group.label(), ix + 1) }).font(k.text(META)).color(weak(k)))
             .child(ui::spacer())
-            .child(Button::new("Next").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).shortcut("⌘J").on_press_tx(|s: &mut App, tx: &mut rune::Tx| next_need(s, tx)).build(k));
-        let mut meta = row().gap(8.0).items_center().child(ui::avatar(&n.project, 16.0)).child(text(n.project.clone()).font(k.text(META_MED)).color(base(k))).child(text(format!("{} · {ago}", n.who)).font(k.text(META)).color(weak(k)));
+            .child(Button::new("Next").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).shortcut("⌘J").on_press(|s: &mut App, tx: &mut rune::Tx| next_need(s, tx)).build(k));
+        let mut meta = row().gap(8.0).items_center().child(ui::avatar(n.avatar_name(), 16.0)).child(text(n.project.clone()).font(k.text(META_MED)).color(base(k))).child(text(format!("{} · {ago}", n.who_on())).font(k.text(META)).color(weak(k)));
         if let Some(l) = &n.label {
             meta = meta.child(ui::id_label(l, k));
         }
-        let c = col()
+        let mut c = col()
             .w_full()
             .gap(12.0)
             .padding(18.0)
             .child(head)
             .child(text(n.title.clone()).font(k.text(TITLE.lh(30.0))).color(strong(k)).wrap())
             .child(text(n.kind.ask().to_string()).font(k.text(BODY)).color(base(k)))
-            .child(meta)
-            .child(row().w_full().pt(4.0).child(acts.build(s, n, false, k)));
-        let c = match crate::over::need_acts::answering(s, n).filter(|_| answering) {
-            Some(d) => c.child(crate::over::decisions::answer_panel(s, d, k, main_kit)),
+            .child(meta);
+        if let Some(d) = extras.details(k) {
+            c = c.child(d);
+        }
+        let c = c.child(row().w_full().pt(4.0).flex_wrap().child(extras.buttons(s, n, ControlSize::Regular, "need-focus", acts.build(s, n, false, k), k)));
+        let c = match crate::over::need_acts::panel(s, n, "need-focus", k, main_kit).filter(|_| answering) {
+            Some(p) => c.child(p),
             None => c,
         };
         col().key("focus-card").w_full().radius(14.0).fill(k.c.surface_raised).border(1.0, ui::kind_color(n.kind, k).alpha(0.35)).child(c)
@@ -271,9 +275,9 @@ fn toolbar<'a>(s: &'a App, strip: bool, k: &'a Kit) -> ui::Bar<'a> {
         })
     };
     let leading = if strip {
-        Part::always("now-leading", move || start(row().key("now-leading").gap(12.0).items_center().shrink().min_w(0.0).child(text("Now".to_string()).font(k.text(BODY_MED)).color(strong(k)).truncate().shrink().min_w(0.0)).child(ui::strip(s, None, k))))
+        Part::always("now-leading", move || start(row().key("now-leading").gap(12.0).items_center().shrink().min_w(0.0).children(crate::over::nav::arrows(s, k)).child(text("Now".to_string()).font(k.text(BODY_MED)).color(strong(k)).truncate().shrink().min_w(0.0)).child(ui::strip(s, None, k))))
     } else {
-        Part::row("now-leading", (), move || start(ui::crumb(&[("Now", true)], k)))
+        Part::row("now-leading", crate::over::nav::shown(s), move || start(crate::over::nav::lead(s, k, ui::crumb(&[("Now", true)], k))))
     };
     let tabs = crate::ui::tabs::strip_part(s, k, false);
     let needs = s.ov.needs_count();
@@ -287,10 +291,11 @@ fn toolbar<'a>(s: &'a App, strip: bool, k: &'a Kit) -> ui::Bar<'a> {
         }),
     };
     let measure = trailing_key(room, needs, brief, k);
-    let trailing = Part::row("now-trailing", (needs, brief, room), move || {
+    let panel = crate::over::panel::is_open(s);
+    let trailing = Part::row("now-trailing", (needs, brief, room, panel), move || {
         let r = row().gap(10.0).items_center();
         let r = if room == Room::Labels { r.child(talk_button(k)).child(ui::new_session_button(None, k)) } else { r.child(talk_icon(k)).child(ui::new_session_icon(None, k)) };
-        let r = r.child(variant(brief, room, k)).child(if room == Room::Icons { ui::needs_count_button(s, k) } else { ui::needs_button(s, k) });
+        let r = r.child(variant(brief, room, k)).child(if room == Room::Icons { ui::needs_count_button(s, k) } else { ui::needs_button(s, k) }).children(crate::over::panel::shown(s).map(|_| crate::over::panel::button(s, k)));
         r.on_layout(move |s: &mut App, b: [f32; 4]| {
             ui::keep_width(s, &measure, b[2]);
             ui::keep_width(s, TRAILING_END, b[0] + b[2]);
@@ -340,18 +345,19 @@ pub fn panes(s: &App, cx: &mut Cx<App>, _layer: &mut Vec<El>, main_kit: &Kit) ->
     let digests = s.ov.digests();
     let mut centre = vec![focus_card(s, k, main_kit)];
     if s.ov.needs.len() > 1 {
-        centre.push(ui::needs_part(s, k));
+        centre.push(ui::needs_part(s, k, main_kit));
     }
     let decisions_at = centre.len();
     centre.push(crate::over::decisions::section_part(s, k, main_kit));
     let since = format!("{}, from the records", since_note(s, looked));
-    centre.push(Part::row("since-head", crate::over::rows::hash(&since), move || {
+    let quiet = digests.iter().all(|(_, lines)| lines.is_empty());
+    centre.push(Part::row("since-head", crate::over::rows::hash(&(&since, quiet)), move || {
         col()
             .w_full()
             .gap(3.0)
             .pt(14.0)
             .child(ui::section_head("Since you left", None, Some(ui::section_note(since, k)), k))
-            .child(text("Each line opens what it is about.".to_string()).font(k.text(META)).color(weak(k)).wrap())
+            .child(text(if quiet { "Nothing new since you left." } else { "Each line opens what it is about." }.to_string()).font(k.text(META)).color(weak(k)).wrap().key("since-note"))
     }));
     for (p, lines) in digests.iter().take(6) {
         centre.push(digest_block(s, p, lines, 5, looked, false, k));
@@ -451,9 +457,12 @@ pub fn brief(s: &App, cx: &mut Cx<App>, _layer: &mut Vec<El>, main_kit: &Kit) ->
         .child(intro)
         .child(ui::sessions_block(s, false, &k))
         .child(ui::section_head("Needs you", s.ov.needs_count(), Some(row().gap(6.0).items_center().child(text("Next".to_string()).font(k.text(META)).color(weak(&k))).child(ui::ghost_keys(&["⌘J"], &k))), &k).mt(10.0))
-        .child(ui::needs_list(s, &k))
+        .child(ui::needs_list(s, &k, main_kit))
         .child(col().w_full().mt(10.0).child(crate::over::decisions::section(s, &k, main_kit)))
         .child(ui::section_head("By project", None, Some(ui::section_note("From the ledger and each session's last word", &k)), &k).mt(10.0));
+    if digests.iter().all(|(_, lines)| lines.is_empty()) {
+        c = c.child(text("Nothing new since you left.".to_string()).font(k.text(META)).color(weak(&k)).key("since-note"));
+    }
     for (p, lines) in digests.iter().take(6) {
         c = c.child(digest_block(s, p, lines, 4, looked, true, &k).el());
     }

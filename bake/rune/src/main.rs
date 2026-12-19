@@ -144,7 +144,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                     changed |= s.transcript.apply(b.seq, b.events);
                 }
                 Message::Status(status) => s.status = status,
-                Message::CaughtUp => {}
+                Message::CaughtUp | Message::Ended => {}
             }
         }
         soon(&mut s.wake, tx);
@@ -263,6 +263,7 @@ fn block_el(block: &Block, open: bool, gap: f32, last: bool, increased: bool) ->
         Kind::Image(_) => col().child(text("Image attached").font(META).color(t.text_secondary)),
         Kind::File(item) => col().child(text(feed::attach::sent_name(item)).font(META).color(t.text_secondary)),
         Kind::Files(files) => col().child(text(files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>().join(", ")).font(META).color(t.text_secondary)),
+        Kind::View { view, .. } => col().child(text(view.title.clone()).font(META).color(t.text_secondary)),
         Kind::Unknown { title, .. } => col().child(text(title.clone()).font(META).color(t.text_secondary)),
     };
     let row = col().w_full().max_w(860.0).px(20.0).pt(gap).child(body);
@@ -392,7 +393,6 @@ mod tests {
         let copied: String = clipboard.text().map(|t| t.as_str().to_owned()).unwrap_or_default();
         let lines = selected.lines().filter(|l| !l.trim().is_empty()).count();
         println!("selection: {} chars, {} lines, copied {} chars; starts {:?}", selected.len(), lines, copied.len(), selected.chars().take(60).collect::<String>());
-        std::fs::write("/Volumes/4/caches/agenthail-v2-fixtures/rune-selection.txt", &selected).ok();
         assert!(lines >= 3);
         assert_eq!(copied, selected);
     }

@@ -197,6 +197,15 @@ for (const [capabilities, note] of [
 }
 
 {
+  const notice = { ...queuedImage, id: 11, author: "agenthail", sourceSessionId: "agenthail", message: "[agenthail] @w is waiting on you: pick a name\nAnswer it: agenthail_send {}", shown: "@w is waiting on you: pick a name" };
+  const peer = { ...queuedImage, id: 12, author: "", sourceSessionId: "lead" };
+  const tab = await loaded({ queue: [notice, peer] });
+  assert.equal(tab.context.canTakeBack(notice), false, "Agenthail's notice offers Cancel only, never its text in the composer");
+  assert.equal(tab.context.canTakeBack(peer), false, "another session's message is not the person's to take back");
+  assert.equal(tab.context.canTakeBack({ ...queuedImage, author: "person" }), true, "the person's own message can be taken back");
+}
+
+{
   const values = new Map();
   const tab = await loaded({ values });
   await takenBack(tab);

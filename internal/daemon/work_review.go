@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zm2231/agenthail/internal/ledger"
@@ -28,20 +29,22 @@ const (
 )
 
 type reviewView struct {
-	WorkItem string              `json:"workItem"`
-	Title    string              `json:"title"`
-	Holder   string              `json:"holder,omitempty"`
-	Since    time.Time           `json:"since,omitzero"`
-	Submit   int                 `json:"submit,omitempty"`
-	Asked    string              `json:"asked,omitempty"`
-	Brief    *ledger.Brief       `json:"brief"`
-	Passed   string              `json:"passed,omitempty"`
-	Parent   string              `json:"parent,omitempty"`
-	Phase    ledger.Phase        `json:"phase,omitempty"`
-	Proof    *ledger.ProofCounts `json:"proof,omitempty"`
-	PRs      []ledgerPagePR      `json:"prs,omitempty"`
-	Feature  bool                `json:"feature,omitempty"`
-	Items    []reviewView        `json:"items,omitempty"`
+	WorkItem    string              `json:"workItem"`
+	Title       string              `json:"title"`
+	Holder      string              `json:"holder,omitempty"`
+	HolderAlias string              `json:"holderAlias,omitempty"`
+	HolderName  string              `json:"holderName,omitempty"`
+	Since       time.Time           `json:"since,omitzero"`
+	Submit      int                 `json:"submit,omitempty"`
+	Asked       string              `json:"asked,omitempty"`
+	Brief       *ledger.Brief       `json:"brief"`
+	Passed      string              `json:"passed,omitempty"`
+	Parent      string              `json:"parent,omitempty"`
+	Phase       ledger.Phase        `json:"phase,omitempty"`
+	Proof       *ledger.ProofCounts `json:"proof,omitempty"`
+	PRs         []ledgerPagePR      `json:"prs,omitempty"`
+	Feature     bool                `json:"feature,omitempty"`
+	Items       []reviewView        `json:"items,omitempty"`
 }
 
 type reviewQueue struct {
@@ -204,25 +207,69 @@ func (d *Daemon) reviewProjects(rows []dashboardSession) map[string]reviewProjec
 		}
 		projects[key] = project
 	}
+	specs, err := d.Registry.Coordinators()
+	if err != nil {
+		d.log.Printf("reviews: read the coordinators: %s", err)
+		return projects
+	}
+	service := d.coordinator()
+	for _, spec := range specs {
+		if !d.hearingLead(spec) {
+			continue
+		}
+		found := projectresolve.CoordinatorCatalogProject(spec)
+		key, err := projectresolve.LedgerKey(d.Registry, found)
+		if err != nil || key == "" || projects[key].lead != "" {
+			continue
+		}
+		project := projects[key]
+		if project.id == "" {
+			project.id, project.name = found.ID, found.DisplayName
+		}
+		project.lead = d.publicSessionID(service.LeadSession(spec))
+		projects[key] = project
+	}
 	return projects
 }
 
-// The ledger does not know who leads a project, so this host checks a review-pass, and a write marked asLead, against its coordinator records before the write is recorded here or sent to the ledger's owner.
-func (d *Daemon) refuseLeadOnly(path string, body []byte) error {
-	if path != "/api/v1/ledger/work" {
-		return nil
-	}
-	var req ledger.WorkRequest
-	if json.Unmarshal(body, &req) != nil || (req.Action != ledger.WorkReviewPass && !req.AsLead) || d.leadsLedger(req.SessionID, req.ProjectKey) {
-		return nil
-	}
-	if req.AsLead {
-		if starter, err := d.Registry.AgentStarter(req.SessionID); err == nil && starter != "" && d.leadsLedger(starter, req.ProjectKey) {
-			return nil
+// The ledger does not know who leads a project, so this host checks a review-pass, and a write marked asLead, against its coordinator records before the write is recorded here or sent to the ledger's owner, and marks an asLead write by the lead itself byLead.
+func (d *Daemon) stampLeadWrite(path string, body []byte) ([]byte, error) {
+	if path == "/api/v1/ledger/question" {
+		var req ledger.QuestionRequest
+		if json.Unmarshal(body, &req) == nil && req.AsLead && !d.leadsLedger(req.SessionID, req.ProjectKey) {
+			return nil, fmt.Errorf("only the lead of the project whose ledger is %s decides its routine questions", req.ProjectKey)
 		}
-		return fmt.Errorf("only the lead of the project whose ledger is %s, or a session it started, writes asLead", req.ProjectKey)
+		return body, nil
 	}
-	return fmt.Errorf("only the lead of the project whose ledger is %s passes a review on to the person; other sessions review with approve or reject", req.ProjectKey)
+	if path != "/api/v1/ledger/work" {
+		return body, nil
+	}
+	var fields map[string]json.RawMessage
+	var req ledger.WorkRequest
+	if json.Unmarshal(body, &fields) != nil || json.Unmarshal(body, &req) != nil {
+		return body, nil
+	}
+	byLead := false
+	if req.Action == ledger.WorkReviewPass || req.AsLead {
+		switch {
+		case d.leadsLedger(req.SessionID, req.ProjectKey):
+			byLead = req.AsLead
+		case req.Action == ledger.WorkReviewPass:
+			return nil, fmt.Errorf("only the lead of the project whose ledger is %s passes a review on to the person; other sessions review with approve or reject", req.ProjectKey)
+		default:
+			if starter, err := d.Registry.AgentStarter(req.SessionID); err != nil || starter == "" || !d.leadsLedger(starter, req.ProjectKey) {
+				return nil, fmt.Errorf("only the lead of the project whose ledger is %s, or a session it started, writes asLead", req.ProjectKey)
+			}
+		}
+	}
+	if _, carried := fields["byLead"]; !carried && !byLead {
+		return body, nil
+	}
+	delete(fields, "byLead")
+	if byLead {
+		fields["byLead"] = json.RawMessage("true")
+	}
+	return json.Marshal(fields)
 }
 
 func (d *Daemon) leadsLedger(sessionID, key string) bool {
@@ -282,20 +329,166 @@ func (d *Daemon) sweepReviewPushes(ctx context.Context) {
 		open = slices.DeleteFunc(open, func(key string) bool { return key == batch.LedgerKey })
 		d.pushBatch(batch)
 	}
-	for _, request := range queue.briefless {
-		d.tellReviewHolder(request)
-	}
 	for _, key := range open {
 		if err := d.Registry.CloseReviewBatch(key); err != nil {
 			d.log.Printf("reviews: close the batch of %s: %s", key, err)
 		}
 	}
+	var notices []reviewNotice
+	for _, request := range queue.briefless {
+		notices = append(notices, briefNotice(request))
+	}
 	for _, held := range queue.selfHeld {
-		d.tellSelfHeldReview(held)
+		notices = append(notices, selfHeldNotice(held))
 	}
 	for _, held := range queue.forPerson {
-		d.tellLeadAskedReview(held)
+		notices = append(notices, leadAskedNotice(held))
 	}
+	d.sendReviewNotices(notices, time.Now())
+	d.reviewNoticeFailures.endSweep()
+}
+
+// reviewNoticeBacklog is how long after an item enters review its notice
+// counts as backlog. A deliverable notice goes out on the first sweep, so an
+// unsent one this old has been failing, the daemon was down, or the notice
+// only now has someone to go to, such as a newly appointed lead. Each of
+// those can be many notices at once, so they go together.
+const reviewNoticeBacklog = 2 * askSweepEvery
+
+type reviewNotice struct {
+	to      noticeRecipient
+	key     string
+	item    string
+	kind    reviewNoticeKind
+	since   time.Time
+	message string
+	failed  string
+}
+
+type reviewNoticeKind int
+
+const (
+	reviewNoticeBrief reviewNoticeKind = iota
+	reviewNoticeSelfHeld
+	reviewNoticeAsked
+)
+
+// sendReviewNotices sends each notice on its own, except that a recipient's
+// backlog goes out as one digest when it holds several notices, so it
+// arrives as one turn rather than a turn for each item.
+func (d *Daemon) sendReviewNotices(notices []reviewNotice, now time.Time) {
+	var (
+		recipients []string
+		overdue    = map[string][]reviewNotice{}
+	)
+	for _, notice := range notices {
+		if now.Sub(notice.since) < reviewNoticeBacklog {
+			d.sendReviewNotice(notice)
+			continue
+		}
+		used, err := d.Registry.DeliveryKeyUsed(notice.key)
+		if err != nil {
+			if d.reviewNoticeFailures.first(notice.key) {
+				d.log.Printf("reviews: "+notice.failed+": %s", d.resolveDisplay(notice.to.sessionID), err)
+			}
+			continue
+		}
+		if used {
+			continue
+		}
+		if _, seen := overdue[notice.to.sessionID]; !seen {
+			recipients = append(recipients, notice.to.sessionID)
+		}
+		overdue[notice.to.sessionID] = append(overdue[notice.to.sessionID], notice)
+	}
+	for _, recipient := range recipients {
+		if backlog := overdue[recipient]; len(backlog) == 1 {
+			d.sendReviewNotice(backlog[0])
+		} else {
+			d.sendReviewDigest(backlog)
+		}
+	}
+}
+
+func (d *Daemon) sendReviewNotice(notice reviewNotice) {
+	if _, err := d.sendNotice(notice.to, notice.message, notice.key); err != nil && d.reviewNoticeFailures.first(notice.key) {
+		d.log.Printf("reviews: "+notice.failed+": %s", d.resolveDisplay(notice.to.sessionID), err)
+	}
+}
+
+func (d *Daemon) sendReviewDigest(backlog []reviewNotice) {
+	keys := make([]string, len(backlog))
+	since := backlog[0].since
+	byKind := map[reviewNoticeKind][]string{}
+	for i, notice := range backlog {
+		keys[i] = notice.key
+		if notice.since.Before(since) {
+			since = notice.since
+		}
+		byKind[notice.kind] = append(byKind[notice.kind], notice.item)
+	}
+	slices.Sort(keys)
+	sum := sha256.Sum256([]byte(backlog[0].to.sessionID + "\x00" + strings.Join(keys, "\x00")))
+	key := "review-digest:" + hex.EncodeToString(sum[:12])
+	recipient := backlog[0].to.sessionID
+	if _, err := d.sendNotice(backlog[0].to, reviewDigest(len(backlog), since, byKind), key); err != nil {
+		if d.reviewNoticeFailures.first("review-digest:" + recipient) {
+			d.log.Printf("reviews: tell %s about %d review notices at once: %s", d.resolveDisplay(recipient), len(backlog), err)
+		}
+		return
+	}
+	if queued, err := d.Registry.DeliveryKeyUsed(key); err != nil || !queued {
+		return
+	}
+	if err := d.Registry.CoverDeliveryKeys(key, keys, time.Now()); err != nil && d.reviewNoticeFailures.first("review-cover:"+recipient) {
+		d.log.Printf("reviews: record the %d review notices %s carried: %s", len(keys), key, err)
+	}
+}
+
+func reviewDigest(count int, since time.Time, byKind map[reviewNoticeKind][]string) string {
+	lines := []string{fmt.Sprintf("[intent ledger] %d review notices are for you, the oldest from %s.\nThey come together here rather than as a turn each.", count, since.Format("2006-01-02 15:04 MST"))}
+	for _, kind := range []reviewNoticeKind{reviewNoticeSelfHeld, reviewNoticeAsked, reviewNoticeBrief} {
+		items := byKind[kind]
+		if len(items) == 0 {
+			continue
+		}
+		switch kind {
+		case reviewNoticeSelfHeld:
+			lines = append(lines, "", "You hold these and they are in review, and they do not go to the person. As the project's lead, check each and approve or reject it with --as-lead, or start a reviewer session to check it.")
+		case reviewNoticeAsked:
+			lines = append(lines, "", "Work the person asked for, in review and yours to approve for them, not theirs. Approve each with agenthail ledger work approve <item> --as-lead once it has a brief that says what was checked live and how, and a passing proof step from a live check this round. Pass one on with review-pass only for what you can't do: their hands, their device, or a product call, with the reason.")
+		case reviewNoticeBrief:
+			lines = append(lines, "", "In review without a brief. The person reads it first, and work they asked for is approved for them only with one. Write each in plain words: agenthail ledger work brief <item> --changed \"...\" --see \"...\" --checked \"...\".")
+		}
+		for _, item := range items {
+			lines = append(lines, "- "+item)
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// sweepFailures logs a failure that repeats every sweep only on the first
+// sweep it fails, and again once it has stopped failing and fails anew.
+type sweepFailures struct {
+	mu      sync.Mutex
+	logged  map[string]bool
+	current map[string]bool
+}
+
+func (f *sweepFailures) first(key string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.current == nil {
+		f.current = map[string]bool{}
+	}
+	f.current[key] = true
+	return !f.logged[key]
+}
+
+func (f *sweepFailures) endSweep() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.logged, f.current = f.current, nil
 }
 
 func (d *Daemon) pushBatch(batch decisionItem) {
@@ -321,29 +514,41 @@ func (d *Daemon) pushBatch(batch decisionItem) {
 	d.sendTurnNeedsYou(first.Holder, mobile.Title, message, mobile)
 }
 
-func (d *Daemon) tellReviewHolder(request briefRequest) {
-	message := fmt.Sprintf("[intent ledger] %s (%q) is in review without a brief. The person reads it first, and work they asked for is approved for them only with one. Write it in plain words for them: what changed for them, how they see it themselves, and what was checked live and how. agenthail ledger work brief %s --changed \"...\" --see \"...\" --checked \"...\"", request.item, request.title, request.item)
-	ref := fmt.Sprintf("review-brief:%s:%s:%d", request.key, request.item, request.since.UnixMilli())
-	if _, err := d.sendNotice(noticeRecipient{sessionID: request.holder, role: "holder"}, message, ref); err != nil {
-		d.log.Printf("reviews: ask %s for a brief on %s: %s", d.resolveDisplay(request.holder), request.item, err)
+func briefNotice(request briefRequest) reviewNotice {
+	return reviewNotice{
+		to:      noticeRecipient{sessionID: request.holder, role: "holder"},
+		key:     fmt.Sprintf("review-brief:%s:%s:%d", request.key, request.item, request.since.UnixMilli()),
+		item:    request.item,
+		kind:    reviewNoticeBrief,
+		since:   request.since,
+		message: fmt.Sprintf("[intent ledger] %s (%q) is in review without a brief.\nThe person reads it first, and work they asked for is approved for them only with one. Write it in plain words for them: what changed for them, how they see it themselves, and what was checked live and how.\nagenthail ledger work brief %s --changed \"...\" --see \"...\" --checked \"...\"", ledger.ShortID(request.item), request.title, request.item),
+		failed:  "ask %s for a brief on " + request.item,
 	}
 }
 
 const approveForThePerson = "Approve it for the person with agenthail ledger work approve %s --as-lead once it has a brief that says what was checked live and how, and a passing proof step from a live check this round. Pass it to them with review-pass only for what you can't do: their hands, their device, or a product call, with the reason."
 
-func (d *Daemon) tellLeadAskedReview(held leadHandledItem) {
-	message := fmt.Sprintf("[intent ledger] %s, work the person asked for, is in review and comes to you, not to them. If you hold it, a reviewer session you start approves it. "+approveForThePerson, held.WorkItem, held.WorkItem)
-	ref := fmt.Sprintf("review-asked:%s:%s:%d", held.LedgerKey, held.WorkItem, held.Since.UnixMilli())
-	if _, err := d.sendNotice(noticeRecipient{sessionID: held.HeldBy, role: "lead"}, message, ref); err != nil {
-		d.log.Printf("reviews: tell %s about %s: %s", d.resolveDisplay(held.HeldBy), held.WorkItem, err)
+func leadAskedNotice(held leadHandledItem) reviewNotice {
+	return reviewNotice{
+		to:      noticeRecipient{sessionID: held.HeldBy, role: "lead"},
+		key:     fmt.Sprintf("review-asked:%s:%s:%d", held.LedgerKey, held.WorkItem, held.Since.UnixMilli()),
+		item:    held.WorkItem,
+		kind:    reviewNoticeAsked,
+		since:   held.Since,
+		message: fmt.Sprintf("[intent ledger] %s, work the person asked for, is in review and comes to you, not to them.\n"+approveForThePerson, ledger.ShortID(held.WorkItem), held.WorkItem),
+		failed:  "tell %s about " + held.WorkItem,
 	}
 }
 
-func (d *Daemon) tellSelfHeldReview(held leadHandledItem) {
-	message := fmt.Sprintf("[intent ledger] You hold %s and it is in review. The holder can't approve its own item, and it does not go to the person: start a reviewer session to check it and approve or reject it with the ledger.", held.WorkItem)
-	ref := fmt.Sprintf("review-self:%s:%s:%d", held.LedgerKey, held.WorkItem, held.Since.UnixMilli())
-	if _, err := d.sendNotice(noticeRecipient{sessionID: held.HeldBy, role: "lead"}, message, ref); err != nil {
-		d.log.Printf("reviews: tell %s it holds %s: %s", d.resolveDisplay(held.HeldBy), held.WorkItem, err)
+func selfHeldNotice(held leadHandledItem) reviewNotice {
+	return reviewNotice{
+		to:      noticeRecipient{sessionID: held.HeldBy, role: "lead"},
+		key:     fmt.Sprintf("review-self:%s:%s:%d", held.LedgerKey, held.WorkItem, held.Since.UnixMilli()),
+		item:    held.WorkItem,
+		kind:    reviewNoticeSelfHeld,
+		since:   held.Since,
+		message: fmt.Sprintf("[intent ledger] You hold %s and it is in review, and it does not go to the person.\nAs the project's lead, check it and approve or reject it with --as-lead, or start a reviewer session to check it.\nIts id is %s.", ledger.ShortID(held.WorkItem), held.WorkItem),
+		failed:  "tell %s it holds " + held.WorkItem,
 	}
 }
 
@@ -540,4 +745,23 @@ func reviewedTitles(works []ledger.WorkItem) string {
 		named[i] = fmt.Sprintf("%s (%q)", work.ID, work.Text)
 	}
 	return strings.Join(named, ", ")
+}
+
+func stampPersonWrite(path string, body []byte, person bool) []byte {
+	if path != "/api/v1/ledger/question" {
+		return body
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(body, &fields) != nil {
+		return body
+	}
+	delete(fields, "byPerson")
+	if person {
+		fields["byPerson"] = json.RawMessage("true")
+	}
+	out, err := json.Marshal(fields)
+	if err != nil {
+		return body
+	}
+	return out
 }

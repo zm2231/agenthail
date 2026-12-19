@@ -28,6 +28,7 @@ impl Web {
         let navigation_count = Arc::new(AtomicU64::new(1));
         let count = navigation_count.clone();
         let view = WebViewBuilder::new()
+            .with_focused(false)
             .with_url_and_headers(peer.url.clone(), headers)
             .with_incognito(true)
             .with_autoplay(true)

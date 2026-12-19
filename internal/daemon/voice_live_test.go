@@ -110,7 +110,7 @@ func TestLiveCodexVoice(t *testing.T) {
 		}
 		v := s.View(fmt.Sprintf("%x", sha256.Sum256([]byte(token))))
 		var finalSequence, spokenSequence int64
-		for _, e := range v.Events {
+		for _, e := range liveLoggedEvents(s, v.AttemptID) {
 			if e.Method == "item/completed" {
 				finalSequence = e.Sequence
 			}
@@ -197,7 +197,7 @@ func TestLiveCodexVoice(t *testing.T) {
 	if !workerTool || !workerAnswer {
 		t.Fatal("the existing worker must perform real tool work and return an answer")
 	}
-	data, err := json.MarshalIndent(map[string]any{"operatorId": v.Session.ID, "workerId": workerID, "attemptId": v.AttemptID, "voiceEvents": v.Events, "operatorActivity": operatorItems, "workerActivity": workerItems, "semanticReview": "required: compare requested work, actual commands and results, and spoken summary", "physicalIOS": "not tested"}, "", "  ")
+	data, err := json.MarshalIndent(map[string]any{"operatorId": v.Session.ID, "workerId": workerID, "attemptId": v.AttemptID, "voiceEvents": liveLoggedEvents(s, v.AttemptID), "operatorActivity": operatorItems, "workerActivity": workerItems, "semanticReview": "required: compare requested work, actual commands and results, and spoken summary", "physicalIOS": "not tested"}, "", "  ")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,3 +246,17 @@ window.finishProbe=async(workerId)=>{
  const response=await fetch('/smoke/finish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({inboundBytes,audioEnergy,workerId})});return {status:response.status,message:await response.text(),inboundBytes,audioEnergy};
 };
 `
+
+func liveLoggedEvents(s *voice.Service, attemptID string) []voice.Event {
+	var events []voice.Event
+	for after := int64(0); ; {
+		page, err := s.Log(attemptID, after, 0)
+		if err != nil || len(page.Entries) == 0 {
+			return events
+		}
+		for _, entry := range page.Entries {
+			events = append(events, entry.Event)
+			after = entry.Seq
+		}
+	}
+}

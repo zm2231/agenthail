@@ -1,9 +1,8 @@
 use feed::catalog::{Session, State};
 use feed::derive::needs::need_of as find_need;
-use feed::derive::sessions::{live, working};
-use feed::listing::{SCOPES, STATUSES, TreeCheckout, TreeProject, project_choices, status_label, tree};
+use feed::derive::sessions::live;
+use feed::listing::{Choice, SCOPES, STATUSES, TreeCheckout, TreeProject, project_choices, status_label, tree};
 use rune::{Color, Cx, El, ScrollSpec, TextStyle, col, el, icon, row, text, text_input};
-use rune_kit::shell::Toolbar;
 use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Kit, KitCx, SegmentedControl, Select, Spinner};
 use rune_theme_opencode::icons;
 
@@ -22,10 +21,15 @@ fn agent(x: &Session) -> String {
 
 pub fn status_line(s: &App, x: &Session, k: &Kit) -> (String, Color, bool) {
     if let Some(n) = need_of(s, x) {
-        return (format!("{}: {}", n.kind.wanted(), ui::short_title(&crate::over::preview(&n.title), 90)), ui::needs_color(k), false);
+        return (format!("{}: {}", n.wanted(), ui::short_title(&crate::over::preview(&n.title), 90)), ui::needs_color(k), false);
     }
     if let Some(m) = &x.moving {
-        return (m.label(), k.c.text_accent, true);
+        let label = if x.archived { format!("Archived · {}", m.label()) } else { m.label() };
+        return (label, k.c.text_accent, true);
+    }
+    if x.archived {
+        let gist = s.ov.d.gist(x);
+        return (if gist == x.display.label { "Archived".into() } else { format!("Archived · {gist}") }, weak(k), false);
     }
     let offset = |t: time::OffsetDateTime| crate::ui::session_ops::offset(t).whole_seconds();
     if let Some(note) = feed::snooze::note(x, time::OffsetDateTime::now_utc(), crate::ui::background::clock(), offset) {
@@ -55,6 +59,7 @@ enum Trailing {
     Live,
     Done(String),
     Idle(String),
+    Archived(String),
 }
 
 fn paged(s: &App, id: &str) -> Option<Session> {
@@ -72,7 +77,9 @@ pub fn session_row(s: &App, x: &Session, depth: u8, selected: bool, k: &Kit) -> 
     }
     let place = place.join(" · ");
     let (line, color, spinning) = status_line(s, x, k);
-    let trailing = if live(x, &s.ov.needs) {
+    let trailing = if x.archived {
+        Trailing::Archived(s.ov.d.ago(&x.last_active))
+    } else if live(x, &s.ov.needs) {
         Trailing::Live
     } else if x.state(s.ov.d.shown) == State::Done {
         Trailing::Done(s.ov.d.ago(&x.last_active))
@@ -91,6 +98,7 @@ pub fn session_row(s: &App, x: &Session, depth: u8, selected: bool, k: &Kit) -> 
             Trailing::Live => row().gap(5.0).items_center().child(el().size(6.0, 6.0).radius(3.0).fill(k.c.text_accent)).child(text("live".to_string()).font(k.text(META)).color(k.c.text_accent)),
             Trailing::Done(ago) => row().gap(5.0).items_center().child(icon(&icons::CIRCLE_CHECK, k.text_size(12.0)).color(k.c.success.icon)).child(text(format!("done {ago}")).font(k.text(META)).color(weak(k))),
             Trailing::Idle(ago) => text(format!("idle {ago}")).font(k.text(META)).color(weak(k)),
+            Trailing::Archived(ago) => text(format!("active {ago}")).font(k.text(META)).color(weak(k)),
         };
         let mut status = row().gap(6.0).items_center();
         if spinning {
@@ -158,9 +166,10 @@ fn project_group(s: &App, p: &TreeProject, k: &Kit) -> El {
     let expanded = s.ov.list.expanded.contains(&p.id);
     let keeping = s.selected.as_deref();
     let shown = p.shown(expanded, keeping);
-    let rows: Vec<&Session> = shown.checkouts.iter().flat_map(|c| c.families.iter().flat_map(|f| f.rows.iter().map(|r| r.session))).collect();
-    let needed = |x: &Session| need_of(s, x).is_some() || x.waits_on_person();
-    let working = rows.iter().filter(|x| working(x) && !needed(x)).count();
+    let rows: Vec<&Session> = p.checkouts.iter().flat_map(|c| c.families.iter().flat_map(|f| f.rows.iter().filter(|r| !r.context_only).map(|r| r.session))).collect();
+    let needy = feed::derive::needs::needy(&s.ov.needs, None);
+    let needed = |x: &Session| !x.archived && (need_of(s, x).is_some() || x.waits_on_person());
+    let working = rows.iter().filter(|x| feed::derive::sessions::counted_working(x, &needy)).count();
     let needs = rows.iter().filter(|x| needed(x)).count();
     let mut head = row()
         .w_full()
@@ -216,6 +225,18 @@ fn project_group(s: &App, p: &TreeProject, k: &Kit) -> El {
     col().key(format!("group-{}", p.id)).w_full().gap(6.0).child(head).child(ui::card(body, k))
 }
 
+fn project_choice(s: &App, id: &str, name: &str) -> Choice {
+    let mut c = Choice::of_id(id, name);
+    if let Some(r) = s.ov.d.record(id) {
+        c.lead = r.coordinators.first().map(|l| format!("@{}", l.name)).filter(|n| n.len() > 1);
+        if let Some(at) = r.checkouts.iter().find(|x| !x.archived && !x.root_path.is_empty()) {
+            c.folder = Some(at.root_path.clone());
+            c.host = (!at.host.local()).then(|| at.host.name.clone()).filter(|n| !n.is_empty());
+        }
+    }
+    c
+}
+
 fn bar(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
     let view = s.ov.list.listing.as_ref().filter(|_| crate::over::listing::current(s)).map(|l| &l.view);
     let labels: Vec<String> = SCOPES.iter().map(|(label, scope)| view.and_then(|v| v.count(scope)).map_or(label.to_string(), |n| format!("{label} {n}"))).collect();
@@ -249,7 +270,7 @@ fn bar(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
         })
         .build(k, layer);
 
-    let known: Vec<(String, String)> = s.ov.d.projects.iter().map(|p| (p.key.clone(), p.name.clone())).chain(s.ov.list.projects().iter().cloned()).collect();
+    let known: Vec<Choice> = s.ov.d.projects.iter().map(|p| (p.key.as_str(), p.name.as_str())).chain(s.ov.list.projects().iter().map(|(id, name)| (id.as_str(), name.as_str()))).map(|(id, name)| project_choice(s, id, name)).collect();
     let choices = project_choices(&known);
     let mut names: Vec<String> = vec![ALL_PROJECTS.into()];
     names.extend(choices.iter().map(|(_, label)| label.clone()));
@@ -338,7 +359,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, layer: &mut Vec<El>, main_kit: &Kit) -> E
         list = list.child(Button::new("Show more").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(crate::over::listing::more).build(&k).key("sessions-more"));
     }
     let main = col().key("sessions").w_full().h_full().scroll(ScrollSpec { stick_bottom: false }).child(list);
-    let toolbar = Toolbar::new().leading(ui::crumb(&[("Sessions", true)], &k)).trailing(ui::needs_button(s, &k));
+    let toolbar = crate::over::nav::toolbar(s, &k).leading(ui::crumb(&[("Sessions", true)], &k)).trailing(ui::needs_button(s, &k));
     ui::frame(cx, s, Some(ui::sidebar(s, None, None, &k)), main, None, toolbar, main_kit)
 }
 

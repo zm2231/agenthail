@@ -54,7 +54,7 @@ var held []any
 func helper(mode string) {
 	switch mode {
 	case "inside":
-		listener, err := net.Listen("tcp", "127.0.0.1:"+os.Getenv("PORT"))
+		listener, err := net.FileListener(os.NewFile(3, "port"))
 		must(err)
 		unix, err := net.Listen("unix", filepath.Join(os.Getenv("ROOT"), "own.sock"))
 		must(err)
@@ -70,7 +70,7 @@ func helper(mode string) {
 		must(err)
 		held = append(held, tcp, unix, file)
 	case "planted":
-		listener, err := net.Listen("tcp", "127.0.0.1:"+os.Getenv("PORT"))
+		listener, err := net.FileListener(os.NewFile(3, "port"))
 		must(err)
 		tcp, err := net.Dial("tcp", os.Getenv("TCP"))
 		must(err)
@@ -116,10 +116,30 @@ func shortTemp(t *testing.T) string {
 	return dir
 }
 
-func startHelper(t *testing.T, mode string, env ...string) int {
+// heldPort binds a loopback port for the rest of the test, so no other
+// process can take it, and returns it as a file a helper inherits as fd 3.
+func heldPort(t *testing.T) (*os.File, int) {
+	t.Helper()
+	listener, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := listener.File()
+	listener.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { file.Close() })
+	return file, listener.Addr().(*net.TCPAddr).Port
+}
+
+func startHelper(t *testing.T, mode string, port *os.File, env ...string) int {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^$")
 	cmd.Env = append(os.Environ(), append([]string{helperEnv + "=" + mode}, env...)...)
+	if port != nil {
+		cmd.ExtraFiles = []*os.File{port}
+	}
 	cmd.Stderr = os.Stderr
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -179,11 +199,8 @@ func watchOnce(t *testing.T, pid int, s scope) []string {
 
 func TestAHostThatStaysInsideItsScratchDirectoryAndPortPasses(t *testing.T) {
 	root := shortTemp(t)
-	port, err := freePort()
-	if err != nil {
-		t.Fatal(err)
-	}
-	pid := startHelper(t, "inside", "ROOT="+root, "PORT="+strconv.Itoa(port))
+	file, port := heldPort(t)
+	pid := startHelper(t, "inside", file, "ROOT="+root)
 	if found := watchOnce(t, pid, scope{name: "host", root: root, port: port, forbidden: []string{filepath.Dir(root)}}); len(found) != 0 {
 		t.Fatalf("violations for a host that stayed inside its scope: %q", found)
 	}
@@ -208,11 +225,8 @@ func TestTheWatcherFlagsALoopbackPeerASocketAndAFileOutsideTheHostsScope(t *test
 	if err := os.WriteFile(private, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	port, err := freePort()
-	if err != nil {
-		t.Fatal(err)
-	}
-	pid := startHelper(t, "outside", "TCP="+other.Addr().String(), "UNIX="+filepath.Join(elsewhere, "shared.sock"), "FILE="+private)
+	_, port := heldPort(t)
+	pid := startHelper(t, "outside", nil, "TCP="+other.Addr().String(), "UNIX="+filepath.Join(elsewhere, "shared.sock"), "FILE="+private)
 
 	found := strings.Join(watchOnce(t, pid, scope{name: "host", root: root, port: port, forbidden: []string{elsewhere}}), "\n")
 	for _, want := range []string{
@@ -242,7 +256,7 @@ func TestTheWatcherFlagsAChildRunningAProgramTheHarnessDidNotAllow(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pid := startHelper(t, "exec", "PROGRAM="+sleep)
+	pid := startHelper(t, "exec", nil, "PROGRAM="+sleep)
 	s := scope{name: "host", root: root, forbidden: []string{root + "-none"}}
 	found := strings.Join(watchOnce(t, pid, s), "\n")
 	if !strings.Contains(found, "runs a program the harness did not put on its PATH") {

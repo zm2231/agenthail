@@ -43,6 +43,17 @@ A message that carries several intents is attached in one call, one fragment per
 agenthail ledger attach <utterance> --as extends --to <ask> --clause "and the docs" --and <utterance> --as decides --to project --clause "use sqlite"
 ```
 
+An ask also records what must not change and the examples that show what the person means:
+
+```
+agenthail ledger attach <utterance> --as preserves --to <ask> --clause "a permission prompt still blocks its tool call"
+agenthail ledger attach <utterance> --as example --to <ask> --clause "the person messages an agent with an open question" --expected "the message is delivered; the question stays open"
+agenthail ledger attach --as example --to <ask> --source proposed --clause "a permission prompt is open when the person messages" \
+  --reading "every open ask blocks => the message waits" --reading "an approval blocks only its operation => the message is delivered"
+```
+
+An example is one situation with the result expected in it, or two or more readings of the ask with what each predicts there; such an example shows where the readings disagree. Examples and preserves are clauses of kind `example` and `preserve`, so they follow the clause rules: a proposed one binds no one until the person adopts it, and `--to` a clause or a goal with one ask means that ask.
+
 `--to` takes any goal, ask, clause or work item, or `project`, and `attach` reads it as the anchor the relation needs. The readback names each step it took:
 
 - A work item stands for the clause it serves. Found work, which serves no clause, stands for the project.
@@ -171,6 +182,27 @@ If nobody answers by the deadline:
 - Any other `scope` or `framing` question records its default as a cut the person must acknowledge. Its ask stays open.
 - An `outward` question never acts on its own. Its ask stays open.
 
+### Decisions
+
+A question with `decides` is a decision, with revisions, comments and the views it rests on. Its kind sets who decides it:
+
+| `decides` | Decided by | Rests on |
+| --- | --- | --- |
+| `spending` | the person; an outward question, default "don't" | a scoped work item and at least one view |
+| `user-facing`, `feature` | the person | a scoped work item and at least one view |
+| `intent` | the person: one direct question when their words leave the intent open | anything |
+| `routine` | the project's lead, with its reason and basis | anything |
+
+A decision has no deadline unless it is given one. Over HTTP and MCP, `/api/v1/ledger/question` (op `question`) takes an `action`:
+
+- `ask` (the default) records it, at revision 1, with `options` [{label, does}] and `views` [{sessionId, name, version}].
+- `revise` is the asker's: what `changed`, the comments it `answers`, and any new text, recommendation, options or views. It becomes the next revision.
+- `comment` adds a comment on the revision shown, general or on a `view` with the `quote` it is about. An open comment on the current revision blocks answering it until a revision answers the comment.
+- `dismiss` needs a `reason`, which the asker is told.
+- `decide` is the lead's, with `asLead`, for a routine decision: the `answer`, the `reason` and the `basis` it rests on.
+
+An answer names the revision it read (`attach --as answers --revision <n>`); an answer to an older revision is refused as stale.
+
 ## Work items
 
 Work items are the project's tasks. *Asked* work hangs off a clause, so it traces to the person's words. *Found* work is work a session came across, such as a bug it hit: it has no clause, and it stays out of the person's intent (goals, asks, the turn gate and the checker) until it is linked to one.
@@ -191,7 +223,7 @@ agenthail ledger work handoff <item> --done "..." --remaining "..."
 agenthail ledger work release <item>        # give back an item you hold, open for the next session
 ```
 
-Every `ledger work <command>` can also be written without `work`, as in td: `ledger list`, `ledger show <item>`, `ledger add` (or `create`, `new`), `ledger edit` (or `update`), `ledger start` (claim), `ledger review` (submit), `ledger close`, `ledger delete`, `ledger reopen` and the rest. `agenthail ledger help` lists them all, and so does an unknown command. Every item has a type (`task`, the default, `bug` or `feature`) and a priority from `P0`, the most urgent, to `P3` (default `P2`), and can carry a description, acceptance criteria and labels. `--found-in` names the item or clause the work was found from. Any session may move an item that hangs off a clause to another live clause with `work link` and a `--reason`; the item's timeline records the move and the reason, and the item then shows under the new clause only. When the move leaves the old clause with no work that is not closed or deleted, the reply says so (`C139 now has no work`), so an ask is not left without work by accident. A moved item belongs to the clause it moved to: if the person's words behind the clause it moved off are later reclassified, the item stays; if the words behind the clause it moved to are reclassified, the item becomes found work again rather than going back.
+Every `ledger work <command>` can also be written without `work`, as in td: `ledger list`, `ledger show <item>`, `ledger add` (or `create`, `new`), `ledger edit` (or `update`), `ledger start` (claim), `ledger review` (submit), `ledger close`, `ledger delete`, `ledger reopen` and the rest. `agenthail ledger help` lists them all, and so does an unknown command. Every item has a type (`task`, the default, `bug`, `feature`, `ui-change`, `research`, `model-run` or `idea`) and a priority from `P0`, the most urgent, to `P3` (default `P2`), and can carry a description, acceptance criteria and labels. `--found-in` names the item or clause the work was found from. Any session may move an item that hangs off a clause to another live clause with `work link` and a `--reason`; the item's timeline records the move and the reason, and the item then shows under the new clause only. When the move leaves the old clause with no work that is not closed or deleted, the reply says so (`C139 now has no work`), so an ask is not left without work by accident. A moved item belongs to the clause it moved to: if the person's words behind the clause it moved off are later reclassified, the item stays; if the words behind the clause it moved to are reclassified, the item becomes found work again rather than going back.
 
 An item moves through `open`, `in_progress`, `blocked`, `parked`, `in_review` and `done`. Work that will not be done is closed instead, with a reason: `agenthail ledger work close <item> --reason "duplicate of <item>"` (the reason starts with `duplicate`, `wontfix` or `obsolete`). Work nobody holds that was finished elsewhere, such as an imported issue that already shipped, is closed as done with what finished it: `agenthail ledger close <item> --reason "done: PR #12"` takes an open or blocked item with no assignee straight to `done`. A reason that starts with none of these words, such as `--reason "finished in PR #12"`, is read as done, and the readback says so. Claimed work is finished through `submit` and review. `delete` hides an item from every list and `restore` brings it back; `reopen` takes a done or closed item back to open. Closing or deleting an item frees the items that wait on it, and closing work never closes the clause above it.
 
@@ -225,6 +257,48 @@ It is about the calling session; `ledger status <session|@alias>` shows another 
 Every command that takes an item also takes an imported item's td id, with or without the `td:` prefix: `ledger show td-1a2b3c`, `ledger close td-1a2b3c --reason "done: PR #12"`, `ledger dep td-1a2b3c --on td-4d5e6f`. Only the whole id matches.
 
 Comments and logs stay on the item when the clause above it is cut, and they survive a rebuild. When the person's words behind a clause are retracted, asked work added under that clause goes with them, notes included, and the board lists it among the retractions; found work that was linked to the clause goes back to found.
+
+### Scoping before a change
+
+Before a change is made, the item's type says what has to be mapped out, and `submit` is refused until it is. `agenthail ledger work <item>` lists what is still missing.
+
+| Type | Needs before submit |
+| --- | --- |
+| `feature` | problem, prior art, current behavior, before and after, what must not change, examples, an example where two readings of the ask disagree, an assumption, alternatives, authority |
+| `ui-change` | prior art, current behavior, before and after, what must not change, examples, an assumption, authority |
+| `bug` | problem, current behavior, before and after (expected against actual), what must not change, examples |
+| `research` | problem, prior art, method, examples, a splitting example, an assumption |
+| `model-run` | problem, prior art, method, the dataset (counts, sources, gaps, how it was verified), a pilot, the cost, examples, a splitting example, an assumption including one that would make the run worthless if false (`--kill`), authority |
+| `task`, `idea` | nothing |
+
+```
+agenthail ledger work scope <item> --section "prior-art=the shared selector already picks an account" --section "method=..." \
+  --assumption "the reader opens full text => count excerpt reads in the pilot log" --kill "every source is in the corpus => compare counts with the source list"
+agenthail ledger work procedure --type model-run --section dataset-sources --as-lead   # this project's model runs also need dataset-sources
+```
+
+What must not change, examples and splitting examples count when they are on the item's ask (`attach --as preserves` and `--as example`) or written as a section of the same name. An assumption is unverified until evidence settles it. Items under a feature that is scoped need no scoping of their own, and items added before scoping existed need none.
+
+### Repeats on add
+
+Every add, from `ledger add`, `agenthail_ledger_write` or another host, answers with the five past items closest to the new one, in any state but deleted, so a repeat of earlier work, including work closed as `wontfix` or `duplicate`, is seen when it is filed. Each shows its id, state and, once done or closed, its reason (`similar` in JSON and over MCP):
+
+```
+Similar items already filed:
+  proj-W12  closed  0.83  Large uploads stall on a slow link
+      wontfix: uploads move to the resumable client
+```
+
+Items are matched on their title, description, close reason, comments and logs, so an item whose title names a symptom is still found by the cause recorded in its notes. Keyword matching with stemming always runs. With an embeddings endpoint configured, matching also compares meaning, and the number after the state is that similarity, from 0 to 1. The endpoint is any OpenAI-compatible `/v1/embeddings` service, named in `~/.agenthail/config.json`:
+
+```json
+{"ledgerEmbeddings": {"url": "http://192.0.2.10:8100", "model": "example-embed", "holdAbove": 0.80}}
+```
+
+- **Holding an agent's add.** When an agent's add is at least `holdAbove` (default 0.80) similar to a past item, it is not added. The agent is shown the matches and either sends the same add again with `confirmNew: true` (`ledger add --confirm-new`), or comments on or links the item it repeats. A step added under `--parent` is never held for resembling its parent or the parent's other steps. The person's adds and an extension's are never held, and without an endpoint, or while it fails, matches are only shown.
+- **Cost.** The daemon embeds each item's texts in the background as they are written, for the ledgers this host keeps, and stores the vectors, so an add makes one embeddings call, for its own text, and waits at most 3 seconds for it. Changing `model` embeds everything again. The first run embeds the whole ledger; on a ledger of about 1,000 items with 3,500 comments and logs that is a few minutes.
+
+`go run ./cmd/similar-eval -items <file>` measures the matching on a real ledger: it reads `agenthail ledger list --all --limit 0 --json` output, takes every item closed as a duplicate of an earlier one, and reports how often the earlier one is among the five shown when the repeat was filed, with only what existed then. `-url` and `-model` add the embeddings and report how many adds each threshold would hold; `-cases` adds repeats the ledger did not record.
 
 ### Parking work
 
@@ -335,7 +409,7 @@ On every pull, the owner sends a digest of its log through the laptop's new curs
 To check by hand, run on each host:
 
 ```
-agenthail ledger digest [--project <key>] [--through <owner position>]
+agenthail ledger digest [--project <project>] [--through <owner position>]
 ```
 
 It prints the number of events and a sha256 through an owner position. The default is the sync cursor on a replica, and the end of the log on the owner. Run it with the same `--through` on both hosts; equal digests mean equal logs.
@@ -360,7 +434,7 @@ GET /api/v1/ledger?projectKey=<key>&view=words&id=<utterance ref>&context=2
 GET /api/v1/ledger/events                                   # ledger.changed, one per project when it changes
 ```
 
-- **Projects.** `projectKey` takes a ledger key, or the `id` the snapshot lists a project under (`p-…`, `repo:…`, a checkout's local id), on this route and every ledger write. The daemon reads an id as that project's ledger, which is not always its repository key: an added project's ledger stays under `project:<id>` after it gains a repository. Each snapshot project carries that key as `ledgerKey`, and the answer's `projectKey` names it, so match `ledger.changed` events against it.
+- **Projects.** `projectKey` takes a ledger key, the `id` the snapshot lists a project under (`p-…`, `repo:…`, a checkout's local id), or a project's name, on this route, `/api/v1/ledger/g2`, every ledger write, and as `project` on `/api/v1/ledger/search`, as the CLI's `--project` does. A name several projects share is refused with `400 ambiguous_project` and their ids; a project that keeps no ledger, and a key no project or ledger answers to, are refused with `404` and the forms `projectKey` takes, never read as an empty ledger. The daemon reads an id as that project's ledger, which is not always its repository key: an added project's ledger stays under `project:<id>` after it gains a repository. Each snapshot project carries that key as `ledgerKey`, and the answer's `projectKey` names it, so match `ledger.changed` events against it.
 - **Views.** `view` is one of:
   - `board`, the default: capture state, sync state, counts, parked work by kind with how many can come back (`backlog`), the first page of goals, and the newest five provisional words with their total (`provisional`), how many messages were filed automatically and overridden (`autoFiled`), and, when a sorter is configured, its health (`sorter`);
   - one list, paged: `goals`, `asks`, `decisions`, `questions` or `work`;
@@ -370,7 +444,7 @@ GET /api/v1/ledger/events                                   # ledger.changed, on
   - `status`: where the session `id` stands, as `agenthail ledger status --json` prints it. Over MCP, `id` defaults to the calling session.
   - `words`: one captured message, what was typed and what was quoted, and with `context` (0 to 20) the turns around it from the session's journal, as `agenthail ledger words --json` prints it. Only the host that captured the message holds those turns; asked elsewhere, it answers `409` naming that host. `agenthail ledger words` reads through this view, so it needs the daemon running.
 - **Work filters.** With no filter, the `work` view lists every work item, settled and deleted ones included. With any filter, it selects as `agenthail ledger list` does: `q`, `state`, `type`, `priority`, `label`, `assignee`, `clause`, `found` and `all`.
-- **Paging.** Lists are ordered by id and paged with `limit` (1 to 100) and the `nextCursor` of the previous page. A page starts after that id, so items added meanwhile don't shift it.
+- **Paging.** Lists are ordered by id and paged with `limit` (1 to 100) and the `nextCursor` of the previous page. A page starts after that id, so items added meanwhile don't shift it. A page also ends early when the next entry would take it past the reader's size limit (16 KiB over MCP, 1 MiB over HTTP). An item that alone exceeds that limit, on a page or in the `item` view, keeps the newest timeline entries that fit, and its `timelineOmitted` counts the older ones left out; `agenthail ledger show` prints the whole timeline.
 - **Caching.** Every answer carries an `ETag`, a hash of its exact bytes. Send it back as `If-None-Match` and an unchanged answer is `304 Not Modified`. Two different answers never share a tag, including after the daemon rebuilds a board from the log.
 - **Sync.** On a host that replicates the ledger, the board's `sync` shows the owner, the pulled cursor, writes not yet replayed, the owner's head as last seen, and how far behind that is. A write from this host goes to the owner, and the daemon pulls right after, so a read that follows shows it. If that pull fails, the write still stands, since the owner recorded it. `sync.error` says why the pull failed until a later pull succeeds.
 - **The change stream.** `GET /api/v1/ledger/events` is server-sent events, and keeps no history:
@@ -392,7 +466,7 @@ Each project's view in the dashboard has a Work section: the project's ledger as
 | Working now | its holder session is busy |
 | Held, not running | anything else |
 
-The Waiting on you lane also lists work parked on a question for the person. A card shows the item's title, its holder by alias with whether that session is working, idle or ended, its PR with checks and review, and how long it has been in its state (for an ask, since the ask was raised). Opened, it shows the asks, every PR with a link, why it is blocked or what it waits on, and the newest line of its log. An item is tied to a PR only by the line its holder's PR link writes to the item's log (`PR opened: <url>`, or `PR merged:` or `PR closed unmerged:` for a PR that had already ended), until a `PR unlinked: <url>` line unties it; a PR is never guessed from sharing a holder. Since any holder can write any log line, a URL counts only when this host has that PR linked, so a PR linked on a paired host shows on that host's page. Checks and review are this host's last read of the PR.
+The Waiting on you lane also lists work parked on a question for the person. A card shows the item's title, its holder by alias with whether that session is working, idle or ended, its PR with checks and review, and how long it has been in its state (for an ask, since the ask was raised). Opened, it shows the asks, every PR with a link, why it is blocked or what it waits on, and the newest line of its log. An item is tied to a PR only by the line the PR watcher writes to the item's log when its holder links the PR (`PR opened: <url>`, or `PR merged:` or `PR closed unmerged:` for a PR that had already ended), until a `PR unlinked: <url>` line unties it; a PR is never guessed from sharing a holder. A session's own log line that reads the same counts for nothing, as in the desktop app. A URL also counts only when this host has that PR linked, so a PR linked on a paired host shows on that host's page. Checks and review are this host's last read of the PR. When two sessions have the PR linked, the page and the desktop app show the same copy: one still watched and read since its watch last turned on, before one that is not, then the one a read changed last, then the first session by id.
 
 Below the board come set-aside work that can come back now, with why (its revisit date came, usage is back, the person answered), the same items the backlog lists as ready and a coordinator is told of; then up next and set aside, each with its title, the first line of its description, the words of the person's it serves, and who holds it by alias. Last, the 20 most recent items done in 30 days, with who checked each. Answering stays in Needs you. The page is read-only. It follows the ledger's changes as they land, and a holder going busy or idle, a PR's checks or review, or an ask changing what the board shows, read at most once a second.
 

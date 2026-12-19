@@ -32,18 +32,34 @@ mod rows_memo;
 mod rows_memo_lines;
 #[path = "now_regions_tests.rs"]
 mod now_regions;
+#[path = "cream_tests.rs"]
+mod cream;
+#[path = "thin_panel_tests.rs"]
+mod thin_panel;
 #[path = "open_need_tests.rs"]
 mod open_need;
+#[path = "card_scroll_tests.rs"]
+mod card_scroll;
+#[path = "lead_ask_tests.rs"]
+mod lead_ask;
+#[path = "nav_tests.rs"]
+mod nav;
 #[path = "tab_move_tests.rs"]
 mod tab_move;
 #[path = "unreached_tests.rs"]
 mod unreached;
+#[path = "end_turn_wait_tests.rs"]
+mod end_turn_wait;
 #[path = "paste_unfocused_tests.rs"]
 mod paste_unfocused;
 #[path = "goal_queue_tests.rs"]
 mod goal_queue;
 #[path = "draft_import_tests.rs"]
 mod draft_import;
+#[path = "panel_toggle_tests.rs"]
+mod panel_toggle;
+#[path = "panel_tabs_tests.rs"]
+mod panel_tabs;
 #[cfg(feature = "frame-profile")]
 #[path = "live_shape_tests.rs"]
 mod live_shape;
@@ -354,7 +370,7 @@ fn a_ledger_asked_for_between_overview_reads_is_read_without_waiting_for_the_nex
     release.send(()).unwrap();
     let asked = std::time::Instant::now();
     let deadline = asked + WAIT;
-    while !inbox.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())).is_ok_and(|m| matches!(m, Bg::Overview(_) | Bg::OverviewError(_))) {
+    while !inbox.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())).is_ok_and(|m| matches!(m, Bg::Overview(_) | Bg::OverviewError(..))) {
         assert!(std::time::Instant::now() < deadline, "the first overview read never landed");
     }
     loop {
@@ -808,7 +824,7 @@ fn a_post_while_only_a_session_window_runs_rings_main_which_drains_it() {
         let spec = AppSpec::<App> { poll: Some(crate::ui::window::poll), ..AppSpec::new("Session", (900.0, 820.0), crate::placeholder, crate::ui::session_window) };
         let mut window = rune::App::new(spec).headless_runtime((900.0, 820.0), Env { system_dark: true, scale: 1.0 });
         std::mem::swap(&mut main.state, &mut window.state);
-        crate::ui::window::on_enter(&mut window.state, &format!("session-{id}"));
+        crate::ui::window::on_enter(&mut window.state, Some(&format!("session-{id}")));
         window.frame(DT);
         let out = window.state.outbox.clone();
         let poster = std::thread::spawn(move || {
@@ -823,7 +839,7 @@ fn a_post_while_only_a_session_window_runs_rings_main_which_drains_it() {
         }
         assert!(window.state.ov.d.session("b").is_none(), "the app-wide drain runs only in main's poll");
         assert!(crate::wake::MAIN.rung(), "main's wake stays owed until main polls");
-        crate::ui::window::on_leave(&mut window.state, &format!("session-{id}"));
+        crate::ui::window::on_leave(&mut window.state, Some(&format!("session-{id}")));
         std::mem::swap(&mut main.state, &mut window.state);
         let polled = rang.lock().unwrap().len();
         main.frame(DT);
@@ -929,7 +945,7 @@ fn previous_and_next_session_from_now_walk_needs_you_from_its_first_session() {
     use crate::over::{Group, Need, NeedKind, Target};
     let dir = Dir::new("now-step");
     let mut rt = runtime(app(sessions(&["a", "b", "c"]), &dir), (1440.0, 900.0));
-    let need = |target: Target, title: &str| Need { kind: NeedKind::Question, group: Group::Waiting, project: "Alpha".into(), project_key: "p1".into(), title: title.into(), who: "a".into(), at: "2026-11-27T08:50:00Z".into(), target, label: None };
+    let need = |target: Target, title: &str| Need { kind: NeedKind::Question, group: Group::Waiting, project: "Alpha".into(), project_key: "p1".into(), title: title.into(), who: "a".into(), at: "2026-11-27T08:50:00Z".into(), target, host: String::new(), label: None, questions: 0 };
     let cmd = |key: rune::Key| rune::KeyEvent { key, mods: rune::Mods { cmd: true, ..rune::Mods::default() } };
     rt.update(|s, _| {
         s.ov.needs = vec![need(Target::Work(zk("p1", "p1-W1")), "Approve the plan"), need(Target::Session("c".into()), "First question"), need(Target::Session("a".into()), "Second question")];
@@ -1116,7 +1132,7 @@ fn an_overview_that_comes_back_clears_its_failure_but_not_other_notices() {
     }
     let dir = Dir::new("overview-back");
     let mut rt = unframed(app(sessions(&["a"]), &dir));
-    send(&rt, Bg::OverviewError("Agenthail didn't answer".into()));
+    send(&rt, Bg::OverviewError("Agenthail didn't answer".into(), false));
     rt.frame(DT);
     assert_eq!(rt.state.ov.notice.as_deref(), Some("Couldn't refresh the overview: Agenthail didn't answer"));
     send(&rt, Bg::Overview(Box::new(fetched(recorded(2, sessions(&["a"]))))));
@@ -1126,6 +1142,87 @@ fn an_overview_that_comes_back_clears_its_failure_but_not_other_notices() {
     send(&rt, Bg::Overview(Box::new(fetched(recorded(3, sessions(&["a"]))))));
     rt.frame(DT);
     assert_eq!(rt.state.ov.notice.as_deref(), Some("Renamed."), "other notices stay");
+}
+
+#[test]
+fn a_timed_out_overview_refresh_leaves_the_word_to_the_bar_while_it_says_so() {
+    if !isolated("a_timed_out_overview_refresh_leaves_the_word_to_the_bar_while_it_says_so") {
+        return;
+    }
+    let dir = Dir::new("overview-slow");
+    let failed = |words: &str| Some(format!("Couldn't refresh the overview: {words}"));
+    let timeout = || Bg::OverviewError("Agenthail timed out".into(), true);
+    let slow = || Bg::Down(feed::connect::Problem::Slow);
+    let kept = Overview::last_seen(recorded(1, sessions(&["a"])), None, HashMap::new());
+    let mut first = crate::empty(kept, false);
+    first.sessions = first.ov.d.sessions.clone();
+    first.fixtures = Some(Fixtures { dir: dir.path(), streams: HashMap::new(), speed: 1.0 });
+    let mut rt = unframed(first);
+    send(&rt, timeout());
+    rt.frame(DT);
+    assert_eq!(rt.state.ov.notice, None, "the kept state's bar already says it is updating");
+    send(&rt, Bg::OverviewError("Agenthail isn't reachable".into(), false));
+    rt.frame(DT);
+    assert_eq!(rt.state.ov.notice, failed("Agenthail isn't reachable"), "a real error still says so");
+
+    let mut rt = unframed(app(sessions(&["a"]), &dir));
+    send(&rt, timeout());
+    rt.frame(DT);
+    assert_eq!(rt.state.ov.notice, failed("Agenthail timed out"), "live, with nothing else saying it, a timeout still shows");
+    rt.state.ov.notice = None;
+    send(&rt, slow());
+    send(&rt, timeout());
+    rt.frame(DT);
+    assert_eq!(rt.state.ov.notice, None, "the bar already says Agenthail is slow to respond");
+    crate::ui::connect::up(&mut rt.state);
+    rt.frame(DT);
+    assert_eq!(rt.state.ov.notice, failed("Agenthail timed out"), "once the bar clears with the overview still unread, the failure shows");
+    send(&rt, slow());
+    rt.frame(DT);
+    assert_eq!(rt.state.ov.notice, None, "a timeout already showing gives way when the bar starts saying it is slow");
+    crate::ui::connect::up(&mut rt.state);
+    rt.frame(DT);
+    assert_eq!(rt.state.ov.notice, failed("Agenthail timed out"), "and comes back if the bar clears first");
+    for (first, second) in [(timeout(), slow()), (slow(), timeout())] {
+        send(&rt, first);
+        send(&rt, second);
+        rt.frame(DT);
+        assert_eq!(rt.state.ov.notice, None, "another timeout and the slow bar in one go, either order");
+        crate::ui::connect::up(&mut rt.state);
+        rt.frame(DT);
+        assert_eq!(rt.state.ov.notice, failed("Agenthail timed out"));
+    }
+
+    rt.state.ov.notice = None;
+    send(&rt, slow());
+    rt.frame(DT);
+    crate::ui::connect::up(&mut rt.state);
+    rt.frame(DT);
+    assert_eq!(rt.state.ov.notice, None, "a timeout the person dismissed stays dismissed");
+
+    send(&rt, slow());
+    send(&rt, timeout());
+    rt.frame(DT);
+    rt.state.ov.notice = Some("Renamed.".into());
+    crate::ui::connect::up(&mut rt.state);
+    rt.frame(DT);
+    assert_eq!(rt.state.ov.notice.as_deref(), Some("Renamed."), "a newer notice isn't covered over by the held timeout");
+    rt.state.ov.notice = None;
+    rt.frame(DT);
+    assert_eq!(rt.state.ov.notice, failed("Agenthail timed out"), "the held timeout shows once that notice is gone");
+
+    send(&rt, slow());
+    send(&rt, timeout());
+    send(&rt, Bg::Overview(Box::new(fetched(recorded(2, sessions(&["a"]))))));
+    rt.frame(DT);
+    crate::ui::connect::up(&mut rt.state);
+    rt.frame(DT);
+    assert_eq!(rt.state.ov.notice, None, "an overview that came back in the meantime leaves nothing to say");
+
+    send(&rt, Bg::OverviewError("Agenthail isn't reachable".into(), false));
+    send(&rt, slow());
+    rt.frame(DT);
+    assert_eq!(rt.state.ov.notice, failed("Agenthail isn't reachable"), "a real error stays while the bar says slow");
 }
 
 fn ledger_api(paths: std::sync::mpsc::Sender<String>, held: std::sync::mpsc::Receiver<()>, holding: std::sync::Arc<std::sync::atomic::AtomicBool>) -> String {
@@ -2107,4 +2204,123 @@ fn a_background_session_window_keeps_its_own_deliveries() {
     pump_for(&mut rt, 300);
     assert!(shown(&rt, "b").is_empty(), "closing the window drops its panel");
     assert_eq!(shown(&rt, "a"), vec![1]);
+}
+
+#[test]
+fn an_open_pane_read_to_the_end_replaces_a_kept_hands_on_time_at_once() {
+    if !isolated("an_open_pane_read_to_the_end_replaces_a_kept_hands_on_time_at_once") {
+        return;
+    }
+    let dir = Dir::new("kept-pane");
+    let kept = Overview::last_seen(recorded(1, sessions(&["a"])), None, HashMap::from([("a".to_string(), at(1))]));
+    let mut first = crate::empty(kept, false);
+    first.sessions = first.ov.d.sessions.clone();
+    first.now = first.ov.d.now;
+    first.fixtures = Some(Fixtures { dir: dir.path(), streams: HashMap::new(), speed: 1.0 });
+    let stream = streaming(&mut first, "a");
+    let mut rt = unframed(first);
+    rt.frame(DT);
+    settle(&mut rt);
+    let hands_on = |rt: &Runtime<App>| rt.state.ov.d.hands_on(&[]).iter().map(|s| s.id.clone()).collect::<Vec<_>>();
+    assert_eq!(hands_on(&rt), ["a"], "the kept time shows while the pane loads");
+    stream.send(feed::source::Message::CaughtUp).unwrap();
+    rt.frame(DT);
+    assert!(hands_on(&rt).is_empty(), "a pane read to the end with nothing from the person replaces the kept time in the same frame");
+}
+
+#[test]
+fn a_pane_still_replaying_keeps_the_kept_hands_on_time_after_a_transcript_read_finishes() {
+    if !isolated("a_pane_still_replaying_keeps_the_kept_hands_on_time_after_a_transcript_read_finishes") {
+        return;
+    }
+    let dir = Dir::new("replaying-pane");
+    let kept = Overview::last_seen(recorded(1, sessions(&["a"])), None, HashMap::from([("a".to_string(), at(1))]));
+    let mut first = crate::empty(kept, false);
+    first.sessions = first.ov.d.sessions.clone();
+    first.now = first.ov.d.now;
+    first.fixtures = Some(Fixtures { dir: dir.path(), streams: HashMap::new(), speed: 1.0 });
+    let stream = streaming(&mut first, "a");
+    let said = |id: &str, at: String| json!({"id": id, "kind": "message", "role": "user", "text": id, "timestamp": at});
+    let read: Vec<feed::Item> = serde_json::from_value(json!([said("u1", at(0))])).unwrap();
+    first.ov.live.take_tail("a", first.ov.d.sessions[0].last_active.clone(), Ok(feed::derive::tails::Tail { items: read.into(), prompted_before: false, seq: 1 }), None);
+    let mut rt = unframed(first);
+    let opening: Vec<feed::Item> = serde_json::from_value(json!([said("u1", at(0))])).unwrap();
+    stream.send(feed::source::Message::Batch(feed::source::Batch { seq: 1, events: opening.into_iter().map(feed::wire::Event::Upsert).collect() })).unwrap();
+    rt.frame(DT);
+    settle(&mut rt);
+    let hands_on = |rt: &Runtime<App>| rt.state.ov.d.hands_on(&[]).iter().map(|s| s.id.clone()).collect::<Vec<_>>();
+    assert_eq!(rt.state.panes["a"].transcript.items().len(), 1, "the pane has only its opening so far");
+    assert_eq!(hands_on(&rt), ["a"], "the kept time holds while the pane replays, even after a transcript read finished that shows only the opening");
+    let rest: Vec<feed::Item> = serde_json::from_value(json!([said("u2", at(1))])).unwrap();
+    stream.send(feed::source::Message::Batch(feed::source::Batch { seq: 2, events: rest.into_iter().map(feed::wire::Event::Upsert).collect() })).unwrap();
+    stream.send(feed::source::Message::CaughtUp).unwrap();
+    rt.frame(DT);
+    assert_eq!(hands_on(&rt), ["a"], "and the pane read to the end agrees");
+}
+
+fn read_pane(tail: serde_json::Value, dir: &Dir) -> (Runtime<App>, feed::wake::Sender<feed::source::Message>) {
+    let mut first = app(sessions(&["a"]), dir);
+    let read: Vec<feed::Item> = serde_json::from_value(tail).unwrap();
+    let last_active = first.ov.d.sessions[0].last_active.clone();
+    first.ov.live.take_tail("a", last_active, Ok(feed::derive::tails::Tail { items: read.into(), prompted_before: false, seq: 2 }), None);
+    let stream = streaming(&mut first, "a");
+    let mut rt = unframed(first);
+    rt.frame(DT);
+    settle(&mut rt);
+    (rt, stream)
+}
+
+fn person(id: &str, seq: u64) -> serde_json::Value {
+    json!({"id": id, "kind": "message", "role": "user", "text": id, "timestamp": at(seq)})
+}
+
+fn batch(stream: &feed::wake::Sender<feed::source::Message>, seq: u64, rows: serde_json::Value) {
+    let items: Vec<feed::Item> = serde_json::from_value(rows).unwrap();
+    stream.send(feed::source::Message::Batch(feed::source::Batch { seq, events: items.into_iter().map(feed::wire::Event::Upsert).collect() })).unwrap();
+}
+
+fn rebuilt(rt: &mut Runtime<App>) -> Vec<String> {
+    rt.frame(DT);
+    let clock = rt.state.built_at + crate::PANE_REBUILD_SECS + 0.1;
+    rt.update_if(|s, tx| crate::poll(s, clock, tx));
+    rt.state.ov.d.hands_on(&[]).iter().map(|s| s.id.clone()).collect()
+}
+
+#[test]
+fn a_pane_takes_over_from_a_finished_transcript_read_when_its_stream_is_read_through() {
+    if !isolated("a_pane_takes_over_from_a_finished_transcript_read_when_its_stream_is_read_through") {
+        return;
+    }
+    let dir = Dir::new("read-through-pane");
+    let (mut rt, stream) = read_pane(json!([person("u1", 0), person("u2", 1)]), &dir);
+    batch(&stream, 1, json!([person("u1", 0)]));
+    assert_eq!(rebuilt(&mut rt), ["a"], "the finished read shows the person steering while the pane replays");
+    assert_eq!(rt.state.panes["a"].transcript.items().len(), 1);
+    stream.send(feed::source::Message::CaughtUp).unwrap();
+    assert_eq!(rebuilt(&mut rt), ["a"], "a pane read through but behind the finished read doesn't outrank it");
+    assert!(rt.state.panes["a"].read_through);
+    batch(&stream, 2, json!([person("u2", 1)]));
+    stream.send(feed::source::Message::Batch(feed::source::Batch { seq: 3, events: vec![feed::wire::Event::Remove("u2".into())] })).unwrap();
+    assert!(rebuilt(&mut rt).is_empty(), "once the pane is past the finished read, it is the transcript that counts");
+    stream.send(feed::source::Message::Ended).unwrap();
+    assert_eq!(rebuilt(&mut rt), ["a"], "a pane that lost its stream no longer outranks the finished read");
+    stream.send(feed::source::Message::CaughtUp).unwrap();
+    assert!(rebuilt(&mut rt).is_empty(), "until it is read through again");
+}
+
+#[test]
+fn a_pane_read_through_empty_stays_the_transcript_as_live_messages_arrive() {
+    if !isolated("a_pane_read_through_empty_stays_the_transcript_as_live_messages_arrive") {
+        return;
+    }
+    let dir = Dir::new("read-through-empty");
+    let (mut rt, stream) = read_pane(json!([person("u1", 0), person("u2", 1)]), &dir);
+    stream.send(feed::source::Message::CaughtUp).unwrap();
+    assert_eq!(rebuilt(&mut rt), ["a"], "an empty pane behind the finished read doesn't outrank it");
+    assert!(rt.state.ov.d.tail_read.contains_key("a"));
+    stream.send(feed::source::Message::Batch(feed::source::Batch { seq: 3, events: vec![feed::wire::Event::State(feed::wire::Streamed::Context(None))] })).unwrap();
+    assert!(rebuilt(&mut rt).is_empty(), "an empty pane that a context-only batch brings past the finished read takes over");
+    assert!(!rt.state.ov.d.tail_read.contains_key("a"), "and the finished read is no longer the one shown as read");
+    batch(&stream, 4, json!([person("u3", 1), person("u4", 2)]));
+    assert!(rebuilt(&mut rt) == ["a"] && rt.state.panes["a"].read_through, "live messages after an empty read-through count");
 }

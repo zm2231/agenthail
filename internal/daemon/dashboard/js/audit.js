@@ -10,7 +10,21 @@ export function auditKindLabel(kind) {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+const sendKinds = new Set(["sent", "delivered", "transport-accepted", "control-accepted"]);
+
+export function sendState(entry) {
+  if (!sendKinds.has(entry.kind) || entry.error) return "";
+  if (entry.operation !== "message" && entry.operation !== "steer") return "";
+  const steered = entry.operation === "steer";
+  const answered = Boolean(entry.completionId) && entry.evidence === "reply_observed";
+  if (answered) return steered ? "Steered · Answered" : "Answered";
+  if (steered) return "Steered";
+  return entry.evidence === "delivered" ? "Delivered" : "";
+}
+
 export function auditHeading(entry) {
+  const state = sendState(entry);
+  if (state) return state;
   const operation = entry.operation && entry.operation !== "message" ? auditKindLabel(entry.operation) : "";
   return operation ? `${auditKindLabel(entry.kind)} · ${operation}` : auditKindLabel(entry.kind);
 }
@@ -28,7 +42,7 @@ export function renderAudit() {
   audit.kind = kindSelect.value;
   $("#history-list").innerHTML = audit.items.map((entry) => {
     const route = auditRoute(entry);
-    const content = entry.error || entry.message || entry.result || "No message content recorded";
+    const content = entry.error || entry.shown || entry.message || entry.result || "No message content recorded";
     return `<article class="audit-event"><div class="audit-marker ${entry.error ? "failed" : ""}"></div><div class="audit-event-body"><div class="audit-event-heading"><strong>${escape(auditHeading(entry))}</strong><time>${timeAgo(entry.createdAt)}</time></div><div class="audit-route">${route}</div><details><summary>View details</summary><div class="audit-detail${entry.error ? " operation-error" : ""}">${markdown(content)}</div></details></div></article>`;
   }).join("") || `<div class="empty-card">${audit.loading ? "Loading activity." : audit.loaded ? "No activity matches these filters." : "Open Audit to load activity."}</div>`;
   const more = $("#history-more");

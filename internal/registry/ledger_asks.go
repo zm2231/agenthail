@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -24,6 +26,27 @@ type LedgerQuestion struct {
 	Answered       bool
 	Defaulted      bool
 	WorkItem       string
+	Decision       bool
+	Revision       int
+}
+
+func LedgerQuestionRef(projectKey string, q LedgerQuestion) string {
+	if q.Decision {
+		return LedgerAskRef(projectKey, fmt.Sprintf("%s@%d", q.ID, q.Revision))
+	}
+	return LedgerAskRef(projectKey, q.ID)
+}
+
+func SplitDecisionRef(id string) (questionID string, revision int) {
+	questionID, rev, found := strings.Cut(id, "@")
+	if !found {
+		return id, 0
+	}
+	n, err := strconv.Atoi(rev)
+	if err != nil || n <= 0 {
+		return id, 0
+	}
+	return questionID, n
 }
 
 func LedgerAskRef(projectKey, questionID string) string {
@@ -78,10 +101,11 @@ func (r *Registry) SyncLedgerAsks(projectKey string, questions []LedgerQuestion,
 	at := time.UnixMilli(now.UnixMilli()).UTC()
 	var closed []Ask
 	for _, q := range questions {
-		ref := LedgerAskRef(projectKey, q.ID)
+		ref := LedgerQuestionRef(projectKey, q)
 		ask, asked := openByRef[ref]
 		state := ""
 		switch {
+		case !asked && q.Decision:
 		case !asked && !q.Answered && !q.Defaulted && !dismissed[ref]:
 			if err := raiseLedgerAsk(tx, projectKey, ref, q, at); err != nil {
 				return nil, err
@@ -102,7 +126,7 @@ func (r *Registry) SyncLedgerAsks(projectKey string, questions []LedgerQuestion,
 	}
 	listed := make(map[string]bool, len(questions))
 	for _, q := range questions {
-		listed[LedgerAskRef(projectKey, q.ID)] = true
+		listed[LedgerQuestionRef(projectKey, q)] = true
 	}
 	for ref, ask := range openByRef {
 		if listed[ref] {
@@ -162,4 +186,10 @@ func raiseLedgerAsk(tx *sql.Tx, projectKey, ref string, q LedgerQuestion, at tim
 
 func (r *Registry) UntoldLedgerAsks() ([]Ask, error) {
 	return queryAsks(context.Background(), r.read, `WHERE origin=? AND state=? AND announced_at_ms=0 ORDER BY created_at_ms, id`, AskOriginLedger, AskOpen)
+}
+
+func (r *Registry) AskRefExists(ref string) (bool, error) {
+	var found bool
+	err := r.read.QueryRow(`SELECT EXISTS(SELECT 1 FROM asks WHERE ref=?)`, ref).Scan(&found)
+	return found, err
 }

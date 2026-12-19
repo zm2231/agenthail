@@ -62,10 +62,9 @@ fn an_item_never_reads_failed_and_scope_at_once() {
 #[test]
 fn every_board_item_lands_in_exactly_one_lane() {
     let Some(w) = recorded() else { return };
-    let mut stale = 0;
     for p in &w.projects {
         let board = w.board(&p.key);
-        let placed: Vec<&str> = board.lanes.iter().flatten().chain(&board.stale_review).map(|x| x.id.as_str()).collect();
+        let placed: Vec<&str> = board.lanes.iter().flatten().map(|x| x.id.as_str()).collect();
         let unique: HashSet<&str> = placed.iter().copied().collect();
         assert_eq!(placed.len(), unique.len(), "{}: an item sits in two lanes", p.key);
         let eligible = w
@@ -80,9 +79,7 @@ fn every_board_item_lands_in_exactly_one_lane() {
             assert_eq!(f.shown.len() + f.hidden, lane.len(), "{} lane {i}", p.key);
             assert!(f.shown.len() <= LANE_CAP);
         }
-        stale += board.stale_review.len();
     }
-    assert!(stale > 0, "the recording has reviews older than the window");
 }
 
 #[test]

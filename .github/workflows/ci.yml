@@ -64,6 +64,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
       - name: Isolate self-hosted job
         if: runner.environment == 'self-hosted'
         run: scripts/ci-self-hosted.sh prepare >> "$GITHUB_ENV"
@@ -111,21 +113,23 @@ jobs:
           SELECTED: ${{ needs.select.outputs.selected }}
         run: AGENTHAIL_BROWSER_TEST_BROWSERS="${AGENTHAIL_BUILD_CACHE:-$HOME/.cache/agenthail-build}/playwright" scripts/ci-darwin-tests.sh
       - name: Session process identity tests
-        # The macOS kernel's peer credentials, parent pid and open files, named so a run shows each one passing.
+        # The macOS kernel's peer credentials, parent pid, open files and a detached process's environment, shown or hidden, named so a run shows each one passing.
         shell: bash
         run: |
           go test ./internal/peerproc/ -run '^(TestTheKernelNamesTheProcessOnTheOtherEndAndItsParent|TestTheKernelListsTheFilesAnotherProcessHoldsOpen)$' -count=1 -v | tee "$RUNNER_TEMP/peer.log"
           go test ./internal/daemon/ -run '^(TestASessionsOwnStdioServerActsAsTheSessionItsProcessHoldsNow|TestAProcessThatIsNoSessionIsToldWhyItGetsNoTools|TestASessionStartedWhileTheDaemonIsDownGetsItsToolsWhenItComesUp|TestACodexToolCallActsAsTheThreadItNamesOnlyWhileItsCodexProcessHoldsIt|TestACodexChildCannotOversizeOrBatchItsRequests|TestAnAgentCannotRaiseItsOwnRoleWhileThePersonsTerminalCan|TestAnAgentWhoseClaudeRecordIsTornCannotChangeRoles)$' -count=1 -v | tee -a "$RUNNER_TEMP/peer.log"
-          test "$(grep -c -- '^--- PASS: ' "$RUNNER_TEMP/peer.log")" -eq 9
+          go test ./internal/surface/codexsurface/ -run '^(TestTheArchiveScanEndsADetachedProcessThatActsForTheThreadAndLeavesAnotherThreads|TestTheArchiveScanLeavesAProcessThatSharesALeftoversGroupButActsForNoThread|TestTheArchiveScanNamesADetachedMacOSProgramWhoseEnvironmentIsHiddenAndLeavesItRunning|TestTheArchiveScanNamesADetachedMacOSShellThatLeadsItsOwnSessionAndLeavesItRunning)$' -count=1 -v | tee -a "$RUNNER_TEMP/peer.log"
+          test "$(grep -c -- '^--- PASS: ' "$RUNNER_TEMP/peer.log")" -eq 13
       - name: Real Codex app-server tests
         # The tests above skip these when codex is not installed; here each must pass.
         shell: bash
         run: |
           npm install --prefix "$RUNNER_TEMP/codex" --no-audit --no-fund @openai/codex@0.163.0
-          PATH="$RUNNER_TEMP/codex/node_modules/.bin:$PATH" go test ./internal/surface/codexsurface/ -run '^(TestACodexCompactionHoldsReloadsOnlyUntilItsTurnEnds|TestATurnStartedBeforeTheCodexAppServerRestartedIsNotRunning|TestARealCodexThreadMovesBetweenTwoAdaptersInOneProcessAndBack|TestInstallingTheCodexRelayWritesOnlyItsTablesAndUninstallRestoresTheBytes|TestTheCodexRelayInstallLeavesAServerItDidNotWrite|TestAnInstallBuiltOnAConfigCodexHasSinceRewrittenIsBuiltAgain|TestAThreadAgenthailStartsHasOnlyItsOwnServerWhileThePersonsThreadsGetTheRelay|TestStoppingARealCodexThreadEndsItsBackgroundTerminal)$' -count=1 -v | tee "$RUNNER_TEMP/codex-real.log"
+          PATH="$RUNNER_TEMP/codex/node_modules/.bin:$PATH" go test ./internal/surface/codexsurface/ -run '^(TestACodexCompactionHoldsReloadsOnlyUntilItsTurnEnds|TestATurnStartedBeforeTheCodexAppServerRestartedIsNotRunning|TestARealCodexThreadMovesBetweenTwoAdaptersInOneProcessAndBack|TestInstallingTheCodexRelayWritesOnlyItsTablesAndUninstallRestoresTheBytes|TestTheCodexRelayInstallLeavesAServerItDidNotWrite|TestAnInstallBuiltOnAConfigCodexHasSinceRewrittenIsBuiltAgain|TestAThreadAgenthailStartsHasOnlyItsOwnServerWhileThePersonsThreadsGetTheRelay|TestStoppingARealCodexThreadEndsItsBackgroundTerminal|TestArchivingARealCodexThreadEndsWhatItsCommandDetachedAfterTheAppServerRestarted)$' -count=1 -v | tee "$RUNNER_TEMP/codex-real.log"
           PATH="$RUNNER_TEMP/codex/node_modules/.bin:$PATH" go test ./internal/daemon/ -run '^(TestAnIdleCodexThreadMovesToAPairedHostAndRunsThere|TestARealCodexThreadCallsTheToolsAsItselfThroughTheStdioRelay)$' -count=1 -v | tee -a "$RUNNER_TEMP/codex-real.log"
-          PATH="$RUNNER_TEMP/codex/node_modules/.bin:$PATH" go test ./internal/cli/ -run '^TestCodexMCPOffTakesTheRelayOutOfCodexsConfigOnInstallAndSaysSo$' -count=1 -v | tee -a "$RUNNER_TEMP/codex-real.log"
-          test "$(grep -c -- '^--- PASS: ' "$RUNNER_TEMP/codex-real.log")" -eq 11
+          PATH="$RUNNER_TEMP/codex/node_modules/.bin:$PATH" go test ./internal/cli/ -run '^(TestCodexMCPOffTakesTheRelayOutOfCodexsConfigOnInstallAndSaysSo|TestASendFromAPlainTerminalIsThePersonsPromptAndAnAgentsStaysItsOwn)$' -count=1 -v | tee -a "$RUNNER_TEMP/codex-real.log"
+          PATH="$RUNNER_TEMP/codex/node_modules/.bin:$PATH" go test ./internal/codextest/ -run '^TestARealAppServerEndsWithATestProcessKilledBeforeItsCleanup$' -count=1 -v | tee -a "$RUNNER_TEMP/codex-real.log"
+          test "$(grep -c -- '^--- PASS: ' "$RUNNER_TEMP/codex-real.log")" -eq 14
       - name: Build
         run: go build ./...
       - name: Vet
@@ -157,6 +161,7 @@ jobs:
           node scripts/test-dashboard-tool-activity.mjs
           node scripts/test-dashboard-agent-messages.mjs
           node scripts/test-dashboard-relays.mjs
+          node scripts/test-dashboard-extensions.mjs
           node scripts/test-dashboard-audit.mjs
           node scripts/test-dashboard-rekeys.mjs
           node scripts/test-dashboard-signin.mjs
@@ -199,6 +204,11 @@ jobs:
           scripts/ios-ui-tests.sh check
       - name: Push relay tests
         working-directory: push-relay
+        env:
+          # The banner's npm update check can hold wrangler open after it has
+          # finished when the registry connection stalls.
+          WRANGLER_HIDE_BANNER: "true"
+          WRANGLER_SEND_METRICS: "false"
         run: |
           npm ci --ignore-scripts
           npm test
@@ -364,6 +374,9 @@ jobs:
           key: agenthail-node-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/fetch-node.sh') }}
       - name: Stage the shipped Node
         run: scripts/fetch-node.sh
+      - name: Extensions shipped in the repository
+        # They run in the extension host, so they are tested on the Node Agenthail ships.
+        run: runtime/node/bin/node --test extensions/*/test/*.test.ts
       - name: Race tests of internal/surface/claudesurface and codexsurface
         # No workflow race-instruments sqlite's generated C; plain go test -race does.
         run: AGENTHAIL_BROWSER_TEST_BROWSERS="$HOME/.cache/agenthail-build/playwright" go test ./internal/surface/claudesurface ./internal/surface/codexsurface -race -gcflags='modernc.org/...=-d=checkptr=0 -race=false' -count=1 -timeout 15m

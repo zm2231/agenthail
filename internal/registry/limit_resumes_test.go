@@ -37,7 +37,7 @@ func TestALimitStopHoldsTheQueueUntilItIsReleased(t *testing.T) {
 	if err := r.RecordLimitStop(session, "/roots/work", stop); err != nil {
 		t.Fatal(err)
 	}
-	if released, err := r.ReleaseLimitStop(session.ID, "u1", []LimitResumeState{LimitResumeWaiting}, "", "", now); err != nil || !released {
+	if released, err := r.ReleaseLimitStop(session.ID, "u1", "", "", now); err != nil || !released {
 		t.Fatalf("released=%v err=%v", released, err)
 	}
 	if err := r.RecordLimitStop(session, "/roots/work", stop); err != nil {
@@ -61,21 +61,18 @@ func TestANewRefusalStartsANewStopAndAClearedStopIsGone(t *testing.T) {
 	if err := r.RecordLimitStop(session, "", first); err != nil {
 		t.Fatal(err)
 	}
-	if released, err := r.ReleaseLimitStop(session.ID, "u1", []LimitResumeState{LimitResumeWaiting}, "", "", time.Unix(2000, 0)); err != nil || !released {
+	if released, err := r.ReleaseLimitStop(session.ID, "u1", "", "", time.Unix(2000, 0)); err != nil || !released {
 		t.Fatalf("released=%v err=%v", released, err)
 	}
-	if moved, err := r.TransitionLimitResume(session.ID, "other", []LimitResumeState{LimitResumeReleased}, LimitResumeCanceled, time.Unix(2000, 0)); err != nil || moved {
-		t.Fatalf("moved=%v err=%v", moved, err)
-	}
-	if resumes, _ := r.LimitResumes(); resumes[0].State != LimitResumeReleased {
-		t.Fatalf("a state change for another turn applied: %+v", resumes)
+	if released, err := r.ReleaseLimitStop(session.ID, "other", "", "", time.Unix(2000, 0)); err != nil || released {
+		t.Fatalf("a release for another turn applied: released=%v err=%v", released, err)
 	}
 	second := surface.LimitStop{TurnID: "u2", RefusedAt: time.Unix(3000, 0), ResetsAt: time.Unix(9000, 0)}
 	if err := r.RecordLimitStop(session, "", second); err != nil {
 		t.Fatal(err)
 	}
 	resumes, err := r.LimitResumes()
-	if err != nil || len(resumes) != 1 || resumes[0].TurnID != "u2" || resumes[0].State != LimitResumeWaiting || resumes[0].Attempts != 1 {
+	if err != nil || len(resumes) != 1 || resumes[0].TurnID != "u2" || resumes[0].State != LimitResumeWaiting || resumes[0].Attempts != 0 {
 		t.Fatalf("resumes=%+v err=%v", resumes, err)
 	}
 	if err := r.ClearLimitStop(session.ID, "u1"); err != nil {
@@ -92,30 +89,40 @@ func TestANewRefusalStartsANewStopAndAClearedStopIsGone(t *testing.T) {
 	}
 }
 
-func TestACanceledResumeIsKeptForItsTurn(t *testing.T) {
+func TestAReleasedStopIsNotReleasedAgain(t *testing.T) {
 	r := openTestRegistry(t)
 	session := surface.Session{ID: "limited", Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeCLI}
 	if err := r.RecordObservedSession(session); err != nil {
 		t.Fatal(err)
 	}
-	stop := surface.LimitStop{TurnID: "u1", RefusedAt: time.Unix(1000, 0)}
-	if err := r.RecordLimitStop(session, "/roots/work", stop); err != nil {
+	if err := r.RecordLimitStop(session, "/roots/work", surface.LimitStop{TurnID: "u1", RefusedAt: time.Unix(1000, 0), ResetsAt: time.Unix(5000, 0)}); err != nil {
 		t.Fatal(err)
 	}
-	if moved, err := r.TransitionLimitResume(session.ID, "u1", []LimitResumeState{LimitResumeWaiting}, LimitResumeCanceled, time.Unix(2000, 0)); err != nil || !moved {
-		t.Fatalf("moved=%v err=%v", moved, err)
+	if released, err := r.ReleaseLimitStop(session.ID, "u1", "", "", time.Unix(5000, 0)); err != nil || !released {
+		t.Fatalf("released=%v err=%v", released, err)
 	}
-	if err := r.RecordLimitStop(session, "/roots/work", stop); err != nil {
-		t.Fatal(err)
-	}
-	if resumes, _ := r.LimitResumes(); resumes[0].State != LimitResumeCanceled {
-		t.Fatalf("a canceled resume came back: %+v", resumes)
-	}
-	if released, err := r.ReleaseLimitStop(session.ID, "u1", []LimitResumeState{LimitResumeWaiting}, "notice", "k", time.Unix(3000, 0)); err != nil || released {
-		t.Fatalf("a canceled stop was released as if it waited: released=%v err=%v", released, err)
+	if released, err := r.ReleaseLimitStop(session.ID, "u1", "notice", "k", time.Unix(6000, 0)); err != nil || released {
+		t.Fatalf("a released stop was released again: released=%v err=%v", released, err)
 	}
 	if count := r.QueueCount(session.ID); count != 0 {
 		t.Fatalf("a refused release queued its notice: %d", count)
+	}
+}
+
+func TestAStopThatNamedNoResetHoldsNothing(t *testing.T) {
+	r := openTestRegistry(t)
+	session := surface.Session{ID: "limited", Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeCLI}
+	if err := r.RecordObservedSession(session); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.QueueMessageWithKey(session.ID, "next step", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.RecordLimitStop(session, "/roots/work", surface.LimitStop{TurnID: "u1", RefusedAt: time.Unix(1000, 0)}); err != nil {
+		t.Fatal(err)
+	}
+	if claimed, err := r.ClaimNextMessage(session.ID, time.Unix(2000, 0)); err != nil || claimed == nil {
+		t.Fatalf("a stop with no reset held the queue: %+v err=%v", claimed, err)
 	}
 }
 
@@ -165,7 +172,7 @@ func TestReleasingAStopQueuesTheNoticeOnlyWhenNothingElseIs(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"idle", "busy"} {
-		if released, err := r.ReleaseLimitStop(id, "u1", []LimitResumeState{LimitResumeWaiting}, "notice", "limit-resume:"+id, time.Unix(2000, 0)); err != nil || !released {
+		if released, err := r.ReleaseLimitStop(id, "u1", "notice", "limit-resume:"+id, time.Unix(2000, 0)); err != nil || !released {
 			t.Fatalf("%s: released=%v err=%v", id, released, err)
 		}
 	}
@@ -180,7 +187,7 @@ func TestReleasingAStopQueuesTheNoticeOnlyWhenNothingElseIs(t *testing.T) {
 	if len(messages["idle"]) != 1 || messages["idle"][0] != "notice" || len(messages["busy"]) != 1 || messages["busy"][0] != "next step" {
 		t.Fatalf("queued=%v", messages)
 	}
-	if resume, _, _ := r.LimitResumeFor("idle"); resume.Attempts != 1 || resume.State != LimitResumeReleased {
+	if resume, _, _ := r.LimitResumeFor("idle"); resume.Attempts != 0 || resume.State != LimitResumeReleased {
 		t.Fatalf("resume=%+v", resume)
 	}
 }

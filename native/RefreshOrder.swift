@@ -24,6 +24,7 @@ struct RefreshOrder {
 }
 
 extension Error {
+    // The app has no URLSession delegate that cancels a challenge, so a cancelled request is always one the app gave up on itself.
     var isCancellation: Bool {
         self is CancellationError || (self as? URLError)?.code == .cancelled
     }

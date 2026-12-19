@@ -77,7 +77,7 @@ func (p *sessionViewPlan) workingSubagents(matched map[string]bool) map[string]i
 	}
 	working := map[string]int{}
 	for id, row := range p.rows {
-		if p.roots[id] == "" {
+		if p.roots[id] == "" || row.Archived {
 			continue
 		}
 		at := root(id)

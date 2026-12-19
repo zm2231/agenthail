@@ -328,7 +328,7 @@ fn child_row(s: &App, c: &Session, k: &Kit) -> El {
         .py(5.0)
         .radius(7.0)
         .hover(crate::theme::ink(0.06))
-        .help(state.label())
+        .help(if c.archived { "Archived" } else { state.label() })
         .on_press(move |s: &mut App| crate::select(s, &id))
         .child(el().size(7.0, 7.0).radius(3.5).fill(state_color(state)))
         .child(text(crew::label(c)).font(k.text(META_BOLD)).color(theme::text()).truncate().grow(1.0).min_w(0.0))

@@ -25,6 +25,13 @@ func (p *attachPlan) resolveTarget() error {
 		return p.toGoal()
 	case AsExtends, AsDelegates:
 		return p.toAsk()
+	case AsPreserves, AsExample:
+		if c := p.board.clauses[req.To]; c != nil && c.AskID != "" {
+			p.retarget(c.AskID, "")
+		}
+		if g := p.board.goals[req.To]; g != nil && len(g.Asks) == 1 {
+			p.retarget(g.Asks[0], "")
+		}
 	case AsConstrains:
 		if c := p.board.clauses[req.To]; c != nil {
 			p.retarget(p.clauseAnchor(c), "")

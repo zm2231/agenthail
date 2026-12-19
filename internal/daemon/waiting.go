@@ -48,7 +48,7 @@ func (d *Daemon) observeTurn(ctx context.Context, adapter surface.Surface, sessi
 func (d *Daemon) publishWaiting(ctx context.Context, sessionID string, waiting *surface.Waiting) {
 	d.publishLive(ctx, sessionID, registry.SessionActivityFields, func(session *surface.Session) {
 		session.WaitingOn = waiting
-		if waiting != nil {
+		if waiting.HoldsTurn() {
 			// A turn waiting on the person is not quiet; the next status pass
 			// reads its activity again once the wait ends.
 			session.Status = surface.StatusBusy
@@ -75,8 +75,9 @@ func (d *Daemon) publishLive(ctx context.Context, sessionID string, owns registr
 	d.catalogLiveMu.Lock()
 	live := d.catalogLive[sessionID]
 	var session surface.Session
+	var statusReadAt time.Time
 	if live != nil {
-		session = live.session
+		session, statusReadAt = live.session, live.statusReadAt
 	}
 	d.catalogLiveMu.Unlock()
 	if live == nil {
@@ -110,7 +111,7 @@ func (d *Daemon) publishLive(ctx context.Context, sessionID string, owns registr
 		return d.catalogLive[sessionID] == live
 	}
 	update := registry.OwnedSessionUpdate(read, owns)
-	d.publishCatalogSession(ctx, live.adapter, session, &update, live.identity, live.alias, counts[sessionID], d.limitResumeRow(sessionID), live.open, config, view, nil, time.Now().UTC(), current, func(committed bool) {
+	d.publishCatalogSession(ctx, live.adapter, session, &update, live.identity, live.alias, counts[sessionID], d.limitResumeRow(sessionID), live.open, config, view, nil, time.Now().UTC(), statusReadAt, current, func(committed bool) {
 		d.catalogLiveMu.Lock()
 		defer d.catalogLiveMu.Unlock()
 		if !committed {
@@ -136,15 +137,15 @@ func (d *Daemon) observeTurnLocked(ctx context.Context, adapter surface.Surface,
 		observation.TurnStop, observation.UsageLimit = nil, nil
 	}
 	if observation.WaitingUnknown {
-		observation.WaitingOn = d.recordedWaiting(*session)
+		observation.WaitingOn = d.recordedWaiting(*session, observation.Status)
 		return observation, false, nil
 	}
 	waiting := observation.WaitingOn
-	if observation.Status != surface.StatusBusy || scripted {
+	if observation.Status != surface.StatusBusy && waiting.HoldsTurn() || scripted {
 		waiting = nil
 	}
 	changed := d.syncWaits(*session, waiting)
-	observation.WaitingOn = d.recordedWaiting(*session)
+	observation.WaitingOn = d.recordedWaiting(*session, observation.Status)
 	return observation, changed, nil
 }
 
@@ -155,7 +156,7 @@ func (d *Daemon) observeTurnLocked(ctx context.Context, adapter surface.Surface,
 // commits.
 func (d *Daemon) catalogWaiting(ctx context.Context, adapter surface.Surface, session surface.Session) *surface.Waiting {
 	listed := session.WaitingOn
-	if session.Status != surface.StatusBusy {
+	if session.Status != surface.StatusBusy && listed.HoldsTurn() {
 		listed = nil
 	}
 	open, err := d.Registry.OpenPermissionAsks(session.ID)
@@ -165,13 +166,13 @@ func (d *Daemon) catalogWaiting(ctx context.Context, adapter surface.Surface, se
 	}
 	if waitsAgree(open, listed) {
 		d.tellPermissionAsks(open)
-		return d.recordedWaiting(session)
+		return d.recordedWaiting(session, session.Status)
 	}
 	observeCtx, cancel := context.WithTimeout(ctx, surfaceOperationTimeout)
 	defer cancel()
 	observation, _, err := d.observeTurnLocked(observeCtx, adapter, &session)
 	if err != nil || observation == nil {
-		return d.recordedWaiting(session)
+		return d.recordedWaiting(session, session.Status)
 	}
 	return observation.WaitingOn
 }

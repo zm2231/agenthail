@@ -104,6 +104,7 @@ CREATE TABLE IF NOT EXISTS routes (
 	event_cursor INTEGER NOT NULL DEFAULT 0,
 	last_goal_key TEXT NOT NULL DEFAULT '',
 	last_error TEXT NOT NULL DEFAULT '',
+	failed INTEGER NOT NULL DEFAULT 0,
 	paused_at_ms INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS message_queue (
@@ -180,6 +181,26 @@ CREATE TABLE IF NOT EXISTS session_ceilings (
 	session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
 	ceiling TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS session_accounts (
+	session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+	pin TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS claude_pool (
+	id INTEGER PRIMARY KEY CHECK (id = 1),
+	proxy TEXT NOT NULL, url TEXT NOT NULL, client_key TEXT NOT NULL,
+	enabled INTEGER NOT NULL,
+	changed_at_ms INTEGER NOT NULL, origin_host TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS session_launches (
+	session_id TEXT PRIMARY KEY,
+	proxy TEXT NOT NULL, why TEXT NOT NULL,
+	at_ms INTEGER NOT NULL
+);
+DROP TRIGGER IF EXISTS session_launches_session_gone;
+CREATE TRIGGER session_launches_session_gone AFTER DELETE ON sessions
+BEGIN
+	DELETE FROM session_launches WHERE session_id=OLD.id;
+END;
 CREATE TABLE IF NOT EXISTS session_codex_config (
 	session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
 	overrides TEXT NOT NULL DEFAULT '{}',
@@ -194,7 +215,8 @@ CREATE TABLE IF NOT EXISTS session_context (
 	fingerprint TEXT NOT NULL,
 	start_key TEXT NOT NULL DEFAULT '',
 	context_key TEXT NOT NULL DEFAULT '',
-	delivered_at_ms INTEGER NOT NULL
+	delivered_at_ms INTEGER NOT NULL,
+	rules_given TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS launcher_pending (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -379,6 +401,12 @@ CREATE TABLE IF NOT EXISTS device_streams (
 	tailnet_path TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS device_streams_recent ON device_streams(device_id, closed_at_ms DESC);
+CREATE TABLE IF NOT EXISTS ask_chat_replies (
+	ask_id TEXT NOT NULL REFERENCES asks(id) ON DELETE CASCADE,
+	delivery_id INTEGER NOT NULL,
+	message TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY(ask_id, delivery_id)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS decision_dismissals (
 	session_id TEXT PRIMARY KEY,
 	state_key TEXT NOT NULL,
@@ -594,6 +622,19 @@ CREATE TABLE IF NOT EXISTS peer_host_keys (
 	revoked_at_ms INTEGER NOT NULL DEFAULT 0,
 	PRIMARY KEY(host_id,key_id)
 );
+CREATE TABLE IF NOT EXISTS wakeups (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	source_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+	target_session_id TEXT NOT NULL,
+	message TEXT NOT NULL DEFAULT '',
+	due_at_ms INTEGER NOT NULL,
+	created_at_ms INTEGER NOT NULL,
+	claimed_at_ms INTEGER NOT NULL DEFAULT 0,
+	fired_at_ms INTEGER NOT NULL DEFAULT 0,
+	cancelled_at_ms INTEGER NOT NULL DEFAULT 0,
+	outcome TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS wakeups_pending ON wakeups(due_at_ms) WHERE fired_at_ms=0 AND cancelled_at_ms=0;
 CREATE TABLE IF NOT EXISTS tasks (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	parent_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -756,8 +797,32 @@ CREATE TABLE IF NOT EXISTS turn_ends (
 	escalation_note TEXT NOT NULL DEFAULT '',
 	stopped_at_ms INTEGER NOT NULL DEFAULT 0,
 	wait_origin_ms INTEGER NOT NULL DEFAULT 0,
-	wait_answered_by TEXT NOT NULL DEFAULT '[]',
+	wait_event TEXT NOT NULL DEFAULT '',
+	wait_event_fired_at_ms INTEGER NOT NULL DEFAULT 0,
 	PRIMARY KEY (session_id, started_at_ms)
+);
+CREATE TABLE IF NOT EXISTS turn_waits (
+	session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+	origin_turn TEXT NOT NULL,
+	quiet_since_ms INTEGER NOT NULL,
+	step INTEGER NOT NULL DEFAULT 0,
+	reminders INTEGER NOT NULL DEFAULT 0,
+	told_at_ms INTEGER NOT NULL DEFAULT 0,
+	told_to TEXT NOT NULL DEFAULT '',
+	answered_at_ms INTEGER NOT NULL DEFAULT 0,
+	snoozed_at_ms INTEGER NOT NULL DEFAULT 0,
+	snoozed_until_ms INTEGER NOT NULL DEFAULT 0,
+	snooze_event TEXT NOT NULL DEFAULT '',
+	snoozed_by TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (session_id, origin_turn)
+);
+CREATE TABLE IF NOT EXISTS conditions (
+	project_id TEXT NOT NULL,
+	name TEXT NOT NULL,
+	signaled_at_ms INTEGER NOT NULL,
+	signaled_by TEXT NOT NULL DEFAULT '',
+	message TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (project_id, name)
 );
 CREATE TABLE IF NOT EXISTS asks (
 	id TEXT PRIMARY KEY,
@@ -816,7 +881,6 @@ CREATE TABLE IF NOT EXISTS turn_judgments (
 	ms INTEGER NOT NULL DEFAULT 0,
 	promise REAL NOT NULL DEFAULT 0,
 	needs REAL NOT NULL DEFAULT 0,
-	needs_tail REAL NOT NULL DEFAULT 0,
 	state TEXT NOT NULL DEFAULT '',
 	state_json TEXT NOT NULL DEFAULT '',
 	ending TEXT NOT NULL DEFAULT '',
@@ -889,6 +953,15 @@ CREATE TABLE IF NOT EXISTS ledger_grants (
 	PRIMARY KEY (project_key, session_id)
 );
 CREATE INDEX IF NOT EXISTS ledger_grants_session ON ledger_grants(session_id);
+CREATE TABLE IF NOT EXISTS ledger_vectors (
+	project_key TEXT NOT NULL,
+	item_id TEXT NOT NULL,
+	part TEXT NOT NULL,
+	model TEXT NOT NULL,
+	digest TEXT NOT NULL,
+	vector BLOB NOT NULL,
+	PRIMARY KEY(project_key, item_id, part)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS removed_project_ledgers (
 	workspace_root TEXT PRIMARY KEY,
 	project_id TEXT NOT NULL,
@@ -943,6 +1016,11 @@ CREATE TABLE IF NOT EXISTS work_review_batches (
 	project_key TEXT PRIMARY KEY,
 	opened_at_ms INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS delivery_keys_covered (
+	delivery_key TEXT PRIMARY KEY,
+	covered_by TEXT NOT NULL,
+	covered_at_ms INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS notification_withdrawals (
 	ask_id TEXT PRIMARY KEY,
 	seq INTEGER NOT NULL
@@ -953,6 +1031,7 @@ CREATE TABLE IF NOT EXISTS project_settings (
 	value TEXT NOT NULL,
 	changed_at_ms INTEGER NOT NULL,
 	origin_host TEXT NOT NULL,
+	changed_by TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY (project_id, name)
 );
 CREATE TABLE IF NOT EXISTS agent_roles (

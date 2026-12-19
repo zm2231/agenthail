@@ -130,3 +130,27 @@ func TestGoalSetAndClearAreHeldForASessionThatRunsGoalCommands(t *testing.T) {
 		t.Fatal("pause ran on a session without goal controls")
 	}
 }
+
+type unloadedGoalSurface struct{ *cliSurface }
+
+func (unloadedGoalSurface) UpdateGoal(context.Context, *surface.Session, surface.GoalUpdate) error {
+	return surface.DeliveryUnavailable(surface.ErrOpenIsTheDaemons)
+}
+
+func TestGoalResumeOfAThreadOnlyTheDaemonCanLoadGoesThroughTheDaemon(t *testing.T) {
+	app, registry, fake, api := federatedCLIFixture(t, true)
+	fake.caps = surface.Capabilities{Goal: true, GoalStatus: true}
+	fake.sessions["worker"] = surface.Session{ID: "worker", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexAppServer, Transport: "app-server", Status: surface.StatusIdle}
+	if err := registry.RecordObservedSession(fake.sessions["worker"]); err != nil {
+		t.Fatal(err)
+	}
+	app.Surfaces = []SurfaceEntry{{Name: string(surface.KindCodex), Surface: unloadedGoalSurface{fake}}}
+	api.response = `{"ok":true,"result":{}}`
+	if err := app.Run([]string{"goal", "codex:worker", "resume"}); err != nil {
+		t.Fatal(err)
+	}
+	actions, _ := api.recorded()
+	if len(actions) != 1 || actions[0]["action"] != "goal-resume" || actions[0]["sessionId"] != "worker" {
+		t.Fatalf("actions=%v, want the resume handed to the daemon for the local thread", actions)
+	}
+}

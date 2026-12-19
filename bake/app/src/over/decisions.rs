@@ -14,6 +14,7 @@ use crate::over::ui::{self, BODY, BODY_MED, META, META_MED, base, strong, weak};
 #[derive(Hash)]
 struct Shown {
     who: String,
+    host: String,
     project: String,
     since: String,
     acting: bool,
@@ -33,8 +34,9 @@ impl Shown {
         let st = &s.ov.inbox;
         let acting = st.acting.contains(id);
         Shown {
-            who: s.ov.d.session(&d.session_id).map(|x| s.ov.d.title(x)).unwrap_or_else(|| crate::over::short_id(&d.session_id)),
-            project: s.ov.d.project(&d.project_id).map(|p| p.name.clone()).unwrap_or_default(),
+            who: s.ov.d.shown_who(d).unwrap_or_else(|| "A session".into()),
+            host: s.ov.d.shown_host(d),
+            project: s.ov.d.project(&d.project_id).map(|p| p.name.clone()).or_else(|| Some(d.project_name.clone()).filter(|n| !n.is_empty())).unwrap_or_default(),
             since: s.ov.d.ago(&d.since),
             acting,
             unconfirmed: st.unconfirmed.contains(&d.hold_key()),
@@ -63,12 +65,9 @@ fn line_of(s: &App, d: &Decision, id: &str, shown: &Shown, k: &Kit, main_kit: &K
     let (shift, open) = (shown.shift, shown.open);
     let tag = format!("decision-{id}");
     let (who, project) = (&shown.who, &shown.project);
-    let mut meta: Vec<String> = vec![ui::short_title(who, 28)];
+    let mut meta: Vec<String> = vec![feed::derive::on_host(&ui::short_title(who, 28), &shown.host)];
     if !project.is_empty() {
         meta.push(project.clone());
-    }
-    if !d.host_name.is_empty() {
-        meta.push(format!("on {}", d.host_name));
     }
     if !shown.since.is_empty() {
         meta.push(shown.since.clone());
@@ -92,7 +91,7 @@ fn line_of(s: &App, d: &Decision, id: &str, shown: &Shown, k: &Kit, main_kit: &K
         body = body.child(text(format!("Covers {} items", d.covers.len())).font(k.text(META_MED)).color(base(k)));
         for c in &d.covers {
             let title = if c.work_title.is_empty() { c.reason_text() } else { c.work_title.clone() };
-            body = body.child(row().gap(6.0).items_center().child(ui::id_label(&c.work_item, k)).child(text(crate::over::plain(&title)).font(k.text(META)).color(base(k)).truncate().shrink()));
+            body = body.child(row().gap(6.0).items_center().child(ui::id_label(&crate::over::short_id(&c.work_item), k)).child(text(crate::over::plain(&title)).font(k.text(META)).color(base(k)).truncate().shrink()));
         }
     }
     for (q, answer) in d.recommended_lines() {
@@ -132,7 +131,7 @@ fn line_of(s: &App, d: &Decision, id: &str, shown: &Shown, k: &Kit, main_kit: &K
             (false, true) => "Answer…",
             (false, false) => "Reply…",
         };
-        actions = actions.child(Button::new(label).variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press_tx(move |s: &mut App, tx: &mut Tx| inbox::toggle_open(s, &dd, tx)).build(k).key(format!("{tag}-open")));
+        actions = actions.child(Button::new(label).variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(move |s: &mut App, tx: &mut Tx| inbox::toggle_open(s, &dd, tx)).build(k).key(format!("{tag}-open")));
     }
     let session = d.session_id.clone();
     if !session.is_empty() {
@@ -165,7 +164,7 @@ pub fn answer_panel(s: &App, d: &Decision, k: &Kit, main_kit: &Kit) -> El {
     let open: Vec<&feed::catalog::OpenRequest> = d.requests.iter().collect();
     let Some(request) = waiting::shown_of(s, &d.session_id, &open) else { return el() };
     let busy = inbox::held(s, d, &request.id);
-    let who = s.ov.d.session(&d.session_id).map(|x| s.ov.d.title(x)).unwrap_or_else(|| "The agent".into());
+    let who = s.ov.d.shown_who(d).unwrap_or_else(|| "A session".into());
     let head = row().w_full().gap(8.0).items_center().child(text(crate::over::plain(&waiting::request_heading(request, &who))).font(k.text(BODY_MED)).color(strong(k)).wrap().grow(1.0).min_w(0.0)).children(waiting::switcher(&d.session_id, &open, &request.id, k));
     let route = Route::Decision(Box::new(d.clone()));
     col()
@@ -176,10 +175,14 @@ pub fn answer_panel(s: &App, d: &Decision, k: &Kit, main_kit: &Kit) -> El {
         .gap(8.0)
         .pl(4.0)
         .child(head)
-        .child(waiting::request_body(s, request, Route::Decision(Box::new(d.clone())), busy, main_kit))
+        .child(waiting::request_body(s, request, Route::Decision(Box::new(d.clone())), busy, Some(waiting::QUESTIONS_MAX), main_kit))
 }
 
-fn reply_panel(s: &App, tag: &str, d: &Decision, who: &str, k: &Kit) -> El {
+pub fn ask_card(s: &App, d: &Decision, k: &Kit) -> El {
+    waiting::card_shell(col().grow(1.0).min_w(0.0).child(answer_panel(s, d, k, k)), Route::Decision(Box::new(d.clone())), format!("ask-card-{}", d.id()), k)
+}
+
+pub fn reply_panel(s: &App, tag: &str, d: &Decision, who: &str, k: &Kit) -> El {
     let st = &s.ov.inbox;
     let id = d.id();
     let sending = st.replying.contains(&id);
@@ -290,22 +293,33 @@ pub fn section(s: &App, k: &Kit, main_kit: &Kit) -> El {
 
 pub fn section_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
     let st = &s.ov.inbox;
-    let count = st.inbox.as_ref().and_then(|i| s.ov.counted(i.decisions.len()));
-    let head = Part::row("decisions-head", count, move || ui::section_head("Decisions", count, Some(ui::section_note("from every connected computer", k)), k));
     let Some(found) = &st.inbox else {
         st.drawn.borrow_mut().keep(|_| false);
+        if !s.ov.needs.is_empty() {
+            return Part::row("decisions", (), col);
+        }
+        let head = Part::row("decisions-head", (), move || ui::section_head("Decisions", None, Some(ui::section_note("from every connected computer", k)), k));
         let note = if s.client.is_some() { "Looking for decisions…" } else { "Decisions show when the app is connected to the daemon." };
         return Part::group("decisions", crate::over::rows::version(note, [&head]), move || col().w_full().gap(6.0).child(head.el()).child(text(note.to_string()).font(k.text(META)).color(weak(k)).wrap()));
     };
+    let backed = crate::over::need_acts::backed(s);
+    let rest: Vec<&Decision> = found.decisions.iter().filter(|d| !backed.contains(&d.id()) && !crate::over::need_acts::stale(s, d)).collect();
     let notes = found.notes.clone();
+    if rest.is_empty() && notes.is_empty() && !s.ov.needs.is_empty() {
+        st.drawn.borrow_mut().keep(|id| backed.contains(id));
+        return Part::row("decisions", (), col);
+    }
+    let count = s.ov.counted(rest.len());
+    let title = if s.ov.needs.is_empty() { "Decisions" } else { "More decisions" };
+    let head = Part::row("decisions-head", (count, title), move || ui::section_head(title, count, Some(ui::section_note("from every connected computer", k)), k));
     let mut list: Vec<Part<'a>> = Vec::new();
     let mut last = "";
-    let target = inbox::shift_target(st).map(Decision::id);
-    let ids: Vec<String> = found.decisions.iter().map(Decision::id).collect();
-    for (d, id) in found.decisions.iter().zip(&ids) {
+    let target = inbox::shift_target(s).map(Decision::id);
+    let ids: Vec<String> = rest.iter().map(|d| d.id()).collect();
+    for (d, id) in rest.iter().copied().zip(&ids) {
         let group = d.group_title();
         if group != last {
-            let n = s.ov.counted(found.decisions.iter().filter(|x| x.group_title() == group).count());
+            let n = s.ov.counted(rest.iter().filter(|x| x.group_title() == group).count());
             let first = last.is_empty();
             list.push(Part::row(format!("decisions-group-{group}"), (group, n, first), move || text(n.map_or_else(|| group.to_string(), |n| format!("{group} · {n}"))).font(k.text(META_MED)).color(weak(k)).px(14.0).pt(if first { 6.0 } else { 12.0 }).pb(2.0)));
             last = group;
@@ -313,18 +327,25 @@ pub fn section_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
         list.push(line(s, d, id.clone(), target.as_deref() == Some(id.as_str()), k, main_kit));
     }
     let listed: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
-    s.ov.inbox.drawn.borrow_mut().keep(|id| listed.contains(id));
-    if found.decisions.is_empty() {
+    s.ov.inbox.drawn.borrow_mut().keep(|id| listed.contains(id) || backed.contains(id));
+    if rest.is_empty() {
         let quiet = found.notes.is_empty() && !found.pending;
-        list.push(Part::row("decisions-none", quiet, move || {
-            row().gap(8.0).items_center().px(14.0).py(10.0).child(icon(&icons::CIRCLE_CHECK, k.text_size(14.0)).color(weak(k))).child(text(if quiet { "Nothing needs you." } else { "Nothing needs you on the computers that answered." }.to_string()).font(k.text(BODY)).color(weak(k)))
+        let others = !s.ov.needs.is_empty();
+        list.push(Part::row("decisions-none", (quiet, others), move || {
+            let said = match (quiet, others) {
+                (true, false) => "Nothing needs you.",
+                (false, false) => "Nothing needs you on the computers that answered.",
+                (true, true) => "Nothing else needs you.",
+                (false, true) => "Nothing else needs you on the computers that answered.",
+            };
+            row().gap(8.0).items_center().px(14.0).py(10.0).child(icon(&icons::CIRCLE_CHECK, k.text_size(14.0)).color(weak(k))).child(text(said.to_string()).font(k.text(BODY)).color(weak(k)))
         }));
     }
     let v = crate::over::rows::version(&notes, list.iter().chain([&head]));
     Part::group("decisions", v, move || {
         let mut c = col().w_full().gap(6.0).child(head.el());
         for n in notes {
-            c = c.child(row().gap(6.0).items_center().child(icon(&icons::INFO, k.text_size(13.0)).color(weak(k))).child(text(n).font(k.text(META)).color(weak(k)).wrap()));
+            c = c.child(row().w_full().gap(6.0).items_start().child(icon(&icons::INFO, k.text_size(13.0)).color(weak(k))).child(text(n).font(k.text(META)).color(weak(k)).wrap().grow(1.0).min_w(0.0)));
         }
         let mut l = col().w_full().gap(2.0).padding(4.0);
         for p in list {
@@ -430,17 +451,16 @@ pub fn brief_note(s: &App, project: &str, k: &Kit) -> Option<El> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::over::inbox::BriefState;
 
     #[test]
     fn the_brief_control_says_what_pressing_it_does_in_each_state() {
         let mut s = crate::empty(feed::derive::live::Overview::default(), false);
         assert_eq!(brief_label(&s, "p1"), "Catch me up");
         assert!(brief_help(&s, "p1").starts_with("Catch me up: ask the lead for a brief"));
-        s.ov.inbox.briefs.entry("p1".into()).or_insert_with(BriefState::default).unknown = true;
+        s.ov.inbox.briefs.entry("p1".into()).or_default().unknown = true;
         assert_eq!(brief_label(&s, "p1"), inbox::BRIEF_AS_NEW);
         assert!(brief_help(&s, "p1").starts_with("Ask again as new: the last request may not have reached the lead"));
-        let b = s.ov.inbox.briefs.entry("p1".into()).or_insert_with(BriefState::default);
+        let b = s.ov.inbox.briefs.entry("p1".into()).or_default();
         (b.unknown, b.asking) = (false, true);
         assert_eq!((brief_label(&s, "p1"), brief_help(&s, "p1").as_str()), ("Asking…", "Asking the lead for a brief…"));
     }

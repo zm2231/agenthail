@@ -154,6 +154,11 @@ func (a *App) threadOperationRemote(ctx context.Context, remote *remoteTarget, o
 		}
 		request, generated := nativeQueueRequest(positional, args)
 		payload["action"], payload["nativeQueue"] = "native-queue", request
+		caller, err := a.sender(ctx, "")
+		if err != nil {
+			return err
+		}
+		caller.mark(payload)
 		result, err := a.remoteAction(ctx, remote, operation, payload)
 		if err != nil {
 			return retryWithClientID(err, generated, request.ClientID)
@@ -171,11 +176,9 @@ func (a *App) threadOperationRemote(ctx context.Context, remote *remoteTarget, o
 
 // queueRemote hands the message to the host's own busy queue; the daemon
 // holds it if the host cannot be reached.
-func (a *App) queueRemote(ctx context.Context, remote *remoteTarget, message, source string) error {
+func (a *App) queueRemote(ctx context.Context, remote *remoteTarget, message string, caller sender) error {
 	payload := map[string]any{"action": "send", "message": message, "busyDelivery": "queue"}
-	if source != "" {
-		payload["sourceSessionId"] = source
-	}
+	caller.mark(payload)
 	result, err := a.remoteAction(ctx, remote, "queue for", payload)
 	if err != nil {
 		return err

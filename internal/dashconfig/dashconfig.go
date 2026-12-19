@@ -33,13 +33,11 @@ type Config struct {
 	CodexRecentHours int                 `json:"codexRecentHours"`
 	BusyDelivery     deliverypolicy.Mode `json:"busyDelivery"`
 	RemoteAccess     RemoteAccess        `json:"remoteAccess"`
-	// ResumeAfterLimit turns off resuming sessions a usage limit stopped
-	// when it is false; unset leaves it on.
-	ResumeAfterLimit *bool `json:"resumeAfterLimit,omitempty"`
-	// MoveAfterLimit turns off moving a session a usage limit stopped to a
-	// proxy root with room when it is false; unset leaves it on.
-	MoveAfterLimit *bool           `json:"moveAfterLimit,omitempty"`
-	Claude         *ClaudeSettings `json:"claude,omitempty"`
+	// SwitchAfterLimit turns off switching a session on a named proxy account
+	// that a usage limit stopped to another account of that proxy when it is
+	// false; unset leaves it on.
+	SwitchAfterLimit *bool           `json:"switchAfterLimit,omitempty"`
+	Claude           *ClaudeSettings `json:"claude,omitempty"`
 	// AskRemindMinutes is how long an agent holds an ask or a worker's wait before it is reminded once; unset is 10.
 	AskRemindMinutes int `json:"askRemindMinutes,omitempty"`
 	// AskPermissionRemindMinutes is the same for a permission request, which holds a tool call; unset is 3.
@@ -70,16 +68,11 @@ func (c *Config) SetAgentMode(agent string, mode agentswitch.Mode) {
 	c.AgentModes[agent] = mode
 }
 
-// ResumesAfterLimit reports whether sessions a usage limit stopped resume
-// when it resets.
-func (c Config) ResumesAfterLimit() bool {
-	return c.ResumeAfterLimit == nil || *c.ResumeAfterLimit
-}
-
-// MovesAfterLimit reports whether a session a usage limit stopped moves to a
-// proxy root with room before its own reset.
-func (c Config) MovesAfterLimit() bool {
-	return c.MoveAfterLimit == nil || *c.MoveAfterLimit
+// SwitchesAfterLimit reports whether a session on a named proxy account that
+// a usage limit stopped switches to another account of that proxy with room
+// before its own reset.
+func (c Config) SwitchesAfterLimit() bool {
+	return c.SwitchAfterLimit == nil || *c.SwitchAfterLimit
 }
 
 func Path() string {

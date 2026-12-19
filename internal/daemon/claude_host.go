@@ -60,6 +60,7 @@ func (d *Daemon) superviseClaudeHost(ctx context.Context) {
 		last = d.checkClaudeHost(ctx, last)
 		if last.status == "running" {
 			reconnect(last.pid, d.claudeHost.Client())
+			d.followCurrentClaudeHost(ctx)
 		}
 		for _, host := range d.claudeHost.Client().Retiring() {
 			retiringMu.Lock()
@@ -107,12 +108,17 @@ func (d *Daemon) watchClaudeHostRequests(ctx context.Context) {
 	client := claudehost.NewClient(d.claudeHost.Home)
 	var after uint64
 	for ctx.Err() == nil {
-		start, _ := client.Subscribe(ctx, after, func(event claudehost.Event) {
+		subscription, cancel := context.WithCancel(ctx)
+		start, _ := client.Follow(subscription, after, func(hello claudehost.Hello) {
+			d.claudeHostFollowed.set(hello.PID, cancel)
+		}, func(event claudehost.Event) {
 			d.recordPeerHold(event)
 			if event.Kind == "request_opened" || event.Kind == "request_resolved" || event.Kind == "tasks" {
 				d.claudeHostChanged()
 			}
 		})
+		d.claudeHostFollowed.set(0, nil)
+		cancel()
 		if start.Gap {
 			after = start.Seq
 			d.claudeHostChanged()
@@ -123,6 +129,52 @@ func (d *Daemon) watchClaudeHostRequests(ctx context.Context) {
 		case <-ctx.Done():
 		case <-time.After(claudeHostWatchRetryWait):
 		}
+	}
+}
+
+type claudeHostFollow struct {
+	mu     sync.Mutex
+	pid    int
+	cancel context.CancelFunc
+}
+
+func (f *claudeHostFollow) set(pid int, cancel context.CancelFunc) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.pid, f.cancel = pid, cancel
+}
+
+func (f *claudeHostFollow) followed() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.pid
+}
+
+func (f *claudeHostFollow) drop(pid int) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.pid == 0 || f.pid != pid {
+		return false
+	}
+	f.cancel()
+	f.pid, f.cancel = 0, nil
+	return true
+}
+
+// A host that retires while the watcher subscribes may keep the subscription, leaving the current host unowned until its grace ends.
+func (d *Daemon) followCurrentClaudeHost(ctx context.Context) {
+	followed := d.claudeHostFollowed.followed()
+	if followed == 0 {
+		return
+	}
+	helloCtx, cancel := context.WithTimeout(ctx, time.Second)
+	current, err := d.claudeHost.Client().Hello(helloCtx)
+	cancel()
+	if err != nil || current.PID == followed {
+		return
+	}
+	if d.claudeHostFollowed.drop(followed) {
+		d.log.Printf("Claude host: the request watcher was following pid %d, not the current pid %d; moving it", followed, current.PID)
 	}
 }
 
@@ -353,6 +405,46 @@ func (d *Daemon) recordPeerHold(event claudehost.Event) {
 		d.log.Printf("publish delivery ask: %s", err)
 	}
 	d.publishEvent("state.changed", event.SessionID, map[string]string{"source": "delivery-ask"})
+}
+
+// recordTerminalPeerHolds places the holds a session in a terminal wrote
+// into its transcript, which name only the address the message came from and
+// when, the way peerReportFromSender places a host's report. Each is placed
+// once.
+func (d *Daemon) recordTerminalPeerHolds(sessionID string, holds []surface.PeerHold) {
+	var placed time.Time
+	if last, ok := d.terminalPeerHolds.Load(sessionID); ok {
+		placed = last.(time.Time)
+	}
+	changed := false
+	for _, hold := range holds {
+		if !hold.At.After(placed) || time.Since(hold.At) > registry.DeliveryTurnWatch {
+			continue
+		}
+		placed = hold.At
+		sender, err := d.peerSender(hold.From, hold.At)
+		if err != nil || sender == "" {
+			if err != nil {
+				d.log.Printf("place a message %s held: %s", d.resolveDisplay(sessionID), err)
+			}
+			continue
+		}
+		match, err := d.Registry.HoldPeerMessageFromSender(sender, sessionID, hold.At, registry.PeerHeldInTerminal)
+		if err != nil {
+			d.log.Printf("record a message %s held: %s", d.resolveDisplay(sessionID), err)
+			continue
+		}
+		changed = changed || match != registry.PeerHoldUnmatched
+	}
+	d.terminalPeerHolds.Store(sessionID, placed)
+	if !changed {
+		return
+	}
+	d.tellDeliveryAsks()
+	if err := d.catalog.flushCommitted(); err != nil {
+		d.log.Printf("publish delivery ask: %s", err)
+	}
+	d.publishEvent("state.changed", sessionID, map[string]string{"source": "delivery-ask"})
 }
 
 // peerReportFromSender places a hold or drop Claude reported under its own id

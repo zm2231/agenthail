@@ -23,6 +23,7 @@ const LIVE: &str = ": live";
 pub struct Tail {
     pub items: std::sync::Arc<[Item]>,
     pub prompted_before: bool,
+    pub seq: u64,
 }
 
 pub fn trim(items: &[Item]) -> Tail {
@@ -42,7 +43,7 @@ pub fn trim(items: &[Item]) -> Tail {
             i
         })
         .collect();
-    Tail { items, prompted_before }
+    Tail { items, prompted_before, seq: 0 }
 }
 
 const KEEP: usize = TAIL_ITEMS * 2;
@@ -62,6 +63,7 @@ impl Resume {
     fn settle(mut self) -> (Tail, Resume) {
         let mut tail = trim(self.transcript.items());
         tail.prompted_before |= self.prompted_before;
+        tail.seq = self.transcript.seq;
         let items = self.transcript.items();
         if items.len() > KEEP {
             let cut = items.len() - KEEP;
@@ -158,6 +160,10 @@ impl Tails {
             if !recent.iter().any(|s| s.id == x.id) {
                 recent.push(x);
             }
+        }
+        if let Some(at) = recent.iter().position(|s| self.followed.as_deref() == Some(s.id.as_str())) {
+            let followed = recent.remove(at);
+            recent.insert(0, followed);
         }
         let keep: HashSet<&str> = recent.iter().map(|s| s.id.as_str()).collect();
         self.held.retain(|id, _| keep.contains(id.as_str()));

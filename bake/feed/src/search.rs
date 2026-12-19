@@ -91,7 +91,11 @@ pub struct Entry {
     #[serde(default)]
     pub queue_id: Option<i64>,
     #[serde(default)]
+    pub completion_id: Option<String>,
+    #[serde(default)]
     pub message: Option<String>,
+    #[serde(default)]
+    pub shown: Option<String>,
     #[serde(default)]
     pub result: Option<String>,
     #[serde(default)]
@@ -113,8 +117,32 @@ pub fn kind_label(kind: &str) -> String {
     c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
 
+const SEND_KINDS: [&str; 4] = ["sent", "delivered", "transport-accepted", "control-accepted"];
+
 impl Entry {
+    pub fn send_state(&self) -> Option<&'static str> {
+        if !SEND_KINDS.contains(&self.kind.as_str()) || self.is_error() {
+            return None;
+        }
+        let steered = match some(&self.operation)? {
+            "message" => false,
+            "steer" => true,
+            _ => return None,
+        };
+        let answered = some(&self.completion_id).is_some() && some(&self.evidence) == Some("reply_observed");
+        match (steered, answered, some(&self.evidence)?) {
+            (true, true, _) => Some("Steered · Answered"),
+            (false, true, _) => Some("Answered"),
+            (true, false, _) => Some("Steered"),
+            (false, false, "delivered") => Some("Delivered"),
+            _ => None,
+        }
+    }
+
     pub fn heading(&self) -> String {
+        if let Some(state) = self.send_state() {
+            return state.into();
+        }
         match some(&self.operation) {
             Some(op) if op != "message" => format!("{} · {}", kind_label(&self.kind), kind_label(op)),
             _ => kind_label(&self.kind),
@@ -141,7 +169,7 @@ impl Entry {
     }
 
     pub fn content(&self) -> &str {
-        some(&self.error).or(some(&self.message)).or(some(&self.result)).unwrap_or("No message content recorded")
+        some(&self.error).or(some(&self.shown)).or(some(&self.message)).or(some(&self.result)).unwrap_or("No message content recorded")
     }
 }
 
@@ -338,10 +366,9 @@ pub struct CommandRow {
 pub struct Selected<'a> {
     pub title: &'a str,
     pub can_stop: bool,
-    pub inspector: bool,
 }
 
-pub fn commands(query: &str, selected: Option<Selected>) -> Vec<CommandRow> {
+pub fn commands(query: &str, selected: Option<Selected>, panel: Option<bool>) -> Vec<CommandRow> {
     let q = one_line(query).to_lowercase();
     let mut rows = vec![CommandRow { command: Command::NewSession, title: "New session".into(), shortcut: "⌘N" }];
     if let Some(x) = selected {
@@ -350,7 +377,9 @@ pub fn commands(query: &str, selected: Option<Selected>) -> Vec<CommandRow> {
         }
         rows.push(CommandRow { command: Command::Rename, title: format!("Rename {}", one_line(x.title)), shortcut: "" });
         rows.push(CommandRow { command: Command::Window, title: format!("Open {} in new window", one_line(x.title)), shortcut: "" });
-        rows.push(CommandRow { command: Command::Inspector, title: if x.inspector { "Hide inspector" } else { "Show inspector" }.into(), shortcut: "⌥⌘I" });
+    }
+    if let Some(open) = panel {
+        rows.push(CommandRow { command: Command::Inspector, title: if open { "Hide inspector" } else { "Show inspector" }.into(), shortcut: "⌥⌘I" });
     }
     rows.push(CommandRow { command: Command::Refresh, title: "Refresh".into(), shortcut: "⌘R" });
     rows.push(CommandRow { command: Command::Restart, title: "Restart Agenthail".into(), shortcut: "" });
@@ -459,6 +488,33 @@ mod tests {
         assert!(failed.is_error());
         assert_eq!(failed.content(), "host unreachable");
         assert_eq!(entry(json!({"id": 10})).content(), "No message content recorded");
+        let notice = entry(json!({"id": 11, "kind": "delivered", "message": "[agenthail] Task 3 (@w) is done.\nRead it with agenthail_result {taskId: 3}.", "shown": "Task 3 (@w) is done."}));
+        assert_eq!(notice.content(), "Task 3 (@w) is done.");
+    }
+
+    #[test]
+    fn a_past_send_reads_as_delivered_steered_or_answered() {
+        let sent = entry(json!({"id": 1, "kind": "sent", "operation": "message", "evidence": "delivered", "message": "ship it", "result": "turn-1"}));
+        assert_eq!(sent.heading(), "Delivered");
+        let answered = entry(json!({"id": 2, "kind": "sent", "operation": "message", "evidence": "reply_observed", "completionId": "turn-1", "message": "ship it"}));
+        assert_eq!(answered.heading(), "Answered");
+        let steered = entry(json!({"id": 3, "kind": "control-accepted", "operation": "steer", "evidence": "delivered", "message": "run the race tests too"}));
+        assert_eq!((steered.heading(), steered.content()), ("Steered".to_string(), "run the race tests too"));
+        let socket = entry(json!({"id": 4, "kind": "transport-accepted", "operation": "steer", "evidence": "reply_observed", "completionId": "turn-2"}));
+        assert_eq!(socket.heading(), "Steered · Answered");
+        let accepted = entry(json!({"id": 5, "kind": "transport-accepted", "evidence": "transport_accepted"}));
+        assert_eq!(accepted.heading(), "Transport accepted");
+        let reply = entry(json!({"id": 6, "kind": "reply", "evidence": "reply_observed", "completionId": "turn-1"}));
+        assert_eq!(reply.heading(), "Reply");
+        let compacted = entry(json!({"id": 7, "kind": "delivered", "operation": "compact", "evidence": "delivered", "queueId": 3}));
+        assert_eq!(compacted.heading(), "Delivered · Compact");
+        let goal = entry(json!({"id": 8, "kind": "delivered", "operation": "goal", "evidence": "delivered", "queueId": 4}));
+        assert_eq!((goal.heading(), goal.send_state()), ("Delivered · Goal".to_string(), None));
+        let model = entry(json!({"id": 9, "kind": "control-accepted", "operation": "model", "evidence": "delivered", "message": "model"}));
+        assert_eq!(model.heading(), "Control accepted · Model");
+        let unlabeled = entry(json!({"id": 10, "kind": "delivered", "evidence": "delivered", "message": "compact"}));
+        assert_eq!(unlabeled.heading(), "Delivered");
+        assert_eq!(unlabeled.send_state(), None);
     }
 
     #[test]
@@ -519,44 +575,46 @@ mod tests {
 
     #[test]
     fn commands_follow_the_selected_session_and_the_query() {
-        let all: Vec<Command> = commands("", None).into_iter().map(|r| r.command).collect();
+        let all: Vec<Command> = commands("", None, None).into_iter().map(|r| r.command).collect();
         assert_eq!(all, [Command::NewSession, Command::Refresh, Command::Restart, Command::Activity]);
-        let idle = commands("", Some(Selected { title: "@fixer", can_stop: false, inspector: false }));
+        let idle = commands("", Some(Selected { title: "@fixer", can_stop: false }), Some(false));
         assert_eq!(idle.iter().map(|r| r.command).collect::<Vec<_>>(), [Command::NewSession, Command::Rename, Command::Window, Command::Inspector, Command::Refresh, Command::Restart, Command::Activity]);
         assert_eq!(idle[1].title, "Rename @fixer");
         assert_eq!(idle[2].title, "Open @fixer in new window");
         assert_eq!((idle[3].title.as_str(), idle[3].shortcut), ("Show inspector", "⌥⌘I"));
-        assert_eq!(commands("inspector", Some(Selected { title: "@fixer", can_stop: false, inspector: true }))[0].title, "Hide inspector");
-        let working = commands("stop", Some(Selected { title: "@fixer", can_stop: true, inspector: false }));
+        assert_eq!(commands("inspector", Some(Selected { title: "@fixer", can_stop: false }), Some(true))[0].title, "Hide inspector");
+        let working = commands("stop", Some(Selected { title: "@fixer", can_stop: true }), Some(false));
         assert_eq!(working.len(), 1);
         assert_eq!(working[0].title, "Stop @fixer");
-        assert_eq!(commands("FIXER", Some(Selected { title: "@fixer", can_stop: true, inspector: false })).len(), 3);
-        assert!(commands("zzz", None).is_empty());
+        assert_eq!(commands("FIXER", Some(Selected { title: "@fixer", can_stop: true }), Some(false)).len(), 3);
+        assert!(commands("zzz", None, None).is_empty());
+        let lead: Vec<Command> = commands("", None, Some(true)).into_iter().map(|r| r.command).collect();
+        assert_eq!(lead, [Command::NewSession, Command::Inspector, Command::Refresh, Command::Restart, Command::Activity]);
     }
 
     #[test]
     fn a_query_that_names_a_command_puts_it_first() {
         for q in ["Activity history", "activity history", "  ACTIVITY   history ", "activity"] {
-            let rows = commands(q, None);
+            let rows = commands(q, None, None);
             assert_eq!(rows[0].command, Command::Activity, "{q}");
             assert!(commands_lead(q, &rows), "{q}");
         }
-        let rows = commands("re", Some(Selected { title: "@fixer", can_stop: false, inspector: false }));
+        let rows = commands("re", Some(Selected { title: "@fixer", can_stop: false }), Some(false));
         assert_eq!(rows.iter().map(|r| r.command).collect::<Vec<_>>(), [Command::Rename, Command::Refresh, Command::Restart]);
         assert!(!commands_lead("re", &rows));
-        let rows = commands("restart", None);
+        let rows = commands("restart", None, None);
         assert_eq!(rows.iter().map(|r| r.command).collect::<Vec<_>>(), [Command::Restart]);
         assert_eq!(rows[0].title, "Restart Agenthail");
         assert!(commands_lead("restart", &rows));
-        let rows = commands("refresh", Some(Selected { title: "@refresher", can_stop: false, inspector: false }));
+        let rows = commands("refresh", Some(Selected { title: "@refresher", can_stop: false }), Some(false));
         assert_eq!(rows.iter().map(|r| r.command).collect::<Vec<_>>(), [Command::Refresh, Command::Rename, Command::Window]);
         assert!(commands_lead("refresh", &rows));
-        let rows = commands("history", None);
+        let rows = commands("history", None, None);
         assert_eq!(rows[0].command, Command::Activity);
         assert!(!commands_lead("history", &rows));
-        assert!(!commands_lead("", &commands("", None)));
+        assert!(!commands_lead("", &commands("", None, None)));
         assert!(!commands_lead("zzz", &[]));
-        let named = commands("rename fix the importer", Some(Selected { title: "Fix the\n  importer", can_stop: true, inspector: false }));
+        let named = commands("rename fix the importer", Some(Selected { title: "Fix the\n  importer", can_stop: true }), Some(false));
         assert_eq!(named.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(), ["Rename Fix the importer"]);
         assert!(commands_lead("Rename Fix the importer", &named));
     }

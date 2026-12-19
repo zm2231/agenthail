@@ -513,7 +513,8 @@ func migrateTx(tx *sql.Tx) error {
 		{"stopped_at_ms", `INTEGER NOT NULL DEFAULT 0`},
 		{"waiting_for", `TEXT NOT NULL DEFAULT ''`},
 		{"wait_origin_ms", `INTEGER NOT NULL DEFAULT 0`},
-		{"wait_answered_by", `TEXT NOT NULL DEFAULT '[]'`},
+		{"wait_event", `TEXT NOT NULL DEFAULT ''`},
+		{"wait_event_fired_at_ms", `INTEGER NOT NULL DEFAULT 0`},
 	} {
 		if err := ensureColumn(tx, "turn_ends", column.name, column.decl); err != nil {
 			return err
@@ -644,10 +645,16 @@ func migrateTx(tx *sql.Tx) error {
 	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS delivery_intents_awaiting_turn ON delivery_intents(status, accepted_at_ms)`); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(deliveryIntentsQueueIndex); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS message_queue_open ON message_queue(session_id) WHERE status IN ('pending','inflight')`); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS turn_ends_open ON turn_ends(started_at_ms) WHERE completed_turn_id=''`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS turn_ends_event_waits ON turn_ends(session_id) WHERE wait_event<>'' AND wait_event_fired_at_ms=0`); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS sessions_pid ON sessions(pid) WHERE pid>0`); err != nil {

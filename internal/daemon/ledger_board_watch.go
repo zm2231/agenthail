@@ -10,6 +10,7 @@ import (
 // each watched project's board at most once per wait, a second unless a test
 // sets it, however many pages show it.
 type ledgerBoardWatch struct {
+	reads  sync.Mutex
 	mu     sync.Mutex
 	wait   time.Duration
 	read   func(projectID string) string
@@ -119,6 +120,8 @@ func (d *Daemon) followLedgerBoards(ctx context.Context, wait time.Duration, fol
 
 func (d *Daemon) readLedgerBoards(ctx context.Context) {
 	w := &d.ledgerBoards
+	w.reads.Lock()
+	defer w.reads.Unlock()
 	w.mu.Lock()
 	read, projects := w.read, make([]string, 0, len(w.pages))
 	for projectID := range w.pages {

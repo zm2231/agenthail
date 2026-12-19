@@ -29,7 +29,8 @@ type Client interface {
 	// BranchPullRequests reads, in one request per GitHub host, the pull
 	// requests opened from each branch within its own repository.
 	BranchPullRequests(ctx context.Context, branches []Branch) (map[Branch][]PullRequest, error)
-	Watch(ctx context.Context, host string, refs []Ref) (Watch, error)
+	// Watch reads, in one request, the pull requests refs and the latest release of each repository in releases.
+	Watch(ctx context.Context, host string, refs []Ref, releases []Repo) (Watch, error)
 }
 
 const pullFields = `number url title state headRefOid headRefName baseRefName createdAt isCrossRepository`

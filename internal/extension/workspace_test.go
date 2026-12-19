@@ -48,3 +48,17 @@ func TestAManifestRefusesAnAppItCannotShow(t *testing.T) {
 		}
 	}
 }
+
+func TestEveryCapabilityHasWordsForThePerson(t *testing.T) {
+	for _, capability := range Capabilities {
+		if words := CapabilityWords(capability); words == capability || strings.Contains(words, ".") {
+			t.Errorf("%s reads as %q", capability, words)
+		}
+	}
+	if got := (Mount{Name: "admin", Label: "Admin console"}).MountName(); got != "Admin console" {
+		t.Errorf("a labelled mount reads as %q", got)
+	}
+	if got := (Mount{Name: "admin"}).MountName(); got != "admin" {
+		t.Errorf("an unlabelled mount reads as %q", got)
+	}
+}

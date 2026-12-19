@@ -47,7 +47,7 @@ pub fn first_sentence(text: &str, max: usize) -> String {
 }
 
 pub fn clip_words(t: &str, max: usize) -> String {
-    let t = t.split([':', ';', '.']).map(str::trim).find(|c| !c.is_empty()).unwrap_or_default();
+    let t = clauses(t).find(|c| c.chars().any(char::is_alphanumeric)).unwrap_or_default();
     if t.chars().count() <= max {
         return t.to_string();
     }
@@ -65,6 +65,26 @@ pub fn clip_words(t: &str, max: usize) -> String {
         out = t.chars().take(max).collect();
     }
     format!("{}…", out.trim_end_matches([',', ' ']))
+}
+
+fn clauses(t: &str) -> impl Iterator<Item = &str> {
+    let mut rest = t;
+    std::iter::from_fn(move || {
+        if rest.is_empty() {
+            return None;
+        }
+        let mut chars = rest.char_indices().peekable();
+        while let Some((i, c)) = chars.next() {
+            if matches!(c, ':' | ';' | '.') && chars.peek().is_none_or(|(_, n)| n.is_whitespace()) {
+                let clause = &rest[..i];
+                rest = &rest[i + c.len_utf8()..];
+                return Some(clause.trim());
+            }
+        }
+        let clause = rest;
+        rest = "";
+        Some(clause.trim())
+    })
 }
 
 pub fn short_title(t: &str, max: usize) -> String {
@@ -90,6 +110,15 @@ mod tests {
         assert_eq!(clip_words("alpha beta gamma delta", 12), "alpha beta…");
         assert_eq!(clip_words(": Fix the importer now", 40), "Fix the importer now");
         assert_eq!(clip_words("abcdefghijklmnop qrs", 8), "abcdefgh…");
+    }
+
+    #[test]
+    fn clip_words_keeps_versions_times_and_links_whole() {
+        assert_eq!(clip_words("Real call on v0.2.204: 'Orchestrator · Working'", 150), "Real call on v0.2.204");
+        assert_eq!(clip_words("Ran at 14:05 on forge. Then it passed", 150), "Ran at 14:05 on forge");
+        assert_eq!(clip_words("Opened https://example.com/a.b; all green", 150), "Opened https://example.com/a.b");
+        assert_eq!(clip_words("Shipped 1.2.", 150), "Shipped 1.2");
+        assert_eq!(clip_words("... Then it ran", 150), "Then it ran");
     }
 
     #[test]

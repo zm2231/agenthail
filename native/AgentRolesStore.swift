@@ -79,7 +79,7 @@ final class AgentRolesStore {
             view = read.view
             readOnlyReason = read.readOnlyReason
             loadError = nil
-        } catch is CancellationError {
+        } catch where error.isCancellation {
         } catch {
             guard attempt == loads, attached == generation else { return }
             loadError = AgenthailAPIError.userMessage(error)

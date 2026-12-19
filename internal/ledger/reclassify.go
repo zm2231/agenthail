@@ -44,10 +44,12 @@ func (s *Store) ReclassifyUtterance(projectKey, ref, reason string, now time.Tim
 	return e.Seq != 0, s.catchUp(board, projectKey)
 }
 
+const uncheckedHookCaptureQuery = `SELECT 1 FROM ledger_events u WHERE u.type=? AND u.ref LIKE ? AND json_extract(u.payload,'$.capturedBy')=? AND json_extract(u.payload,'$.targetId')=?
+	AND NOT EXISTS (SELECT 1 FROM ledger_events r WHERE r.project_key=u.project_key AND r.ref<>'' AND r.ref=? || u.ref) LIMIT 1`
+
 func (s *Store) HoldsUncheckedHookCapture(sessionID string) (bool, error) {
 	var one int
-	err := s.read.QueryRow(`SELECT 1 FROM ledger_events u WHERE u.type=? AND u.ref LIKE ? AND json_extract(u.payload,'$.capturedBy')=? AND json_extract(u.payload,'$.targetId')=?
-		AND NOT EXISTS (SELECT 1 FROM ledger_events r WHERE r.project_key=u.project_key AND r.ref=? || u.ref) LIMIT 1`,
+	err := s.read.QueryRow(uncheckedHookCaptureQuery,
 		string(EventUtterance), promptRefPrefix+"%", CapturedByHook, sessionID, reclassifiedRef("")).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil

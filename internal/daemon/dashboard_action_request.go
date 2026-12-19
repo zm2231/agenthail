@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/zm2231/agenthail/internal/ledger"
 	"github.com/zm2231/agenthail/internal/surface"
 )
 
@@ -23,6 +24,8 @@ type dashboardActionRequest struct {
 	Agent           string                     `json:"agent"`
 	PermissionMode  string                     `json:"permissionMode"`
 	ConfigRoot      string                     `json:"configRoot"`
+	Proxy           string                     `json:"proxy"`
+	Account         string                     `json:"account"`
 	StopTerminal    bool                       `json:"stopTerminal"`
 	WaitMS          int64                      `json:"waitMs"`
 	NoQueue         bool                       `json:"noQueue"`
@@ -33,6 +36,8 @@ type dashboardActionRequest struct {
 	SentAt          time.Time                  `json:"sentAt,omitzero"`
 	SessionID       string                     `json:"sessionId"`
 	Message         string                     `json:"message"`
+	Quote           string                     `json:"quote,omitempty"`
+	View            *ledger.ViewPin            `json:"view,omitempty"`
 	Alias           string                     `json:"alias"`
 	Unalias         string                     `json:"unalias"`
 	Model           string                     `json:"model"`
@@ -67,6 +72,8 @@ type dashboardActionRequest struct {
 	ScopeRank       string                     `json:"scopeRank"`
 	ScopeOverseen   string                     `json:"scopeOverseen"`
 	ScopeControl    string                     `json:"scopeControl"`
+	ScopeCrossSend  string                     `json:"scopeCrossSend"`
+	ScopeCrossSteer string                     `json:"scopeCrossSteer"`
 	ExceptHosts     []string                   `json:"exceptHosts"`
 	Project         string                     `json:"project"`
 	Path            string                     `json:"path"`
@@ -75,12 +82,16 @@ type dashboardActionRequest struct {
 	Attachments     []string                   `json:"attachments"`
 	RequestID       string                     `json:"requestId"`
 	WorkItem        string                     `json:"workItem"`
+	DismissedBy     string                     `json:"dismissedBy"`
 	WorkItems       []string                   `json:"workItems"`
 	Submits         map[string]int             `json:"submits,omitempty"`
 	LedgerKey       string                     `json:"ledgerKey"`
 	Verdict         string                     `json:"verdict"`
 	Note            string                     `json:"note"`
 	Decision        surface.Response           `json:"decision"`
+	WaitSnooze      *waitSnoozeRequest         `json:"waitSnooze,omitempty"`
+	Wakeup          *mcpWakeupInput            `json:"wakeup,omitempty"`
+	Condition       string                     `json:"condition,omitempty"`
 	Instructions    *string                    `json:"instructions"`
 	Replace         bool                       `json:"replace"`
 	ChangedAt       time.Time                  `json:"changedAt"`

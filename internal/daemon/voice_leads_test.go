@@ -259,8 +259,8 @@ func TestTheOperatorReachesProjectLeadsOnBothHostsByProjectName(t *testing.T) {
 		t.Fatalf("a refused call acted: target=%+v local=%q remote=%q", service.View("phone").Target, local.fake.delivered(), remote.fake.delivered())
 	}
 
-	if transferred := call.call(t, "voice_transfer", map[string]any{"project": "widget"}); !transferred.success {
-		t.Fatalf("voice_transfer widget: %+v", transferred)
+	if transferred := call.call(t, "voice_transfer", map[string]any{"project": "widget"}); !transferred.success || transferred.text != "Voice transferred to @widget-lead." || service.View("phone").Message != "Voice transferred to @widget-lead." {
+		t.Fatalf("voice_transfer widget: %+v message=%q", transferred, service.View("phone").Message)
 	}
 	testkit.Eventually(t, "the call moved to the widget lead", 10*time.Second, func() bool {
 		target := service.View("phone").Target

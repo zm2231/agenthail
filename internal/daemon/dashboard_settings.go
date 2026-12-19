@@ -47,8 +47,7 @@ func (d *Daemon) dashboardSettingsHandler(w http.ResponseWriter, r *http.Request
 		CodexRecentHours  *int    `json:"codexRecentHours"`
 		BusyDelivery      *string `json:"busyDelivery"`
 		PersonName        string  `json:"personName"`
-		ResumeAfterLimit  *bool   `json:"resumeAfterLimit"`
-		MoveAfterLimit    *bool   `json:"moveAfterLimit"`
+		SwitchAfterLimit  *bool   `json:"switchAfterLimit"`
 		ClaudeDefaultRoot *string `json:"claudeDefaultRoot"`
 		Agent             string  `json:"agent"`
 		Mode              string  `json:"mode"`
@@ -82,22 +81,13 @@ func (d *Daemon) dashboardSettingsHandler(w http.ResponseWriter, r *http.Request
 		}); err == nil {
 			d.publishCatalogPresence()
 		}
-	case "resume-after-limit":
-		if request.ResumeAfterLimit == nil {
-			err = fmt.Errorf("resume-after-limit needs resumeAfterLimit")
+	case "switch-after-limit":
+		if request.SwitchAfterLimit == nil {
+			err = fmt.Errorf("switch-after-limit needs switchAfterLimit")
 			break
 		}
 		_, err = dashconfig.Update(func(config *dashconfig.Config) error {
-			config.ResumeAfterLimit = request.ResumeAfterLimit
-			return nil
-		})
-	case "move-after-limit":
-		if request.MoveAfterLimit == nil {
-			err = fmt.Errorf("move-after-limit needs moveAfterLimit")
-			break
-		}
-		_, err = dashconfig.Update(func(config *dashconfig.Config) error {
-			config.MoveAfterLimit = request.MoveAfterLimit
+			config.SwitchAfterLimit = request.SwitchAfterLimit
 			return nil
 		})
 	case "agent-mode":

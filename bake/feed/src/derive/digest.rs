@@ -93,7 +93,7 @@ impl World {
                     _ => {}
                 }
             }
-            if self.is_waiting_on_you(w) {
+            if self.is_waiting_on_you(w) && self.hours(&w.submitted_at()) <= super::needs::REVIEW_WINDOW_HOURS {
                 lines.push(Line { kind: Happened::Waiting, text: plain(&w.text), detail: "Check the proof".into(), at: w.submitted_at(), target: Target::Work(w.key()) });
             }
         }

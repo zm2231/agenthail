@@ -4,18 +4,21 @@ use feed::composer::Busy;
 use crate::Confirm;
 
 const COMPOSER_BELOW: f32 = 18.0;
+const COMPOSER_OVER: f32 = 120.0;
+// Taller than the composer's overlap, so the composer covers only conversation, never a waiting card.
+const CONVERSATION_MIN: f32 = COMPOSER_OVER + 48.0;
 const REFUSED_MAX: f32 = 220.0;
 
 pub(crate) fn header(s: &App, x: &Session, k: &Kit) -> El {
-    let state = if feed::derive::sessions::listed_need(x, &s.ov.needs) { State::NeedsYou } else { x.state(s.ov.d.shown) };
-    let label_value = if state == State::NeedsYou || x.display.label.is_empty() { state.label().to_string() } else { x.display.label.clone() };
+    let (label_value, tone) = x.status(feed::derive::sessions::listed_need(x, &s.ov.needs), s.ov.d.shown);
     let mut chips = row().w_full().flex_wrap().gap(6.0).items_center().child(chip(&icons::FOLDER, x.project_name(), k));
     if let Some(branch) = &x.checkout.branch {
         chips = chips.child(chip(&icons::BRANCH, branch.clone(), k));
     }
     chips = chips.child(chip(&icons::SERVER, x.host.name.clone(), k)).child(chip(&icons::SPARKLES, x.surface.clone(), k));
     if x.checkout.dirty {
-        chips = chips.child(row().gap(5.0).items_center().px(8.0).py(3.0).radius(7.0).fill(attention().alpha(0.10)).child(el().size(6.0, 6.0).radius(3.0).fill(attention())).child(text("uncommitted").font(k.text(META)).color(attention())));
+        let note = feed::edits::checkout_note(x, &s.sessions).unwrap_or_default();
+        chips = chips.child(row().gap(5.0).items_center().px(8.0).py(3.0).radius(7.0).fill(attention().alpha(0.10)).help(note).child(el().size(6.0, 6.0).radius(3.0).fill(attention())).child(text("uncommitted").font(k.text(META)).color(attention())));
     }
     row()
         .w_full()
@@ -25,7 +28,7 @@ pub(crate) fn header(s: &App, x: &Session, k: &Kit) -> El {
         .pt(22.0)
         .pb(16.0)
         .window_drag()
-        .child(avatar_with_state(&x.title(), state, 40.0))
+        .child(avatar_with_state(&x.title(), tone, 40.0))
         .child(
             row()
                 .grow(1.0)
@@ -35,7 +38,7 @@ pub(crate) fn header(s: &App, x: &Session, k: &Kit) -> El {
                 .gap(12.0)
                 .items_center()
                 .child(col().grow(1.0).w(1.0).min_w(260.0).gap(7.0).child(text(x.title()).font(k.text(HEADING)).color(theme::text()).truncate()).child(chips).child(crate::ui::chips::turn(s, x, k)))
-                .child(pill(state_icon(state), label_value.clone(), state_color(state), k).help(label_value)),
+                .child(pill(tone_icon(tone), label_value.clone(), tone_color(tone), k).help(label_value).key("session-status")),
         )
         .child(session_menu::button(x, k))
 }
@@ -61,7 +64,7 @@ pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
         .shadow(2.0, 10.0, if ready { accent().alpha(0.45) } else { Color::TRANSPARENT })
         .press_scale(0.92)
         .motion(SPRING)
-        .on_press_tx(|s: &mut App, tx: &mut Tx| {
+        .on_press(|s: &mut App, tx: &mut Tx| {
             if let Some(id) = s.selected.clone() {
                 super::complete::submit(s, &id, tx);
             }
@@ -158,7 +161,7 @@ pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
         Some(room) => box_el.max_h(room),
         None => box_el,
     };
-    col().w_full().items_center().px(28.0).pb(COMPOSER_BELOW).mt(-120.0).child(box_el)
+    col().w_full().items_center().px(28.0).pb(COMPOSER_BELOW).mt(-COMPOSER_OVER).child(box_el)
 }
 
 pub(crate) fn counts(diff: &rune_kit::diff::FileDiff) -> (usize, usize) {
@@ -200,35 +203,8 @@ pub(crate) fn file_totals(s: &App, id: &str) -> Vec<FileTotal> {
     out
 }
 
-pub(crate) fn tabs(s: &App, id: &str, k: &Kit) -> El {
-    let files = file_totals(s, id).len();
-    let tab = |key: &'static str, glyph: &'static Icon, title: String, on: bool| {
-        let mut t = row()
-            .key(key)
-            .gap(6.0)
-            .items_center()
-            .px(11.0)
-            .py(5.0)
-            .radius(8.0)
-            .motion(SPRING)
-            .hover(crate::theme::ink(0.06))
-            .child(icon(glyph, k.text_size(13.0)).color(if on { theme::text() } else { faint() }))
-            .child(text(title).font(k.text(META_BOLD)).color(if on { theme::text() } else { faint() }));
-        if on {
-            t = t.fill(crate::theme::ink(0.10)).border(1.0, crate::theme::ink(0.08));
-        }
-        t
-    };
-    row()
-        .w_full()
-        .gap(4.0)
-        .flex_wrap()
-        .px(28.0)
-        .pb(10.0)
-        .child(tab("tab-conversation", &icons::MESSAGE, "Conversation".into(), s.tab == Tab::Conversation).on_press(|s: &mut App| s.tab = Tab::Conversation))
-        .child(tab("tab-changes", &icons::BRANCH, if files == 0 { "Changes".into() } else { format!("Changes · {files} files") }, s.tab == Tab::Changes).on_press(show_changes))
-        .child(spacer())
-        .children((s.tab == Tab::Conversation).then(|| focus_switch(k)))
+pub(crate) fn tabs(_: &App, _: &str, k: &Kit) -> El {
+    row().w_full().gap(4.0).px(28.0).pb(10.0).child(spacer()).child(focus_switch(k))
 }
 
 fn focus_switch(k: &Kit) -> El {
@@ -253,28 +229,53 @@ fn focus_switch(k: &Kit) -> El {
         .child(side("focus-off", "Show work", !on, false))
 }
 
-pub(crate) fn changes_view(s: &App, id: &str, k: &Kit) -> El {
+pub(crate) fn changes_panel(s: &App, id: &str, k: &Kit) -> El {
     if session_edits(s, id).is_empty() {
+        let note = session(s, id).and_then(|x| feed::edits::checkout_note(x, &s.sessions)).map(|n| format!("{n} Only edits made in this conversation show here."));
         return col()
             .w_full()
             .grow(1.0)
             .items_center()
             .justify_center()
-            .gap(10.0)
-            .child(col().size(44.0, 44.0).radius(14.0).items_center().justify_center().fill(wash()).child(icon(&icons::BRANCH, k.text_size(20.0)).color(faint())))
+            .gap(8.0)
+            .padding(24.0)
+            .child(icon(&icons::BRANCH, k.text_size(22.0)).color(faint()))
             .child(text("No file edits in this conversation yet").font(k.text(BODY_BOLD)).color(muted()))
-            .child(text("Edits the agent makes show here as diffs, newest first.").font(k.text(META)).color(faint()))
-            .child(el().h(80.0));
+            .child(text("Edits the agent makes show here as diffs, newest first.").font(k.text(META)).color(faint()).wrap().max_w(260.0))
+            .children(note.map(|n| text(n).font(k.text(META)).color(attention()).wrap().max_w(260.0).key("changes-checkout-note")));
     }
-    col()
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .px(20.0)
-        .pt(10.0)
-        .pb(s.cover.reserve())
-        .on_layout(|s: &mut App, r: [f32; 4]| s.cover.set_view(r))
-        .child(rune_kit::diff::DiffView::new(|s: &App| &s.diff, |s: &mut App| &mut s.diff).key("diff").build(s, k))
+    col().key("changes-panel").w_full().grow(1.0).min_h(0.0).px(8.0).pt(8.0).pb(8.0).child(rune_kit::diff::DiffView::new(|s: &App| &s.diff, |s: &mut App| &mut s.diff).key("diff").build(s, k))
+}
+
+pub(crate) fn waiting_part(s: &App, x: &Session, k: &Kit) -> Option<El> {
+    waiting_content(s, x, k).map(card_region)
+}
+
+pub(crate) fn card_region(card: El) -> El {
+    col().key("card-region").w_full().shrink().min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(card)
+}
+
+fn waiting_content(s: &App, x: &Session, k: &Kit) -> Option<El> {
+    let open = open_request(s, x).is_some();
+    let sent = has_settled(s, x);
+    if let Some(stop) = x.limit(s.now).filter(|_| !open) {
+        return Some(super::limit::card(s, x, &stop, k));
+    }
+    let listed = crate::over::need_acts::first_for(s, &x.id).is_some();
+    if open || feed::inspect::unreached(x).is_some() || ((x.state(s.ov.d.shown) == State::NeedsYou || listed) && !sent) {
+        return Some(waiting_card(s, x, k));
+    }
+    if !sent {
+        return None;
+    }
+    let request = settled_request(s, x).map(|r| r.id.clone()).unwrap_or_default();
+    let in_flight = s.answering.as_deref() == Some(request.as_str());
+    let (glyph, label, color) = match (in_flight, s.answer_status.get(&request)) {
+        (true, _) => (&icons::CLOCK, "Sending your answer…", muted()),
+        (_, Some(status)) if status.starts_with("Sent, not confirmed") => (&icons::CLOCK, "Answer sent, not confirmed yet", attention()),
+        _ => (&icons::CHECK_CIRCLE, "Answer sent, waiting for the agent", done()),
+    };
+    Some(col().w_full().items_center().px(32.0).pb(12.0).child(pill(glyph, label, color, k)))
 }
 
 pub(crate) fn session_screen(s: &App, k: &Kit) -> El {
@@ -287,24 +288,7 @@ pub(crate) fn session_screen(s: &App, k: &Kit) -> El {
             None => gone,
         };
     };
-    let mut center = col().grow(1.0).h_full().min_w(0.0).child(header(s, x, k)).children(refused);
-    let open = open_request(s, x).is_some();
-    let sent = has_settled(s, x);
-    let stop = x.limit(s.now);
-    if let Some(stop) = stop.as_ref().filter(|_| !open) {
-        center = center.child(super::limit::card(s, x, stop, k));
-    } else if open || feed::inspect::unreached(x).is_some() || (x.state(s.ov.d.shown) == State::NeedsYou && !sent) {
-        center = center.child(waiting_card(s, x, k));
-    } else if sent {
-        let request = settled_request(s, x).map(|r| r.id.clone()).unwrap_or_default();
-        let in_flight = s.answering.as_deref() == Some(request.as_str());
-        let (glyph, label, color) = match (in_flight, s.answer_status.get(&request)) {
-            (true, _) => (&icons::CLOCK, "Sending your answer…", muted()),
-            (_, Some(status)) if status.starts_with("Sent, not confirmed") => (&icons::CLOCK, "Answer sent, not confirmed yet", attention()),
-            _ => (&icons::CHECK_CIRCLE, "Answer sent, waiting for the agent", done()),
-        };
-        center = center.child(col().w_full().items_center().px(32.0).pb(12.0).child(pill(glyph, label, color, k)));
-    }
+    let center = col().grow(1.0).h_full().min_w(0.0).child(header(s, x, k)).children(refused).children(waiting_part(s, x, k));
     let bottom = match feed::notice::read_only(x) {
         Some(why) => read_only(s, x, why, k),
         None => composer(s, x, k),
@@ -330,7 +314,7 @@ fn refused_reply(index: usize, words: String, k: &Kit) -> El {
     let copy = words.clone();
     let buttons = row()
         .gap(6.0)
-        .child(Button::new("Copy").variant(ButtonVariant::Ghost).build(k).key(format!("refused-reply-copy-{index}")).on_press_tx(move |_: &mut App, tx: &mut Tx| tx.copy(copy.clone())))
+        .child(Button::new("Copy").variant(ButtonVariant::Ghost).build(k).key(format!("refused-reply-copy-{index}")).on_press(move |_: &mut App, tx: &mut Tx| tx.copy(copy.clone())))
         .child(Button::new("Dismiss").variant(ButtonVariant::Ghost).build(k).key(format!("refused-reply-dismiss-{index}")).on_press(move |s: &mut App| crate::notify::forget_refused(s, index)));
     col()
         .key(format!("refused-reply-{index}"))
@@ -358,21 +342,20 @@ pub(crate) fn read_only(s: &App, x: &Session, why: String, k: &Kit) -> El {
         .children(crate::ui::background::dock(s, x, k))
         .child(closed_note(why, k))
         .on_layout(|s: &mut App, r: [f32; 4]| s.cover.set_composer(r));
-    col().w_full().items_center().px(28.0).pb(COMPOSER_BELOW).mt(-120.0).child(notice)
+    col().w_full().items_center().px(28.0).pb(COMPOSER_BELOW).mt(-COMPOSER_OVER).child(notice)
 }
 
 pub(crate) fn conversation(s: &App, id: &str, center: El, k: &Kit) -> El {
     let center = center.child(tabs(s, id, k)).child(el().w_full().h(1.0).fill(line()).on_layout(|s: &mut App, r: [f32; 4]| s.cover.set_top(r[1] + r[3])));
     let empty = s.panes.get(id).is_none_or(|p| p.blocks.is_empty());
-    if s.tab == Tab::Changes && !empty {
-        center.child(changes_view(s, id, k))
-    } else if empty {
+    let body = if empty {
         let status = s.panes.get(id).map(|p| p.status.clone()).unwrap_or_default();
         let note = if matches!(status.as_str(), "" | "loading" | "live") { "Loading the transcript…".to_string() } else { status };
-        center.child(transcript::empty(s, id, note, k))
+        transcript::empty(s, id, note, k)
     } else {
-        center.child(transcript::view(s, id, k))
-    }
+        transcript::view(s, id, k)
+    };
+    center.child(col().w_full().grow(1.0).min_h(CONVERSATION_MIN).child(body))
 }
 
 pub(crate) fn stuck(s: &App, id: &str, status: El, k: &Kit) -> El {
@@ -392,10 +375,10 @@ fn stuck_actions(s: &App, id: &str, k: &Kit) -> Vec<El> {
     }
     out.push(Button::new(crate::confirm_label(s, id, Confirm::Discard)).variant(ButtonVariant::Ghost).build(k).key("send-dismiss").on_press(move |s: &mut App| crate::dismiss_unsent(s, &drop)));
     if crate::offers_new_send(s, id) {
-        out.push(Button::new(crate::confirm_label(s, id, Confirm::SendNew)).variant(ButtonVariant::Ghost).build(k).key("send-new").on_press_tx(move |s: &mut App, tx: &mut Tx| crate::send_as_new(s, &new, tx)));
+        out.push(Button::new(crate::confirm_label(s, id, Confirm::SendNew)).variant(ButtonVariant::Ghost).build(k).key("send-new").on_press(move |s: &mut App, tx: &mut Tx| crate::send_as_new(s, &new, tx)));
     }
     if crate::can_retry(s, id) {
-        out.push(Button::new("Retry").variant(ButtonVariant::Ghost).icon(&icons::ROTATE).build(k).key("send-retry").on_press_tx(move |s: &mut App, tx: &mut Tx| crate::retry(s, &again, tx)));
+        out.push(Button::new("Retry").variant(ButtonVariant::Ghost).icon(&icons::ROTATE).build(k).key("send-retry").on_press(move |s: &mut App, tx: &mut Tx| crate::retry(s, &again, tx)));
     }
     out
 }

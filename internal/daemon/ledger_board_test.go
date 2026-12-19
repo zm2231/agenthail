@@ -51,7 +51,11 @@ func TestTheWorkBoardPutsEachHeldItemInTheFirstLaneThatMatches(t *testing.T) {
 		return item
 	}
 	logged := func(item ledger.WorkItem, session, text string) {
-		work(t, store, ledger.WorkRequest{ProjectKey: p.key, SessionID: session, Action: ledger.WorkLog, ItemID: item.ID, Text: text})
+		request := ledger.WorkRequest{ProjectKey: p.key, SessionID: session, Action: ledger.WorkLog, ItemID: item.ID, Text: text}
+		if _, _, ok := ledger.ParsePRLine(text); ok {
+			request.Source = ledger.WorkSourcePRItem
+		}
+		work(t, store, request)
 	}
 
 	failingURL := boardPR(t, r, "s-idle", 7, "failing")

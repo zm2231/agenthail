@@ -95,7 +95,7 @@ func (s *Service) apply(ctx context.Context, owner string, a Action) error {
 		}
 		if s.state.State.Phase == "creating" {
 			s.unlock()
-			return errors.New("operator creation outcome is unknown; inspect Codex before creating another operator")
+			return errors.New("the new orchestrator conversation may or may not exist; check Codex before starting another one")
 		}
 		s.unlock()
 		return s.createOperator(ctx)
@@ -113,6 +113,8 @@ func (s *Service) apply(ctx context.Context, owner string, a Action) error {
 		return err
 	case "delegate":
 		return s.delegate(ctx, a, false)
+	case "send-kept":
+		return s.sendKept(ctx, a)
 	case "target-interrupt":
 		return s.interruptTarget(ctx, a)
 	case "start":
@@ -123,7 +125,7 @@ func (s *Service) apply(ctx context.Context, owner string, a Action) error {
 		s.mu.Lock()
 		if s.state.State.Session == nil {
 			s.unlock()
-			return errors.New("there is no operator to interrupt")
+			return errors.New("there is no orchestrator conversation to interrupt")
 		}
 		session := *s.state.State.Session
 		s.unlock()

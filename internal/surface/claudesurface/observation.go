@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -27,7 +28,14 @@ type claudeObservationState struct {
 	markersWithoutTime   int
 	completedWithoutTime int
 	tasks                claudePlanState
+	peerHolds            []surface.PeerHold
 }
+
+// claudeHeldPeer is the notice Claude 2.1.325 writes into the transcript of a
+// session in a terminal when it holds a peer message for the person there.
+var claudeHeldPeer = regexp.MustCompile(`^Held peer message — from (uds:\S+)`)
+
+const claudePeerHoldsKept = 32
 
 // observeTranscript advances the shared observation of path and returns a copy,
 // so concurrent observers and streams read it without holding observeMu.
@@ -82,9 +90,22 @@ func (s *claudeObservationState) apply(line []byte) error {
 	}
 	at, _ := time.Parse(time.RFC3339Nano, record.Timestamp)
 	s.applyCompact(record, at)
+	s.applyPeerHold(record, at)
 	s.applyTurn(record)
 	s.tasks.apply(record, line)
 	return nil
+}
+
+func (s *claudeObservationState) applyPeerHold(record claudeRecord, at time.Time) {
+	if record.Type != "system" || record.Subtype != "informational" || at.IsZero() {
+		return
+	}
+	if match := claudeHeldPeer.FindStringSubmatch(record.Content); match != nil {
+		s.peerHolds = append(s.peerHolds, surface.PeerHold{From: match[1], At: at})
+		if extra := len(s.peerHolds) - claudePeerHoldsKept; extra > 0 {
+			s.peerHolds = append([]surface.PeerHold(nil), s.peerHolds[extra:]...)
+		}
+	}
 }
 
 // applyTurn advances the current turn and records it as completed when it

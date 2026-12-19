@@ -210,3 +210,51 @@ func TestPreferredMarksTheTopOfEachProvider(t *testing.T) {
 		t.Fatalf("two preferred Claude accounts are both marked; a lone Codex account is not: %v", marked)
 	}
 }
+
+func TestDisableBlocksOneAccountAndEnableTakesItBack(t *testing.T) {
+	f, proxy := newPreferFixture(t)
+	status := func() string {
+		read, _ := f.usage(t)
+		for _, set := range read.Sets {
+			for _, account := range set.Accounts {
+				if account.ID == "claude-lead.json" {
+					return account.Status
+				}
+			}
+		}
+		t.Fatal("no lead account")
+		return ""
+	}
+	plan := f.plan(t, proxy, "claude-lead.json", usage.Disable, false)
+	if plan.Status == nil || *plan.Status != (usage.StatusChange{ID: "claude-lead.json", Label: "lead@example.com", Disabled: true}) || len(plan.Changes) != 0 || plan.Confirm != "Disable lead@example.com" {
+		t.Fatalf("plan=%+v", plan)
+	}
+	code, body := f.prefer(t, usage.PreferRequest{Proxy: proxy, Account: "claude-lead.json", Set: usage.Disable, PlanID: plan.PlanID})
+	if code != http.StatusOK || !strings.Contains(body, "lead@example.com disabled") {
+		t.Fatalf("%d %s", code, body)
+	}
+	if writes := f.proxy.Writes(); !slices.Equal(writes, []string{`status {"disabled":true,"name":"claude-lead.json"}`}) {
+		t.Fatalf("writes=%q", writes)
+	}
+	if got := status(); got != "disabled" {
+		t.Fatalf("the usage read shows the account disabled: %q", got)
+	}
+	if again := f.plan(t, proxy, "claude-lead.json", usage.Disable, false); again.Nothing != "lead@example.com is already disabled." || again.Status != nil {
+		t.Fatalf("again=%+v", again)
+	}
+	plan = f.plan(t, proxy, "claude-lead.json", usage.Enable, false)
+	code, body = f.prefer(t, usage.PreferRequest{Proxy: proxy, Account: "claude-lead.json", Set: usage.Enable, PlanID: plan.PlanID})
+	if code != http.StatusOK || !strings.Contains(body, "lead@example.com enabled") || status() != "active" {
+		t.Fatalf("%d %s status=%q", code, body, status())
+	}
+}
+
+func TestADisablePlanGoesStaleWhenAnotherAccountIsDisabled(t *testing.T) {
+	f, proxy := newPreferFixture(t)
+	plan := f.plan(t, proxy, "claude-lead.json", usage.Disable, false)
+	f.proxy.Files.Store(strings.Replace(preferFiles, `"spare@example.com","status":"active"`, `"spare@example.com","disabled":true,"status":"active"`, 1))
+	code, body := f.prefer(t, usage.PreferRequest{Proxy: proxy, Account: "claude-lead.json", Set: usage.Disable, PlanID: plan.PlanID})
+	if code != http.StatusConflict || !strings.Contains(body, "plan_stale") || len(f.proxy.Writes()) != 0 {
+		t.Fatalf("%d %s writes=%q", code, body, f.proxy.Writes())
+	}
+}

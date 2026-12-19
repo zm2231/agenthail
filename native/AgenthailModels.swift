@@ -213,6 +213,7 @@ struct UsageReport: Decodable, Hashable {
         let status: String
         var nextRetry: String? = nil
         var preferred: Bool? = nil
+        var room: Bool? = nil
         var routed: Bool? = nil
         var setOn: String? = nil
         var setAt: String? = nil
@@ -833,31 +834,27 @@ struct TurnStopState: Codable, Hashable {
     var detail: String { refused == true ? "Safeguards refused this conversation; start a new one" : reason }
 }
 
-/// A session a usage limit stopped, as its computer resumes it: waiting for
-/// the reset, or kept stopped (canceled, or its reset passed long ago).
+/// A session a usage limit stopped, holding its messages until the reset the
+/// refusal named.
 struct LimitResumeState: Codable, Hashable {
-    struct MoveOffer: Codable, Hashable {
-        let root: String
-        var account: String? = nil
+    struct SwitchOffer: Codable, Hashable {
+        let account: String
+        var label: String? = nil
         var reason: String? = nil
 
-        var name: String { account ?? root }
+        var name: String { label.flatMap { $0.isEmpty ? nil : $0 } ?? account }
     }
 
     var state: String
     var refusedAt: String? = nil
     var resetsAt: String? = nil
-    var moveTo: MoveOffer? = nil
-    var note: String? = nil
-
-    var isWaiting: Bool { state == "waiting" }
+    var switchTo: SwitchOffer? = nil
 
     var label: String {
-        if let note = note?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty { return note }
-        guard isWaiting else { return "Stopped by usage limit" }
-        guard let resetsAt, let date = TimestampParser.date(resetsAt) else { return "Usage limit, resumes when it lifts" }
+        guard state == "waiting" else { return "Stopped by usage limit" }
+        guard let resetsAt, let date = TimestampParser.date(resetsAt) else { return "Usage limit reached" }
         let time = Calendar.current.isDateInToday(date) ? date.formatted(date: .omitted, time: .shortened) : date.formatted(.dateTime.weekday(.abbreviated).hour().minute())
-        return "Usage limit, resumes \(time)"
+        return "Usage limit, resets \(time)"
     }
 }
 
@@ -1335,6 +1332,7 @@ struct QueueState: Decodable, Identifiable, Equatable {
     var sessionId: String
     let target: String
     let message: String
+    var shown: String? = nil
     let model: String?
     let status: String
     let attempts: Int
@@ -1347,9 +1345,11 @@ struct QueueState: Decodable, Identifiable, Equatable {
     var attachments: [QueueAttachment]? = nil
     var author: String? = nil
     var askId: String? = nil
+    var senderNames: [String]? = nil
 
     var listID: String { "\(hostID ?? "")/\(id)" }
     var hasAttachments: Bool { !(attachments ?? []).isEmpty }
+    var shownMessage: String { shown.flatMap { $0.isEmpty ? nil : $0 } ?? message }
 
     var isHistorical: Bool {
         historical == true || status == "delivered" || status == "canceled"
@@ -1448,6 +1448,7 @@ struct RelayState: Decodable, Identifiable, Equatable {
     let handoff: String
     let pendingCount: Int64
     let lastError: String?
+    let state: String
     let id: Int64
     let from: String
     let to: String
@@ -1468,10 +1469,13 @@ struct HistoryState: Decodable, Identifiable, Equatable {
     let source: String?
     let queueId: Int64?
     let message: String?
+    var shown: String? = nil
     let result: String?
     let error: String?
     var evidence: String? = nil
     var operation: String? = nil
+
+    var shownMessage: String? { shown.flatMap { $0.isEmpty ? nil : $0 } ?? message }
 }
 
 struct DaemonState: Decodable, Equatable {
@@ -1551,11 +1555,13 @@ struct DashboardSnapshot: Decodable {
 
 struct ExchangeState: Decodable, Identifiable {
     let user: String
+    var shown: String? = nil
     let assistant: String
     let timestamp: String
     var origin: String?
     var sender: String?
     var id: String { timestamp + user + assistant }
+    var shownUser: String { shown.flatMap { $0.isEmpty ? nil : $0 } ?? user }
 
     var promptLabel: String {
         switch origin ?? "" {
@@ -1663,6 +1669,9 @@ struct ClaudeSubagentLink: Decodable, Identifiable, Equatable {
 
 struct SessionDetail: Decodable {
     var session: RawSession
+    var archived: Bool? = nil
+    var turnState: SessionTurnState? = nil
+    var display: SessionDisplay? = nil
     let journalSeq: UInt64?
     var alias: String?
     var limitResume: LimitResumeState?
@@ -1705,13 +1714,14 @@ struct SessionDetail: Decodable {
             SessionLiveState(name: session.name, alias: alias, status: session.status, lastActive: session.lastActive, cwd: session.cwd, transport: session.transport,
                              runtime: session.runtime, runtimeKind: session.runtimeKind, capabilities: capabilities, readOnly: readOnly, readOnlyReason: readOnlyReason,
                              waitingOn: session.waitingOn, backgroundTasks: session.backgroundTasks, usageLimit: session.usageLimit, turnStop: session.turnStop, limitResume: limitResume, activity: session.activity,
-                             ask: ask)
+                             ask: ask, archived: archived, turnState: turnState, display: display)
         }
         set {
             (session.name, alias, session.status, session.lastActive, session.cwd, session.transport) = (newValue.name, newValue.alias, newValue.status, newValue.lastActive, newValue.cwd, newValue.transport)
             (session.runtime, session.runtimeKind, capabilities, readOnly, readOnlyReason) = (newValue.runtime, newValue.runtimeKind, newValue.capabilities, newValue.readOnly, newValue.readOnlyReason)
             (session.waitingOn, session.backgroundTasks, session.usageLimit, session.turnStop, limitResume, session.activity) = (newValue.waitingOn, newValue.backgroundTasks, newValue.usageLimit, newValue.turnStop, newValue.limitResume, newValue.activity)
             ask = newValue.ask
+            (archived, turnState, display) = (newValue.archived, newValue.turnState, newValue.display)
         }
     }
 }
@@ -1737,21 +1747,27 @@ struct SessionLiveState: Equatable {
     var limitResume: LimitResumeState?
     var activity: SessionActivity?
     var ask: SessionAsk?
+    var archived: Bool?
+    var turnState: SessionTurnState?
+    var display: SessionDisplay?
 
     init(name: String, alias: String?, status: String, lastActive: String, cwd: String?, transport: String?, runtime: SessionRuntime?, runtimeKind: String?,
          capabilities: Capabilities, readOnly: Bool, readOnlyReason: String, waitingOn: WaitingState?, backgroundTasks: BackgroundTasks?, usageLimit: UsageLimitState?,
-         turnStop: TurnStopState? = nil, limitResume: LimitResumeState?, activity: SessionActivity? = nil, ask: SessionAsk? = nil) {
+         turnStop: TurnStopState? = nil, limitResume: LimitResumeState?, activity: SessionActivity? = nil, ask: SessionAsk? = nil,
+         archived: Bool? = nil, turnState: SessionTurnState? = nil, display: SessionDisplay? = nil) {
         (self.name, self.alias, self.status, self.lastActive, self.cwd, self.transport, self.runtime) = (name, alias, status, lastActive, cwd, transport, runtime)
         (self.runtimeKind, self.capabilities, self.readOnly, self.readOnlyReason) = (runtimeKind, capabilities, readOnly, readOnlyReason)
         (self.waitingOn, self.backgroundTasks, self.usageLimit, self.turnStop, self.limitResume, self.activity) = (waitingOn, backgroundTasks, usageLimit, turnStop, limitResume, activity)
         self.ask = ask
+        (self.archived, self.turnState, self.display) = (archived, turnState, display)
     }
 
     /// The snapshot's state. A snapshot without lastActive keeps the one loaded.
     init(_ live: SessionState, lastActive loaded: String) {
         self.init(name: live.name, alias: live.alias, status: live.status, lastActive: live.lastActive ?? loaded, cwd: live.cwd, transport: live.transport,
                   runtime: live.runtime, runtimeKind: live.runtimeKind, capabilities: live.capabilities, readOnly: live.isReadOnly, readOnlyReason: live.readOnlyReason ?? "",
-                  waitingOn: live.waitingOn, backgroundTasks: live.backgroundTasks, usageLimit: live.usageLimit, turnStop: live.turnStop, limitResume: live.limitResume, activity: live.activity, ask: live.ask)
+                  waitingOn: live.waitingOn, backgroundTasks: live.backgroundTasks, usageLimit: live.usageLimit, turnStop: live.turnStop, limitResume: live.limitResume, activity: live.activity, ask: live.ask,
+                  archived: live.archived ?? false, turnState: live.turnState, display: live.display)
     }
 }
 
@@ -1844,8 +1860,7 @@ struct DashboardConfigState: Decodable {
     let listen: String
     let codexRecentHours: Int
     let busyDelivery: String
-    var resumeAfterLimit: Bool? = nil
-    var moveAfterLimit: Bool? = nil
+    var switchAfterLimit: Bool? = nil
 }
 
 /// `set` is false while the name is the host account's own.
@@ -2078,7 +2093,6 @@ struct AgenthailEvent: Decodable {
     let type: String
     let timestamp: String
     let entityId: String?
-    let snapshot: SnapshotRequest?
     var source: String? = nil
 
     private enum CodingKeys: String, CodingKey {
@@ -2089,12 +2103,11 @@ struct AgenthailEvent: Decodable {
         let source: String?
     }
 
-    init(id: UInt64, type: String, timestamp: String, entityId: String?, snapshot: SnapshotRequest? = nil) {
+    init(id: UInt64, type: String, timestamp: String, entityId: String?) {
         self.id = id
         self.type = type
         self.timestamp = timestamp
         self.entityId = entityId
-        self.snapshot = snapshot
     }
 
     init(from decoder: Decoder) throws {
@@ -2103,20 +2116,8 @@ struct AgenthailEvent: Decodable {
         type = try container.decode(String.self, forKey: .type)
         timestamp = try container.decode(String.self, forKey: .timestamp)
         entityId = try container.decodeIfPresent(String.self, forKey: .entityId)
-        snapshot = type == "ui.snapshot.requested" ? try container.decodeIfPresent(SnapshotRequest.self, forKey: .data) : nil
         source = type == "settings.updated" ? (try? container.decodeIfPresent(EventSource.self, forKey: .data))?.source : nil
     }
-}
-
-struct SnapshotRequest: Decodable, Equatable {
-    let id: String
-    let session: String?
-    let width: Int?
-    let height: Int?
-    let device: String?
-    var view: String? = nil
-    var rev: String? = nil
-    let deadlineMs: Int64
 }
 
 struct SessionTimeline: Decodable {
@@ -2356,6 +2357,7 @@ struct TimelineItem: Decodable, Identifiable, Equatable {
     var resetsAt: String? = nil
     var turnId: String? = nil
     var agent: AgentMessage? = nil
+    var shown: String? = nil
 
     /// Model input a provider injected, such as project instructions or hook
     /// context, rather than conversation.
@@ -2453,6 +2455,7 @@ struct SessionRequest: Decodable, Hashable, Identifiable {
     var createdAt: String? = nil
     var optionsOnly = false
     var deadline: String? = nil
+    var basis: DecisionBasis? = nil
 
     var isQuestion: Bool { kind == "question" }
     var isAsk: Bool { kind == "ask" }
@@ -2460,7 +2463,7 @@ struct SessionRequest: Decodable, Hashable, Identifiable {
     var summary: String { [title, displayName].compactMap { $0 }.first { !$0.isEmpty } ?? tool }
 
     private enum CodingKeys: String, CodingKey {
-        case id, kind, tool, title, displayName, description, reason, blockedPath, questions, alwaysAllow, input, detail, elicitation, replacedBy, actions, createdAt, optionsOnly, deadline
+        case id, kind, tool, title, displayName, description, reason, blockedPath, questions, alwaysAllow, input, detail, elicitation, replacedBy, actions, createdAt, optionsOnly, deadline, ask
     }
 
     init(id: String, kind: String, tool: String, title: String? = nil, questions: [Question]? = nil, alwaysAllow: Bool = false, input: String? = nil, actions: [Action] = []) {
@@ -2486,6 +2489,7 @@ struct SessionRequest: Decodable, Hashable, Identifiable {
         optionsOnly = try container.decodeIfPresent(Bool.self, forKey: .optionsOnly) ?? false
         deadline = try container.decodeIfPresent(String.self, forKey: .deadline)
         detail = try container.decodeIfPresent(String.self, forKey: .detail)
+        basis = (try? container.decodeIfPresent(DecisionAskEnvelope.self, forKey: .ask))?.decision
         if let raw = try container.decodeIfPresent(RequestInput.self, forKey: .input), let data = try? JSONEncoder().encode(raw) {
             input = String(data: data, encoding: .utf8)
         }

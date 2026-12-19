@@ -4,12 +4,11 @@ import SwiftUI
 
 struct DesktopSettings: View {
     var model: AgenthailModel
-    var initialTab = 0
     @State private var tab: Int?
     @State private var devicesPage = 0
 
     var body: some View {
-        TabView(selection: Binding(get: { tab ?? initialTab }, set: { tab = $0 })) {
+        TabView(selection: Binding(get: { tab ?? 0 }, set: { tab = $0 })) {
             OverviewSettings(model: model) {
                 devicesPage = 1
                 tab = 3
@@ -172,12 +171,10 @@ struct GeneralSettings: View {
                     .foregroundStyle(DesktopPalette.text2)
             }
             Section {
-                Toggle("Resume sessions after a usage limit resets", isOn: Binding(get: { model.resumesAfterLimit }, set: { model.setResumeAfterLimit($0) }))
+                Toggle("Switch stopped sessions to another account of their proxy with room", isOn: Binding(get: { model.switchesAfterLimit }, set: { model.setSwitchAfterLimit($0) }))
                     .disabled(model.settings == nil)
-                Toggle("Move stopped sessions to a proxy with room", isOn: Binding(get: { model.movesAfterLimit }, set: { model.setMoveAfterLimit($0) }))
-                    .disabled(model.settings == nil || !model.resumesAfterLimit)
             } footer: {
-                Text("A Claude session a usage limit stopped is sent its queued messages once the limit resets, or asked to continue when it has none. Turned off, queued messages still wait for the reset. A session Agenthail runs can instead move to a Claude account proxy that has room and resume there.")
+                Text("Messages to a Claude session a usage limit stopped wait for the limit to reset. A session Agenthail runs can instead move to a Claude account proxy that has room and continue there.")
                     .font(.system(size: DesktopType.secondary))
                     .foregroundStyle(DesktopPalette.text2)
             }

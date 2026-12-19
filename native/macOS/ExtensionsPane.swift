@@ -412,9 +412,9 @@ struct ExtensionHistorySheet: View {
         do {
             let all = try await api.extensionChanges(host: host)
             changes = extensionID.map { id in all.filter { $0.touches(id) } } ?? all
-        } catch {
+        } catch where !error.isCancellation {
             failure = error.localizedDescription
-        }
+        } catch {}
     }
 
     private func undo(_ change: ExtensionChange) async {

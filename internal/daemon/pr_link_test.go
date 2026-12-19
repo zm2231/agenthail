@@ -25,23 +25,35 @@ type fakeGitHub struct {
 	viewer               string
 	watchErr             error
 	watchReads           [][]github.Ref
+	releases             map[github.Repo]github.Release
+	releaseReads         [][]github.Repo
 	duringRead           func()
+	rateRemaining        int
 }
 
-func (f *fakeGitHub) Watch(_ context.Context, host string, refs []github.Ref) (github.Watch, error) {
+func (f *fakeGitHub) Watch(_ context.Context, host string, refs []github.Ref, releases []github.Repo) (github.Watch, error) {
 	if f.duringRead != nil {
 		f.duringRead()
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.watchReads = append(f.watchReads, refs)
+	f.releaseReads = append(f.releaseReads, releases)
 	if f.watchErr != nil {
 		return github.Watch{}, f.watchErr
 	}
-	watch := github.Watch{Viewer: f.viewer, Statuses: map[github.Ref]github.Status{}, RateRemaining: 5000}
+	watch := github.Watch{Viewer: f.viewer, Statuses: map[github.Ref]github.Status{}, Releases: map[github.Repo]github.Release{}, RateRemaining: 5000}
+	if f.rateRemaining > 0 {
+		watch.RateRemaining, watch.RateResetAt = f.rateRemaining, time.Now().Add(time.Hour)
+	}
 	for _, ref := range refs {
 		if status, ok := f.statuses[ref]; ok && ref.Host == host {
 			watch.Statuses[ref] = status
+		}
+	}
+	for _, repo := range releases {
+		if release, ok := f.releases[repo]; ok && repo.Host == host {
+			watch.Releases[repo] = release
 		}
 	}
 	return watch, nil

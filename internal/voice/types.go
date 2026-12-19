@@ -63,6 +63,19 @@ type DynamicToolResponder interface {
 type Target struct {
 	Session *surface.Session
 	Adapter surface.Surface
+	// Alias is the session's Agenthail alias, without @, or empty.
+	Alias string
+}
+
+// label is how the person knows the target: by its alias when it has one.
+func (t *Target) label() string {
+	switch {
+	case t.Alias != "":
+		return "@" + t.Alias
+	case t.Session.Name != "":
+		return t.Session.Name
+	}
+	return t.Session.ID
 }
 
 type TargetResolver func(context.Context, string) (*Target, error)
@@ -72,19 +85,23 @@ type SessionStreamProvider interface {
 }
 
 type State struct {
-	Protocol       int              `json:"protocol"`
-	Session        *surface.Session `json:"session,omitempty"`
-	Phase          string           `json:"phase"`
-	AttemptID      string           `json:"attemptId,omitempty"`
-	SkillDigest    string           `json:"skillDigest,omitempty"`
-	ToolsDigest    string           `json:"toolsDigest,omitempty"`
-	Message        string           `json:"message,omitempty"`
-	SDP            string           `json:"sdp,omitempty"`
-	Events         []Event          `json:"events"`
-	Truncated      bool             `json:"truncated"`
+	Protocol    int              `json:"protocol"`
+	Session     *surface.Session `json:"session,omitempty"`
+	Phase       string           `json:"phase"`
+	AttemptID   string           `json:"attemptId,omitempty"`
+	SkillDigest string           `json:"skillDigest,omitempty"`
+	ToolsDigest string           `json:"toolsDigest,omitempty"`
+	Message     string           `json:"message,omitempty"`
+	// MessageLevel is info for a call-state note and error otherwise.
+	MessageLevel string `json:"messageLevel,omitempty"`
+	SDP          string `json:"sdp,omitempty"`
+	// LogSeq is the newest entry of the call's log; read it with Log.
+	LogSeq         int64            `json:"logSeq"`
 	Occupied       bool             `json:"occupied"`
 	TextReceipt    string           `json:"textReceipt,omitempty"`
+	RouteMove      int              `json:"routeMove,omitempty"`
 	Target         *surface.Session `json:"target,omitempty"`
+	TargetLabel    string           `json:"targetLabel,omitempty"`
 	AudioProvider  string           `json:"audioProvider,omitempty"`
 	CodingProvider string           `json:"codingProvider,omitempty"`
 	TerminalReason string           `json:"terminalReason,omitempty"`
@@ -103,7 +120,12 @@ type Action struct {
 	Text      string `json:"text"`
 	MessageID string `json:"messageId"`
 	TargetID  string `json:"targetId"`
+	// RouteMove names the route a stop was confirmed on, so a move away and back still voids it.
+	RouteMove *int `json:"routeMove,omitempty"`
 	// Muted and InputRevision carry an input-state report.
 	Muted         *bool `json:"muted,omitempty"`
 	InputRevision int64 `json:"inputRevision,omitempty"`
+	// keptFor is the session a kept utterance was said to; sending it on
+	// anywhere else is refused.
+	keptFor string
 }

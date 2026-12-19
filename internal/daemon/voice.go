@@ -9,7 +9,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -39,9 +41,16 @@ func (d *Daemon) registerVoiceAPI(mux *http.ServeMux, dashboard *dashboardServer
 		dashboard.voice.Close()
 	}
 	dashboard.voice = s
+	if previous := d.voice.Swap(s); previous != nil {
+		previous.Close()
+	}
 	mux.HandleFunc("/api/v1/voice", d.voiceBearerGuard(dashboard, voiceHandler(s)))
 	mux.HandleFunc("/api/v1/voice/peer", d.voiceBearerGuard(dashboard, voicePeerHandler))
 	mux.HandleFunc("/api/voice", dashboard.guard(dashboardVoiceHandler(s, dashboard.token)))
+	mux.HandleFunc("/api/v1/voice/log", d.voiceBearerGuard(dashboard, voiceLogHandler(s)))
+	mux.HandleFunc("/api/v1/voice/calls", d.voiceBearerGuard(dashboard, voiceCallsHandler(s)))
+	mux.HandleFunc("/api/voice/log", dashboard.guard(voiceLogHandler(s)))
+	mux.HandleFunc("/api/voice/calls", dashboard.guard(voiceCallsHandler(s)))
 	mux.HandleFunc("/voice-peer.js", dashboard.guard(voicePeerScriptHandler))
 }
 
@@ -66,14 +75,14 @@ func (p daemonVoiceStreamProvider) PrepareSessionStream(ctx context.Context, ses
 func (d *Daemon) registerVoiceOperator(ctx context.Context, operator surface.Session) error {
 	adapter := d.adapters().ForSurface(operator.Surface)
 	if adapter == nil {
-		return fmt.Errorf("%s voice operator has no configured adapter", operator.Surface)
+		return fmt.Errorf("%s voice orchestrator conversation has no configured adapter", operator.Surface)
 	}
 	live, err := adapter.Resolve(ctx, operator.ID)
 	if err != nil {
-		return fmt.Errorf("verify voice operator: %w", err)
+		return fmt.Errorf("verify voice orchestrator conversation: %w", err)
 	}
 	if live == nil || live.ID != operator.ID {
-		return fmt.Errorf("verify voice operator: live session did not retain exact identity %s", operator.ID)
+		return fmt.Errorf("verify voice orchestrator conversation: live session did not retain exact identity %s", operator.ID)
 	}
 	stored, err := d.Registry.Session(operator.ID)
 	switch {
@@ -152,12 +161,16 @@ func (d *Daemon) resolveVoiceTarget(ctx context.Context, requested string) (*voi
 	if err != nil {
 		return nil, err
 	}
+	alias, err := d.Registry.ReverseAlias(session.ID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("load voice target alias: %w", err)
+	}
 	resolved, err := adapter.Resolve(ctx, session.ID)
 	if err == nil && resolved != nil && resolved.ID == session.ID {
-		return &voice.Target{Session: resolved, Adapter: adapter}, nil
+		return &voice.Target{Session: resolved, Adapter: adapter, Alias: alias}, nil
 	}
 	if _, wakes := adapter.(surface.Waker); wakes {
-		return &voice.Target{Session: session, Adapter: adapter}, nil
+		return &voice.Target{Session: session, Adapter: adapter, Alias: alias}, nil
 	}
 	if err == nil {
 		err = fmt.Errorf("live session did not retain exact identity %s", session.ID)
@@ -229,6 +242,58 @@ func voiceActionHandler(s *voice.Service, owner string, w http.ResponseWriter, r
 	}
 }
 
+// voiceLogHandler pages one call's log: GET ?attemptId=&after=&limit=.
+func voiceLogHandler(s *voice.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "Use GET.")
+			return
+		}
+		query := r.URL.Query()
+		after, err := strconv.ParseInt(query.Get("after"), 10, 64)
+		if query.Get("after") == "" {
+			after, err = 0, nil
+		}
+		limit, limitErr := strconv.Atoi(query.Get("limit"))
+		if query.Get("limit") == "" {
+			limit, limitErr = 0, nil
+		}
+		if err != nil || limitErr != nil || after < 0 || limit < 0 {
+			writeAPIError(w, http.StatusBadRequest, "invalid_request", "after and limit must be whole numbers.")
+			return
+		}
+		page, err := s.Log(query.Get("attemptId"), after, limit)
+		if errors.Is(err, fs.ErrNotExist) {
+			writeAPIError(w, http.StatusNotFound, "not_found", "This orchestrator conversation has no log for that call.")
+			return
+		}
+		if err != nil {
+			writeAPIError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeDashboardJSON(w, http.StatusOK, page)
+	}
+}
+
+// voiceCallsHandler lists the retained calls of the current orchestrator
+// conversation, newest first.
+func voiceCallsHandler(s *voice.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "Use GET.")
+			return
+		}
+		calls, err := s.Calls()
+		if err != nil {
+			writeAPIError(w, http.StatusInternalServerError, "voice_unavailable", err.Error())
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeDashboardJSON(w, http.StatusOK, map[string]any{"calls": calls})
+	}
+}
+
 func voicePeerScriptHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "Use GET.")
@@ -255,4 +320,34 @@ func voicePeerHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Permissions-Policy", "microphone=(self), camera=()")
 	_, _ = fmt.Fprint(w, "<!doctype html><html><head><meta name=viewport content='width=device-width,initial-scale=1'></head><body><audio autoplay playsinline></audio><script>"+strings.ReplaceAll(voicePeerScript, "</script", "<\\/script")+"</script></body></html>")
+}
+
+// voiceBoundRefusal refuses the voice operator's tools in a turn a voice
+// delegation started while its live call is bound to a session: a request
+// worded for the operator on such a call is the session's work. Codex steers
+// a delegation that arrives during a running turn into that turn, which keeps
+// its own trigger, so those are not refused. trigger is nil when the call
+// carries no Codex turn metadata.
+func (d *Daemon) voiceBoundRefusal(caller *mcpCaller, tool string, trigger *string) *mcpRefusal {
+	if caller.extension != "" || tool == "agenthail_whoami" || tool == "agenthail_capabilities" {
+		return nil
+	}
+	service := d.voice.Load()
+	if service == nil {
+		return nil
+	}
+	target, bound := service.BoundTarget(caller.session.ID)
+	if !bound {
+		return nil
+	}
+	if trigger == nil {
+		if _, logged := d.voiceGateOff.LoadOrStore(caller.session.ID, true); !logged {
+			d.log.Printf("voice: %s calls tools without Codex turn metadata, so its tools are not refused in turns its session-bound call delegates", caller.session.ID)
+		}
+		return nil
+	}
+	if *trigger != "realtime" {
+		return nil
+	}
+	return &mcpRefusal{Code: "voice_with_session", Message: "This voice call is with " + target + ", so what the person asks is for that session, not for you. Do not retry or work around this. Say only: " + voice.BoundRefusalLine, Detail: map[string]any{"target": target}}
 }

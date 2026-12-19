@@ -1,11 +1,11 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use time::{Duration, OffsetDateTime, Time, UtcOffset};
 
 use crate::background::Clock;
 use crate::catalog::{Client, RespondError, Session, parse_time};
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Snooze {
     #[serde(default)]
@@ -16,7 +16,7 @@ pub struct Snooze {
     pub wake: String,
 }
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Activity {
     #[serde(default)]
@@ -26,7 +26,7 @@ pub struct Activity {
 }
 
 impl Activity {
-    fn turn_start(&self) -> Option<OffsetDateTime> {
+    pub(crate) fn turn_start(&self) -> Option<OffsetDateTime> {
         parse_time(&self.turn_started_at).or_else(|| parse_time(&self.busy_since))
     }
 }

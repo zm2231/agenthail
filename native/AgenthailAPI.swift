@@ -188,6 +188,18 @@ final class AgenthailAPI: @unchecked Sendable {
         return try await get(path)
     }
 
+    func sessionAccount(id: String) async throws -> SessionAccountReading {
+        var components = URLComponents()
+        components.path = "/api/v1/session-settings"
+        components.queryItems = [URLQueryItem(name: "id", value: id)]
+        guard let path = components.string else { throw AgenthailAPIError.invalidResponse }
+        return try await get(path)
+    }
+
+    func setSessionAccount(sessionID: String, account: String) async throws {
+        let _: EmptyResponse = try await post("/api/v1/actions", body: ["action": "session-account", "sessionId": sessionID, "account": account])
+    }
+
     func sessionCommands(id: String) async throws -> RuntimeCommands {
         var components = URLComponents()
         components.path = "/api/v1/session-commands"
@@ -337,21 +349,6 @@ final class AgenthailAPI: @unchecked Sendable {
         let (data, response) = try await session.data(for: authorizedRequest(path: path))
         try validate(response: response, data: data)
         return data
-    }
-
-    func uploadSnapshot(id: String, png: Data) async throws {
-        guard let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else { throw AgenthailAPIError.invalidResponse }
-        var request = authorizedRequest(path: "/api/v1/ui/snapshot/" + encoded)
-        request.httpMethod = "POST"
-        request.httpBody = png
-        request.setValue("image/png", forHTTPHeaderField: "Content-Type")
-        let (data, response) = try await session.data(for: request)
-        try validate(response: response, data: data)
-    }
-
-    func failSnapshot(id: String, reason: String) async throws {
-        guard let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else { throw AgenthailAPIError.invalidResponse }
-        let _: EmptyResponse = try await post("/api/v1/ui/snapshot/" + encoded, body: ["error": reason])
     }
 
     func sendInstruction(action: String, sessionID: String, message: String, busyDelivery: String? = nil, author: String? = nil, attachments: [String] = [], idempotencyKey: String? = nil) async throws -> ActionReceipt {
@@ -628,12 +625,9 @@ final class AgenthailAPI: @unchecked Sendable {
         let _: EmptyResponse = try await request("/api/v1/settings", method: "POST", body: ["action": "agent-mode", "agent": agent, "mode": mode])
     }
 
-    func setResumeAfterLimit(_ enabled: Bool) async throws {
-        let _: EmptyResponse = try await request("/api/v1/settings", method: "POST", body: ["action": "resume-after-limit", "resumeAfterLimit": enabled])
-    }
 
-    func setMoveAfterLimit(_ enabled: Bool) async throws {
-        let _: EmptyResponse = try await request("/api/v1/settings", method: "POST", body: ["action": "move-after-limit", "moveAfterLimit": enabled])
+    func setSwitchAfterLimit(_ enabled: Bool) async throws {
+        let _: EmptyResponse = try await request("/api/v1/settings", method: "POST", body: ["action": "switch-after-limit", "switchAfterLimit": enabled])
     }
 
     func updateSettings(action: String) async throws {
@@ -802,8 +796,8 @@ final class AgenthailAPI: @unchecked Sendable {
         return response.result
     }
 
-    func moveToAccount(sessionID: String, root: String) async throws {
-        let _: EmptyResponse = try await post("/api/v1/actions", body: ["action": "limit-move", "sessionId": sessionID, "configRoot": root])
+    func switchAccount(sessionID: String, account: String) async throws {
+        let _: EmptyResponse = try await post("/api/v1/actions", body: ["action": "limit-switch", "sessionId": sessionID, "account": account])
     }
 
     func requests(sessionID: String) async throws -> SessionRequests {
@@ -825,12 +819,30 @@ final class AgenthailAPI: @unchecked Sendable {
         let _: EmptyResponse = try await post("/api/v1/actions", body: ["action": "request-withdraw", "sessionId": sessionID, "requestId": requestID])
     }
 
-    func dismissDecision(sessionID: String, workItem: String?, requestID: String?, host: String? = nil) async throws {
+    func dismissDecision(sessionID: String, workItem: String?, requestID: String?, host: String? = nil, reason: String? = nil) async throws {
         var body: [String: Any] = ["action": "dismiss-decision", "sessionId": sessionID]
         if let workItem { body["workItem"] = workItem }
         if let host { body["host"] = host }
         if let requestID { body["requestId"] = requestID }
+        if let reason = reason?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty { body["message"] = reason }
         let _: EmptyResponse = try await post("/api/v1/actions", body: body)
+    }
+
+    func commentDecision(sessionID: String, requestID: String, text: String, quote: String, view: DecisionViewPin?) async throws {
+        var body: [String: Any] = ["action": "decision-comment", "sessionId": sessionID, "requestId": requestID, "message": text.trimmingCharacters(in: .whitespacesAndNewlines)]
+        if !quote.isEmpty { body["quote"] = quote }
+        if let view { body["view"] = ["sessionId": view.sessionId, "name": view.name, "version": view.version] }
+        let _: EmptyResponse = try await post("/api/v1/actions", body: body)
+    }
+
+    func sessionViewPage(sessionID: String, name: String, version: Int) async throws -> String {
+        var query = URLComponents()
+        query.queryItems = [URLQueryItem(name: "sessionId", value: sessionID), URLQueryItem(name: "name", value: name), URLQueryItem(name: "version", value: String(version))]
+        var request = authorizedRequest(path: "/api/v1/session-view?" + (query.percentEncodedQuery ?? ""))
+        request.setValue("text/html", forHTTPHeaderField: "Accept")
+        let (data, response) = try await session.data(for: request)
+        try validate(response: response, data: data)
+        return String(decoding: data, as: UTF8.self)
     }
 
     func workReview(ledgerKey: String, workItems: [String], verdict: ReviewVerdict, submits: [String: Int]? = nil, note: String? = nil, host: String? = nil) async throws {
@@ -855,6 +867,12 @@ final class AgenthailAPI: @unchecked Sendable {
 
     func projectSetting(projectID: String, setting: String, value: String) async throws {
         let _: EmptyResponse = try await projectRequest(["action": "project-setting", "projectId": projectID, "setting": setting, "value": value])
+    }
+
+    func setProjectAccount(projectID: String, surface: String, account: String, proxy: String?) async throws {
+        var body: [String: Any] = ["action": "project-setting", "projectId": projectID, "setting": "accounts", "surface": surface, "value": account]
+        if let proxy, !proxy.isEmpty { body["proxy"] = proxy }
+        let _: EmptyResponse = try await projectRequest(body)
     }
 
     func addProject(path: String, title: String? = nil, host: String? = nil) async throws -> (project: ProjectIdentity?, created: Bool) {

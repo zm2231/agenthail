@@ -28,9 +28,9 @@ func peerTarget(t *testing.T, briefer Briefer, perTurn bool) (*voiceFixture, *ta
 
 func delegateToPeer(t *testing.T, f *voiceFixture, messageID, text string) {
 	t.Helper()
-	state := apply(t, f, Action{Action: "delegate", AttemptID: "call-a", MessageID: messageID, Text: text})
-	if !hasEventWith(state, "voice/delegation/dispatched", "messageId", messageID) || hasEvent(state, "voice/delegation/held") {
-		t.Fatalf("the peer delegation was not followed: %+v", state.Events)
+	apply(t, f, Action{Action: "delegate", AttemptID: "call-a", MessageID: messageID, Text: text})
+	if events := f.events(); !hasEventWith(events, "voice/delegation/dispatched", "messageId", messageID) || hasEvent(events, "voice/delegation/held") {
+		t.Fatalf("the peer delegation was not followed: %+v", events)
 	}
 }
 
@@ -47,7 +47,7 @@ func endPeerTurn(j *targetJournal, turnID string) {
 }
 
 func delegationEvents(f *voiceFixture, messageID, turnID string) (stages []string) {
-	for _, event := range f.View().Events {
+	for _, event := range f.events() {
 		if strings.HasPrefix(event.Method, "voice/delegation/") && event.Params["messageId"] == messageID && event.Params["turnId"] == turnID {
 			stages = append(stages, strings.TrimPrefix(event.Method, "voice/delegation/"))
 		}
@@ -147,8 +147,8 @@ func TestAPeerFrameAbsorbedIntoARunningVoiceTurnResolvesFromThatTurnsReply(t *te
 		return len(delegationEvents(f, "voice-request-a", "turn-a")) == 2
 	})
 	assertDrained(t, f)
-	if spokenWith(f, " Tests and build passed.") != 1 || hasEvent(f.View(), "voice/target/typed") || hasEvent(f.View(), "voice/target/turn-unattributed") {
-		t.Fatalf("spoken=%q events=%+v", f.provider.spoken(), f.View().Events)
+	if spokenWith(f, " Tests and build passed.") != 1 || hasEvent(f.events(), "voice/target/typed") || hasEvent(f.events(), "voice/target/turn-unattributed") {
+		t.Fatalf("spoken=%q events=%+v", f.provider.spoken(), f.events())
 	}
 }
 
@@ -208,7 +208,7 @@ func TestTwoKeptPeerRequestsThatOneTurnAnsweredAreToldOnceInTheNextCall(t *testi
 	delegateToPeer(t, f, "voice-request-b", "Also run the build")
 	target.journal.end()
 	testkit.Eventually(t, "the follower to end with the journal", 5*time.Second, func() bool {
-		return hasEventWith(f.View(), "voice/delegation/failed", "error", "the session journal ended")
+		return hasEventWith(f.events(), "voice/delegation/failed", "error", "the session journal ended")
 	})
 	callAgain(t, f, "call-a", "call-b")
 	testkit.Eventually(t, "the shared turn's reply", 5*time.Second, func() bool {
@@ -229,7 +229,7 @@ func TestAPeerRequestStillRunningAfterADroppedCallIsFollowedByTheNextCall(t *tes
 	delegateToPeer(t, f, "voice-request-a", "Run the tests")
 	target.journal.end()
 	testkit.Eventually(t, "the follower to end with the journal", 5*time.Second, func() bool {
-		return hasEventWith(f.View(), "voice/delegation/failed", "error", "the session journal ended")
+		return hasEventWith(f.events(), "voice/delegation/failed", "error", "the session journal ended")
 	})
 	callAgain(t, f, "call-a", "call-b")
 	testkit.Eventually(t, "the next call to follow the peer", 5*time.Second, func() bool {

@@ -62,11 +62,7 @@ func (d *Daemon) syncLedgerAsks(key string) {
 	var questions []registry.LedgerQuestion
 	for _, q := range board.Questions() {
 		byID[q.ID] = q
-		questions = append(questions, registry.LedgerQuestion{
-			ID: q.ID, OwnerSessionID: q.OwnerSessionID, Text: q.Text, Recommendation: q.Recommendation, DefaultAnswer: q.DefaultAnswer,
-			Deadline: time.UnixMilli(q.DeadlineMs), Answered: q.State == ledger.QuestionAnswered, Defaulted: q.State == ledger.QuestionDefaulted,
-			WorkItem: questionWorkItem(board, q),
-		})
+		questions = append(questions, ledgerQuestionRow(board, q))
 	}
 	closed, err := d.Registry.SyncLedgerAsks(key, questions, time.Now())
 	if err != nil {
@@ -77,10 +73,11 @@ func (d *Daemon) syncLedgerAsks(key string) {
 		d.sendWithdraws()
 		if _, id, ok := registry.ParseLedgerAskRef(ask.Ref); ok && ask.State == registry.AskExpired {
 			q := byID[id]
-			d.tellLedgerOwner(ask, fmt.Sprintf("[intent ledger] %s (%q) had no answer by its deadline, so its default applied: %s", q.ID, q.Text, q.Answer), "ledger-ask-expired:"+ask.ID)
+			d.tellLedgerOwner(ask, fmt.Sprintf("[intent ledger] %s (%q) had no answer by its deadline, so its default applied: %s\nIts id is %s.", ledger.ShortID(q.ID), q.Text, q.Answer, q.ID), "ledger-ask-expired:"+ask.ID)
 		}
 		d.publishAsk(ask.SessionID)
 	}
+	d.raiseDecisionAsks(key, board)
 	d.announceLedgerAsks()
 }
 
@@ -120,10 +117,14 @@ func ledgerAnswerWords(ask registry.Ask, q ledger.Question, response surface.Res
 }
 
 func (d *Daemon) answerLedger(ctx context.Context, ask registry.Ask, response surface.Response, p principal) (actionResult, error) {
+	key, questionID, ok := registry.ParseLedgerAskRef(ask.Ref)
+	questionID, revision := registry.SplitDecisionRef(questionID)
 	if p.Kind == principalSession {
+		if revision > 0 {
+			return actionResult{}, actionFailed(http.StatusForbidden, "forbidden", "a decision on the person's behalf is not yours to take: pass it on with escalate, comment on it, or, if it is a routine decision, decide it with agenthail_ledger_write op question, action decide, with your reason and basis")
+		}
 		return actionResult{}, actionFailed(http.StatusForbidden, "forbidden", "only the person answers a ledger question; an agent's words are not the person's")
 	}
-	key, questionID, ok := registry.ParseLedgerAskRef(ask.Ref)
 	if !ok || len(ask.Questions) != 1 {
 		return actionResult{}, actionFailed(http.StatusInternalServerError, "registry_error", "unreadable ledger ask "+ask.ID)
 	}
@@ -155,7 +156,7 @@ func (d *Daemon) answerLedger(ctx context.Context, ask registry.Ask, response su
 		return actionResult{}, staleRequest()
 	}
 	defer d.publishAsk(ask.SessionID)
-	ref, err := d.applyLedgerAnswer(ctx, ask, key, questionID, words)
+	ref, err := d.applyLedgerAnswer(ctx, ask, key, questionID, revision, words)
 	if err != nil {
 		if releaseErr := d.Registry.ReleaseAsk(ask.ID); releaseErr != nil {
 			d.log.Printf("reopen %s: %s", ask.ID, releaseErr)
@@ -166,7 +167,7 @@ func (d *Daemon) answerLedger(ctx context.Context, ask registry.Ask, response su
 		d.log.Printf("record the answer to %s: %s", ask.ID, err)
 	}
 	d.sendWithdraws()
-	d.tellLedgerOwner(ask, fmt.Sprintf("[intent ledger] The person answered %s (%q): %s", q.ID, q.Text, words), "ledger-ask-answered:"+ask.ID)
+	d.tellLedgerOwner(ask, fmt.Sprintf("[intent ledger] The person answered %s (%q): %s\nIts id is %s.", ledger.ShortID(q.ID), q.Text, words, q.ID), "ledger-ask-answered:"+ask.ID)
 	return actionOK(map[string]any{"ok": true, "result": map[string]any{"requestId": ask.ID, "outcome": "answered", "utteranceId": ref}}), nil
 }
 
@@ -179,7 +180,7 @@ func ledgerQuestion(board *ledger.Board, id string) (ledger.Question, bool) {
 	return ledger.Question{}, false
 }
 
-func (d *Daemon) applyLedgerAnswer(ctx context.Context, ask registry.Ask, key, questionID, words string) (string, error) {
+func (d *Daemon) applyLedgerAnswer(ctx context.Context, ask registry.Ask, key, questionID string, revision int, words string) (string, error) {
 	session, err := d.Registry.Session(ask.SessionID)
 	if err != nil {
 		return "", actionFailed(http.StatusConflict, "conflict", err.Error())
@@ -189,7 +190,7 @@ func (d *Daemon) applyLedgerAnswer(ctx context.Context, ask registry.Ask, key, q
 	if _, _, err := d.ledgerStore().RecordUtterance(utterance); err != nil {
 		return "", actionFailed(http.StatusConflict, "conflict", err.Error())
 	}
-	body, err := json.Marshal(ledger.AttachRequest{ProjectKey: key, SessionID: session.ID, UtteranceID: ref, As: ledger.AsAnswers, To: questionID})
+	body, err := json.Marshal(ledger.AttachRequest{ProjectKey: key, SessionID: session.ID, UtteranceID: ref, As: ledger.AsAnswers, To: questionID, Revision: revision})
 	if err != nil {
 		return "", err
 	}

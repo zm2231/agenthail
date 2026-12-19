@@ -273,7 +273,7 @@ func listCodexTerminals(ctx context.Context, client codexClient, threadID string
 
 func (w *terminalWatch) finish(result terminalResult, now time.Time) bool {
 	delete(w.inFlight, result.threadID)
-	if codexTerminalsUnavailable(result.err) {
+	if codexMethodUnavailable(result.err) {
 		w.unsupported = true
 		w.threads = map[string]*terminalThread{}
 		return w.terminals.reset(true)
@@ -340,7 +340,7 @@ func (w *terminalWatch) finish(result terminalResult, now time.Time) bool {
 
 // Codex answers an unknown method, and an experimental one on a connection
 // that did not opt in, with -32600 and only the message to tell them apart.
-func codexTerminalsUnavailable(err error) bool {
+func codexMethodUnavailable(err error) bool {
 	var rpc *codexRPCError
 	if !errors.As(err, &rpc) {
 		return false

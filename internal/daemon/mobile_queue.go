@@ -55,8 +55,9 @@ func (d *Daemon) mobileQueueHandler(w http.ResponseWriter, r *http.Request) {
 		rows = projects.In(rows, projectID)
 	}
 	items := make([]dashboardQueue, 0, len(rows))
+	namer := d.queueSenderNamer(rows)
 	for _, row := range rows {
-		items = append(items, d.dashboardQueueItem(row))
+		items = append(items, d.dashboardQueueItem(row, namer))
 	}
 	writeDashboardJSON(w, http.StatusOK, mobileQueuePage{Items: items})
 }

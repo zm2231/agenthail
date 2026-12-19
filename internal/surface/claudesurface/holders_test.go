@@ -16,6 +16,7 @@ import (
 
 	"github.com/zm2231/agenthail/internal/surface"
 	"github.com/zm2231/agenthail/internal/surface/claudesurface/claudetest"
+	"github.com/zm2231/agenthail/internal/surface/surfacetest"
 )
 
 const sharedConversation = "conversation-shared"
@@ -243,6 +244,9 @@ func TestClaudeConversationOpenInTwoProcessesIsOpenAndWaitsWhenEitherWaits(t *te
 	if open := s.adapter.OpenSessions(context.Background(), []surface.Session{listed}); !open[sharedConversation] {
 		t.Fatalf("open=%v, want a conversation two live processes hold counted open", open)
 	}
+	at := time.Now().UTC().Format(time.RFC3339Nano)
+	surfacetest.AppendTranscript(t, listed.Transcript, `{"type":"user","uuid":"deploy","timestamp":"`+at+`","message":{"role":"user","content":"deploy"}}`+"\n"+
+		`{"type":"assistant","uuid":"deploy-call","timestamp":"`+at+`","message":{"id":"m-deploy","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_deploy","name":"Bash","input":{"command":"make deploy"}}]}}`+"\n")
 	s.later.Record(sharedConversation, "waiting")
 	status, err := s.adapter.LocalStatus(context.Background(), listed)
 	if err != nil {
@@ -250,6 +254,22 @@ func TestClaudeConversationOpenInTwoProcessesIsOpenAndWaitsWhenEitherWaits(t *te
 	}
 	if status.Status != surface.StatusBusy || status.WaitingOn == nil {
 		t.Fatalf("status=%+v, want the waiting holder to make the conversation wait", status)
+	}
+}
+
+func TestClaudeConversationOpenInTwoProcessesIsIdleOnceItsTurnEndedWhileAHolderRunsAnAgent(t *testing.T) {
+	s := newSharedConversation(t)
+	listed := s.listShared(t)
+	s.later.Record(sharedConversation, "busy")
+	status, err := s.adapter.LocalStatus(context.Background(), listed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Status != surface.StatusIdle {
+		t.Fatalf("status=%s, want the ended turn to decide over a holder busy with background work", status.Status)
+	}
+	if relisted := s.listShared(t); relisted.Status != surface.StatusIdle {
+		t.Fatalf("listed status=%s", relisted.Status)
 	}
 }
 

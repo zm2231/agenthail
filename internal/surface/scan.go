@@ -10,9 +10,8 @@ import (
 // reads every session of the pass would otherwise repeat, such as a listing
 // of all of its processes, so the pass makes each of them once.
 type Scan struct {
-	started time.Time
-	mu      sync.Mutex
-	shared  map[any]*scanShared
+	mu     sync.Mutex
+	shared map[any]*scanShared
 }
 
 type scanShared struct {
@@ -23,11 +22,7 @@ type scanShared struct {
 
 type scanKey struct{}
 
-func NewScan() *Scan { return &Scan{started: time.Now(), shared: map[any]*scanShared{}} }
-
-// Started is when the scan began. Every read it shares was made after it, so
-// what an observation in the scan saw is no older.
-func (s *Scan) Started() time.Time { return s.started }
+func NewScan() *Scan { return &Scan{shared: map[any]*scanShared{}} }
 
 // Attach makes reads under the returned context share the scan's reads.
 func (s *Scan) Attach(ctx context.Context) context.Context {

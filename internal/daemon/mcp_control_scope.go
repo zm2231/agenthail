@@ -129,6 +129,14 @@ func (d *Daemon) reachTarget(ctx context.Context, caller *mcpCaller, ref string,
 			return nil, err
 		}
 		if slices.Contains(descendants, session.ID) {
+			if reach != reachUnarchive {
+				if archived, err := d.Registry.SessionArchived(session.ID); err != nil || archived {
+					if err == nil {
+						err = scopeRefusal(session.ID, "archived", "That session is archived; restore it first.")
+					}
+					return nil, err
+				}
+			}
 			return session, d.mcpCeilingCovers(caller, session.ID)
 		}
 	}
@@ -158,7 +166,7 @@ func (d *Daemon) reachTarget(ctx context.Context, caller *mcpCaller, ref string,
 }
 
 func (d *Daemon) crossProjectReach(caller *mcpCaller, session *surface.Session, reach controlReach) (string, bool, error) {
-	action, what := "cross-project-message", "Sent a message to "
+	action, what := crossProjectMessage, "Sent a message to "
 	switch {
 	case caller.extension != "" || reach == reachSession || reach == reachUnarchive:
 		return "", false, nil
@@ -166,11 +174,16 @@ func (d *Daemon) crossProjectReach(caller *mcpCaller, session *surface.Session, 
 		if surface.IsAgentIdentity(session) {
 			return "", false, nil
 		}
-		action, what = "cross-project-steer", "Steered or interrupted "
+		action, what = crossProjectSteer, "Steered or interrupted "
 	}
 	decision := caller.role.Decision(action)
 	if decision == agentroles.Ask {
 		return "", false, nil
+	}
+	// The owning host checks a paired host's session's archive and ceiling
+	// and reports the decision it applied, which the notice follows.
+	if _, _, remote := hosts.Split(session.ID); remote {
+		return "", true, nil
 	}
 	if reach == reachSteer {
 		if err := d.mcpCeilingCovers(caller, session.ID); err != nil {

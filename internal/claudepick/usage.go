@@ -1,9 +1,7 @@
 package claudepick
 
 import (
-	"fmt"
 	"math"
-	"strings"
 	"time"
 )
 
@@ -72,20 +70,6 @@ func frees(c Candidate) time.Time {
 		return time.Unix(math.MaxInt32, 0)
 	}
 	return at
-}
-
-func readings(c Candidate) string {
-	parts := []string{}
-	if c.Best != "" {
-		parts = append(parts, "next: "+c.Best)
-	}
-	if c.Session != nil {
-		parts = append(parts, fmt.Sprintf("session %.0f%%", c.Session.Percent))
-	}
-	if c.Weekly != nil {
-		parts = append(parts, fmt.Sprintf("week %.0f%%", c.Weekly.Percent))
-	}
-	return strings.Join(parts, ", ")
 }
 
 func Headroom(c Candidate) (read, room bool, freesAt time.Time) {

@@ -65,6 +65,8 @@ pub struct Known {
     stranger_waits: bool,
     strangers: HashMap<String, bool>,
     strangers_overflowed: bool,
+    failed: crate::watch::Reconnect,
+    again_at: Option<Instant>,
 }
 
 pub fn shared_rows(before: Option<&Vec<Arc<Work>>>, project: &str, ledger_key: &str, steps: &Steps, rows: Vec<Work>) -> Vec<Arc<Work>> {
@@ -132,10 +134,21 @@ impl Known {
         self.sessions = fetched.sessions.clone();
         self.actors.retain(|_, until| until.is_none_or(|at| at > fetched.actors_at));
         self.asked(&fetched.asked, &fetched.recorded.actors, fetched.actors_at);
+        self.failed.reset();
+        self.again_at = None;
         again
     }
 
+    pub fn overview_again(&self) -> Option<Instant> {
+        self.again_at
+    }
+
+    pub fn overview_overdue(&self, now: Instant) -> bool {
+        self.again_at.is_some_and(|at| at <= now)
+    }
+
     pub fn unread(&mut self, at: Instant) {
+        self.again_at = Some(at + self.failed.next());
         if self.stranger_waits || !self.strangers.is_empty() {
             self.stranger_at = Some(at);
             self.stranger_waits = true;
@@ -344,7 +357,7 @@ pub fn fetch(client: &Client, known: &Known, settled: Option<Instant>) -> Result
                 .as_array()
                 .into_iter()
                 .flatten()
-                .flat_map(|st| st["meters"].as_array().cloned().unwrap_or_default().into_iter().map(move |m| json!({"provider": m["provider"], "label": m["label"], "percent": m["percent"], "resetsAt": m["resetsAt"], "name": st["name"]})))
+                .flat_map(|st| st["meters"].as_array().cloned().unwrap_or_default().into_iter().map(move |m| meter_row(&m, &st["name"])))
                 .collect::<Vec<Value>>()
         });
         (Instant::now(), read)
@@ -463,6 +476,14 @@ pub struct Overview {
     expected: Vec<Expected>,
     items_read: HashMap<WorkKey, (String, Instant, Arc<Work>)>,
     rows_at: HashMap<String, Instant>,
+    kept: bool,
+    kept_at: Option<OffsetDateTime>,
+    sessions_kept: bool,
+    overview_at: Option<OffsetDateTime>,
+    kept_epoch: String,
+    read_while_kept: HashSet<String>,
+    named_while_kept: HashSet<String>,
+    said: HashMap<String, String>,
 }
 
 struct Shown {
@@ -532,6 +553,56 @@ impl Overview {
         self.sessions.clone()
     }
 
+    pub fn last_seen(raw: Recorded, at: Option<OffsetDateTime>, said: HashMap<String, String>) -> Overview {
+        let mut ov = Overview::recorded(raw);
+        ov.said = said;
+        ov.covered.clear();
+        (ov.kept, ov.sessions_kept, ov.kept_at) = (true, true, at.or(ov.read_at()));
+        ov.kept_epoch = ov.base.host_epoch.clone();
+        ov
+    }
+
+    pub fn kept(&self) -> bool {
+        self.kept
+    }
+
+    fn hold(&mut self) {
+        if self.kept {
+            return;
+        }
+        (self.kept, self.kept_at, self.kept_epoch, self.stale) = (true, self.overview_at, self.base.host_epoch.clone(), true);
+        self.rows_at.clear();
+    }
+
+    pub fn kept_at(&self) -> Option<OffsetDateTime> {
+        self.kept_at.filter(|_| self.kept)
+    }
+
+    pub fn keep(&self, daemon: &str, panes: &[(&str, &[Item], Option<u64>)]) -> Option<super::kept::Kept> {
+        let shown = self.overview_at.filter(|_| !self.kept)?;
+        let (transcripts, prompted_before) = self.shown_transcripts(&self.used_panes(panes));
+        let said = self
+            .sessions
+            .iter()
+            .filter_map(|s| {
+                let at = super::hands_on::last_person(transcripts.get(&s.id)?, prompted_before.contains(&s.id))?;
+                Some((s.id.clone(), at.to_string()))
+            })
+            .collect();
+        let b = &self.base;
+        let read = |k: &String| !self.failed.contains(k);
+        Some(super::kept::Kept {
+            daemon: daemon.to_string(),
+            shown,
+            at: (b.updated_at.clone(), b.host_epoch.clone(), b.catalog_seq),
+            listed: (b.projects.clone(), self.sessions.clone(), b.usage.clone(), b.hosts.clone(), b.tile_order.clone(), b.rekeyed.clone()),
+            ledgers: self.ledgers.iter().filter(|(k, _)| read(k)).map(|(k, v)| (k.clone(), v.clone())).collect(),
+            steps: self.steps.iter().filter(|(k, _)| read(k)).map(|(k, v)| (k.clone(), v.clone())).collect(),
+            actors: b.actors.clone(),
+            said,
+        })
+    }
+
     fn ledger_key(&self, project: &str) -> &str {
         self.base.projects.iter().find(|p| p.id == project).map_or("", |p| p.ledger_key.as_str())
     }
@@ -562,8 +633,11 @@ impl Overview {
     }
 
     pub fn take_sessions(&mut self, at: &str, epoch: &str, seq: u64, sessions: Vec<Session>) -> bool {
-        if !later(at, epoch, seq, &self.base, true) {
+        if !std::mem::take(&mut self.sessions_kept) && !later(at, epoch, seq, &self.base, true) {
             return false;
+        }
+        if !epoch.is_empty() && !self.base.host_epoch.is_empty() && epoch != self.base.host_epoch {
+            self.hold();
         }
         let ticked = minute(at) != minute(&self.base.updated_at);
         self.base.updated_at = at.to_string();
@@ -698,7 +772,32 @@ impl Overview {
             self.rows_at.remove(id);
             self.items_read.retain(|_, (project, _, _)| project != id);
         }
-        let fresh = later(&recorded.updated_at, &recorded.host_epoch, recorded.catalog_seq, &self.base, false);
+        let was_kept = self.kept;
+        let read_at = parse_time(&recorded.updated_at);
+        let other_run = !recorded.host_epoch.is_empty() && !self.base.host_epoch.is_empty() && recorded.host_epoch != self.base.host_epoch;
+        let fresh = std::mem::take(&mut self.sessions_kept) || later(&recorded.updated_at, &recorded.host_epoch, recorded.catalog_seq, &self.base, false);
+        if !was_kept && other_run && !fresh {
+            self.hold();
+        }
+        let settled = was_kept && (fresh || !other_run);
+        let restarted = settled && !self.kept_epoch.is_empty() && !recorded.host_epoch.is_empty() && recorded.host_epoch != self.kept_epoch;
+        if settled {
+            self.kept = false;
+            self.stale |= !self.said.is_empty();
+            self.said.clear();
+            let (read, named) = (std::mem::take(&mut self.read_while_kept), std::mem::take(&mut self.named_while_kept));
+            if restarted {
+                for project in read {
+                    self.rows_at.remove(&project);
+                }
+                for id in named {
+                    self.actor_at.remove(&id);
+                }
+            }
+        }
+        if !self.kept {
+            self.overview_at = read_at.or(self.overview_at);
+        }
         if fresh {
             self.sessions = sessions;
         } else {
@@ -706,11 +805,15 @@ impl Overview {
             recorded.host_epoch = std::mem::take(&mut self.base.host_epoch);
             recorded.catalog_seq = self.base.catalog_seq;
         }
-        if recorded.activity_missing {
+        if recorded.activity_missing && !was_kept {
             keep_activity(&mut recorded.projects, &self.base.projects);
         }
         let mut steps = std::mem::take(&mut recorded.steps);
-        let actors = std::mem::replace(&mut recorded.actors, std::mem::take(&mut self.base.actors));
+        let mut carried = std::mem::take(&mut self.base.actors);
+        if settled {
+            carried.retain(|id, _| self.actor_at.contains_key(id));
+        }
+        let actors = std::mem::replace(&mut recorded.actors, carried);
         let old = std::mem::replace(&mut self.base, recorded);
         self.rekey();
         if fresh {
@@ -722,7 +825,21 @@ impl Overview {
         self.covered = ledgers.keys().cloned().chain(held).chain(opened).collect();
         for (key, (read_at, result)) in ledgers {
             let own = steps.remove(&key).unwrap_or_default();
-            self.apply(key, read_at, result.map(|rows| (rows, own)));
+            if self.kept {
+                self.rows_at.remove(&key);
+            }
+            self.apply(key.clone(), read_at, result.map(|rows| (rows, own)));
+            if self.kept {
+                self.rows_at.remove(&key);
+            }
+        }
+        if settled {
+            let kept: Vec<String> = self.ledgers.keys().filter(|k| !self.rows_at.contains_key(*k)).cloned().collect();
+            for k in kept {
+                self.ledgers.remove(&k);
+                self.steps.remove(&k);
+                self.covered.remove(&k);
+            }
         }
         let listed: HashSet<&str> = self.base.projects.iter().filter(|p| !p.archived).map(|p| p.id.as_str()).collect();
         self.ledgers.retain(|k, _| listed.contains(k.as_str()));
@@ -791,7 +908,13 @@ impl Overview {
             self.covered.insert(project.to_string());
         }
         let mut actors = false;
+        if self.kept && result.is_ok() {
+            self.read_while_kept.insert(project.to_string());
+        }
         let rows = result.map(|l| {
+            if self.kept {
+                self.named_while_kept.extend(l.actors.keys().cloned());
+            }
             actors = self.take_actors(l.actors_at, l.actors);
             (l.rows, l.steps)
         });
@@ -875,6 +998,10 @@ impl Overview {
         self.expected.iter().map(|e| e.at + EXPECT_HOLD).min()
     }
 
+    pub fn transcript_read(&mut self, session: &str) {
+        self.stale |= self.said.remove(session).is_some();
+    }
+
     pub fn take_tail(&mut self, session: &str, last_active: String, result: Result<Tail, String>, at: Option<tails::Resume>) {
         if let Some(at) = at {
             self.tails.hold(session, at);
@@ -882,12 +1009,22 @@ impl Overview {
         self.stale |= self.tails.take(session, last_active, result);
     }
 
-    pub fn world(&mut self, panes: &[(&str, &[Item])]) -> World {
-        self.stale = false;
+    fn used_panes<'a>(&self, panes: &'a [(&'a str, &'a [Item], Option<u64>)]) -> Vec<(&'a str, &'a [Item])> {
+        let held: HashMap<&str, u64> = self.tails.held().map(|(id, tail)| (id.as_str(), tail.seq)).collect();
+        panes
+            .iter()
+            .filter(|(id, items, read_to)| match read_to {
+                Some(seq) => held.get(id).is_none_or(|tail| seq >= tail),
+                None => !items.is_empty() && !held.contains_key(id) && !self.transcripts.contains_key(*id),
+            })
+            .map(|(id, items, _)| (*id, *items))
+            .collect()
+    }
+
+    fn shown_transcripts(&self, used: &[(&str, &[Item])]) -> (HashMap<String, Arc<[Item]>>, HashSet<String>) {
         let mut transcripts = self.transcripts.clone();
         let mut prompted_before = HashSet::new();
-        let panes_open: HashSet<&str> = panes.iter().filter(|(_, items)| !items.is_empty()).map(|(id, _)| *id).collect();
-        let panes = panes.iter().filter(|(_, items)| !items.is_empty()).map(|(id, items)| (id.to_string(), tails::trim(items)));
+        let panes = used.iter().map(|(id, items)| (id.to_string(), tails::trim(items)));
         for (id, tail) in self.tails.held().map(|(id, tail)| (id.clone(), tail.clone())).chain(panes) {
             if tail.prompted_before {
                 prompted_before.insert(id.clone());
@@ -896,6 +1033,17 @@ impl Overview {
             }
             transcripts.insert(id, tail.items);
         }
+        (transcripts, prompted_before)
+    }
+
+    pub fn world(&mut self, panes: &[(&str, &[Item], Option<u64>)]) -> World {
+        self.stale = false;
+        let used = self.used_panes(panes);
+        let panes_open: HashSet<&str> = used.iter().map(|(id, _)| *id).collect();
+        let (transcripts, prompted_before) = self.shown_transcripts(&used);
+        let read: HashSet<&String> = self.transcripts.keys().chain(self.tails.held().map(|(id, _)| id)).collect();
+        let open: HashSet<&str> = panes.iter().map(|(id, _, _)| *id).collect();
+        self.said.retain(|id, _| open.contains(id.as_str()) || !read.contains(id));
         let mut world = World::shared(Parts {
             updated_at: &self.base.updated_at,
             sessions: self.sessions.clone(),
@@ -910,6 +1058,7 @@ impl Overview {
             tile_order: self.base.tile_order.clone(),
         });
         let fetched = self.transcripts.keys().map(|id| (id, &self.transcripts_at));
+        world.said = self.said.clone();
         world.tail_read = fetched.chain(self.tails.read_at()).filter(|(id, _)| !panes_open.contains(id.as_str())).map(|(id, at)| (id.clone(), at.clone())).collect();
         for key in &self.failed {
             world.rows.insert(key.clone(), if self.ledgers.contains_key(key) { Rows::Stale } else { Rows::Unavailable });
@@ -919,4 +1068,14 @@ impl Overview {
         }
         world
     }
+}
+
+fn meter_row(m: &Value, name: &Value) -> Value {
+    let mut row = serde_json::Map::new();
+    for (key, value) in [("provider", &m["provider"]), ("label", &m["label"]), ("percent", &m["percent"]), ("resetsAt", &m["resetsAt"]), ("name", name), ("kind", &m["kind"]), ("scope", &m["scope"]), ("until", &m["until"]), ("aged", &m["aged"]), ("asOf", &m["asOf"])] {
+        if !value.is_null() {
+            row.insert(key.into(), value.clone());
+        }
+    }
+    Value::Object(row)
 }

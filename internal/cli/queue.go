@@ -138,10 +138,11 @@ func (a *App) cmdQueue(args []string) error {
 	if _, err := a.agentScope(ctx, scope); err != nil {
 		return err
 	}
-	source, err := a.sourceSessionID(ctx, "")
+	caller, err := a.sender(ctx, "")
 	if err != nil {
 		return err
 	}
+	source := caller.session
 	if remote != nil {
 		message, err := messageText(strings.Join(positional[1:], " "))
 		if err != nil {
@@ -150,7 +151,7 @@ func (a *App) cmdQueue(args []string) error {
 		if message == "" {
 			return fmt.Errorf("message is empty")
 		}
-		return a.queueRemote(ctx, remote, message, source)
+		return a.queueRemote(ctx, remote, message, caller)
 	}
 	if a.registry() == nil {
 		return fmt.Errorf("queue requires the registry")
@@ -172,7 +173,7 @@ func (a *App) cmdQueue(args []string) error {
 		return fmt.Errorf("message is empty")
 	}
 	warnQueuedWithoutDaemon(os.Stderr)
-	if _, _, err := a.registry().QueueDeliveryWithIntent(sess.ID, message, "", surface.SendOptions{BusyDelivery: string(deliverypolicy.Queue), SourceSessionID: source}); err != nil {
+	if _, _, err := a.registry().QueueDeliveryWithIntent(sess.ID, message, "", surface.SendOptions{BusyDelivery: string(deliverypolicy.Queue), SourceSessionID: source, Author: caller.author()}); err != nil {
 		return err
 	}
 	if waiting, err := a.registry().SessionWaiting(sess.ID); err == nil && waiting != nil {
@@ -196,7 +197,7 @@ func (a *App) filterQueueRows(ctx context.Context, rows []registry.QueueRow, tar
 	mineID := ""
 	if mine {
 		var err error
-		mineID, err = a.callerOrCLI(ctx, "")
+		mineID, err = a.callerID(ctx, "")
 		if err != nil {
 			return nil, err
 		}
@@ -220,7 +221,7 @@ func (a *App) filterQueueRows(ctx context.Context, rows []registry.QueueRow, tar
 		if targetID != "" && row.SessionID != targetID {
 			continue
 		}
-		if mineID != "" && row.SessionID != mineID && row.SourceSessionID != mineID {
+		if mineID != "" && row.SessionID != mineID && (surface.SendOptions{SourceSessionID: row.SourceSessionID, Author: row.Author}).Sender() != mineID {
 			continue
 		}
 		filtered = append(filtered, row)

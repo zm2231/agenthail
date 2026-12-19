@@ -45,10 +45,12 @@ func (d *Daemon) ledgerWriteRoute(next http.HandlerFunc) http.HandlerFunc {
 			writeLedgerError(w, err)
 			return
 		}
-		if err := d.refuseLeadOnly(r.URL.Path, body); err != nil {
+		if body, err = d.stampLeadWrite(r.URL.Path, body); err != nil {
 			writeAPIError(w, http.StatusForbidden, "forbidden", err.Error())
 			return
 		}
+		person, _ := r.Context().Value(personLedgerWriteKey{}).(bool)
+		body = stampPersonWrite(r.URL.Path, body, person)
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		var head struct {
 			ProjectKey string `json:"projectKey"`

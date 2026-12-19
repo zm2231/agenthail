@@ -712,6 +712,18 @@ func (d *Daemon) lifecycle(method string, params map[string]any, result map[stri
 		d.writeRollout(d.threads[id])
 		d.loaded[id] = true
 		return map[string]any{"cwd": cwd, "thread": d.threadJSON(d.threads[id], false)}
+	case "thread/fork":
+		source := d.threads[threadID]
+		if source == nil {
+			return rpcError("thread not found: " + threadID)
+		}
+		d.next++
+		id := fmt.Sprintf("019f004a-0000-7000-8000-%012d", d.next)
+		d.threads[id] = &Thread{ID: id, Cwd: source.Cwd, Originator: "agenthail", Model: source.Model, Effort: source.Effort, Mode: source.Mode}
+		d.order = append(d.order, id)
+		d.writeRollout(d.threads[id])
+		d.loaded[id] = true
+		return map[string]any{"cwd": source.Cwd, "thread": d.threadJSON(d.threads[id], false)}
 	case "thread/resume":
 		thread := d.threads[threadID]
 		if thread == nil {
@@ -784,6 +796,19 @@ func (d *Daemon) lifecycle(method string, params map[string]any, result map[stri
 			turns = append(turns, turnJSON(thread.Turns[index], d.loaded[threadID]))
 		}
 		return map[string]any{"data": turns}
+	case "thread/items/list":
+		data := []any{}
+		if thread := d.threads[threadID]; thread != nil {
+			turnID, _ := params["turnId"].(string)
+			for _, turn := range thread.Turns {
+				if turnID == "" || turn.ID == turnID {
+					for _, item := range turnJSON(turn, d.loaded[threadID])["items"].([]any) {
+						data = append(data, map[string]any{"item": item})
+					}
+				}
+			}
+		}
+		return map[string]any{"data": data}
 	case "turn/start":
 		thread := d.threads[threadID]
 		if thread == nil || !d.loaded[threadID] {

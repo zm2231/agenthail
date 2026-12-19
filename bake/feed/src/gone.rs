@@ -116,7 +116,7 @@ impl Detail {
             Err((503, code)) if code == "host_unreachable" => Detail::Unreachable,
             Err((404, _)) => Detail::Missing,
             Err((0, message)) => Detail::Failed(message),
-            Err((code, name)) if name.is_empty() => Detail::Failed(format!("status code {code}")),
+            Err((code, name)) if name.is_empty() => Detail::Failed(crate::catalog::status_words(code)),
             Err((_, name)) => Detail::Failed(name),
         }
     }
@@ -131,7 +131,7 @@ impl Detail {
     fn exchanges(&self) -> Vec<Exchange> {
         let Detail::Found(v) = self else { return Vec::new() };
         let text = |e: &Value, k: &str| e[k].as_str().unwrap_or_default().trim().to_string();
-        v["exchanges"].as_array().into_iter().flatten().map(|e| Exchange { from: sender(&text(e, "origin"), &text(e, "sender")), user: text(e, "user"), assistant: text(e, "assistant") }).filter(|e| !e.user.is_empty() || !e.assistant.is_empty()).collect()
+        v["exchanges"].as_array().into_iter().flatten().map(|e| Exchange { from: sender(&text(e, "origin"), &text(e, "sender")), user: Some(text(e, "shown")).filter(|s| !s.is_empty()).unwrap_or_else(|| text(e, "user")), assistant: text(e, "assistant") }).filter(|e| !e.user.is_empty() || !e.assistant.is_empty()).collect()
     }
 
     fn history(&self) -> History {
@@ -430,6 +430,8 @@ mod tests {
         let g = classify("s1", &d, Listing::Absent, None).unwrap();
         assert_eq!(g.exchanges, vec![Exchange { from: "You".into(), user: "Speed it up".into(), assistant: "Done, twice as fast".into() }]);
         assert!(classify("s1", &Detail::Unreachable, Listing::Absent, None).unwrap().exchanges.is_empty());
+        let told = Detail::Found(json!({"session": {"id": "s1"}, "exchanges": [{"user": "@w is waiting on you: pick a name\nAnswer it: agenthail_send {}", "shown": "@w is waiting on you: pick a name", "origin": "agenthail-notice", "assistant": "Answered."}]}));
+        assert_eq!(classify("s1", &told, Listing::Absent, None).unwrap().exchanges[0].user, "@w is waiting on you: pick a name", "a notice reads as its news");
     }
 
     #[test]
@@ -541,6 +543,6 @@ mod tests {
         assert_eq!(Detail::read(Err((503, "host_unreachable".into()))), Detail::Unreachable);
         assert_eq!(Detail::read(Err((404, "not_found".into()))), Detail::Missing);
         assert_eq!(Detail::read(Err((409, "host_mismatch".into()))), Detail::Failed("host_mismatch".into()));
-        assert_eq!(Detail::read(Err((500, String::new()))), Detail::Failed("status code 500".into()));
+        assert_eq!(Detail::read(Err((500, String::new()))), Detail::Failed("Agenthail hit a problem answering. Try again in a moment.".into()));
     }
 }

@@ -106,7 +106,7 @@ func (c *Codex) readCompletions(ctx context.Context, conn codexClient, threadID,
 		items, _ := entry["items"].([]any)
 		if len(items) == 0 || transcript.String(entry, "itemsView") != "full" {
 			var err error
-			items, err = c.completionItems(ctx, conn, threadID, turn.ID)
+			items, err = c.listThreadItems(ctx, conn, threadID, turn.ID)
 			if err != nil {
 				return surface.CompletionBatch{}, err
 			}
@@ -124,42 +124,4 @@ func (c *Codex) readCompletions(ctx context.Context, conn codexClient, threadID,
 		batch.Events = append(batch.Events, surface.Completion{ID: turn.ID, InputID: turn.ID, Text: answer.Text, User: turn.User, CompletedAt: codexUnixTime(entry["completedAt"])})
 	}
 	return batch, nil
-}
-
-func (c *Codex) completionItems(ctx context.Context, conn codexClient, threadID, turnID string) ([]any, error) {
-	var items []any
-	cursor := ""
-	seen := map[string]bool{}
-	for {
-		params := map[string]any{"threadId": threadID, "turnId": turnID, "limit": 100, "sortDirection": "asc"}
-		if cursor != "" {
-			params["cursor"] = cursor
-		}
-		response, err := conn.Request(ctx, "thread/items/list", params, codexAppServerWait)
-		if err != nil {
-			return nil, err
-		}
-		result, _ := response["result"].(map[string]any)
-		values, ok := result["data"].([]any)
-		if !ok {
-			return nil, fmt.Errorf("completion items missing data")
-		}
-		for _, value := range values {
-			entry, _ := value.(map[string]any)
-			if item, ok := entry["item"]; ok {
-				items = append(items, item)
-			} else {
-				items = append(items, value)
-			}
-		}
-		next := transcript.String(result, "nextCursor")
-		if next == "" {
-			return items, nil
-		}
-		if seen[next] {
-			return nil, fmt.Errorf("completion items repeated their cursor")
-		}
-		seen[next] = true
-		cursor = next
-	}
 }

@@ -21,7 +21,7 @@ fn sample() -> List {
             {
                 "id": "board", "label": "Board", "description": "Work at a glance", "state": "loaded",
                 "page": {"port": 48200, "entry": "index.html"},
-                "capabilities": ["ledger.read"], "pendingCapabilities": ["sessions.send"], "actions": ["refresh"],
+                "capabilities": ["read.all"], "pendingCapabilities": ["control.all"], "actions": ["refresh"],
                 "jobs": {"sync": {"lastError": "timed out"}}, "toolsNote": "Its tools are over the budget, so sessions don't see them."
             },
             {
@@ -47,12 +47,12 @@ fn every_page_and_mount_is_an_entry_in_hub_order() {
 
     let broken = &all[1];
     assert_eq!(broken.url, None);
-    assert_eq!(broken.unavailable.as_deref(), Some("extension.json: missing id"));
+    assert_eq!(broken.unavailable.as_deref(), Some("It can't load because its files have a mistake. Ask the session that built it to fix it."));
 
     let admin = &all[2];
     assert!(admin.awaits_approval);
     assert_eq!(admin.approval_session.as_deref(), Some("s-builder"));
-    assert_eq!(admin.unavailable.as_deref(), Some("Needs your OK to open."));
+    assert_eq!(admin.unavailable.as_deref(), Some("Waits for your OK to open."));
 
     let console = &all[3];
     assert_eq!(console.label, "Proxy console");
@@ -96,10 +96,11 @@ fn problems_name_what_failed_and_what_waits() {
     let list = sample();
     let board = list.extensions.iter().find(|e| e.id == "board").unwrap();
     let texts: Vec<(String, bool)> = problems(board).into_iter().map(|p| (p.text, p.failed)).collect();
-    assert_eq!(texts, [("Waits for your approval: sessions.send".to_string(), false), ("Its tools are over the budget, so sessions don't see them.".to_string(), false), ("Job sync failed: timed out".to_string(), true)]);
-    assert_eq!(status(board), ("loaded".to_string(), Tone::Failed));
+    assert_eq!(texts, [("Waits for your approval: Send to any session".to_string(), false), ("Sessions don't get its tools right now.".to_string(), false), ("Its last background run failed.".to_string(), true)]);
+    assert_eq!(status(board), Some(("Has a problem".to_string(), Tone::Failed)));
     let broken = list.extensions.iter().find(|e| e.id == "broken").unwrap();
-    assert_eq!(status(broken), ("invalid".to_string(), Tone::Failed));
+    assert_eq!(status(broken), Some(("Can't load".to_string(), Tone::Failed)));
+    assert_eq!(problems(broken).into_iter().map(|p| p.text).collect::<Vec<_>>(), ["It can't load because its files have a mistake. Ask the session that built it to fix it."]);
 }
 
 #[test]
@@ -115,7 +116,7 @@ fn a_stopped_host_is_reported() {
     let off: List = serde_json::from_value(json!({"host": "off", "extensions": []})).unwrap();
     assert_eq!(off.host_problem("forge").as_deref(), Some("Extensions are off on forge."));
     let down: List = serde_json::from_value(json!({"host": "unavailable", "hostError": "node exited", "extensions": []})).unwrap();
-    assert_eq!(down.host_problem("forge").as_deref(), Some("node exited"));
+    assert_eq!(down.host_problem("forge").as_deref(), Some("Extensions aren't running on forge right now."));
     assert_eq!(sample().host_problem("forge"), None);
 }
 
@@ -166,7 +167,7 @@ fn the_client_reads_lists_mints_a_web_session_and_posts_actions() {
 #[test]
 fn an_extension_grant_ask_is_answered_with_its_option_id() {
     let requests = r#"{"requests":[{"id":"ask-7","kind":"ask","tool":"","title":"Approve board","optionsOnly":true,
-        "questions":[{"question":"Approve extension board? It gets sessions.send","header":"","multiSelect":false,
+        "questions":[{"question":"Approve Board? It asks to send to any session.","header":"","multiSelect":false,
         "options":[{"id":"approve","label":"Approve","description":"Grant what board/extension.json declares now"},{"id":"decline","label":"Decline","description":""}],
         "suggested":1}],"createdAt":"2026-11-26T10:00:00Z"}]}"#;
     let (client, rx) = daemon(replies(&[(200, requests), (200, r#"{"ok":true,"result":{"requestId":"ask-7","outcome":"approved"}}"#)]));
@@ -253,4 +254,33 @@ fn a_page_cookie_is_marked_secure_only_for_an_https_page() {
     let undated = page_cookie(&WebSession { expires_at: "soon".into(), ..session.clone() }, "http://[::1]:48100/").unwrap();
     assert_eq!((undated.domain(), undated.expires()), (Some("::1"), None));
     assert!(page_cookie(&session, "nope").is_none());
+}
+
+#[test]
+fn a_card_speaks_of_what_an_extension_may_do_not_its_keys() {
+    assert_eq!(capability_words("read.all"), "Read every session and its events");
+    assert_eq!(capability_words("tools"), "Offer tools to agents");
+    assert_eq!(capability_words("tools.extra"), "Tools extra");
+    let list = sample();
+    let mut running = list.extensions.iter().find(|e| e.id == "broken").unwrap().clone();
+    running.state = "loaded".into();
+    running.error.clear();
+    running.page = None;
+    running.mounts.clear();
+    running.jobs.clear();
+    running.pending_capabilities.clear();
+    running.last_event_error.clear();
+    assert_eq!(status(&running), None, "a running extension needs no status word");
+    running.state = "not loaded".into();
+    assert_eq!(status(&running), Some(("Not running".to_string(), Tone::Quiet)));
+}
+
+#[test]
+fn an_extension_without_a_label_is_named_in_words() {
+    let mut ext = sample().extensions.into_iter().find(|e| e.id == "broken").unwrap();
+    ext.id = "build-watch".into();
+    ext.label = "build-watch".into();
+    assert_eq!(ext.name(), "Build watch");
+    ext.label = "Forge".into();
+    assert_eq!(ext.name(), "Forge");
 }

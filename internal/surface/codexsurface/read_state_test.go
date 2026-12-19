@@ -158,8 +158,18 @@ func TestCodexOpeningAConversationTheDaemonHoldsCostsTwoRequestsAndLeavesItThere
 	if sent := fmt.Sprint(daemon.Methods()[before:]); sent != "[initialize thread/loaded/list thread/readState/update]" {
 		t.Fatalf("opening a conversation the daemon holds sent %s to the daemon", sent)
 	}
-	if sent := fmt.Sprint(desktop.Methods()); sent != "[thread/loaded/list]" {
+	if sent := fmt.Sprint(desktop.Methods()); sent != "[server/diagnostics thread/loaded/list]" {
 		t.Fatalf("opening a conversation the daemon holds sent %s to Desktop", sent)
+	}
+	desktopBefore, daemonBefore := len(desktop.Methods()), len(daemon.Methods())
+	if _, err := codex.OpenRead(context.Background(), &session, "", false); err != nil {
+		t.Fatal(err)
+	}
+	if sent := fmt.Sprint(desktop.Methods()[desktopBefore:]); sent != "[thread/loaded/list]" {
+		t.Fatalf("opening it again sent %s to Desktop; whether Desktop shares the daemon is asked once", sent)
+	}
+	if sent := fmt.Sprint(daemon.Methods()[daemonBefore:]); sent != "[initialize thread/loaded/list]" {
+		t.Fatalf("opening it again sent %s to the daemon", sent)
 	}
 }
 

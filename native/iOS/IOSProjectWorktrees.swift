@@ -14,10 +14,10 @@ extension AgenthailIOSModel {
             do {
                 let rows = try await host.api.projectWorktrees(project.state.id)
                 listing.rows += rows.map { HostCatalog.merge($0, servedBy: host.id, ownerName: { names[$0] }, reachable: true).row }
-            } catch {
+            } catch where !error.isCancellation {
                 let message = AgenthailAPIError.userMessage(error)
                 failures.append(hosts.count > 1 ? "\(host.name): \(message)" : message)
-            }
+            } catch {}
         }
         if !failures.isEmpty { listing.failure = ProjectWorktrees.loadFailure(failures.joined(separator: "\n")) }
         return listing

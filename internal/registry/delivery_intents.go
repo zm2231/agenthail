@@ -278,7 +278,7 @@ func (r *Registry) DeliveryIntent(id int64) (*DeliveryIntent, error) {
 // belongs to, or "" when it has none.
 func (r *Registry) DeliveryIntentUUIDForQueue(queueID int64) (string, error) {
 	var id string
-	err := r.db.QueryRow(`SELECT uuid FROM delivery_intents WHERE queue_id=? ORDER BY id DESC LIMIT 1`, queueID).Scan(&id)
+	err := r.db.QueryRow(intentUUIDForQueue, queueID).Scan(&id)
 	if err == sql.ErrNoRows {
 		return "", nil
 	}
@@ -423,7 +423,7 @@ func insertQueuedDeliveryIntent(tx *sql.Tx, senderSessionID, targetSessionID, me
 
 func queuedDeliveryIntentID(q deliveryIntentQuerier, queueID int64) (int64, error) {
 	var id int64
-	err := q.QueryRow(`SELECT id FROM delivery_intents WHERE queue_id=?`, queueID).Scan(&id)
+	err := q.QueryRow(queuedIntentID, queueID).Scan(&id)
 	if err == sql.ErrNoRows {
 		return 0, nil
 	}
@@ -431,7 +431,7 @@ func queuedDeliveryIntentID(q deliveryIntentQuerier, queueID int64) (int64, erro
 }
 
 func markQueuedDeliveryIntent(tx *sql.Tx, queueID int64, status DeliveryIntentStatus, evidence surface.DeliveryEvidence, providerKey string) error {
-	_, err := tx.Exec(`UPDATE delivery_intents SET status=?1,evidence=?2,provider_key=CASE WHEN ?3!='' THEN ?3 ELSE provider_key END,accepted_at_ms=CASE WHEN ?1=?6 THEN `+sqlNowMillis+` ELSE accepted_at_ms END,updated_at=datetime('now') WHERE queue_id=?4 AND status IN (?5,?7)`, status, evidence, providerKey, queueID, DeliveryIntentQueued, DeliveryIntentSent, DeliveryIntentUnknown)
+	_, err := tx.Exec(markQueuedIntent, status, evidence, providerKey, queueID, DeliveryIntentQueued, DeliveryIntentSent, DeliveryIntentUnknown)
 	return err
 }
 
@@ -487,10 +487,10 @@ func (r *Registry) DeleteFailedDelivery(id int64) error {
 		return err
 	}
 	defer tx.Rollback()
-	var targetSessionID, message string
+	var targetSessionID, message, sender string
 	var queueID int64
 	var deletable bool
-	if err := tx.QueryRow(`SELECT di.target_session_id,di.message,di.queue_id,(`+deletableFailure+`) FROM delivery_intents di WHERE di.id=?`, id).Scan(&targetSessionID, &message, &queueID, &deletable); err != nil {
+	if err := tx.QueryRow(`SELECT di.target_session_id,di.message,di.queue_id,COALESCE(di.sender_session_id,''),(`+deletableFailure+`) FROM delivery_intents di WHERE di.id=?`, id).Scan(&targetSessionID, &message, &queueID, &sender, &deletable); err != nil {
 		return err
 	}
 	if !deletable {
@@ -512,7 +512,7 @@ func (r *Registry) DeleteFailedDelivery(id int64) error {
 		return err
 	}
 	if canceled {
-		_ = r.RecordHistory(HistoryEntry{Kind: "canceled", SessionID: targetSessionID, QueueID: queueID, Message: message, Result: "deleted after it failed"})
+		_ = r.RecordHistory(HistoryEntry{Kind: "canceled", SessionID: targetSessionID, SourceSessionID: sender, QueueID: queueID, Message: message, Result: "deleted after it failed"})
 	}
 	return nil
 }
@@ -541,7 +541,7 @@ func (r *Registry) RecordDeliveryFailure(id int64, failure string) (bool, error)
 }
 
 func retryQueuedDeliveryIntent(tx *sql.Tx, queueID int64) error {
-	_, err := tx.Exec(`UPDATE delivery_intents SET status=?,evidence=?,failure='',retries=retries+1,updated_at=datetime('now') WHERE queue_id=? AND status IN (?,?)`, DeliveryIntentQueued, surface.EvidenceQueued, queueID, DeliveryIntentFailed, DeliveryIntentUnknown)
+	_, err := tx.Exec(retryQueuedIntent, DeliveryIntentQueued, surface.EvidenceQueued, queueID, DeliveryIntentFailed, DeliveryIntentUnknown)
 	return err
 }
 
@@ -552,4 +552,13 @@ func finishQueuedDeliveryIntent(tx *sql.Tx, queueID int64, failure string) error
 	}
 	_, err = failDeliveryIntent(tx, id, failure)
 	return err
+}
+
+// DeliveredFromSince is whether sender's own message, not one a relay forwarded,
+// reached target at or after since.
+func (r *Registry) DeliveredFromSince(sender, target string, since time.Time) (bool, error) {
+	var found bool
+	err := r.read.QueryRow(`SELECT EXISTS(SELECT 1 FROM delivery_intents WHERE sender_session_id=? AND target_session_id=? AND relayed=0 AND status IN (?,?) AND updated_at>=?)`,
+		sender, target, DeliveryIntentSent, DeliveryIntentDelivered, since.UTC().Format(time.DateTime)).Scan(&found)
+	return found, err
 }

@@ -9,9 +9,6 @@ import (
 	"github.com/zm2231/agenthail/internal/surface"
 )
 
-// selectTarget routes voice to a session, or back to the orchestrator for an
-// empty request. A transfer moves the connected call; it returns the target's
-// name. The caller holds s.op.
 // targetChange is who moves voice to a target and when.
 type targetChange int
 
@@ -25,6 +22,9 @@ const (
 	transferBySpeech
 )
 
+// selectTarget routes voice to a session, or back to the orchestrator for an
+// empty request. A transfer moves the connected call; it returns the name the
+// person knows the target by. The caller holds s.op.
 func (s *Service) selectTarget(ctx context.Context, requested string, change targetChange) (string, error) {
 	transfer, spoken := change != selectForCall, change == transferBySpeech
 	s.mu.Lock()
@@ -81,12 +81,17 @@ func (s *Service) selectTarget(ctx context.Context, requested string, change tar
 	var briefInfo *BriefInfo
 	var outcomes map[string]TurnOutcome
 	if transfer {
-		text := "Voice has returned to the Agenthail orchestrator. Resume the normal Agenthail operations workflow and respond directly to the user."
+		text := returnedText
 		if target != nil {
-			text = "Voice has transferred to the selected Agenthail session. Do not do the work yourself. The host will deliver completed user requests to that session and provide its correlated updates as developer messages. Speak those supplied updates concisely."
+			text = "Voice has transferred to the selected Agenthail session. From now on, these rules replace your earlier ones:\n\n" + deliverRules + "\n\n" + sessionVoice
 			var brief string
 			if brief, briefInfo, outcomes = s.briefFor(callCtx, briefer, target.Session); brief != "" {
 				text += "\n\n" + brief
+			}
+		}
+		if target != nil {
+			if err := s.tellOperator(callCtx, &session); err != nil {
+				return "", fmt.Errorf("tell the orchestrator this call is bound to a session: %w", err)
 			}
 		}
 		if err := s.provider.Request(callCtx, &session, "thread/realtime/appendText", map[string]any{"threadId": session.ID, "text": text, "role": "developer"}); err != nil {
@@ -107,26 +112,32 @@ func (s *Service) selectTarget(ctx context.Context, requested string, change tar
 	}
 	v.AudioProvider = "openai-realtime-via-codex"
 	if target == nil {
-		v.Target, v.CodingProvider, v.Brief = nil, "", nil
-		v.Message = "Voice is with the Agenthail orchestrator."
+		if transfer {
+			s.routeMoved(nil)
+		}
+		v.Target, v.TargetLabel, v.CodingProvider, v.Brief = nil, "", "", nil
+		s.inform("Voice is with the Agenthail orchestrator.")
 		s.stopFollowing()
 		if transfer {
 			s.reported(nil, nil)
 		}
 		return "", s.commit()
 	}
-	v.Target = target.Session
+	if transfer {
+		s.routeMoved(target)
+	}
+	v.Target, v.TargetLabel = target.Session, target.label()
 	if transfer {
 		v.Brief = briefInfo
 		s.followTarget(target.Session, s.reported(target.Session, outcomes))
 	}
 	v.CodingProvider = string(target.Adapter.Name())
 	if transfer {
-		v.Message = "Voice transferred to " + target.Session.Name + "."
+		s.inform("Voice transferred to " + target.label() + ".")
 	} else {
-		v.Message = "Selected " + target.Session.Name + " for this voice call."
+		s.inform("Selected " + target.label() + " for this voice call.")
 	}
-	return target.Session.Name, s.commit()
+	return target.label(), s.commit()
 }
 
 func (s *Service) interruptTarget(ctx context.Context, a Action) error {
@@ -135,6 +146,14 @@ func (s *Service) interruptTarget(ctx context.Context, a Action) error {
 	if a.AttemptID != v.AttemptID || v.Phase != "connected" || v.Target == nil || s.target == nil {
 		s.unlock()
 		return errors.New("select a connected target call before interrupting it")
+	}
+	if a.TargetID == "" {
+		s.unlock()
+		return errors.New("name the session to stop")
+	}
+	if a.TargetID != v.Target.ID || a.RouteMove == nil || *a.RouteMove != v.RouteMove {
+		s.unlock()
+		return errors.New("the call moved to another session; choose Stop selected session again")
 	}
 	targetID, sessionID := v.Target.ID, v.Session.ID
 	callCtx, cancel := s.callContext(ctx)
@@ -176,7 +195,34 @@ func (s *Service) interruptTarget(ctx context.Context, a Action) error {
 		s.unlock()
 		return nil
 	}
-	v.Message = "Interrupt requested for " + target.Session.Name + " turn " + observation.ActiveTurnID + "."
-	v.Events = append(v.Events, Event{Method: "voice/target/interrupt", Params: map[string]any{"targetId": target.Session.ID, "turnId": observation.ActiveTurnID}})
+	s.inform("Interrupt requested for " + target.label() + " turn " + observation.ActiveTurnID + ".")
+	s.record(Event{Method: "voice/target/interrupt", Params: map[string]any{"targetId": target.Session.ID, "turnId": observation.ActiveTurnID}})
 	return s.commit()
+}
+
+// The caller holds s.mu.
+func (s *Service) routeMoved(to *Target) {
+	v := &s.state.State
+	from := v.Target
+	if from == nil && to == nil || from != nil && to != nil && from.ID == to.Session.ID {
+		return
+	}
+	s.keepHeard()
+	v.RouteMove++
+	params := map[string]any{"move": v.RouteMove}
+	if from != nil {
+		params["fromId"], params["fromName"], params["fromLabel"] = from.ID, from.Name, v.TargetLabel
+	}
+	if to != nil {
+		params["targetId"], params["targetName"], params["targetLabel"] = to.Session.ID, to.Session.Name, to.label()
+	}
+	s.appendEvent(Event{Method: "voice/target/changed", Params: params})
+}
+
+// tellOperator gives the operator thread its rule for delegations Agenthail
+// delivers. It is given again whenever a call becomes session-bound, since an
+// operator created before the rule, or one that compacted, may lack it.
+func (s *Service) tellOperator(ctx context.Context, session *surface.Session) error {
+	item := map[string]any{"type": "message", "role": "developer", "content": []map[string]any{{"type": "input_text", "text": operatorDeliver}}}
+	return s.provider.Request(ctx, session, "thread/inject_items", map[string]any{"threadId": session.ID, "items": []map[string]any{item}})
 }

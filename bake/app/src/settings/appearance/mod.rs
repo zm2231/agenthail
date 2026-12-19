@@ -64,7 +64,7 @@ fn spawn(s: &mut Prefs, job: impl FnOnce(&Client) -> Got + Send + 'static) -> bo
 fn history(s: &mut Prefs) {
     s.appearance.history_asked += 1;
     let asked = s.appearance.history_asked;
-    spawn(s, move |c| Got::History(asked, c.ui_log(50)));
+    spawn(s, move |c| Got::History(asked, c.ui_log(fl::LOG)));
 }
 
 pub fn opened(s: &mut Prefs) {
@@ -95,6 +95,10 @@ pub fn changed(s: &mut Prefs) {
 pub fn scope(s: &Prefs) -> Scope {
     let device = crate::look::device();
     if s.appearance.here && !device.is_empty() { Scope::ThisComputer(device) } else { Scope::Everywhere }
+}
+
+pub fn history_settled(s: &Prefs) -> bool {
+    s.appearance.history_shown >= s.appearance.history_asked
 }
 
 pub fn writing(s: &Prefs) -> bool {
@@ -259,7 +263,9 @@ pub fn take(s: &mut Prefs, got: Got) {
                     }
                     crate::look::take_view(ticket, view);
                 }
-                Err(f) => s.appearance.error = Some(f),
+                Err(f) => {
+                    s.appearance.error = Some(f);
+                }
             }
             history(s);
         }

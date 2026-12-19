@@ -149,3 +149,152 @@ fn a_session_moved_away_and_home_keeps_its_tab_whatever_the_tab_count() {
         assert_eq!(feed::composer::current(&rt.state.rekeyed, "hb::a"), "a", "{:?}", rt.state.rekeyed);
     }
 }
+
+fn on_screen(rt: &Runtime<App>, text: &str) -> bool {
+    rt.elements().into_iter().filter(|e| !e.exiting).any(|e| e.text.as_deref().is_some_and(|t| t.contains(text)))
+}
+
+fn items(json: serde_json::Value) -> Vec<feed::Item> {
+    serde_json::from_value(json).unwrap()
+}
+
+fn earlier() -> Vec<feed::Item> {
+    items(serde_json::json!([{"id": "u1", "kind": "message", "role": "user", "text": "Remember the word HERON-ONE."}, {"id": "a1", "kind": "message", "role": "assistant", "text": "Noted."}]))
+}
+
+fn showing(rt: &mut Runtime<App>, id: &str) {
+    rt.update(|s, _| {
+        crate::over::open_session(s, id);
+        let mut counter = s.counter;
+        let pane = s.panes.get_mut(id).unwrap();
+        pane.transcript.prepend(earlier());
+        pane.rebuild(&mut counter);
+        s.counter = counter;
+    });
+    rt.frame(DT);
+}
+
+fn hop(rt: &mut Runtime<App>, from: &str, to: &str, seq: u64) {
+    deliver(rt, vec![Bg::Removed(vec![Removal { id: from.into(), unlisted: false, rekeyed_to: Some(to.into()) }]), snapshot(seq, sessions(&[to]), None)]);
+}
+
+fn answer(rt: &mut Runtime<App>, id: &str, items: Vec<feed::Item>) {
+    let generation = rt.state.panes[id].generation;
+    deliver(rt, vec![Bg::Older(id.into(), generation, Ok(feed::history::Older { items, next: 0, anchored: true }))]);
+    rt.frame(DT);
+}
+
+#[test]
+fn a_moved_session_keeps_its_conversation_on_screen_until_the_new_computer_answers() {
+    if !isolated("tab_move::a_moved_session_keeps_its_conversation_on_screen_until_the_new_computer_answers") {
+        return;
+    }
+    for (copy, kept) in [(earlier(), true), (Vec::new(), false)] {
+        let dir = Dir::new("tab-move-held");
+        let mut rt = runtime(app(sessions(&["a"]), &dir), (1440.0, 900.0));
+        showing(&mut rt, "a");
+        assert!(on_screen(&rt, "HERON-ONE") && rt.find("edit-u1").is_some());
+        hop(&mut rt, "a", "hb::a", 2);
+        assert_eq!(rt.state.selected.as_deref(), Some("hb::a"));
+        assert!(on_screen(&rt, "HERON-ONE"), "the conversation stays on screen while the new computer's copy loads");
+        assert!(rt.find("edit-u1").is_none(), "a message held from the old computer can't be edited and resent without its images");
+        let pane = &rt.state.panes["hb::a"];
+        assert_eq!((pane.transcript.items().len(), pane.reload), (0, 2), "nothing is read from the old computer's copy, and as much history is asked for again");
+        answer(&mut rt, "hb::a", copy);
+        assert_eq!(on_screen(&rt, "HERON-ONE"), kept, "what shows is the new computer's copy");
+        assert_eq!(rt.find("edit-u1").is_some(), kept);
+        assert_eq!(rt.state.panes["hb::a"].earlier.note, None);
+    }
+}
+
+#[test]
+fn a_session_moved_twice_before_either_computer_answers_keeps_its_conversation_and_asks_again() {
+    if !isolated("tab_move::a_session_moved_twice_before_either_computer_answers_keeps_its_conversation_and_asks_again") {
+        return;
+    }
+    let dir = Dir::new("tab-move-twice");
+    let mut rt = runtime(app(sessions(&["a"]), &dir), (1440.0, 900.0));
+    showing(&mut rt, "a");
+    hop(&mut rt, "a", "hb::a", 2);
+    hop(&mut rt, "hb::a", "hc::a", 3);
+    assert_eq!(rt.state.selected.as_deref(), Some("hc::a"));
+    assert!(on_screen(&rt, "HERON-ONE"));
+    let pane = &rt.state.panes["hc::a"];
+    assert!(pane.held && pane.reload == 2, "held={} reload={}", pane.held, pane.reload);
+    rt.update(|s, _| crate::history::caught_up(s, "hc::a"));
+    assert!(rt.state.panes["hc::a"].held, "still held until history comes back");
+    answer(&mut rt, "hc::a", earlier());
+    assert!(on_screen(&rt, "HERON-ONE") && !rt.state.panes["hc::a"].held);
+}
+
+#[test]
+fn a_live_batch_before_the_first_history_page_does_not_blank_the_held_conversation() {
+    if !isolated("tab_move::a_live_batch_before_the_first_history_page_does_not_blank_the_held_conversation") {
+        return;
+    }
+    let dir = Dir::new("tab-move-batch");
+    let mut rt = runtime(app(sessions(&["a"]), &dir), (1440.0, 900.0));
+    showing(&mut rt, "a");
+    hop(&mut rt, "a", "hb::a", 2);
+    let (stream, live) = crate::wake::channel();
+    rt.update(|s, _| s.panes.get_mut("hb::a").unwrap().live = Some(live));
+    let latest = items(serde_json::json!([{"id": "u2", "kind": "message", "role": "user", "text": "Next note HERON-TWO."}]));
+    stream.send(feed::source::Message::Batch(feed::source::Batch { seq: 1, events: latest.into_iter().map(feed::wire::Event::Upsert).collect() })).unwrap();
+    rt.frame(DT);
+    rt.frame(DT);
+    assert!(rt.state.panes["hb::a"].transcript.items().iter().any(|i| i.id == "u2"), "the batch arrived");
+    assert!(on_screen(&rt, "HERON-ONE"), "a batch of only recent items doesn't replace the held conversation");
+    answer(&mut rt, "hb::a", earlier());
+    assert!(on_screen(&rt, "HERON-ONE") && on_screen(&rt, "HERON-TWO"), "once history is back both show");
+}
+
+#[test]
+fn a_held_work_row_offers_show_all_only_once_the_new_computers_copy_is_in() {
+    if !isolated("tab_move::a_held_work_row_offers_show_all_only_once_the_new_computers_copy_is_in") {
+        return;
+    }
+    let worked = || {
+        let mut all = earlier();
+        all.extend(items(serde_json::json!([{"id": "r1", "kind": "reasoning", "text": "Thinking it over", "truncated": true, "bodyRef": "b1"}, {"id": "a2", "kind": "message", "role": "assistant", "text": "Done."}])));
+        all
+    };
+    let dir = Dir::new("tab-move-work");
+    let mut rt = runtime(app(sessions(&["a"]), &dir), (1440.0, 900.0));
+    rt.update(|s, _| {
+        crate::over::open_session(s, "a");
+        let mut counter = s.counter;
+        let pane = s.panes.get_mut("a").unwrap();
+        pane.transcript.prepend(worked());
+        pane.rebuild(&mut counter);
+        s.counter = counter;
+        let work: Vec<String> = pane.blocks.iter().filter(|b| matches!(b.kind, feed::Kind::Work(_))).map(|b| b.id.clone()).collect();
+        s.open.extend(work);
+        s.open.insert("entry:r1".into());
+    });
+    rt.frame(DT);
+    rt.frame(DT);
+    assert!(rt.find("full-r1").is_some(), "Show all is offered on the shown copy");
+    hop(&mut rt, "a", "hb::a", 2);
+    rt.frame(DT);
+    assert!(on_screen(&rt, "Thinking it over") && rt.find("full-r1").is_none(), "a held work row doesn't offer Show all for an item the new computer hasn't sent");
+    answer(&mut rt, "hb::a", worked());
+    assert!(rt.find("full-r1").is_some());
+}
+
+#[test]
+fn a_move_onto_a_pane_that_already_found_nothing_shows_the_new_computers_copy() {
+    if !isolated("tab_move::a_move_onto_a_pane_that_already_found_nothing_shows_the_new_computers_copy") {
+        return;
+    }
+    let dir = Dir::new("tab-move-empty-dest");
+    let mut rt = runtime(app(sessions(&["a", "hb::a"]), &dir), (1440.0, 900.0));
+    rt.update(|s, _| {
+        crate::load_pane(s, "hb::a");
+        let pane = s.panes.get_mut("hb::a").unwrap();
+        (pane.caught_up, pane.earlier.next) = (true, Some(0));
+    });
+    showing(&mut rt, "a");
+    hop(&mut rt, "a", "hb::a", 2);
+    assert_eq!(rt.state.selected.as_deref(), Some("hb::a"));
+    assert!(!rt.state.panes["hb::a"].held, "a pane that already read its history isn't held, since nothing would release it");
+}

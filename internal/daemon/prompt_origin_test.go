@@ -83,3 +83,29 @@ func TestAMovedCodexSessionKeepsWhatAgentsSentItElsewhereOutOfThePrompts(t *test
 		t.Fatalf("%d %s", code, raw)
 	}
 }
+
+func TestACodexJournalReadAgainFromAMovedTranscriptKeepsWhatAgentsSentOutOfThePrompts(t *testing.T) {
+	d, r, fake, lead, worker := daemonFixture(t)
+	if err := r.RecordMessageSender("brief", lead.ID); err != nil {
+		t.Fatal(err)
+	}
+	since, err := r.MessageSendersSince(worker.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stamp := func(offset time.Duration) string { return since.Add(offset).Format(time.RFC3339Nano) }
+	source := journalSource(d, worker, fake)
+	read := &surface.SessionReadResult{TranscriptIdentity: "moved", Items: []surface.TimelineItem{
+		{ID: "codex:message:old", Kind: "message", Role: "user", Text: "An old brief", Origin: surface.OriginPerson, Timestamp: stamp(-time.Hour)},
+		{ID: "codex:message:brief", Kind: "message", Role: "user", Text: "Fix the parser", MessageID: "brief", Timestamp: stamp(time.Minute)},
+		{ID: "codex:message:typed", Kind: "message", Role: "user", Text: "Also bump the version", Origin: surface.OriginPerson, Timestamp: stamp(2 * time.Minute)},
+	}}
+	if err := source.restartMovedJournal(read); err != nil {
+		t.Fatal(err)
+	}
+
+	code, body, raw := getPrompts(t, dashboardRouter(d), "sessionId="+worker.ID)
+	if code != http.StatusOK || promptTexts(body.Prompts) != "Also bump the version|An old brief" {
+		t.Fatalf("%d %s", code, raw)
+	}
+}

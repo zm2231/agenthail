@@ -1,0 +1,9 @@
+{
+  "label": "Linear",
+  "description": "Keeps the work of the projects you choose in step with a Linear team: links and imports issues, state both ways, comments and pull requests, for items marked shareable",
+  "capabilities": ["ledger"],
+  "mounts": [
+    {"name": "api", "label": "Linear API", "upstream": "https://api.linear.app", "keyScheme": "raw"}
+  ],
+  "app": {"label": "Linear", "icon": "arrow.triangle.2.circlepath"}
+}

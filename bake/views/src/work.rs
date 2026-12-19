@@ -6,7 +6,7 @@ use rune_kit::{Button, ButtonVariant, Kit, KitCx};
 use rune_theme_opencode::icons;
 
 use feed::derive::phase::{CHECK, SHIP, phase, shown_step, step_word};
-use feed::derive::proof::{Outcome, ProofCounts, Step, checks_line, shown};
+use feed::derive::proof::{Outcome, ProofCounts, Step, shown};
 use feed::derive::work::{commit, pr, unchecked};
 
 use crate::data::{plain, short_id};
@@ -83,11 +83,12 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &feed::derive::WorkKey, _layer: &mut
     links = links.child(Button::new("Open in px0").variant(ButtonVariant::Ghost).icon(&icons::ARROW_UP_RIGHT).on_press(|s: &mut App| crate::act(s, "Open in px0")).build(&k));
 
     let waiting = if phase == CHECK {
+        let label = if s.d.reviewed_by_you(w) { "Waiting on you".to_string() } else { format!("With {}", s.d.whose_move(w)) };
         let c = col()
             .w_full()
             .gap(14.0)
             .padding(20.0)
-            .child(row().gap(8.0).items_center().child(ui::pill(&icons::CHECKLIST, "Waiting on you", k.c.warning.icon)).child(text(format!("submitted {} ago", s.d.ago(&w.submitted_at()))).font(META).color(weak(&k))))
+            .child(row().gap(8.0).items_center().child(ui::pill(&icons::CHECKLIST, &label, k.c.warning.icon)).child(text(format!("submitted {} ago", s.d.ago(&w.submitted_at()))).font(META).color(weak(&k))))
             .child(text("Does this revision do what was agreed?".to_string()).font(HEAD.lh(22.0)).color(strong(&k)))
             .child(
                 col()
@@ -115,12 +116,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &feed::derive::WorkKey, _layer: &mut
         ui::card(col().w_full().padding(16.0).gap(8.0).child(text(format!("{}'s move. Nothing waits on you yet.", s.d.whose_move(w))).font(BODY_MED).color(strong(&k))).child(links), &k)
     };
 
-    let first_result = w.timeline.iter().rev().find(|t| t.kind == "log" && t.log_type.as_deref() == Some("result")).and_then(|t| t.text.clone()).unwrap_or_default();
-    let brief_rows = [
-        ("What was asked", plain(w.acceptance.split(": ").next().unwrap_or(&w.acceptance))),
-        ("What was built", crate::data::clip_words(&plain(&first_result), 150)),
-        ("Before you approve", if w.submitted_at().is_empty() { format!("{} It hasn't been submitted yet.", checks_line(w)) } else { format!("{} {} raised after it was submitted.", checks_line(w), if unchecked.is_empty() { "Nothing was".to_string() } else { format!("{} thing{} {}", unchecked.len(), if unchecked.len() == 1 { "" } else { "s" }, if unchecked.len() == 1 { "was" } else { "were" }) }) }),
-    ];
+    let brief_rows = feed::derive::review_brief::rows(w);
     let mut brief = col().w_full().gap(2.0).padding(8.0);
     for (i, (t, b)) in brief_rows.iter().enumerate() {
         brief = brief.child(
@@ -164,7 +160,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &feed::derive::WorkKey, _layer: &mut
         .pt(22.0)
         .pb(48.0)
         .child(goal)
-        .children(shown_step(&w.phase, &w.state).is_some().then(|| ui::card(col().w_full().padding(18.0).child(ui::stepper(w, &s.d.whose_move(w), &k)), &k)))
+        .children(shown_step(&w.phase, &w.state).is_some().then(|| ui::card(col().w_full().padding(18.0).child(ui::stepper(w, None, &k)), &k)))
         .child(waiting)
         .child(brief)
         .child(proof)

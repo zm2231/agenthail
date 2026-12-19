@@ -30,10 +30,11 @@ const (
 type claudeHost struct {
 	client claudehost.Client
 	state  string
-	// fetch lets one listing ask the hosts at a time; mu guards the cache and
-	// is never held across a call to a host.
-	fetch      sync.Mutex
-	mu         sync.Mutex
+	// mu guards the cache and is never held across a call to a host.
+	mu sync.Mutex
+	// fetching is closed when the listing asking the hosts ends; nil while
+	// none does.
+	fetching   chan struct{}
 	ttl        time.Duration
 	listed     time.Time
 	forgotten  time.Time
@@ -104,21 +105,39 @@ func (c *Claude) HostChanged() {
 // names the processes it started. While any host does not answer, a process
 // last listed that still runs keeps its listing, since the silent host may be
 // the one running it.
+//
+// One listing asks the hosts at a time, on its own budget, since every caller
+// shares its answer: a caller waits for it only while its own context lasts,
+// then takes the listing last read.
 func (h *claudeHost) listing(ctx context.Context) map[string]int {
 	if h == nil {
 		return nil
 	}
-	h.fetch.Lock()
-	defer h.fetch.Unlock()
-	h.mu.Lock()
-	fresh := time.Since(h.listed) <= h.ttl
-	h.mu.Unlock()
-	if !fresh {
-		h.refresh(ctx)
-	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	for time.Since(h.listed) > h.ttl && ctx.Err() == nil {
+		done := h.fetching
+		if done == nil {
+			done = make(chan struct{})
+			h.fetching = done
+			go h.fetch(context.WithoutCancel(ctx), done)
+		}
+		h.mu.Unlock()
+		select {
+		case <-done:
+		case <-ctx.Done():
+		}
+		h.mu.Lock()
+	}
 	return maps.Clone(h.sessions)
+}
+
+func (h *claudeHost) fetch(ctx context.Context, done chan struct{}) {
+	h.refresh(ctx)
+	h.mu.Lock()
+	h.fetching = nil
+	h.mu.Unlock()
+	close(done)
 }
 
 func (h *claudeHost) refresh(ctx context.Context) {
@@ -304,8 +323,12 @@ func (c *Claude) sendHostTurn(ctx context.Context, sess *surface.Session, messag
 }
 
 func (c *Claude) SendAgenthailTurn(ctx context.Context, sess *surface.Session, message string) (*surface.SendResult, error) {
-	if sess == nil || !claudeHosted(sess) {
-		return nil, surface.DeliveryUnavailable(errors.New("only a session the Claude host runs takes Agenthail's turn"))
+	if sess == nil || !claudeHosted(sess) && claudeProcessAlive(sess.PID) {
+		return nil, surface.DeliveryUnavailable(errors.New("only a session the Claude host runs or resumes takes Agenthail's turn"))
+	}
+	message = surface.LabelSender(ctx, message)
+	if _, command := surface.SlashCommandName(strings.TrimSpace(message)); command && surface.SourceSessionID(ctx) != surface.SystemSessionID {
+		return nil, surface.DeliveryTerminal(errors.New("only Agenthail runs a slash command in a hosted Claude session; another sender's text reaches it under the sender's label"), surface.DeliveryInvalidRequest)
 	}
 	if err := c.EnsureWritable(ctx, sess); err != nil {
 		return nil, err
@@ -314,12 +337,22 @@ func (c *Claude) SendAgenthailTurn(ctx context.Context, sess *surface.Session, m
 	if err != nil {
 		return nil, err
 	}
+	if !claudeHosted(sess) {
+		return nil, surface.DeliveryUnavailable(fmt.Errorf("%w: a running process outside the Claude host holds Claude conversation %s", surface.ErrRouteChanged, sess.ID))
+	}
 	result, err := c.sendHostTurn(ctx, sess, message, "", nil, false, true)
 	return way.notice(result), err
 }
 
 func (c *Claude) interruptHost(ctx context.Context, sess *surface.Session) error {
 	if err := c.host.client.Interrupt(ctx, sess.ID); err != nil {
+		if claudehost.IsCode(err, "idle") {
+			refused := &surface.NothingToStopError{}
+			if listed, err := c.host.client.Session(ctx, sess.ID); err == nil {
+				refused.Background = listedBackground(listed)
+			}
+			return refused
+		}
 		return claudeHostDeliveryError(err)
 	}
 	return nil

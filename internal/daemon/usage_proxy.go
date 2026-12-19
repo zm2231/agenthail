@@ -49,6 +49,9 @@ func (d *Daemon) proxyUsageSet(config proxyacct.Config, now time.Time) usage.Set
 	if reading.Err != nil {
 		set.ProxyProblem = string(proxyacct.ProblemOf(reading.Err))
 		set.Problem, set.Detail = usage.ProxyProblemText(config, reading.Err)
+		if proxyacct.ProblemOf(reading.Err) == proxyacct.KeyMissing {
+			set.Detail += " A paired host that has a key shows the accounts instead."
+		}
 		return set
 	}
 	set.AsOf = reading.ReadAt

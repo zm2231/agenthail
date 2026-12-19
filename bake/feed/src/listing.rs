@@ -142,7 +142,7 @@ impl View {
     }
 
     pub fn count(&self, scope: &str) -> Option<usize> {
-        self.counts.get(scope).map(|c| c.families)
+        self.counts.get(scope).map(|c| c.sessions)
     }
 }
 
@@ -320,16 +320,79 @@ impl<'a> TreeProject<'a> {
     }
 }
 
-pub fn project_choices(known: &[(String, String)]) -> Vec<(String, String)> {
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Choice {
+    pub id: String,
+    pub name: String,
+    pub lead: Option<String>,
+    pub folder: Option<String>,
+    pub host: Option<String>,
+}
+
+impl Choice {
+    pub fn of_id(id: &str, name: &str) -> Choice {
+        let rest = id.split_once("::").map_or(id, |(_, r)| r);
+        let folder = rest.strip_prefix("implicit:").filter(|p| !p.is_empty()).map(String::from);
+        Choice { id: id.into(), name: name.into(), folder, ..Choice::default() }
+    }
+}
+
+fn folder_tails(folders: &[Option<&str>]) -> Option<Vec<String>> {
+    let parts: Vec<Vec<&str>> = folders.iter().map(|f| f.map(|p| p.split('/').filter(|c| !c.is_empty()).collect()).unwrap_or_default()).collect();
+    let deepest = parts.iter().map(Vec::len).max().unwrap_or(0);
+    (1..=deepest).find_map(|depth| {
+        let tails: Vec<String> = parts.iter().map(|p| if p.is_empty() { String::new() } else { p[p.len().saturating_sub(depth)..].join("/") }).collect();
+        let distinct: HashSet<&String> = tails.iter().collect();
+        (distinct.len() == tails.len()).then_some(tails)
+    })
+}
+
+fn told_apart(group: &[&Choice]) -> Vec<String> {
+    let distinct = |values: Vec<Option<&str>>| values.iter().collect::<HashSet<_>>().len() == values.len() && values.iter().any(Option::is_some);
+    let leads: Vec<Option<&str>> = group.iter().map(|c| c.lead.as_deref()).collect();
+    if distinct(leads.clone()) {
+        return leads.iter().map(|l| l.map_or_else(|| "no lead".to_string(), |l| format!("led by {l}"))).collect();
+    }
+    let folders: Vec<Option<&str>> = group.iter().map(|c| c.folder.as_deref()).collect();
+    if distinct(folders.clone()) {
+        if let Some(tails) = folder_tails(&folders) {
+            return tails.into_iter().map(|t| if t.is_empty() { "no folder".to_string() } else { t }).collect();
+        }
+    }
+    let hosts: Vec<Option<&str>> = group.iter().map(|c| c.host.as_deref()).collect();
+    if distinct(hosts.clone()) {
+        return hosts.iter().map(|h| h.map_or_else(|| "this computer".to_string(), |h| format!("on {h}"))).collect();
+    }
+    (1..=group.len()).map(|n| n.to_string()).collect()
+}
+
+pub fn project_choices(known: &[Choice]) -> Vec<(String, String)> {
     let mut seen: HashSet<&str> = HashSet::new();
-    let unique: Vec<&(String, String)> = known.iter().filter(|(id, _)| !id.is_empty() && seen.insert(id)).collect();
-    let mut out: Vec<(String, String)> = unique
-        .iter()
-        .map(|(id, name)| {
-            let shared = unique.iter().filter(|(_, n)| n == name).count() > 1;
-            (id.clone(), if shared { format!("{name} ({id})") } else { name.clone() })
-        })
-        .collect();
+    let unique: Vec<&Choice> = known.iter().filter(|c| !c.id.is_empty() && seen.insert(&c.id)).collect();
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut named: HashSet<&str> = HashSet::new();
+    for c in &unique {
+        if !named.insert(&c.name) {
+            continue;
+        }
+        let group: Vec<&Choice> = unique.iter().filter(|o| o.name == c.name).copied().collect();
+        if group.len() == 1 {
+            out.push((c.id.clone(), c.name.clone()));
+            continue;
+        }
+        for (o, hint) in group.iter().zip(told_apart(&group)) {
+            out.push((o.id.clone(), format!("{} ({hint})", o.name)));
+        }
+    }
+    let mut taken: HashSet<String> = HashSet::new();
+    for (_, label) in out.iter_mut() {
+        let mut n = 2;
+        let first = label.clone();
+        while !taken.insert(label.clone()) {
+            *label = format!("{first} ({n})");
+            n += 1;
+        }
+    }
     out.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
     out
 }

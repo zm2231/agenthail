@@ -563,8 +563,7 @@
                 <label><span>Busy message delivery</span><select id="settings-busy-delivery" name="busyDelivery"><option value="queue">Queue until idle</option><option value="steer">Steer when supported, otherwise queue</option></select></label>
                 <button class="soft-button" type="submit">Save</button>
               </form>
-              <label class="setting-row"><div><strong>Resume after usage limits</strong><p>When a usage limit stops a Claude session, send its queued messages, or ask it to continue, once the limit resets.</p></div><input id="settings-resume-after-limit" type="checkbox"></label>
-              <label class="setting-row"><div><strong>Move to a proxy after usage limits</strong><p>When a usage limit stops a session Agenthail runs and a Claude account proxy has room, move the session to the proxy's config directory and resume it there instead of waiting for the reset.</p></div><input id="settings-move-after-limit" type="checkbox"></label>
+              <label class="setting-row"><div><strong>Switch accounts after usage limits</strong><p>When a usage limit stops a session Agenthail runs that is on a named proxy account, its own or its project's, switch it to another account of the same proxy with room and resume it, instead of waiting for the reset. The session keeps its config directory.</p></div><input id="settings-switch-after-limit" type="checkbox"></label>
               <div class="setting-row"><div><strong>Claude root for new sessions</strong><p>A session you start goes here unless you pick another. A session an agent starts stays in the agent's root, and a replacement lead in the old lead's root.</p></div></div>
               <form class="settings-form" id="claude-default-root-form">
                 <label><span>Default root</span><select id="settings-claude-default-root"></select></label>
@@ -662,6 +661,8 @@
         <label class="voice-route" data-project-field="title"><span>Name <small>optional when adding</small></span><input name="title" maxlength="120" autocomplete="off" /></label>
         <label class="voice-route" data-project-field="checkout"><span>Where it runs</span><select name="checkout"></select></label>
         <label class="voice-route" data-project-field="surface"><span>Agent</span><select name="surface"><option value="claude">Claude Code</option><option value="codex">Codex</option></select></label>
+        <label class="voice-route" data-project-field="worktreeBase"><span>Start worktrees from <small>empty: the folder's own HEAD</small></span><input name="worktreeBase" maxlength="200" autocomplete="off" spellcheck="false" placeholder="origin/main" /></label>
+        <label class="voice-route" data-project-field="worktreePrefix"><span>Branch prefix <small>empty: ah/</small></span><input name="worktreePrefix" maxlength="100" autocomplete="off" spellcheck="false" placeholder="ah/" /></label>
         <label class="voice-route" data-project-field="name"><span>Lead name <small>optional</small></span><input name="name" maxlength="80" autocomplete="off" placeholder="&lt;project&gt;-lead" /></label>
         <p class="voice-help" id="project-dialog-help" hidden></p>
         <p class="project-dialog-error" id="project-dialog-error" role="alert" hidden></p>

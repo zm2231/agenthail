@@ -36,7 +36,7 @@ var statusColours = map[string]statusColour{
 			"QuestionPagerView.swift":           {2, "questions not answered yet"},
 			"RequestCard.swift":                 {1, "an end-of-turn ask waiting on the person"},
 			"iOS/IOSConversationList.swift":     {3, "the needs-you header, the waiting label, workers that need the person"},
-			"iOS/IOSSessionScreen.swift":        {1, "an end-of-turn ask"},
+			"iOS/IOSSessionScreen.swift":        {2, "an end-of-turn ask and a wait on the person"},
 			"iOS/IOSSessionInspector.swift":     {1, "a goal needing the person"},
 			"iOS/IOSSettings.swift":             {1, "sign-in to fix"},
 			"iOS/SessionListRow.swift":          {1, "a needs-you row's reason"},

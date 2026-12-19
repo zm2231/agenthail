@@ -353,7 +353,7 @@ func TestCmdSteerReadsMessageFromStdin(t *testing.T) {
 	if _, err := captureStdout(t, func() error { return app.Run([]string{"steer", "target", "-"}) }); err != nil {
 		t.Fatal(err)
 	}
-	if len(fake.steered) != 1 || fake.steered[0] != surface.CLILabel+"focus on the parser\nthen report" {
+	if len(fake.steered) != 1 || fake.steered[0] != "focus on the parser\nthen report" {
 		t.Fatalf("steered=%q", fake.steered)
 	}
 }
@@ -385,7 +385,7 @@ func TestSendFlagValidation(t *testing.T) {
 	if _, err := captureStdout(t, func() error { return app.Run([]string{"send", "codex:target", "--", "--literal"}) }); err != nil {
 		t.Fatalf("terminator rejected: %v", err)
 	}
-	if len(fake.sent) != 2 || fake.sent[1] != surface.CLILabel+"--literal" {
+	if len(fake.sent) != 2 || fake.sent[1] != "--literal" {
 		t.Fatalf("sent=%q", fake.sent)
 	}
 }

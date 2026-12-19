@@ -78,7 +78,9 @@ pub struct Pane {
     pub replay: Option<Replay>,
     pub status: String,
     pub caught_up: bool,
+    pub read_through: bool,
     pub paged_first: bool,
+    pub held: bool,
     pub reload: usize,
     pub last_batch: f64,
     pub earlier: Earlier,
@@ -148,7 +150,9 @@ impl Pane {
             replay: None,
             status: "loading".into(),
             caught_up: false,
+            read_through: false,
             paged_first: false,
+            held: false,
             reload: 0,
             last_batch: f64::MAX,
             earlier: Earlier::default(),
@@ -158,7 +162,17 @@ impl Pane {
         }
     }
 
+    pub fn hold(&mut self, prev: Pane) {
+        if self.blocks.is_empty() && self.transcript.items().is_empty() && !self.caught_up && self.earlier.next.is_none() && !prev.blocks.is_empty() {
+            self.reload = self.reload.max(prev.reload).max(prev.transcript.items().len());
+            (self.blocks, self.revs, self.held) = (prev.blocks, prev.revs, true);
+        }
+    }
+
     pub fn rebuild(&mut self, counter: &mut u64) {
+        if self.held {
+            return;
+        }
         let Some((start, tail)) = self.transcript.tail(focused()) else { return };
         let start = start.min(self.blocks.len());
         let previous: HashMap<&str, usize> = self.blocks[start..].iter().enumerate().map(|(i, b)| (b.id.as_str(), start + i)).collect();
@@ -203,18 +217,21 @@ fn first_line(text: &str, max: usize) -> String {
 fn markdown(body: &str, k: &Kit) -> El {
     let p = crate::theme::paint();
     let style = markdown_style(&p, k);
-    Markdown::new(body.to_string()).selectable(true).render(&style).selection_group(false)
+    Markdown::new(body.to_string()).selectable(true).on_link(|_: &mut crate::App, url| crate::open_link(url)).render(&style).selection_group(false)
 }
 
 fn markdown_style(p: &crate::theme::Paint, k: &Kit) -> MarkdownStyle {
-    let kit = markdown_kit(p.dark, k);
-    MarkdownStyle::from_kit(&kit).text(p.text).muted(p.muted).code_block_text(kit.roles.code)
+    let kit = markdown_kit(p.dark, p.increased, k);
+    MarkdownStyle::from_kit(&kit).text(p.text).muted(p.muted).code_block_text(kit.role_color(rune_kit::TextRole::Code))
 }
 
-fn markdown_kit(dark: bool, k: &Kit) -> Kit {
+fn markdown_kit(dark: bool, increased: bool, k: &Kit) -> Kit {
     let neutral = Kit::neutral(dark);
-    let neutral = if k.increased_contrast { neutral.increased_contrast() } else { neutral };
-    Kit { roles: k.roles, ..neutral.with_text_scale(k.text_scale) }
+    let mut neutral = if increased { neutral.increased_contrast() } else { neutral };
+    if !dark {
+        crate::cream::kit(&mut neutral);
+    }
+    Kit { roles: k.roles, ..neutral.with_text_scale(k.text_scale()) }
 }
 
 fn roles_key(k: &Kit) -> u64 {
@@ -239,7 +256,7 @@ fn body_tools(cx: &Cx, item: &feed::Item, head: El, k: &Kit) -> El {
 }
 
 fn body_tools_copying(cx: &Cx, item: &feed::Item, mut head: El, copy: String, k: &Kit) -> El {
-    if item.truncated && item.body_ref.is_some() {
+    if item.truncated && item.body_ref.is_some() && !cx.pane.held {
         let (sid, iid) = (cx.session.to_string(), item.id.clone());
         head = match cx.pane.expanding.get(&item.id) {
             Some(None) => head.child(text("Loading all of it…").font(k.text(META)).color(faint())),
@@ -249,7 +266,7 @@ fn body_tools_copying(cx: &Cx, item: &feed::Item, mut head: El, copy: String, k:
             None => head.child(action(format!("full-{}", item.id), &icons::CHEVRON_DOWN, "Show all", k).on_press(move |s: &mut App| crate::history::load_body(s, &sid, &iid))),
         };
     }
-    head.child(action(format!("copy-{}", item.id), &icons::COPY, "Copy", k).on_press_tx(crate::history::copy(copy)))
+    head.child(action(format!("copy-{}", item.id), &icons::COPY, "Copy", k).on_press(crate::history::copy(copy)))
 }
 
 fn entry_body(cx: &Cx, label: &str, item: &feed::Item, body: &str, k: &Kit) -> El {
@@ -262,13 +279,11 @@ fn entry_body(cx: &Cx, label: &str, item: &feed::Item, body: &str, k: &Kit) -> E
     if clipped {
         let (iid, more) = (item.id.clone(), limit + SHOWN_BODY * 5);
         let block = cx.block.to_string();
-        c = c.child(
-            row()
-                .gap(8.0)
-                .items_center()
-                .child(text(format!("Showing {} of {} KB", shown.len() / 1024, body.len() / 1024)).font(k.text(META)).color(faint()))
-                .child(action(format!("more-{}", item.id), &icons::CHEVRON_DOWN, "Show more", k).on_press(move |s: &mut App| crate::history::show_more(s, &block, &iid, more))),
-        );
+        let mut line = row().gap(8.0).items_center().child(text(format!("Showing {} of {} KB", shown.len() / 1024, body.len() / 1024)).font(k.text(META)).color(faint()));
+        if !cx.pane.held {
+            line = line.child(action(format!("more-{}", item.id), &icons::CHEVRON_DOWN, "Show more", k).on_press(move |s: &mut App| crate::history::show_more(s, &block, &iid, more)));
+        }
+        c = c.child(line);
     }
     c
 }
@@ -309,7 +324,7 @@ fn entry_el(cx: &Cx, block: &str, entry: &Entry, k: &Kit) -> El {
         Entry::Reasoning(_) => None,
     }
     .filter(|c| !c.is_empty());
-    let copy_id = call_id.map(|call| row().child(action(format!("copy-call-{}", entry.id()), &icons::TERMINAL, "Copy call ID", k).help(call.clone()).on_press_tx(crate::history::copy(call))));
+    let copy_id = call_id.map(|call| row().child(action(format!("copy-call-{}", entry.id()), &icons::TERMINAL, "Copy call ID", k).help(call.clone()).on_press(crate::history::copy(call))));
     col().w_full().gap(4.0).child(line_el).child(col().w_full().pl(10.0).pb(6.0).gap(8.0).children(copy_id).children(entry.bodies().into_iter().map(|(label, item)| {
         let body = if label == "Input" { feed::tool_line::readable_input(&item.title, &item.text) } else { item.text.clone() };
         entry_body(cx, label, item, &body, k)
@@ -470,7 +485,7 @@ fn block_el(cx: &Cx, block: &Block, open: bool, gap: f32, last: bool, k: &Kit) -
             col()
                 .max_w(560.0)
                 .corners([18.0, 18.0, 6.0, 18.0])
-                .linear_gradient(160.0, if crate::theme::paint().dark { [(0.0, rune::oklch(0.33, 0.06, 268.0)), (1.0, rune::oklch(0.27, 0.05, 275.0))] } else { [(0.0, rune::oklch(0.93, 0.03, 268.0)), (1.0, rune::oklch(0.90, 0.035, 275.0))] })
+                .linear_gradient(160.0, if crate::theme::paint().dark { [(0.0, rune::oklch(0.33, 0.06, 268.0)), (1.0, rune::oklch(0.27, 0.05, 275.0))] } else { [(0.0, crate::cream::cream(rune::oklch(0.93, 0.03, 268.0))), (1.0, crate::cream::cream(rune::oklch(0.90, 0.035, 275.0)))] })
                 .border(1.0, crate::theme::ink(0.08))
                 .px(15.0)
                 .py(10.0)
@@ -510,6 +525,7 @@ fn block_el(cx: &Cx, block: &Block, open: bool, gap: f32, last: bool, k: &Kit) -
         Kind::Image(attachment) => crate::ui::attach::image_el(cx.app, cx.session, attachment, k),
         Kind::File(item) => crate::ui::attach::file_el(cx.app, cx.session, item, k),
         Kind::Files(files) => crate::ui::attach::files_el(cx.app, &block.id, files, k),
+        Kind::View { view, latest } => view_el(cx, view, *latest, k),
         Kind::Unknown { title, kind, text: body } => {
             let head = row().w_full().gap(8.0).items_center().child(text(title.clone()).font(k.text(META_BOLD)).color(theme::text()).truncate().min_w(0.0)).child(row().px(5.0).py(1.0).radius(8.0).fill(wash()).child(text(kind.clone()).font(k.text(META.mono())).color(muted())));
             let content = if body.trim().is_empty() { text("No recorded content.").font(k.text(META)).color(faint()) } else { markdown(body, k) };
@@ -521,6 +537,53 @@ fn block_el(cx: &Cx, block: &Block, open: bool, gap: f32, last: bool, k: &Kit) -
         row_el = row_el.hover_group().child(footer);
     }
     if last { row_el.streaming(true) } else { row_el }
+}
+
+fn block_view_name(block: &Block) -> &str {
+    match &block.kind {
+        Kind::View { view, .. } => &view.name,
+        _ => "",
+    }
+}
+
+fn view_el(cx: &Cx, view: &feed::item::ViewRef, latest: bool, k: &Kit) -> El {
+    let title = if view.title.trim().is_empty() { view.name.clone() } else { view.title.clone() };
+    if !latest {
+        return row()
+            .key(format!("view-old-{}", cx.block))
+            .gap(6.0)
+            .items_center()
+            .child(icon(&crate::icons::VIEW, k.text_size(12.0)).color(faint()))
+            .child(text(format!("{title} · shown again below")).font(k.text(META)).color(faint()).truncate());
+    }
+    let key = crate::views::Key::new(cx.session, &view.name, crate::views::Place::Inline);
+    let height = cx.app.views.height(&key, view.height);
+    let (open, pin, session) = (view.name.clone(), view.name.clone(), cx.session.to_string());
+    if !cx.app.views.is_live(&key) {
+        let open = view.name.clone();
+        return row()
+            .key(format!("view-parked-{}", cx.block))
+            .w_full()
+            .gap(8.0)
+            .items_center()
+            .px(10.0)
+            .py(7.0)
+            .radius(10.0)
+            .border(1.0, line())
+            .child(icon(&crate::icons::VIEW, k.text_size(13.0)).color(faint()))
+            .child(text(title).font(k.text(META_BOLD)).color(muted()).truncate().grow(1.0).min_w(0.0))
+            .child(action(format!("view-open-{}", view.name), &crate::icons::PANEL_RIGHT, "Open in panel", k).on_press(move |s: &mut crate::App| crate::ui::panel::open_view(s, &open)));
+    }
+    let pinned = crate::ui::panel::view_pinned(cx.app, cx.session, &view.name);
+    let head = row()
+        .w_full()
+        .gap(8.0)
+        .items_center()
+        .child(icon(&crate::icons::VIEW, k.text_size(13.0)).color(faint()))
+        .child(text(title).font(k.text(META_BOLD)).color(muted()).truncate().grow(1.0).min_w(0.0))
+        .child(action(format!("view-open-{}", view.name), &crate::icons::PANEL_RIGHT, "Open in panel", k).on_press(move |s: &mut crate::App| crate::ui::panel::open_view(s, &open)))
+        .child(action(format!("view-pin-{}", view.name), &crate::icons::PIN, if pinned { "Pinned" } else { "Pin as tab" }, k).on_press(move |s: &mut crate::App| crate::ui::panel::pin_view(s, &session, &pin)));
+    col().key(format!("view-{}", cx.block)).w_full().gap(6.0).child(head).child(crate::ui::panel::frame(cx.app, &key, Some(height), k))
 }
 
 fn action(key: String, glyph: &'static rune::Icon, label: &str, k: &Kit) -> El {
@@ -544,26 +607,37 @@ fn footer(cx: &Cx, block: &Block, k: &Kit) -> Option<El> {
         Kind::Assistant(body) => (body.clone(), false),
         _ => return None,
     };
-    let mut tools = row().gap(2.0).items_center().group_opacity(0.0, 1.0);
-    tools = tools.child(action(format!("copy-{item}"), &icons::COPY, "Copy", k).on_press_tx(crate::history::copy(body.clone())));
-    tools = tools.child(action(format!("share-{item}"), &icons::SHARE, "Share", k).on_press_tx(crate::history::share(cx.session.to_string(), format!("share-{item}"), body.clone())));
+    let mut tools = row().gap(2.0).items_center().group_opacity(0.0, 1.0).children(sent_at(block, k));
+    tools = tools.child(action(format!("copy-{item}"), &icons::COPY, "Copy", k).on_press(crate::history::copy(body.clone())));
+    tools = tools.child(action(format!("share-{item}"), &icons::SHARE, "Share", k).on_press(crate::history::share(cx.session.to_string(), format!("share-{item}"), body.clone())));
     let images = cx.pane.transcript.images_with(item);
     if user && images > 0 {
         tools = tools.child(action(format!("edit-{item}"), &icons::PENCIL, "Edit", k).opacity(0.45).help("Edit would resend this message without its images"));
-    } else if user {
+    } else if user && !cx.pane.held {
         tools = tools.child(action(format!("edit-{item}"), &icons::PENCIL, "Edit", k).on_press(crate::history::edit(body.clone())));
     }
     let mut line = row().gap(6.0).items_center().pt(2.0);
     if let Some(full) = cx.pane.transcript.item(item).filter(|i| i.truncated && i.body_ref.is_some()) {
-        line = body_tools(cx, full, line, k).child(
+        line = body_tools(cx, full, line.children(sent_at(block, k)), k).child(
             action(format!("share-{item}"), &icons::SHARE, "Share", k)
                 .help("Shares what has loaded so far; Show all loads the rest first")
-                .on_press_tx(crate::history::share(cx.session.to_string(), format!("share-{item}"), full.text.clone())),
+                .on_press(crate::history::share(cx.session.to_string(), format!("share-{item}"), full.text.clone())),
         );
         return Some(if user { col().w_full().items_end().child(line) } else { line });
     }
     let line = line.child(tools);
     Some(if user { col().w_full().items_end().child(line) } else { line })
+}
+
+fn sent_at(block: &Block, k: &Kit) -> Option<El> {
+    let at = feed::inspect::when(block.timestamp.as_deref()?, time::OffsetDateTime::now_utc(), crate::ui::background::clock(), &|t| crate::ui::session_ops::offset(t).whole_seconds())?;
+    Some(text(at).font(k.text(META)).color(faint()).px(4.0))
+}
+
+fn local_day() -> (i32, i32) {
+    let now = time::OffsetDateTime::now_utc();
+    let offset = crate::ui::session_ops::offset(now);
+    (now.to_offset(offset).date().to_julian_day(), offset.whole_seconds())
 }
 
 pub fn empty(s: &App, id: &str, note: String, k: &Kit) -> El {
@@ -613,6 +687,7 @@ fn gap_for(blocks: &[Block], ix: usize) -> f32 {
 pub fn view(s: &App, id: &str, k: &Kit) -> El {
     let row_kit = Rc::new(k.clone());
     let roles = roles_key(k);
+    let today = local_day();
     let count = s.panes.get(id).map(|p| p.blocks.len()).unwrap_or(0);
     let key = id.to_string();
     let stack = col().key(format!("rows-{id}")).w_full().items_center().growth(GrowthSpec::default()).selection_group(true).pb(s.cover.reserve()).virtual_rows(
@@ -632,9 +707,10 @@ pub fn view(s: &App, id: &str, k: &Kit) -> El {
             let images = match (&block.kind, block.id.strip_prefix("item:")) {
                 (Kind::User(_), Some(item)) => pane.transcript.images_with(item),
                 (Kind::Image(_) | Kind::File(_) | Kind::Files(_), _) => s.attach.rev as usize,
+                (Kind::View { .. }, _) => s.views.rev as usize ^ ((crate::ui::panel::view_pinned(s, &key, block_view_name(block)) as usize) << 48),
                 _ => 0,
             };
-            memo(&block.id, (pane.revs[i], open, last, gap.to_bits(), images, crate::theme::paint_key(), row_kit.text_scale.to_bits(), roles), || block_el(&cx, block, open, gap, last, &row_kit))
+            memo(&block.id, (pane.revs[i], pane.held, open, last, gap.to_bits(), images, crate::theme::paint_key(), row_kit.text_scale().to_bits(), roles, today), || block_el(&cx, block, open, gap, last, &row_kit))
         },
     );
     let watch = id.to_string();
@@ -661,7 +737,7 @@ pub fn view(s: &App, id: &str, k: &Kit) -> El {
         .hover(crate::theme::ink(0.08))
         .role("button")
         .label("Jump to latest")
-        .on_press_tx(move |_: &mut App, tx: &mut rune::Tx| tx.scroll_to_bottom(target.clone()))
+        .on_press(move |_: &mut App, tx: &mut rune::Tx| tx.scroll_to_bottom(target.clone()))
         .child(icon(&icons::ARROW_DOWN, k.text_size(12.0)).color(muted()))
         .child(text("Jump to latest").font(k.text(META)).color(muted()));
     frame.child(col().absolute(0.0, 0.0).w_full().h_full().items_end().justify_end().px(28.0).pb(s.cover.reserve() + 12.0).child(jump))

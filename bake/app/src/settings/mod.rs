@@ -44,6 +44,8 @@ pub use overview::sessions_changed;
 pub use agents::{drafted as drafted_agent_role, show as show_agent_roles};
 #[cfg(test)]
 pub use keyboard::{PAGE as KEYBOARD_PAGE, opened as keyboard_opened, recorder as keyboard_recorder};
+#[cfg(test)]
+pub use keyboard::{NOTHING_ARRIVED as KEYBOARD_NOTHING_ARRIVED, timed_out as keyboard_timed_out};
 
 const ALL: [Read; 6] = [Read::Base, Read::Settings, Read::Remote, Read::Compaction, Read::Preferences, Read::Devices];
 
@@ -105,6 +107,7 @@ pub struct Prefs {
     pub dev: devices::Devices,
     writing: Option<String>,
     settling: HashSet<Read>,
+    rereading: bool,
     sent: Option<CompactDraft>,
     tick: u64,
     base_ok_at: u64,
@@ -238,6 +241,7 @@ pub(crate) fn init() -> Prefs {
         dev: devices::Devices::default(),
         writing: None,
         settling: HashSet::new(),
+        rereading: false,
         sent: None,
         tick: 0,
         base_ok_at: 0,
@@ -386,6 +390,15 @@ pub fn busy(s: &Prefs) -> bool {
     s.writing.is_some() || !s.settling.is_empty()
 }
 
+fn reread(s: &mut Prefs) -> bool {
+    if busy(s) || s.rereading {
+        return false;
+    }
+    s.rereading = true;
+    fetch(s, Read::Base);
+    true
+}
+
 pub fn send_compaction(s: &mut Prefs, sent: CompactDraft) {
     if busy(s) || s.client.is_none() {
         return;
@@ -520,6 +533,7 @@ fn take_one(s: &mut Prefs, done: Done) {
                 return;
             }
             s.settling.remove(&what);
+            s.rereading &= what != Read::Base;
             let refusal = match got {
                 Got::Base(r) => {
                     s.retry_base = r.is_err().then(|| std::time::Instant::now() + Duration::from_secs(10));
@@ -629,7 +643,7 @@ pub(crate) fn poll(s: &mut Prefs, _: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
     changed |= devices::poll(s, tx);
-    changed |= keyboard::poll(s, tx.clock());
+    changed |= keyboard::poll(s, tx);
     if crate::look::poll(crate::look::Window::Settings, tx) {
         appearance::changed(s);
         changed = true;

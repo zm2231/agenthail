@@ -24,8 +24,7 @@ const (
 
 type personActionRequest struct {
 	dashboardActionRequest
-	ResumeAfterLimit bool   `json:"resumeAfterLimit"`
-	Mode             string `json:"mode"`
+	Mode string `json:"mode"`
 }
 
 func decodePersonAction(a daemonapi.PersonAction) (personActionRequest, error) {
@@ -56,7 +55,7 @@ func (d *Daemon) personActionScope(ctx context.Context, caller *mcpCaller, actio
 	}
 	decide := anyActionOf(action.API, request)
 	if d.leadActsOnOwn(ctx, caller, action.API, request) {
-		decide = agentActionOf(request)
+		decide = request.Action
 	}
 	switch caller.role.Decision(decide) {
 	case agentroles.Allow:
@@ -83,13 +82,6 @@ func anyActionOf(api string, request personActionRequest) string {
 		return "queue-any"
 	}
 	return "project-any"
-}
-
-func agentActionOf(request personActionRequest) string {
-	if request.Action == "project-setting" && request.Setting == registry.ProjectSettingLimitResume {
-		return registry.ProjectSettingLimitResume
-	}
-	return request.Action
 }
 
 // leadActsOnOwn reports whether an agent with project reach is acting on its
@@ -227,12 +219,6 @@ const sessionLabelLimit = 40
 
 func (d *Daemon) describePersonAction(api string, request personActionRequest) (string, error) {
 	if api == daemonapi.PersonActionSettings {
-		if request.Action == "resume-after-limit" {
-			if request.ResumeAfterLimit {
-				return "Turn on resuming sessions a usage limit stopped", nil
-			}
-			return "Turn off resuming sessions a usage limit stopped", nil
-		}
 		if request.Action == "agent-mode" {
 			mode, err := agentswitch.ParseMode(request.Mode)
 			if err != nil {
@@ -289,6 +275,15 @@ func (d *Daemon) describePersonAction(api string, request personActionRequest) (
 	case "project-unlink":
 		return "Unlink " + project(request.ProjectID) + " from the project it is linked into", nil
 	case "project-setting":
+		if request.Setting == registry.ProjectSettingRules {
+			if rules := strings.TrimSpace(request.Value); rules != "" {
+				return fmt.Sprintf("Set the rules every session in project %s is given to: %q", project(request.ProjectID), clipText(rules, 400)), nil
+			}
+			return "Clear the rules of project " + project(request.ProjectID), nil
+		}
+		if request.Value == "" {
+			return fmt.Sprintf("Clear %s for project %s", request.Setting, project(request.ProjectID)), nil
+		}
 		return fmt.Sprintf("Set %s to %s for project %s", request.Setting, request.Value, project(request.ProjectID)), nil
 	case "coordinator-set":
 		id := strings.TrimSpace(request.SessionID)

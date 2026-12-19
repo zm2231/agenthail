@@ -3,6 +3,7 @@ package daemon
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -106,4 +107,30 @@ func TestAPhoneChangesASessionsPermissionModeWhileItsClaudeRewritesItsSessionRec
 	s.emptyRecordAt(t, "idle")
 
 	s.act(t, map[string]any{"action": "permission-mode", "permissionMode": "plan"})
+}
+
+func TestAPhoneStopOnceTheTurnEndedIsRefusedNamingTheBackgroundAgentThatKeepsRunning(t *testing.T) {
+	s := startLiveHostSession(t)
+	s.act(t, map[string]any{"action": "send", "message": "AGENT 60000", "author": "person"})
+	s.awaitTurn(t, "the turn that starts the agent", func(turn claudehosttest.Turn) bool { return turn.Reply == "agent:60000" })
+
+	var response *httptest.ResponseRecorder
+	testkit.Eventually(t, "the stop to be refused once the turn ended", 15*time.Second, func() bool {
+		response = apiCall(t, s.handler, http.MethodPost, "/api/v1/actions", s.phone, map[string]any{"action": "interrupt", "sessionId": s.id})
+		return response.Code == http.StatusConflict
+	})
+	var reply struct {
+		Error struct{ Code, Message string } `json:"error"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &reply); err != nil || reply.Error.Code != "nothing_to_stop" || reply.Error.Message != "Nothing to stop; 1 background agent keeps running." {
+		t.Fatalf("reply=%s err=%v", response.Body.String(), err)
+	}
+	if _, err := os.Stat(filepath.Join(s.fixture.ClaudeDir, "interrupts.jsonl")); !os.IsNotExist(err) {
+		t.Fatalf("Claude was interrupted: %v", err)
+	}
+
+	s.act(t, map[string]any{"action": "send", "message": "SLOW 30000", "author": "person"})
+	s.emptyRecordAt(t, "busy")
+	s.act(t, map[string]any{"action": "interrupt"})
+	s.awaitTurn(t, "the stopped turn", func(turn claudehosttest.Turn) bool { return turn.Reply == "interrupted" })
 }

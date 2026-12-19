@@ -44,6 +44,9 @@ func (c *Codex) Observe(ctx context.Context, sess *surface.Session) (*surface.Tu
 		observation = codexObservation(thread)
 	}
 	observation = dropUnconfirmedTurn(thread, observation)
+	if err := c.completeSteeredInputs(ctx, conn, sess.ID, thread, observation); err != nil {
+		return nil, err
+	}
 	observation.Unheld = unheld && observation.Status != surface.StatusBusy
 	observation.WaitingOn = c.preciseWait(ctx, conn, sess, observation.WaitingOn)
 	path, info, err := c.home.statRollout(sess)
@@ -155,7 +158,7 @@ func (c *Codex) unheld(ctx context.Context, runtimes *codexRuntimes, sess *surfa
 	if len(runtimes.loadFailures) > 0 {
 		return false
 	}
-	if c.desktopURL != "" && (runtimes.desktop == nil || runtimes.desktopLoaded == nil || runtimes.desktopLoaded[sess.ID]) {
+	if c.desktopURL != "" && !runtimes.shared && (runtimes.desktop == nil || runtimes.desktopLoaded == nil || runtimes.desktopLoaded[sess.ID]) {
 		return false
 	}
 	if runtimes.managed == nil {

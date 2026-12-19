@@ -37,7 +37,7 @@ func TestReviewNeedsSomeoneOtherThanTheAuthor(t *testing.T) {
 	if _, _, err := s.RecordUtterance(elsewhere); err != nil {
 		t.Fatal(err)
 	}
-	workRefused(t, s, ledger.WorkRequest{Action: ledger.WorkApprove, ItemID: "widget-W1"}, "another session reviews it, or the person")
+	workRefused(t, s, ledger.WorkRequest{Action: ledger.WorkApprove, ItemID: "widget-W1"}, "another session reviews it, the project's lead with --as-lead, or the person")
 	workRefused(t, s, ledger.WorkRequest{Action: ledger.WorkApprove, ItemID: "widget-W1", UtteranceID: "claude-prompt:404"}, "not a captured person utterance")
 	workRefused(t, s, ledger.WorkRequest{Action: ledger.WorkApprove, ItemID: "widget-W1", UtteranceID: "claude-prompt:2"}, "was said before widget-W1 went into review")
 	workRefused(t, s, ledger.WorkRequest{Action: ledger.WorkApprove, ItemID: "widget-W1", UtteranceID: "claude-prompt:4"}, "was said to other-session")

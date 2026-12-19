@@ -50,7 +50,7 @@ func (c *Codex) interruptActiveTurn(ctx context.Context, conn codexClient, threa
 		return surface.DeliveryUnavailable(err)
 	}
 	if turnID == "" {
-		return fmt.Errorf("session idle; nothing to interrupt")
+		return &surface.NothingToStopError{}
 	}
 	if expectedTurnID != "" && turnID != expectedTurnID {
 		return fmt.Errorf("selected turn changed before interruption; confirm the active turn again")
@@ -63,30 +63,33 @@ func (c *Codex) interruptActiveTurn(ctx context.Context, conn codexClient, threa
 }
 
 func (c *Codex) Steer(ctx context.Context, sess *surface.Session, message string) error {
-	return c.SteerWithImages(ctx, sess, message, nil)
+	_, _, err := c.SteerWithImages(ctx, sess, message, nil)
+	return err
 }
 
-func (c *Codex) SteerWithImages(ctx context.Context, sess *surface.Session, message string, images surface.Uploads) error {
+// SteerWithImages returns the steered turn and the delivery id it tagged the
+// input with, which Codex lists as that user message's clientId.
+func (c *Codex) SteerWithImages(ctx context.Context, sess *surface.Session, message string, images surface.Uploads) (string, string, error) {
 	if err := refuseCodexComposerCommand(message); err != nil {
-		return err
+		return "", "", err
 	}
 	message = surface.LabelSender(ctx, message)
 	release, err := c.home.acquireThreadWrite(ctx, sess.ID)
 	if err != nil {
-		return surface.DeliveryUnavailable(err)
+		return "", "", surface.DeliveryUnavailable(err)
 	}
 	defer release()
 	conn, err := c.openWriter(ctx, sess)
 	if err != nil {
-		return err
+		return "", "", err
 	}
 	defer conn.Close()
 	turnID, err := c.activeTurnID(ctx, conn, sess.ID, "")
 	if err != nil {
-		return surface.DeliveryUnavailable(err)
+		return "", "", surface.DeliveryUnavailable(err)
 	}
 	if turnID == "" {
-		return surface.DeliveryUnavailable(fmt.Errorf("%w (use 'send' instead)", surface.ErrNothingToSteer))
+		return "", "", surface.DeliveryUnavailable(fmt.Errorf("%w (use 'send' instead)", surface.ErrNothingToSteer))
 	}
 	params := map[string]any{
 		"threadId":       sess.ID,
@@ -96,20 +99,36 @@ func (c *Codex) SteerWithImages(ctx context.Context, sess *surface.Session, mess
 	setCodexClientMessageID(ctx, params)
 	delivered := c.withTurnContext(ctx, conn, *sess, params)
 	if _, err := conn.Request(ctx, "turn/steer", params, codexAppServerWait); err != nil {
-		return codexOperationOutcome(fmt.Errorf("turn/steer: %w", err))
+		return "", "", codexOperationOutcome(fmt.Errorf("turn/steer: %w", err))
 	}
 	delivered()
-	return nil
+	return turnID, surface.MessageUUID(ctx), nil
 }
 
-// StopRun ends a thread's run in Codex's app-server daemon, which is shared,
-// by interrupting its turn and ending its background terminals rather than
-// stopping the process. An interrupt leaves the terminals running until Codex
-// unloads the thread. A loaded thread with neither runs nothing, so stopping it
-// reports nothing stopped. Either way, dropping Agenthail's subscriptions lets
-// Codex unload the idle thread; a viewer that follows it again keeps it loaded
-// but runs nothing. A thread the Codex app has loaded is the app's.
+// StopRun ends a thread's run in whichever app-server has it loaded, Codex
+// Desktop's or Codex's shared daemon, without stopping either process. It
+// pauses an active goal first: Codex starts the goal's next turn whenever a
+// client loads or resumes the thread, so an interrupt alone would not hold.
+// It then interrupts the running turn and ends the thread's background
+// terminals, which an interrupt leaves running. Codex has no way to close a
+// thread, so it stays loaded. In the daemon, Agenthail's subscriptions are
+// dropped; in Desktop, the app's own view of the thread is left in place. A
+// thread neither has loaded runs nothing, but its goal is still paused.
+// Last it ends what the thread's commands detached on this machine, which
+// neither the interrupt nor Codex's own exit reaches.
 func (c *Codex) StopRun(ctx context.Context, sess *surface.Session) (surface.RunStop, error) {
+	run, err := c.stopThreadRun(ctx, sess)
+	if err != nil {
+		return run, err
+	}
+	run.Leftovers = localProcesses().endLeftovers(ctx, sess.ID, sess.Cwd)
+	if run.Leftovers != nil && run.Leftovers.Ended > 0 {
+		run.Stopped = true
+	}
+	return run, nil
+}
+
+func (c *Codex) stopThreadRun(ctx context.Context, sess *surface.Session) (surface.RunStop, error) {
 	release, err := c.home.acquireThreadWrite(ctx, sess.ID)
 	if err != nil {
 		return surface.RunStop{}, surface.DeliveryUnavailable(err)
@@ -120,17 +139,29 @@ func (c *Codex) StopRun(ctx context.Context, sess *surface.Session) (surface.Run
 		runtimes.Close()
 		return surface.RunStop{}, surface.DeliveryUnavailable(err)
 	}
+	desktop, managed := runtimes.desktopLoaded[sess.ID], runtimes.managedLoaded[sess.ID]
+	var client codexClient
 	switch {
-	case runtimes.desktopLoaded[sess.ID]:
-		runtimes.Close()
-		return surface.RunStop{NotStopped: "it runs in the Codex app"}, nil
-	case !runtimes.managedLoaded[sess.ID]:
+	case desktop:
+		client = runtimes.desktop
+	case managed:
+		client = runtimes.managed
+	default:
+		client = runtimes.reader(sess.ID)
+	}
+	if client == nil {
 		runtimes.Close()
 		return surface.RunStop{}, nil
 	}
-	client := runtimes.managed
 	runtimes.release(client)
 	defer client.Close()
+	paused, err := pauseActiveGoal(ctx, client, sess.ID)
+	if err != nil {
+		return surface.RunStop{}, err
+	}
+	if !desktop && !managed {
+		return surface.RunStop{GoalPaused: paused}, nil
+	}
 	turnID, err := c.activeTurnID(ctx, client, sess.ID, "")
 	if err != nil {
 		return surface.RunStop{}, surface.DeliveryUnavailable(err)
@@ -145,6 +176,10 @@ func (c *Codex) StopRun(ctx context.Context, sess *surface.Session) (surface.Run
 		return surface.RunStop{}, err
 	}
 	run.Stopped = run.Stopped || turnID != ""
+	run.GoalPaused = paused
+	if desktop {
+		return run, nil
+	}
 	unlock := c.subscriptions.exclusive(sess.ID)
 	defer unlock()
 	for _, follower := range c.subscriptions.clients(sess.ID) {
@@ -157,6 +192,22 @@ func (c *Codex) StopRun(ctx context.Context, sess *surface.Session) (surface.Run
 		return surface.RunStop{}, fmt.Errorf("thread/unsubscribe: %w", err)
 	}
 	return run, nil
+}
+
+// pauseActiveGoal pauses the thread's goal when it is active and reports
+// whether it did. An app-server without goals has none to pause.
+func pauseActiveGoal(ctx context.Context, client codexClient, threadID string) (bool, error) {
+	active, err := codexGoalActive(ctx, client, threadID)
+	if codexMethodUnavailable(err) || codexTerminalsThreadGone(err) {
+		return false, nil
+	}
+	if err != nil || !active {
+		return false, err
+	}
+	if _, err := client.Request(ctx, "thread/goal/set", map[string]any{"threadId": threadID, "status": surface.GoalStatusPaused}, codexAppServerWait); err != nil {
+		return false, fmt.Errorf("thread/goal/set: %w", err)
+	}
+	return true, nil
 }
 
 // The daemon gives a stop surfaceOperationTimeout, so terminals still listed
@@ -173,7 +224,7 @@ var (
 func endBackgroundTerminals(ctx context.Context, client codexClient, threadID string) (surface.RunStop, error) {
 	terminals, err := listCodexTerminals(ctx, client, threadID)
 	switch {
-	case codexTerminalsUnavailable(err) || codexTerminalsThreadGone(err):
+	case codexMethodUnavailable(err) || codexTerminalsThreadGone(err):
 		return surface.RunStop{}, nil
 	case err != nil:
 		return surface.RunStop{}, fmt.Errorf("%s: %w", codexTerminalsMethod, err)

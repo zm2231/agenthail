@@ -68,7 +68,7 @@ func TestSessionFromAnotherAgenthailIsRefusedWithRemedies(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "foreign-conversation")
-	want := []string{"CLAUDE_CODE_SESSION_ID=foreign-conversation", store.Path(), "--from", "unset CLAUDE_CODE_SESSION_ID"}
+	want := []string{"CLAUDE_CODE_SESSION_ID=foreign-conversation", store.Path(), "--from"}
 
 	err := app.Run([]string{"send", "worker", "hello"})
 	for _, part := range want {
@@ -94,8 +94,4 @@ func TestSessionFromAnotherAgenthailIsRefusedWithRemedies(t *testing.T) {
 		}
 	}
 
-	t.Setenv("CODEX_THREAD_ID", "inherited-thread")
-	if err := app.Run([]string{"send", "worker", "hello"}); err == nil || !strings.Contains(err.Error(), "unset CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID to act as agenthail-cli") {
-		t.Fatalf("send error %v does not name every caller variable still set", err)
-	}
 }

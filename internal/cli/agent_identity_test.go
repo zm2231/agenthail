@@ -81,8 +81,12 @@ func TestAnAgentIdentitySendsWithTheCLIsReachAndReadsItsInbox(t *testing.T) {
 	if err != nil || !strings.Contains(out, "by its id") {
 		t.Fatalf("inbox after a send by id: out=%q err=%v", out, err)
 	}
+	person, err := r.PersonName()
+	if err != nil {
+		t.Fatal(err)
+	}
 	out, err = captureStdout(t, func() error { return app.Run([]string{"inbox"}) })
-	if err != nil || !strings.Contains(out, "a note for scout") || !strings.Contains(out, "from Agenthail CLI") || strings.Contains(out, "answer me") {
+	if err != nil || !strings.Contains(out, "a note for scout") || !strings.Contains(out, "from "+person) || strings.Contains(out, "answer me") {
 		t.Fatalf("inbox: out=%q err=%v", out, err)
 	}
 	if out, err = captureStdout(t, func() error { return app.Run([]string{"inbox", "--wait", "50ms"}) }); err == nil || !strings.Contains(err.Error(), "no message for @scout") {

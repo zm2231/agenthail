@@ -234,7 +234,7 @@ func (d *Daemon) sendFailed(status int, code string, err error) error {
 // tellCanceled tells the session that sent a message that someone it
 // passed the ask to stopped its delivery, so it does not wait on a reply.
 func (d *Daemon) tellCanceled(queueID int64, sender string, canceled registry.CanceledMessage) {
-	message := fmt.Sprintf("[agenthail] Your message to %s was canceled before it was delivered: %q", d.resolveDisplay(canceled.SessionID), canceled.Message)
+	message := fmt.Sprintf("[agenthail] Your message to %s was canceled before it was delivered.\nIt read: %q", d.resolveDisplay(canceled.SessionID), canceled.Message)
 	if _, err := d.sendNotice(noticeRecipient{sessionID: sender, role: "sender"}, message, fmt.Sprintf("canceled-%d", queueID)); err != nil {
 		d.log.Printf("tell %s its message was canceled: %s", d.resolveDisplay(sender), err)
 	}

@@ -385,7 +385,7 @@ func TestAnOperatorThatCannotBeNamedRefusesTheCall(t *testing.T) {
 		}
 		return nil
 	})
-	if _, err := v.Cursor(context.Background(), session); err == nil || !strings.Contains(err.Error(), "name the voice operator") {
+	if _, err := v.Cursor(context.Background(), session); err == nil || !strings.Contains(err.Error(), "name the voice orchestrator conversation") {
 		t.Fatalf("err=%v", err)
 	}
 	if v.link(session.ID) != nil {
@@ -526,6 +526,7 @@ func TestASpokenRequestOnASessionBoundCallReachesOnlyTheSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	daemon.Notify("thread/realtime/transcript/done", map[string]any{"threadId": operator.ID, "realtimeSessionId": "call-a", "role": "user", "text": "Run the tests"})
+	daemon.Notify("thread/realtime/itemAdded", map[string]any{"threadId": operator.ID, "realtimeSessionId": "call-a", "item": map[string]any{"type": "handoff_request", "handoff_id": "handoff-1", "item_id": "item-1", "input_transcript": "deliver", "active_transcript": []any{}}})
 	deadline = time.Now().Add(10 * time.Second)
 	for len(daemon.Calls("turn/start")) == 0 {
 		if time.Now().After(deadline) {

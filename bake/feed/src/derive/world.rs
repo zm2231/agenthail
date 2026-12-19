@@ -1,13 +1,13 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
 use crate::catalog::{Session, parse_time};
 use crate::Item;
 
-#[derive(Deserialize, Clone, Default, Debug, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Default, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Entry {
     #[serde(default)]
@@ -49,7 +49,7 @@ impl<T> PartialEq for Lazy<T> {
     }
 }
 
-#[derive(Deserialize, Clone, Default, Debug, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Default, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Work {
     pub id: String,
@@ -75,6 +75,8 @@ pub struct Work {
     pub proof: Vec<super::proof::Step>,
     #[serde(default)]
     pub brief: Option<Brief>,
+    #[serde(default)]
+    pub review_pass: Option<serde_json::Value>,
     #[serde(skip)]
     pub steps: super::phase::Steps,
     #[serde(skip)]
@@ -83,7 +85,7 @@ pub struct Work {
     pub ledger_key: String,
 }
 
-#[derive(Deserialize, Clone, Default, Debug, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Default, Debug, PartialEq)]
 pub struct Brief {
     #[serde(default)]
     pub changed: String,
@@ -123,7 +125,7 @@ impl Work {
     }
 }
 
-#[derive(Deserialize, Clone, Default, Debug, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Default, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Meter {
     #[serde(default)]
@@ -136,9 +138,19 @@ pub struct Meter {
     pub resets_at: Option<String>,
     #[serde(default)]
     pub name: Option<String>,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub scope: Option<String>,
+    #[serde(default)]
+    pub until: Option<String>,
+    #[serde(default)]
+    pub aged: bool,
+    #[serde(default)]
+    pub as_of: Option<String>,
 }
 
-#[derive(Deserialize, Clone, Default, Debug, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Default, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Host {
     #[serde(default)]
@@ -149,7 +161,7 @@ pub struct Host {
     pub state: String,
 }
 
-#[derive(Deserialize, Clone, Default, Debug, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Default, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Coordinator {
     #[serde(default)]
@@ -160,9 +172,11 @@ pub struct Coordinator {
     pub surface: String,
     #[serde(default)]
     pub host: Option<crate::projects::Place>,
+    #[serde(default)]
+    pub hears: bool,
 }
 
-#[derive(Deserialize, Clone, Default, Debug, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Default, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectRecord {
     pub id: String,
@@ -184,7 +198,7 @@ pub struct ProjectRecord {
     pub session_count: i64,
 }
 
-#[derive(Deserialize, Clone, Default, Debug, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Default, Debug, PartialEq)]
 pub struct Actor {
     #[serde(default)]
     pub alias: Option<String>,
@@ -236,6 +250,7 @@ pub struct Project {
     pub lead: Option<String>,
     pub lead_name: String,
     pub lead_pending: Option<(String, &'static str)>,
+    pub reviews_with_lead: bool,
     pub sessions: Vec<String>,
     pub last_active: String,
 }
@@ -296,7 +311,9 @@ pub struct World {
     pub tile_order: Option<crate::projects::TileOrder>,
     pub found_names: HashMap<String, String>,
     pub tail_read: HashMap<String, String>,
+    pub said: HashMap<String, String>,
     pub(crate) names: HashMap<String, String>,
+    pub(crate) named: std::collections::HashSet<String>,
 }
 
 impl World {
@@ -331,7 +348,7 @@ impl World {
         let helpers = raw.sessions.iter().filter(|s| s.subagent.is_some() || s.delegated == Some(true)).map(|s| s.id.clone()).collect();
         let started_by = raw.sessions.iter().filter_map(|s| s.started_by.clone().filter(|b| !b.is_empty()).map(|b| (s.id.clone(), b))).collect();
         let work: HashMap<WorkKey, Arc<Work>> = raw.work.into_iter().map(|w| (w.key(), w)).collect();
-        let names = crate::derive::names::build(&raw.sessions, raw.actors, &work);
+        let (names, named) = crate::derive::names::build(&raw.sessions, raw.actors, &work);
         let projects = projects(&raw.records, &raw.sessions);
         World {
             now,
@@ -351,7 +368,9 @@ impl World {
             tile_order: raw.tile_order,
             found_names: HashMap::new(),
             tail_read: HashMap::new(),
+            said: HashMap::new(),
             names,
+            named,
         }
     }
 
@@ -411,6 +430,7 @@ fn projects(records: &[ProjectRecord], sessions: &[Session]) -> Vec<Project> {
             key: p.id.clone(),
             name: p.display_name.clone(),
             lead_name: coord.map(|c| format!("@{}", c.name)).unwrap_or_else(|| "no lead".into()),
+            reviews_with_lead: p.coordinators.iter().any(|c| c.hears),
             lead,
             lead_pending,
             last_active: latest,

@@ -1,7 +1,12 @@
+pub(crate) mod history;
 #[cfg(target_os = "macos")]
 mod peer;
 mod scenes;
 mod view;
+
+#[cfg(test)]
+#[path = "window_tests.rs"]
+mod window_tests;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -13,11 +18,11 @@ use feed::catalog::Client;
 #[cfg(target_os = "macos")]
 use feed::voice::Peer;
 use feed::derive::World;
-use feed::voice::{Action, Activity, Call, Effect, Failure, Job, Pick, Req, State, Trail};
+use feed::voice::{Action, Activity, Call, Effect, Failure, Job, Pick, Req, State, Trail, Transcript};
 #[cfg(target_os = "macos")]
 use feed::voice::Setup;
 use feed::wake::Sender;
-use rune::{AppSpec, Chrome, MicPermission, NativeView, TextEdit, Tx, Voice, WindowHandle, WindowOptions, WindowSpec};
+use rune::{AppSpec, Chrome, CloseResponse, MicPermission, NativeView, Recorder, TextEdit, Tx, WindowHandle, WindowOptions, WindowSpec};
 
 use crate::wake::voice_channel;
 
@@ -26,6 +31,8 @@ thread_local! {
     static ROUTE: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
     static OPENED: RefCell<Option<String>> = const { RefCell::new(None) };
     static UNSAVED: RefCell<Option<Trail>> = const { RefCell::new(None) };
+    static HIDDEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static ALONE: RefCell<Option<rune::AppHandle<Win>>> = const { RefCell::new(None) };
     static SHARED: RefCell<Shared> = RefCell::new(Shared::default());
 }
 
@@ -33,7 +40,7 @@ thread_local! {
 struct Shared {
     version: u64,
     built: Option<f64>,
-    operator: String,
+    watched: String,
     shared_for: String,
     picks: Vec<Pick>,
     activity: Option<Activity>,
@@ -44,30 +51,30 @@ pub fn share(built: f64, world: &World, needs: &[feed::derive::Need]) {
         return;
     }
     SHARED.with_borrow_mut(|s| {
-        if s.built == Some(built) && s.shared_for == s.operator {
+        if s.built == Some(built) && s.shared_for == s.watched {
             return;
         }
         s.built = Some(built);
-        s.shared_for = s.operator.clone();
+        s.shared_for = s.watched.clone();
         s.picks = world.voice_picks(needs);
-        s.activity = world.voice_activity(&s.operator, needs);
+        s.activity = world.voice_activity(&s.watched, needs);
         s.version += 1;
     });
     crate::wake::VOICE.ring();
 }
 
-pub fn operator() -> Option<String> {
-    WINDOW.with(|w| w.borrow().is_some()).then(|| SHARED.with_borrow(|s| s.operator.clone())).filter(|id| !id.is_empty())
+pub fn watched() -> Option<String> {
+    WINDOW.with(|w| w.borrow().is_some()).then(|| SHARED.with_borrow(|s| s.watched.clone())).filter(|id| !id.is_empty())
 }
 
 fn reset_shared() {
     SHARED.with_borrow_mut(|s| *s = Shared { version: s.version + 1, ..Shared::default() });
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Ask {
     NewConversation,
-    StopTarget,
+    StopTarget(feed::voice::Stop),
     Interrupt,
 }
 
@@ -90,6 +97,7 @@ pub struct Win {
     pub picks: Vec<Pick>,
     pub activity: Option<Activity>,
     pub picking: Option<usize>,
+    pub held: Option<(Pick, Option<String>)>,
     shared_seen: u64,
     pub slot: NativeView,
     client: Option<Client>,
@@ -119,6 +127,10 @@ impl Win {
             None => Err("Voice needs the Agenthail daemon. Start it, then open this window again.".into()),
         };
         let mut call = Call::new(target);
+        for (route, label) in PICKED.with_borrow(Clone::clone) {
+            call.name(&route, &label);
+        }
+        call.name(target, name);
         call.trail = UNSAVED.with(|u| u.borrow_mut().take()).unwrap_or_else(load_trail);
         if let Err(error) = &peer {
             eprintln!("voice: {error}");
@@ -137,6 +149,7 @@ impl Win {
             picks: Vec::new(),
             activity: None,
             picking: None,
+            held: None,
             shared_seen: 0,
             slot: NativeView::new(),
             client,
@@ -183,12 +196,18 @@ impl Win {
 
     fn fetch(&self, job: Job) {
         let Some(client) = self.client.clone() else { return };
-        let (tx, gone) = (self.replies.0.clone(), self.gone.clone());
+        let (tx, gone, transcript) = (self.replies.0.clone(), self.gone.clone(), history::shared());
         std::thread::spawn(move || {
-            let result = match &job.action {
+            let mut result = match &job.action {
                 Some(action) => client.voice(action),
                 None => client.voice_state().map_err(Failure::from),
             };
+            if let Some(state) = match &mut result {
+                Ok(state) => Some(state),
+                Err(failure) => failure.host.as_mut(),
+            } {
+                Transcript::read(&transcript, &client, state);
+            }
             if let Req::Start(attempt) = &job.req
                 && gone.load(Ordering::SeqCst)
             {
@@ -243,7 +262,7 @@ impl Win {
             return false;
         }
         let Ok(peer) = self.peer.clone() else { return false };
-        if !self.slot.in_window() {
+        if !crate::hold::in_window(&self.slot) {
             let effects = self.call.setup(Setup::Window, self.clock);
             let said = !effects.is_empty();
             self.run(effects);
@@ -271,12 +290,15 @@ impl Win {
     }
 
     fn take_shared(&mut self) -> bool {
-        let operator = self.call.state.as_ref().and_then(|s| s.session.as_ref()).map(|p| p.id.clone()).unwrap_or_default();
+        let watched = self.call.state.as_ref().and_then(|s| s.current().map(|t| t.id).or_else(|| s.session.as_ref().map(|p| p.id.clone()))).unwrap_or_default();
         SHARED.with_borrow_mut(|s| {
-            let moved = s.operator != operator;
-            s.operator = operator;
+            let moved = s.watched != watched;
+            s.watched = watched;
             if moved {
                 crate::wake::poke();
+                if matches!(self.ask, Some(Ask::StopTarget(..) | Ask::Interrupt)) {
+                    self.ask = None;
+                }
             }
             let cleared = moved && self.activity.take().is_some();
             if s.version == self.shared_seen {
@@ -284,7 +306,10 @@ impl Win {
             }
             self.shared_seen = s.version;
             self.picks = s.picks.clone();
-            self.activity = s.activity.clone().filter(|_| s.shared_for == s.operator);
+            if self.held.as_ref().is_some_and(|(held, _)| !self.picks.iter().any(|p| same_pick(p, held))) {
+                self.held = None;
+            }
+            self.activity = s.activity.clone().filter(|_| s.shared_for == s.watched);
             true
         })
     }
@@ -299,11 +324,17 @@ impl Win {
         if typed == self.route_typed {
             return false;
         }
-        self.route(&typed, "");
+        self.set_route(&typed, "");
         true
     }
 
     pub fn route(&mut self, target: &str, name: &str) {
+        self.held = None;
+        self.set_route(target, name);
+    }
+
+    fn set_route(&mut self, target: &str, name: &str) {
+        self.call.name(target, name);
         self.route_typed = target.trim().to_string();
         if self.route_edit.text.trim() != self.route_typed {
             self.route_edit = TextEdit::new(self.route_typed.as_str());
@@ -318,12 +349,16 @@ impl Win {
     }
 }
 
+pub(super) fn same_pick(a: &Pick, b: &Pick) -> bool {
+    a.id == b.id && a.group == b.group && a.label() == b.label()
+}
+
 fn ask_mic(tx: Sender<Mic>, attempt: String) {
-    match Voice::permission() {
+    match Recorder::permission() {
         MicPermission::Granted => {
             let _ = tx.send((attempt, true));
         }
-        MicPermission::Undetermined => Voice::request_permission(move |answer| {
+        MicPermission::Undetermined => Recorder::request_permission(move |answer| {
             let _ = tx.send((attempt, answer == MicPermission::Granted));
         }),
         _ => {
@@ -337,15 +372,18 @@ pub fn open(target: &str, name: &str) {
     if let Some(handle) = open {
         ROUTE.with(|r| *r.borrow_mut() = Some((target.to_string(), name.to_string())));
         crate::wake::VOICE.ring();
+        if HIDDEN.replace(false) {
+            handle.show();
+        }
         handle.focus();
         return;
     }
     let window = WindowSpec::new("voice", spec())
         .state(Win::new(target, name))
         .chrome(CHROME)
-        .options(WindowOptions { transparent: true, resizable: true, visible: true, ..Default::default() })
+        .options(WindowOptions::default().transparent(true).resizable(true).visible(true))
         .srgb_blend(true)
-        .map_app(|app| app.on_close(closed).ambient_fps(crate::AMBIENT_FPS));
+        .map_app(|app| app.on_close_request(close_request).on_close(closed).on_visibility(seen).on_focus(focused).ambient_fps(crate::AMBIENT_FPS));
     reset_shared();
     crate::wake::connect(&crate::wake::VOICE, window.app.handle());
     let handle = rune::open_window(window);
@@ -363,19 +401,106 @@ fn spec() -> AppSpec<Win> {
     }
 }
 
-pub fn run_alone() {
-    let app = rune::App::new(spec()).ambient_fps(crate::AMBIENT_FPS);
+pub fn run_alone(quiet: bool) {
+    let mut app = rune::App::new(spec()).ambient_fps(crate::AMBIENT_FPS);
+    if quiet {
+        app = app.open_inactive();
+    }
     crate::wake::connect(&crate::wake::VOICE, app.handle());
+    ALONE.with(|slot| *slot.borrow_mut() = Some(app.handle()));
     app.chrome(CHROME)
-        .window_options(WindowOptions { transparent: true, resizable: true, visible: true, ..Default::default() })
+        .window_options(WindowOptions::default().transparent(true).resizable(true).visible(true))
         .srgb_blend(true)
+        .on_close_request(close_request)
         .on_close(closed)
+        .on_visibility(seen)
+        .on_focus(focused)
         .run();
 }
 
 const CHROME: Chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 18.0)), drag_regions: true };
 
+fn shown(visible: bool) -> bool {
+    if let Some(handle) = WINDOW.with(|slot| slot.borrow().clone()) {
+        if visible {
+            handle.show();
+            handle.focus();
+        } else {
+            handle.hide();
+        }
+        return true;
+    }
+    ALONE.with(|slot| {
+        let Some(handle) = slot.borrow().clone() else { return false };
+        if visible {
+            handle.show();
+            handle.focus();
+        } else {
+            handle.hide();
+        }
+        true
+    })
+}
+
+fn can_hide() -> bool {
+    WINDOW.with(|slot| slot.borrow().is_some()) || ALONE.with(|slot| slot.borrow().is_some())
+}
+
+fn close_request(w: &mut Win, _: &mut Tx) -> CloseResponse {
+    answer_close(w, can_hide().then_some(|| {
+        shown(false);
+    }))
+}
+
+pub(super) fn answer_close(w: &Win, hide: Option<impl FnOnce()>) -> CloseResponse {
+    match hide {
+        Some(hide) if holds(w) => {
+            HIDDEN.set(true);
+            hide();
+            CloseResponse::Defer
+        }
+        _ => CloseResponse::Close,
+    }
+}
+
+fn holds(w: &Win) -> bool {
+    w.call.keeps_on_close() || w.call.hangup_pending || w.call.working()
+}
+
+#[derive(Debug, PartialEq)]
+pub(super) enum Hidden {
+    Keep,
+    Reveal,
+    Close,
+}
+
+pub(super) fn while_hidden(w: &Win) -> Option<Hidden> {
+    if !HIDDEN.get() {
+        return None;
+    }
+    Some(if holds(w) {
+        Hidden::Keep
+    } else if w.call.hangup_unconfirmed {
+        Hidden::Reveal
+    } else {
+        Hidden::Close
+    })
+}
+
+pub(super) fn seen(_: &mut Win, visible: bool, _: &mut Tx) {
+    if visible {
+        HIDDEN.set(false);
+    }
+}
+
+fn focused(_: &mut Win, focused: bool, _: &mut Tx) {
+    crate::hotkey::focus(feed::hotkey::Window::Voice, focused);
+}
+
 fn closed(w: &mut Win, _: &mut Tx) {
+    crate::hotkey::closed(feed::hotkey::Window::Voice);
+    HIDDEN.set(false);
+    PICKED.with_borrow_mut(|p| *p = w.call.picked().to_vec());
     w.gone.store(true, Ordering::SeqCst);
     let effects = w.call.close();
     w.run(effects);
@@ -402,11 +527,17 @@ pub fn open_timeline(id: &str) {
 }
 
 thread_local! {
+    static PICKED: RefCell<Vec<(String, String)>> = const { RefCell::new(Vec::new()) };
     static TRACED: RefCell<Vec<(&'static str, String)>> = const { RefCell::new(Vec::new()) };
 }
 
 pub fn trace(from: &'static str, w: &Win) {
-    let seen = format!("state {:p}: {} / {}", w, w.call.title(), w.call.unavailable().unwrap_or_else(|| "can call".into()));
+    let words = match &w.activity {
+        Some(a) if a.latest.is_some() => "operator words shown",
+        Some(_) => "operator without words",
+        None => "no operator activity",
+    };
+    let seen = format!("state {:p}: {} / {} / {words}", w, w.call.title(), w.call.unavailable().unwrap_or_else(|| "can call".into()));
     let fresh = TRACED.with_borrow_mut(|t| match t.iter_mut().find(|(f, _)| *f == from) {
         Some((_, last)) if *last == seen => false,
         Some((_, last)) => {
@@ -514,13 +645,21 @@ fn poll(w: &mut Win, t: f64, tx: &mut Tx) -> bool {
         w.wake.at(tx, at.max(t));
     }
     w.wake.until(tx, crate::wake::instant(feed::wake::next_minute(now)));
+    match while_hidden(w) {
+        Some(Hidden::Close) => tx.close_window(),
+        Some(Hidden::Reveal) => {
+            HIDDEN.set(false);
+            shown(true);
+        }
+        _ => {}
+    }
     trace("poll", w);
     changed
 }
 
 
 fn trail_file() -> Option<PathBuf> {
-    if rune::is_headless() {
+    if rune::is_headless() || cfg!(test) {
         return None;
     }
     let home = std::env::var_os("HOME")?;

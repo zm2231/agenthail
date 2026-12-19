@@ -163,38 +163,6 @@ func TestForkingBeforeATurnForksThroughTheTurnBeforeIt(t *testing.T) {
 	}
 }
 
-func TestACLISentPromptReadsBackAsItsOwnWordsAndForksBeforeItsTurn(t *testing.T) {
-	d, r, fake, session, _ := daemonFixture(t)
-	if err := r.RecordObservedSession(session); err != nil {
-		t.Fatal(err)
-	}
-	adapter := &operationSurface{daemonSurface: fake}
-	d.Surfaces = []surface.Surface{adapter}
-	journalUserMessage(t, r, session.ID, "typed", "first ask", "2026-10-20T10:00:01Z", nil)
-	journalUserMessage(t, r, session.ID, "cli", surface.CLILabel+"second ask", "2026-10-20T10:00:02Z", nil)
-	handler := dashboardRouter(d)
-
-	code, body, raw := getPrompts(t, handler, "sessionId="+url.QueryEscape(session.ID))
-	if code != http.StatusOK || len(body.Prompts) != 2 {
-		t.Fatalf("%d %s", code, raw)
-	}
-	cli, typed := body.Prompts[0], body.Prompts[1]
-	if cli.Text != "second ask" || cli.Sender != surface.CLISenderName || typed.Text != "first ask" || typed.Sender != "" || strings.Contains(raw, "no reply route") {
-		t.Fatalf("prompts = %s", raw)
-	}
-	if _, page, raw := getPrompts(t, handler, "q="+url.QueryEscape("reply route")); len(page.Prompts) != 0 {
-		t.Fatalf("a search for the sender's label matched: %s", raw)
-	}
-	if _, page, raw := getPrompts(t, handler, "q=SECOND"); promptTexts(page.Prompts) != "second ask" {
-		t.Fatalf("a search for the prompt's words: %s", raw)
-	}
-
-	w := serveDashboardRequest(handler, http.MethodPost, "/api/action", `{"action":"session-fork","sessionId":"`+session.ID+`","fork":{"beforeTurnId":"`+cli.TurnID+`"}}`)
-	if w.Code != http.StatusOK || adapter.fork != (surface.ForkOptions{LastTurnID: typed.TurnID}) {
-		t.Fatalf("fork before the CLI-sent prompt: %d %s %+v", w.Code, w.Body.String(), adapter.fork)
-	}
-}
-
 func journalPersonMessage(t *testing.T, r *registry.Registry, sessionID, key, body, ts string) {
 	t.Helper()
 	payload, _ := json.Marshal(sessionJournalPayload{ItemID: key, ProviderKey: key, Kind: "message", Role: "user", Origin: surface.OriginPerson, Body: body, TS: ts, TurnID: "turn-" + key})

@@ -131,16 +131,20 @@ fn a_window_saves_where_it_is_and_a_maximized_one_its_normal_frame() {
     assert_eq!(saved_frame(None, zoomed).width, 3000);
 }
 
+fn spec() -> rune::AppSpec<App> {
+    rune::AppSpec { poll: Some(poll), on_key: Some(crate::on_key), ..rune::AppSpec::new("Session", (900.0, 820.0), crate::placeholder, crate::ui::session_window) }
+}
+
 fn turn(s: &mut App, rt: &mut rune::Runtime<App>, key: &str) {
     turn_with(s, rt, key, |_, _| {});
 }
 
 fn turn_with(s: &mut App, rt: &mut rune::Runtime<App>, key: &str, f: impl FnOnce(&mut App, &mut rune::Tx) + 'static) {
     std::mem::swap(s, &mut rt.state);
-    on_enter(&mut rt.state, key);
+    on_enter(&mut rt.state, Some(key));
     rt.update(f);
     rt.frame(1.0 / 60.0);
-    on_leave(&mut rt.state, key);
+    on_leave(&mut rt.state, Some(key));
     std::mem::swap(s, &mut rt.state);
 }
 
@@ -191,10 +195,10 @@ fn two_windows_take_turns_over_one_app() {
     assert!(main.presented("session-tabs").is_some() && win.presented("session-tabs").is_none());
     assert_eq!(win.state.windows.open.len(), 0, "the window holds a placeholder outside its turn");
     std::mem::swap(&mut s, &mut win.state);
-    on_enter(&mut win.state, &key(w));
+    on_enter(&mut win.state, Some(&key(w)));
     assert_eq!(win.state.selected.as_deref(), Some("b"));
     typed(&mut win.state, "from the window");
-    on_leave(&mut win.state, &key(w));
+    on_leave(&mut win.state, Some(&key(w)));
     std::mem::swap(&mut s, &mut win.state);
     assert_eq!(s.drafts.get("b"), "from the window");
     assert_eq!(s.windows.open[0].title, "b", "the window is named for its session");
@@ -287,46 +291,45 @@ fn press(s: &mut App, rt: &mut rune::Runtime<App>, key: &str, ev: rune::KeyEvent
 
 const ESCAPE: rune::KeyEvent = rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods { shift: false, cmd: false, alt: false, ctrl: false, logo: false } };
 
-fn confirm(session: &str) -> crate::ui::limit::Confirm {
-    let target = feed::limit::Target { root: "/r".into(), path: "/r".into(), name: "Work".into(), detail: None, full: false, offered: true };
-    crate::ui::limit::Confirm { session: session.into(), since: "t".into(), target }
+fn picking(session: &str) -> Option<(String, String)> {
+    Some((session.into(), "t".into()))
 }
 
 #[test]
 fn a_dialog_stays_with_its_window_when_another_window_opens_the_palette_and_keys_go_to_each_one_s_own() {
     let (mut s, mut main, mut win, w) = two_windows();
-    turn_with(&mut s, &mut win, &key(w), |s, _| s.limits.confirm = Some(confirm("b")));
+    turn_with(&mut s, &mut win, &key(w), |s, _| s.limits.picking = picking("b"));
     turn_with(&mut s, &mut main, "main", crate::over::open_jump);
     turn(&mut s, &mut win, &key(w));
     turn(&mut s, &mut main, "main");
-    assert_eq!((owner(&s, Kind::LimitConfirm), owner(&s, Kind::Jump)), (Some(w), Some(MAIN)));
-    assert_eq!((win.presented("limit-confirm-cancel").is_some(), main.presented("limit-confirm-cancel").is_some()), (true, false));
+    assert_eq!((owner(&s, Kind::LimitPick), owner(&s, Kind::Jump)), (Some(w), Some(MAIN)));
+    assert_eq!((win.presented("limit-pick-cancel").is_some(), main.presented("limit-pick-cancel").is_some()), (true, false));
     assert!(main.presented("jump-input").is_some() && win.presented("jump-input").is_none());
     press(&mut s, &mut win, &key(w), ESCAPE);
     assert!(s.ov.jump.is_some(), "Escape in the session window doesn't reach main's palette");
     press(&mut s, &mut main, "main", ESCAPE);
     assert!(s.ov.jump.is_none(), "Escape in main closes its palette");
-    assert_eq!((s.limits.confirm.as_ref().map(|c| c.session.as_str()), owner(&s, Kind::LimitConfirm)), (Some("b"), Some(w)), "the confirm never moved");
+    assert_eq!((s.limits.picking.as_ref().map(|p| p.0.as_str()), owner(&s, Kind::LimitPick)), (Some("b"), Some(w)), "the picker never moved");
 }
 
 #[test]
 fn opening_a_kind_another_window_has_open_leaves_it_there() {
     let (mut s, mut main, mut win, w) = two_windows();
-    turn_with(&mut s, &mut win, &key(w), |s, _| s.limits.confirm = Some(confirm("b")));
-    turn_with(&mut s, &mut main, "main", |s, _| assert!(!may_open(s, Kind::LimitConfirm), "main may not open a second confirm"));
+    turn_with(&mut s, &mut win, &key(w), |s, _| s.limits.picking = picking("b"));
+    turn_with(&mut s, &mut main, "main", |s, _| assert!(!may_open(s, Kind::LimitPick), "main may not open a second account picker"));
     assert!(may_open(&s, Kind::PrLink));
-    assert_eq!(owner(&s, Kind::LimitConfirm), Some(w));
+    assert_eq!(owner(&s, Kind::LimitPick), Some(w));
     close(&mut s, w);
-    assert!(s.limits.confirm.is_none() && owner(&s, Kind::LimitConfirm).is_none(), "with no other window on its session, a closed window's dialog closes with it");
+    assert!(s.limits.picking.is_none() && owner(&s, Kind::LimitPick).is_none(), "with no other window on its session, a closed window's dialog closes with it");
     let w = open(&mut s, "b");
-    within(&mut s, w, |s| s.limits.confirm = Some(confirm("b")));
-    give(&mut s, Kind::LimitConfirm, w);
+    within(&mut s, w, |s| s.limits.picking = picking("b"));
+    give(&mut s, Kind::LimitPick, w);
     crate::select(&mut s, "b");
     s.screen = Screen::Session;
     let other = open(&mut s, "a");
     close(&mut s, w);
-    assert_eq!(owner(&s, Kind::LimitConfirm), Some(MAIN), "it moves to a window still showing its session");
-    within(&mut s, other, |s| assert!(!shows(s, Kind::LimitConfirm), "and no other window draws it"));
+    assert_eq!(owner(&s, Kind::LimitPick), Some(MAIN), "it moves to a window still showing its session");
+    within(&mut s, other, |s| assert!(!shows(s, Kind::LimitPick), "and no other window draws it"));
 }
 
 #[test]
@@ -375,14 +378,6 @@ fn a_result_goes_to_the_window_that_asked_or_else_the_one_showing_its_session() 
     give(&mut s, Kind::Logs, w);
     assert_eq!(owner(&s, Kind::Logs), Some(w));
     assert!(is_open(&s, Kind::Logs), "a second logs result finds the kind open and goes to the Process section instead");
-}
-
-#[test]
-fn a_move_from_one_window_leaves_another_window_s_limit_dialog() {
-    let (mut s, mut main, mut win, w) = two_windows();
-    turn_with(&mut s, &mut win, &key(w), |s, _| s.limits.confirm = Some(confirm("b")));
-    turn_with(&mut s, &mut main, "main", |s, _| s.limits.picking = Some(("a".into(), "t".into())));
-    assert_eq!((owner(&s, Kind::LimitConfirm), owner(&s, Kind::LimitPick)), (Some(w), Some(MAIN)));
 }
 
 fn codex(id: &str) -> feed::catalog::Session {
@@ -1148,4 +1143,44 @@ fn a_problem_with_something_asked_in_a_session_window_shows_there() {
     within(&mut s, w, |s| assert_eq!(crate::ui::notice_here(s, false), Some("Text size is still loading.")));
     crate::over::say_here(&mut s, "From main".into());
     assert_eq!(crate::ui::notice_here(&s, true), Some("From main"));
+}
+
+#[test]
+fn a_session_moved_in_a_window_keeps_its_pane_when_every_other_pane_is_held_open() {
+    let mut s = app();
+    crate::select(&mut s, "main");
+    let ids: Vec<String> = (0..9).map(|i| format!("w{i}")).collect();
+    for id in &ids {
+        open(&mut s, id);
+        crate::load_pane(&mut s, id);
+    }
+    crate::follow_rekeys(&mut s, HashMap::from([("w4".to_string(), "hb::w4".to_string())]));
+    assert!(s.panes.contains_key("hb::w4"), "the moved session's pane isn't the one evicted to make room");
+    assert!(s.windows.of("hb::w4").is_some(), "the window follows the move");
+}
+
+#[test]
+fn shared_session_windows_draw_and_type_their_own_session() {
+    let mut s = app();
+    s.sessions = ["alpha-sess", "beta-sess", "gamma-sess"].iter().map(|id| serde_json::from_value(serde_json::json!({"id": id, "surface": "claude", "name": id, "status": "idle", "open": true})).unwrap()).collect::<Vec<_>>().into();
+    crate::select(&mut s, "alpha-sess");
+    let (b, c) = (show(&mut s, "beta-sess"), show(&mut s, "gamma-sess"));
+    let env = rune::Env { system_dark: true, scale: 1.0 };
+    let main = rune::AppSpec::<App> { poll: Some(crate::poll), ..rune::AppSpec::new("Agenthail", (1440.0, 900.0), crate::placeholder, crate::ui::view) };
+    let mut rt = rune::App::new(main).init(crate::placeholder).turn_scope_with_key(on_enter, on_leave).headless_runtime((1440.0, 900.0), env);
+    std::mem::swap(&mut rt.state, &mut s);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.shared_window_keys(), [key(b).as_str(), key(c).as_str()]);
+    let tree = |rt: &mut rune::Runtime<App>, k: &str| rt.with_window(k, |w| { w.frame(1.0 / 60.0); w.a11y_json() }).expect("window open");
+    let (tb, tc) = (tree(&mut rt, &key(b)), tree(&mut rt, &key(c)));
+    assert!(tb.contains("beta-sess") && !tb.contains("gamma-sess"), "the first window draws its own session");
+    assert!(tc.contains("gamma-sess") && !tc.contains("beta-sess"), "the second window draws its own session");
+    rt.with_window(&key(b), |w| w.update(|s, _| typed(s, "only in beta"))).expect("window open");
+    let draft = |rt: &mut rune::Runtime<App>, k: &str| rt.with_window(k, |w| { w.frame(1.0 / 60.0); let mut d = String::new(); w.update(|s, _| d = paste::draft(s)); d }).expect("window open");
+    assert_eq!((draft(&mut rt, &key(b)), draft(&mut rt, &key(c))), ("only in beta".to_string(), String::new()), "typing in one window leaves the other's composer alone");
+    assert_eq!((rt.state.windows.current(), rt.state.selected.as_deref()), (MAIN, Some("alpha-sess")), "outside a turn the app is the main window's");
+    assert_eq!(paste::draft(&rt.state), "");
+    assert!(rt.request_close_window(&key(b)));
+    assert_eq!(rt.shared_window_keys(), [key(c).as_str()]);
+    assert!(!rt.state.windows.holds("beta-sess") && rt.state.windows.holds("gamma-sess"), "closing a window closes that window only");
 }

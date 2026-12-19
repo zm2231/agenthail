@@ -18,9 +18,9 @@ func turnStopNoticeKey(sessionID string, stop *surface.TurnStop) string {
 
 func turnStopNotice(name, target string, stop *surface.TurnStop) string {
 	if stop.Refused {
-		return fmt.Sprintf("[agenthail] %s stopped: the safeguards refused its conversation, and they refuse every later turn in it. Read where it got to with agenthail last %s and carry its work on in a new session.", name, target)
+		return fmt.Sprintf("[agenthail] %s stopped: the safeguards refused its conversation, and they refuse every later turn in it.\nRead where it got to with agenthail last %s and carry its work on in a new session.", name, target)
 	}
-	return fmt.Sprintf("[agenthail] %s stopped: its turn ended on an error and it will not go on by itself. %s\nRead where it got to with agenthail last %s, then send it a message to retry.", name, stop.Reason, target)
+	return fmt.Sprintf("[agenthail] %s stopped: its turn ended on an error and it will not go on by itself.\n%s\nRead where it got to with agenthail last %s, then send it a message to retry.", name, stop.Reason, target)
 }
 
 // noticeTurnStop tells a stopped session's lead, or the session that started

@@ -72,7 +72,7 @@ func RenderBrief(src BriefSource) (string, BriefInfo) {
 	field := func(text string, limit int, label string) string {
 		text, short := clipped(text, limit)
 		if short {
-			omitted = append(omitted, label+" was shortened")
+			omitted = append(omitted, "the end of "+label)
 		}
 		return text
 	}
@@ -94,7 +94,7 @@ func RenderBrief(src BriefSource) (string, BriefInfo) {
 		fmt.Fprintf(&head, "Context compactions so far: %d. Details from before the latest one may no longer be in the session's memory.\n", *src.Compactions)
 	}
 	if left := writeEarlier(&head, src.Earlier); left > 0 {
-		omitted = append(omitted, fmt.Sprintf("%d more earlier request(s) kept for a later call", left))
+		omitted = append(omitted, count(left, "more earlier request", "more earlier requests")+" (kept for a later call)")
 	}
 
 	var shown []string
@@ -107,15 +107,13 @@ func RenderBrief(src BriefSource) (string, BriefInfo) {
 		}
 		budget -= len(block)
 		shown = append(shown, block)
-		if short {
-			shortened++
-		}
+		shortened += short
 	}
 	if dropped := len(src.Exchanges) - len(shown); dropped > 0 {
-		omitted = append(omitted, fmt.Sprintf("%d earlier exchange(s) left out for length", dropped))
+		omitted = append(omitted, count(dropped, "older exchange", "older exchanges")+" (no room)")
 	}
 	if shortened > 0 {
-		omitted = append(omitted, fmt.Sprintf("%d of the exchanges shown were shortened", shortened))
+		omitted = append(omitted, "the end of "+count(shortened, "long message", "long messages"))
 	}
 	for _, missing := range src.Missing {
 		omitted = append(omitted, clip(missing, briefMissingBytes))
@@ -155,14 +153,21 @@ func omittedLine(omitted []string) string {
 	line := strings.Join(listed, "; ")
 	switch rest := len(omitted) - len(listed); {
 	case rest > 0 && line == "":
-		line = fmt.Sprintf("%d part(s)", rest)
+		line = count(rest, "part", "parts")
 	case rest > 0:
 		line += fmt.Sprintf("; and %d more", rest)
 	}
 	return prefix + line + suffix
 }
 
-func exchangeBlock(e surface.Exchange) (string, bool) {
+func count(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
+}
+
+func exchangeBlock(e surface.Exchange) (string, int) {
 	user, userShort := clipped(e.User, briefUserBytes)
 	reply, replyShort := clipped(e.Assistant, briefAssistantBytes)
 	who := "Person"
@@ -176,7 +181,13 @@ func exchangeBlock(e surface.Exchange) (string, bool) {
 	} else {
 		fmt.Fprintf(&b, "  Session: %s\n", reply)
 	}
-	return b.String(), userShort || replyShort
+	short := 0
+	for _, cut := range []bool{userShort, replyShort} {
+		if cut {
+			short++
+		}
+	}
+	return b.String(), short
 }
 
 func clip(text string, limit int) string {

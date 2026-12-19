@@ -136,14 +136,26 @@ func clip(text string, max int) string {
 	return string(runes[:max-1]) + "…"
 }
 
-func deliveryProblems(ctx context.Context, tx *sql.Tx, now time.Time) ([]deliveryProblem, error) {
-	var problems []deliveryProblem
-	rows, err := tx.QueryContext(ctx, `SELECT di.id,di.sender_session_id,di.target_session_id,di.relayed,di.status,di.retries,di.message,CASE WHEN di.status IN ('held','sent') THEN di.failure ELSE `+deliveryReasonOf("di.failure")+` END,(`+deletableFailure+`),
+// The sent intents number in the thousands and almost none failed, so that branch reads only the partial index of failed ones.
+var intentProblemsQuery = `SELECT di.id,di.sender_session_id,di.target_session_id,di.relayed,di.status,di.retries,di.message,CASE WHEN di.status IN ('held','sent') THEN di.failure ELSE ` + deliveryReasonOf("di.failure") + ` END,(` + deletableFailure + `),
 		EXISTS(SELECT 1 FROM message_queue mq WHERE mq.id=di.queue_id AND di.queue_id!=0 AND mq.status='dead'),
 		di.status='failed' AND di.failed_from='submitted' AND EXISTS(SELECT 1 FROM sessions s WHERE s.id=di.sender_session_id AND s.host_id<>'')
 		FROM delivery_intents di
-		WHERE di.status='held' OR di.status='sent' AND di.failure!='' OR di.status='failed' AND di.updated_at>=datetime('now','-1 day') AND NOT (`+settledDeliveryFailure+`)
-		ORDER BY di.id`)
+		WHERE di.id IN (SELECT id FROM delivery_intents WHERE status='held'
+			UNION ALL SELECT id FROM delivery_intents INDEXED BY delivery_intents_sent_failure WHERE status='sent' AND failure!=''
+			UNION ALL SELECT di.id FROM delivery_intents di WHERE di.status='failed' AND di.updated_at>=datetime('now','-1 day') AND NOT (` + settledDeliveryFailure + `))
+		ORDER BY di.id`
+
+const queueProblemsQuery = `SELECT mq.id,mq.session_id,mq.source_session_id,COALESCE(di.relayed,0) OR mq.relay_hops>0,mq.message,mq.refusal,mq.refused_now,mq.late,mq.reason,mq.holders_json
+		FROM (SELECT id,session_id,CASE WHEN EXISTS(SELECT 1 FROM sessions s WHERE s.id=message_queue.source_session_id) THEN source_session_id ELSE '' END AS source_session_id,relay_hops,message,refusal,` + queueRefusedRow + ` AS refused_now,` + queueLateRow + ` AS late,` + deliveryReason + ` AS reason,holders_json
+			FROM message_queue WHERE status='dead' AND dead_at_ms>?1 OR ` + queueRefusedRow + ` OR ` + queueLateRow + `) mq
+		LEFT JOIN delivery_intents di ON di.queue_id=mq.id AND di.queue_id!=0
+		WHERE COALESCE(di.status,'') NOT IN ('failed','held')
+		ORDER BY mq.id`
+
+func deliveryProblems(ctx context.Context, tx *sql.Tx, now time.Time) ([]deliveryProblem, error) {
+	var problems []deliveryProblem
+	rows, err := tx.QueryContext(ctx, intentProblemsQuery)
 	if err != nil {
 		return nil, err
 	}
@@ -190,12 +202,7 @@ func deliveryProblems(ctx context.Context, tx *sql.Tx, now time.Time) ([]deliver
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
-	rows, err = tx.QueryContext(ctx, `SELECT mq.id,mq.session_id,mq.source_session_id,COALESCE(di.relayed,0) OR mq.relay_hops>0,mq.message,mq.refusal,mq.refused_now,mq.late,mq.reason,mq.holders_json
-		FROM (SELECT id,session_id,CASE WHEN EXISTS(SELECT 1 FROM sessions s WHERE s.id=message_queue.source_session_id) THEN source_session_id ELSE '' END AS source_session_id,relay_hops,message,refusal,`+queueRefusedRow+` AS refused_now,`+queueLateRow+` AS late,`+deliveryReason+` AS reason,holders_json
-			FROM message_queue WHERE status='dead' AND dead_at_ms>?1 OR `+queueRefusedRow+` OR `+queueLateRow+`) mq
-		LEFT JOIN delivery_intents di ON di.queue_id=mq.id
-		WHERE COALESCE(di.status,'') NOT IN ('failed','held')
-		ORDER BY mq.id`, now.Add(-deadReviewWindow).UnixMilli(), now.Add(-deliveryLateAfter).UnixMilli())
+	rows, err = tx.QueryContext(ctx, queueProblemsQuery, now.Add(-deadReviewWindow).UnixMilli(), now.Add(-deliveryLateAfter).UnixMilli())
 	if err != nil {
 		return nil, err
 	}

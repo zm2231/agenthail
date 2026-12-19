@@ -150,10 +150,10 @@ struct SearchableModelSelectionSheet: View {
             options = try await reload()
             hasLoaded = true
             if let pendingSelection, !options.contains(where: { $0.id == pendingSelection }) { customID = pendingSelection }
-        } catch {
+        } catch where !error.isCancellation {
             hasLoaded = true
             reloadError = error.localizedDescription
-        }
+        } catch {}
     }
 
     private static func customValue(_ selection: String?, options: [ModelOption]) -> String {

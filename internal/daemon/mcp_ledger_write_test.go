@@ -52,6 +52,7 @@ func TestAnItemWhoseTimelineOutgrowsTheMCPLimitStillTakesWritesAndReads(t *testi
 		return out
 	}
 	write("add", map[string]any{"action": "add", "text": "long running work", "fields": map[string]any{"type": "task", "priority": "P2"}})
+	write("add after", map[string]any{"action": "add", "text": "next work", "fields": map[string]any{"type": "task", "priority": "P2"}})
 	write("claim", map[string]any{"action": "claim", "itemId": "widget-W1"})
 	entry := strings.Repeat("progress ", 100)
 	logs := 2 * mcpOutputLimit / len(entry)
@@ -66,14 +67,43 @@ func TestAnItemWhoseTimelineOutgrowsTheMCPLimitStillTakesWritesAndReads(t *testi
 	if refused {
 		t.Fatalf("item read refused: %v", out)
 	}
-	if omitted, _ := out["timelineOmitted"].(float64); omitted <= 0 {
-		t.Fatalf("item read = %v, want older entries omitted", out)
-	}
 	item, _ := out["item"].(map[string]any)
-	timeline, _ := item["item"].(map[string]any)["timeline"].([]any)
-	newest, _ := timeline[len(timeline)-1].(map[string]any)
-	if !strings.HasPrefix(fmt.Sprint(newest["text"]), fmt.Sprintf("%d ", logs-1)) {
-		t.Fatalf("newest timeline entry = %v, want log %d", newest, logs-1)
+	newestKept := func(item map[string]any) {
+		t.Helper()
+		if omitted, _ := item["timelineOmitted"].(float64); omitted <= 0 {
+			t.Fatalf("item = %v, want older entries omitted", item)
+		}
+		timeline, _ := item["timeline"].([]any)
+		newest, _ := timeline[len(timeline)-1].(map[string]any)
+		if !strings.HasPrefix(fmt.Sprint(newest["text"]), fmt.Sprintf("%d ", logs-1)) {
+			t.Fatalf("newest timeline entry = %v, want log %d", newest, logs-1)
+		}
+	}
+	newestKept(item["item"].(map[string]any))
+
+	for _, limit := range []int{1, 100} {
+		var paged []map[string]any
+		cursor := ""
+		for range 5 {
+			args := map[string]any{"view": "work", "limit": limit}
+			if cursor != "" {
+				args["cursor"] = cursor
+			}
+			out, refused := callMCP(t, session, "agenthail_ledger_read", args)
+			if refused {
+				t.Fatalf("work page at limit %d after %q refused: %v", limit, cursor, out)
+			}
+			for _, entry := range out["work"].([]any) {
+				paged = append(paged, entry.(map[string]any))
+			}
+			if cursor, _ = out["nextCursor"].(string); cursor == "" {
+				break
+			}
+		}
+		if len(paged) != 2 || paged[0]["id"] != "widget-W1" || paged[1]["id"] != "widget-W2" {
+			t.Fatalf("work pages at limit %d = %v, want widget-W1 then widget-W2", limit, paged)
+		}
+		newestKept(paged[0])
 	}
 }
 

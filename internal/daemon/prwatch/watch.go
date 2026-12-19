@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"sync"
 	"time"
 
@@ -21,12 +22,14 @@ const (
 	prRateFloor      = 100
 	BackoffFirst     = 4 * time.Minute
 	prBackoffLongest = 30 * time.Minute
+	// Unwatched open pull requests ride along in every fifth sweep's request: no extra request, about one point each.
+	unwatchedEvery = 5
 )
 
 type Store interface {
 	WatchedPRs() ([]registry.SessionPR, error)
+	UnwatchedOpenPRs() ([]registry.SessionPR, error)
 	TaskForChild(childID string) (registry.Task, bool, error)
-	QueueMessageWithKey(sessionID, message, key string) (int64, error)
 	WorkForSession(sessionID string) (registry.WorkRecord, bool, error)
 	SessionWork() (map[string]registry.WorkRecord, error)
 	SessionHasPRIn(sessionID, repo string) (bool, error)
@@ -49,19 +52,26 @@ type Host interface {
 	// ledger it is on, or empty when it has none or several.
 	OnlyActiveItem(sessionID string) (ledgerKey, itemID string)
 	SettleWork(sessionID, reason string)
+	// Notice queues Agenthail's notice the way every other notice goes: from Agenthail, steered into a busy turn.
+	Notice(sessionID, message, key string) error
 	LatestTimeline(ctx context.Context, session *surface.Session, adapter surface.Surface, timeout time.Duration) ([]surface.TimelineItem, error)
 	// TimelineText is an item's whole text, read from its stored body when the
 	// timeline cut it short.
 	TimelineText(sessionID string, item surface.TimelineItem) string
+	// EventWaits are the pull requests and releases sessions wait on, read in
+	// the sweep's request to each host; EventsRead takes each host's read.
+	EventWaits() ([]github.Ref, []github.Repo, error)
+	EventsRead(host string, watch github.Watch, now time.Time)
 }
 
 type Watcher struct {
-	store Store
-	host  Host
-	log   *log.Logger
-	state watchState
-	reads sync.Mutex
-	queue readQueue
+	store  Store
+	host   Host
+	log    *log.Logger
+	state  watchState
+	reads  sync.Mutex
+	queue  readQueue
+	sweeps int
 }
 
 func New(store Store, host Host, logger *log.Logger) *Watcher {
@@ -124,13 +134,25 @@ func (s *watchState) record(host string, now time.Time, watch github.Watch, err 
 	return state.problem != before
 }
 
-// Watch reads every watched pull request once, on each GitHub host that is not
-// backing off.
+// Watch reads every watched pull request, and every pull request and release
+// a session waits on, once, on each GitHub host that is not backing off.
 func (w *Watcher) Watch(ctx context.Context, now time.Time) error {
 	w.reads.Lock()
+	defer w.finishReads(ctx)
 	rows, err := w.store.WatchedPRs()
 	if err != nil {
-		return errors.Join(err, w.finishReads(ctx))
+		return err
+	}
+	var unwatched []registry.SessionPR
+	if w.sweeps%unwatchedEvery == 0 {
+		if unwatched, err = w.store.UnwatchedOpenPRs(); err != nil {
+			return err
+		}
+	}
+	w.sweeps++
+	refs, releases, err := w.host.EventWaits()
+	if err != nil {
+		return err
 	}
 	byHost := map[string][]registry.SessionPR{}
 	for _, row := range rows {
@@ -138,25 +160,67 @@ func (w *Watcher) Watch(ctx context.Context, now time.Time) error {
 			byHost[repo.Host] = append(byHost[repo.Host], row)
 		}
 	}
-	return errors.Join(w.read(ctx, byHost, now), w.finishReads(ctx))
+	quiet := map[string][]registry.SessionPR{}
+	for _, row := range unwatched {
+		if repo, ok := github.ParseRepo(row.Repo); ok {
+			quiet[repo.Host] = append(quiet[repo.Host], row)
+			if _, ok := byHost[repo.Host]; !ok {
+				byHost[repo.Host] = nil
+			}
+		}
+	}
+	events := map[string]*hostEvents{}
+	hostOf := func(host string) *hostEvents {
+		if events[host] == nil {
+			events[host] = &hostEvents{}
+			if _, ok := byHost[host]; !ok {
+				byHost[host] = nil
+			}
+		}
+		return events[host]
+	}
+	for _, ref := range refs {
+		hostOf(ref.Host).refs = append(hostOf(ref.Host).refs, ref)
+	}
+	for _, repo := range releases {
+		hostOf(repo.Host).releases = append(hostOf(repo.Host).releases, repo)
+	}
+	return w.read(ctx, byHost, quiet, events, now)
 }
 
-// ReadNow reads one watched open pull request at once, so a copy just watched
-// again shows what GitHub has now rather than what it had when the watch
-// stopped. A closed one is left to the sweep: any read that finds it still
-// closed stops the watch, and the person asked for it on. During a sweep the
-// read is queued for the sweep to make once its own reads land, so neither
-// overwrites the other and the caller does not wait on GitHub for the sweep.
+type hostEvents struct {
+	refs     []github.Ref
+	releases []github.Repo
+}
+
+// HostProblem is why the GitHub host is not being read now, or empty.
+func (w *Watcher) HostProblem(host string) string {
+	return w.state.problem(host)
+}
+
+// ReadNow reads one watched open pull request at once, so the caller sees
+// what GitHub has now rather than what the last sweep found. A closed one is
+// left to the sweep: any read that finds it still closed stops the watch, and
+// the person asked for it on. During a sweep the read waits for the sweep's
+// own reads to land, so neither overwrites the other.
 func (w *Watcher) ReadNow(ctx context.Context, sessionID, repo string, number int) error {
 	key := prKey{sessionID: sessionID, repo: repo, number: number}
 	w.queue.mu.Lock()
 	if !w.reads.TryLock() {
-		w.queue.keys = append(w.queue.keys, key)
+		done := make(chan error, 1)
+		w.queue.reads = append(w.queue.reads, queuedRead{key: key, done: done})
 		w.queue.mu.Unlock()
-		return nil
+		select {
+		case err := <-done:
+			return err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 	w.queue.mu.Unlock()
-	return errors.Join(w.readOne(ctx, key), w.finishReads(ctx))
+	err := w.readOne(ctx, key)
+	w.finishReads(ctx)
+	return err
 }
 
 type prKey struct {
@@ -164,26 +228,30 @@ type prKey struct {
 	number          int
 }
 
+type queuedRead struct {
+	key  prKey
+	done chan<- error
+}
+
 type readQueue struct {
-	mu   sync.Mutex
-	keys []prKey
+	mu    sync.Mutex
+	reads []queuedRead
 }
 
 // finishReads makes the reads queued while w.reads was held, then releases it.
-func (w *Watcher) finishReads(ctx context.Context) error {
-	var failures []error
+func (w *Watcher) finishReads(ctx context.Context) {
 	for {
 		w.queue.mu.Lock()
-		keys := w.queue.keys
-		w.queue.keys = nil
-		if len(keys) == 0 {
+		reads := w.queue.reads
+		w.queue.reads = nil
+		if len(reads) == 0 {
 			w.reads.Unlock()
 			w.queue.mu.Unlock()
-			return errors.Join(failures...)
+			return
 		}
 		w.queue.mu.Unlock()
-		for _, key := range keys {
-			failures = append(failures, w.readOne(ctx, key))
+		for _, read := range reads {
+			read.done <- w.readOne(ctx, read.key)
 		}
 	}
 }
@@ -199,10 +267,10 @@ func (w *Watcher) readOne(ctx context.Context, key prKey) error {
 	if !ok {
 		return nil
 	}
-	return w.read(ctx, map[string][]registry.SessionPR{parsed.Host: {row}}, time.Now())
+	return w.read(ctx, map[string][]registry.SessionPR{parsed.Host: {row}}, nil, nil, time.Now())
 }
 
-func (w *Watcher) read(ctx context.Context, byHost map[string][]registry.SessionPR, now time.Time) error {
+func (w *Watcher) read(ctx context.Context, byHost, quiet map[string][]registry.SessionPR, events map[string]*hostEvents, now time.Time) error {
 	problemChanged := false
 	var failures []error
 	for host, hostRows := range byHost {
@@ -211,17 +279,30 @@ func (w *Watcher) read(ctx context.Context, byHost map[string][]registry.Session
 		}
 		var refs []github.Ref
 		seen := map[github.Ref]bool{}
-		for _, row := range hostRows {
+		for _, row := range append(slices.Clip(hostRows), quiet[host]...) {
 			if ref := prRef(row); !seen[ref] {
 				seen[ref] = true
 				refs = append(refs, ref)
 			}
 		}
-		watch, err := w.host.GitHub().Watch(ctx, host, refs)
+		var releases []github.Repo
+		if waited := events[host]; waited != nil {
+			for _, ref := range waited.refs {
+				if !seen[ref] {
+					seen[ref] = true
+					refs = append(refs, ref)
+				}
+			}
+			releases = waited.releases
+		}
+		watch, err := w.host.GitHub().Watch(ctx, host, refs, releases)
 		problemChanged = w.state.record(host, now, watch, err) || problemChanged
 		if err != nil {
 			failures = append(failures, err)
 			continue
+		}
+		if events[host] != nil {
+			w.host.EventsRead(host, watch, now)
 		}
 		for _, row := range hostRows {
 			status, found := watch.Statuses[prRef(row)]
@@ -239,7 +320,7 @@ func (w *Watcher) read(ctx context.Context, byHost map[string][]registry.Session
 			if _, err := w.host.ChangePRs(func(r *registry.Registry) (bool, error) {
 				var err error
 				recorded, err = r.RecordPRRead(verdict.row, row.Wakes, now)
-				return recorded && (prShownChange(row, verdict.row) || row.ReadFailures >= registry.PRReadFailureLimit), err
+				return recorded && (prShownChange(row, verdict.row) || row.ReadChangedAt.IsZero() || row.ReadFailures >= registry.PRReadFailureLimit), err
 			}); err != nil {
 				return err
 			}
@@ -254,6 +335,19 @@ func (w *Watcher) read(ctx context.Context, byHost map[string][]registry.Session
 			}
 			if verdict.merged {
 				w.settleMerged(row.SessionID, status.HeadRef)
+			}
+		}
+		for _, row := range quiet[host] {
+			status, found := watch.Statuses[prRef(row)]
+			if !found {
+				continue
+			}
+			seen := decidePR(row, status, watch.Viewer).row
+			if _, err := w.host.ChangePRs(func(r *registry.Registry) (bool, error) {
+				recorded, err := r.SetPRSeen(row, seen, time.Now())
+				return recorded && (prShownChange(row, seen) || row.ReadChangedAt.IsZero()), err
+			}); err != nil {
+				failures = append(failures, err)
 			}
 		}
 	}
@@ -274,13 +368,13 @@ func prShownChange(before, after registry.SessionPR) bool {
 }
 
 func (w *Watcher) wake(pr registry.SessionPR, reasons []string) {
-	target, lead := pr.SessionID, ""
+	target, owner := pr.SessionID, ""
 	if task, found, err := w.store.TaskForChild(pr.SessionID); err == nil && found && task.State != registry.TaskRunning {
-		target, lead = task.Parent, fmt.Sprintf("For %s, which already reported: ", w.host.Display(pr.SessionID))
+		target, owner = task.Parent, w.host.Display(pr.SessionID)
 	}
-	message := prWakeMessage(lead, pr, reasons)
+	message := prWakeMessage(owner, pr, reasons)
 	key := fmt.Sprintf("pr:%s:%s#%d:%d", pr.SessionID, pr.Repo, pr.Number, pr.Wakes)
-	if _, err := w.store.QueueMessageWithKey(target, message, key); err != nil {
+	if err := w.host.Notice(target, message, key); err != nil {
 		w.log.Printf("pull request wake for %s: %s", w.host.Display(target), err)
 	}
 }

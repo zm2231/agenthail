@@ -35,9 +35,7 @@ func (a *App) sendThroughDaemon(ctx context.Context, sess *surface.Session, mess
 		return nil, err
 	}
 	payload["action"], payload["message"] = "send", message
-	if options.SourceSessionID != "" {
-		payload["sourceSessionId"] = options.SourceSessionID
-	}
+	sender{session: options.SourceSessionID, person: options.Author == surface.AuthorPerson}.mark(payload)
 	if options.Model != "" {
 		payload["model"] = options.Model
 	}

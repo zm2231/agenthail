@@ -15,6 +15,18 @@ var callerIdentityVariables = []string{
 	"CODEX_THREAD_ID",
 }
 
+// InsideAgentSession reports whether any caller identity variable is set.
+// CLAUDECODE alone does not count: a command run with every identity
+// variable unset acts as the person, wherever it runs.
+func InsideAgentSession(getenv func(string) string) bool {
+	for _, variable := range callerIdentityVariables {
+		if getenv(variable) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // CallerIdentity is in resolution order; an empty Surface means an Agenthail session id.
 var CallerIdentity = []struct{ Variable, Surface string }{
 	{"AGENTHAIL_SESSION_ID", ""},

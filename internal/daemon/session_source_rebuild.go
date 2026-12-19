@@ -62,6 +62,9 @@ func (s *sessionSource) restartJournal(read *surface.SessionReadResult, items []
 	entries := make([]registry.SessionJournalEntry, 0, len(events))
 	bodies := map[string]string{}
 	for _, event := range events {
+		if err := s.attributeCodexInput(&event); err != nil {
+			return err
+		}
 		s.mu.Lock()
 		payload, bodyKey := s.normalizeLocked(event)
 		s.mu.Unlock()
@@ -196,8 +199,12 @@ func (s *sessionSource) rederiveJournal(ctx context.Context) error {
 	bodies := map[string]string{}
 	var notPerson []sessionJournalPayload
 	for _, item := range items {
+		event := seedEvent(s.session.Surface, item)
+		if err := s.attributeCodexInput(&event); err != nil {
+			return err
+		}
 		s.mu.Lock()
-		payload, bodyKey := s.normalizeLocked(seedEvent(s.session.Surface, item))
+		payload, bodyKey := s.normalizeLocked(event)
 		s.mu.Unlock()
 		entry, err := sessionJournalEntry(s.session.ID, payload)
 		if err != nil {

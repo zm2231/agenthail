@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -140,6 +141,9 @@ func (d *Daemon) registerAPIV1(mux *http.ServeMux, dashboard *dashboardServer) {
 	mux.HandleFunc("/api/v1/session-commands", d.apiV1Guard(dashboard, "read", apiV1JSONHandler(d.hostRouted("id", d.sessionCommandsHandler))))
 	mux.HandleFunc("/api/v1/session-stream", d.apiV1Guard(dashboard, "read", d.recordDeviceStream("session-stream", d.hostRouted("id", d.apiSessionStreamHandler))))
 	mux.HandleFunc("/api/v1/session-attachment", d.apiV1Guard(dashboard, "read", d.hostRouted("sessionId", d.apiSessionAttachmentHandler)))
+	mux.HandleFunc("/api/v1/session-view", d.apiV1Guard(dashboard, "read", d.hostRouted("sessionId", d.apiSessionViewHandler)))
+	mux.HandleFunc("/api/v1/session-view/call", d.apiV1Guard(dashboard, "read", d.hostRouted("sessionId", d.apiSessionViewCallHandler)))
+	mux.HandleFunc("/api/v1/session-view/pin", d.apiV1Guard(dashboard, "control", d.hostRouted("sessionId", d.apiSessionViewPinHandler)))
 	mux.HandleFunc("/api/v1/uploads", d.apiV1Guard(dashboard, "control", d.hostRouted("sessionId", d.apiUploadHandler)))
 	mux.HandleFunc("/api/v1/session-stream-body", d.apiV1Guard(dashboard, "read", apiV1JSONHandler(d.hostRouted("id", d.sessionStreamBodyHandler))))
 	mux.HandleFunc("/api/v1/search", d.apiV1Guard(dashboard, "read", apiV1JSONHandler(d.dashboardSearchHandler)))
@@ -162,11 +166,12 @@ func (d *Daemon) registerAPIV1(mux *http.ServeMux, dashboard *dashboardServer) {
 	mux.HandleFunc("/api/v1/prompts", d.apiV1Guard(dashboard, "read", apiV1JSONHandler(d.hostRouted("sessionId", d.promptsHandler))))
 	mux.HandleFunc("/api/v1/session-files", d.apiV1Guard(dashboard, "read", apiV1JSONHandler(d.hostRouted("id", d.sessionFilesHandler))))
 	mux.HandleFunc("/api/v1/actions", d.apiV1Guard(dashboard, "control", d.actionsHTTPHandler(actionFormatAPIv1)))
-	mux.HandleFunc("/api/v1/settings", d.apiV1Guard(dashboard, "settings", apiV1JSONHandler(d.dashboardSettingsHandler)))
-	mux.HandleFunc("/api/v1/agents", d.apiV1Guard(dashboard, "settings", apiV1JSONHandler(d.agentRolesHandler)))
+	mux.HandleFunc("/api/v1/settings", d.apiV1GuardBy(dashboard, dashboardSettingsScope, apiV1JSONHandler(d.dashboardSettingsHandler)))
+	mux.HandleFunc("/api/v1/agents", d.apiV1GuardBy(dashboard, agentRolesScope, apiV1JSONHandler(d.agentRolesHandler)))
 	mux.HandleFunc(daemonapi.IdentitySettingsPath, d.apiV1Guard(dashboard, "settings", apiV1JSONHandler(d.identitySettingsHandler)))
 	mux.HandleFunc("/api/v1/notification-preferences", d.apiV1Guard(dashboard, "control", apiV1JSONHandler(d.notificationPreferencesHandler)))
 	mux.HandleFunc("/api/v1/proxies/prefer", d.proxyPreferGuard(dashboard))
+	mux.HandleFunc(claudePoolAccountsPath, d.apiV1Guard(dashboard, "control", d.hostOnly(apiV1JSONHandler(d.claudePoolAccountsHandler))))
 	mux.HandleFunc("/api/v1/claude/compact-settings", d.apiV1Guard(dashboard, "settings", apiV1JSONHandler(d.claudeCompactSettingsHandler)))
 	mux.HandleFunc("/api/v1/claude/remote-control", d.apiV1Guard(dashboard, "settings", apiV1JSONHandler(d.claudeRemoteControlHandler)))
 	mux.HandleFunc("/api/v1/pairings", d.apiV1Guard(dashboard, "settings", d.apiPairingsHandler))
@@ -180,7 +185,13 @@ func (d *Daemon) registerAPIV1(mux *http.ServeMux, dashboard *dashboardServer) {
 }
 
 func (d *Daemon) apiV1Guard(dashboard *dashboardServer, scope string, next http.HandlerFunc) http.HandlerFunc {
+	return d.apiV1GuardBy(dashboard, func(*http.Request) string { return scope }, next)
+}
+
+// scopeOf may read the body; it must leave r.Body readable for next.
+func (d *Daemon) apiV1GuardBy(dashboard *dashboardServer, scopeOf func(*http.Request) string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		scope := scopeOf(r)
 		cookieAuthorized := dashboard.authorized(r)
 		bearerAuthorized := false
 		if token := bearerToken(r); token != "" {
@@ -193,6 +204,9 @@ func (d *Daemon) apiV1Guard(dashboard *dashboardServer, scope string, next http.
 				ctx = context.WithValue(ctx, actionPrincipalContextKey{}, device.ID)
 				ctx = context.WithValue(ctx, apiHostPrincipalContextKey{}, apiHostPrincipal{host: device.IsHost(), hostID: device.HostID, hostName: device.Name})
 				r = r.WithContext(ctx)
+			} else if errors.Is(err, registry.ErrDeviceScope) && !cookieAuthorized {
+				writeMissingScope(w, scope)
+				return
 			}
 		}
 		if !cookieAuthorized && !bearerAuthorized {
@@ -215,6 +229,48 @@ func (d *Daemon) apiV1Guard(dashboard *dashboardServer, scope string, next http.
 		}
 		next(w, r)
 	}
+}
+
+// Changing the default Claude account is part of starting a session, which
+// control already allows.
+func dashboardSettingsScope(r *http.Request) string {
+	if r.Method != http.MethodPost {
+		return "settings"
+	}
+	var request struct {
+		Action string `json:"action"`
+	}
+	peekJSONBody(r, &request)
+	if request.Action == "claude-default-root" {
+		return "control"
+	}
+	return "settings"
+}
+
+// Reading the roles is control; changing one stays settings, because a role
+// decides which person-only actions an agent may take.
+func agentRolesScope(r *http.Request) string {
+	if r.Method == http.MethodGet {
+		return "control"
+	}
+	return "settings"
+}
+
+func writeMissingScope(w http.ResponseWriter, scope string) {
+	writeAPIError(w, http.StatusForbidden, "missing_scope", "This device's token does not hold the "+scope+" scope.")
+}
+
+func peekJSONBody(r *http.Request, value any) {
+	if r.Body == nil {
+		return
+	}
+	data, err := io.ReadAll(io.LimitReader(r.Body, apiRequestBodyLimit+1))
+	r.Body.Close()
+	r.Body = io.NopCloser(bytes.NewReader(data))
+	if err != nil || len(data) > apiRequestBodyLimit {
+		return
+	}
+	_ = json.Unmarshal(data, value)
 }
 
 func (d *Daemon) apiVersionHandler(w http.ResponseWriter, r *http.Request) {

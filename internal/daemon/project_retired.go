@@ -15,7 +15,7 @@ type unlistedHolds struct {
 	settings     []registry.ProjectSetting
 	links        []registry.ProjectLink
 	linkSet      projectresolve.ProjectLinkSet
-	ledgerKeys   *projectLedgerKeys
+	ledgerKeys   *projectresolve.ProjectLedgerKeys
 	board        func(key string) (hasWork bool, err error)
 }
 
@@ -74,7 +74,7 @@ func (holds unlistedHolds) held(found *projectresolve.CatalogProject) (bool, err
 			return true, nil
 		}
 	}
-	key, _, err := holds.ledgerKeys.of(found.ID)
+	key, _, err := holds.ledgerKeys.Of(found.ID)
 	if err != nil {
 		return false, fmt.Errorf("read the ledger of %s: %w", found.ID, err)
 	}

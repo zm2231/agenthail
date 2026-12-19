@@ -29,6 +29,14 @@ func (d *Daemon) applyProxyPrefer(ctx context.Context, config proxyacct.Config, 
 			mark: &change,
 		})
 	}
+	if status := plan.Status; status != nil {
+		verb := map[bool]string{true: "disabled", false: "enabled"}[status.Disabled]
+		steps = append(steps, proxyStep{
+			done: status.Label + " " + verb,
+			not:  status.Label + " not " + verb,
+			run:  func(ctx context.Context) error { return entry.Client().SetDisabled(ctx, status.ID, status.Disabled) },
+		})
+	}
 	for _, account := range plan.Release {
 		steps = append(steps, proxyStep{
 			done: "sessions released from " + account.Label,

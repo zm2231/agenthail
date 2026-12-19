@@ -48,6 +48,8 @@ func listedOn(t *testing.T, node *moveNode, owner, conversation string) bool {
 func TestAMoveTheTargetRefusesLeavesTheSessionRunningAndListedOnEveryHost(t *testing.T) {
 	a, b, c := moveMesh(t, nil)
 	session := startMovable(t, a)
+	// Only a session in a's catalog makes the finished move tell c where it went.
+	mirroredOn(t, c, a, mustHostID(t, a.federationNode), session.ID)
 	if _, err := a.daemon.moveSession(context.Background(), sessionMoveRequest{SessionID: session.ID, Host: "b"}); err != nil {
 		t.Fatal(err)
 	}

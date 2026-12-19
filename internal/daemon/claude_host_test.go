@@ -599,9 +599,7 @@ func TestAnUpdateFromAProtocol2HostAnswersItsPromptThroughTheNewDaemon(t *testin
 	}
 }
 
-func TestAMessageClaudeHoldsIsADeliveryProblemAndItsSenderIsTold(t *testing.T) {
-	release := filepath.Join(t.TempDir(), "release-hold")
-	t.Setenv("FAKE_CLAUDE_HOLD_RELEASE", release)
+func TestAMessageFromAPromptingSessionReachesABypassHostSessionAsALabelledTurnClaudeNeverHolds(t *testing.T) {
 	fixture := claudehosttest.New(t, "")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -616,6 +614,9 @@ func TestAMessageClaudeHoldsIsADeliveryProblemAndItsSenderIsTold(t *testing.T) {
 		if err := r.RecordObservedSession(session); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := r.SetAlias("worker", sender); err != nil {
+		t.Fatal(err)
 	}
 	d := newTestDaemon(t, r, []surface.Surface{claude})
 	d.log = log.New(io.Discard, "", 0)
@@ -634,40 +635,12 @@ func TestAMessageClaudeHoldsIsADeliveryProblemAndItsSenderIsTold(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	problem := func(kind string) *registry.Ask {
-		ask, found, err := r.DeliveryAskOf(receipt.DeliveryID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !found || !strings.HasSuffix(ask.Ref, ":"+kind) {
-			return nil
-		}
-		return &ask
+	testkit.Eventually(t, "the message to reach the session", 15*time.Second, func() bool { return len(fixture.Turns(t, target)) == 1 })
+	if turn := fixture.Turns(t, target)[0]; turn.Text != "[from @worker] from a prompting session" || len(turn.Origin) != 0 && string(turn.Origin) != "null" {
+		t.Fatalf("turn = %+v, want the worker's words in the host's input under its label", turn)
 	}
-	testkit.Eventually(t, "the held message to be a delivery ask", 15*time.Second, func() bool { return problem("held") != nil })
-	if held := problem("held"); held.SessionID != sender || held.RoutedTo != sender || !strings.Contains(held.Questions[0].Question, "permission") {
-		t.Fatalf("ask = %+v, want the sender asked about its held message with its cause", held)
-	}
-	told := func(word string) bool {
-		rows, err := r.ListQueue(false, d.adapters())
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, row := range rows {
-			if row.SessionID == sender && strings.Contains(row.Message, word) {
-				return true
-			}
-		}
-		return false
-	}
-	testkit.Eventually(t, "the sender told its message is held", 15*time.Second, func() bool { return told("held") })
-	if err := os.WriteFile(release, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	testkit.Eventually(t, "the hold to expire", 15*time.Second, func() bool { return problem("failed") != nil })
-	testkit.Eventually(t, "the sender told its message was dropped", 15*time.Second, func() bool { return told("not delivered") })
-	if turns := fixture.Turns(t, target); len(turns) != 0 {
-		t.Fatalf("turns = %+v, want none", turns)
+	if _, found, err := r.DeliveryAskOf(receipt.DeliveryID); err != nil || found {
+		t.Fatalf("delivery ask found=%v err=%v, want no problem with a message that arrived", found, err)
 	}
 }
 
@@ -1688,5 +1661,118 @@ func TestANewCurrentHostPIDEndsTheReconnectStartedForTheOldOne(t *testing.T) {
 	watchers.Wait()
 	if got := replacement.calls.Load(); got != 1 {
 		t.Fatalf("replacement got %d reconnect calls, want 1", got)
+	}
+}
+
+type stubFollowedHost struct {
+	listener   net.Listener
+	subscribed chan struct{}
+	ended      chan struct{}
+}
+
+func startStubFollowedHost(t *testing.T, socket string, pid int) *stubFollowedHost {
+	t.Helper()
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := &stubFollowedHost{listener: listener, subscribed: make(chan struct{}, 8), ended: make(chan struct{}, 8)}
+	var conns sync.WaitGroup
+	t.Cleanup(func() {
+		listener.Close()
+		conns.Wait()
+	})
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			context.AfterFunc(t.Context(), func() { conn.Close() })
+			conns.Go(func() {
+				defer conn.Close()
+				reader := bufio.NewReader(conn)
+				subscribed := false
+				for {
+					line, err := reader.ReadBytes('\n')
+					if err != nil {
+						if subscribed {
+							host.ended <- struct{}{}
+						}
+						return
+					}
+					var call struct {
+						ID     int    `json:"id"`
+						Method string `json:"method"`
+					}
+					_ = json.Unmarshal(line, &call)
+					switch call.Method {
+					case "hello":
+						fmt.Fprintf(conn, `{"id":%d,"result":{"protocol":3,"hostVersion":"test","pid":%d}}`+"\n", call.ID, pid)
+					case "subscribe":
+						fmt.Fprintf(conn, `{"id":%d,"result":{"seq":0,"gap":false}}`+"\n", call.ID)
+						subscribed = true
+						host.subscribed <- struct{}{}
+					}
+				}
+			})
+		}
+	}()
+	return host
+}
+
+func TestTheRequestWatcherMovesToTheCurrentHostWhenAnUpdatedOldHostKeptItsSubscription(t *testing.T) {
+	home, err := os.MkdirTemp("", "rf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(home) })
+	if err := os.MkdirAll(filepath.Join(home, ".agenthail"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	socket := claudehost.SocketPath(home)
+	old := startStubFollowedHost(t, socket, 100)
+	d := newTestDaemon(t, hostRegistry(t), nil)
+	d.log = log.New(&syncLog{}, "", 0)
+	d.SetClaudeHost(&claudehost.Manager{Home: home})
+	ctx, cancel := context.WithCancel(t.Context())
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		d.watchClaudeHostRequests(ctx)
+	}()
+	defer func() {
+		cancel()
+		<-watched
+	}()
+	select {
+	case <-old.subscribed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the watcher did not subscribe to the running host")
+	}
+
+	old.listener.Close()
+	current := startStubFollowedHost(t, socket, 200)
+	select {
+	case <-current.subscribed:
+		t.Fatal("the stub old host handed the watcher on; it must keep it, as a host that retired mid-subscribe does")
+	case <-time.After(claudeHostWatchRetryWait + 500*time.Millisecond):
+	}
+	d.followCurrentClaudeHost(t.Context())
+	select {
+	case <-current.subscribed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the watcher stayed on the old host after the check found pid 200 running")
+	}
+	select {
+	case <-old.ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the watcher kept its subscription to the old host")
+	}
+	d.followCurrentClaudeHost(t.Context())
+	select {
+	case <-current.ended:
+		t.Fatal("the check dropped the watcher's subscription to the current host")
+	case <-time.After(claudeHostWatchRetryWait + 500*time.Millisecond):
 	}
 }

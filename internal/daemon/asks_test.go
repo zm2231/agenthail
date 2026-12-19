@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/zm2231/agenthail/internal/agentroles"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -294,8 +295,21 @@ func TestAnAskReachesThePersonOnlyWhenItsHearerPassesItOnOrCannotHear(t *testing
 	}
 	f.d.sweepAsks(t.Context(), time.Now())
 	for _, id := range []string{sat, unheard} {
+		if ask := f.ask(t, id); ask.RoutedTo != f.from.ID {
+			t.Fatalf("an ask held by a session that only ended left it: %+v", ask)
+		}
+	}
+	if out := f.raise(t, f.worker, deployAsk); out["routedTo"] != f.from.ID {
+		t.Fatalf("an ask whose spawner only ended went to %v", out["routedTo"])
+	}
+
+	if err := f.r.ArchiveSession(f.from.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	f.d.sweepAsks(t.Context(), time.Now())
+	for _, id := range []string{sat, unheard} {
 		if ask := f.ask(t, id); ask.RoutedTo != registry.AskToPerson {
-			t.Fatalf("an ask held by a session that ended stayed: %+v", ask)
+			t.Fatalf("an ask held by an archived session stayed: %+v", ask)
 		}
 	}
 	f.alert(t, "Needs you: Which port?")
@@ -303,7 +317,7 @@ func TestAnAskReachesThePersonOnlyWhenItsHearerPassesItOnOrCannotHear(t *testing
 		t.Fatalf("the spawner still has notices of asks that left it: %q", queued)
 	}
 	if out := f.raise(t, f.worker, deployAsk); out["routedTo"] != registry.AskToPerson {
-		t.Fatalf("an ask whose spawner has ended went to %v", out["routedTo"])
+		t.Fatalf("an ask whose spawner was archived went to %v", out["routedTo"])
 	}
 }
 
@@ -603,5 +617,50 @@ func TestALongHeadlineIsCutWhereShownAndALaterEndOfTheSameTurnReplacesIt(t *test
 	f.alert(t, "Done: "+end.Headline)
 	if first := f.desktop.matching("First try"); len(first) != 0 {
 		t.Fatalf("the replaced headline was announced: %+v", first)
+	}
+}
+
+func TestAMultiSelectAskIsAnsweredWithSeveralPicksAndTheAgentGetsThemAll(t *testing.T) {
+	f := newAskFixture(t)
+	f.raise(t, f.person, map[string]any{"title": "Where to roll out", "questions": []any{
+		map[string]any{"question": "Which regions?", "multiSelect": true, "options": []any{map[string]any{"label": "us"}, map[string]any{"label": "eu"}, map[string]any{"label": "ap"}}},
+	}})
+	requests := f.requests(t, f.from.ID)
+	if len(requests) != 1 || len(requests[0].Questions) != 1 || !requests[0].Questions[0].MultiSelect || requests[0].Actions != nil {
+		t.Fatalf("requests %+v, want one multi-select question with no one-tap notification actions", requests)
+	}
+	if stored := f.ask(t, requests[0].ID); !stored.Questions[0].MultiSelect {
+		t.Fatalf("stored question %+v, want it kept multi-select", stored.Questions[0])
+	}
+	if response := f.respond(f.from.ID, requests[0].ID, "two-picks", map[string]any{"choices": []string{"o0", "o2"}}); response.Code != http.StatusOK {
+		t.Fatalf("answer: %d %s", response.Code, response.Body)
+	}
+	want := "1. Which regions? us, ap"
+	if len(f.fake.sent) != 1 || f.fake.sent[0] != want {
+		t.Fatalf("sent %q, want %q", f.fake.sent, want)
+	}
+}
+
+func TestASingleSelectAskRefusesTwoPicks(t *testing.T) {
+	f := newAskFixture(t)
+	f.raise(t, f.person, deployAsk)
+	requests := f.requests(t, f.from.ID)
+	if response := f.respond(f.from.ID, requests[0].ID, "two-picks", map[string]any{"choices": []string{"o0", "o1"}}); response.Code != http.StatusBadRequest {
+		t.Fatalf("answer: %d %s, want two picks refused", response.Code, response.Body)
+	}
+	if len(f.fake.sent) != 0 {
+		t.Fatalf("sent %q", f.fake.sent)
+	}
+}
+
+func TestALeadThatAnswersForThePersonStillPassesAnAskOn(t *testing.T) {
+	f := newAskFixture(t)
+	grantRole(t, f.r, f.from.ID, "answer-for-person", agentroles.Allow)
+	passed, _ := f.raise(t, f.worker, deployAsk)["askId"].(string)
+	if out, refused := callMCP(t, f.person, "agenthail_answer", map[string]any{"requestId": passed, "decision": "escalate", "clientRequestId": "pass"}); refused {
+		t.Fatalf("escalate: %v", out)
+	}
+	if ask := f.ask(t, passed); ask.RoutedTo != registry.AskToPerson || ask.State != registry.AskOpen {
+		t.Fatalf("passed on: %+v", ask)
 	}
 }

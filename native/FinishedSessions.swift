@@ -9,9 +9,9 @@ struct FinishedSessions: Equatable {
         let wasWorking = Set(previous.filter(Self.busy).map(\.id))
         var next = unseen
         for session in current {
-            if Self.busy(session) {
+            if Self.busy(session) || session.archived == true {
                 next.remove(session.id)
-            } else if wasWorking.contains(session.id), !viewing(session.id) {
+            } else if wasWorking.contains(session.id), !viewing(session.id), session.archived != true {
                 next.insert(session.id)
             }
         }

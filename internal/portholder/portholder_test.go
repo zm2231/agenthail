@@ -20,6 +20,9 @@ func TestDescribeNamesTheProcessListeningOnAPort(t *testing.T) {
 	if got := Describe(port); !strings.HasPrefix(got, self) {
 		t.Fatalf("Describe(%d) = %q, want it to start with %q", port, got, self)
 	}
+	if holders, err := Find(port); err != nil || len(holders) != 1 || holders[0].PID != os.Getpid() || !holders[0].Listening {
+		t.Fatalf("Find(%d) = %+v, %v, want this process listening", port, holders, err)
+	}
 	listener.Close()
 	// Another process may take the freed ephemeral port at once.
 	holders, err := Find(port)

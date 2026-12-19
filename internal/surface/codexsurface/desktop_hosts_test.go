@@ -26,10 +26,10 @@ func TestCodexDesktopBridgeFollowsTheAppServerConnection(t *testing.T) {
 	cmd := exec.Command(node, "-e", `
 const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
 const programs=JSON.parse(fs.readFileSync(0,'utf8')),listeners=[],sent=[];
-const context=vm.createContext({window:{addEventListener:(name,f)=>listeners.push(f)},electronBridge:{sendMessageFromView:m=>{sent.push(m)}},setTimeout,clearTimeout});
+const appServer={request:m=>{sent.push({type:'mcp-request',...m})},respond:m=>{sent.push({type:'mcp-response',...m})}};
+const context=vm.createContext({window:{addEventListener:(name,f)=>listeners.push(f)},__agenthailCodexAppServices:{exports:{appServices:{appServer}},name:'appServices'},setTimeout,clearTimeout});
 assert.equal(vm.runInContext(programs.hook,context),'hooked');
-// A renderer hooked after Desktop connected asks for the current state.
-assert.deepEqual(sent.map(m=>m.type),['request-app-server-state']);
+assert.deepEqual(sent,[]);
 const emit=data=>listeners[0]({data});
 const local=()=>context.__agenthailCodexDesktopRendererV2.hosts.local;
 const bridge=context.__agenthailCodexDesktopRendererV2,tick=()=>new Promise(resolve=>setTimeout(resolve,0));
@@ -85,16 +85,16 @@ func TestCodexDesktopBridgeWaitsForDesktopsStateBeforeItsFirstRequest(t *testing
 	cmd := exec.Command(node, "-e", `
 const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
 const programs=JSON.parse(fs.readFileSync(0,'utf8'));
-const hooked=()=>{const listeners=[],sent=[];const context=vm.createContext({window:{addEventListener:(name,f)=>listeners.push(f)},electronBridge:{sendMessageFromView:m=>{sent.push(m)}},setTimeout,clearTimeout});assert.equal(vm.runInContext(programs.hook,context),'hooked');return {context,sent,emit:data=>listeners[0]({data}),bridge:context.__agenthailCodexDesktopRendererV2}};
+const hooked=()=>{const listeners=[],sent=[];const context=vm.createContext({window:{addEventListener:(name,f)=>listeners.push(f)},__agenthailCodexAppServices:{exports:{appServices:{appServer:{request:m=>{sent.push({type:'mcp-request',...m})},respond:m=>{sent.push({type:'mcp-response',...m})}}}},name:'appServices'},setTimeout,clearTimeout});assert.equal(vm.runInContext(programs.hook,context),'hooked');return {context,sent,emit:data=>listeners[0]({data}),bridge:context.__agenthailCodexDesktopRendererV2}};
 (async()=>{
-  // Desktop's snapshot says its app-server is down: the first request is never sent.
+  // Desktop reports its app-server down before the first request: it is never sent.
   let {context,sent,emit,bridge}=hooked();
   const first=bridge.request('thread/loaded/list',{},60000),hosts=vm.runInContext(programs.hosts,context);
   setTimeout(()=>emit({type:'codex-app-server-fatal-error',hostId:'local',errorMessage:'exited'}),50);
   assert.equal((await first).error.code,'app_server_down');
   assert.equal(JSON.parse(await hosts)[0].fatal,'exited');
-  assert.deepEqual(sent.map(m=>m.type),['request-app-server-state']);
-  // A Desktop that never answers delays only the first second.
+  assert.deepEqual(sent,[]);
+  // A Desktop that reports no state delays only the first second.
   ({sent,bridge}=hooked());
   bridge.request('thread/loaded/list',{},60000);
   await new Promise(resolve=>setTimeout(resolve,1200));

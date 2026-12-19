@@ -47,7 +47,7 @@ func (a *App) cmdBrief(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	source, err := a.sourceSessionID(ctx, flagVal(args, "--from"))
+	caller, err := a.sender(ctx, flagVal(args, "--from"))
 	if err != nil {
 		return err
 	}
@@ -56,9 +56,7 @@ func (a *App) cmdBrief(args []string) error {
 		return fmt.Errorf("a brief is asked through the daemon: %w", err)
 	}
 	payload := map[string]any{"action": "coordinator-brief", "project": project}
-	if source != "" {
-		payload["sourceSessionId"] = source
-	}
+	caller.mark(payload)
 	data, status, err := client.action(ctx, payload)
 	if err != nil {
 		return err

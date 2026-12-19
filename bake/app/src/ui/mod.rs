@@ -7,10 +7,11 @@ use crate::theme::{
     self, BODY, BODY_BOLD, HEADING, LABEL, META, META_BOLD, SPRING, TITLE, accent, accent_deep, attention, done, failed, faint, line, muted, raised, wash,
 };
 use crate::transcript::{self, session_avatar};
-use crate::{App, Bg, Screen, Tab, answer_request, pick_work, session_edits, short_path, show_changes, send, draft_reply, session, toggle_pick, open_link};
+use crate::{App, Bg, Screen, answer_request, pick_work, session_edits, short_path, show_changes, send, session, toggle_pick, open_link};
 
 pub mod accounts;
 pub mod attach;
+pub(crate) mod basis;
 pub mod bindings;
 pub(crate) mod background;
 mod chips;
@@ -30,6 +31,7 @@ pub(crate) mod queue;
 pub mod limit;
 pub mod new_session;
 pub(crate) mod notice;
+pub mod panel;
 pub mod paste;
 pub mod pr_link;
 pub(crate) mod ready;
@@ -58,12 +60,25 @@ pub(crate) fn state_color(state: State) -> Color {
     }
 }
 
-pub(crate) fn state_icon(state: State) -> &'static Icon {
-    match state {
-        State::NeedsYou => &icons::HAND,
-        State::Working => &icons::BOLT,
-        State::Done => &icons::CHECK_CIRCLE,
-        State::Idle => &icons::CLOCK,
+pub(crate) fn tone_color(tone: feed::catalog::Tone) -> Color {
+    use feed::catalog::Tone;
+    match tone {
+        Tone::NeedsYou => attention(),
+        Tone::Working => accent(),
+        Tone::Done => done(),
+        Tone::Trouble => failed(),
+        Tone::Quiet => faint(),
+    }
+}
+
+pub(crate) fn tone_icon(tone: feed::catalog::Tone) -> &'static Icon {
+    use feed::catalog::Tone;
+    match tone {
+        Tone::NeedsYou => &icons::HAND,
+        Tone::Working => &icons::BOLT,
+        Tone::Done => &icons::CHECK_CIRCLE,
+        Tone::Trouble => &rune_theme_opencode::icons::WARNING,
+        Tone::Quiet => &icons::CLOCK,
     }
 }
 
@@ -83,7 +98,7 @@ pub(crate) fn chip(glyph: &'static Icon, value: impl Into<String>, k: &Kit) -> E
         .py(3.0)
         .radius(7.0)
         .fill(wash())
-        .border(1.0, line())
+        .border(1.0, crate::theme::outline())
         .child(icon(glyph, k.text_size(12.0)).color(faint()))
         .child(text(value.into()).font(k.text(META)).color(muted()).truncate().max_w(220.0))
 }
@@ -105,14 +120,14 @@ pub(crate) fn keys(keys: &[&str], k: &Kit) -> El {
     Keybind::new(keys).variant(KeybindVariant::Ghost).build(k)
 }
 
-pub(crate) fn status_mark(state: State) -> El {
-    let color = state_color(state);
+pub(crate) fn status_mark(tone: feed::catalog::Tone) -> El {
+    let color = tone_color(tone);
     let dot = el().size(10.0, 10.0).radius(5.0).fill(color).border(2.0, theme::card_deep());
-    if state == State::NeedsYou { dot.shadow(0.0, 8.0, color.alpha(0.8)) } else { dot }
+    if tone == feed::catalog::Tone::NeedsYou { dot.shadow(0.0, 8.0, color.alpha(0.8)) } else { dot }
 }
 
-pub(crate) fn avatar_with_state(name: &str, state: State, size: f32) -> El {
-    col().size(size, size).child(session_avatar(name, size)).child(status_mark(state).absolute(size - 9.0, size - 9.0))
+pub(crate) fn avatar_with_state(name: &str, tone: feed::catalog::Tone, size: f32) -> El {
+    col().size(size, size).child(session_avatar(name, size)).child(status_mark(tone).absolute(size - 9.0, size - 9.0))
 }
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
@@ -136,6 +151,30 @@ fn notice_here(s: &App, main: bool) -> Option<&str> {
 fn window(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, in_session: bool, main: bool) -> El {
     use self::window::Kind;
     let k = cx.kit();
+    let c = cx.with_kit(chrome, |cx| cx.kit());
+    let mut top = Vec::new();
+    match (notice_here(s, main), s.selected.clone().filter(|_| !main)) {
+        (Some(n), Some(session)) => top.push(crate::over::ui::session_notice(n, session, &c)),
+        (Some(n), None) => top.push(crate::over::ui::notice(n, &c)),
+        _ => {}
+    }
+    crate::over::overlays(s, &mut top, &c);
+    session_ops::overlays(s, &mut top, &k);
+    if self::window::shows(s, Kind::PrLink) {
+        pr_link::overlays(s, &mut top, &k);
+    }
+    inspect::overlays(s, &mut top, &k);
+    if self::window::shows(s, Kind::Queue) {
+        native_queue::overlays(s, &mut top, &k);
+    }
+    limit::overlays(s, &mut top, &k, main);
+    accounts::overlays(s, &mut top, &k);
+    session_menu::overlays(s, &mut top, &k);
+    attach::overlays(s, &mut top, &k);
+    holders::overlays(s, &mut top, &k);
+    role::overlays(s, &mut top, &k);
+    tabs::overlays(s, &mut top, &k);
+    crate::over::set_overlaid(!top.is_empty());
     let mut layer = Vec::new();
     let body = match (connect::screen(s, cx, chrome), &s.screen) {
         (Some(body), _) => match session::every_refused_reply(s, &k) {
@@ -147,34 +186,13 @@ fn window(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, in_session: bool, main: 
         (None, Screen::NewSession) => new_session_body(s, cx, chrome, &mut layer),
         (None, _) => cx.with_kit(chrome, |cx| crate::over::view(s, cx, &mut layer, &k)),
     };
-    let c = cx.with_kit(chrome, |cx| cx.kit());
-    match (notice_here(s, main), s.selected.clone().filter(|_| !main)) {
-        (Some(n), Some(session)) => layer.push(crate::over::ui::session_notice(n, session, &c)),
-        (Some(n), None) => layer.push(crate::over::ui::notice(n, &c)),
-        _ => {}
-    }
-    crate::over::overlays(s, &mut layer, &c);
-    session_ops::overlays(s, &mut layer, &k);
-    if self::window::shows(s, Kind::PrLink) {
-        pr_link::overlays(s, &mut layer, &k);
-    }
-    inspect::overlays(s, &mut layer, &k);
-    if self::window::shows(s, Kind::Queue) {
-        native_queue::overlays(s, &mut layer, &k);
-    }
-    limit::overlays(s, &mut layer, &k, main);
-    accounts::overlays(s, &mut layer, &k);
-    session_menu::overlays(s, &mut layer, &k);
-    attach::overlays(s, &mut layer, &k);
-    holders::overlays(s, &mut layer, &k);
-    role::overlays(s, &mut layer, &k);
-    tabs::overlays(s, &mut layer, &k);
+    layer.extend(top);
     let root = col()
         .w_full()
         .h_full()
         .child(crate::look::backdrop(in_session))
         .child(body);
-    rune_kit::root(root, layer).on_paste_content(paste::unfocused)
+    rune_kit::root(root, layer).on_paste_content(paste::unfocused).on_button(|s: &mut App, button, _| crate::over::nav::on_button(s, button))
 }
 
 fn session_body(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, with_sidebar: bool) -> El {
@@ -183,7 +201,7 @@ fn session_body(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, with_sidebar: bool
     let x = selected.and_then(|id| gone::shown(s, id));
     let project = x.and_then(|x| crate::over::ui::project_for(s, x));
     let screen = session_screen(s, &k);
-    let rail = x.map(|x| rail(s, x, &k));
+    let rail = x.map(|x| panel::panel(s, x, &k));
     cx.with_kit(chrome, |cx| {
         let c = cx.kit();
         let sidebar = with_sidebar.then(|| crate::over::ui::sidebar(s, project.as_deref(), selected, &c));
@@ -201,35 +219,25 @@ fn new_session_body(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, layer: &mut Ve
     })
 }
 
-fn inspector_button(s: &App, c: &Kit) -> El {
-    let open = s.ov.inspector.is_open();
-    let shortcut = bindings::shortcut("toggleInspector").map(|k| crate::hotkey::keycaps(&k));
-    rune_kit::IconButton::new(&crate::icons::PANEL_RIGHT)
-        .label(if open { "Hide inspector" } else { "Show inspector" })
-        .help(match &shortcut {
-            Some(keys) => format!("Inspector ({keys})"),
-            None => "Inspector".into(),
-        })
-        .expanded(open)
-        .on_press(|s: &mut App| s.ov.inspector.toggle())
-        .build(c)
-        .key("inspector-toggle")
-}
-
 fn session_toolbar(s: &App, x: Option<&Session>, c: &Kit) -> rune_kit::shell::Toolbar {
     let mut trailing = row().gap(6.0).items_center().child(crate::over::ui::needs_button(s, c));
     if x.is_some() {
-        trailing = trailing.child(inspector_button(s, c));
+        trailing = trailing.child(crate::over::panel::button(s, c));
     }
     if let Some(strip) = tabs::strip(s, c, true) {
         let trailing = trailing.on_layout(|s: &mut App, r: [f32; 4]| tabs::trailing_at(s, r));
-        return rune_kit::shell::Toolbar::new().trailing(trailing).leading(strip);
+        return rune_kit::shell::Toolbar::new().trailing(trailing).leading(crate::over::nav::lead_wide(s, c, strip));
     }
     let bar = rune_kit::shell::Toolbar::new().trailing(trailing);
-    let Some(x) = x else { return bar };
+    let Some(x) = x else {
+        return match crate::over::nav::arrows(s, c) {
+            Some(arrows) => bar.leading(arrows),
+            None => bar,
+        };
+    };
     let (name, key) = (x.project_name(), x.project_key());
     let title = s.ov.d.session(&x.id).map(|w| s.ov.d.title(w)).unwrap_or_else(|| x.title());
     let crumb = crate::over::ui::crumb(&[(&name, false), (&crate::over::ui::short_title(&title, 40), true)], c);
     let crumb = if s.ov.d.project(&key).is_some() { row().on_press(move |s: &mut App| crate::over::go(s, Screen::Project(key.clone()))).child(crumb) } else { crumb };
-    bar.leading(row().gap(14.0).items_center().child(crate::over::ui::avatar(&name, 18.0)).child(crumb))
+    bar.leading(crate::over::nav::lead(s, c, row().gap(14.0).items_center().child(crate::over::ui::avatar(&name, 18.0)).child(crumb)))
 }

@@ -61,7 +61,7 @@ func (d *Daemon) doSessionAction(ctx context.Context, p principal, request dashb
 		return withControlDecision(result, controlDecision), err
 	}
 	if request.Action == "respond" && strings.HasPrefix(strings.TrimSpace(request.RequestID), turnWaitRequestPrefix) {
-		return d.passOnTurnWait(session, strings.TrimSpace(request.RequestID), request.Decision, p, request.SourceSessionID)
+		return d.answerTurnWait(ctx, session, strings.TrimSpace(request.RequestID), request, p)
 	}
 	if request.Action == "respond" {
 		if ask, found, err := d.Registry.Ask(strings.TrimSpace(request.RequestID)); err == nil && found && (ask.Origin == registry.AskOriginDelivery || ask.Origin == registry.AskOriginLedger || ask.Origin == registry.AskOriginApproval || ask.Origin == registry.AskOriginExtensionGrant) {
@@ -144,10 +144,13 @@ func (d *Daemon) doSessionAction(ctx context.Context, p principal, request dashb
 		if request.NoQueue {
 			deliver = sender.DeliverWithoutQueue
 		}
+		mark := d.markChatReply(session.ID)
 		receipt, actionErr := deliver(ctx, adapter, session, request.Message, "", options)
 		if actionErr != nil {
+			d.log.Printf("send to %s failed: %s", d.resolveDisplay(session.ID), actionErr)
 			return actionResult{}, d.sendFailed(http.StatusBadGateway, "bad_gateway", actionErr)
 		}
+		d.linkChatReply(p, session, request.Author, mark, request.Message, receipt)
 		result = receipt
 	case "steer":
 		if !effective.Steer || strings.TrimSpace(request.Message) == "" {
@@ -162,7 +165,12 @@ func (d *Daemon) doSessionAction(ctx context.Context, p principal, request dashb
 		if request.PersonName != "" {
 			ctx = surface.WithPersonName(ctx, request.PersonName)
 		}
-		result, err = d.dispatcher().Steer(ctx, adapter, session, request.Message, request.Author)
+		mark := d.markChatReply(session.ID)
+		receipt, steerErr := d.dispatcher().Steer(ctx, adapter, session, request.Message, request.Author)
+		if steerErr == nil {
+			d.linkChatReply(p, session, request.Author, mark, request.Message, receipt)
+		}
+		result, err = receipt, steerErr
 	case "interrupt":
 		if !effective.Interrupt {
 			return actionResult{}, invalidRequest("this session cannot be interrupted")
@@ -265,6 +273,9 @@ func (d *Daemon) doSessionAction(ctx context.Context, p principal, request dashb
 		if moved := sessionMovedError(err); moved != nil {
 			return actionResult{}, moved
 		}
+		if nothing := (*surface.NothingToStopError)(nil); errors.As(err, &nothing) {
+			return actionResult{}, actionFailed(http.StatusConflict, "nothing_to_stop", nothing.Error())
+		}
 		if control, ok := result.(*surface.ControlResult); ok && control != nil {
 			return actionResult{}, &actionError{Status: http.StatusBadGateway, Code: "control_failed", Message: err.Error(), Extra: map[string]any{"result": control}}
 		}
@@ -280,10 +291,12 @@ func (d *Daemon) doSessionDirectAction(ctx context.Context, p principal, session
 	var result actionResult
 	var err error
 	switch request.Action {
-	case "limit-resume", "limit-resume-cancel":
-		result, err = d.doLimitResume(session.ID, request.Action == "limit-resume")
-	case "limit-move":
-		result, err = d.doLimitMove(ctx, session.ID, request.ConfigRoot, request.StopTerminal)
+	case "limit-resume":
+		result, err = d.doLimitResume(session.ID)
+	case "limit-switch":
+		result, err = d.doLimitSwitch(ctx, session.ID, request.Account)
+	case "session-account":
+		result, err = d.doSessionAccount(ctx, session, request.Account)
 	case "session-focus":
 		result, err = d.doSessionFocus(ctx, session)
 	case "session-archive", "session-unarchive":

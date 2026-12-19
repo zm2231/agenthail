@@ -275,6 +275,25 @@ func (f *Fixture) Turns(t testing.TB, sessionID string) []Turn {
 	return out
 }
 
+// Containing counts the turns, in every session the fake ran, whose text
+// contains text.
+func (f *Fixture) Containing(t testing.TB, text string) int {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join(f.ClaudeDir, "*.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, path := range paths {
+		for _, turn := range f.Turns(t, strings.TrimSuffix(filepath.Base(path), ".jsonl")) {
+			if strings.Contains(turn.Text, text) {
+				count++
+			}
+		}
+	}
+	return count
+}
+
 // Lines are the complete records of a JSON lines file the fake may be
 // appending to while it is read; a last line without its newline is still
 // being written.
@@ -295,6 +314,18 @@ type Spawn struct {
 	Argv      []string `json:"argv"`
 	Cwd       string   `json:"cwd"`
 	ConfigDir *string  `json:"configDir"` // nil when the CLI ran without CLAUDE_CONFIG_DIR
+	EnvNames  []string `json:"env"`
+	EnvValues []string `json:"envValues"`
+}
+
+func (s Spawn) Env() map[string]string {
+	env := make(map[string]string, len(s.EnvNames))
+	for i, name := range s.EnvNames {
+		if i < len(s.EnvValues) {
+			env[name] = s.EnvValues[i]
+		}
+	}
+	return env
 }
 
 // Spawns are the fake CLIs the host started for a session, in order.

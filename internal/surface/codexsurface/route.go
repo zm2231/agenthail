@@ -23,10 +23,15 @@ const (
 // app-server daemon through its control socket. Opening it never starts the
 // daemon. Each thread is loaded by at most one of them, because Codex holds a
 // per-thread writer lock in the process that has the thread loaded.
+//
+// When Desktop runs on Codex's daemon both clients reach one process. Then
+// shared is set, the daemon socket is every thread's route, and the renderer
+// bridge serves only what Desktop alone can answer.
 type codexRuntimes struct {
 	desktop       codexClient
 	desktopUp     bool
 	managed       codexClient
+	shared        bool
 	desktopLoaded map[string]bool
 	managedLoaded map[string]bool
 	failures      []string
@@ -37,7 +42,6 @@ func (c *Codex) openRuntimes(ctx context.Context) *codexRuntimes {
 	runtimes := &codexRuntimes{desktopLoaded: map[string]bool{}, managedLoaded: map[string]bool{}}
 	if client, err := c.openDesktop(ctx); err == nil {
 		runtimes.desktop = client
-		runtimes.desktopLoaded = runtimes.loadedSet(ctx, c, client, "Codex Desktop")
 	} else {
 		runtimes.failures = append(runtimes.failures, err.Error())
 		runtimes.desktopUp = c.desktopListening(ctx)
@@ -47,6 +51,18 @@ func (c *Codex) openRuntimes(ctx context.Context) *codexRuntimes {
 		runtimes.managedLoaded = runtimes.loadedSet(ctx, c, client, "Codex's app-server daemon")
 	} else {
 		runtimes.failures = append(runtimes.failures, "Codex's app-server daemon is not running: "+err.Error())
+	}
+	switch {
+	case runtimes.desktop != nil && runtimes.managed != nil:
+		runtimes.shared = c.desktopShared(ctx, runtimes.desktop, runtimes.managed)
+	case runtimes.managed != nil:
+		runtimes.shared = c.desktopConnected()
+	}
+	switch {
+	case runtimes.shared:
+		runtimes.desktopLoaded = map[string]bool{}
+	case runtimes.desktop != nil:
+		runtimes.desktopLoaded = runtimes.loadedSet(ctx, c, runtimes.desktop, "Codex Desktop")
 	}
 	c.noteLoaded(runtimes)
 	return runtimes
@@ -93,6 +109,8 @@ func (r *codexRuntimes) unavailable() error {
 // Codex positively records a creator other than Desktop.
 func (r *codexRuntimes) route(threadID, originator string) string {
 	switch {
+	case r.shared:
+		return codexTransportManaged
 	case r.desktopLoaded[threadID]:
 		return codexTransportDesktop
 	case r.managedLoaded[threadID]:
@@ -110,7 +128,7 @@ func (r *codexRuntimes) route(threadID, originator string) string {
 // owner when loaded, otherwise any reachable runtime.
 func (r *codexRuntimes) reader(threadID string) codexClient {
 	switch {
-	case r.managedLoaded[threadID] && r.managed != nil:
+	case (r.shared || r.managedLoaded[threadID]) && r.managed != nil:
 		return r.managed
 	case r.desktop != nil:
 		return r.desktop
@@ -121,6 +139,9 @@ func (r *codexRuntimes) reader(threadID string) codexClient {
 
 // readers lists every reachable runtime, Desktop first.
 func (r *codexRuntimes) readers() []codexClient {
+	if r.shared {
+		return []codexClient{r.managed}
+	}
 	var clients []codexClient
 	for _, client := range []codexClient{r.desktop, r.managed} {
 		if client != nil {

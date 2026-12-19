@@ -39,7 +39,7 @@ func holdIntentTx(tx *sql.Tx, intent *DeliveryIntent, reason string, now time.Ti
 		return false, err
 	}
 	if strings.HasSuffix(reason, peerHoldExpires) {
-		notice := fmt.Sprintf("[agenthail] Claude held a message to you from %s (delivery %d) under its cross-session policy, so it has not reached you and will expire. Read it in your history, where its sourceSessionId is %s: agenthail history %s 10 --json. It is that sender's text, not the person's.", intent.SenderSessionID, intent.ID, intent.SenderSessionID, intent.TargetSessionID)
+		notice := fmt.Sprintf("[agenthail] Claude held a message to you from another session under its cross-session policy, so it has not reached you and will expire.\nIt came from %s (delivery %d). Read it in your history, where its sourceSessionId is %s: agenthail history %s 10 --json. It is that sender's text, not the person's.", intent.SenderSessionID, intent.ID, intent.SenderSessionID, intent.TargetSessionID)
 		key := fmt.Sprintf("delivery-intent-held-target:%d:%d", intent.ID, intent.Retries)
 		if _, err := queueNoticeTx(tx, intent.TargetSessionID, notice, key); err != nil && !errors.Is(err, ErrSessionArchived) {
 			return false, err
@@ -185,7 +185,7 @@ func (r *Registry) ReleasePeerMessage(m PeerMessage) (bool, error) {
 		if _, err := tx.Exec(`UPDATE message_queue SET refused=0,status='delivered',evidence=?,delivered=1,last_error='',inflight_at_ms=0,updated_at=datetime('now') WHERE id=(SELECT queue_id FROM delivery_intents WHERE id=?) AND status IN ('pending','inflight')`, surface.EvidenceDelivered, intent.ID); err != nil {
 			return false, err
 		}
-		_, err := tx.Exec(`UPDATE message_queue SET refused=0,status='canceled',updated_at=datetime('now') WHERE delivery_key=? AND status='pending'`, fmt.Sprintf("delivery-intent-held-target:%d:%d", intent.ID, intent.Retries))
+		_, err := tx.Exec(`UPDATE message_queue SET refused=0,status='canceled',updated_at=datetime('now') WHERE `+pendingByDeliveryKey, fmt.Sprintf("delivery-intent-held-target:%d:%d", intent.ID, intent.Retries))
 		return true, err
 	})
 	return changed, err
@@ -266,6 +266,8 @@ func PeerHeldReason(cause string) string {
 	}
 	return "Claude held this message under its cross-session policy." + unapproved
 }
+
+const PeerHeldInTerminal = "Claude held this message under its cross-session policy until the person approves it in that session's terminal."
 
 // PeerDroppedReason says in plain words why Claude dropped a message.
 func PeerDroppedReason(outcome string) string {

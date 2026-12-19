@@ -20,25 +20,30 @@ const (
 	AsConversation AttachAs = "conversation"
 	AsAnswers      AttachAs = "answers"
 	AsIdea         AttachAs = "idea"
+	AsPreserves    AttachAs = "preserves"
+	AsExample      AttachAs = "example"
 )
 
 const ProjectTarget = "project"
 
 type AttachRequest struct {
-	ProjectKey  string         `json:"projectKey"`
-	SessionID   string         `json:"sessionId"`
-	UtteranceID string         `json:"utteranceId,omitempty"`
-	As          AttachAs       `json:"as"`
-	To          string         `json:"to,omitempty"`
-	Clauses     []string       `json:"clauses,omitempty"`
-	AskType     AskType        `json:"askType,omitempty"`
-	Source      ClauseSource   `json:"source,omitempty"`
-	Adopt       bool           `json:"adopt,omitempty"`
-	Reject      bool           `json:"reject,omitempty"`
-	Ack         bool           `json:"ack,omitempty"`
-	Delegate    string         `json:"delegate,omitempty"`
-	Covers      []string       `json:"covers,omitempty"`
-	Idea        *ParkIdeaShape `json:"idea,omitempty"`
+	ProjectKey  string           `json:"projectKey"`
+	SessionID   string           `json:"sessionId"`
+	UtteranceID string           `json:"utteranceId,omitempty"`
+	As          AttachAs         `json:"as"`
+	To          string           `json:"to,omitempty"`
+	Clauses     []string         `json:"clauses,omitempty"`
+	AskType     AskType          `json:"askType,omitempty"`
+	Source      ClauseSource     `json:"source,omitempty"`
+	Adopt       bool             `json:"adopt,omitempty"`
+	Reject      bool             `json:"reject,omitempty"`
+	Ack         bool             `json:"ack,omitempty"`
+	Delegate    string           `json:"delegate,omitempty"`
+	Covers      []string         `json:"covers,omitempty"`
+	Idea        *ParkIdeaShape   `json:"idea,omitempty"`
+	Revision    int              `json:"revision,omitempty"`
+	Expected    string           `json:"expected,omitempty"`
+	Readings    []ExampleReading `json:"readings,omitempty"`
 }
 
 type AttachResult struct {
@@ -157,15 +162,18 @@ func (p *attachPlan) relate() error {
 	if req.Idea != nil && req.As != AsIdea {
 		return refuse("--goal, --plan and --first-test shape an idea; they go with --as idea")
 	}
+	if req.As != AsExample && (strings.TrimSpace(req.Expected) != "" || len(req.Readings) > 0) {
+		return refuse("--expected and --reading shape an example; they go with --as example")
+	}
 	switch req.As {
-	case AsNewAsk, AsExtends, AsConstrains:
+	case AsNewAsk, AsExtends, AsConstrains, AsPreserves, AsExample:
 		return p.addClauses()
 	case AsRefines, AsReacts, AsDelegates, AsDecides, AsConversation, AsAnswers, AsIdea:
 	default:
-		return refuse("unknown --as %q; use new-ask, extends, constrains, refines, reacts, delegates, decides, answers, idea or conversation", req.As)
+		return refuse("unknown --as %q; use new-ask, extends, constrains, preserves, example, refines, reacts, delegates, decides, answers, idea or conversation", req.As)
 	}
 	if req.Source != "" || len(req.Covers) > 0 {
-		return refuse("--source and --covers apply only to new clauses (new-ask, extends, constrains)")
+		return refuse("--source and --covers apply only to new clauses (new-ask, extends, constrains, preserves, example)")
 	}
 	if p.utterance == nil {
 		return refuse("--as %s needs the person's utterance it attaches", req.As)

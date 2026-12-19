@@ -16,6 +16,9 @@ const (
 	procPIDFDVnodePathInfo  = 2
 	vnodeFDInfoWithPathSize = 1200
 	vnodeFDInfoPathOffset   = 176
+	procPIDVnodePathInfo    = 9
+	vnodePathInfoSize       = 2352
+	vnodePathInfoCwdOffset  = 152
 )
 
 //go:linkname syscall_syscall6 syscall.syscall6
@@ -55,6 +58,21 @@ func OpenFiles(pid int) ([]string, error) {
 		}
 	}
 	return paths, nil
+}
+
+// Cwd reads the working directory from proc_vnodepathinfo, whose first
+// vnode_info_path is the current directory.
+func Cwd(pid int) (string, error) {
+	info := make([]byte, vnodePathInfoSize)
+	n, err := pidInfo(pid, procPIDVnodePathInfo, info)
+	if err != nil {
+		return "", err
+	}
+	if n < vnodePathInfoSize {
+		return "", syscall.EIO
+	}
+	path, _, _ := bytes.Cut(info[vnodePathInfoCwdOffset:], []byte{0})
+	return string(path), nil
 }
 
 func pidInfo(pid, flavor int, buffer []byte) (int, error) {

@@ -194,7 +194,7 @@ func TestClaudeTimelineShowsAnAgenthailTurnAsItsNoticeAndThePersonsTypingAsTheir
 }
 
 func TestClaudeTimelineShowsTheLimitResumeNoticeAsAgenthails(t *testing.T) {
-	notice := strings.ReplaceAll(surface.LimitResumeNotice(), `"`, `\"`)
+	notice := strings.ReplaceAll(strings.ReplaceAll(surface.LimitResumeNotice(), `"`, `\"`), "\n", `\n`)
 	path := surfacetest.TimelineFixture(t, `{"type":"user","uuid":"u1","origin":{"kind":"human"},"message":{"content":"`+notice+`"}}
 {"type":"assistant","uuid":"a1","message":{"id":"m1","stop_reason":"end_turn","content":[{"type":"text","text":"Continuing."}]}}
 {"type":"user","uuid":"u2","message":{"content":"`+notice+`"}}
@@ -242,7 +242,7 @@ func TestClaudeTimelineShowsTheCLIsPeerDeliveredNoticeAsAgenthails(t *testing.T)
 	}
 	for index, item := range page.Items[:2] {
 		id, at := fmt.Sprintf("peer:m%d", index+1), fmt.Sprintf("2026-11-19T10:00:0%dZ", index+1)
-		if item.Kind != "event" || item.Role != "system" || item.Origin != surface.OriginAgenthailNotice || item.Title != "Usage limit reset" || item.Text != surface.LimitResumeText || item.ID != id || item.Timestamp != at {
+		if item.Kind != "event" || item.Role != "system" || item.Origin != surface.OriginAgenthailNotice || item.Title != "Usage limit reset" || item.Text != surface.LimitResumeText || item.Sender != surface.CLIPeerSender || item.ID != id || item.Timestamp != at {
 			t.Fatalf("notice=%+v, want id %s at %s", item, id, at)
 		}
 	}

@@ -143,7 +143,7 @@ func (s *Store) CapturedWords(projectKey, utteranceID string) (CapturedWords, bo
 		return CapturedWords{}, false, nil
 	}
 	words := CapturedWords{UtteranceView: view}
-	err = s.read.QueryRow(`SELECT actor_host_id FROM ledger_events WHERE project_key=? AND type=? AND ref=?`, projectKey, string(EventUtterance), utteranceID).Scan(&words.HostID)
+	err = s.read.QueryRow(`SELECT actor_host_id FROM ledger_events WHERE type=? AND `+byRef, string(EventUtterance), projectKey, utteranceID).Scan(&words.HostID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return CapturedWords{}, false, nil
 	}
@@ -152,7 +152,7 @@ func (s *Store) CapturedWords(projectKey, utteranceID string) (CapturedWords, bo
 
 func (s *Store) UtteranceText(projectKey, utteranceID string) (string, bool, error) {
 	var text sql.NullString
-	err := s.read.QueryRow(`SELECT json_extract(payload,'$.text') FROM ledger_events WHERE project_key=? AND type=? AND ref=?`, projectKey, string(EventUtterance), utteranceID).Scan(&text)
+	err := s.read.QueryRow(`SELECT json_extract(payload,'$.text') FROM ledger_events WHERE type=? AND `+byRef, string(EventUtterance), projectKey, utteranceID).Scan(&text)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}
@@ -161,7 +161,7 @@ func (s *Store) UtteranceText(projectKey, utteranceID string) (string, bool, err
 
 func (s *Store) ContextFor(projectKey, utteranceID string) (ContextPayload, bool, error) {
 	var data []byte
-	err := s.read.QueryRow(`SELECT payload FROM ledger_events WHERE project_key=? AND ref=?`, projectKey, contextRef(utteranceID)).Scan(&data)
+	err := s.read.QueryRow(`SELECT payload FROM ledger_events WHERE `+byRef, projectKey, contextRef(utteranceID)).Scan(&data)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ContextPayload{}, false, nil
 	}

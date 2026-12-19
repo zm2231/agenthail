@@ -165,7 +165,7 @@ struct SessionPreview: View {
     nonisolated static var previewDetailJSON: String { previewDetail(arguments: ProcessInfo.processInfo.arguments) }
 
     nonisolated static func previewDetail(arguments: [String]) -> String {
-        guard arguments.contains("--preview-unreachable") || arguments.contains("--preview-questions") || arguments.contains("--preview-limit-move") || arguments.contains("--preview-terminal-question") || SessionOperationsPreview.enabled || arguments.contains("--preview-roles") else { return basePreviewDetailJSON }
+        guard arguments.contains("--preview-unreachable") || arguments.contains("--preview-questions") || arguments.contains("--preview-limit-switch") || arguments.contains("--preview-terminal-question") || SessionOperationsPreview.enabled || arguments.contains("--preview-roles") else { return basePreviewDetailJSON }
         var detail = try! JSONSerialization.jsonObject(with: Data(basePreviewDetailJSON.utf8)) as! [String: Any]
         if arguments.contains("--preview-roles") { detail["role"] = AgentRolesPreview.sessionRole }
         if SessionOperationsPreview.enabled { SessionOperationsPreview.apply(detail: &detail) }
@@ -182,11 +182,8 @@ struct SessionPreview: View {
             timeline["items"] = items
             detail["timeline"] = timeline
         }
-        if arguments.contains("--preview-limit-move") {
-            detail["limitResume"] = ["state": "waiting", "resetsAt": "2026-09-12T18:20:00Z", "moveTo": ["root": "team", "account": "team@example.com", "reason": "most headroom, session 18%, week 40%"]]
-        }
-        if arguments.contains("--preview-limit-note") {
-            detail["limitResume"] = ["state": "waiting", "resetsAt": "2026-09-12T18:20:00Z", "note": "Its account has room again; restart it to continue"]
+        if arguments.contains("--preview-limit-switch") {
+            detail["limitResume"] = ["state": "waiting", "resetsAt": "2026-09-12T18:20:00Z", "switchTo": ["account": "claude-team.json", "label": "team@example.com", "reason": "the most room on its proxy"]]
         }
         if arguments.contains("--preview-questions") {
             var session = detail["session"] as! [String: Any]
@@ -305,7 +302,7 @@ struct SessionPreview: View {
         }
         if ProcessInfo.processInfo.arguments.contains("--preview-groups") {
             snapshot["channels"] = [["name": "release", "members": ["demo", "codex-demo"], "memberDetails": [["id": "demo", "display": "@demo"], ["id": "codex-demo", "display": "@codex-demo"]]]]
-            snapshot["relays"] = [["id": 7, "from": "demo", "to": "codex-demo", "pattern": "ready for review", "once": false, "active": true, "handoff": "turn_finished", "pendingCount": 0, "fireCount": 3, "lastFiredAt": "2026-09-12T03:58:00Z"]]
+            snapshot["relays"] = [["id": 7, "from": "demo", "to": "codex-demo", "pattern": "ready for review", "once": false, "active": true, "state": "active", "handoff": "turn_finished", "pendingCount": 0, "fireCount": 3, "lastFiredAt": "2026-09-12T03:58:00Z"]]
         }
         if SessionOperationsPreview.enabled {
             var operated = snapshot["sessions"] as! [[String: Any]]
@@ -357,13 +354,6 @@ struct SessionPreview: View {
             var moving = snapshot["sessions"] as! [[String: Any]]
             moving[0]["move"] = ["state": "copying", "host": "h0123456789ab", "hostName": "build-server-in-the-far-rack.example.ts.net"]
             snapshot["sessions"] = moving
-        }
-        if ProcessInfo.processInfo.arguments.contains("--preview-limit-note") {
-            var limited = snapshot["sessions"] as! [[String: Any]]
-            limited[0]["status"] = "idle"
-            limited[0]["queueCount"] = 0
-            limited[0]["limitResume"] = ["state": "waiting", "resetsAt": "2026-09-12T18:20:00Z", "note": "Its account has room again; restart it to continue"]
-            snapshot["sessions"] = limited
         }
         if TilesPreview.enabled { snapshot["projects"] = TilesPreview.projects }
         if ProjectNowPreview.scenario != nil {
@@ -641,6 +631,11 @@ private final class SessionPreviewProtocol: URLProtocol, @unchecked Sendable {
             body = reply.body
         case "/api/v1/decisions" where TilesPreview.enabled: body = TilesPreview.decisionsJSON
         case "/api/v1/decisions" where AskPreview.enabled: body = AskPreview.decisionsJSON
+        case "/api/v1/session-settings" where SessionAccountPreview.enabled: body = SessionAccountPreview.settingsJSON()
+        case "/api/v1/actions" where SessionAccountPreview.enabled:
+            let reply = SessionAccountPreview.act(sentAction)
+            status = reply.status
+            body = reply.body
         case "/api/v1/usage": body = UsagePreview.json()
         case "/api/v1/proxies/prefer" where request.httpMethod == "GET":
             body = UsagePreview.preferPlan(only: URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "set" })?.value == "only")

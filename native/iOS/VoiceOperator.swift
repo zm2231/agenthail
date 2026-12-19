@@ -17,6 +17,7 @@ struct AgenthailVoiceOperatorSheet: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var confirmInterrupt = false
     @State private var confirmTargetInterrupt = false
+    @State private var stopTarget: VoiceStopTarget?
     @State private var confirmNewConversation = false
     @State private var showKeyboard = false
     @State private var showDetails = false
@@ -64,12 +65,22 @@ struct AgenthailVoiceOperatorSheet: View {
                 if let error = model.error { Text(error).foregroundStyle(PhonePalette.failed).textSelection(.enabled) }
                 if let connectionError = model.connectionError { Text(connectionError).foregroundStyle(PhonePalette.failed) }
                 if let message = model.state?.message, !message.isEmpty { Text(message).foregroundStyle(PhonePalette.muted).textSelection(.enabled) }
-                if model.state?.occupied == true { Text("Another paired device owns this call. You can inspect the operator timeline.") }
+                if model.state?.occupied == true { Text("Another paired device owns this call. You can check the orchestrator conversation.") }
                 if let state = model.state, !state.transcripts.isEmpty {
                     ForEach(state.transcripts) { item in
                         VStack(alignment: .leading, spacing: 8) {
                             Text(item.role == "user" ? "You" : (model.state?.target == nil ? "Orchestrator" : "Selected session")).font(.subheadline.weight(.medium)).foregroundStyle(PhonePalette.muted)
                             Text(item.text).font(.body).lineSpacing(4).textSelection(.enabled)
+                            if let kept = item.kept {
+                                HStack(spacing: 12) {
+                                    Text("Kept with voice, not sent").font(.subheadline).foregroundStyle(PhonePalette.muted)
+                                    if model.canSendKept(kept) {
+                                        Button("Send to session") { Task { await model.sendKept(kept) } }
+                                            .font(.subheadline.weight(.medium)).frame(minHeight: 44)
+                                            .accessibilityIdentifier("voice-send-kept-\(item.id)")
+                                    }
+                                }
+                            }
                         }
                     }
                 } else {
@@ -82,7 +93,7 @@ struct AgenthailVoiceOperatorSheet: View {
                         }.font(.subheadline).foregroundStyle(PhonePalette.muted)
                     }.padding(.vertical, 16)
                 }
-                if model.state?.truncated == true { Text("Showing recent voice activity. Recorded agent work remains in the full timeline.").font(.caption).foregroundStyle(PhonePalette.muted) }
+                if model.state?.truncated == true { Text("Some of this call's lines were not kept. Recorded agent work remains in the full timeline.").font(.caption).foregroundStyle(PhonePalette.muted) }
                 if let activityError = model.activityError { Text(activityError).font(.caption).foregroundStyle(PhonePalette.failed) }
                 if let detail = model.detail {
                     DisclosureGroup(isExpanded: $showActivity) {
@@ -98,7 +109,7 @@ struct AgenthailVoiceOperatorSheet: View {
                             Button("Open full timeline") { openSession(detail.session.id) }
                         }.padding(.top, 12)
                         .environment(\.transcriptRows, TranscriptRows(memory: rowMemory, session: detail.session.id))
-                        .environment(\.toolCallStates, ToolCallStates(items: detail.timeline?.items ?? [], active: detail.session.status == "busy" || detail.session.waitingOn != nil))
+                        .environment(\.toolCallStates, ToolCallStates(items: detail.timeline?.items ?? [], active: detail.archived != true && (detail.session.status == "busy" || detail.session.waitingOn != nil)))
                     } label: {
                         Label(detail.orchestratorState.map { "Orchestrator · \($0)" } ?? "Agent activity", systemImage: "terminal")
                             .font(.subheadline.weight(.medium)).frame(minHeight: 44)
@@ -185,9 +196,9 @@ struct AgenthailVoiceOperatorSheet: View {
             .confirmationDialog("Interrupt the orchestrator's current turn? This does not stop delegated agents.", isPresented: $confirmInterrupt) {
                 Button("Interrupt orchestrator", role: .destructive) { Task { await model.interrupt() } }
             }
-            .confirmationDialog("Stop the selected session's confirmed active turn? Audio stays connected.", isPresented: $confirmTargetInterrupt) {
-                Button("Stop selected session", role: .destructive) { Task { await model.interruptTarget() } }
-            } message: {
+            .confirmationDialog("Stop the selected session's confirmed active turn? Audio stays connected.", isPresented: $confirmTargetInterrupt, presenting: stopTarget) { stop in
+                Button("Stop selected session", role: .destructive) { Task { await model.interruptTarget(stop) } }
+            } message: { _ in
                 Text("This does not hang up the call or stop another agent.")
             }
             .confirmationDialog("Start a new orchestrator conversation?", isPresented: $confirmNewConversation, titleVisibility: .visible) {
@@ -233,7 +244,7 @@ struct AgenthailVoiceOperatorSheet: View {
                             if model.state?.target != nil {
                                 Button("Clear route") { model.targetID = "" }
                                     .buttonStyle(.borderless)
-                                Button("Stop selected session", role: .destructive) { confirmTargetInterrupt = true }
+                                Button("Stop selected session", role: .destructive) { stopTarget = model.stopTarget; confirmTargetInterrupt = stopTarget != nil }
                                     .buttonStyle(.borderless)
                                     .disabled(model.working)
                             }

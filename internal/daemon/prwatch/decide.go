@@ -15,6 +15,8 @@ const (
 	prWakeNameLimit  = 5
 	prWakeTitleLimit = 80
 	prWakeLimit      = 600
+
+	commentWatchStopped = "the watch stopped"
 )
 
 type prVerdict struct {
@@ -43,25 +45,40 @@ func decidePR(row registry.SessionPR, status github.Status, viewer string) prVer
 		next.Wakes++
 		return prVerdict{row: next, reasons: []string{"it was closed without merging, so the watch stopped"}}
 	}
-	head := shortSHA(status.HeadSHA)
 	var reasons []string
-	var failed []string
+	var fresh, failed, optional []string
+	considered := map[string]bool{}
+	anyRequired := slices.ContainsFunc(status.Checks, func(c github.Check) bool { return c.Required })
 	for _, check := range status.Checks {
-		if check.State == github.CheckFailed && !slices.Contains(next.FailedChecks, check.Name) {
-			failed = append(failed, check.Name)
+		if check.State != github.CheckFailed || slices.Contains(next.FailedChecks, check.Name) {
+			continue
+		}
+		if !slices.Contains(fresh, check.Name) {
+			fresh = append(fresh, check.Name)
+		}
+		considered[check.Name] = considered[check.Name] || !anyRequired || check.Required
+	}
+	for _, name := range fresh {
+		if considered[name] {
+			failed = append(failed, name)
+		} else {
+			optional = append(optional, name)
 		}
 	}
+	next.FailedChecks = append(next.FailedChecks, fresh...)
 	if len(failed) > 0 {
-		next.FailedChecks = append(next.FailedChecks, failed...)
-		reasons = append(reasons, fmt.Sprintf("checks failed on %s: %s", head, nameList(failed)))
+		reasons = append(reasons, fmt.Sprintf("checks failed: %s", nameList(failed)))
 	}
 	if checksPassed(status.Checks) && row.PassedHead != status.HeadSHA {
 		next.PassedHead = status.HeadSHA
-		reasons = append(reasons, fmt.Sprintf("all required checks passed on %s", head))
+		reasons = append(reasons, "all required checks passed")
+	}
+	if len(optional) > 0 {
+		reasons = append(reasons, optionalFailed(optional))
 	}
 	if status.Mergeable == "conflicting" && row.ConflictHead != status.HeadSHA {
 		next.ConflictHead = status.HeadSHA
-		reasons = append(reasons, fmt.Sprintf("%s conflicts with its base branch", head))
+		reasons = append(reasons, "it conflicts with its base branch")
 	}
 	commentOnly := len(reasons) == 0
 	if remarks := freshRemarks(row, status.Remarks, viewer); len(remarks) > 0 {
@@ -78,27 +95,36 @@ func decidePR(row registry.SessionPR, status github.Status, viewer string) prVer
 	next.CommentWakes++
 	if next.CommentWakes >= CommentWakeLimit {
 		next.Watch = false
-		reasons = append(reasons, fmt.Sprintf("that is %d comment-only wakes in a row, so the watch stopped; agenthail_pr watch turns it back on", CommentWakeLimit))
+		reasons = append(reasons, fmt.Sprintf("that is %d comment-only wakes in a row, so %s", CommentWakeLimit, commentWatchStopped))
 	}
 	return prVerdict{row: next, reasons: reasons}
 }
 
-func checksPassed(checks []github.Check) bool {
-	considered := checks
+const ChecksOptionalFailing = "optional_failing"
+
+func consideredChecks(checks []github.Check) []github.Check {
 	if required := slices.DeleteFunc(slices.Clone(checks), func(c github.Check) bool { return !c.Required }); len(required) > 0 {
-		considered = required
+		return required
 	}
+	return checks
+}
+
+func checksPassed(checks []github.Check) bool {
+	considered := consideredChecks(checks)
 	return len(considered) > 0 && !slices.ContainsFunc(considered, func(c github.Check) bool { return c.State != github.CheckPassed })
 }
 
 func checkSummary(checks []github.Check) string {
+	failed := func(c github.Check) bool { return c.State == github.CheckFailed }
 	switch {
 	case len(checks) == 0:
 		return ""
-	case slices.ContainsFunc(checks, func(c github.Check) bool { return c.State == github.CheckFailed }):
+	case slices.ContainsFunc(consideredChecks(checks), failed):
 		return "failing"
 	case slices.ContainsFunc(checks, func(c github.Check) bool { return c.State == github.CheckPending }):
 		return "pending"
+	case slices.ContainsFunc(checks, failed):
+		return ChecksOptionalFailing
 	}
 	return "passing"
 }
@@ -153,6 +179,13 @@ func remarkLine(remarks []github.Remark) string {
 	return nameList(parts)
 }
 
+func optionalFailed(names []string) string {
+	if len(names) == 1 {
+		return "an optional check failed: " + names[0]
+	}
+	return "optional checks failed: " + nameList(names)
+}
+
 func nameList(names []string) string {
 	if len(names) <= prWakeNameLimit {
 		return strings.Join(names, ", ")
@@ -167,14 +200,28 @@ func shortSHA(sha string) string {
 	return sha
 }
 
-func prWakeMessage(lead string, pr registry.SessionPR, reasons []string) string {
+func prWakeMessage(owner string, pr registry.SessionPR, reasons []string) string {
 	title := pr.Title
 	if len(title) > prWakeTitleLimit {
 		title = strings.ToValidUTF8(title[:prWakeTitleLimit], "") + "..."
 	}
-	message := fmt.Sprintf("[agenthail] %sPull request %s (%s): %s.", lead, pr.URL, title, strings.Join(reasons, "; "))
-	if len(message) > prWakeLimit {
-		message = strings.ToValidUTF8(message[:prWakeLimit-3], "") + "..."
+	subject := "Pull request"
+	if owner != "" {
+		subject = owner + "'s pull request"
+	}
+	news := fmt.Sprintf("[agenthail] %s #%d (%s): %s.", subject, pr.Number, title, strings.Join(reasons, "; "))
+	if len(news) > prWakeLimit {
+		news = strings.ToValidUTF8(news[:prWakeLimit-3], "") + "..."
+	}
+	message := news + "\n" + pr.URL
+	if owner != "" {
+		message += "\n" + owner + " already reported, so this comes to you."
+	}
+	if pr.HeadSHA != "" {
+		message += "\nHead: " + shortSHA(pr.HeadSHA)
+	}
+	if slices.ContainsFunc(reasons, func(reason string) bool { return strings.HasSuffix(reason, commentWatchStopped) }) {
+		message += "\nagenthail_pr watch turns it back on."
 	}
 	return message
 }

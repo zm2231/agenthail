@@ -40,6 +40,7 @@ type Change struct {
 	Title     string    `json:"title"`
 	SessionID string    `json:"sessionId,omitempty"`
 	TurnID    string    `json:"turnId,omitempty"`
+	Reverts   string    `json:"reverts,omitempty"`
 	// AlsoRunning lists sessions that were mid-turn when the change was
 	// recorded; the change may hold their edits too.
 	AlsoRunning []string      `json:"alsoRunning,omitempty"`
@@ -92,11 +93,11 @@ func OpenHistory(home string, existing bool) (*History, error) {
 	return h, nil
 }
 
-func (h *History) commitLocked(author, message string) (bool, error) {
+func (h *History) commitLocked(author, subject string, trailers ...gitstore.Trailer) (bool, error) {
 	if err := h.repo.Stage(); err != nil {
 		return false, err
 	}
-	return h.repo.CommitStaged(author, message)
+	return h.repo.CommitStaged(author, subject, trailers...)
 }
 
 func (h *History) changeAt(rev string) (Change, error) {
@@ -117,20 +118,20 @@ func (h *History) CommitHandEdit() (Change, bool, error) {
 }
 
 func (h *History) CommitTurn(sessionID, author, turnID string, also []string) (Change, bool, error) {
-	message := fmt.Sprintf("Turn in %s\n\n%s: %s\n%s: %s", author, sessionTrailer, sessionID, turnTrailer, turnID)
+	trailers := []gitstore.Trailer{{Key: sessionTrailer, Value: sessionID}, {Key: turnTrailer, Value: turnID}}
 	for _, id := range also {
-		message += fmt.Sprintf("\n%s: %s", alsoTrailer, id)
+		trailers = append(trailers, gitstore.Trailer{Key: alsoTrailer, Value: id})
 	}
-	return h.commit(author, message)
+	return h.commit(author, "Turn in "+author, trailers...)
 }
 
-func (h *History) commit(author, message string) (Change, bool, error) {
+func (h *History) commit(author, subject string, trailers ...gitstore.Trailer) (Change, bool, error) {
 	unlock, err := h.repo.Lock()
 	if err != nil {
 		return Change{}, false, err
 	}
 	defer unlock()
-	changed, err := h.commitLocked(author, message)
+	changed, err := h.commitLocked(author, subject, trailers...)
 	if err != nil || !changed {
 		return Change{}, false, err
 	}
@@ -145,7 +146,7 @@ func (h *History) Log(limit int, rev string, ids ...string) ([]Change, error) {
 	if err := h.repo.CheckRev(rev); err != nil {
 		return nil, err
 	}
-	args := []string{"log", fmt.Sprintf("-n%d", limit), "--format=%x1e%h%x1f%an%x1f%aI%x1f%s%x1f%(trailers:key=" + sessionTrailer + ",valueonly,separator=)%x1f%(trailers:key=" + turnTrailer + ",valueonly,separator=)%x1f%(trailers:key=" + alsoTrailer + ",valueonly,separator=%x2C)%x1f%P", "--abbrev=12", "--name-status", "--no-renames", "--full-diff", rev, "--"}
+	args := []string{"log", fmt.Sprintf("-n%d", limit), "--format=%x1e%h%x1f%an%x1f%aI%x1f%s%x1f%(trailers:key=" + sessionTrailer + ",valueonly,separator=)%x1f%(trailers:key=" + turnTrailer + ",valueonly,separator=)%x1f%(trailers:key=" + alsoTrailer + ",valueonly,separator=%x2C)%x1f%(trailers:key=" + gitstore.RevertsTrailer + ",valueonly,separator=)%x1f%P", "--abbrev=12", "--name-status", "--no-renames", "--full-diff", rev, "--"}
 	for _, id := range ids {
 		if !ValidID(id) {
 			return nil, fmt.Errorf("invalid extension id %q", id)
@@ -160,15 +161,15 @@ func (h *History) Log(limit int, rev string, ids ...string) ([]Change, error) {
 	for _, record := range strings.Split(out, "\x1e") {
 		header, files, _ := strings.Cut(record, "\n")
 		fields := strings.Split(header, "\x1f")
-		if len(fields) != 8 {
+		if len(fields) != 9 {
 			continue
 		}
 		at, _ := time.Parse(time.RFC3339, fields[2])
-		change := Change{Rev: fields[0], Author: fields[1], Time: at, Message: fields[3], SessionID: strings.TrimSpace(fields[4]), TurnID: strings.TrimSpace(fields[5])}
+		change := Change{Rev: fields[0], Author: fields[1], Time: at, Message: fields[3], SessionID: strings.TrimSpace(fields[4]), TurnID: strings.TrimSpace(fields[5]), Reverts: strings.TrimSpace(fields[7])}
 		if also := strings.TrimSpace(fields[6]); also != "" {
 			change.AlsoRunning = strings.Split(also, ",")
 		}
-		change.Root = strings.TrimSpace(fields[7]) == ""
+		change.Root = strings.TrimSpace(fields[8]) == ""
 		change.Extensions = fileChanges(files)
 		change.Title = change.title()
 		changes = append(changes, change)

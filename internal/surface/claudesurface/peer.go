@@ -67,14 +67,8 @@ func (c *Claude) sendPeer(ctx context.Context, session *surface.Session, message
 	}
 	source := surface.SourceSessionID(ctx)
 	sender, senderSocket, native, err := c.nativeCaller(ctx, source)
-	ambiguous := errors.Is(err, errSenderInSeveralProcesses)
-	if err != nil && !ambiguous {
+	if err != nil && !errors.Is(err, errSenderInSeveralProcesses) {
 		return nil, err
-	}
-	if ambiguous || source == "" || source == surface.CLISessionID {
-		if err := c.refuseUnknownSender(ctx, session, ambiguous); err != nil {
-			return nil, err
-		}
 	}
 	var result *surface.SendResult
 	if native {
@@ -83,7 +77,7 @@ func (c *Claude) sendPeer(ctx context.Context, session *surface.Session, message
 		result, err = peerbridge.Send(ctx, c.home, source, socket, message)
 	}
 	if err == nil && result != nil && result.Notice == "" {
-		result.Notice = c.peerHoldNotice(ctx, session, result.FromMode)
+		result.Notice = c.peerHoldNotice(session)
 	}
 	return result, err
 }
@@ -115,26 +109,8 @@ func (c *Claude) PeerHoldDeadline(target *surface.Session) (time.Duration, bool)
 	return surface.ClaudeHoldDeadline(c.settingsRoot(target), timeout)
 }
 
-// refuseUnknownSender refuses before sending what Claude would hold and let
-// expire: a message whose sender's mode nobody can state, to a session the
-// Claude host runs without permission prompts under Claude's default policy.
-// Stating a mode for such a sender would let any process past that policy.
-func (c *Claude) refuseUnknownSender(ctx context.Context, target *surface.Session, ambiguous bool) error {
-	if !claudeHosted(target) || c.permissionClass(ctx, target) != "bypass" {
-		return nil
-	}
-	if surface.ReadClaudeInbound(c.settingsRoot(target), target.Cwd).Value != "" {
-		return nil
-	}
-	why := "this sender has no session identity; send from a session (--from <session>) or from the Agenthail app"
-	if ambiguous {
-		why = "this sender's Claude session runs in more than one process, so its permission mode is unknown; send from a session with one process or from the Agenthail app"
-	}
-	return surface.DeliveryTerminal(errors.New("this session runs without permission prompts and "+why), surface.DeliveryAccessDenied)
-}
-
 // Without a setting, Claude holds a message whose sender's mode differs from the session's.
-func (c *Claude) peerHoldNotice(ctx context.Context, target *surface.Session, fromMode string) string {
+func (c *Claude) peerHoldNotice(target *surface.Session) string {
 	inbound := surface.ReadClaudeInbound(c.settingsRoot(target), target.Cwd)
 	switch inbound.Value {
 	case "accept":
@@ -142,19 +118,9 @@ func (c *Claude) peerHoldNotice(ctx context.Context, target *surface.Session, fr
 	case "refuse":
 		return fmt.Sprintf("Claude refuses this message: crossSessionInbound is refuse in %s, so it never reaches the model.", inbound.Path)
 	case "hold":
-		if claudeHosted(target) {
-			return fmt.Sprintf("Claude holds this message: crossSessionInbound is hold in %s, and a hosted session has no prompt to approve it, so it expires. You are told when it does.", inbound.Path)
-		}
 		return fmt.Sprintf("Claude holds this message until the person approves it in that session's terminal: crossSessionInbound is hold in %s.", inbound.Path)
 	}
-	if !claudeHosted(target) {
-		return "If this session runs in a different permission mode than the sender, Claude holds the message until the person approves it in that session's terminal."
-	}
-	mode := c.permissionClass(ctx, target)
-	if mode == "" || (mode == "bypass") == (fromMode == "bypass") {
-		return ""
-	}
-	return "Claude holds this message: the sender and the session run in different permission modes, and a hosted session has no prompt to approve it, so it expires. You are told when it does."
+	return "If this session runs in a different permission mode than the sender, Claude holds the message until the person approves it in that session's terminal."
 }
 
 // nativeCaller finds the sender's own messaging socket. The source carries
@@ -254,6 +220,16 @@ func (c *Claude) peerRecord(pid int) (map[string]any, bool) {
 func (c *Claude) idleSince(sess *surface.Session) (time.Time, bool) {
 	if sess == nil || sess.ID == "" {
 		return time.Time{}, false
+	}
+	if claudeHosted(sess) {
+		// The record stays busy while a background agent runs after the
+		// turn; the host saw the turn's result.
+		ctx, cancel := context.WithTimeout(context.Background(), claudeHostListTimeout)
+		listed, ok := c.host.session(ctx, sess.ID, sess.PID)
+		cancel()
+		if ok && listed.Turn == "ended" && listed.State == "idle" && !listed.IdleSince.IsZero() {
+			return listed.IdleSince, true
+		}
 	}
 	var record map[string]any
 	if candidate, found := c.peerRecord(sess.PID); sess.PID > 0 && found && transcript.String(candidate, "sessionId") == sess.ID {

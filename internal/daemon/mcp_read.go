@@ -13,6 +13,7 @@ import (
 	"github.com/zm2231/agenthail/internal/apitime"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
+	"github.com/zm2231/agenthail/internal/targets"
 )
 
 const (
@@ -60,9 +61,19 @@ func (d *Daemon) mcpRead(ctx context.Context, caller *mcpCaller, input mcpReadIn
 		return d.mcpReadInbox(identity, input.Ack)
 	}
 	session, remote, err := d.mcpReadable(ctx, caller, input.SessionID)
+	if err == nil {
+		return d.mcpReadFrom(ctx, session, remote, input)
+	}
+	grant, err := d.mcpReadSender(ctx, caller, input.SessionID, err)
 	if err != nil {
 		return nil, err
 	}
+	out, err := d.mcpReadFrom(ctx, grant.session, grant.remote, input)
+	d.senderReadDone(ctx, caller, grant, err)
+	return out, err
+}
+
+func (d *Daemon) mcpReadFrom(ctx context.Context, session *surface.Session, remote *targets.Remote, input mcpReadInput) (any, error) {
 	if remote != nil {
 		return d.mcpReadRemote(ctx, remote.ID, input)
 	}

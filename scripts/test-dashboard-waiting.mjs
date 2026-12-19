@@ -18,7 +18,14 @@ const approval = { kind: "approval", id: "q" };
 
 assert.equal(context.presenceLabel(session("claude-host", { ...approval, answerable: true }, restartable)), "Waiting on you");
 assert.equal(context.presenceLabel(session("claude-cli", approval)), "Waiting in its terminal");
+assert.equal(context.presenceLabel({ ...session("claude-host", { ...approval, answerable: true }, restartable), archived: true, status: "busy" }), "Archived", "an archived session left waiting reads as archived");
+assert.equal(context.presenceTone({ ...session("claude-host", { ...approval, answerable: true }, restartable), archived: true, status: "busy" }), "idle");
+assert.equal(context.presenceLabel({ id: "t", status: "idle", turnState: { state: "waiting_work", reason: "@collab", parked: true }, display: { kind: "idle", label: "Parked on @collab" } }), "Parked on @collab", "a row keeps the daemon's word for its ended turn");
 assert.equal(context.presenceLabel(session("codex-desktop", approval)), "Waiting on you");
+process.env.TZ = "America/Chicago";
+const sleeping = (status) => ({ id: "t", status, turnState: { state: "waiting_work", source: "sleep", reason: "Back after the release", until: "2026-12-14T18:47:00Z" }, display: { kind: "idle", label: "Sleeping until 18:47 UTC · Back after the release" } });
+assert.equal(context.presenceLabel(sleeping("idle"), Date.parse("2026-12-14T15:00:00Z")), "Sleeping until 12:47 PM CST · Back after the release", "a sleeping turn reads its time in the viewer's zone");
+assert.equal(context.presenceLabel(sleeping("offline"), Date.parse("2026-12-13T15:00:00Z")), "Sleeping until Mon 12:47 PM CST · Back after the release", "a sleeping session that exited still reads as sleeping, with the day when it is not today");
 assert.equal(context.presenceLabel(session("claude-host", approval, restartable)), "Prompt out of reach");
 assert.equal(context.presenceLabel(session("claude-bg", approval, restartable)), "Prompt out of reach");
 assert.equal(context.presenceLabel(session("codex-app-server", approval)), "Waiting on you");
@@ -30,11 +37,9 @@ const limitedLabel = context.presenceLabel({ name: "builder", status: "idle", us
 assert.match(limitedLabel, /^Usage limit, resets /);
 assert.ok(limitedLabel.endsWith(new Date(resetsAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })), limitedLabel);
 assert.equal(context.presenceLabel({ name: "builder", status: "idle", usageLimit: {} }), "Usage limit reached");
-const resuming = context.presenceLabel({ name: "builder", status: "idle", usageLimit: { resetsAt }, limitResume: { state: "waiting", resetsAt } });
-assert.match(resuming, /^Usage limit, resumes /);
-assert.equal(context.presenceLabel({ name: "builder", status: "idle", limitResume: { state: "waiting" } }), "Usage limit, resumes when it lifts");
-assert.equal(context.presenceLabel({ name: "builder", status: "idle", limitResume: { state: "canceled", resetsAt } }), "Stopped by usage limit");
-assert.equal(context.presenceLabel({ name: "builder", status: "idle", limitResume: { state: "lapsed" } }), "Stopped by usage limit");
+const stopped = context.presenceLabel({ name: "builder", status: "idle", usageLimit: { resetsAt }, limitResume: { state: "waiting", resetsAt } });
+assert.match(stopped, /^Usage limit, resets /);
+assert.equal(context.presenceLabel({ name: "builder", status: "idle", limitResume: { state: "waiting" } }), "Usage limit reached");
 
 const hosted = context.renderElsewhereWait(session("claude-host", approval, restartable));
 assert.match(hosted, /builder is waiting on a prompt Agenthail can&#39;t reach|builder is waiting on a prompt Agenthail can't reach/);

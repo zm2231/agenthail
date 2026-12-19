@@ -111,7 +111,12 @@ func (d *Daemon) sessionViewHandler(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, status, code, err.Error())
 		return
 	}
-	state, err := d.readSessionView(r.Context(), request)
+	state, restored := d.restoredPage(request)
+	if restored {
+		writeDashboardJSON(w, http.StatusOK, state)
+		return
+	}
+	state, err = d.readSessionView(r.Context(), request)
 	if err != nil {
 		status, code := http.StatusInternalServerError, "internal_error"
 		if errors.Is(err, errPresentationChanged) {

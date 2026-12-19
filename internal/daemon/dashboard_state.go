@@ -15,8 +15,8 @@ import (
 	"github.com/zm2231/agenthail/internal/surface"
 )
 
-func (d *Daemon) dashboardQueueItem(item registry.QueueRow) dashboardQueue {
-	return dashboardQueue{TurnOptions: item.TurnOptions, ID: item.ID, SessionID: d.publicSessionID(item.SessionID), SourceSessionID: d.publicSessionID(item.SourceSessionID), Target: d.resolveDisplay(item.SessionID), Message: item.Message, Model: item.Model, Status: item.Status, Attempts: item.Attempts, LastError: item.LastError, QueuedAt: item.QueuedAt, HeldBy: item.HeldBy, Historical: item.Historical, Evidence: item.Evidence, Operation: item.Operation, BusyDelivery: item.BusyDelivery, Attachments: attachmentViews(item.Uploads), Author: item.Author, AskID: item.AskID}
+func (d *Daemon) dashboardQueueItem(item registry.QueueRow, namer senderNamer) dashboardQueue {
+	return dashboardQueue{TurnOptions: item.TurnOptions, ID: item.ID, SessionID: d.publicSessionID(item.SessionID), SourceSessionID: d.publicSessionID(item.SourceSessionID), Target: d.resolveDisplay(item.SessionID), Message: item.Message, Shown: surface.ShownMessage(item.SourceSessionID, item.Message), Model: item.Model, Status: item.Status, Attempts: item.Attempts, LastError: item.LastError, QueuedAt: item.QueuedAt, HeldBy: item.HeldBy, Historical: item.Historical, Evidence: item.Evidence, Operation: item.Operation, BusyDelivery: item.BusyDelivery, Attachments: attachmentViews(item.Uploads), Author: item.Author, AskID: item.AskID, SenderNames: namer.names(item.SourceSessionID)}
 }
 
 func (d *Daemon) dashboardState(ctx context.Context, pageRequest ...registry.CatalogPageRequest) (dashboardState, error) {
@@ -112,6 +112,9 @@ func (d *Daemon) dashboardState(ctx context.Context, pageRequest ...registry.Cat
 		if state.MovedSessions, err = d.Registry.MovedOutSessions(); err != nil {
 			return dashboardState{}, fmt.Errorf("read moved sessions: %w", err)
 		}
+		if state.ClaudePool, err = d.Registry.ClaudePool(); err != nil {
+			return dashboardState{}, fmt.Errorf("read the Claude pool: %w", err)
+		}
 	}
 	for _, consumer := range signin.Consumers {
 		state.Signin = append(state.Signin, d.signinConsumer(consumer))
@@ -152,8 +155,9 @@ func (d *Daemon) dashboardState(ctx context.Context, pageRequest ...registry.Cat
 		state.catalogPageHasMore = page.HasMore
 		state.UpdatedAt = pageRequest[0].Now.UTC()
 	}
+	namer := d.queueSenderNamer(queue)
 	for _, item := range queue {
-		state.Queue = append(state.Queue, d.dashboardQueueItem(item))
+		state.Queue = append(state.Queue, d.dashboardQueueItem(item, namer))
 	}
 	for _, channel := range channels {
 		members := make([]string, 0, len(channel.Members))
@@ -166,7 +170,7 @@ func (d *Daemon) dashboardState(ctx context.Context, pageRequest ...registry.Cat
 		state.Channels = append(state.Channels, dashboardChannel{Name: channel.Name, Members: members, MemberDetails: memberDetails})
 	}
 	for _, route := range routes {
-		state.Relays = append(state.Relays, dashboardRelay{ID: route.ID, From: d.resolveDisplay(route.FromSession), To: d.resolveDisplay(route.ToSession), Pattern: route.Pattern, Handoff: route.Handoff, EventCursor: route.EventCursor, PendingCount: route.PendingCount, LastError: route.LastError, Once: route.Once, Active: route.Active, Paused: route.Paused, PausedAt: route.PausedAt, FireCount: route.FireCount, LastFiredAt: route.LastFiredAt})
+		state.Relays = append(state.Relays, dashboardRelay{ID: route.ID, From: d.resolveDisplay(route.FromSession), To: d.resolveDisplay(route.ToSession), Pattern: route.Pattern, Handoff: route.Handoff, EventCursor: route.EventCursor, PendingCount: route.PendingCount, LastError: route.LastError, State: route.State, Once: route.Once, Active: route.Active, Paused: route.Paused, PausedAt: route.PausedAt, FireCount: route.FireCount, LastFiredAt: route.LastFiredAt})
 	}
 	for _, entry := range history {
 		state.History = append(state.History, d.dashboardHistoryEntry(entry))
@@ -352,10 +356,10 @@ func (d *Daemon) dashboardState(ctx context.Context, pageRequest ...registry.Cat
 		if err != nil {
 			return dashboardState{}, err
 		}
-		state.Projects = catalogProjects(state.Sessions, held, projectRecords, coordinators, keptApart, links, view.archive.Projects, d.localHost(), d.coordinatorHostRef, d.catalogIdentities.RootHistory)
-		setProjectMCP(state.Projects, settings)
+		state.Projects = catalogProjects(state.Sessions, held, projectRecords, coordinators, keptApart, links, view.archive.Projects, d.localHost(), d.coordinatorHostRef, d.catalogIdentities.RootHistory, d.hearingLead)
+		setProjectSettings(state.Projects, settings, d.hostNames())
 		for index := range state.Projects {
-			if state.Projects[index].LedgerKey, _, err = ledgerKeys.of(state.Projects[index].ID); err != nil {
+			if state.Projects[index].LedgerKey, _, err = ledgerKeys.Of(state.Projects[index].ID); err != nil {
 				return dashboardState{}, fmt.Errorf("read the ledger of %s: %w", state.Projects[index].ID, err)
 			}
 		}

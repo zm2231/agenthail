@@ -2,7 +2,7 @@ import { statusLabel, statusPill, waitedOn } from "./presence.js";
 import { app } from "./state.js";
 import { $ } from "./dom.js";
 import { escape, timeAgo } from "./format.js";
-import { auditKindLabel, loadAudit, renderAudit } from "./audit.js";
+import { auditKindLabel, loadAudit, renderAudit, sendState } from "./audit.js";
 import { loadSettings, renderSettings } from "./settings.js";
 import { action } from "./actions.js";
 import { canTakeBack } from "./queue-take-back.js";
@@ -54,7 +54,7 @@ export function renderOperations() {
     queue
       .map(
         (item) =>
-          `<article class="operation-item"><div class="operation-main"><div class="operation-title"><i class="operation-dot ${escape(item.status)}"></i>${escape(item.target)}</div><div class="operation-detail queue-message">${escape(item.message)}${queuedAttachments(item)}${item.lastError ? `<br><span class="operation-error">${escape(item.lastError)}</span>` : ""}</div><div class="operation-meta">${escape(queueReason(item))} · queued ${timeAgo(item.queuedAt)}</div></div><div class="operation-actions">${statusPill(item.status)}${canTakeBack(item) ? `<button class="button quiet" data-take-back="${item.id}" type="button">Take back</button>` : ""}${item.status === "pending" ? `<button class="button quiet" data-cancel="${item.id}" type="button">Cancel</button>` : ""}</div></article>`,
+          `<article class="operation-item"><div class="operation-main"><div class="operation-title"><i class="operation-dot ${escape(item.status)}"></i>${escape(item.target)}</div><div class="operation-detail queue-message">${escape(item.shown || item.message)}${queuedAttachments(item)}${item.lastError ? `<br><span class="operation-error">${escape(item.lastError)}</span>` : ""}</div><div class="operation-meta">${escape(queueReason(item))} · queued ${timeAgo(item.queuedAt)}</div></div><div class="operation-actions">${statusPill(item.status)}${canTakeBack(item) ? `<button class="button quiet" data-take-back="${item.id}" type="button">Take back</button>` : ""}${item.status === "pending" ? `<button class="button quiet" data-cancel="${item.id}" type="button">Cancel</button>` : ""}</div></article>`,
       )
       .join("") ||
     '<div class="empty-card">Nothing is waiting to be delivered.</div>';
@@ -64,7 +64,7 @@ export function renderOperations() {
   $("#delivery-history").innerHTML =
     outcomes
       .map((entry) => {
-        const label = {
+        const label = sendState(entry) || {
           queued: "Queued",
           transport_accepted: "Transport accepted",
           held: "Held by the receiver",
@@ -74,7 +74,7 @@ export function renderOperations() {
           unknown: "Never confirmed",
           canceled: "Canceled",
         }[entry.evidence] || auditKindLabel(entry.kind);
-        const detail = entry.error || entry.message || entry.result || "No details recorded";
+        const detail = entry.error || entry.shown || entry.message || entry.result || "No details recorded";
         return `<article class="delivery-event"><div class="delivery-event-heading"><strong>${escape(label)} · ${escape(entry.target || "Agenthail")}</strong><time>${timeAgo(entry.createdAt)}</time></div><p>${escape(detail)}</p></article>`;
       })
       .join("") ||
@@ -91,7 +91,7 @@ export function renderOperations() {
     relays
       .map(
         (relay) =>
-          `<article class="operation-item"><div class="operation-main"><div class="operation-title">${escape(relay.from)} <span class="route-arrow">→</span> ${escape(relay.to)}</div><div class="operation-detail">${relay.handoff === "goal_completed" ? "Goal completed" : "Turn finished"} · Matches /${escape(relay.pattern)}/ · ${relay.once ? "once" : "persistent"} · ${relayState(relay)} · queued ${relay.fireCount || 0} · pending ${relay.pendingCount || 0}${relay.lastError ? ` · ${escape(relay.lastError)}` : ""}${relay.lastFiredAt ? ` · last ${escape(relay.lastFiredAt)}` : ""}</div></div>${relay.active ? `<button class="button quiet" data-network-action="${relay.paused ? "relay-resume" : "relay-pause"}" data-relay-id="${relay.id}" type="button">${relay.paused ? "Resume" : "Pause"}</button>` : ""}<button class="button quiet" data-network-action="relay-remove" data-relay-id="${relay.id}" type="button">Remove</button></article>`,
+          `<article class="operation-item"><div class="operation-main"><div class="operation-title">${escape(relay.from)} <span class="route-arrow">→</span> ${escape(relay.to)}</div><div class="operation-detail">${relay.handoff === "goal_completed" ? "Goal completed" : "Turn finished"} · Matches /${escape(relay.pattern)}/ · ${relay.once ? "once" : "persistent"} · ${escape(relay.state)} · queued ${relay.fireCount || 0} · pending ${relay.pendingCount || 0}${relay.lastError ? ` · ${escape(relay.lastError)}` : ""}${relay.lastFiredAt ? ` · last ${escape(relay.lastFiredAt)}` : ""}</div></div>${relay.active ? `<button class="button quiet" data-network-action="${relay.paused ? "relay-resume" : "relay-pause"}" data-relay-id="${relay.id}" type="button">${relay.paused ? "Resume" : "Pause"}</button>` : ""}<button class="button quiet" data-network-action="relay-remove" data-relay-id="${relay.id}" type="button">Remove</button></article>`,
       )
       .join("") || '<div class="empty-card">No automatic handoffs yet.</div>';
   renderAudit();
@@ -120,11 +120,6 @@ export function renderOperations() {
         String(tab.dataset.operationsTab === app.operationsTab),
       ),
     );
-}
-
-function relayState(relay) {
-  if (!relay.active) return "complete";
-  return relay.paused ? "paused" : "active";
 }
 
 export function networkToast(actionName, result) {

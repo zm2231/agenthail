@@ -92,9 +92,9 @@ function fixture() {
   return f;
 }
 
-async function startHost(f, { lock = true, version = 'test', env = {}, claude = fakeClaude, agenthail = '' } = {}) {
+async function startHost(f, { lock = true, version = 'test', env = {}, claude = fakeClaude, agenthail = '', ownerGraceMs = 3_600_000 } = {}) {
   const fd = lock ? fs.openSync(path.join(f.state, 'lock'), 'r') : null;
-  const host = spawn(process.execPath, [hostScript, '--socket', f.socket, '--state', f.state, '--claude', claude, '--version', version, ...(agenthail ? ['--agenthail', agenthail] : [])], {
+  const host = spawn(process.execPath, [hostScript, '--socket', f.socket, '--state', f.state, '--claude', claude, '--version', version, '--owner-grace-ms', String(ownerGraceMs), ...(agenthail ? ['--agenthail', agenthail] : [])], {
     env: { ...process.env, ...ownerEnv, FAKE_CLAUDE_DIR: f.claudeDir, ...env },
     stdio: lock ? ['ignore', 'ignore', 'pipe', fd] : ['ignore', 'ignore', 'pipe'],
   });
@@ -251,7 +251,7 @@ for (const [setting, retained] of [['4', 4], ['5000', 4096], ['Infinity', 4096]]
     const late = new Client(f.socket);
     const start = await late.call('subscribe', { after: 0 });
     assert.equal(start.gap, true);
-    await late.event((e) => e.sessionId === id && e.kind === 'state' && e.state === 'idle');
+    await late.event((e) => e.sessionId === id && e.kind === 'sdk' && e.message?.subtype === 'session_state_changed' && e.message.state === 'idle');
     const replayed = late.events.filter((e) => e.seq <= start.seq);
     assert.equal(replayed.length, retained);
     assert.equal(replayed.at(-1).seq, start.seq);
@@ -577,6 +577,19 @@ test('every session the host opens has the task tools unless the host turns them
   d.close();
 });
 
+test('each hosted Claude is told the conversation the host opened, so a Claude its tools start is not taken for it', async () => {
+  const f = fixture();
+  await startHost(f, { env: { AGENTHAIL_CLAUDE_HOSTED: 'outer-conversation' } });
+  const c = new Client(f.socket);
+  const opened = randomUUID();
+  const resumed = randomUUID();
+  await c.call('open', { sessionId: opened, cwd: f.cwd });
+  await c.call('open', { resume: resumed, cwd: f.cwd });
+  const spawned = fs.readFileSync(path.join(f.claudeDir, 'spawns.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(spawned.map((s) => s.hosted), [opened, resumed]);
+  c.close();
+});
+
 test("every session runs with Claude Code's system prompt and the terminal's settings", async () => {
   const f = fixture();
   await startHost(f);
@@ -783,6 +796,22 @@ test('a question is answered with an answer to each of its questions', async () 
   c.close();
 });
 
+test("a session with Agenthail's tools is told to ask with agenthail_ask, and nothing is held", async () => {
+  const f = fixture();
+  await startHost(f);
+  const c = new Client(f.socket);
+  await c.call('subscribe');
+  const id = randomUUID();
+  await c.call('open', { sessionId: id, cwd: f.cwd, mcp: { url: 'http://127.0.0.1:7412/mcp', token: 'ahs_first' } });
+  const uuid = randomUUID();
+  await c.call('send', { sessionId: id, uuid, text: 'QUESTION' });
+  await c.event(turnResult(id, uuid));
+  const reply = transcript(f, id)[0].reply;
+  assert.match(reply, /^question:deny:Agenthail did not show this to the person\. Ask with agenthail_ask instead/);
+  assert.deepEqual((await c.call('list')).sessions.find((s) => s.sessionId === id)?.pending ?? [], []);
+  c.close();
+});
+
 test("an MCP server's form is answered with a value for its fields", async () => {
   const f = fixture();
   await startHost(f);
@@ -900,6 +929,43 @@ test('a request does not outlive its host', async () => {
   await d.call('open', { resume: id, cwd: f.cwd });
   await assert.rejects(d.call('respond', { sessionId: id, requestId: request.requestId, decision: { behavior: 'allow' } }), { code: 'stale' });
   d.close();
+});
+
+test('a model prefix sends every model as its wire id under the prefix while the session reports the model it was given', async () => {
+  const f = fixture();
+  await startHost(f);
+  const c = new Client(f.socket);
+  const id = randomUUID();
+  const opened = await c.call('open', { sessionId: id, cwd: f.cwd, modelPrefix: 'storyboard' });
+  assert.equal(opened.model, '');
+  assert.equal(opened.modelPrefix, 'storyboard');
+  assert.equal((await c.call('setModel', { sessionId: id, model: 'sonnet' })).model, 'sonnet');
+  assert.equal((await c.call('setModelPrefix', { sessionId: id, modelPrefix: '' })).modelPrefix, '');
+  await assert.rejects(c.call('setModelPrefix', { sessionId: id, modelPrefix: 'a/b' }), { code: 'invalid' });
+  const controls = fs.readFileSync(path.join(f.claudeDir, 'controls.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(controls.filter((r) => r.subtype === 'set_model').map((r) => r.model ?? null), ['storyboard/claude-opus-5-5', 'storyboard/claude-sonnet-5-5', 'sonnet']);
+  await c.call('close', { sessionId: id });
+  c.close();
+});
+
+test("an open's env reaches Claude over the host's own and a resume can drop it", async () => {
+  const f = fixture();
+  await startHost(f, { env: { ANTHROPIC_BASE_URL: 'http://host.example' } });
+  const c = new Client(f.socket);
+  const id = randomUUID();
+  await assert.rejects(c.call('open', { sessionId: id, cwd: f.cwd, env: { 'BAD NAME': 'x' } }), { code: 'invalid' });
+  await assert.rejects(c.call('open', { sessionId: id, cwd: f.cwd, env: { ANTHROPIC_BASE_URL: 1 } }), { code: 'invalid' });
+  await c.call('open', { sessionId: id, cwd: f.cwd, env: { ANTHROPIC_BASE_URL: 'http://pool.example:8317', ANTHROPIC_CUSTOM_HEADERS: 'X-Agenthail-Session: a\nX-Agenthail-Role: main' } });
+  await c.call('close', { sessionId: id });
+  await c.call('open', { resume: id, cwd: f.cwd });
+  const spawned = fs.readFileSync(path.join(f.claudeDir, 'spawns.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((s) => s.sessionId === id);
+  const env = (s) => Object.fromEntries(s.env.map((name, i) => [name, s.envValues[i]]));
+  assert.equal(spawned.length, 2);
+  assert.equal(env(spawned[0]).ANTHROPIC_BASE_URL, 'http://pool.example:8317');
+  assert.equal(env(spawned[0]).ANTHROPIC_CUSTOM_HEADERS, 'X-Agenthail-Session: a\nX-Agenthail-Role: main');
+  assert.equal(env(spawned[1]).ANTHROPIC_BASE_URL, 'http://host.example', 'a resume without env runs on the host environment');
+  await c.call('close', { sessionId: id });
+  c.close();
 });
 
 test('model, effort and permission mode change live and a resume keeps them', async () => {
@@ -1163,6 +1229,74 @@ test('a message sent only if Claude is idle is refused while a turn runs and tak
   assert.deepEqual(await c.call('send', { sessionId: id, uuid: held, text: 'after the turn', ifIdle: true }), { accepted: true, duplicate: false });
   await c.event(turnResult(id, held));
   assert.deepEqual(transcript(f, id).map((l) => [l.uuid, l.reply]), [[running, 'interrupted'], [held, 'echo:after the turn']]);
+  c.close();
+});
+
+test('a session whose turn ended is idle while its background agent runs, takes a message at once, and works again for the turn that reports the agent', async () => {
+  const f = fixture();
+  const release = path.join(f.root, 'notify');
+  await startHost(f, { env: { FAKE_CLAUDE_NOTIFY_RELEASE: release } });
+  const c = new Client(f.socket);
+  await c.call('subscribe');
+  const id = randomUUID();
+  await c.call('open', { sessionId: id, cwd: f.cwd });
+  const listed = async () => (await c.call('list')).sessions.find((s) => s.sessionId === id);
+  const started = randomUUID();
+  await c.call('send', { sessionId: id, uuid: started, text: 'AGENT 2000' });
+  await c.event(turnResult(id, started));
+  await c.event((e) => e.sessionId === id && e.kind === 'state' && e.state === 'idle');
+  const during = await listed();
+  assert.deepEqual([during.state, during.tasks.map((t) => t.type)], ['idle', ['local_agent']]);
+  const asked = randomUUID();
+  assert.deepEqual(await c.call('send', { sessionId: id, uuid: asked, text: 'while the agent runs', ifIdle: true }), { accepted: true, duplicate: false });
+  await c.event(turnResult(id, asked));
+  await c.event((e) => e.sessionId === id && e.kind === 'state' && e.state === 'idle');
+  await c.event((e) => e.sessionId === id && e.kind === 'sdk' && e.message.subtype === 'task_notification', 5000);
+  fs.writeFileSync(release, '');
+  await c.event((e) => e.sessionId === id && e.kind === 'state' && e.state === 'busy', 5000);
+  await c.event((e) => e.sessionId === id && e.kind === 'sdk' && e.message.type === 'result' && e.message.result.startsWith('notified:'), 5000);
+  await c.event((e) => e.sessionId === id && e.kind === 'state' && e.state === 'idle', 5000);
+  assert.deepEqual(transcript(f, id).map((l) => l.reply), ['agent:2000', 'echo:while the agent runs', `notified:agent-${started}`]);
+  c.close();
+});
+
+test('an interrupt once the turn ended is refused and leaves the background agent running', async () => {
+  const f = fixture();
+  await startHost(f);
+  const c = new Client(f.socket);
+  await c.call('subscribe');
+  const id = randomUUID();
+  await c.call('open', { sessionId: id, cwd: f.cwd });
+  const started = randomUUID();
+  await c.call('send', { sessionId: id, uuid: started, text: 'AGENT 30000' });
+  await c.event(turnResult(id, started));
+  await assert.rejects(c.call('interrupt', { sessionId: id }), { code: 'idle' });
+  const listed = (await c.call('list')).sessions.find((s) => s.sessionId === id);
+  assert.deepEqual(listed.tasks.map((t) => t.type), ['local_agent']);
+  assert.ok(!fs.existsSync(path.join(f.claudeDir, 'interrupts.jsonl')), 'Claude was not interrupted');
+  const running = randomUUID();
+  await c.call('send', { sessionId: id, uuid: running, text: 'SLOW 30000' });
+  await c.call('interrupt', { sessionId: id });
+  await c.event(turnResult(id, running));
+  assert.equal(transcript(f, id).at(-1).reply, 'interrupted');
+  c.close();
+});
+
+test("a background agent's prompt leaves its session idle with the request listed", async () => {
+  const f = fixture();
+  await startHost(f);
+  const c = new Client(f.socket);
+  await c.call('subscribe');
+  const id = randomUUID();
+  await c.call('open', { sessionId: id, cwd: f.cwd });
+  const started = randomUUID();
+  await c.call('send', { sessionId: id, uuid: started, text: 'AGENT ASK 30000' });
+  await c.event(turnResult(id, started));
+  await c.event((e) => e.sessionId === id && e.kind === 'request_opened', 5000);
+  const listed = (await c.call('list')).sessions.find((s) => s.sessionId === id);
+  assert.deepEqual([listed.state, listed.requests.length], ['idle', 1]);
+  const asked = randomUUID();
+  assert.deepEqual(await c.call('send', { sessionId: id, uuid: asked, text: 'while the agent asks', ifIdle: true }), { accepted: true, duplicate: false });
   c.close();
 });
 
@@ -1488,6 +1622,59 @@ test('drain retires the host: it gives up the socket and lock and serves its ses
   r.close();
 });
 
+
+test('a host no daemon follows retires, lets its idle session go, then closes its busy one and exits', { timeout: 60_000 }, async () => {
+  const f = fixture();
+  const host = await startHost(f, { ownerGraceMs: 600 });
+  const c = new Client(f.socket);
+  await c.call('subscribe');
+  const idle = await c.call('open', { sessionId: randomUUID(), cwd: f.cwd });
+  const busy = randomUUID();
+  const busySession = await c.call('open', { sessionId: busy, cwd: f.cwd });
+  await c.call('send', { sessionId: busy, uuid: randomUUID(), text: 'SLOW 60000' });
+  await c.event((e) => e.sessionId === busy && e.kind === 'state' && e.state === 'busy');
+  c.close();
+  for (let i = 0; i < 100 && (fs.existsSync(f.socket) || alive(idle.pid)); i++) await sleep(50);
+  assert.ok(!fs.existsSync(f.socket), 'the unowned host gives up the daemon socket');
+  assert.ok(!alive(idle.pid), 'the unowned host lets its idle session go without a release');
+  assert.ok(alive(busySession.pid), 'a running turn gets a grace to finish');
+  assert.equal(await host.exited, 0);
+  assert.ok(!alive(busySession.pid));
+});
+
+test('a host no daemon follows exits even when it cannot listen on a socket of its own to retire', { timeout: 60_000 }, async () => {
+  const f = fixture();
+  const fits = 104 - path.join(f.root, 'h.sock').length - 1;
+  const dir = path.join(f.root, 'p'.repeat(fits));
+  fs.mkdirSync(dir);
+  f.socket = path.join(dir, 'h.sock');
+  const host = await startHost(f, { ownerGraceMs: 400 });
+  const c = new Client(f.socket);
+  const opened = await c.call('open', { sessionId: randomUUID(), cwd: f.cwd });
+  c.close();
+  assert.equal(await host.exited, 0);
+  assert.match(host.stderrText, /retire with no daemon/);
+  assert.ok(!alive(opened.pid));
+});
+
+test('a daemon back within the owner grace keeps the host and its sessions', { timeout: 60_000 }, async () => {
+  const f = fixture();
+  const host = await startHost(f, { ownerGraceMs: 2000 });
+  let c = new Client(f.socket);
+  await c.call('subscribe');
+  const opened = await c.call('open', { sessionId: randomUUID(), cwd: f.cwd });
+  for (let i = 0; i < 6; i++) {
+    c.close();
+    await sleep(500);
+    c = new Client(f.socket);
+    await c.call('subscribe');
+  }
+  assert.equal((await c.call('hello')).pid, host.pid);
+  assert.equal((await c.call('list')).draining, false);
+  assert.ok(alive(opened.pid), 'the session stays open');
+  c.close();
+});
+
 const leaving = (listing, id) => listing.sessions.find((s) => s.sessionId === id).leaving;
 
 test('a release decided before new work or another compact window is refused as stale', async () => {
@@ -1509,6 +1696,29 @@ test('a release decided before new work or another compact window is refused as 
   assert.equal((await c.call('list')).sessions.some((s) => s.sessionId === id), true, 'a stale release closes nothing');
   await c.call('release', { sessionId: id, leaving: leaving(await c.call('list'), id) });
   await c.event((e) => e.sessionId === id && e.kind === 'exited');
+  c.close();
+});
+
+test("a message passed between a turn's result and Claude's idle keeps the session busy, so a release decided after it holds", async () => {
+  const f = fixture();
+  await startHost(f, { env: { FAKE_CLAUDE_IDLE_AFTER_MS: '400' } });
+  const c = new Client(f.socket);
+  await c.call('subscribe', { after: 0 });
+  const id = randomUUID();
+  await c.call('open', { sessionId: id, cwd: f.cwd });
+  const first = randomUUID();
+  await c.call('send', { sessionId: id, uuid: first, text: 'first' });
+  await c.event(turnResult(id, first));
+  const next = randomUUID();
+  const sent = c.events.length;
+  await c.call('send', { sessionId: id, uuid: next, text: 'SLOW 600' });
+  await c.call('setAutoCompactWindow', { sessionId: id, window: '150000' });
+  await c.call('release', { sessionId: id, leaving: leaving(await c.call('list'), id) });
+  const ended = await c.event(turnResult(id, next), 5000);
+  const idles = c.events.slice(sent, c.events.indexOf(ended)).filter((e) => e.kind === 'state' && e.state === 'idle');
+  assert.equal(idles.length, 1, "Claude's idle for the earlier turn does not end the next one; only its own result does");
+  await c.event((e) => e.sessionId === id && e.kind === 'exited', 5000);
+  assert.deepEqual(transcript(f, id).map((l) => l.reply), ['echo:first', 'slow:600']);
   c.close();
 });
 
@@ -1570,6 +1780,28 @@ test('retiring lets go of subscribers that came in through the daemon socket', a
   await d.call('open', { sessionId: id, cwd: f.cwd });
   await d.call('send', { sessionId: id, uuid: randomUUID(), text: 'SLOW 60000' });
   await d.call('drain');
+  await closed;
+  const r = new Client(retiringSocket(f, host));
+  await r.call('subscribe', { after: 0 });
+  await release(f, host, id);
+  await r.call('interrupt', { sessionId: id });
+  await r.event((e) => e.sessionId === id && e.kind === 'exited');
+  d.close();
+  r.close();
+});
+
+test('a subscribe that reaches a retired host through the daemon socket is refused, so it finds the new host', async () => {
+  const f = fixture();
+  const host = await startHost(f);
+  const late = new Client(f.socket);
+  await late.call('hello');
+  const d = new Client(f.socket);
+  const id = randomUUID();
+  await d.call('open', { sessionId: id, cwd: f.cwd });
+  await d.call('send', { sessionId: id, uuid: randomUUID(), text: 'SLOW 60000' });
+  await d.call('drain');
+  const closed = new Promise((resolve) => late.conn.once('close', resolve));
+  await assert.rejects(late.call('subscribe'), (error) => error.code === 'retired');
   await closed;
   const r = new Client(retiringSocket(f, host));
   await r.call('subscribe', { after: 0 });
@@ -1744,6 +1976,24 @@ test('past its drain grace a retiring host closes an idle session whose backgrou
   r.close();
 });
 
+test('past its drain grace a retiring host keeps a session whose background agent keeps Claude running', async () => {
+  const f = fixture();
+  const host = await startHost(f, { env: { AGENTHAIL_CLAUDE_HOST_DRAIN_GRACE_MS: '1000' } });
+  const c = new Client(f.socket);
+  await c.call('subscribe');
+  const id = randomUUID();
+  const { pid } = await c.call('open', { sessionId: id, cwd: f.cwd });
+  const uuid = randomUUID();
+  await c.call('send', { sessionId: id, uuid, text: 'AGENT 3000' });
+  await c.event(turnResult(id, uuid));
+  await c.call('drain');
+  await sleep(1800);
+  assert.ok(alive(pid), 'the session stays past the grace while its agent keeps Claude running');
+  assert.equal(await host.exited, 0);
+  assert.ok(!alive(pid));
+  c.close();
+});
+
 test('a retiring host stays up until a subscriber that has fallen behind has read the notice of the session it closed', async () => {
   const f = fixture();
   const host = await startHost(f, { env: { AGENTHAIL_CLAUDE_HOST_DRAIN_GRACE_MS: '1500' } });
@@ -1825,6 +2075,30 @@ test('a retiring host does not close a session on the idle of a turn that ended 
   await r.event(turnResult(id, next), 5000);
   assert.equal(await host.exited, 0);
   assert.deepEqual(transcript(f, id).map((l) => l.reply), ['echo:first', 'echo:next']);
+  c.close();
+  r.close();
+});
+
+test('a retiring host does not close a session at the end of a turn while a message it passed on is untaken', async () => {
+  const f = fixture();
+  const host = await startHost(f, { env: { FAKE_CLAUDE_IDLE_AFTER_MS: '400' } });
+  const c = new Client(f.socket);
+  await c.call('subscribe');
+  const id = randomUUID();
+  await c.call('open', { sessionId: id, cwd: f.cwd });
+  const first = randomUUID();
+  await c.call('send', { sessionId: id, uuid: first, text: 'SLOW 600' });
+  await c.event(running(id));
+  await c.call('drain');
+  const r = new Client(retiringSocket(f, host));
+  await r.call('subscribe', { after: 0 });
+  const next = randomUUID();
+  await r.call('send', { sessionId: id, uuid: next, text: 'next' });
+  await release(f, host, id);
+  await r.event(turnResult(id, first), 5000);
+  await r.event(turnResult(id, next), 5000);
+  assert.equal(await host.exited, 0);
+  assert.deepEqual(transcript(f, id).map((l) => l.reply), ['slow:600', 'echo:next']);
   c.close();
   r.close();
 });

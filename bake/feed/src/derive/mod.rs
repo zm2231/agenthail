@@ -6,8 +6,10 @@ pub mod digest_held;
 mod gist;
 pub mod hands_on;
 pub mod jump;
+pub mod kept;
 pub mod live;
 pub mod menubar;
+pub mod meter;
 mod names;
 pub mod needs;
 pub mod phase;
@@ -26,7 +28,7 @@ pub use asks::{Ask, AskOption};
 pub use board::{Board, Fold, LANE_CAP, LANES};
 pub use digest::{Happened, Line, WINDOW_HOURS};
 pub use jump::Hit;
-pub use needs::{GROUPS, Group, Need, NeedKind, Target};
+pub use needs::{GROUPS, Group, Need, NeedKind, Target, on_host};
 pub use phase::{PHASES, phase};
 pub use proof::ProofCounts;
 pub use world::{Entry, Project, Recorded, Rows, Work, WorkKey, World};
@@ -41,6 +43,8 @@ mod brief_reply_tests;
 mod needs_tests;
 #[cfg(test)]
 mod live_tests;
+#[cfg(test)]
+mod kept_tests;
 #[cfg(test)]
 mod tails_tests;
 #[cfg(test)]

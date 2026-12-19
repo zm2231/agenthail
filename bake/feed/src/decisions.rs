@@ -19,7 +19,13 @@ pub struct Decision {
     #[serde(default)]
     pub session_id: String,
     #[serde(default)]
+    pub session_alias: String,
+    #[serde(default)]
+    pub session_name: String,
+    #[serde(default)]
     pub project_id: String,
+    #[serde(default)]
+    pub project_name: String,
     #[serde(default)]
     pub kind: String,
     #[serde(default)]
@@ -71,6 +77,10 @@ pub struct Review {
     pub title: String,
     #[serde(default)]
     pub holder: String,
+    #[serde(default)]
+    pub holder_alias: String,
+    #[serde(default)]
+    pub holder_name: String,
     #[serde(default)]
     pub since: String,
     #[serde(default)]
@@ -127,6 +137,7 @@ pub struct Inbox {
     pub lead_handling: Vec<LeadHandled>,
     pub notes: Vec<String>,
     pub read: Vec<String>,
+    pub decided: Vec<String>,
     pub failed: bool,
     pub parts: Vec<Part>,
     pub paired: Option<Vec<String>>,
@@ -198,6 +209,7 @@ pub struct Part {
     pub lead_handling: Vec<LeadHandled>,
     pub notes: Vec<String>,
     pub read: bool,
+    pub decided: bool,
     pub failed: bool,
     pub unread: Option<Unread>,
     pub started: Option<std::time::Instant>,
@@ -308,6 +320,8 @@ impl Decision {
                 key: crate::review::key(&ledger_key, &r.work_item),
                 under: under(&r.work_item),
                 session_id: r.holder,
+                session_alias: r.holder_alias,
+                session_name: r.holder_name,
                 reason: if r.passed.is_empty() { "Ready for review".into() } else { r.passed },
                 since: r.since,
                 work_item: r.work_item,
@@ -329,7 +343,11 @@ impl Decision {
     }
 
     pub fn seen_for(&self, held: &std::collections::HashSet<String>) -> Vec<(String, String, Vec<String>)> {
-        let open = self.open_dismissals(held);
+        self.seen_of(held, None)
+    }
+
+    pub fn seen_of(&self, held: &std::collections::HashSet<String>, request: Option<&str>) -> Vec<(String, String, Vec<String>)> {
+        let open = self.dismissals_of(held, request);
         if self.is_parked() {
             let sent = |c: &Decision| open.iter().any(|t| matches!(t, Dismiss::Parked { work_item, host } if *work_item == c.work_item.as_str() && *host == c.host.as_str()));
             return std::iter::once(self).chain(&self.covers).filter(|c| sent(c)).map(|c| (c.id(), c.since.clone(), Vec::new())).collect();
@@ -382,8 +400,20 @@ impl Decision {
             || std::iter::once(self).chain(&self.covers).any(|c| !c.work_item.is_empty() && parked_hold(&c.host, &c.work_item) == key)
     }
 
+    pub fn named(&self) -> Option<String> {
+        let alias = crate::search::one_line(&self.session_alias);
+        if !alias.is_empty() {
+            return Some(format!("@{alias}"));
+        }
+        Some(crate::search::one_line(&self.session_name)).filter(|n| !n.is_empty() && !n.starts_with('<'))
+    }
+
+    pub fn unnamed(&self) -> String {
+        if self.host_name.is_empty() { "A session".into() } else { format!("A session on {}", self.host_name) }
+    }
+
     pub fn is_parked(&self) -> bool {
-        self.kind == "parked" || !self.work_item.is_empty() && !self.is_review()
+        self.kind == "parked" || self.kind.is_empty() && !self.work_item.is_empty() && !self.is_review()
     }
 
     pub fn is_review(&self) -> bool {
@@ -412,6 +442,9 @@ impl Decision {
             return None;
         }
         let request = self.requests.first()?;
+        if request.basis().is_some_and(|b| b.open_comments() > 0) {
+            return None;
+        }
         let questions = request.questions.as_ref().filter(|q| !q.is_empty())?;
         let choices = questions.iter().map(|q| q.suggested.and_then(|i| q.options.get(i)).map(|o| o.id.clone())).collect::<Option<Vec<String>>>()?;
         Some((request.id.clone(), choices))
@@ -448,6 +481,21 @@ impl Decision {
 
     pub fn open_dismissals(&self, held: &std::collections::HashSet<String>) -> Vec<Dismiss<'_>> {
         self.dismissals().into_iter().filter(|t| !held.contains(&self.hold_of(t))).collect()
+    }
+
+    pub fn is_session_wait(&self) -> bool {
+        self.kind == "turn" || self.group == "stopped" && self.work_item.is_empty()
+    }
+
+    pub fn dismissals_of(&self, held: &std::collections::HashSet<String>, request: Option<&str>) -> Vec<Dismiss<'_>> {
+        self.open_dismissals(held)
+            .into_iter()
+            .filter(|t| match (t, request) {
+                (Dismiss::Request { request: id, .. }, Some(want)) => *id == want,
+                (_, Some(_)) => false,
+                (_, None) => true,
+            })
+            .collect()
     }
 
     pub fn not_now_label(&self, held: &std::collections::HashSet<String>) -> String {
@@ -497,8 +545,12 @@ pub fn gone(error: &RespondError) -> bool {
     error.code == "stale" || error.code == "not_found" || (error.status == 404 && error.code.is_empty())
 }
 
+fn project_key(id: &str) -> bool {
+    ["repo:", "shared:"].iter().any(|p| id.len() > p.len() && id.starts_with(p))
+}
+
 pub fn qualify(id: &str, host: &str, own: &str) -> String {
-    let id = if host.is_empty() || id.is_empty() || id.contains("::") { id.to_string() } else { format!("{host}::{id}") };
+    let id = if host.is_empty() || id.is_empty() || id.contains("::") || project_key(id) { id.to_string() } else { format!("{host}::{id}") };
     let mine = format!("{own}::");
     match id.strip_prefix(mine.as_str()) {
         Some(local) if !own.is_empty() => local.to_string(),
@@ -585,13 +637,17 @@ impl Inbox {
                 part.started = Some(started);
                 part.decisions = std::mem::take(&mut part.decisions).into_iter().filter_map(|d| Cleared::keep(&cleared, d, Some(started))).collect();
                 let at = parts.iter().position(|p| p.host == part.host);
-                if let (Some(old), Some(why)) = (at.map(|i| &parts[i]).filter(|old| !part.host.is_empty() && !(old.decisions.is_empty() && old.lead_handling.is_empty())), part.unread) {
+                if let (Some(old), Some(why)) = (at.map(|i| &parts[i]).filter(|old| old.decided), part.unread) {
                     part.decisions = old.decisions.clone();
                     part.lead_handling = old.lead_handling.clone();
-                    part.notes = vec![match why {
-                        Unread::Older => format!("{} runs an older Agenthail without the Inbox, so what it last sent is shown.", part.name),
-                        Unread::Failed | Unread::Away => format!("{} didn't answer this time, so what it last sent is shown.", part.name),
-                    }];
+                    part.decided = true;
+                    if !(part.decisions.is_empty() && part.lead_handling.is_empty()) {
+                        let name = if part.host.is_empty() { "This computer" } else { part.name.as_str() };
+                        part.notes = vec![match why {
+                            Unread::Older => format!("{name} runs an older Agenthail without the Inbox, so what it last sent is shown."),
+                            Unread::Failed | Unread::Away => format!("{name} didn't answer this time, so what it last sent is shown."),
+                        }];
+                    }
                 }
                 if let Some(old) = at.map(|i| &parts[i]).filter(|old| part.unread.is_none() && matches!(old.unread, Some(Unread::Away | Unread::Older)) && old.started >= part.started) {
                     let notes = match old.unread {
@@ -620,6 +676,9 @@ impl Inbox {
             inbox.lead_handling.extend(p.lead_handling.iter().cloned());
             if p.read {
                 inbox.read.push(p.host.clone());
+            }
+            if p.decided {
+                inbox.decided.push(p.host.clone());
             }
         }
         inbox.settle();
@@ -771,13 +830,13 @@ impl Client {
 }
 
 impl Part {
-    fn of(host: &str, name: &str, own: &str, page: Result<Page, Unread>) -> Part {
+    pub(crate) fn of(host: &str, name: &str, own: &str, page: Result<Page, Unread>) -> Part {
         let mut part = Part { host: host.into(), name: name.into(), ..Default::default() };
         match page {
             Ok(page) => {
                 let mut rows = Inbox::default();
                 rows.add(page, host, name, own);
-                (part.decisions, part.lead_handling, part.read) = (rows.decisions, rows.lead_handling, true);
+                (part.decisions, part.lead_handling, part.read, part.decided) = (rows.decisions, rows.lead_handling, true, true);
             }
             Err(e) => {
                 part.failed = e == Unread::Failed;
@@ -813,9 +872,35 @@ mod tests {
     }
 
     #[test]
+    fn a_card_dismisses_its_own_question_or_the_whole_wait() {
+        let asks = decision(r#"{"sessionId":"s","answerable":true,"requests":[{"id":"a"},{"id":"b"}]}"#);
+        let none = Default::default();
+        assert_eq!(asks.dismissals_of(&none, Some("b")), [Dismiss::Request { session: "s", request: "b" }]);
+        assert!(asks.dismissals_of(&none, Some("gone")).is_empty());
+        assert_eq!(asks.dismissals_of(&none, None).len(), 2);
+        let held: std::collections::HashSet<String> = [asks.hold_of(&Dismiss::Request { session: "s", request: "b" })].into();
+        assert!(asks.dismissals_of(&held, Some("b")).is_empty(), "a dismissal already on its way is not sent twice");
+        let wait = Decision { kind: "turn".into(), session_id: "s".into(), ..Default::default() };
+        assert_eq!(wait.dismissals_of(&none, None), [Dismiss::Stopped { session: "s" }]);
+        assert!(wait.dismissals_of(&none, Some("a")).is_empty());
+        assert_eq!(asks.seen_of(&none, Some("b")), [(asks.id(), asks.since.clone(), vec!["b".to_string()])], "dismissing one question settles only that one");
+        assert!(wait.is_session_wait() && !asks.is_session_wait());
+        let parked = Decision { kind: "parked".into(), work_item: "p-W1".into(), session_id: "s".into(), ..Default::default() };
+        assert!(!parked.is_session_wait(), "a parked item is not the session's wait");
+        let stopped = decision(r#"{"group":"stopped","sessionId":"s"}"#);
+        assert_eq!(stopped.dismissals_of(&none, None), [Dismiss::Stopped { session: "s" }]);
+    }
+
+    #[test]
     fn not_now_dismisses_what_the_item_is() {
         let parked = Decision { work_item: "p-W1".into(), session_id: "s".into(), host: "h2".into(), ..Default::default() };
         assert_eq!(parked.dismissals(), [Dismiss::Parked { work_item: "p-W1", host: "h2" }]);
+        let wait = Decision { kind: "turn".into(), work_item: "p-W1".into(), session_id: "s".into(), host: "h2".into(), ..Default::default() };
+        assert!(!wait.is_parked(), "a turn that ended waiting on you while holding an item is a wait, not a parked item");
+        assert_eq!(wait.dismissals(), [Dismiss::Stopped { session: "s" }]);
+        let held_ask = decision(r#"{"key":"ask:ask-1","group":"waiting","sessionId":"s","kind":"ask","answerable":true,"requests":[{"id":"ask-1","kind":"ask"}],"workItem":"p-W1","ledgerKey":"p"}"#);
+        assert!(!held_ask.is_parked(), "a question from a session that holds an item is still that session's question");
+        assert_eq!(held_ask.dismissals_of(&Default::default(), Some("ask-1")), [Dismiss::Request { session: "s", request: "ask-1" }]);
         let asks = decision(r#"{"sessionId":"s","answerable":true,"requests":[{"id":"a"},{"id":"b"}]}"#);
         assert_eq!(asks.dismissals(), [Dismiss::Request { session: "s", request: "a" }, Dismiss::Request { session: "s", request: "b" }]);
         assert_eq!(asks.not_now_label(&Default::default()), "Not now for all 2");
@@ -1382,6 +1467,15 @@ mod tests {
         fresh.mark("h2", t1 + Duration::from_secs(1));
         assert!(!fresh.admit(&part("h2", "{}"), t1), "a read started before an action on that computer is set aside");
         assert!(fresh.admit(&unread("h2", Unread::Away), t1 + Duration::from_secs(2)));
+    }
+
+    #[test]
+    fn a_paired_computers_shared_project_keys_stay_as_they_are() {
+        assert_eq!(qualify("repo:github.com/acme/web", "h2", "h1"), "repo:github.com/acme/web");
+        assert_eq!(qualify("shared:abc", "h2", "h1"), "shared:abc");
+        assert_eq!(qualify("p-1", "h2", "h1"), "h2::p-1");
+        assert_eq!(qualify("repo:", "h2", "h1"), "h2::repo:");
+        assert_eq!(qualify("h1::s", "h2", "h1"), "s");
     }
 
     #[test]

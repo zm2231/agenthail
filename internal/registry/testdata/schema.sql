@@ -39,6 +39,20 @@
 -- migration 2026-11-30-zero-setup-folders-keep-their-lead
 -- migration 2026-11-30-zero-unsent-changes-on-settled-sessions
 -- migration 2026-11-30-zoned-out-waits-clear-when-a-session-works-again
+-- migration 2026-11-30-zz-turns-wait-on-events
+-- migration 2026-12-01-relays-that-fail-say-so
+-- migration 2026-12-02-review-notices-a-digest-carried
+-- migration 2026-12-02-the-needs-score-reads-the-whole-reply
+-- migration 2026-12-02-zz-a-reply-in-chat-answers-the-question
+-- migration 2026-12-03-usage-limit-stops-wait-for-their-reset
+-- migration 2026-12-04-delivery-intents-by-queue
+-- migration 2026-12-04-script-runs-resumed-in-the-host-never-wait
+-- migration 2026-12-08-a-new-item-shows-its-past-repeats
+-- migration 2026-12-09-sessions-get-their-project-rules
+-- migration 2026-12-11-sessions-pin-a-proxy-account
+-- migration 2026-12-14-waits-remind-until-answered
+-- migration 2026-12-14-wakeups-scheduled-for-sessions
+-- migration 2026-12-15-claude-sessions-run-through-the-pool
 
 -- index action_receipts_updated
 CREATE INDEX action_receipts_updated ON action_receipts(updated_at) WHERE status='completed';
@@ -85,6 +99,9 @@ CREATE INDEX delivery_intents_awaiting_turn ON delivery_intents(status, accepted
 -- index delivery_intents_provider_key
 CREATE UNIQUE INDEX delivery_intents_provider_key
 	ON delivery_intents(target_session_id, provider_key) WHERE provider_key!='';
+
+-- index delivery_intents_queue
+CREATE INDEX delivery_intents_queue ON delivery_intents(queue_id) WHERE queue_id!=0;
 
 -- index delivery_intents_sender_status
 CREATE INDEX delivery_intents_sender_status
@@ -207,11 +224,17 @@ CREATE INDEX tasks_running ON tasks(child_session_id) WHERE state='running';
 -- index trigger_runs_state
 CREATE INDEX trigger_runs_state ON trigger_runs(state, trigger_name, id);
 
+-- index turn_ends_event_waits
+CREATE INDEX turn_ends_event_waits ON turn_ends(session_id) WHERE wait_event<>'' AND wait_event_fired_at_ms=0;
+
 -- index turn_ends_open
 CREATE INDEX turn_ends_open ON turn_ends(started_at_ms) WHERE completed_turn_id='';
 
 -- index turn_judgments_ended
 CREATE INDEX turn_judgments_ended ON turn_judgments(ended_at_ms);
+
+-- index wakeups_pending
+CREATE INDEX wakeups_pending ON wakeups(due_at_ms) WHERE fired_at_ms=0 AND cancelled_at_ms=0;
 
 -- index work_records_session
 CREATE UNIQUE INDEX work_records_session ON work_records(session_id) WHERE session_id<>'';
@@ -296,6 +319,14 @@ CREATE TABLE approvals (
 	status TEXT NOT NULL DEFAULT '',
 	result TEXT NOT NULL DEFAULT ''
 );
+
+-- table ask_chat_replies
+CREATE TABLE ask_chat_replies (
+	ask_id TEXT NOT NULL REFERENCES asks(id) ON DELETE CASCADE,
+	delivery_id INTEGER NOT NULL,
+	message TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY(ask_id, delivery_id)
+) WITHOUT ROWID;
 
 -- table asks
 CREATE TABLE asks (
@@ -414,12 +445,30 @@ CREATE TABLE channels (
 	created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- table claude_pool
+CREATE TABLE claude_pool (
+	id INTEGER PRIMARY KEY CHECK (id = 1),
+	proxy TEXT NOT NULL, url TEXT NOT NULL, client_key TEXT NOT NULL,
+	enabled INTEGER NOT NULL,
+	changed_at_ms INTEGER NOT NULL, origin_host TEXT NOT NULL
+);
+
 -- table codex_read_states
 CREATE TABLE codex_read_states (
 	session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
 	first_unread TEXT NOT NULL DEFAULT '',
 	revision TEXT NOT NULL,
 	updated_at_ms INTEGER NOT NULL
+);
+
+-- table conditions
+CREATE TABLE conditions (
+	project_id TEXT NOT NULL,
+	name TEXT NOT NULL,
+	signaled_at_ms INTEGER NOT NULL,
+	signaled_by TEXT NOT NULL DEFAULT '',
+	message TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (project_id, name)
 );
 
 -- table coordinator_history
@@ -518,6 +567,13 @@ CREATE TABLE delivery_intents (
 	accepted_at_ms INTEGER NOT NULL DEFAULT 0,
 	created_at TEXT NOT NULL DEFAULT (datetime('now')),
 	updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- table delivery_keys_covered
+CREATE TABLE delivery_keys_covered (
+	delivery_key TEXT PRIMARY KEY,
+	covered_by TEXT NOT NULL,
+	covered_at_ms INTEGER NOT NULL
 );
 
 -- table device_connection_drops
@@ -713,6 +769,17 @@ CREATE TABLE ledger_state (
 	freeze_version TEXT NOT NULL DEFAULT ''
 );
 
+-- table ledger_vectors
+CREATE TABLE ledger_vectors (
+	project_key TEXT NOT NULL,
+	item_id TEXT NOT NULL,
+	part TEXT NOT NULL,
+	model TEXT NOT NULL,
+	digest TEXT NOT NULL,
+	vector BLOB NOT NULL,
+	PRIMARY KEY(project_key, item_id, part)
+) WITHOUT ROWID;
+
 -- table limit_resumes
 CREATE TABLE limit_resumes (
 	session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
@@ -901,6 +968,7 @@ CREATE TABLE project_settings (
 	value TEXT NOT NULL,
 	changed_at_ms INTEGER NOT NULL,
 	origin_host TEXT NOT NULL,
+	changed_by TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY (project_id, name)
 );
 
@@ -1018,6 +1086,7 @@ CREATE TABLE routes (
 	event_cursor INTEGER NOT NULL DEFAULT 0,
 	last_goal_key TEXT NOT NULL DEFAULT '',
 	last_error TEXT NOT NULL DEFAULT '',
+	failed INTEGER NOT NULL DEFAULT 0,
 	paused_at_ms INTEGER NOT NULL DEFAULT 0
 );
 
@@ -1025,6 +1094,12 @@ CREATE TABLE routes (
 CREATE TABLE schema_migrations (
 	name TEXT PRIMARY KEY, applied_at_ms INTEGER NOT NULL
 ) WITHOUT ROWID;
+
+-- table session_accounts
+CREATE TABLE session_accounts (
+	session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+	pin TEXT NOT NULL
+);
 
 -- table session_archive
 CREATE TABLE session_archive (
@@ -1053,7 +1128,8 @@ CREATE TABLE session_context (
 	fingerprint TEXT NOT NULL,
 	start_key TEXT NOT NULL DEFAULT '',
 	context_key TEXT NOT NULL DEFAULT '',
-	delivered_at_ms INTEGER NOT NULL
+	delivered_at_ms INTEGER NOT NULL,
+	rules_given TEXT NOT NULL DEFAULT ''
 );
 
 -- table session_credentials
@@ -1123,6 +1199,13 @@ CREATE TABLE session_journal_state (
 	derived_version INTEGER NOT NULL DEFAULT 0,
 	transcript_checkpoint TEXT NOT NULL DEFAULT '',
 	swept_seq INTEGER NOT NULL DEFAULT 0
+);
+
+-- table session_launches
+CREATE TABLE session_launches (
+	session_id TEXT PRIMARY KEY,
+	proxy TEXT NOT NULL, why TEXT NOT NULL,
+	at_ms INTEGER NOT NULL
 );
 
 -- table session_moves
@@ -1319,7 +1402,8 @@ CREATE TABLE turn_ends (
 	escalation_note TEXT NOT NULL DEFAULT '',
 	stopped_at_ms INTEGER NOT NULL DEFAULT 0,
 	wait_origin_ms INTEGER NOT NULL DEFAULT 0,
-	wait_answered_by TEXT NOT NULL DEFAULT '[]',
+	wait_event TEXT NOT NULL DEFAULT '',
+	wait_event_fired_at_ms INTEGER NOT NULL DEFAULT 0,
 	PRIMARY KEY (session_id, started_at_ms)
 );
 
@@ -1334,7 +1418,6 @@ CREATE TABLE turn_judgments (
 	ms INTEGER NOT NULL DEFAULT 0,
 	promise REAL NOT NULL DEFAULT 0,
 	needs REAL NOT NULL DEFAULT 0,
-	needs_tail REAL NOT NULL DEFAULT 0,
 	state TEXT NOT NULL DEFAULT '',
 	state_json TEXT NOT NULL DEFAULT '',
 	ending TEXT NOT NULL DEFAULT '',
@@ -1347,6 +1430,37 @@ CREATE TABLE turn_judgments (
 	lead_escalated_at_ms INTEGER NOT NULL DEFAULT 0,
 	escalation_note TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY(session_id, turn_id)
+);
+
+-- table turn_waits
+CREATE TABLE turn_waits (
+	session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+	origin_turn TEXT NOT NULL,
+	quiet_since_ms INTEGER NOT NULL,
+	step INTEGER NOT NULL DEFAULT 0,
+	reminders INTEGER NOT NULL DEFAULT 0,
+	told_at_ms INTEGER NOT NULL DEFAULT 0,
+	told_to TEXT NOT NULL DEFAULT '',
+	answered_at_ms INTEGER NOT NULL DEFAULT 0,
+	snoozed_at_ms INTEGER NOT NULL DEFAULT 0,
+	snoozed_until_ms INTEGER NOT NULL DEFAULT 0,
+	snooze_event TEXT NOT NULL DEFAULT '',
+	snoozed_by TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (session_id, origin_turn)
+);
+
+-- table wakeups
+CREATE TABLE wakeups (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	source_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+	target_session_id TEXT NOT NULL,
+	message TEXT NOT NULL DEFAULT '',
+	due_at_ms INTEGER NOT NULL,
+	created_at_ms INTEGER NOT NULL,
+	claimed_at_ms INTEGER NOT NULL DEFAULT 0,
+	fired_at_ms INTEGER NOT NULL DEFAULT 0,
+	cancelled_at_ms INTEGER NOT NULL DEFAULT 0,
+	outcome TEXT NOT NULL DEFAULT ''
 );
 
 -- table work_records
@@ -1846,7 +1960,7 @@ BEGIN
 END;
 
 -- trigger catalog_presentation_version_turn_ends_update
-CREATE TRIGGER catalog_presentation_version_turn_ends_update AFTER UPDATE OF completed_turn_id,ended_at_ms,escalation_note,headline,lead_escalated_at_ms,ledger_key,next_json,session_id,source,started_at_ms,stopped_at_ms,turn_id,typed,wait_answered_by,wait_origin_ms,waiting_for,waiting_person,waiting_pushed_at_ms,work_item ON turn_ends WHEN (NEW.completed_turn_id IS NOT OLD.completed_turn_id OR NEW.ended_at_ms IS NOT OLD.ended_at_ms OR NEW.escalation_note IS NOT OLD.escalation_note OR NEW.headline IS NOT OLD.headline OR NEW.lead_escalated_at_ms IS NOT OLD.lead_escalated_at_ms OR NEW.ledger_key IS NOT OLD.ledger_key OR NEW.next_json IS NOT OLD.next_json OR NEW.session_id IS NOT OLD.session_id OR NEW.source IS NOT OLD.source OR NEW.started_at_ms IS NOT OLD.started_at_ms OR NEW.stopped_at_ms IS NOT OLD.stopped_at_ms OR NEW.turn_id IS NOT OLD.turn_id OR NEW.typed IS NOT OLD.typed OR NEW.wait_answered_by IS NOT OLD.wait_answered_by OR NEW.wait_origin_ms IS NOT OLD.wait_origin_ms OR NEW.waiting_for IS NOT OLD.waiting_for OR NEW.waiting_person IS NOT OLD.waiting_person OR NEW.waiting_pushed_at_ms IS NOT OLD.waiting_pushed_at_ms OR NEW.work_item IS NOT OLD.work_item)
+CREATE TRIGGER catalog_presentation_version_turn_ends_update AFTER UPDATE OF completed_turn_id,ended_at_ms,escalation_note,headline,lead_escalated_at_ms,ledger_key,next_json,session_id,source,started_at_ms,stopped_at_ms,turn_id,typed,wait_event,wait_event_fired_at_ms,wait_origin_ms,waiting_for,waiting_person,waiting_pushed_at_ms,work_item ON turn_ends WHEN (NEW.completed_turn_id IS NOT OLD.completed_turn_id OR NEW.ended_at_ms IS NOT OLD.ended_at_ms OR NEW.escalation_note IS NOT OLD.escalation_note OR NEW.headline IS NOT OLD.headline OR NEW.lead_escalated_at_ms IS NOT OLD.lead_escalated_at_ms OR NEW.ledger_key IS NOT OLD.ledger_key OR NEW.next_json IS NOT OLD.next_json OR NEW.session_id IS NOT OLD.session_id OR NEW.source IS NOT OLD.source OR NEW.started_at_ms IS NOT OLD.started_at_ms OR NEW.stopped_at_ms IS NOT OLD.stopped_at_ms OR NEW.turn_id IS NOT OLD.turn_id OR NEW.typed IS NOT OLD.typed OR NEW.wait_event IS NOT OLD.wait_event OR NEW.wait_event_fired_at_ms IS NOT OLD.wait_event_fired_at_ms OR NEW.wait_origin_ms IS NOT OLD.wait_origin_ms OR NEW.waiting_for IS NOT OLD.waiting_for OR NEW.waiting_person IS NOT OLD.waiting_person OR NEW.waiting_pushed_at_ms IS NOT OLD.waiting_pushed_at_ms OR NEW.work_item IS NOT OLD.work_item)
 BEGIN
 	UPDATE catalog_presentation_version SET version=version+1;
 END;
@@ -1864,7 +1978,7 @@ BEGIN
 END;
 
 -- trigger catalog_presentation_version_turn_judgments_update
-CREATE TRIGGER catalog_presentation_version_turn_judgments_update AFTER UPDATE OF attempts,ended_at_ms,ending,error,escalation_note,facts_json,headline,judged_at_ms,lead_escalated_at_ms,model,ms,needs,needs_tail,promise,promise_model,pushed_at_ms,reply,session_id,state,state_json,turn_id ON turn_judgments WHEN (NEW.attempts IS NOT OLD.attempts OR NEW.ended_at_ms IS NOT OLD.ended_at_ms OR NEW.ending IS NOT OLD.ending OR NEW.error IS NOT OLD.error OR NEW.escalation_note IS NOT OLD.escalation_note OR NEW.facts_json IS NOT OLD.facts_json OR NEW.headline IS NOT OLD.headline OR NEW.judged_at_ms IS NOT OLD.judged_at_ms OR NEW.lead_escalated_at_ms IS NOT OLD.lead_escalated_at_ms OR NEW.model IS NOT OLD.model OR NEW.ms IS NOT OLD.ms OR NEW.needs IS NOT OLD.needs OR NEW.needs_tail IS NOT OLD.needs_tail OR NEW.promise IS NOT OLD.promise OR NEW.promise_model IS NOT OLD.promise_model OR NEW.pushed_at_ms IS NOT OLD.pushed_at_ms OR NEW.reply IS NOT OLD.reply OR NEW.session_id IS NOT OLD.session_id OR NEW.state IS NOT OLD.state OR NEW.state_json IS NOT OLD.state_json OR NEW.turn_id IS NOT OLD.turn_id)
+CREATE TRIGGER catalog_presentation_version_turn_judgments_update AFTER UPDATE OF attempts,ended_at_ms,ending,error,escalation_note,facts_json,headline,judged_at_ms,lead_escalated_at_ms,model,ms,needs,promise,promise_model,pushed_at_ms,reply,session_id,state,state_json,turn_id ON turn_judgments WHEN (NEW.attempts IS NOT OLD.attempts OR NEW.ended_at_ms IS NOT OLD.ended_at_ms OR NEW.ending IS NOT OLD.ending OR NEW.error IS NOT OLD.error OR NEW.escalation_note IS NOT OLD.escalation_note OR NEW.facts_json IS NOT OLD.facts_json OR NEW.headline IS NOT OLD.headline OR NEW.judged_at_ms IS NOT OLD.judged_at_ms OR NEW.lead_escalated_at_ms IS NOT OLD.lead_escalated_at_ms OR NEW.model IS NOT OLD.model OR NEW.ms IS NOT OLD.ms OR NEW.needs IS NOT OLD.needs OR NEW.promise IS NOT OLD.promise OR NEW.promise_model IS NOT OLD.promise_model OR NEW.pushed_at_ms IS NOT OLD.pushed_at_ms OR NEW.reply IS NOT OLD.reply OR NEW.session_id IS NOT OLD.session_id OR NEW.state IS NOT OLD.state OR NEW.state_json IS NOT OLD.state_json OR NEW.turn_id IS NOT OLD.turn_id)
 BEGIN
 	UPDATE catalog_presentation_version SET version=version+1;
 END;
@@ -2089,6 +2203,12 @@ END;
 CREATE TRIGGER message_queue_host_count_update AFTER UPDATE OF status,session_id ON message_queue
 BEGIN
 	INSERT OR IGNORE INTO host_queue_dirty(session_id) SELECT id FROM sessions WHERE id IN (OLD.session_id,NEW.session_id) AND host_id<>'';
+END;
+
+-- trigger session_launches_session_gone
+CREATE TRIGGER session_launches_session_gone AFTER DELETE ON sessions
+BEGIN
+	DELETE FROM session_launches WHERE session_id=OLD.id;
 END;
 
 -- trigger sessions_host_count_insert

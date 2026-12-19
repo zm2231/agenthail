@@ -158,14 +158,16 @@ func (d *Daemon) apiExtensionsHandler(w http.ResponseWriter, r *http.Request) {
 			ID        string            `json:"id"`
 			Mount     string            `json:"mount"`
 			Key       *proxyacct.KeyRef `json:"key"`
+			Add       []string          `json:"add"`
+			Remove    []string          `json:"remove"`
 			SessionID string            `json:"sessionId"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&request); err != nil {
-			writeAPIError(w, http.StatusBadRequest, "invalid", "Send {\"action\": \"reload\"}, {\"action\": \"approve\", \"id\": \"<extension>\"} or {\"action\": \"key\", \"id\": \"<extension>\", \"mount\": \"<mount>\", \"key\": {...}}.")
+			writeAPIError(w, http.StatusBadRequest, "invalid", "Send {\"action\": \"reload\"}, {\"action\": \"approve\", \"id\": \"<extension>\"}, {\"action\": \"key\", \"id\": \"<extension>\", \"mount\": \"<mount>\", \"key\": {...}} or {\"action\": \"ledgers\", \"id\": \"<extension>\", \"add\": [\"<project>\"], \"remove\": [\"<project>\"]}.")
 			return
 		}
-		if (request.Action == "approve" || request.Action == "key") && strings.TrimSpace(request.SessionID) != "" {
-			writeActionResult(w, actionResult{}, d.askPersonToGrant(request.SessionID, request.Action, request.ID, request.Mount, request.Key))
+		if (request.Action == "approve" || request.Action == "key" || request.Action == "ledgers") && strings.TrimSpace(request.SessionID) != "" {
+			writeActionResult(w, actionResult{}, d.askPersonToGrant(request.SessionID, extensionGrantRequest{Kind: request.Action, ID: request.ID, Mount: request.Mount, Key: request.Key, Add: request.Add, Remove: request.Remove}))
 			return
 		}
 		switch request.Action {
@@ -180,17 +182,34 @@ func (d *Daemon) apiExtensionsHandler(w http.ResponseWriter, r *http.Request) {
 				writeAPIError(w, http.StatusBadRequest, "invalid", err.Error())
 				return
 			}
-		default:
-			writeAPIError(w, http.StatusBadRequest, "invalid", "Unknown action "+request.Action+"; use reload, approve or key.")
+		case "ledgers":
+			if err := d.setExtensionLedgers(request.ID, request.Add, request.Remove); err != nil {
+				writeAPIError(w, http.StatusBadRequest, "invalid", err.Error())
+				return
+			}
+		case "install":
+			if err := d.installExtension(r.Context(), request.ID); err != nil {
+				writeActionResult(w, actionResult{}, err)
+				return
+			}
+			writeDashboardJSON(w, http.StatusOK, d.extensionsView())
 			return
+		default:
+			writeAPIError(w, http.StatusBadRequest, "invalid", "Unknown action "+request.Action+"; use reload, approve, key, ledgers or install.")
+			return
+		}
+		if request.Action == "approve" || request.Action == "key" || request.Action == "ledgers" {
+			d.settleExtensionGrants()
 		}
 		if err := d.syncExtensionMounts(); err != nil {
-			writeAPIError(w, http.StatusInternalServerError, "internal_error", err.Error())
+			d.log.Printf("extensions: %s: update the web apps: %s", request.Action, err)
+			writeAPIError(w, http.StatusInternalServerError, "internal_error", "Agenthail couldn't update the extensions' web apps; it will try again.")
 			return
 		}
-		if request.Action != "key" && request.Action != "mounts" {
+		if request.Action != "key" && request.Action != "mounts" && request.Action != "ledgers" {
 			if err := d.reloadExtensions(r.Context()); err != nil {
-				writeAPIError(w, http.StatusServiceUnavailable, "unavailable", err.Error())
+				d.log.Printf("extensions: %s: reload: %s", request.Action, err)
+				writeAPIError(w, http.StatusServiceUnavailable, "unavailable", "Extensions couldn't reload right now; try again in a moment.")
 				return
 			}
 		}
@@ -228,9 +247,14 @@ func (d *Daemon) onDisk(id string) (extension.Extension, error) {
 func (d *Daemon) approveExtension(id string) error {
 	ext, err := d.onDisk(id)
 	if err != nil {
-		return err
+		d.log.Printf("extensions: approve %s: %s", id, err)
+		return errors.New("This extension can't load or was removed, so nothing was approved.")
 	}
-	return d.extensions.approvals.Grant(id, ext.Manifest)
+	if err := d.extensions.approvals.Grant(id, ext.Manifest); err != nil {
+		d.log.Printf("extensions: approve %s: %s", id, err)
+		return errors.New("Agenthail couldn't save the approval for " + ext.Manifest.Label + ", so nothing was approved.")
+	}
+	return nil
 }
 
 func (d *Daemon) setExtensionMountKey(id, name string, key *proxyacct.KeyRef) error {
@@ -330,9 +354,19 @@ func (d *Daemon) apiExtensionUndoHandler(w http.ResponseWriter, r *http.Request)
 }
 
 func (d *Daemon) extensionSourcesHandler(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
+	d.readExtensionSources(w, r.Context(), r.PathValue("id"), r.URL.Query().Get("name"), false)
+}
+
+func (d *Daemon) readExtensionSources(w http.ResponseWriter, ctx context.Context, id, name string, forViews bool) {
+	notShared := func() {
+		writeAPIError(w, http.StatusForbidden, "not_shared_with_views", "Extension "+id+" does not share a source named "+name+" with views; its server registers it with ah.source({name, views: true, ...}) to share it.")
+	}
 	loaded, ok := d.extensions.snapshot(id)
 	if !ok {
+		if forViews {
+			notShared()
+			return
+		}
 		writeAPIError(w, http.StatusNotFound, "not_found", "No extension "+id+".")
 		return
 	}
@@ -341,16 +375,25 @@ func (d *Daemon) extensionSourcesHandler(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	params := map[string]any{"id": id}
-	if name := r.URL.Query().Get("name"); name != "" {
+	if name != "" {
 		params["name"] = name
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	if forViews {
+		params["views"] = true
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	var reply json.RawMessage
 	if err := d.extensions.host.Client().Call(ctx, "sources", params, &reply); err != nil {
-		if hostErr, ok := errors.AsType[*nodehost.Error](err); ok && hostErr.Code == "not_found" {
-			writeAPIError(w, http.StatusNotFound, "not_found", hostErr.Message)
-			return
+		if hostErr, ok := errors.AsType[*nodehost.Error](err); ok {
+			switch {
+			case forViews && (hostErr.Code == "not_shared" || hostErr.Code == "not_found"):
+				notShared()
+				return
+			case hostErr.Code == "not_found":
+				writeAPIError(w, http.StatusNotFound, "not_found", hostErr.Message)
+				return
+			}
 		}
 		writeAPIError(w, http.StatusServiceUnavailable, "unavailable", "The extension host did not answer: "+err.Error())
 		return

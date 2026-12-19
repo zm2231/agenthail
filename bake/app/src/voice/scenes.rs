@@ -12,6 +12,7 @@ pub const SCENES: &[(&str, Scene)] = &[
     ("muted", muted),
     ("routed", routed),
     ("transfer", transfer),
+    ("transferred", transferred),
     ("stop-target", stop_target),
     ("denied", denied),
     ("occupied", occupied),
@@ -26,14 +27,18 @@ pub const SCENES: &[(&str, Scene)] = &[
     ("picker", picker),
     ("transfer-lead", transfer_lead),
     ("operator-busy", operator_busy),
+    ("operator-step", operator_step),
     ("interrupt", interrupt),
     ("tools-notice", tools_notice),
     ("tools-after-failure", tools_after_failure),
+    ("live-before-words", live_before_words),
+    ("second-call-connecting", second_call_connecting),
+    ("second-call", second_call),
 ];
 
 const TOOLS: &str = "This voice conversation was created before Agenthail's current tools: it still works sessions through the agenthail command line. Choose New conversation to use Agenthail's MCP tools; Codex cannot change an existing conversation's tools.";
 
-fn roster(w: &mut Win) {
+pub(super) fn roster(w: &mut Win) {
     let session = |id: &str, name: &str, extra: Value| {
         let mut s = json!({"id": id, "name": name, "surface": "codex", "lastActive": "2026-11-24T11:00:00Z", "project": {"id": "shop", "name": "Shop"}, "display": {"kind": "idle", "label": "Idle"}});
         if let (Some(s), Some(extra)) = (s.as_object_mut(), extra.as_object()) {
@@ -76,12 +81,35 @@ fn operator_busy(w: &mut Win) {
     w.activity = Some(feed::voice::Activity { busy: true, state: Some("Working".into()), latest: Some("Asking the builder to rerun the checkout tests".into()) });
 }
 
+fn operator_step(w: &mut Win) {
+    connected(w);
+    let raw = json!({
+        "updatedAt": "2026-11-24T12:00:00Z",
+        "sessions": [{"id": "operator", "name": "Agenthail orchestrator", "surface": "codex", "status": "busy", "display": {"kind": "working", "label": "Working"}, "activity": {"turnStartedAt": "2026-11-24T11:57:00Z"}}],
+        "transcripts": {"operator": [
+            {"id": "m1", "kind": "message", "role": "assistant", "text": "Two open projects, Shop and Docs.", "timestamp": "2026-11-24T11:58:00Z"},
+            {"id": "c1", "kind": "toolCall", "title": "exec_command", "text": "{\"cmd\":\"agenthail ledger list --ready\"}", "timestamp": "2026-11-24T11:59:00Z"}
+        ]}
+    });
+    if let Ok(world) = feed::derive::World::from_json(&raw.to_string()) {
+        let activity = world.voice_activity("operator", &[]);
+        super::SHARED.with_borrow_mut(|s| {
+            s.watched = "operator".into();
+            s.shared_for = "operator".into();
+            s.activity = activity.clone();
+            s.version += 1;
+        });
+        w.activity = activity;
+    }
+}
+
 fn interrupt(w: &mut Win) {
     operator_busy(w);
     w.ask = Some(Ask::Interrupt);
 }
 
 fn tools_notice(w: &mut Win) {
+    super::history::reset();
     w.call = Call::new("");
     w.call.peer("ready", "", 0.0);
     let refresh = w.call.tick(0.0);
@@ -89,6 +117,7 @@ fn tools_notice(w: &mut Win) {
 }
 
 fn tools_after_failure(w: &mut Win) {
+    super::history::reset();
     w.call = Call::new("");
     w.call.peer("ready", "", 0.0);
     let refresh = w.call.tick(0.0);
@@ -97,7 +126,8 @@ fn tools_after_failure(w: &mut Win) {
 
 fn state(mut value: Value) -> State {
     value["protocol"] = json!(1);
-    feed::reply::parse(value).unwrap_or_default()
+    let events = serde_json::from_value(value["events"].take()).unwrap_or_default();
+    State { events, ..feed::reply::parse(value).unwrap_or_default() }
 }
 
 fn job(effects: Vec<Effect>) -> Option<Job> {
@@ -112,6 +142,7 @@ fn answer(call: &mut Call, effects: Vec<Effect>, value: Value) -> Vec<Effect> {
 }
 
 fn fresh(w: &mut Win, target: &str, name: &str) {
+    super::history::reset();
     w.call = Call::new(target);
     w.name = name.to_string();
     w.route_edit = rune::TextEdit::new(target);
@@ -160,6 +191,29 @@ fn lines(open: bool) -> Value {
     Value::Array(events)
 }
 
+fn live_before_words(w: &mut Win) {
+    fresh(w, "", "");
+    talk(w, json!([]));
+}
+
+fn again(w: &mut Win, events: Value) {
+    connected(w);
+    super::history::end_call(w.call.state.as_ref());
+    w.call = Call::new("");
+    w.call.peer("ready", "", 0.0);
+    let refresh = w.call.tick(0.0);
+    answer(&mut w.call, refresh, json!({"phase": "ready", "session": {"id": "operator", "name": "Agenthail orchestrator"}}));
+    talk(w, events);
+}
+
+fn second_call_connecting(w: &mut Win) {
+    again(w, json!([]));
+}
+
+fn second_call(w: &mut Win) {
+    again(w, json!([{"sequence": 1, "method": "thread/realtime/transcript/done", "params": {"role": "user", "text": "Hi again. Did it finish?"}}]));
+}
+
 fn ready(w: &mut Win) {
     fresh(w, "", "");
 }
@@ -189,9 +243,36 @@ fn transfer(w: &mut Win) {
     w.route("builder", "Builder");
 }
 
+fn transferred(w: &mut Win) {
+    fresh(w, "", "");
+    let before = vec![
+        json!({"sequence": 1, "method": "thread/realtime/transcript/done", "params": {"role": "user", "text": "What's open right now?"}}),
+        json!({"sequence": 2, "method": "thread/realtime/transcript/done", "params": {"role": "assistant", "text": "Two open projects, Shop and Docs, both idle."}}),
+    ];
+    talk(w, Value::Array(before.clone()));
+    w.route("s-approver", "@approver");
+    w.sync_route();
+    let id = w.call.attempt().unwrap_or_default().to_string();
+    let mut after = before;
+    after.push(json!({"sequence": 0, "method": "voice/target/changed", "params": {"move": 1, "targetId": "s-approver", "targetName": "shop-d8", "targetLabel": "@approver"}}));
+    after.push(json!({"sequence": 3, "method": "thread/realtime/transcript/done", "params": {"role": "assistant", "text": "You're now connected to that session."}}));
+    after.push(json!({"sequence": 4, "method": "thread/realtime/transcript/done", "params": {"role": "user", "text": "Reply with one word."}}));
+    after.push(json!({"sequence": 5, "method": "thread/realtime/transcript/done", "params": {"role": "assistant", "text": "Noted."}}));
+    let moved = w.call.transfer("s-approver");
+    answer(
+        &mut w.call,
+        moved,
+        json!({"phase": "connected", "attemptId": id, "session": {"id": "operator", "name": "Agenthail orchestrator"}, "target": {"id": "s-approver", "name": "shop-d8"}, "targetLabel": "@approver", "message": "Voice transferred to @approver.", "messageLevel": "info", "events": after}),
+    );
+    w.offer = None;
+    w.name = "@approver".into();
+    w.route_edit = rune::TextEdit::new("s-approver");
+    w.route_typed = "s-approver".into();
+}
+
 fn stop_target(w: &mut Win) {
     routed(w);
-    w.ask = Some(Ask::StopTarget);
+    w.ask = w.call.stop_target().map(Ask::StopTarget);
 }
 
 fn denied(w: &mut Win) {
@@ -204,6 +285,7 @@ fn denied(w: &mut Win) {
 }
 
 fn other(w: &mut Win, value: Value) {
+    super::history::reset();
     w.call = Call::new("");
     w.call.peer("ready", "", 0.0);
     let refresh = w.call.tick(0.0);
@@ -257,6 +339,7 @@ fn route_typed(w: &mut Win) {
 }
 
 fn setup_stuck(w: &mut Win) {
+    super::history::reset();
     w.call = Call::new("");
     w.call.tick(0.0);
     w.call.setup(feed::voice::Setup::Page, 0.0);

@@ -179,6 +179,10 @@ func (a *App) Run(args []string) (err error) {
 		return a.cmdSearch(rest)
 	case "send":
 		return a.cmdSend(rest)
+	case "signal":
+		return a.cmdSignal(rest)
+	case "wakeup":
+		return a.cmdWakeup(rest)
 	case "reply":
 		return a.cmdReply(rest)
 	case "last", "tail":
@@ -209,8 +213,6 @@ func (a *App) Run(args []string) (err error) {
 		return a.cmdSteer(rest)
 	case "queue":
 		return a.cmdQueue(rest)
-	case "limit-resume":
-		return a.cmdLimitResume(rest)
 	case "roles":
 		return a.cmdRoles(rest)
 	case "history":

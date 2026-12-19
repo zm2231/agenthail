@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/zm2231/agenthail/internal/daemonapi"
+	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
 )
 
@@ -101,6 +102,9 @@ func TestEveryAgentWriteAsksBeforeItActs(t *testing.T) {
 	server := &scopeServer{refusal: `{"scope":true,"error":{"code":"out_of_scope","message":"no"},"detail":{"rule":"different_project"}}`}
 	app, fake := scopedFixture(t, server)
 	t.Setenv("AGENTHAIL_SESSION_ID", "worker")
+	if _, err := app.registry().AddProject(registry.ProjectRecord{ID: "other", WorkspaceRoot: t.TempDir(), Title: "other", Key: "repo:github.com/example/other"}, ""); err != nil {
+		t.Fatal(err)
+	}
 	cases := []struct {
 		command []string
 		action  string
@@ -272,5 +276,40 @@ func TestAnAgentsThreadCreateWithTaskAsksForATaskOnTheHostItNames(t *testing.T) 
 	}
 	if create["task"] != true || create["host"] != "vps" || create["sourceSessionId"] != "worker" {
 		t.Fatalf("create request=%v, want a task on vps started by the worker", create)
+	}
+}
+
+func TestACommandWithItsSessionUnsetActsAsThePersonEvenInClaudesShell(t *testing.T) {
+	for _, identity := range surface.CallerIdentity {
+		t.Setenv(identity.Variable, "")
+	}
+	server := &scopeServer{}
+	app, fake := scopedFixture(t, server)
+	if err := app.registry().RecordObservedSession(surface.Session{ID: "claude-worker", Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeCLI, Status: surface.StatusIdle}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDECODE", "1")
+	for _, command := range [][]string{
+		{"send", "codex:target", "hello"},
+		{"steer", "codex:target", "change course"},
+		{"queue", "codex:target", "later"},
+	} {
+		if _, err := captureStdout(t, func() error { return app.Run(command) }); err != nil {
+			t.Fatalf("%v: %v", command, err)
+		}
+	}
+	if asked := server.requests(); len(asked) != 0 {
+		t.Fatalf("the person's commands were scoped as an agent's: %+v", asked)
+	}
+	if len(fake.sent) == 0 || len(fake.steered) == 0 {
+		t.Fatalf("the person's commands did not reach the session: sent=%q steered=%q", fake.sent, fake.steered)
+	}
+	server.refusal = `{"scope":true,"error":{"code":"out_of_scope","message":"no"},"detail":{"rule":"not_spawned_or_led"}}`
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "claude-worker")
+	if _, err := captureStdout(t, func() error { return app.Run([]string{"steer", "codex:target", "change course"}) }); err == nil || !strings.Contains(err.Error(), "refused (out_of_scope") {
+		t.Fatalf("a steer from a named Claude session: err=%v, want it scoped and refused", err)
+	}
+	if asked := server.requests(); len(asked) != 1 || asked[0].SessionID != "claude-worker" {
+		t.Fatalf("scope requests=%+v, want one as claude-worker", asked)
 	}
 }

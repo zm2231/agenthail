@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"github.com/zm2231/agenthail/internal/acphost"
@@ -19,7 +20,9 @@ func (d *Daemon) superviseACPHost(ctx context.Context) {
 	if d.acpHost == nil || !d.hasACPAgents() {
 		return
 	}
-	go func() {
+	var subscribed sync.WaitGroup
+	defer subscribed.Wait()
+	subscribed.Go(func() {
 		client := d.acpHost.Client()
 		for ctx.Err() == nil {
 			_ = client.Subscribe(ctx, func(acphost.Event) { d.requestCatalogDiscovery() })
@@ -28,7 +31,7 @@ func (d *Daemon) superviseACPHost(ctx context.Context) {
 			case <-time.After(2 * time.Second):
 			}
 		}
-	}()
+	})
 	ticker := time.NewTicker(acpHostCheckInterval)
 	defer ticker.Stop()
 	for {

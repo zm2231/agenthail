@@ -40,9 +40,7 @@ func (a *App) coordinatorSend(ctx context.Context, spec registry.CoordinatorSpec
 	if spec.HostID != "" {
 		payload["host"] = spec.HostID
 	}
-	if options.SourceSessionID != "" {
-		payload["sourceSessionId"] = options.SourceSessionID
-	}
+	sender{session: options.SourceSessionID, person: options.Author == surface.AuthorPerson}.mark(payload)
 	if options.Model != "" {
 		payload["model"] = options.Model
 	}

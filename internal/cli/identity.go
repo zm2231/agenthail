@@ -319,12 +319,9 @@ func (a *App) cmdRelay(args []string) error {
 			if r.Once {
 				mode = "once"
 			}
-			state := "active"
-			switch {
-			case !r.Active:
-				state = "complete"
-			case r.Paused:
-				state = "paused since " + r.PausedAt
+			state := r.State
+			if r.State == registry.RelayPaused {
+				state += " since " + r.PausedAt
 			}
 			fmt.Printf("%s#%-3d %s -> %s /%s/ %s %s fires=%d last-fired=%s when=%s pending=%d error=%q\n",
 				prefix, r.ID, a.sessionDisplay(r.FromSession), a.sessionDisplay(r.ToSession), r.Pattern, mode, state, r.FireCount, lastFired, r.Handoff, r.PendingCount, r.LastError)

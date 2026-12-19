@@ -18,6 +18,14 @@ pub use details::Section;
 mod picks;
 pub use picks::{Activity, LEADS, Pick, SESSIONS, matching};
 
+#[path = "voice_speakers.rs"]
+mod speakers;
+pub use speakers::Note;
+
+#[path = "voice_log.rs"]
+mod log;
+pub use log::{Said, Transcript};
+
 pub const PROTOCOL: i64 = 1;
 pub const HEARTBEAT_SECS: f64 = 10.0;
 pub const HEARTBEAT_GRACE_SECS: f64 = 30.0;
@@ -37,12 +45,14 @@ pub fn without_tools_notice(message: &str) -> (Option<String>, Option<String>) {
     ((!rest.is_empty()).then(|| rest.to_string()), Some(message[at..].trim().to_string()))
 }
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Party {
     #[serde(default)]
     pub id: String,
     #[serde(default)]
     pub name: String,
+    #[serde(default)]
+    pub label: String,
 }
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
@@ -65,20 +75,25 @@ pub struct State {
     pub phase: String,
     pub attempt_id: Option<String>,
     pub message: Option<String>,
+    pub message_level: Option<String>,
     pub sdp: Option<String>,
     #[serde(default)]
+    pub log_seq: i64,
+    /// The call's log as far as this client has read it.
+    #[serde(skip)]
     pub events: Vec<Event>,
-    #[serde(default)]
-    pub truncated: bool,
     #[serde(default)]
     pub occupied: bool,
     pub target: Option<Party>,
+    pub target_label: Option<String>,
     pub terminal_reason: Option<String>,
     pub audio_provider: Option<String>,
     pub coding_provider: Option<String>,
     pub skill_digest: Option<String>,
     pub brief: Option<Brief>,
     pub text_receipt: Option<String>,
+    #[serde(default)]
+    pub route_move: i64,
 }
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
@@ -116,18 +131,29 @@ impl Brief {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
     You,
     Agent,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Line {
     pub id: String,
+    pub by: Option<Party>,
     pub role: Role,
     pub text: String,
     pub open: bool,
+    /// A finished utterance voice kept rather than sent to the session, until
+    /// it is sent on.
+    pub kept: Option<KeptLine>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct KeptLine {
+    pub message: String,
+    /// The session it was said to, the only one it can be sent on to.
+    pub target: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,9 +163,27 @@ pub enum Talk {
     Speaking,
 }
 
+const ROUTE_MOVED: &str = "voice/target/changed";
+const CALL_STARTED: &str = "voice/call/started";
+
+fn party(params: &Value, side: &str) -> Option<Party> {
+    let field = |key: &str| params[format!("{side}{key}")].as_str().unwrap_or_default().to_string();
+    let id = field("Id");
+    (!id.is_empty()).then(|| Party { id, name: field("Name"), label: field("Label") })
+}
+
 impl State {
-    pub fn shown_brief(&self) -> Option<(&Brief, &Party)> {
-        let target = self.target.as_ref()?;
+    pub fn current(&self) -> Option<Party> {
+        self.target.clone().map(|t| Party { label: self.target_label.clone().unwrap_or_default(), ..t })
+    }
+
+    fn latest(&self, party: Option<Party>) -> Option<Party> {
+        let current = self.current().filter(|c| party.as_ref().is_some_and(|p| p.id == c.id));
+        current.or(party)
+    }
+
+    pub fn shown_brief(&self) -> Option<(&Brief, Party)> {
+        let target = self.current()?;
         self.brief.as_ref().filter(|b| b.session_id == target.id).map(|b| (b, target))
     }
 
@@ -150,6 +194,18 @@ impl State {
     pub fn took_text(&self, message: &str) -> bool {
         self.text_receipt.as_deref().and_then(|r| r.strip_prefix("accepted:")) == Some(message)
             || self.events.iter().any(|e| matches!(e.method.as_str(), "voice/delegation/dispatched" | "voice/delegation/held") && e.params["messageId"].as_str() == Some(message))
+    }
+
+    fn kept(events: &[Event], message: &str) -> Option<KeptLine> {
+        let mut kept = None;
+        for e in events.iter().filter(|e| e.params["messageId"].as_str() == Some(message)) {
+            match e.method.as_str() {
+                "voice/utterance/kept" => kept = e.params["targetId"].as_str().map(|target| KeptLine { message: message.into(), target: target.into() }),
+                "voice/delegation/dispatched" | "voice/delegation/held" | "voice/delegation/failed" => kept = None,
+                _ => {}
+            }
+        }
+        kept
     }
 
     pub fn has_call(&self) -> bool {
@@ -165,9 +221,21 @@ impl State {
     }
 
     pub fn lines(&self) -> Vec<Line> {
+        self.lines_of(&self.events)
+    }
+
+    fn lines_of(&self, events: &[Event]) -> Vec<Line> {
         let mut lines: Vec<Line> = Vec::new();
         let mut open: Vec<(Role, usize)> = Vec::new();
-        for event in &self.events {
+        let mut on = match events.iter().find(|e| e.method == CALL_STARTED) {
+            Some(start) => self.latest(party(&start.params, "target")),
+            None => self.current(),
+        };
+        for event in events {
+            if event.method == ROUTE_MOVED {
+                on = self.latest(party(&event.params, "target"));
+                continue;
+            }
             if event.method == "thread/realtime/started" {
                 open.clear();
                 for line in &mut lines {
@@ -187,19 +255,27 @@ impl State {
                         Some(k) => lines[open[k].1].text.push_str(delta),
                         None => {
                             open.push((role, lines.len()));
-                            lines.push(Line { id: event.sequence.to_string(), role, text: delta.into(), open: true });
+                            lines.push(Line { id: event.sequence.to_string(), by: on.clone().filter(|_| role == Role::Agent), role, text: delta.into(), open: true, kept: None });
                         }
                     }
                 }
                 "thread/realtime/transcript/done" => {
                     let Some(text) = event.params["text"].as_str() else { continue };
-                    match at {
+                    let index = match at {
                         Some(k) => {
                             let (_, index) = open.remove(k);
                             lines[index].text = text.into();
                             lines[index].open = false;
+                            index
                         }
-                        None => lines.push(Line { id: event.sequence.to_string(), role, text: text.into(), open: false }),
+                        None => {
+                            lines.push(Line { id: event.sequence.to_string(), by: on.clone().filter(|_| role == Role::Agent), role, text: text.into(), open: false, kept: None });
+                            lines.len() - 1
+                        }
+                    };
+                    if role == Role::You {
+                        let message = format!("voice-transcript:{}", event.sequence);
+                        lines[index].kept = Self::kept(events, &message);
                     }
                 }
                 _ => {}
@@ -217,6 +293,13 @@ impl State {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stop {
+    pub target: String,
+    pub route_move: i64,
+    pub attempt: String,
+}
+
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Action {
@@ -231,6 +314,8 @@ pub struct Action {
     pub message_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub route_move: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub muted: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -377,6 +462,7 @@ pub enum Req {
     Transfer,
     Interrupt,
     TargetInterrupt,
+    SendKept,
     New,
 }
 
@@ -445,6 +531,7 @@ pub struct Call {
     unsent: Vec<(String, String, String)>,
     moves: u64,
     sent: Vec<(String, String)>,
+    names: Vec<(String, String)>,
 }
 
 impl Call {
@@ -462,6 +549,10 @@ impl Call {
 
     pub fn has_local_call(&self) -> bool {
         self.dialing || self.audio_connected || self.attempt.is_some()
+    }
+
+    pub fn keeps_on_close(&self) -> bool {
+        self.has_local_call() && !self.closed
     }
 
     pub fn active(&self) -> bool {
@@ -933,14 +1024,34 @@ impl Call {
         self.drain()
     }
 
-    pub fn interrupt_target(&mut self) -> Vec<Effect> {
-        let attempt = self.state.as_ref().and_then(|s| s.target.as_ref().and(s.attempt_id.clone()));
-        let Some(id) = attempt else { return Vec::new() };
-        if self.closed || self.working || !self.connected_call() {
+    pub fn stop_target(&self) -> Option<Stop> {
+        let s = self.state.as_ref()?;
+        Some(Stop { target: s.target.as_ref()?.id.clone(), route_move: s.route_move, attempt: s.attempt_id.clone()? })
+    }
+
+    pub fn interrupt_target(&mut self, stop: &Stop) -> Vec<Effect> {
+        if self.stop_target().as_ref() != Some(stop) || self.closed || self.working || !self.connected_call() {
             return Vec::new();
         }
         self.begin_work();
-        self.fetch(Req::TargetInterrupt, Some(Action::new("target-interrupt").attempt(&id)));
+        let mut action = Action::new("target-interrupt").attempt(&stop.attempt);
+        action.target_id = Some(stop.target.clone());
+        action.route_move = Some(stop.route_move);
+        self.fetch(Req::TargetInterrupt, Some(action));
+        self.drain()
+    }
+
+    /// A kept line can be sent on only while the call is with the session it
+    /// was said to.
+    pub fn can_send_kept(&self, kept: &KeptLine) -> bool {
+        !self.closed && !self.working && self.connected_call() && self.state.as_ref().and_then(|s| s.target.as_ref()).is_some_and(|t| t.id == kept.target)
+    }
+
+    pub fn send_kept(&mut self, kept: &KeptLine) -> Vec<Effect> {
+        let attempt = self.state.as_ref().and_then(|s| s.attempt_id.clone());
+        let Some(id) = attempt.filter(|_| self.can_send_kept(kept)) else { return Vec::new() };
+        self.begin_work();
+        self.fetch(Req::SendKept, Some(Action { message_id: Some(kept.message.clone()), ..Action::new("send-kept").attempt(&id) }));
         self.drain()
     }
 
@@ -972,8 +1083,10 @@ impl Call {
     pub fn reply(&mut self, job: Job, result: Result<State, Failure>, now: f64) -> Vec<Effect> {
         let current = job.generation == self.generation && !self.closed;
         self.clock = now;
+        let asked = job.action.as_ref().and_then(|a| a.target_id.clone()).unwrap_or_default();
+        let resolved = result.as_ref().ok().and_then(|n| n.target.as_ref()).map(|t| t.id.clone());
         let (result, host) = match result {
-            Ok(next) => (Ok(next), None),
+            Ok(next) => (Ok(self.newest(next)), None),
             Err(failure) => (Err(failure.message), failure.host),
         };
         match job.req {
@@ -983,8 +1096,11 @@ impl Call {
                 if current {
                     match result {
                         Ok(mut next) => {
-                            if job.moves != self.moves {
-                                next.target = self.state.as_ref().and_then(|s| s.target.clone());
+                            if let Some(held) = self.state.as_ref().filter(|h| job.moves != self.moves && h.route_move == 0 && next.route_move == 0) {
+                                next.target = held.target.clone();
+                                next.target_label = held.target_label.clone();
+                                next.message = held.message.clone();
+                                next.message_level = held.message_level.clone();
                             }
                             self.refreshed(next);
                         }
@@ -1001,6 +1117,7 @@ impl Call {
                                     self.requested = next.target.as_ref().map(|t| t.id.clone()).or(self.requested.take());
                                 }
                                 self.state = Some(next);
+                                self.answered(&asked, resolved.as_deref());
                                 self.fetch(Req::Prepare, Some(Action::new("prepare")));
                             } else {
                                 self.state = Some(next);
@@ -1145,7 +1262,7 @@ impl Call {
                     }
                 }
             }
-            Req::Transfer | Req::Interrupt | Req::TargetInterrupt | Req::New => {
+            Req::Transfer | Req::Interrupt | Req::TargetInterrupt | Req::SendKept | Req::New => {
                 self.end_work(job.work);
                 if job.req == Req::Transfer && self.transfer_from.as_ref().is_some_and(|(work, _)| *work == job.work) {
                     if let Some((_, from)) = self.transfer_from.take().filter(|_| current && result.is_err()) {
@@ -1155,10 +1272,14 @@ impl Call {
                 if current {
                     match result {
                         Ok(next) => {
-                            if job.req == Req::Transfer {
+                            let moved = job.req == Req::Transfer;
+                            if moved {
                                 self.moves += 1;
                             }
                             self.state = Some(next);
+                            if moved {
+                                self.answered(&asked, resolved.as_deref());
+                            }
                         }
                         Err(error) => self.error = Some(error),
                     }
@@ -1166,6 +1287,20 @@ impl Call {
             }
         }
         self.drain()
+    }
+
+    fn newest(&self, mut next: State) -> State {
+        if let Some(held) = self.state.as_ref().filter(|h| h.attempt_id.is_some() && h.attempt_id == next.attempt_id && next.route_move < h.route_move) {
+            next.events = held.events.clone();
+            next.route_move = held.route_move;
+            next.target = held.target.clone();
+            next.target_label = held.target_label.clone();
+            next.message = held.message.clone();
+            next.message_level = held.message_level.clone();
+            next.coding_provider = held.coding_provider.clone();
+            next.brief = held.brief.clone();
+        }
+        next
     }
 
     fn reset_call(&mut self) {

@@ -17,6 +17,8 @@ import (
 
 const Key = "fixture-management-key"
 
+const ClientKey = "fixture-client-key"
+
 const AuthFiles = `{"observed_at":"2026-10-26T12:00:00Z","files":[
  {"name":"claude-dev.json","provider":"claude","email":"dev@example.com","status":"active","quota_preference":10,
   "quota_ceiling":{"5h":60,"7d":60,"7d_oi":60},
@@ -41,6 +43,8 @@ type Proxy struct {
 	FailWrite  atomic.Value
 	SlowHealth atomic.Int64
 	SlowRead   atomic.Int64
+	// ForcePrefix is the proxy's force-model-prefix setting.
+	ForcePrefix atomic.Bool
 
 	mu     sync.Mutex
 	writes []string
@@ -57,7 +61,7 @@ func New(t *testing.T) *Proxy {
 			w.Write([]byte(`{"status":"ok"}`))
 			return
 		}
-		route := map[string]string{"GET /v0/management/auth-files": "read", "PATCH /v0/management/auth-files/fields": "fields", "POST /v0/management/auth-files/release-sessions": "release"}[r.Method+" "+r.URL.Path]
+		route := map[string]string{"GET /v0/management/auth-files": "read", "PATCH /v0/management/auth-files/fields": "fields", "POST /v0/management/auth-files/release-sessions": "release", "PATCH /v0/management/auth-files/status": "status", "GET /v0/management/auth-files/models": "models", "GET /v0/management/force-model-prefix": "force", "GET /v0/management/api-keys": "keys"}[r.Method+" "+r.URL.Path]
 		if route == "" {
 			http.NotFound(w, r)
 			return
@@ -74,9 +78,19 @@ func New(t *testing.T) *Proxy {
 			w.Write([]byte(`{"error":"invalid management key"}`))
 			return
 		}
-		if route == "read" {
+		switch route {
+		case "read":
 			time.Sleep(time.Duration(proxy.SlowRead.Load()))
 			w.Write([]byte(proxy.Files.Load().(string)))
+			return
+		case "models":
+			proxy.models(w, r.URL.Query().Get("name"))
+			return
+		case "force":
+			json.NewEncoder(w).Encode(map[string]bool{"force-model-prefix": proxy.ForcePrefix.Load()})
+			return
+		case "keys":
+			json.NewEncoder(w).Encode(map[string][]string{"api-keys": {ClientKey}})
 			return
 		}
 		proxy.write(w, r, route)
@@ -111,7 +125,16 @@ func (p *Proxy) write(w http.ResponseWriter, r *http.Request, route string) {
 			continue
 		}
 		if route == "fields" {
-			file["quota_preference"] = request["quota_preference"]
+			for _, field := range []string{"quota_preference", "prefix"} {
+				if value, ok := request[field]; ok {
+					file[field] = value
+				}
+			}
+			encoded, _ := json.Marshal(files)
+			p.Files.Store(string(encoded))
+		}
+		if route == "status" {
+			file["disabled"] = request["disabled"]
 			encoded, _ := json.Marshal(files)
 			p.Files.Store(string(encoded))
 		}
@@ -120,6 +143,30 @@ func (p *Proxy) write(w http.ResponseWriter, r *http.Request, route string) {
 	}
 	w.WriteHeader(http.StatusNotFound)
 	w.Write([]byte(`{"error":"auth file not found"}`))
+}
+
+// models answers like CLIProxyAPI's per-account model list: a prefixed
+// account serves each model under its prefix too, and only so when the
+// proxy forces prefixes.
+func (p *Proxy) models(w http.ResponseWriter, name string) {
+	var files map[string][]map[string]any
+	json.Unmarshal([]byte(p.Files.Load().(string)), &files)
+	models := []map[string]string{}
+	for _, file := range files["files"] {
+		if file["name"] != name {
+			continue
+		}
+		prefix, _ := file["prefix"].(string)
+		for _, id := range []string{"claude-opus-5-5", "claude-sonnet-5-5"} {
+			if prefix == "" || !p.ForcePrefix.Load() {
+				models = append(models, map[string]string{"id": id})
+			}
+			if prefix != "" {
+				models = append(models, map[string]string{"id": prefix + "/" + id})
+			}
+		}
+	}
+	json.NewEncoder(w).Encode(map[string]any{"models": models})
 }
 
 func (p *Proxy) Writes() []string {

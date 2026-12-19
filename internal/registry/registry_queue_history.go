@@ -34,6 +34,11 @@ const (
 	maxHistoryRows = 2000
 )
 
+const HistoryOperationSteer QueueOperation = "steer"
+
+// answerableKinds hold, for a message or steer, the provider key the receiver took it as in result.
+const answerableKinds = `'sent','delivered','transport-accepted','control-accepted'`
+
 type HistoryEntry struct {
 	ID              int64                    `json:"id"`
 	CreatedAt       string                   `json:"createdAt"`
@@ -87,6 +92,14 @@ func recordHistory(w historyWriter, entry HistoryEntry) error {
 		_, _ = w.Exec(`DELETE FROM delivery_history WHERE id <= ?`, id-maxHistoryRows)
 	}
 	return nil
+}
+
+func (r *Registry) MarkHistoryAnswered(sessionID, providerKey, completionID string) error {
+	if sessionID == "" || providerKey == "" || completionID == "" {
+		return fmt.Errorf("an answered send needs its session, provider key and completion")
+	}
+	_, err := r.db.Exec(`UPDATE delivery_history SET completion_id=? WHERE session_id=? AND result=? AND completion_id='' AND kind IN (`+answerableKinds+`) AND operation IN (?,?)`, completionID, sessionID, providerKey, QueueOperationMessage, HistoryOperationSteer)
+	return err
 }
 
 func (r *Registry) ListHistory(limit int, sessionID string) ([]HistoryEntry, error) {
@@ -169,7 +182,7 @@ func historyEvidence(entry HistoryEntry) surface.DeliveryEvidence {
 		return surface.EvidenceSubmitted
 	case "queued":
 		return surface.EvidenceQueued
-	case "peer_sent", "peer_received", "transport-accepted":
+	case "peer_sent", "peer_received":
 		return surface.EvidenceTransportAccepted
 	case "peer_receipt":
 		status := strings.ToLower(strings.TrimSpace(strings.SplitN(entry.Result, ":", 2)[0]))
@@ -183,7 +196,13 @@ func historyEvidence(entry HistoryEntry) surface.DeliveryEvidence {
 		default:
 			return surface.EvidenceUnknown
 		}
-	case "sent", "delivered", "control-accepted":
+	case "sent", "delivered", "control-accepted", "transport-accepted":
+		if entry.CompletionID != "" {
+			return surface.EvidenceReplyObserved
+		}
+		if entry.Kind == "transport-accepted" {
+			return surface.EvidenceTransportAccepted
+		}
 		return surface.EvidenceDelivered
 	case "reply", "completed":
 		return surface.EvidenceReplyObserved
@@ -216,4 +235,23 @@ func (r *Registry) MessagedSince(sessionID string, senders []string, since time.
 	err := r.read.QueryRow(`SELECT EXISTS (SELECT 1 FROM delivery_history WHERE created_at>=? AND session_id=?
 		AND kind IN ('queued','transport-accepted','sent','delivered') AND source_session_id IN (?`+strings.Repeat(",?", len(senders)-1)+`))`, args...).Scan(&found)
 	return found == 1, err
+}
+
+// LastMessagedAt is when any of senders last sent the session a message at or after since, to the second history keeps.
+func (r *Registry) LastMessagedAt(sessionID string, senders []string, since time.Time) (time.Time, bool, error) {
+	if len(senders) == 0 {
+		return time.Time{}, false, nil
+	}
+	args := []any{since.UTC().Format(time.DateTime), sessionID}
+	for _, sender := range senders {
+		args = append(args, sender)
+	}
+	var last sql.NullString
+	err := r.read.QueryRow(`SELECT MAX(created_at) FROM delivery_history WHERE created_at>=? AND session_id=?
+		AND kind IN ('queued','transport-accepted','sent','delivered') AND source_session_id IN (?`+strings.Repeat(",?", len(senders)-1)+`)`, args...).Scan(&last)
+	if err != nil || !last.Valid {
+		return time.Time{}, false, err
+	}
+	at, err := time.ParseInLocation(time.DateTime, last.String, time.UTC)
+	return at, err == nil, err
 }

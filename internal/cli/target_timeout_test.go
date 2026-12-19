@@ -52,7 +52,6 @@ func TestEveryTimedCommandEndsAtItsTimeoutWhileTheRegistryIsBusy(t *testing.T) {
 		{"requests", "codex:s"},
 		{"answer", "codex:s", "yes"},
 		{"permission-mode", "codex:s"},
-		{"limit-resume", "resume", "codex:s"},
 		{"move", "codex:s", "--to", "elsewhere"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {

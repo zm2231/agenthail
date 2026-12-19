@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/zm2231/agenthail/internal/agentcard"
 	"github.com/zm2231/agenthail/internal/claudehost/claudehosttest"
@@ -14,6 +15,7 @@ import (
 	"github.com/zm2231/agenthail/internal/surface"
 	"github.com/zm2231/agenthail/internal/surface/claudesurface"
 	"github.com/zm2231/agenthail/internal/surface/claudesurface/claudetest"
+	"github.com/zm2231/agenthail/internal/testkit"
 )
 
 const (
@@ -110,8 +112,12 @@ func TestBranchInALiveProcessKeepsTheAliasOnTheOriginalConversation(t *testing.T
 	peers := claudetest.ListenPeerManager(t, fixture.Home)
 	t.Setenv("HOME", t.TempDir())
 	startTestDaemon(t, app, r, fixture.Home)
-	if sender := sendFrom(t, app, r, branchConversation, "@worker", "to the original"); sender != branchConversation || peers.Count("to the original") != 1 {
-		t.Fatalf("send to @worker: sender=%q peer=%d", sender, peers.Count("to the original"))
+	if sender := sendFrom(t, app, r, branchConversation, "@worker", "to the original"); sender != branchConversation {
+		t.Fatalf("send to @worker: sender=%q", sender)
+	}
+	testkit.Eventually(t, "the message as a turn of the resumed original", 10*time.Second, func() bool { return host.Containing(t, "to the original") == 1 })
+	if got := peers.Count("to the original"); got != 0 {
+		t.Fatalf("the message also went to the socket %d times", got)
 	}
 	if len(host.Spawns(t, originalConversation)) != 1 {
 		t.Fatal("a send to the original was not delivered by resuming the original conversation")

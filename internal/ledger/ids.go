@@ -25,6 +25,10 @@ func ProjectSlug(projectKey string) string {
 	return key
 }
 
+func ShortID(id string) string {
+	return id[strings.LastIndex(id, "-")+1:]
+}
+
 func idNumber(id string) int {
 	i := len(id)
 	for i > 0 && id[i-1] >= '0' && id[i-1] <= '9' {

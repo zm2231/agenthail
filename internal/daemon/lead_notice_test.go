@@ -105,7 +105,7 @@ func TestAWorkersPermissionPromptGoesToTheSessionThatStartedItOnceWithHowToAnswe
 	}
 }
 
-func TestAWorkersPromptGoesToItsLeadOnceTheSessionThatStartedItHasEnded(t *testing.T) {
+func TestAWorkersPromptStaysWithTheSessionThatStartedItWhenItEndedAndGoesToItsLeadOnceItIsArchived(t *testing.T) {
 	f := newNoticeFixture(t)
 	f.setLead(t, "lead")
 	spawner, err := f.reg.Session("spawner")
@@ -114,6 +114,12 @@ func TestAWorkersPromptGoesToItsLeadOnceTheSessionThatStartedItHasEnded(t *testi
 	}
 	spawner.Ended = true
 	if err := f.reg.RecordObservedSession(*spawner); err != nil {
+		t.Fatal(err)
+	}
+	if hearer, ok := f.d.noticeRecipient(f.worker); !ok || hearer.sessionID != "spawner" {
+		t.Fatalf("a worker whose starter only ended is heard by %+v", hearer)
+	}
+	if err := f.reg.ArchiveSession("spawner", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	ask := f.tell(t, f.d, f.worker, f.waiting)

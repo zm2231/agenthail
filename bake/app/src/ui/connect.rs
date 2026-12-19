@@ -26,6 +26,8 @@ pub struct Link {
     pub starting: bool,
     poke: Option<Sender<Feed>>,
     as_of: Option<Instant>,
+    reported: Option<Instant>,
+    answered: Option<Instant>,
 }
 
 pub fn start(s: &mut App) {
@@ -46,6 +48,9 @@ fn attach(s: &mut App, client: Client) {
     s.overview_poke = Some(poke);
     crate::over::inbox::start(&mut s.ov.inbox, &client);
     s.client = Some(client);
+    if s.ov.live.kept() {
+        crate::fetch_tails(s);
+    }
 }
 
 fn sessions(c: Client, tx: feed::wake::Sender<Bg>, poke: Sender<Feed>, poked: Receiver<Feed>) {
@@ -180,16 +185,35 @@ fn sessions(c: Client, tx: feed::wake::Sender<Bg>, poke: Sender<Feed>, poked: Re
 }
 
 pub fn down(s: &mut App, problem: Problem) {
+    let answered_since = s.link.answered.is_some_and(|at| s.link.reported.is_none_or(|r| at > r));
+    s.link.reported = Some(Instant::now());
     if !matches!(s.link.problem, Some(Problem::StartFailed(_))) {
         s.status = problem.status();
         s.link.problem = Some(problem);
+    }
+    if answered_since {
+        reread(s);
     }
 }
 
 pub fn up(s: &mut App) {
     s.link.as_of = Some(Instant::now());
+    s.link.reported = s.link.as_of;
     if !matches!(s.link.problem, Some(Problem::StartFailed(_))) {
         s.link.problem = None;
+    }
+}
+
+pub fn answered(s: &mut App) {
+    s.link.answered = Some(Instant::now());
+    reread(s);
+}
+
+fn reread(s: &App) {
+    if s.link.problem.as_ref().is_some_and(|p| !matches!(p, Problem::StartFailed(_)))
+        && let Some(poke) = &s.link.poke
+    {
+        let _ = poke.send(Feed::Poke);
     }
 }
 
@@ -258,9 +282,21 @@ pub fn started(s: &mut App, result: Result<(), Problem>) {
     }
 }
 
+fn drawn(s: &App) -> bool {
+    s.snapshots > 0 || s.ov.live.reads() > 0 || s.ov.live.kept()
+}
+
+fn kept_for(s: &App) -> Option<Duration> {
+    if !s.ov.live.kept() {
+        return None;
+    }
+    let now = time::OffsetDateTime::now_utc();
+    Some(Duration::try_from(now - s.ov.live.kept_at().unwrap_or(now)).unwrap_or_default())
+}
+
 pub fn screen(s: &App, cx: &mut Cx<App>, chrome: &KitTheme) -> Option<El> {
     let k = cx.kit();
-    if s.snapshots > 0 || s.fixtures.is_some() {
+    if drawn(s) || s.fixtures.is_some() {
         return None;
     }
     let problem = s.link.problem.as_ref()?;
@@ -293,20 +329,25 @@ fn panel(s: &App, problem: &Problem, k: &Kit) -> El {
 }
 
 pub fn bar(s: &App, k: &Kit) -> Option<El> {
-    if s.snapshots == 0 || s.fixtures.is_some() {
+    if !drawn(s) || s.fixtures.is_some() {
         return None;
     }
-    let problem = s.link.problem.as_ref()?;
-    Some(
-        row()
-            .key("connect-bar")
-            .gap(6.0)
-            .items_center()
-            .child(el().size(6.0, 6.0).radius(3.0).fill(failed()))
-            .child(text(problem.bar(s.link.as_of.map(|at| at.elapsed()))).font(k.text(META)).color(muted()))
-            .child(actions(s, problem, ControlSize::Small, k))
-            .help(problem.detail()),
-    )
+    let problem = s.link.problem.as_ref();
+    let line = match (kept_for(s), problem) {
+        (Some(age), problem) => connect::last_seen(problem, age),
+        (None, Some(problem)) => problem.bar(s.link.as_of.map(|at| at.elapsed())),
+        (None, None) => return None,
+    };
+    let r = row().key("connect-bar").gap(6.0).items_center();
+    let r = match problem {
+        Some(_) => r.child(el().size(6.0, 6.0).radius(3.0).fill(failed())),
+        None => r.child(rune_kit::Loader::new().size(k.text_size(10.0)).color(faint()).build(k)),
+    };
+    let r = r.child(text(line).font(k.text(META)).color(muted()));
+    Some(match problem {
+        Some(problem) => r.child(actions(s, problem, ControlSize::Small, k)).help(problem.detail()),
+        None => r.help("Agenthail hasn't answered yet. This is what it showed when the app last read it."),
+    })
 }
 
 #[cfg(test)]
@@ -314,6 +355,9 @@ mod tests {
     use rune::{AppSpec, Env, Runtime};
 
     use crate::App;
+
+    // Outside the ephemeral range, so a parallel test's port-0 listener can never be handed this address.
+    const CLOSED: &str = "http://127.0.0.1:1";
 
     #[test]
     fn a_restart_that_fails_while_connected_says_why_and_keeps_the_connection() {
@@ -393,14 +437,15 @@ mod tests {
         None
     }
 
-    fn snapshot_reads() -> (feed::catalog::Client, std::sync::mpsc::Receiver<std::time::Instant>) {
+    fn snapshot_reads(unanswered: usize) -> (feed::catalog::Client, std::sync::mpsc::Receiver<std::time::Instant>) {
         use std::io::{BufRead, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let (heard, reads) = std::sync::mpsc::channel();
+        let left = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(unanswered));
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                let heard = heard.clone();
+                let (heard, left) = (heard.clone(), left.clone());
                 std::thread::spawn(move || {
                     let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
                     let mut line = String::new();
@@ -413,6 +458,9 @@ mod tests {
                     }
                     if line.split_whitespace().nth(1).is_some_and(|p| p.starts_with("/api/v1/snapshot")) {
                         let _ = heard.send(std::time::Instant::now());
+                        if left.try_update(std::sync::atomic::Ordering::AcqRel, std::sync::atomic::Ordering::Acquire, |n| n.checked_sub(1)).is_ok() {
+                            return;
+                        }
                     }
                     let mut stream = stream;
                     let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}");
@@ -425,7 +473,7 @@ mod tests {
     #[test]
     fn a_change_rereads_the_session_list_once_things_go_quiet_not_a_second_later() {
         use std::time::{Duration, Instant};
-        let (client, reads) = snapshot_reads();
+        let (client, reads) = snapshot_reads(0);
         let (outbox, _inbox) = crate::wake::channel();
         let (poke, poked) = std::sync::mpsc::channel();
         super::sessions(client, outbox, poke.clone(), poked);
@@ -475,8 +523,7 @@ mod tests {
 
     #[test]
     fn without_a_key_or_a_daemon_the_window_says_what_is_wrong_and_offers_to_start() {
-        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
-        let url = std::env::var("AGENTHAIL_API_URL").ok().filter(|_| std::env::var("AGENTHAIL_CONNECT_HOME").is_ok()).unwrap_or(format!("http://{closed}"));
+        let url = std::env::var("AGENTHAIL_API_URL").ok().filter(|_| std::env::var("AGENTHAIL_CONNECT_HOME").is_ok()).unwrap_or(CLOSED.into());
         let Some(home) = in_child("without_a_key_or_a_daemon_the_window_says_what_is_wrong_and_offers_to_start", &url, None) else { return };
         let mut rt = runtime();
         let text = settle(&mut rt, "no Agenthail key");
@@ -490,6 +537,186 @@ mod tests {
         let text = settle(&mut rt, "Nothing is answering");
         assert!(text.contains(&format!("Nothing is answering at {url}")), "{text}");
         assert!(rt.find("connect-start").is_some());
+    }
+
+    fn daemon(snapshot: Option<String>) -> String {
+        daemon_heard(snapshot).0
+    }
+
+    fn daemon_heard(snapshot: Option<String>) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use std::io::{BufRead, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let paths = heard.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let (snapshot, paths) = (snapshot.clone(), paths.clone());
+                std::thread::spawn(move || {
+                    let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap_or_default();
+                    loop {
+                        let mut header = String::new();
+                        if reader.read_line(&mut header).unwrap_or(0) == 0 || header == "\r\n" {
+                            break;
+                        }
+                    }
+                    let path = line.split_whitespace().nth(1).unwrap_or_default().to_string();
+                    paths.lock().unwrap().push(path.clone());
+                    let body = if path.starts_with("/api/v1/version") {
+                        r#"{"protocol":1,"minimumProtocol":1,"maximumProtocol":1}"#
+                    } else if path.starts_with("/api/v1/decisions") {
+                        r#"{"decisions":[{"group":"waiting","sessionId":"s1"}],"leadHandling":[]}"#
+                    } else if path.starts_with("/api/v1/hosts") {
+                        r#"{"host":{"id":"h1","name":"studio","state":"local"},"hosts":[]}"#
+                    } else if path.starts_with("/api/v1/snapshot") {
+                        match &snapshot {
+                            Some(body) => body.as_str(),
+                            None => {
+                                std::thread::sleep(std::time::Duration::from_secs(120));
+                                return;
+                            }
+                        }
+                    } else {
+                        "{}"
+                    };
+                    let mut stream = stream;
+                    let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                });
+            }
+        });
+        (url, heard)
+    }
+
+    fn listed(ago: i64) -> String {
+        let at = |minutes: i64| (time::OffsetDateTime::now_utc() - time::Duration::minutes(minutes)).format(&time::format_description::well_known::Rfc3339).unwrap();
+        serde_json::json!({"updatedAt": at(ago), "hostEpoch": "e1", "catalogSeq": 4, "projects": [{"id": "p", "displayName": "Pancake"}, {"id": "q", "displayName": "Quiet"}], "sessions": [{"id": "s1", "name": "Fix the login page", "status": "idle", "lastActive": at(ago + 1), "project": {"id": "p", "name": "Pancake"}, "attention": {"kind": "ask", "reason": "Which branch should the release go on?"}}]}).to_string()
+    }
+
+    #[test]
+    fn with_a_last_run_kept_the_window_draws_it_at_once_while_the_daemon_is_slow() {
+        let url = std::env::var("AGENTHAIL_API_URL").ok().filter(|_| std::env::var("AGENTHAIL_CONNECT_HOME").is_ok()).unwrap_or_else(|| daemon(None));
+        let Some(home) = in_child("with_a_last_run_kept_the_window_draws_it_at_once_while_the_daemon_is_slow", &url, Some("t")) else { return };
+        let mut kept: serde_json::Value = serde_json::from_str(&listed(12)).unwrap();
+        kept["version"] = serde_json::json!(1);
+        kept["daemon"] = serde_json::json!(url);
+        let path = feed::derive::kept::path(&home);
+        feed::derive::kept::write(&path, &serde_json::to_vec(&kept).unwrap()).unwrap();
+        let started = std::time::Instant::now();
+        let mut rt = runtime();
+        rt.frame(1.0 / 60.0);
+        let text = shown(&rt);
+        assert!(started.elapsed() < std::time::Duration::from_secs(10), "the first frame waited on the stalled snapshot: {:?}", started.elapsed());
+        assert!(!text.contains("Waiting for Agenthail"), "{text}");
+        assert!(text.contains("Pancake") && text.contains("Fix the login page"), "the kept project and session are shown: {text}");
+        assert!(text.contains("Updating · as of 12m"), "the window says it is showing kept state and how old it is: {text}");
+        assert!(rt.state.ov.live.kept() && rt.state.snapshots == 0);
+    }
+
+    #[test]
+    fn hands_on_shows_from_the_kept_state_and_its_transcripts_are_read_at_once() {
+        let test = "hands_on_shows_from_the_kept_state_and_its_transcripts_are_read_at_once";
+        let child = std::env::var("AGENTHAIL_CONNECT_HOME").is_ok();
+        let (url, heard) = match std::env::var("AGENTHAIL_API_URL").ok().filter(|_| child) {
+            Some(url) => (url, Default::default()),
+            None => daemon_heard(None),
+        };
+        let Some(home) = in_child(test, &url, Some("t")) else {
+            let heard = heard.lock().unwrap();
+            assert!(heard.iter().any(|p| p.starts_with("/api/v1/session-stream?id=s1")), "the kept session's transcript is read while the snapshot is held: {heard:?}");
+            return;
+        };
+        let mut kept: serde_json::Value = serde_json::from_str(&listed(3)).unwrap();
+        kept["version"] = serde_json::json!(1);
+        kept["daemon"] = serde_json::json!(url);
+        let said = (time::OffsetDateTime::now_utc() - time::Duration::minutes(5)).format(&time::format_description::well_known::Rfc3339).unwrap();
+        kept["said"] = serde_json::json!({"s1": said});
+        feed::derive::kept::write(&feed::derive::kept::path(&home), &serde_json::to_vec(&kept).unwrap()).unwrap();
+        let mut rt = runtime();
+        rt.frame(1.0 / 60.0);
+        let first: Vec<String> = rt.state.ov.d.hands_on(&[]).iter().map(|x| x.id.clone()).collect();
+        assert_eq!(first, ["s1"], "the first frame's Hands-on matches the kept session list");
+        assert!(shown(&rt).contains("Updating · as of"));
+        let started = std::time::Instant::now();
+        while rt.state.ov.live.kept() && started.elapsed() < std::time::Duration::from_secs(3) {
+            rt.frame(1.0 / 60.0);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn without_a_key_the_kept_state_still_shows_and_says_what_is_wrong() {
+        let url = std::env::var("AGENTHAIL_API_URL").ok().filter(|_| std::env::var("AGENTHAIL_CONNECT_HOME").is_ok()).unwrap_or(CLOSED.into());
+        let Some(home) = in_child("without_a_key_the_kept_state_still_shows_and_says_what_is_wrong", &url, None) else { return };
+        let mut kept: serde_json::Value = serde_json::from_str(&listed(90)).unwrap();
+        kept["version"] = serde_json::json!(1);
+        kept["daemon"] = serde_json::json!(url);
+        feed::derive::kept::write(&feed::derive::kept::path(&home), &serde_json::to_vec(&kept).unwrap()).unwrap();
+        let mut rt = runtime();
+        rt.frame(1.0 / 60.0);
+        let text = shown(&rt);
+        assert!(text.contains("Pancake") && !text.contains("no Agenthail key yet"), "the kept state is drawn, not the can't-connect screen: {text}");
+        assert!(text.contains("Agenthail isn't running · as of 1h"), "{text}");
+        assert!(rt.find("connect-start").is_some(), "Start is still offered");
+    }
+
+    #[test]
+    fn a_live_read_is_kept_for_the_next_launch() {
+        let url = std::env::var("AGENTHAIL_API_URL").ok().filter(|_| std::env::var("AGENTHAIL_CONNECT_HOME").is_ok()).unwrap_or_else(|| daemon(Some(listed(0))));
+        let Some(home) = in_child("a_live_read_is_kept_for_the_next_launch", &url, Some("t")) else { return };
+        let path = feed::derive::kept::path(&home);
+        let mut rt = runtime();
+        let started = std::time::Instant::now();
+        let back = loop {
+            rt.frame(1.0 / 60.0);
+            if let Some(back) = feed::derive::kept::load(&path, &url) {
+                break back;
+            }
+            assert!(started.elapsed() < std::time::Duration::from_secs(10), "nothing was kept at {}", path.display());
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        assert_eq!(back.sessions().iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Fix the login page"]);
+        let row: feed::derive::Work = serde_json::from_value(serde_json::json!({"id": "W7", "text": "Ship the notes page", "state": "in_review"})).unwrap();
+        let read = feed::derive::live::Ledger { rows: vec![std::sync::Arc::new(row)], actors: Default::default(), asked: Vec::new(), actors_at: std::time::Instant::now(), steps: Default::default() };
+        rt.state.outbox.send(crate::Bg::Ledger("q".into(), std::time::Instant::now(), Ok(read))).unwrap();
+        let started = std::time::Instant::now();
+        loop {
+            rt.frame(1.0 / 60.0);
+            if feed::derive::kept::load(&path, &url).is_some_and(|mut o| o.world(&[]).work.keys().any(|k| k.id == "W7")) {
+                break;
+            }
+            assert!(started.elapsed() < std::time::Duration::from_secs(10), "a ledger read after the overview never reached the kept state");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let text = settle(&mut rt, "Pancake");
+        assert!(!rt.state.ov.live.kept() && text.contains("Pancake"), "{text}");
+        assert!(!text.contains("Updating · as of"), "live state isn't marked as kept: {text}");
+    }
+
+    #[test]
+    fn quitting_keeps_the_latest_state_at_once() {
+        let url = std::env::var("AGENTHAIL_API_URL").ok().filter(|_| std::env::var("AGENTHAIL_CONNECT_HOME").is_ok()).unwrap_or_else(|| daemon(Some(listed(0))));
+        let Some(home) = in_child("quitting_keeps_the_latest_state_at_once", &url, Some("t")) else { return };
+        let path = feed::derive::kept::path(&home);
+        let mut rt = runtime();
+        settle(&mut rt, "Pancake");
+        let started = std::time::Instant::now();
+        while rt.state.ov.live.reads() == 0 {
+            rt.frame(1.0 / 60.0);
+            assert!(started.elapsed() < std::time::Duration::from_secs(10), "no overview");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let row: feed::derive::Work = serde_json::from_value(serde_json::json!({"id": "W8", "text": "Quit right after", "state": "in_review"})).unwrap();
+        let read = feed::derive::live::Ledger { rows: vec![std::sync::Arc::new(row)], actors: Default::default(), asked: Vec::new(), actors_at: std::time::Instant::now(), steps: Default::default() };
+        rt.state.outbox.send(crate::Bg::Ledger("q".into(), std::time::Instant::now(), Ok(read))).unwrap();
+        rt.frame(1.0 / 60.0);
+        crate::kept::save_now(&rt.state);
+        let mut back = feed::derive::kept::load(&path, &url).expect("kept on quit");
+        assert!(back.world(&[]).work.keys().any(|k| k.id == "W8"), "the read that landed just before quitting is kept without waiting");
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let mut after = feed::derive::kept::load(&path, &url).expect("still kept");
+        assert!(after.world(&[]).work.keys().any(|k| k.id == "W8"), "a save queued before quitting doesn't overwrite it later");
     }
 
     #[test]
@@ -514,5 +741,36 @@ mod tests {
         assert!(text.contains("Agenthail needs an update"), "{text}");
         assert!(text.contains("speaks protocol 5; this app needs protocol 1"), "{text}");
         assert!(rt.find("connect-start").is_some());
+    }
+
+    #[test]
+    fn an_answered_overview_rereads_the_session_list_at_once_after_a_failed_read() {
+        use std::time::{Duration, Instant};
+        let (client, reads) = snapshot_reads(1);
+        let (outbox, _inbox) = crate::wake::channel();
+        let (poke, poked) = std::sync::mpsc::channel();
+        super::sessions(client, outbox, poke.clone(), poked);
+        reads.recv_timeout(Duration::from_secs(10)).expect("the first read never came");
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(reads.try_recv().is_err(), "the failed read is retried only after the reconnect wait");
+
+        let mut early = crate::empty(feed::derive::live::Overview::default(), false);
+        let (idle, poked_early) = std::sync::mpsc::channel();
+        early.link.poke = Some(idle);
+        super::up(&mut early);
+        super::answered(&mut early);
+        assert!(poked_early.try_recv().is_err(), "a healthy link isn't read again for every overview");
+        super::down(&mut early, feed::connect::Problem::Slow);
+        assert!(matches!(poked_early.try_recv(), Ok(super::Feed::Poke)), "a read that times out after the overview answered is tried again at once");
+        super::down(&mut early, feed::connect::Problem::Slow);
+        assert!(poked_early.try_recv().is_err(), "a second timeout with no answer in between waits as before");
+
+        let mut s = crate::empty(feed::derive::live::Overview::default(), false);
+        s.link.poke = Some(poke);
+        super::down(&mut s, feed::connect::Problem::Slow);
+        let answered = Instant::now();
+        super::answered(&mut s);
+        let again = reads.recv_timeout(super::RECONNECT * 2).expect("no reread");
+        assert!(again.duration_since(answered) < super::RECONNECT / 2, "the session list waited {:?} after Agenthail answered", again.duration_since(answered));
     }
 }

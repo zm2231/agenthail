@@ -1,4 +1,4 @@
-use feed::delivery::{Tone, outcomes};
+use feed::delivery::{OUTCOMES, Tone, outcomes};
 use feed::handoffs::Handoffs;
 use feed::queue::Queued;
 use rune::{El, col, row, text};
@@ -20,7 +20,7 @@ fn item(s: &Prefs, q: &Queued, now: OffsetDateTime, off: bool, k: &Kit) -> El {
         .gap(2.0)
         .grow(1.0)
         .min_w(0.0)
-        .child(text(if q.target.trim().is_empty() { q.session_id.clone() } else { feed::search::one_line(&q.target) }).font(k.text(BODY)).color(theme::text()).truncate())
+        .child(text(feed::delivery::who(if q.target.trim().is_empty() { &q.session_id } else { &q.target })).font(k.text(BODY)).color(theme::text()).truncate())
         .child(text(q.headline()).font(k.text(META)).color(muted()).wrap().max_lines(2))
         .child(text(q.summary(now)).font(k.text(META)).color(if q.last_error.as_deref().is_some_and(|e| !e.trim().is_empty()) { failed() } else { muted() }).wrap().max_lines(3).selectable(true));
     words = words.child(text(q.status_label()).font(k.text(META)).color(if q.stuck() { failed() } else { muted() }));
@@ -86,7 +86,7 @@ pub fn recent(h: &Handoffs, k: &Kit) -> El {
         None => rows.push(parts::words("Reading delivery history…", k)),
         Some(Err(error)) => rows.push(text(error.clone()).font(k.text(META)).color(attention()).wrap().px(14.0).py(10.0)),
         Some(Ok(history)) => {
-            let list = outcomes(history);
+            let list: Vec<_> = outcomes(history).into_iter().filter(|o| o.queue_id.is_none_or(|id| !h.queue.iter().any(|w| w.id == id && w.host.is_empty()))).take(OUTCOMES).collect();
             if list.is_empty() {
                 rows.push(parts::words("No delivery outcomes have been recorded yet.", k));
             }
@@ -102,10 +102,11 @@ pub fn recent(h: &Handoffs, k: &Kit) -> El {
                                 .w_full()
                                 .gap(8.0)
                                 .items_center()
-                                .child(text(format!("{} · {}", o.label, o.target)).font(k.text(BODY)).color(if o.tone == Tone::Problem { failed() } else { theme::text() }).truncate().grow(1.0).min_w(0.0))
+                                .child(text(format!("{} · {}", o.label, o.route)).font(k.text(BODY)).color(if o.tone == Tone::Problem { failed() } else { theme::text() }).truncate().grow(1.0).min_w(0.0))
                                 .child(text(feed::catalog::ago(&o.created_at, now)).font(k.text(META)).color(muted())),
                         )
-                        .child(text(o.detail).font(k.text(META)).color(if o.is_error { failed() } else { muted() }).wrap().max_lines(3).selectable(true)),
+                        .children(o.detail.map(|d| text(d).font(k.text(META)).color(muted()).wrap().max_lines(3).selectable(true)))
+                        .children(o.problem.map(|p| text(p).font(k.text(META)).color(failed()).wrap())),
                 );
             }
         }

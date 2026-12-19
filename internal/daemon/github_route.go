@@ -29,6 +29,7 @@ type githubReadRequest struct {
 	Branches []github.Branch `json:"branches,omitempty"`
 	Host     string          `json:"host,omitempty"`
 	Refs     []github.Ref    `json:"refs,omitempty"`
+	Releases []github.Repo   `json:"releases,omitempty"`
 }
 
 type githubBranchPulls struct {
@@ -39,8 +40,14 @@ type githubBranchPulls struct {
 type githubWatchWire struct {
 	Viewer        string          `json:"viewer"`
 	Statuses      []github.Status `json:"statuses"`
+	Releases      []githubRelease `json:"releases,omitempty"`
 	RateRemaining int             `json:"rateRemaining"`
 	RateResetAt   time.Time       `json:"rateResetAt"`
+}
+
+type githubRelease struct {
+	Repo    github.Repo    `json:"repo"`
+	Release github.Release `json:"release"`
 }
 
 type githubReadReply struct {
@@ -82,21 +89,24 @@ func (g routedGitHub) BranchPullRequests(ctx context.Context, branches []github.
 	return found, nil
 }
 
-func (g routedGitHub) Watch(ctx context.Context, host string, refs []github.Ref) (github.Watch, error) {
-	watch, err := g.d.localGitHub.Watch(ctx, host, refs)
+func (g routedGitHub) Watch(ctx context.Context, host string, refs []github.Ref, releases []github.Repo) (github.Watch, error) {
+	watch, err := g.d.localGitHub.Watch(ctx, host, refs, releases)
 	if !githubUnavailable(err) {
 		return watch, err
 	}
-	reply, err := g.d.readGitHubOnPeer(ctx, githubReadRequest{Op: "watch", Host: host, Refs: refs}, err)
+	reply, err := g.d.readGitHubOnPeer(ctx, githubReadRequest{Op: "watch", Host: host, Refs: refs, Releases: releases}, err)
 	if err != nil {
 		return github.Watch{}, err
 	}
 	if reply.Watch == nil {
 		return github.Watch{}, errors.New("a paired host answered a pull request watch without one")
 	}
-	watch = github.Watch{Viewer: reply.Watch.Viewer, Statuses: map[github.Ref]github.Status{}, RateRemaining: reply.Watch.RateRemaining, RateResetAt: reply.Watch.RateResetAt}
+	watch = github.Watch{Viewer: reply.Watch.Viewer, Statuses: map[github.Ref]github.Status{}, Releases: map[github.Repo]github.Release{}, RateRemaining: reply.Watch.RateRemaining, RateResetAt: reply.Watch.RateResetAt}
 	for _, status := range reply.Watch.Statuses {
 		watch.Statuses[status.Ref] = status
+	}
+	for _, release := range reply.Watch.Releases {
+		watch.Releases[release.Repo] = release.Release
 	}
 	return watch, nil
 }
@@ -215,11 +225,16 @@ func (d *Daemon) apiGitHubReadHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	case "watch":
 		var watch github.Watch
-		if watch, err = d.localGitHub.Watch(ctx, request.Host, request.Refs); err == nil {
+		if watch, err = d.localGitHub.Watch(ctx, request.Host, request.Refs, request.Releases); err == nil {
 			wire := githubWatchWire{Viewer: watch.Viewer, RateRemaining: watch.RateRemaining, RateResetAt: watch.RateResetAt}
 			for _, ref := range request.Refs {
 				if status, ok := watch.Statuses[ref]; ok && !slices.ContainsFunc(wire.Statuses, func(s github.Status) bool { return s.Ref == ref }) {
 					wire.Statuses = append(wire.Statuses, status)
+				}
+			}
+			for _, repo := range request.Releases {
+				if release, ok := watch.Releases[repo]; ok && !slices.ContainsFunc(wire.Releases, func(r githubRelease) bool { return r.Repo == repo }) {
+					wire.Releases = append(wire.Releases, githubRelease{Repo: repo, Release: release})
 				}
 			}
 			reply.Watch = &wire

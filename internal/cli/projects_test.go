@@ -152,6 +152,37 @@ func TestProjectMCPSetsTheProjectsToolsAndSaysWhereItHolds(t *testing.T) {
 	}
 }
 
+func TestProjectWorktreeBaseSetsAndClearsAndTheListShowsIt(t *testing.T) {
+	app, _, _, api := federatedCLIFixture(t, true)
+	api.snapshot = projectsSnapshot
+	api.response = `{"ok":true,"setting":{"project":"repo:github.com/example/widget","name":"worktree-base","value":"origin/main"}}`
+	output, err := captureStdout(t, func() error {
+		return app.Run([]string{"project", "worktree-base", "/work/widget", "origin/main"})
+	})
+	if err != nil || !strings.Contains(output, "widget: worktree sessions start from origin/main, on every paired host") {
+		t.Fatalf("output=%q err=%v", output, err)
+	}
+	if err := app.Run([]string{"project", "worktree-prefix", "/work/widget", "--clear"}); err != nil {
+		t.Fatal(err)
+	}
+	actions, _ := api.recorded()
+	if len(actions) != 2 || actions[0]["setting"] != "worktree-base" || actions[0]["value"] != "origin/main" || actions[1]["action"] != "project-setting" || actions[1]["setting"] != "worktree-prefix" || actions[1]["value"] != "" {
+		t.Fatalf("actions=%v", actions)
+	}
+	if err := app.Run([]string{"project", "worktree-base", "/work/widget"}); err == nil || !strings.Contains(err.Error(), "project worktree-base") {
+		t.Fatalf("err=%v", err)
+	}
+	api.snapshot = strings.Replace(projectsSnapshot, `"displayName":"widget",`, `"displayName":"widget","worktreeBase":"origin/main","worktreePrefix":"zm/",`, 1)
+	output, err = captureStdout(t, func() error { return app.Run([]string{"project", "list"}) })
+	if err != nil || !strings.Contains(output, "worktree sessions start from origin/main") || !strings.Contains(output, "worktree branches start with zm/") {
+		t.Fatalf("output=%q err=%v", output, err)
+	}
+	output, err = captureStdout(t, func() error { return app.Run([]string{"project", "list", "--json"}) })
+	if err != nil || !strings.Contains(output, `"worktreeBase":"origin/main"`) || !strings.Contains(output, `"worktreePrefix":"zm/"`) {
+		t.Fatalf("json output=%q err=%v", output, err)
+	}
+}
+
 func TestProjectLinkNamesAJoinedProjectByItsOwnName(t *testing.T) {
 	app, _, _, api := federatedCLIFixture(t, true)
 	laptop := `{"id":"local","name":"laptop","state":"local"}`

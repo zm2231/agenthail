@@ -70,7 +70,7 @@ func TestAWatchedPullRequestWakesItsSessionOncePerHead(t *testing.T) {
 		t.Fatalf("watch reads = %v, want one request for both pull requests", fake.watchReads)
 	}
 	wakes := wakesFor(t, r, "to")
-	if len(wakes) != 1 || !strings.Contains(wakes[0], "checks failed on aaaaaaa: test") || !strings.Contains(wakes[0], ref.URL()) {
+	if len(wakes) != 1 || !strings.Contains(wakes[0], "checks failed: test.") || !strings.Contains(wakes[0], "\nHead: aaaaaaa") || !strings.Contains(wakes[0], ref.URL()) {
 		t.Fatalf("wakes = %q", wakes)
 	}
 	tick()
@@ -80,7 +80,7 @@ func TestAWatchedPullRequestWakesItsSessionOncePerHead(t *testing.T) {
 
 	fake.setStatus(openStatus(ref, "bbbbbbb2222", failing))
 	tick()
-	if wakes := wakesFor(t, r, "to"); len(wakes) != 2 || !strings.Contains(wakes[1], "checks failed on bbbbbbb") {
+	if wakes := wakesFor(t, r, "to"); len(wakes) != 2 || !strings.Contains(wakes[1], "checks failed") || !strings.Contains(wakes[1], "\nHead: bbbbbbb") {
 		t.Fatalf("a new head did not re-arm: %q", wakes)
 	}
 
@@ -89,7 +89,7 @@ func TestAWatchedPullRequestWakesItsSessionOncePerHead(t *testing.T) {
 	fake.setStatus(conflicted)
 	tick()
 	tick()
-	if wakes := wakesFor(t, r, "to"); len(wakes) != 3 || !strings.Contains(wakes[2], "bbbbbbb conflicts with its base branch") {
+	if wakes := wakesFor(t, r, "to"); len(wakes) != 3 || !strings.Contains(wakes[2], "it conflicts with its base branch") || !strings.Contains(wakes[2], "\nHead: bbbbbbb") {
 		t.Fatalf("conflict wakes = %q", wakes)
 	}
 	if pr, _, _ := r.SessionPR("to", acmeApp.String(), 42); pr.Checks != "failing" || pr.Mergeable != "conflicting" || pr.HeadSHA != "bbbbbbb2222" {
@@ -103,7 +103,7 @@ func TestAWatchedPullRequestWakesItsSessionOncePerHead(t *testing.T) {
 	passed.Remarks = []github.Remark{{ID: "r1", Kind: github.RemarkReview, Author: "agent", State: "commented", At: now}}
 	fake.setStatus(passed)
 	tick()
-	if wakes := wakesFor(t, r, "from"); len(wakes) != 1 || !strings.Contains(wakes[0], "all required checks passed on ccccccc") || strings.Contains(wakes[0], "reviewed") {
+	if wakes := wakesFor(t, r, "from"); len(wakes) != 1 || !strings.Contains(wakes[0], "all required checks passed") || !strings.Contains(wakes[0], "\nHead: ccccccc") || strings.Contains(wakes[0], "reviewed") {
 		t.Fatalf("passing wakes = %q", wakes)
 	}
 }
@@ -238,7 +238,7 @@ func TestAReportedTasksPullRequestWakesItsSpawner(t *testing.T) {
 	if wakes := wakesFor(t, r, "to"); len(wakes) != 0 {
 		t.Fatalf("a reported task was woken: %q", wakes)
 	}
-	if wakes := wakesFor(t, r, "from"); len(wakes) != 1 || !strings.Contains(wakes[0], "which already reported") || !strings.Contains(wakes[0], "checks failed") {
+	if wakes := wakesFor(t, r, "from"); len(wakes) != 1 || !strings.HasPrefix(wakes[0], "[agenthail] to's pull request #42 (Fix the login): checks failed") || !strings.Contains(wakes[0], "\nhttps://github.com/acme/app/pull/42") {
 		t.Fatalf("spawner wakes = %q", wakes)
 	}
 }
@@ -451,5 +451,48 @@ func TestOfTwoCopiesOfOnePullRequestTheWatchedOneHoldsWhatGitHubHasNow(t *testin
 	set("to", "watch")
 	if got := chosen(copies()); got.Checks != "passing" {
 		t.Errorf("right after a watch the copy chosen reads checks %q, want passing", got.Checks)
+	}
+}
+
+func TestWatchingAPullRequestAgainAfterAPushShowsTheNewHead(t *testing.T) {
+	d, reg, _, _, _, _ := baseFixture(t)
+	ref := linkWatched(t, reg, "from", 42)
+	fake := &fakeGitHub{viewer: "agent"}
+	d.github = fake
+	old := openStatus(ref, "40a2009e79fb", github.Check{Name: "test", Required: true, State: github.CheckFailed})
+	old.Mergeable = "conflicting"
+	fake.setStatus(old)
+	if err := d.prs.Watch(t.Context(), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	fake.setStatus(openStatus(ref, "5e0d2abb3c1d", github.Check{Name: "test", Required: true, State: github.CheckPassed}))
+
+	watch := func() (map[string]any, prwatch.View) {
+		t.Helper()
+		code, answer := workAction(t, d, map[string]any{"action": "pr", "sessionId": "from", "op": "watch", "pr": ref.URL()})
+		if code != http.StatusOK {
+			t.Fatalf("watch: %d %v", code, answer)
+		}
+		encoded, _ := json.Marshal(answer["prs"])
+		var views []prwatch.View
+		if err := json.Unmarshal(encoded, &views); err != nil || len(views) != 1 {
+			t.Fatalf("watch reply prs %s: %v", encoded, err)
+		}
+		return answer, views[0]
+	}
+	answer, view := watch()
+	if view.HeadSHA != "5e0d2abb3c1d" || view.Mergeable != "mergeable" || view.Checks != "passing" {
+		t.Fatalf("watch on an already watched pull request after a push answered head %s %s %s, want the new head mergeable and passing", view.HeadSHA, view.Mergeable, view.Checks)
+	}
+	if _, said := answer["readError"]; said {
+		t.Fatalf("a read that worked reported %v", answer["readError"])
+	}
+
+	fake.mu.Lock()
+	fake.watchErr = errors.New("TLS handshake timeout")
+	fake.mu.Unlock()
+	answer, _ = watch()
+	if said, _ := answer["readError"].(string); !strings.Contains(said, "TLS handshake timeout") || !strings.Contains(said, "an earlier read") {
+		t.Fatalf("watch with GitHub unreachable said readError=%q, want why and that the state shown is from an earlier read", said)
 	}
 }

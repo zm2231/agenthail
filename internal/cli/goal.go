@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -61,9 +62,24 @@ func (a *App) cmdGoal(args []string) error {
 	if err := a.ensureWritableTarget(ctx, sess, surf); err != nil {
 		return err
 	}
+	err = a.writeGoal(ctx, sess, surf, positional)
+	if !errors.Is(err, surface.ErrOpenIsTheDaemons) {
+		return err
+	}
+	target, err := a.throughDaemon(sess)
+	if err != nil {
+		return err
+	}
+	return a.goalRemote(ctx, target, positional, hasFlag(args, "--json"))
+}
+
+// writeGoal changes the goal in this process. A Codex thread its app-server
+// has not loaded is refused with surface.ErrOpenIsTheDaemons: only the daemon
+// loads it, with its agenthail tools attached.
+func (a *App) writeGoal(ctx context.Context, sess *surface.Session, surf surface.Surface, positional []string) error {
 	dispatcher := a.dispatcher()
 	controller, typed := surf.(surface.GoalController)
-	switch action {
+	switch action := positional[1]; action {
 	case "clear":
 		if len(positional) != 2 {
 			return fmt.Errorf("usage: agenthail goal <target> clear")

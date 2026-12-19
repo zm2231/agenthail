@@ -25,65 +25,68 @@ type dashboardSurface struct {
 }
 
 type dashboardSession struct {
-	Display           *daemonapi.SessionDisplay       `json:"display,omitempty"`
-	Attention         *daemonapi.SessionAttention     `json:"attention,omitempty"`
-	HeldBy            string                          `json:"heldBy,omitempty"`
-	HeldByName        string                          `json:"heldByName,omitempty"`
-	SetAside          string                          `json:"setAside,omitempty"`
-	ID                string                          `json:"id"`
-	Surface           surface.SurfaceKind             `json:"surface"`
-	RuntimeKind       surface.RuntimeKind             `json:"runtimeKind,omitempty"`
-	ClaudeConfigRoot  *surface.SessionConfigRoot      `json:"claudeConfigRoot,omitempty"`
-	Name              string                          `json:"name"`
-	Cwd               string                          `json:"cwd,omitempty"`
-	Alias             string                          `json:"alias,omitempty"`
-	Status            surface.SessionStatus           `json:"status"`
-	Ended             bool                            `json:"ended,omitempty"`
-	WaitingOn         *surface.Waiting                `json:"waitingOn,omitempty"`
-	BackgroundTasks   *surface.BackgroundTasks        `json:"backgroundTasks,omitempty"`
-	UsageLimit        *surface.UsageLimit             `json:"usageLimit,omitempty"`
-	TurnStop          *surface.TurnStop               `json:"turnStop,omitempty"`
-	Settings          *surface.ObservedSettings       `json:"settings,omitempty"`
-	LimitResume       *dashboardLimitResume           `json:"limitResume,omitempty"`
-	Activity          *surface.Activity               `json:"activity,omitempty"`
-	Plan              *surface.Plan                   `json:"plan,omitempty"`
-	LastActive        time.Time                       `json:"lastActive,omitzero"`
-	RegisteredAt      time.Time                       `json:"registeredAt,omitzero"`
-	QueueCount        int                             `json:"queueCount"`
-	Open              bool                            `json:"open"`
-	Current           bool                            `json:"current"`
-	Archived          bool                            `json:"archived,omitempty"`
-	PinnedAt          time.Time                       `json:"pinnedAt,omitzero"`
-	ReadState         *surface.ReadState              `json:"readState,omitempty"`
-	Snooze            *dashboardSnooze                `json:"snooze,omitempty"`
-	InboxSection      string                          `json:"inboxSection,omitempty"`
-	EndTurn           *dashboardEndTurn               `json:"endTurn,omitempty"`
-	TurnState         *dashboardTurnState             `json:"turnState,omitempty"`
-	Ask               *dashboardAsk                   `json:"ask,omitempty"`
-	TurnCompletion    *dashboardTurnCompletion        `json:"turnCompletion,omitempty"`
-	CurrentReason     string                          `json:"currentReason,omitempty"`
-	Capabilities      surface.Capabilities            `json:"capabilities"`
-	ReadOnly          bool                            `json:"readOnly,omitempty"`
-	ReadOnlyReason    string                          `json:"readOnlyReason,omitempty"`
-	Source            string                          `json:"source,omitempty"`
-	Transport         string                          `json:"transport,omitempty"`
-	ForkedFrom        string                          `json:"forkedFrom,omitempty"`
-	Project           *projectresolve.CatalogProject  `json:"project,omitempty"`
-	Checkout          *projectresolve.CatalogCheckout `json:"checkout,omitempty"`
-	Worktree          *workView                       `json:"worktree,omitempty"`
-	PRs               []prwatch.View                  `json:"prs,omitempty"`
-	HeldWork          []heldWorkRow                   `json:"heldWork,omitempty"`
-	Move              *moveView                       `json:"move,omitempty"`
-	ObservedAt        time.Time                       `json:"observedAt,omitzero"`
-	UnavailableReason string                          `json:"unavailableReason,omitempty"`
-	Runtime           *surface.Runtime                `json:"runtime,omitempty"`
-	Freshness         *registry.CatalogFreshness      `json:"freshness,omitempty"`
-	Subagent          *surface.Subagent               `json:"subagent,omitempty"`
-	StartedBy         string                          `json:"startedBy,omitempty"`
-	Task              bool                            `json:"task,omitempty"`
-	Delegated         bool                            `json:"delegated,omitempty"`
-	Subagents         *surface.SubagentRollup         `json:"subagents,omitempty"`
-	Holders           []surface.Holder                `json:"holders,omitempty"`
+	Display          *daemonapi.SessionDisplay       `json:"display,omitempty"`
+	Attention        *daemonapi.SessionAttention     `json:"attention,omitempty"`
+	HeldBy           string                          `json:"heldBy,omitempty"`
+	HeldByName       string                          `json:"heldByName,omitempty"`
+	SetAside         string                          `json:"setAside,omitempty"`
+	ID               string                          `json:"id"`
+	Surface          surface.SurfaceKind             `json:"surface"`
+	RuntimeKind      surface.RuntimeKind             `json:"runtimeKind,omitempty"`
+	ClaudeConfigRoot *surface.SessionConfigRoot      `json:"claudeConfigRoot,omitempty"`
+	Name             string                          `json:"name"`
+	Cwd              string                          `json:"cwd,omitempty"`
+	Alias            string                          `json:"alias,omitempty"`
+	Status           surface.SessionStatus           `json:"status"`
+	Ended            bool                            `json:"ended,omitempty"`
+	WaitingOn        *surface.Waiting                `json:"waitingOn,omitempty"`
+	BackgroundTasks  *surface.BackgroundTasks        `json:"backgroundTasks,omitempty"`
+	UsageLimit       *surface.UsageLimit             `json:"usageLimit,omitempty"`
+	TurnStop         *surface.TurnStop               `json:"turnStop,omitempty"`
+	Settings         *surface.ObservedSettings       `json:"settings,omitempty"`
+	LimitResume      *dashboardLimitResume           `json:"limitResume,omitempty"`
+	Activity         *surface.Activity               `json:"activity,omitempty"`
+	Plan             *surface.Plan                   `json:"plan,omitempty"`
+	LastActive       time.Time                       `json:"lastActive,omitzero"`
+	RegisteredAt     time.Time                       `json:"registeredAt,omitzero"`
+	QueueCount       int                             `json:"queueCount"`
+	Open             bool                            `json:"open"`
+	Current          bool                            `json:"current"`
+	Archived         bool                            `json:"archived,omitempty"`
+	PinnedAt         time.Time                       `json:"pinnedAt,omitzero"`
+	ReadState        *surface.ReadState              `json:"readState,omitempty"`
+	Snooze           *dashboardSnooze                `json:"snooze,omitempty"`
+	InboxSection     string                          `json:"inboxSection,omitempty"`
+	EndTurn          *dashboardEndTurn               `json:"endTurn,omitempty"`
+	TurnState        *dashboardTurnState             `json:"turnState,omitempty"`
+	Ask              *dashboardAsk                   `json:"ask,omitempty"`
+	TurnCompletion   *dashboardTurnCompletion        `json:"turnCompletion,omitempty"`
+	CurrentReason    string                          `json:"currentReason,omitempty"`
+	Capabilities     surface.Capabilities            `json:"capabilities"`
+	ReadOnly         bool                            `json:"readOnly,omitempty"`
+	ReadOnlyReason   string                          `json:"readOnlyReason,omitempty"`
+	Source           string                          `json:"source,omitempty"`
+	Transport        string                          `json:"transport,omitempty"`
+	ForkedFrom       string                          `json:"forkedFrom,omitempty"`
+	Project          *projectresolve.CatalogProject  `json:"project,omitempty"`
+	Checkout         *projectresolve.CatalogCheckout `json:"checkout,omitempty"`
+	Worktree         *workView                       `json:"worktree,omitempty"`
+	PRs              []prwatch.View                  `json:"prs,omitempty"`
+	HeldWork         []heldWorkRow                   `json:"heldWork,omitempty"`
+	Move             *moveView                       `json:"move,omitempty"`
+	ObservedAt       time.Time                       `json:"observedAt,omitzero"`
+	// StatusReadAt is when Status was read from the surface, zero for a row
+	// rebuilt from a stored projection or the registry.
+	StatusReadAt      time.Time                  `json:"-"`
+	UnavailableReason string                     `json:"unavailableReason,omitempty"`
+	Runtime           *surface.Runtime           `json:"runtime,omitempty"`
+	Freshness         *registry.CatalogFreshness `json:"freshness,omitempty"`
+	Subagent          *surface.Subagent          `json:"subagent,omitempty"`
+	StartedBy         string                     `json:"startedBy,omitempty"`
+	Task              bool                       `json:"task,omitempty"`
+	Delegated         bool                       `json:"delegated,omitempty"`
+	Subagents         *surface.SubagentRollup    `json:"subagents,omitempty"`
+	Holders           []surface.Holder           `json:"holders,omitempty"`
 	// ReplacedLead lists when a conversation a restart replaced held a coordinator's name.
 	ReplacedLead        []registry.CoordinatorTenure `json:"replacedLead,omitempty"`
 	ObservedSubagents   *surface.SubagentRollup      `json:"observedSubagents,omitempty"`
@@ -130,15 +133,19 @@ type dashboardState struct {
 	AgentRoleAssignments []registry.AgentRoleAssignment `json:"agentRoleAssignments"`
 	TileOrder            registry.TileOrder             `json:"tileOrder"`
 	MovedSessions        []registry.MovedSession        `json:"movedSessions,omitempty"`
+	ClaudePool           *registry.ClaudePool           `json:"claudePool,omitempty"`
 	LeadReplacements     []dashboardLeadReplacement     `json:"leadReplacements"`
 	Person               dashboardPerson                `json:"person"`
 	DecisionsRev         string                         `json:"decisionsRev"`
 	OwnDecisionsRev      string                         `json:"ownDecisionsRev"`
-	catalogPageApplied   bool
-	catalogPageFilter    string
-	catalogPageOffset    int
-	catalogPageLimit     int
-	catalogPageHasMore   bool
+	// presented is set on a saved overview whose sessions were presented
+	// when it was saved, so serving it does not wait for the session view.
+	presented          bool
+	catalogPageApplied bool
+	catalogPageFilter  string
+	catalogPageOffset  int
+	catalogPageLimit   int
+	catalogPageHasMore bool
 }
 
 type dashboardQueue struct {
@@ -148,6 +155,7 @@ type dashboardQueue struct {
 	SessionID       string                   `json:"sessionId"`
 	Target          string                   `json:"target"`
 	Message         string                   `json:"message"`
+	Shown           string                   `json:"shown,omitempty"`
 	Model           string                   `json:"model,omitempty"`
 	Status          string                   `json:"status"`
 	Attempts        int                      `json:"attempts"`
@@ -161,6 +169,7 @@ type dashboardQueue struct {
 	Attachments     []map[string]any         `json:"attachments,omitempty"`
 	Author          surface.Author           `json:"author"`
 	AskID           string                   `json:"askId,omitempty"`
+	SenderNames     *[]string                `json:"senderNames,omitempty"`
 }
 
 type dashboardChannel struct {
@@ -179,6 +188,7 @@ type dashboardRelay struct {
 	EventCursor  int64  `json:"eventCursor"`
 	PendingCount int64  `json:"pendingCount"`
 	LastError    string `json:"lastError,omitempty"`
+	State        string `json:"state"`
 	ID           int64  `json:"id"`
 	From         string `json:"from"`
 	To           string `json:"to"`
@@ -200,7 +210,9 @@ type dashboardHistory struct {
 	Target          string                   `json:"target,omitempty"`
 	Source          string                   `json:"source,omitempty"`
 	QueueID         int64                    `json:"queueId,omitempty"`
+	CompletionID    string                   `json:"completionId,omitempty"`
 	Message         string                   `json:"message,omitempty"`
+	Shown           string                   `json:"shown,omitempty"`
 	Result          string                   `json:"result,omitempty"`
 	Error           string                   `json:"error,omitempty"`
 	Evidence        surface.DeliveryEvidence `json:"evidence,omitempty"`

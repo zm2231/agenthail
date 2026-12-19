@@ -34,7 +34,10 @@ func TestALeadControlsItsProjectsSessionOnAPairedHostWithinItsProjectOnly(t *tes
 		t.Fatalf("the person was told %q of a lead changing a session it leads", told)
 	}
 
+	crossProjectAsks(t, h.local.reg)
 	out, refused = callMCP(t, h.caller, "agenthail_steer", map[string]any{"target": "vps::remote-b", "message": "outside the project", "clientRequestId": "steer-2"})
+	refusedFor(t, out, refused, "out_of_scope", "different_project")
+	out, refused = callMCP(t, h.caller, "agenthail_alias", map[string]any{"target": "vps::remote-b", "name": "renamed", "clientRequestId": "alias-outside"})
 	refusedFor(t, out, refused, "out_of_scope", "not_queued")
 
 	setRoleDecision(t, h.local.reg, agentroles.Lead, "overseen-control", agentroles.Ask)

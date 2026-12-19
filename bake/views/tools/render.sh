@@ -1,7 +1,8 @@
 #!/bin/sh
 set -eu
-bin=${BIN:-/Volumes/4/caches/agenthail-v2-target/release/agenthail-views}
-out=${1:-/Volumes/4/tmp/agenthail-collab/end-state}
+here=$(cd "$(dirname "$0")/.." && pwd)
+bin=${BIN:-${CARGO_TARGET_DIR:-$here/target}/release/agenthail-views}
+out=${1:-${TMPDIR:-/tmp}/agenthail-views-shots}
 mkdir -p "$out"
 snap() { name=$1; shift; "$bin" --snap "$out/$name.png" --frames 4 --size 1280x800 --scale 2 --theme "${THEME:-dark}" "$@" >/dev/null; }
 snap 01-now-panes --view now

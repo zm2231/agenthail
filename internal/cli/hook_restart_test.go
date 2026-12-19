@@ -21,10 +21,12 @@ import (
 const restartConversation = "conversation-question"
 
 type promptRestart struct {
-	t       *testing.T
-	claude  *claudetest.Fixture
-	store   *registry.Registry
-	listen  string
+	t      *testing.T
+	claude *claudetest.Fixture
+	store  *registry.Registry
+	listen string
+	// held is the dashboard's port, bound until the first daemon takes it.
+	held    net.Listener
 	client  *daemonAPIClient
 	decided chan *claudesurface.ClaudePromptDecision
 }
@@ -51,8 +53,7 @@ func newPromptRestart(t *testing.T) (*promptRestart, func()) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &promptRestart{t: t, claude: claude, store: store, listen: listener.Addr().String(), decided: make(chan *claudesurface.ClaudePromptDecision, 1)}
-	listener.Close()
+	h := &promptRestart{t: t, claude: claude, store: store, listen: listener.Addr().String(), held: listener, decided: make(chan *claudesurface.ClaudePromptDecision, 1)}
 	if err := dashconfig.Save(dashconfig.Config{Enabled: true, Listen: h.listen}); err != nil {
 		t.Fatal(err)
 	}
@@ -69,9 +70,19 @@ func newPromptRestart(t *testing.T) (*promptRestart, func()) {
 	return h, stop
 }
 
+// serve starts a daemon on the dashboard's port: the held one first, then the
+// same port bound again, as a restarted daemon binds it.
 func (h *promptRestart) serve() func() {
 	h.t.Helper()
-	return serveTestDaemon(h.t, h.store, []surface.Surface{claudesurface.NewClaude(nil, h.claude.Home)}, h.listen)
+	listener := h.held
+	h.held = nil
+	if listener == nil {
+		var err error
+		if listener, err = net.Listen("tcp", h.listen); err != nil {
+			h.t.Fatalf("the restarted daemon cannot bind its port again: %v", err)
+		}
+	}
+	return serveTestDaemon(h.t, h.store, []surface.Surface{claudesurface.NewClaude(nil, h.claude.Home)}, listener)
 }
 
 func (h *promptRestart) heldRequest() string {

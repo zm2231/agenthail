@@ -20,7 +20,7 @@ func scriptedRun(entrypoint, runtimeKind, sessionID string) string {
 	return fmt.Sprintf(`(%s LIKE 'sdk-%%' AND %s='claude-cli' AND NOT EXISTS (SELECT 1 FROM session_origins o WHERE o.session_id=%s))`, entrypoint, runtimeKind, sessionID)
 }
 
-// A live session's entrypoint is stored only on the hourly check, so the observed one wins.
+// A session first seen before its entrypoint was known stores none until the hourly check, so the observed one wins.
 func (r *Registry) ScriptedRun(sessionID, entrypoint, runtimeKind string) (bool, error) {
 	var scripted bool
 	err := r.read.QueryRow(`SELECT `+scriptedRun("COALESCE(NULLIF(?2,''),s.entrypoint)", "COALESCE(NULLIF(?3,''),s.runtime_kind)", "s.id")+` FROM sessions s WHERE s.id=?1`, sessionID, entrypoint, runtimeKind).Scan(&scripted)

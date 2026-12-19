@@ -12,9 +12,16 @@ import (
 )
 
 type codexTurn struct {
-	ID             string
-	Status         surface.SessionStatus
-	User           string
+	ID           string
+	Status       surface.SessionStatus
+	User         string
+	userMessages int
+	// Summary marks items from a summary listing, which leaves out the
+	// inputs steered into the turn.
+	Summary bool
+	// SteerIDs are the clientIds of the inputs steered into the turn: every
+	// user message after the one that started it.
+	SteerIDs       []string
 	Assistant      string
 	AssistantItems []codexAssistantItem
 	Done           bool
@@ -28,6 +35,14 @@ type codexAssistantItem struct {
 	ID    string
 	Phase string
 	Text  string
+}
+
+func (t *codexTurn) takeUserMessage(item map[string]any) {
+	t.User = codexItemText(item)
+	if id := transcript.String(item, "clientId"); id != "" && t.userMessages > 0 {
+		t.SteerIDs = append(t.SteerIDs, id)
+	}
+	t.userMessages++
 }
 
 func (t codexTurn) authoritativeAssistant() (codexAssistantItem, bool) {
@@ -109,6 +124,7 @@ func (c *Codex) readThread(ctx context.Context, conn codexClient, threadID strin
 		status, done, turnError := codexTurnState(entry["status"])
 		turn := codexTurn{ID: transcript.String(entry, "id"), Status: status, Done: done, Error: turnError, Unsettled: codexTurnUnsettled(entry), Stop: codexTurnStop(entry), CompletedAt: codexUnixTime(entry["completedAt"])}
 		items, _ := entry["items"].([]any)
+		turn.Summary = len(items) > 0 && transcript.String(entry, "itemsView") != "full"
 		if len(items) == 0 && turn.ID != "" && hydrate[index] {
 			page, pageErr := c.listThreadItems(ctx, conn, thread.ID, turn.ID)
 			if pageErr != nil {
@@ -120,7 +136,7 @@ func (c *Codex) readThread(ctx context.Context, conn codexClient, threadID strin
 			item, _ := rawItem.(map[string]any)
 			switch item["type"] {
 			case "userMessage", "user":
-				turn.User = codexItemText(item)
+				turn.takeUserMessage(item)
 			case "agentMessage", "assistant":
 				if text := codexItemText(item); text != "" {
 					assistant := codexAssistantItem{ID: transcript.String(item, "id"), Phase: transcript.String(item, "phase"), Text: text}
@@ -190,6 +206,7 @@ func (c *Codex) threadFromTurns(ctx context.Context, conn codexClient, threadID 
 		status, done, turnError := codexTurnState(entry["status"])
 		turn := codexTurn{ID: transcript.String(entry, "id"), Status: status, Done: done, Error: turnError, Unsettled: codexTurnUnsettled(entry), Stop: codexTurnStop(entry), CompletedAt: codexUnixTime(entry["completedAt"])}
 		items, _ := entry["items"].([]any)
+		turn.Summary = len(items) > 0 && transcript.String(entry, "itemsView") != "full"
 		if len(items) == 0 && turn.ID != "" && hydrate[index] {
 			page, pageErr := c.listThreadItems(ctx, conn, thread.ID, turn.ID)
 			if pageErr != nil {
@@ -201,7 +218,7 @@ func (c *Codex) threadFromTurns(ctx context.Context, conn codexClient, threadID 
 			item, _ := rawItem.(map[string]any)
 			switch item["type"] {
 			case "userMessage", "user":
-				turn.User = codexItemText(item)
+				turn.takeUserMessage(item)
 			case "agentMessage", "assistant":
 				if text := codexItemText(item); text != "" {
 					assistant := codexAssistantItem{ID: transcript.String(item, "id"), Phase: transcript.String(item, "phase"), Text: text}
@@ -283,26 +300,41 @@ func (c *Codex) listThreadTurnsView(ctx context.Context, conn codexClient, threa
 }
 
 func (c *Codex) listThreadItems(ctx context.Context, conn codexClient, threadID, turnID string) ([]any, error) {
-	response, err := conn.Request(ctx, "thread/items/list", map[string]any{
-		"threadId": threadID,
-		"turnId":   turnID,
-		"limit":    100,
-	}, codexAppServerWait)
-	if err != nil {
-		return nil, fmt.Errorf("thread/items/list: %w", err)
-	}
-	result, _ := response["result"].(map[string]any)
-	values, _ := result["data"].([]any)
-	items := make([]any, 0, len(values))
-	for _, value := range values {
-		entry, _ := value.(map[string]any)
-		if item, ok := entry["item"]; ok {
-			items = append(items, item)
-			continue
+	var items []any
+	seen := map[string]bool{}
+	cursor := ""
+	for {
+		params := map[string]any{"threadId": threadID, "turnId": turnID, "limit": 100, "sortDirection": "asc"}
+		if cursor != "" {
+			params["cursor"] = cursor
 		}
-		items = append(items, value)
+		response, err := conn.Request(ctx, "thread/items/list", params, codexAppServerWait)
+		if err != nil {
+			return nil, fmt.Errorf("thread/items/list: %w", err)
+		}
+		result, _ := response["result"].(map[string]any)
+		values, ok := result["data"].([]any)
+		if !ok {
+			return nil, fmt.Errorf("thread/items/list: the page has no data")
+		}
+		for _, value := range values {
+			entry, _ := value.(map[string]any)
+			if item, ok := entry["item"]; ok {
+				items = append(items, item)
+				continue
+			}
+			items = append(items, value)
+		}
+		next := transcript.String(result, "nextCursor")
+		if next == "" {
+			return items, nil
+		}
+		if seen[next] {
+			return nil, fmt.Errorf("thread/items/list repeated its cursor")
+		}
+		seen[next] = true
+		cursor = next
 	}
-	return items, nil
 }
 
 func codexTurnState(value any) (surface.SessionStatus, bool, string) {
@@ -374,6 +406,7 @@ func codexObservation(thread *codexThread) *surface.TurnObservation {
 			continue
 		}
 		observation.CompletedTurnID = turn.ID
+		observation.InputTurnIDs = append([]string{turn.ID}, turn.SteerIDs...)
 		observation.CompletedAt = turn.CompletedAt
 		observation.Reply = &surface.ReplyResult{Text: turn.Assistant, UserText: turn.User, Done: true, Error: turn.Error}
 		break

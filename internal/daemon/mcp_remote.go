@@ -51,6 +51,8 @@ type remoteMCP struct {
 	stopCtx      context.Context
 	stopRequests context.CancelFunc
 	wake         chan struct{}
+	// notices counts the confirmations a notice pass starts, which the notifier waits for once it stops.
+	notices sync.WaitGroup
 	// beforeNotice runs between a pass's last epoch check and its sends, and
 	// afterEpoch between verify's epoch read and its token check, for tests.
 	beforeNotice func()

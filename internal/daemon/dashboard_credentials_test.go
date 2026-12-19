@@ -35,12 +35,12 @@ func TestTheDashboardAnswersNothingBeforeItsSurfacesHaveTheirCredentials(t *test
 		t.Fatal(err)
 	}
 	listen := listener.Addr().String()
-	listener.Close()
 	if err := dashconfig.Save(dashconfig.Config{Enabled: true, Listen: listen}); err != nil {
 		t.Fatal(err)
 	}
 	held := &heldCredentials{daemonSurface: &daemonSurface{kind: surface.KindClaude, sessions: map[string]surface.Session{}}, entered: make(chan struct{}), release: make(chan struct{})}
 	d := newTestDaemon(t, r, []surface.Surface{held})
+	d.SetDashboardListener(listener)
 	started := make(chan *dashboardServer, 1)
 	var releaseOnce sync.Once
 	release := func() { releaseOnce.Do(func() { close(held.release) }) }
@@ -50,14 +50,19 @@ func TestTheDashboardAnswersNothingBeforeItsSurfacesHaveTheirCredentials(t *test
 			_ = dashboard.shutdown()
 		}
 	})
+	failed := make(chan error, 1)
 	go func() {
 		dashboard, err := d.startDashboard()
 		if err != nil {
-			t.Error(err)
+			failed <- err
 		}
 		started <- dashboard
 	}()
-	<-held.entered
+	select {
+	case <-held.entered:
+	case err := <-failed:
+		t.Fatalf("the dashboard did not start: %v", err)
+	}
 	answered := make(chan error, 1)
 	go func() {
 		response, err := (&http.Client{Timeout: 10 * time.Second}).Get("http://" + listen + "/")

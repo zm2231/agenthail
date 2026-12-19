@@ -124,13 +124,13 @@ func (d *Daemon) noticeStoppedGoal(ctx context.Context, session surface.Session,
 		}
 	}
 	if d.goalSweep.firstNotice(session.ID, key) {
-		note := goalStopNote(d.answerTarget(session.ID), goal)
+		note := goalStopNews(goal)
 		d.notifyStoppedGoal(ctx, session.ID, key, personMessage{desktop: name + ": " + note, push: d.pushName(session.ID) + ": " + note})
 	}
 	if !ok {
 		return nil
 	}
-	message := fmt.Sprintf("[agenthail] %s stopped working on its goal. %s The person was notified too.", name, goalStopNote(d.noticeTarget(session.ID, to.sessionID), goal))
+	message := fmt.Sprintf("[agenthail] %s stopped working on its goal. %s The person was notified too.\n%s", name, goalStopNews(goal), goalResumeHow(d.noticeTarget(session.ID, to.sessionID), goal))
 	if _, err := d.sendNotice(to, message, key); err != nil {
 		d.log.Printf("tell the %s that %s stopped on its goal: %s", to.role, name, err)
 		return err

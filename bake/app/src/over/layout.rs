@@ -46,17 +46,17 @@ pub fn board_for(s: &App, key: &str) -> bool {
 
 pub fn toggle_board(s: &mut App, key: &str) {
     let now = board_for(s, key);
-    s.ov.boards.insert(key.to_string(), !now);
+    crate::over::nav::set_board(s, key, !now);
 }
 
 pub fn toggle_pane(s: &mut App, i: usize) {
-    s.ov.now_brief = false;
-    s.ov.now_focus = None;
     let mut c = collapsed(s);
     c[i] = !c[i];
+    s.ov.now_brief = false;
     if c.iter().all(|x| *x) {
         return;
     }
+    s.ov.now_focus = None;
     set_collapsed(s, c);
 }
 
@@ -111,7 +111,7 @@ fn pasted(s: &App, drafts: &feed::composer::Drafts) -> Value {
     Value::Object(feed::paste::shared().saved(drafts.texts().chain(s.complete.keys.texts()).chain(unsent)))
 }
 
-fn encode(s: &App) -> String {
+pub(crate) fn encode(s: &App) -> String {
     let drafts = drafts(s);
     let boards: serde_json::Map<String, Value> = s.ov.boards.iter().map(|(k, v)| (k.clone(), Value::Bool(*v))).collect();
     json!({
@@ -131,7 +131,9 @@ fn encode(s: &App) -> String {
         "backgroundDock": s.dock.to_json(),
         "turnNotice": feed::notice::shared().to_json(),
         "extensionPins": s.ov.ext.pins.iter().collect::<Vec<_>>(),
+        "panelExtensions": s.panel.extensions,
         "projectTiles": serde_json::to_value(s.ov.projects.tiles.saved()).unwrap_or(Value::Null),
+        "projectKeys": s.ov.projects.keys.to_json(),
         "tabs": crate::ui::tabs::saved(s),
         "windows": feed::windows::write(&s.windows.saved()),
         "nativeDraftsImported": s.attach.native_imported,
@@ -199,12 +201,16 @@ pub fn load(s: &mut App) {
     s.queue_taking = feed::queue::Taking::from_json(&v["queueTaking"]);
     s.dock = feed::background::DockChoices::from_json(&v["backgroundDock"]);
     *feed::notice::shared() = feed::notice::TurnNotice::from_json(&v["turnNotice"]);
+    if let Some(tabs) = v["panelExtensions"].as_array() {
+        s.panel.extensions = tabs.iter().filter_map(|p| p.as_str().map(str::to_string)).collect();
+    }
     if let Some(pins) = v["extensionPins"].as_array() {
         s.ov.ext.pins = pins.iter().filter_map(|p| p.as_str().map(str::to_string)).collect();
     }
     if let Ok(saved) = feed::reply::parse(v["projectTiles"].clone()) {
         s.ov.projects.tiles = feed::projects::Tiles::restore(saved);
     }
+    s.ov.projects.keys = feed::shelf::Keys::from_json(&v["projectKeys"]);
     if let Some(m) = v["leadDrafts"].as_object() {
         s.ov.projects.lead_drafts = m.iter().filter_map(|(k, t)| t.as_str().map(|t| (k.clone(), rune::TextEdit::new(t)))).collect();
     }

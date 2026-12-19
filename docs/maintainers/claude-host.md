@@ -66,7 +66,9 @@ for the root, and if nothing would refuse the compact. The compact is queued
 on the new daemon and reaches the old host through the client's session
 routing. After the compaction, once the cache hour has passed, or right away
 for a session that does not qualify, the daemon sends `release`. The host then
-closes the session at its next idle point. A release holds only for what the
+closes the session at its next idle point: once Claude itself reports idle,
+not at the turn's result, since a message the host passes it between the two
+starts its next turn. A release holds only for what the
 daemon saw: `list` gives each session a `leaving` generation, which new work
 or a new compact window advances, and `release` names the generation it was
 decided on. The host refuses an older one with `stale` and keeps the session
@@ -75,7 +77,8 @@ session runs in its Claude on the old host. Each decision is logged once per
 request, kept or released, with the reason. Past the drain grace (60 minutes)
 since the retire and since the session's last activity, whichever is later,
 the host closes the session at its next idle point without waiting for a
-release, whether or not background tasks still run. The grace stands for the
+release, whether or not background shells still run. A background agent keeps
+Claude running, so the session stays until the agent ends. The grace stands for the
 cache hour: a session that keeps working after the retire keeps its grace
 ahead of it, so its idle compaction still runs on the retiring host. The same
 release and grace hold for a session the current host closes to apply a new
@@ -106,9 +109,21 @@ therefore leave at most one retiring host per session that has kept working,
 kept a background task running, or is kept for its idle compaction, since the
 update that retired its host.
 
-The host and its Claude processes outlive the daemon. The launchd service sets
-`AbandonProcessGroup`, and a restarted daemon attaches to the running host
-instead of starting another. Each Claude process is started detached: when
+The host and its Claude processes outlive a daemon restart. The launchd
+service sets `AbandonProcessGroup`, and a restarted daemon attaches to the
+running host instead of starting another. The daemon is the host's owner: it
+keeps a `subscribe` open to the current host and to each retiring one. A host
+with no subscriber for the owner grace (`--owner-grace-ms`, which the daemon
+sets from `hostowner.Grace`, five minutes) retires as on `drain`, and lets
+each session go at its next idle point without waiting for a release. A
+retiring host with no subscriber for another grace closes the sessions it
+still runs and exits, so a daemon that stopped or crashed leaves no host
+behind. The daemon asks `hello` on the connection it subscribes on, so it
+knows which host pid it follows. A host that has retired refuses a
+`subscribe` that reaches it through the daemon's socket. A host from before
+that rule could keep a subscribe that arrived as it retired, so each host
+check (every 30 seconds) moves a subscription whose pid is not the current
+host's. Each Claude process is started detached: when
 the host dies, a running turn finishes, and the next host reopens the session
 with `resume`. A session whose previous process still runs is reported as held
 until that process exits.
@@ -475,9 +490,13 @@ With `--agenthail` every session also gets a `SubagentStart` callback and a
 `agent_id` (one that fires inside a subagent) both run `agenthail hook
 subagent --host` and return its `hookSpecificOutput`, and nothing on any
 failure ([subagents](subagents.md#claude-subagents-and-agenthail-tools)). The
-host sets `AGENTHAIL_CLAUDE_HOSTED=1` in every Claude it runs, and the same
-hook installed in the person's settings prints nothing there, so a hosted
-subagent is told and refused once.
+host sets `AGENTHAIL_CLAUDE_HOSTED` to the conversation id in every Claude it
+runs, and the same hook installed in the person's settings prints nothing
+when the hook's `session_id` is that id, so a hosted subagent is told and
+refused once. A `claude -p` a hosted conversation's tool runs inherits the
+variable under its own session id, so the person's hooks treat it as the
+scripted run it is. Checker runs load no settings, so their allowlisted
+environment leaves the variable out.
 Where Claude records a conversation's system prompt (the SDK's `snapshot`,
 which the SDK notes is still rolling out and does not apply to every
 provider), it resends the prompt it recorded on every later request and resume

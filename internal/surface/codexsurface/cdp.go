@@ -52,6 +52,21 @@ func (c *Codex) dial(ctx context.Context) (*cdpConn, error) {
 	return nil, fmt.Errorf("connect Codex Desktop renderer bridge: %s", strings.Join(failures, "; "))
 }
 
+func (c *Codex) dialWindow(ctx context.Context, target string) (*cdpConn, error) {
+	if err := c.DesktopScope(); err != nil {
+		return nil, err
+	}
+	conn, err := dialCDPTarget(ctx, target)
+	if err != nil {
+		return nil, fmt.Errorf("connect Codex Desktop renderer bridge: %s: %w", target, err)
+	}
+	if err := c.ensureDesktopHook(ctx, conn); err != nil {
+		_ = conn.close()
+		return nil, fmt.Errorf("connect Codex Desktop renderer bridge: %s: Desktop app-server bridge unavailable (%w)", target, err)
+	}
+	return conn, nil
+}
+
 // A failed dial with Desktop's debugging port still open is a Desktop that is starting or busy, not one that quit.
 func (c *Codex) desktopListening(ctx context.Context) bool {
 	endpoint, err := url.Parse(c.desktopURL)
@@ -109,10 +124,33 @@ func resolveCodexRendererEndpoint(ctx context.Context, endpoint string) ([]codex
 
 func (c *cdpConn) close() error { return c.ws.Close() }
 
+func dialCDPTarget(ctx context.Context, target string) (*cdpConn, error) {
+	url := strings.Replace(strings.Replace(target, "http://", "ws://", 1), "https://", "wss://", 1)
+	d := websocket.Dialer{HandshakeTimeout: 5 * time.Second}
+	ws, _, err := d.DialContext(ctx, url, http.Header{})
+	if err != nil {
+		return nil, err
+	}
+	return &cdpConn{ws: ws, next: 1, target: target}, nil
+}
+
 // evaluate waits for the result until timeout, or until ctx ends: a
 // cancelled caller closes the connection to stop the read at once, since
 // Close is the one call that may run alongside a read.
 func (c *cdpConn) evaluate(ctx context.Context, expr string, timeout time.Duration) (any, error) {
+	result, err := c.command(ctx, "Runtime.evaluate", map[string]any{
+		"expression":    expr,
+		"awaitPromise":  true,
+		"returnByValue": true,
+	}, timeout)
+	if err != nil {
+		return nil, err
+	}
+	res, _ := result["result"].(map[string]any)
+	return res["value"], nil
+}
+
+func (c *cdpConn) command(ctx context.Context, method string, params map[string]any, timeout time.Duration) (map[string]any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -121,15 +159,7 @@ func (c *cdpConn) evaluate(ctx context.Context, expr string, timeout time.Durati
 	c.next++
 	c.mu.Unlock()
 
-	req := map[string]any{
-		"id":     id,
-		"method": "Runtime.evaluate",
-		"params": map[string]any{
-			"expression":    expr,
-			"awaitPromise":  true,
-			"returnByValue": true,
-		},
-	}
+	req := map[string]any{"id": id, "method": method, "params": params}
 	c.mu.Lock()
 	err := c.ws.WriteJSON(req)
 	c.mu.Unlock()
@@ -165,6 +195,10 @@ func (c *cdpConn) evaluate(ctx context.Context, expr string, timeout time.Durati
 		if int(msgID) != id {
 			continue
 		}
+		if failure, _ := msg["error"].(map[string]any); failure != nil {
+			text, _ := failure["message"].(string)
+			return nil, fmt.Errorf("%s: %s", method, text)
+		}
 		result, _ := msg["result"].(map[string]any)
 		if details, _ := result["exceptionDetails"].(map[string]any); details != nil {
 			text, _ := details["text"].(string)
@@ -180,7 +214,7 @@ func (c *cdpConn) evaluate(ctx context.Context, expr string, timeout time.Durati
 			desc, _ := res["description"].(string)
 			return nil, fmt.Errorf("eval error: %s", desc)
 		}
-		return res["value"], nil
+		return result, nil
 	}
 	return nil, fmt.Errorf("timeout waiting for eval response: %w", os.ErrDeadlineExceeded)
 }

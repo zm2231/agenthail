@@ -492,7 +492,7 @@ func TestAgenthailsOwnNoticeThatFailsAsksNobody(t *testing.T) {
 			if err := r.RecordLimitStop(surface.Session{ID: "target"}, "/roots/work", surface.LimitStop{TurnID: "u1", RefusedAt: now.Add(-time.Hour), ResetsAt: now.Add(-time.Minute)}); err != nil {
 				t.Fatal(err)
 			}
-			released, err := r.ReleaseLimitStop("target", "u1", []LimitResumeState{LimitResumeWaiting}, surface.LimitResumeNotice(), "limit-resume:target:u1", now)
+			released, err := r.ReleaseLimitStop("target", "u1", surface.LimitResumeNotice(), "limit-resume:target:u1", now)
 			if err != nil || !released {
 				t.Fatalf("released=%v err=%v", released, err)
 			}
@@ -518,7 +518,7 @@ func TestTheSweepClosesAsksAboutNoticesAndHandsAnAgentsAskBackFromThePerson(t *t
 	if err := r.RecordLimitStop(surface.Session{ID: "target"}, "/roots/work", surface.LimitStop{TurnID: "u1", RefusedAt: now.Add(-time.Hour), ResetsAt: now.Add(-time.Minute)}); err != nil {
 		t.Fatal(err)
 	}
-	if released, err := r.ReleaseLimitStop("target", "u1", []LimitResumeState{LimitResumeWaiting}, surface.LimitResumeNotice(), "limit-resume:target:u1", now); err != nil || !released {
+	if released, err := r.ReleaseLimitStop("target", "u1", surface.LimitResumeNotice(), "limit-resume:target:u1", now); err != nil || !released {
 		t.Fatalf("released=%v err=%v", released, err)
 	}
 	rows, err := r.ListQueue(false, nil)

@@ -326,6 +326,7 @@ pub fn fresh(s: &mut App, key: &WorkKey, started: std::time::Instant, read: Resu
             if !s.ov.live.take_item(key, project.as_deref(), started, work) && !loaded(s, key) {
                 read_back(s, key);
             }
+            crate::kept::save(s);
         }
         Err(_) => {
             if let Some(project) = s.ov.d.work.get(key).filter(|_| loaded(s, key)).map(|w| w.project.clone()) {
@@ -390,13 +391,10 @@ pub fn follow(s: &mut App, before: &HashMap<String, HashSet<String>>) {
         search.rekey(&moved);
     }
     feed::worksearch::retire(&mut st.retired, &moved);
-    for screen in &mut s.ov.back {
-        if let Screen::Work(key) = screen
-            && let Some(now) = rekey(key)
-        {
-            *key = now;
-        }
-    }
+    s.ov.history.map(|place| match place {
+        crate::over::nav::Place::Work(key) => rekey(key).map(crate::over::nav::Place::Work),
+        _ => None,
+    });
     s.ov.world_changed();
     if let Screen::Work(key) = &s.screen
         && let Some(now) = rekey(key)

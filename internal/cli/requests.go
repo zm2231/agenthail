@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -68,6 +69,9 @@ func (a *App) cmdAnswer(args []string) error {
 		return err
 	}
 	if requestID := flagVal(args, "--request"); strings.HasPrefix(requestID, turnWaitRequestPrefix) {
+		if reply == "snooze" {
+			return a.snoozeWait(ctx, positional[0], requestID, flagVal(args, "--minutes"), flagVal(args, "--until"), hasFlag(args, "--json"))
+		}
 		return a.passOnWait(ctx, positional[0], requestID, reply, flagVal(args, "--reason"), hasFlag(args, "--json"))
 	}
 	state, label, err := a.requestState(ctx, positional[0])
@@ -172,6 +176,13 @@ func (a *App) requestState(ctx context.Context, target string) (surface.RequestS
 	return a.daemonRequests(ctx, sess.ID, label)
 }
 
+func (a *App) requestCaller(ctx context.Context) (string, error) {
+	if !a.agentEnvironment() {
+		return "", nil
+	}
+	return a.agentCaller(ctx)
+}
+
 var errRequestsNeedDaemon = errors.New("open requests are held by the Agenthail daemon, which is not running; start it with agenthail daemon start")
 
 func (a *App) permissionModeState(ctx context.Context, target string) (surface.RequestState, error) {
@@ -195,24 +206,37 @@ func (a *App) daemonRequests(ctx context.Context, sessionID, label string) (surf
 	if err != nil {
 		return surface.RequestState{}, "", err
 	}
+	caller, err := a.requestCaller(ctx)
+	if err != nil {
+		return surface.RequestState{}, "", err
+	}
+	query := url.Values{"sessionId": {sessionID}}
+	if caller != "" {
+		query.Set("reader", caller)
+	}
 	var state surface.RequestState
-	if err := client.getJSON(ctx, "/api/v1/requests", url.Values{"sessionId": []string{sessionID}}, &state); err != nil {
+	if err := client.getJSON(ctx, "/api/v1/requests", query, &state); err != nil {
 		return surface.RequestState{}, "", fmt.Errorf("read requests of %s: %w", label, err)
 	}
 	return state, label, nil
 }
 
 func (a *App) respond(ctx context.Context, target, requestID string, decision surface.Response) (string, error) {
-	sess, surf, remote, err := a.resolveAnyTarget(ctx, target)
+	return a.respondWith(ctx, target, requestID, decision, nil)
+}
+
+func (a *App) respondWith(ctx context.Context, target, requestID string, decision surface.Response, extra map[string]any) (string, error) {
+	sess, _, remote, err := a.resolveAnyTarget(ctx, target)
 	if err != nil {
 		return "", err
 	}
 	payload := map[string]any{"action": "respond", "requestId": requestID, "decision": decision}
-	if a.agentEnvironment() {
-		caller, err := a.sourceSessionID(ctx, "")
-		if err != nil {
-			return "", err
-		}
+	maps.Copy(payload, extra)
+	caller, err := a.requestCaller(ctx)
+	if err != nil {
+		return "", err
+	}
+	if caller != "" {
 		payload["sourceSessionId"] = caller
 	}
 	if remote != nil {
@@ -230,9 +254,6 @@ func (a *App) respond(ctx context.Context, target, requestID string, decision su
 			return "", fmt.Errorf("decode answer for %s: %w", remote.Label(), err)
 		}
 		return result.Outcome, nil
-	}
-	if err := a.ensureLiveTarget(ctx, sess, surf); err != nil {
-		return "", err
 	}
 	if !a.daemonIsRunning() {
 		return "", errRequestsNeedDaemon
@@ -286,10 +307,15 @@ func pickRequest(requests []surface.Request, id string) (surface.Request, error)
 // tells the session why. A question takes deny, or its answer: a number picks
 // that option, other text is the answer itself, and --answers answers several
 // questions at once. An MCP server's request takes deny, or allow with
-// --answers holding its form's field values.
+// --answers holding its form's field values. An ask Agenthail raised takes
+// an option by number or label, escalate from the agent it is routed to, or,
+// unless it takes only its options, the answer itself.
 func requestDecision(request surface.Request, reply, answers, reason string) (surface.Response, error) {
-	if request.Kind == surface.WaitingInput {
+	switch request.Kind {
+	case surface.WaitingInput:
 		return inputDecision(request, reply, answers)
+	case surface.WaitingAsk:
+		return askDecision(request, reply, answers, reason)
 	}
 	choose := func(id string) (surface.Response, error) { return surface.Response{Choices: []string{id}}, nil }
 	switch reply {
@@ -343,6 +369,49 @@ func requestDecision(request surface.Request, reply, answers, reason string) (su
 	return response, nil
 }
 
+func askDecision(request surface.Request, reply, answers, reason string) (surface.Response, error) {
+	request = request.WithOptionIDs()
+	if request.OptionsOnly && (answers != "" || reason != "") {
+		return surface.Response{}, fmt.Errorf("request %s takes only one of its options: %s", request.ID, optionList(request))
+	}
+	response := surface.Response{Answers: map[string]string{}, Message: reason}
+	if answers != "" {
+		if err := json.Unmarshal([]byte(answers), &response.Answers); err != nil {
+			return surface.Response{}, fmt.Errorf("--answers must be a JSON object of question to answer: %w", err)
+		}
+	}
+	if reply == "" {
+		return response, nil
+	}
+	if len(request.Questions) != 1 {
+		return surface.Response{}, fmt.Errorf("request %s asks %d questions: answer them with --answers", request.ID, len(request.Questions))
+	}
+	question := request.Questions[0]
+	for index, option := range question.Options {
+		if reply == strconv.Itoa(index+1) || strings.EqualFold(reply, option.Label) || reply == option.ID {
+			return surface.Response{Choices: []string{option.ID}, Message: reason}, nil
+		}
+	}
+	if reply == "escalate" {
+		return surface.Response{Choices: []string{reply}}, nil
+	}
+	if request.OptionsOnly {
+		return surface.Response{}, fmt.Errorf("request %s takes one of its options: %s", request.ID, optionList(request))
+	}
+	response.Answers[question.Question] = reply
+	return response, nil
+}
+
+func optionList(request surface.Request) string {
+	var options []string
+	for _, question := range request.Questions {
+		for index, option := range question.Options {
+			options = append(options, fmt.Sprintf("%d. %s", index+1, option.Label))
+		}
+	}
+	return strings.Join(options, ", ")
+}
+
 func inputDecision(request surface.Request, reply, answers string) (surface.Response, error) {
 	switch {
 	case reply == "deny":
@@ -381,6 +450,10 @@ func printRequest(request surface.Request) {
 			fmt.Printf("    %d. %s  %s\n", i+1, option.Label, option.Description)
 		}
 	}
+	if request.Kind == surface.WaitingAsk {
+		fmt.Printf("  answer: %s\n", askChoices(request))
+		return
+	}
 	if request.Kind != surface.WaitingQuestion {
 		choices := []string{"allow"}
 		if request.AlwaysAllow {
@@ -395,6 +468,18 @@ func printRequest(request surface.Request) {
 		}
 		fmt.Printf("  answer: %s\n", strings.Join(choices, ", "))
 	}
+}
+
+func askChoices(request surface.Request) string {
+	switch {
+	case len(request.Questions) != 1:
+		return "--answers with each question's answer"
+	case len(request.Questions[0].Options) == 0:
+		return "your answer"
+	case request.OptionsOnly:
+		return "an option's number"
+	}
+	return "an option's number, or your own answer"
 }
 
 func printInputRequest(id string, e surface.Elicitation) {
@@ -447,9 +532,38 @@ const turnWaitRequestPrefix = "turn:"
 // answer of its own, since the worker reads the answer as a message.
 func (a *App) passOnWait(ctx context.Context, target, requestID, reply, reason string, asJSON bool) error {
 	if reply != "escalate" || strings.TrimSpace(reason) == "" {
-		return fmt.Errorf(`a wait is answered with agenthail send %s "<answer>"; pass it to the person with agenthail answer %s escalate --request %s --reason "<why the person must decide>"`, target, target, requestID)
+		return fmt.Errorf(`a wait is answered with agenthail send %s "<answer>"; hold its reminders with agenthail answer %s snooze --request %s [--minutes N | --until <kind>:<target>]; pass it to the person with agenthail answer %s escalate --request %s --reason "<why the person must decide>"`, target, target, requestID, target, requestID)
 	}
 	outcome, err := a.respond(ctx, target, requestID, surface.Response{Choices: []string{"escalate"}, Message: reason})
+	if err != nil {
+		return err
+	}
+	if asJSON {
+		return emit(map[string]string{"requestId": requestID, "outcome": outcome})
+	}
+	fmt.Printf("%s %s for %s\n", requestID, outcome, target)
+	return nil
+}
+
+// snoozeWait holds a worker's wait's reminders for --minutes, until an event --until names as kind:target (pr:123,
+// release:owner/name, task:7, condition:forge free), or for an hour when neither is given.
+func (a *App) snoozeWait(ctx context.Context, target, requestID, minutes, until string, asJSON bool) error {
+	snooze := map[string]any{}
+	if minutes != "" {
+		count, err := strconv.Atoi(minutes)
+		if err != nil {
+			return fmt.Errorf("--minutes takes a whole number of minutes, not %q", minutes)
+		}
+		snooze["minutes"] = count
+	}
+	if until != "" {
+		kind, event, found := strings.Cut(until, ":")
+		if !found || strings.TrimSpace(kind) == "" {
+			return fmt.Errorf(`--until takes kind:target, such as pr:123 or condition:"forge free", not %q`, until)
+		}
+		snooze["until"] = map[string]any{"kind": strings.TrimSpace(kind), "target": strings.TrimSpace(event)}
+	}
+	outcome, err := a.respondWith(ctx, target, requestID, surface.Response{Choices: []string{"snooze"}}, map[string]any{"waitSnooze": snooze})
 	if err != nil {
 		return err
 	}

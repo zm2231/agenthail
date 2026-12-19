@@ -2,6 +2,7 @@ pub mod action;
 pub mod activity;
 pub mod attach;
 pub mod background;
+pub mod basis;
 pub mod blocks;
 pub mod brief;
 pub mod question;
@@ -45,18 +46,23 @@ pub mod link;
 pub mod listing;
 pub mod look;
 pub mod menu;
+pub mod models;
 pub mod notice;
 pub mod moves;
+pub mod views;
 pub mod native_queue;
+pub mod nav;
 pub mod notify;
 #[cfg(test)]
 mod mock;
 pub mod queue;
+pub mod pool_signin;
 pub mod prefer;
 pub mod paste;
 pub mod prefs;
 pub mod project_message;
 pub mod projects;
+pub mod shelf;
 pub mod source;
 pub mod store;
 pub mod subagents;
@@ -76,8 +82,12 @@ pub use blocks::{Block, Kind};
 pub use item::Item;
 pub use store::Transcript;
 
+pub fn daemon_base() -> String {
+    std::env::var("AGENTHAIL_API_URL").unwrap_or_else(|_| "http://127.0.0.1:7412".into()).trim_end_matches('/').to_string()
+}
+
 pub fn daemon() -> anyhow::Result<(String, String)> {
-    let base = std::env::var("AGENTHAIL_API_URL").unwrap_or_else(|_| "http://127.0.0.1:7412".into());
+    let base = daemon_base();
     let token = match std::env::var("AGENTHAIL_API_TOKEN") {
         Ok(token) => token,
         Err(_) => {

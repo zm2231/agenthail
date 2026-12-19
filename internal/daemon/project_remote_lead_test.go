@@ -47,7 +47,7 @@ func leadNames(project *dashboardProject) string {
 func TestAnAddedProjectKeepsItsLeadAndSettingsWhenItsFolderGainsChangesAndLosesARemote(t *testing.T) {
 	d, r, _, repo := projectsFixture(t)
 	id := addedWithLead(t, d, repo)
-	if _, err := r.SetProjectSetting(id, registry.ProjectSettingMCP, registry.ProjectMCPOff); err != nil {
+	if _, err := r.SetProjectSetting(id, registry.ProjectSettingMCP, registry.ProjectMCPOff, ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := leadNames(listedProject(t, d, id)); got != "captain" {
@@ -109,7 +109,7 @@ func TestAFolderWhoseRepositoryHasItsOwnLeadKeepsItsProjectAndSaysWhy(t *testing
 	if _, err := r.ClearCoordinator(id, "test", time.Time{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.SetProjectSetting(id, registry.ProjectSettingMCP, registry.ProjectMCPOff); err != nil {
+	if _, err := r.SetProjectSetting(id, registry.ProjectSettingMCP, registry.ProjectMCPOff, ""); err != nil {
 		t.Fatal(err)
 	}
 	refreshRemotes(t, d, r)

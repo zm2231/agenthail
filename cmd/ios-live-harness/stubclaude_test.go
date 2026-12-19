@@ -5,12 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -81,7 +79,7 @@ func TestAPromptRaisedInATurnHoldsAtTheHostUntilItIsAnswered(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(host.home, ".agenthail", "dashboard.token"), []byte("host-token\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	listener, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(host.port))
+	listener, err := host.takeListener()
 	if err != nil {
 		t.Fatal(err)
 	}

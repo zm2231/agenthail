@@ -28,6 +28,21 @@ final class AskCardUITests: XCTestCase {
         attach(app, "dark after accept")
     }
 
+    func testDismissClosesAnAskWithoutAnswering() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--preview-session", "--preview-ask", "--preview-theme", "dark"]
+        app.launch()
+        let heading = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "@builder asks: Ready to ship")).firstMatch
+        XCTAssertTrue(heading.waitForExistence(timeout: 10), "the open ask shows")
+        let dismiss = app.buttons["request-dismiss"]
+        XCTAssertTrue(dismiss.waitForExistence(timeout: 5), "the ask offers Dismiss")
+        attach(app, "dark ask with dismiss")
+        dismiss.tap()
+        XCTAssertTrue(heading.waitForNonExistence(timeout: 10), "dismissing closes the ask")
+        XCTAssertFalse(app.descendants(matching: .any)["request-failure"].exists, "the daemon got the ask's dismissal")
+        attach(app, "dark after dismiss")
+    }
+
     func testANewerAskShowsWithoutAnsweringTheOlderOne() {
         let app = XCUIApplication()
         app.launchArguments = ["--preview-session", "--preview-ask", "--preview-two-asks", "--preview-theme", "light"]

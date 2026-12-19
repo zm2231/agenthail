@@ -126,7 +126,7 @@ func (s *Service) subscribe(ctx context.Context, f *follower) (sessionstream.Sub
 		s.unlock()
 		return subscription, false
 	}
-	s.state.State.Message = "Voice cannot follow " + f.target.Name + ": " + err.Error()
+	s.state.State.fail("Voice cannot follow " + f.target.Name + ": " + err.Error())
 	s.appendEvent(Event{Method: "voice/target/follow-failed", Params: map[string]any{"targetId": f.target.ID, "error": err.Error()}})
 	_ = s.commit()
 	return subscription, false
@@ -189,7 +189,7 @@ func (s *Service) refollow(f *follower, reason string) {
 		}
 		s.replies = replies
 	}
-	s.state.State.Message = "The session's journal failed and voice is following it again: " + reason
+	s.state.State.fail("The session's journal failed and voice is following it again: " + reason)
 	s.appendEvent(Event{Method: "voice/target/refollowed", Params: map[string]any{"targetId": f.target.ID, "error": reason}})
 	_ = s.commit()
 }

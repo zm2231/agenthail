@@ -51,6 +51,7 @@ enum ProjectListing {
         var leadOrder: [String] = []
         var linked: [ProjectState.Ref] = []
         var settings: [String: String] = [:]
+        var accounts: [String: [String: ProjectAccountPin]] = [:]
 
         init(state: ProjectState, primary: String) {
             self.state = state
@@ -60,6 +61,7 @@ enum ProjectListing {
         mutating func add(_ project: ProjectState, from server: String) {
             if !servers.contains(server) { servers.append(server) }
             if let mcp = project.mcp { settings[server] = mcp }
+            if let pins = project.accounts { accounts[server] = pins }
             let addsName = project.checkouts.contains { $0.added == true && $0.host.state == "local" }
             if !named && addsName {
                 named = true
@@ -113,8 +115,9 @@ enum ProjectListing {
             let archived = merged.isEmpty ? state.archived : merged.allSatisfy { $0.archived == true }
             let shared = ProjectKey.names(state.id)
             let mcp = shared ? settings[primary] ?? servers.lazy.compactMap { settings[$0] }.first : settings[HostCatalog.owner(of: state.id) ?? primary]
+            let pins = shared ? accounts[primary] ?? servers.lazy.compactMap { accounts[$0] }.first : accounts[HostCatalog.owner(of: state.id) ?? primary]
             let project = ProjectState(id: state.id, displayName: state.displayName, checkouts: merged, coordinators: mergedLeads,
-                                       archived: archived, activity: state.activity, linked: linked.isEmpty ? state.linked : linked, mcp: mcp)
+                                       archived: archived, activity: state.activity, linked: linked.isEmpty ? state.linked : linked, mcp: mcp, accounts: pins)
             return ListedProject(state: project, hostID: primary, servers: servers)
         }
     }

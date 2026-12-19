@@ -46,7 +46,7 @@ func TestUIAPIChangeTakesEffectOnTheAskingDevice(t *testing.T) {
 		t.Fatalf("reset: texture %v change %+v text %q", view.Values["texture"], view.Change, view.Text)
 	}
 
-	if code := api.do(http.MethodPost, "/api/v1/ui?class=mac&device=studio", `{"action":"undo"}`, &view); code != http.StatusOK {
+	if code := api.do(http.MethodPost, "/api/v1/ui?class=mac&device=studio", `{"action":"undo","rev":"`+view.Change.Rev+`"}`, &view); code != http.StatusOK {
 		t.Fatalf("undo status=%d", code)
 	}
 	if !strings.Contains(view.Text, "texture@mac = none") || !strings.Contains(view.Text, "glass.blur@device:studio = 30") {

@@ -56,20 +56,51 @@ func (a *App) sourceSessionID(ctx context.Context, selector string) (string, err
 		if store := a.registry(); store != nil {
 			registryPath = store.Path()
 		}
-		return "", fmt.Errorf("resolve sender: %s=%s is not a session of the Agenthail whose registry is %s; pass --from with one of its sessions, or unset %s to act as %s, which has no reply address: %w", envSet[0], os.Getenv(envSet[0]), registryPath, strings.Join(envSet, " "), surface.CLISessionID, err)
+		return "", fmt.Errorf("resolve sender: %s=%s is not a session of the Agenthail whose registry is %s; pass --from with one of its sessions: %w", envSet[0], os.Getenv(envSet[0]), registryPath, err)
 	}
 	if err != nil {
-		return "", fmt.Errorf("resolve sender (use --from surface:session, or leave --from off to act as %s): %w", surface.CLISessionID, err)
+		return "", fmt.Errorf("resolve sender (use --from surface:session, or leave --from off): %w", err)
 	}
 	return session.ID, nil
 }
 
-func (a *App) callerOrCLI(ctx context.Context, selector string) (string, error) {
+// sender is who a command's message or record is from: a session, the
+// person, or the Agenthail CLI when an agent the CLI cannot name runs it.
+type sender struct {
+	session string
+	person  bool
+}
+
+func (a *App) sender(ctx context.Context, selector string) (sender, error) {
 	id, err := a.sourceSessionID(ctx, selector)
-	if err == nil && id == "" {
-		id = surface.CLISessionID
+	if err != nil || id != "" {
+		return sender{session: id}, err
 	}
-	return id, err
+	return sender{person: !surface.InsideAgentSession(os.Getenv)}, nil
+}
+
+func (s sender) author() surface.Author {
+	if s.person {
+		return surface.AuthorPerson
+	}
+	return ""
+}
+
+func (s sender) id() string {
+	return surface.SendOptions{SourceSessionID: s.session, Author: s.author()}.Sender()
+}
+
+func (s sender) mark(payload map[string]any) {
+	if s.session != "" {
+		payload["sourceSessionId"] = s.session
+	} else if s.person {
+		payload["author"] = string(surface.AuthorPerson)
+	}
+}
+
+func (a *App) callerID(ctx context.Context, selector string) (string, error) {
+	caller, err := a.sender(ctx, selector)
+	return caller.id(), err
 }
 
 // identity rm keeps the identity's session row, so its name and id still resolve.

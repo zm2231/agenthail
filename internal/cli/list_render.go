@@ -91,7 +91,7 @@ func renderDisplayDetail(display daemonapi.SessionDisplay) (string, error) {
 	for _, instant := range []struct {
 		label string
 		at    *time.Time
-	}{{"Resets", display.ResetsAt}, {"Resumes", display.ResumesAt}, {"Quiet since", display.QuietSince}, {"Tool started", display.ToolStartedAt}} {
+	}{{"Resets", display.ResetsAt}, {"Quiet since", display.QuietSince}, {"Tool started", display.ToolStartedAt}} {
 		if instant.at != nil {
 			formatted, err := localDisplayTime(*instant.at)
 			if err != nil {

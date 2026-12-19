@@ -6,7 +6,8 @@ use crate::mock::{daemon, replies};
 fn state(value: Value) -> State {
     let mut value = value;
     value["protocol"] = json!(1);
-    serde_json::from_value(value).unwrap()
+    let events = serde_json::from_value(value["events"].take()).unwrap_or_default();
+    State { events, ..serde_json::from_value(value).unwrap() }
 }
 
 fn jobs(effects: &[Effect]) -> Vec<Job> {
@@ -77,6 +78,41 @@ fn transcript_lines_join_deltas_and_take_the_final_text() {
     assert_eq!((lines[0].role, lines[0].text.as_str(), lines[0].open), (Role::You, "What is running?", false));
     assert_eq!((lines[1].role, lines[1].text.as_str(), lines[1].open), (Role::Agent, "Two builds", true));
     assert_eq!(s.talk(), Talk::Speaking);
+}
+
+#[test]
+fn a_kept_utterance_is_marked_until_the_person_sends_it_on() {
+    let events = json!([
+        {"sequence": 1, "method": "thread/realtime/transcript/delta", "params": {"role": "user", "delta": "Perfect"}},
+        {"sequence": 2, "method": "thread/realtime/transcript/done", "params": {"role": "user", "text": "Perfect, thank you."}},
+        {"sequence": 3, "method": "thread/realtime/transcript/done", "params": {"role": "assistant", "text": "You're welcome."}},
+        {"sequence": 4, "method": "thread/realtime/transcript/done", "params": {"role": "user", "text": "Run the tests again."}},
+        {"sequence": 5, "method": "voice/utterance/kept", "params": {"messageId": "voice-transcript:2", "targetId": "builder", "text": "Perfect, thank you."}},
+        {"sequence": 6, "method": "voice/delegation/dispatched", "params": {"messageId": "voice-transcript:4", "targetId": "builder"}},
+    ]);
+    let s = state(json!({"phase": "connected", "events": events}));
+    let kept: Vec<_> = s.lines().into_iter().map(|l| l.kept).collect();
+    let held = KeptLine { message: "voice-transcript:2".into(), target: "builder".into() };
+    assert_eq!(kept, vec![Some(held.clone()), None, None]);
+
+    let mut call = ready();
+    let id = started(&mut call, 0.0);
+    call.peer("connection", "connected", 1.0);
+    let connected = only_job(&call.peer("channel", "open", 1.0));
+    call.reply(connected, Ok(state(json!({"phase": "connected", "attemptId": id, "target": {"id": "builder"}, "events": events}))), 1.0);
+    call.state = Some(state(json!({"phase": "connected", "attemptId": id, "target": {"id": "reviewer"}, "events": events})));
+    assert!(!call.can_send_kept(&held), "a line kept for one session is not sent on to the one the call moved to");
+    assert!(call.send_kept(&held).is_empty());
+    call.state = Some(state(json!({"phase": "connected", "attemptId": id, "target": {"id": "builder"}, "events": events})));
+    assert!(call.can_send_kept(&held));
+    let send = only_job(&call.send_kept(&held));
+    let action = send.action.clone().unwrap();
+    assert_eq!((named(&send), action.message_id.as_deref(), action.attempt_id.as_deref()), ("send-kept", Some("voice-transcript:2"), Some(id.as_str())));
+    assert!(call.send_kept(&held).is_empty(), "one action at a time");
+    let mut sent = events.as_array().unwrap().clone();
+    sent.push(json!({"sequence": 7, "method": "voice/delegation/dispatched", "params": {"messageId": "voice-transcript:2", "targetId": "builder"}}));
+    call.reply(send, Ok(state(json!({"phase": "connected", "attemptId": id, "target": {"id": "builder"}, "events": sent}))), 2.0);
+    assert!(call.state.as_ref().unwrap().lines().iter().all(|l| l.kept.is_none()));
 }
 
 #[test]
@@ -305,8 +341,8 @@ fn typing_transfer_and_new_conversation_need_the_right_phase() {
 #[test]
 fn the_client_reads_state_posts_actions_and_reports_refusals() {
     let (client, rx) = daemon(replies(&[
-        (200, r#"{"protocol":1,"phase":"ready","events":[],"truncated":false,"occupied":false}"#),
-        (200, r#"{"protocol":1,"phase":"negotiating","attemptId":"a1","sdp":"v=0","events":[],"truncated":false,"occupied":false}"#),
+        (200, r#"{"protocol":1,"phase":"ready","logSeq":0,"occupied":false}"#),
+        (200, r#"{"protocol":1,"phase":"negotiating","attemptId":"a1","sdp":"v=0","logSeq":0,"occupied":false}"#),
         (409, r#"{"error":{"code":"voice_blocked","message":"end the current audio call before selecting a different voice target"},"state":{"protocol":1,"phase":"connected"}}"#),
         (200, r#"{"protocol":2,"phase":"ready"}"#),
     ]));
@@ -501,10 +537,11 @@ fn a_brief_shows_only_for_the_session_it_was_made_for() {
     let matching = state(json!({
         "phase": "ready",
         "target": {"id": "s-builder", "name": "Builder"},
+        "targetLabel": "@builder",
         "brief": {"sessionId": "s-builder", "asOf": "2026-11-26T11:55:00Z", "exchanges": 3}
     }));
     let (brief, target) = matching.shown_brief().unwrap();
-    assert_eq!((brief.exchanges, target.name.as_str()), (3, "Builder"));
+    assert_eq!((brief.exchanges, Call::new("").shown(&target)), (3, "@builder".to_string()));
 }
 
 #[test]
@@ -1136,7 +1173,7 @@ fn world() -> crate::derive::World {
         "projects": [{"id": "p", "displayName": "Shop", "coordinators": [{"name": "lead", "sessionId": "lead-1", "surface": "claude"}]}],
         "sessions": [
             session("lead-1", json!({"surface": "claude", "alias": "lead", "lastActive": "2026-11-24T10:00:00Z"})),
-            session("builder", json!({"alias": "builder", "lastActive": "2026-11-24T11:30:00Z", "status": "busy", "display": {"kind": "working", "label": "Working"}})),
+            session("builder", json!({"alias": "builder", "lastActive": "2026-11-24T11:30:00Z", "status": "busy", "display": {"kind": "working", "label": "Working"}, "activity": {"turnStartedAt": "2026-11-24T11:28:00Z"}})),
             session("tester", json!({"lastActive": "2026-11-24T11:20:00Z"})),
             session("away", json!({"host": {"id": "h2", "name": "Studio", "state": "connected"}})),
             session("notes", json!({"surface": "notion"})),
@@ -1159,7 +1196,7 @@ fn transfer_picks_list_project_leads_then_local_writable_sessions() {
     assert_eq!(picks[1].status, "Working · Shop");
     let w = world();
     let builder = w.session("builder").unwrap();
-    let need = crate::derive::Need { kind: crate::derive::NeedKind::Question, group: crate::derive::Group::Waiting, project: "Shop".into(), project_key: builder.project_key(), title: "Pick one".into(), who: "builder".into(), at: String::new(), target: crate::derive::Target::Session("builder".into()), label: None };
+    let need = crate::derive::Need { kind: crate::derive::NeedKind::Question, group: crate::derive::Group::Waiting, project: "Shop".into(), project_key: builder.project_key(), title: "Pick one".into(), who: "builder".into(), at: String::new(), target: crate::derive::Target::Session("builder".into()), host: String::new(), label: None, questions: 0 };
     assert_eq!(w.voice_picks(std::slice::from_ref(&need))[1].status, "Needs you · Shop", "a working session the inbox lists as needing you");
     let shown = w.voice_activity("builder", &[need]).unwrap();
     assert!(shown.busy && shown.state.as_deref() == Some("Needs you"), "it can still be interrupted");
@@ -1319,7 +1356,7 @@ fn a_text_reply_without_acceptance_keeps_the_words_unsettled() {
 fn operator_activity_prefers_newer_words_over_an_earlier_headline() {
     let raw = json!({
         "updatedAt": "2026-11-24T12:00:00Z",
-        "sessions": [{"id": "op", "name": "op", "surface": "codex", "status": "busy", "display": {"kind": "working", "label": "Working"},
+        "sessions": [{"id": "op", "name": "op", "surface": "codex", "status": "busy", "display": {"kind": "working", "label": "Working"}, "activity": {"turnStartedAt": "2026-11-24T11:00:00Z"},
             "turnCompletion": {"headline": "Shipped the cart fix", "at": "2026-11-24T10:00:00Z"}}],
         "transcripts": {"op": [{"id": "m1", "kind": "message", "role": "assistant", "text": "Asking the builder to rerun checkout. More soon.", "timestamp": "2026-11-24T11:59:00Z"}]}
     });
@@ -1328,15 +1365,35 @@ fn operator_activity_prefers_newer_words_over_an_earlier_headline() {
 }
 
 #[test]
-fn operator_activity_shows_a_headline_newer_than_the_last_words() {
+fn a_finished_turn_shows_no_words_the_call_already_said() {
     let raw = json!({
         "updatedAt": "2026-11-24T12:00:00Z",
-        "sessions": [{"id": "op", "name": "op", "surface": "codex", "display": {"kind": "idle", "label": "Idle"},
+        "sessions": [{"id": "op", "name": "op", "surface": "codex", "display": {"kind": "idle", "label": "Idle"}, "activity": {"turnStartedAt": "2026-11-24T11:58:00Z"},
             "turnCompletion": {"headline": "Shipped the cart fix", "at": "2026-11-24T11:59:00Z"}}],
-        "transcripts": {"op": [{"id": "m1", "kind": "message", "role": "assistant", "text": "Asking the builder to rerun checkout.", "timestamp": "2026-11-24T10:00:00Z"}]}
+        "transcripts": {"op": [{"id": "m1", "kind": "message", "role": "assistant", "text": "Handoff received.", "timestamp": "2026-11-24T11:59:00Z"}]}
     });
     let w = crate::derive::World::from_json(&raw.to_string()).unwrap();
-    assert_eq!(w.voice_activity("op", &[]).unwrap().latest.as_deref(), Some("Shipped the cart fix"));
+    let done = w.voice_activity("op", &[]).unwrap();
+    assert_eq!((done.busy, done.state, done.latest), (false, None, None), "the reply and headline are not repeated under the line");
+}
+
+#[test]
+fn a_new_turn_never_shows_the_last_turns_reply() {
+    let raw = |started: &str| json!({
+        "updatedAt": "2026-11-24T12:00:00Z",
+        "sessions": [{"id": "op", "name": "op", "surface": "codex", "status": "busy", "display": {"kind": "working", "label": "Working"}, "activity": {"turnStartedAt": started},
+            "turnCompletion": {"headline": "Shipped the cart fix", "at": "2026-11-24T11:57:00Z"}}],
+        "transcripts": {"op": [{"id": "m1", "kind": "message", "role": "assistant", "text": "That's okay, nothing critical.", "timestamp": "2026-11-24T11:58:00Z"}]}
+    });
+    let w = crate::derive::World::from_json(&raw("2026-11-24T11:59:00Z").to_string()).unwrap();
+    let working = w.voice_activity("op", &[]).unwrap();
+    assert_eq!((working.busy, working.state.as_deref(), working.latest), (true, Some("Working"), None), "the previous turn's reply and headline stay out");
+    let w = crate::derive::World::from_json(&raw("2026-11-24T11:57:30Z").to_string()).unwrap();
+    assert_eq!(w.voice_activity("op", &[]).unwrap().latest.as_deref(), Some("That's okay, nothing critical"), "words from this turn show");
+    let mut unknown = raw("2026-11-24T11:57:30Z");
+    unknown["sessions"][0].as_object_mut().unwrap().remove("activity");
+    let w = crate::derive::World::from_json(&unknown.to_string()).unwrap();
+    assert_eq!(w.voice_activity("op", &[]).unwrap().latest, None, "without a turn start nothing can be shown as this turn's");
 }
 
 #[test]
@@ -1383,9 +1440,11 @@ fn a_refresh_sent_before_a_transfer_lands_does_not_bring_the_old_route_back() {
     call.reply(first, Err("timed out".into()), 1.0);
     let stale = refresh(&call.tick(5.0));
     let moved = only_job(&call.transfer("builder"));
-    call.reply(moved, Ok(state(json!({"phase": "connected", "attemptId": attempt, "target": {"id": "builder"}}))), 5.0);
-    call.reply(stale, Ok(state(json!({"phase": "connected", "attemptId": attempt}))), 6.0);
-    assert_eq!(call.state.as_ref().and_then(|s| s.target.as_ref()).map(|t| t.id.as_str()), Some("builder"));
+    call.reply(moved, Ok(state(json!({"phase": "connected", "attemptId": attempt, "target": {"id": "builder"}, "targetLabel": "@builder", "message": "Voice transferred to @builder.", "messageLevel": "info"}))), 5.0);
+    call.reply(stale, Ok(state(json!({"phase": "connected", "attemptId": attempt, "message": "Selected target is unavailable", "messageLevel": "error"}))), 6.0);
+    assert_eq!(call.route_name().as_deref(), Some("@builder"));
+    let held = call.state.as_ref().unwrap();
+    assert_eq!((held.message.as_deref(), held.message_level.as_deref()), (Some("Voice transferred to @builder."), Some("info")), "the stale read's message goes with its route");
     assert_ne!(message_id(&typed(&mut call, "rerun the tests")), a);
     let fresh = refresh(&call.tick(10.0));
     call.reply(fresh, Ok(state(json!({"phase": "connected", "attemptId": attempt}))), 10.0);
@@ -1422,3 +1481,372 @@ fn a_call_is_woken_at_each_deadline_its_tick_acts_on_and_not_before() {
     assert!(acted >= 5, "refreshes and heartbeats each came due: {acted}");
 }
 
+
+fn said(seq: i64, role: &str, text: &str) -> Value {
+    json!({"sequence": seq, "method": "thread/realtime/transcript/done", "params": {"role": role, "text": text}})
+}
+
+fn moved(from: Option<(&str, &str)>, to: Option<(&str, &str)>) -> Value {
+    let mut params = json!({});
+    if let Some((id, name)) = from {
+        params["fromId"] = json!(id);
+        params["fromName"] = json!(name);
+    }
+    if let Some((id, name)) = to {
+        params["targetId"] = json!(id);
+        params["targetName"] = json!(name);
+    }
+    json!({"sequence": 0, "method": "voice/target/changed", "params": params})
+}
+
+fn numbered(n: i64, from: Option<(&str, &str)>, to: Option<(&str, &str)>) -> Value {
+    let mut e = moved(from, to);
+    e["params"]["move"] = json!(n);
+    e
+}
+
+fn speakers(call: &Call) -> Vec<(String, Option<String>)> {
+    let lines = call.state.as_ref().map(State::lines).unwrap_or_default();
+    lines.into_iter().filter(|l| l.role == Role::Agent).map(|l| (l.text, l.by.map(|p| call.shown(&p)))).collect()
+}
+
+fn words(pairs: &[(&str, Option<&str>)]) -> Vec<(String, Option<String>)> {
+    pairs.iter().map(|(t, by)| (t.to_string(), by.map(str::to_string))).collect()
+}
+
+#[test]
+fn each_line_keeps_who_said_it_after_a_transfer() {
+    let mut call = ready();
+    let id = connected(&mut call);
+    call.name("s-approver", "@approver");
+    let to = only_job(&call.transfer("s-approver"));
+    let events = json!([
+        call_start(None),
+        said(1, "user", "Check the ledger"),
+        said(2, "assistant", "Two open projects"),
+        moved(None, Some(("s-approver", "shop-d8"))),
+        said(3, "assistant", "You're now connected to that session"),
+        said(4, "user", "Reply with one word"),
+        said(5, "assistant", "Noted"),
+    ]);
+    let target = json!({"id": "s-approver", "name": "shop-d8"});
+    call.reply(to, Ok(state(json!({"phase": "connected", "attemptId": id, "target": target, "message": "Voice transferred to shop-d8.", "events": events}))), 6.0);
+    assert_eq!(
+        speakers(&call),
+        words(&[("Two open projects", None), ("You're now connected to that session", Some("@approver")), ("Noted", Some("@approver"))]),
+        "a reply first seen after the transfer still belongs to the orchestrator that said it"
+    );
+    assert_eq!(call.route_name().as_deref(), Some("@approver"));
+}
+
+#[test]
+fn a_refresh_read_before_a_transfer_keeps_the_transfer_lines_it_never_saw() {
+    let mut call = ready();
+    let id = connected(&mut call);
+    let stale = refresh(&call.tick(5.0));
+    let to = only_job(&call.transfer("s-builder"));
+    let before = [call_start(None), said(1, "assistant", "Orchestrator here")];
+    let after = json!([before[0].clone(), before[1].clone(), numbered(1, None, Some(("s-builder", "Builder"))), said(2, "assistant", "Builder here")]);
+    call.reply(to, Ok(state(json!({"phase": "connected", "attemptId": id, "routeMove": 1, "target": {"id": "s-builder", "name": "Builder"}, "events": after}))), 5.5);
+    call.reply(stale, Ok(state(json!({"phase": "connected", "attemptId": id, "events": before}))), 6.0);
+    assert_eq!(speakers(&call), words(&[("Orchestrator here", None), ("Builder here", Some("Builder"))]));
+    let late = refresh(&call.tick(10.0));
+    let newer = json!([before[0].clone(), before[1].clone(), numbered(1, None, Some(("s-builder", "Builder"))), said(2, "assistant", "Builder here"), said(3, "assistant", "Still here")]);
+    call.reply(late, Ok(state(json!({"phase": "connected", "attemptId": id, "routeMove": 1, "target": {"id": "s-builder", "name": "Builder"}, "events": newer}))), 10.0);
+    assert_eq!(speakers(&call).len(), 3, "a later refresh is believed");
+}
+
+#[test]
+fn a_stale_refresh_loses_to_a_later_move_even_after_older_moves_roll_off() {
+    let mut call = ready();
+    let id = connected(&mut call);
+    let to = only_job(&call.transfer("s-builder"));
+    call.reply(to, Ok(state(json!({"phase": "connected", "attemptId": id, "routeMove": 1, "target": {"id": "s-builder", "name": "Builder"}, "events": [numbered(1, None, Some(("s-builder", "Builder"))), said(1, "assistant", "Builder here")]}))), 1.0);
+    let stale = refresh(&call.tick(5.0));
+    let back = only_job(&call.transfer(""));
+    let rolled: Vec<Value> = (2..=101).map(|n| said(n, "assistant", "Back with you")).collect();
+    call.reply(back, Ok(state(json!({"phase": "connected", "attemptId": id, "routeMove": 2, "events": rolled}))), 5.5);
+    call.reply(stale, Ok(state(json!({"phase": "connected", "attemptId": id, "routeMove": 1, "target": {"id": "s-builder", "name": "Builder"}, "events": [numbered(1, None, Some(("s-builder", "Builder"))), said(1, "assistant", "Builder here")]}))), 6.0);
+    let shown = speakers(&call);
+    assert_eq!((shown.len(), shown[0].clone()), (100, ("Back with you".to_string(), None)), "the newer list stays though its own move rolled off");
+    assert!(call.route_name().is_none());
+}
+
+#[test]
+fn a_refresh_older_than_a_spoken_transfer_another_reply_brought_is_set_aside() {
+    let mut call = ready();
+    let id = connected(&mut call);
+    let stale = refresh(&call.tick(5.0));
+    let words_job = typed(&mut call, "rerun the tests");
+    let events = json!([call_start(None), said(1, "assistant", "Orchestrator here"), numbered(1, None, Some(("s-docs", "Docs"))), said(2, "assistant", "Docs here")]);
+    call.reply(words_job, Ok(state(json!({"phase": "connected", "attemptId": id, "routeMove": 1, "target": {"id": "s-docs", "name": "Docs"}, "events": events}))), 5.5);
+    call.reply(stale, Ok(state(json!({"phase": "connected", "attemptId": id, "events": [call_start(None), said(1, "assistant", "Orchestrator here")]}))), 6.0);
+    assert_eq!(call.route_name().as_deref(), Some("Docs"));
+    assert_eq!(speakers(&call), words(&[("Orchestrator here", None), ("Docs here", Some("Docs"))]));
+}
+
+#[test]
+fn a_late_transfer_reply_names_only_the_session_it_reached() {
+    let mut call = ready();
+    let id = connected(&mut call);
+    let to = only_job(&call.transfer("@builder"));
+    let docs = json!({"id": "s-docs", "name": "Docs"});
+    let spoken = refresh(&call.tick(5.0));
+    call.reply(spoken, Ok(state(json!({"phase": "connected", "attemptId": id, "routeMove": 2, "target": docs, "codingProvider": "claude", "message": "Voice transferred to Docs.", "events": [numbered(1, None, Some(("s-builder", "shop-d3"))), numbered(2, Some(("s-builder", "shop-d3")), Some(("s-docs", "Docs")))]}))), 5.0);
+    call.reply(to, Ok(state(json!({"phase": "connected", "attemptId": id, "routeMove": 1, "target": {"id": "s-builder", "name": "shop-d3"}, "codingProvider": "codex", "message": "Voice transferred to shop-d3.", "events": [numbered(1, None, Some(("s-builder", "shop-d3")))]}))), 6.0);
+    assert_eq!(call.route_name().as_deref(), Some("Docs"), "Docs keeps its own name");
+    let held = call.state.as_ref().unwrap();
+    assert_eq!((held.message.as_deref(), held.coding_provider.as_deref()), (Some("Voice transferred to Docs."), Some("claude")));
+    call.state = Some(state(json!({"phase": "connected", "target": {"id": "s-builder", "name": "shop-d3"}})));
+    assert_eq!(call.route_name().as_deref(), Some("@builder"), "the typed alias belongs to the session its own reply reached");
+}
+
+#[test]
+fn a_refresh_that_saw_a_later_spoken_transfer_is_believed_whole() {
+    let mut call = ready();
+    let id = connected(&mut call);
+    let stale = refresh(&call.tick(5.0));
+    let to = only_job(&call.transfer("s-builder"));
+    call.reply(to, Ok(state(json!({"phase": "connected", "attemptId": id, "routeMove": 1, "target": {"id": "s-builder", "name": "Builder"}, "events": [numbered(1, None, Some(("s-builder", "Builder")))]}))), 5.5);
+    let events = json!([numbered(1, None, Some(("s-builder", "Builder"))), numbered(2, Some(("s-builder", "Builder")), Some(("s-docs", "Docs"))), said(1, "assistant", "Docs here")]);
+    call.reply(stale, Ok(state(json!({"phase": "connected", "attemptId": id, "routeMove": 2, "target": {"id": "s-docs", "name": "Docs"}, "events": events}))), 6.0);
+    assert_eq!(call.route_name().as_deref(), Some("Docs"));
+    assert_eq!(speakers(&call), words(&[("Docs here", Some("Docs"))]));
+}
+
+#[test]
+fn a_window_opened_mid_call_credits_lines_from_before_its_first_look() {
+    let mut call = Call::new("");
+    call.name("s-builder", "@builder");
+    call.state = Some(state(json!({"phase": "connected", "target": {"id": "s-builder", "name": "shop-d3"}, "events": [
+        call_start(None),
+        said(1, "assistant", "Orchestrator here"),
+        moved(None, Some(("s-builder", "shop-d3"))),
+        said(2, "assistant", "Builder here"),
+        moved(Some(("s-builder", "shop-d3")), Some(("s-docs", "Docs"))),
+        said(3, "assistant", "Docs here"),
+        moved(Some(("s-docs", "Docs")), Some(("s-builder", "shop-d3"))),
+        said(4, "assistant", "Builder again"),
+    ]})));
+    assert_eq!(
+        speakers(&call),
+        words(&[("Orchestrator here", None), ("Builder here", Some("@builder")), ("Docs here", Some("Docs")), ("Builder again", Some("@builder"))])
+    );
+}
+
+#[test]
+fn a_call_without_moves_credits_its_route() {
+    let mut call = Call::new("s-builder");
+    call.state = Some(state(json!({"phase": "connected", "target": {"id": "s-builder", "name": "Builder"}, "events": [said(1, "assistant", "Builder here")]})));
+    assert_eq!(speakers(&call), words(&[("Builder here", Some("Builder"))]));
+    call.state = Some(state(json!({"phase": "connected", "events": [said(1, "assistant", "Orchestrator here")]})));
+    assert_eq!(speakers(&call), words(&[("Orchestrator here", None)]), "a new call starts its own events with nothing carried over");
+}
+
+#[test]
+fn a_typed_alias_names_the_session_it_reached() {
+    let mut call = ready();
+    let id = connected(&mut call);
+    let to = only_job(&call.transfer("@builder"));
+    call.reply(to, Ok(state(json!({"phase": "connected", "attemptId": id, "target": {"id": "s-builder", "name": "shop-d3"}}))), 1.0);
+    assert_eq!(call.route_name().as_deref(), Some("@builder"));
+}
+
+#[test]
+fn a_route_nobody_picked_here_is_named_by_its_alias() {
+    let mut call = Call::new("s-builder");
+    call.state = Some(state(json!({"phase": "connected", "target": {"id": "s-builder", "name": "shop-d3"}, "targetLabel": "@builder", "events": [
+        call_start(None),
+        said(1, "assistant", "Orchestrator here"),
+        {"sequence": 0, "method": "voice/target/changed", "params": {"move": 1, "targetId": "s-builder", "targetName": "shop-d3", "targetLabel": "@builder"}},
+        said(2, "assistant", "Builder here"),
+    ]})));
+    assert_eq!(call.route_name().as_deref(), Some("@builder"));
+    assert_eq!(speakers(&call), words(&[("Orchestrator here", None), ("Builder here", Some("@builder"))]));
+    call.state.as_mut().unwrap().target_label = Some("@shop".into());
+    assert_eq!(call.route_name().as_deref(), Some("@shop"));
+    assert_eq!(speakers(&call), words(&[("Orchestrator here", None), ("Builder here", Some("@shop"))]), "a renamed route reads the same in its lines as in the header");
+}
+
+#[test]
+fn a_route_without_a_picked_name_shows_its_session_name_on_one_line() {
+    let mut call = Call::new("s1");
+    call.state = Some(state(json!({"phase": "ready", "target": {"id": "s1", "name": "Fix the\nimporter"}})));
+    assert_eq!(call.route_name().as_deref(), Some("Fix the importer"));
+    call.state = Some(state(json!({"phase": "ready", "target": {"id": "s1", "name": " \n"}})));
+    assert_eq!(call.route_name().as_deref(), Some("s1"));
+    call.name("s1", "Importer\nfix");
+    assert_eq!(call.route_name().as_deref(), Some("Importer fix"));
+}
+
+#[test]
+fn call_state_notes_read_quiet_only_when_the_daemon_says_so() {
+    let mut call = Call::new("s1");
+    call.name("s1", "Importer fix");
+    let note = |call: &mut Call, level: Option<&str>, m: &str| {
+        call.state = Some(state(json!({"phase": "connected", "target": {"id": "s1", "name": "shop-d3"}, "message": m, "messageLevel": level})));
+        call.note(m)
+    };
+    assert_eq!(note(&mut call, Some("info"), "Voice transferred to @builder."), Note { text: "Voice transferred to @builder.".into(), error: false });
+    assert_eq!(note(&mut call, Some("info"), "Voice is with the Agenthail orchestrator."), Note { text: "Voice is with the Agenthail orchestrator.".into(), error: false });
+    assert!(note(&mut call, Some("error"), "Voice transferred to @builder.").error, "a failure worded like a note stays an error");
+    assert!(note(&mut call, Some("error"), "Voice could not start: busy").error);
+    assert!(note(&mut call, None, "Selected shop-d3 for this voice call.").error, "without a level the message reads as before");
+}
+
+#[test]
+fn operator_activity_shows_the_tool_step_it_is_on_when_it_has_no_newer_words() {
+    let raw = json!({
+        "updatedAt": "2026-11-24T12:00:00Z",
+        "sessions": [{"id": "op", "name": "op", "surface": "codex", "status": "busy", "display": {"kind": "working", "label": "Working"}, "activity": {"turnStartedAt": "2026-11-24T11:57:00Z"}}],
+        "transcripts": {"op": [
+            {"id": "m1", "kind": "message", "role": "assistant", "text": "Checking the ledger.", "timestamp": "2026-11-24T11:58:00Z"},
+            {"id": "c1", "kind": "toolCall", "title": "exec_command", "text": "{\"cmd\":\"agenthail ledger list --ready\\nmore\"}", "timestamp": "2026-11-24T11:59:00Z"}
+        ]}
+    });
+    let w = crate::derive::World::from_json(&raw.to_string()).unwrap();
+    assert_eq!(w.voice_activity("op", &[]).unwrap().latest.as_deref(), Some("Running agenthail ledger list --ready"));
+    let titled = raw.to_string().replace(r#"{\"cmd\":\"agenthail ledger list --ready\\nmore\"}"#, "");
+    let w = crate::derive::World::from_json(&titled).unwrap();
+    assert_eq!(w.voice_activity("op", &[]).unwrap().latest.as_deref(), Some("Running exec_command"));
+}
+
+#[test]
+fn only_a_call_in_progress_keeps_the_window_through_a_close() {
+    let mut call = ready();
+    assert!(!call.keeps_on_close(), "nothing to keep before a call");
+    connected(&mut call);
+    assert!(call.keeps_on_close(), "a connected call outlives its window being closed");
+    call.hangup();
+    assert!(!call.keeps_on_close(), "after Hang up nothing is kept");
+    let mut call = ready();
+    connected(&mut call);
+    call.close();
+    assert!(!call.keeps_on_close(), "a disposed window keeps nothing");
+}
+
+fn spoken(seq: i64, role: &str, text: &str) -> Value {
+    json!({"sequence": seq, "method": "thread/realtime/transcript/done", "params": {"role": role, "text": text}})
+}
+
+fn call_start(target: Option<&str>) -> Value {
+    let params = match target {
+        Some(t) => json!({"targetId": t, "targetName": t, "targetLabel": format!("@{t}")}),
+        None => json!({}),
+    };
+    json!({"sequence": 0, "method": "voice/call/started", "params": params})
+}
+
+fn page(attempt: &str, from: i64, events: &[Value]) -> String {
+    let entries: Vec<Value> = events.iter().enumerate().map(|(i, e)| json!({"seq": from + i as i64, "event": e})).collect();
+    json!({"attemptId": attempt, "entries": entries, "last": from + events.len() as i64 - 1}).to_string()
+}
+
+fn listed(calls: Value) -> String {
+    json!({"calls": calls}).to_string()
+}
+
+fn on_call(attempt: &str, conversation: &str, phase: &str, log_seq: i64) -> State {
+    state(json!({"phase": phase, "attemptId": attempt, "session": {"id": conversation, "name": "Orchestrator"}, "logSeq": log_seq}))
+}
+
+fn said_by(calls: &[Said]) -> Vec<Vec<(Role, String, String)>> {
+    calls.iter().map(|c| c.lines.iter().map(|l| (l.role, l.text.clone(), l.by.as_ref().map(|p| p.label.clone()).unwrap_or_default())).collect()).collect()
+}
+
+fn line(role: Role, text: &str, by: &str) -> (Role, String, String) {
+    (role, text.to_string(), by.to_string())
+}
+
+#[test]
+fn a_long_call_reads_its_whole_log_from_the_first_line_and_then_only_what_is_new() {
+    let mut log = vec![call_start(None)];
+    log.extend((1..=600).map(|n| spoken(n, "user", &format!("line {n}"))));
+    let (client, rx) = daemon(vec![
+        (200, page("a1", 1, &log[..500])),
+        (200, page("a1", 501, &log[500..])),
+        (200, listed(json!([{"attemptId": "a1", "startedAt": "2026-12-01T15:52:00Z", "ended": false}]))),
+        (200, page("a1", 602, &[spoken(601, "assistant", "That's all")])),
+    ]);
+    let shared = std::sync::Mutex::new(Transcript::default());
+    let mut now = on_call("a1", "op", "connected", 601);
+    Transcript::read(&shared, &client, &mut now);
+    let lines = now.lines();
+    assert_eq!((lines.len(), lines[0].text.as_str(), lines[599].text.as_str()), (600, "line 1", "line 600"), "the first line is still there");
+    let asked: Vec<String> = rx.try_iter().map(|(path, _)| path).collect();
+    assert_eq!(asked, ["/api/v1/voice/log?attemptId=a1&after=0&limit=500", "/api/v1/voice/log?attemptId=a1&after=500&limit=500", "/api/v1/voice/calls"]);
+    let mut next = on_call("a1", "op", "connected", 602);
+    Transcript::read(&shared, &client, &mut next);
+    assert_eq!(next.lines().len(), 601);
+    assert_eq!(rx.recv().unwrap().0, "/api/v1/voice/log?attemptId=a1&after=601&limit=500", "a later read asks only for what is new");
+    let calls = shared.lock().unwrap().calls(Some(&next));
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].divider(crate::background::Clock::TwentyFour, |_| 0), "New call · 15:52");
+}
+
+#[test]
+fn earlier_calls_come_from_the_daemon_oldest_first_with_their_speakers() {
+    let first = [call_start(Some("b")), spoken(1, "user", "What is waiting?"), json!({"sequence": 2, "method": "thread/realtime/transcript/delta", "params": {"role": "assistant", "delta": "Two rev"}})];
+    let (client, _rx) = daemon(vec![
+        (200, page("a2", 1, &[call_start(None), spoken(1, "user", "Hi again")])),
+        (
+            200,
+            listed(json!([
+                {"attemptId": "a2", "startedAt": "2026-12-01T16:00:00Z", "ended": false},
+                {"attemptId": "a1", "startedAt": "2026-12-01T15:52:00Z", "ended": true}
+            ])),
+        ),
+        (200, page("a1", 1, &first)),
+        (200, page("a1", 4, &[])),
+    ]);
+    let shared = std::sync::Mutex::new(Transcript::default());
+    let mut now = on_call("a2", "op", "connected", 2);
+    Transcript::read(&shared, &client, &mut now);
+    let calls = shared.lock().unwrap().calls(Some(&now));
+    assert_eq!(said_by(&calls), [vec![line(Role::You, "What is waiting?", ""), line(Role::Agent, "Two rev", "@b")], vec![line(Role::You, "Hi again", "")]], "the earlier call speaks as the session it started on");
+    assert!(calls[0].lines.iter().all(|l| !l.open), "an ended call leaves no line still being spoken");
+    assert!(calls[0].started_ms < calls[1].started_ms);
+}
+
+#[test]
+fn the_next_call_keeps_the_last_ones_lines_and_reads_its_tail() {
+    let (client, rx) = daemon(vec![
+        (200, page("a1", 1, &[call_start(None), spoken(1, "user", "Status?")])),
+        (200, listed(json!([{"attemptId": "a1", "startedAt": "2026-12-01T15:52:00Z", "ended": false}]))),
+        (200, listed(json!([{"attemptId": "a2", "startedAt": "2026-12-01T16:00:00Z", "ended": false}, {"attemptId": "a1", "startedAt": "2026-12-01T15:52:00Z", "ended": true}]))),
+        (200, page("a1", 1, &[call_start(None), spoken(1, "user", "Status?"), spoken(2, "assistant", "Green.")])),
+        (200, page("a1", 4, &[])),
+    ]);
+    let shared = std::sync::Mutex::new(Transcript::default());
+    Transcript::read(&shared, &client, &mut on_call("a1", "op", "connected", 2));
+    let mut next = on_call("a2", "op", "connected", 0);
+    Transcript::read(&shared, &client, &mut next);
+    let asked: Vec<String> = rx.try_iter().map(|(path, _)| path).collect();
+    assert_eq!(asked[2..], ["/api/v1/voice/calls", "/api/v1/voice/log?attemptId=a1&after=0&limit=500", "/api/v1/voice/log?attemptId=a1&after=3&limit=500"]);
+    let calls = shared.lock().unwrap().calls(Some(&next));
+    assert_eq!(said_by(&calls), [vec![line(Role::You, "Status?", ""), line(Role::Agent, "Green.", "")], vec![]], "the ended call is read whole, and the new call shows under it");
+}
+
+#[test]
+fn a_new_conversation_shows_none_of_the_last_ones_calls() {
+    let (client, _rx) = daemon(vec![
+        (200, page("a1", 1, &[call_start(None), spoken(1, "user", "Hello")])),
+        (200, listed(json!([{"attemptId": "a1", "startedAt": "2026-12-01T15:52:00Z", "ended": true}]))),
+        (404, json!({"error": {"code": "not_found", "message": "no such call"}}).to_string()),
+        (200, listed(json!([]))),
+    ]);
+    let shared = std::sync::Mutex::new(Transcript::default());
+    Transcript::read(&shared, &client, &mut on_call("a1", "op", "ended", 2));
+    let mut fresh = on_call("a1", "op-2", "ended", 2);
+    Transcript::read(&shared, &client, &mut fresh);
+    assert!(shared.lock().unwrap().calls(Some(&fresh)).is_empty(), "the daemon dropped the old conversation's call, and nothing of it is shown");
+}
+
+#[test]
+fn the_divider_names_when_the_call_started() {
+    let mut said = Said::default();
+    assert_eq!(said.divider(crate::background::Clock::TwentyFour, |_| 0), "New call", "a call whose start isn't known yet");
+    said.started_ms = 1_764_604_320_000;
+    assert_eq!(said.divider(crate::background::Clock::TwentyFour, |_| 0), "New call · 15:52");
+    assert_eq!(said.divider(crate::background::Clock::Twelve, |_| -5 * 3600), "New call · 10:52 AM");
+}

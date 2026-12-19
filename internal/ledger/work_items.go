@@ -71,27 +71,34 @@ type WorkItem struct {
 	ClauseID string `json:"clauseId,omitempty"`
 	Text     string `json:"text"`
 	WorkFields
-	ImportedFrom string         `json:"importedFrom,omitempty"`
-	State        WorkState      `json:"state"`
-	Assignee     string         `json:"assignee,omitempty"`
-	CreatedBy    string         `json:"createdBy"`
-	Reason       string         `json:"reason,omitempty"`
-	Reviewer     string         `json:"reviewer,omitempty"`
-	ReviewedFor  string         `json:"reviewedFor,omitempty"`
-	DependsOn    []string       `json:"dependsOn,omitempty"`
-	Children     []string       `json:"children,omitempty"`
-	Handoff      *Handoff       `json:"handoff,omitempty"`
-	Park         *Park          `json:"park,omitempty"`
-	Timeline     []WorkEntry    `json:"timeline,omitempty"`
-	Phase        Phase          `json:"phase,omitempty"`
-	PhaseSince   time.Time      `json:"phaseSince,omitzero"`
-	Proof        []ProofStep    `json:"proof,omitempty"`
-	ReviewPass   *ReviewPass    `json:"reviewPass,omitempty"`
-	Brief        *Brief         `json:"brief,omitempty"`
-	Questions    []ItemQuestion `json:"questions,omitempty"`
-	Submit       int            `json:"submit,omitempty"`
-	proofIssued  int
-	round        int
+	ImportedFrom  string            `json:"importedFrom,omitempty"`
+	State         WorkState         `json:"state"`
+	Assignee      string            `json:"assignee,omitempty"`
+	DoneBy        string            `json:"doneBy,omitempty"`
+	CreatedBy     string            `json:"createdBy"`
+	CreatedAt     time.Time         `json:"createdAt"`
+	Reason        string            `json:"reason,omitempty"`
+	Reviewer      string            `json:"reviewer,omitempty"`
+	ReviewedFor   string            `json:"reviewedFor,omitempty"`
+	DependsOn     []string          `json:"dependsOn,omitempty"`
+	Children      []string          `json:"children,omitempty"`
+	Handoff       *Handoff          `json:"handoff,omitempty"`
+	Park          *Park             `json:"park,omitempty"`
+	Timeline      []WorkEntry       `json:"timeline,omitempty"`
+	Phase         Phase             `json:"phase,omitempty"`
+	PhaseSince    time.Time         `json:"phaseSince,omitzero"`
+	Proof         []ProofStep       `json:"proof,omitempty"`
+	ReviewPass    *ReviewPass       `json:"reviewPass,omitempty"`
+	Brief         *Brief            `json:"brief,omitempty"`
+	Questions     []ItemQuestion    `json:"questions,omitempty"`
+	Procedure     int               `json:"procedure,omitempty"`
+	Sections      map[string]string `json:"sections,omitempty"`
+	Assumptions   []Assumption      `json:"assumptions,omitempty"`
+	AssumptionSeq int               `json:"assumptionSeq,omitempty"`
+	ScopeMissing  []string          `json:"scopeMissing,omitempty"`
+	Submit        int               `json:"submit,omitempty"`
+	proofIssued   int
+	round         int
 }
 
 type WorkRequest struct {
@@ -114,9 +121,16 @@ type WorkRequest struct {
 	Takeover    *Takeover      `json:"takeover,omitempty"`
 	Proof       *ProofWrite    `json:"proof,omitempty"`
 	Brief       *Brief         `json:"brief,omitempty"`
+	Scope       *ScopeWrite    `json:"scope,omitempty"`
+	Procedure   []string       `json:"procedure,omitempty"`
 	Submits     map[string]int `json:"submits,omitempty"`
+	// ConfirmNew is an agent's word that an add is not a repeat of the similar items it was shown.
+	ConfirmNew bool `json:"confirmNew,omitempty"`
 	// AsLead is a write by the project's lead on an item it does not hold; the daemon refuses it from anyone else before the ledger sees it.
 	AsLead bool `json:"asLead,omitempty"`
+	// ByLead marks an asLead write by the project's lead itself, not a session
+	// it started. The daemon sets it and overwrites any value a request carries.
+	ByLead bool `json:"byLead,omitempty"`
 	batch  []string
 	// Source marks a log the daemon writes itself; a request from outside
 	// cannot set it.
@@ -124,10 +138,11 @@ type WorkRequest struct {
 }
 
 type WorkResult struct {
-	Item     WorkItem   `json:"item"`
-	Items    []WorkItem `json:"items,omitempty"`
-	Readback string     `json:"readback"`
-	Guidance string     `json:"guidance,omitempty"`
+	Item     WorkItem      `json:"item"`
+	Items    []WorkItem    `json:"items,omitempty"`
+	Readback string        `json:"readback"`
+	Guidance string        `json:"guidance,omitempty"`
+	Similar  []SimilarItem `json:"similar,omitempty"`
 }
 
 type WorkDepPayload struct {
@@ -206,7 +221,7 @@ func (b *Board) applyWorkItem(event Event) error {
 	if err := json.Unmarshal(event.Payload, &p); err != nil {
 		return err
 	}
-	item := &WorkItem{ID: p.ItemID, ClauseID: p.ClauseID, Text: p.Text, WorkFields: p.WorkFields.withDefaults(), State: WorkOpen, CreatedBy: p.CreatedBy,
+	item := &WorkItem{ID: p.ItemID, ClauseID: p.ClauseID, Text: p.Text, WorkFields: p.WorkFields.withDefaults(), State: WorkOpen, CreatedBy: p.CreatedBy, Procedure: p.Procedure,
 		Timeline: []WorkEntry{{At: event.CreatedAt, Actor: p.CreatedBy, Kind: "created", Text: p.Text, State: WorkOpen}}}
 	if h := p.History; h != nil {
 		item.ImportedFrom, item.State, item.Reason, item.Reviewer, item.Handoff = p.ImportedFrom, h.State, h.Reason, h.Reviewer, h.Handoff
@@ -218,6 +233,7 @@ func (b *Board) applyWorkItem(event Event) error {
 		item.Timeline = append(append(item.Timeline, importedTimeline(h.Timeline)...),
 			WorkEntry{At: event.CreatedAt, Actor: event.ActorSessionID, Kind: "imported", Text: "from " + p.ImportedFrom, State: h.State})
 	}
+	item.CreatedAt = event.CreatedAt
 	item.refreshPhase()
 	b.workItems[p.ItemID] = item
 	b.adoptChild(item.Parent, item.ID)
@@ -238,6 +254,12 @@ func (b *Board) applyWorkItemState(event Event) error {
 	}
 	item.State, item.Assignee, item.Reason = p.ToState, p.Assignee, p.Reason
 	item.Reviewer, item.ReviewedFor, item.ReviewPass = p.Reviewer, p.ReviewedFor, nil
+	if p.ToState == WorkInReview && p.FromState != WorkInReview {
+		item.DoneBy = p.Actor
+		if p.Takeover != nil {
+			item.DoneBy = p.Takeover.Holder
+		}
+	}
 	switch {
 	case p.Brief != nil:
 		brief := *p.Brief
@@ -312,7 +334,7 @@ func (b *Board) WorkItems() []WorkItem {
 	defer b.mu.RUnlock()
 	out := make([]WorkItem, 0, len(b.workItems))
 	for _, item := range b.workItems {
-		out = append(out, item.snapshot())
+		out = append(out, b.view(item))
 	}
 	return out
 }

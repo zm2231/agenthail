@@ -11,11 +11,12 @@ import (
 	"github.com/zm2231/agenthail/internal/surface"
 )
 
-// A move out is preparing until its request may have left this daemon, sent
-// from then until the target resumed it (done) or provably never will
-// (failed). A move in is prepared once the target accepted the manifest,
+// A move out is waiting while its session is busy and nothing is held for
+// it, preparing until its request may have left this daemon, sent from then
+// until the target resumed it (done) or provably never will (failed). A move in is prepared once the target accepted the manifest,
 // received while the conversation's files arrive, and resumed or aborted.
 const (
+	MoveWaiting   = "waiting"
 	MovePreparing = "preparing"
 	MoveSent      = "sent"
 	MoveDone      = "done"
@@ -95,11 +96,11 @@ func (r *Registry) SessionMove(id string) (SessionMove, error) {
 }
 
 // SessionMoves lists moves, newest first; unfinished limits them to moves
-// out still preparing or sent.
+// out still waiting, preparing or sent.
 func (r *Registry) SessionMoves(unfinished bool) ([]SessionMove, error) {
 	query := `SELECT ` + sessionMoveColumns + ` FROM session_moves`
 	if unfinished {
-		query += ` WHERE role='out' AND state IN ('preparing','sent')`
+		query += ` WHERE role='out' AND state IN ('waiting','preparing','sent')`
 	}
 	return queryRows(r.read, []SessionMove{}, scanSessionMove, query+` ORDER BY created_at DESC, id`)
 }
@@ -149,7 +150,8 @@ func (r *Registry) SessionMoveRefusal(conversation string, toHost bool) (string,
 // the relays, channels and coordinator role it declared: any change to them
 // since refuses the move, as does a completion its relays have not forwarded.
 // A move between roots of this host (peerHost is self) carries nothing; they
-// stay as they are.
+// stay as they are. A move that waited for its session takes over its own
+// waiting record; any other waiting move of the session refuses this one.
 func (r *Registry) BeginMoveOut(id, conversation, peerHost string, manifest []byte, carry MoveCarry, self string) error {
 	tx, err := r.db.Begin()
 	if err != nil {
@@ -168,11 +170,76 @@ func (r *Registry) BeginMoveOut(id, conversation, peerHost string, manifest []by
 			return err
 		}
 	}
+	var waiting string
+	err = tx.QueryRow(`SELECT id FROM session_moves WHERE conversation=? AND role='out' AND state=?`, conversation, MoveWaiting).Scan(&waiting)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if waiting != id {
+		var state string
+		switch err := tx.QueryRow(`SELECT state FROM session_moves WHERE id=?`, id).Scan(&state); {
+		case err == nil:
+			return MoveConflictError{ID: id, State: state, Want: MoveWaiting}
+		case !errors.Is(err, sql.ErrNoRows):
+			return err
+		}
+	}
 	stamp := formatTimestamp(r.now())
-	if _, err := tx.Exec(`INSERT INTO session_moves(id,conversation,peer_host,role,state,manifest,handover_seq,created_at,updated_at) VALUES(?,?,?,'out',?,?,?,?,?)`, id, conversation, peerHost, MovePreparing, manifest, manifestHandoverSeq(manifest), stamp, stamp); err != nil {
+	switch {
+	case waiting == id:
+		if _, err := tx.Exec(`UPDATE session_moves SET peer_host=?,state=?,manifest=?,handover_seq=?,detail='',updated_at=? WHERE id=?`, peerHost, MovePreparing, manifest, manifestHandoverSeq(manifest), stamp, id); err != nil {
+			return err
+		}
+	case waiting != "":
+		return fmt.Errorf("move %s of %s is waiting for it to be idle; cancel it first", waiting, conversation)
+	default:
+		if _, err := tx.Exec(`INSERT INTO session_moves(id,conversation,peer_host,role,state,manifest,handover_seq,created_at,updated_at) VALUES(?,?,?,'out',?,?,?,?,?)`, id, conversation, peerHost, MovePreparing, manifest, manifestHandoverSeq(manifest), stamp, stamp); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+type WaitingMoveError struct {
+	Move SessionMove
+}
+
+func (e WaitingMoveError) Error() string {
+	if e.Move.State == MoveWaiting {
+		return fmt.Sprintf("move %s of %s is already waiting for it to be idle; agenthail move cancel %s drops it", e.Move.ID, e.Move.Conversation, e.Move.ID)
+	}
+	return fmt.Sprintf("a move of %s has not finished", e.Move.Conversation)
+}
+
+// QueueMoveOut holds nothing for the session while it is busy: request is
+// what the move runs with once it is idle. A session has at most one
+// unfinished move out.
+func (r *Registry) QueueMoveOut(id, conversation, peerHost string, request []byte, detail string) error {
+	tx, err := r.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	existing, err := scanSessionMove(tx.QueryRow(`SELECT `+sessionMoveColumns+` FROM session_moves WHERE conversation=? AND role='out' AND state IN ('waiting','preparing','sent') ORDER BY created_at LIMIT 1`, conversation))
+	switch {
+	case err == nil:
+		return WaitingMoveError{Move: existing}
+	case !errors.Is(err, sql.ErrNoRows):
+		return err
+	}
+	stamp := formatTimestamp(r.now())
+	if _, err := tx.Exec(`INSERT INTO session_moves(id,conversation,peer_host,role,state,manifest,detail,created_at,updated_at) VALUES(?,?,?,'out',?,?,?,?,?)`, id, conversation, peerHost, MoveWaiting, request, detail, stamp, stamp); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+func (r *Registry) WaitingMove(conversation string) (SessionMove, bool, error) {
+	move, err := scanSessionMove(r.read.QueryRow(`SELECT `+sessionMoveColumns+` FROM session_moves WHERE conversation=? AND role='out' AND state=?`, conversation, MoveWaiting))
+	if errors.Is(err, sql.ErrNoRows) {
+		return SessionMove{}, false, nil
+	}
+	return move, err == nil, err
 }
 
 func movedCarryHoldsTx(tx *sql.Tx, conversation string, carry MoveCarry, self string) error {
@@ -198,33 +265,65 @@ func (r *Registry) SetMoveState(id, state, detail string, from ...string) error 
 		return err
 	}
 	defer tx.Rollback()
-	if err := setMoveStateTx(tx, r.now(), id, state, detail, from...); err != nil {
+	if _, err := setMoveStateTx(tx, r.now(), id, state, detail, from...); err != nil {
 		return err
 	}
 	return r.commitMoveIn(tx)
 }
 
-func setMoveStateTx(tx *sql.Tx, now time.Time, id, state, detail string, from ...string) error {
-	var current string
-	err := tx.QueryRow(`SELECT state FROM session_moves WHERE id=?`, id).Scan(&current)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrMoveNotFound
-	}
+// EndMove settles a move as state and records its outcome in the session's
+// history in the same commit, so a reader that sees how the move ended also
+// sees the entry. A move already in state records nothing again.
+func (r *Registry) EndMove(id, state, detail string, outcome HistoryEntry, from ...string) error {
+	tx, err := r.db.Begin()
 	if err != nil {
 		return err
 	}
+	defer tx.Rollback()
+	if err := endMoveTx(tx, r.now(), id, state, detail, outcome, from...); err != nil {
+		return err
+	}
+	return r.commitMoveIn(tx)
+}
+
+func endMoveTx(tx *sql.Tx, now time.Time, id, state, detail string, outcome HistoryEntry, from ...string) error {
+	changed, err := setMoveStateTx(tx, now, id, state, detail, from...)
+	if err != nil || !changed {
+		return err
+	}
+	return recordHistory(tx, outcome)
+}
+
+// hostNameTx names a paired host, or gives its id when it is not paired.
+func hostNameTx(tx *sql.Tx, hostID string) (string, error) {
+	name := hostID
+	if err := tx.QueryRow(`SELECT name FROM hosts WHERE host_id=?`, hostID).Scan(&name); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	return name, nil
+}
+
+func setMoveStateTx(tx *sql.Tx, now time.Time, id, state, detail string, from ...string) (bool, error) {
+	var current string
+	err := tx.QueryRow(`SELECT state FROM session_moves WHERE id=?`, id).Scan(&current)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, ErrMoveNotFound
+	}
+	if err != nil {
+		return false, err
+	}
 	if current == state {
-		return nil
+		return false, nil
 	}
 	allowed := len(from) == 0
 	for _, candidate := range from {
 		allowed = allowed || candidate == current
 	}
 	if !allowed {
-		return MoveConflictError{ID: id, State: current, Want: fmt.Sprint(from)}
+		return false, MoveConflictError{ID: id, State: current, Want: fmt.Sprint(from)}
 	}
 	_, err = tx.Exec(`UPDATE session_moves SET state=?,detail=?,updated_at=?,outcome_unknown_at='' WHERE id=?`, state, detail, formatTimestamp(now), id)
-	return err
+	return err == nil, err
 }
 
 // PrepareMoveIn records a move in as prepared with the manifest the source
@@ -295,7 +394,7 @@ func (r *Registry) AbortMoveIn(id, conversation, sourceHost string) (SessionMove
 	case existing.State == MoveAborted:
 		return existing, nil
 	default:
-		if err := setMoveStateTx(tx, r.now(), id, MoveAborted, "aborted by the source", MovePrepared, MoveReceived); err != nil {
+		if _, err := setMoveStateTx(tx, r.now(), id, MoveAborted, "aborted by the source", MovePrepared, MoveReceived); err != nil {
 			return SessionMove{}, err
 		}
 	}
@@ -386,7 +485,12 @@ func (r *Registry) TakeMovedSession(moveID string, session surface.Session, alia
 			return err
 		}
 	}
-	if err := setMoveStateTx(tx, r.now(), moveID, MoveResumed, "", MoveReceived); err != nil {
+	source, err := hostNameTx(tx, move.PeerHost)
+	if err != nil {
+		return err
+	}
+	arrived := HistoryEntry{Kind: "session-operation", SessionID: session.ID, Result: "moved here from " + source}
+	if err := endMoveTx(tx, r.now(), moveID, MoveResumed, "", arrived, MoveReceived); err != nil {
 		return err
 	}
 	return r.commitMoveIn(tx)
@@ -508,7 +612,12 @@ func (r *Registry) completeMoveOutTx(move SessionMove, items []MovedQueueItem, h
 			return nil, true, nil
 		}
 	}
-	if err := setMoveStateTx(tx, r.now(), move.ID, MoveDone, "", MoveSent); err != nil {
+	target, err := hostNameTx(tx, move.PeerHost)
+	if err != nil {
+		return nil, false, err
+	}
+	outcome := HistoryEntry{Kind: "session-operation", SessionID: move.Conversation, Result: "moved to " + target}
+	if err := endMoveTx(tx, r.now(), move.ID, MoveDone, "", outcome, MoveSent); err != nil {
 		return nil, false, err
 	}
 	if err := cancelTaskTx(tx, move.Conversation, "", r.now()); err != nil {

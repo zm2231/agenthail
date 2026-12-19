@@ -240,7 +240,7 @@ struct AppearanceSettings: View {
                 }
             }
             Spacer()
-            Button("Undo") { write(UIChange(action: "undo")) }
+            Button("Undo") { write(UIChange(action: "undo", rev: interface.history.first?.rev)) }
                 .disabled(interface.history.count < 2)
             Button("Reset to Default…") { confirmingReset = true }
         }

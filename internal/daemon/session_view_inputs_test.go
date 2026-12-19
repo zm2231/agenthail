@@ -27,17 +27,21 @@ const (
 )
 
 var notSessionViewInputs = map[string]string{
+	"claude_pool": "the pool is read at each Claude launch, never by a session row", "session_launches": "how a process started is read by the settings view and routing, never by a session row",
 	"session_journal": journalTables, "session_journal_bodies": journalTables, "session_journal_body_tail": journalTables, "session_journal_state": journalTables,
 	"browser_push_subscriptions": deviceTables, "device_connection_drops": deviceTables, "device_streams": deviceTables, "device_pairings": deviceTables, "device_push_targets": deviceTables,
 	"paired_devices": deviceTables, "push_outcomes": deviceTables, "push_sends": deviceTables, "signin_bindings": deviceTables, "signin_off": deviceTables,
 	"signin_profiles": deviceTables, "session_credentials": deviceTables,
 	"channel_members": routingTables, "channels": routingTables, "remote_channels": routingTables, "routes": routingTables, "relay_deliveries": routingTables, "relay_events": routingTables,
 	"relay_provenance": routingTables, "relay_sources": routingTables, "action_receipts": routingTables,
-	"ledger_backlog_told": ledgerTables, "work_review_batches": ledgerTables, "ledger_events": ledgerTables, "ledger_grants": ledgerTables, "ledger_state": ledgerTables, "project_links": ledgerTables, "project_move_refusals": ledgerTables,
+	"ledger_backlog_told": ledgerTables, "work_review_batches": ledgerTables, "ledger_events": ledgerTables, "ledger_grants": ledgerTables, "ledger_state": ledgerTables, "ledger_vectors": ledgerTables, "project_links": ledgerTables, "project_move_refusals": ledgerTables,
 	"project_moves": ledgerTables, "removed_project_ledgers": ledgerTables, "repository_keys": ledgerTables, "project_moves_waiting": ledgerTables,
-	"move_dropped_relays": "relays a move did not take over, read by doctor and the move's answer; the session view reads the delivery_history entry written with them",
-	"alias_reservations":  sessionOnly, "launcher_pending": sessionOnly, "pending_ceilings": sessionOnly, "session_ceilings": sessionOnly,
-	"session_context": sessionOnly, "session_rekeys": sessionOnly,
+	"delivery_keys_covered": "notice keys a digest carried, read only by DeliveryKeyUsed before a notice is queued; the digest reaches a session view through the queue",
+	"move_dropped_relays":   "relays a move did not take over, read by doctor and the move's answer; the session view reads the delivery_history entry written with them",
+	"alias_reservations":    sessionOnly, "launcher_pending": sessionOnly, "pending_ceilings": sessionOnly, "session_ceilings": sessionOnly,
+	"session_accounts": "a session's pinned proxy account, read when the session opens or the inspector asks for its settings; no session view shows it",
+	"wakeups":          "a session's scheduled wakeups, read only by agenthail_wakeup and its sweep; a fired one reaches a session view as the message it queued",
+	"session_context":  sessionOnly, "session_rekeys": sessionOnly,
 	"host_queue_dirty": queueMarks, "idle_compactions": idleAttempts,
 	"schema_migrations":       "the registry's own record of applied migrations; only an open reads it",
 	"message_senders_unknown": "a moved session's cutoff, read only when the journal names who wrote a Codex message; the session view reads the journal row",
@@ -51,6 +55,7 @@ var notSessionViewInputs = map[string]string{
 	"host_held_actions":       "a held channel leg belongs to a paired host, not a session; it reaches a session view only as the host's deliveries",
 	"approvals":               "only answering an approval and its audit read the stored action; a session view shows the approval as its row in asks",
 	"decision_dismissals":     "the Inbox's dismissed stopped cards, read only by the decisions page; no session view shows them",
+	"ask_chat_replies":        "a person's message waiting to answer an ask, read only to close that ask once delivered; a session view shows the ask's row in asks",
 	"agent_identities":        "read only by agenthail identity, agenthail inbox and the inbox adapter; an identity's session row is a view input, and the session list hides it",
 	"agent_inbox":             "an identity's messages, read only by agenthail inbox and the inbox adapter's tail; no session view shows them",
 	"identity_remote":         "an identity's remote token hash and Access binding, read only by the remote MCP verifier, agenthail identity and doctor",
@@ -58,6 +63,8 @@ var notSessionViewInputs = map[string]string{
 	"identity_settings":       "an identity's default send mode, read only when it sends and by agenthail identity",
 	"mcp_remote_epoch":        "a counter of remote credential changes, read only by the remote MCP notifier and verifier",
 	"mcp_event_subscriptions": "a remote identity's webhook subscriptions, read only by the remote MCP event methods and the webhook delivery loop",
+	"turn_waits":              "a wait's reminder schedule and snooze, read only by the wait sweep that notifies its hearer; the session view reads the wait from turn_ends",
+	"conditions":              "a named condition's last signal, read only when a wait on it is checked or set; a wait on it reaches a session view through turn_ends",
 }
 
 // Dropping session_archive or projects from the registry's presentation inputs

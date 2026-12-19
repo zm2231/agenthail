@@ -3,6 +3,7 @@ package voice
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -26,6 +27,7 @@ func (s *Service) endCall() {
 	if s.cancelCall != nil {
 		s.cancelCall()
 	}
+	s.keepHeard()
 	s.stopFollowing()
 	s.listening, s.lastSpeech = false, time.Time{}
 }
@@ -35,7 +37,7 @@ func (s *Service) start(ctx context.Context, owner string, a Action) error {
 	v := &s.state.State
 	if v.Session == nil {
 		s.unlock()
-		return errors.New("prepare the operator first")
+		return errors.New("prepare the orchestrator first")
 	}
 	if a.AttemptID == "" || len(a.AttemptID) > 128 || !strings.HasPrefix(a.SDP, "v=0") || len(a.SDP) > 96<<10 {
 		s.unlock()
@@ -58,6 +60,11 @@ func (s *Service) start(ctx context.Context, owner string, a Action) error {
 	briefer := s.briefer
 	s.unlock()
 	brief, briefInfo, outcomes := s.briefFor(ctx, briefer, target)
+	if target != nil {
+		if err := s.tellOperator(ctx, &session); err != nil {
+			return fmt.Errorf("tell the orchestrator this call is bound to a session: %w", err)
+		}
+	}
 	cursor, err := s.provider.Cursor(ctx, &session)
 	if err != nil {
 		return err
@@ -66,7 +73,7 @@ func (s *Service) start(ctx context.Context, owner string, a Action) error {
 	if s.closed || s.active() || v.Session == nil || v.Session.ID != session.ID {
 		s.release(session.ID, cursor)
 		s.unlock()
-		return errors.New("the voice operator changed while the call was starting; start it again")
+		return errors.New("the orchestrator conversation changed while the call was starting; start it again")
 	}
 	*v.Session = session
 	s.endCall()
@@ -77,9 +84,12 @@ func (s *Service) start(ctx context.Context, owner string, a Action) error {
 	s.boundAttempt, s.eventGap, s.disconnectedAt = "", false, time.Time{}
 	s.state.Owner = owner
 	s.state.Messages = nil
-	s.spoken, s.kept = nil, nil
-	v.Events, v.Truncated = []Event{}, false
-	v.AttemptID, v.Phase, v.SDP, v.Message, v.TerminalReason = a.AttemptID, "starting", "", "", ""
+	s.spoken, s.open, s.settled, s.kept, s.deliverNext, s.answerFor = nil, nil, nil, nil, false, nil
+	v.LogSeq = 0
+	s.openCallLog(a.AttemptID, session.ID)
+	s.recordCallStart()
+	v.RouteMove = 0
+	v.AttemptID, v.Phase, v.SDP, v.Message, v.MessageLevel, v.TerminalReason = a.AttemptID, "starting", "", "", "", ""
 	v.InputMuted, v.InputRevision = false, 0
 	s.state.NativeHeartbeatEnrolled = false
 	v.AudioProvider = "openai-realtime-via-codex"
@@ -104,12 +114,12 @@ func (s *Service) start(ctx context.Context, owner string, a Action) error {
 	case v.Phase != "starting":
 	case errors.As(err, &rejected):
 		v.Phase, v.TerminalReason = "ended", "start_rejected"
-		v.Message = "Voice could not start: " + rejected.Reason
+		v.fail("Voice could not start: " + rejected.Reason)
 		s.endCall()
 		s.release(session.ID, cursor)
 	case err != nil:
 		v.Phase = "unknown"
-		v.Message = "Call startup outcome is unknown: " + err.Error()
+		v.fail("Call startup outcome is unknown: " + err.Error())
 	}
 	if v.Phase != "ended" {
 		s.observe()
@@ -167,7 +177,7 @@ func (s *Service) hangup(ctx context.Context, attemptID string) error {
 	s.mu.Lock()
 	if err != nil && attemptID == v.AttemptID && v.Phase == "stopping" {
 		v.Phase = "unknown"
-		v.Message = "Could not confirm hangup: " + err.Error()
+		v.fail("Could not confirm hangup: " + err.Error())
 	}
 	if attemptID == v.AttemptID {
 		s.observe()

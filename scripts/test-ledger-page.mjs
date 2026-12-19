@@ -36,6 +36,7 @@ const failing = { url: "u7", number: 7, state: "open", checks: "failing", review
 const merged = { url: "u6", number: 6, state: "merged", checks: "failing" };
 assert.deepEqual(prChip({ prs: [merged, failing] }), { text: "PR #7 checks failing", tone: "bad" }, "the card names the open PR over an older merged one");
 assert.deepEqual(prChip({ prs: [merged] }), { text: "PR #6 merged", tone: "good" }, "a merged PR reads merged whatever its last checks were");
+assert.deepEqual(prChip({ prs: [{ url: "u8", number: 8, state: "open", checks: "optional_failing", review: "none" }] }), { text: "PR #8 required checks pass, an optional one failed", tone: "good" }, "an optional check failing isn't a failing PR");
 assert.deepEqual(prChip({ prs: [{ url: "u", state: "open" }] }), { text: "PR", tone: "quiet" }, "a PR not read yet reads as a bare PR");
 assert.equal(prChip({ prs: [] }), null);
 assert.equal(prChip(undefined), null);

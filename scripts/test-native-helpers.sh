@@ -78,9 +78,12 @@ SOURCES=(
   QuestionPagerParts.swift
   ChipFlow.swift
   RequestCard.swift
+  DecisionBasis.swift
+  DecisionBasisView.swift
   RequestNotifications.swift
   SessionSelection.swift
   ProjectActions.swift
+  SessionAccount.swift
   ProjectTiles.swift
   TileOrderStore.swift
   AccentContrast.swift
@@ -235,7 +238,6 @@ SOURCES=(
   macOS/ShortcutStore.swift
   macOS/SharedAppShortcuts.swift
   macOS/SlashCommand.swift
-  macOS/SnapshotBudget.swift
   macOS/SpotlightIndex.swift
   macOS/SpotlightCatalog.swift
   macOS/StatusStripFit.swift
@@ -275,7 +277,6 @@ SOURCES=(
   macOS/SplitDividerHider.swift
   macOS/WindowBackdrop.swift
   macOS/WindowBackdropHost.swift
-  macOS/WindowImage.swift
   macOS/WindowRectReader.swift
   macOS/WindowButtons.swift
   macOS/WindowButtonBand.swift

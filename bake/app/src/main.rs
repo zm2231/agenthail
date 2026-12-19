@@ -1,7 +1,11 @@
+mod cream;
 mod history;
+#[cfg(target_os = "macos")]
+mod hold;
 mod hotkey;
 mod icons;
 mod instance;
+mod kept;
 mod link;
 mod look;
 mod menubar;
@@ -9,12 +13,14 @@ mod notify;
 mod over;
 mod quiet;
 mod settings;
+mod text_roles;
 mod theme;
 mod trace;
 mod transcript;
 mod ui;
 mod voice;
 mod wake;
+mod views;
 mod web;
 
 #[cfg(test)]
@@ -51,7 +57,7 @@ pub enum Bg {
     Overview(Box<Fetched>),
     Ledger(String, std::time::Instant, Result<Ledger, String>),
     Tail(String, String, Result<Tail, String>, Option<tails::Resume>),
-    OverviewError(String),
+    OverviewError(String, bool),
     SendSettings(String, HashMap<String, String>, Vec<feed::catalog::QueueRow>),
     Sent(String, Unsent, bool, Result<(Delivered, serde_json::Value), feed::catalog::RespondError>),
     Stopped(String, Result<feed::composer::Stop, feed::catalog::RespondError>),
@@ -82,11 +88,7 @@ pub enum Confirm {
     SendNew,
 }
 
-#[derive(Clone, Copy, PartialEq)]
-pub enum Tab {
-    Conversation,
-    Changes,
-}
+pub type Tab = String;
 
 const OVERVIEW_FAILED: &str = "Couldn't refresh the overview: ";
 
@@ -154,6 +156,9 @@ pub struct App {
     pub asks: ui::waiting::Asks,
     pub requests_at: HashMap<String, std::time::Instant>,
     pub tab: Tab,
+    pub panel: ui::panel::Pins,
+    pub views: views::Views,
+    pub panel_web: web::Web,
     pub work_pick: HashMap<String, WorkKey>,
     pub diff: rune_kit::diff::DiffState,
     pub diff_key: (String, usize),
@@ -245,7 +250,7 @@ fn watch_overview(client: Client, tx: feed::wake::Sender<Bg>, poke: Receiver<Ask
                     }
                     Err(error) => {
                         known.unread(std::time::Instant::now());
-                        Bg::OverviewError(error.to_string())
+                        Bg::OverviewError(error.to_string(), error.is::<feed::catalog::TimedOut>())
                     }
                 };
                 if tx.send(message).is_err() {
@@ -253,12 +258,13 @@ fn watch_overview(client: Client, tx: feed::wake::Sender<Bg>, poke: Receiver<Ask
                 }
             }
             let retry = known.next_retry().map(|at| at.saturating_duration_since(std::time::Instant::now()));
+            let again = known.overview_again().map(|at| at.saturating_duration_since(std::time::Instant::now()));
             let wait = if let Some(left) = early {
                 left
             } else if due || !known.orphans().is_empty() {
                 Duration::ZERO
             } else {
-                feed::watch::OVERVIEW_EVERY.saturating_sub(last.map(|at| at.elapsed()).unwrap_or_default()).min(retry.unwrap_or(Duration::MAX))
+                feed::watch::OVERVIEW_EVERY.saturating_sub(last.map(|at| at.elapsed()).unwrap_or_default()).min(retry.unwrap_or(Duration::MAX)).min(again.unwrap_or(Duration::MAX))
             };
             let mut reads = Vec::new();
             let mut take = |ask: Ask| match ask {
@@ -286,14 +292,14 @@ fn watch_overview(client: Client, tx: feed::wake::Sender<Bg>, poke: Receiver<Ask
             };
             match poke.recv_timeout(wait) {
                 Ok(ask) => take(ask),
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) if retry.is_some_and(|r| r <= wait) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) if retry.is_some_and(|r| r <= wait) && again.is_none_or(|a| a > wait) => {}
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => take(Ask::Refresh),
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
             }
             while let Ok(ask) = poke.try_recv() {
                 take(ask);
             }
-            due |= last.is_none_or(|at| at.elapsed() >= feed::watch::OVERVIEW_EVERY) || known.actors_due(std::time::Instant::now()) || known.strangers_due(std::time::Instant::now());
+            due |= last.is_none_or(|at| at.elapsed() >= feed::watch::OVERVIEW_EVERY) || known.actors_due(std::time::Instant::now()) || known.strangers_due(std::time::Instant::now()) || known.overview_overdue(std::time::Instant::now());
             reads.extend(known.retries_due(std::time::Instant::now()));
             reads.extend(known.orphans());
             reads.sort();
@@ -360,7 +366,10 @@ fn empty(live: Overview, persist: bool) -> App {
         typed: HashMap::new(),
         asks: Default::default(),
         requests_at: HashMap::new(),
-        tab: Tab::Conversation,
+        tab: ui::panel::OVERVIEW.to_string(),
+        panel: Default::default(),
+        views: Default::default(),
+        panel_web: web::Web::new(),
         work_pick: HashMap::new(),
         diff: rune_kit::diff::DiffState::new(Vec::new()),
         diff_key: (String::new(), usize::MAX),
@@ -405,6 +414,7 @@ fn empty(live: Overview, persist: bool) -> App {
     }
 }
 
+#[cfg(test)]
 fn placeholder() -> App {
     empty(Overview::default(), false)
 }
@@ -416,11 +426,13 @@ fn init() -> App {
     let (live, world_error) = match recording.as_deref().map(load_recorded) {
         Some(Ok(raw)) => (Overview::recorded(raw), None),
         Some(Err(error)) => (Overview::default(), Some(error)),
-        None => (Overview::default(), None),
+        None => (kept::load(&feed::daemon_base()).unwrap_or_default(), None),
     };
     let mut app = empty(live, recording.is_none());
-    if recording.is_some() {
+    if recording.is_some() || app.ov.live.kept() {
         app.sessions = app.ov.d.sessions.clone();
+    }
+    if recording.is_some() {
         app.now = feed::wake::minute_of(app.ov.d.now);
     }
     if let Some(dir) = fixtures {
@@ -449,8 +461,9 @@ fn init() -> App {
     }
     (app.ov.looked_now, app.ov.looked) = looked;
     app.ov.arrange();
-    if arg("--tab").as_deref() == Some("changes") {
-        app.tab = Tab::Changes;
+    if let Some(tab) = arg("--tab") {
+        app.tab = tab;
+        app.ov.inspector.set_open(true);
     }
     app
 }
@@ -475,10 +488,10 @@ pub fn session<'a>(s: &'a App, id: &str) -> Option<&'a Session> {
 
 pub fn select(s: &mut App, id: &str) {
     link::moved();
+    let from = over::nav::here(s);
     let id = &feed::composer::current(&s.rekeyed, id).to_string();
     s.selected = Some(id.to_string());
     s.screen = Screen::Session;
-    s.tab = Tab::Conversation;
     switch_composer(s);
     ui::tabs::shown(s, id);
     s.composer.focused = true;
@@ -493,6 +506,7 @@ pub fn select(s: &mut App, id: &str) {
     ui::inspect::load(s, id);
     ui::native_queue::load(s, id);
     ui::role::load(s, id);
+    over::nav::went(s, from);
 }
 
 pub fn load_pane(s: &mut App, id: &str) {
@@ -517,20 +531,22 @@ pub fn load_pane(s: &mut App, id: &str) {
         s.panes.insert(id.to_string(), pane);
     }
     while s.lru.len() > 8 {
-        let Some(at) = s.lru.iter().position(|x| !s.windows.holds(x) && s.selected.as_ref() != Some(x)) else { break };
+        let Some(at) = s.lru.iter().position(|x| x != id && !s.windows.holds(x) && s.selected.as_ref() != Some(x)) else { break };
         let old = s.lru.remove(at);
         s.panes.remove(&old);
     }
 }
 
 fn rebuild(s: &mut App) -> bool {
+    let focused = over::focused_need(s);
     let shown = quiet::shown_minute(s);
     let mut moved = false;
     let places = s.ov.d.places();
     over::jump::keep_highlight(s, |s| {
-        let panes: Vec<(&str, &[feed::Item])> = s.panes.iter().map(|(id, p)| (id.as_str(), p.transcript.items())).collect();
+        let panes: Vec<(&str, &[feed::Item], Option<u64>)> = s.panes.iter().map(|(id, p)| (id.as_str(), p.transcript.items(), p.read_through.then_some(p.transcript.seq))).collect();
         moved = s.ov.rebuild(&panes, shown);
     });
+    over::requested_needs(s, focused);
     over::worksearch::follow(s, &places);
     over::search::world_changed(s);
     over::worksearch::world_changed(s);
@@ -604,6 +620,9 @@ fn changed_elsewhere(s: &mut App, wants: feed::watch::Wants) {
         over::search::session_changed(s, id);
         ui::delivery::session_changed(s, id);
     }
+    if let Some(id) = &wants.session {
+        lead_requests_changed(s, Some(std::slice::from_ref(id)));
+    }
     if let Some(id) = wants.session
         && let Some((w, _)) = ui::window::shown(s).into_iter().find(|(_, x)| *x == id)
     {
@@ -611,6 +630,13 @@ fn changed_elsewhere(s: &mut App, wants: feed::watch::Wants) {
             selected_changed(s, &id);
             selected_moved(s, &id);
         });
+    }
+}
+
+fn lead_requests_changed(s: &mut App, touched: Option<&[String]>) {
+    let Some(lead) = over::project_lead_shown(s) else { return };
+    if touched.is_none_or(|t| t.iter().any(|id| feed::composer::current(&s.rekeyed, id) == lead)) {
+        fetch_requests(s, &lead);
     }
 }
 
@@ -631,6 +657,7 @@ fn reopened(s: &mut App) {
     ask_overview(s, Ask::Reset);
     over::inbox::reopened(s);
     over::extensions::reopened(s);
+    lead_requests_changed(s, None);
     for (w, id) in ui::window::shown(s) {
         ui::window::within(s, w, |s| {
             selected_changed(s, &id);
@@ -640,7 +667,7 @@ fn reopened(s: &mut App) {
     }
 }
 
-fn fetch_requests(s: &mut App, id: &str) {
+pub(crate) fn fetch_requests(s: &mut App, id: &str) {
     fetch_requests_at(s, id, &[0]);
 }
 
@@ -673,9 +700,17 @@ pub fn toggle_pick(s: &mut App, request: &str, siblings: &[String], option: &str
     picks.push(option.to_string());
 }
 
+#[cfg(test)]
+thread_local! {
+    pub static OPENED_LINKS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 pub fn open_link(url: &str) {
     if url.starts_with("https://") || url.starts_with("http://") {
-        let _ = std::process::Command::new("open").arg(url).spawn();
+        #[cfg(test)]
+        OPENED_LINKS.with(|o| o.borrow_mut().push(url.to_string()));
+        #[cfg(not(test))]
+        let _ = std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" }).arg(url).spawn();
     }
 }
 
@@ -685,24 +720,16 @@ pub fn open_settings(url: &str) {
     }
 }
 
-pub fn draft_reply(s: &mut App, reply: &str) {
-    let draft = ui::paste::draft(s);
-    let draft = draft.trim_end();
-    let text = if draft.is_empty() { reply.to_string() } else { format!("{draft}\n{reply}") };
-    ui::paste::set_composer(s, &text);
-    s.composer.focused = true;
+pub fn answer_request(s: &mut App, session: &str, request: &str, response: feed::request::Response) {
+    settle_request(s, session, request, move |client, id, request| client.answer(id, request, &response));
 }
 
-pub fn answer_request(s: &mut App, request: &str, response: feed::request::Response) {
-    settle_request(s, request, move |client, id, request| client.answer(id, request, &response));
+pub fn withdraw_request(s: &mut App, session: &str, request: &str) {
+    settle_request(s, session, request, |client, id, request| client.withdraw_request(id, request));
 }
 
-pub fn withdraw_request(s: &mut App, request: &str) {
-    settle_request(s, request, |client, id, request| client.withdraw_request(id, request));
-}
-
-fn settle_request(s: &mut App, request: &str, run: impl FnOnce(&Client, &str, &str) -> Result<(), feed::catalog::RespondError> + Send + 'static) {
-    let Some(id) = s.selected.clone() else { return };
+fn settle_request(s: &mut App, session: &str, request: &str, run: impl FnOnce(&Client, &str, &str) -> Result<(), feed::catalog::RespondError> + Send + 'static) {
+    let id = session.to_string();
     let Some(client) = s.client.clone() else {
         note(s, &id, "Fixture mode: not sent".into());
         return;
@@ -753,8 +780,7 @@ pub fn refresh_diff(s: &mut App) {
 }
 
 pub fn show_changes(s: &mut App) {
-    s.tab = Tab::Changes;
-    refresh_diff(s);
+    ui::panel::select(s, ui::panel::CHANGES);
 }
 
 pub fn send_text(s: &mut App, message: String, tx: &mut Tx) {
@@ -1280,6 +1306,17 @@ pub fn composer_note(s: &App, id: &str) -> Option<String> {
     }
 }
 
+pub fn put_in_composer(s: &mut App, id: &str, text: &str) {
+    let merged = feed::composer::put_back(&shown_text(s, id), text);
+    if s.composer_for.as_deref() == Some(id) {
+        ui::paste::set_composer(s, &merged);
+        s.composer.focused = true;
+    } else {
+        s.drafts.set(id, &merged);
+    }
+    over::layout::save(s);
+}
+
 fn shown_text(s: &App, id: &str) -> String {
     if s.composer_for.as_deref() == Some(id) { ui::paste::draft(s) } else { s.drafts.get(id).to_string() }
 }
@@ -1414,9 +1451,12 @@ fn follow_rekeys(s: &mut App, learned: impl IntoIterator<Item = (String, String)
         if s.composer_for.as_deref() == Some(old.as_str()) {
             s.composer_for = Some(new.clone());
         }
-        if s.panes.remove(&old).is_some() {
+        if let Some(prev) = s.panes.remove(&old) {
             s.lru.retain(|x| x != &old);
             load_pane(s, &new);
+            if let Some(pane) = s.panes.get_mut(&new) {
+                pane.hold(prev);
+            }
         }
         if let Some(pending) = s.in_flight.remove(&old) {
             s.in_flight.entry(new.clone()).or_default().extend(pending);
@@ -1442,6 +1482,7 @@ fn follow_rekeys(s: &mut App, learned: impl IntoIterator<Item = (String, String)
         s.queue_fetching.remove(&old);
         ui::queue::invalidate(s, &new);
     }
+    over::nav::rekey_sessions(s);
     ui::tabs::reconcile(s, false);
     if let Some(id) = s.composer_for.clone()
         && s.drafts.get(&id) != ui::paste::draft(s)
@@ -1449,6 +1490,27 @@ fn follow_rekeys(s: &mut App, learned: impl IntoIterator<Item = (String, String)
         let draft = s.drafts.get(&id).to_string();
         ui::paste::set_composer(s, &draft);
     }
+}
+
+fn bar_shows_the_wait(s: &App) -> bool {
+    s.ov.live.kept() || matches!(s.link.problem, Some(feed::connect::Problem::Slow))
+}
+
+fn place_overview_timeout(s: &mut App) -> bool {
+    let Some(failure) = &s.ov.overview_timeout else { return false };
+    let overview_failed = s.ov.notice.as_ref().is_some_and(|n| n.starts_with(OVERVIEW_FAILED));
+    if bar_shows_the_wait(s) {
+        if !overview_failed {
+            return false;
+        }
+        (s.ov.notice, s.ov.timeout_due) = (None, true);
+    } else {
+        if !s.ov.timeout_due || (s.ov.notice.is_some() && !overview_failed) {
+            return false;
+        }
+        (s.ov.notice, s.ov.timeout_due) = (Some(failure.clone()), false);
+    }
+    true
 }
 
 fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
@@ -1464,6 +1526,9 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
         match message {
             Bg::Snapshot(at, epoch, seq, sessions, touched) => {
                 let taken = s.ov.live.take_sessions(&at, &epoch, seq, sessions);
+                if taken {
+                    kept::save(s);
+                }
                 if taken && s.ov.live.stale() {
                     s.sessions = s.ov.live.shared_sessions();
                     ui::tabs::listed(s);
@@ -1480,6 +1545,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                 s.status = "live".into();
                 ui::connect::up(s);
                 link::listed(s);
+                lead_requests_changed(s, touched.as_deref());
                 for (w, id) in ui::window::shown(s).into_iter().filter(|(_, id)| touched.as_ref().is_none_or(|t| t.contains(id))) {
                     changed |= touched.is_some();
                     ui::window::within(s, w, |s| {
@@ -1530,10 +1596,13 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                 if s.ov.notice.as_deref().is_some_and(|n| n.starts_with(OVERVIEW_FAILED)) {
                     s.ov.notice = None;
                 }
+                (s.ov.overview_timeout, s.ov.timeout_due) = (None, false);
                 follow_rekeys(s, std::mem::take(&mut fetched.recorded.rekeyed));
                 s.earlier.activity_missing = fetched.recorded.activity_missing;
                 ui::ready::moved(s, &fetched.moved);
                 s.ov.live.refresh(*fetched);
+                kept::save(s);
+                ui::connect::answered(s);
                 s.sessions = s.ov.live.shared_sessions();
                 ui::tabs::listed(s);
                 feed::holders::pins().prune(&s.sessions);
@@ -1546,12 +1615,22 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
             }
             Bg::Tail(id, last_active, result, at) => {
                 s.ov.live.take_tail(&id, last_active, result, at);
+                kept::save(s);
                 fetch_tails(s);
             }
             Bg::Ledger(project, started, result) => {
                 s.ov.live.take_ledger(&project, started, result);
+                kept::save(s);
             }
-            Bg::OverviewError(error) => s.ov.notice = Some(format!("{OVERVIEW_FAILED}{error}")),
+            Bg::OverviewError(error, timed_out) => {
+                let failure = format!("{OVERVIEW_FAILED}{error}");
+                if timed_out {
+                    (s.ov.overview_timeout, s.ov.timeout_due) = (Some(failure), true);
+                } else {
+                    s.ov.notice = Some(failure);
+                    (s.ov.overview_timeout, s.ov.timeout_due) = (None, false);
+                }
+            }
             Bg::SendSettings(busy, rekeyed, queue) => {
                 s.snapshots += 1;
                 s.queue_rows = queue;
@@ -1594,7 +1673,14 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                 }
                 s.requests_at.insert(id.clone(), fetched_at);
                 s.reopen_undelivered(&requests, fetched_at);
-                s.requests.insert(id, requests);
+                if requests.iter().any(|r| !s.is_settled(&r.id) && !s.answer_status.contains_key(&r.id)) && s.status_line.get(&id).is_some_and(|l| s.answer_status.values().any(|a| a == l)) {
+                    s.status_line.remove(&id);
+                }
+                s.requests.insert(id.clone(), requests);
+                let focused = over::focused_need(s);
+                over::requested_needs(s, focused);
+                settings::sessions_changed(&s.sessions, &s.ov.needs, s.ov.needs_count());
+                over::inbox::card_read(s, &id);
             }
             Bg::Answered(id, request, result) => {
                 s.answering = None;
@@ -1633,6 +1719,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     let mut counter = s.counter;
     let mut panes_moved = false;
     let mut caught: Vec<String> = Vec::new();
+    let mut read: Vec<String> = Vec::new();
     let mut statuses = false;
     let mut streamed: Vec<(String, feed::wire::Streamed)> = Vec::new();
     for (id, pane) in s.panes.iter_mut() {
@@ -1652,7 +1739,9 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                     Message::Batch(b) => {
                         streamed.extend(feed::inspect::streamed(&b.events).into_iter().map(|x| (id.clone(), x)));
                         history::batch_arrived(pane, t);
+                        let at = pane.transcript.seq;
                         moved |= pane.transcript.apply(b.seq, b.events);
+                        panes_moved |= pane.read_through && pane.transcript.seq != at;
                     }
                     Message::Status(status) => {
                         if status == "live" && !pane.caught_up {
@@ -1664,7 +1753,12 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                         statuses |= pane.status != status;
                         pane.status = status;
                     }
-                    Message::CaughtUp => caught.push(id.clone()),
+                    Message::CaughtUp => {
+                        caught.push(id.clone());
+                        read.push(id.clone());
+                        panes_moved |= !std::mem::replace(&mut pane.read_through, true);
+                    }
+                    Message::Ended => panes_moved |= std::mem::take(&mut pane.read_through),
                 }
             }
             if !pane.caught_up && !caught.contains(id) && wake::due_clock(pane.last_batch + REPLAY_QUIET_SECS, t) {
@@ -1683,10 +1777,14 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     for id in caught {
         history::caught_up(s, &id);
     }
+    for id in read {
+        s.ov.live.transcript_read(&id);
+    }
     changed |= !streamed.is_empty();
     for (id, x) in streamed {
         ui::inspect::streamed(s, &id, x);
     }
+    changed |= place_overview_timeout(s);
     if s.ov.live.stale() || (s.panes_moved && wake::due_clock(s.built_at + PANE_REBUILD_SECS, s.clock)) {
         changed |= rebuild(s);
     }
@@ -1708,7 +1806,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
         s.revealed = Some(id);
     }
     voice::share(s.built_at, &s.ov.d, &s.ov.needs);
-    if s.ov.live.follow_tail(voice::operator()) {
+    if s.ov.live.follow_tail(voice::watched()) {
         fetch_tails(s);
     }
     if let Some(id) = voice::take_opened_session() {
@@ -1727,6 +1825,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     changed |= ui::role::drain(s);
     changed |= ui::native_queue::drain(s);
     changed |= ui::attach::pump(s);
+    changed |= views::pump(s);
     changed |= ui::text_size::pump(s);
     changed |= redeliver(s, tx);
     changed |= transcript::take_behind_moved();
@@ -1738,14 +1837,14 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     }
     changed |= ui::complete::pump(s);
     changed |= look::poll(look::Window::Main, tx);
-    changed |= ui::tabs::settle_restore(s, look::tabs_setting());
+    changed |= ui::tabs::settle_restore(s, ui::tabs::setting(s, look::tabs_setting()));
     ui::paste::settle(s);
     changed |= ui::notice::poll(s);
     changed |= ui::tabs::expire(s);
     if s.ov.live.stale() {
         changed |= rebuild(s);
     }
-    ui::window::open_shown(s);
+    ui::window::open_shown(s, tx);
     ui::window::note_frames(s);
     switch_composer(s);
     if let Some(id) = s.composer_for.clone() {
@@ -1801,8 +1900,9 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     ui::new_session::on_key(s, ev) || over::on_key(s, ev, tx)
 }
 
-fn on_focus(_: &mut App, focused: bool, _: &mut Tx) {
+fn on_focus(s: &mut App, focused: bool, _: &mut Tx) {
     hotkey::focus(feed::hotkey::Window::Main, focused);
+    ui::window::note_focus(s, ui::window::MAIN, focused);
 }
 
 fn on_quit(s: &mut App, _: &mut Tx) {
@@ -1813,16 +1913,21 @@ fn on_quit(s: &mut App, _: &mut Tx) {
     if let Err(error) = over::layout::save_now(s) {
         eprintln!("agenthail: couldn't save before quitting: {error}");
     }
+    kept::save_now(s);
 }
 
 pub const AMBIENT_FPS: f32 = 30.0;
 
 fn main() {
+    // An installer reopens the app with MAC_APP_QUIET set, to come back behind the app in front.
+    let quiet = std::env::var_os("MAC_APP_QUIET").is_some();
+    #[cfg(target_os = "macos")]
+    rune_mac::launch();
     if let Some(code) = notify::helper() {
         std::process::exit(code);
     }
     if args().iter().any(|a| a == "--voice") {
-        voice::run_alone();
+        voice::run_alone(quiet);
         return;
     }
     if args().iter().any(|a| a == "--link-scheme") {
@@ -1830,11 +1935,10 @@ fn main() {
         return;
     }
     rune::url_schemes([link::SCHEME]);
-    if !rune::single_instance(link::INSTANCE) || !instance::only_copy(link::LOCK) {
+    if !rune::single_instance(link::INSTANCE) || !instance::only_copy(link::LOCK, quiet) {
         return;
     }
     notify::listen();
-    let shared = ui::window::share(init());
     let main = rune::App::new(AppSpec::<App> {
         poll: Some(poll),
         on_key: Some(on_key),
@@ -1844,11 +1948,10 @@ fn main() {
         min_size: Some((1100.0, 700.0)),
         ..AppSpec::new("Agenthail", (1440.0, 900.0), init, ui::view)
     });
-    let mut app = rune::WindowSpec::from_app("main", main)
-        .shared(&shared)
-        .app
+    let mut app = main
+        .turn_scope_with_key(ui::window::on_enter, ui::window::on_leave)
         .chrome(Chrome { full_size_content: true, traffic_lights: Some((20.0, 20.0)), drag_regions: true })
-        .window_options(WindowOptions { transparent: true, resizable: true, visible: true, ..Default::default() })
+        .window_options(WindowOptions::default().transparent(true).resizable(true).visible(true))
         .srgb_blend(true)
         .ambient_fps(AMBIENT_FPS)
         .on_quit(on_quit)
@@ -1858,8 +1961,11 @@ fn main() {
     hotkey::keep(app.handle());
     app.handle().update(|_, _| hotkey::sync());
     let mut prefs = settings::spec();
-    prefs.options = WindowOptions { visible: false, resizable: true, ..Default::default() };
+    prefs.options = WindowOptions::default().visible(false).resizable(true);
     let (handle, window) = app.window(prefs);
     settings::keep(handle, window);
+    if quiet {
+        app = app.open_inactive();
+    }
     menubar::install(menubar::with_menus(app)).run();
 }

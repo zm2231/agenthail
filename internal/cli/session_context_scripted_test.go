@@ -20,24 +20,21 @@ func TestAScriptedClaudeRunGetsNoContextAndNoTurnWhileConversationsKeepTheirs(t 
 		runtime    surface.RuntimeKind
 		entrypoint string
 		origin     bool
-		hosted     bool
+		hosted     string
 		scripted   bool
 	}{
 		{name: "agent SDK script", runtime: surface.RuntimeClaudeCLI, entrypoint: "sdk-ts", scripted: true},
 		{name: "claude -p", runtime: surface.RuntimeClaudeCLI, entrypoint: "sdk-cli", scripted: true},
 		{name: "started by Agenthail", runtime: surface.RuntimeClaudeCLI, entrypoint: "sdk-ts", origin: true},
 		{name: "background agent", runtime: surface.RuntimeClaudeBackground, entrypoint: "sdk-ts"},
-		{name: "hosted", runtime: surface.RuntimeClaudeCLI, entrypoint: "sdk-ts", hosted: true},
+		{name: "hosted", runtime: surface.RuntimeClaudeCLI, entrypoint: "sdk-ts", hosted: "run"},
+		{name: "claude -p from a hosted session's tool", runtime: surface.RuntimeClaudeCLI, entrypoint: "sdk-ts", hosted: "hosted-parent", scripted: true},
 		{name: "terminal", runtime: surface.RuntimeClaudeCLI, entrypoint: "cli"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Setenv(claudeEntrypointEnv, c.entrypoint)
-			if c.hosted {
-				t.Setenv(claudeHostedEnv, "1")
-			} else {
-				t.Setenv(claudeHostedEnv, "")
-			}
+			t.Setenv(claudeHostedEnv, c.hosted)
 			app, store := cliFixture(t, &cliSurface{kind: surface.KindClaude})
 			var mu sync.Mutex
 			var requests []string

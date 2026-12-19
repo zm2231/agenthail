@@ -124,7 +124,6 @@ agenthail ui diff [<rev>]
 agenthail ui undo [<rev>]
 agenthail ui show-defaults [--docs]
 agenthail ui path
-agenthail ui snapshot [--session <id>] [--size <W>x<H>] [--view <views>] [--name <device>] <out.png>
 ```
 
 - `get` prints the file; `--resolved` prints the value of every key for one device after overrides and defaults.
@@ -132,9 +131,8 @@ agenthail ui snapshot [--session <id>] [--size <W>x<H>] [--view <views>] [--name
 - `set` refuses an unknown key or a bad value. `write` replaces the whole file and refuses a file with any problem, listing the lines to fix. A problem already in the file from a hand edit stays as it is through `set` and `unset`, and is still reported and skipped.
 - `check` reports problems in a file without saving it.
 - `log` lists changes, newest first, with who made each one. `diff` shows what a change did, or what changed since the last one.
-- `undo` reverts the last change, or the one you name, as a new change. If a later change edited the same lines, it says so and changes nothing.
+- `undo` reverts the change you name, or with no revision the newest change not already undone, as a new change, and prints which change it undid. The new change records the one it reverted, so `log --json` shows it as `reverts`. If a later change edited the same lines, it says so and changes nothing.
 - `path` prints where `ui.conf` is.
-- `snapshot` saves a PNG of the Mac app's main window, so you or an agent can see the result of a change. See [Snapshots](#snapshots).
 
 An edit made by hand in a text editor is committed as your change once you save the file.
 
@@ -143,22 +141,9 @@ An edit made by hand in a text editor is committed as your change once you save 
 Apps read and change `ui.conf` through the daemon, with the same checks as `agenthail ui`:
 
 - `GET /api/v1/ui?class=<kind>&device=<name>` (`read` scope) returns `values`, every key resolved for that device with `background` and `background.light` ready to draw; `colors`, each text role and `accent` as `{"dark", "light", "increased": {"dark", "light"}, "lifted"}`, already lifted to the target on that kind of device's surfaces, where `lifted` names the variants that were moved and `systemAccent` means the colour is the device's own system accent, for it to lift itself; `chosen`, each key as `ui.conf` writes it for that device; `overrides`, the device (`mac` or `device:<name>`) of each value that comes from a `key@<device>` line; and `problems`.
-- `POST /api/v1/ui` (`settings` scope) with `{"action": "set", "set": ["key = value", ...]}`, `{"action": "unset", "unset": ["key@device", ...]}`, `{"action": "write", "text": ...}` or `{"action": "undo", "rev": ...}`, each with an optional `message`. A `set` or `unset` is made on the device named by `?class=<kind>&device=<name>` and always takes effect there: lines for the same key that would outrank it on that device are removed in the same commit, and the history message ends with `; cleared <key@device>, ...`. Lines for other devices are kept. `agenthail ui set` and `unset` write exactly the lines they name.
+- `POST /api/v1/ui` (`settings` scope; `control` is enough for a `set` whose lines are all `text.scale@device:<name>`, where `<name>` is both `?device=<name>` and the name the calling device token was paired as, so a phone can set its own text size and no other device's; phones paired under the same name share that one setting, as `device:<name>` already matches them all) with `{"action": "set", "set": ["key = value", ...]}`, `{"action": "unset", "unset": ["key@device", ...]}`, `{"action": "write", "text": ...}` or `{"action": "undo", "rev": ...}` (the revision is required), each with an optional `message`. A `set` or `unset` is made on the device named by `?class=<kind>&device=<name>` and always takes effect there: lines for the same key that would outrank it on that device are removed in the same commit, and the history message ends with `; cleared <key@device>, ...`. Lines for other devices are kept. `agenthail ui set` and `unset` write exactly the lines they name.
 - `GET /api/v1/ui/log` (`read` scope) lists changes.
 - `GET /palette.css` returns the built-in text colours as CSS custom properties (`--color-body` and so on), dark first and `[data-theme="light"]` after, for a page to start from before `/api/v1/ui` answers.
 - `GET /api/v1/ui/presets` (`read` scope) lists the built-in pictures and gradient presets, each with the `value` to write and what it draws in dark and light.
 - `GET /api/v1/ui/background?path=<path>` (`read` scope) returns an image from `background`, including the built-in pictures under `art/`.
 - `POST /api/v1/ui/background?name=<file name>` (`settings` scope) stores the request body as a background image and returns `{"path"}` to use as `image: <path>`. A name that is not an image, or a `Content-Length` over 30 MB, is refused before the body is read.
-
-## Snapshots
-
-`agenthail ui snapshot <out.png>` asks the Mac app connected to the daemon for a picture of its main window and writes it to `out.png`. The app answers without bringing anything to the front or changing its windows, and an occluded window is captured whole. The picture is what the window server composites, so glass, blur and the background look exactly as they do on screen.
-
-- With no options it captures the main window as it is now. If the main window is closed or minimized, it draws the session the main window last showed, at the main window's size or 1440x900 points if it has none.
-- `--session <id>` and `--size <W>x<H>` draw a separate copy of the main window, in points, that nobody sees. The window you are using keeps its session, size and layout. A size below the window's minimum is widened to that minimum, as the real window would be.
-- `--view <views>` draws the copy with more of the window showing, joined with `+`: `inspector` opens the inspector, `tabs:<id>,<id>` opens those sessions as tabs, `project:<id>`, `inbox` and `apps` show that page, and `settings:<n>` draws the Settings window at its nth tab, counting from 0, on its own. For example `--session <id> --view inspector+tabs:<id>,<id>`.
-- `--name <device>` picks the Mac by its name when more than one Mac app is connected. Otherwise the first app to answer is used.
-- The command waits up to 20 seconds and says so if no app answered.
-- The capture uses macOS's `CGWindowListCreateImage`. If a future macOS removes it, the command fails with a message saying so rather than saving a less faithful picture.
-
-The API behind it is `POST /api/v1/ui/snapshot` with an optional JSON body `{"session", "width", "height", "device", "view"}`; the response is the PNG. It needs the `read` scope. A snapshot can show any session visible in the window, so anything allowed to read sessions can take one. Connected apps receive the request as a `ui.snapshot.requested` event carrying `deadlineMs`, the time the daemon will wait counted from when it sent the event, and answer with `POST /api/v1/ui/snapshot/<id>`. Requests are held only in memory for 20 seconds; when one is answered or given up, the daemon sends `ui.snapshot.closed` with the request id as `entityId`, so an app replaying events stops work on a request that has already ended.

@@ -34,7 +34,7 @@ func TestDevicePairingIsScopedSingleUseAndRevocable(t *testing.T) {
 	if _, err := r.AuthenticateDevice(token, "read"); err != nil {
 		t.Fatalf("authenticate read: %v", err)
 	}
-	if _, err := r.AuthenticateDevice(token, "settings"); !errors.Is(err, ErrDeviceDenied) {
+	if _, err := r.AuthenticateDevice(token, "settings"); !errors.Is(err, ErrDeviceScope) {
 		t.Fatalf("settings scope err=%v", err)
 	}
 	if err := r.RevokeDevice(device.ID); err != nil {

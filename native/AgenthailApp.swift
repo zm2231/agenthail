@@ -574,11 +574,6 @@ private struct AgenthailMenuBarApp: App {
     init() {
         let model = AgenthailModel(composerStore: .standard(folder: "Agenthail"))
         let voice = VoiceController()
-        model.onSnapshotRequest = { [weak model, weak voice] request, api in
-            guard let model, let voice else { return }
-            WindowSnapshot.answer(request, model: model, voice: voice, api: api)
-        }
-        model.onSnapshotClosed = { WindowSnapshot.cancel($0) }
         _model = State(initialValue: model)
         _voice = StateObject(wrappedValue: voice)
     }

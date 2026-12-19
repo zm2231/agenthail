@@ -84,13 +84,17 @@ func TestASubagentIsToldItsResultGoesBackToTheSessionItRunsIn(t *testing.T) {
 }
 
 func TestTheInstalledSubagentHookLeavesAHostedClaudeToItsHost(t *testing.T) {
-	t.Setenv(claudeHostedEnv, "1")
+	t.Setenv(claudeHostedEnv, "parent")
 	call := subagentToolCall("worker-fork", "mcp__agenthail__"+agenttools.EndTurn)
 	if output := runSubagentHook(t, call); output != nil {
 		t.Fatalf("the hook from the person's settings answered inside a hosted Claude: %v", output)
 	}
 	if output := runSubagentHook(t, call, "--host"); output["permissionDecision"] != "deny" {
 		t.Fatalf("the host's own hook: %v", output)
+	}
+	inherited := strings.Replace(call, `"session_id":"parent"`, `"session_id":"reader"`, 1)
+	if output := runSubagentHook(t, inherited); output["permissionDecision"] != "deny" {
+		t.Fatalf("a Claude a hosted session's tool started, which no host runs, was left to the host: %v", output)
 	}
 }
 

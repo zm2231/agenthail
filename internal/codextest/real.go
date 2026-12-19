@@ -78,9 +78,15 @@ func StartRealWith(t testing.TB, model http.Handler, config string) *Real {
 func (r *Real) start(t testing.TB) func() {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	cmd := exec.CommandContext(ctx, "codex", "app-server", "--disable", "plugins", "--listen", "unix://"+r.Socket())
+	// The shell leads the server's process group and ends the group when its
+	// stdin closes, which the kernel does when the test process dies, so a
+	// test binary killed before its cleanup runs leaves no server behind.
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", `codex "$@" </dev/null & read -r _; kill -KILL 0`, "sh", "app-server", "--disable", "plugins", "--listen", "unix://"+r.Socket())
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Env = []string{"HOME=" + r.Home, "CODEX_HOME=" + r.CodexHome, "PATH=" + os.Getenv("PATH"), "MOCK_KEY=x", "TMPDIR=" + filepath.Join(r.Home, "tmp")}
+	if _, err := cmd.StdinPipe(); err != nil {
+		t.Fatal(err)
+	}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}

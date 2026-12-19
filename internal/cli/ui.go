@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/zm2231/agenthail/internal/gitstore"
 	"github.com/zm2231/agenthail/internal/uiconf"
 )
 
@@ -21,8 +22,7 @@ const uiUsage = `usage:
   agenthail ui diff [<rev>]
   agenthail ui undo [<rev>]
   agenthail ui show-defaults [--docs]
-  agenthail ui path
-  agenthail ui snapshot [--session <id>] [--size <W>x<H>] [--view <views>] [--name <device>] <out.png>`
+  agenthail ui path`
 
 type uiArgs struct {
 	positional []string
@@ -30,9 +30,6 @@ type uiArgs struct {
 	name       string
 	message    string
 	limit      int
-	session    string
-	size       string
-	view       string
 	resolved   bool
 	json       bool
 	docs       bool
@@ -63,12 +60,6 @@ func parseUIArgs(args []string) (uiArgs, error) {
 			parsed.name, err = value()
 		case "--message":
 			parsed.message, err = value()
-		case "--session":
-			parsed.session, err = value()
-		case "--size":
-			parsed.size, err = value()
-		case "--view":
-			parsed.view, err = value()
 		case "--limit":
 			var text string
 			if text, err = value(); err == nil {
@@ -112,8 +103,6 @@ func (a *App) cmdUI(args []string) error {
 			return err
 		}
 		return a.printUIProblems(uiconf.Parse(text).Problems, "ui.conf: no problems")
-	case "snapshot":
-		return a.uiSnapshot(parsed)
 	}
 	store, err := uiconf.Open(a.uiDir())
 	if err != nil {
@@ -170,7 +159,7 @@ func (a *App) cmdUI(args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(os.Stdout, "committed %s: %s\n", entry.Rev, entry.Message)
+		fmt.Fprintf(os.Stdout, "Undid %.12s: %s\n", entry.Reverts, strings.TrimPrefix(entry.Message, gitstore.UndoPrefix))
 		return a.printUIProblems(state.Parsed.Problems, "")
 	}
 	return fmt.Errorf("unknown ui command %q\n%s", command, uiUsage)

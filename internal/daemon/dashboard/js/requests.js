@@ -65,6 +65,7 @@ export function renderElsewhereWait(session) {
   const actions = [];
   if (place === "restart") actions.push('<button class="primary-button" data-action="session-restart" type="button">Stop and resume</button>');
   if (session.runtime?.focusable) actions.push(`<button class="${actions.length ? "soft-button" : "primary-button"}" data-action="session-focus" type="button">Open session</button>`);
+  if ((app.decisions?.decisions || []).some((item) => item.sessionId === session.id && (item.kind === "turn" || (item.group === "stopped" && !item.workItem)))) actions.push(`<button class="soft-button" type="button" data-wait-dismiss="${escape(session.id)}">Dismiss</button>`);
   return `<div class="request-card"><h3>${escape(displayName(session))} ${heading}</h3><p>${detail}</p>${actions.length ? `<div class="request-actions">${actions.join("")}</div>` : ""}</div>`;
 }
 
@@ -176,7 +177,31 @@ export async function withdrawRequest(requestId) {
   if (app.selected) await selectSession(app.selected.id);
 }
 
+export async function dismissInSession(sessionId, requestId) {
+  try {
+    await action("dismiss-decision", requestId ? { requestId } : {}, crypto.randomUUID(), sessionId);
+    toast("Dismissed.");
+  } catch (error) {
+    toast(/already answered or has expired/.test(error.message) ? "That was already answered or has expired." : error.message);
+  }
+  app.requestsKey = "";
+  app.decisionsKey = undefined;
+  await load();
+  if (app.selected) await selectSession(app.selected.id);
+}
+
 export function bindRequestEvents() {
+  document.addEventListener("click", async (event) => {
+    const ask = event.target.closest('[data-ask-dismiss][data-card="request-respond"]');
+    const wait = event.target.closest("[data-wait-dismiss]");
+    if (ask && app.selected) {
+      ask.disabled = true;
+      await dismissInSession(app.selected.id, ask.dataset.askDismiss);
+    } else if (wait) {
+      wait.disabled = true;
+      await dismissInSession(wait.dataset.waitDismiss, "");
+    }
+  });
   document.addEventListener("click", async (event) => {
     const withdraw = event.target.closest("[data-request-withdraw]");
     if (withdraw) {

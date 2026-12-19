@@ -203,3 +203,28 @@ func TestAScriptedRunStoppedByAUsageLimitIsNotHeldForResume(t *testing.T) {
 		t.Fatalf("the scripted run reads limitResume=%+v attention=%+v", row.LimitResume, row.Attention)
 	}
 }
+
+func TestAScriptedRunReadBackFromTheRegistryIsNotJudged(t *testing.T) {
+	d, r, fake, _ := stoppedJudgeFixture(t, &judgeStub{state: turnWaitingPerson}, "")
+	for _, listed := range []surface.Session{
+		{ID: "reader-run", Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeCLI, Status: surface.StatusBusy, Entrypoint: "sdk-ts"},
+		{ID: "terminal", Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeCLI, Status: surface.StatusBusy, Entrypoint: "cli"},
+	} {
+		if err := r.RecordObservedSession(listed); err != nil {
+			t.Fatal(err)
+		}
+		run, err := r.Session(listed.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fake.sessions[run.ID] = *run
+		finishJudgedTurn(d, fake, run, "turn-1", `{"answered": "partly", "next": "Who signed it?"}`, nil)
+	}
+	var queued []string
+	for len(d.judge.jobs) > 0 {
+		queued = append(queued, (<-d.judge.jobs).judgment.SessionID)
+	}
+	if len(queued) != 1 || queued[0] != "terminal" {
+		t.Fatalf("turns queued for the judge: %v; want only the terminal session's", queued)
+	}
+}

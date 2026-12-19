@@ -227,6 +227,17 @@ final class AgenthailIOSTests: XCTestCase {
         XCTAssertEqual(TimelineGroup.make([peer("a", "@x"), peer("b", "@y"), reply], foldAgents: false).map(\.id), ["a", "b", "r"].map(TranscriptRowID.group))
     }
 
+    func testNoticesSharingALineButNotTheirTextStaySeparate() throws {
+        func notice(_ id: String, _ text: String) -> TimelineItem {
+            var item = TimelineItem(id: id, kind: "event", role: "system", title: "Agenthail", text: text, timestamp: nil, callId: nil, status: nil, truncated: false, truncationReason: nil, bodyRef: nil)
+            item.agent = AgentMessage(direction: "in", kind: "notice", peer: "Agenthail", summary: "@w is waiting on you")
+            item.shown = "@w is waiting on you"
+            return item
+        }
+        let groups = TimelineGroup.make([notice("a", "@w is waiting on you\nid q1"), notice("b", "@w is waiting on you\nid q2")], foldAgents: false)
+        XCTAssertEqual(groups.flatMap { $0.items.map(\.id) }, ["a", "b"])
+    }
+
     func testRepeatedNoticesShareOneRowAndAgentRunsSitTight() throws {
         func notice(_ id: String, _ text: String) -> TimelineItem {
             var item = TimelineItem(id: id, kind: "event", role: "system", title: "Usage limit reset", text: text, timestamp: nil, callId: nil, status: nil, truncated: false, truncationReason: nil, bodyRef: nil)

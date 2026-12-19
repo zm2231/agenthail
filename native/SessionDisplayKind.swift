@@ -54,7 +54,7 @@ enum SessionDisplayKind: String, CaseIterable, Identifiable {
         case .finishing: "Waiting on background work"
         case .queued: "Queued"
         case .offline: "Offline"
-        case .idle: session.open ? "Idle" : "Closed"
+        case .idle: session.archived == true ? "Archived" : turnLabel(session.turnState) ?? (session.open ? "Idle" : "Closed")
         }
     }
 
@@ -70,13 +70,52 @@ enum SessionDisplayKind: String, CaseIterable, Identifiable {
 
     static func daemon(_ session: SessionState, now: Date) -> SessionDisplay? {
         guard let display = session.display, SessionDisplayKind(rawValue: display.kind) != nil, !display.label.isEmpty else { return nil }
+        if display.kind == SessionDisplayKind.idle.rawValue, session.archived != true, let sleeping = sleepingLabel(session.turnState, now: now) {
+            return SessionDisplay(kind: display.kind, label: sleeping, detail: display.detail)
+        }
         if display.kind == SessionDisplayKind.limited.rawValue, let raw = display.resetsAt, let resets = TimestampParser.date(raw), now >= resets {
             return nil
         }
         return display
     }
 
+    static func settles(_ display: SessionDisplay, over session: SessionState) -> Bool {
+        guard let kind = SessionDisplayKind(rawValue: display.kind) else { return false }
+        let local = local(session)
+        return kind == local || kind == .idle && [.queued, .offline, .unavailable].contains(local)
+    }
+
+    static func turnLabel(_ turn: SessionTurnState?) -> String? {
+        guard let turn else { return nil }
+        let reason = turn.reason ?? ""
+        switch turn.state {
+        case "done": return "Done"
+        case "waiting_person": return "Needs you"
+        case "continuing": return "Said it would continue"
+        case "unjudged": return "Ended, not checked"
+        case "waiting_work":
+            if let sleeping = sleepingLabel(turn) { return sleeping }
+            if turn.source == "event" { return "Waiting for " + reason }
+            if turn.parked == true { return "Parked on " + reason }
+            return reason.isEmpty ? "Waiting" : "Waiting on " + reason
+        default: return nil
+        }
+    }
+
+    static func sleepingLabel(_ turn: SessionTurnState?, now: Date = Date(), zone: TimeZone = .current) -> String? {
+        guard let turn, turn.source == "sleep", let raw = turn.until, let until = TimestampParser.date(raw) else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = zone
+        formatter.dateFormat = calendar.isDate(until, inSameDayAs: now) ? "h:mm a zzz" : "EEE h:mm a zzz"
+        let reason = turn.reason ?? ""
+        return "Sleeping until " + formatter.string(from: until) + (reason.isEmpty ? "" : " · " + reason)
+    }
+
     static func local(_ session: SessionState, now: Date = Date()) -> SessionDisplayKind {
+        if session.archived == true { return .idle }
         if downHostStates.contains(session.host?.state ?? "") || ["unknown", "notLoaded"].contains(session.status) {
             return .unavailable
         }
@@ -93,7 +132,7 @@ enum SessionDisplayKind: String, CaseIterable, Identifiable {
     }
 
     static func overlaid(_ changed: SessionState, over before: SessionState) -> SessionState {
-        guard changed.display != nil, local(changed) != local(before) else { return changed }
+        guard changed.display != nil, local(changed) != local(before) || changed.archived != before.archived || changed.turnState != before.turnState else { return changed }
         var row = changed
         row.display = nil
         return row

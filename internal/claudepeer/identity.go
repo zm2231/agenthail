@@ -16,6 +16,22 @@ func PeerName(kind surface.SurfaceKind, name string) string {
 	return "agenthail/" + string(kind) + ": " + name
 }
 
+func SenderName(session surface.Session, target string) string {
+	name := target
+	if name == "" {
+		name = strings.TrimSpace(session.Name)
+		if runes := []rune(name); len(runes) > 64 {
+			name = string(runes[:64]) + "…"
+		}
+	}
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
+		if r == '"' || r == '<' || r == '>' || unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Cs, unicode.Zl, unicode.Zp) {
+			return -1
+		}
+		return r
+	}, PeerName(session.Surface, name)))
+}
+
 // replyTarget is how agenthail send on this host reaches the session, empty
 // when it has no alias.
 func replyTarget(reg *registry.Registry, id string) string {
@@ -57,19 +73,7 @@ func messageID(id string) string {
 // how a reply reaches it, which is never shortened; without one, by its
 // title, shortened to 64 runes.
 func peerContent(session surface.Session, target, socket, fromMode, message string) string {
-	name := target
-	if name == "" {
-		name = strings.TrimSpace(session.Name)
-		if runes := []rune(name); len(runes) > 64 {
-			name = string(runes[:64]) + "…"
-		}
-	}
-	name = strings.TrimSpace(strings.Map(func(r rune) rune {
-		if r == '"' || r == '<' || r == '>' || unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Cs, unicode.Zl, unicode.Zp) {
-			return -1
-		}
-		return r
-	}, PeerName(session.Surface, name)))
+	name := SenderName(session, target)
 	switch session.ID {
 	case surface.PersonSessionID:
 		message = session.Name + surface.PersonPeerPreamble + message

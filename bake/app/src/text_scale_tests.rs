@@ -5,7 +5,7 @@ const SIZE: (f32, f32) = (1440.0, 900.0);
 const LONG_TITLE: &str = "Fix the flaky decisions test for other computers' inbox notes";
 const SMALLEST: (f32, f32) = (1100.0, 700.0);
 
-fn laid_out(scale: f32, screen: &str, dir: &Dir) -> Runtime<App> {
+pub(super) fn laid_out(scale: f32, screen: &str, dir: &Dir) -> Runtime<App> {
     laid_out_in(scale, screen, dir, SIZE, None)
 }
 
@@ -180,7 +180,7 @@ fn a_new_link_colour_reaches_the_transcript_rows_already_shown() {
     assert!(red(&screen.pixels(&mut rt)) > 20, "the shown link takes the new link colour");
 }
 
-fn render<S: 'static>(rt: &mut Runtime<S>, size: (f32, f32), path: &std::path::Path) {
+pub(super) fn render<S: 'static>(rt: &mut Runtime<S>, size: (f32, f32), path: &std::path::Path) {
     let gpu = rune::render::Gpu::headless();
     let mut renderer = rune::render::Renderer::new(&gpu.device, rune::render::OFFSCREEN_FORMAT);
     let target = rune::render::Offscreen::new(&gpu.device, size.0 as u32, size.1 as u32);
@@ -354,11 +354,12 @@ fn the_now_toolbar_keeps_its_title_at_larger_text_and_its_labels_after_going_bac
     }
     let dir = Dir::new("text-scale-now-bar");
     let normal = laid_out(1.0, "now", &dir);
-    let (plain, plain_title) = (rect(&normal, "talk"), rect(&normal, "now-leading"));
+    let now_title = |rt: &Runtime<App>| rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("now-leading") && e.text.as_deref() == Some("Now")).expect("the title is on screen").rect;
+    let (plain, plain_title) = (rect(&normal, "talk"), now_title(&normal));
     let mut rt = laid_out(1.6, "now", &dir);
     rt.frame(DT);
     rt.frame(DT);
-    let title = rect(&rt, "now-leading");
+    let title = now_title(&rt);
     let needs = rect(&rt, "now-trailing");
     assert!(title[2] >= plain_title[2] * 1.5, "Now keeps its whole title at 1.6: {title:?} vs {plain_title:?}");
     assert!(title[0] + title[2] <= needs[0], "the title {title:?} sits clear of the buttons {needs:?}");
@@ -439,10 +440,12 @@ fn now_at_larger_text_in_the_smallest_window_keeps_its_title_buttons_and_notes_i
     assert!(rect(&rt, "now-leading")[2] > 40.0, "Now keeps its title");
     let trailing = rect(&rt, "now-trailing");
     assert!(trailing[0] + trailing[2] <= head[0] + head[2] + 30.0, "the toolbar buttons {trailing:?} end inside the pane {head:?}");
-    for note in ["from every connected computer", "Decisions show when", "Last 12 hours", "Each line opens"] {
+    for note in ["from every connected computer", "Decisions show when", "Last 12 hours"] {
         let r = said(&rt, note);
         assert!(r[0] + r[2] <= head[0] + head[2] + 0.5, "{note} {r:?} stays inside the pane {head:?}");
     }
+    let since = rect(&rt, "since-note");
+    assert!(since[0] + since[2] <= head[0] + head[2] + 0.5, "the Since you left note {since:?} stays inside the pane {head:?}");
 }
 
 #[test]
@@ -455,7 +458,7 @@ fn now_keeps_its_title_and_notes_when_more_things_need_you_or_the_brief_shows() 
     let mut rt = laid_out_in(1.6, "now", &dir, SMALLEST, Some(LONG_TITLE));
     rt.frame(DT);
     rt.update(|s, _| {
-        s.ov.needs = (0..12).map(|i| Need { kind: NeedKind::Question, group: Group::Waiting, project: "Alpha".into(), project_key: "p1".into(), title: format!("Question {i}"), who: "a".into(), at: "2026-11-27T08:50:00Z".into(), target: Target::Session("a".into()), label: None }).collect();
+        s.ov.needs = (0..12).map(|i| Need { kind: NeedKind::Question, group: Group::Waiting, project: "Alpha".into(), project_key: "p1".into(), title: format!("Question {i}"), who: "a".into(), at: "2026-11-27T08:50:00Z".into(), target: Target::Session("a".into()), host: String::new(), label: None, questions: 0 }).collect();
     });
     for _ in 0..3 {
         rt.frame(DT);
@@ -728,7 +731,7 @@ fn now_keeps_its_session_tabs_clear_of_the_toolbar_buttons_at_every_width() {
                     assert!(end[0] + end[2] <= buttons[0] + 0.5, "{at}: {end:?} ends before the buttons {buttons:?}");
                     if notice && !open.is_empty() {
                         let (reopen, word) = (rect(&rt, "tab-reopen"), rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("tab-reopen") && e.text.as_deref() == Some("Reopen")).map(|e| e.rect));
-                        assert!(word.is_some_and(|r| r[0] + r[2] <= reopen[0] + reopen[2] + 0.5), "{at}: the notice keeps Reopen in view {word:?} within {reopen:?}");
+                        assert!(word.is_some_and(|r| r[0] + r[2] <= reopen[0] + reopen[2] + 0.5), "{at}: the notice keeps Reopen in view {word:?} within {reopen:?} beside {title:?} {tabs:?} {buttons:?}");
                     }
                     let icons = !rt.elements().into_iter().any(|e| !e.exiting && e.path.contains("now-trailing") && e.text.as_deref() == Some("Three panes"));
                     if !open.is_empty() && !icons {
@@ -830,20 +833,21 @@ fn a_review_in_decisions_keeps_its_title_and_line_readable_at_larger_text() {
                 let key = s.ov.d.work.keys().find(|k| k.id == "p1-W1").cloned().expect("p1-W1 is recorded");
                 let review = Decision { group: "review".into(), key: "review:shared:p1:p1-W1".into(), work_item: "p1-W1".into(), ledger_key: "shared:p1".into(), session_id: "a".into(), project_id: "p1".into(), since: "2026-11-27T09:00:00Z".into(), submit: Some(1), ..Default::default() };
                 s.ov.inbox.inbox = Some(Inbox { decisions: vec![review], ..Default::default() });
-                s.ov.needs = vec![Need { kind: NeedKind::Check, group: Group::Waiting, project: "Alpha".into(), project_key: "p1".into(), title: LONG_TITLE.into(), who: "@a".into(), at: "2026-11-27T08:50:00Z".into(), target: Target::Work(key), label: Some("W1".into()) }];
+                s.ov.needs = vec![Need { kind: NeedKind::Check, group: Group::Waiting, project: "Alpha".into(), project_key: "p1".into(), title: LONG_TITLE.into(), who: "@a".into(), at: "2026-11-27T08:50:00Z".into(), target: Target::Work(key), host: String::new(), label: Some("W1".into()), questions: 0 }];
             });
             for _ in 0..4 {
                 rt.frame(DT);
             }
-            let row = rect(&rt, "decision-review:shared:p1:p1-W1");
-            let texts: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("decision-review:shared:p1:p1-W1/") && e.text.as_deref().is_some_and(|t| !t.is_empty())).collect();
+            assert!(rt.presented("decision-review:shared:p1:p1-W1").is_none(), "{size:?} at {scale}: the review shows once, in the card");
+            let row = rect(&rt, "focus-card");
+            let texts: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("focus-card/") && e.text.as_deref().is_some_and(|t| !t.is_empty())).collect();
             assert!(texts.len() >= 2, "{size:?} at {scale}: the row shows its title and its line");
             for e in &texts {
                 let t = e.text.clone().unwrap_or_default();
                 let want = e.text_size.map_or(0.0, |s| s[0]).min(row[2] * 0.5);
                 assert!(e.rect[2] + 0.5 >= want, "{size:?} at {scale}: {t:?} is squeezed to {:?} in a row {row:?}", e.rect);
             }
-            let approve = rect(&rt, "decision-review:shared:p1:p1-W1-approve");
+            let approve = rect(&rt, "need-focus-review:shared:p1:p1-W1-approve");
             assert!(approve[0] + approve[2] <= row[0] + row[2] + 0.5, "{size:?} at {scale}: Approve {approve:?} stays inside {row:?}");
         }
     }
@@ -955,4 +959,130 @@ fn a_question_asked_about_one_stuck_message_does_not_carry_to_the_next() {
             s.confirming.clear();
         });
     }
+}
+
+#[test]
+fn the_smallest_window_keeps_the_centre_roomy_and_the_status_bar_whole() {
+    if !isolated("text_scale::the_smallest_window_keeps_the_centre_roomy_and_the_status_bar_whole") {
+        return;
+    }
+    let dir = Dir::new("text-scale-smallest-centre");
+    for screen in ["session", "now"] {
+        let mut rt = laid_out_in(1.0, screen, &dir, SMALLEST, Some(LONG_TITLE));
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
+        let centre = rect(&rt, "main-pane");
+        assert!(centre[2] + 24.0 >= crate::over::ui::CENTRE_MIN, "{screen}: the centre keeps its room at the smallest window: {centre:?}");
+        let working = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("status-bar") && e.text.as_deref().is_some_and(|t| t.ends_with(" working"))).map(|e| e.rect).next().unwrap_or_else(|| panic!("{screen}: the working count shows"));
+        assert!(working[0] + working[2] <= SMALLEST.0 + 0.5, "{screen}: the working count isn't cut off: {working:?}");
+        rt.update(|s, _| {
+            s.ov.d.hosts = (0..6).map(|i| serde_json::from_value(serde_json::json!({"id": format!("h{i}"), "name": format!("a-rather-long-computer-name-{i}.example.net"), "state": "connected"})).unwrap()).collect();
+        });
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
+        let working = rect(&rt, "status-working");
+        let computers = rect(&rt, "status-computers");
+        assert!(working[0] + working[2] <= SMALLEST.0 + 0.5 && computers[0] + computers[2] <= SMALLEST.0 + 0.5, "{screen}: with many long computer names the working count {working:?} and the computers {computers:?} stay inside the window");
+        rt.update(|s, _| s.ov.d.hosts.truncate(3));
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
+        let last = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("status-computer-h2")).expect("three computers are each named");
+        assert!(last.rect[0] + last.rect[2] <= SMALLEST.0 + 0.5 && last.help.as_deref() == Some("a-rather-long-computer-name-2.example.net: connected"), "{screen}: the last of three shows inside the window and names itself in full on hover: {:?} {:?}", last.rect, last.help);
+        rt.update(|s, _| {
+            s.ov.d.hosts = ["connected", "unreachable"].iter().enumerate().map(|(i, state)| serde_json::from_value(serde_json::json!({"id": format!("t{i}"), "name": "twin", "state": state})).unwrap()).collect();
+        });
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
+        let twins: Vec<(Option<String>, Option<String>)> = rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("status-computer-t"))).map(|e| (e.key, e.help)).collect();
+        assert_eq!(twins, [(Some("status-computer-t0".into()), Some("twin (1): connected".into())), (Some("status-computer-t1".into()), Some("twin (2): not connected".into()))], "{screen}: two computers with one name keep their own keys and read apart");
+        rt.update(|s, _| {
+            s.ov.d.hosts = ["mac", "mac", "mac (1)"].iter().enumerate().map(|(i, name)| serde_json::from_value(serde_json::json!({"id": format!("m{i}"), "name": name, "state": "connected"})).unwrap()).collect();
+        });
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
+        let said: std::collections::HashSet<String> = rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("status-computer-m"))).filter_map(|e| e.help).collect();
+        assert_eq!(said.len(), 3, "{screen}: a computer named like another's numbered label still reads apart: {said:?}");
+        rt.update(|s, _| {
+            s.ov.d.hosts = (0..6).map(|i| serde_json::from_value(serde_json::json!({"id": format!("h{i}"), "name": format!("a-rather-long-computer-name-{i}.example.net"), "state": "connected"})).unwrap()).collect();
+        });
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
+        let summary = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("status-computers")).expect("the computers show");
+        assert_eq!(summary.label.as_deref(), Some("6 computers"), "{screen}: many computers read as a count");
+        assert!(summary.help.as_deref().is_some_and(|h| h.contains("a-rather-long-computer-name-5.example.net: connected")), "{screen}: and every one, the last too, is named with its state on hover: {:?}", summary.help);
+        let (side, rail) = if screen == "now" { (rt.state.ov.now_side, rt.state.ov.now_rail) } else { (rt.state.ov.sidebar, rt.state.ov.inspector) };
+        assert!(side.shown_width() + rail.shown_width() + crate::over::ui::CENTRE_MIN <= SMALLEST.0 + 0.5, "the panes themselves hold the fitted width, so a drag starts where the edge is drawn: {side:?} {rail:?}");
+    }
+}
+
+#[test]
+fn a_screen_without_a_pane_leaves_that_panes_width_alone() {
+    if !isolated("text_scale::a_screen_without_a_pane_leaves_that_panes_width_alone") {
+        return;
+    }
+    let dir = Dir::new("text-scale-smallest-keep");
+    for screen in ["sessions", "brief"] {
+        let rt = laid_out_in(1.0, screen, &dir, SMALLEST, Some(LONG_TITLE));
+        assert_eq!(rt.state.ov.inspector.width(), 340.0, "{screen}: the session inspector, which this screen doesn't show, keeps the person's width");
+    }
+}
+
+#[test]
+fn narrowed_panes_spring_back_to_the_persons_widths_when_the_window_grows() {
+    if !isolated("text_scale::narrowed_panes_spring_back_to_the_persons_widths_when_the_window_grows") {
+        return;
+    }
+    let dir = Dir::new("text-scale-spring-back");
+    let mut rt = laid_out_in(1.0, "session", &dir, SIZE, Some(LONG_TITLE));
+    let settle = |rt: &mut Runtime<App>| {
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
+    };
+    rt.update(|s, _| s.ov.inspector.set_width(420.0));
+    settle(&mut rt);
+    let widths = |rt: &Runtime<App>| (rt.state.ov.sidebar.width(), rt.state.ov.inspector.width());
+    assert_eq!(widths(&rt), (300.0, 420.0), "a width the person set holds in a wide window");
+    rt.set_viewport(SMALLEST, 1.0);
+    settle(&mut rt);
+    let (side, rail) = widths(&rt);
+    assert!(side + rail + crate::over::ui::CENTRE_MIN <= SMALLEST.0 + 0.5, "the smallest window narrows them: {side} {rail}");
+    rt.set_viewport(SIZE, 1.0);
+    settle(&mut rt);
+    assert_eq!(widths(&rt), (300.0, 420.0), "growing the window again gives back the widths the person chose");
+    rt.set_viewport(SMALLEST, 1.0);
+    settle(&mut rt);
+    rt.update(|s, _| s.ov.inspector.reset_width());
+    settle(&mut rt);
+    rt.set_viewport(SIZE, 1.0);
+    settle(&mut rt);
+    assert_eq!(rt.state.ov.chosen.inspector.chosen(), Some(340.0), "the person's own reset while narrow becomes the new choice");
+    assert_eq!(widths(&rt), (300.0, 340.0));
+    rt.update(|s, _| s.ov.inspector.set_width(420.0));
+    settle(&mut rt);
+    rt.set_viewport((1280.0, 800.0), 1.0);
+    settle(&mut rt);
+    let narrowed = rt.state.ov.inspector.width();
+    assert!((narrowed - 340.0).abs() <= 1.0, "at 1280 the 420 inspector narrows to about its default: {narrowed}");
+    rt.update(|s, _| s.ov.inspector.reset_width());
+    settle(&mut rt);
+    rt.set_viewport(SIZE, 1.0);
+    settle(&mut rt);
+    assert_eq!(widths(&rt), (300.0, 340.0), "a reset that lands where the fit already was still counts as the person's choice");
+    rt.update(|s, _| s.ov.inspector.set_width(420.0));
+    settle(&mut rt);
+    rt.set_viewport((1280.5, 800.0), 1.0);
+    settle(&mut rt);
+    assert_ne!(rt.state.ov.inspector.width(), 340.0, "a fractional window still keeps the fitted width off the default");
+    rt.update(|s, _| s.ov.inspector.reset_width());
+    settle(&mut rt);
+    rt.set_viewport(SIZE, 1.0);
+    settle(&mut rt);
+    assert_eq!(widths(&rt), (300.0, 340.0), "and the reset is the person's choice");
 }

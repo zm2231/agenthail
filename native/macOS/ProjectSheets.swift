@@ -28,6 +28,8 @@ struct ProjectMenuButtons: View {
             case .tools(let off):
                 Button(ProjectMenuItem.toolsLabel(off: off)) { pane.changeProject { _ in await model.setProjectTools(project, on: off) } }
                     .help(ProjectMenuItem.toolsHelp)
+            case .accounts:
+                Button("Accounts…") { pane.projectSheet = .accounts(project) }
             }
         }
     }
@@ -46,6 +48,8 @@ struct ProjectSheetView: View {
             RenameProjectForm(model: model, project: project)
         case .lead(let project):
             ProjectLeadForm(model: model, project: project)
+        case .accounts(let project):
+            ProjectAccountsForm(model: model, project: project)
         }
     }
 }
@@ -229,6 +233,65 @@ private struct ProjectLeadForm: View {
             case .confirmReplace(let message): replacing = message
             case .failed(let message): error = message
             }
+        }
+    }
+}
+
+private struct ProjectAccountsForm: View {
+    var model: AgenthailModel
+    let project: ProjectState
+    @State private var report: UsageReport?
+    @State private var picks: [String: String] = [:]
+    @State private var loading = true
+    @State private var saving = false
+    @State private var error: String?
+    @Environment(\.dismiss) private var dismiss
+
+    private var choices: [ProjectAccountChoices] {
+        ProjectAccountChoices.providers.map { ProjectAccountChoices(provider: $0, report: report, pin: project.accounts?[$0]) }
+            .filter { !$0.items.isEmpty }
+    }
+
+    private var changed: [ProjectAccountChoices] { choices.filter { choice in picks[choice.provider].map { $0 != choice.selected } ?? false } }
+
+    var body: some View {
+        ProjectFormFrame(title: "Accounts of \(project.displayName)", note: "New sessions in this project start on these accounts of their proxy. A session can still pick its own.", error: error ?? (!loading && choices.isEmpty ? "No account proxy on this computer reports its accounts." : nil), saveTitle: "Save", saving: saving, canSave: !changed.isEmpty, save: save) {
+            if loading {
+                ProgressView().controlSize(.small)
+            }
+            ForEach(choices, id: \.provider) { choice in
+                Picker(choice.providerName, selection: binding(choice)) {
+                    Text("Automatic").tag(ProjectAccountChoices.automatic)
+                    ForEach(choice.items) { item in Text(item.title).tag(item.id) }
+                }
+                .accessibilityIdentifier("project-account-" + choice.provider)
+            }
+        }
+        .task {
+            do { report = try await model.projectAccountReport() } catch { self.error = error.localizedDescription }
+            loading = false
+        }
+    }
+
+    private func binding(_ choice: ProjectAccountChoices) -> Binding<String> {
+        Binding(get: { picks[choice.provider] ?? choice.selected }, set: { picks[choice.provider] = $0 })
+    }
+
+    private func save() {
+        guard !saving else { return }
+        saving = true
+        let pending = changed
+        Task {
+            for choice in pending {
+                let item = picks[choice.provider].flatMap(choice.item)
+                if case .failed(let message) = await model.setProjectAccount(project, provider: choice.provider, to: item) {
+                    error = message
+                    saving = false
+                    return
+                }
+            }
+            saving = false
+            dismiss()
         }
     }
 }

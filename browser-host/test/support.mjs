@@ -85,10 +85,19 @@ export function processesUnder(dir, executable) {
     .filter(pid => pid !== process.pid);
 }
 
+export function parentOf(pid) {
+  try {
+    return Number(execFileSync('ps', ['-o', 'ppid=', '-p', String(pid)], { encoding: 'utf8' }).trim());
+  } catch (error) {
+    if (error.status === 1) return 0;
+    throw error;
+  }
+}
+
 export function descendsFrom(pid, ancestor) {
   for (let current = pid; current > 1; ) {
     if (current === ancestor) return true;
-    const parent = Number(execFileSync('ps', ['-o', 'ppid=', '-p', String(current)], { encoding: 'utf8' }).trim());
+    const parent = parentOf(current);
     if (!parent || parent === current) return false;
     current = parent;
   }

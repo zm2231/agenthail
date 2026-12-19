@@ -449,16 +449,18 @@ fn a_project_without_sessions_starts_new_work_in_its_own_folder_here_first() {
 #[test]
 fn computers_with_the_same_name_get_distinct_labels() {
     let labels = host_labels([("h1", "mac.local"), ("h2", "mac.local"), ("h3", "forge.lan"), ("h4", "studio.a"), ("h5", "studio.b")].into_iter());
-    assert_eq!(labels["h1"], "mac.local (h1)");
-    assert_eq!(labels["h2"], "mac.local (h2)");
+    assert_eq!(labels["h1"], "mac.local (1)");
+    assert_eq!(labels["h2"], "mac.local (2)");
     assert_eq!(labels["h3"], "forge");
     assert_eq!((labels["h4"].as_str(), labels["h5"].as_str()), ("studio.a", "studio.b"));
+    let odd = host_labels([("h1", "mac"), ("h2", "mac"), ("h3", "mac (1)")].into_iter());
+    assert_eq!(odd.values().collect::<std::collections::HashSet<_>>().len(), 3, "no two computers read the same: {odd:?}");
     let p = record(json!({"id": "p1", "checkouts": [
         {"host": {"id": "h1", "name": "mac", "state": "local"}, "projectId": "p1", "rootPath": "/a", "added": true},
         {"host": {"id": "h2", "name": "mac", "state": "connected"}, "projectId": "h2::p1", "rootPath": "/b", "added": true},
     ]}));
     let removes: Vec<String> = entries(&p, &Arrangement::default(), &[]).into_iter().flatten().filter(|e| matches!(e.item, Item::Remove { .. })).map(|e| e.label).collect();
-    assert_eq!(removes, vec!["Remove on mac (h1)…", "Remove on mac (h2)…"]);
+    assert_eq!(removes, vec!["Remove on mac (1)…", "Remove on mac (2)…"]);
 }
 
 #[test]

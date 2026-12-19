@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -16,9 +17,10 @@ import (
 
 const (
 	workCleanEvery = time.Minute
-	// A create runs outside the daemon too (the CLI, with any --timeout), so
-	// only work this old is taken for a crashed create.
-	workCreatingStale = time.Hour
+	// workCreatingStale is how long a create's row may stay creating before
+	// it is taken for a crashed one: well past worktreeCreateTimeout and the
+	// session start's surfaceOperationTimeout, which bound every create.
+	workCreatingStale = 5 * time.Minute
 	workCleanTimeout  = time.Minute
 )
 
@@ -69,7 +71,7 @@ func (d *Daemon) settleWork(sessionID, reason string) {
 }
 
 func (d *Daemon) sweepWork(ctx context.Context, now time.Time) {
-	d.reconcileCreatingWork(now)
+	d.reconcileCreatingWork(ctx, now)
 	records, err := d.Registry.WorkToClean()
 	if err != nil {
 		d.log.Printf("list worktrees to clean: %s", err)
@@ -83,8 +85,12 @@ func (d *Daemon) sweepWork(ctx context.Context, now time.Time) {
 }
 
 // reconcileCreatingWork settles work a create recorded but never finished:
-// a session that started in it takes it, and otherwise it is cleaned.
-func (d *Daemon) reconcileCreatingWork(now time.Time) {
+// a session that started in it takes it. Otherwise a worktree whose add never
+// finished is discarded as a failed create's, since no session starts before
+// the add does. One that was added may hold a session the create never
+// recorded, such as a start whose outcome is unknown, so it is cleaned like
+// settled work, which keeps anything that would be lost.
+func (d *Daemon) reconcileCreatingWork(ctx context.Context, now time.Time) {
 	stale, err := d.Registry.StaleCreatingWork(now.Add(-workCreatingStale))
 	if err != nil || len(stale) == 0 {
 		if err != nil {
@@ -98,6 +104,9 @@ func (d *Daemon) reconcileCreatingWork(now time.Time) {
 		return
 	}
 	for _, record := range stale {
+		if d.workCreating.held(record.WorktreePath) {
+			continue
+		}
 		owner := ""
 		for _, session := range sessions {
 			if underRoot(session.Cwd, []string{record.WorktreePath}) {
@@ -111,10 +120,25 @@ func (d *Daemon) reconcileCreatingWork(now time.Time) {
 			}
 			continue
 		}
-		if _, err := d.changeWork(func(r *registry.Registry) (bool, error) { return r.SettleOrphanWork(record.WorktreePath, now) }); err != nil {
+		added, err := d.worktreeAdded(ctx, record)
+		if err != nil {
+			d.log.Printf("check unfinished worktree %s: %s", record.WorktreePath, err)
+			continue
+		}
+		settle := d.Registry.FailWork
+		if added {
+			settle = d.Registry.SettleOrphanWork
+		}
+		if _, err := d.changeWork(func(*registry.Registry) (bool, error) { return settle(record.WorktreePath, now) }); err != nil {
 			d.log.Printf("settle unfinished worktree %s: %s", record.WorktreePath, err)
 		}
 	}
+}
+
+func (d *Daemon) worktreeAdded(ctx context.Context, record registry.WorkRecord) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, workCleanTimeout)
+	defer cancel()
+	return worktree.AddFinished(ctx, worktree.Record{RepoRoot: record.RepoRoot, WorktreePath: record.WorktreePath, Branch: record.Branch, BaseRef: record.BaseRef, BaseCommit: record.BaseCommit})
 }
 
 // cleanWork removes settled work when nothing in it would be lost, and keeps
@@ -127,6 +151,17 @@ func (d *Daemon) cleanWork(ctx context.Context, worktreePath string, options wor
 	record, found, err := d.Registry.WorkAt(worktreePath)
 	if err != nil || !found || record.State != registry.WorkSettled || record.Cleanup == registry.WorkCleanupRemoved {
 		return record, err
+	}
+	if record.Failed() {
+		ctx, cancel := context.WithTimeout(ctx, workCleanTimeout)
+		defer cancel()
+		if err := worktree.DiscardFailed(ctx, d.Registry, record); errors.Is(err, worktree.ErrNotMadeHere) {
+			return d.setWorkCleanup(record, registry.WorkCleanupKept, fmt.Sprintf("failed: %s", err), nil)
+		} else if err != nil {
+			return record, err
+		}
+		d.requestCatalogDiscovery()
+		return record, nil
 	}
 	switch d.worktreeUse(record.WorktreePath, record.SessionID) {
 	case worktreeWorking:

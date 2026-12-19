@@ -187,11 +187,11 @@ func (c *daemonAPIClient) scope(payload map[string]any) bool {
 		return false
 	}
 	limits := c.forward.limits
-	if target, _ := payload["sessionId"].(string); limits == nil || target != limits.TargetID || payload["scopeProjectId"] != nil || payload["scopeRank"] != nil {
+	if target, _ := payload["sessionId"].(string); limits == nil || target != limits.TargetID || payload["scopeProjectId"] != nil || payload["scopeRank"] != nil || payload["scopeCrossSend"] != nil || payload["scopeCrossSteer"] != nil {
 		return false
 	}
 	c.forward.ran, _ = payload["action"].(string)
-	if limits.ScopeProjectID == "" && limits.ScopeRank == "" {
+	if limits.ScopeProjectID == "" && limits.ScopeRank == "" && limits.ScopeCrossSend == "" && limits.ScopeCrossSteer == "" {
 		return false
 	}
 	if limits.ScopeProjectID != "" {
@@ -202,6 +202,12 @@ func (c *daemonAPIClient) scope(payload map[string]any) bool {
 	}
 	if limits.ScopeControl != "" {
 		payload["scopeOverseen"], payload["scopeControl"] = limits.ScopeOverseen, limits.ScopeControl
+	}
+	if limits.ScopeCrossSend != "" {
+		payload["scopeCrossSend"] = limits.ScopeCrossSend
+	}
+	if limits.ScopeCrossSteer != "" {
+		payload["scopeCrossSteer"] = limits.ScopeCrossSteer
 	}
 	if source, _ := payload["sourceSessionId"].(string); source == "" && c.forward.source != "" {
 		payload["sourceSessionId"] = c.forward.source

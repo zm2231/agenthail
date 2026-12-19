@@ -13,7 +13,7 @@ type Outcome<T> = std::result::Result<T, RespondError>;
 pub const NAME_LIMIT: usize = 120;
 pub const TOOLS_HELP: &str = "Claude sessions Agenthail did not start, such as Claude in a terminal";
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Place {
     #[serde(default)]
@@ -38,7 +38,7 @@ impl Place {
     }
 }
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Checkout {
     #[serde(default)]
@@ -208,15 +208,27 @@ pub fn host_labels<'a>(hosts: impl Iterator<Item = (&'a str, &'a str)>) -> std::
     let count = |f: &dyn Fn(&str) -> &str, n: &str| names.iter().filter(|(_, x)| f(x) == f(n)).count();
     names
         .iter()
-        .map(|(id, name)| {
+        .enumerate()
+        .map(|(at, (id, name))| {
             let label = if count(&|x| x, name) > 1 {
-                format!("{name} ({id})")
+                format!("{name} ({})", names[..=at].iter().filter(|(_, x)| x == name).count())
             } else if count(&short_host, name) > 1 {
                 name.to_string()
             } else {
                 short_host(name).to_string()
             };
             (id.to_string(), label)
+        })
+        .collect::<Vec<(String, String)>>()
+        .into_iter()
+        .scan(std::collections::HashSet::new(), |taken, (id, label)| {
+            let mut shown = label.clone();
+            let mut n = 2;
+            while !taken.insert(shown.clone()) {
+                shown = format!("{label} ({n})");
+                n += 1;
+            }
+            Some((id, shown))
         })
         .collect()
 }
@@ -339,7 +351,7 @@ impl Added {
     }
 }
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
 pub struct Hint {
     #[serde(default)]
     pub reason: String,
@@ -347,7 +359,7 @@ pub struct Hint {
     pub command: String,
 }
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Worktree {
     #[serde(default)]

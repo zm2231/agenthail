@@ -9,7 +9,10 @@ type FakeCredentials struct {
 	Claims           []string
 	RotateErr        error
 	Expired          bool
+	Version          string
 }
+
+func (f *FakeCredentials) ServerVersion() string { return f.Version }
 
 func (f *FakeCredentials) Current(string) bool { return !f.Expired }
 

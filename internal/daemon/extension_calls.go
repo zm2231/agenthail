@@ -333,10 +333,14 @@ func (d *Daemon) extensionWaitsFor(id string) string {
 	if err != nil {
 		return ""
 	}
-	_, waits := extension.Effective(ext.Manifest.Capabilities, granted.Capabilities)
+	_, capabilities := extension.Effective(ext.Manifest.Capabilities, granted.Capabilities)
+	var waits []string
+	for _, capability := range capabilities {
+		waits = append(waits, extension.CapabilityWords(capability))
+	}
 	for _, mount := range ext.Manifest.Mounts {
 		if _, ok := granted.MountApproved(mount); !ok {
-			waits = append(waits, "mount "+mount.Name+" ("+mount.Upstream+")")
+			waits = append(waits, "open "+mount.MountName()+" ("+mount.Upstream+")")
 		}
 	}
 	return strings.Join(waits, ", ")

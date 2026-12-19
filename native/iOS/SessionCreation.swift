@@ -222,7 +222,7 @@ struct NewSessionSheet: View {
                 models = []; selectedModel = ""; modelError = nil; launch = .init(); claude = .init()
                 guard !selectedSurface.isEmpty else { return }
                 do { let values = try await model.creationModels(surface: selectedSurface, host: hosts.hostQuery); try Task.checkCancellation(); models = values }
-                catch is CancellationError {} catch { modelError = "Models unavailable. You can still use the runtime default." }
+                catch where error.isCancellation {} catch { modelError = "Models unavailable. You can still use the runtime default." }
             }
             .onChange(of: selectedLauncher) { _, launcher in
                 guard launcher?.isTerminal == true else { return }
@@ -288,8 +288,7 @@ struct NewSessionSheet: View {
                     if let usage { hosts.receive(usage: usage, for: generation) }
                 }
             }
-        } catch is CancellationError {
-        } catch { hosts.fail(error.localizedDescription, for: generation) }
+        } catch where !error.isCancellation { hosts.fail(error.localizedDescription, for: generation) } catch {}
     }
     private func setDefault(_ name: String) {
         let generation = hosts.generation

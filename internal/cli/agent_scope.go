@@ -32,7 +32,9 @@ func (r *agentScopeRefusal) Error() string {
 
 var errAgentScopeDaemonDown = errors.New("this command runs as an agent session, whose reach the Agenthail daemon checks, and the daemon is not running; start it with: agenthail daemon start")
 
-// An agent identity only names the sender: it keeps the reach the CLI has without one.
+// A command run with every caller identity variable unset acts as the person,
+// even in an agent's shell. An agent identity only names the sender: it keeps
+// the reach the CLI has without one.
 func (a *App) agentEnvironment() bool {
 	for _, source := range surface.CallerIdentity {
 		if id := os.Getenv(source.Variable); id != "" {
@@ -40,6 +42,10 @@ func (a *App) agentEnvironment() bool {
 		}
 	}
 	return false
+}
+
+func (a *App) agentCaller(ctx context.Context) (string, error) {
+	return a.sourceSessionID(ctx, "")
 }
 
 func (a *App) namesAgentIdentity(selector string) bool {
@@ -86,7 +92,7 @@ func (a *App) controlScopeOf(ctx context.Context, target string) error {
 var gatedActions = []string{
 	"project-add", "project-remove", "project-rename", "project-archive", "project-unarchive", "project-link", "project-unlink", "project-unjoin", "project-setting",
 	"coordinator-set", "coordinator-new", "coordinator-clear",
-	"resume-after-limit", "agent-mode",
+	"agent-mode",
 	"relay-add", "relay-remove", "relay-pause", "relay-resume", "relay-edit",
 	"channel-create", "channel-delete", "channel-rename", "channel-add", "channel-remove",
 	"queue-cancel", "queue-clear",
@@ -157,7 +163,7 @@ func (a *App) payloadScope(ctx context.Context, action string, payload map[strin
 }
 
 func (a *App) agentCreate(ctx context.Context, payload map[string]any) ([]byte, int, error) {
-	caller, err := a.sourceSessionID(ctx, "")
+	caller, err := a.agentCaller(ctx)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -189,7 +195,7 @@ func (a *App) agentScope(ctx context.Context, request daemonapi.ScopeRequest) (*
 	if !a.agentEnvironment() {
 		return nil, nil
 	}
-	caller, err := a.sourceSessionID(ctx, "")
+	caller, err := a.agentCaller(ctx)
 	if err != nil {
 		return nil, err
 	}

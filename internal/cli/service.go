@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -10,11 +9,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"syscall"
-	"time"
 
 	"github.com/zm2231/agenthail/internal/codexconfig"
 	"github.com/zm2231/agenthail/internal/daemonctl"
-	"github.com/zm2231/agenthail/internal/poll"
 )
 
 type daemonService interface {
@@ -140,20 +137,6 @@ func restartUnsupervisedDaemon() error {
 		}
 	}
 	return startUnsupervisedDaemon()
-}
-
-func waitForDaemonPID(previous int, timeout time.Duration) (int, bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	pid := 0
-	_ = poll.Until(ctx, 50*time.Millisecond, func() (bool, error) {
-		if runningPID, running := daemonctl.IsRunning(); running && runningPID != previous {
-			pid = runningPID
-			return true, nil
-		}
-		return false, nil
-	})
-	return pid, pid != 0
 }
 
 func rotateLogFile(path string, maxBytes int64) error {

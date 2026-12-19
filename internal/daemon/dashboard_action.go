@@ -11,12 +11,15 @@ type actionOperation func(*Daemon, context.Context, principal, dashboardActionRe
 
 var typedActions = map[string]actionOperation{
 	"lead-replacement-ack": (*Daemon).doLeadReplacementAck,
+	"decision-comment":     (*Daemon).doDecisionComment,
 	"queue-cancel":         (*Daemon).doQueueCancel,
 	"queue-clear":          (*Daemon).doQueueClear,
 	"channel-create":       (*Daemon).doChannelCreate,
 	"channel-delete":       (*Daemon).doChannelDelete,
 	"channel-send":         (*Daemon).doChannelSend,
 	"channel-deliver":      (*Daemon).doChannelDeliver,
+	"condition-signal":     (*Daemon).doConditionSignal,
+	"wakeup":               (*Daemon).doWakeup,
 	"channel-rename":       (*Daemon).doChannelRename,
 	"channel-add":          (*Daemon).doChannelMembership,
 	"channel-remove":       (*Daemon).doChannelMembership,
@@ -29,6 +32,8 @@ var typedActions = map[string]actionOperation{
 	"notion-create":        (*Daemon).doNotionCreate,
 	"codex-launch":         (*Daemon).doCodexLaunch,
 	"runtime-ensure":       (*Daemon).doRuntimeEnsure,
+	"limit-release":        (*Daemon).doLimitRelease,
+	"claude-pool":          (*Daemon).doClaudePool,
 }
 
 func (d *Daemon) dispatchAction(ctx context.Context, p principal, request dashboardActionRequest) (actionResult, error) {
@@ -39,7 +44,7 @@ func (d *Daemon) dispatchAction(ctx context.Context, p principal, request dashbo
 		return actionResult{}, invalidRequest(surface.ErrTurnSettingsOnSend.Error())
 	}
 	if strings.HasPrefix(request.Action, "project-") {
-		return d.doProjectAction(ctx, p, projectRequest{Action: request.Action, ProjectID: request.ProjectID, Path: request.Path, Title: request.Title, Survivor: request.Survivor, Setting: request.Setting, Value: request.Value, Host: request.Host, Join: request.Join, JoinKey: request.JoinKey, LedgerOwner: request.LedgerOwner, Check: request.Check})
+		return d.doProjectAction(ctx, p, projectRequest{Action: request.Action, ProjectID: request.ProjectID, Path: request.Path, Title: request.Title, Survivor: request.Survivor, Setting: request.Setting, Value: request.Value, Surface: request.Surface, Proxy: request.Proxy, Host: request.Host, Join: request.Join, JoinKey: request.JoinKey, LedgerOwner: request.LedgerOwner, Check: request.Check, SourceSessionID: request.SourceSessionID})
 	}
 	if strings.HasPrefix(request.Action, "coordinator-") {
 		return d.doCoordinatorAction(ctx, p, coordinatorRequest{Action: request.Action, SessionID: request.SessionID, SourceSessionID: request.SourceSessionID, ProjectID: request.ProjectID, Project: request.Project, Name: request.Name, Surface: request.Surface, Cwd: request.Cwd, Path: request.Path, Model: request.Model, PermissionMode: request.PermissionMode, Instructions: request.Instructions, Replace: request.Replace, ChangedAt: request.ChangedAt, ChangedBy: request.ChangedBy, Message: request.Message, Author: request.Author, PersonName: request.PersonName, TurnOptions: request.TurnOptions, NoQueue: request.NoQueue, BusyDelivery: request.BusyDelivery})

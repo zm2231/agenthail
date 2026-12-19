@@ -52,7 +52,7 @@ func (b *Board) WorkContext(id string) (WorkContext, bool) {
 	if item == nil {
 		return WorkContext{}, false
 	}
-	ctx := WorkContext{Item: item.snapshot(), Clause: b.clauseRef(item.ClauseID)}
+	ctx := WorkContext{Item: b.view(item), Clause: b.clauseRef(item.ClauseID)}
 	if item.From != "" {
 		found := &FoundRef{Clause: b.clauseRef(item.From)}
 		if from := b.workItems[item.From]; from != nil {

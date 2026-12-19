@@ -55,13 +55,12 @@ export function usageLimitLabel(session) {
 
 export function limitResumeLabel(session) {
   const stop = session.limitResume;
-  if (stop.note) return stop.note;
   if (stop.state !== "waiting") return "Stopped by usage limit";
   const resets = Date.parse(stop.resetsAt || "");
-  if (!resets) return "Usage limit, resumes when it lifts";
+  if (!resets) return "Usage limit reached";
   const at = new Date(resets);
   const sameDay = at.toDateString() === new Date().toDateString();
-  return `Usage limit, resumes ${at.toLocaleString([], sameDay ? { hour: "numeric", minute: "2-digit" } : { weekday: "short", hour: "numeric", minute: "2-digit" })}`;
+  return `Usage limit, resets ${at.toLocaleString([], sameDay ? { hour: "numeric", minute: "2-digit" } : { weekday: "short", hour: "numeric", minute: "2-digit" })}`;
 }
 
 export function limitLabel(session) {
@@ -129,13 +128,25 @@ export function hostDown(session) {
 
 export const unavailable = (session) => hostDown(session) || ["unknown", "notLoaded"].includes(session.status);
 
+export function turnWord(session, now = Date.now()) {
+  if (session.display?.kind !== "idle" || !session.display.label || !session.turnState) return "";
+  const turn = session.turnState;
+  if (turn.source !== "sleep" || !turn.until) return session.display.label;
+  const until = new Date(turn.until);
+  const day = until.toDateString() === new Date(now).toDateString() ? "" : `${until.toLocaleDateString([], { weekday: "short" })} `;
+  const time = until.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", timeZoneName: "short" });
+  return `Sleeping until ${day}${time}${turn.reason ? ` · ${turn.reason}` : ""}`;
+}
+
 export function presenceLabel(session, now = Date.now()) {
+  if (session.archived) return "Archived";
   if (unavailable(session)) return "Unavailable";
   if (session.waitingOn) return waitingLabel(session);
   if (limitLabel(session)) return limitLabel(session);
   if (stopLabel(session)) return stopLabel(session);
   if (backgroundWaiting(session)) return "Waiting on background work";
   if (session.status === "busy") return workingLabel(session, now);
+  if (turnWord(session, now)) return turnWord(session, now);
   return (
     {
       working: "Working",
@@ -148,6 +159,7 @@ export function presenceLabel(session, now = Date.now()) {
 }
 
 export function presenceTone(session) {
+  if (session.archived) return "idle";
   if (unavailable(session)) return "unavailable";
   if (session.waitingOn) return "waiting";
   if (stopLabel(session)) return "stopped";

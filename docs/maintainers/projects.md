@@ -237,9 +237,31 @@ ledger stay with the project's other checkouts.
 ## Project settings
 
 A project setting is a named value every host holding the project agrees on.
-The one setting today is `mcp` (`on`, the default, or `off`), which keeps the
-Agenthail tools from the project's sessions that Agenthail did not start (see
-[mcp.md](mcp.md)).
+The settings are:
+
+- `mcp` (`on`, the default, or `off`), which keeps the Agenthail tools from the
+  project's sessions that Agenthail did not start (see [mcp.md](mcp.md)).
+- `worktree-base` (`agenthail project worktree-base <project> <ref>|--clear`),
+  the ref a session started in its own worktree without a `base` starts from,
+  such as `origin/main`; empty, the default, starts from the spawning folder's
+  `HEAD`. See [work-record.md](work-record.md).
+- `worktree-prefix` (`agenthail project worktree-prefix <project> <prefix>|--clear`),
+  which starts the branch of such a session given no branch name in place of
+  `ah/`.
+- `rules` (`agenthail project rules <project> [--file <md>|- | --clear]`), the
+  project's standing rules, UTF-8 text of at most 4096 bytes, empty for none,
+  that every session in the project is given
+  ([agent-card.md](agent-card.md#project-rules)). Without `--file` or
+  `--clear` the command shows them.
+
+The two worktree settings take any text a ref name may hold, and an empty
+value clears them. The dashboard sets them from a project's menu (Worktrees…).
+The daemon trims the rules text and records who set it in the record's
+`changedBy`, worded once on the host that set it: empty for the person,
+`the project's lead, @<name>` when the calling session (the MCP caller, or the
+CLI's `sourceSessionId`) leads that same project, else the session's name.
+Setting any of them is gated like any `project-setting`: a lead may set its
+own project's, and a worker, or a lead of another project, asks the person.
 
 - `project-setting` (`agenthail project mcp <project> on|off`) is a
   `POST /api/v1/actions` action, so every front end sends the same body:
@@ -256,7 +278,10 @@ Agenthail tools from the project's sessions that Agenthail did not start (see
   `409 project_linked` when the project is linked into another, since a linked
   project follows its survivor's settings and the setting goes there.
 - A client reads the current value from the snapshot's project rows: each row
-  in `projects` carries `mcp`, `on` or `off`. The snapshot's `projectSettings`
+  in `projects` carries `mcp`, `on` or `off`, `worktreeBase` and
+  `worktreePrefix` when set (`agenthail project list` shows them too), and
+  `rules` (`{"text", "changedBy", "changedAt", "host"}`, `host` the name of the
+  host they were set on) when the project has rules. The snapshot's `projectSettings`
   list is what paired hosts adopt and holds only keyed projects' records.
 - Settings are stored in `project_settings`, one record per project and
   setting, so two hosts changing different settings never overwrite each other.
@@ -383,20 +408,26 @@ session first stops its run on the host that owns it, wherever the archive was
 asked for, then hides it (`doSessionArchive`, `surface.RunStopper`):
 
 - a session in the Claude host is closed, and a Claude background job stopped;
-- a Codex thread in Codex's app-server daemon has its running turn
-  interrupted and its background terminals ended
+- a Codex thread, whether Codex Desktop or Codex's app-server daemon has it
+  loaded, first has an active goal paused (`thread/goal/set`), since Codex
+  starts a goal's next turn whenever any client loads or resumes the thread.
+  Its running turn is then interrupted and its background terminals ended
   (`thread/backgroundTerminals/clean`); an interrupt alone leaves them running
-  until Codex unloads the thread. The daemon is shared, so it is not stopped,
-  and a thread it keeps loaded with neither a turn nor a terminal has nothing
-  to stop. Terminals Codex still lists once the clean has had its time are
-  named in `notStopped`. Every Agenthail subscription to the thread is dropped
-  so Codex can unload it; a client that still shows the session follows it
-  again, which keeps the idle thread loaded but starts no turn;
-- a Claude session in a terminal or a thread the Codex app has loaded is not
-  Agenthail's to stop: it is hidden and left running.
+  until Codex unloads the thread. Neither app-server is stopped, and Codex has
+  no way to close a thread, so it stays loaded, idle. A loaded thread with
+  neither a turn nor a terminal has nothing to stop. Terminals Codex still
+  lists once the clean has had its time are named in `notStopped`. In the
+  daemon, every Agenthail subscription to the thread is dropped; in Desktop,
+  the app's own view of the thread stays. A thread neither has loaded still
+  has an active goal paused;
+- a Claude session in a terminal is not Agenthail's to stop: it is hidden and
+  left running.
 
-The reply's `run` says what happened: `stopped` when a run was ended, and
-`notStopped` naming a run left going. If the stop fails, the archive is
+The reply's `run` says what happened: `stopped` when a run was ended,
+`goalPaused` when a goal was paused, and `notStopped` naming a run left going.
+Unarchiving resumes what the archive stopped: a Claude host session or
+background job is resumed, and a paused goal is made active again, which
+starts its next turn. If the stop fails, the archive is
 refused (`502 stop_failed`) and the session stays listed, since a session still
 working would be unarchived by the next catalog pass. The conversation is
 kept, and queued delivery continues: a message delivered to an archived
@@ -410,7 +441,23 @@ it that row, so it is listed as archived too.
 
 New activity unarchives the session and its project: a turn after the
 archive, work in progress, a queued item, or an open attention item. Nothing
-that needs the user stays hidden.
+that needs the user stays hidden. Work in progress counts only when the row's
+busy status was read from its surface after the archive
+(`dashboardSession.StatusReadAt`): the archive stops the run first, and a row
+read before the stop, such as the stored row the archive's own catalog pass
+settles or a discovery pass that listed before it, still shows the turn the
+stop ended. A run that survives the stop is read working by the next
+discovery pass and unarchives the session then.
+
+A Codex session's last activity is dated only from its turns: a turn's start
+or end, or a record inside a turn. A read that finds no turn's start or end in
+the part of the rollout it reads, such as one turn longer than that window,
+dates activity from the newest record that is not a settings record. Codex
+records the thread's settings in the rollout each time it loads the thread, as
+when its app-server restarts and loads the threads it had open, and the end of
+a command a stopped turn left running can land just after the turn ends.
+Neither is activity, so neither unarchives the session or drops what its
+archive stopped.
 
 Archive state is per checkout, in the owning host's registry. A project entry
 is archived only when every checkout is.

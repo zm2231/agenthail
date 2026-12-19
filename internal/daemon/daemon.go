@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"os/signal"
 	"sync"
@@ -29,6 +30,8 @@ import (
 	"github.com/zm2231/agenthail/internal/simhost"
 	"github.com/zm2231/agenthail/internal/surface"
 	"github.com/zm2231/agenthail/internal/uploads"
+	"github.com/zm2231/agenthail/internal/views"
+	"github.com/zm2231/agenthail/internal/voice"
 )
 
 const (
@@ -50,6 +53,7 @@ type Daemon struct {
 	messages             messageAnnouncer
 	readOpens            singleflight.Group
 	presentation         presentationClock
+	savedPages           savedPages
 	coordinatorNow       func() time.Time
 	Registry             *registry.Registry
 	webSessions          webSessions
@@ -60,6 +64,7 @@ type Daemon struct {
 	claudeConfigRootList []surface.ClaudeConfigRoot
 	claudeUsage          usage.ClaudeCache
 	proxyUsage           usage.ProxyCache
+	claudePoolHealth     claudePoolHealth
 	coordinatorMu        sync.Mutex
 	pollInterval         time.Duration
 	Surfaces             []surface.Surface
@@ -75,13 +80,13 @@ type Daemon struct {
 	errorMu              sync.Mutex
 	observeErrors        map[string]observedError
 	ui                   *uiState
-	snapshots            *snapshotRelay
 	retryMu              sync.Mutex
 	observeRetry         map[string]observeRetry
 	notificationMu       sync.Mutex
 	notificationArmed    map[string]bool
 	turnPushes           *turnPushes
 	waitingLocks         sync.Map
+	terminalPeerHolds    sync.Map
 	permissionMu         sync.Mutex
 	permissionTold       map[string]string
 	deliveryAskMu        sync.Mutex
@@ -120,6 +125,8 @@ type Daemon struct {
 	catalog      *catalogHub
 	decisions    *decisionsRevision
 	catalogEnded *catalogEnded
+	// reviewNoticeFailures holds the review notices that failed this sweep, each logged once.
+	reviewNoticeFailures sweepFailures
 	// catalogLiveMu guards catalogLive, which discovery replaces and the
 	// status pass reads from its own goroutine. It is held only for map
 	// reads and writes; a session's waiting lock orders its row and entry.
@@ -130,7 +137,6 @@ type Daemon struct {
 	// projectWrites runs one add, join, share, unjoin or removal of this
 	// host's projects at a time, so none acts on a plan another changed.
 	projectWrites   sync.Mutex
-	ledgerOnce      sync.Once
 	heldWorkVersion atomic.Uint64
 	heldWorkRows    heldWorkCache
 	ledger          *ledger.Store
@@ -140,6 +146,7 @@ type Daemon struct {
 	backlog         backlogWatch
 	ledgerClaims    ledgerClaims
 	sorter          *ledgerSorter
+	embedder        *ledgerEmbedder
 	judge           *turnJudge
 	contexts        *messageContexts
 	checks          checkerRunner
@@ -162,8 +169,12 @@ type Daemon struct {
 	surfaceHealth            map[surface.SurfaceKind]dashboardSurface
 	sourceHolds              map[string]map[string]func()
 	dashboard                atomic.Pointer[dashboardServer]
+	voice                    atomic.Pointer[voice.Service]
+	codexForward             atomic.Pointer[codexDesktopForward]
+	voiceGateOff             sync.Map
 	transportResolver        *SessionTransportResolver
 	claudeHost               *claudehost.Manager
+	claudeHostFollowed       claudeHostFollow
 	acpHost                  *acphost.Manager
 	browserHost              *browserhost.Manager
 	simHost                  *simhost.Host
@@ -177,6 +188,7 @@ type Daemon struct {
 	extensions               *extensionRuntime
 	build                    buildinfo.Identity
 	startup                  daemonStartup
+	dashboardListener        net.Listener
 	identityMu               sync.RWMutex
 	identity                 registry.HostIdentity
 	federation               *federation
@@ -185,10 +197,12 @@ type Daemon struct {
 	remoteIdle               time.Duration
 	remoteExtensions         *remoteExtensions
 	uploads                  *uploads.Store
-	limitResumes             *limitResumer
+	views                    *views.Store
+	limitStops               *limitStops
 	goalSweep                *goalSweeper
 	workClean                sync.Mutex
 	workWake                 chan struct{}
+	workCreating             creatingWork
 	github                   github.Client
 	localGitHub              github.Client
 	prs                      *prwatch.Watcher
@@ -196,8 +210,10 @@ type Daemon struct {
 	hostGoalStops            hostGoalStops
 	taskWaitRead             func()
 	taskNoticeMu             sync.Mutex
+	eventMisses              eventWaitMisses
 	startHolds               startHolds
 	workLogNudgedAt          atomic.Int64
+	wakeupSweeping           atomic.Bool
 	turnStopNoticeMu         sync.Mutex
 	taskRequestsRead         map[string]taskRequestRead
 	heldTaskNotices          map[string]int
@@ -209,9 +225,6 @@ type Daemon struct {
 	agentNotices             agentNotices
 	// launchCodex, when set, replaces running 'agenthail launch codex'.
 	launchCodex func(ctx context.Context, executable string) ([]byte, error)
-	// limitResumeEnabled, when set, replaces the host's resume after limit
-	// setting.
-	limitResumeEnabled func() bool
 	// limitResumesRead, when set, runs each time usage-limit stops are read.
 	limitResumesRead func()
 	// turnPushRead, when set, runs between claiming a turn's needs-you push and reading its state again.
@@ -287,15 +300,17 @@ func New(reg *registry.Registry, surfaces []surface.Surface) *Daemon {
 		federation:        newFederation(),
 		remoteExtensions:  newRemoteExtensions(),
 		uploads:           uploads.New(uploadsDir(reg)),
+		views:             views.New(viewsDir(reg)),
 		background:        newBackgroundWork(),
 		triggers:          newTriggerService(),
-		limitResumes:      newLimitResumer(),
+		limitStops:        newLimitStops(),
 		goalSweep:         newGoalSweeper(),
 		workWake:          make(chan struct{}, 1),
 		idleWake:          make(chan struct{}, 1),
 		localGitHub:       github.GH{},
 		g2:                newG2Counter(time.Now()),
 		sorter:            newLedgerSorter(),
+		embedder:          newLedgerEmbedder(),
 		judge:             newTurnJudge(),
 		contexts:          newMessageContexts(),
 	}
@@ -305,6 +320,7 @@ func New(reg *registry.Registry, surfaces []surface.Surface) *Daemon {
 		attachCodexConfigStore(reg, surfaces)
 		attachCodexTurnContext(d, surfaces)
 		attachFolderBounds(reg, surfaces)
+		d.attachLedger(reg)
 	}
 	for _, adapter := range surfaces {
 		if opener, ok := adapter.(interface {
@@ -313,11 +329,11 @@ func New(reg *registry.Registry, surfaces []surface.Surface) *Daemon {
 			opener.OpensConversations(d.openedWithoutMCP)
 		}
 	}
+	d.routeAccounts(surfaces)
 	d.sources.prompts = d.backfillPrompt
 	d.sources.nativeQueueChanged = func(sessionID string) { d.publishNativeQueueChanged(sessionID, "codex") }
 	d.sources.hookCaptured = d.holdsUncheckedHookCapture
 	d.ui = newUIState(reg)
-	d.snapshots = newSnapshotRelay()
 	d.prs = prwatch.New(reg, prHost{d}, d.log)
 	identity, err := reg.HostIdentity()
 	if err != nil {
@@ -434,12 +450,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("record the daemon's Claude config root, which every process needs to read the daemon's Claude conversations: %w", err)
 	}
+	var loops sync.WaitGroup
 	followMessages := d.followMessageChanges(ctx)
-	messagesDone := make(chan struct{})
-	go func() {
-		defer close(messagesDone)
-		followMessages()
-	}()
+	loops.Go(followMessages)
 	d.logStarted()
 	d.retireStrayHooksAtStart(home)
 	d.keepMCPRelaysAtStart(home)
@@ -456,68 +469,40 @@ func (d *Daemon) Run(ctx context.Context) error {
 	d.sendWithdraws()
 	d.startFederation(ctx)
 	defer d.stopFederation()
-	catalogDone := make(chan struct{})
-	go func() {
-		defer close(catalogDone)
-		d.runCatalog(ctx)
-	}()
-	hostDone := make(chan struct{})
-	go func() {
-		defer close(hostDone)
-		d.superviseClaudeHost(ctx)
-	}()
-	acpHostDone := make(chan struct{})
-	go func() {
-		defer close(acpHostDone)
-		d.superviseACPHost(ctx)
-	}()
-	browserDone := make(chan struct{})
-	go func() {
-		defer close(browserDone)
-		d.superviseBrowserHost(ctx)
-	}()
+	viewsBuilt := d.buildFirstViews(ctx)
+	loops.Go(func() { afterFirstViews(ctx, viewsBuilt, d.runCatalog) })
+	loops.Go(func() { d.superviseClaudeHost(ctx) })
+	loops.Go(func() { d.superviseACPHost(ctx) })
+	loops.Go(func() { d.superviseBrowserHost(ctx) })
 	d.withdrawExtensionChangeAsks()
-	extensionsDone := make(chan struct{})
-	go func() {
-		defer close(extensionsDone)
-		d.superviseExtensions(ctx)
-	}()
-	go d.sweepUploads(ctx)
-	go d.runActionReceiptPrunes(ctx)
-	go trimCodexRolloutCache(ctx)
-	go d.sweepSimulatorLeases(ctx)
-	go d.runLimitResumes(ctx)
-	noticesDone := make(chan struct{})
-	go func() {
-		defer close(noticesDone)
-		d.runRemoteInboxNotices(ctx)
-	}()
-	eventsDone := make(chan struct{})
-	go func() {
-		defer close(eventsDone)
-		d.runEventDeliveries(ctx)
-	}()
-	go d.runIdleCompaction(ctx)
-	go d.runGoalSweeps(ctx)
-	go d.runWorkCleans(ctx)
+	d.settleExtensionGrants()
+	loops.Go(func() { d.superviseExtensions(ctx) })
+	loops.Go(func() { d.sweepUploads(ctx) })
+	loops.Go(func() { d.runActionReceiptPrunes(ctx) })
+	loops.Go(func() { trimCodexRolloutCache(ctx) })
+	loops.Go(func() { d.serveCodexDesktopForward(ctx) })
+	loops.Go(func() { d.sweepSimulatorLeases(ctx) })
+	loops.Go(func() { d.runLimitStops(ctx) })
+	loops.Go(func() { d.runRemoteInboxNotices(ctx) })
+	loops.Go(func() { d.runEventDeliveries(ctx) })
+	loops.Go(func() { d.runIdleCompaction(ctx) })
+	loops.Go(func() { d.runGoalSweeps(ctx) })
+	loops.Go(func() { d.runWorkCleans(ctx) })
 	d.keyPRItems()
-	go d.prs.Run(ctx)
-	go d.runReplacementAnnouncements(ctx)
-	go d.runLedgerSweeps(ctx)
+	loops.Go(func() { d.prs.Run(ctx) })
+	loops.Go(func() { d.runReplacementAnnouncements(ctx) })
+	loops.Go(func() { d.runLedgerSweeps(ctx) })
 	d.settleUnranApprovals()
-	go d.runAskSweeps(ctx)
-	recovered, _ := d.startMessageContexts(ctx)
-	d.startLedgerSorter(ctx, recovered)
+	loops.Go(func() { d.runAskSweeps(ctx) })
+	recovered, contextsDone := d.startMessageContexts(ctx)
+	sorterDone := d.startLedgerSorter(ctx, recovered)
 	d.startTurnJudge(ctx)
-	go d.runDecisionsRevision(ctx)
+	loops.Go(func() { d.runLedgerEmbedder(ctx) })
+	loops.Go(func() { d.runDecisionsRevision(ctx) })
 	d.background.start(d.runJournalSweeps)
 	d.background.start(d.runJournalCaps)
 	d.proxyUsageSets(time.Now())
-	uiDone := make(chan struct{})
-	go func() {
-		defer close(uiDone)
-		d.watchUI(ctx)
-	}()
+	loops.Go(func() { d.watchUI(ctx) })
 	observerTicker := time.NewTicker(d.pollInterval)
 	defer observerTicker.Stop()
 	d.planScan(ctx)
@@ -528,15 +513,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 			d.flushTurnPushes()
 			d.background.stop()
 			d.parkTurnJudgments()
-			<-catalogDone
-			<-hostDone
-			<-acpHostDone
-			<-browserDone
-			<-extensionsDone
-			<-uiDone
-			<-noticesDone
-			<-eventsDone
-			<-messagesDone
+			loops.Wait()
+			<-contextsDone
+			<-sorterDone
 			d.log.Printf("stopping")
 			return nil
 		case <-observerTicker.C:
@@ -679,6 +658,7 @@ func (d *Daemon) Serve(ctx context.Context) error {
 	}
 	if dashboard != nil {
 		defer func() {
+			d.saveViews(dashboard)
 			if shutdownErr := dashboard.shutdown(); shutdownErr != nil {
 				d.log.Printf("dashboard shutdown: %s", shutdownErr)
 			}

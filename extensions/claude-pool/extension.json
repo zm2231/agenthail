@@ -1,0 +1,8 @@
+{
+  "label": "Claude account pool",
+  "description": "Links to the Claude account proxy: its address, state and console, and stopped sessions let go as soon as an account has room again",
+  "capabilities": ["control.all"],
+  "mounts": [
+    {"name": "proxy", "label": "Account proxy", "upstream": "http://127.0.0.1:8317", "entry": "/management.html", "signin": "assets/proxy-signin.js"}
+  ]
+}

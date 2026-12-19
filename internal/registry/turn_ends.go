@@ -27,11 +27,12 @@ type TurnEnd struct {
 	LeadEscalated   time.Time
 	EscalationNote  string
 	// WaitOrigin is the completed turn that first ended with this wait, and WaitSince when it ended: a turn that
-	// ends waiting on the same session for the same thing as the one before it, not passed on, carries that wait on.
+	// ends waiting on the same session as the one before it, not passed on, carries that wait on, however it words it.
 	WaitOrigin string
 	WaitSince  time.Time
-	// WaitAnsweredBy are the hearers seen to have messaged the worker since WaitSince, carried on with the wait.
-	WaitAnsweredBy []string
+	// Event is what the turn waits on instead of someone, and EventFired when it happened or the wait ran out.
+	Event      *WaitEvent
+	EventFired time.Time
 }
 
 func (end TurnEnd) Repeated() bool {
@@ -44,17 +45,22 @@ const TurnSourceTool = "tool"
 // hearer, resolved when read, so a wait follows a change of lead.
 const WaitForLead = "lead"
 
-// Only the newest turn without an end is kept, so a session that never ends its turns holds one row.
+// Only the newest turn without an end is kept, so a session that never ends its turns holds one row. A turn starts
+// after every turn its session had before, the one it replaces included, so a start read earlier is never a later turn's.
 func (r *Registry) OpenTurn(sessionID string, at time.Time) error {
 	tx, err := r.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	var after int64
+	if err := tx.QueryRow(`SELECT COALESCE(MAX(started_at_ms)+1,0) FROM turn_ends WHERE session_id=?`, sessionID).Scan(&after); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(`DELETE FROM turn_ends WHERE session_id=? AND ended_at_ms=0`, sessionID); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`INSERT INTO turn_ends(session_id,started_at_ms) VALUES(?,MAX(?,COALESCE((SELECT MAX(started_at_ms)+1 FROM turn_ends WHERE session_id=?),0))) ON CONFLICT DO NOTHING`, sessionID, at.UnixMilli(), sessionID); err != nil {
+	if _, err := tx.Exec(`INSERT INTO turn_ends(session_id,started_at_ms) VALUES(?,?)`, sessionID, max(at.UnixMilli(), after)); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -88,12 +94,16 @@ func (r *Registry) EndTurn(end TurnEnd, activeTurnID string, at time.Time) (Turn
 			return TurnEnd{}, err
 		}
 	}
-	origin, answeredBy, err := carriedWait(tx, end, started)
+	origin, err := carriedWait(tx, end, started)
 	if err != nil {
 		return TurnEnd{}, err
 	}
-	if _, err := tx.Exec(`UPDATE turn_ends SET ended_at_ms=?,turn_id=?,headline=?,next_json=?,source=?,waiting_person=?,waiting_for=?,work_item=?,ledger_key=?,wait_origin_ms=?,wait_answered_by=? WHERE session_id=? AND started_at_ms=?`,
-		at.UnixMilli(), activeTurnID, end.Headline, string(next), end.Source, end.WaitingOn, end.WaitingFor, end.WorkItem, end.LedgerKey, origin, answeredBy, end.SessionID, started); err != nil {
+	event, err := end.Event.stored()
+	if err != nil {
+		return TurnEnd{}, err
+	}
+	if _, err := tx.Exec(`UPDATE turn_ends SET ended_at_ms=?,turn_id=?,headline=?,next_json=?,source=?,waiting_person=?,waiting_for=?,work_item=?,ledger_key=?,wait_origin_ms=?,wait_event=?,wait_event_fired_at_ms=0 WHERE session_id=? AND started_at_ms=?`,
+		at.UnixMilli(), activeTurnID, end.Headline, string(next), end.Source, end.WaitingOn, end.WaitingFor, end.WorkItem, end.LedgerKey, origin, event, end.SessionID, started); err != nil {
 		return TurnEnd{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -103,44 +113,42 @@ func (r *Registry) EndTurn(end TurnEnd, activeTurnID string, at time.Time) (Turn
 	return end, nil
 }
 
-// carriedWait is the start of the turn whose wait the turn started at started carries on, and when that wait was
-// answered, or zeros when it waits on something new: the turn before it completed waiting on the same session for the
-// same thing, and that wait was not passed on.
-func carriedWait(tx *sql.Tx, end TurnEnd, started int64) (origin int64, answeredBy string, err error) {
+// carriedWait is the start of the turn whose wait the turn started at started carries on, or zero when it waits anew:
+// the turn before it completed waiting on the same session, and that wait was not passed on. Workers reword a wait
+// they repeat, so its words do not decide whether it is the same one.
+func carriedWait(tx *sql.Tx, end TurnEnd, started int64) (int64, error) {
 	if end.WaitingOn == "" {
-		return 0, "[]", nil
+		return 0, nil
 	}
-	var prior int64
-	err = tx.QueryRow(`SELECT started_at_ms,wait_origin_ms,wait_answered_by FROM turn_ends WHERE session_id=? AND started_at_ms<?
-		AND completed_turn_id<>'' AND ended_at_ms>0 AND waiting_person=? AND waiting_for=? AND lead_escalated_at_ms=0
+	var prior, origin int64
+	err := tx.QueryRow(`SELECT started_at_ms,wait_origin_ms FROM turn_ends WHERE session_id=? AND started_at_ms<?
+		AND completed_turn_id<>'' AND ended_at_ms>0 AND waiting_person<>'' AND waiting_for=? AND lead_escalated_at_ms=0
 		AND started_at_ms=(SELECT MAX(started_at_ms) FROM turn_ends WHERE session_id=? AND started_at_ms<?)`,
-		end.SessionID, started, end.WaitingOn, end.WaitingFor, end.SessionID, started).Scan(&prior, &origin, &answeredBy)
+		end.SessionID, started, end.WaitingFor, end.SessionID, started).Scan(&prior, &origin)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return 0, "[]", nil
+		return 0, nil
 	case err != nil:
-		return 0, "", err
+		return 0, err
 	case origin == 0:
 		origin = prior
 	}
-	return origin, answeredBy, nil
+	return origin, nil
 }
 
-// MarkWaitAnswered records hearer as having answered the wait that first ended with the completed turn origin, on
-// every turn that carries it on, so a turn that ends while the answer is being read still carries it.
-func (r *Registry) MarkWaitAnswered(sessionID, origin, hearer string) error {
-	_, err := r.db.Exec(`UPDATE turn_ends SET wait_answered_by=json_insert(wait_answered_by,'$[#]',?1) WHERE session_id=?2 AND waiting_person<>''
-		AND (completed_turn_id=?3 OR wait_origin_ms=(SELECT started_at_ms FROM turn_ends WHERE session_id=?2 AND completed_turn_id=?3))
-		AND NOT EXISTS (SELECT 1 FROM json_each(turn_ends.wait_answered_by) WHERE value=?1)`, hearer, sessionID, origin)
-	return err
-}
-
-// StopOpenTurn marks the newest turn of an exited session as stopped when no completion was bound to it, so it is no longer watched; a completion seen later still binds to it. A turn opened in or after the millisecond of seen, or a session the registry no longer holds as exited, was resumed since the observer saw it exit and keeps its turn.
-func (r *Registry) StopOpenTurn(sessionID string, seen, at time.Time) error {
-	_, err := r.db.Exec(`UPDATE turn_ends SET stopped_at_ms=? WHERE session_id=? AND completed_turn_id='' AND stopped_at_ms=0 AND started_at_ms<?
+// StopOpenTurn marks the newest turn of an exited session as stopped when no completion was bound to it, so it is no longer watched; a completion seen later still binds to it. seen is the session's NewestTurn read before the observer looked: a turn opened since, or a session the registry no longer holds as exited, was resumed since the observer saw it exit and keeps its turn.
+func (r *Registry) StopOpenTurn(sessionID string, seen int64, at time.Time) error {
+	_, err := r.db.Exec(`UPDATE turn_ends SET stopped_at_ms=? WHERE session_id=? AND completed_turn_id='' AND stopped_at_ms=0 AND started_at_ms<=?
 		AND started_at_ms=(SELECT MAX(started_at_ms) FROM turn_ends WHERE session_id=?)
-		AND EXISTS (SELECT 1 FROM sessions s WHERE s.id=? AND (s.ended=1 OR s.status=?))`, at.UnixMilli(), sessionID, seen.UnixMilli(), sessionID, sessionID, string(surface.StatusOffline))
+		AND EXISTS (SELECT 1 FROM sessions s WHERE s.id=? AND (s.ended=1 OR s.status=?))`, at.UnixMilli(), sessionID, seen, sessionID, sessionID, string(surface.StatusOffline))
 	return err
+}
+
+// NewestTurn is the start of the session's newest turn, 0 when it has none; a turn opened later starts after it.
+func (r *Registry) NewestTurn(sessionID string) (int64, error) {
+	var newest int64
+	err := r.read.QueryRow(`SELECT COALESCE(MAX(started_at_ms),0) FROM turn_ends WHERE session_id=?`, sessionID).Scan(&newest)
+	return newest, err
 }
 
 // A turn opened after endedAt was started since the one that ended, so it stays open.
@@ -206,6 +214,19 @@ func (r *Registry) BindTurnCompletion(sessionID, completedTurnID string, complet
 
 func (r *Registry) CompletedTurnEnd(sessionID, completedTurnID string) (TurnEnd, bool, error) {
 	rows, err := r.read.Query(`SELECT `+turnEndColumns+` FROM turn_ends te WHERE te.session_id=? AND te.completed_turn_id=? AND te.ended_at_ms>0`, sessionID, completedTurnID)
+	if err != nil {
+		return TurnEnd{}, false, err
+	}
+	ends, err := scanTurnEnds(rows)
+	if err != nil || len(ends) == 0 {
+		return TurnEnd{}, false, err
+	}
+	return ends[0], true, nil
+}
+
+// LastCompletedTurnEnd is the end of the session's newest completed turn.
+func (r *Registry) LastCompletedTurnEnd(sessionID string) (TurnEnd, bool, error) {
+	rows, err := r.read.Query(`SELECT `+turnEndColumns+` FROM turn_ends te WHERE te.session_id=? AND te.completed_turn_id<>'' AND te.ended_at_ms>0 ORDER BY te.started_at_ms DESC LIMIT 1`, sessionID)
 	if err != nil {
 		return TurnEnd{}, false, err
 	}
@@ -295,7 +316,29 @@ var currentTurnEnd = `te.ended_at_ms>0
 var endsRunningNoOtherTurn = `NOT EXISTS (SELECT 1 FROM session_runtime rt WHERE rt.session_id=te.session_id AND (te.completed_turn_id<>'' AND rt.ran_after_completion=1
  OR te.completed_turn_id='' AND rt.active_turn_id NOT IN ('','` + surface.CompactTurnID + `') AND rt.active_turn_id<>te.turn_id))`
 
-const turnEndColumns = `te.session_id,te.started_at_ms,te.ended_at_ms,te.turn_id,te.completed_turn_id,te.headline,te.next_json,te.source,te.waiting_person,te.waiting_for,te.work_item,te.ledger_key,te.waiting_pushed_at_ms,te.lead_escalated_at_ms,te.escalation_note,te.wait_answered_by,
+// WaitsRunOn are the ends of sessions' last completed turns that ended waiting, not passed on, while their session runs
+// a later turn: until that turn ends, it may end the same way and carry the wait on.
+func (r *Registry) WaitsRunOn() (map[string]TurnEnd, error) {
+	rows, err := r.read.Query(`SELECT ` + turnEndColumns + ` FROM turn_ends te JOIN session_runtime rt ON rt.session_id=te.session_id
+ WHERE te.ended_at_ms>0 AND te.completed_turn_id<>'' AND te.completed_turn_id=rt.completed_turn_id AND te.waiting_person<>'' AND te.lead_escalated_at_ms=0
+ AND rt.ran_after_completion=1 AND rt.active_turn_id NOT IN ('','` + surface.CompactTurnID + `')
+ AND te.started_at_ms=(SELECT MAX(started_at_ms) FROM turn_ends WHERE session_id=te.session_id AND completed_turn_id<>'')
+ AND NOT EXISTS (SELECT 1 FROM turn_ends later WHERE later.session_id=te.session_id AND later.started_at_ms>te.started_at_ms AND later.stopped_at_ms>0)`)
+	if err != nil {
+		return nil, err
+	}
+	ends, err := scanTurnEnds(rows)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]TurnEnd, len(ends))
+	for _, end := range ends {
+		out[end.SessionID] = end
+	}
+	return out, nil
+}
+
+const turnEndColumns = `te.session_id,te.started_at_ms,te.ended_at_ms,te.turn_id,te.completed_turn_id,te.headline,te.next_json,te.source,te.waiting_person,te.waiting_for,te.work_item,te.ledger_key,te.waiting_pushed_at_ms,te.lead_escalated_at_ms,te.escalation_note,te.wait_event,te.wait_event_fired_at_ms,
  COALESCE((SELECT o.completed_turn_id FROM turn_ends o WHERE o.session_id=te.session_id AND o.started_at_ms=te.wait_origin_ms),''),
  COALESCE((SELECT o.ended_at_ms FROM turn_ends o WHERE o.session_id=te.session_id AND o.started_at_ms=te.wait_origin_ms),0)`
 
@@ -304,11 +347,18 @@ func scanTurnEnds(rows *sql.Rows) ([]TurnEnd, error) {
 	var out []TurnEnd
 	for rows.Next() {
 		var end TurnEnd
-		var started, ended, pushed, escalated, originEnded int64
-		var next, answeredBy string
-		if err := rows.Scan(&end.SessionID, &started, &ended, &end.TurnID, &end.CompletedTurnID, &end.Headline, &next, &end.Source, &end.WaitingOn, &end.WaitingFor, &end.WorkItem, &end.LedgerKey, &pushed, &escalated, &end.EscalationNote, &answeredBy, &end.WaitOrigin, &originEnded); err != nil {
+		var started, ended, pushed, escalated, originEnded, fired int64
+		var next, event string
+		if err := rows.Scan(&end.SessionID, &started, &ended, &end.TurnID, &end.CompletedTurnID, &end.Headline, &next, &end.Source, &end.WaitingOn, &end.WaitingFor, &end.WorkItem, &end.LedgerKey, &pushed, &escalated, &end.EscalationNote, &event, &fired, &end.WaitOrigin, &originEnded); err != nil {
 			return nil, err
 		}
+		if event != "" {
+			end.Event = &WaitEvent{}
+			if err := json.Unmarshal([]byte(event), end.Event); err != nil {
+				return nil, err
+			}
+		}
+		end.EventFired = unixMilliOrZero(fired)
 		end.StartedAt, end.EndedAt = time.UnixMilli(started).UTC(), time.UnixMilli(ended).UTC()
 		if end.WaitingOn != "" {
 			end.WaitSince = end.EndedAt
@@ -323,9 +373,6 @@ func scanTurnEnds(rows *sql.Rows) ([]TurnEnd, error) {
 		}
 		end.LeadEscalated = unixMilliOrZero(escalated)
 		if err := json.Unmarshal([]byte(next), &end.Next); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal([]byte(answeredBy), &end.WaitAnsweredBy); err != nil {
 			return nil, err
 		}
 		out = append(out, end)
@@ -363,6 +410,17 @@ func (r *Registry) ConfirmWaitPush(sessionID, completedTurnID string, claimedAt 
 func (r *Registry) ReleaseWaitPush(sessionID, completedTurnID string, claimedAt time.Time) error {
 	_, err := r.db.Exec(`UPDATE turn_ends SET waiting_pushed_at_ms=0 WHERE session_id=? AND completed_turn_id=? AND waiting_pushed_at_ms=?`, sessionID, completedTurnID, -claimedAt.UnixMilli())
 	return err
+}
+
+// ReturnTurnEnd gives a moved wait back to its hearer, only while the move still reads note.
+func (r *Registry) ReturnTurnEnd(sessionID, completedTurnID, note string) (bool, error) {
+	result, err := r.db.Exec(`UPDATE turn_ends SET lead_escalated_at_ms=0,escalation_note='' WHERE session_id=? AND completed_turn_id=? AND lead_escalated_at_ms<>0 AND escalation_note=?
+		AND `+lastTurnStands, sessionID, completedTurnID, note, sessionID, completedTurnID)
+	if err != nil {
+		return false, err
+	}
+	returned, err := result.RowsAffected()
+	return returned == 1, err
 }
 
 // EscalateTurnEnd moves a completed turn's wait from its hearer to the person once, while that turn is still the session's last and none runs or ran since.

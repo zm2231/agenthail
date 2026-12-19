@@ -169,7 +169,9 @@ func (c *Claude) nextHolder(ctx context.Context, conversation, root string) (*cl
 }
 
 // adoptBusy names the work a stop would cut off: a turn, a question or
-// permission prompt, or a running background task.
+// permission prompt, or a running background task. A hosted Claude's record
+// stays busy after its turn while background work runs, so for one the host
+// runs the turn is the host's and the background work its tasks.
 func adoptBusy(holder *claudeAdoptHolder) string {
 	status := transcript.String(holder.record, "status")
 	switch {
@@ -177,10 +179,31 @@ func adoptBusy(holder *claudeAdoptHolder) string {
 		return "its background job is starting"
 	case status == "waiting" || holder.record["waitingFor"] != nil || holder.session.WaitingOn != nil:
 		return "it is waiting on a question or permission"
-	case status == "busy" || holder.session.Status == surface.StatusBusy:
+	case holder.session.Status == surface.StatusBusy || status == "busy" && !holder.hosted:
 		return "a turn is running"
 	case surface.BackgroundRunning(holder.session.BackgroundTasks):
 		return "a background task is running"
+	}
+	return ""
+}
+
+// holderBusy is adoptBusy, except that a hosted session is judged by its
+// host's listing: its record stays busy while background work runs, so only
+// the host tells a turn from a background task.
+func (c *Claude) holderBusy(ctx context.Context, holder *claudeAdoptHolder) string {
+	if !holder.hosted || holder.starting {
+		return adoptBusy(holder)
+	}
+	listed, ok := c.host.session(ctx, holder.session.ID, holder.session.PID)
+	switch {
+	case !ok:
+		return adoptBusy(holder)
+	case len(listed.Requests) > 0:
+		return "it is waiting on a question or permission"
+	case surface.BackgroundRunning(listedBackground(listed)):
+		return "a background task is running"
+	case listed.State != "idle" || listed.Turn == "running":
+		return "a turn is running"
 	}
 	return ""
 }
@@ -191,14 +214,16 @@ func adoptBusy(holder *claudeAdoptHolder) string {
 func (c *Claude) quiesce(ctx context.Context, conversation, root string, holder *claudeAdoptHolder, request surface.AdoptRequest) (string, error) {
 	deadline := time.Now().Add(request.Wait)
 	for {
-		reason := adoptBusy(holder)
+		reason := c.holderBusy(ctx, holder)
 		if reason == "" && holder.hosted {
 			// A turn can start after the check, from a send or from Claude
 			// itself, so the host closes the session only if it is still idle.
 			err := c.host.client.CloseIdle(ctx, conversation)
 			switch {
 			case claudehost.IsCode(err, "busy"):
-				reason = "a turn is running"
+				if reason = c.holderBusy(ctx, holder); reason == "" {
+					reason = "a turn is running"
+				}
 			case err != nil && !claudehost.IsCode(err, "not_open"):
 				return "", claudeHostDeliveryError(err)
 			}

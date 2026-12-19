@@ -14,5 +14,5 @@ func ProvisionalNote(projectKey string, count int) string {
 	if count == 1 {
 		verb = "is"
 	}
-	return fmt.Sprintf("[intent ledger] %d of the person's messages in %s %s provisional until attached: agenthail ledger --provisional", count, projectKey, verb)
+	return fmt.Sprintf("[intent ledger] %d of the person's messages in %s %s provisional until attached.\nIts ledger is %s. agenthail ledger --provisional", count, ProjectSlug(projectKey), verb, projectKey)
 }

@@ -708,7 +708,7 @@ fn logs(s: &App, id: &str, output: &str, layer: &mut Vec<El>, k: &Kit) {
             row()
                 .w_full()
                 .gap(8.0)
-                .child(Button::new("Copy").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press_tx(move |_: &mut App, tx: &mut Tx| tx.copy(copy.clone())).build(k).key("logs-copy"))
+                .child(Button::new("Copy").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(move |_: &mut App, tx: &mut Tx| tx.copy(copy.clone())).build(k).key("logs-copy"))
                 .child(el().grow(1.0))
                 .child(Button::new("Done").variant(ButtonVariant::Contrast).control_size(ControlSize::Small).on_press(|s: &mut App| s.inspect.logs = None).build(k).key("logs-done")),
         );

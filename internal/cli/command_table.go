@@ -14,7 +14,7 @@ var ledgerWork = func() *command {
 	reasonOnly := cmd("--reason=" + ledgerWriteFlags)
 	list := cmd(workFilters)
 	show := cmd(ledgerReadFlags)
-	add := cmd("--clause=* --found-in= --parent= --type= --priority= --description= --acceptance= --label=*" + ledgerWriteFlags)
+	add := cmd("--clause=* --found-in= --parent= --type= --priority= --description= --acceptance= --label=* --confirm-new" + ledgerWriteFlags)
 	edit := cmd("--text= --type= --priority= --description= --acceptance= --label=* --unlabel=* --parent= --no-parent" + ledgerWriteFlags)
 	submit := cmd("--changed= --see= --checked= --reason=" + ledgerWriteFlags)
 	return cmd(workFilters, subcommands{
@@ -33,8 +33,10 @@ var ledgerWork = func() *command {
 		"reopen": reasonOnly, "restore": reasonOnly, "delete": reasonOnly, "close": reasonOnly,
 		"submit": submit, "review": submit,
 		"brief":       cmd("--changed= --see= --checked= --as-lead" + ledgerWriteFlags),
+		"scope":       cmd("--section=* --assumption=* --kill=* --drop=* --as-lead" + ledgerWriteFlags),
+		"procedure":   cmd("--type= --section=* --as-lead" + ledgerWriteFlags),
 		"approve":     cmd("--utterance= --as-lead --submit=* --reason=" + ledgerWriteFlags),
-		"reject":      cmd("--reason= --utterance= --submit=*" + ledgerWriteFlags),
+		"reject":      cmd("--reason= --utterance= --as-lead --submit=*" + ledgerWriteFlags),
 		"review-pass": reasonOnly,
 		"takeover":    cmd("--then= --force --reason= --utterance=" + ledgerWriteFlags),
 		"dep":         cmd("--on= --remove" + ledgerWriteFlags),
@@ -47,7 +49,7 @@ var ledgerWork = func() *command {
 
 var ledgerCommand = func() *command {
 	status := cmd("--from=" + ledgerReadFlags)
-	attach := cmd("--as= --to= --clause=* --type= --source= --adopt --reject --ack --session= --covers=* --goal= --plan= --first-test= --and" + ledgerWriteFlags)
+	attach := cmd("--as= --to= --clause=* --type= --source= --adopt --reject --ack --session= --covers=* --goal= --plan= --first-test= --expected= --reading=* --and" + ledgerWriteFlags)
 	attach.separator = "--and"
 	subs := subcommands{
 		"work":         ledgerWork,
@@ -92,6 +94,7 @@ var commandTree = func() map[string]*command {
 		"fork":   cmd("--model= --last-turn= --alias= --from= --timeout= --json --help"),
 		"status": threadLifecycle, "stop": threadLifecycle, "resume": threadLifecycle, "logs": threadLifecycle,
 		"settings": threadMark,
+		"account":  threadMark,
 		"snooze":   cmd("--until= --until-finished --json --help"),
 		"wake":     threadMark,
 		"adopt":    cmd("--wait= --timeout= --stop-terminal --json --help"),
@@ -140,12 +143,16 @@ var commandTree = func() map[string]*command {
 	update := cmd("--check --json --help")
 	help := cmd("")
 	list := cmd("--all --archived --recent --running --cwd= --project= --wide --json")
+	projectWorktreeSetting := cmd("--clear --json --help")
 	project := cmd("--help", subcommands{
 		"list": projectList, "ls": projectList,
 		"add":    cmd("--name= --host= --join= --json --help"),
 		"unjoin": cmd("--host= --json --help"),
 		"remove": projectChange, "rm": projectChange, "rename": projectChange, "archive": projectChange, "unarchive": projectChange,
-		"link": projectChange, "unlink": projectChange, "mcp": projectChange, "limit-resume": projectChange,
+		"link": projectChange, "unlink": projectChange, "mcp": projectChange,
+		"rules":         cmd("--file= --clear --json --help"),
+		"worktree-base": projectWorktreeSetting, "worktree-prefix": projectWorktreeSetting,
+		"account": cmd("--clear --proxy= --json --help"),
 	})
 	lastPage := cmd(readPage + " --full")
 	return map[string]*command{
@@ -171,8 +178,10 @@ var commandTree = func() map[string]*command {
 		"model":           turnControl,
 		"permission-mode": turnControl,
 		"requests":        turnControl,
-		"answer":          cmd("--request= --reason= --answers= --timeout= --json"),
-		"ask": cmd("--question=* --option=* --recommend=* --link=* --item= --default= --default-after= --json --help", subcommands{
+		"answer":          cmd("--request= --reason= --answers= --minutes= --until= --timeout= --json"),
+		"signal":          cmd("--project= --timeout= --json"),
+		"wakeup":          cmd("--at= --in= --timeout= --json --help", subcommands{"list": cmd("--timeout= --json"), "cancel": cmd("--timeout= --json")}),
+		"ask": cmd("--question=* --multi* --option=* --recommend=* --link=* --item= --default= --default-after= --json --help", subcommands{
 			"list": cmd("--json"), "show": cmd("--json"), "answer": cmd(""), "escalate": cmd(""), "withdraw": cmd(""),
 		}),
 		"brief":     cmd("--from= --json --help"),
@@ -182,9 +191,6 @@ var commandTree = func() map[string]*command {
 		"queue": cmd("", subcommands{
 			"list": cmd("--target= --cwd= --project= --all --mine --json --help"),
 			"rm":   queueRemove, "cancel": queueRemove, "clear": queueRemove,
-		}),
-		"limit-resume": cmd("--json", subcommands{
-			"list": cmd("--json"), "resume": cmd("--timeout="), "cancel": cmd("--timeout="), "on": cmd(""), "off": cmd(""),
 		}),
 		"roles": cmd("--json", subcommands{
 			"list": rolesRead, "show": rolesRead, "explain": rolesRead,
@@ -248,6 +254,7 @@ var commandTree = func() map[string]*command {
 		"hook": cmd("", subcommands{
 			"session-context":    cmd("--surface= --claude-pid="),
 			"subagent":           cmd("--host"),
+			"ask":                cmd(""),
 			"permission-request": cmd(""),
 			"stop":               cmd("--surface= --terminal"),
 		}),
@@ -276,7 +283,6 @@ var commandTree = func() map[string]*command {
 			"check": uiPlain, "diff": uiPlain, "undo": uiPlain, "path": uiPlain, "help": uiPlain,
 			"log":           cmd("--limit= --json"),
 			"show-defaults": cmd("--docs"),
-			"snapshot":      cmd("--session= --size= --view= --name="),
 		}),
 		"dashboard": cmd("", subcommands{
 			"open":    cmd(""),

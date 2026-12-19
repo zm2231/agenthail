@@ -84,9 +84,11 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
     var answeringRequest: String?
     private(set) var retiredAsks = RetiredAsks()
     @ObservationIgnored private var sessionRequestsKey: String?
+    @ObservationIgnored private var requestLoads: UInt64 = 0
     var selectedSessionID: String? {
         didSet {
             guard selectedSessionID != oldValue else { return }
+            requestLoads &+= 1
             sessionServer = selectedSessionID.flatMap(server(for:))
             endOpenInterval("left")
         }
@@ -94,6 +96,11 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
     private(set) var connectionError: String?
     private(set) var reconnecting = false
     var operationError: String?
+
+    func showFailure(_ error: Error, _ message: String? = nil) {
+        guard !error.isCancellation else { return }
+        operationError = message ?? AgenthailAPIError.userMessage(error)
+    }
     let projectNotice = TransientNotice()
     var movesSent: Set<String> = []
     var moveNotices = SessionMoveNotices()
@@ -302,6 +309,9 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
 
     func sessionDisappeared(_ id: String) {
         onScreen.disappeared(id)
+        guard id == selectedSessionID, !onScreen.contains(id) else { return }
+        requestLoads &+= 1
+        sessionRequestsKey = nil
     }
 
     private func trackFinishedSessions(from previous: DashboardSnapshot?) {
@@ -581,7 +591,7 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
             subagentServers.updateValue(connection, forKey: session.id)
             subagentFailedUnreachable.remove(session.id)
         } catch {
-            guard !Task.isCancelled, server(for: session.id) === requestServer else { return }
+            guard !Task.isCancelled, !error.isCancellation, server(for: session.id) === requestServer else { return }
             fetchedSubagents.fail(AgenthailAPIError.userMessage(error), for: session.id)
             subagentServers.updateValue(requestServer, forKey: session.id)
             if requestServer?.reachable != true { subagentFailedUnreachable.insert(session.id) }
@@ -712,7 +722,7 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
                 let page = try await connection.api.prompts(sessionID: route.sessionID, query: query, limit: 100)
                 return (page.prompts.map { qualified($0, as: sessionID) }, [])
             } catch {
-                return ([], [AgenthailAPIError.userMessage(error)])
+                return ([], error.isCancellation ? [] : [AgenthailAPIError.userMessage(error)])
             }
         }
         var prompts: [PromptItem] = []
@@ -722,9 +732,9 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
                 let (api, target) = try reach(host.id)
                 let page = try await api.prompts(query: query, limit: 100, host: target.remote)
                 prompts += page.prompts.map { qualified($0, as: HostCatalog.qualify(host.id, $0.sessionId)) }
-            } catch {
+            } catch where !error.isCancellation {
                 problems.append("\(host.name): \(AgenthailAPIError.userMessage(error))")
-            }
+            } catch {}
         }
         return (prompts.sorted { ($0.sentAt ?? .distantPast) > ($1.sentAt ?? .distantPast) }, problems)
     }
@@ -863,7 +873,7 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
         guard session.runtime?.focusable == true, case let (api, route)? = try? resolve(session.id) else { return }
         Task {
             do { try await api.action("session-focus", sessionID: route.sessionID) }
-            catch { operationError = error.localizedDescription }
+            catch { showFailure(error, error.localizedDescription) }
         }
     }
 
@@ -873,7 +883,7 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
             _ = try await connection.api.sessionLifecycle(sessionID: route.sessionID, action: "resume", keys: connection.actionKeys)
             operationError = nil
         } catch {
-            operationError = error.localizedDescription
+            showFailure(error, error.localizedDescription)
         }
     }
 
@@ -886,7 +896,7 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
                 _ = try await connection.api.sessionLifecycle(sessionID: route.sessionID, action: "resume", keys: connection.actionKeys)
                 operationError = nil
             } catch {
-                operationError = error.localizedDescription
+                showFailure(error, error.localizedDescription)
             }
             await refreshSession(sessionID)
         }
@@ -939,7 +949,7 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
             showPairingConfirmation = true
         } catch {
             pendingPairing = nil
-            operationError = error.localizedDescription
+            showFailure(error, error.localizedDescription)
         }
     }
 
@@ -1007,7 +1017,7 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
             } catch {
                 if let newAPI { try? await newAPI.revokeCurrentDevice() }
                 pairing = false
-                operationError = error.localizedDescription
+                showFailure(error, error.localizedDescription)
                 push.abandonRepair(pendingPairing.hostID)
             }
         }
@@ -1213,7 +1223,7 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
             sessionError = nil
             if openInterval?.session == id { endOpenInterval("loaded") }
         } catch {
-            guard sessionLoadIsCurrent(id, selectedID: selectedSessionID), sessionRequestID == requestID, server(for: id) === requestServer else { return }
+            guard !error.isCancellation, sessionLoadIsCurrent(id, selectedID: selectedSessionID), sessionRequestID == requestID, server(for: id) === requestServer else { return }
             sessionError = error.localizedDescription
             if let openInterval, openInterval.session == id { Self.signposter.emitEvent("Session open failed", id: openInterval.id) }
         }
@@ -1230,6 +1240,7 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
         guard RequestSync.lists(session) else {
             if sessionRequests != nil { sessionRequests = nil }
             sessionRequestsKey = nil
+            requestLoads &+= 1
             return
         }
         let key = RequestSync.cacheKey(session)
@@ -1239,17 +1250,23 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
     }
 
     private func fetchRequests(_ id: String, key: String?) async {
+        guard selectedSessionID == id else { return }
         let requestServer = server(for: id)
-        do {
-            let (connection, route) = try resolveServer(id)
-            let requests = try await connection.api.requests(sessionID: route.sessionID)
-            guard selectedSessionID == id, sessionRequestsKey == key, server(for: id) === connection else { return }
-            if sessionRequests != requests { sessionRequests = requests }
-        } catch {
-            guard selectedSessionID == id, server(for: id) === requestServer else { return }
-            sessionRequestsKey = nil
-            operationError = error.localizedDescription
-        }
+        requestLoads &+= 1
+        let load = requestLoads
+        // The view's task restarts whenever the session changes; the load it started still lands.
+        await Task {
+            do {
+                let (connection, route) = try resolveServer(id)
+                let requests = try await connection.api.requests(sessionID: route.sessionID)
+                guard selectedSessionID == id, requestLoads == load, sessionRequestsKey == key, server(for: id) === connection else { return }
+                if sessionRequests != requests { sessionRequests = requests }
+            } catch {
+                guard selectedSessionID == id, requestLoads == load, server(for: id) === requestServer else { return }
+                sessionRequestsKey = nil
+                if onScreen.contains(id) { showFailure(error, error.localizedDescription) }
+            }
+        }.value
     }
 
     func respond(to request: SessionRequest, sessionID: String, decision: RequestDecision) async {
@@ -1274,6 +1291,25 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
         await refreshSession(sessionID)
     }
 
+    func dismissQuestion(_ requestID: String, of sessionID: String) async {
+        guard answeringRequest == nil else { return }
+        answeringRequest = requestID
+        defer { answeringRequest = nil }
+        do {
+            let (api, route) = try resolve(sessionID)
+            try await api.dismissDecision(sessionID: route.sessionID, workItem: nil, requestID: requestID)
+            operationError = nil
+            sessionRequests = sessionRequests?.removing(requestID)
+        } catch where DecisionInbox.settled(error) {
+            sessionRequests = sessionRequests?.removing(requestID)
+        } catch {
+            showFailure(error, AgenthailAPIError.userMessage(error))
+        }
+        decisionFeed.reload()
+        await fetchRequests(sessionID, key: sessionRequestsKey)
+        await refreshSession(sessionID)
+    }
+
     func withdraw(_ request: SessionRequest, sessionID: String) async {
         guard answeringRequest == nil else { return }
         answeringRequest = request.id
@@ -1286,7 +1322,7 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
             sessionRequests = sessionRequests?.removing(request.id)
             operationError = "That request was already answered or has expired."
         } catch {
-            operationError = error.localizedDescription
+            showFailure(error, error.localizedDescription)
         }
         await fetchRequests(sessionID, key: sessionRequestsKey)
         await refreshSession(sessionID)
@@ -1301,7 +1337,7 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
             try await api.setTurnSetting(sessionID: route.sessionID, key: key, value: value)
             operationError = nil
         } catch {
-            operationError = AgenthailAPIError.userMessage(error)
+            showFailure(error)
             return
         }
         if selectedSessionID == sessionID { startSessionMetadata(sessionID) }
@@ -1394,7 +1430,7 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
             activityCursor = timeline.nextBefore
             olderActivityError = nil
         } catch {
-            if selectedSessionID == id, activityCursor == cursor, server(for: id) === requestServer {
+            if !error.isCancellation, selectedSessionID == id, activityCursor == cursor, server(for: id) === requestServer {
                 if case AgenthailAPIError.historyGap = error { activityCursor = nil }
                 olderActivityError = error.localizedDescription
             }
@@ -1427,15 +1463,15 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
                         }
                     }
                     if let remote = response.remoteError, !remote.isEmpty { errors.append(remote) }
-                } catch {
+                } catch where !error.isCancellation {
                     errors.append("\(connection.name): \(error.localizedDescription)")
-                }
+                } catch {}
             }
             guard !Task.isCancelled, searchQuery == query else { return }
             searchResults = results
             searchError = errors.isEmpty ? nil : errors.joined(separator: "\n")
         } catch {
-            guard !Task.isCancelled, searchQuery == query else { return }
+            guard !Task.isCancelled, !error.isCancellation, searchQuery == query else { return }
             searchError = error.localizedDescription
         }
         if searchQuery == query { searching = false }
@@ -1479,7 +1515,7 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
         let api: AgenthailAPI
         let route: SessionRoute
         do { (api, route) = try self.resolve(session.id) } catch {
-            operationError = AgenthailAPIError.userMessage(error)
+            showFailure(error)
             return
         }
         pendingControls.insert(session.id)
@@ -1492,29 +1528,49 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
                 await refresh(host: route.hostID)
                 await refreshSession(session.id)
             } catch {
-                operationError = error.localizedDescription
+                showFailure(error, error.localizedDescription)
             }
         }
     }
 
-    func moveToAccount(_ session: SessionState, root: String) {
+    func switchAccount(_ session: SessionState, account: String) {
         guard !pendingControls.contains(session.id) else { return }
         let api: AgenthailAPI
         let route: SessionRoute
         do { (api, route) = try self.resolve(session.id) } catch {
-            operationError = AgenthailAPIError.userMessage(error)
+            showFailure(error)
             return
         }
         pendingControls.insert(session.id)
         Task {
             defer { pendingControls.remove(session.id) }
             do {
-                try await api.moveToAccount(sessionID: route.sessionID, root: root)
+                try await api.switchAccount(sessionID: route.sessionID, account: account)
                 await refresh(host: route.hostID)
                 await refreshSession(session.id)
             } catch {
-                operationError = AgenthailAPIError.userMessage(error)
+                showFailure(error)
             }
+        }
+    }
+
+    func sessionAccount(_ sessionID: String) async throws -> SessionAccountReading {
+        let (api, route) = try resolve(sessionID)
+        return try await api.sessionAccount(id: route.sessionID)
+    }
+
+    func setSessionAccount(_ sessionID: String, account: String) async -> Bool {
+        guard !pendingControls.contains(sessionID) else { return false }
+        pendingControls.insert(sessionID)
+        defer { pendingControls.remove(sessionID) }
+        do {
+            let (api, route) = try resolve(sessionID)
+            try await api.setSessionAccount(sessionID: route.sessionID, account: account)
+            operationError = nil
+            return true
+        } catch {
+            showFailure(error)
+            return false
         }
     }
 
@@ -1525,7 +1581,7 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
             operationError = nil
             await refresh(host: route.hostID)
         } catch {
-            operationError = error.localizedDescription
+            showFailure(error, error.localizedDescription)
         }
     }
 
@@ -1536,7 +1592,7 @@ final class AgenthailIOSModel: HostConnectionDelegate, ComposerRouting, ListingR
             operationError = nil
             await refresh(host: route.hostID)
         } catch {
-            operationError = error.localizedDescription
+            showFailure(error, error.localizedDescription)
         }
     }
 

@@ -181,7 +181,9 @@ func seedVersion13(t *testing.T, r *Registry) {
 	exec(`INSERT INTO session_runtime(session_id) VALUES(?),(?),('conversation-native')`, rekeyedBridge, collidedBridge)
 	exec(`INSERT INTO session_archive(session_id,archived_at_ms) VALUES(?,1)`, rekeyedBridge)
 	exec(`INSERT INTO idle_compactions(session_id,window_ms) VALUES(?,1)`, rekeyedBridge)
-	exec(`INSERT INTO turn_ends(session_id,started_at_ms,waiting_for,wait_answered_by) VALUES(?,1,?,json_array('lead',?))`, rekeyedBridge, rekeyedBridge, rekeyedBridge)
+	exec(`INSERT INTO turn_ends(session_id,started_at_ms,waiting_for) VALUES(?,1,?)`, rekeyedBridge, rekeyedBridge)
+	exec(`INSERT INTO turn_waits(session_id,origin_turn,quiet_since_ms,told_to,snoozed_by) VALUES(?,'turn-1',1,?,?)`, rekeyedBridge, rekeyedBridge, rekeyedBridge)
+	exec(`INSERT INTO conditions(project_id,name,signaled_at_ms,signaled_by) VALUES('proj','forge free',1,?)`, rekeyedBridge)
 	exec(`INSERT INTO asks(id,session_id,origin,title,questions_json,routed_to,routed_at_ms,route_json,state,created_at_ms) VALUES('ask-1',?,'agent','Ship?','[]',?,1,'[]','open',1)`, rekeyedBridge, rekeyedBridge)
 	exec(`INSERT INTO approvals(ask_id,session_id,api,payload,payload_sha256,description,reason,created_at_ms,expires_at_ms) VALUES('ask-2',?,'action','{}','h','Archive project widget','',1,2)`, rekeyedBridge)
 	exec(`INSERT INTO turn_judgments(session_id,turn_id,ended_at_ms) VALUES(?,'turn-1',1)`, rekeyedBridge)
@@ -189,9 +191,12 @@ func seedVersion13(t *testing.T, r *Registry) {
 	exec(`INSERT INTO session_credentials(pending_ref,claimed_session_id,token_hash,created_at_ms,idle_expires_at_ms,max_expires_at_ms) VALUES('ref',?,'pending-hash',1,2,3)`, rekeyedBridge)
 	exec(`INSERT INTO session_origins(session_id,via,creator_session_id) VALUES(?,'agent',?)`, rekeyedBridge, collidedBridge)
 	exec(`INSERT INTO tasks(parent_session_id,child_session_id,task,created_at_ms) VALUES(?,?,'work',1)`, collidedBridge, rekeyedBridge)
+	exec(`INSERT INTO wakeups(source_session_id,target_session_id,message,due_at_ms,created_at_ms) VALUES(?,?,'wake',1,1)`, rekeyedBridge, rekeyedBridge)
 	exec(`INSERT INTO work_records(worktree_path,session_id,repo_root,branch,base_ref,base_commit,state,created_at_ms) VALUES('/repo/.worktrees/ah-x',?,'/repo','ah/x','main','abc','active',1)`, rekeyedBridge)
 	exec(`INSERT INTO session_prs(session_id,repo,number,url,source,linked_at_ms) VALUES(?,'github.com/acme/app',1,'https://github.com/acme/app/pull/1','agent',1)`, rekeyedBridge)
 	exec(`INSERT INTO session_ceilings(session_id,ceiling) VALUES(?,'{"permission":"edits"}')`, rekeyedBridge)
+	exec(`INSERT INTO session_accounts(session_id,pin) VALUES(?,'{"provider":"claude","proxy":"shared","account":"a.json","prefix":"a"}')`, rekeyedBridge)
+	exec(`INSERT INTO session_launches(session_id,proxy,why,at_ms) VALUES(?,'shared','',1)`, rekeyedBridge)
 	exec(`INSERT INTO session_codex_config(session_id,overrides) VALUES(?,'{"model_auto_compact_token_limit":150000}')`, rekeyedBridge)
 	exec(`INSERT INTO session_context(session_id,fingerprint,delivered_at_ms) VALUES(?,'f',1)`, rekeyedBridge)
 	exec(`INSERT INTO message_senders_unknown(session_id,before_ms) VALUES(?,1)`, rekeyedBridge)
@@ -226,7 +231,7 @@ type sessionColumn struct{ table, column string }
 // the live schema so a table added later is covered without editing this test.
 func sessionColumns(t *testing.T, db *sql.DB) []sessionColumn {
 	t.Helper()
-	rows, err := db.Query(`SELECT m.name,p.name FROM sqlite_master m, pragma_table_info(m.name) p WHERE m.type='table' AND m.name NOT IN ('session_rekeys','sqlite_sequence') AND (p.name LIKE '%session%' OR p.name IN ('entity_id','forked_from') OR (m.name='sessions' AND p.name='id') OR (m.name LIKE '%event%' AND p.name IN ('dedupe_key','payload')) OR p.name='receipt' OR (m.name='turn_ends' AND p.name IN ('waiting_for','wait_answered_by')))`)
+	rows, err := db.Query(`SELECT m.name,p.name FROM sqlite_master m, pragma_table_info(m.name) p WHERE m.type='table' AND m.name NOT IN ('session_rekeys','sqlite_sequence') AND (p.name LIKE '%session%' OR p.name IN ('entity_id','forked_from') OR (m.name='sessions' AND p.name='id') OR (m.name LIKE '%event%' AND p.name IN ('dedupe_key','payload')) OR p.name='receipt' OR (m.name='turn_ends' AND p.name='waiting_for') OR (m.name='turn_waits' AND p.name IN ('told_to','snoozed_by')) OR (m.name='conditions' AND p.name='signaled_by'))`)
 	if err != nil {
 		t.Fatal(err)
 	}

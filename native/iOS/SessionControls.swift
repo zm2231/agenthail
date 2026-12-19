@@ -216,7 +216,7 @@ struct QueueListView: View {
     }
 
     private func queueRow(_ item: QueueState) -> some View {
-        let envelope = PeerEnvelope(item.message)
+        let envelope = PeerEnvelope(item.shownMessage)
         let steering = model.queueSteer(item)
         let unconfirmed = item.status == "dead" && !item.isHistorical && item.evidence == "unknown"
         let review = model.shownDecisions.decision(answering: item.askId)
@@ -250,7 +250,7 @@ struct QueueListView: View {
                 Text(reason).font(.footnote).foregroundStyle(PhonePalette.muted)
             }
             DisclosureGroup("Instruction details") {
-                Text(envelope.body).textSelection(.enabled)
+                Text(PeerEnvelope(item.message).body).textSelection(.enabled)
                 LabeledContent("Attempts", value: item.attempts.formatted()).font(.footnote)
                 if let value = item.model { LabeledContent("Model", value: value).font(.footnote) }
                 if let value = item.serviceTier { LabeledContent("Service tier", value: value).font(.footnote) }
@@ -344,7 +344,7 @@ struct QueueListView: View {
         model.decisionFeed.reload()
         do {
             let first = try await model.inboxPage { partial in
-                guard reloadID == requestID, !settled else { return }
+                guard reloadID == requestID, !settled, !Task.isCancelled else { return }
                 page = page.refreshed(with: partial); loading = false
             }
             guard reloadID == requestID, !Task.isCancelled else { return }

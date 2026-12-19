@@ -39,6 +39,7 @@ if (argv[0] === 'agents') {
   };
   const listed = [];
   for (const file of fs.existsSync(sessions) ? fs.readdirSync(sessions) : []) {
+    if (!file.endsWith('.json')) continue;
     let record;
     try {
       record = JSON.parse(fs.readFileSync(path.join(sessions, file), 'utf8'));
@@ -78,7 +79,7 @@ const contextReport = () => {
   const window = Number.isInteger(settings.autoCompactWindow) ? Math.min(settings.autoCompactWindow, modelWindow) : modelWindow;
   return { model, maxTokens: window, rawMaxTokens: window, autoCompactThreshold: window - 33000, isAutoCompactEnabled: true, autocompactSource: Number.isInteger(settings.autoCompactWindow) ? 'settings' : 'auto' };
 };
-fs.appendFileSync(path.join(dir, 'spawns.jsonl'), JSON.stringify({ pid: process.pid, sessionId, argv, cwd: process.cwd(), env: Object.keys(process.env), envValues: Object.values(process.env), configDir: process.env.CLAUDE_CONFIG_DIR ?? null, todoTools: process.env.CLAUDE_CODE_ENABLE_TODO_TOOLS ?? null, claudeaiMcp: process.env.ENABLE_CLAUDEAI_MCP_SERVERS ?? null }) + '\n');
+fs.appendFileSync(path.join(dir, 'spawns.jsonl'), JSON.stringify({ pid: process.pid, sessionId, argv, cwd: process.cwd(), env: Object.keys(process.env), envValues: Object.values(process.env), configDir: process.env.CLAUDE_CONFIG_DIR ?? null, todoTools: process.env.CLAUDE_CODE_ENABLE_TODO_TOOLS ?? null, hosted: process.env.AGENTHAIL_CLAUDE_HOSTED ?? null, claudeaiMcp: process.env.ENABLE_CLAUDEAI_MCP_SERVERS ?? null }) + '\n');
 // A refuse-<session id> file makes the CLI exit before it starts, printing the
 // file's text the way Claude reports a session it cannot open.
 const refusal = path.join(dir, `refuse-${sessionId}`);
@@ -133,7 +134,9 @@ function recordStatus(status) {
   if (!sessionRecord) return;
   const at = Date.now();
   sessionRecord = { ...sessionRecord, waitingFor: undefined, ...status, updatedAt: at, statusUpdatedAt: at };
-  fs.writeFileSync(recordPath, JSON.stringify(sessionRecord));
+  // A reader polls the record, so it is replaced whole: a truncate-then-write can be read empty.
+  fs.writeFileSync(`${recordPath}.tmp`, JSON.stringify(sessionRecord));
+  fs.renameSync(`${recordPath}.tmp`, recordPath);
 }
 
 // Claude reports its states to the SDK host only under
@@ -141,7 +144,10 @@ function recordStatus(status) {
 // CLAUDE_CODE_SDK_READS_SESSION_STATE, under which Claude marks them
 // sdk_host_only and the SDK drops them. FAKE_CLAUDE_NO_STATE_EVENTS stands for
 // a Claude that sends neither.
+let reported = 'idle';
 function state(value, waitingFor = 'permission prompt') {
+  if (value === reported && value !== 'requires_action') return;
+  reported = value;
   recordStatus(value === 'running' ? { status: 'busy' } : value === 'requires_action' ? { status: 'waiting', waitingFor } : { status: 'idle' });
   if (process.env.FAKE_CLAUDE_NO_STATE_EVENTS) return;
   const event = { type: 'system', subtype: 'session_state_changed', state: value, uuid: crypto.randomUUID(), session_id: sessionId };
@@ -151,6 +157,8 @@ function state(value, waitingFor = 'permission prompt') {
 
 // tasks is the set of live background tasks, sent whole on every change.
 const tasks = new Map();
+// agents holds the timer of each background subagent still running.
+const agents = new Map();
 function setTasks() {
   write({ type: 'system', subtype: 'background_tasks_changed', tasks: [...tasks.values()], uuid: crypto.randomUUID(), session_id: sessionId });
 }
@@ -345,15 +353,34 @@ async function turn(message) {
     setTasks();
     setTimeout(() => finish(id, { turn: false }), ms);
     reply = `ambient:${ms}`;
+  } else if (text.startsWith('AGENT')) {
+    // A background subagent, which Claude 2.1.325 under the SDK was seen to
+    // treat unlike a shell: the turn's result goes out, but Claude stays
+    // running, with its record busy, until no agent is left, and writes no
+    // turn_duration. AGENT ASK makes the subagent ask to run a tool first.
+    const ms = Number(text.split(' ').at(-1)) || 30000;
+    const id = `agent-${uuid}`;
+    tasks.set(id, { task_id: id, task_type: 'local_agent', description: 'background agent' });
+    setTasks();
+    const timer = setTimeout(() => finish(id), ms);
+    agents.set(id, timer);
+    if (text.startsWith('AGENT ASK')) {
+      setTimeout(() => {
+        void control({ subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'true' }, tool_use_id: `toolu_${id}`, agent_id: id }).then(() => {
+          if (agents.size > 0) state('running');
+        });
+      }, 50);
+    }
+    reply = `agent:${ms}`;
   }
   // Claude's transcript first, so a test that sees the turn recorded can read its completion.
-  claudeTranscript(uuid, text, reply);
+  claudeTranscript(uuid, text, reply, { ended: agents.size === 0 });
   fs.appendFileSync(transcript, JSON.stringify({ uuid, text, reply, origin: message.origin ?? null, priority: message.priority ?? null, pid: process.pid, inputClosed }) + '\n');
   write({ type: 'assistant', uuid: crypto.randomUUID(), session_id: sessionId, parent_tool_use_id: null, message: { role: 'assistant', content: [{ type: 'text', text: reply }] } });
   await stop();
   write({ type: 'result', subtype: 'success', is_error: false, result: reply, uuid: crypto.randomUUID(), session_id: sessionId, user_message_uuids: [uuid], duration_ms: 1, duration_api_ms: 1, num_turns: 1, total_cost_usd: 0, usage: {}, modelUsage: modelUsage() });
   if (process.env.FAKE_CLAUDE_IDLE_AFTER_MS) await new Promise((resolve) => setTimeout(resolve, Number(process.env.FAKE_CLAUDE_IDLE_AFTER_MS)));
-  state('idle');
+  if (agents.size === 0) state('idle');
 }
 
 // finish ends a background task the way Claude 2.1.304 was seen to in SDK
@@ -361,8 +388,10 @@ async function turn(message) {
 // FAKE_CLAUDE_NOTIFY_AFTER_MS later, a turn Claude starts by itself to tell
 // the model. FAKE_CLAUDE_LEVEL_FIRST reverses the first two, which the SDK
 // leaves unordered.
-function finish(id, { turn = true } = {}) {
-  const notification = { type: 'system', subtype: 'task_notification', task_id: id, status: 'completed', output_file: '', summary: 'background shell completed', uuid: crypto.randomUUID(), session_id: sessionId };
+function finish(id, { turn = true, status = 'completed' } = {}) {
+  clearTimeout(agents.get(id));
+  agents.delete(id);
+  const notification = { type: 'system', subtype: 'task_notification', task_id: id, status, output_file: '', summary: 'background shell completed', uuid: crypto.randomUUID(), session_id: sessionId };
   tasks.delete(id);
   if (process.env.FAKE_CLAUDE_LEVEL_FIRST) setTasks();
   write(notification);
@@ -389,11 +418,11 @@ function notifyReleased() {
 function notified(id) {
   state('running');
   const reply = `notified:${id}`;
-  claudeTranscript(crypto.randomUUID(), `<task-notification>\n<task-id>${id}</task-id>\n<status>completed</status>\n</task-notification>`, reply);
+  claudeTranscript(crypto.randomUUID(), `<task-notification>\n<task-id>${id}</task-id>\n<status>completed</status>\n</task-notification>`, reply, { ended: agents.size === 0 });
   fs.appendFileSync(transcript, JSON.stringify({ uuid: null, text: '<task-notification>', reply, origin: { kind: 'task-notification' }, priority: null, pid: process.pid, inputClosed }) + '\n');
   write({ type: 'assistant', uuid: crypto.randomUUID(), session_id: sessionId, parent_tool_use_id: null, message: { role: 'assistant', content: [{ type: 'text', text: reply }] } });
   write({ type: 'result', subtype: 'success', is_error: false, result: reply, uuid: crypto.randomUUID(), session_id: sessionId, duration_ms: 1, duration_api_ms: 1, num_turns: 1, total_cost_usd: 0, usage: {}, modelUsage: modelUsage() });
-  state('idle');
+  if (agents.size === 0) state('idle');
 }
 
 // claudeTranscriptFile is the conversation's transcript under its config
@@ -411,7 +440,7 @@ function claudeTranscriptFile() {
 // With FAKE_CLAUDE_RECORD set each turn is also written to the conversation's
 // transcript under its config root's projects in Claude's own record format, appending
 // to an existing transcript of the conversation.
-function claudeTranscript(uuid, text, reply) {
+function claudeTranscript(uuid, text, reply, { ended = true } = {}) {
   if (!process.env.FAKE_CLAUDE_RECORD) return;
   const file = claudeTranscriptFile();
   const at = new Date().toISOString();
@@ -423,7 +452,7 @@ function claudeTranscript(uuid, text, reply) {
   const records = [
     { ...base, type: 'user', uuid, message: { role: 'user', content: text } },
     { ...base, type: 'assistant', uuid: crypto.randomUUID(), message: { id: `msg-${uuid}`, model: model.replace(/\[.*$/, ''), role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'text', text: reply }], usage: { input_tokens: 10, cache_creation_input_tokens: 0, cache_read_input_tokens: 990, output_tokens: 5 } } },
-    { ...base, type: 'system', subtype: 'turn_duration' },
+    ...(ended ? [{ ...base, type: 'system', subtype: 'turn_duration' }] : []),
   ];
   fs.appendFileSync(file, records.map((r) => JSON.stringify(r)).join('\n') + '\n');
 }
@@ -491,8 +520,7 @@ if (process.env.FAKE_CLAUDE_RECORD) {
 // Like Claude 2.1.305, a session that runs without permission prompts holds a
 // peer message whose sender states no permission class or another one. A host
 // has no prompt to approve it, so it is dropped once FAKE_CLAUDE_HOLD_MS (five
-// minutes in Claude) pass, or once the file FAKE_CLAUDE_HOLD_RELEASE names
-// exists.
+// minutes in Claude) pass.
 function holdCause(content) {
   const own = permissionMode === 'bypassPermissions' ? 'bypass' : 'prompting';
   const stated = /^<cross-session-message [^>]*from-mode="(bypass|prompting)"/.exec(typeof content === 'string' ? content : '')?.[1];
@@ -504,23 +532,7 @@ function hold(frame, cause) {
   const base = { type: 'system', subtype: 'peer_message_hold', lane: 'socket', from: frame.from ?? '', session_id: sessionId };
   const uuid = { message_uuid: crypto.randomUUID() };
   write({ ...base, ...uuid, state: 'held', cause, uuid: crypto.randomUUID() });
-  let dropped = false;
-  const drop = () => {
-    if (dropped) return;
-    dropped = true;
-    write({ ...base, ...uuid, state: 'dropped', outcome: 'expired', uuid: crypto.randomUUID() });
-  };
-  setTimeout(drop, Number(process.env.FAKE_CLAUDE_HOLD_MS ?? 300000));
-  const release = process.env.FAKE_CLAUDE_HOLD_RELEASE;
-  if (release) {
-    const poll = setInterval(() => {
-      if (fs.existsSync(release)) {
-        clearInterval(poll);
-        drop();
-      }
-    }, 20);
-    poll.unref();
-  }
+  setTimeout(() => write({ ...base, ...uuid, state: 'dropped', outcome: 'expired', uuid: crypto.randomUUID() }), Number(process.env.FAKE_CLAUDE_HOLD_MS ?? 300000));
 }
 
 const lines = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
@@ -530,7 +542,13 @@ lines.on('line', (line) => {
     const subtype = message.request.subtype;
     if (subtype === 'interrupt') {
       fs.appendFileSync(path.join(dir, 'interrupts.jsonl'), JSON.stringify({ sessionId, pid: process.pid }) + '\n');
-      interrupt?.();
+      // Like Claude 2.1.325, an interrupt with no turn running stops the
+      // background agents, and Claude goes idle.
+      if (interrupt) interrupt();
+      else if (agents.size > 0) {
+        for (const id of [...agents.keys()]) finish(id, { turn: false, status: 'stopped' });
+        state('idle');
+      }
     }
     if (subtype === 'set_model') model = message.request.model || 'claude-opus-5-5';
     if (subtype === 'initialize') {
@@ -551,7 +569,7 @@ lines.on('line', (line) => {
       fs.appendFileSync(path.join(dir, 'controls.jsonl'), JSON.stringify({ sessionId, pid: process.pid, ...message.request }) + '\n');
     }
     const responses = {
-      initialize: { commands, models: [], account: {}, output_style: 'default', available_output_styles: [] },
+      initialize: { commands, models: [{ value: 'default', resolvedModel: 'claude-opus-5-5', displayName: 'Default', description: '' }, { value: 'sonnet', resolvedModel: 'claude-sonnet-5-5', displayName: 'Sonnet', description: '' }], account: {}, output_style: 'default', available_output_styles: [] },
       get_context_usage: { ...contextReport(), totalTokens: 1000, categories: [] },
       // FAKE_CLAUDE_MCP_SET_ERROR makes the agenthail server fail to connect on a live swap.
       mcp_set_servers: process.env.FAKE_CLAUDE_MCP_SET_ERROR ? { added: [], removed: [], errors: { agenthail: process.env.FAKE_CLAUDE_MCP_SET_ERROR } } : {},

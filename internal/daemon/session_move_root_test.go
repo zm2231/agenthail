@@ -4,14 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/tidwall/gjson"
+	"github.com/zm2231/agenthail/internal/claudehost"
 	"github.com/zm2231/agenthail/internal/claudehost/claudehosttest"
 	"github.com/zm2231/agenthail/internal/registry"
+	"github.com/zm2231/agenthail/internal/registry/registrytest"
 	"github.com/zm2231/agenthail/internal/surface"
 	"github.com/zm2231/agenthail/internal/surface/claudesurface"
 	"github.com/zm2231/agenthail/internal/surface/claudesurface/claudetest"
@@ -57,10 +62,15 @@ func rootMoveNode(t *testing.T) (*moveNode, string, string) {
 
 func rootMoveNodeThrough(t *testing.T, adapter func(*claudesurface.Claude) surface.Surface) (*moveNode, string, string) {
 	t.Helper()
+	return rootMoveNodeAt(t, registrytest.Path(t), adapter)
+}
+
+func rootMoveNodeAt(t *testing.T, path string, adapter func(*claudesurface.Claude) surface.Surface) (*moveNode, string, string) {
+	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	claudetest.New(t)
-	node := moveNodeThrough(t, claudehosttest.New(t, ""), adapter)
+	node := moveNodeAt(t, path, claudehosttest.New(t, ""), adapter)
 	second := addClaudeRoot(t, node.host.Home)
 	cwd, err := filepath.EvalSymlinks(node.host.Cwd)
 	if err != nil {
@@ -100,6 +110,53 @@ func TestAnIdleSessionMovesToAnotherAccountOnItsHostWithItsProjectConfig(t *test
 	if reason, _ := node.reg.SessionMoveRefusal(session.ID, false); reason != "" {
 		t.Fatalf("a finished move still holds the session: %s", reason)
 	}
+}
+
+func TestASessionMovingItselfIsAnsweredDuringItsTurnAndMovesWhenTheTurnEnds(t *testing.T) {
+	node, second, _ := rootMoveNode(t)
+	session := startMovable(t, node)
+	release := filepath.Join(t.TempDir(), "release")
+	client := claudehost.NewClient(node.host.Home)
+	if _, err := client.Send(context.Background(), claudehost.SendRequest{SessionID: session.ID, UUID: uuid.NewString(), Text: "WAIT " + release}); err != nil {
+		t.Fatal(err)
+	}
+	testkit.Eventually(t, "the turn to start", 15*time.Second, func() bool { return hostState(t, client, session.ID) == "busy" })
+	if response := node.request(t, http.MethodPost, "/api/v1/session-moves", map[string]any{"sessionId": session.ID, "root": "nobody"}); response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "move_refused") {
+		t.Fatalf("a move to an unknown account answered %d %s", response.Code, response.Body)
+	}
+
+	answered := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		answered <- node.request(t, http.MethodPost, "/api/v1/session-moves", map[string]any{"sessionId": session.ID, "root": "work", "waitSeconds": 600})
+	}()
+	select {
+	case response := <-answered:
+		if response.Code != http.StatusAccepted || !strings.Contains(response.Body.String(), `"pending":true`) {
+			t.Fatalf("status=%d body=%s", response.Code, response.Body)
+		}
+	case <-time.After(10 * time.Second):
+		if err := os.WriteFile(release, nil, 0600); err != nil {
+			t.Fatalf("the move answered only after the turn that asked for it, and the turn cannot be released: %v", err)
+		}
+		t.Fatal("the move answered only after the turn that asked for it")
+	}
+	if response := node.request(t, http.MethodPost, "/api/v1/session-moves", map[string]any{"sessionId": session.ID, "root": "work"}); response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "already waiting for it to be idle") {
+		t.Fatalf("a second move while the first waits answered %d %s", response.Code, response.Body)
+	}
+	if transcriptUnder(second, session.ID) != "" {
+		t.Fatal("the session moved while its turn ran")
+	}
+
+	if err := os.WriteFile(release, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	testkit.Eventually(t, "the session to move once its turn ended", 20*time.Second, func() bool {
+		return transcriptUnder(second, session.ID) != ""
+	})
+	testkit.Eventually(t, "the move to finish", 10*time.Second, func() bool {
+		moves, err := node.reg.SessionMoves(false)
+		return err == nil && len(moves) == 1 && moves[0].State == registry.MoveDone
+	})
 }
 
 func TestACoordinatorMovesToAnotherAccountKeepingItsRoleChannelsAndRelays(t *testing.T) {

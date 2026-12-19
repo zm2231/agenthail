@@ -14,6 +14,8 @@ const (
 	PreferOn   = "on"
 	PreferOff  = "off"
 	PreferOnly = "only"
+	Disable    = "disable"
+	Enable     = "enable"
 )
 
 type PreferRequest struct {
@@ -32,6 +34,12 @@ type PreferChange struct {
 	After    float64 `json:"after"`
 }
 
+type StatusChange struct {
+	ID       string `json:"id"`
+	Label    string `json:"label"`
+	Disabled bool   `json:"disabled"`
+}
+
 type PreferAccount struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
@@ -44,6 +52,7 @@ type PreferPlan struct {
 	Set      string          `json:"set"`
 	Now      bool            `json:"now"`
 	Changes  []PreferChange  `json:"changes"`
+	Status   *StatusChange   `json:"status,omitempty"`
 	Release  []PreferAccount `json:"release"`
 	Hosts    []PreferHost    `json:"hosts"`
 	Nothing  string          `json:"nothing,omitempty"`
@@ -73,8 +82,8 @@ type PlanError struct {
 func (e *PlanError) Error() string { return e.Err }
 
 func PlanPrefer(accounts []proxyacct.Account, request PreferRequest) (PreferPlan, error) {
-	if !slices.Contains([]string{PreferOn, PreferOff, PreferOnly}, request.Set) {
-		return PreferPlan{}, &PlanError{400, "invalid_set", "set must be on, off or only"}
+	if !slices.Contains([]string{PreferOn, PreferOff, PreferOnly, Disable, Enable}, request.Set) {
+		return PreferPlan{}, &PlanError{400, "invalid_set", "set must be on, off, only, disable or enable"}
 	}
 	if request.Now && request.Set != PreferOnly {
 		return PreferPlan{}, &PlanError{400, "invalid_now", "now applies only to prefer only"}
@@ -85,6 +94,16 @@ func PlanPrefer(accounts []proxyacct.Account, request PreferRequest) (PreferPlan
 	}
 	target := accounts[index]
 	plan := PreferPlan{Account: PreferAccount{ID: target.ID, Label: target.Label}, Set: request.Set, Now: request.Now, Changes: []PreferChange{}, Release: []PreferAccount{}, Hosts: []PreferHost{}}
+	if request.Set == Disable || request.Set == Enable {
+		disabled := request.Set == Disable
+		if (target.Status == proxyacct.StatusDisabled) == disabled {
+			plan.Nothing = fmt.Sprintf(map[bool]string{true: "%s is already disabled.", false: "%s is already enabled."}[disabled], target.Label)
+		} else {
+			plan.Status = &StatusChange{ID: target.ID, Label: target.Label, Disabled: disabled}
+		}
+		plan.PlanID = proxyPlanID(accounts, request)
+		return plan, nil
+	}
 	after := proxyacct.Preferred
 	if request.Set == PreferOff {
 		after = proxyacct.NotPreferred
@@ -117,11 +136,12 @@ func PlanPrefer(accounts []proxyacct.Account, request PreferRequest) (PreferPlan
 	return plan, nil
 }
 
-// Covers every account, so any change on the proxy since the preview refuses the write.
+// Covers every account's preference and whether it is disabled, so any change
+// on the proxy since the preview refuses the write.
 func proxyPlanID(accounts []proxyacct.Account, request PreferRequest) string {
 	parts := []string{request.Proxy, request.Account, request.Set, fmt.Sprint(request.Now)}
 	for _, account := range accounts {
-		parts = append(parts, fmt.Sprintf("%s=%g", account.ID, account.Preference))
+		parts = append(parts, fmt.Sprintf("%s=%g disabled=%t", account.ID, account.Preference, account.Status == proxyacct.StatusDisabled))
 	}
 	slices.Sort(parts[4:])
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\n")))
@@ -138,6 +158,10 @@ func (plan *PreferPlan) SetConfirm() {
 		plan.Confirm = "Prefer " + label
 	case PreferOff:
 		plan.Confirm = "Stop preferring " + label
+	case Disable:
+		plan.Confirm = "Disable " + label
+	case Enable:
+		plan.Confirm = "Enable " + label
 	default:
 		plan.Confirm = "Prefer only " + label
 		off := []string{}

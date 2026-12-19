@@ -70,11 +70,12 @@ func (r *Registry) LiveHostSessions() ([]HostSessionRef, error) {
 		WHERE s.host_id<>'' AND cs.retired=0 AND cs.unavailable_reason='' AND NOT EXISTS (SELECT 1 FROM session_archive a WHERE a.session_id=s.id) ORDER BY s.rowid`)
 }
 
+// An archived session stays a descendant, so its starter can still restore it.
 func (r *Registry) SessionDescendants(sessionID string) ([]string, error) {
 	return queryRows(r.read, nil, scanString, `WITH RECURSIVE spawned(id) AS (
 		SELECT session_id FROM session_origins WHERE creator_session_id=?
 		UNION SELECT o.session_id FROM session_origins o JOIN spawned ON o.creator_session_id=spawned.id)
-		SELECT s.id FROM spawned JOIN sessions s ON s.id=spawned.id WHERE `+liveLocalSession, sessionID)
+		SELECT s.id FROM spawned JOIN sessions s ON s.id=spawned.id WHERE s.host_id=''`, sessionID)
 }
 
 func (r *Registry) SessionChildren(sessionID string) ([]string, error) {
@@ -95,6 +96,16 @@ func (r *Registry) SessionAncestors(sessionID string) ([]string, error) {
 		SELECT creator_session_id, 1 FROM session_origins WHERE session_id=? AND creator_session_id<>''
 		UNION ALL SELECT o.creator_session_id, spawners.depth+1 FROM session_origins o JOIN spawners ON o.session_id=spawners.id WHERE o.creator_session_id<>'' AND spawners.depth<?)
 		SELECT id FROM spawners ORDER BY depth`, sessionID, maxSpawnerChain)
+}
+
+// SessionArchivedWhereItRuns reports a session archived here or, for one a paired host owns, archived on that host:
+// a paired host's archive is not recorded here, only in the row it sends.
+func (r *Registry) SessionArchivedWhereItRuns(sessionID string) (bool, error) {
+	var archived bool
+	err := r.read.QueryRow(`SELECT EXISTS(SELECT 1 FROM session_archive WHERE session_id=?1)
+		OR EXISTS(SELECT 1 FROM sessions s JOIN catalog_sessions cs ON cs.session_id=s.id
+			WHERE s.id=?1 AND s.host_id<>'' AND COALESCE(json_extract(cs.projection_fingerprint,'$.archived'),0)=1)`, sessionID).Scan(&archived)
+	return archived, err
 }
 
 func (r *Registry) SessionArchived(sessionID string) (bool, error) {

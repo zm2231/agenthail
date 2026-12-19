@@ -5,7 +5,7 @@ use rune_theme_opencode::icons;
 
 use feed::derive::board::{LANES, fold};
 use feed::derive::digest::{HAPPENED, count, cut, pick};
-use feed::derive::phase::{CHECK, SHIP, phase};
+use feed::derive::phase::phase;
 use feed::derive::sessions::live;
 use feed::derive::turn_end::turn_end;
 
@@ -25,7 +25,7 @@ fn variant(s: &App, key: &str, room: Room, k: &Kit) -> El {
         .label("Project view")
         .fit()
         .on_pick(move |s: &mut App, i, _| {
-            s.ov.boards.insert(id.clone(), i == 1);
+            crate::over::nav::set_board(s, &id, i == 1);
         })
         .build(k);
     let r = row().gap(6.0).items_center().child(seg);
@@ -34,17 +34,23 @@ fn variant(s: &App, key: &str, room: Room, k: &Kit) -> El {
 
 fn trailing_key(s: &App, key: &str, room: Room, k: &Kit) -> String {
     let brief = crate::over::decisions::brief_label(s, key);
-    format!("project-trailing-{room:?}-{:?}-{brief}-{}", s.ov.needs_count(), k.text_size(1.0).to_bits())
+    let panel = crate::over::panel::shown(s).is_some();
+    format!("project-trailing-{room:?}-{:?}-{brief}-{panel}-{}", s.ov.needs_count(), k.text_size(1.0).to_bits())
 }
 
 fn room(s: &App, key: &str, name: &str, k: &Kit) -> Room {
     let (Some(start), Some(end)) = (ui::fit_width(s, LEADING_START), ui::fit_width(s, TRAILING_END)) else { return Room::Labels };
     let sep = rune::text::advance("/", k.text(BODY));
-    let shown = rune::text::advance(name, k.text(BODY_MED)).min(ui::CRUMB_MAX);
+    let arrows = crate::over::nav::width(s);
+    let shown = rune::text::advance(name, k.text(BODY_MED)).min(name_most(s));
     let crumb = rune::text::advance("Projects", k.text(BODY)) + sep + shown + 16.0;
-    let title = AVATAR + AVATAR_GAP + crumb;
+    let title = arrows + AVATAR + AVATAR_GAP + crumb;
     let free = end - start - title.max(k.text_size(ui::TOOLBAR_TITLE_MIN)) - ui::toolbar_fade(k);
     ui::room(s, free, |room| trailing_key(s, key, room, k))
+}
+
+fn name_most(s: &App) -> f32 {
+    (ui::CRUMB_MAX - crate::over::nav::width(s)).max(0.0)
 }
 
 fn toolbar(s: &App, key: &str, k: &Kit) -> Toolbar {
@@ -53,12 +59,12 @@ fn toolbar(s: &App, key: &str, k: &Kit) -> Toolbar {
     let measure = trailing_key(s, key, room, k);
     let leading = row()
         .key("project-leading")
-        .gap(AVATAR_GAP)
+        .gap(crate::over::nav::GAP)
         .items_center()
         .shrink()
         .min_w(0.0)
-        .child(ui::avatar(&name, AVATAR))
-        .child(ui::crumb(&[("Projects", false), (&name, true)], k))
+        .children(crate::over::nav::arrows(s, k))
+        .child(row().gap(AVATAR_GAP).items_center().shrink().min_w(0.0).child(ui::avatar(&name, AVATAR)).child(ui::crumb_within(&[("Projects", false), (&name, true)], name_most(s), k)))
         .on_layout(|s: &mut App, r: [f32; 4]| ui::keep_width(s, LEADING_START, r[0]));
     let brief = if room == Room::Icons { crate::over::decisions::brief_icon(s, key, k) } else { crate::over::decisions::brief_button(s, key, k) };
     let start = if room == Room::Labels { ui::new_session_button(Some(key), k) } else { ui::new_session_icon(Some(key), k) };
@@ -72,6 +78,7 @@ fn toolbar(s: &App, key: &str, k: &Kit) -> Toolbar {
         .child(variant(s, key, room, k))
         .child(crate::over::projects::menu_button(key, k))
         .child(needs)
+        .children(crate::over::panel::shown(s).map(|_| crate::over::panel::button(s, k)))
         .on_layout(move |s: &mut App, b: [f32; 4]| {
             ui::keep_width(s, &measure, b[2]);
             ui::keep_width(s, TRAILING_END, b[0] + b[2]);
@@ -79,22 +86,19 @@ fn toolbar(s: &App, key: &str, k: &Kit) -> Toolbar {
     Toolbar::new().leading(leading).trailing(trailing)
 }
 
-pub fn work_card(s: &App, w: &Work, compact: bool, k: &Kit) -> El {
+pub fn work_card(s: &App, w: &Work, k: &Kit) -> El {
     let key = w.key();
     let phase = phase(w);
-    let who = match phase {
-        CHECK => "Your move".to_string(),
-        SHIP => "Shipped".to_string(),
-        _ => feed::derive::phase::move_of(&ui::short_title(&s.ov.d.whose_move(w), 22)),
-    };
-    let fit = format!("card-{}-{compact}", w.id);
+    let who = feed::derive::phase::card_word(w, &ui::short_title(&s.ov.d.whose_move(w), 22));
+    let fit = format!("card-{}", w.id);
     let width = ui::fit_width(s, &fit);
     let title = plain(&w.text);
     let mini = ui::mini_shown(w);
     let last = w.timeline.last().map(|t| s.ov.d.ago(&t.at)).unwrap_or_default();
     let id = short_id(&w.id);
     let card = format!("w-{}-{}", w.ledger_key(), w.id);
-    let shows = (&key, compact, phase, &who, width.map(f32::to_bits), &title, &mini, &last, &id);
+    let yours = who == feed::derive::phase::move_of("You");
+    let shows = (&key, phase, &who, width.map(f32::to_bits), &title, &mini, &last, &id);
     crate::over::rows::memo(card.clone(), shows, || {
         let open = key.clone();
         col()
@@ -104,7 +108,7 @@ pub fn work_card(s: &App, w: &Work, compact: bool, k: &Kit) -> El {
             .padding(12.0)
             .radius(10.0)
             .fill(k.c.surface_base)
-            .border(1.0, if phase == CHECK { k.c.warning.icon.alpha(0.35) } else { ui::edge() })
+            .border(1.0, if yours { k.c.warning.icon.alpha(0.35) } else { ui::edge() })
             .hover(k.c.surface_raised_hover)
             .on_press(move |s: &mut App| go(s, Screen::Work(open.clone())))
             .child(ui::fitted(&fit, &title, width, BODY_MED.lh(19.0), strong(k), 2, k))
@@ -114,7 +118,7 @@ pub fn work_card(s: &App, w: &Work, compact: bool, k: &Kit) -> El {
                     .w_full()
                     .gap(6.0)
                     .items_center()
-                    .child(text(who.clone()).font(k.text(if phase == CHECK { META_MED } else { META })).color(if phase == CHECK { ui::needs_color(k) } else { weak(k) }).truncate().shrink())
+                    .child(text(who.clone()).font(k.text(if yours { META_MED } else { META })).color(if yours { ui::needs_color(k) } else { weak(k) }).truncate().shrink())
                     .child(ui::spacer())
                     .child(text(last.clone()).font(k.text(META)).color(weak(k)))
                     .child(ui::id_label(&id, k)),
@@ -122,11 +126,11 @@ pub fn work_card(s: &App, w: &Work, compact: bool, k: &Kit) -> El {
     })
 }
 
-fn lane(s: &App, key: &str, title: &str, items: &[&Work], compact: bool, k: &Kit) -> (Vec<El>, Option<El>) {
+fn lane(s: &App, key: &str, title: &str, items: &[&Work], k: &Kit) -> (Vec<El>, Option<El>) {
     let lane = format!("{key}/{title}");
     let open = s.ov.open_lanes.contains(&lane);
     let f = fold(items, open);
-    let cards = f.shown.iter().map(|w| work_card(s, w, compact, k)).collect();
+    let cards = f.shown.iter().map(|w| work_card(s, w, k)).collect();
     (cards, f.foldable.then(|| lane_more(lane, open, f.hidden, k)))
 }
 
@@ -156,50 +160,189 @@ fn rows_note(s: &App, key: &str, k: &Kit) -> Option<El> {
     Some(row().w_full().gap(6.0).items_center().child(rune::icon(&icons::INFO, k.text_size(13.0)).color(color)).child(text(rows.note().to_string()).font(k.text(META)).color(color).wrap()))
 }
 
-fn group(s: &App, key: &str, title: &str, items: &[&Work], empty: &str, k: &Kit) -> El {
-    let mut c = col().w_full().gap(8.0).child(ui::section_head(title, Some(items.len()), None, k));
-    if items.is_empty() {
-        c = c.child(text(empty.to_string()).font(k.text(META)).color(weak(k)));
-    }
-    let (cards, more) = lane(s, key, title, items, true, k);
-    c.children(cards).children(more)
+fn project_needs<'a>(s: &'a App, key: &str) -> Vec<&'a crate::over::Need> {
+    s.ov.needs.iter().filter(|n| n.project_key == key && matches!(n.target, crate::over::Target::Session(_))).collect()
 }
 
-fn crew_panel(s: &App, lead: Option<&str>, k: &Kit) -> El {
-    let crew = lead.map(|l| s.ov.d.crew(l)).unwrap_or_default();
-    let mut c = col().w_full().gap(6.0).child(ui::section_head("Crew", Some(crew.len()), Some(ui::section_note("started by the lead", k)), k));
-    if crew.is_empty() {
-        c = c.child(text("The lead has no workers running today.".to_string()).font(k.text(META)).color(weak(k)));
+fn need_card(n: &crate::over::Need, k: &Kit) -> El {
+    let t = n.target.clone();
+    col()
+        .key(format!("project-need-{}", crate::over::rows::target_id(&n.target)))
+        .w_full()
+        .gap(3.0)
+        .padding(12.0)
+        .radius(10.0)
+        .fill(k.c.surface_base)
+        .border(1.0, k.c.warning.icon.alpha(0.35))
+        .hover(k.c.surface_raised_hover)
+        .on_press(move |s: &mut App, tx: &mut Tx| crate::over::open_need(s, &t, tx))
+        .child(text(ui::short_title(&crate::over::preview(&n.title), 90)).font(k.text(BODY_MED)).color(strong(k)).max_lines(2).wrap())
+        .child(row().w_full().gap(6.0).items_center().child(text(n.wanted()).font(k.text(META_MED)).color(ui::needs_color(k))).child(ui::spacer()).child(text(n.who.clone()).font(k.text(META)).color(weak(k)).truncate().shrink()))
+}
+
+fn line_row(key: String, title: &str, meta: El, color: rune::Color, k: &Kit) -> El {
+    row()
+        .key(key)
+        .w_full()
+        .gap(8.0)
+        .items_center()
+        .px(8.0)
+        .py(6.0)
+        .radius(8.0)
+        .hover(k.c.surface_raised_hover)
+        .child(text(title.to_string()).font(k.text(META_MED)).color(color).truncate().grow(1.0).min_w(0.0))
+        .child(meta)
+}
+
+fn work_line(w: &Work, word: String, warn: bool, k: &Kit) -> El {
+    let open = w.key();
+    let meta = row().gap(6.0).items_center().child(text(word).font(k.text(if warn { META_MED } else { META })).color(if warn { ui::needs_color(k) } else { weak(k) })).child(ui::id_label(&short_id(&w.id), k));
+    line_row(format!("line-{}-{}", w.ledger_key(), w.id), &plain(&w.text), meta, strong(k), k).on_press(move |s: &mut App| go(s, Screen::Work(open.clone())))
+}
+
+fn more_line(key: &str, label: String, k: &Kit) -> El {
+    let id = key.to_string();
+    row()
+        .key(format!("panel-board-{label}"))
+        .w_full()
+        .gap(6.0)
+        .items_center()
+        .px(8.0)
+        .py(5.0)
+        .radius(8.0)
+        .hover(k.c.surface_raised_hover)
+        .on_press(move |s: &mut App| crate::over::nav::set_board(s, &id, true))
+        .child(text(label).font(k.text(META_MED)).color(weak(k)))
+        .child(rune::icon(&icons::CHEVRON_RIGHT, k.text_size(12.0)).color(weak(k)))
+}
+
+const PANEL_ROWS: usize = 5;
+
+fn needs_you(s: &App, key: &str, items: &[&Work], k: &Kit) -> El {
+    let needs = project_needs(s, key);
+    let mut c = col().w_full().gap(2.0).child(ui::section_head("Needs you", Some(needs.len() + items.len()), None, k).pb(4.0));
+    if needs.is_empty() && items.is_empty() {
+        return c.child(text("Nothing waits on you here.".to_string()).font(k.text(META)).color(weak(k)).px(8.0));
     }
-    for (i, x) in crew.iter().take(5).enumerate() {
-        let id = x.id.clone();
-        let end = turn_end(x, !s.ov.d.asks(&x.id).iter().all(|a| a.answer.is_some()) || feed::derive::sessions::listed_need(x, &s.ov.needs));
-        let status = if live(x, &s.ov.needs) { rune_kit::Spinner::new().size(k.text_size(11.0)).build(k) } else { rune::icon(&icons::CIRCLE_CHECK, k.text_size(12.0)).color(weak(k)) };
-        c = c.child(
-            row()
-                .key(format!("crew-{i}"))
-                .w_full()
-                .gap(10.0)
-                .items_start()
-                .px(8.0)
-                .py(7.0)
-                .radius(8.0)
-                .hover(k.c.surface_raised_hover)
-                .on_press(move |s: &mut App| crate::over::open_session(s, &id))
-                .child(row().pt(3.0).child(status))
-                .child(
-                    col()
-                        .grow(1.0)
-                        .shrink()
-                        .min_w(0.0)
-                        .gap(2.0)
-                        .child(row().gap(6.0).items_center().child(text(ui::short_title(&s.ov.d.title(x), 30)).font(k.text(META_MED)).color(strong(k)).truncate().shrink()).child(ui::spacer()).child(text(s.ov.d.ago(&x.last_active)).font(k.text(META)).color(weak(k))))
-                        .child(text(end.label.clone()).font(k.text(META_MED)).color(if end.needs_you { ui::needs_color(k) } else { base(k) }))
-                        .children(Some(if end.headline.is_empty() { s.ov.d.gist(x) } else { crate::over::preview(&end.headline) }).filter(|t| !t.is_empty() && *t != end.label).map(|t| text(t).font(k.text(META)).color(weak(k)).max_lines(3).wrap())),
-                ),
-        );
+    for n in &needs {
+        let t = n.target.clone();
+        let meta = text(n.wanted()).font(k.text(META_MED)).color(ui::needs_color(k));
+        c = c.child(line_row(format!("project-need-{}", crate::over::rows::target_id(&n.target)), &ui::short_title(&crate::over::preview(&n.title), 90), meta, strong(k), k).on_press(move |s: &mut App, tx: &mut Tx| crate::over::open_need(s, &t, tx)));
+    }
+    let room = PANEL_ROWS.saturating_sub(needs.len()).max(1);
+    for w in items.iter().take(room) {
+        c = c.child(work_line(w, "Check".into(), true, k));
+    }
+    if items.len() > room {
+        c = c.child(more_line(key, format!("{} more to check", items.len() - room), k));
     }
     c
+}
+
+fn held_list(s: &App, key: &str, lead: Option<&str>, name: &str, k: &Kit) -> Option<El> {
+    let held = s.ov.d.held_by(lead?);
+    if held.is_empty() {
+        return None;
+    }
+    let mut c = col().w_full().gap(2.0).child(ui::section_head(&format!("{name} holds"), Some(held.len()), None, k).pb(4.0));
+    let fold = format!("{key}/held");
+    let open = s.ov.open_lanes.contains(&fold);
+    for w in held.iter().take(if open { held.len() } else { PANEL_ROWS }) {
+        c = c.child(work_line(w, ui::mini_shown(w).1, false, k));
+    }
+    if held.len() > PANEL_ROWS {
+        c = c.child(fold_line("held-more", fold, open, if open { "Show fewer".into() } else { format!("{} more", held.len() - PANEL_ROWS) }, k));
+    }
+    Some(c)
+}
+
+fn fold_line(id: &str, fold: String, open: bool, label: String, k: &Kit) -> El {
+    row()
+        .key(id.to_string())
+        .w_full()
+        .gap(6.0)
+        .items_center()
+        .px(8.0)
+        .py(5.0)
+        .radius(8.0)
+        .hover(k.c.surface_raised_hover)
+        .on_press(move |s: &mut App| {
+            if !s.ov.open_lanes.remove(&fold) {
+                s.ov.open_lanes.insert(fold.clone());
+            }
+        })
+        .child(rune::icon(if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, k.text_size(12.0)).color(weak(k)))
+        .child(text(label).font(k.text(META_MED)).color(weak(k)))
+}
+
+fn crew_line(s: &App, x: &feed::catalog::Session, k: &Kit) -> El {
+    let id = x.id.clone();
+    let end = turn_end(x, !s.ov.d.asks(&x.id).iter().all(|a| a.answer.is_some()) || feed::derive::sessions::listed_need(x, &s.ov.needs));
+    let status = if live(x, &s.ov.needs) { rune_kit::Spinner::new().size(k.text_size(11.0)).build(k) } else { rune::icon(&icons::CIRCLE_CHECK, k.text_size(12.0)).color(weak(k)) };
+    row()
+        .key(format!("crew-{}", x.id))
+        .w_full()
+        .gap(8.0)
+        .items_center()
+        .px(8.0)
+        .py(6.0)
+        .radius(8.0)
+        .hover(k.c.surface_raised_hover)
+        .on_press(move |s: &mut App| crate::over::open_session(s, &id))
+        .child(status)
+        .child(text(ui::short_title(&s.ov.d.title(x), 30)).font(k.text(META_MED)).color(strong(k)).truncate().shrink().min_w(0.0))
+        .child(text(end.label.clone()).font(k.text(META)).color(if end.needs_you { ui::needs_color(k) } else { weak(k) }).truncate().grow(1.0).min_w(0.0))
+        .child(text(s.ov.d.ago(&x.last_active)).font(k.text(META)).color(weak(k)))
+}
+
+fn crew_panel(s: &App, key: &str, lead: Option<&str>, k: &Kit) -> El {
+    let (active, done) = lead.map(|l| s.ov.d.crew_fold(l, &s.ov.needs)).unwrap_or_default();
+    let mut c = col().w_full().gap(2.0).child(ui::section_head("Crew", Some(active.len() + done.len()), None, k).pb(4.0));
+    if active.is_empty() && done.is_empty() {
+        return c.child(text("The lead has no workers running today.".to_string()).font(k.text(META)).color(weak(k)).px(8.0));
+    }
+    for x in &active {
+        c = c.child(crew_line(s, x, k));
+    }
+    if done.is_empty() {
+        return c;
+    }
+    let fold = format!("{key}/crew-done");
+    let open = s.ov.open_lanes.contains(&fold);
+    c = c.child(fold_line("crew-done", fold, open, format!("{} done", done.len()), k));
+    if open {
+        for x in &done {
+            c = c.child(crew_line(s, x, k));
+        }
+    }
+    c
+}
+
+fn counts_line(s: &App, key: &str, k: &Kit) -> El {
+    let n = s.ov.d.counts(key);
+    let left = projects_left(s, key);
+    let parts = [(n.in_review, "in review"), (n.in_build, "in build"), (left, "worktrees left behind")];
+    let words: Vec<String> = parts.iter().filter(|(c, _)| *c > 0).map(|(c, w)| format!("{c} {w}")).collect();
+    let label = if words.is_empty() { "Open the Board".to_string() } else { words.join(" · ") };
+    let id = key.to_string();
+    row()
+        .key("panel-counts")
+        .w_full()
+        .gap(6.0)
+        .items_center()
+        .px(8.0)
+        .py(7.0)
+        .radius(8.0)
+        .fill(k.c.surface_base)
+        .border(1.0, ui::edge())
+        .hover(k.c.surface_raised_hover)
+        .on_press(move |s: &mut App| crate::over::nav::set_board(s, &id, true))
+        .child(text(label).font(k.text(META_MED)).color(base(k)).wrap().grow(1.0).min_w(0.0))
+        .child(rune::icon(&icons::CHEVRON_RIGHT, k.text_size(12.0)).color(weak(k)))
+}
+
+fn projects_left(s: &App, key: &str) -> usize {
+    feed::projects::settled_rows(&s.ov.d.sessions, crate::over::worktrees::archived(s, key), key).len()
 }
 
 fn waiting_line(s: &App, lead: &str, k: &Kit) -> El {
@@ -241,18 +384,15 @@ pub fn lead(s: &App, cx: &mut Cx<App>, key: &str, _layer: &mut Vec<El>, main_kit
         .child(
             col()
                 .w_full()
-                .gap(22.0)
-                .px(14.0)
+                .gap(18.0)
+                .px(10.0)
                 .pt(14.0)
                 .pb(24.0)
-                .child(crew_panel(s, p.lead.as_deref(), &k))
-                .children(crate::over::projects::worktrees(s, key, &k))
                 .children(rows_note(s, key, &k))
-                .child(group(s, key, LANES[0], &cols[0], "Nothing waits on you here.", &k))
-                .child(group(s, key, LANES[1], &cols[1], "Nothing is being built.", &k))
-                .child(group(s, key, LANES[2], &cols[2], "The queue is empty.", &k))
-                .child(crate::over::earlier::section(s, key, &k))
-                .children(crate::over::earlier::folders(s, key, &k)),
+                .child(needs_you(s, key, &cols[0], &k))
+                .children(held_list(s, key, p.lead.as_deref(), &p.lead_name, &k))
+                .child(crew_panel(s, key, p.lead.as_deref(), &k))
+                .child(counts_line(s, key, &k)),
         );
     let main = match &p.lead {
         Some(lead) => {
@@ -267,7 +407,7 @@ pub fn lead(s: &App, cx: &mut Cx<App>, key: &str, _layer: &mut Vec<El>, main_kit
                 .child(col().gap(1.0).child(text(format!("{}, the lead", p.lead_name)).font(k.text(BODY_MED)).color(strong(&k))).child(text(s.ov.d.session(lead).map(|x| s.ov.d.gist(x)).unwrap_or_default()).font(k.text(META)).color(weak(&k)).truncate().max_w(620.0)))
                 .child(ui::spacer())
                 .children(crate::ui::ready::link(s, key, &k))
-                .child(Button::new("Workers").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).icon(&icons::BULLET_LIST).on_press_tx(|s: &mut App, tx: &mut Tx| crate::over::open_jump(s, tx)).build(&k));
+                .child(Button::new("Workers").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).icon(&icons::BULLET_LIST).on_press(|s: &mut App, tx: &mut Tx| crate::over::open_jump(s, tx)).build(&k));
             crate::ui::attach::drop_target(col()
                 .w_full()
                 .h_full()
@@ -275,13 +415,15 @@ pub fn lead(s: &App, cx: &mut Cx<App>, key: &str, _layer: &mut Vec<El>, main_kit
                 .child(head)
                 .children(crate::over::decisions::brief_note(s, key, &k).map(|n| row().w_full().px(28.0).py(8.0).border_sides([0.0, 0.0, 1.0, 0.0], ui::rule(&k)).child(n)))
                 .child(lead_chat(s, lead, main_kit))
+                .children(crew_asks(s, key, main_kit))
+                .children(crate::session(s, feed::composer::current(&s.rekeyed, lead)).filter(|x| !x.archived).and_then(|x| crate::ui::session::waiting_part(s, x, main_kit)))
                 .child(waiting_line(s, lead, &k))
                 .child(composer(s, &format!("Tell {}…", p.lead_name), lead, &k, main_kit)))
         }
         None => {
             let pk = key.to_string();
             let label = if p.lead_pending.is_some() { "Change Lead…" } else { "Set Lead…" };
-            let start = Button::new(label).variant(if p.lead_pending.is_some() { ButtonVariant::Ghost } else { ButtonVariant::Contrast }).control_size(ControlSize::Small).on_press_tx(move |s: &mut App, tx: &mut Tx| crate::over::projects::set_lead(s, &pk, tx)).build(&k).key("set-lead");
+            let start = Button::new(label).variant(if p.lead_pending.is_some() { ButtonVariant::Ghost } else { ButtonVariant::Contrast }).control_size(ControlSize::Small).on_press(move |s: &mut App, tx: &mut Tx| crate::over::projects::set_lead(s, &pk, tx)).build(&k).key("set-lead");
             match &p.lead_pending {
                 Some((surface, note)) => col()
                     .w_full()
@@ -344,8 +486,10 @@ pub fn board(s: &App, cx: &mut Cx<App>, key: &str, _layer: &mut Vec<El>, main_ki
     let counts: Vec<String> = HAPPENED.iter().map(|h| format!("{} {}", count(&lines, *h), h.word())).collect();
     let summary = format!("{}, {}", counts.join(" · "), crate::over::now::since_note(s, looked).to_lowercase());
     let mut board = row().w_full().gap(12.0).items_start();
+    let needs = project_needs(s, key);
     for (i, title) in LANES.iter().enumerate() {
         let items = &cols[i];
+        let asked: &[&crate::over::Need] = if i == 0 { &needs } else { &[] };
         let mut c = col().grow(1.0).w(1.0).min_w(0.0).gap(8.0).child(
             row()
                 .w_full()
@@ -353,11 +497,11 @@ pub fn board(s: &App, cx: &mut Cx<App>, key: &str, _layer: &mut Vec<El>, main_ki
                 .items_center()
                 .pb(2.0)
                 .child(text(title.to_string()).font(k.text(META_MED)).color(if i == 0 { k.c.warning.icon } else { base(&k) }))
-                .child(Badge::new(items.len().to_string()).variant(BadgeVariant::Subtle).build(&k)),
+                .child(Badge::new((asked.len() + items.len()).to_string()).variant(BadgeVariant::Subtle).build(&k)),
         );
-        let (cards, more) = lane(s, key, title, items, false, &k);
-        c = c.children(cards).children(more);
-        if items.is_empty() {
+        let (cards, more) = lane(s, key, title, items, &k);
+        c = c.children(asked.iter().map(|n| need_card(n, &k))).children(cards).children(more);
+        if items.is_empty() && asked.is_empty() {
             c = c.child(text("Empty".to_string()).font(k.text(META)).color(weak(&k)).pl(4.0));
         }
         board = board.child(c);
@@ -429,6 +573,13 @@ fn pending_composer(s: &App, key: &str, lead: &str, k: &Kit) -> El {
         )
 }
 
+fn crew_asks(s: &App, key: &str, k: &Kit) -> Option<El> {
+    let cards: Vec<El> = crate::over::crew_asks(s, key).into_iter().map(|d| crate::over::decisions::ask_card(s, d, k)).collect();
+    (!cards.is_empty()).then(|| col().key("crew-asks").w_full().max_h(CREW_ASKS_MAX).shrink().scroll(ScrollSpec { stick_bottom: false }).children(cards))
+}
+
+const CREW_ASKS_MAX: f32 = 420.0;
+
 fn lead_chat(s: &App, lead: &str, main_kit: &Kit) -> El {
     let lead = feed::composer::current(&s.rekeyed, lead);
     if s.panes.get(lead).is_some_and(|p| !p.blocks.is_empty()) {
@@ -490,7 +641,7 @@ fn composer(s: &App, placeholder: &str, lead: &str, k: &Kit, main_kit: &Kit) -> 
     };
     let lead_session = crate::session(s, lead);
     let controls = controls
-        .child(IconButton::new(&icons::ARROW_UP).variant(IconButtonVariant::Submit).label("Send").on_press_tx(move |s: &mut App, tx: &mut Tx| crate::ui::complete::submit(s, &to2, tx)).build(k));
+        .child(IconButton::new(&icons::ARROW_UP).variant(IconButtonVariant::Submit).label("Send").on_press(move |s: &mut App, tx: &mut Tx| crate::ui::complete::submit(s, &to2, tx)).build(k));
     col()
         .w_full()
         .max_w(780.0)

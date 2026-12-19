@@ -22,6 +22,12 @@ import (
 	"github.com/zm2231/agenthail/internal/surface"
 )
 
+func (d *Daemon) hearingLead(spec registry.CoordinatorSpec) bool {
+	service := d.coordinator()
+	lead, ok := service.HearingLead(spec.ProjectID)
+	return ok && lead.HostID == spec.HostID && lead.Name == spec.Name && service.LeadSession(lead) != ""
+}
+
 func (d *Daemon) coordinator() coordinator.Service {
 	return coordinator.Service{Registry: d.Registry, Adapters: d.adapters(), Dispatcher: d.dispatcher(), ClaudeRoot: func(previous string) (string, error) {
 		pick, err := d.placeClaudeSession("", previous)

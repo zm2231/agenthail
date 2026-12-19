@@ -100,7 +100,7 @@ fn a_project_change_rebuilds_only_its_sidebar_project_row() {
     settle(&mut rt);
     shown(&rt, "p-p1");
     assert_eq!(rebuilt(&mut rt, "p-", |_| {}), Vec::<String>::new(), "nothing changed");
-    let need = |s: &App| Need { kind: NeedKind::Question, group: Group::Waiting, project: "Alpha".into(), project_key: "p1".into(), title: "Which way?".into(), who: "a".into(), at: s.ov.d.sessions[0].last_active.clone(), target: Target::Session("a".into()), label: None };
+    let need = |s: &App| Need { kind: NeedKind::Question, group: Group::Waiting, project: "Alpha".into(), project_key: "p1".into(), title: "Which way?".into(), who: "a".into(), at: s.ov.d.sessions[0].last_active.clone(), target: Target::Session("a".into()), host: String::new(), label: None, questions: 0 };
     assert_eq!(rebuilt(&mut rt, "p-", |s| s.ov.needs = vec![need(s)]), ["p-p1"], "its waiting count");
     assert_eq!(rebuilt(&mut rt, "p-", |s| s.ov.d.projects[0].name = "Renamed".into()), ["p-p1"], "its name");
     assert_eq!(rebuilt(&mut rt, "p-", |s| s.ov.d.projects[0].last_active = "2026-01-01T00:00:00Z".into()), ["p-p1"], "its age");
@@ -147,7 +147,7 @@ fn now_with(rt: &mut Runtime<App>) {
             }
         }
         s.ov.hands_on = vec!["a".into(), "b".into()];
-        let need = |id: &str, title: &str| Need { kind: NeedKind::Question, group: Group::Waiting, project: "Alpha".into(), project_key: "p1".into(), title: title.into(), who: id.into(), at: "2026-11-27T08:50:00Z".into(), target: Target::Session(id.into()), label: None };
+        let need = |id: &str, title: &str| Need { kind: NeedKind::Question, group: Group::Waiting, project: "Alpha".into(), project_key: "p1".into(), title: title.into(), who: id.into(), at: "2026-11-27T08:50:00Z".into(), target: Target::Session(id.into()), host: String::new(), label: None, questions: 0 };
         s.ov.needs = vec![need("a", "First question"), need("f", "Second question"), need("c", "Third question")];
     });
     settle(rt);
@@ -266,13 +266,6 @@ fn a_work_change_rebuilds_only_its_board_card() {
     assert_eq!(rebuilt(&mut rt, "w-", |_| {}), Vec::<String>::new(), "nothing changed");
     assert_eq!(rebuilt(&mut rt, "w-", |s| work(s, "W2").text = "Check the import again".into()), [card(&rt, "W2")], "its text");
     assert_eq!(rebuilt(&mut rt, "w-", |s| work(s, "W1").phase = "review".into()), [card(&rt, "W1")], "its step");
-    let lead = rebuilt(&mut rt, "w-", |s| {
-        let id = s.ov.d.work.values().find(|w| w.id == "W1").unwrap().id.clone();
-        let wide = s.ov.widths.get(&format!("card-{id}-false")).copied().unwrap();
-        s.ov.widths.insert(format!("card-{id}-true"), wide);
-        s.ov.boards.insert("p1".into(), false);
-    });
-    assert!(lead.contains(&card(&rt, "W1")), "the lead view's compact cards build their own: {lead:?}");
 }
 
 fn asking(id: &str, minute: u64) -> Session {

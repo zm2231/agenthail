@@ -6,6 +6,10 @@ import (
 	"strconv"
 )
 
+func Cwd(pid int) (string, error) {
+	return os.Readlink(filepath.Join("/proc", strconv.Itoa(pid), "cwd"))
+}
+
 func OpenFiles(pid int) ([]string, error) {
 	dir := filepath.Join("/proc", strconv.Itoa(pid), "fd")
 	entries, err := os.ReadDir(dir)

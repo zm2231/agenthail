@@ -87,6 +87,8 @@ func TestEveryWorkActionFromAnotherHostIsRecordedByTheLedgersOwner(t *testing.T)
 		}},
 		{"local-a", ledger.WorkRequest{Action: ledger.WorkUnpark}, func(i ledger.WorkItem) bool { return i.State == ledger.WorkOpen }},
 		{"local-a", ledger.WorkRequest{Action: ledger.WorkClaim}, func(i ledger.WorkItem) bool { return i.State == ledger.WorkInProgress }},
+		{"local-a", ledger.WorkRequest{Action: ledger.WorkScope, Scope: &ledger.ScopeWrite{Sections: map[string]string{"problem": "the flag is read twice", "current-behavior": "two reads",
+			"before-after": "two reads, then one", "preserve": "the flag's value", "examples": "start with the flag set: one read"}}}, func(i ledger.WorkItem) bool { return len(i.ScopeMissing) == 0 }},
 		{"local-a", ledger.WorkRequest{Action: ledger.WorkProof, Proof: &ledger.ProofWrite{Op: ledger.ProofAdd, OperationID: "proof-1", Step: ledger.ProofStep{Title: "Read the flag", Expected: "one read", Observed: "one read", Outcome: ledger.ProofPass}}}, func(i ledger.WorkItem) bool { return len(i.Proof) == 1 }},
 		{"local-a", ledger.WorkRequest{Action: ledger.WorkSubmit}, func(i ledger.WorkItem) bool { return i.State == ledger.WorkInReview }},
 		{"lead", ledger.WorkRequest{Action: ledger.WorkReject, Reason: "needs the test"}, func(i ledger.WorkItem) bool { return i.State == ledger.WorkInProgress }},
@@ -286,5 +288,45 @@ func TestFoundWorkOnTheLedgersOwnerStaysWithTheLeadOnAnotherHostEvenWhileItsTurn
 	batch, ok := batchOn(freshDecisions(t, owner.daemon))
 	if !ok || len(batch.Reviews) != 1 || batch.Reviews[0].Holder != macWorker || batch.Reviews[0].Brief == nil || batch.Reviews[0].Brief.By != macWorker {
 		t.Fatalf("the person's review of work written on the Mac names its writer as %+v", batch.Reviews)
+	}
+}
+
+func TestALeadOnAnotherHostThatHoldsItsOwnWorkOnTheLedgersOwnerIsToldToStartAReviewer(t *testing.T) {
+	mac, owner := ownedLedgerOnTwoHosts(t, release("v0.2.170"), release("v0.2.170"))
+	if _, err := owner.reg.ClearCoordinator("repo:github.com/example/widget", "fixture", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	mac.serve(t, nil)
+	owner.start(t, testRoots(mac.server))
+	macRecord := owner.pair(t, mac, "mac")
+	testkit.Eventually(t, "the owner mirrors the Mac", 10*time.Second, func() bool {
+		return len(sessionsOf(owner.snapshot(t), macRecord.ID)) == 2
+	})
+	caller, err := mac.reg.Session("lead")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lead := mcpSession(t, mcpServer(t, mac.daemon), issueMCPToken(t, mac.daemon, *caller))
+	work := func(request map[string]any) map[string]any {
+		t.Helper()
+		out, refused := callMCP(t, lead, "agenthail_ledger_write", map[string]any{"op": "work", "clientRequestId": fmt.Sprint(request["action"], request["itemId"]), "request": request})
+		if refused {
+			t.Fatalf("%v: %v", request, out)
+		}
+		return out
+	}
+	item := work(map[string]any{"action": "add", "text": "pick the import window"})["item"].(map[string]any)["id"].(string)
+	work(map[string]any{"action": "claim", "itemId": item})
+	work(map[string]any{"action": "submit", "itemId": item})
+	macLead := hosts.Qualify(macRecord.ID, "lead")
+	testkit.Eventually(t, "the owner holds the lead's item for the lead", 10*time.Second, func() bool {
+		page := freshDecisions(t, owner.daemon)
+		return slices.ContainsFunc(page.LeadHandling, func(held leadHandledItem) bool { return held.WorkItem == item && held.HeldBy == macLead })
+	})
+
+	owner.daemon.sweepReviewPushes(t.Context())
+	key := fmt.Sprintf("review-self:%s:%s:%d", widgetKey, item, ownersItem(t, owner, item).InReviewSince().UnixMilli())
+	if told, err := owner.reg.DeliveryKeyUsed(key); err != nil || !told {
+		t.Fatalf("the lead on the Mac was not told to start a reviewer for its own item: told=%v err=%v", told, err)
 	}
 }

@@ -63,8 +63,8 @@ pub(crate) fn take(s: &mut App, id: String, asked: u64, result: Result<feed::que
             s.queue.insert(id.clone(), read.rows);
             super::complete::queue_read(s, &id, asked, whole);
         }
-        Err(error) => {
-            s.queue_note.insert(id, format!("{READ_FAILED}: {error}"));
+        Err(_) => {
+            s.queue_note.insert(id, format!("{READ_FAILED}."));
         }
     }
 }
@@ -232,14 +232,14 @@ fn row_el(s: &App, x: &Session, item: &Queued, k: &Kit) -> El {
             .build(k)
             .key(format!("queue-edit-{}-{}", item.host, item.id)),
     );
-    let message = item.message.clone();
+    let message = item.words().to_string();
     actions = actions.child(
         IconButton::new(&icons::COPY)
             .variant(IconButtonVariant::GhostMuted)
             .control_size(ControlSize::Small)
             .label("Copy text")
             .help("Copy text")
-            .on_press_tx(move |_: &mut App, tx: &mut Tx| tx.copy(message.clone()))
+            .on_press(move |_: &mut App, tx: &mut Tx| tx.copy(message.clone()))
             .build(k)
             .key(format!("queue-copy-{}-{}", item.host, item.id)),
     );

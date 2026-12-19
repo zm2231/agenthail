@@ -1,5 +1,5 @@
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
-use feed::handoffs::{GOAL_COMPLETED, Handoffs, Relay, RelayEdit, TURN_FINISHED};
+use feed::handoffs::{GOAL_COMPLETED, Handoffs, Relay, RelayEdit, TURN_FINISHED, WORDS, rule_choices, rule_of, rule_pattern};
 use rune::{El, TextEdit, col, row, text};
 use time::OffsetDateTime;
 
@@ -8,9 +8,11 @@ use super::super::{Prefs, Section, busy, saving};
 use super::{Field, Who, change, draft, edited, field, matches, note, remove, small, status};
 use crate::theme::{self, BODY, META, attention, muted};
 
+const NO_WORDS: &str = "Say which words to look for.";
+
 fn add(s: &mut Prefs) {
     let d = draft(s);
-    if let Some(p) = d.problem() {
+    if let Some(p) = d.problem().or(words_missing(&s.handoffs.relay_rule, &s.handoffs.relay_pattern)) {
         return note(s, Section::Relays, Some(p));
     }
     if !busy(s) {
@@ -20,10 +22,17 @@ fn add(s: &mut Prefs) {
 
 fn start_edit(s: &mut Prefs, r: &Relay) {
     let e = r.edit();
+    let (rule, words) = rule_of(&e.pattern);
     let f = &mut s.handoffs;
     f.editing = Some(r.clone());
-    f.edit_to = TextEdit::new(&e.to);
-    f.edit_pattern = TextEdit::new(&e.pattern);
+    let shown = feed::delivery::who(&e.to);
+    f.chosen.remove(&Who::EditTo);
+    if shown != e.to {
+        f.chosen.insert(Who::EditTo, (shown.clone(), e.to.clone()));
+    }
+    f.edit_to = TextEdit::new(&shown);
+    f.edit_pattern = TextEdit::new(&words);
+    f.edit_rule = rule.into();
     f.edit_handoff = e.handoff;
     f.edit_once = e.once;
     super::forget(s);
@@ -32,19 +41,25 @@ fn start_edit(s: &mut Prefs, r: &Relay) {
 
 fn stop_edit(s: &mut Prefs) {
     s.handoffs.editing = None;
+    s.handoffs.chosen.remove(&Who::EditTo);
     super::forget(s);
     edited(s, Section::RelayRows);
 }
 
+fn words_missing(rule: &str, words: &TextEdit) -> Option<&'static str> {
+    (rule == WORDS && words.text.trim().is_empty()).then_some(NO_WORDS)
+}
+
 fn edit_draft(s: &Prefs) -> RelayEdit {
     let f = &s.handoffs;
-    RelayEdit { to: f.edit_to.text.clone(), pattern: f.edit_pattern.text.clone(), handoff: f.edit_handoff.clone(), once: f.edit_once }
+    let kept = f.editing.as_ref().map_or(".*", |r| r.pattern.as_str());
+    RelayEdit { to: super::sent(s, Who::EditTo), pattern: rule_pattern(&f.edit_rule, &f.edit_pattern.text, kept), handoff: f.edit_handoff.clone(), once: f.edit_once }
 }
 
 fn save_edit(s: &mut Prefs) {
     let Some(was) = s.handoffs.editing.clone() else { return stop_edit(s) };
     let e = edit_draft(s);
-    if let Some(p) = e.problem(&was.from) {
+    if let Some(p) = e.problem(&was.from).or(words_missing(&s.handoffs.edit_rule, &s.handoffs.edit_pattern)) {
         return note(s, Section::RelayRows, Some(p));
     }
     let Some(body) = e.body(&was) else { return stop_edit(s) };
@@ -68,7 +83,15 @@ fn editor(s: &Prefs, off: bool, layer: &mut Vec<El>, k: &Kit) -> Vec<El> {
     let mut rows = vec![line("Hand off to", None, field(Field { key: "relay-edit-to", section: Section::RelayRows, label: "Hand off to", hint: "Find a session or @alias", who: Some(Who::EditTo), pick: |s| &mut s.handoffs.edit_to, submit: save_edit }, &f.edit_to, off, k), k)];
     rows.extend(matches(s, Who::EditTo, off, k));
     rows.push(line("Hand off when", None, when, k));
-    rows.push(line("Finishes with text matching", Some("A regular expression; .* matches every reply".into()), field(Field { key: "relay-edit-pattern", section: Section::RelayRows, label: "Finishes with text matching", hint: ".*", who: None, pick: |s| &mut s.handoffs.edit_pattern, submit: save_edit }, &f.edit_pattern, off, k), k));
+    let kept = f.editing.as_ref().map_or("", |r| r.pattern.as_str());
+    let which = parts::select(s, parts::Picker { key: "settings-relay-edit-rule", label: "Which replies", disabled: off }, rule_choices(kept), &f.edit_rule, layer, |s, value| {
+        s.handoffs.edit_rule = value;
+        edited(s, Section::RelayRows);
+    }, k);
+    rows.push(line("Which replies", None, which, k));
+    if f.edit_rule == WORDS {
+        rows.push(line("Words to look for", None, field(Field { key: "relay-edit-pattern", section: Section::RelayRows, label: "Words to look for", hint: "done", who: None, pick: |s| &mut s.handoffs.edit_pattern, submit: save_edit }, &f.edit_pattern, off, k), k));
+    }
     rows.push(line("Run this handoff once", None, parts::switch("relay-edit-once", "Run this handoff once", once, off, move |s| {
         s.handoffs.edit_once = !once;
         edited(s, Section::RelayRows);
@@ -94,13 +117,13 @@ fn relay(s: &Prefs, r: &Relay, now: OffsetDateTime, off: bool, k: &Kit) -> El {
         .grow(1.0)
         .min_w(0.0)
         .child(text(r.route()).font(k.text(BODY)).color(theme::text()).wrap())
-        .child(text(r.pattern.clone()).font(k.text(META)).color(muted()).wrap())
+        .child(text(r.rule()).font(k.text(META)).color(muted()).wrap())
         .child(text(r.state(now)).font(k.text(META)).color(muted()).wrap());
     if r.paused && r.active {
         words = words.child(text("Replies said while it's paused won't hand off.".to_string()).font(k.text(META)).color(muted()).wrap());
     }
     if let Some(problem) = r.problem() {
-        words = words.child(text(problem.to_string()).font(k.text(META)).color(attention()).wrap());
+        words = words.child(text(problem).font(k.text(META)).color(attention()).wrap());
     }
     let id = r.id;
     let mut buttons = row().gap(6.0).items_center();
@@ -148,7 +171,14 @@ pub fn section(s: &Prefs, h: &Handoffs, off: bool, layer: &mut Vec<El>, k: &Kit)
     rows.push(line("When", Some("The session whose replies hand off".into()), field(Field { key: "relay-from", section: Section::Relays, label: "When", hint: "Find a session or @alias", who: Some(Who::From), pick: |s| &mut s.handoffs.relay_from, submit: add }, &f.relay_from, off, k), k));
     rows.extend(matches(s, Who::From, off, k));
     rows.push(line("Hand off when", None, when, k));
-    rows.push(line("Finishes with text matching", Some("A regular expression; .* matches every reply".into()), field(Field { key: "relay-pattern", section: Section::Relays, label: "Finishes with text matching", hint: ".*", who: None, pick: |s| &mut s.handoffs.relay_pattern, submit: add }, &f.relay_pattern, off, k), k));
+    let which = parts::select(s, parts::Picker { key: "settings-relay-rule", label: "Which replies", disabled: off }, rule_choices(".*"), &f.relay_rule, layer, |s, value| {
+        s.handoffs.relay_rule = value;
+        edited(s, Section::Relays);
+    }, k);
+    rows.push(line("Which replies", None, which, k));
+    if f.relay_rule == WORDS {
+        rows.push(line("Words to look for", None, field(Field { key: "relay-pattern", section: Section::Relays, label: "Words to look for", hint: "done", who: None, pick: |s| &mut s.handoffs.relay_pattern, submit: add }, &f.relay_pattern, off, k), k));
+    }
     rows.push(line("Hand off to", None, field(Field { key: "relay-to", section: Section::Relays, label: "Hand off to", hint: "Find a session or @alias", who: Some(Who::To), pick: |s| &mut s.handoffs.relay_to, submit: add }, &f.relay_to, off, k), k));
     rows.extend(matches(s, Who::To, off, k));
     rows.push(line("Run this handoff once", None, parts::switch("relay-once", "Run this handoff once", once, off, move |s| {
@@ -156,7 +186,7 @@ pub fn section(s: &Prefs, h: &Handoffs, off: bool, layer: &mut Vec<El>, k: &Kit)
         edited(s, Section::Relays);
     }, k), k));
     rows.extend(status(s, Section::Relays, k));
-    let ready = draft(s).problem().is_none();
+    let ready = draft(s).problem().is_none() && words_missing(&f.relay_rule, &f.relay_pattern).is_none();
     rows.push(row().w_full().px(14.0).py(10.0).child(col().grow(1.0)).child(small("Add Handoff", "relay-add", off || !ready, add, k)));
-    parts::section(&format!("Automatic handoffs · {}", h.relays.len()), rows, Some("When one session finishes with matching text, Agenthail sends its reply to another.".into()), k)
+    parts::section(&format!("Automatic handoffs · {}", h.relays.len()), rows, Some("When one session finishes a reply you chose, Agenthail sends that reply to another.".into()), k)
 }

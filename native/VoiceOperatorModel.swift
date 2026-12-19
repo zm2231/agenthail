@@ -81,7 +81,7 @@ final class VoiceOperatorModel: ObservableObject {
 #endif
 #if DEBUG
         if preview {
-            state = try? JSONDecoder().decode(VoiceState.self, from: Data(Self.previewState.utf8))
+            state = try? VoiceState.withEvents(Data(Self.previewState.utf8))
 #if os(iOS)
             detail = try? JSONDecoder().decode(SessionDetail.self, from: Data(SessionPreview.previewDetailJSON.utf8))
 #endif
@@ -115,7 +115,7 @@ final class VoiceOperatorModel: ObservableObject {
                            "text": sequence == 10 ? "Newest voice update" : "Conversation update \(sequence). This keeps enough history on screen to exercise follow-latest behavior."],
             ])
         }
-        let value: [String: Any] = ["protocol": 1, "phase": "ready", "events": events, "truncated": false, "occupied": false]
+        let value: [String: Any] = ["protocol": 1, "phase": "ready", "events": events, "occupied": false]
         return String(data: try! JSONSerialization.data(withJSONObject: value), encoding: .utf8)!
     }
 #endif
@@ -182,7 +182,7 @@ final class VoiceOperatorModel: ObservableObject {
             }
             refreshActivity(sessionID: next.session?.id, generation: current)
         } catch {
-            guard !closed, current == generation else { return }
+            guard !closed, current == generation, !error.isCancellation else { return }
             connectionError = "Reconnecting: \(error.localizedDescription)"
         }
     }
@@ -233,7 +233,7 @@ final class VoiceOperatorModel: ObservableObject {
             } catch {
                 guard let self else { return }
                 self.activityRefresh = nil
-                guard !Task.isCancelled, !self.closed, current == self.generation else { return }
+                guard !Task.isCancelled, !error.isCancellation, !self.closed, current == self.generation else { return }
                 self.activityError = "Activity reconnecting: \(error.localizedDescription)"
             }
         }
@@ -310,7 +310,7 @@ final class VoiceOperatorModel: ObservableObject {
             try await audio.start()
         } catch {
             guard !closed, generation == current else { return }
-            if !(error is CancellationError) { self.error = error.localizedDescription }
+            if !error.isCancellation { self.error = error.localizedDescription }
             microphoneDenied = error is VoiceMicrophoneDenied
             diagnostics?.failure(error, stage: stage, id: callID.uuidString)
             diagnostics?.end(microphoneDenied ? "microphone_denied" : "\(stage)_failed", id: callID.uuidString)
@@ -519,13 +519,35 @@ final class VoiceOperatorModel: ObservableObject {
         catch { if !closed, generation == current { self.error = error.localizedDescription } }
     }
 
-    func interruptTarget() async {
-        guard let api, !closed, !working, state?.phase == "connected", state?.occupied != true, state?.target != nil else { return }
+    func canSendKept(_ kept: VoiceKept) -> Bool {
+        !closed && !working && state?.phase == "connected" && state?.occupied != true && state?.target?.id == kept.targetId
+    }
+
+    func sendKept(_ kept: VoiceKept) async {
+        guard let api, canSendKept(kept) else { return }
         let work = beginWork()
         defer { endWork(work) }
         let current = generation
         do {
-            let next = try await api.action(VoiceAction(action: "target-interrupt", attemptId: state?.attemptId))
+            let next = try await api.action(VoiceAction(action: "send-kept", attemptId: state?.attemptId, messageId: kept.messageId))
+            if !closed, generation == current { state = next }
+        } catch {
+            if !closed, generation == current { self.error = error.localizedDescription }
+        }
+    }
+
+    var stopTarget: VoiceStopTarget? {
+        guard let state, let target = state.target, let attemptId = state.attemptId else { return nil }
+        return VoiceStopTarget(id: target.id, routeMove: state.routeMove ?? 0, attemptId: attemptId)
+    }
+
+    func interruptTarget(_ stop: VoiceStopTarget) async {
+        guard let api, !closed, !working, state?.phase == "connected", state?.occupied != true, stopTarget == stop else { return }
+        let work = beginWork()
+        defer { endWork(work) }
+        let current = generation
+        do {
+            let next = try await api.action(VoiceAction(action: "target-interrupt", attemptId: stop.attemptId, targetId: stop.id, routeMove: stop.routeMove))
             if !closed, generation == current { state = next }
         } catch {
             if !closed, generation == current { self.error = error.localizedDescription }
@@ -585,4 +607,10 @@ final class VoiceOperatorModel: ObservableObject {
         activityRefresh?.cancel(); activityRefresh = nil
         audio.close()
     }
+}
+
+struct VoiceStopTarget: Equatable {
+    let id: String
+    let routeMove: Int
+    let attemptId: String
 }

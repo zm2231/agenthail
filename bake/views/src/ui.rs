@@ -27,7 +27,8 @@ pub fn dark() -> bool {
 
 pub fn theme() -> KitTheme {
     KitTheme::new(|env| {
-        let mut k = rune_theme_opencode::kit(env);
+        let base = rune_theme_opencode::kit(env.dark);
+        let mut k = if env.increased_contrast { base.increased_contrast() } else { base.clone() };
         if env.dark {
             k.c.bg_deep = Color::TRANSPARENT;
             k.c.border_muted = Color::WHITE.alpha(0.09);
@@ -179,10 +180,12 @@ pub fn kind_color(kind: NeedKind, k: &Kit) -> Color {
     let c = &k.c;
     match kind {
         NeedKind::Question => c.info.icon,
+        NeedKind::Waiting => c.warning.icon,
         NeedKind::Approval => c.success.icon,
         NeedKind::Stopped => c.warning.icon,
         NeedKind::Check => c.warning.icon,
         NeedKind::CiFailing => c.danger.icon,
+        NeedKind::Parked => c.text_weak,
     }
 }
 
@@ -193,10 +196,12 @@ pub fn needs_color(k: &Kit) -> Color {
 pub fn kind_icon(kind: NeedKind) -> &'static Icon {
     match kind {
         NeedKind::Question => &icons::SPEECH_BUBBLE,
+        NeedKind::Waiting => &icons::COMMENT,
         NeedKind::Approval => &icons::CIRCLE_CHECK,
         NeedKind::Stopped => &icons::WARNING,
         NeedKind::Check => &icons::CHECKLIST,
         NeedKind::CiFailing => &icons::WARNING,
+        NeedKind::Parked => &icons::OUTLINE_ROTATE_CLOCKWISE,
     }
 }
 
@@ -212,8 +217,8 @@ pub fn pill(glyph: &'static Icon, value: &str, color: Color) -> El {
         .child(text(value.to_string()).font(META_MED).color(color))
 }
 
-pub fn kind_pill(kind: NeedKind, k: &Kit) -> El {
-    pill(kind_icon(kind), kind.label(), kind_color(kind, k))
+pub fn need_pill(n: &Need, k: &Kit) -> El {
+    pill(kind_icon(n.kind), &n.wanted(), kind_color(n.kind, k))
 }
 
 pub fn chip(glyph: &'static Icon, value: &str, k: &Kit) -> El {
@@ -244,7 +249,7 @@ pub fn happened_style(kind: Happened, k: &Kit) -> (&'static Icon, Color) {
     }
 }
 
-pub fn stepper(w: &feed::derive::Work, whose: &str, k: &Kit) -> El {
+pub fn stepper(w: &feed::derive::Work, whose: Option<&str>, k: &Kit) -> El {
     match feed::derive::phase::shown_step(&w.phase, &w.state) {
         Some(phase) => steps(phase, &w.steps, whose, k),
         None => step_word(w, k),
@@ -255,12 +260,12 @@ pub fn step_word(w: &feed::derive::Work, k: &Kit) -> El {
     text(feed::derive::phase::step_word(&w.phase, &w.state, &w.steps)).font(META).color(weak(k))
 }
 
-fn steps(phase: usize, names: &feed::derive::phase::Steps, whose: &str, k: &Kit) -> El {
+fn steps(phase: usize, names: &feed::derive::phase::Steps, whose: Option<&str>, k: &Kit) -> El {
     let mut r = row().w_full().items_start();
     for (i, name) in names.names().enumerate() {
         let done = i < phase;
         let current = i == phase;
-        let you = current && i == 4;
+        let you = current && i == 4 && whose == Some("You");
         let accent = if you { k.c.warning.icon } else { k.c.text_accent };
         let dot = if done {
             row().size(20.0, 20.0).radius(10.0).center().fill(k.c.success.icon.alpha(0.18)).child(icon(&icons::CHECK_SMALL, 14.0).color(k.c.success.icon))
@@ -278,14 +283,12 @@ fn steps(phase: usize, names: &feed::derive::phase::Steps, whose: &str, k: &Kit)
             .gap(7.0)
             .child(row().w_full().items_center().child(line_l).child(dot).child(line_r))
             .child(text(name.to_string()).font(if current { META_MED } else { META }).color(if current { strong(k) } else if done { base(k) } else { weak(k) }));
-        if you {
+        if you && whose.is_some() {
             step = step.child(text("Your move".to_string()).font(TextStyle::new(11.5, 600.0)).color(accent));
         }
         r = r.child(step);
     }
-    if phase == 4 {
-        return r;
-    }
+    let Some(whose) = whose.filter(|w| phase != 4 || *w != "You") else { return r };
     col().w_full().gap(10.0).child(r).child(
         row()
             .w_full()
@@ -364,7 +367,7 @@ pub fn need_actions(n: &Need, compact: bool, k: &Kit) -> El {
 
 pub fn need_row(s: &App, i: usize, n: &Need, focused: bool, k: &Kit) -> El {
     let t = n.target.clone();
-    let mut meta = row().gap(8.0).items_center().child(kind_pill(n.kind, k)).child(text(n.project.clone()).font(META_MED).color(base(k)));
+    let mut meta = row().gap(8.0).items_center().child(need_pill(n, k)).child(text(n.project.clone()).font(META_MED).color(base(k)));
     let who = if matches!(n.target, Target::Session(_)) { format!("{} · {}", short_title(&n.who, 24), s.d.ago(&n.at)) } else { s.d.ago(&n.at) };
     meta = meta.child(text(who).font(META).color(weak(k)));
     if let Some(l) = &n.label {
@@ -467,7 +470,7 @@ pub fn sidebar(s: &App, current_project: Option<&str>, selected: Option<&str>, k
             SidebarRow::new(short_title(&crate::data::preview(&n.title), 60))
                 .height(44.0)
                 .avatar(avatar(&n.project, 18.0))
-                .subtitle(n.kind.wanted())
+                .subtitle(n.wanted())
                 .subtitle_color(needs_color(k))
                 .selected(sel)
                 .on_select(move |s: &mut App, _| open_target(s, &t))

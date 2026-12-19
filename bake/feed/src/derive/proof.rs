@@ -1,8 +1,8 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::world::Work;
 
-#[derive(Deserialize, Clone, Default, Debug, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Default, Debug, PartialEq)]
 pub struct Step {
     #[serde(default)]
     pub id: String,
