@@ -454,7 +454,7 @@ func (d *Daemon) apiPairHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.publishEvent("device.paired", device.ID, device)
-	if device.IsHost() && device.HostID != "" {
+	if device.IsHost() && device.HostID != "" && !device.FromNetwork {
 		d.markNetwork(device.HostID, registry.NetworkHost, device.Name, registry.NetworkJoined)
 	}
 	identity := d.hostIdentity()

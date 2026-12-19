@@ -42,7 +42,8 @@ type Device struct {
 	Browser bool `json:"browser"`
 	// NetworkID is shared by this device's copies on every member of the
 	// network, so removing it on one member signs it out on all.
-	NetworkID string `json:"networkId,omitempty"`
+	NetworkID   string `json:"networkId,omitempty"`
+	FromNetwork bool   `json:"-"`
 }
 
 const BrowserIdleLimit = 30 * 24 * time.Hour
@@ -232,13 +233,22 @@ func (r *Registry) completeDevicePairing(secret, name, hostID string, browser bo
 	if browser && forDevice {
 		return Device{}, "", ErrPairingInvalid
 	}
+	if networkSubject != "" {
+		member, err := scanNetworkMember(tx.QueryRow(`SELECT `+networkMemberColumns+` FROM network_members WHERE subject=?`, networkSubject))
+		if errors.Is(err, sql.ErrNoRows) || err == nil && !member.Active() {
+			return Device{}, "", ErrPairingInvalid
+		}
+		if err != nil {
+			return Device{}, "", err
+		}
+	}
 	tokenSecret, err := randomDeviceSecret(32)
 	if err != nil {
 		return Device{}, "", err
 	}
 	token := deviceTokenPrefix + tokenSecret
 	now := formatTimestamp(time.Now())
-	device := Device{ID: uuid.NewString(), Name: name, Scopes: scopes, HostID: hostID, CreatedAt: now, Browser: browser, NetworkID: networkID}
+	device := Device{ID: uuid.NewString(), Name: name, Scopes: scopes, HostID: hostID, CreatedAt: now, Browser: browser, NetworkID: networkID, FromNetwork: networkSubject != ""}
 	result, err := tx.Exec(`UPDATE device_pairings SET consumed_at=?, device_id=? WHERE id=? AND consumed_at='' AND cancelled_at=''`, now, device.ID, pairingID)
 	if err != nil {
 		return Device{}, "", err

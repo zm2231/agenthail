@@ -303,6 +303,9 @@ func TestOnlyAMemberComputerGetsALinkMadeAndOnlyForAMember(t *testing.T) {
 func TestAPairingMadeForOneComputerCannotBeRedeemedByAnother(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	node := newFederationNode(t)
+	if _, err := node.reg.MarkNetworkMember("h0000000000b1", registry.NetworkHost, "bravo", registry.NetworkJoined, "h0000000000a1", time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	pairing, err := node.reg.CreateNetworkPairing("bravo", networkHostScopes, time.Minute, "h0000000000b1")
 	if err != nil {
 		t.Fatal(err)
@@ -316,6 +319,32 @@ func TestAPairingMadeForOneComputerCannotBeRedeemedByAnother(t *testing.T) {
 	}
 	if device.HostID != "h0000000000b1" || device.NetworkID != "" {
 		t.Fatalf("device=%+v, want bound to its computer with no device network id", device)
+	}
+}
+
+func TestALinkMadeForAMemberBeforeItWasRemovedDoesNotBringItBack(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	node := newFederationNode(t)
+	const bravo, alpha = "h0000000000b1", "h0000000000a1"
+	if _, err := node.reg.MarkNetworkMember(bravo, registry.NetworkHost, "bravo", registry.NetworkJoined, alpha, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	pairing, err := node.reg.CreateNetworkPairing("bravo", networkHostScopes, time.Minute, bravo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	removal := registry.NetworkMember{Subject: bravo, Kind: registry.NetworkHost, Name: "bravo", State: registry.NetworkRemoved, ChangedAt: time.Now().Add(time.Hour).UnixNano(), ChangedBy: alpha}
+	if err := node.daemon.mergeNetwork([]registry.NetworkMember{removal}); err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(map[string]string{"secret": pairing.Secret, "name": "bravo", "hostId": bravo})
+	response := httptest.NewRecorder()
+	node.handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/v1/pair", bytes.NewReader(body)))
+	if response.Code == http.StatusCreated {
+		t.Fatalf("a removed member redeemed a link made for it before the removal: %s", response.Body.String())
+	}
+	if node.daemon.networkActive(bravo) {
+		t.Fatal("redeeming a stale link brought the removed member back")
 	}
 }
 
