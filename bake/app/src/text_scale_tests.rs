@@ -354,7 +354,7 @@ fn the_now_toolbar_keeps_its_title_at_larger_text_and_its_labels_after_going_bac
     }
     let dir = Dir::new("text-scale-now-bar");
     let normal = laid_out(1.0, "now", &dir);
-    let now_title = |rt: &Runtime<App>| rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("now-leading") && e.text.as_deref() == Some("Now")).expect("the title is on screen").rect;
+    let now_title = |rt: &Runtime<App>| rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("now-leading") && e.text.as_deref() == Some("Home")).expect("the title is on screen").rect;
     let (plain, plain_title) = (rect(&normal, "talk"), now_title(&normal));
     let mut rt = laid_out(1.6, "now", &dir);
     rt.frame(DT);
