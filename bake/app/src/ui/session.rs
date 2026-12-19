@@ -335,10 +335,11 @@ fn waiting_content(s: &App, x: &Session, k: &Kit) -> Option<(El, bool)> {
 }
 
 fn in_panel(s: &App, x: &Session) -> Option<String> {
-    if !crate::over::panel::is_open(s) || super::panel::selected(s, x) != super::panel_decisions::DECISIONS {
+    let me = feed::composer::current(&s.rekeyed, &x.id);
+    let here = s.screen == Screen::Session && s.selected.as_deref().is_some_and(|id| feed::composer::current(&s.rekeyed, id) == me);
+    if !here || !crate::over::panel::is_open(s) || super::panel::selected(s, x) != super::panel_decisions::DECISIONS {
         return None;
     }
-    let me = feed::composer::current(&s.rekeyed, &x.id);
     super::panel_decisions::open(s, x).into_iter().find(|d| feed::composer::current(&s.rekeyed, &d.session_id) == me).map(|d| format!("ask-card-{}", d.id()))
 }
 
