@@ -46,11 +46,11 @@ type Options struct {
 const KeptPathLimit = 50
 
 // Clean removes a worktree and its branch when nothing in them is lost: no
-// changed or untracked files, no ignored files outside regenerable folders,
-// and every commit the branch or the worktree's own HEAD reaches either
-// merged into the base or on a remote. Otherwise it keeps both and says why.
-// The worktree is removed without force, so git refuses anything this check
-// missed.
+// changed or untracked files, no ignored files outside regenerable folders
+// that are not marked rebuildable, and every commit the branch or the
+// worktree's own HEAD reaches either merged into the base or on a remote.
+// Otherwise it keeps both and says why. The worktree is removed without
+// force, so git refuses anything this check missed.
 func Clean(ctx context.Context, record Record, options Options) (Outcome, error) {
 	if err := madeHere(record); err != nil {
 		return Outcome{}, err
@@ -66,7 +66,11 @@ func Clean(ctx context.Context, record Record, options Options) (Outcome, error)
 		if err != nil {
 			return Outcome{}, err
 		}
-		if kept := statusKept(status, options); kept.KeptReason != "" {
+		kept, err := statusKept(ctx, record.WorktreePath, status, options)
+		if err != nil {
+			return Outcome{}, err
+		}
+		if kept.KeptReason != "" {
 			return kept, nil
 		}
 		if head, err := git(ctx, record.WorktreePath, "rev-parse", "--verify", "--quiet", "HEAD"); err == nil {
@@ -116,32 +120,42 @@ func madeHere(record Record) error {
 	return nil
 }
 
-func statusKept(status string, options Options) Outcome {
-	var paths []string
-	count := 0
+func statusKept(ctx context.Context, root, status string, options Options) (Outcome, error) {
+	var ignored []string
 	for _, entry := range strings.Split(status, "\x00") {
-		path, ignored := strings.CutPrefix(entry, "!! ")
+		path, isIgnored := strings.CutPrefix(entry, "!! ")
 		switch {
 		case entry == "":
-		case !ignored:
-			return Outcome{KeptReason: KeptDirty}
-		case Regenerable(path):
-		default:
-			count++
-			if len(paths) < KeptPathLimit {
-				paths = append(paths, path)
-			}
+		case !isIgnored:
+			return Outcome{KeptReason: KeptDirty}, nil
+		case !Regenerable(path):
+			ignored = append(ignored, path)
+		}
+	}
+	marks, err := markedIn(ctx, root, ignored)
+	if err != nil {
+		return Outcome{}, err
+	}
+	var paths []string
+	count := 0
+	for _, path := range ignored {
+		if marks.rebuildable(path) {
+			continue
+		}
+		count++
+		if len(paths) < KeptPathLimit {
+			paths = append(paths, path)
 		}
 	}
 	switch {
 	case count == 0:
-		return Outcome{}
+		return Outcome{}, nil
 	case count > KeptPathLimit:
-		return Outcome{KeptReason: KeptIgnoredMany, IgnoredPaths: paths}
+		return Outcome{KeptReason: KeptIgnoredMany, IgnoredPaths: paths}, nil
 	case sameSet(paths, options.RemoveIgnored):
-		return Outcome{}
+		return Outcome{}, nil
 	}
-	return Outcome{KeptReason: KeptIgnored, IgnoredPaths: paths}
+	return Outcome{KeptReason: KeptIgnored, IgnoredPaths: paths}, nil
 }
 
 func sameSet(paths, named []string) bool {

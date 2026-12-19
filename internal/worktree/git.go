@@ -34,6 +34,10 @@ func (e *gitError) Unwrap() error { return e.err }
 // worktree add checks out in a child git, which would otherwise go on
 // writing the worktree while it is being taken back.
 func git(ctx context.Context, dir string, args ...string) (string, error) {
+	return gitInput(ctx, dir, "", args...)
+}
+
+func gitInput(ctx context.Context, dir, input string, args ...string) (string, error) {
 	command := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
 	command.Env = append(os.Environ(), "LC_ALL=C", "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0")
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -41,6 +45,9 @@ func git(ctx context.Context, dir string, args ...string) (string, error) {
 	command.WaitDelay = gitWaitDelay
 	var stdout, stderr bytes.Buffer
 	command.Stdout, command.Stderr = &stdout, &stderr
+	if input != "" {
+		command.Stdin = strings.NewReader(input)
+	}
 	if err := command.Run(); err != nil {
 		return "", &gitError{args: args, stderr: strings.TrimSpace(stderr.String()), err: err}
 	}

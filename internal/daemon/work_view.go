@@ -63,6 +63,8 @@ func newWorkView(record registry.WorkRecord) *workView {
 	return &workView{Path: record.WorktreePath, Branch: record.Branch, Base: record.BaseRef, State: record.State, SettledReason: record.SettledReason, Cleanup: record.Cleanup, CleanupReason: record.CleanupReason, KeptPaths: record.KeptPaths, Hint: newWorkHint(record)}
 }
 
+var markRebuildable = "A repository marks its own build output with a .gitattributes line such as /out/** " + worktree.RebuildableAttribute + "."
+
 func newWorkHint(record registry.WorkRecord) *workHint {
 	if record.Cleanup != registry.WorkCleanupKept {
 		return nil
@@ -74,9 +76,9 @@ func newWorkHint(record registry.WorkRecord) *workHint {
 	case worktree.KeptUnpushed:
 		return &workHint{Reason: "Its branch has commits that are on no remote and not merged.", Command: git + "log --oneline " + quoteShell(record.BaseRef) + "..HEAD"}
 	case worktree.KeptIgnored:
-		return &workHint{Reason: "It holds ignored files outside build and package folders.", Command: git + "status --ignored"}
+		return &workHint{Reason: "It holds ignored files that are not marked rebuildable. " + markRebuildable, Command: git + "status --ignored"}
 	case worktree.KeptIgnoredMany:
-		return &workHint{Reason: "It holds more ignored files outside build and package folders than can be listed here.", Command: git + "status --ignored"}
+		return &workHint{Reason: "It holds more ignored files that are not marked rebuildable than can be listed here. " + markRebuildable, Command: git + "status --ignored"}
 	case registry.WorkKeptRunning:
 		return &workHint{Reason: "Its session is still working; it is removed once the turn ends."}
 	case registry.WorkKeptOpen:
