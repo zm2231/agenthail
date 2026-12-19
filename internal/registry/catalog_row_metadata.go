@@ -20,6 +20,7 @@ type CatalogRowMetadata struct {
 	joined   map[string]time.Time
 	work     map[string]WorkRecord
 	prs      map[string][]SessionPR
+	launches map[string][]Launch
 	moves    map[string]MoveShown
 	ends     map[string]TurnEnd
 	asks     map[string]Ask
@@ -37,6 +38,7 @@ type CatalogRow struct {
 	Work         WorkRecord
 	HasWork      bool
 	PRs          []SessionPR
+	Launches     []Launch
 	Move         *MoveShown
 	Turn         SessionTurn
 }
@@ -115,6 +117,11 @@ func (r *Registry) CatalogRowMetadata(sessionIDs []string) (CatalogRowMetadata, 
 	for _, pr := range prs {
 		meta.prs[pr.SessionID] = append(meta.prs[pr.SessionID], pr)
 	}
+	launches, err := queryPresentedLaunches(r.read, `WHERE session_id`+sessionIDsIn, string(ids))
+	if err != nil {
+		return CatalogRowMetadata{}, err
+	}
+	meta.launches = launchesBySession(launches)
 	if meta.moves, err = unfinishedMovesOut(r.read, ` AND m.conversation`+sessionIDsIn, string(ids)); err != nil {
 		return CatalogRowMetadata{}, err
 	}
@@ -140,7 +147,7 @@ func (m CatalogRowMetadata) Row(sessionID string) (row CatalogRow, found bool) {
 	if _, found = m.sessions[sessionID]; !found {
 		return CatalogRow{}, false
 	}
-	row = CatalogRow{Lead: m.leads[sessionID], StartedBy: m.starters[sessionID], Task: m.tasks[sessionID], RegisteredAt: m.joined[sessionID], PRs: m.prs[sessionID]}
+	row = CatalogRow{Lead: m.leads[sessionID], StartedBy: m.starters[sessionID], Task: m.tasks[sessionID], RegisteredAt: m.joined[sessionID], PRs: m.prs[sessionID], Launches: m.launches[sessionID]}
 	row.Work, row.HasWork = m.work[sessionID]
 	if move, moving := m.moves[sessionID]; moving {
 		row.Move = &move

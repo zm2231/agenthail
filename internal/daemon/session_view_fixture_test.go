@@ -488,6 +488,30 @@ func newViewFixture(t *testing.T) *viewFixture {
 		if _, err := reg.ActivateWork(filled.WorktreePath, "s5"); err != nil {
 			t.Fatal(err)
 		}
+		for _, launch := range []registry.Launch{
+			{ID: "run-filled", Name: "web", Kind: registry.LaunchProcess, Argv: []string{"npm", "run", "dev"}, Lifetime: registry.LaunchUntilSettled, Ports: []registry.LaunchPort{{Name: "web", Port: 24001}}, OutputDirs: []string{"dist"}},
+			{ID: "run-compose", Name: "db", Kind: registry.LaunchCompose, Argv: []string{"docker", "compose", "up"}, Lifetime: registry.LaunchUntilTurn, ComposeProject: "ah-s5-db", Volumes: []string{"ah-s5-db_data"}},
+		} {
+			launch.SessionID, launch.WorktreePath, launch.Cwd, launch.LogPath, launch.StartedAt = "s5", filled.WorktreePath, filled.WorktreePath, "/tmp/"+launch.ID+".log", f.clock
+			if err := reg.BeginLaunch(launch); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := reg.SetLaunchProcess("run-filled", 4100, 4100, "start"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := reg.SetLaunchListening("run-filled", []int{24001}); err != nil {
+			t.Fatal(err)
+		}
+		if err := reg.AskLaunchStop("run-compose", registry.LaunchStopSettled); err != nil {
+			t.Fatal(err)
+		}
+		if err := reg.SetLaunchExitCode("run-compose", 1); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := reg.EndLaunch("run-compose", registry.LaunchKept, "down failed", f.clock); err != nil {
+			t.Fatal(err)
+		}
 		if _, err := reg.LinkPR(registry.SessionPR{SessionID: "s3", Repo: "github.com/acme/app", Number: 9, URL: "https://github.com/acme/app/pull/9", Source: registry.PRSourceBranch, Title: "filled"}, false, f.clock); err != nil {
 			t.Fatal(err)
 		}

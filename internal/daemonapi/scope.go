@@ -18,6 +18,7 @@ type ScopeRequest struct {
 	AskPerson      bool            `json:"askPerson,omitempty"`
 	Reason         string          `json:"reason,omitempty"`
 	Create         json.RawMessage `json:"create,omitempty"`
+	Run            json.RawMessage `json:"run,omitempty"`
 	Notice         string          `json:"notice,omitempty"`
 	// Ran is the action the command ran on the scoped target, for a notice
 	// held before the command named it.

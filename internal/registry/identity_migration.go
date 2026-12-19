@@ -227,6 +227,7 @@ func rekeySessionTx(tx *sql.Tx, tables map[string]bool, oldID, newID string) err
 		{"wakeups", `UPDATE wakeups SET target_session_id=?2 WHERE target_session_id=?1`, false},
 		{"work_records", workRecordsRekey, false},
 		{"session_prs", `UPDATE OR IGNORE session_prs SET session_id=?2 WHERE session_id=?1`, false},
+		{"work_launches", `UPDATE work_launches SET session_id=?2 WHERE session_id=?1`, false},
 		{"session_ceilings", `INSERT OR IGNORE INTO session_ceilings(session_id,ceiling) SELECT ?2,ceiling FROM session_ceilings WHERE session_id=?1`, false},
 		{"session_accounts", `INSERT OR IGNORE INTO session_accounts(session_id,pin) SELECT ?2,pin FROM session_accounts WHERE session_id=?1`, false},
 		{"session_launches", `INSERT OR IGNORE INTO session_launches(session_id,proxy,why,at_ms) SELECT ?2,proxy,why,at_ms FROM session_launches WHERE session_id=?1`, false},

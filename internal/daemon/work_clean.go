@@ -30,6 +30,7 @@ func (d *Daemon) runWorkCleans(ctx context.Context) {
 	var handMadeSwept time.Time
 	for {
 		now := time.Now()
+		d.stopRequestedLaunches(ctx)
 		d.sweepWork(ctx, now)
 		if now.Sub(handMadeSwept) >= handMadeSweepEvery {
 			d.sweepHandMadeWorktrees(ctx)
@@ -59,8 +60,14 @@ func (d *Daemon) changeWork(write func(*registry.Registry) (bool, error)) (bool,
 	return changed, err
 }
 
+// settleWork marks the session's launches due to stop and settles its
+// worktree in one step under launchStart, so no launch starts between the two
+// and escapes both.
 func (d *Daemon) settleWork(sessionID, reason string) {
+	d.launchStart.Lock()
+	d.markLaunchStop(sessionID, []string{registry.LaunchUntilTurn, registry.LaunchUntilSettled}, registry.LaunchStopSettled, time.Now())
 	settled, err := d.changeWork(func(r *registry.Registry) (bool, error) { return r.SettleWork(sessionID, reason, time.Now()) })
+	d.launchStart.Unlock()
 	if err != nil {
 		d.log.Printf("settle worktree of %s: %s", d.resolveDisplay(sessionID), err)
 		return
@@ -175,6 +182,9 @@ func (d *Daemon) cleanWork(ctx context.Context, worktreePath string, options wor
 		if added, err := d.addedProjectRoot(record.WorktreePath); err != nil || added {
 			return d.setWorkCleanup(record, registry.WorkCleanupKept, registry.WorkKeptProject, nil)
 		}
+	}
+	if kept := d.stopWorkLaunches(ctx, record); len(kept) > 0 {
+		return d.setWorkCleanup(record, registry.WorkCleanupKept, registry.WorkKeptLaunch, kept)
 	}
 	ctx, cancel := context.WithTimeout(ctx, workCleanTimeout)
 	defer cancel()

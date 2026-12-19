@@ -818,6 +818,7 @@ func (d *Daemon) publishCatalogSession(ctx context.Context, adapter surface.Surf
 		if meta.HasWork {
 			row.Worktree = newWorkView(meta.Work)
 		}
+		row.Launches = newLaunchViews(meta.Launches)
 		if len(meta.PRs) > 0 {
 			row.PRs = d.prs.Views(meta.PRs)
 		}

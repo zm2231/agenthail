@@ -79,6 +79,7 @@ func (d *Daemon) restateRow(sessionID string, rows *catalogRowSource, view catal
 	}
 	row.Name, row.Alias = stored.Name, stored.Alias
 	row.StartedBy, row.Task, row.Move, row.Worktree, row.PRs = meta.StartedBy, meta.Task, moveRow(meta.Move), nil, nil
+	row.Launches = newLaunchViews(meta.Launches)
 	if meta.HasWork {
 		row.Worktree = newWorkView(meta.Work)
 	}

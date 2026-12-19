@@ -72,6 +72,7 @@ type dashboardSession struct {
 	Checkout         *projectresolve.CatalogCheckout `json:"checkout,omitempty"`
 	Worktree         *workView                       `json:"worktree,omitempty"`
 	PRs              []prwatch.View                  `json:"prs,omitempty"`
+	Launches         []launchView                    `json:"launches,omitempty"`
 	HeldWork         []heldWorkRow                   `json:"heldWork,omitempty"`
 	Move             *moveView                       `json:"move,omitempty"`
 	ObservedAt       time.Time                       `json:"observedAt,omitzero"`

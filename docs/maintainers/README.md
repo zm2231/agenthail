@@ -27,6 +27,7 @@ A test that runs a host whose packages are missing fails at once and names the `
 - [Simulator host: shared iOS simulators, leases and actions](simulator-host.md)
 - [Extensions: pages, actions, jobs and the extension host](extensions.md)
 - [Rust build tracking: the rustc wrapper agents run and its records](build-tracking.md)
+- [agenthail run: servers, compose projects and builds agents start, stopped when their work settles](run.md)
 - [Views: pages agents show in their conversations, and the session panel's tabs](views.md)
 - [Claude goals: transcript records, statuses and clients](claude-goals.md)
 - [Codex integration decisions](../codex-protocol.md)
