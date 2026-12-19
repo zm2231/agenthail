@@ -96,6 +96,22 @@ pub fn message(raw: &str, generation: u64) -> Option<Message> {
     }
 }
 
+pub const EDGE_UP: u8 = 1;
+pub const EDGE_DOWN: u8 = 2;
+pub const EDGE_LEFT: u8 = 4;
+pub const EDGE_RIGHT: u8 = 8;
+
+pub fn edges(raw: &str, generation: u64) -> Option<Option<u8>> {
+    let value: serde_json::Value = serde_json::from_str(raw).ok()?;
+    if value.get("t")?.as_str()? != "edges" {
+        return None;
+    }
+    if value.get("g").and_then(|g| g.as_str()).and_then(|g| g.parse::<u64>().ok()) != Some(generation) {
+        return Some(None);
+    }
+    Some(value.get("e").and_then(|e| e.as_u64()).filter(|e| *e < 16).map(|e| e as u8))
+}
+
 pub fn reply_script(id: u64, result: &Result<String, String>) -> String {
     match result {
         Ok(body) => {
@@ -168,6 +184,7 @@ pub const BRIDGE: &str = r#"(() => {
   });
   let last = 0;
   const report = () => {
+    measure();
     const height = Math.ceil(document.documentElement.getBoundingClientRect().height);
     if (height && Math.abs(height - last) > 1) {
       last = height;
@@ -180,6 +197,44 @@ pub const BRIDGE: &str = r#"(() => {
     observer.observe(document.documentElement);
     if (document.body) observer.observe(document.body);
   };
+  let edges = -1;
+  let pointer = null;
+  const overflows = (element, axis) => {
+    const key = axis === "y" ? "overflowY" : "overflowX";
+    if (element === document.body && getComputedStyle(document.documentElement)[key] === "visible") return false;
+    return /(auto|scroll|overlay)/.test(getComputedStyle(element)[key]);
+  };
+  const rootScrolls = (axis) => {
+    const key = axis === "y" ? "overflowY" : "overflowX";
+    return getComputedStyle(document.documentElement)[key] !== "hidden" && (!document.body || getComputedStyle(document.body)[key] !== "hidden");
+  };
+  const measure = () => {
+    const root = document.scrollingElement || document.documentElement;
+    let bits = 0;
+    const add = (element, isRoot) => {
+      const top = element.scrollTop, left = element.scrollLeft;
+      const maxTop = element.scrollHeight - element.clientHeight, maxLeft = element.scrollWidth - element.clientWidth;
+      if (isRoot ? rootScrolls("y") : overflows(element, "y")) {
+        if (top > 0) bits |= 1;
+        if (top < maxTop - 1) bits |= 2;
+      }
+      if (isRoot ? rootScrolls("x") : overflows(element, "x")) {
+        if (left > 0) bits |= 4;
+        if (left < maxLeft - 1) bits |= 8;
+      }
+    };
+    let element = pointer ? document.elementFromPoint(pointer[0], pointer[1]) : null;
+    for (; element; element = element.parentElement) if (element !== root) add(element, false);
+    add(root, true);
+    if (bits !== edges) {
+      edges = bits;
+      post({ t: "edges", e: bits });
+    }
+  };
+  document.addEventListener("pointermove", (event) => { pointer = [event.clientX, event.clientY]; measure(); }, { capture: true, passive: true });
+  document.addEventListener("scroll", measure, { capture: true, passive: true });
+  window.addEventListener("resize", measure);
+  window.addEventListener("load", measure);
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", watch);
   else watch();
   window.addEventListener("load", report);
@@ -197,6 +252,16 @@ pub const BRIDGE: &str = r#"(() => {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_reports_which_ways_it_can_scroll() {
+        assert_eq!(edges(r#"{"g":"3","t":"edges","e":5}"#, 3), Some(Some(EDGE_UP | EDGE_LEFT)));
+        assert_eq!(edges(r#"{"g":"3","t":"edges","e":0}"#, 3), Some(Some(0)));
+        assert_eq!(edges(r#"{"g":"2","t":"edges","e":5}"#, 3), Some(None));
+        assert_eq!(edges(r#"{"g":"3","t":"edges","e":99}"#, 3), Some(None));
+        assert_eq!(edges(r#"{"g":"3","t":"height","h":40}"#, 3), None);
+        assert!(BRIDGE.contains(r#"t: "edges""#));
+    }
 
     #[test]
     fn a_fragment_becomes_a_document_with_the_policy_and_theme_first() {
