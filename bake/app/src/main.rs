@@ -3,6 +3,8 @@ mod history;
 #[cfg(target_os = "macos")]
 mod hold;
 mod hotkey;
+#[cfg(target_os = "macos")]
+mod wheel;
 mod icons;
 mod instance;
 mod kept;
@@ -1939,6 +1941,8 @@ fn main() {
         return;
     }
     notify::listen();
+    #[cfg(target_os = "macos")]
+    wheel::install();
     let main = rune::App::new(AppSpec::<App> {
         poll: Some(poll),
         on_key: Some(on_key),

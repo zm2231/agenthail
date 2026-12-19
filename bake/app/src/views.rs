@@ -44,6 +44,8 @@ struct Page {
     slot: NativeView,
     #[cfg(target_os = "macos")]
     view: Option<wry::WebView>,
+    #[cfg(target_os = "macos")]
+    edges: std::sync::Arc<crate::wheel::Edges>,
     loaded: Option<feed::views::Page>,
     wanted: u64,
     fetching: Option<u64>,
@@ -61,6 +63,8 @@ impl Page {
             slot: NativeView::new(),
             #[cfg(target_os = "macos")]
             view: None,
+            #[cfg(target_os = "macos")]
+            edges: Default::default(),
             loaded: None,
             wanted: 0,
             fetching: None,
@@ -553,11 +557,16 @@ fn show(s: &mut App, key: &Key) -> bool {
     let generation = if reload { s.views.issue() } else { page.generation };
     let Some(page) = s.views.pages.get_mut(key) else { return false };
     page.generation = generation;
+    #[cfg(target_os = "macos")]
+    if reload {
+        page.edges.reset(generation);
+    }
     let Some(loaded) = page.loaded.as_ref() else { return false };
     let document = || feed::views::document(&loaded.html, &style(), &loaded.state, generation);
     match &page.view {
-        None => match build(&page.slot, &document(), page.messages.0.clone()) {
+        None => match build(&page.slot, &document(), page.messages.0.clone(), page.edges.clone()) {
             Ok(view) => {
+                crate::wheel::watch(&view, &page.edges);
                 page.view = Some(view);
                 page.shown_version = loaded.version;
                 page.theme = theme;
@@ -596,13 +605,19 @@ fn show(s: &mut App, key: &Key) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn build(slot: &NativeView, document: &str, messages: Sender<String>) -> Result<wry::WebView, String> {
+fn build(slot: &NativeView, document: &str, messages: Sender<String>, edges: std::sync::Arc<crate::wheel::Edges>) -> Result<wry::WebView, String> {
     wry::WebViewBuilder::new()
         .with_focused(false)
         .with_initialization_script_for_main_only(feed::views::BRIDGE, true)
         .with_html(document)
         .with_ipc_handler(move |request| {
-            let _ = messages.send(request.body().clone());
+            match feed::views::edges(request.body(), edges.generation()) {
+                Some(Some(e)) => edges.set(e),
+                Some(None) => {}
+                None => {
+                    let _ = messages.send(request.body().clone());
+                }
+            }
         })
         .with_navigation_handler(|url| url.starts_with("about:") || url.starts_with("data:") || url.starts_with("blob:"))
         .with_new_window_req_handler(|url, _| {
