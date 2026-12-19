@@ -550,6 +550,7 @@ fn toned(k: &mut Kit, p: &Paint, roles: Roles, drawn: bool) {
     c.surface_float = p.float;
     (c.hover, c.surface_hover, c.surface_raised_hover) = (p.hover, p.hover, over(p.hover, p.raised));
     (c.pressed, c.bg_accent, c.knob_on) = (p.selected, p.ink, p.ground);
+    (c.knob, c.layer_04) = if p.dark { (p.ink3, p.selected) } else { (p.float, p.ink3) };
     (c.border_muted, c.border_weak) = (p.edge, p.line);
     c.border_focus = p.focus;
     (c.bg_icon_button_contrast, c.submit_fg) = (p.you_fill, theme::on_you());

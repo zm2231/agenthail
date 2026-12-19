@@ -164,6 +164,10 @@ fn on_and_off_controls_read_in_graphite() {
             assert!(tracks >= 3.0, "an on track against an off one is {tracks}:1 in the {name} kit (dark: {})", paint.dark);
             let knob = contrast(k.c.knob_on, on);
             assert!(knob >= 3.0, "the knob on an on track is {knob}:1 in the {name} kit (dark: {})", paint.dark);
+            let handle = contrast(k.c.knob, on);
+            assert!(handle >= 3.0, "a slider handle on its filled track is {handle}:1 in the {name} kit (dark: {})", paint.dark);
+            let off_knob = contrast(k.c.knob, off);
+            assert!(off_knob >= 3.0, "the knob on an off track is {off_knob}:1 in the {name} kit (dark: {})", paint.dark);
             let ring = k.metrics.radio_look.and_then(|r| r.unchecked_border).expect("an off radio has its own ring");
             for (under, surface) in [("ground", paint.ground), ("raised", paint.raised)] {
                 let off = contrast(over(ring, surface), surface);

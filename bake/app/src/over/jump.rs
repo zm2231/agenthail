@@ -343,10 +343,9 @@ pub fn view(s: &App, layer: &mut Vec<El>, k: &Kit) {
         .key("jump")
         .w_full()
         .max_w(k.text_size(680.0))
-        .radius(16.0)
-        .fill(k.c.surface_raised)
-        .border(1.0, k.c.border_base)
-        .shadow(0.0, 24.0, Color::BLACK.alpha(0.55))
+        .radius(crate::theme::radius::CARD)
+        .fill(crate::theme::paint().float)
+        .box_shadow(crate::theme::float_shadow(crate::theme::paint().dark))
         .child(search)
         .child(col().key("jump-list").w_full().max_h(520.0).scroll(ScrollSpec { stick_bottom: false }).child(list))
         .child(foot);

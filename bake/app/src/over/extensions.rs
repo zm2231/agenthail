@@ -530,7 +530,7 @@ fn capability_line(title: &str, caps: &[String], asked: bool, k: &Kit) -> Option
     for cap in caps {
         let chip = row().px(7.0).py(2.0).radius(6.0);
         line = line.child(if asked {
-            chip.border(1.0, ui::needs_color(k).alpha(0.6)).child(text(capability_words(cap)).font(k.text(META)).color(ui::needs_color(k)))
+            chip.fill(crate::theme::you_wash()).child(text(capability_words(cap)).font(k.text(META)).color(ui::needs_color(k)))
         } else {
             chip.fill(k.c.surface_raised_hover).child(text(capability_words(cap)).font(k.text(META)).color(strong(k)))
         });
