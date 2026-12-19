@@ -90,6 +90,9 @@ fn entries(s: &App) -> Vec<Entry> {
     out
 }
 
+pub const CHATS_UNSEARCHABLE: &str = "Chats can't be searched right now.";
+pub const WORK_UNSEARCHABLE: &str = "Work can't be searched right now.";
+
 fn shows_session(e: &Entry, id: &str) -> bool {
     match &e.pick {
         Some(Pick::Target(Target::Session(x))) => x == id,
@@ -101,7 +104,7 @@ fn shows_session(e: &Entry, id: &str) -> bool {
 fn sessions_found(s: &App, out: &mut Vec<Entry>, lead: bool) {
     let Some(Some(found)) = search::sessions_for(s) else { return };
     let rows: Vec<Entry> = match found {
-        Err(e) => vec![Entry { group: "Sessions", title: e.clone(), status: String::new(), badge: String::new(), look: Look::Icon(&ah::CLOCK), pick: None }],
+        Err(_) => vec![Entry { group: "Sessions", title: CHATS_UNSEARCHABLE.into(), status: String::new(), badge: String::new(), look: Look::Icon(&ah::CLOCK), pick: None }],
         Ok(found) => s
             .ov
             .d
@@ -133,7 +136,7 @@ fn work_found(s: &App, out: &mut Vec<Entry>, lead: bool) {
     let Some(Some(found)) = crate::over::worksearch::found_for(s) else { return };
     let note = |text: String| Entry { group: "Work", title: text, status: String::new(), badge: String::new(), look: Look::Icon(&icons::TASK), pick: None };
     let rows: Vec<Entry> = match found {
-        Err(e) => vec![note(e.clone())],
+        Err(_) => vec![note(WORK_UNSEARCHABLE.into())],
         Ok(search) => {
             for f in &search.items {
                 let extra = s.ov.d.found_extra(f);

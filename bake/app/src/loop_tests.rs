@@ -1389,36 +1389,58 @@ fn jump_opens_a_session_only_the_daemon_lists_on_a_middle_click() {
 }
 
 #[test]
-fn jump_keeps_a_codex_search_failure_out_of_the_palette() {
-    if !isolated("jump_keeps_a_codex_search_failure_out_of_the_palette") {
+fn jump_keeps_search_failures_out_of_the_palette() {
+    if !isolated("jump_keeps_search_failures_out_of_the_palette") {
         return;
     }
     let failure = "stat /home/someone/.codex/sessions: no such file or directory";
     let refused = (500, json!({"error": failure}).to_string());
-    let partial = (200, json!({"results": [], "remoteError": failure}).to_string());
-    for (n, (status, codex)) in [refused, partial].into_iter().enumerate() {
-        let dir = Dir::new(&format!("jump-codex-failure-{n}"));
+    let every_search_fails = Searches { chats: refused.clone(), work: refused.clone(), codex: refused };
+    let codex_flags_its_history = Searches {
+        chats: (200, r#"{"sessions": [], "view": {}}"#.into()),
+        work: (200, r#"{"items": []}"#.into()),
+        codex: (200, json!({"results": [], "remoteError": failure}).to_string()),
+    };
+    let cases = [
+        (every_search_fails, vec![crate::over::jump::CHATS_UNSEARCHABLE, crate::over::jump::WORK_UNSEARCHABLE, feed::search::CODEX_UNSEARCHABLE]),
+        (codex_flags_its_history, vec![feed::search::CODEX_UNSEARCHABLE]),
+    ];
+    for (n, (searches, lines)) in cases.into_iter().enumerate() {
+        let dir = Dir::new(&format!("jump-search-failure-{n}"));
         let mut a = app(sessions(&["a"]), &dir);
-        a.client = Some(codex_answering(status, codex));
+        a.client = Some(searches_answering(searches));
         let mut rt = runtime(a, (1440.0, 900.0));
         rt.state.ov.jump = Some(rune::TextEdit::new("importer"));
         rt.frame(DT);
         rt.frame(0.26);
-        until(&mut rt, |s| crate::over::search::codex_for(s).is_some_and(|f| f.is_some()));
+        until(&mut rt, |s| {
+            crate::over::search::codex_for(s).is_some_and(|f| f.is_some())
+                && crate::over::search::sessions_for(s).is_some_and(|f| f.is_some())
+                && crate::over::worksearch::found_for(s).is_some_and(|f| f.is_some())
+        });
         rt.frame(DT);
         let texts: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect();
-        assert!(texts.iter().any(|t| t == feed::search::CODEX_UNSEARCHABLE), "the palette says older Codex threads can't be searched: {texts:?}");
+        for line in lines {
+            assert!(texts.iter().any(|t| t == line), "the palette says {line:?}: {texts:?}");
+        }
         assert!(!texts.iter().any(|t| t.contains("stat ") || t.contains("/home") || t.contains("/.codex")), "no part of the daemon's error reaches the palette: {texts:?}");
     }
 }
 
-fn codex_answering(status: u16, codex: String) -> feed::catalog::Client {
+struct Searches {
+    chats: (u16, String),
+    work: (u16, String),
+    codex: (u16, String),
+}
+
+fn searches_answering(searches: Searches) -> feed::catalog::Client {
     use std::io::{BufRead, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
+    let searches = std::sync::Arc::new(searches);
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
-            let codex = codex.clone();
+            let searches = searches.clone();
             std::thread::spawn(move || {
                 let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
                 let mut request = String::new();
@@ -1429,7 +1451,13 @@ fn codex_answering(status: u16, codex: String) -> feed::catalog::Client {
                         break;
                     }
                 }
-                let (status, body) = if request.contains("surface=codex") { (status, codex) } else { (200, r#"{"sessions": [], "view": {}}"#.to_string()) };
+                let (status, body) = if request.contains("surface=codex") {
+                    &searches.codex
+                } else if request.contains("/api/v1/ledger/search") {
+                    &searches.work
+                } else {
+                    &searches.chats
+                };
                 let mut stream = stream;
                 let _ = write!(stream, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
             });
