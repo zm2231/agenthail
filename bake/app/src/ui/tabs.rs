@@ -494,6 +494,7 @@ pub fn strip_part<'a>(s: &'a App, k: &'a Kit, sizes: bool) -> Option<Part<'a>> {
             .tabs(items)
             .active(active.as_deref())
             .label("Sessions")
+            .busy_indicator(|k| crate::marks::glyph(crate::marks::Mark::Working, k))
             .on_select(|s: &mut App, id, _| activate(s, id))
             .on_close(|s: &mut App, id, _| close(s, id))
             .build(k)
