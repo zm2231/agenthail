@@ -286,11 +286,11 @@ fn compound_el(s: &App, request: &OpenRequest, route: &Route, busy: bool, k: &Ki
         list = list.child(own_words(s, format!("{}|note", request.id), "Add a note for the agent (optional)", None, k));
     }
     let response = if busy { None } else { compound_answer(s, request) };
-    let submit = Button::new(if route.sending(s, &request.id) { "Sending…" } else { "Send answers" }).variant(ButtonVariant::Submit).build(k).key("pick-submit");
+    let submit = crate::ui::send_button(Button::new(if route.sending(s, &request.id) { "Sending…" } else { "Send answers" }).icon(&icons::ARROW_UP), response.is_some(), k).build(k).key("pick-submit");
     let (id, to) = (request.id.clone(), route.clone());
     let submit = match response {
         Some(response) => submit.on_press(move |s: &mut App| to.answer(s, &id, response.clone())),
-        None => submit.opacity(0.5),
+        None => submit,
     };
     let submit = if reviewing { row().radius(10.0).border(1.0, you().alpha(0.6)).child(submit) } else { submit };
     list.child(row().gap(10.0).items_center().child(submit).children(decline(s, request, route, busy, k)).child(spacer()).child(pager_hint(k)))

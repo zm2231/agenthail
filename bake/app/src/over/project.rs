@@ -278,7 +278,7 @@ fn fold_line(id: &str, fold: String, open: bool, label: String, k: &Kit) -> El {
 fn crew_line(s: &App, x: &feed::catalog::Session, k: &Kit) -> El {
     let id = x.id.clone();
     let end = turn_end(x, !s.ov.d.asks(&x.id).iter().all(|a| a.answer.is_some()) || feed::derive::sessions::listed_need(x, &s.ov.needs));
-    let status = if live(x, &s.ov.needs) { rune_kit::Spinner::new().size(k.text_size(11.0)).build(k) } else { rune::icon(&icons::CIRCLE_CHECK, k.text_size(12.0)).color(weak(k)) };
+    let status = crate::marks::glyph(crate::marks::Mark::Working, k).opacity(if live(x, &s.ov.needs) { 1.0 } else { 0.0 });
     row()
         .key(format!("crew-{}", x.id))
         .w_full()
@@ -366,7 +366,7 @@ fn waiting_line(s: &App, lead: &str, k: &Kit) -> El {
         .justify_center()
         .items_center();
     if crew_at_work {
-        line = line.child(rune_kit::Spinner::new().size(k.text_size(11.0)).build(k));
+        line = line.child(crate::marks::glyph(crate::marks::Mark::Working, k));
     }
     line.child(text(label).font(k.text(META)).color(weak(k)))
         .child(text(who).font(k.text(META)).color(k.c.text_accent).truncate().shrink())
