@@ -5,7 +5,7 @@ use rune::{El, Icon, ScrollSpec, col, el, icon, row, text};
 use rune_kit::Kit;
 
 use crate::icons;
-use crate::theme::{self, BODY_BOLD, META, META_BOLD, SPRING, faint, muted};
+use crate::theme::{self, BODY_STRONG, META, CAPTION, SPRING, ink3, ink2};
 use crate::views::{Key, Place, State};
 use crate::{App, Screen};
 
@@ -171,9 +171,9 @@ fn views_body(s: &App, x: &Session, _: &str, k: &Kit) -> El {
             .justify_center()
             .gap(8.0)
             .padding(24.0)
-            .child(icon(&icons::VIEW, k.text_size(22.0)).color(faint()))
-            .child(text("No views in this conversation yet").font(k.text(BODY_BOLD)).color(muted()))
-            .child(text("Charts, diagrams and pages the agent shows land here, and can be pinned as tabs.").font(k.text(META)).color(faint()).wrap().max_w(260.0));
+            .child(icon(&icons::VIEW, k.text_size(22.0)).color(ink3()))
+            .child(text("No views in this conversation yet").font(k.text(BODY_STRONG)).color(ink2()))
+            .child(text("Charts, diagrams and pages the agent shows land here, and can be pinned as tabs.").font(k.text(META)).color(ink3()).wrap().max_w(260.0));
     }
     let session = x.id.clone();
     col().key("views-list").w_full().h_full().scroll(ScrollSpec { stick_bottom: false }).child(col().w_full().px(12.0).py(12.0).gap(4.0).children(listed.into_iter().map(|v| {
@@ -188,10 +188,10 @@ fn views_body(s: &App, x: &Session, _: &str, k: &Kit) -> El {
             .px(8.0)
             .py(7.0)
             .radius(8.0)
-            .hover(crate::theme::ink(0.06))
+            .hover(crate::theme::tone(0.06))
             .on_press(move |s: &mut App| open_view(s, &open))
-            .child(icon(&icons::VIEW, k.text_size(13.0)).color(faint()))
-            .child(col().grow(1.0).min_w(0.0).child(text(if v.title.is_empty() { v.name.clone() } else { v.title.clone() }).font(k.text(META_BOLD)).color(theme::text()).truncate()).child(text(format!("{} · version {}", v.name, v.version)).font(k.text(META)).color(faint()).truncate()))
+            .child(icon(&icons::VIEW, k.text_size(13.0)).color(ink3()))
+            .child(col().grow(1.0).min_w(0.0).child(text(if v.title.is_empty() { v.name.clone() } else { v.title.clone() }).font(k.text(CAPTION)).color(theme::ink()).truncate()).child(text(format!("{} · version {}", v.name, v.version)).font(k.text(META)).color(ink3()).truncate()))
             .child(
                 rune_kit::IconButton::new(&icons::PIN)
                     .label(if pinned { "Pinned as a tab" } else { "Pin as a tab" })
@@ -228,8 +228,8 @@ fn placed(s: &App, key: &Key, height: Option<f32>, covered: bool, k: &Kit) -> El
         None => e.w_full().h_full(),
     };
     match (s.views.state(key), s.views.slot(key)) {
-        (State::Ready | State::Loading, Some(_)) if covered => sized(el().key(format!("view-frame-{}-{:?}", key.name, key.place)).radius(10.0).fill(crate::theme::card())),
-        (State::Ready | State::Loading, Some(slot)) => sized(el().key(format!("view-frame-{}-{:?}", key.name, key.place)).radius(10.0).fill(crate::theme::card()).native_view(slot)),
+        (State::Ready | State::Loading, Some(_)) if covered => sized(el().key(format!("view-frame-{}-{:?}", key.name, key.place)).radius(10.0).fill(crate::theme::raised())),
+        (State::Ready | State::Loading, Some(slot)) => sized(el().key(format!("view-frame-{}-{:?}", key.name, key.place)).radius(10.0).fill(crate::theme::raised()).native_view(slot)),
         (State::Failed(why), _) => {
             let retry = key.clone();
             sized(
@@ -239,8 +239,8 @@ fn placed(s: &App, key: &Key, height: Option<f32>, covered: bool, k: &Kit) -> El
                     .justify_center()
                     .gap(8.0)
                     .radius(10.0)
-                    .border(1.0, crate::theme::ink(0.08))
-                    .child(text(why).font(k.text(META)).color(muted()).wrap().max_w(320.0))
+                    .border(1.0, crate::theme::tone(0.08))
+                    .child(text(why).font(k.text(META)).color(ink2()).wrap().max_w(320.0))
                     .child(rune_kit::Button::new("Try again").variant(rune_kit::ButtonVariant::Ghost).control_size(rune_kit::ControlSize::Small).on_press(move |s: &mut App| s.views.retry(&retry)).build(k)),
             )
         }
@@ -252,11 +252,11 @@ fn placed(s: &App, key: &Key, height: Option<f32>, covered: bool, k: &Kit) -> El
                     .items_center()
                     .justify_center()
                     .radius(10.0)
-                    .fill(crate::theme::card())
+                    .fill(crate::theme::raised())
                     .child(rune_kit::Button::new("Show the view").variant(rune_kit::ButtonVariant::Ghost).control_size(rune_kit::ControlSize::Small).on_press(move |s: &mut App| s.views.ask(&ask)).build(k)),
             )
         }
-        _ => sized(col().key(format!("view-loading-{}", key.name)).items_center().justify_center().radius(10.0).fill(crate::theme::card()).child(rune_kit::Spinner::new().size(k.text_size(14.0)).build(k))),
+        _ => sized(col().key(format!("view-loading-{}", key.name)).items_center().justify_center().radius(10.0).fill(crate::theme::raised()).child(rune_kit::Spinner::new().size(k.text_size(14.0)).build(k))),
     }
 }
 
@@ -276,10 +276,10 @@ pub fn panel(s: &App, x: &Session, k: &Kit) -> El {
             .motion(SPRING)
             .role("tab")
             .label(entry.title.clone())
-            .hover(crate::theme::ink(0.06))
+            .hover(crate::theme::tone(0.06))
             .on_press(move |s: &mut App| select(s, &pick))
-            .child(icon(entry.icon, k.text_size(12.0)).color(if on { theme::text() } else { faint() }))
-            .child(text(entry.title).font(k.text(META_BOLD)).color(if on { theme::text() } else { faint() }).truncate().max_w(140.0));
+            .child(icon(entry.icon, k.text_size(12.0)).color(if on { theme::ink() } else { ink3() }))
+            .child(text(entry.title).font(k.text(CAPTION)).color(if on { theme::ink() } else { ink3() }).truncate().max_w(140.0));
         if entry.closes {
             tab = tab.child(
                 row()
@@ -287,16 +287,16 @@ pub fn panel(s: &App, x: &Session, k: &Kit) -> El {
                     .radius(4.0)
                     .role("button")
                     .label("Close tab")
-                    .hover(crate::theme::ink(0.10))
+                    .hover(crate::theme::tone(0.10))
                     .on_press(move |s: &mut App| {
                         if let Some(kind) = kind(&shut) {
                             (kind.close)(s, &session, &shut);
                         }
                     })
-                    .child(icon(&icons::CLOSE, k.text_size(10.0)).color(faint())),
+                    .child(icon(&icons::CLOSE, k.text_size(10.0)).color(ink3())),
             );
         }
-        if on { tab.fill(crate::theme::ink(0.10)).border(1.0, crate::theme::ink(0.08)) } else { tab }
+        if on { tab.fill(crate::theme::tone(0.10)).border(1.0, crate::theme::tone(0.08)) } else { tab }
     }));
     let body = kind(&chosen).map(|kind| (kind.body)(s, x, &chosen, k)).unwrap_or_else(|| super::rail::rail(s, x, k));
     col().key("panel").w_full().h_full().child(tabs).child(el().w_full().h(1.0).fill(crate::theme::line())).child(col().key(format!("panel-body-{chosen}")).w_full().grow(1.0).min_h(0.0).child(body))

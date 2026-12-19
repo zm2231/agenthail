@@ -9,7 +9,7 @@ use crate::App;
 use crate::over::rows::Part;
 use crate::over::inbox;
 use crate::ui::waiting::{self, Route};
-use crate::over::ui::{self, BODY, BODY_MED, META, META_MED, base, strong, weak};
+use crate::over::ui::{self, BODY, BODY_STRONG, META, base, strong, weak};
 
 #[derive(Hash)]
 struct Shown {
@@ -73,13 +73,13 @@ fn line_of(s: &App, d: &Decision, id: &str, shown: &Shown, k: &Kit, main_kit: &K
         meta.push(shown.since.clone());
     }
     let title = if d.work_title.is_empty() { d.reason_text() } else { d.work_title.clone() };
-    let mut body = col().grow(1.0).shrink().min_w(0.0).gap(4.0).child(text(crate::over::plain(&title)).font(k.text(BODY_MED)).color(strong(k)).max_lines(2).wrap());
+    let mut body = col().grow(1.0).shrink().min_w(0.0).gap(4.0).child(text(crate::over::plain(&title)).font(k.text(BODY_STRONG)).color(strong(k)).max_lines(2).wrap());
     if !d.work_title.is_empty() && !d.reason.is_empty() {
         body = body.child(text(crate::over::plain(&d.reason_text())).font(k.text(META)).color(base(k)).max_lines(2).wrap());
     }
-    let mut facts = row().gap(8.0).items_center().child(ui::avatar(if project.is_empty() { who } else { project }, 16.0)).child(text(meta.join(" · ")).font(k.text(META)).color(weak(k)).truncate().shrink());
+    let mut facts = row().gap(8.0).items_center().child(ui::avatar(if project.is_empty() { who } else { project }, k)).child(text(meta.join(" · ")).font(k.text(META)).color(weak(k)).truncate().shrink());
     if !d.holds_up.is_empty() {
-        facts = facts.child(text(format!("Holds up {}", d.holds_up.len())).font(k.text(META_MED)).color(ui::needs_color(k)));
+        facts = facts.child(text(format!("Holds up {}", d.holds_up.len())).font(k.text(META)).color(ui::needs_color(k)));
     }
     if !d.work_item.is_empty() && d.covers.is_empty() {
         facts = facts.child(ui::id_label(&crate::over::short_id(&d.work_item), k));
@@ -88,14 +88,14 @@ fn line_of(s: &App, d: &Decision, id: &str, shown: &Shown, k: &Kit, main_kit: &K
         facts = facts.child(text(p).font(k.text(META)).color(weak(k)));
     }
     if !d.covers.is_empty() {
-        body = body.child(text(format!("Covers {} items", d.covers.len())).font(k.text(META_MED)).color(base(k)));
+        body = body.child(text(format!("Covers {} items", d.covers.len())).font(k.text(META)).color(base(k)));
         for c in &d.covers {
             let title = if c.work_title.is_empty() { c.reason_text() } else { c.work_title.clone() };
             body = body.child(row().gap(6.0).items_center().child(ui::id_label(&crate::over::short_id(&c.work_item), k)).child(text(crate::over::plain(&title)).font(k.text(META)).color(base(k)).truncate().shrink()));
         }
     }
     for (q, answer) in d.recommended_lines() {
-        body = body.child(row().gap(6.0).items_center().child(text(crate::over::plain(&q)).font(k.text(META)).color(base(k)).truncate().shrink()).child(text("→".to_string()).font(k.text(META)).color(weak(k))).child(text(answer).font(k.text(META_MED)).color(strong(k))));
+        body = body.child(row().gap(6.0).items_center().child(text(crate::over::plain(&q)).font(k.text(META)).color(base(k)).truncate().shrink()).child(text("→".to_string()).font(k.text(META)).color(weak(k))).child(text(answer).font(k.text(META)).color(strong(k))));
     }
     body = body.child(facts);
     if !d.request_error.is_empty() {
@@ -117,7 +117,7 @@ fn line_of(s: &App, d: &Decision, id: &str, shown: &Shown, k: &Kit, main_kit: &K
     } else if d.recommended().is_some() {
         let dd = d.clone();
         let (acting, unconfirmed) = (shown.acting, shown.unconfirmed);
-        let mut accept = Button::new(if acting { "Answering…" } else if unconfirmed { "Sent, not confirmed" } else { "Accept recommended" }).variant(ButtonVariant::Contrast).control_size(ControlSize::Small).disabled(acting || unconfirmed).on_press(move |s: &mut App| inbox::accept(s, &dd));
+        let mut accept = Button::new(if acting { "Answering…" } else if unconfirmed { "Sent, not confirmed" } else { "Accept recommended" }).variant(ButtonVariant::Submit).control_size(ControlSize::Small).disabled(acting || unconfirmed).on_press(move |s: &mut App| inbox::accept(s, &dd));
         if shift {
             accept = accept.shortcut("⇧↩");
         }
@@ -165,7 +165,7 @@ pub fn answer_panel(s: &App, d: &Decision, k: &Kit, main_kit: &Kit) -> El {
     let Some(request) = waiting::shown_of(s, &d.session_id, &open) else { return el() };
     let busy = inbox::held(s, d, &request.id);
     let who = s.ov.d.shown_who(d).unwrap_or_else(|| "A session".into());
-    let head = row().w_full().gap(8.0).items_center().child(text(crate::over::plain(&waiting::request_heading(request, &who))).font(k.text(BODY_MED)).color(strong(k)).wrap().grow(1.0).min_w(0.0)).children(waiting::switcher(&d.session_id, &open, &request.id, k));
+    let head = row().w_full().gap(8.0).items_center().child(text(crate::over::plain(&waiting::request_heading(request, &who))).font(k.text(BODY_STRONG)).color(strong(k)).wrap().grow(1.0).min_w(0.0)).children(waiting::switcher(&d.session_id, &open, &request.id, k));
     let route = Route::Decision(Box::new(d.clone()));
     col()
         .key(format!("decision-answer-{}", d.id()))
@@ -208,7 +208,7 @@ pub fn reply_panel(s: &App, tag: &str, d: &Decision, who: &str, k: &Kit) -> El {
     }).variant(ButtonVariant::Contrast).control_size(ControlSize::Small).disabled(!ready).on_press(move |s: &mut App| inbox::reply_as_new(s, &dd)).build(k).key(format!("{tag}-reply-send"));
     let mut c = col().key(format!("decision-reply-{id}")).w_full().gap(8.0).pl(4.0);
     if let Some(sent) = st.replied.get(&id) {
-        c = c.child(row().gap(6.0).items_center().child(icon(&icons::CIRCLE_CHECK, k.text_size(12.0)).color(base(k))).child(text(sent.clone()).font(k.text(META_MED)).color(base(k))));
+        c = c.child(row().gap(6.0).items_center().child(icon(&icons::CIRCLE_CHECK, k.text_size(12.0)).color(base(k))).child(text(sent.clone()).font(k.text(META)).color(base(k))));
     }
     c.child(field).child(row().gap(8.0).items_center().child(send).child(text("It goes to the session holding the work, as your message.".to_string()).font(k.text(META)).color(weak(k)).wrap().shrink()))
 }
@@ -238,7 +238,7 @@ impl ReviewShown {
 }
 
 pub fn shown_review_buttons(shown: &ReviewShown, size: ControlSize, key: &str, mut r: El, k: &Kit, approve: impl Fn(&mut App) + 'static, changes: impl Fn(&mut App) + 'static) -> El {
-    let mut a = Button::new(shown.approve).variant(ButtonVariant::Contrast).control_size(size).disabled(!shown.ready).on_press(approve);
+    let mut a = Button::new(shown.approve).variant(ButtonVariant::Submit).control_size(size).disabled(!shown.ready).on_press(approve);
     let mut c = Button::new("Ask for changes").variant(ButtonVariant::Ghost).control_size(size).disabled(!shown.ready).on_press(changes);
     if shown.old {
         a = a.help(review::needs_newer_note());
@@ -321,7 +321,7 @@ pub fn section_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
         if group != last {
             let n = s.ov.counted(rest.iter().filter(|x| x.group_title() == group).count());
             let first = last.is_empty();
-            list.push(Part::row(format!("decisions-group-{group}"), (group, n, first), move || text(n.map_or_else(|| group.to_string(), |n| format!("{group} · {n}"))).font(k.text(META_MED)).color(weak(k)).px(14.0).pt(if first { 6.0 } else { 12.0 }).pb(2.0)));
+            list.push(Part::row(format!("decisions-group-{group}"), (group, n, first), move || text(n.map_or_else(|| group.to_string(), |n| format!("{group} · {n}"))).font(k.text(META)).color(weak(k)).px(14.0).pt(if first { 6.0 } else { 12.0 }).pb(2.0)));
             last = group;
         }
         list.push(line(s, d, id.clone(), target.as_deref() == Some(id.as_str()), k, main_kit));
@@ -351,7 +351,7 @@ pub fn section_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
         for p in list {
             l = l.child(p.el());
         }
-        c.child(ui::card(l, k))
+        c.child(ui::card(l))
     })
 }
 

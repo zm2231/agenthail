@@ -3,7 +3,7 @@ use feed::holders::{self, pins};
 use rune::{El, icon, row, text};
 use rune_kit::{Kit, Menu, MenuItem, Placement};
 
-use crate::theme::{META, accent};
+use crate::theme::{META, ink};
 use crate::{App, icons};
 
 pub fn picker(s: &App, x: &Session, k: &Kit) -> Option<El> {
@@ -24,13 +24,13 @@ pub fn picker(s: &App, x: &Session, k: &Kit) -> Option<El> {
             .px(8.0)
             .py(3.0)
             .radius(7.0)
-            .hover(crate::theme::ink(0.08))
+            .hover(crate::theme::tone(0.08))
             .role("button")
             .label(said)
             .help(holders::summary(shared))
             .on_press(move |s: &mut App| s.holder_menu = if open { None } else { Some(id.clone()) })
-            .child(icon(&icons::TERMINAL, k.text_size(12.0)).color(accent()))
-            .child(text(words).font(k.text(META)).color(accent())),
+            .child(icon(&icons::TERMINAL, k.text_size(12.0)).color(ink()))
+            .child(text(words).font(k.text(META)).color(ink())),
     )
 }
 

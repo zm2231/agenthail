@@ -4,7 +4,7 @@ use rune_kit::{Button, ButtonVariant, ColorPicker, ControlSize, Hsv, Kit};
 
 use super::controls::chosen;
 use super::{Prefs, set, writing};
-use crate::theme::{self, META, muted};
+use crate::theme::{self, META, ink2};
 
 const MESH: usize = 3;
 
@@ -26,7 +26,7 @@ fn pick(hsv: Hsv) -> Pick {
 pub(super) fn open_accent(s: &mut Prefs) {
     let Some(view) = crate::look::view() else { return };
     let current = chosen(&view, "theme.accent", "system");
-    let hsv = Hsv::from_hex(current).unwrap_or_else(|| Hsv::from_color(theme::accent()));
+    let hsv = Hsv::from_hex(current).unwrap_or_else(|| Hsv::from_color(theme::ink()));
     s.appearance.accent_edit = Some(pick(hsv));
 }
 
@@ -145,7 +145,7 @@ pub(super) fn mesh_editor(s: &Prefs, k: &Kit) -> Option<El> {
             .py(12.0)
             .gap(10.0)
             .key("appearance-mesh-editor")
-            .child(text("Pick each corner and edge of a 3 by 3 gradient.").font(k.text(META)).color(muted()))
+            .child(text("Pick each corner and edge of a 3 by 3 gradient.").font(k.text(META)).color(ink2()))
             .child(row().gap(18.0).child(left).child(picker))
             .child(row().w_full().justify_end().child(actions)),
     )

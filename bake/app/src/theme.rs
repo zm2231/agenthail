@@ -1,64 +1,87 @@
 use std::cell::Cell;
 
-use rune::{Color, Spring, TextStyle, oklch};
+use rune::{Anim, Color, Curve, Easing, Shadow, Spring, TextStyle, oklch};
 use rune_kit::KitTheme;
 
-pub const META: TextStyle = TextStyle::new(12.0, 450.0);
-pub const META_BOLD: TextStyle = TextStyle::new(12.0, 600.0);
-pub const BODY: TextStyle = TextStyle::new(13.5, 420.0);
-pub const BODY_BOLD: TextStyle = TextStyle::new(13.5, 600.0);
-pub const LABEL: TextStyle = TextStyle::new(10.5, 680.0);
-pub const TITLE: TextStyle = TextStyle::new(15.0, 650.0);
-pub const HEADING: TextStyle = TextStyle::new(22.0, 680.0);
+pub const CAPTION: TextStyle = TextStyle::new(11.0, 500.0).lh(14.0);
+pub const META: TextStyle = TextStyle::new(12.0, 450.0).lh(16.0);
+pub const BODY: TextStyle = TextStyle::new(13.5, 430.0).lh(19.0);
+pub const BODY_STRONG: TextStyle = TextStyle::new(13.5, 600.0).lh(19.0);
+pub const TITLE: TextStyle = TextStyle::new(15.0, 620.0).lh(20.0);
+pub const PAGE: TextStyle = TextStyle::new(22.0, 650.0).lh(28.0).tracking(-0.22);
+pub const READ: TextStyle = TextStyle::new(14.5, 420.0).lh(22.0);
+
+pub mod space {
+    pub const S2: f32 = 2.0;
+    pub const S4: f32 = 4.0;
+    pub const S8: f32 = 8.0;
+    pub const S12: f32 = 12.0;
+    pub const S16: f32 = 16.0;
+    pub const S24: f32 = 24.0;
+    pub const S32: f32 = 32.0;
+    pub const S48: f32 = 48.0;
+}
+
+pub mod radius {
+    pub const PILL: f32 = 4.0;
+    pub const CONTROL: f32 = 6.0;
+    pub const CARD: f32 = 10.0;
+}
 
 pub const SPRING: Spring = Spring::new(0.32, 0.08);
+pub const FADE: Anim = Anim::new(Curve::tween(0.16, Easing::EASE_OUT));
+pub const PULSE_SECS: f64 = 1.2;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Paint {
     pub dark: bool,
     pub increased: bool,
-    pub text: Color,
-    pub muted: Color,
-    pub faint: Color,
-    pub card: Color,
-    pub card_deep: Color,
-    pub raised: Color,
-    pub line: Color,
-    pub wash: Color,
-    pub accent: Color,
-    pub accent_deep: Color,
-    pub attention: Color,
-    pub done: Color,
-    pub failed: Color,
-    pub glass_tint: Color,
     pub ground: Color,
-    pub pane: Color,
-    pub border: Color,
+    pub side: Color,
+    pub raised: Color,
+    pub float: Color,
+    pub hover: Color,
+    pub selected: Color,
+    pub line: Color,
+    pub ink: Color,
+    pub ink2: Color,
+    pub ink3: Color,
+    pub you: Color,
+    pub you_fill: Color,
+    pub you_wash: Color,
+    pub fail: Color,
+    pub pass: Color,
+    pub focus: Color,
+    pub edge: Color,
     pub blur: f32,
 }
 
+const GRAPHITE: f32 = 255.0;
+const AMBER: (f32, f32, f32) = (0.80, 0.14, 70.0);
+
 impl Paint {
     pub fn dark() -> Paint {
+        let you = oklch(AMBER.0, AMBER.1, AMBER.2);
         Paint {
             dark: true,
             increased: false,
-            text: oklch(0.96, 0.004, 270.0),
-            muted: oklch(0.74, 0.012, 270.0),
-            faint: oklch(0.58, 0.012, 270.0),
-            card: oklch(0.185, 0.008, 275.0),
-            card_deep: oklch(0.16, 0.008, 275.0),
-            raised: oklch(0.235, 0.01, 275.0),
+            ground: oklch(0.170, 0.004, GRAPHITE),
+            side: oklch(0.150, 0.004, GRAPHITE),
+            raised: oklch(0.212, 0.005, GRAPHITE),
+            float: oklch(0.235, 0.006, GRAPHITE),
+            hover: Color::WHITE.alpha(0.045),
+            selected: Color::WHITE.alpha(0.085),
             line: Color::WHITE.alpha(0.075),
-            wash: Color::WHITE.alpha(0.055),
-            accent: oklch(0.72, 0.15, 268.0),
-            accent_deep: oklch(0.48, 0.16, 270.0),
-            attention: oklch(0.80, 0.15, 70.0),
-            done: oklch(0.78, 0.15, 155.0),
-            failed: oklch(0.70, 0.18, 25.0),
-            glass_tint: oklch(0.13, 0.012, 275.0).alpha(0.58),
-            ground: oklch(0.16, 0.008, 275.0),
-            pane: oklch(0.16, 0.008, 275.0),
-            border: Color::WHITE.alpha(0.07),
+            ink: oklch(0.950, 0.003, GRAPHITE),
+            ink2: oklch(0.745, 0.008, GRAPHITE),
+            ink3: oklch(0.590, 0.008, GRAPHITE),
+            you,
+            you_fill: you,
+            you_wash: you.alpha(0.12),
+            fail: oklch(0.700, 0.170, 25.0),
+            pass: oklch(0.760, 0.120, 155.0),
+            focus: oklch(0.820, 0.030, GRAPHITE),
+            edge: Color::WHITE.alpha(0.07),
             blur: 22.0,
         }
     }
@@ -69,49 +92,50 @@ impl Paint {
     }
 
     pub fn plain_light() -> Paint {
+        let you = oklch(0.550, 0.150, 60.0);
         Paint {
             dark: false,
             increased: false,
-            text: oklch(0.22, 0.006, 265.0),
-            muted: oklch(0.45, 0.012, 270.0),
-            faint: oklch(0.55, 0.012, 270.0),
-            card: Color::WHITE,
-            card_deep: oklch(0.985, 0.0, 0.0),
-            raised: oklch(0.94, 0.005, 265.0),
-            line: Color::BLACK.alpha(0.09),
-            wash: Color::BLACK.alpha(0.045),
-            accent: oklch(0.55, 0.17, 268.0),
-            accent_deep: oklch(0.45, 0.17, 270.0),
-            attention: oklch(0.58, 0.15, 70.0),
-            done: oklch(0.52, 0.14, 155.0),
-            failed: oklch(0.55, 0.2, 25.0),
-            glass_tint: Color::WHITE.alpha(0.9),
-            ground: oklch(0.958, 0.004, 265.0),
-            pane: oklch(0.958, 0.004, 265.0),
-            border: Color::BLACK.alpha(0.09),
+            ground: oklch(0.992, 0.002, GRAPHITE),
+            side: oklch(0.962, 0.003, GRAPHITE),
+            raised: oklch(0.968, 0.003, GRAPHITE),
+            float: oklch(1.0, 0.0, 0.0),
+            hover: Color::BLACK.alpha(0.040),
+            selected: Color::BLACK.alpha(0.070),
+            line: Color::BLACK.alpha(0.085),
+            ink: oklch(0.215, 0.006, GRAPHITE),
+            ink2: oklch(0.450, 0.010, GRAPHITE),
+            ink3: oklch(0.540, 0.010, GRAPHITE),
+            you,
+            you_fill: oklch(AMBER.0, AMBER.1, AMBER.2),
+            you_wash: you.alpha(0.14),
+            fail: oklch(0.550, 0.190, 25.0),
+            pass: oklch(0.520, 0.130, 155.0),
+            focus: oklch(0.400, 0.030, GRAPHITE),
+            edge: Color::BLACK.alpha(0.09),
             blur: 0.0,
         }
     }
 
     pub fn map(self, f: impl Fn(Color) -> Color) -> Paint {
         Paint {
-            text: f(self.text),
-            muted: f(self.muted),
-            faint: f(self.faint),
-            card: f(self.card),
-            card_deep: f(self.card_deep),
-            raised: f(self.raised),
-            line: f(self.line),
-            wash: f(self.wash),
-            accent: f(self.accent),
-            accent_deep: f(self.accent_deep),
-            attention: f(self.attention),
-            done: f(self.done),
-            failed: f(self.failed),
-            glass_tint: f(self.glass_tint),
             ground: f(self.ground),
-            pane: f(self.pane),
-            border: f(self.border),
+            side: f(self.side),
+            raised: f(self.raised),
+            float: f(self.float),
+            hover: f(self.hover),
+            selected: f(self.selected),
+            line: f(self.line),
+            ink: f(self.ink),
+            ink2: f(self.ink2),
+            ink3: f(self.ink3),
+            you: f(self.you),
+            you_fill: f(self.you_fill),
+            you_wash: f(self.you_wash),
+            fail: f(self.fail),
+            pass: f(self.pass),
+            focus: f(self.focus),
+            edge: f(self.edge),
             ..self
         }
     }
@@ -137,60 +161,64 @@ pub fn paint() -> Paint {
     PAINT.get()
 }
 
-pub fn text() -> Color {
-    paint().text
-}
-
-pub fn muted() -> Color {
-    paint().muted
-}
-
-pub fn faint() -> Color {
-    paint().faint
-}
-
-pub fn card() -> Color {
-    paint().card
-}
-
-pub fn card_deep() -> Color {
-    paint().card_deep
+pub fn ground() -> Color {
+    paint().ground
 }
 
 pub fn raised() -> Color {
     paint().raised
 }
 
+pub fn hover() -> Color {
+    paint().hover
+}
+
+pub fn selected() -> Color {
+    paint().selected
+}
+
 pub fn line() -> Color {
     paint().line
 }
 
-pub fn wash() -> Color {
-    paint().wash
+pub fn ink() -> Color {
+    paint().ink
 }
 
-pub fn accent() -> Color {
-    paint().accent
+pub fn ink2() -> Color {
+    paint().ink2
 }
 
-pub fn accent_deep() -> Color {
-    paint().accent_deep
+pub fn ink3() -> Color {
+    paint().ink3
 }
 
-pub fn attention() -> Color {
-    paint().attention
+pub fn you() -> Color {
+    paint().you
 }
 
-pub fn done() -> Color {
-    paint().done
+pub fn you_wash() -> Color {
+    paint().you_wash
 }
 
-pub fn failed() -> Color {
-    paint().failed
+pub fn fail() -> Color {
+    paint().fail
 }
 
-pub fn glass_tint() -> Color {
-    paint().glass_tint
+pub fn pass() -> Color {
+    paint().pass
+}
+
+pub fn focus() -> Color {
+    paint().focus
+}
+
+pub fn on_you() -> Color {
+    oklch(0.170, 0.004, GRAPHITE)
+}
+
+pub fn float_shadow(dark: bool) -> Shadow {
+    Shadow { x: 0.0, y: 8.0, blur: 24.0, spread: 0.0, color: Color::BLACK.alpha(if dark { 0.35 } else { 0.12 }), inset: false }
 }
 
 pub fn hue_for(name: &str) -> f32 {
@@ -198,7 +226,7 @@ pub fn hue_for(name: &str) -> f32 {
     (h % 360) as f32
 }
 
-pub fn ink(alpha: f32) -> Color {
+pub fn tone(alpha: f32) -> Color {
     if paint().dark { Color::WHITE.alpha(alpha) } else { Color::BLACK.alpha(alpha * 0.9) }
 }
 
@@ -209,18 +237,7 @@ pub fn paint_key() -> u64 {
 fn key_of(p: &Paint) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    (p.dark, p.text, p.muted, p.faint, p.card, p.card_deep, p.raised, p.line, p.wash, p.accent, p.accent_deep, p.attention).hash(&mut h);
-    (p.increased, p.done, p.failed, p.glass_tint, p.ground, p.pane, p.border, p.blur.to_bits()).hash(&mut h);
+    (p.dark, p.increased, p.ground, p.side, p.raised, p.float, p.hover, p.selected, p.line, p.ink, p.ink2, p.ink3).hash(&mut h);
+    (p.you, p.you_fill, p.you_wash, p.fail, p.pass, p.focus, p.edge, p.blur.to_bits()).hash(&mut h);
     h.finish()
-}
-
-pub fn outline() -> Color {
-    let p = paint();
-    if p.dark { p.line } else { crate::cream::cream(oklch(0.6, 0.004, 265.0)) }
-}
-
-pub fn on_accent() -> Color {
-    let p = paint();
-    let l = p.accent.mix(p.accent_deep, 0.5).luminance();
-    if 1.05 / (l + 0.05) >= (l + 0.05) / 0.05 { Color::WHITE } else { Color::BLACK }
 }

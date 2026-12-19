@@ -131,11 +131,11 @@ fn sidebar_avatars_fill_their_slot_and_keep_the_label_beside_them_at_every_text_
     let dir = Dir::new("text-scale-avatars");
     for scale in [1.0, 1.6] {
         let rt = laid_out(scale, "now", &dir);
-        let (slot, chip, label) = (rect(&rt, "p-p1/avatar"), rect(&rt, "p-p1/avatar/chip"), rect(&rt, "p-p1/label"));
+        let (slot, chip, label) = (rect(&rt, "p-p1/avatar"), rect(&rt, "p-p1/avatar/monogram"), rect(&rt, "p-p1/label"));
         assert!((slot[2] - 16.0 * scale).abs() < 0.01, "the slot follows the text at {scale}: {slot:?}");
-        assert!((chip[2] - (slot[2] + 2.0)).abs() < 0.01, "the chip fills its slot at {scale}: {chip:?} in {slot:?}");
+        assert!((chip[2] - (slot[2] + 2.0)).abs() < 0.01, "the monogram fills its slot at {scale}: {chip:?} in {slot:?}");
         let gap = label[0] - (chip[0] + chip[2]);
-        assert!((gap - 5.0).abs() < 0.01, "the label sits 5 pt past the chip at {scale}: {gap}");
+        assert!((gap - 5.0).abs() < 0.01, "the label sits 5 pt past the monogram at {scale}: {gap}");
     }
 }
 
@@ -173,7 +173,7 @@ fn a_new_link_colour_reaches_the_transcript_rows_already_shown() {
     let mut rt = laid_out(1.0, "session", &dir);
     let mut screen = Capture::new();
     assert_eq!(red(&screen.pixels(&mut rt)), 0, "nothing is red before the link colour changes");
-    let view: feed::look::View = serde_json::from_value(json!({"colors": {"link": {"dark": "#ff2020", "light": "#ff2020"}}})).unwrap();
+    let view: feed::look::View = serde_json::from_value(json!({"colors": {"link": {"dark": "#ff2020", "light": "#ff2020"}}, "chosen": {"color.link": "#ff2020"}})).unwrap();
     crate::look::take_view(crate::look::ticket(), view);
     rt.frame(DT);
     rt.settle_all();
@@ -475,7 +475,7 @@ fn now_keeps_its_title_and_notes_when_more_things_need_you_or_the_brief_shows() 
     let mut rt = laid_out_in(1.6, "work", &dir, SMALLEST, Some(LONG_TITLE));
     rt.frame(DT);
     rt.frame(DT);
-    let rail = said(&rt, "WHO'S WORKING");
+    let rail = said(&rt, "Who's working");
     let note = said(&rt, "No checks recorded");
     assert!(note[0] + note[2] <= rail[0], "the evidence note {note:?} wraps before the rail {rail:?}");
 }
@@ -649,6 +649,7 @@ fn contrast_shown(dir: &Dir, shown: &str, dark: bool, increased: bool) -> Runtim
     let items = contrast_items();
     let mut rt = laid_out(1.0, "session", dir);
     rt.set_system_dark(dark);
+    rt.set_system_reduced_motion(true);
     rt.set_system_increased_contrast(increased);
     rt.update(|s, _| {
         if let Some(pane) = s.panes.get_mut("a") {

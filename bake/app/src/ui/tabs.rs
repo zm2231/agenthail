@@ -5,7 +5,7 @@ use rune_kit::shell::{TabItem, TabItemStatus, TabOrientation, TabStrip};
 use rune_kit::{Kit, Menu, MenuItem};
 
 use super::window::{self, MAIN};
-use crate::theme::{META, accent, muted};
+use crate::theme::{META, ink, ink2};
 use crate::over::rows::Part;
 use crate::{App, Screen};
 
@@ -484,7 +484,7 @@ pub fn strip_part<'a>(s: &'a App, k: &'a Kit, sizes: bool) -> Option<Part<'a>> {
             };
             let id = t.id.clone();
             let item = TabItem::new(t.id, t.title);
-            let item = if id == tabs::NEW_SESSION { item.icon(&crate::icons::PENCIL) } else { item.avatar(crate::over::ui::avatar(&t.project, 16.0)) };
+            let item = if id == tabs::NEW_SESSION { item.icon(&crate::icons::PENCIL) } else { item.avatar(crate::over::ui::avatar(&t.project, k)) };
             item
                 .status(status)
                 .marked(t.marked)
@@ -586,7 +586,7 @@ fn one_notice(s: &App, which: Notice, k: &Kit) -> Option<El> {
         .py(3.0)
         .radius(10.0)
         .fill(k.c.surface_raised)
-        .child(text(said).font(k.text(META)).color(muted()).truncate().shrink().min_w(0.0));
+        .child(text(said).font(k.text(META)).color(ink2()).truncate().shrink().min_w(0.0));
     if which == Notice::Closed {
         let names = s.tabs.closed.as_ref().map(|(_, names, _)| names.as_str()).unwrap_or_default();
         let why = if s.tabs.closed_titles.len() > 1 {
@@ -594,12 +594,12 @@ fn one_notice(s: &App, which: Notice, k: &Kit) -> Option<El> {
         } else {
             format!("Closed {names}. Agenthail closed the least recently used tab to make room")
         };
-        return Some(n.child(text(action.to_string()).font(k.text(META)).color(accent())).help(why).on_press(|s: &mut App| reopen(s)));
+        return Some(n.child(text(action.to_string()).font(k.text(META)).color(ink())).help(why).on_press(|s: &mut App| reopen(s)));
     }
     if action.is_empty() {
         return Some(n);
     }
-    Some(n.child(text(action.to_string()).font(k.text(META)).color(accent())).on_press(|s: &mut App| {
+    Some(n.child(text(action.to_string()).font(k.text(META)).color(ink())).on_press(|s: &mut App| {
         if let Some(a) = s.tabs.archived.as_mut() {
             a.unarchiving = false;
         }

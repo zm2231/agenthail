@@ -10,7 +10,7 @@ use feed::derive::sessions::live;
 use feed::derive::turn_end::turn_end;
 
 use crate::over::{Line, Work, plain, short_id};
-use crate::over::ui::{self, BODY, BODY_MED, HEAD, META, META_MED, Room, base, strong, weak};
+use crate::over::ui::{self, BODY, BODY_STRONG, TITLE, META, Room, base, strong, weak};
 use crate::over::go;
 use crate::{App, Screen};
 
@@ -42,7 +42,7 @@ fn room(s: &App, key: &str, name: &str, k: &Kit) -> Room {
     let (Some(start), Some(end)) = (ui::fit_width(s, LEADING_START), ui::fit_width(s, TRAILING_END)) else { return Room::Labels };
     let sep = rune::text::advance("/", k.text(BODY));
     let arrows = crate::over::nav::width(s);
-    let shown = rune::text::advance(name, k.text(BODY_MED)).min(name_most(s));
+    let shown = rune::text::advance(name, k.text(BODY_STRONG)).min(name_most(s));
     let crumb = rune::text::advance("Projects", k.text(BODY)) + sep + shown + 16.0;
     let title = arrows + AVATAR + AVATAR_GAP + crumb;
     let free = end - start - title.max(k.text_size(ui::TOOLBAR_TITLE_MIN)) - ui::toolbar_fade(k);
@@ -64,7 +64,7 @@ fn toolbar(s: &App, key: &str, k: &Kit) -> Toolbar {
         .shrink()
         .min_w(0.0)
         .children(crate::over::nav::arrows(s, k))
-        .child(row().gap(AVATAR_GAP).items_center().shrink().min_w(0.0).child(ui::avatar(&name, AVATAR)).child(ui::crumb_within(&[("Projects", false), (&name, true)], name_most(s), k)))
+        .child(row().gap(AVATAR_GAP).items_center().shrink().min_w(0.0).child(ui::avatar(&name, &k)).child(ui::crumb_within(&[("Projects", false), (&name, true)], name_most(s), k)))
         .on_layout(|s: &mut App, r: [f32; 4]| ui::keep_width(s, LEADING_START, r[0]));
     let brief = if room == Room::Icons { crate::over::decisions::brief_icon(s, key, k) } else { crate::over::decisions::brief_button(s, key, k) };
     let start = if room == Room::Labels { ui::new_session_button(Some(key), k) } else { ui::new_session_icon(Some(key), k) };
@@ -111,14 +111,14 @@ pub fn work_card(s: &App, w: &Work, k: &Kit) -> El {
             .border(1.0, if yours { k.c.warning.icon.alpha(0.35) } else { ui::edge() })
             .hover(k.c.surface_raised_hover)
             .on_press(move |s: &mut App| go(s, Screen::Work(open.clone())))
-            .child(ui::fitted(&fit, &title, width, BODY_MED.lh(19.0), strong(k), 2, k))
+            .child(ui::fitted(&fit, &title, width, BODY_STRONG.lh(19.0), strong(k), 2, k))
             .child(ui::mini_phase(mini.0, &mini.1, k))
             .child(
                 row()
                     .w_full()
                     .gap(6.0)
                     .items_center()
-                    .child(text(who.clone()).font(k.text(if yours { META_MED } else { META })).color(if yours { ui::needs_color(k) } else { weak(k) }).truncate().shrink())
+                    .child(text(who.clone()).font(k.text(if yours { META } else { META })).color(if yours { ui::needs_color(k) } else { weak(k) }).truncate().shrink())
                     .child(ui::spacer())
                     .child(text(last.clone()).font(k.text(META)).color(weak(k)))
                     .child(ui::id_label(&id, k)),
@@ -151,7 +151,7 @@ fn lane_more(lane: String, open: bool, hidden: usize, k: &Kit) -> El {
                 }
             })
             .child(rune::icon(if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, k.text_size(12.0)).color(weak(k)))
-            .child(text(label).font(k.text(META_MED)).color(weak(k)))
+            .child(text(label).font(k.text(META)).color(weak(k)))
 }
 
 fn rows_note(s: &App, key: &str, k: &Kit) -> Option<El> {
@@ -176,8 +176,8 @@ fn need_card(n: &crate::over::Need, k: &Kit) -> El {
         .border(1.0, k.c.warning.icon.alpha(0.35))
         .hover(k.c.surface_raised_hover)
         .on_press(move |s: &mut App, tx: &mut Tx| crate::over::open_need(s, &t, tx))
-        .child(text(ui::short_title(&crate::over::preview(&n.title), 90)).font(k.text(BODY_MED)).color(strong(k)).max_lines(2).wrap())
-        .child(row().w_full().gap(6.0).items_center().child(text(n.wanted()).font(k.text(META_MED)).color(ui::needs_color(k))).child(ui::spacer()).child(text(n.who.clone()).font(k.text(META)).color(weak(k)).truncate().shrink()))
+        .child(text(ui::short_title(&crate::over::preview(&n.title), 90)).font(k.text(BODY_STRONG)).color(strong(k)).max_lines(2).wrap())
+        .child(row().w_full().gap(6.0).items_center().child(text(n.wanted()).font(k.text(META)).color(ui::needs_color(k))).child(ui::spacer()).child(text(n.who.clone()).font(k.text(META)).color(weak(k)).truncate().shrink()))
 }
 
 fn line_row(key: String, title: &str, meta: El, color: rune::Color, k: &Kit) -> El {
@@ -190,13 +190,13 @@ fn line_row(key: String, title: &str, meta: El, color: rune::Color, k: &Kit) -> 
         .py(6.0)
         .radius(8.0)
         .hover(k.c.surface_raised_hover)
-        .child(text(title.to_string()).font(k.text(META_MED)).color(color).truncate().grow(1.0).min_w(0.0))
+        .child(text(title.to_string()).font(k.text(META)).color(color).truncate().grow(1.0).min_w(0.0))
         .child(meta)
 }
 
 fn work_line(w: &Work, word: String, warn: bool, k: &Kit) -> El {
     let open = w.key();
-    let meta = row().gap(6.0).items_center().child(text(word).font(k.text(if warn { META_MED } else { META })).color(if warn { ui::needs_color(k) } else { weak(k) })).child(ui::id_label(&short_id(&w.id), k));
+    let meta = row().gap(6.0).items_center().child(text(word).font(k.text(if warn { META } else { META })).color(if warn { ui::needs_color(k) } else { weak(k) })).child(ui::id_label(&short_id(&w.id), k));
     line_row(format!("line-{}-{}", w.ledger_key(), w.id), &plain(&w.text), meta, strong(k), k).on_press(move |s: &mut App| go(s, Screen::Work(open.clone())))
 }
 
@@ -212,7 +212,7 @@ fn more_line(key: &str, label: String, k: &Kit) -> El {
         .radius(8.0)
         .hover(k.c.surface_raised_hover)
         .on_press(move |s: &mut App| crate::over::nav::set_board(s, &id, true))
-        .child(text(label).font(k.text(META_MED)).color(weak(k)))
+        .child(text(label).font(k.text(META)).color(weak(k)))
         .child(rune::icon(&icons::CHEVRON_RIGHT, k.text_size(12.0)).color(weak(k)))
 }
 
@@ -226,7 +226,7 @@ fn needs_you(s: &App, key: &str, items: &[&Work], k: &Kit) -> El {
     }
     for n in &needs {
         let t = n.target.clone();
-        let meta = text(n.wanted()).font(k.text(META_MED)).color(ui::needs_color(k));
+        let meta = text(n.wanted()).font(k.text(META)).color(ui::needs_color(k));
         c = c.child(line_row(format!("project-need-{}", crate::over::rows::target_id(&n.target)), &ui::short_title(&crate::over::preview(&n.title), 90), meta, strong(k), k).on_press(move |s: &mut App, tx: &mut Tx| crate::over::open_need(s, &t, tx)));
     }
     let room = PANEL_ROWS.saturating_sub(needs.len()).max(1);
@@ -272,7 +272,7 @@ fn fold_line(id: &str, fold: String, open: bool, label: String, k: &Kit) -> El {
             }
         })
         .child(rune::icon(if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, k.text_size(12.0)).color(weak(k)))
-        .child(text(label).font(k.text(META_MED)).color(weak(k)))
+        .child(text(label).font(k.text(META)).color(weak(k)))
 }
 
 fn crew_line(s: &App, x: &feed::catalog::Session, k: &Kit) -> El {
@@ -290,7 +290,7 @@ fn crew_line(s: &App, x: &feed::catalog::Session, k: &Kit) -> El {
         .hover(k.c.surface_raised_hover)
         .on_press(move |s: &mut App| crate::over::open_session(s, &id))
         .child(status)
-        .child(text(ui::short_title(&s.ov.d.title(x), 30)).font(k.text(META_MED)).color(strong(k)).truncate().shrink().min_w(0.0))
+        .child(text(ui::short_title(&s.ov.d.title(x), 30)).font(k.text(META)).color(strong(k)).truncate().shrink().min_w(0.0))
         .child(text(end.label.clone()).font(k.text(META)).color(if end.needs_you { ui::needs_color(k) } else { weak(k) }).truncate().grow(1.0).min_w(0.0))
         .child(text(s.ov.d.ago(&x.last_active)).font(k.text(META)).color(weak(k)))
 }
@@ -337,7 +337,7 @@ fn counts_line(s: &App, key: &str, k: &Kit) -> El {
         .border(1.0, ui::edge())
         .hover(k.c.surface_raised_hover)
         .on_press(move |s: &mut App| crate::over::nav::set_board(s, &id, true))
-        .child(text(label).font(k.text(META_MED)).color(base(k)).wrap().grow(1.0).min_w(0.0))
+        .child(text(label).font(k.text(META)).color(base(k)).wrap().grow(1.0).min_w(0.0))
         .child(rune::icon(&icons::CHEVRON_RIGHT, k.text_size(12.0)).color(weak(k)))
 }
 
@@ -369,7 +369,7 @@ fn waiting_line(s: &App, lead: &str, k: &Kit) -> El {
         line = line.child(rune_kit::Spinner::new().size(k.text_size(11.0)).build(k));
     }
     line.child(text(label).font(k.text(META)).color(weak(k)))
-        .child(text(who).font(k.text(META_MED)).color(k.c.text_accent).truncate().shrink())
+        .child(text(who).font(k.text(META)).color(k.c.text_accent).truncate().shrink())
 }
 
 pub fn lead(s: &App, cx: &mut Cx<App>, key: &str, _layer: &mut Vec<El>, main_kit: &Kit) -> El {
@@ -403,8 +403,8 @@ pub fn lead(s: &App, cx: &mut Cx<App>, key: &str, _layer: &mut Vec<El>, main_kit
                 .gap(10.0)
                 .items_center()
                 .border_sides([0.0, 0.0, 1.0, 0.0], ui::rule(&k))
-                .child(ui::avatar(&p.lead_name, 22.0))
-                .child(col().gap(1.0).child(text(format!("{}, the lead", p.lead_name)).font(k.text(BODY_MED)).color(strong(&k))).child(text(s.ov.d.session(lead).map(|x| s.ov.d.gist(x)).unwrap_or_default()).font(k.text(META)).color(weak(&k)).truncate().max_w(620.0)))
+                .child(crate::marks::kind(&s.ov.d.session(lead).map(|x| x.surface.clone()).unwrap_or_default(), &k))
+                .child(col().gap(1.0).child(text(format!("{}, the lead", p.lead_name)).font(k.text(BODY_STRONG)).color(strong(&k))).child(text(s.ov.d.session(lead).map(|x| s.ov.d.gist(x)).unwrap_or_default()).font(k.text(META)).color(weak(&k)).truncate().max_w(620.0)))
                 .child(ui::spacer())
                 .children(crate::ui::ready::link(s, key, &k))
                 .child(Button::new("Workers").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).icon(&icons::BULLET_LIST).on_press(|s: &mut App, tx: &mut Tx| crate::over::open_jump(s, tx)).build(&k));
@@ -430,13 +430,13 @@ pub fn lead(s: &App, cx: &mut Cx<App>, key: &str, _layer: &mut Vec<El>, main_kit
                     .h_full()
                     .center()
                     .gap(10.0)
-                    .child(ui::avatar(&p.lead_name, 28.0))
-                    .child(text(format!("{}, the lead", p.lead_name)).font(k.text(BODY_MED)).color(strong(&k)))
+                    .child(crate::marks::kind(surface, &k))
+                    .child(text(format!("{}, the lead", p.lead_name)).font(k.text(BODY_STRONG)).color(strong(&k)))
                     .child(text(format!("{surface} · {note}")).font(k.text(META)).color(weak(&k)))
                     .children(crate::over::decisions::brief_note(s, key, &k))
                     .child(pending_composer(s, key, &p.lead_name, &k))
                     .child(start),
-                None => col().w_full().h_full().center().gap(8.0).child(text("This project has no lead yet.".to_string()).font(k.text(BODY_MED)).color(weak(&k))).child(start).children(crate::over::decisions::brief_note(s, key, &k)),
+                None => col().w_full().h_full().center().gap(8.0).child(text("This project has no lead yet.".to_string()).font(k.text(BODY_STRONG)).color(weak(&k))).child(start).children(crate::over::decisions::brief_note(s, key, &k)),
             }
         }
     };
@@ -468,7 +468,7 @@ pub fn board(s: &App, cx: &mut Cx<App>, key: &str, _layer: &mut Vec<El>, main_ki
                 .border(1.0, ui::edge())
                 .hover(k.c.surface_raised_hover)
                 .on_press(move |s: &mut App| crate::over::open_target(s, &t))
-                .child(row().gap(6.0).items_center().child(rune::icon(glyph, k.text_size(13.0)).color(color)).child(text(l.kind.label().to_string()).font(k.text(META_MED)).color(color)).child(ui::spacer()).child(text(ago.clone()).font(k.text(META)).color(weak(&k))))
+                .child(row().gap(6.0).items_center().child(rune::icon(glyph, k.text_size(13.0)).color(color)).child(text(l.kind.label().to_string()).font(k.text(META)).color(color)).child(ui::spacer()).child(text(ago.clone()).font(k.text(META)).color(weak(&k))))
                 .child(ui::fitted(&fit, &l.text, width, META, strong(&k), 2, &k))
         })
     };
@@ -496,7 +496,7 @@ pub fn board(s: &App, cx: &mut Cx<App>, key: &str, _layer: &mut Vec<El>, main_ki
                 .gap(8.0)
                 .items_center()
                 .pb(2.0)
-                .child(text(title.to_string()).font(k.text(META_MED)).color(if i == 0 { k.c.warning.icon } else { base(&k) }))
+                .child(text(title.to_string()).font(k.text(META)).color(if i == 0 { k.c.warning.icon } else { base(&k) }))
                 .child(Badge::new((asked.len() + items.len()).to_string()).variant(BadgeVariant::Subtle).build(&k)),
         );
         let (cards, more) = lane(s, key, title, items, &k);
@@ -512,7 +512,7 @@ pub fn board(s: &App, cx: &mut Cx<App>, key: &str, _layer: &mut Vec<El>, main_ki
         .px(22.0)
         .pt(16.0)
         .pb(24.0)
-        .child(row().w_full().items_center().gap(10.0).child(text("Since you left".to_string()).font(k.text(HEAD)).color(strong(&k))).child(text(summary).font(k.text(META)).color(weak(&k)).truncate().shrink()))
+        .child(row().w_full().items_center().gap(10.0).child(text("Since you left".to_string()).font(k.text(TITLE)).color(strong(&k))).child(text(summary).font(k.text(META)).color(weak(&k)).truncate().shrink()))
         .children(crate::over::decisions::brief_note(s, key, &k))
         .child(since)
         .children(rows_note(s, key, &k))
@@ -555,7 +555,7 @@ fn pending_composer(s: &App, key: &str, lead: &str, k: &Kit) -> El {
         .placeholder(format!("Tell {lead}…"), weak(k))
         .on_edit(move |s: &mut App| crate::over::projects::lead_draft(s, &edit_key))
         .on_submit(move |s: &mut App, _: &mut Tx| crate::over::projects::message_lead(s, &to));
-    let send = IconButton::new(&icons::ARROW_UP).variant(IconButtonVariant::Submit).label("Send").on_press(move |s: &mut App| crate::over::projects::message_lead(s, &to2)).build(k);
+    let send = IconButton::new(&icons::ARROW_UP).variant(IconButtonVariant::Contrast).label("Send").on_press(move |s: &mut App| crate::over::projects::message_lead(s, &to2)).build(k);
     col()
         .w_full()
         .max_w(620.0)
@@ -641,7 +641,7 @@ fn composer(s: &App, placeholder: &str, lead: &str, k: &Kit, main_kit: &Kit) -> 
     };
     let lead_session = crate::session(s, lead);
     let controls = controls
-        .child(IconButton::new(&icons::ARROW_UP).variant(IconButtonVariant::Submit).label("Send").on_press(move |s: &mut App, tx: &mut Tx| crate::ui::complete::submit(s, &to2, tx)).build(k));
+        .child(IconButton::new(&icons::ARROW_UP).variant(IconButtonVariant::Contrast).label("Send").on_press(move |s: &mut App, tx: &mut Tx| crate::ui::complete::submit(s, &to2, tx)).build(k));
     col()
         .w_full()
         .max_w(780.0)
@@ -660,7 +660,7 @@ fn composer(s: &App, placeholder: &str, lead: &str, k: &Kit, main_kit: &Kit) -> 
                 .padding(12.0)
                 .radius(14.0)
                 .fill(k.c.surface_raised)
-                .border(1.0, if s.attach.dropping { crate::theme::accent() } else { ui::edge() })
+                .border(1.0, if s.attach.dropping { crate::theme::ink() } else { ui::edge() })
                 .children(lead_session.and_then(|x| crate::ui::complete::search(s, x, k)))
                 .children(lead_session.and_then(|x| crate::ui::complete::menu(s, x, k)))
                 .children(crate::ui::attach::chips(s, lead, main_kit))
