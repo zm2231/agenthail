@@ -11,7 +11,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Kit, KitCx, KitTheme};
 
 use crate::icons;
 use crate::ui::watch::{self, Feed};
-use crate::theme::{BODY, HEADING, META, failed, faint, muted};
+use crate::theme::{BODY, PAGE, META, fail, ink3, ink2};
 use crate::{App, Bg};
 use crate::wake::to_thread;
 
@@ -307,7 +307,7 @@ pub fn screen(s: &App, cx: &mut Cx<App>, chrome: &KitTheme) -> Option<El> {
 fn actions(s: &App, problem: &Problem, size: ControlSize, k: &Kit) -> El {
     let mut r = row().gap(8.0).items_center();
     if s.link.starting {
-        return r.child(rune_kit::Loader::new().size(k.text_size(12.0)).color(faint()).build(k)).child(text("Starting Agenthail…").font(k.text(META)).color(muted()));
+        return r.child(rune_kit::Loader::new().size(k.text_size(12.0)).color(ink3()).build(k)).child(text("Starting Agenthail…").font(k.text(META)).color(ink2()));
     }
     if let Some(label) = problem.start() {
         r = r.child(Button::new(label).variant(ButtonVariant::Contrast).control_size(size).on_press(start_daemon).build(k).key("connect-start"));
@@ -320,10 +320,10 @@ fn actions(s: &App, problem: &Problem, size: ControlSize, k: &Kit) -> El {
 
 fn panel(s: &App, problem: &Problem, k: &Kit) -> El {
     let glyph = if *problem == Problem::Slow { &icons::CLOCK } else { &icons::BOLT };
-    let mut c = col().key("connect").w_full().h_full().items_center().justify_center().gap(12.0).child(icon(glyph, 28.0).color(faint())).child(text(problem.title()).font(k.text(HEADING)).color(muted()));
-    c = c.child(text(problem.detail()).font(k.text(BODY)).color(faint()).wrap().max_w(460.0));
+    let mut c = col().key("connect").w_full().h_full().items_center().justify_center().gap(12.0).child(icon(glyph, 28.0).color(ink3())).child(text(problem.title()).font(k.text(PAGE)).color(ink2()));
+    c = c.child(text(problem.detail()).font(k.text(BODY)).color(ink3()).wrap().max_w(460.0));
     if *problem == Problem::Slow {
-        c = c.child(rune_kit::Loader::new().size(k.text_size(16.0)).color(faint()).build(k));
+        c = c.child(rune_kit::Loader::new().size(k.text_size(16.0)).color(ink3()).build(k));
     }
     c.child(actions(s, problem, ControlSize::Regular, k)).child(el().h(80.0))
 }
@@ -340,10 +340,10 @@ pub fn bar(s: &App, k: &Kit) -> Option<El> {
     };
     let r = row().key("connect-bar").gap(6.0).items_center();
     let r = match problem {
-        Some(_) => r.child(el().size(6.0, 6.0).radius(3.0).fill(failed())),
-        None => r.child(rune_kit::Loader::new().size(k.text_size(10.0)).color(faint()).build(k)),
+        Some(_) => r.child(el().size(6.0, 6.0).radius(3.0).fill(fail())),
+        None => r.child(rune_kit::Loader::new().size(k.text_size(10.0)).color(ink3()).build(k)),
     };
-    let r = r.child(text(line).font(k.text(META)).color(muted()));
+    let r = r.child(text(line).font(k.text(META)).color(ink2()));
     Some(match problem {
         Some(problem) => r.child(actions(s, problem, ControlSize::Small, k)).help(problem.detail()),
         None => r.help("Agenthail hasn't answered yet. This is what it showed when the app last read it."),

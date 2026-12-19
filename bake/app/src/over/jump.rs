@@ -8,7 +8,7 @@ use feed::worksearch::Found;
 
 use crate::icons as ah;
 use crate::over::search;
-use crate::over::ui::{self, BODY_MED, META, META_MED, strong, weak};
+use crate::over::ui::{self, BODY_STRONG, META, strong, weak};
 use crate::over::{Target, WorkKey, open_target};
 use crate::App;
 
@@ -286,11 +286,11 @@ pub fn view(s: &App, layer: &mut Vec<El>, k: &Kit) {
     let mut i = 0;
     for h in found {
         if h.group != last {
-            list = list.child(text(h.group.to_string()).font(k.text(META_MED)).color(weak(k)).px(10.0).pt(if last.is_empty() { 4.0 } else { 12.0 }).pb(4.0));
+            list = list.child(text(h.group.to_string()).font(k.text(META)).color(weak(k)).px(10.0).pt(if last.is_empty() { 4.0 } else { 12.0 }).pb(4.0));
             last = h.group;
         }
         let mark = |look: &Look| match look {
-            Look::Avatar(name) => ui::avatar(name, k.text_size(22.0)),
+            Look::Avatar(name) => ui::avatar(name, k),
             Look::Icon(glyph) => row().w(k.text_size(22.0)).h(k.text_size(22.0)).items_center().justify_center().child(icon(glyph, k.text_size(15.0)).color(k.c.icon_base)),
         };
         let look = match &h.look {
@@ -306,7 +306,7 @@ pub fn view(s: &App, layer: &mut Vec<El>, k: &Kit) {
         let key = hit_key(pick);
         let shows = (active, &h.title, &h.status, &h.badge, look, format!("{pick:?}"));
         list = list.child(crate::over::rows::memo(key.clone(), shows, || {
-            let mut body = col().grow(1.0).shrink().min_w(0.0).gap(2.0).child(text(crate::over::preview(&h.title)).font(k.text(BODY_MED)).color(strong(k)).truncate());
+            let mut body = col().grow(1.0).shrink().min_w(0.0).gap(2.0).child(text(crate::over::preview(&h.title)).font(k.text(BODY_STRONG)).color(strong(k)).truncate());
             if !h.status.is_empty() {
                 body = body.child(text(crate::over::preview(&h.status)).font(k.text(META)).color(weak(k)).truncate());
             }
@@ -343,10 +343,9 @@ pub fn view(s: &App, layer: &mut Vec<El>, k: &Kit) {
         .key("jump")
         .w_full()
         .max_w(k.text_size(680.0))
-        .radius(16.0)
-        .fill(k.c.surface_raised)
-        .border(1.0, k.c.border_base)
-        .shadow(0.0, 24.0, Color::BLACK.alpha(0.55))
+        .radius(crate::theme::radius::CARD)
+        .fill(crate::theme::paint().float)
+        .box_shadow(crate::theme::float_shadow(crate::theme::paint().dark))
         .child(search)
         .child(col().key("jump-list").w_full().max_h(520.0).scroll(ScrollSpec { stick_bottom: false }).child(list))
         .child(foot);

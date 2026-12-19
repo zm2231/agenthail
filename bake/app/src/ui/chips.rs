@@ -5,7 +5,7 @@ use rune_kit::{Kit, ProgressCircle};
 
 use crate::App;
 use crate::icons;
-use crate::theme::{META, faint, muted, wash};
+use crate::theme::{META, ink3, ink2, hover};
 use crate::ui::session_menu::{chips_for, compact};
 
 fn chip_el(s: &App, x: &Session, chip: &Chip, k: &Kit) -> El {
@@ -18,10 +18,9 @@ fn chip_el(s: &App, x: &Session, chip: &Chip, k: &Kit) -> El {
         .px(8.0)
         .py(3.0)
         .radius(7.0)
-        .fill(wash())
-        .border(1.0, crate::theme::outline())
+        .fill(hover())
         .label(format!("{}, {}", chip.name, chip.label()))
-        .child(text(label).font(k.text(META)).color(muted()).truncate().max_w(200.0));
+        .child(text(label).font(k.text(META)).color(ink2()).truncate().max_w(200.0));
     if let Some(note) = &chip.note {
         el = el.description(note.clone());
     }
@@ -29,7 +28,7 @@ fn chip_el(s: &App, x: &Session, chip: &Chip, k: &Kit) -> El {
         return el;
     }
     let (id, key) = (x.id.clone(), chip.key);
-    el.hover(crate::theme::ink(0.08))
+    el.hover(crate::theme::tone(0.08))
         .on_press(move |s: &mut App| {
             s.menus.open = None;
             s.menus.chip = match &s.menus.chip {
@@ -37,7 +36,7 @@ fn chip_el(s: &App, x: &Session, chip: &Chip, k: &Kit) -> El {
                 _ => Some((id.clone(), key)),
             };
         })
-        .child(icon(&icons::SELECTOR, k.text_size(11.0)).color(faint()))
+        .child(icon(&icons::SELECTOR, k.text_size(11.0)).color(ink3()))
 }
 
 fn context_el(usage: &ContextUsage, k: &Kit) -> El {
@@ -46,7 +45,7 @@ fn context_el(usage: &ContextUsage, k: &Kit) -> El {
         r = r.child(ProgressCircle::new(f).size(14.0).label("Context used").build(k));
     }
     let words = if usage.compacting { "Compacting…".to_string() } else { usage.label() };
-    r.child(text(words).font(k.text(META)).color(faint()))
+    r.child(text(words).font(k.text(META)).color(ink3()))
 }
 
 fn compact_el(s: &App, x: &Session, k: &Kit) -> El {
@@ -59,11 +58,11 @@ fn compact_el(s: &App, x: &Session, k: &Kit) -> El {
         .px(8.0)
         .py(3.0)
         .radius(7.0)
-        .border(1.0, crate::theme::outline())
-        .child(icon(&icons::SHRINK, k.text_size(11.0)).color(faint()))
-        .child(text(if busy { "Compacting…" } else { "Compact" }).font(k.text(META)).color(muted()));
+        .fill(hover())
+        .child(icon(&icons::SHRINK, k.text_size(11.0)).color(ink3()))
+        .child(text(if busy { "Compacting…" } else { "Compact" }).font(k.text(META)).color(ink2()));
     if !busy {
-        b = b.hover(crate::theme::ink(0.08)).on_press(move |s: &mut App| compact(s, &id));
+        b = b.hover(crate::theme::tone(0.08)).on_press(move |s: &mut App| compact(s, &id));
     }
     b
 }
@@ -76,13 +75,13 @@ pub fn turn(s: &App, x: &Session, k: &Kit) -> El {
     if let Some(usage) = s.menus.context.get(&x.id) {
         r = r.child(context_el(usage, k));
     } else if let Some(error) = s.menus.context_error.get(&x.id) {
-        r = r.child(text(format!("Context use unknown: {error}")).font(k.text(META)).color(faint()).truncate().max_w(280.0).key("context-use"));
+        r = r.child(text(format!("Context use unknown: {error}")).font(k.text(META)).color(ink3()).truncate().max_w(280.0).key("context-use"));
     }
     if x.capabilities.compact {
         r = r.child(compact_el(s, x, k));
     }
     if let Some(note) = s.menus.note.get(&x.id) {
-        r = r.child(text(note.clone()).font(k.text(META)).color(faint()));
+        r = r.child(text(note.clone()).font(k.text(META)).color(ink3()));
     }
     r
 }

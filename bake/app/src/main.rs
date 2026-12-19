@@ -10,6 +10,7 @@ mod instance;
 mod kept;
 mod link;
 mod look;
+mod marks;
 mod menubar;
 mod notify;
 mod over;

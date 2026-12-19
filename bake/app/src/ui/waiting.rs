@@ -76,20 +76,20 @@ pub(crate) fn switcher(owner: &str, open: &[&OpenRequest], shown: &str, k: &Kit)
     let step = |by: isize, glyph: &'static rune::Icon, key: &str| {
         let target = at.checked_add_signed(by).and_then(|i| open.get(i)).map(|r| r.id.clone());
         let owner = owner.to_string();
-        let el = col().key(format!("ask-switch-{key}")).size(k.text_size(22.0), k.text_size(22.0)).radius(6.0).items_center().justify_center().fill(crate::theme::ink(0.06)).child(icon(glyph, k.text_size(12.0)).color(if target.is_some() { theme::text() } else { faint() }));
+        let el = col().key(format!("ask-switch-{key}")).size(k.text_size(22.0), k.text_size(22.0)).radius(6.0).items_center().justify_center().fill(crate::theme::tone(0.06)).child(icon(glyph, k.text_size(12.0)).color(if target.is_some() { theme::ink() } else { ink3() }));
         match target {
-            Some(id) => el.hover(crate::theme::ink(0.12)).on_press(move |s: &mut App| {
+            Some(id) => el.hover(crate::theme::tone(0.12)).on_press(move |s: &mut App| {
                 s.asks.shown.insert(owner.clone(), id.clone());
             }),
             None => el.opacity(0.5),
         }
     };
-    Some(row().key("ask-switcher").gap(6.0).items_center().child(step(-1, &icons::CHEVRON_LEFT, "back")).child(text(format!("{} of {}", at + 1, open.len())).font(k.text(META_BOLD)).color(muted())).child(step(1, &icons::CHEVRON_RIGHT, "next")))
+    Some(row().key("ask-switcher").gap(6.0).items_center().child(step(-1, &icons::CHEVRON_LEFT, "back")).child(text(format!("{} of {}", at + 1, open.len())).font(k.text(CAPTION)).color(ink2())).child(step(1, &icons::CHEVRON_RIGHT, "next")))
 }
 
 fn clock_line(s: &App, request: &OpenRequest, k: &Kit) -> Option<El> {
     let offset = |t: time::OffsetDateTime| rune::time::LocalTime::at(t.unix_timestamp() * 1000).offset;
-    request.deadline_label(s.now, super::background::clock(), offset).map(|t| row().key("request-deadline").gap(5.0).items_center().child(icon(&icons::CLOCK, k.text_size(12.0)).color(attention())).child(text(t).font(k.text(META_BOLD)).color(attention())))
+    request.deadline_label(s.now, super::background::clock(), offset).map(|t| row().key("request-deadline").gap(5.0).items_center().child(icon(&icons::CLOCK, k.text_size(12.0)).color(you())).child(text(t).font(k.text(CAPTION)).color(you())))
 }
 
 fn replaced_note(s: &App, request: &OpenRequest, route: &Route, busy: bool, k: &Kit) -> Option<El> {
@@ -97,7 +97,7 @@ fn replaced_note(s: &App, request: &OpenRequest, route: &Route, busy: bool, k: &
         return None;
     }
     let lead = session(s, &request.replaced_by).map(|x| x.title()).unwrap_or_else(|| crate::over::short_id(&request.replaced_by));
-    let mut note = row().key("request-replaced").w_full().gap(10.0).items_center().child(text(format!("From a replaced lead. {lead} leads this project now, so this request no longer needs you.")).font(k.text(META)).color(muted()).wrap().grow(1.0).min_w(0.0));
+    let mut note = row().key("request-replaced").w_full().gap(10.0).items_center().child(text(format!("From a replaced lead. {lead} leads this project now, so this request no longer needs you.")).font(k.text(META)).color(ink2()).wrap().grow(1.0).min_w(0.0));
     if let Route::Session(owner) = route {
         let (owner, id) = (owner.clone(), request.id.clone());
         let withdraw = Button::new("Withdraw").variant(ButtonVariant::Neutral).build(k).key("request-withdraw");
@@ -124,7 +124,7 @@ pub(crate) fn question_context(q: &feed::catalog::RequestQuestion, k: &Kit) -> O
         col()
             .w_full()
             .gap(4.0)
-            .children((!q.detail.trim().is_empty()).then(|| text(q.detail.trim().to_string()).font(k.text(META)).color(muted()).wrap()))
+            .children((!q.detail.trim().is_empty()).then(|| text(q.detail.trim().to_string()).font(k.text(META)).color(ink2()).wrap()))
             .children((!links.is_empty()).then(|| {
                 row().gap(10.0).items_center().children(links.into_iter().enumerate().map(|(i, l)| {
                     let url = l.url.clone();
@@ -132,8 +132,8 @@ pub(crate) fn question_context(q: &feed::catalog::RequestQuestion, k: &Kit) -> O
                         .key(format!("link-{i}-{}", l.url))
                         .gap(4.0)
                         .items_center()
-                        .child(icon(&icons::ARROW_RIGHT, k.text_size(11.0)).color(accent()))
-                        .child(text(l.title.clone()).font(k.text(META_BOLD)).color(accent()))
+                        .child(icon(&icons::ARROW_RIGHT, k.text_size(11.0)).color(ink()))
+                        .child(text(l.title.clone()).font(k.text(CAPTION)).color(ink()))
                         .on_press(move |_: &mut App| open_link(&url))
                 }))
             })),
@@ -157,12 +157,12 @@ fn pick_el(request: &str, (qi, count): (usize, usize), siblings: Vec<String>, op
         .px(12.0)
         .py(8.0)
         .radius(10.0)
-        .fill(if picked { attention().alpha(0.22) } else { crate::theme::ink(0.05) })
-        .border(1.0, if picked { attention().alpha(0.6) } else { crate::theme::ink(0.10) })
-        .hover(crate::theme::ink(0.10))
-        .child(icon(if picked { &icons::CHECK_CIRCLE } else { &icons::TARGET }, k.text_size(14.0)).color(if picked { attention() } else { faint() }))
-        .child(col().grow(1.0).min_w(0.0).gap(2.0).child(text(label).font(k.text(BODY_BOLD)).color(theme::text()).wrap()).children((!option.description.is_empty()).then(|| text(option.description.clone()).font(k.text(META)).color(muted()).wrap().max_lines(2))))
-        .children(recommended.then(|| row().px(7.0).py(2.0).radius(6.0).fill(attention().alpha(0.2)).child(text("Recommended").font(k.text(META_BOLD)).color(attention()))));
+        .fill(if picked { you().alpha(0.22) } else { crate::theme::tone(0.05) })
+        .border(1.0, if picked { you().alpha(0.6) } else { crate::theme::tone(0.10) })
+        .hover(crate::theme::tone(0.10))
+        .child(icon(if picked { &icons::CHECK_CIRCLE } else { &icons::TARGET }, k.text_size(14.0)).color(if picked { you() } else { ink3() }))
+        .child(col().grow(1.0).min_w(0.0).gap(2.0).child(text(label).font(k.text(BODY_STRONG)).color(theme::ink()).wrap()).children((!option.description.is_empty()).then(|| text(option.description.clone()).font(k.text(META)).color(ink2()).wrap().max_lines(2))))
+        .children(recommended.then(|| row().px(7.0).py(2.0).radius(6.0).fill(you().alpha(0.2)).child(text("Recommended").font(k.text(CAPTION)).color(you()))));
     if busy {
         return el.opacity(0.5);
     }
@@ -193,10 +193,10 @@ pub(crate) fn own_words(s: &App, key: String, placeholder: &str, submit: Option<
         .px(12.0)
         .py(8.0)
         .radius(10.0)
-        .fill(crate::theme::ink(0.04))
-        .border(1.0, crate::theme::ink(0.10))
-        .color(theme::text())
-        .placeholder(placeholder.to_string(), faint())
+        .fill(crate::theme::tone(0.04))
+        .border(1.0, crate::theme::tone(0.10))
+        .color(theme::ink())
+        .placeholder(placeholder.to_string(), ink3())
         .on_edit(move |s: &mut App| s.typed.entry(lens.clone()).or_insert_with(|| rune::TextEdit::new("")));
     match submit {
         Some(send) => input.on_submit(move |s: &mut App, _: &mut Tx| {
@@ -249,12 +249,12 @@ fn compound_el(s: &App, request: &OpenRequest, route: &Route, busy: bool, k: &Ki
                 .px(if questions.len() > 1 { 10.0 } else { 0.0 })
                 .py(if questions.len() > 1 { 8.0 } else { 0.0 })
                 .radius(12.0)
-                .border(1.0, if current { attention().alpha(0.45) } else { rune::Color::TRANSPARENT })
+                .border(1.0, if current { you().alpha(0.45) } else { rune::Color::TRANSPARENT })
                 .on_press(move |s: &mut App, tx: &mut Tx| {
                     put_down_composer(s, tx);
                     s.asks.step.insert(rid.clone(), at);
                 })
-                .child(row().w_full().gap(8.0).items_start().children((questions.len() > 1).then(|| text(format!("{}/{}", qi + 1, questions.len())).font(k.text(META_BOLD)).color(if current { attention() } else { faint() }))).child(text(q.question.clone()).font(k.text(BODY_BOLD)).color(theme::text()).wrap().grow(1.0).shrink()).child(text(hint).font(k.text(META)).color(faint())))
+                .child(row().w_full().gap(8.0).items_start().children((questions.len() > 1).then(|| text(format!("{}/{}", qi + 1, questions.len())).font(k.text(CAPTION)).color(if current { you() } else { ink3() }))).child(text(q.question.clone()).font(k.text(BODY_STRONG)).color(theme::ink()).wrap().grow(1.0).shrink()).child(text(hint).font(k.text(META)).color(ink3())))
                 .children(question_context(q, k))
                 .children(q.options.iter().enumerate().map(|(i, o)| {
                     let recommended = feed::catalog::suggests(q.suggested, i, &o.label);
@@ -267,13 +267,13 @@ fn compound_el(s: &App, request: &OpenRequest, route: &Route, busy: bool, k: &Ki
         list = list.child(own_words(s, format!("{}|note", request.id), "Add a note for the agent (optional)", None, k));
     }
     let response = if busy { None } else { compound_answer(s, request) };
-    let submit = Button::new("Send answers").variant(if response.is_some() { ButtonVariant::Submit } else { ButtonVariant::Neutral }).icon(&icons::ARROW_UP).build(k).key("pick-submit");
+    let submit = crate::ui::send_button(Button::new("Send answers").icon(&icons::ARROW_UP), response.is_some(), k).build(k).key("pick-submit");
     let (id, to) = (request.id.clone(), route.clone());
     let submit = match response {
         Some(response) => submit.on_press(move |s: &mut App| to.answer(s, &id, response.clone())),
-        None => submit.opacity(0.5),
+        None => submit,
     };
-    let submit = if reviewing { row().radius(10.0).border(1.0, attention().alpha(0.6)).child(submit) } else { submit };
+    let submit = if reviewing { row().radius(10.0).border(1.0, you().alpha(0.6)).child(submit) } else { submit };
     list.child(row().gap(10.0).items_center().child(submit).children(decline(s, request, route, busy, k)).child(spacer()).child(pager_hint(k)))
 }
 
@@ -360,7 +360,7 @@ fn field_el(s: &App, request: &str, field: &Field, busy: bool, k: &Kit) -> El {
         c = c.child(Switch::new(form.is_on(field)).label(field.label()).disabled(busy).on_toggle(move |s: &mut App| s.asks.forms.entry(rid.clone()).or_default().flip(&f)).build(k));
     } else if field.is_choice() {
         let picked = form.picked(field);
-        c = c.child(text(field.label()).font(k.text(META_BOLD)).color(muted())).child(row().w_full().flex_wrap().gap(6.0).children(field.options.iter().map(|o| {
+        c = c.child(text(field.label()).font(k.text(CAPTION)).color(ink2())).child(row().w_full().flex_wrap().gap(6.0).children(field.options.iter().map(|o| {
             let on = picked.contains(&o.value);
             let pill = row()
                 .key(format!("field-{}-{}", field.name, o.value))
@@ -369,40 +369,40 @@ fn field_el(s: &App, request: &str, field: &Field, busy: bool, k: &Kit) -> El {
                 .px(10.0)
                 .py(6.0)
                 .radius(8.0)
-                .fill(if on { attention().alpha(0.22) } else { crate::theme::ink(0.05) })
-                .border(1.0, if on { attention().alpha(0.6) } else { crate::theme::ink(0.10) })
-                .child(icon(if on { &icons::CHECK_CIRCLE } else { &icons::TARGET }, k.text_size(12.0)).color(if on { attention() } else { faint() }))
-                .child(text(if o.label.is_empty() { o.value.clone() } else { o.label.clone() }).font(k.text(META_BOLD)).color(theme::text()));
+                .fill(if on { you().alpha(0.22) } else { crate::theme::tone(0.05) })
+                .border(1.0, if on { you().alpha(0.6) } else { crate::theme::tone(0.10) })
+                .child(icon(if on { &icons::CHECK_CIRCLE } else { &icons::TARGET }, k.text_size(12.0)).color(if on { you() } else { ink3() }))
+                .child(text(if o.label.is_empty() { o.value.clone() } else { o.label.clone() }).font(k.text(CAPTION)).color(theme::ink()));
             if busy {
                 return pill.opacity(0.5);
             }
             let (rid, f, value) = (request.to_string(), field.clone(), o.value.clone());
-            pill.hover(crate::theme::ink(0.10)).on_press(move |s: &mut App| s.asks.forms.entry(rid.clone()).or_default().pick(&f, &value))
+            pill.hover(crate::theme::tone(0.10)).on_press(move |s: &mut App| s.asks.forms.entry(rid.clone()).or_default().pick(&f, &value))
         })));
     } else {
         let key = field_key(request, field);
         let fresh = rune::TextEdit::new(field.default_text());
         let edit = s.typed.get(&key).unwrap_or(&fresh);
         let (lens, initial) = (key.clone(), field.default_text());
-        c = c.child(text(field.label()).font(k.text(META_BOLD)).color(muted())).child(
+        c = c.child(text(field.label()).font(k.text(CAPTION)).color(ink2())).child(
             text_input(edit, k.text(META))
                 .key(format!("field-input-{key}"))
                 .w_full()
                 .px(12.0)
                 .py(8.0)
                 .radius(10.0)
-                .fill(crate::theme::ink(0.04))
-                .border(1.0, crate::theme::ink(0.10))
-                .color(theme::text())
-                .placeholder(if matches!(field.kind.as_str(), "integer" | "number") { "A number" } else { "" }.to_string(), faint())
+                .fill(crate::theme::tone(0.04))
+                .border(1.0, crate::theme::tone(0.10))
+                .color(theme::ink())
+                .placeholder(if matches!(field.kind.as_str(), "integer" | "number") { "A number" } else { "" }.to_string(), ink3())
                 .on_edit(move |s: &mut App| s.typed.entry(lens.clone()).or_insert_with(|| rune::TextEdit::new(initial.clone()))),
         );
     }
-    c.children((!field.description.trim().is_empty()).then(|| text(field.description.clone()).font(k.text(META)).color(muted()).wrap()))
+    c.children((!field.description.trim().is_empty()).then(|| text(field.description.clone()).font(k.text(META)).color(ink2()).wrap()))
 }
 
 fn input_el(s: &App, request: &OpenRequest, e: &feed::request::Elicitation, route: &Route, busy: bool, k: &Kit) -> El {
-    let mut c = col().w_full().gap(10.0).pt(4.0).child(row().gap(6.0).items_center().child(icon(&icons::MESSAGE, k.text_size(12.0)).color(muted())).child(text(format!("{} asks for input", e.asker())).font(k.text(META_BOLD)).color(muted())));
+    let mut c = col().w_full().gap(10.0).pt(4.0).child(row().gap(6.0).items_center().child(icon(&icons::MESSAGE, k.text_size(12.0)).color(ink2())).child(text(format!("{} asks for input", e.asker())).font(k.text(CAPTION)).color(ink2())));
     let answer = |label: &str, variant: ButtonVariant, response: Option<Response>, key: &str| {
         let b = Button::new(label.to_string()).variant(variant).build(k).key(format!("input-{key}"));
         match response.filter(|_| !busy) {
@@ -416,9 +416,9 @@ fn input_el(s: &App, request: &OpenRequest, e: &feed::request::Elicitation, rout
     if e.is_link() {
         let link = match e.web_url() {
             Some(url) => {
-                text(url.clone()).font(k.text(META_BOLD)).color(accent()).wrap().on_press(move |_: &mut App| open_link(&url))
+                text(url.clone()).font(k.text(CAPTION)).color(ink()).wrap().on_press(move |_: &mut App| open_link(&url))
             }
-            None => text(e.url.clone()).font(k.text(META)).color(muted()).wrap(),
+            None => text(e.url.clone()).font(k.text(META)).color(ink2()).wrap(),
         };
         return c.child(link).child(row().gap(8.0).child(answer("Opened, continue", ButtonVariant::Submit, Some(Response::choose("allow")), "continue")).child(spacer()).child(answer("Decline", ButtonVariant::Neutral, Some(Response::choose("deny")), "decline")));
     }
@@ -478,10 +478,10 @@ fn request_body_plain(s: &App, request: &OpenRequest, route: Route, busy: bool, 
         c = c.children(question_context(q, k));
     } else {
         c = c
-            .children(request.description.as_ref().filter(|d| !d.trim().is_empty() && request.title.is_some()).map(|d| text(d.clone()).font(k.text(META)).color(muted()).wrap()))
-            .children(request.reason.as_ref().filter(|r| !r.trim().is_empty()).map(|r| text(r.clone()).font(k.text(META)).color(muted()).wrap()))
-            .children(request.shown_detail().map(|d| col().key("request-detail").w_full().max_h(140.0).scroll(ScrollSpec { stick_bottom: false }).px(10.0).py(8.0).radius(8.0).fill(crate::theme::ink(0.06)).child(text(d).font(k.text(META.mono())).color(theme::text()).wrap())))
-            .children((!request.blocked_path.trim().is_empty()).then(|| text(request.blocked_path.clone()).font(k.text(META.mono())).color(muted()).wrap()));
+            .children(request.description.as_ref().filter(|d| !d.trim().is_empty() && request.title.is_some()).map(|d| text(d.clone()).font(k.text(META)).color(ink2()).wrap()))
+            .children(request.reason.as_ref().filter(|r| !r.trim().is_empty()).map(|r| text(r.clone()).font(k.text(META)).color(ink2()).wrap()))
+            .children(request.shown_detail().map(|d| col().key("request-detail").w_full().max_h(140.0).scroll(ScrollSpec { stick_bottom: false }).px(10.0).py(8.0).radius(8.0).fill(crate::theme::tone(0.06)).child(text(d).font(k.text(META.mono())).color(theme::ink()).wrap())))
+            .children((!request.blocked_path.trim().is_empty()).then(|| text(request.blocked_path.clone()).font(k.text(META.mono())).color(ink2()).wrap()));
     }
     let replying = s.asks.replying.contains(&request.id);
     c = c.child(col().w_full().gap(6.0).pt(4.0).children(request_choices(request).into_iter().enumerate().map(|(i, choice)| choice_el(i, choice, busy, &route, k))));
@@ -505,24 +505,24 @@ pub(crate) fn choice_el(i: usize, c: Choice, busy: bool, route: &Route, k: &Kit)
         .px(12.0)
         .py(10.0)
         .radius(12.0)
-        .fill(if accent_on { attention().alpha(0.14) } else { crate::theme::ink(0.05) })
-        .border(1.0, if accent_on { attention().alpha(0.45) } else { crate::theme::ink(0.10) })
-        .hover(if accent_on { attention().alpha(0.22) } else { crate::theme::ink(0.10) })
+        .fill(if accent_on { you().alpha(0.14) } else { crate::theme::tone(0.05) })
+        .border(1.0, if accent_on { you().alpha(0.45) } else { crate::theme::tone(0.10) })
+        .hover(if accent_on { you().alpha(0.22) } else { crate::theme::tone(0.10) })
         .press_scale(0.985)
         .motion(SPRING)
-        .child(col().size(k.text_size(24.0), k.text_size(24.0)).radius(7.0).items_center().justify_center().fill(crate::theme::ink(0.08)).child(text((i + 1).to_string()).font(k.text(META_BOLD)).color(theme::text())))
+        .child(col().size(k.text_size(24.0), k.text_size(24.0)).radius(7.0).items_center().justify_center().fill(crate::theme::tone(0.08)).child(text((i + 1).to_string()).font(k.text(CAPTION)).color(theme::ink())))
         .child(
             col()
                 .grow(1.0)
                 .min_w(0.0)
                 .gap(2.0)
-                .child(text(c.label.clone()).font(k.text(BODY_BOLD)).color(theme::text()).wrap())
-                .children((!c.detail.is_empty()).then(|| text(c.detail.clone()).font(k.text(META)).color(muted()).wrap().max_lines(2))),
+                .child(text(c.label.clone()).font(k.text(BODY_STRONG)).color(theme::ink()).wrap())
+                .children((!c.detail.is_empty()).then(|| text(c.detail.clone()).font(k.text(META)).color(ink2()).wrap().max_lines(2))),
         );
     if accent_on {
-        card_el = card_el.child(row().px(7.0).py(2.0).radius(6.0).fill(attention().alpha(0.2)).child(text("Recommended").font(k.text(META_BOLD)).color(attention())));
+        card_el = card_el.child(row().px(7.0).py(2.0).radius(6.0).fill(you().alpha(0.2)).child(text("Recommended").font(k.text(CAPTION)).color(you())));
     }
-    card_el = card_el.child(icon(&icons::ARROW_RIGHT, k.text_size(13.0)).color(faint()));
+    card_el = card_el.child(icon(&icons::ARROW_RIGHT, k.text_size(13.0)).color(ink3()));
     if busy {
         return card_el.opacity(0.5);
     }
@@ -637,8 +637,8 @@ pub(crate) fn waiting_card(s: &App, x: &Session, k: &Kit) -> El {
         .grow(1.0)
         .min_w(0.0)
         .gap(8.0)
-        .child(row().w_full().gap(8.0).items_center().child(text("WAITING ON YOU").font(k.text(LABEL)).color(attention())).children(source.map(|t| text(t).font(k.text(META)).color(faint()))).child(spacer()).children(shown.and_then(|r| switcher(&x.id, &open, &r.id, k))))
-        .child(text(question).font(k.text(TITLE)).color(theme::text()).wrap());
+        .child(row().w_full().gap(8.0).items_center().child(text("Waiting on you").font(k.text(BODY_STRONG)).color(you())).children(source.map(|t| text(t).font(k.text(META)).color(ink3()))).child(spacer()).children(shown.and_then(|r| switcher(&x.id, &open, &r.id, k))))
+        .child(text(question).font(k.text(TITLE)).color(theme::ink()).wrap());
     if let Some(request) = shown {
         body = body.child(request_body(s, request, Route::Session(x.id.clone()), busy, None, k));
     }
@@ -651,9 +651,9 @@ fn unreached_card(s: &App, x: &Session, place: feed::inspect::Unreached, k: &Kit
         .grow(1.0)
         .min_w(0.0)
         .gap(8.0)
-        .child(text("WAITING ELSEWHERE").font(k.text(LABEL)).color(attention()))
-        .child(text(place.heading(x)).font(k.text(TITLE)).color(theme::text()).wrap())
-        .child(text(place.detail()).font(k.text(META)).color(muted()).wrap());
+        .child(text("Waiting elsewhere").font(k.text(BODY_STRONG)).color(you()))
+        .child(text(place.heading(x)).font(k.text(TITLE)).color(theme::ink()).wrap())
+        .child(text(place.detail()).font(k.text(META)).color(ink2()).wrap());
     let mut actions = row().gap(8.0).pt(4.0).items_center();
     if place == feed::inspect::Unreached::Restart {
         let (busy, error) = super::inspect::acting(s, &x.id);
@@ -666,7 +666,7 @@ fn unreached_card(s: &App, x: &Session, place: feed::inspect::Unreached, k: &Kit
             .on_press(move |s: &mut App| super::inspect::run(s, &id, feed::inspect::LifecycleAct::Restart, true));
         actions = actions.child(restart);
         if let Some(error) = error {
-            body = body.child(text(error).font(k.text(META)).color(failed()).wrap());
+            body = body.child(text(error).font(k.text(META)).color(fail()).wrap());
         }
     }
     if x.focusable() && x.local() {
@@ -683,7 +683,6 @@ fn unreached_card(s: &App, x: &Session, place: feed::inspect::Unreached, k: &Kit
 }
 
 pub(crate) fn card_shell(body: El, route: Route, key: String, k: &Kit) -> El {
-    let dark = crate::theme::paint().dark;
     let card_el = row()
         .w_full()
         .max_w(780.0)
@@ -691,16 +690,14 @@ pub(crate) fn card_shell(body: El, route: Route, key: String, k: &Kit) -> El {
         .items_start()
         .px(18.0)
         .py(16.0)
-        .radius(16.0)
-        .linear_gradient(135.0, if dark { [(0.0, attention().alpha(0.16)), (1.0, attention().alpha(0.04))] } else { [(0.0, attention().alpha(0.04)), (1.0, attention().alpha(0.02))] })
-        .border_gradient(1.0, attention().alpha(0.55), attention().alpha(0.12))
-        .shadow(8.0, 28.0, attention().alpha(if dark { 0.10 } else { 0.03 }))
+        .radius(theme::radius::CARD)
+        .fill(theme::you_wash())
         .transition(Transition::scale(0.97))
         .on_press(put_down_composer)
         .key(key)
         .focusable(true)
         .on_key(move |s: &mut App, ev: &KeyEvent, _: &mut Tx| pager_key(s, ev, &route))
-        .child(col().size(34.0, 34.0).radius(10.0).items_center().justify_center().fill(attention().alpha(0.18)).child(icon(&icons::HAND, k.text_size(17.0)).color(attention())))
+        .child(col().size(34.0, 34.0).radius(10.0).items_center().justify_center().fill(you().alpha(0.18)).child(icon(&icons::HAND, k.text_size(17.0)).color(you())))
         .child(body);
     col().w_full().items_center().px(32.0).pb(12.0).child(card_el)
 }

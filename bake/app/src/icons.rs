@@ -67,3 +67,7 @@ lucide!(SHARE, "ah-share", r#"<path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8
 lucide!(ARROW_DOWN, "ah-arrow-down", r#"<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>"#);
 lucide!(VIEW, "ah-view", r#"<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/>"#);
 lucide!(PUZZLE, "ah-puzzle", r#"<path d="M15.4 4.6a2 2 0 1 0-3.4 1.4V7H8a1 1 0 0 0-1 1v4h1a2 2 0 1 1 0 4H7v4a1 1 0 0 0 1 1h4v-1a2 2 0 1 1 4 0v1h4a1 1 0 0 0 1-1v-4h-1a2 2 0 1 1 0-4h1V8a1 1 0 0 0-1-1h-4V6a2 2 0 0 0-.6-1.4"/>"#);
+lucide!(KIND_CLAUDE, "ah-kind-claude", r#"<path d="M12 4.5v15M4.5 12h15M6.7 6.7l10.6 10.6M17.3 6.7 6.7 17.3"/>"#);
+lucide!(KIND_CODEX, "ah-kind-codex", r#"<rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="m8 10 2.5 2L8 14"/><path d="M13 14.5h3"/>"#);
+lucide!(KIND_OTHER, "ah-kind-other", r#"<circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2"/>"#);
+lucide!(FAILED, "ah-failed", r#"<circle cx="12" cy="12" r="8.5"/><path d="m9.2 9.2 5.6 5.6M14.8 9.2l-5.6 5.6"/>"#);

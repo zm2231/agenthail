@@ -56,11 +56,6 @@ pub fn cream(c: Color) -> Color {
     Color { r: blend(r, p.r).min(1.0), g: blend(g, p.g).min(1.0), b: blend(b, p.b).min(1.0), a: c.a }
 }
 
-pub fn inset() -> Color {
-    let y = (hex(SIDEBAR.0) + 1.0) / 2.0;
-    cream(Color { r: y, g: y, b: y, a: 1.0 })
-}
-
 pub fn roles(r: Roles) -> Roles {
     r.map(cream)
 }

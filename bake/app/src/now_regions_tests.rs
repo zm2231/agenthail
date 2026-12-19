@@ -211,8 +211,7 @@ fn a_session_crossing_into_idle_within_the_minute_shows_as_a_fresh_build_would()
     assert_eq!(built::views(), views, "a refresh later in the same minute skips the view");
     matches_fresh(&mut rt, "three hours since the session's turn, passed within the minute");
     let done = |rt: &Runtime<App>| {
-        let mark = rt.elements().into_iter().find(|e| e.path.ends_with("srow-a/#0/#1")).expect("the row's status mark");
-        mark.fill.g > 0.9 && mark.fill.r < 0.1
+        rt.elements().into_iter().any(|e| !e.exiting && e.path.contains("srow-a") && e.text.as_deref().is_some_and(|t| t.starts_with("done ")))
     };
     assert!(done(&rt), "within the minute the row still shows the session done, as of the shown minute");
     send(&rt, overview("2026-11-27T10:01:05Z", people_done(), &mut sent, false));
