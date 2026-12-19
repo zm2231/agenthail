@@ -262,25 +262,25 @@ fn placed(s: &App, key: &Key, height: Option<f32>, covered: bool, k: &Kit) -> El
 }
 
 pub fn panel(s: &App, x: &Session, k: &Kit) -> El {
+    use super::chat_look as look;
     let chosen = selected(s, x);
     let session = x.id.clone();
-    let tabs = row().key("panel-tabs").w_full().gap(4.0).flex_wrap().px(10.0).pt(8.0).pb(6.0).children(entries(s, x).into_iter().map(|entry| {
+    let tabs = row().key("panel-tabs").w_full().gap(2.0).flex_wrap().items_center().px(12.0).pt(8.0).pb(8.0).children(entries(s, x).into_iter().map(|entry| {
         let on = entry.id == chosen;
         let (pick, shut, session) = (entry.id.clone(), entry.id.clone(), session.clone());
         let mut tab = row()
             .key(format!("panel-tab-{}", entry.id))
-            .gap(5.0)
+            .gap(4.0)
             .items_center()
             .px(8.0)
             .py(4.0)
-            .radius(7.0)
+            .radius(6.0)
             .motion(SPRING)
             .role("tab")
             .label(entry.title.clone())
-            .hover(crate::theme::ink(0.06))
             .on_press(move |s: &mut App| select(s, &pick))
-            .child(icon(entry.icon, k.text_size(12.0)).color(if on { theme::text() } else { faint() }))
-            .child(text(entry.title).font(k.text(META_BOLD)).color(if on { theme::text() } else { faint() }).truncate().max_w(140.0));
+            .child(icon(entry.icon, k.text_size(12.0)).color(if on { look::ink() } else { look::ink3() }))
+            .child(text(entry.title).font(k.text(look::META)).color(if on { look::ink() } else { look::ink2() }).truncate().max_w(140.0));
         if entry.closes {
             tab = tab.child(
                 row()
@@ -288,17 +288,17 @@ pub fn panel(s: &App, x: &Session, k: &Kit) -> El {
                     .radius(4.0)
                     .role("button")
                     .label("Close tab")
-                    .hover(crate::theme::ink(0.10))
+                    .hover(look::selected())
                     .on_press(move |s: &mut App| {
                         if let Some(kind) = kind(&shut) {
                             (kind.close)(s, &session, &shut);
                         }
                     })
-                    .child(icon(&icons::CLOSE, k.text_size(10.0)).color(faint())),
+                    .child(icon(&icons::CLOSE, k.text_size(10.0)).color(look::ink3())),
             );
         }
-        if on { tab.fill(crate::theme::ink(0.10)).border(1.0, crate::theme::ink(0.08)) } else { tab }
+        if on { tab.fill(look::selected()) } else { tab.hover(look::hover()) }
     }));
     let body = kind(&chosen).map(|kind| (kind.body)(s, x, &chosen, k)).unwrap_or_else(|| super::rail::rail(s, x, k));
-    col().key("panel").w_full().h_full().child(tabs).child(el().w_full().h(1.0).fill(crate::theme::line())).child(col().key(format!("panel-body-{chosen}")).w_full().grow(1.0).min_h(0.0).child(body))
+    col().key("panel").w_full().h_full().fill(look::side()).child(tabs).child(col().key(format!("panel-body-{chosen}")).w_full().grow(1.0).min_h(0.0).child(body))
 }

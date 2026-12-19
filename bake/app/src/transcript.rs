@@ -11,7 +11,8 @@ use rune_kit::markdown::Markdown;
 
 use crate::App;
 use crate::icons;
-use crate::theme::{self, BODY_BOLD, META, META_BOLD, accent, failed, faint, line, muted, wash};
+use crate::theme::META;
+use crate::ui::chat_look as look;
 
 pub struct Replay {
     lines: Vec<(f64, String)>,
@@ -222,7 +223,15 @@ fn markdown(body: &str, k: &Kit) -> El {
 
 fn markdown_style(p: &crate::theme::Paint, k: &Kit) -> MarkdownStyle {
     let kit = markdown_kit(p.dark, p.increased, k);
-    MarkdownStyle::from_kit(&kit).text(p.text).muted(p.muted).code_block_text(kit.role_color(rune_kit::TextRole::Code))
+    MarkdownStyle::from_kit(&kit)
+        .text(look::ink())
+        .muted(look::ink2())
+        .body_font(k.text(look::READ))
+        .code_block(look::raised(), Color::TRANSPARENT)
+        .code_block_radius(6.0)
+        .code_block_padding(12.0, 10.0)
+        .code_block_font(k.text(look::CODE))
+        .code_block_text(kit.role_color(rune_kit::TextRole::Code))
 }
 
 fn markdown_kit(dark: bool, increased: bool, k: &Kit) -> Kit {
@@ -259,9 +268,9 @@ fn body_tools_copying(cx: &Cx, item: &feed::Item, mut head: El, copy: String, k:
     if item.truncated && item.body_ref.is_some() && !cx.pane.held {
         let (sid, iid) = (cx.session.to_string(), item.id.clone());
         head = match cx.pane.expanding.get(&item.id) {
-            Some(None) => head.child(text("Loading all of it…").font(k.text(META)).color(faint())),
+            Some(None) => head.child(text("Loading all of it…").font(k.text(look::META)).color(look::ink3())),
             Some(Some(note)) => head
-                .child(text(note.clone()).font(k.text(META)).color(failed()).truncate().max_w(320.0))
+                .child(text(note.clone()).font(k.text(look::META)).color(look::fail()).truncate().max_w(320.0))
                 .child(action(format!("full-{}", item.id), &icons::ROTATE, "Try again", k).on_press(move |s: &mut App| crate::history::load_body(s, &sid, &iid))),
             None => head.child(action(format!("full-{}", item.id), &icons::CHEVRON_DOWN, "Show all", k).on_press(move |s: &mut App| crate::history::load_body(s, &sid, &iid))),
         };
@@ -272,14 +281,14 @@ fn body_tools_copying(cx: &Cx, item: &feed::Item, mut head: El, copy: String, k:
 fn entry_body(cx: &Cx, label: &str, item: &feed::Item, body: &str, k: &Kit) -> El {
     let limit = cx.pane.shown.get(&item.id).copied().unwrap_or(SHOWN_BODY);
     let (shown, clipped) = feed::summary::clip(body, limit);
-    let head = body_tools(cx, item, row().w_full().gap(6.0).items_center().child(text(label.to_string()).font(k.text(META_BOLD)).color(muted())).child(el().grow(1.0)), k);
+    let head = body_tools(cx, item, row().w_full().gap(4.0).items_center().child(text(label.to_string()).font(k.text(look::META)).color(look::ink2())).child(el().grow(1.0)), k);
     let mut c = col().w_full().gap(4.0).child(head).child(
-        col().w_full().px(10.0).py(8.0).radius(8.0).fill(Color::BLACK.alpha(0.18)).child(text(shown.to_string()).font(k.text(META)).color(theme::text()).wrap().selectable(true)),
+        col().w_full().px(12.0).py(8.0).radius(6.0).fill(look::ground()).child(text(shown.to_string()).font(k.text(META.mono())).color(look::ink()).wrap().selectable(true)),
     );
     if clipped {
         let (iid, more) = (item.id.clone(), limit + SHOWN_BODY * 5);
         let block = cx.block.to_string();
-        let mut line = row().gap(8.0).items_center().child(text(format!("Showing {} of {} KB", shown.len() / 1024, body.len() / 1024)).font(k.text(META)).color(faint()));
+        let mut line = row().gap(8.0).items_center().child(text(format!("Showing {} of {} KB", shown.len() / 1024, body.len() / 1024)).font(k.text(look::META)).color(look::ink3()));
         if !cx.pane.held {
             line = line.child(action(format!("more-{}", item.id), &icons::CHEVRON_DOWN, "Show more", k).on_press(move |s: &mut App| crate::history::show_more(s, &block, &iid, more)));
         }
@@ -304,17 +313,17 @@ fn entry_el(cx: &Cx, block: &str, entry: &Entry, k: &Kit) -> El {
         .w_full()
         .gap(8.0)
         .items_center()
-        .px(10.0)
-        .py(5.0)
-        .radius(7.0)
-        .hover(wash())
-        .child(icon(glyph, k.text_size(13.0)).color(if failure { failed() } else { faint() }))
-        .child(text(title).font(k.text(META_BOLD)).color(muted()))
-        .child(text(detail).font(k.text(if code { META.mono() } else { META })).color(faint()).truncate().grow(1.0).min_w(0.0));
+        .px(8.0)
+        .py(4.0)
+        .radius(6.0)
+        .hover(look::hover())
+        .child(icon(glyph, k.text_size(14.0)).color(if failure { look::fail() } else { look::ink3() }))
+        .child(text(title).font(k.text(look::META)).color(look::ink()))
+        .child(text(detail).font(k.text(if code { META.mono() } else { look::META })).color(look::ink2()).truncate().grow(1.0).min_w(0.0));
     if failure {
-        line_el = line_el.child(row().px(6.0).py(1.0).radius(5.0).fill(failed().alpha(0.15)).child(text("failed").font(k.text(META_BOLD)).color(failed())));
+        line_el = line_el.child(text("failed").font(k.text(look::META)).color(look::fail()));
     }
-    let line_el = line_el.child(icon(if expanded { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, k.text_size(11.0)).color(faint())).on_press(toggle_in(key, block.to_string()));
+    let line_el = line_el.child(icon(if expanded { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, k.text_size(12.0)).color(look::ink3())).on_press(toggle_in(key, block.to_string()));
     if !expanded {
         return line_el;
     }
@@ -325,7 +334,7 @@ fn entry_el(cx: &Cx, block: &str, entry: &Entry, k: &Kit) -> El {
     }
     .filter(|c| !c.is_empty());
     let copy_id = call_id.map(|call| row().child(action(format!("copy-call-{}", entry.id()), &icons::TERMINAL, "Copy call ID", k).help(call.clone()).on_press(crate::history::copy(call))));
-    col().w_full().gap(4.0).child(line_el).child(col().w_full().pl(10.0).pb(6.0).gap(8.0).children(copy_id).children(entry.bodies().into_iter().map(|(label, item)| {
+    col().w_full().gap(4.0).child(line_el).child(col().w_full().pl(8.0).pb(8.0).gap(8.0).children(copy_id).children(entry.bodies().into_iter().map(|(label, item)| {
         let body = if label == "Input" { feed::tool_line::readable_input(&item.title, &item.text) } else { item.text.clone() };
         entry_body(cx, label, item, &body, k)
     })))
@@ -357,26 +366,19 @@ fn work_el(cx: &Cx, id: &str, work: &Work, open: bool, k: &Kit) -> El {
     } else {
         format!("{} · {}", work.line, work.label)
     };
-    let tint = if work.live { accent() } else { muted() };
-    let lead = if work.live {
-        el().size(7.0, 7.0).radius(4.0).fill(accent()).shadow(0.0, 8.0, accent().alpha(0.9))
-    } else {
-        icon(&icons::TERMINAL, k.text_size(13.0)).color(faint())
-    };
+    let lead = if work.live { col().size(14.0, 14.0).items_center().justify_center().child(el().size(6.0, 6.0).radius(3.0).fill(look::ink2())) } else { icon(&icons::TERMINAL, k.text_size(14.0)).color(look::ink3()) };
     let head = row()
         .key(format!("work-{id}"))
         .gap(8.0)
         .items_center()
-        .px(10.0)
-        .py(6.0)
-        .radius(9.0)
-        .fill(if work.live { accent().alpha(0.08) } else { wash() })
-        .border(1.0, if work.live { accent().alpha(0.22) } else { line() })
-        .hover(crate::theme::ink(0.09))
-        .press_scale(0.98)
+        .px(8.0)
+        .py(4.0)
+        .ml(-8.0)
+        .radius(6.0)
+        .hover(look::hover())
         .child(lead)
-        .child(text(label).font(k.text(META)).color(tint))
-        .child(icon(if shown && work.folds { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, k.text_size(12.0)).color(faint()))
+        .child(text(label).font(k.text(look::META)).color(look::ink2()))
+        .child(icon(if shown && work.folds { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, k.text_size(12.0)).color(look::ink3()))
         .on_press(toggle(id.to_string()));
     let entries: Vec<&Entry> = if shown {
         work.entries.iter().collect()
@@ -387,29 +389,9 @@ fn work_el(cx: &Cx, id: &str, work: &Work, open: bool, k: &Kit) -> El {
     };
     let mut c = col().w_full().gap(4.0).items_start().child(head);
     if !entries.is_empty() {
-        c = c.child(
-            col()
-                .w_full()
-                .ml(14.0)
-                .pl(8.0)
-                .border_sides([0.0, 0.0, 0.0, 1.5], line())
-                .gap(1.0)
-                .children(entries.into_iter().map(|e| entry_el(cx, id, e, k))),
-        );
+        c = c.child(col().w_full().padding(4.0).radius(10.0).fill(look::raised()).gap(2.0).children(entries.into_iter().map(|e| entry_el(cx, id, e, k))));
     }
     c
-}
-
-pub fn avatar(name: &str, size: f32) -> El {
-    let hue = theme::hue_for(name);
-    let letter: String = name.trim_start_matches('@').chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
-    col()
-        .size(size, size)
-        .radius(size / 2.0)
-        .items_center()
-        .justify_center()
-        .linear_gradient(135.0, [(0.0, rune::oklch(0.62, 0.14, hue)), (1.0, rune::oklch(0.45, 0.14, hue + 40.0))])
-        .child(text(letter).font(rune::TextStyle::new(size * 0.45, 700.0)).color(Color::WHITE))
 }
 
 fn agent_el(cx: &Cx, block: &str, entry: &AgentEntry, k: &Kit) -> El {
@@ -418,52 +400,34 @@ fn agent_el(cx: &Cx, block: &str, entry: &AgentEntry, k: &Kit) -> El {
     let expandable = entry.opens();
     let key = format!("agent:{}", entry.item.id);
     let expanded = expandable && cx.open.contains(&key);
-    let body = expanded.then(|| text(entry.full_text()).font(k.text(META)).color(theme::text()).wrap().selectable(true));
+    let body = expanded.then(|| text(entry.full_text()).font(k.text(look::META)).color(look::ink()).wrap().selectable(true));
     let mut head = row()
         .w_full()
         .gap(6.0)
         .items_center()
-        .child(icon(if incoming { &icons::CORNER } else { &icons::ARROW_RIGHT }, k.text_size(11.0)).color(faint()))
-        .child(text(if incoming { format!("From {chip}") } else { format!("To {chip}") }).font(k.text(META_BOLD)).color(muted()));
+        .child(icon(if incoming { &icons::CORNER } else { &icons::ARROW_RIGHT }, k.text_size(14.0)).color(look::ink3()))
+        .child(text(if incoming { format!("From {chip}") } else { format!("To {chip}") }).font(k.text(look::META)).color(look::ink()));
     if !expanded {
-        head = head.child(text(first_line(&entry.agent.summary, 400)).font(k.text(META)).color(faint()).truncate().grow(1.0).min_w(0.0));
+        head = head.child(text(first_line(&entry.agent.summary, 400)).font(k.text(look::META)).color(look::ink2()).truncate().grow(1.0).min_w(0.0));
     }
     if entry.failed() {
-        head = head.child(row().px(6.0).py(1.0).radius(5.0).fill(failed().alpha(0.15)).child(text("failed").font(k.text(META_BOLD)).color(failed())));
+        head = head.child(text("failed").font(k.text(look::META)).color(look::fail()));
     }
     if expanded {
-        head = head.child(text("Show less").font(k.text(META)).color(accent()));
+        head = head.child(el().grow(1.0)).child(text("Show less").font(k.text(look::META)).color(look::ink2()));
     } else if expandable && entry.long() {
-        head = head.child(text("Show more").font(k.text(META)).color(accent()));
+        head = head.child(text("Show more").font(k.text(look::META)).color(look::ink2()));
     }
     if expandable {
-        head = head.child(icon(if expanded { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, k.text_size(11.0)).color(faint()));
+        head = head.child(icon(if expanded { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, k.text_size(12.0)).color(look::ink3()));
     }
     if expanded {
         head = head.key(format!("agent-less-{}", entry.item.id)).on_press(toggle_in(key.clone(), block.to_string()));
     }
     let tools = expanded.then(|| body_tools_copying(cx, &entry.item, row().gap(6.0).items_center(), entry.full_text(), k));
-    let card = row()
-        .key(format!("agent-{}", entry.item.id))
-        .w_full()
-        .gap(10.0)
-        .px(12.0)
-        .py(if expanded { 9.0 } else { 6.0 })
-        .radius(12.0)
-        .fill(wash())
-        .border(1.0, line())
-        .child(avatar(&chip, if expanded { 22.0 } else { 18.0 }))
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(2.0)
-                .child(head)
-                .children(body)
-                .children(tools),
-        );
-    let card = if expanded { card.items_start() } else { card.items_center() };
-    if expandable && !expanded { card.hover(crate::theme::ink(0.09)).on_press(toggle_in(key, block.to_string())) } else { card }
+    let card = col().key(format!("agent-{}", entry.item.id)).w_full().gap(4.0).radius(if expanded { 10.0 } else { 6.0 }).child(head).children(body).children(tools);
+    let card = if expanded { card.px(16.0).py(12.0).fill(look::raised()) } else { card.px(8.0).py(4.0).ml(-8.0) };
+    if expandable && !expanded { card.hover(look::hover()).on_press(toggle_in(key, block.to_string())) } else { card }
 }
 
 fn block_el(cx: &Cx, block: &Block, open: bool, gap: f32, last: bool, k: &Kit) -> El {
@@ -474,27 +438,14 @@ fn block_el(cx: &Cx, block: &Block, open: bool, gap: f32, last: bool, k: &Kit) -
                 .w_full()
                 .gap(8.0)
                 .items_start()
-                .px(12.0)
-                .py(8.0)
-                .radius(10.0)
-                .border(1.0, line())
-                .child(icon(&icons::BOLT, k.text_size(12.0)).color(faint()).mt(2.0))
-                .child(col().grow(1.0).min_w(0.0).gap(2.0).child(text("Hook").font(k.text(META_BOLD)).color(muted())).child(text(first_line(&inner, 400)).font(k.text(META)).color(faint()).wrap().max_lines(3)))
+                .child(icon(&icons::BOLT, k.text_size(14.0)).color(look::ink3()).mt(1.0))
+                .child(col().grow(1.0).min_w(0.0).gap(2.0).child(text("Hook").font(k.text(look::META)).color(look::ink2())).child(text(first_line(&inner, 400)).font(k.text(look::META)).color(look::ink3()).wrap().max_lines(3)))
         }
-        Kind::User(body) => col().w_full().items_end().child(
-            col()
-                .max_w(560.0)
-                .corners([18.0, 18.0, 6.0, 18.0])
-                .linear_gradient(160.0, if crate::theme::paint().dark { [(0.0, rune::oklch(0.33, 0.06, 268.0)), (1.0, rune::oklch(0.27, 0.05, 275.0))] } else { [(0.0, crate::cream::cream(rune::oklch(0.93, 0.03, 268.0))), (1.0, crate::cream::cream(rune::oklch(0.90, 0.035, 275.0)))] })
-                .border(1.0, crate::theme::ink(0.08))
-                .px(15.0)
-                .py(10.0)
-                .child(markdown(body, k)),
-        ),
+        Kind::User(body) => col().w_full().items_end().child(col().max_w((look::COLUMN - 2.0 * look::COLUMN_PAD) * 0.8).radius(10.0).fill(look::raised()).px(16.0).py(12.0).child(markdown(body, k))),
         Kind::Assistant(body) => {
-            let mut c = col().w_full().gap(6.0).child(markdown(body, k));
+            let mut c = col().w_full().gap(8.0).child(markdown(body, k));
             if let Some(took) = &block.finished {
-                c = c.child(row().gap(5.0).items_center().child(icon(&icons::CLOCK, k.text_size(11.0)).color(faint())).child(text(format!("Took {took}")).font(k.text(META)).color(faint())));
+                c = c.child(row().gap(4.0).items_center().child(icon(&icons::CLOCK, k.text_size(12.0)).color(look::ink3())).child(text(format!("Took {took}")).font(k.text(look::CAPTION)).color(look::ink3())));
             }
             c
         }
@@ -505,14 +456,14 @@ fn block_el(cx: &Cx, block: &Block, open: bool, gap: f32, last: bool, k: &Kit) -
                 .key(format!("fold-{}", block.id))
                 .gap(8.0)
                 .items_center()
-                .px(10.0)
-                .py(6.0)
-                .radius(9.0)
-                .fill(wash())
-                .hover(crate::theme::ink(0.09))
-                .child(icon(&icons::MESSAGE, k.text_size(13.0)).color(faint()))
-                .child(text(label.clone()).font(k.text(META)).color(muted()))
-                .child(icon(if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, k.text_size(12.0)).color(faint()))
+                .px(8.0)
+                .py(4.0)
+                .ml(-8.0)
+                .radius(6.0)
+                .hover(look::hover())
+                .child(icon(&icons::MESSAGE, k.text_size(14.0)).color(look::ink3()))
+                .child(text(label.clone()).font(k.text(look::META)).color(look::ink2()))
+                .child(icon(if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, k.text_size(12.0)).color(look::ink3()))
                 .on_press(toggle(block.id.clone()));
             let mut c = col().w_full().gap(6.0).items_start().child(head);
             if open {
@@ -520,19 +471,19 @@ fn block_el(cx: &Cx, block: &Block, open: bool, gap: f32, last: bool, k: &Kit) -
             }
             c
         }
-        Kind::Annotation(note) | Kind::Notice(note) => row().gap(6.0).child(text(note.clone()).font(k.text(META)).color(faint()).wrap()),
-        Kind::Instructions(_) => row().gap(6.0).items_center().child(icon(&icons::LAYERS, k.text_size(12.0)).color(faint())).child(text("Instructions").font(k.text(META)).color(faint())),
+        Kind::Annotation(note) | Kind::Notice(note) => row().gap(4.0).child(text(note.clone()).font(k.text(look::META)).color(look::ink3()).wrap()),
+        Kind::Instructions(_) => row().gap(8.0).items_center().child(icon(&icons::LAYERS, k.text_size(14.0)).color(look::ink3())).child(text("Instructions").font(k.text(look::META)).color(look::ink3())),
         Kind::Image(attachment) => crate::ui::attach::image_el(cx.app, cx.session, attachment, k),
         Kind::File(item) => crate::ui::attach::file_el(cx.app, cx.session, item, k),
         Kind::Files(files) => crate::ui::attach::files_el(cx.app, &block.id, files, k),
         Kind::View { view, latest } => view_el(cx, view, *latest, k),
         Kind::Unknown { title, kind, text: body } => {
-            let head = row().w_full().gap(8.0).items_center().child(text(title.clone()).font(k.text(META_BOLD)).color(theme::text()).truncate().min_w(0.0)).child(row().px(5.0).py(1.0).radius(8.0).fill(wash()).child(text(kind.clone()).font(k.text(META.mono())).color(muted())));
-            let content = if body.trim().is_empty() { text("No recorded content.").font(k.text(META)).color(faint()) } else { markdown(body, k) };
-            col().key(format!("unknown-{}", block.id)).w_full().gap(4.0).px(12.0).py(9.0).radius(12.0).fill(crate::theme::ink(0.04)).border(1.0, line()).child(head).child(content)
+            let head = row().w_full().gap(8.0).items_center().child(text(title.clone()).font(k.text(look::BODY_STRONG)).color(look::ink()).truncate().min_w(0.0)).child(text(kind.clone()).font(k.text(META.mono())).color(look::ink3()));
+            let content = if body.trim().is_empty() { text("No recorded content.").font(k.text(look::META)).color(look::ink3()) } else { markdown(body, k) };
+            col().key(format!("unknown-{}", block.id)).w_full().gap(4.0).px(16.0).py(12.0).radius(10.0).fill(look::raised()).child(head).child(content)
         }
     };
-    let mut row_el = col().w_full().max_w(780.0).px(36.0).pt(gap).child(body);
+    let mut row_el = col().w_full().max_w(look::COLUMN).px(look::COLUMN_PAD).pt(gap).child(body);
     if let Some(footer) = footer(cx, block, k) {
         row_el = row_el.hover_group().child(footer);
     }
@@ -553,8 +504,8 @@ fn view_el(cx: &Cx, view: &feed::item::ViewRef, latest: bool, k: &Kit) -> El {
             .key(format!("view-old-{}", cx.block))
             .gap(6.0)
             .items_center()
-            .child(icon(&crate::icons::VIEW, k.text_size(12.0)).color(faint()))
-            .child(text(format!("{title} · shown again below")).font(k.text(META)).color(faint()).truncate());
+            .child(icon(&crate::icons::VIEW, k.text_size(14.0)).color(look::ink3()))
+            .child(text(format!("{title} · shown again below")).font(k.text(look::META)).color(look::ink3()).truncate());
     }
     let key = crate::views::Key::new(cx.session, &view.name, crate::views::Place::Inline);
     let height = cx.app.views.height(&key, view.height);
@@ -566,12 +517,12 @@ fn view_el(cx: &Cx, view: &feed::item::ViewRef, latest: bool, k: &Kit) -> El {
             .w_full()
             .gap(8.0)
             .items_center()
-            .px(10.0)
-            .py(7.0)
+            .px(12.0)
+            .py(8.0)
             .radius(10.0)
-            .border(1.0, line())
-            .child(icon(&crate::icons::VIEW, k.text_size(13.0)).color(faint()))
-            .child(text(title).font(k.text(META_BOLD)).color(muted()).truncate().grow(1.0).min_w(0.0))
+            .fill(look::raised())
+            .child(icon(&crate::icons::VIEW, k.text_size(14.0)).color(look::ink3()))
+            .child(text(title).font(k.text(look::META)).color(look::ink()).truncate().grow(1.0).min_w(0.0))
             .child(action(format!("view-open-{}", view.name), &crate::icons::PANEL_RIGHT, "Open in panel", k).on_press(move |s: &mut crate::App| crate::ui::panel::open_view(s, &open)));
     }
     let pinned = crate::ui::panel::view_pinned(cx.app, cx.session, &view.name);
@@ -579,8 +530,8 @@ fn view_el(cx: &Cx, view: &feed::item::ViewRef, latest: bool, k: &Kit) -> El {
         .w_full()
         .gap(8.0)
         .items_center()
-        .child(icon(&crate::icons::VIEW, k.text_size(13.0)).color(faint()))
-        .child(text(title).font(k.text(META_BOLD)).color(muted()).truncate().grow(1.0).min_w(0.0))
+        .child(icon(&crate::icons::VIEW, k.text_size(14.0)).color(look::ink3()))
+        .child(text(title).font(k.text(look::META)).color(look::ink()).truncate().grow(1.0).min_w(0.0))
         .child(action(format!("view-open-{}", view.name), &crate::icons::PANEL_RIGHT, "Open in panel", k).on_press(move |s: &mut crate::App| crate::ui::panel::open_view(s, &open)))
         .child(action(format!("view-pin-{}", view.name), &crate::icons::PIN, if pinned { "Pinned" } else { "Pin as tab" }, k).on_press(move |s: &mut crate::App| crate::ui::panel::pin_view(s, &session, &pin)));
     col().key(format!("view-{}", cx.block)).w_full().gap(6.0).child(head).child(crate::ui::panel::frame(cx.app, &key, Some(height), k))
@@ -591,13 +542,13 @@ fn action(key: String, glyph: &'static rune::Icon, label: &str, k: &Kit) -> El {
         .key(key)
         .gap(4.0)
         .items_center()
-        .px(6.0)
-        .py(3.0)
+        .px(4.0)
+        .py(2.0)
         .radius(6.0)
-        .hover(wash())
+        .hover(look::hover())
         .press_scale(0.96)
-        .child(icon(glyph, k.text_size(12.0)).color(faint()))
-        .child(text(label.to_string()).font(k.text(META)).color(faint()))
+        .child(icon(glyph, k.text_size(12.0)).color(look::ink3()))
+        .child(text(label.to_string()).font(k.text(look::CAPTION)).color(look::ink2()))
 }
 
 fn footer(cx: &Cx, block: &Block, k: &Kit) -> Option<El> {
@@ -631,7 +582,7 @@ fn footer(cx: &Cx, block: &Block, k: &Kit) -> Option<El> {
 
 fn sent_at(block: &Block, k: &Kit) -> Option<El> {
     let at = feed::inspect::when(block.timestamp.as_deref()?, time::OffsetDateTime::now_utc(), crate::ui::background::clock(), &|t| crate::ui::session_ops::offset(t).whole_seconds())?;
-    Some(text(at).font(k.text(META)).color(faint()).px(4.0))
+    Some(text(at).font(k.text(look::CAPTION)).color(look::ink3()).px(4.0))
 }
 
 fn local_day() -> (i32, i32) {
@@ -642,25 +593,30 @@ fn local_day() -> (i32, i32) {
 
 pub fn empty(s: &App, id: &str, note: String, k: &Kit) -> El {
     let settled = s.panes.get(id).is_some_and(|p| p.caught_up && !p.earlier.loading && p.earlier.next == Some(0));
-    let note = if settled && note == "Loading the transcript…" { "Nothing to show in this conversation yet".to_string() } else { note };
-    let mut c = col().w_full().grow(1.0).items_center().justify_center().gap(12.0);
-    if !settled {
-        c = c.child(rune_kit::Loader::new().size(22.0).color(accent()).build(k));
-    }
-    c = c.child(text(note).font(k.text(BODY_BOLD)).color(faint()));
+    let loading = note == "Loading the transcript…";
+    let mut c = col().key(format!("empty-{id}")).w_full().grow(1.0).items_center().pt(24.0);
+    let column = col().w_full().max_w(look::COLUMN).px(look::COLUMN_PAD).gap(12.0);
+    let column = match (loading, settled) {
+        (true, false) => column.key("transcript-loading").child(look::skeleton(6, k)),
+        (true, true) => column.items_center().pt(64.0).child(text(EMPTY).font(k.text(look::READ)).color(look::ink2()).wrap().max_w(440.0)),
+        (false, _) => column.items_center().pt(64.0).child(text(note).font(k.text(look::META)).color(look::ink2()).wrap().max_w(440.0)),
+    };
+    c = c.child(column);
     if let Some(earlier) = earlier_el(s, id, k) {
         c = c.child(earlier);
     }
     c.child(el().h(80.0))
 }
 
+const EMPTY: &str = "No messages yet. What you send and what the agent says shows here.";
+
 fn earlier_el(s: &App, id: &str, k: &Kit) -> Option<El> {
     let pane = s.panes.get(id)?;
     let key = id.to_string();
     let body = if pane.earlier.loading {
-        row().gap(8.0).items_center().child(rune_kit::Loader::new().size(k.text_size(12.0)).color(faint()).build(k)).child(text("Loading earlier messages…").font(k.text(META)).color(faint()))
+        row().gap(8.0).items_center().child(rune_kit::Loader::new().size(k.text_size(12.0)).color(look::ink3()).build(k)).child(text("Loading earlier messages…").font(k.text(look::META)).color(look::ink3()))
     } else if let Some(note) = &pane.earlier.note {
-        let mut r = row().w_full().gap(8.0).items_center().justify_center().child(text(note.clone()).font(k.text(META)).color(faint()).wrap_anywhere().shrink());
+        let mut r = row().w_full().gap(8.0).items_center().justify_center().child(text(note.clone()).font(k.text(look::META)).color(look::ink3()).wrap_anywhere().shrink());
         if pane.earlier.next != Some(0) {
             r = r.child(action("earlier-retry".into(), &icons::ROTATE, "Try again", k).on_press(move |s: &mut App| crate::history::retry_older(s, &key)));
         }
@@ -677,10 +633,10 @@ fn earlier_el(s: &App, id: &str, k: &Kit) -> Option<El> {
 
 fn gap_for(blocks: &[Block], ix: usize) -> f32 {
     match ix.checked_sub(1).and_then(|i| blocks.get(i)) {
-        None => 20.0,
-        Some(_) if blocks[ix].is_message_in() => 26.0,
+        None => 24.0,
+        Some(_) if blocks[ix].is_message_in() => 24.0,
         Some(p) if p.is_message_in() => 16.0,
-        Some(_) => 10.0,
+        Some(_) => 8.0,
     }
 }
 
@@ -729,17 +685,17 @@ pub fn view(s: &App, id: &str, k: &Kit) -> El {
         .key("jump-to-latest")
         .gap(6.0)
         .items_center()
-        .px(10.0)
-        .py(6.0)
-        .radius(14.0)
-        .fill(crate::theme::raised())
-        .border(1.0, line())
-        .hover(crate::theme::ink(0.08))
+        .px(12.0)
+        .py(4.0)
+        .radius(6.0)
+        .fill(look::float())
+        .shadow(8.0, 24.0, look::float_shadow())
+        .hover(look::hover())
         .role("button")
         .label("Jump to latest")
         .on_press(move |_: &mut App, tx: &mut rune::Tx| tx.scroll_to_bottom(target.clone()))
-        .child(icon(&icons::ARROW_DOWN, k.text_size(12.0)).color(muted()))
-        .child(text("Jump to latest").font(k.text(META)).color(muted()));
+        .child(icon(&icons::ARROW_DOWN, k.text_size(12.0)).color(look::ink2()))
+        .child(text("Jump to latest").font(k.text(look::META)).color(look::ink()));
     frame.child(col().absolute(0.0, 0.0).w_full().h_full().items_end().justify_end().px(28.0).pb(s.cover.reserve() + 12.0).child(jump))
 }
 
@@ -750,12 +706,10 @@ pub fn loading(note: String, k: &Kit) -> El {
         .items_center()
         .justify_center()
         .gap(12.0)
-        .child(rune_kit::Loader::new().size(22.0).color(accent()).build(k))
-        .child(text(note).font(k.text(BODY_BOLD)).color(faint()))
+        .child(rune_kit::Loader::new().size(22.0).color(look::ink3()).build(k))
+        .child(text(note).font(k.text(look::META)).color(look::ink2()))
         .child(el().h(80.0))
 }
-
-pub use avatar as session_avatar;
 
 #[cfg(test)]
 #[path = "transcript_tests.rs"]

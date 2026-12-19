@@ -406,5 +406,5 @@ pub(crate) fn section(s: &App, x: &Session, k: &Kit) -> Option<El> {
             );
         }
     }
-    Some(rail_section("Subagents", &icons::USERS, body, k))
+    Some(rail_section("Subagents", body, k))
 }

@@ -277,5 +277,5 @@ pub(crate) fn section(s: &App, x: &Session, k: &Kit) -> Option<El> {
         _ if !history.is_empty() => body = body.child(caption("Recent", k)).children(history.iter().map(|e| history_row(s, &x.id, e, k))),
         _ => {}
     }
-    Some(rail_section("Delivery", &icons::INBOX, body, k))
+    Some(rail_section("Delivery", body, k))
 }

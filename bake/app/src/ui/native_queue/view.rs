@@ -53,7 +53,7 @@ pub(crate) fn section(s: &App, x: &Session, k: &Kit) -> Option<El> {
         .build(k)
         .key("codex-queue-reload");
     let trailing: Vec<El> = busy.then(|| text("Working…").font(k.text(META)).color(faint())).into_iter().chain([reload]).collect();
-    let section = |body: El| rail_section_with(nq::TITLE, &icons::INBOX, trailing, body, k);
+    let section = |body: El| rail_section_with(nq::TITLE, trailing, body, k);
     let mut body = col().w_full().gap(8.0);
     let Some(q) = q else {
         return Some(section(body.child(text(nq::LOADING).font(k.text(META)).color(muted()))));

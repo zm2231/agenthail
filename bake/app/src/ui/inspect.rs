@@ -595,7 +595,7 @@ fn goal_section(s: &App, x: &Session, k: &Kit) -> Option<El> {
     if let Some((bad, note)) = s.inspect.goal_note.get(&x.id) {
         body = body.child(text(note.clone()).font(k.text(META)).color(if *bad { failed() } else { muted() }).wrap());
     }
-    Some(rail_section("Goal", &icons::TARGET, body, k))
+    Some(rail_section("Goal", body, k))
 }
 
 fn show_logs(s: &mut App, id: &str) {
@@ -638,7 +638,7 @@ fn process_section(s: &App, x: &Session, k: &Kit) -> Option<El> {
     if let Some(error) = p.and_then(|p| p.error.clone()) {
         body = body.child(text(error).font(k.text(META)).color(failed()).wrap());
     }
-    Some(rail_section(inspect::lifecycle_title(x), &icons::TERMINAL, body, k))
+    Some(rail_section(inspect::lifecycle_title(x), body, k))
 }
 
 fn runs_section(s: &App, x: &Session, k: &Kit) -> Vec<El> {
@@ -659,10 +659,10 @@ fn runs_section(s: &App, x: &Session, k: &Kit) -> Vec<El> {
             }
             body = body.child(entry);
         }
-        out.push(rail_section("Claude runs", &icons::ACTIVITY, body, k));
+        out.push(rail_section("Claude runs", body, k));
     }
     if !data.warnings.is_empty() {
-        out.push(rail_section("Not available right now", &icons::CLOCK, col().w_full().gap(4.0).children(data.warnings.iter().map(|w| text(w.clone()).font(k.text(META)).color(muted()).wrap_anywhere())), k));
+        out.push(rail_section("Not available right now", col().w_full().gap(4.0).children(data.warnings.iter().map(|w| text(w.clone()).font(k.text(META)).color(muted()).wrap_anywhere())), k));
     }
     out
 }
