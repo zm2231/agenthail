@@ -1,6 +1,6 @@
 use feed::prefs::{self, Failure, Person};
 use rune::{El, Tx, row};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, RadioGroup, RadioItem, TextInput};
+use rune_kit::{ControlSize, Kit, RadioGroup, RadioItem, TextInput};
 
 use super::parts::{self, line, section};
 use super::{Prefs, Read, Section, busy, write};
@@ -27,7 +27,7 @@ fn name_section(s: &Prefs, person: &Person, writable: bool, k: &Kit) -> El {
         .on_submit(move |s: &mut Prefs, _: &mut Tx| save_name(s, &current))
         .build(k);
     let current = person.clone();
-    let save = Button::new("Save")
+    let save = parts::button("Save")
         .control_size(ControlSize::Small)
         .disabled(!writable || busy || prefs::name_submission(&s.name.text, person).is_none())
         .on_press(move |s: &mut Prefs| save_name(s, &current))
@@ -35,8 +35,7 @@ fn name_section(s: &Prefs, person: &Person, writable: bool, k: &Kit) -> El {
         .key("settings-name-save");
     let mut buttons = row().gap(8.0).items_center().child(save);
     if person.set {
-        let reset = Button::new("Use This Account's Name")
-            .variant(ButtonVariant::Ghost)
+        let reset = parts::button("Use this account's name")
             .control_size(ControlSize::Small)
             .disabled(!writable || busy)
             .on_press(|s: &mut Prefs| {

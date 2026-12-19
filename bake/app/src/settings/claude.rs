@@ -1,6 +1,6 @@
 use feed::prefs::{self, CompactDraft, CompactRoot, Compaction, Hold, RemoteControl};
 use rune::{El, col, row, text};
-use rune_kit::{Button, Collapsible, ControlSize, Kit, SegmentedControl, TextInput};
+use rune_kit::{Collapsible, ControlSize, Kit, SegmentedControl, TextInput};
 use time::OffsetDateTime;
 
 use super::parts::{self, fact, line, section};
@@ -124,7 +124,7 @@ fn change(s: &Prefs, c: &Compaction, layer: &mut Vec<El>, k: &Kit) -> El {
         (None, None) if s.saved_notice => text("Saved.").font(k.text(META)).color(look::ink2()),
         _ => text(""),
     };
-    let save_button = Button::new("Save").control_size(ControlSize::Small).disabled(busy || d.problem().is_some() || !d.changes() || d.root.is_empty()).on_press(save).build(k).key("settings-compact-save");
+    let save_button = parts::button("Save").control_size(ControlSize::Small).disabled(busy || d.problem().is_some() || !d.changes() || d.root.is_empty()).on_press(save).build(k).key("settings-compact-save");
     let rows = vec![
         line("Account folder", None, root, k),
         line("Model", None, input(s, &s.model, "Model", "Blank for every model", |s| &mut s.model, k), k),

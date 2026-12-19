@@ -1,4 +1,4 @@
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
+use rune_kit::{ControlSize, Kit};
 use feed::handoffs::{GOAL_COMPLETED, Handoffs, Relay, RelayEdit, TURN_FINISHED, WORDS, rule_choices, rule_of, rule_pattern};
 use rune::{El, TextEdit, col, row, text};
 use time::OffsetDateTime;
@@ -69,7 +69,7 @@ fn save_edit(s: &mut Prefs) {
 }
 
 fn ghost(label: &str, key: String, off: bool, press: impl Fn(&mut Prefs) + 'static, k: &Kit) -> El {
-    Button::new(label).variant(ButtonVariant::Ghost).control_size(ControlSize::Small).disabled(off).on_press(press).build(k).key(format!("settings-{key}"))
+    parts::button(label).control_size(ControlSize::Small).disabled(off).on_press(press).build(k).key(format!("settings-{key}"))
 }
 
 fn editor(s: &Prefs, off: bool, layer: &mut Vec<El>, k: &Kit) -> Vec<El> {
@@ -187,6 +187,6 @@ pub fn section(s: &Prefs, h: &Handoffs, off: bool, layer: &mut Vec<El>, k: &Kit)
     }, k), k));
     rows.extend(status(s, Section::Relays, k));
     let ready = draft(s).problem().is_none() && words_missing(&f.relay_rule, &f.relay_pattern).is_none();
-    rows.push(row().w_full().px(16.0).py(12.0).child(col().grow(1.0)).child(small("Add Handoff", "relay-add", off || !ready, add, k)));
+    rows.push(row().w_full().px(16.0).py(12.0).child(col().grow(1.0)).child(small("Add handoff", "relay-add", off || !ready, add, k)));
     parts::section(&format!("Automatic handoffs · {}", h.relays.len()), rows, Some("When one session finishes a reply you chose, Agenthail sends that reply to another.".into()), k)
 }

@@ -1,10 +1,11 @@
 use feed::look::{self as fl, Wallpaper};
 use rune::{El, Pixels, TextEdit, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, ColorPicker, ControlSize, Hsv, Kit};
+use rune_kit::{ColorPicker, ControlSize, Hsv, Kit};
 
 use super::controls::chosen;
 use super::{Prefs, set, writing};
 use crate::settings::look::{self, META};
+use crate::settings::parts;
 
 const MESH: usize = 3;
 
@@ -44,7 +45,7 @@ pub(super) fn accent_editor(s: &Prefs, k: &Kit) -> Option<El> {
         })
         .hex_field(&p.hex, |s: &mut Prefs| &mut s.appearance.accent_edit.get_or_insert_with(|| pick(Hsv::new(220.0, 0.6, 0.9))).hex)
         .build(k);
-    let apply = Button::new("Use Colour")
+    let apply = parts::button("Use colour")
         .control_size(ControlSize::Small)
         .disabled(writing(s))
         .on_press(move |s: &mut Prefs| {
@@ -53,7 +54,7 @@ pub(super) fn accent_editor(s: &Prefs, k: &Kit) -> Option<El> {
         })
         .build(k)
         .key("appearance-accent-use");
-    let cancel = Button::new("Cancel").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(|s: &mut Prefs| s.appearance.accent_edit = None).build(k).key("appearance-accent-cancel");
+    let cancel = parts::button("Cancel").control_size(ControlSize::Small).on_press(|s: &mut Prefs| s.appearance.accent_edit = None).build(k).key("appearance-accent-cancel");
     Some(row().w_full().px(16.0).py(12.0).gap(16.0).key("appearance-accent-editor").child(picker).child(col().gap(8.0).child(apply).child(cancel)))
 }
 
@@ -126,7 +127,7 @@ pub(super) fn mesh_editor(s: &Prefs, k: &Kit) -> Option<El> {
         .hex_field(&m.hex, |s: &mut Prefs| &mut s.appearance.mesh_edit.get_or_insert_with(|| Mesh { colors: vec![Hsv::new(0.0, 0.0, 0.2); MESH * MESH], cell: 0, hex: TextEdit::new("#333333") }).hex)
         .build(k);
     let value = mesh_value(&m.colors);
-    let apply = Button::new("Use Gradient")
+    let apply = parts::button("Use gradient")
         .control_size(ControlSize::Small)
         .disabled(writing(s))
         .on_press(move |s: &mut Prefs| {
@@ -135,7 +136,7 @@ pub(super) fn mesh_editor(s: &Prefs, k: &Kit) -> Option<El> {
         })
         .build(k)
         .key("appearance-mesh-use");
-    let cancel = Button::new("Cancel").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(|s: &mut Prefs| s.appearance.mesh_edit = None).build(k).key("appearance-mesh-cancel");
+    let cancel = parts::button("Cancel").control_size(ControlSize::Small).on_press(|s: &mut Prefs| s.appearance.mesh_edit = None).build(k).key("appearance-mesh-cancel");
     let left = col().gap(12.0).child(el().w(132.0).h(82.0).radius(10.0).pixels(&preview)).child(grid);
     let actions = row().gap(8.0).child(cancel).child(apply);
     Some(

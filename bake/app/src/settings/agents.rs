@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use feed::agents::{self, ActionView, Assignment, Change, Decision, Draft, Kind, Loaded, Request, RoleView, Roles};
 use feed::prefs::Failure;
 use rune::{El, TextEdit, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit, SegmentedControl, Select, SelectAppearance, Switch, TextArea, TextInput};
+use rune_kit::{ControlSize, Dialog, Kit, SegmentedControl, Select, SelectAppearance, Switch, TextArea, TextInput};
 
 use super::parts::{self, line, section};
 use super::{Done, Prefs, Read, Section};
@@ -297,7 +297,7 @@ fn picker(s: &Prefs, Picker { key, label, width, disabled }: Picker<'_>, choices
 }
 
 fn small(label: &str, key: &str, disabled: bool, press: impl Fn(&mut Prefs) + 'static, k: &Kit) -> El {
-    Button::new(label).control_size(ControlSize::Small).disabled(disabled).on_press(press).build(k).key(format!("settings-{key}"))
+    parts::button(label).control_size(ControlSize::Small).disabled(disabled).on_press(press).build(k).key(format!("settings-{key}"))
 }
 
 fn notices(s: &Prefs, k: &Kit) -> Vec<El> {
@@ -417,7 +417,7 @@ fn footer(s: &Prefs, role: &RoleView, d: &Draft, locked: bool, k: &Kit) -> El {
     } else {
         small("Delete", "agent-role-delete", locked, |s| s.agents.removing = true, k)
     };
-    let save = Button::new("Save")
+    let save = parts::button("Save")
         .control_size(ControlSize::Small)
         .disabled(locked || !changed)
         .on_press(|s: &mut Prefs| {
@@ -432,7 +432,7 @@ fn footer(s: &Prefs, role: &RoleView, d: &Draft, locked: bool, k: &Kit) -> El {
         .gap(8.0)
         .items_center()
         .child(el().grow(1.0))
-        .child(small("New from This Role…", "agent-role-new", locked, |s| s.agents.creating = Some(TextEdit::new("")), k))
+        .child(small("New from this role…", "agent-role-new", locked, |s| s.agents.creating = Some(TextEdit::new("")), k))
         .child(remove)
         .child(small("Revert", "agent-role-revert", !changed, |s| {
             s.agents.save_error = None;
@@ -463,10 +463,10 @@ fn remove_dialog(s: &Prefs, role: &RoleView, layer: &mut Vec<El>, k: &Kit) {
         .px(16.0)
         .py(12.0)
         .child(el().grow(1.0))
-        .child(Button::new("Cancel").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(close).build(k).key("agent-role-remove-cancel"))
+        .child(parts::button("Cancel").control_size(ControlSize::Small).on_press(close).build(k).key("agent-role-remove-cancel"))
         .child(
-            Button::new(label)
-                .variant(ButtonVariant::Danger)
+            parts::button(label)
+                .skin_with(parts::danger)
                 .control_size(ControlSize::Small)
                 .disabled(!editable(s))
                 .on_press(move |s: &mut Prefs| {
@@ -521,8 +521,8 @@ fn new_dialog(s: &Prefs, r: &Roles, from: &RoleView, layer: &mut Vec<El>, k: &Ki
         .px(16.0)
         .py(12.0)
         .child(el().grow(1.0))
-        .child(Button::new("Cancel").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(close).build(k).key("agent-role-new-cancel"))
-        .child(Button::new("Create").control_size(ControlSize::Small).disabled(blocked || !editable(s)).on_press(create).build(k).key("agent-role-create"));
+        .child(parts::button("Cancel").control_size(ControlSize::Small).on_press(close).build(k).key("agent-role-new-cancel"))
+        .child(parts::button("Create").control_size(ControlSize::Small).disabled(blocked || !editable(s)).on_press(create).build(k).key("agent-role-create"));
     Dialog::new("agent-role-new", format!("New role from {}", from.name)).open(true).fit().width(360.0).on_close(close).child(body).child(buttons).build(k, layer);
 }
 

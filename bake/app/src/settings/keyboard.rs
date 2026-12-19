@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use feed::shortcuts::{ANY_APP, ANY_APP_ID, COMMANDS, Group, Shortcuts};
 use rune::{El, Shortcut, ShortcutError, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, ShortcutRecorder, ShortcutRecorderState, shortcut_error_message};
+use rune_kit::{ControlSize, Kit, ShortcutRecorder, ShortcutRecorderState, shortcut_error_message};
 
 use super::Prefs;
 use super::parts::{self, line, section};
@@ -251,8 +251,7 @@ fn command_row(s: &Prefs, id: &'static str, title: &str, k: &Kit) -> El {
     if customized {
         let blocker = bindings::read(|sc| sc.default_blocker(id));
         let help = blocker.map_or_else(|| "Use the default shortcut.".to_string(), |owner| format!("The default is used by {owner}."));
-        let reset = Button::new("Reset")
-            .variant(ButtonVariant::Ghost)
+        let reset = parts::button("Reset")
             .control_size(ControlSize::Small)
             .disabled(blocker.is_some())
             .help(help)
@@ -270,7 +269,7 @@ pub fn page(s: &Prefs, k: &Kit) -> El {
         let rows = COMMANDS.iter().filter(|c| c.group == group).map(|c| command_row(s, c.id, c.title, k)).collect();
         out = out.child(section(group.title(), rows, None, k));
     }
-    let restore = Button::new("Restore Defaults")
+    let restore = parts::button("Restore defaults")
         .control_size(ControlSize::Small)
         .disabled(!bindings::read(Shortcuts::any_customized))
         .on_press(restore)

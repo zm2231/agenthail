@@ -11,7 +11,7 @@ use feed::catalog::Client;
 use feed::handoffs::{Pick, Relay, RelayDraft, TURN_FINISHED, Unsettled, picks};
 use feed::prefs::Failure;
 use rune::{El, TextEdit, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextInput};
+use rune_kit::{ControlSize, Kit, TextInput};
 
 use super::parts;
 use super::{Prefs, Read, Section, WINDOW, busy, explain, reread, token_verified, write};
@@ -263,7 +263,7 @@ pub fn matches(s: &Prefs, who: Who, off: bool, k: &Kit) -> Option<El> {
     for (i, (p, label)) in found.iter().zip(shown).take(6).enumerate() {
         let target = p.target();
         let picked = label.clone();
-        let pick = Button::new(label).variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(move |s: &mut Prefs| choose(s, who, &picked, &target)).build(k).key(format!("settings-match-{i}"));
+        let pick = parts::button(label).control_size(ControlSize::Small).on_press(move |s: &mut Prefs| choose(s, who, &picked, &target)).build(k).key(format!("settings-match-{i}"));
         list = list.child(row().w_full().child(pick));
     }
     Some(list)
@@ -299,11 +299,11 @@ pub fn field(Field { key, section, label, hint, who, pick, submit }: Field, edit
 }
 
 pub fn small(label: &str, key: &str, off: bool, press: impl Fn(&mut Prefs) + 'static, k: &Kit) -> El {
-    Button::new(label).control_size(ControlSize::Small).disabled(off).on_press(press).build(k).key(format!("settings-{key}"))
+    parts::button(label).control_size(ControlSize::Small).disabled(off).on_press(press).build(k).key(format!("settings-{key}"))
 }
 
 pub fn remove(key: &str, off: bool, press: impl Fn(&mut Prefs) + 'static, k: &Kit) -> El {
-    Button::new("Remove").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).disabled(off).on_press(press).build(k).key(format!("settings-{key}"))
+    parts::button("Remove").control_size(ControlSize::Small).disabled(off).on_press(press).build(k).key(format!("settings-{key}"))
 }
 
 pub fn status(s: &Prefs, section: Section, k: &Kit) -> Option<El> {

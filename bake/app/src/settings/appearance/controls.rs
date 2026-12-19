@@ -1,6 +1,6 @@
 use feed::look::{self as fl, Change, View};
 use rune::{Color, El, el, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, SegmentedControl, Slider};
+use rune_kit::{ControlSize, Kit, SegmentedControl, Slider};
 
 use super::{Prefs, number, set, slide, write, writing};
 use crate::settings::parts;
@@ -21,8 +21,7 @@ pub(super) fn override_chip(s: &Prefs, view: &View, key: &'static str, label: &s
     let owner = fl::owner(&line, &crate::look::device());
     let change = Change::clear_override(key, label, &line);
     Some(
-        Button::new(format!("{owner} ↺"))
-            .variant(ButtonVariant::Ghost)
+        parts::button(format!("{owner} ↺"))
             .help(format!("{owner} has its own value for this. Click to clear it."))
             .control_size(ControlSize::Small)
             .disabled(writing(s))

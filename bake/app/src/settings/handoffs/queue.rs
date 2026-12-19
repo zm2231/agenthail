@@ -2,7 +2,7 @@ use feed::delivery::{OUTCOMES, Tone, outcomes};
 use feed::handoffs::Handoffs;
 use feed::queue::Queued;
 use rune::{El, col, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
+use rune_kit::{ControlSize, Kit};
 use time::OffsetDateTime;
 
 use super::super::parts;
@@ -28,8 +28,7 @@ fn item(s: &Prefs, q: &Queued, now: OffsetDateTime, off: bool, k: &Kit) -> El {
     if q.can_take_back() {
         let it = q.clone();
         actions = actions.child(
-            Button::new("Take back")
-                .variant(ButtonVariant::Ghost)
+            parts::button("Take back")
                 .control_size(ControlSize::Small)
                 .disabled(off)
                 .help("Cancel this queued message and put its text back in the conversation's composer")
@@ -41,8 +40,7 @@ fn item(s: &Prefs, q: &Queued, now: OffsetDateTime, off: bool, k: &Kit) -> El {
     if !q.ask_id.is_empty() {
         let (session, ask) = (q.session_id.clone(), q.ask_id.clone());
         actions = actions.child(
-            Button::new("Open")
-                .variant(ButtonVariant::Ghost)
+            parts::button("Open")
                 .control_size(ControlSize::Small)
                 .help("Open what this message is waiting on: its decision, or the conversation")
                 .on_press(move |_: &mut Prefs| crate::ui::delivery::ask(crate::ui::delivery::Asked::Answer { session: session.clone(), ask: ask.clone() }))
@@ -54,8 +52,7 @@ fn item(s: &Prefs, q: &Queued, now: OffsetDateTime, off: bool, k: &Kit) -> El {
         let (id, host) = (q.id, q.host.clone());
         let key = format!("queue-cancel-{id}");
         actions = actions.child(
-            Button::new("Cancel")
-                .variant(ButtonVariant::Ghost)
+            parts::button("Cancel")
                 .control_size(ControlSize::Small)
                 .disabled(off || saving(s, &key))
                 .on_press(move |s: &mut Prefs| change(s, Section::Queue, format!("queue-cancel-{id}"), {

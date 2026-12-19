@@ -1,6 +1,6 @@
 use feed::look::{self as fl, Change};
 use rune::{El, col, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
+use rune_kit::{ControlSize, Kit};
 
 use super::{Prefs, scope, write, writing};
 use crate::settings::parts;
@@ -18,20 +18,20 @@ pub(super) fn history(s: &Prefs, k: &Kit) -> El {
     };
     let busy = writing(s);
     let target = fl::undo_target(&entries).map(|e| (e.rev.clone(), fl::shown_message(&e.message)));
-    let mut undo = Button::new("Undo").control_size(ControlSize::Small).disabled(busy || target.is_none() || !super::history_settled(s));
+    let mut undo = parts::button("Undo").control_size(ControlSize::Small).disabled(busy || target.is_none() || !super::history_settled(s));
     if let Some((rev, message)) = target {
         undo = undo.help(format!("Undo “{message}”")).on_press(move |s: &mut Prefs| write(s, Change::undo(&rev)));
     }
     let undo = undo.build(k).key("appearance-undo");
-    let reset = Button::new("Reset to Default…").control_size(ControlSize::Small).disabled(busy).on_press(|s: &mut Prefs| s.appearance.confirm_reset = true).build(k).key("appearance-reset");
+    let reset = parts::button("Reset to default…").control_size(ControlSize::Small).disabled(busy).on_press(|s: &mut Prefs| s.appearance.confirm_reset = true).build(k).key("appearance-reset");
     let mut rows = vec![row().w_full().gap(12.0).items_center().px(16.0).py(12.0).child(last).child(undo).child(reset)];
     if s.appearance.confirm_reset {
         let message = if s.appearance.here { "This resets the settings on this page made for this computer only. Text colours and settings made elsewhere stay." } else { "This resets the settings on this page for all devices. Settings that would still override them here go too, including ones for all Macs, so other Macs change as well. Values set for one other device stay, and so do text colours and settings made elsewhere." };
-        let confirm = Button::new("Reset").variant(ButtonVariant::Danger).control_size(ControlSize::Small).disabled(busy).on_press(|s: &mut Prefs| {
+        let confirm = parts::button("Reset").skin_with(parts::danger).control_size(ControlSize::Small).disabled(busy).on_press(|s: &mut Prefs| {
             let change = Change::reset(&scope(s));
             write(s, change);
         });
-        let cancel = Button::new("Cancel").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(|s: &mut Prefs| s.appearance.confirm_reset = false);
+        let cancel = parts::button("Cancel").control_size(ControlSize::Small).on_press(|s: &mut Prefs| s.appearance.confirm_reset = false);
         rows.push(
             row()
                 .w_full()
@@ -55,12 +55,12 @@ pub(super) fn history(s: &Prefs, k: &Kit) -> El {
                 .key("appearance-history-toggle")
                 .role("button")
                 .on_press(|s: &mut Prefs| s.appearance.history_open = !s.appearance.history_open)
-                .child(text(if open { "Hide History" } else { "Show History" }).font(k.text(BODY)).color(look::ink())),
+                .child(text(if open { "Hide history" } else { "Show history" }).font(k.text(BODY)).color(look::ink())),
         );
         if open {
             for (i, e) in entries.iter().enumerate().skip(1) {
                 let rev = e.rev.clone();
-                let undo = Button::new("Undo").control_size(ControlSize::Small).variant(ButtonVariant::Ghost).disabled(busy || e.root).on_press(move |s: &mut Prefs| write(s, Change::undo(&rev))).build(k).key(format!("appearance-undo-{i}"));
+                let undo = parts::button("Undo").control_size(ControlSize::Small).disabled(busy || e.root).on_press(move |s: &mut Prefs| write(s, Change::undo(&rev))).build(k).key(format!("appearance-undo-{i}"));
                 rows.push(
                     row()
                         .w_full()

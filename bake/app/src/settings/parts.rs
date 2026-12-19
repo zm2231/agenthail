@@ -1,6 +1,6 @@
 use feed::prefs::Failure;
 use rune::{El, ScrollSpec, Tx, col, el, row, text};
-use rune_kit::{Kit, Select, SelectAppearance, Switch};
+use rune_kit::{Button, ButtonSkin, Kit, Select, SelectAppearance, Switch};
 
 use super::look::{self, BODY, CARD_RADIUS, GUTTER, META, TITLE};
 use super::{Prefs, toggle_select};
@@ -9,6 +9,22 @@ pub const WIDTH: f32 = 560.0;
 
 pub fn scroll(page: El) -> El {
     col().key("settings-scroll").w_full().grow(1.0).min_w(0.0).scroll(ScrollSpec { stick_bottom: false }).child(col().w_full().px(GUTTER).pt(24.0).pb(32.0).child(page.w_full().max_w(WIDTH)))
+}
+
+pub fn button(label: impl Into<String>) -> Button {
+    Button::new(label).skin_with(secondary)
+}
+
+pub fn secondary(s: ButtonSkin) -> ButtonSkin {
+    skin(s, look::ink())
+}
+
+pub fn danger(s: ButtonSkin) -> ButtonSkin {
+    skin(s, look::fail())
+}
+
+fn skin(s: ButtonSkin, ink: rune::Color) -> ButtonSkin {
+    ButtonSkin { fill: look::selected(), sheen: None, shadows: Vec::new(), ring: None, hover: look::hover(), pressed: look::selected(), ink, icon: ink, ..s }
 }
 
 pub fn page() -> El {

@@ -4,7 +4,7 @@ use feed::catalog::Client;
 use feed::devices::{self as dev, Cancel, Device, Host, Pairing, PairingStatus, Progress, RemoteAccess};
 use feed::prefs::Failure;
 use rune::{El, ImageFilter, Pixels, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit};
+use rune_kit::{ControlSize, Dialog, Kit};
 use time::OffsetDateTime;
 
 use super::parts::{self, line, section};
@@ -371,11 +371,11 @@ fn browser(s: &Prefs, r: &RemoteAccess, k: &Kit) -> El {
         Some(_) => r.dns_name.clone().filter(|d| !d.is_empty()).unwrap_or_else(|| "Browser link".into()),
         None => "Browser link hidden".into(),
     };
-    let copy_label = if s.dev.copied_until.is_some() { "Copied" } else { "Copy Browser Link" };
-    let copy = Button::new(copy_label).control_size(ControlSize::Small).disabled(s.dev.linking.is_some() || busy(s)).on_press(|s: &mut Prefs| link(s, Use::Copy)).build(k).key("settings-browser-copy");
-    let show_label = if shown.is_some() { "Hide QR Code" } else { "Show QR Code" };
+    let copy_label = if s.dev.copied_until.is_some() { "Copied" } else { "Copy browser link" };
+    let copy = parts::button(copy_label).control_size(ControlSize::Small).disabled(s.dev.linking.is_some() || busy(s)).on_press(|s: &mut Prefs| link(s, Use::Copy)).build(k).key("settings-browser-copy");
+    let show_label = if shown.is_some() { "Hide QR code" } else { "Show QR code" };
     let showing = shown.is_some();
-    let show = Button::new(show_label)
+    let show = parts::button(show_label)
         .control_size(ControlSize::Small)
         .disabled(!showing && (s.dev.linking.is_some() || busy(s)))
         .on_press(move |s: &mut Prefs| if showing { hide_link(s) } else { link(s, Use::Show) })
@@ -395,7 +395,7 @@ fn browser(s: &Prefs, r: &RemoteAccess, k: &Kit) -> El {
 fn pair(s: &Prefs, enabled: bool, k: &Kit) -> El {
     let mut rows = Vec::new();
     if let Some((p, pixels)) = &s.dev.pairing {
-        let cancel = Button::new("Cancel").control_size(ControlSize::Small).on_press(cancel).build(k).key("settings-pair-cancel");
+        let cancel = parts::button("Cancel").control_size(ControlSize::Small).on_press(cancel).build(k).key("settings-pair-cancel");
         let words = col()
             .gap(8.0)
             .grow(1.0)
@@ -407,8 +407,8 @@ fn pair(s: &Prefs, enabled: bool, k: &Kit) -> El {
             .child(row().pt(2.0).child(cancel));
         rows.push(row().w_full().gap(12.0).items_start().px(16.0).py(12.0).children(pixels.as_ref().map(qr)).child(words));
     } else {
-        let label = if s.dev.starting { "Starting…" } else { "Show Pairing Code" };
-        let button = Button::new(label).control_size(ControlSize::Small).disabled(!enabled || s.dev.starting || s.dev.abandoned || busy(s) || s.client.is_none()).on_press(start).build(k).key("settings-pair");
+        let label = if s.dev.starting { "Starting…" } else { "Show pairing code" };
+        let button = parts::button(label).control_size(ControlSize::Small).disabled(!enabled || s.dev.starting || s.dev.abandoned || busy(s) || s.client.is_none()).on_press(start).build(k).key("settings-pair");
         rows.push(row().w_full().px(16.0).py(12.0).child(button));
     }
     if let Some(n) = &s.dev.notice {
@@ -430,8 +430,8 @@ fn devices(s: &Prefs, k: &Kit) -> El {
             list.iter()
                 .map(|d| {
                     let target = d.clone();
-                    let revoke = Button::new("Revoke")
-                        .variant(ButtonVariant::Danger)
+                    let revoke = parts::button("Revoke")
+                        .skin_with(parts::danger)
                         .control_size(ControlSize::Small)
                         .disabled(busy(s))
                         .on_press(move |s: &mut Prefs| s.dev.revoking = Some(target.clone()))
@@ -454,10 +454,10 @@ fn confirm(s: &Prefs, layer: &mut Vec<El>, k: &Kit) {
         .px(16.0)
         .py(12.0)
         .child(el().grow(1.0))
-        .child(Button::new("Cancel").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(close).build(k).key("revoke-cancel"))
+        .child(parts::button("Cancel").control_size(ControlSize::Small).on_press(close).build(k).key("revoke-cancel"))
         .child(
-            Button::new("Disconnect")
-                .variant(ButtonVariant::Danger)
+            parts::button("Disconnect")
+                .skin_with(parts::danger)
                 .control_size(ControlSize::Small)
                 .disabled(busy(s))
                 .on_press(revoke)

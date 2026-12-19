@@ -1,6 +1,6 @@
 use feed::handoffs::{self, Channel, Handoffs, session_ref};
 use rune::{El, TextEdit, col, row};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextArea};
+use rune_kit::{ControlSize, Kit, TextArea};
 
 use super::super::parts::{self, line};
 use super::super::{Prefs, Section, busy, saving};
@@ -79,8 +79,8 @@ fn picked(s: &Prefs, c: &Channel, off: bool, k: &Kit) -> Vec<El> {
     rows.push(row().w_full().px(16.0).py(12.0).child(message.grow(1.0)));
     let name = c.name.clone();
     let delete_key = format!("channel-delete-{name}");
-    let delete = Button::new("Delete Channel")
-        .variant(ButtonVariant::Danger)
+    let delete = parts::button("Delete channel")
+        .skin_with(parts::danger)
         .control_size(ControlSize::Small)
         .disabled(off || saving(s, &delete_key))
         .on_press(move |s: &mut Prefs| {
