@@ -260,6 +260,10 @@ impl World {
         self.needs_with(None)
     }
 
+    pub fn decision_project(&self, d: &Decision) -> String {
+        self.session(&d.session_id).filter(|x| x.project.is_some()).map(Session::project_key).unwrap_or_else(|| d.project_id.clone())
+    }
+
     fn decided(&self, d: &Decision) -> Need {
         let x = self.session(&d.session_id);
         let kind = match d.group.as_str() {
@@ -276,7 +280,7 @@ impl World {
             kind,
             group,
             project: x.filter(|x| x.project.is_some()).map(Session::project_name).or_else(|| self.project(&d.project_id).map(|p| p.name.clone())).or_else(|| Some(d.project_name.clone()).filter(|n| !n.is_empty())).unwrap_or_default(),
-            project_key: x.filter(|x| x.project.is_some()).map(Session::project_key).unwrap_or_else(|| d.project_id.clone()),
+            project_key: self.decision_project(d),
             title: plain(&title),
             who: self.shown_who(d).unwrap_or_else(|| "A session".into()),
             at: Some(d.since.clone()).filter(|t| !t.is_empty()).or_else(|| x.map(|x| x.last_active.clone())).unwrap_or_default(),

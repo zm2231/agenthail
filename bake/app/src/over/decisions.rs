@@ -179,7 +179,7 @@ pub fn answer_panel(s: &App, d: &Decision, k: &Kit, main_kit: &Kit) -> El {
 }
 
 pub fn ask_card(s: &App, d: &Decision, k: &Kit) -> El {
-    waiting::card_shell(col().grow(1.0).min_w(0.0).child(answer_panel(s, d, k, k)), Route::Decision(Box::new(d.clone())), format!("ask-card-{}", d.id()), k)
+    crate::over::decision_card::card(s, d, k, k)
 }
 
 pub fn reply_panel(s: &App, tag: &str, d: &Decision, who: &str, k: &Kit) -> El {
@@ -198,19 +198,20 @@ pub fn reply_panel(s: &App, tag: &str, d: &Decision, who: &str, k: &Kit) -> El {
         .placeholder(format!("Answer {who}"), weak(k))
         .on_edit(move |s: &mut App| s.ov.inbox.replies.entry(lens.clone()).or_insert_with(|| TextEdit::new("")))
         .on_submit(move |s: &mut App, _: &mut Tx| inbox::reply(s, &de));
-    let field = col().w_full().px(10.0).py(8.0).radius(8.0).fill(k.c.surface_base).border(1.0, ui::rule(k)).child(input);
+    let field = col().w_full().px(12.0).py(8.0).radius(crate::theme::radius::CONTROL).fill(crate::theme::raised()).border(1.0, crate::theme::line()).child(input);
     let send = Button::new(if sending {
         "Sending…".to_string()
     } else if st.reply_unknown.contains(&id) {
         "Send as new".to_string()
     } else {
         format!("Send to {}", ui::short_title(who, 24))
-    }).variant(ButtonVariant::Contrast).control_size(ControlSize::Small).disabled(!ready).on_press(move |s: &mut App| inbox::reply_as_new(s, &dd)).build(k).key(format!("{tag}-reply-send"));
-    let mut c = col().key(format!("decision-reply-{id}")).w_full().gap(8.0).pl(4.0);
+    }).variant(ButtonVariant::Submit).disabled(!ready).on_press(move |s: &mut App| inbox::reply_as_new(s, &dd)).build(k).key(format!("{tag}-reply-send"));
+    let mut c = col().key(format!("decision-reply-{id}")).w_full().gap(8.0);
     if let Some(sent) = st.replied.get(&id) {
-        c = c.child(row().gap(6.0).items_center().child(icon(&icons::CIRCLE_CHECK, k.text_size(12.0)).color(base(k))).child(text(sent.clone()).font(k.text(META)).color(base(k))));
+        c = c.child(row().gap(6.0).items_center().child(icon(&icons::CIRCLE_CHECK, k.text_size(12.0)).color(crate::theme::ink2())).child(text(sent.clone()).font(k.text(crate::theme::META)).color(crate::theme::ink2())));
     }
-    c.child(field).child(row().gap(8.0).items_center().child(send).child(text("It goes to the session holding the work, as your message.".to_string()).font(k.text(META)).color(weak(k)).wrap().shrink()))
+    let note = text("It goes to the session holding the work, as your message.".to_string()).font(k.text(crate::theme::META)).color(crate::theme::ink3()).wrap().shrink().min_w(0.0);
+    c.child(field).child(row().w_full().gap(12.0).items_center().child(note).child(ui::spacer()).child(send))
 }
 
 #[derive(Hash)]
@@ -239,16 +240,15 @@ impl ReviewShown {
 
 pub fn shown_review_buttons(shown: &ReviewShown, size: ControlSize, key: &str, mut r: El, k: &Kit, approve: impl Fn(&mut App) + 'static, changes: impl Fn(&mut App) + 'static) -> El {
     let mut a = Button::new(shown.approve).variant(ButtonVariant::Submit).control_size(size).disabled(!shown.ready).on_press(approve);
-    let mut c = Button::new("Ask for changes").variant(ButtonVariant::Ghost).control_size(size).disabled(!shown.ready).on_press(changes);
+    let mut c = Button::new("Ask for changes").variant(ButtonVariant::Neutral).control_size(size).disabled(!shown.ready).on_press(changes);
     if shown.old {
         a = a.help(review::needs_newer_note());
         c = c.help(review::needs_newer_note());
     }
-    r = r.child(a.build(k).key(format!("{key}-approve"))).child(c.build(k).key(format!("{key}-changes")));
     if let Some(n) = &shown.note {
-        r = r.child(text(n.clone()).font(k.text(META)).color(ui::needs_color(k)).wrap().shrink());
+        r = r.child(text(n.clone()).font(k.text(crate::theme::META)).color(crate::theme::you()).wrap().shrink().min_w(0.0));
     }
-    r
+    r.child(c.build(k).key(format!("{key}-changes"))).child(a.build(k).key(format!("{key}-approve")))
 }
 
 pub fn note_dialog(s: &App, layer: &mut Vec<El>, k: &Kit) {

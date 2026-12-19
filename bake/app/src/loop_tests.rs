@@ -42,6 +42,8 @@ mod open_need;
 mod card_scroll;
 #[path = "lead_ask_tests.rs"]
 mod lead_ask;
+#[path = "decisions_page_tests.rs"]
+mod decisions_page;
 #[path = "nav_tests.rs"]
 mod nav;
 #[path = "tab_move_tests.rs"]
