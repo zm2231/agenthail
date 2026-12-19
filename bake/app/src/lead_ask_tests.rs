@@ -71,6 +71,15 @@ fn press(rt: &mut Runtime<App>, key: &str) {
     settle(rt);
 }
 
+fn next_need(rt: &mut Runtime<App>) {
+    let button = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.ends_with("need you"))).expect("the toolbar offers what needs you");
+    let (x, y) = (button.rect[0] + button.rect[2] / 2.0, button.rect[1] + button.rect[3] / 2.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(rt);
+}
+
 fn shown(rt: &Runtime<App>, key: &str) -> bool {
     rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some(key))
 }
@@ -306,7 +315,7 @@ fn a_workers_ask_is_answered_from_the_lead_chat_without_opening_the_worker() {
     let tabs = |s: &App| s.tabs.tabs.tabs().iter().map(|t| t.id.clone()).collect::<Vec<_>>();
     let before = tabs(&rt.state);
     let card = format!("ask-card-{}", rt.state.ov.inbox.inbox.as_ref().unwrap().decisions[0].id());
-    press(&mut rt, "need-s:w");
+    next_need(&mut rt);
     assert!(rt.state.screen == Screen::Project("p1".into()), "the row opens the lead chat");
     assert!(shown(&rt, &card), "with the worker's ask as a card");
     assert!(says(&rt, "Approve") && says(&rt, "Decline"), "offering its choices");
@@ -1104,7 +1113,7 @@ fn send_answers_takes_words_typed_for_a_workers_question_in_the_lead_chat() {
         crate::over::open_session(s, "other");
     });
     settle(&mut rt);
-    press(&mut rt, "need-s:w");
+    next_need(&mut rt);
     calm(&mut rt);
     answer_three_and_type_the_third(&mut rt, &actions);
     until(&mut rt, |_| !actions.lock().unwrap().is_empty());

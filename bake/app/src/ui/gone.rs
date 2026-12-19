@@ -234,7 +234,7 @@ fn failed_view(message: &str, k: &Kit) -> El {
         .justify_center()
         .gap(12.0)
         .child(text(message.to_string()).font(k.text(BODY_STRONG)).color(ink2()).wrap())
-        .child(Button::new("Go to Now").variant(ButtonVariant::Ghost).build(k).key("gone-now").on_press(|s: &mut App| crate::over::go(s, Screen::Now)))
+        .child(Button::new("Go to Home").variant(ButtonVariant::Ghost).build(k).key("gone-now").on_press(|s: &mut App| crate::over::go(s, Screen::Now)))
         .child(el().h(80.0))
 }
 

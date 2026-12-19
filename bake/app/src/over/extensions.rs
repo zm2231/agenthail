@@ -709,7 +709,7 @@ pub fn hub(s: &App, cx: &mut Cx<App>, main_kit: &Kit) -> El {
     }
     let main = col().key("extensions").w_full().h_full().items_center().fill(theme::ground()).scroll(ScrollSpec { stick_bottom: false }).child(list);
     let toolbar = crate::over::nav::toolbar(s, &k).leading(ui::crumb(&[("Apps", true)], &k)).trailing(ui::needs_button(s, &k));
-    ui::frame(cx, s, Some(ui::sidebar(s, None, None, &k)), main, None, toolbar, main_kit)
+    ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, None, None, &k)), main, None, toolbar, main_kit)
 }
 
 fn closed(title: &str, detail: String, session: Option<String>, k: &Kit) -> El {
@@ -833,7 +833,7 @@ pub fn page(s: &App, cx: &mut Cx<App>, id: &str, main_kit: &Kit) -> El {
         trailing = trailing.children(phase_note(&s.ov.ext.web, entry.as_ref().map_or("the computer", |e| e.host_name.as_str()), &k)).child(page_tools(s, id, &k));
     }
     let toolbar = crate::over::nav::toolbar(s, &k).leading(crumb).trailing(trailing.child(ui::needs_button(s, &k)));
-    ui::frame(cx, s, Some(ui::sidebar(s, None, None, &k)), col().w_full().h_full().padding(6.0).fill(theme::ground()).child(main), None, toolbar, main_kit)
+    ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, None, None, &k)), col().w_full().h_full().padding(6.0).fill(theme::ground()).child(main), None, toolbar, main_kit)
 }
 
 #[cfg(test)]

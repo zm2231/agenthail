@@ -189,7 +189,7 @@ pub const NOW: &str = "shift+mod+n";
 pub const FIXED: &[(&str, &str)] = &[
     ("mod+comma", "Settings"),
     ("shift+mod+s", "Sessions"),
-    (NOW, "Now"),
+    (NOW, "Home"),
     ("mod+j", "Next session that needs you"),
     ("mod+1", "Hands-on session 1"),
     ("mod+2", "Hands-on session 2"),

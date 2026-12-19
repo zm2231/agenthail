@@ -16,6 +16,7 @@ mod notify;
 mod over;
 mod quiet;
 mod settings;
+mod shell;
 mod text_roles;
 mod theme;
 mod trace;
@@ -1805,7 +1806,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
         && let Some(id) = s.selected.clone()
         && (s.ov.d.session(&id).is_some() || ui::gone::shown(s, &id).is_some())
     {
-        tx.scroll_into_view_in("sidebar-scroll", over::ui::session_key(&id));
+        tx.scroll_into_view_in("sidebar-scroll", crate::shell::rows::chat_key(&id));
         s.revealed = Some(id);
     }
     voice::share(s.built_at, &s.ov.d, &s.ov.needs);

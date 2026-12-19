@@ -35,7 +35,7 @@ pub struct Local {
     rename_seq: u64,
     popup: super::complete::Popup,
     inspector: rune_kit::shell::PaneState,
-    inspector_chosen: crate::over::ui::Fit,
+    inspector_chosen: crate::shell::panes::Fit,
     panel_web: crate::web::Web,
     look: u64,
 }
