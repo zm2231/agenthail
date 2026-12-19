@@ -178,6 +178,33 @@ func (r *Registry) MarkNetworkMember(subject, kind, name, state, by string, now 
 	return member, tx.Commit()
 }
 
+// JoinNetworkIfNew never overwrites an entry, so a removal recorded first wins.
+func (r *Registry) JoinNetworkIfNew(subject, kind, name, by string, now time.Time) (NetworkMember, bool, error) {
+	member := NetworkMember{Subject: subject, Kind: kind, Name: strings.TrimSpace(name), State: NetworkJoined, ChangedAt: now.UnixNano(), ChangedBy: by}
+	if err := member.validate(); err != nil {
+		return NetworkMember{}, false, err
+	}
+	tx, err := r.db.Begin()
+	if err != nil {
+		return NetworkMember{}, false, err
+	}
+	defer tx.Rollback()
+	result, err := tx.Exec(`INSERT INTO network_members (`+networkMemberColumns+`) VALUES (?,?,?,?,?,?) ON CONFLICT(subject) DO NOTHING`,
+		member.Subject, member.Kind, member.Name, member.State, member.ChangedAt, member.ChangedBy)
+	if err != nil {
+		return NetworkMember{}, false, err
+	}
+	added, _ := result.RowsAffected()
+	held, err := scanNetworkMember(tx.QueryRow(`SELECT `+networkMemberColumns+` FROM network_members WHERE subject=?`, subject))
+	if err != nil {
+		return NetworkMember{}, false, err
+	}
+	if held.Kind != kind {
+		return NetworkMember{}, false, fmt.Errorf("network member %s is a %s, not a %s", subject, held.Kind, kind)
+	}
+	return held, added == 1, tx.Commit()
+}
+
 func writeNetworkMember(tx *sql.Tx, member NetworkMember) error {
 	_, err := tx.Exec(`INSERT INTO network_members (`+networkMemberColumns+`) VALUES (?,?,?,?,?,?)
 		ON CONFLICT(subject) DO UPDATE SET kind=excluded.kind, name=excluded.name, state=excluded.state, changed_at=excluded.changed_at, changed_by=excluded.changed_by`,

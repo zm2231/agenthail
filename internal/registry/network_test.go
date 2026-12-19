@@ -95,3 +95,29 @@ func TestComputersPairedBeforeTheNetworkBecomeItsMembers(t *testing.T) {
 		t.Fatalf("seeding changed a removal: %+v", member)
 	}
 }
+
+func TestAFirstJoinNeverOverridesARemovalRecordedBeforeIt(t *testing.T) {
+	r := openTestRegistry(t)
+	const phone, alpha = "device:0b0b0b0b-0000-4000-8000-000000000001", "h0000000000a1"
+	now := time.Now()
+	removed, err := r.MarkNetworkMember(phone, NetworkDevice, "phone", NetworkRemoved, alpha, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	member, added, err := r.JoinNetworkIfNew(phone, NetworkDevice, "phone", alpha, now.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if added || member != removed {
+		t.Fatalf("member=%+v added=%v, want the removal %+v kept", member, added, removed)
+	}
+
+	const other = "device:0b0b0b0b-0000-4000-8000-000000000002"
+	member, added, err = r.JoinNetworkIfNew(other, NetworkDevice, "tablet", alpha, now)
+	if err != nil || !added || !member.Active() {
+		t.Fatalf("first join: member=%+v added=%v err=%v", member, added, err)
+	}
+	if again, added, err := r.JoinNetworkIfNew(other, NetworkDevice, "tablet", alpha, now.Add(time.Hour)); err != nil || added || again != member {
+		t.Fatalf("second join: member=%+v added=%v err=%v, want %+v unchanged", again, added, err, member)
+	}
+}

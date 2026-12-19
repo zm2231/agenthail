@@ -698,15 +698,15 @@ func (d *Daemon) networkInviteFor(r *http.Request) (networkInvite, error) {
 		return networkInvite{}, actionFailed(http.StatusForbidden, "forbidden", err.Error())
 	}
 	subject := registry.DeviceSubject(networkID)
-	member, found, err := d.Registry.NetworkMember(subject)
+	member, added, err := d.Registry.JoinNetworkIfNew(subject, registry.NetworkDevice, device.Name, d.hostIdentity().ID, time.Now())
 	if err != nil {
 		return networkInvite{}, err
 	}
-	if found && !member.Active() {
+	if !member.Active() {
 		return networkInvite{}, actionFailed(http.StatusForbidden, "removed", "This device was removed from the network.")
 	}
-	if !found {
-		d.markNetwork(subject, registry.NetworkDevice, device.Name, registry.NetworkJoined)
+	if added {
+		d.wakeNetwork()
 	}
 	scopes := slices.DeleteFunc(slices.Clone(device.Scopes), func(scope string) bool { return scope == registry.HostScope })
 	return networkInvite{Kind: registry.NetworkDevice, Subject: subject, Name: device.Name, Scopes: scopes}, nil
