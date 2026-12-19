@@ -180,3 +180,36 @@ fn a_chat_shows_the_decisions_tab_only_while_it_has_an_open_decision() {
     assert!(shown_in(&rt, "panel-decisions", &w2), "drawn as its ask card");
     assert!(!shown_in(&rt, "panel-decisions", &card(&rt, "w1")), "and not another worker's");
 }
+
+#[test]
+fn the_chat_folds_its_waiting_card_to_one_line_while_the_decisions_tab_shows_it() {
+    if !isolated("panel_decisions::the_chat_folds_its_waiting_card_to_one_line_while_the_decisions_tab_shows_it") {
+        return;
+    }
+    let dir = Dir::new("panel-decisions-fold");
+    let (mut rt, _) = crew(&dir);
+    let w2 = card(&rt, "w2");
+    open_panel(&mut rt, "w2");
+    until(&mut rt, |s| s.requests.get("w2").is_some_and(|r| !r.is_empty()));
+    settle(&mut rt);
+    assert!(rt.find("waiting-card").is_some(), "on Overview the chat shows the full waiting card");
+    assert!(rt.find("answer-in-panel").is_none());
+
+    rt.update(|s, _| crate::ui::panel::select(s, crate::ui::panel_decisions::DECISIONS));
+    settle(&mut rt);
+    assert!(rt.find("waiting-card").is_none(), "the question is not shown twice");
+    let line = rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("answer-in-panel/") && e.text.is_some()).and_then(|e| e.text);
+    assert_eq!(line.as_deref(), Some("Waiting on you · 1 question · answer in the panel"));
+    let (x, y) = rt.find("answer-in-panel").expect("the folded line is shown");
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(&mut rt);
+    let focused = rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key);
+    assert_eq!(focused.as_deref(), Some(w2.as_str()), "pressing the line moves focus to the panel's card");
+
+    rt.update(|s, _| s.ov.inspector.set_open(false));
+    settle(&mut rt);
+    assert!(rt.find("waiting-card").is_some(), "with the panel closed the full card returns");
+    assert!(rt.find("answer-in-panel").is_none());
+}

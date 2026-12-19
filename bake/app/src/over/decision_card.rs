@@ -157,7 +157,7 @@ fn state_lines(s: &App, d: &Decision, k: &Kit) -> Vec<El> {
     out
 }
 
-pub fn card(s: &App, d: &Decision, k: &Kit, main_kit: &Kit) -> El {
+pub fn card(s: &App, d: &Decision, questions_max: Option<f32>, k: &Kit, main_kit: &Kit) -> El {
     let id = d.id();
     let tag = format!("ask-card-{id}");
     let kind = kind(s, d);
@@ -182,7 +182,7 @@ pub fn card(s: &App, d: &Decision, k: &Kit, main_kit: &Kit) -> El {
     let body = match kind {
         Kind::Question(request, _) => {
             let busy = inbox::held(s, d, &request.id);
-            waiting::request_body(s, request, Route::Decision(Box::new(d.clone())), busy, Some(waiting::QUESTIONS_MAX), main_kit)
+            waiting::request_body(s, request, Route::Decision(Box::new(d.clone())), busy, questions_max, main_kit)
         }
         Kind::Review => review_body(s, d, &tag, k),
         Kind::Turn => turn_body(s, d, &tag, k),

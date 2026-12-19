@@ -676,21 +676,17 @@ fn unreached_card(s: &App, x: &Session, place: feed::inspect::Unreached, k: &Kit
 }
 
 pub(crate) fn card_shell(body: El, route: Route, key: String, k: &Kit) -> El {
-    let card_el = row()
+    row()
         .w_full()
-        .max_w(780.0)
         .gap(14.0)
         .items_start()
         .px(18.0)
         .py(16.0)
-        .radius(theme::radius::CARD)
-        .fill(theme::you_wash())
         .transition(Transition::scale(0.97))
         .on_press(put_down_composer)
         .key(key)
         .focusable(true)
         .on_key(move |s: &mut App, ev: &KeyEvent, _: &mut Tx| pager_key(s, ev, &route))
         .child(col().size(34.0, 34.0).radius(10.0).items_center().justify_center().fill(you().alpha(0.18)).child(icon(&icons::HAND, k.text_size(17.0)).color(you())))
-        .child(body);
-    col().w_full().items_center().px(32.0).pb(12.0).child(card_el)
+        .child(body)
 }

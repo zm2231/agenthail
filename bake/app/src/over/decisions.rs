@@ -179,7 +179,7 @@ pub fn answer_panel(s: &App, d: &Decision, k: &Kit, main_kit: &Kit) -> El {
 }
 
 pub fn ask_card(s: &App, d: &Decision, k: &Kit) -> El {
-    crate::over::decision_card::card(s, d, k, k)
+    crate::over::decision_card::card(s, d, Some(crate::ui::waiting::QUESTIONS_MAX), k, k)
 }
 
 pub fn reply_panel(s: &App, tag: &str, d: &Decision, who: &str, k: &Kit) -> El {

@@ -37,5 +37,5 @@ pub fn body(s: &App, x: &Session, _: &str, k: &Kit) -> El {
         .w_full()
         .h_full()
         .scroll(ScrollSpec { stick_bottom: false })
-        .child(col().w_full().pt(12.0).children(open(s, x).into_iter().map(|d| crate::over::decisions::ask_card(s, d, k))))
+        .child(col().w_full().pt(12.0).children(open(s, x).into_iter().map(|d| crate::over::decision_card::card(s, d, None, k, k))))
 }

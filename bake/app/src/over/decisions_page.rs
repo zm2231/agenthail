@@ -180,7 +180,7 @@ fn body(s: &App, key: &str, name: &str, k: &Kit, main_kit: &Kit) -> El {
         any = true;
         c = c.child(group_head("Need you", mine.len(), crate::theme::ink(), k));
         for d in mine {
-            c = c.child(decision_card::card(s, d, k, main_kit));
+            c = c.child(decision_card::card(s, d, Some(crate::ui::waiting::QUESTIONS_MAX), k, main_kit));
         }
     }
     if shown != Shown::NeedYou && !handled.is_empty() {

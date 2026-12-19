@@ -294,23 +294,31 @@ pub(crate) fn changes_panel(s: &App, id: &str, k: &Kit) -> El {
     col().key("changes-panel").w_full().grow(1.0).min_h(0.0).px(space::S8).pt(space::S8).pb(space::S8).child(rune_kit::diff::DiffView::new(|s: &App| &s.diff, |s: &mut App| &mut s.diff).key("diff").build(s, k))
 }
 
+const CARD_MOST: f32 = 400.0;
+
 pub(crate) fn waiting_part(s: &App, x: &Session, k: &Kit) -> Option<El> {
-    waiting_content(s, x, k).map(|card| card_region(col().w_full().items_center().child(col().w_full().max_w(look::COLUMN).child(card))))
+    waiting_content(s, x, k).map(|(card, washed)| match washed {
+        true => col().w_full().shrink().min_h(0.0).items_center().px(space::S32).pb(space::S12).child(card_region(card).max_w(look::COLUMN).max_h(k.text_size(CARD_MOST)).radius(radius::CARD).fill(crate::theme::you_wash())),
+        false => card_region(col().w_full().items_center().child(col().w_full().max_w(look::COLUMN).child(card))),
+    })
 }
 
 pub(crate) fn card_region(card: El) -> El {
     col().key("card-region").w_full().shrink().min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(card)
 }
 
-fn waiting_content(s: &App, x: &Session, k: &Kit) -> Option<El> {
+fn waiting_content(s: &App, x: &Session, k: &Kit) -> Option<(El, bool)> {
     let open = open_request(s, x).is_some();
     let sent = has_settled(s, x);
     if let Some(stop) = x.limit(s.now).filter(|_| !open) {
-        return Some(super::limit::card(s, x, &stop, k));
+        return Some((super::limit::card(s, x, &stop, k), false));
     }
     let listed = crate::over::need_acts::first_for(s, &x.id).is_some();
+    if open && let Some(card) = in_panel(s, x) {
+        return Some((answer_in_panel(s, x, card, k), false));
+    }
     if open || feed::inspect::unreached(x).is_some() || ((x.state(s.ov.d.shown) == State::NeedsYou || listed) && !sent) {
-        return Some(waiting_card(s, x, k));
+        return Some((waiting_card(s, x, k), true));
     }
     if !sent {
         return None;
@@ -323,7 +331,32 @@ fn waiting_content(s: &App, x: &Session, k: &Kit) -> Option<El> {
         _ => (&icons::CHECK_CIRCLE, "Answer sent, waiting for the agent"),
     };
     let line = row().gap(6.0).items_center().child(icon(glyph, k.text_size(12.0)).color(crate::theme::ink3())).child(text(label).font(k.text(crate::theme::META)).color(crate::theme::ink2()));
-    Some(col().key("answer-sent").w_full().items_center().px(space::S24).pb(space::S12).child(line))
+    Some((col().key("answer-sent").w_full().items_center().px(space::S24).pb(space::S12).child(line), false))
+}
+
+fn in_panel(s: &App, x: &Session) -> Option<String> {
+    if !crate::over::panel::is_open(s) || super::panel::selected(s, x) != super::panel_decisions::DECISIONS {
+        return None;
+    }
+    let me = feed::composer::current(&s.rekeyed, &x.id);
+    super::panel_decisions::open(s, x).into_iter().find(|d| feed::composer::current(&s.rekeyed, &d.session_id) == me).map(|d| format!("ask-card-{}", d.id()))
+}
+
+fn answer_in_panel(s: &App, x: &Session, card: String, k: &Kit) -> El {
+    let questions: usize = open_requests(s, x).iter().map(|r| if r.uses_pager() { r.questions.as_ref().map_or(1, |q| q.len().max(1)) } else { 1 }).sum();
+    let count = if questions == 1 { "1 question".to_string() } else { format!("{questions} questions") };
+    let line = row()
+        .key("answer-in-panel")
+        .gap(space::S8)
+        .items_center()
+        .px(space::S8)
+        .py(space::S4)
+        .radius(radius::CONTROL)
+        .hover(crate::theme::hover())
+        .child(icon(&icons::HAND, k.text_size(13.0)).color(crate::theme::you()))
+        .child(text(format!("Waiting on you · {count} · answer in the panel")).font(k.text(crate::theme::META)).color(crate::theme::you()))
+        .on_press(move |_: &mut App, tx: &mut Tx| tx.focus(card.clone(), true));
+    col().w_full().items_center().pb(space::S12).child(col().w_full().max_w(look::COLUMN).px(look::COLUMN_PAD - space::S8).child(line))
 }
 
 pub(crate) fn session_screen(s: &App, k: &Kit) -> El {
