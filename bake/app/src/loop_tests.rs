@@ -1363,6 +1363,31 @@ fn jump_finds_a_session_only_the_daemon_lists_and_opens_it() {
     assert_eq!(crate::session(&rt.state, "dead1-id").and_then(|x| x.alias.clone()).as_deref(), Some("dead1"), "the session reads from the daemon's row");
 }
 
+#[test]
+fn jump_opens_a_session_only_the_daemon_lists_on_a_middle_click() {
+    if !isolated("jump_opens_a_session_only_the_daemon_lists_on_a_middle_click") {
+        return;
+    }
+    let dir = Dir::new("jump-daemon-middle");
+    let mut a = app(sessions(&["a"]), &dir);
+    a.client = Some(answering(r#"{"sessions": [{"id": "dead1-id", "surface": "claude", "name": "Ended work", "alias": "dead1", "display": {"kind": "offline", "label": "Offline"}}], "view": {}}"#));
+    let mut rt = runtime(a, (1440.0, 900.0));
+    rt.state.ov.jump = Some(rune::TextEdit::new("d1"));
+    rt.frame(DT);
+    rt.frame(0.26);
+    until(&mut rt, |s| crate::over::search::sessions_for(s).is_some_and(|f| f.is_some()));
+    rt.frame(DT);
+    rt.frame(DT);
+    let (x, y) = rt.find("hit-l:dead1-id").expect("the match is on screen");
+    rt.pointer_move(x, y);
+    rt.button_down(x, y, rune::PointerButton::Middle);
+    rt.frame(DT);
+    rt.button_up(x, y, rune::PointerButton::Middle);
+    rt.frame(DT);
+    assert!(rt.state.ov.jump.is_none(), "Jump closes");
+    assert_eq!(crate::session(&rt.state, "dead1-id").and_then(|x| x.alias.clone()).as_deref(), Some("dead1"), "the session reads from the daemon's row");
+}
+
 const HELD: u64 = u64::MAX;
 
 fn sessions_api(replies: Vec<(u64, &'static str)>) -> feed::catalog::Client {

@@ -30,6 +30,7 @@ pub struct ChatRow {
     pub selected: bool,
     pub gist: String,
     pub trailing: Option<String>,
+    pub menu: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -113,6 +114,7 @@ pub fn chat_row(s: &App, x: &Session, depth: u8, lead: bool, selected: Option<&s
         selected: selected == Some(x.id.as_str()),
         gist: s.ov.d.gist(x),
         trailing: None,
+        menu: true,
     }
 }
 

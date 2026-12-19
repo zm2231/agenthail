@@ -223,7 +223,8 @@ pub fn chat_row(c: &ChatRow, k: &Kit) -> El {
             go::chat_menu(s, &menu_id, at);
         }
     });
-    let kind = row().key("kind-slot").size(k.text_size(BUTTON), k.text_size(BUTTON)).center().child(marks::kind(&c.surface, k).group_opacity(1.0, 0.0)).child(menu);
+    let slot = row().key("kind-slot").size(k.text_size(BUTTON), k.text_size(BUTTON)).center();
+    let kind = if c.menu { slot.child(marks::kind(&c.surface, k).group_opacity(1.0, 0.0)).child(menu) } else { slot.child(marks::kind(&c.surface, k)) };
     let mut r = line(rows::chat_key(&c.id), height, indent, c.selected, k).gap(k.text_size(TEXT_GAP)).label(c.title.clone()).help(c.gist.clone()).child(glyph).child(lines);
     if let Some(words) = state_words(c) {
         r = r.description(words);
