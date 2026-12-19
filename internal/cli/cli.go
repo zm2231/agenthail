@@ -221,6 +221,8 @@ func (a *App) Run(args []string) (err error) {
 		return a.cmdThread(rest)
 	case "pr":
 		return a.cmdPR(rest)
+	case "run":
+		return a.cmdRun(rest)
 	case "hosts":
 		return a.cmdHosts(rest)
 	case "move":

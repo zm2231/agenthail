@@ -683,6 +683,34 @@ CREATE TABLE IF NOT EXISTS work_records (
 	settled_at_ms INTEGER NOT NULL DEFAULT 0
 );
 CREATE UNIQUE INDEX IF NOT EXISTS work_records_session ON work_records(session_id) WHERE session_id<>'';
+CREATE TABLE IF NOT EXISTS work_launches (
+	id TEXT PRIMARY KEY,
+	session_id TEXT NOT NULL,
+	worktree_path TEXT NOT NULL DEFAULT '',
+	name TEXT NOT NULL,
+	kind TEXT NOT NULL,
+	argv TEXT NOT NULL,
+	cwd TEXT NOT NULL,
+	lifetime TEXT NOT NULL,
+	pid INTEGER NOT NULL DEFAULT 0,
+	pgid INTEGER NOT NULL DEFAULT 0,
+	process_start TEXT NOT NULL DEFAULT '',
+	ports TEXT NOT NULL DEFAULT '',
+	listening TEXT NOT NULL DEFAULT '',
+	compose_project TEXT NOT NULL DEFAULT '',
+	compose_args TEXT NOT NULL DEFAULT '',
+	volumes TEXT NOT NULL DEFAULT '',
+	output_dirs TEXT NOT NULL DEFAULT '',
+	state TEXT NOT NULL,
+	stop_reason TEXT NOT NULL DEFAULT '',
+	stop_detail TEXT NOT NULL DEFAULT '',
+	exit_code INTEGER,
+	log_path TEXT NOT NULL,
+	started_at_ms INTEGER NOT NULL,
+	ended_at_ms INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS work_launches_session ON work_launches(session_id);
+CREATE INDEX IF NOT EXISTS work_launches_live ON work_launches(state) WHERE state IN ('running','kept');
 CREATE TABLE IF NOT EXISTS session_prs (
 	session_id TEXT NOT NULL,
 	repo TEXT NOT NULL,

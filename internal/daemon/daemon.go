@@ -203,6 +203,8 @@ type Daemon struct {
 	goalSweep                *goalSweeper
 	workClean                sync.Mutex
 	workWake                 chan struct{}
+	launchStart              sync.Mutex
+	launchWake               chan struct{}
 	workCreating             creatingWork
 	github                   github.Client
 	localGitHub              github.Client
@@ -307,6 +309,7 @@ func New(reg *registry.Registry, surfaces []surface.Surface) *Daemon {
 		limitStops:        newLimitStops(),
 		goalSweep:         newGoalSweeper(),
 		workWake:          make(chan struct{}, 1),
+		launchWake:        make(chan struct{}, 1),
 		idleWake:          make(chan struct{}, 1),
 		localGitHub:       github.GH{},
 		g2:                newG2Counter(time.Now()),
@@ -489,6 +492,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	loops.Go(func() { d.runIdleCompaction(ctx) })
 	loops.Go(func() { d.runGoalSweeps(ctx) })
 	loops.Go(func() { d.runWorkCleans(ctx) })
+	loops.Go(func() { d.runLaunchMonitor(ctx) })
 	d.keyPRItems()
 	loops.Go(func() { d.prs.Run(ctx) })
 	loops.Go(func() { d.runReplacementAnnouncements(ctx) })

@@ -200,6 +200,7 @@ var commandTree = func() map[string]*command {
 		}),
 		"history": cmd("--json"),
 		"thread":  cmd("--help", threadSubs),
+		"run":     cmd("--name= --until= --wait --output=* --json --help", subcommands{"stop": cmd("--json --help"), "list": cmd("--json --help"), "compose": verbatimCommand()}),
 		"pr":      cmd("", subcommands{"link": prOperation, "unlink": prOperation, "watch": prOperation, "unwatch": prOperation}),
 		"hosts": cmd("--json --help", subcommands{
 			"list": hostsList, "ls": hostsList,

@@ -44,6 +44,7 @@ type CatalogPresentationRow struct {
 	Judgment                               *TurnJudgment
 	Ask                                    *Ask
 	Work                                   *WorkRecord
+	Launches                               []Launch
 	PRs                                    []SessionPR
 	Move                                   *MoveShown
 }
@@ -104,6 +105,10 @@ func (r *Registry) readCatalogPresentation(ctx context.Context, history bool, st
 	if err != nil {
 		return CatalogPresentation{}, err
 	}
+	launches, err := presentationLaunches(ctx, tx)
+	if err != nil {
+		return CatalogPresentation{}, err
+	}
 	moves, err := unfinishedMovesOut(tx, "")
 	if err != nil {
 		return CatalogPresentation{}, err
@@ -125,6 +130,7 @@ func (r *Registry) readCatalogPresentation(ctx context.Context, history bool, st
 			read.Rows[i].Work = &work
 		}
 		read.Rows[i].PRs = prs[read.Rows[i].ID]
+		read.Rows[i].Launches = launches[read.Rows[i].ID]
 	}
 	read.History = history
 	if !history {

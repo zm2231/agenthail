@@ -41,6 +41,7 @@ var presentationInputs = []presentationInput{
 	{table: "turn_judgments"},
 	{table: "decision_dismissals"},
 	{table: "work_records", columns: presentationWorkColumns, when: `%[1]s.session_id<>''`, session: "session_id"},
+	{table: "work_launches", columns: presentationLaunchColumns, session: "session_id"},
 	{table: "session_prs", columns: presentationPRColumns, when: `%[1]s.unlinked=0`, shown: map[string]string{"read_failures": fmt.Sprintf("(%%[1]s.read_failures>=%d)", PRReadFailureLimit)}, session: "session_id"},
 	{table: "catalog_retired_version"},
 	{table: "ledger_events", columns: "type", when: `%[1]s.type IN ('work_item','work_item.state','work_item.log','work_item.edit')`},

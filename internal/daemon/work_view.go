@@ -85,6 +85,8 @@ func newWorkHint(record registry.WorkRecord) *workHint {
 		return &workHint{Reason: "A session that is not archived still works in it; it is removed once every session in it is archived."}
 	case registry.WorkKeptProject:
 		return &workHint{Reason: "It is added as a project; it is removed once that project is removed."}
+	case registry.WorkKeptLaunch:
+		return &workHint{Reason: "Something its session launched with agenthail run did not stop; Check again stops it again."}
 	default:
 		return &workHint{Reason: "Removing it " + strings.TrimSpace(reason) + "."}
 	}

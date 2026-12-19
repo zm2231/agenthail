@@ -32,6 +32,9 @@ const (
 	// WorkKeptProject is work whose folder the person added as a project;
 	// automatic cleanup waits until the project is removed.
 	WorkKeptProject = "project"
+	// WorkKeptLaunch is work a launch started for it still runs in, after a
+	// stop that failed; the kept paths say what is left.
+	WorkKeptLaunch = "launch"
 )
 
 // WorkRecord is a worktree Agenthail made for a session. Its row is written
