@@ -495,6 +495,7 @@ pub fn select(s: &mut App, id: &str) {
     let id = &feed::composer::current(&s.rekeyed, id).to_string();
     s.selected = Some(id.to_string());
     s.screen = Screen::Session;
+    s.ov.lanes = None;
     switch_composer(s);
     ui::tabs::shown(s, id);
     s.composer.focused = true;
