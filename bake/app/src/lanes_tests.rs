@@ -152,13 +152,19 @@ fn an_item_that_left_review_says_where_it_stands_instead_of_asking_for_a_verdict
     let dir = Dir::new("lanes-left-review");
     for (state, said) in [("done", "Done. Nothing waits on you."), ("closed", "Closed without shipping. Reopen it to put it back on the board."), ("parked", "Parked. It's off the board until someone unparks it.")] {
         let items = json!([{"id": "p1-W1", "text": "Left review", "type": "task", "priority": "P2", "state": state, "phase": "check"}]);
-        let rt = opened_with(&dir, (1440.0, 900.0), true, Some(items), |s| {
-            let key = s.ov.d.work.keys().find(|k| k.id == "p1-W1").cloned().expect("p1-W1 is recorded");
-            crate::over::go(s, Screen::Work(key));
-        });
-        let texts: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect();
-        assert!(texts.iter().any(|t| t == said), "a {state} item says so: {texts:?}");
-        assert!(rt.presented("work-your-move").is_none(), "a {state} item shows no review card");
+        for approved_here in [false, true] {
+            let rt = opened_with(&dir, (1440.0, 900.0), true, Some(items.clone()), |s| {
+                let w = s.ov.d.work.values().find(|w| w.id == "p1-W1").expect("p1-W1 is recorded");
+                let (key, submitted, project) = (w.key(), w.submitted_at(), w.project.clone());
+                if approved_here {
+                    s.ov.inbox.reviewed.insert(key.clone(), crate::over::inbox::Sent { outcome: feed::review::Verdict::Approve.outcome().to_string(), submitted, project });
+                }
+                crate::over::go(s, Screen::Work(key));
+            });
+            let texts: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect();
+            assert!(texts.iter().any(|t| t == said), "a {state} item says so (approved here earlier: {approved_here}): {texts:?}");
+            assert!(rt.presented("work-your-move").is_none(), "a {state} item shows no review card");
+        }
     }
 }
 

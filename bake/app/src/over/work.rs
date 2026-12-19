@@ -84,6 +84,10 @@ fn meta_line(s: &App, w: &crate::over::Work) -> String {
     [Some(short_id(&w.id)), Some(w.priority.clone()), Some(w.kind.clone()), holder].into_iter().flatten().filter(|p| !p.trim().is_empty()).collect::<Vec<_>>().join(" · ")
 }
 
+fn under_review(w: &crate::over::Work) -> bool {
+    phase(w) == CHECK && !matches!(w.state.as_str(), "done" | "closed" | "parked")
+}
+
 fn standing(s: &App, w: &crate::over::Work) -> (String, bool) {
     match s.ov.d.whose_move(w).as_str() {
         _ if w.state == "parked" => ("Parked. It's off the board until someone unparks it.".into(), false),
@@ -106,7 +110,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
     let k = cx.kit();
     let read = w;
     let decided;
-    let w = match crate::over::inbox::sent_for(&s.ov.inbox, w).and_then(feed::review::from_outcome).filter(|_| phase(w) == CHECK) {
+    let w = match crate::over::inbox::sent_for(&s.ov.inbox, w).and_then(feed::review::from_outcome).filter(|_| under_review(w)) {
         Some(verdict) => {
             decided = feed::review::decided(w, verdict, &time::OffsetDateTime::now_utc().format(&time::format_description::well_known::Rfc3339).unwrap_or_default());
             &decided
@@ -114,7 +118,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
         None => w,
     };
     let project = s.ov.d.project_name(&w.project);
-    let reviewing = phase(w) == CHECK && !matches!(w.state.as_str(), "done" | "closed" | "parked");
+    let reviewing = under_review(w);
     let commit = commit(w);
     let revision = commit.clone().map(|c| c.chars().take(9).collect::<String>()).unwrap_or_else(|| "the latest revision".into());
     let listed = crate::over::work_review(s, key);
@@ -553,14 +557,14 @@ pub(crate) fn settle(st: &mut State, reviewed: &mut HashMap<WorkKey, crate::over
     }
     reviewed.retain(|key, sent| match d.work.get(key) {
         Some(w) if sent.submitted != w.submitted_at() || inbox.is_some_and(|i| feed::review::find_of_work(&i.decisions, w).is_some()) => false,
-        Some(w) if phase(w) == CHECK => true,
+        Some(w) if under_review(w) => true,
         Some(_) => {
             st.verdicts.insert(key.clone(), (said(&sent.outcome), sent.submitted.clone()));
             false
         }
         None => false,
     });
-    st.verdicts.retain(|key, (_, submitted)| d.work.get(key).is_some_and(|w| phase(w) != CHECK && w.submitted_at() == *submitted));
+    st.verdicts.retain(|key, (_, submitted)| d.work.get(key).is_some_and(|w| !under_review(w) && w.submitted_at() == *submitted));
 }
 
 fn said(outcome: &str) -> &'static str {
@@ -602,7 +606,7 @@ pub fn drain(s: &mut App) -> bool {
 fn moves(s: &App, w: &crate::over::Work, k: &Kit) -> Option<El> {
     let offered = ledger::offered(w);
     let item = w.key();
-    let verdict = s.ov.work.verdicts.get(&item).filter(|(_, submitted)| phase(w) != CHECK && w.submitted_at() == *submitted).map(|(said, _)| *said).or_else(|| crate::over::inbox::sent_for(&s.ov.inbox, w).map(said));
+    let verdict = s.ov.work.verdicts.get(&item).filter(|(_, submitted)| !under_review(w) && w.submitted_at() == *submitted).map(|(said, _)| *said).or_else(|| crate::over::inbox::sent_for(&s.ov.inbox, w).map(said));
     let note = s.ov.work.notes.get(&item);
     if offered.is_empty() && note.is_none() && verdict.is_none() {
         return None;
