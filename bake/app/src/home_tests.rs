@@ -197,6 +197,44 @@ fn in_a_short_window_your_move_leaves_the_projects_heading_in_view() {
 }
 
 #[test]
+fn a_decision_that_grows_or_a_scroll_keeps_the_projects_heading_in_view() {
+    if !isolated("home::a_decision_that_grows_or_a_scroll_keeps_the_projects_heading_in_view") {
+        return;
+    }
+    let dir = Dir::new("home-grow");
+    let size = (1100.0, 1040.0);
+    let mut rt = opened(&dir, size, true, busy());
+    let before = cards(&rt);
+    assert!(before >= 2, "a taller window fits more than one card: {before}");
+    let long = "Stripe is on 2020-03-02; the keys in the code are another account's. ".repeat(24);
+    rt.update(|s, _| {
+        let inbox = s.ov.inbox.inbox.as_mut().unwrap();
+        let grown: feed::decisions::Decision = serde_json::from_value(ask("ask-1", "e", "p2", &long, ["Use the live account", "Keep the test account"])).unwrap();
+        inbox.decisions[0] = grown;
+    });
+    for _ in 0..6 {
+        rt.frame(DT);
+    }
+    let after = cards(&rt);
+    assert!(after < before, "the same decision grown taller leaves room for fewer cards: {before} then {after}");
+    let in_view = |rt: &Runtime<App>| {
+        let (page, heading) = (rect(rt, "home-page"), rect(rt, "home-projects"));
+        heading[1] + 30.0 <= page[1] + page[3]
+    };
+    assert!(in_view(&rt), "the Projects heading is still in view");
+    let top = |rt: &Runtime<App>| rt.presented("home-header").map(|(r, _)| r[1]).unwrap();
+    let before = top(&rt);
+    let page = rect(&rt, "home-page");
+    rt.wheel_xy(page[0] + 8.0, page[1] + page[3] * 0.5, 0.0, -200.0);
+    rt.wheel_ended();
+    for _ in 0..60 {
+        rt.frame(DT);
+    }
+    assert!(top(&rt) < before - 50.0, "the page scrolled");
+    assert_eq!(cards(&rt), after, "scrolling does not change how many cards show");
+}
+
+#[test]
 fn the_working_count_opens_the_working_chats() {
     if !isolated("home::the_working_count_opens_the_working_chats") {
         return;
