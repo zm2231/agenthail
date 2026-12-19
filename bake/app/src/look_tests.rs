@@ -141,6 +141,34 @@ fn quiet_text_and_your_move_read_on_the_ground_and_the_side() {
 }
 
 #[test]
+fn a_picked_working_and_done_colour_reach_the_marks_and_the_diffs() {
+    let view: View = serde_json::from_str(r##"{"colors":{"working":{"dark":"#3366ff","light":"#2244cc"},"done":{"dark":"#22aa55","light":"#117733"}},"chosen":{"color.working":"#3366ff/#2244cc","color.done":"#22aa55/#117733"}}"##).unwrap();
+    let look = Look::from_view(&view);
+    let (paint, roles, _) = served(&look, true, [0.2, 0.4, 0.9]);
+    assert_eq!(paint.working, rgb(look.role("working", true).unwrap()), "the working mark takes the picked colour");
+    assert_eq!((paint.pass, roles.added), (rgb(look.role("done", true).unwrap()), paint.pass), "done states and added lines take the picked done colour");
+    let (plain, _, _) = served(&Look::from_view(&View::default()), true, [0.2, 0.4, 0.9]);
+    assert_eq!(plain.working, plain.ink2, "unpicked, the working mark is quiet ink");
+}
+
+#[test]
+fn a_switch_that_is_on_reads_as_on_in_graphite() {
+    for paint in [Paint::dark(), Paint::light()] {
+        let roles = Roles::of(&Kit::neutral(paint.dark));
+        let env = KitEnv::new(paint.dark);
+        let behinds = [paint.side; 3];
+        for (name, k) in [("main", main_kit(&env, &paint, roles, false, behinds, 1.0)), ("chrome", chrome_kit(&env, &paint, roles, false, behinds, 1.0))] {
+            assert_eq!(k.c.bg_accent, paint.ink, "an on control fills with ink in the {name} kit (dark: {})", paint.dark);
+            let (on, off) = (over(k.c.bg_accent, paint.ground), over(k.c.layer_04, paint.ground));
+            let tracks = contrast(on, off);
+            assert!(tracks >= 3.0, "an on track against an off one is {tracks}:1 in the {name} kit (dark: {})", paint.dark);
+            let knob = contrast(k.c.knob_on, on);
+            assert!(knob >= 3.0, "the knob on an on track is {knob}:1 in the {name} kit (dark: {})", paint.dark);
+        }
+    }
+}
+
+#[test]
 fn a_translucent_surface_is_measured_as_the_window_blends_it() {
     let half = over(Color::WHITE.alpha(0.5), Color::BLACK);
     assert!((half.r - 0.214).abs() < 0.002 && half.a == 1.0, "half white over black is sRGB 0.5, not linear 0.5: {half:?}");

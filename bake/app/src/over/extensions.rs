@@ -570,7 +570,7 @@ fn extension_card(s: &App, ext: &Extension, own: &[&Entry], host: &Host, k: &Kit
     } else {
         body = body.child(col().w_full().gap(2.0).children(own.iter().map(|e| entry_row(e, s.ov.ext.pins.contains(&e.id()), k))));
     }
-    col().key(format!("ext-card-{}", ext.id)).w_full().radius(12.0).fill(k.c.surface_base).border(1.0, ui::edge()).child(body)
+    col().key(format!("ext-card-{}", ext.id)).w_full().radius(12.0).fill(k.c.surface_base).child(body)
 }
 
 fn sections(s: &App) -> Vec<&Catalog> {

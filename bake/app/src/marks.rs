@@ -47,7 +47,7 @@ pub fn glyph(mark: Mark, k: &Kit) -> El {
     };
     let ink3 = theme::ink3();
     let shown = match mark {
-        Mark::Working => dot(6.0).fill(theme::ink2()).looping(LoopSpec::opacity(theme::PULSE_SECS, 0.0, 0.35, 1.0)),
+        Mark::Working => dot(6.0).fill(theme::working()).looping(LoopSpec::opacity(theme::PULSE_SECS, 0.0, 0.35, 1.0)),
         Mark::YourMove => dot(7.0).fill(theme::you()),
         Mark::OnAgent => dot(7.0).border(1.5, ink3),
         Mark::Queued => row().gap(k.text_size(theme::space::S2)).child(dot(3.0).fill(ink3)).child(dot(3.0).fill(ink3)),
@@ -55,6 +55,13 @@ pub fn glyph(mark: Mark, k: &Kit) -> El {
     };
     let side = k.text_size(SLOT);
     row().key(format!("mark-{mark:?}")).size(side, side).center().child(shown).a11y_hidden()
+}
+
+pub fn slot(mark: Option<Mark>, k: &Kit) -> El {
+    match mark {
+        Some(mark) => glyph(mark, k),
+        None => row().size(k.text_size(SLOT), k.text_size(SLOT)).a11y_hidden(),
+    }
 }
 
 pub fn kind_icon(surface: &str) -> &'static Icon {

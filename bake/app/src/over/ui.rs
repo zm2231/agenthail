@@ -231,7 +231,6 @@ pub fn chip(glyph: &'static Icon, value: &str, k: &Kit) -> El {
         .py(4.0)
         .radius(7.0)
         .fill(k.c.surface_base)
-        .border(1.0, if crate::theme::paint().dark { edge() } else { crate::theme::line() })
         .child(icon(glyph, k.text_size(13.0)).color(k.c.icon_base))
         .child(text(value.to_string()).font(k.text(META)).color(base(k)))
 }
@@ -546,7 +545,7 @@ pub fn strip(s: &App, current: Option<&str>, k: &Kit) -> El {
             } else {
                 tab = tab.child(text("viewing".to_string()).font(k.text(META)).color(weak(k)));
             }
-            if on { tab.fill(k.c.surface_raised_hover).border(1.0, edge()) } else { tab.hover(k.c.surface_raised_hover) }
+            if on { tab.fill(k.c.surface_raised_hover) } else { tab.hover(k.c.surface_raised_hover) }
         }));
     }
     r
@@ -988,7 +987,6 @@ pub fn pane_strip(i: usize, glyph: &'static Icon, count: Option<(usize, Color)>,
         .pt(14.0)
         .radius(10.0)
         .fill(k.c.surface_base)
-        .border(1.0, edge())
         .hover(k.c.surface_raised_hover)
         .on_press(move |s: &mut App| crate::over::layout::expand_pane(s, i))
         .child(icon(glyph, k.text_size(15.0)).color(k.c.icon_base));
@@ -1147,7 +1145,6 @@ pub fn sessions_part<'a>(s: &App, compact: bool, k: &'a Kit) -> Part<'a> {
                     .py(4.0)
                     .radius(7.0)
                     .fill(k.c.surface_base)
-                    .border(1.0, edge())
                     .hover(k.c.surface_raised_hover)
                     .on_press(move |s: &mut App| {
                         s.ov.sessions_project = pkey.clone();

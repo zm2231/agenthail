@@ -549,7 +549,7 @@ fn toned(k: &mut Kit, p: &Paint, roles: Roles, drawn: bool) {
     (c.layer_01, c.surface_base, c.surface_raised, c.surface_raised_base) = (p.raised, p.raised, p.raised, p.raised);
     c.surface_float = p.float;
     (c.hover, c.surface_hover, c.surface_raised_hover) = (p.hover, p.hover, over(p.hover, p.raised));
-    (c.pressed, c.bg_accent) = (p.selected, p.selected);
+    (c.pressed, c.bg_accent, c.knob_on) = (p.selected, p.ink, p.ground);
     (c.border_muted, c.border_weak) = (p.edge, p.line);
     c.border_focus = p.focus;
     (c.bg_icon_button_contrast, c.submit_fg) = (p.you_fill, theme::on_you());
@@ -584,16 +584,18 @@ fn served(look: &Look, dark: bool, system_accent: Rgb) -> (Paint, Roles, Rgb) {
     paint.ink3 = role("faint", paint.ink3);
     paint.you = role("needs-you", paint.you);
     paint.fail = role("error", paint.fail);
+    paint.pass = role("done", paint.pass);
+    paint.working = role("working", paint.ink2);
     let roles = Roles {
         meta: role("meta", paint.ink3),
         link: role("link", paint.ink),
         code: role("code", paint.ink),
-        working: role("working", paint.ink2),
+        working: paint.working,
         added: paint.pass,
         removed: role("diff.removed", paint.fail),
         peer: role("peer", paint.ink),
         needs_attention: paint.you,
-        done: role("done", paint.ink3),
+        done: paint.pass,
         error: paint.fail,
     };
     if dark {

@@ -19,7 +19,6 @@ fn chip_el(s: &App, x: &Session, chip: &Chip, k: &Kit) -> El {
         .py(3.0)
         .radius(7.0)
         .fill(hover())
-        .border(1.0, crate::theme::line())
         .label(format!("{}, {}", chip.name, chip.label()))
         .child(text(label).font(k.text(META)).color(ink2()).truncate().max_w(200.0));
     if let Some(note) = &chip.note {
@@ -59,7 +58,7 @@ fn compact_el(s: &App, x: &Session, k: &Kit) -> El {
         .px(8.0)
         .py(3.0)
         .radius(7.0)
-        .border(1.0, crate::theme::line())
+        .fill(hover())
         .child(icon(&icons::SHRINK, k.text_size(11.0)).color(ink3()))
         .child(text(if busy { "Compacting…" } else { "Compact" }).font(k.text(META)).color(ink2()));
     if !busy {

@@ -1037,7 +1037,6 @@ fn settled_card(id: String, cleaning: bool, title: &str, ago: &str, kept: Option
         .padding(10.0)
         .radius(10.0)
         .fill(k.c.surface_base)
-        .border(1.0, ui::edge())
         .child(row().w_full().gap(8.0).items_center().child(text(title.to_string()).font(k.text(META)).color(strong(k)).truncate().shrink()).child(ui::spacer()).child(text(ago.to_string()).font(k.text(META)).color(weak(k))))
         .child(text(w.name().to_string()).font(k.text(META)).color(base(k)).truncate());
     let offer = w.offer();

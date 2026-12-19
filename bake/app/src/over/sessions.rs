@@ -132,7 +132,7 @@ pub fn session_row(s: &App, x: &Session, depth: u8, selected: bool, k: &Kit) -> 
                     .child(row().gap(4.0).items_center().child(icon(&icons::BRANCH, k.text_size(11.0)).color(weak(k))).child(text(place.clone()).font(k.text(META)).color(weak(k)).truncate().shrink()))
                     .child(status),
             );
-        if selected { r.fill(k.c.surface_raised_hover).border(1.0, ui::edge()) } else { r.hover(k.c.surface_raised_hover) }
+        if selected { r.fill(k.c.surface_raised_hover) } else { r.hover(k.c.surface_raised_hover) }
     })
 }
 

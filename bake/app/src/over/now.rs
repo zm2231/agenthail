@@ -165,13 +165,14 @@ pub fn hands_on_card<'a>(s: &App, i: usize, id: &'a str, k: &'a Kit) -> Part<'a>
     let gist = s.ov.d.gist(x);
     let gist = if gist == x.display.label { "No summary yet".to_string() } else { gist };
     let project = x.project_name();
-    let shows = crate::over::rows::hash(&(i, id, busy, &idle, &title, &gist, &project));
+    let mark = crate::marks::Mark::of(x, busy);
+    let shows = crate::over::rows::hash(&(i, id, busy, &idle, &title, &gist, &project, mark));
     Part::row(format!("hands-{id}"), shows, move || {
         let idc = id.to_string();
         let status = if busy {
-            row().gap(6.0).items_center().child(crate::marks::glyph(crate::marks::Mark::Working, k)).child(text("Working".to_string()).font(k.text(META)).color(weak(k)))
+            row().gap(6.0).items_center().children(mark.map(|m| crate::marks::glyph(m, k))).child(text("Working".to_string()).font(k.text(META)).color(weak(k)))
         } else {
-            row().gap(6.0).items_center().child(text(format!("Idle {idle}")).font(k.text(META)).color(weak(k)))
+            row().gap(6.0).items_center().children(mark.map(|m| crate::marks::glyph(m, k))).child(text(format!("Idle {idle}")).font(k.text(META)).color(weak(k)))
         };
         let c = col()
             .w_full()
@@ -198,7 +199,8 @@ pub fn moving_row<'a>(s: &App, id: &'a str, k: &'a Kit) -> Part<'a> {
     let what = crate::over::preview(&if !x.display.detail.is_empty() { x.display.detail.clone() } else { s.ov.d.gist(x) });
     let title = ui::short_title(&s.ov.d.title(x), 34);
     let project = x.project_name();
-    let shows = crate::over::rows::hash(&(id, &what, &title, &project));
+    let mark = crate::marks::Mark::of(x, live(x, &s.ov.needs));
+    let shows = crate::over::rows::hash(&(id, &what, &title, &project, mark));
     Part::row(format!("moving-{id}"), shows, move || {
         let idc = id.to_string();
         row()
@@ -211,7 +213,7 @@ pub fn moving_row<'a>(s: &App, id: &'a str, k: &'a Kit) -> Part<'a> {
             .radius(8.0)
             .hover(k.c.surface_raised_hover)
             .on_press(move |s: &mut App| crate::over::open_session(s, &idc))
-            .child(row().pt(3.0).child(crate::marks::glyph(crate::marks::Mark::Working, k)))
+            .child(row().pt(3.0).child(crate::marks::slot(mark, k)))
             .child(
                 col()
                     .grow(1.0)

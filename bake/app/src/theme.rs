@@ -46,6 +46,7 @@ pub struct Paint {
     pub ink: Color,
     pub ink2: Color,
     pub ink3: Color,
+    pub working: Color,
     pub you: Color,
     pub you_fill: Color,
     pub you_wash: Color,
@@ -75,6 +76,7 @@ impl Paint {
             ink: oklch(0.950, 0.003, GRAPHITE),
             ink2: oklch(0.745, 0.008, GRAPHITE),
             ink3: oklch(0.590, 0.008, GRAPHITE),
+            working: oklch(0.745, 0.008, GRAPHITE),
             you,
             you_fill: you,
             you_wash: you.alpha(0.09),
@@ -106,6 +108,7 @@ impl Paint {
             ink: oklch(0.215, 0.006, GRAPHITE),
             ink2: oklch(0.450, 0.010, GRAPHITE),
             ink3: oklch(0.540, 0.010, GRAPHITE),
+            working: oklch(0.450, 0.010, GRAPHITE),
             you,
             you_fill: oklch(AMBER.0, AMBER.1, AMBER.2),
             you_wash: you.alpha(0.06),
@@ -129,6 +132,7 @@ impl Paint {
             ink: f(self.ink),
             ink2: f(self.ink2),
             ink3: f(self.ink3),
+            working: f(self.working),
             you: f(self.you),
             you_fill: f(self.you_fill),
             you_wash: f(self.you_wash),
@@ -197,6 +201,10 @@ pub fn you() -> Color {
     paint().you
 }
 
+pub fn working() -> Color {
+    paint().working
+}
+
 pub fn you_wash() -> Color {
     paint().you_wash
 }
@@ -238,6 +246,6 @@ fn key_of(p: &Paint) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     (p.dark, p.increased, p.ground, p.side, p.raised, p.float, p.hover, p.selected, p.line, p.ink, p.ink2, p.ink3).hash(&mut h);
-    (p.you, p.you_fill, p.you_wash, p.fail, p.pass, p.focus, p.edge, p.blur.to_bits()).hash(&mut h);
+    (p.working, p.you, p.you_fill, p.you_wash, p.fail, p.pass, p.focus, p.edge, p.blur.to_bits()).hash(&mut h);
     h.finish()
 }

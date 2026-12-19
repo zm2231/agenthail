@@ -106,9 +106,8 @@ pub fn work_card(s: &App, w: &Work, k: &Kit) -> El {
             .w_full()
             .gap(8.0)
             .padding(12.0)
-            .radius(10.0)
-            .fill(k.c.surface_base)
-            .border(1.0, if yours { k.c.warning.icon.alpha(0.35) } else { ui::edge() })
+            .radius(crate::theme::radius::CARD)
+            .fill(if yours { crate::theme::you_wash() } else { k.c.surface_base })
             .hover(k.c.surface_raised_hover)
             .on_press(move |s: &mut App| go(s, Screen::Work(open.clone())))
             .child(ui::fitted(&fit, &title, width, BODY_STRONG.lh(19.0), strong(k), 2, k))
@@ -171,9 +170,8 @@ fn need_card(n: &crate::over::Need, k: &Kit) -> El {
         .w_full()
         .gap(3.0)
         .padding(12.0)
-        .radius(10.0)
-        .fill(k.c.surface_base)
-        .border(1.0, k.c.warning.icon.alpha(0.35))
+        .radius(crate::theme::radius::CARD)
+        .fill(crate::theme::you_wash())
         .hover(k.c.surface_raised_hover)
         .on_press(move |s: &mut App, tx: &mut Tx| crate::over::open_need(s, &t, tx))
         .child(text(ui::short_title(&crate::over::preview(&n.title), 90)).font(k.text(BODY_STRONG)).color(strong(k)).max_lines(2).wrap())
@@ -278,7 +276,8 @@ fn fold_line(id: &str, fold: String, open: bool, label: String, k: &Kit) -> El {
 fn crew_line(s: &App, x: &feed::catalog::Session, k: &Kit) -> El {
     let id = x.id.clone();
     let end = turn_end(x, !s.ov.d.asks(&x.id).iter().all(|a| a.answer.is_some()) || feed::derive::sessions::listed_need(x, &s.ov.needs));
-    let status = crate::marks::glyph(crate::marks::Mark::Working, k).opacity(if live(x, &s.ov.needs) { 1.0 } else { 0.0 });
+    let mark = if end.needs_you { Some(crate::marks::Mark::YourMove) } else { crate::marks::Mark::of(x, live(x, &s.ov.needs)) };
+    let status = crate::marks::slot(mark, k);
     row()
         .key(format!("crew-{}", x.id))
         .w_full()
@@ -334,7 +333,6 @@ fn counts_line(s: &App, key: &str, k: &Kit) -> El {
         .py(7.0)
         .radius(8.0)
         .fill(k.c.surface_base)
-        .border(1.0, ui::edge())
         .hover(k.c.surface_raised_hover)
         .on_press(move |s: &mut App| crate::over::nav::set_board(s, &id, true))
         .child(text(label).font(k.text(META)).color(base(k)).wrap().grow(1.0).min_w(0.0))
@@ -465,7 +463,6 @@ pub fn board(s: &App, cx: &mut Cx<App>, key: &str, _layer: &mut Vec<El>, main_ki
                 .padding(10.0)
                 .radius(10.0)
                 .fill(k.c.surface_base)
-                .border(1.0, ui::edge())
                 .hover(k.c.surface_raised_hover)
                 .on_press(move |s: &mut App| crate::over::open_target(s, &t))
                 .child(row().gap(6.0).items_center().child(rune::icon(glyph, k.text_size(13.0)).color(color)).child(text(l.kind.label().to_string()).font(k.text(META)).color(color)).child(ui::spacer()).child(text(ago.clone()).font(k.text(META)).color(weak(&k))))

@@ -53,6 +53,7 @@ pub fn hold_paint(paint: &mut Paint, roles: &mut Roles, floors: &[Color], body: 
         *c = held(*c, &on, body);
     }
     paint.ink3 = held(paint.ink3, &on, faint_floor(increased));
+    paint.working = held(paint.working, &on, faint_floor(increased));
     *roles = roles.map(|c| held(c, &on, body));
 }
 
