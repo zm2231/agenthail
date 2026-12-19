@@ -55,7 +55,7 @@ fn reveal(rt: &mut Runtime<Prefs>, name: &str) {
         if r[1] >= 0.0 && r[1] + r[3] <= SETTINGS.1 {
             return;
         }
-        rt.wheel(SETTINGS.0 * 0.6, SETTINGS.1 * 0.6, 80.0);
+        rt.wheel(SETTINGS.0 * 0.6, SETTINGS.1 * 0.6, -80.0);
         settle(rt);
     }
     panic!("the {name} field scrolls into view: {:?}", field(rt, name));
