@@ -40,6 +40,10 @@ type Device struct {
 	// Browser marks a browser signed in with a dashboard login link. It is
 	// forgotten after BrowserIdleLimit without use; native devices never are.
 	Browser bool `json:"browser"`
+	// NetworkID is shared by this device's copies on every member of the
+	// network, so removing it on one member signs it out on all.
+	NetworkID   string `json:"networkId,omitempty"`
+	FromNetwork bool   `json:"-"`
 }
 
 const BrowserIdleLimit = 30 * 24 * time.Hour
@@ -78,7 +82,7 @@ type DevicePushTarget struct {
 // CreateDevicePairing replaces no other code. A code a phone scans comes from
 // IssuePairingCode, so that a newer one ends it.
 func (r *Registry) CreateDevicePairing(name string, scopes []string, ttl time.Duration) (DevicePairing, error) {
-	return r.createDevicePairing(name, scopes, ttl, "")
+	return r.createDevicePairing(name, scopes, ttl, "", "")
 }
 
 // IssuePairingCode cancels the phone codes still pending with the same
@@ -92,10 +96,10 @@ func (r *Registry) IssuePairingCode(name string, scopes []string, ttl time.Durat
 	if deviceScopesInclude(normalized, HostScope) {
 		kind = ""
 	}
-	return r.createDevicePairing(name, normalized, ttl, kind)
+	return r.createDevicePairing(name, normalized, ttl, kind, "")
 }
 
-func (r *Registry) createDevicePairing(name string, scopes []string, ttl time.Duration, kind string) (DevicePairing, error) {
+func (r *Registry) createDevicePairing(name string, scopes []string, ttl time.Duration, kind, networkSubject string) (DevicePairing, error) {
 	name = strings.TrimSpace(name)
 	if len(name) > 120 {
 		return DevicePairing{}, fmt.Errorf("device name must be at most 120 characters")
@@ -129,7 +133,7 @@ func (r *Registry) createDevicePairing(name string, scopes []string, ttl time.Du
 			return DevicePairing{}, fmt.Errorf("cancel replaced pairing codes: %w", err)
 		}
 	}
-	if _, err := tx.Exec(`INSERT INTO device_pairings (id,secret_hash,requested_name,scopes,expires_at,kind) VALUES (?,?,?,?,?,?)`, pairing.ID, hashDeviceSecret(secret), name, strings.Join(scopes, ","), formatTimestamp(pairing.ExpiresAt), kind); err != nil {
+	if _, err := tx.Exec(`INSERT INTO device_pairings (id,secret_hash,requested_name,scopes,expires_at,kind,network_subject) VALUES (?,?,?,?,?,?,?)`, pairing.ID, hashDeviceSecret(secret), name, strings.Join(scopes, ","), formatTimestamp(pairing.ExpiresAt), kind, networkSubject); err != nil {
 		return DevicePairing{}, fmt.Errorf("store device pairing: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -185,8 +189,8 @@ func (r *Registry) completeDevicePairing(secret, name, hostID string, browser bo
 		return Device{}, "", err
 	}
 	defer tx.Rollback()
-	var pairingID, requestedName, storedScopes, expiresAt, consumedAt, cancelledAt string
-	err = tx.QueryRow(`SELECT id,requested_name,scopes,expires_at,consumed_at,cancelled_at FROM device_pairings WHERE secret_hash=?`, hashDeviceSecret(secret)).Scan(&pairingID, &requestedName, &storedScopes, &expiresAt, &consumedAt, &cancelledAt)
+	var pairingID, requestedName, storedScopes, expiresAt, consumedAt, cancelledAt, networkSubject string
+	err = tx.QueryRow(`SELECT id,requested_name,scopes,expires_at,consumed_at,cancelled_at,network_subject FROM device_pairings WHERE secret_hash=?`, hashDeviceSecret(secret)).Scan(&pairingID, &requestedName, &storedScopes, &expiresAt, &consumedAt, &cancelledAt, &networkSubject)
 	if errors.Is(err, sql.ErrNoRows) || consumedAt != "" {
 		return Device{}, "", ErrPairingInvalid
 	}
@@ -219,13 +223,32 @@ func (r *Registry) completeDevicePairing(secret, name, hostID string, browser bo
 	} else if hostID = strings.TrimSpace(hostID); hostID != "" && !ValidHostID(hostID) {
 		return Device{}, "", fmt.Errorf("pairing host id %q is not a host id", hostID)
 	}
+	networkID, forDevice := NetworkDeviceID(networkSubject)
+	if !forDevice {
+		networkID = ""
+	}
+	if networkSubject != "" && !forDevice && (browser || hostID != networkSubject) {
+		return Device{}, "", ErrPairingInvalid
+	}
+	if browser && forDevice {
+		return Device{}, "", ErrPairingInvalid
+	}
+	if networkSubject != "" {
+		member, err := scanNetworkMember(tx.QueryRow(`SELECT `+networkMemberColumns+` FROM network_members WHERE subject=?`, networkSubject))
+		if errors.Is(err, sql.ErrNoRows) || err == nil && !member.Active() {
+			return Device{}, "", ErrPairingInvalid
+		}
+		if err != nil {
+			return Device{}, "", err
+		}
+	}
 	tokenSecret, err := randomDeviceSecret(32)
 	if err != nil {
 		return Device{}, "", err
 	}
 	token := deviceTokenPrefix + tokenSecret
 	now := formatTimestamp(time.Now())
-	device := Device{ID: uuid.NewString(), Name: name, Scopes: scopes, HostID: hostID, CreatedAt: now, Browser: browser}
+	device := Device{ID: uuid.NewString(), Name: name, Scopes: scopes, HostID: hostID, CreatedAt: now, Browser: browser, NetworkID: networkID, FromNetwork: networkSubject != ""}
 	result, err := tx.Exec(`UPDATE device_pairings SET consumed_at=?, device_id=? WHERE id=? AND consumed_at='' AND cancelled_at=''`, now, device.ID, pairingID)
 	if err != nil {
 		return Device{}, "", err
@@ -233,7 +256,7 @@ func (r *Registry) completeDevicePairing(secret, name, hostID string, browser bo
 	if changed, _ := result.RowsAffected(); changed != 1 {
 		return Device{}, "", ErrPairingInvalid
 	}
-	if _, err := tx.Exec(`INSERT INTO paired_devices (id,name,token_hash,scopes,host_id,created_at,browser) VALUES (?,?,?,?,?,?,?)`, device.ID, device.Name, hashDeviceSecret(token), strings.Join(scopes, ","), device.HostID, now, browser); err != nil {
+	if _, err := tx.Exec(`INSERT INTO paired_devices (id,name,token_hash,scopes,host_id,created_at,browser,network_id) VALUES (?,?,?,?,?,?,?,?)`, device.ID, device.Name, hashDeviceSecret(token), strings.Join(scopes, ","), device.HostID, now, browser, networkID); err != nil {
 		return Device{}, "", err
 	}
 	if err := tx.Commit(); err != nil {
@@ -289,7 +312,7 @@ func (r *Registry) AuthenticateDevice(token, requiredScope string) (Device, erro
 	stamp, stamped := r.seen.pendingStamp(hash)
 	var device Device
 	var scopes string
-	err := r.read.QueryRow(`SELECT id,name,scopes,host_id,created_at,last_seen_at,revoked_at,browser FROM paired_devices WHERE token_hash=?`, hash).Scan(&device.ID, &device.Name, &scopes, &device.HostID, &device.CreatedAt, &device.LastSeenAt, &device.RevokedAt, &device.Browser)
+	err := r.read.QueryRow(`SELECT id,name,scopes,host_id,created_at,last_seen_at,revoked_at,browser,network_id FROM paired_devices WHERE token_hash=?`, hash).Scan(&device.ID, &device.Name, &scopes, &device.HostID, &device.CreatedAt, &device.LastSeenAt, &device.RevokedAt, &device.Browser, &device.NetworkID)
 	if errors.Is(err, sql.ErrNoRows) || device.RevokedAt != "" {
 		return Device{}, ErrDeviceDenied
 	}
@@ -355,7 +378,7 @@ func (r *Registry) ListDevices(includeRevoked bool) ([]Device, error) {
 	if err := r.pruneIdleBrowsers(time.Now().UTC()); err != nil {
 		return nil, fmt.Errorf("prune idle browsers: %w", err)
 	}
-	query := `SELECT d.id,d.name,d.scopes,d.host_id,d.created_at,d.last_seen_at,d.revoked_at,d.browser,
+	query := `SELECT d.id,d.name,d.scopes,d.host_id,d.created_at,d.last_seen_at,d.revoked_at,d.browser,d.network_id,
 		EXISTS(SELECT 1 FROM device_push_targets p WHERE p.device_id=d.id AND p.enabled=1)
 			OR EXISTS(SELECT 1 FROM browser_push_subscriptions b WHERE b.device_id=d.id)
 		FROM paired_devices d`
@@ -371,7 +394,7 @@ func (r *Registry) ListDevices(includeRevoked bool) ([]Device, error) {
 		var device Device
 		var scopes string
 		var pushEnabled int
-		err := row.Scan(&device.ID, &device.Name, &scopes, &device.HostID, &device.CreatedAt, &device.LastSeenAt, &device.RevokedAt, &device.Browser, &pushEnabled)
+		err := row.Scan(&device.ID, &device.Name, &scopes, &device.HostID, &device.CreatedAt, &device.LastSeenAt, &device.RevokedAt, &device.Browser, &device.NetworkID, &pushEnabled)
 		device.Scopes = splitDeviceScopes(scopes)
 		device.PushEnabled = pushEnabled != 0
 		return device, err

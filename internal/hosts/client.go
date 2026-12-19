@@ -224,6 +224,13 @@ func (c *Client) Do(ctx context.Context, method, path string, query url.Values, 
 	return c.do(ctx, c.http, method, path, query, reader, header)
 }
 
+// PostNetwork sends this daemon's network member list without waiting for
+// Version, which a computer the network removed can no longer pass: the
+// answer is how it learns of its removal. The caller checks who answered.
+func (c *Client) PostNetwork(ctx context.Context, body []byte) (*http.Response, error) {
+	return c.do(ctx, c.http, http.MethodPost, "/api/v1/network", nil, bytes.NewReader(body), http.Header{"Content-Type": {"application/json"}})
+}
+
 // Stream is Do with a streamed body and no response deadline, for a request
 // body too large to hold in memory.
 func (c *Client) Stream(ctx context.Context, path string, query url.Values, body io.Reader, header http.Header) (*http.Response, error) {

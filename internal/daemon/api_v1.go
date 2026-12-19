@@ -114,6 +114,7 @@ type apiVersionResponse struct {
 func (d *Daemon) registerAPIV1(mux *http.ServeMux, dashboard *dashboardServer) {
 	d.registerVoiceAPI(mux, dashboard)
 	d.registerHostAPI(mux, dashboard)
+	d.registerNetworkAPI(mux, dashboard)
 	d.registerSigninAPI(mux, dashboard)
 	d.registerPermissionsAPI(mux, dashboard)
 	d.registerWebPushAPI(mux, dashboard)
@@ -435,6 +436,10 @@ func (d *Daemon) apiPairHandler(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "The pairing request is invalid.")
 		return
 	}
+	if strings.TrimSpace(request.HostID) != "" {
+		d.federation.lifecycle.Lock()
+		defer d.federation.lifecycle.Unlock()
+	}
 	device, token, err := d.Registry.CompleteDevicePairing(request.Secret, request.Name, request.HostID)
 	if errors.Is(err, registry.ErrPairingExpired) {
 		writeAPIError(w, http.StatusGone, "pairing_expired", err.Error())
@@ -449,6 +454,9 @@ func (d *Daemon) apiPairHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.publishEvent("device.paired", device.ID, device)
+	if device.IsHost() && device.HostID != "" && !device.FromNetwork {
+		d.markNetwork(device.HostID, registry.NetworkHost, device.Name, registry.NetworkJoined)
+	}
 	identity := d.hostIdentity()
 	writeDashboardJSON(w, http.StatusCreated, map[string]any{"device": device, "token": token, "protocol": apiProtocolVersion, "host": map[string]string{"id": identity.ID, "name": identity.Name}})
 }
@@ -471,11 +479,15 @@ func (d *Daemon) apiDevicesHandler(w http.ResponseWriter, r *http.Request) {
 			writeAPIError(w, http.StatusBadRequest, "invalid_request", "A device id is required.")
 			return
 		}
+		networkID := d.deviceNetworkID(request.ID)
 		if err := d.Registry.RevokeDevice(request.ID); err != nil {
 			writeAPIError(w, http.StatusNotFound, "device_not_found", err.Error())
 			return
 		}
 		d.publishEvent("device.revoked", request.ID, map[string]string{"id": request.ID})
+		if networkID != "" {
+			d.markNetwork(registry.DeviceSubject(networkID), registry.NetworkDevice, "", registry.NetworkRemoved)
+		}
 		writeDashboardJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	default:
 		writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "Use GET or DELETE for this endpoint.")

@@ -76,6 +76,7 @@ func (d *Daemon) addHostHandler(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusInternalServerError, "host_attach_failed", d.discardPairing(err.Error(), version.HostName, token, link.Endpoint, address))
 		return
 	}
+	d.joinedHere(record)
 	d.federation.lifecycle.Unlock()
 	d.publishEvent("host.paired", record.ID, map[string]any{"id": record.ID, "name": record.Name})
 	writeDashboardJSON(w, http.StatusCreated, map[string]any{"host": hostView{PairedHost: record}})
@@ -107,6 +108,7 @@ func (d *Daemon) repairHostLocked(w http.ResponseWriter, existing registry.Paire
 		writeAPIError(w, http.StatusInternalServerError, "host_attach_failed", d.discardPairing(err.Error(), existing.Name, token, endpoint, address))
 		return
 	}
+	d.joinedHere(record)
 	d.federation.lifecycle.Unlock()
 	view := hostView{PairedHost: record}
 	if err := d.revokeRemoteDevice(previous.Token, previous.Endpoint, previous.Address); err != nil {
@@ -143,12 +145,41 @@ func (d *Daemon) removeHostHandler(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "A host name or id is required.")
 		return
 	}
-	d.federation.lifecycle.Lock()
 	record, err := d.Registry.Host(request.Host)
 	if err != nil {
-		d.federation.lifecycle.Unlock()
 		writeAPIError(w, http.StatusNotFound, "host_not_found", err.Error())
 		return
+	}
+	d.markNetwork(record.ID, registry.NetworkHost, record.Name, registry.NetworkRemoved)
+	if err := d.unpairHost(record); err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "host_remove_failed", err.Error())
+		return
+	}
+	writeDashboardJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (d *Daemon) joinedHere(record registry.PairedHost) {
+	identity := d.hostIdentity()
+	d.markNetwork(identity.ID, registry.NetworkHost, identity.Name, registry.NetworkJoined)
+	d.markNetwork(record.ID, registry.NetworkHost, record.Name, registry.NetworkJoined)
+}
+
+func (d *Daemon) unpairHost(record registry.PairedHost) error {
+	d.federation.lifecycle.Lock()
+	after, err := d.unpairHostLocked(record.ID)
+	d.federation.lifecycle.Unlock()
+	if after != nil {
+		after()
+	}
+	return err
+}
+
+// unpairHostLocked removes the pairing while the caller holds
+// federation.lifecycle, and returns what to do once it is released.
+func (d *Daemon) unpairHostLocked(hostID string) (func(), error) {
+	record, err := d.Registry.Host(hostID)
+	if err != nil || record.ID != hostID {
+		return nil, nil
 	}
 	d.detachHostLocked(record.ID)
 	d.catalog.mu.Lock()
@@ -162,17 +193,18 @@ func (d *Daemon) removeHostHandler(w http.ResponseWriter, r *http.Request) {
 		if attachErr := d.attachHostLocked(record); attachErr != nil {
 			err = errors.Join(err, attachErr)
 		}
-		d.federation.lifecycle.Unlock()
-		writeAPIError(w, http.StatusInternalServerError, "host_remove_failed", err.Error())
-		return
+		return nil, err
 	}
-	d.federation.lifecycle.Unlock()
-	if flushErr != nil {
-		d.logRuntimeError("host "+record.Name+" removal catalog", flushErr)
-	}
-	d.revokeRemoteDevice(record.Token, record.Endpoint, record.Address)
-	d.decisions.setPeer(record.ID, "")
-	d.forgetRemoteExtensions(record.ID)
-	d.publishEvent("host.removed", record.ID, map[string]any{"id": record.ID, "name": record.Name})
-	writeDashboardJSON(w, http.StatusOK, map[string]any{"ok": true})
+	return func() {
+		if flushErr != nil {
+			d.logRuntimeError("host "+record.Name+" removal catalog", flushErr)
+		}
+		d.revokeRemoteDevice(record.Token, record.Endpoint, record.Address)
+		d.decisions.setPeer(record.ID, "")
+		d.forgetRemoteExtensions(record.ID)
+		d.network.mu.Lock()
+		delete(d.network.paired, record.ID)
+		d.network.mu.Unlock()
+		d.publishEvent("host.removed", record.ID, map[string]any{"id": record.ID, "name": record.Name})
+	}, nil
 }

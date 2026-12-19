@@ -325,7 +325,8 @@ CREATE TABLE IF NOT EXISTS device_pairings (
 	consumed_at TEXT NOT NULL DEFAULT '',
 	device_id TEXT NOT NULL DEFAULT '',
 	cancelled_at TEXT NOT NULL DEFAULT '',
-	kind TEXT NOT NULL DEFAULT ''
+	kind TEXT NOT NULL DEFAULT '',
+	network_subject TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS device_pairings_expires ON device_pairings(expires_at);
 CREATE TABLE IF NOT EXISTS paired_devices (
@@ -337,7 +338,8 @@ CREATE TABLE IF NOT EXISTS paired_devices (
 	created_at TEXT NOT NULL DEFAULT (datetime('now')),
 	last_seen_at TEXT NOT NULL DEFAULT '',
 	revoked_at TEXT NOT NULL DEFAULT '',
-	browser INTEGER NOT NULL DEFAULT 0
+	browser INTEGER NOT NULL DEFAULT 0,
+	network_id TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS paired_devices_active ON paired_devices(revoked_at, created_at DESC);
 CREATE TABLE IF NOT EXISTS device_push_targets (
@@ -590,6 +592,14 @@ CREATE TABLE IF NOT EXISTS host_identity (
 	id INTEGER PRIMARY KEY CHECK (id=1),
 	host_id TEXT NOT NULL,
 	name TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS network_members (
+	subject TEXT PRIMARY KEY,
+	kind TEXT NOT NULL,
+	name TEXT NOT NULL DEFAULT '',
+	state TEXT NOT NULL,
+	changed_at INTEGER NOT NULL,
+	changed_by TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS hosts (
 	host_id TEXT PRIMARY KEY,
