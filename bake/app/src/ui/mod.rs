@@ -191,7 +191,7 @@ fn session_body(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, with_sidebar: bool
     let rail = x.map(|x| panel::panel(s, x, &k));
     cx.with_kit(chrome, |cx| {
         let c = cx.kit();
-        let sidebar = with_sidebar.then(|| crate::over::ui::sidebar(s, project.as_deref(), selected, &c));
+        let sidebar = with_sidebar.then(|| crate::shell::sidebar::sidebar(s, project.as_deref(), selected, &c));
         crate::over::ui::frame(cx, s, sidebar, screen, rail, session_toolbar(s, x, &c), &k)
     })
 }
@@ -201,7 +201,7 @@ fn new_session_body(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, layer: &mut Ve
     let page = new_session::page(s, layer, &k);
     cx.with_kit(chrome, |cx| {
         let c = cx.kit();
-        let sidebar = crate::over::ui::sidebar(s, None, None, &c);
+        let sidebar = crate::shell::sidebar::sidebar(s, None, None, &c);
         crate::over::ui::frame(cx, s, Some(sidebar), page, None, session_toolbar(s, None, &c), &k)
     })
 }

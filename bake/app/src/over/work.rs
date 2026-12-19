@@ -60,7 +60,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
     let Some(w) = s.ov.d.work.get(key) else {
         let note = col().key("work-note").w_full().padding(24.0).children(crate::over::worksearch::note(s, key).map(|n| text(n).font(k.text(BODY)).color(weak(&k)).wrap()));
         let toolbar = crate::over::nav::toolbar(s, &k).trailing(ui::needs_button(s, &k));
-        return ui::frame(cx, s, Some(ui::sidebar(s, None, None, &k)), note, None, toolbar, main_kit);
+        return ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, None, None, &k)), note, None, toolbar, main_kit);
     };
     let read = w;
     let decided;
@@ -234,7 +234,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
                 .child(row().on_press(move |s: &mut App| go(s, Screen::Project(pkey.clone()))).child(ui::crumb(&[(&project, false), ("Work", false), (&ui::short_title(&plain(&w.text), 34), true)], &k))),
         )
         .trailing(row().gap(6.0).items_center().child(ui::needs_button(s, &k)).child(crate::over::panel::button(s, &k)));
-    ui::frame(cx, s, Some(ui::sidebar(s, Some(&w.project), None, &k)), main, Some(rail), toolbar, main_kit)
+    ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, Some(&w.project), None, &k)), main, Some(rail), toolbar, main_kit)
 }
 
 fn also_held(s: &App, w: &crate::over::Work, k: &Kit) -> Option<El> {

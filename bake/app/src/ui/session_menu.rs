@@ -343,7 +343,7 @@ pub fn run(s: &mut App, id: &str, act: Act) {
             super::gone::recheck(s, id);
             if act == Act::Archive(true) {
                 let project = super::gone::shown(s, id).and_then(|x| crate::over::ui::project_for(s, x));
-                let order = crate::over::ui::sidebar_order(s, project.as_deref(), Some(id));
+                let order = crate::shell::rows::order(s, project.as_deref(), Some(id));
                 s.menus.leaving.insert(id.to_string(), order);
             }
             let revision = super::gone::shown(s, id).and_then(|x| x.read_state.as_ref()).map(|r| r.revision.clone()).unwrap_or_default();

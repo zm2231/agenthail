@@ -60,6 +60,8 @@ mod draft_import;
 mod panel_toggle;
 #[path = "panel_tabs_tests.rs"]
 mod panel_tabs;
+#[path = "sidebar_tests.rs"]
+mod sidebar;
 #[cfg(feature = "frame-profile")]
 #[path = "live_shape_tests.rs"]
 mod live_shape;
@@ -198,7 +200,7 @@ fn wake_in(rt: &Runtime<App>) -> f64 {
 
 fn shown_in_sidebar(rt: &Runtime<App>, id: &str) -> bool {
     let Some(([_, top, _, height], _)) = rt.presented("sidebar-scroll") else { return false };
-    let Some(([_, y, _, h], _)) = rt.presented(&crate::over::ui::session_key(id)) else { return false };
+    let Some(([_, y, _, h], _)) = rt.presented(&crate::shell::rows::chat_key(id)) else { return false };
     y >= top && y + h <= top + height
 }
 

@@ -22,6 +22,15 @@ fn press(rt: &mut Runtime<App>, key: &str) {
     settle(rt);
 }
 
+fn next_need(rt: &mut Runtime<App>) {
+    let button = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.ends_with("need you"))).expect("the toolbar offers what needs you");
+    let (x, y) = (button.rect[0] + button.rect[2] / 2.0, button.rect[1] + button.rect[3] / 2.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(rt);
+}
+
 fn says(rt: &Runtime<App>, words: &str) -> bool {
     rt.elements().iter().any(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.contains(words)))
 }
@@ -40,7 +49,7 @@ fn a_needs_row_for_the_open_session_shows_what_it_wants() {
     });
     settle(&mut rt);
     assert!(!says(&rt, "is already open"));
-    press(&mut rt, "need-s:c");
+    next_need(&mut rt);
     assert!(rt.state.screen == Screen::Session && rt.state.selected.as_deref() == Some("c"), "it stays on the session");
     assert!(rt.state.composer.focused, "the reply box takes the keyboard");
     assert!(says(&rt, "Charlie three is already open. Wants your answer: Which branch should this land on?"), "it says what the session wants");
@@ -55,7 +64,7 @@ fn a_needs_row_for_another_session_opens_it() {
     let mut rt = asking(&dir);
     rt.update(|s, _| crate::over::open_session(s, "a"));
     settle(&mut rt);
-    press(&mut rt, "need-s:c");
+    next_need(&mut rt);
     assert_eq!(rt.state.selected.as_deref(), Some("c"));
     assert!(!says(&rt, "is already open"));
 }

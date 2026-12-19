@@ -408,7 +408,7 @@ pub fn panes(s: &App, cx: &mut Cx<App>, _layer: &mut Vec<El>, main_kit: &Kit) ->
     });
 
     let (inspector, rail_in_main) = if rail_in_split { (Some(rail), None) } else { (None, (!rail_c).then_some(rail)) };
-    let side_in_main = (!side_c && !side_in_split).then(|| (ui::pane_head_part(s, 0, crate::over::layout::PANES[0], k), ui::sidebar_part(s, None, None, k)));
+    let side_in_main = (!side_c && !side_in_split).then(|| (ui::pane_head_part(s, 0, crate::over::layout::PANES[0], k), crate::shell::sidebar::sidebar_part(s, None, None, k)));
     let centre = (!centre_c).then_some(centre);
     let counts = (s.ov.needs_count(), s.ov.hands_on.len());
     let v = crate::over::rows::version((side_c, centre_c, rail_c, counts), centre.iter().chain(&rail_in_main).chain(side_in_main.iter().flat_map(|(h, b)| [h, b])));
@@ -432,7 +432,7 @@ pub fn panes(s: &App, cx: &mut Cx<App>, _layer: &mut Vec<El>, main_kit: &Kit) ->
         }
         main
     });
-    let sidebar = side_in_split.then(|| ui::sidebar_part(s, None, None, k));
+    let sidebar = side_in_split.then(|| crate::shell::sidebar::sidebar_part(s, None, None, k));
     ui::frame_now(cx, s, ui::Panes { sidebar, main, inspector }, toolbar(s, false, k), k, main_kit)
 }
 
