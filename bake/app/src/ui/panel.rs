@@ -296,7 +296,7 @@ pub fn panel(s: &App, x: &Session, k: &Kit) -> El {
                     .child(icon(&icons::CLOSE, k.text_size(10.0)).color(ink3())),
             );
         }
-        if on { tab.fill(crate::theme::tone(0.10)).border(1.0, crate::theme::tone(0.08)) } else { tab }
+        if on { tab.fill(crate::theme::selected()) } else { tab }
     }));
     let body = kind(&chosen).map(|kind| (kind.body)(s, x, &chosen, k)).unwrap_or_else(|| super::rail::rail(s, x, k));
     col().key("panel").w_full().h_full().child(tabs).child(el().w_full().h(1.0).fill(crate::theme::line())).child(col().key(format!("panel-body-{chosen}")).w_full().grow(1.0).min_h(0.0).child(body))

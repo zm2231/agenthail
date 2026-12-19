@@ -550,6 +550,7 @@ fn toned(k: &mut Kit, p: &Paint, roles: Roles, drawn: bool) {
     c.surface_float = p.float;
     (c.hover, c.surface_hover, c.surface_raised_hover) = (p.hover, p.hover, over(p.hover, p.raised));
     (c.pressed, c.bg_accent, c.knob_on) = (p.selected, p.ink, p.ground);
+    (c.knob, c.layer_04) = if p.dark { (p.ink3, p.selected) } else { (p.float, p.ink3) };
     (c.border_muted, c.border_weak) = (p.edge, p.line);
     c.border_focus = p.focus;
     (c.bg_icon_button_contrast, c.submit_fg) = (p.you_fill, theme::on_you());
@@ -563,6 +564,7 @@ fn toned(k: &mut Kit, p: &Paint, roles: Roles, drawn: bool) {
     let float = vec![theme::float_shadow(p.dark)];
     (k.elevation.floating, k.elevation.overlay, k.elevation.md) = (float.clone(), float.clone(), float);
     (k.elevation.raised, k.elevation.button_neutral, k.elevation.button_contrast) = (Vec::new(), Vec::new(), Vec::new());
+    k.metrics.radio_look = Some(rune_kit::RadioLook { border_width: 1.0, unchecked_border: Some(p.ink3), ..rune_kit::RadioLook::kit(k) });
     k.roles = roles.kit();
     k.c.warning.fg = roles.needs_attention;
 }
