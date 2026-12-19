@@ -41,17 +41,20 @@ type LaunchPort struct {
 // Launch is a process group or compose project a session started through
 // Agenthail, which stops it when the session's work settles.
 type Launch struct {
-	ID             string
-	SessionID      string
-	WorktreePath   string
-	Name           string
-	Kind           string
-	Argv           []string
-	Cwd            string
-	Lifetime       string
-	PID            int
-	PGID           int
-	ProcessStart   string
+	ID           string
+	SessionID    string
+	WorktreePath string
+	Name         string
+	Kind         string
+	Argv         []string
+	Cwd          string
+	Lifetime     string
+	PID          int
+	PGID         int
+	ProcessStart string
+	// Marker is the secret every process of the launch carries; it is never
+	// shown, so no other process can claim to be the launch's.
+	Marker         string
 	Ports          []LaunchPort
 	Listening      []int
 	ComposeProject string
@@ -69,7 +72,7 @@ type Launch struct {
 	EndedAt     time.Time
 }
 
-const launchColumns = `id,session_id,worktree_path,name,kind,argv,cwd,lifetime,pid,pgid,process_start,ports,listening,compose_project,compose_args,volumes,output_dirs,state,stop_reason,stop_detail,exit_code,log_path,started_at_ms,ended_at_ms`
+const launchColumns = `id,session_id,worktree_path,name,kind,argv,cwd,lifetime,pid,pgid,process_start,marker,ports,listening,compose_project,compose_args,volumes,output_dirs,state,stop_reason,stop_detail,exit_code,log_path,started_at_ms,ended_at_ms`
 
 // presentationLaunchColumns are the work_launches columns a session row
 // shows; changing one moves the presentation version.
@@ -114,8 +117,8 @@ func (r *Registry) BeginLaunch(launch Launch) error {
 	if err != nil {
 		return err
 	}
-	_, err = r.db.Exec(`INSERT INTO work_launches(id,session_id,worktree_path,name,kind,argv,cwd,lifetime,ports,compose_project,compose_args,volumes,output_dirs,state,log_path,started_at_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		launch.ID, launch.SessionID, launch.WorktreePath, launch.Name, launch.Kind, argv, launch.Cwd, launch.Lifetime, ports, launch.ComposeProject, composeArgs, volumes, outputs, LaunchRunning, launch.LogPath, launch.StartedAt.UnixMilli())
+	_, err = r.db.Exec(`INSERT INTO work_launches(id,session_id,worktree_path,name,kind,argv,cwd,lifetime,marker,ports,compose_project,compose_args,volumes,output_dirs,state,log_path,started_at_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		launch.ID, launch.SessionID, launch.WorktreePath, launch.Name, launch.Kind, argv, launch.Cwd, launch.Lifetime, launch.Marker, ports, launch.ComposeProject, composeArgs, volumes, outputs, LaunchRunning, launch.LogPath, launch.StartedAt.UnixMilli())
 	return err
 }
 
@@ -146,6 +149,17 @@ func (r *Registry) SetLaunchExitCode(id string, code int) error {
 // later stop succeeds; false when it had already ended.
 func (r *Registry) EndLaunch(id, state, detail string, at time.Time) (bool, error) {
 	result, err := r.db.Exec(`UPDATE work_launches SET state=?,stop_detail=?,listening='',ended_at_ms=? WHERE id=? AND state IN (?,?)`, state, detail, at.UnixMilli(), id, LaunchRunning, LaunchKept)
+	if err != nil {
+		return false, err
+	}
+	ended, err := result.RowsAffected()
+	return ended == 1, err
+}
+
+// ExitLaunch ends a launch whose processes are all gone, unless a stop was
+// asked of it, whose outcome the stop records.
+func (r *Registry) ExitLaunch(id string, at time.Time) (bool, error) {
+	result, err := r.db.Exec(`UPDATE work_launches SET state=?,listening='',ended_at_ms=? WHERE id=? AND state=? AND stop_reason=''`, LaunchExited, at.UnixMilli(), id, LaunchRunning)
 	if err != nil {
 		return false, err
 	}
@@ -184,9 +198,10 @@ func (r *Registry) RunningLaunches() ([]Launch, error) {
 }
 
 // LaunchesOfWork are the launches a worktree's cleanup must see stopped
-// first: its session's and any started inside it, still running or kept.
+// first: its session's, and any session's running in a folder inside it,
+// still running or kept.
 func (r *Registry) LaunchesOfWork(sessionID, worktreePath string) ([]Launch, error) {
-	return r.launches(`WHERE state IN (?,?) AND (session_id=? OR (worktree_path<>'' AND worktree_path=?))`, LaunchRunning, LaunchKept, sessionID, worktreePath)
+	return r.launches(`WHERE state IN (?,?) AND ((?<>'' AND session_id=?) OR cwd=? OR substr(cwd,1,length(?)+1)=?||'/')`, LaunchRunning, LaunchKept, sessionID, sessionID, worktreePath, worktreePath, worktreePath)
 }
 
 func (r *Registry) SessionLaunches(sessionID string) ([]Launch, error) {
@@ -242,7 +257,7 @@ func scanLaunch(row rowScanner) (Launch, error) {
 	var argv, ports, listening, composeArgs, volumes, outputs string
 	var exitCode sql.NullInt64
 	var started, ended int64
-	if err := row.Scan(&launch.ID, &launch.SessionID, &launch.WorktreePath, &launch.Name, &launch.Kind, &argv, &launch.Cwd, &launch.Lifetime, &launch.PID, &launch.PGID, &launch.ProcessStart, &ports, &listening, &launch.ComposeProject, &composeArgs, &volumes, &outputs, &launch.State, &launch.StopReason, &launch.StopDetail, &exitCode, &launch.LogPath, &started, &ended); err != nil {
+	if err := row.Scan(&launch.ID, &launch.SessionID, &launch.WorktreePath, &launch.Name, &launch.Kind, &argv, &launch.Cwd, &launch.Lifetime, &launch.PID, &launch.PGID, &launch.ProcessStart, &launch.Marker, &ports, &listening, &launch.ComposeProject, &composeArgs, &volumes, &outputs, &launch.State, &launch.StopReason, &launch.StopDetail, &exitCode, &launch.LogPath, &started, &ended); err != nil {
 		return Launch{}, err
 	}
 	var err error
@@ -297,4 +312,13 @@ func (r *Registry) SessionLaunchesAll() (map[string][]Launch, error) {
 		return nil, err
 	}
 	return launchesBySession(launches), nil
+}
+
+// WorkContaining is the worktree, not yet removed, whose folder holds path.
+func (r *Registry) WorkContaining(path string) (WorkRecord, bool, error) {
+	records, err := r.workRecords(`WHERE cleanup<>? AND (worktree_path=? OR substr(?,1,length(worktree_path)+1)=worktree_path||'/')`, WorkCleanupRemoved, path, path)
+	if err != nil || len(records) == 0 {
+		return WorkRecord{}, false, err
+	}
+	return records[len(records)-1], true, nil
 }

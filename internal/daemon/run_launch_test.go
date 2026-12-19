@@ -196,16 +196,32 @@ func TestAWorktreesLaunchesAreStoppedBeforeItIsRemoved(t *testing.T) {
 		t.Fatalf("a launch outside the session's ceiling was started: %v", out)
 	}
 
+	helper := surface.Session{ID: "helper", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexAppServer, Status: surface.StatusIdle, Cwd: filepath.Join(path, "app")}
+	if err := reg.RecordObservedSession(helper); err != nil {
+		t.Fatal(err)
+	}
+	helperClient := mcpSession(t, server, issueMCPToken(t, d, *withCeiling(t, reg, "helper", sessionCeiling{Permission: "full", Roots: []string{path}})))
+	helperPID := launchPID(t, runStart(t, helperClient, map[string]any{"name": "api", "command": []string{"sleep", "300"}}))
+
 	if code, answer := workAction(t, d, map[string]any{"action": "session-archive", "sessionId": "started"}); code != http.StatusOK {
 		t.Fatal(code, answer)
 	}
 	settleIdle(t, reg, "started")
-	d.sweepWork(t.Context(), time.Now())
+	if out, refused := callMCP(t, helperClient, "agenthail_run", map[string]any{"action": "start", "name": "late", "command": []string{"sleep", "300"}}); !refused || !strings.Contains(fmt.Sprint(out), "settled") {
+		t.Fatalf("a launch inside a settled worktree was started: %v", out)
+	}
+	d.stopRequestedLaunches(t.Context())
 	if running(pid) {
-		t.Fatal("the worktree was cleaned while its server still ran")
+		t.Fatal("archiving the session left its server running")
+	}
+	if code, answer := workAction(t, d, map[string]any{"action": "work-clean", "sessionId": "started"}); code != http.StatusOK {
+		t.Fatal(code, answer)
+	}
+	if running(helperPID) {
+		t.Fatal("the worktree was cleaned while another session's server still ran in it")
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("worktree kept after its launch stopped: %v %+v", err, workOf(t, reg, "started"))
+		t.Fatalf("worktree kept after its launches stopped: %v %+v", err, workOf(t, reg, "started"))
 	}
 }
 

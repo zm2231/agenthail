@@ -1,12 +1,15 @@
 // Package launch starts the servers, compose projects and builds agents run
 // through Agenthail, finds them again after a daemon restart, and stops them.
-// Only what it started is ever signalled: a process group is taken as a
-// launch's while its leader keeps the recorded start time, or, once the
-// leader has exited, while a member carries the launch's marker variable.
+// Only what it started is ever signalled: a process is a launch's while it is
+// the group leader with the recorded start time, or a member of that leader's
+// group, or carries the launch's marker, a secret only the launch's processes
+// and the registry hold.
 package launch
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -21,11 +24,12 @@ import (
 	"github.com/zm2231/agenthail/internal/proctable"
 )
 
-// MarkerVariable names the launch in every process it starts, which inherit it.
-const MarkerVariable = "AGENTHAIL_LAUNCH_ID"
+// MarkerVariable carries the launch's marker into every process it starts,
+// which inherit it.
+const MarkerVariable = "AGENTHAIL_LAUNCH_KEY"
 
 type Spec struct {
-	ID      string
+	Marker  string
 	Argv    []string
 	Cwd     string
 	Env     []string
@@ -39,15 +43,25 @@ type Started struct {
 
 // Group is what tells a launch's processes from any other.
 type Group struct {
-	ID    string
-	PGID  int
-	Start string
+	Marker string
+	PGID   int
+	Start  string
+}
+
+// NewMarker is an unguessable marker for a new launch. It is never shown, so
+// no process can carry it unless a launch passed it down.
+func NewMarker() (string, error) {
+	raw := make([]byte, 16)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(raw), nil
 }
 
 // Start runs the command in a session of its own, so it outlives the daemon
 // and its group can be stopped whole, with its output appended to the log.
 func Start(spec Spec) (Started, error) {
-	if len(spec.Argv) == 0 {
+	if len(spec.Argv) == 0 || spec.Marker == "" {
 		return Started{}, errors.New("no command to run")
 	}
 	program, err := LookPath(spec.Argv[0], spec.Env, spec.Cwd)
@@ -70,13 +84,13 @@ func Start(spec Spec) (Started, error) {
 	cmd := exec.Command(program, spec.Argv[1:]...)
 	cmd.Args[0] = spec.Argv[0]
 	cmd.Dir = spec.Cwd
-	cmd.Env = append(slices.Clone(spec.Env), MarkerVariable+"="+spec.ID)
+	cmd.Env = append(slices.DeleteFunc(slices.Clone(spec.Env), func(entry string) bool { return strings.HasPrefix(entry, MarkerVariable+"=") }), MarkerVariable+"="+spec.Marker)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, log, log
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		return Started{}, err
 	}
-	group := Group{ID: spec.ID, PGID: cmd.Process.Pid}
+	group := Group{Marker: spec.Marker, PGID: cmd.Process.Pid}
 	if process, ok := proctable.Lookup(cmd.Process.Pid); ok {
 		group.Start = process.Start
 	}
@@ -124,75 +138,67 @@ func envValue(env []string, name string) string {
 	return value
 }
 
-func marked(pid int, id string) bool {
-	env, err := proctable.Environ(pid)
-	return err == nil && envValue(env, MarkerVariable) == id
+// Table is this host's processes at one moment, with the marker each of this
+// user's processes carries, read once for every launch checked against it.
+type Table struct {
+	all     []proctable.Process
+	markers map[int]string
 }
 
-// Members are the live processes of the group, or none when the group is not
-// the launch's: its leader's start time changed, or with the leader gone no
-// member carries the marker. A group keeps its id while any member lives, so
-// one verified member vouches for the rest.
-func (g Group) Members(all []proctable.Process) (members []proctable.Process, verified bool) {
+// Snapshot reads the process table and the markers of this user's processes.
+func Snapshot() (Table, error) {
+	all, err := proctable.List()
+	if err != nil {
+		return Table{}, err
+	}
+	table := Table{all: all, markers: map[int]string{}}
+	uid, self := os.Getuid(), os.Getpid()
 	for _, process := range all {
-		if process.PGID == g.PGID && !process.Zombie {
+		if process.Zombie || process.UID != uid || process.PID == self {
+			continue
+		}
+		if env, err := proctable.Environ(process.PID); err == nil {
+			if marker := envValue(env, MarkerVariable); marker != "" {
+				table.markers[process.PID] = marker
+			}
+		}
+	}
+	return table, nil
+}
+
+// Processes are the launch's live processes: its group, when the leader keeps
+// its start time or, with the leader gone, a member carries the marker, since
+// a group keeps its id while any member lives; and every process elsewhere
+// that carries the marker, such as a server that daemonized.
+func (g Group) Processes(t Table) (processes []proctable.Process, groupVerified bool) {
+	var members []proctable.Process
+	for _, process := range t.all {
+		if g.PGID > 0 && process.PGID == g.PGID && !process.Zombie {
 			members = append(members, process)
 		}
 	}
+	leaderSeen := false
 	for _, process := range members {
 		if process.PID == g.PGID {
-			if g.Start != "" && process.Start == g.Start {
-				return members, true
-			}
-			return nil, false
+			leaderSeen = true
+			groupVerified = g.Start != "" && process.Start == g.Start
 		}
 	}
-	for _, process := range members {
-		if marked(process.PID, g.ID) {
-			return members, true
+	if !leaderSeen {
+		groupVerified = slices.ContainsFunc(members, func(process proctable.Process) bool { return g.Marker != "" && t.markers[process.PID] == g.Marker })
+	}
+	if groupVerified {
+		processes = members
+	}
+	for _, process := range t.all {
+		if process.Zombie || g.Marker == "" || t.markers[process.PID] != g.Marker {
+			continue
+		}
+		if !groupVerified || process.PGID != g.PGID {
+			processes = append(processes, process)
 		}
 	}
-	return nil, false
-}
-
-// escaped are processes that left the group, such as a daemonizing server,
-// and still carry the marker.
-func (g Group) escaped(all []proctable.Process) []proctable.Process {
-	uid := os.Getuid()
-	var out []proctable.Process
-	for _, process := range all {
-		if process.PGID != g.PGID && !process.Zombie && process.UID == uid && process.PID != os.Getpid() && marked(process.PID, g.ID) {
-			out = append(out, process)
-		}
-	}
-	return out
-}
-
-// Alive is whether any process of the group is running.
-func (g Group) Alive() (bool, error) {
-	if g.PGID <= 0 {
-		return false, nil
-	}
-	all, err := proctable.List()
-	if err != nil {
-		return false, err
-	}
-	members, _ := g.Members(all)
-	return len(members) > 0, nil
-}
-
-// PIDs are the group's live processes, for telling its listening ports.
-func (g Group) PIDs() (map[int]bool, error) {
-	all, err := proctable.List()
-	if err != nil {
-		return nil, err
-	}
-	members, _ := g.Members(all)
-	pids := make(map[int]bool, len(members))
-	for _, process := range members {
-		pids[process.PID] = true
-	}
-	return pids, nil
+	return processes, groupVerified
 }
 
 // StopGrace is how long a launch has to exit after SIGTERM before SIGKILL.
@@ -200,39 +206,44 @@ const StopGrace = 10 * time.Second
 
 const killWait = 3 * time.Second
 
-// Stop sends SIGTERM to the group and to processes that left it, waits grace
-// for them to exit, then sends SIGKILL. It returns the processes still left.
+// Stop sends SIGTERM to the launch's processes, waits grace for them to
+// exit, then sends SIGKILL. It returns the processes still left.
 func (g Group) Stop(ctx context.Context, grace time.Duration) ([]proctable.Process, error) {
-	if g.PGID <= 0 {
-		return nil, nil
-	}
-	all, err := proctable.List()
+	table, err := Snapshot()
 	if err != nil {
 		return nil, err
 	}
-	members, verified := g.Members(all)
-	strays := g.escaped(all)
-	if len(members) == 0 && len(strays) == 0 {
+	targets, groupVerified := g.Processes(table)
+	if len(targets) == 0 {
 		return nil, nil
 	}
+	same := func(process proctable.Process) (proctable.Process, bool) {
+		current, ok := proctable.Lookup(process.PID)
+		return current, ok && current.Start == process.Start && !current.Zombie
+	}
 	signal := func(sig syscall.Signal) {
-		if verified {
+		if groupVerified {
 			_ = syscall.Kill(-g.PGID, sig)
 		}
-		for _, process := range strays {
-			if current, ok := proctable.Lookup(process.PID); ok && current.Start == process.Start {
+		for _, process := range targets {
+			if _, ok := same(process); ok {
 				_ = syscall.Kill(process.PID, sig)
 			}
 		}
 	}
 	left := func() []proctable.Process {
-		all, err := proctable.List()
-		if err != nil {
-			return append(members, strays...)
+		var remaining []proctable.Process
+		if groupVerified {
+			if all, err := proctable.List(); err == nil {
+				for _, process := range all {
+					if process.PGID == g.PGID && !process.Zombie {
+						remaining = append(remaining, process)
+					}
+				}
+			}
 		}
-		remaining, _ := g.Members(all)
-		for _, process := range strays {
-			if current, ok := proctable.Lookup(process.PID); ok && current.Start == process.Start && !current.Zombie {
+		for _, process := range targets {
+			if current, ok := same(process); ok && !(groupVerified && current.PGID == g.PGID) {
 				remaining = append(remaining, current)
 			}
 		}

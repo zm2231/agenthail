@@ -60,9 +60,14 @@ func (d *Daemon) changeWork(write func(*registry.Registry) (bool, error)) (bool,
 	return changed, err
 }
 
+// settleWork marks the session's launches due to stop and settles its
+// worktree in one step under launchStart, so no launch starts between the two
+// and escapes both.
 func (d *Daemon) settleWork(sessionID, reason string) {
-	d.requestLaunchStop(sessionID, []string{registry.LaunchUntilTurn, registry.LaunchUntilSettled}, registry.LaunchStopSettled, time.Now())
+	d.launchStart.Lock()
+	d.markLaunchStop(sessionID, []string{registry.LaunchUntilTurn, registry.LaunchUntilSettled}, registry.LaunchStopSettled, time.Now())
 	settled, err := d.changeWork(func(r *registry.Registry) (bool, error) { return r.SettleWork(sessionID, reason, time.Now()) })
+	d.launchStart.Unlock()
 	if err != nil {
 		d.log.Printf("settle worktree of %s: %s", d.resolveDisplay(sessionID), err)
 		return

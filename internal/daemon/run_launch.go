@@ -160,8 +160,18 @@ func (d *Daemon) startLaunch(ctx context.Context, caller *mcpCaller, request run
 		outputs = append(outputs, filepath.Clean(output))
 	}
 
+	var composePlan *plannedCompose
+	if compose {
+		if composePlan, err = readComposePlan(ctx, caller.session.ID, name, cwd, request.Compose, env); err != nil {
+			return runReply{}, err
+		}
+	}
+
 	d.launchStart.Lock()
 	defer d.launchStart.Unlock()
+	if err := d.launchRefusedAt(caller.session.ID, cwd); err != nil {
+		return runReply{}, err
+	}
 	existing, err := d.Registry.SessionLaunches(caller.session.ID)
 	if err != nil {
 		return runReply{}, err
@@ -193,8 +203,14 @@ func (d *Daemon) startLaunch(ctx context.Context, caller *mcpCaller, request run
 	if err != nil {
 		return runReply{}, err
 	}
-	record := registry.Launch{ID: id, SessionID: caller.session.ID, Name: name, Cwd: cwd, State: registry.LaunchRunning, Lifetime: until, OutputDirs: outputs, LogPath: filepath.Join(dir, id+".log"), StartedAt: time.Now()}
-	if work, found, err := d.Registry.WorkForSession(caller.session.ID); err == nil && found && work.State != registry.WorkSettled && underRoot(cwd, []string{work.WorktreePath}) {
+	marker, err := launch.NewMarker()
+	if err != nil {
+		return runReply{}, err
+	}
+	record := registry.Launch{ID: id, SessionID: caller.session.ID, Name: name, Cwd: cwd, State: registry.LaunchRunning, Lifetime: until, Marker: marker, OutputDirs: outputs, LogPath: filepath.Join(dir, id+".log"), StartedAt: time.Now()}
+	if work, found, err := d.Registry.WorkContaining(cwd); err != nil {
+		return runReply{}, err
+	} else if found {
 		record.WorktreePath = work.WorktreePath
 	}
 	held, err := d.Registry.HeldLaunchPorts()
@@ -204,7 +220,7 @@ func (d *Daemon) startLaunch(ctx context.Context, caller *mcpCaller, request run
 	shown := map[string]string{}
 	if compose {
 		record.Kind = registry.LaunchCompose
-		if err := d.planCompose(ctx, &record, request.Compose, env, held, dir); err != nil {
+		if err := composePlan.finish(&record, held, dir); err != nil {
 			return runReply{}, err
 		}
 		if len(record.Ports) > 0 {
@@ -233,7 +249,7 @@ func (d *Daemon) startLaunch(ctx context.Context, caller *mcpCaller, request run
 	if _, err := d.changeWork(func(r *registry.Registry) (bool, error) { return true, r.BeginLaunch(record) }); err != nil {
 		return runReply{}, err
 	}
-	started, err := launch.Start(launch.Spec{ID: id, Argv: record.Argv, Cwd: cwd, Env: env, LogPath: record.LogPath})
+	started, err := launch.Start(launch.Spec{Marker: marker, Argv: record.Argv, Cwd: cwd, Env: env, LogPath: record.LogPath})
 	if err != nil {
 		_, _ = d.changeWork(func(r *registry.Registry) (bool, error) {
 			return r.EndLaunch(id, registry.LaunchExited, "did not start: "+err.Error(), time.Now())
@@ -252,28 +268,66 @@ func (d *Daemon) startLaunch(ctx context.Context, caller *mcpCaller, request run
 	return runReply{Launch: &view, Env: shown}, nil
 }
 
-func (d *Daemon) planCompose(ctx context.Context, record *registry.Launch, args, env []string, held map[int]bool, dir string) error {
+// launchRefusedAt runs under launchStart, which settling and cleanup also
+// take to mark what they stop, so a launch either starts before they look
+// and is stopped with the rest, or sees the work already settled here.
+func (d *Daemon) launchRefusedAt(sessionID, cwd string) error {
+	archived, err := d.Registry.SessionArchived(sessionID)
+	if err != nil {
+		return err
+	}
+	if archived {
+		return refuse("invalid", "this session is archived; nothing it launches would be stopped.")
+	}
+	work, found, err := d.Registry.WorkContaining(cwd)
+	if err != nil {
+		return err
+	}
+	if found && work.State == registry.WorkSettled {
+		return refuse("invalid", "the worktree "+work.WorktreePath+" has settled and is being cleaned up; launch from a folder outside it.")
+	}
+	return nil
+}
+
+type plannedCompose struct {
+	compose launch.Compose
+	plan    launch.Plan
+	project string
+	docker  string
+}
+
+// readComposePlan asks compose for the project before any lock is taken,
+// since compose can take a while.
+func readComposePlan(ctx context.Context, sessionID, name, cwd string, args, env []string) (*plannedCompose, error) {
 	ctx, cancel := context.WithTimeout(ctx, launchSetupTimout)
 	defer cancel()
-	if err := launch.CheckComposeVersion(ctx, env, record.Cwd); err != nil {
-		return refuse("unavailable", err.Error())
+	if err := launch.CheckComposeVersion(ctx, env, cwd); err != nil {
+		return nil, refuse("unavailable", err.Error())
 	}
-	compose, err := launch.ParseCompose(args, record.Cwd, env)
+	compose, err := launch.ParseCompose(args, cwd, env)
 	if err != nil {
-		return refuse("invalid", err.Error())
+		return nil, refuse("invalid", err.Error())
 	}
-	project := launch.ProjectName(record.SessionID, record.Name)
-	plan, err := launch.ReadPlan(ctx, env, record.Cwd, compose.Args(project, ""))
+	project := launch.ProjectName(sessionID, name)
+	plan, err := launch.ReadPlan(ctx, env, cwd, compose.Args(project, ""))
 	if err != nil {
-		return refuse("invalid", err.Error())
+		return nil, refuse("invalid", err.Error())
 	}
-	ports, err := launch.AllocatePorts(held, len(plan.Published))
+	program, err := launch.LookPath("docker", env, cwd)
+	if err != nil {
+		return nil, refuse("unavailable", err.Error())
+	}
+	return &plannedCompose{compose: compose, plan: plan, project: project, docker: program}, nil
+}
+
+func (p *plannedCompose) finish(record *registry.Launch, held map[int]bool, dir string) error {
+	ports, err := launch.AllocatePorts(held, len(p.plan.Published))
 	if err != nil {
 		return refuse("unavailable", err.Error())
 	}
 	overridePath := ""
-	if len(ports) > 0 || plan.HasOverride() {
-		override, err := plan.Override(ports)
+	if p.plan.HasOverride() {
+		override, err := p.plan.Override(ports)
 		if err != nil {
 			return err
 		}
@@ -285,16 +339,12 @@ func (d *Daemon) planCompose(ctx context.Context, record *registry.Launch, args,
 			return err
 		}
 	}
-	for index, published := range plan.Published {
+	for index, published := range p.plan.Published {
 		record.Ports = append(record.Ports, registry.LaunchPort{Name: published.Service + "_" + strconv.Itoa(published.Target), Port: ports[index], Service: published.Service, Target: published.Target})
 	}
-	program, err := launch.LookPath("docker", env, record.Cwd)
-	if err != nil {
-		return refuse("unavailable", err.Error())
-	}
-	record.ComposeProject, record.Volumes = project, plan.Volumes
-	record.ComposeArgs = compose.Args(project, overridePath)
-	record.Argv = append(append(append([]string{program, "compose"}, record.ComposeArgs...), "up"), compose.Up...)
+	record.ComposeProject, record.Volumes = p.project, p.plan.Volumes
+	record.ComposeArgs = p.compose.Args(p.project, overridePath)
+	record.Argv = append(append(append([]string{p.docker, "compose"}, record.ComposeArgs...), "up"), p.compose.Up...)
 	return nil
 }
 
@@ -326,7 +376,7 @@ func (d *Daemon) wakeLaunchMonitor() {
 }
 
 func launchGroup(record registry.Launch) launch.Group {
-	return launch.Group{ID: record.ID, PGID: record.PGID, Start: record.ProcessStart}
+	return launch.Group{Marker: record.Marker, PGID: record.PGID, Start: record.ProcessStart}
 }
 
 // runLaunchMonitor ends launches whose processes are gone, including those
@@ -357,24 +407,32 @@ func (d *Daemon) checkLaunches() {
 		d.log.Printf("list running launches: %s", err)
 		return
 	}
+	running = slices.DeleteFunc(running, func(record registry.Launch) bool {
+		return record.Kind == registry.LaunchCompose || record.StopReason != "" || record.PGID == 0 && time.Since(record.StartedAt) < launchMonitorEvery
+	})
+	if len(running) == 0 {
+		return
+	}
+	table, err := launch.Snapshot()
+	if err != nil {
+		d.log.Printf("read processes of launches: %s", err)
+		return
+	}
 	for _, record := range running {
-		if record.Kind == registry.LaunchCompose || record.StopReason != "" || record.PGID == 0 && time.Since(record.StartedAt) < launchMonitorEvery {
-			continue
-		}
-		pids, err := launchGroup(record).PIDs()
-		if err != nil {
-			d.log.Printf("read processes of launch %s: %s", record.ID, err)
-			return
+		processes, _ := launchGroup(record).Processes(table)
+		pids := make(map[int]bool, len(processes))
+		for _, process := range processes {
+			pids[process.PID] = true
 		}
 		if len(pids) == 0 {
 			if _, err := d.changeWork(func(r *registry.Registry) (bool, error) {
-				return r.EndLaunch(record.ID, registry.LaunchExited, "", time.Now())
+				return r.ExitLaunch(record.ID, time.Now())
 			}); err != nil {
 				d.log.Printf("end launch %s: %s", record.ID, err)
 			}
 			continue
 		}
-		ports, err := launch.ListeningPorts(record.ID, pids)
+		ports, err := launch.ListeningPorts(record.Marker, pids)
 		if err != nil {
 			continue
 		}
@@ -417,6 +475,13 @@ func removeLaunchFiles(launches []registry.Launch) {
 // requestLaunchStop marks a session's launches with one of the lifetimes due
 // to stop and wakes the sweep that stops them.
 func (d *Daemon) requestLaunchStop(sessionID string, lifetimes []string, reason string, before time.Time) {
+	d.launchStart.Lock()
+	defer d.launchStart.Unlock()
+	d.markLaunchStop(sessionID, lifetimes, reason, before)
+}
+
+// markLaunchStop is requestLaunchStop for a caller that holds launchStart.
+func (d *Daemon) markLaunchStop(sessionID string, lifetimes []string, reason string, before time.Time) {
 	marked := 0
 	if _, err := d.changeWork(func(r *registry.Registry) (bool, error) {
 		var err error
@@ -512,24 +577,39 @@ func (d *Daemon) stopLaunchByName(ctx context.Context, caller *mcpCaller, name s
 	return runReply{Launch: &view}, nil
 }
 
+// markWorkLaunches marks the worktree's launches due to stop under
+// launchStart. The work has settled by then, so a start that comes after is
+// refused, and one that came before is among them.
+func (d *Daemon) markWorkLaunches(record registry.WorkRecord) ([]registry.Launch, error) {
+	d.launchStart.Lock()
+	defer d.launchStart.Unlock()
+	launches, err := d.Registry.LaunchesOfWork(record.SessionID, record.WorktreePath)
+	if err != nil {
+		return nil, err
+	}
+	for _, launched := range launches {
+		if launched.StopReason == "" {
+			if _, err := d.changeWork(func(r *registry.Registry) (bool, error) {
+				return true, r.AskLaunchStop(launched.ID, registry.LaunchStopSettled)
+			}); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return launches, nil
+}
+
 // stopWorkLaunches stops what was launched for a worktree before it is
 // removed; the details say what could not be stopped.
 func (d *Daemon) stopWorkLaunches(ctx context.Context, record registry.WorkRecord) []string {
-	launches, err := d.Registry.LaunchesOfWork(record.SessionID, record.WorktreePath)
+	launches, err := d.markWorkLaunches(record)
 	if err != nil {
 		return []string{"launches: " + err.Error()}
 	}
 	details := make([]string, len(launches))
 	var wg sync.WaitGroup
 	for index, launched := range launches {
-		wg.Go(func() {
-			if launched.StopReason == "" {
-				_, _ = d.changeWork(func(r *registry.Registry) (bool, error) {
-					return true, r.AskLaunchStop(launched.ID, registry.LaunchStopSettled)
-				})
-			}
-			details[index] = d.stopLaunch(ctx, launched)
-		})
+		wg.Go(func() { details[index] = d.stopLaunch(ctx, launched) })
 	}
 	wg.Wait()
 	return slices.DeleteFunc(details, func(detail string) bool { return detail == "" })

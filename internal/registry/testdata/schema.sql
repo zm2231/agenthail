@@ -1496,6 +1496,7 @@ CREATE TABLE work_launches (
 	pid INTEGER NOT NULL DEFAULT 0,
 	pgid INTEGER NOT NULL DEFAULT 0,
 	process_start TEXT NOT NULL DEFAULT '',
+	marker TEXT NOT NULL DEFAULT '',
 	ports TEXT NOT NULL DEFAULT '',
 	listening TEXT NOT NULL DEFAULT '',
 	compose_project TEXT NOT NULL DEFAULT '',

@@ -28,7 +28,7 @@ The daemon spawns the command with `Setsid`, so it has its own session and proce
 | `PORT`, `AGENTHAIL_PORT_<NAME>` | a free port for this launch |
 | `AGENTHAIL_PORT_<OTHER>` | the ports of the session's other running launches, so a front end finds its API |
 | `AGENTHAIL_SESSION_ID` | the session |
-| `AGENTHAIL_LAUNCH_ID` | the launch, inherited by everything it starts |
+| `AGENTHAIL_LAUNCH_KEY` | the launch's marker: a random secret, inherited by everything it starts, kept in the registry and never shown, so no process the launch did not start carries it |
 | `RUSTC_WRAPPER` | the build-tracking wrapper ([build-tracking.md](build-tracking.md)) |
 
 Ports come from 24000 to 24999, below the ephemeral ports Linux (from 32768) and macOS (from 49152) give outgoing connections. A port is given only when no running or kept launch on this host holds it and nothing listens on it, under one lock, so two worktrees never get the same one. A name is unique among a session's running launches; starting one whose name is taken is refused, and an ended launch of that name is dropped.
@@ -43,13 +43,17 @@ A compose launch stays `running` until a stop runs, even after `docker compose u
 
 ## Stopping
 
-A stop sends SIGTERM to the process group, waits 10 seconds, then sends SIGKILL and waits 3 more. A group is the launch's only while its leader has the recorded start time, or, once the leader has exited, while a member carries the launch's `AGENTHAIL_LAUNCH_ID`; a process group keeps its id while any member lives, so one verified member stands for the group, and a pid reused by another process is never signalled. Processes that left the group (such as a server that daemonizes with `setsid`) and still carry the marker get the same signals. For compose, the stop then runs `docker compose <files> -p <project> down --volumes --remove-orphans`, which removes the project's containers, networks and the volumes it declared; a volume marked `external` is never removed. Containers that a restart policy brought back are found by the project label, and the stop checks that no container or volume with the label is left.
+A launch's processes are read from one snapshot of the process table, with the marker of each of this user's processes: its process group, while the leader has the recorded start time or, once the leader has exited, while a member carries the marker (a group keeps its id while any member lives, so one verified member stands for the group), and every process outside the group that carries the marker, such as a server that daemonized with `setsid`. A pid reused by another process is never signalled. The same set decides whether a launch still runs and what a stop signals, so a launch whose only process daemonized stays `running` until it is stopped.
+
+A stop sends SIGTERM to those processes, waits 10 seconds, then sends SIGKILL and waits 3 more. For compose, the stop then runs `docker compose <files> -p <project> down --volumes --remove-orphans`, which removes the project's containers, networks and the volumes it declared; a volume marked `external` is never removed. Containers that a restart policy brought back are found by the project label, and the stop checks that no container or volume with the label is left.
 
 A stop that leaves anything sets the launch to `kept` with a detail such as `web pid 4121 did not stop` or `db compose project ah-d37a0812-db left volumes ah-d37a0812-db_data`.
 
 ## Lifetimes
 
-`--until settled`, the default, keeps a launch running across turns. `settleWork`, which runs for every way a session's work settles (report, archive, a watched PR merging, `work-clean`), marks the session's launches to stop, even for a session with no worktree. The work cleanup loop stops marked launches first, side by side, then cleans worktrees. `cleanWork` also stops every running or kept launch of the session, or started inside the worktree, right before `git worktree remove`, so a worktree is never removed under a running server. When something is left, the work is kept with `cleanup_reason` `launch` and the details in `kept_paths`, and the work panel's Check again stops them again.
+`--until settled`, the default, keeps a launch running across turns. `settleWork`, which runs for every way a session's work settles (report, archive, a watched PR merging, `work-clean`), marks the session's launches to stop, even for a session with no worktree. The work cleanup loop stops marked launches first, side by side, then cleans worktrees. `cleanWork` also stops every running or kept launch of the session, and of any session whose launch runs in a folder inside the worktree, right before `git worktree remove`, so a worktree is never removed under a running server. When something is left, the work is kept with `cleanup_reason` `launch` and the details in `kept_paths`, and the work panel's Check again stops them again.
+
+Starts, settling and cleanup are ordered by one lock. A start holds it from its checks until its row is written; settling marks the session's launches and settles its worktree under it, and cleanup marks the worktree's launches under it. A start therefore either writes its row before they look, and is stopped with the rest, or finds its folder in settled work, or its session archived, and is refused.
 
 `--until turn` launches are marked to stop when the observer sees the session's turn complete; a launch started up to a second after the completion counts, since Codex states a completion in whole seconds.
 
@@ -57,7 +61,7 @@ A stop that leaves anything sets the launch to `kept` with a detail such as `web
 
 ## Restarts
 
-Launches run in their own session, so a daemon stop, restart or update does not end them: the macOS service sets `AbandonProcessGroup`, Homebrew's plist kills only the daemon's own process group, and the systemd unit uses `KillMode=process`. A restarted daemon reads each running launch again by its leader's start time or marker: one still running stays `running`, one that is gone becomes `exited`. Only a launch this daemon started has its exit code, from `wait`.
+Launches run in their own session, so a daemon stop, restart or update does not end them: the macOS service sets `AbandonProcessGroup`, Homebrew's plist kills only the daemon's own process group, and the systemd unit uses `KillMode=process`. A restarted daemon reads each running launch again by its leader's start time and its marker: one still running stays `running`, one that is gone becomes `exited`. Only a launch this daemon started has its exit code, from `wait`.
 
 Ended launches and their logs are dropped after 7 days.
 
@@ -67,10 +71,11 @@ Ended launches and their logs are dropped after 7 days.
 
 | Column | Meaning |
 |---|---|
-| `session_id`, `worktree_path` | who started it, and the active worktree it was started inside, if any |
+| `session_id`, `worktree_path` | who started it, and the worktree its folder is inside, if any |
 | `name`, `kind` | `process` or `compose` |
 | `argv`, `cwd`, `lifetime` | what runs where; `turn` or `settled` |
 | `pid`, `pgid`, `process_start` | the leader and its start time, which guards against a reused pid |
+| `marker` | the secret its processes carry; never shown |
 | `ports`, `listening` | ports given (`[{name, port, service, target}]`) and ports seen listening |
 | `compose_project`, `compose_args`, `volumes` | the project, the arguments that name it for `down`, and the volumes `down` removes |
 | `output_dirs` | folders a build writes |

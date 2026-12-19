@@ -46,14 +46,14 @@ func bindable(port int) bool {
 
 // ListeningPorts are the TCP ports the given processes, or processes carrying
 // the launch's marker, listen on.
-func ListeningPorts(id string, pids map[int]bool) ([]int, error) {
+func ListeningPorts(marker string, pids map[int]bool) ([]int, error) {
 	found, err := listeners.Scan([]string{MarkerVariable})
 	if err != nil {
 		return nil, err
 	}
 	var ports []int
 	for _, listener := range found {
-		if listener.PID == 0 || !pids[listener.PID] && listener.Env[MarkerVariable] != id {
+		if listener.PID == 0 || !pids[listener.PID] && (marker == "" || listener.Env[MarkerVariable] != marker) {
 			continue
 		}
 		if !slices.Contains(ports, listener.Port) {
