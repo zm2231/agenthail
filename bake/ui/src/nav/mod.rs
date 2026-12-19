@@ -78,6 +78,14 @@ impl Route {
             *id = to.to_string();
         }
     }
+
+    fn move_ledger(&mut self, from: &str, to: &str) {
+        if let Route::Work { key } = self
+            && key.ledger == from
+        {
+            *key = WorkKey::new(to, &key.id);
+        }
+    }
 }
 
 /// A session panel tab a link can open with its chat.
@@ -94,6 +102,14 @@ pub enum Want {
 }
 
 impl Want {
+    fn rekey(&mut self, from: &str, to: &str) {
+        if let Want::Session { reference, .. } = self
+            && reference == from
+        {
+            *reference = to.to_string();
+        }
+    }
+
     /// The route a `Gone` page names when the want can't be met.
     pub fn route(&self) -> Route {
         match self {
@@ -168,17 +184,44 @@ impl State {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Nav {
     tabs: Vec<State>,
+    ids: Vec<TabId>,
+    next_id: TabId,
     active: usize,
     seq: Seq,
 }
 
+pub type TabId = u64;
+
 impl Nav {
     pub fn new(route: Route) -> Nav {
-        Nav { tabs: vec![State::showing(route)], active: 0, seq: Seq::new() }
+        Nav::restore(vec![route], 0)
+    }
+
+    pub fn restore(routes: Vec<Route>, active: usize) -> Nav {
+        let mut routes = routes;
+        if routes.is_empty() {
+            routes.push(Route::Home);
+        }
+        let n = routes.len() as TabId;
+        Nav { active: active.min(routes.len() - 1), tabs: routes.into_iter().map(State::showing).collect(), ids: (0..n).collect(), next_id: n, seq: Seq::new() }
     }
 
     pub fn tabs(&self) -> &[State] {
         &self.tabs
+    }
+
+    pub fn ids(&self) -> &[TabId] {
+        &self.ids
+    }
+
+    pub fn index_of(&self, id: TabId) -> Option<usize> {
+        self.ids.iter().position(|x| *x == id)
+    }
+
+    fn push_id(&mut self) -> TabId {
+        let id = self.next_id;
+        self.next_id += 1;
+        id
     }
 
     pub fn active(&self) -> usize {
@@ -197,16 +240,21 @@ impl Nav {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     Go(Route),
+    /// The active tab moves on without remembering where it was, as when a form turns into what it made.
+    Replace(Route),
     /// A project's row in the sidebar or the phone's project list.
     ProjectRow(ProjectKey),
     Back,
     Forward,
     NewTab(Route),
+    /// A tab beside the active one that opens without taking focus.
+    OpenBehind(Route),
     CloseTab(usize),
     ActivateTab(usize),
     MoveTab(usize, usize),
     Link { link: Link, now: f64 },
     Rekeyed { from: SessionRef, to: SessionRef },
+    LedgerMoved { from: String, to: String },
     /// The catalog `Facts` changed: links may resolve and routes may vanish or come back.
     Catalog,
     Due { attempt: Attempt, now: f64 },

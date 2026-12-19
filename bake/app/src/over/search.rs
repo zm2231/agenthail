@@ -11,7 +11,7 @@ use feed::wake::Sender;
 use rune::{El, KeyEvent, Tx};
 
 use agenthail_ui::wake::channel;
-use crate::{App, Screen};
+use crate::App;
 
 pub(super) const SETTLE: Duration = Duration::from_millis(250);
 pub const AGAIN: Duration = Duration::from_millis(500);
@@ -58,7 +58,7 @@ pub fn patch_pinned(s: &mut App, id: &str, patch: &feed::menu::Patch) {
 pub fn open_pinned(s: &mut App, row: Session) {
     let id = row.id.clone();
     s.ov.search.pins.pin(row);
-    crate::over::open_session(s, &id);
+    crate::over::nav::go(s, agenthail_ui::nav::Route::session(&id));
 }
 
 pub fn pin_read(s: &mut App, row: Session) {
@@ -68,7 +68,7 @@ pub fn pin_read(s: &mut App, row: Session) {
 pub fn open_read(s: &mut App, row: Session) {
     let id = row.id.clone();
     pin_read(s, row);
-    crate::over::open_session(s, &id);
+    crate::over::nav::go(s, agenthail_ui::nav::Route::session(&id));
 }
 
 pub fn activity_open(s: &App) -> bool {
@@ -288,7 +288,7 @@ pub fn drain(s: &mut App) -> bool {
 }
 
 pub fn selected(s: &App) -> Option<String> {
-    (s.screen == Screen::Session).then(|| s.selected.clone()).flatten()
+    (s.selected().is_some()).then(|| s.selected().map(str::to_string)).flatten()
 }
 
 pub fn selected_title(s: &App, id: &str) -> String {
@@ -340,6 +340,6 @@ fn refresh(s: &mut App) {
             crate::ui::queue::fetch(s, &id);
             crate::ui::role::refresh(s, &id);
         }
-        None => crate::over::arrive(s),
+        None => crate::over::nav::refresh(s),
     }
 }

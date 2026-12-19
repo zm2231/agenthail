@@ -10,7 +10,6 @@ use rune_kit::diff::{DiffState, DiffView, parse};
 use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit, Spinner};
 
 use crate::App;
-use crate::over::open_session;
 use crate::over::ui::{BODY, META, strong, weak};
 use agenthail_ui::wake::channel;
 
@@ -222,7 +221,7 @@ fn settle(s: &mut App, done: Done) {
                     s.ov.ext.sheets.building = None;
                     crate::over::extensions::relist(s, &host);
                     if let Some(id) = started.session_id() {
-                        open_session(s, &id);
+                        crate::over::nav::go(s, agenthail_ui::nav::Route::session(&id));
                         if let Some(failure) = &started.failure {
                             s.ov.notice = Some(format!("The builder session was made, but it may not have started: {failure}"));
                         } else if started.unconfirmed() {
@@ -290,7 +289,7 @@ fn change_row(s: &App, h: &History, change: &Change, k: &Kit) -> El {
     if let Some((_, _, shown)) = h.patch.as_ref().filter(|_| open) {
         card = card.child(match shown {
             None => row().gap(6.0).items_center().child(Spinner::new().size(k.text_size(11.0)).build(k)).child(text("Reading the patch…".to_string()).font(k.text(META)).color(weak(k))),
-            Some(Err(error)) => text(error.clone()).font(k.text(META)).color(agenthail_ui::theme::failed()).wrap().w_full(),
+            Some(Err(error)) => text(error.clone()).font(k.text(META)).color(agenthail_ui::theme::fail()).wrap().w_full(),
             Some(Ok(truncated)) => {
                 let mut patch = col().w_full().gap(4.0);
                 if s.ov.ext.sheets.diff.files().is_empty() {
@@ -312,11 +311,11 @@ fn history_dialog(s: &App, h: &History, layer: &mut Vec<El>, k: &Kit) {
     let note = if h.host.is_local() { "Changes are kept as they are made. Undo any change here.".to_string() } else { format!("Changes on {}. Undo any change here.", h.host.name) };
     let mut body = col().w_full().gap(8.0).px(16.0).pb(16.0);
     if let Some(failure) = &h.failure {
-        body = body.child(text(failure.clone()).font(k.text(META)).color(agenthail_ui::theme::failed()).wrap().w_full());
+        body = body.child(text(failure.clone()).font(k.text(META)).color(agenthail_ui::theme::fail()).wrap().w_full());
     }
     body = body.child(match &h.changes {
         None => row().w_full().h(120.0).items_center().justify_center().child(Spinner::new().size(k.text_size(14.0)).build(k)),
-        Some(Err(error)) => text(error.clone()).font(k.text(META)).color(agenthail_ui::theme::failed()).wrap().w_full(),
+        Some(Err(error)) => text(error.clone()).font(k.text(META)).color(agenthail_ui::theme::fail()).wrap().w_full(),
         Some(Ok(changes)) if changes.is_empty() => text("No changes recorded yet.".to_string()).font(k.text(BODY)).color(weak(k)),
         Some(Ok(changes)) => col().key("ext-history-list").w_full().max_h(460.0).scroll(ScrollSpec { stick_bottom: false }).children(changes.iter().map(|c| change_row(s, h, c, k))),
     });
@@ -333,7 +332,7 @@ fn build_dialog(b: &Building, layer: &mut Vec<El>, k: &Kit) {
         .px(10.0)
         .py(7.0)
         .radius(8.0)
-        .fill(agenthail_ui::theme::wash())
+        .fill(agenthail_ui::theme::hover())
         .border(1.0, agenthail_ui::theme::line())
         .color(strong(k))
         .placeholder("A board of open work across my projects".to_string(), weak(k))
@@ -343,7 +342,7 @@ fn build_dialog(b: &Building, layer: &mut Vec<El>, k: &Kit) {
         });
     let mut body = col().w_full().gap(10.0).px(16.0).pb(16.0).child(input);
     if let Some(failure) = &b.failure {
-        body = body.child(text(failure.clone()).font(k.text(META)).color(agenthail_ui::theme::failed()).wrap().w_full());
+        body = body.child(text(failure.clone()).font(k.text(META)).color(agenthail_ui::theme::fail()).wrap().w_full());
     }
     let empty = b.text.text.trim().is_empty();
     let buttons = row()

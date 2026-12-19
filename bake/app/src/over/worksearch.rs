@@ -7,8 +7,7 @@ use feed::derive::world::{Work, WorkKey, World};
 use feed::wake::Sender;
 use feed::worksearch::{Search, work_query};
 
-use crate::over::go;
-use crate::{App, Screen};
+use crate::App;
 use agenthail_ui::wake::channel;
 
 pub const SETTLE: Duration = Duration::from_millis(200);
@@ -353,7 +352,7 @@ pub fn read_back(s: &mut App, key: &WorkKey) {
 
 pub fn open(s: &mut App, key: &WorkKey) {
     let key = s.ov.worksearch.retired.get(&key.ledger).map_or_else(|| key.clone(), |now| WorkKey::new(now, &key.id));
-    go(s, Screen::Work(key));
+    crate::over::nav::go(s, agenthail_ui::nav::Route::Work { key: key });
 }
 
 pub fn reread(s: &mut App, key: &WorkKey) {
@@ -364,7 +363,7 @@ pub fn reread(s: &mut App, key: &WorkKey) {
 
 pub fn ledger_changed(s: &mut App, ledger: Option<&str>) {
     requery(s);
-    let Screen::Work(key) = s.screen.clone() else { return };
+    let Some(agenthail_ui::nav::Route::Work { key }) = s.route().cloned() else { return };
     if ledger.is_none_or(|l| l == key.ledger) {
         reread(s, &key);
     }
@@ -376,7 +375,6 @@ pub fn follow(s: &mut App, before: &HashMap<String, HashSet<String>>) {
         return;
     }
     requery(s);
-    let rekey = |key: &WorkKey| moved.get(&key.ledger).map(|now| WorkKey::new(now, &key.id));
     let st = &mut s.ov.worksearch;
     let held: Vec<WorkKey> = st.found.keys().chain(st.opening.keys()).chain(st.reads.keys()).chain(st.retries.keys()).filter(|k| moved.contains_key(&k.ledger)).cloned().collect();
     for old in held {
@@ -391,17 +389,8 @@ pub fn follow(s: &mut App, before: &HashMap<String, HashSet<String>>) {
         search.rekey(&moved);
     }
     feed::worksearch::retire(&mut st.retired, &moved);
-    s.ov.history.map(|place| match place {
-        crate::over::nav::Place::Work(key) => rekey(key).map(crate::over::nav::Place::Work),
-        _ => None,
-    });
     s.ov.world_changed();
-    if let Screen::Work(key) = &s.screen
-        && let Some(now) = rekey(key)
-    {
-        s.screen = Screen::Work(now.clone());
-        reread(s, &now);
-    }
+    crate::over::nav::ledgers_moved(s, &moved);
 }
 
 pub fn note(s: &App, key: &WorkKey) -> Option<String> {

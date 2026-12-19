@@ -79,7 +79,7 @@ fn a_codex_message_is_normal_or_fast_and_a_fast_one_carries_the_tier() {
     a.client = Some(client);
     a.fixtures = None;
     let mut rt = runtime(a, (1440.0, 900.0));
-    rt.update(|s, _| crate::over::open_session(s, "c"));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("c")));
     rt.frame(DT);
     rt.frame(DT);
     assert_eq!(speed(&rt).as_deref(), Some("Speed, Normal"));
@@ -99,7 +99,7 @@ fn a_codex_message_is_normal_or_fast_and_a_fast_one_carries_the_tier() {
     let back = sent(&mut rt, &heard, "fourth");
     assert_eq!(back.get("serviceTier"), None, "{back}");
 
-    rt.update(|s, _| crate::over::open_session(s, "a"));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("a")));
     rt.frame(DT);
     rt.frame(DT);
     assert_eq!(speed(&rt), None, "a Claude session has no speed chip");
@@ -134,7 +134,7 @@ fn an_older_flex_message_replays_as_sent_but_a_new_send_of_it_is_normal() {
     a.client = Some(client);
     a.fixtures = None;
     let mut rt = runtime(a, (1440.0, 900.0));
-    rt.update(|s, _| crate::over::open_session(s, "c"));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("c")));
     rt.frame(DT);
     let saved = |key: &str, maybe_delivered: bool| {
         let mut row = json!({"session": "c", "text": format!("saved {key}"), "key": key, "maybeDelivered": maybe_delivered, "serviceTier": "flex", "outputSchema": {"type": "object"}});

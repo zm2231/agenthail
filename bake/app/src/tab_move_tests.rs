@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use feed::tabs::NEW_SESSION;
+use agenthail_ui::nav::{Event, Route};
 use feed::watch::Removal;
 
 use super::*;
@@ -27,17 +27,18 @@ fn removed() -> Bg {
 fn opened(dir: &Dir) -> Runtime<App> {
     let mut rt = unframed(app(sessions(&["a", "b", "c"]), dir));
     rt.update(|s, _| {
-        for id in ["a", "b", "c"] {
-            crate::over::open_session(s, id);
+        crate::over::nav::go(s, Route::session("a"));
+        for id in ["b", "c"] {
+            crate::over::nav::send(s, Event::NewTab(Route::session(id)));
         }
-        s.tabs.capacity = 3;
-        crate::ui::new_session::show(s);
+        s.tabs.capacity = Some(3);
+        crate::over::nav::send(s, Event::NewTab(Route::NewSession { project: None }));
     });
     rt
 }
 
-fn strip(rt: &Runtime<App>) -> (Vec<String>, Option<String>) {
-    (rt.state.tabs.tabs.tabs().iter().map(|t| t.id.clone()).collect(), rt.state.tabs.closed.as_ref().map(|(id, _, _)| id.clone()))
+fn strip(rt: &Runtime<App>) -> (Vec<Route>, Option<Route>) {
+    (rt.state.nav.tabs().iter().filter_map(|t| t.route().cloned()).collect(), rt.state.tabs.closed.as_ref().map(|(r, _, _)| r.clone()))
 }
 
 fn deliver(rt: &mut Runtime<App>, steps: Vec<Bg>) {
@@ -47,13 +48,13 @@ fn deliver(rt: &mut Runtime<App>, steps: Vec<Bg>) {
     }
 }
 
-fn followed() -> (Vec<String>, Option<String>) {
-    (vec!["b".into(), "c2".into(), NEW_SESSION.into()], Some("a2".into()))
+fn form() -> Route {
+    Route::NewSession { project: None }
 }
 
 #[test]
-fn a_moved_sessions_tab_reopen_note_and_waiting_tab_follow_it_whichever_arrives_first() {
-    if !isolated("tab_move::a_moved_sessions_tab_reopen_note_and_waiting_tab_follow_it_whichever_arrives_first") {
+fn a_moved_sessions_tab_and_reopen_note_follow_it_whichever_arrives_first() {
+    if !isolated("tab_move::a_moved_sessions_tab_and_reopen_note_follow_it_whichever_arrives_first") {
         return;
     }
     let orders: [(&str, Vec<Bg>); 4] = [
@@ -65,60 +66,15 @@ fn a_moved_sessions_tab_reopen_note_and_waiting_tab_follow_it_whichever_arrives_
     for (order, steps) in orders {
         let dir = Dir::new("tab-move");
         let mut rt = opened(&dir);
-        assert_eq!(strip(&rt), (vec!["b".into(), "c".into(), NEW_SESSION.into()], Some("a".into())), "New Session made room by closing a");
+        assert_eq!(strip(&rt), (vec![Route::session("b"), Route::session("c"), form()], Some(Route::session("a"))), "New Session made room by closing a");
         for (i, step) in steps.into_iter().enumerate() {
             send(&rt, step);
             rt.frame(DT);
-            assert_eq!(strip(&rt), followed(), "{order}, after step {}", i + 1);
+            assert_eq!(strip(&rt), (vec![Route::session("b"), Route::session("c2"), form()], Some(Route::session("a2"))), "{order}, after step {}", i + 1);
         }
-        rt.update(|s, _| crate::ui::tabs::close(s, NEW_SESSION));
-        assert_eq!(strip(&rt).0, ["a2", "b", "c2"], "{order}: the tab New Session made room for comes back under its new id");
+        rt.update(|s, _| crate::ui::tabs::reopen(s));
+        assert_eq!(rt.state.route(), Some(&Route::session("a2")), "{order}: Reopen opens the session under its new id");
     }
-}
-
-#[test]
-fn a_moved_session_missing_from_the_full_list_closes_its_tab() {
-    if !isolated("tab_move::a_moved_session_missing_from_the_full_list_closes_its_tab") {
-        return;
-    }
-    let dir = Dir::new("tab-move-gone");
-    let mut rt = opened(&dir);
-    deliver(&mut rt, vec![removed(), snapshot(2, sessions(&["b"]), Some(&["a", "c"]))]);
-    assert_eq!(strip(&rt), followed(), "kept while the new id isn't listed yet");
-    deliver(&mut rt, vec![rekey(), snapshot(3, sessions(&["a", "b", "c"]), None)]);
-    assert_eq!(strip(&rt), followed(), "a list from before the move, still listing the old ids, doesn't settle it");
-    deliver(&mut rt, vec![Bg::SendSettings(String::new(), HashMap::new(), Vec::new()), snapshot(4, sessions(&["b"]), None)]);
-    assert_eq!(strip(&rt), followed(), "a full list that doesn't know the move doesn't settle it");
-    rt.update(|s, _| crate::over::search::pin_read(s, sessions(&["a"]).remove(0)));
-    assert!(crate::session(&rt.state, "a").is_some(), "the old row is still known from a pin");
-    deliver(&mut rt, vec![rekey(), Bg::Snapshot(at(4), EPOCH.into(), 5, sessions(&["b"]), None)]);
-    assert_eq!(strip(&rt), (vec!["b".into(), NEW_SESSION.into()], None), "the same list again, now knowing the move, closes the tab and the note");
-    rt.update(|s, _| crate::ui::tabs::close(s, NEW_SESSION));
-    assert_eq!(strip(&rt).0, ["b"]);
-}
-
-#[test]
-fn a_just_started_tab_and_an_archived_notice_follow_a_move() {
-    if !isolated("tab_move::a_just_started_tab_and_an_archived_notice_follow_a_move") {
-        return;
-    }
-    let dir = Dir::new("tab-move-started");
-    let mut rt = unframed(app(sessions(&["a", "b"]), &dir));
-    rt.update(|s, _| {
-        crate::over::open_session(s, "b");
-        crate::over::open_session(s, "a");
-        crate::ui::tabs::add(s, "n");
-    });
-    let mut archived = sessions(&["a", "b"]);
-    archived[1].archived = true;
-    deliver(&mut rt, vec![snapshot(2, archived, None)]);
-    assert_eq!(rt.state.tabs.archived.as_ref().map(|a| a.id.as_str()), Some("b"));
-    let moved = HashMap::from([("n".to_string(), "n2".to_string()), ("b".to_string(), "b2".to_string())]);
-    let mut listed = sessions(&["a", "b2"]);
-    listed[1].archived = true;
-    deliver(&mut rt, vec![Bg::SendSettings(String::new(), moved.clone(), Vec::new()), snapshot(3, listed.clone(), Some(&["b2"])), Bg::SendSettings(String::new(), moved, Vec::new()), snapshot(4, listed, None)]);
-    assert_eq!(strip(&rt).0, ["a", "n2"], "a just-started session not listed yet keeps its tab under its new id");
-    assert_eq!(rt.state.tabs.archived.as_ref().map(|a| a.id.as_str()), Some("b2"), "Reopen on the notice reopens the session under its new id");
 }
 
 #[test]
@@ -133,18 +89,19 @@ fn a_session_moved_away_and_home_keeps_its_tab_whatever_the_tab_count() {
         start.push("a");
         let mut rt = unframed(app(sessions(&start), &dir));
         rt.update(|s, _| {
-            for id in &start {
-                crate::over::open_session(s, id);
+            crate::over::nav::go(s, Route::session(start[0]));
+            for id in &start[1..] {
+                crate::over::nav::send(s, Event::NewTab(Route::session(*id)));
             }
         });
         for (i, (from, to)) in [("a", "hb::a"), ("hb::a", "hc::a"), ("hc::a", "a")].into_iter().enumerate() {
             let mut listed = others.to_vec();
             listed.push(to);
             deliver(&mut rt, vec![hop(from, to), snapshot(i as u64 + 2, sessions(&listed), None)]);
-            let mut want: Vec<String> = others.iter().map(|x| x.to_string()).collect();
-            want.push(to.into());
+            let mut want: Vec<Route> = others.iter().map(|x| Route::session(*x)).collect();
+            want.push(Route::session(to));
             assert_eq!(strip(&rt).0, want, "{} other tabs, after the move to {to}", others.len());
-            assert_eq!(rt.state.selected.as_deref(), Some(to), "{} other tabs: the screen is on {to}", others.len());
+            assert_eq!(rt.state.selected(), Some(to), "{} other tabs: the screen is on {to}", others.len());
         }
         assert_eq!(feed::composer::current(&rt.state.rekeyed, "hb::a"), "a", "{:?}", rt.state.rekeyed);
     }
@@ -164,7 +121,7 @@ fn earlier() -> Vec<feed::Item> {
 
 fn showing(rt: &mut Runtime<App>, id: &str) {
     rt.update(|s, _| {
-        crate::over::open_session(s, id);
+        crate::over::nav::go(s, agenthail_ui::nav::Route::session(id));
         let mut counter = s.counter;
         let pane = s.panes.get_mut(id).unwrap();
         pane.transcript.prepend(earlier());
@@ -195,7 +152,7 @@ fn a_moved_session_keeps_its_conversation_on_screen_until_the_new_computer_answe
         showing(&mut rt, "a");
         assert!(on_screen(&rt, "HERON-ONE") && rt.find("edit-u1").is_some());
         hop(&mut rt, "a", "hb::a", 2);
-        assert_eq!(rt.state.selected.as_deref(), Some("hb::a"));
+        assert_eq!(rt.state.selected(), Some("hb::a"));
         assert!(on_screen(&rt, "HERON-ONE"), "the conversation stays on screen while the new computer's copy loads");
         assert!(rt.find("edit-u1").is_none(), "a message held from the old computer can't be edited and resent without its images");
         let pane = &rt.state.panes["hb::a"];
@@ -217,7 +174,7 @@ fn a_session_moved_twice_before_either_computer_answers_keeps_its_conversation_a
     showing(&mut rt, "a");
     hop(&mut rt, "a", "hb::a", 2);
     hop(&mut rt, "hb::a", "hc::a", 3);
-    assert_eq!(rt.state.selected.as_deref(), Some("hc::a"));
+    assert_eq!(rt.state.selected(), Some("hc::a"));
     assert!(on_screen(&rt, "HERON-ONE"));
     let pane = &rt.state.panes["hc::a"];
     assert!(pane.held && pane.reload == 2, "held={} reload={}", pane.held, pane.reload);
@@ -261,7 +218,7 @@ fn a_held_work_row_offers_show_all_only_once_the_new_computers_copy_is_in() {
     let dir = Dir::new("tab-move-work");
     let mut rt = runtime(app(sessions(&["a"]), &dir), (1440.0, 900.0));
     rt.update(|s, _| {
-        crate::over::open_session(s, "a");
+        crate::over::nav::go(s, agenthail_ui::nav::Route::session("a"));
         let mut counter = s.counter;
         let pane = s.panes.get_mut("a").unwrap();
         pane.transcript.prepend(worked());
@@ -295,6 +252,6 @@ fn a_move_onto_a_pane_that_already_found_nothing_shows_the_new_computers_copy() 
     });
     showing(&mut rt, "a");
     hop(&mut rt, "a", "hb::a", 2);
-    assert_eq!(rt.state.selected.as_deref(), Some("hb::a"));
+    assert_eq!(rt.state.selected(), Some("hb::a"));
     assert!(!rt.state.panes["hb::a"].held, "a pane that already read its history isn't held, since nothing would release it");
 }

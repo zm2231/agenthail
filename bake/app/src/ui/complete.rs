@@ -6,7 +6,7 @@ use feed::composer::GoalWait;
 use feed::complete::{self, Can, Found, History, Input, Item, Prompt, RuntimeCommands, SessionFiles, Slash, Token, Trigger};
 use rune::{Color, El, Key, KeyEvent, TextEdit, Tx, col, row, text, text_input};
 
-use agenthail_ui::theme::{self, BODY, META, META_BOLD, SPRING, accent, failed, faint, muted, wash};
+use agenthail_ui::theme::{self, BODY, META, CAPTION, SPRING, ink, fail, ink3, ink2, hover};
 use crate::{App, Bg, session};
 
 const SHOWN: usize = 8;
@@ -108,7 +108,12 @@ fn spawn(s: &App, job: impl FnOnce(&feed::catalog::Client) -> Done + Send + 'sta
 }
 
 fn can(s: &App, x: &Session) -> Can {
-    Can { stop: crate::can_stop(s, &x.id), steer: crate::busy_now(s, &x.id) && x.capabilities.steer }
+    Can { stop: crate::can_stop(s, &x.id), steer: crate::busy_now(s, &x.id) && x.capabilities.steer, catch_up: led_project(s, &x.id).is_some() }
+}
+
+fn led_project(s: &App, id: &str) -> Option<String> {
+    let current = feed::composer::current(&s.rekeyed, id);
+    s.ov.d.projects.iter().find(|p| p.lead.as_deref().is_some_and(|l| feed::composer::current(&s.rekeyed, l) == current)).map(|p| p.key.clone())
 }
 
 fn models(s: &App, id: &str) -> Option<(Vec<(String, String)>, String)> {
@@ -184,21 +189,21 @@ pub fn menu(s: &App, x: &Session, k: &Kit) -> Option<El> {
             .py(5.0)
             .radius(8.0)
             .motion(SPRING)
-            .hover(agenthail_ui::theme::ink(0.06))
+            .hover(agenthail_ui::theme::tone(0.06))
             .label(format!("{} {}", item.title, item.detail))
             .on_press(move |s: &mut App, _: &mut Tx| accept(s, &picked))
-            .child(text(item.title.clone()).font(k.text(META_BOLD)).color(if on { theme::text() } else { muted() }).truncate().max_w(320.0))
-            .child(text(item.detail.clone()).font(k.text(META)).color(faint()).truncate().grow(1.0).min_w(0.0));
+            .child(text(item.title.clone()).font(k.text(CAPTION)).color(if on { theme::ink() } else { ink2() }).truncate().max_w(320.0))
+            .child(text(item.detail.clone()).font(k.text(META)).color(ink3()).truncate().grow(1.0).min_w(0.0));
         if on {
-            r = r.fill(accent().alpha(0.18));
+            r = r.fill(theme::selected());
         }
         list = list.child(r);
     }
     if items.len() > SHOWN {
-        list = list.child(text(format!("{} of {}", at + 1, items.len())).font(k.text(META)).color(faint()).px(10.0));
+        list = list.child(text(format!("{} of {}", at + 1, items.len())).font(k.text(META)).color(ink3()).px(10.0));
     }
     if let Some(note) = notice {
-        list = list.child(text(note).font(k.text(META)).color(faint()).px(10.0).py(4.0).key("completion-notice"));
+        list = list.child(text(note).font(k.text(META)).color(ink3()).px(10.0).py(4.0).key("completion-notice"));
     }
     Some(list)
 }
@@ -333,7 +338,7 @@ fn accept(s: &mut App, item: &Item) {
 pub fn pump(s: &mut App) -> bool {
     let (busy, confirm, rekeyed) = (&s.menus.busy, &s.menus.confirm, &s.rekeyed);
     s.complete.model_typed.retain(|id, _| busy.iter().any(|(k, w)| *w == "model" && feed::composer::current(rekeyed, k) == id) || confirm.as_ref().is_some_and(|c| c.key == "model" && feed::composer::current(rekeyed, &c.session) == id));
-    if s.screen != crate::Screen::Session
+    if s.selected().is_none()
         && let Some(id) = s.composer_for.clone()
     {
         super::session_menu::ensure_models(s, &id);
@@ -722,13 +727,14 @@ pub fn run(s: &mut App, id: &str, tx: &mut Tx) -> bool {
     let picker = super::session_menu::chips_for(s, id).iter().any(|c| c.key == "model" && c.changeable);
     let pending = match command {
         Slash::Model if busy("model") => Some("The last model change is still on its way.".to_string()),
-        Slash::Model if argument.is_empty() && s.screen != crate::Screen::Session => Some("Type a model after /model, or open the session to pick one.".to_string()),
+        Slash::Model if argument.is_empty() && s.selected().is_none() => Some("Type a model after /model, or open the session to pick one.".to_string()),
         Slash::Model if argument.is_empty() && !picker => Some(models_note(s, id)),
         Slash::Model => None,
         Slash::Compact => busy("compact").then(|| "Compacting is already on its way.".to_string()),
         Slash::Stop => s.stopping.contains(id).then(|| "Stopping is already on its way.".to_string()),
         Slash::Name => (s.menus.rename_saving || super::session_menu::changing(s, id)).then(|| "Another change to this session is still on its way.".to_string()),
         Slash::Steer | Slash::Goal => None,
+        Slash::Catchup => led_project(s, id).filter(|p| s.ov.inbox.briefs.get(p).is_some_and(|b| b.asking)).map(|_| "A catch-up is already on its way.".to_string()),
     };
     if let Some(wait) = pending {
         crate::note(s, id, wait);
@@ -743,6 +749,11 @@ pub fn run(s: &mut App, id: &str, tx: &mut Tx) -> bool {
         Slash::Steer => crate::steer_text(s, id, typed_argument, tx),
         Slash::Model => pick_model(s, id, &argument),
         Slash::Goal => {}
+        Slash::Catchup => {
+            if let Some(project) = led_project(s, id) {
+                crate::over::inbox::ask_brief(s, &project);
+            }
+        }
     }
     true
 }
@@ -873,7 +884,7 @@ fn ready(s: &mut App, id: &str, row: Option<Session>) {
             crate::over::search::pin_read(s, row);
             super::window::show(s, id);
         }
-        None if main => crate::over::open_session(s, id),
+        None if main => crate::over::nav::go(s, agenthail_ui::nav::Route::session(id)),
         None => {
             super::window::show(s, id);
         }
@@ -1052,8 +1063,8 @@ pub fn search(s: &App, x: &Session, k: &Kit) -> Option<El> {
         .label("Search what you sent")
         .grow(1.0)
         .shrink()
-        .color(theme::text())
-        .placeholder("Search what you sent".to_string(), faint())
+        .color(theme::ink())
+        .placeholder("Search what you sent".to_string(), ink3())
         .on_edit(|s: &mut App| &mut s.complete.search.as_mut().expect("search open").query)
         .on_input_key(search_key);
     let scope = |label: &'static str, all: bool| {
@@ -1063,22 +1074,22 @@ pub fn search(s: &App, x: &Session, k: &Kit) -> Option<El> {
             .px(8.0)
             .py(3.0)
             .radius(7.0)
-            .fill(if on { wash() } else { Color::TRANSPARENT })
-            .hover(agenthail_ui::theme::ink(0.06))
+            .fill(if on { hover() } else { Color::TRANSPARENT })
+            .hover(agenthail_ui::theme::tone(0.06))
             .on_press(move |s: &mut App| {
                 if let Some(q) = s.complete.search.as_mut() {
                     q.all = all;
                     q.query.focused = true;
                 }
             })
-            .child(text(label).font(k.text(META_BOLD)).color(if on { theme::text() } else { faint() }))
+            .child(text(label).font(k.text(CAPTION)).color(if on { theme::ink() } else { ink3() }))
     };
-    let head = row().w_full().gap(8.0).items_center().child(input).child(scope("This session", false)).child(scope("All sessions", true)).child(text("esc").font(k.text(META)).color(faint()));
+    let head = row().w_full().gap(8.0).items_center().child(input).child(scope("This session", false)).child(scope("All sessions", true)).child(text("esc").font(k.text(META)).color(ink3()));
     let mut list = col().key("prompt-results").w_full().gap(1.0);
     let forks = !search.all && complete::can_fork(x);
     match search.current() {
-        None => list = list.child(text("Searching…").font(k.text(META)).color(faint()).px(10.0).py(4.0)),
-        Some(Err(error)) => list = list.child(text(format!("Couldn't search what you sent: {error}")).font(k.text(META)).color(failed()).px(10.0).py(4.0)),
+        None => list = list.child(text("Searching…").font(k.text(META)).color(ink3()).px(10.0).py(4.0)),
+        Some(Err(error)) => list = list.child(text(format!("Couldn't search what you sent: {error}")).font(k.text(META)).color(fail()).px(10.0).py(4.0)),
         Some(Ok(found)) if found.is_empty() => {
             let empty = match (search.more, search.query.text.trim().is_empty()) {
                 _ if !search.problems.is_empty() => "Nothing found where the search could look.",
@@ -1086,16 +1097,16 @@ pub fn search(s: &App, x: &Session, k: &Kit) -> Option<El> {
                 (false, true) => "Nothing sent yet.",
                 (false, false) => "No sent prompt matches.",
             };
-            list = list.child(text(empty).font(k.text(META)).color(faint()).px(10.0).py(4.0));
+            list = list.child(text(empty).font(k.text(META)).color(ink3()).px(10.0).py(4.0));
         }
         Some(Ok(found)) => {
             let at = search.ix.min(found.len() - 1);
             for (i, p) in found.iter().enumerate().skip(at.saturating_sub(SHOWN - 1)).take(SHOWN) {
                 let chosen = p.text.clone();
-                let mut body = col().grow(1.0).min_w(0.0).gap(2.0).child(text(p.text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default().to_string()).font(k.text(META)).color(theme::text()).truncate());
+                let mut body = col().grow(1.0).min_w(0.0).gap(2.0).child(text(p.text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default().to_string()).font(k.text(META)).color(theme::ink()).truncate());
                 if search.all {
                     let title = session(s, &p.session_id).map(|x| x.title()).unwrap_or_else(|| "Another session".into());
-                    body = body.child(text(title).font(k.text(META)).color(faint()).truncate());
+                    body = body.child(text(title).font(k.text(META)).color(ink3()).truncate());
                 }
                 let mut r = row()
                     .key(format!("prompt-{}-{}", p.session_id, p.item_id))
@@ -1105,7 +1116,7 @@ pub fn search(s: &App, x: &Session, k: &Kit) -> Option<El> {
                     .px(10.0)
                     .py(5.0)
                     .radius(8.0)
-                    .hover(agenthail_ui::theme::ink(0.06))
+                    .hover(agenthail_ui::theme::tone(0.06))
                     .on_press(move |s: &mut App| use_prompt(s, &chosen))
                     .child(body);
                 if forks && p.session_id == x.id && complete::forkable(p) {
@@ -1119,25 +1130,25 @@ pub fn search(s: &App, x: &Session, k: &Kit) -> Option<El> {
                     };
                     r = r.child(
                         text(label)
-                            .font(k.text(META_BOLD))
-                            .color(accent())
+                            .font(k.text(CAPTION))
+                            .color(ink())
                             .key(format!("fork-{}", p.item_id))
                             .label("Start a new conversation with everything before this prompt, and this prompt in its composer")
                             .on_press(move |s: &mut App| fork(s, &from, &prompt)),
                     );
                 }
                 if i == at {
-                    r = r.fill(accent().alpha(0.18));
+                    r = r.fill(theme::selected());
                 }
                 list = list.child(r);
             }
         }
     }
     if search.more && search.current().is_some_and(|r| r.as_ref().is_ok_and(|l| !l.is_empty())) {
-        list = list.child(text("Showing the newest matches. Type more to narrow the search.").font(k.text(META)).color(faint()).px(10.0).py(2.0));
+        list = list.child(text("Showing the newest matches. Type more to narrow the search.").font(k.text(META)).color(ink3()).px(10.0).py(2.0));
     }
     for problem in &search.problems {
-        list = list.child(text(problem.clone()).font(k.text(META)).color(failed()).px(10.0).py(2.0));
+        list = list.child(text(problem.clone()).font(k.text(META)).color(fail()).px(10.0).py(2.0));
     }
     Some(col().key("prompt-search-panel").w_full().gap(6.0).px(12.0).pt(10.0).child(head).child(list))
 }

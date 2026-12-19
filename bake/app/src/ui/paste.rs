@@ -3,7 +3,7 @@ use rune::{ClipboardContent, El, Key, KeyEvent, Mark, MarkRange, PillStyle, Text
 use rune_kit::{Button, ButtonVariant, Kit};
 
 use crate::App;
-use agenthail_ui::theme::{self, BODY, META, faint, line, wash};
+use agenthail_ui::theme::{self, BODY, META, ink3, line, hover};
 
 pub struct Editing {
     marker: String,
@@ -88,7 +88,7 @@ pub fn field(input: El) -> El {
         .on_input_paste(|s: &mut App, content, _: &mut Tx| super::attach::paste(s, content) || insert(s, content))
         .on_pill_press(|s: &mut App, id, _, tx: &mut Tx| open(s, id, tx))
         .pill_copy_text(|id| paste::shared().text(id).map(str::to_string))
-        .pill_style(|_| PillStyle::new().bg(wash()).fg(theme::text()).ring(line(), 1.0).radius(5.0))
+        .pill_style(|_| PillStyle::new().bg(hover()).fg(theme::ink()).ring(line(), 1.0).radius(5.0))
 }
 
 fn open(s: &mut App, marker: &str, tx: &mut Tx) -> bool {
@@ -158,12 +158,12 @@ pub fn editor(s: &App, k: &Kit) -> Option<El> {
         .px(10.0)
         .py(8.0)
         .radius(6.0)
-        .fill(wash())
+        .fill(hover())
         .border(1.0, line())
-        .color(theme::text())
+        .color(theme::ink())
         .on_edit(|s: &mut App| &mut s.paste.as_mut().expect("the pasted text is open").edit)
         .on_input_key(key);
-    let done = Button::new("Done").variant(ButtonVariant::Submit).build(k).key("paste-done").on_press(done);
+    let done = Button::new("Done").variant(ButtonVariant::Contrast).build(k).key("paste-done").on_press(done);
     Some(
         col()
             .key("paste-edit")
@@ -171,7 +171,7 @@ pub fn editor(s: &App, k: &Kit) -> Option<El> {
             .gap(8.0)
             .padding(10.0)
             .child(input)
-            .child(row().w_full().items_center().child(text(paste::label(&editing.edit.text)).font(k.text(META)).color(faint())).child(super::spacer()).child(done)),
+            .child(row().w_full().items_center().child(text(paste::label(&editing.edit.text)).font(k.text(META)).color(ink3())).child(super::spacer()).child(done)),
     )
 }
 

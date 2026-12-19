@@ -12,7 +12,8 @@ pub struct Facts {
     pub sessions: HashMap<SessionRef, Option<String>>,
     /// Sessions the daemon reported removed.
     pub removed: HashSet<SessionRef>,
-    pub slots: HashSet<SlotId>,
+    /// Extension slots, once the hosts' extensions have been listed.
+    pub slots: Option<HashSet<SlotId>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -58,7 +59,7 @@ impl Facts {
     }
 
     fn slot_gone(&self, slot: &SlotId) -> Option<GoneWhy> {
-        (self.listed && !self.slots.contains(slot)).then_some(GoneWhy::SlotMissing)
+        self.slots.as_ref().is_some_and(|slots| !slots.contains(slot)).then_some(GoneWhy::SlotMissing)
     }
 
     /// The session a link names, by id or by alias with or without its `@`.

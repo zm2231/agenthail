@@ -1,9 +1,9 @@
+use agenthail_ui::theme::{space, radius};
 use feed::catalog::Session;
 use feed::holders::{self, pins};
 use rune::{El, icon, row, text};
 use rune_kit::{Kit, Menu, MenuItem, Placement};
 
-use agenthail_ui::theme::{META, accent};
 use agenthail_ui::icons;
 
 use crate::App;
@@ -23,16 +23,16 @@ pub fn picker(s: &App, x: &Session, k: &Kit) -> Option<El> {
             .key("holder-picker-trigger")
             .gap(5.0)
             .items_center()
-            .px(8.0)
-            .py(3.0)
-            .radius(7.0)
-            .hover(agenthail_ui::theme::ink(0.08))
+            .px(6.0)
+            .py(space::S2)
+            .radius(radius::CONTROL)
+            .hover(agenthail_ui::theme::hover())
             .role("button")
             .label(said)
             .help(holders::summary(shared))
             .on_press(move |s: &mut App| s.holder_menu = if open { None } else { Some(id.clone()) })
-            .child(icon(&icons::TERMINAL, k.text_size(12.0)).color(accent()))
-            .child(text(words).font(k.text(META)).color(accent())),
+            .child(icon(&icons::TERMINAL, k.text_size(12.0)).color(agenthail_ui::theme::ink3()))
+            .child(text(words).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink2())),
     )
 }
 

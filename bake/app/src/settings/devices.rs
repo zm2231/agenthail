@@ -9,7 +9,7 @@ use time::OffsetDateTime;
 
 use super::parts::{self, line, section};
 use super::{Done, Prefs, Read, Section, busy, saving, write};
-use agenthail_ui::theme::{self, BODY, META, done, failed, muted};
+use agenthail_ui::theme::{self, BODY, META, pass, fail, ink2};
 
 const CHECK_EVERY: Duration = Duration::from_millis(1500);
 const QR_SHOWN: Duration = Duration::from_secs(60);
@@ -385,8 +385,8 @@ fn browser(s: &Prefs, r: &RemoteAccess, k: &Kit) -> El {
         .gap(6.0)
         .grow(1.0)
         .min_w(0.0)
-        .child(text(title).font(k.text(BODY)).color(theme::text()).wrap())
-        .child(text(BROWSER_LINK).font(k.text(META)).color(muted()).wrap())
+        .child(text(title).font(k.text(BODY)).color(theme::ink()).wrap())
+        .child(text(BROWSER_LINK).font(k.text(META)).color(ink2()).wrap())
         .child(row().gap(8.0).items_center().pt(2.0).child(copy).child(show));
     let body = row().w_full().gap(14.0).items_start().px(14.0).py(12.0).children(shown.map(qr)).child(words);
     section("Open in a browser", vec![body], None, k)
@@ -400,10 +400,10 @@ fn pair(s: &Prefs, enabled: bool, k: &Kit) -> El {
             .gap(6.0)
             .grow(1.0)
             .min_w(0.0)
-            .child(text("Waiting for the iPhone").font(k.text(BODY)).color(theme::text()))
-            .child(text(format!("Scan with the iPhone's camera, or with Scan pairing code in Agenthail. {}", p.deadline(OffsetDateTime::now_utc()))).font(k.text(META)).color(muted()).wrap())
-            .child(text(p.endpoint.clone()).font(k.text(META)).color(muted()).wrap())
-            .children(s.dev.unchecked.clone().map(|u| text(u).font(k.text(META)).color(failed()).wrap()))
+            .child(text("Waiting for the iPhone").font(k.text(BODY)).color(theme::ink()))
+            .child(text(format!("Scan with the iPhone's camera, or with Scan pairing code in Agenthail. {}", p.deadline(OffsetDateTime::now_utc()))).font(k.text(META)).color(ink2()).wrap())
+            .child(text(p.endpoint.clone()).font(k.text(META)).color(ink2()).wrap())
+            .children(s.dev.unchecked.clone().map(|u| text(u).font(k.text(META)).color(fail()).wrap()))
             .child(row().pt(2.0).child(cancel));
         rows.push(row().w_full().gap(14.0).items_start().px(14.0).py(12.0).children(pixels.as_ref().map(qr)).child(words));
     } else {
@@ -475,16 +475,16 @@ fn confirm(s: &Prefs, layer: &mut Vec<El>, k: &Kit) {
 }
 
 fn host_row(h: &Host, k: &Kit) -> El {
-    let state = text(h.state_label()).font(k.text(BODY)).color(if h.healthy() { done() } else { failed() });
-    let mut c = col().w_full().gap(2.0).px(14.0).py(10.0).child(row().w_full().gap(16.0).items_center().child(text(h.name.clone()).font(k.text(BODY)).color(theme::text()).grow(1.0)).child(state));
+    let state = text(h.state_label()).font(k.text(BODY)).color(if h.healthy() { pass() } else { fail() });
+    let mut c = col().w_full().gap(2.0).px(14.0).py(10.0).child(row().w_full().gap(16.0).items_center().child(text(h.name.clone()).font(k.text(BODY)).color(theme::ink()).grow(1.0)).child(state));
     if let Some(detail) = h.detail.clone().filter(|d| !d.is_empty()) {
-        c = c.child(text(detail).font(k.text(META)).color(muted()).wrap());
+        c = c.child(text(detail).font(k.text(META)).color(ink2()).wrap());
     }
     if let Some(build) = &h.build {
-        c = c.child(text(build.label()).font(k.text(META)).color(muted()));
+        c = c.child(text(build.label()).font(k.text(META)).color(ink2()));
     }
     if let Some(notice) = h.notice.clone().filter(|n| !n.is_empty()) {
-        c = c.child(text(notice).font(k.text(META)).color(failed()).wrap());
+        c = c.child(text(notice).font(k.text(META)).color(fail()).wrap());
     }
     c
 }

@@ -44,15 +44,16 @@ pub fn held(color: Color, surfaces: &[Color], min: f32) -> Color {
 }
 
 pub fn surfaces(paint: &Paint, floors: &[Color]) -> Vec<Color> {
-    floors.iter().flat_map(|&f| [f, over(paint.card, f), over(paint.card_deep, f), over(paint.raised, f), over(paint.glass_tint, f)]).collect()
+    floors.iter().flat_map(|&f| [f, over(paint.ground, f), over(paint.raised, f), over(paint.float, f)]).collect()
 }
 
 pub fn hold_paint(paint: &mut Paint, roles: &mut Roles, floors: &[Color], body: f32, increased: bool) {
     let on = surfaces(paint, floors);
-    for c in [&mut paint.text, &mut paint.muted, &mut paint.accent, &mut paint.attention, &mut paint.done, &mut paint.failed] {
+    for c in [&mut paint.ink, &mut paint.ink2, &mut paint.you, &mut paint.fail, &mut paint.pass] {
         *c = held(*c, &on, body);
     }
-    paint.faint = held(paint.faint, &on, faint_floor(increased));
+    paint.ink3 = held(paint.ink3, &on, faint_floor(increased));
+    paint.working = held(paint.working, &on, faint_floor(increased));
     *roles = roles.map(|c| held(c, &on, body));
 }
 
@@ -69,6 +70,7 @@ pub fn hold_kit(mut k: Kit, increased: bool, behinds: Backdrops) -> Kit {
         *token = held(*token, &all, body);
     }
     c.text_faint = held(c.text_faint, &all, faint);
+    (c.icon_accent, c.icon_muted, c.icon_faint) = (c.text_accent, c.text_muted, c.text_faint);
     let roles = Roles::of(&k).map(|c| held(c, &all, body));
     k.roles = roles.kit();
     k.c.warning.fg = roles.needs_attention;

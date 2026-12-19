@@ -252,7 +252,7 @@ fn decision_views(s: &App) -> (Lists, Lists) {
             shown.extend(crate::ui::waiting::open_request(s, x));
         }
     }
-    if let crate::Screen::Project(key) = &s.screen {
+    if let Some(agenthail_ui::nav::Route::Project { key, .. }) = s.route() {
         shown.extend(crate::over::crew_asks(s, key).into_iter().flat_map(|d| d.requests.iter()));
     }
     let rest = inbox.iter().filter(|d| !d.requests.iter().any(|r| shown.iter().any(|x| x.id == r.id))).map(|d| d.requests.iter().flat_map(views).collect()).collect();
@@ -484,19 +484,19 @@ fn keep_state(s: &mut App, view: &Key, rev: i64, state: &str) {
 
 pub fn style() -> String {
     let p = agenthail_ui::theme::paint();
-    let charts = [p.accent, p.done, p.attention, p.failed, rune::oklch(0.72, 0.13, 210.0), rune::oklch(0.72, 0.14, 320.0)];
+    let charts = [p.ink2, p.pass, p.you, p.fail, rune::oklch(0.72, 0.13, 210.0), rune::oklch(0.72, 0.14, 320.0)];
     let mut vars = vec![
-        ("--ah-text", p.text.hex()),
-        ("--ah-muted", p.muted.hex()),
-        ("--ah-faint", p.faint.hex()),
-        ("--ah-card", p.card.hex()),
-        ("--ah-raised", p.raised.hex()),
+        ("--ah-text", p.ink.hex()),
+        ("--ah-muted", p.ink2.hex()),
+        ("--ah-faint", p.ink3.hex()),
+        ("--ah-card", p.raised.hex()),
+        ("--ah-raised", p.float.hex()),
         ("--ah-line", p.line.hex()),
-        ("--ah-wash", p.wash.hex()),
-        ("--ah-accent", p.accent.hex()),
-        ("--ah-done", p.done.hex()),
-        ("--ah-failed", p.failed.hex()),
-        ("--ah-attention", p.attention.hex()),
+        ("--ah-wash", p.hover.hex()),
+        ("--ah-accent", p.ink.hex()),
+        ("--ah-done", p.pass.hex()),
+        ("--ah-failed", p.fail.hex()),
+        ("--ah-attention", p.you.hex()),
     ];
     let names = ["--ah-chart-1", "--ah-chart-2", "--ah-chart-3", "--ah-chart-4", "--ah-chart-5", "--ah-chart-6"];
     vars.extend(names.into_iter().zip(charts.map(|c| c.hex())));

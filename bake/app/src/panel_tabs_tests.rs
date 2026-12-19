@@ -70,7 +70,14 @@ fn a_view_shows_in_the_conversation_and_pins_as_a_closable_tab() {
     assert!(says(&rt, "Views · 1"), "the Views tab counts the conversation's views");
     press(&mut rt, "panel-tab-views");
     assert!(says(&rt, "Sales by week"), "Views lists the view by its newest title");
-    press(&mut rt, "view-pin-sales");
+    let pin = rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("/panel/") && e.path.ends_with("/view-pin-sales")).expect("the Views tab lists a pin").rect;
+    let (x, y) = (pin[0] + pin[2] / 2.0, pin[1] + pin[3] / 2.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    for _ in 0..40 {
+        rt.frame(DT);
+    }
     assert!(rt.find("panel-tab-view:sales").is_some(), "pinning adds a tab");
     assert_eq!(rt.state.tab, "view:sales", "and opens it");
     assert!(crate::ui::panel::view_name(&rt.state.tab) == Some("sales"));

@@ -1,22 +1,28 @@
+pub mod decision_card;
 pub mod decisions;
+pub mod decisions_page;
 pub mod earlier;
 pub mod extension_sheets;
 pub mod extensions;
+pub mod home;
 pub mod inbox;
 pub mod jump;
+pub mod lanes;
 pub mod layout;
+pub mod lead;
 pub mod listing;
 pub mod nav;
 pub mod worktrees;
 pub(crate) mod need_acts;
-mod now;
+pub mod overview;
 pub mod panel;
-mod project;
+pub(crate) mod project;
 pub mod projects;
 pub mod search;
 pub mod sessions;
 pub mod ui;
 pub mod work;
+pub mod work_row;
 pub mod worksearch;
 
 use rune_kit::Kit;
@@ -29,9 +35,11 @@ use rune_kit::shell::{self, PaneState};
 
 pub use feed::derive::text::{plain, preview, short_id};
 pub use feed::derive::live::Overview;
-pub use feed::derive::{GROUPS, Group, Happened, Line, Need, NeedKind, PHASES, Project, Target, Work, WorkKey, World};
+pub use feed::derive::{Happened, Line, Need, NeedKind, PHASES, Project, Target, Work, WorkKey, World};
 
-use crate::{App, Screen};
+use agenthail_ui::nav::{ProjectView, Route};
+
+use crate::App;
 
 pub struct Over {
     pub live: Overview,
@@ -39,20 +47,14 @@ pub struct Over {
     pub needs: Vec<Need>,
     pub listed: Vec<Need>,
     pub hands_on: Vec<String>,
-    pub history: nav::History,
-    pub walking: bool,
-    pub now_brief: bool,
-    pub now_side: PaneState,
-    pub now_rail: PaneState,
-    pub now_centre_hidden: bool,
-    pub now_focus: Option<(usize, [bool; 3])>,
-    pub boards: HashMap<String, bool>,
+    pub lanes: HashMap<String, Option<usize>>,
+    pub groups: HashMap<String, bool>,
     pub looked_now: Option<String>,
     pub looked: HashMap<String, String>,
     pub persist: bool,
     pub sidebar: PaneState,
     pub inspector: PaneState,
-    pub chosen: crate::over::ui::Chosen,
+    pub chosen: crate::shell::panes::Chosen,
     pub jump: Option<TextEdit>,
     pub jump_ix: (String, usize),
     pub need_ix: usize,
@@ -88,14 +90,8 @@ impl Over {
             needs,
             live,
             d,
-            history: nav::History::default(),
-            walking: false,
-            now_brief: false,
-            now_side: PaneState::new(300.0).range(200.0, 480.0),
-            now_rail: PaneState::new(340.0).range(260.0, 520.0),
-            now_centre_hidden: false,
-            now_focus: None,
-            boards: HashMap::new(),
+            lanes: HashMap::new(),
+            groups: HashMap::new(),
             looked_now: None,
             listed: Vec::new(),
             looked: HashMap::new(),
@@ -189,74 +185,32 @@ impl Over {
         };
     }
 
-    pub fn looked_at(&self, screen: &Screen) -> Option<&str> {
-        match screen {
-            Screen::Now => self.looked_now.as_deref(),
-            Screen::Project(key) => self.looked.get(key).map(String::as_str),
+    pub fn looked_at(&self, route: Option<&Route>) -> Option<&str> {
+        match route {
+            Some(Route::Home) => self.looked_now.as_deref(),
+            Some(Route::Project { key, .. }) => self.looked.get(key).map(String::as_str),
             _ => None,
         }
     }
 }
 
-pub fn back(s: &mut App) {
-    if !nav::back(s) {
-        go(s, Screen::Now);
+pub fn decisions_project(s: &App) -> Option<String> {
+    match s.route()? {
+        Route::Project { key, .. } => Some(key.clone()),
+        Route::Work { key } => s.ov.d.work.get(key).map(|w| w.project.clone()),
+        Route::Session { .. } => s.selected().and_then(|id| crate::session(s, id)).filter(|x| x.project.is_some()).map(feed::catalog::Session::project_key),
+        _ => None,
     }
 }
 
-fn leave(s: &mut App) {
-    if matches!(s.screen, Screen::Session | Screen::NewSession) {
-        crate::ui::tabs::unmeasured(s);
-    }
-    let Ok(at) = crate::quiet::wall(s).format(&time::format_description::well_known::Rfc3339) else { return };
-    match &s.screen {
-        Screen::Now => {
-            s.ov.looked_now = Some(at);
-            s.ov.arrange();
-        }
-        Screen::Project(key) => {
-            s.ov.looked.insert(key.clone(), at);
-        }
-        _ => {}
-    }
+pub fn open_decisions(s: &mut App) -> bool {
+    let Some(key) = decisions_project(s).filter(|key| s.ov.d.project(key).is_some()) else { return false };
+    nav::go(s, Route::Project { key, view: ProjectView::Decisions });
+    true
 }
 
-fn lead_of(s: &App, key: &str) -> Option<String> {
+pub(crate) fn lead_of(s: &App, key: &str) -> Option<String> {
     s.ov.d.project(key).and_then(|p| p.lead.clone())
-}
-
-pub fn arrive(s: &mut App) {
-    match s.screen.clone() {
-        Screen::Project(key) => {
-            crate::fetch_ledger(s, &key);
-            if let Some(lead) = lead_of(s, &key) {
-                let lead = feed::composer::current(&s.rekeyed, &lead).to_string();
-                crate::load_pane(s, &lead);
-                crate::fetch_requests(s, &lead);
-            }
-        }
-        Screen::Session => {
-            if let Some(id) = s.selected.clone() {
-                crate::load_pane(s, &id);
-            }
-        }
-        Screen::Extensions | Screen::Extension(_) => extensions::arrived(s),
-        _ => {}
-    }
-}
-
-pub fn go(s: &mut App, to: Screen) {
-    crate::link::moved();
-    let from = nav::here(s);
-    if s.screen != to {
-        leave(s);
-        s.screen = to;
-    }
-    left_overlays(s);
-    crate::switch_composer(s);
-    arrive(s);
-    landed(s);
-    nav::went(s, from);
 }
 
 pub fn close_palette(s: &mut App) {
@@ -271,7 +225,7 @@ pub fn say_on(s: &mut App, session: &str, said: String) {
 }
 
 pub fn say_here(s: &mut App, said: String) {
-    match s.selected.clone().filter(|_| s.windows.current() != crate::ui::window::MAIN) {
+    match s.selected().map(str::to_string).filter(|_| s.windows.current() != crate::ui::window::MAIN) {
         Some(session) => tell_window(s, &session, said),
         None => s.ov.notice = Some(said),
     }
@@ -296,41 +250,21 @@ pub fn dismiss_window_notice(s: &mut App, session: &str) {
     s.ov.session_notices.retain(|id, _| feed::composer::current(&rekeyed, id) != session);
 }
 
-fn left_overlays(s: &mut App) {
-    close_palette(s);
-    if s.windows.current() == crate::ui::window::MAIN {
-        s.ov.notice = None;
-    }
-}
-
-fn landed(s: &mut App) {
-    if let Screen::Work(key) = s.screen.clone() {
-        worksearch::reread(s, &key);
-    }
-}
-
 pub fn composer_target(s: &App) -> Option<String> {
-    match &s.screen {
-        Screen::Session => s.selected.clone(),
-        Screen::Project(key) => lead_of(s, key).map(|lead| feed::composer::current(&s.rekeyed, &lead).to_string()),
-        _ => None,
-    }
+    let target = s.route()?.composer_target(&nav::facts(s))?;
+    Some(feed::composer::current(&s.rekeyed, &target).to_string())
 }
 
-pub fn open_session(s: &mut App, id: &str) {
-    if s.screen != Screen::Session {
-        leave(s);
+pub fn target_route(t: &Target) -> Route {
+    match t {
+        Target::Session(id) => Route::session(id.clone()),
+        Target::Work(key) => Route::Work { key: key.clone() },
+        Target::Project(key) => Route::project(key.clone()),
     }
-    left_overlays(s);
-    crate::select(s, id);
 }
 
 pub fn open_target(s: &mut App, t: &Target) {
-    match t {
-        Target::Session(id) => open_session(s, id),
-        Target::Work(key) => go(s, Screen::Work(key.clone())),
-        Target::Project(key) => go(s, Screen::Project(key.clone())),
-    }
+    nav::go(s, target_route(t));
 }
 
 pub fn lead_answers<'a>(s: &'a App, n: &Need) -> Option<&'a feed::decisions::Decision> {
@@ -353,13 +287,15 @@ pub fn session_ask<'a>(s: &'a App, id: &str) -> Option<&'a feed::decisions::Deci
 pub fn open_need(s: &mut App, t: &Target, tx: &mut Tx) {
     if let Some((key, ask)) = s.ov.needs.iter().find(|n| &n.target == t).and_then(|n| lead_answers(s, n).map(|d| (n.project_key.clone(), d.id()))) {
         close_palette(s);
-        s.ov.boards.insert(key.clone(), false);
-        go(s, Screen::Project(key));
+        match lead_of(s, &key) {
+            Some(lead) => nav::go(s, Route::session(lead)),
+            None => nav::go(s, Route::project(key)),
+        }
         tx.scroll_into_view(format!("ask-card-{ask}"));
         return;
     }
     let open = match t {
-        Target::Session(id) => current_session(s).map(String::from).or_else(|| lead_chat_shown(s)).filter(|open| open == feed::composer::current(&s.rekeyed, id)),
+        Target::Session(id) => current_session(s).map(String::from).filter(|open| open == feed::composer::current(&s.rekeyed, id)),
         _ => None,
     };
     let Some(id) = open else { return open_target(s, t) };
@@ -415,23 +351,9 @@ pub fn requested_needs(s: &mut App, focused: Option<Target>) {
     s.ov.refocus(focused);
 }
 
-fn lead_chat_shown(s: &App) -> Option<String> {
-    match &s.screen {
-        Screen::Project(key) if !layout::board_for(s, key) => composer_target(s),
-        _ => None,
-    }
-}
-
-pub fn project_lead_shown(s: &App) -> Option<String> {
-    match &s.screen {
-        Screen::Project(_) => composer_target(s),
-        _ => None,
-    }
-}
-
 fn current_session(s: &App) -> Option<&str> {
-    match s.screen {
-        Screen::Session => s.selected.as_deref(),
+    match s.route() {
+        Some(Route::Session { id }) => Some(id),
         _ => None,
     }
 }
@@ -440,9 +362,9 @@ pub fn next_need(s: &mut App, tx: &mut Tx) {
     if s.ov.needs.is_empty() {
         return;
     }
-    let current = match (&s.screen, current_session(s)) {
+    let current = match (s.route(), current_session(s)) {
         (_, Some(id)) => s.ov.needs.iter().position(|n| matches!(&n.target, Target::Session(t) if feed::composer::current(&s.rekeyed, t) == id)),
-        (Screen::Work(key), _) => s.ov.needs.iter().position(|n| matches!(&n.target, Target::Work(k) if k == key)),
+        (Some(Route::Work { key }), _) => s.ov.needs.iter().position(|n| matches!(&n.target, Target::Work(k) if k == key)),
         _ => None,
     };
     let ix = current.map(|i| (i + 1) % s.ov.needs.len()).unwrap_or(0);
@@ -508,11 +430,11 @@ pub fn pages_covered(s: &App) -> bool {
         || s.accounts.planning.is_some()
         || !s.limits.warnings.is_empty()
         || s.limits.picking.is_some()
-        || (s.screen == crate::Screen::Sessions && (s.ov.list.status_open || s.ov.list.surface_open || s.ov.sessions_project_open))
+        || (matches!(s.route(), Some(Route::Sessions { .. })) && (s.ov.list.status_open || s.ov.list.surface_open || s.ov.sessions_project_open))
 }
 
 pub fn note_open(s: &App) -> bool {
-    s.ov.inbox.note.is_some() || s.ov.work.words.is_some() || s.asks.enlarged.is_some()
+    s.ov.inbox.note.is_some() || decision_card::menu_open(s) || s.ov.work.words.is_some() || s.asks.enlarged.is_some()
 }
 
 pub fn work_review(s: &App, key: &WorkKey) -> Option<feed::decisions::Decision> {
@@ -532,16 +454,20 @@ fn review_key(s: &mut App, key: &WorkKey, verdict: feed::review::Verdict) {
 }
 
 pub fn view(s: &App, cx: &mut Cx<App>, layer: &mut Vec<El>, main_kit: &Kit) -> El {
-    match &s.screen {
-        Screen::Now if s.ov.now_brief => now::brief(s, cx, layer, main_kit),
-        Screen::Now => now::panes(s, cx, layer, main_kit),
-        Screen::Project(key) if layout::board_for(s, key) => project::board(s, cx, key, layer, main_kit),
-        Screen::Project(key) => project::lead(s, cx, key, layer, main_kit),
-        Screen::Work(key) => work::view(s, cx, key, layer, main_kit),
-        Screen::Sessions => sessions::view(s, cx, layer, main_kit),
-        Screen::Extensions => extensions::hub(s, cx, main_kit),
-        Screen::Extension(id) => extensions::page(s, cx, id, main_kit),
-        Screen::Session | Screen::NewSession => rune::col(),
+    match s.route() {
+        None => nav::elsewhere(s, cx, main_kit),
+        Some(Route::Home) => home::page(s, cx, main_kit),
+        Some(Route::Project { view: ProjectView::Work, .. }) => match lanes::shown(s) {
+            Some(l) => lanes::view(s, cx, &l, main_kit),
+            None => rune::col(),
+        },
+        Some(Route::Project { key, view: ProjectView::Overview }) => overview::page(s, cx, key, main_kit),
+        Some(Route::Project { key, view: ProjectView::Decisions }) => decisions_page::view(s, cx, key, main_kit),
+        Some(Route::Project { view: ProjectView::Page(slot), .. } | Route::Page { slot }) => extensions::page(s, cx, &nav::entry_of(slot), main_kit),
+        Some(Route::Work { key }) => work::view(s, cx, key, layer, main_kit),
+        Some(Route::Sessions { .. }) => sessions::view(s, cx, layer, main_kit),
+        Some(Route::Apps) => extensions::hub(s, cx, main_kit),
+        Some(Route::Session { .. } | Route::NewSession { .. }) => rune::col(),
     }
 }
 
@@ -555,6 +481,7 @@ pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
     }
     if shows(s, Kind::Note) {
         decisions::note_dialog(s, layer, k);
+        decision_card::menu(s, layer, k);
         work::words_dialog(s, layer, k);
         crate::ui::basis::enlarged_dialog(s, layer, k);
     }
@@ -574,6 +501,13 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if projects::open(s) && shows(s, Kind::Projects) {
         if matches!(ev.key, Key::Escape) {
             projects::close_top(s);
+            return true;
+        }
+        return false;
+    }
+    if decision_card::menu_open(s) && shows(s, Kind::Note) {
+        if matches!(ev.key, Key::Escape) {
+            s.ov.inbox.menu = None;
             return true;
         }
         return false;
@@ -630,36 +564,19 @@ fn ordinary(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if crate::ui::keys::on_key(s, ev, tx) {
         return true;
     }
-    if ev.mods.cmd && ev.mods.alt {
-        let base = tx.key_base().map(|c| c.to_ascii_lowercase());
-        match (&s.screen, base) {
-            (Screen::Now, Some(c @ ('1' | '2' | '3'))) => {
-                let i = c as usize - '1' as usize;
-                if ev.mods.shift { layout::focus_pane(s, i) } else { layout::toggle_pane(s, i) }
-                return true;
-            }
-            (Screen::Now, Some('b')) => {
-                s.ov.now_brief = !s.ov.now_brief;
-                return true;
-            }
-            (Screen::Project(key), Some('b')) => {
-                let key = key.clone();
-                layout::toggle_board(s, &key);
-                return true;
-            }
-            _ => {}
-        }
-    }
     if ev.is_command('s') && ev.mods.shift {
-        go(s, Screen::Sessions);
+        nav::go(s, sessions::route());
         return true;
+    }
+    if ev.is_command('d') && ev.mods.shift && !ev.mods.alt && !ev.mods.ctrl {
+        return open_decisions(s);
     }
     if ev.is_command('j') {
         next_need(s, tx);
         return true;
     }
     if ev.is_command('n') && ev.mods.shift && !ev.mods.alt && !ev.mods.ctrl {
-        go(s, Screen::Now);
+        nav::go(s, Route::Home);
         return true;
     }
     if let Some(slot) = project_slot(ev) {
@@ -669,7 +586,7 @@ fn ordinary(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     for (i, c) in ['1', '2', '3', '4', '5'].iter().enumerate() {
         if ev.is_command(*c) && !ev.mods.alt {
             if let Some(id) = s.ov.hands_on.get(i).cloned() {
-                open_session(s, &id);
+                nav::go(s, Route::session(id));
             }
             return true;
         }
@@ -684,16 +601,12 @@ fn ordinary(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 None => 0,
             };
             let id = s.ov.hands_on[ix].clone();
-            open_session(s, &id);
+            nav::go(s, Route::session(id));
         }
         return true;
     }
     if shell::is_sidebar_toggle(ev) {
-        if s.screen == Screen::Now && !s.ov.now_brief {
-            layout::toggle_pane(s, 0);
-        } else {
-            s.ov.sidebar.toggle();
-        }
+        s.ov.sidebar.toggle();
         return true;
     }
     if s.composer.focused {
@@ -701,34 +614,12 @@ fn ordinary(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     match &ev.key {
         Key::Escape => {
-            if s.screen == Screen::Now && !s.ov.now_brief && layout::restore(s) {
-                return true;
-            }
             nav::back(s);
             true
         }
         Key::Text(t) if !ev.mods.cmd && !ev.mods.ctrl => match t.to_lowercase().as_str() {
-            "l" if matches!(s.screen, Screen::Project(_)) => {
-                if let Screen::Project(key) = &s.screen
-                    && let Some(lead) = lead_of(s, key)
-                {
-                    open_session(s, &lead);
-                }
-                true
-            }
-            "v" => match s.screen.clone() {
-                Screen::Now => {
-                    s.ov.now_brief = !s.ov.now_brief;
-                    true
-                }
-                Screen::Project(key) => {
-                    layout::toggle_board(s, &key);
-                    true
-                }
-                _ => false,
-            },
-            "a" | "c" if matches!(s.screen, Screen::Work(_)) => {
-                if let Screen::Work(key) = s.screen.clone()
+            "a" | "c" if matches!(s.route(), Some(Route::Work { .. })) => {
+                if let Some(Route::Work { key }) = s.route().cloned()
                     && s.ov.d.work.get(&key).is_some_and(|w| feed::derive::phase(w) == feed::derive::phase::CHECK)
                 {
                     let verdict = if t.eq_ignore_ascii_case("a") { feed::review::Verdict::Approve } else { feed::review::Verdict::Reject };
@@ -738,21 +629,6 @@ fn ordinary(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             }
             _ => false,
         },
-        Key::Enter if s.screen == Screen::Now && ev.mods.shift => inbox::accept_first(s),
-        Key::Enter if s.screen == Screen::Now => {
-            if let Some(t) = s.ov.needs.get(s.ov.need_ix).map(|n| n.target.clone()) {
-                open_target(s, &t);
-            }
-            true
-        }
-        Key::Down if s.screen == Screen::Now => {
-            s.ov.need_ix = (s.ov.need_ix + 1).min(s.ov.needs.len().saturating_sub(1));
-            true
-        }
-        Key::Up if s.screen == Screen::Now => {
-            s.ov.need_ix = s.ov.need_ix.saturating_sub(1);
-            true
-        }
         _ => false,
     }
 }

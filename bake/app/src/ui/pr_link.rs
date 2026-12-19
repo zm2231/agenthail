@@ -8,7 +8,7 @@ use feed::wake::Sender;
 use rune::{El, TextEdit, Tx, el, row, text, text_input};
 use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit};
 
-use agenthail_ui::theme::{self, BODY, META, failed, faint};
+use agenthail_ui::theme::{self, BODY, META, fail, ink3};
 use crate::{App, session};
 use agenthail_ui::wake::channel;
 
@@ -163,14 +163,14 @@ fn dialog(s: &App, id: &str, layer: &mut Vec<El>, k: &Kit) {
         .label("Pull request")
         .grow(1.0)
         .min_w(0.0)
-        .color(theme::text())
-        .placeholder("https://github.com/owner/repo/pull/12, or 12", faint())
+        .color(theme::ink())
+        .placeholder("https://github.com/owner/repo/pull/12, or 12", ink3())
         .on_edit(|s: &mut App| &mut s.prs.text)
         .on_submit(|s: &mut App, _: &mut Tx| save(s));
-    let field = row().w_full().px(10.0).py(7.0).radius(8.0).fill(theme::wash()).border(1.0, theme::line()).child(input);
+    let field = row().w_full().px(10.0).py(7.0).radius(8.0).fill(theme::hover()).border(1.0, theme::line()).child(input);
     let mut body = rune::col().w_full().gap(10.0).px(16.0).pb(16.0).child(field);
     if let Some(message) = s.prs.error.clone().or_else(|| (!typed.trim().is_empty()).then_some(problem).flatten().map(String::from)) {
-        body = body.child(text(message).font(k.text(META)).color(failed()).wrap().w_full());
+        body = body.child(text(message).font(k.text(META)).color(fail()).wrap().w_full());
     }
     let buttons = row()
         .w_full()

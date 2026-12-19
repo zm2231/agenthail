@@ -8,7 +8,7 @@ use feed::settings::{self, Chip, Choice, ContextUsage, ModelOption, Pick, Sessio
 use feed::wake::Sender;
 use rune::{PointerPress, TextEdit};
 
-use crate::{App, Screen, open_link, session};
+use crate::{App, open_link, session};
 use agenthail_ui::wake::channel;
 
 pub use super::session_dialogs::{Marks, button, drawn_marks, overlays};
@@ -343,7 +343,7 @@ pub fn run(s: &mut App, id: &str, act: Act) {
             super::gone::recheck(s, id);
             if act == Act::Archive(true) {
                 let project = super::gone::shown(s, id).and_then(|x| crate::over::ui::project_for(s, x));
-                let order = crate::over::ui::sidebar_order(s, project.as_deref(), Some(id));
+                let order = crate::shell::rows::order(s, project.as_deref(), Some(id));
                 s.menus.leaving.insert(id.to_string(), order);
             }
             let revision = super::gone::shown(s, id).and_then(|x| x.read_state.as_ref()).map(|r| r.revision.clone()).unwrap_or_default();
@@ -482,13 +482,13 @@ fn stamp() -> String {
 fn leave_archived(s: &mut App, id: &str) {
     let Some(order) = s.menus.leaving.remove(id) else { return };
     let now = feed::composer::current(&s.rekeyed, id).to_string();
-    if s.screen != Screen::Session || s.selected.as_deref() != Some(now.as_str()) {
+    if s.selected().is_none() || s.selected() != Some(now.as_str()) {
         return;
     }
     let order: Vec<String> = order.iter().map(|x| feed::composer::current(&s.rekeyed, x).to_string()).collect();
     match feed::gone::next_after(&order, &now, |x| session(s, x).is_some_and(|x| !x.archived)) {
-        Some(next) => crate::over::open_session(s, &next),
-        None => crate::over::go(s, Screen::Now),
+        Some(next) => crate::over::nav::go(s, agenthail_ui::nav::Route::session(&next)),
+        None => crate::over::nav::go(s, agenthail_ui::nav::Route::Home),
     }
 }
 
@@ -562,9 +562,6 @@ fn settled(s: &mut App, done: Done) {
             if act == Act::Archive(true) {
                 leave_archived(s, &id);
             }
-            if act == Act::Reopen {
-                super::tabs::reopened(s, &id, Ok(()));
-            }
         }
         Done::Reopened(id, act, Ok(unstarted)) => {
             let doing = verb(&act);
@@ -578,9 +575,6 @@ fn settled(s: &mut App, done: Done) {
             s.menus.busy.remove(&(id.clone(), "menu"));
             super::gone::recheck(s, &id);
             s.menus.leaving.remove(&id);
-            if act == Act::Reopen {
-                super::tabs::reopened(s, &id, Err(error.maybe_delivered));
-            }
             crate::over::say_on(s, &id, failure(verb(&act), &error));
         }
         Done::Renamed(id, seq, result) => {

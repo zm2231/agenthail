@@ -33,7 +33,7 @@ fn shot() {
     let mut rt = super::open_need::asking(&dir);
     light(&mut rt);
     render(&mut rt, size, &out.join("needs-now.png"));
-    rt.update(|s, _| crate::over::open_session(s, "c"));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("c")));
     super::rows_memo_lines::settle(&mut rt);
     render(&mut rt, size, &out.join("needs-session.png"));
     let mut rt = super::text_scale::settings_on(1, 0);

@@ -3,9 +3,20 @@ use super::world::{Work, World};
 pub const LANES: [&str; 4] = ["Waiting on you", "Now", "Up next", "Shipped"];
 pub const LANE_CAP: usize = 5;
 const SHIPPED_HOURS: f64 = 24.0;
+const SHIPPED_WEEK_HOURS: f64 = 24.0 * 7.0;
 
 pub struct Board<'a> {
     pub lanes: [Vec<&'a Work>; 4],
+}
+
+impl Board<'_> {
+    pub fn open(&self) -> usize {
+        self.lanes[..3].iter().map(Vec::len).sum()
+    }
+
+    pub fn shipped(&self) -> usize {
+        self.lanes[3].len()
+    }
 }
 
 pub struct Fold<'a, T> {
@@ -42,13 +53,21 @@ impl World {
     }
 
     pub fn board(&self, project: &str) -> Board<'_> {
+        self.lanes(project, SHIPPED_HOURS)
+    }
+
+    pub fn ledger(&self, project: &str) -> Board<'_> {
+        self.lanes(project, SHIPPED_WEEK_HOURS)
+    }
+
+    fn lanes(&self, project: &str, shipped_hours: f64) -> Board<'_> {
         let mut lanes: [Vec<&Work>; 4] = Default::default();
         for w in self.works().filter(|w| w.project == project) {
             match w.state.as_str() {
                 "in_review" if self.reviewed_by_you(w) => lanes[0].push(w),
                 "in_review" | "in_progress" => lanes[1].push(w),
                 "open" | "ready" => lanes[2].push(w),
-                "done" if self.hours(w.last_at()) < SHIPPED_HOURS => lanes[3].push(w),
+                "done" if self.hours(w.last_at()) < shipped_hours => lanes[3].push(w),
                 _ => {}
             }
         }

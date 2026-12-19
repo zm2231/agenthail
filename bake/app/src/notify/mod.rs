@@ -141,7 +141,7 @@ fn show(s: &mut App, session: &str) {
         return;
     }
     crate::menubar::front(s);
-    crate::ui::window::within(s, crate::ui::window::MAIN, |s| crate::over::open_session(s, session));
+    crate::ui::window::within(s, crate::ui::window::MAIN, |s| crate::over::nav::go(s, agenthail_ui::nav::Route::session(session)));
 }
 
 fn current(s: &App, route: Route) -> Route {
