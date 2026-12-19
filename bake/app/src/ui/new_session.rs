@@ -5,7 +5,7 @@ use feed::create::{self, Host, Launch, Launcher, ModelOption, Outcome, RootPick,
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, row, text, text_input};
 use rune_kit::{Button, ButtonVariant, Kit, Select, SelectAppearance, Switch};
 
-use crate::theme::{self, BODY, META, failed, faint, muted};
+use agenthail_ui::theme::{self, BODY, META, failed, faint, muted};
 use crate::{App, Bg, Screen, session};
 
 pub enum Loaded {

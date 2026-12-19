@@ -11,9 +11,9 @@ use feed::wake::Sender;
 use rune::{El, ScrollSpec, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit, Switch};
 
-use crate::theme::{self, BODY_BOLD, LABEL, META, attention, done, failed, faint, muted};
+use agenthail_ui::theme::{self, BODY_BOLD, LABEL, META, attention, done, failed, faint, muted};
 use crate::{App, select};
-use crate::wake::channel;
+use agenthail_ui::wake::channel;
 
 pub enum Done {
     Sets(u64, Result<Vec<Set>, String>),
@@ -263,7 +263,7 @@ pub fn drain(s: &mut App) -> bool {
         changed = true;
         settled(s, done);
     }
-    if s.accounts.open && s.client.is_some() && !s.accounts.in_flight && s.accounts.asked_at.is_none_or(|at| crate::wake::due_after(at, USAGE_EVERY)) {
+    if s.accounts.open && s.client.is_some() && !s.accounts.in_flight && s.accounts.asked_at.is_none_or(|at| agenthail_ui::wake::due_after(at, USAGE_EVERY)) {
         fetch(s);
     }
     changed
@@ -300,7 +300,7 @@ fn sessions_on(s: &App, set: &Set, k: &Kit) -> Vec<El> {
                 .key(format!("usage-session-{}", x.id))
                 .gap(6.0)
                 .items_center()
-                .hover(crate::theme::ink(0.06))
+                .hover(agenthail_ui::theme::ink(0.06))
                 .radius(6.0)
                 .px(4.0)
                 .on_press(move |s: &mut App| {
@@ -319,7 +319,7 @@ fn account_card(s: &App, set: &Set, k: &Kit) -> El {
         .gap(6.0)
         .padding(10.0)
         .radius(8.0)
-        .fill(crate::theme::ink(0.04))
+        .fill(agenthail_ui::theme::ink(0.04))
         .child(row().gap(8.0).items_center().child(text(set.title()).font(k.text(BODY_BOLD)).color(theme::text()).truncate()).child(el().grow(1.0)).child(text(set.host.clone()).font(k.text(META)).color(faint())));
     c = c.children(set.meters.iter().map(|m| meter_row(s, m, k)));
     if !set.problem.is_empty() {
@@ -341,7 +341,7 @@ fn proxy_account(s: &App, group: &ProxyGroup, a: &ProxyAccount, k: &Kit) -> El {
     if !a.status.is_empty() && a.status != "active" {
         head = head.child(text(a.status.clone()).font(k.text(META)).color(attention()));
     }
-    let mut c = col().w_full().gap(6.0).padding(10.0).radius(8.0).fill(crate::theme::ink(0.04)).child(head);
+    let mut c = col().w_full().gap(6.0).padding(10.0).radius(8.0).fill(agenthail_ui::theme::ink(0.04)).child(head);
     c = c.children(a.meters.iter().map(|m| meter_row(s, m, k)));
     let on = a.set_to_prefer();
     let toggle = if on { change(Prefer::Off) } else { change(Prefer::On) };

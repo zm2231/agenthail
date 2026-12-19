@@ -151,7 +151,7 @@ fn a_refresh_that_changes_nothing_shown_skips_the_view() {
         return;
     }
     use super::rows_memo_lines::people;
-    use crate::over::rows::built;
+    use agenthail_ui::rows::built;
     let dir = Dir::new("now-regions-skip");
     let mut rt = world(&dir);
     now(&mut rt, false);
@@ -185,7 +185,7 @@ fn a_session_crossing_into_idle_within_the_minute_shows_as_a_fresh_build_would()
     if !isolated("now_regions::a_session_crossing_into_idle_within_the_minute_shows_as_a_fresh_build_would") {
         return;
     }
-    use crate::over::rows::built;
+    use agenthail_ui::rows::built;
     let dir = Dir::new("now-regions-done");
     let mut rt = world(&dir);
     let sessions = people_done();
@@ -227,7 +227,7 @@ fn the_app_clock_turning_runs_the_view_at_each_minute_and_each_deadline() {
     if !isolated("now_regions::the_app_clock_turning_runs_the_view_at_each_minute_and_each_deadline") {
         return;
     }
-    use crate::over::rows::built;
+    use agenthail_ui::rows::built;
     let dir = Dir::new("now-regions-clock");
     let mut rt = world(&dir);
     now(&mut rt, false);
@@ -323,7 +323,7 @@ fn a_theme_or_text_size_change_rebuilds_every_row_and_nothing_else_does() {
     quiet(&mut rt);
     matches_fresh(&mut rt, "the first build");
     let rows = || {
-        let mut seen = crate::over::rows::built::take();
+        let mut seen = agenthail_ui::rows::built::take();
         seen.sort();
         seen.dedup();
         seen
@@ -339,7 +339,7 @@ fn a_theme_or_text_size_change_rebuilds_every_row_and_nothing_else_does() {
     let light = rows();
     assert_ne!(drawn(&rt), shown, "the light appearance changes what Now shows");
     matches_fresh(&mut rt, "the light appearance");
-    crate::over::rows::built::take();
+    agenthail_ui::rows::built::take();
 
     let shown = drawn(&rt);
     crate::look::hold_text_scale(Some(1.2));
@@ -347,7 +347,7 @@ fn a_theme_or_text_size_change_rebuilds_every_row_and_nothing_else_does() {
     let larger = rows();
     assert_ne!(drawn(&rt), shown, "larger text changes what Now shows");
     matches_fresh(&mut rt, "larger text");
-    crate::over::rows::built::take();
+    agenthail_ui::rows::built::take();
 
     rt.invalidate();
     settle(&mut rt);

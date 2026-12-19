@@ -356,7 +356,7 @@ fn daemon_log() -> (feed::catalog::Client, std::sync::mpsc::Receiver<(String, st
 #[test]
 fn a_ledger_asked_for_between_overview_reads_is_read_without_waiting_for_the_next_one() {
     let (client, log, release) = daemon_log();
-    let (outbox, inbox) = crate::wake::channel();
+    let (outbox, inbox) = agenthail_ui::wake::channel();
     let (poke, poked) = std::sync::mpsc::channel();
     let stream = feed::watch::Stream::default();
     stream.open();
@@ -410,7 +410,7 @@ fn unframed(app: App) -> Runtime<App> {
 }
 
 fn streaming(app: &mut App, id: &str) -> feed::wake::Sender<feed::source::Message> {
-    let (stream, live) = crate::wake::channel();
+    let (stream, live) = agenthail_ui::wake::channel();
     let mut pane = Pane::new();
     pane.live = Some(live);
     app.panes.insert(id.into(), pane);
@@ -420,7 +420,7 @@ fn streaming(app: &mut App, id: &str) -> feed::wake::Sender<feed::source::Messag
 fn rings() -> std::sync::Arc<std::sync::atomic::AtomicUsize> {
     let rings = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counted = rings.clone();
-    crate::wake::MAIN.install(move || {
+    agenthail_ui::wake::MAIN.install(move || {
         counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     });
     rings
@@ -431,7 +431,7 @@ type Rang = std::sync::Arc<std::sync::Mutex<Vec<std::thread::ThreadId>>>;
 fn tagged_rings() -> Rang {
     let rang = Rang::default();
     let heard = rang.clone();
-    crate::wake::MAIN.install(move || heard.lock().unwrap().push(std::thread::current().id()));
+    agenthail_ui::wake::MAIN.install(move || heard.lock().unwrap().push(std::thread::current().id()));
     rang
 }
 
@@ -449,7 +449,7 @@ fn rung(rings: &std::sync::atomic::AtomicUsize) -> usize {
 
 fn settle(rt: &mut Runtime<App>) {
     let started = std::time::Instant::now();
-    while crate::wake::MAIN.rung() {
+    while agenthail_ui::wake::MAIN.rung() {
         assert!(started.elapsed() < WAIT, "the loop keeps waking itself");
         rt.frame(DT);
         std::thread::sleep(std::time::Duration::from_millis(5));
@@ -539,7 +539,7 @@ fn a_post_that_lands_while_the_loop_drains_wakes_it_again() {
     }
     let rang = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let heard = rang.clone();
-    crate::wake::MAIN.install(move || heard.lock().unwrap().push(std::thread::current().id()));
+    agenthail_ui::wake::MAIN.install(move || heard.lock().unwrap().push(std::thread::current().id()));
     let me = std::thread::current().id();
     let mine = |from: usize| rang.lock().unwrap()[from..].iter().filter(|id| **id == me).count();
     let others = |from: usize| rang.lock().unwrap()[from..].iter().any(|id| *id != me);
@@ -680,7 +680,7 @@ fn a_second_unconfirmed_change_keeps_its_own_expiry_after_the_first_lapses() {
             continue;
         }
         assert_eq!(rt.state.ov.d.session("a").and_then(|x| x.alias.clone()), None);
-        let next = crate::wake::next(crate::wake::Window::Main).expect("a deadline is armed");
+        let next = agenthail_ui::wake::next(agenthail_ui::wake::Window::Main).expect("a deadline is armed");
         assert_eq!(next, second, "the second change's expiry is armed");
         break;
     }
@@ -738,7 +738,7 @@ fn a_layout_that_cannot_be_written_retries_on_a_wait_not_in_a_loop() {
             assert!(started.elapsed() < WAIT, "the layout never reached the state it waits for");
             let since = last.elapsed().as_secs_f64();
             let due = rt.wake_deadline().is_some_and(|at| at <= rt.state.clock + since);
-            if crate::wake::MAIN.rung() || due {
+            if agenthail_ui::wake::MAIN.rung() || due {
                 let reach = rt.wake_deadline().filter(|_| due).map_or(0.0, |at| at - rt.state.clock + 0.001);
                 rt.frame(since.max(reach).max(DT));
                 last = std::time::Instant::now();
@@ -774,7 +774,7 @@ fn a_copied_path_note_arms_its_own_expiry() {
     rt.update(|s, _| s.attach.sent.entry("k".into()).or_default().copied = Some(copied));
     let clock = rt.state.clock + DT;
     rt.update_if(|s, tx| crate::poll(s, clock, tx));
-    let next = crate::wake::next(crate::wake::Window::Main).expect("the note's expiry is woken for");
+    let next = agenthail_ui::wake::next(agenthail_ui::wake::Window::Main).expect("the note's expiry is woken for");
     assert_eq!(next, copied + std::time::Duration::from_secs(2), "wakes when the note lapses");
 }
 
@@ -833,18 +833,18 @@ fn a_post_while_only_a_session_window_runs_rings_main_which_drains_it() {
         })
         .join()
         .unwrap();
-        assert!(crate::wake::MAIN.rung(), "main's wake is asked for since main last polled, whichever window is in front");
+        assert!(agenthail_ui::wake::MAIN.rung(), "main's wake is asked for since main last polled, whichever window is in front");
         for _ in 0..3 {
             window.frame(DT);
         }
         assert!(window.state.ov.d.session("b").is_none(), "the app-wide drain runs only in main's poll");
-        assert!(crate::wake::MAIN.rung(), "main's wake stays owed until main polls");
+        assert!(agenthail_ui::wake::MAIN.rung(), "main's wake stays owed until main polls");
         crate::ui::window::on_leave(&mut window.state, Some(&format!("session-{id}")));
         std::mem::swap(&mut main.state, &mut window.state);
         let polled = rang.lock().unwrap().len();
         main.frame(DT);
         assert!(main.state.ov.d.session("b").is_some(), "main's poll takes it");
-        let owed = crate::wake::MAIN.rung();
+        let owed = agenthail_ui::wake::MAIN.rung();
         let by = rang_by(&rang, base, poster);
         assert!(by <= 1, "the post rings main once, not {by} times");
         if owed {
@@ -1454,7 +1454,7 @@ fn an_open_jump_asks_again_when_sessions_or_a_ledger_change_and_keeps_its_text_a
         assert!(now == was || due.is_some_and(|due| changed >= due), "a change right after a reply waits out the gap from that reply");
         waiting.extend(due.filter(|_| now == was));
     }
-    let wakes = crate::wake::pending(crate::wake::Window::Main);
+    let wakes = agenthail_ui::wake::pending(agenthail_ui::wake::Window::Main);
     assert!(waiting.iter().all(|due| wakes.contains(due)), "the gap's end is a wake: {waiting:?} in {wakes:?}");
     if let Some(due) = waiting.iter().max() {
         std::thread::sleep(due.saturating_duration_since(std::time::Instant::now()));
@@ -1481,10 +1481,10 @@ fn an_open_jump_asks_again_when_sessions_or_a_ledger_change_and_keeps_its_text_a
     assert_eq!(asked(&heard), (1, 0), "removing a shown match asks the session search again");
     assert_eq!(highlighted_session(&rt).as_deref(), Some("ended-b"));
     std::thread::sleep(crate::over::search::AGAIN);
-    crate::wake::begin(crate::wake::Window::Main);
+    agenthail_ui::wake::begin(agenthail_ui::wake::Window::Main);
     assert!(rt.state.ov.live.patch("ended-b", feed::menu::Patch::Alias(Some("eb".into())), std::time::Instant::now()), "the alias lands");
     crate::rebuild(&mut rt.state);
-    let wakes = crate::wake::pending(crate::wake::Window::Main);
+    let wakes = agenthail_ui::wake::pending(agenthail_ui::wake::Window::Main);
     assert!(wakes.iter().any(|at| *at <= std::time::Instant::now()), "a rebuild after the searches drained asks for a wake itself: {wakes:?}");
     let before = search_asks(&rt.state);
     rt.frame(DT);

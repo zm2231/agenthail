@@ -6,7 +6,7 @@ use rune::{El, row, text};
 use rune_kit::Kit;
 
 use crate::App;
-use crate::theme::{META_BOLD, muted};
+use agenthail_ui::theme::{META_BOLD, muted};
 
 #[derive(Default)]
 pub struct Turns {
@@ -52,7 +52,7 @@ pub fn chip(s: &App, x: &Session, k: &Kit) -> Option<El> {
         .label(format!("Speed, {label}"))
         .help(if on { "Messages you send here ask for the fast tier. Press for normal." } else { "Messages you send here use the session's own tier. Press for fast." })
         .on_press(move |s: &mut App| toggle(s, &id))
-        .child(text(label).font(k.text(META_BOLD)).color(if on { crate::theme::text() } else { muted() }));
-    chip = if on { chip.fill(crate::theme::ink(0.10)) } else { chip.hover(crate::theme::ink(0.08)) };
+        .child(text(label).font(k.text(META_BOLD)).color(if on { agenthail_ui::theme::text() } else { muted() }));
+    chip = if on { chip.fill(agenthail_ui::theme::ink(0.10)) } else { chip.hover(agenthail_ui::theme::ink(0.08)) };
     Some(chip)
 }

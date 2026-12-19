@@ -14,7 +14,7 @@ use rune_theme_opencode::icons;
 use crate::over::extension_sheets::{self, Sheets};
 use crate::over::ui::{self, BODY, BODY_MED, HEAD, META, META_MED, strong, weak};
 use crate::over::{go, open_session};
-use crate::wake::channel;
+use agenthail_ui::wake::channel;
 use crate::web::{Phase, Web};
 use crate::{App, Screen};
 
@@ -312,13 +312,13 @@ pub fn drain(s: &mut App) -> bool {
     match s.ov.ext.fetched_at {
         None => refresh(s),
         Some(at) => {
-            let retry = |since: Option<Instant>, after: Duration| since.is_some_and(|t| crate::wake::due_after(t, after));
+            let retry = |since: Option<Instant>, after: Duration| since.is_some_and(|t| agenthail_ui::wake::due_after(t, after));
             if retry(s.ov.ext.hosts_failed_at, PAIRED_EVERY)
                 && let Some(client) = s.client.clone()
             {
                 read_hosts(s, client);
             }
-            let poll = s.ov.ext.catalogs.iter().any(|c| !c.host.is_local() && wanted(s, &c.host)) && crate::wake::due_after(at, PAIRED_EVERY);
+            let poll = s.ov.ext.catalogs.iter().any(|c| !c.host.is_local() && wanted(s, &c.host)) && agenthail_ui::wake::due_after(at, PAIRED_EVERY);
             if poll {
                 s.ov.ext.fetched_at = Some(Instant::now());
             }
@@ -339,7 +339,7 @@ pub fn drain(s: &mut App) -> bool {
         .filter_map(|c| {
             let fetched = c.fetched?;
             let secs = fetched.elapsed().as_secs();
-            crate::wake::by(fetched + Duration::from_secs(feed::extensions::age_moves_at(secs)));
+            agenthail_ui::wake::by(fetched + Duration::from_secs(feed::extensions::age_moves_at(secs)));
             Some(feed::extensions::age(secs, s.ov.ext.listing.contains(&c.key())))
         })
         .collect();
@@ -417,7 +417,7 @@ fn tone_color(tone: Tone, k: &Kit) -> Color {
     match tone {
         Tone::Good => k.c.success.icon,
         Tone::Waiting => ui::needs_color(k),
-        Tone::Failed => crate::theme::failed(),
+        Tone::Failed => agenthail_ui::theme::failed(),
         Tone::Quiet => weak(k),
     }
 }
@@ -456,7 +456,7 @@ pub(crate) fn entry_icon(entry: &Entry) -> &'static rune::Icon {
 fn pin_button(entry: &Entry, pinned: bool, k: &Kit) -> El {
     let id = entry.id();
     let label = if pinned { format!("Unpin {}", entry.label) } else { format!("Pin {}", entry.label) };
-    rune_kit::IconButton::new(&crate::icons::PIN)
+    rune_kit::IconButton::new(&agenthail_ui::icons::PIN)
         .label(label)
         .help(pin_help(pinned, entry.offered))
         .control_size(ControlSize::Small)
@@ -558,7 +558,7 @@ fn extension_card(s: &App, ext: &Extension, own: &[&Entry], host: &Host, k: &Kit
     }
     body = body.children(capability_line("Allowed to", &ext.capabilities, false, k)).children(capability_line("Asks to", &ext.pending_capabilities, true, k));
     for p in problems(ext) {
-        let line = text(p.text).font(k.text(META)).color(if p.failed { crate::theme::failed() } else { ui::needs_color(k) }).wrap().w_full();
+        let line = text(p.text).font(k.text(META)).color(if p.failed { agenthail_ui::theme::failed() } else { ui::needs_color(k) }).wrap().w_full();
         body = body.child(match p.detail {
             Some(detail) => line.help(detail),
             None => line,
@@ -585,7 +585,7 @@ fn host_tools(s: &App, catalog: &Catalog, k: &Kit) -> Option<El> {
     let history = Button::new("History")
         .variant(ButtonVariant::Ghost)
         .control_size(ControlSize::Small)
-        .icon(&crate::icons::CLOCK)
+        .icon(&agenthail_ui::icons::CLOCK)
         .help(if catalog.host.is_local() { "Every change to the extensions on this computer, with Undo".to_string() } else { format!("Every change to the extensions on {}, with Undo", catalog.host.name) })
         .on_press(move |s: &mut App| extension_sheets::open_history(s, history_host.clone()))
         .build(k)
@@ -616,7 +616,7 @@ fn catalog_block(s: &App, catalog: &Catalog, titled: bool, origin: &str, k: &Kit
     }
     block = block.child(head.children(host_tools(s, catalog, k)));
     if let Some(error) = &catalog.error {
-        block = block.child(text(error.clone()).font(k.text(META)).color(crate::theme::failed()).wrap().w_full());
+        block = block.child(text(error.clone()).font(k.text(META)).color(agenthail_ui::theme::failed()).wrap().w_full());
     }
     let Some(list) = &catalog.list else {
         if catalog.error.is_none() {
@@ -664,7 +664,7 @@ pub fn hub(s: &App, cx: &mut Cx<App>, main_kit: &Kit) -> El {
         list = list.child(text("Fixture mode: no daemon to list extensions from.".to_string()).font(k.text(BODY)).color(weak(&k)));
     }
     if let Some(error) = &s.ov.ext.hosts_error {
-        list = list.child(text(error.clone()).font(k.text(META)).color(crate::theme::failed()).wrap().w_full());
+        list = list.child(text(error.clone()).font(k.text(META)).color(agenthail_ui::theme::failed()).wrap().w_full());
     }
     let shown = sections(s);
     let titled = shown.len() > 1 || shown.iter().any(|c| !c.host.is_local());
@@ -712,7 +712,7 @@ fn page_tools(s: &App, id: &str, k: &Kit) -> El {
         .gap(4.0)
         .items_center()
         .child(
-            rune_kit::IconButton::new(&crate::icons::PANEL_RIGHT)
+            rune_kit::IconButton::new(&agenthail_ui::icons::PANEL_RIGHT)
                 .label(if tabbed { "In the session panel" } else { "Add to the session panel" })
                 .help(if tabbed { "Shown as a tab in the session panel" } else { "Add as a tab in the session panel" })
                 .control_size(ControlSize::Small)
@@ -770,7 +770,7 @@ pub fn page(s: &App, cx: &mut Cx<App>, id: &str, main_kit: &Kit) -> El {
                     .justify_center()
                     .gap(10.0)
                     .padding(32.0)
-                    .child(icon(&icons::WARNING, 28.0).color(crate::theme::failed()))
+                    .child(icon(&icons::WARNING, 28.0).color(agenthail_ui::theme::failed()))
                     .child(text(entry.label.clone()).font(k.text(HEAD)).color(strong(&k)))
                     .child(text(message.clone()).font(k.text(BODY)).color(weak(&k)).wrap().max_w(520.0))
                     .child(Button::new("Reload").variant(ButtonVariant::Contrast).control_size(ControlSize::Small).on_press(|s: &mut App| s.ov.ext.web.reload()).build(&k).key("ext-retry"))

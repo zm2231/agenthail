@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::App;
-use crate::wake::to_thread;
+use agenthail_ui::wake::to_thread;
 
 pub const PANES: [&str; 3] = ["Sidebar", "Needs you", "Sessions"];
 
@@ -281,7 +281,7 @@ fn writer() -> &'static Sender<Write> {
                 let failed = written.clone().err();
                 let moved = std::mem::replace(&mut *FAILED.lock().expect("layout lock"), failed.clone()) != failed;
                 if moved || failed.is_some() {
-                    crate::wake::poke();
+                    agenthail_ui::wake::poke();
                 }
                 if let Some(done) = done {
                     let _ = done.send(written);
@@ -300,7 +300,7 @@ pub fn save(s: &App) {
         *FAILED.lock().expect("layout lock") = Some("HOME is not set".into());
         return;
     }
-    if FAILED_AT.lock().expect("layout lock").is_some_and(|at| !crate::wake::due_after(at, WRITE_RETRY)) {
+    if FAILED_AT.lock().expect("layout lock").is_some_and(|at| !agenthail_ui::wake::due_after(at, WRITE_RETRY)) {
         return;
     }
     let now = encode(s);

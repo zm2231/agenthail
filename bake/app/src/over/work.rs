@@ -18,7 +18,7 @@ use crate::over::{WorkKey, plain, short_id};
 use crate::over::ui::{self, BODY, BODY_MED, HEAD, META, META_MED, TITLE, base, strong, weak};
 use crate::over::go;
 use crate::{App, Screen};
-use crate::wake::channel;
+use agenthail_ui::wake::channel;
 
 fn phase_badge(w: &feed::derive::Work, k: &Kit) -> El {
     let Some(phase) = shown_step(&w.phase, &w.state) else {
@@ -502,7 +502,7 @@ pub fn drain(s: &mut App) -> bool {
         }
     }
     if let Some(at) = s.ov.work.sends.next_due(clock) {
-        crate::wake::due_clock(at, clock);
+        agenthail_ui::wake::due_clock(at, clock);
     }
     changed
 }

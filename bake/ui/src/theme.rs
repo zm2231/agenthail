@@ -63,7 +63,7 @@ impl Paint {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "probe"))]
     pub fn light() -> Paint {
         Paint::plain_light().map(crate::cream::cream)
     }

@@ -14,7 +14,7 @@ use feed::wake::Sender;
 use feed::watch::{Ask, Hurried, OnNeed};
 use rune::TextEdit;
 
-use crate::wake::{channel, to_thread};
+use agenthail_ui::wake::{channel, to_thread};
 
 const OLD_RECHECK: Duration = Duration::from_secs(300);
 
@@ -100,7 +100,7 @@ pub struct State {
     reply_keys: HashMap<String, (String, String)>,
     pub reply_unknown: HashSet<String>,
     answered: HashMap<String, String>,
-    pub drawn: std::cell::RefCell<crate::over::revisions::Revisions<Decision>>,
+    pub drawn: std::cell::RefCell<agenthail_ui::revisions::Revisions<Decision>>,
     pub reviewed: HashMap<WorkKey, Sent>,
     covers: HashMap<String, Vec<(String, String)>>,
     moved: HashMap<String, (time::OffsetDateTime, String)>,
@@ -245,7 +245,7 @@ fn drain_done(s: &mut crate::App) -> bool {
     let decided = s.ov.inbox.decided.clone();
     let mut changed = false;
     let held = s.ov.inbox.review_old.len();
-    s.ov.inbox.review_old.retain(|_, at| !crate::wake::due_after(*at, OLD_RECHECK));
+    s.ov.inbox.review_old.retain(|_, at| !agenthail_ui::wake::due_after(*at, OLD_RECHECK));
     changed |= s.ov.inbox.review_old.len() != held;
     while let Ok(done) = s.ov.inbox.rx.try_recv() {
         changed = true;

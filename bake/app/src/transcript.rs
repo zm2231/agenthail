@@ -10,8 +10,8 @@ use rune_kit::{Kit, MarkdownStyle};
 use rune_kit::markdown::Markdown;
 
 use crate::App;
-use crate::icons;
-use crate::theme::{self, BODY_BOLD, META, META_BOLD, accent, failed, faint, line, muted, wash};
+use agenthail_ui::icons;
+use agenthail_ui::theme::{self, BODY_BOLD, META, META_BOLD, accent, failed, faint, line, muted, wash};
 
 pub struct Replay {
     lines: Vec<(f64, String)>,
@@ -126,7 +126,7 @@ fn watch_end(id: String) -> impl Fn(rune::ScrollPos) + 'static {
         BEHIND.with_borrow_mut(|b| {
             if b.0 != id || b.1 != hidden {
                 *b = (id.clone(), hidden, true);
-                crate::wake::poke();
+                agenthail_ui::wake::poke();
             }
         });
     }
@@ -215,12 +215,12 @@ fn first_line(text: &str, max: usize) -> String {
 }
 
 fn markdown(body: &str, k: &Kit) -> El {
-    let p = crate::theme::paint();
+    let p = agenthail_ui::theme::paint();
     let style = markdown_style(&p, k);
     Markdown::new(body.to_string()).selectable(true).on_link(|_: &mut crate::App, url| crate::open_link(url)).render(&style).selection_group(false)
 }
 
-fn markdown_style(p: &crate::theme::Paint, k: &Kit) -> MarkdownStyle {
+fn markdown_style(p: &agenthail_ui::theme::Paint, k: &Kit) -> MarkdownStyle {
     let kit = markdown_kit(p.dark, p.increased, k);
     MarkdownStyle::from_kit(&kit).text(p.text).muted(p.muted).code_block_text(kit.role_color(rune_kit::TextRole::Code))
 }
@@ -229,7 +229,7 @@ fn markdown_kit(dark: bool, increased: bool, k: &Kit) -> Kit {
     let neutral = Kit::neutral(dark);
     let mut neutral = if increased { neutral.increased_contrast() } else { neutral };
     if !dark {
-        crate::cream::kit(&mut neutral);
+        agenthail_ui::cream::kit(&mut neutral);
     }
     Kit { roles: k.roles, ..neutral.with_text_scale(k.text_scale()) }
 }
@@ -372,7 +372,7 @@ fn work_el(cx: &Cx, id: &str, work: &Work, open: bool, k: &Kit) -> El {
         .radius(9.0)
         .fill(if work.live { accent().alpha(0.08) } else { wash() })
         .border(1.0, if work.live { accent().alpha(0.22) } else { line() })
-        .hover(crate::theme::ink(0.09))
+        .hover(agenthail_ui::theme::ink(0.09))
         .press_scale(0.98)
         .child(lead)
         .child(text(label).font(k.text(META)).color(tint))
@@ -463,7 +463,7 @@ fn agent_el(cx: &Cx, block: &str, entry: &AgentEntry, k: &Kit) -> El {
                 .children(tools),
         );
     let card = if expanded { card.items_start() } else { card.items_center() };
-    if expandable && !expanded { card.hover(crate::theme::ink(0.09)).on_press(toggle_in(key, block.to_string())) } else { card }
+    if expandable && !expanded { card.hover(agenthail_ui::theme::ink(0.09)).on_press(toggle_in(key, block.to_string())) } else { card }
 }
 
 fn block_el(cx: &Cx, block: &Block, open: bool, gap: f32, last: bool, k: &Kit) -> El {
@@ -485,8 +485,8 @@ fn block_el(cx: &Cx, block: &Block, open: bool, gap: f32, last: bool, k: &Kit) -
             col()
                 .max_w(560.0)
                 .corners([18.0, 18.0, 6.0, 18.0])
-                .linear_gradient(160.0, if crate::theme::paint().dark { [(0.0, rune::oklch(0.33, 0.06, 268.0)), (1.0, rune::oklch(0.27, 0.05, 275.0))] } else { [(0.0, crate::cream::cream(rune::oklch(0.93, 0.03, 268.0))), (1.0, crate::cream::cream(rune::oklch(0.90, 0.035, 275.0)))] })
-                .border(1.0, crate::theme::ink(0.08))
+                .linear_gradient(160.0, if agenthail_ui::theme::paint().dark { [(0.0, rune::oklch(0.33, 0.06, 268.0)), (1.0, rune::oklch(0.27, 0.05, 275.0))] } else { [(0.0, agenthail_ui::cream::cream(rune::oklch(0.93, 0.03, 268.0))), (1.0, agenthail_ui::cream::cream(rune::oklch(0.90, 0.035, 275.0)))] })
+                .border(1.0, agenthail_ui::theme::ink(0.08))
                 .px(15.0)
                 .py(10.0)
                 .child(markdown(body, k)),
@@ -509,7 +509,7 @@ fn block_el(cx: &Cx, block: &Block, open: bool, gap: f32, last: bool, k: &Kit) -
                 .py(6.0)
                 .radius(9.0)
                 .fill(wash())
-                .hover(crate::theme::ink(0.09))
+                .hover(agenthail_ui::theme::ink(0.09))
                 .child(icon(&icons::MESSAGE, k.text_size(13.0)).color(faint()))
                 .child(text(label.clone()).font(k.text(META)).color(muted()))
                 .child(icon(if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, k.text_size(12.0)).color(faint()))
@@ -529,7 +529,7 @@ fn block_el(cx: &Cx, block: &Block, open: bool, gap: f32, last: bool, k: &Kit) -
         Kind::Unknown { title, kind, text: body } => {
             let head = row().w_full().gap(8.0).items_center().child(text(title.clone()).font(k.text(META_BOLD)).color(theme::text()).truncate().min_w(0.0)).child(row().px(5.0).py(1.0).radius(8.0).fill(wash()).child(text(kind.clone()).font(k.text(META.mono())).color(muted())));
             let content = if body.trim().is_empty() { text("No recorded content.").font(k.text(META)).color(faint()) } else { markdown(body, k) };
-            col().key(format!("unknown-{}", block.id)).w_full().gap(4.0).px(12.0).py(9.0).radius(12.0).fill(crate::theme::ink(0.04)).border(1.0, line()).child(head).child(content)
+            col().key(format!("unknown-{}", block.id)).w_full().gap(4.0).px(12.0).py(9.0).radius(12.0).fill(agenthail_ui::theme::ink(0.04)).border(1.0, line()).child(head).child(content)
         }
     };
     let mut row_el = col().w_full().max_w(780.0).px(36.0).pt(gap).child(body);
@@ -553,7 +553,7 @@ fn view_el(cx: &Cx, view: &feed::item::ViewRef, latest: bool, k: &Kit) -> El {
             .key(format!("view-old-{}", cx.block))
             .gap(6.0)
             .items_center()
-            .child(icon(&crate::icons::VIEW, k.text_size(12.0)).color(faint()))
+            .child(icon(&agenthail_ui::icons::VIEW, k.text_size(12.0)).color(faint()))
             .child(text(format!("{title} · shown again below")).font(k.text(META)).color(faint()).truncate());
     }
     let key = crate::views::Key::new(cx.session, &view.name, crate::views::Place::Inline);
@@ -570,19 +570,19 @@ fn view_el(cx: &Cx, view: &feed::item::ViewRef, latest: bool, k: &Kit) -> El {
             .py(7.0)
             .radius(10.0)
             .border(1.0, line())
-            .child(icon(&crate::icons::VIEW, k.text_size(13.0)).color(faint()))
+            .child(icon(&agenthail_ui::icons::VIEW, k.text_size(13.0)).color(faint()))
             .child(text(title).font(k.text(META_BOLD)).color(muted()).truncate().grow(1.0).min_w(0.0))
-            .child(action(format!("view-open-{}", view.name), &crate::icons::PANEL_RIGHT, "Open in panel", k).on_press(move |s: &mut crate::App| crate::ui::panel::open_view(s, &open)));
+            .child(action(format!("view-open-{}", view.name), &agenthail_ui::icons::PANEL_RIGHT, "Open in panel", k).on_press(move |s: &mut crate::App| crate::ui::panel::open_view(s, &open)));
     }
     let pinned = crate::ui::panel::view_pinned(cx.app, cx.session, &view.name);
     let head = row()
         .w_full()
         .gap(8.0)
         .items_center()
-        .child(icon(&crate::icons::VIEW, k.text_size(13.0)).color(faint()))
+        .child(icon(&agenthail_ui::icons::VIEW, k.text_size(13.0)).color(faint()))
         .child(text(title).font(k.text(META_BOLD)).color(muted()).truncate().grow(1.0).min_w(0.0))
-        .child(action(format!("view-open-{}", view.name), &crate::icons::PANEL_RIGHT, "Open in panel", k).on_press(move |s: &mut crate::App| crate::ui::panel::open_view(s, &open)))
-        .child(action(format!("view-pin-{}", view.name), &crate::icons::PIN, if pinned { "Pinned" } else { "Pin as tab" }, k).on_press(move |s: &mut crate::App| crate::ui::panel::pin_view(s, &session, &pin)));
+        .child(action(format!("view-open-{}", view.name), &agenthail_ui::icons::PANEL_RIGHT, "Open in panel", k).on_press(move |s: &mut crate::App| crate::ui::panel::open_view(s, &open)))
+        .child(action(format!("view-pin-{}", view.name), &agenthail_ui::icons::PIN, if pinned { "Pinned" } else { "Pin as tab" }, k).on_press(move |s: &mut crate::App| crate::ui::panel::pin_view(s, &session, &pin)));
     col().key(format!("view-{}", cx.block)).w_full().gap(6.0).child(head).child(crate::ui::panel::frame(cx.app, &key, Some(height), k))
 }
 
@@ -710,7 +710,7 @@ pub fn view(s: &App, id: &str, k: &Kit) -> El {
                 (Kind::View { .. }, _) => s.views.rev as usize ^ ((crate::ui::panel::view_pinned(s, &key, block_view_name(block)) as usize) << 48),
                 _ => 0,
             };
-            memo(&block.id, (pane.revs[i], pane.held, open, last, gap.to_bits(), images, crate::theme::paint_key(), row_kit.text_scale().to_bits(), roles, today), || block_el(&cx, block, open, gap, last, &row_kit))
+            memo(&block.id, (pane.revs[i], pane.held, open, last, gap.to_bits(), images, agenthail_ui::theme::paint_key(), row_kit.text_scale().to_bits(), roles, today), || block_el(&cx, block, open, gap, last, &row_kit))
         },
     );
     let watch = id.to_string();
@@ -732,9 +732,9 @@ pub fn view(s: &App, id: &str, k: &Kit) -> El {
         .px(10.0)
         .py(6.0)
         .radius(14.0)
-        .fill(crate::theme::raised())
+        .fill(agenthail_ui::theme::raised())
         .border(1.0, line())
-        .hover(crate::theme::ink(0.08))
+        .hover(agenthail_ui::theme::ink(0.08))
         .role("button")
         .label("Jump to latest")
         .on_press(move |_: &mut App, tx: &mut rune::Tx| tx.scroll_to_bottom(target.clone()))

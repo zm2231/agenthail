@@ -6,7 +6,7 @@ use rune_theme_opencode::icons;
 use feed::derive::digest::{HAPPENED, count, cut, pick};
 use feed::derive::sessions::live;
 
-use crate::over::rows::Part;
+use agenthail_ui::rows::Part;
 use crate::over::{Happened, Line, Project};
 use crate::over::ui::{self, BODY, BODY_MED, HEAD, META, META_MED, Room, TITLE, base, strong, weak};
 use crate::over::{go, next_need, open_target};
@@ -71,7 +71,7 @@ fn room(s: &App, needs: Option<usize>, brief: bool, tabs: bool, k: &Kit) -> Room
 
 fn line_part<'a>(s: &App, key: String, l: &'a Line, k: &'a Kit) -> Part<'a> {
     let ago = s.ov.d.ago(&l.at);
-    let shows = crate::over::rows::hash(&(l.kind, &l.text, &l.detail, &ago, &l.target));
+    let shows = agenthail_ui::rows::hash(&(l.kind, &l.text, &l.detail, &ago, &l.target));
     Part::row(key.clone(), shows, move || {
         let (glyph, color) = ui::happened_style(l.kind, k);
         let t = l.target.clone();
@@ -102,14 +102,14 @@ fn line_part<'a>(s: &App, key: String, l: &'a Line, k: &'a Kit) -> Part<'a> {
 }
 
 pub fn line_id(project: &str, l: &Line) -> String {
-    format!("d-{project}-{:?}-{}", l.kind, crate::over::rows::target_id(&l.target))
+    format!("d-{project}-{:?}-{}", l.kind, agenthail_ui::rows::target_id(&l.target))
 }
 
 pub fn digest_block<'a>(s: &'a App, p: &'a Project, lines: &'a [Line], max: usize, looked: Option<&str>, catch_up: bool, k: &'a Kit) -> Part<'a> {
     let summary: Vec<String> = HAPPENED.iter().map(|h| (count(lines, *h), h.word())).filter(|(n, _)| *n > 0).map(|(n, w)| format!("{n} {w}")).collect();
     let summary = summary.join(" · ");
     let brief = catch_up.then(|| crate::over::decisions::brief_shown(s, &p.key));
-    let head_shows = crate::over::rows::hash(&(&p.key, &p.name, &summary, &brief));
+    let head_shows = agenthail_ui::rows::hash(&(&p.key, &p.name, &summary, &brief));
     let head = Part::row(format!("d-{}-head", p.key), head_shows, move || {
         let key = p.key.clone();
         let mut c = col().w_full().gap(2.0);
@@ -148,7 +148,7 @@ pub fn digest_block<'a>(s: &'a App, p: &'a Project, lines: &'a [Line], max: usiz
         let more = format!("{} more in {}", lines.len() - max, p.name);
         parts.push(Part::row(format!("d-{}-more", p.key), more.clone(), move || text(more).font(k.text(META)).color(weak(k)).pl(35.0).pt(4.0)));
     }
-    Part::group(format!("digest-{}", p.key), crate::over::rows::version((), &parts), move || {
+    Part::group(format!("digest-{}", p.key), agenthail_ui::rows::version((), &parts), move || {
         let mut c = col().w_full().gap(2.0).padding(14.0);
         for part in parts {
             c = c.child(part.el());
@@ -165,7 +165,7 @@ pub fn hands_on_card<'a>(s: &App, i: usize, id: &'a str, k: &'a Kit) -> Part<'a>
     let gist = s.ov.d.gist(x);
     let gist = if gist == x.display.label { "No summary yet".to_string() } else { gist };
     let project = x.project_name();
-    let shows = crate::over::rows::hash(&(i, id, busy, &idle, &title, &gist, &project));
+    let shows = agenthail_ui::rows::hash(&(i, id, busy, &idle, &title, &gist, &project));
     Part::row(format!("hands-{id}"), shows, move || {
         let idc = id.to_string();
         let status = if busy {
@@ -198,7 +198,7 @@ pub fn moving_row<'a>(s: &App, id: &'a str, k: &'a Kit) -> Part<'a> {
     let what = crate::over::preview(&if !x.display.detail.is_empty() { x.display.detail.clone() } else { s.ov.d.gist(x) });
     let title = ui::short_title(&s.ov.d.title(x), 34);
     let project = x.project_name();
-    let shows = crate::over::rows::hash(&(id, &what, &title, &project));
+    let shows = agenthail_ui::rows::hash(&(id, &what, &title, &project));
     Part::row(format!("moving-{id}"), shows, move || {
         let idc = id.to_string();
         row()
@@ -231,7 +231,7 @@ fn focus_card<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
     let ago = s.ov.d.ago(&n.at);
     let acts = crate::over::need_acts::Acts::of(s, n);
     let extras = crate::over::need_acts::Extras::of(s, n);
-    let shows = crate::over::rows::hash(&((n.kind, n.questions), n.group, ix, total, listed, &n.project, (&n.who, &n.host, n.avatar_name()), &ago, &n.label, &n.title, &n.target, (&acts, &extras)));
+    let shows = agenthail_ui::rows::hash(&((n.kind, n.questions), n.group, ix, total, listed, &n.project, (&n.who, &n.host, n.avatar_name()), &ago, &n.label, &n.title, &n.target, (&acts, &extras)));
     let answering = crate::over::need_acts::backing(s, n).is_some_and(|d| s.ov.inbox.open.as_deref() == Some(d.id().as_str()));
     let draw = move || {
         let head = row()
@@ -285,7 +285,7 @@ fn toolbar<'a>(s: &'a App, strip: bool, k: &'a Kit) -> ui::Bar<'a> {
     let room = room(s, needs, brief, tabs.is_some(), k);
     let leading = match tabs {
         None => leading,
-        Some(tabs) => Part::group("now-leading-tabs", crate::over::rows::version((), [&leading, &tabs]), move || {
+        Some(tabs) => Part::group("now-leading-tabs", agenthail_ui::rows::version((), [&leading, &tabs]), move || {
             let title = row().shrink_by(TITLE_SHRINK).child(leading.el());
             row().key("now-leading-tabs").w_full().gap(TOOLBAR_GAP).items_center().child(title).child(row().grow(1.0).shrink().min_w(0.0).child(tabs.el()))
         }),
@@ -351,7 +351,7 @@ pub fn panes(s: &App, cx: &mut Cx<App>, _layer: &mut Vec<El>, main_kit: &Kit) ->
     centre.push(crate::over::decisions::section_part(s, k, main_kit));
     let since = format!("{}, from the records", since_note(s, looked));
     let quiet = digests.iter().all(|(_, lines)| lines.is_empty());
-    centre.push(Part::row("since-head", crate::over::rows::hash(&(&since, quiet)), move || {
+    centre.push(Part::row("since-head", agenthail_ui::rows::hash(&(&since, quiet)), move || {
         col()
             .w_full()
             .gap(3.0)
@@ -363,7 +363,7 @@ pub fn panes(s: &App, cx: &mut Cx<App>, _layer: &mut Vec<El>, main_kit: &Kit) ->
         centre.push(digest_block(s, p, lines, 5, looked, false, k));
     }
     let centre_head = ui::pane_head_part(s, 1, crate::over::layout::PANES[1], k);
-    let v = crate::over::rows::version((), centre.iter().chain([&centre_head]));
+    let v = agenthail_ui::rows::version((), centre.iter().chain([&centre_head]));
     let centre = Part::group("now-centre", v, move || {
         let mut c = col().w_full().max_w(860.0).gap(16.0).px(28.0).pt(20.0).pb(40.0);
         for (i, p) in centre.into_iter().enumerate() {
@@ -382,7 +382,7 @@ pub fn panes(s: &App, cx: &mut Cx<App>, _layer: &mut Vec<El>, main_kit: &Kit) ->
     let none = moving.is_empty();
     let moving: Vec<Part> = moving.iter().take(6).map(|x| moving_row(s, &x.id, k)).collect();
     let rail_head = ui::pane_head_part(s, 2, crate::over::layout::PANES[2], k);
-    let v = crate::over::rows::version((wide, none), hands.iter().chain(&moving).chain([&hands_head, &sessions, &moving_head, &rail_head]));
+    let v = agenthail_ui::rows::version((wide, none), hands.iter().chain(&moving).chain([&hands_head, &sessions, &moving_head, &rail_head]));
     let rail = Part::group("now-rail", v, move || {
         let mut rail = col().w_full().max_w(if wide { 820.0 } else { 10000.0 }).gap(10.0).px(14.0).pt(16.0).pb(24.0).child(hands_head.el());
         if wide {
@@ -411,7 +411,7 @@ pub fn panes(s: &App, cx: &mut Cx<App>, _layer: &mut Vec<El>, main_kit: &Kit) ->
     let side_in_main = (!side_c && !side_in_split).then(|| (ui::pane_head_part(s, 0, crate::over::layout::PANES[0], k), ui::sidebar_part(s, None, None, k)));
     let centre = (!centre_c).then_some(centre);
     let counts = (s.ov.needs_count(), s.ov.hands_on.len());
-    let v = crate::over::rows::version((side_c, centre_c, rail_c, counts), centre.iter().chain(&rail_in_main).chain(side_in_main.iter().flat_map(|(h, b)| [h, b])));
+    let v = agenthail_ui::rows::version((side_c, centre_c, rail_c, counts), centre.iter().chain(&rail_in_main).chain(side_in_main.iter().flat_map(|(h, b)| [h, b])));
     let main = Part::group("now-main", v, move || {
         let mut main = row().w_full().h_full().gap(8.0);
         let strip_wrap = |e: El| col().h_full().py(8.0).child(e);

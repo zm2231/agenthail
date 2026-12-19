@@ -3,7 +3,7 @@ use rune::{AppSpec, Env, Runtime, col, text};
 use rune_kit::KitCx;
 
 use super::{Win, scenes, spec};
-use crate::theme;
+use agenthail_ui::theme;
 
 const DT: f64 = 1.0 / 60.0;
 const MAIN: (f32, f32) = (900.0, 1000.0);

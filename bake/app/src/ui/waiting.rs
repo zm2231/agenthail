@@ -76,9 +76,9 @@ pub(crate) fn switcher(owner: &str, open: &[&OpenRequest], shown: &str, k: &Kit)
     let step = |by: isize, glyph: &'static rune::Icon, key: &str| {
         let target = at.checked_add_signed(by).and_then(|i| open.get(i)).map(|r| r.id.clone());
         let owner = owner.to_string();
-        let el = col().key(format!("ask-switch-{key}")).size(k.text_size(22.0), k.text_size(22.0)).radius(6.0).items_center().justify_center().fill(crate::theme::ink(0.06)).child(icon(glyph, k.text_size(12.0)).color(if target.is_some() { theme::text() } else { faint() }));
+        let el = col().key(format!("ask-switch-{key}")).size(k.text_size(22.0), k.text_size(22.0)).radius(6.0).items_center().justify_center().fill(agenthail_ui::theme::ink(0.06)).child(icon(glyph, k.text_size(12.0)).color(if target.is_some() { theme::text() } else { faint() }));
         match target {
-            Some(id) => el.hover(crate::theme::ink(0.12)).on_press(move |s: &mut App| {
+            Some(id) => el.hover(agenthail_ui::theme::ink(0.12)).on_press(move |s: &mut App| {
                 s.asks.shown.insert(owner.clone(), id.clone());
             }),
             None => el.opacity(0.5),
@@ -157,9 +157,9 @@ fn pick_el(request: &str, (qi, count): (usize, usize), siblings: Vec<String>, op
         .px(12.0)
         .py(8.0)
         .radius(10.0)
-        .fill(if picked { attention().alpha(0.22) } else { crate::theme::ink(0.05) })
-        .border(1.0, if picked { attention().alpha(0.6) } else { crate::theme::ink(0.10) })
-        .hover(crate::theme::ink(0.10))
+        .fill(if picked { attention().alpha(0.22) } else { agenthail_ui::theme::ink(0.05) })
+        .border(1.0, if picked { attention().alpha(0.6) } else { agenthail_ui::theme::ink(0.10) })
+        .hover(agenthail_ui::theme::ink(0.10))
         .child(icon(if picked { &icons::CHECK_CIRCLE } else { &icons::TARGET }, k.text_size(14.0)).color(if picked { attention() } else { faint() }))
         .child(col().grow(1.0).min_w(0.0).gap(2.0).child(text(label).font(k.text(BODY_BOLD)).color(theme::text()).wrap()).children((!option.description.is_empty()).then(|| text(option.description.clone()).font(k.text(META)).color(muted()).wrap().max_lines(2))))
         .children(recommended.then(|| row().px(7.0).py(2.0).radius(6.0).fill(attention().alpha(0.2)).child(text("Recommended").font(k.text(META_BOLD)).color(attention()))));
@@ -193,8 +193,8 @@ pub(crate) fn own_words(s: &App, key: String, placeholder: &str, submit: Option<
         .px(12.0)
         .py(8.0)
         .radius(10.0)
-        .fill(crate::theme::ink(0.04))
-        .border(1.0, crate::theme::ink(0.10))
+        .fill(agenthail_ui::theme::ink(0.04))
+        .border(1.0, agenthail_ui::theme::ink(0.10))
         .color(theme::text())
         .placeholder(placeholder.to_string(), faint())
         .on_edit(move |s: &mut App| s.typed.entry(lens.clone()).or_insert_with(|| rune::TextEdit::new("")));
@@ -369,15 +369,15 @@ fn field_el(s: &App, request: &str, field: &Field, busy: bool, k: &Kit) -> El {
                 .px(10.0)
                 .py(6.0)
                 .radius(8.0)
-                .fill(if on { attention().alpha(0.22) } else { crate::theme::ink(0.05) })
-                .border(1.0, if on { attention().alpha(0.6) } else { crate::theme::ink(0.10) })
+                .fill(if on { attention().alpha(0.22) } else { agenthail_ui::theme::ink(0.05) })
+                .border(1.0, if on { attention().alpha(0.6) } else { agenthail_ui::theme::ink(0.10) })
                 .child(icon(if on { &icons::CHECK_CIRCLE } else { &icons::TARGET }, k.text_size(12.0)).color(if on { attention() } else { faint() }))
                 .child(text(if o.label.is_empty() { o.value.clone() } else { o.label.clone() }).font(k.text(META_BOLD)).color(theme::text()));
             if busy {
                 return pill.opacity(0.5);
             }
             let (rid, f, value) = (request.to_string(), field.clone(), o.value.clone());
-            pill.hover(crate::theme::ink(0.10)).on_press(move |s: &mut App| s.asks.forms.entry(rid.clone()).or_default().pick(&f, &value))
+            pill.hover(agenthail_ui::theme::ink(0.10)).on_press(move |s: &mut App| s.asks.forms.entry(rid.clone()).or_default().pick(&f, &value))
         })));
     } else {
         let key = field_key(request, field);
@@ -391,8 +391,8 @@ fn field_el(s: &App, request: &str, field: &Field, busy: bool, k: &Kit) -> El {
                 .px(12.0)
                 .py(8.0)
                 .radius(10.0)
-                .fill(crate::theme::ink(0.04))
-                .border(1.0, crate::theme::ink(0.10))
+                .fill(agenthail_ui::theme::ink(0.04))
+                .border(1.0, agenthail_ui::theme::ink(0.10))
                 .color(theme::text())
                 .placeholder(if matches!(field.kind.as_str(), "integer" | "number") { "A number" } else { "" }.to_string(), faint())
                 .on_edit(move |s: &mut App| s.typed.entry(lens.clone()).or_insert_with(|| rune::TextEdit::new(initial.clone()))),
@@ -480,7 +480,7 @@ fn request_body_plain(s: &App, request: &OpenRequest, route: Route, busy: bool, 
         c = c
             .children(request.description.as_ref().filter(|d| !d.trim().is_empty() && request.title.is_some()).map(|d| text(d.clone()).font(k.text(META)).color(muted()).wrap()))
             .children(request.reason.as_ref().filter(|r| !r.trim().is_empty()).map(|r| text(r.clone()).font(k.text(META)).color(muted()).wrap()))
-            .children(request.shown_detail().map(|d| col().key("request-detail").w_full().max_h(140.0).scroll(ScrollSpec { stick_bottom: false }).px(10.0).py(8.0).radius(8.0).fill(crate::theme::ink(0.06)).child(text(d).font(k.text(META.mono())).color(theme::text()).wrap())))
+            .children(request.shown_detail().map(|d| col().key("request-detail").w_full().max_h(140.0).scroll(ScrollSpec { stick_bottom: false }).px(10.0).py(8.0).radius(8.0).fill(agenthail_ui::theme::ink(0.06)).child(text(d).font(k.text(META.mono())).color(theme::text()).wrap())))
             .children((!request.blocked_path.trim().is_empty()).then(|| text(request.blocked_path.clone()).font(k.text(META.mono())).color(muted()).wrap()));
     }
     let replying = s.asks.replying.contains(&request.id);
@@ -505,12 +505,12 @@ pub(crate) fn choice_el(i: usize, c: Choice, busy: bool, route: &Route, k: &Kit)
         .px(12.0)
         .py(10.0)
         .radius(12.0)
-        .fill(if accent_on { attention().alpha(0.14) } else { crate::theme::ink(0.05) })
-        .border(1.0, if accent_on { attention().alpha(0.45) } else { crate::theme::ink(0.10) })
-        .hover(if accent_on { attention().alpha(0.22) } else { crate::theme::ink(0.10) })
+        .fill(if accent_on { attention().alpha(0.14) } else { agenthail_ui::theme::ink(0.05) })
+        .border(1.0, if accent_on { attention().alpha(0.45) } else { agenthail_ui::theme::ink(0.10) })
+        .hover(if accent_on { attention().alpha(0.22) } else { agenthail_ui::theme::ink(0.10) })
         .press_scale(0.985)
         .motion(SPRING)
-        .child(col().size(k.text_size(24.0), k.text_size(24.0)).radius(7.0).items_center().justify_center().fill(crate::theme::ink(0.08)).child(text((i + 1).to_string()).font(k.text(META_BOLD)).color(theme::text())))
+        .child(col().size(k.text_size(24.0), k.text_size(24.0)).radius(7.0).items_center().justify_center().fill(agenthail_ui::theme::ink(0.08)).child(text((i + 1).to_string()).font(k.text(META_BOLD)).color(theme::text())))
         .child(
             col()
                 .grow(1.0)
@@ -683,7 +683,7 @@ fn unreached_card(s: &App, x: &Session, place: feed::inspect::Unreached, k: &Kit
 }
 
 pub(crate) fn card_shell(body: El, route: Route, key: String, k: &Kit) -> El {
-    let dark = crate::theme::paint().dark;
+    let dark = agenthail_ui::theme::paint().dark;
     let card_el = row()
         .w_full()
         .max_w(780.0)

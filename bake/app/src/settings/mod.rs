@@ -25,7 +25,7 @@ use feed::wake::Sender;
 use rune::{AppHandle, Cx, El, KeyEvent, TextEdit, Tx, WindowHandle, col, el};
 use rune_kit::{KitCx, SegmentedControl};
 
-use crate::theme;
+use agenthail_ui::theme;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Read {
@@ -94,7 +94,7 @@ pub struct Prefs {
     seen: u64,
     rewatch: bool,
     retry_base: Option<std::time::Instant>,
-    pub wake: crate::wake::Wake,
+    pub wake: agenthail_ui::wake::Wake,
     stream_down: Option<String>,
     pub tab: usize,
     revealed_tab: Option<(usize, Option<u32>)>,
@@ -159,7 +159,7 @@ pub fn spec() -> rune::WindowSpec<Prefs> {
 }
 
 pub fn keep(handle: AppHandle<Prefs>, window: WindowHandle) {
-    crate::wake::connect(&crate::wake::SETTINGS, handle.clone());
+    agenthail_ui::wake::connect(&agenthail_ui::wake::SETTINGS, handle.clone());
     WINDOW.with(|w| {
         let _ = w.set((handle, window));
     });
@@ -216,7 +216,7 @@ pub(crate) fn fixtures() -> bool {
 }
 
 pub(crate) fn init() -> Prefs {
-    let (tx, rx) = crate::wake::settings_channel();
+    let (tx, rx) = agenthail_ui::wake::settings_channel();
     let (client, no_client) = connect();
     Prefs {
         client,
@@ -227,7 +227,7 @@ pub(crate) fn init() -> Prefs {
         seen: 0,
         rewatch: false,
         retry_base: None,
-        wake: crate::wake::Wake::default(),
+        wake: agenthail_ui::wake::Wake::default(),
         stream_down: None,
         external: false,
         tab: overview::TAB,
@@ -630,8 +630,8 @@ pub fn notify(s: &mut Prefs, what: Notify) {
 }
 
 pub(crate) fn poll(s: &mut Prefs, _: f64, tx: &mut Tx) -> bool {
-    crate::wake::SETTINGS.rearm();
-    crate::wake::begin(crate::wake::Window::Settings);
+    agenthail_ui::wake::SETTINGS.rearm();
+    agenthail_ui::wake::begin(agenthail_ui::wake::Window::Settings);
     let mut changed = false;
     if !s.loaded && (visible() || std::env::args().any(|a| a == "--window")) {
         s.rewatch = true;
@@ -655,7 +655,7 @@ pub(crate) fn poll(s: &mut Prefs, _: f64, tx: &mut Tx) -> bool {
     }
     if let Some(at) = s.retry_base
         && visible()
-        && crate::wake::due(at)
+        && agenthail_ui::wake::due(at)
     {
         s.retry_base = None;
         fetch(s, Read::Base);
@@ -663,7 +663,7 @@ pub(crate) fn poll(s: &mut Prefs, _: f64, tx: &mut Tx) -> bool {
     if visible() {
         changed |= minute(s);
     }
-    crate::wake::arm(crate::wake::Window::Settings, &mut s.wake, tx);
+    agenthail_ui::wake::arm(agenthail_ui::wake::Window::Settings, &mut s.wake, tx);
     changed
 }
 
@@ -673,7 +673,7 @@ fn minute(s: &mut Prefs) -> bool {
     if turned {
         s.minute = now;
     }
-    crate::wake::when(feed::wake::next_minute(now));
+    agenthail_ui::wake::when(feed::wake::next_minute(now));
     turned
 }
 

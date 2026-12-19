@@ -7,9 +7,9 @@ use feed::activity::{Ready, ready_label};
 use feed::wake::Sender;
 use rune::{El, row, text};
 
-use crate::theme::{META_BOLD, accent};
+use agenthail_ui::theme::{META_BOLD, accent};
 use crate::{App, Screen};
-use crate::wake::channel;
+use agenthail_ui::wake::channel;
 
 pub const RETRY: Duration = Duration::from_secs(10);
 
@@ -141,7 +141,7 @@ pub fn poll(s: &mut App) -> bool {
     let Some(project) = wanted(s) else { return changed };
     let due = match s.readies.counts.get(&project) {
         None => true,
-        Some(c) => !c.asked && c.retry_at.is_some_and(crate::wake::due),
+        Some(c) => !c.asked && c.retry_at.is_some_and(agenthail_ui::wake::due),
     };
     if due {
         read(s, &project);
@@ -162,7 +162,7 @@ pub fn link(s: &App, project: &str, k: &Kit) -> Option<El> {
             .px(8.0)
             .py(3.0)
             .radius(6.0)
-            .hover(crate::theme::ink(0.06))
+            .hover(agenthail_ui::theme::ink(0.06))
             .help("Open this project's work list".to_string())
             .on_press(move |s: &mut App| {
                 crate::over::nav::set_board(s, &key, true);

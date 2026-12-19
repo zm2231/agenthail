@@ -4,8 +4,8 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Kit, KitCx};
 use rune_theme_opencode::icons as theme_icons;
 
 use super::{Ask, Win, open_timeline};
-use crate::icons;
-use crate::theme::{self, BODY, BODY_BOLD, META, META_BOLD, TITLE, accent, failed, faint, line, muted, wash};
+use agenthail_ui::icons;
+use agenthail_ui::theme::{self, BODY, BODY_BOLD, META, META_BOLD, TITLE, accent, failed, faint, line, muted, wash};
 
 pub fn view(w: &Win, cx: &mut Cx<Win>) -> El {
     super::trace("view", w);

@@ -1,9 +1,10 @@
 use super::*;
+use agenthail_ui::legible;
 use rune_kit::TextRole;
 
 #[test]
 fn the_same_appearance_problem_posted_again_does_not_redraw() {
-    let (tx, rx) = crate::wake::channel();
+    let (tx, rx) = agenthail_ui::wake::channel();
     let mut s = State { rx: Some(rx), ..State::default() };
     let problem = Some("Couldn't read appearance settings: down".to_string());
     tx.send(Got::Problem(problem.clone())).unwrap();
@@ -377,14 +378,14 @@ fn cards_in_the_light_pane_sit_between_the_pane_and_the_sidebar() {
 #[test]
 fn light_chip_borders_clear_three_to_one_on_their_fills() {
     let (paint, main, _) = light_kits();
-    crate::theme::set(paint);
-    let outline = crate::theme::outline();
+    agenthail_ui::theme::set(paint);
+    let outline = agenthail_ui::theme::outline();
     for under in [paint.card, paint.card_deep, main.c.bg_base] {
         for fill in [over(paint.wash, under), over(main.c.surface_base, under)] {
             let ratio = contrast(over(outline, fill), fill);
             assert!(ratio >= 3.0, "chip border {ratio}:1 on {fill:?}");
         }
     }
-    crate::theme::set(Paint::dark());
-    assert_eq!(crate::theme::outline(), Paint::dark().line, "dark chips keep their border");
+    agenthail_ui::theme::set(Paint::dark());
+    assert_eq!(agenthail_ui::theme::outline(), Paint::dark().line, "dark chips keep their border");
 }

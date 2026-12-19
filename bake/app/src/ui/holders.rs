@@ -3,8 +3,10 @@ use feed::holders::{self, pins};
 use rune::{El, icon, row, text};
 use rune_kit::{Kit, Menu, MenuItem, Placement};
 
-use crate::theme::{META, accent};
-use crate::{App, icons};
+use agenthail_ui::theme::{META, accent};
+use agenthail_ui::icons;
+
+use crate::App;
 
 pub fn picker(s: &App, x: &Session, k: &Kit) -> Option<El> {
     let shared = x.shared_holders();
@@ -24,7 +26,7 @@ pub fn picker(s: &App, x: &Session, k: &Kit) -> Option<El> {
             .px(8.0)
             .py(3.0)
             .radius(7.0)
-            .hover(crate::theme::ink(0.08))
+            .hover(agenthail_ui::theme::ink(0.08))
             .role("button")
             .label(said)
             .help(holders::summary(shared))

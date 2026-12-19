@@ -3,8 +3,8 @@ use feed::menu::{self, Act};
 use rune::{El, Tx, col, el, icon, row, text, text_input};
 use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit, Menu, MenuEntry, MenuItem, Placement};
 
-use crate::icons;
-use crate::theme::{self, BODY, META, accent, failed, faint, muted};
+use agenthail_ui::icons;
+use agenthail_ui::theme::{self, BODY, META, accent, failed, faint, muted};
 use crate::ui::session_menu::{Confirm, Open, chips_for, choose, close_rename, current_alias, run, save_rename, set};
 use crate::App;
 
@@ -48,7 +48,7 @@ pub fn button(x: &Session, k: &Kit) -> El {
         .radius(9.0)
         .items_center()
         .justify_center()
-        .hover(crate::theme::ink(0.08))
+        .hover(agenthail_ui::theme::ink(0.08))
         .label("Session actions")
         .on_press(move |s: &mut App| {
             s.menus.chip = None;

@@ -11,11 +11,11 @@ use feed::look::{self as fl, Fit, Look, Rgb, Tint, View, Wallpaper};
 use rune::{Color, Cx, El, Pixels, PixelsWrap, SystemMaterial, Tx, el};
 use rune_kit::{Kit, KitCx, KitEnv, KitTheme};
 
-use legible::{Backdrops, hold_kit, hold_paint, over};
+use agenthail_ui::legible::{Backdrops, hold_kit, hold_paint, over};
 
-use crate::text_roles::{Role, Roles};
-use crate::theme::{self, Paint};
-use crate::wake::channel;
+use agenthail_ui::text_roles::{Role, Roles};
+use agenthail_ui::theme::{self, Paint};
+use agenthail_ui::wake::channel;
 
 const SAMPLE_SIDE: u32 = 512;
 const WASH: Color = Color { r: 1.0, g: 1.0, b: 1.0, a: 0.025 };
@@ -522,8 +522,8 @@ fn main_kit(env: &KitEnv, paint: &Paint, roles: Roles, translucent: bool, behind
     let neutral = Kit::neutral(paint.dark);
     let mut k = if env.increased_contrast { neutral.increased_contrast() } else { neutral };
     if !paint.dark {
-        crate::cream::kit(&mut k);
-        k.c.surface_base = crate::cream::inset();
+        agenthail_ui::cream::kit(&mut k);
+        k.c.surface_base = agenthail_ui::cream::inset();
     }
     if translucent {
         k.c.bg_deep = paint.pane;
@@ -543,8 +543,8 @@ fn chrome_kit(env: &KitEnv, paint: &Paint, roles: Roles, translucent: bool, draw
     let base = rune_theme_opencode::kit(paint.dark);
     let mut k = if env.increased_contrast { base.increased_contrast() } else { base.clone() };
     if !paint.dark {
-        crate::cream::kit(&mut k);
-        k.c.surface_base = crate::cream::inset();
+        agenthail_ui::cream::kit(&mut k);
+        k.c.surface_base = agenthail_ui::cream::inset();
     }
     if translucent {
         k.c.bg_deep = paint.pane;
@@ -608,7 +608,7 @@ fn served(look: &Look, dark: bool, system_accent: Rgb) -> (Paint, Roles, Rgb) {
     if dark {
         return (paint, roles, accent_rgb);
     }
-    (paint.map(crate::cream::cream), crate::cream::roles(roles), accent_rgb)
+    (paint.map(agenthail_ui::cream::cream), agenthail_ui::cream::roles(roles), accent_rgb)
 }
 
 pub fn frame<S, R>(cx: &mut Cx<S>, session: bool, glass: bool, build: impl FnOnce(&mut Cx<S>, &theme::Themes) -> R) -> R {
@@ -723,9 +723,6 @@ pub fn hold_glass(background: Wallpaper) {
         s.generation += 1;
     });
 }
-
-#[path = "look_legible.rs"]
-mod legible;
 
 #[cfg(test)]
 #[path = "look_tests.rs"]

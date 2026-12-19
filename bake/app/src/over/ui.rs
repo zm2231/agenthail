@@ -6,7 +6,7 @@ use rune_theme_opencode::icons;
 
 use feed::derive::needs::is_new;
 
-use crate::over::rows::Part;
+use agenthail_ui::rows::Part;
 use crate::over::{Group, Happened, Need, NeedKind, PHASES, Target};
 use crate::over::{go, next_need, open_target};
 use crate::{App, Screen};
@@ -20,7 +20,7 @@ pub const META_MED: TextStyle = TextStyle::new(12.5, 560.0);
 pub const LABEL: TextStyle = TextStyle::new(11.0, 600.0);
 
 pub fn edge() -> Color {
-    crate::theme::paint().border
+    agenthail_ui::theme::paint().border
 }
 
 pub fn strong(k: &Kit) -> Color {
@@ -82,7 +82,7 @@ thread_local! {
 const KEPT_FITS: usize = 2048;
 
 pub fn fit_lines(t: &str, style: TextStyle, width: f32, max: usize) -> String {
-    let key = (t.to_string(), crate::over::rows::hash(&style), width.to_bits(), max);
+    let key = (t.to_string(), agenthail_ui::rows::hash(&style), width.to_bits(), max);
     if let Some(fit) = FITTED.with_borrow(|f| f.get(&key).filter(|(s, _)| *s == style).map(|(_, fit)| fit.clone())) {
         return fit;
     }
@@ -225,12 +225,12 @@ pub fn needs_color(k: &Kit) -> Color {
 pub fn kind_icon(kind: NeedKind) -> &'static Icon {
     match kind {
         NeedKind::Question => &icons::SPEECH_BUBBLE,
-        NeedKind::Waiting => &crate::icons::HAND,
+        NeedKind::Waiting => &agenthail_ui::icons::HAND,
         NeedKind::Approval => &icons::CIRCLE_CHECK,
         NeedKind::Stopped => &icons::WARNING,
         NeedKind::Check => &icons::CHECKLIST,
         NeedKind::CiFailing => &icons::WARNING,
-        NeedKind::Parked => &crate::icons::CLOCK,
+        NeedKind::Parked => &agenthail_ui::icons::CLOCK,
     }
 }
 
@@ -258,7 +258,7 @@ pub fn chip(glyph: &'static Icon, value: &str, k: &Kit) -> El {
         .py(4.0)
         .radius(7.0)
         .fill(k.c.surface_base)
-        .border(1.0, if crate::theme::paint().dark { edge() } else { crate::theme::outline() })
+        .border(1.0, if agenthail_ui::theme::paint().dark { edge() } else { agenthail_ui::theme::outline() })
         .child(icon(glyph, k.text_size(13.0)).color(k.c.icon_base))
         .child(text(value.to_string()).font(k.text(META_MED)).color(base(k)))
 }
@@ -408,12 +408,12 @@ pub fn need_part<'a>(s: &'a App, n: &'a Need, focused: bool, k: &'a Kit, main_ki
     let width = fit_width(s, &fit);
     let acts = crate::over::need_acts::Acts::of(s, n);
     let extras = crate::over::need_acts::Extras::of(s, n);
-    let shows = crate::over::rows::hash(&((n.kind, n.questions), &n.project, &who, n.avatar_name(), &n.label, &n.title, width.map(f32::to_bits), focused, &n.target, &acts, &extras));
-    let row_id = format!("need-{}", crate::over::rows::target_id(&n.target));
+    let shows = agenthail_ui::rows::hash(&((n.kind, n.questions), &n.project, &who, n.avatar_name(), &n.label, &n.title, width.map(f32::to_bits), focused, &n.target, &acts, &extras));
+    let row_id = format!("need-{}", agenthail_ui::rows::target_id(&n.target));
     let in_focus = focused && crate::over::need_acts::focus_answers(s).is_some();
     let draw = move |row_id: String| {
         let t = n.target.clone();
-        let tag = format!("need-row-{}", crate::over::rows::target_id(&n.target));
+        let tag = format!("need-row-{}", agenthail_ui::rows::target_id(&n.target));
         let buttons = extras.buttons(s, n, ControlSize::Small, &tag, acts.build(s, n, true, k), k);
         let r = row()
             .w_full()
@@ -509,7 +509,7 @@ pub fn needs_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
             Slot::Need(i, n) => need_part(s, n, i == s.ov.need_ix, k, main_kit),
         })
         .collect();
-    Part::group("needs-list", crate::over::rows::version((), &parts), move || {
+    Part::group("needs-list", agenthail_ui::rows::version((), &parts), move || {
         let mut c = col().w_full().gap(2.0).padding(6.0);
         for p in parts {
             c = c.child(p.el());
@@ -552,7 +552,7 @@ pub fn strip(s: &App, current: Option<&str>, k: &Kit) -> El {
         let title = short_title(&s.ov.d.title(x), 18);
         let keyed = i < s.ov.hands_on.len();
         let shows = (i, id, on, busy, &project, &title, keyed);
-        r = r.child(crate::over::rows::memo(format!("tab-{id}"), shows, || {
+        r = r.child(agenthail_ui::rows::memo(format!("tab-{id}"), shows, || {
             let id2 = id.clone();
             let mut tab = row()
                 .key(format!("tab-{id}"))
@@ -594,7 +594,7 @@ fn session_row<'a>(s: &App, x: &'a feed::catalog::Session, depth: u8, lead: bool
     let marks = crate::ui::session_menu::Marks::of(x);
     let busy = live(x, &s.ov.needs);
     let key = session_key(&x.id);
-    let shows = crate::over::rows::hash(&(&x.id, &title, depth, &subtitle, waiting, on, marks, busy));
+    let shows = agenthail_ui::rows::hash(&(&x.id, &title, depth, &subtitle, waiting, on, marks, busy));
     Part::row(key.clone(), shows, move || {
         let id = x.id.clone();
         let mut r = SidebarRow::new(short_title(&title, 40))
@@ -677,7 +677,7 @@ impl<'a> Section<'a> {
     }
 
     fn v(&self) -> Option<u64> {
-        crate::over::rows::version((&self.title, &self.key, self.count), &self.rows)
+        agenthail_ui::rows::version((&self.title, &self.key, self.count), &self.rows)
     }
 
     fn build(self) -> SidebarSection {
@@ -741,7 +741,7 @@ pub fn sidebar_part<'a>(s: &'a App, current_project: Option<&str>, selected: Opt
                 _ => Default::default(),
             };
             let shows = (&n.target, &n.title, &n.project, n.avatar_name(), n.kind, n.questions, sel, marks);
-            let row_id = format!("need-{}", crate::over::rows::target_id(&n.target));
+            let row_id = format!("need-{}", agenthail_ui::rows::target_id(&n.target));
             needs.rows.push(Part::row(row_id.clone(), shows, move || {
                 let t = n.target.clone();
                 let mut need = SidebarRow::new(short_title(&crate::over::preview(&n.title), 60))
@@ -776,7 +776,7 @@ pub fn sidebar_part<'a>(s: &'a App, current_project: Option<&str>, selected: Opt
             sec.rows.push(session_row(s, x, *depth, p.lead.as_deref() == Some(id.as_str()), selected, k));
         }
         let (pkey, count) = (p.key.clone(), p.sessions.len());
-        sec.rows.push(Part::row(format!("all-{}", p.key), crate::over::rows::hash(&(&pkey, count)), move || {
+        sec.rows.push(Part::row(format!("all-{}", p.key), agenthail_ui::rows::hash(&(&pkey, count)), move || {
             let key = format!("all-{pkey}");
             SidebarRow::new("All sessions")
                 .icon(&icons::ARROW_RIGHT)
@@ -807,7 +807,7 @@ pub fn sidebar_part<'a>(s: &'a App, current_project: Option<&str>, selected: Opt
         let ago = s.ov.d.ago(&p.last_active);
         let on = matches!(&s.screen, Screen::Project(k2) if *k2 == p.key);
         let (key, name) = (p.key.clone(), p.name.clone());
-        let shows = crate::over::rows::hash(&(&key, &name, &ago, on, waiting));
+        let shows = agenthail_ui::rows::hash(&(&key, &name, &ago, on, waiting));
         others.rows.push(Part::row(format!("p-{key}"), shows, move || {
             let id = format!("p-{key}");
             let menu_key = key.clone();
@@ -829,7 +829,7 @@ pub fn sidebar_part<'a>(s: &'a App, current_project: Option<&str>, selected: Opt
     }
     others.rows.extend(crate::over::projects::sidebar_parts(s, hidden, k));
     sections.push(others);
-    let v = crate::over::rows::version(sections.iter().map(Section::v).collect::<Vec<_>>(), &heads);
+    let v = agenthail_ui::rows::version(sections.iter().map(Section::v).collect::<Vec<_>>(), &heads);
     Part::group("sidebar", v, move || {
         let mut sb = Sidebar::new().label("Navigation").inset(0.0).header_gap(2.0).header_padding(0.0, 12.0).row_gap(2.0).row_height(k.text_size(44.0));
         for h in heads {
@@ -970,7 +970,7 @@ pub fn frame_now<'a>(cx: &mut Cx<App>, s: &'a App, Panes { sidebar, main, inspec
     let shown = Shown::Now(sidebar.is_some(), inspector.is_some());
     let parts = [Some(&main), sidebar.as_ref(), inspector.as_ref(), Some(&bar.leading), bar.center.as_ref(), Some(&bar.trailing), Some(&status)];
     let shape: Vec<bool> = parts.iter().map(Option::is_some).collect();
-    let v = crate::over::rows::version((inset.to_bits(), reduced, &panes, shape), parts.into_iter().flatten());
+    let v = agenthail_ui::rows::version((inset.to_bits(), reduced, &panes, shape), parts.into_iter().flatten());
     Part::group("now-frame", v, move || {
         let mut v = SplitView::new(main.el());
         if let Some(sb) = sidebar {
@@ -1048,7 +1048,7 @@ pub fn pane_head_part<'a>(s: &App, i: usize, title: &'a str, k: &'a Kit) -> Part
 }
 
 pub fn head_part<'a>(id: &str, title: &'a str, count: Option<usize>, note: Option<String>, k: &'a Kit) -> Part<'a> {
-    Part::row(id.to_string(), crate::over::rows::hash(&(title, count, &note)), move || section_head(title, count, note.map(|n| section_note(n, k)), k))
+    Part::row(id.to_string(), agenthail_ui::rows::hash(&(title, count, &note)), move || section_head(title, count, note.map(|n| section_note(n, k)), k))
 }
 
 #[derive(Hash)]
@@ -1086,7 +1086,7 @@ pub fn status_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
         })
         .collect();
     let down = crate::ui::connect::bar(s, main_kit);
-    let shows = crate::over::rows::hash(&(&meters, working, &s.ov.inbox.version, s.link.starting, &hosts));
+    let shows = agenthail_ui::rows::hash(&(&meters, working, &s.ov.inbox.version, s.link.starting, &hosts));
     let build = move |down: Option<El>| {
         let mut row_ = row().key("usage-meters").h_full().shrink().min_w(0.0).clip_soft(12.0).gap(12.0).px(6.0).radius(6.0).items_center().hover(k.c.surface_raised_hover).label("Usage by account").on_press(crate::ui::accounts::open).child(text("Used".to_string()).font(k.text(META)).color(weak(k)));
         for m in &meters {
@@ -1114,7 +1114,7 @@ pub fn status_part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
             let restart = Button::new(if s.link.starting { "Restarting…" } else { "Restart for this version" }).variant(ButtonVariant::GhostMuted).control_size(ControlSize::Small).disabled(s.link.starting).on_press(crate::ui::connect::start_daemon).build(k).key("version-restart");
             r = r.child(row().gap(6.0).items_center().shrink().min_w(0.0).child(icon(&rune_theme_opencode::icons::INFO, k.text_size(12.0)).color(k.c.warning.icon)).child(text(v.clone()).font(k.text(META)).color(k.c.warning.icon).truncate().shrink()).child(restart));
         }
-        r = r.child(row().key("status-working").gap(6.0).items_center().child(el().size(7.0, 7.0).radius(3.5).fill(crate::theme::accent())).child(text(format!("{working} working")).font(k.text(META)).color(base(k))));
+        r = r.child(row().key("status-working").gap(6.0).items_center().child(el().size(7.0, 7.0).radius(3.5).fill(agenthail_ui::theme::accent())).child(text(format!("{working} working")).font(k.text(META)).color(base(k))));
         let dot = |up: bool| el().size(7.0, 7.0).radius(3.5).fill(if up { k.c.success.icon } else { k.c.text_weak });
         if hosts.len() > COMPUTERS_NAMED {
             let down = hosts.iter().filter(|(_, _, _, up)| !up).count();
@@ -1161,7 +1161,7 @@ pub fn sessions_part<'a>(s: &App, compact: bool, k: &'a Kit) -> Part<'a> {
     let chips: Vec<Part<'a>> = by
         .into_iter()
         .map(|(key, name, n)| {
-            Part::row(format!("chip-{key}"), crate::over::rows::hash(&(&key, &name, n)), move || {
+            Part::row(format!("chip-{key}"), agenthail_ui::rows::hash(&(&key, &name, n)), move || {
                 let pkey = Some(key.clone()).filter(|k| !k.is_empty());
                 row()
                     .key(format!("chip-{key}"))
@@ -1184,7 +1184,7 @@ pub fn sessions_part<'a>(s: &App, compact: bool, k: &'a Kit) -> Part<'a> {
             })
         })
         .collect();
-    Part::group("sessions-block", crate::over::rows::version((compact, total, listed), &chips), move || {
+    Part::group("sessions-block", agenthail_ui::rows::version((compact, total, listed), &chips), move || {
         let open = Button::new("All sessions").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).icon(&icons::ARROW_RIGHT).shortcut("⌘⇧S").on_press(|s: &mut App| go(s, Screen::Sessions)).build(k);
         let mut row_ = row().gap(6.0).flex_wrap().items_center();
         for c in chips {

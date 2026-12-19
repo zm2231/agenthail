@@ -42,7 +42,7 @@ pub fn save_now(s: &App) {
 fn writer() -> &'static Sender<Kept> {
     static WRITER: OnceLock<Sender<Kept>> = OnceLock::new();
     WRITER.get_or_init(|| {
-        let (tx, rx) = crate::wake::to_thread::<Kept>();
+        let (tx, rx) = agenthail_ui::wake::to_thread::<Kept>();
         std::thread::spawn(move || {
             while let Ok(mut latest) = rx.recv() {
                 std::thread::sleep(SETTLE);

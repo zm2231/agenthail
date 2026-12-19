@@ -13,8 +13,6 @@ mod now;
 pub mod panel;
 mod project;
 pub mod projects;
-mod revisions;
-pub mod rows;
 pub mod search;
 pub mod sessions;
 pub mod ui;

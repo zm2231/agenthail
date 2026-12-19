@@ -9,7 +9,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Spinner};
 
 use super::parts::{self, section};
 use super::{Prefs, Read, Section, WINDOW, busy, fetch, reread, saving, write};
-use crate::theme::{self, BODY, BODY_BOLD, LABEL, META, TITLE, done, failed, faint, muted};
+use agenthail_ui::theme::{self, BODY, BODY_BOLD, LABEL, META, TITLE, done, failed, faint, muted};
 
 pub const TAB: usize = 0;
 

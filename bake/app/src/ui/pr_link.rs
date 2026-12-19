@@ -8,9 +8,9 @@ use feed::wake::Sender;
 use rune::{El, TextEdit, Tx, el, row, text, text_input};
 use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit};
 
-use crate::theme::{self, BODY, META, failed, faint};
+use agenthail_ui::theme::{self, BODY, META, failed, faint};
 use crate::{App, session};
-use crate::wake::channel;
+use agenthail_ui::wake::channel;
 
 pub enum Done {
     Changed(String, PrOp, String, u64, Result<Vec<Pr>, RespondError>),

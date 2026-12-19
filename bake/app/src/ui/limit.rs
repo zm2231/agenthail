@@ -8,10 +8,10 @@ use feed::wake::Sender;
 use rune::{El, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit};
 
-use crate::wake::channel;
+use agenthail_ui::wake::channel;
 use super::spacer;
-use crate::icons;
-use crate::theme::{self, BODY_BOLD, LABEL, META, TITLE, attention, failed, faint, muted};
+use agenthail_ui::icons;
+use agenthail_ui::theme::{self, BODY_BOLD, LABEL, META, TITLE, attention, failed, faint, muted};
 use crate::{App, session};
 
 pub enum Done {
@@ -259,12 +259,12 @@ fn target_row(id: &str, since: &str, t: &Target, busy: bool, k: &Kit) -> El {
         .px(12.0)
         .py(9.0)
         .radius(10.0)
-        .fill(crate::theme::ink(0.04))
-        .border(1.0, crate::theme::ink(0.08))
+        .fill(agenthail_ui::theme::ink(0.04))
+        .border(1.0, agenthail_ui::theme::ink(0.08))
         .child(col().grow(1.0).min_w(0.0).gap(2.0).child(name).children(detail.map(|d| text(d).font(k.text(META)).color(muted()).truncate())));
     if usable {
         let (id, since, account, name) = (id.to_string(), since.to_string(), t.account.clone(), t.name.clone());
-        r = r.hover(crate::theme::ink(0.09)).on_press(move |s: &mut App| switch(s, &id, &since, account.clone(), name.clone()));
+        r = r.hover(agenthail_ui::theme::ink(0.09)).on_press(move |s: &mut App| switch(s, &id, &since, account.clone(), name.clone()));
         r = r.child(icon(&icons::ARROW_RIGHT, k.text_size(13.0)).color(faint()));
     } else {
         r = r.opacity(0.6);

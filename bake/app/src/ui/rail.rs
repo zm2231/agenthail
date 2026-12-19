@@ -14,7 +14,7 @@ pub(crate) fn rail_section_with(title: &str, glyph: &'static Icon, trailing: Vec
         .gap(8.0)
         .pt(14.0)
         .child(caption)
-        .child(col().w_full().px(12.0).py(12.0).radius(14.0).fill(if crate::theme::paint().dark { Color::BLACK.alpha(0.20) } else { Color::BLACK.alpha(0.035) }).border(1.0, crate::theme::ink(0.07)).child(body))
+        .child(col().w_full().px(12.0).py(12.0).radius(14.0).fill(if agenthail_ui::theme::paint().dark { Color::BLACK.alpha(0.20) } else { Color::BLACK.alpha(0.035) }).border(1.0, agenthail_ui::theme::ink(0.07)).child(body))
 }
 
 pub(crate) fn phase_stepper(phase: &str, state: &str, steps: &feed::derive::phase::Steps, k: &Kit) -> El {
@@ -25,13 +25,13 @@ pub(crate) fn phase_stepper(phase: &str, state: &str, steps: &feed::derive::phas
     for i in 0..PHASES.len() {
         let reached = i <= current;
         let size = if i == current { 12.0 } else { 8.0 };
-        let mut dot = el().size(size, size).radius(size / 2.0).fill(if reached { accent() } else { crate::theme::ink(0.15) });
+        let mut dot = el().size(size, size).radius(size / 2.0).fill(if reached { accent() } else { agenthail_ui::theme::ink(0.15) });
         if i == current {
-            dot = dot.shadow(0.0, 10.0, accent().alpha(0.8)).border(2.0, if crate::theme::paint().dark { Color::WHITE.alpha(0.9) } else { crate::theme::card() });
+            dot = dot.shadow(0.0, 10.0, accent().alpha(0.8)).border(2.0, if agenthail_ui::theme::paint().dark { Color::WHITE.alpha(0.9) } else { agenthail_ui::theme::card() });
         }
         nodes = nodes.child(dot);
         if i + 1 < PHASES.len() {
-            nodes = nodes.child(el().grow(1.0).h(2.0).radius(1.0).fill(if i < current { accent().alpha(0.7) } else { crate::theme::ink(0.10) }));
+            nodes = nodes.child(el().grow(1.0).h(2.0).radius(1.0).fill(if i < current { accent().alpha(0.7) } else { agenthail_ui::theme::ink(0.10) }));
         }
     }
     let names = row().w_full().children(steps.names().enumerate().map(|(i, name)| {
@@ -102,7 +102,7 @@ pub(crate) fn rail(s: &App, x: &Session, k: &Kit) -> El {
                             .px(6.0)
                             .py(5.0)
                             .radius(7.0)
-                            .hover(crate::theme::ink(0.06))
+                            .hover(agenthail_ui::theme::ink(0.06))
                             .on_press(move |s: &mut App| pick_work(s, &item))
                             .child(text(feed::derive::text::short_id(&w.item_id)).font(k.text(META_BOLD)).color(muted()))
                             .child(text(w.text.clone()).font(k.text(META)).color(theme::text()).truncate().grow(1.0).min_w(0.0))
@@ -122,8 +122,8 @@ pub(crate) fn rail(s: &App, x: &Session, k: &Kit) -> El {
                     .w(10.0)
                     .items_center()
                     .self_stretch()
-                    .child(el().size(8.0, 8.0).radius(4.0).mt(5.0).fill(if n == 0 { accent() } else { crate::theme::ink(0.25) }))
-                    .child(el().w(1.5).grow(1.0).fill(if n + 1 < count { crate::theme::ink(0.10) } else { Color::TRANSPARENT }));
+                    .child(el().size(8.0, 8.0).radius(4.0).mt(5.0).fill(if n == 0 { accent() } else { agenthail_ui::theme::ink(0.25) }))
+                    .child(el().w(1.5).grow(1.0).fill(if n + 1 < count { agenthail_ui::theme::ink(0.10) } else { Color::TRANSPARENT }));
                 row()
                     .w_full()
                     .gap(10.0)
@@ -151,7 +151,7 @@ pub(crate) fn rail(s: &App, x: &Session, k: &Kit) -> El {
                     .px(6.0)
                     .py(5.0)
                     .radius(7.0)
-                    .hover(crate::theme::ink(0.06))
+                    .hover(agenthail_ui::theme::ink(0.06))
                     .on_press(show_changes)
                     .child(icon(&icons::LAYERS, k.text_size(12.0)).color(faint()))
                     .child(col().grow(1.0).min_w(0.0).child(text(name).font(k.text(META_BOLD)).color(theme::text()).truncate()).child(text(f.path.clone()).font(k.text(META)).color(faint()).truncate()))
@@ -168,7 +168,7 @@ pub(crate) fn rail(s: &App, x: &Session, k: &Kit) -> El {
             .w_full()
             .h(6.0)
             .radius(3.0)
-            .fill(crate::theme::ink(0.10))
+            .fill(agenthail_ui::theme::ink(0.10))
             .child(el().w(240.0 * plan.done as f32 / total).h(6.0).radius(3.0).linear_gradient(0.0, [(0.0, done()), (1.0, accent())]).motion(SPRING));
         parts.push(rail_section("Progress", &icons::LIST, col().w_full().gap(8.0).child(text(format!("{} of {} tasks done", plan.done, plan.total)).font(k.text(META)).color(theme::text())).child(bar), k));
     }
@@ -178,7 +178,7 @@ pub(crate) fn rail(s: &App, x: &Session, k: &Kit) -> El {
             &icons::PULL,
             col().w_full().gap(8.0).children(x.prs.iter().map(|p| {
                 let url = p.url.clone();
-                row().key(format!("pr-{}", p.number)).w_full().gap(8.0).items_center().radius(6.0).hover(crate::theme::ink(0.06)).on_press(move |_: &mut App| open_link(&url)).child(icon(&icons::PULL, k.text_size(13.0)).color(done())).child(text(format!("#{}", p.number)).font(k.text(META_BOLD)).color(accent())).child(text(p.title.clone()).font(k.text(META)).color(theme::text()).truncate().min_w(0.0))
+                row().key(format!("pr-{}", p.number)).w_full().gap(8.0).items_center().radius(6.0).hover(agenthail_ui::theme::ink(0.06)).on_press(move |_: &mut App| open_link(&url)).child(icon(&icons::PULL, k.text_size(13.0)).color(done())).child(text(format!("#{}", p.number)).font(k.text(META_BOLD)).color(accent())).child(text(p.title.clone()).font(k.text(META)).color(theme::text()).truncate().min_w(0.0))
             })), k));
     }
     parts.extend(super::inspect::above(s, x, k));
@@ -208,7 +208,7 @@ pub(crate) fn rail(s: &App, x: &Session, k: &Kit) -> El {
             }
             let id = x.id.clone();
             let fact = fact.key(format!("{}-trigger", super::role::MENU)).radius(6.0).role("button").label("Change role");
-            if super::role::busy(s) { fact.opacity(0.6) } else { fact.hover(crate::theme::ink(0.06)).on_press(move |s: &mut App| super::role::open_menu(s, &id)) }
+            if super::role::busy(s) { fact.opacity(0.6) } else { fact.hover(agenthail_ui::theme::ink(0.06)).on_press(move |s: &mut App| super::role::open_menu(s, &id)) }
         })), k));
     col().key("rail").w_full().h_full().scroll(ScrollSpec { stick_bottom: false }).child(col().w_full().px(12.0).pb(16.0).children(parts))
 }

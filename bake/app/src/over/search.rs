@@ -10,7 +10,7 @@ use feed::search::{Codex, Command, codex_query};
 use feed::wake::Sender;
 use rune::{El, KeyEvent, Tx};
 
-use crate::wake::channel;
+use agenthail_ui::wake::channel;
 use crate::{App, Screen};
 
 pub(super) const SETTLE: Duration = Duration::from_millis(250);
@@ -134,7 +134,7 @@ fn matched(st: &State, id: &str) -> bool {
 
 fn mark(st: &mut State) {
     st.stale = true;
-    crate::wake::by(st.landed.map_or_else(Instant::now, |at| at + AGAIN));
+    agenthail_ui::wake::by(st.landed.map_or_else(Instant::now, |at| at + AGAIN));
 }
 
 fn waiting(st: &State) -> bool {
@@ -142,7 +142,7 @@ fn waiting(st: &State) -> bool {
 }
 
 fn due_again(st: &State) -> bool {
-    st.stale && st.sessions.is_some() && !waiting(st) && st.landed.is_none_or(|at| crate::wake::due_after(at, AGAIN))
+    st.stale && st.sessions.is_some() && !waiting(st) && st.landed.is_none_or(|at| agenthail_ui::wake::due_after(at, AGAIN))
 }
 
 #[cfg(test)]
@@ -234,11 +234,11 @@ fn settle_codex(s: &mut App) -> bool {
             }
             st.typed = Some((q, Instant::now()));
             st.stale = false;
-            crate::wake::due_after(Instant::now(), SETTLE);
+            agenthail_ui::wake::due_after(Instant::now(), SETTLE);
             return false;
         }
     }
-    if !st.typed.as_ref().is_some_and(|(_, at)| crate::wake::due_after(*at, SETTLE)) {
+    if !st.typed.as_ref().is_some_and(|(_, at)| agenthail_ui::wake::due_after(*at, SETTLE)) {
         return false;
     }
     let mut asked = false;

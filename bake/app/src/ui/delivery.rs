@@ -10,10 +10,10 @@ use feed::wake::Sender;
 use rune::{El, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 
-use crate::wake::channel;
+use agenthail_ui::wake::channel;
 use super::rail::rail_section;
-use crate::icons;
-use crate::theme::{self, BODY, META, META_BOLD, accent, attention, failed, faint, muted};
+use agenthail_ui::icons;
+use agenthail_ui::theme::{self, BODY, META, META_BOLD, accent, attention, failed, faint, muted};
 use crate::{App, Screen};
 
 pub enum Asked {
@@ -28,7 +28,7 @@ thread_local! {
 
 pub fn ask(what: Asked) {
     ASKED.with_borrow_mut(|list| list.push(what));
-    crate::wake::poke();
+    agenthail_ui::wake::poke();
 }
 
 #[derive(Default)]
@@ -256,7 +256,7 @@ fn history_row(s: &App, session: &str, o: &Outcome, k: &Kit) -> El {
 }
 
 fn caption(label: &str, k: &Kit) -> El {
-    text(label.to_uppercase()).font(k.text(crate::theme::LABEL)).color(faint()).pt(4.0)
+    text(label.to_uppercase()).font(k.text(agenthail_ui::theme::LABEL)).color(faint()).pt(4.0)
 }
 
 pub(crate) fn section(s: &App, x: &Session, k: &Kit) -> Option<El> {

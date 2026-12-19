@@ -8,10 +8,10 @@ use rune::{El, ScrollSpec, TextEdit, Tx, col, el, icon, row, text, text_input};
 use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit};
 use time::OffsetDateTime;
 
-use crate::wake::channel;
+use agenthail_ui::wake::channel;
 use super::rail::rail_section;
-use crate::icons;
-use crate::theme::{self, BODY, META, META_BOLD, accent, attention, failed, faint, muted, wash};
+use agenthail_ui::icons;
+use agenthail_ui::theme::{self, BODY, META, META_BOLD, accent, attention, failed, faint, muted, wash};
 use crate::{App, session};
 
 pub enum Done {
@@ -151,12 +151,12 @@ fn current(s: &App, id: &str) -> String {
 }
 
 fn catch_up(s: &mut App) {
-    let due: Vec<String> = s.inspect.missed.iter().filter(|(id, m)| showing(s, id) && m.asked.is_none_or(|at| crate::wake::due_after(at, CATCH_UP))).map(|(id, _)| id.clone()).collect();
+    let due: Vec<String> = s.inspect.missed.iter().filter(|(id, m)| showing(s, id) && m.asked.is_none_or(|at| agenthail_ui::wake::due_after(at, CATCH_UP))).map(|(id, _)| id.clone()).collect();
     for id in due {
         if let Some(miss) = s.inspect.missed.get_mut(&id) {
             let now = std::time::Instant::now();
             miss.asked = Some(now);
-            crate::wake::by(now + CATCH_UP);
+            agenthail_ui::wake::by(now + CATCH_UP);
         }
         metadata_moved(s, &id);
     }

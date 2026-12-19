@@ -160,10 +160,10 @@ pub fn arrows(s: &App, k: &Kit) -> Option<El> {
     if !main(s) {
         return None;
     }
-    let back = arrow(&crate::icons::CHEVRON_LEFT, "Back", "goBack", can_back(s)).on_press(|s: &mut App| {
+    let back = arrow(&agenthail_ui::icons::CHEVRON_LEFT, "Back", "goBack", can_back(s)).on_press(|s: &mut App| {
         back(s);
     });
-    let forward = arrow(&crate::icons::CHEVRON_RIGHT, "Forward", "goForward", can_forward(s)).on_press(|s: &mut App| {
+    let forward = arrow(&agenthail_ui::icons::CHEVRON_RIGHT, "Forward", "goForward", can_forward(s)).on_press(|s: &mut App| {
         forward(s);
     });
     Some(row().key("nav-arrows").gap(ARROW_GAP).items_center().child(back.build(k).key("nav-back")).child(forward.build(k).key("nav-forward")).on_layout(|s: &mut App, r: [f32; 4]| super::ui::keep_width(s, MEASURED, r[2])))

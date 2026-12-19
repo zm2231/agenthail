@@ -64,7 +64,7 @@ impl Due {
         self.clock.clear();
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "probe"))]
     fn instants(&self) -> impl Iterator<Item = Instant> + '_ {
         self.wall.iter().copied().chain(self.clock.iter().map(|(_, at)| *at))
     }
@@ -145,7 +145,7 @@ pub fn begin(window: Window) {
     });
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "probe"))]
 pub fn next(window: Window) -> Option<Instant> {
     DUE.with_borrow_mut(|(current, main, settings)| {
         *current = Window::Main;
@@ -167,7 +167,7 @@ pub fn arm(window: Window, wake: &mut Wake, tx: &mut Tx) {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "probe"))]
 pub fn pending(window: Window) -> Vec<Instant> {
     DUE.with_borrow(|(_, main, settings)| if window == Window::Main { main } else { settings }.instants().collect())
 }

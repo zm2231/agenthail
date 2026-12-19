@@ -12,18 +12,18 @@ pub fn faint_floor(increased: bool) -> f32 {
     if increased { 4.5 } else { 3.0 }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "probe"))]
 pub fn contrast(a: Color, b: Color) -> f32 {
     let (a, b) = (a.luminance(), b.luminance());
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "probe"))]
 pub fn reads(color: Color, surfaces: &[Color], min: f32) -> bool {
     surfaces.iter().all(|&s| contrast(over(color, s), s) >= min)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "probe"))]
 pub fn fits(color: Color, surfaces: &[Color], min: f32) -> bool {
     let l = color.luminance();
     let side = surfaces.iter().all(|s| l <= s.luminance()) || surfaces.iter().all(|s| l >= s.luminance());

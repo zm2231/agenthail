@@ -91,7 +91,7 @@ pub fn session_row(s: &App, x: &Session, depth: u8, selected: bool, k: &Kit) -> 
     let headline = feed::derive::needs::headline(x).filter(|_| need_of(s, x).is_some() || x.waits_on_person() || live(x, &s.ov.needs)).map(|(h, _)| ui::short_title(&crate::over::preview(&h), 60));
     let dot = state_color(s, x, k);
     let shows = (&x.id, depth, selected, &place, &line, color, spinning, &trailing, &title, marks, &headline, dot);
-    crate::over::rows::memo(format!("srow-{}", x.id), shows, || {
+    agenthail_ui::rows::memo(format!("srow-{}", x.id), shows, || {
         let id = x.id.clone();
         let menu_id = x.id.clone();
         let trailing = match &trailing {

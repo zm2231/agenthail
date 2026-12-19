@@ -15,7 +15,7 @@ use rune_notify::Click;
 use rune::Tx;
 
 use crate::App;
-use crate::wake::channel;
+use agenthail_ui::wake::channel;
 
 #[cfg(target_os = "macos")]
 const QUICK: Duration = Duration::from_millis(4500);
@@ -115,7 +115,7 @@ pub fn listen() {
             center::activate();
         }
         CLICKS.lock().unwrap_or_else(|e| e.into_inner()).push(click);
-        crate::wake::poke();
+        agenthail_ui::wake::poke();
     });
 }
 
@@ -232,7 +232,7 @@ pub fn tick(s: &mut App, rx: &mut Tx) -> bool {
     if !clicks.is_empty() && s.client.is_none() {
         std::thread::spawn(|| {
             std::thread::sleep(CONNECTING);
-            crate::wake::poke();
+            agenthail_ui::wake::poke();
         });
     }
     let mut due: Vec<(Instant, Route)> = std::mem::take(&mut s.notify.waiting);
