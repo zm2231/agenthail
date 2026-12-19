@@ -16,7 +16,7 @@ const SEND_KEYS: &str = "Return to send · Shift-Return for a new line";
 pub(crate) fn header(s: &App, x: &Session, k: &Kit) -> El {
     let (label_value, tone) = x.status(feed::derive::sessions::listed_need(x, &s.ov.needs), s.ov.d.shown);
     let mark = if tone == feed::catalog::Tone::NeedsYou { Some(crate::marks::Mark::YourMove) } else { crate::marks::Mark::of(x, tone == feed::catalog::Tone::Working) };
-    let place: Vec<String> = std::iter::once(x.project_name()).chain(x.checkout.branch.clone()).chain(std::iter::once(x.host.name.clone())).collect();
+    let place: Vec<String> = std::iter::once(x.project_name()).chain(x.checkout.branch.clone()).chain(std::iter::once(x.host.name.clone())).filter(|p| !p.trim().is_empty()).collect();
     let dirty = x.checkout.dirty.then(|| {
         let note = feed::edits::checkout_note(x, &s.sessions).unwrap_or_default();
         text("· uncommitted").font(k.text(crate::theme::META)).color(crate::theme::ink2()).help(note).key("checkout-dirty")
