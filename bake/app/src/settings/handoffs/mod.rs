@@ -11,11 +11,11 @@ use feed::catalog::Client;
 use feed::handoffs::{Pick, Relay, RelayDraft, TURN_FINISHED, Unsettled, picks};
 use feed::prefs::Failure;
 use rune::{El, TextEdit, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextInput};
+use rune_kit::{ControlSize, Kit, TextInput};
 
 use super::parts;
 use super::{Prefs, Read, Section, WINDOW, busy, explain, reread, token_verified, write};
-use crate::theme::{META, fail, ink2};
+use crate::theme::{self, META};
 
 pub const TAB: usize = 4;
 
@@ -255,15 +255,15 @@ pub fn matches(s: &Prefs, who: Who, off: bool, k: &Kit) -> Option<El> {
     if *at != who || off {
         return None;
     }
-    let mut list = col().w_full().gap(2.0).px(10.0).pb(8.0);
+    let mut list = col().w_full().gap(2.0).px(12.0).pb(8.0);
     if found.is_empty() {
-        list = list.child(text("No session matches.").font(k.text(META)).color(ink2()).px(4.0));
+        list = list.child(text("No session matches.").font(k.text(META)).color(theme::ink2()).px(4.0));
     }
     let shown = feed::handoffs::labels(found, time::OffsetDateTime::now_utc());
     for (i, (p, label)) in found.iter().zip(shown).take(6).enumerate() {
         let target = p.target();
         let picked = label.clone();
-        let pick = Button::new(label).variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(move |s: &mut Prefs| choose(s, who, &picked, &target)).build(k).key(format!("settings-match-{i}"));
+        let pick = parts::button(label).control_size(ControlSize::Small).on_press(move |s: &mut Prefs| choose(s, who, &picked, &target)).build(k).key(format!("settings-match-{i}"));
         list = list.child(row().w_full().child(pick));
     }
     Some(list)
@@ -299,22 +299,22 @@ pub fn field(Field { key, section, label, hint, who, pick, submit }: Field, edit
 }
 
 pub fn small(label: &str, key: &str, off: bool, press: impl Fn(&mut Prefs) + 'static, k: &Kit) -> El {
-    Button::new(label).control_size(ControlSize::Small).disabled(off).on_press(press).build(k).key(format!("settings-{key}"))
+    parts::button(label).control_size(ControlSize::Small).disabled(off).on_press(press).build(k).key(format!("settings-{key}"))
 }
 
 pub fn remove(key: &str, off: bool, press: impl Fn(&mut Prefs) + 'static, k: &Kit) -> El {
-    Button::new("Remove").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).disabled(off).on_press(press).build(k).key(format!("settings-{key}"))
+    parts::button("Remove").control_size(ControlSize::Small).disabled(off).on_press(press).build(k).key(format!("settings-{key}"))
 }
 
 pub fn status(s: &Prefs, section: Section, k: &Kit) -> Option<El> {
     let note = s.notes.get(&section).filter(|f| !(refused(f) && !writable(s)));
     let shown = match (s.handoffs.problems.get(&section), note) {
-        (Some(p), _) => text(p.to_string()).font(k.text(META)).color(fail()).wrap().px(4.0),
+        (Some(p), _) => text(p.to_string()).font(k.text(META)).color(theme::fail()).wrap().px(4.0),
         (_, Some(f)) => parts::failure(s, f, k),
-        _ if section == Section::Channels => text(s.handoffs.sent.lock().unwrap().clone()?).font(k.text(META)).color(ink2()).wrap().px(4.0),
+        _ if section == Section::Channels => text(s.handoffs.sent.lock().unwrap().clone()?).font(k.text(META)).color(theme::ink2()).wrap().px(4.0),
         _ => return None,
     };
-    Some(row().w_full().px(10.0).py(8.0).child(shown.grow(1.0)))
+    Some(row().w_full().px(12.0).py(8.0).child(shown.grow(1.0)))
 }
 
 pub fn draft(s: &Prefs) -> RelayDraft {

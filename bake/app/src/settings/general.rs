@@ -1,6 +1,6 @@
 use feed::prefs::{self, Failure, Person};
 use rune::{El, Tx, row};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, RadioGroup, RadioItem, TextInput};
+use rune_kit::{ControlSize, Kit, RadioGroup, RadioItem, TextInput};
 
 use super::parts::{self, line, section};
 use super::{Prefs, Read, Section, busy, write};
@@ -27,7 +27,7 @@ fn name_section(s: &Prefs, person: &Person, writable: bool, k: &Kit) -> El {
         .on_submit(move |s: &mut Prefs, _: &mut Tx| save_name(s, &current))
         .build(k);
     let current = person.clone();
-    let save = Button::new("Save")
+    let save = parts::button("Save")
         .control_size(ControlSize::Small)
         .disabled(!writable || busy || prefs::name_submission(&s.name.text, person).is_none())
         .on_press(move |s: &mut Prefs| save_name(s, &current))
@@ -35,8 +35,7 @@ fn name_section(s: &Prefs, person: &Person, writable: bool, k: &Kit) -> El {
         .key("settings-name-save");
     let mut buttons = row().gap(8.0).items_center().child(save);
     if person.set {
-        let reset = Button::new("Use This Account's Name")
-            .variant(ButtonVariant::Ghost)
+        let reset = parts::button("Use this account's name")
             .control_size(ControlSize::Small)
             .disabled(!writable || busy)
             .on_press(|s: &mut Prefs| {
@@ -47,7 +46,7 @@ fn name_section(s: &Prefs, person: &Person, writable: bool, k: &Kit) -> El {
             .key("settings-name-reset");
         buttons = buttons.child(reset);
     }
-    let field = rune::col().w_full().gap(10.0).px(14.0).py(12.0).child(input).child(buttons);
+    let field = rune::col().w_full().gap(12.0).px(16.0).py(12.0).child(input).child(buttons);
     section("Your name", vec![field], Some(prefs::name_footer(person)), k)
 }
 
@@ -70,7 +69,7 @@ fn delivery(s: &Prefs, current: &str, writable: bool, k: &Kit) -> El {
     let group = RadioGroup::new().item(item("Queue the message (default)", "queue")).item(item("Steer the running turn", "steer")).disabled(off).build(k);
     section(
         "Sending while an agent works",
-        vec![row().w_full().px(14.0).py(12.0).child(group).key("settings-delivery")],
+        vec![row().w_full().px(16.0).py(12.0).child(group).key("settings-delivery")],
         Some("The Steer now / After this turn chip by the composer switches one message the other way. Agents that can't be steered mid-turn send queued messages after the turn. This setting is shared with your iPhone and other Agenthail apps.".into()), k)
 }
 

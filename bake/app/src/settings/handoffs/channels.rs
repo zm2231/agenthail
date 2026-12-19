@@ -1,6 +1,6 @@
 use feed::handoffs::{self, Channel, Handoffs, session_ref};
 use rune::{El, TextEdit, col, row};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextArea};
+use rune_kit::{ControlSize, Kit, TextArea};
 
 use super::super::parts::{self, line};
 use super::super::{Prefs, Section, busy, saving};
@@ -76,11 +76,11 @@ fn picked(s: &Prefs, c: &Channel, off: bool, k: &Kit) -> Vec<El> {
         .on_change(|s: &mut Prefs, _: &mut rune::Tx| edited(s, Section::Channels))
         .build(k)
         .key("settings-channel-message");
-    rows.push(row().w_full().px(14.0).py(10.0).child(message.grow(1.0)));
+    rows.push(row().w_full().px(16.0).py(12.0).child(message.grow(1.0)));
     let name = c.name.clone();
     let delete_key = format!("channel-delete-{name}");
-    let delete = Button::new("Delete Channel")
-        .variant(ButtonVariant::Danger)
+    let delete = parts::button("Delete channel")
+        .skin_with(parts::danger)
         .control_size(ControlSize::Small)
         .disabled(off || saving(s, &delete_key))
         .on_press(move |s: &mut Prefs| {
@@ -90,7 +90,7 @@ fn picked(s: &Prefs, c: &Channel, off: bool, k: &Kit) -> Vec<El> {
         .build(k)
         .key("settings-channel-delete");
     let send_button = small("Send", "channel-send", off || f.message.text.trim().is_empty(), send, k);
-    rows.push(row().w_full().gap(8.0).items_center().px(14.0).py(10.0).child(delete).child(col().grow(1.0)).child(send_button));
+    rows.push(row().w_full().gap(8.0).items_center().px(16.0).py(12.0).child(delete).child(col().grow(1.0)).child(send_button));
     rows
 }
 
