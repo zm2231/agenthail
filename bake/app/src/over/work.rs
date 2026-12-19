@@ -114,7 +114,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
         None => w,
     };
     let project = s.ov.d.project_name(&w.project);
-    let phase = phase(w);
+    let reviewing = phase(w) == CHECK && !matches!(w.state.as_str(), "done" | "closed" | "parked");
     let commit = commit(w);
     let revision = commit.clone().map(|c| c.chars().take(9).collect::<String>()).unwrap_or_else(|| "the latest revision".into());
     let listed = crate::over::work_review(s, key);
@@ -128,7 +128,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
         .child(text(plain(&w.text)).font(k.text(PAGE)).color(theme::ink()).wrap())
         .child(text(meta_line(s, w)).font(k.text(META)).color(theme::ink2()).wrap())
         .child(row().w_full().pt(space::S8).child(ui::stepper(w, s.ov.d.whose_move(w) == "You", &k)))
-        .children((phase != CHECK).then(|| standing(s, w)).map(|(n, yours)| text(n).font(k.text(META)).color(if yours { theme::you() } else { theme::ink2() }).wrap()))
+        .children((!reviewing).then(|| standing(s, w)).map(|(n, yours)| text(n).font(k.text(META)).color(if yours { theme::you() } else { theme::ink2() }).wrap()))
         .children(notes.into_iter().map(|n| text(n).font(k.text(META)).color(theme::you()).wrap()));
 
     let goal = if w.description.trim().is_empty() {
@@ -141,8 +141,8 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
         .w_full()
         .min_w(0.0)
         .gap(space::S32)
-        .children((phase == CHECK).then(|| your_move(s, w, listed.as_ref(), &revision, linked.clone(), &k)))
-        .children((phase == CHECK).then(|| brief(w, &k)).flatten())
+        .children(reviewing.then(|| your_move(s, w, listed.as_ref(), &revision, linked.clone(), &k)))
+        .children(reviewing.then(|| brief(w, &k)).flatten())
         .child(section("Goal", None, goal, &k))
         .child(proof(w, &k))
         .child(section("Timeline", None, timeline(s, w, TIMELINE_MAX, &k), &k));
@@ -406,7 +406,7 @@ fn timeline(s: &App, w: &crate::over::Work, max: usize, k: &Kit) -> El {
     for (i, step) in steps.iter().enumerate() {
         let t = step.entry;
         let dot = el().size(7.0, 7.0).radius(3.5).fill(if step.moved_back { theme::fail() } else if t.kind == "state" { theme::ink() } else { theme::ink3() });
-        let rail = col().w(7.0).h_full().items_center().child(dot.mt(5.0)).child(el().w(1.0).grow(1.0).fill(if i + 1 < n { theme::line() } else { rune::Color::TRANSPARENT }));
+        let rail = col().w(7.0).h_full().items_center().child(dot.mt(space::S4)).child(el().w(1.0).grow(1.0).fill(if i + 1 < n { theme::line() } else { rune::Color::TRANSPARENT }));
         c = c.child(
             row()
                 .w_full()

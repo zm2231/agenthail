@@ -144,6 +144,24 @@ fn proved() -> serde_json::Value {
     })
 }
 
+#[test]
+fn an_item_that_left_review_says_where_it_stands_instead_of_asking_for_a_verdict() {
+    if !isolated("lanes::an_item_that_left_review_says_where_it_stands_instead_of_asking_for_a_verdict") {
+        return;
+    }
+    let dir = Dir::new("lanes-left-review");
+    for (state, said) in [("done", "Done. Nothing waits on you."), ("closed", "Closed without shipping. Reopen it to put it back on the board."), ("parked", "Parked. It's off the board until someone unparks it.")] {
+        let items = json!([{"id": "p1-W1", "text": "Left review", "type": "task", "priority": "P2", "state": state, "phase": "check"}]);
+        let rt = opened_with(&dir, (1440.0, 900.0), true, Some(items), |s| {
+            let key = s.ov.d.work.keys().find(|k| k.id == "p1-W1").cloned().expect("p1-W1 is recorded");
+            crate::over::go(s, Screen::Work(key));
+        });
+        let texts: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect();
+        assert!(texts.iter().any(|t| t == said), "a {state} item says so: {texts:?}");
+        assert!(rt.presented("work-your-move").is_none(), "a {state} item shows no review card");
+    }
+}
+
 fn snap(rt: &mut Runtime<App>, size: (f32, f32), path: &std::path::Path) {
     let gpu = rune::render::Gpu::headless();
     let mut renderer = rune::render::Renderer::new(&gpu.device, rune::render::OFFSCREEN_FORMAT);
