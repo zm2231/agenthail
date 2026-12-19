@@ -5,7 +5,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Kit, SegmentedControl, TextIn
 
 use super::parts::{self, line, section};
 use super::{Prefs, Read, Section, busy, fetch, write};
-use crate::theme::{self, BODY, META, fail, ink2};
+use crate::settings::look::{self, BODY, META};
 
 pub const TAB: usize = 3;
 pub const PAGE: usize = 1;
@@ -70,19 +70,19 @@ fn consumer_row(s: &Prefs, data: &Signin, i: usize, c: &Consumer, layer: &mut Ve
     let id = c.id.clone();
     let picker = match CONSUMER_KEYS.get(i) {
         Some(key) => parts::select(s, parts::Picker { key, label: &c.label, disabled: busy(s) || s.client.is_none() }, data.choices(), &c.choice(), layer, move |s, choice| bind(s, id.clone(), choice), k),
-        None => text(c.choice()).font(k.text(META)).color(ink2()),
+        None => text(c.choice()).font(k.text(META)).color(look::ink2()),
     };
-    let mut words = col().gap(3.0).grow(1.0).min_w(0.0).child(text(c.label.clone()).font(k.text(BODY)).color(theme::ink())).child(text(c.resolved()).font(k.text(META)).color(theme::ink()).wrap());
+    let mut words = col().gap(4.0).grow(1.0).min_w(0.0).child(text(c.label.clone()).font(k.text(BODY)).color(look::ink())).child(text(c.resolved()).font(k.text(META)).color(look::ink()).wrap());
     if let Some(p) = c.problem.clone().filter(|p| !p.is_empty()) {
-        words = words.child(text(p).font(k.text(META)).color(fail()).wrap());
+        words = words.child(text(p).font(k.text(META)).color(look::fail()).wrap());
     }
     if let Some(u) = c.unavailable.clone().filter(|u| !u.is_empty()) {
-        words = words.child(text(u).font(k.text(META)).color(ink2()).wrap());
+        words = words.child(text(u).font(k.text(META)).color(look::ink2()).wrap());
     }
     if !c.purpose.is_empty() {
-        words = words.child(text(c.purpose.clone()).font(k.text(META)).color(ink2()).wrap());
+        words = words.child(text(c.purpose.clone()).font(k.text(META)).color(look::ink2()).wrap());
     }
-    row().w_full().gap(16.0).items_start().px(14.0).py(10.0).child(words).child(picker)
+    row().w_full().gap(16.0).items_start().px(16.0).py(12.0).child(words).child(picker)
 }
 
 fn pinned(s: &Prefs, data: &Signin, k: &Kit) -> El {
@@ -117,7 +117,7 @@ fn adder(s: &Prefs, data: &Signin, layer: &mut Vec<El>, k: &Kit) -> El {
         rows.push(line("Profile", None, parts::select(s, parts::Picker { key: "signin-profile", label: "Profile", disabled }, profiles, &s.signin.profile, layer, |s, p| s.signin.profile = p, k), k));
         let input = TextInput::new(&s.signin.label).label("Label (optional)").placeholder("Label (optional)").width(None).disabled(disabled).on_edit(|s: &mut Prefs| &mut s.signin.label).on_submit(|s: &mut Prefs, _: &mut Tx| add(s)).build(k);
         let button = Button::new("Add Profile").control_size(ControlSize::Small).disabled(disabled || !data.can_add(&s.signin.browser, &s.signin.profile)).on_press(add).build(k).key("settings-signin-add");
-        rows.push(col().w_full().gap(10.0).px(14.0).py(12.0).child(input).child(row().child(button)));
+        rows.push(col().w_full().gap(12.0).px(16.0).py(12.0).child(input).child(row().child(button)));
     }
     for b in data.unavailable_browsers() {
         rows.push(parts::words(b.unavailable_line(), k));
@@ -150,7 +150,7 @@ pub fn pages(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {
         .build(k)
         .key("devices-pages");
     let body = if s.signin.page == PAGE { page(s, layer, k) } else { super::devices::page(s, layer, k) };
-    col().w_full().gap(16.0).items_center().child(pick).child(body.w_full())
+    col().w_full().gap(16.0).child(rune::row().child(pick)).child(body.w_full())
 }
 
 fn page(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {

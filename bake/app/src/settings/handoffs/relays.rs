@@ -6,7 +6,7 @@ use time::OffsetDateTime;
 use super::super::parts::{self, line};
 use super::super::{Prefs, Section, busy, saving};
 use super::{Field, Who, change, draft, edited, field, matches, note, remove, small, status};
-use crate::theme::{self, BODY, META, you, ink2};
+use crate::settings::look::{self, BODY, META};
 
 const NO_WORDS: &str = "Say which words to look for.";
 
@@ -102,8 +102,8 @@ fn editor(s: &Prefs, off: bool, layer: &mut Vec<El>, k: &Kit) -> Vec<El> {
         row()
             .w_full()
             .gap(8.0)
-            .px(14.0)
-            .py(10.0)
+            .px(16.0)
+            .py(12.0)
             .child(col().grow(1.0))
             .child(ghost("Cancel", "relay-edit-cancel".into(), off, stop_edit, k))
             .child(small(if saving_it { "Saving…" } else { "Save" }, "relay-edit-save", off, save_edit, k)),
@@ -116,17 +116,17 @@ fn relay(s: &Prefs, r: &Relay, now: OffsetDateTime, off: bool, k: &Kit) -> El {
         .gap(2.0)
         .grow(1.0)
         .min_w(0.0)
-        .child(text(r.route()).font(k.text(BODY)).color(theme::ink()).wrap())
-        .child(text(r.rule()).font(k.text(META)).color(ink2()).wrap())
-        .child(text(r.state(now)).font(k.text(META)).color(ink2()).wrap());
+        .child(text(r.route()).font(k.text(BODY)).color(look::ink()).wrap())
+        .child(text(r.rule()).font(k.text(META)).color(look::ink2()).wrap())
+        .child(text(r.state(now)).font(k.text(META)).color(look::ink2()).wrap());
     if r.paused && r.active {
-        words = words.child(text("Replies said while it's paused won't hand off.".to_string()).font(k.text(META)).color(ink2()).wrap());
+        words = words.child(text("Replies said while it's paused won't hand off.".to_string()).font(k.text(META)).color(look::ink2()).wrap());
     }
     if let Some(problem) = r.problem() {
-        words = words.child(text(problem).font(k.text(META)).color(you()).wrap());
+        words = words.child(text(problem).font(k.text(META)).color(look::you()).wrap());
     }
     let id = r.id;
-    let mut buttons = row().gap(6.0).items_center();
+    let mut buttons = row().gap(8.0).items_center();
     if r.changeable() {
         let (label, action) = if r.paused { ("Resume", "resume") } else { ("Pause", "pause") };
         let key = format!("relay-{action}-{id}");
@@ -145,7 +145,7 @@ fn relay(s: &Prefs, r: &Relay, now: OffsetDateTime, off: bool, k: &Kit) -> El {
     }
     let key = format!("relay-remove-{id}");
     buttons = buttons.child(remove(&key, off || saving(s, &key), move |s| change(s, Section::RelayRows, format!("relay-remove-{id}"), move |c| c.relay_remove(id)), k));
-    row().w_full().gap(16.0).items_center().px(14.0).py(10.0).child(words).child(buttons)
+    row().w_full().gap(16.0).items_center().px(16.0).py(12.0).child(words).child(buttons)
 }
 
 pub fn section(s: &Prefs, h: &Handoffs, off: bool, layer: &mut Vec<El>, k: &Kit) -> El {
@@ -187,6 +187,6 @@ pub fn section(s: &Prefs, h: &Handoffs, off: bool, layer: &mut Vec<El>, k: &Kit)
     }, k), k));
     rows.extend(status(s, Section::Relays, k));
     let ready = draft(s).problem().is_none() && words_missing(&f.relay_rule, &f.relay_pattern).is_none();
-    rows.push(row().w_full().px(14.0).py(10.0).child(col().grow(1.0)).child(small("Add Handoff", "relay-add", off || !ready, add, k)));
+    rows.push(row().w_full().px(16.0).py(12.0).child(col().grow(1.0)).child(small("Add Handoff", "relay-add", off || !ready, add, k)));
     parts::section(&format!("Automatic handoffs · {}", h.relays.len()), rows, Some("When one session finishes a reply you chose, Agenthail sends that reply to another.".into()), k)
 }

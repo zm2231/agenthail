@@ -5,11 +5,11 @@ mod devices;
 mod general;
 mod handoffs;
 mod keyboard;
+mod look;
 mod notify;
 mod overview;
 mod parts;
 mod signin;
-mod tab_strip;
 
 use rune_kit::Kit;
 use std::cell::OnceCell;
@@ -22,10 +22,10 @@ use std::time::Duration;
 use feed::catalog::Client;
 use feed::prefs::{Base, Compaction, CompactDraft, Failure, Notify, Person, Preference, RemoteControl, Settings};
 use feed::wake::Sender;
-use rune::{AppHandle, Cx, El, KeyEvent, TextEdit, Tx, WindowHandle, col, el};
-use rune_kit::{KitCx, SegmentedControl};
+use rune::{AppHandle, Cx, El, Icon, KeyEvent, ScrollSpec, TextEdit, Tx, WindowHandle, col, icon, row, text};
+use rune_kit::KitCx;
+use rune_theme_opencode::icons;
 
-use crate::theme;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Read {
@@ -43,7 +43,7 @@ pub use overview::sessions_changed;
 #[cfg(test)]
 pub use agents::{drafted as drafted_agent_role, show as show_agent_roles};
 #[cfg(test)]
-pub use keyboard::{PAGE as KEYBOARD_PAGE, opened as keyboard_opened, recorder as keyboard_recorder};
+pub use keyboard::{opened as keyboard_opened, recorder as keyboard_recorder};
 #[cfg(test)]
 pub use keyboard::{NOTHING_ARRIVED as KEYBOARD_NOTHING_ARRIVED, timed_out as keyboard_timed_out};
 
@@ -98,7 +98,6 @@ pub struct Prefs {
     stream_down: Option<String>,
     pub tab: usize,
     revealed_tab: Option<(usize, Option<u32>)>,
-    pub general_page: usize,
     pub base: Option<Result<Base, Failure>>,
     pub settings: Option<Result<Settings, Failure>>,
     pub remote: Option<Result<RemoteControl, Failure>>,
@@ -150,8 +149,8 @@ pub fn spec() -> rune::WindowSpec<Prefs> {
             on_key: Some(on_key),
             fonts: rune_theme_opencode::FONTS,
             families: rune_theme_opencode::FAMILIES,
-            min_size: Some((620.0, 460.0)),
-            ..rune::AppSpec::new("Settings", (720.0, 620.0), init, view)
+            min_size: Some(MIN_SIZE),
+            ..rune::AppSpec::new("Settings", SIZE, init, view)
         },
     )
     .srgb_blend(true)
@@ -232,7 +231,6 @@ pub(crate) fn init() -> Prefs {
         external: false,
         tab: overview::TAB,
         revealed_tab: None,
-        general_page: 0,
         base: None,
         settings: None,
         remote: None,
@@ -651,7 +649,7 @@ pub(crate) fn poll(s: &mut Prefs, _: f64, tx: &mut Tx) -> bool {
     let shown = (s.tab, crate::look::text_scale().map(f32::to_bits));
     if s.revealed_tab != Some(shown) {
         s.revealed_tab = Some(shown);
-        tx.scroll_into_view_in("settings-tabs", format!("segment{}", s.tab));
+        tx.scroll_into_view_in(TAB_LIST, tab_key(s.tab));
     }
     if let Some(at) = s.retry_base
         && visible()
@@ -698,26 +696,23 @@ fn unfollowed(s: &Prefs, k: &Kit) -> Option<El> {
         (_, Some(why)) => Failure { uncertain: true, ..Failure::new(format!("Can't follow changes made elsewhere right now ({why}), so what shows may be out of date. Settings keeps trying.")) },
         _ => return None,
     };
-    Some(col().w_full().items_center().pb(8.0).child(parts::failure(s, &note, k).w(parts::WIDTH)))
+    Some(col().w_full().px(look::GUTTER).pt(16.0).child(parts::failure(s, &note, k).max_w(parts::WIDTH)))
 }
 
+pub const SIZE: (f32, f32) = (820.0, 640.0);
+const MIN_SIZE: (f32, f32) = (680.0, 460.0);
 pub const TABS: [&str; 7] = ["Overview", "General", "Appearance", "Devices", "Delivery", "Claude", "Agents"];
+const TAB_ICONS: [&Icon; 7] = [&icons::STATUS, &icons::SLIDERS, &icons::APPEARANCE, &icons::MONITOR, &icons::SHARE, &icons::BRAIN, &icons::PROVIDERS];
 pub const GENERAL_TAB: usize = 1;
 pub const CLAUDE_TAB: usize = 5;
-pub const GENERAL: [&str; 3] = ["General", "Notifications", "Keyboard"];
+pub const TAB_LIST: &str = "settings-tabs";
+
+pub fn tab_key(i: usize) -> String {
+    format!("settings-tab-{i}")
+}
 
 fn general_pages(s: &Prefs, layer: &mut Vec<El>, k: &rune_kit::Kit) -> El {
-    let pages = SegmentedControl::new(&GENERAL, Some(s.general_page)).label("General").fit().on_pick(|s: &mut Prefs, i, _| {
-        s.general_page = i;
-        s.open_select = None;
-        keyboard::opened(s);
-    });
-    let page = match s.general_page {
-        1 => notify::page(s, k),
-        keyboard::PAGE => keyboard::page(s, k),
-        _ => general::page(s, layer, k),
-    };
-    col().w_full().gap(14.0).child(rune::row().w_full().justify_center().child(pages.build(k).key("settings-general-page"))).child(page)
+    col().w_full().gap(24.0).child(general::page(s, layer, k)).child(notify::page(s, k)).child(keyboard::page(s, k))
 }
 
 fn open_tab(s: &mut Prefs, i: usize) {
@@ -738,10 +733,33 @@ pub fn view(s: &Prefs, cx: &mut Cx<Prefs>) -> El {
     crate::look::frame(cx, false, false, |cx, _| window(s, cx))
 }
 
+fn tab_row(i: usize, open: bool, k: &rune_kit::Kit) -> El {
+    let color = if open { look::ink() } else { look::ink2() };
+    let item = row()
+        .key(tab_key(i))
+        .w_full()
+        .h(k.text_size(look::ROW_HEIGHT))
+        .gap(8.0)
+        .px(8.0)
+        .items_center()
+        .radius(look::ROW_RADIUS)
+        .role("button")
+        .label(TABS[i])
+        .focusable(true)
+        .child(icon(TAB_ICONS[i], k.text_size(14.0)).color(color))
+        .child(text(TABS[i]).font(k.text(look::BODY)).color(color).truncate().min_w(0.0))
+        .on_press(move |s: &mut Prefs| open_tab(s, i));
+    if open { item.fill(look::selected()) } else { item.hover(look::hover()) }
+}
+
+fn tab_list(s: &Prefs, k: &rune_kit::Kit) -> El {
+    let rows = col().w_full().gap(2.0).px(8.0).pt(12.0).pb(12.0).children((0..TABS.len()).map(|i| tab_row(i, s.tab == i, k)));
+    col().key(TAB_LIST).w(k.text_size(look::SIDE_WIDTH)).h_full().fill(look::side()).scroll(ScrollSpec { stick_bottom: false }).child(rows)
+}
+
 fn window(s: &Prefs, cx: &mut Cx<Prefs>) -> El {
     let k = cx.kit();
     let mut layer = Vec::new();
-    let tabs = SegmentedControl::new(&TABS, Some(s.tab)).label("Settings").as_tabs().fit().scrolls(false).on_pick(|s: &mut Prefs, i, _| open_tab(s, i));
     let page = match s.tab {
         overview::TAB => overview::page(s, &k),
         CLAUDE_TAB => claude::page(s, &mut layer, &k),
@@ -751,13 +769,8 @@ fn window(s: &Prefs, cx: &mut Cx<Prefs>) -> El {
         agents::TAB => agents::page(s, &mut layer, &k),
         _ => general_pages(s, &mut layer, &k),
     };
-    let body = col()
-        .w_full()
-        .h_full()
-        .child(el().absolute(0.0, 0.0).w_full().h_full().fill(theme::ground()))
-        .child(tab_strip::strip(tabs.build(&k), &k))
-        .children(unfollowed(s, &k))
-        .child(parts::scroll(page));
+    let content = col().grow(1.0).min_w(0.0).h_full().fill(look::ground()).children(unfollowed(s, &k)).child(parts::scroll(page));
+    let body = row().w_full().h_full().child(tab_list(s, &k)).child(content);
     rune_kit::root(body, layer).on_window_focus(|s: &mut Prefs, focused, _| {
         crate::hotkey::focus(feed::hotkey::Window::Settings, focused);
         if !focused {

@@ -47,7 +47,7 @@ fn name_section(s: &Prefs, person: &Person, writable: bool, k: &Kit) -> El {
             .key("settings-name-reset");
         buttons = buttons.child(reset);
     }
-    let field = rune::col().w_full().gap(10.0).px(14.0).py(12.0).child(input).child(buttons);
+    let field = rune::col().w_full().gap(12.0).px(16.0).py(12.0).child(input).child(buttons);
     section("Your name", vec![field], Some(prefs::name_footer(person)), k)
 }
 
@@ -70,7 +70,7 @@ fn delivery(s: &Prefs, current: &str, writable: bool, k: &Kit) -> El {
     let group = RadioGroup::new().item(item("Queue the message (default)", "queue")).item(item("Steer the running turn", "steer")).disabled(off).build(k);
     section(
         "Sending while an agent works",
-        vec![row().w_full().px(14.0).py(12.0).child(group).key("settings-delivery")],
+        vec![row().w_full().px(16.0).py(12.0).child(group).key("settings-delivery")],
         Some("The Steer now / After this turn chip by the composer switches one message the other way. Agents that can't be steered mid-turn send queued messages after the turn. This setting is shared with your iPhone and other Agenthail apps.".into()), k)
 }
 

@@ -36,7 +36,7 @@ fn shot() {
     rt.update(|s, _| crate::over::open_session(s, "c"));
     super::rows_memo_lines::settle(&mut rt);
     render(&mut rt, size, &out.join("needs-session.png"));
-    let mut rt = super::text_scale::settings_on(1, 0);
+    let mut rt = super::text_scale::settings_on(1);
     light(&mut rt);
     render(&mut rt, super::text_scale::SETTINGS, &out.join("settings.png"));
 }

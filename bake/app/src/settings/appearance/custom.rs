@@ -4,7 +4,7 @@ use rune_kit::{Button, ButtonVariant, ColorPicker, ControlSize, Hsv, Kit};
 
 use super::controls::chosen;
 use super::{Prefs, set, writing};
-use crate::theme::{self, META, ink2};
+use crate::settings::look::{self, META};
 
 const MESH: usize = 3;
 
@@ -26,7 +26,7 @@ fn pick(hsv: Hsv) -> Pick {
 pub(super) fn open_accent(s: &mut Prefs) {
     let Some(view) = crate::look::view() else { return };
     let current = chosen(&view, "theme.accent", "system");
-    let hsv = Hsv::from_hex(current).unwrap_or_else(|| Hsv::from_color(theme::ink()));
+    let hsv = Hsv::from_hex(current).unwrap_or_else(|| Hsv::from_color(look::ink()));
     s.appearance.accent_edit = Some(pick(hsv));
 }
 
@@ -54,7 +54,7 @@ pub(super) fn accent_editor(s: &Prefs, k: &Kit) -> Option<El> {
         .build(k)
         .key("appearance-accent-use");
     let cancel = Button::new("Cancel").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(|s: &mut Prefs| s.appearance.accent_edit = None).build(k).key("appearance-accent-cancel");
-    Some(row().w_full().px(14.0).py(10.0).gap(16.0).key("appearance-accent-editor").child(picker).child(col().gap(8.0).child(apply).child(cancel)))
+    Some(row().w_full().px(16.0).py(12.0).gap(16.0).key("appearance-accent-editor").child(picker).child(col().gap(8.0).child(apply).child(cancel)))
 }
 
 fn mesh_colors(value: &str) -> Option<Vec<Hsv>> {
@@ -66,7 +66,7 @@ fn mesh_colors(value: &str) -> Option<Vec<Hsv>> {
 
 pub(super) fn open_mesh(s: &mut Prefs) {
     let Some(view) = crate::look::view() else { return };
-    let dark = theme::paint().dark;
+    let dark = crate::theme::paint().dark;
     let current = view.values.get(if dark { "background" } else { "background.light" }).and_then(|v| v.as_str()).or_else(|| view.values.get("background").and_then(|v| v.as_str())).unwrap_or_default();
     let fallback = match &s.appearance.presets {
         Some(Ok(p)) => p.iter().find(|p| p.value == "gradient: dusk").map(|p| if dark { p.dark.clone() } else { p.light.clone() }),
@@ -83,15 +83,15 @@ pub(super) fn mesh_value(colors: &[Hsv]) -> String {
 
 pub(super) fn mesh_editor(s: &Prefs, k: &Kit) -> Option<El> {
     let m = s.appearance.mesh_edit.as_ref()?;
-    let mut grid = col().gap(6.0);
+    let mut grid = col().gap(8.0);
     for r in 0..MESH {
-        let mut line = row().gap(6.0);
+        let mut line = row().gap(8.0);
         for c in 0..MESH {
             let i = r * MESH + c;
-            let ring = if i == m.cell { k.c.border_focus } else { theme::line() };
+            let ring = if i == m.cell { k.c.border_focus } else { look::line() };
             line = line.child(
                 el().size(36.0, 36.0)
-                    .radius(8.0)
+                    .radius(10.0)
                     .padding(2.0)
                     .border(if i == m.cell { 2.5 } else { 1.0 }, ring)
                     .key(format!("appearance-mesh-cell-{i}"))
@@ -136,17 +136,17 @@ pub(super) fn mesh_editor(s: &Prefs, k: &Kit) -> Option<El> {
         .build(k)
         .key("appearance-mesh-use");
     let cancel = Button::new("Cancel").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(|s: &mut Prefs| s.appearance.mesh_edit = None).build(k).key("appearance-mesh-cancel");
-    let left = col().gap(10.0).child(el().w(132.0).h(82.0).radius(8.0).pixels(&preview)).child(grid);
+    let left = col().gap(12.0).child(el().w(132.0).h(82.0).radius(10.0).pixels(&preview)).child(grid);
     let actions = row().gap(8.0).child(cancel).child(apply);
     Some(
         col()
             .w_full()
-            .px(14.0)
+            .px(16.0)
             .py(12.0)
-            .gap(10.0)
+            .gap(12.0)
             .key("appearance-mesh-editor")
-            .child(text("Pick each corner and edge of a 3 by 3 gradient.").font(k.text(META)).color(ink2()))
-            .child(row().gap(18.0).child(left).child(picker))
+            .child(text("Pick each corner and edge of a 3 by 3 gradient.").font(k.text(META)).color(look::ink2()))
+            .child(row().gap(16.0).child(left).child(picker))
             .child(row().w_full().justify_end().child(actions)),
     )
 }

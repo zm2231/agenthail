@@ -9,7 +9,7 @@ use time::OffsetDateTime;
 
 use super::parts::{self, line, section};
 use super::{Done, Prefs, Read, Section, busy, saving, write};
-use crate::theme::{self, BODY, META, pass, fail, ink2};
+use crate::settings::look::{self, BODY, META};
 
 const CHECK_EVERY: Duration = Duration::from_millis(1500);
 const QR_SHOWN: Duration = Duration::from_secs(60);
@@ -345,7 +345,7 @@ fn qr(pixels: &Pixels) -> El {
 }
 
 fn note(s: &Prefs, f: &Failure, k: &Kit) -> El {
-    row().w_full().px(10.0).py(10.0).child(parts::failure(s, f, k).grow(1.0))
+    row().w_full().px(12.0).py(12.0).child(parts::failure(s, f, k).grow(1.0))
 }
 
 fn phone(s: &Prefs, r: &RemoteAccess, k: &Kit) -> El {
@@ -382,13 +382,13 @@ fn browser(s: &Prefs, r: &RemoteAccess, k: &Kit) -> El {
         .build(k)
         .key("settings-browser-qr");
     let words = col()
-        .gap(6.0)
+        .gap(8.0)
         .grow(1.0)
         .min_w(0.0)
-        .child(text(title).font(k.text(BODY)).color(theme::ink()).wrap())
-        .child(text(BROWSER_LINK).font(k.text(META)).color(ink2()).wrap())
+        .child(text(title).font(k.text(BODY)).color(look::ink()).wrap())
+        .child(text(BROWSER_LINK).font(k.text(META)).color(look::ink2()).wrap())
         .child(row().gap(8.0).items_center().pt(2.0).child(copy).child(show));
-    let body = row().w_full().gap(14.0).items_start().px(14.0).py(12.0).children(shown.map(qr)).child(words);
+    let body = row().w_full().gap(12.0).items_start().px(16.0).py(12.0).children(shown.map(qr)).child(words);
     section("Open in a browser", vec![body], None, k)
 }
 
@@ -397,19 +397,19 @@ fn pair(s: &Prefs, enabled: bool, k: &Kit) -> El {
     if let Some((p, pixels)) = &s.dev.pairing {
         let cancel = Button::new("Cancel").control_size(ControlSize::Small).on_press(cancel).build(k).key("settings-pair-cancel");
         let words = col()
-            .gap(6.0)
+            .gap(8.0)
             .grow(1.0)
             .min_w(0.0)
-            .child(text("Waiting for the iPhone").font(k.text(BODY)).color(theme::ink()))
-            .child(text(format!("Scan with the iPhone's camera, or with Scan pairing code in Agenthail. {}", p.deadline(OffsetDateTime::now_utc()))).font(k.text(META)).color(ink2()).wrap())
-            .child(text(p.endpoint.clone()).font(k.text(META)).color(ink2()).wrap())
-            .children(s.dev.unchecked.clone().map(|u| text(u).font(k.text(META)).color(fail()).wrap()))
+            .child(text("Waiting for the iPhone").font(k.text(BODY)).color(look::ink()))
+            .child(text(format!("Scan with the iPhone's camera, or with Scan pairing code in Agenthail. {}", p.deadline(OffsetDateTime::now_utc()))).font(k.text(META)).color(look::ink2()).wrap())
+            .child(text(p.endpoint.clone()).font(k.text(META)).color(look::ink2()).wrap())
+            .children(s.dev.unchecked.clone().map(|u| text(u).font(k.text(META)).color(look::fail()).wrap()))
             .child(row().pt(2.0).child(cancel));
-        rows.push(row().w_full().gap(14.0).items_start().px(14.0).py(12.0).children(pixels.as_ref().map(qr)).child(words));
+        rows.push(row().w_full().gap(12.0).items_start().px(16.0).py(12.0).children(pixels.as_ref().map(qr)).child(words));
     } else {
         let label = if s.dev.starting { "Starting…" } else { "Show Pairing Code" };
         let button = Button::new(label).control_size(ControlSize::Small).disabled(!enabled || s.dev.starting || s.dev.abandoned || busy(s) || s.client.is_none()).on_press(start).build(k).key("settings-pair");
-        rows.push(row().w_full().px(14.0).py(10.0).child(button));
+        rows.push(row().w_full().px(16.0).py(12.0).child(button));
     }
     if let Some(n) = &s.dev.notice {
         rows.push(parts::words(n.clone(), k));
@@ -452,7 +452,7 @@ fn confirm(s: &Prefs, layer: &mut Vec<El>, k: &Kit) {
         .w_full()
         .gap(8.0)
         .px(16.0)
-        .py(14.0)
+        .py(12.0)
         .child(el().grow(1.0))
         .child(Button::new("Cancel").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(close).build(k).key("revoke-cancel"))
         .child(
@@ -475,16 +475,16 @@ fn confirm(s: &Prefs, layer: &mut Vec<El>, k: &Kit) {
 }
 
 fn host_row(h: &Host, k: &Kit) -> El {
-    let state = text(h.state_label()).font(k.text(BODY)).color(if h.healthy() { pass() } else { fail() });
-    let mut c = col().w_full().gap(2.0).px(14.0).py(10.0).child(row().w_full().gap(16.0).items_center().child(text(h.name.clone()).font(k.text(BODY)).color(theme::ink()).grow(1.0)).child(state));
+    let state = text(h.state_label()).font(k.text(BODY)).color(if h.healthy() { look::ink2() } else { look::fail() });
+    let mut c = col().w_full().gap(2.0).px(16.0).py(12.0).child(row().w_full().gap(16.0).items_center().child(text(h.name.clone()).font(k.text(BODY)).color(look::ink()).grow(1.0)).child(state));
     if let Some(detail) = h.detail.clone().filter(|d| !d.is_empty()) {
-        c = c.child(text(detail).font(k.text(META)).color(ink2()).wrap());
+        c = c.child(text(detail).font(k.text(META)).color(look::ink2()).wrap());
     }
     if let Some(build) = &h.build {
-        c = c.child(text(build.label()).font(k.text(META)).color(ink2()));
+        c = c.child(text(build.label()).font(k.text(META)).color(look::ink2()));
     }
     if let Some(notice) = h.notice.clone().filter(|n| !n.is_empty()) {
-        c = c.child(text(notice).font(k.text(META)).color(fail()).wrap());
+        c = c.child(text(notice).font(k.text(META)).color(look::fail()).wrap());
     }
     c
 }

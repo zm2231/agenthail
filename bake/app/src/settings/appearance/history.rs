@@ -4,7 +4,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 
 use super::{Prefs, scope, write, writing};
 use crate::settings::parts;
-use crate::theme::{self, BODY, META, ink2};
+use crate::settings::look::{self, BODY, META};
 
 pub(super) fn history(s: &Prefs, k: &Kit) -> El {
     let now = time::OffsetDateTime::now_utc();
@@ -13,8 +13,8 @@ pub(super) fn history(s: &Prefs, k: &Kit) -> El {
         _ => Vec::new(),
     };
     let last = match entries.first() {
-        Some(e) => col().gap(2.0).grow(1.0).min_w(0.0).child(text(fl::shown_message(&e.message)).font(k.text(BODY)).color(theme::ink()).truncate()).child(text(fl::describe(e, now)).font(k.text(META)).color(ink2())),
-        None => col().grow(1.0).child(text("No changes yet").font(k.text(BODY)).color(ink2())),
+        Some(e) => col().gap(2.0).grow(1.0).min_w(0.0).child(text(fl::shown_message(&e.message)).font(k.text(BODY)).color(look::ink()).truncate()).child(text(fl::describe(e, now)).font(k.text(META)).color(look::ink2())),
+        None => col().grow(1.0).child(text("No changes yet").font(k.text(BODY)).color(look::ink2())),
     };
     let busy = writing(s);
     let target = fl::undo_target(&entries).map(|e| (e.rev.clone(), fl::shown_message(&e.message)));
@@ -24,7 +24,7 @@ pub(super) fn history(s: &Prefs, k: &Kit) -> El {
     }
     let undo = undo.build(k).key("appearance-undo");
     let reset = Button::new("Reset to Default…").control_size(ControlSize::Small).disabled(busy).on_press(|s: &mut Prefs| s.appearance.confirm_reset = true).build(k).key("appearance-reset");
-    let mut rows = vec![row().w_full().gap(10.0).items_center().px(14.0).py(10.0).child(last).child(undo).child(reset)];
+    let mut rows = vec![row().w_full().gap(12.0).items_center().px(16.0).py(12.0).child(last).child(undo).child(reset)];
     if s.appearance.confirm_reset {
         let message = if s.appearance.here { "This resets the settings on this page made for this computer only. Text colours and settings made elsewhere stay." } else { "This resets the settings on this page for all devices. Settings that would still override them here go too, including ones for all Macs, so other Macs change as well. Values set for one other device stay, and so do text colours and settings made elsewhere." };
         let confirm = Button::new("Reset").variant(ButtonVariant::Danger).control_size(ControlSize::Small).disabled(busy).on_press(|s: &mut Prefs| {
@@ -35,12 +35,12 @@ pub(super) fn history(s: &Prefs, k: &Kit) -> El {
         rows.push(
             row()
                 .w_full()
-                .gap(10.0)
+                .gap(12.0)
                 .items_center()
-                .px(14.0)
-                .py(10.0)
+                .px(16.0)
+                .py(12.0)
                 .key("appearance-reset-confirm")
-                .child(col().grow(1.0).min_w(0.0).gap(2.0).child(text("Reset appearance to the defaults?").font(k.text(BODY)).color(theme::ink())).child(text(message).font(k.text(META)).color(ink2()).wrap()))
+                .child(col().grow(1.0).min_w(0.0).gap(2.0).child(text("Reset appearance to the defaults?").font(k.text(BODY)).color(look::ink())).child(text(message).font(k.text(META)).color(look::ink2()).wrap()))
                 .child(cancel.build(k).key("appearance-reset-cancel"))
                 .child(confirm.build(k).key("appearance-reset-go")),
         );
@@ -50,12 +50,12 @@ pub(super) fn history(s: &Prefs, k: &Kit) -> El {
         rows.push(
             row()
                 .w_full()
-                .px(14.0)
+                .px(16.0)
                 .py(8.0)
                 .key("appearance-history-toggle")
                 .role("button")
                 .on_press(|s: &mut Prefs| s.appearance.history_open = !s.appearance.history_open)
-                .child(text(if open { "Hide History" } else { "Show History" }).font(k.text(BODY)).color(theme::ink())),
+                .child(text(if open { "Hide History" } else { "Show History" }).font(k.text(BODY)).color(look::ink())),
         );
         if open {
             for (i, e) in entries.iter().enumerate().skip(1) {
@@ -64,11 +64,11 @@ pub(super) fn history(s: &Prefs, k: &Kit) -> El {
                 rows.push(
                     row()
                         .w_full()
-                        .gap(10.0)
+                        .gap(12.0)
                         .items_center()
-                        .px(14.0)
-                        .py(6.0)
-                        .child(col().grow(1.0).min_w(0.0).gap(2.0).child(text(fl::shown_message(&e.message)).font(k.text(BODY)).color(theme::ink()).truncate()).child(text(fl::describe(e, now)).font(k.text(META)).color(ink2())))
+                        .px(16.0)
+                        .py(8.0)
+                        .child(col().grow(1.0).min_w(0.0).gap(2.0).child(text(fl::shown_message(&e.message)).font(k.text(BODY)).color(look::ink()).truncate()).child(text(fl::describe(e, now)).font(k.text(META)).color(look::ink2())))
                         .child(undo),
                 );
             }

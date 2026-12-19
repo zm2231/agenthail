@@ -15,7 +15,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextInput};
 
 use super::parts;
 use super::{Prefs, Read, Section, WINDOW, busy, explain, reread, token_verified, write};
-use crate::theme::{META, fail, ink2};
+use crate::settings::look::{self, META};
 
 pub const TAB: usize = 4;
 
@@ -255,9 +255,9 @@ pub fn matches(s: &Prefs, who: Who, off: bool, k: &Kit) -> Option<El> {
     if *at != who || off {
         return None;
     }
-    let mut list = col().w_full().gap(2.0).px(10.0).pb(8.0);
+    let mut list = col().w_full().gap(2.0).px(12.0).pb(8.0);
     if found.is_empty() {
-        list = list.child(text("No session matches.").font(k.text(META)).color(ink2()).px(4.0));
+        list = list.child(text("No session matches.").font(k.text(META)).color(look::ink2()).px(4.0));
     }
     let shown = feed::handoffs::labels(found, time::OffsetDateTime::now_utc());
     for (i, (p, label)) in found.iter().zip(shown).take(6).enumerate() {
@@ -309,12 +309,12 @@ pub fn remove(key: &str, off: bool, press: impl Fn(&mut Prefs) + 'static, k: &Ki
 pub fn status(s: &Prefs, section: Section, k: &Kit) -> Option<El> {
     let note = s.notes.get(&section).filter(|f| !(refused(f) && !writable(s)));
     let shown = match (s.handoffs.problems.get(&section), note) {
-        (Some(p), _) => text(p.to_string()).font(k.text(META)).color(fail()).wrap().px(4.0),
+        (Some(p), _) => text(p.to_string()).font(k.text(META)).color(look::fail()).wrap().px(4.0),
         (_, Some(f)) => parts::failure(s, f, k),
-        _ if section == Section::Channels => text(s.handoffs.sent.lock().unwrap().clone()?).font(k.text(META)).color(ink2()).wrap().px(4.0),
+        _ if section == Section::Channels => text(s.handoffs.sent.lock().unwrap().clone()?).font(k.text(META)).color(look::ink2()).wrap().px(4.0),
         _ => return None,
     };
-    Some(row().w_full().px(10.0).py(8.0).child(shown.grow(1.0)))
+    Some(row().w_full().px(12.0).py(8.0).child(shown.grow(1.0)))
 }
 
 pub fn draft(s: &Prefs) -> RelayDraft {

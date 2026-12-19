@@ -5,7 +5,7 @@ use time::OffsetDateTime;
 
 use super::parts::{self, fact, line, section};
 use super::{Prefs, Read, Section, busy, send_compaction, write};
-use crate::theme::{META, fail, ink2};
+use crate::settings::look::{self, META};
 
 fn remote(s: &Prefs, rc: &RemoteControl, k: &Kit) -> El {
     let titles = prefs::root_titles(&rc.roots.iter().map(|r| r.root.as_str()).collect::<Vec<_>>(), &s.home);
@@ -15,7 +15,7 @@ fn remote(s: &Prefs, rc: &RemoteControl, k: &Kit) -> El {
         .zip(titles)
         .map(|(root, title)| {
             let control = match root.problem.as_deref().filter(|p| !p.is_empty()) {
-                Some(problem) => text(prefs::settings_problem(problem)).font(k.text(META)).color(fail()).wrap().max_w(260.0),
+                Some(problem) => text(prefs::settings_problem(problem)).font(k.text(META)).color(look::fail()).wrap().max_w(260.0),
                 None => {
                     let on = root.at_startup == Some(true);
                     let path = root.root.clone();
@@ -49,9 +49,9 @@ fn holds(s: &Prefs, root: &CompactRoot, all: &[Hold], k: &Kit) -> Option<El> {
         }
     });
     for l in lines {
-        c = c.child(text(l).font(k.text(META)).color(ink2()).wrap());
+        c = c.child(text(l).font(k.text(META)).color(look::ink2()).wrap());
     }
-    Some(row().w_full().px(6.0).py(4.0).child(c.build(k).w_full()))
+    Some(row().w_full().px(16.0).py(4.0).child(c.build(k).w_full()))
 }
 
 fn titles(s: &Prefs, c: &Compaction) -> Vec<String> {
@@ -118,10 +118,10 @@ fn change(s: &Prefs, c: &Compaction, layer: &mut Vec<El>, k: &Kit) -> El {
     let d = draft(s);
     let busy = busy(s);
     let status = match (d.problem(), s.notes.get(&Section::Compaction)) {
-        _ if s.draft_orphaned => text("The account folder this change was for is gone. Choose one to save it to.").font(k.text(META)).color(fail()).wrap(),
-        (Some(p), _) => text(p).font(k.text(META)).color(fail()).wrap(),
+        _ if s.draft_orphaned => text("The account folder this change was for is gone. Choose one to save it to.").font(k.text(META)).color(look::fail()).wrap(),
+        (Some(p), _) => text(p).font(k.text(META)).color(look::fail()).wrap(),
         (None, Some(f)) => parts::failure(s, &save_failure(f), k),
-        (None, None) if s.saved_notice => text("Saved.").font(k.text(META)).color(ink2()),
+        (None, None) if s.saved_notice => text("Saved.").font(k.text(META)).color(look::ink2()),
         _ => text(""),
     };
     let save_button = Button::new("Save").control_size(ControlSize::Small).disabled(busy || d.problem().is_some() || !d.changes() || d.root.is_empty()).on_press(save).build(k).key("settings-compact-save");
@@ -134,7 +134,7 @@ fn change(s: &Prefs, c: &Compaction, layer: &mut Vec<El>, k: &Kit) -> El {
         line("Agenthail idle compaction", None, tri("agenthail-idle", s.draft.agenthail_idle, |d, v| d.agenthail_idle = v, k), k),
         line("From context size", None, input(s, &s.min_tokens, "From context size", "tokens, 200000 by default", |s| &mut s.min_tokens, k), k),
         line("Before a usage limit, from", None, input(s, &s.pre_limit, "Before a usage limit", "percent, 90 by default, or off", |s| &mut s.pre_limit, k), k),
-        row().w_full().gap(12.0).items_center().px(14.0).py(10.0).child(col().grow(1.0).min_w(0.0).child(status)).child(save_button),
+        row().w_full().gap(12.0).items_center().px(16.0).py(12.0).child(col().grow(1.0).min_w(0.0).child(status)).child(save_button),
     ];
     section("Change", rows, None, k)
 }
@@ -174,7 +174,7 @@ pub fn page(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {
     match &s.compaction {
         None => out.child(parts::reading("Claude settings", k)),
         Some(Err(f)) => out.child(parts::failure(s, &file_failure(f), k)),
-        Some(Ok(c)) if c.roots.is_empty() => out.child(text("No Claude accounts.").font(k.text(META)).color(ink2()).px(4.0)),
+        Some(Ok(c)) if c.roots.is_empty() => out.child(text("No Claude accounts.").font(k.text(META)).color(look::ink2()).px(4.0)),
         Some(Ok(c)) => out.children(titles(s, c).iter().zip(&c.roots).map(|(t, r)| root_card(s, t, r, c.holds(), k))).child(change(s, c, layer, k)),
     }
 }

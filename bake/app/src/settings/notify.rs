@@ -16,7 +16,7 @@ fn desktop(s: &Prefs, status: &NotifyStatus, k: &Kit) -> El {
         .on_press(|s: &mut Prefs| notify(s, Notify::Test))
         .build(k)
         .key("settings-notify-test");
-    let mut buttons = row().gap(8.0).items_center().px(14.0).py(10.0).child(test);
+    let mut buttons = row().gap(8.0).items_center().px(16.0).py(12.0).child(test);
     if status.denied() {
         buttons = buttons.child(Button::new("Open System Settings…").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).disabled(busy(s)).on_press(|s: &mut Prefs| notify(s, Notify::OpenSettings)).build(k));
     }
