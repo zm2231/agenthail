@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub const MEDIUM_FROM: f32 = 600.0;
 pub const WIDE_FROM: f32 = 900.0;
+pub const SHORT: f32 = 700.0;
 pub const TARGET: f32 = 44.0;
 const EDGE: f32 = 16.0;
 const TOUCH_TEXT: f32 = 1.18;
@@ -98,6 +99,10 @@ pub fn now() -> Form {
 
 pub fn touch() -> bool {
     now() != Form::Window
+}
+
+pub fn short() -> bool {
+    touch() && shape().size.1 < SHORT
 }
 
 pub fn one_page() -> bool {

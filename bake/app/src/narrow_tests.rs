@@ -130,7 +130,7 @@ fn a_half_folded_phone_keeps_both_columns_off_the_crease() {
 
     rt.set_display_features([]);
     settle(&mut rt);
-    assert!(!shown(&rt, "panel-sheet") && shown(&rt, "status-bar"), "opened flat it is the wide layout again");
+    assert!(!shown(&rt, "panel-sheet") && shown(&rt, "main-pane"), "opened flat it is the wide layout again");
 }
 
 fn on_the_crease(rt: &Runtime<App>, across: bool, from: f32, to: f32) -> Vec<String> {
@@ -795,13 +795,12 @@ fn an_open_phones_toolbar_keeps_clear_of_its_camera() {
 }
 
 #[test]
-fn an_open_phone_fits_every_choice_of_works_filter_its_sidebar_and_a_whole_target_for_usage() {
-    if !isolated("narrow::an_open_phone_fits_every_choice_of_works_filter_its_sidebar_and_a_whole_target_for_usage") {
+fn an_open_phone_fits_every_choice_of_works_filter_and_its_sidebar() {
+    if !isolated("narrow::an_open_phone_fits_every_choice_of_works_filter_and_its_sidebar") {
         return;
     }
     let dir = Dir::new("narrow-open-fits");
     let mut rt = opened(&dir, SIDEWAYS);
-    rt.update(|s, _| s.ov.d.usage = vec![serde_json::from_value(serde_json::json!({"provider": "claude", "name": "steady-heron", "kind": "weekly", "label": "wk", "percent": 11.0})).unwrap()]);
     rt.update(|s, _| {
         let work = feed::derive::Work { id: "W1".into(), text: "A work item".into(), state: "in_review".into(), phase: "check".into(), project: "p1".into(), ledger_key: "p1".into(), ..Default::default() };
         s.ov.d.work.insert(zk("p1", "W1"), work.into());
@@ -817,7 +816,6 @@ fn an_open_phone_fits_every_choice_of_works_filter_its_sidebar_and_a_whole_targe
         whole_labels(&rt, "lanes-filter");
     }
     assert_eq!(rt.state.ov.sidebar.width(), rt.state.ov.sidebar.default_width(), "the sidebar keeps its width beside the page");
-    assert!(rect(&rt, "usage-meters")[3] >= form::TARGET);
     rt.update(|s, tx| crate::ui::new_session::open(s, Default::default(), tx));
     settle(&mut rt);
     let (field, page) = (rect(&rt, "new-session-alias")[2], rect(&rt, "main-pane")[2]);
@@ -988,4 +986,36 @@ fn a_working_chats_buttons_leave_a_narrow_phones_draft_its_whole_line() {
             }
         }
     }
+}
+
+#[test]
+fn a_phone_on_its_side_has_no_usage_bar_and_shows_two_pieces_of_work_over_the_message_box() {
+    if !isolated("narrow::a_phone_on_its_side_has_no_usage_bar_and_shows_two_pieces_of_work_over_the_message_box") {
+        return;
+    }
+    let dir = Dir::new("narrow-sideways");
+    form::follow_width();
+    let lead = serde_json::json!({"status": "busy", "display": {"kind": "working", "label": "Working"}, "capabilities": {"send": true, "steer": true, "interrupt": true}});
+    let mut rt = super::lead_chat::lead_chat(&dir, lead, true, SIDEWAYS);
+    rt.set_safe_area([20.0, 84.0, 20.0, 0.0]);
+    rt.update(|s, _| {
+        s.ov.d.hosts = ["local", "unreachable"].iter().enumerate().map(|(i, state)| serde_json::from_value(serde_json::json!({"id": format!("h{i}"), "name": format!("computer-{i}"), "state": state})).unwrap()).collect();
+        for i in 1..=6 {
+            let work = feed::derive::Work { id: format!("W{i}"), text: "A work item with a title long enough to need the whole of its row and then some more".into(), state: "in_progress".into(), phase: "build".into(), project: "p1".into(), ledger_key: "p1".into(), ..Default::default() };
+            s.ov.d.work.insert(zk("p1", &work.id), work.into());
+        }
+    });
+    go(&mut rt, Route::project("p1"));
+    assert!(!shown(&rt, "status-bar") && !shown(&rt, "usage-meters"));
+    let (side, foot) = (rect(&rt, "sidebar-list"), rect(&rt, "offline-computers"));
+    assert!(foot[0] < side[0] + side[2] && foot[1] + foot[3] <= SIDEWAYS.1 - 20.0, "{foot:?} is at the foot of the sidebar {side:?}");
+    let end = rect(&rt, "lead-line")[1];
+    let mut rows: Vec<[f32; 4]> = rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("work-row-"))).map(|e| e.rect).collect();
+    rows.sort_by(|a, b| a[1].total_cmp(&b[1]));
+    assert!(rows.len() >= 2 && rows[1][1] + rows[1][3] <= end, "two whole rows above {end}: {rows:?}");
+
+    go(&mut rt, Route::session("lead"));
+    rt.update(|s, _| s.ov.inspector.set_open(true));
+    settle(&mut rt);
+    assert!(!shown(&rt, "offline-computers"), "with the sidebar away its foot is away too");
 }

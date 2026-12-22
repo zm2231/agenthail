@@ -387,8 +387,8 @@ pub fn split(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, main_ki
         .pane_motion(motion)
         .reduced_motion(cx.is_reduced_motion())
         .build(&k);
-    let bar = (form::shape().keyboard == 0.0).then(|| {
-        let bar = crate::shell::status::bar(s, &k, main_kit);
+    let bar = if form::touch() { crate::ui::connect::bar(s, main_kit).map(|b| row().key("page-link").w_full().px(16.0).py(4.0).child(b)) } else { Some(crate::shell::status::bar(s, &k, main_kit)) };
+    let bar = bar.filter(|_| form::shape().keyboard == 0.0).map(|bar| {
         let size = form::shape().size;
         match form::beside_holes(size.1 - form::shape().safe[2] - form::TARGET, size.1) {
             (0.0, 0.0) => bar,

@@ -105,6 +105,10 @@ fn header(s: &App, p: &Project, archived: bool, needs: usize, k: &Kit) -> El {
         return col().key("overview-header").w_full().gap(space::S12).child(sentence(s, p, needs, k)).child(actions.children(archived));
     }
     let actions = actions.child(crate::over::projects::menu_button(&p.key, k));
+    if agenthail_ui::form::short() {
+        let archived = archived.then(|| parts::pill("Archived", k));
+        return row().key("overview-header").w_full().gap(space::S16).items_center().child(sentence(s, p, needs, k).grow(1.0).w(1.0).min_w(0.0)).children(archived).child(actions);
+    }
     col()
         .key("overview-header")
         .w_full()
@@ -182,11 +186,15 @@ fn is_fresh(s: &App, p: &Project, archived: bool) -> bool {
     !archived && p.sessions.is_empty() && lead(p) == Lead::None && !s.ov.d.has_work(&p.key) && !s.ov.d.rows.contains_key(&p.key)
 }
 
+fn gap() -> f32 {
+    if agenthail_ui::form::short() { space::S12 } else { space::S32 }
+}
+
 fn columns(s: &App, p: &Project, archived: bool, narrow: bool, k: &Kit, main_kit: &Kit) -> El {
     let loading = s.ov.d.rows.get(&p.key) == Some(&Rows::Loading) && !s.ov.d.has_work(&p.key);
     let main = col()
         .key("overview-main")
-        .gap(space::S32)
+        .gap(gap())
         .children(decisions(s, &p.key, k, main_kit))
         .child(catchup::section(s, p, loading, k, main_kit))
         .child(lanes::section(s, &p.key, k));
@@ -210,7 +218,7 @@ pub fn page(s: &App, cx: &mut Cx<App>, key: &str, main_kit: &Kit) -> El {
     let narrow = width < parts::NARROW;
     let gutter = agenthail_ui::form::gutter(if width < parts::NARROW { space::S24 } else { space::S32 });
     let needs = s.ov.needs_in(&p.key).unwrap_or_default();
-    let mut body = col().w_full().max_w(crate::over::lanes::PAGE_MAX).gap(space::S32).px(gutter).pt(space::S24).pb(space::S32).child(header(s, &p, archived, needs, &k));
+    let mut body = col().w_full().max_w(crate::over::lanes::PAGE_MAX).gap(gap()).px(gutter).pt(if agenthail_ui::form::short() { space::S8 } else { space::S24 }).pb(space::S32).child(header(s, &p, archived, needs, &k));
     body = if is_fresh(s, &p, archived) { body.child(fresh(&p, &k)) } else { body.child(columns(s, &p, archived, narrow, &k, main_kit)) };
     let scroll = col()
         .key("board")

@@ -239,11 +239,12 @@ pub fn wide(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, mut page: Page, main
     let shape = form::shape();
     let [top, right, bottom, left] = shape.safe;
     let panel = page.detail.is_some() && s.ov.inspector.is_open();
-    let (docked, over) = if panel { (None, sidebar) } else { (sidebar, None) };
+    let (docked, over) = if panel { (None, sidebar) } else { (sidebar.map(|e| col().w_full().h_full().child(col().w_full().grow(1.0).min_h(0.0).child(e)).children(foot(s, &k))), None) };
     if over.is_some() {
         page.title = Some(row().items_center().shrink().min_w(0.0).child(sidebar_button(&k)).children(page.title.take()));
     }
     let body = crate::over::ui::split(cx, s, docked, page, main_kit);
+    let left = if over.is_some() { left + form::beside_holes(shape.size.1 - bottom - 2.0 * TARGET, shape.size.1).0 } else { left };
     let edge = || el().shrink_by(0.0).fill(k.c.bg_deep);
     let across = row().w_full().grow(1.0).min_h(0.0).child(edge().w(left).h_full()).child(col().grow(1.0).w(1.0).min_w(0.0).h_full().child(body)).child(edge().w(right).h_full());
     let under = col().w_full().h_full().child(edge().w_full().h(top)).child(across).child(edge().w_full().h(bottom.max(shape.keyboard)));
