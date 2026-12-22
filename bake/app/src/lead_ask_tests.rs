@@ -386,7 +386,7 @@ fn a_new_question_counts_from_the_same_read_that_draws_its_card() {
     let dir = Dir::new("lead-ask-count");
     let answered = Arc::new(AtomicBool::new(true));
     let mut rt = counting(&dir, Some(answered.clone()));
-    assert_eq!((lead_needs(&rt.state).len(), rt.state.ov.needs_count()), (0, Some(0)), "the decisions read had nothing");
+    assert_eq!((lead_needs(&rt.state).len(), crate::over::needs_count(&rt.state)), (0, Some(0)), "the decisions read had nothing");
 
     let open = || -> feed::catalog::OpenRequest { serde_json::from_value(ask()).unwrap() };
     let before = rt.state.ov.inbox.decided[""] - std::time::Duration::from_millis(5);
@@ -397,7 +397,7 @@ fn a_new_question_counts_from_the_same_read_that_draws_its_card() {
     send(&rt, Bg::Requests("lead".into(), vec![open()], std::time::Instant::now()));
     settle(&mut rt);
     assert!(shown(&rt, "question-line"), "the question shows");
-    assert_eq!((lead_needs(&rt.state).len(), rt.state.ov.needs_count()), (1, Some(1)), "and the same read counts it");
+    assert_eq!((lead_needs(&rt.state).len(), crate::over::needs_count(&rt.state)), (1, Some(1)), "and the same read counts it");
     assert!(says(&rt, "1 needs you"), "the toolbar counts it with the rest of what needs you");
 
     rt.update(|s, _| {
@@ -421,7 +421,7 @@ fn a_new_question_counts_from_the_same_read_that_draws_its_card() {
     settle(&mut rt);
     assert!(lead_needs(&rt.state).is_empty(), "a newer decisions read without it takes it off");
     assert!(!shown(&rt, "waiting-card"), "and the card, read again, goes with it");
-    assert_eq!(rt.state.ov.needs_count(), Some(0));
+    assert_eq!(crate::over::needs_count(&rt.state), Some(0));
 }
 
 #[test]
@@ -503,7 +503,7 @@ fn a_newer_decisions_read_settles_the_card_and_keeps_the_focused_need() {
     settle(&mut rt);
     assert!(lead_needs(&rt.state).is_empty(), "a newer decisions read without it takes the need off");
     assert!(!shown(&rt, "waiting-card"), "and the card, read again, settles with it");
-    assert_eq!(rt.state.ov.needs_count(), Some(1));
+    assert_eq!(crate::over::needs_count(&rt.state), Some(1));
 }
 
 #[test]
@@ -660,7 +660,7 @@ fn a_newer_card_with_only_a_question_shows_it_over_an_approval_that_has_gone() {
     send(&rt, Bg::Requests("lead".into(), vec![only], std::time::Instant::now()));
     settle(&mut rt);
     assert_eq!(lead_needs(&rt.state), [(crate::over::NeedKind::Question, "Rubio first?".to_string())], "the card no longer holds the permission, so its question shows");
-    assert_eq!(rt.state.ov.needs_count(), Some(1));
+    assert_eq!(crate::over::needs_count(&rt.state), Some(1));
 
     let both = [serde_json::from_value::<feed::catalog::OpenRequest>(permission()).unwrap(), serde_json::from_value(ask()).unwrap()];
     send(&rt, Bg::Requests("lead".into(), both.to_vec(), std::time::Instant::now()));

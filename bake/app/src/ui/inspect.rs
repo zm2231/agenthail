@@ -5,7 +5,8 @@ use feed::catalog::{RespondError, Session};
 use feed::inspect::{self, GoalAct, LifecycleAct, LifecycleResult, Metadata};
 use feed::wake::Sender;
 use rune::{El, ScrollSpec, TextEdit, Tx, col, el, icon, row, text, text_input};
-use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit};
+use agenthail_ui::dialog::Dialog;
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 use time::OffsetDateTime;
 
 use agenthail_ui::wake::channel;
@@ -705,7 +706,7 @@ fn editor(s: &App, editing: &Editing, layer: &mut Vec<El>, k: &Kit) {
         .child(el().grow(1.0))
         .child(Button::new("Cancel").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(close_editor).build(k).key("goal-editor-cancel"))
         .child(Button::new("Save").variant(ButtonVariant::Contrast).control_size(ControlSize::Small).disabled(!ok).on_press(save_editor).build(k).key("goal-editor-save"));
-    Dialog::new("goal-editor", editing.act.title()).open(true).fit().width(400.0).on_close(close_editor).child(body.child(buttons)).build(k, layer);
+    Dialog::new("goal-editor", editing.act.title()).open(true).width(400.0).on_close(close_editor).child(body.child(buttons)).build(k, layer);
 }
 
 fn logs(s: &App, id: &str, output: &str, layer: &mut Vec<El>, k: &Kit) {
@@ -726,7 +727,7 @@ fn logs(s: &App, id: &str, output: &str, layer: &mut Vec<El>, k: &Kit) {
                 .child(el().grow(1.0))
                 .child(Button::new("Done").variant(ButtonVariant::Contrast).control_size(ControlSize::Small).on_press(|s: &mut App| s.inspect.logs = None).build(k).key("logs-done")),
         );
-    Dialog::new("session-logs", format!("Logs for {title}")).open(true).fit().width(560.0).on_close(|s: &mut App| s.inspect.logs = None).child(body).build(k, layer);
+    Dialog::new("session-logs", format!("Logs for {title}")).open(true).width(560.0).on_close(|s: &mut App| s.inspect.logs = None).child(body).build(k, layer);
 }
 
 pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {

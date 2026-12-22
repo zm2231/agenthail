@@ -11,14 +11,7 @@ pub struct Desktop;
 
 impl Platform for Desktop {
     fn read_picked(&self, path: &Path, most: u64) -> Result<Vec<u8>, Picked> {
-        let meta = std::fs::metadata(path).map_err(|_| Picked::Unreadable)?;
-        if meta.is_dir() {
-            return Err(Picked::Folder);
-        }
-        if meta.len() > most {
-            return Err(Picked::TooLarge);
-        }
-        std::fs::read(path).map_err(|_| Picked::Unreadable)
+        super::read_file(path, most)
     }
 
     fn convert_image(&self, input: &Path, to: Convert) -> Result<Vec<u8>, String> {

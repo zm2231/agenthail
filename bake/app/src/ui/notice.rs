@@ -5,7 +5,7 @@ use rune::{El, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
 use agenthail_ui::theme::{self, BODY, BODY_STRONG, META, ink, you, ink3, ink2};
-use agenthail_ui::icons;
+use agenthail_ui::{form, icons};
 
 use crate::{App, Bg};
 
@@ -90,11 +90,17 @@ fn banner(r: &LeadReplacement, k: &Kit) -> El {
         .child(ack)
 }
 
-fn turn(x: &Session, k: &Kit) -> Option<El> {
-    let notice = feed::notice::turn_notice(x);
-    if notice.is_empty() || !feed::notice::shared().shows(&x.id) {
+pub fn shows_turn(x: &Session) -> bool {
+    x.capabilities.reaches_as_note && feed::notice::shared().shows(&x.id)
+}
+
+fn turn(s: &App, x: &Session, k: &Kit) -> Option<El> {
+    if !shows_turn(x) {
         return None;
     }
+    let notice = feed::notice::turn_notice(x);
+    let more = format!("turn-notice:{}", x.id);
+    let open = !form::compact() || s.open.contains(&more);
     let id = x.id.clone();
     let never = text("Don\u{2019}t show again")
         .font(k.text(META))
@@ -122,15 +128,41 @@ fn turn(x: &Session, k: &Kit) -> Option<El> {
             crate::over::layout::save(s);
         })
         .child(icon(&icons::CLOSE, k.text_size(11.0)).color(ink3()));
-    Some(row().key("turn-notice").w_full().gap(8.0).items_start().px(15.0).pb(8.0).child(text(notice).font(k.text(META)).color(ink2()).wrap().grow(1.0).w(1.0).min_w(0.0)).child(never).child(close))
+    let words = text(notice).font(k.text(META)).color(ink2()).wrap();
+    let whole = row().key("turn-notice").w_full().gap(8.0).items_start().px(15.0).pb(8.0);
+    Some(if form::touch() {
+        let hide = row().key("turn-notice-actions").w_full().items_center().justify_between().child(never.py((form::TARGET - k.text_size(18.0)) / 2.0)).child(close.size(form::TARGET, form::TARGET));
+        let line = form::compact().then(|| {
+            row()
+                .key("turn-notice-more")
+                .w_full()
+                .h(form::TARGET)
+                .gap(theme::space::S4)
+                .items_center()
+                .role("button")
+                .label(feed::notice::SENDS_AS_NOTE)
+                .expanded(open)
+                .on_press(move |s: &mut App| {
+                    if !s.open.remove(&more) {
+                        s.open.insert(more.clone());
+                    }
+                })
+                .child(text(feed::notice::SENDS_AS_NOTE).font(k.text(META)).color(ink2()).truncate().shrink().min_w(0.0))
+                .child(icon(if open { &rune_theme_opencode::icons::CHEVRON_DOWN } else { &rune_theme_opencode::icons::CHEVRON_RIGHT }, k.text_size(12.0)).color(ink3()))
+        });
+        let body = col().w_full().children(line);
+        whole.pb(0.0).child(if open { body.child(words.w_full()).child(hide) } else { body })
+    } else {
+        whole.child(words.grow(1.0).w(1.0).min_w(0.0)).child(never).child(close)
+    })
 }
 
 pub fn above(s: &App, x: &Session, k: &Kit) -> Option<El> {
     let banners: Vec<El> = s.notices.replacements.iter().filter(|r| r.session_id == x.id && !s.notices.acking.contains(&r.id)).map(|r| banner(r, k)).collect();
     let error = s.notices.error.as_ref().filter(|_| !banners.is_empty()).map(|e| text(e.clone()).font(k.text(META)).color(you()).wrap().w_full());
-    let turn = turn(x, k);
+    let turn = turn(s, x, k);
     if banners.is_empty() && turn.is_none() {
         return None;
     }
-    Some(col().key("composer-notices").w_full().gap(8.0).px(10.0).pt(10.0).children(banners).children(error).children(turn))
+    Some(col().key("composer-notices").w_full().gap(8.0).px(10.0).pt(if banners.is_empty() && form::compact() { 0.0 } else { 10.0 }).children(banners).children(error).children(turn))
 }

@@ -49,15 +49,22 @@ pub struct Device {
     pub revoked_at: Option<String>,
     #[serde(default)]
     pub push_enabled: bool,
+    #[serde(skip)]
+    pub this: bool,
 }
 
 impl Device {
+    pub fn title(&self) -> &str {
+        if self.this { "This phone" } else { &self.name }
+    }
+
     fn is_host(&self) -> bool {
         self.scopes.iter().any(|s| s == "host")
     }
 
     pub fn detail(&self, now: OffsetDateTime) -> String {
-        let mut parts = vec![if self.push_enabled { "Notifications on" } else { "Notifications off" }.to_string()];
+        let mut parts: Vec<String> = self.this.then(|| self.name.clone()).filter(|n| !n.is_empty()).into_iter().collect();
+        parts.push(if self.push_enabled { "Notifications on" } else { "Notifications off" }.to_string());
         match self.last_seen_at.as_deref().filter(|t| parse_time(t).is_some()).map(|t| ago(t, now)) {
             Some(a) if a == "now" => parts.push("seen just now".into()),
             Some(a) => parts.push(format!("seen {a} ago")),
@@ -240,7 +247,13 @@ pub struct Daemon {
     pub refresh_error: Option<String>,
 }
 
-pub const NO_HOSTS: &str = "No other hosts are paired. Run agenthail hosts invite on the other host, then agenthail hosts add here.";
+pub fn no_hosts(touch: bool) -> &'static str {
+    if touch {
+        "No other computers are joined."
+    } else {
+        "No other computers are joined. Run agenthail hosts invite on the other computer, then agenthail hosts add here."
+    }
+}
 
 pub struct Matrix {
     pub size: usize,
@@ -272,6 +285,17 @@ impl Client {
     pub fn devices(&self) -> Result<Vec<Device>, Failure> {
         let value: Value = read(self, "/api/v1/devices", "settings")?;
         reply(value["devices"].clone()).map(paired).map_err(|f| Failure { uncertain: false, ..f })
+    }
+
+    pub fn devices_from_one(&self) -> (Result<Vec<Device>, Failure>, Option<Device>) {
+        let own = self.get_reply("/api/v1/device").ok().and_then(|own| serde_json::from_value::<Device>(own["device"].clone()).ok()).map(|d| Device { this: true, ..d });
+        let mut devices = self.devices();
+        if let (Ok(devices), Some(own)) = (&mut devices, &own) {
+            for d in devices {
+                d.this = own.id == d.id;
+            }
+        }
+        (devices, own)
     }
 
     pub fn start_pairing(&self) -> Result<Pairing, Failure> {

@@ -3,6 +3,8 @@ pub mod decisions;
 pub mod decisions_page;
 pub mod earlier;
 pub mod extension_sheets;
+pub mod extension_page;
+mod extension_web;
 pub mod extensions;
 pub mod home;
 pub mod inbox;
@@ -30,6 +32,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use feed::decisions::Own;
 use rune::{Cx, El, Key, KeyEvent, TextEdit, Tx};
 use rune_kit::shell::{self, PaneState};
 
@@ -54,9 +57,12 @@ pub struct Over {
     pub persist: bool,
     pub sidebar: PaneState,
     pub inspector: PaneState,
+    pub drawer: crate::shell::narrow::Drawer,
+    pub swipe: crate::shell::swipe::State,
     pub chosen: crate::shell::panes::Chosen,
     pub jump: Option<TextEdit>,
     pub jump_ix: (String, usize),
+    pub jump_moved: bool,
     pub need_ix: usize,
     pub open_lanes: HashSet<String>,
     pub widths: HashMap<String, f32>,
@@ -83,6 +89,7 @@ pub type Digests = Rc<Vec<(Project, std::sync::Arc<Vec<Line>>)>>;
 
 impl Over {
     pub fn new(mut live: Overview, persist: bool) -> Over {
+        feed::derive::wanted::Wanted::on_new(agenthail_ui::wake::poke);
         let d = live.world(&[]);
         let needs = d.needs();
         Over {
@@ -97,10 +104,13 @@ impl Over {
             looked: HashMap::new(),
             persist,
             sidebar: PaneState::new(300.0).range(200.0, 480.0),
-            inspector: PaneState::new(340.0).range(260.0, 900.0),
+            inspector: if agenthail_ui::form::follows_width() { PaneState::new(340.0).range(260.0, 900.0).collapsed() } else { PaneState::new(340.0).range(260.0, 900.0) },
+            drawer: Default::default(),
+            swipe: Default::default(),
             chosen: Default::default(),
             jump: None,
             jump_ix: (String::new(), 0),
+            jump_moved: false,
             need_ix: 0,
             open_lanes: HashSet::new(),
             widths: HashMap::new(),
@@ -161,15 +171,18 @@ impl Over {
         digests
     }
 
-    pub fn needs_count(&self) -> Option<usize> {
-        self.counted(self.needs.len())
+    pub fn own(&self) -> Own {
+        if self.inbox.reading() {
+            feed::decisions::own(self.inbox.inbox.as_ref())
+        } else if self.inbox.unreached {
+            Own::Failed
+        } else {
+            Own::Heard
+        }
     }
 
-    pub fn counted(&self, n: usize) -> Option<usize> {
-        if !self.inbox.reading() {
-            return Some(n);
-        }
-        feed::decisions::needs_count(self.inbox.inbox.as_ref(), n)
+    pub fn needs_in(&self, project: &str) -> Option<usize> {
+        (self.own() == Own::Heard).then(|| self.needs.iter().filter(|n| n.project_key == project).count())
     }
 
     pub fn arrange(&mut self) {
@@ -362,8 +375,15 @@ fn current_session(s: &App) -> Option<&str> {
     }
 }
 
+pub fn needs_count(s: &App) -> Option<usize> {
+    (s.ov.own() == Own::Heard).then(|| home::moves(s).len())
+}
+
 pub fn next_need(s: &mut App, tx: &mut Tx) {
     if s.ov.needs.is_empty() {
+        if needs_count(s).is_some_and(|n| n > 0) {
+            nav::go(s, Route::Home);
+        }
         return;
     }
     let current = match (s.route(), current_session(s)) {
@@ -388,6 +408,7 @@ pub fn advance(s: &mut App, from: &[Target], said: String) {
             open_target(s, &t);
             s.ov.notice = Some(format!("{said}."));
         }
+        None if s.ov.own() != Own::Heard => s.ov.notice = Some(format!("{said}.")),
         None => s.ov.notice = Some(format!("{said}. Nothing else needs you.")),
     }
 }
@@ -401,6 +422,7 @@ pub fn open_jump(s: &mut App, tx: &mut Tx) {
     edit.focused = true;
     s.ov.jump = Some(edit);
     s.ov.jump_ix = (String::new(), 0);
+    s.ov.jump_moved = false;
     search::forget_codex(s);
     worksearch::forget(s);
     crate::ui::window::give(s, crate::ui::window::Kind::Jump, crate::ui::window::MAIN);
@@ -421,7 +443,7 @@ pub fn set_overlaid(overlaid: bool) {
 
 pub fn pages_covered(s: &App) -> bool {
     let menus = &s.menus;
-    OVERLAID.with(|o| o.get())
+    OVERLAID.with(|o| o.get()) || crate::shell::swipe::covers_pages(s)
         || crate::ui::window::open_in(s, s.windows.current())
         || s.ov.notice.is_some()
         || menus.open.is_some()
@@ -467,7 +489,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, layer: &mut Vec<El>, main_kit: &Kit) -> E
         },
         Some(Route::Project { key, view: ProjectView::Overview }) => overview::page(s, cx, key, main_kit),
         Some(Route::Project { key, view: ProjectView::Decisions }) => decisions_page::view(s, cx, key, main_kit),
-        Some(Route::Project { view: ProjectView::Page(slot), .. } | Route::Page { slot }) => extensions::page(s, cx, &nav::entry_of(slot), main_kit),
+        Some(Route::Project { view: ProjectView::Page(slot), .. } | Route::Page { slot }) => extension_page::page(s, cx, &nav::entry_of(slot), main_kit),
         Some(Route::Work { key }) => work::view(s, cx, key, layer, main_kit),
         Some(Route::Sessions { .. }) => sessions::view(s, cx, layer, main_kit),
         Some(Route::Apps) => extensions::hub(s, cx, main_kit),

@@ -85,6 +85,11 @@ impl Drop for Turn {
     }
 }
 
+pub fn left() {
+    supersede();
+    STATE.set(State::default());
+}
+
 pub fn supersede() {
     STATE.with_borrow_mut(|st| {
         st.due = None;
@@ -162,5 +167,14 @@ mod tests {
         assert_eq!(LINE.lock().unwrap().done, base + 2);
         drop(third);
         assert_eq!(LINE.lock().unwrap().done, base + 4);
+    }
+
+    #[test]
+    fn a_text_size_still_being_saved_on_the_last_computer_is_left_there() {
+        let (tx, rx) = channel();
+        STATE.set(State { due: Some((1.2, Instant::now())), writing: true, latest: Some(1.2), asker: None, tx: Some(tx.clone()), rx: Some(rx) });
+        left();
+        assert!(tx.send((None, Err(Failure::new("down")))).is_err(), "its failure isn't shown on the next computer");
+        assert!(STATE.with_borrow(|st| st.due.is_none() && !st.writing && st.latest.is_none()));
     }
 }

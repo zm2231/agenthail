@@ -1,17 +1,19 @@
 mod agents;
-mod appearance;
+pub(crate) mod appearance;
 mod claude;
-mod devices;
+pub(crate) mod devices;
 mod general;
 mod handoffs;
 mod keyboard;
 mod notify;
-mod overview;
-mod parts;
+pub(crate) mod overview;
+pub(crate) mod parts;
+pub mod place;
 mod signin;
+pub mod touch;
+pub mod usage;
 
 use rune_kit::Kit;
-use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -22,11 +24,13 @@ use feed::catalog::Client;
 use feed::host::Endpoint;
 use feed::prefs::{Base, Compaction, CompactDraft, Failure, Notify, Person, Preference, RemoteControl, Settings};
 use feed::wake::Sender;
-use rune::{AppHandle, Cx, El, Icon, KeyEvent, ScrollSpec, TextEdit, Tx, WindowHandle, col, icon, row, text};
+use rune::{Cx, El, Icon, KeyEvent, ScrollSpec, TextEdit, Tx, col, icon, row, text};
 use rune_kit::KitCx;
 use rune_theme_opencode::icons;
 
 use agenthail_ui::theme;
+
+use crate::ui::accounts;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Read {
@@ -41,6 +45,8 @@ pub enum Read {
 }
 
 pub use overview::sessions_changed;
+pub use place::{keep, moved, nudge, open, open_from_menu, open_usage, redraw};
+use place::{WINDOW, visible};
 #[cfg(test)]
 pub use agents::{drafted as drafted_agent_role, show as show_agent_roles};
 #[cfg(test)]
@@ -56,7 +62,7 @@ enum Got {
     Remote(Result<RemoteControl, Failure>),
     Compaction(Result<Compaction, Failure>),
     Preferences(Result<Vec<Preference>, Failure>),
-    Devices(Result<Vec<feed::devices::Device>, Failure>),
+    Devices(Result<Vec<feed::devices::Device>, Failure>, Option<feed::devices::Device>),
     Permissions(Result<feed::health::Permissions, Failure>),
     Signin(Result<feed::signin::Signin, Failure>),
 }
@@ -89,11 +95,11 @@ pub struct Prefs {
     client: Option<Client>,
     no_client: String,
     pub draft_orphaned: bool,
-    watcher: Arc<AtomicU64>,
+    pub(crate) watcher: Arc<AtomicU64>,
     rest_pending: bool,
     external: bool,
     seen: u64,
-    rewatch: bool,
+    pub(crate) rewatch: bool,
     retry_base: Option<std::time::Instant>,
     pub wake: agenthail_ui::wake::Wake,
     stream_down: Option<String>,
@@ -130,6 +136,8 @@ pub struct Prefs {
     pub signin: signin::Form,
     pub agents: agents::Form,
     pub keyboard: keyboard::Form,
+    accounts: crate::ui::accounts::Accounts,
+    touch: touch::State,
     loaded: bool,
     in_flight: usize,
     seq: HashMap<Read, u64>,
@@ -138,77 +146,19 @@ pub struct Prefs {
     rx: Receiver<Done>,
 }
 
-thread_local! {
-    static WINDOW: OnceCell<(AppHandle<Prefs>, WindowHandle)> = const { OnceCell::new() };
+pub fn app() -> rune::AppSpec<Prefs> {
+    rune::AppSpec::<Prefs> {
+        poll: Some(poll),
+        on_key: Some(on_key),
+        fonts: rune_theme_opencode::FONTS,
+        families: rune_theme_opencode::FAMILIES,
+        min_size: Some(MIN_SIZE),
+        ..rune::AppSpec::new("Settings", SIZE, init, view)
+    }
 }
 
 pub fn spec() -> rune::WindowSpec<Prefs> {
-    rune::WindowSpec::new(
-        "settings",
-        rune::AppSpec::<Prefs> {
-            poll: Some(poll),
-            on_key: Some(on_key),
-            fonts: rune_theme_opencode::FONTS,
-            families: rune_theme_opencode::FAMILIES,
-            min_size: Some(MIN_SIZE),
-            ..rune::AppSpec::new("Settings", SIZE, init, view)
-        },
-    )
-    .chrome(CHROME)
-    .srgb_blend(true)
-    .map_app(|app| app.ambient_fps(crate::AMBIENT_FPS))
-}
-
-pub fn keep(handle: AppHandle<Prefs>, window: WindowHandle) {
-    agenthail_ui::wake::connect(&agenthail_ui::wake::SETTINGS, handle.clone());
-    WINDOW.with(|w| {
-        let _ = w.set((handle, window));
-    });
-}
-
-pub fn open() {
-    WINDOW.with(|w| {
-        if let Some((handle, window)) = w.get() {
-            handle.update(|s: &mut Prefs, _| {
-                s.rewatch = true;
-                devices::opened(s);
-                reload(s);
-                appearance::opened(s);
-                overview::opened(s);
-                keyboard::opened(s);
-            });
-            window.open();
-            window.focus();
-        }
-    });
-}
-
-pub fn nudge() {
-    WINDOW.with(|w| {
-        if let Some((handle, _)) = w.get() {
-            handle.update(|s: &mut Prefs, tx| {
-                if crate::look::poll(crate::look::Window::Settings, tx) {
-                    appearance::changed(s);
-                }
-            });
-        }
-    });
-}
-
-pub fn redraw() {
-    WINDOW.with(|w| {
-        if let Some((handle, _)) = w.get() {
-            handle.update(|_: &mut Prefs, _| {});
-        }
-    });
-}
-
-pub fn open_from_menu(_: &mut crate::App, _: &mut Tx) {
-    open();
-}
-
-fn visible() -> bool {
-    WINDOW.with(|w| w.get().is_some_and(|(handle, _)| handle.is_visible()))
+    rune::WindowSpec::new("settings", app()).chrome(CHROME).srgb_blend(true).map_app(|app| app.ambient_fps(crate::AMBIENT_FPS))
 }
 
 pub(crate) fn fixtures() -> bool {
@@ -264,6 +214,8 @@ pub(crate) fn init() -> Prefs {
         signin: signin::Form::default(),
         agents: agents::Form::default(),
         keyboard: keyboard::Form::default(),
+        accounts: crate::ui::accounts::Accounts::new(agenthail_ui::wake::settings_channel()),
+        touch: touch::State::default(),
         loaded: false,
         in_flight: 0,
         seq: HashMap::new(),
@@ -306,6 +258,7 @@ fn fetch(s: &mut Prefs, what: Read) {
     let seq = *seq;
     s.in_flight += 1;
     let tx = s.tx.clone();
+    let touch = agenthail_ui::form::touch();
     std::thread::spawn(move || {
         let got = match what {
             Read::Base => Got::Base(Box::new(client.base_settings().map(|mut base| {
@@ -316,7 +269,10 @@ fn fetch(s: &mut Prefs, what: Read) {
             Read::Remote => Got::Remote(client.remote_control()),
             Read::Compaction => Got::Compaction(client.compaction()),
             Read::Preferences => Got::Preferences(client.notification_preferences()),
-            Read::Devices => Got::Devices(client.devices()),
+            Read::Devices => {
+                let (list, own) = if touch { client.devices_from_one() } else { (client.devices(), None) };
+                Got::Devices(list, own)
+            }
             Read::Permissions => Got::Permissions(client.permissions()),
             Read::Signin => Got::Signin(client.signin()),
         };
@@ -412,6 +368,19 @@ pub fn token_verified(s: &Prefs) -> bool {
     matches!(&s.base, Some(Ok(_))) && s.base_ok_at > s.denied_at
 }
 
+pub fn view_only(s: &Prefs) -> bool {
+    agenthail_ui::form::touch() && matches!(&s.settings, Some(Err(f)) if f.denied && f.scope == "settings") && matches!(&s.base, Some(Ok(_)))
+}
+
+pub fn allowance_known(s: &Prefs) -> bool {
+    !agenthail_ui::form::touch()
+        || match &s.settings {
+            None => false,
+            Some(Err(f)) if f.denied && f.scope == "settings" => matches!(&s.base, Some(Ok(_))),
+            Some(_) => true,
+        }
+}
+
 fn refused(s: &mut Prefs, what: Option<Read>, failed: bool) {
     if failed && what != Some(Read::Base) {
         s.denied_at = s.tick;
@@ -421,7 +390,8 @@ fn refused(s: &mut Prefs, what: Option<Read>, failed: bool) {
 
 pub fn explain(s: &Prefs, f: &Failure) -> Failure {
     if f.denied && token_verified(s) && !f.scope.is_empty() {
-        return Failure { message: feed::prefs::scope_message(f.scope).into(), ..f.clone() };
+        let message = if agenthail_ui::form::touch() { format!("This phone isn't allowed to change that. Change it in Agenthail on {}.", crate::pairing::here()) } else { feed::prefs::scope_message(f.scope).into() };
+        return Failure { message, ..f.clone() };
     }
     f.clone()
 }
@@ -462,10 +432,7 @@ fn watch(s: &Prefs, from: u64) {
                     s.stream_down = None;
                 }
             });
-            let result = client.follow_events(after, opened, |kind, id| {
-                if current.load(Ordering::Acquire) != mine {
-                    return false;
-                }
+            let result = client.follow_events(after, opened, || current.load(Ordering::Acquire) == mine, |kind, id| {
                 after = after.max(id);
                 if feed::prefs::rereads(kind) && handle.is_visible() {
                     let reset = kind == "stream.reset";
@@ -516,6 +483,7 @@ fn changed_elsewhere(s: &mut Prefs, id: u64, reset: bool) {
 
 fn take(s: &mut Prefs, done: Done) {
     take_one(s, done);
+    appearance::load_waiting(s);
     if s.external && !busy(s) {
         s.external = false;
         reload(s);
@@ -539,6 +507,7 @@ fn take_one(s: &mut Prefs, done: Done) {
                     s.retry_base = r.is_err().then(|| std::time::Instant::now() + Duration::from_secs(10));
                     if let Ok(b) = &*r {
                         s.base_ok_at = s.tick;
+                        crate::pairing::answers_as(b.daemon.host.as_ref().map_or("", |h| &h.name));
                         if std::mem::take(&mut s.rewatch) {
                             watch(s, b.event_cursor.max(s.seen));
                             s.rest_pending = true;
@@ -571,9 +540,9 @@ fn take_one(s: &mut Prefs, done: Done) {
                     s.preferences = Some(r);
                     d
                 }
-                Got::Devices(r) => {
+                Got::Devices(r, own) => {
                     let d = denied(&r);
-                    s.dev.list = Some(r);
+                    (s.dev.list, s.dev.own) = (Some(r), own);
                     d
                 }
                 Got::Permissions(r) => {
@@ -644,6 +613,9 @@ pub(crate) fn poll(s: &mut Prefs, _: f64, tx: &mut Tx) -> bool {
     }
     changed |= devices::poll(s, tx);
     changed |= keyboard::poll(s, tx);
+    changed |= crate::ui::accounts::drain(s);
+    changed |= touch::settle(s);
+    appearance::follow(s);
     if crate::look::poll(crate::look::Window::Settings, tx) {
         appearance::changed(s);
         changed = true;
@@ -698,7 +670,7 @@ fn unfollowed(s: &Prefs, k: &Kit) -> Option<El> {
         (_, Some(why)) => Failure { uncertain: true, ..Failure::new(format!("Can't follow changes made elsewhere right now ({why}), so what shows may be out of date. Settings keeps trying.")) },
         _ => return None,
     };
-    Some(col().w_full().px(theme::space::S32).pt(16.0).child(parts::failure(s, &note, k).max_w(agenthail_ui::page::metrics().settings_width)))
+    Some(col().w_full().px(parts::gutter()).pt(16.0).child(parts::failure(s, &note, k).max_w(parts::column())))
 }
 
 pub const SIZE: (f32, f32) = (820.0, 640.0);
@@ -718,7 +690,8 @@ pub fn tab_key(i: usize) -> String {
 }
 
 fn general_pages(s: &Prefs, layer: &mut Vec<El>, k: &rune_kit::Kit) -> El {
-    col().w_full().gap(24.0).child(general::page(s, layer, k)).child(notify::page(s, k)).child(keyboard::page(s, k))
+    let shortcuts = (!agenthail_ui::form::touch()).then(|| keyboard::page(s, k));
+    col().w_full().gap(24.0).child(general::page(s, layer, k)).child(notify::page(s, k)).children(shortcuts)
 }
 
 fn open_tab(s: &mut Prefs, i: usize) {
@@ -733,9 +706,11 @@ fn open_tab(s: &mut Prefs, i: usize) {
     signin::opened(s);
     agents::opened(s);
     keyboard::opened(s);
+    usage::opened(s);
 }
 
 pub fn view(s: &Prefs, cx: &mut Cx<Prefs>) -> El {
+    crate::shell::narrow::measure(cx);
     crate::look::frame(cx, false, false, |cx, _| window(s, cx))
 }
 
@@ -775,8 +750,12 @@ fn window(s: &Prefs, cx: &mut Cx<Prefs>) -> El {
         handoffs::TAB => handoffs::page(s, &mut layer, &k),
         appearance::TAB => appearance::page(s, &k),
         agents::TAB => agents::page(s, &mut layer, &k),
+        usage::TAB => usage::page(s, &mut layer, &k),
         _ => general_pages(s, &mut layer, &k),
     };
+    if agenthail_ui::form::touch() {
+        return rune_kit::root(touch::frame(s, cx, page, &k), layer);
+    }
     let content = col().grow(1.0).min_w(0.0).h_full().fill(theme::ground()).children(unfollowed(s, &k)).child(parts::scroll(page));
     let body = row().w_full().h_full().child(tab_list(s, cx.titlebar_inset() > 0.0, &k)).child(content);
     rune_kit::root(body, layer).on_window_focus(|s: &mut Prefs, focused, _| {

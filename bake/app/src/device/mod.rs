@@ -1,0 +1,27 @@
+#[cfg(not(target_os = "ios"))]
+mod desktop;
+#[cfg(target_os = "ios")]
+mod camera;
+#[cfg(target_os = "ios")]
+pub mod coast;
+#[cfg(target_os = "ios")]
+mod edge;
+#[cfg(target_os = "ios")]
+mod fold;
+#[cfg(target_os = "ios")]
+mod keychain;
+#[cfg(target_os = "ios")]
+mod over;
+#[cfg(target_os = "ios")]
+mod phone;
+#[cfg(any(test, target_os = "ios"))]
+mod cover;
+#[cfg(any(test, target_os = "ios"))]
+mod settle;
+
+#[cfg(not(target_os = "ios"))]
+pub use desktop::*;
+#[cfg(target_os = "ios")]
+pub use phone::*;
+
+pub type Seen = std::sync::Arc<dyn Fn(Result<String, String>) + Send + Sync>;

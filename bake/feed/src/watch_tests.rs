@@ -340,6 +340,49 @@ fn reconnects_back_off_to_twenty_seconds_and_reset_on_an_event() {
 }
 
 #[test]
+fn a_quiet_stream_ends_soon_after_nobody_wants_it() {
+    use std::io::{BufRead, Write};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let (closed, hung_up) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let closed = closed.clone();
+            std::thread::spawn(move || {
+                let mut lines = std::io::BufReader::new(stream.try_clone().unwrap()).lines();
+                while lines.next().and_then(|line| line.ok()).is_some_and(|line| !line.is_empty()) {}
+                let mut stream = stream;
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n");
+                while write!(stream, ": keepalive\n\n").and_then(|()| stream.flush()).is_ok() {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                let _ = closed.send(());
+            });
+        }
+    });
+    let client = Client::new(&base, "sample");
+    let ends = |follow: &dyn Fn(&dyn Fn() -> bool)| {
+        let wanted = AtomicBool::new(true);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(100));
+                wanted.store(false, Ordering::Release);
+            });
+            follow(&|| wanted.load(Ordering::Acquire));
+        });
+        assert!(!wanted.load(Ordering::Acquire), "it stays open while it is wanted");
+        hung_up.recv_timeout(Duration::from_secs(10)).expect("the connection closes");
+    };
+    ends(&|wanted| client.follow(0, || {}, wanted, |_| true).unwrap());
+    ends(&|wanted| client.follow_ledgers(|| {}, wanted, |_| true).unwrap());
+    ends(&|wanted| {
+        client.follow_catalog(0, wanted, |_| true).unwrap();
+    });
+    ends(&|wanted| client.follow_events(0, || {}, wanted, |_, _| true).unwrap());
+}
+
+#[test]
 fn an_upsert_equal_to_the_held_row_is_a_touch_not_a_change() {
     let mut c = Catalog::default();
     c.adopt(vec![row("a", "idle"), row("b", "idle")], "e", 10);

@@ -170,6 +170,9 @@ fn shown(s: &App, x: &Session) -> (Vec<Item>, Option<String>) {
 }
 
 pub fn menu(s: &App, x: &Session, k: &Kit) -> Option<El> {
+    if crate::shell::swipe::peeking(s) {
+        return None;
+    }
     let (items, notice) = shown(s, x);
     if items.is_empty() && notice.is_none() {
         return None;
@@ -1067,7 +1070,7 @@ fn fork_at(s: &mut App, from: &str, item: &str, turn: Option<String>, text: Stri
 }
 
 pub fn search(s: &App, x: &Session, k: &Kit) -> Option<El> {
-    let search = s.complete.search.as_ref().filter(|q| q.session == x.id)?;
+    let search = s.complete.search.as_ref().filter(|q| q.session == x.id && !crate::shell::swipe::peeking(s))?;
     let input = text_input(&search.query, k.text(BODY))
         .single_line()
         .key("prompt-search")

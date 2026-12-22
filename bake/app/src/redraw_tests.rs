@@ -314,11 +314,11 @@ fn reads_for_the_open_chat_that_come_back_the_same_do_not_redraw() {
     assert!(rt.state.requests.get("a").is_some_and(|r| r.len() == 1), "the open chat's reads landed");
     let asked = reads.load(std::sync::atomic::Ordering::SeqCst);
     let event = || Bg::Changed(Wants { session: Some("a".into()), ..Default::default() });
-    let before = VIEWS.get();
+    let (before, minute) = (VIEWS.get(), rt.state.now);
     send(&rt, event());
     until_quiet(&mut rt, &reads);
     assert!(reads.load(std::sync::atomic::Ordering::SeqCst) > asked, "the event read the chat again");
-    assert_eq!(VIEWS.get() - before, 0, "every read came back the same, so nothing redraws");
+    assert_eq!(VIEWS.get() - before, u64::from(rt.state.now != minute), "every read came back the same, so nothing but a new minute redraws");
     *role.lock().unwrap() = json!({"name": "builder", "label": "Builder"});
     let before = VIEWS.get();
     send(&rt, event());
@@ -364,9 +364,9 @@ fn a_decisions_read_that_comes_back_the_same_does_not_redraw() {
     };
     until_quiet(&mut rt, &reads);
     assert!(rt.state.ov.inbox.inbox.as_ref().is_some_and(|i| i.decisions.len() == 1), "the first read landed");
-    let before = VIEWS.get();
+    let (before, minute) = (VIEWS.get(), rt.state.now);
     reread(&mut rt, "r1");
-    assert_eq!(VIEWS.get() - before, 0, "the same decisions again redraw nothing");
+    assert_eq!(VIEWS.get() - before, u64::from(rt.state.now != minute), "the same decisions again redraw nothing but a new minute");
     *waiting.lock().unwrap() = json!([]);
     let before = VIEWS.get();
     reread(&mut rt, "r2");
@@ -528,7 +528,7 @@ fn a_new_request_beside_an_unchanged_chat_row_shows_without_a_new_chat_list() {
         crate::over::nav::go(s, agenthail_ui::nav::Route::session("a"));
     });
     let (poke, poked) = agenthail_ui::wake::to_thread();
-    crate::ui::connect::sessions(client, rt.state.outbox.clone(), poke, poked);
+    crate::ui::connect::sessions(client, rt.state.outbox.clone(), poke, poked, std::sync::Arc::default());
     until_quiet(&mut rt, &reads);
     assert!(rt.state.requests.get("a").is_some_and(|r| r.len() == 1), "the open chat's requests landed");
     let listed = std::sync::Arc::as_ptr(&rt.state.sessions);

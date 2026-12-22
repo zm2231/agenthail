@@ -2,7 +2,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::mpsc::Receiver;
 
 use rune::{Cx, El, ScrollSpec, TextEdit, Tx, col, el, icon, row, text, text_input};
-use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit, KitCx};
+use agenthail_ui::dialog::Dialog;
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, KitCx};
 use rune_theme_opencode::icons;
 use serde_json::Value;
 
@@ -27,6 +28,10 @@ const SIDE: f32 = 280.0;
 const TWO_COLUMNS_FROM: f32 = 1000.0;
 const MEASURED: &str = "work-page-width";
 const TIMELINE_MAX: usize = 20;
+
+fn whole(words: El) -> El {
+    if agenthail_ui::form::touch() { words.wrap_anywhere() } else { words.wrap() }
+}
 
 fn heading(t: &str, note: Option<String>, k: &Kit) -> El {
     row()
@@ -73,8 +78,8 @@ fn proof_row(i: usize, step: &Step, k: &Kit) -> El {
                         .children((!revision.is_empty()).then(|| text(revision).font(k.text(CAPTION)).color(theme::ink3())))
                         .child(text(outcome.label().to_string()).font(k.text(CAPTION)).color(color)),
                 )
-                .child(text(format!("Expected: {}", plain(&step.expected))).font(k.text(META)).color(theme::ink2()).wrap())
-                .child(text(format!("Observed: {observed}")).font(k.text(META)).color(if step.observed.is_empty() { theme::ink3() } else { theme::ink2() }).wrap()),
+                .child(whole(text(format!("Expected: {}", plain(&step.expected))).font(k.text(META)).color(theme::ink2())))
+                .child(whole(text(format!("Observed: {observed}")).font(k.text(META)).color(if step.observed.is_empty() { theme::ink3() } else { theme::ink2() }))),
         );
     if i == 0 { r } else { r.border_sides([1.0, 0.0, 0.0, 0.0], theme::line()) }
 }
@@ -129,7 +134,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
     let header = col()
         .w_full()
         .gap(space::S8)
-        .child(text(plain(&w.text)).font(k.text(PAGE)).color(theme::ink()).wrap())
+        .child(whole(text(plain(&w.text)).font(k.text(PAGE)).color(theme::ink())))
         .child(text(meta_line(s, w)).font(k.text(META)).color(theme::ink2()).wrap())
         .child(row().w_full().pt(space::S8).child(ui::stepper(w, &ui::Step::of(s, w), &k)))
         .children((!reviewing).then(|| standing(s, w)).map(|(n, yours)| text(n).font(k.text(META)).color(if yours { theme::you() } else { theme::ink2() }).wrap()))
@@ -138,7 +143,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
     let goal = if w.description.trim().is_empty() {
         text("No description was recorded for this item.".to_string()).font(k.text(META)).color(theme::ink3())
     } else {
-        text(plain(&w.description)).font(k.text(READ)).color(theme::ink()).wrap().max_w(680.0)
+        whole(text(plain(&w.description)).font(k.text(READ)).color(theme::ink())).max_w(680.0)
     };
 
     let main = col()
@@ -166,21 +171,24 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
     } else {
         col().w_full().gap(space::S32).child(main).child(side)
     };
-    let page = col().w_full().max_w(MAIN_MAX + space::S32 + SIDE + space::S32 * 2.0).gap(space::S32).px(space::S32).pt(space::S24).pb(space::S48).child(header).child(columns);
+    let page = col().w_full().max_w(MAIN_MAX + space::S32 + SIDE + space::S32 * 2.0).gap(space::S32).px(agenthail_ui::form::gutter(space::S32)).pt(space::S24).pb(space::S48).child(header).child(columns);
     let body = col()
-        .key(format!("work-{}-{}", key.ledger, key.id))
         .w_full()
         .h_full()
         .scroll(ScrollSpec { stick_bottom: false })
-        .on_layout(|s: &mut App, r: [f32; 4]| ui::keep_width(s, MEASURED, r[2]))
-        .child(page);
+        .on_layout(|s: &mut App, r: [f32; 4]| ui::keep_width(s, MEASURED, r[2]));
+    let body = crate::shell::beside::scrolls(&format!("work-{}-{}", key.ledger, key.id), body, 0.0).child(page);
 
     let pkey = w.project.clone();
+    let one_page = agenthail_ui::form::one_page();
+    let parts: &[(&str, bool)] = if one_page { &[(&project, true)] } else if agenthail_ui::form::touch() { &[(&project, false), ("Work", true)] } else { &[(&project, false), ("Work", false), (&ui::short_title(&plain(&w.text), 34), true)] };
     let crumb = row()
         .gap(space::S12)
         .items_center()
+        .shrink()
+        .min_w(0.0)
         .child(crate::marks::monogram(&project, &k))
-        .child(row().on_press(move |s: &mut App| crate::over::lanes::open(s, &pkey, None)).child(ui::crumb(&[(&project, false), ("Work", false), (&ui::short_title(&plain(&w.text), 34), true)], &k)));
+        .child(row().shrink().min_w(0.0).min_h(agenthail_ui::form::target(0.0)).items_center().on_press(move |s: &mut App| crate::over::lanes::open(s, &pkey, None)).child(ui::crumb(parts, &k)));
     let page = Page::new(body).title(crate::over::nav::title(s, &k, crumb)).actions(ui::needs_button(s, &k));
     ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, Some(&w.project), None, &k)), page, main_kit)
 }
@@ -221,7 +229,7 @@ fn your_move(s: &App, w: &crate::over::Work, listed: Option<&feed::decisions::De
                 .pl(space::S12)
                 .border_sides([0.0, 0.0, 0.0, 2.0], theme::ink3())
                 .child(text("What was asked".to_string()).font(k.text(META)).color(theme::ink2()))
-                .child(text(plain(&w.acceptance)).font(k.text(BODY)).color(theme::ink()).wrap())
+                .child(whole(text(plain(&w.acceptance)).font(k.text(BODY)).color(theme::ink())))
         }))
         .child(verdict_row(s, w, listed, revision, k))
         .child(links.w_full().child(ui::spacer()).child(Button::new("Next waiting").variant(ButtonVariant::Ghost).icon(&icons::ARROW_RIGHT).build(k).key("work-next").on_press(crate::over::next_need)).child(ui::ghost_keys(&["⌘", "J"], k)))
@@ -235,7 +243,7 @@ fn brief(w: &crate::over::Work, k: &Kit) -> Option<El> {
     }
     let mut c = col().w_full().gap(space::S12);
     for (t, b) in &rows {
-        c = c.child(col().w_full().gap(space::S2).child(text(t.to_string()).font(k.text(META)).color(theme::ink2())).child(text(b.clone()).font(k.text(BODY)).color(theme::ink()).wrap()));
+        c = c.child(col().w_full().gap(space::S2).child(text(t.to_string()).font(k.text(META)).color(theme::ink2())).child(whole(text(b.clone()).font(k.text(BODY)).color(theme::ink()))));
     }
     Some(section("Review brief", Some("read this before the proof".into()), c, k))
 }
@@ -263,6 +271,8 @@ fn proof(w: &crate::over::Work, k: &Kit) -> El {
     section("Proof", Some(note), col().w_full().child(rows).child(not_checked), k)
 }
 
+const AGENTS_SHOWN: usize = 4;
+
 fn agents(s: &App, w: &crate::over::Work, k: &Kit) -> El {
     let mut people: Vec<(String, String)> = Vec::new();
     let mut seen = BTreeSet::new();
@@ -271,13 +281,16 @@ fn agents(s: &App, w: &crate::over::Work, k: &Kit) -> El {
         if seen.insert(n.clone()) {
             people.push((n, t.actor.clone()));
         }
+        if people.len() == AGENTS_SHOWN {
+            break;
+        }
     }
     let holder = w.assignee.as_ref().map(|a| s.ov.d.name_of(a));
     let mut c = col().w_full().gap(space::S4);
     if people.is_empty() {
         c = c.child(text("No one has worked on it yet.".to_string()).font(k.text(META)).color(theme::ink3()));
     }
-    for (i, (n, actor)) in people.iter().take(4).enumerate() {
+    for (i, (n, actor)) in people.iter().enumerate() {
         let role = if Some(n) == holder.as_ref() { "Holds it" } else if i == 0 { "Last to act" } else { "Worked on it" };
         let session = s.ov.d.session(actor);
         let mark = session.and_then(|x| crate::marks::Mark::of(x, feed::derive::sessions::live(x, &s.ov.needs)));
@@ -388,7 +401,7 @@ fn verdict_row(s: &App, w: &crate::over::Work, d: Option<&feed::decisions::Decis
         crate::over::inbox::outdated(st, d).then(feed::review::needs_newer_note).or_else(|| crate::over::inbox::note_of(st, d))
     };
     if let Some(n) = note {
-        r = r.child(text(n).font(k.text(META)).color(if missing { theme::ink2() } else { theme::you() }).wrap());
+        r = r.child(text(n).font(k.text(META)).color(if missing { theme::ink2() } else { theme::you() }).wrap().shrink().min_w(0.0));
     }
     r
 }
@@ -422,7 +435,7 @@ fn timeline(s: &App, w: &crate::over::Work, max: usize, k: &Kit) -> El {
                         .gap(space::S2)
                         .pb(space::S12)
                         .child(row().gap(space::S8).items_center().child(text(s.ov.d.name_of(&t.actor)).font(k.text(BODY_STRONG)).color(theme::ink()).truncate().shrink()).child(text(s.ov.d.ago(&t.at)).font(k.text(CAPTION.features(TABULAR))).color(theme::ink3())))
-                        .child(text(clip(&step.what, 180)).font(k.text(META)).color(theme::ink2()).wrap().max_lines(3)),
+                        .child(whole(text(clip(&step.what, 180)).font(k.text(META)).color(theme::ink2())).max_lines(3)),
                 ),
         );
     }
@@ -672,7 +685,6 @@ pub fn words_dialog(s: &App, layer: &mut Vec<El>, k: &Kit) {
     Dialog::new("work-words", format!("{title} {}", ui::short_title(&n.title, 48)))
         .description(about)
         .open(true)
-        .fit()
         .width(460.0)
         .on_close(|s: &mut App| s.ov.work.words = None)
         .child(body)

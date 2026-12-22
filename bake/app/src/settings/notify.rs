@@ -16,8 +16,8 @@ fn desktop(s: &Prefs, status: &NotifyStatus, k: &Kit) -> El {
         .on_press(|s: &mut Prefs| notify(s, Notify::Test))
         .build(k)
         .key("settings-notify-test");
-    let mut buttons = row().gap(8.0).items_center().px(16.0).py(12.0).child(test);
-    if status.denied() {
+    let mut buttons = parts::spread(row().gap(8.0).items_center().px(16.0).py(12.0)).child(test);
+    if status.denied() && !agenthail_ui::form::touch() {
         buttons = buttons.child(parts::button("Open System Settings…").control_size(ControlSize::Small).disabled(busy(s)).on_press(|s: &mut Prefs| notify(s, Notify::OpenSettings)).build(k));
     }
     let problem = status.problem().is_some() && !saving(s, Notify::Enable.action());
@@ -52,6 +52,7 @@ pub fn page(s: &Prefs, k: &Kit) -> El {
     }
     match &s.settings {
         None => out = out.child(parts::reading("notification access", k)),
+        Some(Err(_)) if super::view_only(s) => {}
         Some(Err(f)) => out = out.child(parts::failure(s, f, k)),
         Some(Ok(st)) => out = out.child(desktop(s, &st.notifications, k)),
     }

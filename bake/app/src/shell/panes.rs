@@ -61,7 +61,7 @@ pub fn fit_panes(window: f32, side: Option<(&mut PaneState, &mut Fit)>, rail: Op
             (p, fit, w)
         })
         .collect();
-    let mut over = panes.iter().filter(|(p, _, _)| p.is_open()).map(|(_, _, w)| *w).sum::<f32>() + agenthail_ui::page::metrics().centre_min - window;
+    let mut over = panes.iter().filter(|(p, _, _)| p.is_open()).map(|(_, _, w)| *w).sum::<f32>() + agenthail_ui::form::centre_min() - window;
     for (p, fit, w) in panes.iter_mut() {
         if fit.resizing(p) {
             continue;

@@ -24,6 +24,7 @@ pub mod tails;
 pub mod text;
 pub mod timeline;
 pub mod turn_end;
+pub mod wanted;
 pub mod work;
 pub mod world;
 

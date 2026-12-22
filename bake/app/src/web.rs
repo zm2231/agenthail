@@ -10,6 +10,8 @@ use time::format_description::well_known::Rfc3339;
 
 use agenthail_ui::wake::channel;
 
+use crate::shell::beside::Slide;
+
 const RENEW_BEFORE: time::Duration = time::Duration::hours(1);
 const RENEW_RETRY: Duration = Duration::from_secs(60);
 const CHECK_RETRY: Duration = Duration::from_secs(60);
@@ -17,7 +19,7 @@ const SLOW: Duration = Duration::from_secs(10);
 const KEPT: usize = 6;
 const UNREACHED: Duration = Duration::from_secs(20);
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(target_vendor = "apple"), allow(dead_code))]
 enum Load {
     Started(String),
     Finished(String),
@@ -30,9 +32,19 @@ enum Cookie {
     Set(String),
 }
 
+impl Cookie {
+    fn forget(&mut self) {
+        match self {
+            Cookie::Setting(_, value, _) => value.clear(),
+            _ => *self = Cookie::Unset,
+        }
+    }
+}
+
 trait Surface {
     fn hand(&self, cookie: &WebSession, page: &str, done: Box<dyn Fn()>) -> Result<(), String>;
     fn load(&self, url: &str) -> Result<(), String>;
+    fn slide(&self, by: Slide);
 }
 
 type Make = Box<dyn Fn(&NativeView, &str, Sender<Load>, Sender<String>) -> Result<Option<Box<dyn Surface>>, String>>;
@@ -280,6 +292,12 @@ impl Web {
         self.pages.get(url).and_then(|p| p.slot.as_ref())
     }
 
+    pub fn slide(&self, by: Slide) {
+        if let Some(view) = self.page().filter(|p| p.ready).and_then(|p| p.view.as_ref()) {
+            view.slide(by);
+        }
+    }
+
     pub fn slow(&self) -> bool {
         !self.failed() && self.page().is_some_and(Page::slow)
     }
@@ -446,6 +464,45 @@ impl Web {
     }
 }
 
+pub struct Webs {
+    host: String,
+    now: Web,
+    others: HashMap<String, Web>,
+}
+
+impl Webs {
+    pub fn new() -> Webs {
+        Webs { host: "local".into(), now: Web::new(), others: HashMap::new() }
+    }
+
+    pub fn turn(&mut self, host: &str) {
+        if self.host == host {
+            return;
+        }
+        let next = self.others.remove(host).unwrap_or_else(Web::new);
+        let left = std::mem::replace(&mut self.host, host.to_string());
+        self.others.insert(left, std::mem::replace(&mut self.now, next));
+        self.now.pages.values_mut().for_each(|page| page.cookie.forget());
+    }
+
+    pub fn of(&mut self, host: &str) -> Option<&mut Web> {
+        if self.host == host { Some(&mut self.now) } else { self.others.get_mut(host) }
+    }
+}
+
+impl std::ops::Deref for Webs {
+    type Target = Web;
+    fn deref(&self) -> &Web {
+        &self.now
+    }
+}
+
+impl std::ops::DerefMut for Webs {
+    fn deref_mut(&mut self) -> &mut Web {
+        &mut self.now
+    }
+}
+
 fn leaves(url: &str, page: &str) -> bool {
     (url.starts_with("http://") || url.starts_with("https://")) && !feed::extensions::same_origin(url, page)
 }
@@ -458,7 +515,7 @@ fn expiring(cookie: &WebSession, now: OffsetDateTime) -> bool {
     OffsetDateTime::parse(&cookie.expires_at, &Rfc3339).map_or(true, |at| at - now < RENEW_BEFORE)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 impl Surface for wry::WebView {
     fn hand(&self, cookie: &WebSession, page: &str, done: Box<dyn Fn()>) -> Result<(), String> {
         let cookie = feed::extensions::page_cookie(cookie, page).ok_or_else(|| format!("{page} has no host"))?;
@@ -468,14 +525,27 @@ impl Surface for wry::WebView {
     fn load(&self, url: &str) -> Result<(), String> {
         self.load_url(url).map_err(|e| format!("Couldn't open {url}: {e}"))
     }
+
+    fn slide(&self, by: Slide) {
+        slide(self, by);
+    }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_vendor = "apple")]
+pub(crate) fn slide(view: &wry::WebView, by: Slide) {
+    #[cfg(target_os = "ios")]
+    if matches!(by, Slide::Down(_)) {
+        crate::device::coast::stop(view);
+    }
+    let _ = view.evaluate_script(&by.script());
+}
+
+#[cfg(not(target_vendor = "apple"))]
 fn build(_slot: &NativeView, _page: &str, _loads: Sender<Load>, _follow: Sender<String>) -> Result<Option<Box<dyn Surface>>, String> {
     Err("Pages open in the Mac app.".into())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 const OUTSIDE_LINKS: &str = r#"document.addEventListener("click", (event) => {
   const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
   if (!link || event.defaultPrevented || !["", "_self", "_top", "_parent"].includes(link.target)) return;
@@ -486,10 +556,10 @@ const OUTSIDE_LINKS: &str = r#"document.addEventListener("click", (event) => {
   }
 }, true);"#;
 
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 fn build(slot: &NativeView, page: &str, loads: Sender<Load>, follow: Sender<String>) -> Result<Option<Box<dyn Surface>>, String> {
     use feed::extensions::{Navigation, navigation};
-    if !crate::hold::in_window(slot) {
+    if !crate::device::in_window(slot) {
         return Ok(None);
     }
     let (home, opener) = (page.to_string(), page.to_string());

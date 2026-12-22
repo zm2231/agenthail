@@ -64,6 +64,12 @@ pub(crate) fn take(s: &mut App, message: Bg, tx: &mut Tx, arrived: &mut bool) ->
             fetch_tails(s);
             false
         }
+        Bg::Names(named) => {
+            if s.ov.live.take_names(named) {
+                kept::save(s);
+            }
+            false
+        }
         Bg::Ledger(project, started, result) => {
             if s.ov.live.take_ledger(&project, started, result) {
                 kept::save(s);
@@ -92,6 +98,7 @@ pub(crate) fn take(s: &mut App, message: Bg, tx: &mut Tx, arrived: &mut bool) ->
         Bg::Crew(done) => ui::subagents::done(s, done),
         Bg::Notice(done) => acted(|| ui::notice::take(s, done)),
         Bg::Link(found) => acted(|| link::found(s, found)),
+        Bg::Pairing(done) => acted(|| pairing::take(s, done)),
         Bg::Sent(id, pending, retry, result) => acted(|| take_sent(s, id, pending, retry, result)),
         Bg::Stopped(id, result) => acted(|| stopped(s, &id, result)),
         Bg::Answered(id, request, result) => acted(|| answered(s, id, request, result)),
@@ -104,6 +111,7 @@ pub(crate) fn take(s: &mut App, message: Bg, tx: &mut Tx, arrived: &mut bool) ->
         Bg::Complete(done) => acted(|| ui::complete::done(s, done)),
         Bg::Down(problem) => acted(|| ui::connect::down(s, problem)),
         Bg::Started(result) => acted(|| ui::connect::started(s, result)),
+        Bg::OpenAgain => acted(|| ui::connect::open_again(s)),
         Bg::Looked(id, seq, result) => ui::gone::looked(s, &id, seq, result),
         Bg::Fixed(id, seq, fix, result) => acted(|| ui::gone::fixed(s, &id, seq, fix, result)),
     }
@@ -213,7 +221,7 @@ fn take_requests(s: &mut App, id: String, requests: Vec<OpenRequest>, fetched_at
     if moved {
         let focused = over::focused_need(s);
         over::requested_needs(s, focused);
-        settings::sessions_changed(&s.sessions, &s.ov.needs, s.ov.needs_count());
+        settings::sessions_changed(&s.sessions, &s.ov.needs, over::needs_count(s));
     }
     over::inbox::card_read(s, &id);
     moved

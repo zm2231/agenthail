@@ -6,7 +6,8 @@ use feed::agents::{self, Change, Loaded, Request};
 use feed::role::SessionRole;
 use feed::wake::Sender;
 use rune::El;
-use rune_kit::{Kit, Menu, MenuItem, Placement};
+use agenthail_ui::menu::{Menu, MenuItem};
+use rune_kit::{Kit, Placement};
 
 use crate::App;
 use agenthail_ui::wake::channel;
@@ -142,7 +143,7 @@ pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
             }
         }
     }
-    let _ = m.build(k, layer);
+    m.build(k, layer);
 }
 
 pub fn load(s: &mut App, id: &str) {

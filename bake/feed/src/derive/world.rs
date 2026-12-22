@@ -314,6 +314,8 @@ pub struct World {
     pub said: HashMap<String, String>,
     pub(crate) names: HashMap<String, String>,
     pub(crate) named: std::collections::HashSet<String>,
+    pub(crate) unlisted: HashSet<String>,
+    pub(crate) wanted: super::wanted::Wanted,
 }
 
 impl World {
@@ -349,6 +351,9 @@ impl World {
         let started_by = raw.sessions.iter().filter_map(|s| s.started_by.clone().filter(|b| !b.is_empty()).map(|b| (s.id.clone(), b))).collect();
         let work: HashMap<WorkKey, Arc<Work>> = raw.work.into_iter().map(|w| (w.key(), w)).collect();
         let (names, named) = crate::derive::names::build(&raw.sessions, raw.actors, &work);
+        let listed: HashSet<&str> = raw.sessions.iter().map(|s| s.id.as_str()).collect();
+        let unlisted = raw.actors.keys().filter(|id| !listed.contains(id.as_str())).cloned().collect();
+        drop(listed);
         let projects = projects(&raw.records, &raw.sessions);
         World {
             now,
@@ -371,6 +376,8 @@ impl World {
             said: HashMap::new(),
             names,
             named,
+            unlisted,
+            wanted: Default::default(),
         }
     }
 

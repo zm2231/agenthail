@@ -13,7 +13,7 @@ pub(super) fn history(s: &Prefs, k: &Kit) -> El {
         _ => Vec::new(),
     };
     let last = match entries.first() {
-        Some(e) => col().gap(2.0).grow(1.0).min_w(0.0).child(text(fl::shown_message(&e.message)).font(k.text(BODY)).color(theme::ink()).truncate()).child(text(fl::describe(e, now)).font(k.text(META)).color(theme::ink2())),
+        Some(e) => parts::lead(col().gap(2.0)).child(text(fl::shown_message(&e.message)).font(k.text(BODY)).color(theme::ink()).truncate()).child(text(fl::describe(e, now)).font(k.text(META)).color(theme::ink2())),
         None => col().grow(1.0).child(text("No changes yet").font(k.text(BODY)).color(theme::ink2())),
     };
     let busy = writing(s);
@@ -24,23 +24,18 @@ pub(super) fn history(s: &Prefs, k: &Kit) -> El {
     }
     let undo = undo.build(k).key("appearance-undo");
     let reset = parts::button("Reset to default…").control_size(ControlSize::Small).disabled(busy).on_press(|s: &mut Prefs| s.appearance.confirm_reset = true).build(k).key("appearance-reset");
-    let mut rows = vec![row().w_full().gap(12.0).items_center().px(16.0).py(12.0).child(last).child(undo).child(reset)];
+    let mut rows = vec![parts::spread(row().w_full().gap(12.0).items_center().px(16.0).py(12.0)).child(last).child(undo).child(reset)];
     if s.appearance.confirm_reset {
-        let message = if s.appearance.here { "This resets the settings on this page made for this computer only. Text colours and settings made elsewhere stay." } else { "This resets the settings on this page for all devices. Settings that would still override them here go too, including ones for all Macs, so other Macs change as well. Values set for one other device stay, and so do text colours and settings made elsewhere." };
+        let message = if s.appearance.here { format!("This resets the settings on this page made for this {} only. Text colours and settings made elsewhere stay.", parts::own()) } else { "This resets the settings on this page for all devices. Settings that would still override them here go too, including ones for all Macs, so other Macs change as well. Values set for one other device stay, and so do text colours and settings made elsewhere.".to_string() };
         let confirm = parts::button("Reset").skin_with(parts::danger).control_size(ControlSize::Small).disabled(busy).on_press(|s: &mut Prefs| {
             let change = Change::reset(&scope(s));
             write(s, change);
         });
         let cancel = parts::button("Cancel").control_size(ControlSize::Small).on_press(|s: &mut Prefs| s.appearance.confirm_reset = false);
         rows.push(
-            row()
-                .w_full()
-                .gap(12.0)
-                .items_center()
-                .px(16.0)
-                .py(12.0)
+            parts::spread(row().w_full().gap(12.0).items_center().px(16.0).py(12.0))
                 .key("appearance-reset-confirm")
-                .child(col().grow(1.0).min_w(0.0).gap(2.0).child(text("Reset appearance to the defaults?").font(k.text(BODY)).color(theme::ink())).child(text(message).font(k.text(META)).color(theme::ink2()).wrap()))
+                .child(parts::lead(col().gap(2.0)).child(text("Reset appearance to the defaults?").font(k.text(BODY)).color(theme::ink())).child(text(message).font(k.text(META)).color(theme::ink2()).wrap()))
                 .child(cancel.build(k).key("appearance-reset-cancel"))
                 .child(confirm.build(k).key("appearance-reset-go")),
         );
@@ -52,6 +47,8 @@ pub(super) fn history(s: &Prefs, k: &Kit) -> El {
                 .w_full()
                 .px(16.0)
                 .py(8.0)
+                .min_h(agenthail_ui::form::target(0.0))
+                .items_center()
                 .key("appearance-history-toggle")
                 .role("button")
                 .on_press(|s: &mut Prefs| s.appearance.history_open = !s.appearance.history_open)

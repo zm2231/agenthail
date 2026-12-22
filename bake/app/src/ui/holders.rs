@@ -1,7 +1,8 @@
 use feed::catalog::Session;
 use feed::holders::{self, pins};
 use rune::{El, icon, text};
-use rune_kit::{Kit, Menu, MenuItem, Placement};
+use agenthail_ui::menu::{Menu, MenuItem};
+use rune_kit::{Kit, Placement};
 
 use agenthail_ui::icons;
 
@@ -37,7 +38,7 @@ pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
         let (id, pin) = (id.clone(), h.pin());
         m = m.item(MenuItem::new(h.label()).checked(picked == Some(h.pid)).on_select(move |s: &mut App| pick(s, &id, Some(pin))));
     }
-    let _ = m.build(k, layer);
+    m.build(k, layer);
 }
 
 fn pick(s: &mut App, id: &str, pin: Option<holders::Pin>) {

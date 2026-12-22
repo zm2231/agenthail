@@ -193,7 +193,7 @@ fn option_row(key: String, picked: bool, label: String, detail: &str, recommende
     row()
         .key(key)
         .w_full()
-        .min_h(k.text_size(36.0))
+        .min_h(agenthail_ui::form::target(k.text_size(36.0)))
         .gap(10.0)
         .items_center()
         .px(8.0)
@@ -319,6 +319,9 @@ pub(crate) fn put_down_composer(s: &mut App, _: &mut Tx) {
 }
 
 fn pager_hint(k: &Kit) -> El {
+    if agenthail_ui::form::touch() {
+        return row();
+    }
     row().gap(4.0).items_center().child(keys(&["1–9"], k)).child(keys(&["←", "→"], k)).child(keys(&["↩"], k))
 }
 
@@ -381,7 +384,7 @@ fn field_el(s: &App, request: &str, field: &Field, busy: bool, k: &Kit) -> El {
     let mut c = col().key(format!("field-{}", field.name)).w_full().gap(5.0);
     if field.is_switch() {
         let (rid, f) = (request.to_string(), field.clone());
-        c = c.child(Switch::new(form.is_on(field)).label(field.label()).disabled(busy).on_toggle(move |s: &mut App| s.asks.forms.entry(rid.clone()).or_default().flip(&f)).build(k));
+        c = c.child(Switch::new(form.is_on(field)).label(field.label()).disabled(busy).on_toggle(move |s: &mut App| s.asks.forms.entry(rid.clone()).or_default().flip(&f)).build(k).min_h(agenthail_ui::form::target(0.0)));
     } else if field.is_choice() {
         let picked = form.picked(field);
         c = c.child(text(field.label()).font(k.text(CAPTION)).color(ink2())).child(row().w_full().flex_wrap().gap(6.0).children(field.options.iter().map(|o| {

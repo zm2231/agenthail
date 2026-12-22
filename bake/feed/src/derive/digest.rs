@@ -88,7 +88,7 @@ impl World {
                 let line = |kind, detail| Line { kind, text: plain(&w.text), detail, at: t.at.clone(), target: Target::Work(w.key()) };
                 match (t.kind.as_str(), t.state.as_deref()) {
                     ("state", Some("done")) if within(&t.at) => lines.push(line(Happened::Shipped, String::new())),
-                    ("state", Some("in_progress")) if within(&t.at) => lines.push(line(Happened::Moved, format!("Started by {}", self.name_of(&t.actor)))),
+                    ("state", Some("in_progress")) if within(&t.at) => lines.push(line(Happened::Moved, format!("Started by {}", self.name_known(&t.actor)))),
                     ("log", _) if moving && within(&t.at) && t.reports_ci_failure() => lines.push(line(Happened::Failed, first_sentence(&plain(t.text.as_deref().unwrap_or("")), 120))),
                     _ => {}
                 }

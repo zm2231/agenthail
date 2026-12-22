@@ -1,7 +1,10 @@
 mod arrivals;
 mod differs;
 mod history;
-#[cfg(target_os = "macos")]
+mod device;
+#[cfg(target_vendor = "apple")]
+mod edges;
+#[cfg(target_vendor = "apple")]
 mod cookie_store;
 #[cfg(target_os = "macos")]
 mod hold;
@@ -10,18 +13,19 @@ mod hotkey;
 mod wheel;
 mod instance;
 mod kept;
+mod ledger_pace;
 mod link;
 mod look;
 mod marks;
 mod menubar;
 mod notify;
 mod over;
+mod pairing;
 mod quiet;
 mod request_reads;
-mod ledger_pace;
-mod streams;
 mod settings;
 mod shell;
+mod streams;
 mod trace;
 mod transcript;
 mod ui;
@@ -43,7 +47,7 @@ use feed::composer::{Busy, Delivered, Drafts, TurnOptions, Unconfirmed, Unsent};
 use feed::derive::{Recorded, WorkKey};
 use feed::derive::live::{Fetched, Ledger, Overview};
 use feed::derive::tails::{self, Tail};
-use rune::{AppSpec, KeyEvent, TextEdit, Tx, WindowOptions};
+use rune::{KeyEvent, TextEdit, Tx};
 use time::OffsetDateTime;
 
 use agenthail_ui::wake;
@@ -64,6 +68,7 @@ pub enum Bg {
     Removed(Vec<feed::watch::Removal>),
     Item(WorkKey, u64, Option<WorkItem>),
     Overview(Box<Fetched>),
+    Names(feed::derive::wanted::Named),
     Ledger(String, std::time::Instant, Result<Ledger, String>),
     Tail(String, String, Result<Tail, String>, Option<tails::Resume>),
     OverviewError(String, bool),
@@ -85,9 +90,11 @@ pub enum Bg {
     Complete(ui::complete::Done),
     Down(feed::connect::Problem),
     Started(Result<(), feed::connect::Problem>),
+    OpenAgain,
     LeadReplacements(Vec<feed::catalog::LeadReplacement>),
     Notice(ui::notice::Done),
     Link(link::Found),
+    Pairing(pairing::Done),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -127,6 +134,7 @@ pub struct App {
     snapshots: u64,
     ledger_screen: ledger_pace::OnScreen,
     link: ui::connect::Link,
+    pub pair: pairing::Pairing,
     queue_rows: Vec<feed::catalog::QueueRow>,
     pub stopping: HashSet<String>,
     pub queue: HashMap<String, Vec<feed::queue::Queued>>,
@@ -158,10 +166,10 @@ pub struct App {
     pub tab: Tab,
     pub panel: ui::panel::Pins,
     pub views: views::Views,
-    pub panel_web: web::Web,
+    pub panel_web: web::Webs,
     pub work_pick: HashMap<String, WorkKey>,
     pub diff: rune_kit::diff::DiffState,
-    pub diff_key: (String, usize),
+    pub diff_shown: ui::session::Shown,
     pub ov: Over,
     pub menus: ui::session_menu::Menus,
     pub limits: ui::limit::Limits,
@@ -191,6 +199,7 @@ pub struct App {
     last_rows: HashMap<String, Session>,
     hosts: Hosts,
     overview_poke: Option<Sender<Ask>>,
+    names_poke: Option<Sender<String>>,
     fixtures: Option<Fixtures>,
     inbox: Receiver<Bg>,
     outbox: feed::wake::Sender<Bg>,
@@ -311,7 +320,7 @@ fn watch_overview(client: Client, tx: feed::wake::Sender<Bg>, poke: Receiver<Ask
             while let Ok(ask) = poke.try_recv() {
                 take(ask);
             }
-            due |= last.is_none_or(|at| at.elapsed() >= feed::watch::OVERVIEW_EVERY) || known.actors_due(std::time::Instant::now()) || known.strangers_due(std::time::Instant::now()) || known.overview_overdue(std::time::Instant::now());
+            due |= last.is_none_or(|at| at.elapsed() >= feed::watch::OVERVIEW_EVERY) || known.strangers_due(std::time::Instant::now()) || known.overview_overdue(std::time::Instant::now());
             reads.extend(known.retries_due(std::time::Instant::now()));
             reads.extend(pace.due(std::time::Instant::now()));
             reads.extend(known.orphans());
@@ -355,6 +364,7 @@ fn empty(live: Overview, persist: bool) -> App {
         snapshots: 0,
         ledger_screen: Default::default(),
         link: Default::default(),
+        pair: Default::default(),
         queue_rows: Vec::new(),
         stopping: HashSet::new(),
         queue: HashMap::new(),
@@ -386,14 +396,14 @@ fn empty(live: Overview, persist: bool) -> App {
         tab: ui::panel::OVERVIEW.to_string(),
         panel: Default::default(),
         views: Default::default(),
-        panel_web: web::Web::new(),
+        panel_web: web::Webs::new(),
         work_pick: HashMap::new(),
         diff: rune_kit::diff::DiffState::new(Vec::new()),
-        diff_key: (String::new(), usize::MAX),
+        diff_shown: Default::default(),
         ov: Over::new(live, persist),
         menus: ui::session_menu::Menus::new(),
         limits: ui::limit::Limits::new(),
-        accounts: ui::accounts::Accounts::new(),
+        accounts: ui::accounts::Accounts::new(agenthail_ui::wake::channel()),
         prs: ui::pr_link::Prs::new(),
         turn: ui::turn_options::Turns::default(),
         redeliver: HashMap::new(),
@@ -419,6 +429,7 @@ fn empty(live: Overview, persist: bool) -> App {
         last_rows: HashMap::new(),
         hosts: Hosts::local(),
         overview_poke: None,
+        names_poke: None,
         fixtures: None,
         inbox,
         outbox,
@@ -434,6 +445,17 @@ fn empty(live: Overview, persist: bool) -> App {
 #[cfg(test)]
 fn placeholder() -> App {
     empty(Overview::default(), false)
+}
+
+fn beginning(persist: bool) -> App {
+    let hosts = Hosts::local();
+    let live = hosts.endpoint().and_then(|e| kept::load(&e.base)).unwrap_or_default();
+    let mut app = empty(live, persist);
+    app.hosts = hosts;
+    if app.ov.live.kept() {
+        app.sessions = app.ov.d.sessions.clone();
+    }
+    app
 }
 
 fn init() -> App {
@@ -473,6 +495,7 @@ fn init() -> App {
     app.ov.notice = world_error.or(app.ov.notice.take());
     let looked = (app.ov.looked_now.clone(), app.ov.looked.clone());
     over::nav::restored(&mut app);
+    shell::narrow::launched(&mut app);
     if let Some(project) = arg("--project") {
         over::nav::send(&mut app, agenthail_ui::nav::Event::ProjectRow(project));
     }
@@ -509,11 +532,11 @@ pub fn session<'a>(s: &'a App, id: &str) -> Option<&'a Session> {
 
 impl App {
     pub fn route(&self) -> Option<&agenthail_ui::nav::Route> {
-        self.nav.route()
+        shell::swipe::nav(self).route()
     }
 
     pub fn selected(&self) -> Option<&str> {
-        over::nav::session_of(&self.nav)
+        over::nav::session_of(shell::swipe::nav(self))
     }
 }
 
@@ -524,7 +547,7 @@ pub fn listed(s: &App) -> bool {
 pub fn select(s: &mut App, id: &str) {
     let id = &feed::composer::current(&s.rekeyed, id).to_string();
     switch_composer(s);
-    s.composer.focused = true;
+    s.composer.focused = !agenthail_ui::form::follows_width();
     load_pane(s, id);
     if let Some(work) = session(s, id).and_then(|x| x.primary_work(s.work_pick.get(id)).cloned()) {
         fetch_item(s, &work.key());
@@ -581,7 +604,7 @@ fn rebuild(s: &mut App) -> bool {
     over::worksearch::follow(s, &places);
     over::search::world_changed(s);
     over::worksearch::world_changed(s);
-    settings::sessions_changed(&s.sessions, &s.ov.needs, s.ov.needs_count());
+    settings::sessions_changed(&s.sessions, &s.ov.needs, over::needs_count(s));
     s.panes_moved = false;
     s.built_at = s.clock;
     #[cfg(test)]
@@ -620,6 +643,19 @@ fn selected_changed(s: &mut App, id: &str) -> bool {
         fetch_item(s, &work.key());
     }
     moved
+}
+
+pub(crate) fn watch_names(s: &mut App, client: Client) {
+    let (poke, poked) = feed::wake::to_thread();
+    let tx = s.outbox.clone();
+    feed::derive::wanted::watch(client, poked, move |named| tx.send(Bg::Names(named)).is_ok());
+    s.names_poke = Some(poke);
+    s.ov.live.names_again();
+}
+
+fn read_again(s: &mut App) {
+    s.ov.live.names_again();
+    ask_overview(s, Ask::Reset);
 }
 
 pub fn ask_overview(s: &App, ask: Ask) {
@@ -689,7 +725,7 @@ fn reopened(s: &mut App) {
     over::earlier::reopened(s);
     over::listing::reopened(s);
     over::worktrees::changed(s);
-    ask_overview(s, Ask::Reset);
+    read_again(s);
     over::inbox::reopened(s);
     over::extensions::reopened(s);
     lead_requests_changed(s, None);
@@ -734,7 +770,7 @@ pub fn open_link(url: &str) {
         #[cfg(test)]
         OPENED_LINKS.with(|o| o.borrow_mut().push(url.to_string()));
         #[cfg(not(test))]
-        let _ = std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" }).arg(url).spawn();
+        device::open_url(url);
     }
 }
 
@@ -779,10 +815,6 @@ pub fn pick_work(s: &mut App, item: &WorkKey) {
     }
 }
 
-pub fn session_edits(s: &App, id: &str) -> Vec<feed::edits::Edit> {
-    s.panes.get(id).map(|p| feed::edits::edits(p.transcript.items())).unwrap_or_default()
-}
-
 pub fn short_path(s: &App, id: &str, path: &str) -> String {
     let cwd = session(s, id).and_then(|x| x.checkout_path()).unwrap_or_default();
     if let Some(rel) = path.strip_prefix(&format!("{cwd}/")) {
@@ -794,13 +826,7 @@ pub fn short_path(s: &App, id: &str, path: &str) -> String {
 
 pub fn refresh_diff(s: &mut App) {
     let Some(id) = s.selected().map(str::to_string) else { return };
-    let edits = session_edits(s, &id);
-    if s.diff_key == (id.clone(), edits.len()) {
-        return;
-    }
-    let files = edits.iter().rev().map(|e| rune_kit::diff::FileDiff::from_texts(short_path(s, &id, &e.path), &e.old, &e.new)).collect();
-    s.diff.set_files(files);
-    s.diff_key = (id, edits.len());
+    ui::session::show_edits(s, &id);
 }
 
 pub fn show_changes(s: &mut App) {
@@ -867,7 +893,10 @@ pub fn send_to(s: &mut App, id: &str, tx: &mut Tx) {
 }
 
 pub fn closed(s: &App, id: &str) -> bool {
-    session(s, id).is_some_and(|x| feed::notice::read_only(x).is_some())
+    match session(s, id) {
+        Some(x) => feed::notice::read_only(x).is_some(),
+        None => pairing::on(),
+    }
 }
 
 pub fn steer_now(s: &mut App, id: &str, tx: &mut Tx) {
@@ -1574,6 +1603,11 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     if s.ov.live.stale() || (s.panes_moved && wake::due_clock(s.built_at + PANE_REBUILD_SECS, s.clock)) {
         changed |= rebuild(s);
     }
+    if let Some(poke) = &s.names_poke {
+        for id in s.ov.live.wanted().take() {
+            let _ = poke.send(id);
+        }
+    }
     if arrived {
         over::nav::refresh(s);
     }
@@ -1617,7 +1651,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     changed |= views::pump(s);
     changed |= ui::panel_views::pump(s);
     ui::panel::reveal(s, tx);
-    changed |= ui::send_bar::expire_notes(s);
+    changed |= ui::send_bar::expire_notes(s) | shell::swipe::settle(s);
     let retries: Vec<_> = ui::window::shown(s).into_iter().filter(|(_, id)| ui::subagents::retry_due(s, id)).collect();
     for (w, id) in retries {
         ui::window::within(s, w, |s| ui::subagents::retry(s, &id));
@@ -1637,6 +1671,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     changed |= ui::notice::poll(s);
     changed |= ui::tabs::expire(s);
     changed |= over::nav::due(s);
+    pairing::tick(s);
     if s.ov.live.stale() {
         changed |= rebuild(s);
     }
@@ -1699,6 +1734,11 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 fn on_focus(s: &mut App, focused: bool, _: &mut Tx) {
     hotkey::focus(feed::hotkey::Window::Main, focused);
     ui::window::note_focus(s, ui::window::MAIN, focused);
+    if focused {
+        pairing::focused(s);
+    } else {
+        kept::leaving(s);
+    }
 }
 
 fn on_quit(s: &mut App, _: &mut Tx) {
@@ -1715,57 +1755,5 @@ fn on_quit(s: &mut App, _: &mut Tx) {
 pub const AMBIENT_FPS: f32 = 30.0;
 
 fn main() {
-    // An installer reopens the app with MAC_APP_QUIET set, to come back behind the app in front.
-    let quiet = std::env::var_os("MAC_APP_QUIET").is_some();
-    #[cfg(target_os = "macos")]
-    rune_mac::launch();
-    if let Some(code) = notify::helper() {
-        std::process::exit(code);
-    }
-    if args().iter().any(|a| a == "--voice") {
-        voice::run_alone(quiet);
-        return;
-    }
-    if args().iter().any(|a| a == "--link-scheme") {
-        println!("{}", link::SCHEME);
-        return;
-    }
-    rune::url_schemes([link::SCHEME]);
-    if !rune::single_instance(link::INSTANCE) || !instance::only_copy(link::LOCK, quiet) {
-        return;
-    }
-    notify::listen();
-    #[cfg(target_os = "macos")]
-    wheel::install();
-    let main = rune::App::new(AppSpec::<App> {
-        poll: Some(poll),
-        on_key: Some(on_key),
-        setup: Some(ui::attach::setup),
-        fonts: rune_theme_opencode::FONTS,
-        families: rune_theme_opencode::FAMILIES,
-        min_size: Some(shell::onscreen::MIN_SIZE),
-        ..AppSpec::new("Agenthail", (1440.0, 900.0), init, ui::view)
-    });
-    let mut app = main
-        .turn_scope_with_key(ui::window::on_enter, ui::window::on_leave)
-        .chrome(ui::window::CHROME)
-        .window_options(WindowOptions::default().transparent(true).resizable(true).visible(true))
-        .srgb_blend(true)
-        .ambient_fps(AMBIENT_FPS)
-        .on_quit(on_quit)
-        .on_focus(on_focus)
-        .on_window(shell::onscreen::watch)
-        .on_displays(|_, _| shell::onscreen::refit())
-        .on_open_url(link::on_open_url);
-    wake::connect(&wake::MAIN, app.handle());
-    hotkey::keep(app.handle());
-    app.handle().update(|_, _| hotkey::sync());
-    let mut prefs = settings::spec();
-    prefs.options = WindowOptions::default().visible(false).resizable(true);
-    let (handle, window) = app.window(prefs);
-    settings::keep(handle, window);
-    if quiet {
-        app = app.open_inactive();
-    }
-    menubar::install(menubar::with_menus(app)).run();
+    device::run();
 }

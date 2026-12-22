@@ -554,7 +554,7 @@ fn a_session_window_on_changes_follows_new_edits() {
     };
     let key = |s: &mut App| {
         let mut key = (String::new(), 0);
-        within(s, w, |s| key = s.diff_key.clone());
+        within(s, w, |s| key = (s.diff_shown.chat.clone(), s.diff.files().len()));
         key
     };
     s.panes.get_mut("b").unwrap().transcript.apply(1, vec![edit(1)]);
@@ -566,7 +566,7 @@ fn a_session_window_on_changes_follows_new_edits() {
     live.send(feed::source::Message::Batch(feed::source::Batch { seq: 2, events: vec![edit(2)] })).unwrap();
     turn(&mut s, &mut main, "main");
     assert_eq!(key(&mut s), ("b".to_string(), 2), "the window's diff follows the edit");
-    assert_eq!(s.diff_key.0, "", "main's own diff is untouched");
+    assert_eq!(s.diff_shown.chat, "", "main's own diff is untouched");
 }
 
 #[test]

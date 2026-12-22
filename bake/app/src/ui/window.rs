@@ -23,7 +23,7 @@ pub struct Local {
     composer: TextEdit,
     composer_for: Option<String>,
     diff: DiffState,
-    diff_key: (String, usize),
+    diff_shown: crate::ui::session::Shown,
     cover: Cover,
     revealed: Option<String>,
     wake: agenthail_ui::wake::Wake,
@@ -41,7 +41,7 @@ pub struct Local {
     popup: super::complete::Popup,
     inspector: rune_kit::shell::PaneState,
     inspector_chosen: crate::shell::panes::Fit,
-    panel_web: crate::web::Web,
+    panel_web: crate::web::Webs,
     look: u64,
 }
 
@@ -53,7 +53,7 @@ impl Local {
             composer: TextEdit::new(""),
             composer_for: None,
             diff: DiffState::new(Vec::new()),
-            diff_key: (String::new(), usize::MAX),
+            diff_shown: Default::default(),
             cover: Cover::default(),
             revealed: None,
             wake: agenthail_ui::wake::Wake::default(),
@@ -75,7 +75,7 @@ impl Local {
                 p
             },
             inspector_chosen: Default::default(),
-            panel_web: crate::web::Web::new(),
+            panel_web: crate::web::Webs::new(),
             look: u64::MAX,
         }
     }
@@ -180,7 +180,7 @@ fn swap_in(s: &mut App, l: &mut Local) {
     swap(&mut s.composer, &mut l.composer);
     swap(&mut s.composer_for, &mut l.composer_for);
     swap(&mut s.diff, &mut l.diff);
-    swap(&mut s.diff_key, &mut l.diff_key);
+    swap(&mut s.diff_shown, &mut l.diff_shown);
     swap(&mut s.cover, &mut l.cover);
     swap(&mut s.revealed, &mut l.revealed);
     swap(&mut s.wake, &mut l.wake);
@@ -263,8 +263,8 @@ pub fn shown(s: &App) -> Vec<(Id, String)> {
 }
 
 pub fn diff_due(s: &App, w: Id, changed: bool) -> bool {
-    let due = |tab: &Tab, key: &(String, usize), selected: Option<&str>| crate::ui::panel::changes_shown(tab) && (changed || key.0 != selected.unwrap_or_default());
-    if w == s.windows.current { due(&s.tab, &s.diff_key, s.selected()) } else { s.windows.stash.get(&w).is_some_and(|l| due(&l.tab, &l.diff_key, session_of(&l.nav))) }
+    let due = |tab: &Tab, shown: &crate::ui::session::Shown, selected: Option<&str>| crate::ui::panel::changes_shown(tab) && (changed || shown.chat != selected.unwrap_or_default());
+    if w == s.windows.current { due(&s.tab, &s.diff_shown, s.selected()) } else { s.windows.stash.get(&w).is_some_and(|l| due(&l.tab, &l.diff_shown, session_of(&l.nav))) }
 }
 
 pub fn open(s: &mut App, session: &str) -> Id {
@@ -275,6 +275,7 @@ pub fn open(s: &mut App, session: &str) -> Id {
     s.windows.next += 1;
     let id = s.windows.next;
     s.windows.open.push(Opened { id, session: session.clone(), frame: None, title: String::new(), handle: None });
+    crate::over::layout::touched();
     s.windows.stash.insert(id, Local::blank(id, Nav::new(Route::session(session.clone()))));
     let back = s.windows.current;
     enter(s, id);
@@ -333,6 +334,7 @@ pub fn close(s: &mut App, id: Id) {
     }
     s.windows.stash.remove(&id);
     s.windows.open.retain(|o| o.id != id);
+    crate::over::layout::touched();
     let held: Vec<Kind> = KINDS.into_iter().filter(|k| owner(s, *k) == Some(id)).collect();
     for kind in held {
         let elsewhere = dialog_session(s, kind).map(|session| showing_other(s, &session));
@@ -442,6 +444,7 @@ fn retitle(s: &mut App, tx: &mut Tx) {
 pub fn rekeyed(s: &mut App, old: &str, new: &str) {
     for o in s.windows.open.iter_mut().filter(|o| o.session == old) {
         o.session = new.to_string();
+        crate::over::layout::touched();
     }
     let facts = crate::over::nav::facts(s);
     for l in s.windows.stash.values_mut() {

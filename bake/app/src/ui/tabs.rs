@@ -4,9 +4,10 @@ use agenthail_ui::nav::{Event, Link, Nav, ProjectView, Route, State as Tab, TabI
 use agenthail_ui::rows::Part;
 use agenthail_ui::theme::{META, ink, ink2};
 use feed::derive::needs::Target;
+use agenthail_ui::menu::{Menu, MenuItem};
 use rune::{Color, El, Tx, el, row, text};
 use rune_kit::shell::{TabItem, TabItemStatus, TabOrientation, TabOverflow, TabStrip};
-use rune_kit::{Kit, Menu, MenuEntry, MenuItem};
+use rune_kit::{Kit, MenuEntry};
 use rune_theme_opencode::icons;
 use serde_json::{Value, json};
 
@@ -46,7 +47,7 @@ fn in_main(s: &App) -> bool {
 }
 
 pub fn strip_on(s: &App) -> bool {
-    on() && in_main(s)
+    on() && in_main(s) && !agenthail_ui::form::touch()
 }
 
 pub fn shown(s: &App) -> bool {
@@ -323,7 +324,7 @@ fn list_button(count: usize, k: &Kit) -> El {
         .on_press(|s: &mut App| s.tabs.listing = !s.tabs.listing)
         .child(text(count.to_string()).font(k.text(META)).color(ink2()))
         .child(rune::icon(&agenthail_ui::icons::CHEVRON_DOWN, k.text_size(10.0)).color(ink2()));
-    Menu::new(LIST).trigger(button).build_trigger(k)
+    rune_kit::Menu::new(LIST).trigger(button).build_trigger(k)
 }
 
 const BAR_GAP: f32 = 8.0;
@@ -470,7 +471,7 @@ pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
             s.tabs.menu = None;
             close_others(s, id);
         }));
-    let _ = menu.build(k, layer);
+    menu.build(k, layer);
 }
 
 fn tab_lead(s: &App, tab: &Tab, k: &Kit) -> El {
@@ -500,13 +501,13 @@ fn tab_words(s: &App, tab: &Tab, active: bool) -> String {
 
 fn list(s: &App, layer: &mut Vec<El>, k: &Kit) {
     let active = s.nav.active();
-    let mut menu = Menu::new(LIST).open(true).min_width(260.0).max_width(420.0).placement(rune_kit::Placement::BottomEnd).on_close(|s: &mut App| s.tabs.listing = false);
+    let mut menu = rune_kit::Menu::new(LIST).open(true).min_width(260.0).max_width(420.0).placement(rune_kit::Placement::BottomEnd).on_close(|s: &mut App| s.tabs.listing = false);
     let mut closing = Vec::new();
     for (i, (tab, id)) in s.nav.tabs().iter().zip(s.nav.ids()).enumerate() {
         let id = *id;
         let title = tab_title(s, tab);
         menu = menu.item(
-            MenuItem::new(title.clone())
+            rune_kit::MenuItem::new(title.clone())
                 .key(format!("tab-list-{id}"))
                 .lead(tab_lead(s, tab, k))
                 .a11y_label(tab_words(s, tab, i == active))
@@ -516,13 +517,13 @@ fn list(s: &App, layer: &mut Vec<El>, k: &Kit) {
                     activate(s, id);
                 }),
         );
-        closing.push(MenuEntry::item(MenuItem::new(title.clone()).key(format!("tab-list-close-{id}")).a11y_label(format!("Close {title}")).on_select(move |s: &mut App| {
+        closing.push(MenuEntry::item(rune_kit::MenuItem::new(title.clone()).key(format!("tab-list-close-{id}")).a11y_label(format!("Close {title}")).on_select(move |s: &mut App| {
             s.tabs.listing = false;
             close(s, id);
         })));
     }
     let sub = s.tabs.list_sub;
-    menu = menu.separator().item(MenuItem::new("Close a Tab").key("tab-list-close").submenu(closing, sub).on_submenu(|s: &mut App, on| s.tabs.list_sub = on));
+    menu = menu.separator().item(rune_kit::MenuItem::new("Close a Tab").key("tab-list-close").submenu(closing, sub).on_submenu(|s: &mut App, on| s.tabs.list_sub = on));
     menu.build_overlay(k, layer);
 }
 

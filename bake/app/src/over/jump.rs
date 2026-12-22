@@ -1,5 +1,5 @@
 use rune_kit::Kit;
-use rune::{Color, El, Icon, Key, KeyEvent, ScrollSpec, TextStyle, Tx, col, icon, row, text, text_input};
+use rune::{Color, El, Icon, Key, KeyEvent, ScrollSpec, TextStyle, Tx, TxHandler, col, icon, row, text, text_input};
 use rune_theme_opencode::icons;
 
 use feed::catalog::Session;
@@ -9,7 +9,7 @@ use feed::worksearch::Found;
 use agenthail_ui::icons as ah;
 use crate::over::search;
 use crate::over::ui::{self, BODY, CAPTION, META};
-use agenthail_ui::theme;
+use agenthail_ui::{form, theme};
 use crate::over::{Target, WorkKey, open_target};
 use crate::App;
 
@@ -51,14 +51,17 @@ fn command_icon(c: Command) -> &'static Icon {
 
 fn entries(s: &App) -> Vec<Entry> {
     let q = query(s);
-    let hits = s.ov.d.jump(q, &s.ov.needs, &s.ov.hands_on, s.ov.needs_count().is_some()).into_iter().map(|h| Entry { group: h.group, title: h.title, status: h.status, badge: h.badge, look: Look::Avatar(h.avatar), pick: Some(Pick::Target(h.target)) });
+    let hits = s.ov.d.jump(q, &s.ov.needs, &s.ov.hands_on, s.ov.own() == feed::decisions::Own::Heard).into_iter().map(|h| Entry { group: h.group, title: h.title, status: h.status, badge: h.badge, look: Look::Avatar(h.avatar), pick: Some(Pick::Target(h.target)) });
     let selected = search::selected(s);
     let title = selected.as_deref().map(|id| search::selected_title(s, id)).unwrap_or_default();
     let current = selected.as_deref().map(|id| Selected { title: &title, can_stop: search::can_stop(s, id) });
     let panel = crate::over::panel::shown(s).map(|_| crate::over::panel::is_open(s));
-    let rows = commands(q, current, panel);
+    let mut rows = commands(q, current, panel);
+    if form::touch() {
+        rows.retain(|r| !matches!(r.command, Command::Window | Command::Restart));
+    }
     let lead = commands_lead(q, &rows);
-    let cmds = rows.into_iter().map(|c| Entry { group: "Commands", title: c.title, status: String::new(), badge: c.shortcut.to_string(), look: Look::Icon(command_icon(c.command)), pick: Some(Pick::Command(c.command)) });
+    let cmds = rows.into_iter().map(|c| Entry { group: "Commands", title: c.title, status: String::new(), badge: if form::touch() { String::new() } else { c.shortcut.to_string() }, look: Look::Icon(command_icon(c.command)), pick: Some(Pick::Command(c.command)) });
     let mut out: Vec<Entry> = if lead { cmds.chain(hits).collect() } else { hits.chain(cmds).collect() };
     work_found(s, &mut out, lead);
     sessions_found(s, &mut out, lead);
@@ -170,6 +173,10 @@ fn highlighted(s: &App) -> usize {
     if at == query(s) { *ix } else { 0 }
 }
 
+fn chosen(s: &App) -> bool {
+    !form::touch() || !query(s).trim().is_empty() || s.ov.jump_moved
+}
+
 fn same(a: &Pick, b: &Pick) -> bool {
     match (a, b) {
         (Pick::Found(x) | Pick::Target(Target::Work(x)), Pick::Found(y) | Pick::Target(Target::Work(y))) => x == y,
@@ -188,8 +195,12 @@ pub fn highlighted_pick(s: &App) -> Option<Pick> {
     picks.into_iter().nth(ix)
 }
 
+pub fn marked(s: &App) -> Option<Pick> {
+    highlighted_pick(s).filter(|_| chosen(s))
+}
+
 pub fn keep_highlight(s: &mut App, change: impl FnOnce(&mut App)) {
-    let before = highlighted_pick(s);
+    let before = marked(s);
     change(s);
     if let Some(p) = before
         && let Some(ix) = entries(s).into_iter().filter_map(|e| e.pick).position(|q| same(&p, &q))
@@ -199,9 +210,10 @@ pub fn keep_highlight(s: &mut App, change: impl FnOnce(&mut App)) {
 }
 
 fn highlight(s: &mut App, ix: usize, tx: &mut Tx) {
+    s.ov.jump_moved = true;
     s.ov.jump_ix = (query(s).to_string(), ix);
     if let Some(pick) = entries(s).into_iter().filter_map(|e| e.pick).nth(ix) {
-        tx.scroll_into_view_in("jump-list", hit_key(&pick));
+        tx.scroll_into_view_in(if form::touch() { "jump-body" } else { "jump-list" }, hit_key(&pick));
     }
 }
 
@@ -247,7 +259,7 @@ pub fn key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             true
         }
         Key::Down => {
-            let ix = (highlighted(s) + 1).min(picks(s).saturating_sub(1));
+            let ix = if chosen(s) { highlighted(s) + 1 } else { 0 }.min(picks(s).saturating_sub(1));
             highlight(s, ix, tx);
             true
         }
@@ -256,6 +268,7 @@ pub fn key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             highlight(s, ix, tx);
             true
         }
+        Key::Enter if !chosen(s) => true,
         Key::Enter => {
             let ix = highlighted(s).min(picks(s).saturating_sub(1));
             run_at(s, ix, tx);
@@ -278,18 +291,26 @@ pub fn view(s: &App, layer: &mut Vec<El>, k: &Kit) {
         .grow(1.0)
         .shrink()
         .color(theme::ink())
-        .placeholder("Jump to a project, work item or chat, or run a command".to_string(), theme::ink3())
+        .placeholder(if form::touch() { "Search projects, work and chats" } else { "Jump to a project, work item or chat, or run a command" }.to_string(), theme::ink3())
         .on_edit(|s: &mut App| {
             if s.ov.jump_ix.0 != query(s) {
                 s.ov.jump_ix = (query(s).to_string(), 0);
+                s.ov.jump_moved = false;
             }
             s.ov.jump.as_mut().expect("jump open")
         })
         .on_input_key(|s: &mut App, ev: &KeyEvent, tx: &mut Tx| key(s, ev, tx));
-    let search = row().w_full().gap(theme::space::S12).items_center().px(theme::space::S16).py(theme::space::S12).border_sides([0.0, 0.0, 1.0, 0.0], theme::line()).child(icon(&icons::MAGNIFYING_GLASS, k.text_size(16.0)).color(theme::ink3())).child(input).child(ui::ghost_keys(&["esc"], k));
+    let search = row().w_full().min_h(form::target(0.0)).gap(theme::space::S12).items_center().px(theme::space::S16).py(theme::space::S12).border_sides([0.0, 0.0, 1.0, 0.0], theme::line()).child(icon(&icons::MAGNIFYING_GLASS, k.text_size(16.0)).color(theme::ink3())).child(input);
     let mut list = col().w_full().gap(theme::space::S2).padding(theme::space::S8);
     let mut last = "";
     let found = entries(s);
+    let chat_of = |pick: &Option<Pick>| match pick {
+        Some(Pick::Target(Target::Session(id))) => s.ov.d.session(id).cloned(),
+        Some(Pick::Listed(x)) => Some(x.as_ref().clone()),
+        _ => None,
+    };
+    let chats: Vec<Session> = found.iter().filter_map(|e| chat_of(&e.pick)).collect();
+    let computers = crate::shell::rows::alike(s, &chats);
     let ix = highlighted(s).min(found.iter().filter(|e| e.pick.is_some()).count().saturating_sub(1));
     let mut i = 0;
     for h in found {
@@ -309,7 +330,7 @@ pub fn view(s: &App, layer: &mut Vec<El>, k: &Kit) {
             list = list.child(row().w_full().gap(theme::space::S8).items_center().px(theme::space::S8).py(theme::space::S8).child(mark(&h.look)).child(text(h.title).font(k.text(META)).color(theme::ink3()).wrap().shrink()));
             continue;
         };
-        let active = i == ix;
+        let active = i == ix && chosen(s);
         i += 1;
         let key = hit_key(pick);
         let chat = match pick {
@@ -325,6 +346,7 @@ pub fn view(s: &App, layer: &mut Vec<El>, k: &Kit) {
             }
             c.trailing = Some(crate::over::preview(&h.badge)).filter(|b| !b.is_empty());
             c.menu = false;
+            c.computer = computers.get(&x.id).cloned();
             let (a, b, m) = (pick.clone(), pick.clone(), pick.clone());
             list = list.child(agenthail_ui::rows::memo(key.clone(), &c, || {
                 crate::shell::sidebar::chat_row(&c, crate::shell::sidebar::LISTED, k)
@@ -345,7 +367,7 @@ pub fn view(s: &App, layer: &mut Vec<El>, k: &Kit) {
             let r = row()
                 .key(key.clone())
                 .w_full()
-                .h(k.text_size(if h.status.is_empty() { 30.0 } else { 44.0 }))
+                .h(form::target(k.text_size(if h.status.is_empty() { 30.0 } else { 44.0 })))
                 .gap(theme::space::S8)
                 .items_center()
                 .px(theme::space::S8)
@@ -357,9 +379,15 @@ pub fn view(s: &App, layer: &mut Vec<El>, k: &Kit) {
                 .child(mark(&h.look))
                 .child(body)
                 .child(text(crate::over::preview(&h.badge)).font(k.text(CAPTION)).color(theme::ink3()));
-            if active { r.fill(theme::selected()).child(icon(&icons::ENTER, k.text_size(12.0)).color(theme::ink3())) } else { r.hover(theme::hover()) }
+            if active { r.fill(theme::selected()).children((!form::touch()).then(|| icon(&icons::ENTER, k.text_size(12.0)).color(theme::ink3()))) } else { r.hover(theme::hover()) }
         }));
     }
+    if form::touch() {
+        let close = TxHandler::new(|s: &mut App, _: &mut Tx| s.ov.jump = None);
+        layer.extend(agenthail_ui::dialog::full("jump", "Jump to", &close, search, list, k));
+        return;
+    }
+    let search = search.child(ui::ghost_keys(&["esc"], k));
     let foot = row()
         .w_full()
         .gap(theme::space::S12)

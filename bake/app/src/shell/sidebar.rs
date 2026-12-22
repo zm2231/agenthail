@@ -12,6 +12,7 @@ use crate::shell::go;
 use crate::shell::pills::{Pill, pill};
 use crate::shell::rows::{self, ChatRow, Group, Second};
 use agenthail_ui::theme::{self, BODY, BODY_STRONG, CAPTION, META, space};
+use agenthail_ui::form;
 use agenthail_ui::nav::Route;
 
 use crate::App;
@@ -35,6 +36,7 @@ const CREW: f32 = 14.0;
 const TEXT_GAP: f32 = space::S8;
 const MARK_DOT: f32 = 6.0;
 const PIN: f32 = 11.0;
+const COMPUTER_MOST: f32 = 120.0;
 
 thread_local! {
     static PLACED: RefCell<HashMap<String, [f32; 4]>> = RefCell::default();
@@ -49,7 +51,7 @@ fn below(id: &str) -> Option<PointerPress> {
 }
 
 fn line(key: impl Into<String>, height: f32, pad_left: f32, on: bool, k: &Kit) -> El {
-    let r = row().key(key.into()).w_full().h(k.text_size(height)).pl(pad_left).pr(space::S8).items_center().radius(theme::radius::CONTROL).hover(theme::hover()).hover_group_pointer();
+    let r = row().key(key.into()).w_full().h(form::target(k.text_size(height))).pl(pad_left).pr(space::S8).items_center().radius(theme::radius::CONTROL).hover(theme::hover()).hover_group_pointer();
     if on { r.fill(theme::selected()) } else { r }
 }
 
@@ -70,7 +72,7 @@ fn label(words: &str, on: bool, k: &Kit) -> El {
 }
 
 fn icon_button(key: impl Into<String>, glyph: &'static Icon, name: &str, k: &Kit) -> El {
-    let side = k.text_size(BUTTON);
+    let side = form::target(k.text_size(BUTTON));
     row().key(key.into()).size(side, side).center().radius(theme::radius::PILL).hover(theme::hover()).label(name.to_string()).child(icon(glyph, k.text_size(GLYPH)).color(theme::ink2()))
 }
 
@@ -104,15 +106,18 @@ fn head_part<'a>(h: Head, k: &'a Kit) -> Part<'a> {
 }
 
 fn home_keys() -> Option<String> {
+    if form::touch() {
+        return None;
+    }
     crate::ui::bindings::read(|sc| sc.command_on(feed::shortcuts::NOW)).is_none().then(|| "⌘⇧N".to_string())
 }
 
 fn heads<'a>(s: &'a App, k: &'a Kit) -> Vec<Part<'a>> {
     let working = s.ov.d.working(&feed::derive::needs::needy(&s.ov.needs, None));
     let mut out = vec![
-        head_part(Head { id: "jump", words: "Jump to", glyph: &icons::MAGNIFYING_GLASS, hint: Some("⌘K".into()), working: false, on: false, pick: go::jump, route: None }, k),
+        head_part(Head { id: "jump", words: "Jump to", glyph: &icons::MAGNIFYING_GLASS, hint: (!form::touch()).then(|| "⌘K".into()), working: false, on: false, pick: go::jump, route: None }, k),
         head_part(Head { id: "home", words: "Home", glyph: &agenthail_ui::icons::HOME, hint: home_keys(), working: false, on: s.route() == Some(&Route::Home), pick: go::home, route: Some(Route::Home) }, k),
-        head_part(Head { id: "chats", words: "Chats", glyph: &agenthail_ui::icons::MESSAGE, hint: Some(if working > 0 { format!("{working} working") } else { "⇧⌘S".into() }), working: working > 0, on: matches!(s.route(), Some(Route::Sessions { .. })), pick: go::chats, route: Some(crate::over::sessions::route()) }, k),
+        head_part(Head { id: "chats", words: "Chats", glyph: &agenthail_ui::icons::MESSAGE, hint: if working > 0 { Some(format!("{working} working")) } else { (!form::touch()).then(|| "⇧⌘S".into()) }, working: working > 0, on: matches!(s.route(), Some(Route::Sessions { .. })), pick: go::chats, route: Some(crate::over::sessions::route()) }, k),
         head_part(Head { id: "apps", words: "Apps", glyph: &icons::EXTENSIONS, hint: None, working: false, on: s.route() == Some(&Route::Apps), pick: go::apps, route: Some(Route::Apps) }, k),
     ];
     for entry in crate::over::extensions::pinned(s) {
@@ -130,11 +135,11 @@ fn heads<'a>(s: &'a App, k: &'a Kit) -> Vec<Part<'a>> {
 }
 
 fn projects_heading(k: &Kit) -> El {
-    let add = icon_button("add-project-button", &icons::PLUS, "Add project", k).group_opacity(0.0, 1.0).on_press(|s: &mut App| go::add_project(s));
+    let add = icon_button("add-project-button", &icons::PLUS, "Add project", k).group_opacity(if form::touch() { 1.0 } else { 0.0 }, 1.0).on_press(|s: &mut App| go::add_project(s));
     row()
         .key("projects-heading")
         .w_full()
-        .h(k.text_size(HEAD_H))
+        .h(form::target(k.text_size(HEAD_H)))
         .pl(CHILD)
         .pr(space::S8)
         .pt(space::S8)
@@ -148,7 +153,7 @@ fn projects_heading(k: &Kit) -> El {
 
 fn chevron(g: &Group, k: &Kit) -> El {
     let (key, open) = (g.key.clone().unwrap_or_else(|| rows::OTHER.into()), g.open);
-    let side = k.text_size(CHEVRON_SLOT);
+    let side = form::target(k.text_size(CHEVRON_SLOT));
     let glyph = if open { &agenthail_ui::icons::CHEVRON_DOWN } else { &agenthail_ui::icons::CHEVRON_RIGHT };
     row()
         .key("chevron")
@@ -157,7 +162,7 @@ fn chevron(g: &Group, k: &Kit) -> El {
         .radius(theme::radius::PILL)
         .label(if open { "Collapse" } else { "Expand" })
         .expanded(open)
-        .group_opacity(if open { 0.0 } else { 1.0 }, 1.0)
+        .group_opacity(if open && !form::touch() { 0.0 } else { 1.0 }, 1.0)
         .on_press(move |s: &mut App| go::toggle(s, &key, open))
         .child(icon(glyph, k.text_size(CHEVRON)).color(theme::ink3()))
 }
@@ -179,6 +184,9 @@ fn group_trailing(g: &Group, k: &Kit) -> El {
     } else {
         hint(&g.age, k)
     };
+    if form::touch() {
+        return row().key("trailing").items_center().justify_end().child(shown);
+    }
     let mut slot = row().key("trailing").h(k.text_size(BUTTON)).items_center().justify_end().child(shown.group_opacity(if g.selected { 0.0 } else { 1.0 }, 0.0));
     if let Some(key) = g.key.clone() {
         let trigger = format!("group-menu-{key}");
@@ -193,7 +201,10 @@ fn group_trailing(g: &Group, k: &Kit) -> El {
 
 fn group_head(g: &Group, k: &Kit) -> El {
     let id = g.id();
-    let mut r = line(id.clone(), HEAD_H, LEFT, g.selected, k).label(g.name.clone()).description(if g.needs > 0 { feed::derive::text::needs_you(g.needs) } else if folded_unread(g) { "Unread chats".into() } else { g.age.clone() }).child(chevron(g, k));
+    let mut r = line(id.clone(), HEAD_H, LEFT, g.selected, k).label(g.name.clone()).description(if g.needs > 0 { feed::derive::text::needs_you(g.needs) } else if folded_unread(g) { "Unread chats".into() } else { g.age.clone() });
+    let slot = k.text_size(CHEVRON_SLOT);
+    let (lead, end) = if form::touch() { (el().w(slot), Some(chevron(g, k).mr(-space::S8))) } else { (chevron(g, k), None) };
+    r = r.child(lead);
     let name = text(g.name.clone()).key("name").font(k.text(BODY_STRONG)).color(theme::ink()).truncate().grow(1.0).shrink().min_w(0.0).a11y_hidden();
     match g.key.clone() {
         Some(key) => {
@@ -212,21 +223,27 @@ fn group_head(g: &Group, k: &Kit) -> El {
             r = r.child(el().w(marks::tile(k) + k.text_size(space::S8))).child(name).children(folded_unread(g).then(|| row().key("trailing").pr(k.text_size(space::S8)).child(unread_dot(k)))).on_press(move |s: &mut App| go::toggle(s, rows::OTHER, open));
         }
     }
-    r
+    r.children(end)
 }
 
-fn second_line(second: &Second, k: &Kit) -> El {
-    let (words, color) = match second {
-        Second::Asks(t) => (t, theme::you()),
-        Second::OnAgent(t) => (t, theme::ink2()),
-        Second::Error(t) => (t, theme::fail()),
-        Second::Gist(t) => (t, theme::ink2()),
-    };
-    text(words.clone()).key("second").font(k.text(META)).color(color).truncate().w_full().a11y_hidden()
+fn second_line(c: &ChatRow, k: &Kit) -> Option<El> {
+    let words = c.second.as_ref().map(|second| {
+        let (words, color) = match second {
+            Second::Asks(t) => (t, theme::you()),
+            Second::OnAgent(t) => (t, theme::ink2()),
+            Second::Error(t) => (t, theme::fail()),
+            Second::Gist(t) => (t, theme::ink2()),
+        };
+        text(words.clone()).key("second").font(k.text(META)).color(color).truncate()
+    });
+    let Some(computer) = &c.computer else { return words.map(|w| w.w_full().a11y_hidden()) };
+    let name = if words.is_some() { format!("{computer} · ") } else { computer.clone() };
+    let name = text(name).key("computer").font(k.text(META)).color(theme::ink3()).truncate().max_w(k.text_size(COMPUTER_MOST)).shrink_by(0.0);
+    Some(row().key("second-line").w_full().child(name).children(words.map(|w| w.grow(1.0).shrink().min_w(0.0))).a11y_hidden())
 }
 
 pub fn chat_row(c: &ChatRow, base: f32, k: &Kit) -> El {
-    let height = if c.second.is_some() { TWO_LINES } else { ONE_LINE };
+    let height = if c.second.is_some() || c.computer.is_some() { TWO_LINES } else { ONE_LINE };
     let indent = base + c.depth as f32 * CREW;
     let glyph = row().key("state").size(k.text_size(GLYPH), k.text_size(GLYPH)).center().children(c.mark.map(|m| marks::glyph(m, k)));
     let title = text(c.title.clone()).font(k.text(BODY)).color(theme::ink()).truncate().shrink().min_w(0.0).a11y_hidden();
@@ -243,9 +260,9 @@ pub fn chat_row(c: &ChatRow, base: f32, k: &Kit) -> El {
             .child(words.flex_basis(room).min_w(room).grow(1.0).shrink().h(h))
             .child(row().key("pill-slot").h(h).items_center().child(pill(&Pill::Lead, k).a11y_hidden()))
     };
-    let lines = match (&c.second, c.lead) {
+    let lines = match (second_line(c, k), c.lead) {
         (Some(second), true) => {
-            let words = col().key("words").justify_center().child(row().key("line1").w_full().items_center().child(title)).child(second_line(second, k));
+            let words = col().key("words").justify_center().child(row().key("line1").w_full().items_center().child(title)).child(second);
             lead_line("lines", k.text_size(height), words).grow(1.0).shrink().min_w(0.0)
         }
         (second, lead) => {
@@ -254,7 +271,7 @@ pub fn chat_row(c: &ChatRow, base: f32, k: &Kit) -> El {
             } else {
                 row().key("line1").w_full().items_center().child(title)
             };
-            col().key("lines").grow(1.0).shrink().min_w(0.0).child(first).children(second.as_ref().map(|t| second_line(t, k)))
+            col().key("lines").grow(1.0).shrink().min_w(0.0).child(first).children(second)
         }
     };
     let trigger = format!("chat-menu-{}", c.id);
@@ -265,7 +282,7 @@ pub fn chat_row(c: &ChatRow, base: f32, k: &Kit) -> El {
         }
     });
     let slot = row().key("kind-slot").size(k.text_size(BUTTON), k.text_size(BUTTON)).center();
-    let kind = if c.menu { slot.child(marks::kind(&c.surface, k).group_opacity(1.0, 0.0)).child(menu) } else { slot.child(marks::kind(&c.surface, k)) };
+    let kind = if c.menu && !form::touch() { slot.child(marks::kind(&c.surface, k).group_opacity(1.0, 0.0)).child(menu) } else { slot.child(marks::kind(&c.surface, k)) };
     let label = if c.lead { format!("{}, lead", c.title) } else { c.title.clone() };
     let mut r = line(rows::chat_key(&c.id), height, indent, c.selected, k).gap(k.text_size(TEXT_GAP)).label(label).help(c.gist.clone()).child(glyph).child(lines);
     if let Some(words) = state_words(c) {
@@ -289,6 +306,12 @@ pub fn chat_row(c: &ChatRow, base: f32, k: &Kit) -> El {
 }
 
 fn state_words(c: &ChatRow) -> Option<String> {
+    let state = mark_words(c);
+    let Some(computer) = &c.computer else { return state };
+    Some(state.map_or_else(|| format!("On {computer}"), |state| format!("On {computer}. {state}")))
+}
+
+fn mark_words(c: &ChatRow) -> Option<String> {
     let state = match c.mark? {
         Mark::Working => "Working",
         Mark::YourMove => "Your move",
@@ -348,14 +371,14 @@ pub fn sidebar_part<'a>(s: &'a App, current_project: Option<&str>, selected: Opt
         let fade = k.text_size(rune_kit::shell::ROW_HEIGHT);
         let list = col().key("sidebar-list").role("list").label("Navigation").focus_group().focus_follows().w_full().pb(space::S8).gap(space::S2).children(body.into_iter().map(|b| b.el()));
         let scroll = col()
-            .key("sidebar-scroll")
             .w_full()
             .grow(1.0)
             .min_h(0.0)
             .scroll(rune::ScrollSpec { stick_bottom: false })
             .scroll_fade(rune::ScrollFade::strength(fade).below_sticky().with_end(rune::ScrollFade::strength(space::S16)))
-            .scroll_margin(fade)
-            .child(list);
-        sb.body(scroll).build(k)
+            .scroll_margin(fade);
+        let scroll = super::beside::scrolls("sidebar-scroll", scroll, space::S8).child(list);
+        let body = if form::touch() { col().child(scroll) } else { scroll };
+        sb.body(body).build(k)
     })
 }

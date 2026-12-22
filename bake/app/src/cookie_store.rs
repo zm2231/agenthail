@@ -2,6 +2,9 @@ use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_foundation::{NSDate, NSHTTPCookie, NSHTTPCookieDomain, NSHTTPCookieExpires, NSHTTPCookieName, NSHTTPCookiePath, NSHTTPCookiePropertyKey, NSHTTPCookieSecure, NSHTTPCookieValue, NSHTTPCookieVersion, NSMutableDictionary, NSString, ns_string};
+#[cfg(target_os = "ios")]
+use wry::WebViewExtIOS;
+#[cfg(target_os = "macos")]
 use wry::WebViewExtMacOS;
 use wry::cookie::{Cookie, SameSite};
 

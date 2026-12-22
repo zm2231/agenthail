@@ -10,7 +10,7 @@ pub fn memo(id: impl Into<String>, shows: impl Hash, build: impl FnOnce() -> El)
     let named = id.clone();
     #[cfg(all(feature = "probe", feature = "frame-profile"))]
     built::called(&id);
-    let v = fx(&(shows, crate::theme::paint_key()));
+    let v = fx(&(shows, crate::theme::paint_key(), crate::form::key()));
     rune::memo::memo_with_hash(id, v, move || {
         #[cfg(all(feature = "probe", feature = "frame-profile"))]
         built::rebuilt(&named);
@@ -55,7 +55,7 @@ impl<'a> Part<'a> {
         let named = row.then(|| id.clone());
         #[cfg(not(feature = "probe"))]
         let _ = row;
-        rune::memo::memo_with_hash(id, fx(&(v, crate::theme::paint_key())), move || {
+        rune::memo::memo_with_hash(id, fx(&(v, crate::theme::paint_key(), crate::form::key())), move || {
             #[cfg(all(feature = "probe", feature = "frame-profile"))]
             built::rebuilt(&any);
             #[cfg(feature = "probe")]

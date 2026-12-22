@@ -52,7 +52,7 @@ pub(crate) fn note(title: &str, body: String, k: &Kit) -> El {
 }
 
 fn link_text(key: String, words: String, k: &Kit) -> El {
-    row().key(key).radius(radius::PILL).role("link").label(words.clone()).hover(agenthail_ui::theme::hover()).child(text(words).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink2()))
+    row().key(key).min_h(agenthail_ui::form::target(0.0)).items_center().radius(radius::PILL).role("link").label(words.clone()).hover(agenthail_ui::theme::hover()).child(text(words).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink2()))
 }
 
 fn on_this_work(s: &App, x: &Session, work: &feed::catalog::HeldWork, yours: bool, k: &Kit) -> Vec<El> {
@@ -166,7 +166,7 @@ fn session_facts(s: &App, x: &Session, k: &Kit) -> El {
         let picks = name == "Role";
         let fact = row()
             .w_full()
-            .min_h(k.text_size(24.0))
+            .min_h(agenthail_ui::form::target(k.text_size(24.0)))
             .gap(space::S8)
             .items_center()
             .child(text(name.to_string()).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink3()))
@@ -224,5 +224,5 @@ pub(crate) fn rail(s: &App, x: &Session, k: &Kit) -> El {
     parts.extend(super::subagents::section(s, x, k));
     parts.extend(super::inspect::below(s, x, k));
     parts.extend(super::delivery::section(s, x, k));
-    col().key("rail").w_full().h_full().scroll(ScrollSpec { stick_bottom: false }).child(col().w_full().px(space::S16).pb(space::S24).children(parts))
+    crate::shell::beside::scrolls("rail", col().w_full().h_full().scroll(ScrollSpec { stick_bottom: false }), 0.0).child(col().w_full().px(space::S16).pb(space::S24).children(parts))
 }

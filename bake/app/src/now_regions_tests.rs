@@ -89,7 +89,7 @@ fn every_region_on_home_shows_each_change_as_a_fresh_build_would() {
     shows(&mut rt, "activity that couldn't be read", |s| s.earlier.activity_missing = true);
     shows(&mut rt, "a session that stops working", |s| x(s, "a").status = "idle".into());
     shows(&mut rt, "a note from a computer", |s| s.ov.inbox.inbox.as_mut().unwrap().notes = vec!["studio isn't answering, so its decisions aren't shown.".into()]);
-    shows(&mut rt, "a second decision in the group", |s| s.ov.inbox.inbox.as_mut().unwrap().decisions.push(review("W2")));
+    shows(&mut rt, "a second decision in the group", |s| s.ov.inbox.inbox.as_mut().unwrap().decisions.push(review("W9")));
     settle(&mut rt);
     let before = drawn(&rt);
     assert!(!before.iter().any(|e| e.contains("Checking it first") || e.contains("Handled by a lead")), "work a lead holds stays off Home");
@@ -113,7 +113,7 @@ fn overview(updated: &str, sessions: Vec<Session>, sent: &mut std::sync::Arc<Vec
     .unwrap();
     recorded.activity_missing = activity_missing;
     *sent = feed::derive::live::shared_sessions(sent, sessions);
-    Bg::Overview(Box::new(Fetched { recorded, sessions: sent.clone(), ledgers: HashMap::new(), held: Vec::new(), asked: Vec::new(), actors_at: std::time::Instant::now(), usage: None, moved: Vec::new() }))
+    Bg::Overview(Box::new(Fetched { recorded, sessions: sent.clone(), ledgers: HashMap::new(), held: Vec::new(), usage: None, moved: Vec::new() }))
 }
 
 #[test]

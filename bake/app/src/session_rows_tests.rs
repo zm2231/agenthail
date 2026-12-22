@@ -1,6 +1,6 @@
 use super::*;
 
-fn settings_daemon() -> feed::catalog::Client {
+pub(super) fn settings_daemon() -> feed::catalog::Client {
     use std::io::{BufRead, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());

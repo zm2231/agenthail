@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use feed::brief::Brief;
 use feed::catalog::{Client, RespondError, request_key};
 use feed::composer::Delivered;
-use feed::decisions::{Decision, Fresh, Inbox, Read, Reading, gone, hold_host, request_hold, rev_moved};
+use feed::decisions::{Decision, Fresh, Inbox, Own, Read, Reading, gone, hold_host, request_hold, rev_moved};
 use feed::derive::WorkKey;
 use feed::request::Response;
 use feed::review::{self, Verdict};
@@ -92,6 +92,7 @@ pub struct State {
     reading: Reading,
     rev: Option<String>,
     ask: Option<std::sync::mpsc::Sender<Ask>>,
+    pub unreached: bool,
     pub open: Option<String>,
     commenting: HashMap<String, Comment>,
     pub replies: HashMap<String, TextEdit>,
@@ -115,7 +116,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         let (tx, rx) = channel();
-        State { tx, rx, inbox: None, commenting: HashMap::new(), acting: HashSet::new(), unconfirmed: HashSet::new(), unconfirmed_at: HashMap::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, read_here: None, decided: HashMap::new(), permissions: HashMap::new(), review_old: HashMap::new(), note: None, daemon: None, fresh: Fresh::default(), reading: Reading::default(), rev: None, ask: None, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), covers: HashMap::new(), moved: HashMap::new(), words: HashMap::new(), refused: Default::default(), hurried: Hurried::default(), menu: None, shown: Default::default(), settled_log: Default::default() }
+        State { tx, rx, inbox: None, commenting: HashMap::new(), acting: HashSet::new(), unconfirmed: HashSet::new(), unconfirmed_at: HashMap::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, read_here: None, decided: HashMap::new(), permissions: HashMap::new(), review_old: HashMap::new(), note: None, daemon: None, fresh: Fresh::default(), reading: Reading::default(), rev: None, ask: None, unreached: false, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), covers: HashMap::new(), moved: HashMap::new(), words: HashMap::new(), refused: Default::default(), hurried: Hurried::default(), menu: None, shown: Default::default(), settled_log: Default::default() }
     }
 }
 
@@ -186,6 +187,18 @@ pub fn changed(s: &crate::App) {
     if let Some(ask) = &s.ov.inbox.ask {
         let _ = ask.send(Ask::Changed);
     }
+}
+
+#[cfg(test)]
+pub fn asking(s: &mut crate::App) -> std::sync::mpsc::Receiver<Ask> {
+    let (ask, asked) = to_thread::<Ask>();
+    s.ov.inbox.ask = Some(ask);
+    asked
+}
+
+#[cfg(test)]
+pub fn hear(s: &mut crate::App, read: Read) {
+    let _ = s.ov.inbox.tx.send(Done::Inbox(Instant::now(), read));
 }
 
 pub fn reopened(s: &crate::App) {
@@ -289,6 +302,11 @@ fn drain_done(s: &mut crate::App) -> bool {
                 }
                 if inbox.failed {
                     st.rev = None;
+                }
+                if feed::decisions::own(Some(&inbox)) == Own::Failed
+                    && let Some(ask) = &st.ask
+                {
+                    let _ = ask.send(Ask::Changed);
                 }
                 if let Some((from, true, said)) = &heard {
                     let at = &st.unconfirmed_at;

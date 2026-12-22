@@ -52,8 +52,7 @@ pub fn crew_line(s: &App, id: &str, k: &Kit) -> Option<El> {
         .w_full()
         .max_w(COLUMN)
         .px(COLUMN_PAD)
-        .pt(space::S8)
-        .pb(space::S8)
+        .py(if agenthail_ui::form::short() { 0.0 } else { space::S8 })
         .gap(space::S4)
         .justify_center()
         .items_center()
@@ -109,6 +108,7 @@ fn crew_name(n: Named, comma: bool, k: &Kit) -> El {
     let Some(id) = session else { return shown };
     shown
         .key(format!("lead-line-{id}"))
+        .min_h(agenthail_ui::form::target(0.0))
         .radius(radius::CONTROL)
         .role("link")
         .label(format!("Open {name}"))

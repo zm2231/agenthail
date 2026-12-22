@@ -1,5 +1,6 @@
 use rune::{El, TextEdit, Tx, col, el, icon, row, text, text_input};
-use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit};
+use agenthail_ui::dialog::Dialog;
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 use rune_theme_opencode::icons;
 
 use feed::decisions::Decision;
@@ -111,7 +112,6 @@ pub fn note_dialog(s: &App, layer: &mut Vec<El>, k: &Kit) {
     Dialog::new("review-note", format!("Ask for changes to {}", ui::short_title(&crate::over::plain(&n.title), 48)))
         .description("The worker holding it gets your note and the item goes back to them.")
         .open(true)
-        .fit()
         .width(460.0)
         .on_close(|s: &mut App| s.ov.inbox.note = None)
         .child(body)

@@ -1,4 +1,4 @@
-use agenthail_ui::theme::{self, META, radius, space};
+use agenthail_ui::{form, theme::{self, META, radius, space}};
 use feed::catalog::Session;
 use feed::settings::Chip;
 use rune::{El, icon, row, text};
@@ -11,7 +11,7 @@ use crate::ui::session_menu::{chips_for, compact};
 pub fn fact(name: &str, value: El, k: &Kit) -> El {
     row()
         .w_full()
-        .min_h(k.text_size(24.0))
+        .min_h(form::target(k.text_size(24.0)))
         .gap(space::S8)
         .items_center()
         .child(text(name.to_string()).font(k.text(META)).color(theme::ink3()))
@@ -62,6 +62,7 @@ fn context_row(s: &App, x: &Session, k: &Kit) -> Option<El> {
         let id = x.id.clone();
         let mut button = row()
             .key("compact")
+            .min_h(form::target(0.0))
             .gap(space::S4)
             .items_center()
             .px(6.0)

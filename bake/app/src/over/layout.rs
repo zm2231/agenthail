@@ -12,6 +12,7 @@ use agenthail_ui::wake::to_thread;
 static LAST: Mutex<String> = Mutex::new(String::new());
 static FAILED: Mutex<Option<String>> = Mutex::new(None);
 static FAILED_AT: Mutex<Option<Instant>> = Mutex::new(None);
+const COMPUTER: &str = "computer";
 const WRITE_RETRY: Duration = Duration::from_secs(2);
 static MOVED: AtomicU64 = AtomicU64::new(0);
 static SEEN: AtomicU64 = AtomicU64::new(0);
@@ -70,7 +71,7 @@ pub(crate) fn encode(s: &App) -> String {
     #[cfg(test)]
     ENCODES.fetch_add(1, Ordering::Relaxed);
     let drafts = drafts(s);
-    json!({
+    let mut layout = json!({
         "transcriptFocus": crate::transcript::focused(),
         "sidebarGroups": s.ov.groups.iter().map(|(k, v)| (k.clone(), Value::Bool(*v))).collect::<serde_json::Map<String, Value>>(),
         "looked": { "now": s.ov.looked_now, "projects": s.ov.looked },
@@ -93,8 +94,16 @@ pub(crate) fn encode(s: &App) -> String {
         "nativeDraftsImported": s.attach.native_imported,
         "importingFiles": feed::draft_import::File::list_json(&s.attach.importing),
         "leadDrafts": s.ov.projects.lead_drafts.iter().filter(|(_, d)| !d.text.trim().is_empty()).map(|(k, d)| (k.clone(), Value::String(d.text.clone()))).collect::<serde_json::Map<String, Value>>(),
-    })
-    .to_string()
+    });
+    if let Some(at) = &s.pair.at {
+        layout[COMPUTER] = at.as_str().into();
+    }
+    layout.to_string()
+}
+
+pub fn computer() -> Option<String> {
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(path()?).ok()?).ok()?;
+    kept[COMPUTER].as_str().map(str::to_string)
 }
 
 pub fn load(s: &mut App) {
@@ -109,7 +118,16 @@ pub fn load(s: &mut App) {
         }
         Err(_) => return,
     };
-    let Ok(v) = serde_json::from_str::<Value>(&raw) else { return };
+    let Ok(mut v) = serde_json::from_str::<Value>(&raw) else { return };
+    match (v[COMPUTER].as_str().map(str::to_string), s.pair.at.clone()) {
+        (Some(from), Some(to)) if from != to => v = feed::moved::Move { from: &from, to: &to }.layout(v),
+        (Some(from), None) => s.pair.at = Some(from),
+        _ => {}
+    }
+    apply(s, &v);
+}
+
+pub fn apply(s: &mut App, v: &Value) {
     crate::transcript::restore_focus(v["transcriptFocus"].as_bool().unwrap_or(false));
     if let Some(m) = v["sidebarGroups"].as_object() {
         s.ov.groups = m.iter().filter_map(|(k, b)| b.as_bool().map(|b| (k.clone(), b))).collect::<std::collections::HashMap<_, _>>();

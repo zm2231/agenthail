@@ -96,9 +96,13 @@ pub fn send(s: &mut App, ev: Event) {
         Event::OpenBehind(route) => Event::OpenBehind(current(s, route)),
         ev => ev,
     };
+    let went = matches!(ev, Event::Go(_) | Event::ProjectRow(_));
     let facts = facts(s);
     for fx in step(&mut s.nav, &facts, ev) {
         run(s, fx);
+    }
+    if went {
+        crate::shell::narrow::picked(s);
     }
     crate::ui::tabs::seen(s);
 }
@@ -119,6 +123,7 @@ pub fn opens_tabs(el: El, route: Route) -> El {
 pub fn go(s: &mut App, route: Route) {
     if s.route() == Some(&route) {
         arrive(s, &route);
+        crate::shell::narrow::picked(s);
         return;
     }
     send(s, Event::Go(route));
@@ -243,11 +248,11 @@ fn main(s: &App) -> bool {
 }
 
 pub fn can_back(s: &App) -> bool {
-    main(s) && s.nav.state().can_back(&facts(s))
+    main(s) && crate::shell::swipe::nav(s).state().can_back(&facts(s))
 }
 
 pub fn can_forward(s: &App) -> bool {
-    main(s) && s.nav.state().can_forward(&facts(s))
+    main(s) && crate::shell::swipe::nav(s).state().can_forward(&facts(s))
 }
 
 pub fn rekeyed(s: &mut App, from: &str, to: &str) {
@@ -299,14 +304,14 @@ const TOOLBAR_GAP: f32 = 4.0;
 const MEASURED: &str = "nav-arrows-width";
 
 pub fn width(s: &App) -> f32 {
-    if !main(s) {
+    if !main(s) || agenthail_ui::form::one_page() {
         return 0.0;
     }
     super::ui::fit_width(s, MEASURED).map_or(0.0, |w| w + GAP)
 }
 
 pub fn arrows(s: &App, k: &Kit) -> Option<El> {
-    if !main(s) {
+    if !main(s) || agenthail_ui::form::one_page() {
         return None;
     }
     let back = arrow(&agenthail_ui::icons::CHEVRON_LEFT, "Back", "goBack", can_back(s)).on_press(|s: &mut App| {
@@ -373,7 +378,7 @@ fn want_words(want: &Want) -> String {
 
 pub fn elsewhere(s: &App, cx: &mut rune::Cx<App>, main_kit: &Kit) -> El {
     let k = cx.kit();
-    let said = match s.nav.state() {
+    let said = match crate::shell::swipe::nav(s).state() {
         State::Gone { route, why, .. } => gone_words(route, *why),
         State::Resolving { want, .. } => want_words(want),
         State::Showing { .. } => String::new(),

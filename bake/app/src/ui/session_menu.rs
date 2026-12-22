@@ -513,6 +513,7 @@ pub(super) fn land(s: &mut App, id: &str, patch: Patch) {
     crate::over::search::patch_pinned(s, id, &patch);
     if s.ov.live.patch(id, patch, Instant::now()) {
         s.sessions = s.ov.live.shared_sessions();
+        crate::kept::save(s);
     }
 }
 
