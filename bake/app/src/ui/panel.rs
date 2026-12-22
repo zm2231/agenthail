@@ -94,7 +94,7 @@ pub fn reveal(s: &mut App, tx: &mut rune::Tx) {
     let shown = format!("{}:{}:{tab}", s.windows.current(), x.id);
     if s.panel.revealed != shown {
         s.panel.revealed = shown;
-        tx.scroll_into_view_in("panel-tabs-scroll", format!("panel-tab-{tab}"));
+        tx.scroll_center_in("panel-tabs-scroll", format!("panel-tab-{tab}"));
     }
 }
 
@@ -232,7 +232,7 @@ pub fn panel(s: &App, x: &Session, k: &Kit) -> El {
                 let count = entry.title.split_once(" · ").map(|(_, n)| n.to_string());
                 tab.help(entry.title.clone()).child(icon(glyph, k.text_size(14.0)).color(ink)).children(count.map(|n| text(n).font(k.text(agenthail_ui::theme::META)).color(ink)))
             }
-            None => tab.child(text(entry.title).font(k.text(agenthail_ui::theme::META)).color(ink).truncate().max_w(if roomy { 140.0 } else { 92.0 })),
+            None => tab.child(text(entry.title).font(k.text(agenthail_ui::theme::META)).color(ink).truncate().max_w(if roomy { 140.0 } else { 72.0 })),
         };
         if entry.closes {
             tab = tab.child(
@@ -262,7 +262,7 @@ pub fn panel(s: &App, x: &Session, k: &Kit) -> El {
         .on_press(|s: &mut App| s.panel.adding = !s.panel.adding)
         .build(k)
         .key(format!("{ADD}-trigger"));
-    let strip = col().key("panel-tabs-scroll").grow(1.0).w(1.0).min_w(0.0).scroll_x().scroll_fade(rune::ScrollFade::strength(28.0).full_at(4.0)).child(tabs);
+    let strip = col().key("panel-tabs-scroll").grow(1.0).w(1.0).min_w(0.0).scroll_x().scroll_fade(rune::ScrollFade::strength(if roomy { 28.0 } else { 18.0 }).full_at(4.0)).child(tabs);
     let rule = el().w(1.0).h(k.text_size(16.0)).fill(agenthail_ui::theme::line());
     let bar = row()
         .key("panel-tabs")
