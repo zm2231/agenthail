@@ -41,7 +41,7 @@ pub(super) fn daemon() -> (feed::catalog::Client, Sent) {
                     if let Ok(body) = serde_json::from_slice::<serde_json::Value>(&body) {
                         log.lock().unwrap().push(body);
                     }
-                    json!({"status": "ok"})
+                    json!({"ok": true, "result": {"evidence": "transport_accepted"}})
                 } else {
                     json!({"items": []})
                 }
@@ -236,4 +236,65 @@ fn a_model_picker_open_while_its_chat_moves_sets_the_moved_chat() {
     } else {
         assert!(rt.state.menus.chip.is_none(), "or the picker closes");
     }
+}
+
+fn composer(rt: &Runtime<App>) -> String {
+    rt.state.composer.text.clone()
+}
+
+fn typed(rt: &mut Runtime<App>, words: &str) {
+    let words = words.to_string();
+    rt.update(move |s, _| crate::ui::paste::set_composer(s, &words));
+    frames(rt, 5);
+}
+
+fn to(rt: &mut Runtime<App>, ev: Event) {
+    rt.update(move |s, _| crate::over::nav::send(s, ev.clone()));
+    frames(rt, 30);
+}
+
+fn messages(sent: &Sent) -> Vec<(String, String)> {
+    sent.lock().unwrap().iter().filter(|b| b["action"] == "send").map(|b| (b["sessionId"].as_str().unwrap_or_default().to_string(), b["message"].as_str().unwrap_or_default().to_string())).collect()
+}
+
+#[test]
+fn the_lead_box_and_another_chat_keep_their_own_drafts_and_send_only_to_their_own_chat() {
+    if !isolated("chat_target::the_lead_box_and_another_chat_keep_their_own_drafts_and_send_only_to_their_own_chat") {
+        return;
+    }
+    let dir = Dir::new("chat-target-drafts");
+    let mut rt = super::lead_chat::lead_chat(&dir, json!({}), false, (1440.0, 900.0));
+    let (client, sent) = daemon();
+    rt.update(|s, _| {
+        s.hosts.connected(client);
+        s.fixtures = None;
+        for x in std::sync::Arc::make_mut(&mut s.sessions).iter_mut().filter(|x| x.id == "w3") {
+            x.capabilities.send = true;
+        }
+    });
+    to(&mut rt, Event::Go(Route::project("p1")));
+    assert!(rt.find("composer-box").is_some(), "the project's Overview has the lead's box");
+    typed(&mut rt, "for the lead");
+
+    to(&mut rt, Event::Go(Route::session("w3")));
+    assert_eq!(composer(&rt), "", "another chat starts with its own empty box");
+    typed(&mut rt, "for w3");
+
+    to(&mut rt, Event::Go(Route::session("lead")));
+    assert_eq!(composer(&rt), "for the lead", "the lead's own chat holds what was typed to it from the project");
+
+    to(&mut rt, Event::Back);
+    assert_eq!(composer(&rt), "for w3", "back on w3, its draft is kept");
+    to(&mut rt, Event::Back);
+    assert_eq!(rt.state.route(), Some(&Route::project("p1")));
+    assert_eq!(composer(&rt), "for the lead", "back on the project, the lead box draft is kept");
+
+    press(&mut rt, "send");
+    until(&mut rt, "the lead box sends", |_| messages(&sent).len() == 1);
+    to(&mut rt, Event::Go(Route::session("w3")));
+    assert_eq!(composer(&rt), "for w3", "sending the lead box leaves w3's draft alone");
+    press(&mut rt, "send");
+    until(&mut rt, "w3 sends", |_| messages(&sent).len() == 2);
+    frames(&mut rt, 30);
+    assert_eq!(messages(&sent), [("lead".to_string(), "for the lead".to_string()), ("w3".to_string(), "for w3".to_string())], "each draft went only to its own chat");
 }
