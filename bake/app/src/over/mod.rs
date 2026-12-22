@@ -436,7 +436,7 @@ pub fn set_overlaid(overlaid: bool) {
 
 pub fn pages_covered(s: &App) -> bool {
     let menus = &s.menus;
-    OVERLAID.with(|o| o.get()) || crate::shell::swipe::sliding(s)
+    OVERLAID.with(|o| o.get()) || crate::shell::swipe::covers_pages(s)
         || crate::ui::window::open_in(s, s.windows.current())
         || s.ov.notice.is_some()
         || menus.open.is_some()

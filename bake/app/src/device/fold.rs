@@ -36,7 +36,7 @@ pub fn watch() {
     }
 }
 
-fn page() -> Option<Retained<AnyObject>> {
+pub(super) fn page() -> Option<Retained<AnyObject>> {
     unsafe {
         let app: Option<Retained<AnyObject>> = msg_send![class!(UIApplication), sharedApplication];
         let windows: Option<Retained<AnyObject>> = msg_send![&*app?, windows];

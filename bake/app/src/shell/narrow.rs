@@ -197,7 +197,6 @@ fn frame_in(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, shape: S
         .key("page")
         .w_full()
         .h_full()
-        .fill(theme::ground())
         .pt(top)
         .pl(left)
         .pr(right)
@@ -205,7 +204,7 @@ fn frame_in(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, shape: S
         .child(bar)
         .children(crate::ui::connect::bar(s, main_kit).map(|b| row().key("page-link").w_full().px(space::S16).py(space::S4).child(b)))
         .child(col().key("page-body").w_full().grow(1.0).min_h(0.0).child(body));
-    let front = el().key(format!("page-{}", depth(s))).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).transition(Transition::none());
+    let front = el().key(format!("page-{}", depth(s))).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(theme::ground()).transition(Transition::none());
     if swipe::peeking(s) {
         return front.instant_entrances().child(main);
     }

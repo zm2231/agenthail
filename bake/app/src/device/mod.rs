@@ -3,6 +3,8 @@ mod desktop;
 #[cfg(target_os = "ios")]
 mod camera;
 #[cfg(target_os = "ios")]
+mod edge;
+#[cfg(target_os = "ios")]
 mod fold;
 #[cfg(target_os = "ios")]
 mod keychain;

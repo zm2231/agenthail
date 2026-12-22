@@ -93,6 +93,10 @@ pub fn sliding(s: &App) -> bool {
     s.ov.swipe.slide.is_some()
 }
 
+pub fn covers_pages(s: &App) -> bool {
+    s.ov.swipe.slide.as_ref().is_some_and(|sl| sl.what != What::Page || peeking(s))
+}
+
 pub fn peeking(s: &App) -> bool {
     s.ov.swipe.peeking.get()
 }

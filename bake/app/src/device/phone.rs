@@ -27,6 +27,7 @@ pub fn run() {
     let app = rune::App::new(AppSpec::<App> {
         poll: Some(|s, t, tx| {
             super::fold::watch();
+            super::edge::keep_in_front();
             poll(s, t, tx)
         }),
         on_key: Some(on_key),
@@ -64,7 +65,11 @@ fn remember() -> Option<String> {
 }
 
 pub fn in_window(slot: &rune::NativeView) -> bool {
-    slot.in_window()
+    let shown = slot.in_window();
+    if shown {
+        super::edge::over_web_pages();
+    }
+    shown
 }
 
 pub fn open_url(url: &str) {
