@@ -260,8 +260,8 @@ func TestAClientThatReadsOnlyChangesHoldsWhatAFullReadServes(t *testing.T) {
 				}
 				fresh := freshWork(t, ledger.NewCachedStore(db, db), project)
 				now := workVersion(t, s, project)
-				if now == version && !maps.Equal(before.rows, fresh.rows) {
-					t.Fatalf("%s changed a row and left the version at %s", step.name, version)
+				if now == version && (!maps.Equal(before.rows, fresh.rows) || !maps.Equal(before.labels, fresh.labels)) {
+					t.Fatalf("%s changed the work view and left the version at %s", step.name, version)
 				}
 				client.sync(t, s, nil)
 				client.matches(t, step.name, fresh)
