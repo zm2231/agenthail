@@ -308,6 +308,8 @@ fn a_later_submit_brings_the_review_back_to_needs_you() {
     let texts = shown_texts(&rt);
     assert!(texts.iter().any(|t| t == "In review") && texts.iter().any(|t| t == feed::review::UNLISTED), "an unlisted review doesn't claim it waits on you: {texts:?}");
     assert!(!texts.iter().any(|t| t == "Asked for changes" || t == "You sent it back with your note." || t == "Your move"), "{texts:?}");
+    let ink = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref() == Some(feed::review::UNLISTED)).and_then(|e| e.text_color);
+    assert_eq!(ink, Some(agenthail_ui::theme::ink2()), "a note that isn't the person's move isn't amber");
     verdicts.lock().unwrap().clear();
     read_here(&mut rt);
     until(&mut rt, |s| s.ov.d.work.contains_key(&w1) && crate::over::work_review(s, &w1).is_some());

@@ -388,7 +388,7 @@ fn verdict_row(s: &App, w: &crate::over::Work, d: Option<&feed::decisions::Decis
         crate::over::inbox::outdated(st, d).then(feed::review::needs_newer_note).or_else(|| crate::over::inbox::note_of(st, d))
     };
     if let Some(n) = note {
-        r = r.child(text(n).font(k.text(META)).color(theme::you()).wrap());
+        r = r.child(text(n).font(k.text(META)).color(if missing { theme::ink2() } else { theme::you() }).wrap());
     }
     r
 }
