@@ -11,7 +11,7 @@ fn with_events(dir: &Dir) -> Runtime<App> {
     let mut rt = super::text_scale::laid_out_in(1.0, "session", dir, (1100.0, 800.0), None);
     let long_line = "A notice that runs long: ".to_string() + &"the agent restarted its host and kept every queued message in order ".repeat(2);
     rt.update(move |s, _| {
-        let far: Session = serde_json::from_value(json!({"id": "far", "name": "far", "surface": "claude", "host": {"id": "h9far", "name": "far", "displayName": "the studio computer in the back office that everyone calls by its very long name", "state": "connected"}})).unwrap();
+        let far: Session = serde_json::from_value(json!({"id": "far", "name": "far", "surface": "claude", "host": {"id": "h9far", "name": "far", "displayName": "the studio computer in the back office that everyone calls by its very long name, which goes on past the whole width of the transcript column", "state": "connected"}})).unwrap();
         std::sync::Arc::make_mut(&mut s.sessions).push(far);
         crate::transcript::set_focus(s, false);
         s.ov.inspector.set_open(true);
