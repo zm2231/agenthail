@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
@@ -24,6 +24,29 @@ enum Load {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+enum Cookie {
+    Unset,
+    Setting(u64, String, Instant),
+    Set(String),
+}
+
+impl Cookie {
+    fn forget(&mut self) {
+        match self {
+            Cookie::Setting(_, value, _) => value.clear(),
+            _ => *self = Cookie::Unset,
+        }
+    }
+}
+
+trait Surface {
+    fn hand(&self, cookie: &WebSession, page: &str, done: Box<dyn Fn()>) -> Result<(), String>;
+    fn load(&self, url: &str) -> Result<(), String>;
+}
+
+type Make = Box<dyn Fn(&NativeView, &str, Sender<Load>, Sender<String>) -> Result<Option<Box<dyn Surface>>, String>>;
+
+#[derive(Clone, Debug, PartialEq)]
 pub enum Phase {
     SigningIn,
     Loading,
@@ -34,10 +57,10 @@ pub enum Phase {
 struct Page {
     url: String,
     slot: Option<NativeView>,
-    #[cfg(target_vendor = "apple")]
-    view: Option<wry::WebView>,
+    view: Option<Box<dyn Surface>>,
     phase: Phase,
-    cookie_set: Option<String>,
+    cookie: Cookie,
+    handed: u64,
     opened: bool,
     ready: bool,
     committed: bool,
@@ -45,8 +68,11 @@ struct Page {
     loading_since: Option<Instant>,
     slow_shown: bool,
     left: Option<String>,
+    returning: bool,
+    queued: VecDeque<String>,
     loads: (Sender<Load>, Receiver<Load>),
     follow: (Sender<String>, Receiver<String>),
+    taken: (Sender<u64>, Receiver<u64>),
 }
 
 impl Page {
@@ -54,10 +80,10 @@ impl Page {
         Page {
             url: url.to_string(),
             slot: None,
-            #[cfg(target_vendor = "apple")]
             view: None,
             phase: Phase::Loading,
-            cookie_set: None,
+            cookie: Cookie::Unset,
+            handed: 0,
             opened: false,
             ready: false,
             committed: false,
@@ -65,8 +91,11 @@ impl Page {
             loading_since: None,
             slow_shown: false,
             left: None,
+            returning: false,
+            queued: VecDeque::new(),
             loads: channel(),
             follow: channel(),
+            taken: channel(),
         }
     }
 
@@ -81,6 +110,8 @@ impl Page {
         self.arrived = false;
         self.loading_since = None;
         self.left = None;
+        self.returning = false;
+        self.queued.clear();
         self.phase = Phase::Loading;
     }
 
@@ -118,10 +149,33 @@ impl Page {
         changed
     }
 
+    fn take_cookies(&mut self) -> bool {
+        let mut changed = false;
+        while let Ok(handed) = self.taken.1.try_recv() {
+            if let Cookie::Setting(at, value, _) = &self.cookie
+                && *at == handed
+            {
+                self.cookie = Cookie::Set(value.clone());
+                changed = true;
+            }
+        }
+        changed
+    }
+
     fn timeouts(&mut self) -> bool {
         let mut changed = false;
+        let waited = UNREACHED.as_secs();
+        if let Cookie::Setting(_, _, since) = self.cookie
+            && !matches!(self.phase, Phase::Failed(_))
+            && agenthail_ui::wake::due_after(since, UNREACHED)
+        {
+            self.phase = Phase::Failed(format!("The page's sign-in wasn't stored in {waited} seconds. Reload to try again."));
+            self.cookie = Cookie::Unset;
+            self.loading_since = None;
+            changed = true;
+        }
         if !self.arrived && self.phase == Phase::Loading && self.loading_since.is_some_and(|at| agenthail_ui::wake::due_after(at, UNREACHED)) {
-            self.phase = Phase::Failed(format!("Nothing came back from the page in {} seconds. Check that it is serving, then Reload.", UNREACHED.as_secs()));
+            self.phase = Phase::Failed(format!("Nothing came back from the page in {waited} seconds. Check that it is serving, then Reload."));
             self.loading_since = None;
             changed = true;
         }
@@ -132,39 +186,52 @@ impl Page {
         changed
     }
 
-    #[cfg(target_vendor = "apple")]
-    fn show(&mut self, cookie: &WebSession, may_open: bool) -> Result<bool, String> {
+    fn show(&mut self, cookie: &WebSession, may_open: bool, make: &Make) -> Result<bool, String> {
         if self.view.is_none() {
             let Some(slot) = self.slot.as_ref() else { return Ok(false) };
-            if !may_open || !crate::device::in_window(slot) {
+            if !may_open {
                 return Ok(false);
             }
-            self.view = Some(build(slot, &self.url, self.loads.0.clone(), self.follow.0.clone())?);
+            let Some(view) = make(slot, &self.url, self.loads.0.clone(), self.follow.0.clone())? else { return Ok(false) };
+            self.view = Some(view);
         }
         let Some(view) = &self.view else { return Ok(false) };
-        if self.cookie_set.as_deref() != Some(cookie.value.as_str()) {
-            view.set_cookie(&web_cookie(cookie, &self.url)?).map_err(|e| format!("Couldn't hand the page its sign-in: {e}"))?;
-            self.cookie_set = Some(cookie.value.clone());
+        if !matches!(self.cookie, Cookie::Setting(..)) && self.cookie != Cookie::Set(cookie.value.clone()) {
+            let (handed, taken) = (self.handed + 1, self.taken.0.clone());
+            view.hand(cookie, &self.url, Box::new(move || taken.send(handed).unwrap_or(())))?;
+            self.handed = handed;
+            self.cookie = Cookie::Setting(handed, cookie.value.clone(), Instant::now());
         }
         if let Some(url) = self.left.take() {
             crate::open_link(&url);
-            view.load_url(&self.url).map_err(|e| format!("Couldn't open {}: {e}", self.url))?;
+            self.returning = true;
             self.ready = false;
             self.committed = false;
             self.arrived = false;
             self.phase = Phase::Loading;
-            self.loading_since = Some(Instant::now());
+            self.loading_since = None;
         }
         while let Ok(url) = self.follow.1.try_recv() {
             if self.opened {
-                view.load_url(&url).map_err(|e| format!("Couldn't open {url}: {e}"))?;
+                self.queued.push_back(url);
             }
+        }
+        if self.cookie != Cookie::Set(cookie.value.clone()) {
+            return Ok(false);
+        }
+        if self.returning {
+            self.returning = false;
+            view.load(&self.url)?;
+            self.loading_since = Some(Instant::now());
+        }
+        while let Some(url) = self.queued.pop_front() {
+            view.load(&url)?;
         }
         if !self.opened {
             if !may_open {
                 return Ok(false);
             }
-            view.load_url(&self.url).map_err(|e| format!("Couldn't open {}: {e}", self.url))?;
+            view.load(&self.url)?;
             self.opened = true;
             self.ready = false;
             self.committed = false;
@@ -174,12 +241,6 @@ impl Page {
             return Ok(true);
         }
         Ok(false)
-    }
-
-    #[cfg(not(target_vendor = "apple"))]
-    fn show(&mut self, _cookie: &WebSession, may_open: bool) -> Result<bool, String> {
-        let _ = (&self.loads.0, &self.follow.0, &self.cookie_set, &self.left);
-        if may_open { Err("Pages open in the Mac app.".into()) } else { Ok(false) }
     }
 }
 
@@ -197,11 +258,12 @@ pub struct Web {
     unclear: bool,
     verified: Option<(String, Option<String>)>,
     remint: bool,
+    make: Make,
 }
 
 impl Web {
     pub fn new() -> Web {
-        Web { pages: HashMap::new(), recent: Vec::new(), current: None, failure: None, cookie: None, signing: false, renew_at: None, checking: false, opening: false, checked_at: None, unclear: false, verified: None, remint: false }
+        Web { pages: HashMap::new(), recent: Vec::new(), current: None, failure: None, cookie: None, signing: false, renew_at: None, checking: false, opening: false, checked_at: None, unclear: false, verified: None, remint: false, make: Box::new(build) }
     }
 
     fn page(&self) -> Option<&Page> {
@@ -232,13 +294,7 @@ impl Web {
     }
 
     pub fn shows(&self, want: &str) -> bool {
-        let Some(page) = self.pages.get(want) else { return false };
-        #[cfg(target_vendor = "apple")]
-        if page.view.is_some() {
-            return page.ready;
-        }
-        let _ = page;
-        true
+        self.pages.get(want).is_some_and(|page| page.view.is_none() || page.ready)
     }
 
     fn failed(&self) -> bool {
@@ -350,6 +406,7 @@ impl Web {
     fn open_wanted(&mut self, want: Option<&str>) -> bool {
         let mut changed = false;
         for page in self.pages.values_mut() {
+            changed |= page.take_cookies();
             changed |= page.take_loads();
             if !page.opened && want != Some(page.url.as_str()) {
                 page.loading_since = None;
@@ -384,7 +441,7 @@ impl Web {
             page.loading_since = Some(Instant::now());
         }
         let was_open = page.opened;
-        match page.show(&cookie, may_open) {
+        match page.show(&cookie, may_open, &self.make) {
             Ok(moved) => changed |= moved,
             Err(error) => {
                 page.phase = Phase::Failed(error);
@@ -416,7 +473,7 @@ impl Webs {
         let next = self.others.remove(host).unwrap_or_else(Web::new);
         let left = std::mem::replace(&mut self.host, host.to_string());
         self.others.insert(left, std::mem::replace(&mut self.now, next));
-        self.now.pages.values_mut().for_each(|page| page.cookie_set = None);
+        self.now.pages.values_mut().for_each(|page| page.cookie.forget());
     }
 
     pub fn of(&mut self, host: &str) -> Option<&mut Web> {
@@ -450,8 +507,20 @@ fn expiring(cookie: &WebSession, now: OffsetDateTime) -> bool {
 }
 
 #[cfg(target_vendor = "apple")]
-fn web_cookie(session: &WebSession, page: &str) -> Result<wry::cookie::Cookie<'static>, String> {
-    feed::extensions::page_cookie(session, page).ok_or_else(|| format!("{page} has no host"))
+impl Surface for wry::WebView {
+    fn hand(&self, cookie: &WebSession, page: &str, done: Box<dyn Fn()>) -> Result<(), String> {
+        let cookie = feed::extensions::page_cookie(cookie, page).ok_or_else(|| format!("{page} has no host"))?;
+        crate::cookie_store::set(self, &cookie, done).map_err(|e| format!("Couldn't hand the page its sign-in: {e}"))
+    }
+
+    fn load(&self, url: &str) -> Result<(), String> {
+        self.load_url(url).map_err(|e| format!("Couldn't open {url}: {e}"))
+    }
+}
+
+#[cfg(not(target_vendor = "apple"))]
+fn build(_slot: &NativeView, _page: &str, _loads: Sender<Load>, _follow: Sender<String>) -> Result<Option<Box<dyn Surface>>, String> {
+    Err("Pages open in the Mac app.".into())
 }
 
 #[cfg(target_vendor = "apple")]
@@ -466,10 +535,13 @@ const OUTSIDE_LINKS: &str = r#"document.addEventListener("click", (event) => {
 }, true);"#;
 
 #[cfg(target_vendor = "apple")]
-fn build(slot: &NativeView, page: &str, loads: Sender<Load>, follow: Sender<String>) -> Result<wry::WebView, String> {
+fn build(slot: &NativeView, page: &str, loads: Sender<Load>, follow: Sender<String>) -> Result<Option<Box<dyn Surface>>, String> {
     use feed::extensions::{Navigation, navigation};
+    if !crate::device::in_window(slot) {
+        return Ok(None);
+    }
     let (home, opener) = (page.to_string(), page.to_string());
-    wry::WebViewBuilder::new()
+    let view = wry::WebViewBuilder::new()
         .with_focused(false)
         .with_initialization_script_for_main_only(OUTSIDE_LINKS, true)
         .with_navigation_handler(move |url| navigation(&url, &home) != Navigation::Refuse)
@@ -490,9 +562,10 @@ fn build(slot: &NativeView, page: &str, loads: Sender<Load>, follow: Sender<Stri
             });
         })
         .build_as_child(slot)
-        .map_err(|e| format!("No web view: {e}"))
+        .map_err(|e| format!("No web view: {e}"))?;
+    Ok(Some(Box::new(view)))
 }
 
 #[cfg(test)]
 #[path = "web_tests.rs"]
-mod tests;
+pub(crate) mod tests;

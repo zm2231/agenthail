@@ -19,6 +19,10 @@ fn asking(id: &str, minutes_ago: u64, question: &str) -> Session {
     session(id, minutes_ago, json!({"attention": {"kind": "ask", "reason": question}, "ask": {"id": format!("ask-{id}"), "routedTo": "person", "askedAt": "2026-12-19T08:58:00Z"}, "turnState": {"state": "waiting_person", "source": "facts"}}))
 }
 
+fn approval() -> serde_json::Value {
+    json!({"id": "perm-1", "kind": "approval", "tool": "Bash", "title": "Run git push", "actions": [{"id": "allow", "title": "Allow"}, {"id": "deny", "title": "Deny"}]})
+}
+
 const ASKS: [(&str, &str); 2] = [("w1", "Ship the parser first?"), ("w2", "Drop the old flag?")];
 
 pub(super) type Answered = Arc<Mutex<HashSet<String>>>;
@@ -50,6 +54,7 @@ fn daemon(answered: Answered) -> String {
             std::io::Read::read_exact(&mut reader, &mut sent).unwrap();
             let open: Vec<(&str, &str)> = ASKS.into_iter().filter(|(id, _)| !answered.lock().unwrap().contains(*id)).collect();
             let (status, body) = match path.split('?').next().unwrap_or_default() {
+                "/api/v1/requests" if path.contains("sessionId=lead") && !answered.lock().unwrap().contains("lead") => (200, json!({"requests": [approval()]})),
                 "/api/v1/requests" => (200, json!({"requests": open.iter().filter(|(id, _)| path.contains(&format!("sessionId={id}"))).map(|(id, q)| ask(id, q)).collect::<Vec<_>>()})),
                 "/api/v1/decisions" => (200, json!({"decisions": open.iter().map(|(id, q)| listed(id, q)).collect::<Vec<_>>(), "leadHandling": []})),
                 "/api/v1/actions" => {
@@ -258,4 +263,73 @@ fn a_permission_approval_stays_in_the_chat() {
     settle(&mut rt);
     assert!(in_chat(&rt, "waiting-card"), "an approval holding the turn keeps its card in the chat");
     assert!(line(&rt).is_none(), "and is not a question line");
+}
+
+#[test]
+fn answering_the_tab_or_the_chats_own_approval_leaves_the_other_waiting() {
+    if !isolated("panel_decisions::answering_the_tab_or_the_chats_own_approval_leaves_the_other_waiting") {
+        return;
+    }
+    let dir = Dir::new("panel-decisions-beside");
+    let (mut rt, answered) = crew(&dir);
+    let (w1, w2) = (card(&rt, "w1"), card(&rt, "w2"));
+    open_panel(&mut rt, "lead");
+    until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()));
+    rt.update(|s, _| crate::ui::panel::select(s, crate::ui::panel_decisions::DECISIONS));
+    settle(&mut rt);
+    assert!(in_chat(&rt, "waiting-card") && shown_in(&rt, "panel-decisions", &w1), "the lead's approval is in its chat, beside the tab with its crew's asks");
+
+    press_in(&mut rt, &w1, "pick-w1-yes");
+    press_in(&mut rt, &w1, "pick-submit");
+    until(&mut rt, |s| s.ov.inbox.inbox.as_ref().is_some_and(|i| i.decisions.iter().all(|d| d.session_id != "w1")));
+    settle(&mut rt);
+    assert_eq!(*answered.lock().unwrap(), HashSet::from(["w1".to_string()]), "the tab's answer went only to w1");
+    assert!(in_chat(&rt, "waiting-card") && rt.state.requests.get("lead").is_some_and(|r| !r.is_empty()), "the chat's own approval still waits");
+
+    let (x, y) = rt.elements().iter().find(|e| !e.exiting && e.key.as_deref() == Some("choice-0") && e.path.contains("waiting-card/") && !e.path.contains("/panel/")).map(|e| (e.rect[0] + e.rect[2] / 2.0, e.rect[1] + e.rect[3] / 2.0)).expect("the approval's Allow is in the chat");
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(&mut rt);
+    until(&mut rt, |s| s.requests.get("lead").is_none_or(|r| r.is_empty()));
+    settle(&mut rt);
+    assert_eq!(*answered.lock().unwrap(), HashSet::from(["w1".to_string(), "lead".to_string()]), "Allow went only to the lead's approval");
+    assert!(shown_in(&rt, "panel-decisions", &w2), "and the tab still holds w2's ask");
+    assert!(rt.state.ov.inbox.inbox.as_ref().is_some_and(|i| i.decisions.iter().any(|d| d.session_id == "w2")), "which is still listed as waiting");
+}
+
+#[test]
+fn a_chat_that_ended_waiting_on_you_shows_its_reason_on_the_card_and_the_line() {
+    if !isolated("panel_decisions::a_chat_that_ended_waiting_on_you_shows_its_reason_on_the_card_and_the_line") {
+        return;
+    }
+    let dir = Dir::new("panel-decisions-reason");
+    let reason = "Zain: the 11 go-live decisions in the launch plan, starting with model routing";
+    let ended = session("ended", 1, json!({"endTurn": {"headline": reason, "at": "2026-12-19T08:58:00Z"}, "attention": {"kind": "ask", "reason": reason}, "turnState": {"state": "waiting_person", "source": "facts"}}));
+    let mut app = app(Vec::new(), &dir);
+    app.ov = crate::over::Over::new(Overview::recorded(recorded(1, vec![ended])), false);
+    app.sessions = app.ov.d.sessions.clone();
+    let mut rt = runtime(app, (1440.0, 900.0));
+    rt.update(|s, _| {
+        crate::over::nav::go(s, agenthail_ui::nav::Route::session("ended"));
+        crate::load_pane(s, "ended");
+        let items: Vec<feed::Item> = serde_json::from_value(json!([
+            {"id": "u1", "kind": "message", "role": "user", "text": "Get the launch ready."},
+            {"id": "a1", "kind": "message", "role": "assistant", "text": "The plan is written up.\n\nTwo things about how it ran:\n\n- No update was needed\n- The checks passed"},
+        ]))
+        .unwrap();
+        if let Some(pane) = s.panes.get_mut("ended") {
+            pane.transcript.prepend(items);
+            pane.rebuild(&mut 0);
+        }
+        s.ov.inspector.set_open(false);
+    });
+    settle(&mut rt);
+    assert_eq!(line(&rt), Some(format!("Waiting on you · {reason}")), "the chat's line names what it waits on");
+    open_panel(&mut rt, "ended");
+    rt.update(|s, _| crate::ui::panel::select(s, crate::ui::panel_decisions::DECISIONS));
+    settle(&mut rt);
+    let card: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("own-asks/") && e.text.is_some()).filter_map(|e| e.text).collect();
+    assert!(card.iter().any(|t| t == reason), "the card says the same words: {card:?}");
+    assert!(!card.iter().any(|t| t.contains("Two things") || t.contains("- No update")), "and not the last paragraph of the reply: {card:?}");
 }

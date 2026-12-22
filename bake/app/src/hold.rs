@@ -12,7 +12,7 @@ thread_local! {
     static HOLD: Option<Retained<AnyObject>> = make();
 }
 
-/// A covered window draws no frame, so Rune never hosts the slot; a never-shown window stands in until it does.
+/// A covered window draws no frame, so Rune never hosts the slot; a never-shown window holds the view Rune hosts until it does.
 pub fn in_window(slot: &NativeView) -> bool {
     if slot.in_window() {
         return true;
@@ -27,13 +27,25 @@ pub fn in_window(slot: &NativeView) -> bool {
         unsafe {
             let content: *mut AnyObject = msg_send![&**window, contentView];
             let Some(content) = content.as_ref() else { return };
-            let container: &AnyObject = appkit.ns_view.cast::<AnyObject>().as_ref();
+            let inner: &AnyObject = appkit.ns_view.cast::<AnyObject>().as_ref();
+            let Some(hosted) = parked(inner, |view| {
+                let parent: *mut AnyObject = msg_send![view, superview];
+                parent.as_ref()
+            }) else {
+                return;
+            };
             let bounds: NSRect = msg_send![content, bounds];
-            let _: () = msg_send![container, setFrame: bounds];
-            let _: () = msg_send![content, addSubview: container];
+            let _: () = msg_send![hosted, setFrame: bounds];
+            let _: () = msg_send![hosted, setHidden: Bool::NO];
+            let _: () = msg_send![inner, setFrame: bounds];
+            let _: () = msg_send![content, addSubview: hosted];
         }
     });
     slot.in_window()
+}
+
+fn parked<'a, V: ?Sized>(inner: &'a V, parent: impl FnOnce(&'a V) -> Option<&'a V>) -> Option<&'a V> {
+    parent(inner)
 }
 
 fn make() -> Option<Retained<AnyObject>> {
@@ -48,3 +60,7 @@ fn make() -> Option<Retained<AnyObject>> {
         Some(window)
     }
 }
+
+#[cfg(test)]
+#[path = "hold_tests.rs"]
+mod tests;

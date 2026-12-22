@@ -6,6 +6,7 @@ use crate::over::ui::{self, BODY, META, strong, weak};
 use crate::App;
 
 const AVATAR_GAP: f32 = 14.0;
+const BELOW: f32 = 16.0;
 
 fn name_most(s: &App) -> f32 {
     (ui::CRUMB_MAX - crate::over::nav::width(s)).max(0.0)
@@ -13,7 +14,8 @@ fn name_most(s: &App) -> f32 {
 
 pub(crate) fn page(s: &App, key: &str, body: El, k: &Kit) -> Page {
     let name = s.ov.d.project(key).map(|p| p.name.clone()).unwrap_or_default();
-    let trailing = row().key("project-trailing").gap(10.0).items_center().children(crate::over::panel::shown(s).map(|_| crate::over::panel::button(s, k))).children(agenthail_ui::form::one_page().then(|| crate::over::projects::menu_button(key, k)));
+    let one_page = agenthail_ui::form::one_page();
+    let trailing = row().key("project-trailing").gap(10.0).items_center().children(crate::over::ui::needs_button(s, k).filter(|_| !one_page)).children(crate::over::panel::shown(s).map(|_| crate::over::panel::button(s, k))).children(one_page.then(|| crate::over::projects::menu_button(key, k)));
     if let Some(strip) = crate::ui::tabs::strip(s, k) {
         return Page::new(body).title(crate::over::nav::lead_wide(s, k, strip)).actions(trailing);
     }
@@ -85,9 +87,9 @@ pub(crate) fn composer(s: &App, placeholder: &str, lead: &str, quiet: bool, k: &
         (false, attention) => (None, attention.map(|a| a.truncate().shrink().min_w(0.0))),
     };
     let input = if agenthail_ui::form::touch() {
-        col().grow(1.0).w(1.0).min_w(0.0).py((agenthail_ui::form::TARGET - k.text(BODY.lh(21.0)).line_px()) / 2.0).child(input)
+        col().w_full().py((agenthail_ui::form::TARGET - k.text(BODY.lh(21.0)).line_px()) / 2.0).child(input)
     } else {
-        input.grow(1.0).min_w(0.0)
+        input
     };
     let send = crate::ui::send_bar::send(s, lead, k);
     let input = row()
@@ -96,40 +98,41 @@ pub(crate) fn composer(s: &App, placeholder: &str, lead: &str, quiet: bool, k: &
         .gap(6.0)
         .items_end()
         .children(crate::ui::attach::button(s, lead, k))
-        .child(input)
+        .child(crate::ui::composer_fit::field(input))
         .children(crate::ui::send_bar::stop(s, lead, k))
         .children(lead_session.and_then(|x| crate::ui::send_bar::steer(s, x, k)))
         .child(send);
+    let input = crate::ui::composer_fit::row(input, if quiet { 21.0 } else { 44.0 }, 0.0, k);
     let resting = quiet && stuck.is_none() && line.is_none();
-    let box_el = col()
-        .key("composer-box")
-        .w_full()
-        .gap(8.0)
-        .padding(if resting { 8.0 } else { 12.0 })
-        .radius(14.0)
-        .backdrop_blur(agenthail_ui::theme::paint().blur)
-        .fill(agenthail_ui::theme::glass())
-        .border(1.0, if s.attach.dropping { agenthail_ui::theme::ink() } else { ui::edge() })
-        .children(lead_session.and_then(|x| crate::ui::complete::search(s, x, k)))
-        .children(lead_session.and_then(|x| crate::ui::complete::menu(s, x, k)))
-        .children(crate::ui::attach::chips(s, lead, main_kit))
-        .children(crate::ui::paste::editor(s, main_kit))
-        .child(input)
-        .children(stuck)
-        .children(line);
-    let box_el = match crate::ui::session::foot_most(k) {
-        Some(most) => box_el.max_h(most),
-        None => box_el,
-    };
     col()
         .w_full()
         .max_w(agenthail_ui::page::metrics().column_max)
         .px(if agenthail_ui::form::compact() { 0.0 } else { 28.0 })
-        .pb(16.0 + agenthail_ui::form::foot())
+        .pb(BELOW + agenthail_ui::form::foot())
         .on_layout(|s: &mut App, r: [f32; 4]| {
             s.cover.set_composer(r);
             crate::trace::composer(r);
         })
         .children(lead_session.and_then(|x| crate::ui::notice::above(s, x, main_kit)))
-        .child(box_el)
+        .child(crate::ui::composer_fit::capped(
+            s,
+            col()
+                .key("composer-box")
+                .w_full()
+                .gap(8.0)
+                .padding(if resting { 8.0 } else { 12.0 })
+                .radius(14.0)
+                .backdrop_blur(agenthail_ui::theme::paint().blur)
+                .fill(agenthail_ui::theme::glass())
+                .border(1.0, if s.attach.dropping { agenthail_ui::theme::ink() } else { ui::edge() })
+                .children(lead_session.and_then(|x| crate::ui::complete::search(s, x, k)))
+                .children(lead_session.and_then(|x| crate::ui::complete::menu(s, x, k)))
+                .children(crate::ui::attach::chips(s, lead, main_kit).map(|c| crate::ui::composer_fit::docks(s, "composer-docks", col().w_full().child(c))))
+                .children(crate::ui::paste::editor(s, main_kit))
+                .child(input)
+                .children(stuck)
+                .children(line),
+            BELOW,
+            k,
+        ))
 }

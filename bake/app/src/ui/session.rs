@@ -131,10 +131,11 @@ pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
         .px(edge)
         .py(edge)
         .children(super::attach::button(s, &x.id, k))
-        .child(col().grow(1.0).w(1.0).min_w(0.0).py(around).child(input))
+        .child(super::composer_fit::field(input).py(around))
         .children(super::send_bar::stop(s, &x.id, k))
         .children(super::send_bar::steer(s, x, k))
         .child(send_button);
+    let bar = super::composer_fit::row(bar, k.text_size(22.0) + 2.0 * space::S2, space::S8, k);
     let box_el = col()
         .key("composer-box")
         .w_full()
@@ -143,18 +144,16 @@ pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
         .backdrop_blur(agenthail_ui::theme::paint().blur)
         .fill(agenthail_ui::theme::glass())
         .border(if s.attach.dropping { 1.5 } else { 1.0 }, if s.attach.dropping { agenthail_ui::theme::accent() } else { agenthail_ui::theme::glass_edge().unwrap_or_else(agenthail_ui::theme::line) })
-        .child(
+        .child(super::composer_fit::docks(
+            s,
+            "composer-stack",
             col()
-                .key("composer-stack")
                 .w_full()
-                .shrink()
-                .min_h(0.0)
-                .scroll(ScrollSpec { stick_bottom: false })
                 .children(super::notice::above(s, x, k))
                 .children(crate::ui::background::dock(s, x, k))
                 .children(crate::ui::queue::dock(s, x, k))
                 .children(super::attach::chips(s, &x.id, k).map(|c| col().w_full().px(space::S12).pt(10.0).child(c))),
-        )
+        ))
         .children(super::complete::search(s, x, k))
         .children(super::complete::menu(s, x, k))
         .children(super::paste::editor(s, k))
@@ -162,11 +161,7 @@ pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
         .children(stuck)
         .children(line)
         .on_layout(|_: &mut App, r: [f32; 4]| crate::trace::composer(r));
-    let box_el = match s.cover.room(COMPOSER_BELOW) {
-        Some(room) => box_el.max_h(foot_most(k).map_or(room, |most| room.min(most))),
-        None => box_el,
-    };
-    dock(s, x, box_el, k)
+    dock(s, x, super::composer_fit::capped(s, box_el, COMPOSER_BELOW, k), k)
 }
 
 pub(crate) fn foot_most(k: &Kit) -> Option<f32> {
@@ -175,7 +170,7 @@ pub(crate) fn foot_most(k: &Kit) -> Option<f32> {
 
 fn dock(s: &App, x: &Session, box_el: El, k: &Kit) -> El {
     let covered = col().key("composer-dock").w_full().max_w(look::COLUMN).items_center().children(crate::over::lead::crew_line(s, &x.id, k)).child(box_el).on_layout(|s: &mut App, r: [f32; 4]| s.cover.set_composer(r));
-    crate::shell::narrow::foot_of(col()).items_center().px(agenthail_ui::form::gutter(space::S24)).pb(COMPOSER_BELOW + agenthail_ui::form::foot()).mt(-COMPOSER_OVER).child(covered)
+    crate::shell::narrow::foot_of(col()).items_center().px(agenthail_ui::form::gutter(space::S24)).pb(COMPOSER_BELOW + agenthail_ui::form::foot()).mt(-s.cover.composer.map_or(COMPOSER_OVER, |r| r[3])).child(covered)
 }
 
 fn placeholder(s: &App, x: &Session) -> String {
@@ -251,12 +246,13 @@ pub(crate) fn changes_panel(s: &App, id: &str, k: &Kit) -> El {
             .child(text("Edits the agent makes show here as diffs, newest first.").font(k.text(META)).color(ink3()).wrap().max_w(260.0))
             .children(note.map(|n| text(n).font(k.text(META)).color(you()).wrap().max_w(260.0).key("changes-checkout-note")));
     }
-    let look = rune_kit::diff::DiffLook::from_kit(k).border(rune::Color::TRANSPARENT).header(agenthail_ui::theme::ground()).hover(agenthail_ui::theme::hover());
+    let (solid, look) = crate::look::diff(k, crate::look::Surface::Pane);
+    let look = look.border(rune::Color::TRANSPARENT).header(agenthail_ui::theme::ground()).hover(agenthail_ui::theme::hover());
     let diff = rune_kit::diff::DiffView::new(|s: &App| &s.diff, |s: &mut App| &mut s.diff).key("diff").look(look).file_header({
         let k = k.clone();
         move |s: &App, f, collapsed| file_row(s, f, collapsed, &k)
     });
-    col().key("changes-panel").w_full().grow(1.0).min_h(0.0).px(super::panel::INSET - space::S8).pb(space::S8).child(diff.build(s, k))
+    col().key("changes-panel").w_full().grow(1.0).min_h(0.0).px(super::panel::INSET - space::S8).pb(space::S8).child(diff.build(s, &solid))
 }
 
 fn file_row(s: &App, f: usize, collapsed: bool, k: &Kit) -> El {
@@ -346,7 +342,7 @@ fn waiting_content(s: &App, x: &Session, k: &Kit) -> (Option<El>, Option<(El, bo
 
 fn question_line(s: &App, x: &Session, k: &Kit) -> El {
     let words = match super::waiting::questions(&open_requests(s, x)) {
-        0 => match x.attention.as_ref().map(|a| a.reason.trim()).filter(|r| !r.is_empty()) {
+        0 => match super::waiting::waiting_reason(x) {
             Some(reason) => format!("Waiting on you · {reason}"),
             None => "Waiting on you".to_string(),
         },

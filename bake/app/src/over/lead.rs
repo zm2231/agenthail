@@ -40,7 +40,7 @@ pub fn crew_line(s: &App, id: &str, k: &Kit) -> Option<El> {
     let (label, names, moving) = match x.display.label.strip_prefix("Waiting on").map(str::trim) {
         Some("you") => return None,
         Some(who) => ("Waiting on", who.split(", ").filter(|w| !w.is_empty()).map(|w| named(s, &crew, w)).collect::<Vec<_>>(), false),
-        None => ("Crew at work:", crew.iter().filter(|c| live(c, &s.ov.needs)).map(|c| (s.ov.d.title(c), Some(c.id.clone()))).collect(), true),
+        None => ("Crew at work:", crew.iter().filter(|c| live(c, &s.ov.needs)).map(|c| Named { words: s.ov.d.title(c), session: Some(c.id.clone()), name: true }).collect(), true),
     };
     if names.is_empty() {
         return None;
@@ -59,28 +59,52 @@ pub fn crew_line(s: &App, id: &str, k: &Kit) -> Option<El> {
         .items_center()
         .children(moving.then(|| crate::marks::glyph(crate::marks::Mark::Working, k)))
         .child(text(label).font(k.text(META)).color(theme::ink3()))
-        .children(names.into_iter().take(NAMES_SHOWN).enumerate().map(|(i, (name, session))| crew_name(name, session, i + 1 < shown, k)))
+        .children(names.into_iter().take(NAMES_SHOWN).enumerate().map(|(i, n)| crew_name(n, i + 1 < shown, k)))
         .children((more > 0).then(|| text(format!("and {more} more")).font(k.text(META)).color(theme::ink3())));
     Some(line)
 }
 
-fn named(s: &App, crew: &[&Session], who: &str) -> (String, Option<String>) {
+struct Named {
+    words: String,
+    session: Option<String>,
+    name: bool,
+}
+
+const UNNAMED: [&str; 3] = ["a session", "the session it waits on", "the session that started it"];
+
+fn named(s: &App, crew: &[&Session], who: &str) -> Named {
     let bare = who.trim_start_matches('@');
     let same = |c: &Session| s.ov.d.title(c).trim_start_matches('@') == bare || c.alias.as_deref().is_some_and(|a| a.trim_start_matches('@') == bare);
     let mut found = crew.iter().filter(|c| same(c));
-    let only = match (found.next(), found.next()) {
+    let session = match (found.next(), found.next()) {
         (Some(c), None) => Some(c.id.clone()),
         _ => None,
     };
-    (who.to_string(), only)
+    if session.is_some() || who.starts_with('@') {
+        return Named { words: who.to_string(), session, name: true };
+    }
+    Named { words: unnamed(who), session: None, name: false }
 }
 
-fn crew_name(name: String, session: Option<String>, comma: bool, k: &Kit) -> El {
+fn unnamed(who: &str) -> String {
+    UNNAMED.iter().find_map(|p| who.strip_prefix(p).map(|rest| format!("another chat{rest}"))).unwrap_or_else(|| who.to_string())
+}
+
+pub fn waiting_words(label: &str) -> String {
+    match label.strip_prefix("Waiting on ") {
+        Some(who) => format!("Waiting on {}", who.split(", ").map(unnamed).collect::<Vec<_>>().join(", ")),
+        None => label.to_string(),
+    }
+}
+
+fn crew_name(n: Named, comma: bool, k: &Kit) -> El {
+    let Named { words: name, session, name: is_name } = n;
+    let (style, ink) = if is_name { (NAME, crate::ui::peers::ink(&name)) } else { (META, theme::ink2()) };
     let shown = row()
         .shrink()
         .min_w(0.0)
         .items_center()
-        .child(text(name.clone()).font(k.text(NAME)).color(crate::ui::peers::ink(&name)).truncate().shrink().min_w(0.0))
+        .child(text(name.clone()).font(k.text(style)).color(ink).truncate().shrink().min_w(0.0))
         .children(comma.then(|| text(",").font(k.text(META)).color(theme::ink3())));
     let Some(id) = session else { return shown };
     shown

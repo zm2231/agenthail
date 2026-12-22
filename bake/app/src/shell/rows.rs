@@ -91,7 +91,7 @@ fn second(s: &App, x: &Session, mark: Option<Mark>) -> Option<Second> {
             let asks = need.map(|n| crate::over::preview(&n.title)).filter(|t| !t.is_empty()).unwrap_or(said);
             Some(Second::Asks(asks)).filter(|_| x.waits_on_person())
         }
-        Mark::OnAgent => Some(Second::OnAgent(said)),
+        Mark::OnAgent => Some(Second::OnAgent(crate::over::lead::waiting_words(&said))),
         Mark::Failed => Some(Second::Error(if said.is_empty() { x.display.kind.clone() } else { said })),
         Mark::Working | Mark::Queued => None,
     }
@@ -135,7 +135,7 @@ pub fn chat_row(s: &App, x: &Session, depth: u8, lead: bool, selected: Option<&s
         computer: None,
         marks: Marks::of(x),
         selected: selected == Some(x.id.as_str()),
-        gist: s.ov.d.gist(x),
+        gist: crate::over::lead::waiting_words(&s.ov.d.gist(x)),
         trailing: None,
         menu: true,
     }

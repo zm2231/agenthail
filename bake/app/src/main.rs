@@ -2,6 +2,8 @@ mod history;
 mod device;
 #[cfg(target_vendor = "apple")]
 mod edges;
+#[cfg(target_vendor = "apple")]
+mod cookie_store;
 #[cfg(target_os = "macos")]
 mod hold;
 mod hotkey;
@@ -1508,6 +1510,7 @@ fn follow_rekeys(s: &mut App, learned: impl IntoIterator<Item = (String, String)
         }
         ui::attach::rekey(s, &old, &new);
         ui::complete::rekey(s, &old, &new);
+        ui::session_menu::rekey(s, &old, &new);
         ui::window::rekeyed(s, &old, &new);
         move_key(&mut s.status_line, &old, &new);
         move_key(&mut s.status_until, &old, &new);
@@ -1843,6 +1846,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
         }
         Some(_) => {}
     }
+    ui::tabs::reveal(s, tx);
     voice::share(s.built_at, &s.ov.d, &s.ov.needs);
     if s.ov.live.follow_tail(voice::watched()) {
         fetch_tails(s);

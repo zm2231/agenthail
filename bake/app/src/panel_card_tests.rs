@@ -232,3 +232,71 @@ fn a_drag_that_ends_without_a_release_lets_go_of_the_panel() {
     settle(&mut rt);
     assert!(!rt.state.ov.chosen.inspector.held(), "switching away mid-drag lets go, so the window fits the panel again");
 }
+
+fn panel_texts(rt: &Runtime<App>) -> Vec<String> {
+    rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("/panel-ext-body/")).filter_map(|e| e.text).collect()
+}
+
+fn slow_note_shows(rt: &Runtime<App>) -> bool {
+    panel_texts(rt).iter().any(|t| t.starts_with("Still loading. If it doesn't open, check that ") && t.ends_with("is serving it, then Reload.")) && rt.find("panel-ext-reload").is_some()
+}
+
+#[test]
+fn a_panel_app_that_stalls_after_it_starts_offers_reload_for_itself_alone() {
+    if !isolated("panel_card::a_panel_app_that_stalls_after_it_starts_offers_reload_for_itself_alone") {
+        return;
+    }
+    use crate::web::tests::{current_finishes, current_stalls, current_starts, instant_pages, opened_current};
+    let dir = Dir::new("panel-ext-slow");
+    let mut rt = super::panel_tabs::with_views_at(&dir, (1440.0, 900.0), 1.0);
+    rt.update(|s, _| {
+        instant_pages(&mut s.panel_web);
+        instant_pages(&mut s.ov.ext.web);
+        s.hosts.connected(super::panel_tabs::apps_daemon());
+        crate::ui::panel::pin_extension(s, "local/notes/page");
+    });
+    with_an_edit(&mut rt, "a");
+    for _ in 0..200 {
+        if rt.find("panel-tab-ext:local/notes/page").is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        rt.frame(DT);
+    }
+    pick(&mut rt, "ext:local/notes/page");
+    for _ in 0..200 {
+        if opened_current(&rt.state.panel_web) {
+            break;
+        }
+        rt.frame(DT);
+    }
+    assert!(opened_current(&rt.state.panel_web), "the panel's page opens");
+
+    rt.update(|s, _| current_starts(&s.panel_web, None));
+    settle(&mut rt);
+    assert!(!slow_note_shows(&rt), "a load that has just started shows only the spinner");
+    rt.update(|s, _| current_stalls(&mut s.panel_web));
+    settle(&mut rt);
+    assert!(slow_note_shows(&rt), "a first load that stalls after it started offers Reload: {:?}", panel_texts(&rt));
+    assert!(!matches!(rt.state.panel_web.phase(), crate::web::Phase::Failed(_)), "a page that has started isn't failed");
+
+    rt.update(|s, _| current_finishes(&s.panel_web));
+    settle(&mut rt);
+    assert!(!slow_note_shows(&rt), "the note goes once the page finishes");
+    rt.update(|s, _| current_starts(&s.panel_web, Some("https://example.com/docs")));
+    settle(&mut rt);
+    rt.update(|s, _| current_starts(&s.panel_web, None));
+    settle(&mut rt);
+    rt.update(|s, _| current_stalls(&mut s.panel_web));
+    settle(&mut rt);
+    assert!(slow_note_shows(&rt), "coming back from an outside link and stalling offers Reload too: {:?}", panel_texts(&rt));
+
+    let screen = rt.state.ov.ext.web.phase();
+    let reload = rect(&rt, "panel-ext-reload");
+    rt.pointer_move(reload[0] + reload[2] / 2.0, reload[1] + reload[3] / 2.0);
+    rt.pointer_down(reload[0] + reload[2] / 2.0, reload[1] + reload[3] / 2.0);
+    rt.pointer_up(reload[0] + reload[2] / 2.0, reload[1] + reload[3] / 2.0);
+    rt.frame(DT);
+    assert!(!opened_current(&rt.state.panel_web), "Reload opens the panel's page afresh");
+    assert_eq!(rt.state.ov.ext.web.phase(), screen, "the full page's own instance is untouched");
+}

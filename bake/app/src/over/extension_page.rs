@@ -28,9 +28,13 @@ fn closed(title: &str, detail: String, session: Option<String>, k: &Kit) -> El {
         .child(actions)
 }
 
+fn slow_words(host: &str) -> String {
+    format!("Still loading. If it doesn't open, check that {host} is serving it, then Reload.")
+}
+
 fn phase_note(web: &Web, host: &str, k: &Kit) -> Option<El> {
     let label = match web.phase() {
-        _ if web.slow() => format!("Still loading. If it doesn't open, check that {host} is serving it, then Reload."),
+        _ if web.slow() => slow_words(host),
         Phase::SigningIn => "Signing in…".into(),
         Phase::Loading => "Loading…".into(),
         _ => return None,
@@ -91,6 +95,17 @@ pub fn panel_page(s: &App, id: &str, k: &Kit) -> El {
             .child(Button::new("Reload").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(|s: &mut App| s.panel_web.reload()).build(k).key("panel-ext-retry")),
         (Some(_), _, Some(_)) if crate::over::pages_covered(s) => el().w_full().h_full(),
         (Some(_), _, Some(slot)) => el().key("panel-ext-page").w_full().h_full().radius(10.0).native_view(slot),
+        (Some(_), _, _) if web.slow() => col()
+            .key("panel-ext-slow")
+            .w_full()
+            .h_full()
+            .items_center()
+            .justify_center()
+            .gap(8.0)
+            .padding(24.0)
+            .child(Spinner::new().size(k.text_size(14.0)).build(k))
+            .child(text(slow_words(&entry.host_name)).font(k.text(META)).color(theme::ink2()).wrap().max_w(260.0))
+            .child(Button::new("Reload").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(|s: &mut App| s.panel_web.reload()).build(k).key("panel-ext-reload")),
         (Some(_), _, _) => col().w_full().h_full().items_center().justify_center().child(Spinner::new().size(k.text_size(14.0)).build(k)),
         (None, _, _) => closed(&entry.label, entry.closed_reason(), entry.approval_session.clone(), k),
     };

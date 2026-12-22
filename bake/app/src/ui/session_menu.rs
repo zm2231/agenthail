@@ -369,6 +369,23 @@ pub fn run(s: &mut App, id: &str, act: Act) {
     }
 }
 
+pub fn close(s: &mut App) {
+    s.menus.open = None;
+    s.menus.chip = None;
+    s.menus.confirm = None;
+}
+
+pub(crate) fn rekey(s: &mut App, old: &str, new: &str) {
+    let m = &mut s.menus;
+    let ids = m.open.iter_mut().map(|o| &mut o.session).chain(m.chip.iter_mut().map(|(id, _)| id)).chain(m.confirm.iter_mut().map(|c| &mut c.session)).chain(m.renaming.iter_mut());
+    for id in ids.filter(|id| *id == old) {
+        *id = new.to_string();
+    }
+    crate::move_key(&mut m.settings, old, new);
+    crate::move_key(&mut m.models, old, new);
+    crate::move_key(&mut m.models_error, old, new);
+}
+
 pub fn changing(s: &App, id: &str) -> bool {
     let now = feed::composer::current(&s.rekeyed, id);
     s.menus.busy.iter().any(|(k, what)| *what == "menu" && feed::composer::current(&s.rekeyed, k) == now)

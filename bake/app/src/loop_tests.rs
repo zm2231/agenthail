@@ -80,10 +80,20 @@ mod panel_decisions;
 mod panel_card;
 #[path = "glass_keys_tests.rs"]
 mod glass_keys;
+#[path = "project_page_tests.rs"]
+mod project_page;
+#[path = "chat_target_tests.rs"]
+mod chat_target;
+#[path = "tab_overflow_tests.rs"]
+mod tab_overflow;
 #[path = "small_screen_tests.rs"]
 mod small_screen;
 #[path = "polish_tests.rs"]
 mod polish;
+#[path = "composer_fit_tests.rs"]
+mod composer_fit;
+#[path = "diff_colours_tests.rs"]
+mod diff_colours;
 #[path = "steer_now_tests.rs"]
 mod steer_now;
 #[path = "session_rows_tests.rs"]

@@ -69,7 +69,7 @@ pub fn lead_block(s: &App, p: &Project, archived: bool, k: &Kit) -> El {
         Lead::Live(id) => {
             let x = s.ov.d.session(id);
             let st = x.map_or(Standing::Idle, |x| feed::derive::overview::standing(x, &s.ov.needs, s.ov.d.now));
-            let gist = x.map(|x| s.ov.d.gist(x)).unwrap_or_default();
+            let gist = x.map(|x| crate::over::lead::waiting_words(&s.ov.d.gist(x))).unwrap_or_default();
             let head = row().w_full().gap(space::S8).items_center().child(parts::words(p.lead_name.clone(), BODY_STRONG, theme::ink(), k).truncate().shrink().min_w(0.0)).child(parts::pill("Lead", k)).child(crate::over::ui::spacer()).child(glyph(st, k));
             let chat = id.to_string();
             let open = crate::ui::quiet_button(Button::new("Open chat"), k).control_size(ControlSize::Small).on_press(move |s: &mut App| go(s, Route::session(chat.clone()))).build(k).key("lead-open").w_full();
@@ -92,9 +92,11 @@ fn agent_row(s: &App, x: &feed::catalog::Session, st: Standing, k: &Kit) -> El {
     let id = x.id.clone();
     let asks = !s.ov.d.asks(&x.id).iter().all(|a| a.answer.is_some()) || feed::derive::sessions::listed_need(x, &s.ov.needs);
     let end = feed::derive::turn_end::turn_end(x, asks);
+    let on_others = end.label.starts_with("Waiting on ") && !end.label.starts_with("Waiting on you");
+    let said = crate::over::lead::waiting_words(&end.label);
     let second = match st {
-        Standing::WaitingOnYou => Some(parts::words(end.label.clone(), META, theme::you(), k)),
-        Standing::WaitingOnOthers => Some(parts::words(end.label.clone(), META, theme::ink3(), k)),
+        Standing::WaitingOnYou if !on_others => Some(parts::words(said, META, theme::you(), k)),
+        Standing::WaitingOnYou | Standing::WaitingOnOthers => Some(parts::words(said, META, theme::ink3(), k)),
         _ => None,
     };
     row()

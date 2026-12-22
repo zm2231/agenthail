@@ -4,10 +4,10 @@ use agenthail_ui::nav::{Event, Link, Nav, ProjectView, Route, State as Tab, TabI
 use agenthail_ui::rows::Part;
 use agenthail_ui::theme::{META, ink, ink2};
 use feed::derive::needs::Target;
-use rune::{El, Tx, row, text};
-use rune_kit::shell::{TabItem, TabItemStatus, TabOrientation, TabStrip};
 use agenthail_ui::menu::{Menu, MenuItem};
-use rune_kit::Kit;
+use rune::{Color, El, Tx, el, row, text};
+use rune_kit::shell::{TabItem, TabItemStatus, TabOrientation, TabOverflow, TabStrip};
+use rune_kit::{Kit, MenuEntry};
 use rune_theme_opencode::icons;
 use serde_json::{Value, json};
 
@@ -16,10 +16,20 @@ use crate::App;
 
 pub const REOPEN_SECS: f64 = 6.0;
 const SCHEME: &str = "agenthail";
+const STRIP: &str = "session-tabs";
+const LIST: &str = "tab-list";
+const TAB_MIN: f32 = 96.0;
+const TAB_MAX: f32 = 224.0;
+const TAB_GAP: f32 = 6.0;
+const TAB_RADIUS: f32 = 6.0;
+const LIST_WIDTH: f32 = 40.0;
 
 #[derive(Default)]
 pub struct State {
-    pub capacity: Option<usize>,
+    pub width: Option<f32>,
+    pub listing: bool,
+    pub list_sub: bool,
+    shown_at: Option<(TabId, u32, usize)>,
     used: Vec<TabId>,
     pub closed: Option<(Route, String, f64)>,
     closed_titles: Vec<(Route, String)>,
@@ -63,21 +73,8 @@ pub fn rekeyed(s: &mut App, from: &str, to: &str) {
     }
 }
 
-pub fn opened(s: &mut App) {
-    fit(s);
-}
-
 fn needs_you(s: &App, id: &str) -> bool {
     s.ov.needs.iter().any(|n| n.target == Target::Session(id.to_string()))
-}
-
-fn holds(s: &App, tab: &Tab) -> bool {
-    match shown_route(tab) {
-        Some(Route::NewSession { .. }) => s.new_session.as_ref().is_some_and(|x| !x.untouched()),
-        Some(Route::Session { id }) => !s.drafts.get(id).trim().is_empty() || needs_you(s, id) || crate::session(s, id).is_some_and(|x| x.pinned()),
-        Some(_) => false,
-        None => true,
-    }
 }
 
 fn shown_route(tab: &Tab) -> Option<&Route> {
@@ -92,32 +89,6 @@ fn saved_route(tab: &Tab) -> Route {
         Tab::Showing { route, .. } | Tab::Gone { route, .. } => route.clone(),
         Tab::Resolving { want, .. } => want.route(),
     }
-}
-
-fn fit(s: &mut App) {
-    let Some(capacity) = s.tabs.capacity.filter(|_| strip_on(s)) else { return };
-    let mut shut: Vec<(Route, String)> = Vec::new();
-    while s.nav.tabs().len() > capacity.max(1) {
-        let ids = s.nav.ids().to_vec();
-        let active = ids[s.nav.active()];
-        let previous = s.tabs.used.iter().rev().find(|u| **u != active).copied();
-        let unused = ids.iter().copied().filter(|id| !s.tabs.used.contains(id));
-        let order: Vec<TabId> = unused.chain(s.tabs.used.iter().copied().filter(|u| ids.contains(u))).collect();
-        let Some(oldest) = order.into_iter().find(|id| *id != active && Some(*id) != previous && s.nav.index_of(*id).is_some_and(|i| !holds(s, &s.nav.tabs()[i]))) else { break };
-        let Some(i) = s.nav.index_of(oldest) else { break };
-        let route = saved_route(&s.nav.tabs()[i]);
-        shut.push((route.clone(), route_title(s, &route)));
-        crate::over::nav::send(s, Event::CloseTab(i));
-    }
-    if shut.is_empty() {
-        return;
-    }
-    shut.reverse();
-    if s.tabs.closed.is_some() {
-        shut.extend(s.tabs.closed_titles.drain(..));
-    }
-    s.tabs.closed_titles = shut;
-    note_closed(s, s.clock + REOPEN_SECS);
 }
 
 fn note_closed(s: &mut App, until: f64) {
@@ -138,10 +109,27 @@ fn closed_words(titles: &[String]) -> String {
 }
 
 fn measured(s: &mut App, width: f32) {
-    let capacity = Some(feed::tabs::capacity(width));
-    if s.tabs.capacity != capacity {
-        s.tabs.capacity = capacity;
-        fit(s);
+    if s.tabs.width.is_none_or(|w| (w - width).abs() > 0.5) {
+        s.tabs.width = Some(width);
+    }
+}
+
+fn overflows(s: &App, k: &Kit) -> bool {
+    let n = s.nav.tabs().len() as f32;
+    s.tabs.width.is_some_and(|w| n * k.text_size(TAB_MIN).max(TAB_MIN) + (n - 1.0) * TAB_GAP > w)
+}
+
+pub fn reveal(s: &mut App, tx: &mut Tx) {
+    if !shown(s) {
+        s.tabs.shown_at = None;
+        return;
+    }
+    let Some(width) = s.tabs.width else { return };
+    let id = s.nav.ids()[s.nav.active()];
+    let at = (id, width.round() as u32, s.nav.tabs().len());
+    if s.tabs.shown_at != Some(at) {
+        s.tabs.shown_at = Some(at);
+        tx.scroll_into_view_in(format!("{STRIP}-scroll"), format!("t-{}", key(id)));
     }
 }
 
@@ -196,6 +184,7 @@ struct Shown {
     look: Look,
     status: u8,
     marked: bool,
+    active: bool,
 }
 
 #[derive(Hash)]
@@ -207,6 +196,7 @@ enum Look {
 
 fn look(s: &App, tab: &Tab) -> Look {
     match shown_route(tab) {
+        Some(route) if route.page().is_some() => Look::Icon(3),
         Some(Route::Session { id }) => Look::Kind(crate::session(s, id).map(|x| x.surface.clone()).unwrap_or_default()),
         Some(Route::Project { key, .. }) => Look::Avatar(project_name(s, key)),
         Some(Route::NewSession { .. }) => Look::Icon(1),
@@ -242,16 +232,24 @@ pub fn strip_part<'a>(s: &'a App, k: &'a Kit) -> Option<Part<'a>> {
         return None;
     }
     let closed = s.tabs.closed.as_ref().map(|(_, t, _)| t.clone());
+    let active_id = s.nav.ids()[s.nav.active()];
     let tabs: Vec<Shown> = s
         .nav
         .tabs()
         .iter()
         .zip(s.nav.ids())
-        .map(|(tab, id)| Shown { id: *id, title: tab_title(s, tab), look: look(s, tab), status: status(s, tab), marked: s.tabs.menu.as_ref().is_some_and(|(m, _)| m == id) })
+        .map(|(tab, id)| Shown { id: *id, title: tab_title(s, tab), look: look(s, tab), status: status(s, tab), marked: s.tabs.menu.as_ref().is_some_and(|(m, _)| m == id), active: *id == active_id })
         .collect();
-    let active = key(s.nav.ids()[s.nav.active()]);
-    let v = agenthail_ui::rows::hash(&(&tabs, &active, &closed));
+    let active = key(active_id);
+    let overflowing = overflows(s, k);
+    let width = s.tabs.width.map(f32::to_bits);
+    let v = agenthail_ui::rows::hash(&(&tabs, &active, &closed, overflowing, width, s.tabs.listing));
     Some(Part::row("tab-strip", v, move || {
+        let (pressed, hover) = (k.c.pressed, k.c.hover);
+        let mut plain = k.clone();
+        plain.c.pressed = Color::TRANSPARENT;
+        plain.c.hover = Color::TRANSPARENT;
+        let count = tabs.len();
         let items = tabs.into_iter().map(|t| {
             let status = match t.status {
                 2 => Some(TabItemStatus::Attention),
@@ -263,18 +261,20 @@ pub fn strip_part<'a>(s: &'a App, k: &'a Kit) -> Option<Part<'a>> {
             let item = match &t.look {
                 Look::Kind(surface) => item.avatar(crate::marks::kind(surface, k)),
                 Look::Avatar(name) => item.avatar(crate::over::ui::avatar(name, k)),
-                Look::Icon(1) => item.icon(&agenthail_ui::icons::PENCIL),
-                Look::Icon(2) => item.icon(&agenthail_ui::icons::MESSAGE),
-                Look::Icon(3) => item.icon(&icons::EXTENSIONS),
-                Look::Icon(4) => item.icon(&icons::CHECKLIST),
-                Look::Icon(_) => item.icon(&agenthail_ui::icons::HOME),
+                Look::Icon(n) => item.icon(look_icon(*n)),
             };
-            item.status(status).marked(t.marked).decorate(move |el, _| el.on_secondary_press(move |s: &mut App, at, _: &mut Tx| s.tabs.menu = Some((id, at))))
+            let wash = if t.active { pressed } else if t.marked { hover } else { Color::TRANSPARENT };
+            item.status(status).marked(t.marked).decorate(move |el, _| el.radius(TAB_RADIUS).fill(wash).hover(if wash == Color::TRANSPARENT { hover } else { wash }).on_secondary_press(move |s: &mut App, at, _: &mut Tx| s.tabs.menu = Some((id, at))))
         });
-        let strip = TabStrip::<App>::new("session-tabs", TabOrientation::Horizontal)
+        let mut strip = TabStrip::<App>::new(STRIP, TabOrientation::Horizontal)
             .tabs(items)
             .active(Some(active.as_str()))
             .label("Tabs")
+            .viewport_width(width.map(f32::from_bits))
+            .overflow(TabOverflow::ShrinkThenScroll { min_width: TAB_MIN, max_width: TAB_MAX, pinned_width: 36.0, fade_width: 24.0 })
+            .gap(TAB_GAP)
+            .overflow_chevrons(false)
+            .fill(Color::TRANSPARENT)
             .busy_indicator(|k| crate::marks::glyph(crate::marks::Mark::Working, k))
             .on_select(|s: &mut App, key, _| {
                 if let Some(id) = id_of(key) {
@@ -285,17 +285,46 @@ pub fn strip_part<'a>(s: &'a App, k: &'a Kit) -> Option<Part<'a>> {
                 if let Some(id) = id_of(key) {
                     close(s, id);
                 }
-            })
-            .build(k)
-            .grow(1.0)
-            .min_w(0.0)
-            .on_layout(|s: &mut App, r: [f32; 4]| measured(s, r[2]));
+            });
+        if overflowing {
+            strip = strip.trailing_action(list_button(count, k)).trailing_width(k.text_size(LIST_WIDTH));
+        }
+        let strip = strip.build(&plain).grow(1.0).min_w(0.0).on_layout(|s: &mut App, r: [f32; 4]| measured(s, r[2]));
         let mut bar = row().w_full().items_center().gap(BAR_GAP).child(strip);
         if let Some(n) = notice(s, k) {
             bar = bar.child(n);
         }
         bar
     }))
+}
+
+fn look_icon(n: u8) -> &'static rune::Icon {
+    match n {
+        1 => &agenthail_ui::icons::PENCIL,
+        2 => &agenthail_ui::icons::MESSAGE,
+        3 => &icons::EXTENSIONS,
+        4 => &icons::CHECKLIST,
+        _ => &agenthail_ui::icons::HOME,
+    }
+}
+
+fn list_button(count: usize, k: &Kit) -> El {
+    let button = row()
+        .key("tab-list-button")
+        .h(k.text_size(24.0))
+        .min_w(k.text_size(28.0))
+        .px(6.0)
+        .gap(2.0)
+        .center()
+        .radius(TAB_RADIUS)
+        .role("button")
+        .label(format!("All {count} tabs"))
+        .focusable(true)
+        .hover(k.c.hover)
+        .on_press(|s: &mut App| s.tabs.listing = !s.tabs.listing)
+        .child(text(count.to_string()).font(k.text(META)).color(ink2()))
+        .child(rune::icon(&agenthail_ui::icons::CHEVRON_DOWN, k.text_size(10.0)).color(ink2()));
+    rune_kit::Menu::new(LIST).trigger(button).build_trigger(k)
 }
 
 const BAR_GAP: f32 = 8.0;
@@ -311,11 +340,7 @@ pub fn notice_room(s: &App, k: &Kit) -> f32 {
 fn notice(s: &App, k: &Kit) -> Option<El> {
     let (_, names, _) = s.tabs.closed.as_ref()?;
     let keeps = 2.0 * NOTICE_PAD + NOTICE_GAP + rune::text::advance("Reopen", k.text(META));
-    let why = if s.tabs.closed_titles.len() > 1 {
-        format!("Closed {names}. Agenthail closed the least recently used tabs to make room")
-    } else {
-        format!("Closed {names}. Agenthail closed the least recently used tab to make room")
-    };
+    let why = format!("Reopen {names}");
     Some(
         row()
             .key("tab-reopen")
@@ -340,20 +365,41 @@ pub fn activate(s: &mut App, id: TabId) {
 }
 
 pub fn close(s: &mut App, id: TabId) {
-    let Some(i) = s.nav.index_of(id) else { return };
-    let form = matches!(shown_route(&s.nav.tabs()[i]), Some(Route::NewSession { .. }));
+    if let Some(shut) = shut(s, id) {
+        offer_back(s, vec![shut]);
+    }
+}
+
+fn shut(s: &mut App, id: TabId) -> Option<(Route, String)> {
+    let i = s.nav.index_of(id)?;
+    let route = saved_route(&s.nav.tabs()[i]);
+    let title = route_title(s, &route);
+    let form = matches!(route, Route::NewSession { .. });
+    let alone = s.nav.tabs().len() == 1;
     crate::over::nav::send(s, Event::CloseTab(i));
     if form {
         super::new_session::left(s);
     }
+    (!form && !(alone && route == Route::Home)).then_some((route, title))
+}
+
+fn offer_back(s: &mut App, mut shut: Vec<(Route, String)>) {
+    if shut.is_empty() {
+        return;
+    }
+    shut.reverse();
+    if s.tabs.closed.is_some() {
+        shut.append(&mut s.tabs.closed_titles);
+    }
+    s.tabs.closed_titles = shut;
+    note_closed(s, s.clock + REOPEN_SECS);
 }
 
 pub fn close_others(s: &mut App, id: TabId) {
     let others: Vec<TabId> = s.nav.ids().iter().copied().filter(|x| *x != id).collect();
     activate(s, id);
-    for other in others {
-        close(s, other);
-    }
+    let shut: Vec<(Route, String)> = others.into_iter().filter_map(|other| shut(s, other)).collect();
+    offer_back(s, shut);
 }
 
 pub fn step(s: &mut App, offset: isize) {
@@ -377,7 +423,7 @@ pub fn reopen(s: &mut App) {
 
 pub fn to_window(s: &mut App, id: TabId) {
     let Some(Route::Session { id: session }) = s.nav.index_of(id).and_then(|i| shown_route(&s.nav.tabs()[i]).cloned()) else { return };
-    close(s, id);
+    let _ = shut(s, id);
     window::show(s, &session);
 }
 
@@ -400,6 +446,9 @@ pub fn expire(s: &mut App) -> bool {
 }
 
 pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
+    if s.tabs.listing && shown(s) && in_main(s) {
+        list(s, layer, k);
+    }
     let Some((id, at)) = s.tabs.menu.clone().filter(|_| in_main(s)) else { return };
     let Some(i) = s.nav.index_of(id) else { return };
     let many = s.nav.tabs().len() > 1;
@@ -423,6 +472,59 @@ pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
             close_others(s, id);
         }));
     menu.build(k, layer);
+}
+
+fn tab_lead(s: &App, tab: &Tab, k: &Kit) -> El {
+    let side = k.text_size(16.0);
+    let mark = match look(s, tab) {
+        Look::Kind(surface) => crate::marks::kind(&surface, k),
+        Look::Avatar(name) => crate::over::ui::avatar(&name, k),
+        Look::Icon(n) => rune::icon(look_icon(n), k.text_size(14.0)).color(ink2()),
+    };
+    let dot = match status(s, tab) {
+        2 => Some(agenthail_ui::theme::you()),
+        1 => Some(agenthail_ui::theme::working()),
+        _ => None,
+    };
+    let d = k.text_size(6.0);
+    row().size(side, side).center().child(mark).children(dot.map(|c| el().absolute(side - d / 2.0, -d / 2.0).size(d, d).radius(d / 2.0).fill(c)))
+}
+
+fn tab_words(s: &App, tab: &Tab, active: bool) -> String {
+    let state = match status(s, tab) {
+        2 => ", needs you",
+        1 => ", working",
+        _ => "",
+    };
+    format!("{}{state}{}", tab_title(s, tab), if active { ", current tab" } else { "" })
+}
+
+fn list(s: &App, layer: &mut Vec<El>, k: &Kit) {
+    let active = s.nav.active();
+    let mut menu = rune_kit::Menu::new(LIST).open(true).min_width(260.0).max_width(420.0).placement(rune_kit::Placement::BottomEnd).on_close(|s: &mut App| s.tabs.listing = false);
+    let mut closing = Vec::new();
+    for (i, (tab, id)) in s.nav.tabs().iter().zip(s.nav.ids()).enumerate() {
+        let id = *id;
+        let title = tab_title(s, tab);
+        menu = menu.item(
+            rune_kit::MenuItem::new(title.clone())
+                .key(format!("tab-list-{id}"))
+                .lead(tab_lead(s, tab, k))
+                .a11y_label(tab_words(s, tab, i == active))
+                .selected(i == active)
+                .on_select(move |s: &mut App| {
+                    s.tabs.listing = false;
+                    activate(s, id);
+                }),
+        );
+        closing.push(MenuEntry::item(rune_kit::MenuItem::new(title.clone()).key(format!("tab-list-close-{id}")).a11y_label(format!("Close {title}")).on_select(move |s: &mut App| {
+            s.tabs.listing = false;
+            close(s, id);
+        })));
+    }
+    let sub = s.tabs.list_sub;
+    menu = menu.separator().item(rune_kit::MenuItem::new("Close a Tab").key("tab-list-close").submenu(closing, sub).on_submenu(|s: &mut App, on| s.tabs.list_sub = on));
+    menu.build_overlay(k, layer);
 }
 
 fn route_json(s: &App, route: &Route) -> Value {

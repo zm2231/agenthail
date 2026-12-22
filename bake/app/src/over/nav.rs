@@ -1,4 +1,4 @@
-use agenthail_ui::nav::{Effect, Event, Facts, GoneWhy, Panel, ProjectFacts, ProjectView, Route, SlotId, State, Want, step};
+use agenthail_ui::nav::{Effect, Event, Facts, GoneWhy, Panel, ProjectFacts, Route, SlotId, State, Want, step};
 use rune::{El, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, KitCx};
 
@@ -96,7 +96,6 @@ pub fn send(s: &mut App, ev: Event) {
         Event::OpenBehind(route) => Event::OpenBehind(current(s, route)),
         ev => ev,
     };
-    let opened = matches!(ev, Event::NewTab(_) | Event::OpenBehind(_));
     let went = matches!(ev, Event::Go(_) | Event::ProjectRow(_));
     let facts = facts(s);
     for fx in step(&mut s.nav, &facts, ev) {
@@ -106,9 +105,6 @@ pub fn send(s: &mut App, ev: Event) {
         crate::shell::narrow::picked(s);
     }
     crate::ui::tabs::seen(s);
-    if opened {
-        crate::ui::tabs::opened(s);
-    }
 }
 
 pub fn restored(s: &mut App) {
@@ -150,6 +146,7 @@ fn run(s: &mut App, fx: Effect) {
 fn left_overlays(s: &mut App) {
     super::close_palette(s);
     s.ov.inbox.menu = None;
+    crate::ui::session_menu::close(s);
     if s.windows.current() == window::MAIN {
         s.ov.notice = None;
     }
@@ -175,22 +172,21 @@ fn leave(s: &mut App, route: &Route) {
 
 fn arrive(s: &mut App, route: &Route) {
     match route {
-        Route::Project { key, view } => {
+        Route::Project { key, .. } => {
             crate::fetch_ledger(s, key);
             if let Some(lead) = super::lead_of(s, key) {
                 let lead = feed::composer::current(&s.rekeyed, &lead).to_string();
                 crate::load_pane(s, &lead);
                 crate::fetch_requests(s, &lead);
             }
-            if matches!(view, ProjectView::Page(_)) {
-                super::extensions::arrived(s);
-            }
         }
         Route::Session { id } => crate::select(s, id),
         Route::Work { key } => super::worksearch::reread(s, key),
-        Route::Apps | Route::Page { .. } => super::extensions::arrived(s),
         Route::NewSession { .. } => crate::ui::new_session::arrived(s),
-        Route::Home | Route::Sessions { .. } => {}
+        Route::Apps | Route::Page { .. } | Route::Home | Route::Sessions { .. } => {}
+    }
+    if matches!(route, Route::Apps) || route.page().is_some() {
+        super::extensions::arrived(s);
     }
 }
 
@@ -206,9 +202,8 @@ pub fn catalog(s: &mut App) {
 
 pub fn refresh(s: &mut App) {
     match s.route().cloned() {
-        Some(route @ Route::Project { .. }) => arrive(s, &route),
+        Some(route @ (Route::Project { .. } | Route::Apps | Route::Page { .. })) => arrive(s, &route),
         Some(Route::Session { id }) => crate::load_pane(s, &id),
-        Some(Route::Apps | Route::Page { .. }) => super::extensions::arrived(s),
         _ => {}
     }
 }

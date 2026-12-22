@@ -18,6 +18,7 @@ use agenthail_ui::nav::Route;
 use crate::App;
 use crate::over::nav::opens_tabs;
 
+const NAME_ROOM: f32 = 60.0;
 const HEAD_H: f32 = 30.0;
 const VIEW_H: f32 = 28.0;
 const ONE_LINE: f32 = 30.0;
@@ -245,11 +246,34 @@ pub fn chat_row(c: &ChatRow, base: f32, k: &Kit) -> El {
     let height = if c.second.is_some() || c.computer.is_some() { TWO_LINES } else { ONE_LINE };
     let indent = base + c.depth as f32 * CREW;
     let glyph = row().key("state").size(k.text_size(GLYPH), k.text_size(GLYPH)).center().children(c.mark.map(|m| marks::glyph(m, k)));
-    let mut first = row().key("line1").w_full().gap(k.text_size(space::S4)).items_center().child(text(c.title.clone()).font(k.text(BODY)).color(theme::ink()).truncate().shrink().min_w(0.0).a11y_hidden());
-    if c.lead {
-        first = first.child(pill(&Pill::Lead, k));
-    }
-    let lines = col().key("lines").grow(1.0).shrink().min_w(0.0).child(first).children(second_line(c, k));
+    let title = text(c.title.clone()).font(k.text(BODY)).color(theme::ink()).truncate().shrink().min_w(0.0).a11y_hidden();
+    let room = rune::text::advance(&c.title, k.text(BODY)).ceil().min(k.text_size(NAME_ROOM));
+    let lead_line = |key: &str, h: f32, words: El| {
+        row()
+            .key(key.to_string())
+            .h(h)
+            .gap(k.text_size(space::S4))
+            .items_center()
+            .flex_wrap()
+            .clip_soft(0.0)
+            .a11y_clip()
+            .child(words.flex_basis(room).min_w(room).grow(1.0).shrink().h(h))
+            .child(row().key("pill-slot").h(h).items_center().child(pill(&Pill::Lead, k).a11y_hidden()))
+    };
+    let lines = match (second_line(c, k), c.lead) {
+        (Some(second), true) => {
+            let words = col().key("words").justify_center().child(row().key("line1").w_full().items_center().child(title)).child(second);
+            lead_line("lines", k.text_size(height), words).grow(1.0).shrink().min_w(0.0)
+        }
+        (second, lead) => {
+            let first = if lead {
+                lead_line("line1", k.text(BODY).line_px(), row().key("name").items_center().child(title.w_full())).w_full()
+            } else {
+                row().key("line1").w_full().items_center().child(title)
+            };
+            col().key("lines").grow(1.0).shrink().min_w(0.0).child(first).children(second)
+        }
+    };
     let trigger = format!("chat-menu-{}", c.id);
     let (menu_id, open_id, right_id) = (c.id.clone(), c.id.clone(), c.id.clone());
     let menu = placed(icon_button("chat-more", &agenthail_ui::icons::MORE, "Chat actions", k), trigger.clone()).absolute(0.0, 0.0).group_opacity(0.0, 1.0).on_press(move |s: &mut App| {
@@ -259,7 +283,8 @@ pub fn chat_row(c: &ChatRow, base: f32, k: &Kit) -> El {
     });
     let slot = row().key("kind-slot").size(k.text_size(BUTTON), k.text_size(BUTTON)).center();
     let kind = if c.menu && !form::touch() { slot.child(marks::kind(&c.surface, k).group_opacity(1.0, 0.0)).child(menu) } else { slot.child(marks::kind(&c.surface, k)) };
-    let mut r = line(rows::chat_key(&c.id), height, indent, c.selected, k).gap(k.text_size(TEXT_GAP)).label(c.title.clone()).help(c.gist.clone()).child(glyph).child(lines);
+    let label = if c.lead { format!("{}, lead", c.title) } else { c.title.clone() };
+    let mut r = line(rows::chat_key(&c.id), height, indent, c.selected, k).gap(k.text_size(TEXT_GAP)).label(label).help(c.gist.clone()).child(glyph).child(lines);
     if let Some(words) = state_words(c) {
         r = r.description(words);
     }
