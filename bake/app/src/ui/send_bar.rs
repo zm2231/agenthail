@@ -74,7 +74,7 @@ pub(crate) fn send_disc(ready: bool, k: &Kit) -> El {
         .label("Send")
         .press_scale(0.92)
         .motion(SPRING)
-        .child(icon(&icons::ARROW_UP, k.text_size(14.0)).color(if ready { theme::on_accent() } else { theme::ground() }))
+        .child(icon(&icons::ARROW_UP, k.text_size(14.0)).color(if ready { theme::mark_on(theme::accent()) } else { theme::ground() }))
 }
 
 pub(crate) fn stop(s: &App, id: &str, k: &Kit) -> Option<El> {

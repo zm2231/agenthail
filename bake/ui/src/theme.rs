@@ -221,10 +221,17 @@ pub fn on_accent() -> Color {
     paint().on_accent
 }
 
+fn ratio(a: f32, b: f32) -> f32 {
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
 pub fn readable_on(fill: Color) -> Color {
-    let ratio = |a: f32, b: f32| (a.max(b) + 0.05) / (a.min(b) + 0.05);
     let l = fill.luminance();
     if ratio(l, 1.0) >= ratio(l, 0.0) { Color::WHITE } else { Color::BLACK }
+}
+
+pub fn mark_on(fill: Color) -> Color {
+    if ratio(fill.luminance(), 1.0) >= 3.0 { Color::WHITE } else { Color::BLACK }
 }
 
 pub fn you_wash() -> Color {

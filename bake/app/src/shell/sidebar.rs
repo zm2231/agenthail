@@ -192,7 +192,7 @@ fn group_trailing(g: &Group, k: &Kit) -> El {
 
 fn group_head(g: &Group, k: &Kit) -> El {
     let id = g.id();
-    let mut r = line(id.clone(), HEAD_H, LEFT, g.selected, k).label(g.name.clone()).description(if g.needs > 0 { format!("{} need you", g.needs) } else if folded_unread(g) { "Unread chats".into() } else { g.age.clone() }).child(chevron(g, k));
+    let mut r = line(id.clone(), HEAD_H, LEFT, g.selected, k).label(g.name.clone()).description(if g.needs > 0 { feed::derive::text::needs_you(g.needs) } else if folded_unread(g) { "Unread chats".into() } else { g.age.clone() }).child(chevron(g, k));
     let name = text(g.name.clone()).key("name").font(k.text(BODY_STRONG)).color(theme::ink()).truncate().grow(1.0).shrink().min_w(0.0).a11y_hidden();
     match g.key.clone() {
         Some(key) => {

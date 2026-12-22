@@ -62,7 +62,7 @@ fn sentence(s: &App, p: &Project, needs: usize, k: &Kit) -> El {
         parts.push(clause(format!("{n} working"), theme::ink2(), Some(side::AGENTS), k));
     }
     if needs > 0 {
-        parts.push(clause(format!("{needs} need{} you", if needs == 1 { "s" } else { "" }), theme::you(), Some(YOUR_MOVE), k));
+        parts.push(clause(feed::derive::text::needs_you(needs), theme::you(), Some(YOUR_MOVE), k));
     }
     if let Some(at) = s.ov.d.last_shipped(&p.key).filter(|at| s.ov.d.hours(at) < 24.0 * 7.0) {
         parts.push(clause(format!("shipped {} ago", s.ov.d.ago(&at)), theme::ink2(), None, k));
@@ -114,9 +114,12 @@ pub(crate) fn need_card(n: &Need, k: &Kit) -> El {
         .grow(1.0)
         .min_w(0.0)
         .gap(space::S4)
-        .child({
-            let title = parts::words(ui::short_title(&crate::over::preview(&n.title), 140), BODY_STRONG, theme::ink(), k).wrap().max_lines(2);
-            if n.full.is_empty() { title } else { title.help(n.full.clone()) }
+        .children({
+            let said = Some(crate::over::preview(&n.title)).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| n.who.clone());
+            (!said.trim().is_empty()).then(|| {
+                let title = parts::words(ui::short_title(&said, 140), BODY_STRONG, theme::ink(), k).wrap().max_lines(2);
+                if n.full.is_empty() { title } else { title.help(n.full.clone()) }
+            })
         })
         .child(row().w_full().gap(space::S8).items_center().child(parts::words(n.wanted(), META, theme::you(), k)).child(ui::spacer()).child(parts::words(n.who.clone(), META, theme::ink3(), k).truncate().shrink()));
     let open = row().gap(space::S4).items_center().child(parts::words("Open", META, theme::you(), k)).child(rune::icon(&icons::CHEVRON_RIGHT, k.text_size(12.0)).color(theme::you()));

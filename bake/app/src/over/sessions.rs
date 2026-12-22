@@ -111,7 +111,7 @@ fn project_group(s: &App, p: &TreeProject, k: &Kit) -> El {
         .child(crate::marks::monogram(&p.name, k))
         .child(text(p.name.clone()).font(k.text(BODY_STRONG)).color(theme::ink()).truncate().shrink());
     if needs > 0 {
-        head = head.child(needs_count(needs, k).help(format!("{needs} need you{}", if s.ov.needs_count().is_some() { "" } else { " so far" })));
+        head = head.child(needs_count(needs, k).help(format!("{}{}", feed::derive::text::needs_you(needs), if s.ov.needs_count().is_some() { "" } else { " so far" })));
     }
     let mut facts = vec![p.chats_label()];
     if working > 0 {

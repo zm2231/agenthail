@@ -52,11 +52,11 @@ fn name_section(s: &Prefs, person: &Person, writable: bool, k: &Kit) -> El {
 
 fn composer(k: &Kit) -> El {
     let shown = !feed::notice::shared().hidden;
-    let flip = parts::switch("turn-notice", "Show the terminal session note above the composer", shown, false, |_: &mut Prefs| {
+    let flip = parts::switch("turn-notice", "Show the terminal session note above the message box", shown, false, |_: &mut Prefs| {
         feed::notice::change(|n| n.set_shown(n.hidden));
         agenthail_ui::wake::poke();
     }, k);
-    section("Composer", vec![line("Show the terminal session note above the composer", None, flip, k)], None, k)
+    section("Message box", vec![line("Show the terminal session note above the message box", None, flip, k)], None, k)
 }
 
 fn delivery(s: &Prefs, current: &str, writable: bool, k: &Kit) -> El {

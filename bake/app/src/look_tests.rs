@@ -155,6 +155,8 @@ fn a_picked_working_and_done_colour_reach_the_marks_and_the_diffs() {
 #[test]
 fn on_and_off_controls_read_with_the_default_and_a_picked_accent() {
     let violet = viewed(serde_json::json!({"colors": {"accent": {"dark": "#a371f7", "light": "#a371f7"}}, "chosen": {"theme.accent": "#a371f7"}}));
+    let white_violet = shown(&violet, true).0;
+    assert_eq!(theme::mark_on(white_violet.accent), Color::WHITE, "white holds on #a371f7 in dark: {}", contrast(Color::WHITE, white_violet.accent));
     let paints = [Look::default(), violet].iter().flat_map(|look| [true, false].map(|dark| shown(look, dark).0)).collect::<Vec<_>>();
     for paint in paints {
         let roles = Roles::of(&Kit::neutral(paint.dark));
@@ -167,6 +169,13 @@ fn on_and_off_controls_read_with_the_default_and_a_picked_accent() {
             assert!(tracks >= 3.0, "a filled track against an off one is {tracks}:1 in the {name} kit (dark: {}, accent {:?})", paint.dark, paint.accent);
             let knob = contrast(k.c.knob_on, on);
             assert!(knob >= 3.0, "the knob on an on track is {knob}:1 in the {name} kit (dark: {})", paint.dark);
+            let white_holds = contrast(Color::WHITE, on) >= 3.0;
+            assert_eq!(k.c.knob_on == Color::WHITE, white_holds, "the knob is white whenever white holds 3:1 on the accent, black only when it does not ({name}, dark: {})", paint.dark);
+            let look = k.metrics.switch_look.expect("the app sets its own switch look");
+            assert!(!look.knob_depth && !look.sheen, "knob and track are flat fills, no gradient ({name})");
+            if paint.dark {
+                assert_eq!(k.c.knob, paint.ink, "in dark the slider handle and off knob are ink, not a disabled-looking grey");
+            }
             let off_knob = contrast(k.c.knob, off);
             assert!(off_knob >= 3.0, "the knob on an off track is {off_knob}:1 in the {name} kit (dark: {})", paint.dark);
             let ring = k.metrics.radio_look.and_then(|r| r.unchecked_border).expect("an off radio has its own ring");

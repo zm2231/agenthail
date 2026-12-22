@@ -307,7 +307,7 @@ pub fn session_notice(message: &str, session: String, k: &Kit) -> El {
 
 pub fn needs_button(s: &App, k: &Kit) -> El {
     let n = s.ov.needs_count();
-    needs_labelled(n.map_or_else(|| "Needs you".into(), |n| format!("{n} need you")), n.is_some(), k)
+    needs_labelled(n.map_or_else(|| "Needs you".into(), feed::derive::text::needs_you), n.is_some(), k)
 }
 
 fn needs_labelled(label: String, counted: bool, k: &Kit) -> El {

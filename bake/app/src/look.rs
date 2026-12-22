@@ -556,8 +556,8 @@ fn toned(k: &mut Kit, p: &Paint, roles: Roles, drawn: bool) {
     (c.layer_01, c.surface_base, c.surface_raised, c.surface_raised_base) = (p.raised, p.raised, p.raised, p.raised);
     c.surface_float = p.float;
     (c.hover, c.surface_hover, c.surface_raised_hover) = (p.hover, p.hover, over(p.hover, p.raised));
-    (c.pressed, c.bg_accent, c.knob_on) = (p.selected, p.accent, p.on_accent);
-    (c.knob, c.layer_04) = if p.dark { (p.ink3, p.selected) } else { (p.ink2, Color::BLACK.alpha(LIGHT_OFF_TRACK)) };
+    (c.pressed, c.bg_accent, c.knob_on) = (p.selected, p.accent, theme::mark_on(p.accent));
+    (c.knob, c.layer_04) = if p.dark { (p.ink, p.selected) } else { (p.ink2, Color::BLACK.alpha(LIGHT_OFF_TRACK)) };
     (c.border_muted, c.border_weak) = (p.edge, p.line);
     (c.border_focus, c.icon_accent) = (p.accent, p.accent);
     (c.bg_icon_button_contrast, c.submit_fg) = (p.you_fill, theme::on_you());
@@ -574,6 +574,7 @@ fn toned(k: &mut Kit, p: &Paint, roles: Roles, drawn: bool) {
     k.metrics.radio_look = Some(rune_kit::RadioLook { border_width: 1.0, unchecked_border: Some(p.ink3), ..rune_kit::RadioLook::kit(k) });
     k.roles = roles.kit();
     k.c.warning.fg = roles.needs_attention;
+    k.metrics.switch_look = Some(rune_kit::SwitchLook::flat(k));
 }
 
 fn kit_key(paint: &Paint, roles: &Roles, drawn: bool, behinds: Backdrops, scale: f32) -> String {

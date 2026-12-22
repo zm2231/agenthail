@@ -865,3 +865,13 @@ fn a_computer_never_read_shows_no_wait_the_person_dismissed() {
     let got: Vec<(String, NeedKind)> = needs(vec![session("dismissed", dismissed), session("waiting", waiting)]).into_iter().map(|n| (n.0, n.1)).collect();
     assert_eq!(got, [("waiting".to_string(), NeedKind::Waiting)]);
 }
+
+#[test]
+fn a_stop_with_no_reason_is_named_by_what_the_chat_shows_then_by_the_chat() {
+    let stopped = |id: &str, label: &str| session(id, json!({"name": format!("Chat {id}"), "attention": {"kind": "stopped", "reason": ""}, "display": {"kind": "stopped", "label": label}}));
+    let shown = needs(vec![stopped("a", "Which branch should I use?"), stopped("b", "")]);
+    let title = |id: &str| shown.iter().find(|n| n.0 == id).map(|n| n.2.clone()).unwrap_or_else(|| panic!("{id} needs you"));
+    assert_eq!(title("a"), "Which branch should I use?", "the chat's own line names the card");
+    assert_eq!(title("b"), "Chat b", "with nothing else to say, the chat's name does");
+    assert!(shown.iter().all(|n| !n.2.trim().is_empty()), "no card is left without a title: {shown:?}");
+}

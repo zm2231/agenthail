@@ -266,3 +266,17 @@ fn the_chats_row_shows_a_working_mark_in_the_accent_only_while_something_works()
     let rt = built(&dir, calm);
     assert_eq!(working_mark(&rt), None, "nothing works, so no mark");
 }
+
+#[test]
+fn one_need_reads_as_one_needs_you() {
+    if !isolated("sidebar::one_need_reads_as_one_needs_you") {
+        return;
+    }
+    let dir = Dir::new("sidebar-one-need");
+    let mut rt = crowded(&dir);
+    rt.update(|s, _| crate::over::nav::go(s, Route::session("lead")));
+    settle(&mut rt);
+    let said: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).filter(|t| t.contains("need")).collect();
+    assert!(said.iter().any(|t| t == "1 needs you"), "the toolbar says 1 needs you: {said:?}");
+    assert!(!said.iter().any(|t| t.contains("1 need you")), "never 1 need you: {said:?}");
+}
