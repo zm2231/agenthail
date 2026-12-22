@@ -202,7 +202,7 @@ func TestAPISessionStreamBodyRequiresReadAuthorizationAndBoundsRanges(t *testing
 	if unauthorized.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("unauthorized status=%d", unauthorized.StatusCode)
 	}
-	request, _ := http.NewRequest(http.MethodGet, server.URL+"/api/v1/session-stream-body?id="+from.ID+"&ref=opaque&start=0&end="+strconv.Itoa(sessionStreamBodyBytes+1), nil)
+	request, _ := http.NewRequest(http.MethodGet, server.URL+"/api/v1/session-stream-body?id="+from.ID+"&ref=opaque&start=0&end="+strconv.Itoa(sessionBodyRangeBytes+1), nil)
 	request.Header.Set("Authorization", "Bearer secret")
 	tooLarge, err := http.DefaultClient.Do(request)
 	if err != nil {
@@ -365,7 +365,7 @@ func TestASessionStreamThatStopsReadingDuringABurstStillReceivesEveryRow(t *test
 	finished := make(chan struct{})
 	go func() {
 		defer close(finished)
-		d.writeSessionStream(writer, request, from.ID, 0, window, subscription.Wake)
+		d.writeSessionStream(writer, request, from.ID, 0, 0, window, subscription.Wake)
 	}()
 	const burst = 160
 	for i := range burst {

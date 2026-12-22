@@ -122,9 +122,18 @@ expires with journal retention; it never names a host path.
 
 `GET /api/v1/session-stream-body?id=<session>&ref=<bodyRef>&start=<byte>[&end=<byte>][&version=<n>]`
 returns `{sessionId, bodyRef, version, start, end, total, body, truncated}`:
-the bytes from `start` up to `end` (at most 16 KiB, the default), cut back to
-whole UTF-8 characters. `version` is the session sequence of the body's last
-whole write, read in the same transaction as the range. A rewrite of the body
+the bytes from `start` up to `end`, cut back to whole UTF-8 characters. A range
+is at most 256 KiB, which is also what a read without `end` returns; a larger
+one is `400 invalid_range`. An Agenthail from before that cap allows 16 KiB, so
+a reader that leaves out `end` and continues from the returned `end` while
+`truncated` is true reads any body from either.
+
+`version` belongs to the body, not to the item: a client sends the version its
+first body read returned, never the `version` of the stream event or item that
+carried the reference. For a body kept beside its row it is the session
+sequence of the body's last whole write, read in the same transaction as the
+range. For a shortened tool result (below) it is taken from the text, so a
+change to only the row's other fields keeps it. A rewrite of the body
 gives it a new version, even when the new body has the same length and the
 same first bytes; appending to its tail keeps the version, because the bytes
 already read do not change. A ranged reader passes the version of its first
@@ -136,6 +145,29 @@ malformed `version` is `400 invalid_version`, an unknown or expired reference
 routed to the session's host, so the same holds for a session on a paired host.
 A paired host running an Agenthail from before body versions ignores `version`
 and answers without one; a reader then reads that body unpinned, as before.
+
+### Shortened tool results
+
+`resultLimit=<bytes>` on `/api/v1/session` and `/api/v1/session-stream` sends at
+most that many bytes of each `toolResult`, cut back to whole UTF-8 characters,
+with `truncated` true and a `bodyRef` that reads the full text. Every other kind
+is sent as without it, and so is a result that fits. The page holds the same
+items and cursors either way, and its own `truncated` does not count these
+cuts. A stream event is shortened in both `data` and `item`, and a tool result
+that grows is sent as a whole `item` event each time, never as an `append`.
+Without the parameter nothing changes. A value that is not a whole number of at
+least 1 is `400 invalid_result_limit`.
+
+The reference is opaque; put it in the query URL-encoded. It names the item, so
+it reads the text the item holds now: after a rewrite the new text under a new
+`version`, and once the item is removed, trimmed from the journal or missing
+from a rebuilt one, `404 body_unavailable`. A result on an older page read from
+provider history is read from that history again; `503 body_unreadable` means
+the history could not be read just now. A result whose full text was never kept
+has no reference and is sent as stored, whatever its length.
+
+The host that owns the session applies the limit. One running an Agenthail from
+before it ignores the parameter and sends results as without it.
 
 A source failure
 (provider stream or seed error, or a rejected journal write) is a typed

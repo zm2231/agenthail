@@ -15,6 +15,7 @@ const (
 	sessionJournalRetentionCount = 2048
 	sessionJournalRetentionBytes = 8 << 20
 	sessionStreamBodyBytes       = 16 << 10
+	sessionBodyRangeBytes        = 256 << 10
 )
 
 func (s *sessionSource) append(event surface.StreamEvent) {

@@ -474,7 +474,10 @@ func (r *Registry) SessionJournalBodyRange(sessionID, ref string, start, end int
 		return SessionJournalBodyPart{}, err
 	}
 	defer readTx.Rollback()
-	tx := journalTx{Tx: readTx, prepared: r.journalRead}
+	return sessionJournalBodyRange(journalTx{Tx: readTx, prepared: r.journalRead}, sessionID, ref, start, end, expected)
+}
+
+func sessionJournalBodyRange(tx journalTx, sessionID, ref string, start, end int, expected *uint64) (SessionJournalBodyPart, error) {
 	var part SessionJournalBodyPart
 	var baseLength int
 	if err := tx.QueryRow(journalBodyStampSQL, sessionID, ref).Scan(&part.Version, &baseLength, &part.Total); err != nil {

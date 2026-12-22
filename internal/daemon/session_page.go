@@ -138,6 +138,8 @@ func journalTimelineItem(payload sessionJournalPayload) surface.TimelineItem {
 // splits a turn.
 const providerHistoryItemLimit = 400
 
+const providerHistoryPageExchanges = 40
+
 const providerHistoryCursorBase = int64(1) << 52
 
 func encodeProviderHistoryCursor(before int64) int64 {
@@ -159,8 +161,9 @@ func decodeProviderHistoryCursor(cursor int64) (int64, bool) {
 func (d *Daemon) readProviderHistoryPage(ctx context.Context, session *surface.Session, adapter surface.Surface, before int64, limit int) (*surface.SessionReadResult, error) {
 	var result *surface.SessionReadResult
 	var items []surface.TimelineItem
+	var refs []string
 	for cursor := before; ; {
-		read, err := d.sources.readHistory(ctx, session, adapter, cursor, 40)
+		read, err := d.sources.readHistory(ctx, session, adapter, cursor, providerHistoryPageExchanges)
 		if err != nil {
 			if result != nil {
 				result.NextBefore = cursor
@@ -169,6 +172,7 @@ func (d *Daemon) readProviderHistoryPage(ctx context.Context, session *surface.S
 			return &surface.SessionReadResult{Source: "history", Items: []surface.TimelineItem{}, Exchanges: []surface.Exchange{}, UnavailableReason: boundedSessionSourceReason("Older activity could not be read: " + err.Error())}, nil
 		}
 		page := make([]surface.TimelineItem, 0, len(read.Items))
+		pageRefs := make([]string, 0, len(read.Items))
 		for _, item := range read.Items {
 			// An injected prompt's queued and delivered copies share an ID; the
 			// newer copy may already be in the journal the client has paged.
@@ -179,12 +183,14 @@ func (d *Daemon) readProviderHistoryPage(ctx context.Context, session *surface.S
 			}
 			item.Turn = d.sources.publishedTurn(session.ID, item.Turn)
 			page = append(page, item)
+			pageRefs = append(pageRefs, historyResultRef(item.Kind, item.ID, cursor))
 		}
 		if result != nil && len(items)+len(page) > providerHistoryItemLimit {
 			result.NextBefore = cursor
 			break
 		}
 		items = append(page, items...)
+		refs = append(pageRefs, refs...)
 		if result == nil {
 			copied := *read
 			result = &copied
@@ -196,7 +202,7 @@ func (d *Daemon) readProviderHistoryPage(ctx context.Context, session *surface.S
 		}
 		cursor = read.NextBefore
 	}
-	result.Items = surface.PresentTimelineItems(items)
+	result.Items, result.ResultRefs = surface.PresentTimelineItems(items), refs
 	for index := range result.Items {
 		result.Items[index] = d.withVisualizations(session.ID, result.Items[index])
 	}

@@ -85,6 +85,10 @@ func (d *Daemon) dashboardSessionHandlerWithTimeout(w http.ResponseWriter, r *ht
 		}
 		limit = parsed
 	}
+	resultLimit, ok := requestedResultLimit(w, r)
+	if !ok {
+		return
+	}
 	alias, _ := d.Registry.ReverseAlias(session.ID)
 	effective := surface.EffectiveCapabilities(adapter, session)
 	var timelineBefore int64
@@ -160,6 +164,7 @@ func (d *Daemon) dashboardSessionHandlerWithTimeout(w http.ResponseWriter, r *ht
 		response["readError"] = sessionRead.UnavailableReason
 	}
 	if r.URL.Query().Get("timeline") == "1" {
+		cutToolResults(sessionRead, resultLimit)
 		response["timeline"] = &surface.SessionTimeline{Items: sessionRead.Items, NextBefore: sessionRead.NextBefore, Source: sessionRead.Source, Truncated: sessionRead.Truncated, UnavailableReason: sessionRead.UnavailableReason}
 	}
 	writeDashboardJSON(w, http.StatusOK, response)

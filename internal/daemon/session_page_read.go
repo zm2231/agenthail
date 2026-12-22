@@ -83,7 +83,13 @@ func (d *Daemon) readJournalPage(sessionID string, before uint64, limit int) (*s
 			result.NextBefore = encodeProviderHistoryCursor(page.HistoryBefore)
 		}
 	}
-	result.Items = items[sort.SearchInts(positions, first):]
+	shown := sort.SearchInts(positions, first)
+	result.Items = items[shown:]
+	result.ResultRefs = make([]string, len(result.Items))
+	for index, position := range positions[shown:] {
+		payload := collected[position].payload
+		result.ResultRefs[index] = journalResultRef(payload.Kind, payload.ProviderKey)
+	}
 	var newestSourceErrorSeq uint64
 	for _, entry := range collected[first:] {
 		payload := entry.payload

@@ -411,11 +411,11 @@ func readCodexTranscriptPage(ctx context.Context, home CodexHome, path, threadID
 			}
 		}
 		if index < 0 {
-			return nil, fmt.Errorf("activity transcript changed; refresh the session")
+			return nil, surface.ErrTranscriptCursor
 		}
 		local = segments[index].start + before - bases[index]
 		if local > segments[index].end {
-			return nil, fmt.Errorf("activity transcript changed; refresh the session")
+			return nil, surface.ErrTranscriptCursor
 		}
 	}
 	first := index

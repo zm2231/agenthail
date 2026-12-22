@@ -8,6 +8,8 @@ import (
 
 var ErrTranscriptUnavailable = errors.New("session transcript unavailable")
 var ErrTranscriptChanged = errors.New("session transcript was replaced")
+
+var ErrTranscriptCursor = errors.New("activity transcript changed; refresh the session")
 var ErrTranscriptBacklog = errors.New("session transcript holds more than a forward read takes")
 
 // TimelineItem preserves the ordered, user-visible contents of an agent transcript.
@@ -82,13 +84,16 @@ type SessionReadResult struct {
 	CodexToolWindow       CodexToolWindow   `json:"-"`
 	ClaudeClosingTurn     ClaudeClosingTurn `json:"-"`
 	Items                 []TimelineItem    `json:"items"`
-	Exchanges             []Exchange        `json:"exchanges"`
-	Reply                 *ReplyResult      `json:"reply,omitempty"`
-	NextBefore            int64             `json:"nextBefore"`
-	Source                string            `json:"source"`
-	Truncated             bool              `json:"truncated"`
-	UnavailableReason     string            `json:"unavailableReason,omitempty"`
-	Warning               string            `json:"warning,omitempty"`
+	// ResultRefs holds, for each of Items, the ref its tool result reads back
+	// by when it is cut, or "" when it has none.
+	ResultRefs        []string     `json:"-"`
+	Exchanges         []Exchange   `json:"exchanges"`
+	Reply             *ReplyResult `json:"reply,omitempty"`
+	NextBefore        int64        `json:"nextBefore"`
+	Source            string       `json:"source"`
+	Truncated         bool         `json:"truncated"`
+	UnavailableReason string       `json:"unavailableReason,omitempty"`
+	Warning           string       `json:"warning,omitempty"`
 }
 
 type SessionReader interface {
