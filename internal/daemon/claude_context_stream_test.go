@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -250,24 +251,39 @@ func TestAChatOnARetiringHostStreamsAChangeToWhenClaudeCompactsIt(t *testing.T) 
 		t.Fatal(err)
 	}
 	testkit.Eventually(t, "the turn to end", 15*time.Second, func() bool { return len(fixture.Turns(t, id)) == 1 })
-	manager := fixture.Manager(t, "1.1.0")
-	if client, err = manager.Ensure(ctx); err != nil {
+	if client, err = fixture.Manager(t, "1.1.0").Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if retiring := client.Retiring(); len(retiring) != 1 {
+	retiring := client.Retiring()
+	if len(retiring) != 1 {
 		t.Fatalf("retiring hosts=%v, want the old one", retiring)
 	}
 	d := newTestDaemon(t, r, []surface.Surface{claude})
-	d.SetClaudeHost(manager)
-	server, _ := serveTestDaemon(t, d)
-	items, _ := openSessionStream(t, server.URL, e2eToken, id)
+	server := httptest.NewServer(d.dashboardHandler(&dashboardServer{token: dashboardTestToken}))
+	t.Cleanup(server.Close)
+	// Only a pass the retiring host's events ask for reads the host again.
+	following, stop := context.WithCancel(ctx)
+	var running sync.WaitGroup
+	running.Go(func() { d.watchRetiringClaudeHost(following, retiring[0]) })
+	running.Go(func() {
+		for {
+			select {
+			case <-following.Done():
+				return
+			case <-d.catalogNudge:
+				d.discoverCatalog(following)
+			}
+		}
+	})
+	t.Cleanup(func() {
+		stop()
+		running.Wait()
+	})
+	items, _ := openSessionStream(t, server.URL, dashboardTestToken, id)
 	testkit.Eventually(t, "the chat's figure with autocompact on", 15*time.Second, func() bool {
-		usage := readContextMetadata(t, server.URL, e2eToken, id)
+		usage := readContextMetadata(t, server.URL, dashboardTestToken, id)
 		return usage.AutoCompact != nil && usage.AutoCompact.Enabled
 	})
-	// The daemon's first catalog passes read the host too and would hide a
-	// change its event did not announce.
-	time.Sleep(6 * time.Second)
 	if _, err := client.SetAutoCompact(ctx, id, false); err != nil {
 		t.Fatal(err)
 	}
