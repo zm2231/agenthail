@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/zm2231/agenthail/internal/httpdrain"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
 )
@@ -188,6 +189,8 @@ func (d *Daemon) mcpWaitInbox(ctx context.Context, caller *mcpCaller, identity r
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
+		case <-httpdrain.Closing(ctx):
+			return map[string]any{"type": "timeout", "unread": 0, "next": "Agenthail is restarting; call agenthail_wait again to keep waiting."}, nil
 		case <-ticker.C:
 		}
 	}

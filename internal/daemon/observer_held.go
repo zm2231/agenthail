@@ -70,7 +70,7 @@ func (d *Daemon) releaseUnobservedHold(ctx context.Context, adapter surface.Surf
 }
 
 func (d *Daemon) notifyTurnCompleted(notice turnCompletedNotice, sessionID, turnID string) {
-	d.background.start(func(ctx context.Context) {
+	d.background.deliver(func(ctx context.Context) {
 		notificationCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
 		d.deliverTurnCompleted(notificationCtx, notice, sessionID, turnID)

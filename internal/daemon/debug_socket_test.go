@@ -111,9 +111,9 @@ func TestTheDebugSocketLeavesAFileAtItsPathAlone(t *testing.T) {
 }
 
 func TestADebugClientThatStopsReadingCannotHoldTheServer(t *testing.T) {
-	writeTimeout, grace := debugWriteTimeout, debugShutdownGrace
-	debugWriteTimeout, debugShutdownGrace = 200*time.Millisecond, 200*time.Millisecond
-	t.Cleanup(func() { debugWriteTimeout, debugShutdownGrace = writeTimeout, grace })
+	writeTimeout := debugWriteTimeout
+	debugWriteTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { debugWriteTimeout = writeTimeout })
 	home := debugSocketHome(t)
 	path := filepath.Join(home, "d.sock")
 	listener, err := net.Listen("unix", path)

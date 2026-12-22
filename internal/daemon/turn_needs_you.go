@@ -213,7 +213,7 @@ func (d *Daemon) notifyMirroredNeedsYou(host *pairedHost, rawID string, row dash
 }
 
 func (d *Daemon) sendTurnNeedsYou(sessionID, desktopTitle, desktop string, mobile mobileNotification) {
-	d.background.start(func(ctx context.Context) {
+	d.background.deliver(func(ctx context.Context) {
 		if err := d.notifyDesktop(desktopTitle, desktop, sessionID, "", "", nil); err != nil {
 			d.log.Printf("desktop notification: %s", err)
 		}

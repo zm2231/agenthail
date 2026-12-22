@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"time"
 
 	"github.com/zm2231/agenthail/internal/acphost"
 	"github.com/zm2231/agenthail/internal/agentinbox"
@@ -28,6 +29,8 @@ var (
 	revision = "unknown"
 	builtAt  = ""
 )
+
+var launched = time.Now()
 
 func main() {
 	if filepath.Base(os.Args[0]) == buildtrack.WrapperName {
@@ -110,6 +113,9 @@ func main() {
 
 	err := app.Run(os.Args[1:])
 	app.Close()
+	if len(os.Args) == 2 && os.Args[1] == "daemon-run" {
+		fmt.Fprintf(os.Stderr, "[daemon] exiting at %s\n", time.Now().Format("2006/01/02 15:04:05.000"))
+	}
 	var code cli.ExitCode
 	if errors.As(err, &code) {
 		os.Exit(int(code))

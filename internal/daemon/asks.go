@@ -435,7 +435,7 @@ func (d *Daemon) announceAsk(ask registry.Ask) {
 	titles := d.notificationTitles(session)
 	mobile := mobileNotification{Title: titles.push, Message: desktop, SessionID: session.ID, TurnID: ask.ID, EventType: "ask.opened",
 		CollapseID: askNotificationKey(ask.ID), RequestID: ask.ID, DedupeKey: askDedupeKey(d.hostIdentity().ID, ask.ID)}
-	d.background.start(func(ctx context.Context) {
+	d.background.deliver(func(ctx context.Context) {
 		d.deliverAskNotifications(ctx, titles.desktop, desktop, mobile, request.Actions())
 		d.withdrawIfClosed(ask.ID)
 	})
