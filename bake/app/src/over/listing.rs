@@ -115,7 +115,7 @@ pub fn request(s: &App) -> Request {
 }
 
 fn ask(s: &mut App, read: Read, request: Request) {
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     let st = &mut s.ov.list;
     st.seq += 1;
     if matches!(read, Read::First | Read::Again) {
@@ -268,7 +268,7 @@ pub fn poll(s: &mut App) -> bool {
     }
     let visible = matches!(s.route(), Some(agenthail_ui::nav::Route::Sessions { .. }));
     s.ov.list.visible = visible;
-    if !visible || s.client.is_none() {
+    if !visible || s.hosts.client().is_none() {
         return changed;
     }
     let want = request(s);

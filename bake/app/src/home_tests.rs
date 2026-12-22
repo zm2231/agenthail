@@ -315,7 +315,7 @@ fn shot() {
             let mut rt = opened(&dir, size, dark, Scene { decisions: None, ..busy() });
             rt.update(|s, _| {
                 s.fixtures = None;
-                s.client = Some(super::answering("{}"));
+                s.hosts.connected(super::answering("{}"));
             });
             for _ in 0..3 {
                 rt.frame(DT);

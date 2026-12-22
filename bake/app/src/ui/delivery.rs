@@ -98,7 +98,7 @@ fn read(s: &mut App, x: &Session) {
     }
     super::queue::invalidate(s, &x.id);
     super::queue::fetch(s, &x.id);
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     s.delivery.seq += 1;
     let seq = s.delivery.seq;
     if let Some(panel) = s.delivery.panels.get_mut(&x.id) {

@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use feed::catalog::{Client, RespondError};
 use feed::limit::span;
-use feed::pool_signin::{Callback, CALLBACK_PORT, Holder, Step};
+use feed::pool_signin::{Holder, Step};
 use feed::prefer::{self, Meter, Plan, Prefer, ProxyAccount, ProxyGroup, Set};
 use feed::wake::Sender;
 use rune::{El, ScrollSpec, col, el, row, text};
@@ -71,7 +71,7 @@ impl Accounts {
 }
 
 fn spawn(s: &App, job: impl FnOnce(&Client) -> Done + Send + 'static) {
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     let tx = s.accounts.tx.clone();
     std::thread::spawn(move || {
         let _ = tx.send(job(&client));
@@ -91,7 +91,7 @@ pub fn open(s: &mut App) {
         return;
     }
     s.accounts.open = true;
-    if s.client.is_none() {
+    if s.hosts.client().is_none() {
         let recorded = s.fixtures.as_ref().and_then(|f| std::fs::read_to_string(format!("{}/usage.json", f.dir)).ok()).and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
         s.accounts.sets = Some(match recorded {
             Some(value) => feed::reply::parse(value["sets"].clone()).map_err(|e| e.to_string()),
@@ -118,11 +118,11 @@ fn add_account(s: &mut App) {
     if s.accounts.adding.as_ref().is_some_and(|a| a.result.is_none()) {
         return;
     }
-    let (Some(client), Some(holder)) = (s.client.clone(), s.accounts.pool.clone()) else { return };
+    let (Some(client), Some(holder)) = (s.hosts.client().cloned(), s.accounts.pool.clone()) else { return };
     s.accounts.seq += 1;
     let seq = s.accounts.seq;
     let cancel = Arc::new(AtomicBool::new(false));
-    let callback = match Callback::bind(CALLBACK_PORT) {
+    let callback = match feed::platform::current().sign_in_return() {
         Ok(callback) => callback,
         Err(error) => {
             s.accounts.adding = Some(Adding { seq, step: None, result: Some(Err(error)), cancel });
@@ -160,7 +160,7 @@ fn preview(s: &mut App, change: Change) {
     s.accounts.seq += 1;
     let seq = s.accounts.seq;
     s.accounts.planning = Some(Planning { change: change.clone(), plan: None, applying: false, result: None, seq });
-    if s.client.is_none() {
+    if s.hosts.client().is_none() {
         let recorded = s.fixtures.as_ref().and_then(|f| std::fs::read_to_string(format!("{}/prefer-plan.json", f.dir)).ok());
         let plan = recorded.map(|t| serde_json::from_str::<Plan>(&t).map_err(|e| e.to_string())).unwrap_or_else(|| Err("Fixture mode: the proxy is read from the daemon".into()));
         if let Some(p) = s.accounts.planning.as_mut() {
@@ -184,7 +184,7 @@ fn apply(s: &mut App) {
     if p.applying {
         return;
     }
-    if s.client.is_none() {
+    if s.hosts.client().is_none() {
         p.result = Some(Err("Fixture mode: not sent".into()));
         return;
     }
@@ -263,7 +263,7 @@ pub fn drain(s: &mut App) -> bool {
         changed = true;
         settled(s, done);
     }
-    if s.accounts.open && s.client.is_some() && !s.accounts.in_flight && s.accounts.asked_at.is_none_or(|at| agenthail_ui::wake::due_after(at, USAGE_EVERY)) {
+    if s.accounts.open && s.hosts.client().is_some() && !s.accounts.in_flight && s.accounts.asked_at.is_none_or(|at| crate::wake::due_after(at, USAGE_EVERY)) {
         fetch(s);
     }
     changed

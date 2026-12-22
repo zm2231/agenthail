@@ -201,7 +201,7 @@ fn record<'a>(s: &'a App, key: &str) -> Option<&'a ProjectRecord> {
 }
 
 fn run(s: &mut App, job: Job, from_sheet: Option<u64>) {
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         s.ov.notice = Some("Fixture mode: not sent".into());
         return;
     };
@@ -233,7 +233,7 @@ pub(crate) fn ask(s: &mut App, confirm: Confirm, job: Job, from_sheet: Option<u6
 }
 
 fn change_tiles(s: &mut App, change: TileChange) {
-    if s.client.is_some() && !s.ov.projects.tiles.heard() {
+    if s.hosts.client().is_some() && !s.ov.projects.tiles.heard() {
         s.ov.notice = Some("Agenthail hasn't sent the project order yet; this change is sent once it does.".into());
     }
     let arranged = arranged(s);
@@ -243,7 +243,7 @@ fn change_tiles(s: &mut App, change: TileChange) {
 }
 
 fn send_tiles(s: &mut App, order: TileOrder) {
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         let _ = s.ov.projects.tiles.answered(TileReply::Saved(order));
         return;
     };
@@ -329,7 +329,7 @@ pub fn leads(s: &App, session: &str) -> bool {
 }
 
 fn load_hosts(s: &mut App) {
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     let tx = s.ov.projects.tx.clone();
     std::thread::spawn(move || {
         let _ = tx.send(Done::Hosts(client.hosts().map_err(|e| e.to_string())));
@@ -337,7 +337,7 @@ fn load_hosts(s: &mut App) {
 }
 
 fn load_folders(s: &mut App, host: &str) {
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     if s.ov.projects.folders.contains_key(host) {
         return;
     }
@@ -511,7 +511,7 @@ pub fn drain(s: &mut App) -> bool {
         changed = true;
     }
     changed |= keep_recent(s);
-    let remote = s.ov.d.tile_order.clone().or_else(|| s.client.is_none().then(TileOrder::default));
+    let remote = s.ov.d.tile_order.clone().or_else(|| s.hosts.client().is_none().then(TileOrder::default));
     let reads = s.ov.live.reads();
     let fresh = s.ov.projects.seen_reads != Some(reads);
     s.ov.projects.seen_reads = Some(reads);

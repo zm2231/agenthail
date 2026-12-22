@@ -100,7 +100,7 @@ impl Complete {
 }
 
 fn spawn(s: &App, job: impl FnOnce(&feed::catalog::Client) -> Done + Send + 'static) {
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     let out = s.outbox.clone();
     std::thread::spawn(move || {
         let _ = out.send(Bg::Complete(job(&client)));
@@ -163,7 +163,7 @@ fn shown(s: &App, x: &Session) -> (Vec<Item>, Option<String>) {
     let notice = match (token.trigger, runtime, files) {
         (Trigger::Mention, _, Some(Err(error))) => Some(format!("Couldn't list files: {error}")),
         (Trigger::Command | Trigger::Skill, Some(Err(error)), _) => Some(format!("Couldn't list this session's commands: {error}")),
-        (Trigger::Command | Trigger::Skill, None, _) if items.is_empty() && s.client.is_some() => Some("Loading this session's commands…".into()),
+        (Trigger::Command | Trigger::Skill, None, _) if items.is_empty() && s.hosts.client().is_some() => Some("Loading this session's commands…".into()),
         _ => complete::notice(&token, commands),
     };
     (items, notice)
@@ -373,7 +373,7 @@ pub fn pump(s: &mut App) -> bool {
         s.complete.highlighted = 0;
     }
     match token(s) {
-        Some(t) if t.trigger != Trigger::Mention && s.client.is_some() && s.complete.commands_asked.insert(id.clone()) => {
+        Some(t) if t.trigger != Trigger::Mention && s.hosts.client().is_some() && s.complete.commands_asked.insert(id.clone()) => {
             let asked = id.clone();
             spawn(s, move |c| Done::Commands(asked.clone(), c.session_commands(&asked)));
         }
@@ -395,7 +395,7 @@ pub fn pump(s: &mut App) -> bool {
             search.ix = 0;
             search.problems.clear();
             search.more = false;
-            search.results = s.client.is_none().then(|| Err("Fixture mode: searching needs the daemon".to_string()));
+            search.results = s.hosts.client().is_none().then(|| Err("Fixture mode: searching needs the daemon".to_string()));
             let (seq, session) = (search.seq, (!wanted.1).then(|| search.session.clone()));
             spawn(s, move |c| {
                 let found = match &session {
@@ -711,7 +711,7 @@ pub fn run(s: &mut App, id: &str, tx: &mut Tx) -> bool {
         crate::note(s, id, "Wait for the message being sent, then steer.".into());
         return true;
     }
-    if s.client.is_none() {
+    if s.hosts.client().is_none() {
         crate::note(s, id, "Fixture mode: not sent".into());
         return true;
     }
@@ -999,7 +999,7 @@ pub fn unknown_goals(s: &App, id: &str) -> Vec<String> {
 }
 
 pub fn goal_as_new(s: &mut App, id: &str, goal: &str) {
-    if s.client.is_none() || s.complete.goal_pending.contains(id) || !unknown_goals(s, id).iter().any(|g| g == goal) {
+    if s.hosts.client().is_none() || s.complete.goal_pending.contains(id) || !unknown_goals(s, id).iter().any(|g| g == goal) {
         return;
     }
     let goal = goal.to_string();
@@ -1037,7 +1037,7 @@ fn fork_at(s: &mut App, from: &str, item: &str, turn: Option<String>, text: Stri
     if s.complete.forking {
         return;
     }
-    if s.client.is_none() {
+    if s.hosts.client().is_none() {
         crate::note(s, from, "Fixture mode: not forked".into());
         return;
     }
@@ -1178,7 +1178,7 @@ mod goal_tests {
     #[test]
     fn an_interrupted_goal_keeps_its_key_until_set_again_as_new() {
         let mut s = crate::empty(feed::derive::live::Overview::default(), false);
-        s.client = Some(feed::catalog::Client::new("http://127.0.0.1:1", "t"));
+        s.hosts.connected(feed::catalog::Client::new("http://127.0.0.1:1", "t"));
         let point = ("a".to_string(), "ship it".to_string());
         send_goal(&mut s, "a", "ship it".into(), "/goal ship it".into());
         let key = s.complete.goal_keys[&point].0.clone();

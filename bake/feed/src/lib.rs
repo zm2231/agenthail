@@ -37,6 +37,7 @@ pub mod handoffs;
 pub mod health;
 pub mod history;
 pub mod holders;
+pub mod host;
 pub mod hotkey;
 pub mod inspect;
 pub mod item;
@@ -55,6 +56,7 @@ pub mod notify;
 #[cfg(test)]
 mod mock;
 pub mod queue;
+pub mod platform;
 pub mod pool_signin;
 pub mod prefer;
 pub mod paste;
@@ -80,25 +82,3 @@ pub mod worksearch;
 pub use blocks::{Block, Kind};
 pub use item::Item;
 pub use store::Transcript;
-
-pub fn daemon_base() -> String {
-    std::env::var("AGENTHAIL_API_URL").unwrap_or_else(|_| "http://127.0.0.1:7412".into()).trim_end_matches('/').to_string()
-}
-
-pub fn daemon() -> anyhow::Result<(String, String)> {
-    let base = daemon_base();
-    let token = match std::env::var("AGENTHAIL_API_TOKEN") {
-        Ok(token) => token,
-        Err(_) => {
-            let home = std::env::var("HOME")?;
-            std::fs::read_to_string(format!("{home}/.agenthail/dashboard.token"))?.trim().to_string()
-        }
-    };
-    Ok((base, token))
-}
-
-pub fn dashboard_token() -> Option<String> {
-    let home = std::env::var("HOME").ok()?;
-    let token = std::fs::read_to_string(format!("{home}/.agenthail/dashboard.token")).ok()?;
-    Some(token.trim().to_string()).filter(|t| !t.is_empty())
-}

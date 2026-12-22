@@ -332,7 +332,7 @@ fn catch_me_up_shows_the_leads_reply_in_its_chat_once_its_turn_ends() {
     let dir = Dir::new("brief-reply");
     let mut rt = world(&dir);
     rt.update(|s, _| {
-        s.client = Some(super::answering(r#"{"ok": true, "ref": "@a", "result": {"evidence": "delivered", "sessionId": "a"}}"#));
+        s.hosts.connected(super::answering(r#"{"ok": true, "ref": "@a", "result": {"evidence": "delivered", "sessionId": "a"}}"#));
         s.ov.d.projects[0].lead = Some("a".into());
         crate::over::nav::go(s, agenthail_ui::nav::Route::session("a"));
     });

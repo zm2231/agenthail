@@ -51,7 +51,7 @@ pub fn take(s: &mut App, done: Done) {
 
 fn acknowledge(s: &mut App, id: i64) {
     s.notices.error = None;
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         s.notices.error = Some("Fixture mode: not acknowledged".into());
         return;
     };

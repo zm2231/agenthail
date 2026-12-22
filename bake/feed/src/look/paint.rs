@@ -176,24 +176,13 @@ fn load(data: &[u8]) -> Result<image::DynamicImage, String> {
     Ok(picture)
 }
 
-#[cfg(target_os = "macos")]
 fn from_heic(data: &[u8]) -> Result<image::DynamicImage, String> {
-    let dir = std::env::temp_dir().join(format!("agenthail-heic-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)));
+    let dir = std::env::temp_dir().join(format!("agenthail-heic-{}", crate::catalog::request_key()));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let (input, output) = (dir.join("in.heic"), dir.join("out.png"));
-    let converted = std::fs::write(&input, data)
-        .map_err(|e| e.to_string())
-        .and_then(|_| std::process::Command::new("/usr/bin/sips").args(["-s", "format", "png"]).arg(&input).arg("--out").arg(&output).output().map_err(|e| e.to_string()))
-        .and_then(|o| if o.status.success() { std::fs::read(&output).map_err(|e| e.to_string()) } else { Err(String::from_utf8_lossy(&o.stderr).trim().to_string()) });
-    let _ = std::fs::remove_file(&input);
-    let _ = std::fs::remove_file(&output);
-    let _ = std::fs::remove_dir(&dir);
+    let input = dir.join("in.heic");
+    let converted = std::fs::write(&input, data).map_err(|e| e.to_string()).and_then(|_| crate::platform::current().convert_image(&input, crate::platform::Convert::Png));
+    let _ = std::fs::remove_dir_all(&dir);
     image::load_from_memory(&converted?).map_err(|e| e.to_string())
-}
-
-#[cfg(not(target_os = "macos"))]
-fn from_heic(_: &[u8]) -> Result<image::DynamicImage, String> {
-    Err("HEIC pictures can be shown only on a Mac".into())
 }
 
 pub fn decode(data: &[u8], max_side: u32, sample_side: u32) -> Result<Decoded, String> {

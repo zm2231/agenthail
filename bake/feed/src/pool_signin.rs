@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::catalog::{Client, RespondError};
+use crate::platform::SignInReturn;
 
 pub const EXTENSION: &str = "claude-pool";
 pub const CALLBACK_PORT: u16 = 54545;
@@ -27,6 +28,12 @@ pub struct Holder {
 
 pub struct Callback {
     listeners: Vec<TcpListener>,
+}
+
+impl SignInReturn for Callback {
+    fn wait(&self, state: &str, wait: Duration, cancel: &AtomicBool) -> Result<String, String> {
+        Callback::wait(self, state, wait, cancel)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -181,7 +188,7 @@ impl Client {
         }
     }
 
-    pub fn pool_sign_in(&self, holder: &Holder, callback: Callback, open: impl FnOnce(&str), cancel: Arc<AtomicBool>, step: impl Fn(Step)) -> Result<Option<String>, String> {
+    pub fn pool_sign_in(&self, holder: &Holder, callback: Box<dyn SignInReturn>, open: impl FnOnce(&str), cancel: Arc<AtomicBool>, step: impl Fn(Step)) -> Result<Option<String>, String> {
         let started = self.pool_action(holder, "signin-start", json!({}), Duration::from_secs(30))?;
         let (Some(url), Some(state)) = (started["url"].as_str(), started["state"].as_str()) else { return Err("The pool didn't give a sign-in address.".into()) };
         open(url);

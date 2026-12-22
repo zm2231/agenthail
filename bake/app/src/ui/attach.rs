@@ -266,7 +266,7 @@ fn file_name(path: &Path) -> String {
 }
 
 fn add_imported(s: &mut App) {
-    if (s.client.is_none() && s.fixtures.is_none()) || s.attach.importing.is_empty() {
+    if (s.hosts.client().is_none() && s.fixtures.is_none()) || s.attach.importing.is_empty() {
         return;
     }
     let mut groups: Vec<(String, bool, Vec<PathBuf>)> = Vec::new();
@@ -335,7 +335,7 @@ pub fn paste(s: &mut App, content: &ClipboardContent) -> bool {
 }
 
 fn upload(s: &mut App, id: &str, local: u64, name: String, data: std::sync::Arc<[u8]>) {
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         s.attach.tray.uploaded(local, Err("Fixture mode: not uploaded".into()));
         return;
     };
@@ -510,7 +510,7 @@ pub fn pump(s: &mut App) -> bool {
     {
         changed = true;
         s.attach.rev += 1;
-        let Some(client) = s.client.clone() else {
+        let Some(client) = s.hosts.client().cloned() else {
             s.attach.pictures.insert(a.id.clone(), Picture::Failed("Couldn't load image".into()));
             continue;
         };
@@ -571,7 +571,7 @@ fn fetch(s: &mut App, key: &str, session: &str, id: &str, name: &str, then: Then
     if sent.loading {
         return;
     }
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         sent.failure = Some("Not available without the daemon".into());
         return;
     };

@@ -31,11 +31,12 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
 use feed::catalog::{Client, OpenRequest, Session, WorkItem};
+use feed::host::Hosts;
 use feed::composer::{Busy, Delivered, Drafts, TurnOptions, Unconfirmed, Unsent};
 use feed::derive::{Recorded, WorkKey};
 use feed::derive::live::{Fetched, Ledger, Overview};
 use feed::derive::tails::{self, Tail};
-use feed::source::{Live, Message};
+use feed::source::Message;
 use rune::{AppSpec, Chrome, KeyEvent, TextEdit, Tx, WindowOptions};
 use time::OffsetDateTime;
 
@@ -178,7 +179,7 @@ pub struct App {
     pub windows: ui::window::Windows,
     pub tabs: ui::tabs::State,
     last_rows: HashMap<String, Session>,
-    client: Option<Client>,
+    hosts: Hosts,
     overview_poke: Option<Sender<Ask>>,
     fixtures: Option<Fixtures>,
     inbox: Receiver<Bg>,
@@ -389,7 +390,7 @@ fn empty(live: Overview, persist: bool) -> App {
         windows: Default::default(),
         tabs: Default::default(),
         last_rows: HashMap::new(),
-        client: None,
+        hosts: Hosts::local(),
         overview_poke: None,
         fixtures: None,
         inbox,
@@ -413,12 +414,14 @@ fn init() -> App {
     let fixture = arg("--fixture");
     let fixtures = arg("--fixtures").or_else(|| std::env::var("AGENTHAIL_FIXTURES").ok());
     let recording = fixtures.as_ref().map(|dir| format!("{dir}/snapshot.json")).or_else(|| fixture.clone());
+    let hosts = Hosts::local();
     let (live, world_error) = match recording.as_deref().map(load_recorded) {
         Some(Ok(raw)) => (Overview::recorded(raw), None),
         Some(Err(error)) => (Overview::default(), Some(error)),
-        None => (kept::load(&feed::daemon_base()).unwrap_or_default(), None),
+        None => (hosts.endpoint().and_then(|e| kept::load(&e.base)).unwrap_or_default(), None),
     };
     let mut app = empty(live, recording.is_none());
+    app.hosts = hosts;
     if recording.is_some() || app.ov.live.kept() {
         app.sessions = app.ov.d.sessions.clone();
     }
@@ -524,7 +527,7 @@ pub fn load_pane(s: &mut App, id: &str) {
                 }
                 None => pane.status = "no recording for this session".into(),
             }
-        } else if let Ok(live) = Live::from_env(id.to_string()) {
+        } else if let Some(Ok(live)) = s.hosts.endpoint().map(|e| e.live(id.to_string())) {
             let (tx, rx) = wake::channel();
             std::thread::spawn(move || live.run(tx));
             pane.live = Some(rx);
@@ -562,7 +565,7 @@ fn rebuild(s: &mut App) -> bool {
 }
 
 pub(crate) fn fetch_tails(s: &mut App) {
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     let open: HashSet<String> = s.panes.keys().cloned().collect();
     for (id, last_active, at) in s.ov.live.due_tails(&open) {
         let (tx, client) = (s.outbox.clone(), client.clone());
@@ -673,7 +676,7 @@ pub(crate) fn fetch_requests(s: &mut App, id: &str) {
 }
 
 fn fetch_requests_at(s: &mut App, id: &str, delays_ms: &'static [u64]) {
-    if let Some(client) = s.client.clone() {
+    if let Some(client) = s.hosts.client().cloned() {
         let (tx, id) = (s.outbox.clone(), id.to_string());
         let start = std::time::Instant::now();
         std::thread::spawn(move || {
@@ -731,7 +734,7 @@ pub fn withdraw_request(s: &mut App, session: &str, request: &str) {
 
 fn settle_request(s: &mut App, session: &str, request: &str, run: impl FnOnce(&Client, &str, &str) -> Result<(), feed::catalog::RespondError> + Send + 'static) {
     let id = session.to_string();
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         note(s, &id, "Fixture mode: not sent".into());
         return;
     };
@@ -814,7 +817,7 @@ fn read_item(s: &mut App, key: &WorkKey) {
         }
         return;
     }
-    if let Some(client) = s.client.clone() {
+    if let Some(client) = s.hosts.client().cloned() {
         s.item_reads.0 += 1;
         let seq = s.item_reads.0;
         s.item_reads.1.insert(key.clone(), seq);
@@ -860,7 +863,7 @@ fn send_with(s: &mut App, id: &str, busy: Option<Busy>, tx: &mut Tx) {
     if message.is_empty() && !ui::attach::has(s, id) {
         return;
     }
-    if s.client.is_none() {
+    if s.hosts.client().is_none() {
         note(s, id, "Fixture mode: not sent".into());
         return;
     }
@@ -964,7 +967,7 @@ pub fn retry(s: &mut App, id: &str, tx: &mut Tx) {
 
 fn retry_key(s: &mut App, id: &str, key: &str, auto: bool, tx: &mut Tx) {
     let Some(unsent) = s.unsent.list(id).iter().find(|u| u.key == key).cloned() else { return };
-    if sending(s, id) || s.client.is_none() || closed(s, id) || feed::attach::missing_upload(&unsent.error).is_some() {
+    if sending(s, id) || s.hosts.client().is_none() || closed(s, id) || feed::attach::missing_upload(&unsent.error).is_some() {
         return;
     }
     if !auto {
@@ -1009,7 +1012,7 @@ fn redeliver(s: &mut App, tx: &mut Tx) -> bool {
     }
     let flying: Vec<String> = s.in_flight.keys().cloned().collect();
     s.redeliver.retain(|id, _| due.iter().any(|(d, _)| d == id) || flying.contains(id));
-    if s.client.is_none() {
+    if s.hosts.client().is_none() {
         return stopped_any;
     }
     for (id, key) in due {
@@ -1124,7 +1127,7 @@ fn boxed(s: &App, id: &str, unsent: &Unsent) -> bool {
 
 pub fn send_as_new(s: &mut App, id: &str, tx: &mut Tx) {
     let Some(unsent) = new_send_target(s, id) else { return };
-    if sending(s, id) || s.client.is_none() || !confirmed(s, id, Confirm::SendNew, true) {
+    if sending(s, id) || s.hosts.client().is_none() || !confirmed(s, id, Confirm::SendNew, true) {
         return;
     }
     clear_sent(s, id, &unsent);
@@ -1193,7 +1196,7 @@ pub fn send_reply(s: &mut App, id: &str, text: String, tx: &mut Tx) -> Result<St
 }
 
 fn dispatch(s: &mut App, id: &str, pending: Unsent, resent: bool, tx: &mut Tx) {
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     let id = id.to_string();
     s.confirming.remove(&id);
     s.in_flight.entry(id.clone()).or_default().push(pending.clone());
@@ -1241,7 +1244,7 @@ pub fn stop(s: &mut App, id: &str) {
     if s.stopping.contains(id) {
         return;
     }
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         note(s, id, "Fixture mode: not stopped".into());
         return;
     };

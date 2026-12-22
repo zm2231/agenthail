@@ -104,7 +104,7 @@ fn the_leads_open_ask_is_answered_from_the_project_lead_chat() {
     let (answered, actions) = (Arc::new(AtomicBool::new(false)), Actions::default());
     let base = daemon(answered.clone(), actions.clone());
     rt.update(|s, _| {
-        s.client = Some(feed::catalog::Client::new(&base, "t"));
+        s.hosts.connected(feed::catalog::Client::new(&base, "t"));
         crate::over::nav::go(s, agenthail_ui::nav::Route::session("other"));
         crate::over::nav::go(s, agenthail_ui::nav::Route::session("lead"));
     });
@@ -153,7 +153,7 @@ fn the_lead_chat_catches_up_on_asks_raised_and_closed_while_disconnected() {
     let answered = Arc::new(AtomicBool::new(true));
     let base = daemon(answered.clone(), Actions::default());
     rt.update(|s, _| {
-        s.client = Some(feed::catalog::Client::new(&base, "t"));
+        s.hosts.connected(feed::catalog::Client::new(&base, "t"));
         crate::over::nav::go(s, agenthail_ui::nav::Route::session("other"));
         crate::over::nav::go(s, agenthail_ui::nav::Route::session("lead"));
     });
@@ -196,7 +196,7 @@ fn something_else_answers_the_leads_ask_in_its_own_words() {
     let actions = Actions::default();
     let base = daemon(Arc::new(AtomicBool::new(false)), actions.clone());
     rt.update(|s, _| {
-        s.client = Some(feed::catalog::Client::new(&base, "t"));
+        s.hosts.connected(feed::catalog::Client::new(&base, "t"));
         crate::over::nav::go(s, agenthail_ui::nav::Route::session("lead"));
     });
     until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()));
@@ -230,7 +230,7 @@ fn its_waiting_row_takes_an_answer_to_the_leads_ask() {
     let actions = Actions::default();
     let base = daemon(Arc::new(AtomicBool::new(false)), actions.clone());
     rt.update(|s, _| {
-        s.client = Some(feed::catalog::Client::new(&base, "t"));
+        s.hosts.connected(feed::catalog::Client::new(&base, "t"));
         crate::over::nav::go(s, agenthail_ui::nav::Route::session("lead"));
     });
     until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()));
@@ -266,7 +266,7 @@ fn its_waiting_row_opens_the_reply_box_of_an_approval() {
     let listed: feed::decisions::Decision = serde_json::from_value(json!({"group": "waiting", "key": "request:lead", "sessionId": "lead", "projectId": "p1", "kind": "request", "reason": "Run the migration", "since": "2026-11-27T08:57:00Z", "answerable": true, "requests": [approval.clone()]})).unwrap();
     let base = daemon_with(approval, Arc::new(AtomicBool::new(false)), Actions::default());
     rt.update(move |s, _| {
-        s.client = Some(feed::catalog::Client::new(&base, "t"));
+        s.hosts.connected(feed::catalog::Client::new(&base, "t"));
         decided(s);
         s.ov.inbox.inbox.as_mut().unwrap().decisions = vec![listed];
         crate::rebuild(s);
@@ -302,7 +302,7 @@ fn a_workers_ask_is_answered_from_the_lead_chat_without_opening_the_worker() {
     let (answered, actions) = (Arc::new(AtomicBool::new(false)), Actions::default());
     let base = daemon_listing(grant(), Some(listed), answered, actions.clone());
     rt.update(move |s, _| {
-        s.client = Some(feed::catalog::Client::new(&base, "t"));
+        s.hosts.connected(feed::catalog::Client::new(&base, "t"));
         decided(s);
         s.ov.inbox.inbox.as_mut().unwrap().decisions = vec![decision];
         crate::rebuild(s);
@@ -357,7 +357,9 @@ fn counting_with(dir: &Dir, answered: Option<Arc<AtomicBool>>, request: serde_js
     let mut rt = runtime(app, (1440.0, 900.0));
     let base = answered.map(|a| daemon_with(request, a, Actions::default()));
     rt.update(move |s, _| {
-        s.client = base.map(|b| feed::catalog::Client::new(&b, "t"));
+        if let Some(b) = base {
+            s.hosts.connected(feed::catalog::Client::new(&b, "t"));
+        }
         decided(s);
         crate::rebuild(s);
         crate::over::nav::go(s, agenthail_ui::nav::Route::session("lead"));
@@ -717,7 +719,7 @@ fn a_newer_decisions_read_brings_a_permission_to_its_card_and_takes_it_off() {
     assert_eq!(lead_needs(&rt.state), [(crate::over::NeedKind::Approval, "Run git push".to_string())], "the listed permission is on its card and in Needs you");
 
     rt.update(|s, _| {
-        s.client = Some(feed::catalog::Client::new("http://127.0.0.1:9", "t"));
+        s.hosts.connected(feed::catalog::Client::new("http://127.0.0.1:9", "t"));
         s.ov.inbox.inbox.as_mut().unwrap().decisions = Vec::new();
         decided(s);
         crate::over::inbox::decided_moved(s);
@@ -727,7 +729,7 @@ fn a_newer_decisions_read_brings_a_permission_to_its_card_and_takes_it_off() {
     answered.store(true, Ordering::SeqCst);
     let base = daemon_with(permission(), answered.clone(), Actions::default());
     rt.update(move |s, _| {
-        s.client = Some(feed::catalog::Client::new(&base, "t"));
+        s.hosts.connected(feed::catalog::Client::new(&base, "t"));
         decided(s);
         crate::over::inbox::decided_moved(s);
     });
@@ -832,7 +834,7 @@ fn lead_chat_with_questions(dir: &Dir, size: (f32, f32), count: usize) -> Runtim
     let mut rt = runtime(app, size);
     let base = daemon_with(long_questions(count), Arc::new(AtomicBool::new(false)), Actions::default());
     rt.update(|s, _| {
-        s.client = Some(feed::catalog::Client::new(&base, "t"));
+        s.hosts.connected(feed::catalog::Client::new(&base, "t"));
         crate::over::nav::go(s, agenthail_ui::nav::Route::session("lead"));
     });
     until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()));
@@ -921,7 +923,7 @@ fn a_question_is_dismissed_only_once_its_decision_has_arrived() {
     let (answered, actions) = (Arc::new(AtomicBool::new(false)), Actions::default());
     let base = daemon(answered, actions.clone());
     rt.update(|s, _| {
-        s.client = Some(feed::catalog::Client::new(&base, "t"));
+        s.hosts.connected(feed::catalog::Client::new(&base, "t"));
         crate::over::nav::go(s, agenthail_ui::nav::Route::session("lead"));
     });
     until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()));
@@ -958,9 +960,9 @@ fn a_question_from_a_session_holding_an_item_is_dismissed_after_a_real_decisions
     let listed = json!([{"key": "ask:ask-1", "group": "waiting", "sessionId": "lead", "sessionAlias": "lead", "projectId": "p1", "kind": "ask", "reason": "Rubio first?", "since": "2026-11-27T08:58:00Z", "answerable": true, "requests": [ask()], "workItem": "p1-W1", "workTitle": "The lead's item", "ledgerKey": "p1"}]);
     let base = daemon_listing(ask(), Some(listed), answered, actions.clone());
     rt.update(|s, _| {
-        s.client = Some(feed::catalog::Client::new(&base, "t"));
+        s.hosts.connected(feed::catalog::Client::new(&base, "t"));
         crate::over::nav::go(s, agenthail_ui::nav::Route::session("lead"));
-        crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox);
+        crate::over::inbox::refresh(s.hosts.client().unwrap(), &s.ov.inbox);
     });
     until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()) && s.ov.inbox.inbox.as_ref().is_some_and(|i| !i.decisions.is_empty()));
     settle(&mut rt);
@@ -1072,7 +1074,7 @@ fn send_answers_takes_words_typed_for_one_of_several_questions() {
     let actions = Actions::default();
     let base = daemon_with(four_questions(), Arc::new(AtomicBool::new(false)), actions.clone());
     rt.update(|s, _| {
-        s.client = Some(feed::catalog::Client::new(&base, "t"));
+        s.hosts.connected(feed::catalog::Client::new(&base, "t"));
         crate::over::nav::go(s, agenthail_ui::nav::Route::session("lead"));
     });
     until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()));
@@ -1100,7 +1102,7 @@ fn send_answers_takes_words_typed_for_a_workers_question_in_the_lead_chat() {
     let actions = Actions::default();
     let base = daemon_listing(serde_json::Value::Null, Some(listed), Arc::new(AtomicBool::new(false)), actions.clone());
     rt.update(move |s, _| {
-        s.client = Some(feed::catalog::Client::new(&base, "t"));
+        s.hosts.connected(feed::catalog::Client::new(&base, "t"));
         decided(s);
         s.ov.inbox.inbox.as_mut().unwrap().decisions = vec![decision];
         crate::rebuild(s);

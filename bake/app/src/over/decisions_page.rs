@@ -143,7 +143,7 @@ pub(crate) fn skeleton(k: &Kit) -> El {
 }
 
 fn retry(s: &mut App) {
-    if let Some(client) = s.client.clone() {
+    if let Some(client) = s.hosts.client().cloned() {
         crate::over::inbox::refresh(&client, &s.ov.inbox);
     }
 }
@@ -164,7 +164,7 @@ fn filter(s: &App, k: &Kit) -> El {
 fn body(s: &App, key: &str, name: &str, k: &Kit, main_kit: &Kit) -> El {
     let mut c = col().key("decisions-body").w_full().max_w(MAX_W).gap(12.0);
     let Some(found) = &s.ov.inbox.inbox else {
-        if s.client.is_none() {
+        if s.hosts.client().is_none() {
             return c.child(problem("Couldn't read decisions: the app isn't connected to the daemon.".into(), k));
         }
         return c.child(skeleton(k)).child(skeleton(k));

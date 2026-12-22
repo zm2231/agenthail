@@ -44,7 +44,7 @@ impl Default for Earlier {
 }
 
 fn more(s: &mut App, key: &str) {
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     s.earlier.seq += 1;
     let seq = s.earlier.seq;
     let shown = s.earlier.projects.entry(key.to_string()).or_default();
@@ -62,7 +62,7 @@ fn more(s: &mut App, key: &str) {
 }
 
 fn reread(s: &mut App, key: &str) {
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     let Some(shown) = s.earlier.projects.get_mut(key) else { return };
     if shown.asked.is_some() {
         return;

@@ -5,6 +5,7 @@ use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 use feed::catalog::Client;
+use feed::host::Endpoint;
 use feed::wake::Sender;
 use feed::watch::Reconnect;
 use feed::look::{self as fl, Fit, Look, Rgb, Tint, View, Wallpaper};
@@ -154,7 +155,7 @@ fn redecode(s: &mut State) {
     let (Some(tx), paths) = (s.tx.clone(), s.look.images()) else { return };
     let chosen = CHOSEN.load(Ordering::Relaxed);
     std::thread::spawn(move || {
-        let Ok(client) = Client::from_env() else { return };
+        let Ok(client) = Endpoint::local().and_then(|e| e.client()) else { return };
         for path in paths {
             if SCREEN.load(Ordering::Relaxed) != side || CHOSEN.load(Ordering::Relaxed) != chosen {
                 return;
@@ -181,7 +182,7 @@ struct Reader {
 
 fn follow(tx: Sender<Got>) {
     let mut client = loop {
-        match Client::from_env() {
+        match Endpoint::local().and_then(|e| e.client()) {
             Ok(client) => break client,
             Err(e) => {
                 if tx.send(Got::Problem(Some(format!("Can't read appearance settings without Agenthail's sign-in ({e}); waiting for it.")))).is_err() {
@@ -191,15 +192,15 @@ fn follow(tx: Sender<Got>) {
             }
         }
     };
-    let device = fl::device_name();
+    let device = feed::platform::current().device_name();
     if tx.send(Got::Device(device.clone())).is_err() {
         return;
     }
-    let reader = RefCell::new(Reader { class: fl::device_class(), device, decoded_at: 0, fetched: Vec::new(), tx: tx.clone() });
+    let reader = RefCell::new(Reader { class: feed::platform::current().device_class(), device, decoded_at: 0, fetched: Vec::new(), tx: tx.clone() });
     let mut cursor: Option<u64> = None;
     let mut reconnect = Reconnect::default();
     loop {
-        if let Ok(fresh) = Client::from_env() {
+        if let Ok(fresh) = Endpoint::local().and_then(|e| e.client()) {
             client = fresh;
         }
         let after = match cursor {

@@ -514,7 +514,7 @@ fn a_session_list_rebuilds_the_overview_once_with_a_session_window_open() {
 
 fn beside(queued: bool) -> (App, Id) {
     let mut s = app();
-    s.client = Some(feed::catalog::Client::new("http://127.0.0.1:9", "t"));
+    s.hosts.connected(feed::catalog::Client::new("http://127.0.0.1:9", "t"));
     let row = |id: &str, count: i64| serde_json::from_value(serde_json::json!({"id": id, "surface": "codex", "name": id, "status": "idle", "open": true, "queueCount": count})).unwrap();
     s.sessions = vec![row("a", 0), row("b", if queued { 1 } else { 0 })].into();
     crate::over::nav::go(&mut s, agenthail_ui::nav::Route::session("a"));
@@ -1085,7 +1085,7 @@ fn a_role_menu_left_open_on_another_session_neither_shows_nor_blocks_the_next_on
     crate::ui::role::set_menu(&mut s, "a");
     give(&mut s, Kind::RoleMenu, MAIN);
     crate::over::nav::go(&mut s, agenthail_ui::nav::Route::session("b"));
-    s.client = Some(feed::catalog::Client::new("http://127.0.0.1:9", "t"));
+    s.hosts.connected(feed::catalog::Client::new("http://127.0.0.1:9", "t"));
     crate::ui::role::open_menu(&mut s, "a");
     assert_eq!(crate::ui::role::menu_session(&s), Some("a".into()), "pressed for a after moving away, it opens again instead of closing an unseen menu");
 }

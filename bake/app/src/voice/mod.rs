@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 
 use feed::catalog::Client;
+use feed::host::Endpoint;
 #[cfg(target_os = "macos")]
 use feed::voice::Peer;
 use feed::derive::World;
@@ -120,7 +121,7 @@ pub struct Win {
 impl Win {
     fn new(target: &str, name: &str) -> Win {
         let recording = crate::settings::fixtures();
-        let client = if recording { None } else { Client::from_env().ok() };
+        let client = if recording { None } else { Endpoint::local().and_then(|e| e.client()).ok() };
         let peer = match &client {
             Some(c) => c.voice_peer(),
             None if recording => Err("Voice needs the Agenthail daemon; this run plays a recording and has no daemon connection.".into()),

@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
-use std::path::PathBuf;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -403,10 +402,6 @@ pub fn limit_label(value: i64, fallback: i64) -> String {
     if value == fallback { format!("{value} (default)") } else { value.to_string() }
 }
 
-pub fn socket_path() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".agenthail/local.sock"))
-}
-
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(4);
 
 #[derive(Debug, PartialEq)]
@@ -418,7 +413,7 @@ pub enum SocketError {
 fn socket_call(method: &str, target: &str, body: Option<&Value>) -> Result<Value, SocketError> {
     #[cfg(unix)]
     {
-        let Some(path) = socket_path().filter(|p| p.exists()) else { return Err(SocketError::Missing) };
+        let Some(path) = crate::platform::current().local_socket().filter(|p| p.exists()) else { return Err(SocketError::Missing) };
         let mut stream = match std::os::unix::net::UnixStream::connect(&path) {
             Ok(s) => s,
             Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused) => return Err(SocketError::Missing),

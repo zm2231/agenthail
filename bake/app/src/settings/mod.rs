@@ -19,6 +19,7 @@ use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 use feed::catalog::Client;
+use feed::host::Endpoint;
 use feed::prefs::{Base, Compaction, CompactDraft, Failure, Notify, Person, Preference, RemoteControl, Settings};
 use feed::wake::Sender;
 use rune::{AppHandle, Cx, El, Icon, KeyEvent, ScrollSpec, TextEdit, Tx, WindowHandle, col, icon, row, text};
@@ -275,7 +276,7 @@ fn connect() -> (Option<Client>, String) {
     if fixtures() {
         return (None, "Settings are read from the daemon; this run plays a recording and has no daemon connection.".into());
     }
-    match Client::from_env() {
+    match Endpoint::local().and_then(|e| e.client()) {
         Ok(client) => (Some(client), String::new()),
         Err(e) => (None, format!("Couldn't reach the daemon's sign-in: {e}")),
     }

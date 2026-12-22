@@ -56,7 +56,7 @@ pub(crate) fn fetched<'a>(s: &'a App, id: &str) -> Option<&'a Session> {
 }
 
 fn spawn(s: &App, job: impl FnOnce(&feed::catalog::Client) -> Done + Send + 'static) {
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     let out = s.outbox.clone();
     std::thread::spawn(move || {
         let _ = out.send(Bg::Crew(job(&client)));
@@ -121,7 +121,7 @@ pub(crate) fn load(s: &mut App, id: &str) {
 }
 
 pub(crate) fn refresh(s: &mut App, id: &str) {
-    if s.client.is_none() || s.selected().is_none() {
+    if s.hosts.client().is_none() || s.selected().is_none() {
         return;
     }
     let line = lineage(s, id);

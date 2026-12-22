@@ -138,7 +138,7 @@ fn recheck(s: &mut App) -> bool {
     if !pins.due(&id) {
         return dropped;
     }
-    let Some(client) = s.client.clone() else { return dropped };
+    let Some(client) = s.hosts.client().cloned() else { return dropped };
     let pins = &mut s.ov.search.pins;
     pins.requests += 1;
     let (seq, revision) = (pins.requests, pins.revision.get(&id).copied().unwrap_or_default());

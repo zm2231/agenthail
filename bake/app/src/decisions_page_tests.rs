@@ -112,8 +112,8 @@ fn answering_or_dismissing_a_decision_on_one_screen_clears_it_from_every_screen(
     let (release, held) = std::sync::mpsc::channel();
     let base = daemon(open, actions.clone(), Some(held));
     rt.update(|s, _| {
-        s.client = Some(feed::catalog::Client::new(&base, "t"));
-        crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox);
+        s.hosts.connected(feed::catalog::Client::new(&base, "t"));
+        crate::over::inbox::refresh(s.hosts.client().unwrap(), &s.ov.inbox);
     });
     until(&mut rt, |s| s.ov.inbox.inbox.as_ref().is_some_and(|i| i.decisions.len() == 2));
     rt.update(|s, _| {
@@ -332,8 +332,8 @@ fn a_decision_menu_closes_when_its_decision_goes_and_keys_work_again() {
     let open = Arc::new(Mutex::new(vec![listed("ask-1", "Ship it", "w1")]));
     let base = daemon(open.clone(), Actions::default(), None);
     rt.update(|s, _| {
-        s.client = Some(feed::catalog::Client::new(&base, "t"));
-        crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox);
+        s.hosts.connected(feed::catalog::Client::new(&base, "t"));
+        crate::over::inbox::refresh(s.hosts.client().unwrap(), &s.ov.inbox);
     });
     until(&mut rt, |s| s.ov.inbox.inbox.as_ref().is_some_and(|i| i.decisions.len() == 1));
     on(&mut rt, decisions_route("p1"));
@@ -341,7 +341,7 @@ fn a_decision_menu_closes_when_its_decision_goes_and_keys_work_again() {
     assert!(shown(&rt, "decision-dismiss"), "the menu is open");
 
     open.lock().unwrap().clear();
-    rt.update(|s, _| crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox));
+    rt.update(|s, _| crate::over::inbox::refresh(s.hosts.client().unwrap(), &s.ov.inbox));
     until(&mut rt, |s| s.ov.inbox.inbox.as_ref().is_some_and(|i| i.decisions.is_empty()));
     drawn(&mut rt);
     assert_eq!(rt.state.ov.inbox.menu, None, "answered elsewhere, its menu closes");

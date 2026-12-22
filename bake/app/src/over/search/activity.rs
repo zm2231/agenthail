@@ -47,7 +47,7 @@ fn filter(p: &Panel) -> Filter {
 }
 
 fn load(s: &mut App, reset: bool) {
-    let client = s.client.clone();
+    let client = s.hosts.client().cloned();
     let st = &mut s.ov.search.activity;
     let tx = st.tx.clone();
     st.requests += 1;

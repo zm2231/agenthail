@@ -77,7 +77,7 @@ fn crew(dir: &Dir) -> (Runtime<App>, Answered) {
     let base = daemon(answered.clone());
     let decisions: Vec<feed::decisions::Decision> = ASKS.iter().map(|(id, q)| serde_json::from_value(listed(id, q)).unwrap()).collect();
     rt.update(move |s, _| {
-        s.client = Some(feed::catalog::Client::new(&base, "t"));
+        s.hosts.connected(feed::catalog::Client::new(&base, "t"));
         let here = feed::decisions::Part { read: true, decided: true, ..Default::default() };
         s.ov.inbox.inbox = Some(feed::decisions::Inbox { read: vec![String::new()], decided: vec![String::new()], parts: vec![here], decisions, ..Default::default() });
         let now = std::time::Instant::now();

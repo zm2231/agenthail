@@ -1,15 +1,13 @@
-use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Duration;
 
 use serde_json::Value;
 
 use crate::catalog::Client;
+use crate::host::Endpoint;
 use crate::version::Build;
 
 pub const PROTOCOL: i64 = 1;
 const PROBE: Duration = Duration::from_secs(8);
-const PACKAGE: &str = "/Library/Application Support/Agenthail";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Problem {
@@ -94,8 +92,8 @@ pub fn last_seen(problem: Option<&Problem>, for_: Duration) -> String {
     format!("{said} · as of {}", age(for_))
 }
 
-pub fn open() -> Result<Client, Problem> {
-    Client::from_env().map_err(|_| Problem::NoToken).and_then(keyed)
+pub fn open(endpoint: &Endpoint) -> Result<Client, Problem> {
+    endpoint.client().map_err(|_| Problem::NoToken).and_then(keyed)
 }
 
 fn keyed(client: Client) -> Result<Client, Problem> {
@@ -136,46 +134,6 @@ impl Client {
 pub(crate) fn timed_out(t: &ureq::Transport) -> bool {
     let io = std::error::Error::source(t).and_then(|e| e.downcast_ref::<std::io::Error>());
     io.is_some_and(|e| matches!(e.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock)) || t.to_string().contains("timed out")
-}
-
-pub fn cli(named: Option<String>, exe: Option<PathBuf>, home: Option<String>, runs: impl Fn(&Path) -> bool) -> Option<PathBuf> {
-    let bundled = exe.and_then(|e| Some(e.parent()?.parent()?.join("Resources/agenthail")));
-    let candidates = [
-        named.filter(|n| !n.is_empty()).map(PathBuf::from),
-        bundled,
-        Some(PathBuf::from("/opt/homebrew/bin/agenthail")),
-        Some(PathBuf::from("/usr/local/bin/agenthail")),
-        home.map(|h| PathBuf::from(h).join(".local/bin/agenthail")),
-    ];
-    candidates.into_iter().flatten().find(|p| runs(p))
-}
-
-fn executable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-}
-
-pub fn start_daemon() -> Result<(), Problem> {
-    let path = cli(std::env::var("AGENTHAIL_CLI").ok(), std::env::current_exe().ok(), std::env::var("HOME").ok(), executable)
-        .ok_or_else(|| Problem::StartFailed("No agenthail command was found on this Mac. Install Agenthail, then try again.".into()))?;
-    let mut command = Command::new(path);
-    command.args(["daemon", "restart"]);
-    if Path::new(PACKAGE).join("Agenthail Daemon.app/Contents/MacOS/agenthail").exists() {
-        let join = |base: String, old: Option<String>| old.filter(|o| !o.is_empty()).map_or(base.clone(), |o| format!("{base}:{o}"));
-        command
-            .env("AGENTHAIL_SIDECAR", format!("{PACKAGE}/sidecar.py"))
-            .env("AGENTHAIL_COOKIE_BRIDGE", format!("{PACKAGE}/cookie.mjs"))
-            .env("AGENTHAIL_PYTHON", format!("{PACKAGE}/runtime/python/bin/python3"))
-            .env("PYTHONPATH", join(format!("{PACKAGE}/pydeps"), std::env::var("PYTHONPATH").ok()))
-            .env("PATH", join("/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin".into(), std::env::var("PATH").ok()))
-            .env("PYTHONDONTWRITEBYTECODE", "1");
-    }
-    let out = command.output().map_err(|e| Problem::StartFailed(e.to_string()))?;
-    if out.status.success() {
-        return Ok(());
-    }
-    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)).trim().to_string();
-    Err(Problem::StartFailed(if said.is_empty() { "Agenthail could not restart.".into() } else { said }))
 }
 
 #[cfg(test)]
@@ -268,16 +226,5 @@ mod tests {
         assert_eq!(problem.start(), None);
         assert!(!problem.retries());
         drop(listener);
-    }
-
-    #[test]
-    fn the_command_is_found_where_the_mac_app_looks() {
-        let has = |set: &'static [&'static str]| move |p: &Path| set.iter().any(|s| Path::new(s) == p);
-        let exe = Some(PathBuf::from("/Applications/Rune.app/Contents/MacOS/rune"));
-        let home = Some("/Users/a".to_string());
-        assert_eq!(cli(Some("/x/agenthail".into()), exe.clone(), home.clone(), has(&["/x/agenthail", "/usr/local/bin/agenthail"])), Some("/x/agenthail".into()));
-        assert_eq!(cli(None, exe.clone(), home.clone(), has(&["/Applications/Rune.app/Contents/Resources/agenthail", "/opt/homebrew/bin/agenthail"])), Some("/Applications/Rune.app/Contents/Resources/agenthail".into()));
-        assert_eq!(cli(Some(String::new()), exe.clone(), home.clone(), has(&["/Users/a/.local/bin/agenthail"])), Some("/Users/a/.local/bin/agenthail".into()));
-        assert_eq!(cli(None, exe, home, has(&[])), None);
     }
 }

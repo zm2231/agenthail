@@ -53,7 +53,7 @@ fn catchup_in_the_lead_composer_sends_one_brief_request_and_no_message() {
     let seen = Seen::default();
     let base = daemon(seen.clone());
     rt.update(|s, _| {
-        s.client = Some(feed::catalog::Client::new(&base, "t"));
+        s.hosts.connected(feed::catalog::Client::new(&base, "t"));
         crate::over::nav::go(s, agenthail_ui::nav::Route::project("p1"));
     });
     settle(&mut rt);
@@ -131,7 +131,7 @@ fn a_message_to_an_idle_lead_opens_the_overview_composer_while_it_sends_and_rest
     let (release, held) = std::sync::mpsc::channel();
     let base = held_daemon(held);
     rt.update(|s, _| {
-        s.client = Some(feed::catalog::Client::new(&base, "t"));
+        s.hosts.connected(feed::catalog::Client::new(&base, "t"));
         crate::over::nav::go(s, agenthail_ui::nav::Route::project("p1"));
     });
     settle(&mut rt);
@@ -163,7 +163,7 @@ fn chat(name: &str, open: &str, typed_to: &str) -> (Runtime<App>, Seen, Dir) {
     let base = daemon(seen.clone());
     let open = open.to_string();
     rt.update(|s, _| {
-        s.client = Some(feed::catalog::Client::new(&base, "t"));
+        s.hosts.connected(feed::catalog::Client::new(&base, "t"));
         crate::over::nav::go(s, agenthail_ui::nav::Route::session(open.clone()));
     });
     settle(&mut rt);

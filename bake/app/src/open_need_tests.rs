@@ -132,8 +132,8 @@ fn needs_you_follows_the_inbox_once_it_is_read() {
     assert_eq!(targets(&rt.state), [crate::over::Target::Session("quiet".into())], "before the inbox is read, the session's own signals decide");
     let base = decisions_api(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
     rt.update(|s, _| {
-        s.client = Some(feed::catalog::Client::new(&base, "t"));
-        crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox);
+        s.hosts.connected(feed::catalog::Client::new(&base, "t"));
+        crate::over::inbox::refresh(s.hosts.client().unwrap(), &s.ov.inbox);
     });
     until(&mut rt, |s| s.ov.inbox.inbox.is_some());
     until(&mut rt, |s| targets(s) == [crate::over::Target::Session("a".into())]);
@@ -167,7 +167,7 @@ fn needs_you_follows_this_computers_inbox_once_it_has_been_read() {
         read_here(rt);
         settle(rt);
     };
-    rt.update(|s, _| s.client = Some(feed::catalog::Client::new(&base, "t")));
+    rt.update(|s, _| s.hosts.connected(feed::catalog::Client::new(&base, "t")));
     read(&mut rt);
     assert_eq!(rt.state.ov.needs.len(), 1, "an unread inbox leaves the session's own ask");
     failing.store(false, Ordering::SeqCst);
@@ -217,7 +217,7 @@ fn a_reply_to_a_session_in_needs_you_takes_it_off_without_waiting_for_the_next_p
     rt.update(|s, _| {
         let client = feed::catalog::Client::new(&base, "t");
         crate::over::inbox::start(&mut s.ov.inbox, &client);
-        s.client = Some(client);
+        s.hosts.connected(client);
     });
     until(&mut rt, |s| s.ov.needs.len() == 1);
     let pending = crate::fresh(&rt.state, "a", "Call it Aurora".into(), Vec::new());
@@ -258,7 +258,7 @@ fn waiting_on_the_person(name: &str) -> (Runtime<App>, Actions) {
     rt.update(|s, _| {
         let client = feed::catalog::Client::new(&base, "t");
         crate::over::inbox::start(&mut s.ov.inbox, &client);
-        s.client = Some(client);
+        s.hosts.connected(client);
     });
     until(&mut rt, |s| s.ov.needs.len() == 1);
     (rt, actions)

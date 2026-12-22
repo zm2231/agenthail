@@ -44,7 +44,7 @@ fn what(op: PrOp) -> &'static str {
 }
 
 fn send(s: &mut App, id: &str, op: PrOp, pr: &str) -> bool {
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         s.ov.notice = Some("Fixture mode: not sent".into());
         return false;
     };
@@ -104,7 +104,7 @@ fn save(s: &mut App) {
         s.prs.link_seq = s.prs.seq;
         s.prs.saving = true;
         s.prs.error = None;
-    } else if s.client.is_none() {
+    } else if s.hosts.client().is_none() {
         close(s);
     }
 }

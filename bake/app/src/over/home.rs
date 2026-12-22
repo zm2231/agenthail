@@ -174,7 +174,7 @@ fn measured_card(card: El, id: String) -> El {
 }
 
 fn looking(s: &App, moves: &[Move]) -> bool {
-    s.ov.inbox.inbox.is_none() && moves.is_empty() && s.client.is_some()
+    s.ov.inbox.inbox.is_none() && moves.is_empty() && s.hosts.client().is_some()
 }
 
 fn your_move(s: &App, moves: &[Move], k: &Kit, main_kit: &Kit) -> El {

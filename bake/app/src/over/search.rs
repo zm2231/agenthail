@@ -179,7 +179,7 @@ fn ask_sessions(s: &mut App, q: String) {
     st.basis = s.ov.d.jump_basis();
     st.stale = false;
     st.named.clear();
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         s.ov.search.answered = seq;
         s.ov.search.sessions = Some((q, seq, Some(Ok(Vec::new()))));
         return;
@@ -198,7 +198,7 @@ fn ask_codex(s: &mut App, q: String) {
     let st = &mut s.ov.search;
     st.requests += 1;
     let seq = st.requests;
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         s.ov.search.codex = Some((q, seq, Some(Err("Codex history search needs a running Agenthail.".into()))));
         return;
     };
@@ -330,7 +330,7 @@ pub fn run(s: &mut App, command: Command, tx: &mut Tx) {
 
 fn refresh(s: &mut App) {
     crate::ask_overview(s, crate::Ask::Reset);
-    if let Some(client) = s.client.clone() {
+    if let Some(client) = s.hosts.client().cloned() {
         crate::over::inbox::refresh(&client, &s.ov.inbox);
     }
     match selected(s) {

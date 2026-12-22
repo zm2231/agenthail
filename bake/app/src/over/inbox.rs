@@ -189,7 +189,7 @@ pub fn changed(s: &crate::App) {
 }
 
 pub fn reopened(s: &crate::App) {
-    if let Some(client) = &s.client {
+    if let Some(client) = s.hosts.client() {
         check_version(client, &s.ov.inbox.tx);
     }
     changed(s);
@@ -205,7 +205,7 @@ fn acted(s: &mut crate::App, on: OnNeed) {
 }
 
 fn acted_on_host(s: &mut crate::App, on: OnNeed, host: String) {
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     s.ov.inbox.hurried.add(on, host, Instant::now());
     read_now(&client, &s.ov.inbox, Ask::Acted);
 }
@@ -544,7 +544,7 @@ fn act(s: &mut crate::App, d: &Decision, outcome: &str, shown: Vec<(String, Stri
     if s.ov.inbox.acting.contains(&id) {
         return;
     }
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         s.ov.inbox.notes.insert(id, (d.hold_key(), "Fixture mode: not sent".into()));
         return;
     };
@@ -569,7 +569,7 @@ pub fn answer(s: &mut crate::App, d: &Decision, request: &str, response: Respons
         return;
     }
     let request = request.to_string();
-    if !s.ov.inbox.acting.contains(&d.id()) && s.client.is_some() {
+    if !s.ov.inbox.acting.contains(&d.id()) && s.hosts.client().is_some() {
         s.ov.inbox.answered.insert(d.id(), request.clone());
     }
     let outcome = if response.choices.is_empty() { "Answered in your own words" } else { "Answered" };
@@ -593,7 +593,7 @@ fn send_reply(s: &mut crate::App, d: &Decision) {
         return;
     }
     let who = title_of(s, d);
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         s.ov.inbox.notes.insert(id, (d.hold_key(), "Fixture mode: not sent".into()));
         return;
     };
@@ -860,7 +860,7 @@ pub fn settle_briefs(s: &mut crate::App) {
 }
 
 pub fn ask_brief(s: &mut crate::App, project: &str) {
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         s.ov.inbox.briefs.insert(project.into(), BriefState { notice: Some("Fixture mode: not sent".into()), failed: true, ..Default::default() });
         return;
     };

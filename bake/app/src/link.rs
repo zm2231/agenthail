@@ -39,7 +39,7 @@ fn follow(s: &mut App, link: Link, tx: &mut Tx) {
 
 pub fn resolve(s: &mut App, want: Want) {
     let Want::Session { reference, .. } = &want else { return };
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     let reference = reference.clone();
     let tx = s.outbox.clone();
     std::thread::spawn(move || {

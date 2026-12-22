@@ -149,7 +149,7 @@ fn a_goal_on_another_computer_reads_its_queue_without_looping() {
     let mut rt = unframed(app(vec![far], &dir));
     let (client, heard) = queue_api(r#"{"items": [{"id": 8, "sessionId": "r", "status": "pending", "operation": "goal"}]}"#);
     rt.update(|s, _| {
-        s.client = Some(client);
+        s.hosts.connected(client);
         s.fixtures = None;
         crate::over::nav::go(s, agenthail_ui::nav::Route::session("r"));
     });

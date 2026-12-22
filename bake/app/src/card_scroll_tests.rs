@@ -55,7 +55,7 @@ fn waiting_session(dir: &Dir, lead: bool) -> Runtime<App> {
     stream.send(feed::source::Message::CaughtUp).unwrap();
     let base = daemon(permission_ask());
     rt.update(|s, _| {
-        s.client = Some(feed::catalog::Client::new(&base, "t"));
+        s.hosts.connected(feed::catalog::Client::new(&base, "t"));
         crate::over::nav::go(s, agenthail_ui::nav::Route::session("e2"));
     });
     until(&mut rt, |s| s.requests.get("e2").is_some_and(|r| !r.is_empty()) && s.panes.get("e2").is_some_and(|p| !p.blocks.is_empty()));

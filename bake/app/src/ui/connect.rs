@@ -31,7 +31,7 @@ pub struct Link {
 }
 
 pub fn start(s: &mut App) {
-    match connect::open() {
+    match s.hosts.endpoint().ok_or(Problem::NoToken).and_then(connect::open) {
         Ok(client) => attach(s, client),
         Err(problem) => down(s, problem),
     }
@@ -47,7 +47,7 @@ fn attach(s: &mut App, client: Client) {
     crate::watch_overview(client.clone(), s.outbox.clone(), poked, stream);
     s.overview_poke = Some(poke);
     crate::over::inbox::start(&mut s.ov.inbox, &client);
-    s.client = Some(client);
+    s.hosts.connected(client);
     if s.ov.live.kept() {
         crate::fetch_tails(s);
     }
@@ -233,7 +233,7 @@ pub fn retry(s: &mut App) {
     if matches!(s.link.problem, Some(Problem::StartFailed(_))) {
         s.link.problem = None;
     }
-    if s.client.is_none() {
+    if s.hosts.client().is_none() {
         return start(s);
     }
     if let Some(poke) = &s.link.poke {
@@ -248,7 +248,7 @@ pub fn start_daemon(s: &mut App) {
     s.link.starting = true;
     let tx = s.outbox.clone();
     std::thread::spawn(move || {
-        let result = connect::start_daemon();
+        let result = feed::platform::current().restart_daemon();
         if result.is_ok() {
             std::thread::sleep(SETTLE);
         }

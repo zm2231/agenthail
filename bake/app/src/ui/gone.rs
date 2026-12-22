@@ -76,7 +76,7 @@ fn watch_one(s: &mut App, id: String) -> bool {
     if super::session_menu::changing(s, &id) {
         return false;
     }
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         if s.missing.contains_key(&id) {
             return false;
         }
@@ -151,7 +151,7 @@ pub fn recheck(s: &mut App, id: &str) {
 }
 
 fn fix(s: &mut App, id: &str, fix: Fix) {
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     if s.missing.get(id).is_none_or(|m| !m.fresh || m.fixing.is_some() || super::session_menu::changing(s, &m.id)) {
         return;
     }
