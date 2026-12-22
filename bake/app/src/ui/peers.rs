@@ -70,3 +70,7 @@ pub fn badge(who: &Who, size: f32) -> El {
         .fill(rune::oklch(0.56, 0.13, who.hue()))
         .child(text(who.initial()).font(rune::TextStyle::new(size * 0.5, 700.0)).color(Color::WHITE))
 }
+
+pub fn ink(name: &str) -> Color {
+    rune::oklch(if theme::paint().dark { 0.78 } else { 0.50 }, 0.12, theme::hue_for(name.trim_start_matches('@')))
+}

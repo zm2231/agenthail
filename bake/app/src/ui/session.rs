@@ -128,15 +128,17 @@ pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
         .child(bar)
         .children(stuck)
         .children(line)
-        .on_layout(|s: &mut App, r: [f32; 4]| {
-            s.cover.set_composer(r);
-            crate::trace::composer(r);
-        });
+        .on_layout(|_: &mut App, r: [f32; 4]| crate::trace::composer(r));
     let box_el = match s.cover.room(COMPOSER_BELOW) {
         Some(room) => box_el.max_h(room),
         None => box_el,
     };
-    col().w_full().items_center().px(space::S24).pb(COMPOSER_BELOW).mt(-COMPOSER_OVER).child(box_el)
+    dock(s, x, box_el, k)
+}
+
+fn dock(s: &App, x: &Session, box_el: El, k: &Kit) -> El {
+    let covered = col().key("composer-dock").w_full().max_w(look::COLUMN).items_center().children(crate::over::lead::crew_line(s, &x.id, k)).child(box_el).on_layout(|s: &mut App, r: [f32; 4]| s.cover.set_composer(r));
+    col().w_full().items_center().px(space::S24).pb(COMPOSER_BELOW).mt(-COMPOSER_OVER).child(covered)
 }
 
 fn placeholder(s: &App, x: &Session) -> String {
@@ -366,9 +368,8 @@ pub(crate) fn read_only(s: &App, x: &Session, why: String, k: &Kit) -> El {
         .fill(agenthail_ui::theme::raised())
         .border(1.0, agenthail_ui::theme::line())
         .children(crate::ui::background::dock(s, x, k))
-        .child(closed_note(why, k))
-        .on_layout(|s: &mut App, r: [f32; 4]| s.cover.set_composer(r));
-    col().w_full().items_center().px(space::S24).pb(COMPOSER_BELOW).mt(-COMPOSER_OVER).child(notice)
+        .child(closed_note(why, k));
+    dock(s, x, notice, k)
 }
 
 pub(crate) fn conversation(s: &App, id: &str, center: El, k: &Kit) -> El {

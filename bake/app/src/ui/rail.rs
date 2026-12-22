@@ -190,6 +190,7 @@ pub(crate) fn rail(s: &App, x: &Session, k: &Kit) -> El {
     let mut parts: Vec<El> = Vec::new();
     parts.extend(super::ready::led_by(s, &x.id).and_then(|p| super::ready::link(s, &p.key, k)).map(|link| row().w_full().pt(space::S16).gap(space::S8).items_center().child(look::lead_pill(k)).child(spacer()).child(link)));
     parts.push(session_facts(s, x, k));
+    parts.extend(super::lead_rail::sections(s, x, k));
     if let Some(work) = x.primary_work(s.work_pick.get(&x.id)) {
         let yours = x.state(s.ov.d.shown) == State::NeedsYou;
         parts.extend(on_this_work(s, x, work, yours, k));

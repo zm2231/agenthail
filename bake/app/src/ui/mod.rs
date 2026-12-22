@@ -42,6 +42,7 @@ pub mod paste;
 pub mod pr_link;
 pub(crate) mod ready;
 pub mod role;
+pub(crate) mod lead_rail;
 pub(crate) mod rail;
 pub(crate) mod session;
 mod session_dialogs;
