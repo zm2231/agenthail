@@ -302,6 +302,25 @@ fn a_chats_selected_tab_comes_back_after_a_restart() {
 }
 
 #[test]
+fn a_moved_chat_keeps_its_tabs() {
+    if !isolated("panel_tabs::a_moved_chat_keeps_its_tabs") {
+        return;
+    }
+    let dir = Dir::new("panel-rekey");
+    let mut rt = with_views(&dir);
+    press(&mut rt, "panel-tab-view:sales");
+    press(&mut rt, "panel-tab-close-view:sales");
+    press(&mut rt, "panel-tab-changes");
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("b")));
+    for _ in 0..20 {
+        rt.frame(DT);
+    }
+    rt.update(|s, _| crate::follow_rekeys(s, [("a".to_string(), "a2".to_string())]));
+    let saved = serde_json::from_str::<serde_json::Value>(&crate::over::layout::encode(&rt.state)).unwrap()["chatPanels"].clone();
+    assert!(saved.get("a").is_none() && saved["a2"]["selected"] == "changes" && saved["a2"]["closed"]["sales"].is_u64(), "the chat's tabs move with it: {saved}");
+}
+
+#[test]
 fn remembered_chats_are_bounded_and_the_oldest_go_first() {
     let saved: serde_json::Map<String, serde_json::Value> = (0..150).map(|i| (format!("c{i}"), json!({"selected": "changes", "at": i}))).collect();
     let kept = crate::ui::panel_views::Memory::from_json(&serde_json::Value::Object(saved)).to_json();
@@ -332,4 +351,11 @@ fn many_tabs_stay_on_one_scrolling_row() {
     let (strip, add) = (rt.elements().into_iter().find(|e| e.key.as_deref() == Some("panel-tabs-scroll")).unwrap().rect, rt.elements().into_iter().find(|e| e.key.as_deref() == Some("panel-add-trigger")).unwrap().rect);
     assert!(tabs.iter().any(|r| r[0] + r[2] > strip[0] + strip[2]), "the tabs overflow the strip, which scrolls");
     assert!(add[0] >= strip[0] + strip[2] - 0.5, "+ stays in view past the scrolling tabs");
+
+    rt.update(|s, _| crate::ui::panel::select(s, "ext:local/inbox/page"));
+    for _ in 0..60 {
+        rt.frame(DT);
+    }
+    let last = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("panel-tab-ext:local/inbox/page")).unwrap().rect;
+    assert!(last[0] >= strip[0] - 0.5 && last[0] + last[2] <= strip[0] + strip[2] + 0.5, "selecting a tab scrolls it into view: {last:?} in {strip:?}");
 }

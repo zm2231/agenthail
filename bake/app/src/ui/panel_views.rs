@@ -114,6 +114,16 @@ pub fn open(s: &mut App, name: &str) {
     super::panel::select(s, &format!("{VIEW}{name}"));
 }
 
+pub fn rekey(s: &mut App, old: &str, new: &str) {
+    let memory = &mut s.panel.chats;
+    if let Some(chat) = memory.chats.remove(old) {
+        memory.chats.entry(new.to_string()).or_insert(chat);
+    }
+    for shown in memory.shown.values_mut().filter(|c| c.as_str() == old) {
+        *shown = new.to_string();
+    }
+}
+
 pub fn remembered(s: &App, session: &str) -> Option<String> {
     let chat = key(s, session);
     if s.panel.chats.shown.get(&s.windows.current()) == Some(&chat) {

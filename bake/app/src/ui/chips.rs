@@ -46,7 +46,7 @@ fn chip_row(s: &App, x: &Session, chip: &Chip, k: &Kit) -> El {
 
 fn context_row(s: &App, x: &Session, k: &Kit) -> Option<El> {
     let compacting = s.menus.busy.contains(&(x.id.clone(), "compact"));
-    let mut value = row().key("context-use").gap(space::S8).items_center();
+    let mut value = row().key("context-use").gap(space::S8).items_center().justify_end().flex_wrap().shrink().min_w(0.0);
     if let Some(usage) = s.menus.context.get(&x.id) {
         if let Some(f) = usage.fraction() {
             value = value.child(ProgressCircle::new(f).size(14.0).label("Context used").build(k));

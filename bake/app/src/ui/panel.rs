@@ -48,6 +48,7 @@ pub struct Pins {
     pub extensions: Vec<String>,
     pub chats: super::panel_views::Memory,
     pub adding: bool,
+    revealed: String,
 }
 
 fn kind(id: &str) -> Option<&'static Kind> {
@@ -73,6 +74,16 @@ pub fn select(s: &mut App, id: &str) {
         crate::refresh_diff(s);
     }
     super::panel_views::selected_now(s);
+}
+
+pub fn reveal(s: &mut App, tx: &mut rune::Tx) {
+    let Some(x) = s.selected().and_then(|id| crate::session(s, id)).filter(|_| crate::over::panel::is_open(s)) else { return };
+    let tab = selected(s, x);
+    let shown = format!("{}:{}:{tab}", s.windows.current(), x.id);
+    if s.panel.revealed != shown {
+        s.panel.revealed = shown;
+        tx.scroll_into_view_in("panel-tabs-scroll", format!("panel-tab-{tab}"));
+    }
 }
 
 pub fn changes_shown(tab: &str) -> bool {
@@ -199,10 +210,7 @@ pub fn panel(s: &App, x: &Session, k: &Kit) -> El {
             .motion(SPRING)
             .role("tab")
             .label(if fresh { format!("{}, new", entry.title) } else { entry.title.clone() })
-            .on_press(move |s: &mut App, tx: &mut rune::Tx| {
-                select(s, &pick);
-                tx.scroll_into_view_in("panel-tabs-scroll", format!("panel-tab-{pick}"));
-            })
+            .on_press(move |s: &mut App| select(s, &pick))
             .children(fresh.then(|| el().key(format!("panel-tab-new-{}", entry.id)).size(6.0, 6.0).radius(3.0).fill(agenthail_ui::theme::you())))
             .child(text(entry.title).font(k.text(agenthail_ui::theme::META)).color(if on { agenthail_ui::theme::ink() } else { agenthail_ui::theme::ink2() }).truncate().max_w(140.0));
         if entry.closes {

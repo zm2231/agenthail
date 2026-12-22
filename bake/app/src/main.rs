@@ -1490,6 +1490,7 @@ fn follow_rekeys(s: &mut App, learned: impl IntoIterator<Item = (String, String)
         move_key(&mut s.busy_pick, &old, &new);
         move_key(&mut s.redeliver, &old, &new);
         ui::turn_options::rekey(s, &old, &new);
+        ui::panel_views::rekey(s, &old, &new);
         if feed::composer::current(&before, &old) != new {
             ui::inspect::rekey(s, &old, &new);
         }
@@ -1837,6 +1838,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     changed |= ui::attach::pump(s);
     changed |= views::pump(s);
     changed |= ui::panel_views::pump(s);
+    ui::panel::reveal(s, tx);
     changed |= ui::send_bar::expire_notes(s);
     changed |= ui::text_size::pump(s);
     changed |= redeliver(s, tx);

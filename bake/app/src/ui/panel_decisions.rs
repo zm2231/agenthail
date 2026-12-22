@@ -33,7 +33,8 @@ fn shown<'a>(s: &'a App, x: &Session) -> (Vec<&'a Decision>, bool) {
 
 pub fn entries(s: &App, x: &Session) -> Vec<Entry> {
     let (listed, mine) = shown(s, x);
-    let n = listed.len() + usize::from(mine);
+    let own = if mine { super::waiting::questions(&super::waiting::open_requests(s, x)).max(1) } else { 0 };
+    let n = listed.len() + own;
     vec![Entry { id: DECISIONS.to_string(), title: if n == 0 { "Decisions".to_string() } else { format!("Decisions · {n}") }, closes: false }]
 }
 
