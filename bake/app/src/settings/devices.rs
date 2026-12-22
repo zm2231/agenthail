@@ -68,12 +68,29 @@ fn spawn(s: &mut Prefs, job: impl FnOnce(&Client) -> Got + Send + 'static) -> bo
     s.in_flight += 1;
     let tx = s.tx.clone();
     std::thread::spawn(move || {
-        let _ = tx.send(Done::Devices(job(&client)));
+        if let Err(unheard) = tx.send(Done::Devices(job(&client))) {
+            unused(&client, unheard.0);
+        }
     });
     true
 }
 
-fn start(s: &mut Prefs) {
+fn unused(client: &Client, done: Done) {
+    if let Done::Devices(Got::Started(_, Ok(p))) = done {
+        let _ = client.cancel_pairing(&p.id);
+    }
+}
+
+pub fn leave(s: &mut Prefs) {
+    put_away(s);
+    let Some(client) = s.client.clone() else { return };
+    let waiting: Vec<Done> = s.rx.try_iter().collect();
+    if !waiting.is_empty() {
+        std::thread::spawn(move || waiting.into_iter().for_each(|done| unused(&client, done)));
+    }
+}
+
+pub(crate) fn start(s: &mut Prefs) {
     if s.dev.starting || s.dev.abandoned || s.dev.pairing.is_some() || busy(s) {
         return;
     }

@@ -1056,3 +1056,24 @@ fn a_phone_on_its_side_has_no_usage_bar_and_shows_two_pieces_of_work_over_the_me
         assert!(!shown(&rt, "offline-computers"), "with the sidebar away its foot is away too");
     }
 }
+
+#[test]
+fn a_chat_picked_in_settings_opens_over_the_page_or_sidebar_behind() {
+    if !isolated("narrow::a_chat_picked_in_settings_opens_over_the_page_or_sidebar_behind") {
+        return;
+    }
+    let dir = Dir::new("narrow-settings-chat");
+    for size in [PHONE, UPRIGHT] {
+        let mut rt = opened(&dir, size);
+        go(&mut rt, Route::Home);
+        rt.update(|s, _| s.ov.drawer.open = true);
+        settle(&mut rt);
+        crate::ui::delivery::ask(crate::ui::delivery::Asked::ShowChat("a".into()));
+        rt.update(|s, _| {
+            crate::ui::delivery::poll(s);
+        });
+        settle(&mut rt);
+        assert_eq!(rt.state.route(), Some(&Route::session("a")));
+        assert!(!rt.state.ov.drawer.open && !shown(&rt, "sidebar-screen"));
+    }
+}

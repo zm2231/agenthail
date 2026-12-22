@@ -128,6 +128,10 @@ fn waits_on_decision(s: &App, ask: &str) -> bool {
     !ask.is_empty() && s.ov.inbox.inbox.as_ref().is_some_and(|i| i.decisions.iter().any(|d| d.requests.iter().any(|r| r.id == ask)))
 }
 
+pub fn forget_asked() {
+    ASKED.take();
+}
+
 fn take_asked(s: &mut App) -> bool {
     let list = ASKED.with_borrow_mut(std::mem::take);
     for what in &list {
@@ -142,12 +146,13 @@ fn take_asked(s: &mut App) -> bool {
                 let id = feed::composer::current(&s.rekeyed, session).to_string();
                 answer(s, &id, ask);
             }
-            Asked::ShowSurface(surface) => {
-                crate::over::sessions::show_surface(s, surface);
-                crate::shell::narrow::picked(s);
+            Asked::ShowSurface(surface) => crate::over::sessions::show_surface(s, surface),
+            Asked::ShowChat(id) => {
+                let id = feed::composer::current(&s.rekeyed, id).to_string();
+                crate::over::nav::go(s, agenthail_ui::nav::Route::session(&id));
             }
-            Asked::ShowChat(id) => crate::select(s, id),
         }
+        crate::shell::narrow::picked(s);
     }
     !list.is_empty()
 }

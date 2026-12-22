@@ -150,12 +150,12 @@ fn a_computer_that_was_never_reached_gives_no_number_and_no_all_clear() {
     }
     let dir = Dir::new("need-count-unreached");
     let mut s = app(vec![session("quiet", 3, json!({"name": "quiet"}))], &dir);
-    crate::ui::connect::unopened(&mut s, feed::connect::Problem::NoToken);
+    crate::ui::connect::start(&mut s);
     assert!(s.link.problem.is_some());
     let (_, asks) = std::sync::mpsc::channel();
     let mut seen = Seen { rt: runtime(s, SIZE), asks };
     seen.agrees(None, "no connection");
-    assert!(!seen.says("Nothing needs you") && seen.says("Couldn't read what needs you") && !seen.says("Trying again"));
+    assert!(!seen.says("Nothing needs you") && seen.says("Couldn't read what needs you") && seen.says("Trying again."));
     assert_eq!(seen.rt.state.ov.needs_in("p1"), None);
 
     seen.rt.update(|s, _| {
@@ -165,4 +165,25 @@ fn a_computer_that_was_never_reached_gives_no_number_and_no_all_clear() {
     seen.hear(vec![Read::Paired(Some(Vec::new())), sent("", &[])]);
     seen.agrees(Some(0), "connected, with nothing waiting");
     assert!(seen.says("Nothing needs you."));
+}
+
+#[test]
+fn a_connection_that_could_not_open_at_launch_opens_by_itself_once_its_key_is_there() {
+    if !isolated("need_count::a_connection_that_could_not_open_at_launch_opens_by_itself_once_its_key_is_there") {
+        return;
+    }
+    unsafe { std::env::set_var("AGENTHAIL_API_URL", "http://127.0.0.1:9") };
+    let dir = Dir::new("need-count-opens");
+    let mut s = app(Vec::new(), &dir);
+    crate::ui::connect::start(&mut s);
+    assert!(s.hosts.client().is_none() && s.link.opening());
+    crate::ui::connect::open_again(&mut s);
+    assert!(s.hosts.client().is_none() && s.link.opening(), "it keeps looking while there is no key");
+
+    let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join(".agenthail");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join("dashboard.token"), "sample").unwrap();
+    crate::ui::connect::open_again(&mut s);
+    assert!(s.hosts.client().is_some() && s.ov.inbox.reading() && !s.link.opening());
+    assert_eq!(crate::over::needs_count(&s), None, "no number until the read answers");
 }

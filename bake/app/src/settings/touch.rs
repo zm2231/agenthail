@@ -48,9 +48,17 @@ pub fn opened(s: &mut Prefs, tab: Option<usize>) {
     }
 }
 
-pub fn restart(s: &mut Prefs) {
+fn unwatch(s: &mut Prefs) {
+    s.rewatch = false;
     s.watcher.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-    devices::put_away(s);
+}
+
+pub fn restart(s: &mut Prefs) {
+    unwatch(s);
+    devices::leave(s);
+    accounts::close(s);
+    super::overview::forget();
+    crate::ui::delivery::forget_asked();
     let mut next = super::init();
     next.watcher = s.watcher.clone();
     (next.tab, next.touch.open) = (s.tab, s.touch.open);
@@ -61,6 +69,7 @@ pub fn away(s: &mut Prefs) {
     if !form::touch() {
         return;
     }
+    unwatch(s);
     devices::put_away(s);
     accounts::close(s);
     WINDOW.with(|w| {

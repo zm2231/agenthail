@@ -28,6 +28,13 @@ pub struct Link {
     as_of: Option<Instant>,
     reported: Option<Instant>,
     answered: Option<Instant>,
+    opening: bool,
+}
+
+impl Link {
+    pub fn opening(&self) -> bool {
+        self.opening
+    }
 }
 
 pub fn start(s: &mut App) {
@@ -40,6 +47,31 @@ pub fn start(s: &mut App) {
 pub(crate) fn unopened(s: &mut App, problem: Problem) {
     s.ov.inbox.unreached = true;
     down(s, problem);
+    open_later(s);
+}
+
+fn open_later(s: &mut App) {
+    if s.link.opening || s.hosts.endpoint().is_none() {
+        return;
+    }
+    s.link.opening = true;
+    let tx = s.outbox.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(RECONNECT);
+        let _ = tx.send(Bg::OpenAgain);
+    });
+}
+
+pub fn open_again(s: &mut App) {
+    s.link.opening = false;
+    if s.hosts.client().is_some() {
+        return;
+    }
+    match s.hosts.endpoint().map(connect::open) {
+        Some(Ok(client)) => attach(s, client),
+        Some(Err(_)) => open_later(s),
+        None => {}
+    }
 }
 
 fn attach(s: &mut App, client: Client) {

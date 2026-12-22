@@ -17,8 +17,8 @@ pub const TAB: usize = 0;
 #[derive(Default)]
 pub struct Overview {
     pub permissions: Option<Result<Permissions, Failure>>,
-    tally: Tally,
-    needs: usize,
+    pub tally: Tally,
+    pub needs: usize,
     shown: HashSet<String>,
     stale: bool,
 }
@@ -31,6 +31,11 @@ thread_local! {
 pub fn initial() -> Overview {
     let (tally, needs) = LIVE.with(|l| l.borrow().clone());
     Overview { tally, needs, ..Overview::default() }
+}
+
+pub fn forget() {
+    LIVE.take();
+    CHATS.take();
 }
 
 pub fn chats() -> Arc<Vec<Session>> {
@@ -131,7 +136,13 @@ fn permissions(s: &Prefs, k: &Kit) -> Option<El> {
         rows.push(parts::problem(problem, k));
     }
     rows.extend(state.grants.iter().map(|g| grant_row(g, k)));
-    if state.askable() {
+    if agenthail_ui::form::touch() {
+        if !state.grants.iter().any(|g| matches!(g.state.as_str(), "missing" | "denied")) {
+            return Some(section("Privacy permissions", rows, state.held_by(), k));
+        }
+        let words = format!("macOS asks for these on its own screen. Open Agenthail's Settings on {} to allow them.", crate::pairing::here());
+        rows.push(row().w_full().px(16.0).py(12.0).child(parts::lead(text(words).font(k.text(META)).color(theme::ink2()).wrap())).key("settings-permissions-there"));
+    } else if state.askable() {
         let asking = saving(s, "permissions-ask");
         let button = parts::button("Ask macOS").control_size(ControlSize::Small).disabled(asking || busy(s)).on_press(ask).build(k).key("settings-permissions-ask");
         rows.push(

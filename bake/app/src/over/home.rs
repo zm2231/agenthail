@@ -193,7 +193,7 @@ fn your_move(s: &App, moves: &[Move], k: &Kit, main_kit: &Kit) -> El {
     }
     let unread = s.ov.own() == Own::Failed;
     let notes = s.ov.inbox.inbox.iter().flat_map(|found| found.notes_beside(unread)).enumerate().map(|(i, note)| parts::words(note, META, theme::ink2(), k).wrap().key(format!("home-note-{i}")));
-    let problem = unread.then(|| crate::over::decisions_page::problem(format!("Couldn't read what needs you on {}.{}", crate::pairing::here(), if s.ov.inbox.reading() { " Trying again." } else { "" }), k));
+    let problem = unread.then(|| crate::over::decisions_page::problem(format!("Couldn't read what needs you on {}.{}", crate::pairing::here(), if s.ov.inbox.reading() || s.link.opening() { " Trying again." } else { "" }), k));
     if moves.is_empty() && unread {
         return c.child(parts::heading("Your move", None, k)).children(problem).children(notes);
     }

@@ -1,12 +1,12 @@
 mod agents;
 mod appearance;
 mod claude;
-mod devices;
+pub(crate) mod devices;
 mod general;
 mod handoffs;
 mod keyboard;
 mod notify;
-mod overview;
+pub(crate) mod overview;
 mod parts;
 pub mod place;
 mod signin;
@@ -95,11 +95,11 @@ pub struct Prefs {
     client: Option<Client>,
     no_client: String,
     pub draft_orphaned: bool,
-    watcher: Arc<AtomicU64>,
+    pub(crate) watcher: Arc<AtomicU64>,
     rest_pending: bool,
     external: bool,
     seen: u64,
-    rewatch: bool,
+    pub(crate) rewatch: bool,
     retry_base: Option<std::time::Instant>,
     pub wake: agenthail_ui::wake::Wake,
     stream_down: Option<String>,

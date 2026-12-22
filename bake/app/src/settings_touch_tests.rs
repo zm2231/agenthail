@@ -44,7 +44,7 @@ fn reply(path: &str) -> serde_json::Value {
         "/api/v1/claude/compact-settings" => json!({"roots": [root("default"), root("work")]}),
         "/api/v1/notification-preferences" => json!({"preferences": [{"id": "lead-only", "title": "Only the lead's completions in projects with a lead", "detail": "Other agents stay quiet when they finish. Questions always come through.", "default": true, "value": true}]}),
         "/api/v1/devices" => json!({"devices": [{"id": "d1", "name": "iPhone", "scopes": ["read", "control"], "createdAt": at, "lastSeenAt": at, "pushEnabled": true, "browser": false}]}),
-        "/api/v1/permissions" => json!({"supported": true, "holder": "Agenthail Daemon", "grants": [{"name": "Accessibility", "state": "granted", "pane": "Accessibility", "url": "x-apple.systempreferences:a"}, {"name": "Screen Recording", "state": "denied", "pane": "Screen Recording", "url": "x-apple.systempreferences:b"}]}),
+        "/api/v1/permissions" => json!({"supported": true, "holder": "Agenthail Daemon", "grants": [{"name": "Accessibility", "state": "granted", "pane": "Accessibility", "url": "x-apple.systempreferences:a"}, {"name": "Screen Recording", "state": "denied", "pane": "Screen Recording", "url": "x-apple.systempreferences:b"}, {"name": "Automation", "state": "missing", "pane": "Automation", "url": "x-apple.systempreferences:c"}]}),
         "/api/v1/agents" => json!({
             "roles": [{"name": "lead", "builtIn": true, "description": "Runs the project", "reach": "project", "definition": {"reach": "project"}, "effectiveDefaults": {"session-create": "allow"}}, {"name": "reviewer", "builtIn": true, "reach": "project", "definition": {"reach": "project"}}],
             "actions": [{"name": "session-create", "default": "allow", "detail": "Start a session on this computer"}],
@@ -55,9 +55,12 @@ fn reply(path: &str) -> serde_json::Value {
             {"host": "studio", "hostId": "h1", "local": true, "provider": "claude", "name": "shared", "root": "/roots/work", "proxy": {"id": "x", "name": "shared"}},
             {"host": "studio", "hostId": "h1", "local": true, "provider": "proxy", "proxy": {"id": "x", "name": "shared"}, "accounts": [account("one"), account("two")]},
         ]}),
+        "/api/v1/pairings" => json!({"id": "code1", "expiresAt": "2099-01-02T03:04:05Z", "pairingURL": "agenthail://pair?sample"}),
         _ => json!({"items": []}),
     }
 }
+
+static PAIRINGS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 fn sample_computer() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -72,7 +75,12 @@ fn sample_computer() {
                 let mut lines = std::io::BufReader::new(stream.try_clone().unwrap()).lines();
                 let first = lines.next().and_then(Result::ok).unwrap_or_default();
                 while lines.next().and_then(Result::ok).is_some_and(|line| !line.is_empty()) {}
-                if !first.starts_with("GET ") {
+                let pairing = first.contains(" /api/v1/pairings");
+                if pairing {
+                    PAIRINGS.lock().unwrap().push(first.clone());
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                }
+                if !pairing && !first.starts_with("GET ") {
                     eprintln!("looking at settings changed something: {first}");
                     std::process::exit(9);
                 }
@@ -322,6 +330,55 @@ fn another_computer_keeps_the_open_settings_page_and_reads_it_again() {
     settle(&mut rt);
     assert!(rt.state.tab == 1 && shown(&rt, "settings-front"));
     assert!(rt.state.settings.is_none(), "nothing from the last computer is left");
+}
+
+#[test]
+fn chats_from_the_last_computer_are_not_shown_as_the_next_ones() {
+    if !isolated("settings_touch::chats_from_the_last_computer_are_not_shown_as_the_next_ones") {
+        return;
+    }
+    let mut rt = phone(PHONE);
+    crate::settings::overview::sessions_changed(&std::sync::Arc::new(vec![session("a", 1, json!({"name": "a"}))]), &[], Some(3));
+    assert_eq!((crate::settings::overview::chats().len(), crate::settings::overview::initial().needs), (1, 3));
+    rt.update(|s, _| crate::settings::touch::restart(s));
+    assert!(crate::settings::overview::chats().is_empty() && rt.state.overview.needs == 0);
+}
+
+#[test]
+fn a_pairing_code_still_being_made_is_cancelled_where_it_was_asked_for() {
+    if !isolated("settings_touch::a_pairing_code_still_being_made_is_cancelled_where_it_was_asked_for") {
+        return;
+    }
+    let mut rt = phone(PHONE);
+    show(&mut rt, 3);
+    let asked = |what: &str| PAIRINGS.lock().unwrap().iter().filter(|line| line.starts_with(what)).count();
+    rt.update(|s, _| crate::settings::devices::start(s));
+    until(&mut rt, "the request for a code", |_| asked("POST") == 1);
+    rt.update(|s, _| crate::settings::touch::restart(s));
+    until(&mut rt, "the cancel", |_| asked("DELETE /api/v1/pairings?id=code1") == 1);
+}
+
+#[test]
+fn closed_settings_stop_listening_to_the_computer() {
+    if !isolated("settings_touch::closed_settings_stop_listening_to_the_computer") {
+        return;
+    }
+    let mut rt = phone(PHONE);
+    let before = rt.state.watcher.load(std::sync::atomic::Ordering::Acquire);
+    rt.update(|s, _| s.rewatch = true);
+    press(&mut rt, "settings-done");
+    assert!(rt.state.watcher.load(std::sync::atomic::Ordering::Acquire) > before && !rt.state.rewatch);
+}
+
+#[test]
+fn a_phone_says_where_to_allow_what_macos_asks_for() {
+    if !isolated("settings_touch::a_phone_says_where_to_allow_what_macos_asks_for") {
+        return;
+    }
+    let mut rt = phone(PHONE);
+    show(&mut rt, 0);
+    until(&mut rt, "the permissions", |rt| rt.state.overview.permissions.is_some());
+    assert!(says(&rt, "macOS asks for these on its own screen") && !shown(&rt, "settings-permissions-ask"));
 }
 
 #[test]

@@ -84,6 +84,7 @@ pub enum Bg {
     Complete(ui::complete::Done),
     Down(feed::connect::Problem),
     Started(Result<(), feed::connect::Problem>),
+    OpenAgain,
     LeadReplacements(Vec<feed::catalog::LeadReplacement>),
     Notice(ui::notice::Done),
     Link(link::Found),
@@ -1750,6 +1751,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
             Bg::Complete(done) => ui::complete::done(s, done),
             Bg::Down(problem) => ui::connect::down(s, problem),
             Bg::Started(result) => ui::connect::started(s, result),
+            Bg::OpenAgain => ui::connect::open_again(s),
             Bg::Looked(id, seq, result) => ui::gone::looked(s, &id, seq, result),
             Bg::Fixed(id, seq, fix, result) => ui::gone::fixed(s, &id, seq, fix, result),
         }
