@@ -30,6 +30,7 @@ fn a_refused_sign_in_asks_for_one() {
         r#"API Error: 401 {"type":"error","error":{"type":"authentication_error","message":"OAuth token has expired. Please obtain a new token or refresh your existing token."}} · Please run /login"#,
         r#"API Error: 403 {"type":"error","error":{"type":"permission_error","message":"OAuth authentication is currently not supported."}}"#,
         "Invalid API key · Please run /login",
+        r#"API Error: 401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#,
     ] {
         assert_eq!(title(&api(message)).as_deref(), Some(SIGN_IN), "{message}");
     }
@@ -55,4 +56,23 @@ fn text_the_daemon_did_not_write_as_an_api_error_is_left_alone() {
     for reason in ["Claude is out of usage (You've hit your session limit · resets 3pm)", "Usage limit until 3pm", "Which branch should I use?", ""] {
         assert_eq!(title(reason), None, "{reason}");
     }
+}
+
+#[test]
+fn a_status_code_outweighs_words_in_its_message() {
+    let cases = [
+        (r#"API Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"tool_use ids were found without tool_result blocks immediately after: server_tool_use. Each tool_use block must have a corresponding tool_result block in the next message."}}"#, "tool_use ids were found without tool_result blocks immediately after: server_tool_use"),
+        ("API Error: 400 The /login flow is not available for this organization.", "The /login flow is not available for this organization"),
+        ("API Error: Request rejected (429) · All credentials for model claude-opus-5-5 are cooling down (last error: rate_limit_error: This request would exceed your account's rate limit. Please try again later.)", "Request rejected (429) · All credentials for model claude-opus-5-5 are cooling down (last error: rate_limit_error: This request would exceed your account's rate limit"),
+        ("API Error: 429 overloaded with requests from this account; slow down", "overloaded with requests from this account; slow down"),
+    ];
+    for (message, first) in cases {
+        assert_eq!(title(&api(message)), Some(format!("{OTHER}: {first}")), "{message}");
+    }
+}
+
+#[test]
+fn an_api_key_the_provider_rejects_is_not_a_sign_in() {
+    let said = api("Invalid API key: this is not an OpenRouter API key. OpenRouter keys start with \"sk-or-\".");
+    assert_eq!(title(&said), Some(format!("{OTHER}: Invalid API key: this is not an OpenRouter API key")));
 }

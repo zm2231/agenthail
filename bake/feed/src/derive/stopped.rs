@@ -6,19 +6,21 @@ pub const SERVER: &str = "Claude had a server problem";
 pub const SIGN_IN: &str = "Claude needs you to sign in again";
 pub const OTHER: &str = "Claude stopped with an error";
 
-const SIGN_IN_WORDS: [&str; 5] = ["authentication_error", "permission_error", "/login", "oauth token", "invalid api key"];
+const SIGN_IN_WORDS: [&str; 4] = ["authentication_error", "permission_error", "/login", "oauth token has expired"];
 const SERVER_WORDS: [&str; 4] = ["overloaded", "server error", "api_error", "internal server"];
 
 pub fn title(reason: &str) -> Option<String> {
     let said = reason.trim().strip_prefix(API_ERROR)?.trim();
     let said = said.strip_prefix(API_ERROR_INNER).map_or(said, str::trim_start);
-    let (code, rest) = status(said);
+    let (leading, rest) = status(said);
+    let code = leading.or_else(|| bracketed(said));
     let lower = said.to_lowercase();
+    let words = |list: &[&str]| code.is_none() && list.iter().any(|w| lower.contains(w));
     let short = if lower.contains("does not support this model") && lower.contains("or newer is required") {
         TOO_OLD.to_string()
-    } else if matches!(code, Some(401 | 403)) || SIGN_IN_WORDS.iter().any(|w| lower.contains(w)) {
+    } else if matches!(code, Some(401 | 403)) || words(&SIGN_IN_WORDS) {
         SIGN_IN.to_string()
-    } else if code.is_some_and(|c| (500..600).contains(&c)) || SERVER_WORDS.iter().any(|w| lower.contains(w)) {
+    } else if code.is_some_and(|c| (500..600).contains(&c)) || words(&SERVER_WORDS) {
         SERVER.to_string()
     } else {
         match first_sentence(&message(rest)) {
@@ -36,6 +38,14 @@ fn status(said: &str) -> (Option<u16>, &str) {
         Ok(code) if digits == 3 && ends => (Some(code), said[digits..].trim_start()),
         _ => (None, said),
     }
+}
+
+fn bracketed(said: &str) -> Option<u16> {
+    said.match_indices('(').find_map(|(at, _)| {
+        let inside = said.get(at + 1..at + 5)?;
+        let digits = inside.get(..3)?;
+        (inside.ends_with(')') && digits.bytes().all(|b| b.is_ascii_digit())).then(|| digits.parse().ok()).flatten()
+    })
 }
 
 fn message(rest: &str) -> String {
