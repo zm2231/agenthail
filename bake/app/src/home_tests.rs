@@ -287,6 +287,39 @@ fn with_nothing_to_decide_home_says_so_and_with_no_projects_it_offers_to_add_one
     assert!(says(&rt, "across 0 projects") && rt.find("home-count-projects").is_some(), "the header still counts projects: {:?}", texts(&rt));
 }
 
+#[test]
+fn a_digest_line_on_a_project_row_opens_what_it_names() {
+    if !isolated("home::a_digest_line_on_a_project_row_opens_what_it_names") {
+        return;
+    }
+    let dir = Dir::new("home-digest-link");
+    let mut rt = opened(&dir, SIZE, true, busy());
+    let link = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("home-digest-p1-")) && e.text.as_deref().is_some_and(|t| t.starts_with("Shipped \u{201c}Composer keeps")))
+        .and_then(|e| e.key)
+        .unwrap_or_else(|| panic!("p1's digest names what shipped as a link: {:?}", texts(&rt)));
+    press(&mut rt, &link);
+    assert!(matches!(rt.state.route(), Some(agenthail_ui::nav::Route::Work { key }) if key.id == "W1"), "the line opens the item it names, not the project: {:?}", rt.state.route());
+}
+
+#[test]
+fn a_work_item_waiting_on_you_shows_on_home_and_in_its_projects_count() {
+    if !isolated("home::a_work_item_waiting_on_you_shows_on_home_and_in_its_projects_count") {
+        return;
+    }
+    let dir = Dir::new("home-work-need");
+    let waiting = json!({"id": "W9", "text": "Approve the importer", "state": "in_review", "phase": "check", "type": "task", "assignee": "e", "timeline": [{"kind": "state", "state": "in_review", "at": "2026-11-27T09:45:00Z", "actor": "e"}]});
+    let mut ledgers = ledgers();
+    ledgers.retain(|(key, _)| *key != "p2");
+    ledgers.push(("p2", json!([waiting])));
+    let rt = opened(&dir, SIZE, true, Scene { decisions: Some(Vec::new()), ledgers, ..busy() });
+    assert!(says(&rt, "Approve the importer"), "Home's Your move lists it: {:?}", texts(&rt));
+    let count = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("needs") && e.path.contains("p-p2")).and_then(|e| e.text);
+    assert_eq!(count.as_deref(), Some("1"), "the sidebar counts it against its project");
+}
+
 fn snap(rt: &mut Runtime<App>, size: (f32, f32), path: &std::path::Path) {
     let gpu = rune::render::Gpu::headless();
     let mut renderer = rune::render::Renderer::new(&gpu.device, rune::render::OFFSCREEN_FORMAT);

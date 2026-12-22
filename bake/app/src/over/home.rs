@@ -10,7 +10,7 @@ use feed::derive::overview::digest_rows;
 use crate::over::decision_card::{self, MAX_W};
 use crate::over::overview::{self, catchup, parts};
 use crate::over::ui::{self, Room};
-use crate::over::{Need, Project, need_acts};
+use crate::over::{Need, Project, Target, need_acts};
 use agenthail_ui::nav::Route;
 use agenthail_ui::theme::{self, BODY, BODY_STRONG, META, PAGE, TITLE, radius, space};
 use crate::App;
@@ -210,10 +210,31 @@ fn your_move(s: &App, moves: &[Move], k: &Kit, main_kit: &Kit) -> El {
     c
 }
 
-fn digest_line(s: &App, p: &Project) -> String {
+fn digest_line(s: &App, p: &Project) -> Vec<(String, Target)> {
     let lines = s.ov.d.digest(p, s.ov.d.window(s.ov.looked.get(&p.key).map(String::as_str)));
     let rows = digest_rows(&lines, false);
-    rows.shown.iter().take(DIGEST_ITEMS).map(|l| format!("{} \u{201c}{}\u{201d}", catchup::verb(l), ui::short_title(&l.text, 60))).collect::<Vec<_>>().join(" · ")
+    rows.shown.iter().take(DIGEST_ITEMS).map(|l| (format!("{} \u{201c}{}\u{201d}", catchup::verb(l), ui::short_title(&l.text, 60)), l.target.clone())).collect()
+}
+
+fn digest_links(project: &str, digest: &[(String, Target)], k: &Kit) -> El {
+    let mut line = row().w_full().gap(space::S2).items_center().min_w(0.0);
+    for (i, (said, target)) in digest.iter().enumerate() {
+        if i > 0 {
+            line = line.child(parts::words("·", META, theme::ink3(), k));
+        }
+        let t = target.clone();
+        let link = parts::words(said.clone(), META, theme::ink2(), k)
+            .truncate()
+            .shrink()
+            .min_w(0.0)
+            .px(space::S2)
+            .radius(radius::CONTROL)
+            .hover(theme::hover())
+            .key(format!("home-digest-{project}-{i}"))
+            .on_press(move |s: &mut App| crate::over::open_target(s, &t));
+        line = line.child(link);
+    }
+    line
 }
 
 fn status(s: &App, p: &Project) -> Vec<(String, bool)> {
@@ -251,7 +272,7 @@ fn project_row(s: &App, p: &Project, k: &Kit) -> El {
         let head = row().w_full().gap(space::S8).items_center().child(parts::words(p.name.clone(), BODY_STRONG, theme::ink(), k).truncate().shrink().min_w(0.0)).child(line);
         let mut about = col().grow(1.0).min_w(0.0).gap(space::S2).child(head);
         if !digest.is_empty() {
-            about = about.child(parts::words(digest.clone(), META, theme::ink2(), k).truncate());
+            about = about.child(digest_links(&p.key, &digest, k));
         }
         let route = Route::project(&open);
         let r = row()
