@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
 	"slices"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/zm2231/agenthail/internal/claudehost"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface/claudesurface/claudetest"
 	"github.com/zm2231/agenthail/internal/testkit"
@@ -50,21 +52,81 @@ func TestAPairedHostsProjectMoveHeldForAnArrivingLeadAppliesWhenTheMoveEnds(t *t
 	}
 }
 
+// leaveForGood ends a session on the host that runs it, with nothing left to
+// resume, and waits until peer has heard. It runs off the test's goroutine.
+func leaveForGood(t *testing.T, owner, peer *moveNode, session string) {
+	if err := claudehost.NewClient(owner.host.Home).Close(context.Background(), session); err != nil {
+		t.Errorf("end %s: %s", session, err)
+		return
+	}
+	if err := os.Remove(claudeTranscriptIn(t, owner.host.Home, session)); err != nil {
+		t.Error(err)
+		return
+	}
+	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		owner.daemon.discoverCatalog(context.Background())
+		if _, listed, err := peer.reg.CatalogProjection(session); err != nil {
+			t.Error(err)
+			return
+		} else if !listed {
+			return
+		}
+	}
+	t.Errorf("the paired host still lists %s, which its own host ended", session)
+}
+
+func TestAPairedHostsArchivedOrUnreachableSessionStillTakesAMovedRelay(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	claudetest.New(t)
+	source, target := newMoveNode(t), newMoveNode(t)
+	target.daemon.federation.downGrace = 0
+	_, toSource := moveBothWays(t, source, target)
+	listener := startMovable(t, source).ID
+	mirroredOn(t, target, source, toSource.ID, listener)
+	relay := registry.MovedRelay{ID: 1, ToSession: listener, ToHost: toSource.ID, Pattern: ".*", Handoff: registry.HandoffTurnFinished}
+	takes := func(when string) {
+		t.Helper()
+		if err := target.reg.CheckMovedRelays("moving", mustHostID(t, target.federationNode), []registry.MovedRelay{relay}); err != nil {
+			t.Fatalf("a relay to a session %s: %v", when, err)
+		}
+	}
+
+	if err := claudehost.NewClient(source.host.Home).Close(context.Background(), listener); err != nil {
+		t.Fatal(err)
+	}
+	if err := source.reg.ArchiveSession(listener, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	passes(source)
+	if listing, err := source.reg.CatalogListingForEntities([]string{listener}); err != nil || !listing.Retired[listener] {
+		t.Fatalf("the archived session did not retire on its host: %+v err=%v", listing.Retired, err)
+	}
+	snapshots := source.gate.snapshotsServed.Load()
+	source.gate.endStreams()
+	testkit.Eventually(t, "the paired host to read its peer again", 15*time.Second, func() bool {
+		return source.gate.snapshotsServed.Load() > snapshots && target.daemon.hostConnected(toSource.ID)
+	})
+	takes("archived on its host")
+
+	source.gate.proxyDown.Store(true)
+	t.Cleanup(func() { source.gate.proxyDown.Store(false) })
+	source.gate.endStreams()
+	testkit.Eventually(t, "the paired host to find its peer unreachable", 15*time.Second, func() bool { return !target.daemon.hostConnected(toSource.ID) })
+	takes("whose host is unreachable")
+}
+
 func TestAMoveNamesTheRelayItCouldNotTakeOverBecauseItsTargetLeft(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	claudetest.New(t)
 	source, target := newMoveNode(t), newMoveNode(t)
 	var listener string
-	var gone sync.Once
+	var leave sync.Once
 	next := target.handler
 	target.handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/session-move/transfer" {
-			gone.Do(func() {
-				if _, err := openSweepDB(t, target.reg.Path()).Exec(`DELETE FROM sessions WHERE id=?`, listener); err != nil {
-					t.Error(err)
-				}
-			})
+			leave.Do(func() { leaveForGood(t, source, target, listener) })
 		}
 		next.ServeHTTP(w, r)
 	})

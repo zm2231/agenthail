@@ -177,6 +177,106 @@ func TestARelayToASessionGoneDuringTheMoveIsDroppedAndNamed(t *testing.T) {
 	}
 }
 
+func mirrorRelayTarget(t *testing.T, r *Registry, host, session, unavailable string) error {
+	t.Helper()
+	entity := host + "::" + session
+	_, _, err := r.ApplyHostCatalogRow(host, HostCatalogRow{Session: surface.Session{ID: session, Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeHost}, EntityID: entity, Projection: json.RawMessage(`{"id":"` + entity + `","surface":"claude"}`), UnavailableReason: unavailable})
+	return err
+}
+
+func TestARelayToASessionItsHostRemovedDuringTheMoveIsDroppedAndNamed(t *testing.T) {
+	r := registryWithHosts(t, arrivalSource, arrivalPeer)
+	const target = "peer-target"
+	if err := mirrorRelayTarget(t, r, arrivalPeer, target, ""); err != nil {
+		t.Fatal(err)
+	}
+	relays := []MovedRelay{{ID: 6, ToSession: target, ToHost: arrivalPeer, Pattern: ".*", Handoff: HandoffTurnFinished}}
+	if err := r.CheckMovedRelays(moveConversation, "", relays); err != nil {
+		t.Fatal(err)
+	}
+	arrive(t, r, "", MoveCarry{Relays: relays})
+	if _, removed, err := r.RemoveHostCatalogRow(arrivalPeer, target, arrivalPeer+"::"+target, "removed_by_host"); err != nil || !removed {
+		t.Fatalf("removed=%v err=%v", removed, err)
+	}
+	if err := r.CheckMovedRelays(moveConversation, "", relays); err == nil || !strings.Contains(err.Error(), "gone from its host") || strings.Contains(err.Error(), "pair that host") {
+		t.Fatalf("checking a relay to a session its host removed answered %v", err)
+	}
+
+	takeArrived(t, r, "", MoveCarry{Relays: relays})
+	if routes := relaysFrom(t, r, moveConversation); len(routes) != 0 {
+		t.Fatalf("the moved session relays to %v", routes)
+	}
+	if dropped, err := r.MoveDroppedRelays("move-in"); err != nil || len(dropped) != 1 || dropped[0].RelayID != 6 || dropped[0].ToSession != target {
+		t.Fatalf("the move names %+v err=%v, want relay #6 to %s", dropped, err, target)
+	}
+	history, err := r.ListHistory(10, moveConversation)
+	if err != nil || !slices.ContainsFunc(history, func(entry HistoryEntry) bool { return strings.Contains(entry.Result, "relay #6 was not taken over") }) {
+		t.Fatalf("history %+v err=%v does not name the dropped relay", history, err)
+	}
+}
+
+func TestARelayToASessionStillReachableIsTakenOver(t *testing.T) {
+	const target = "relay-target"
+	mirror := func(t *testing.T, r *Registry, unavailable string) {
+		t.Helper()
+		if err := mirrorRelayTarget(t, r, arrivalPeer, target, unavailable); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, during := range map[string]func(*testing.T, *Registry){
+		"a session of this host that discovery no longer lists": func(t *testing.T, r *Registry) {
+			otherSession(t, r, target)
+			state := CatalogSessionState{Session: surface.Session{ID: target, Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexAppServer}, Project: []byte(`{}`), Checkout: []byte(`{}`), ProjectionFingerprint: `{"id":"` + target + `"}`}
+			if _, _, err := r.RecordCatalogSession(state, CatalogEvent{DedupeKey: "session.upserted:" + target, Type: "session.upserted", EntityID: target, Payload: []byte(`{}`)}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.RecordCatalogDiscovery(surface.KindCodex, map[string]struct{}{}, time.Now(), true, 1); err != nil {
+				t.Fatal(err)
+			}
+			if _, listed, err := r.CatalogProjection(target); err != nil || listed {
+				t.Fatalf("listed=%v err=%v, want the row gone", listed, err)
+			}
+		},
+		"a paired host's session retired there": func(t *testing.T, r *Registry) {
+			mirror(t, r, "")
+			if err := r.RetireHostRows(arrivalPeer, []string{target}); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"a session of an unreachable host": func(t *testing.T, r *Registry) {
+			mirror(t, r, "")
+			mirror(t, r, "host is unreachable")
+		},
+		"a paired host's session that also runs here": func(t *testing.T, r *Registry) {
+			otherSession(t, r, target)
+			var owned SessionOwnedError
+			if err := mirrorRelayTarget(t, r, arrivalPeer, target, ""); !errors.As(err, &owned) || owned.HostID != "" {
+				t.Fatalf("mirroring a session that runs here answered %v", err)
+			}
+		},
+		"a session handed to another host that has not listed it yet": func(t *testing.T, r *Registry) {
+			mirror(t, r, "")
+			if handed, err := r.HandOverHostSession(arrivalPeer, target, arrivalHome, 1); err != nil || !handed {
+				t.Fatalf("handed=%v err=%v", handed, err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := registryWithHosts(t, arrivalSource, arrivalPeer, arrivalHome)
+			relays := []MovedRelay{{ID: 5, ToSession: target, ToHost: arrivalPeer, Pattern: ".*", Handoff: HandoffTurnFinished}}
+			arrive(t, r, "", MoveCarry{Relays: relays})
+			during(t, r)
+			takeArrived(t, r, "", MoveCarry{Relays: relays})
+			if routes := relaysFrom(t, r, moveConversation); !slices.Equal(routes, []string{target}) {
+				t.Fatalf("the moved session relays to %v, want %s", routes, target)
+			}
+			if dropped, err := r.MoveDroppedRelays("move-in"); err != nil || len(dropped) != 0 {
+				t.Fatalf("dropped %+v err=%v", dropped, err)
+			}
+		})
+	}
+}
+
 func TestAProjectKeyMoveWaitsForAnArrivingLeadAndAppliesOnceTheMoveEnds(t *testing.T) {
 	const formerKey = "repo:github.com/example/old-widget"
 	lead := &MovedCoordinator{ProjectID: leadProject, Name: leadName, Surface: "claude"}

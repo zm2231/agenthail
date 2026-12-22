@@ -109,6 +109,9 @@ func TestAThirdHostReachesAMovedSessionOnItsNewHostOnceTheHostItLeftSaysWhere(t 
 		if source.gate.snapshotsServed.Load() == snapshots {
 			t.Fatal("the session was handed over without a snapshot of the host it left")
 		}
+		if ids, err := third.reg.HostCatalogRowIDs(targetID); err != nil || !slices.Contains(ids, session.ID) {
+			t.Fatalf("the snapshot that handed the session over left the new host's rows %v err=%v, want the session still listed", ids, err)
+		}
 		countsOne(t)
 	})
 
