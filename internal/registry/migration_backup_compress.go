@@ -41,7 +41,11 @@ func (r *Registry) CompressMigrationBackups(ctx context.Context) (int, error) {
 	var failures []error
 	compressed := 0
 	for _, key := range migrationBackups(r.diskPath()) {
-		done, err := compressBackup(ctx, migrationBackupPath(r.diskPath(), key))
+		plain := migrationBackupPath(r.diskPath(), key)
+		done, err := r.compressBackup(ctx, plain)
+		if err != nil {
+			err = fmt.Errorf("compress %s: %w", plain, err)
+		}
 		if done {
 			compressed++
 		}
@@ -50,36 +54,54 @@ func (r *Registry) CompressMigrationBackups(ctx context.Context) (int, error) {
 	return compressed, errors.Join(failures...)
 }
 
-// A copy for one schema in both forms means a crash after the rename, so the compressed one is whole.
-func compressBackup(ctx context.Context, plain string) (bool, error) {
+// A migration replaces and prunes copies under the registry's write lock, so
+// the compressed copy is published under it too, and only for the file it was made from.
+func (r *Registry) compressBackup(ctx context.Context, plain string) (bool, error) {
 	compressed := plain + compressedBackupSuffix
 	temporary := compressed + ".tmp"
 	_ = os.Remove(temporary)
-	if _, err := os.Stat(plain); os.IsNotExist(err) {
+	source, err := os.Open(plain)
+	if os.IsNotExist(err) {
 		return false, nil
 	}
-	if _, err := os.Stat(compressed); err == nil {
-		return false, os.Remove(plain)
+	if err != nil {
+		return false, err
 	}
+	defer source.Close()
 	defer os.Remove(temporary)
-	if err := writeCompressedCopy(ctx, plain, temporary); err != nil {
-		return false, fmt.Errorf("compress %s: %w", plain, err)
+	if err := writeCompressedCopy(ctx, source, temporary); err != nil {
+		return false, err
 	}
+	tx, err := r.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
 	if err := ctx.Err(); err != nil {
-		return false, fmt.Errorf("compress %s: %w", plain, err)
+		return false, err
+	}
+	if same, err := stillAt(source, plain); err != nil || !same {
+		return false, err
 	}
 	if err := os.Rename(temporary, compressed); err != nil {
-		return false, fmt.Errorf("compress %s: %w", plain, err)
+		return false, err
 	}
 	if err := syncDirectory(filepath.Dir(compressed)); err != nil {
-		return false, fmt.Errorf("compress %s: %w", plain, err)
+		return false, err
 	}
-	err := os.Remove(plain)
+	return true, os.Remove(plain)
+}
+
+func stillAt(file *os.File, path string) (bool, error) {
+	opened, err := file.Stat()
+	if err != nil {
+		return false, err
+	}
+	current, err := os.Stat(path)
 	if os.IsNotExist(err) {
-		// Another process's migration pruned this copy while it was being compressed.
-		return false, os.Remove(compressed)
+		return false, nil
 	}
-	return true, err
+	return err == nil && os.SameFile(opened, current), err
 }
 
 type readerUntil struct {
@@ -94,12 +116,7 @@ func (r readerUntil) Read(p []byte) (int, error) {
 	return r.Reader.Read(p)
 }
 
-func writeCompressedCopy(ctx context.Context, from, to string) error {
-	source, err := os.Open(from)
-	if err != nil {
-		return err
-	}
-	defer source.Close()
+func writeCompressedCopy(ctx context.Context, source io.Reader, to string) error {
 	destination, err := os.OpenFile(to, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return err

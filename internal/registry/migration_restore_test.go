@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -44,9 +45,31 @@ func stampSchema(t *testing.T, path string, schema int) {
 
 func compressBackupsOf(t *testing.T, path string) {
 	t.Helper()
-	if _, err := (&Registry{path: path}).CompressMigrationBackups(t.Context()); err != nil {
+	if _, err := compressBackupsUntil(t, t.Context(), path); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func writeCompressed(t *testing.T, from, to string) {
+	t.Helper()
+	source, err := os.Open(from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	if err := writeCompressedCopy(t.Context(), source, to); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func compressBackupsUntil(t *testing.T, ctx context.Context, path string) (int, error) {
+	t.Helper()
+	r, err := connect(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	return r.CompressMigrationBackups(ctx)
 }
 
 func registryNewerThanBuildWithBackup(t *testing.T, compress bool) (path string, newer int) {
@@ -131,7 +154,7 @@ func TestACompressionStoppedOnceItsOutputIsWholeKeepsThePlainCopy(t *testing.T) 
 		}
 		return nil
 	}}
-	if compressed, err := (&Registry{path: path}).CompressMigrationBackups(written); compressed != 0 || !errors.Is(err, context.Canceled) {
+	if compressed, err := compressBackupsUntil(t, written, path); compressed != 0 || !errors.Is(err, context.Canceled) {
 		t.Fatalf("compressed=%d err=%v", compressed, err)
 	}
 	if got := schemaOf(migrationBackupPath(path, schemaBackupKey(newer))); got != schemaVersion {
@@ -144,27 +167,41 @@ func TestACompressionStoppedOnceItsOutputIsWholeKeepsThePlainCopy(t *testing.T) 
 	}
 }
 
-func TestACopyPrunedWhileItIsCompressedDoesNotComeBack(t *testing.T) {
-	path, newer := registryNewerThanBuildWithBackup(t, false)
-	pruning := contextAt{t.Context(), func() error {
-		if len(migrationBackups(path)) < 3 {
-			for _, later := range []int{newer + 1, newer + 2} {
-				if err := os.WriteFile(compressedBackupPath(path, schemaBackupKey(later)), []byte("x"), 0600); err != nil {
-					t.Error(err)
-				}
-			}
-			plain := migrationBackupPath(path, schemaBackupKey(newer))
-			if err := os.Remove(plain); err != nil && !os.IsNotExist(err) {
+func TestACopyAMigrationPrunesOrReplacesWhileItIsCompressedIsNotPublished(t *testing.T) {
+	for name, migrate := range map[string]func(t *testing.T, plain string){
+		"pruned": func(t *testing.T, plain string) {
+			if err := os.Remove(plain); err != nil {
 				t.Error(err)
 			}
-		}
-		return nil
-	}}
-	if _, err := (&Registry{path: path}).CompressMigrationBackups(pruning); err != nil {
-		t.Fatal(err)
-	}
-	if got := migrationBackups(path); len(got) != 2 || got[0] != schemaBackupKey(newer+2) || got[1] != schemaBackupKey(newer+1) {
-		t.Fatalf("kept %v after the prune", got)
+		},
+		"replaced": func(t *testing.T, plain string) {
+			fresh := filepath.Join(t.TempDir(), "fresh.db")
+			registryAtSchema(t, fresh, schemaVersion-1)
+			if err := os.Rename(fresh, plain); err != nil {
+				t.Error(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path, newer := registryNewerThanBuildWithBackup(t, false)
+			plain := migrationBackupPath(path, schemaBackupKey(newer))
+			var once sync.Once
+			during := contextAt{t.Context(), func() error {
+				once.Do(func() { migrate(t, plain) })
+				return nil
+			}}
+			if compressed, err := compressBackupsUntil(t, during, path); compressed != 0 || err != nil {
+				t.Fatalf("compressed=%d err=%v", compressed, err)
+			}
+			if _, err := os.Stat(compressedBackupPath(path, schemaBackupKey(newer))); !os.IsNotExist(err) {
+				t.Fatalf("the copy the migration took away came back: %v", err)
+			}
+			if name == "replaced" {
+				if got := schemaOf(plain); got != schemaVersion-1 {
+					t.Fatalf("the migration's own copy reads as schema %d", got)
+				}
+			}
+		})
 	}
 }
 
@@ -229,9 +266,7 @@ func TestACrashAtAnyStepOfCompressionLeavesAUsableCopy(t *testing.T) {
 	})
 	t.Run("after the rename", func(t *testing.T) {
 		path, want := prepare(t)
-		if err := writeCompressedCopy(t.Context(), migrationBackupPath(path, schemaBackupKey(7)), compressedBackupPath(path, schemaBackupKey(7))); err != nil {
-			t.Fatal(err)
-		}
+		writeCompressed(t, migrationBackupPath(path, schemaBackupKey(7)), compressedBackupPath(path, schemaBackupKey(7)))
 		assertRecovers(t, path, want)
 	})
 }
@@ -414,9 +449,7 @@ func TestARefusedRestoreLeavesTheRegistryAlone(t *testing.T) {
 			if err := os.Remove(compressedBackupPath(path, schemaBackupKey(target))); err != nil {
 				t.Fatal(err)
 			}
-			if err := writeCompressedCopy(t.Context(), plain, compressedBackupPath(path, schemaBackupKey(target))); err != nil {
-				t.Fatal(err)
-			}
+			writeCompressed(t, plain, compressedBackupPath(path, schemaBackupKey(target)))
 		},
 	}
 	for name, breakIt := range cases {
