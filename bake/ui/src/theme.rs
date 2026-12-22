@@ -35,7 +35,7 @@ pub mod radius {
 pub const SPRING: Spring = Spring::new(0.32, 0.08);
 pub const FADE: Anim = Anim::new(Curve::tween(0.16, Easing::EASE_OUT));
 pub const PULSE_SECS: f32 = 1.5;
-pub const PULSE_HZ: f32 = 4.0;
+pub const PULSE_HZ: f32 = 8.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Paint {
