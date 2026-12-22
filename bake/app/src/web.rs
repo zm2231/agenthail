@@ -520,4 +520,4 @@ fn build(slot: &NativeView, page: &str, loads: Sender<Load>, follow: Sender<Stri
 
 #[cfg(test)]
 #[path = "web_tests.rs"]
-mod tests;
+pub(crate) mod tests;

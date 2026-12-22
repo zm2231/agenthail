@@ -652,3 +652,46 @@ fn reload_after_a_stuck_renewal_opens_the_page_cleanly_without_its_queued_links(
     assert_eq!(store.borrow().loaded, [A, A], "Reload opens the page itself, and nothing queued before it");
     assert_eq!(opened_links(), [OUTSIDE]);
 }
+
+struct Quick;
+
+impl Surface for Quick {
+    fn hand(&self, _: &WebSession, _: &str, done: Box<dyn Fn()>) -> Result<(), String> {
+        done();
+        Ok(())
+    }
+
+    fn load(&self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+pub(crate) fn instant_pages(web: &mut Web) {
+    web.make = Box::new(|_, _, _, _| Ok(Some(Box::new(Quick) as Box<dyn Surface>)));
+    let until = (OffsetDateTime::now_utc() + time::Duration::days(1)).format(&Rfc3339).unwrap();
+    web.signed(Ok(session(&until)), OffsetDateTime::now_utc());
+}
+
+fn current(web: &Web) -> &Page {
+    web.page().expect("a page is wanted")
+}
+
+pub(crate) fn opened_current(web: &Web) -> bool {
+    web.page().is_some_and(|p| p.opened)
+}
+
+pub(crate) fn current_starts(web: &Web, at: Option<&str>) {
+    let page = current(web);
+    page.loads.0.send(Load::Started(at.unwrap_or(&page.url).to_string())).unwrap();
+}
+
+pub(crate) fn current_finishes(web: &Web) {
+    let page = current(web);
+    page.loads.0.send(Load::Finished(page.url.clone())).unwrap();
+}
+
+pub(crate) fn current_stalls(web: &mut Web) {
+    let url = web.current.clone().expect("a page is wanted");
+    let page = web.pages.get_mut(&url).unwrap();
+    page.loading_since = page.loading_since.map(|at| at - SLOW);
+}
