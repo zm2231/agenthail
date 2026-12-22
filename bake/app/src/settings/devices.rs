@@ -4,7 +4,8 @@ use feed::catalog::Client;
 use feed::devices::{self as dev, Cancel, Device, Host, Pairing, PairingStatus, Progress, RemoteAccess};
 use feed::prefs::Failure;
 use rune::{El, ImageFilter, Pixels, Tx, col, el, row, text};
-use rune_kit::{ControlSize, Dialog, Kit};
+use agenthail_ui::dialog::Dialog;
+use rune_kit::{ControlSize, Kit};
 use time::OffsetDateTime;
 
 use super::parts::{self, line, section};
@@ -467,7 +468,6 @@ fn confirm(s: &Prefs, layer: &mut Vec<El>, k: &Kit) {
     Dialog::new("revoke-device", format!("Disconnect {} from this computer?", d.name))
         .description("It stops reaching this computer until you pair it again.")
         .open(true)
-        .fit()
         .width(420.0)
         .on_close(close)
         .child(buttons)

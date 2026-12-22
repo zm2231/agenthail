@@ -321,14 +321,33 @@ fn start_form(s: &mut App, prefill: Prefill) {
     if s.hosts.client().is_none() {
         sheet.load_error = Some("Agenthail isn't connected, so nothing can start from here.".into());
     }
-    let id = sheet.id;
     s.new_session = Some(sheet);
+    read_hosts(s);
+    reload(s);
+}
+
+fn read_hosts(s: &App) {
+    let Some(id) = s.new_session.as_ref().map(|sheet| sheet.id) else { return };
     if let Some(client) = s.hosts.client().cloned() {
         let out = s.outbox.clone();
         std::thread::spawn(move || {
             let _ = out.send(Bg::NewSession(Loaded::Hosts(id, client.hosts().map_err(|e| e.to_string()))));
         });
     }
+}
+
+pub fn carried(s: &mut App, moved: Option<&feed::moved::Move>) {
+    let Some(sheet) = s.new_session.as_mut() else { return };
+    if let Some(moved) = moved {
+        for host in [&mut sheet.launch.host, &mut sheet.filled.0.host, &mut sheet.prefill.host] {
+            *host = moved.host(host, "");
+        }
+    }
+    if std::mem::take(&mut sheet.starting) {
+        sheet.submitted = Some(feed::moved::UNCONFIRMED.into());
+        sheet.uncertain = true;
+    }
+    read_hosts(s);
     reload(s);
 }
 

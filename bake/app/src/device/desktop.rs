@@ -71,3 +71,10 @@ pub fn mark_downloaded(file: &Path) -> bool {
     let stamp = format!("0081;{:08x};Agenthail;", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or_default());
     std::process::Command::new("/usr/bin/xattr").args(["-w", "com.apple.quarantine", &stamp]).arg(file).status().is_ok_and(|s| s.success())
 }
+
+pub fn camera(_: &rune::NativeView, _: super::Seen) -> Option<Box<dyn std::any::Any>> {
+    None
+}
+
+#[cfg(target_os = "macos")]
+pub use crate::hold::in_window;

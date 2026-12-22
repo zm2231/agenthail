@@ -9,7 +9,8 @@ use feed::pool_signin::{Holder, Step};
 use feed::prefer::{self, Meter, Plan, Prefer, ProxyAccount, ProxyGroup, Set};
 use feed::wake::Sender;
 use rune::{El, ScrollSpec, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit, Switch};
+use agenthail_ui::dialog::Dialog;
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Switch};
 
 use agenthail_ui::theme::{self, BODY_STRONG, META, you, pass, fail, ink3, ink2};
 use crate::{App, select};
@@ -415,7 +416,7 @@ fn panel(s: &App, layer: &mut Vec<El>, k: &Kit) {
     }
     let scroll = col().key("usage-scroll").w_full().max_h(520.0).px(16.0).scroll(ScrollSpec { stick_bottom: false }).child(body);
     let buttons = row().w_full().px(16.0).py(12.0).child(el().grow(1.0)).child(Button::new("Done").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(close).build(k).key("usage-done"));
-    Dialog::new("usage", "Usage").description("Each Claude account's limits, and which accounts a proxy prefers.").open(true).fit().width(460.0).on_close(close).child(scroll).child(buttons).build(k, layer);
+    Dialog::new("usage", "Usage").description("Each Claude account's limits, and which accounts a proxy prefers.").open(true).width(460.0).on_close(close).child(scroll).child(buttons).build(k, layer);
 }
 
 fn add_row(s: &App, holder: &Holder, k: &Kit) -> El {
@@ -502,7 +503,7 @@ fn sheet(p: &Planning, layer: &mut Vec<El>, k: &Kit) {
     if !finished {
         buttons = buttons.child(Button::new(apply_label).variant(ButtonVariant::Contrast).control_size(ControlSize::Small).disabled(!ready || p.applying).on_press(apply).build(k).key("prefer-apply"));
     }
-    Dialog::new("prefer", title(&p.change)).open(true).fit().width(440.0).on_close(close_sheet).child(body).child(buttons).build(k, layer);
+    Dialog::new("prefer", title(&p.change)).open(true).width(440.0).on_close(close_sheet).child(body).child(buttons).build(k, layer);
 }
 
 pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {

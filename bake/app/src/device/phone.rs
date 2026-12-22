@@ -1,6 +1,7 @@
 use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
 
+use feed::computers::{self, Keep};
 use feed::connect::Problem;
 use feed::platform::{Convert, Picked, Platform, SignInReturn};
 use objc2::rc::Retained;
@@ -11,6 +12,8 @@ use rune::{AppHandle, AppSpec};
 
 use agenthail_ui::wake;
 
+use super::keychain::Keychain;
+pub use super::camera::camera;
 use crate::{AMBIENT_FPS, App, init, link, on_focus, on_key, on_quit, poll, ui};
 
 thread_local! {
@@ -20,6 +23,7 @@ thread_local! {
 pub fn run() {
     agenthail_ui::form::follow_width();
     let _ = feed::platform::install(Box::new(Phone { name: device_name() }));
+    let unread = remember();
     let app = rune::App::new(AppSpec::<App> {
         poll: Some(|s, t, tx| {
             super::fold::watch();
@@ -41,7 +45,26 @@ pub fn run() {
     HANDLE.with(|h| {
         let _ = h.set(app.handle());
     });
+    if let Some(why) = unread {
+        app.handle().update(move |s: &mut App, _| crate::pairing::unread(s, &why));
+    }
     app.run();
+}
+
+fn remember() -> Option<String> {
+    if cfg!(debug_assertions) && std::env::var_os("AGENTHAIL_API_URL").is_some() {
+        return None;
+    }
+    let (list, unread) = match Keychain.all() {
+        Ok(list) => (list, None),
+        Err(why) => (Vec::new(), Some(why)),
+    };
+    computers::open(list, crate::over::layout::computer().as_deref());
+    unread
+}
+
+pub fn in_window(slot: &rune::NativeView) -> bool {
+    slot.in_window()
 }
 
 pub fn open_url(url: &str) {
@@ -80,6 +103,10 @@ impl Platform for Phone {
 
     fn convert_image(&self, _: &Path, _: Convert) -> Result<Vec<u8>, String> {
         Err("This picture's format can't be read on the phone yet.".into())
+    }
+
+    fn keep(&self) -> Option<&dyn Keep> {
+        Some(&Keychain)
     }
 
     fn device_class(&self) -> &'static str {

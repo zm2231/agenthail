@@ -1,7 +1,8 @@
 use feed::catalog::Session;
 use feed::native_queue::{self as nq, Act};
 use rune::{El, col, el, row, text, text_input};
-use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, IconButton, IconButtonVariant, Kit, Menu, MenuItem};
+use agenthail_ui::dialog::Dialog;
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuItem};
 
 use super::{Editor, act, close_editor, fetch, open_editor, reload, save_editor};
 use crate::App;
@@ -145,7 +146,7 @@ fn editor(e: &Editor, layer: &mut Vec<El>, k: &Kit) {
         .child(Button::new("Cancel").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(close_editor).build(k).key("codex-queue-editor-cancel"))
         .child(Button::new(save).variant(ButtonVariant::Contrast).control_size(ControlSize::Small).disabled(!ok).on_press(save_editor).build(k).key("codex-queue-editor-save"));
     let title = if e.item.is_none() { "Add to Codex queue" } else { "Edit queued input" };
-    Dialog::new("codex-queue-editor", title).open(true).fit().width(400.0).on_close(close_editor).child(body.child(buttons)).build(k, layer);
+    Dialog::new("codex-queue-editor", title).open(true).width(400.0).on_close(close_editor).child(body.child(buttons)).build(k, layer);
 }
 
 pub(crate) fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {

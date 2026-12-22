@@ -27,7 +27,7 @@ impl Move<'_> {
         }
     }
 
-    fn host(&self, host: &str, this: &str) -> String {
+    pub fn host(&self, host: &str, this: &str) -> String {
         if host == this {
             self.from.to_string()
         } else if host.eq_ignore_ascii_case(self.to) {

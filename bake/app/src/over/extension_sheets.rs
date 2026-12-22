@@ -6,8 +6,9 @@ use feed::create::Host;
 use feed::extension_changes::{Change, Shown, Started, build_title};
 use feed::wake::Sender;
 use rune::{El, ScrollSpec, TextEdit, col, el, row, text, text_input};
+use agenthail_ui::dialog::Dialog;
 use rune_kit::diff::{DiffState, DiffView, parse};
-use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit, Spinner};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Spinner};
 
 use crate::App;
 use crate::over::ui::{BODY, META, strong, weak};
@@ -320,7 +321,7 @@ fn history_dialog(s: &App, h: &History, layer: &mut Vec<El>, k: &Kit) {
         Some(Ok(changes)) => col().key("ext-history-list").w_full().max_h(460.0).scroll(ScrollSpec { stick_bottom: false }).children(changes.iter().map(|c| change_row(s, h, c, k))),
     });
     let done = row().w_full().child(el().grow(1.0)).child(small("Done", ButtonVariant::Contrast).disabled(h.undoing.is_some()).on_press(close_history).build(k).key("ext-history-done"));
-    Dialog::new("ext-history", "Extension History").description(note).open(true).fit().width(620.0).on_close(close_history).child(body.child(done)).build(k, layer);
+    Dialog::new("ext-history", "Extension History").description(note).open(true).width(620.0).on_close(close_history).child(body.child(done)).build(k, layer);
 }
 
 fn build_dialog(b: &Building, layer: &mut Vec<El>, k: &Kit) {
@@ -355,7 +356,6 @@ fn build_dialog(b: &Building, layer: &mut Vec<El>, k: &Kit) {
     Dialog::new("ext-build", title)
         .description("Describe what it should show or do. A builder chat starts, and its changes are kept as it makes them.")
         .open(true)
-        .fit()
         .width(480.0)
         .on_close(close_build)
         .child(body.child(buttons))

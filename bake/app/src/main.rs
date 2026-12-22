@@ -1,5 +1,7 @@
 mod history;
 mod device;
+#[cfg(target_vendor = "apple")]
+mod edges;
 #[cfg(target_os = "macos")]
 mod hold;
 mod hotkey;
@@ -13,6 +15,7 @@ mod marks;
 mod menubar;
 mod notify;
 mod over;
+mod pairing;
 mod quiet;
 mod settings;
 mod shell;
@@ -82,6 +85,7 @@ pub enum Bg {
     LeadReplacements(Vec<feed::catalog::LeadReplacement>),
     Notice(ui::notice::Done),
     Link(link::Found),
+    Pairing(pairing::Done),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -120,6 +124,7 @@ pub struct App {
     pub queued: HashMap<String, Vec<(u64, Delivered)>>,
     snapshots: u64,
     link: ui::connect::Link,
+    pub pair: pairing::Pairing,
     queue_rows: Vec<feed::catalog::QueueRow>,
     pub stopping: HashSet<String>,
     pub queue: HashMap<String, Vec<feed::queue::Queued>>,
@@ -332,6 +337,7 @@ fn empty(live: Overview, persist: bool) -> App {
         queued: HashMap::new(),
         snapshots: 0,
         link: Default::default(),
+        pair: Default::default(),
         queue_rows: Vec::new(),
         stopping: HashSet::new(),
         queue: HashMap::new(),
@@ -410,6 +416,17 @@ fn empty(live: Overview, persist: bool) -> App {
 #[cfg(test)]
 fn placeholder() -> App {
     empty(Overview::default(), false)
+}
+
+fn beginning(persist: bool) -> App {
+    let hosts = Hosts::local();
+    let live = hosts.endpoint().and_then(|e| kept::load(&e.base)).unwrap_or_default();
+    let mut app = empty(live, persist);
+    app.hosts = hosts;
+    if app.ov.live.kept() {
+        app.sessions = app.ov.d.sessions.clone();
+    }
+    app
 }
 
 fn init() -> App {
@@ -848,7 +865,10 @@ pub fn send_to(s: &mut App, id: &str, tx: &mut Tx) {
 }
 
 pub fn closed(s: &App, id: &str) -> bool {
-    session(s, id).is_some_and(|x| feed::notice::read_only(x).is_some())
+    match session(s, id) {
+        Some(x) => feed::notice::read_only(x).is_some(),
+        None => pairing::on(),
+    }
 }
 
 pub fn steer_now(s: &mut App, id: &str, tx: &mut Tx) {
@@ -1671,6 +1691,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
             Bg::LeadReplacements(list) => ui::notice::take_replacements(s, list),
             Bg::Notice(done) => ui::notice::take(s, done),
             Bg::Link(found) => link::found(s, found),
+            Bg::Pairing(done) => pairing::take(s, done),
             Bg::Sent(id, pending, retry, result) => take_sent(s, id, pending, retry, result),
             Bg::Stopped(id, result) => {
                 let id = feed::composer::current(&s.rekeyed, &id).to_string();
@@ -1865,6 +1886,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     changed |= ui::notice::poll(s);
     changed |= ui::tabs::expire(s);
     changed |= over::nav::due(s);
+    pairing::tick(s);
     if s.ov.live.stale() {
         changed |= rebuild(s);
     }
@@ -1927,6 +1949,9 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 fn on_focus(s: &mut App, focused: bool, _: &mut Tx) {
     hotkey::focus(feed::hotkey::Window::Main, focused);
     ui::window::note_focus(s, ui::window::MAIN, focused);
+    if focused {
+        pairing::focused(s);
+    }
 }
 
 fn on_quit(s: &mut App, _: &mut Tx) {

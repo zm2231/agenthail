@@ -117,6 +117,9 @@ pub fn catalog(client: Client, cursor: Arc<AtomicU64>, resume: Receiver<()>, tx:
                 Ok(Opened::Stream) => failures = 0,
                 Err(_) => failures += 1,
             }
+            if failures == 1 && crate::pairing::on() && tx.send(Feed::Poke).is_err() {
+                return;
+            }
             std::thread::sleep(backoff(failures));
         }
     });

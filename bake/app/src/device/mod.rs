@@ -1,7 +1,11 @@
 #[cfg(not(target_os = "ios"))]
 mod desktop;
 #[cfg(target_os = "ios")]
+mod camera;
+#[cfg(target_os = "ios")]
 mod fold;
+#[cfg(target_os = "ios")]
+mod keychain;
 #[cfg(target_os = "ios")]
 mod phone;
 
@@ -9,3 +13,5 @@ mod phone;
 pub use desktop::*;
 #[cfg(target_os = "ios")]
 pub use phone::*;
+
+pub type Seen = std::sync::Arc<dyn Fn(Result<String, String>) + Send + Sync>;

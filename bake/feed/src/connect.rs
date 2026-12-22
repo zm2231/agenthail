@@ -18,6 +18,7 @@ pub enum Problem {
     Incompatible(i64),
     Failed(String),
     StartFailed(String),
+    Away(String),
 }
 
 impl Problem {
@@ -28,6 +29,7 @@ impl Problem {
             Problem::Incompatible(_) => "Agenthail needs an update",
             Problem::StartFailed(_) => "Agenthail didn't start",
             Problem::Failed(_) => "Can't reach Agenthail",
+            Problem::Away(_) => "Can't reach your computer",
             Problem::NoToken | Problem::NotRunning(_) => "Agenthail isn't running",
         }
     }
@@ -41,12 +43,13 @@ impl Problem {
             Problem::Incompatible(p) => format!("The running Agenthail speaks protocol {p}; this app needs protocol {PROTOCOL}. Restart Agenthail to run the installed version, or update it."),
             Problem::Failed(why) => format!("The app can't reach the Agenthail daemon: {why}"),
             Problem::StartFailed(why) => why.clone(),
+            Problem::Away(name) => crate::computers::unreached(name),
         }
     }
 
     pub fn start(&self) -> Option<&'static str> {
         match self {
-            Problem::Slow | Problem::Refused => None,
+            Problem::Slow | Problem::Refused | Problem::Away(_) => None,
             Problem::Incompatible(_) => Some("Restart Agenthail"),
             Problem::NoToken | Problem::NotRunning(_) | Problem::Failed(_) | Problem::StartFailed(_) => Some("Start Agenthail"),
         }

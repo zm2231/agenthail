@@ -1,3 +1,4 @@
+use agenthail_ui::dialog::Dialog;
 use feed::basis::{Basis, BasisView};
 use feed::catalog::OpenRequest;
 
@@ -107,10 +108,9 @@ pub(crate) fn enlarged_dialog(s: &App, layer: &mut Vec<El>, k: &Kit) {
     let Some(view) = &s.asks.enlarged else { return };
     let key = Key::new(&view.session_id, &view.name, Place::Pinned(view.version));
     let body = if s.views.is_live(&key) { crate::ui::panel::frame_on_top(s, &key, Some(640.0), k) } else { placeholder(&key, "This decision is no longer open", k) };
-    rune_kit::Dialog::new("basis-view-enlarged", format!("{} · version {}", view.shown_title(), view.version))
+    Dialog::new("basis-view-enlarged", format!("{} · version {}", view.shown_title(), view.version))
         .description("The version this decision rests on.")
         .open(true)
-        .fit()
         .width(960.0)
         .on_close(|s: &mut App| s.asks.enlarged = None)
         .child(col().w_full().px(16.0).pb(16.0).child(body))

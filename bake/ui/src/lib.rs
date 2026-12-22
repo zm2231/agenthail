@@ -1,4 +1,5 @@
 pub mod cream;
+pub mod dialog;
 pub mod form;
 pub mod icons;
 pub mod legible;

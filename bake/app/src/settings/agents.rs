@@ -3,7 +3,8 @@ use std::collections::HashMap;
 use feed::agents::{self, ActionView, Assignment, Change, Decision, Draft, Kind, Loaded, Request, RoleView, Roles};
 use feed::prefs::Failure;
 use rune::{El, TextEdit, Tx, col, el, row, text};
-use rune_kit::{ControlSize, Dialog, Kit, SegmentedControl, Select, SelectAppearance, Switch, TextArea, TextInput};
+use agenthail_ui::dialog::Dialog;
+use rune_kit::{ControlSize, Kit, SegmentedControl, Select, SelectAppearance, Switch, TextArea, TextInput};
 
 use super::parts::{self, line, section};
 use super::{Done, Prefs, Read, Section};
@@ -477,7 +478,7 @@ fn remove_dialog(s: &Prefs, role: &RoleView, layer: &mut Vec<El>, k: &Kit) {
                 .build(k)
                 .key("agent-role-remove-confirm"),
         );
-    Dialog::new("agent-role-remove", title).description(about).open(true).fit().width(420.0).on_close(close).child(buttons).build(k, layer);
+    Dialog::new("agent-role-remove", title).description(about).open(true).width(420.0).on_close(close).child(buttons).build(k, layer);
 }
 
 fn create(s: &mut Prefs) {
@@ -524,7 +525,7 @@ fn new_dialog(s: &Prefs, r: &Roles, from: &RoleView, layer: &mut Vec<El>, k: &Ki
         .child(el().grow(1.0))
         .child(parts::button("Cancel").control_size(ControlSize::Small).on_press(close).build(k).key("agent-role-new-cancel"))
         .child(parts::button("Create").control_size(ControlSize::Small).disabled(blocked || !editable(s)).on_press(create).build(k).key("agent-role-create"));
-    Dialog::new("agent-role-new", format!("New role from {}", from.name)).open(true).fit().width(360.0).on_close(close).child(body).child(buttons).build(k, layer);
+    Dialog::new("agent-role-new", format!("New role from {}", from.name)).open(true).width(360.0).on_close(close).child(body).child(buttons).build(k, layer);
 }
 
 fn orphans(s: &Prefs, k: &Kit) -> Option<El> {

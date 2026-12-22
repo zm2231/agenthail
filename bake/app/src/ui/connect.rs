@@ -47,6 +47,7 @@ fn attach(s: &mut App, client: Client) {
     crate::watch_overview(client.clone(), s.outbox.clone(), poked, stream);
     s.overview_poke = Some(poke);
     crate::over::inbox::start(&mut s.ov.inbox, &client);
+    crate::pairing::connected(s, &client);
     s.hosts.connected(client);
     if s.ov.live.kept() {
         crate::fetch_tails(s);
@@ -185,6 +186,8 @@ fn sessions(c: Client, tx: feed::wake::Sender<Bg>, poke: Sender<Feed>, poked: Re
 }
 
 pub fn down(s: &mut App, problem: Problem) {
+    let problem = crate::pairing::problem(problem);
+    crate::pairing::down(s);
     let answered_since = s.link.answered.is_some_and(|at| s.link.reported.is_none_or(|r| at > r));
     s.link.reported = Some(Instant::now());
     if !matches!(s.link.problem, Some(Problem::StartFailed(_))) {
@@ -197,6 +200,7 @@ pub fn down(s: &mut App, problem: Problem) {
 }
 
 pub fn up(s: &mut App) {
+    crate::pairing::up(s);
     s.link.as_of = Some(Instant::now());
     s.link.reported = s.link.as_of;
     if !matches!(s.link.problem, Some(Problem::StartFailed(_))) {
@@ -213,6 +217,12 @@ fn reread(s: &App) {
     if s.link.problem.as_ref().is_some_and(|p| !matches!(p, Problem::StartFailed(_)))
         && let Some(poke) = &s.link.poke
     {
+        let _ = poke.send(Feed::Poke);
+    }
+}
+
+pub fn poke(s: &App) {
+    if let Some(poke) = s.link.poke.as_ref().filter(|_| s.link.problem.is_some()) {
         let _ = poke.send(Feed::Poke);
     }
 }
@@ -313,7 +323,7 @@ fn actions(s: &App, problem: &Problem, size: ControlSize, k: &Kit) -> El {
     if s.link.starting {
         return r.child(rune_kit::Loader::new().size(k.text_size(12.0)).color(ink3()).build(k)).child(text("Starting Agenthail…").font(k.text(META)).color(ink2()));
     }
-    if let Some(label) = problem.start() {
+    if let Some(label) = problem.start().filter(|_| !crate::pairing::on()) {
         r = r.child(Button::new(label).variant(ButtonVariant::Contrast).control_size(size).on_press(start_daemon).build(k).key("connect-start"));
     }
     if problem.retries() {

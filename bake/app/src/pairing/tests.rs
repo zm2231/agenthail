@@ -1,0 +1,327 @@
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use feed::computers::{self, Computer, Keep};
+use feed::platform::{Convert, Picked, Platform, SignInReturn};
+use rune::{AppSpec, Env, Runtime};
+use serde_json::{Value, json};
+
+use crate::App;
+
+const SECRET: &str = "0123456789abcdefghijklmn";
+
+#[derive(Default)]
+struct Kept(Arc<Mutex<Vec<Computer>>>);
+
+impl Keep for Kept {
+    fn all(&self) -> Result<Vec<Computer>, String> {
+        Ok(self.0.lock().unwrap().clone())
+    }
+
+    fn put(&self, computer: &Computer) -> Result<(), String> {
+        let mut all = self.0.lock().unwrap();
+        all.retain(|c| c.host_id != computer.host_id);
+        all.push(computer.clone());
+        Ok(())
+    }
+
+    fn remove(&self, host_id: &str) -> Result<(), String> {
+        self.0.lock().unwrap().retain(|c| c.host_id != host_id);
+        Ok(())
+    }
+}
+
+struct Phone(Kept);
+
+impl Platform for Phone {
+    fn read_picked(&self, path: &Path, most: u64) -> Result<Vec<u8>, Picked> {
+        feed::platform::read_file(path, most)
+    }
+    fn convert_image(&self, _: &Path, _: Convert) -> Result<Vec<u8>, String> {
+        Err("no".into())
+    }
+    fn device_class(&self) -> &'static str {
+        "phone"
+    }
+    fn device_name(&self) -> String {
+        "Test phone".into()
+    }
+    fn local_socket(&self) -> Option<PathBuf> {
+        None
+    }
+    fn restart_daemon(&self) -> Result<(), feed::connect::Problem> {
+        Err(feed::connect::Problem::StartFailed("no".into()))
+    }
+    fn sign_in_return(&self) -> Result<Box<dyn SignInReturn>, String> {
+        Err("no".into())
+    }
+    fn keep(&self) -> Option<&dyn Keep> {
+        Some(&self.0)
+    }
+}
+
+struct Fake {
+    id: &'static str,
+    base: String,
+    up: AtomicBool,
+    revoked: AtomicBool,
+    dies_on_send: AtomicBool,
+    sessions: Mutex<Vec<Value>>,
+    others: Mutex<Vec<Arc<Fake>>>,
+    heard: Mutex<Vec<(String, Value)>>,
+}
+
+impl Fake {
+    fn start(id: &'static str) -> Arc<Fake> {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let fake = Arc::new(Fake { id, base, up: true.into(), revoked: false.into(), dies_on_send: false.into(), sessions: Mutex::default(), others: Mutex::default(), heard: Mutex::default() });
+        let serving = fake.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let fake = serving.clone();
+                std::thread::spawn(move || fake.answer(stream));
+            }
+        });
+        fake
+    }
+
+    fn answer(&self, mut stream: std::net::TcpStream) {
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap_or_default();
+        let (mut length, mut token) = (0, String::new());
+        loop {
+            let mut header = String::new();
+            if reader.read_line(&mut header).unwrap_or(0) == 0 || header == "\r\n" {
+                break;
+            }
+            let (name, value) = header.split_once(':').unwrap_or_default();
+            match name.to_ascii_lowercase().as_str() {
+                "content-length" => length = value.trim().parse().unwrap(),
+                "authorization" => token = value.trim().trim_start_matches("Bearer ").to_string(),
+                _ => {}
+            }
+        }
+        let mut raw = vec![0; length];
+        let _ = reader.read_exact(&mut raw);
+        if !self.up.load(Ordering::Acquire) {
+            return;
+        }
+        let path = line.split_whitespace().nth(1).unwrap_or_default().to_string();
+        let body: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
+        self.heard.lock().unwrap().push((path.clone(), body.clone()));
+        if self.dies_on_send.load(Ordering::Acquire) && body["action"] == "send" {
+            self.up.store(false, Ordering::Release);
+            return;
+        }
+        let (status, reply) = self.reply(&path, &body, &token);
+        let reply = reply.to_string();
+        let _ = write!(stream, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
+    }
+
+    fn reply(&self, path: &str, body: &Value, token: &str) -> (u16, Value) {
+        let others = self.others.lock().unwrap();
+        if path == "/api/v1/pair" {
+            return if body["secret"] == SECRET { (201, json!({"token": format!("token-{}", self.id), "host": {"id": self.id, "name": self.id}})) } else { (401, json!({"error": {"code": "pairing_invalid"}})) };
+        }
+        if self.revoked.load(Ordering::Acquire) || token != format!("token-{}", self.id) {
+            return (401, json!({"error": {"code": "unauthorized", "message": "A valid Agenthail device token is required."}}));
+        }
+        match path.split('?').next().unwrap_or_default() {
+            "/api/v1/snapshot" => (200, json!({"updatedAt": "2026-12-22T10:00:00Z", "hostEpoch": self.id, "catalogSeq": 1, "sessions": *self.sessions.lock().unwrap()})),
+            "/api/v1/network" => {
+                let members: Vec<Value> = others.iter().map(|f| json!({"subject": f.id, "kind": "host", "name": f.id, "state": "member"})).collect();
+                (200, json!({"self": self.id, "members": members}))
+            }
+            "/api/v1/network/introduce" => match others.iter().find(|f| body["host"] == f.id && f.up.load(Ordering::Acquire)) {
+                Some(f) if f.revoked.load(Ordering::Acquire) => (502, json!({"error": {"code": "introduction_failed", "message": "This device was removed from the network."}})),
+                Some(f) => (200, json!({"pairingUrl": f.link()})),
+                None => (503, json!({"error": {"code": "host_unreachable", "message": "asleep"}})),
+            },
+            _ => (200, json!({})),
+        }
+    }
+
+    fn link(&self) -> String {
+        format!("agenthail://pair?endpoint={}&secret={SECRET}&host={}&name={}", self.base.replace(':', "%3A").replace('/', "%2F"), self.id, self.id)
+    }
+
+    fn sent(&self) -> Vec<Value> {
+        self.heard.lock().unwrap().iter().filter(|(path, _)| path.contains("/send") || path.contains("/actions")).map(|(_, body)| body.clone()).collect()
+    }
+}
+
+fn isolated(test: &str) -> bool {
+    if std::env::var_os("AGENTHAIL_PAIRING_CHILD").is_some() {
+        return true;
+    }
+    let home = std::env::temp_dir().join(format!("agenthail-pairing-{}-{test}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([&format!("pairing::tests::{test}"), "--exact", "--nocapture", "--test-threads=1"])
+        .env("AGENTHAIL_PAIRING_CHILD", "1")
+        .env("HOME", &home)
+        .env("CFFIXED_USER_HOME", &home)
+        .env_remove("AGENTHAIL_API_URL")
+        .env_remove("AGENTHAIL_API_TOKEN")
+        .env_remove("AGENTHAIL_FIXTURES")
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&home);
+    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success() && said.contains("1 passed"), "{said}");
+    false
+}
+
+fn phone(kept: &Arc<Mutex<Vec<Computer>>>) -> Runtime<App> {
+    agenthail_ui::form::follow_width();
+    let _ = feed::platform::install(Box::new(Phone(Kept(kept.clone()))));
+    computers::open(kept.lock().unwrap().clone(), crate::over::layout::computer().as_deref());
+    let spec = AppSpec::<App> { poll: Some(crate::poll), fonts: rune_theme_opencode::FONTS, families: rune_theme_opencode::FAMILIES, ..AppSpec::new("Agenthail", (402.0, 874.0), crate::init, crate::ui::view) };
+    rune::App::new(spec).headless_runtime((402.0, 874.0), Env { system_dark: true, scale: 1.0 })
+}
+
+fn shown(rt: &Runtime<App>) -> String {
+    rt.elements().into_iter().filter_map(|e| e.text).collect::<Vec<_>>().join("\n")
+}
+
+fn until(rt: &mut Runtime<App>, what: &str, ready: impl Fn(&Runtime<App>) -> bool) {
+    let started = Instant::now();
+    loop {
+        rt.frame(1.0 / 60.0);
+        if ready(rt) {
+            return;
+        }
+        assert!(started.elapsed() < Duration::from_secs(30), "waited for {what}; at {:?} standing {:?} down {:?} checking {} checked {:?}; showing:\n{}", rt.state.pair.at, rt.state.pair.standing, rt.state.pair.down_since.map(|t| t.elapsed()), rt.state.pair.checking, rt.state.pair.checked.map(|t| t.elapsed()), shown(rt));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn press(rt: &mut Runtime<App>, key: &str) {
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no {key} in:\n{}", shown(rt)));
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+}
+
+fn chat(id: &str, title: &str) -> Value {
+    json!({"id": id, "title": title, "surface": "claude", "status": "idle", "updatedAt": "2026-12-22T10:00:00Z"})
+}
+
+fn at(rt: &Runtime<App>) -> Option<String> {
+    rt.state.pair.at.clone()
+}
+
+fn live(rt: &Runtime<App>, on: &str) -> bool {
+    at(rt).as_deref() == Some(on) && rt.state.snapshots > 0
+}
+
+#[test]
+fn one_pairing_joins_every_computer_and_a_lost_one_hands_over_without_mixing_up_chats() {
+    if !isolated("one_pairing_joins_every_computer_and_a_lost_one_hands_over_without_mixing_up_chats") {
+        return;
+    }
+    let (a, b, c) = (Fake::start("h-a"), Fake::start("h-b"), Fake::start("h-c"));
+    *a.others.lock().unwrap() = vec![b.clone(), c.clone()];
+    *b.others.lock().unwrap() = vec![a.clone(), c.clone()];
+    *a.sessions.lock().unwrap() = vec![chat("s1", "Check the release notes")];
+    *b.sessions.lock().unwrap() = vec![chat("s1", "Check the release notes")];
+    c.up.store(false, Ordering::Release);
+    let kept = Arc::new(Mutex::new(Vec::new()));
+    let mut rt = phone(&kept);
+    until(&mut rt, "the pairing page", |rt| shown(rt).contains("Connect to your computer"));
+    assert!(rt.find("pairing-scan").is_some() && rt.find("pairing-paste").is_some());
+
+    rt.update(|s, _| super::offered(s, "https://example.com"));
+    until(&mut rt, "a refusal", |rt| shown(rt).contains(computers::NOT_A_CODE));
+    rt.update(|s, _| super::offered(s, &a.link()));
+    until(&mut rt, "the question", |rt| shown(rt).contains("Add h-a?"));
+    assert!(a.heard.lock().unwrap().is_empty(), "nothing is asked of the computer before the person agrees");
+    press(&mut rt, "pairing-accept");
+    until(&mut rt, "h-a", |rt| live(rt, "h-a"));
+    until(&mut rt, "h-b to join and h-c to be asleep", |rt| computers::with(|k| k.get("h-b").is_some()) == Some(true) && rt.state.pair.joining.get("h-c") == Some(&super::Joining::Asleep));
+    assert_eq!(kept.lock().unwrap().iter().map(|c| c.host_id.clone()).collect::<Vec<_>>(), ["h-a", "h-b"]);
+
+    rt.update(|s, _| super::open(s));
+    until(&mut rt, "the list", |rt| shown(rt).contains("Ready"));
+    let list = shown(&rt);
+    assert!(list.contains("Connected") && list.contains("Asleep or offline. Joins when it's back."), "{list}");
+    assert!(!list.contains("Can't reach"), "a sleeping computer isn't an error: {list}");
+    rt.update(|s, _| super::close(s));
+
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("s1")));
+    until(&mut rt, "the chat", |rt| rt.state.composer_for.as_deref() == Some("s1"));
+    rt.update(|s, _| crate::ui::paste::set_composer(s, "only for h-a"));
+    rt.frame(1.0 / 60.0);
+    a.up.store(false, Ordering::Release);
+    until(&mut rt, "h-b to take over", |rt| live(rt, "h-b"));
+    let s = &rt.state;
+    assert_eq!(s.selected(), Some("h-a::s1"), "the open chat stays the same chat");
+    assert_eq!((s.drafts.get("h-a::s1"), s.drafts.get("s1")), ("only for h-a", ""), "the draft never lands in the chat that shares its title");
+    rt.update(crate::send);
+    for _ in 0..30 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(b.sent(), Vec::<Value>::new(), "an unlisted chat takes no message");
+
+    a.up.store(true, Ordering::Release);
+    let waited = Instant::now();
+    while waited.elapsed() < Duration::from_secs(2) {
+        rt.frame(1.0 / 60.0);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(at(&rt).as_deref(), Some("h-b"), "it doesn't bounce back");
+
+    b.revoked.store(true, Ordering::Release);
+    crate::ui::connect::changed(&rt.state);
+    until(&mut rt, "h-a again", |rt| live(rt, "h-a"));
+    assert_eq!(rt.state.drafts.get("s1"), "only for h-a");
+    assert_eq!(kept.lock().unwrap().iter().map(|c| c.host_id.clone()).collect::<Vec<_>>(), ["h-a"], "a removed phone forgets that computer's key");
+
+    a.others.lock().unwrap().clear();
+    a.revoked.store(true, Ordering::Release);
+    crate::ui::connect::changed(&rt.state);
+    until(&mut rt, "the pairing page again", |rt| shown(rt).contains("Connect to your computer"));
+    assert!(kept.lock().unwrap().is_empty());
+    crate::over::layout::save_now(&rt.state).unwrap();
+    let file = std::fs::read_to_string(Path::new(&std::env::var("HOME").unwrap()).join("Library/Application Support/Agenthail/layout.json")).unwrap();
+    assert!(file.contains("only for h-a") && !file.contains("token-") && !file.contains(SECRET), "{file}");
+}
+
+#[test]
+fn a_message_caught_by_a_lost_computer_is_never_sent_again_by_itself() {
+    if !isolated("a_message_caught_by_a_lost_computer_is_never_sent_again_by_itself") {
+        return;
+    }
+    let (a, b) = (Fake::start("h-a"), Fake::start("h-b"));
+    *a.others.lock().unwrap() = vec![b.clone()];
+    *a.sessions.lock().unwrap() = vec![chat("s1", "Check the release notes")];
+    *b.sessions.lock().unwrap() = vec![chat("s1", "Check the release notes"), chat("h-a::s1", "Check the release notes")];
+    let mut rt = phone(&Arc::default());
+    rt.update(|s, _| super::offered(s, &a.link()));
+    until(&mut rt, "the question", |rt| shown(rt).contains("Add h-a?"));
+    press(&mut rt, "pairing-accept");
+    until(&mut rt, "both", |rt| live(rt, "h-a") && computers::with(|k| k.get("h-b").is_some()) == Some(true));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("s1")));
+    until(&mut rt, "the chat", |rt| rt.state.composer_for.as_deref() == Some("s1"));
+    a.dies_on_send.store(true, Ordering::Release);
+    rt.update(|s, _| crate::ui::paste::set_composer(s, "ship it"));
+    rt.update(crate::send);
+    until(&mut rt, "h-b to take over", |rt| live(rt, "h-b"));
+    let waited = Instant::now();
+    while waited.elapsed() < Duration::from_secs(4) {
+        rt.frame(1.0 / 60.0);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(a.sent().len(), 1);
+    assert_eq!(b.sent(), Vec::<Value>::new(), "only the person sends it again");
+    let held = rt.state.unsent.latest("h-a::s1").expect("the message is kept with its chat");
+    assert!(held.outcome_unknown && held.text == "ship it" && rt.state.unsent.latest("s1").is_none());
+    assert!(shown(&rt).to_lowercase().contains("not confirmed"), "{}", shown(&rt));
+}

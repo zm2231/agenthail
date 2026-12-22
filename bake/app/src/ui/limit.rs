@@ -6,7 +6,8 @@ use feed::limit::{Stop, Target, targets};
 use feed::settings::SessionSettings;
 use feed::wake::Sender;
 use rune::{El, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit};
+use agenthail_ui::dialog::Dialog;
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 
 use agenthail_ui::wake::channel;
 use super::spacer;
@@ -309,7 +310,6 @@ fn picker(s: &App, id: &str, since: &str, layer: &mut Vec<El>, k: &Kit) {
     Dialog::new("limit-pick", format!("Switch {} to another account", x.title()))
         .description("It continues here under the account you pick, through the same proxy.")
         .open(true)
-        .fit()
         .width(440.0)
         .on_close(|s: &mut App| s.limits.picking = None)
         .child(body)

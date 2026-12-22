@@ -1,7 +1,8 @@
 use feed::catalog::Session;
 use feed::menu::{self, Act};
 use rune::{El, Tx, col, el, icon, row, text, text_input};
-use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit, Menu, MenuEntry, MenuItem, Placement};
+use agenthail_ui::dialog::Dialog;
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Menu, MenuEntry, MenuItem, Placement};
 
 use agenthail_ui::icons;
 use agenthail_ui::theme::{self, BODY, META, fail, ink3, ink2};
@@ -160,7 +161,7 @@ fn rename_dialog(s: &App, id: &str, layer: &mut Vec<El>, k: &Kit) {
                 .key("rename-save"),
         );
     let description = if current.is_some() { "Other agents and links use this name to reach the chat. Leave it empty to clear it." } else { "Other agents and links use this name to reach the chat." };
-    Dialog::new("rename", format!("Rename {title}")).description(description).open(true).fit().width(400.0).on_close(close_rename).child(body.child(buttons)).build(k, layer);
+    Dialog::new("rename", format!("Rename {title}")).description(description).open(true).width(400.0).on_close(close_rename).child(body.child(buttons)).build(k, layer);
 }
 
 fn confirm_dialog(c: &Confirm, layer: &mut Vec<El>, k: &Kit) {
@@ -176,7 +177,6 @@ fn confirm_dialog(c: &Confirm, layer: &mut Vec<El>, k: &Kit) {
     Dialog::new("confirm-mode", format!("Switch to {}?", c.choice.label))
         .description("The agent will run tools without asking you first.")
         .open(true)
-        .fit()
         .width(400.0)
         .on_close(|s: &mut App| s.menus.confirm = None)
         .child(buttons)

@@ -7,7 +7,8 @@ use feed::derive::world::ProjectRecord;
 use feed::projects::{self, Confirm, Entry, Item, TileChange, TileOrder, TileReply, Tiles};
 use feed::wake::Sender;
 use rune::{El, PointerPress, TextEdit, Tx, col, el, row, text, text_input};
-use rune_kit::{Button, ButtonVariant, Combobox, ComboboxEvent, ComboboxOption, ComboboxState, ControlSize, Dialog, IconButton, IconButtonVariant, Kit, Menu, MenuEntry, MenuItem, Placement, SegmentedControl, Select, SelectAppearance};
+use agenthail_ui::dialog::Dialog;
+use rune_kit::{Button, ButtonVariant, Combobox, ComboboxEvent, ComboboxOption, ComboboxState, ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuEntry, MenuItem, Placement, SegmentedControl, Select, SelectAppearance};
 use rune_theme_opencode::icons;
 
 use crate::App;
@@ -948,7 +949,7 @@ fn sheet_view(s: &App, sheet: &Sheet, layer: &mut Vec<El>, k: &Kit) {
     if let Some(error) = &s.ov.projects.error {
         body = body.child(text(error.clone()).font(k.text(META)).color(agenthail_ui::theme::fail()).wrap().w_full());
     }
-    let mut dialog = Dialog::new("project-sheet", title).open(true).fit().width(440.0).on_close(|s: &mut App| {
+    let mut dialog = Dialog::new("project-sheet", title).open(true).width(440.0).on_close(|s: &mut App| {
         if !locked(s) {
             close_sheet(s);
         }
@@ -985,7 +986,7 @@ fn confirm_view(c: &Confirm, layer: &mut Vec<El>, k: &Kit) {
                 .build(k)
                 .key("project-confirm-go"),
         );
-    Dialog::new("project-confirm", format!("{}?", c.action)).description(c.message.clone()).open(true).fit().width(420.0).on_close(|s: &mut App| s.ov.projects.confirm = None).child(buttons).build(k, layer);
+    Dialog::new("project-confirm", format!("{}?", c.action)).description(c.message.clone()).open(true).width(420.0).on_close(|s: &mut App| s.ov.projects.confirm = None).child(buttons).build(k, layer);
 }
 
 pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {

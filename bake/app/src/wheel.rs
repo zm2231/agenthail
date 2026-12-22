@@ -1,42 +1,18 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ptr;
-use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Weak};
 
 use objc2::msg_send;
 use objc2::runtime::AnyObject;
 use objc2_foundation::NSPoint;
 
+use crate::edges::Edges;
+
 const SCROLL_WHEEL_MASK: u64 = 1 << 22;
 const PHASE_BEGAN: u64 = 0x1;
 const PHASE_MAY_BEGIN: u64 = 0x20;
 const PHASE_DONE: u64 = 0x8 | 0x10;
-
-#[derive(Default)]
-pub struct Edges {
-    generation: AtomicU64,
-    bits: AtomicU8,
-}
-
-impl Edges {
-    pub fn reset(&self, generation: u64) {
-        self.bits.store(0, Ordering::Relaxed);
-        self.generation.store(generation, Ordering::Relaxed);
-    }
-
-    pub fn generation(&self) -> u64 {
-        self.generation.load(Ordering::Relaxed)
-    }
-
-    pub fn set(&self, bits: u8) {
-        self.bits.store(bits, Ordering::Relaxed);
-    }
-
-    fn get(&self) -> u8 {
-        self.bits.load(Ordering::Relaxed)
-    }
-}
 
 thread_local! {
     static PAGES: RefCell<HashMap<usize, Weak<Edges>>> = RefCell::new(HashMap::new());

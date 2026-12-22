@@ -47,6 +47,10 @@ pub fn launched(s: &mut App) {
     }
 }
 
+pub fn resumed(s: &mut App, open: bool) {
+    s.ov.drawer = Drawer { open, floor: depth(s) };
+}
+
 pub fn picked(s: &mut App) {
     if std::mem::take(&mut s.ov.drawer.open) {
         s.ov.drawer.floor = depth(s);
@@ -102,6 +106,10 @@ fn shade(key: &str, still: bool, close: fn(&mut App)) -> El {
     if still { e.transition(Transition::none()) } else { e }
 }
 
+fn foot(s: &App, k: &Kit) -> Option<El> {
+    crate::pairing::view::entry(s, k).or_else(|| super::status::offline(s, k).map(|line| row().w_full().h(TARGET).px(space::S16).items_center().child(line)))
+}
+
 fn drawer(s: &App, sidebar: El, shape: Shape, still: bool, k: &Kit) -> Vec<El> {
     if !s.ov.drawer.open {
         return Vec::new();
@@ -121,7 +129,7 @@ fn drawer(s: &App, sidebar: El, shape: Shape, still: bool, k: &Kit) -> Vec<El> {
         .pl(left + space::S8)
         .pr(end + space::S8)
         .child(col().w_full().grow(1.0).min_h(0.0).child(sidebar))
-        .children(super::status::offline(s, k).map(|line| row().w_full().h(TARGET).px(space::S16).items_center().child(line)));
+        .children(foot(s, k));
     let pane = slide(body, -w, 0.0, still);
     if whole { vec![pane] } else { vec![shade("sidebar-shade", still, |s| s.ov.drawer.open = false), pane] }
 }
@@ -245,7 +253,7 @@ pub fn half_open(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, mut page: Page,
         .child(col().w_full().grow(1.0).min_h(0.0).child(page.body));
     let side = match page.detail.filter(|_| panel) {
         Some(d) => col().key("panel").child(row().w_full().h(TARGET + space::S8).px(space::S8).items_center().child(d.head.w_full())).child(col().w_full().grow(1.0).min_h(0.0).child(d.body.w_full().h_full())),
-        None => col().key("half-sidebar").px(space::S8).children(sidebar),
+        None => col().key("half-sidebar").px(space::S8).children(sidebar.map(|sidebar| col().w_full().grow(1.0).min_h(0.0).child(sidebar))).children(foot(s, &k)),
     };
     let side = side.min_w(0.0).min_h(0.0).clip_soft(0.0).fill(theme::ground());
     let root = if fold.across { col() } else { row() }.key("half-open").w_full().h_full().fill(theme::ground());

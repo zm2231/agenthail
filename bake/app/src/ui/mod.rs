@@ -105,10 +105,11 @@ fn window(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, in_session: bool, main: 
     panel::overlays(s, &mut top, &k);
     role::overlays(s, &mut top, &k);
     tabs::overlays(s, &mut top, &k);
+    crate::pairing::view::overlays(s, &mut top, &k);
     crate::over::set_overlaid(!top.is_empty());
     let mut layer = Vec::new();
     let form = matches!(s.route(), Some(agenthail_ui::nav::Route::NewSession { .. }));
-    let body = match (connect::screen(s, cx, chrome), s.selected()) {
+    let body = match (crate::pairing::view::screen(s, cx, chrome).or_else(|| connect::screen(s, cx, chrome)), s.selected()) {
         (Some(body), _) => match session::every_refused_reply(s, &k) {
             Some(panel) => col().w_full().h_full().child(panel).child(body),
             None => body,

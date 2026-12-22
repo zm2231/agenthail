@@ -17,7 +17,7 @@ const SLOW: Duration = Duration::from_secs(10);
 const KEPT: usize = 6;
 const UNREACHED: Duration = Duration::from_secs(20);
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(target_vendor = "apple"), allow(dead_code))]
 enum Load {
     Started(String),
     Finished(String),
@@ -34,7 +34,7 @@ pub enum Phase {
 struct Page {
     url: String,
     slot: Option<NativeView>,
-    #[cfg(target_os = "macos")]
+    #[cfg(target_vendor = "apple")]
     view: Option<wry::WebView>,
     phase: Phase,
     cookie_set: Option<String>,
@@ -54,7 +54,7 @@ impl Page {
         Page {
             url: url.to_string(),
             slot: None,
-            #[cfg(target_os = "macos")]
+            #[cfg(target_vendor = "apple")]
             view: None,
             phase: Phase::Loading,
             cookie_set: None,
@@ -132,11 +132,11 @@ impl Page {
         changed
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(target_vendor = "apple")]
     fn show(&mut self, cookie: &WebSession, may_open: bool) -> Result<bool, String> {
         if self.view.is_none() {
             let Some(slot) = self.slot.as_ref() else { return Ok(false) };
-            if !may_open || !crate::hold::in_window(slot) {
+            if !may_open || !crate::device::in_window(slot) {
                 return Ok(false);
             }
             self.view = Some(build(slot, &self.url, self.loads.0.clone(), self.follow.0.clone())?);
@@ -176,7 +176,7 @@ impl Page {
         Ok(false)
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(target_vendor = "apple"))]
     fn show(&mut self, _cookie: &WebSession, may_open: bool) -> Result<bool, String> {
         let _ = (&self.loads.0, &self.follow.0, &self.cookie_set, &self.left);
         if may_open { Err("Pages open in the Mac app.".into()) } else { Ok(false) }
@@ -233,7 +233,7 @@ impl Web {
 
     pub fn shows(&self, want: &str) -> bool {
         let Some(page) = self.pages.get(want) else { return false };
-        #[cfg(target_os = "macos")]
+        #[cfg(target_vendor = "apple")]
         if page.view.is_some() {
             return page.ready;
         }
@@ -410,12 +410,12 @@ fn expiring(cookie: &WebSession, now: OffsetDateTime) -> bool {
     OffsetDateTime::parse(&cookie.expires_at, &Rfc3339).map_or(true, |at| at - now < RENEW_BEFORE)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 fn web_cookie(session: &WebSession, page: &str) -> Result<wry::cookie::Cookie<'static>, String> {
     feed::extensions::page_cookie(session, page).ok_or_else(|| format!("{page} has no host"))
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 const OUTSIDE_LINKS: &str = r#"document.addEventListener("click", (event) => {
   const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
   if (!link || event.defaultPrevented || !["", "_self", "_top", "_parent"].includes(link.target)) return;
@@ -426,7 +426,7 @@ const OUTSIDE_LINKS: &str = r#"document.addEventListener("click", (event) => {
   }
 }, true);"#;
 
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 fn build(slot: &NativeView, page: &str, loads: Sender<Load>, follow: Sender<String>) -> Result<wry::WebView, String> {
     use feed::extensions::{Navigation, navigation};
     let (home, opener) = (page.to_string(), page.to_string());

@@ -2,7 +2,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::mpsc::Receiver;
 
 use rune::{Cx, El, ScrollSpec, TextEdit, Tx, col, el, icon, row, text, text_input};
-use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit, KitCx};
+use agenthail_ui::dialog::Dialog;
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, KitCx};
 use rune_theme_opencode::icons;
 use serde_json::Value;
 
@@ -672,7 +673,6 @@ pub fn words_dialog(s: &App, layer: &mut Vec<El>, k: &Kit) {
     Dialog::new("work-words", format!("{title} {}", ui::short_title(&n.title, 48)))
         .description(about)
         .open(true)
-        .fit()
         .width(460.0)
         .on_close(|s: &mut App| s.ov.work.words = None)
         .child(body)

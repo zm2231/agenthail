@@ -42,10 +42,10 @@ pub enum State {
 
 struct Page {
     slot: NativeView,
-    #[cfg(target_os = "macos")]
+    #[cfg(target_vendor = "apple")]
     view: Option<wry::WebView>,
-    #[cfg(target_os = "macos")]
-    edges: std::sync::Arc<crate::wheel::Edges>,
+    #[cfg(target_vendor = "apple")]
+    edges: std::sync::Arc<crate::edges::Edges>,
     loaded: Option<feed::views::Page>,
     wanted: u64,
     fetching: Option<u64>,
@@ -61,9 +61,9 @@ impl Page {
     fn new() -> Page {
         Page {
             slot: NativeView::new(),
-            #[cfg(target_os = "macos")]
+            #[cfg(target_vendor = "apple")]
             view: None,
-            #[cfg(target_os = "macos")]
+            #[cfg(target_vendor = "apple")]
             edges: Default::default(),
             loaded: None,
             wanted: 0,
@@ -173,7 +173,7 @@ impl Views {
 
     pub fn state(&self, key: &Key) -> State {
         let Some(page) = self.pages.get(key) else { return State::Loading };
-        #[cfg(target_os = "macos")]
+        #[cfg(target_vendor = "apple")]
         if page.view.is_none() && page.state == State::Ready {
             return State::Loading;
         }
@@ -538,15 +538,15 @@ pub fn style() -> String {
 }
 
 fn reply(s: &mut App, key: &Key, id: u64, result: &Result<String, String>) {
-    #[cfg(target_os = "macos")]
+    #[cfg(target_vendor = "apple")]
     if let Some(view) = s.views.pages.get(key).and_then(|p| p.view.as_ref()) {
         let _ = view.evaluate_script(&feed::views::reply_script(id, result));
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(target_vendor = "apple"))]
     let _ = (s, key, id, result);
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 fn show(s: &mut App, key: &Key) -> bool {
     let theme = agenthail_ui::theme::paint_key();
     let Some(page) = s.views.pages.get(key) else { return false };
@@ -558,7 +558,7 @@ fn show(s: &mut App, key: &Key) -> bool {
     let generation = if reload { s.views.issue() } else { page.generation };
     let Some(page) = s.views.pages.get_mut(key) else { return false };
     page.generation = generation;
-    #[cfg(target_os = "macos")]
+    #[cfg(target_vendor = "apple")]
     if reload {
         page.edges.reset(generation);
     }
@@ -567,6 +567,7 @@ fn show(s: &mut App, key: &Key) -> bool {
     match &page.view {
         None => match build(&page.slot, &document(), page.messages.0.clone(), page.edges.clone()) {
             Ok(view) => {
+                #[cfg(target_os = "macos")]
                 crate::wheel::watch(&view, &page.edges);
                 page.view = Some(view);
                 page.shown_version = loaded.version;
@@ -595,7 +596,7 @@ fn show(s: &mut App, key: &Key) -> bool {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(target_vendor = "apple"))]
 fn show(s: &mut App, key: &Key) -> bool {
     let Some(page) = s.views.pages.get_mut(key) else { return false };
     if page.loaded.is_some() && page.state == State::Ready {
@@ -605,8 +606,8 @@ fn show(s: &mut App, key: &Key) -> bool {
     false
 }
 
-#[cfg(target_os = "macos")]
-fn build(slot: &NativeView, document: &str, messages: Sender<String>, edges: std::sync::Arc<crate::wheel::Edges>) -> Result<wry::WebView, String> {
+#[cfg(target_vendor = "apple")]
+fn build(slot: &NativeView, document: &str, messages: Sender<String>, edges: std::sync::Arc<crate::edges::Edges>) -> Result<wry::WebView, String> {
     wry::WebViewBuilder::new()
         .with_focused(false)
         .with_initialization_script_for_main_only(feed::views::BRIDGE, true)

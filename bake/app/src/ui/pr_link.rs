@@ -6,7 +6,8 @@ use feed::catalog::{Pr, RespondError};
 use feed::menu::{Patch, names_pr, pr_problem};
 use feed::wake::Sender;
 use rune::{El, TextEdit, Tx, el, row, text, text_input};
-use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit};
+use agenthail_ui::dialog::Dialog;
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 
 use agenthail_ui::theme::{self, BODY, META, fail, ink3};
 use crate::{App, session};
@@ -182,7 +183,6 @@ fn dialog(s: &App, id: &str, layer: &mut Vec<El>, k: &Kit) {
     Dialog::new("pr-link", format!("Link a pull request to {title}"))
         .description("A number picks the pull request with that number already linked to this chat, or else the one in the chat's own repository; if linked pull requests in more than one repository share the number, paste the link instead. Linking also watches it, so changes to it wake the chat.")
         .open(true)
-        .fit()
         .width(440.0)
         .on_close(close)
         .child(body.child(buttons))
