@@ -217,7 +217,6 @@ pub fn step_word(w: &feed::derive::Work, k: &Kit) -> El {
 }
 
 fn steps(phase: usize, step: &Step, names: &feed::derive::phase::Steps, k: &Kit) -> El {
-    let yours = step.yours;
     let mut r = row().w_full().items_start();
     let dot_size = k.text_size(16.0);
     for (i, name) in names.names().enumerate() {
@@ -239,7 +238,7 @@ fn steps(phase: usize, step: &Step, names: &feed::derive::phase::Steps, k: &Kit)
             .items_center()
             .gap(8.0)
             .child(row().w_full().items_center().child(line_l).child(dot).child(line_r))
-            .child(text(name.to_string()).font(k.text(if current { BODY_STRONG } else { META })).color(if current { if yours { agenthail_ui::theme::you() } else { agenthail_ui::theme::ink() } } else if done { agenthail_ui::theme::ink2() } else { agenthail_ui::theme::ink3() }));
+            .child(text(name.to_string()).font(k.text(if current { BODY_STRONG } else { META })).color(if current { agenthail_ui::theme::ink() } else if done { agenthail_ui::theme::ink2() } else { agenthail_ui::theme::ink3() }));
         r = r.child(step);
     }
     r

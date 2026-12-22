@@ -211,3 +211,43 @@ fn the_session_step_bar_names_steps_as_the_projects_ledger_does_when_its_item_re
     assert_eq!(rt.state.items[&zk("p1", "W1")].steps.name(1), "Draft", "the item read landed with other names");
     assert!(shows(&rt, "Make") && !shows(&rt, "Draft"), "the rail agrees with the work screen and board");
 }
+
+fn current_step(dir: &Dir, item: serde_json::Value, extra: serde_json::Value) -> (rune::Color, Option<rune::Color>) {
+    let id = item["id"].as_str().unwrap().to_string();
+    std::fs::write(dir.0.join(format!("items/{id}.json")), item.to_string()).unwrap();
+    let mut held = json!({"heldWork": [{"itemId": id, "projectKey": "p1", "state": item["state"]}]});
+    held.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+    let mut rt = runtime(app(vec![session("a", 0, held)], dir), SIZE);
+    rt.update(|s, _| {
+        crate::over::nav::go(s, agenthail_ui::nav::Route::session("a"));
+        crate::load_pane(s, "a");
+    });
+    rt.settle_all();
+    rt.frame(DT);
+    rt.frame(DT);
+    let all = rt.elements();
+    let bar = all.iter().find(|e| !e.exiting && e.key.as_deref() == Some("phase-stepper")).expect("the rail shows the step bar");
+    let dot = all.iter().filter(|e| e.path.starts_with(&bar.path) && e.fill.a > 0.0 && (e.rect[2] - 10.0).abs() < 0.5 && (e.rect[3] - 10.0).abs() < 0.5).map(|e| e.fill).next().expect("the current step has the large dot");
+    let name = all.iter().find(|e| e.path.starts_with(&bar.path) && e.text.as_deref() == Some("Verify")).and_then(|e| e.text_color);
+    (dot, name)
+}
+
+#[test]
+fn the_current_steps_dot_says_who_moves_and_its_name_stays_ink() {
+    if !isolated("work_steps::the_current_steps_dot_says_who_moves_and_its_name_stays_ink") {
+        return;
+    }
+    let item = json!({"id": "W1", "text": "Check the sign-in flow", "state": "in_progress", "phase": "verify"});
+    let dir = Dir::new("work-steps-working");
+    let (dot, name) = current_step(&dir, item.clone(), json!({"status": "busy", "display": {"kind": "working", "label": "Working"}}));
+    assert_eq!(dot, agenthail_ui::theme::working(), "while the holder works the current dot is the working colour");
+    assert_eq!(name, Some(agenthail_ui::theme::ink()), "the step's name stays ink");
+    let dir = Dir::new("work-steps-yours");
+    let (dot, name) = current_step(&dir, item.clone(), json!({"attention": {"kind": "question"}, "display": {"kind": "waiting", "label": "Which branch?"}}));
+    assert_eq!(dot, agenthail_ui::theme::you(), "the person's move is amber");
+    assert_eq!(name, Some(agenthail_ui::theme::ink()));
+    let dir = Dir::new("work-steps-idle");
+    let (dot, name) = current_step(&dir, item, json!({}));
+    assert_eq!(dot, agenthail_ui::theme::ink(), "nobody moving is ink");
+    assert_eq!(name, Some(agenthail_ui::theme::ink()));
+}

@@ -18,7 +18,6 @@ pub(crate) fn phase_stepper(phase: &str, state: &str, steps: &feed::derive::phas
         return row().w_full().child(text(feed::derive::phase::step_word(phase, state, steps)).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink2()));
     };
     let now = step.color();
-    let named = if step.yours { agenthail_ui::theme::you() } else { agenthail_ui::theme::ink() };
     let mut nodes = row().w_full().items_center();
     for i in 0..PHASES.len() {
         let size = if i == current { 10.0 } else { 6.0 };
@@ -33,7 +32,7 @@ pub(crate) fn phase_stepper(phase: &str, state: &str, steps: &feed::derive::phas
         }
     }
     let names = row().w_full().children(steps.names().enumerate().map(|(i, name)| {
-        let t = text(name.to_string()).font(k.text(agenthail_ui::theme::CAPTION)).color(if i == current { named } else { agenthail_ui::theme::ink3() });
+        let t = text(name.to_string()).font(k.text(agenthail_ui::theme::CAPTION)).color(if i == current { agenthail_ui::theme::ink() } else { agenthail_ui::theme::ink3() });
         let cell = col().grow(1.0);
         match i {
             0 => cell.items_start().child(t),
