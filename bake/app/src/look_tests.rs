@@ -202,7 +202,8 @@ fn kits_are_rebuilt_when_any_colour_they_draw_with_moves() {
         Paint { side: paint.side.alpha(0.5), ..paint },
         Paint { edge: Color::WHITE.alpha(0.2), ..paint },
         Paint { ground: nudged(paint.ground), ..paint },
-        Paint { focus: nudged(paint.focus), ..paint },
+        Paint { accent: nudged(paint.accent), ..paint },
+        Paint { working: nudged(paint.working), ..paint },
     ] {
         assert_ne!(kit_key(&moved, &roles, true, [behind; 3], 1.0), key, "a lifted colour, text or surface reaches the kit");
     }

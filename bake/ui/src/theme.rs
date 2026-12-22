@@ -51,12 +51,13 @@ pub struct Paint {
     pub ink2: Color,
     pub ink3: Color,
     pub working: Color,
+    pub accent: Color,
+    pub on_accent: Color,
     pub you: Color,
     pub you_fill: Color,
     pub you_wash: Color,
     pub fail: Color,
     pub pass: Color,
-    pub focus: Color,
     pub edge: Color,
     pub blur: f32,
 }
@@ -81,12 +82,13 @@ impl Paint {
             ink2: oklch(0.745, 0.008, GRAPHITE),
             ink3: oklch(0.590, 0.008, GRAPHITE),
             working: oklch(0.745, 0.008, GRAPHITE),
+            accent: oklch(0.820, 0.030, GRAPHITE),
+            on_accent: oklch(0.170, 0.004, GRAPHITE),
             you,
             you_fill: you,
             you_wash: you.alpha(0.09),
             fail: oklch(0.700, 0.170, 25.0),
             pass: oklch(0.760, 0.120, 155.0),
-            focus: oklch(0.820, 0.030, GRAPHITE),
             edge: Color::WHITE.alpha(0.07),
             blur: 22.0,
         }
@@ -113,12 +115,13 @@ impl Paint {
             ink2: oklch(0.450, 0.010, GRAPHITE),
             ink3: oklch(0.540, 0.010, GRAPHITE),
             working: oklch(0.450, 0.010, GRAPHITE),
+            accent: oklch(0.400, 0.030, GRAPHITE),
+            on_accent: oklch(1.0, 0.0, 0.0),
             you,
             you_fill: oklch(AMBER.0, AMBER.1, AMBER.2),
             you_wash: you.alpha(0.06),
             fail: oklch(0.550, 0.190, 25.0),
             pass: oklch(0.520, 0.130, 155.0),
-            focus: oklch(0.400, 0.030, GRAPHITE),
             edge: Color::BLACK.alpha(0.09),
             blur: 0.0,
         }
@@ -137,12 +140,13 @@ impl Paint {
             ink2: f(self.ink2),
             ink3: f(self.ink3),
             working: f(self.working),
+            accent: f(self.accent),
+            on_accent: f(self.on_accent),
             you: f(self.you),
             you_fill: f(self.you_fill),
             you_wash: f(self.you_wash),
             fail: f(self.fail),
             pass: f(self.pass),
-            focus: f(self.focus),
             edge: f(self.edge),
             ..self
         }
@@ -209,6 +213,20 @@ pub fn working() -> Color {
     paint().working
 }
 
+pub fn accent() -> Color {
+    paint().accent
+}
+
+pub fn on_accent() -> Color {
+    paint().on_accent
+}
+
+pub fn readable_on(fill: Color) -> Color {
+    let ratio = |a: f32, b: f32| (a.max(b) + 0.05) / (a.min(b) + 0.05);
+    let l = fill.luminance();
+    if ratio(l, 1.0) >= ratio(l, 0.0) { Color::WHITE } else { Color::BLACK }
+}
+
 pub fn you_wash() -> Color {
     paint().you_wash
 }
@@ -219,10 +237,6 @@ pub fn fail() -> Color {
 
 pub fn pass() -> Color {
     paint().pass
-}
-
-pub fn focus() -> Color {
-    paint().focus
 }
 
 pub fn on_you() -> Color {
@@ -250,6 +264,6 @@ fn key_of(p: &Paint) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     (p.dark, p.increased, p.ground, p.side, p.raised, p.float, p.hover, p.selected, p.line, p.ink, p.ink2, p.ink3).hash(&mut h);
-    (p.working, p.you, p.you_fill, p.you_wash, p.fail, p.pass, p.focus, p.edge, p.blur.to_bits()).hash(&mut h);
+    (p.working, p.accent, p.on_accent, p.you, p.you_fill, p.you_wash, p.fail, p.pass, p.edge, p.blur.to_bits()).hash(&mut h);
     h.finish()
 }
