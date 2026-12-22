@@ -8,8 +8,6 @@ import (
 	"io"
 	"net"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/zm2231/agenthail/internal/deliverypolicy"
@@ -17,27 +15,8 @@ import (
 	"github.com/zm2231/agenthail/internal/surface"
 )
 
-func acceptPeers(wg *sync.WaitGroup, ln net.Listener, reg *registry.Registry, c Config, ownSocket string) {
-	sem := make(chan struct{}, 8)
-	for {
-		conn, err := ln.Accept()
-		if err != nil {
-			return
-		}
-		select {
-		case sem <- struct{}{}:
-		default:
-			conn.Close()
-			continue
-		}
-		wg.Add(1)
-		go func() { defer wg.Done(); defer func() { <-sem }(); handlePeer(conn, reg, c, ownSocket) }()
-	}
-}
-
 func handlePeer(conn net.Conn, reg *registry.Registry, c Config, ownSocket string) {
 	defer conn.Close()
-	_ = conn.SetReadDeadline(time.Now().Add(firstLineDeadline))
 	s := bufio.NewScanner(io.LimitReader(conn, maxLineBytes*maxFrames))
 	s.Buffer(make([]byte, 1024), maxLineBytes)
 	type rejection struct {

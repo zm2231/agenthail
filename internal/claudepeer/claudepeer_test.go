@@ -1573,3 +1573,43 @@ func TestClaudeGuardDropsAreRecordedWithTheirReason(t *testing.T) {
 		}
 	})
 }
+
+func TestAStoppingWorkerTakesAMessageStillArrivingAndDoesNotWaitForASilentSender(t *testing.T) {
+	home, regPath := shortTempDir(t, "cp-home-"), filepath.Join(t.TempDir(), "registry.db")
+	s := surface.Session{ID: "operator", Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeCLI, Cwd: "/tmp/project", Status: surface.StatusIdle}
+	reg, err := registry.Open(regPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reg.Close()
+	if err := reg.RecordObservedSession(s); err != nil {
+		t.Fatal(err)
+	}
+	worker, stop := startWorker(t, Config{Home: home, RegistryPath: regPath, Session: s, SocketDir: shortTempDir(t, "cp-socks-")})
+	message, _ := json.Marshal(frame{MsgV: 1, MsgID: uuid.New().String(), Type: "user", From: "uds:" + worker.SocketPath, Message: mustJSON(messageBody{Role: "user", Content: "hello"})})
+	arriving, err := net.Dial("unix", worker.SocketPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer arriving.Close()
+	if _, err := arriving.Write(message[:20]); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{worker.SocketPath, worker.ControlPath} {
+		silent, err := net.Dial("unix", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer silent.Close()
+	}
+	time.Sleep(50 * time.Millisecond)
+	began := time.Now()
+	time.AfterFunc(50*time.Millisecond, func() { _, _ = arriving.Write(append(message[20:], '\n')) })
+	stop()
+	if took := time.Since(began); took > 2*time.Second {
+		t.Errorf("the worker took %s to stop", took)
+	}
+	if got := reg.QueueCount(s.ID); got != 1 {
+		t.Fatalf("the message arriving at the stop was queued %d times", got)
+	}
+}
