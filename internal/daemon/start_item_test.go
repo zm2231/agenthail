@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/zm2231/agenthail/internal/ledger"
 	"github.com/zm2231/agenthail/internal/projectresolve"
+	"github.com/zm2231/agenthail/internal/testkit"
 )
 
 func TestASessionStartedForAWorkItemHoldsItFromItsFirstTurn(t *testing.T) {
@@ -127,7 +129,7 @@ func TestASessionStartedForAWorkItemHoldsItFromItsFirstTurn(t *testing.T) {
 }
 
 func TestALeadHandsItsItemToAWorkerItStartsOnAPairedHost(t *testing.T) {
-	laptop, vps, vpsRecord, _ := pairedBothWays(t)
+	laptop, vps, vpsRecord, laptopRecord := pairedBothWays(t)
 	moveSession(t, laptop, "laptop-a", widgetRepo(t, "https://github.com/example/widget.git"), time.Now())
 	laptop.daemon.discoverCatalog(context.Background())
 	store := laptop.daemon.ledgerStore()
@@ -146,6 +148,11 @@ func TestALeadHandsItsItemToAWorkerItStartsOnAPairedHost(t *testing.T) {
 	if out, refused := callMCP(t, lead, "agenthail_create", start); !refused || !strings.Contains(fmt.Sprint(out["message"]), "point this host's ledger for the project at laptop") {
 		t.Fatalf("a worker whose host keeps its own ledger for the project: %v", out)
 	}
+	testkit.Eventually(t, "the laptop's project reaches the vps", 10*time.Second, func() bool {
+		return slices.ContainsFunc(sessionsOf(vps.snapshot(t), laptopRecord.ID), func(row dashboardSession) bool {
+			return row.Project != nil && row.Project.ID == widgetKey
+		})
+	})
 	mustLedger(t, vps, "/api/v1/ledger/owner", ledgerOwnerRequest{ProjectKey: widgetKey, Host: "laptop"}, nil)
 	out, refused := callMCP(t, lead, "agenthail_create", map[string]any{"surface": "codex", "host": vpsRecord.Name, "cwd": widgetRepo(t, "https://github.com/example/widget.git"), "message": "build the index", "item": added.Item.ID, "clientRequestId": "hand-over"})
 	if refused {

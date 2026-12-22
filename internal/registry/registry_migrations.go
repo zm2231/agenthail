@@ -374,6 +374,11 @@ func migrateTx(tx *sql.Tx) error {
 	if err := ensureColumn(tx, "catalog_state", "projection_clock", `INTEGER NOT NULL DEFAULT 0`); err != nil {
 		return err
 	}
+	for _, column := range []string{"events_expired_seq", "events_collapsed_seq"} {
+		if err := ensureColumn(tx, "catalog_state", column, `INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return err
+		}
+	}
 	if _, err := tx.Exec(`UPDATE catalog_state SET projection_clock=(SELECT MAX(projection_generation) FROM catalog_sessions) WHERE projection_clock<(SELECT COALESCE(MAX(projection_generation),0) FROM catalog_sessions)`); err != nil {
 		return err
 	}

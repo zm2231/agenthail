@@ -9,7 +9,11 @@ import (
 	"time"
 )
 
-const catalogEventRetention = 4096
+const (
+	catalogEventRetention = 4096
+	catalogEventAge       = 72 * time.Hour
+	catalogEventExpiry    = 64
+)
 
 type CatalogEvent struct {
 	Seq       uint64
@@ -26,6 +30,7 @@ type CatalogEventWindow struct {
 	EarliestSeq uint64
 	LatestSeq   uint64
 	Gap         bool
+	Collapsed   bool
 }
 
 // recordObservedSubagents gives each stored projection the observed subagent
@@ -113,10 +118,49 @@ func appendCatalogEventTx(tx *sql.Tx, input CatalogEvent) (CatalogEvent, bool, e
 		return CatalogEvent{}, false, err
 	}
 	input.Seq = uint64(sequence)
-	if _, err := tx.Exec(`DELETE FROM catalog_events WHERE seq<=?`, sequence-catalogEventRetention); err != nil {
+	if err := trimCatalogEventsTx(tx, sequence-catalogEventRetention, time.Now().Add(-catalogEventAge)); err != nil {
 		return CatalogEvent{}, false, err
 	}
 	return input, true, nil
+}
+
+func trimCatalogEventsTx(tx *sql.Tx, through int64, expired time.Time) error {
+	if through < 1 {
+		return nil
+	}
+	var collapsed int64
+	if err := tx.QueryRow(`SELECT events_collapsed_seq FROM catalog_state WHERE id=1`).Scan(&collapsed); err != nil {
+		return err
+	}
+	if collapsed < through {
+		if _, err := tx.Exec(`DELETE FROM catalog_events WHERE seq IN (
+			SELECT old.seq FROM (SELECT DISTINCT entity_id FROM catalog_events WHERE seq>? AND seq<=? AND type='session.upserted') moved
+			JOIN catalog_events old ON old.type='session.upserted' AND old.entity_id=moved.entity_id AND old.seq<=?
+			WHERE EXISTS (SELECT 1 FROM catalog_events later WHERE later.type='session.upserted' AND later.entity_id=old.entity_id AND later.seq>old.seq))`, collapsed, through, through); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE catalog_state SET events_collapsed_seq=? WHERE id=1`, through); err != nil {
+			return err
+		}
+	}
+	cutoff := formatTimestamp(expired)
+	var oldest int64
+	var createdAt string
+	if err := tx.QueryRow(`SELECT seq,created_at FROM catalog_events ORDER BY seq LIMIT 1`).Scan(&oldest, &createdAt); err != nil {
+		return err
+	}
+	if oldest > through || createdAt >= cutoff {
+		return nil
+	}
+	var last int64
+	if err := tx.QueryRow(`SELECT MAX(seq) FROM (SELECT seq,created_at FROM catalog_events WHERE seq<=? ORDER BY seq LIMIT ?) WHERE created_at<?`, through, catalogEventExpiry, cutoff).Scan(&last); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM catalog_events WHERE seq<=?`, last); err != nil {
+		return err
+	}
+	_, err := tx.Exec(`UPDATE catalog_state SET events_expired_seq=? WHERE id=1`, last)
+	return err
 }
 
 func (r *Registry) BeginSessionJournalSource(sessionID string) (string, error) {

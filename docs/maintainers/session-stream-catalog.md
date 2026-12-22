@@ -207,9 +207,26 @@ envelopes are `{stream:"session",sessionId,seq,type,data}`. Their cursors are
 separate. A catalog stream, a paired host's included, follows the catalog
 journal from its own cursor: catalog writers wake it once their transaction
 commits, and it reads the committed events after its cursor in pages, so a
-reader slow to take a burst catches up instead of being disconnected. It ends
-only when the journal no longer retains the events after its cursor; the
-reconnect then receives `stream_gap`. The following shapes are canonical:
+reader slow to take a burst catches up instead of being disconnected. App and
+dashboard streams wait 200 ms after a wake before they read, so commits that come
+close together arrive as one batch, and send only the last `session.upserted` of
+each session in a batch, under its own `seq`; every other event is sent, in
+order. A paired host's stream sends every event, because the host announces each
+finished turn from its upsert, and reads at once unless it read in the last
+200 ms, so a change waits only once on its way to a client of the other host.
+`seq` always increases but can skip numbers, so clients compare it with their
+cursor and never expect the next number.
+
+The journal keeps its newest 4,096 events whole. Past those it keeps one
+`session.upserted` per session, the last, and every event of any other type, and
+drops both once they are 72 hours old, at most 64 per append. The queue's
+triggers write events without trimming; the next append trims past them.
+`catalog_state.events_expired_seq` is the last sequence dropped by age: a cursor
+below it receives `stream_gap`, and the stream ends for a reader that falls
+behind it. `catalog_state.events_collapsed_seq` is the last sequence checked for
+replaced upserts: a watcher in the daemon that is behind it treats what it missed
+as a change, since the upsert that said so may be gone. The following shapes are
+canonical:
 
 ```json
 {"stream":"catalog","seq":41,"type":"session.upserted","data":{"session":{"id":"s1","surface":"codex","name":"Build","status":"busy","lastActive":"2026-10-03T12:00:00Z","project":{"id":"project-1","displayName":"agenthail","rootPath":"/repo","kind":"git"},"checkout":{"id":"checkout-1","path":"/repo/.worktrees/api","branch":"feat/api","isMain":false,"dirty":true},"freshness":{"generation":7,"observedAt":"2026-10-03T12:00:00Z","stale":false}}}}

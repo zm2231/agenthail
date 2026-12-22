@@ -55,6 +55,7 @@
 -- migration 2026-12-15-claude-sessions-run-through-the-pool
 -- migration 2026-12-17-computers-form-one-network
 -- migration 2026-12-19-agents-launch-servers-through-agenthail
+-- migration 2026-12-22-a-phone-asleep-keeps-its-place
 
 -- index action_receipts_updated
 CREATE INDEX action_receipts_updated ON action_receipts(updated_at) WHERE status='completed';
@@ -82,6 +83,9 @@ CREATE INDEX asks_session ON asks(session_id, created_at_ms);
 
 -- index catalog_events_created
 CREATE INDEX catalog_events_created ON catalog_events(created_at DESC, seq DESC);
+
+-- index catalog_events_upserts
+CREATE INDEX catalog_events_upserts ON catalog_events(entity_id, seq) WHERE type='session.upserted';
 
 -- index catalog_sessions_retired
 CREATE INDEX catalog_sessions_retired ON catalog_sessions(projection_generation) WHERE retired=1;
@@ -429,7 +433,9 @@ CREATE TABLE catalog_sessions (
 CREATE TABLE catalog_state (
 	id INTEGER PRIMARY KEY CHECK (id=1),
 	host_epoch TEXT NOT NULL,
-	projection_clock INTEGER NOT NULL DEFAULT 0
+	projection_clock INTEGER NOT NULL DEFAULT 0,
+	events_expired_seq INTEGER NOT NULL DEFAULT 0,
+	events_collapsed_seq INTEGER NOT NULL DEFAULT 0
 );
 
 -- table catalog_surfaces
