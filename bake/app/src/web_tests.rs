@@ -558,3 +558,82 @@ fn a_renewal_the_store_never_answers_fails_the_open_page_and_reload_hands_the_ne
     web.pump(Some(A));
     assert_eq!(store.borrow().loaded.len(), 2, "the page loads again once the renewed cookie is stored");
 }
+
+const OTHER: &str = "http://127.0.0.1:48200/other";
+const NEXT: &str = "http://127.0.0.1:48200/next";
+const OUTSIDE: &str = "https://example.com/docs";
+
+fn renewing() -> (Web, std::rc::Rc<std::cell::RefCell<Store>>) {
+    let (mut web, store) = faked();
+    web.pump(Some(A));
+    web.pump(Some(A));
+    answer(&store, 0);
+    web.pump(Some(A));
+    let page = web.pages.get_mut(A).unwrap();
+    page.arrived = true;
+    page.committed = true;
+    page.ready = true;
+    page.phase = Phase::Shown;
+    page.loading_since = None;
+    sign(&mut web, "v2");
+    web.pump(Some(A));
+    assert_eq!(store.borrow().handed.len(), 2, "the renewed cookie is being stored");
+    assert_eq!(store.borrow().loaded, [A], "only the first load so far");
+    (web, store)
+}
+
+fn opened_links() -> Vec<String> {
+    crate::OPENED_LINKS.with(|o| std::mem::take(&mut *o.borrow_mut()))
+}
+
+#[test]
+fn links_the_page_opens_while_its_renewed_cookie_is_stored_wait_and_load_in_order() {
+    let (mut web, store) = renewing();
+    web.pages[A].follow.0.send(OTHER.into()).unwrap();
+    web.pump(Some(A));
+    web.pages[A].follow.0.send(NEXT.into()).unwrap();
+    web.pump(Some(A));
+    assert_eq!(store.borrow().loaded, [A], "nothing loads with the old sign-in");
+    answer(&store, 1);
+    web.pump(Some(A));
+    web.pump(Some(A));
+    assert_eq!(store.borrow().loaded, [A, OTHER, NEXT], "each link loads once, in order, after the new cookie is stored");
+}
+
+#[test]
+fn coming_back_from_an_outside_link_waits_for_the_renewed_cookie() {
+    opened_links();
+    let (mut web, store) = renewing();
+    send(&web, A, Load::Started(OUTSIDE.into()));
+    web.pump(Some(A));
+    web.pump(Some(A));
+    assert_eq!(opened_links(), [OUTSIDE], "the outside link goes to the browser at once, once");
+    assert_eq!(store.borrow().loaded, [A], "the page itself waits for its new sign-in");
+    assert!(web.pages[A].loading_since.is_none(), "no load clock runs while the cookie is stored");
+    answer(&store, 1);
+    web.pump(Some(A));
+    web.pump(Some(A));
+    assert_eq!(store.borrow().loaded, [A, A], "the page loads once after the cookie is stored");
+    assert!(web.pages[A].loading_since.is_some(), "the clock starts with the load");
+    assert!(opened_links().is_empty());
+}
+
+#[test]
+fn reload_after_a_stuck_renewal_opens_the_page_cleanly_without_its_queued_links() {
+    opened_links();
+    let (mut web, store) = renewing();
+    web.pages[A].follow.0.send(OTHER.into()).unwrap();
+    send(&web, A, Load::Started(OUTSIDE.into()));
+    web.pump(Some(A));
+    age_hand(&mut web, A);
+    assert!(web.pump(Some(A)));
+    assert!(matches!(web.phase(), Phase::Failed(m) if m.contains("sign-in wasn't stored")));
+    web.retry(A);
+    web.pump(Some(A));
+    assert_eq!(store.borrow().handed.len(), 3, "Reload hands the cookie over again");
+    answer(&store, 2);
+    web.pump(Some(A));
+    web.pump(Some(A));
+    assert_eq!(store.borrow().loaded, [A, A], "Reload opens the page itself, and nothing queued before it");
+    assert_eq!(opened_links(), [OUTSIDE]);
+}

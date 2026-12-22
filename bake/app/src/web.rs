@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
@@ -59,6 +59,8 @@ struct Page {
     loading_since: Option<Instant>,
     slow_shown: bool,
     left: Option<String>,
+    returning: bool,
+    queued: VecDeque<String>,
     loads: (Sender<Load>, Receiver<Load>),
     follow: (Sender<String>, Receiver<String>),
     taken: (Sender<u64>, Receiver<u64>),
@@ -80,6 +82,8 @@ impl Page {
             loading_since: None,
             slow_shown: false,
             left: None,
+            returning: false,
+            queued: VecDeque::new(),
             loads: channel(),
             follow: channel(),
             taken: channel(),
@@ -97,6 +101,8 @@ impl Page {
         self.arrived = false;
         self.loading_since = None;
         self.left = None;
+        self.returning = false;
+        self.queued.clear();
         self.phase = Phase::Loading;
     }
 
@@ -189,20 +195,31 @@ impl Page {
         }
         if let Some(url) = self.left.take() {
             crate::open_link(&url);
-            view.load(&self.url)?;
+            self.returning = true;
             self.ready = false;
             self.committed = false;
             self.arrived = false;
             self.phase = Phase::Loading;
-            self.loading_since = Some(Instant::now());
+            self.loading_since = None;
         }
         while let Ok(url) = self.follow.1.try_recv() {
             if self.opened {
-                view.load(&url)?;
+                self.queued.push_back(url);
             }
         }
+        if self.cookie != Cookie::Set(cookie.value.clone()) {
+            return Ok(false);
+        }
+        if self.returning {
+            self.returning = false;
+            view.load(&self.url)?;
+            self.loading_since = Some(Instant::now());
+        }
+        while let Some(url) = self.queued.pop_front() {
+            view.load(&url)?;
+        }
         if !self.opened {
-            if !may_open || self.cookie != Cookie::Set(cookie.value.clone()) {
+            if !may_open {
                 return Ok(false);
             }
             view.load(&self.url)?;
