@@ -42,9 +42,10 @@ pub(crate) fn pending_composer(s: &App, key: &str, lead: &str, pad: f32, k: &Kit
         .w_full()
         .min_h(44.0)
         .color(strong(k))
-        .placeholder(format!("Tell {lead}…"), weak(k))
         .on_edit(move |s: &mut App| crate::over::projects::lead_draft(s, &edit_key))
         .on_submit(move |s: &mut App, _: &mut Tx| crate::over::projects::message_lead(s, &to));
+    let input = crate::ui::composer_fit::finger_sized(input, k.text(BODY.lh(21.0)).line_px());
+    let input = crate::ui::composer_fit::hinted(input, draft, format!("Tell {lead}…"), k.text(BODY.lh(21.0)), weak(k));
     let send = crate::ui::send_bar::send_disc(!draft.text.trim().is_empty(), k).on_press(move |s: &mut App| crate::over::projects::message_lead(s, &to2));
     col()
         .w_full()

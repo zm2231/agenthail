@@ -134,11 +134,15 @@ impl Told {
 }
 
 fn names_an_address(words: &str) -> bool {
-    words.contains("://")
-        || words.split_whitespace().any(|w| {
-            let w = w.trim_matches(|c: char| !c.is_ascii_alphanumeric());
-            w.rsplit_once(':').is_some_and(|(host, port)| (2..=5).contains(&port.len()) && port.bytes().all(|b| b.is_ascii_digit()) && host.contains(|c: char| c == '.' || c.is_ascii_alphabetic()))
-        })
+    words.contains("://") || words.contains("url \"") || words.contains("::") || words.split_whitespace().any(|w| {
+        let w = w.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+        let (host, port) = w.rsplit_once(':').unwrap_or((w, ""));
+        let numbered = (2..=5).contains(&port.len()) && port.bytes().all(|b| b.is_ascii_digit()) && host.contains(|c: char| c == '.' || c.is_ascii_alphabetic());
+        let parts: Vec<&str> = host.split('.').collect();
+        let digits = |p: &&str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit());
+        let bare = !host.contains(['@', '/']) && (parts.len() == 4 && parts.iter().all(|p| digits(&p)) || parts.len() > 2 && parts.last().is_some_and(|p| p.len() > 1 && p.bytes().all(|b| b.is_ascii_alphabetic())) && parts.iter().all(|p| !p.is_empty()));
+        numbered || bare
+    })
 }
 
 impl ProxyAccount {
@@ -411,6 +415,12 @@ mod tests {
         assert_eq!(group(raw).told(), Some(Told { line: "Can't read the shared proxy's accounts right now.".into(), detail: Some(raw.into()) }));
         assert_eq!(group("Every shared Claude account is over its ceiling.").told().unwrap().detail, None);
         assert!(names_an_address("dial 10.0.0.4:8317: refused") && names_an_address("(studio.example.net:7412)") && names_an_address("[fd7a::1]:7412"));
+        for raw in ["proxy shared: url \"100.99.0.2\" must be an http or https URL", "proxy shared: url \"studio\" must be an http or https URL", "dial 100.99.0.2: refused", "lookup studio.example.net: no such host", "dial fd7a:115c::1: refused"] {
+            assert_eq!(group(raw).told().unwrap().line, "Can't read the shared proxy's accounts right now.", "{raw}");
+        }
+        for plain in ["could not read settings.json", "needs Agenthail v0.2.266 or later.", "sam.lee@mail.example.com is signed out", "proxy \"shared\" is listed twice"] {
+            assert!(!names_an_address(plain), "{plain}");
+        }
         assert!(!names_an_address("resets at 3:45") && !names_an_address("12:30") && !names_an_address("status: 502"));
     }
 

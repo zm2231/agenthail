@@ -1276,33 +1276,45 @@ fn an_empty_message_box_keeps_its_hint_on_one_line() {
     if !isolated("narrow::an_empty_message_box_keeps_its_hint_on_one_line") {
         return;
     }
+    const LONG: &str = "a chat whose name is far longer than the box is wide";
     let dir = Dir::new("narrow-hint");
     form::follow_width();
     let mut rt = super::lead_chat::lead_chat(&dir, serde_json::json!({}), false, (320.0, 669.0));
+    let part = |rt: &Runtime<App>, key: &str| rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key));
     let mut at = 1.0;
-    for (route, named) in [(Route::session("lead"), "Message "), (Route::project("p1"), "Tell ")] {
-        go(&mut rt, route.clone());
-        let one_line = rect(&rt, "composer-field")[3];
+    for (route, starting, key, said, called) in [(Route::session("lead"), false, "composer", "Message ", LONG), (Route::project("p1"), false, "composer", "Tell ", "Message"), (Route::project("p1"), true, "lead-first-message", "Tell ", "Message")] {
         rt.update(|s, _| {
-            s.sessions = std::sync::Arc::new(s.sessions.iter().cloned().map(|mut x| { x.name = "a chat whose name is far longer than the box is wide".into(); x }).collect());
+            s.sessions = std::sync::Arc::new(s.sessions.iter().cloned().map(|mut x| { x.name = LONG.into(); x }).collect());
+            if starting {
+                let p = s.ov.d.projects.iter_mut().find(|p| p.key == "p1").unwrap();
+                (p.lead, p.lead_pending, p.lead_name) = (None, Some(("Claude".into(), "it starts with its first message")), format!("@{LONG}"));
+            }
         });
-        settle(&mut rt);
-        let hint = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("composer-hint")).unwrap_or_else(|| panic!("{route:?} shows its hint"));
-        let field = rect(&rt, "composer-field");
-        assert!(hint.text.as_deref().is_some_and(|t| t.starts_with(named)), "{:?}", hint.text);
-        assert_eq!(field[3], one_line, "{route:?}: the box stays one line high");
-        assert!(hint.rect[3] < 30.0 && hint.rect[0] >= field[0] - 0.5 && hint.rect[0] + hint.rect[2] <= field[0] + field[2] + 0.5, "{route:?}: {:?} in {field:?}", hint.rect);
-        rt.update(|s, _| s.composer.focused = false);
-        settle(&mut rt);
+        go(&mut rt, route.clone());
+        let what = format!("{route:?} {key}");
+        let field = part(&rt, key).unwrap_or_else(|| panic!("{what}: the box is on screen"));
+        let hint = part(&rt, "composer-hint").unwrap_or_else(|| panic!("{what}: it shows its hint"));
+        assert_eq!(field.rect[3], form::TARGET, "{what}: the box is one line high");
+        assert!(field.accessible_name.as_deref().is_some_and(|n| n.contains(called)), "{what}: {:?}", field.accessible_name);
+        assert!(hint.text.as_deref().is_some_and(|t| t.starts_with(said)) && hint.truncate, "{what}: {:?}", hint.text);
+        assert!(hint.text_cut == hint.text.as_deref().is_some_and(|t| t.contains(LONG)), "{what}: a long name ends in an ellipsis");
+        assert!(hint.rect[3] < 30.0 && hint.rect[0] >= field.rect[0] - 0.5 && hint.rect[0] + hint.rect[2] <= field.rect[0] + field.rect[2] + 0.5, "{what}: {:?} in {:?}", hint.rect, field.rect);
+        assert!((hint.rect[1] + hint.rect[3] / 2.0 - field.rect[1] - field.rect[3] / 2.0).abs() < 1.0, "{what}: the hint is where the first line goes");
         let (x, y) = (hint.rect[0] + 20.0, hint.rect[1] + 8.0);
         rt.touch(1, rune::TouchPhase::Started, x, y, at);
         rt.touch(1, rune::TouchPhase::Ended, x, y, at + 0.05);
         at += 1.0;
         settle(&mut rt);
-        assert!(rt.state.composer.focused, "{route:?}: a tap on the hint starts typing");
-        rt.update(|s, _| crate::ui::paste::set_composer(s, "x"));
+        assert!(part(&rt, key).is_some_and(|f| f.focused), "{what}: a tap on the hint starts typing");
+        rt.ime(rune::Ime::Preedit("に".into(), None, Vec::new()));
         settle(&mut rt);
-        assert!(!shown(&rt, "composer-hint"), "{route:?}: typing takes it away");
+        assert!(part(&rt, "composer-hint").is_none(), "{what}: composing takes it away");
+        rt.ime(rune::Ime::Preedit(String::new(), None, Vec::new()));
+        settle(&mut rt);
+        assert!(part(&rt, "composer-hint").is_some(), "{what}: it returns while the box is empty");
+        rt.ime(rune::Ime::Commit("x".into()));
+        settle(&mut rt);
+        assert!(part(&rt, "composer-hint").is_none(), "{what}: typing takes it away");
         rt.update(|s, _| crate::ui::paste::set_composer(s, ""));
         settle(&mut rt);
     }
