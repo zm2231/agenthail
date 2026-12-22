@@ -121,7 +121,7 @@ pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
         .radius(radius::CARD)
         .backdrop_blur(agenthail_ui::theme::paint().blur)
         .fill(agenthail_ui::theme::glass())
-        .border(if s.attach.dropping { 1.5 } else { 1.0 }, if s.attach.dropping { agenthail_ui::theme::focus() } else { agenthail_ui::theme::glass_edge().unwrap_or_else(agenthail_ui::theme::line) })
+        .border(if s.attach.dropping { 1.5 } else { 1.0 }, if s.attach.dropping { agenthail_ui::theme::accent() } else { agenthail_ui::theme::glass_edge().unwrap_or_else(agenthail_ui::theme::line) })
         .child(
             col()
                 .key("composer-stack")

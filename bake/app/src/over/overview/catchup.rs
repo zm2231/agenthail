@@ -120,7 +120,7 @@ fn glyph(kind: Happened, k: &Kit) -> El {
     let mark = match kind {
         Happened::Waiting => return crate::marks::glyph(crate::marks::Mark::YourMove, k),
         Happened::Failed => return crate::marks::glyph(crate::marks::Mark::Failed, k),
-        Happened::Shipped => icon(&icons::CHECK_SMALL, size).color(theme::ink2()),
+        Happened::Shipped => icon(&icons::CHECK_SMALL, size).color(theme::pass()),
         Happened::Moved => icon(&icons::ARROW_RIGHT, size).color(theme::ink3()),
         Happened::Said => icon(&icons::SPEECH_BUBBLE, size).color(theme::ink3()),
     };

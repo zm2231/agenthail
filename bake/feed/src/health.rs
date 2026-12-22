@@ -403,7 +403,7 @@ pub fn summary(daemon: &crate::devices::Daemon, surfaces: &[Surface], tally: &Ta
         parts.push(format!("{working} working"));
     }
     if needs > 0 {
-        parts.push(format!("{needs} need{} you", if needs == 1 { "s" } else { "" }));
+        parts.push(crate::derive::text::needs_you(needs));
     }
     if queued > 0 {
         parts.push(format!("{} queued", count(queued, "message")));

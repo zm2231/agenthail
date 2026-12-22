@@ -69,6 +69,8 @@ pub fn kind(surface: &str, k: &Kit) -> El {
     icon(kind_icon(surface), k.text_size(SLOT)).color(theme::ink3()).key("kind")
 }
 
+const TILE_TONE: (f32, f32) = (0.52, 0.13);
+
 pub fn tile(k: &Kit) -> f32 {
     k.text_size(TILE - TILE_BLEED) + TILE_BLEED
 }
@@ -77,9 +79,8 @@ pub fn monogram(name: &str, k: &Kit) -> El {
     let clean = name.trim_start_matches('@');
     let letter: String = clean.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
     let hue = theme::hue_for(clean);
-    let fill = if theme::paint().dark { oklch(0.30, 0.045, hue) } else { agenthail_ui::cream::cream(oklch(0.90, 0.040, hue)) };
     let side = tile(k);
-    row().size(side, side).radius(side * TILE_RADIUS / TILE).center().fill(fill).key("monogram").child(text(letter).font(k.text(LETTER)).color(theme::ink()))
+    row().size(side, side).radius(side * TILE_RADIUS / TILE).center().fill(oklch(TILE_TONE.0, TILE_TONE.1, hue)).key("monogram").child(text(letter).font(k.text(LETTER)).color(rune::Color::WHITE))
 }
 
 #[cfg(test)]

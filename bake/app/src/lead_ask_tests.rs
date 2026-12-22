@@ -77,7 +77,7 @@ fn open_decisions(rt: &mut Runtime<App>) {
 }
 
 fn next_need(rt: &mut Runtime<App>) {
-    let button = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.ends_with("need you"))).expect("the toolbar offers what needs you");
+    let button = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.ends_with("need you") || t.ends_with("needs you"))).expect("the toolbar offers what needs you");
     let (x, y) = (button.rect[0] + button.rect[2] / 2.0, button.rect[1] + button.rect[3] / 2.0);
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);
@@ -398,7 +398,7 @@ fn a_new_question_counts_from_the_same_read_that_draws_its_card() {
     settle(&mut rt);
     assert!(shown(&rt, "question-line"), "the question shows");
     assert_eq!((lead_needs(&rt.state).len(), rt.state.ov.needs_count()), (1, Some(1)), "and the same read counts it");
-    assert!(says(&rt, "1 need you"), "the toolbar counts it with the rest of what needs you");
+    assert!(says(&rt, "1 needs you"), "the toolbar counts it with the rest of what needs you");
 
     rt.update(|s, _| {
         crate::rebuild(s);

@@ -7,7 +7,7 @@ use feed::activity::{Ready, ready_label};
 use feed::wake::Sender;
 use rune::{El, row, text};
 
-use agenthail_ui::theme::{CAPTION, ink};
+use agenthail_ui::theme::{CAPTION, accent};
 use crate::App;
 use agenthail_ui::wake::channel;
 
@@ -167,7 +167,7 @@ pub fn link(s: &App, project: &str, k: &Kit) -> Option<El> {
             .on_press(move |s: &mut App| {
                 crate::over::nav::send(s, agenthail_ui::nav::Event::ProjectRow(key.clone()));
             })
-            .child(text(label).font(k.text(CAPTION)).color(ink())),
+            .child(text(label).font(k.text(CAPTION)).color(accent())),
     )
 }
 

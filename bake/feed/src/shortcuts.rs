@@ -142,7 +142,7 @@ impl Group {
         match self {
             Group::Sessions => "Chats",
             Group::View => "View",
-            Group::Composer => "Composer",
+            Group::Composer => "Message box",
         }
     }
 }

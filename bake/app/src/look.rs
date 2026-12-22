@@ -517,6 +517,7 @@ fn quant(x: f32) -> u32 {
 }
 
 const KEPT_KITS: usize = 16;
+const LIGHT_OFF_TRACK: f32 = 0.14;
 
 fn cached(s: &mut State, key: String, build: impl Fn(&KitEnv) -> Kit + 'static) -> KitTheme {
     let hit = match s.kits.iter().position(|(k, _)| *k == key) {
@@ -556,13 +557,13 @@ fn toned(k: &mut Kit, p: &Paint, roles: Roles, drawn: bool) {
     (c.layer_01, c.surface_base, c.surface_raised, c.surface_raised_base) = (p.raised, p.raised, p.raised, p.raised);
     c.surface_float = p.float;
     (c.hover, c.surface_hover, c.surface_raised_hover) = (p.hover, p.hover, over(p.hover, p.raised));
-    (c.pressed, c.bg_accent, c.knob_on) = (p.selected, p.ink, p.ground);
-    (c.knob, c.layer_04) = if p.dark { (p.ink3, p.selected) } else { (p.float, p.ink3) };
+    (c.pressed, c.bg_accent, c.knob_on) = (p.selected, p.accent, theme::mark_on(p.accent));
+    (c.knob, c.layer_04) = if p.dark { (p.ink, p.selected) } else { (p.ink2, Color::BLACK.alpha(LIGHT_OFF_TRACK)) };
     (c.border_muted, c.border_weak) = (p.edge, p.line);
-    c.border_focus = p.focus;
+    (c.border_focus, c.icon_accent) = (p.accent, p.accent);
     (c.bg_icon_button_contrast, c.submit_fg) = (p.you_fill, theme::on_you());
     (c.submit_hover, c.submit_highlight) = (Color::BLACK.alpha(0.06), Color::BLACK.alpha(0.12));
-    (c.text_strong, c.text_base, c.text_accent) = (p.ink, p.ink, p.ink);
+    (c.text_strong, c.text_base, c.text_accent) = (p.ink, p.ink, roles.link);
     (c.text_weak, c.text_muted, c.text_faint) = (p.ink2, p.ink2, p.ink3);
     for (state, ink, wash) in [(&mut c.warning, p.you, p.you_wash), (&mut c.danger, p.fail, p.fail.alpha(0.12)), (&mut c.success, p.pass, p.pass.alpha(0.12)), (&mut c.info, p.ink2, p.hover)] {
         (state.fg, state.icon, state.bg, state.border) = (ink, ink, wash, Color::TRANSPARENT);
@@ -576,12 +577,13 @@ fn toned(k: &mut Kit, p: &Paint, roles: Roles, drawn: bool) {
     k.metrics.radio_look = Some(rune_kit::RadioLook { border_width: 1.0, unchecked_border: Some(p.ink3), ..rune_kit::RadioLook::kit(k) });
     k.roles = roles.kit();
     k.c.warning.fg = roles.needs_attention;
+    k.metrics.switch_look = Some(rune_kit::SwitchLook::flat(k));
 }
 
 fn kit_key(paint: &Paint, roles: &Roles, drawn: bool, behinds: Backdrops, scale: f32) -> String {
     let q = |c: Color| [quant(fl::gamma(c.r)), quant(fl::gamma(c.g)), quant(fl::gamma(c.b)), quant(c.a)];
     let p = paint;
-    let tokens = [p.ground, p.side, p.raised, p.float, p.pane, p.glass, p.hover, p.selected, p.line, p.ink, p.ink2, p.ink3, p.you, p.you_wash, p.fail, p.pass, p.focus, p.edge];
+    let tokens = [p.ground, p.side, p.raised, p.float, p.pane, p.glass, p.hover, p.selected, p.line, p.ink, p.ink2, p.ink3, p.working, p.accent, p.on_accent, p.you, p.you_wash, p.fail, p.pass, p.edge];
     let colors: Vec<[u32; 4]> = tokens.into_iter().chain(behinds).chain(Role::ALL.map(|r| roles.get(r))).map(q).collect();
     format!("{}:{drawn}:{}:{colors:?}", paint.dark, scale.to_bits())
 }
@@ -589,17 +591,23 @@ fn kit_key(paint: &Paint, roles: &Roles, drawn: bool, behinds: Backdrops, scale:
 fn served(look: &Look, dark: bool, system_accent: Rgb) -> (Paint, Roles, Rgb) {
     let mut paint = if dark { Paint::dark() } else { Paint::plain_light() };
     let accent_rgb = look.accent.map(|(d, l)| if dark { d } else { l }).unwrap_or_else(|| fl::readable_text(system_accent, &text_surfaces(dark), dark, look.target));
-    let role = |name: &str, fallback: Color| look.role(name, dark).map(rgb).unwrap_or(fallback);
+    let role = |name: &str, fallback: Color| {
+        if look.accent_roles.iter().any(|r| r == name) {
+            return rgb(accent_rgb);
+        }
+        look.role(name, dark).map(rgb).unwrap_or(fallback)
+    };
+    paint.accent = rgb(accent_rgb);
     paint.ink = role("body", paint.ink);
     paint.ink2 = role("muted", paint.ink2);
     paint.ink3 = role("faint", paint.ink3);
     paint.you = role("needs-you", paint.you);
     paint.fail = role("error", paint.fail);
     paint.pass = role("done", paint.pass);
-    paint.working = role("working", paint.ink2);
+    paint.working = role("working", paint.accent);
     let roles = Roles {
         meta: role("meta", paint.ink3),
-        link: role("link", paint.ink),
+        link: role("link", paint.accent),
         code: role("code", paint.ink),
         working: paint.working,
         added: paint.pass,

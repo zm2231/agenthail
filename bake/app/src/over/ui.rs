@@ -180,9 +180,34 @@ pub fn needs_color(_k: &Kit) -> Color {
     agenthail_ui::theme::you()
 }
 
-pub fn stepper(w: &feed::derive::Work, yours: bool, k: &Kit) -> El {
+pub struct Step {
+    pub yours: bool,
+    pub working: bool,
+    pub shipped: bool,
+}
+
+impl Step {
+    pub fn of(s: &crate::App, w: &feed::derive::Work) -> Step {
+        let working = w.assignee.as_deref().and_then(|a| s.ov.d.session(a)).is_some_and(|x| feed::derive::sessions::live(x, &s.ov.needs));
+        Step { yours: s.ov.d.whose_move(w) == "You", working, shipped: w.state == "done" }
+    }
+
+    pub fn color(&self) -> Color {
+        if self.yours {
+            agenthail_ui::theme::you()
+        } else if self.working {
+            agenthail_ui::theme::working()
+        } else if self.shipped {
+            agenthail_ui::theme::pass()
+        } else {
+            agenthail_ui::theme::ink()
+        }
+    }
+}
+
+pub fn stepper(w: &feed::derive::Work, step: &Step, k: &Kit) -> El {
     match feed::derive::phase::shown_step(&w.phase, &w.state) {
-        Some(phase) => steps(phase, yours, &w.steps, k),
+        Some(phase) => steps(phase, step, &w.steps, k),
         None => step_word(w, k),
     }
 }
@@ -191,13 +216,13 @@ pub fn step_word(w: &feed::derive::Work, k: &Kit) -> El {
     text(feed::derive::phase::step_word(&w.phase, &w.state, &w.steps)).font(k.text(META)).color(weak(k))
 }
 
-fn steps(phase: usize, yours: bool, names: &feed::derive::phase::Steps, k: &Kit) -> El {
+fn steps(phase: usize, step: &Step, names: &feed::derive::phase::Steps, k: &Kit) -> El {
     let mut r = row().w_full().items_start();
     let dot_size = k.text_size(16.0);
     for (i, name) in names.names().enumerate() {
         let done = i < phase;
         let current = i == phase;
-        let now = if yours { agenthail_ui::theme::you() } else { agenthail_ui::theme::ink() };
+        let now = step.color();
         let dot = if done {
             row().size(dot_size, dot_size).radius(dot_size / 2.0).center().fill(agenthail_ui::theme::selected()).child(icon(&icons::CHECK_SMALL, k.text_size(12.0)).color(agenthail_ui::theme::ink2()))
         } else if current {
@@ -213,7 +238,7 @@ fn steps(phase: usize, yours: bool, names: &feed::derive::phase::Steps, k: &Kit)
             .items_center()
             .gap(8.0)
             .child(row().w_full().items_center().child(line_l).child(dot).child(line_r))
-            .child(text(name.to_string()).font(k.text(if current { BODY_STRONG } else { META })).color(if current { if yours { agenthail_ui::theme::you() } else { agenthail_ui::theme::ink() } } else if done { agenthail_ui::theme::ink2() } else { agenthail_ui::theme::ink3() }));
+            .child(text(name.to_string()).font(k.text(if current { BODY_STRONG } else { META })).color(if current { agenthail_ui::theme::ink() } else if done { agenthail_ui::theme::ink2() } else { agenthail_ui::theme::ink3() }));
         r = r.child(step);
     }
     r
@@ -283,7 +308,7 @@ pub fn session_notice(message: &str, session: String, k: &Kit) -> El {
 pub fn needs_button(s: &App, k: &Kit) -> Option<El> {
     match s.ov.needs_count() {
         Some(0) => None,
-        Some(n) => Some(needs_labelled(format!("{n} need you"), true, k)),
+        Some(n) => Some(needs_labelled(feed::derive::text::needs_you(n), true, k)),
         None => Some(needs_labelled("Needs you".into(), false, k)),
     }
 }

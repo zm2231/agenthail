@@ -40,11 +40,13 @@ pub struct Group {
     pub key: Option<String>,
     pub name: String,
     pub needs: usize,
+    pub unread: bool,
     pub age: String,
     pub open: bool,
     pub selected: bool,
     pub chats: Vec<ChatRow>,
     pub more: usize,
+    pub more_unread: bool,
 }
 
 impl Group {
@@ -150,6 +152,10 @@ fn candidates<'a>(s: &'a App, p: &crate::over::Project, selected: Option<&str>) 
     rows
 }
 
+fn unread_in(rows: &[Candidate<'_>]) -> usize {
+    rows.iter().filter(|c| c.x.unread()).count()
+}
+
 pub fn is_open(s: &App, key: &str, current: Option<&str>) -> bool {
     s.ov.groups.get(key).copied().unwrap_or(current == Some(key))
 }
@@ -168,17 +174,22 @@ fn on_project(s: &App, key: &str) -> bool {
 
 pub fn project_group(s: &App, p: &crate::over::Project, current: Option<&str>, selected: Option<&str>) -> Group {
     let open = is_open(s, &p.key, current);
-    let (kept, more) = if open { capped(s, candidates(s, p, selected), selected) } else { (Vec::new(), 0) };
+    let all = candidates(s, p, selected);
+    let unread = unread_in(&all);
+    let (kept, more) = if open { capped(s, all, selected) } else { (Vec::new(), 0) };
+    let more_unread = open && unread > unread_in(&kept);
     let chats = kept.into_iter().map(|c| chat_row(s, c.x, c.depth, c.lead, selected)).collect();
     Group {
         key: Some(p.key.clone()),
         name: p.name.clone(),
         needs: needs_in(s, &p.key),
+        unread: unread > 0,
         age: s.ov.d.ago(&p.last_active),
         open,
         selected: on_project(s, &p.key),
         chats,
         more,
+        more_unread,
     }
 }
 
@@ -191,10 +202,12 @@ pub fn other_group(s: &App, selected: Option<&str>) -> Option<Group> {
         return None;
     }
     let open = s.ov.groups.get(OTHER).copied().unwrap_or(shown_selected.is_some() || loose.iter().any(|c| selected == Some(c.x.id.as_str())));
+    let unread = unread_in(&loose);
     let (kept, more) = if open { capped(s, loose, selected) } else { (Vec::new(), 0) };
+    let more_unread = open && unread > unread_in(&kept);
     let mut chats: Vec<ChatRow> = kept.into_iter().map(|c| chat_row(s, c.x, 0, false, selected)).collect();
     chats.extend(shown_selected.filter(|_| open).map(|x| chat_row(s, x, 0, false, selected)));
-    Some(Group { key: None, name: "Other chats".into(), needs: 0, age: String::new(), open, selected: false, chats, more })
+    Some(Group { key: None, name: "Other chats".into(), needs: 0, unread: unread > 0, age: String::new(), open, selected: false, chats, more, more_unread })
 }
 
 pub fn projects(s: &App, current: Option<&str>, selected: Option<&str>) -> Projects {

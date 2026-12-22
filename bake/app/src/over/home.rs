@@ -100,7 +100,7 @@ fn sentence(s: &App, mine: Option<usize>, projects: usize, k: &Kit) -> El {
     let mut said = Vec::new();
     match mine {
         Some(0) => {}
-        Some(n) => said.push(clause(format!("{n} need{} you", if n == 1 { "s" } else { "" }), theme::you(), "home-count-needs", scroll_to(YOUR_MOVE), k)),
+        Some(n) => said.push(clause(feed::derive::text::needs_you(n), theme::you(), "home-count-needs", scroll_to(YOUR_MOVE), k)),
         None => said.push(parts::words("Looking for what needs you", META, theme::ink2(), k)),
     }
     let working = clause(

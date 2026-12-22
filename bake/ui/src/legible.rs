@@ -53,7 +53,10 @@ pub fn hold_paint(paint: &mut Paint, roles: &mut Roles, floors: &[Color], body: 
         *c = held(*c, &on, body);
     }
     paint.ink3 = held(paint.ink3, &on, faint_floor(increased));
-    paint.working = held(paint.working, &on, faint_floor(increased));
+    let follows = paint.working == paint.accent;
+    paint.accent = held(paint.accent, &on, body);
+    paint.working = if follows { paint.accent } else { held(paint.working, &on, faint_floor(increased)) };
+    paint.on_accent = crate::theme::readable_on(paint.accent);
     *roles = roles.map(|c| held(c, &on, body));
 }
 

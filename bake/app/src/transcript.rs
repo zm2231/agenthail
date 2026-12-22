@@ -261,6 +261,7 @@ pub struct Cx<'a> {
 }
 
 const SHOWN_BODY: usize = 20_000;
+const LIVE_TINT: f32 = 0.08;
 
 fn body_tools(cx: &Cx, item: &feed::Item, head: El, k: &Kit) -> El {
     body_tools_copying(cx, item, head, item.text.clone(), k)
@@ -368,8 +369,8 @@ fn work_el(cx: &Cx, id: &str, work: &Work, open: bool, k: &Kit) -> El {
     } else {
         format!("{} · {}", work.line, work.label)
     };
-    let lead = if work.live { col().size(14.0, 14.0).items_center().justify_center().child(el().size(6.0, 6.0).radius(3.0).fill(agenthail_ui::theme::ink2())) } else { icon(&icons::TERMINAL, k.text_size(14.0)).color(agenthail_ui::theme::ink3()) };
-    let head = row()
+    let lead = if work.live { crate::marks::glyph(crate::marks::Mark::Working, k) } else { icon(&icons::TERMINAL, k.text_size(14.0)).color(agenthail_ui::theme::ink3()) };
+    let mut head = row()
         .key(format!("work-{id}"))
         .gap(space::S8)
         .items_center()
@@ -384,6 +385,9 @@ fn work_el(cx: &Cx, id: &str, work: &Work, open: bool, k: &Kit) -> El {
         .child(text(label).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink2()).truncate().shrink().min_w(0.0))
         .child(icon(if shown && work.folds { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, k.text_size(12.0)).color(agenthail_ui::theme::ink3()))
         .on_press(toggle(id.to_string()));
+    if work.live {
+        head = head.fill(agenthail_ui::theme::accent().alpha(LIVE_TINT));
+    }
     let head = row().w_full().child(head);
     let entries: Vec<&Entry> = if shown {
         work.entries.iter().collect()

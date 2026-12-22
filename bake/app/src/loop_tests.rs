@@ -2467,3 +2467,6 @@ mod event_rows;
 
 #[path = "subagent_retry_tests.rs"]
 mod subagent_retry;
+
+#[path = "colours_tests.rs"]
+mod colours;
