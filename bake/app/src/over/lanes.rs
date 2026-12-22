@@ -116,7 +116,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, l: &Lanes, main_kit: &Kit) -> El {
         .on_layout(|s: &mut App, r: [f32; 4]| ui::keep_width(s, MEASURED, r[2]))
         .child(page);
     let pkey = key.to_string();
-    let crumb = row().on_press(move |s: &mut App| crate::over::nav::send(s, agenthail_ui::nav::Event::ProjectRow(pkey.clone()))).child(ui::crumb(&[(&p.name, false), ("Work", true)], &k));
-    let page = Page::new(main).title(crate::over::nav::title(s, &k, row().gap(space::S12).items_center().child(crate::marks::monogram(&p.name, &k)).child(crumb))).actions(ui::needs_button(s, &k));
+    let crumb = row().shrink().min_w(0.0).min_h(agenthail_ui::form::target(0.0)).items_center().on_press(move |s: &mut App| crate::over::nav::send(s, agenthail_ui::nav::Event::ProjectRow(pkey.clone()))).child(ui::crumb(&[(&p.name, false), ("Work", true)], &k));
+    let page = Page::new(main).title(crate::over::nav::title(s, &k, row().gap(space::S12).items_center().shrink().min_w(0.0).child(crate::marks::monogram(&p.name, &k)).child(crumb))).actions(ui::needs_button(s, &k));
     ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, Some(key), None, &k)), page, main_kit)
 }

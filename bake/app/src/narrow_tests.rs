@@ -566,7 +566,7 @@ fn every_button_on_a_phone_is_big_enough_for_a_finger() {
     look(&rt, "home");
     press(&mut rt, "page-back");
     look(&rt, "sidebar");
-    for (page, route) in [("chats", crate::over::sessions::route()), ("project", Route::project("p1")), ("chat", Route::session("a")), ("apps", Route::Apps), ("new chat", Route::NewSession { project: None })] {
+    for (page, route) in [("chats", crate::over::sessions::route()), ("project", Route::project("p1")), ("chat", Route::session("a")), ("apps", Route::Apps), ("new chat", Route::NewSession { project: None })].into_iter().chain(project_pages()) {
         go(&mut rt, route);
         look(&rt, page);
     }
@@ -574,4 +574,36 @@ fn every_button_on_a_phone_is_big_enough_for_a_finger() {
     settle(&mut rt);
     look(&rt, "jump to");
     assert!(small.is_empty(), "{}", small.into_iter().collect::<Vec<_>>().join("\n"));
+}
+
+fn project_pages() -> [(&'static str, Route); 2] {
+    use agenthail_ui::nav::ProjectView;
+    [("decisions", ProjectView::Decisions), ("work", ProjectView::Work)].map(|(page, view)| (page, Route::Project { key: "p1".into(), view }))
+}
+
+#[test]
+fn a_page_title_on_a_phone_never_runs_under_its_buttons() {
+    if !isolated("narrow::a_page_title_on_a_phone_never_runs_under_its_buttons") {
+        return;
+    }
+    let dir = Dir::new("narrow-titles");
+    let mut rt = opened(&dir, PHONE);
+    let item = zk("p1", "W1");
+    rt.update({
+        let item = item.clone();
+        move |s, _| {
+            for p in &mut s.ov.d.projects {
+                p.name = "A project whose name is far too long for the top of a phone".into();
+            }
+            let work = feed::derive::Work { id: "W1".into(), text: "A work item whose title is far too long for the top of a phone".into(), state: "in_progress".into(), project: "p1".into(), ledger_key: "p1".into(), ..Default::default() };
+            s.ov.d.work.insert(item, work.into());
+        }
+    });
+    for (page, route) in [("chat", Route::session("a")), ("project", Route::project("p1")), ("work item", Route::Work { key: item })].into_iter().chain(project_pages()) {
+        go(&mut rt, route);
+        let [x, _, w, _] = rect(&rt, "page-title");
+        let over: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("/page-title/") && e.rect[0] + e.rect[2] > x + w + 0.5).map(|e| (e.path, e.rect)).collect();
+        assert!(rt.elements().iter().any(|e| e.path.contains("/page-title/")), "{page} has a title");
+        assert!(over.is_empty() && x + w <= PHONE.0, "{page}: {over:?}");
+    }
 }

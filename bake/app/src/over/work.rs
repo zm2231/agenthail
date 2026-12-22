@@ -177,11 +177,15 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
         .child(page);
 
     let pkey = w.project.clone();
+    let one_page = agenthail_ui::form::one_page();
+    let parts: &[(&str, bool)] = if one_page { &[(&project, true)] } else { &[(&project, false), ("Work", false), (&ui::short_title(&plain(&w.text), 34), true)] };
     let crumb = row()
         .gap(space::S12)
         .items_center()
+        .shrink()
+        .min_w(0.0)
         .child(crate::marks::monogram(&project, &k))
-        .child(row().on_press(move |s: &mut App| crate::over::lanes::open(s, &pkey, None)).child(ui::crumb(&[(&project, false), ("Work", false), (&ui::short_title(&plain(&w.text), 34), true)], &k)));
+        .child(row().shrink().min_w(0.0).min_h(agenthail_ui::form::target(0.0)).items_center().on_press(move |s: &mut App| crate::over::lanes::open(s, &pkey, None)).child(ui::crumb(parts, &k)));
     let page = Page::new(body).title(crate::over::nav::title(s, &k, crumb)).actions(ui::needs_button(s, &k));
     ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, Some(&w.project), None, &k)), page, main_kit)
 }

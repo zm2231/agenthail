@@ -35,10 +35,17 @@ fn phase_note(web: &Web, host: &str, k: &Kit) -> Option<El> {
         Phase::Loading => "Loading…".into(),
         _ => return None,
     };
-    Some(row().gap(6.0).items_center().child(Spinner::new().size(k.text_size(11.0)).build(k)).child(text(label).font(k.text(META)).color(theme::ink2()).truncate().max_w(420.0)))
+    Some(row().gap(6.0).items_center().child(Spinner::new().size(k.text_size(11.0)).build(k)).child(text(label).font(k.text(META)).color(theme::ink2()).truncate().max_w(420.0).shrink().min_w(0.0)))
+}
+
+fn reload(k: &Kit) -> El {
+    rune_kit::IconButton::new(&icons::REFRESH).label("Reload").help("Reload").control_size(ControlSize::Small).on_press(|s: &mut App| s.ov.ext.web.reload()).build(k).key("ext-page-reload")
 }
 
 fn page_tools(s: &App, id: &str, k: &Kit) -> El {
+    if agenthail_ui::form::one_page() {
+        return reload(k);
+    }
     let fill = !s.ov.sidebar.is_open();
     let tabbed = crate::ui::panel::extension_pinned(s, id);
     let pin = id.to_string();
@@ -54,7 +61,7 @@ fn page_tools(s: &App, id: &str, k: &Kit) -> El {
                 .build(k)
                 .key("ext-page-panel"),
         )
-        .child(rune_kit::IconButton::new(&icons::REFRESH).label("Reload").help("Reload").control_size(ControlSize::Small).on_press(|s: &mut App| s.ov.ext.web.reload()).build(k).key("ext-page-reload"))
+        .child(reload(k))
         .child(
             rune_kit::IconButton::new(if fill { &icons::COLLAPSE } else { &icons::EXPAND })
                 .label(if fill { "Show the sidebar" } else { "Fill the window" })
@@ -118,18 +125,24 @@ pub fn page(s: &App, cx: &mut Cx<App>, id: &str, main_kit: &Kit) -> El {
         None => closed("This extension was removed", "It is no longer on any computer this app can reach.".into(), None, &k),
     };
     let host = entry.as_ref().map(|e| format!("on {}", e.host_name)).unwrap_or_default();
+    let one_page = agenthail_ui::form::one_page();
+    let up = || [row().on_press(|s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::Apps)).child(ui::crumb(&[("Apps", false)], &k)), icon(&icons::CHEVRON_RIGHT, k.text_size(10.0)).color(theme::ink3())];
     let crumb = row()
         .gap(theme::space::S8)
         .items_center()
-        .child(row().on_press(|s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::Apps)).child(ui::crumb(&[("Apps", false)], &k)))
-        .child(icon(&icons::CHEVRON_RIGHT, k.text_size(10.0)).color(theme::ink3()))
+        .shrink()
+        .min_w(0.0)
+        .children((!one_page).then(up).into_iter().flatten())
         .children(entry.as_ref().map(|e| app_icon(entry_icon(e), 18.0, &k)))
-        .child(text(label).font(k.text(BODY_STRONG)).color(theme::ink()).truncate().max_w(380.0))
-        .child(text(host).font(k.text(META)).color(theme::ink3()));
+        .child(text(label).font(k.text(BODY_STRONG)).color(theme::ink()).truncate().max_w(380.0).shrink().min_w(0.0))
+        .children((!one_page).then(|| text(host).font(k.text(META)).color(theme::ink3())));
+    let mut note = None;
     let mut trailing = row().gap(theme::space::S8).items_center();
     if entry.as_ref().is_some_and(|e| e.url.is_some()) {
-        trailing = trailing.children(phase_note(&s.ov.ext.web, entry.as_ref().map_or("the computer", |e| e.host_name.as_str()), &k)).child(page_tools(s, id, &k));
+        note = phase_note(&s.ov.ext.web, entry.as_ref().map_or("the computer", |e| e.host_name.as_str()), &k);
+        trailing = trailing.children(note.take_if(|_| !one_page)).child(page_tools(s, id, &k));
     }
-    let page = Page::new(col().w_full().h_full().padding(6.0).child(main)).title(crate::over::nav::title(s, &k, crumb)).actions(trailing.children(ui::needs_button(s, &k)));
+    let body = col().w_full().h_full().padding(if one_page { 0.0 } else { 6.0 }).children(note.map(|n| n.w_full().px(theme::space::S16).pb(theme::space::S8))).child(main.shrink().min_h(0.0));
+    let page = Page::new(body).title(crate::over::nav::title(s, &k, crumb)).actions(trailing.children(ui::needs_button(s, &k)));
     ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, None, None, &k)), page, main_kit)
 }
