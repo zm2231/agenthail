@@ -583,9 +583,9 @@ fn toned(k: &mut Kit, p: &Paint, roles: Roles, drawn: bool) {
 fn kit_key(paint: &Paint, roles: &Roles, drawn: bool, behinds: Backdrops, scale: f32) -> String {
     let q = |c: Color| [quant(fl::gamma(c.r)), quant(fl::gamma(c.g)), quant(fl::gamma(c.b)), quant(c.a)];
     let p = paint;
-    let tokens = [p.ground, p.side, p.raised, p.float, p.pane, p.glass, p.hover, p.selected, p.line, p.ink, p.ink2, p.ink3, p.working, p.accent, p.on_accent, p.you, p.you_wash, p.fail, p.pass, p.edge];
+    let tokens = [p.ground, p.side, p.raised, p.float, p.pane, p.glass, p.hover, p.selected, p.line, p.ink, p.ink2, p.ink3, p.working, p.accent, p.on_accent, p.you, p.you_fill, p.you_wash, p.fail, p.pass, p.edge];
     let colors: Vec<[u32; 4]> = tokens.into_iter().chain(behinds).chain(Role::ALL.map(|r| roles.get(r))).map(q).collect();
-    format!("{}:{drawn}:{}:{colors:?}", paint.dark, scale.to_bits())
+    format!("{}:{drawn}:{}:{}:{colors:?}", paint.dark, scale.to_bits(), paint.blur.to_bits())
 }
 
 fn served(look: &Look, dark: bool, system_accent: Rgb) -> (Paint, Roles, Rgb) {

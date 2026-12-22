@@ -542,3 +542,17 @@ fn web_views_take_the_accent_and_text_that_reads_on_it() {
     }
     agenthail_ui::theme::set(Paint::dark());
 }
+
+#[test]
+fn a_new_blur_or_decision_fill_alone_gives_menus_a_new_kit() {
+    let glass = Paint { float: Paint::dark().float.alpha(0.5), blur: 10.0, ..Paint::dark() };
+    let roles = Roles::of(&Kit::neutral(true));
+    let behind = [rune::oklch(0.2, 0.02, 250.0); 3];
+    let key = |p: &Paint| kit_key(p, &roles, true, behind, 1.0);
+    let sharper = Paint { blur: 20.0, ..glass };
+    assert_ne!(key(&glass), key(&sharper), "with the same colours, a new glass.blur builds a new kit");
+    let sigma = |p: &Paint| main_kit(&KitEnv::new(true), p, roles, true, behind, 1.0).metrics.popup_backdrop.map(|b| b.sigma);
+    assert_eq!((sigma(&glass), sigma(&sharper)), (Some(10.0), Some(20.0)), "and that kit's menus blur by the new amount");
+    let filled = Paint { you_fill: rune::oklch(0.6, 0.15, 30.0), ..glass };
+    assert_ne!(key(&glass), key(&filled), "a new decision button fill builds a new kit");
+}
