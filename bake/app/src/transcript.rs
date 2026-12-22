@@ -492,6 +492,7 @@ fn block_el(cx: &Cx, block: &Block, open: bool, gap: f32, last: bool, k: &Kit) -
         Kind::Event { title, text: body } => {
             let head = row()
                 .key(format!("event-{}", block.id))
+                .w_full()
                 .gap(space::S8)
                 .items_center()
                 .px(space::S8)
@@ -502,7 +503,7 @@ fn block_el(cx: &Cx, block: &Block, open: bool, gap: f32, last: bool, k: &Kit) -
                 .label(if open { format!("Hide {title}") } else { format!("Show {title}") })
                 .hover(agenthail_ui::theme::hover())
                 .on_press(toggle(block.id.clone()))
-                .child(text(title.clone()).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink2()))
+                .child(text(title.clone()).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink2()).truncate().shrink().min_w(0.0))
                 .child(icon(if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, k.text_size(12.0)).color(agenthail_ui::theme::ink3()));
             let c = col().w_full().gap(space::S4).items_start().child(head);
             if open { c.child(text(body.clone()).key(format!("event-body-{}", block.id)).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink3()).wrap().selectable(true).w_full()) } else { c }
