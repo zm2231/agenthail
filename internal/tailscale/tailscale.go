@@ -1,6 +1,7 @@
 package tailscale
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -61,15 +62,20 @@ func Executable(explicit string) (string, error) {
 	return "", ErrNotInstalled
 }
 
+// Command runs the CLI at path and returns only its stdout: the CLI also warns
+// on stderr when it succeeds, such as when its version differs from the
+// daemon's. A failure's error carries both streams.
 func Command(path string) Runner {
 	return func(args ...string) ([]byte, error) {
 		command := exec.Command(path, args...)
 		command.Env = append(os.Environ(), "SHELL=/bin/zsh", "TERM=xterm-256color")
-		output, err := command.CombinedOutput()
-		if err != nil {
-			return output, fmt.Errorf("tailscale %s: %w (%s)", strings.Join(args, " "), err, strings.TrimSpace(string(output)))
+		var stdout, stderr bytes.Buffer
+		command.Stdout, command.Stderr = &stdout, &stderr
+		if err := command.Run(); err != nil {
+			message := strings.TrimSpace(strings.TrimSpace(stderr.String()) + "\n" + strings.TrimSpace(stdout.String()))
+			return nil, fmt.Errorf("tailscale %s: %w (%s)", strings.Join(args, " "), err, message)
 		}
-		return output, nil
+		return stdout.Bytes(), nil
 	}
 }
 
