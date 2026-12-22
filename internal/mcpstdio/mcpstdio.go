@@ -5,12 +5,15 @@ package mcpstdio
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -21,7 +24,12 @@ import (
 const (
 	firstRetry = 250 * time.Millisecond
 	lastRetry  = 5 * time.Second
+
+	firstDialRetry = 25 * time.Millisecond
+	lastDialRetry  = 500 * time.Millisecond
 )
+
+var callDialWait = 30 * time.Second
 
 // startWait bounds how long the relay holds the session's handshake for the
 // daemon: past the daemon's own wait for a new session's registration, and
@@ -74,7 +82,7 @@ func (r *relay) holdPartialTools(next mcp.MethodHandler) mcp.MethodHandler {
 // register adds the daemon's tools once it answers. Tools added after the
 // session connected reach it through tools/list_changed.
 func (r *relay) register(ctx context.Context) bool {
-	transport := &mcp.StreamableClientTransport{Endpoint: "http://agenthail/mcp", HTTPClient: socketClient(r.socket), DisableStandaloneSSE: true}
+	transport := &mcp.StreamableClientTransport{Endpoint: "http://agenthail/mcp", HTTPClient: r.socketClient(), DisableStandaloneSSE: true}
 	reported := ""
 	for wait := firstRetry; ; wait = min(wait*2, lastRetry) {
 		daemon, tools, err := r.list(ctx, transport)
@@ -122,10 +130,26 @@ func forward(daemon *mcp.ClientSession, name string) mcp.ToolHandler {
 	}
 }
 
-func socketClient(socket string) *http.Client {
+// Only the dial is repeated: before a connection exists nothing was sent, so no call runs twice. Until the tools are loaded, register does its own waiting.
+func (r *relay) socketClient() *http.Client {
 	return &http.Client{Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+			deadline := time.Now().Add(callDialWait)
+			for wait := firstDialRetry; ; wait = min(wait*2, lastDialRetry) {
+				conn, err := (&net.Dialer{}).DialContext(ctx, "unix", r.socket)
+				if err == nil || !r.loaded.Load() || !daemonAway(err) || time.Now().Add(wait).After(deadline) {
+					return conn, err
+				}
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-time.After(wait):
+				}
+			}
 		},
 	}}
+}
+
+func daemonAway(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED)
 }
