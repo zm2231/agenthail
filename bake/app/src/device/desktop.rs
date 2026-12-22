@@ -4,7 +4,7 @@ use rune::{AppSpec, WindowOptions};
 
 use agenthail_ui::wake;
 
-use crate::{AMBIENT_FPS, App, args, hotkey, init, instance, link, menubar, notify, on_focus, on_key, on_quit, poll, settings, ui, voice};
+use crate::{AMBIENT_FPS, App, args, hotkey, init, instance, link, menubar, notify, on_focus, on_key, on_quit, poll, settings, shell, ui, voice};
 
 pub fn run() {
     // An installer reopens the app with MAC_APP_QUIET set, to come back behind the app in front.
@@ -35,7 +35,7 @@ pub fn run() {
         setup: Some(ui::attach::setup),
         fonts: rune_theme_opencode::FONTS,
         families: rune_theme_opencode::FAMILIES,
-        min_size: Some((1100.0, 700.0)),
+        min_size: Some(shell::onscreen::MIN_SIZE),
         ..AppSpec::new("Agenthail", (1440.0, 900.0), init, ui::view)
     });
     let mut app = main
@@ -46,6 +46,8 @@ pub fn run() {
         .ambient_fps(AMBIENT_FPS)
         .on_quit(on_quit)
         .on_focus(on_focus)
+        .on_window(shell::onscreen::watch)
+        .on_displays(|_, _| shell::onscreen::refit())
         .on_open_url(link::on_open_url);
     wake::connect(&wake::MAIN, app.handle());
     hotkey::keep(app.handle());

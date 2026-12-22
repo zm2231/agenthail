@@ -19,7 +19,7 @@ fn texts_in(rt: &Runtime<App>, key: &str) -> Vec<String> {
     rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains(&inside)).filter_map(|e| e.text).collect()
 }
 
-fn lead_chat(dir: &Dir, lead: serde_json::Value, crew_busy: bool, size: (f32, f32)) -> Runtime<App> {
+pub(super) fn lead_chat(dir: &Dir, lead: serde_json::Value, crew_busy: bool, size: (f32, f32)) -> Runtime<App> {
     lead_chat_with(dir, lead, crew_busy, Vec::new(), size)
 }
 
@@ -150,4 +150,6 @@ fn the_project_overview_shows_the_crew_line_over_the_leads_box() {
     let (line, boxed) = (rect(&rt, "lead-line").expect("the line is on the Overview"), rect(&rt, "composer-box").expect("the lead's box"));
     assert!(line[1] + line[3] <= boxed[1] + 0.5, "the line {line:?} sits above the lead's box {boxed:?}");
     assert!(texts_in(&rt, "lead-line").iter().any(|t| t == "Crew at work:"));
+    let words = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("lead-line") && e.text.is_some()).map(|e| e.rect[1]).fold(f32::INFINITY, f32::min);
+    assert!(words >= line[1] + agenthail_ui::theme::space::S8 - 0.5, "the page's cards stop a clear S8 above the crew words: line {line:?} words at {words}");
 }

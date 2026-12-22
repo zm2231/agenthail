@@ -1,7 +1,6 @@
 use rune::{El, TextEdit, Tx, col, row, text, text_input};
 use agenthail_ui::page::Page;
-use rune_kit::{IconButton, IconButtonVariant, Kit};
-use rune_theme_opencode::icons;
+use rune_kit::Kit;
 
 use crate::over::ui::{self, BODY, META, strong, weak};
 use crate::App;
@@ -44,7 +43,7 @@ pub(crate) fn pending_composer(s: &App, key: &str, lead: &str, pad: f32, k: &Kit
         .placeholder(format!("Tell {lead}…"), weak(k))
         .on_edit(move |s: &mut App| crate::over::projects::lead_draft(s, &edit_key))
         .on_submit(move |s: &mut App, _: &mut Tx| crate::over::projects::message_lead(s, &to));
-    let send = IconButton::new(&icons::ARROW_UP).variant(IconButtonVariant::Contrast).label("Send").on_press(move |s: &mut App| crate::over::projects::message_lead(s, &to2)).build(k);
+    let send = crate::ui::send_bar::send_disc(!draft.text.trim().is_empty(), k).on_press(move |s: &mut App| crate::over::projects::message_lead(s, &to2));
     col()
         .w_full()
         .max_w(620.0)
@@ -114,7 +113,8 @@ pub(crate) fn composer(s: &App, placeholder: &str, lead: &str, quiet: bool, k: &
                 .gap(8.0)
                 .padding(if resting { 8.0 } else { 12.0 })
                 .radius(14.0)
-                .fill(k.c.surface_raised)
+                .backdrop_blur(agenthail_ui::theme::paint().blur)
+                .fill(agenthail_ui::theme::glass())
                 .border(1.0, if s.attach.dropping { agenthail_ui::theme::ink() } else { ui::edge() })
                 .children(lead_session.and_then(|x| crate::ui::complete::search(s, x, k)))
                 .children(lead_session.and_then(|x| crate::ui::complete::menu(s, x, k)))

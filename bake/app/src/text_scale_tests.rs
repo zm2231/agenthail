@@ -136,21 +136,21 @@ fn sidebar_monograms_grow_with_the_text_and_keep_the_name_beside_them() {
     }
 }
 
-struct Capture {
+pub(super) struct Capture {
     gpu: rune::render::Gpu,
     renderer: rune::render::Renderer,
     target: rune::render::Offscreen,
 }
 
 impl Capture {
-    fn new() -> Capture {
+    pub(super) fn new() -> Capture {
         let gpu = rune::render::Gpu::headless();
         let renderer = rune::render::Renderer::new(&gpu.device, rune::render::OFFSCREEN_FORMAT);
         let target = rune::render::Offscreen::new(&gpu.device, SIZE.0 as u32, SIZE.1 as u32);
         Capture { gpu, renderer, target }
     }
 
-    fn pixels<S: 'static>(&mut self, rt: &mut Runtime<S>) -> Vec<u8> {
+    pub(super) fn pixels<S: 'static>(&mut self, rt: &mut Runtime<S>) -> Vec<u8> {
         rt.frame(DT);
         self.renderer.render_runtime_to_offscreen(&self.gpu.device, &self.gpu.queue, &self.target, rt);
         self.target.read(&self.gpu.device)
@@ -961,10 +961,10 @@ fn narrowed_panes_spring_back_to_the_persons_widths_when_the_window_grows() {
     assert_eq!(widths(&rt), (300.0, 340.0));
     rt.update(|s, _| s.ov.inspector.set_width(420.0));
     settle(&mut rt);
-    rt.set_viewport((1280.0, 800.0), 1.0);
+    rt.set_viewport((1180.0, 800.0), 1.0);
     settle(&mut rt);
     let narrowed = rt.state.ov.inspector.width();
-    assert!((narrowed - 340.0).abs() <= 1.0, "at 1280 the 420 inspector narrows to about its default: {narrowed}");
+    assert!((narrowed - 340.0).abs() <= 1.0, "at 1180, past the sidebar's narrowest, the 420 inspector narrows to about its default: {narrowed}");
     rt.update(|s, _| s.ov.inspector.reset_width());
     settle(&mut rt);
     rt.set_viewport(SIZE, 1.0);
@@ -972,7 +972,7 @@ fn narrowed_panes_spring_back_to_the_persons_widths_when_the_window_grows() {
     assert_eq!(widths(&rt), (300.0, 340.0), "a reset that lands where the fit already was still counts as the person's choice");
     rt.update(|s, _| s.ov.inspector.set_width(420.0));
     settle(&mut rt);
-    rt.set_viewport((1280.5, 800.0), 1.0);
+    rt.set_viewport((1180.5, 800.0), 1.0);
     settle(&mut rt);
     assert_ne!(rt.state.ov.inspector.width(), 340.0, "a fractional window still keeps the fitted width off the default");
     rt.update(|s, _| s.ov.inspector.reset_width());
@@ -983,34 +983,42 @@ fn narrowed_panes_spring_back_to_the_persons_widths_when_the_window_grows() {
 }
 
 #[test]
-fn usage_meters_show_their_reset_inline_and_give_it_up_first_when_short() {
-    if !isolated("text_scale::usage_meters_show_their_reset_inline_and_give_it_up_first_when_short") {
+fn usage_meters_show_their_reset_inline_and_drop_whole_when_short() {
+    if !isolated("text_scale::usage_meters_show_their_reset_inline_and_drop_whole_when_short") {
         return;
     }
     let dir = Dir::new("text-scale-meter-reset");
-    let mut resets_wide = 0.0;
-    for (size, count) in [((1440.0, 900.0), 1), (SMALLEST, 8)] {
+    for (size, count, notice) in [((1440.0, 900.0), 1, false), (SMALLEST, 8, false), (SMALLEST, 3, true)] {
         let mut rt = laid_out_in(1.0, "now", &dir, size, None);
-        rt.update(|s, _| {
+        rt.update(move |s, _| {
             let reset = (s.now + time::Duration::days(3)).format(&time::format_description::well_known::Rfc3339).unwrap();
-            s.ov.d.usage = (0..count).map(|i| serde_json::from_value(serde_json::json!({"provider": "claude", "name": format!("a{i}"), "kind": "weekly", "label": "wk", "percent": 11.0, "resetsAt": reset})).unwrap()).collect();
+            s.ov.d.usage = (0..count).map(|i| serde_json::from_value(serde_json::json!({"provider": "claude", "name": format!("gentle-claude-{i}"), "kind": "weekly", "label": "wk", "percent": 11.0, "resetsAt": reset})).unwrap()).collect();
+            if notice {
+                s.ov.inbox.version = Some("A newer version of Agenthail is running; restart to use it".into());
+            }
         });
         for _ in 0..4 {
             rt.frame(DT);
         }
-        let meters = rect(&rt, "usage-meters");
-        let shown = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("usage-meters")).collect::<Vec<_>>();
-        let words: Vec<_> = shown.iter().filter(|e| e.text.as_deref().is_some_and(|t| t.ends_with("11%"))).collect();
-        assert_eq!(words.len(), count, "{size:?}: each meter names its account and percent");
-        let edge = (meters[0] + meters[2]).min(size.0);
-        assert!(words.iter().all(|e| e.rect[0] + e.rect[2] <= edge + 0.5), "{size:?}: every account and percent stays in view: edge {edge} words {:?}", words.iter().map(|e| e.rect).collect::<Vec<_>>());
-        let resets: Vec<_> = shown.iter().filter(|e| e.key.as_deref() == Some("until")).collect();
-        assert_eq!(resets.len(), count, "{size:?}: each meter carries its reset time");
-        if count == 1 {
-            assert!(resets[0].text.as_deref() == Some("3d 0h") && resets[0].rect[2] > 0.0, "the reset time shows inline when there is room: {:?}", resets[0]);
-            resets_wide = resets[0].rect[2];
-        } else {
-            assert!(resets.iter().all(|e| e.rect[2] < resets_wide - 0.5), "with eight meters in the smallest window the reset times give way: {:?}", resets.iter().map(|e| e.rect).collect::<Vec<_>>());
+        let bar = rect(&rt, "usage-meters");
+        let meters: Vec<[f32; 4]> = rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("meter-"))).map(|e| e.rect).collect();
+        assert_eq!(meters.len(), count, "{size:?}: every meter is built");
+        let inside = |r: &[f32; 4]| r[0] >= bar[0] - 0.5 && r[0] + r[2] <= bar[0] + bar[2] + 0.5 && r[1] >= bar[1] - 0.5 && r[1] + r[3] <= bar[1] + bar[3] + 0.5 && r[0] + r[2] <= size.0 + 0.5;
+        let below = |r: &[f32; 4]| r[1] >= bar[1] + bar[3] - 0.5;
+        let shown: Vec<&[f32; 4]> = meters.iter().filter(|r| inside(r)).collect();
+        assert!(meters.iter().all(|r| inside(r) || below(r)), "{size:?} notice {notice}: each meter shows whole or not at all: bar {bar:?} meters {meters:?}");
+        assert!(!shown.is_empty(), "{size:?} notice {notice}: at least one meter shows");
+        for (a, b) in shown.iter().zip(shown.iter().skip(1)) {
+            assert!(a[0] + a[2] <= b[0] + 0.5, "{size:?} notice {notice}: shown meters don't overlap: {a:?} {b:?}");
         }
+        if notice {
+            let words = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("version-restart")).expect("the version notice shows").rect;
+            assert!(words[0] + words[2] <= bar[0] + 0.5, "{size:?}: the version notice ends before the meters: {words:?} {bar:?}");
+        }
+        let tree = rt.accessibility_tree();
+        let heard = tree.nodes.iter().filter(|(_, n)| n.value().or(n.label()).is_some_and(|t| t.starts_with("gentle-claude-")) && n.bounds().is_some()).count();
+        assert_eq!(heard, shown.len(), "{size:?} notice {notice}: only the meters shown are placed for assistive tech");
+        let resets = rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref() == Some("until") && inside(&e.rect)).count();
+        assert_eq!(resets, shown.len(), "{size:?} notice {notice}: each shown meter carries its reset time whole");
     }
 }

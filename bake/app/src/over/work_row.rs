@@ -11,14 +11,13 @@ use crate::App;
 const SEGMENT: (f32, f32) = (10.0, 3.0);
 pub const TABULAR: &str = "'tnum' 1";
 
-pub fn phase_meter(phase: Option<usize>, yours: bool, _k: &Kit) -> El {
+pub fn phase_meter(phase: Option<usize>, now: rune::Color, _k: &Kit) -> El {
     let mut r = row().gap(space::S2).items_center();
     let Some(phase) = phase else { return r };
     for i in 0..PHASES.len() {
         let color = match i.cmp(&phase) {
             std::cmp::Ordering::Less => theme::ink2(),
-            std::cmp::Ordering::Equal if yours => theme::you(),
-            std::cmp::Ordering::Equal => theme::ink(),
+            std::cmp::Ordering::Equal => now,
             std::cmp::Ordering::Greater => theme::line(),
         };
         r = r.child(el().size(SEGMENT.0, SEGMENT.1).radius(2.0).fill(color));
@@ -29,14 +28,16 @@ pub fn phase_meter(phase: Option<usize>, yours: bool, _k: &Kit) -> El {
 pub fn work_row(s: &App, w: &Work, k: &Kit) -> El {
     let key = w.key();
     let whose = s.ov.d.whose_move(w);
-    let yours = whose == "You";
+    let step = ui::Step::of(s, w);
+    let yours = step.yours;
+    let now = step.color();
     let who = if yours { "Your move".to_string() } else if whose == "Anyone" { String::new() } else { ui::short_title(&whose, 22) };
     let (phase, label) = ui::mini_shown(w);
     let fit = format!("work-row-{}-{}", w.ledger_key(), w.id);
     let width = ui::fit_width(s, &fit);
     let title = plain(&w.text);
     let age = s.ov.d.ago(w.last_at());
-    let shows = (&key, phase, &label, yours, &who, &title, &age, width.map(f32::to_bits), k.text_size(1.0).to_bits());
+    let shows = (&key, phase, &label, yours, now, &who, &title, &age, width.map(f32::to_bits), k.text_size(1.0).to_bits());
     agenthail_ui::rows::memo(fit.clone(), shows, || {
         let open = key.clone();
         let named = [title.as_str(), label.as_str(), who.as_str(), age.as_str()].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(", ");
@@ -59,7 +60,7 @@ pub fn work_row(s: &App, w: &Work, k: &Kit) -> El {
                     .w_full()
                     .gap(space::S8)
                     .items_center()
-                    .child(phase_meter(phase, yours, k))
+                    .child(phase_meter(phase, now, k))
                     .child(text(label.clone()).font(k.text(META)).color(theme::ink2()))
                     .child(ui::spacer())
                     .child(text(who.clone()).font(k.text(META)).color(if yours { theme::you() } else { theme::ink3() }).truncate().shrink().min_w(0.0))

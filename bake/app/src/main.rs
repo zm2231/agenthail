@@ -1810,15 +1810,17 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     for w in due {
         ui::window::within(s, w, refresh_diff);
     }
-    if s.selected().is_none() {
-        s.revealed = None;
-    } else if s.revealed.as_deref() != s.selected()
-        && s.ov.sidebar.is_open()
-        && let Some(id) = s.selected().map(str::to_string)
-        && (s.ov.d.session(&id).is_some() || ui::gone::shown(s, &id).is_some())
-    {
-        tx.scroll_into_view_in("sidebar-scroll", crate::shell::rows::chat_key(&id));
-        s.revealed = Some(id);
+    let row = match s.route() {
+        Some(agenthail_ui::nav::Route::Project { key, .. }) => Some(crate::shell::rows::project_key(key)),
+        _ => s.selected().filter(|id| s.ov.d.session(id).is_some() || ui::gone::shown(s, id).is_some()).map(crate::shell::rows::chat_key),
+    };
+    match row {
+        None => s.revealed = None,
+        Some(row) if s.revealed.as_deref() != Some(row.as_str()) && s.ov.sidebar.is_open() => {
+            tx.scroll_into_view_in("sidebar-scroll", row.clone());
+            s.revealed = Some(row);
+        }
+        Some(_) => {}
     }
     voice::share(s.built_at, &s.ov.d, &s.ov.needs);
     if s.ov.live.follow_tail(voice::watched()) {

@@ -318,7 +318,8 @@ fn role_list(s: &Prefs, r: &Roles, k: &Kit) -> El {
         let chosen = s.agents.selected.as_deref() == Some(role.name.as_str());
         let name = role.name.clone();
         let kind = if s.agents.kept.contains_key(&role.name) { format!("{} · not saved", agents::role_kind(role)) } else { agents::role_kind(role).to_string() };
-        let note = text(kind).font(k.text(META)).color(if role.edited { theme::ink() } else { theme::ink2() }).wrap();
+        let words = text(kind).font(k.text(META)).color(if role.edited { theme::ink() } else { theme::ink2() }).wrap();
+        let note = if role.edited { row().gap(6.0).items_center().child(el().key("agent-role-edited").w(6.0).h(6.0).radius(3.0).fill(theme::accent())).child(words) } else { words };
         let mut item = col().w_full().gap(2.0).px(12.0).py(8.0).radius(6.0).child(text(role.name.clone()).font(k.text(BODY)).color(theme::ink()).wrap_anywhere()).child(note);
         if chosen {
             item = item.fill(theme::selected());
@@ -340,7 +341,7 @@ fn decision_row(s: &Prefs, d: &Draft, role: &RoleView, a: &ActionView, locked: b
     let current = chosen.map_or(choices[0].clone(), |x| x.title().to_string());
     let name = a.name.clone();
     let control = picker(s, Picker { key: format!("agent-decision-{}", a.name), label: &a.title(), width: k.text_size(150.0), disabled: locked }, choices, Some(&current), layer, move |s, i| edit(s, |d| d.set_decision(&name, i.checked_sub(1).map(|i| Decision::ALL[i]))), k);
-    let dot = el().w(6.0).h(6.0).radius(3.0).fill(if chosen.is_some() { theme::ink() } else { theme::line() });
+    let dot = el().w(6.0).h(6.0).radius(3.0).fill(if chosen.is_some() { theme::accent() } else { theme::line() });
     let words = col().grow(1.0).min_w(0.0).child(text(a.title()).font(k.text(BODY)).color(theme::ink()).wrap());
     row().w_full().gap(12.0).items_center().px(16.0).py(8.0).child(dot).child(words).child(control)
 }

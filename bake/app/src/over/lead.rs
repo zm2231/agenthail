@@ -52,6 +52,7 @@ pub fn crew_line(s: &App, id: &str, k: &Kit) -> Option<El> {
         .w_full()
         .max_w(COLUMN)
         .px(COLUMN_PAD)
+        .pt(space::S8)
         .pb(space::S8)
         .gap(space::S4)
         .justify_center()

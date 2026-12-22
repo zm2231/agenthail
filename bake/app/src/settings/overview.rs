@@ -97,7 +97,7 @@ fn dot(label: String, color: Color, k: &Kit) -> El {
 }
 
 fn grant_row(g: &Grant, k: &Kit) -> El {
-    let color = if g.granted() { theme::ink2() } else { theme::fail() };
+    let color = if g.granted() { theme::pass() } else { theme::fail() };
     let mut line = row().w_full().gap(12.0).items_center().px(16.0).py(8.0).child(text(g.title()).font(k.text(BODY)).color(theme::ink())).child(dot(g.state_label(), color, k)).child(el().grow(1.0));
     if !g.granted() && !g.url.is_empty() {
         let url = g.url.clone();

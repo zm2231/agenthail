@@ -44,7 +44,7 @@ pub fn held(color: Color, surfaces: &[Color], min: f32) -> Color {
 }
 
 pub fn surfaces(paint: &Paint, floors: &[Color]) -> Vec<Color> {
-    floors.iter().flat_map(|&f| [f, over(paint.ground, f), over(paint.raised, f), over(paint.float, f)]).collect()
+    floors.iter().flat_map(|&f| [f, over(paint.ground, f), over(paint.pane, f), over(paint.raised, f), over(paint.float, f), over(paint.glass, f)]).collect()
 }
 
 pub fn hold_paint(paint: &mut Paint, roles: &mut Roles, floors: &[Color], body: f32, increased: bool) {
@@ -53,7 +53,10 @@ pub fn hold_paint(paint: &mut Paint, roles: &mut Roles, floors: &[Color], body: 
         *c = held(*c, &on, body);
     }
     paint.ink3 = held(paint.ink3, &on, faint_floor(increased));
-    paint.working = held(paint.working, &on, faint_floor(increased));
+    let follows = paint.working == paint.accent;
+    paint.accent = held(paint.accent, &on, body);
+    paint.working = if follows { paint.accent } else { held(paint.working, &on, faint_floor(increased)) };
+    paint.on_accent = crate::theme::readable_on(paint.accent);
     *roles = roles.map(|c| held(c, &on, body));
 }
 

@@ -79,14 +79,18 @@ struct Head {
     words: &'static str,
     glyph: &'static Icon,
     hint: Option<String>,
+    working: bool,
     on: bool,
     pick: fn(&mut App, &mut Tx),
     route: Option<Route>,
 }
 
 fn head_part<'a>(h: Head, k: &'a Kit) -> Part<'a> {
-    Part::row(h.id, (h.words, h.hint.clone(), h.on), move || {
+    Part::row(h.id, (h.words, h.hint.clone(), h.working, h.on), move || {
         let mut r = line(h.id, HEAD_H, CHILD, h.on, k).gap(k.text_size(space::S8)).label(h.words).child(leading(h.glyph, h.on, k)).child(label(h.words, h.on, k));
+        if h.working {
+            r = r.child(marks::glyph(Mark::Working, k));
+        }
         if let Some(words) = &h.hint {
             r = r.child(hint(words, k));
         }
@@ -109,10 +113,10 @@ fn home_keys() -> Option<String> {
 fn heads<'a>(s: &'a App, k: &'a Kit) -> Vec<Part<'a>> {
     let working = s.ov.d.working(&feed::derive::needs::needy(&s.ov.needs, None));
     let mut out = vec![
-        head_part(Head { id: "jump", words: "Jump to", glyph: &icons::MAGNIFYING_GLASS, hint: (!form::touch()).then(|| "⌘K".into()), on: false, pick: go::jump, route: None }, k),
-        head_part(Head { id: "home", words: "Home", glyph: &agenthail_ui::icons::HOME, hint: home_keys(), on: s.route() == Some(&Route::Home), pick: go::home, route: Some(Route::Home) }, k),
-        head_part(Head { id: "chats", words: "Chats", glyph: &agenthail_ui::icons::MESSAGE, hint: if working > 0 { Some(format!("{working} working")) } else { (!form::touch()).then(|| "⇧⌘S".into()) }, on: matches!(s.route(), Some(Route::Sessions { .. })), pick: go::chats, route: Some(crate::over::sessions::route()) }, k),
-        head_part(Head { id: "apps", words: "Apps", glyph: &icons::EXTENSIONS, hint: None, on: s.route() == Some(&Route::Apps), pick: go::apps, route: Some(Route::Apps) }, k),
+        head_part(Head { id: "jump", words: "Jump to", glyph: &icons::MAGNIFYING_GLASS, hint: (!form::touch()).then(|| "⌘K".into()), working: false, on: false, pick: go::jump, route: None }, k),
+        head_part(Head { id: "home", words: "Home", glyph: &agenthail_ui::icons::HOME, hint: home_keys(), working: false, on: s.route() == Some(&Route::Home), pick: go::home, route: Some(Route::Home) }, k),
+        head_part(Head { id: "chats", words: "Chats", glyph: &agenthail_ui::icons::MESSAGE, hint: if working > 0 { Some(format!("{working} working")) } else { (!form::touch()).then(|| "⇧⌘S".into()) }, working: working > 0, on: matches!(s.route(), Some(Route::Sessions { .. })), pick: go::chats, route: Some(crate::over::sessions::route()) }, k),
+        head_part(Head { id: "apps", words: "Apps", glyph: &icons::EXTENSIONS, hint: None, working: false, on: s.route() == Some(&Route::Apps), pick: go::apps, route: Some(Route::Apps) }, k),
     ];
     for entry in crate::over::extensions::pinned(s) {
         let id = format!("pin-{}", entry.id());
@@ -161,8 +165,23 @@ fn chevron(g: &Group, k: &Kit) -> El {
         .child(icon(glyph, k.text_size(CHEVRON)).color(theme::ink3()))
 }
 
+fn unread_dot(k: &Kit) -> El {
+    let d = k.text_size(MARK_DOT);
+    el().key("marks").size(d, d).radius(d / 2.0).fill(theme::accent()).label("Unread")
+}
+
+fn folded_unread(g: &Group) -> bool {
+    g.needs == 0 && !g.open && g.unread
+}
+
 fn group_trailing(g: &Group, k: &Kit) -> El {
-    let shown = if g.needs > 0 { text(g.needs.to_string()).key("needs").font(k.text(CAPTION)).color(theme::you()).a11y_hidden() } else { hint(&g.age, k) };
+    let shown = if g.needs > 0 {
+        text(g.needs.to_string()).key("needs").font(k.text(CAPTION)).color(theme::you()).a11y_hidden()
+    } else if folded_unread(g) {
+        row().key("unread").h(k.text_size(BUTTON)).items_center().child(unread_dot(k))
+    } else {
+        hint(&g.age, k)
+    };
     if form::touch() {
         return row().key("trailing").items_center().justify_end().child(shown);
     }
@@ -180,7 +199,7 @@ fn group_trailing(g: &Group, k: &Kit) -> El {
 
 fn group_head(g: &Group, k: &Kit) -> El {
     let id = g.id();
-    let mut r = line(id.clone(), HEAD_H, LEFT, g.selected, k).label(g.name.clone()).description(if g.needs > 0 { format!("{} need you", g.needs) } else { g.age.clone() }).child(chevron(g, k));
+    let mut r = line(id.clone(), HEAD_H, LEFT, g.selected, k).label(g.name.clone()).description(if g.needs > 0 { feed::derive::text::needs_you(g.needs) } else if folded_unread(g) { "Unread chats".into() } else { g.age.clone() }).child(chevron(g, k));
     let name = text(g.name.clone()).key("name").font(k.text(BODY_STRONG)).color(theme::ink()).truncate().grow(1.0).shrink().min_w(0.0).a11y_hidden();
     match g.key.clone() {
         Some(key) => {
@@ -196,7 +215,7 @@ fn group_head(g: &Group, k: &Kit) -> El {
         }
         None => {
             let open = g.open;
-            r = r.child(el().w(marks::tile(k) + k.text_size(space::S8))).child(name).on_press(move |s: &mut App| go::toggle(s, rows::OTHER, open));
+            r = r.child(el().w(marks::tile(k) + k.text_size(space::S8))).child(name).children(folded_unread(g).then(|| row().key("trailing").pr(k.text_size(space::S8)).child(unread_dot(k)))).on_press(move |s: &mut App| go::toggle(s, rows::OTHER, open));
         }
     }
     r
@@ -244,8 +263,7 @@ pub fn chat_row(c: &ChatRow, base: f32, k: &Kit) -> El {
         r = r.child(row().key("snoozed").label("Snoozed").child(icon(&agenthail_ui::icons::CLOCK, k.text_size(PIN)).color(theme::ink3())));
     }
     if c.marks.unread {
-        let d = k.text_size(MARK_DOT);
-        r = r.child(el().key("marks").size(d, d).radius(d / 2.0).fill(theme::ink3()).label("Unread"));
+        r = r.child(unread_dot(k));
     }
     opens_tabs(r.child(kind), Route::session(&c.id))
         .on_press(move |s: &mut App| go::chat(s, &open_id))
@@ -271,7 +289,8 @@ fn more_row(g: &Group, k: &Kit) -> El {
     let words = format!("{} more", g.more);
     line(format!("more-{}", g.id()), VIEW_H, CHAT + k.text_size(GLYPH) + k.text_size(TEXT_GAP), false, k)
         .label(words.clone())
-        .child(text(words).font(k.text(META)).color(theme::ink3()).a11y_hidden())
+        .child(text(words).font(k.text(META)).color(theme::ink3()).grow(1.0).a11y_hidden())
+        .children(g.more_unread.then(|| row().key("trailing").pr(k.text_size(space::S8)).child(unread_dot(k))))
         .on_press(move |s: &mut App| go::more_chats(s, key.as_deref()))
 }
 
@@ -284,7 +303,7 @@ fn group_part<'a>(g: Group, k: &'a Kit) -> Part<'a> {
     parts.extend(chats.into_iter().map(|c| Part::row(rows::chat_key(&c.id), hash(&c), move || chat_row(&c, CHAT, k))));
     if more > 0 {
         let tail = bare.clone();
-        parts.push(Part::row(format!("more-{}", bare.id()), (more, &bare.key), move || more_row(&tail, k)));
+        parts.push(Part::row(format!("more-{}", bare.id()), (more, bare.more_unread, &bare.key), move || more_row(&tail, k)));
     }
     Part::group(id.clone(), version(bare.open, &parts), move || col().key(id).w_full().gap(space::S2).children(parts.into_iter().map(Part::el)))
 }
@@ -308,9 +327,17 @@ pub fn sidebar_part<'a>(s: &'a App, current_project: Option<&str>, selected: Opt
         for h in heads {
             sb = sb.header(h.el());
         }
-        for b in body {
-            sb = sb.child(b.el());
-        }
-        sb.build(k)
+        let fade = k.text_size(rune_kit::shell::ROW_HEIGHT);
+        let list = col().key("sidebar-list").role("list").label("Navigation").focus_group().focus_follows().w_full().pb(space::S8).gap(space::S2).children(body.into_iter().map(|b| b.el()));
+        let scroll = col()
+            .key("sidebar-scroll")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(rune::ScrollSpec { stick_bottom: false })
+            .scroll_fade(rune::ScrollFade::strength(fade).below_sticky().with_end(rune::ScrollFade::strength(space::S16)))
+            .scroll_margin(fade)
+            .child(list);
+        sb.body(scroll).build(k)
     })
 }

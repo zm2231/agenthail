@@ -12,6 +12,17 @@ fn crowded(dir: &Dir) -> Runtime<App> {
 }
 
 fn with_pins(dir: &Dir, pins: &[(&str, &str)], snoozed: &[&str]) -> Runtime<App> {
+    built(dir, |list| {
+        for (id, at) in pins {
+            list.iter_mut().find(|x| x.id == *id).unwrap().pinned_at = Some(at.to_string());
+        }
+        for id in snoozed {
+            list.iter_mut().find(|x| x.id == *id).unwrap().snooze = serde_json::from_value(json!({"wake": "time", "until": "2099-01-01T00:00:00Z"})).unwrap();
+        }
+    })
+}
+
+fn built(dir: &Dir, edit: impl FnOnce(&mut Vec<feed::catalog::Session>)) -> Runtime<App> {
     let root = json!({"project": {"id": "p1", "name": "Alpha", "rootPath": "/w/alpha"}});
     let with = |extra: serde_json::Value| {
         let mut v = root.clone();
@@ -28,12 +39,7 @@ fn with_pins(dir: &Dir, pins: &[(&str, &str)], snoozed: &[&str]) -> Runtime<App>
     ];
     list.extend((0..6).map(|i| session(&format!("idle-{i}"), 10 + i, with(json!({})))));
     list.extend((0..2).map(|i| session(&format!("old-{i}"), 30, with(json!({"lastActive": OLD})))));
-    for (id, at) in pins {
-        list.iter_mut().find(|x| x.id == *id).unwrap().pinned_at = Some(at.to_string());
-    }
-    for id in snoozed {
-        list.iter_mut().find(|x| x.id == *id).unwrap().snooze = serde_json::from_value(json!({"wake": "time", "until": "2099-01-01T00:00:00Z"})).unwrap();
-    }
+    edit(&mut list);
     let mut raw = recorded(1, list);
     raw.projects[0].coordinators = serde_json::from_value(json!([{"name": "lead", "sessionId": "lead", "surface": "claude"}])).unwrap();
     let mut app = crate::empty(feed::derive::live::Overview::recorded(raw), false);
@@ -176,4 +182,101 @@ fn each_sidebar_row_opens_its_page_and_a_middle_click_opens_it_in_a_new_tab() {
     });
     settle(&mut rt);
     assert_eq!(rt.state.route(), Some(&Route::session("lead")), "the new tab starts its own history");
+}
+
+fn unread(list: &mut [feed::catalog::Session], ids: &[&str]) {
+    for id in ids {
+        list.iter_mut().find(|x| x.id == *id).unwrap().read_state = Some(feed::action::ReadState { first_unread: "m1".into(), revision: "r1".into() });
+    }
+}
+
+fn calm(list: &mut Vec<feed::catalog::Session>) {
+    list.retain(|x| !matches!(x.id.as_str(), "asks" | "busy-1" | "busy-2" | "queued"));
+}
+
+fn inside(outer: [f32; 4], inner: [f32; 4]) -> bool {
+    inner[0] >= outer[0] - 0.5 && inner[1] >= outer[1] - 0.5 && inner[0] + inner[2] <= outer[0] + outer[2] + 0.5 && inner[1] + inner[3] <= outer[1] + outer[3] + 0.5
+}
+
+fn dot_in(rt: &Runtime<App>, row: &str) -> Option<rune::Color> {
+    let all = rt.elements();
+    let outer = all.iter().find(|e| !e.exiting && e.key.as_deref() == Some(row)).unwrap_or_else(|| panic!("{row} is shown")).rect;
+    all.iter().find(|e| !e.exiting && e.label.as_deref() == Some("Unread") && inside(outer, e.rect)).map(|e| e.fill)
+}
+
+#[test]
+fn an_unread_chat_past_the_cap_stays_folded_and_the_more_row_carries_the_accent_dot() {
+    if !isolated("sidebar::an_unread_chat_past_the_cap_stays_folded_and_the_more_row_carries_the_accent_dot") {
+        return;
+    }
+    let dir = Dir::new("sidebar-more-unread");
+    let mut rt = built(&dir, |list| unread(list, &["old-0"]));
+    press(&mut rt, "chevron");
+    assert!(!shown(&rt, "old-0"), "the unread chat stays under More");
+    assert_eq!(dot_in(&rt, "more-p-p1"), Some(agenthail_ui::theme::accent()), "the More row shows the accent unread dot");
+    let dir = Dir::new("sidebar-more-read");
+    let mut rt = crowded(&dir);
+    press(&mut rt, "chevron");
+    assert_eq!(dot_in(&rt, "more-p-p1"), None, "no dot when nothing under More is unread");
+}
+
+#[test]
+fn a_closed_project_with_unread_chats_shows_the_dot_unless_something_needs_you() {
+    if !isolated("sidebar::a_closed_project_with_unread_chats_shows_the_dot_unless_something_needs_you") {
+        return;
+    }
+    let dir = Dir::new("sidebar-closed-unread");
+    let mut rt = built(&dir, |list| {
+        calm(list);
+        unread(list, &["idle-0"]);
+    });
+    assert!(!shown(&rt, "idle-0"), "the project starts closed");
+    assert_eq!(dot_in(&rt, "p-p1"), Some(agenthail_ui::theme::accent()), "its row shows the accent unread dot");
+    press(&mut rt, "chevron");
+    assert_eq!(dot_in(&rt, "p-p1"), None, "open, the chat row carries the dot itself");
+    assert_eq!(dot_in(&rt, &crate::shell::rows::chat_key("idle-0")), Some(agenthail_ui::theme::accent()));
+    let dir = Dir::new("sidebar-closed-needs");
+    let rt = built(&dir, |list| unread(list, &["idle-0"]));
+    assert_eq!(dot_in(&rt, "p-p1"), None, "the amber count wins over the dot");
+    assert!(rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("needs")), "the needs count shows");
+}
+
+fn working_mark(rt: &Runtime<App>) -> Option<rune::Color> {
+    let all = rt.elements();
+    let row = all.iter().find(|e| !e.exiting && e.key.as_deref() == Some("chats")).expect("the Chats row shows").rect;
+    let mark = all.iter().find(|e| !e.exiting && e.key.as_deref() == Some("mark-Working") && inside(row, e.rect))?.rect;
+    all.iter().find(|e| !e.exiting && inside(mark, e.rect) && e.fill.a > 0.0).map(|e| e.fill)
+}
+
+#[test]
+fn the_chats_row_shows_a_working_mark_in_the_accent_only_while_something_works() {
+    if !isolated("sidebar::the_chats_row_shows_a_working_mark_in_the_accent_only_while_something_works") {
+        return;
+    }
+    let dir = Dir::new("sidebar-working-mark");
+    let mut rt = crowded(&dir);
+    assert_eq!(working_mark(&rt), Some(agenthail_ui::theme::accent()), "two chats work, so the Chats row carries the working mark");
+    let before = agenthail_ui::theme::accent();
+    let view: feed::look::View = serde_json::from_value(json!({"colors": {"accent": {"dark": "#a371f7", "light": "#a371f7"}}, "chosen": {"theme.accent": "#a371f7"}})).unwrap();
+    crate::look::take_view(crate::look::ticket(), view);
+    settle(&mut rt);
+    let after = working_mark(&rt).expect("the mark stays");
+    assert!(after != before && after == agenthail_ui::theme::accent(), "it takes the picked accent: {after:?}");
+    let dir = Dir::new("sidebar-no-working");
+    let rt = built(&dir, calm);
+    assert_eq!(working_mark(&rt), None, "nothing works, so no mark");
+}
+
+#[test]
+fn one_need_reads_as_one_needs_you() {
+    if !isolated("sidebar::one_need_reads_as_one_needs_you") {
+        return;
+    }
+    let dir = Dir::new("sidebar-one-need");
+    let mut rt = crowded(&dir);
+    rt.update(|s, _| crate::over::nav::go(s, Route::session("lead")));
+    settle(&mut rt);
+    let said: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).filter(|t| t.contains("need")).collect();
+    assert!(said.iter().any(|t| t == "1 needs you"), "the toolbar says 1 needs you: {said:?}");
+    assert!(!said.iter().any(|t| t.contains("1 need you")), "never 1 need you: {said:?}");
 }

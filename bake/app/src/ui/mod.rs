@@ -155,7 +155,7 @@ fn session_page(s: &App, x: Option<&Session>, body: El, c: &Kit) -> Page {
     if let Some(x) = x.filter(|_| agenthail_ui::form::one_page()) {
         return Page::new(body).title(session::title(s, x, c)).actions(session_menu::button(x, c));
     }
-    let trailing = row().gap(6.0).items_center().child(crate::over::ui::needs_button(s, c));
+    let trailing = row().gap(6.0).items_center().children(crate::over::ui::needs_button(s, c));
     if let Some(strip) = tabs::strip(s, c) {
         return Page::new(body).title(crate::over::nav::lead_wide(s, c, strip)).actions(trailing);
     }

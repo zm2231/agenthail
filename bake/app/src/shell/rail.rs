@@ -22,7 +22,7 @@ fn shown(s: &App) -> f32 {
 pub fn dock(s: &App, main: El, detail: Detail, spring: Spring, k: &Kit) -> Docked {
     let open = s.ov.inspector.is_open();
     let width = s.ov.inspector.width();
-    let line = agenthail_ui::theme::line();
+    let line = agenthail_ui::theme::paint().edge;
     let edge = |e: El| if open { e.border_sides([0.0, 0.0, 0.0, 1.0], line) } else { e };
     let mut slot = el()
         .key("inspector-pane")

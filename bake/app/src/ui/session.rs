@@ -18,6 +18,8 @@ pub(crate) fn header(s: &App, x: &Session, k: &Kit) -> El {
         let note = feed::edits::checkout_note(x, &s.sessions).unwrap_or_default();
         text("· uncommitted").font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink2()).help(note).key("checkout-dirty")
     });
+    let (name, font) = (x.title(), k.text(agenthail_ui::theme::TITLE));
+    let floor = rune::text::advance(&name, font).ceil().min(k.text_size(80.0));
     let title = row()
         .grow(1.0)
         .w(1.0)
@@ -25,10 +27,23 @@ pub(crate) fn header(s: &App, x: &Session, k: &Kit) -> El {
         .gap(space::S8)
         .items_center()
         .child(crate::marks::kind(&x.surface, k).help(x.surface.clone()))
-        .child(text(x.title()).font(k.text(agenthail_ui::theme::TITLE)).color(agenthail_ui::theme::ink()).truncate().max_w(k.text_size(360.0)))
+        .child(text(name).key("session-title").font(font).color(agenthail_ui::theme::ink()).truncate().shrink().min_w(floor).max_w(k.text_size(360.0)))
         .children(super::ready::led_by(s, &x.id).map(|_| look::lead_pill(k)))
         .child(row().key("session-status").help(label_value).children(mark.map(|m| crate::marks::glyph(m, k))))
-        .child(row().grow(1.0).w(1.0).min_w(0.0).gap(space::S4).items_center().child(text(place.join(" · ")).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink3()).truncate().shrink().min_w(0.0)).children(dirty));
+        .child(
+            row()
+                .key("session-place")
+                .grow(1.0)
+                .w(1.0)
+                .min_w(0.0)
+                .h(k.text(agenthail_ui::theme::META).line_px())
+                .flex_wrap()
+                .clip_soft(0.0)
+                .a11y_clip()
+                .child(el().w(0.0).h(k.text(agenthail_ui::theme::META).line_px()))
+                .child(text(place.join(" · ")).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink3()))
+                .children(dirty.map(|d| d.ml(space::S4))),
+        );
     row()
         .key("session-header")
         .w_full()
@@ -116,8 +131,9 @@ pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
         .w_full()
         .max_w(look::COLUMN)
         .radius(radius::CARD)
-        .fill(agenthail_ui::theme::raised())
-        .border(if s.attach.dropping { 1.5 } else { 1.0 }, if s.attach.dropping { agenthail_ui::theme::focus() } else { agenthail_ui::theme::line() })
+        .backdrop_blur(agenthail_ui::theme::paint().blur)
+        .fill(agenthail_ui::theme::glass())
+        .border(if s.attach.dropping { 1.5 } else { 1.0 }, if s.attach.dropping { agenthail_ui::theme::accent() } else { agenthail_ui::theme::glass_edge().unwrap_or_else(agenthail_ui::theme::line) })
         .child(
             col()
                 .key("composer-stack")
@@ -218,11 +234,11 @@ pub(crate) fn changes_panel(s: &App, id: &str, k: &Kit) -> El {
             .gap(space::S8)
             .padding(space::S24)
             .child(icon(&icons::BRANCH, k.text_size(22.0)).color(ink3()))
-            .child(text("No file edits in this conversation yet").font(k.text(BODY_STRONG)).color(ink2()))
+            .child(text("No file edits in this chat yet").font(k.text(BODY_STRONG)).color(ink2()))
             .child(text("Edits the agent makes show here as diffs, newest first.").font(k.text(META)).color(ink3()).wrap().max_w(260.0))
             .children(note.map(|n| text(n).font(k.text(META)).color(you()).wrap().max_w(260.0).key("changes-checkout-note")));
     }
-    let look = rune_kit::diff::DiffLook::from_kit(k).border(rune::Color::TRANSPARENT).header(k.c.bg_base).hover(agenthail_ui::theme::hover());
+    let look = rune_kit::diff::DiffLook::from_kit(k).border(rune::Color::TRANSPARENT).header(agenthail_ui::theme::ground()).hover(agenthail_ui::theme::hover());
     let diff = rune_kit::diff::DiffView::new(|s: &App| &s.diff, |s: &mut App| &mut s.diff).key("diff").look(look).file_header({
         let k = k.clone();
         move |s: &App, f, collapsed| file_row(s, f, collapsed, &k)
@@ -254,11 +270,11 @@ fn file_row(s: &App, f: usize, collapsed: bool, k: &Kit) -> El {
         .child(el().grow(1.0).a11y_hidden())
         .children(count(adds, "+", agenthail_ui::theme::pass()))
         .children(count(dels, "−", agenthail_ui::theme::fail()));
-    row_band(row, k)
+    row_band(row)
 }
 
-fn row_band(row: El, k: &Kit) -> El {
-    rune::row().w_full().h_full().items_center().fill(k.c.bg_base).child(row)
+fn row_band(row: El) -> El {
+    rune::row().w_full().h_full().items_center().fill(agenthail_ui::theme::ground()).child(row)
 }
 
 const CARD_MOST: f32 = 400.0;
@@ -361,7 +377,7 @@ pub(crate) fn session_screen(s: &App, k: &Kit) -> El {
             None => gone,
         };
     };
-    let center = col().grow(1.0).h_full().min_w(0.0).fill(agenthail_ui::theme::ground()).children((!agenthail_ui::form::one_page()).then(|| header(s, x, k))).children(lead_strip(s, x, k).map(|strip| col().w_full().items_center().child(strip))).children(crate::over::lead::part(s, &id, k)).children(refused).children(waiting_part(s, x, k));
+    let center = col().grow(1.0).h_full().min_w(0.0).children((!agenthail_ui::form::one_page()).then(|| header(s, x, k))).children(lead_strip(s, x, k).map(|strip| col().w_full().items_center().child(strip))).children(crate::over::lead::part(s, &id, k)).children(refused).children(waiting_part(s, x, k));
     let bottom = match feed::notice::read_only(x) {
         Some(why) => read_only(s, x, why, k),
         None => composer(s, x, k),
@@ -409,8 +425,9 @@ pub(crate) fn read_only(s: &App, x: &Session, why: String, k: &Kit) -> El {
         .w_full()
         .max_w(look::COLUMN)
         .radius(radius::CARD)
-        .fill(agenthail_ui::theme::raised())
-        .border(1.0, agenthail_ui::theme::line())
+        .backdrop_blur(agenthail_ui::theme::paint().blur)
+        .fill(agenthail_ui::theme::glass())
+        .border(1.0, agenthail_ui::theme::glass_edge().unwrap_or_else(agenthail_ui::theme::line))
         .children(crate::ui::background::dock(s, x, k))
         .child(closed_note(why, k));
     dock(s, x, notice, k)

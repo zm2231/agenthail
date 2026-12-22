@@ -97,13 +97,14 @@ pub fn offline(s: &App, k: &Kit) -> Option<El> {
 }
 
 fn meters_el(meters: &[Meter], k: &Kit) -> El {
-    let mut r = row().key("usage-meters").h_full().shrink().min_w(0.0).clip_soft(12.0).gap(k.text_size(space::S12)).px(space::S4).radius(theme::radius::CONTROL).items_center().hover(theme::hover()).label("Usage by account").on_press(crate::ui::accounts::open);
+    let h = k.text_size(HEIGHT);
+    let mut r = row().key("usage-meters").h(h).shrink().min_w(0.0).flex_wrap().clip_soft(0.0).a11y_clip().gap(k.text_size(space::S12)).px(space::S4).radius(theme::radius::CONTROL).hover(theme::hover()).label("Usage by account").on_press(crate::ui::accounts::open);
     for m in meters {
         let color = tier_color(m.tier);
         let bar = row().w(BAR_W).h(BAR_H).radius(BAR_H / 2.0).fill(theme::line()).child(el().w(f32::from_bits(m.fill)).h(BAR_H).radius(BAR_H / 2.0).fill(color));
-        let mut one = row().gap(k.text_size(space::S4)).items_center().shrink().min_w(0.0).help(m.until.clone()).child(words(format!("{} {}", m.who, m.pct), k)).child(bar);
+        let mut one = row().key(format!("meter-{}", m.who)).h(h).gap(k.text_size(space::S4)).items_center().help(m.until.clone()).child(words(format!("{} {}", m.who, m.pct), k)).child(bar);
         if !m.until.is_empty() {
-            one = one.child(words(m.until.clone(), k).key("until").truncate().shrink().min_w(0.0));
+            one = one.child(words(m.until.clone(), k).key("until"));
         }
         if m.tier > 0 {
             one = one.label(format!("{} {}, nearly used up", m.who, m.pct));

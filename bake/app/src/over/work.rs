@@ -101,7 +101,7 @@ fn standing(s: &App, w: &crate::over::Work) -> (String, bool) {
 fn not_found(s: &App, cx: &mut Cx<App>, key: &WorkKey, main_kit: &Kit) -> El {
     let k = cx.kit();
     let note = col().key("work-note").w_full().padding(space::S24).children(crate::over::worksearch::note(s, key).map(|n| text(n).font(k.text(BODY)).color(weak(&k)).wrap()));
-    let page = Page { title: crate::over::nav::arrows(s, &k), actions: Some(ui::needs_button(s, &k)), body: note, detail: None };
+    let page = Page { title: crate::over::nav::arrows(s, &k), actions: ui::needs_button(s, &k), body: note, detail: None };
     ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, None, None, &k)), page, main_kit)
 }
 
@@ -131,7 +131,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
         .gap(space::S8)
         .child(text(plain(&w.text)).font(k.text(PAGE)).color(theme::ink()).wrap())
         .child(text(meta_line(s, w)).font(k.text(META)).color(theme::ink2()).wrap())
-        .child(row().w_full().pt(space::S8).child(ui::stepper(w, s.ov.d.whose_move(w) == "You", &k)))
+        .child(row().w_full().pt(space::S8).child(ui::stepper(w, &ui::Step::of(s, w), &k)))
         .children((!reviewing).then(|| standing(s, w)).map(|(n, yours)| text(n).font(k.text(META)).color(if yours { theme::you() } else { theme::ink2() }).wrap()))
         .children(notes.into_iter().map(|n| text(n).font(k.text(META)).color(theme::you()).wrap()));
 

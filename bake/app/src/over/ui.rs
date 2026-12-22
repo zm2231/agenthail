@@ -181,9 +181,34 @@ pub fn needs_color(_k: &Kit) -> Color {
     agenthail_ui::theme::you()
 }
 
-pub fn stepper(w: &feed::derive::Work, yours: bool, k: &Kit) -> El {
+pub struct Step {
+    pub yours: bool,
+    pub working: bool,
+    pub shipped: bool,
+}
+
+impl Step {
+    pub fn of(s: &crate::App, w: &feed::derive::Work) -> Step {
+        let working = w.assignee.as_deref().and_then(|a| s.ov.d.session(a)).is_some_and(|x| feed::derive::sessions::live(x, &s.ov.needs));
+        Step { yours: s.ov.d.whose_move(w) == "You", working, shipped: w.state == "done" }
+    }
+
+    pub fn color(&self) -> Color {
+        if self.yours {
+            agenthail_ui::theme::you()
+        } else if self.working {
+            agenthail_ui::theme::working()
+        } else if self.shipped {
+            agenthail_ui::theme::pass()
+        } else {
+            agenthail_ui::theme::ink()
+        }
+    }
+}
+
+pub fn stepper(w: &feed::derive::Work, step: &Step, k: &Kit) -> El {
     match feed::derive::phase::shown_step(&w.phase, &w.state) {
-        Some(phase) => steps(phase, yours, &w.steps, k),
+        Some(phase) => steps(phase, step, &w.steps, k),
         None => step_word(w, k),
     }
 }
@@ -192,13 +217,13 @@ pub fn step_word(w: &feed::derive::Work, k: &Kit) -> El {
     text(feed::derive::phase::step_word(&w.phase, &w.state, &w.steps)).font(k.text(META)).color(weak(k))
 }
 
-fn steps(phase: usize, yours: bool, names: &feed::derive::phase::Steps, k: &Kit) -> El {
+fn steps(phase: usize, step: &Step, names: &feed::derive::phase::Steps, k: &Kit) -> El {
     let mut r = row().w_full().items_start();
     let dot_size = k.text_size(16.0);
     for (i, name) in names.names().enumerate() {
         let done = i < phase;
         let current = i == phase;
-        let now = if yours { agenthail_ui::theme::you() } else { agenthail_ui::theme::ink() };
+        let now = step.color();
         let dot = if done {
             row().size(dot_size, dot_size).radius(dot_size / 2.0).center().fill(agenthail_ui::theme::selected()).child(icon(&icons::CHECK_SMALL, k.text_size(12.0)).color(agenthail_ui::theme::ink2()))
         } else if current {
@@ -214,7 +239,7 @@ fn steps(phase: usize, yours: bool, names: &feed::derive::phase::Steps, k: &Kit)
             .items_center()
             .gap(8.0)
             .child(row().w_full().items_center().child(line_l).child(dot).child(line_r))
-            .child(text(name.to_string()).font(k.text(if current { BODY_STRONG } else { META })).color(if current { if yours { agenthail_ui::theme::you() } else { agenthail_ui::theme::ink() } } else if done { agenthail_ui::theme::ink2() } else { agenthail_ui::theme::ink3() }));
+            .child(text(name.to_string()).font(k.text(if current { BODY_STRONG } else { META })).color(if current { agenthail_ui::theme::ink() } else if done { agenthail_ui::theme::ink2() } else { agenthail_ui::theme::ink3() }));
         r = r.child(step);
     }
     r
@@ -281,12 +306,16 @@ pub fn session_notice(message: &str, session: String, k: &Kit) -> El {
     col().absolute(0.0, 0.0).w_full().h_full().items_end().justify_end().padding(24.0).child(toast)
 }
 
-pub fn needs_button(s: &App, k: &Kit) -> El {
+pub fn needs_button(s: &App, k: &Kit) -> Option<El> {
     let n = s.ov.needs_count();
     if form::one_page() {
-        return n.filter(|n| *n > 0).map_or_else(el, |n| needs_labelled(n.to_string(), true, k).label(format!("{n} need you")));
+        return n.filter(|n| *n > 0).map(|n| needs_labelled(n.to_string(), true, k).label(feed::derive::text::needs_you(n)));
     }
-    needs_labelled(n.map_or_else(|| "Needs you".into(), |n| format!("{n} need you")), n.is_some(), k)
+    match n {
+        Some(0) => None,
+        Some(n) => Some(needs_labelled(feed::derive::text::needs_you(n), true, k)),
+        None => Some(needs_labelled("Needs you".into(), false, k)),
+    }
 }
 
 fn needs_labelled(label: String, counted: bool, k: &Kit) -> El {
@@ -345,7 +374,7 @@ pub fn split(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, main_ki
         .pane_motion(motion)
         .reduced_motion(cx.is_reduced_motion())
         .build(&k);
-    crate::shell::panes::window_measured(col().w_full().h_full().child(col().w_full().grow(1.0).min_h(0.0).child(split)).children((form::shape().keyboard == 0.0).then(|| crate::shell::status::bar(s, &k, main_kit))), has_side, has_rail)
+    crate::shell::panes::window_measured(col().w_full().h_full().child(col().w_full().grow(1.0).min_h(0.0).child(split)).children((form::shape().keyboard == 0.0).then(|| crate::shell::status::bar(s, &k, main_kit))), has_side, has_rail, (s.ov.sidebar.is_open(), s.ov.inspector.is_open()))
 }
 
 pub fn crumb(parts: &[(&str, bool)], k: &Kit) -> El {

@@ -22,7 +22,7 @@ fn surfaces(p: &Paint) -> [Color; 4] {
 }
 
 fn inks(p: &Paint) -> [Color; 10] {
-    [p.ink, p.ink2, p.ink3, p.you, p.fail, p.pass, p.focus, p.line, p.hover, p.selected]
+    [p.ink, p.ink2, p.ink3, p.you, p.fail, p.pass, p.accent, p.line, p.hover, p.selected]
 }
 
 #[test]

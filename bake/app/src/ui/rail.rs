@@ -10,14 +10,14 @@ pub(crate) fn rail_section(title: &str, body: El, k: &Kit) -> El {
 
 pub(crate) fn rail_section_with(title: &str, trailing: Vec<El>, body: El, k: &Kit) -> El {
     let head = row().w_full().min_h(k.text_size(20.0)).gap(space::S8).items_center().child(text(title.to_string()).font(k.text(agenthail_ui::theme::TITLE)).color(agenthail_ui::theme::ink())).child(spacer()).children(trailing);
-    col().w_full().gap(space::S12).pt(space::S24).child(head).child(col().w_full().child(body))
+    col().key(format!("section-{title}")).w_full().gap(space::S12).pt(space::S24).child(head).child(col().w_full().child(body))
 }
 
-pub(crate) fn phase_stepper(phase: &str, state: &str, steps: &feed::derive::phase::Steps, yours: bool, k: &Kit) -> El {
+pub(crate) fn phase_stepper(phase: &str, state: &str, steps: &feed::derive::phase::Steps, step: &crate::over::ui::Step, k: &Kit) -> El {
     let Some(current) = feed::derive::phase::shown_step(phase, state) else {
         return row().w_full().child(text(feed::derive::phase::step_word(phase, state, steps)).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink2()));
     };
-    let now = if yours { agenthail_ui::theme::you() } else { agenthail_ui::theme::ink() };
+    let now = step.color();
     let mut nodes = row().w_full().items_center();
     for i in 0..PHASES.len() {
         let size = if i == current { 10.0 } else { 6.0 };
@@ -32,7 +32,7 @@ pub(crate) fn phase_stepper(phase: &str, state: &str, steps: &feed::derive::phas
         }
     }
     let names = row().w_full().children(steps.names().enumerate().map(|(i, name)| {
-        let t = text(name.to_string()).font(k.text(agenthail_ui::theme::CAPTION)).color(if i == current { now } else { agenthail_ui::theme::ink3() });
+        let t = text(name.to_string()).font(k.text(agenthail_ui::theme::CAPTION)).color(if i == current { agenthail_ui::theme::ink() } else { agenthail_ui::theme::ink3() });
         let cell = col().grow(1.0);
         match i {
             0 => cell.items_start().child(t),
@@ -73,7 +73,7 @@ fn on_this_work(s: &App, x: &Session, work: &feed::catalog::HeldWork, yours: boo
     }
     let open = key.clone();
     meta = meta.child(spacer()).child(link_text("open-work-page".into(), "Open work page".into(), k).on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::Work { key: open.clone() })));
-    let mut body = col().w_full().gap(space::S12).child(text(work.text.clone()).font(k.text(agenthail_ui::theme::BODY_STRONG)).color(agenthail_ui::theme::ink()).wrap_anywhere().max_lines(3)).child(phase_stepper(phase, &state, &steps, yours, k)).child(meta);
+    let mut body = col().w_full().gap(space::S12).child(text(work.text.clone()).font(k.text(agenthail_ui::theme::BODY_STRONG)).color(agenthail_ui::theme::ink()).wrap_anywhere().max_lines(3)).child(phase_stepper(phase, &state, &steps, &crate::over::ui::Step { yours, working: x.state(s.ov.d.shown) == State::Working, shipped: state == "done" }, k)).child(meta);
     if let Some(i) = item.filter(|i| !i.acceptance.is_empty()) {
         body = body.child(note("Expected", i.acceptance.clone(), k));
     }
@@ -87,12 +87,11 @@ fn on_this_work(s: &App, x: &Session, work: &feed::catalog::HeldWork, yours: boo
             let item = w.key();
             row()
                 .key(format!("held-{}-{}", w.project_key, w.item_id))
-                .w_full()
                 .gap(space::S8)
                 .items_center()
                 .px(space::S8)
                 .py(space::S4)
-                .ml(-space::S8)
+                .mx(-space::S8)
                 .radius(radius::CONTROL)
                 .hover(agenthail_ui::theme::hover())
                 .on_press(move |s: &mut App| pick_work(s, &item))
@@ -137,19 +136,18 @@ fn changes(s: &App, x: &Session, k: &Kit) -> Option<El> {
             let name = f.path.rsplit('/').next().unwrap_or(&f.path).to_string();
             row()
                 .key(format!("file-{}", f.path))
-                .w_full()
                 .gap(space::S8)
                 .items_center()
                 .px(space::S8)
                 .py(space::S4)
-                .ml(-space::S8)
+                .mx(-space::S8)
                 .radius(radius::CONTROL)
                 .hover(agenthail_ui::theme::hover())
                 .on_press(show_changes)
                 .child(col().grow(1.0).min_w(0.0).child(text(name).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink()).truncate()).child(text(f.path.clone()).font(k.text(agenthail_ui::theme::CAPTION)).color(agenthail_ui::theme::ink3()).truncate()))
+                .children((f.edits > 1).then(|| text(format!("×{}", f.edits)).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink3())))
                 .child(count(format!("+{}", f.added)))
                 .child(count(format!("−{}", f.removed)))
-                .children((f.edits > 1).then(|| text(format!("×{}", f.edits)).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink3())))
         }))
         .children((files.len() > 8).then(|| text(format!("and {} more", files.len() - 8)).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink3()).pt(space::S4)));
     Some(rail_section("Changes", list, k))
@@ -198,7 +196,7 @@ pub(crate) fn rail(s: &App, x: &Session, k: &Kit) -> El {
     parts.extend(changes(s, x, k));
     if let Some(plan) = &x.plan {
         let total = plan.total.max(1) as f32;
-        let bar = row().w_full().h(3.0).radius(2.0).fill(agenthail_ui::theme::line()).child(el().w(240.0 * plan.done as f32 / total).h(3.0).radius(2.0).fill(agenthail_ui::theme::ink2()).motion(SPRING));
+        let bar = row().w_full().h(3.0).radius(2.0).fill(agenthail_ui::theme::line()).child(el().w(240.0 * plan.done as f32 / total).h(3.0).radius(2.0).fill(if x.state(s.ov.d.shown) == State::Working { agenthail_ui::theme::working() } else { agenthail_ui::theme::ink2() }).motion(SPRING));
         parts.push(rail_section("Progress", col().w_full().gap(space::S8).child(text(format!("{} of {} tasks done", plan.done, plan.total)).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink())).child(bar), k));
     }
     if !x.prs.is_empty() {

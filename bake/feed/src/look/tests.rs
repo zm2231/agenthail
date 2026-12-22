@@ -221,7 +221,8 @@ fn only_colours_the_person_picked_replace_the_apps_own() {
     assert_eq!(look.role("working", true), hex("#7aa7ff"), "a picked colour is used");
     assert_eq!(look.role("body", true), None, "a default is not");
     assert_eq!(look.role("done", true), None, "a role missing from ui.conf is not");
-    assert_eq!(look.role("link", true), None, "the system accent colours nothing");
+    assert_eq!(look.role("link", true), None, "the system accent has no fixed colour");
+    assert_eq!(look.accent_roles, vec!["link".to_string()], "roles set to the system accent follow it");
     let chosen: View = serde_json::from_str(r##"{"colors":{"accent":{"dark":"#ff8800","light":"#aa5500"},"link":{"dark":"#ff8800","light":"#aa5500"}},"chosen":{"color.link":"accent","theme.accent":"#ff8800/#aa5500"}}"##).unwrap();
     assert_eq!(Look::from_view(&chosen).role("link", true), hex("#ff8800"), "a picked accent colours the roles set to it");
 }

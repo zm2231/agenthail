@@ -227,6 +227,11 @@ impl World {
         if busy(s) || stopped || worker || in_progress || s.queue_count > 0 { Group::Holding } else { Group::Waiting }
     }
 
+    fn said_by(&self, s: &Session) -> String {
+        let label = preview(&s.display.label);
+        headline(s).map(|h| preview(&h.0)).filter(|h| !h.is_empty()).or_else(|| Some(label).filter(|l| !l.is_empty())).unwrap_or_else(|| self.title(s))
+    }
+
     fn holds(&self, lead: &str) -> bool {
         self.session(lead).is_some_and(|l| live(l) && !waiting_person(l) && !asks_answer(l))
     }
@@ -276,7 +281,7 @@ impl World {
         };
         let questions = if kind == NeedKind::Question { d.requests.iter().map(|r| r.questions.as_ref().map_or(1, |q| q.len().max(1))).sum::<usize>().max(1) } else { 0 };
         let group = if matches!(d.group.as_str(), "stopped" | "holding") { Group::Holding } else { Group::Waiting };
-        let title = Some(d.reason_text()).filter(|r| !preview(r).is_empty()).or_else(|| x.and_then(headline).map(|h| preview(&h.0))).unwrap_or_default();
+        let title = Some(d.reason_text()).filter(|r| !preview(r).is_empty()).or_else(|| x.map(|x| self.said_by(x))).or_else(|| self.shown_who(d)).unwrap_or_else(|| "A chat".into());
         let (title, full) = shortened(title);
         Need {
             kind,
@@ -308,7 +313,7 @@ impl World {
                 continue;
             }
             let Some((kind, title, at)) = self.waits_on_you(s) else { continue };
-            let title = if preview(&title).is_empty() { headline(s).map(|h| preview(&h.0)).unwrap_or_default() } else { title };
+            let title = if preview(&title).is_empty() { self.said_by(s) } else { title };
             let questions = usize::from(kind == NeedKind::Question);
             let (title, full) = shortened(title);
             out.push(Need { kind, group: self.group(s), project: s.project_name(), project_key: s.project_key(), title: plain(&title), who: self.title(s), at, target: Target::Session(s.id.clone()), host: host_of(s), label: None, questions, full });
@@ -343,7 +348,7 @@ impl World {
             group: Group::Waiting,
             project: self.project(project).map(|p| p.name.clone()).or_else(|| Some(d.project_name.clone()).filter(|n| !n.is_empty())).unwrap_or_default(),
             project_key: project.to_string(),
-            title: plain(w.map_or(d.work_title.as_str(), |w| w.text.as_str())),
+            title: Some(plain(w.map_or(d.work_title.as_str(), |w| w.text.as_str()))).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| format!("Work item {}", short_id(&key.id))),
             who: named.0.unwrap_or_else(|| if d.session_id.is_empty() && w.is_none_or(|w| self.worker(w) == "Someone") { "Someone".into() } else { "A chat".into() }),
             at: Some(d.since.clone()).filter(|t| !t.is_empty()).or_else(|| w.map(Work::submitted_at)).unwrap_or_default(),
             host: named.1,
@@ -361,13 +366,13 @@ impl World {
         let questions = asks.iter().map(|r| r.questions.as_ref().map_or(1, |q| q.len().max(1))).sum();
         let asked = first.questions.as_ref().and_then(|q| q.first()).map(|q| q.question.as_str());
         let said = [first.title.as_deref(), asked, first.description.as_deref(), first.reason.as_deref(), x.attention.as_ref().map(|a| a.reason.as_str())].into_iter().flatten().find(|t| !preview(t).is_empty()).map(String::from);
-        let (title, full) = shortened(said.or_else(|| headline(x).map(|h| preview(&h.0))).unwrap_or_default());
+        let (title, full) = shortened(said.unwrap_or_else(|| self.said_by(x)));
         Some(Need { kind: NeedKind::Question, group: self.group(x), project: x.project_name(), project_key: x.project_key(), title: plain(&title), who: self.title(x), at: since(x), target: Target::Session(x.id.clone()), host: host_of(x), label: None, questions, full })
     }
 
     pub fn ask_need(&self, a: &Ask) -> Option<Need> {
         let x = self.session(&a.session).filter(|x| !x.archived)?;
-        Some(Need { kind: NeedKind::Question, group: self.group(x), project: x.project_name(), project_key: x.project_key(), title: a.question.clone(), who: self.title(x), at: a.at.clone(), target: Target::Session(a.session.clone()), host: host_of(x), label: None, questions: 1, full: String::new() })
+        Some(Need { kind: NeedKind::Question, group: self.group(x), project: x.project_name(), project_key: x.project_key(), title: Some(a.question.clone()).filter(|q| !q.trim().is_empty()).unwrap_or_else(|| self.said_by(x)), who: self.title(x), at: a.at.clone(), target: Target::Session(a.session.clone()), host: host_of(x), label: None, questions: 1, full: String::new() })
     }
 }
 

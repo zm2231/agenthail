@@ -6,3 +6,4 @@ pub mod status;
 pub mod narrow;
 pub mod panes;
 pub mod rail;
+pub mod onscreen;

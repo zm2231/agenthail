@@ -100,7 +100,7 @@ fn sentence(s: &App, mine: Option<usize>, projects: usize, k: &Kit) -> El {
     let mut said = Vec::new();
     match mine {
         Some(0) => {}
-        Some(n) => said.push(clause(format!("{n} need{} you", if n == 1 { "s" } else { "" }), theme::you(), "home-count-needs", scroll_to(YOUR_MOVE), k)),
+        Some(n) => said.push(clause(feed::derive::text::needs_you(n), theme::you(), "home-count-needs", scroll_to(YOUR_MOVE), k)),
         None => said.push(parts::words("Looking for what needs you", META, theme::ink2(), k)),
     }
     let working = clause(
@@ -237,6 +237,14 @@ fn digest_links(project: &str, digest: &[(String, Target)], k: &Kit) -> El {
     line
 }
 
+fn since(what: &str, ago: &str) -> String {
+    match ago {
+        "" => what.to_string(),
+        "now" => format!("{what} now"),
+        ago => format!("{what} {ago} ago"),
+    }
+}
+
 fn status(s: &App, p: &Project) -> Vec<(String, bool)> {
     let mut out = Vec::new();
     let needs = s.ov.needs.iter().filter(|n| n.project_key == p.key).count();
@@ -248,8 +256,8 @@ fn status(s: &App, p: &Project) -> Vec<(String, bool)> {
         out.push((format!("{working} working"), false));
     }
     match s.ov.d.last_shipped(&p.key).filter(|at| s.ov.d.hours(at) < ACTIVE_HOURS) {
-        Some(at) => out.push((format!("shipped {} ago", s.ov.d.ago(&at)), false)),
-        None if out.is_empty() && !p.last_active.is_empty() => out.push((format!("active {} ago", s.ov.d.ago(&p.last_active)), false)),
+        Some(at) => out.push((since("shipped", &s.ov.d.ago(&at)), false)),
+        None if out.is_empty() && !p.last_active.is_empty() => out.push((since("active", &s.ov.d.ago(&p.last_active)), false)),
         None => {}
     }
     out
