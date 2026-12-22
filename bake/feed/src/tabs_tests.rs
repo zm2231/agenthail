@@ -23,11 +23,10 @@ fn titles_follow_the_label() {
 }
 
 #[test]
-fn tabs_follow_the_titlebar_setting_and_fit_the_width() {
+fn tabs_follow_the_titlebar_setting() {
     let values = |v: serde_json::Value| v.as_object().unwrap().clone();
     assert_eq!(setting(&values(serde_json::json!({}))), Setting { on: true, label: "alias".into() });
     assert_eq!(setting(&values(serde_json::json!({"titlebar.tabs": "off", "titlebar.tabs.label": "title"}))), Setting { on: false, label: "title".into() });
-    assert_eq!((capacity(0.0), capacity(380.0), capacity(1440.0)), (1, 2, 8));
 }
 
 #[test]

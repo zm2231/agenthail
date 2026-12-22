@@ -31,8 +31,9 @@ fn opened(dir: &Dir) -> Runtime<App> {
         for id in ["b", "c"] {
             crate::over::nav::send(s, Event::NewTab(Route::session(id)));
         }
-        s.tabs.capacity = Some(3);
         crate::over::nav::send(s, Event::NewTab(Route::NewSession { project: None }));
+        let first = s.nav.ids()[0];
+        crate::ui::tabs::close(s, first);
     });
     rt
 }
@@ -66,7 +67,7 @@ fn a_moved_sessions_tab_and_reopen_note_follow_it_whichever_arrives_first() {
     for (order, steps) in orders {
         let dir = Dir::new("tab-move");
         let mut rt = opened(&dir);
-        assert_eq!(strip(&rt), (vec![Route::session("b"), Route::session("c"), form()], Some(Route::session("a"))), "New Chat made room by closing a");
+        assert_eq!(strip(&rt), (vec![Route::session("b"), Route::session("c"), form()], Some(Route::session("a"))), "the person closed a, and it is offered back");
         for (i, step) in steps.into_iter().enumerate() {
             send(&rt, step);
             rt.frame(DT);

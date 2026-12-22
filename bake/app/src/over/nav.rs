@@ -96,15 +96,11 @@ pub fn send(s: &mut App, ev: Event) {
         Event::OpenBehind(route) => Event::OpenBehind(current(s, route)),
         ev => ev,
     };
-    let opened = matches!(ev, Event::NewTab(_) | Event::OpenBehind(_));
     let facts = facts(s);
     for fx in step(&mut s.nav, &facts, ev) {
         run(s, fx);
     }
     crate::ui::tabs::seen(s);
-    if opened {
-        crate::ui::tabs::opened(s);
-    }
 }
 
 pub fn restored(s: &mut App) {

@@ -85,10 +85,6 @@ pub fn setting(values: &serde_json::Map<String, serde_json::Value>) -> Setting {
     Setting { on: text("titlebar.tabs").is_none_or(|v| v == "sessions"), label: text("titlebar.tabs.label").unwrap_or("alias").to_string() }
 }
 
-pub fn capacity(width: f32) -> usize {
-    (((width - 40.0) / 170.0).floor() as usize).max(1)
-}
-
 #[cfg(test)]
 #[path = "tabs_tests.rs"]
 mod tests;

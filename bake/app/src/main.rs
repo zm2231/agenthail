@@ -1823,6 +1823,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
         }
         Some(_) => {}
     }
+    ui::tabs::reveal(s, tx);
     voice::share(s.built_at, &s.ov.d, &s.ov.needs);
     if s.ov.live.follow_tail(voice::watched()) {
         fetch_tails(s);

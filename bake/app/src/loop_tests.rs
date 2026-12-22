@@ -82,6 +82,8 @@ mod glass_keys;
 mod project_page;
 #[path = "chat_target_tests.rs"]
 mod chat_target;
+#[path = "tab_overflow_tests.rs"]
+mod tab_overflow;
 #[path = "small_screen_tests.rs"]
 mod small_screen;
 #[path = "polish_tests.rs"]

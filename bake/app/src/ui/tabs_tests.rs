@@ -83,34 +83,24 @@ fn stepping_wraps_and_close_others_keeps_the_chosen_one() {
 }
 
 #[test]
-fn a_full_strip_closes_the_least_recently_used_unheld_tab_and_offers_it_back() {
+fn opening_tabs_never_closes_one_and_a_closed_tab_is_offered_back() {
     let mut s = app();
     s.sessions = ["a", "b", "c", "d"].map(row).to_vec().into();
-    s.tabs.capacity = Some(3);
     tabs_of(&mut s, &["a", "b", "c"]);
-    let tab = s.nav.ids()[0];
-    activate(&mut s, tab);
-    s.drafts.set("b", "half a thought");
+    measured(&mut s, 200.0);
     send(&mut s, Event::NewTab(Route::session("d")));
-    assert_eq!(routes(&s), sessions(&["a", "b", "d"]), "c was used longest ago, b holds a draft, a was just used");
+    assert_eq!(routes(&s), sessions(&["a", "b", "c", "d"]), "a strip with no room for four keeps all four");
+    assert!(s.tabs.closed.is_none(), "and offers nothing back");
+    let tab = s.nav.ids()[2];
+    close(&mut s, tab);
     let (route, names, until) = s.tabs.closed.clone().expect("the closed tab is offered back");
     assert_eq!((route, names.as_str()), (Route::session("c"), "@c"));
     assert_eq!(until, s.clock + REOPEN_SECS);
     reopen(&mut s);
     assert_eq!(s.route(), Some(&Route::session("c")), "Reopen brings it back as a tab");
-    assert!(s.tabs.closed.is_none() || s.tabs.closed.as_ref().is_some_and(|(r, _, _)| *r != Route::session("c")));
     s.clock += REOPEN_SECS + 1.0;
     expire(&mut s);
     assert!(s.tabs.closed.is_none(), "the offer lasts six seconds");
-}
-
-#[test]
-fn a_narrower_strip_closes_tabs_to_fit() {
-    let mut s = app();
-    tabs_of(&mut s, &["a", "b", "c", "d"]);
-    assert_eq!(s.nav.tabs().len(), 4, "no tab closes before the strip is measured");
-    measured(&mut s, 400.0);
-    assert_eq!(routes(&s), sessions(&["c", "d"]), "two fit in 400 points");
 }
 
 #[test]
