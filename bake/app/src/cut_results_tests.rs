@@ -189,8 +189,8 @@ fn run_for(rt: &mut Runtime<App>, ms: u64, mut each: impl FnMut(&Runtime<App>)) 
 }
 
 #[test]
-fn an_open_result_that_keeps_growing_never_shrinks_and_reads_about_once_a_second() {
-    if !isolated("cut_results::an_open_result_that_keeps_growing_never_shrinks_and_reads_about_once_a_second") {
+fn an_open_result_that_keeps_growing_never_shrinks_and_reads_at_most_once_a_second() {
+    if !isolated("cut_results::an_open_result_that_keeps_growing_never_shrinks_and_reads_at_most_once_a_second") {
         return;
     }
     let bodies = Arc::new(Mutex::new(Bodies { piece: 256 << 10, ..Default::default() }));
@@ -225,8 +225,7 @@ fn an_open_result_that_keeps_growing_never_shrinks_and_reads_about_once_a_second
     let started = reads(&bodies, "ref/1");
     let gaps: Vec<std::time::Duration> = started.windows(2).map(|w| w[1] - w[0]).collect();
     assert!(started.len() >= 3, "a read when opened, more while it grew, and one after: {gaps:?}");
-    let paced = (0..started.len()).all(|i| (i + 1..started.len()).all(|j| (started[j] - started[i]).as_secs_f64() >= (j - i) as f64 - 0.4));
-    assert!(paced, "reads start at most about once a second: {gaps:?}");
+    assert!(gaps.iter().all(|g| *g >= std::time::Duration::from_secs(1)), "each read starts a second or more after the last one: {gaps:?}");
     assert_eq!(item(&rt, 1).text, last);
     let copy = copied(&rt).unwrap_or_default();
     assert!(copy.len() >= pressed.len() && last.starts_with(&copy), "Copy gives at least all the output there was when pressed: {} of {}", copy.len(), pressed.len());

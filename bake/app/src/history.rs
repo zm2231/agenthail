@@ -188,6 +188,7 @@ pub fn fell_behind(pane: &crate::transcript::Pane) -> Vec<String> {
 pub fn take_body(s: &mut App, tx: &mut Tx, id: String, generation: u64, item: String, version: u64, result: Result<String, feed::body::Miss>) {
     let mut counter = s.counter;
     let Some(pane) = s.panes.get_mut(&id).filter(|p| p.generation == generation) else { return };
+    pane.read_at.insert(item.clone(), std::time::Instant::now());
     let (waiting, ready) = match pane.expanding.remove(&item) {
         Some(Loading::Pending(waiting, ready)) => (waiting, ready),
         _ => (Vec::new(), Vec::new()),
