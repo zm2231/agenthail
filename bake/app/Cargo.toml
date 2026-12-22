@@ -28,6 +28,10 @@ objc2 = "0.6"
 block2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSUserDefaults", "NSData", "NSString", "NSBundle", "NSGeometry"] }
 
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString"] }
+
 [dev-dependencies]
 agenthail-ui = { path = "../ui", features = ["probe"] }
 

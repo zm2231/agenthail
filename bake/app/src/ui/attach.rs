@@ -129,9 +129,7 @@ fn keep(id: &str, name: &str, data: &[u8]) -> Result<PathBuf, String> {
     let next = folder.join(format!(".{}.part", attach::safe_name(name, "file")));
     std::fs::write(&next, data).map_err(|e| e.to_string())?;
     std::fs::rename(&next, &target).map_err(|e| e.to_string())?;
-    let stamp = format!("0081;{:08x};Agenthail;", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or_default());
-    let marked = std::process::Command::new("/usr/bin/xattr").args(["-w", "com.apple.quarantine", &stamp]).arg(&target).status().is_ok_and(|s| s.success());
-    if !marked {
+    if !crate::device::mark_downloaded(&target) {
         let _ = std::fs::remove_dir_all(&folder);
         return Err("The file couldn't be marked as downloaded, so it wasn't kept.".into());
     }

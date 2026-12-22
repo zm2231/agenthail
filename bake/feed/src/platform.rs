@@ -35,6 +35,17 @@ pub trait SignInReturn: Send {
     fn wait(&self, state: &str, wait: Duration, cancel: &AtomicBool) -> Result<String, String>;
 }
 
+pub fn read_file(path: &Path, most: u64) -> Result<Vec<u8>, Picked> {
+    let meta = std::fs::metadata(path).map_err(|_| Picked::Unreadable)?;
+    if meta.is_dir() {
+        return Err(Picked::Folder);
+    }
+    if meta.len() > most {
+        return Err(Picked::TooLarge);
+    }
+    std::fs::read(path).map_err(|_| Picked::Unreadable)
+}
+
 static INSTALLED: OnceLock<Box<dyn Platform>> = OnceLock::new();
 
 pub fn install(platform: Box<dyn Platform>) -> Result<(), Box<dyn Platform>> {

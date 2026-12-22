@@ -1,0 +1,100 @@
+use std::cell::OnceCell;
+use std::path::{Path, PathBuf};
+
+use feed::connect::Problem;
+use feed::platform::{Convert, Picked, Platform, SignInReturn};
+use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
+use objc2::{class, msg_send};
+use objc2_foundation::NSString;
+use rune::{AppHandle, AppSpec};
+
+use agenthail_ui::wake;
+
+use crate::{AMBIENT_FPS, App, init, link, on_focus, on_key, on_quit, poll, ui};
+
+thread_local! {
+    static HANDLE: OnceCell<AppHandle<App>> = const { OnceCell::new() };
+}
+
+pub fn run() {
+    let _ = feed::platform::install(Box::new(Phone { name: device_name() }));
+    let app = rune::App::new(AppSpec::<App> {
+        poll: Some(poll),
+        on_key: Some(on_key),
+        setup: Some(ui::attach::setup),
+        fonts: rune_theme_opencode::FONTS,
+        families: rune_theme_opencode::FAMILIES,
+        ..AppSpec::new("Agenthail", (390.0, 844.0), init, ui::view)
+    })
+    .turn_scope_with_key(ui::window::on_enter, ui::window::on_leave)
+    .srgb_blend(true)
+    .ambient_fps(AMBIENT_FPS)
+    .on_quit(on_quit)
+    .on_focus(on_focus)
+    .on_open_url(link::on_open_url);
+    wake::connect(&wake::MAIN, app.handle());
+    HANDLE.with(|h| {
+        let _ = h.set(app.handle());
+    });
+    app.run();
+}
+
+pub fn open_url(url: &str) {
+    let url = url.to_string();
+    HANDLE.with(|h| {
+        let Some(handle) = h.get() else { return };
+        handle.update(move |s: &mut App, tx| {
+            if tx.open_url(&url).is_err() {
+                crate::over::say_here(s, "That link couldn't be opened.".into());
+            }
+        });
+    });
+}
+
+// Files opened from the app's own container never pass through Gatekeeper.
+pub fn mark_downloaded(_: &Path) -> bool {
+    true
+}
+
+fn device_name() -> String {
+    let device: Option<Retained<AnyObject>> = unsafe { msg_send![class!(UIDevice), currentDevice] };
+    let name: Option<Retained<NSString>> = device.and_then(|d| unsafe { msg_send![&*d, name] });
+    name.map(|n| n.to_string()).unwrap_or_default()
+}
+
+struct Phone {
+    name: String,
+}
+
+const ON_COMPUTER: &str = "Do this on the computer Agenthail runs on.";
+
+impl Platform for Phone {
+    fn read_picked(&self, path: &Path, most: u64) -> Result<Vec<u8>, Picked> {
+        feed::platform::read_file(path, most)
+    }
+
+    fn convert_image(&self, _: &Path, _: Convert) -> Result<Vec<u8>, String> {
+        Err("This picture's format can't be read on the phone yet.".into())
+    }
+
+    fn device_class(&self) -> &'static str {
+        "phone"
+    }
+
+    fn device_name(&self) -> String {
+        self.name.clone()
+    }
+
+    fn local_socket(&self) -> Option<PathBuf> {
+        None
+    }
+
+    fn restart_daemon(&self) -> Result<(), Problem> {
+        Err(Problem::StartFailed(ON_COMPUTER.into()))
+    }
+
+    fn sign_in_return(&self) -> Result<Box<dyn SignInReturn>, String> {
+        Err(ON_COMPUTER.into())
+    }
+}

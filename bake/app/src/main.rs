@@ -1,4 +1,5 @@
 mod history;
+mod device;
 #[cfg(target_os = "macos")]
 mod hold;
 mod hotkey;
@@ -37,7 +38,7 @@ use feed::derive::{Recorded, WorkKey};
 use feed::derive::live::{Fetched, Ledger, Overview};
 use feed::derive::tails::{self, Tail};
 use feed::source::Message;
-use rune::{AppSpec, KeyEvent, TextEdit, Tx, WindowOptions};
+use rune::{KeyEvent, TextEdit, Tx};
 use time::OffsetDateTime;
 
 use agenthail_ui::wake;
@@ -715,7 +716,7 @@ pub fn open_link(url: &str) {
         #[cfg(test)]
         OPENED_LINKS.with(|o| o.borrow_mut().push(url.to_string()));
         #[cfg(not(test))]
-        let _ = std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" }).arg(url).spawn();
+        device::open_url(url);
     }
 }
 
@@ -1939,55 +1940,5 @@ fn on_quit(s: &mut App, _: &mut Tx) {
 pub const AMBIENT_FPS: f32 = 30.0;
 
 fn main() {
-    // An installer reopens the app with MAC_APP_QUIET set, to come back behind the app in front.
-    let quiet = std::env::var_os("MAC_APP_QUIET").is_some();
-    #[cfg(target_os = "macos")]
-    rune_mac::launch();
-    if let Some(code) = notify::helper() {
-        std::process::exit(code);
-    }
-    if args().iter().any(|a| a == "--voice") {
-        voice::run_alone(quiet);
-        return;
-    }
-    if args().iter().any(|a| a == "--link-scheme") {
-        println!("{}", link::SCHEME);
-        return;
-    }
-    rune::url_schemes([link::SCHEME]);
-    if !rune::single_instance(link::INSTANCE) || !instance::only_copy(link::LOCK, quiet) {
-        return;
-    }
-    notify::listen();
-    #[cfg(target_os = "macos")]
-    wheel::install();
-    let main = rune::App::new(AppSpec::<App> {
-        poll: Some(poll),
-        on_key: Some(on_key),
-        setup: Some(ui::attach::setup),
-        fonts: rune_theme_opencode::FONTS,
-        families: rune_theme_opencode::FAMILIES,
-        min_size: Some((1100.0, 700.0)),
-        ..AppSpec::new("Agenthail", (1440.0, 900.0), init, ui::view)
-    });
-    let mut app = main
-        .turn_scope_with_key(ui::window::on_enter, ui::window::on_leave)
-        .chrome(ui::window::CHROME)
-        .window_options(WindowOptions::default().transparent(true).resizable(true).visible(true))
-        .srgb_blend(true)
-        .ambient_fps(AMBIENT_FPS)
-        .on_quit(on_quit)
-        .on_focus(on_focus)
-        .on_open_url(link::on_open_url);
-    wake::connect(&wake::MAIN, app.handle());
-    hotkey::keep(app.handle());
-    app.handle().update(|_, _| hotkey::sync());
-    let mut prefs = settings::spec();
-    prefs.options = WindowOptions::default().visible(false).resizable(true);
-    let (handle, window) = app.window(prefs);
-    settings::keep(handle, window);
-    if quiet {
-        app = app.open_inactive();
-    }
-    menubar::install(menubar::with_menus(app)).run();
+    device::run();
 }
