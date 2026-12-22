@@ -99,3 +99,31 @@ fn the_overview_draws_only_lanes_with_items() {
     }
     assert!(rt.presented("lane-3").is_some(), "Shipped has three items");
 }
+
+#[test]
+fn with_nothing_changed_catch_me_up_shows_once_in_the_header() {
+    if !isolated("written_catchup::with_nothing_changed_catch_me_up_shows_once_in_the_header") {
+        return;
+    }
+    let dir = Dir::new("catchup-quiet-once");
+    let mut raw: Recorded = serde_json::from_value(json!({
+        "updatedAt": "2026-11-27T10:00:00Z",
+        "hostEpoch": EPOCH,
+        "catalogSeq": 1,
+        "projects": [{"id": "p1", "displayName": "Alpha", "lastActive": "2026-11-27T10:00:00Z", "coordinators": [{"name": "lead", "sessionId": "a", "surface": "claude"}]}],
+    }))
+    .unwrap();
+    raw.sessions = people();
+    let mut app = crate::empty(Overview::recorded(raw), false);
+    app.sessions = app.ov.d.sessions.clone();
+    app.now = app.ov.d.now;
+    app.fixtures = Some(Fixtures { dir: dir.path(), streams: HashMap::new(), speed: 1.0 });
+    app.status = "fixtures".into();
+    let mut rt = runtime(app, SIZE);
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::project("p1")));
+    settle(&mut rt);
+    assert!(rt.find("catchup-quiet").is_some(), "the Overview says nothing changed");
+    let offers: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting && e.text.as_deref() == Some("Catch me up")).map(|e| e.path).collect();
+    assert_eq!(offers.len(), 1, "Catch me up shows once: {offers:?}");
+    assert!(offers[0].contains("overview-catch-me-up"), "in the header: {offers:?}");
+}

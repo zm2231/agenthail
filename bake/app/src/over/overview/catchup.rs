@@ -183,12 +183,7 @@ fn quiet(s: &App, p: &Project, k: &Kit) -> El {
         Some(a) => format!("Nothing changed since you looked {a} ago."),
         None => "Nothing changed in the last 12 hours.".to_string(),
     };
-    let mut r = row().key("catchup-quiet").w_full().gap(space::S8).items_center().child(parts::words(said, BODY, theme::ink2(), k));
-    if p.lead.is_some() {
-        let key = p.key.clone();
-        r = r.child(parts::text_button("Catch me up", "catchup-quiet-ask".into(), k).on_press(move |s: &mut App| ask(s, &key)));
-    }
-    r
+    row().key("catchup-quiet").w_full().gap(space::S8).items_center().child(parts::words(said, BODY, theme::ink2(), k))
 }
 
 pub fn section(s: &App, p: &Project, loading: bool, k: &Kit, main_kit: &Kit) -> El {

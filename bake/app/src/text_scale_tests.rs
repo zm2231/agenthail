@@ -775,6 +775,8 @@ fn the_overview_header_truncates_its_title_and_keeps_every_button_clear_of_it() 
                 let actions = rect(&rt, "overview-actions");
                 assert!(title[0] + title[2] <= actions[0] + 0.5, "{what}: the title {title:?} runs into the buttons {actions:?}");
                 assert!(actions[0] + actions[2] <= size.0 + 0.5, "{what}: the buttons {actions:?} leave the window");
+                let said = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("overview-sentence") && e.text.is_some()).map(|e| e.rect[0]).fold(f32::MAX, f32::min);
+                assert!((said - title[0]).abs() <= 0.5, "{what}: the line under the name starts at {said}, the name at {}", title[0]);
                 let brief = rect(&rt, "overview-catch-me-up");
                 let start = rect(&rt, "overview-new-chat");
                 assert!(brief[2] > 0.0 && brief[0] + brief[2] <= start[0] + 0.5, "{what}: Catch me up {brief:?} and New chat {start:?} overlap");

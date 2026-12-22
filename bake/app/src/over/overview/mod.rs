@@ -105,7 +105,7 @@ fn header(s: &App, p: &Project, archived: bool, needs: usize, k: &Kit) -> El {
         .w_full()
         .gap(space::S4)
         .child(row().w_full().gap(space::S16).items_center().child(title).child(ui::spacer()).child(actions))
-        .child(sentence(s, p, needs, k).pl(24.0 + space::S12))
+        .child(sentence(s, p, needs, k).pl(crate::marks::tile(k) + space::S12))
 }
 
 pub(crate) fn need_card(n: &Need, k: &Kit) -> El {
