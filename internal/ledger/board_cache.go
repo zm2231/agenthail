@@ -162,6 +162,7 @@ func (s *Store) Heads() (map[string]int64, error) {
 }
 
 func (s *Store) Forget(projectKeys ...string) {
+	defer s.feeds.forget(projectKeys)
 	if s.cache == nil {
 		s.writes.Add(1)
 		return

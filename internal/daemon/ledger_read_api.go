@@ -66,11 +66,11 @@ func (d *Daemon) ledgerVersion(key string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return ledgerETag(body), nil
+	return d.ledgerStore().WorkVersion(key, ledgerETag(body))
 }
 
 func ledgerReadQuery(query url.Values) (ledger.ReadRequest, error) {
-	req := ledger.ReadRequest{View: query.Get("view"), ID: query.Get("id"), Cursor: query.Get("cursor"), Budget: ledgerHTTPPageBudget}
+	req := ledger.ReadRequest{View: query.Get("view"), ID: query.Get("id"), Cursor: query.Get("cursor"), Since: query.Get("since"), Budget: ledgerHTTPPageBudget}
 	if raw := query.Get("limit"); raw != "" {
 		limit, err := strconv.Atoi(raw)
 		if err != nil {
