@@ -193,6 +193,12 @@ pub fn take_body(s: &mut App, tx: &mut Tx, id: String, generation: u64, item: St
         _ => (Vec::new(), Vec::new()),
     };
     let Some(shown) = pane.transcript.item(&item).cloned() else { return };
+    if !needs_body(&pane.transcript, &item) {
+        pane.bump_item(&item, &mut counter);
+        s.counter = counter;
+        settle(s, tx, &id, ready.into_iter().chain(waiting), &shown.text);
+        return;
+    }
     match result.map(|text| pane.transcript.expand(&item, version, text)) {
         Ok(true) => {
             pane.rebuild(&mut counter);
@@ -202,12 +208,7 @@ pub fn take_body(s: &mut App, tx: &mut Tx, id: String, generation: u64, item: St
             let again = behind && (pane.seen.contains(&item) || !waiting.is_empty());
             let full = pane.transcript.item(&item).map(|i| i.text.clone()).unwrap_or_default();
             let (now, later) = if behind { (ready, waiting) } else { (ready.into_iter().chain(waiting).collect(), Vec::new()) };
-            for then in now {
-                match then {
-                    Then::Copy => tx.copy(full.clone()),
-                    Then::Share(anchor) => share(id.clone(), anchor, full.clone())(s, tx),
-                }
-            }
+            settle(s, tx, &id, now, &full);
             if again {
                 start_body(s, &id, &item, later);
             }
@@ -231,6 +232,15 @@ pub fn take_body(s: &mut App, tx: &mut Tx, id: String, generation: u64, item: St
     }
     pane.bump_item(&item, &mut counter);
     s.counter = counter;
+}
+
+fn settle(s: &mut App, tx: &mut Tx, id: &str, thens: impl IntoIterator<Item = Then>, full: &str) {
+    for then in thens {
+        match then {
+            Then::Copy => tx.copy(full.to_string()),
+            Then::Share(anchor) => share(id.to_string(), anchor, full.to_string())(s, tx),
+        }
+    }
 }
 
 pub fn copy_full(session: String, item: String) -> impl Fn(&mut App, &mut Tx) + 'static {

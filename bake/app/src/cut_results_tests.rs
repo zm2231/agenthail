@@ -428,4 +428,24 @@ fn a_shortened_result_loads_in_full_when_opened_copies_whole_and_says_why_when_i
     run_for(&mut rt, 1500, |_| {});
     assert_eq!(reads(&bodies, "ref/9").len(), 1, "a closed row whose read came back out of date doesn't read again");
     assert!(item(&rt, 9).truncated);
+
+    let tenth = full("r10", 4 << 10);
+    let (release, gate) = std::sync::mpsc::channel();
+    {
+        let mut b = bodies.lock().unwrap();
+        b.texts.insert("ref/10".into(), (tenth.clone(), 1));
+        b.held.insert("ref/10".into(), gate);
+    }
+    a.send(said(13, call(10, cut(10, &tenth, 2)))).unwrap();
+    wait(&mut rt, "the tenth result arrives", |s| s.panes["a"].transcript.item("r10").is_some());
+    open_row(&mut rt, 10);
+    wait(&mut rt, "its read is under way", |_| reads(&bodies, "ref/10").len() == 1);
+    press(&mut rt, "copy-r10");
+    let whole = "r10: the whole of it, short enough to send in full";
+    a.send(said(14, json!([{"id": "r10", "kind": "toolResult", "text": whole, "version": 3, "callId": "k10"}]))).unwrap();
+    wait(&mut rt, "the whole version arrives", |s| s.panes["a"].transcript.item("r10").is_some_and(|i| i.version == 3));
+    release.send(()).unwrap();
+    wait(&mut rt, "the copy settles", |s| !s.panes["a"].expanding.contains_key("r10"));
+    assert_eq!(copied(&rt).as_deref(), Some(whole), "a copy waiting on a read gets the result that arrived whole meanwhile");
+    assert_eq!(item(&rt, 10).text, whole);
 }
