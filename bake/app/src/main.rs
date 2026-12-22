@@ -141,6 +141,7 @@ pub struct App {
     pub settled: HashMap<String, Option<std::time::Instant>>,
     pub answer_status: HashMap<String, String>,
     pub status_line: HashMap<String, String>,
+    pub status_until: HashMap<String, std::time::Instant>,
     pub picks: HashMap<String, Vec<String>>,
     pub typed: HashMap<String, TextEdit>,
     pub asks: ui::waiting::Asks,
@@ -352,6 +353,7 @@ fn empty(live: Overview, persist: bool) -> App {
         settled: HashMap::new(),
         answer_status: HashMap::new(),
         status_line: HashMap::new(),
+        status_until: HashMap::new(),
         picks: HashMap::new(),
         typed: HashMap::new(),
         asks: Default::default(),
@@ -848,6 +850,13 @@ pub fn closed(s: &App, id: &str) -> bool {
     session(s, id).is_some_and(|x| feed::notice::read_only(x).is_some())
 }
 
+pub fn steer_now(s: &mut App, id: &str, tx: &mut Tx) {
+    if closed(s, id) {
+        return;
+    }
+    send_with(s, id, Some(Busy::Steer), tx);
+}
+
 pub fn steer_text(s: &mut App, id: &str, text: String, tx: &mut Tx) {
     if closed(s, id) {
         return;
@@ -1236,10 +1245,6 @@ pub fn busy_delivery(s: &App, id: &str) -> Option<Busy> {
     (busy_now(s, id) && steers).then(|| s.busy_pick.get(id).copied().or(s.busy_default).unwrap_or(Busy::Queue))
 }
 
-pub fn pick_busy(s: &mut App, id: &str, busy: Busy) {
-    s.busy_pick.insert(id.to_string(), busy);
-}
-
 pub fn stop(s: &mut App, id: &str) {
     if s.stopping.contains(id) {
         return;
@@ -1270,8 +1275,10 @@ fn settle(s: &mut App, id: &str, key: &str) {
 }
 
 pub(crate) fn note(s: &mut App, id: &str, text: String) {
+    s.status_until.remove(id);
     s.status_line.insert(id.to_string(), text);
 }
+
 
 pub fn composer_note(s: &App, id: &str) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
@@ -1354,12 +1361,24 @@ fn take_sent(s: &mut App, id: String, pending: Unsent, retry: bool, result: Resu
         Ok(Delivered::Unconfirmed) => Some((true, true, "the daemon took it but hasn't confirmed delivery".to_string(), false, false)),
         Ok(receipt @ (Delivered::Queued(_) | Delivered::QueuedUntilAnswer(_))) => {
             s.status_line.remove(&id);
+            s.status_until.remove(&id);
             s.queued.entry(id.clone()).or_default().push((s.snapshots, receipt));
+            ui::queue::invalidate(s, &id);
+            ui::queue::fetch(s, &id);
             ui::connect::confirm(s);
             None
         }
         Ok(delivered) => {
-            note(s, &id, feed::composer::receipt_line(&delivered.note(0), &reply));
+            let line = feed::composer::receipt_line(&delivered.note(0), &reply);
+            match delivered {
+                _ if line != delivered.note(0) => note(s, &id, line),
+                Delivered::Sent => {
+                    s.status_line.remove(&id);
+                    s.status_until.remove(&id);
+                }
+                Delivered::Steered => ui::send_bar::note_briefly(s, &id, line),
+                _ => note(s, &id, line),
+            }
             ui::complete::delivered(s, &id, &pending.text);
             None
         }
@@ -1470,9 +1489,11 @@ fn follow_rekeys(s: &mut App, learned: impl IntoIterator<Item = (String, String)
         ui::complete::rekey(s, &old, &new);
         ui::window::rekeyed(s, &old, &new);
         move_key(&mut s.status_line, &old, &new);
+        move_key(&mut s.status_until, &old, &new);
         move_key(&mut s.busy_pick, &old, &new);
         move_key(&mut s.redeliver, &old, &new);
         ui::turn_options::rekey(s, &old, &new);
+        ui::panel_views::rekey(s, &old, &new);
         if feed::composer::current(&before, &old) != new {
             ui::inspect::rekey(s, &old, &new);
         }
@@ -1819,6 +1840,9 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     changed |= ui::native_queue::drain(s);
     changed |= ui::attach::pump(s);
     changed |= views::pump(s);
+    changed |= ui::panel_views::pump(s);
+    ui::panel::reveal(s, tx);
+    changed |= ui::send_bar::expire_notes(s);
     changed |= ui::text_size::pump(s);
     changed |= redeliver(s, tx);
     changed |= transcript::take_behind_moved();

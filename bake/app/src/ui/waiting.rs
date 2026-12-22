@@ -293,7 +293,7 @@ fn compound_el(s: &App, request: &OpenRequest, route: &Route, busy: bool, k: &Ki
         None => submit,
     };
     let submit = if reviewing { row().radius(10.0).border(1.0, you().alpha(0.6)).child(submit) } else { submit };
-    list.child(row().gap(10.0).items_center().child(submit).children(decline(s, request, route, busy, k)).child(spacer()).child(pager_hint(k)))
+    list.child(row().w_full().flex_wrap().gap(10.0).items_center().child(submit).children(decline(s, request, route, busy, k)).child(spacer()).child(pager_hint(k)))
 }
 
 fn decline(s: &App, request: &OpenRequest, route: &Route, busy: bool, k: &Kit) -> Option<El> {
@@ -602,12 +602,24 @@ pub(crate) fn focus_answer(s: &mut App, request: &str, field: &str, tx: &mut Tx)
     tx.focus(field.to_string(), true);
 }
 
-pub(crate) fn waiting_card(s: &App, x: &Session, k: &Kit) -> El {
-    let open = open_requests(s, x);
+pub(crate) fn approval(r: &OpenRequest) -> bool {
+    r.kind == "approval"
+}
+
+pub(crate) fn question(r: &OpenRequest) -> bool {
+    !approval(r)
+}
+
+pub(crate) fn questions(open: &[&OpenRequest]) -> usize {
+    open.iter().filter(|r| question(r)).map(|r| if r.uses_pager() { r.questions.as_ref().map_or(1, |q| q.len().max(1)) } else { 1 }).sum()
+}
+
+pub(crate) fn waiting_card(s: &App, x: &Session, pick: fn(&OpenRequest) -> bool, roomy: bool, k: &Kit) -> El {
+    let open: Vec<&OpenRequest> = open_requests(s, x).into_iter().filter(|r| pick(r)).collect();
     let shown = shown_of(s, &x.id, &open);
     let busy = s.answering.is_some();
     if let Some(place) = shown.is_none().then(|| feed::inspect::unreached(x)).flatten() {
-        return unreached_card(s, x, place, k);
+        return unreached_card(s, x, place, roomy, k);
     }
     let asked = shown.is_none().then(|| recent_answers(s, x).first().and_then(|(_, body)| question_in(body))).flatten();
     let reason = x.attention.as_ref().map(|a| a.reason.clone()).filter(|r| !r.is_empty());
@@ -630,16 +642,16 @@ pub(crate) fn waiting_card(s: &App, x: &Session, k: &Kit) -> El {
         .grow(1.0)
         .min_w(0.0)
         .gap(8.0)
-        .child(row().w_full().gap(8.0).items_center().child(text("Waiting on you").font(k.text(BODY_STRONG)).color(you())).children(source.map(|t| text(t).font(k.text(META)).color(ink3()))).child(spacer()).children(shown.and_then(|r| switcher(&x.id, &open, &r.id, k))))
+        .child(row().w_full().gap(8.0).items_start().child(col().grow(1.0).w(1.0).min_w(0.0).gap(2.0).child(text("Waiting on you").font(k.text(BODY_STRONG)).color(you())).children(source.map(|t| text(t).font(k.text(META)).color(ink3()).wrap()))).children(shown.and_then(|r| switcher(&x.id, &open, &r.id, k))))
         .child(text(question).font(k.text(TITLE)).color(theme::ink()).wrap());
     if let Some(request) = shown {
         body = body.child(request_body(s, request, Route::Session(x.id.clone()), busy, None, k));
     }
-    body = body.child(row().gap(8.0).pt(4.0).items_center().children(reply).children(dismiss).child(next).child(spacer()).child(keys(&["⌘", "J"], k)));
-    card_shell(body, Route::Session(x.id.clone()), "waiting-card".into(), k)
+    body = body.child(row().w_full().flex_wrap().gap(8.0).pt(4.0).items_center().children(reply).children(dismiss).child(next).child(spacer()).child(keys(&["⌘", "J"], k)));
+    card_shell(body, Route::Session(x.id.clone()), "waiting-card".into(), roomy, k)
 }
 
-fn unreached_card(s: &App, x: &Session, place: feed::inspect::Unreached, k: &Kit) -> El {
+fn unreached_card(s: &App, x: &Session, place: feed::inspect::Unreached, roomy: bool, k: &Kit) -> El {
     let mut body = col()
         .grow(1.0)
         .min_w(0.0)
@@ -672,21 +684,21 @@ fn unreached_card(s: &App, x: &Session, place: feed::inspect::Unreached, k: &Kit
         let id = x.id.clone();
         Button::new("Dismiss").variant(ButtonVariant::Neutral).build(k).key("waiting-dismiss").on_press(move |s: &mut App| crate::over::inbox::dismiss_in_session(s, &id, None))
     });
-    card_shell(body.child(actions.children(dismiss).child(next)), Route::Session(x.id.clone()), "waiting-card".into(), k)
+    card_shell(body.child(actions.children(dismiss).child(next)), Route::Session(x.id.clone()), "waiting-card".into(), roomy, k)
 }
 
-pub(crate) fn card_shell(body: El, route: Route, key: String, k: &Kit) -> El {
-    row()
+pub(crate) fn card_shell(body: El, route: Route, key: String, roomy: bool, k: &Kit) -> El {
+    let shell = row()
         .w_full()
         .gap(14.0)
         .items_start()
-        .px(18.0)
-        .py(16.0)
+        .px(if roomy { 18.0 } else { 12.0 })
+        .py(if roomy { 16.0 } else { 12.0 })
         .transition(Transition::scale(0.97))
         .on_press(put_down_composer)
         .key(key)
         .focusable(true)
-        .on_key(move |s: &mut App, ev: &KeyEvent, _: &mut Tx| pager_key(s, ev, &route))
-        .child(col().size(34.0, 34.0).radius(10.0).items_center().justify_center().fill(you().alpha(0.18)).child(icon(&icons::HAND, k.text_size(17.0)).color(you())))
-        .child(body)
+        .on_key(move |s: &mut App, ev: &KeyEvent, _: &mut Tx| pager_key(s, ev, &route));
+    let shell = if roomy { shell.child(col().size(34.0, 34.0).radius(10.0).items_center().justify_center().fill(you().alpha(0.18)).child(icon(&icons::HAND, k.text_size(17.0)).color(you()))) } else { shell };
+    shell.child(body)
 }

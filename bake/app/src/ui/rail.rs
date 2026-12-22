@@ -156,12 +156,12 @@ fn changes(s: &App, x: &Session, k: &Kit) -> Option<El> {
 }
 
 fn session_facts(s: &App, x: &Session, k: &Kit) -> El {
-    let mut facts: Vec<(&str, String, &str)> = vec![("Agent", x.surface.clone(), ""), ("Host", x.host.name.clone(), ""), ("Branch", x.checkout.branch.clone().unwrap_or_else(|| "none".into()), ""), ("Queued", x.queue_count.to_string(), "")];
+    let mut facts: Vec<(&str, String, &str)> = vec![("Host", x.host.name.clone(), ""), ("Branch", x.checkout.branch.clone().unwrap_or_else(|| "none".into()), ""), ("Queued", x.queue_count.to_string(), "")];
     if let Some((role, source)) = super::role::shown(s, &x.id) {
         let role = if super::role::writing(s, &x.id) { "Changing…".to_string() } else { role.to_string() };
-        facts.insert(1, ("Role", role, source));
+        facts.insert(0, ("Role", role, source));
     }
-    let rows = col().w_full().gap(space::S4).children(facts.into_iter().map(|(name, v, why)| {
+    let rows = col().w_full().gap(space::S4).children(super::chips::rows(s, x, k)).children(facts.into_iter().map(|(name, v, why)| {
         let picks = name == "Role";
         let fact = row()
             .w_full()
@@ -186,6 +186,7 @@ fn session_facts(s: &App, x: &Session, k: &Kit) -> El {
 pub(crate) fn rail(s: &App, x: &Session, k: &Kit) -> El {
     let mut parts: Vec<El> = Vec::new();
     parts.extend(super::ready::led_by(s, &x.id).and_then(|p| super::ready::link(s, &p.key, k)).map(|link| row().w_full().pt(space::S16).gap(space::S8).items_center().child(look::lead_pill(k)).child(spacer()).child(link)));
+    parts.push(session_facts(s, x, k));
     if let Some(work) = x.primary_work(s.work_pick.get(&x.id)) {
         let yours = x.state(s.ov.d.shown) == State::NeedsYou;
         parts.extend(on_this_work(s, x, work, yours, k));
@@ -221,6 +222,5 @@ pub(crate) fn rail(s: &App, x: &Session, k: &Kit) -> El {
     parts.extend(super::subagents::section(s, x, k));
     parts.extend(super::inspect::below(s, x, k));
     parts.extend(super::delivery::section(s, x, k));
-    parts.push(session_facts(s, x, k));
     col().key("rail").w_full().h_full().scroll(ScrollSpec { stick_bottom: false }).child(col().w_full().px(space::S16).pb(space::S24).children(parts))
 }

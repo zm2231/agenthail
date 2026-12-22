@@ -319,8 +319,9 @@ pub fn view(s: &App, layer: &mut Vec<El>, k: &Kit) {
         };
         if let Some(x) = chat {
             let mut c = crate::shell::rows::chat_row(s, x, 0, s.ov.d.is_lead(&x.id), active.then_some(x.id.as_str()));
-            if c.second.is_none() && !h.status.is_empty() {
-                c.second = Some(crate::shell::rows::Second::Gist(crate::over::preview(&h.status)));
+            let line = h.status.strip_prefix("Working · ").unwrap_or(&h.status);
+            if c.second.is_none() && !line.is_empty() && line != "Working" {
+                c.second = Some(crate::shell::rows::Second::Gist(crate::over::preview(line)));
             }
             c.trailing = Some(crate::over::preview(&h.badge)).filter(|b| !b.is_empty());
             c.menu = false;

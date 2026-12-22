@@ -44,7 +44,7 @@ fn the_session_panel_is_tabs_and_changes_moved_into_it() {
     }
     let dir = Dir::new("panel-tabs");
     let mut rt = super::text_scale::laid_out(1.0, "session", &dir);
-    for tab in ["panel-tab-overview", "panel-tab-changes", "panel-tab-views"] {
+    for tab in ["panel-tab-overview", "panel-tab-decisions", "panel-tab-changes"] {
         assert!(rt.find(tab).is_some(), "{tab} is in the panel");
     }
     assert!(rt.find("tab-changes").is_none() && rt.find("tab-conversation").is_none(), "the conversation has no Changes switch above it");
@@ -57,35 +57,63 @@ fn the_session_panel_is_tabs_and_changes_moved_into_it() {
     assert!(rt.state.ov.inspector.is_open() && rt.state.tab == crate::ui::panel::CHANGES, "Show changes opens the panel on Changes");
 }
 
+fn publish(rt: &mut Runtime<App>, n: u64) {
+    rt.update(|s, _| {
+        let items: Vec<feed::Item> = serde_json::from_value(json!([
+            {"id": format!("c{n}"), "kind": "toolCall", "title": "mcp__agenthail__agenthail_view", "callId": format!("k{n}"), "text": "{\"name\":\"sales\"}"},
+            {"id": format!("r{n}"), "kind": "toolResult", "callId": format!("k{n}"), "text": "{}", "timestamp": format!("2099-01-01T00:00:0{n}Z"), "view": {"name": "sales", "title": "Sales by week", "height": 240, "version": n}},
+        ]))
+        .unwrap();
+        if let Some(pane) = s.panes.get_mut("a") {
+            pane.transcript.apply(100 + n, items.into_iter().map(feed::wire::Event::Upsert).collect());
+            let mut counter = 0;
+            pane.rebuild(&mut counter);
+        }
+    });
+    for _ in 0..40 {
+        rt.frame(DT);
+    }
+}
+
 #[test]
-fn a_view_shows_in_the_conversation_and_pins_as_a_closable_tab() {
-    if !isolated("panel_tabs::a_view_shows_in_the_conversation_and_pins_as_a_closable_tab") {
+fn each_view_is_its_own_tab_that_stays_closed_until_a_new_version() {
+    if !isolated("panel_tabs::each_view_is_its_own_tab_that_stays_closed_until_a_new_version") {
         return;
     }
     let dir = Dir::new("panel-views");
     let mut rt = with_views(&dir);
     assert!(rt.find("view-view:r2").is_some(), "the newest showing of a view is a row");
     assert!(says(&rt, "Sales by month · shown again below"), "an earlier showing points down to the newest");
-    assert!(rt.find("view-loading-sales").is_some(), "the frame waits for the page");
-    assert!(says(&rt, "Views · 1"), "the Views tab counts the conversation's views");
-    press(&mut rt, "panel-tab-views");
-    assert!(says(&rt, "Sales by week"), "Views lists the view by its newest title");
-    let pin = rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("/panel/") && e.path.ends_with("/view-pin-sales")).expect("the Views tab lists a pin").rect;
-    let (x, y) = (pin[0] + pin[2] / 2.0, pin[1] + pin[3] / 2.0);
-    rt.pointer_move(x, y);
-    rt.pointer_down(x, y);
-    rt.pointer_up(x, y);
-    for _ in 0..40 {
-        rt.frame(DT);
-    }
-    assert!(rt.find("panel-tab-view:sales").is_some(), "pinning adds a tab");
-    assert_eq!(rt.state.tab, "view:sales", "and opens it");
-    assert!(crate::ui::panel::view_name(&rt.state.tab) == Some("sales"));
+    assert!(rt.find("panel-tab-views").is_none(), "there is no Views list tab");
+    assert!(rt.find("panel-tab-view:sales").is_some(), "the view has its own tab");
+    assert_eq!(rt.state.tab, crate::ui::panel::OVERVIEW, "a view arriving doesn't switch the tab");
+    assert!(rt.find("panel-tab-new-view:sales").is_none(), "a view already there when the chat opened isn't marked new");
+
+    publish(&mut rt, 3);
+    assert_eq!(rt.state.tab, crate::ui::panel::OVERVIEW, "a new version doesn't switch the tab either");
+    assert!(rt.find("panel-tab-new-view:sales").is_some(), "its tab is marked unseen");
+    press(&mut rt, "panel-tab-view:sales");
+    assert_eq!(rt.state.tab, "view:sales");
     let wanted: Vec<_> = crate::views::wanted(&rt.state).into_iter().map(|(k, v)| (k.name, k.place, v)).collect();
-    assert!(wanted.contains(&("sales".into(), crate::views::Place::Inline, 2)) && wanted.contains(&("sales".into(), crate::views::Place::Tab, 2)), "both the row and the tab want version 2: {wanted:?}");
+    assert!(wanted.contains(&("sales".into(), crate::views::Place::Tab, 3)), "the tab wants version 3: {wanted:?}");
+    press(&mut rt, "panel-tab-overview");
+    assert!(rt.find("panel-tab-new-view:sales").is_none(), "seeing it clears the mark");
+
+    press(&mut rt, "panel-tab-view:sales");
     press(&mut rt, "panel-tab-close-view:sales");
     assert!(rt.find("panel-tab-view:sales").is_none(), "closing removes the tab");
-    assert_eq!(rt.state.tab, crate::ui::panel::VIEWS, "and goes back to Views");
+    assert_eq!(rt.state.tab, crate::ui::panel::OVERVIEW, "and goes back to Overview");
+    publish(&mut rt, 3);
+    assert!(rt.find("panel-tab-view:sales").is_none(), "the same version doesn't bring it back");
+    publish(&mut rt, 4);
+    assert!(rt.find("panel-tab-view:sales").is_some(), "a new version brings it back");
+    press(&mut rt, "panel-tab-view:sales");
+    press(&mut rt, "panel-tab-close-view:sales");
+    rt.update(|s, _| crate::ui::panel::open_view(s, "sales"));
+    for _ in 0..20 {
+        rt.frame(DT);
+    }
+    assert!(rt.find("panel-tab-view:sales").is_some() && rt.state.tab == "view:sales", "reopening adds and selects it");
 }
 
 #[test]
@@ -172,4 +200,162 @@ fn each_window_drives_the_extension_tab_its_own_panel_shows() {
         crate::ui::window::within(s, other, |s| s.ov.inspector.set_open(false));
         assert_eq!(crate::ui::window::extension_panels(s), vec![main], "a window whose panel is closed drives nothing");
     });
+}
+
+fn apps_daemon() -> feed::catalog::Client {
+    use std::io::{BufRead, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            std::thread::spawn(move || {
+                let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+                let mut first = String::new();
+                let _ = reader.read_line(&mut first);
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                }
+                let reply = if first.starts_with("GET /api/v1/extensions ") {
+                    json!({"host": "running", "extensions": [{"id": "notes", "label": "Notes", "state": "loaded", "page": {"port": 1, "entry": "/"}}]})
+                } else if first.starts_with("GET /api/v1/hosts") {
+                    json!({"hosts": []})
+                } else {
+                    json!({"items": []})
+                }
+                .to_string();
+                let mut stream = stream;
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
+            });
+        }
+    });
+    feed::catalog::Client::new(&base, "t")
+}
+
+fn offered(rt: &Runtime<App>, words: &str) -> bool {
+    rt.elements().iter().any(|e| !e.exiting && e.path.contains("/panel-add-menu/") && e.text.as_deref() == Some(words))
+}
+
+fn pick(rt: &mut Runtime<App>, words: &str) {
+    let started = std::time::Instant::now();
+    let rect = loop {
+        if let Some(e) = rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("/panel-add-menu/") && e.text.as_deref() == Some(words)) {
+            break e.rect;
+        }
+        assert!(started.elapsed() < WAIT, "{words} never showed in the menu");
+        rt.frame(DT);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    let (x, y) = (rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    for _ in 0..40 {
+        rt.frame(DT);
+    }
+}
+
+#[test]
+fn the_add_menu_offers_apps_with_a_page_and_closed_views() {
+    if !isolated("panel_tabs::the_add_menu_offers_apps_with_a_page_and_closed_views") {
+        return;
+    }
+    let dir = Dir::new("panel-add");
+    let mut rt = with_views(&dir);
+    rt.update(|s, _| s.hosts.connected(apps_daemon()));
+    press(&mut rt, "panel-tab-view:sales");
+    press(&mut rt, "panel-tab-close-view:sales");
+
+    press(&mut rt, "panel-add-trigger");
+    pick(&mut rt, "Notes");
+    assert!(rt.state.tab.starts_with("ext:") && rt.state.panel.extensions.len() == 1, "picking an app adds its tab and selects it: {}", rt.state.tab);
+    assert!(rt.find(&format!("panel-tab-{}", rt.state.tab)).is_some());
+
+    press(&mut rt, "panel-add-trigger");
+    assert!(!offered(&rt, "Notes"), "an app already in the strip isn't offered again");
+    pick(&mut rt, "Sales by week");
+    assert_eq!(rt.state.tab, "view:sales", "a closed view comes back selected");
+    assert!(rt.find("panel-tab-view:sales").is_some());
+
+    press(&mut rt, "panel-add-trigger");
+    assert!(!offered(&rt, "Sales by week"), "an open view isn't listed as closed");
+}
+
+#[test]
+fn a_chats_selected_tab_comes_back_after_a_restart() {
+    if !isolated("panel_tabs::a_chats_selected_tab_comes_back_after_a_restart") {
+        return;
+    }
+    let dir = Dir::new("panel-restart");
+    let mut rt = with_views(&dir);
+    press(&mut rt, "panel-tab-view:sales");
+    rt.update(|s, _| {
+        s.ov.persist = true;
+        crate::over::layout::save_now(s).unwrap();
+    });
+    let mut again = crate::empty(Overview::recorded(recorded(1, vec![session("a", 0, json!({}))])), true);
+    crate::over::layout::load(&mut again);
+    assert_eq!(crate::ui::panel_views::remembered(&again, "a").as_deref(), Some("view:sales"), "the chat opens on the tab it was left on");
+    assert_eq!(crate::ui::panel_views::remembered(&again, "b"), None, "a chat never opened has nothing remembered");
+}
+
+#[test]
+fn a_moved_chat_keeps_its_tabs() {
+    if !isolated("panel_tabs::a_moved_chat_keeps_its_tabs") {
+        return;
+    }
+    let dir = Dir::new("panel-rekey");
+    let mut rt = with_views(&dir);
+    press(&mut rt, "panel-tab-view:sales");
+    press(&mut rt, "panel-tab-close-view:sales");
+    press(&mut rt, "panel-tab-changes");
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("b")));
+    for _ in 0..20 {
+        rt.frame(DT);
+    }
+    rt.update(|s, _| crate::follow_rekeys(s, [("a".to_string(), "a2".to_string())]));
+    let saved = serde_json::from_str::<serde_json::Value>(&crate::over::layout::encode(&rt.state)).unwrap()["chatPanels"].clone();
+    assert!(saved.get("a").is_none() && saved["a2"]["selected"] == "changes" && saved["a2"]["closed"]["sales"].is_u64(), "the chat's tabs move with it: {saved}");
+}
+
+#[test]
+fn remembered_chats_are_bounded_and_the_oldest_go_first() {
+    let saved: serde_json::Map<String, serde_json::Value> = (0..150).map(|i| (format!("c{i}"), json!({"selected": "changes", "at": i}))).collect();
+    let kept = crate::ui::panel_views::Memory::from_json(&serde_json::Value::Object(saved)).to_json();
+    let kept = kept.as_object().unwrap();
+    assert!(kept.len() <= 100, "{} chats kept", kept.len());
+    assert!(kept.contains_key("c149") && !kept.contains_key("c0"), "the most recently used chats stay");
+}
+
+#[test]
+fn many_tabs_stay_on_one_scrolling_row() {
+    if !isolated("panel_tabs::many_tabs_stay_on_one_scrolling_row") {
+        return;
+    }
+    let dir = Dir::new("panel-many-tabs");
+    let mut rt = with_views(&dir);
+    rt.update(|s, _| {
+        for app in ["notes", "board", "forge", "metrics", "deploys", "inbox"] {
+            crate::ui::panel::pin_extension(s, &format!("local/{app}/page"));
+        }
+        crate::ui::panel::select(s, crate::ui::panel::OVERVIEW);
+    });
+    for _ in 0..40 {
+        rt.frame(DT);
+    }
+    let tabs: Vec<[f32; 4]> = rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("panel-tab-") && !k.starts_with("panel-tab-close-") && !k.starts_with("panel-tab-new-"))).map(|e| e.rect).collect();
+    assert!(tabs.len() >= 10, "every tab is in the strip: {}", tabs.len());
+    assert!(tabs.iter().all(|r| (r[1] - tabs[0][1]).abs() < 0.5), "the tabs never wrap to a second row: {tabs:?}");
+    let (strip, add) = (rt.elements().into_iter().find(|e| e.key.as_deref() == Some("panel-tabs-scroll")).unwrap().rect, rt.elements().into_iter().find(|e| e.key.as_deref() == Some("panel-add-trigger")).unwrap().rect);
+    assert!(tabs.iter().any(|r| r[0] + r[2] > strip[0] + strip[2]), "the tabs overflow the strip, which scrolls");
+    assert!(add[0] >= strip[0] + strip[2] - 0.5, "+ stays in view past the scrolling tabs");
+
+    rt.update(|s, _| crate::ui::panel::select(s, "ext:local/inbox/page"));
+    for _ in 0..60 {
+        rt.frame(DT);
+    }
+    let last = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("panel-tab-ext:local/inbox/page")).unwrap().rect;
+    assert!(last[0] >= strip[0] - 0.5 && last[0] + last[2] <= strip[0] + strip[2] + 0.5, "selecting a tab scrolls it into view: {last:?} in {strip:?}");
 }

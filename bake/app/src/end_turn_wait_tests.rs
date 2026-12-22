@@ -29,6 +29,11 @@ fn card_after(reply: &str) -> Runtime<App> {
     rt.frame(DT);
     rt.settle_all();
     rt.frame(DT);
+    let (x, y) = rt.find("question-line").expect("the chat shows the waiting line");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.settle_all();
+    rt.frame(DT);
     rt
 }
 

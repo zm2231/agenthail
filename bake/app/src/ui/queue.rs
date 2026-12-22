@@ -128,7 +128,7 @@ pub(crate) fn done(s: &mut App, id: String, working: (String, i64), done: Done) 
         }
         Done::Steered(receipt) => {
             drop_row(s);
-            s.status_line.insert(id.clone(), receipt.note(1));
+            super::send_bar::note_briefly(s, &id, receipt.note(1));
         }
         Done::SteerUnconfirmed(message) => {
             drop_row(s);

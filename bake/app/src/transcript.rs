@@ -397,39 +397,54 @@ fn work_el(cx: &Cx, id: &str, work: &Work, open: bool, k: &Kit) -> El {
 }
 
 fn agent_el(cx: &Cx, block: &str, entry: &AgentEntry, k: &Kit) -> El {
+    use agenthail_ui::theme::{BODY_STRONG, hover, ink, ink2, ink3, line, raised};
     let incoming = entry.agent.is_incoming();
-    let chip = entry.agent.chip();
+    let who = crate::ui::peers::who(cx.app, cx.session, &entry.agent);
     let expandable = entry.opens();
     let key = format!("agent:{}", entry.item.id);
     let expanded = expandable && cx.open.contains(&key);
-    let body = expanded.then(|| text(entry.full_text()).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink()).wrap().selectable(true));
+    let body = expanded.then(|| text(entry.full_text()).font(k.text(META)).color(ink()).wrap().selectable(true));
+    let said = if incoming { format!("From {}", who.shown) } else { format!("To {}", who.shown) };
     let mut head = row()
         .w_full()
-        .gap(6.0)
+        .gap(space::S8)
         .items_center()
-        .child(icon(if incoming { &icons::CORNER } else { &icons::ARROW_RIGHT }, k.text_size(14.0)).color(agenthail_ui::theme::ink3()))
-        .child(text(if incoming { format!("From {chip}") } else { format!("To {chip}") }).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink()));
+        .child(icon(if incoming { &icons::CORNER } else { &icons::ARROW_RIGHT }, k.text_size(12.0)).color(ink3()))
+        .child(text(said.clone()).font(k.text(rune::TextStyle { weight: BODY_STRONG.weight, ..META })).color(ink()))
+        .children(who.computer.as_ref().map(|c| text(format!("on {c}")).font(k.text(META)).color(ink3())));
     if !expanded {
-        head = head.child(text(first_line(&entry.agent.summary, 400)).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink2()).truncate().grow(1.0).min_w(0.0));
+        head = head.child(text(first_line(&entry.agent.summary, 400)).font(k.text(META)).color(ink2()).truncate().grow(1.0).min_w(0.0));
     }
     if entry.failed() {
-        head = head.child(text("failed").font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::fail()));
+        head = head.child(text("failed").font(k.text(META)).color(agenthail_ui::theme::fail()));
     }
     if expanded {
-        head = head.child(el().grow(1.0)).child(text("Show less").font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink2()));
+        head = head.child(el().grow(1.0)).child(text("Show less").font(k.text(META)).color(ink2()));
     } else if expandable && entry.long() {
-        head = head.child(text("Show more").font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink2()));
+        head = head.child(text("Show more").font(k.text(META)).color(ink2()));
     }
     if expandable {
-        head = head.child(icon(if expanded { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, k.text_size(12.0)).color(agenthail_ui::theme::ink3()));
+        head = head.child(icon(if expanded { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, k.text_size(12.0)).color(ink3()));
     }
     if expanded {
         head = head.key(format!("agent-less-{}", entry.item.id)).on_press(toggle_in(key.clone(), block.to_string()));
     }
-    let tools = expanded.then(|| body_tools_copying(cx, &entry.item, row().gap(6.0).items_center(), entry.full_text(), k));
-    let card = col().key(format!("agent-{}", entry.item.id)).w_full().gap(space::S4).radius(if expanded { 10.0 } else { 6.0 }).child(head).children(body).children(tools);
-    let card = if expanded { card.px(space::S16).py(space::S12).fill(agenthail_ui::theme::raised()) } else { card.px(space::S8).py(space::S4).ml(-space::S8) };
-    if expandable && !expanded { card.hover(agenthail_ui::theme::hover()).on_press(toggle_in(key, block.to_string())) } else { card }
+    let tools = expanded.then(|| body_tools_copying(cx, &entry.item, row().gap(space::S8).items_center(), entry.full_text(), k));
+    let spoken = if incoming { format!("From {}", who.spoken()) } else { format!("To {}", who.spoken()) };
+    let card = row()
+        .key(format!("agent-{}", entry.item.id))
+        .w_full()
+        .gap(space::S12)
+        .px(space::S12)
+        .py(if expanded { space::S8 } else { 6.0 })
+        .radius(radius::CARD)
+        .fill(raised())
+        .border(1.0, line())
+        .label(format!("{spoken}: {}", first_line(&entry.agent.summary, 400)))
+        .child(crate::ui::peers::badge(&who, k.text_size(if expanded { 22.0 } else { 18.0 })).key(format!("agent-badge-{}", entry.item.id)))
+        .child(col().grow(1.0).min_w(0.0).gap(space::S2).child(head).children(body).children(tools));
+    let card = if expanded { card.items_start() } else { card.items_center() };
+    if expandable && !expanded { card.hover(hover()).on_press(toggle_in(key, block.to_string())) } else { card }
 }
 
 fn block_el(cx: &Cx, block: &Block, open: bool, gap: f32, last: bool, k: &Kit) -> El {
@@ -492,13 +507,6 @@ fn block_el(cx: &Cx, block: &Block, open: bool, gap: f32, last: bool, k: &Kit) -
     if last { row_el.streaming(true) } else { row_el }
 }
 
-fn block_view_name(block: &Block) -> &str {
-    match &block.kind {
-        Kind::View { view, .. } => &view.name,
-        _ => "",
-    }
-}
-
 fn view_el(cx: &Cx, view: &feed::item::ViewRef, latest: bool, k: &Kit) -> El {
     let title = if view.title.trim().is_empty() { view.name.clone() } else { view.title.clone() };
     if !latest {
@@ -511,9 +519,8 @@ fn view_el(cx: &Cx, view: &feed::item::ViewRef, latest: bool, k: &Kit) -> El {
     }
     let key = crate::views::Key::new(cx.session, &view.name, crate::views::Place::Inline);
     let height = cx.app.views.height(&key, view.height);
-    let (open, pin, session) = (view.name.clone(), view.name.clone(), cx.session.to_string());
+    let open = view.name.clone();
     if !cx.app.views.is_live(&key) {
-        let open = view.name.clone();
         return row()
             .key(format!("view-parked-{}", cx.block))
             .w_full()
@@ -527,15 +534,13 @@ fn view_el(cx: &Cx, view: &feed::item::ViewRef, latest: bool, k: &Kit) -> El {
             .child(text(title).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink()).truncate().grow(1.0).min_w(0.0))
             .child(action(format!("view-open-{}", view.name), &agenthail_ui::icons::PANEL_RIGHT, "Open in panel", k).on_press(move |s: &mut crate::App| crate::ui::panel::open_view(s, &open)));
     }
-    let pinned = crate::ui::panel::view_pinned(cx.app, cx.session, &view.name);
     let head = row()
         .w_full()
         .gap(space::S8)
         .items_center()
         .child(icon(&agenthail_ui::icons::VIEW, k.text_size(14.0)).color(agenthail_ui::theme::ink3()))
         .child(text(title).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink()).truncate().grow(1.0).min_w(0.0))
-        .child(action(format!("view-open-{}", view.name), &agenthail_ui::icons::PANEL_RIGHT, "Open in panel", k).on_press(move |s: &mut crate::App| crate::ui::panel::open_view(s, &open)))
-        .child(action(format!("view-pin-{}", view.name), &agenthail_ui::icons::PIN, if pinned { "Pinned" } else { "Pin as tab" }, k).on_press(move |s: &mut crate::App| crate::ui::panel::pin_view(s, &session, &pin)));
+        .child(action(format!("view-open-{}", view.name), &agenthail_ui::icons::PANEL_RIGHT, "Open in panel", k).on_press(move |s: &mut crate::App| crate::ui::panel::open_view(s, &open)));
     col().key(format!("view-{}", cx.block)).w_full().gap(6.0).child(head).child(crate::ui::panel::frame(cx.app, &key, Some(height), k))
 }
 
@@ -665,7 +670,9 @@ pub fn view(s: &App, id: &str, k: &Kit) -> El {
             let images = match (&block.kind, block.id.strip_prefix("item:")) {
                 (Kind::User(_), Some(item)) => pane.transcript.images_with(item),
                 (Kind::Image(_) | Kind::File(_) | Kind::Files(_), _) => s.attach.rev as usize,
-                (Kind::View { .. }, _) => s.views.rev as usize ^ ((crate::ui::panel::view_pinned(s, &key, block_view_name(block)) as usize) << 48),
+                (Kind::View { .. }, _) => s.views.rev as usize,
+                (Kind::Agent(entry), _) => crate::ui::peers::stamp(s, &key, std::iter::once(entry)),
+                (Kind::AgentFold { members, .. }, _) => crate::ui::peers::stamp(s, &key, members.iter()),
                 _ => 0,
             };
             memo(&block.id, (pane.revs[i], pane.held, open, last, gap.to_bits(), images, agenthail_ui::theme::paint_key(), row_kit.text_scale().to_bits(), roles, today), || block_el(&cx, block, open, gap, last, &row_kit))

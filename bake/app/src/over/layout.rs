@@ -68,6 +68,7 @@ pub(crate) fn encode(s: &App) -> String {
         "turnNotice": feed::notice::shared().to_json(),
         "extensionPins": s.ov.ext.pins.iter().collect::<Vec<_>>(),
         "panelExtensions": s.panel.extensions,
+        "chatPanels": s.panel.chats.to_json(),
         "projectTiles": serde_json::to_value(s.ov.projects.tiles.saved()).unwrap_or(Value::Null),
         "projectKeys": s.ov.projects.keys.to_json(),
         "navTabs": crate::ui::tabs::saved(s),
@@ -129,6 +130,7 @@ pub fn load(s: &mut App) {
     if let Some(tabs) = v["panelExtensions"].as_array() {
         s.panel.extensions = tabs.iter().filter_map(|p| p.as_str().map(str::to_string)).collect();
     }
+    s.panel.chats = crate::ui::panel_views::Memory::from_json(&v["chatPanels"]);
     if let Some(pins) = v["extensionPins"].as_array() {
         s.ov.ext.pins = pins.iter().filter_map(|p| p.as_str().map(str::to_string)).collect();
     }

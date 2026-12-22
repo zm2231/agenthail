@@ -1,7 +1,6 @@
 use agenthail_ui::theme::{space, radius};
 use rune_kit::Kit;
 use super::*;
-use feed::composer::Busy;
 use crate::Confirm;
 use super::chat_look as look;
 
@@ -10,8 +9,6 @@ const COMPOSER_OVER: f32 = 120.0;
 // Taller than the composer's overlap, so the composer covers only conversation, never a waiting card.
 const CONVERSATION_MIN: f32 = COMPOSER_OVER + 48.0;
 const REFUSED_MAX: f32 = 220.0;
-const SENDS_AS_YOU: &str = "Sends as you";
-const SEND_KEYS: &str = "Return to send · Shift-Return for a new line";
 
 pub(crate) fn header(s: &App, x: &Session, k: &Kit) -> El {
     let (label_value, tone) = x.status(feed::derive::sessions::listed_need(x, &s.ov.needs), s.ov.d.shown);
@@ -80,109 +77,36 @@ fn lead_strip(s: &App, x: &Session, k: &Kit) -> Option<El> {
 pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
     let input = super::paste::field(text_input(&s.composer, k.text(BODY))
         .key("composer")
+        .label(format!("Message {}", x.title()))
         .w_full()
-        .min_h(26.0)
+        .min_h(k.text_size(22.0))
         .color(agenthail_ui::theme::ink())
         .placeholder(placeholder(s, x), agenthail_ui::theme::ink3())
         .on_edit(|s: &mut App| &mut s.composer))
         .on_input_key(super::complete::key)
         .on_submit(|s: &mut App, tx: &mut Tx| send(s, tx));
-    let ready = !s.composer.text.trim().is_empty() || super::attach::has(s, &x.id);
-    let send_button = col()
-        .key("send")
-        .size(k.text_size(24.0), k.text_size(24.0))
-        .radius(k.text_size(12.0))
-        .items_center()
-        .justify_center()
-        .fill(if ready { agenthail_ui::theme::ink() } else { agenthail_ui::theme::ink3().alpha(0.4) })
-        .role("button")
-        .label("Send")
-        .press_scale(0.92)
-        .motion(SPRING)
-        .on_press(|s: &mut App, tx: &mut Tx| {
-            if let Some(id) = s.selected().map(str::to_string) {
-                super::complete::submit(s, &id, tx);
-            }
-        })
-        .child(icon(&icons::ARROW_UP, k.text_size(14.0)).color(agenthail_ui::theme::ground()));
-    let busy = crate::busy_delivery(s, &x.id);
-    let unsent = s.unsent.has(&x.id);
-    let status = match crate::composer_note(s, &x.id) {
-        note if x.moving.is_some() => {
-            let moving = text(feed::moves::COMPOSER_NOTE).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink2()).key("move-note");
-            match note {
-                Some(note) => moving.help(note),
-                None => moving,
-            }
-        }
-        Some(note) => text(note).font(k.text(agenthail_ui::theme::META)).color(if unsent { agenthail_ui::theme::you() } else { agenthail_ui::theme::ink2() }),
-        None if x.capabilities.reaches_as_note => text(feed::notice::SENDS_AS_NOTE).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink3()),
-        None => match crate::send_busy(s, &x.id) {
-            Some(b) => text(b.hint()).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink3()),
-            None => text(SENDS_AS_YOU).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink3()).help(SEND_KEYS),
-        },
+    let send_button = super::send_bar::send(s, &x.id, k);
+    let attention = super::send_bar::attention(s, x, k);
+    let (stuck, line) = match (s.unsent.has(&x.id), attention) {
+        (true, attention) => (Some(stuck(s, &x.id, attention.unwrap_or_else(|| text("")), k)), None),
+        (false, attention) => (None, attention.map(|a| row().key("composer-attention").w_full().px(space::S12).pb(space::S8).child(a.truncate().shrink().min_w(0.0)))),
     };
-    let mut tools = row()
-        .key("composer-tools")
-        .grow(1.0)
-        .w(1.0)
-        .min_w(0.0)
-        .flex_wrap()
-        .gap(space::S4)
-        .items_center()
+    let bar = row()
+        .key("composer-row")
+        .w_full()
+        .gap(space::S8)
+        .items_end()
+        .px(space::S8)
+        .py(space::S8)
         .children(super::attach::button(s, &x.id, k))
-        .child(row().key("composer-agent").gap(space::S4).px(6.0).items_center().child(crate::marks::kind(&x.surface, k)).child(text(x.surface.clone()).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink2())))
-        .children(crate::ui::chips::turn(s, x, k))
-        .children(super::turn_options::chip(s, x, k))
-        .children(super::holders::picker(s, x, k));
-    if let Some(choice) = busy {
-        let id = x.id.clone();
-        tools = tools.child(
-            row()
-                .key("busy-delivery")
-                .gap(space::S4)
-                .items_center()
-                .px(6.0)
-                .py(space::S2)
-                .radius(radius::CONTROL)
-                .hover(agenthail_ui::theme::hover())
-                .motion(SPRING)
-                .on_press(move |s: &mut App| crate::pick_busy(s, &id, choice.other()))
-                .child(icon(if choice == Busy::Steer { &icons::BOLT } else { &icons::CLOCK }, k.text_size(12.0)).color(agenthail_ui::theme::ink2()))
-                .child(text(choice.label()).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink())),
-        );
-    }
-    let mut sending = row().gap(space::S8).items_center().shrink().min_w(0.0);
-    let stuck = if unsent {
-        Some(stuck(s, &x.id, status, k))
-    } else {
-        sending = sending.child(status.truncate().shrink().min_w(0.0).max_w(260.0));
-        None
-    };
-    if crate::can_stop(s, &x.id) {
-        let id = x.id.clone();
-        sending = sending.child(
-            col()
-                .key("stop")
-                .size(k.text_size(24.0), k.text_size(24.0))
-                .radius(k.text_size(12.0))
-                .items_center()
-                .justify_center()
-                .fill(agenthail_ui::theme::fail().alpha(if s.stopping.contains(&x.id) { 0.35 } else { 0.9 }))
-                .role("button")
-                .label("Stop")
-                .press_scale(0.92)
-                .motion(SPRING)
-                .on_press(move |s: &mut App| crate::stop(s, &id))
-                .child(icon(&icons::STOP, k.text_size(11.0)).color(agenthail_ui::theme::ground())),
-        );
-    }
-    let controls = row().w_full().px(space::S8).pb(space::S8).gap(space::S8).items_end().child(tools).child(sending.child(send_button));
+        .child(col().grow(1.0).w(1.0).min_w(0.0).py(space::S2).child(input))
+        .children(super::send_bar::stop(s, &x.id, k))
+        .children(super::send_bar::steer(s, x, k))
+        .child(send_button);
     let box_el = col()
         .key("composer-box")
         .w_full()
         .max_w(look::COLUMN)
-        .min_h(56.0)
         .radius(radius::CARD)
         .fill(agenthail_ui::theme::raised())
         .border(if s.attach.dropping { 1.5 } else { 1.0 }, if s.attach.dropping { agenthail_ui::theme::focus() } else { agenthail_ui::theme::line() })
@@ -201,9 +125,9 @@ pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
         .children(super::complete::search(s, x, k))
         .children(super::complete::menu(s, x, k))
         .children(super::paste::editor(s, k))
-        .child(col().w_full().px(space::S16).pt(space::S12).pb(space::S4).child(input))
+        .child(bar)
         .children(stuck)
-        .child(controls)
+        .children(line)
         .on_layout(|s: &mut App, r: [f32; 4]| {
             s.cover.set_composer(r);
             crate::trace::composer(r);
@@ -294,31 +218,45 @@ pub(crate) fn changes_panel(s: &App, id: &str, k: &Kit) -> El {
 const CARD_MOST: f32 = 400.0;
 
 pub(crate) fn waiting_part(s: &App, x: &Session, k: &Kit) -> Option<El> {
-    waiting_content(s, x, k).map(|(card, washed)| match washed {
+    let (line, card) = waiting_content(s, x, k);
+    let card = card.map(|(card, washed)| match washed {
         true => col().w_full().shrink().min_h(0.0).items_center().px(space::S32).pb(space::S12).child(card_region(card).max_w(look::COLUMN).max_h(k.text_size(CARD_MOST)).radius(radius::CARD).fill(agenthail_ui::theme::you_wash())),
         false => card_region(col().w_full().items_center().child(col().w_full().max_w(look::COLUMN).child(card))),
-    })
+    });
+    match (line, card) {
+        (None, None) => None,
+        (Some(line), None) => Some(line),
+        (None, Some(card)) => Some(card),
+        (Some(line), Some(card)) => Some(col().w_full().shrink().min_h(0.0).child(line).child(card)),
+    }
 }
 
 pub(crate) fn card_region(card: El) -> El {
     col().key("card-region").w_full().shrink().min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(card)
 }
 
-fn waiting_content(s: &App, x: &Session, k: &Kit) -> Option<(El, bool)> {
-    let open = open_request(s, x).is_some();
-    let sent = has_settled(s, x);
-    if let Some(stop) = x.limit(s.now).filter(|_| !open) {
-        return Some((super::limit::card(s, x, &stop, k), false));
+pub(crate) fn waits_for_answer(s: &App, x: &Session) -> bool {
+    let open = open_requests(s, x);
+    if super::waiting::questions(&open) > 0 {
+        return true;
     }
-    let listed = crate::over::need_acts::first_for(s, &x.id).is_some();
-    if open && let Some(card) = in_panel(s, x) {
-        return Some((answer_in_panel(s, x, card, k), false));
+    open.is_empty() && feed::inspect::unreached(x).is_none() && (x.state(s.ov.d.shown) == State::NeedsYou || crate::over::need_acts::first_for(s, &x.id).is_some()) && !has_settled(s, x)
+}
+
+fn waiting_content(s: &App, x: &Session, k: &Kit) -> (Option<El>, Option<(El, bool)>) {
+    let open = open_requests(s, x);
+    if let Some(stop) = x.limit(s.now).filter(|_| open.is_empty()) {
+        return (None, Some((super::limit::card(s, x, &stop, k), false)));
     }
-    if open || feed::inspect::unreached(x).is_some() || ((x.state(s.ov.d.shown) == State::NeedsYou || listed) && !sent) {
-        return Some((waiting_card(s, x, k), true));
+    let line = waits_for_answer(s, x).then(|| question_line(s, x, k));
+    if open.iter().any(|r| super::waiting::approval(r)) {
+        return (line, Some((waiting_card(s, x, super::waiting::approval, true, k), true)));
     }
-    if !sent {
-        return None;
+    if open.is_empty() && feed::inspect::unreached(x).is_some() {
+        return (line, Some((waiting_card(s, x, super::waiting::question, true, k), true)));
+    }
+    if line.is_some() || !has_settled(s, x) {
+        return (line, None);
     }
     let request = settled_request(s, x).map(|r| r.id.clone()).unwrap_or_default();
     let in_flight = s.answering.as_deref() == Some(request.as_str());
@@ -328,33 +266,43 @@ fn waiting_content(s: &App, x: &Session, k: &Kit) -> Option<(El, bool)> {
         _ => (&icons::CHECK_CIRCLE, "Answer sent, waiting for the agent"),
     };
     let line = row().gap(6.0).items_center().child(icon(glyph, k.text_size(12.0)).color(agenthail_ui::theme::ink3())).child(text(label).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink2()));
-    Some((col().key("answer-sent").w_full().items_center().px(space::S24).pb(space::S12).child(line), false))
+    (None, Some((col().key("answer-sent").w_full().items_center().px(space::S24).pb(space::S12).child(line), false)))
 }
 
-fn in_panel(s: &App, x: &Session) -> Option<String> {
-    let me = feed::composer::current(&s.rekeyed, &x.id);
-    let here = s.selected().is_some_and(|id| feed::composer::current(&s.rekeyed, id) == me);
-    if !here || !crate::over::panel::is_open(s) || super::panel::selected(s, x) != super::panel_decisions::DECISIONS {
-        return None;
-    }
-    super::panel_decisions::open(s, x).into_iter().find(|d| feed::composer::current(&s.rekeyed, &d.session_id) == me).map(|d| format!("ask-card-{}", d.id()))
-}
-
-fn answer_in_panel(s: &App, x: &Session, card: String, k: &Kit) -> El {
-    let questions: usize = open_requests(s, x).iter().map(|r| if r.uses_pager() { r.questions.as_ref().map_or(1, |q| q.len().max(1)) } else { 1 }).sum();
-    let count = if questions == 1 { "1 question".to_string() } else { format!("{questions} questions") };
+fn question_line(s: &App, x: &Session, k: &Kit) -> El {
+    let words = match super::waiting::questions(&open_requests(s, x)) {
+        0 => match x.attention.as_ref().map(|a| a.reason.trim()).filter(|r| !r.is_empty()) {
+            Some(reason) => format!("Waiting on you · {reason}"),
+            None => "Waiting on you".to_string(),
+        },
+        1 => "Waiting on you · 1 question".to_string(),
+        n => format!("Waiting on you · {n} questions"),
+    };
+    let id = x.id.clone();
     let line = row()
-        .key("answer-in-panel")
+        .key("question-line")
+        .min_w(0.0)
         .gap(space::S8)
         .items_center()
         .px(space::S8)
         .py(space::S4)
         .radius(radius::CONTROL)
+        .role("button")
+        .label(words.clone())
+        .help("Answer in the panel's Decisions tab")
         .hover(agenthail_ui::theme::hover())
         .child(icon(&icons::HAND, k.text_size(13.0)).color(agenthail_ui::theme::you()))
-        .child(text(format!("Waiting on you · {count} · answer in the panel")).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::you()))
-        .on_press(move |_: &mut App, tx: &mut Tx| tx.focus(card.clone(), true));
+        .child(text(words).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::you()).truncate().min_w(0.0))
+        .on_press(move |s: &mut App| answer_in_panel(s, &id));
     col().w_full().items_center().pb(space::S12).child(col().w_full().max_w(look::COLUMN).px(look::COLUMN_PAD - space::S8).child(line))
+}
+
+pub(crate) fn answer_in_panel(s: &mut App, id: &str) {
+    let here = s.selected().is_some_and(|open| feed::composer::current(&s.rekeyed, open) == feed::composer::current(&s.rekeyed, id));
+    if !here {
+        crate::over::nav::go(s, agenthail_ui::nav::Route::session(id.to_string()));
+    }
+    super::panel::select(s, super::panel_decisions::DECISIONS);
 }
 
 pub(crate) fn session_screen(s: &App, k: &Kit) -> El {

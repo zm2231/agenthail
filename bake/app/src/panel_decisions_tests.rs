@@ -154,92 +154,104 @@ fn a_leads_decisions_tab_lists_its_crews_asks_and_an_answer_anywhere_clears_both
     until(&mut rt, |s| s.ov.inbox.inbox.as_ref().is_some_and(|i| i.decisions.is_empty()));
 
     open_panel(&mut rt, "lead");
-    assert_eq!(tab_title(&rt), None, "answered on the project page, the last ask takes the tab away");
-    assert!(rt.find(DECISIONS_TAB).is_none());
-    let lead = crate::session(&rt.state, "lead").unwrap();
-    assert_eq!(crate::ui::panel::selected(&rt.state, lead), crate::ui::panel::OVERVIEW, "the panel falls back to Overview");
-    assert!(rt.find("rail").is_some(), "and draws it");
+    assert_eq!(tab_title(&rt).as_deref(), Some("Decisions"), "answered on the project page, the tab stays without a count");
+    assert!(rt.find(DECISIONS_TAB).is_some());
+    rt.update(|s, _| crate::ui::panel::select(s, crate::ui::panel_decisions::DECISIONS));
+    settle(&mut rt);
+    assert!(rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some("Nothing waiting on you")), "and says nothing is waiting");
+}
+
+fn line(rt: &Runtime<App>) -> Option<String> {
+    rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("question-line/") && e.text.is_some()).and_then(|e| e.text)
+}
+
+fn in_chat(rt: &Runtime<App>, key: &str) -> bool {
+    rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some(key) && !e.path.contains("/panel/"))
 }
 
 #[test]
-fn a_chat_shows_the_decisions_tab_only_while_it_has_an_open_decision() {
-    if !isolated("panel_decisions::a_chat_shows_the_decisions_tab_only_while_it_has_an_open_decision") {
+fn the_decisions_tab_is_always_there_and_holds_the_chats_own_question() {
+    if !isolated("panel_decisions::the_decisions_tab_is_always_there_and_holds_the_chats_own_question") {
         return;
     }
     let dir = Dir::new("panel-decisions-own");
     let (mut rt, _) = crew(&dir);
     open_panel(&mut rt, "quiet");
-    assert!(rt.find("panel-tab-overview").is_some(), "the panel is open");
-    assert!(rt.find(DECISIONS_TAB).is_none(), "a chat with nothing open has no Decisions tab");
-
-    let w2 = card(&rt, "w2");
-    open_panel(&mut rt, "w2");
-    assert_eq!(tab_title(&rt).as_deref(), Some("Decisions · 1"), "a worker's tab holds its own ask");
+    assert_eq!(tab_title(&rt).as_deref(), Some("Decisions"), "a chat with nothing open still has the tab, without a count");
     rt.update(|s, _| crate::ui::panel::select(s, crate::ui::panel_decisions::DECISIONS));
     settle(&mut rt);
-    assert!(shown_in(&rt, "panel-decisions", &w2), "drawn as its ask card");
+    assert!(rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some("Nothing waiting on you")), "its empty tab says so");
+
+    open_panel(&mut rt, "w2");
+    until(&mut rt, |s| s.requests.get("w2").is_some_and(|r| !r.is_empty()));
+    settle(&mut rt);
+    assert_eq!(tab_title(&rt).as_deref(), Some("Decisions · 1"), "a worker's tab counts its own ask");
+    rt.update(|s, _| crate::ui::panel::select(s, crate::ui::panel_decisions::DECISIONS));
+    settle(&mut rt);
+    assert!(shown_in(&rt, "panel-decisions", "waiting-card"), "its question is answered in the tab");
+    assert!(shown_in(&rt, "panel-decisions", "pick-w2-yes"), "with its options");
     assert!(!shown_in(&rt, "panel-decisions", &card(&rt, "w1")), "and not another worker's");
 }
 
 #[test]
-fn a_link_to_a_chats_decisions_opens_its_decisions_tab() {
-    if !isolated("panel_decisions::a_link_to_a_chats_decisions_opens_its_decisions_tab") {
+fn a_question_in_the_chat_is_one_line_that_opens_the_decisions_tab() {
+    if !isolated("panel_decisions::a_question_in_the_chat_is_one_line_that_opens_the_decisions_tab") {
         return;
     }
-    let dir = Dir::new("panel-decisions-link");
+    let dir = Dir::new("panel-decisions-line");
     let (mut rt, _) = crew(&dir);
-    rt.update(|s, tx| crate::link::on_open_url(s, &format!("{}://session/lead/decisions", crate::link::SCHEME), tx));
-    settle(&mut rt);
-    assert_eq!(rt.state.selected(), Some("lead"));
-    let lead = crate::session(&rt.state, "lead").expect("the lead is listed");
-    assert_eq!(crate::ui::panel::selected(&rt.state, lead), crate::ui::panel_decisions::DECISIONS);
-    assert!(rt.state.ov.inspector.is_open(), "with the panel open on it");
-}
-
-#[test]
-fn the_chat_folds_its_waiting_card_to_one_line_while_the_decisions_tab_shows_it() {
-    if !isolated("panel_decisions::the_chat_folds_its_waiting_card_to_one_line_while_the_decisions_tab_shows_it") {
-        return;
-    }
-    let dir = Dir::new("panel-decisions-fold");
-    let (mut rt, _) = crew(&dir);
-    let w2 = card(&rt, "w2");
-    open_panel(&mut rt, "w2");
+    rt.update(|s, _| {
+        crate::over::nav::go(s, agenthail_ui::nav::Route::session("w2"));
+        s.ov.inspector.set_open(false);
+    });
     until(&mut rt, |s| s.requests.get("w2").is_some_and(|r| !r.is_empty()));
     settle(&mut rt);
-    assert!(rt.find("waiting-card").is_some(), "on Overview the chat shows the full waiting card");
-    assert!(rt.find("answer-in-panel").is_none());
-
-    rt.update(|s, _| crate::ui::panel::select(s, crate::ui::panel_decisions::DECISIONS));
+    assert_eq!(line(&rt).as_deref(), Some("Waiting on you · 1 question"), "the chat shows one amber line");
+    assert!(!in_chat(&rt, "waiting-card"), "and no question card");
+    rt.update(|s, _| s.ov.inspector.set_open(true));
     settle(&mut rt);
-    assert!(rt.find("waiting-card").is_none(), "the question is not shown twice");
-    let line = rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("answer-in-panel/") && e.text.is_some()).and_then(|e| e.text);
-    assert_eq!(line.as_deref(), Some("Waiting on you · 1 question · answer in the panel"));
-    let (x, y) = rt.find("answer-in-panel").expect("the folded line is shown");
+    assert!(line(&rt).is_some() && !in_chat(&rt, "waiting-card"), "with the panel open on Overview it is still one line");
+
+    rt.update(|s, _| s.ov.inspector.set_open(false));
+    settle(&mut rt);
+    let (x, y) = rt.find("question-line").expect("the line is shown");
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     settle(&mut rt);
-    let focused = rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key);
-    assert_eq!(focused.as_deref(), Some(w2.as_str()), "pressing the line moves focus to the panel's card");
-
-    rt.update(|s, _| s.ov.inspector.set_open(false));
-    settle(&mut rt);
-    assert!(rt.find("waiting-card").is_some(), "with the panel closed the full card returns");
-    assert!(rt.find("answer-in-panel").is_none());
+    assert!(rt.state.ov.inspector.is_open() && rt.state.tab == crate::ui::panel_decisions::DECISIONS, "pressing it opens the panel on Decisions");
+    assert!(shown_in(&rt, "panel-decisions", "waiting-card"), "where the question is");
 }
 
 #[test]
-fn a_decisions_link_to_a_waiting_chat_folds_its_card_into_the_open_tab() {
-    if !isolated("panel_decisions::a_decisions_link_to_a_waiting_chat_folds_its_card_into_the_open_tab") {
+fn a_decisions_link_to_a_waiting_chat_opens_its_question_in_the_tab() {
+    if !isolated("panel_decisions::a_decisions_link_to_a_waiting_chat_opens_its_question_in_the_tab") {
         return;
     }
-    let dir = Dir::new("panel-decisions-link-fold");
+    let dir = Dir::new("panel-decisions-link");
     let (mut rt, _) = crew(&dir);
     rt.update(|s, tx| crate::link::on_open_url(s, &format!("{}://session/w2/decisions", crate::link::SCHEME), tx));
     until(&mut rt, |s| s.requests.get("w2").is_some_and(|r| !r.is_empty()));
     settle(&mut rt);
     assert_eq!(rt.state.selected(), Some("w2"));
-    assert!(rt.find("waiting-card").is_none(), "the link opens the Decisions tab, so the chat folds its card");
-    assert!(rt.find("answer-in-panel").is_some(), "and points at the panel instead");
+    assert!(shown_in(&rt, "panel-decisions", "waiting-card"), "the link opens the question in the Decisions tab");
+    assert!(line(&rt).is_some() && !in_chat(&rt, "waiting-card"), "and the chat keeps its one line");
+}
+
+#[test]
+fn a_permission_approval_stays_in_the_chat() {
+    if !isolated("panel_decisions::a_permission_approval_stays_in_the_chat") {
+        return;
+    }
+    let dir = Dir::new("panel-decisions-approval");
+    let (mut rt, _) = crew(&dir);
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("quiet")));
+    settle(&mut rt);
+    let approval: feed::catalog::OpenRequest = serde_json::from_value(json!({"id": "perm-1", "kind": "approval", "tool": "Bash", "title": "Run git push", "actions": [{"id": "allow", "title": "Allow"}, {"id": "deny", "title": "Deny"}]})).unwrap();
+    rt.update(move |s, _| {
+        s.requests.insert("quiet".into(), vec![approval]);
+    });
+    settle(&mut rt);
+    assert!(in_chat(&rt, "waiting-card"), "an approval holding the turn keeps its card in the chat");
+    assert!(line(&rt).is_none(), "and is not a question line");
 }

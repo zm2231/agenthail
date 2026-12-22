@@ -1,6 +1,7 @@
 use feed::catalog::Session;
 use feed::decisions::Decision;
-use rune::{El, ScrollSpec, col};
+use agenthail_ui::theme::{radius, space};
+use rune::{El, ScrollSpec, col, text};
 use rune_kit::Kit;
 
 use crate::App;
@@ -23,19 +24,39 @@ pub fn open<'a>(s: &'a App, x: &Session) -> Vec<&'a Decision> {
     list
 }
 
+fn shown<'a>(s: &'a App, x: &Session) -> (Vec<&'a Decision>, bool) {
+    let mine = super::session::waits_for_answer(s, x);
+    let me = feed::composer::current(&s.rekeyed, &x.id);
+    let listed = open(s, x).into_iter().filter(|d| !mine || feed::composer::current(&s.rekeyed, &d.session_id) != me).collect();
+    (listed, mine)
+}
+
 pub fn entries(s: &App, x: &Session) -> Vec<Entry> {
-    let n = open(s, x).len();
-    if n == 0 {
-        return Vec::new();
-    }
-    vec![Entry { id: DECISIONS.to_string(), title: format!("Decisions · {n}"), closes: false }]
+    let (listed, mine) = shown(s, x);
+    let own = if mine { super::waiting::questions(&super::waiting::open_requests(s, x)).max(1) } else { 0 };
+    let n = listed.len() + own;
+    vec![Entry { id: DECISIONS.to_string(), title: if n == 0 { "Decisions".to_string() } else { format!("Decisions · {n}") }, closes: false }]
 }
 
 pub fn body(s: &App, x: &Session, _: &str, k: &Kit) -> El {
+    let (listed, mine) = shown(s, x);
+    let mine = mine.then(|| col().w_full().px(space::S12).pb(space::S12).child(col().key("own-asks").w_full().radius(radius::CARD).fill(agenthail_ui::theme::you_wash()).child(super::waiting::waiting_card(s, x, super::waiting::question, false, k))));
+    if listed.is_empty() && mine.is_none() {
+        return col()
+            .key("panel-decisions")
+            .w_full()
+            .grow(1.0)
+            .items_center()
+            .justify_center()
+            .gap(space::S8)
+            .padding(space::S24)
+            .child(text("Nothing waiting on you").font(k.text(agenthail_ui::theme::BODY_STRONG)).color(agenthail_ui::theme::ink2()))
+            .child(text("Questions from this chat land here and stay until you answer them.").font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink3()).wrap().max_w(260.0));
+    }
     col()
         .key("panel-decisions")
         .w_full()
         .h_full()
         .scroll(ScrollSpec { stick_bottom: false })
-        .child(col().w_full().pt(12.0).children(open(s, x).into_iter().map(|d| crate::over::decision_card::card(s, d, None, k, k))))
+        .child(col().w_full().pt(12.0).pb(space::S48).children(mine).children(listed.into_iter().map(|d| crate::over::decision_card::card(s, d, None, k, k))))
 }

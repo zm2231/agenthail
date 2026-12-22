@@ -1,6 +1,6 @@
 use rune::{El, TextEdit, Tx, col, row, text, text_input};
 use agenthail_ui::page::Page;
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
+use rune_kit::{IconButton, IconButtonVariant, Kit};
 use rune_theme_opencode::icons;
 
 use crate::over::ui::{self, BODY, BODY_STRONG, META, Room, strong, weak};
@@ -113,7 +113,7 @@ pub(crate) fn composer(s: &App, placeholder: &str, lead: &str, quiet: bool, k: &
     if let Some(why) = crate::session(s, lead).and_then(feed::notice::read_only) {
         return col().w_full().max_w(agenthail_ui::page::metrics().column_max).px(28.0).pb(16.0).child(col().w_full().radius(14.0).fill(k.c.surface_raised).border(1.0, ui::edge()).child(crate::ui::session::closed_note(why, k))).on_layout(|s: &mut App, r: [f32; 4]| s.cover.set_composer(r));
     }
-    let (to, to2) = (lead.to_string(), lead.to_string());
+    let to = lead.to_string();
     let input = crate::ui::paste::field(text_input(&s.composer, k.text(BODY.lh(21.0)))
         .key("composer")
         .label("Message")
@@ -124,48 +124,24 @@ pub(crate) fn composer(s: &App, placeholder: &str, lead: &str, quiet: bool, k: &
         .on_edit(|s: &mut App| &mut s.composer))
         .on_input_key(crate::ui::complete::key)
         .on_submit(move |s: &mut App, tx: &mut Tx| crate::send_to(s, &to, tx));
-    let as_note = crate::session(s, lead).is_some_and(|x| x.capabilities.reaches_as_note).then(|| feed::notice::SENDS_AS_NOTE.to_string());
-    let moving = crate::session(s, lead).is_some_and(|x| x.moving.is_some());
-    let status = moving.then(|| feed::moves::COMPOSER_NOTE.to_string()).or_else(|| crate::composer_note(s, lead)).or(as_note).or_else(|| crate::send_busy(s, lead).map(|b| b.hint().to_string())).unwrap_or_else(|| "Sends as you".into());
-    let controls = row()
-        .w_full()
-        .items_center()
-        .gap(6.0)
-        .children(crate::ui::attach::button(s, lead, k))
-        .children(crate::session(s, lead).and_then(|x| crate::ui::holders::picker(s, x, k)))
-        .child(ui::spacer());
-    let unsent = s.unsent.has(lead);
-    let working = moving || unsent || crate::sending(s, lead) || s.stopping.contains(lead) || crate::send_busy(s, lead).is_some() || crate::busy_delivery(s, lead).is_some() || crate::can_stop(s, lead);
-    let resting = quiet && !working;
-    let status_text = match crate::composer_note(s, lead).filter(|_| moving) {
-        Some(note) => text(status).font(k.text(META)).color(weak(k)).help(note),
-        None => text(status).font(k.text(META)).color(weak(k)),
-    };
-    let (controls, stuck) = if unsent {
-        (controls, Some(crate::ui::session::stuck(s, lead, status_text, k).px(0.0).pb(0.0)))
-    } else {
-        (controls.child(status_text), None)
-    };
-    let controls = match crate::busy_delivery(s, lead) {
-        Some(choice) => {
-            let to = lead.to_string();
-            controls.child(Button::new(choice.label()).variant(ButtonVariant::Ghost).control_size(ControlSize::Small).build(k).key("busy-delivery").on_press(move |s: &mut App| crate::pick_busy(s, &to, choice.other())))
-        }
-        None => controls,
-    };
-    let controls = if crate::can_stop(s, lead) {
-        let to = lead.to_string();
-        controls.child(Button::new("Stop").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).build(k).key("stop").on_press(move |s: &mut App| crate::stop(s, &to)))
-    } else {
-        controls
-    };
     let lead_session = crate::session(s, lead);
-    let send = IconButton::new(&icons::ARROW_UP).variant(IconButtonVariant::Contrast).label("Send").on_press(move |s: &mut App, tx: &mut Tx| crate::ui::complete::submit(s, &to2, tx)).build(k);
-    let (input, controls) = if resting {
-        (row().w_full().gap(6.0).items_center().child(input.grow(1.0).min_w(0.0)).children(crate::ui::attach::button(s, lead, k)).child(send), None)
-    } else {
-        (input, Some(controls.child(send)))
+    let attention = lead_session.and_then(|x| crate::ui::send_bar::attention(s, x, k));
+    let (stuck, line) = match (s.unsent.has(lead), attention) {
+        (true, attention) => (Some(crate::ui::session::stuck(s, lead, attention.unwrap_or_else(|| text("")), k).px(0.0).pb(0.0)), None),
+        (false, attention) => (None, attention.map(|a| a.truncate().shrink().min_w(0.0))),
     };
+    let send = crate::ui::send_bar::send(s, lead, k);
+    let input = row()
+        .key("composer-row")
+        .w_full()
+        .gap(6.0)
+        .items_end()
+        .children(crate::ui::attach::button(s, lead, k))
+        .child(input.grow(1.0).min_w(0.0))
+        .children(crate::ui::send_bar::stop(s, lead, k))
+        .children(lead_session.and_then(|x| crate::ui::send_bar::steer(s, x, k)))
+        .child(send);
+    let resting = quiet && stuck.is_none() && line.is_none();
     col()
         .w_full()
         .max_w(agenthail_ui::page::metrics().column_max)
@@ -191,6 +167,6 @@ pub(crate) fn composer(s: &App, placeholder: &str, lead: &str, quiet: bool, k: &
                 .children(crate::ui::paste::editor(s, main_kit))
                 .child(input)
                 .children(stuck)
-                .children(controls),
+                .children(line),
         )
 }

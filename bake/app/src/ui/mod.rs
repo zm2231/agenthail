@@ -35,6 +35,9 @@ pub mod new_session;
 pub(crate) mod notice;
 pub mod panel;
 pub(crate) mod panel_decisions;
+pub(crate) mod panel_views;
+pub(crate) mod peers;
+pub(crate) mod send_bar;
 pub mod paste;
 pub mod pr_link;
 pub(crate) mod ready;
@@ -97,6 +100,7 @@ fn window(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, in_session: bool, main: 
     session_menu::overlays(s, &mut top, &k);
     attach::overlays(s, &mut top, &k);
     holders::overlays(s, &mut top, &k);
+    panel::overlays(s, &mut top, &k);
     role::overlays(s, &mut top, &k);
     tabs::overlays(s, &mut top, &k);
     crate::over::set_overlaid(!top.is_empty());

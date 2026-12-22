@@ -262,3 +262,19 @@ fn a_chat_only_the_listing_knows_is_kept_when_opened_in_a_tab() {
     assert!(!matches!(crate::over::search::pinned(&rt.state, "z"), feed::search::Pinned::Unpinned), "a new tab keeps the listed row");
     assert_eq!(rt.state.route(), Some(&agenthail_ui::nav::Route::session("z")), "and shows the chat in it");
 }
+
+#[test]
+fn a_working_jump_row_shows_its_gist_without_repeating_working() {
+    if !isolated("rows_memo::a_working_jump_row_shows_its_gist_without_repeating_working") {
+        return;
+    }
+    let dir = Dir::new("rows-jump-working");
+    let mut list = with("a", json!({"status": "busy", "display": {"kind": "working", "label": "Working"}, "heldWork": [{"id": "p1-W1", "text": "Spec the refutation search"}]}));
+    list[1] = session("b", 1, json!({"name": "Bravo two", "status": "busy", "display": {"kind": "working", "label": "Working"}}));
+    let mut rt = runtime(app(list, &dir), SIZE);
+    rt.update(|s, _| s.ov.jump = Some(rune::TextEdit::new("")));
+    settle(&mut rt);
+    let texts: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect();
+    assert!(texts.iter().any(|t| t == "Spec the refutation search"), "the gist stays: {texts:?}");
+    assert!(!texts.iter().any(|t| t == "Working" || t.starts_with("Working · ")), "the dot already says working: {texts:?}");
+}
