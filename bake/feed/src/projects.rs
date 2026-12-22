@@ -158,11 +158,11 @@ pub fn entries(p: &ProjectRecord, tiles: &Arrangement, arranged: &[String]) -> V
         lead.push(Entry::on(Item::Rename, "Rename…"));
     }
     if !p.archived {
-        let mut message = Entry::on(Item::Message, "Message Every Conversation…");
+        let mut message = Entry::on(Item::Message, "Message Every Chat…");
         message.note = Some(crate::project_message::help(p.name()));
         lead.push(message);
         for c in p.checkouts.iter().filter(|c| !c.archived) {
-            lead.push(Entry::on(Item::NewConversation { host: c.host.target().to_string(), folder: c.root_path.clone() }, format!("New conversation{}", p.place(c))));
+            lead.push(Entry::on(Item::NewConversation { host: c.host.target().to_string(), folder: c.root_path.clone() }, format!("New Chat{}", p.place(c))));
         }
         let change = !p.coordinators.is_empty();
         lead.push(Entry::on(Item::Lead { change }, if change { "Change Lead…" } else { "Set Lead…" }));

@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use rune::{Cx, El, ScrollSpec, Tx, col, icon, row};
+use rune::{Cx, El, ScrollSpec, Tx, col, el, icon, row};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, KitCx};
 use rune_theme_opencode::icons;
 
@@ -337,7 +337,7 @@ fn trailing_key(room: Room, k: &Kit) -> String {
 
 fn room(s: &App, k: &Kit) -> Room {
     let (Some(start), Some(end)) = (ui::fit_width(s, LEADING_START), ui::fit_width(s, TRAILING_END)) else { return Room::Labels };
-    let title = crate::over::nav::width(s) + rune::text::advance("Home", k.text(BODY_STRONG));
+    let title = crate::over::nav::width(s);
     let lead = if crate::ui::tabs::shown(s) { ui::fit_width(s, LEADING_WIDTH).unwrap_or(title) + TOOLBAR_GAP + k.text_size(TOOLBAR_TABS_MIN) + crate::ui::tabs::notice_room(s, k) } else { title };
     let free = end - start - lead.max(k.text_size(ui::TOOLBAR_TITLE_MIN)) - ui::toolbar_fade(k);
     ui::room(s, free, |room| trailing_key(room, k))
@@ -352,7 +352,7 @@ fn talk(room: Room, k: &Kit) -> El {
 }
 
 fn title(s: &App, k: &Kit) -> El {
-    let leading = crate::over::nav::lead(s, k, ui::crumb(&[("Home", true)], k)).key("home-leading").on_layout(|s: &mut App, r: [f32; 4]| {
+    let leading = crate::over::nav::lead(s, k, el()).key("home-leading").on_layout(|s: &mut App, r: [f32; 4]| {
         ui::keep_width(s, LEADING_START, r[0]);
         ui::keep_width(s, LEADING_WIDTH, r[2]);
     });

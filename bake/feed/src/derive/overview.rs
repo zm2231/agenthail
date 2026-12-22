@@ -93,14 +93,21 @@ pub fn standing(x: &Session, needs: &[Need], now: time::OffsetDateTime) -> Stand
 
 impl World {
     pub fn agents<'a>(&'a self, project: &Project, needs: &[Need]) -> Vec<(&'a Session, Standing)> {
-        let mut list: Vec<(&Session, Standing)> = project
+        let own = project
             .sessions
             .iter()
             .filter(|id| project.lead.as_deref() != Some(id.as_str()))
             .filter_map(|id| self.session(id))
             .map(|x| (x, standing(x, needs, self.now)))
-            .filter(|(x, st)| *st != Standing::Idle || self.hours(&x.last_active) < IDLE_HOURS)
-            .collect();
+            .filter(|(x, st)| *st != Standing::Idle || self.hours(&x.last_active) < IDLE_HOURS);
+        let elsewhere = project
+            .lead
+            .iter()
+            .flat_map(|lead| self.crew(lead))
+            .filter(|x| !project.sessions.contains(&x.id))
+            .map(|x| (x, standing(x, needs, self.now)))
+            .filter(|(_, st)| *st != Standing::Idle);
+        let mut list: Vec<(&Session, Standing)> = own.chain(elsewhere).collect();
         list.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| at_desc(&a.0.last_active, &b.0.last_active)));
         list
     }

@@ -331,21 +331,20 @@ fn every_settings_tab_is_listed_and_opens_at_larger_text() {
 }
 
 #[test]
-fn the_home_toolbar_keeps_its_title_at_larger_text_and_its_labels_after_going_back() {
-    if !isolated("text_scale::the_home_toolbar_keeps_its_title_at_larger_text_and_its_labels_after_going_back") {
+fn the_home_toolbar_stays_clear_of_its_buttons_at_larger_text_and_gets_its_labels_back() {
+    if !isolated("text_scale::the_home_toolbar_stays_clear_of_its_buttons_at_larger_text_and_gets_its_labels_back") {
         return;
     }
     let dir = Dir::new("text-scale-now-bar");
     let normal = laid_out(1.0, "now", &dir);
-    let now_title = |rt: &Runtime<App>| rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("home-leading") && e.text.as_deref() == Some("Home")).expect("the title is on screen").rect;
-    let (plain, plain_title) = (rect(&normal, "talk"), now_title(&normal));
+    let in_toolbar = |rt: &Runtime<App>| rt.elements().into_iter().any(|e| !e.exiting && e.path.contains("/home-leading/") && e.text.as_deref() == Some("Home"));
+    assert!(!in_toolbar(&normal), "the page's own heading names Home, so the toolbar doesn't repeat it");
+    let plain = rect(&normal, "talk");
     let mut rt = laid_out(1.6, "now", &dir);
     rt.frame(DT);
     rt.frame(DT);
-    let title = now_title(&rt);
-    let needs = rect(&rt, "home-trailing");
-    assert!(title[2] >= plain_title[2] * 1.5, "Home keeps its whole title at 1.6: {title:?} vs {plain_title:?}");
-    assert!(title[0] + title[2] <= needs[0], "the title {title:?} sits clear of the buttons {needs:?}");
+    let (leading, buttons) = (rect(&rt, "home-leading"), rect(&rt, "home-trailing"));
+    assert!(leading[0] + leading[2] <= buttons[0], "back and forward {leading:?} sit clear of the buttons {buttons:?}");
     crate::look::hold_text_scale(Some(1.0));
     for _ in 0..4 {
         rt.frame(DT);
