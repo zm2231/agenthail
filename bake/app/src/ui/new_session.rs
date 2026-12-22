@@ -130,7 +130,7 @@ impl Sheet {
     }
 
     fn host_name(&self) -> String {
-        self.hosts.iter().find(|h| h.id == self.launch.host).map(|h| h.name.clone()).unwrap_or_else(|| if self.launch.host.is_empty() { "this computer".into() } else { self.launch.host.clone() })
+        self.hosts.iter().find(|h| h.id == self.launch.host).map(|h| h.name.clone()).unwrap_or_else(|| if self.launch.host.is_empty() { crate::pairing::here() } else { self.launch.host.clone() })
     }
 
     fn host_ready(&self) -> bool {

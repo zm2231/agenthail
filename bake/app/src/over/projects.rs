@@ -896,7 +896,7 @@ fn sheet_view(s: &App, sheet: &Sheet, layer: &mut Vec<El>, k: &Kit) {
                 let labels = projects::host_labels(s.ov.projects.hosts.iter().map(|h| (h.id.as_str(), h.name.as_str())));
                 let choices = s.ov.projects.hosts.iter().map(|h| {
                     let name = labels.get(&h.id).cloned().unwrap_or_else(|| h.name.clone());
-                    (if h.is_local() { format!("{name} · this computer") } else { name }, h.id.clone())
+                    (if h.is_local() && !crate::pairing::on() { format!("{name} · this computer") } else { name }, h.id.clone())
                 }).collect();
                 body = body.child(field("Computer", select(Picker { key: "project-host", pick: Pick::Host, placeholder: "This computer", on: pick_host }, choices, host, open, &mut popups, k), k));
             }

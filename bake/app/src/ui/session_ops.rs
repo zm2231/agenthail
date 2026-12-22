@@ -114,7 +114,7 @@ fn send_move(s: &mut App, session: &str, title: &str, host: &str, host_name: &st
         return;
     }
     let asker = s.windows.current();
-    let here = if s.menus.ops.here.is_empty() { "this computer".to_string() } else { s.menus.ops.here.clone() };
+    let here = if s.menus.ops.here.is_empty() { crate::pairing::here() } else { s.menus.ops.here.clone() };
     let (session, title, host, host_name) = (session.to_string(), title.to_string(), host.to_string(), host_name.to_string());
     spawn(s, move |c| Done::Moved(c.move_session(&session, &host, &host_name, stop_terminal).notice(&session, &title, &host, &host_name, &here), asker));
 }

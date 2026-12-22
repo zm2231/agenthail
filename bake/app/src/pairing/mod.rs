@@ -87,6 +87,10 @@ pub fn unpaired() -> bool {
     computers::with(|b| b.current().is_none()) == Some(true)
 }
 
+pub fn here() -> String {
+    computers::with(|b| b.current().map(|c| c.host_name.clone())).flatten().unwrap_or_else(|| "this computer".into())
+}
+
 const LOOPBACK: bool = cfg!(debug_assertions);
 
 pub fn offered(s: &mut App, link: &str) {

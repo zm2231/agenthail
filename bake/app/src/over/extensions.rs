@@ -14,7 +14,7 @@ use rune_theme_opencode::icons;
 use crate::over::extension_sheets::{self, Sheets};
 use agenthail_ui::page::Page;
 use crate::over::ui::{self, BODY, BODY_STRONG, TITLE, META};
-use agenthail_ui::theme;
+use agenthail_ui::{form, theme};
 use agenthail_ui::wake::channel;
 use crate::over::extension_web::{Which, address, drive, in_web, own, serving, with_own};
 use crate::web::Webs;
@@ -515,7 +515,7 @@ fn approval_line(s: &App, ext: &Extension, host_local: bool, host_name: &str, k:
                     .key(format!("ext-approve-{}", ext.id)),
             )
         }
-        Approval::Direct => Some(text(format!("Nothing has asked for it yet. {}, approve it with agenthail extensions approve {}.", if host_local { "On this computer".to_string() } else { format!("On {host_name}") }, ext.id)).font(k.text(META)).color(theme::ink2()).wrap().w_full()),
+        Approval::Direct => Some(text(format!("Nothing has asked for it yet. {}, approve it with agenthail extensions approve {}.", if host_local { on_here() } else { format!("On {host_name}") }, ext.id)).font(k.text(META)).color(theme::ink2()).wrap().w_full()),
     }
 }
 
@@ -526,6 +526,10 @@ fn capability_line(title: &str, caps: &[String], asked: bool, k: &Kit) -> Option
     let words: Vec<String> = caps.iter().map(|c| capability_words(c)).collect();
     let color = if asked { theme::you() } else { theme::ink2() };
     Some(text(format!("{title} {}", words.join(" · "))).font(k.text(META)).color(color).wrap().w_full())
+}
+
+fn on_here() -> String {
+    format!("On {}", crate::pairing::here())
 }
 
 fn scope_words(own: &[&Entry]) -> String {
@@ -579,7 +583,7 @@ fn extension_row(s: &App, ext: &Extension, own: &[&Entry], host: &Host, k: &Kit)
         more = more.child(row().w_full().child(line));
     }
     if own.is_empty() {
-        more = more.child(text("No page. Its jobs and actions run in the background.".to_string()).font(k.text(META)).color(theme::ink3()));
+        more = more.child(text("No page. Its jobs and actions run in the background.".to_string()).font(k.text(META)).color(theme::ink3()).wrap().w_full());
     } else {
         more = more.child(col().w_full().gap(theme::space::S2).ml(-theme::space::S8).children(own.iter().map(|e| entry_row(e, s.ov.ext.pins.contains(&e.id()), k))));
     }
@@ -599,7 +603,7 @@ fn host_tools(s: &App, catalog: &Catalog, k: &Kit) -> Option<El> {
         .variant(ButtonVariant::Ghost)
         .control_size(ControlSize::Small)
         .icon(&agenthail_ui::icons::CLOCK)
-        .help(if catalog.host.is_local() { "Every change to the extensions on this computer, with Undo".to_string() } else { format!("Every change to the extensions on {}, with Undo", catalog.host.name) })
+        .help(if catalog.host.is_local() { format!("Every change to the extensions on {}, with Undo", crate::pairing::here()) } else { format!("Every change to the extensions on {}, with Undo", catalog.host.name) })
         .on_press(move |s: &mut App| extension_sheets::open_history(s, history_host.clone()))
         .build(k)
         .key(format!("ext-history-{key}"));
@@ -617,17 +621,19 @@ fn host_tools(s: &App, catalog: &Catalog, k: &Kit) -> Option<El> {
 
 fn catalog_block(s: &App, catalog: &Catalog, titled: bool, k: &Kit) -> El {
     let mut block = col().w_full().gap(10.0);
+    let touch = form::touch();
     let mut head = row().w_full().gap(8.0).items_center().pt(6.0);
     if titled {
-        let title = if catalog.host.is_local() { "On this computer".to_string() } else { format!("On {}", catalog.host.name) };
-        head = head.child(text(title).font(k.text(TITLE)).color(theme::ink()));
+        let title = if catalog.host.is_local() { on_here() } else { format!("On {}", catalog.host.name) };
+        head = head.child(text(title).font(k.text(TITLE)).color(theme::ink()).truncate().shrink());
     }
     head = head.child(ui::spacer());
-    if let Some(at) = catalog.fetched {
+    let age = catalog.fetched.map(|at| {
         let refreshing = s.ov.ext.listing.contains(&catalog.key());
-        head = head.child(text(feed::extensions::age(at.elapsed().as_secs(), refreshing)).font(k.text(META)).color(theme::ink3()).key(format!("ext-age-{}", catalog.key())));
-    }
-    block = block.child(head.children(host_tools(s, catalog, k)));
+        text(feed::extensions::age(at.elapsed().as_secs(), refreshing)).font(k.text(META)).color(theme::ink3()).key(format!("ext-age-{}", catalog.key()))
+    });
+    let tools = host_tools(s, catalog, k).map(|t| t.shrink_by(0.0));
+    block = if touch { block.child(col().w_full().child(head.children(tools)).children(age)) } else { block.child(head.children(age).children(tools)) };
     if let Some(error) = &catalog.error {
         block = block.child(text(error.clone()).font(k.text(META)).color(theme::fail()).wrap().w_full());
     }
@@ -640,6 +646,9 @@ fn catalog_block(s: &App, catalog: &Catalog, titled: bool, k: &Kit) -> El {
     if list.extensions.is_empty() && catalog.error.is_none() {
         let empty = if catalog.host.is_local() { "No apps installed. Apps add pages, panel tabs and Home cards. Use New app to describe one.".to_string() } else { format!("No apps on {}.", catalog.host.name) };
         return block.child(text(empty).font(k.text(BODY)).color(theme::ink2()));
+    }
+    if list.extensions.is_empty() {
+        return block;
     }
     let all: Vec<Entry> = every(s).into_iter().filter(|e| e.host_id == catalog.key()).collect();
     let mut card = col().w_full().radius(theme::radius::CARD).fill(theme::raised()).py(theme::space::S4);
@@ -656,7 +665,7 @@ fn catalog_block(s: &App, catalog: &Catalog, titled: bool, k: &Kit) -> El {
 fn reload_button(s: &App, k: &Kit) -> Option<El> {
     let has_local = s.ov.ext.catalogs.iter().any(|c| c.host.is_local() && c.list.is_some());
     if !s.ov.ext.settings {
-        return has_local.then(|| text("Reload them with agenthail extensions reload".to_string()).font(k.text(META)).color(theme::ink3()));
+        return (has_local && !form::touch()).then(|| text("Reload them with agenthail extensions reload".to_string()).font(k.text(META)).color(theme::ink3()));
     }
     has_local.then(|| {
         let busy = s.ov.ext.acting.is_some();
@@ -674,7 +683,7 @@ fn reload_button(s: &App, k: &Kit) -> Option<El> {
 
 pub fn hub(s: &App, cx: &mut Cx<App>, main_kit: &Kit) -> El {
     let k = cx.kit();
-    let mut list = col().w_full().max_w(880.0).gap(theme::space::S24).px(theme::space::S32).pt(theme::space::S24).pb(theme::space::S32);
+    let mut list = col().w_full().max_w(880.0).gap(theme::space::S24).px(form::gutter(theme::space::S32)).pt(theme::space::S24).pb(theme::space::S32);
     list = list.child(row().w_full().items_center().child(text("Apps".to_string()).font(k.text(ui::PAGE)).color(theme::ink())).child(ui::spacer()).children(reload_button(s, &k)));
     if s.hosts.client().is_none() {
         list = list.child(text("Fixture mode: no daemon to list apps from.".to_string()).font(k.text(BODY)).color(theme::ink2()));
