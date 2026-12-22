@@ -74,7 +74,7 @@ pub fn session_window(s: &App, cx: &mut Cx<App>) -> El {
 
 fn notice_here(s: &App, main: bool) -> Option<&str> {
     if main {
-        return s.ov.notice.as_deref();
+        return s.ov.notice.as_deref().filter(|n| !connect::says_it(s, n));
     }
     crate::over::window_notice(s, s.selected()?)
 }

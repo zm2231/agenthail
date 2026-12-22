@@ -344,6 +344,10 @@ fn kept_for(s: &App) -> Option<Duration> {
     Some(Duration::try_from(now - s.ov.live.kept_at().unwrap_or(now)).unwrap_or_default())
 }
 
+pub fn says_it(s: &App, notice: &str) -> bool {
+    agenthail_ui::form::touch() && notice.starts_with(crate::OVERVIEW_FAILED) && s.link.problem.is_some() && !catalog_shown(s)
+}
+
 pub fn screen(s: &App, cx: &mut Cx<App>, chrome: &KitTheme) -> Option<El> {
     let k = cx.kit();
     if catalog_shown(s) {

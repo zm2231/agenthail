@@ -497,7 +497,8 @@ fn a_phone_whose_only_computer_is_gone_can_still_reach_its_computers_and_add_one
     let gone = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
     let kept: Arc<Mutex<Vec<Computer>>> = Arc::new(Mutex::new(vec![serde_json::from_value(json!({"hostID": "h-a", "hostName": "h-a", "endpoint": format!("http://{gone}"), "token": SECRET})).unwrap()]));
     let mut rt = phone(&kept);
-    until(&mut rt, "the lost computer", |rt| shown(rt).contains("Can't reach your computer"));
+    until(&mut rt, "the lost computer", |rt| rt.state.ov.notice.is_some() && shown(rt).contains("Can't reach your computer"));
+    assert!(!shown(&rt).contains("Couldn't refresh the overview"), "the page says it once");
     for e in rt.elements().iter().filter(|e| e.text.as_deref().is_some_and(|t| t.contains("Tailscale"))) {
         assert!(e.rect[0] >= 16.0 && e.rect[0] + e.rect[2] <= 386.0, "the words keep clear of the edges: {:?}", e.rect);
     }

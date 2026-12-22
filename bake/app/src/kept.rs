@@ -88,7 +88,7 @@ fn writer() -> &'static Sender<Save<(u64, Kept)>> {
 }
 
 fn write_apart<T>(rx: &Receiver<Save<(u64, T)>>, settle: Duration, apart: Duration, unread: impl Fn(&T) -> HashSet<String>, mut write: impl FnMut((u64, T)) -> bool) {
-    let mut written: Option<(u64, Instant, HashSet<String>)> = None;
+    let mut written: Option<(u64, Instant, Option<HashSet<String>>)> = None;
     while let Ok(first) = rx.recv() {
         let mut due = Instant::now();
         let mut next = Ok(first);
@@ -101,7 +101,7 @@ fn write_apart<T>(rx: &Receiver<Save<(u64, T)>>, settle: Duration, apart: Durati
                     if latest.as_ref().is_none_or(|(computer, _)| *computer != news.0) {
                         due = last.map_or(soon, |(_, at, _)| soon.max(*at + apart));
                     }
-                    if due > soon && last.is_some_and(|(.., before)| !before.is_subset(&unread(&news.1))) {
+                    if due > soon && last.is_some_and(|(.., before)| before.as_ref().is_none_or(|before| !before.is_subset(&unread(&news.1)))) {
                         due = soon;
                     }
                     latest = Some(news);
@@ -117,11 +117,8 @@ fn write_apart<T>(rx: &Receiver<Save<(u64, T)>>, settle: Duration, apart: Durati
         if let Some(latest) = latest {
             let (computer, left) = (latest.0, unread(&latest.1));
             let done = write(latest);
-            let left = match written.take() {
-                Some((before, _, still)) if !done && before == computer => still,
-                _ => left,
-            };
-            written = Some((computer, Instant::now(), left));
+            let on_disk = if done { Some(left) } else { written.take().filter(|(before, ..)| *before == computer).and_then(|(.., still)| still) };
+            written = Some((computer, Instant::now(), on_disk));
         }
     }
 }
@@ -167,8 +164,10 @@ mod tests {
         let unread = |(ids, _): &(Ids, bool)| ids.iter().map(|id| id.to_string()).collect();
         let writer = std::thread::spawn(move || write_apart(&rx, ms(20), Duration::from_secs(600), unread, |(_, (ids, works))| wrote.send(ids).is_ok() && works));
         let say = |ids: Ids, works: bool| tx.send(Save::Soon((1, (ids, works)))).unwrap();
-        say(&["a", "b"], true);
-        assert_eq!(writes.recv_timeout(long).unwrap(), ["a", "b"]);
+        for works in [false, true] {
+            say(&["a", "b"], works);
+            assert_eq!(writes.recv_timeout(long).unwrap(), ["a", "b"], "a first write that failed is tried again soon");
+        }
         say(&["a", "b", "c"], true);
         assert!(writes.recv_timeout(ms(100)).is_err(), "another unread chat is ordinary news");
         say(&["b", "c"], false);
