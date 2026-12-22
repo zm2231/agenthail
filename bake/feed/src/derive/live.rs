@@ -9,8 +9,9 @@ use time::OffsetDateTime;
 use crate::catalog::{Client, Session, parse_time};
 use crate::menu::Patch;
 use crate::derive::phase::Steps;
+use crate::derive::wanted::Named;
 use crate::derive::tails::{self, Tail, Tails};
-use crate::derive::world::{Actor, Parts, Recorded, Rows, Work, WorkKey, World, prepared};
+use crate::derive::world::{Parts, Recorded, Rows, Work, WorkKey, World, prepared};
 use crate::shared::own;
 use crate::item::Item;
 
@@ -52,8 +53,6 @@ pub struct Known {
     wanted: HashSet<String>,
     opened: HashSet<String>,
     changed: HashMap<String, Instant>,
-    actors: HashMap<String, Option<Instant>>,
-    needed: BTreeSet<String>,
     sessions: Arc<Vec<Session>>,
     rows: HashMap<String, Vec<Arc<Work>>>,
     listed: Option<(HashMap<String, String>, HashSet<String>)>,
@@ -150,9 +149,6 @@ impl Known {
             self.stranger_waits = true;
         }
         let later = at + RETRY;
-        for until in self.actors.values_mut().flatten().filter(|u| **u <= at) {
-            *until = later;
-        }
         for held in self.ledgers.values_mut() {
             if let Some(until) = held.retry.as_mut().filter(|u| **u <= at) {
                 *until = later;
@@ -170,26 +166,6 @@ impl Known {
 
     fn hold(&mut self, id: &str, read_at: Instant, rows: Option<&Vec<Arc<Work>>>) {
         self.ledgers.insert(id.to_string(), Held { read_at, retry: rows.is_none().then(|| read_at + RETRY) });
-    }
-
-    pub fn need(&mut self, ids: Vec<String>) {
-        self.needed.extend(ids);
-    }
-
-    fn unlisted(&self) -> impl Iterator<Item = &String> {
-        let listed: HashSet<&str> = self.sessions.iter().map(|s| s.id.as_str()).collect();
-        self.needed.iter().filter(move |id| self.listed.is_some() && !listed.contains(id.as_str()))
-    }
-
-    pub fn unnamed(&self, now: Instant) -> Vec<String> {
-        self.unlisted().filter(|id| self.actors.get(*id).is_none_or(|until| until.is_some_and(|at| at <= now))).cloned().collect()
-    }
-
-    pub fn named(&mut self, named: &Named) {
-        for id in &named.asked {
-            let again = if named.actors.contains_key(id) { None } else { Some(named.at + if named.gone.contains(id) { GONE_AGAIN } else { RETRY }) };
-            self.actors.insert(id.clone(), again);
-        }
     }
 
     pub fn usage_last(&self) -> Option<Vec<Value>> {
@@ -273,7 +249,7 @@ impl Known {
     }
 
     pub fn carry(&mut self) -> Known {
-        Known { opened: std::mem::take(&mut self.opened), wanted: std::mem::take(&mut self.wanted), usage: self.usage.take(), needed: std::mem::take(&mut self.needed), ..Known::default() }
+        Known { opened: std::mem::take(&mut self.opened), wanted: std::mem::take(&mut self.wanted), usage: self.usage.take(), ..Known::default() }
     }
 
     pub fn orphans(&self) -> Vec<String> {
@@ -284,12 +260,8 @@ impl Known {
         self.opened.iter().filter(|id| !self.wanted.contains(*id)).cloned().collect()
     }
 
-    fn actor_retries(&self) -> impl Iterator<Item = Instant> + '_ {
-        self.unlisted().filter_map(|id| *self.actors.get(id)?)
-    }
-
     pub fn next_retry(&self) -> Option<Instant> {
-        self.opened_retries().map(|(_, at)| at).chain(self.actor_retries()).chain(self.stranger_retry()).min()
+        self.opened_retries().map(|(_, at)| at).chain(self.stranger_retry()).min()
     }
 
     pub fn retries_due(&self, now: Instant) -> Vec<String> {
@@ -435,39 +407,6 @@ pub fn ledger(client: &Client, project: &str, known: &mut Known) -> Result<Ledge
 
 fn hours(now: OffsetDateTime, at: &str) -> f64 {
     parse_time(at).map(|t| (now - t).as_seconds_f64() / 3600.0).unwrap_or(1e9)
-}
-
-pub struct Named {
-    pub actors: HashMap<String, Actor>,
-    pub gone: HashSet<String>,
-    pub asked: Vec<String>,
-    pub at: Instant,
-}
-
-const NAMES_AT_ONCE: usize = 8;
-pub(super) const GONE_AGAIN: std::time::Duration = std::time::Duration::from_secs(600);
-
-pub fn names(client: &Client, asked: Vec<String>) -> Named {
-    let mut named = Named { actors: HashMap::new(), gone: HashSet::new(), asked, at: Instant::now() };
-    for some in named.asked.chunks(NAMES_AT_ONCE) {
-        let read: Vec<_> = std::thread::scope(|scope| {
-            let jobs: Vec<_> = some.iter().map(|id| (id, scope.spawn(move || client.get_coded(&format!("/api/v1/session?id={}&limit=1", crate::catalog::enc(id)))))).collect();
-            jobs.into_iter().filter_map(|(id, h)| Some((id.clone(), h.join().ok()?))).collect()
-        });
-        for (id, reply) in read {
-            match reply {
-                Ok(v) => {
-                    let x = &v["session"];
-                    named.actors.insert(id, Actor { alias: v["alias"].as_str().map(String::from), name: x["name"].as_str().map(String::from), surface: x["surface"].as_str().map(String::from) });
-                }
-                Err((404, _)) => {
-                    named.gone.insert(id);
-                }
-                Err(_) => {}
-            }
-        }
-    }
-    named
 }
 
 // Sessions only move forward in time, a project's rows survive a failed fetch,
@@ -934,7 +873,7 @@ impl Overview {
         let mut moved = false;
         for id in &named.gone {
             if self.actor_at.get(id).is_none_or(|at| *at <= named.at) {
-                self.actor_at.remove(id);
+                self.actor_at.insert(id.clone(), named.at);
                 moved |= self.base.actors.remove(id).is_some();
             }
         }

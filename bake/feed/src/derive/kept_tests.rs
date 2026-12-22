@@ -5,7 +5,8 @@ use std::time::Instant;
 use serde_json::{Value, json};
 
 use super::kept;
-use super::live::{Fetched, Ledger, Named, Overview};
+use super::live::{Fetched, Ledger, Overview};
+use super::wanted::Named;
 use super::world::{Actor, Recorded};
 use super::*;
 use crate::catalog::Session;

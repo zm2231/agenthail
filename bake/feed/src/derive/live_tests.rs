@@ -4,7 +4,8 @@ use std::time::Instant;
 
 use serde_json::{Value, json};
 
-use super::live::{Change, Fetched, Ledger, Named, Overview, RETRY, STRANGERS_HELD, STRANGER_AGAIN};
+use super::live::{Change, Fetched, Ledger, Overview, RETRY, STRANGERS_HELD, STRANGER_AGAIN};
+use super::wanted::Named;
 use super::world::Actor;
 use super::*;
 use crate::catalog::Session;
@@ -206,6 +207,8 @@ fn a_name_looked_up_earlier_never_replaces_a_later_one() {
     assert_eq!(ov.world(&[]).name_of("helper-1"), "@fresh", "and an overview keeps it");
     assert!(ov.take_names(named(later + std::time::Duration::from_millis(1), &[], &["helper-1"])));
     assert_ne!(ov.world(&[]).name_of("helper-1"), "@fresh", "a chat that is gone loses its name");
+    assert!(!ov.take_names(named(later, &[("helper-1", "fresh")], &[])));
+    assert_ne!(ov.world(&[]).name_of("helper-1"), "@fresh", "and an older answer that lands late doesn't bring it back");
 }
 
 #[test]
@@ -563,29 +566,6 @@ fn a_reset_keeps_every_opened_project_but_forgets_what_was_read() {
     assert_eq!(fresh.changed("old", Instant::now()), Change::Read("old".into()), "both stay followed");
     assert!(!fresh.skips_ledger("p", Some(Instant::now() - std::time::Duration::from_secs(5))));
     assert!(fresh.open("p"), "nothing is held any more");
-}
-
-#[test]
-fn a_name_that_wasnt_found_is_looked_up_again_later_and_one_that_was_is_not() {
-    let mut known = super::live::Known::default();
-    let at = Instant::now();
-    known.need(vec!["found".into(), "gone".into(), "failed".into(), "listed".into()]);
-    assert!(known.unnamed(at).is_empty(), "until the chats are listed there's no telling which need it");
-    known.learn(&fetched("2026-11-24T12:00:00Z", vec![session("listed", "p", "2026-11-24T11:59:00Z", "idle")], Vec::new()));
-    assert_eq!(known.unnamed(at), ["failed", "found", "gone"]);
-    let mut answer = named(at, &[("found", "builder")], &["gone"]);
-    answer.asked.push("failed".into());
-    known.named(&answer);
-    assert!(known.unnamed(at).is_empty());
-    assert_eq!(known.next_retry(), Some(at + RETRY));
-    assert_eq!(known.unnamed(at + RETRY), ["failed"]);
-    assert_eq!(known.unnamed(at + super::live::GONE_AGAIN), ["failed", "gone"]);
-    let sessions = ["failed", "gone", "listed"].map(|id| session(id, "p", "2026-11-24T11:59:00Z", "idle")).to_vec();
-    known.learn(&fetched("2026-11-24T12:01:00Z", sessions, Vec::new()));
-    assert_eq!(known.next_retry(), None, "chats that are listed now wait for nothing");
-    let mut fresh = known.carry();
-    fresh.learn(&fetched("2026-11-24T12:02:00Z", Vec::new(), Vec::new()));
-    assert_eq!(fresh.unnamed(at).len(), 4, "a reset looks every shown name up again");
 }
 
 #[test]

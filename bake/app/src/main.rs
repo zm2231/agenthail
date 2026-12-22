@@ -68,7 +68,7 @@ pub enum Bg {
     Removed(Vec<feed::watch::Removal>),
     Item(WorkKey, u64, Option<WorkItem>),
     Overview(Box<Fetched>),
-    Names(feed::derive::live::Named),
+    Names(feed::derive::wanted::Named),
     Ledger(String, std::time::Instant, Result<Ledger, String>),
     Tail(String, String, Result<Tail, String>, Option<tails::Resume>),
     OverviewError(String, bool),
@@ -199,6 +199,7 @@ pub struct App {
     last_rows: HashMap<String, Session>,
     hosts: Hosts,
     overview_poke: Option<Sender<Ask>>,
+    names_poke: Option<Sender<Vec<String>>>,
     fixtures: Option<Fixtures>,
     inbox: Receiver<Bg>,
     outbox: feed::wake::Sender<Bg>,
@@ -233,7 +234,6 @@ pub enum Ask {
     Ledger(String, std::time::Instant),
     Read(String),
     Shown(ledger_pace::OnScreen),
-    Names(Vec<String>),
 }
 
 fn watch_overview(client: Client, tx: feed::wake::Sender<Bg>, poke: Receiver<Ask>, stream: feed::watch::Stream) {
@@ -300,7 +300,6 @@ fn watch_overview(client: Client, tx: feed::wake::Sender<Bg>, poke: Receiver<Ask
                     feed::derive::live::Change::Nothing => {}
                 },
                 Ask::Read(id) => reads.push(id),
-                Ask::Names(ids) => known.need(ids),
                 Ask::Shown(screen) => reads.extend(pace.show(screen)),
                 Ask::Open(id) => {
                     if known.open(&id) {
@@ -336,14 +335,6 @@ fn watch_overview(client: Client, tx: feed::wake::Sender<Bg>, poke: Receiver<Ask
                 known.read(&id, started, &result);
                 pace.read(&id, started);
                 if tx.send(Bg::Ledger(id, started, result)).is_err() {
-                    return;
-                }
-            }
-            let unnamed = known.unnamed(std::time::Instant::now());
-            if !unnamed.is_empty() {
-                let named = feed::derive::live::names(&client, unnamed);
-                known.named(&named);
-                if tx.send(Bg::Names(named)).is_err() {
                     return;
                 }
             }
@@ -438,6 +429,7 @@ fn empty(live: Overview, persist: bool) -> App {
         last_rows: HashMap::new(),
         hosts: Hosts::local(),
         overview_poke: None,
+        names_poke: None,
         fixtures: None,
         inbox,
         outbox,
@@ -653,7 +645,18 @@ fn selected_changed(s: &mut App, id: &str) -> bool {
     moved
 }
 
+pub(crate) fn watch_names(s: &mut App, client: Client) {
+    let (poke, poked) = feed::wake::to_thread();
+    let tx = s.outbox.clone();
+    feed::derive::wanted::watch(client, poked, move |named| tx.send(Bg::Names(named)).is_ok());
+    s.names_poke = Some(poke);
+    s.ov.live.wanted().again();
+}
+
 pub fn ask_overview(s: &App, ask: Ask) {
+    if matches!(ask, Ask::Reset) {
+        s.ov.live.wanted().again();
+    }
     if let Some(poke) = &s.overview_poke {
         let _ = poke.send(ask);
     }
@@ -1598,10 +1601,10 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     if s.ov.live.stale() || (s.panes_moved && wake::due_clock(s.built_at + PANE_REBUILD_SECS, s.clock)) {
         changed |= rebuild(s);
     }
-    if s.overview_poke.is_some() {
+    if let Some(poke) = &s.names_poke {
         let names = s.ov.live.wanted().take();
         if !names.is_empty() {
-            ask_overview(s, Ask::Names(names));
+            let _ = poke.send(names);
         }
     }
     if arrived {

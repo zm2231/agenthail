@@ -271,6 +271,8 @@ fn proof(w: &crate::over::Work, k: &Kit) -> El {
     section("Proof", Some(note), col().w_full().child(rows).child(not_checked), k)
 }
 
+const AGENTS_SHOWN: usize = 4;
+
 fn agents(s: &App, w: &crate::over::Work, k: &Kit) -> El {
     let mut people: Vec<(String, String)> = Vec::new();
     let mut seen = BTreeSet::new();
@@ -279,13 +281,16 @@ fn agents(s: &App, w: &crate::over::Work, k: &Kit) -> El {
         if seen.insert(n.clone()) {
             people.push((n, t.actor.clone()));
         }
+        if people.len() == AGENTS_SHOWN {
+            break;
+        }
     }
     let holder = w.assignee.as_ref().map(|a| s.ov.d.name_of(a));
     let mut c = col().w_full().gap(space::S4);
     if people.is_empty() {
         c = c.child(text("No one has worked on it yet.".to_string()).font(k.text(META)).color(theme::ink3()));
     }
-    for (i, (n, actor)) in people.iter().take(4).enumerate() {
+    for (i, (n, actor)) in people.iter().enumerate() {
         let role = if Some(n) == holder.as_ref() { "Holds it" } else if i == 0 { "Last to act" } else { "Worked on it" };
         let session = s.ov.d.session(actor);
         let mark = session.and_then(|x| crate::marks::Mark::of(x, feed::derive::sessions::live(x, &s.ov.needs)));
