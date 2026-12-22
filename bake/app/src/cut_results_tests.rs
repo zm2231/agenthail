@@ -159,7 +159,7 @@ fn note(rt: &Runtime<App>, n: usize) -> Option<(String, bool)> {
 
 fn chat(dir: &Dir, bodies: &Arc<Mutex<Bodies>>) -> (Runtime<App>, feed::wake::Sender<Message>) {
     let client = serving(bodies.clone());
-    let mut app = app(sessions(&["a"]), dir);
+    let mut app = app(sessions(&["a", "b"]), dir);
     app.fixtures = None;
     let mut rt = runtime(app, (1440.0, 2400.0));
     rt.update(|s, _| {
@@ -198,9 +198,11 @@ fn an_open_result_that_keeps_growing_never_shrinks_and_reads_about_once_a_second
     wait(&mut rt, "the result arrives", |s| s.panes["a"].transcript.item("r1").is_some());
     open_row(&mut rt, 1);
     wait(&mut rt, "it loads whole", |s| s.panes["a"].transcript.item("r1").is_some_and(|i| !i.truncated));
+    run_for(&mut rt, 300, |_| {});
     let mut shown = item(&rt, 1).text.len();
     let mut last = first;
     let mut pressed = String::new();
+    let began = std::time::Instant::now();
     for step in 0..20u64 {
         last = full("r1", (8 << 10) + (step as usize + 1) * (2 << 10));
         bodies.lock().unwrap().texts.insert("ref/1".into(), (last.clone(), 1));
@@ -215,10 +217,12 @@ fn an_open_result_that_keeps_growing_never_shrinks_and_reads_about_once_a_second
             press(&mut rt, "copy-r1");
         }
     }
+    let grew = began.elapsed();
     wait(&mut rt, "the finished output loads whole", |s| s.panes["a"].transcript.item("r1").is_some_and(|i| i.text == last));
+    let settled = began.elapsed();
     run_for(&mut rt, 1500, |_| {});
     let n = reads(&bodies, "ref/1");
-    assert!((3..=5).contains(&n), "one read when opened, about one a second while it grew, one after: {n}");
+    assert!(n >= 3 && n as f64 <= 2.0 + grew.as_secs_f64().ceil(), "one read when opened, about one a second while it grew, one after: {n} reads, grew for {grew:?}, whole after {settled:?}");
     assert_eq!(item(&rt, 1).text, last);
     let copy = copied(&rt).unwrap_or_default();
     assert!(copy.len() >= pressed.len() && last.starts_with(&copy), "Copy gives at least all the output there was when pressed: {} of {}", copy.len(), pressed.len());
@@ -242,7 +246,11 @@ fn open_results_past_the_chats_cap_stay_quiet_once_loaded() {
     }
     assert!(item(&rt, 1).truncated, "the oldest folds back to its start");
     let asked = bodies.lock().unwrap().asked.len();
-    run_for(&mut rt, 2000, |_| {});
+    run_for(&mut rt, 1000, |_| {});
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("b")));
+    run_for(&mut rt, 300, |_| {});
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("a")));
+    run_for(&mut rt, 1000, |_| {});
     assert_eq!(bodies.lock().unwrap().asked.len(), asked, "nothing reads again by itself");
     assert!(item(&rt, 1).truncated && !item(&rt, 2).truncated && !item(&rt, 3).truncated);
 }
@@ -345,8 +353,10 @@ fn a_shortened_result_loads_in_full_when_opened_copies_whole_and_says_why_when_i
     a.send(said(6, json!([cut(5, &grown, 3)]))).unwrap();
     wait(&mut rt, "the longer result arrives", |s| s.panes["a"].transcript.item("r5").is_some_and(|i| i.version == 3));
     bodies.lock().unwrap().texts.insert("ref/5".into(), (grown.clone(), 1));
+    press(&mut rt, "copy-r5");
     release.send(()).unwrap();
     wait(&mut rt, "the result that grew loads whole", |s| s.panes["a"].transcript.item("r5").is_some_and(|i| i.text == grown));
+    assert_eq!(copied(&rt).as_deref(), Some(grown.as_str()), "a copy pressed while an older read was under way waits for the newer text");
     open_row(&mut rt, 5);
 
     let whole = full("r6", 3 << 10);
