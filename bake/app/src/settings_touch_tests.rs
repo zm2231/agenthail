@@ -468,6 +468,24 @@ fn settings_on_a_phone_name_the_computer_and_leave_out_what_only_a_computer_can_
 }
 
 #[test]
+fn an_automatic_agent_shows_a_short_word_and_opens_on_its_own_option() {
+    if !isolated("settings_touch::an_automatic_agent_shows_a_short_word_and_opens_on_its_own_option") {
+        return;
+    }
+    sample_computer();
+    let mut rt = opened(SIZE);
+    show(&mut rt, TABS.iter().position(|t| *t == "Agents").unwrap());
+    assert!(says(&rt, "Automatic") && !says(&rt, "(when installed)"));
+    let picker = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref() == Some("Automatic")).expect("the picker is on screen").rect;
+    rt.pointer_down(picker[0] + 4.0, picker[1] + 4.0);
+    rt.pointer_up(picker[0] + 4.0, picker[1] + 4.0);
+    settle(&mut rt);
+    let tree = rt.accessibility_tree();
+    let chosen: Vec<_> = tree.nodes.iter().filter(|(_, n)| n.is_selected() == Some(true)).filter_map(|(_, n)| n.label()).filter(|l| l.starts_with("Automatic")).collect();
+    assert!(!chosen.is_empty() && chosen.iter().all(|l| *l == "Automatic (when installed)"), "{chosen:?}");
+}
+
+#[test]
 fn a_phone_that_may_only_look_offers_what_it_can_change_and_says_where_the_rest_is() {
     if !isolated("settings_touch::a_phone_that_may_only_look_offers_what_it_can_change_and_says_where_the_rest_is") {
         return;
