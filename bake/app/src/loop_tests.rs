@@ -88,6 +88,8 @@ mod tab_overflow;
 mod small_screen;
 #[path = "polish_tests.rs"]
 mod polish;
+#[path = "composer_fit_tests.rs"]
+mod composer_fit;
 #[path = "diff_colours_tests.rs"]
 mod diff_colours;
 #[path = "steer_now_tests.rs"]

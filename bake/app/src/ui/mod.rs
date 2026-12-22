@@ -37,6 +37,7 @@ pub mod panel;
 pub(crate) mod panel_decisions;
 pub(crate) mod panel_views;
 pub(crate) mod peers;
+pub(crate) mod composer_fit;
 pub(crate) mod send_bar;
 pub mod paste;
 pub mod pr_link;

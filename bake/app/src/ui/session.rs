@@ -110,10 +110,11 @@ pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
         .px(space::S8)
         .py(space::S8)
         .children(super::attach::button(s, &x.id, k))
-        .child(col().grow(1.0).w(1.0).min_w(0.0).py(space::S2).child(input))
+        .child(super::composer_fit::field(input).py(space::S2))
         .children(super::send_bar::stop(s, &x.id, k))
         .children(super::send_bar::steer(s, x, k))
         .child(send_button);
+    let bar = super::composer_fit::row(bar, k.text_size(22.0) + 2.0 * space::S2, space::S8, k);
     let box_el = col()
         .key("composer-box")
         .w_full()
@@ -122,18 +123,16 @@ pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
         .backdrop_blur(agenthail_ui::theme::paint().blur)
         .fill(agenthail_ui::theme::glass())
         .border(if s.attach.dropping { 1.5 } else { 1.0 }, if s.attach.dropping { agenthail_ui::theme::accent() } else { agenthail_ui::theme::glass_edge().unwrap_or_else(agenthail_ui::theme::line) })
-        .child(
+        .child(super::composer_fit::docks(
+            s,
+            "composer-stack",
             col()
-                .key("composer-stack")
                 .w_full()
-                .shrink()
-                .min_h(0.0)
-                .scroll(ScrollSpec { stick_bottom: false })
                 .children(super::notice::above(s, x, k))
                 .children(crate::ui::background::dock(s, x, k))
                 .children(crate::ui::queue::dock(s, x, k))
                 .children(super::attach::chips(s, &x.id, k).map(|c| col().w_full().px(space::S12).pt(10.0).child(c))),
-        )
+        ))
         .children(super::complete::search(s, x, k))
         .children(super::complete::menu(s, x, k))
         .children(super::paste::editor(s, k))
@@ -141,16 +140,12 @@ pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
         .children(stuck)
         .children(line)
         .on_layout(|_: &mut App, r: [f32; 4]| crate::trace::composer(r));
-    let box_el = match s.cover.room(COMPOSER_BELOW) {
-        Some(room) => box_el.max_h(room),
-        None => box_el,
-    };
-    dock(s, x, box_el, k)
+    dock(s, x, super::composer_fit::capped(s, box_el, COMPOSER_BELOW), k)
 }
 
 fn dock(s: &App, x: &Session, box_el: El, k: &Kit) -> El {
     let covered = col().key("composer-dock").w_full().max_w(look::COLUMN).items_center().children(crate::over::lead::crew_line(s, &x.id, k)).child(box_el).on_layout(|s: &mut App, r: [f32; 4]| s.cover.set_composer(r));
-    col().w_full().items_center().px(space::S24).pb(COMPOSER_BELOW).mt(-COMPOSER_OVER).child(covered)
+    col().w_full().items_center().px(space::S24).pb(COMPOSER_BELOW).mt(-s.cover.composer.map_or(COMPOSER_OVER, |r| r[3])).child(covered)
 }
 
 fn placeholder(s: &App, x: &Session) -> String {

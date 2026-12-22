@@ -173,7 +173,7 @@ fn fresh(p: &Project, k: &Kit) -> El {
 }
 
 fn is_fresh(s: &App, p: &Project, archived: bool) -> bool {
-    !archived && p.sessions.is_empty() && lead(p) == Lead::None && !s.ov.d.has_work(&p.key) && s.ov.d.rows.get(&p.key).is_none()
+    !archived && p.sessions.is_empty() && lead(p) == Lead::None && !s.ov.d.has_work(&p.key) && !s.ov.d.rows.contains_key(&p.key)
 }
 
 fn columns(s: &App, p: &Project, archived: bool, narrow: bool, k: &Kit, main_kit: &Kit) -> El {
@@ -214,7 +214,10 @@ pub fn page(s: &App, cx: &mut Cx<App>, key: &str, main_kit: &Kit) -> El {
         .scroll(ScrollSpec { stick_bottom: false })
         .on_layout(|s: &mut App, r: [f32; 4]| ui::keep_width(s, WIDTH, r[2]))
         .child(body);
-    let mut main = col().w_full().h_full().child(scroll);
+    let mut main = col().w_full().h_full().child(scroll).on_layout(|s: &mut App, r: [f32; 4]| {
+        s.cover.set_top(r[1]);
+        s.cover.set_bottom(r[1] + r[3]);
+    });
     if let (Some(lead), false) = (&p.lead, archived) {
         let composer = crate::over::project::composer(s, &format!("Tell {}…", p.lead_name), lead, true, &k, main_kit).max_w(crate::over::lanes::PAGE_MAX).px(gutter).pt(space::S8);
         main = main.child(col().w_full().items_center().children(crate::over::lead::crew_line(s, lead, &k)).child(composer));

@@ -6,6 +6,7 @@ use crate::over::ui::{self, BODY, META, strong, weak};
 use crate::App;
 
 const AVATAR_GAP: f32 = 14.0;
+const BELOW: f32 = 16.0;
 
 fn name_most(s: &App) -> f32 {
     (ui::CRUMB_MAX - crate::over::nav::width(s)).max(0.0)
@@ -90,22 +91,24 @@ pub(crate) fn composer(s: &App, placeholder: &str, lead: &str, quiet: bool, k: &
         .gap(6.0)
         .items_end()
         .children(crate::ui::attach::button(s, lead, k))
-        .child(input.grow(1.0).min_w(0.0))
+        .child(crate::ui::composer_fit::field(input))
         .children(crate::ui::send_bar::stop(s, lead, k))
         .children(lead_session.and_then(|x| crate::ui::send_bar::steer(s, x, k)))
         .child(send);
+    let input = crate::ui::composer_fit::row(input, if quiet { 21.0 } else { 44.0 }, 0.0, k);
     let resting = quiet && stuck.is_none() && line.is_none();
     col()
         .w_full()
         .max_w(agenthail_ui::page::metrics().column_max)
         .px(28.0)
-        .pb(16.0)
+        .pb(BELOW)
         .on_layout(|s: &mut App, r: [f32; 4]| {
             s.cover.set_composer(r);
             crate::trace::composer(r);
         })
         .children(lead_session.and_then(|x| crate::ui::notice::above(s, x, main_kit)))
-        .child(
+        .child(crate::ui::composer_fit::capped(
+            s,
             col()
                 .key("composer-box")
                 .w_full()
@@ -117,10 +120,11 @@ pub(crate) fn composer(s: &App, placeholder: &str, lead: &str, quiet: bool, k: &
                 .border(1.0, if s.attach.dropping { agenthail_ui::theme::ink() } else { ui::edge() })
                 .children(lead_session.and_then(|x| crate::ui::complete::search(s, x, k)))
                 .children(lead_session.and_then(|x| crate::ui::complete::menu(s, x, k)))
-                .children(crate::ui::attach::chips(s, lead, main_kit))
+                .children(crate::ui::attach::chips(s, lead, main_kit).map(|c| crate::ui::composer_fit::docks(s, "composer-docks", col().w_full().child(c))))
                 .children(crate::ui::paste::editor(s, main_kit))
                 .child(input)
                 .children(stuck)
                 .children(line),
-        )
+            BELOW,
+        ))
 }

@@ -3,7 +3,7 @@ use rune::Color;
 use super::rows_memo_lines::settle;
 use super::*;
 
-fn zain(theme: &str, wallpaper: bool) {
+pub(super) fn zain(theme: &str, wallpaper: bool) {
     let background = if wallpaper { format!("image: art/field-{theme}.jpg") } else { "none".into() };
     let view: feed::look::View = serde_json::from_value(json!({
         "values": {"theme": theme, "background": background, "background.light": background, "glass": "on", "glass.opacity": 0, "glass.blur": 0, "glass.composer.opacity": 0.3, "glass.readability": "auto", "glass.border": 0.08, "glass.tint": "ground"},

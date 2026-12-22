@@ -25,7 +25,7 @@ pub(super) fn lead_chat(dir: &Dir, lead: serde_json::Value, crew_busy: bool, siz
 
 fn lead_chat_with(dir: &Dir, lead: serde_json::Value, crew_busy: bool, extra: Vec<Session>, size: (f32, f32)) -> Runtime<App> {
     let mut lead = lead;
-    lead["capabilities"] = json!({"send": true});
+    lead["capabilities"]["send"] = json!(true);
     let busy = |id: &str, mins: u64| session(id, mins, if crew_busy { json!({"startedBy": "lead", "status": "busy", "display": {"kind": "working", "label": "Working"}}) } else { json!({"startedBy": "lead", "display": {"kind": "idle", "label": "Idle"}}) });
     let done = session("w3", 4, json!({"startedBy": "lead", "display": {"kind": "idle", "label": "Idle"}, "turnState": {"state": "done"}}));
     let mut raw = recorded(1, [vec![session("lead", 0, lead), busy("w1", 1), busy("w2", 2), done], extra].concat());
