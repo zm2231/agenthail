@@ -121,17 +121,10 @@ enum Opened {
 fn open(rt: &mut Runtime<App>, what: Opened) {
     match what {
         Opened::ChatMenu => press(rt, "session-menu-trigger"),
-        Opened::ModelPicker => {
-            rt.update(|s, _| s.menus.chip = Some(("a".into(), "model")));
-            frames(rt, 20);
-        }
+        Opened::ModelPicker => press(rt, "chip-model-trigger"),
         Opened::Confirm => {
-            rt.update(|s, _| {
-                let chip = crate::ui::session_menu::chips_for(s, "a").into_iter().find(|c| c.key == "mode").unwrap();
-                let bypass = chip.choices.iter().find(|c| c.id == "bypassPermissions").unwrap().clone();
-                crate::ui::session_menu::choose(s, "a", &chip, &bypass);
-            });
-            frames(rt, 20);
+            press(rt, "chip-mode-trigger");
+            press_in(rt, "chip-mode-menu", "Bypass permissions");
         }
     }
     let key = match what {
@@ -193,13 +186,10 @@ fn a_chat_menu_open_while_its_chat_moves_acts_on_the_moved_chat() {
     let (mut rt, sent) = on_chat_a(&dir);
     open(&mut rt, Opened::ChatMenu);
     moved(&mut rt);
-    if showing(&rt, "session-menu-menu") {
-        press_in(&mut rt, "session-menu-menu", "Pin");
-        until(&mut rt, "the pin is sent", |_| !sent.lock().unwrap().is_empty());
-        assert_eq!(acted_on(&sent), ["a2"], "the pin goes to the chat under its new id");
-    } else {
-        assert!(rt.state.menus.open.is_none(), "or the menu closes");
-    }
+    assert!(showing(&rt, "session-menu-menu"), "the menu stays open for the moved chat");
+    press_in(&mut rt, "session-menu-menu", "Pin");
+    until(&mut rt, "the pin is sent", |_| !sent.lock().unwrap().is_empty());
+    assert_eq!(acted_on(&sent), ["a2"], "the pin goes to the chat under its new id");
 }
 
 #[test]
@@ -211,13 +201,10 @@ fn a_permission_confirm_open_while_its_chat_moves_switches_the_moved_chat() {
     let (mut rt, sent) = on_chat_a(&dir);
     open(&mut rt, Opened::Confirm);
     moved(&mut rt);
-    if showing(&rt, "confirm-switch") {
-        press(&mut rt, "confirm-switch");
-        until(&mut rt, "the switch is sent", |_| !sent.lock().unwrap().is_empty());
-        assert_eq!(acted_on(&sent), ["a2"], "the switch goes to the chat under its new id");
-    } else {
-        assert!(rt.state.menus.confirm.is_none(), "or the dialog closes");
-    }
+    assert!(showing(&rt, "confirm-switch"), "the confirmation stays open for the moved chat");
+    press(&mut rt, "confirm-switch");
+    until(&mut rt, "the switch is sent", |_| !sent.lock().unwrap().is_empty());
+    assert_eq!(acted_on(&sent), ["a2"], "the switch goes to the chat under its new id");
 }
 
 #[test]
@@ -229,13 +216,10 @@ fn a_model_picker_open_while_its_chat_moves_sets_the_moved_chat() {
     let (mut rt, sent) = on_chat_a(&dir);
     open(&mut rt, Opened::ModelPicker);
     moved(&mut rt);
-    if showing(&rt, "chip-model-menu") {
-        press_in(&mut rt, "chip-model-menu", "Sonnet");
-        until(&mut rt, "the model is sent", |_| !sent.lock().unwrap().is_empty());
-        assert_eq!(acted_on(&sent), ["a2"], "the model goes to the chat under its new id");
-    } else {
-        assert!(rt.state.menus.chip.is_none(), "or the picker closes");
-    }
+    assert!(showing(&rt, "chip-model-menu"), "the picker stays open for the moved chat");
+    press_in(&mut rt, "chip-model-menu", "Sonnet");
+    until(&mut rt, "the model is sent", |_| !sent.lock().unwrap().is_empty());
+    assert_eq!(acted_on(&sent), ["a2"], "the model goes to the chat under its new id");
 }
 
 fn composer(rt: &Runtime<App>) -> String {

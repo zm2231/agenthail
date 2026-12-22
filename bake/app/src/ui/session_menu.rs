@@ -381,6 +381,9 @@ pub(crate) fn rekey(s: &mut App, old: &str, new: &str) {
     for id in ids.filter(|id| *id == old) {
         *id = new.to_string();
     }
+    crate::move_key(&mut m.settings, old, new);
+    crate::move_key(&mut m.models, old, new);
+    crate::move_key(&mut m.models_error, old, new);
 }
 
 pub fn changing(s: &App, id: &str) -> bool {
