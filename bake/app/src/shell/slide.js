@@ -3,20 +3,23 @@
   const root = document.scrollingElement || document.documentElement;
   const points = (window.visualViewport && window.visualViewport.scale) || 1;
   const moves = (e) => e.scrollHeight > e.clientHeight + 1 && (e === root || /auto|scroll|overlay/.test(getComputedStyle(e).overflowY));
-  const under = (x) => {
-    let e = document.elementFromPoint(x, innerHeight * by);
+  const under = (x, y) => {
+    let e = document.elementFromPoint(innerWidth * x, innerHeight * y);
     while (e && !moves(e)) e = e.parentElement;
     return e;
   };
-  const seen = (e) => {
-    const r = e.getBoundingClientRect();
-    return Math.max(0, Math.min(r.right, innerWidth) - Math.max(r.left, 0)) * Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0));
+  const most = () => {
+    const seen = new Map();
+    for (let i = 0; i < 144; i++) {
+      const e = under(((i % 12) + 0.5) / 12, (Math.floor(i / 12) + 0.5) / 12);
+      if (e) seen.set(e, (seen.get(e) || 0) + 1);
+    }
+    return [...seen].sort((a, b) => b[1] - a[1])[0]?.[0];
   };
-  const largest = () => [...document.querySelectorAll("*")].filter(moves).reduce((best, e) => (seen(e) > (best ? seen(best) : 0) ? e : best), null);
   const to = (top) => held.list.scrollTo({ top, behavior: "instant" });
   if (step === "down") {
     cancelAnimationFrame(held.frame);
-    held.list = under(innerWidth - 24) || under(innerWidth / 2) || largest() || root;
+    held.list = under(1 - 24 / innerWidth, by) || under(0.5, by) || most() || root;
     held.from = null;
   } else if (!held.list) {
     return;
