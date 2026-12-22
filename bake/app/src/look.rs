@@ -586,12 +586,12 @@ fn toned(k: &mut Kit, p: &Paint, roles: Roles, drawn: bool) {
     k.metrics.switch_look = Some(rune_kit::SwitchLook::flat(k));
 }
 
-fn finger_sized(mut k: Kit) -> Kit {
+pub(crate) fn finger_sized(mut k: Kit) -> Kit {
     if !agenthail_ui::form::touch() {
         return k;
     }
     let target = agenthail_ui::form::TARGET;
-    let (mut push, mut square) = (rune_kit::ButtonMetrics::kit(&k), rune_kit::IconButtonMetrics::kit(&k));
+    let (mut push, mut square) = (k.metrics.button.unwrap_or_else(|| rune_kit::ButtonMetrics::kit(&k)), k.metrics.icon_button.unwrap_or_else(|| rune_kit::IconButtonMetrics::kit(&k)));
     for b in [&mut push.mini, &mut push.small, &mut push.regular, &mut push.large, &mut push.extra_large] {
         b.height = b.height.max(target);
     }

@@ -794,3 +794,43 @@ fn an_open_phone_fits_every_choice_of_works_filter_its_sidebar_and_a_whole_targe
     let (field, page) = (rect(&rt, "new-session-alias")[2], rect(&rt, "main-pane")[2]);
     assert!(2.0 * field + 12.0 + 32.0 <= page, "New chat's fields pair up beside the sidebar: {field} in {page}");
 }
+
+#[test]
+fn a_phones_button_icons_grow_with_its_text() {
+    if !isolated("narrow::a_phones_button_icons_grow_with_its_text") {
+        return;
+    }
+    let dir = Dir::new("narrow-icons");
+    let _rt = opened(&dir, PHONE);
+    let sized = |scale: f32| {
+        let m = crate::look::finger_sized(rune_kit::Kit::neutral(true).with_text_scale(scale)).metrics;
+        let (push, square) = (m.button.unwrap().small, m.icon_button.unwrap().small);
+        assert!(push.height >= form::TARGET && square.size >= form::TARGET, "{scale}: {} {}", push.height, square.size);
+        (push.icon, square.icon)
+    };
+    let (small, large) = (sized(1.0), sized(1.6));
+    assert!(large.0 > small.0 * 1.4 && large.1 > small.1 * 1.4, "{small:?} {large:?}");
+}
+
+#[test]
+fn an_unbroken_word_in_a_work_item_wraps_on_a_phone_and_is_left_whole_on_a_desktop() {
+    if !isolated("narrow::an_unbroken_word_in_a_work_item_wraps_on_a_phone_and_is_left_whole_on_a_desktop") {
+        return;
+    }
+    let long = format!("Run {}", "module::".repeat(80));
+    let tall = |rt: &mut Runtime<App>| {
+        let work = feed::derive::Work { id: "W1".into(), text: "A work item".into(), state: "in_review".into(), phase: "check".into(), description: long.clone(), project: "p1".into(), ledger_key: "p1".into(), ..Default::default() };
+        rt.update(move |s, _| {
+            s.ov.d.work.insert(zk("p1", "W1"), work.into());
+        });
+        go(rt, Route::Work { key: zk("p1", "W1") });
+        rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref() == Some(long.as_str())).expect("the description is on screen").rect[3]
+    };
+    let dir = Dir::new("narrow-long-word");
+    let mut desktop = runtime(app(sessions(&["a", "b"]), &dir), (1280.0, 800.0));
+    settle(&mut desktop);
+    let desktop = tall(&mut desktop);
+    let phone = tall(&mut opened(&dir, PHONE));
+    assert!(desktop <= 50.0, "a desktop keeps the word on its own line: {desktop}");
+    assert!(phone > 200.0, "a phone breaks it: {phone}");
+}
