@@ -369,7 +369,9 @@ fn a_moved_chat_keeps_its_tabs() {
     for _ in 0..20 {
         rt.frame(DT);
     }
-    rt.update(|s, _| crate::follow_rekeys(s, [("a".to_string(), "a2".to_string())]));
+    rt.update(|s, _| {
+        crate::follow_rekeys(s, [("a".to_string(), "a2".to_string())]);
+    });
     let saved = serde_json::from_str::<serde_json::Value>(&crate::over::layout::encode(&rt.state)).unwrap()["chatPanels"].clone();
     assert!(saved.get("a").is_none() && saved["a2"]["selected"] == "changes" && saved["a2"]["closed"]["sales"].is_u64(), "the chat's tabs move with it: {saved}");
 }

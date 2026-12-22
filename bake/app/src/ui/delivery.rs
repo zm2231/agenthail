@@ -154,8 +154,7 @@ pub fn poll(s: &mut App) -> bool {
             && panel.asked == Some(seq)
         {
             panel.asked = None;
-            panel.history = Some(history);
-            changed = true;
+            changed |= crate::differs::set(&mut panel.history, Some(history));
         }
     }
     let shown = shown(s);

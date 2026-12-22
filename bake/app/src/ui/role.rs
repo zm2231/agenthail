@@ -204,11 +204,10 @@ pub fn drain(s: &mut App) -> bool {
         match read {
             Ok(role) => {
                 s.roles.failed.remove(&id);
-                match role {
-                    Some(role) => s.roles.shown.insert(id, role),
-                    None => s.roles.shown.remove(&id),
+                changed |= match role {
+                    Some(role) => crate::differs::put(&mut s.roles.shown, id, role),
+                    None => s.roles.shown.remove(&id).is_some(),
                 };
-                changed = true;
             }
             Err(_) => {
                 s.roles.failed.insert(id, Instant::now());

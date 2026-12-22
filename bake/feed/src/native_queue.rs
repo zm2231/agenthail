@@ -221,7 +221,7 @@ impl Keys {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default, PartialEq)]
 pub struct Queue {
     pub session: Option<String>,
     pub items: Vec<Submission>,

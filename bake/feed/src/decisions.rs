@@ -567,6 +567,24 @@ pub fn needs_count(inbox: Option<&Inbox>, shown: usize) -> Option<usize> {
 }
 
 impl Inbox {
+    /// Equal in everything a person can see; only the times each part was read may differ.
+    pub fn shows_same(&self, other: &Inbox) -> bool {
+        let Inbox { decisions, lead_handling, notes, read, decided, failed, parts, paired, unlisted, pending, cleared } = self;
+        let part = |a: &Part, b: &Part| {
+            let Part { host, name, decisions, lead_handling, notes, read, decided, failed, unread, started: _ } = a;
+            (host, name, decisions, lead_handling, notes, read, decided, failed, unread) == (&b.host, &b.name, &b.decisions, &b.lead_handling, &b.notes, &b.read, &b.decided, &b.failed, &b.unread)
+        };
+        let gone = |a: &Cleared, b: &Cleared| {
+            let Cleared { id, since, requests, at: _ } = a;
+            (id, since, requests) == (&b.id, &b.since, &b.requests)
+        };
+        (decisions, lead_handling, notes, read, decided, failed, paired, unlisted, pending) == (&other.decisions, &other.lead_handling, &other.notes, &other.read, &other.decided, &other.failed, &other.paired, &other.unlisted, &other.pending)
+            && parts.len() == other.parts.len()
+            && parts.iter().zip(&other.parts).all(|(a, b)| part(a, b))
+            && cleared.len() == other.cleared.len()
+            && cleared.iter().zip(&other.cleared).all(|(a, b)| gone(a, b))
+    }
+
     pub fn add(&mut self, page: Page, host: &str, host_name: &str, own: &str) {
         let q = |id: &str| qualify(id, host, own);
         self.read.push(host.to_string());

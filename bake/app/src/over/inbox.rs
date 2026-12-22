@@ -251,7 +251,6 @@ fn drain_done(s: &mut crate::App) -> bool {
     s.ov.inbox.review_old.retain(|_, at| !agenthail_ui::wake::due_after(*at, OLD_RECHECK));
     changed |= s.ov.inbox.review_old.len() != held;
     while let Ok(done) = s.ov.inbox.rx.try_recv() {
-        changed = true;
         let st = &mut s.ov.inbox;
         match done {
             Done::Inbox(started, read) => {
@@ -280,6 +279,7 @@ fn drain_done(s: &mut crate::App) -> bool {
                     Read::Paired(_) => None,
                 };
                 let inbox = Inbox::merged(st.inbox.as_ref(), read, started);
+                let held = (st.words.len(), st.unconfirmed.len());
                 if let Some(ask) = &st.ask
                     && let Some((from, answered, said)) = &heard
                     && let Some(settled) = st.hurried.read(started, said, from, *answered)
@@ -299,6 +299,7 @@ fn drain_done(s: &mut crate::App) -> bool {
                 let acting = &st.acting;
                 st.words.retain(|id, (d, ..)| acting.contains(id) || still(id, &d.host));
                 let moved = st.inbox.as_ref().is_none_or(|was| was.decisions != inbox.decisions || was.lead_handling != inbox.lead_handling || was.read != inbox.read || was.pending != inbox.pending || was.notes != inbox.notes);
+                changed |= held != (st.words.len(), st.unconfirmed.len()) || st.inbox.as_ref().is_none_or(|was| !was.shows_same(&inbox));
                 if moved || !s.ov.inbox.reviewed.is_empty() {
                     s.ov.live.touch();
                 }
@@ -309,6 +310,7 @@ fn drain_done(s: &mut crate::App) -> bool {
                 }
             }
             Done::Acted(id, outcome, reviewed, host, shown, result) => {
+                changed = true;
                 let acted_id = id.clone();
                 let acted_host = host.clone();
                 let mut back = None;
@@ -394,6 +396,7 @@ fn drain_done(s: &mut crate::App) -> bool {
                 acted_on_host(s, OnNeed::Decision(acted_id), acted_host);
             }
             Done::Brief(project, result) => {
+                changed = true;
                 let b = st.briefs.entry(project).or_default();
                 b.asking = false;
                 match result {
@@ -422,6 +425,7 @@ fn drain_done(s: &mut crate::App) -> bool {
                 }
             }
             Done::Replied(id, who, words, host, result) => {
+                changed = true;
                 let replied_id = id.clone();
                 st.replying.remove(&id);
                 match result {
@@ -450,6 +454,7 @@ fn drain_done(s: &mut crate::App) -> bool {
                 acted_on_host(s, OnNeed::Decision(replied_id), host);
             }
             Done::Version(shown, daemon) => {
+                changed |= st.version != shown || (daemon.is_some() && daemon != st.daemon);
                 st.version = shown;
                 if daemon.is_some() && daemon != st.daemon {
                     if st.daemon.is_some() {
@@ -472,6 +477,7 @@ fn drain_done(s: &mut crate::App) -> bool {
     }
     if s.ov.inbox.decided != decided {
         decided_moved(s);
+        changed = true;
     }
     changed
 }

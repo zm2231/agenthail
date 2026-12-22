@@ -162,12 +162,13 @@ fn catch_up(s: &mut App) {
     }
 }
 
-pub(crate) fn caught_up(s: &mut App, id: &str, kind: &str, ticket: u64) {
-    let Some(miss) = s.inspect.missed.get_mut(id).filter(|m| ticket > m.after) else { return };
-    miss.kinds.remove(kind);
+pub(crate) fn caught_up(s: &mut App, id: &str, kind: &str, ticket: u64) -> bool {
+    let Some(miss) = s.inspect.missed.get_mut(id).filter(|m| ticket > m.after) else { return false };
+    let moved = miss.kinds.remove(kind);
     if miss.kinds.is_empty() {
         s.inspect.missed.remove(id);
     }
+    moved
 }
 
 pub fn keep_shown(s: &mut App) {
@@ -184,10 +185,11 @@ pub(crate) fn ticket(s: &mut App) -> u64 {
     s.inspect.reads.ticket()
 }
 
-pub(crate) fn read(s: &mut App, id: &str, ticket: u64, result: Result<Metadata, String>) {
+pub(crate) fn read(s: &mut App, id: &str, ticket: u64, result: Result<Metadata, String>) -> bool {
     let stale = asked_before_merge(s, id, ticket);
     let id = &current(s, id);
     let held = super::window::held_anywhere(s).iter().any(|x| x == id);
+    let mut moved = false;
     if held && !stale && s.inspect.reads.accept(id, ticket) {
         let old = s.inspect.meta.get(id);
         let data = match result {
@@ -196,14 +198,15 @@ pub(crate) fn read(s: &mut App, id: &str, ticket: u64, result: Result<Metadata, 
         };
         let data = if streamed_since(s, id, "goal", ticket) { data.keep_goal(s.inspect.meta.get(id)) } else { data };
         let goal = !data.goal_failed;
-        s.inspect.meta.insert(id.to_string(), data);
+        moved |= crate::differs::put(&mut s.inspect.meta, id.to_string(), data);
         if goal {
-            caught_up(s, id, "goal", ticket);
+            moved |= caught_up(s, id, "goal", ticket);
         }
     }
     if s.inspect.reads.landed(id, ticket) {
         metadata_moved(s, id);
     }
+    moved
 }
 
 pub(crate) fn streamed(s: &mut App, id: &str, x: feed::wire::Streamed) {

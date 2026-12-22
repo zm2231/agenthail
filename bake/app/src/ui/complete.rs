@@ -944,14 +944,14 @@ fn goal_waits(s: &App, id: &str) -> Vec<GoalWait> {
         .collect()
 }
 
-pub fn queue_read(s: &mut App, id: &str, asked: u64, whole: Option<(String, Vec<feed::queue::Queued>)>) {
+pub fn queue_read(s: &mut App, id: &str, asked: u64, whole: Option<(String, Vec<feed::queue::Queued>)>) -> bool {
     if let Some((host, rows)) = whole {
         let key = (id.to_string(), host);
         if s.complete.goal_reads.get(&key).is_none_or(|(at, _)| *at <= asked) {
             s.complete.goal_reads.insert(key, (asked, rows));
         }
     }
-    settle_goals(s);
+    settle_goals(s)
 }
 
 pub fn goal_note(s: &App, id: &str) -> Option<&'static str> {
@@ -965,16 +965,22 @@ pub fn goal_note(s: &App, id: &str) -> Option<&'static str> {
     }
 }
 
-pub fn goals_moved(s: &mut App) {
-    settle_goals(s);
+pub fn goals_waiting(s: &App) -> bool {
+    !s.complete.goal_queued.is_empty()
+}
+
+pub fn goals_moved(s: &mut App) -> bool {
+    let moved = settle_goals(s);
     let far: Vec<String> = s.complete.goal_queued.iter().filter(|(_, list)| list.iter().any(|g| g.host.is_some())).map(|(id, _)| id.clone()).collect();
     for id in far {
         super::queue::fetch(s, &id);
     }
+    moved
 }
 
-fn settle_goals(s: &mut App) {
+fn settle_goals(s: &mut App) -> bool {
     let ids: Vec<String> = s.complete.goal_queued.keys().cloned().collect();
+    let mut moved = false;
     for id in ids {
         let waits = goal_waits(s, &id);
         let Some(waiting) = s.complete.goal_queued.get_mut(&id) else { continue };
@@ -988,7 +994,9 @@ fn settle_goals(s: &mut App) {
         if ran {
             super::inspect::metadata_moved(s, &id);
         }
+        moved |= ran;
     }
+    moved
 }
 
 const GOAL_ASKED_UNKNOWN: &str = "Agenthail can't tell whether this goal was set, and sending it the same way gets the same answer. Check the chat, then use Set goal again as new in its Goal section.";

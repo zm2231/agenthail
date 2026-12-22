@@ -516,59 +516,58 @@ pub(super) fn land(s: &mut App, id: &str, patch: Patch) {
     }
 }
 
-fn settled(s: &mut App, done: Done) {
+fn settled(s: &mut App, done: Done) -> bool {
     match done {
         Done::Settings(id, seq, result) => {
             if !s.menus.fresh(&id, "settings", seq) {
-                return;
+                return false;
             }
             match result {
                 Ok(set) => {
-                    s.menus.note.remove(&id);
+                    let note = s.menus.note.remove(&id).is_some();
                     if set.agent_mode_unread {
                         failed_now(s, &id);
                     }
-                    s.menus.settings.insert(id, set);
+                    note | crate::differs::put(&mut s.menus.settings, id, set)
                 }
                 Err(error) => {
                     failed_now(s, &id);
-                    s.menus.note.insert(id, format!("Couldn't read the settings: {error}"));
+                    crate::differs::put(&mut s.menus.note, id, format!("Couldn't read the settings: {error}"))
                 }
             }
         }
-        Done::Models(id, seq, _) if s.menus.newest.get(&(id.clone(), "models")) != Some(&seq) => {}
+        Done::Models(id, seq, _) if s.menus.newest.get(&(id.clone(), "models")) != Some(&seq) => false,
         Done::Models(id, _, Ok(models)) => {
-            s.menus.models_loading.remove(&id);
-            s.menus.models_error.remove(&id);
-            s.menus.models.insert(id, models);
+            let loading = s.menus.models_loading.remove(&id);
+            let error = s.menus.models_error.remove(&id).is_some();
+            loading | error | crate::differs::put(&mut s.menus.models, id, models)
         }
         Done::Models(id, _, Err(error)) => {
-            s.menus.models_loading.remove(&id);
-            s.menus.models_error.insert(id, error);
+            let loading = s.menus.models_loading.remove(&id);
+            loading | crate::differs::put(&mut s.menus.models_error, id, error)
         }
         Done::Context(asked, seq, result, ticket, metadata) => {
-            super::inspect::read(s, &asked, ticket, metadata);
+            let metadata = super::inspect::read(s, &asked, ticket, metadata);
             let id = feed::composer::current(&s.rekeyed, &asked).to_string();
             if super::inspect::asked_before_merge(s, &asked, ticket) || !s.menus.fresh(&id, "context", seq) || super::inspect::streamed_since(s, &id, "context", ticket) {
-                return;
+                return metadata;
             }
-            if result.is_ok() {
-                super::inspect::caught_up(s, &id, "context", ticket);
-            }
-            match result {
+            let caught = result.is_ok() && super::inspect::caught_up(s, &id, "context", ticket);
+            let shown = match result {
                 Ok(Some(usage)) => {
-                    s.menus.context_error.remove(&id);
-                    s.menus.context.insert(id, usage);
+                    let error = s.menus.context_error.remove(&id).is_some();
+                    error | crate::differs::put(&mut s.menus.context, id, usage)
                 }
                 Ok(None) => {
-                    s.menus.context_error.remove(&id);
-                    s.menus.context.remove(&id);
+                    let error = s.menus.context_error.remove(&id).is_some();
+                    error | s.menus.context.remove(&id).is_some()
                 }
                 Err(error) => {
-                    s.menus.context.remove(&id);
-                    s.menus.context_error.insert(id, error);
+                    let usage = s.menus.context.remove(&id).is_some();
+                    usage | crate::differs::put(&mut s.menus.context_error, id, error)
                 }
-            }
+            };
+            metadata | caught | shown
         }
         Done::Acted(id, act, Ok(patch)) => {
             s.menus.busy.remove(&(id.clone(), "menu"));
@@ -579,6 +578,7 @@ fn settled(s: &mut App, done: Done) {
             if act == Act::Archive(true) {
                 leave_archived(s, &id);
             }
+            true
         }
         Done::Reopened(id, act, Ok(unstarted)) => {
             let doing = verb(&act);
@@ -586,6 +586,7 @@ fn settled(s: &mut App, done: Done) {
             if let Some(why) = unstarted {
                 crate::over::say_on(s, &id, format!("{doing} didn't finish: {why}"));
             }
+            true
         }
         Done::Reopened(id, act, Err(error)) => settled(s, Done::Acted(id, act, Err(error))),
         Done::Acted(id, act, Err(error)) => {
@@ -593,13 +594,16 @@ fn settled(s: &mut App, done: Done) {
             super::gone::recheck(s, &id);
             s.menus.leaving.remove(&id);
             crate::over::say_on(s, &id, failure(verb(&act), &error));
+            true
         }
         Done::Renamed(id, seq, result) => {
             if !s.menus.renaming_with(&id, seq)
                 && let Some(w) = super::window::holder(s, |l| l.renaming() == Some(id.as_str()) && l.rename_seq() == seq)
             {
-                super::window::within(s, w, |s| settled(s, Done::Renamed(id, seq, result)));
-                return;
+                super::window::within(s, w, |s| {
+                    settled(s, Done::Renamed(id, seq, result));
+                });
+                return true;
             }
             s.menus.busy.remove(&(id.clone(), "menu"));
             super::gone::recheck(s, &id);
@@ -618,6 +622,7 @@ fn settled(s: &mut App, done: Done) {
                 }
                 Err(error) => crate::over::say_on(s, &id, failure("Renaming", &error)),
             }
+            true
         }
         Done::Set(id, key, value, result) => {
             s.menus.busy.remove(&(id.clone(), key));
@@ -635,6 +640,7 @@ fn settled(s: &mut App, done: Done) {
                 }
                 Err(error) => crate::over::say_on(s, &id, failure("Changing the setting", &error)),
             }
+            true
         }
         Done::Compacted(id, result) => {
             s.menus.busy.remove(&(id.clone(), "compact"));
@@ -648,6 +654,7 @@ fn settled(s: &mut App, done: Done) {
                 }
                 Err(error) => crate::over::say_on(s, &id, failure("Compacting", &error)),
             }
+            true
         }
     }
 }
@@ -676,8 +683,7 @@ pub fn asked(s: &App, id: &str) -> bool {
 pub fn drain(s: &mut App) -> bool {
     let mut changed = super::session_ops::drain(s);
     while let Ok(done) = s.menus.rx.try_recv() {
-        changed = true;
-        settled(s, done);
+        changed |= settled(s, done);
     }
     if s.ov.live.expire() {
         s.sessions = s.ov.live.shared_sessions();

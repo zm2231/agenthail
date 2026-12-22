@@ -109,6 +109,8 @@ mod row_cost;
 #[cfg(feature = "frame-profile")]
 #[path = "perf_probe_tests.rs"]
 mod perf_probe;
+#[path = "redraw_tests.rs"]
+mod redraw;
 
 const DT: f64 = 1.0 / 60.0;
 const EPOCH: &str = "e1";

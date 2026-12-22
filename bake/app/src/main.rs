@@ -1,3 +1,5 @@
+mod arrivals;
+mod differs;
 mod history;
 #[cfg(target_os = "macos")]
 mod cookie_store;
@@ -15,6 +17,7 @@ mod menubar;
 mod notify;
 mod over;
 mod quiet;
+mod request_reads;
 mod settings;
 mod shell;
 mod trace;
@@ -148,6 +151,7 @@ pub struct App {
     pub typed: HashMap<String, TextEdit>,
     pub asks: ui::waiting::Asks,
     pub requests_at: HashMap<String, std::time::Instant>,
+    request_reads: request_reads::Reads,
     pub tab: Tab,
     pub panel: ui::panel::Pins,
     pub views: views::Views,
@@ -360,6 +364,7 @@ fn empty(live: Overview, persist: bool) -> App {
         typed: HashMap::new(),
         asks: Default::default(),
         requests_at: HashMap::new(),
+        request_reads: request_reads::Reads::default(),
         tab: ui::panel::OVERVIEW.to_string(),
         panel: Default::default(),
         views: Default::default(),
@@ -585,16 +590,17 @@ pub fn fetch_ledger(s: &mut App, project: &str) {
     ask_overview(s, ask);
 }
 
-fn selected_changed(s: &mut App, id: &str) {
+fn selected_changed(s: &mut App, id: &str) -> bool {
     ui::gone::changed(s, id);
     fetch_requests(s, id);
     if ui::queue::wants(s, id) {
         ui::queue::fetch(s, id);
     }
-    ui::subagents::refresh(s, id);
+    let moved = ui::subagents::refresh(s, id);
     if let Some(work) = session(s, id).and_then(|x| x.primary_work(s.work_pick.get(id)).cloned()) {
         fetch_item(s, &work.key());
     }
+    moved
 }
 
 pub fn ask_overview(s: &App, ask: Ask) {
@@ -603,10 +609,12 @@ pub fn ask_overview(s: &App, ask: Ask) {
     }
 }
 
-fn changed_elsewhere(s: &mut App, wants: feed::watch::Wants) {
+fn changed_elsewhere(s: &mut App, wants: feed::watch::Wants) -> bool {
     if wants.reset {
-        return reopened(s);
+        reopened(s);
+        return true;
     }
+    let mut moved = wants.extensions;
     if wants.snapshot {
         ui::connect::changed(s);
         ui::delivery::stale(s);
@@ -634,10 +642,11 @@ fn changed_elsewhere(s: &mut App, wants: feed::watch::Wants) {
         && let Some((w, _)) = ui::window::shown(s).into_iter().find(|(_, x)| *x == id)
     {
         ui::window::within(s, w, |s| {
-            selected_changed(s, &id);
+            moved |= selected_changed(s, &id);
             selected_moved(s, &id);
         });
     }
+    moved
 }
 
 fn lead_requests_changed(s: &mut App, touched: Option<&[String]>) {
@@ -680,18 +689,7 @@ pub(crate) fn fetch_requests(s: &mut App, id: &str) {
 
 fn fetch_requests_at(s: &mut App, id: &str, delays_ms: &'static [u64]) {
     if let Some(client) = s.hosts.client().cloned() {
-        let (tx, id) = (s.outbox.clone(), id.to_string());
-        let start = std::time::Instant::now();
-        std::thread::spawn(move || {
-            for at in delays_ms {
-                let due = start + std::time::Duration::from_millis(*at);
-                std::thread::sleep(due.saturating_duration_since(std::time::Instant::now()));
-                let fetched_at = std::time::Instant::now();
-                if let Ok(requests) = client.requests(&id) {
-                    let _ = tx.send(Bg::Requests(id.clone(), requests, fetched_at));
-                }
-            }
-        });
+        s.request_reads.fetch(client, s.outbox.clone(), id.to_string(), delays_ms);
     }
 }
 
@@ -801,7 +799,8 @@ fn fetch_item(s: &mut App, key: &WorkKey) {
     }
 }
 
-fn items_changed(s: &mut App, ledger: Option<&str>) {
+fn items_changed(s: &mut App, ledger: Option<&str>) -> bool {
+    let before = s.items.clone();
     let shown: Vec<WorkKey> = ui::window::shown(s).into_iter().filter_map(|(_, id)| session(s, &id).and_then(|x| x.primary_work(s.work_pick.get(&id))).map(|w| w.key())).collect();
     let kept = |k: &WorkKey| shown.contains(k) || ledger.is_some_and(|l| l != k.ledger);
     s.items.retain(|k, _| kept(k));
@@ -809,6 +808,7 @@ fn items_changed(s: &mut App, ledger: Option<&str>) {
     for key in shown.iter().filter(|k| ledger.is_none_or(|l| l == k.ledger)) {
         read_item(s, key);
     }
+    s.items != before
 }
 
 fn read_item(s: &mut App, key: &WorkKey) {
@@ -1436,7 +1436,7 @@ pub(crate) fn move_member(set: &mut HashSet<String>, old: &str, new: &str) {
     }
 }
 
-fn follow_rekeys(s: &mut App, learned: impl IntoIterator<Item = (String, String)>) {
+fn follow_rekeys(s: &mut App, learned: impl IntoIterator<Item = (String, String)>) -> bool {
     let mut rekeyed = s.rekeyed.clone();
     for (old, new) in learned {
         if feed::composer::reaches(&rekeyed, &new, &old) {
@@ -1445,7 +1445,7 @@ fn follow_rekeys(s: &mut App, learned: impl IntoIterator<Item = (String, String)
         rekeyed.insert(old, new);
     }
     if rekeyed == s.rekeyed {
-        return;
+        return false;
     }
     let before = std::mem::replace(&mut s.rekeyed, rekeyed);
     ui::complete::leave_all_history(s);
@@ -1512,6 +1512,7 @@ fn follow_rekeys(s: &mut App, learned: impl IntoIterator<Item = (String, String)
         let draft = s.drafts.get(&id).to_string();
         ui::paste::set_composer(s, &draft);
     }
+    true
 }
 
 fn bar_shows_the_wait(s: &App) -> bool {
@@ -1544,192 +1545,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     let mut arrived = false;
     let before = quiet::outside(s);
     while let Ok(message) = s.inbox.try_recv() {
-        changed |= !matches!(message, Bg::Snapshot(..) | Bg::Overview(..) | Bg::Tail(..) | Bg::Ledger(..));
-        match message {
-            Bg::Snapshot(at, epoch, seq, sessions, touched) => {
-                let taken = s.ov.live.take_sessions(&at, &epoch, seq, sessions);
-                if taken {
-                    kept::save(s);
-                }
-                if taken && s.ov.live.stale() {
-                    s.sessions = s.ov.live.shared_sessions();
-                    feed::holders::pins().prune(&s.sessions);
-                    over::nav::catalog(s);
-                    fetch_tails(s);
-                    for project in s.ov.live.missing_ledgers() {
-                        fetch_ledger(s, &project);
-                    }
-                }
-                over::projects::catch_up(s);
-                s.status = "live".into();
-                ui::connect::up(s);
-                lead_requests_changed(s, touched.as_deref());
-                for (w, id) in ui::window::shown(s).into_iter().filter(|(_, id)| touched.as_ref().is_none_or(|t| t.contains(id))) {
-                    changed |= touched.is_some();
-                    ui::window::within(s, w, |s| {
-                        selected_changed(s, &id);
-                        if touched.is_some() {
-                            selected_moved(s, &id);
-                        }
-                    });
-                }
-            }
-            Bg::Changed(wants) => changed_elsewhere(s, wants),
-            Bg::Reopened => reopened(s),
-            Bg::LedgerChanged(key, at) => {
-                ui::ready::ledger_changed(s, &key);
-                items_changed(s, Some(&key));
-                over::worksearch::ledger_changed(s, Some(&key));
-                ask_overview(s, Ask::Ledger(key, at));
-            }
-            Bg::LedgersReopened => {
-                ui::ready::reopened(s);
-                items_changed(s, None);
-                over::worksearch::ledger_changed(s, None);
-                ask_overview(s, Ask::Reopened);
-            }
-            Bg::SessionNews => {
-                ask_overview(s, Ask::Refresh);
-                over::listing::news(s);
-                over::worktrees::changed(s);
-            }
-            Bg::SessionsMoved => over::listing::news(s),
-            Bg::Removed(gone) => {
-                over::search::removed(s, &gone);
-                follow_rekeys(s, gone.iter().filter_map(|r| Some((r.id.clone(), r.rekeyed_to.clone()?))));
-                over::earlier::removed(s, &gone);
-                over::listing::removed(s, &gone);
-                over::worktrees::changed(s);
-            }
-            Bg::Item(id, seq, item) => {
-                if s.item_reads.1.get(&id) == Some(&seq) {
-                    s.item_reads.1.remove(&id);
-                    match item {
-                        Some(item) => s.items.insert(id, item),
-                        None => s.items.remove(&id),
-                    };
-                }
-            }
-            Bg::Overview(mut fetched) => {
-                if s.ov.notice.as_deref().is_some_and(|n| n.starts_with(OVERVIEW_FAILED)) {
-                    s.ov.notice = None;
-                }
-                (s.ov.overview_timeout, s.ov.timeout_due) = (None, false);
-                follow_rekeys(s, std::mem::take(&mut fetched.recorded.rekeyed));
-                s.earlier.activity_missing = fetched.recorded.activity_missing;
-                ui::ready::moved(s, &fetched.moved);
-                s.ov.live.refresh(*fetched);
-                kept::save(s);
-                ui::connect::answered(s);
-                s.sessions = s.ov.live.shared_sessions();
-                feed::holders::pins().prune(&s.sessions);
-                over::nav::catalog(s);
-                fetch_tails(s);
-                for project in s.ov.live.missing_ledgers() {
-                    fetch_ledger(s, &project);
-                }
-                arrived = true;
-            }
-            Bg::Tail(id, last_active, result, at) => {
-                s.ov.live.take_tail(&id, last_active, result, at);
-                kept::save(s);
-                fetch_tails(s);
-            }
-            Bg::Ledger(project, started, result) => {
-                s.ov.live.take_ledger(&project, started, result);
-                kept::save(s);
-            }
-            Bg::OverviewError(error, timed_out) => {
-                let failure = format!("{OVERVIEW_FAILED}{error}");
-                if timed_out {
-                    (s.ov.overview_timeout, s.ov.timeout_due) = (Some(failure), true);
-                } else {
-                    s.ov.notice = Some(failure);
-                    (s.ov.overview_timeout, s.ov.timeout_due) = (None, false);
-                }
-            }
-            Bg::SendSettings(busy, rekeyed, queue) => {
-                s.snapshots += 1;
-                s.queue_rows = queue;
-                s.busy_default = Busy::parse(&busy);
-                follow_rekeys(s, rekeyed);
-                ui::complete::goals_moved(s);
-                let (rows, keys, seen) = (&s.queue_rows, &s.rekeyed, s.snapshots);
-                let mut left = Vec::new();
-                for (id, receipts) in s.queued.iter_mut() {
-                    let before = receipts.len();
-                    receipts.retain(|(at, receipt)| feed::composer::queued_note(rows, keys, id, receipt, seen >= at + 2).is_some());
-                    if receipts.len() < before {
-                        left.push(id.clone());
-                    }
-                }
-                s.queued.retain(|_, receipts| !receipts.is_empty());
-                for id in left {
-                    ui::complete::refresh(s, &id);
-                }
-            }
-            Bg::DecisionsRev(rev) => over::inbox::rev_seen(s, &rev),
-            Bg::LeadReplacements(list) => ui::notice::take_replacements(s, list),
-            Bg::Notice(done) => ui::notice::take(s, done),
-            Bg::Link(found) => link::found(s, found),
-            Bg::Sent(id, pending, retry, result) => take_sent(s, id, pending, retry, result),
-            Bg::Stopped(id, result) => {
-                let id = feed::composer::current(&s.rekeyed, &id).to_string();
-                s.stopping.remove(&id);
-                let status = match result {
-                    Ok(stop) => stop.note().to_string(),
-                    Err(error) if error.maybe_delivered => format!("Stop sent, not confirmed: {}", error.message),
-                    Err(error) => format!("Couldn't stop: {}", error.message),
-                };
-                note(s, &id, status);
-            }
-            Bg::Requests(id, requests, fetched_at) => {
-                if s.requests_at.get(&id).is_some_and(|newest| *newest > fetched_at) {
-                    continue;
-                }
-                s.requests_at.insert(id.clone(), fetched_at);
-                s.reopen_undelivered(&requests, fetched_at);
-                if requests.iter().any(|r| !s.is_settled(&r.id) && !s.answer_status.contains_key(&r.id)) && s.status_line.get(&id).is_some_and(|l| s.answer_status.values().any(|a| a == l)) {
-                    s.status_line.remove(&id);
-                }
-                s.requests.insert(id.clone(), requests);
-                let focused = over::focused_need(s);
-                over::requested_needs(s, focused);
-                settings::sessions_changed(&s.sessions, &s.ov.needs, s.ov.needs_count());
-                over::inbox::card_read(s, &id);
-            }
-            Bg::Answered(id, request, result) => {
-                s.answering = None;
-                if let Some(done_at) = s.settled.get_mut(&request) {
-                    *done_at = Some(std::time::Instant::now());
-                }
-                let status = match result {
-                    Ok(()) => "Answered".to_string(),
-                    Err(error) if error.maybe_delivered => format!("Sent, not confirmed: {}", error.message),
-                    Err(error) => {
-                        s.settled.remove(&request);
-                        format!("Not answered: {}", error.message)
-                    }
-                };
-                note(s, &id, status.clone());
-                s.answer_status.insert(request.clone(), status);
-                fetch_requests_at(s, &id, &[0, 2000, 6000, 9000]);
-                over::inbox::answered(s, &id);
-            }
-            Bg::NewSession(loaded) => ui::new_session::take(s, loaded),
-            Bg::Queue(id, asked, result) => ui::queue::take(s, id, asked, result),
-            Bg::Crew(done) => ui::subagents::done(s, done),
-            Bg::QueueDone(id, queue_id, done) => ui::queue::done(s, id, queue_id, done),
-            Bg::Recovered(back) => ui::queue::restore(s, back),
-            Bg::Older(id, generation, result) => history::take_older(s, id, generation, result),
-            Bg::Body(id, generation, item, version, result) => history::take_body(s, id, generation, item, version, result),
-            Bg::Attach(done) => ui::attach::done(s, done, tx),
-            Bg::Complete(done) => ui::complete::done(s, done),
-            Bg::Down(problem) => ui::connect::down(s, problem),
-            Bg::Started(result) => ui::connect::started(s, result),
-            Bg::Looked(id, seq, result) => ui::gone::looked(s, &id, seq, result),
-            Bg::Fixed(id, seq, fix, result) => ui::gone::fixed(s, &id, seq, fix, result),
-        }
+        changed |= arrivals::take(s, message, tx, &mut arrived);
     }
     let mut busy = false;
     let mut counter = s.counter;
