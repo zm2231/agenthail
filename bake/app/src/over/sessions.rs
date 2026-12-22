@@ -193,8 +193,7 @@ fn bar(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
     let compact = form::compact();
     let labels: Vec<String> = SCOPES.iter().map(|(label, scope)| view.filter(|_| !compact).and_then(|v| v.count(scope)).map_or(label.to_string(), |n| format!("{label} {n}"))).collect();
     let scopes = SegmentedControl::new(&labels, Some(s.ov.list.scope)).label("Show");
-    let scopes = if compact { scopes.width(None) } else { scopes.fit() };
-    let scopes = scopes.on_pick(|s: &mut App, i, _| s.ov.list.scope = i).build(k);
+    let scopes = ui::filter_wide(scopes).on_pick(|s: &mut App, i, _| s.ov.list.scope = i).build(k).key("chats-scope");
 
     let mut statuses: Vec<String> = vec![ALL_STATUSES.into()];
     statuses.extend(STATUSES.iter().map(|(_, label)| label.to_string()));

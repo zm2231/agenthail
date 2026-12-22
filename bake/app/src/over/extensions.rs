@@ -599,13 +599,15 @@ fn host_tools(s: &App, catalog: &Catalog, k: &Kit) -> Option<El> {
     let key = catalog.key();
     let blocked = build_blocked(catalog.list.is_some(), catalog.error.as_deref(), &catalog.host.name);
     let (history_host, build_host) = (catalog.host.clone(), catalog.host.clone());
-    let history = Button::new("History")
-        .variant(ButtonVariant::Ghost)
-        .control_size(ControlSize::Small)
-        .icon(&agenthail_ui::icons::CLOCK)
-        .help(if catalog.host.is_local() { format!("Every change to the extensions on {}, with Undo", crate::pairing::here()) } else { format!("Every change to the extensions on {}, with Undo", catalog.host.name) })
-        .on_press(move |s: &mut App| extension_sheets::open_history(s, history_host.clone()))
-        .build(k)
+    let what = if catalog.host.is_local() { format!("Every change to the extensions on {}, with Undo", crate::pairing::here()) } else { format!("Every change to the extensions on {}, with Undo", catalog.host.name) };
+    let open = move |s: &mut App| extension_sheets::open_history(s, history_host.clone());
+    let clock = &agenthail_ui::icons::CLOCK;
+    let history = if form::compact() {
+        rune_kit::IconButton::new(clock).variant(rune_kit::IconButtonVariant::Ghost).control_size(ControlSize::Small).label("History").help(what).on_press(open).build(k)
+    } else {
+        Button::new("History").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).icon(clock).help(what).on_press(open).build(k)
+    };
+    let history = history
         .key(format!("ext-history-{key}"));
     let build = Button::new("New app…")
         .variant(ButtonVariant::Neutral)

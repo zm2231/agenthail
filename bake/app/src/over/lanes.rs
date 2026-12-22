@@ -70,8 +70,7 @@ fn filter(l: &Lanes, k: &Kit) -> El {
     let compact = agenthail_ui::form::compact();
     let names: Vec<&str> = std::iter::once("All").chain(if compact { SHORT } else { LANES }).collect();
     let filter = SegmentedControl::new(&names, Some(l.lane.map_or(0, |i| i + 1))).label("Show lane");
-    let filter = if compact { filter.width(Some(agenthail_ui::form::column() - 2.0 * agenthail_ui::form::gutter(0.0))) } else { filter.fit() };
-    filter
+    ui::filter_wide(filter)
         .on_pick(|s: &mut App, i, _| pick(s, i.checked_sub(1)))
         .build(k)
         .key("lanes-filter")

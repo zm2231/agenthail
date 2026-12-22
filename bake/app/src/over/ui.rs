@@ -1,6 +1,6 @@
 use rune::{Color, Cx, El, Spring, TextStyle, col, el, icon, row, text};
 use rune_kit::shell::{PaneMotion, SidebarToggle, SplitView, Toolbar};
-use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Keybind, KeybindVariant, Kit, KitCx};
+use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Keybind, KeybindVariant, Kit, KitCx, SegmentedControl};
 use rune_theme_opencode::icons;
 
 
@@ -346,6 +346,10 @@ pub fn frame(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, main_ki
         Form::Wide => crate::shell::narrow::wide(cx, s, sidebar, page, main_kit),
         Form::Compact | Form::Medium => crate::shell::narrow::frame(cx, s, sidebar, page, main_kit),
     }
+}
+
+pub fn filter_wide(control: SegmentedControl) -> SegmentedControl {
+    if form::compact() { control.width(Some(form::column() - 2.0 * form::gutter(0.0))) } else { control.fit() }
 }
 
 const FRAME: f32 = 8.0;
