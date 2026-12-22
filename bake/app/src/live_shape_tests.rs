@@ -266,6 +266,6 @@ fn median(mut v: Vec<f64>) -> f64 {
     v[v.len() / 2]
 }
 
-fn phase_ms() -> [f64; 18] {
-    rune::take_frame_phases()
+fn phase_ms() -> Vec<f64> {
+    rune::take_frame_phases().to_vec()
 }

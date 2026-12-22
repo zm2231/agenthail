@@ -106,6 +106,9 @@ mod live_shape;
 #[cfg(feature = "frame-profile")]
 #[path = "row_cost_tests.rs"]
 mod row_cost;
+#[cfg(feature = "frame-profile")]
+#[path = "perf_probe_tests.rs"]
+mod perf_probe;
 
 const DT: f64 = 1.0 / 60.0;
 const EPOCH: &str = "e1";
