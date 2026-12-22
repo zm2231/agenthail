@@ -589,7 +589,7 @@ fn footer(cx: &Cx, block: &Block, k: &Kit) -> Option<El> {
         Kind::Assistant(body) => (body.clone(), false),
         _ => return None,
     };
-    let mut tools = row().gap(space::S2).items_center().group_opacity(0.0, 1.0).children(sent_at(block, k));
+    let mut tools = row().gap(space::S2).items_center().group_opacity(if agenthail_ui::form::touch() { 1.0 } else { 0.0 }, 1.0).children(sent_at(block, k));
     tools = tools.child(action(format!("copy-{item}"), &icons::COPY, "Copy", k).on_press(crate::history::copy(body.clone())));
     tools = tools.child(action(format!("share-{item}"), &icons::SHARE, "Share", k).on_press(crate::history::share(cx.session.to_string(), format!("share-{item}"), body.clone())));
     let images = cx.pane.transcript.images_with(item);

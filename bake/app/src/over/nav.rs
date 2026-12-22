@@ -97,9 +97,13 @@ pub fn send(s: &mut App, ev: Event) {
         ev => ev,
     };
     let opened = matches!(ev, Event::NewTab(_) | Event::OpenBehind(_));
+    let went = matches!(ev, Event::Go(_) | Event::ProjectRow(_));
     let facts = facts(s);
     for fx in step(&mut s.nav, &facts, ev) {
         run(s, fx);
+    }
+    if went {
+        crate::shell::narrow::picked(s);
     }
     crate::ui::tabs::seen(s);
     if opened {
@@ -123,6 +127,7 @@ pub fn opens_tabs(el: El, route: Route) -> El {
 pub fn go(s: &mut App, route: Route) {
     if s.route() == Some(&route) {
         arrive(s, &route);
+        crate::shell::narrow::picked(s);
         return;
     }
     send(s, Event::Go(route));
@@ -304,14 +309,14 @@ const TOOLBAR_GAP: f32 = 4.0;
 const MEASURED: &str = "nav-arrows-width";
 
 pub fn width(s: &App) -> f32 {
-    if !main(s) {
+    if !main(s) || agenthail_ui::form::one_page() {
         return 0.0;
     }
     super::ui::fit_width(s, MEASURED).map_or(0.0, |w| w + GAP)
 }
 
 pub fn arrows(s: &App, k: &Kit) -> Option<El> {
-    if !main(s) {
+    if !main(s) || agenthail_ui::form::one_page() {
         return None;
     }
     let back = arrow(&agenthail_ui::icons::CHEVRON_LEFT, "Back", "goBack", can_back(s)).on_press(|s: &mut App| {

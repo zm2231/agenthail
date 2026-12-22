@@ -18,9 +18,13 @@ thread_local! {
 }
 
 pub fn run() {
+    agenthail_ui::form::follow_width();
     let _ = feed::platform::install(Box::new(Phone { name: device_name() }));
     let app = rune::App::new(AppSpec::<App> {
-        poll: Some(poll),
+        poll: Some(|s, t, tx| {
+            super::fold::watch();
+            poll(s, t, tx)
+        }),
         on_key: Some(on_key),
         setup: Some(ui::attach::setup),
         fonts: rune_theme_opencode::FONTS,

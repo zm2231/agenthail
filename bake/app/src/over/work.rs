@@ -166,7 +166,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
     } else {
         col().w_full().gap(space::S32).child(main).child(side)
     };
-    let page = col().w_full().max_w(MAIN_MAX + space::S32 + SIDE + space::S32 * 2.0).gap(space::S32).px(space::S32).pt(space::S24).pb(space::S48).child(header).child(columns);
+    let page = col().w_full().max_w(MAIN_MAX + space::S32 + SIDE + space::S32 * 2.0).gap(space::S32).px(agenthail_ui::form::gutter(space::S32)).pt(space::S24).pb(space::S48).child(header).child(columns);
     let body = col()
         .key(format!("work-{}-{}", key.ledger, key.id))
         .w_full()

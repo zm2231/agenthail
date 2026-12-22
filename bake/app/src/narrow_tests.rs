@@ -1,0 +1,134 @@
+use agenthail_ui::form::{self, Form};
+use agenthail_ui::nav::Route;
+use rune::{DisplayFeature, DisplayFeatureOrientation, DisplayFeatureState};
+
+use super::*;
+use crate::over::nav;
+
+const PHONE: (f32, f32) = (402.0, 874.0);
+const UPRIGHT: (f32, f32) = (669.0, 951.0);
+const SIDEWAYS: (f32, f32) = (951.0, 669.0);
+
+fn settle(rt: &mut Runtime<App>) {
+    for _ in 0..90 {
+        rt.frame(DT);
+    }
+}
+
+fn press(rt: &mut Runtime<App>, key: &str) {
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} is on screen"));
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(rt);
+}
+
+fn go(rt: &mut Runtime<App>, route: Route) {
+    rt.update(move |s, _| nav::go(s, route));
+    settle(rt);
+}
+
+fn opened(dir: &Dir, size: (f32, f32)) -> Runtime<App> {
+    form::follow_width();
+    let mut rt = runtime(app(sessions(&["a", "b"]), dir), size);
+    rt.update(|s, _| crate::shell::narrow::launched(s));
+    settle(&mut rt);
+    rt
+}
+
+fn rect(rt: &Runtime<App>, key: &str) -> [f32; 4] {
+    rt.presented(key).unwrap_or_else(|| panic!("{key} is on screen")).0
+}
+
+fn shown(rt: &Runtime<App>, key: &str) -> bool {
+    rt.presented(key).is_some()
+}
+
+#[test]
+fn a_phone_opens_home_and_back_leads_to_the_sidebar_and_a_picked_page_returns_there() {
+    if !isolated("narrow::a_phone_opens_home_and_back_leads_to_the_sidebar_and_a_picked_page_returns_there") {
+        return;
+    }
+    let dir = Dir::new("narrow-back");
+    let mut rt = opened(&dir, PHONE);
+    assert_eq!(form::now(), Form::Compact);
+    assert_eq!(rt.state.route(), Some(&Route::Home));
+    assert!(!shown(&rt, "sidebar-screen") && !shown(&rt, "status-bar"));
+    assert_eq!(rect(&rt, "page")[2], PHONE.0, "the page has no gutter around it");
+
+    press(&mut rt, "page-back");
+    assert_eq!(rect(&rt, "sidebar-screen")[2], PHONE.0, "the sidebar is a whole screen");
+    press(&mut rt, "p-p1");
+    assert_eq!(rt.state.route(), Some(&Route::project("p1")));
+    assert!(!shown(&rt, "sidebar-screen"));
+    go(&mut rt, Route::session("a"));
+    press(&mut rt, "page-back");
+    assert_eq!(rt.state.route(), Some(&Route::project("p1")));
+    press(&mut rt, "page-back");
+    assert!(shown(&rt, "sidebar-screen"), "a page picked in the sidebar goes back to it");
+}
+
+#[test]
+fn opening_a_chat_on_a_phone_leaves_the_keyboard_down_and_its_panel_is_a_sheet() {
+    if !isolated("narrow::opening_a_chat_on_a_phone_leaves_the_keyboard_down_and_its_panel_is_a_sheet") {
+        return;
+    }
+    let dir = Dir::new("narrow-chat");
+    let mut rt = opened(&dir, PHONE);
+    go(&mut rt, Route::session("a"));
+    assert!(!rt.state.composer.focused);
+    assert!(!shown(&rt, "panel-sheet"));
+    press(&mut rt, "show-panel");
+    assert_eq!(rect(&rt, "panel-sheet")[2], PHONE.0);
+    press(&mut rt, "close-panel");
+    assert!(!shown(&rt, "panel-sheet"));
+    assert_eq!(rt.state.route(), Some(&Route::session("a")));
+}
+
+#[test]
+fn unfolding_keeps_the_chat_its_draft_and_its_open_panel() {
+    if !isolated("narrow::unfolding_keeps_the_chat_its_draft_and_its_open_panel") {
+        return;
+    }
+    let dir = Dir::new("narrow-unfold");
+    let mut rt = opened(&dir, PHONE);
+    go(&mut rt, Route::session("a"));
+    rt.update(|s, _| {
+        crate::ui::paste::set_composer(s, "half a thought");
+        s.ov.inspector.set_open(true);
+    });
+    settle(&mut rt);
+    for (size, form) in [(UPRIGHT, Form::Medium), (SIDEWAYS, Form::Wide), (PHONE, Form::Compact)] {
+        rt.set_viewport(size, 1.0);
+        settle(&mut rt);
+        assert_eq!(form::now(), form);
+        assert_eq!(rt.state.route(), Some(&Route::session("a")));
+        assert_eq!(rt.state.composer.text, "half a thought");
+        assert!(rt.state.ov.inspector.is_open());
+        assert_eq!(shown(&rt, "panel-sheet"), form != Form::Wide);
+    }
+}
+
+#[test]
+fn a_half_folded_phone_keeps_both_columns_off_the_crease() {
+    if !isolated("narrow::a_half_folded_phone_keeps_both_columns_off_the_crease") {
+        return;
+    }
+    let dir = Dir::new("narrow-fold");
+    let mut rt = opened(&dir, SIDEWAYS);
+    let crease = [465.0, 0.0, 20.0, SIDEWAYS.1];
+    rt.set_display_features([DisplayFeature::fold(crease, DisplayFeatureOrientation::Vertical, DisplayFeatureState::HalfOpened)]);
+    settle(&mut rt);
+    let page = rect(&rt, "page");
+    assert_eq!((page[0], page[0] + page[2]), (485.0, SIDEWAYS.0));
+
+    go(&mut rt, Route::session("a"));
+    rt.update(|s, _| s.ov.inspector.set_open(true));
+    settle(&mut rt);
+    let (page, panel) = (rect(&rt, "page"), rect(&rt, "panel"));
+    assert!(page[0] + page[2] <= 465.0 && panel[0] >= 485.0, "{page:?} {panel:?}");
+
+    rt.set_display_features([]);
+    settle(&mut rt);
+    assert!(!shown(&rt, "panel-sheet") && shown(&rt, "status-bar"), "opened flat it is the wide layout again");
+}

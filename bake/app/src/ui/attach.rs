@@ -753,7 +753,7 @@ pub fn image_el(s: &App, session: &str, a: &Attachment, k: &Kit) -> El {
         _ => None,
     };
     let ratio = a.ratio().or(decoded).unwrap_or(PLACEHOLDER_RATIO).clamp(0.5, 4.0);
-    let width = IMAGE_WIDTH.min(IMAGE_HEIGHT * ratio);
+    let width = IMAGE_WIDTH.min(IMAGE_HEIGHT * ratio).min(agenthail_ui::form::column() - 2.0 * super::chat_look::COLUMN_PAD);
     let frame = col().key(format!("image-{}", a.id)).size(width, width / ratio).radius(10.0).fill(hover()).border(1.0, line()).items_center().justify_center();
     let body = match picture {
         Some(Picture::Ready(image)) => {

@@ -331,6 +331,12 @@ fn relook(s: &mut State) {
         if let Some(scale) = s.held_scale {
             s.look.text_scale = scale;
         }
+        #[cfg(debug_assertions)]
+        match std::env::var("AGENTHAIL_THEME").as_deref() {
+            Ok("dark") => s.look.theme = fl::Theme::Dark,
+            Ok("light") => s.look.theme = fl::Theme::Light,
+            _ => {}
+        }
     }
 }
 
@@ -643,7 +649,7 @@ pub fn frame<S, R>(cx: &mut Cx<S>, session: bool, glass: bool, build: impl FnOnc
         };
         let floors: Vec<Color> = behinds.iter().map(|&b| over(paint.side, b)).collect();
         hold_paint(&mut paint, &mut roles, &floors, s.look.target.max(if increased { 7.0 } else { 4.5 }), increased);
-        let scale = s.look.text_scale;
+        let scale = s.look.text_scale * agenthail_ui::form::text_scale();
         let key = kit_key(&paint, &roles, drawn, behinds, scale);
         let kit = cached(s, format!("kit:{key}"), move |env| main_kit(env, &paint, roles, drawn, behinds, scale));
         let chrome = cached(s, format!("chrome:{key}"), move |env| chrome_kit(env, &paint, roles, drawn, behinds, scale));

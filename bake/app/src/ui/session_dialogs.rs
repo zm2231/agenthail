@@ -25,7 +25,7 @@ pub fn button(x: &Session, k: &Kit) -> El {
     let id = x.id.clone();
     col()
         .key("session-menu-trigger")
-        .size(30.0, 30.0)
+        .size(agenthail_ui::form::target(30.0), agenthail_ui::form::target(30.0))
         .radius(9.0)
         .items_center()
         .justify_center()
@@ -81,6 +81,9 @@ fn session_menu(s: &App, open: &Open, layer: &mut Vec<El>, k: &Kit) {
     if let Some(lead) = menu::make_lead(x, crate::over::projects::leads(s, &x.id)) {
         groups[0].push(lead);
     }
+    if agenthail_ui::form::touch() {
+        groups.iter_mut().for_each(|g| g.retain(|e| e.act != Act::Window));
+    }
     for (i, group) in groups.into_iter().enumerate() {
         if i > 0 {
             m = m.separator();
@@ -98,6 +101,10 @@ fn session_menu(s: &App, open: &Open, layer: &mut Vec<El>, k: &Kit) {
             });
             m = m.item(parent);
         }
+    }
+    if agenthail_ui::form::one_page() {
+        let folded = crate::transcript::focused();
+        m = m.separator().item(MenuItem::new("Show work").checked(!folded).on_select(move |s: &mut App| crate::transcript::set_focus(s, !folded)));
     }
     let _ = m.build(k, layer);
 }

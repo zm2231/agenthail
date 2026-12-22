@@ -1,0 +1,240 @@
+use rune::{Anim, Cx, Drag, El, Phase, Spring, SwipeEdge, Transition, Tx, col, el, icon, row, text};
+use rune::{DisplayFeatureOrientation, Icon};
+use rune_kit::{Kit, KitCx};
+
+use agenthail_ui::form::{self, Form, Shape, TARGET};
+use agenthail_ui::page::{Detail, Page};
+use agenthail_ui::theme::{self, META, space};
+
+use crate::App;
+
+const PANEL_MOST: f32 = 360.0;
+const DRAWER_MOST: f32 = 340.0;
+const SHEET_TOP: f32 = 24.0;
+const SHEET_RADIUS: f32 = 16.0;
+const EDGE_SWIPE: f32 = 24.0;
+const SWIPE_FAR: f32 = 80.0;
+const SWIPE_FAST: f32 = 500.0;
+const SHADE: f32 = 0.45;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Drawer {
+    pub open: bool,
+    floor: usize,
+}
+
+pub fn measure<S>(cx: &Cx<S>) {
+    if !form::follows_width() {
+        return;
+    }
+    let size = cx.window_size();
+    let fold = cx.display_features().iter().find(|f| f.separating && f.orientation == DisplayFeatureOrientation::Vertical).map(|f| [f.bounds[0], f.right()]);
+    let form = form::for_width(size.0);
+    form::set(Shape { form, size, safe: cx.safe_area(), keyboard: cx.keyboard_inset(), fold: fold.filter(|_| form == Form::Wide) });
+}
+
+fn depth(s: &App) -> usize {
+    s.nav.state().back().len()
+}
+
+pub fn launched(s: &mut App) {
+    if form::follows_width() {
+        crate::over::nav::go(s, agenthail_ui::nav::Route::Home);
+        s.ov.drawer = Drawer { open: false, floor: depth(s) };
+    }
+}
+
+pub fn picked(s: &mut App) {
+    if std::mem::take(&mut s.ov.drawer.open) {
+        s.ov.drawer.floor = depth(s);
+    }
+}
+
+fn above_sidebar(s: &App) -> bool {
+    depth(s) > s.ov.drawer.floor && crate::over::nav::can_back(s)
+}
+
+pub fn back(s: &mut App) {
+    if s.ov.inspector.is_open() && s.selected().is_some() && form::one_page() {
+        s.ov.inspector.set_open(false);
+    } else if !above_sidebar(s) || !crate::over::nav::back(s) {
+        s.ov.drawer.open = true;
+    }
+}
+
+fn swiped(d: &Drag) -> bool {
+    d.phase == Phase::Up && !d.cancelled() && (d.dx > SWIPE_FAR || d.velocity()[0] > SWIPE_FAST)
+}
+
+fn bar_button(key: &str, glyph: &'static Icon, name: &str, k: &Kit) -> El {
+    row().key(key.to_string()).h(TARGET).min_w(TARGET).shrink_by(0.0).center().radius(theme::radius::CONTROL).hover(theme::hover()).role("button").label(name.to_string()).child(icon(glyph, k.text_size(18.0)).color(theme::ink2()))
+}
+
+fn sidebar_button(k: &Kit) -> El {
+    bar_button("show-sidebar", &rune_kit::shell::SIDEBAR, "Show sidebar", k).on_press(|s: &mut App| s.ov.drawer.open = true)
+}
+
+fn panel_button(s: &App, k: &Kit) -> El {
+    let asks = s.selected().map_or(0, |id| s.ov.needs.iter().filter(|n| n.target == feed::derive::Target::Session(id.to_string())).count());
+    let b = bar_button("show-panel", &agenthail_ui::icons::PANEL_RIGHT, if asks > 0 { "Show panel, needs you" } else { "Show panel" }, k).gap(space::S4).on_press(|s: &mut App| s.ov.inspector.toggle());
+    if asks > 0 { b.child(text(asks.to_string()).font(k.text(META)).color(theme::you())) } else { b }
+}
+
+fn slide(e: El, dx: f32, dy: f32, still: bool) -> El {
+    if still {
+        return e.transition(Transition::none());
+    }
+    let spring: Anim = Spring::new(0.32, 0.0).into();
+    e.transition(Transition::offset(dx, dy)).transition_motion(spring, spring)
+}
+
+fn shade(key: &str, still: bool, close: fn(&mut App)) -> El {
+    let e = el().key(key.to_string()).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(rune::Color::BLACK.alpha(SHADE)).label("Close").on_press(move |s: &mut App| close(s));
+    if still { e.transition(Transition::none()) } else { e }
+}
+
+fn drawer(s: &App, sidebar: El, shape: Shape, still: bool, k: &Kit) -> Vec<El> {
+    if !s.ov.drawer.open {
+        return Vec::new();
+    }
+    let [top, right, bottom, left] = shape.safe;
+    let whole = shape.form == Form::Compact;
+    let w = if whole { shape.size.0 } else { DRAWER_MOST.min(shape.size.0 - TARGET) + left };
+    let end = if whole { right } else { 0.0 };
+    let body = col()
+        .key("sidebar-screen")
+        .role("navigation")
+        .w(w)
+        .pin(Some(0.0), Some(0.0), None, Some(0.0))
+        .fill(theme::ground())
+        .pt(top + space::S8)
+        .pb(bottom)
+        .pl(left + space::S8)
+        .pr(end + space::S8)
+        .child(col().w_full().grow(1.0).min_h(0.0).child(sidebar))
+        .children(super::status::offline(s, k).map(|line| row().w_full().h(TARGET).px(space::S16).items_center().child(line)));
+    let pane = slide(body, -w, 0.0, still);
+    if whole { vec![pane] } else { vec![shade("sidebar-shade", still, |s| s.ov.drawer.open = false), pane] }
+}
+
+fn sheet(detail: Detail, shape: Shape, still: bool, k: &Kit) -> Vec<El> {
+    let [top, right, bottom, left] = shape.safe;
+    let close = || bar_button("close-panel", &rune_theme_opencode::icons::CLOSE, "Close panel", k).on_press(|s: &mut App| s.ov.inspector.set_open(false));
+    let head = row().key("panel-head").w_full().h(TARGET + space::S8).pl(space::S8).items_center().child(row().grow(1.0).min_w(0.0).child(detail.head.w_full())).child(close());
+    let pane = col().key("panel-sheet").role("region").label("Panel").fill(theme::raised());
+    let body = col().w_full().grow(1.0).min_h(0.0).child(detail.body.w_full().h_full());
+    let pane = if shape.form == Form::Compact {
+        let h = shape.size.1 - top - SHEET_TOP;
+        let head = col().key("panel-grip").w_full().child(row().w_full().h(space::S12).center().child(el().size(36.0, 4.0).radius(2.0).fill(theme::line()))).child(head).on_drag(|s: &mut App, d: &mut Drag, _: &mut Tx| {
+            if d.phase == Phase::Up && !d.cancelled() && (d.dy > SWIPE_FAR || d.velocity()[1] > SWIPE_FAST) {
+                s.ov.inspector.set_open(false);
+            }
+        });
+        slide(pane.w_full().h(h + SHEET_RADIUS).pin(Some(0.0), None, Some(0.0), Some(-SHEET_RADIUS)).radius(SHEET_RADIUS).clip_soft(0.0).pl(left).pr(right).pb(bottom.max(shape.keyboard) + SHEET_RADIUS).child(head).child(body), 0.0, h, still)
+    } else {
+        let w = PANEL_MOST.min(shape.size.0 - TARGET) + right;
+        slide(pane.w(w).pin(None, Some(0.0), Some(0.0), Some(0.0)).pt(top).pr(right).pb(bottom.max(shape.keyboard)).child(head).child(body), w, 0.0, still)
+    };
+    vec![shade("panel-shade", still, |s| s.ov.inspector.set_open(false)), pane]
+}
+
+pub fn frame(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, main_kit: &Kit) -> El {
+    let k = cx.kit();
+    let still = cx.is_reduced_motion();
+    let shape = form::shape();
+    let [top, right, _, left] = shape.safe;
+    let Page { title, actions, body, detail } = page;
+    let mut bar = row().key("page-bar").w_full().h(TARGET).pl(space::S4).pr(space::S8).items_center();
+    if sidebar.is_some() {
+        let medium = shape.form == Form::Medium;
+        if medium {
+            bar = bar.child(sidebar_button(&k));
+        }
+        if !medium || above_sidebar(s) {
+            bar = bar.child(bar_button("page-back", &agenthail_ui::icons::CHEVRON_LEFT, "Back", &k).on_press(back));
+        }
+    }
+    bar = bar.child(row().key("page-title").grow(1.0).shrink().min_w(0.0).items_center().children(title)).children(actions.map(|a| a.shrink_by(0.0)));
+    if detail.is_some() {
+        bar = bar.child(panel_button(s, &k));
+    }
+    let main = col()
+        .key("page")
+        .w_full()
+        .h_full()
+        .fill(theme::ground())
+        .pt(top)
+        .pl(left)
+        .pr(right)
+        .pb(shape.keyboard)
+        .child(bar)
+        .children(crate::ui::connect::bar(s, main_kit).map(|b| row().key("page-link").w_full().px(space::S16).py(space::S4).child(b)))
+        .child(col().key("page-body").w_full().grow(1.0).min_h(0.0).child(body));
+    let covered = sidebar.is_some() && s.ov.drawer.open || detail.is_some() && s.ov.inspector.is_open();
+    let main = if covered { main.inert().a11y_hidden() } else { main };
+    let mut root = el().key("one-page").w_full().h_full().clip_soft(0.0).child(main);
+    if let Some(sidebar) = sidebar {
+        root = root.children(drawer(s, sidebar, shape, still, &k)).on_edge_drag(SwipeEdge::Left, EDGE_SWIPE, |s: &mut App, d: &mut Drag, _: &mut Tx| {
+            if swiped(d) && !s.ov.drawer.open {
+                back(s);
+            }
+        });
+    }
+    if let Some(d) = detail.filter(|_| s.ov.inspector.is_open()) {
+        root = root.children(sheet(d, shape, still, main_kit));
+    }
+    root
+}
+
+pub fn wide(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, main_kit: &Kit) -> El {
+    let k = cx.kit();
+    let still = cx.is_reduced_motion();
+    let shape = form::shape();
+    let [top, right, bottom, left] = shape.safe;
+    let panel = page.detail.is_some() && s.ov.inspector.is_open();
+    let (docked, over) = if panel { (None, sidebar) } else { (sidebar, None) };
+    let mut page = page;
+    if shape.fold.is_some() {
+        page = folded_bar(s, page, over.is_some(), &k);
+    } else if over.is_some() {
+        page.title = Some(row().items_center().shrink().min_w(0.0).child(sidebar_button(&k)).children(page.title.take()));
+    }
+    let body = match shape.fold {
+        Some(fold) => folded(docked, page, fold, left),
+        None => crate::over::ui::split(cx, s, docked, page, main_kit),
+    };
+    let left = if shape.fold.is_some() { 0.0 } else { left };
+    let edge = || el().shrink_by(0.0).fill(if shape.fold.is_some() { theme::ground() } else { k.c.bg_deep });
+    let across = row().w_full().grow(1.0).min_h(0.0).child(edge().w(left).h_full()).child(col().grow(1.0).w(1.0).min_w(0.0).h_full().child(body)).child(edge().w(right).h_full());
+    let root = el().key("wide-page").w_full().h_full().child(col().w_full().h_full().child(edge().w_full().h(top)).child(across).child(edge().w_full().h(bottom.max(shape.keyboard))));
+    match over {
+        Some(sidebar) => root.children(drawer(s, sidebar, Shape { form: Form::Medium, ..shape }, still, &k)),
+        None => root,
+    }
+}
+
+fn folded_bar(s: &App, mut page: Page, sidebar_hidden: bool, k: &Kit) -> Page {
+    let back = crate::over::nav::can_back(s).then(|| {
+        bar_button("page-back", &agenthail_ui::icons::CHEVRON_LEFT, "Back", k).on_press(|s: &mut App| {
+            crate::over::nav::back(s);
+        })
+    });
+    page.title = Some(row().grow(1.0).items_center().shrink().min_w(0.0).children(sidebar_hidden.then(|| sidebar_button(k))).children(back).children(page.title.take()));
+    if page.detail.is_some() {
+        page.actions = Some(row().items_center().children(page.actions.take()).child(panel_button(s, k)));
+    }
+    page
+}
+
+fn folded(sidebar: Option<El>, page: Page, fold: [f32; 2], left: f32) -> El {
+    let Page { title, actions, body, detail } = page;
+    let bar = row().w_full().h(TARGET).px(space::S8).items_center().child(row().grow(1.0).shrink().min_w(0.0).children(title)).children(actions);
+    let main = |bar: El, body: El| col().key("page").h_full().min_w(0.0).fill(theme::ground()).child(bar).child(col().w_full().grow(1.0).min_h(0.0).child(body));
+    let lead = |e: El| e.w(fold[0]).shrink_by(0.0).pl(left);
+    let (first, second) = match (sidebar, detail) {
+        (Some(sidebar), _) => (lead(col().h_full().px(space::S8).child(sidebar)), main(bar, body)),
+        (None, Some(d)) => (lead(main(bar, body)), col().key("panel").h_full().min_w(0.0).fill(theme::ground()).child(row().w_full().h(TARGET + space::S8).px(space::S8).items_center().child(d.head.w_full())).child(col().w_full().grow(1.0).min_h(0.0).child(d.body.w_full().h_full()))),
+        (None, None) => return main(bar, body).w_full(),
+    };
+    row().w_full().h_full().fill(theme::ground()).child(first).child(el().w(fold[1] - fold[0]).h_full().shrink_by(0.0)).child(second.grow(1.0).w(1.0))
+}

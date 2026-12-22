@@ -26,6 +26,10 @@ pub fn run() {
     if !rune::single_instance(link::INSTANCE) || !instance::only_copy(link::LOCK, quiet) {
         return;
     }
+    #[cfg(debug_assertions)]
+    if std::env::var_os("AGENTHAIL_FOLLOW_WIDTH").is_some() {
+        agenthail_ui::form::follow_width();
+    }
     notify::listen();
     #[cfg(target_os = "macos")]
     crate::wheel::install();

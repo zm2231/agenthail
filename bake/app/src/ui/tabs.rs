@@ -36,7 +36,7 @@ fn in_main(s: &App) -> bool {
 }
 
 pub fn strip_on(s: &App) -> bool {
-    on() && in_main(s)
+    on() && in_main(s) && !agenthail_ui::form::touch()
 }
 
 pub fn shown(s: &App) -> bool {

@@ -449,6 +449,7 @@ fn init() -> App {
     app.ov.notice = world_error.or(app.ov.notice.take());
     let looked = (app.ov.looked_now.clone(), app.ov.looked.clone());
     over::nav::restored(&mut app);
+    shell::narrow::launched(&mut app);
     if let Some(project) = arg("--project") {
         over::nav::send(&mut app, agenthail_ui::nav::Event::ProjectRow(project));
     }
@@ -501,7 +502,7 @@ pub fn listed(s: &App) -> bool {
 pub fn select(s: &mut App, id: &str) {
     let id = &feed::composer::current(&s.rekeyed, id).to_string();
     switch_composer(s);
-    s.composer.focused = true;
+    s.composer.focused = !agenthail_ui::form::follows_width();
     load_pane(s, id);
     if let Some(work) = session(s, id).and_then(|x| x.primary_work(s.work_pick.get(id)).cloned()) {
         fetch_item(s, &work.key());

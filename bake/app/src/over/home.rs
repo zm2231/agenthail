@@ -255,6 +255,18 @@ fn status(s: &App, p: &Project) -> Vec<(String, bool)> {
     out
 }
 
+fn status_line(status: &[(String, bool)], k: &Kit) -> El {
+    let mut line = row().w_full().gap(space::S4).items_center().min_w(0.0);
+    for (i, (said, you)) in status.iter().enumerate() {
+        if i > 0 {
+            line = line.child(parts::words("·", META, theme::ink3(), k).shrink_by(0.0));
+        }
+        let said = parts::words(said.clone(), META, if *you { theme::you() } else { theme::ink3() }, k);
+        line = line.child(if i + 1 == status.len() { said.truncate().shrink().min_w(0.0) } else { said.shrink_by(0.0) });
+    }
+    line
+}
+
 fn project_row(s: &App, p: &Project, k: &Kit) -> El {
     let key = format!("home-project-{}", p.key);
     let status = status(s, p);
@@ -269,9 +281,11 @@ fn project_row(s: &App, p: &Project, k: &Kit) -> El {
             }
             line = line.child(parts::words(said.clone(), META, if *you { theme::you() } else { theme::ink3() }, k));
         }
-        let head = row().w_full().gap(space::S8).items_center().child(parts::words(p.name.clone(), BODY_STRONG, theme::ink(), k).truncate().shrink().min_w(0.0)).child(line);
-        let mut about = col().grow(1.0).min_w(0.0).gap(space::S2).child(head);
-        if !digest.is_empty() {
+        let head = row().w_full().gap(space::S8).items_center().child(parts::words(p.name.clone(), BODY_STRONG, theme::ink(), k).truncate().shrink().min_w(0.0));
+        let compact = agenthail_ui::form::compact();
+        let (head, below) = if compact { (head, Some(status_line(&status, k))) } else { (head.child(line), None) };
+        let mut about = col().grow(1.0).shrink().min_w(0.0).gap(space::S2).child(head).children(below);
+        if !digest.is_empty() && !compact {
             about = about.child(digest_links(&p.key, &digest, k));
         }
         let route = Route::project(&open);
@@ -336,6 +350,9 @@ fn trailing_key(room: Room, k: &Kit) -> String {
 }
 
 fn room(s: &App, k: &Kit) -> Room {
+    if agenthail_ui::form::compact() {
+        return Room::Icons;
+    }
     let (Some(start), Some(end)) = (ui::fit_width(s, LEADING_START), ui::fit_width(s, TRAILING_END)) else { return Room::Labels };
     let title = crate::over::nav::width(s);
     let lead = if crate::ui::tabs::shown(s) { ui::fit_width(s, LEADING_WIDTH).unwrap_or(title) + TOOLBAR_GAP + k.text_size(TOOLBAR_TABS_MIN) + crate::ui::tabs::notice_room(s, k) } else { title };
@@ -382,7 +399,7 @@ pub fn page(s: &App, cx: &mut Cx<App>, main_kit: &Kit) -> El {
         .w_full()
         .max_w(MAX_W + 2.0 * space::S32)
         .gap(space::S32)
-        .px(space::S32)
+        .px(agenthail_ui::form::gutter(space::S32))
         .pt(space::S24)
         .pb(space::S48)
         .on_layout_tx(|s: &mut App, r: [f32; 4], tx: &mut Tx| {

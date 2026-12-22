@@ -90,6 +90,12 @@ fn computers_el(hosts: &[Computer], k: &Kit) -> Option<El> {
     Some(r)
 }
 
+pub fn offline(s: &App, k: &Kit) -> Option<El> {
+    let hosts = computers(s);
+    let down: Vec<&str> = hosts.iter().filter(|h| !h.up).map(|h| h.full.as_str()).collect();
+    (!down.is_empty()).then(|| row().key("offline-computers").gap(k.text_size(space::S8)).items_center().label(format!("Not connected: {}", down.join(", "))).child(dot(false, k)).child(words(format!("{} not connected", down.len()), k)))
+}
+
 fn meters_el(meters: &[Meter], k: &Kit) -> El {
     let mut r = row().key("usage-meters").h_full().shrink().min_w(0.0).clip_soft(12.0).gap(k.text_size(space::S12)).px(space::S4).radius(theme::radius::CONTROL).items_center().hover(theme::hover()).label("Usage by account").on_press(crate::ui::accounts::open);
     for m in meters {

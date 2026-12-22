@@ -14,7 +14,7 @@ fn name_most(s: &App) -> f32 {
 
 pub(crate) fn page(s: &App, key: &str, body: El, k: &Kit) -> Page {
     let name = s.ov.d.project(key).map(|p| p.name.clone()).unwrap_or_default();
-    let trailing = row().key("project-trailing").gap(10.0).items_center().children(crate::over::panel::shown(s).map(|_| crate::over::panel::button(s, k)));
+    let trailing = row().key("project-trailing").gap(10.0).items_center().children(crate::over::panel::shown(s).map(|_| crate::over::panel::button(s, k))).children(agenthail_ui::form::one_page().then(|| crate::over::projects::menu_button(key, k)));
     if let Some(strip) = crate::ui::tabs::strip(s, k) {
         return Page::new(body).title(crate::over::nav::lead_wide(s, k, strip)).actions(trailing);
     }
@@ -49,6 +49,7 @@ pub(crate) fn pending_composer(s: &App, key: &str, lead: &str, pad: f32, k: &Kit
         .w_full()
         .max_w(620.0)
         .px(pad)
+        .pb(agenthail_ui::form::foot())
         .child(
             col()
                 .w_full()
@@ -99,8 +100,8 @@ pub(crate) fn composer(s: &App, placeholder: &str, lead: &str, quiet: bool, k: &
     col()
         .w_full()
         .max_w(agenthail_ui::page::metrics().column_max)
-        .px(28.0)
-        .pb(16.0)
+        .px(if agenthail_ui::form::compact() { 0.0 } else { 28.0 })
+        .pb(16.0 + agenthail_ui::form::foot())
         .on_layout(|s: &mut App, r: [f32; 4]| {
             s.cover.set_composer(r);
             crate::trace::composer(r);

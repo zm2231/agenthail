@@ -99,7 +99,12 @@ fn header(s: &App, p: &Project, archived: bool, needs: usize, k: &Kit) -> El {
     let new = IconButton::new(&icons::PLUS).variant(IconButtonVariant::Ghost).control_size(ControlSize::Small).label("New chat").help("New chat ⌘N").shortcut("⌘N").disabled(archived);
     let pk = p.key.clone();
     let new = new.on_press(move |s: &mut App, tx: &mut Tx| crate::ui::new_session::open(s, crate::ui::new_session::project_prefill(s, &pk), tx)).build(k).key("overview-new-chat");
-    let actions = row().key("overview-actions").gap(space::S8).items_center().child(catch_me_up(s, p, archived, k)).child(new).child(crate::over::projects::menu_button(&p.key, k));
+    let actions = row().key("overview-actions").gap(space::S8).items_center().child(catch_me_up(s, p, archived, k)).child(new);
+    if agenthail_ui::form::one_page() {
+        let archived = archived.then(|| parts::pill("Archived", k));
+        return col().key("overview-header").w_full().gap(space::S12).child(sentence(s, p, needs, k)).child(actions.children(archived));
+    }
+    let actions = actions.child(crate::over::projects::menu_button(&p.key, k));
     col()
         .key("overview-header")
         .w_full()
@@ -199,7 +204,7 @@ pub fn page(s: &App, cx: &mut Cx<App>, key: &str, main_kit: &Kit) -> El {
     let Some((p, archived)) = project(s, key) else { return col() };
     let width = ui::fit_width(s, WIDTH).unwrap_or(crate::over::lanes::PAGE_MAX + 2.0 * space::S32);
     let narrow = width < parts::NARROW;
-    let gutter = if width < parts::NARROW { space::S24 } else { space::S32 };
+    let gutter = agenthail_ui::form::gutter(if width < parts::NARROW { space::S24 } else { space::S32 });
     let needs = s.ov.needs.iter().filter(|n| n.project_key == p.key).count();
     let mut body = col().w_full().max_w(crate::over::lanes::PAGE_MAX).gap(space::S32).px(gutter).pt(space::S24).pb(space::S32).child(header(s, &p, archived, needs, &k));
     body = if is_fresh(s, &p, archived) { body.child(fresh(&p, &k)) } else { body.child(columns(s, &p, archived, narrow, &k, main_kit)) };

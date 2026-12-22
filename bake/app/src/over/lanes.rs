@@ -103,7 +103,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, l: &Lanes, main_kit: &Kit) -> El {
         .child(col().gap(space::S2).shrink().min_w(0.0).child(text("Work".to_string()).font(k.text(PAGE)).color(theme::ink())).children((!empty).then(|| text(summary(board.open(), board.shipped())).font(k.text(META.features(TABULAR))).color(theme::ink2()))))
         .child(ui::spacer())
         .children((!empty).then(|| filter(l, &k)));
-    let mut page = col().w_full().max_w(PAGE_MAX).gap(space::S24).px(space::S32).pt(space::S24).pb(space::S48).child(header);
+    let mut page = col().w_full().max_w(PAGE_MAX).gap(space::S24).px(agenthail_ui::form::gutter(space::S32)).pt(space::S24).pb(space::S48).child(header);
     if let Some(n) = note {
         page = page.child(text(n.to_string()).font(k.text(META)).color(theme::ink2()).wrap());
     }

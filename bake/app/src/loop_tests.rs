@@ -52,6 +52,8 @@ mod decisions_page;
 mod written_catchup;
 #[path = "nav_tests.rs"]
 mod nav;
+#[path = "narrow_tests.rs"]
+mod narrow;
 #[path = "tab_move_tests.rs"]
 mod tab_move;
 #[path = "unreached_tests.rs"]

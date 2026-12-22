@@ -4,6 +4,7 @@ use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Keybind,
 use rune_theme_opencode::icons;
 
 
+use agenthail_ui::form::{self, Form};
 use agenthail_ui::page::Page;
 use crate::over::PHASES;
 use crate::over::next_need;
@@ -282,6 +283,9 @@ pub fn session_notice(message: &str, session: String, k: &Kit) -> El {
 
 pub fn needs_button(s: &App, k: &Kit) -> El {
     let n = s.ov.needs_count();
+    if form::one_page() {
+        return n.filter(|n| *n > 0).map_or_else(el, |n| needs_labelled(n.to_string(), true, k).label(format!("{n} need you")));
+    }
     needs_labelled(n.map_or_else(|| "Needs you".into(), |n| format!("{n} need you")), n.is_some(), k)
 }
 
@@ -302,6 +306,14 @@ pub fn project_for(s: &App, x: &feed::catalog::Session) -> Option<String> {
 }
 
 pub fn frame(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, main_kit: &Kit) -> El {
+    match form::now() {
+        Form::Window => split(cx, s, sidebar, page, main_kit),
+        Form::Wide => crate::shell::narrow::wide(cx, s, sidebar, page, main_kit),
+        Form::Compact | Form::Medium => crate::shell::narrow::frame(cx, s, sidebar, page, main_kit),
+    }
+}
+
+pub fn split(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, main_kit: &Kit) -> El {
     let k = cx.kit();
     let Page { title, actions, body, detail } = page;
     let (has_side, has_rail) = (sidebar.is_some(), detail.is_some());
@@ -330,7 +342,7 @@ pub fn frame(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, main_ki
         .pane_motion(motion)
         .reduced_motion(cx.is_reduced_motion())
         .build(&k);
-    crate::shell::panes::window_measured(col().w_full().h_full().child(col().w_full().grow(1.0).min_h(0.0).child(split)).child(crate::shell::status::bar(s, &k, main_kit)), has_side, has_rail)
+    crate::shell::panes::window_measured(col().w_full().h_full().child(col().w_full().grow(1.0).min_h(0.0).child(split)).children((form::shape().keyboard == 0.0).then(|| crate::shell::status::bar(s, &k, main_kit))), has_side, has_rail)
 }
 
 pub fn crumb(parts: &[(&str, bool)], k: &Kit) -> El {
@@ -338,6 +350,7 @@ pub fn crumb(parts: &[(&str, bool)], k: &Kit) -> El {
 }
 
 pub fn crumb_within(parts: &[(&str, bool)], most: f32, k: &Kit) -> El {
+    let (parts, most) = if form::one_page() { (&parts[parts.len().saturating_sub(1)..], f32::MAX) } else { (parts, most) };
     let mut r = row().gap(8.0).items_center().shrink().min_w(0.0);
     for (i, (p, strong_)) in parts.iter().enumerate() {
         if i > 0 {
