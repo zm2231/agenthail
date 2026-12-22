@@ -455,9 +455,65 @@ fn overview_decisions_and_changes_stay_in_reach_beside_scrolling_tabs() {
                     rt.frame(DT);
                 }
                 assert_eq!(rt.state.tab, id);
-                assert!(worded(&rt, id, word), "{what}: the chosen {id} keeps its word");
+                let strip = tab_rect(&rt, "panel-tabs-scroll").unwrap();
+                assert!(strip[2] >= 40.0, "{what}: the strip keeps room for a tab: {strip:?}");
+                let cramped = scale > 1.0 && size.0 < 1440.0;
+                assert!(cramped || worded(&rt, id, word), "{what}: the chosen {id} keeps its word");
                 pinned_stay_whole(&rt, &what);
             }
+        }
+    }
+}
+
+fn narrowest(rt: &mut Runtime<App>) {
+    rt.update(|s, _| s.ov.inspector = rune_kit::shell::PaneState::new(340.0).range(260.0, 900.0).with_width(260.0));
+    for _ in 0..60 {
+        rt.frame(DT);
+    }
+}
+
+fn inside_panel(rt: &Runtime<App>, what: &str) {
+    let tabs = tab_rect(rt, "panel-tabs").unwrap();
+    assert!(tabs[2] <= 260.5, "{what}: the panel is at its narrowest: {tabs:?}");
+    for key in ["panel-tab-overview", "panel-tab-decisions", "panel-tab-changes", "panel-add-trigger"] {
+        let r = tab_rect(rt, key).unwrap_or_else(|| panic!("{what}: {key} is laid out"));
+        assert!(r[0] >= tabs[0] - 0.5 && r[0] + r[2] <= tabs[0] + tabs[2] + 0.5, "{what}: {key} {r:?} stays inside the panel {tabs:?}");
+    }
+}
+
+#[test]
+fn the_tab_bar_holds_together_in_the_narrowest_panel_at_the_largest_text() {
+    if !isolated("panel_tabs::the_tab_bar_holds_together_in_the_narrowest_panel_at_the_largest_text") {
+        return;
+    }
+    let dir = Dir::new("panel-narrowest");
+    let mut rt = super::text_scale::laid_out_in(1.6, "session", &dir, (1440.0, 900.0), None);
+    narrowest(&mut rt);
+    inside_panel(&rt, "no extra tabs");
+    pinned_stay_whole(&rt, "no extra tabs");
+
+    let mut rt = with_views_at(&dir, (1440.0, 900.0), 1.6);
+    publish(&mut rt, 3);
+    rt.update(|s, _| {
+        crate::ui::panel::pin_extension(s, "local/notes/page");
+        crate::ui::panel::pin_extension(s, "local/board/page");
+    });
+    narrowest(&mut rt);
+    let moving = ["view:sales", "ext:local/notes/page", "ext:local/board/page"];
+    for chosen in PINNED.iter().map(|(id, _)| *id).chain(moving) {
+        rt.update(move |s, _| crate::ui::panel::select(s, chosen));
+        for _ in 0..60 {
+            rt.frame(DT);
+        }
+        let what = format!("with {chosen} chosen");
+        inside_panel(&rt, &what);
+        pinned_stay_whole(&rt, &what);
+        let strip = tab_rect(&rt, "panel-tabs-scroll").expect("the extra tabs have a strip");
+        assert!(strip[2] >= 40.0, "{what}: the strip keeps room to show a tab: {strip:?}");
+        if moving.contains(&chosen) {
+            let r = tab_rect(&rt, &format!("panel-tab-{chosen}")).unwrap();
+            let shown = r[0].max(strip[0]).min(r[0] + r[2]) < (r[0] + r[2]).min(strip[0] + strip[2]);
+            assert!(shown, "{what}: the chosen tab {r:?} scrolls into the strip {strip:?}");
         }
     }
 }

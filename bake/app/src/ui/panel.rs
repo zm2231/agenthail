@@ -76,23 +76,25 @@ fn fit(s: &App, fixed: &[Entry], moving: &[Entry], chosen: &str, k: &Kit) -> Fit
     let strip = |most: f32| if moving.is_empty() { 0.0 } else { 2.0 * space::S4 + gaps(moving.len()) + moving.iter().map(|e| tab(e, most)).sum::<f32>() };
     let between = if moving.is_empty() { space::S4 } else { 3.0 * space::S4 + 1.0 };
     let add = if s.panel.add > 0.0 { s.panel.add } else { k.text_size(20.0) };
-    let bar = space::S12 + gaps(fixed.len()) + between + space::S8 + add + 1.0;
-    let room = s.panel.width;
+    let bar = space::S12 + gaps(fixed.len()) + between + space::S8 + add + 0.5;
+    let room = if s.panel.width > 0.0 { s.panel.width } else { s.ov.inspector.width() };
     let mut words = vec![true; fixed.len()];
     let used = |words: &[bool]| bar + fixed.iter().zip(words).map(|(e, w)| if *w { word(e) } else { glyph(e) }).sum::<f32>();
     let focus = moving.iter().find(|e| e.id == chosen).or(moving.first());
-    let need = focus.map_or(0.0, |e| (2.0 * space::S4 + tab(e, TITLE_MOST)).min(strip(TITLE_MOST)));
-    if room > 0.0 {
-        for i in (0..fixed.len()).rev() {
-            if used(&words) + need <= room {
-                break;
-            }
-            if fixed[i].id != chosen {
-                words[i] = false;
-            }
+    let least = if moving.is_empty() { 0.0 } else { k.text_size(48.0) };
+    let need = focus.map_or(0.0, |e| (2.0 * space::S4 + tab(e, TITLE_MOST)).min(strip(TITLE_MOST)).max(least));
+    for i in (0..fixed.len()).rev().filter(|i| fixed[*i].id != chosen) {
+        if used(&words) + need <= room {
+            break;
+        }
+        words[i] = false;
+    }
+    for i in (0..fixed.len()).filter(|i| fixed[*i].id == chosen) {
+        if used(&words) + least > room {
+            words[i] = false;
         }
     }
-    let left = if room > 0.0 { room - used(&words) } else { f32::MAX };
+    let left = room - used(&words);
     let one = 2.0 * space::S4 + pad + moving.iter().any(|e| e.closes).then_some(close).unwrap_or(0.0);
     let most = if strip(TITLE_MOST) <= left { TITLE_MOST } else { (left - one).clamp(TITLE_LEAST, TITLE_MOST) };
     Fit { words, most }
@@ -299,7 +301,7 @@ pub fn panel(s: &App, x: &Session, k: &Kit) -> El {
     };
     let roomy = fit.most >= TITLE_MOST;
     let extra = !moving.is_empty();
-    let fixed = row().key("panel-tabs-fixed").gap(space::S2).items_center().pl(space::S12).children(fixed.into_iter().zip(fit.words.clone()).map(tab_el));
+    let fixed = row().key("panel-tabs-fixed").gap(space::S2).items_center().pl(space::S12).grow(if extra { 0.0 } else { 1.0 }).children(fixed.into_iter().zip(fit.words.clone()).map(tab_el));
     let tabs = row().gap(space::S2).items_center().px(space::S4).children(moving.into_iter().map(|e| (e, true)).map(tab_el));
     let add = rune_kit::IconButton::new(&rune_theme_opencode::icons::PLUS)
         .label("Add a tab")
@@ -331,7 +333,7 @@ pub fn panel(s: &App, x: &Session, k: &Kit) -> El {
         })
         .child(fixed)
         .children(extra.then_some(rule))
-        .child(if extra { strip } else { el().grow(1.0) })
+        .children(extra.then_some(strip))
         .child(add);
     let body = kind(&chosen).map(|kind| (kind.body)(s, x, &chosen, k)).unwrap_or_else(|| super::rail::rail(s, x, k));
     col().key("panel").w_full().h_full().fill(look::side()).child(bar).child(col().key(format!("panel-body-{chosen}")).w_full().grow(1.0).min_h(0.0).child(body))
