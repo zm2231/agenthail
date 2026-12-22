@@ -863,6 +863,54 @@ fn a_quiet_poll_does_not_encode_the_layout_and_a_typed_draft_is_still_saved() {
 }
 
 #[test]
+fn opening_renaming_and_closing_a_window_each_reach_the_saved_layout_without_a_redraw() {
+    if !isolated("opening_renaming_and_closing_a_window_each_reach_the_saved_layout_without_a_redraw") {
+        return;
+    }
+    let dir = Dir::new("layout-windows");
+    let mut first = app(sessions(&["a", "b"]), &dir);
+    first.ov.persist = true;
+    let mut rt = runtime(first, (1440.0, 900.0));
+    for _ in 0..30 {
+        rt.frame(DT);
+    }
+    let saved = std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join("Library/Application Support/Agenthail/layout.json");
+    let windows = || -> Vec<String> {
+        let layout: serde_json::Value = std::fs::read_to_string(&saved).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        feed::windows::read(&layout["windows"]).into_iter().map(|w| w.session).collect()
+    };
+    let mut reaches = |act: &dyn Fn(&mut App), want: &[&str]| {
+        rt.update_if(|s, _| {
+            act(s);
+            false
+        });
+        let started = std::time::Instant::now();
+        while windows() != want {
+            assert!(started.elapsed() < WAIT, "the saved windows are {:?}, not {want:?}", windows());
+            rt.update_if(|s, _| {
+                crate::over::layout::save_if_touched(s, false);
+                false
+            });
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    reaches(
+        &|s| {
+            crate::ui::window::open(s, "b");
+        },
+        &["b"],
+    );
+    reaches(&|s| crate::ui::window::rekeyed(s, "b", "c"), &["c"]);
+    reaches(
+        &|s| {
+            let id = s.windows.of("c").unwrap();
+            crate::ui::window::close(s, id);
+        },
+        &[],
+    );
+}
+
+#[test]
 fn a_copied_path_note_arms_its_own_expiry() {
     if !isolated("a_copied_path_note_arms_its_own_expiry") {
         return;

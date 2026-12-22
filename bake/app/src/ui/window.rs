@@ -275,6 +275,7 @@ pub fn open(s: &mut App, session: &str) -> Id {
     s.windows.next += 1;
     let id = s.windows.next;
     s.windows.open.push(Opened { id, session: session.clone(), frame: None, title: String::new(), handle: None });
+    crate::over::layout::touched();
     s.windows.stash.insert(id, Local::blank(id, Nav::new(Route::session(session.clone()))));
     let back = s.windows.current;
     enter(s, id);
@@ -333,6 +334,7 @@ pub fn close(s: &mut App, id: Id) {
     }
     s.windows.stash.remove(&id);
     s.windows.open.retain(|o| o.id != id);
+    crate::over::layout::touched();
     let held: Vec<Kind> = KINDS.into_iter().filter(|k| owner(s, *k) == Some(id)).collect();
     for kind in held {
         let elsewhere = dialog_session(s, kind).map(|session| showing_other(s, &session));
@@ -442,6 +444,7 @@ fn retitle(s: &mut App, tx: &mut Tx) {
 pub fn rekeyed(s: &mut App, old: &str, new: &str) {
     for o in s.windows.open.iter_mut().filter(|o| o.session == old) {
         o.session = new.to_string();
+        crate::over::layout::touched();
     }
     let facts = crate::over::nav::facts(s);
     for l in s.windows.stash.values_mut() {
