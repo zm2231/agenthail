@@ -50,7 +50,7 @@ pub fn read_codex(value: &Value) -> Result<Codex, String> {
     };
     let mut hits = Vec::new();
     for row in rows {
-        let mut session: Session = crate::reply::parse(row["session"].clone()).map_err(|e| format!("Codex history search returned a session Agenthail can't read: {e}"))?;
+        let mut session: Session = crate::reply::parse(row["session"].clone()).map_err(|e| format!("Codex history search returned a chat Agenthail can't read: {e}"))?;
         session.name = one_line(&session.name);
         let snippet = one_line(row["snippet"].as_str().unwrap_or_default());
         hits.push(CodexHit { session, snippet });
@@ -287,10 +287,10 @@ pub fn reread(detail: crate::gone::Detail, known: &Session) -> Recheck {
         Detail::Failed(e) => return Recheck::Unknown(e),
     };
     let Ok(fresh) = crate::reply::parse::<Session>(v["session"].clone()) else {
-        return Recheck::Unknown("Agenthail sent a session this app can't read".into());
+        return Recheck::Unknown("Agenthail sent a chat this app can't read".into());
     };
     if fresh.id != known.id {
-        return Recheck::Unknown("Agenthail answered for a different session".into());
+        return Recheck::Unknown("Agenthail answered for a different chat".into());
     }
     let mut row = known.clone();
     row.surface = fresh.surface;
@@ -339,7 +339,7 @@ impl Client {
             }
         }
         if delegated || hidden_from_list(known) {
-            return Recheck::Unlisted("Agenthail's session list hides this kind of session".into());
+            return Recheck::Unlisted("Agenthail's chat list hides this kind of chat".into());
         }
         found
     }
@@ -371,7 +371,7 @@ pub struct Selected<'a> {
 
 pub fn commands(query: &str, selected: Option<Selected>, panel: Option<bool>) -> Vec<CommandRow> {
     let q = one_line(query).to_lowercase();
-    let mut rows = vec![CommandRow { command: Command::NewSession, title: "New session".into(), shortcut: "⌘N" }];
+    let mut rows = vec![CommandRow { command: Command::NewSession, title: "New chat".into(), shortcut: "⌘N" }];
     if let Some(x) = selected {
         if x.can_stop {
             rows.push(CommandRow { command: Command::Stop, title: format!("Stop {}", one_line(x.title)), shortcut: "⌘." });

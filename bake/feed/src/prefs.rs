@@ -577,7 +577,7 @@ pub fn hold_reason(reason: &str) -> String {
         "the session has ended" => "it has ended".into(),
         "the session is archived" => "it is archived".into(),
         "a message or command is queued or in flight" => "a message for it was still waiting or being sent".into(),
-        "another session under this root is compacting near its usage limit" => "another session on this account was compacting first".into(),
+        "another session under this root is compacting near its usage limit" => "another chat on this account was compacting first".into(),
         _ => "Agenthail held off".into(),
     }
 }
@@ -868,7 +868,7 @@ mod tests {
             ("the session has ended", "it has ended"),
             ("the session is archived", "it is archived"),
             ("a message or command is queued or in flight", "a message for it was still waiting or being sent"),
-            ("another session under this root is compacting near its usage limit", "another session on this account was compacting first"),
+            ("another session under this root is compacting near its usage limit", "another chat on this account was compacting first"),
         ] {
             assert_eq!(hold_reason(daemon), shown);
         }
@@ -878,7 +878,7 @@ mod tests {
         let unparsed = Hold { at: "yesterday".into(), ..holds[0].clone() };
         assert!(hold_lines(&root, &[unparsed], now)[0].contains(", yesterday: "));
         let unnamed = Hold { session: Some("ffca76e5-12fd-4436-b1f2-da8c5…".into()), ..holds[0].clone() };
-        assert!(hold_lines(&root, &[unnamed], now)[0].starts_with("A session at"));
+        assert!(hold_lines(&root, &[unnamed], now)[0].starts_with("A chat at"));
     }
 
     #[test]

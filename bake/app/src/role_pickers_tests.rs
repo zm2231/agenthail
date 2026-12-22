@@ -127,11 +127,11 @@ fn reach_and_an_action_pick_at(scale: f32) {
     let mut rt = roles_with_actions(scale);
     let mut shots = Shots::new();
     open(&mut rt, REACH);
-    options_laid_out(&rt, REACH, &["Sessions it started", "Its project", "Every session"]);
+    options_laid_out(&rt, REACH, &["Chats it started", "Its project", "Every chat"]);
     if let Some(shots) = &mut shots {
         shots.take(&mut rt, "reach-open", scale);
     }
-    pick(&mut rt, REACH, "Every session");
+    pick(&mut rt, REACH, "Every chat");
     assert_eq!(drafted_agent_role(&rt.state).map(|d| d.reach.as_str()), Some("all"));
 
     open(&mut rt, RENAME);

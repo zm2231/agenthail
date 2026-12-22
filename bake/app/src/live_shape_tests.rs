@@ -164,10 +164,10 @@ fn probe() {
         let rows = built::take().len();
         let listed = top.as_deref().is_some_and(|id| rt.state.ov.d.session(id).is_some());
         if without.is_some() {
-            assert!(!listed, "the session leaving at +{later} s left");
+            assert!(!listed, "the chat leaving at +{later} s left");
             left += 1;
         } else if round % 8 == 0 && round > 0 {
-            assert!(listed, "the session coming back at +{later} s came back");
+            assert!(listed, "the chat coming back at +{later} s came back");
             back += 1;
         }
         if built::views() == views {

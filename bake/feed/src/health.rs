@@ -282,7 +282,7 @@ pub fn problem(s: &Surface) -> Option<Problem> {
     }
     let fix = s.repair_action.as_ref().filter(|a| !a.is_empty()).map(|action| Fix::Repair { action: action.clone(), label: repair_label(action, s.repair_label.as_deref()) });
     match s.repair_action.as_deref() {
-        Some("codex-launch") => return made("Codex isn't connected: launch it through Agenthail to reach its sessions.".into(), fix),
+        Some("codex-launch") => return made("Codex isn't connected: launch it through Agenthail to reach its chats.".into(), fix),
         Some("runtime-ensure") => {
             let sentence = if lower.contains("reachable but not supervised") { "The Codex background service will stop after a restart." } else { "The Codex background service isn't running." };
             return made(sentence.into(), fix);
@@ -467,7 +467,7 @@ mod tests {
     #[test]
     fn codex_problems_offer_the_native_repairs() {
         let launch = problem(&surface(json!({"name": "codex", "health": "unavailable", "error": "no app server", "repairAction": "codex-launch", "repairLabel": "Launch"}))).unwrap();
-        assert_eq!(launch.sentence, "Codex isn't connected: launch it through Agenthail to reach its sessions.");
+        assert_eq!(launch.sentence, "Codex isn't connected: launch it through Agenthail to reach its chats.");
         assert_eq!(launch.fix, Some(Fix::Repair { action: "codex-launch".into(), label: "Launch Codex".into() }));
         let ensure = surface(json!({"name": "codex", "health": "degraded", "connected": true, "healthDetail": "Codex app server is reachable but not supervised", "repairAction": "runtime-ensure",
             "runtime": {"name": "Codex app server", "reachable": true, "durable": false, "problem": "unsupervised", "detail": "Not under launchd", "remediation": "agenthail runtime ensure", "notes": [{"problem": "x", "message": "Old build", "remediation": "update"}]}}));

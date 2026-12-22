@@ -455,7 +455,7 @@ pub fn steer_refusal(attachments: &[Upload], capabilities: &crate::catalog::Capa
     }
     match capabilities.steer_images {
         None => Some("Update Agenthail on this computer to steer attachments, so this was queued for next."),
-        Some(false) if attachments.iter().any(Upload::is_image) => Some("Attached images can't join a running turn on this session, so this was queued for next."),
+        Some(false) if attachments.iter().any(Upload::is_image) => Some("Attached images can't join a running turn on this chat, so this was queued for next."),
         Some(_) => None,
     }
 }

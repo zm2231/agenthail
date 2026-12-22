@@ -5,7 +5,7 @@ use crate::catalog::{Client, OUTCOME_UNKNOWN, RespondError, Session, unknown_out
 
 pub const TITLE: &str = "Codex queue";
 pub const EMPTY: &str = "Nothing queued in Codex.";
-pub const UNAVAILABLE: &str = "Codex's queue isn't available for this session.";
+pub const UNAVAILABLE: &str = "Codex's queue isn't available for this chat.";
 pub const EMPTY_INPUT: &str = "Empty input";
 pub const LOADING: &str = "Loading Codex's queue";
 pub const EDITOR_NOTE: &str = "Codex starts queued input after the current turn, in order.";

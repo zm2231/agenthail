@@ -775,6 +775,6 @@ mod tests {
         let answered = Instant::now();
         super::answered(&mut s);
         let again = reads.recv_timeout(super::RECONNECT * 2).expect("no reread");
-        assert!(again.duration_since(answered) < super::RECONNECT / 2, "the session list waited {:?} after Agenthail answered", again.duration_since(answered));
+        assert!(again.duration_since(answered) < super::RECONNECT / 2, "the chat list waited {:?} after Agenthail answered", again.duration_since(answered));
     }
 }

@@ -47,7 +47,7 @@ fn every_page_and_mount_is_an_entry_in_hub_order() {
 
     let broken = &all[1];
     assert_eq!(broken.url, None);
-    assert_eq!(broken.unavailable.as_deref(), Some("It can't load because its files have a mistake. Ask the session that built it to fix it."));
+    assert_eq!(broken.unavailable.as_deref(), Some("It can't load because its files have a mistake. Ask the chat that built it to fix it."));
 
     let admin = &all[2];
     assert!(admin.awaits_approval);
@@ -96,11 +96,11 @@ fn problems_name_what_failed_and_what_waits() {
     let list = sample();
     let board = list.extensions.iter().find(|e| e.id == "board").unwrap();
     let texts: Vec<(String, bool)> = problems(board).into_iter().map(|p| (p.text, p.failed)).collect();
-    assert_eq!(texts, [("Waits for your approval: Send to any session".to_string(), false), ("Sessions don't get its tools right now.".to_string(), false), ("Its last background run failed.".to_string(), true)]);
+    assert_eq!(texts, [("Waits for your approval: Send to any chat".to_string(), false), ("Chats don't get its tools right now.".to_string(), false), ("Its last background run failed.".to_string(), true)]);
     assert_eq!(status(board), Some(("Has a problem".to_string(), Tone::Failed)));
     let broken = list.extensions.iter().find(|e| e.id == "broken").unwrap();
     assert_eq!(status(broken), Some(("Can't load".to_string(), Tone::Failed)));
-    assert_eq!(problems(broken).into_iter().map(|p| p.text).collect::<Vec<_>>(), ["It can't load because its files have a mistake. Ask the session that built it to fix it."]);
+    assert_eq!(problems(broken).into_iter().map(|p| p.text).collect::<Vec<_>>(), ["It can't load because its files have a mistake. Ask the chat that built it to fix it."]);
 }
 
 #[test]
@@ -258,7 +258,7 @@ fn a_page_cookie_is_marked_secure_only_for_an_https_page() {
 
 #[test]
 fn a_card_speaks_of_what_an_extension_may_do_not_its_keys() {
-    assert_eq!(capability_words("read.all"), "Read every session and its events");
+    assert_eq!(capability_words("read.all"), "Read every chat and its events");
     assert_eq!(capability_words("tools"), "Offer tools to agents");
     assert_eq!(capability_words("tools.extra"), "Tools extra");
     let list = sample();

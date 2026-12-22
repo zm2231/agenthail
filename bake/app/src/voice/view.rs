@@ -60,7 +60,7 @@ fn header(w: &Win, k: &Kit) -> El {
     if w.ask == Some(Ask::NewConversation) {
         head = head.child(confirm(
             "Start a new orchestrator conversation?",
-            "This creates a separate Codex thread. The current conversation stays in Sessions.",
+            "This creates a separate Codex thread. The current conversation stays in Chats.",
             "Start new conversation",
             |w: &mut Win| {
                 w.ask = None;
@@ -267,11 +267,11 @@ fn route_field(w: &Win, k: &Kit) -> El {
     let input = text_input(&w.route_edit, k.text(BODY))
         .single_line()
         .key("voice-route")
-        .label("Session route")
+        .label("Chat route")
         .grow(1.0)
         .min_w(0.0)
         .color(theme::ink())
-        .placeholder("Find a session or project lead, or type an ID or alias", ink3())
+        .placeholder("Find a chat or project lead, or type an ID or alias", ink3())
         .on_edit(|w: &mut Win| &mut w.route_edit)
         .on_input_change(|w: &mut Win, _: &mut Tx| {
             w.held = None;
@@ -285,7 +285,7 @@ fn route_field(w: &Win, k: &Kit) -> El {
     let hint = if w.route_edit.text.trim().is_empty() {
         "Leave blank to use Agenthail's normal orchestration workflow."
     } else {
-        "This routes work only to that exact existing session."
+        "This routes work only to that exact existing chat."
     };
     let mut field = col()
         .w_full()
@@ -296,7 +296,7 @@ fn route_field(w: &Win, k: &Kit) -> El {
                 w.picking = None;
             }
         })
-        .child(text("Session route (optional)").font(k.text(CAPTION)).color(ink2()))
+        .child(text("Chat route (optional)").font(k.text(CAPTION)).color(ink2()))
         .child(row().w_full().px(10.0).py(7.0).radius(8.0).fill(hover()).border(1.0, line()).child(input));
     if let Some(list) = pick_list(w, k) {
         field = field.child(list);
@@ -421,7 +421,7 @@ fn transcript(w: &Win, k: &Kit) -> El {
             .gap(6.0)
             .py(8.0)
             .child(text("What would you like to work on?").font(k.text(TITLE)).color(theme::ink()))
-            .child(note("Talk to the Agenthail orchestrator, or route this call to one exact existing Codex or Claude session.", ink2(), k));
+            .child(note("Talk to the Agenthail orchestrator, or route this call to one exact existing Codex or Claude chat.", ink2(), k));
     }
     let mut list = col().w_full().gap(12.0).key("voice-transcript");
     for (i, call) in calls.into_iter().enumerate() {
@@ -537,9 +537,9 @@ fn controls(w: &Win, k: &Kit) -> El {
         && current.as_ref() == Some(stop)
     {
         dock = dock.child(confirm(
-            "Stop the selected session's active turn?",
+            "Stop the selected chat's active turn?",
             "Audio stays connected. This doesn't hang up or stop any other agent.",
-            "Stop selected session",
+            "Stop selected chat",
             |w: &mut Win| {
                 let Some(Ask::StopTarget(stop)) = w.ask.take() else { return };
                 let effects = w.call.interrupt_target(&stop);
@@ -569,7 +569,7 @@ fn controls(w: &Win, k: &Kit) -> El {
         }
         if let Some(stop) = current {
             buttons = buttons.child(
-                small("Stop selected session", ButtonVariant::Ghost)
+                small("Stop selected chat", ButtonVariant::Ghost)
                     .icon(&icons::STOP)
                     .disabled(call.working())
                     .on_press(move |w: &mut Win| w.ask = Some(Ask::StopTarget(stop.clone())))

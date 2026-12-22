@@ -41,7 +41,7 @@ pub fn reply_panel(s: &App, tag: &str, d: &Decision, who: &str, k: &Kit) -> El {
     if let Some(sent) = st.replied.get(&id) {
         c = c.child(row().gap(6.0).items_center().child(icon(&icons::CIRCLE_CHECK, k.text_size(12.0)).color(agenthail_ui::theme::ink2())).child(text(sent.clone()).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink2())));
     }
-    let note = text("It goes to the session holding the work, as your message.".to_string()).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink3()).wrap().shrink().min_w(0.0);
+    let note = text("It goes to the chat holding the work, as your message.".to_string()).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink3()).wrap().shrink().min_w(0.0);
     c.child(field).child(row().w_full().gap(12.0).items_center().child(note).child(ui::spacer()).child(send))
 }
 

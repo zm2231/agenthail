@@ -30,7 +30,7 @@ pub fn button(x: &Session, k: &Kit) -> El {
         .items_center()
         .justify_center()
         .hover(agenthail_ui::theme::tone(0.08))
-        .label("Session actions")
+        .label("Chat actions")
         .on_press(move |s: &mut App| {
             s.menus.chip = None;
             s.menus.open = match &s.menus.open {
@@ -152,7 +152,7 @@ fn rename_dialog(s: &App, id: &str, layer: &mut Vec<El>, k: &Kit) {
                 .build(k)
                 .key("rename-save"),
         );
-    let description = if current.is_some() { "Other agents and links use this name to reach the session. Leave it empty to clear it." } else { "Other agents and links use this name to reach the session." };
+    let description = if current.is_some() { "Other agents and links use this name to reach the chat. Leave it empty to clear it." } else { "Other agents and links use this name to reach the chat." };
     Dialog::new("rename", format!("Rename {title}")).description(description).open(true).fit().width(400.0).on_close(close_rename).child(body.child(buttons)).build(k, layer);
 }
 

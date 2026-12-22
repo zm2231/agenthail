@@ -210,8 +210,8 @@ impl Extension {
     }
 }
 
-const BROKEN: &str = "It can't load because its files have a mistake. Ask the session that built it to fix it.";
-const STOPPED: &str = "It stopped working. Ask the session that built it to look at it.";
+const BROKEN: &str = "It can't load because its files have a mistake. Ask the chat that built it to fix it.";
+const STOPPED: &str = "It stopped working. Ask the chat that built it to look at it.";
 const PAGE_DOWN: &str = "Its page can't open right now.";
 
 fn not_running(ext: &Extension) -> String {
@@ -404,7 +404,7 @@ pub fn problems(ext: &Extension) -> Vec<Problem> {
         }
     }
     if !ext.tools_note.is_empty() {
-        out.push(Problem { text: "Sessions don't get its tools right now.".into(), failed: false, detail: shown(&ext.tools_note) });
+        out.push(Problem { text: "Chats don't get its tools right now.".into(), failed: false, detail: shown(&ext.tools_note) });
     }
     let jobs: Vec<String> = ext.jobs.iter().filter(|(_, j)| !j.last_error.is_empty()).map(|(name, j)| format!("{name}: {}", j.last_error)).collect();
     if !jobs.is_empty() {
@@ -440,8 +440,8 @@ pub fn status(ext: &Extension) -> Option<(String, Tone)> {
 
 pub fn capability_words(cap: &str) -> String {
     match cap {
-        "read.all" => "Read every session and its events".into(),
-        "control.all" => "Send to any session".into(),
+        "read.all" => "Read every chat and its events".into(),
+        "control.all" => "Send to any chat".into(),
         "requests.answer" => "Answer approvals and questions".into(),
         "tools" => "Offer tools to agents".into(),
         other => crate::derive::text::capital(&other.replace(['.', '_'], " ")),

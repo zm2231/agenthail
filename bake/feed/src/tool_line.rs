@@ -17,9 +17,9 @@ enum Content {
 const SUMMARY_KEYS: [&str; 11] = ["description", "file_path", "path", "pattern", "query", "url", "prompt", "subject", "message", "title", "name"];
 
 const AGENTHAIL: [(&str, &str); 32] = [
-    ("alias", "Name session"),
+    ("alias", "Name chat"),
     ("answer", "Answer request"),
-    ("archive", "Archive session"),
+    ("archive", "Archive chat"),
     ("ask", "Ask"),
     ("brief", "Catch up"),
     ("browser", "Use browser"),
@@ -27,26 +27,26 @@ const AGENTHAIL: [(&str, &str); 32] = [
     ("channel", "Read channel"),
     ("channel_send", "Post to channel"),
     ("coordinator", "Find coordinator"),
-    ("create", "Start session"),
+    ("create", "Start chat"),
     ("end_turn", "End turn"),
     ("goal", "Set goal"),
     ("history", "Read history"),
-    ("interrupt", "Interrupt session"),
+    ("interrupt", "Interrupt chat"),
     ("ledger_read", "Read ledger"),
     ("ledger_write", "Update ledger"),
     ("pr", "Link pull request"),
     ("projects", "List projects"),
     ("queue", "Check queue"),
-    ("read", "Read session"),
+    ("read", "Read chat"),
     ("relay", "Relay"),
     ("report", "Report"),
     ("requests", "List requests"),
     ("result", "Read result"),
     ("send", "Message"),
-    ("session_settings", "Session settings"),
-    ("sessions", "List sessions"),
+    ("session_settings", "Chat settings"),
+    ("sessions", "List chats"),
     ("simulator", "Use simulator"),
-    ("steer", "Steer session"),
+    ("steer", "Steer chat"),
     ("wait", "Wait"),
     ("whoami", "Check identity"),
 ];
@@ -401,7 +401,7 @@ mod tests {
 
     #[test]
     fn agenthail_tools_read_by_their_plain_names() {
-        assert_eq!(line("mcp__agenthail__agenthail_read", r#"{"sessionId":"@lead"}"#), l("Read session", "@lead", false));
+        assert_eq!(line("mcp__agenthail__agenthail_read", r#"{"sessionId":"@lead"}"#), l("Read chat", "@lead", false));
         assert_eq!(line("mcp__agenthail__agenthail_ledger_write", r#"{"op":"work"}"#), l("Update ledger", "work", false));
         assert_eq!(line("agenthail_whoami", "{}"), l("Check identity", "", false));
         assert_eq!(line("mcp__agenthail__agenthail_unknown", "{}").verb, "agenthail · agenthail unknown");
@@ -437,7 +437,7 @@ mod tests {
         assert_eq!(line("Bash", "{\n  \"command\": \"cargo test -q\",\n  \"description\": \"Run the feed tests\",\n  \"timeout\": 6"), l("Run", "Run the feed tests", false));
         assert_eq!(line("Bash", "{\n  \"command\": \"echo \\\"hi\\\" && ls -la /very/long/pa"), l("Run", "echo \"hi\" && ls -la /very/long/pa", true));
         assert_eq!(line("Bash", "{\"command\": \"tab\\"), l("Run", "tab", true));
-        assert_eq!(line("mcp__agenthail__agenthail_read", "{\n  \"sessionId\": \"@lead\",\n  \"bef"), l("Read session", "@lead", false));
+        assert_eq!(line("mcp__agenthail__agenthail_read", "{\n  \"sessionId\": \"@lead\",\n  \"bef"), l("Read chat", "@lead", false));
         assert_eq!(line("mcp__agenthail__agenthail_send", "{\n  \"message\": \"Audit é done and the rest was cut"), l("Message", "Audit é done and the rest was cut", false));
         assert_eq!(line("mcp__s__t", "{\n  \"nested\": {\"a\": 1"), l("s · t", "", false));
         assert_eq!(line("mcp__s__t", "{"), l("s · t", "", false));

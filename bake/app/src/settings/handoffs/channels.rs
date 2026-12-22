@@ -17,7 +17,7 @@ fn create(s: &mut Prefs) {
 fn add_member(s: &mut Prefs) {
     let channel = s.handoffs.picked.clone();
     let Some(target) = session_ref(&super::sent(s, Who::Member)) else {
-        return note(s, Section::Channels, Some("Name the session to add."));
+        return note(s, Section::Channels, Some("Name the chat to add."));
     };
     if !channel.is_empty() {
         change(s, Section::Channels, format!("channel-add-{channel}"), move |c| c.channel_add(&channel, &target));
@@ -63,8 +63,8 @@ fn picked(s: &Prefs, c: &Channel, off: bool, k: &Kit) -> Vec<El> {
     let f = &s.handoffs;
     let mut rows = members(s, c, off, k);
     let add = small("Add", "channel-add", off || session_ref(&f.member.text).is_none(), add_member, k);
-    let input = field(Field { key: "channel-member", section: Section::Channels, label: "Add a session", hint: "Find a session or @alias", who: Some(Who::Member), pick: |s| &mut s.handoffs.member, submit: add_member }, &f.member, off, k);
-    rows.push(line("Add a session", None, row().gap(8.0).items_center().child(input).child(add), k));
+    let input = field(Field { key: "channel-member", section: Section::Channels, label: "Add a chat", hint: "Find a chat or @alias", who: Some(Who::Member), pick: |s| &mut s.handoffs.member, submit: add_member }, &f.member, off, k);
+    rows.push(line("Add a chat", None, row().gap(8.0).items_center().child(input).child(add), k));
     rows.extend(matches(s, Who::Member, off, k));
     let message = TextArea::new(&f.message)
         .label(format!("Message everyone in #{}", c.name))

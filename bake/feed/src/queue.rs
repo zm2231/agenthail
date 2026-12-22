@@ -144,10 +144,10 @@ impl Queued {
 
     pub fn steer_refusal(&self, caps: &Capabilities) -> Option<&'static str> {
         if !caps.steer {
-            return Some("This session can't take a steer. It sends when the turn ends.");
+            return Some("This chat can't take a steer. It sends when the turn ends.");
         }
         if !self.from_person() {
-            return Some("This message came from another session, and Steer would send it as yours. It sends when the turn ends.");
+            return Some("This message came from another chat, and Steer would send it as yours. It sends when the turn ends.");
         }
         if !self.model.is_empty() || !self.service_tier.is_empty() || self.output_schema.as_ref().is_some_and(|s| !s.is_null()) {
             return Some("Steer can't carry this message's model or turn settings. It sends when the turn ends.");
@@ -160,7 +160,7 @@ impl Queued {
 
     pub fn take_back_refusal(&self) -> Option<&'static str> {
         if !self.from_person() {
-            return Some("This message came from another session; editing it would resend it as yours.");
+            return Some("This message came from another chat; editing it would resend it as yours.");
         }
         if !self.model.is_empty() || !self.service_tier.is_empty() || self.output_schema.as_ref().is_some_and(|s| !s.is_null()) {
             return Some("Editing here would drop this message's model or turn settings.");
@@ -273,8 +273,8 @@ impl Client {
                 rows.extend(held);
                 Ok(Read { rows, partial: None, host: host.to_string() })
             }
-            (Err(_), Ok(rows)) => Ok(Read { rows, partial: Some(format!("{READ_FAILED} on the session's computer, so only what this computer holds is shown.")), host: host.to_string() }),
-            (Ok(rows), Err(_)) => Ok(Read { rows, partial: Some(format!("{READ_FAILED} this computer holds for this session.")), host: host.to_string() }),
+            (Err(_), Ok(rows)) => Ok(Read { rows, partial: Some(format!("{READ_FAILED} on the chat's computer, so only what this computer holds is shown.")), host: host.to_string() }),
+            (Ok(rows), Err(_)) => Ok(Read { rows, partial: Some(format!("{READ_FAILED} this computer holds for this chat.")), host: host.to_string() }),
         }
     }
 
@@ -386,7 +386,7 @@ mod tests {
         let unsure = Queued { evidence: "unknown".into(), last_error: Some("provider returned no result".into()), ..failed.clone() };
         assert_eq!(unsure.summary(now), "Sent, but its arrival wasn't confirmed");
         let told = Queued { last_error: Some("target is active and queuing is disabled".into()), ..failed.clone() };
-        assert_eq!(told.summary(now), "Delivery failed · The session was working, and messages to it aren't set to wait.");
+        assert_eq!(told.summary(now), "Delivery failed · The chat was working, and messages to it aren't set to wait.");
     }
 
     #[test]
@@ -395,7 +395,7 @@ mod tests {
         let mine = row(1, "s1", "pending");
         assert_eq!(mine.steer_refusal(&caps), None);
         assert!(mine.steer_refusal(&Capabilities { steer: false, ..caps }).is_some());
-        assert!(Queued { author: "agent".into(), ..mine.clone() }.steer_refusal(&caps).unwrap().contains("another session"));
+        assert!(Queued { author: "agent".into(), ..mine.clone() }.steer_refusal(&caps).unwrap().contains("another chat"));
         assert!(Queued { model: "opus".into(), ..mine.clone() }.steer_refusal(&caps).unwrap().contains("model"));
         assert!(Queued { output_schema: Some(json!({})), ..mine.clone() }.steer_refusal(&caps).is_some());
         let attached = Queued { attachments: vec![json!({"name": "a.png"})], ..mine.clone() };
@@ -414,7 +414,7 @@ mod tests {
         assert_eq!(mine.take_back_refusal(), None);
         assert!(Queued { author: "agent".into(), ..mine.clone() }.take_back_refusal().unwrap().contains("as yours"));
         let from_writer = Queued { author: String::new(), source_session_id: "writer".into(), ..mine.clone() };
-        assert!(from_writer.steer_refusal(&caps).unwrap().contains("another session") && from_writer.take_back_refusal().is_some());
+        assert!(from_writer.steer_refusal(&caps).unwrap().contains("another chat") && from_writer.take_back_refusal().is_some());
         for source in ["", "agenthail-person"] {
             assert!(Queued { author: String::new(), source_session_id: source.into(), ..mine.clone() }.take_back_refusal().is_none());
         }
@@ -489,7 +489,7 @@ mod tests {
         assert_eq!(got, vec![(3, "vps", "there"), (3, "", "held here")]);
         let down = client.queue("vps/s1", Some("vps")).unwrap();
         assert_eq!((down.rows.len(), down.rows[0].id, down.rows[0].host.as_str()), (1, 5, ""));
-        assert!(down.partial.unwrap().starts_with("Couldn't read the queue on the session's computer"));
+        assert!(down.partial.unwrap().starts_with("Couldn't read the queue on the chat's computer"));
     }
 
     #[test]

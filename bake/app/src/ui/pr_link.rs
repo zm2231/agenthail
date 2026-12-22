@@ -49,7 +49,7 @@ fn send(s: &mut App, id: &str, op: PrOp, pr: &str) -> bool {
         return false;
     };
     if !s.menus.busy.insert((id.to_string(), "pr")) {
-        crate::over::say_on(s, id, "Another change to this session's pull requests is still on its way.".into());
+        crate::over::say_on(s, id, "Another change to this chat's pull requests is still on its way.".into());
         return false;
     }
     s.prs.seq += 1;
@@ -130,7 +130,7 @@ fn settled(s: &mut App, done: Done) {
         }
         Err(error) if dialog => {
             s.prs.saving = false;
-            s.prs.error = Some(if error.maybe_delivered { format!("It may have been linked anyway: {}. Check the session's pull requests before trying again.", error.message) } else { error.message });
+            s.prs.error = Some(if error.maybe_delivered { format!("It may have been linked anyway: {}. Check the chat's pull requests before trying again.", error.message) } else { error.message });
         }
         Err(error) => {
             crate::over::say_on(s, &id, if error.maybe_delivered { format!("{} may not have gone through: {}", what(op), error.message) } else { format!("{} didn't work: {}", what(op), error.message) });
@@ -180,7 +180,7 @@ fn dialog(s: &App, id: &str, layer: &mut Vec<El>, k: &Kit) {
         .child(Button::new(if s.prs.saving { "Linking…" } else { "Link" }).variant(ButtonVariant::Contrast).control_size(ControlSize::Small).disabled(s.prs.saving || problem.is_some()).on_press(save).build(k).key("pr-link-save"));
     let title = session(s, id).map(|x| x.title()).unwrap_or_default();
     Dialog::new("pr-link", format!("Link a pull request to {title}"))
-        .description("A number picks the pull request with that number already linked to this session, or else the one in the session's own repository; if linked pull requests in more than one repository share the number, paste the link instead. Linking also watches it, so changes to it wake the session.")
+        .description("A number picks the pull request with that number already linked to this chat, or else the one in the chat's own repository; if linked pull requests in more than one repository share the number, paste the link instead. Linking also watches it, so changes to it wake the chat.")
         .open(true)
         .fit()
         .width(440.0)

@@ -409,7 +409,7 @@ impl Decision {
     }
 
     pub fn unnamed(&self) -> String {
-        if self.host_name.is_empty() { "A session".into() } else { format!("A session on {}", self.host_name) }
+        if self.host_name.is_empty() { "A chat".into() } else { format!("A chat on {}", self.host_name) }
     }
 
     pub fn is_parked(&self) -> bool {
@@ -886,7 +886,7 @@ mod tests {
         assert_eq!(asks.seen_of(&none, Some("b")), [(asks.id(), asks.since.clone(), vec!["b".to_string()])], "dismissing one question settles only that one");
         assert!(wait.is_session_wait() && !asks.is_session_wait());
         let parked = Decision { kind: "parked".into(), work_item: "p-W1".into(), session_id: "s".into(), ..Default::default() };
-        assert!(!parked.is_session_wait(), "a parked item is not the session's wait");
+        assert!(!parked.is_session_wait(), "a parked item is not the chat's wait");
         let stopped = decision(r#"{"group":"stopped","sessionId":"s"}"#);
         assert_eq!(stopped.dismissals_of(&none, None), [Dismiss::Stopped { session: "s" }]);
     }

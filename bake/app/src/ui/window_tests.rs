@@ -308,7 +308,7 @@ fn a_dialog_stays_with_its_window_when_another_window_opens_the_palette_and_keys
     assert_eq!((win.presented("limit-pick-cancel").is_some(), main.presented("limit-pick-cancel").is_some()), (true, false));
     assert!(main.presented("jump-input").is_some() && win.presented("jump-input").is_none());
     press(&mut s, &mut win, &key(w), ESCAPE);
-    assert!(s.ov.jump.is_some(), "Escape in the session window doesn't reach main's palette");
+    assert!(s.ov.jump.is_some(), "Escape in the chat window doesn't reach main's palette");
     press(&mut s, &mut main, "main", ESCAPE);
     assert!(s.ov.jump.is_none(), "Escape in main closes its palette");
     assert_eq!((s.limits.picking.as_ref().map(|p| p.0.as_str()), owner(&s, Kind::LimitPick)), (Some("b"), Some(w)), "the picker never moved");
@@ -357,9 +357,9 @@ fn the_palette_lives_in_main_and_command_k_in_a_session_window_opens_it_there() 
         }
     });
     press(&mut s, &mut win, &key(w), cmd_k());
-    assert_eq!(s.ov.jump.as_ref().map(|j| j.text.as_str()), Some("fix"), "pressing it again in the session window keeps main's palette and its query");
+    assert_eq!(s.ov.jump.as_ref().map(|j| j.text.as_str()), Some("fix"), "pressing it again in the chat window keeps main's palette and its query");
     turn_with(&mut s, &mut win, &key(w), |s, tx| crate::over::search::run(s, feed::search::Command::Refresh, tx));
-    assert!(s.ov.jump.is_some(), "a command in the session window leaves main's palette open");
+    assert!(s.ov.jump.is_some(), "a command in the chat window leaves main's palette open");
     turn(&mut s, &mut main, "main");
     assert!(main.presented("jump-input").is_some());
     press(&mut s, &mut main, "main", cmd_k());
@@ -371,9 +371,9 @@ fn a_result_goes_to_the_window_that_asked_or_else_the_one_showing_its_session() 
     let mut s = app();
     crate::over::nav::go(&mut s, agenthail_ui::nav::Route::session("b"));
     let w = open(&mut s, "b");
-    assert_eq!(asker_or_showing(&s, w, "b"), Some(w), "the asker wins even though main shows the session too");
+    assert_eq!(asker_or_showing(&s, w, "b"), Some(w), "the asker wins even though main shows the chat too");
     assert_eq!(asker_or_showing(&s, MAIN, "b"), Some(MAIN));
-    assert_eq!(asker_or_showing(&s, w + 9, "b"), Some(MAIN), "a closed asker falls back to the window showing the session");
+    assert_eq!(asker_or_showing(&s, w + 9, "b"), Some(MAIN), "a closed asker falls back to the window showing the chat");
     assert_eq!(asker_or_showing(&s, w + 9, "zzz"), None);
     s.inspect.logs = Some(("b".into(), "log lines".into()));
     give(&mut s, Kind::Logs, w);
@@ -573,7 +573,7 @@ fn a_session_main_left_for_now_is_refreshed_as_the_window_that_shows_it() {
     let (mut s, w) = beside(false);
     crate::over::nav::go(&mut s, agenthail_ui::nav::Route::session("b"));
     crate::over::nav::go(&mut s, agenthail_ui::nav::Route::Home);
-    assert_eq!(shown(&s), vec![(w, "b".to_string())], "the window on the session, not main on Now");
+    assert_eq!(shown(&s), vec![(w, "b".to_string())], "the window on the chat, not main on Now");
     crate::over::nav::go(&mut s, agenthail_ui::nav::Route::session("a"));
     let mut ids: Vec<String> = shown(&s).into_iter().map(|(_, id)| id).collect();
     ids.sort();
@@ -755,7 +755,7 @@ fn a_rekey_keeps_the_streamed_context_and_lands_late_reads_on_the_new_id() {
     crate::ui::inspect::streamed(&mut s, "a", feed::wire::Streamed::Context(Some(usage)));
     let ticket = crate::ui::inspect::ticket(&mut s);
     crate::follow_rekeys(&mut s, HashMap::from([("a".to_string(), "a2".to_string())]));
-    assert!(s.menus.context.contains_key("a2") && !s.menus.context.contains_key("a"), "the streamed context moves with the session");
+    assert!(s.menus.context.contains_key("a2") && !s.menus.context.contains_key("a"), "the streamed context moves with the chat");
     crate::ui::inspect::read(&mut s, "a", ticket, Ok(feed::inspect::Metadata::default()));
     assert!(crate::ui::inspect::has_meta(&s, "a2") && !crate::ui::inspect::has_meta(&s, "a"), "a read asked under the old id lands on the new one");
 }
@@ -1176,7 +1176,7 @@ fn a_moved_ledger_rewrites_the_work_routes_of_a_session_window_and_its_history()
     enter(&mut s, w);
     assert_eq!(s.route(), Some(&agenthail_ui::nav::Route::Work { key: new.clone() }), "the window's work page follows its ledger");
     assert_eq!(s.nav.state().back(), &[agenthail_ui::nav::Route::session("b"), agenthail_ui::nav::Route::Work { key: new }, agenthail_ui::nav::Route::session("b")], "and so does its history");
-    assert_eq!(crate::ui::tabs::saved(&s), main_tabs, "the saved tabs stay the main window's while the session window is current");
+    assert_eq!(crate::ui::tabs::saved(&s), main_tabs, "the saved tabs stay the main window's while the chat window is current");
     enter(&mut s, MAIN);
     let saved: serde_json::Value = serde_json::from_str(&crate::over::layout::encode(&s)).unwrap();
     assert_eq!(saved["navTabs"], main_tabs, "and the layout saves the main window's tabs after the move");

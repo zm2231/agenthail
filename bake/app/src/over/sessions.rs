@@ -60,7 +60,7 @@ pub fn session_row(s: &App, x: &Session, depth: u8, selected: bool, k: &Kit) -> 
     c.mark = mark(s, x);
     if c.second.is_none() {
         let (line, _, _) = status_line(s, x, k);
-        c.second = Some(Second::Gist(crate::over::preview(&line)));
+        c.second = Some(crate::over::preview(&line)).filter(|l| l != "Working").map(Second::Gist);
     }
     c.trailing = if x.archived || !live(x, &s.ov.needs) && x.state(s.ov.d.shown) != State::Done {
         Some(s.ov.d.ago(&x.last_active))
@@ -74,7 +74,7 @@ pub fn session_row(s: &App, x: &Session, depth: u8, selected: bool, k: &Kit) -> 
 
 const ALL_PROJECTS: &str = "All projects";
 const ALL_STATUSES: &str = "All statuses";
-const ALL_SURFACES: &str = "All surfaces";
+const ALL_AGENTS: &str = "All agents";
 
 fn checkout_line(c: &TreeCheckout, k: &Kit) -> El {
     let mut line = row().gap(theme::space::S4).items_center().pl(theme::space::S8).pt(theme::space::S8).pb(theme::space::S2).child(icon(&icons::BRANCH, k.text_size(11.0)).color(theme::ink3())).child(text(c.label.clone()).font(k.text(META.mono())).color(theme::ink3()).truncate().shrink());
@@ -87,8 +87,8 @@ fn checkout_line(c: &TreeCheckout, k: &Kit) -> El {
     line.key(format!("checkout-{}", c.id))
 }
 
-fn needs_pill(n: usize, k: &Kit) -> El {
-    row().h(k.text_size(16.0)).px(5.0).radius(theme::radius::PILL).items_center().fill(theme::paint().you_fill).child(text(n.to_string()).font(k.text(CAPTION)).color(theme::on_you()))
+fn needs_count(n: usize, k: &Kit) -> El {
+    text(n.to_string()).font(k.text(CAPTION)).color(theme::you())
 }
 
 fn project_group(s: &App, p: &TreeProject, k: &Kit) -> El {
@@ -111,7 +111,7 @@ fn project_group(s: &App, p: &TreeProject, k: &Kit) -> El {
         .child(crate::marks::monogram(&p.name, k))
         .child(text(p.name.clone()).font(k.text(BODY_STRONG)).color(theme::ink()).truncate().shrink());
     if needs > 0 {
-        head = head.child(needs_pill(needs, k).help(format!("{needs} need you{}", if s.ov.needs_count().is_some() { "" } else { " so far" })));
+        head = head.child(needs_count(needs, k).help(format!("{needs} need you{}", if s.ov.needs_count().is_some() { "" } else { " so far" })));
     }
     let mut facts = vec![p.chats_label()];
     if working > 0 {
@@ -194,9 +194,9 @@ fn bar(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
         })
         .build(k, layer);
 
-    let mut surfaces: Vec<String> = vec![ALL_SURFACES.into()];
+    let mut surfaces: Vec<String> = vec![ALL_AGENTS.into()];
     surfaces.extend(s.ov.list.surfaces().iter().map(|x| feed::projects::surface_label(x)));
-    let surface = s.ov.list.surface.as_deref().map_or(ALL_SURFACES.to_string(), feed::projects::surface_label);
+    let surface = s.ov.list.surface.as_deref().map_or(ALL_AGENTS.to_string(), feed::projects::surface_label);
     let surface = Select::new("surface-filter", &surfaces)
         .current(Some(&surface))
         .open(s.ov.list.surface_open)

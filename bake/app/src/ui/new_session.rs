@@ -250,7 +250,7 @@ impl Sheet {
                 Next::Stay
             }
             Outcome::Halted { session, message } => {
-                self.error = Some(format!("The session started, but its first message failed: {message}"));
+                self.error = Some(format!("The chat started, but its first message failed: {message}"));
                 self.existing = Some(session);
                 Next::Stay
             }
@@ -402,8 +402,8 @@ fn opened(s: &mut App, session: &str, note: Option<String>) {
     if elsewhere {
         crate::over::nav::send(s, agenthail_ui::nav::Event::OpenBehind(agenthail_ui::nav::Route::session(session)));
         let said = match note {
-            Some(note) => format!("The new session started. {note}"),
-            None => "The new session started.".to_string(),
+            Some(note) => format!("The new chat started. {note}"),
+            None => "The new chat started.".to_string(),
         };
         s.ov.notice = Some(started_words(s, &said));
     } else {
@@ -507,7 +507,7 @@ pub fn take(s: &mut App, loaded: Loaded) {
             Ok(models) => {
                 sheet.models.insert(surface, models);
             }
-            Err(error) if surface == sheet.launch.surface => sheet.model_error = Some(format!("The model list isn't available, so the session uses the default model. ({error})")),
+            Err(error) if surface == sheet.launch.surface => sheet.model_error = Some(format!("The model list isn't available, so the chat uses the default model. ({error})")),
             Err(_) => {}
         },
         Loaded::Pick(generation, pick) if generation == sheet.generation => sheet.pick = Some(pick),
@@ -529,13 +529,13 @@ fn created(s: &mut App, id: u64, outcome: Outcome) {
         Next::Stay => {
             let said = match (&sheet.error, &sheet.existing, &sheet.submitted) {
                 (Some(error), Some(_), _) => Some(error.clone()),
-                (Some(error), None, _) => Some(format!("The new session didn't start: {error}")),
+                (Some(error), None, _) => Some(format!("The new chat didn't start: {error}")),
                 (None, _, Some(note)) => Some(note.clone()),
                 _ => None,
             };
             super::window::within(s, super::window::MAIN, |s| {
                 if !matches!(s.route(), Some(agenthail_ui::nav::Route::NewSession { .. })) {
-                    let more = if super::tabs::on() { "The New Session tab has the details." } else { "New Session still has the details." };
+                    let more = if super::tabs::on() { "The New Chat tab has the details." } else { "New Chat still has the details." };
                     s.ov.notice = said.map(|said| format!("{}. {more}", said.trim_end_matches('.')));
                 }
             });
@@ -544,16 +544,16 @@ fn created(s: &mut App, id: u64, outcome: Outcome) {
 }
 
 fn started_words(s: &App, said: &str) -> String {
-    if super::tabs::on() || s.windows.current() != super::window::MAIN { said.to_string() } else { format!("{said} Go to Session finds it.") }
+    if super::tabs::on() || s.windows.current() != super::window::MAIN { said.to_string() } else { format!("{said} Go to Chat finds it.") }
 }
 
 fn cancelled_form_created(s: &mut App, outcome: Outcome) {
     let (session, notice) = match outcome {
-        Outcome::Started { session, note } => (Some(session), if note.is_empty() { "The new session started.".into() } else { format!("The new session started. {note}") }),
+        Outcome::Started { session, note } => (Some(session), if note.is_empty() { "The new chat started.".into() } else { format!("The new chat started. {note}") }),
         Outcome::Unknown { session, message } => (session, message),
         Outcome::Submitted(note) => (None, note),
-        Outcome::Halted { session, message } => (Some(session), format!("The new session started, but its first message failed: {message}")),
-        Outcome::Failed(message) => (None, format!("The new session didn't start: {message}")),
+        Outcome::Halted { session, message } => (Some(session), format!("The new chat started, but its first message failed: {message}")),
+        Outcome::Failed(message) => (None, format!("The new chat didn't start: {message}")),
     };
     super::window::within(s, super::window::MAIN, |s| {
         let notice = match &session {
@@ -740,7 +740,7 @@ pub fn page(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
     let Some(sheet) = &s.new_session else { return col().w_full().grow(1.0) };
     let mut popups = Vec::new();
     let request = sheet.request();
-    let mut body = col().w_full().max_w(600.0).gap(14.0).px(16.0).pt(20.0).pb(24.0).child(text("New session".to_string()).font(k.text(theme::BODY_STRONG)).color(theme::ink()));
+    let mut body = col().w_full().max_w(600.0).gap(14.0).px(16.0).pt(20.0).pb(24.0).child(text("New chat".to_string()).font(k.text(theme::BODY_STRONG)).color(theme::ink()));
 
     let mut first = row().w_full().gap(12.0).flex_wrap();
     if sheet.hosts.len() > 1 {
@@ -793,7 +793,7 @@ pub fn page(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
                 std::iter::once((default.to_string(), String::new())).chain(pairs.iter().map(|(value, label)| (label.to_string(), value.to_string()))).collect()
             };
             tune = tune
-                .child(field("Mode", select("new-session-mode", Choice::Mode, &with_default("Session default", &create::CODEX_MODES), &sheet.launch.mode, sheet.open, &mut popups, k), k))
+                .child(field("Mode", select("new-session-mode", Choice::Mode, &with_default("Chat default", &create::CODEX_MODES), &sheet.launch.mode, sheet.open, &mut popups, k), k))
                 .child(field("Service tier", select("new-session-tier", Choice::Tier, &with_default("Runtime default", &create::CODEX_SERVICE_TIERS), &sheet.launch.service_tier, sheet.open, &mut popups, k), k));
         }
         if sheet.launch.surface == create::CLAUDE && !request.in_terminal() {
@@ -901,7 +901,7 @@ pub fn page(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
         if sheet.existing.is_some() {
             foot = foot
                 .child(Button::new("Start another").variant(ButtonVariant::Ghost).on_press(start_another).build(k))
-                .child(Button::new("Open the session").variant(ButtonVariant::Contrast).on_press(open_existing).build(k));
+                .child(Button::new("Open the chat").variant(ButtonVariant::Contrast).on_press(open_existing).build(k));
         } else {
             foot = foot
                 .child(Button::new("Cancel").variant(ButtonVariant::Ghost).on_press(close).build(k))
@@ -1019,7 +1019,7 @@ mod tests {
         take(&mut s, Loaded::Created(first, started("c")));
         assert!(s.route() == Some(&form()) && s.new_session.as_ref().is_some_and(|x| x.id == second));
         assert_eq!((routes(&s), s.nav.active()), (vec![form(), Route::session("c"), Route::session("b")], 0));
-        assert_eq!(s.ov.notice.as_deref(), Some("The new session started."));
+        assert_eq!(s.ov.notice.as_deref(), Some("The new chat started."));
         activate(&mut s, 2);
         take(&mut s, Loaded::Created(first, started("d")));
         assert_eq!(s.selected(), Some("b"), "a cancelled form's session never pulls you away");
@@ -1035,7 +1035,7 @@ mod tests {
         activate(&mut s, 1);
         take(&mut s, Loaded::Created(id, started("c")));
         assert_eq!((routes(&s), s.selected()), (vec![Route::session("b"), Route::session("c")], Some("b")));
-        assert_eq!(s.ov.notice.as_deref(), Some("The new session started."));
+        assert_eq!(s.ov.notice.as_deref(), Some("The new chat started."));
         assert!(s.new_session.is_none());
     }
 
@@ -1047,7 +1047,7 @@ mod tests {
         close(&mut s);
         take(&mut s, Loaded::Created(first, halted()));
         assert!(routes(&s).contains(&Route::session("c")) && s.selected() == Some("a"));
-        assert_eq!(s.ov.notice.as_deref(), Some("The new session started, but its first message failed: model refused"));
+        assert_eq!(s.ov.notice.as_deref(), Some("The new chat started, but its first message failed: model refused"));
     }
 
     #[test]
@@ -1059,7 +1059,7 @@ mod tests {
         assert_eq!(s.route(), Some(&form()), "the form stays to say what failed");
         open_existing(&mut s);
         assert_eq!((routes(&s), s.selected()), (vec![Route::session("c"), Route::session("b")], Some("c")));
-        assert_eq!(s.ov.notice.as_deref(), Some("The session started, but its first message failed: model refused"));
+        assert_eq!(s.ov.notice.as_deref(), Some("The chat started, but its first message failed: model refused"));
         assert!(s.new_session.is_none());
     }
 
@@ -1072,11 +1072,11 @@ mod tests {
         activate(&mut s, 1);
         take(&mut s, Loaded::Created(id, halted()));
         assert_eq!(s.selected(), Some("b"));
-        assert_eq!(s.ov.notice.as_deref(), Some("The session started, but its first message failed: model refused. The New Session tab has the details."));
+        assert_eq!(s.ov.notice.as_deref(), Some("The chat started, but its first message failed: model refused. The New Chat tab has the details."));
         let tab = s.nav.ids()[0];
         crate::ui::tabs::close(&mut s, tab);
         assert_eq!(routes(&s), [Route::session("b"), Route::session("c")], "closing the form keeps the started session's tab");
-        assert_eq!((s.selected(), s.ov.notice.as_deref()), (Some("b"), Some("The session started, but its first message failed: model refused")));
+        assert_eq!((s.selected(), s.ov.notice.as_deref()), (Some("b"), Some("The chat started, but its first message failed: model refused")));
     }
 
     #[test]
@@ -1089,7 +1089,7 @@ mod tests {
         let mut rt = rune::Runtime::new((), |_, _| rune::el(), (10.0, 10.0), rune::Env::new(true, 1.0));
         rt.update(|_, tx| start_another(&mut s, tx));
         assert_eq!((routes(&s), s.route()), (vec![form(), Route::session("c"), Route::session("b")], Some(&form())));
-        assert_eq!(s.ov.notice.as_deref(), Some("The session started, but its first message failed: model refused"));
+        assert_eq!(s.ov.notice.as_deref(), Some("The chat started, but its first message failed: model refused"));
         assert!(s.new_session.as_ref().is_some_and(|x| x.existing.is_none()));
     }
 
@@ -1131,7 +1131,7 @@ mod tests {
         assert!(sheet.can_start());
         assert!(matches!(sheet.settle(Outcome::Halted { session: "s1".into(), message: "model refused".into() }), Next::Stay));
         assert_eq!(sheet.existing.as_deref(), Some("s1"));
-        assert!(!sheet.can_start(), "the session exists, so Start would make a second one");
+        assert!(!sheet.can_start(), "the chat exists, so Start would make a second one");
         sheet.again();
         assert!(sheet.message.text.is_empty() && sheet.existing.is_none());
     }

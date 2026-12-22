@@ -50,7 +50,7 @@ pub fn chip(s: &App, x: &Session, k: &Kit) -> Option<El> {
         .radius(radius::CONTROL)
         .role("button")
         .label(format!("Speed, {label}"))
-        .help(if on { "Messages you send here ask for the fast tier. Press for normal." } else { "Messages you send here use the session's own tier. Press for fast." })
+        .help(if on { "Messages you send here ask for the fast tier. Press for normal." } else { "Messages you send here use the chat's own tier. Press for fast." })
         .on_press(move |s: &mut App| toggle(s, &id))
         .child(text(label).font(k.text(agenthail_ui::theme::META)).color(if on { agenthail_ui::theme::ink() } else { agenthail_ui::theme::ink2() }));
     chip = if on { chip.fill(agenthail_ui::theme::selected()) } else { chip.hover(agenthail_ui::theme::hover()) };

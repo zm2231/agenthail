@@ -203,7 +203,7 @@ fn row(w: &World, x: &Session, age: bool) -> Row {
 }
 
 fn surface(name: &str) -> String {
-    if name.is_empty() { "Session".to_string() } else { capital(name) }
+    if name.is_empty() { "Chat".to_string() } else { capital(name) }
 }
 
 pub fn item_id(target: &Target) -> String {

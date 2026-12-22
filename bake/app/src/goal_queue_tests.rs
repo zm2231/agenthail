@@ -25,7 +25,7 @@ fn note(rt: &Runtime<App>) -> String {
     crate::composer_note(&rt.state, "a").unwrap_or_default()
 }
 
-const WAITING: &str = "The goal is set once the session is idle";
+const WAITING: &str = "The goal is set once the chat is idle";
 
 #[test]
 fn a_queued_goal_says_so_only_while_it_waits() {
@@ -158,13 +158,13 @@ fn a_goal_on_another_computer_reads_its_queue_without_looping() {
     let mut asked: Vec<String> = Vec::new();
     let mut first = None::<std::time::Instant>;
     while first.is_none_or(|at| at.elapsed() < std::time::Duration::from_millis(1500)) {
-        assert!(first.is_some() || started.elapsed() < WAIT, "the session's queue was never read");
+        assert!(first.is_some() || started.elapsed() < WAIT, "the chat's queue was never read");
         rt.frame(DT);
         std::thread::sleep(std::time::Duration::from_millis(10));
         asked.extend(heard.try_iter().filter(|p| p.starts_with("/api/v1/queue?sessionId=r")));
         first = first.or_else(|| (!asked.is_empty()).then(std::time::Instant::now));
     }
-    assert!(!asked.is_empty() && asked.len() <= 3, "it reads the session's queue when the goal is queued and when the session opens, not in a loop: {asked:?}");
+    assert!(!asked.is_empty() && asked.len() <= 3, "it reads the chat's queue when the goal is queued and when the chat opens, not in a loop: {asked:?}");
     assert!(crate::composer_note(&rt.state, "r").is_some_and(|n| n.starts_with(WAITING)), "the other computer still lists the goal");
 }
 

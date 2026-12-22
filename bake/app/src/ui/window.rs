@@ -397,7 +397,7 @@ pub fn note_frames(s: &mut App) {
 pub fn open_shown(s: &mut App, tx: &mut Tx) {
     for (id, restored) in take_to_show(s) {
         let Some(o) = s.windows.open.iter().find(|o| o.id == id) else { continue };
-        let mut spec = SharedWindowSpec::new(key(id), "Session", (900.0, 820.0), super::session_window)
+        let mut spec = SharedWindowSpec::new(key(id), "Chat", (900.0, 820.0), super::session_window)
             .min_size((620.0, 480.0))
             .options(WindowOptions::default().transparent(true).resizable(true).visible(true))
             .chrome(Chrome { full_size_content: true, traffic_lights: Some((20.0, 20.0)), drag_regions: true })

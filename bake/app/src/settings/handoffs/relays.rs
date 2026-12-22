@@ -80,7 +80,7 @@ fn editor(s: &Prefs, off: bool, layer: &mut Vec<El>, k: &Kit) -> Vec<El> {
         edited(s, Section::RelayRows);
     }, k);
     let once = f.edit_once;
-    let mut rows = vec![line("Hand off to", None, field(Field { key: "relay-edit-to", section: Section::RelayRows, label: "Hand off to", hint: "Find a session or @alias", who: Some(Who::EditTo), pick: |s| &mut s.handoffs.edit_to, submit: save_edit }, &f.edit_to, off, k), k)];
+    let mut rows = vec![line("Hand off to", None, field(Field { key: "relay-edit-to", section: Section::RelayRows, label: "Hand off to", hint: "Find a chat or @alias", who: Some(Who::EditTo), pick: |s| &mut s.handoffs.edit_to, submit: save_edit }, &f.edit_to, off, k), k)];
     rows.extend(matches(s, Who::EditTo, off, k));
     rows.push(line("Hand off when", None, when, k));
     let kept = f.editing.as_ref().map_or("", |r| r.pattern.as_str());
@@ -168,7 +168,7 @@ pub fn section(s: &Prefs, h: &Handoffs, off: bool, layer: &mut Vec<El>, k: &Kit)
         edited(s, Section::Relays);
     }, k);
     let once = f.relay_once;
-    rows.push(line("When", Some("The session whose replies hand off".into()), field(Field { key: "relay-from", section: Section::Relays, label: "When", hint: "Find a session or @alias", who: Some(Who::From), pick: |s| &mut s.handoffs.relay_from, submit: add }, &f.relay_from, off, k), k));
+    rows.push(line("When", Some("The chat whose replies hand off".into()), field(Field { key: "relay-from", section: Section::Relays, label: "When", hint: "Find a chat or @alias", who: Some(Who::From), pick: |s| &mut s.handoffs.relay_from, submit: add }, &f.relay_from, off, k), k));
     rows.extend(matches(s, Who::From, off, k));
     rows.push(line("Hand off when", None, when, k));
     let which = parts::select(s, parts::Picker { key: "settings-relay-rule", label: "Which replies", disabled: off }, rule_choices(".*"), &f.relay_rule, layer, |s, value| {
@@ -179,7 +179,7 @@ pub fn section(s: &Prefs, h: &Handoffs, off: bool, layer: &mut Vec<El>, k: &Kit)
     if f.relay_rule == WORDS {
         rows.push(line("Words to look for", None, field(Field { key: "relay-pattern", section: Section::Relays, label: "Words to look for", hint: "done", who: None, pick: |s| &mut s.handoffs.relay_pattern, submit: add }, &f.relay_pattern, off, k), k));
     }
-    rows.push(line("Hand off to", None, field(Field { key: "relay-to", section: Section::Relays, label: "Hand off to", hint: "Find a session or @alias", who: Some(Who::To), pick: |s| &mut s.handoffs.relay_to, submit: add }, &f.relay_to, off, k), k));
+    rows.push(line("Hand off to", None, field(Field { key: "relay-to", section: Section::Relays, label: "Hand off to", hint: "Find a chat or @alias", who: Some(Who::To), pick: |s| &mut s.handoffs.relay_to, submit: add }, &f.relay_to, off, k), k));
     rows.extend(matches(s, Who::To, off, k));
     rows.push(line("Run this handoff once", None, parts::switch("relay-once", "Run this handoff once", once, off, move |s| {
         s.handoffs.relay_once = !once;
@@ -188,5 +188,5 @@ pub fn section(s: &Prefs, h: &Handoffs, off: bool, layer: &mut Vec<El>, k: &Kit)
     rows.extend(status(s, Section::Relays, k));
     let ready = draft(s).problem().is_none() && words_missing(&f.relay_rule, &f.relay_pattern).is_none();
     rows.push(row().w_full().px(16.0).py(12.0).child(col().grow(1.0)).child(small("Add handoff", "relay-add", off || !ready, add, k)));
-    parts::section(&format!("Automatic handoffs · {}", h.relays.len()), rows, Some("When one session finishes a reply you chose, Agenthail sends that reply to another.".into()), k)
+    parts::section(&format!("Automatic handoffs · {}", h.relays.len()), rows, Some("When one chat finishes a reply you chose, Agenthail sends that reply to another.".into()), k)
 }

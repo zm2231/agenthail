@@ -442,7 +442,7 @@ fn drain_done(s: &mut crate::App) -> bool {
                         } else if e.maybe_delivered {
                             format!("Sent to {who}, not confirmed: {}", e.message)
                         } else {
-                            format!("Couldn't send to {who}: {}. Open the session to retry.", e.message)
+                            format!("Couldn't send to {who}: {}. Open the chat to retry.", e.message)
                         };
                         st.notes.insert(id, (hold, why));
                     }

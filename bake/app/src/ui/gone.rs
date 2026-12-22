@@ -80,7 +80,7 @@ fn watch_one(s: &mut App, id: String) -> bool {
         if s.missing.contains_key(&id) {
             return false;
         }
-        let why = if s.fixtures.is_some() { "This session isn't in the recording.".to_string() } else { s.link.problem.as_ref().map_or_else(|| format!("Agenthail isn't connected: {}", s.status), |p| p.detail()) };
+        let why = if s.fixtures.is_some() { "This chat isn't in the recording.".to_string() } else { s.link.problem.as_ref().map_or_else(|| format!("Agenthail isn't connected: {}", s.status), |p| p.detail()) };
         s.missing.insert(id.clone(), not_found(id, why, s.clock));
         return true;
     };
@@ -256,9 +256,9 @@ fn exchanges(g: &Gone, k: &Kit) -> El {
 }
 
 pub fn screen(s: &App, id: &str, k: &Kit) -> El {
-    let Some(m) = s.missing.get(id) else { return transcript::loading("Loading sessions…".into(), k) };
+    let Some(m) = s.missing.get(id) else { return transcript::loading("Loading chats…".into(), k) };
     match &m.look {
-        Look::Pending => transcript::loading("Looking for this session…".into(), k),
+        Look::Pending => transcript::loading("Looking for this chat…".into(), k),
         Look::Deleted(e) | Look::Failed(e) => failed_view(e, k),
         Look::Found(g) => {
             let center = col().grow(1.0).h_full().min_w(0.0).child(header(s, &g.row, k)).child(banner(s, m, g, k)).children(crate::over::session_ask(s, id).map(|d| super::session::card_region(crate::over::decision_card::placed(crate::over::decisions::ask_card(s, d, k)))));
@@ -286,7 +286,7 @@ mod tests {
         let mut m = missing(Look::Deleted("gone".into()), 0.0);
         assert!(!due(&m, 1000.0), "an answer isn't looked up again on a timer");
         m.stale = true;
-        assert!(due(&m, 1000.0), "a change to the session looks it up again");
+        assert!(due(&m, 1000.0), "a change to the chat looks it up again");
         m.stale = false;
         m.asked = f64::NEG_INFINITY;
         assert!(due(&m, 0.0), "an action on it looks it up again");
@@ -320,7 +320,7 @@ mod tests {
         let said = "Reopening didn't finish: it's unarchived, but it couldn't start again: no Claude";
         assert_eq!(s.missing["s1"].error.as_deref(), Some(said), "the banner says it while it shows");
         assert_eq!(s.ov.notice.as_deref(), Some(said), "and so does the notice, which outlasts the banner");
-        assert!(watch_one(&mut s, "s1".into()), "the session lists again, so the live view replaces the banner");
+        assert!(watch_one(&mut s, "s1".into()), "the chat lists again, so the live view replaces the banner");
         assert_eq!(s.ov.notice.as_deref(), Some(said));
         s.ov.notice = None;
         s.missing.insert("s1".into(), missing(Look::Pending, 0.0));
@@ -328,7 +328,7 @@ mod tests {
         let e = feed::catalog::RespondError { message: "no Claude".into(), code: "conflict".into(), maybe_delivered: false, reply: serde_json::Value::Null, answered: false, status: 409 };
         fixed(&mut s, "s1", 8, Fix::Reopen, Err(e));
         assert_eq!(s.ov.notice.as_deref(), Some("Reopening didn't work: no Claude"), "the person left and came back before it answered");
-        super::super::window::within(&mut s, w, |s| assert_eq!(super::super::notice_here(s, false), Some("Reopening didn't work: no Claude"), "the session's own window shows it too"));
+        super::super::window::within(&mut s, w, |s| assert_eq!(super::super::notice_here(s, false), Some("Reopening didn't work: no Claude"), "the chat's own window shows it too"));
         super::super::window::within(&mut s, w, |s| s.ov.notice = Some("Something else".into()));
         super::super::window::within(&mut s, w, |s| assert_eq!(super::super::notice_here(s, false), Some("Reopening didn't work: no Claude"), "another notice stays in the main window"));
     }
@@ -345,7 +345,7 @@ mod tests {
         looked(&mut s, "s1", 4, Err(Lost::Moved("hb::s1".into())));
         assert_eq!(s.selected(), Some("s1"), "an older lookup's answer is ignored");
         looked(&mut s, "s1", 5, Err(Lost::Moved("hb::s1".into())));
-        assert_eq!(s.selected(), Some("hb::s1"), "the open screen follows the session to its new id");
+        assert_eq!(s.selected(), Some("hb::s1"), "the open screen follows the chat to its new id");
         assert!(!s.missing.contains_key("s1"), "no note says the old id is gone");
         assert_eq!(s.nav.tabs().iter().map(|t| t.route().cloned()).collect::<Vec<_>>(), [Some(agenthail_ui::nav::Route::session("hb::s1"))]);
         let mut back = missing(Look::Pending, 0.0);
@@ -387,7 +387,7 @@ mod tests {
         looked(&mut s, "hb::s1", 5, Err(Lost::Moved("s1".into())));
         assert_eq!(s.rekeyed.get("s1").map(String::as_str), Some("s2"), "the daemon's rekey stands");
         assert_eq!(feed::composer::current(&s.rekeyed, "hb::s1"), "s2");
-        assert_eq!(s.selected(), Some("s2"), "the screen ends where the session is now");
+        assert_eq!(s.selected(), Some("s2"), "the screen ends where the chat is now");
     }
 
     #[test]
@@ -426,7 +426,7 @@ mod tests {
         rt.frame(1.0 / 60.0);
         rt.frame(1.0 / 60.0);
         let said: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text.or(e.label)).collect();
-        assert!(said.iter().any(|t| t == "This session was archived. You're reading what it last had."), "{said:?}");
+        assert!(said.iter().any(|t| t == "This chat was archived. You're reading what it last had."), "{said:?}");
         assert!(rt.presented("gone-fix").is_some() && said.iter().any(|t| t == "Reopen"), "{said:?}");
     }
 }

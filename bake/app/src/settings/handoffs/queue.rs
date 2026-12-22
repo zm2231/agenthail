@@ -73,7 +73,7 @@ pub fn waiting(s: &Prefs, h: &Handoffs, off: bool, k: &Kit) -> El {
         rows.push(parts::words("Nothing is waiting to be delivered.", k));
     }
     rows.extend(status(s, Section::Queue, k));
-    parts::section(&format!("Waiting to go out · {}", h.queue.len()), rows, Some("Messages Agenthail is holding for every session, including ones that need a decision.".into()), k)
+    parts::section(&format!("Waiting to go out · {}", h.queue.len()), rows, Some("Messages Agenthail is holding for every chat, including ones that need a decision.".into()), k)
 }
 
 pub fn recent(h: &Handoffs, k: &Kit) -> El {

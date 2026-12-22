@@ -57,9 +57,9 @@ fn an_overview_fetched_before_a_newer_session_snapshot_keeps_the_newer_sessions(
     assert!(!ov.take_sessions("2026-11-24T12:00:03Z", "", 0, vec![session("a", "p", "2026-11-24T11:00:00Z", "idle")]));
     assert_eq!(status(&ov.world(&[]), "a"), "busy");
     ov.refresh(fetched("2026-11-24T12:00:04Z", vec![session("a", "p", "2026-11-24T11:59:00Z", "idle")], vec![]));
-    assert_eq!(status(&ov.world(&[]), "a"), "busy", "a refresh stamped the same time keeps the sessions held");
+    assert_eq!(status(&ov.world(&[]), "a"), "busy", "a refresh stamped the same time keeps the chats held");
     ov.refresh(fetched("2026-11-24T12:00:10Z", vec![session("a", "p", "2026-11-24T12:00:09Z", "idle")], vec![]));
-    assert_eq!(status(&ov.world(&[]), "a"), "idle", "a newer overview replaces the sessions");
+    assert_eq!(status(&ov.world(&[]), "a"), "idle", "a newer overview replaces the chats");
 }
 
 #[test]
@@ -805,7 +805,7 @@ fn a_project_unarchived_by_its_session_comes_back_with_the_session_list() {
     let _ = ov.world(&[]);
     assert!(ov.take_sessions("2026-11-24T12:00:05Z", "", 0, vec![row(false, "2026-11-24T12:00:04Z")]));
     assert!(ov.stale());
-    assert_eq!(ov.missing_ledgers().into_iter().collect::<Vec<_>>(), ["old"], "the session's word on its project is taken at once");
+    assert_eq!(ov.missing_ledgers().into_iter().collect::<Vec<_>>(), ["old"], "the chat's word on its project is taken at once");
     assert!(ov.world(&[]).projects.iter().any(|p| p.key == "old"));
 }
 

@@ -476,7 +476,7 @@ fn sheet(p: &Planning, layer: &mut Vec<El>, k: &Kit) {
         }
     };
     if p.change.set == Prefer::Only {
-        let switch = Switch::new(p.change.now).label("Move running sessions").description("Releases the sessions on the accounts it turns off; each moves on its next request and rebuilds its prompt cache.").on_toggle(toggle_now).build(k);
+        let switch = Switch::new(p.change.now).label("Move running chats").description("Releases the chats on the accounts it turns off; each moves on its next request and rebuilds its prompt cache.").on_toggle(toggle_now).build(k);
         body = body.child(el().h(4.0)).child(switch);
     }
     if let Some(result) = &p.result {

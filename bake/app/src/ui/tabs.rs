@@ -176,7 +176,7 @@ pub fn route_title(s: &App, route: &Route) -> String {
         Route::Sessions { .. } => "Sessions".into(),
         Route::Apps => "Apps".into(),
         Route::Page { slot } => crate::over::extensions::label(s, &crate::over::nav::entry_of(slot)),
-        Route::NewSession { .. } => "New Session".into(),
+        Route::NewSession { .. } => "New Chat".into(),
     }
 }
 

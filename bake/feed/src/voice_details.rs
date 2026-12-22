@@ -47,7 +47,7 @@ impl Call {
         }
         if let Some(session) = state.and_then(|s| s.session.as_ref()) {
             let mut orchestrator = Vec::new();
-            row(&mut orchestrator, "Session", crate::search::one_line(&session.name));
+            row(&mut orchestrator, "Chat", crate::search::one_line(&session.name));
             row(&mut orchestrator, "ID", session.id.clone());
             row(&mut orchestrator, "Skill", "Agenthail operations");
             row(&mut orchestrator, "Skill digest", state.and_then(|s| s.skill_digest.clone()).unwrap_or_default());

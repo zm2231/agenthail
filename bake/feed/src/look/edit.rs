@@ -153,7 +153,7 @@ const KEY_LABELS: [(&str, &str); 17] = [
     ("background.position", "background position"),
     ("background.dim", "background dim"),
     ("background.opacity", "background strength on empty views"),
-    ("background.session-opacity", "background strength in a session"),
+    ("background.session-opacity", "background strength in a chat"),
     ("glass", "translucent panes"),
     ("glass.blur", "blur"),
     ("glass.tint", "tint colour"),

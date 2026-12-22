@@ -359,11 +359,11 @@ fn gone_words(route: &Route, why: GoneWhy) -> String {
     match why {
         GoneWhy::ProjectMissing => "This project isn't in Agenthail.".into(),
         GoneWhy::ProjectArchived => "This project was archived.".into(),
-        GoneWhy::SessionRemoved => "This session was removed.".into(),
+        GoneWhy::SessionRemoved => "This chat was removed.".into(),
         GoneWhy::SlotMissing => "This app isn't installed anymore.".into(),
         GoneWhy::NoLead => "This project has no lead.".into(),
         GoneWhy::NotFound => match route {
-            Route::Session { id } => format!("Agenthail couldn't find the session {id}."),
+            Route::Session { id } => format!("Agenthail couldn't find the chat {id}."),
             _ => "Agenthail couldn't find what this link names.".into(),
         },
     }

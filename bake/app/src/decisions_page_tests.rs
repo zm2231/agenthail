@@ -186,7 +186,7 @@ fn page_with(dir: &Dir, size: (f32, f32), decisions: Vec<feed::decisions::Decisi
             match id.as_str() {
                 "ask:ask-3" => drop(s.ov.inbox.acting.insert(id)),
                 "ask:ask-4" => drop(s.ov.inbox.unconfirmed.insert(hold)),
-                "ask:ask-5" => drop(s.ov.inbox.notes.insert(id, (hold, "Not sent: the session stopped before the answer reached it".into()))),
+                "ask:ask-5" => drop(s.ov.inbox.notes.insert(id, (hold, "Not sent: the chat stopped before the answer reached it".into()))),
                 _ => {}
             }
         }

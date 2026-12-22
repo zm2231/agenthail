@@ -36,7 +36,7 @@ pub const SCENES: &[(&str, Scene)] = &[
     ("second-call", second_call),
 ];
 
-const TOOLS: &str = "This voice conversation was created before Agenthail's current tools: it still works sessions through the agenthail command line. Choose New conversation to use Agenthail's MCP tools; Codex cannot change an existing conversation's tools.";
+const TOOLS: &str = "This voice conversation was created before Agenthail's current tools: it still works chats through the agenthail command line. Choose New conversation to use Agenthail's MCP tools; Codex cannot change an existing conversation's tools.";
 
 pub(super) fn roster(w: &mut Win) {
     let session = |id: &str, name: &str, extra: Value| {
@@ -255,7 +255,7 @@ fn transferred(w: &mut Win) {
     let id = w.call.attempt().unwrap_or_default().to_string();
     let mut after = before;
     after.push(json!({"sequence": 0, "method": "voice/target/changed", "params": {"move": 1, "targetId": "s-approver", "targetName": "shop-d8", "targetLabel": "@approver"}}));
-    after.push(json!({"sequence": 3, "method": "thread/realtime/transcript/done", "params": {"role": "assistant", "text": "You're now connected to that session."}}));
+    after.push(json!({"sequence": 3, "method": "thread/realtime/transcript/done", "params": {"role": "assistant", "text": "You're now connected to that chat."}}));
     after.push(json!({"sequence": 4, "method": "thread/realtime/transcript/done", "params": {"role": "user", "text": "Reply with one word."}}));
     after.push(json!({"sequence": 5, "method": "thread/realtime/transcript/done", "params": {"role": "assistant", "text": "Noted."}}));
     let moved = w.call.transfer("s-approver");

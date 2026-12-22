@@ -51,7 +51,7 @@ pub fn page(s: &Prefs, k: &Kit) -> El {
     background.extend(mesh_editor(s, k));
     background.push(slider(s, &view, Slide { key: "background.dim", label: "Dim", range: (0.0, 0.8), fallback: 0.0, unit: "" }, false, k));
     background.push(slider(s, &view, Slide { key: "background.opacity", label: "Strength on empty views", range: (0.0, 1.0), fallback: 1.0, unit: "" }, false, k));
-    background.push(slider(s, &view, Slide { key: "background.session-opacity", label: "Strength in a session", range: (0.0, 1.0), fallback: 1.0, unit: "" }, false, k));
+    background.push(slider(s, &view, Slide { key: "background.session-opacity", label: "Strength in a chat", range: (0.0, 1.0), fallback: 1.0, unit: "" }, false, k));
     if is_image {
         background.push(segmented(s, &view, Segments { key: "background.fit", label: "Fit", choices: &[("Cover", "cover"), ("Contain", "contain"), ("Center", "center"), ("Tile", "tile")], fallback: "cover" }, false, k));
         background.push(segmented(s, &view, Segments { key: "background.position", label: "Position", choices: &[("Center", "center"), ("Top", "top"), ("Bottom", "bottom"), ("Left", "left"), ("Right", "right")], fallback: "center" }, false, k));

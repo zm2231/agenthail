@@ -401,7 +401,7 @@ fn offered(settings: &SessionSettings, models: &[ModelOption], caps: &crate::cat
     } else if claude {
         let value = settings.permission.as_ref().map(|p| p.mode.clone()).unwrap_or_default();
         if hosted || !value.is_empty() {
-            let note = (!hosted).then(|| "Only sessions Agenthail runs can change this".to_string()).or_else(|| note("permission"));
+            let note = (!hosted).then(|| "Only chats Agenthail runs can change this".to_string()).or_else(|| note("permission"));
             out.push(Chip { key: "mode", name: "Permission mode", value, choices: claude_modes(), changeable: hosted, next_turn: false, steps: true, note });
         }
     } else if crate::create::is_acp(&settings.surface) {

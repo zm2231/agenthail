@@ -221,7 +221,7 @@ fn any_app_row(s: &Prefs, k: &Kit) -> El {
         .error_message(|error, shortcut| message(ANY_APP_ID, error, shortcut))
         .build(k);
     let recorder = hinted(s, ANY_APP_ID, recorder, k);
-    let row = line(ANY_APP, Some("Brings Agenthail forward with the session palette open, from any app.".to_string()), recorder, k);
+    let row = line(ANY_APP, Some("Brings Agenthail forward with the chat palette open, from any app.".to_string()), recorder, k);
     section("", vec![row], crate::hotkey::note(), k)
 }
 

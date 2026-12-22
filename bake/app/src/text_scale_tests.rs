@@ -296,7 +296,7 @@ fn command_zero_resets_the_text_size_and_shift_command_n_opens_now() {
     rt.key(press(rune::Key::Command('0'), false));
     rt.frame(DT);
     assert_eq!(crate::look::text_scale(), Some(1.0), "⌘0 puts the text back to its actual size");
-    assert!((rt.state.route() != Some(&agenthail_ui::nav::Route::Home)), "⌘0 leaves the session open");
+    assert!((rt.state.route() != Some(&agenthail_ui::nav::Route::Home)), "⌘0 leaves the chat open");
 
     for mods in [rune::Mods { alt: true, ..rune::Mods::default() }, rune::Mods { ctrl: true, ..rune::Mods::default() }] {
         rt.key(rune::KeyEvent { key: rune::Key::Command('n'), mods: rune::Mods { cmd: true, shift: true, ..mods } });
@@ -615,7 +615,7 @@ fn home_keeps_its_session_tabs_clear_of_the_toolbar_buttons_at_every_width() {
                         }
                         crate::over::nav::send(s, agenthail_ui::nav::Event::ActivateTab(0));
                         if notice {
-                            s.tabs.closed = Some((agenthail_ui::nav::Route::session("z"), "An older session".into(), s.clock + 600.0));
+                            s.tabs.closed = Some((agenthail_ui::nav::Route::session("z"), "An older chat".into(), s.clock + 600.0));
                         }
                     });
                     for _ in 0..4 {
@@ -921,7 +921,7 @@ fn a_screen_without_a_pane_leaves_that_panes_width_alone() {
     let dir = Dir::new("text-scale-smallest-keep");
     for screen in ["sessions", "now"] {
         let rt = laid_out_in(1.0, screen, &dir, SMALLEST, Some(LONG_TITLE));
-        assert_eq!(rt.state.ov.inspector.width(), 340.0, "{screen}: the session inspector, which this screen doesn't show, keeps the person's width");
+        assert_eq!(rt.state.ov.inspector.width(), 340.0, "{screen}: the chat inspector, which this screen doesn't show, keeps the person's width");
     }
 }
 

@@ -231,7 +231,7 @@ mod tests {
             (200, r#"{"ok":true,"sessionId":"s1","snooze":{"snoozedAt":"2026-11-26T10:00:00Z","until":"2026-11-26T11:00:00Z","wake":"time"}}"#),
             (200, r#"{"ok":true,"sessionId":"s1","snooze":{"snoozedAt":"2026-11-26T10:00:00Z","wake":"finished"}}"#),
             (200, r#"{"ok":true,"sessionId":"s1","snooze":null}"#),
-            (409, r#"{"error":{"code":"conflict","message":"the session is not working, so there is no turn to wait for"}}"#),
+            (409, r#"{"error":{"code":"conflict","message":"the chat is not working, so there is no turn to wait for"}}"#),
             (202, r#"{"ok":true,"status":"submitted"}"#),
             (202, r#"{"ok":true,"status":"submitted"}"#),
         ]));
@@ -245,7 +245,7 @@ mod tests {
         client.session_wake("s1").unwrap();
         assert_eq!(seen.recv().unwrap().1, json!({"action": "session-wake", "sessionId": "s1"}));
         let refused = client.session_snooze("s1", None).unwrap_err();
-        assert_eq!(refused.message, "the session is not working, so there is no turn to wait for");
+        assert_eq!(refused.message, "the chat is not working, so there is no turn to wait for");
         assert!(client.session_snooze("s1", None).unwrap_err().maybe_delivered, "a submitted snooze is not shown as landed");
         assert!(client.session_wake("s1").unwrap_err().maybe_delivered);
     }

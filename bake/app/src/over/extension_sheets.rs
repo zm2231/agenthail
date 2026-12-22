@@ -223,13 +223,13 @@ fn settle(s: &mut App, done: Done) {
                     if let Some(id) = started.session_id() {
                         crate::over::nav::go(s, agenthail_ui::nav::Route::session(&id));
                         if let Some(failure) = &started.failure {
-                            s.ov.notice = Some(format!("The builder session was made, but it may not have started: {failure}"));
+                            s.ov.notice = Some(format!("The builder chat was made, but it may not have started: {failure}"));
                         } else if started.unconfirmed() {
-                            s.ov.notice = Some("The builder session was made, but the daemon hasn't confirmed its first message ran yet.".into());
+                            s.ov.notice = Some("The builder chat was made, but the daemon hasn't confirmed its first message ran yet.".into());
                         }
                     }
                 }
-                Err(e) if e.maybe_delivered => b.failure = Some(format!("It may have started anyway: {}. Check your sessions before trying again.", e.message)),
+                Err(e) if e.maybe_delivered => b.failure = Some(format!("It may have started anyway: {}. Check your chats before trying again.", e.message)),
                 Err(e) => b.failure = Some(e.message),
             }
         }
@@ -353,7 +353,7 @@ fn build_dialog(b: &Building, layer: &mut Vec<El>, k: &Kit) {
         .child(small(if b.starting { "Starting…" } else { "Start Builder" }, ButtonVariant::Contrast).disabled(b.starting || empty).on_press(start).build(k).key("ext-build-start"));
     let title = build_title((!b.host.is_local()).then_some(b.host.name.as_str()));
     Dialog::new("ext-build", title)
-        .description("Describe what it should show or do. A builder session starts, and its changes are kept as it makes them.")
+        .description("Describe what it should show or do. A builder chat starts, and its changes are kept as it makes them.")
         .open(true)
         .fit()
         .width(480.0)

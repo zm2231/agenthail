@@ -216,7 +216,7 @@ fn a_computer_whose_inbox_was_not_read_keeps_its_sessions_own_signals() {
 fn a_session_the_inbox_lists_is_not_listed_again_from_its_own_signal() {
     let w = world(vec![session("asker", json!({"attention": {"kind": "ask", "reason": "Which plan?"}}))]);
     let unread = Inbox { decisions: vec![decision("waiting", "asker", "request", "Which port?")], ..Default::default() };
-    assert_eq!(sessions_of(w.needs_with(Some(&unread))).len(), 1, "one need for the session, the one its decision backs");
+    assert_eq!(sessions_of(w.needs_with(Some(&unread))).len(), 1, "one need for the chat, the one its decision backs");
 }
 
 #[test]
@@ -365,7 +365,7 @@ fn a_copy_whose_watch_turned_back_on_waits_for_its_read_and_ties_go_to_the_first
         assert_eq!(shown(first, second), "passing", "a watched copy not read since its watch turned on doesn't beat a read one");
     }
     for (first, second) in [(("b", pr(true, "passing", Some(AT))), ("a", pr(true, "failing", Some(AT)))), (("a", pr(true, "failing", Some(AT))), ("b", pr(true, "passing", Some(AT))))] {
-        assert_eq!(shown(first, second), "failing", "tied copies go to the session first by id, as the work page picks them");
+        assert_eq!(shown(first, second), "failing", "tied copies go to the chat first by id, as the work page picks them");
     }
 }
 
@@ -592,7 +592,7 @@ fn a_paired_computers_decision_names_its_session_project_and_computer_without_an
         [
             ("@importer on forge".to_string(), "web".to_string(), "Pick a parser".to_string()),
             ("@merger on forge".to_string(), "web".to_string(), "Merge?".to_string()),
-            ("A session on forge".to_string(), String::new(), "Ship it?".to_string()),
+            ("A chat on forge".to_string(), String::new(), "Ship it?".to_string()),
             ("Tidy the docs on forge".to_string(), "docs".to_string(), "Which tone?".to_string()),
         ]
     );
@@ -618,7 +618,7 @@ fn a_nameless_actor_and_an_unloaded_review_still_take_the_name_the_other_compute
         got,
         [
             ("Pick a parser".to_string(), "@importer on forge".to_string()),
-            ("Tidy the docs".to_string(), "A session on forge".to_string()),
+            ("Tidy the docs".to_string(), "A chat on forge".to_string()),
             ("Wire the export".to_string(), "@exporter on forge".to_string()),
         ]
     );

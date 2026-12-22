@@ -63,7 +63,7 @@ fn closing_the_shown_tab_shows_its_neighbour_and_the_last_one_leaves_now() {
     assert_eq!((routes(&s), s.selected()), (sessions(&["a", "c"]), Some("c")));
     let tab = s.nav.ids()[0];
     close(&mut s, tab);
-    assert_eq!(s.selected(), Some("c"), "closing a tab that isn't shown leaves the session shown");
+    assert_eq!(s.selected(), Some("c"), "closing a tab that isn't shown leaves the chat shown");
     close_active(&mut s);
     assert_eq!(routes(&s), [Route::Home]);
     assert!(!closes_tab(&s), "the last Now tab is the window, so ⌘W closes the window");

@@ -205,7 +205,7 @@ mod tests {
         let mut p = Pins::default();
         p.pin_read(row.clone());
         assert_eq!(verdict(&p, "c1"), "verified");
-        check(&mut p, "c1", Recheck::Unlisted("Agenthail's session list hides this kind of session".into()));
+        check(&mut p, "c1", Recheck::Unlisted("Agenthail's chat list hides this kind of chat".into()));
         assert_eq!(verdict(&p, "c1"), "verified");
         p.pin(row.clone());
         assert_eq!(verdict(&p, "c1"), "withheld", "a search pin of the same session is checked again");
@@ -226,7 +226,7 @@ mod tests {
         assert!(!p.due("c1"), "a verified pin isn't read again on a timer");
         p.patch("c1", &feed::menu::Patch::Alias(Some("x".into())));
         assert!(p.due("c1"), "a change to the pin checks it again");
-        check(&mut p, "c1", Recheck::Unlisted("Agenthail's session list hides this kind of session".into()));
+        check(&mut p, "c1", Recheck::Unlisted("Agenthail's chat list hides this kind of chat".into()));
         assert!(!p.due("c1"), "a session the list can't show is settled");
         p.pin(row.clone());
         check(&mut p, "c1", Recheck::Unknown("offline".into()));
@@ -234,6 +234,6 @@ mod tests {
         p.checked.insert("c1".into(), Instant::now().checked_sub(RETRY));
         assert!(p.due("c1"));
         p.pin_read(row);
-        assert!(!p.due("c1"), "a pin read from the session itself needs no check");
+        assert!(!p.due("c1"), "a pin read from the chat itself needs no check");
     }
 }

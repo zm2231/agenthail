@@ -141,7 +141,7 @@ impl Delivered {
         match self {
             Delivered::Sent => "Sent".into(),
             Delivered::Steered => "Steered".into(),
-            Delivered::NotSteered => "Sent as a new message; this session didn't take it as a steer".into(),
+            Delivered::NotSteered => "Sent as a new message; this chat didn't take it as a steer".into(),
             Delivered::Queued(_) => format!("Queued ({})", queued.max(1)),
             Delivered::QueuedUntilAnswer(_) => "Queued until you answer".into(),
             Delivered::Unconfirmed => "Sent, not confirmed yet".into(),
@@ -747,10 +747,10 @@ mod tests {
 
     #[test]
     fn an_interrupted_send_keeps_its_key_offers_a_new_send_and_says_what_the_daemon_said() {
-        let said = "This request was interrupted before its outcome was recorded, so it may have happened. Check the session's transcript for the message before sending it again as a new request.";
+        let said = "This request was interrupted before its outcome was recorded, so it may have happened. Check the chat's transcript for the message before sending it again as a new request.";
         let unsent = Unsent { session: "s1".into(), text: "ship it".into(), key: "k1".into(), maybe_delivered: true, error: said.into(), outcome_unknown: true, ..Default::default() };
         assert!(unsent.resend("ship it", &[]) && unsent.offers_new_send());
-        assert_eq!(unsent.note(), format!("{said} The outcome is unknown; check the session before retrying."));
+        assert_eq!(unsent.note(), format!("{said} The outcome is unknown; check the chat before retrying."));
         let kept = Unsent::from_json("s1", &unsent.to_json()).unwrap();
         assert_eq!(kept, unsent);
         assert!(!Unsent::from_json("s1", &json!({"text": "hi", "key": "k2"})).unwrap().outcome_unknown);

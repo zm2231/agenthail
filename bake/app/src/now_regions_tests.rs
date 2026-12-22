@@ -173,22 +173,22 @@ fn a_session_crossing_into_idle_within_the_minute_shows_as_a_fresh_build_would()
         crate::over::listing::show(s, feed::listing::Listing::first(page));
     });
     quiet(&mut rt);
-    assert!(rt.presented("srow-a").is_some(), "the session's row is on screen");
+    assert!(rt.presented("srow-a").is_some(), "the chat's row is on screen");
     let views = built::views();
     send(&rt, overview("2026-11-27T10:00:40Z", sessions, &mut sent, false));
     rt.frame(DT);
     rt.frame(DT);
     assert_eq!(built::views(), views, "a refresh later in the same minute skips the view");
-    matches_fresh(&mut rt, "three hours since the session's turn, passed within the minute");
+    matches_fresh(&mut rt, "three hours since the chat's turn, passed within the minute");
     let done = |rt: &Runtime<App>| {
         rt.elements().into_iter().any(|e| !e.exiting && e.path.contains("srow-a") && e.text.as_deref().is_some_and(|t| t.starts_with("done ")))
     };
-    assert!(done(&rt), "within the minute the row still shows the session done, as of the shown minute");
+    assert!(done(&rt), "within the minute the row still shows the chat done, as of the shown minute");
     send(&rt, overview("2026-11-27T10:01:05Z", people_done(), &mut sent, false));
     rt.frame(DT);
     rt.frame(DT);
-    assert!(!done(&rt), "once the minute turns, the row shows the session idle");
-    matches_fresh(&mut rt, "the minute after the session went idle");
+    assert!(!done(&rt), "once the minute turns, the row shows the chat idle");
+    matches_fresh(&mut rt, "the minute after the chat went idle");
 }
 
 #[test]

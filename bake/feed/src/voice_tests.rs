@@ -1041,7 +1041,7 @@ fn voice_details_list_the_connection_call_log_and_orchestrator() {
     assert_eq!(rows("Call log")[0], ("Call".to_string(), id));
     assert!(rows("Call log").iter().any(|(name, _)| name == "microphone_granted"));
     let orchestrator = rows("Persistent orchestrator");
-    assert!(orchestrator.contains(&("Session".into(), "Operator main".into())));
+    assert!(orchestrator.contains(&("Chat".into(), "Operator main".into())));
     assert!(orchestrator.contains(&("Skill digest".into(), "abc123".into())));
 }
 
@@ -1227,7 +1227,7 @@ fn operator_activity_names_a_busy_state_and_the_latest_words() {
 
 #[test]
 fn the_tools_notice_is_split_from_a_failure_it_follows() {
-    let notice = "This voice conversation was created before Agenthail's current tools: it still works sessions through the agenthail command line. Choose New conversation to use Agenthail's MCP tools; Codex cannot change an existing conversation's tools.";
+    let notice = "This voice conversation was created before Agenthail's current tools: it still works chats through the agenthail command line. Choose New conversation to use Agenthail's MCP tools; Codex cannot change an existing conversation's tools.";
     assert_eq!(without_tools_notice(notice), (None, Some(notice.to_string())));
     assert_eq!(without_tools_notice(&format!("Realtime audio failed.\n\n{notice}")), (Some("Realtime audio failed.".into()), Some(notice.to_string())));
     assert_eq!(without_tools_notice("Realtime audio failed."), (Some("Realtime audio failed.".into()), None));
@@ -1598,7 +1598,7 @@ fn a_late_transfer_reply_names_only_the_session_it_reached() {
     let held = call.state.as_ref().unwrap();
     assert_eq!((held.message.as_deref(), held.coding_provider.as_deref()), (Some("Voice transferred to Docs."), Some("claude")));
     call.state = Some(state(json!({"phase": "connected", "target": {"id": "s-builder", "name": "shop-d3"}})));
-    assert_eq!(call.route_name().as_deref(), Some("@builder"), "the typed alias belongs to the session its own reply reached");
+    assert_eq!(call.route_name().as_deref(), Some("@builder"), "the typed alias belongs to the chat its own reply reached");
 }
 
 #[test]
@@ -1803,7 +1803,7 @@ fn earlier_calls_come_from_the_daemon_oldest_first_with_their_speakers() {
     let mut now = on_call("a2", "op", "connected", 2);
     Transcript::read(&shared, &client, &mut now);
     let calls = shared.lock().unwrap().calls(Some(&now));
-    assert_eq!(said_by(&calls), [vec![line(Role::You, "What is waiting?", ""), line(Role::Agent, "Two rev", "@b")], vec![line(Role::You, "Hi again", "")]], "the earlier call speaks as the session it started on");
+    assert_eq!(said_by(&calls), [vec![line(Role::You, "What is waiting?", ""), line(Role::Agent, "Two rev", "@b")], vec![line(Role::You, "Hi again", "")]], "the earlier call speaks as the chat it started on");
     assert!(calls[0].lines.iter().all(|l| !l.open), "an ended call leaves no line still being spoken");
     assert!(calls[0].started_ms < calls[1].started_ms);
 }

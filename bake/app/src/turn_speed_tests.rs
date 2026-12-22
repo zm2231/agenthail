@@ -84,7 +84,7 @@ fn a_codex_message_is_normal_or_fast_and_a_fast_one_carries_the_tier() {
     rt.frame(DT);
     assert_eq!(speed(&rt).as_deref(), Some("Speed, Normal"));
     let normal = sent(&mut rt, &heard, "first");
-    assert_eq!((normal["message"].as_str(), normal.get("serviceTier"), normal.get("outputSchema")), (Some("first"), None, None), "a normal message leaves the tier to the session: {normal}");
+    assert_eq!((normal["message"].as_str(), normal.get("serviceTier"), normal.get("outputSchema")), (Some("first"), None, None), "a normal message leaves the tier to the chat: {normal}");
 
     press(&mut rt, "composer-turn-speed");
     assert_eq!(speed(&rt).as_deref(), Some("Speed, Fast"));

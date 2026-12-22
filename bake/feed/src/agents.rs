@@ -184,7 +184,7 @@ impl Kind {
 
     pub fn title(self) -> &'static str {
         match self {
-            Kind::Session => "Session",
+            Kind::Session => "Chat",
             Kind::Identity => "Identity",
             Kind::Alias => "Alias",
         }
@@ -192,9 +192,9 @@ impl Kind {
 
     pub fn footer(self) -> &'static str {
         match self {
-            Kind::Session => "The session acts under this role in place of its usual one.",
+            Kind::Session => "The chat acts under this role in place of its usual one.",
             Kind::Identity => "An agent identity holds the role wherever it runs.",
-            Kind::Alias => "Whichever session holds the alias acts under this role.",
+            Kind::Alias => "Whichever chat holds the alias acts under this role.",
         }
     }
 
@@ -226,7 +226,7 @@ impl Request {
     }
 }
 
-pub const REACHES: [(&str, &str); 3] = [("descendants", "Sessions it started"), ("project", "Its project"), ("all", "Every session")];
+pub const REACHES: [(&str, &str); 3] = [("descendants", "Chats it started"), ("project", "Its project"), ("all", "Every chat")];
 pub const DEFAULT_DEPTH: i64 = 3;
 pub const DEFAULT_RUNNING: i64 = 8;
 pub const DEPTH_RANGE: std::ops::RangeInclusive<i64> = 1..=20;

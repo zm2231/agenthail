@@ -162,8 +162,8 @@ fn shown(s: &App, x: &Session) -> (Vec<Item>, Option<String>) {
     let items = complete::items(&token, &app, commands, &sessions, listed);
     let notice = match (token.trigger, runtime, files) {
         (Trigger::Mention, _, Some(Err(error))) => Some(format!("Couldn't list files: {error}")),
-        (Trigger::Command | Trigger::Skill, Some(Err(error)), _) => Some(format!("Couldn't list this session's commands: {error}")),
-        (Trigger::Command | Trigger::Skill, None, _) if items.is_empty() && s.hosts.client().is_some() => Some("Loading this session's commands…".into()),
+        (Trigger::Command | Trigger::Skill, Some(Err(error)), _) => Some(format!("Couldn't list this chat's commands: {error}")),
+        (Trigger::Command | Trigger::Skill, None, _) if items.is_empty() && s.hosts.client().is_some() => Some("Loading this chat's commands…".into()),
         _ => complete::notice(&token, commands),
     };
     (items, notice)
@@ -727,12 +727,12 @@ pub fn run(s: &mut App, id: &str, tx: &mut Tx) -> bool {
     let picker = super::session_menu::chips_for(s, id).iter().any(|c| c.key == "model" && c.changeable);
     let pending = match command {
         Slash::Model if busy("model") => Some("The last model change is still on its way.".to_string()),
-        Slash::Model if argument.is_empty() && s.selected().is_none() => Some("Type a model after /model, or open the session to pick one.".to_string()),
+        Slash::Model if argument.is_empty() && s.selected().is_none() => Some("Type a model after /model, or open the chat to pick one.".to_string()),
         Slash::Model if argument.is_empty() && !picker => Some(models_note(s, id)),
         Slash::Model => None,
         Slash::Compact => busy("compact").then(|| "Compacting is already on its way.".to_string()),
         Slash::Stop => s.stopping.contains(id).then(|| "Stopping is already on its way.".to_string()),
-        Slash::Name => (s.menus.rename_saving || super::session_menu::changing(s, id)).then(|| "Another change to this session is still on its way.".to_string()),
+        Slash::Name => (s.menus.rename_saving || super::session_menu::changing(s, id)).then(|| "Another change to this chat is still on its way.".to_string()),
         Slash::Steer | Slash::Goal => None,
         Slash::Catchup => led_project(s, id).filter(|p| s.ov.inbox.briefs.get(p).is_some_and(|b| b.asking)).map(|_| "A catch-up is already on its way.".to_string()),
     };
@@ -907,7 +907,7 @@ fn forked(s: &mut App, from: &str, point: &str, prompt: &str, asker: super::wind
                 Done::ForkRead(from.clone(), id.clone(), asker, Box::new(read))
             });
         }
-        Ok(_) => tell(s, "The fork started, but the daemon didn't say which session it made.".into()),
+        Ok(_) => tell(s, "The fork started, but the daemon didn't say which chat it made.".into()),
         Err(error) if error.outcome_unknown() => {
             crate::note(s, from, format!("{} {} sends a new request.", feed::catalog::unknown_outcome(&error.message), feed::menu::FORK_AS_NEW));
         }
@@ -921,7 +921,7 @@ fn forked(s: &mut App, from: &str, point: &str, prompt: &str, asker: super::wind
 
 pub const GOAL_AS_NEW: &str = "Set goal again as new";
 
-const GOAL_WAITING: &str = "The goal is set once the session is idle";
+const GOAL_WAITING: &str = "The goal is set once the chat is idle";
 
 const GOAL_STUCK: &str = "The goal wasn't confirmed set; it needs a decision in Delivery";
 
@@ -990,7 +990,7 @@ fn settle_goals(s: &mut App) {
     }
 }
 
-const GOAL_ASKED_UNKNOWN: &str = "Agenthail can't tell whether this goal was set, and sending it the same way gets the same answer. Check the session, then use Set goal again as new in its Goal section.";
+const GOAL_ASKED_UNKNOWN: &str = "Agenthail can't tell whether this goal was set, and sending it the same way gets the same answer. Check the chat, then use Set goal again as new in its Goal section.";
 
 pub fn unknown_goals(s: &App, id: &str) -> Vec<String> {
     let mut goals: Vec<String> = s.complete.goal_keys.iter().filter(|((sess, _), (key, _))| sess == id && s.complete.told_unknown.contains(key)).map(|((_, goal), _)| goal.clone()).collect();

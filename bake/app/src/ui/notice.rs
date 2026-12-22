@@ -113,8 +113,8 @@ fn turn(x: &Session, k: &Kit) -> Option<El> {
         .items_center()
         .justify_center()
         .hover(agenthail_ui::theme::tone(0.08))
-        .label("Hide for this session")
-        .help("Hide for this session")
+        .label("Hide for this chat")
+        .help("Hide for this chat")
         .on_press(move |s: &mut App| {
             feed::notice::change(|n| n.dismiss(&id));
             crate::settings::redraw();

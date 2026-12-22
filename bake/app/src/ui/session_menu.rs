@@ -433,7 +433,7 @@ pub fn save_rename(s: &mut App) {
         return;
     }
     if changing(s, &id) || !super::gone::settled(s, &id) || !s.menus.busy.insert((id.clone(), "menu")) {
-        s.menus.rename_error = Some("Another change to this session is still on its way.".into());
+        s.menus.rename_error = Some("Another change to this chat is still on its way.".into());
         return;
     }
     super::gone::recheck(s, &id);

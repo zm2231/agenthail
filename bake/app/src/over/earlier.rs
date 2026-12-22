@@ -230,11 +230,11 @@ pub fn section(s: &App, key: &str, k: &Kit) -> El {
     let rows = if open { earlier(&s.ov.d.sessions, fetched, key, lead.as_deref(), s.now) } else { Vec::new() };
     let mut c = col().w_full().gap(6.0).child(ui::section_head("Earlier", open.then_some(rows.len()), Some(toggle), k));
     if !open {
-        return c.child(text("Sessions quiet for more than a day.".to_string()).font(k.text(META)).color(weak(k)));
+        return c.child(text("Chats quiet for more than a day.".to_string()).font(k.text(META)).color(weak(k)));
     }
     let loading = shown.is_some_and(|x| x.asked.is_some());
     if rows.is_empty() && !loading && shown.is_some_and(|x| x.read && x.next.is_none()) {
-        c = c.child(text("No earlier sessions.".to_string()).font(k.text(META)).color(weak(k)));
+        c = c.child(text("No earlier chats.".to_string()).font(k.text(META)).color(weak(k)));
     }
     c = c.children(rows.iter().map(|x| session_row(s, key, x, k)));
     if let Some(error) = shown.and_then(|x| x.error.clone()) {

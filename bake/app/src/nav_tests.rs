@@ -112,7 +112,7 @@ fn back_after_a_new_session_starts_skips_the_form() {
     go(&mut rt, Route::session("a"));
     go(&mut rt, Route::NewSession { project: None });
     assert_eq!(arrows(&rt), (true, false));
-    assert!(rt.state.new_session.is_some(), "arriving at New Session opens the form");
+    assert!(rt.state.new_session.is_some(), "arriving at New Chat opens the form");
     rt.update(|s, _| nav::send(s, Event::Replace(Route::session("b"))));
     settle(&mut rt);
     press(&mut rt, "nav-back");
@@ -217,7 +217,7 @@ fn a_link_to_a_session_nobody_lists_gives_up_and_says_so() {
         nav::due(s);
     });
     settle(&mut rt);
-    assert!(matches!(rt.state.nav.state(), State::Gone { .. }), "after the wait it says the session wasn't found");
+    assert!(matches!(rt.state.nav.state(), State::Gone { .. }), "after the wait it says the chat wasn't found");
     assert!(rt.find("nav-gone").is_some());
 }
 

@@ -2,7 +2,7 @@ use serde_json::Value;
 
 use crate::catalog::{Client, Session, enc};
 
-pub const NOT_FOUND: &str = "No session matches that link.";
+pub const NOT_FOUND: &str = "No chat matches that link.";
 
 const DETAIL_FIELDS: [&str; 7] = ["alias", "capabilities", "readOnly", "readOnlyReason", "limitResume", "attention", "ask"];
 
@@ -11,9 +11,9 @@ impl Client {
         match self.get_coded(&format!("/api/v1/session?id={}&limit=1", enc(reference))) {
             Ok(v) => listed_row(&v).ok_or_else(|| NOT_FOUND.to_string()),
             Err((404, _)) => Err(NOT_FOUND.to_string()),
-            Err((503, code)) if code == "host_unreachable" => Err("The computer that session runs on isn't reachable right now.".into()),
+            Err((503, code)) if code == "host_unreachable" => Err("The computer that chat runs on isn't reachable right now.".into()),
             Err((0, _)) => Err("Couldn't reach Agenthail to open that link.".into()),
-            Err((code, _)) => Err(format!("Couldn't open the session in that link. {}", crate::catalog::status_words(code))),
+            Err((code, _)) => Err(format!("Couldn't open the chat in that link. {}", crate::catalog::status_words(code))),
         }
     }
 }
@@ -70,7 +70,7 @@ mod tests {
         assert_eq!((row.id.as_str(), row.alias.as_deref()), ("019a-thread", Some("optimizer")));
         assert_eq!(paths.recv().unwrap().0, "/api/v1/session?id=%40optimizer&limit=1");
         assert_eq!(client.session_for_link("@nobody"), Err(NOT_FOUND.into()));
-        assert_eq!(client.session_for_link("x"), Err("The computer that session runs on isn't reachable right now.".into()));
-        assert_eq!(client.session_for_link("x"), Err("Couldn't open the session in that link. Agenthail hit a problem answering. Try again in a moment.".into()));
+        assert_eq!(client.session_for_link("x"), Err("The computer that chat runs on isn't reachable right now.".into()));
+        assert_eq!(client.session_for_link("x"), Err("Couldn't open the chat in that link. Agenthail hit a problem answering. Try again in a moment.".into()));
     }
 }

@@ -145,7 +145,7 @@ impl Slash {
             Slash::Stop => "Stop the current turn",
             Slash::Steer => "Redirect the current turn",
             Slash::Model => "Choose the active model",
-            Slash::Goal => "Set the session goal",
+            Slash::Goal => "Set the chat goal",
             Slash::Catchup => "Ask the lead to catch you up",
         }
     }
@@ -201,7 +201,7 @@ impl Input {
     pub fn problem(&self) -> Option<String> {
         match self {
             Input::MissingArgument(c) => Some(format!("{} needs a value.", c.token())),
-            Input::Unavailable(c) => Some(format!("{} isn't available for this session right now.", c.token())),
+            Input::Unavailable(c) => Some(format!("{} isn't available for this chat right now.", c.token())),
             Input::Message | Input::Command(..) => None,
         }
     }
@@ -603,7 +603,7 @@ impl Client {
         let reply = crate::catalog::confirmed(self.action_keyed("session-fork", payload, key)?)?;
         let id = reply["result"]["session"]["id"].as_str().unwrap_or_default();
         if id.is_empty() {
-            return Err(RespondError { message: "the daemon didn't say which session it made".into(), code: "submitted".into(), maybe_delivered: true, answered: true, reply, status: 0 });
+            return Err(RespondError { message: "the daemon didn't say which chat it made".into(), code: "submitted".into(), maybe_delivered: true, answered: true, reply, status: 0 });
         }
         Ok(match session.split_once("::") {
             Some((host, _)) if !id.is_empty() && !id.contains("::") => format!("{host}::{id}"),
@@ -667,7 +667,7 @@ mod tests {
         assert_eq!(Input::parse("/model", &all), Input::Command(Slash::Model, String::new()));
         assert_eq!(Input::parse("/stop", &[Slash::Name]), Input::Unavailable(Slash::Stop));
         assert_eq!(Input::parse("/goal", &all).problem().as_deref(), Some("/goal needs a value."));
-        assert_eq!(Input::parse("/stop", &[]).problem().as_deref(), Some("/stop isn't available for this session right now."));
+        assert_eq!(Input::parse("/stop", &[]).problem().as_deref(), Some("/stop isn't available for this chat right now."));
     }
 
     #[test]

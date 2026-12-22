@@ -307,7 +307,7 @@ fn a_failed_project_order_is_sent_again_on_the_next_read_within_the_same_minute(
     fail(&mut rt);
     send(&rt, read("2026-11-27T10:04:30Z"));
     rt.frame(DT);
-    assert!(!rt.state.ov.projects.tiles.unsent(), "an overview read older than the session list still sends the order again");
+    assert!(!rt.state.ov.projects.tiles.unsent(), "an overview read older than the chat list still sends the order again");
 }
 
 #[test]
@@ -908,7 +908,7 @@ fn a_link_waiting_for_the_list_opens_when_a_snapshot_lists_its_session_and_revea
 
     rt.update(|s, tx| crate::link::on_open_url(s, &format!("{}://session/@far", crate::link::SCHEME), tx));
     rt.frame(DT);
-    assert_eq!(rt.state.selected(), None, "the link waits until the sessions are listed");
+    assert_eq!(rt.state.selected(), None, "the link waits until the chats are listed");
 
     rt.state.fixtures = fixtures;
     send(&rt, snapshot(2, many("target"), None));
@@ -1018,7 +1018,7 @@ fn a_snapshot_that_did_not_touch_the_selected_session_does_not_reread_it() {
 
     rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("a")));
     rt.frame(DT);
-    assert!(rt.state.items.contains_key(&zk("p1", "W1")), "opening the session reads its work item");
+    assert!(rt.state.items.contains_key(&zk("p1", "W1")), "opening the chat reads its work item");
 
     rt.state.items.clear();
     send(&rt, snapshot(2, list(), Some(&["b"])));
@@ -1369,9 +1369,9 @@ fn jump_finds_a_session_only_the_daemon_lists_and_opens_it() {
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(DT);
-    assert!(rt.state.selected().is_some() && rt.state.selected() == Some("dead1-id"), "pressing it opens the session");
+    assert!(rt.state.selected().is_some() && rt.state.selected() == Some("dead1-id"), "pressing it opens the chat");
     assert!(rt.state.ov.jump.is_none(), "Jump closes");
-    assert_eq!(crate::session(&rt.state, "dead1-id").and_then(|x| x.alias.clone()).as_deref(), Some("dead1"), "the session reads from the daemon's row");
+    assert_eq!(crate::session(&rt.state, "dead1-id").and_then(|x| x.alias.clone()).as_deref(), Some("dead1"), "the chat reads from the daemon's row");
 }
 
 #[test]
@@ -1396,7 +1396,7 @@ fn jump_opens_a_session_only_the_daemon_lists_on_a_middle_click() {
     rt.button_up(x, y, rune::PointerButton::Middle);
     rt.frame(DT);
     assert!(rt.state.ov.jump.is_none(), "Jump closes");
-    assert_eq!(crate::session(&rt.state, "dead1-id").and_then(|x| x.alias.clone()).as_deref(), Some("dead1"), "the session reads from the daemon's row");
+    assert_eq!(crate::session(&rt.state, "dead1-id").and_then(|x| x.alias.clone()).as_deref(), Some("dead1"), "the chat reads from the daemon's row");
 }
 
 #[test]
@@ -1594,7 +1594,7 @@ fn an_open_jump_asks_again_when_sessions_or_a_ledger_change_and_keeps_its_text_a
     assert_eq!(asked(&heard), (0, 1), "a ledger change asks the work search again");
     send(&rt, Bg::Removed(vec![feed::watch::Removal { id: "second".into(), unlisted: true, rekeyed_to: None }]));
     showing(&mut rt, "third", "W3");
-    assert_eq!(asked(&heard), (1, 0), "removing a shown match asks the session search again");
+    assert_eq!(asked(&heard), (1, 0), "removing a shown match asks the chat search again");
     assert_eq!(highlighted_session(&rt).as_deref(), Some("ended-b"));
     std::thread::sleep(crate::over::search::AGAIN);
     agenthail_ui::wake::begin(agenthail_ui::wake::Window::Main);
@@ -1662,7 +1662,7 @@ fn a_change_before_the_session_search_asks_still_asks_the_work_search_again() {
     crate::over::search::forget_codex(&mut rt.state);
     send(&rt, overview(2, sessions(&["ended-b"])));
     rt.frame(DT);
-    assert!(crate::over::search::sessions_for(&rt.state).is_none(), "the session search hasn't asked when the change lands");
+    assert!(crate::over::search::sessions_for(&rt.state).is_none(), "the chat search hasn't asked when the change lands");
     until(&mut rt, |s| work_found(s).is_some_and(|w| w.is_ok_and(|w| w == ["W2"])) && found_ids(s).is_some());
     let works = heard.try_iter().filter(|p| p.starts_with("/api/v1/ledger/search")).count();
     assert_eq!(works, 2, "the work search asked before the change asks once more");
@@ -1925,7 +1925,7 @@ fn a_late_session_match_keeps_the_highlighted_row() {
     let (client, heard, release) = sessions_api_holding(vec![(HELD, "late")]);
     a.hosts.connected(client);
     let mut rt = runtime(a, (1440.0, 900.0));
-    rt.state.ov.jump = Some(rune::TextEdit::new("ssion"));
+    rt.state.ov.jump = Some(rune::TextEdit::new("chat"));
     rt.frame(DT);
     until(&mut rt, |_| heard.try_iter().any(|p| p.starts_with("/api/v1/snapshot")));
     let before = crate::over::jump::highlighted_pick(&rt.state).map(|p| crate::over::jump::hit_key(&p));
@@ -2023,7 +2023,7 @@ fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() 
     both.sort();
     assert_eq!(both, ["/api/v1/ledger/search?q=exp&limit=20", "/api/v1/ledger/search?q=export&limit=20"], "the newer query doesn't wait for the older one");
     let hits = crate::over::jump::hit_keys(&rt.state);
-    assert!(hits.len() == 2 && hits.iter().all(|h| rt.presented(h).is_some()), "the work match and the session are listed: {hits:?}");
+    assert!(hits.len() == 2 && hits.iter().all(|h| rt.presented(h).is_some()), "the work match and the chat are listed: {hits:?}");
 
     typed(&mut rt, "broken");
     rt.frame(0.21);
@@ -2275,7 +2275,7 @@ fn a_turn_event_for_the_shown_session_rereads_its_deliveries() {
         crate::over::nav::go(s, agenthail_ui::nav::Route::session("a"));
     });
     until(&mut rt, |s| !crate::ui::delivery::shown_ids(s, "a").is_empty());
-    assert_eq!(crate::ui::delivery::shown_ids(&rt.state, "a"), vec![1], "opening the session reads its deliveries");
+    assert_eq!(crate::ui::delivery::shown_ids(&rt.state, "a"), vec![1], "opening the chat reads its deliveries");
     let history = |heard: &std::sync::mpsc::Receiver<String>| heard.try_iter().filter(|p| p.starts_with("/api/v1/history?sessionId=a")).count();
     history(&heard);
     let turn = |id: &str| Bg::Changed(feed::watch::wants(&feed::watch::Event { id: 1, kind: "turn.completed".into(), data: serde_json::json!({"entityId": id}) }));

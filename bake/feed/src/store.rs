@@ -34,7 +34,7 @@ fn unwrapped(text: &str) -> Option<&str> {
     (!label.trim().is_empty() && !label.contains('\n') && !label.contains(']')).then_some(body)
 }
 
-const CLI_PREAMBLE: &str = "Sent with agenthail send from outside any session; no one reads replies to it.";
+const CLI_PREAMBLE: &str = "Sent with agenthail send from outside any chat; no one reads replies to it.";
 
 fn cli_presented(text: &str) -> String {
     let t = unwrapped(text).unwrap_or(text).trim();
@@ -328,7 +328,7 @@ mod tests {
         let head = Item { truncated: true, body_ref: Some("r".into()), version: 1, agent: Some(cli), ..item("c", "Checks failed") };
         let mut t = Transcript::default();
         t.apply(1, vec![Event::Upsert(head.clone())]);
-        assert!(t.expand("c", 1, "Sent with agenthail send from outside any session; no one reads replies to it.\n\n[agenthail] Checks failed on 7d73b5d: verify.".into()));
+        assert!(t.expand("c", 1, "Sent with agenthail send from outside any chat; no one reads replies to it.\n\n[agenthail] Checks failed on 7d73b5d: verify.".into()));
         assert_eq!(t.item("c").unwrap().text, "Checks failed on 7d73b5d: verify.");
         let mut late = Transcript::default();
         late.apply(1, vec![Event::Upsert(Item { text: "(sent 12 min ago) Late".into(), ..head.clone() })]);

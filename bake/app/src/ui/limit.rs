@@ -117,7 +117,7 @@ fn switch(s: &mut App, id: &str, since: &str, account: String, name: String) {
         s.limits.picking = None;
     }
     if !current(s, id, since) {
-        crate::over::say_on(s, id, "The session's usage stop changed, so it kept its account. Check it again.".into());
+        crate::over::say_on(s, id, "The chat's usage stop changed, so it kept its account. Check it again.".into());
         return;
     }
     if not_sent(s) || !s.limits.busy.insert(id.to_string()) {
@@ -204,12 +204,12 @@ pub(crate) fn card(s: &App, x: &Session, stop: &Stop, k: &Kit) -> El {
     if stop.held && !x.read_only {
         let mut actions = row().gap(8.0).pt(4.0).items_center().flex_wrap();
         let id = x.id.clone();
-        actions = actions.child(button("Resume now", ButtonVariant::Submit, busy).icon(&icons::ROTATE).help("Send the session its queued messages, or ask it to continue, now").on_press(move |s: &mut App| resume(s, &id)).build(k).key("limit-resume"));
+        actions = actions.child(button("Resume now", ButtonVariant::Submit, busy).icon(&icons::ROTATE).help("Send the chat its queued messages, or ask it to continue, now").on_press(move |s: &mut App| resume(s, &id)).build(k).key("limit-resume"));
         if let Some(offer) = stop.offer.as_ref().filter(|_| stop.waiting) {
             let (id, since, account, name) = (x.id.clone(), stop.since.clone(), offer.account.clone(), offer.name());
             let help = match offer.reason.as_deref().filter(|r| !r.is_empty()) {
-                Some(reason) => format!("Continue this session under {name}: {reason}"),
-                None => format!("Continue this session under {name}"),
+                Some(reason) => format!("Continue this chat under {name}: {reason}"),
+                None => format!("Continue this chat under {name}"),
             };
             actions = actions.child(
                 button(format!("Switch to {name}"), ButtonVariant::Neutral, busy)
@@ -221,7 +221,7 @@ pub(crate) fn card(s: &App, x: &Session, stop: &Stop, k: &Kit) -> El {
             );
         }
         let id = x.id.clone();
-        actions = actions.children(stop.waiting.then(|| button("Another account…", ButtonVariant::Ghost, busy).help("Pick the account of its proxy this session continues under").on_press(move |s: &mut App| open_picker(s, &id)).build(k).key("limit-pick")));
+        actions = actions.children(stop.waiting.then(|| button("Another account…", ButtonVariant::Ghost, busy).help("Pick the account of its proxy this chat continues under").on_press(move |s: &mut App| open_picker(s, &id)).build(k).key("limit-pick")));
         actions = actions.child(spacer()).child(Button::new("Usage").variant(ButtonVariant::GhostMuted).control_size(ControlSize::Small).icon(&icons::ACTIVITY).on_press(super::accounts::open).build(k).key("limit-usage"));
         body = body.child(actions);
     }
@@ -284,7 +284,7 @@ fn picker(s: &App, id: &str, since: &str, layer: &mut Vec<El>, k: &Kit) {
         Some(Ok(settings)) => match &settings.account {
             None => {
                 let why = settings.unavailable.get("account").cloned().unwrap_or_else(|| "it doesn't run through an account proxy".into());
-                body = body.child(text(format!("This session can't switch accounts: {why}")).font(k.text(META)).color(ink2()).wrap());
+                body = body.child(text(format!("This chat can't switch accounts: {why}")).font(k.text(META)).color(ink2()).wrap());
             }
             Some(account) => {
                 let offer = x.limit(s.now).and_then(|stop| stop.offer);

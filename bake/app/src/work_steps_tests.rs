@@ -158,7 +158,7 @@ fn a_project_that_renames_two_steps_shows_its_names_on_every_step_bar() {
     let dir = Dir::new("work-steps-renamed");
     let mut rt = renamed(&dir, Some(json!({"build": "Make", "check": "Sign-off"})));
     assert_eq!(rt.state.items[&zk("p1", "W1")].steps.name(1), "Make");
-    assert!(shows(&rt, "Make") && shows(&rt, "Sign-off"), "the session's step bar names the project's steps");
+    assert!(shows(&rt, "Make") && shows(&rt, "Sign-off"), "the chat's step bar names the project's steps");
     assert!(!shows(&rt, "Build") && !shows(&rt, "Check"));
     on(&mut rt, crate::over::Target::Work(zk("p1", "W1")));
     assert!(shows(&rt, "Make") && shows(&rt, "Sign-off") && !shows(&rt, "Build"), "the work screen's steps");

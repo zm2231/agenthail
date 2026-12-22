@@ -433,7 +433,7 @@ impl Session {
     pub fn title(&self) -> String {
         match &self.alias {
             Some(alias) if !alias.trim().is_empty() => format!("@{}", crate::search::one_line(alias)),
-            _ if self.name.trim_start().starts_with('<') || self.name.trim().is_empty() => "Untitled session".into(),
+            _ if self.name.trim_start().starts_with('<') || self.name.trim().is_empty() => "Untitled chat".into(),
             _ => crate::search::one_line(&self.name),
         }
     }
@@ -628,7 +628,7 @@ pub(crate) fn no_ledger(code: u16, body: &str) -> bool {
 pub const OUTCOME_UNKNOWN: &str = "action_outcome_unknown";
 
 pub fn unknown_outcome(message: &str) -> String {
-    format!("{} The outcome is unknown; check the session before retrying.", message.trim_end())
+    format!("{} The outcome is unknown; check the chat before retrying.", message.trim_end())
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -874,7 +874,7 @@ pub(crate) fn enc(value: &str) -> String {
     url::form_urlencoded::byte_serialize(value.as_bytes()).collect()
 }
 
-pub const STREAM_GAP: &str = "the session stream no longer holds that position";
+pub const STREAM_GAP: &str = "the chat stream no longer holds that position";
 
 impl Client {
     pub fn new(base: &str, token: &str) -> Self {
@@ -1183,7 +1183,7 @@ mod respond_error_tests {
 
     #[test]
     fn a_maybe_delivered_answer_is_not_offered_again() {
-        let e = RespondError::from_status("respond", 502, r#"{"error":{"code":"bad_gateway","message":"the answer may have reached the session, so it is not sent again: timeout"}}"#);
+        let e = RespondError::from_status("respond", 502, r#"{"error":{"code":"bad_gateway","message":"the answer may have reached the chat, so it is not sent again: timeout"}}"#);
         assert!(e.maybe_delivered);
         assert!(e.message.starts_with("the answer may have reached"));
     }
@@ -1310,7 +1310,7 @@ mod status_tests {
         for (left, word) in [(r#","status":"busy""#, "Working"), (r#","attention":{"kind":"turn","reason":"Say which"}"#, "Needs you"), ("", "Done")] {
             let mut x = session(&format!(r#","archived":true,"display":{{"kind":"idle","label":"Archived"}}{left}"#));
             crate::menu::Patch::Archived(false).apply(&mut x);
-            assert_eq!(x.status(false, now).0, word, "unarchiving starts the session again, so until the daemon's row lands the word comes from what the row shows now");
+            assert_eq!(x.status(false, now).0, word, "unarchiving starts the chat again, so until the daemon's row lands the word comes from what the row shows now");
         }
         let mut x = session(r#","display":{"kind":"idle","label":"Waiting"}"#);
         crate::menu::Patch::Archived(true).apply(&mut x);
@@ -1325,6 +1325,6 @@ mod status_tests {
         let waiting = r#","turnState":{"state":"waiting_person","reason":"Say which org"}"#;
         assert_eq!(session(waiting).state(now), super::State::NeedsYou);
         let dismissed = session(&format!(r#"{waiting},"setAside":"turn""#));
-        assert_ne!(dismissed.state(now), super::State::NeedsYou, "a dismissed wait leaves the session's card and its Needs you look");
+        assert_ne!(dismissed.state(now), super::State::NeedsYou, "a dismissed wait leaves the chat's card and its Needs you look");
     }
 }

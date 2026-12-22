@@ -152,7 +152,7 @@ impl World {
         } else if self.started_by.contains_key(&x.id) {
             "Worker"
         } else {
-            "Session"
+            "Chat"
         }
     }
 

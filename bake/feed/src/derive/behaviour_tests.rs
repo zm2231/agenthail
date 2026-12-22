@@ -386,7 +386,7 @@ fn a_busy_session_waiting_on_a_form_needs_you_and_is_not_moving() {
     let needs: Vec<Target> = w.needs().into_iter().map(|n| n.target).collect();
     assert_eq!(needs, [Target::Session("asking".into())]);
     let hits = w.jump("", &[], &[], true);
-    assert!(hits.iter().any(|h| h.title == "P" && h.status.starts_with("1 moving")), "{:?}", hits.iter().map(|h| &h.status).collect::<Vec<_>>());
+    assert!(hits.iter().any(|h| h.title == "P" && h.status.starts_with("1 working")), "{:?}", hits.iter().map(|h| &h.status).collect::<Vec<_>>());
     let found: Vec<crate::catalog::Session> = ["asking", "works"].iter().map(|id| w.session(id).unwrap().clone()).collect();
     let status: Vec<String> = w.jump_found(&found, &[], |_| false).into_iter().map(|(h, _)| h.status).collect();
     assert!(status[0].starts_with("Needs you") && status[1].starts_with("Working"), "{status:?}");

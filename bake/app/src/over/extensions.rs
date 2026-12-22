@@ -509,7 +509,7 @@ fn approval_line(s: &App, ext: &Extension, host_local: bool, host_name: &str, k:
                 .variant(ButtonVariant::Neutral)
                 .control_size(ControlSize::Small)
                 .icon(&icons::ARROW_RIGHT)
-                .help(format!("A session asked you to approve {}; answer it there.", ext.name()))
+                .help(format!("A chat asked you to approve {}; answer it there.", ext.name()))
                 .on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::session(&session)))
                 .build(k)
                 .key(format!("ext-ask-{}", ext.id)),
@@ -620,7 +620,7 @@ fn host_tools(s: &App, catalog: &Catalog, k: &Kit) -> Option<El> {
         .control_size(ControlSize::Small)
         .icon(&icons::PLUS)
         .disabled(blocked.is_some())
-        .help(blocked.unwrap_or_else(|| "Describe an app and a builder session makes it".into()))
+        .help(blocked.unwrap_or_else(|| "Describe an app and a builder chat makes it".into()))
         .on_press(move |s: &mut App| extension_sheets::open_build(s, build_host.clone()))
         .build(k)
         .key(format!("ext-new-{key}"));
@@ -742,8 +742,8 @@ fn page_tools(s: &App, id: &str, k: &Kit) -> El {
         .items_center()
         .child(
             rune_kit::IconButton::new(&agenthail_ui::icons::PANEL_RIGHT)
-                .label(if tabbed { "In the session panel" } else { "Add to the session panel" })
-                .help(if tabbed { "Shown as a tab in the session panel" } else { "Add as a tab in the session panel" })
+                .label(if tabbed { "In the chat panel" } else { "Add to the chat panel" })
+                .help(if tabbed { "Shown as a tab in the chat panel" } else { "Add as a tab in the chat panel" })
                 .control_size(ControlSize::Small)
                 .on_press(move |s: &mut App| crate::ui::panel::pin_extension(s, &pin))
                 .build(k)

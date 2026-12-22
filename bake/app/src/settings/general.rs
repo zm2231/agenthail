@@ -86,13 +86,13 @@ fn recent(s: &Prefs, hours: i64, writable: bool, layer: &mut Vec<El>, k: &Kit) -
 
 fn limits(s: &Prefs, d: &prefs::Dashboard, writable: bool, k: &Kit) -> El {
     let on = d.switches_after_limit();
-    let toggle = parts::switch("switch-after-limit", "Switch a stopped session to another account of its proxy with room", on, !writable || busy(s), move |s| {
+    let toggle = parts::switch("switch-after-limit", "Switch a stopped chat to another account of its proxy with room", on, !writable || busy(s), move |s| {
         write(s, "switch", Section::General, GENERAL, move |c| c.set_switch_after_limit(!on));
     }, k);
     section(
         "After a usage limit",
-        vec![line("Switch a stopped session to another account of its proxy with room", None, toggle, k)],
-        Some("Messages to a Claude session a usage limit stopped wait for the limit to reset. A session Agenthail runs through an account proxy can instead switch to another account of that proxy with room and continue there, under the same Claude config root.".into()), k)
+        vec![line("Switch a stopped chat to another account of its proxy with room", None, toggle, k)],
+        Some("Messages to a Claude chat a usage limit stopped wait for the limit to reset. A chat Agenthail runs through an account proxy can instead switch to another account of that proxy with room and continue there, under the same Claude config root.".into()), k)
 }
 
 fn default_root(s: &Prefs, settings: &prefs::Settings, layer: &mut Vec<El>, k: &Kit) -> Option<El> {
@@ -103,15 +103,15 @@ fn default_root(s: &Prefs, settings: &prefs::Settings, layer: &mut Vec<El>, k: &
     choices.extend(settings.claude_roots.iter().map(|r| (r.clone(), r.clone())));
     let current = settings.claude_default_root.clone();
     let shown = current.clone();
-    let pick = parts::select(s, parts::Picker { key: "settings-default-root", label: "Claude root for sessions you start", disabled: busy(s) }, choices, &shown, layer, move |s, value| {
+    let pick = parts::select(s, parts::Picker { key: "settings-default-root", label: "Claude root for chats you start", disabled: busy(s) }, choices, &shown, layer, move |s, value| {
         if value != current {
             write(s, "default-root", Section::General, GENERAL, move |c| c.set_claude_default_root(&value));
         }
     }, k);
     Some(section(
         "Claude root",
-        vec![line("Claude root for sessions you start", None, pick, k)],
-        Some("A session an agent starts stays in the agent's root, and a replacement lead in the old lead's root. Sessions never move to another root on their own.".into()), k))
+        vec![line("Claude root for chats you start", None, pick, k)],
+        Some("A chat an agent starts stays in the agent's root, and a replacement lead in the old lead's root. Chats never move to another root on their own.".into()), k))
 }
 
 pub fn page(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {

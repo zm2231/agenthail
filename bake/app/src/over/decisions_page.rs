@@ -105,7 +105,7 @@ fn group_head(title: &str, count: usize, color: rune::Color, k: &Kit) -> El {
 
 fn handled_card(s: &App, h: &LeadHandled, k: &Kit) -> El {
     let held = if h.held_by.is_empty() { String::new() } else { s.ov.d.name_of(&h.held_by) };
-    let who = s.ov.d.session(&h.session_id).map(|x| x.title()).unwrap_or_else(|| "A session".into());
+    let who = s.ov.d.session(&h.session_id).map(|x| x.title()).unwrap_or_else(|| "A chat".into());
     let mut facts = row().gap(4.0).items_center().shrink().min_w(0.0).child(text(who).font(k.text(META)).color(agenthail_ui::theme::ink2()).truncate().shrink().min_w(0.0));
     let age = s.ov.d.ago(&h.since);
     if !age.is_empty() {
@@ -133,7 +133,7 @@ fn handled_card(s: &App, h: &LeadHandled, k: &Kit) -> El {
         c = c.child(text(meta.join(" · ")).font(k.text(META)).color(agenthail_ui::theme::ink2()).truncate());
     }
     let session = h.session_id.clone();
-    let open = Button::new("Open session").variant(ButtonVariant::Neutral).on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::session(session.clone()))).build(k).key(format!("handled-open-{}", h.session_id));
+    let open = Button::new("Open chat").variant(ButtonVariant::Neutral).on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::session(session.clone()))).build(k).key(format!("handled-open-{}", h.session_id));
     c.child(row().w_full().justify_end().child(open))
 }
 

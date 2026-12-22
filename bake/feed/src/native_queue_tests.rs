@@ -90,9 +90,9 @@ fn outcomes_follow_the_daemon_codes() {
     let failed = |code: &str, status: u16, maybe: bool| RespondError { message: "boom".into(), code: code.into(), maybe_delivered: maybe, reply: Value::Null, answered: true, status };
     assert_eq!(Outcome::of(Ok(())), Outcome::Done);
     assert_eq!(Outcome::of(Err(failed("session_operation_failed", 502, true))), Outcome::Failed("boom".into()));
-    assert_eq!(Outcome::of(Err(failed("session_operation_unknown", 502, true))), Outcome::Unknown("boom The outcome is unknown; check the session before retrying.".into()));
-    assert_eq!(Outcome::of(Err(failed("host_outcome_unknown", 502, true))), Outcome::Unknown("boom The outcome is unknown; check the session before retrying.".into()));
-    assert_eq!(Outcome::of(Err(failed("submitted", 0, true))), Outcome::Pending("Agenthail is still finishing this request. The outcome is unknown; check the session before retrying.".into()));
+    assert_eq!(Outcome::of(Err(failed("session_operation_unknown", 502, true))), Outcome::Unknown("boom The outcome is unknown; check the chat before retrying.".into()));
+    assert_eq!(Outcome::of(Err(failed("host_outcome_unknown", 502, true))), Outcome::Unknown("boom The outcome is unknown; check the chat before retrying.".into()));
+    assert_eq!(Outcome::of(Err(failed("submitted", 0, true))), Outcome::Pending("Agenthail is still finishing this request. The outcome is unknown; check the chat before retrying.".into()));
     assert!(matches!(Outcome::of(Err(failed("", 0, true))), Outcome::Pending(_)), "a dropped connection after sending is still pending");
     assert!(matches!(Outcome::of(Err(failed("", 0, false))), Outcome::Failed(_)), "a request that never left is a plain failure");
     assert_eq!(Outcome::Pending("x".into()).error(), Some("x"));
@@ -297,7 +297,7 @@ fn an_interrupted_change_may_have_happened_and_its_retry_keeps_the_key_and_messa
     for _ in 0..2 {
         let key = keys.key("s1", &add);
         let outcome = Outcome::of(client.native_queue("s1", &add, &key));
-        assert_eq!(outcome, Outcome::Unknown("This request was interrupted before its outcome was recorded, so it may have happened. Check what it was meant to change before sending it again as a new request. The outcome is unknown; check the session before retrying.".into()));
+        assert_eq!(outcome, Outcome::Unknown("This request was interrupted before its outcome was recorded, so it may have happened. Check what it was meant to change before sending it again as a new request. The outcome is unknown; check the chat before retrying.".into()));
         keys.settled(&key, &outcome);
         let (_, body, header) = seen.recv().unwrap();
         tries.push((header, body["nativeQueue"]["clientUserMessageId"].as_str().unwrap_or_default().to_string(), key));

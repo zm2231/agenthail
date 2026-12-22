@@ -30,7 +30,7 @@ fn kind<'a>(s: &App, d: &'a Decision) -> Kind<'a> {
 }
 
 pub fn who(w: &World, d: &Decision) -> String {
-    w.shown_who(d).unwrap_or_else(|| "A session".into())
+    w.shown_who(d).unwrap_or_else(|| "A chat".into())
 }
 
 pub fn project_name(w: &World, d: &Decision) -> String {
@@ -138,7 +138,7 @@ fn turn_body(s: &App, d: &Decision, tag: &str, k: &Kit) -> El {
     if session.is_empty() {
         return c;
     }
-    let open = Button::new("Open session").variant(ButtonVariant::Neutral).on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::session(session.clone()))).build(k).key(format!("{tag}-open-session"));
+    let open = Button::new("Open chat").variant(ButtonVariant::Neutral).on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::session(session.clone()))).build(k).key(format!("{tag}-open-session"));
     c.child(row().w_full().justify_end().child(open))
 }
 
@@ -234,7 +234,7 @@ pub fn menu(s: &App, layer: &mut Vec<El>, k: &Kit) {
     let mut m = Menu::new(menu_key(id)).open(true).min_width(200.0).on_close(|s: &mut App| s.ov.inbox.menu = None);
     if !d.session_id.is_empty() {
         let session = d.session_id.clone();
-        m = m.item(MenuItem::new("Open session").key("decision-open-session").on_select(move |s: &mut App| {
+        m = m.item(MenuItem::new("Open chat").key("decision-open-session").on_select(move |s: &mut App| {
             s.ov.inbox.menu = None;
             crate::over::nav::go(s, agenthail_ui::nav::Route::session(session.clone()));
         }));

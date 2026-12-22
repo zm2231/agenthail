@@ -277,7 +277,7 @@ pub fn confirm_clear_lead(name: &str) -> Confirm {
 }
 
 pub fn confirm_archive(name: &str) -> Confirm {
-    Confirm { message: format!("Archive {name}? It leaves the Projects list until you unarchive it, or until one of its sessions shows new activity. Its sessions and folders stay."), action: "Archive" }
+    Confirm { message: format!("Archive {name}? It leaves the Projects list until you unarchive it, or until one of its chats shows new activity. Its chats and folders stay."), action: "Archive" }
 }
 
 pub fn behind(records: &[ProjectRecord], sessions: &[crate::catalog::Session]) -> Vec<String> {
@@ -299,14 +299,14 @@ pub fn behind(records: &[ProjectRecord], sessions: &[crate::catalog::Session]) -
 
 pub fn archive_done(name: &str, archived: bool) -> String {
     if archived {
-        format!("{name} is archived. It comes back when one of its sessions shows new activity.")
+        format!("{name} is archived. It comes back when one of its chats shows new activity.")
     } else {
         format!("{name} is back in Projects.")
     }
 }
 
 pub fn confirm_remove(name: &str, place: &str) -> Confirm {
-    Confirm { message: format!("Remove {name}{place} from Agenthail? Its folder and sessions stay; its sessions go back to the folder's own project."), action: "Remove" }
+    Confirm { message: format!("Remove {name}{place} from Agenthail? Its folder and chats stay; its chats go back to the folder's own project."), action: "Remove" }
 }
 
 pub fn confirm_replace(error: &RespondError) -> Confirm {
@@ -754,7 +754,7 @@ impl Client {
                 path.push_str(&format!("&cursor={}", crate::catalog::enc(c)));
             }
             let page = self.get_reply(&path).map_err(|(code, body)| crate::search::failure("settled worktrees", code, &body))?;
-            let sessions: Vec<crate::catalog::Session> = crate::reply::member(&page, "sessions").map_err(|e| format!("Agenthail sent sessions this app can't read: {e}"))?;
+            let sessions: Vec<crate::catalog::Session> = crate::reply::member(&page, "sessions").map_err(|e| format!("Agenthail sent chats this app can't read: {e}"))?;
             out.extend(sessions);
             let next = page["nextCursor"].as_str().filter(|c| !c.is_empty()).map(String::from);
             if next.is_none() {

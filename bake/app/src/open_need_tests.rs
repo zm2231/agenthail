@@ -42,9 +42,9 @@ fn a_needs_row_for_the_open_session_shows_what_it_wants() {
     settle(&mut rt);
     assert!(!says(&rt, "is already open"));
     next_need(&mut rt);
-    assert!(rt.state.selected().is_some() && rt.state.selected() == Some("c"), "it stays on the session");
+    assert!(rt.state.selected().is_some() && rt.state.selected() == Some("c"), "it stays on the chat");
     assert!(rt.state.composer.focused, "the reply box takes the keyboard");
-    assert!(says(&rt, "Charlie three is already open. Wants your answer: Which branch should this land on?"), "it says what the session wants");
+    assert!(says(&rt, "Charlie three is already open. Wants your answer: Which branch should this land on?"), "it says what the chat wants");
 }
 
 #[test]
@@ -129,7 +129,7 @@ fn needs_you_follows_the_inbox_once_it_is_read() {
     app.sessions = app.ov.d.sessions.clone();
     let mut rt = runtime(app, (1440.0, 900.0));
     let targets = |s: &App| s.ov.needs.iter().map(|n| n.target.clone()).collect::<Vec<_>>();
-    assert_eq!(targets(&rt.state), [crate::over::Target::Session("quiet".into())], "before the inbox is read, the session's own signals decide");
+    assert_eq!(targets(&rt.state), [crate::over::Target::Session("quiet".into())], "before the inbox is read, the chat's own signals decide");
     let base = decisions_api(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
     rt.update(|s, _| {
         s.hosts.connected(feed::catalog::Client::new(&base, "t"));
@@ -169,13 +169,13 @@ fn needs_you_follows_this_computers_inbox_once_it_has_been_read() {
     };
     rt.update(|s, _| s.hosts.connected(feed::catalog::Client::new(&base, "t")));
     read(&mut rt);
-    assert_eq!(rt.state.ov.needs.len(), 1, "an unread inbox leaves the session's own ask");
+    assert_eq!(rt.state.ov.needs.len(), 1, "an unread inbox leaves the chat's own ask");
     failing.store(false, Ordering::SeqCst);
     read(&mut rt);
     assert!(rt.state.ov.needs.is_empty(), "a read inbox with nothing for it takes it off");
     failing.store(true, Ordering::SeqCst);
     read(&mut rt);
-    assert!(rt.state.ov.needs.is_empty(), "and a failed read keeps what the daemon last said rather than the session's own signal");
+    assert!(rt.state.ov.needs.is_empty(), "and a failed read keeps what the daemon last said rather than the chat's own signal");
 }
 
 #[test]
@@ -283,7 +283,7 @@ fn a_reply_from_a_notification_takes_the_session_off_needs_you_without_waiting_f
     until(&mut rt, |s| s.ov.needs.is_empty());
     let sent = actions.lock().unwrap().clone();
     assert_eq!(sent.len(), 1);
-    assert_eq!((&sent[0]["action"], &sent[0]["sessionId"], &sent[0]["message"]), (&json!("send"), &json!("a"), &json!("Call it Aurora")), "the reply went to the session with its words: {}", sent[0]);
+    assert_eq!((&sent[0]["action"], &sent[0]["sessionId"], &sent[0]["message"]), (&json!("send"), &json!("a"), &json!("Call it Aurora")), "the reply went to the chat with its words: {}", sent[0]);
     assert!(cleared_by(&rt) < due, "it left Needs you without a read that started at the next paced read");
 }
 
@@ -298,7 +298,7 @@ fn an_answer_from_a_notification_takes_the_session_off_needs_you_without_waiting
     until(&mut rt, |s| s.ov.needs.is_empty());
     let sent = actions.lock().unwrap().clone();
     assert_eq!(sent.len(), 1);
-    assert_eq!((&sent[0]["action"], &sent[0]["sessionId"], &sent[0]["requestId"]), (&json!("respond"), &json!("a"), &json!("r1")), "the answer went to the session's request: {}", sent[0]);
+    assert_eq!((&sent[0]["action"], &sent[0]["sessionId"], &sent[0]["requestId"]), (&json!("respond"), &json!("a"), &json!("r1")), "the answer went to the chat's request: {}", sent[0]);
     assert_eq!(sent[0]["decision"], json!({"choices": ["allow"], "answers": {}}), "with the chosen option and nothing else");
     assert!(cleared_by(&rt) < due, "it left Needs you without a read that started at the next paced read");
 }

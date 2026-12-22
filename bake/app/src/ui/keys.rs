@@ -37,15 +37,15 @@ pub struct Binding {
 }
 
 pub const APP: [Binding; 21] = [
-    Binding { act: Act::NewSession, id: "newSession", menu: Some(("File", "New Session")) },
-    Binding { act: Act::GoToSession, id: "goToSession", menu: Some(("Session", "Go to Session…")) },
-    Binding { act: Act::Stop, id: "stop", menu: Some(("Session", "Stop")) },
+    Binding { act: Act::NewSession, id: "newSession", menu: Some(("File", "New Chat")) },
+    Binding { act: Act::GoToSession, id: "goToSession", menu: Some(("Chat", "Go to Chat…")) },
+    Binding { act: Act::Stop, id: "stop", menu: Some(("Chat", "Stop")) },
     Binding { act: Act::Refresh, id: "refresh", menu: Some(("View", "Refresh")) },
     Binding { act: Act::PreviousSession, id: "previousSession", menu: None },
     Binding { act: Act::NextSession, id: "nextSession", menu: None },
     Binding { act: Act::JumpToLatest, id: "jumpToLatest", menu: None },
     Binding { act: Act::Find, id: "findSession", menu: None },
-    Binding { act: Act::Talk, id: "talk", menu: Some(("Session", "Talk to Orchestrator…")) },
+    Binding { act: Act::Talk, id: "talk", menu: Some(("Chat", "Talk to Orchestrator…")) },
     Binding { act: Act::ToggleInspector, id: "toggleInspector", menu: Some(("View", "Show Inspector")) },
     Binding { act: Act::TogglePin, id: "togglePin", menu: Some(("View", "Pin or Unpin Project")) },
     Binding { act: Act::TextBigger, id: "textBigger", menu: Some(("View", "Make Text Bigger")) },
@@ -53,9 +53,9 @@ pub const APP: [Binding; 21] = [
     Binding { act: Act::TextActual, id: "textActual", menu: Some(("View", "Actual Text Size")) },
     Binding { act: Act::NewTab, id: "newTab", menu: Some(("File", "New Tab")) },
     Binding { act: Act::CloseTab, id: "closeTab", menu: None },
-    Binding { act: Act::OpenInNewWindow, id: "openInNewWindow", menu: Some(("Session", "Open in New Window")) },
-    Binding { act: Act::NextTab, id: "nextTab", menu: Some(("Session", "Next Tab")) },
-    Binding { act: Act::PreviousTab, id: "previousTab", menu: Some(("Session", "Previous Tab")) },
+    Binding { act: Act::OpenInNewWindow, id: "openInNewWindow", menu: Some(("Chat", "Open in New Window")) },
+    Binding { act: Act::NextTab, id: "nextTab", menu: Some(("Chat", "Next Tab")) },
+    Binding { act: Act::PreviousTab, id: "previousTab", menu: Some(("Chat", "Previous Tab")) },
     Binding { act: Act::Back, id: "goBack", menu: Some(("View", "Back")) },
     Binding { act: Act::Forward, id: "goForward", menu: Some(("View", "Forward")) },
 ];
@@ -334,7 +334,7 @@ mod tests {
             }
         }
         let menus: Vec<_> = APP.iter().filter_map(|b| b.menu).collect();
-        assert_eq!(menus, vec![("File", "New Session"), ("Session", "Go to Session…"), ("Session", "Stop"), ("View", "Refresh"), ("Session", "Talk to Orchestrator…"), ("View", "Show Inspector"), ("View", "Pin or Unpin Project"), ("View", "Make Text Bigger"), ("View", "Make Text Smaller"), ("View", "Actual Text Size"), ("File", "New Tab"), ("Session", "Open in New Window"), ("Session", "Next Tab"), ("Session", "Previous Tab"), ("View", "Back"), ("View", "Forward")]);
+        assert_eq!(menus, vec![("File", "New Chat"), ("Chat", "Go to Chat…"), ("Chat", "Stop"), ("View", "Refresh"), ("Chat", "Talk to Orchestrator…"), ("View", "Show Inspector"), ("View", "Pin or Unpin Project"), ("View", "Make Text Bigger"), ("View", "Make Text Smaller"), ("View", "Actual Text Size"), ("File", "New Tab"), ("Chat", "Open in New Window"), ("Chat", "Next Tab"), ("Chat", "Previous Tab"), ("View", "Back"), ("View", "Forward")]);
     }
 
     #[test]

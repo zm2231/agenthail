@@ -66,14 +66,14 @@ fn a_moved_sessions_tab_and_reopen_note_follow_it_whichever_arrives_first() {
     for (order, steps) in orders {
         let dir = Dir::new("tab-move");
         let mut rt = opened(&dir);
-        assert_eq!(strip(&rt), (vec![Route::session("b"), Route::session("c"), form()], Some(Route::session("a"))), "New Session made room by closing a");
+        assert_eq!(strip(&rt), (vec![Route::session("b"), Route::session("c"), form()], Some(Route::session("a"))), "New Chat made room by closing a");
         for (i, step) in steps.into_iter().enumerate() {
             send(&rt, step);
             rt.frame(DT);
             assert_eq!(strip(&rt), (vec![Route::session("b"), Route::session("c2"), form()], Some(Route::session("a2"))), "{order}, after step {}", i + 1);
         }
         rt.update(|s, _| crate::ui::tabs::reopen(s));
-        assert_eq!(rt.state.route(), Some(&Route::session("a2")), "{order}: Reopen opens the session under its new id");
+        assert_eq!(rt.state.route(), Some(&Route::session("a2")), "{order}: Reopen opens the chat under its new id");
     }
 }
 

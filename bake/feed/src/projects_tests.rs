@@ -540,8 +540,8 @@ fn a_tile_answer_without_a_revision_is_not_taken() {
 
 #[test]
 fn archiving_says_a_session_that_works_or_needs_you_brings_the_project_back() {
-    assert!(confirm_archive("Proj").message.contains("until one of its sessions shows new activity"));
-    assert_eq!(archive_done("Proj", true), "Proj is archived. It comes back when one of its sessions shows new activity.");
+    assert!(confirm_archive("Proj").message.contains("until one of its chats shows new activity"));
+    assert_eq!(archive_done("Proj", true), "Proj is archived. It comes back when one of its chats shows new activity.");
     assert_eq!(archive_done("Proj", false), "Proj is back in Projects.");
 }
 

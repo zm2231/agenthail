@@ -358,7 +358,7 @@ fn answer_in_panel(s: &App, x: &Session, card: String, k: &Kit) -> El {
 }
 
 pub(crate) fn session_screen(s: &App, k: &Kit) -> El {
-    let Some(id) = s.selected().map(str::to_string) else { return transcript::loading("Pick a session".into(), k) };
+    let Some(id) = s.selected().map(str::to_string) else { return transcript::loading("Pick a chat".into(), k) };
     let refused = refused_replies(s, &id, k);
     let Some(x) = session(s, &id).filter(|x| !x.archived) else {
         let gone = super::gone::screen(s, &id, k);

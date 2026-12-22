@@ -35,7 +35,7 @@ impl World {
             if waiting > 0 {
                 status.push(format!("{waiting} need you{}", if counted { "" } else { " so far" }));
             }
-            status.push(if moving > 0 { format!("{moving} moving") } else { "quiet".into() });
+            status.push(if moving > 0 { format!("{moving} working") } else { "quiet".into() });
             status.push(if p.lead.is_some() { format!("lead {}", p.lead_name) } else { "no lead yet".into() });
             out.push(Hit { group: "Projects", title: p.name.clone(), status: status.join(" · "), badge: self.ago(&p.last_active), avatar: p.name.clone(), target: Target::Project(p.key.clone()) });
         }

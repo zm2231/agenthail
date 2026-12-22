@@ -257,7 +257,7 @@ pub fn matches(s: &Prefs, who: Who, off: bool, k: &Kit) -> Option<El> {
     }
     let mut list = col().w_full().gap(2.0).px(12.0).pb(8.0);
     if found.is_empty() {
-        list = list.child(text("No session matches.").font(k.text(META)).color(theme::ink2()).px(4.0));
+        list = list.child(text("No chat matches.").font(k.text(META)).color(theme::ink2()).px(4.0));
     }
     let shown = feed::handoffs::labels(found, time::OffsetDateTime::now_utc());
     for (i, (p, label)) in found.iter().zip(shown).take(6).enumerate() {
@@ -353,15 +353,15 @@ mod tests {
     #[test]
     fn a_chosen_session_shows_its_name_and_sends_its_id() {
         let mut s = super::super::init();
-        choose(&mut s, Who::To, "Untitled session", "h1::d");
-        assert_eq!(s.handoffs.relay_to.text, "Untitled session");
+        choose(&mut s, Who::To, "Untitled chat", "h1::d");
+        assert_eq!(s.handoffs.relay_to.text, "Untitled chat");
         assert_eq!(sent(&s, Who::To), "h1::d");
         s.handoffs.relay_to = TextEdit::new("@other");
         assert_eq!(sent(&s, Who::To), "@other", "typing over the choice sends what was typed");
-        choose(&mut s, Who::To, "Untitled session", "h1::d");
+        choose(&mut s, Who::To, "Untitled chat", "h1::d");
         saved(&mut s, "relay-add");
-        s.handoffs.relay_to = TextEdit::new("Untitled session");
-        assert_eq!(sent(&s, Who::To), "Untitled session", "a reset form forgets the earlier choice");
+        s.handoffs.relay_to = TextEdit::new("Untitled chat");
+        assert_eq!(sent(&s, Who::To), "Untitled chat", "a reset form forgets the earlier choice");
     }
 
     #[test]
