@@ -23,7 +23,7 @@ pub(crate) fn hinted(input: El, draft: &TextEdit, hint: String, style: TextStyle
         return input.placeholder(hint, color);
     }
     let top = (form::TARGET - style.line_px()) / 2.0;
-    let hint = (draft.text.is_empty() && draft.preedit().is_none()).then(|| text(hint).key("composer-hint").font(style).color(color).truncate().a11y_hidden().pin(Some(top), Some(0.0), None, Some(0.0)));
+    let hint = (draft.text.is_empty() && draft.preedit().is_none()).then(|| text(hint).key("composer-hint").font(style).color(color).truncate().a11y_hidden().pin(Some(0.0), Some(top), Some(0.0), None));
     col().w_full().child(input).children(hint)
 }
 

@@ -608,19 +608,39 @@ fn a_mac_keeps_a_computers_address_behind_details_too() {
     if !isolated("settings_touch::a_mac_keeps_a_computers_address_behind_details_too") {
         return;
     }
+    fn says_it<S: 'static>(rt: &Runtime<S>, words: &str) -> bool {
+        rt.elements().iter().any(|e| !e.exiting && [&e.text, &e.label].into_iter().flatten().any(|t| t.contains(words)))
+    }
+    fn press_on<S: 'static>(rt: &mut Runtime<S>, key: &str) {
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} is on screen"));
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        for _ in 0..90 {
+            rt.frame(DT);
+        }
+    }
+    let dir = Dir::new("mac-usage");
+    let mut mac = runtime(app(sessions(&["a"]), &dir), (1280.0, 900.0));
+    let sets: Vec<feed::prefer::Set> = feed::reply::parse(reply("/api/v1/usage")["sets"].clone()).unwrap();
+    mac.update(move |s, _| {
+        s.accounts.open = true;
+        s.accounts.sets = Some(Ok(sets));
+    });
+    for _ in 0..90 {
+        mac.frame(DT);
+    }
+    assert!(!form::touch());
+    assert!(says_it(&mac, "Can't reach laptop right now.") && !says_it(&mac, "laptop.example.net"));
+    press_on(&mut mac, "usage-details-h2::");
+    assert!(says_it(&mac, "laptop.example.net"));
+
     sample_computer();
     let mut rt = opened((SIZE.0, 4000.0));
-    assert!(!form::touch());
-    let says_address = |rt: &Runtime<Prefs>, address: &str| rt.elements().iter().any(|e| !e.exiting && [&e.text, &e.label].into_iter().flatten().any(|t| t.contains(address)));
-    for (page, line, details, address) in [
-        (TABS.iter().position(|t| *t == "Devices").unwrap(), "Unreachable", "settings-details-host-h3", "i/o timeout"),
-        (usage::TAB, "Can't reach laptop right now.", "usage-details-h2::", "laptop.example.net"),
-    ] {
-        show(&mut rt, page);
-        assert!(says(&rt, line) && !says_address(&rt, address), "{line}");
-        press(&mut rt, details);
-        assert!(says_address(&rt, address), "{details}");
-    }
+    show(&mut rt, TABS.iter().position(|t| *t == "Devices").unwrap());
+    assert!(says_it(&rt, "Unreachable") && !says_it(&rt, "i/o timeout"));
+    press_on(&mut rt, "settings-details-host-h3");
+    assert!(says_it(&rt, "i/o timeout"));
 }
 
 #[test]
