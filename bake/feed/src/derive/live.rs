@@ -901,11 +901,12 @@ impl Overview {
         true
     }
 
-    pub fn take_ledger(&mut self, project: &str, started: Instant, result: Result<Ledger, String>) {
+    pub fn take_ledger(&mut self, project: &str, started: Instant, result: Result<Ledger, String>) -> bool {
         let before = self.shown();
         self.pending.remove(project);
+        let mut covered = false;
         if result.is_ok() || self.no_work(project, &result) {
-            self.covered.insert(project.to_string());
+            covered = self.covered.insert(project.to_string());
         }
         let mut actors = false;
         if self.kept && result.is_ok() {
@@ -919,7 +920,9 @@ impl Overview {
             (l.rows, l.steps)
         });
         self.apply(project.to_string(), started, rows);
-        self.stale |= actors || self.moved_since(&before);
+        let moved = actors || self.moved_since(&before);
+        self.stale |= moved;
+        moved || covered
     }
 
     fn take_actors(&mut self, started: Instant, actors: HashMap<String, Actor>) -> bool {

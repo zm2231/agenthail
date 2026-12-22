@@ -113,6 +113,8 @@ mod perf_probe;
 mod redraw;
 #[path = "launch_reads_tests.rs"]
 mod launch_reads;
+#[path = "ledger_pace_tests.rs"]
+mod ledger_pace;
 
 const DT: f64 = 1.0 / 60.0;
 const EPOCH: &str = "e1";

@@ -18,6 +18,7 @@ mod notify;
 mod over;
 mod quiet;
 mod request_reads;
+mod ledger_pace;
 mod streams;
 mod settings;
 mod shell;
@@ -124,6 +125,7 @@ pub struct App {
     confirming: HashMap<String, (Confirm, String)>,
     pub queued: HashMap<String, Vec<(u64, Delivered)>>,
     snapshots: u64,
+    ledger_screen: ledger_pace::OnScreen,
     link: ui::connect::Link,
     queue_rows: Vec<feed::catalog::QueueRow>,
     pub stopping: HashSet<String>,
@@ -222,6 +224,7 @@ pub enum Ask {
     Open(String),
     Ledger(String, std::time::Instant),
     Read(String),
+    Shown(ledger_pace::OnScreen),
 }
 
 fn watch_overview(client: Client, tx: feed::wake::Sender<Bg>, poke: Receiver<Ask>, stream: feed::watch::Stream) {
@@ -231,6 +234,7 @@ fn watch_overview(client: Client, tx: feed::wake::Sender<Bg>, poke: Receiver<Ask
             std::thread::sleep(Duration::from_millis(50));
         }
         let mut known = feed::derive::live::Known::default();
+        let mut pace = ledger_pace::Pace::default();
         let (mut due, mut reset, mut last) = (true, false, None::<std::time::Instant>);
         loop {
             let early = last.filter(|_| due && !reset).map(|at| feed::watch::OVERVIEW_GAP.saturating_sub(at.elapsed())).filter(|left| !left.is_zero());
@@ -244,6 +248,9 @@ fn watch_overview(client: Client, tx: feed::wake::Sender<Bg>, poke: Receiver<Ask
                 let message = match feed::derive::live::fetch(&client, &known, stream.settles_at()) {
                     Ok(fetched) => {
                         due = known.learn(&fetched);
+                        for (id, (at, _)) in &fetched.ledgers {
+                            pace.read(id, *at);
+                        }
                         Bg::Overview(Box::new(fetched))
                     }
                     Err(error) => {
@@ -257,12 +264,13 @@ fn watch_overview(client: Client, tx: feed::wake::Sender<Bg>, poke: Receiver<Ask
             }
             let retry = known.next_retry().map(|at| at.saturating_duration_since(std::time::Instant::now()));
             let again = known.overview_again().map(|at| at.saturating_duration_since(std::time::Instant::now()));
+            let paced = pace.next().map(|at| at.saturating_duration_since(std::time::Instant::now()));
             let wait = if let Some(left) = early {
                 left
             } else if due || !known.orphans().is_empty() {
                 Duration::ZERO
             } else {
-                feed::watch::OVERVIEW_EVERY.saturating_sub(last.map(|at| at.elapsed()).unwrap_or_default()).min(retry.unwrap_or(Duration::MAX)).min(again.unwrap_or(Duration::MAX))
+                feed::watch::OVERVIEW_EVERY.saturating_sub(last.map(|at| at.elapsed()).unwrap_or_default()).min(retry.unwrap_or(Duration::MAX)).min(again.unwrap_or(Duration::MAX)).min(paced.unwrap_or(Duration::MAX))
             };
             let mut reads = Vec::new();
             let mut take = |ask: Ask| match ask {
@@ -273,11 +281,17 @@ fn watch_overview(client: Client, tx: feed::wake::Sender<Bg>, poke: Receiver<Ask
                     (due, reset) = (true, true);
                 }
                 Ask::Ledger(key, at) => match known.changed(&key, at) {
-                    feed::derive::live::Change::Read(id) => reads.push(id),
+                    feed::derive::live::Change::Read(id) => {
+                        let key = known.ledger_key_of(&id);
+                        if pace.changed(id.clone(), key, std::time::Instant::now()) {
+                            reads.push(id);
+                        }
+                    }
                     feed::derive::live::Change::Overview => due = true,
                     feed::derive::live::Change::Nothing => {}
                 },
                 Ask::Read(id) => reads.push(id),
+                Ask::Shown(screen) => reads.extend(pace.show(screen)),
                 Ask::Open(id) => {
                     if known.open(&id) {
                         reads.push(id);
@@ -290,7 +304,7 @@ fn watch_overview(client: Client, tx: feed::wake::Sender<Bg>, poke: Receiver<Ask
             };
             match poke.recv_timeout(wait) {
                 Ok(ask) => take(ask),
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) if retry.is_some_and(|r| r <= wait) && again.is_none_or(|a| a > wait) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) if (retry.is_some_and(|r| r <= wait) || paced.is_some_and(|p| p <= wait)) && again.is_none_or(|a| a > wait) => {}
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => take(Ask::Refresh),
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
             }
@@ -299,6 +313,7 @@ fn watch_overview(client: Client, tx: feed::wake::Sender<Bg>, poke: Receiver<Ask
             }
             due |= last.is_none_or(|at| at.elapsed() >= feed::watch::OVERVIEW_EVERY) || known.actors_due(std::time::Instant::now()) || known.strangers_due(std::time::Instant::now()) || known.overview_overdue(std::time::Instant::now());
             reads.extend(known.retries_due(std::time::Instant::now()));
+            reads.extend(pace.due(std::time::Instant::now()));
             reads.extend(known.orphans());
             reads.sort();
             reads.dedup();
@@ -309,6 +324,7 @@ fn watch_overview(client: Client, tx: feed::wake::Sender<Bg>, poke: Receiver<Ask
                 let started = std::time::Instant::now();
                 let result = feed::derive::live::ledger(&client, &id, &known);
                 known.read(&id, started, &result);
+                pace.read(&id, started);
                 if tx.send(Bg::Ledger(id, started, result)).is_err() {
                     return;
                 }
@@ -337,6 +353,7 @@ fn empty(live: Overview, persist: bool) -> App {
         confirming: HashMap::new(),
         queued: HashMap::new(),
         snapshots: 0,
+        ledger_screen: Default::default(),
         link: Default::default(),
         queue_rows: Vec::new(),
         stopping: HashSet::new(),
@@ -1549,6 +1566,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     while let Ok(message) = s.inbox.try_recv() {
         changed |= arrivals::take(s, message, tx, &mut arrived);
     }
+    ledger_pace::follow(s);
     let polled = streams::poll(s, t);
     changed |= polled.changed;
     changed |= place_overview_timeout(s);
