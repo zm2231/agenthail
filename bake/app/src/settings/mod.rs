@@ -62,7 +62,7 @@ enum Got {
     Remote(Result<RemoteControl, Failure>),
     Compaction(Result<Compaction, Failure>),
     Preferences(Result<Vec<Preference>, Failure>),
-    Devices(Result<Vec<feed::devices::Device>, Failure>),
+    Devices(Result<Vec<feed::devices::Device>, Failure>, Option<feed::devices::Device>),
     Permissions(Result<feed::health::Permissions, Failure>),
     Signin(Result<feed::signin::Signin, Failure>),
 }
@@ -269,7 +269,10 @@ fn fetch(s: &mut Prefs, what: Read) {
             Read::Remote => Got::Remote(client.remote_control()),
             Read::Compaction => Got::Compaction(client.compaction()),
             Read::Preferences => Got::Preferences(client.notification_preferences()),
-            Read::Devices => Got::Devices(if touch { client.devices_from_one() } else { client.devices() }),
+            Read::Devices => {
+                let (list, own) = if touch { client.devices_from_one() } else { (client.devices(), None) };
+                Got::Devices(list, own)
+            }
             Read::Permissions => Got::Permissions(client.permissions()),
             Read::Signin => Got::Signin(client.signin()),
         };
@@ -537,9 +540,9 @@ fn take_one(s: &mut Prefs, done: Done) {
                     s.preferences = Some(r);
                     d
                 }
-                Got::Devices(r) => {
+                Got::Devices(r, own) => {
                     let d = denied(&r);
-                    s.dev.list = Some(r);
+                    (s.dev.list, s.dev.own) = (Some(r), own);
                     d
                 }
                 Got::Permissions(r) => {

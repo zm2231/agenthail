@@ -250,6 +250,14 @@ fn exchanges(g: &Gone, k: &Kit) -> El {
     crate::shell::beside::scrolls("gone-exchanges", col().w_full().grow(1.0).min_h(0.0).items_center().scroll(ScrollSpec { stick_bottom: true }), 0.0).child(list)
 }
 
+pub fn list(s: &App, id: &str) -> Option<String> {
+    let Look::Found(g) = &s.missing.get(id)?.look else { return None };
+    if !g.exchanges.is_empty() {
+        return Some("gone-exchanges".into());
+    }
+    s.panes.get(id).is_some_and(|p| !p.blocks.is_empty()).then(|| format!("transcript-{id}"))
+}
+
 pub fn screen(s: &App, id: &str, k: &Kit) -> El {
     let Some(m) = s.missing.get(id) else { return transcript::loading("Loading chats…".into(), k) };
     match &m.look {

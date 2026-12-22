@@ -408,6 +408,8 @@ impl Surface for Fake {
         self.0.borrow_mut().loaded.push(url.to_string());
         Ok(())
     }
+
+    fn run(&self, _: &str) {}
 }
 
 fn faked() -> (Web, std::rc::Rc<std::cell::RefCell<Store>>) {
@@ -655,6 +657,14 @@ fn reload_after_a_stuck_renewal_opens_the_page_cleanly_without_its_queued_links(
 
 struct Quick;
 
+thread_local! {
+    static RAN: std::cell::RefCell<Vec<String>> = std::cell::RefCell::default();
+}
+
+pub(crate) fn ran() -> Vec<String> {
+    RAN.take()
+}
+
 impl Surface for Quick {
     fn hand(&self, _: &WebSession, _: &str, done: Box<dyn Fn()>) -> Result<(), String> {
         done();
@@ -663,6 +673,10 @@ impl Surface for Quick {
 
     fn load(&self, _: &str) -> Result<(), String> {
         Ok(())
+    }
+
+    fn run(&self, script: &str) {
+        RAN.with_borrow_mut(|ran| ran.push(script.rsplit("})").next().unwrap_or_default().to_string()));
     }
 }
 

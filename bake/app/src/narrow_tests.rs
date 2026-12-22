@@ -938,13 +938,13 @@ fn the_strip_beside_the_clock_names_the_list_each_page_shows() {
     use agenthail_ui::nav::ProjectView;
     for route in [Route::Home, Route::project("p1"), project(ProjectView::Work), project(ProjectView::Decisions), Route::Work { key: zk("p1", "W1") }, Route::session("a"), Route::Sessions { filter: Default::default(), project: None }, Route::Apps, Route::NewSession { project: None }] {
         go(&mut rt, route.clone());
-        let list = crate::shell::beside::page(&rt.state).unwrap_or_else(|| panic!("{route:?} names a list"));
+        let Some(crate::shell::beside::Under::List(list)) = crate::shell::beside::page(&rt.state) else { panic!("{route:?} names a list") };
         assert!(rt.scroll_offset_f64(&list).is_some(), "{route:?}: {list} is not a list on the page");
     }
     go(&mut rt, Route::session("a"));
     rt.update(|s, _| s.ov.inspector.set_open(true));
     settle(&mut rt);
-    let list = crate::shell::beside::panel(&rt.state).unwrap();
+    let Some(crate::shell::beside::Under::List(list)) = crate::shell::beside::panel(&rt.state) else { panic!("the panel names a list") };
     assert!(rt.scroll_offset_f64(&list).is_some(), "{list} is not a list in the panel");
 }
 

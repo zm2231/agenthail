@@ -299,7 +299,7 @@ pub const DIFF_SCROLL: &str = "diff/scroll";
 
 fn diff_beside_clock() -> Option<El> {
     let clock = form::beside_clock();
-    (clock > 0.0).then(|| beside::strip("changes-beside-clock", clock, |_: &App| Some(DIFF_SCROLL.into())).pin(None, Some(0.0), Some(-clock), Some(0.0)))
+    (clock > 0.0).then(|| beside::strip("changes-beside-clock", clock, |_: &App| beside::Under::list(DIFF_SCROLL)).pin(None, Some(0.0), Some(-clock), Some(0.0)))
 }
 
 fn file_row(s: &App, f: usize, collapsed: bool, k: &Kit) -> El {

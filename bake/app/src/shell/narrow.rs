@@ -158,7 +158,7 @@ fn sheet(s: &App, detail: Detail, shape: Shape, still: bool, k: &Kit) -> Vec<El>
     let head = row().key("panel-head").w_full().h(TARGET + space::S8).pl(space::S8).items_center().child(row().grow(1.0).min_w(0.0).child(detail.head.w_full())).child(close());
     let pane = col().key("panel-sheet").role("region").label("Panel").fill(theme::raised()).on_hover(|_: &mut App| {});
     let body = col().w_full().grow(1.0).min_h(0.0).child(detail.body.w_full().h_full());
-    let strip = beside::edge("panel-beside-clock", clock_in(shape), beside::panel);
+    let strip = beside::edge("panel-beside-clock", clock_by(shape, beside::panel(s)), beside::panel);
     let shade = shade("panel-shade", still, |s| s.ov.inspector.set_open(false));
     let (pulled, pane, (dx, dy)) = if shape.form == Form::Compact {
         let h = sheet_height(shape);
@@ -210,7 +210,7 @@ fn frame_in(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, shape: S
         .child(bar)
         .children(crate::ui::connect::bar(s, main_kit).map(|b| row().key("page-link").w_full().px(space::S16).py(space::S4).child(b)))
         .child(col().key("page-body").w_full().grow(1.0).min_h(0.0).child(body))
-        .children(beside::edge("page-beside-clock", clock_in(shape), beside::page));
+        .children(beside::edge("page-beside-clock", clock_by(shape, beside::page(s)), beside::page));
     let front = el().key(format!("page-{}", depth(s))).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(theme::ground()).transition(Transition::none());
     if swipe::peeking(s) {
         return front.instant_entrances().child(main);
@@ -264,6 +264,10 @@ pub fn wide(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, mut page: Page, main
 
 fn clock_in(shape: Shape) -> f32 {
     if form::beside_clock() > 0.0 { 0.0 } else { form::clock_column().min(shape.safe[1]) }
+}
+
+fn clock_by(shape: Shape, under: Option<beside::Under>) -> f32 {
+    if matches!(under, Some(beside::Under::Web(_))) { form::clock_column().min(shape.safe[1]) } else { clock_in(shape) }
 }
 
 pub fn foot_of(e: El) -> El {

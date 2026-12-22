@@ -171,6 +171,15 @@ impl Views {
         (page.loaded.is_some() && page.state == State::Ready).then_some(&page.slot)
     }
 
+    pub fn slide(&self, key: &Key, by: crate::shell::beside::Slide) {
+        #[cfg(target_vendor = "apple")]
+        if let Some(view) = self.pages.get(key).and_then(|p| p.view.as_ref()) {
+            let _ = view.evaluate_script(&by.script());
+        }
+        #[cfg(not(target_vendor = "apple"))]
+        let _ = (key, by);
+    }
+
     pub fn state(&self, key: &Key) -> State {
         let Some(page) = self.pages.get(key) else { return State::Loading };
         #[cfg(target_vendor = "apple")]

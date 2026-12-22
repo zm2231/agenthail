@@ -281,14 +281,15 @@ impl Client {
         reply(value["devices"].clone()).map(paired).map_err(|f| Failure { uncertain: false, ..f })
     }
 
-    pub fn devices_from_one(&self) -> Result<Vec<Device>, Failure> {
-        let mut devices = self.devices()?;
-        if let Ok(own) = self.get_reply("/api/v1/device") {
-            for d in &mut devices {
-                d.this = own["device"]["id"] == d.id.as_str();
+    pub fn devices_from_one(&self) -> (Result<Vec<Device>, Failure>, Option<Device>) {
+        let own = self.get_reply("/api/v1/device").ok().and_then(|own| serde_json::from_value::<Device>(own["device"].clone()).ok()).map(|d| Device { this: true, ..d });
+        let mut devices = self.devices();
+        if let (Ok(devices), Some(own)) = (&mut devices, &own) {
+            for d in devices {
+                d.this = own.id == d.id;
             }
         }
-        Ok(devices)
+        (devices, own)
     }
 
     pub fn start_pairing(&self) -> Result<Pairing, Failure> {

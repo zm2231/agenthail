@@ -47,7 +47,7 @@ fn reload(k: &Kit) -> El {
 }
 
 fn page_tools(s: &App, id: &str, k: &Kit) -> El {
-    if agenthail_ui::form::one_page() {
+    if agenthail_ui::form::touch() {
         return reload(k);
     }
     let fill = !s.ov.sidebar.is_open();
@@ -149,8 +149,8 @@ pub fn page(s: &App, cx: &mut Cx<App>, id: &str, main_kit: &Kit) -> El {
         .min_w(0.0)
         .children((!one_page).then(up).into_iter().flatten())
         .children(entry.as_ref().map(|e| app_icon(entry_icon(e), 18.0, &k)))
-        .child(text(label).font(k.text(BODY_STRONG)).color(theme::ink()).truncate().max_w(380.0).shrink().min_w(0.0))
-        .children((!one_page).then(|| text(host).font(k.text(META)).color(theme::ink3())));
+        .child(text(label).key("ext-page-name").font(k.text(BODY_STRONG)).color(theme::ink()).truncate().max_w(380.0).shrink().min_w(0.0))
+        .children((!one_page).then(|| text(host).key("ext-page-host").font(k.text(META)).color(theme::ink3()).truncate().shrink_by(20.0).min_w(0.0)));
     let mut note = None;
     let mut trailing = row().gap(theme::space::S8).items_center();
     if entry.as_ref().is_some_and(|e| e.url.is_some()) {

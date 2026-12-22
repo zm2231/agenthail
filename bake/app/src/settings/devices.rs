@@ -36,6 +36,7 @@ pub enum Got {
 #[derive(Default)]
 pub struct Devices {
     pub list: Option<Result<Vec<Device>, Failure>>,
+    pub own: Option<Device>,
     pairing: Option<(Pairing, Option<Pixels>)>,
     expires: Option<Instant>,
     starting: bool,
@@ -489,6 +490,11 @@ fn devices(s: &Prefs, k: &Kit) -> El {
     section("Paired devices", rows, None, k)
 }
 
+fn own(s: &Prefs, k: &Kit) -> Option<El> {
+    let d = s.dev.own.as_ref()?;
+    Some(section("Paired devices", vec![line(d.title(), Some(d.detail(OffsetDateTime::now_utc())), el(), k).key("settings-own-device")], None, k))
+}
+
 fn confirm(s: &Prefs, layer: &mut Vec<El>, k: &Kit) {
     let Some(d) = &s.dev.revoking else { return };
     let close = |s: &mut Prefs| s.dev.revoking = None;
@@ -555,7 +561,7 @@ fn hosts(s: &Prefs, k: &Kit) -> Option<El> {
 pub fn page(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {
     let mut out = parts::page();
     if super::view_only(s) {
-        return out.child(parts::elsewhere("Phone access, pairing codes and paired devices are", k)).children(hosts(s, k));
+        return out.child(parts::elsewhere("Phone access, pairing codes and paired devices are", k)).children(own(s, k)).children(hosts(s, k));
     }
     if let Some(f) = s.notes.get(&Section::Devices) {
         out = out.child(parts::failure(s, f, k));

@@ -235,7 +235,7 @@ pub fn side_width() -> f32 {
 }
 
 fn page_strip() -> Option<El> {
-    beside::edge("settings-beside-clock", form::clock_column(), |_: &Prefs| Some("settings-scroll".into()))
+    beside::edge("settings-beside-clock", form::clock_column(), |_: &Prefs| beside::Under::list("settings-scroll"))
 }
 
 fn front(main: El) -> El {
@@ -267,7 +267,7 @@ fn both_halves(s: &Prefs, page: El, shape: Shape, fold: Fold, k: &Kit) -> El {
     let below = shape.size.1 - fold.to - shape.keyboard;
     let main = front(main.pt(top).pl(left).pr(right)).w_full().h(above).shrink_by(0.0);
     let crease = el().w_full().h(fold.to - above).shrink_by(0.0);
-    let side = side.w_full().pl(left).pr(right).child(list(s, false, if shape.keyboard > 0.0 { 0.0 } else { bottom }, k)).children(beside::edge("settings-tabs-beside-clock", form::clock_column(), |_: &Prefs| Some(TAB_LIST.into())));
+    let side = side.w_full().pl(left).pr(right).child(list(s, false, if shape.keyboard > 0.0 { 0.0 } else { bottom }, k)).children(beside::edge("settings-tabs-beside-clock", form::clock_column(), |_: &Prefs| beside::Under::list(TAB_LIST)));
     let side = if below < LIST_LEAST { side.h(shape.size.1 - fold.to).shrink_by(0.0).inert().a11y_hidden() } else { side.h(1.0).grow(1.0).pb(shape.keyboard) };
     root.child(main).child(crease).child(side)
 }

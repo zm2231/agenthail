@@ -482,6 +482,8 @@ fn a_phone_that_may_only_look_offers_what_it_can_change_and_says_where_the_rest_
             assert!(!words.contains("sign-in doesn't include") && !words.contains("scope") && !words.contains("refused"), "page {i} says {words:?}");
         }
     }
+    show(&mut rt, 3);
+    assert!(shown(&rt, "settings-own-device") && says(&rt, "This phone") && !says(&rt, "Revoke"), "this phone's own row, with nothing it may not do");
     show(&mut rt, 2);
     assert!(says(&rt, "Text size") && !shown(&rt, "appearance-accents") && !shown(&rt, "appearance-scope"));
     assert!(!shown(&rt, "appearance-clear-text.scale"), "a value this phone's key can't clear isn't offered for clearing");
@@ -650,7 +652,7 @@ fn a_finger_beside_the_clock_scrolls_settings_on_an_open_or_bent_phone() {
             let r = rt.presented(strip).unwrap_or_else(|| panic!("{strip} {across:?}")).0;
             assert!(r[0] + r[2] == SIDEWAYS.0 && r[2] == 84.0, "{strip} {across:?}: {r:?}");
             let before = rt.scroll_offset_f64(list).unwrap().1;
-            let (from, to) = (r[1] + r[3] * 0.8, r[1] + r[3] * 0.3);
+            let (from, to) = (r[1] + r[3] * 0.8, r[1] + r[3] * 0.8 - 60.0);
             at += 10.0;
             rt.touch(7, rune::TouchPhase::Started, x, from, at);
             for i in 1..=10 {
@@ -661,7 +663,7 @@ fn a_finger_beside_the_clock_scrolls_settings_on_an_open_or_bent_phone() {
             assert!((held - (from - to) as f64).abs() < 12.0, "{list} {across:?} follows the finger: {held}");
             rt.touch(7, rune::TouchPhase::Ended, x, to, at + 0.31);
             settle(rt);
-            assert!(rt.scroll_offset_f64(list).unwrap().1 - before >= held - 0.5, "{list} {across:?} coasts on");
+            assert!(rt.scroll_offset_f64(list).unwrap().1 - before > held + 5.0, "{list} {across:?} coasts on");
             let tab = rt.state.tab;
             rt.touch(8, rune::TouchPhase::Started, x, to, at + 5.0);
             rt.touch(8, rune::TouchPhase::Ended, x, to, at + 5.05);

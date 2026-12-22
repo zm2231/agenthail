@@ -42,6 +42,7 @@ impl Cookie {
 trait Surface {
     fn hand(&self, cookie: &WebSession, page: &str, done: Box<dyn Fn()>) -> Result<(), String>;
     fn load(&self, url: &str) -> Result<(), String>;
+    fn run(&self, script: &str);
 }
 
 type Make = Box<dyn Fn(&NativeView, &str, Sender<Load>, Sender<String>) -> Result<Option<Box<dyn Surface>>, String>>;
@@ -289,6 +290,12 @@ impl Web {
         self.pages.get(url).and_then(|p| p.slot.as_ref())
     }
 
+    pub fn slide(&self, by: crate::shell::beside::Slide) {
+        if let Some(view) = self.page().filter(|p| p.ready).and_then(|p| p.view.as_ref()) {
+            view.run(&by.script());
+        }
+    }
+
     pub fn slow(&self) -> bool {
         !self.failed() && self.page().is_some_and(Page::slow)
     }
@@ -515,6 +522,10 @@ impl Surface for wry::WebView {
 
     fn load(&self, url: &str) -> Result<(), String> {
         self.load_url(url).map_err(|e| format!("Couldn't open {url}: {e}"))
+    }
+
+    fn run(&self, script: &str) {
+        let _ = self.evaluate_script(script);
     }
 }
 

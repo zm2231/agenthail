@@ -352,7 +352,7 @@ fn kept_for(s: &App) -> Option<Duration> {
 }
 
 pub fn says_it(s: &App, notice: &str) -> bool {
-    notice.starts_with(crate::OVERVIEW_FAILED) && s.link.problem.is_some() && !catalog_shown(s)
+    notice.starts_with(crate::OVERVIEW_FAILED) && s.link.problem.as_ref().is_some_and(Problem::unreached) && !catalog_shown(s)
 }
 
 pub fn screen(s: &App, cx: &mut Cx<App>, chrome: &KitTheme) -> Option<El> {
@@ -449,6 +449,12 @@ mod tests {
         super::down(&mut s, feed::connect::Problem::NotRunning("http://127.0.0.1:7412".into()));
         assert!(super::says_it(&s, &failed), "the page already says it");
         assert!(!super::says_it(&s, "Agenthail couldn't restart: no daemon"), "any other notice stays");
+        use feed::connect::Problem;
+        for (problem, said) in [(Problem::Away("studio".into()), true), (Problem::Failed("timed out".into()), true), (Problem::NoToken, true), (Problem::Refused, false), (Problem::Incompatible(1), false), (Problem::Slow, false)] {
+            s.link.problem = Some(problem.clone());
+            assert_eq!(super::says_it(&s, &failed), said, "{problem:?}");
+        }
+        s.link.problem = Some(Problem::NotRunning("http://127.0.0.1:7412".into()));
         s.snapshots = 3;
         assert!(!super::says_it(&s, &failed), "a page with chats on it still says the refresh failed");
         (s.snapshots, s.link.problem) = (0, None);

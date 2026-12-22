@@ -52,6 +52,8 @@ mod decisions_page;
 mod written_catchup;
 #[path = "nav_tests.rs"]
 mod nav;
+#[path = "beside_tests.rs"]
+mod beside;
 #[path = "narrow_tests.rs"]
 mod narrow;
 #[path = "settings_touch_tests.rs"]

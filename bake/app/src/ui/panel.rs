@@ -14,7 +14,7 @@ use crate::App;
 pub const OVERVIEW: &str = "overview";
 pub const CHANGES: &str = "changes";
 pub const ADD: &str = "panel-add";
-const EXTENSION: &str = "ext:";
+pub const EXTENSION: &str = "ext:";
 
 pub struct Entry {
     pub id: String,
