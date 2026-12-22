@@ -84,6 +84,11 @@ pub(crate) fn composer(s: &App, placeholder: &str, lead: &str, quiet: bool, k: &
         (true, attention) => (Some(crate::ui::session::stuck(s, lead, attention.unwrap_or_else(|| text("")), k).px(0.0).pb(0.0)), None),
         (false, attention) => (None, attention.map(|a| a.truncate().shrink().min_w(0.0))),
     };
+    let input = if agenthail_ui::form::touch() {
+        col().grow(1.0).w(1.0).min_w(0.0).py((agenthail_ui::form::TARGET - k.text(BODY.lh(21.0)).line_px()) / 2.0).child(input)
+    } else {
+        input.grow(1.0).min_w(0.0)
+    };
     let send = crate::ui::send_bar::send(s, lead, k);
     let input = row()
         .key("composer-row")
@@ -91,7 +96,7 @@ pub(crate) fn composer(s: &App, placeholder: &str, lead: &str, quiet: bool, k: &
         .gap(6.0)
         .items_end()
         .children(crate::ui::attach::button(s, lead, k))
-        .child(input.grow(1.0).min_w(0.0))
+        .child(input)
         .children(crate::ui::send_bar::stop(s, lead, k))
         .children(lead_session.and_then(|x| crate::ui::send_bar::steer(s, x, k)))
         .child(send);

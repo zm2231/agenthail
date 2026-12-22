@@ -40,7 +40,7 @@ pub(crate) fn working(s: &App, p: &Project) -> usize {
 fn clause(label: String, color: rune::Color, target: Option<&'static str>, k: &Kit) -> El {
     let t = parts::words(label, META, color, k);
     match target {
-        Some(to) => row().radius(radius::PILL).hover(theme::hover()).on_press(move |_: &mut App, tx: &mut Tx| tx.scroll_into_view(to.to_string())).child(t),
+        Some(to) => row().min_h(agenthail_ui::form::target(0.0)).items_center().radius(radius::PILL).hover(theme::hover()).on_press(move |_: &mut App, tx: &mut Tx| tx.scroll_into_view(to.to_string())).child(t),
         None => t,
     }
 }

@@ -85,6 +85,7 @@ fn crew_name(name: String, session: Option<String>, comma: bool, k: &Kit) -> El 
     let Some(id) = session else { return shown };
     shown
         .key(format!("lead-line-{id}"))
+        .min_h(agenthail_ui::form::target(0.0))
         .radius(radius::CONTROL)
         .role("link")
         .label(format!("Open {name}"))

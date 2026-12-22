@@ -146,6 +146,7 @@ fn digest_row(s: &App, l: &Line, k: &Kit) -> El {
         row()
             .key(key)
             .w_full()
+            .min_h(agenthail_ui::form::target(0.0))
             .py(space::S8)
             .gap(space::S8)
             .px(space::S8)
