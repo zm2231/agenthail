@@ -214,6 +214,20 @@ fn a_name_looked_up_earlier_never_replaces_a_later_one() {
 }
 
 #[test]
+fn a_late_failure_from_before_a_found_name_schedules_no_second_lookup() {
+    let (earlier, later) = (Instant::now(), Instant::now() + std::time::Duration::from_millis(1));
+    for late in [Answer::Failed, Answer::Gone] {
+        let mut ov = Overview::default();
+        ov.refresh(fetched("2026-11-24T12:00:00Z", vec![session("a", "p", "2026-11-24T11:59:00Z", "idle")], vec![]));
+        ov.world(&[]).name_of("helper-1");
+        assert!(ov.take_names(found(later, "helper-1", "fresh")));
+        ov.take_names(Named { id: "helper-1".into(), answer: late, at: earlier });
+        assert_eq!(ov.world(&[]).name_of("helper-1"), "@fresh");
+        assert!(ov.wanted().settled("helper-1"));
+    }
+}
+
+#[test]
 fn a_name_is_asked_for_once_it_is_shown_and_only_once() {
     let mut ov = Overview::default();
     let mut row = work("w1", "open");

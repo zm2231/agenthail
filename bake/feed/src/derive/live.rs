@@ -876,8 +876,11 @@ impl Overview {
 
     pub fn take_names(&mut self, named: Named) -> bool {
         let Named { id, answer, at } = named;
+        if self.actor_at.get(&id).is_some_and(|last| *last > at) {
+            return false;
+        }
         self.wanted.answered(&id, &answer, Instant::now());
-        if matches!(answer, Answer::Failed) || self.actor_at.get(&id).is_some_and(|last| *last > at) {
+        if matches!(answer, Answer::Failed) {
             return false;
         }
         self.actor_at.insert(id.clone(), at);

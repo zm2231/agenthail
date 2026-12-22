@@ -45,16 +45,21 @@ impl Wanted {
     }
 
     pub(crate) fn answered(&self, id: &str, answer: &Answer, now: Instant) {
-        let wait = match answer {
-            Answer::Found(_) => return,
-            Answer::Gone => GONE_AGAIN,
-            Answer::Failed => RETRY,
+        let again = match answer {
+            Answer::Found(_) => None,
+            Answer::Gone => Some(now + GONE_AGAIN),
+            Answer::Failed => Some(now + RETRY),
         };
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).asked.insert(id.to_string(), Some(now + wait));
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).asked.insert(id.to_string(), again);
     }
 
     pub fn take(&self) -> Vec<String> {
         std::mem::take(&mut self.0.lock().unwrap_or_else(|e| e.into_inner()).fresh)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn settled(&self, id: &str) -> bool {
+        self.0.lock().unwrap().asked.get(id).is_some_and(Option::is_none)
     }
 
     pub(crate) fn forget(&self) {
@@ -127,6 +132,8 @@ mod tests {
         assert!(wanted.take().is_empty(), "time alone asks for nothing; a name no longer drawn rests");
         assert_eq!(show(done + RETRY), ["failed"]);
         assert_eq!(show(done + GONE_AGAIN), ["gone"]);
+        wanted.answered("gone", &Answer::Found(Actor::default()), done);
+        assert!(show(done + GONE_AGAIN + GONE_AGAIN).iter().all(|id| id != "gone"), "a name found later is settled");
         wanted.forget();
         assert_eq!(show(done).len(), 3, "after a reset, whatever is drawn is asked for again");
     }
