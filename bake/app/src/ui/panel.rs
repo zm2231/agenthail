@@ -49,6 +49,18 @@ pub struct Pins {
     pub chats: super::panel_views::Memory,
     pub adding: bool,
     revealed: String,
+    width: f32,
+}
+
+const ROOMY: f32 = 460.0;
+
+fn pinned(id: &str) -> Option<&'static rune::Icon> {
+    match id {
+        OVERVIEW => Some(&icons::ACTIVITY),
+        super::panel_decisions::DECISIONS => Some(&icons::INBOX),
+        CHANGES => Some(&icons::FILE_TEXT),
+        _ => None,
+    }
 }
 
 fn kind(id: &str) -> Option<&'static Kind> {
@@ -196,7 +208,9 @@ pub fn panel(s: &App, x: &Session, k: &Kit) -> El {
     use super::chat_look as look;
     let chosen = selected(s, x);
     let session = x.id.clone();
-    let tabs = row().gap(space::S2).items_center().px(space::S12).children(entries(s, x).into_iter().map(|entry| {
+    let roomy = s.panel.width >= ROOMY;
+    let (fixed, moving): (Vec<Entry>, Vec<Entry>) = entries(s, x).into_iter().partition(|e| pinned(&e.id).is_some());
+    let tab_el = |entry: Entry| {
         let on = entry.id == chosen;
         let fresh = !on && super::panel_views::unseen(s, x, &entry.id);
         let (pick, shut, session) = (entry.id.clone(), entry.id.clone(), session.clone());
@@ -205,14 +219,21 @@ pub fn panel(s: &App, x: &Session, k: &Kit) -> El {
             .gap(space::S4)
             .items_center()
             .px(space::S8)
-            .py(space::S4)
+            .h(k.text_size(24.0))
             .radius(radius::CONTROL)
             .motion(SPRING)
             .role("tab")
             .label(if fresh { format!("{}, new", entry.title) } else { entry.title.clone() })
             .on_press(move |s: &mut App| select(s, &pick))
-            .children(fresh.then(|| el().key(format!("panel-tab-new-{}", entry.id)).size(6.0, 6.0).radius(3.0).fill(agenthail_ui::theme::you())))
-            .child(text(entry.title).font(k.text(agenthail_ui::theme::META)).color(if on { agenthail_ui::theme::ink() } else { agenthail_ui::theme::ink2() }).truncate().max_w(140.0));
+            .children(fresh.then(|| el().key(format!("panel-tab-new-{}", entry.id)).size(6.0, 6.0).radius(3.0).fill(agenthail_ui::theme::you())));
+        let ink = if on { agenthail_ui::theme::ink() } else { agenthail_ui::theme::ink2() };
+        tab = match pinned(&entry.id).filter(|_| !roomy) {
+            Some(glyph) => {
+                let count = entry.title.split_once(" · ").map(|(_, n)| n.to_string());
+                tab.help(entry.title.clone()).child(icon(glyph, k.text_size(14.0)).color(ink)).children(count.map(|n| text(n).font(k.text(agenthail_ui::theme::META)).color(ink)))
+            }
+            None => tab.child(text(entry.title).font(k.text(agenthail_ui::theme::META)).color(ink).truncate().max_w(if roomy { 140.0 } else { 92.0 })),
+        };
         if entry.closes {
             tab = tab.child(
                 row()
@@ -230,7 +251,9 @@ pub fn panel(s: &App, x: &Session, k: &Kit) -> El {
             );
         }
         if on { tab.fill(agenthail_ui::theme::selected()) } else { tab.hover(agenthail_ui::theme::hover()) }
-    }));
+    };
+    let fixed = row().key("panel-tabs-fixed").gap(space::S2).items_center().pl(space::S12).children(fixed.into_iter().map(tab_el));
+    let tabs = row().gap(space::S2).items_center().px(space::S4).children(moving.into_iter().map(tab_el));
     let add = rune_kit::IconButton::new(&rune_theme_opencode::icons::PLUS)
         .label("Add a tab")
         .help("Add an app or a closed view as a tab")
@@ -239,8 +262,21 @@ pub fn panel(s: &App, x: &Session, k: &Kit) -> El {
         .on_press(|s: &mut App| s.panel.adding = !s.panel.adding)
         .build(k)
         .key(format!("{ADD}-trigger"));
-    let strip = col().key("panel-tabs-scroll").grow(1.0).w(1.0).min_w(0.0).scroll_x().scroll_edge_fade(16.0).child(tabs);
-    let bar = row().key("panel-tabs").w_full().items_center().pt(space::S8).pb(space::S8).pr(space::S8).child(strip).child(add);
+    let strip = col().key("panel-tabs-scroll").grow(1.0).w(1.0).min_w(0.0).scroll_x().scroll_fade(rune::ScrollFade::strength(28.0).full_at(4.0)).child(tabs);
+    let rule = el().w(1.0).h(k.text_size(16.0)).fill(agenthail_ui::theme::line());
+    let bar = row()
+        .key("panel-tabs")
+        .w_full()
+        .gap(space::S4)
+        .items_center()
+        .pt(space::S8)
+        .pb(space::S8)
+        .pr(space::S8)
+        .on_layout(|s: &mut App, r: [f32; 4]| s.panel.width = r[2])
+        .child(fixed)
+        .child(rule)
+        .child(strip)
+        .child(add);
     let body = kind(&chosen).map(|kind| (kind.body)(s, x, &chosen, k)).unwrap_or_else(|| super::rail::rail(s, x, k));
     col().key("panel").w_full().h_full().fill(look::side()).child(bar).child(col().key(format!("panel-body-{chosen}")).w_full().grow(1.0).min_h(0.0).child(body))
 }
