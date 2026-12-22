@@ -90,9 +90,9 @@ fn a_project_with_no_ledger_has_no_work_and_any_other_refusal_is_still_unavailab
     let missing = r#"{"error":{"code":"project_not_found","message":"No project implicit:/w in this Agenthail; see agenthail projects."}}"#;
     let first = r#"{"work":[{"id":"W1","text":"W1","state":"open","timeline":[{"at":"2099-01-01T00:00:00Z","actor":"","kind":"created"}]}],"nextCursor":"c2"}"#;
     let (client, seen) = crate::mock::daemon(crate::mock::replies(&[(404, missing), (404, r#"{"error":{"code":"unknown_route"}}"#), (500, r#"{"error":{"code":"projects_unavailable","message":"disk"}}"#), (200, first), (404, missing)]));
-    let known = super::live::Known::default();
+    let mut known = super::live::Known::default();
     let mut ov = Overview::default();
-    let read = super::live::ledger(&client, "implicit:/w", &known);
+    let read = super::live::ledger(&client, "implicit:/w", &mut known);
     assert_eq!(seen.recv().unwrap().0, "/api/v1/ledger?projectKey=implicit%3A%2Fw&view=work&limit=100");
     assert_eq!(read.as_ref().err().map(String::as_str), Some(super::live::NO_LEDGER));
     assert!(ov.wants("implicit:/w"));
@@ -102,7 +102,7 @@ fn a_project_with_no_ledger_has_no_work_and_any_other_refusal_is_still_unavailab
     assert_eq!(w.rows.get("implicit:/w"), None, "no note, just an empty board");
     assert!(board_ids(&w, "implicit:/w").is_empty());
     for other in ["older", "disk", "No project implicit:/w"] {
-        let read = super::live::ledger(&client, "p", &known);
+        let read = super::live::ledger(&client, "p", &mut known);
         assert!(read.as_ref().err().is_some_and(|e| e.contains(other)), "{:?}", read.as_ref().err());
         assert!(ov.wants("p"));
         ov.take_ledger("p", Instant::now(), read);
@@ -989,7 +989,7 @@ fn a_read_that_finds_nothing_new_within_the_minute_asks_for_no_rebuild() {
 fn read_overview(snapshot: Value, usage: Value, hosts: Value, activity: Value) -> anyhow::Result<Fetched> {
     let bodies = [snapshot, usage, hosts, activity].map(|v| v.to_string());
     let (client, _seen) = crate::mock::daemon(crate::mock::replies(&bodies.iter().map(|b| (200, b.as_str())).collect::<Vec<_>>()));
-    super::live::fetch(&client, &super::live::Known::default(), None)
+    super::live::fetch(&client, &mut super::live::Known::default(), None)
 }
 
 #[test]
@@ -1027,7 +1027,7 @@ fn every_list_the_overview_reads_may_arrive_as_null() {
 fn ledger_rows_with_a_null_timeline_read_as_empty() {
     let reply = json!({"work": [{"id": "w", "state": "open", "assignee": null, "timeline": null}], "phaseLabels": null, "nextCursor": null}).to_string();
     let (client, _seen) = crate::mock::daemon(crate::mock::replies(&[(200, &reply)]));
-    let ledger = super::live::ledger(&client, "p", &super::live::Known::default()).unwrap();
+    let ledger = super::live::ledger(&client, "p", &mut super::live::Known::default()).unwrap();
     assert_eq!((ledger.rows[0].id.as_str(), ledger.rows[0].timeline.len(), ledger.rows[0].assignee.clone()), ("w", 0, None));
 }
 

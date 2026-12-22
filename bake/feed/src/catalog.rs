@@ -930,32 +930,6 @@ impl Client {
         }
     }
 
-    pub(crate) fn ledger_rows(&self, project: &str) -> Result<Option<(Vec<Value>, crate::derive::phase::Steps)>> {
-        let mut rows = Vec::new();
-        let mut steps = crate::derive::phase::Steps::default();
-        let mut cursor: Option<String> = None;
-        for _ in 0..20 {
-            let mut path = format!("/api/v1/ledger?projectKey={}&view=work&limit=100", enc(project));
-            if let Some(c) = &cursor {
-                path.push_str(&format!("&cursor={}", enc(c)));
-            }
-            let value = match self.get_reply(&path) {
-                Ok(value) => value,
-                Err((code, body)) if cursor.is_none() && no_ledger(code, &body) => return Ok(None),
-                Err((code, body)) => return Err(anyhow!(crate::search::failure("project work", code, &body))),
-            };
-            if cursor.is_none() {
-                steps = crate::derive::phase::Steps::from_reply(&value);
-            }
-            rows.extend(value["work"].as_array().cloned().unwrap_or_default());
-            cursor = value["nextCursor"].as_str().filter(|c| !c.is_empty()).map(String::from);
-            if cursor.is_none() {
-                break;
-            }
-        }
-        Ok(Some((rows, steps)))
-    }
-
     pub(crate) fn event_stream(&self, after: u64, idle: Duration) -> Result<impl std::io::BufRead + use<>> {
         let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(5)).timeout_read(idle).build();
         let response = agent

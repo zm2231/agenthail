@@ -2,7 +2,7 @@ fn main() -> anyhow::Result<()> {
     let client = feed::host::Endpoint::local()?.client()?;
     let t = std::time::Instant::now();
     let mut overview = feed::derive::live::Overview::default();
-    overview.refresh(feed::derive::live::fetch(&client, &Default::default(), None)?);
+    overview.refresh(feed::derive::live::fetch(&client, &mut Default::default(), None)?);
     let fetched = t.elapsed();
     let due = overview.due_tails(&Default::default());
     let results: Vec<_> = std::thread::scope(|scope| {
