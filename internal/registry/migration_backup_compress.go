@@ -72,7 +72,10 @@ func (r *Registry) compressBackup(ctx context.Context, plain string) (bool, erro
 	if err := writeCompressedCopy(ctx, source, temporary); err != nil {
 		return false, err
 	}
-	tx, err := r.db.Begin()
+	// A connection of its own, so a stop ends the wait for another process's migration.
+	db := openSQLite(r.path + r.querySeparator() + "_txlock=immediate")
+	defer db.Close()
+	tx, err := (&writeDB{raw: db, bound: ctx}).Begin()
 	if err != nil {
 		return false, err
 	}

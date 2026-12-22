@@ -167,6 +167,32 @@ func TestACompressionStoppedOnceItsOutputIsWholeKeepsThePlainCopy(t *testing.T) 
 	}
 }
 
+func TestACompressionStoppedWhileAMigrationHoldsTheRegistryEndsAtOnce(t *testing.T) {
+	path, newer := registryNewerThanBuildWithBackup(t, false)
+	migrating, err := connect(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer migrating.Close()
+	tx, err := migrating.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	ctx, stop := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer stop()
+	began := time.Now()
+	if compressed, err := compressBackupsUntil(t, ctx, path); compressed != 0 || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("compressed=%d err=%v", compressed, err)
+	}
+	if took := time.Since(began); took > 10*time.Second {
+		t.Fatalf("the stop waited %s for the migration", took)
+	}
+	if got := schemaOf(migrationBackupPath(path, schemaBackupKey(newer))); got != schemaVersion {
+		t.Fatalf("the plain copy reads as schema %d", got)
+	}
+}
+
 func TestACopyAMigrationPrunesOrReplacesWhileItIsCompressedIsNotPublished(t *testing.T) {
 	for name, migrate := range map[string]func(t *testing.T, plain string){
 		"pruned": func(t *testing.T, plain string) {
