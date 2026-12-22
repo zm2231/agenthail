@@ -816,6 +816,45 @@ fn a_layout_that_cannot_be_written_retries_on_a_wait_not_in_a_loop() {
 }
 
 #[test]
+fn a_quiet_poll_does_not_encode_the_layout_and_a_typed_draft_is_still_saved() {
+    if !isolated("a_quiet_poll_does_not_encode_the_layout_and_a_typed_draft_is_still_saved") {
+        return;
+    }
+    let dir = Dir::new("layout-quiet");
+    let mut first = app(sessions(&["a"]), &dir);
+    first.ov.persist = true;
+    let mut rt = runtime(first, (1440.0, 900.0));
+    for _ in 0..30 {
+        rt.frame(DT);
+    }
+    let before = crate::over::layout::encodes();
+    for _ in 0..30 {
+        let clock = rt.state.clock + DT;
+        rt.update_if(|s, tx| crate::poll(s, clock, tx));
+    }
+    assert_eq!(crate::over::layout::encodes(), before, "polls with nothing new encode nothing");
+
+    rt.update(|s, _| s.drafts.set("x", "typed just now"));
+    let saved = std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join("Library/Application Support/Agenthail/layout.json");
+    let started = std::time::Instant::now();
+    while !std::fs::read_to_string(&saved).is_ok_and(|t| t.contains("typed just now")) {
+        assert!(started.elapsed() < WAIT, "the typed draft reaches the saved layout");
+        rt.frame(DT);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    for _ in 0..3 {
+        let clock = rt.state.clock + DT;
+        rt.update_if(|s, tx| crate::poll(s, clock, tx));
+    }
+    let settled = crate::over::layout::encodes();
+    for _ in 0..30 {
+        let clock = rt.state.clock + DT;
+        rt.update_if(|s, tx| crate::poll(s, clock, tx));
+    }
+    assert_eq!(crate::over::layout::encodes(), settled, "quiet again after the save");
+}
+
+#[test]
 fn a_copied_path_note_arms_its_own_expiry() {
     if !isolated("a_copied_path_note_arms_its_own_expiry") {
         return;

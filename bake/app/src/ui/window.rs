@@ -113,7 +113,11 @@ impl Opened {
             && !now.maximized
             && !now.full_screen
         {
-            self.frame = Some(placement_frame(now));
+            let frame = Some(placement_frame(now));
+            if self.frame != frame {
+                self.frame = frame;
+                crate::over::layout::touched();
+            }
         }
     }
 }

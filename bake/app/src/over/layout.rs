@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -12,6 +13,20 @@ static LAST: Mutex<String> = Mutex::new(String::new());
 static FAILED: Mutex<Option<String>> = Mutex::new(None);
 static FAILED_AT: Mutex<Option<Instant>> = Mutex::new(None);
 const WRITE_RETRY: Duration = Duration::from_secs(2);
+static MOVED: AtomicU64 = AtomicU64::new(0);
+static SEEN: AtomicU64 = AtomicU64::new(0);
+#[cfg(test)]
+static ENCODES: AtomicU64 = AtomicU64::new(0);
+
+/// Called from every view run and any change made outside one, so a poll knows saved state may have moved.
+pub fn touched() {
+    MOVED.fetch_add(1, Ordering::Relaxed);
+}
+
+#[cfg(test)]
+pub fn encodes() -> u64 {
+    ENCODES.load(Ordering::Relaxed)
+}
 
 pub fn failure() -> Option<String> {
     FAILED.lock().expect("layout lock").clone()
@@ -52,6 +67,8 @@ fn pasted(s: &App, drafts: &feed::composer::Drafts) -> Value {
 }
 
 pub(crate) fn encode(s: &App) -> String {
+    #[cfg(test)]
+    ENCODES.fetch_add(1, Ordering::Relaxed);
     let drafts = drafts(s);
     json!({
         "transcriptFocus": crate::transcript::focused(),
@@ -235,6 +252,14 @@ pub fn save(s: &App) {
     if *last != now {
         let _ = writer().send((now.clone(), None));
         *last = now;
+    }
+}
+
+pub fn save_if_touched(s: &App, changed: bool) {
+    let moved = MOVED.load(Ordering::Relaxed);
+    let unseen = SEEN.swap(moved, Ordering::Relaxed) != moved;
+    if changed || unseen || FAILED_AT.lock().expect("layout lock").is_some() {
+        save(s);
     }
 }
 

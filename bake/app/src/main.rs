@@ -1646,7 +1646,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     if let Some(id) = s.composer_for.clone() {
         s.drafts.set(&id, &ui::paste::draft(s));
     }
-    over::layout::save(s);
+    over::layout::save_if_touched(s, changed);
     changed |= minute(s);
     if quiet::shown_minute(s).is_some_and(|m| m != s.ov.d.shown) {
         changed |= rebuild(s);

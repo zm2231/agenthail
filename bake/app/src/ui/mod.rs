@@ -61,6 +61,7 @@ use waiting::*;
 
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
+    crate::over::layout::touched();
     #[cfg(test)]
     agenthail_ui::rows::built::viewed();
     let in_session = s.selected().is_some() || matches!(s.route(), Some(agenthail_ui::nav::Route::NewSession { .. }));
@@ -68,6 +69,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
 }
 
 pub fn session_window(s: &App, cx: &mut Cx<App>) -> El {
+    crate::over::layout::touched();
     crate::look::frame(cx, true, true, |cx, themes| window(s, cx, &themes.chrome, true, false))
 }
 
