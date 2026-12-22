@@ -189,3 +189,29 @@ func TestANotificationStillGoingOutAtTheStopIsWaitedForWhileTheDaemonAnswers(t *
 	close(stall)
 	running.awaitStop(t)
 }
+
+func TestANotificationThatOutlastsItsGraceIsCutBeforeTheServersClose(t *testing.T) {
+	defer func(grace time.Duration) { deliveryGrace = grace }(deliveryGrace)
+	deliveryGrace = 200 * time.Millisecond
+	t.Setenv("HOME", t.TempDir())
+	d, _, _, _, _ := daemonFixture(t)
+	running := runStoppable(t, d)
+	var going context.Context
+	d.background.deliver(func(ctx context.Context) {
+		going = ctx
+		<-ctx.Done()
+	})
+	running.atClose = func() {
+		d.background.wait()
+		if going.Err() == nil {
+			t.Error("the servers closed with the notification still going out")
+		}
+		sent := make(chan error, 1)
+		d.background.deliver(func(ctx context.Context) { sent <- ctx.Err() })
+		if err := <-sent; err != nil {
+			t.Errorf("a notification accepted while the servers close began canceled: %v", err)
+		}
+	}
+	running.signal()
+	running.awaitStop(t)
+}

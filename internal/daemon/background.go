@@ -7,7 +7,7 @@ import (
 )
 
 // deliveryGrace is how long a stopping daemon lets a notification it has begun go out.
-const deliveryGrace = 5 * time.Second
+var deliveryGrace = 5 * time.Second
 
 // backgroundWork owns the goroutines that outlive the call that starts them:
 // announcements, withdrawals, queued commands and refreshes. Each one runs
@@ -57,6 +57,7 @@ func (b *backgroundWork) deliver(work func(ctx context.Context)) bool {
 	if b.stopped {
 		return false
 	}
+	ctx := b.delivery
 	b.running++
 	b.delivering++
 	go func() {
@@ -67,7 +68,7 @@ func (b *backgroundWork) deliver(work func(ctx context.Context)) bool {
 			b.delivering--
 			b.idle.Broadcast()
 		}()
-		work(b.delivery)
+		work(ctx)
 	}()
 	return true
 }
@@ -101,7 +102,8 @@ func (b *backgroundWork) begin() (context.Context, func(), bool) {
 	}, true
 }
 
-// awaitDeliveries returns once no delivery is going out, or after deliveryGrace.
+// awaitDeliveries returns once no delivery is going out, and cuts those still
+// going after deliveryGrace.
 func (b *backgroundWork) awaitDeliveries() {
 	deadline := time.Now().Add(deliveryGrace)
 	late := time.AfterFunc(deliveryGrace, func() {
@@ -114,6 +116,10 @@ func (b *backgroundWork) awaitDeliveries() {
 	defer b.mu.Unlock()
 	for b.delivering > 0 && time.Now().Before(deadline) {
 		b.idle.Wait()
+	}
+	if b.delivering > 0 {
+		b.cutDeliveries()
+		b.delivery, b.cutDeliveries = context.WithCancel(context.Background())
 	}
 }
 
@@ -143,8 +149,8 @@ func (b *backgroundWork) stop() {
 	b.mu.Lock()
 	b.stopped = true
 	b.cancel()
-	b.mu.Unlock()
 	cut := time.AfterFunc(deliveryGrace, b.cutDeliveries)
+	b.mu.Unlock()
 	defer cut.Stop()
 	b.wait()
 }
