@@ -50,6 +50,7 @@ pub struct Pins {
     pub adding: bool,
     revealed: String,
     width: f32,
+    measured_in: String,
     add: f32,
 }
 
@@ -77,7 +78,8 @@ fn fit(s: &App, fixed: &[Entry], moving: &[Entry], chosen: &str, k: &Kit) -> Fit
     let between = if moving.is_empty() { space::S4 } else { 3.0 * space::S4 + 1.0 };
     let add = if s.panel.add > 0.0 { s.panel.add } else { k.text_size(20.0) };
     let bar = space::S12 + gaps(fixed.len()) + between + space::S8 + add + 0.5;
-    let room = if s.panel.width > 0.0 { s.panel.width } else { s.ov.inspector.width() };
+    let here = s.panel.width > 0.0 && s.panel.measured_in == s.windows.current().to_string();
+    let room = if here { s.panel.width } else { s.ov.inspector.width() };
     let mut words = vec![true; fixed.len()];
     let used = |words: &[bool]| bar + fixed.iter().zip(words).map(|(e, w)| if *w { word(e) } else { glyph(e) }).sum::<f32>();
     let focus = moving.iter().find(|e| e.id == chosen).or(moving.first());
@@ -327,8 +329,10 @@ pub fn panel(s: &App, x: &Session, k: &Kit) -> El {
         .pb(space::S8)
         .pr(space::S8)
         .on_layout(|s: &mut App, r: [f32; 4]| {
-            if (s.panel.width - r[2]).abs() > 0.5 {
+            let window = s.windows.current().to_string();
+            if (s.panel.width - r[2]).abs() > 0.5 || s.panel.measured_in != window {
                 s.panel.width = r[2];
+                s.panel.measured_in = window;
             }
         })
         .child(fixed)
