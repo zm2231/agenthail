@@ -625,8 +625,9 @@ fn new_chat_on_a_phone_opens_with_the_keyboard_down_and_fields_as_wide_as_the_pa
         crate::ui::new_session::place_for_test(&rt.state).is_some_and(|(_, message, _)| !message.is_empty())
     };
     assert!(!focused(&mut rt), "nothing is typed until a field is tapped");
-    let [x, _, w, _] = rect(&rt, "new-session-alias");
+    let [x, _, w, h] = rect(&rt, "new-session-alias");
     assert_eq!((x, w), (16.0, PHONE.0 - 32.0));
+    assert!((form::TARGET..form::TARGET + 6.0).contains(&h), "{h}");
     assert_eq!(rt.elements().iter().filter(|e| !e.exiting && e.text.as_deref() == Some("New chat")).count(), 1, "the page is named once, in its bar");
     press(&mut rt, "new-session-message");
     assert!(focused(&mut rt));
