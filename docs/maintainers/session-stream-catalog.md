@@ -207,17 +207,20 @@ envelopes are `{stream:"session",sessionId,seq,type,data}`. Their cursors are
 separate. A catalog stream, a paired host's included, follows the catalog
 journal from its own cursor: catalog writers wake it once their transaction
 commits, and it reads the committed events after its cursor in pages, so a
-reader slow to take a burst catches up instead of being disconnected. A stream
-waits 200 ms after a wake before it reads, so a burst of commits arrives as one
-batch. App and dashboard streams send only the last `session.upserted` of each
-session in a batch, under its own `seq`; every other event is sent, in order. A
-paired host's stream sends every event, because the host announces each finished
-turn from its upsert. `seq` always increases but can skip numbers, so clients
-compare it with their cursor and never expect the next number.
+reader slow to take a burst catches up instead of being disconnected. App and
+dashboard streams wait 200 ms after a wake before they read, so commits that come
+close together arrive as one batch, and send only the last `session.upserted` of
+each session in a batch, under its own `seq`; every other event is sent, in
+order. A paired host's stream sends every event, because the host announces each
+finished turn from its upsert, and reads at once unless it read in the last
+200 ms, so a change waits only once on its way to a client of the other host.
+`seq` always increases but can skip numbers, so clients compare it with their
+cursor and never expect the next number.
 
 The journal keeps its newest 4,096 events whole. Past those it keeps one
 `session.upserted` per session, the last, and every event of any other type, and
-drops both once they are 72 hours old, at most 64 per append.
+drops both once they are 72 hours old, at most 64 per append. The queue's
+triggers write events without trimming; the next append trims past them.
 `catalog_state.events_expired_seq` is the last sequence dropped by age: a cursor
 below it receives `stream_gap`, and the stream ends for a reader that falls
 behind it. `catalog_state.events_collapsed_seq` is the last sequence checked for

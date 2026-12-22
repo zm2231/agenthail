@@ -120,6 +120,30 @@ func TestEventsPastTheNewestExpireByAgeAFewPerAppendAndOlderCursorsFindAGap(t *t
 	}
 }
 
+func TestEventsTheQueueWritesItselfAreTrimmedByTheNextAppend(t *testing.T) {
+	r := openTestRegistry(t)
+	start := appendCatalogTestEvents(t, r,
+		CatalogEvent{DedupeKey: "a1", Type: "session.upserted", EntityID: "a", CreatedAt: time.Now().Add(-catalogEventAge - time.Hour)},
+		CatalogEvent{DedupeKey: "a2", Type: "session.upserted", EntityID: "a", CreatedAt: time.Now().Add(-catalogEventAge - time.Hour)},
+	)
+	write := func(name string, count int, at time.Time) {
+		t.Helper()
+		if _, err := r.db.Exec(`WITH RECURSIVE k(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM k WHERE n<?) INSERT INTO catalog_events(dedupe_key,type,entity_id,payload,created_at) SELECT ?||n,'session.queue','a','{}',? FROM k`, count, name, formatTimestamp(at)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("old", 10, time.Now().Add(-catalogEventAge-time.Hour))
+	write("new", catalogEventRetention, time.Now())
+	appendCatalogTestEvents(t, r, CatalogEvent{DedupeKey: "next", Type: "decisions.changed"})
+
+	if _, window := catalogKeysAfter(t, r, start+9, 1); !window.Gap || !window.Collapsed {
+		t.Fatalf("a cursor before an expired queue event read %+v, want a gap", window)
+	}
+	if keys, window := catalogKeysAfter(t, r, start+10, 1); window.Gap || fmt.Sprint(keys) != "[new1]" {
+		t.Fatalf("the cursor at the last expired queue event read %q %+v", keys, window)
+	}
+}
+
 func TestAnUpgradedJournalKeepsItsEventsAndItsGap(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "registry.db")
 	r, err := Open(path)
