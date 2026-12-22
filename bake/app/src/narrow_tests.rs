@@ -1517,6 +1517,36 @@ fn the_changes_view_follows_its_edits_and_a_fold_stays_with_its_file() {
 }
 
 #[test]
+fn a_patch_of_several_files_compares_only_the_one_that_grew_and_folds_by_file() {
+    if !isolated("narrow::a_patch_of_several_files_compares_only_the_one_that_grew_and_folds_by_file") {
+        return;
+    }
+    use crate::ui::session::DIFFS;
+    let dir = Dir::new("changes-patch");
+    let mut rt = super::lead_chat::lead_chat(&dir, serde_json::json!({}), false, (1400.0, 900.0));
+    let show = |rt: &mut Runtime<App>, files: &[(&str, &str)]| {
+        let body: String = files.iter().map(|(name, lines)| format!("*** Update File: {name}\n@@\n one\n{lines}")).collect();
+        let item: feed::Item = serde_json::from_value(serde_json::json!({"id": "p1", "kind": "toolCall", "title": "apply_patch", "text": format!("*** Begin Patch\n{body}*** End Patch")})).unwrap();
+        rt.update(move |s, _| {
+            crate::load_pane(s, "lead");
+            let pane = s.panes.get_mut("lead").expect("the chat has a transcript");
+            pane.transcript = Default::default();
+            pane.transcript.prepend(vec![item]);
+            pane.rebuild(&mut 0);
+            crate::ui::session::show_edits(s, "lead");
+        });
+        let view = rt.state.diff.files().iter().enumerate().map(|(at, f)| format!("{} +{}{}", f.path(), f.additions(), if rt.state.diff.collapsed(at) { " folded" } else { "" })).collect::<Vec<_>>();
+        (view, DIFFS.replace(0))
+    };
+    DIFFS.set(0);
+    assert_eq!(show(&mut rt, &[("a.rs", "+two\n"), ("b.rs", "+two\n")]), (vec!["b.rs +1".to_string(), "a.rs +1".to_string()], 2));
+    rt.update(|s, _| s.diff.set_collapsed(1, true));
+    assert_eq!(show(&mut rt, &[("a.rs", "+two\n"), ("b.rs", "+two\n+three\n")]), (vec!["b.rs +2".to_string(), "a.rs +1 folded".to_string()], 1), "only the file that grew");
+    assert_eq!(show(&mut rt, &[("b.rs", "+two\n+three\n"), ("a.rs", "+two\n")]), (vec!["a.rs +1 folded".to_string(), "b.rs +2".to_string()], 0), "a fold moves with its file");
+    assert_eq!(show(&mut rt, &[("b.rs", "+two\n+three\n"), ("c.rs", "+two\n")]), (vec!["c.rs +1".to_string(), "b.rs +2".to_string()], 1), "a fold ends with its file");
+}
+
+#[test]
 fn an_ended_chat_on_a_phone_keeps_every_word_inside_the_page() {
     if !isolated("narrow::an_ended_chat_on_a_phone_keeps_every_word_inside_the_page") {
         return;

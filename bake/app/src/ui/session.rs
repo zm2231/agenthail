@@ -213,10 +213,17 @@ pub(crate) struct FileTotal {
     pub(crate) edits: usize,
 }
 
+fn hash_of(it: impl Hash) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    it.hash(&mut hasher);
+    hasher.finish()
+}
+
 #[derive(Default)]
-pub struct Counted(RefCell<HashMap<String, (u64, Rc<[Change]>)>>);
+pub struct Counted(RefCell<HashMap<String, (u64, Rc<[Rc<Change>]>)>>);
 
 struct Change {
+    texts: u64,
     path: String,
     added: usize,
     removed: usize,
@@ -232,19 +239,22 @@ impl Counted {
         }
     }
 
-    fn of(&self, item: &feed::Item) -> (u64, Rc<[Change]>) {
-        let mut hasher = DefaultHasher::new();
-        (&item.title, &item.text).hash(&mut hasher);
-        let now = hasher.finish();
-        if let Some((_, known)) = self.0.borrow().get(&item.id).filter(|(at, _)| *at == now) {
-            return (now, known.clone());
+    fn of(&self, item: &feed::Item) -> (u64, Rc<[Rc<Change>]>) {
+        let now = hash_of((&item.title, &item.text));
+        let before = self.0.borrow().get(&item.id).cloned();
+        if let Some(known) = before.as_ref().filter(|(at, _)| *at == now) {
+            return known.clone();
         }
-        let changes: Rc<[Change]> = feed::edits::edits(std::slice::from_ref(item))
+        let changes: Rc<[Rc<Change>]> = feed::edits::edits(std::slice::from_ref(item))
             .into_iter()
             .map(|e| {
+                let texts = hash_of((&e.path, &e.old, &e.new));
+                if let Some(same) = before.iter().flat_map(|(_, known)| known.iter()).find(|c| c.texts == texts) {
+                    return same.clone();
+                }
                 let diff = file_diff(e.path.clone(), &e.old, &e.new);
                 let (added, removed) = counts(&diff);
-                Change { path: e.path, added, removed, diff }
+                Rc::new(Change { texts, path: e.path, added, removed, diff })
             })
             .collect();
         self.0.borrow_mut().insert(item.id.clone(), (now, changes.clone()));
@@ -252,11 +262,18 @@ impl Counted {
     }
 }
 
+#[derive(Clone, Hash, PartialEq, Eq)]
+struct EditId {
+    item: String,
+    path: String,
+    nth: usize,
+}
+
 #[derive(Clone, Default)]
 pub struct Shown {
     pub chat: String,
     edits: Option<u64>,
-    files: Vec<(String, usize)>,
+    files: Vec<EditId>,
 }
 
 pub(crate) fn show_edits(s: &mut App, id: &str) {
@@ -265,7 +282,7 @@ pub(crate) fn show_edits(s: &mut App, id: &str) {
         return;
     }
     let (files, diffs): (Vec<_>, Vec<_>) = edited(s, id).into_iter().rev().unzip();
-    let folded: HashSet<(String, usize)> = std::mem::take(&mut s.diff_shown.files).into_iter().enumerate().filter(|(at, _)| s.diff_shown.chat == id && s.diff.collapsed(*at)).map(|(_, file)| file).collect();
+    let folded: HashSet<EditId> = std::mem::take(&mut s.diff_shown.files).into_iter().enumerate().filter(|(at, _)| s.diff_shown.chat == id && s.diff.collapsed(*at)).map(|(_, file)| file).collect();
     s.diff.set_files(diffs);
     for (at, _) in files.iter().enumerate().filter(|(_, file)| folded.contains(file)) {
         s.diff.set_collapsed(at, true);
@@ -273,15 +290,17 @@ pub(crate) fn show_edits(s: &mut App, id: &str) {
     s.diff_shown = Shown { chat: id.to_string(), edits, files };
 }
 
-fn edited(s: &App, id: &str) -> Vec<((String, usize), rune_kit::diff::FileDiff)> {
+fn edited(s: &App, id: &str) -> Vec<(EditId, rune_kit::diff::FileDiff)> {
     let Some(pane) = s.panes.get(id) else { return Vec::new() };
     let mut out = Vec::new();
     for item in pane.transcript.items().iter().filter(|i| i.kind == "toolCall") {
-        for (nth, e) in pane.counted.of(item).1.iter().enumerate() {
+        let changes = pane.counted.of(item).1;
+        for (at, e) in changes.iter().enumerate() {
+            let nth = changes[..at].iter().filter(|c| c.path == e.path).count();
             let mut diff = e.diff.clone();
             let path = Some(short_path(s, id, &e.path));
             (diff.old_path, diff.new_path) = (path.clone(), path);
-            out.push(((item.id.clone(), nth), diff));
+            out.push((EditId { item: item.id.clone(), path: e.path.clone(), nth }, diff));
         }
     }
     out
