@@ -117,6 +117,8 @@ mod launch_reads;
 mod ledger_pace;
 #[path = "uptime_tests.rs"]
 mod uptime;
+#[path = "context_refetch_tests.rs"]
+mod context_refetch;
 
 const DT: f64 = 1.0 / 60.0;
 const EPOCH: &str = "e1";
