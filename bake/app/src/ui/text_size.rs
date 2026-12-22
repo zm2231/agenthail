@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::collections::BTreeSet;
-use std::sync::{Condvar, Mutex};
+use std::sync::{Arc, Condvar, LazyLock, Mutex};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
@@ -44,35 +44,43 @@ pub fn step(s: &mut App, steps: Option<i32>) {
     });
 }
 
+#[derive(Default)]
 struct Line {
     taken: u64,
     done: u64,
     finished: BTreeSet<u64>,
 }
 
-static LINE: Mutex<Line> = Mutex::new(Line { taken: 0, done: 0, finished: BTreeSet::new() });
-static MOVED: Condvar = Condvar::new();
+type Queue = Arc<(Mutex<Line>, Condvar)>;
 
-pub struct Turn(u64);
+static QUEUE: LazyLock<Mutex<Queue>> = LazyLock::new(Mutex::default);
+
+pub struct Turn(u64, Queue);
 
 pub fn turn() -> Turn {
-    let mut line = LINE.lock().expect("text size line");
-    line.taken += 1;
-    Turn(line.taken)
+    let queue = QUEUE.lock().expect("text size queue").clone();
+    let mine = {
+        let mut line = queue.0.lock().expect("text size line");
+        line.taken += 1;
+        line.taken
+    };
+    Turn(mine, queue)
 }
 
 impl Turn {
     pub fn wait(&self) {
-        let mut line = LINE.lock().expect("text size line");
+        let (line, moved) = &*self.1;
+        let mut line = line.lock().expect("text size line");
         while line.done + 1 < self.0 {
-            line = MOVED.wait(line).expect("text size line");
+            line = moved.wait(line).expect("text size line");
         }
     }
 }
 
 impl Drop for Turn {
     fn drop(&mut self) {
-        let mut line = LINE.lock().expect("text size line");
+        let (line, moved) = &*self.1;
+        let mut line = line.lock().expect("text size line");
         line.finished.insert(self.0);
         loop {
             let next = line.done + 1;
@@ -81,8 +89,14 @@ impl Drop for Turn {
             }
             line.done = next;
         }
-        MOVED.notify_all();
+        moved.notify_all();
     }
+}
+
+pub fn left() {
+    supersede();
+    STATE.set(State::default());
+    *QUEUE.lock().expect("text size queue") = Queue::default();
 }
 
 pub fn supersede() {
@@ -145,22 +159,38 @@ pub fn pump(s: &mut App) -> bool {
 mod tests {
     use super::*;
 
+    static ALONE: Mutex<()> = Mutex::new(());
+
     #[test]
     fn text_size_writes_go_in_the_order_they_were_asked() {
+        let _alone = ALONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let (first, second) = (turn(), turn());
+        let queue = first.1.clone();
+        let done = || queue.0.lock().unwrap().done;
         let base = first.0 - 1;
-        let waiting = std::thread::spawn(move || {
-            second.wait();
-            LINE.lock().unwrap().done
-        });
+        let waiting = std::thread::spawn(move || second.wait());
         std::thread::sleep(std::time::Duration::from_millis(50));
         assert!(!waiting.is_finished());
         drop(first);
-        assert_eq!(waiting.join().unwrap(), base + 1);
+        waiting.join().unwrap();
+        assert_eq!(done(), base + 2);
         let (third, fourth) = (turn(), turn());
         drop(fourth);
-        assert_eq!(LINE.lock().unwrap().done, base + 2);
+        assert_eq!(done(), base + 2);
         drop(third);
-        assert_eq!(LINE.lock().unwrap().done, base + 4);
+        assert_eq!(done(), base + 4);
+    }
+
+    #[test]
+    fn a_text_size_still_being_saved_on_the_last_computer_is_left_there() {
+        let _alone = ALONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let slow = turn();
+        let (tx, rx) = channel();
+        STATE.set(State { due: Some((1.2, Instant::now())), writing: true, latest: Some(1.2), asker: None, tx: Some(tx.clone()), rx: Some(rx) });
+        left();
+        assert!(tx.send((None, Err(Failure::new("down")))).is_err(), "its failure isn't shown on the next computer");
+        assert!(STATE.with_borrow(|st| st.due.is_none() && !st.writing && st.latest.is_none()));
+        turn().wait();
+        drop(slow);
     }
 }

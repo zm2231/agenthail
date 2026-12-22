@@ -59,7 +59,7 @@ fn restart(s: &mut App, kept: Value, moved: Option<Move>) {
     crate::ui::new_session::carried(s, moved.as_ref());
     s.ov.arrange();
     layout::save(s);
-    crate::ui::text_size::supersede();
+    crate::ui::text_size::left();
     crate::look::moved();
     crate::settings::moved(!super::unpaired());
 }
