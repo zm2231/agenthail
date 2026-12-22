@@ -414,7 +414,7 @@ fn agent_el(cx: &Cx, block: &str, entry: &AgentEntry, k: &Kit) -> El {
         .items_center()
         .child(icon(if incoming { &icons::CORNER } else { &icons::ARROW_RIGHT }, k.text_size(12.0)).color(ink3()))
         .child(text(said.clone()).font(k.text(rune::TextStyle { weight: BODY_STRONG.weight, ..META })).color(ink()).truncate().shrink().min_w(0.0))
-        .children(who.computer.as_ref().map(|c| text(format!("on {c}")).font(k.text(META)).color(ink3())));
+        .children(who.computer.as_ref().map(|c| text(format!("on {c}")).font(k.text(META)).color(ink3()).truncate().shrink().min_w(0.0)));
     if !expanded {
         head = head.child(text(first_line(&entry.agent.summary, 400)).font(k.text(META)).color(ink2()).truncate().grow(1.0).min_w(0.0));
     }

@@ -11,6 +11,8 @@ fn with_events(dir: &Dir) -> Runtime<App> {
     let mut rt = super::text_scale::laid_out_in(1.0, "session", dir, (1100.0, 800.0), None);
     let long_line = "A notice that runs long: ".to_string() + &"the agent restarted its host and kept every queued message in order ".repeat(2);
     rt.update(move |s, _| {
+        let far: Session = serde_json::from_value(json!({"id": "far", "name": "far", "surface": "claude", "host": {"id": "h9far", "name": "far", "displayName": "the studio computer in the back office that everyone calls by its very long name", "state": "connected"}})).unwrap();
+        std::sync::Arc::make_mut(&mut s.sessions).push(far);
         crate::transcript::set_focus(s, false);
         s.ov.inspector.set_open(true);
         let items: Vec<feed::Item> = serde_json::from_value(json!([
@@ -21,7 +23,7 @@ fn with_events(dir: &Dir) -> Runtime<App> {
             {"id": "c1", "kind": "toolCall", "title": "mcp__a-server-whose-name-runs-on-and-on-past-any-reasonable-length-for-a-tool__read_every_record_there_is", "callId": "k1", "text": "{}"},
             {"id": "r1", "kind": "toolResult", "callId": "k1", "text": "done"},
             {"id": "p1", "kind": "message", "role": "user", "text": "First.", "agent": {"direction": "in", "kind": "peer", "peer": "forge-agents::@a-peer-with-a-name-long-enough-to-run-past-the-whole-transcript-column-on-its-own", "summary": "First."}},
-            {"id": "p2", "kind": "message", "role": "user", "text": "Second.", "agent": {"direction": "in", "kind": "peer", "peer": "forge-agents::@a-peer-with-a-name-long-enough-to-run-past-the-whole-transcript-column-on-its-own", "summary": "Second."}},
+            {"id": "p2", "kind": "message", "role": "user", "text": "Second.", "agent": {"direction": "in", "kind": "peer", "peer": "h9far::@a-peer-with-a-name-long-enough-to-run-past-the-whole-transcript-column-on-its-own", "summary": "Second."}},
             {"id": "a1", "kind": "message", "role": "assistant", "text": "Picking up where we left off."},
         ]))
         .unwrap();
@@ -89,5 +91,6 @@ fn a_long_event_folds_to_its_title_and_every_event_row_wraps_to_the_column() {
         rt.frame(DT);
     }
     assert!(rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|t| t.starts_with("From @a-peer"))), "the folded messages open");
+    assert!(rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|t| t.starts_with("on the studio computer"))), "the far computer is named");
     within_column(&rt, "agents open");
 }
