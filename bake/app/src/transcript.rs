@@ -671,6 +671,8 @@ pub fn view(s: &App, id: &str, k: &Kit) -> El {
                 (Kind::User(_), Some(item)) => pane.transcript.images_with(item),
                 (Kind::Image(_) | Kind::File(_) | Kind::Files(_), _) => s.attach.rev as usize,
                 (Kind::View { .. }, _) => s.views.rev as usize,
+                (Kind::Agent(entry), _) => crate::ui::peers::stamp(s, &key, std::iter::once(entry)),
+                (Kind::AgentFold { members, .. }, _) => crate::ui::peers::stamp(s, &key, members.iter()),
                 _ => 0,
             };
             memo(&block.id, (pane.revs[i], pane.held, open, last, gap.to_bits(), images, agenthail_ui::theme::paint_key(), row_kit.text_scale().to_bits(), roles, today), || block_el(&cx, block, open, gap, last, &row_kit))

@@ -100,3 +100,20 @@ fn shot() {
     std::mem::forget(renderer);
     std::mem::forget(gpu);
 }
+
+#[test]
+fn a_computer_learned_later_names_the_rows_already_drawn() {
+    if !isolated("agent_rows::a_computer_learned_later_names_the_rows_already_drawn") {
+        return;
+    }
+    let dir = Dir::new("agent-rows-later");
+    let (mut rt, _stream) = conversation(&dir, (1440.0, 900.0), json!({}));
+    let alone = vec![session("a", 0, json!({"name": "fe-chat", "capabilities": {"send": true}}))];
+    send(&rt, Bg::Overview(Box::new(fetched(recorded(2, alone)))));
+    settle(&mut rt);
+    assert!(!row_text(&rt, "s1").contains(&"on forge-agents".to_string()), "an unknown computer isn't named");
+    let both = vec![session("a", 0, json!({"name": "fe-chat", "capabilities": {"send": true}})), session("r", 1, json!({"name": "fe-nav", "host": {"id": "he9e165a4c12a", "name": "forge-agents", "state": "connected"}}))];
+    send(&rt, Bg::Overview(Box::new(fetched(recorded(3, both)))));
+    settle(&mut rt);
+    assert!(row_text(&rt, "s1").contains(&"on forge-agents".to_string()), "once the computer is known the row names it: {:?}", row_text(&rt, "s1"));
+}

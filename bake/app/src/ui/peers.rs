@@ -32,6 +32,15 @@ pub fn who(s: &App, session: &str, agent: &AgentMessage) -> Who {
     Who { name: agent.chip(), computer: agent.host().and_then(|host| elsewhere(s, session, host)) }
 }
 
+pub fn stamp<'a>(s: &App, session: &str, entries: impl Iterator<Item = &'a feed::blocks::AgentEntry>) -> usize {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for entry in entries {
+        who(s, session, &entry.agent).computer.hash(&mut h);
+    }
+    h.finish() as usize
+}
+
 fn local(h: &Named) -> bool {
     h.state == "local" || h.id.is_empty()
 }
