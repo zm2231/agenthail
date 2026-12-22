@@ -27,6 +27,7 @@ type ReadRequest struct {
 	ID      string
 	Limit   int
 	Cursor  string
+	Since   string
 	Work    *WorkQuery
 	Budget  int
 	Sync    *SyncHealth
@@ -62,11 +63,21 @@ func (s *Store) Read(projectKey string, req ReadRequest) (map[string]any, error)
 	if !slices.Contains(readViews, view) {
 		return nil, refuse("unknown view %q; use %s", view, strings.Join(readViews, ", "))
 	}
+	if req.Since != "" && (view != "work" || req.Work != nil) {
+		return nil, refuse("since reads the work view without filters")
+	}
+	result := map[string]any{"projectKey": projectKey, "view": view}
+	if view == "work" && req.Work == nil {
+		limit, err := readLimit(req.Limit, readMaxLimit)
+		if err != nil {
+			return nil, err
+		}
+		return s.readWork(projectKey, req, limit, result)
+	}
 	board, err := s.Board(projectKey)
 	if err != nil {
 		return nil, err
 	}
-	result := map[string]any{"projectKey": projectKey, "view": view}
 	switch view {
 	case "board":
 		return s.readBoard(projectKey, board, req, result)
@@ -108,10 +119,6 @@ func (s *Store) Read(projectKey string, req ReadRequest) (map[string]any, error)
 	case "questions":
 		list = board.Questions()
 	case "work":
-		if req.Work == nil {
-			list = board.WorkItems()
-			break
-		}
 		q := *req.Work
 		if q.Sort != "" && q.Sort != "id" {
 			return nil, refuse("the work view pages by id; sort %q is not available here", q.Sort)

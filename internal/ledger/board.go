@@ -95,6 +95,7 @@ func (d Decision) ByPerson() bool {
 
 type Board struct {
 	mu                 sync.RWMutex
+	serial             uint64
 	goals              map[string]*Goal
 	asks               map[string]*Ask
 	clauses            map[string]*Clause
@@ -127,7 +128,7 @@ type Board struct {
 }
 
 func NewBoard() *Board {
-	b := &Board{}
+	b := &Board{serial: boardSerials.Add(1)}
 	b.reset()
 	return b
 }
