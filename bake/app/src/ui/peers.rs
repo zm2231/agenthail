@@ -8,6 +8,7 @@ use crate::App;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Who {
     pub name: String,
+    pub shown: String,
     pub computer: Option<String>,
 }
 
@@ -22,14 +23,14 @@ impl Who {
 
     pub fn spoken(&self) -> String {
         match &self.computer {
-            Some(computer) => format!("{} on {computer}", self.name),
-            None => self.name.clone(),
+            Some(computer) => format!("{} on {computer}", self.shown),
+            None => self.shown.clone(),
         }
     }
 }
 
 pub fn who(s: &App, session: &str, agent: &AgentMessage) -> Who {
-    Who { name: agent.chip(), computer: agent.host().and_then(|host| elsewhere(s, session, host)) }
+    Who { name: agent.name(), shown: agent.chip(), computer: agent.host().and_then(|host| elsewhere(s, session, host)) }
 }
 
 pub fn stamp<'a>(s: &App, session: &str, entries: impl Iterator<Item = &'a feed::blocks::AgentEntry>) -> usize {

@@ -404,7 +404,7 @@ fn agent_el(cx: &Cx, block: &str, entry: &AgentEntry, k: &Kit) -> El {
     let key = format!("agent:{}", entry.item.id);
     let expanded = expandable && cx.open.contains(&key);
     let body = expanded.then(|| text(entry.full_text()).font(k.text(META)).color(ink()).wrap().selectable(true));
-    let said = if incoming { format!("From {}", who.name) } else { format!("To {}", who.name) };
+    let said = if incoming { format!("From {}", who.shown) } else { format!("To {}", who.shown) };
     let mut head = row()
         .w_full()
         .gap(space::S8)

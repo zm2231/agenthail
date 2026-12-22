@@ -54,6 +54,9 @@ fn one_agent_reads_the_same_both_ways_and_an_unknown_computer_never_shows_its_id
     let outgoing = feed::item::AgentMessage { direction: "out".into(), kind: "send".into(), peer: Some("he9e165a4c12a::@fe-nav".into()), ..Default::default() };
     let (a, b) = (crate::ui::peers::who(&rt.state, "a", &incoming), crate::ui::peers::who(&rt.state, "a", &outgoing));
     assert_eq!((&a, a.initial(), a.hue()), (&b, b.initial(), b.hue()), "From and To are one agent with one colour");
+    let channel = feed::item::AgentMessage { channel: Some("team".into()), ..incoming.clone() };
+    let c = crate::ui::peers::who(&rt.state, "a", &channel);
+    assert_eq!((c.initial(), c.hue(), c.shown.as_str()), (a.initial(), a.hue(), "@fe-nav · #team"), "a channel message keeps the agent's colour and names its channel");
 
     let ghost = row_text(&rt, "in2");
     assert!(ghost.contains(&"From @ghost".to_string()), "{ghost:?}");
