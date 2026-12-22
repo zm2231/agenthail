@@ -74,6 +74,8 @@ mod panel_decisions;
 mod steer_now;
 #[path = "session_rows_tests.rs"]
 mod session_rows;
+#[path = "agent_rows_tests.rs"]
+mod agent_rows;
 #[path = "sidebar_tests.rs"]
 mod sidebar;
 #[cfg(feature = "frame-profile")]

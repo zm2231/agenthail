@@ -1,0 +1,58 @@
+use agenthail_ui::theme;
+use feed::catalog::Named;
+use feed::item::AgentMessage;
+use rune::{Color, El, col, text};
+
+use crate::App;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Who {
+    pub name: String,
+    pub computer: Option<String>,
+}
+
+impl Who {
+    pub fn initial(&self) -> String {
+        self.name.trim_start_matches('@').chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default()
+    }
+
+    pub fn hue(&self) -> f32 {
+        theme::hue_for(self.name.trim_start_matches('@'))
+    }
+
+    pub fn spoken(&self) -> String {
+        match &self.computer {
+            Some(computer) => format!("{} on {computer}", self.name),
+            None => self.name.clone(),
+        }
+    }
+}
+
+pub fn who(s: &App, session: &str, agent: &AgentMessage) -> Who {
+    Who { name: agent.chip(), computer: agent.host().and_then(|host| elsewhere(s, session, host)) }
+}
+
+fn local(h: &Named) -> bool {
+    h.state == "local" || h.id.is_empty()
+}
+
+fn elsewhere(s: &App, session: &str, host: &str) -> Option<String> {
+    let names = |h: &Named| (!h.id.is_empty() && h.id == host) || (!h.name.is_empty() && h.name == host);
+    let found = s.sessions.iter().map(|x| &x.host).find(|h| names(h))?;
+    let here = crate::session(s, session).map(|x| &x.host);
+    if here.is_some_and(|h| names(h) || (local(h) && local(found))) {
+        return None;
+    }
+    let name = if found.display_name.is_empty() { &found.name } else { &found.display_name };
+    (!name.is_empty() && name != &found.id).then(|| name.clone())
+}
+
+pub fn badge(who: &Who, size: f32) -> El {
+    col()
+        .size(size, size)
+        .radius(size / 2.0)
+        .items_center()
+        .justify_center()
+        .fill(rune::oklch(0.56, 0.13, who.hue()))
+        .child(text(who.initial()).font(rune::TextStyle::new(size * 0.5, 700.0)).color(Color::WHITE))
+}

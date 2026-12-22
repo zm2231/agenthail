@@ -122,18 +122,21 @@ fn spread(items: &[Item]) -> Option<f64> {
 
 pub fn focus_line(items: &[Item]) -> String {
     let steps = items.iter().filter(|i| is_call(i)).count();
-    match spread(items) {
-        Some(seconds) => format!("{} of work · {}", span(seconds), steps_text(steps)),
-        None if steps == 0 => "Thought".into(),
-        None => steps_text(steps),
+    match (spread(items), steps) {
+        (Some(seconds), 0) => format!("{} of work", span(seconds)),
+        (Some(seconds), _) => format!("{} of work · {}", span(seconds), steps_text(steps)),
+        (None, 0) => "Thought".into(),
+        (None, _) => steps_text(steps),
     }
 }
 
 pub fn worked(items: &[Item]) -> String {
     let steps = items.iter().filter(|i| is_call(i)).count();
-    match spread(items) {
-        Some(seconds) => format!("Worked for {} · {}", span(seconds), steps_text(steps)),
-        None => steps_text(steps),
+    match (spread(items), steps) {
+        (Some(seconds), 0) => format!("Worked for {}", span(seconds)),
+        (Some(seconds), _) => format!("Worked for {} · {}", span(seconds), steps_text(steps)),
+        (None, 0) => "Thought".into(),
+        (None, _) => steps_text(steps),
     }
 }
 
@@ -220,6 +223,16 @@ mod tests {
         let clipped = Item { truncated: true, ..item("o", "toolResult", "") };
         assert_eq!(Entry::Output(clipped).bodies().len(), 1);
         assert_eq!(Entry::Reasoning(item("t", "reasoning", "hm")).bodies()[0].0, "Thinking");
+    }
+
+    #[test]
+    fn a_stretch_of_thinking_reads_as_thought_without_a_step_count() {
+        let at = |id: &str, t: &str| Item { timestamp: Some(t.into()), ..item(id, "reasoning", "hm") };
+        let timed = [at("a", "2026-12-01T10:00:00Z"), at("b", "2026-12-01T10:00:12Z")];
+        let bare = [item("a", "reasoning", "hm")];
+        assert_eq!((worked(&bare), focus_line(&bare)), ("Thought".to_string(), "Thought".to_string()));
+        assert_eq!((worked(&timed), focus_line(&timed)), ("Worked for 12s".to_string(), "12s of work".to_string()));
+        assert_eq!(label(&timed), "Thought");
     }
 
     #[test]

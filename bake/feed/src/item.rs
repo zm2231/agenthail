@@ -26,8 +26,13 @@ impl AgentMessage {
         self.direction == "out" && self.kind == "send"
     }
 
+    pub fn host(&self) -> Option<&str> {
+        self.peer.as_deref()?.split_once("::").map(|(host, _)| host).filter(|h| !h.is_empty())
+    }
+
     pub fn chip(&self) -> String {
-        let name = self.peer.clone().filter(|p| !p.is_empty()).unwrap_or_else(|| "another agent".into());
+        let peer = self.peer.as_deref().map(|p| p.split_once("::").map_or(p, |(_, name)| name)).filter(|p| !p.is_empty());
+        let name = peer.map_or_else(|| "another agent".to_string(), str::to_string);
         match &self.channel {
             Some(channel) if self.kind == "peer" && !channel.is_empty() => format!("{name} · #{channel}"),
             _ => name,
