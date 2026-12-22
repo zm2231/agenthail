@@ -15,6 +15,9 @@ use agenthail_ui::{form, icons};
 use agenthail_ui::theme::META;
 use crate::ui::chat_look as look;
 
+mod full;
+use full::{body_tools_copying, loads_on_sight, on_sight, open_entry};
+
 pub struct Replay {
     lines: Vec<(f64, String)>,
     next: usize,
@@ -275,41 +278,12 @@ fn body_tools(cx: &Cx, item: &feed::Item, head: El, k: &Kit) -> El {
     body_tools_copying(cx, item, head, item.text.clone(), k)
 }
 
-fn body_tools_copying(cx: &Cx, item: &feed::Item, mut head: El, copy: String, k: &Kit) -> El {
-    use crate::history::Loading;
-    let cut = item.truncated && item.body_ref.is_some();
-    if cut && !cx.pane.held {
-        let (sid, iid) = (cx.session.to_string(), item.id.clone());
-        head = match cx.pane.expanding.get(&item.id) {
-            Some(Loading::Pending(_)) => head.child(text("Loading all of it…").font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink3())),
-            Some(Loading::Missed(m)) => head
-                .child(text(m.note.clone()).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::fail()).truncate().max_w(320.0))
-                .children(m.retry.then(|| action(format!("full-{}", item.id), &icons::ROTATE, "Try again", k).on_press(move |s: &mut App| crate::history::load_body(s, &sid, &iid, None, true)))),
-            None => head.child(action(format!("full-{}", item.id), &icons::CHEVRON_DOWN, "Show all", k).on_press(move |s: &mut App| crate::history::load_body(s, &sid, &iid, None, true))),
-        };
-    }
-    let copying = action(format!("copy-{}", item.id), &icons::COPY, "Copy", k);
-    head.child(if cut { copying.on_press(crate::history::copy_full(cx.session.to_string(), item.id.clone())) } else { copying.on_press(crate::history::copy(copy)) })
-}
-
-fn loads_on_sight(cx: &Cx, item: &feed::Item) -> bool {
-    item.kind == "toolResult" && item.truncated && item.body_ref.is_some() && !cx.pane.held
-}
-
 fn entry_body(cx: &Cx, label: &str, item: &feed::Item, body: &str, k: &Kit) -> El {
     let limit = cx.pane.shown.get(&item.id).copied().unwrap_or(SHOWN_BODY);
     let (shown, clipped) = feed::summary::clip(body, limit);
     let head = body_tools(cx, item, row().w_full().gap(space::S4).items_center().child(text(label.to_string()).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink2())).child(el().grow(1.0)), k);
-    let mut shown_el = col().w_full().px(space::S12).py(space::S8).radius(radius::CONTROL).fill(agenthail_ui::theme::ground()).child(text(shown.to_string()).font(k.text(META.mono())).color(agenthail_ui::theme::ink()).wrap().selectable(true));
-    if loads_on_sight(cx, item) {
-        let (sid, iid) = (cx.session.to_string(), item.id.clone());
-        shown_el = shown_el.on_visible(move |s: &mut App, visible, _| {
-            if visible {
-                crate::history::load_body(s, &sid, &iid, None, false);
-            }
-        });
-    }
-    let mut c = col().w_full().gap(space::S4).child(head).child(shown_el);
+    let body_el = col().w_full().px(space::S12).py(space::S8).radius(radius::CONTROL).fill(agenthail_ui::theme::ground()).child(text(shown.to_string()).font(k.text(META.mono())).color(agenthail_ui::theme::ink()).wrap().selectable(true));
+    let mut c = col().w_full().gap(space::S4).child(head).child(on_sight(cx, item, body_el));
     if clipped {
         let (iid, more) = (item.id.clone(), limit + SHOWN_BODY * 5);
         let block = cx.block.to_string();
@@ -376,18 +350,6 @@ fn toggle_in(id: String, block: String) -> impl Fn(&mut App) + 'static {
             pane.bump(&block, &mut counter);
         }
         s.counter = counter;
-    }
-}
-
-fn open_entry(id: String, block: String, session: String, cut: Vec<String>) -> impl Fn(&mut App) + 'static {
-    let toggled = toggle_in(id.clone(), block);
-    move |s: &mut App| {
-        toggled(s);
-        if s.open.contains(&id) {
-            for item in &cut {
-                crate::history::load_body(s, &session, item, None, false);
-            }
-        }
     }
 }
 
