@@ -1183,7 +1183,7 @@ mod respond_error_tests {
 
     #[test]
     fn a_maybe_delivered_answer_is_not_offered_again() {
-        let e = RespondError::from_status("respond", 502, r#"{"error":{"code":"bad_gateway","message":"the answer may have reached the chat, so it is not sent again: timeout"}}"#);
+        let e = RespondError::from_status("respond", 502, r#"{"error":{"code":"bad_gateway","message":"the answer may have reached the session, so it is not sent again: timeout"}}"#);
         assert!(e.maybe_delivered);
         assert!(e.message.starts_with("the answer may have reached"));
     }

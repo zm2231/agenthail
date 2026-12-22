@@ -478,7 +478,7 @@ mod tests {
     fn a_changed_catalog_restarts_from_the_first_page() {
         let (client, asked) = daemon(replies(&[
             (200, r#"{"sessions":[{"id":"a"}],"nextCursor":"c2"}"#),
-            (409, r#"{"error":{"code":"cursor_expired","message":"the chat list changed"}}"#),
+            (409, r#"{"error":{"code":"cursor_expired","message":"the session list changed"}}"#),
             (200, r#"{"sessions":[{"id":"a2"}]}"#),
         ]));
         let got: Vec<String> = client.subagent_sessions("p").unwrap().into_iter().map(|x| x.id).collect();

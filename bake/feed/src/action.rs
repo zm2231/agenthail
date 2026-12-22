@@ -398,7 +398,7 @@ mod tests {
             (200, r#"{"ok":true,"result":{"ok":true,"account":{"account":"claude-b.json","label":"b@example.com","source":"session"}}}"#),
             (409, r#"{"error":{"code":"switch_refused","message":"no other account of this session's proxy has room for it now"}}"#),
             (409, r#"{"error":{"code":"switch_busy","message":"this session is already switching to another account"}}"#),
-            (502, r#"{"error":{"code":"account_not_switched","message":"the Claude host did not restart the chat"}}"#),
+            (502, r#"{"error":{"code":"account_not_switched","message":"the Claude host did not restart the session"}}"#),
         ]);
         assert_eq!(client.queue_cancel(7, "").unwrap(), "take this back");
         assert_eq!(client.alias("s1", "@scout").unwrap(), "scout");
@@ -436,7 +436,7 @@ mod tests {
             (502, r#"{"error":{"code":"control_failed","message":"compact outcome unknown"},"result":{"sessionId":"s1","action":"compact","evidence":"accepted"}}"#),
             (502, r#"{"error":{"code":"bad_gateway","message":"turn busy"}}"#),
             (502, r#"{"error":{"code":"host_answer_too_large","message":"Host mac answered with more than 8 MiB."}}"#),
-            (502, r#"{"error":{"code":"bad_gateway","message":"the answer may have reached the chat, so it is not sent again: timeout"}}"#),
+            (502, r#"{"error":{"code":"bad_gateway","message":"the answer may have reached the session, so it is not sent again: timeout"}}"#),
         ]);
         assert!(client.compact("s1").unwrap_err().maybe_delivered);
         assert!(client.compact("s1").unwrap_err().maybe_delivered);
