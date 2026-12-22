@@ -75,9 +75,8 @@ func TestAPairedHostShowsAWorkersPromptAsItsOwnerDoesWhileTheLeadHoldsItAndOnceP
 	ask := l.prompt(t, "prompt-1")
 	l.workerWaitsOnPrompt(t, "prompt-1")
 	vps := mustHostID(t, l.vps)
-	if got := shownNeedOf(t, l.laptop, l.worker); got != `Waiting on @widget-lead, attention none, held by "`+hosts.Qualify(vps, "vps-a")+`"` {
-		t.Fatalf("the worker's own host shows %s", got)
-	}
+	leadQ := hosts.Qualify(vps, "vps-a")
+	awaitShownNeed(t, l.laptop, l.worker, `Waiting on @widget-lead, attention none, held by "`+leadQ+`"`)
 	awaitShownNeed(t, l.vps, l.workerQ, `Waiting on @widget-lead, attention none, held by "vps-a"`)
 
 	person := principal{ID: localDashboardPrincipal, Kind: principalPerson}
@@ -85,13 +84,14 @@ func TestAPairedHostShowsAWorkersPromptAsItsOwnerDoesWhileTheLeadHoldsItAndOnceP
 		t.Fatalf("coordinator-set status=%d %s", reply.Status, reply.Body)
 	}
 	l.vps.daemon.discoverCatalog(t.Context())
-	awaitShownNeed(t, l.laptop, l.worker, `Waiting on @skipper, attention none, held by "`+hosts.Qualify(vps, "vps-a")+`"`)
+	awaitShownNeed(t, l.laptop, l.worker, `Waiting on @skipper, attention none, held by "`+leadQ+`"`)
 	// Test nodes run no status pass, whose lead check republishes the worker after the mirrored rename.
 	l.laptop.daemon.syncLeads()
 	awaitShownNeed(t, l.vps, l.workerQ, `Waiting on @skipper, attention none, held by "vps-a"`)
 
 	l.leadEndsTurn(t, "turn-1", map[string]any{"headline": "Ready", "waitingOn": "Pick a layout"})
-	if got := shownNeedOf(t, l.laptop, l.worker); got != `Waiting on @skipper, attention none, held by "`+hosts.Qualify(vps, "vps-a")+`"` {
+	awaitShownNeed(t, l.laptop, leadQ, `Needs you, attention turn, held by ""`)
+	if got := shownNeedOf(t, l.laptop, l.worker); got != `Waiting on @skipper, attention none, held by "`+leadQ+`"` {
 		t.Fatalf("with its lead waiting on the person the worker's own host shows %s", got)
 	}
 

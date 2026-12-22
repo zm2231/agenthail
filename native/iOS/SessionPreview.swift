@@ -358,7 +358,7 @@ struct SessionPreview: View {
         if TilesPreview.enabled { snapshot["projects"] = TilesPreview.projects }
         if ProjectNowPreview.scenario != nil {
             snapshot["sessions"] = ProjectNowPreview.sessions(capabilities: capabilities)
-            snapshot["projects"] = [["id": ProjectNowPreview.projectID, "displayName": "fieldnotes", "checkouts": ProjectNowPreview.checkouts]]
+            snapshot["projects"] = [["id": ProjectNowPreview.projectID, "displayName": "fieldnotes", "checkouts": ProjectNowPreview.checkouts, "coordinators": ProjectNowPreview.coordinators]]
         }
         if ProcessInfo.processInfo.arguments.contains("--preview-unreachable") {
             var limited = snapshot["sessions"] as! [[String: Any]]

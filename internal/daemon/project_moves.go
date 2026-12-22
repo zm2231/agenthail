@@ -90,16 +90,20 @@ func (d *Daemon) adoptProjectMoves(moves []registry.ProjectMove) ([]registry.Pro
 	return outcomes, nil
 }
 
+func (d *Daemon) ledgerMoved(from, to string) {
+	d.ledgerStore().Forget(from, to)
+	if to != "" {
+		d.ledgerChanged(to)
+	}
+}
+
 func (d *Daemon) projectMovesApplied(outcomes []registry.ProjectMoveOutcome) {
 	for _, outcome := range outcomes {
 		switch {
 		case outcome.Moved:
-			d.ledgerStore().Forget(outcome.Move.From, outcome.Move.To)
+			d.ledgerMoved(outcome.Move.From, outcome.Move.To)
 			if err := d.refreshProjectLinks(); err != nil {
 				d.log.Printf("project links: %s", err)
-			}
-			if outcome.Move.To != "" {
-				d.ledgerChanged(outcome.Move.To)
 			}
 			d.repositoryKeys.pending.Store(true)
 			d.requestCatalogDiscovery()

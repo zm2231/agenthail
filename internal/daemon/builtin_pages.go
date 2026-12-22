@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/zm2231/agenthail/internal/extension"
+	"github.com/zm2231/agenthail/internal/httpgzip"
 )
 
 type builtinPage struct {
@@ -26,6 +27,7 @@ func builtinPageFor(id string) (builtinPage, bool) {
 }
 
 func (d *Daemon) pagePort(next http.Handler) http.Handler {
+	next = httpgzip.Responses(next)
 	return d.extensionPortHandler(func(w http.ResponseWriter, r *http.Request, dashboard *dashboardServer) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")

@@ -292,9 +292,12 @@ func currentTurnEndsOf(ctx context.Context, q askQuerier, ids string) (map[strin
 	return out, nil
 }
 
-// Each session's latest turn is found first, so the read does not grow with every turn ever kept.
+// Each session's latest turn is found first, so the read does not grow with every turn ever kept. The sessions come
+// from the turns themselves, one index step each, so it does not grow with every session ever kept either.
 var (
-	currentTurnEndsQuery      = currentTurnEndsSelect + `FROM sessions s` + currentTurnEndsJoin
+	currentTurnEndsQuery = currentTurnEndsSelect + `FROM (WITH RECURSIVE turned(id) AS (SELECT MIN(session_id) FROM turn_ends
+  UNION ALL SELECT (SELECT MIN(session_id) FROM turn_ends WHERE session_id>turned.id) FROM turned WHERE turned.id IS NOT NULL)
+  SELECT id FROM turned WHERE id IS NOT NULL) s` + currentTurnEndsJoin
 	currentTurnEndsOfSessions = currentTurnEndsSelect + `FROM sessions s WHERE s.id` + sessionIDsIn + currentTurnEndsJoin
 	currentTurnEndsSelect     = `SELECT ` + turnEndColumns + `
  FROM (SELECT s.id AS session_id,(SELECT MAX(started_at_ms) FROM turn_ends WHERE session_id=s.id) AS started_at_ms `

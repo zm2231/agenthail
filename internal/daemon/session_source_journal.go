@@ -15,6 +15,7 @@ const (
 	sessionJournalRetentionCount = 2048
 	sessionJournalRetentionBytes = 8 << 20
 	sessionStreamBodyBytes       = 16 << 10
+	sessionBodyRangeBytes        = 256 << 10
 )
 
 func (s *sessionSource) append(event surface.StreamEvent) {
@@ -30,6 +31,9 @@ func (s *sessionSource) append(event surface.StreamEvent) {
 			if usage, err := provider.ContextUsage(s.ctx, &current); err == nil && usage != nil {
 				event.Context = usage
 			}
+		}
+		if s.contextStored(event.Context) {
+			return
 		}
 	}
 	if err := s.attributeCodexInput(&event); err != nil {

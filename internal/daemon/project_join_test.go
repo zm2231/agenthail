@@ -106,6 +106,18 @@ func TestAFolderOnAnotherComputerJoinsAProjectWithOneKeyLeadAndLedger(t *testing
 	if err := macLedger.Enable(registry.LedgerProjectKey(f.projectID), ledger.AttachEachPrompt); err != nil {
 		t.Fatal(err)
 	}
+	addWork(t, f.mac.daemon.ledgerStore(), registry.LedgerProjectKey(f.projectID), "written before the join")
+	daemonWork := func(key string) int {
+		t.Helper()
+		read, err := f.mac.daemon.ledgerRead(key, ledger.ReadRequest{View: "work"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(read["work"].([]json.RawMessage))
+	}
+	if n := daemonWork(registry.LedgerProjectKey(f.projectID)); n != 1 {
+		t.Fatalf("the Mac reads %d items before the join, want 1", n)
+	}
 
 	var joined struct {
 		Project struct {
@@ -143,6 +155,9 @@ func TestAFolderOnAnotherComputerJoinsAProjectWithOneKeyLeadAndLedger(t *testing
 	}
 	if held, err := f.mac.reg.HoldsLedger(registry.LedgerProjectKey(f.projectID)); err != nil || held {
 		t.Fatalf("a ledger stayed under the Mac's own id: held=%v err=%v", held, err)
+	}
+	if own, shared := daemonWork(registry.LedgerProjectKey(f.projectID)), daemonWork(key); own != 0 || shared != 1 {
+		t.Fatalf("after the join the Mac reads %d items under its own id and %d under the shared key, want 0 and 1", own, shared)
 	}
 	owner, _, err := ledger.NewStore(f.server.reg.WriteDB(), f.server.reg.ReadDB()).Owner(key)
 	if err != nil || owner != f.macRecord.ID {

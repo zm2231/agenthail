@@ -14,7 +14,7 @@ type rowPresenter struct {
 	leads    map[string]bool
 	replaced map[string][]registry.CoordinatorTenure
 	needs    *needSources
-	others   map[string]dashboardSession
+	alias    func(sessionID string) string
 }
 
 func (d *Daemon) rowPresenter(now time.Time) (rowPresenter, error) {
@@ -42,7 +42,7 @@ func (p rowPresenter) present(row *dashboardSession, localID string) {
 		row.Attention = rowAttention(*row)
 	}
 	if p.needs != nil {
-		p.needs.settle(row, p.others)
+		p.needs.settle(row, p.alias)
 	}
 }
 
@@ -66,9 +66,11 @@ func (d *Daemon) settledRowPresenter(ctx context.Context, now time.Time) (rowPre
 	}
 	sources := d.needSources()
 	presenter.needs = &sources
-	presenter.others = make(map[string]dashboardSession, len(build.rows))
-	for id, row := range build.rows {
-		presenter.others[id] = *row
+	presenter.alias = func(sessionID string) string {
+		if row := build.rows[sessionID]; row != nil {
+			return row.Alias
+		}
+		return ""
 	}
 	return presenter, nil
 }

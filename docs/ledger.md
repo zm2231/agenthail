@@ -429,6 +429,7 @@ Sessions read the ledger with the `agenthail_ledger_read` MCP tool, their own pr
 ```
 GET /api/v1/ledger?projectKey=<key>                         # the board
 GET /api/v1/ledger?projectKey=<key>&view=work&state=open&q=index
+GET /api/v1/ledger?projectKey=<key>&view=work&since=<version>  # only the work that changed after a version
 GET /api/v1/ledger?projectKey=<key>&view=item&id=<item or ask>
 GET /api/v1/ledger?projectKey=<key>&view=words&id=<utterance ref>&context=2
 GET /api/v1/ledger/events                                   # ledger.changed, one per project when it changes
@@ -445,10 +446,15 @@ GET /api/v1/ledger/events                                   # ledger.changed, on
   - `words`: one captured message, what was typed and what was quoted, and with `context` (0 to 20) the turns around it from the session's journal, as `agenthail ledger words --json` prints it. Only the host that captured the message holds those turns; asked elsewhere, it answers `409` naming that host. `agenthail ledger words` reads through this view, so it needs the daemon running.
 - **Work filters.** With no filter, the `work` view lists every work item, settled and deleted ones included. With any filter, it selects as `agenthail ledger list` does: `q`, `state`, `type`, `priority`, `label`, `assignee`, `clause`, `found` and `all`.
 - **Paging.** Lists are ordered by id and paged with `limit` (1 to 100) and the `nextCursor` of the previous page. A page starts after that id, so items added meanwhile don't shift it. A page also ends early when the next entry would take it past the reader's size limit (16 KiB over MCP, 1 MiB over HTTP). An item that alone exceeds that limit, on a page or in the `item` view, keeps the newest timeline entries that fit, and its `timelineOmitted` counts the older ones left out; `agenthail ledger show` prints the whole timeline.
+- **Reading only what changed.** An unfiltered `work` view carries a `version`. Send it back as `since`, or send a version from the change stream, to get only the items that read differently now, whatever changed them:
+  - The answer has `partial: true`, the changed items whole in `work`, the ids of items that left the ledger in `removed` (on the first page only, and only when there are any), and the new `version`. An item that was deleted is still an item: it comes in `work` with `state: "deleted"`. When only something other than work changed, `work` is empty.
+  - Replace items by `id`. Pages work as in a full read: send the same `since` with each `cursor`, keep the first page's `version`, and use it once the last page is in. A change made between pages comes with the next `since`, so an item can come twice.
+  - A version the daemon does not know, such as one from before it restarted or from another daemon, is answered as a full read with `partial: false`. If a later page of a partial read has no `partial: true`, drop that read and start a full one. A daemon older than this ignores `since` and sends no `partial`.
+  - `since` with a work filter or another view is refused with `400`.
 - **Caching.** Every answer carries an `ETag`, a hash of its exact bytes. Send it back as `If-None-Match` and an unchanged answer is `304 Not Modified`. Two different answers never share a tag, including after the daemon rebuilds a board from the log.
 - **Sync.** On a host that replicates the ledger, the board's `sync` shows the owner, the pulled cursor, writes not yet replayed, the owner's head as last seen, and how far behind that is. A write from this host goes to the owner, and the daemon pulls right after, so a read that follows shows it. If that pull fails, the write still stands, since the owner recorded it. `sync.error` says why the pull failed until a later pull succeeds.
 - **The change stream.** `GET /api/v1/ledger/events` is server-sent events, and keeps no history:
-  - On connect, it sends a `ledger.changed` event with the current `version` for every project with a ledger. The version is the board's ETag.
+  - On connect, it sends a `ledger.changed` event with the current `version` for every project with a ledger. The version is a string to compare for equality or send as `since`; it changes whenever a work item or the board reads differently, and when the daemon restarts.
   - After that, it sends one event per changed project at most once a second, however many events were written meanwhile. A client that reads slowly gets the newest version of each project it missed, and is never dropped.
   - A client that reconnects should refetch what it shows.
 

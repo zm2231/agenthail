@@ -107,7 +107,7 @@ pub fn recent(h: &Handoffs, k: &Kit) -> El {
                                 .child(text(format!("{} · {}", o.label, o.route)).font(k.text(BODY)).color(if o.tone == Tone::Problem { theme::fail() } else { theme::ink() }).truncate().grow(1.0).min_w(0.0))
                                 .child(text(feed::catalog::ago(&o.created_at, now)).font(k.text(META)).color(theme::ink2())),
                         )
-                        .children(o.detail.as_deref().map(close_up).filter(|d| !d.is_empty()).map(|d| text(d).font(k.text(META)).color(theme::ink2()).wrap().max_lines(3).selectable(true)))
+                        .children(o.detail.as_deref().map(|d| if agenthail_ui::form::touch() { close_up(d) } else { d.to_string() }).filter(|d| !d.is_empty()).map(|d| text(d).font(k.text(META)).color(theme::ink2()).wrap().max_lines(3).selectable(true)))
                         .children(o.problem.map(|p| text(p).font(k.text(META)).color(theme::fail()).wrap())),
                 );
             }

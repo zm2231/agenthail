@@ -133,22 +133,23 @@ func (s needSources) dismissedNow(item decisionItem) bool {
 
 // settleNeeds decides each presented row's need and shows it on the row, naming its holder from the other rows.
 func settleNeeds(rows []dashboardSession, sources needSources) map[string]rowNeed {
-	byID := make(map[string]dashboardSession, len(rows))
+	aliases := make(map[string]string, len(rows))
 	for _, row := range rows {
-		byID[row.ID] = row
+		aliases[row.ID] = row.Alias
 	}
+	aliasOf := func(sessionID string) string { return aliases[sessionID] }
 	needs := make(map[string]rowNeed, len(rows))
 	for i := range rows {
-		needs[rows[i].ID] = sources.settle(&rows[i], byID)
+		needs[rows[i].ID] = sources.settle(&rows[i], aliasOf)
 	}
 	return needs
 }
 
 // settle decides a presented row's need and shows it on the row, naming its holder from the other rows.
-func (s needSources) settle(row *dashboardSession, rows map[string]dashboardSession) rowNeed {
+func (s needSources) settle(row *dashboardSession, aliasOf func(string) string) rowNeed {
 	need := s.needOf(*row)
 	if need.held != nil && need.heldBy == "" {
-		need.heldBy = hearerLabel(*need.held, rows)
+		need.heldBy = hearerLabel(*need.held, aliasOf)
 	}
 	need.apply(row)
 	return need
@@ -168,8 +169,8 @@ func (n rowNeed) setAsideKind() string {
 	return n.setAside.Kind
 }
 
-func hearerLabel(held leadHandledItem, rows map[string]dashboardSession) string {
-	if alias := rows[held.HeldBy].Alias; alias != "" {
+func hearerLabel(held leadHandledItem, aliasOf func(string) string) string {
+	if alias := aliasOf(held.HeldBy); alias != "" {
 		return "@" + alias
 	}
 	if held.Role == "spawner" {

@@ -14,14 +14,18 @@ static FAILED: Mutex<Option<String>> = Mutex::new(None);
 static FAILED_AT: Mutex<Option<Instant>> = Mutex::new(None);
 const COMPUTER: &str = "computer";
 const WRITE_RETRY: Duration = Duration::from_secs(2);
+const APART: Duration = Duration::from_millis(250);
+static ENCODED_AT: Mutex<Option<Instant>> = Mutex::new(None);
 static MOVED: AtomicU64 = AtomicU64::new(0);
 static SEEN: AtomicU64 = AtomicU64::new(0);
 #[cfg(test)]
 static ENCODES: AtomicU64 = AtomicU64::new(0);
 
-/// Called from every view run and any change made outside one, so a poll knows saved state may have moved.
+/// The view runs after the poll that follows an input, so only another poll can save what it changed.
 pub fn touched() {
-    MOVED.fetch_add(1, Ordering::Relaxed);
+    if MOVED.fetch_add(1, Ordering::Relaxed) == SEEN.load(Ordering::Relaxed) {
+        agenthail_ui::wake::poke();
+    }
 }
 
 #[cfg(test)]
@@ -266,6 +270,7 @@ pub fn save(s: &App) {
         return;
     }
     let now = encode(s);
+    *ENCODED_AT.lock().expect("layout lock") = Some(Instant::now());
     let mut last = LAST.lock().expect("layout lock");
     if *last != now {
         let _ = writer().send((now.clone(), None));
@@ -274,9 +279,13 @@ pub fn save(s: &App) {
 }
 
 pub fn save_if_touched(s: &App, changed: bool) {
-    let moved = MOVED.load(Ordering::Relaxed);
-    let unseen = SEEN.swap(moved, Ordering::Relaxed) != moved;
-    if changed || unseen || FAILED_AT.lock().expect("layout lock").is_some() {
+    let moved = MOVED.fetch_add(u64::from(changed), Ordering::Relaxed) + u64::from(changed);
+    if moved == SEEN.load(Ordering::Relaxed) && FAILED_AT.lock().expect("layout lock").is_none() {
+        return;
+    }
+    let last = *ENCODED_AT.lock().expect("layout lock");
+    if last.is_none_or(|at| agenthail_ui::wake::due_after(at, APART)) {
+        SEEN.store(moved, Ordering::Relaxed);
         save(s);
     }
 }

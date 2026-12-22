@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -21,13 +22,6 @@ func TestAWaitingSessionKeepsItsAttentionAcrossAProgressUpsert(t *testing.T) {
 	fake.sessions = map[string]surface.Session{lead.ID: lead}
 	fake.observations[lead.ID] = &surface.TurnObservation{Status: surface.StatusBusy, ActiveTurnID: "turn-1", WaitingOn: waiting}
 	d.discoverCatalog(context.Background())
-	lead.Plan, lead.LastActive = &surface.Plan{Done: 1, Total: 3}, time.Now().UTC()
-	fake.sessions[lead.ID] = lead
-	d.discoverCatalog(context.Background())
-	_, latest, err := store.CatalogState()
-	if err != nil {
-		t.Fatal(err)
-	}
 	server := httptest.NewServer(d.dashboardHandler(&dashboardServer{token: "dashboard-secret"}))
 	defer server.Close()
 	get := func(path string) *http.Response {
@@ -46,19 +40,32 @@ func TestAWaitingSessionKeepsItsAttentionAcrossAProgressUpsert(t *testing.T) {
 		return response
 	}
 	var upserts []dashboardSession
-	response := get("/api/v1/catalog-events?after=0")
-	reader := bufio.NewReader(response.Body)
-	for seq := uint64(0); seq < latest; {
-		event := receiveCatalogSSE(t, reader)
-		seq = event.Seq
-		var data struct {
-			Session dashboardSession `json:"session"`
+	seq := uint64(0)
+	stream := func() {
+		t.Helper()
+		_, latest, err := store.CatalogState()
+		if err != nil {
+			t.Fatal(err)
 		}
-		if event.Type == "session.upserted" && json.Unmarshal(event.Data, &data) == nil && data.Session.ID == lead.ID {
-			upserts = append(upserts, data.Session)
+		response := get(fmt.Sprintf("/api/v1/catalog-events?after=%d", seq))
+		defer response.Body.Close()
+		reader := bufio.NewReader(response.Body)
+		for seq < latest {
+			event := receiveCatalogSSE(t, reader)
+			seq = event.Seq
+			var data struct {
+				Session dashboardSession `json:"session"`
+			}
+			if event.Type == "session.upserted" && json.Unmarshal(event.Data, &data) == nil && data.Session.ID == lead.ID {
+				upserts = append(upserts, data.Session)
+			}
 		}
 	}
-	response.Body.Close()
+	stream()
+	lead.Plan, lead.LastActive = &surface.Plan{Done: 1, Total: 3}, time.Now().UTC()
+	fake.sessions[lead.ID] = lead
+	d.discoverCatalog(context.Background())
+	stream()
 	if len(upserts) < 2 || upserts[len(upserts)-1].Plan == nil {
 		t.Fatalf("streamed %d upserts of the waiting session, want the wait and then its progress", len(upserts))
 	}

@@ -15,20 +15,22 @@ func (r *Registry) CatalogEventsAfter(after uint64, limit int) (CatalogEventWind
 	if err != nil {
 		return CatalogEventWindow{}, err
 	}
-	var earliest, latest sql.NullInt64
-	if err := tx.QueryRow(`SELECT (SELECT MIN(seq) FROM catalog_events),(SELECT MAX(seq) FROM catalog_events)`).Scan(&earliest, &latest); err != nil {
+	var latest sql.NullInt64
+	var expired, collapsed uint64
+	if err := tx.QueryRow(`SELECT (SELECT MAX(seq) FROM catalog_events),events_expired_seq,events_collapsed_seq FROM catalog_state WHERE id=1`).Scan(&latest, &expired, &collapsed); err != nil {
 		return CatalogEventWindow{}, err
 	}
 	window := CatalogEventWindow{Events: []CatalogEvent{}, HostEpoch: epoch}
-	if !earliest.Valid || !latest.Valid {
+	if !latest.Valid {
 		if err := tx.Commit(); err != nil {
 			return CatalogEventWindow{}, err
 		}
 		return window, nil
 	}
-	window.EarliestSeq = uint64(earliest.Int64)
+	window.EarliestSeq = expired + 1
 	window.LatestSeq = uint64(latest.Int64)
-	window.Gap = after < window.EarliestSeq-1 || after > window.LatestSeq
+	window.Gap = after < expired || after > window.LatestSeq
+	window.Collapsed = after < collapsed
 	if window.Gap {
 		if err := tx.Commit(); err != nil {
 			return CatalogEventWindow{}, err

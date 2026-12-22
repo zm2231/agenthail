@@ -33,6 +33,18 @@ final class ProjectNowUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Nothing in the last day"].exists)
     }
 
+    func testALongSleepingStatusStaysInsideTheLeadCard() {
+        let app = launch("sleeping")
+        let lead = app.buttons["project-lead"]
+        XCTAssertTrue(lead.waitForExistence(timeout: 5))
+        let screen = app.windows.firstMatch.frame
+        for element in [lead, app.staticTexts["project-lead-status"], app.buttons["Open"], app.buttons["project-brief"]] {
+            XCTAssertTrue(element.exists)
+            XCTAssertGreaterThanOrEqual(element.frame.minX, screen.minX, "\(element.identifier) starts on screen")
+            XCTAssertLessThanOrEqual(element.frame.maxX, screen.maxX, "\(element.identifier) ends on screen")
+        }
+        record(app, "sleeping lead")
+    }
 
     private func record(_ app: XCUIApplication, _ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot())

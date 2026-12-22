@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"sync"
 
@@ -11,6 +12,7 @@ import (
 type catalogViewCache struct {
 	mu     sync.Mutex
 	key    registry.CatalogPresentationKey
+	held   uint64
 	state  *catalogViewState
 	builds int
 }
@@ -24,12 +26,16 @@ func (d *Daemon) loadCatalogViewState() (catalogViewState, error) {
 	if err != nil {
 		return catalogViewState{}, err
 	}
-	if c.state == nil || c.key != key {
+	_, held, err := d.heldWorkBySession()
+	if err != nil {
+		return catalogViewState{}, fmt.Errorf("read held work: %w", err)
+	}
+	if c.state == nil || c.key != key || c.held != held {
 		state, err := d.buildCatalogViewState()
 		if err != nil {
 			return catalogViewState{}, err
 		}
-		c.key, c.state = key, &state
+		c.key, c.held, c.state = key, held, &state
 		c.builds++
 	}
 	return c.state.clone(), nil

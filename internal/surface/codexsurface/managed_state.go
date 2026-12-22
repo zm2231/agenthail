@@ -12,7 +12,7 @@ var managedStateRetry = time.Second
 // watchManagedState forwards a managed thread's goal, context and command
 // changes until ctx ends, reconnecting to the app-server when its connection
 // is lost. The thread's content comes from its rollout, not from here.
-func (c *Codex) watchManagedState(ctx context.Context, sess surface.Session, onEvent func(surface.StreamEvent), commands *surface.CommandsWatch) {
+func (c *Codex) watchManagedState(ctx context.Context, sess surface.Session, onEvent func(surface.StreamEvent), commands *surface.StateWatch) {
 	var last surface.ContextUsage
 	for ctx.Err() == nil {
 		if client, err := c.openReader(ctx, &sess); err == nil {
@@ -26,7 +26,7 @@ func (c *Codex) watchManagedState(ctx context.Context, sess surface.Session, onE
 	}
 }
 
-func (c *Codex) watchManagedClient(ctx context.Context, client codexClient, sess *surface.Session, onEvent func(surface.StreamEvent), commands *surface.CommandsWatch, last *surface.ContextUsage) {
+func (c *Codex) watchManagedClient(ctx context.Context, client codexClient, sess *surface.Session, onEvent func(surface.StreamEvent), commands *surface.StateWatch, last *surface.ContextUsage) {
 	poll := func() {
 		if usage, err := c.ContextUsage(ctx, sess); err == nil && usage != nil && *usage != *last {
 			*last = *usage

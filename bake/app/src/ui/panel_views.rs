@@ -153,6 +153,7 @@ pub fn pump(s: &mut App) -> bool {
     } else if s.panel.chats.chats.get(&chat).is_none_or(|c| c.selected != s.tab) {
         let tab = s.tab.clone();
         s.panel.chats.chat(&chat).selected = tab;
+        crate::over::layout::touched();
     }
     if s.panel.chats.chats.get(&chat).is_none_or(|c| c.since == 0) {
         s.panel.chats.chat(&chat).since = feed::composer::now_ms();

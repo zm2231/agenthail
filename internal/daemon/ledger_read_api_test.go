@@ -127,6 +127,48 @@ func TestTheLedgerReadRouteServesEachViewWithAnETagOfItsContent(t *testing.T) {
 	}
 }
 
+func TestTheWorkViewAnswersWhatChangedSinceAStreamedVersion(t *testing.T) {
+	shortLedgerChangeWait(t)
+	d, r, handler := ledgerDaemon(t)
+	p := addLedgerProject(t, r, "proj-since", "since-key")
+	p.session(t, r, "worker")
+	store := d.ledgerStore()
+	first, second := addWork(t, store, p.key, "one"), addWork(t, store, p.key, "two")
+	target := "/api/v1/ledger?projectKey=" + p.key + "&view=work"
+	full, _ := ledgerGetJSON(t, handler, target)
+	if _, marked := full["partial"]; marked || full["version"] == "" || len(full["work"].([]any)) != 2 {
+		t.Fatalf("a full read answered %v", full)
+	}
+	next := openLedgerStream(t, handler)
+	if sent, ok := next(10 * time.Second); !ok || sent.ProjectKey != p.key {
+		t.Fatalf("the stream opened with %+v", sent)
+	}
+	if _, err := store.Work(ledger.WorkRequest{ProjectKey: p.key, SessionID: "worker", Action: ledger.WorkDelete, ItemID: second.ID, Reason: "a repeat"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	sent, ok := next(10 * time.Second)
+	if !ok || sent.Version == full["version"] {
+		t.Fatalf("a delete sent %+v after version %v", sent, full["version"])
+	}
+	changed, _ := ledgerGetJSON(t, handler, target+"&since="+full["version"].(string))
+	rows := changed["work"].([]any)
+	if changed["partial"] != true || changed["version"] != sent.Version || changed["phaseLabels"] == nil || len(rows) != 1 || rows[0].(map[string]any)["id"] != second.ID || rows[0].(map[string]any)["state"] != "deleted" {
+		t.Fatalf("since %v answered %v, want only the deleted item at %s", full["version"], changed, sent.Version)
+	}
+	if none, _ := ledgerGetJSON(t, handler, target+"&since="+sent.Version); none["partial"] != true || len(none["work"].([]any)) != 0 {
+		t.Fatalf("the streamed version answered %v, want nothing changed", none)
+	}
+	if unknown, _ := ledgerGetJSON(t, handler, target+"&since=gone.7"); unknown["partial"] != false || len(unknown["work"].([]any)) != 2 {
+		t.Fatalf("an unknown version answered %v, want everything", unknown)
+	}
+	if w := ledgerGet(t, handler, target+"&state=open&since="+sent.Version, ""); w.Code != http.StatusBadRequest {
+		t.Fatalf("since with a filter answered %d %s", w.Code, w.Body)
+	}
+	if open, _ := ledgerGetJSON(t, handler, target+"&state=open"); len(open["work"].([]any)) != 1 || open["work"].([]any)[0].(map[string]any)["id"] != first.ID {
+		t.Fatalf("the filtered view answered %v", open)
+	}
+}
+
 func normalizedJSON(t *testing.T, raw []byte) []byte {
 	t.Helper()
 	var value any
@@ -164,6 +206,15 @@ func shortLedgerChangeWait(t *testing.T) {
 	t.Cleanup(func() { ledgerChangeWait = wait })
 }
 
+func currentLedgerVersion(t *testing.T, d *Daemon, key string) string {
+	t.Helper()
+	version, err := d.ledgerVersion(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return version
+}
+
 func TestTheLedgerStreamSendsAFewVersionsForAReplayOfThousandsOfEvents(t *testing.T) {
 	shortLedgerChangeWait(t)
 	d, r, handler := ledgerDaemon(t)
@@ -171,9 +222,8 @@ func TestTheLedgerStreamSendsAFewVersionsForAReplayOfThousandsOfEvents(t *testin
 	store := d.ledgerStore()
 	addWork(t, store, p.key, "build the index")
 	receive := openLedgerStream(t, handler)
-	_, etag := ledgerGetJSON(t, handler, "/api/v1/ledger?projectKey="+p.key)
-	if first, ok := receive(5 * time.Second); !ok || first.ProjectKey != p.key || first.Version != etag {
-		t.Fatalf("on connect the stream sent %+v, want %s at %s", first, p.key, etag)
+	if first, ok := receive(5 * time.Second); !ok || first.ProjectKey != p.key || first.Version != currentLedgerVersion(t, d, p.key) {
+		t.Fatalf("on connect the stream sent %+v, want %s at %s", first, p.key, currentLedgerVersion(t, d, p.key))
 	}
 
 	const replayed = 3000
@@ -185,12 +235,11 @@ func TestTheLedgerStreamSendsAFewVersionsForAReplayOfThousandsOfEvents(t *testin
 		}
 	}
 	took := time.Since(began)
-	_, now := ledgerGetJSON(t, handler, "/api/v1/ledger?projectKey="+p.key)
 	var published []ledgerChange
-	for len(published) == 0 || published[len(published)-1].Version != now {
+	for len(published) == 0 || published[len(published)-1].Version != currentLedgerVersion(t, d, p.key) {
 		change, ok := receive(time.Minute)
 		if !ok {
-			t.Fatalf("after %d publishes the stream never sent the board's ETag %s", len(published), now)
+			t.Fatalf("after %d publishes the stream never sent the version %s", len(published), currentLedgerVersion(t, d, p.key))
 		}
 		published = append(published, change)
 	}
@@ -198,8 +247,9 @@ func TestTheLedgerStreamSendsAFewVersionsForAReplayOfThousandsOfEvents(t *testin
 		t.Fatalf("%d events written in %s gave %d publishes, want 1 to %d", replayed, took, len(published), most)
 	}
 
+	now := published[len(published)-1].Version
 	addWork(t, store, p.key, "keep it fast")
-	_, next := ledgerGetJSON(t, handler, "/api/v1/ledger?projectKey="+p.key)
+	next := currentLedgerVersion(t, d, p.key)
 	for {
 		change, ok := receive(time.Minute)
 		if !ok {
@@ -335,8 +385,8 @@ func TestTheLedgerStreamKeepsAReaderThatFallsBehindOnManyProjects(t *testing.T) 
 		latest[change.ProjectKey] = change.Version
 	}
 	for _, key := range keys {
-		if _, etag := ledgerGetJSON(t, handler, "/api/v1/ledger?projectKey="+key); latest[key] != etag {
-			t.Fatalf("%s: the stream's version %s is not the board's ETag %s", key, latest[key], etag)
+		if now := currentLedgerVersion(t, d, key); latest[key] != now {
+			t.Fatalf("%s: the stream's version is %s, now %s", key, latest[key], now)
 		}
 	}
 	addWork(t, store, keys[0], "keep it fast")

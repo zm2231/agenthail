@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"sync"
 
 	"github.com/zm2231/agenthail/internal/daemon/prwatch"
 	"github.com/zm2231/agenthail/internal/registry"
@@ -11,6 +12,7 @@ import (
 )
 
 type presentationFingerprint struct {
+	epoch      string
 	generation uint64
 	row        dashboardSession
 	raw        json.RawMessage
@@ -25,57 +27,78 @@ type presentationMergedFields struct {
 
 // Every projection write takes a new generation, so an unchanged generation means an unchanged projection.
 type presentationFingerprints struct {
-	epoch string
-	rows  map[string]presentationFingerprint
+	mu   sync.Mutex
+	rows map[string]presentationFingerprint
 }
 
-func (c *presentationFingerprints) stale(id string, generation uint64) bool {
-	cached, ok := c.rows[id]
-	return !ok || cached.generation != generation
+// presentationReader holds the projections one read matched, so what other reads do to the shared cache cannot reach it.
+type presentationReader struct {
+	cache       *presentationFingerprints
+	projections map[string]presentationFingerprint
+	behind      bool
 }
 
-func (c *presentationFingerprints) valid(read registry.CatalogPresentation) bool {
-	if c.rows == nil || c.epoch != read.HostEpoch {
+func (c *presentationFingerprints) reader() presentationReader {
+	return presentationReader{cache: c, projections: map[string]presentationFingerprint{}}
+}
+
+func (r *presentationReader) stale(id string, generation uint64) bool {
+	r.cache.mu.Lock()
+	cached, ok := r.cache.rows[id]
+	r.cache.mu.Unlock()
+	if !ok || cached.generation != generation {
+		r.behind = r.behind || cached.generation > generation
+		return true
+	}
+	r.projections[id] = cached
+	return false
+}
+
+// A generation that went back may be reused for another projection, so nothing matched beside it can be trusted.
+func (r *presentationReader) valid(epoch string) bool {
+	if r.behind {
 		return false
 	}
-	for _, row := range read.Rows {
-		if cached, ok := c.rows[row.ID]; ok && row.Freshness.Generation < cached.generation {
+	for _, matched := range r.projections {
+		if matched.epoch != epoch {
 			return false
 		}
 	}
 	return true
 }
 
-func (c *presentationFingerprints) reset(epoch string) {
-	c.epoch = epoch
-	c.rows = map[string]presentationFingerprint{}
-}
-
-func (c *presentationFingerprints) adopt(read registry.CatalogPresentation) error {
-	live := make(map[string]bool, len(read.Rows))
+func (r *presentationReader) decode(read registry.CatalogPresentation) error {
 	for _, row := range read.Rows {
-		live[row.ID] = true
 		raw, ok := read.Fingerprints[row.ID]
 		if !ok {
 			continue
 		}
-		var decoded presentationFingerprint
+		decoded := presentationFingerprint{epoch: read.HostEpoch, generation: row.Freshness.Generation, raw: raw}
 		if err := json.Unmarshal(raw, &decoded.row); err != nil {
 			return fmt.Errorf("read presentation %s: %w", row.ID, err)
 		}
-		decoded.raw = raw
-		decoded.generation = row.Freshness.Generation
-		c.rows[row.ID] = decoded
+		r.projections[row.ID] = decoded
+	}
+	return nil
+}
+
+func (c *presentationFingerprints) adopt(read registry.CatalogPresentation, projections map[string]presentationFingerprint, reset bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.rows == nil || reset {
+		c.rows = make(map[string]presentationFingerprint, len(projections))
+	}
+	for id := range read.Fingerprints {
+		c.rows[id] = projections[id]
 	}
 	if !read.History {
-		return nil
+		return
 	}
 	for id := range c.rows {
-		if !live[id] {
+		if _, live := projections[id]; !live {
 			delete(c.rows, id)
 		}
 	}
-	return nil
 }
 
 func presentationRow(record registry.CatalogPresentationRow, source presentationFingerprint, prViews func([]registry.SessionPR) []prwatch.View) (dashboardSession, error) {

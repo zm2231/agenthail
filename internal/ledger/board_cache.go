@@ -138,13 +138,38 @@ func (s *Store) Board(projectKey string) (*Board, error) {
 	return board, nil
 }
 
+// Heads is each project's newest event. Any process may append events, which moves its project's head; only the daemon,
+// through its one store, reorders or moves the events a ledger has, which moves Generation. While both hold, so do the
+// boards.
+func (s *Store) Heads() (map[string]int64, error) {
+	rows, err := s.read.Query(`WITH RECURSIVE projects(key) AS (SELECT MIN(project_key) FROM ledger_events
+		UNION ALL SELECT (SELECT MIN(project_key) FROM ledger_events WHERE project_key>projects.key) FROM projects WHERE projects.key IS NOT NULL)
+		SELECT key,(SELECT MAX(seq) FROM ledger_events WHERE project_key=key) FROM projects WHERE key IS NOT NULL`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	heads := map[string]int64{}
+	for rows.Next() {
+		var key string
+		var seq int64
+		if err := rows.Scan(&key, &seq); err != nil {
+			return nil, err
+		}
+		heads[key] = seq
+	}
+	return heads, rows.Err()
+}
+
 func (s *Store) Forget(projectKeys ...string) {
-	s.writes.Add(1)
+	defer s.feeds.forget(projectKeys)
 	if s.cache == nil {
+		s.writes.Add(1)
 		return
 	}
 	s.cache.mu.Lock()
 	defer s.cache.mu.Unlock()
+	s.writes.Add(1)
 	for _, key := range projectKeys {
 		delete(s.cache.boards, key)
 	}

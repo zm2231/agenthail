@@ -29,6 +29,7 @@ type claudeContextRecord struct {
 	UUID           string `json:"uuid"`
 	Type           string `json:"type"`
 	Subtype        string `json:"subtype"`
+	IsSidechain    bool   `json:"isSidechain"`
 	Timestamp      string `json:"timestamp"`
 	RequestedModel string `json:"requestedModel"`
 	Params         struct {
@@ -103,7 +104,7 @@ func (c *Claude) transcriptContextUsage(ctx context.Context, sess *surface.Sessi
 	}
 	visit := func(line []byte) error {
 		var record claudeContextRecord
-		if json.Unmarshal(line, &record) != nil {
+		if json.Unmarshal(line, &record) != nil || record.IsSidechain {
 			return nil
 		}
 		at, _ := time.Parse(time.RFC3339Nano, record.Timestamp)
