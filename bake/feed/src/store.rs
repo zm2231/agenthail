@@ -177,6 +177,7 @@ impl Transcript {
                 }
                 Event::Remove(id) => {
                     if let Some(at) = self.index.remove(&id) {
+                        self.expanded.remove(&id);
                         self.items.remove(at);
                         self.index = self.items.iter().enumerate().map(|(i, item)| (item.id.clone(), i)).collect();
                         self.touch(at);
@@ -378,6 +379,9 @@ mod tests {
         assert!(!t.item("b").unwrap().truncated && !t.item("c").unwrap().truncated);
         assert!(t.expand("a", 1, full(EXPANDED_CAP / 2)), "and loads again when asked");
         assert!(t.item("b").unwrap().truncated && !t.item("c").unwrap().truncated);
+        t.apply(2, vec![Event::Remove("a".into())]);
+        assert!(t.expand("b", 1, full(EXPANDED_CAP / 3)));
+        assert!(!t.item("b").unwrap().truncated && !t.item("c").unwrap().truncated, "a removed item's body no longer counts");
     }
 
     #[test]
