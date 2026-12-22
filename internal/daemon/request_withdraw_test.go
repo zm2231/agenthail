@@ -168,8 +168,7 @@ func TestAReplacedLeadsRequestIsShownApartAndDoesNotNeedThePerson(t *testing.T) 
 	if replaced.Attention == nil || replaced.Attention.Kind != daemonapi.AttentionReplacedRequest {
 		t.Fatalf("replaced lead attention=%+v", replaced.Attention)
 	}
-	plan := sessionViewPlan{rows: map[string]*dashboardSession{"old": &replaced}}
-	if summary := plan.summary([]SessionViewFamily{{RootID: "old", Members: []SessionViewMember{{ID: "old"}}}}); summary.AttentionFamilies != 0 {
+	if summary := newSessionViewPlan([]dashboardSession{replaced}, "all", SessionViewFilters{}, time.Now()).view.Summary; summary.AttentionFamilies != 0 {
 		t.Fatalf("summary=%+v, want a replaced lead's request not counted", summary)
 	}
 }

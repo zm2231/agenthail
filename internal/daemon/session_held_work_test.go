@@ -3,6 +3,7 @@ package daemon
 import (
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"testing"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/zm2231/agenthail/internal/ledger"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/registry/registrytest"
+	"github.com/zm2231/agenthail/internal/surface"
 	"github.com/zm2231/agenthail/internal/surface/codexsurface"
 	"github.com/zm2231/agenthail/internal/testkit"
 )
@@ -102,4 +104,181 @@ func TestAViewBuiltAfterAWorkItemClosesDropsItBeforeTheCloseIsAnnounced(t *testi
 	if held := h.heldWorkIn(path, id); len(held) != 0 {
 		t.Fatalf("the row still shows %+v after the close committed", held)
 	}
+}
+
+func openHeldWorkRegistry(t *testing.T) *registry.Registry {
+	t.Helper()
+	reg, err := registry.Open(registrytest.Path(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { reg.Close() })
+	return reg
+}
+
+func TestKeptHeldWorkMatchesTheLedgerAfterEveryKindOfWrite(t *testing.T) {
+	reg := openHeldWorkRegistry(t)
+	d := newTestDaemon(t, reg, nil)
+	recordPresentation(t, reg, surface.Session{ID: "worker", Name: "worker", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop, Status: surface.StatusBusy}, dashboardSession{})
+	store, otherProcess := d.ledgerStore(), ledger.NewStore(reg.WriteDB(), reg.ReadDB())
+	step := func(name string, holds bool, write func()) {
+		t.Helper()
+		if _, _, err := d.heldWorkBySession(); err != nil {
+			t.Fatal(err)
+		}
+		write()
+		kept, _, err := d.heldWorkBySession()
+		if err != nil {
+			t.Fatal(err)
+		}
+		fresh, err := readHeldWork(ledger.NewStore(reg.WriteDB(), reg.ReadDB()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(kept, fresh) {
+			t.Fatalf("after %s the kept held work is\n%+v\nand the ledger holds\n%+v", name, kept, fresh)
+		}
+		if held := len(kept["worker"]) > 0; held != holds {
+			t.Fatalf("after %s the worker holds work: %v, want %v", name, held, holds)
+		}
+		if listed := viewSession(t, d, "worker").HeldWork; !reflect.DeepEqual(listed, kept["worker"]) {
+			t.Fatalf("after %s the list shows %+v held, want %+v", name, listed, kept["worker"])
+		}
+	}
+	var item string
+	work := func(session string, req ledger.WorkRequest) func() {
+		return func() {
+			if req.Action != ledger.WorkAdd {
+				req.ItemID = item
+			}
+			if result := workAs(t, store, session, req); item == "" {
+				item = result.Item.ID
+			}
+		}
+	}
+	step("adding an item", false, work("lead", ledger.WorkRequest{Action: ledger.WorkAdd, Text: "retire the nightly cron"}))
+	step("claiming it", true, work("worker", ledger.WorkRequest{Action: ledger.WorkClaim}))
+	step("a log", true, work("worker", ledger.WorkRequest{Action: ledger.WorkLog, Text: "dropped the stale step", LogType: "decision"}))
+	step("a comment", true, work("lead", ledger.WorkRequest{Action: ledger.WorkComment, Text: "keep the weekly one"}))
+	text := "retire the nightly and hourly crons"
+	step("new words", true, work("worker", ledger.WorkRequest{Action: ledger.WorkEdit, Change: ledger.WorkChange{Text: &text}}))
+	step("blocking it", true, work("worker", ledger.WorkRequest{Action: ledger.WorkBlock, Reason: "needs a decision"}))
+	step("unblocking it", false, work("worker", ledger.WorkRequest{Action: ledger.WorkUnblock}))
+	step("claiming it again", true, work("worker", ledger.WorkRequest{Action: ledger.WorkClaim}))
+	step("a log from another process", true, func() {
+		workAs(t, otherProcess, "worker", ledger.WorkRequest{Action: ledger.WorkLog, ItemID: item, Text: "logged by the command line", LogType: "progress"})
+	})
+	step("a release from another process", false, func() {
+		workAs(t, otherProcess, "worker", ledger.WorkRequest{Action: ledger.WorkRelease, ItemID: item})
+	})
+	step("a claim from another process", true, func() {
+		workAs(t, otherProcess, "worker", ledger.WorkRequest{Action: ledger.WorkClaim, ItemID: item})
+	})
+	step("submitting it", true, work("worker", ledger.WorkRequest{Action: ledger.WorkSubmit}))
+
+	said := ledger.Utterance{ProjectKey: heldWorkProject, Ref: ledger.PromptRef("approve"), SpeakerID: "person", TargetID: "lead", Surface: "terminal", Text: "looks good", CapturedBy: ledger.CapturedByHook}
+	if err := store.Enable(heldWorkProject, ledger.AttachEachPrompt); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.RecordUtterance(said); err != nil {
+		t.Fatal(err)
+	}
+	step("the person's approval", false, work("lead", ledger.WorkRequest{Action: ledger.WorkApprove, UtteranceID: said.Ref}))
+	step("finding that approval was not the person's words", true, func() {
+		if done, err := store.ReclassifyUtterance(heldWorkProject, said.Ref, "scheduled", time.Now()); err != nil || !done {
+			t.Fatalf("reclassify: %v %v", done, err)
+		}
+	})
+
+	moved := "repo:github.com/acme/renamed"
+	step("moving the project, before the daemon hears of it", true, func() {
+		if _, err := reg.AdoptProjectMoves([]registry.ProjectMove{{From: heldWorkProject, To: moved, ChangedAt: time.Now(), OriginHost: "h-a"}}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if kept, _, err := d.heldWorkBySession(); err != nil || kept["worker"][0].ProjectKey != moved {
+		t.Fatalf("held work after the move: %+v, %v", kept, err)
+	}
+}
+
+func TestKeptHeldWorkFollowsTheOrderItsOwnerGivesTheLedger(t *testing.T) {
+	reg, ownerReg := openHeldWorkRegistry(t), openHeldWorkRegistry(t)
+	d := newTestDaemon(t, reg, nil)
+	replica, owner := d.ledgerStore(), ledger.NewCachedStore(ownerReg.WriteDB(), ownerReg.ReadDB())
+	replicaID, ownerID := registryHostID(t, reg), registryHostID(t, ownerReg)
+	item := workAs(t, owner, "lead", ledger.WorkRequest{Action: ledger.WorkAdd, Text: "retire the nightly cron"}).Item.ID
+	workAs(t, owner, "worker", ledger.WorkRequest{Action: ledger.WorkClaim, ItemID: item})
+	if err := owner.ClaimOwnership(heldWorkProject, replicaID, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := replica.AssignOwner(heldWorkProject, ownerID); err != nil {
+		t.Fatal(err)
+	}
+	latest := func() string {
+		t.Helper()
+		kept, _, err := d.heldWorkBySession()
+		if err != nil {
+			t.Fatal(err)
+		}
+		fresh, err := readHeldWork(ledger.NewStore(reg.WriteDB(), reg.ReadDB()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(kept, fresh) {
+			t.Fatalf("the kept held work is\n%+v\nand the ledger holds\n%+v", kept, fresh)
+		}
+		if len(kept["worker"]) != 1 {
+			t.Fatalf("held work: %+v", kept)
+		}
+		if log := kept["worker"][0].Log; log != nil {
+			return log.Text
+		}
+		return ""
+	}
+	pull := func() {
+		t.Helper()
+		_, cursor, err := replica.Owner(heldWorkProject)
+		if err != nil {
+			t.Fatal(err)
+		}
+		events, err := owner.ExportEvents(heldWorkProject, cursor, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := replica.ApplyPulled(heldWorkProject, ownerID, events); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pull()
+	latest()
+	workAs(t, replica, "worker", ledger.WorkRequest{Action: ledger.WorkLog, ItemID: item, Text: "written on the replica", LogType: "progress"})
+	if got := latest(); got != "written on the replica" {
+		t.Fatalf("latest log %q", got)
+	}
+	workAs(t, owner, "worker", ledger.WorkRequest{Action: ledger.WorkLog, ItemID: item, Text: "written on the owner", LogType: "progress"})
+	pending, err := replica.PendingReplay(heldWorkProject, 100)
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("pending %d, %v", len(pending), err)
+	}
+	seqs, err := owner.AcceptEvents(heldWorkProject, replicaID, pending)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pull()
+	if got := latest(); got != "written on the replica" {
+		t.Fatalf("latest log once the owner ordered its own first: %q", got)
+	}
+	if err := replica.MarkReplayed(heldWorkProject, pending, seqs); err != nil {
+		t.Fatal(err)
+	}
+	latest()
+}
+
+func registryHostID(t *testing.T, reg *registry.Registry) string {
+	t.Helper()
+	var id string
+	if err := reg.ReadDB().QueryRow(`SELECT host_id FROM host_identity WHERE id=1`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
 }

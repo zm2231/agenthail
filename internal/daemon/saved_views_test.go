@@ -170,7 +170,7 @@ func TestTheDashboardStopsOnlyOnceTheBuildsItStartedHaveEnded(t *testing.T) {
 	ctx, cancel := context.WithCancelCause(context.Background())
 	after.ctx, after.cancel, after.server = ctx, cancel, &http.Server{}
 	reached := make(chan struct{}, 1)
-	d.presentation.building = func() {
+	d.presentation.building = func(string) {
 		select {
 		case reached <- struct{}{}:
 		default:

@@ -57,19 +57,19 @@ func assertPresentationMatchesMergePatch(t *testing.T, store *registry.Registry)
 		want[id] = string(encoded)
 	}
 	var cache presentationFingerprints
-	cache.reset("")
-	read, err := store.ReadCatalogPresentation(context.Background(), cache.stale)
+	reader := cache.reader()
+	read, err := store.ReadCatalogPresentation(context.Background(), reader.stale)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := cache.adopt(read); err != nil {
+	if err := reader.decode(read); err != nil {
 		t.Fatal(err)
 	}
 	if len(read.Rows) != len(want) || len(want) == 0 {
 		t.Fatalf("rows=%d want=%d", len(read.Rows), len(want))
 	}
 	for _, record := range read.Rows {
-		row, err := presentationRow(record, cache.rows[record.ID], prwatch.New(nil, nil, nil).Views)
+		row, err := presentationRow(record, reader.projections[record.ID], prwatch.New(nil, nil, nil).Views)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -217,9 +217,9 @@ func TestARowRemovedAndAddedAgainIsReadFresh(t *testing.T) {
 	if before.Capabilities.Send {
 		t.Fatal("setup")
 	}
-	internal := d.presentation.fingerprints
+	cached := d.presentation.fingerprints.rows
 	var stored string
-	for id := range internal.rows {
+	for id := range cached {
 		stored = id
 	}
 	if _, removed, err := store.RemoveHostCatalogRow(hostID, stored, hostID+"::s", "gone"); err != nil || !removed {
