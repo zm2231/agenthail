@@ -85,24 +85,7 @@ pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
         .on_edit(|s: &mut App| &mut s.composer))
         .on_input_key(super::complete::key)
         .on_submit(|s: &mut App, tx: &mut Tx| send(s, tx));
-    let ready = !s.composer.text.trim().is_empty() || super::attach::has(s, &x.id);
-    let send_button = col()
-        .key("send")
-        .size(k.text_size(24.0), k.text_size(24.0))
-        .radius(k.text_size(12.0))
-        .items_center()
-        .justify_center()
-        .fill(if ready { agenthail_ui::theme::ink() } else { agenthail_ui::theme::ink3().alpha(0.4) })
-        .role("button")
-        .label("Send")
-        .press_scale(0.92)
-        .motion(SPRING)
-        .on_press(|s: &mut App, tx: &mut Tx| {
-            if let Some(id) = s.selected().map(str::to_string) {
-                super::complete::submit(s, &id, tx);
-            }
-        })
-        .child(icon(&icons::ARROW_UP, k.text_size(14.0)).color(agenthail_ui::theme::ground()));
+    let send_button = super::send_bar::send(s, &x.id, k);
     let attention = super::send_bar::attention(s, x, k);
     let (stuck, line) = match (s.unsent.has(&x.id), attention) {
         (true, attention) => (Some(stuck(s, &x.id, attention.unwrap_or_else(|| text("")), k)), None),

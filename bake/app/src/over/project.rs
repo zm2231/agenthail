@@ -113,7 +113,7 @@ pub(crate) fn composer(s: &App, placeholder: &str, lead: &str, quiet: bool, k: &
     if let Some(why) = crate::session(s, lead).and_then(feed::notice::read_only) {
         return col().w_full().max_w(agenthail_ui::page::metrics().column_max).px(28.0).pb(16.0).child(col().w_full().radius(14.0).fill(k.c.surface_raised).border(1.0, ui::edge()).child(crate::ui::session::closed_note(why, k))).on_layout(|s: &mut App, r: [f32; 4]| s.cover.set_composer(r));
     }
-    let (to, to2) = (lead.to_string(), lead.to_string());
+    let to = lead.to_string();
     let input = crate::ui::paste::field(text_input(&s.composer, k.text(BODY.lh(21.0)))
         .key("composer")
         .label("Message")
@@ -130,7 +130,7 @@ pub(crate) fn composer(s: &App, placeholder: &str, lead: &str, quiet: bool, k: &
         (true, attention) => (Some(crate::ui::session::stuck(s, lead, attention.unwrap_or_else(|| text("")), k).px(0.0).pb(0.0)), None),
         (false, attention) => (None, attention.map(|a| a.truncate().shrink().min_w(0.0))),
     };
-    let send = IconButton::new(&icons::ARROW_UP).variant(IconButtonVariant::Contrast).label("Send").on_press(move |s: &mut App, tx: &mut Tx| crate::ui::complete::submit(s, &to2, tx)).build(k);
+    let send = crate::ui::send_bar::send(s, lead, k);
     let input = row()
         .key("composer-row")
         .w_full()

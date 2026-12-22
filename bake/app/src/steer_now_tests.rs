@@ -131,7 +131,9 @@ fn steer_now_shows_only_while_a_running_turn_has_a_message_for_it() {
 
     type_text(&mut rt, "look at the tests first");
     assert!(steer_now(&rt), "text in the box during a turn can be steered in");
-    shot(&mut rt, (1440.0, 900.0), "box-text-during-turn");
+    if std::env::var_os("AGENTHAIL_SHOT_DIR").is_some() {
+        Camera::new().shot(&mut rt, (1440.0, 900.0), "box-text-during-turn");
+    }
 
     press(&mut rt, "steer-now");
     let sent = heard(&mut rt, &log, "send");
@@ -170,14 +172,55 @@ fn steer_now_shows_only_while_a_running_turn_has_a_message_for_it() {
     assert!(!steer_now(&rt), "an idle chat has no turn to steer into");
 }
 
-pub(super) fn shot(rt: &mut Runtime<App>, size: (f32, f32), name: &str) {
-    let Some(out) = std::env::var_os("AGENTHAIL_SHOT_DIR").map(std::path::PathBuf::from) else { return };
-    let gpu = rune::render::Gpu::headless();
-    let mut renderer = rune::render::Renderer::new(&gpu.device, rune::render::OFFSCREEN_FORMAT);
-    let target = rune::render::Offscreen::new(&gpu.device, size.0 as u32, size.1 as u32);
-    for _ in 0..30 {
+pub(super) struct Camera(rune::render::Gpu, rune::render::Renderer);
+
+impl Camera {
+    pub(super) fn new() -> Camera {
+        let gpu = rune::render::Gpu::headless();
+        let renderer = rune::render::Renderer::new(&gpu.device, rune::render::OFFSCREEN_FORMAT);
+        Camera(gpu, renderer)
+    }
+
+    pub(super) fn shot(&mut self, rt: &mut Runtime<App>, size: (f32, f32), name: &str) {
+        let Some(out) = std::env::var_os("AGENTHAIL_SHOT_DIR").map(std::path::PathBuf::from) else { return };
+        let target = rune::render::Offscreen::new(&self.0.device, size.0 as u32, size.1 as u32);
+        for _ in 0..30 {
+            rt.frame(DT);
+        }
+        self.1.render_runtime_to_offscreen(&self.0.device, &self.0.queue, &target, rt);
+        rune::render::write_png(&out.join(format!("{name}.png")), size.0 as u32, size.1 as u32, &target.read(&self.0.device)).unwrap();
+    }
+}
+
+#[test]
+fn the_project_leads_box_follows_the_same_rule() {
+    if !isolated("steer_now::the_project_leads_box_follows_the_same_rule") {
+        return;
+    }
+    let dir = Dir::new("steer-now-lead");
+    let mut raw = recorded(1, vec![working("w", true), session("b", 1, json!({}))]);
+    raw.projects[0].coordinators = serde_json::from_value(json!([{"name": "collab", "sessionId": "w", "surface": "claude"}])).unwrap();
+    let mut a = app(Vec::new(), &dir);
+    a.ov = crate::over::Over::new(Overview::recorded(raw), false);
+    a.sessions = a.ov.d.sessions.clone();
+    let mut rt = runtime(a, (1440.0, 900.0));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::project("p1")));
+    for _ in 0..40 {
         rt.frame(DT);
     }
-    renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, rt);
-    rune::render::write_png(&out.join(format!("{name}.png")), size.0 as u32, size.1 as u32, &target.read(&gpu.device)).unwrap();
+    assert!(rt.find("composer-row").is_some(), "the Overview has the lead's box");
+    assert!(rt.find("stop").is_some(), "stop shows while the lead works");
+    assert!(!steer_now(&rt), "nothing typed, nothing to steer");
+    let chatter = ["Return queues", "After this turn", "Return steers", "sends as you"];
+    assert!(!rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|t| chatter.iter().any(|c| t.contains(c)))), "no resting hints or delivery switch");
+    if std::env::var_os("AGENTHAIL_SHOT_DIR").is_some() {
+        let mut camera = Camera::new();
+        camera.shot(&mut rt, (1440.0, 900.0), "lead-box-at-rest-working-dark");
+        rt.set_system_dark(false);
+        camera.shot(&mut rt, (1440.0, 900.0), "lead-box-at-rest-working-light");
+        rt.set_system_dark(true);
+        std::mem::forget(camera);
+    }
+    type_text(&mut rt, "Hold the train until the tabs land");
+    assert!(steer_now(&rt), "typing to a working lead offers Steer now");
 }

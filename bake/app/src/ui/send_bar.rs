@@ -56,6 +56,24 @@ pub(crate) fn steer(s: &App, x: &Session, k: &Kit) -> Option<El> {
     )
 }
 
+pub(crate) fn send(s: &App, id: &str, k: &Kit) -> El {
+    let ready = !s.composer.text.trim().is_empty() || super::attach::has(s, id);
+    let to = id.to_string();
+    col()
+        .key("send")
+        .size(k.text_size(24.0), k.text_size(24.0))
+        .radius(k.text_size(12.0))
+        .items_center()
+        .justify_center()
+        .fill(if ready { theme::ink() } else { theme::ink3().alpha(0.4) })
+        .role("button")
+        .label("Send")
+        .press_scale(0.92)
+        .motion(SPRING)
+        .on_press(move |s: &mut App, tx: &mut Tx| super::complete::submit(s, &to, tx))
+        .child(icon(&icons::ARROW_UP, k.text_size(14.0)).color(theme::ground()))
+}
+
 pub(crate) fn stop(s: &App, id: &str, k: &Kit) -> Option<El> {
     if !crate::can_stop(s, id) {
         return None;
