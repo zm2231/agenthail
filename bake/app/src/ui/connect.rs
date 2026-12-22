@@ -365,12 +365,15 @@ fn actions(s: &App, problem: &Problem, size: ControlSize, k: &Kit) -> El {
     if problem.retries() {
         r = r.child(Button::new("Try again").variant(ButtonVariant::Ghost).control_size(size).on_press(retry).build(k).key("connect-retry"));
     }
+    if matches!(problem, Problem::Away(_)) && !drawn(s) {
+        r = r.child(Button::new("Computers").variant(ButtonVariant::Ghost).control_size(size).on_press(crate::pairing::open).build(k).key("connect-computers"));
+    }
     r
 }
 
 fn panel(s: &App, problem: &Problem, k: &Kit) -> El {
     let glyph = if *problem == Problem::Slow { &icons::CLOCK } else { &icons::BOLT };
-    let mut c = col().key("connect").w_full().h_full().items_center().justify_center().gap(12.0).child(icon(glyph, 28.0).color(ink3())).child(text(problem.title()).font(k.text(PAGE)).color(ink2()));
+    let mut c = col().key("connect").w_full().h_full().px(16.0).items_center().justify_center().gap(12.0).child(icon(glyph, 28.0).color(ink3())).child(text(problem.title()).font(k.text(PAGE)).color(ink2()));
     c = c.child(text(problem.detail()).font(k.text(BODY)).color(ink3()).wrap().max_w(460.0));
     if *problem == Problem::Slow {
         c = c.child(rune_kit::Loader::new().size(k.text_size(16.0)).color(ink3()).build(k));

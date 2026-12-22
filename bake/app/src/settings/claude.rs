@@ -158,6 +158,9 @@ fn save_failure(f: &prefs::Failure) -> prefs::Failure {
 
 pub fn page(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {
     let mut out = parts::page();
+    if super::view_only(s) {
+        return out.child(parts::elsewhere("Remote Control and compaction are set", k));
+    }
     match &s.remote {
         None => out = out.child(parts::reading("Remote Control", k)),
         Some(Err(f)) => out = out.child(parts::failure(s, &file_failure(f), k)),

@@ -29,6 +29,13 @@ pub fn page(s: &Prefs, k: &Kit) -> El {
     if let Some(f) = s.appearance.error.clone() {
         out = out.child(parts::failure(s, &f, k));
     }
+    let text_size = Slide { key: "text.scale", label: "Text size", range: (0.8, 1.6), fallback: 1.0, unit: "×" };
+    if agenthail_ui::form::touch() && s.settings.is_none() {
+        return out.child(parts::reading("appearance settings", k));
+    }
+    if crate::settings::view_only(s) {
+        return out.child(parts::section("", vec![slider(s, &view, text_size, false, k)], None, k)).child(parts::elsewhere("Text size is this phone's own. Colours and backgrounds are chosen", k));
+    }
     let device = crate::look::device();
     let only = format!("This {} only", parts::own());
     let scope_control = SegmentedControl::new(&["All devices", only.as_str()], Some(usize::from(s.appearance.here)))
@@ -44,7 +51,7 @@ pub fn page(s: &Prefs, k: &Kit) -> El {
         accents(s, &view, k),
     ];
     general.extend(accent_editor(s, k));
-    general.push(slider(s, &view, Slide { key: "text.scale", label: "Text size", range: (0.8, 1.6), fallback: 1.0, unit: "×" }, false, k));
+    general.push(slider(s, &view, text_size, false, k));
     out = out.child(parts::section("", general, None, k));
     let chosen_background = chosen(&view, "background", "");
     let is_image = chosen_background.starts_with("image:") || chosen_background.starts_with("art:");

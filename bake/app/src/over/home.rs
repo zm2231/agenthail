@@ -436,7 +436,7 @@ pub fn page(s: &App, cx: &mut Cx<App>, main_kit: &Kit) -> El {
         .child(header(s, mine, active.len(), &k))
         .child(your_move(s, &moves, &k, main_kit))
         .child(projects(s, &active, &quiet, &k));
-    let main = col().key("home-page").w_full().h_full().items_center().scroll(ScrollSpec { stick_bottom: false }).on_layout_tx(height(VIEW_H.into())).child(body);
+    let main = crate::shell::narrow::scrolls_beside_clock(col().key("home-page").w_full().h_full().items_center().scroll(ScrollSpec { stick_bottom: false }), 0.0).on_layout_tx(height(VIEW_H.into())).child(body);
     let page = agenthail_ui::page::Page::new(main).title(title(s, &k)).actions(actions(s, &k));
     ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, None, None, &k)), page, main_kit)
 }

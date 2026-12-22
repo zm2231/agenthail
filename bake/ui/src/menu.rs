@@ -338,6 +338,13 @@ impl Select {
         self.field(|f| f.current(current))
     }
 
+    pub fn closed_as(self, words: Option<&str>) -> Select {
+        match words {
+            Some(words) => self.field(|f| f.current(Some(words))),
+            None => self,
+        }
+    }
+
     pub fn open(mut self, open: bool) -> Select {
         self.open = open;
         self.field(|f| f.open(open))

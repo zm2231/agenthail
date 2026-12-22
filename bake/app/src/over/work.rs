@@ -177,8 +177,8 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
         .w_full()
         .h_full()
         .scroll(ScrollSpec { stick_bottom: false })
-        .on_layout(|s: &mut App, r: [f32; 4]| ui::keep_width(s, MEASURED, r[2]))
-        .child(page);
+        .on_layout(|s: &mut App, r: [f32; 4]| ui::keep_width(s, MEASURED, r[2]));
+    let body = crate::shell::narrow::scrolls_beside_clock(body, 0.0).child(page);
 
     let pkey = w.project.clone();
     let one_page = agenthail_ui::form::one_page();

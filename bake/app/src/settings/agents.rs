@@ -56,7 +56,7 @@ fn roles(s: &Prefs) -> Option<&Roles> {
 }
 
 fn editable(s: &Prefs) -> bool {
-    roles(s).is_some() && s.agents.read_only.is_none() && !s.agents.busy
+    roles(s).is_some() && s.agents.read_only.is_none() && !super::view_only(s) && !s.agents.busy
 }
 
 fn kind(s: &Prefs) -> Kind {
@@ -284,6 +284,7 @@ fn picker(s: &Prefs, Picker { key, label, width, disabled }: Picker<'_>, choices
         .width(width)
         .current(current)
         .placeholder("Choose…")
+        .closed_as(current.and_then(|c| c.split_once(" (")).map(|(first, _)| first).filter(|_| agenthail_ui::form::touch()))
         .label(label.to_string())
         .disabled(disabled)
         .open(open)
@@ -304,8 +305,9 @@ fn small(label: &str, key: &str, disabled: bool, press: impl Fn(&mut Prefs) + 's
 
 fn notices(s: &Prefs, k: &Kit) -> Vec<El> {
     let mut out = Vec::new();
-    if let Some(reason) = &s.agents.read_only {
-        let reason = if agenthail_ui::form::touch() { format!("Change roles on {}. They're shown here as they are.", crate::pairing::here()) } else { reason.clone() };
+    if s.agents.read_only.is_some() || super::view_only(s) {
+        let reason = s.agents.read_only.clone().unwrap_or_default();
+        let reason = if agenthail_ui::form::touch() { format!("Change roles on {}. They're shown here as they are.", crate::pairing::here()) } else { reason };
         out.push(text(reason).font(k.text(META)).color(theme::ink2()).wrap().px(4.0).key("agent-roles-read-only"));
     }
     if let Some(Err(f)) = &s.agents.read {
@@ -644,9 +646,12 @@ fn assignments_page(s: &Prefs, r: &Roles, layer: &mut Vec<El>, k: &Kit) -> El {
 }
 
 fn this_mac(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {
-    let mut out = col().w_full().gap(24.0).child(section("", vec![parts::words(feed::prefs::AGENT_SWITCH_NOTE, k)], None, k));
+    let touch = agenthail_ui::form::touch();
+    let note = if touch { feed::prefs::AGENT_SWITCH_NOTE.to_string() } else { format!("{} {}", feed::prefs::AGENT_SWITCH_NOTE, feed::prefs::AGENT_SWITCH_COMMAND) };
+    let mut out = col().w_full().gap(24.0).child(section("", vec![parts::words(note, k)], None, k));
     let list = match &s.settings {
         None => return out.child(parts::reading("agents", k)),
+        Some(Err(_)) if super::view_only(s) => return parts::page().child(parts::elsewhere("Which agents Agenthail works with is set", k)),
         Some(Err(f)) => return out.child(parts::failure(s, f, k)),
         Some(Ok(st)) => &st.agents,
     };

@@ -33,8 +33,18 @@ pub fn room() -> Option<f32> {
     form::compact().then(|| shape.size.0 - left - right - 2.0 * (gutter() + theme::space::S16))
 }
 
+pub fn page_room() -> f32 {
+    let shape = form::shape();
+    let [_, right, _, left] = shape.safe;
+    match (form::touch(), room()) {
+        (false, _) => f32::INFINITY,
+        (_, Some(room)) => room,
+        _ => shape.size.0 - right - left - super::touch::side_width() - 2.0 * (gutter() + theme::space::S16),
+    }
+}
+
 pub fn field(width: f32) -> f32 {
-    room().unwrap_or(width * form::text_scale())
+    room().unwrap_or((width * form::text_scale()).min(page_room()))
 }
 
 pub fn here(words: &str) -> String {
@@ -50,8 +60,9 @@ pub fn own() -> &'static str {
 }
 
 pub fn scroll(page: El) -> El {
-    let under = if form::touch() && form::shape().keyboard == 0.0 { form::shape().safe[2] } else { 0.0 };
-    col().key("settings-scroll").w_full().grow(1.0).min_w(0.0).scroll(ScrollSpec { stick_bottom: false }).child(col().w_full().px(gutter()).pt(24.0).pb(32.0 + under).child(page.w_full().max_w(agenthail_ui::page::metrics().settings_width)))
+    let above_the_crease = form::shape().fold.is_some_and(|fold| fold.across);
+    let under = if form::touch() && form::shape().keyboard == 0.0 && !above_the_crease { form::shape().safe[2] } else { 0.0 };
+    crate::shell::narrow::scrolls_beside_clock(col().key("settings-scroll").w_full().grow(1.0).min_w(0.0).scroll(ScrollSpec { stick_bottom: false }), 0.0).child(col().w_full().px(gutter()).pt(24.0).pb(32.0 + under).child(page.w_full().max_w(agenthail_ui::page::metrics().settings_width)))
 }
 
 pub fn button(label: impl Into<String>) -> Button {
@@ -118,6 +129,10 @@ pub fn fact(label: &str, value: String, k: &Kit) -> El {
 
 pub fn words(value: impl Into<String>, k: &Kit) -> El {
     row().w_full().px(16.0).py(12.0).child(text(here(&value.into())).font(k.text(META)).color(theme::ink2()).wrap().grow(1.0))
+}
+
+pub fn elsewhere(what: &str, k: &Kit) -> El {
+    text(format!("{what} in Agenthail on {}.", crate::pairing::here())).key("settings-elsewhere").font(k.text(META)).color(theme::ink2()).wrap()
 }
 
 pub fn problem(value: impl Into<String>, k: &Kit) -> El {

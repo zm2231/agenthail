@@ -364,6 +364,10 @@ pub fn token_verified(s: &Prefs) -> bool {
     matches!(&s.base, Some(Ok(_))) && s.base_ok_at > s.denied_at
 }
 
+pub fn view_only(s: &Prefs) -> bool {
+    agenthail_ui::form::touch() && matches!(&s.settings, Some(Err(f)) if f.denied && f.scope == "settings") && matches!(&s.base, Some(Ok(_)))
+}
+
 fn refused(s: &mut Prefs, what: Option<Read>, failed: bool) {
     if failed && what != Some(Read::Base) {
         s.denied_at = s.tick;
@@ -373,7 +377,8 @@ fn refused(s: &mut Prefs, what: Option<Read>, failed: bool) {
 
 pub fn explain(s: &Prefs, f: &Failure) -> Failure {
     if f.denied && token_verified(s) && !f.scope.is_empty() {
-        return Failure { message: feed::prefs::scope_message(f.scope).into(), ..f.clone() };
+        let message = if agenthail_ui::form::touch() { format!("This phone isn't allowed to change that. Change it in Agenthail on {}.", crate::pairing::here()) } else { feed::prefs::scope_message(f.scope).into() };
+        return Failure { message, ..f.clone() };
     }
     f.clone()
 }
@@ -488,6 +493,7 @@ fn take_one(s: &mut Prefs, done: Done) {
                     s.retry_base = r.is_err().then(|| std::time::Instant::now() + Duration::from_secs(10));
                     if let Ok(b) = &*r {
                         s.base_ok_at = s.tick;
+                        crate::pairing::answers_as(b.daemon.host.as_ref().map_or("", |h| &h.name));
                         if std::mem::take(&mut s.rewatch) {
                             watch(s, b.event_cursor.max(s.seen));
                             s.rest_pending = true;
@@ -595,6 +601,7 @@ pub(crate) fn poll(s: &mut Prefs, _: f64, tx: &mut Tx) -> bool {
     changed |= keyboard::poll(s, tx);
     changed |= crate::ui::accounts::drain(s);
     changed |= touch::settle(s);
+    appearance::follow(s);
     if crate::look::poll(crate::look::Window::Settings, tx) {
         appearance::changed(s);
         changed = true;

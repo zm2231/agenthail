@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
@@ -8,7 +9,7 @@ use feed::limit::span;
 use feed::pool_signin::{Holder, Step};
 use feed::prefer::{self, Meter, Plan, Prefer, ProxyAccount, ProxyGroup, Set};
 use feed::wake::Sender;
-use rune::{El, ScrollSpec, col, el, row, text};
+use rune::{El, ScrollSpec, col, el, icon, row, text};
 use agenthail_ui::dialog::Dialog;
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Switch};
 
@@ -100,6 +101,7 @@ pub struct Accounts {
     pub planning: Option<Planning>,
     pub pool: Option<Holder>,
     pub adding: Option<Adding>,
+    chats_open: HashSet<String>,
     seq: u64,
     sets_seq: u64,
     pub refresh_error: Option<String>,
@@ -111,7 +113,7 @@ pub struct Accounts {
 
 impl Accounts {
     pub fn new((tx, rx): (Sender<Done>, Receiver<Done>)) -> Accounts {
-        Accounts { open: false, sets: None, planning: None, pool: None, adding: None, seq: 0, sets_seq: 0, refresh_error: None, asked_at: None, in_flight: false, tx, rx }
+        Accounts { open: false, sets: None, planning: None, pool: None, adding: None, chats_open: HashSet::new(), seq: 0, sets_seq: 0, refresh_error: None, asked_at: None, in_flight: false, tx, rx }
     }
 }
 
@@ -306,6 +308,7 @@ fn settled<S: Reads>(s: &mut S, done: Done) {
     }
 }
 
+const CHATS_SHOWN: usize = 5;
 const USAGE_EVERY: Duration = Duration::from_secs(120);
 
 pub fn drain<S: Reads>(s: &mut S) -> bool {
@@ -340,11 +343,39 @@ fn meter_row<S: Reads>(s: &S, m: &Meter, k: &Kit) -> El {
         .child(text(resets).font(k.text(META)).color(ink3()).w(k.text_size(110.0)))
 }
 
-fn sessions_on<S: Reads>(s: &S, set: &Set, k: &Kit) -> Vec<El> {
+fn chats_line<S: Reads>(s: &S, set: &Set, k: &Kit) -> Option<El> {
+    let count = s.chats().iter().filter(|x| !x.archived && set.runs(x)).count();
+    if count == 0 {
+        return None;
+    }
+    let id = format!("{}:{}", set.host_id, set.root);
+    let open = s.accounts().chats_open.contains(&id);
+    let words = if count == 1 { "1 chat".to_string() } else { format!("{count} chats") };
+    let line = row()
+        .key(format!("usage-chats-{id}"))
+        .w_full()
+        .h(agenthail_ui::form::TARGET)
+        .gap(6.0)
+        .items_center()
+        .role("button")
+        .label(words.clone())
+        .expanded(open)
+        .on_press(move |s: &mut S| {
+            let shown = &mut s.accounts_mut().chats_open;
+            if !shown.remove(&id) {
+                shown.insert(id.clone());
+            }
+        })
+        .child(text(words).font(k.text(META)).color(ink2()))
+        .child(icon(if open { &agenthail_ui::icons::CHEVRON_DOWN } else { &agenthail_ui::icons::CHEVRON_RIGHT }, k.text_size(12.0)).color(ink3()));
+    Some(col().w_full().child(line).children(open.then(|| sessions_on(s, set, count, k)).into_iter().flatten()))
+}
+
+fn sessions_on<S: Reads>(s: &S, set: &Set, most: usize, k: &Kit) -> Vec<El> {
     s.chats()
         .iter()
         .filter(|x| !x.archived && set.runs(x))
-        .take(5)
+        .take(most)
         .map(|x| {
             let id = x.id.clone();
             row()
@@ -378,7 +409,7 @@ fn account_card<S: Reads>(s: &S, set: &Set, k: &Kit) -> El {
     } else if set.meters.is_empty() {
         c = c.child(text("No current reading").font(k.text(META)).color(ink3()));
     }
-    c.children(sessions_on(s, set, k))
+    if agenthail_ui::form::touch() { c.children(chats_line(s, set, k)) } else { c.children(sessions_on(s, set, CHATS_SHOWN, k)) }
 }
 
 fn proxy_account<S: Reads>(s: &S, group: &ProxyGroup, a: &ProxyAccount, k: &Kit) -> El {

@@ -154,6 +154,9 @@ pub fn pages(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {
 }
 
 fn page(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {
+    if super::view_only(s) {
+        return parts::page().child(parts::elsewhere("Browser sign-in is set", k));
+    }
     let mut out = parts::page().child(section("", vec![parts::words(si::ABOUT, k)], None, k));
     match &s.signin.data {
         None => out = out.child(parts::reading("browser sign-in", k)),

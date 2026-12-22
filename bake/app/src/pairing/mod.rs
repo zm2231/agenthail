@@ -1,4 +1,5 @@
 use std::any::Any;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::sync::mpsc::Sender;
@@ -92,8 +93,18 @@ pub fn unpaired() -> bool {
     computers::with(|b| b.current().is_none()) == Some(true)
 }
 
+thread_local! {
+    static ANSWERS_AS: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+pub fn answers_as(name: &str) {
+    if agenthail_ui::form::follows_width() && !name.is_empty() {
+        ANSWERS_AS.set(name.to_string());
+    }
+}
+
 pub fn here() -> String {
-    computers::with(|b| b.current().map(|c| c.host_name.clone())).flatten().unwrap_or_else(|| "this computer".into())
+    computers::with(|b| b.current().map(|c| c.host_name.clone())).flatten().or_else(|| Some(ANSWERS_AS.with_borrow(String::clone)).filter(|name| !name.is_empty())).unwrap_or_else(|| "this computer".into())
 }
 
 static SAVING: Mutex<()> = Mutex::new(());

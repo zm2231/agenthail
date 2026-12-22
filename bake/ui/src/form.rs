@@ -126,8 +126,8 @@ pub fn column() -> f32 {
     }
 }
 
-pub fn key() -> (Form, u32, bool) {
-    (now(), column().to_bits(), shape().fold.is_some())
+pub fn key() -> (Form, u32, u32, bool) {
+    (now(), column().to_bits(), beside_clock().to_bits(), shape().fold.is_some())
 }
 
 pub fn target(height: f32) -> f32 {
@@ -152,9 +152,15 @@ pub fn beside_holes(from: f32, to: f32) -> (f32, f32) {
     (f32::max(start - shape.safe[3], 0.0), f32::max(end - shape.safe[1], 0.0))
 }
 
+pub fn beside_clock() -> f32 {
+    let shape = shape();
+    let named = shape.form == Form::Compact && shape.fold.is_none() && shape.holes.at_the_edges(shape.size.0).any(|(_, trailing)| trailing);
+    if named { shape.safe[1] } else { 0.0 }
+}
+
 pub fn foot_room() -> Option<f32> {
     let shape = shape();
-    if shape.form != Form::Compact || shape.safe[1] <= 0.0 || shape.fold.is_some() {
+    if beside_clock() <= 0.0 {
         return None;
     }
     let under = shape.holes.at_the_edges(shape.size.0).map(|(h, _)| h[1] + h[3]).reduce(f32::max)?;
@@ -162,7 +168,7 @@ pub fn foot_room() -> Option<f32> {
 }
 
 pub fn foot_width() -> Option<f32> {
-    foot_room().map(|_| column() + shape().safe[1])
+    foot_room().map(|_| column() + beside_clock())
 }
 
 pub fn text_scale() -> f32 {
@@ -186,12 +192,16 @@ mod tests {
         assert_eq!((column(), foot_width(), foot_room()), (382.0, Some(466.0), Some(504.0)));
         set(cover(340.0));
         assert_eq!((foot_width(), foot_room()), (Some(466.0), Some(164.0)));
+        assert_eq!(beside_clock(), 84.0);
         set(cover(400.0));
         assert_eq!(foot_width(), None, "too little is left between the clock and the keyboard");
+        assert_eq!(beside_clock(), 84.0, "a page still scrolls from beside the clock");
         set(Shape { form: Form::Wide, size: (951.0, 669.0), holes: Holes::new([[867.0, 0.0, 84.0, 174.0]].into_iter()), ..cover(0.0) });
         assert_eq!(foot_width(), None, "a page beside the sidebar ends where its panel ends");
+        assert_eq!(beside_clock(), 0.0);
         set(Shape { holes: Holes::NONE, ..cover(0.0) });
         assert_eq!(foot_width(), None, "a side kept clear for a reason nobody names stays clear");
+        assert_eq!(beside_clock(), 0.0);
         set(Shape { fold: Some(Fold { across: true, from: 330.0, to: 350.0 }), ..cover(0.0) });
         assert_eq!(foot_width(), None);
     }

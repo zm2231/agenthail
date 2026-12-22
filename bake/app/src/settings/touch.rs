@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use agenthail_ui::form::{self, Shape, TARGET};
+use agenthail_ui::form::{self, Fold, Form, Shape, TARGET};
 use agenthail_ui::theme::{self, BODY, META, PAGE, space};
 use rune::{Anim, Cx, Drag, El, Icon, Live, Phase, ScrollSpec, Spring, SwipeEdge, Transition, Tx, col, el, icon, row, text};
 use rune_kit::Kit;
@@ -10,6 +10,8 @@ use crate::shell::narrow::{self, EDGE_SWIPE, bar_button};
 use crate::shell::swipe::{LANDS_IN, UNDER_LAG, commits, spring};
 
 const ORDER: [usize; TABS.len() + 1] = [0, 1, appearance::TAB, usage::TAB, 3, 4, 5, 6];
+
+const LIST_LEAST: f32 = 4.0 * TARGET;
 
 struct Slide {
     far: f32,
@@ -86,8 +88,13 @@ fn finish(s: &mut Prefs, commit: bool) {
 }
 
 pub fn settle(s: &mut Prefs) -> bool {
+    let beside = matches!(form::now(), Form::Medium | Form::Wide);
     match s.touch.slide.as_ref() {
-        Some(_) if !form::compact() => {
+        _ if beside && !s.touch.open => {
+            (s.touch.open, s.touch.slide) = (true, None);
+            true
+        }
+        Some(_) if beside => {
             s.touch.slide = None;
             true
         }
@@ -183,7 +190,7 @@ fn tab_row(s: &Prefs, tab: usize, whole: bool, k: &Kit) -> El {
 
 fn list(s: &Prefs, whole: bool, under: f32, k: &Kit) -> El {
     let rows = col().w_full().gap(2.0).px(space::S8).pb(space::S12 + under).children(ORDER.map(|tab| tab_row(s, tab, whole, k)));
-    col().key(TAB_LIST).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(rows)
+    narrow::scrolls_beside_clock(col().key(TAB_LIST).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }), 0.0).child(rows)
 }
 
 fn page_of(s: &Prefs, page: El, k: &Kit) -> El {
@@ -206,10 +213,10 @@ fn stacked(s: &Prefs, page: El, shape: Shape, still: bool, k: &Kit) -> El {
         Some(slide) => under.live_offset(slide.under.smooth_with(spring())),
         None => under,
     };
-    let mut root = el().key("settings-stack").w_full().h_full().clip_soft(0.0).child(under);
+    let mut root = el().key("settings-panes").w_full().h_full().clip_soft(0.0).child(under);
     if s.touch.open {
         let bar = row().w_full().h(TARGET).pl(space::S4).pr(space::S4).items_center().child(bar_button("settings-back", &agenthail_ui::icons::CHEVRON_LEFT, "Back to Settings", k).on_press(back)).child(title(s, k)).child(done(k));
-        let front = whole().key("settings-front").child(col().w_full().h_full().pt(top).pl(left).pr(right).pb(shape.keyboard).child(bar).child(page_of(s, page, k)));
+        let front = whole().key("settings-front").child(col().key("settings-main").w_full().h_full().pt(top).pl(left).pr(right).pb(shape.keyboard).child(bar).child(page_of(s, page, k)));
         root = root.child(match slide {
             Some(slide) => front.transition(Transition::none()).live_offset(slide.moving.smooth_with(spring())),
             None if still => front.transition(Transition::none()),
@@ -222,22 +229,54 @@ fn stacked(s: &Prefs, page: El, shape: Shape, still: bool, k: &Kit) -> El {
     root.on_edge_drag(SwipeEdge::Left, EDGE_SWIPE, move |s: &mut Prefs, d: &mut Drag, tx: &mut Tx| swiped(s, d, far, still, tx))
 }
 
+pub fn side_width() -> f32 {
+    SIDE_WIDTH * form::text_scale()
+}
+
+fn front(main: El) -> El {
+    col().key("settings-front").min_w(0.0).min_h(0.0).child(main)
+}
+
 fn beside(s: &Prefs, page: El, shape: Shape, k: &Kit) -> El {
     let [top, right, bottom, left] = shape.safe;
-    let side = col().key("settings-side").w(k.text_size(SIDE_WIDTH) + left).shrink_by(0.0).h_full().pt(top).pl(left).fill(theme::paint().side).child(heading(false, k)).child(list(s, false, bottom, k));
+    let side = col().key("settings-side").w(side_width() + left).shrink_by(0.0).h_full().pt(top).pl(left).fill(theme::paint().side).child(heading(false, k)).child(list(s, false, bottom, k));
     let clear = form::beside_holes(top, top + TARGET).1;
     let bar = row().w_full().h(TARGET).pl(parts::gutter()).pr(space::S4 + clear).items_center().child(title(s, k)).child(done(k));
-    let content = col().w(1.0).grow(1.0).min_w(0.0).h_full().pt(top).pr(right).pb(shape.keyboard).fill(theme::ground()).child(bar).child(page_of(s, page, k));
-    row().key("settings-beside").w_full().h_full().child(side).child(content)
+    let content = col().key("settings-main").w_full().h_full().pt(top).pr(right).pb(shape.keyboard).fill(theme::ground()).child(bar).child(page_of(s, page, k));
+    row().key("settings-panes").w_full().h_full().child(side).child(front(content).w(1.0).grow(1.0).h_full())
+}
+
+fn both_halves(s: &Prefs, page: El, shape: Shape, fold: Fold, k: &Kit) -> El {
+    let [top, right, bottom, left] = shape.safe;
+    let clear = form::beside_holes(top, top + TARGET).1;
+    let bar = row().w_full().h(TARGET).pl(parts::gutter()).pr(space::S4 + clear).items_center().child(title(s, k)).child(done(k));
+    let main = col().key("settings-main").w_full().h_full().clip_soft(0.0).child(bar).child(page_of(s, page, k));
+    let side = col().key("settings-side").min_w(0.0).min_h(0.0).clip_soft(0.0).fill(theme::paint().side).child(heading(false, k));
+    let root = if fold.across { col() } else { row() }.key("settings-panes").w_full().h_full().fill(theme::ground());
+    if !fold.across {
+        let side = side.w(fold.from).shrink_by(0.0).h_full().pt(top).pl(left).child(list(s, false, bottom, k));
+        let crease = el().w(fold.to - fold.from).h_full().shrink_by(0.0);
+        return root.child(side).child(crease).child(front(main.pt(top).pr(right).pb(shape.keyboard)).w(1.0).grow(1.0).h_full());
+    }
+    let above = fold.from.min(shape.size.1 - shape.keyboard);
+    let below = shape.size.1 - fold.to - shape.keyboard;
+    let main = front(main.pt(top).pl(left).pr(right)).w_full().h(above).shrink_by(0.0);
+    let crease = el().w_full().h(fold.to - above).shrink_by(0.0);
+    let side = side.w_full().pl(left).pr(right).child(list(s, false, if shape.keyboard > 0.0 { 0.0 } else { bottom }, k));
+    let side = if below < LIST_LEAST { side.h(shape.size.1 - fold.to).shrink_by(0.0).inert().a11y_hidden() } else { side.h(1.0).grow(1.0).pb(shape.keyboard) };
+    root.child(main).child(crease).child(side)
 }
 
 pub fn frame(s: &Prefs, cx: &Cx<Prefs>, page: El, k: &Kit) -> El {
     let shape = form::shape();
-    if !form::compact() {
-        return beside(s, page, shape, k);
+    let placed = |x: f32, (w, h): (f32, f32), panes: El| el().key("settings-narrow").w_full().h_full().fill(theme::ground()).child(el().key("settings-half").pin(Some(x), Some(0.0), None, None).w(w).h(h).child(panes));
+    if shape.form != Form::Compact {
+        let panes = match shape.fold {
+            Some(fold) => both_halves(s, page, shape, fold, k),
+            None => beside(s, page, shape, k),
+        };
+        return placed(0.0, shape.size, panes);
     }
     let (x, half) = shape.fold.map_or((0.0, shape), |fold| narrow::half(shape, fold));
-    let (w, h) = half.size;
-    let page = stacked(s, page, half, cx.is_reduced_motion(), k);
-    el().key("settings-narrow").w_full().h_full().fill(theme::ground()).child(el().key("settings-half").pin(Some(x), Some(0.0), None, None).w(w).h(h).child(page))
+    placed(x, half.size, stacked(s, page, half, cx.is_reduced_motion(), k))
 }

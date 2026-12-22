@@ -1,4 +1,7 @@
+use std::cell::Cell;
+
 use agenthail_ui::theme::{space, radius};
+use rune::{Drag, Phase};
 use rune_kit::Kit;
 use super::*;
 use crate::Confirm;
@@ -242,11 +245,34 @@ pub(crate) fn changes_panel(s: &App, id: &str, k: &Kit) -> El {
     }
     let (solid, look) = crate::look::diff(k, crate::look::Surface::Pane);
     let look = look.border(rune::Color::TRANSPARENT).header(agenthail_ui::theme::ground()).hover(agenthail_ui::theme::hover());
-    let diff = rune_kit::diff::DiffView::new(|s: &App| &s.diff, |s: &mut App| &mut s.diff).key("diff").look(look).file_header({
+    let diff = rune_kit::diff::DiffView::new(|s: &App| &s.diff, |s: &mut App| &mut s.diff).key("diff").on_scroll_offset(|at| DIFF_AT.set(at.offset)).look(look).file_header({
         let k = k.clone();
         move |s: &App, f, collapsed| file_row(s, f, collapsed, &k)
     });
-    col().key("changes-panel").w_full().grow(1.0).min_h(0.0).px(super::panel::INSET - space::S8).pb(space::S8).child(diff.build(s, &solid))
+    col().key("changes-panel").w_full().grow(1.0).min_h(0.0).px(super::panel::INSET - space::S8).pb(space::S8).child(diff.build(s, &solid)).children(diff_beside_clock())
+}
+
+const DIFF_SCROLL: &str = "diff/scroll";
+const FLING: f32 = 0.35;
+
+thread_local! {
+    static DIFF_AT: Cell<[f32; 2]> = const { Cell::new([0.0; 2]) };
+}
+
+fn diff_beside_clock() -> Option<El> {
+    let clock = form::beside_clock();
+    let strip = || {
+        el().key("changes-beside-clock").pin(None, Some(0.0), Some(-clock), Some(0.0)).w(clock).a11y_hidden().claims_drag_axis(false).on_drag(|_: &mut App, d: &mut Drag, tx: &mut Tx| match d.phase {
+            Phase::Down => d.data = DIFF_AT.get()[1],
+            Phase::Move => tx.scroll_to_y(DIFF_SCROLL, d.data - d.dy),
+            Phase::Up if d.velocity()[1].abs() > 50.0 && !d.cancelled() => {
+                let to = d.data - d.dy - d.velocity()[1] * FLING;
+                tx.scroll_to_with_hand(DIFF_SCROLL, DIFF_AT.get()[0], to.max(0.0), rune::Spring::new(0.6, 0.0));
+            }
+            Phase::Up => {}
+        })
+    };
+    (clock > 0.0).then(strip)
 }
 
 fn file_row(s: &App, f: usize, collapsed: bool, k: &Kit) -> El {

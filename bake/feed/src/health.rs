@@ -207,6 +207,14 @@ pub struct Card {
 }
 
 impl Card {
+    pub fn more(&self) -> Vec<String> {
+        let mut lines = self.advice.clone();
+        if self.detail != READY && !lines.iter().any(|line| line.starts_with(&self.detail)) {
+            lines.insert(0, self.detail.clone());
+        }
+        lines
+    }
+
     pub fn quiet(&self) -> bool {
         self.health == Health::Healthy || self.health.stated_limit()
     }
@@ -221,7 +229,7 @@ pub fn cards(surfaces: &[Surface], tally: &Tally, codex_recent_hours: i64) -> Ve
             let problem = problem(s);
             let detail = match &problem {
                 Some(p) => p.sentence.clone(),
-                None => raw(s).into_iter().next().unwrap_or_else(|| "Ready".into()),
+                None => raw(s).into_iter().next().unwrap_or_else(|| READY.into()),
             };
             Card {
                 surface: s.name.clone(),
@@ -333,7 +341,22 @@ pub struct Grant {
     pub url: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Standing {
+    Granted,
+    Refused,
+    Unchecked,
+}
+
 impl Grant {
+    pub fn standing(&self) -> Standing {
+        match self.state.as_str() {
+            "granted" => Standing::Granted,
+            "missing" | "denied" => Standing::Refused,
+            _ => Standing::Unchecked,
+        }
+    }
+
     pub fn id(&self) -> String {
         format!("{}{}", self.name, self.target.as_deref().unwrap_or_default())
     }
@@ -346,7 +369,7 @@ impl Grant {
     }
 
     pub fn granted(&self) -> bool {
-        self.state == "granted"
+        self.standing() == Standing::Granted
     }
 
     pub fn state_label(&self) -> String {
@@ -411,6 +434,7 @@ pub fn summary(daemon: &crate::devices::Daemon, surfaces: &[Surface], tally: &Ta
     (parts.join(" · "), false)
 }
 
+const READY: &str = "Ready";
 pub const NO_APPS: &str = "No agent apps are set up.";
 pub const ASK_NOTE: &str = "macOS lists Agenthail Daemon in these panes once it has asked.";
 
@@ -539,6 +563,12 @@ mod tests {
         assert_eq!(at.held_by(), p.held_by());
         let none: Permissions = crate::reply::parse(json!({"supported": false, "grants": null})).unwrap();
         assert!(!none.supported && none.grants.is_empty() && !none.askable());
+    }
+
+    #[test]
+    fn a_permission_nobody_checked_is_not_a_refusal() {
+        let standing = ["granted", "missing", "denied", "target_not_running", "", "later"].map(|state| Grant { state: state.into(), ..Grant::default() }.standing());
+        assert_eq!(standing, [Standing::Granted, Standing::Refused, Standing::Refused, Standing::Unchecked, Standing::Unchecked, Standing::Unchecked]);
     }
 
     #[test]

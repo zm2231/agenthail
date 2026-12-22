@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use feed::catalog::Session;
-use feed::health::{self, Card, Fix, Grant, Permissions, Tally, Tone};
+use feed::health::{self, Card, Fix, Grant, Permissions, Standing, Tally, Tone};
 use feed::prefs::Failure;
 use rune::{Color, El, col, el, row, text};
 use rune_kit::{ControlSize, Kit, Spinner};
@@ -109,7 +109,11 @@ fn dot(label: String, color: Color, k: &Kit) -> El {
 }
 
 fn grant_row(g: &Grant, k: &Kit) -> El {
-    let color = if g.granted() { theme::pass() } else { theme::fail() };
+    let color = match g.standing() {
+        Standing::Granted => theme::pass(),
+        Standing::Refused => theme::fail(),
+        Standing::Unchecked => theme::ink3(),
+    };
     let mut line = parts::spread(row().w_full().gap(12.0).items_center().px(16.0).py(8.0)).child(text(g.title()).font(k.text(BODY)).color(theme::ink())).child(dot(g.state_label(), color, k)).child(el().grow(1.0));
     if !g.granted() && !g.url.is_empty() && !agenthail_ui::form::touch() {
         let url = g.url.clone();
@@ -137,7 +141,7 @@ fn permissions(s: &Prefs, k: &Kit) -> Option<El> {
     }
     rows.extend(state.grants.iter().map(|g| grant_row(g, k)));
     if agenthail_ui::form::touch() {
-        if !state.grants.iter().any(|g| matches!(g.state.as_str(), "missing" | "denied")) {
+        if !state.grants.iter().any(|g| g.standing() == Standing::Refused) {
             return Some(section("Privacy permissions", rows, state.held_by(), k));
         }
         let words = format!("macOS asks for these on its own screen. Open Agenthail's Settings on {} to allow them.", crate::pairing::here());
@@ -222,11 +226,15 @@ fn card_view(s: &Prefs, card: &Card, k: &Kit) -> El {
             body = body.children(details(s, card, &p.details, k));
         }
         None => {
-            body = body.child(text(parts::here(&card.detail)).font(k.text(META)).color(theme::ink2()).wrap());
+            let touch = agenthail_ui::form::touch();
+            if !touch {
+                body = body.child(text(card.detail.clone()).font(k.text(META)).color(theme::ink2()).wrap());
+            }
             if let Some(a) = &card.availability {
                 body = body.child(text(parts::here(a)).font(k.text(META)).color(theme::ink2()).wrap());
             }
-            body = body.children(details(s, card, &card.advice, k));
+            let more = if touch { card.more() } else { card.advice.clone() };
+            body = body.children(details(s, card, &more, k));
         }
     }
     body

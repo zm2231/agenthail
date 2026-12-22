@@ -742,6 +742,99 @@ fn a_message_box_below_the_clock_is_as_wide_as_the_screen_and_a_long_draft_stays
 }
 
 #[test]
+fn a_finger_beside_the_clock_scrolls_the_page_and_a_tap_there_does_nothing() {
+    if !isolated("narrow::a_finger_beside_the_clock_scrolls_the_page_and_a_tap_there_does_nothing") {
+        return;
+    }
+    let dir = Dir::new("narrow-beside-clock");
+    let (w, h, clock) = (466.0, 330.0, 84.0);
+    form::follow_width();
+    let ids: Vec<String> = ["a", "b"].into_iter().map(String::from).chain((0..24).map(|i| format!("c{i}"))).collect();
+    let mut rt = runtime(app(sessions(&ids.iter().map(String::as_str).collect::<Vec<_>>()), &dir), (w, h));
+    rt.update(|s, _| crate::shell::narrow::launched(s));
+    rt.set_safe_area([0.0, clock, 34.0, 0.0]);
+    rt.set_display_features([covered([w - clock, 0.0, clock, 100.0])]);
+    let work = feed::derive::Work { id: "W1".into(), text: "A work item".into(), state: "in_review".into(), phase: "check".into(), description: "A line about the work.\n\n".repeat(30), project: "p1".into(), ledger_key: "p1".into(), ..Default::default() };
+    rt.update(move |s, _| {
+        s.ov.d.work.insert(zk("p1", "W1"), work.into());
+        crate::load_pane(s, "a");
+        let said: Vec<_> = (0..30).map(|i| json!({"id": format!("m{i}"), "kind": "message", "role": "user", "text": format!("Message {i}")})).collect();
+        if let Some(pane) = s.panes.get_mut("a") {
+            pane.transcript.prepend(serde_json::from_value(said.into()).unwrap());
+            pane.rebuild(&mut 0);
+        }
+    });
+    let mut at = 0.0;
+    let mut stroke = |rt: &mut Runtime<App>, from: f32, to: f32| {
+        at += 1.0;
+        let x = w - clock / 2.0;
+        rt.touch(7, rune::TouchPhase::Started, x, from, at);
+        for i in 1..=10 {
+            at += 0.03;
+            rt.touch(7, rune::TouchPhase::Moved, x, from + (to - from) * i as f32 / 10.0, at);
+            rt.frame(DT);
+        }
+        at += 0.3;
+        rt.touch(7, rune::TouchPhase::Moved, x, to, at);
+        rt.touch(7, rune::TouchPhase::Ended, x, to, at + 0.01);
+        settle(rt);
+    };
+    let pages = [
+        (Route::Home, "home-page"),
+        (Route::project("p1"), "board"),
+        (Route::Work { key: zk("p1", "W1") }, "work-p1-W1"),
+        (Route::session("a"), "transcript-a"),
+        (Route::Sessions { filter: Default::default(), project: None }, "sessions"),
+    ];
+    let mut tried = |rt: &mut Runtime<App>, list: &str| {
+        let [x, y, wide, tall] = rect(rt, list);
+        assert_eq!(x + wide, w, "{list} takes a finger as far as the edge");
+        let end = rt.scroll_offset_f64(list).unwrap().1 > 0.0;
+        let (low, high) = (y + tall * 0.6, y + tall * 0.1);
+        let before = rt.scroll_offset_f64(list).unwrap().1;
+        if end { stroke(rt, high, low) } else { stroke(rt, low, high) }
+        let after = rt.scroll_offset_f64(list).unwrap().1;
+        assert!((after - before).abs() > 20.0, "{list} scrolls: {before} to {after}");
+        for e in rt.elements().iter().filter(|e| !e.exiting && e.text.is_some() && e.path.contains(list)) {
+            assert!(e.rect[0] + e.rect[2] <= w - clock + 0.5, "{list}: {:?} runs into the column: {:?}", e.text, e.rect);
+        }
+        let (route, drawer) = (rt.state.route().cloned(), rt.state.ov.drawer.open);
+        for part in [0.1, 0.3, 0.5] {
+            let (x, y) = (w - clock / 2.0, y + tall * part);
+            rt.touch(8, rune::TouchPhase::Started, x, y, 1000.0);
+            rt.touch(8, rune::TouchPhase::Ended, x, y, 1000.05);
+            settle(rt);
+        }
+        assert_eq!((rt.state.route().cloned(), rt.state.ov.drawer.open), (route, drawer), "{list}: a tap opened something");
+    };
+    for (route, list) in pages {
+        go(&mut rt, route);
+        tried(&mut rt, list);
+    }
+    rt.update(|s, _| s.ov.drawer.open = true);
+    settle(&mut rt);
+    tried(&mut rt, "sidebar-scroll");
+    rt.update(|s, _| s.ov.drawer.open = false);
+    go(&mut rt, Route::session("a"));
+    super::panel_card::with_an_edit(&mut rt, "a");
+    rt.update(|s, _| {
+        let lines: String = (0..200).map(|i| format!("line {i}\n")).collect();
+        s.diff.set_files(vec![rune_kit::diff::FileDiff::from_texts("notes.md", "", &lines)]);
+        s.ov.inspector.set_open(true);
+        crate::ui::panel::select(s, crate::ui::panel::CHANGES);
+    });
+    settle(&mut rt);
+    let [x, y, wide, tall] = rect(&rt, "changes-beside-clock");
+    assert!(x + wide == w && tall > 100.0, "the strip fills the column: {:?}", [x, y, wide, tall]);
+    let at = |rt: &Runtime<App>| rt.scroll_offset_f64("diff/scroll").unwrap().1;
+    stroke(&mut rt, y + tall * 0.8, y + tall * 0.2);
+    let down = at(&rt);
+    assert!(down > 20.0, "the changes scroll from beside the clock: {down}");
+    stroke(&mut rt, y + tall * 0.2, y + tall * 0.8);
+    assert!(at(&rt) < down - 20.0, "and back: {down} to {}", at(&rt));
+}
+
+#[test]
 fn a_touch_anywhere_beside_the_attach_button_puts_the_caret_in_the_message() {
     if !isolated("narrow::a_touch_anywhere_beside_the_attach_button_puts_the_caret_in_the_message") {
         return;

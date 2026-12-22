@@ -121,7 +121,8 @@ pub struct AgentSwitch {
 
 pub const AGENT_MODES: [(&str, &str); 3] = [("auto", "Automatic (when installed)"), ("on", "On"), ("off", "Off")];
 
-pub const AGENT_SWITCH_NOTE: &str = "Agenthail works with each agent installed on this Mac. One that is not installed is unavailable, not a problem. Turn an agent on to make a missing one a failure, or off to leave it alone. agenthail agents use sets the same thing.";
+pub const AGENT_SWITCH_NOTE: &str = "Agenthail works with each agent installed on this Mac. One that is not installed is unavailable, not a problem. Turn an agent on to make a missing one a failure, or off to leave it alone.";
+pub const AGENT_SWITCH_COMMAND: &str = "agenthail agents use sets the same thing.";
 
 impl AgentSwitch {
     pub fn missing(&self) -> bool {

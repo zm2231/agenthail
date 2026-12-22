@@ -701,7 +701,7 @@ pub fn hub(s: &App, cx: &mut Cx<App>, main_kit: &Kit) -> El {
     for catalog in shown {
         list = list.child(catalog_block(s, catalog, titled, &k));
     }
-    let main = col().key("extensions").w_full().h_full().items_center().scroll(ScrollSpec { stick_bottom: false }).child(list);
+    let main = crate::shell::narrow::scrolls_beside_clock(col().key("extensions").w_full().h_full().items_center().scroll(ScrollSpec { stick_bottom: false }), 0.0).child(list);
     let page = Page::new(main).title(crate::over::nav::title(s, &k, ui::crumb(&[("Apps", true)], &k))).actions(ui::needs_button(s, &k));
     ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, None, None, &k)), page, main_kit)
 }

@@ -60,6 +60,9 @@ fn reply(path: &str) -> serde_json::Value {
     }
 }
 
+static VIEW_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+const NEEDS_SETTINGS: [&str; 6] = ["/api/v1/settings", "/api/v1/signin", "/api/v1/claude/remote-control", "/api/v1/claude/compact-settings", "/api/v1/devices", "/api/v1/pairings"];
+
 static PAIRINGS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 fn sample_computer() {
@@ -99,9 +102,11 @@ fn sample_computer() {
                     std::process::exit(9);
                 }
                 let path = first.split_whitespace().nth(1).unwrap_or_default().split('?').next().unwrap_or_default().to_string();
-                let body = reply(&path).to_string();
+                let refused = VIEW_ONLY.load(std::sync::atomic::Ordering::Relaxed) && NEEDS_SETTINGS.contains(&path.as_str());
+                let status = if refused { "403 Forbidden" } else { "200 OK" };
+                let body = if refused { json!({"error": {"code": "missing_scope", "message": "This device's token does not hold the settings scope."}}) } else { reply(&path) }.to_string();
                 let mut stream = stream;
-                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
             });
         }
     });
@@ -190,7 +195,7 @@ fn settings_on_a_phone_go_from_the_list_to_a_page_and_back() {
     show(&mut rt, 1);
     rt.set_viewport(UPRIGHT, 1.0);
     settle(&mut rt);
-    assert!(shown(&rt, "settings-beside") && shown(&rt, &tab(1)) && !shown(&rt, "settings-back"));
+    assert!(shown(&rt, "settings-side") && shown(&rt, &tab(1)) && !shown(&rt, "settings-back"));
     rt.set_viewport(PHONE, 1.0);
     settle(&mut rt);
     assert!(shown(&rt, "settings-front") && rt.state.tab == 1, "folding keeps the open page");
@@ -297,23 +302,218 @@ fn every_settings_page_fits_every_phone_width_with_controls_big_enough_for_a_fin
 }
 
 #[test]
-fn settings_on_a_bent_phone_stay_in_one_half() {
-    if !isolated("settings_touch::settings_on_a_bent_phone_stay_in_one_half") {
+fn a_finger_beside_the_clock_scrolls_settings() {
+    if !isolated("settings_touch::a_finger_beside_the_clock_scrolls_settings") {
+        return;
+    }
+    let mut rt = phone(COVER);
+    let (w, clock) = (COVER.0, 84.0);
+    rt.set_viewport((w, 420.0), 1.0);
+    rt.set_safe_area([0.0, clock, 34.0, 0.0]);
+    rt.set_display_features([DisplayFeature::fold([w - clock, 0.0, clock, 174.0], DisplayFeatureOrientation::Vertical, DisplayFeatureState::Flat).with_occlusion(rune::DisplayFeatureOcclusion::Full)]);
+    settle(&mut rt);
+    let mut at = 0.0;
+    let mut scrolled = |rt: &mut Runtime<Prefs>, list: &str| {
+        let r = rt.presented(list).unwrap_or_else(|| panic!("{list} is on screen")).0;
+        assert_eq!(r[0] + r[2], w, "{list}");
+        at += 1.0;
+        for i in 0..=10 {
+            let phase = if i == 0 { rune::TouchPhase::Started } else { rune::TouchPhase::Moved };
+            rt.touch(7, phase, w - clock / 2.0, 380.0 - 20.0 * i as f32, at + 0.03 * i as f64);
+            rt.frame(DT);
+        }
+        rt.touch(7, rune::TouchPhase::Ended, w - clock / 2.0, 180.0, at + 0.6);
+        settle(rt);
+        assert!(rt.scroll_offset_f64(list).unwrap().1 > 20.0, "{list} scrolls");
+        for e in rt.elements().iter().filter(|e| !e.exiting && e.text.is_some() && e.path.contains(list)) {
+            assert!(e.rect[0] + e.rect[2] <= w - clock + 0.5, "{list}: {:?} runs into the column", e.text);
+        }
+    };
+    scrolled(&mut rt, "settings-tabs");
+    rt.wheel(100.0, 300.0, 20000.0);
+    settle(&mut rt);
+    show(&mut rt, 1);
+    scrolled(&mut rt, "settings-scroll");
+}
+
+fn bend(rt: &mut Runtime<Prefs>, size: (f32, f32), across: bool) -> (f32, f32) {
+    rt.set_viewport(size, 1.0);
+    let middle = if across { size.1 } else { size.0 } / 2.0;
+    let (from, to) = (middle - 10.0, middle + 10.0);
+    let (bounds, way) = if across { ([0.0, from, size.0, 20.0], DisplayFeatureOrientation::Horizontal) } else { ([from, 0.0, 20.0, size.1], DisplayFeatureOrientation::Vertical) };
+    rt.set_display_features([DisplayFeature::fold(bounds, way, DisplayFeatureState::HalfOpened)]);
+    settle(rt);
+    (from, to)
+}
+
+#[test]
+fn settings_on_a_bent_phone_use_both_halves_and_keep_the_page_and_its_place() {
+    if !isolated("settings_touch::settings_on_a_bent_phone_use_both_halves_and_keep_the_page_and_its_place") {
         return;
     }
     let mut rt = phone(PHONE);
     show(&mut rt, 1);
     for (size, across) in [(UPRIGHT, true), (UPRIGHT, false), (SIDEWAYS, true), (SIDEWAYS, false)] {
         rt.set_viewport(size, 1.0);
-        let middle = if across { size.1 } else { size.0 } / 2.0;
-        let (from, to) = (middle - 10.0, middle + 10.0);
-        let (bounds, way) = if across { ([0.0, from, size.0, 20.0], DisplayFeatureOrientation::Horizontal) } else { ([from, 0.0, 20.0, size.1], DisplayFeatureOrientation::Vertical) };
-        rt.set_display_features([DisplayFeature::fold(bounds, way, DisplayFeatureState::HalfOpened)]);
+        rt.set_display_features([]);
         settle(&mut rt);
-        let half = rt.presented("settings-half").expect("one half holds Settings").0;
+        press(&mut rt, &tab(1));
+        rt.wheel(size.0 * 0.7, size.1 * 0.3, 20000.0);
+        settle(&mut rt);
+        rt.wheel(size.0 * 0.7, size.1 * 0.3, -150.0);
+        settle(&mut rt);
+        let place = |rt: &Runtime<Prefs>| rt.scroll_offset_f64("settings-scroll").unwrap().1;
+        let was = place(&rt);
+        assert!(was > 100.0, "{size:?}: {was}");
+        let (from, to) = bend(&mut rt, size, across);
+        let part = |rt: &Runtime<Prefs>, key: &str| {
+            let r = rt.presented(key).unwrap_or_else(|| panic!("{key} is on screen")).0;
+            if across { (r[1], r[1] + r[3]) } else { (r[0], r[0] + r[2]) }
+        };
+        let (page, list) = (part(&rt, "settings-main"), part(&rt, "settings-side"));
+        let (first, second) = if across { (page, list) } else { (list, page) };
+        assert!(first.0 < 1.0 && (first.1 - from).abs() < 1.0 && (second.0 - to).abs() < 1.0, "{size:?} {across}: {first:?} {second:?}");
+        assert!(rt.state.tab == 1 && (place(&rt) - was).abs() < 1.0, "{size:?} {across}: {was} to {}", place(&rt));
+        for e in rt.elements().iter().filter(|e| !e.exiting && (e.text.is_some() || e.role == "button")) {
+            let (start, end) = if across { (e.rect[1], e.rect[1] + e.rect[3]) } else { (e.rect[0], e.rect[0] + e.rect[2]) };
+            let clipped = across && (e.path.contains("settings-scroll") || e.path.contains(crate::settings::TAB_LIST));
+            assert!(clipped || end <= from + 0.5 || start >= to - 0.5, "{size:?} {across}: {:?} is on the crease, {start}..{end}", e.text);
+        }
+        press(&mut rt, &tab(2));
+        assert!(rt.state.tab == 2 && shown(&rt, "settings-main") && shown(&rt, "settings-side"));
+        press(&mut rt, &tab(1));
+        rt.wheel(if across { size.0 / 2.0 } else { to + 100.0 }, 200.0, -150.0);
+        settle(&mut rt);
+        let was = place(&rt);
+        rt.set_display_features([]);
+        settle(&mut rt);
+        assert!(shown(&rt, "settings-side") && rt.state.tab == 1 && (place(&rt) - was).abs() < 1.0, "opened flat: {was} to {}", place(&rt));
+    }
+    let was = rt.scroll_offset_f64("settings-scroll").unwrap().1;
+    rt.set_viewport(PHONE, 1.0);
+    settle(&mut rt);
+    assert!(was > 100.0 && (rt.scroll_offset_f64("settings-scroll").unwrap().1 - was).abs() < 1.0, "folded shut");
+    for across in [true, false] {
+        let (from, to) = bend(&mut rt, PHONE, across);
+        let half = rt.presented("settings-half").expect("a phone too narrow for two pages uses one half").0;
         let (start, end) = if across { (half[1], half[1] + half[3]) } else { (half[0], half[0] + half[2]) };
-        assert!(end <= from + 0.5 || start >= to - 0.5, "{size:?} {across}: {half:?}");
-        assert!(shown(&rt, "settings-front"));
+        assert!((end <= from + 0.5 || start >= to - 0.5) && shown(&rt, "settings-front"));
+    }
+}
+
+#[test]
+fn settings_on_a_phone_name_the_computer_and_leave_out_what_only_a_computer_can_do() {
+    if !isolated("settings_touch::settings_on_a_phone_name_the_computer_and_leave_out_what_only_a_computer_can_do") {
+        return;
+    }
+    let mut rt = phone((PHONE.0, 4000.0));
+    assert!(says(&rt, "On studio"));
+    for i in 0..=TABS.len() {
+        show(&mut rt, i);
+        for e in rt.elements().into_iter().filter(|e| !e.exiting) {
+            let words = e.text.or(e.label).unwrap_or_default().to_lowercase();
+            assert!(!words.contains("this computer") && !words.contains("this mac"), "page {i} says {words:?}");
+        }
+    }
+    let agents = TABS.iter().position(|t| *t == "Agents").unwrap();
+    show(&mut rt, agents);
+    assert!(says(&rt, "installed on studio") && !says(&rt, "agenthail agents use"));
+    let texts: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect();
+    assert!(texts.iter().any(|t| t == "Automatic") && !texts.iter().any(|t| t.contains("(when installed)")), "{texts:?}");
+    let picker = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref() == Some("Automatic")).expect("the picker is on screen").rect;
+    rt.pointer_down(picker[0] + 4.0, picker[1] + 4.0);
+    rt.pointer_up(picker[0] + 4.0, picker[1] + 4.0);
+    settle(&mut rt);
+    assert!(says(&rt, "Automatic (when installed)"), "the menu keeps the longer words");
+}
+
+#[test]
+fn a_phone_that_may_only_look_offers_what_it_can_change_and_says_where_the_rest_is() {
+    if !isolated("settings_touch::a_phone_that_may_only_look_offers_what_it_can_change_and_says_where_the_rest_is") {
+        return;
+    }
+    VIEW_ONLY.store(true, std::sync::atomic::Ordering::Relaxed);
+    crate::look::take_view(crate::look::ticket(), serde_json::from_value(json!({"values": {}, "chosen": {}})).unwrap());
+    let mut rt = phone((PHONE.0, 4000.0));
+    for i in 0..=TABS.len() {
+        show(&mut rt, i);
+        let elsewhere = rt.elements().iter().filter(|e| !e.exiting && e.path.contains("settings-front") && e.text.as_deref().is_some_and(|t| t.contains("in Agenthail on studio"))).count();
+        assert_eq!(elsewhere, usize::from([1, 2, 3, 5, 6].contains(&i)), "page {i}");
+        for e in rt.elements().into_iter().filter(|e| !e.exiting) {
+            let words = e.text.or(e.label).unwrap_or_default();
+            assert!(!words.contains("sign-in doesn't include") && !words.contains("scope") && !words.contains("refused"), "page {i} says {words:?}");
+        }
+    }
+    show(&mut rt, 2);
+    assert!(says(&rt, "Text size") && !shown(&rt, "appearance-accents") && !shown(&rt, "appearance-scope"));
+}
+
+#[test]
+fn a_healthy_agent_says_so_once_and_keeps_the_rest_behind_details() {
+    if !isolated("settings_touch::a_healthy_agent_says_so_once_and_keeps_the_rest_behind_details") {
+        return;
+    }
+    let mut rt = phone((PHONE.0, 4000.0));
+    show(&mut rt, 0);
+    let surfaces: Vec<feed::health::Surface> = serde_json::from_value(json!([
+        {"name": "claude", "connected": true, "health": "healthy"},
+        {"name": "codex", "connected": true, "health": "healthy", "healthDetail": "The bridge is missing at ws://127.0.0.1:1", "runtime": {"name": "Codex app-server daemon", "reachable": true, "durable": true, "notes": [{"message": "The bridge is missing at ws://127.0.0.1:1", "remediation": "run a command"}]}},
+        {"name": "notion", "connected": false, "health": "degraded", "error": "exit 3"},
+    ])).unwrap();
+    rt.update(move |s, _| {
+        if let Some(Ok(base)) = &mut s.base {
+            base.surfaces = surfaces;
+        }
+    });
+    settle(&mut rt);
+    assert!(says(&rt, "Healthy") && !says(&rt, "Ready") && !says(&rt, "ws://127"));
+    assert!(says(&rt, "Notion isn't available right now."), "a failure says why without a tap");
+    press(&mut rt, "settings-details-codex");
+    assert_eq!(rt.elements().iter().filter(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.contains("ws://127"))).count(), 1);
+}
+
+#[test]
+fn the_chats_of_an_account_are_one_line_that_opens() {
+    if !isolated("settings_touch::the_chats_of_an_account_are_one_line_that_opens") {
+        return;
+    }
+    let mut rt = phone(PHONE);
+    let chat = |id: &str| session(id, 1, json!({"name": format!("chat {id}"), "claudeConfigRoot": {"root": "/roots/default", "name": "default"}}));
+    let chats: Vec<_> = ["a", "b", "c"].map(chat).into();
+    crate::settings::overview::sessions_changed(&std::sync::Arc::new(chats), &[], Some(0));
+    show(&mut rt, usage::TAB);
+    assert!(says(&rt, "3 chats") && !says(&rt, "chat a"));
+    press(&mut rt, "usage-chats-h1:/roots/default");
+    assert!(says(&rt, "chat a") && says(&rt, "chat c"));
+    press(&mut rt, "usage-chats-h1:/roots/default");
+    assert!(!says(&rt, "chat a"));
+    press(&mut rt, "usage-chats-h1:/roots/default");
+    press(&mut rt, "usage-session-b");
+    assert_eq!(crate::ui::delivery::asked(), 1, "a chat in the list opens");
+}
+
+#[test]
+fn every_accent_colour_stays_inside_its_card() {
+    if !isolated("settings_touch::every_accent_colour_stays_inside_its_card") {
+        return;
+    }
+    let mut rt = phone(COVER);
+    let clock = 84.0;
+    for scale in [1.0, 1.3, 1.6] {
+        let view: feed::look::View = serde_json::from_value(json!({"values": {"text.scale": scale}, "chosen": {"text.scale": scale.to_string()}})).unwrap();
+        crate::look::take_view(crate::look::ticket(), view);
+        for (size, right) in [(PHONE, 0.0), (COVER, clock), (UPRIGHT, 0.0), (SIDEWAYS, 0.0)] {
+            rt.set_viewport(size, 1.0);
+            rt.set_safe_area([0.0, right, 34.0, 0.0]);
+            settle(&mut rt);
+            show(&mut rt, 2);
+            let row = rt.presented("appearance-accents").expect("the accents are on screen").0;
+            let page = rt.presented("appearance-page").expect("the page is on screen").0;
+            for one in rt.elements().iter().filter(|e| !e.exiting && e.path.contains("appearance-accents") && e.role == "button") {
+                assert!(one.rect[0] + one.rect[2] <= page[0] + page[2] - 8.0, "{size:?} at {scale}: {:?} in {row:?} on {page:?}", one.rect);
+            }
+            assert!(shown(&rt, "appearance-swatch-Any colour"));
+        }
     }
 }
 

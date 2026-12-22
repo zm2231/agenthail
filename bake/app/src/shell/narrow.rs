@@ -258,6 +258,13 @@ pub fn wide(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, mut page: Page, main
     }
 }
 
+pub fn scrolls_beside_clock(scroller: El, inset: f32) -> El {
+    match form::beside_clock() {
+        0.0 => scroller,
+        clock => scroller.w(form::column() - inset + clock).shrink_by(0.0).pr(inset + clock),
+    }
+}
+
 pub fn foot_of(e: El) -> El {
     match form::foot_width() {
         Some(w) => e.w(w).shrink_by(0.0),

@@ -126,6 +126,7 @@ pub fn page(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {
     let writable = settings.is_some();
     match &s.settings {
         None => out = out.child(parts::reading("settings", k)),
+        Some(Err(_)) if super::view_only(s) => out = out.child(parts::elsewhere("This phone shows your settings as they are. Change the greyed-out ones", k)),
         Some(Err(f)) if f.denied && super::token_verified(s) => out = out.child(parts::failure(s, &Failure { message: READ_ONLY.into(), scope: "", ..f.clone() }, k)),
         Some(Err(f)) => out = out.child(parts::failure(s, f, k)),
         Some(Ok(_)) => {}

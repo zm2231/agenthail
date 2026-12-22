@@ -552,6 +552,9 @@ fn hosts(s: &Prefs, k: &Kit) -> Option<El> {
 
 pub fn page(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {
     let mut out = parts::page();
+    if super::view_only(s) {
+        return out.child(parts::elsewhere("Phone access, pairing codes and paired devices are", k)).children(hosts(s, k));
+    }
     if let Some(f) = s.notes.get(&Section::Devices) {
         out = out.child(parts::failure(s, f, k));
     }

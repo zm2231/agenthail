@@ -114,8 +114,8 @@ pub fn view(s: &App, cx: &mut Cx<App>, l: &Lanes, main_kit: &Kit) -> El {
         .w_full()
         .h_full()
         .scroll(ScrollSpec { stick_bottom: false })
-        .on_layout(|s: &mut App, r: [f32; 4]| ui::keep_width(s, MEASURED, r[2]))
-        .child(page);
+        .on_layout(|s: &mut App, r: [f32; 4]| ui::keep_width(s, MEASURED, r[2]));
+    let main = crate::shell::narrow::scrolls_beside_clock(main, 0.0).child(page);
     let pkey = key.to_string();
     let parts: &[(&str, bool)] = if one_page { &[(&p.name, true)] } else { &[(&p.name, false), ("Work", true)] };
     let crumb = row().shrink().min_w(0.0).min_h(agenthail_ui::form::target(0.0)).items_center().on_press(move |s: &mut App| crate::over::nav::send(s, agenthail_ui::nav::Event::ProjectRow(pkey.clone()))).child(ui::crumb(parts, &k));

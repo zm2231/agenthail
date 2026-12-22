@@ -377,8 +377,9 @@ pub fn sidebar_part<'a>(s: &'a App, current_project: Option<&str>, selected: Opt
             .min_h(0.0)
             .scroll(rune::ScrollSpec { stick_bottom: false })
             .scroll_fade(rune::ScrollFade::strength(fade).below_sticky().with_end(rune::ScrollFade::strength(space::S16)))
-            .scroll_margin(fade)
-            .child(list);
-        sb.body(scroll).build(k)
+            .scroll_margin(fade);
+        let scroll = super::narrow::scrolls_beside_clock(scroll, space::S8).child(list);
+        let body = if form::touch() { col().child(scroll) } else { scroll };
+        sb.body(body).build(k)
     })
 }

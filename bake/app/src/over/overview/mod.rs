@@ -226,8 +226,8 @@ pub fn page(s: &App, cx: &mut Cx<App>, key: &str, main_kit: &Kit) -> El {
         .grow(1.0)
         .min_h(0.0)
         .scroll(ScrollSpec { stick_bottom: false })
-        .on_layout(|s: &mut App, r: [f32; 4]| ui::keep_width(s, WIDTH, r[2]))
-        .child(body);
+        .on_layout(|s: &mut App, r: [f32; 4]| ui::keep_width(s, WIDTH, r[2]));
+    let scroll = crate::shell::narrow::scrolls_beside_clock(scroll, 0.0).child(body);
     let mut main = crate::shell::swipe::measured(s, col().w_full().h_full().child(scroll), |s, r| {
         s.cover.set_top(r[1]);
         s.cover.set_bottom(r[1] + r[3]);

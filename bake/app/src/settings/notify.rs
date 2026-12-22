@@ -52,6 +52,7 @@ pub fn page(s: &Prefs, k: &Kit) -> El {
     }
     match &s.settings {
         None => out = out.child(parts::reading("notification access", k)),
+        Some(Err(_)) if super::view_only(s) => {}
         Some(Err(f)) => out = out.child(parts::failure(s, f, k)),
         Some(Ok(st)) => out = out.child(desktop(s, &st.notifications, k)),
     }
