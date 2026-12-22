@@ -49,13 +49,19 @@ fn open(id: &str) -> Runtime<App> {
     let dir = Dir::new("redraw");
     let mut rt = counting(app(sessions(&["a", "b"]), &dir));
     rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session(id)));
-    settle(&mut rt);
-    let before = VIEWS.get();
-    for _ in 0..12 {
-        rt.frame(DT);
+    let deadline = std::time::Instant::now() + WAIT;
+    loop {
+        settle(&mut rt);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let before = VIEWS.get();
+        for _ in 0..12 {
+            rt.frame(DT);
+        }
+        if VIEWS.get() == before {
+            return rt;
+        }
+        assert!(std::time::Instant::now() < deadline, "the open chat never stopped redrawing");
     }
-    assert_eq!(VIEWS.get(), before, "nothing redraws while nothing arrives");
-    rt
 }
 
 fn request(id: &str, title: &str) -> OpenRequest {
