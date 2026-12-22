@@ -193,3 +193,24 @@ fn shift_command_p_pins_the_current_project_ahead_of_the_rest() {
     key(&mut rt, rune::Key::Command('p'), rune::Mods { shift: true, ..CMD });
     assert!(!rt.state.ov.projects.tiles.arrangement.pinned.contains(&p), "the same key unpins");
 }
+
+#[test]
+fn a_project_with_a_lead_can_change_it_from_the_overviews_menu() {
+    if !isolated("project_menus::a_project_with_a_lead_can_change_it_from_the_overviews_menu") {
+        return;
+    }
+    let dir = Dir::new("project-change-lead");
+    let mut raw: Recorded = serde_json::from_value(json!({"updatedAt": at(1), "hostEpoch": super::EPOCH, "catalogSeq": 1, "projects": [{"id": "p1", "displayName": "Alpha", "lastActive": at(1), "coordinators": [{"name": "lead", "surface": "claude"}]}]})).unwrap();
+    raw.sessions = vec![session("lead", 0, json!({"name": "lead", "project": {"id": "p1", "name": "Alpha"}}))];
+    let mut app = crate::empty(Overview::recorded(raw), false);
+    app.sessions = app.ov.d.sessions.clone();
+    app.now = app.ov.d.now;
+    app.fixtures = Some(crate::Fixtures { dir: dir.path(), streams: std::collections::HashMap::new(), speed: 1.0 });
+    app.status = "fixtures".into();
+    let mut rt = runtime(app, (1440.0, 900.0));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::project("p1")));
+    rt.settle_all();
+    rt.frame(DT);
+    press(&mut rt, "project-menu-trigger");
+    assert!(shown(&rt).iter().any(|t| t == "Change Lead…"), "the project's menu offers Change Lead…: {:?}", shown(&rt));
+}
