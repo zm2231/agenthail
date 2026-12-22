@@ -66,7 +66,9 @@ fn watch_one(s: &mut App, id: String) -> bool {
     if let Some(x) = session(s, &id).filter(|x| !x.archived)
         && s.missing.get(&id).is_none_or(|m| m.fixing.is_none())
     {
-        s.last_rows.insert(id.clone(), x.clone());
+        if s.last_rows.get(&id) != Some(x) {
+            s.last_rows.insert(id.clone(), x.clone());
+        }
         if s.missing.remove(&id).is_none() {
             return false;
         }

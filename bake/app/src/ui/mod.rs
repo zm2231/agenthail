@@ -61,6 +61,7 @@ use waiting::*;
 
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
+    crate::over::layout::touched();
     #[cfg(test)]
     agenthail_ui::rows::built::viewed();
     crate::shell::narrow::measure(cx);
@@ -69,6 +70,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
 }
 
 pub fn session_window(s: &App, cx: &mut Cx<App>) -> El {
+    crate::over::layout::touched();
     crate::look::frame(cx, true, true, |cx, themes| window(s, cx, &themes.chrome, true, false))
 }
 

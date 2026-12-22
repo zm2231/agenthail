@@ -258,7 +258,8 @@ pub fn drain(s: &mut crate::App) -> bool {
 }
 
 fn drain_done(s: &mut crate::App) -> bool {
-    let decided = s.ov.inbox.decided.clone();
+    let led = led_requests(s);
+    let mut decisions_moved = false;
     let mut changed = false;
     let held = s.ov.inbox.review_old.len();
     s.ov.inbox.review_old.retain(|_, at| !agenthail_ui::wake::due_after(*at, OLD_RECHECK));
@@ -318,6 +319,7 @@ fn drain_done(s: &mut crate::App) -> bool {
                 st.words.retain(|id, (d, ..)| acting.contains(id) || still(id, &d.host));
                 let moved = st.inbox.as_ref().is_none_or(|was| was.decisions != inbox.decisions || was.lead_handling != inbox.lead_handling || was.read != inbox.read || was.pending != inbox.pending || was.notes != inbox.notes);
                 changed |= held != (st.words.len(), st.unconfirmed.len()) || st.inbox.as_ref().is_none_or(|was| !was.shows_same(&inbox));
+                decisions_moved |= moved;
                 if moved || !s.ov.inbox.reviewed.is_empty() {
                     s.ov.live.touch();
                 }
@@ -493,11 +495,17 @@ fn drain_done(s: &mut crate::App) -> bool {
     if changed {
         watch_briefs(s);
     }
-    if s.ov.inbox.decided != decided {
+    if decisions_moved || led_requests(s) != led {
         decided_moved(s);
         changed = true;
     }
     changed
+}
+
+fn led_requests(s: &crate::App) -> Vec<String> {
+    let mut led: Vec<String> = s.requests.keys().filter(|id| crate::over::request_led(s, id)).cloned().collect();
+    led.sort_unstable();
+    led
 }
 
 pub fn decided_moved(s: &mut crate::App) {
