@@ -60,12 +60,13 @@ fn step(s: &mut App, id: &str, shown: bool, t: f64, now: bool) -> (bool, bool) {
             Vec::new()
         }
     };
-    let (mut caught, mut read, mut statuses, mut panes_moved, mut viewed) = (false, false, false, false, false);
+    let (mut caught, mut read, mut statuses, mut panes_moved, mut viewed, mut settled) = (false, false, false, false, false, false);
     let mut streamed: Vec<feed::wire::Streamed> = Vec::new();
     for message in arrived {
         match message {
             Message::Batch(b) => {
                 viewed |= b.events.iter().any(shows_a_view);
+                settled |= pane.read_through && b.events.iter().any(moves_context);
                 pane.asks.extend(ask_ids(b.events.iter().filter_map(|e| match e {
                     Event::Upsert(item) => Some(item),
                     _ => None,
@@ -116,7 +117,18 @@ fn step(s: &mut App, id: &str, shown: bool, t: f64, now: bool) -> (bool, bool) {
     for x in streamed {
         crate::ui::inspect::streamed(s, id, x);
     }
+    if settled {
+        crate::ui::inspect::context_moved(s, id);
+    }
     (changed, busy)
+}
+
+fn moves_context(event: &Event) -> bool {
+    match event {
+        Event::Done => true,
+        Event::Upsert(item) => item.kind == "done" || (item.kind == "event" && item.title == "Context compacted"),
+        _ => false,
+    }
 }
 
 pub fn learn_asks(pane: &mut crate::transcript::Pane, items: &[feed::Item]) {

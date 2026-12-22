@@ -15,8 +15,6 @@ use crate::shared::own;
 use crate::item::Item;
 
 const LEDGER_WINDOW_H: f64 = 72.0;
-const DONE_KEPT: usize = 40;
-const RECENT_DAYS: i64 = 4;
 pub const EXPECT_HOLD: std::time::Duration = std::time::Duration::from_secs(15);
 
 pub struct Fetched {
@@ -67,6 +65,7 @@ pub struct Known {
     strangers_overflowed: bool,
     failed: crate::watch::Reconnect,
     again_at: Option<Instant>,
+    since: HashMap<String, super::ledger_since::Since>,
 }
 
 pub fn shared_rows(before: Option<&Vec<Arc<Work>>>, project: &str, ledger_key: &str, steps: &Steps, rows: Vec<Work>) -> Vec<Arc<Work>> {
@@ -120,6 +119,7 @@ impl Known {
         let ids: HashMap<String, String> = fetched.recorded.projects.iter().map(|p| (p.id.clone(), if p.ledger_key.is_empty() { p.id.clone() } else { p.ledger_key.clone() })).collect();
         let listed: HashSet<String> = ids.values().cloned().collect();
         self.changed.retain(|key, _| listed.contains(key));
+        self.since.retain(|key, _| listed.contains(key));
         self.strangers.retain(|key, retried| !*retried && !listed.contains(key));
         self.strangers.values_mut().for_each(|retried| *retried = true);
         self.listed = Some((ids, listed));
@@ -200,6 +200,13 @@ impl Known {
 
     fn stored_key(&self, id: &str) -> &str {
         self.current.get(id).map_or("", String::as_str)
+    }
+
+    fn keep_since(&mut self, key: String, since: Option<super::ledger_since::Since>) {
+        match since {
+            Some(since) => self.since.insert(key, since),
+            None => self.since.remove(&key),
+        };
     }
 
     pub fn ledger_key_of(&self, id: &str) -> String {
@@ -325,7 +332,7 @@ pub struct Ledger {
     pub steps: Steps,
 }
 
-pub fn fetch(client: &Client, known: &Known, settled: Option<Instant>) -> Result<Fetched> {
+pub fn fetch(client: &Client, known: &mut Known, settled: Option<Instant>) -> Result<Fetched> {
     let started = Instant::now();
     let snap = client.get_json("/api/v1/snapshot")?;
     let now = snap["updatedAt"].as_str().and_then(parse_time).unwrap_or_else(OffsetDateTime::now_utc);
@@ -334,10 +341,28 @@ pub fn fetch(client: &Client, known: &Known, settled: Option<Instant>) -> Result
     let key_of: HashMap<String, String> = snap["projects"].as_array().into_iter().flatten().filter_map(|p| Some((p["id"].as_str()?.to_string(), p["ledgerKey"].as_str().filter(|k| !k.is_empty())?.to_string()))).collect();
     let moved = known.moved(&key_of);
     let (held, keys): (Vec<String>, Vec<String>) = snap["projects"].as_array().into_iter().flatten().filter(|p| p["archived"] != json!(true)).filter_map(|p| p["id"].as_str()).filter(|k| recent.contains(*k)).map(String::from).partition(|k| known.holds(k, key_of.get(k).unwrap_or(k), settled));
-    let read: HashMap<String, (Instant, Result<(Vec<Work>, Steps), String>)> = std::thread::scope(|scope| {
-        let jobs: Vec<_> = keys.iter().map(|k| (k.clone(), scope.spawn(|| (Instant::now(), rows(client, key_of.get(k).unwrap_or(k), now))))).collect();
+    let since = &known.since;
+    let read: HashMap<String, (Instant, Result<super::ledger_since::Read, String>)> = std::thread::scope(|scope| {
+        let jobs: Vec<_> = keys
+            .iter()
+            .map(|k| {
+                let key = key_of.get(k).unwrap_or(k);
+                (k.clone(), scope.spawn(move || (Instant::now(), super::ledger_since::read(client, key, since.get(key), now))))
+            })
+            .collect();
         jobs.into_iter().map(|(k, h)| (k, h.join().unwrap_or_else(|_| (Instant::now(), Err("the fetch stopped".into()))))).collect()
     });
+    let read: HashMap<String, (Instant, Result<(Vec<Work>, Steps), String>)> = read
+        .into_iter()
+        .map(|(k, (at, r))| {
+            let key = key_of.get(&k).cloned().unwrap_or_else(|| k.clone());
+            let r = r.map(|read| {
+                known.keep_since(key, read.since);
+                (read.rows, read.steps)
+            });
+            (k, (at, r))
+        })
+        .collect();
     let mut steps = HashMap::new();
     let ledgers: HashMap<String, (Instant, Result<Vec<Arc<Work>>, String>)> = read
         .into_iter()
@@ -412,8 +437,11 @@ fn keep_activity(projects: &mut [crate::derive::world::ProjectRecord], before: &
 
 pub const NO_LEDGER: &str = "Agenthail has no ledger for this project";
 
-pub fn ledger(client: &Client, project: &str, known: &Known) -> Result<Ledger, String> {
-    let (rows, steps) = rows(client, &known.ledger_key_of(project), OffsetDateTime::now_utc())?;
+pub fn ledger(client: &Client, project: &str, known: &mut Known) -> Result<Ledger, String> {
+    let key = known.ledger_key_of(project);
+    let read = super::ledger_since::read(client, &key, known.since.get(&key), OffsetDateTime::now_utc())?;
+    known.keep_since(key, read.since);
+    let (rows, steps) = (read.rows, read.steps);
     let rows = shared_rows(known.rows.get(project), project, known.stored_key(project), &steps, rows);
     let actors_at = Instant::now();
     let (actors, asked) = actors(client, known.sessions(), |a| known.skips_actor(a), rows.iter().flat_map(|w| &w.timeline).map(|t| t.actor.clone()).collect());
@@ -422,21 +450,6 @@ pub fn ledger(client: &Client, project: &str, known: &Known) -> Result<Ledger, S
 
 fn hours(now: OffsetDateTime, at: &str) -> f64 {
     parse_time(at).map(|t| (now - t).as_seconds_f64() / 3600.0).unwrap_or(1e9)
-}
-
-fn rows(client: &Client, project: &str, now: OffsetDateTime) -> Result<(Vec<Work>, Steps), String> {
-    let (rows, steps) = client.ledger_rows(project).map_err(|e| e.to_string())?.ok_or(NO_LEDGER)?;
-    let rows = trim(rows, now - time::Duration::days(RECENT_DAYS)).into_iter().map(|r| crate::reply::parse(r).map_err(|e| e.to_string())).collect::<Result<_, _>>()?;
-    Ok((rows, steps))
-}
-
-fn trim(rows: Vec<Value>, cutoff: OffsetDateTime) -> Vec<Value> {
-    let last_at = |r: &Value| r["timeline"].as_array().and_then(|t| t.last()).and_then(|e| e["at"].as_str()).map(String::from).unwrap_or_default();
-    let recent = |r: &Value| parse_time(&last_at(r)).is_some_and(|t| t >= cutoff);
-    let mut done: Vec<&Value> = rows.iter().filter(|r| r["state"] == "done").collect();
-    done.sort_by_key(|r| last_at(r));
-    let kept: BTreeSet<String> = done.iter().rev().take(DONE_KEPT).filter_map(|r| r["id"].as_str().map(String::from)).collect();
-    rows.into_iter().filter(|r| !matches!(r["state"].as_str(), Some("done" | "deleted")) || r["id"].as_str().is_some_and(|id| kept.contains(id)) || recent(r)).collect()
 }
 
 fn actors(client: &Client, sessions: &[Session], skip: impl Fn(&str) -> bool, pool: BTreeSet<String>) -> (HashMap<String, Actor>, Vec<String>) {

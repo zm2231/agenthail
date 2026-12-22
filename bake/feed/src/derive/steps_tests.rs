@@ -36,7 +36,7 @@ fn a_project_that_renames_two_steps_reads_them_with_its_work_rows() {
         (200, &page(r#"{"id":"p-1-W1","text":"Wire the export","state":"in_progress","phase":"build"}"#, "c2")),
         (200, &page(r#"{"id":"p-1-W2","text":"Check the export","state":"in_review","phase":"check"}"#, "")),
     ]));
-    let got = ledger(&client, "project:p-1", &Known::default()).unwrap();
+    let got = ledger(&client, "project:p-1", &mut Known::default()).unwrap();
     assert_eq!(seen.recv().unwrap().0, "/api/v1/ledger?projectKey=project%3Ap-1&view=work&limit=100");
     assert!(seen.recv().unwrap().0.ends_with("&cursor=c2"));
     assert_eq!(got.rows.len(), 2);
@@ -51,7 +51,7 @@ fn a_project_that_renames_two_steps_reads_them_with_its_work_rows() {
 #[test]
 fn a_renamed_project_with_no_work_shown_still_names_its_steps_in_search() {
     let (client, _seen) = daemon(replies(&[(200, &format!(r#"{{"work":[{{"id":"p-1-W1","state":"deleted","phase":"ship","timeline":[{{"at":"2026-01-01T00:00:00Z","kind":"state","state":"deleted"}}]}}],"phaseLabels":{RENAMED}}}"#))]));
-    let got = ledger(&client, "project:p-1", &Known::default()).unwrap();
+    let got = ledger(&client, "project:p-1", &mut Known::default()).unwrap();
     let mut ov = Overview::recorded(recorded(json!({}), json!({})));
     ov.take_ledger("p-1", Instant::now(), Ok(got));
     let w = ov.world(&[]);
@@ -82,10 +82,10 @@ fn a_reread_ledger_replaces_its_step_names_and_an_older_read_does_not() {
 #[test]
 fn a_project_with_no_names_of_its_own_shows_the_default_steps() {
     let (client, _seen) = daemon(replies(&[(200, r#"{"work":[{"id":"p-2-W1","text":"Plan it","state":"in_progress","phase":"build"}],"phaseLabels":{"scope":"Scope","build":"Build","review":"Review","verify":"Verify","check":"Check","ship":"Ship"}}"#)]));
-    let got = ledger(&client, "project:p-2", &Known::default()).unwrap();
+    let got = ledger(&client, "project:p-2", &mut Known::default()).unwrap();
     assert_eq!(got.steps, Steps::default());
     let (client, _older) = daemon(replies(&[(200, r#"{"work":[{"id":"p-2-W1","text":"Plan it","state":"in_progress","phase":"build"}]}"#)]));
-    let older = ledger(&client, "project:p-2", &Known::default()).unwrap();
+    let older = ledger(&client, "project:p-2", &mut Known::default()).unwrap();
     assert_eq!(step_word(&older.rows[0].phase, &older.rows[0].state, &older.steps), "Build");
 }
 

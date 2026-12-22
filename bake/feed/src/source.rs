@@ -1,4 +1,6 @@
 use std::io::{BufRead, BufReader};
+use std::sync::mpsc::{Receiver, TryIter};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -28,6 +30,23 @@ fn feed_line(line: &str, sse: &mut Sse, rebuild: &mut Rebuild, tx: &impl Post<Me
     }
 }
 
+pub struct Feed {
+    rx: Receiver<Message>,
+    _held: Arc<()>,
+}
+
+impl Feed {
+    pub fn new(rx: Receiver<Message>) -> (Feed, Weak<()>) {
+        let held = Arc::new(());
+        let alive = Arc::downgrade(&held);
+        (Feed { rx, _held: held }, alive)
+    }
+
+    pub fn try_iter(&self) -> TryIter<'_, Message> {
+        self.rx.try_iter()
+    }
+}
+
 pub struct Live {
     pub base: String,
     pub token: String,
@@ -35,11 +54,11 @@ pub struct Live {
 }
 
 impl Live {
-    pub fn run(self, tx: impl Post<Message>) {
+    pub fn run(self, tx: impl Post<Message>, alive: Weak<()>) {
         let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(5)).build();
         let id: String = url::form_urlencoded::byte_serialize(self.session.as_bytes()).collect();
         let mut after = 0u64;
-        loop {
+        while alive.strong_count() > 0 {
             let url = format!("{}/api/v1/session-stream?id={id}&after={after}", self.base);
             let response = agent
                 .get(&url)
@@ -54,6 +73,9 @@ impl Live {
                     let mut rebuild = Rebuild::default();
                     for line in BufReader::new(response.into_reader()).lines() {
                         let Ok(line) = line else { break };
+                        if alive.strong_count() == 0 {
+                            return;
+                        }
                         if line == ": live" && tx.post(Message::CaughtUp).is_err() {
                             return;
                         }
@@ -128,9 +150,9 @@ impl Replay {
 #[cfg(test)]
 mod tests {
     use std::io::{BufRead, Write};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
-    use super::{Live, Message};
+    use super::{Feed, Live, Message};
 
     fn name(m: &Message) -> &'static str {
         match m {
@@ -163,9 +185,49 @@ mod tests {
             }
         });
         let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || Live { base, token: "t".into(), session: "s".into() }.run(tx));
+        let (feed, alive) = Feed::new(rx);
+        std::thread::spawn(move || Live { base, token: "t".into(), session: "s".into() }.run(tx, alive));
+        let rx = &feed.rx;
         let heard: Vec<&str> = (0..4).map(|_| name(&rx.recv_timeout(Duration::from_secs(10)).expect("the stream went quiet"))).collect();
         assert_eq!(heard, ["live", "caught up", "ended", "live"], "an accepted stream that ends is reported before the next one replays");
         assert!(rx.recv_timeout(Duration::from_millis(500)).is_err(), "the next stream isn't read through until it says so");
+    }
+
+    #[test]
+    fn a_quiet_stream_whose_chat_was_let_go_ends_at_the_next_keepalive_and_closes_its_connection() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let (closed, heard_closed) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let closed = closed.clone();
+                std::thread::spawn(move || {
+                    let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+                    let mut line = String::new();
+                    while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
+                        line.clear();
+                    }
+                    let mut stream = stream;
+                    let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n: live\n\n");
+                    while write!(stream, ": keepalive\n\n").and_then(|_| stream.flush()).is_ok() {
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                    let _ = closed.send(());
+                });
+            }
+        });
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (feed, alive) = Feed::new(rx);
+        let running = std::thread::spawn(move || Live { base, token: "t".into(), session: "s".into() }.run(tx, alive));
+        assert_eq!(name(&feed.rx.recv_timeout(Duration::from_secs(10)).expect("the stream never opened")), "live");
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!running.is_finished(), "a quiet stream stays open while its chat is held");
+        drop(feed);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !running.is_finished() {
+            assert!(Instant::now() < deadline, "the stream outlived its chat");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        heard_closed.recv_timeout(Duration::from_secs(5)).expect("the connection stayed open");
     }
 }

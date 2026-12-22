@@ -152,7 +152,7 @@ fn current(s: &App, id: &str) -> String {
 }
 
 fn catch_up(s: &mut App) {
-    let due: Vec<String> = s.inspect.missed.iter().filter(|(id, m)| showing(s, id) && m.asked.is_none_or(|at| agenthail_ui::wake::due_after(at, CATCH_UP))).map(|(id, _)| id.clone()).collect();
+    let due: Vec<String> = s.inspect.missed.iter().filter(|(id, m)| showing(s, id) && !s.missing.contains_key(*id) && m.asked.is_none_or(|at| agenthail_ui::wake::due_after(at, CATCH_UP))).map(|(id, _)| id.clone()).collect();
     for id in due {
         if let Some(miss) = s.inspect.missed.get_mut(&id) {
             let now = std::time::Instant::now();
@@ -317,6 +317,17 @@ pub fn expand(s: &mut App, id: &str) {
 
 pub(crate) fn returned(s: &mut App, id: &str) {
     miss(s, id, &["goal", "context"]);
+}
+
+pub(crate) fn context_moved(s: &mut App, id: &str) {
+    if s.missing.contains_key(id) {
+        return;
+    }
+    if showing(s, id) {
+        metadata_moved(s, id);
+    } else {
+        miss(s, id, &["context"]);
+    }
 }
 
 pub(crate) fn metadata_moved(s: &mut App, id: &str) {

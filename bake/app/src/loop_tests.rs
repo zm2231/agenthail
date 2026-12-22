@@ -123,6 +123,10 @@ mod redraw;
 mod launch_reads;
 #[path = "ledger_pace_tests.rs"]
 mod ledger_pace;
+#[path = "uptime_tests.rs"]
+mod uptime;
+#[path = "context_refetch_tests.rs"]
+mod context_refetch;
 
 const DT: f64 = 1.0 / 60.0;
 const EPOCH: &str = "e1";
@@ -469,7 +473,7 @@ fn unframed(app: App) -> Runtime<App> {
 fn streaming(app: &mut App, id: &str) -> feed::wake::Sender<feed::source::Message> {
     let (stream, live) = agenthail_ui::wake::channel();
     let mut pane = Pane::new();
-    pane.live = Some(live);
+    pane.live = Some(feed::source::Feed::new(live).0);
     app.panes.insert(id.into(), pane);
     stream
 }

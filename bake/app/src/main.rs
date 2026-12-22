@@ -252,7 +252,7 @@ fn watch_overview(client: Client, tx: feed::wake::Sender<Bg>, poke: Receiver<Ask
                 }
                 due = false;
                 last = Some(std::time::Instant::now());
-                let message = match feed::derive::live::fetch(&client, &known, stream.settles_at()) {
+                let message = match feed::derive::live::fetch(&client, &mut known, stream.settles_at()) {
                     Ok(fetched) => {
                         due = known.learn(&fetched);
                         for (id, (at, _)) in &fetched.ledgers {
@@ -329,7 +329,7 @@ fn watch_overview(client: Client, tx: feed::wake::Sender<Bg>, poke: Receiver<Ask
             }
             for id in reads {
                 let started = std::time::Instant::now();
-                let result = feed::derive::live::ledger(&client, &id, &known);
+                let result = feed::derive::live::ledger(&client, &id, &mut known);
                 known.read(&id, started, &result);
                 pace.read(&id, started);
                 if tx.send(Bg::Ledger(id, started, result)).is_err() {
@@ -574,8 +574,9 @@ pub fn load_pane(s: &mut App, id: &str) {
             }
         } else if let Some(Ok(live)) = s.hosts.endpoint().map(|e| e.live(id.to_string())) {
             let (tx, rx) = wake::channel();
-            std::thread::spawn(move || live.run(tx));
-            pane.live = Some(rx);
+            let (feed, alive) = feed::source::Feed::new(rx);
+            std::thread::spawn(move || live.run(tx, alive));
+            pane.live = Some(feed);
         }
         s.panes.insert(id.to_string(), pane);
     }

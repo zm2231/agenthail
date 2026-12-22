@@ -484,12 +484,12 @@ fn a_new_request_beside_an_unchanged_chat_row_shows_without_a_new_chat_list() {
     }
 }
 
-fn live_pane(rt: &mut Runtime<App>, id: &str) -> feed::wake::Sender<Message> {
+pub(super) fn live_pane(rt: &mut Runtime<App>, id: &str) -> feed::wake::Sender<Message> {
     let (stream, live) = agenthail_ui::wake::channel();
     let mut live = Some(live);
     rt.update_if(|s, _| {
         let mut pane = crate::transcript::Pane::new();
-        pane.live = live.take();
+        pane.live = live.take().map(|rx| feed::source::Feed::new(rx).0);
         pane.caught_up = true;
         s.panes.insert(id.to_string(), pane);
         false
@@ -497,7 +497,7 @@ fn live_pane(rt: &mut Runtime<App>, id: &str) -> feed::wake::Sender<Message> {
     stream
 }
 
-fn said(seq: u64, items: serde_json::Value) -> Message {
+pub(super) fn said(seq: u64, items: serde_json::Value) -> Message {
     let items: Vec<feed::Item> = serde_json::from_value(items).unwrap();
     Message::Batch(feed::source::Batch { seq, events: items.into_iter().map(feed::wire::Event::Upsert).collect() })
 }

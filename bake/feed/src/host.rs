@@ -83,6 +83,10 @@ impl Hosts {
         Self { list: vec![Connection { endpoint: Endpoint::local().ok(), client: None }] }
     }
 
+    pub fn at(endpoint: Endpoint) -> Self {
+        Self { list: vec![Connection { endpoint: Some(endpoint), client: None }] }
+    }
+
     pub fn endpoint(&self) -> Option<&Endpoint> {
         self.list.first()?.endpoint.as_ref()
     }

@@ -76,7 +76,7 @@ pub struct Pane {
     pub transcript: Transcript,
     pub blocks: Vec<Block>,
     pub revs: Vec<u64>,
-    pub live: Option<std::sync::mpsc::Receiver<feed::source::Message>>,
+    pub live: Option<feed::source::Feed>,
     pub replay: Option<Replay>,
     pub status: String,
     pub caught_up: bool,
