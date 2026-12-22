@@ -2349,3 +2349,6 @@ mod lead_chat;
 
 #[path = "event_rows_tests.rs"]
 mod event_rows;
+
+#[path = "subagent_retry_tests.rs"]
+mod subagent_retry;
