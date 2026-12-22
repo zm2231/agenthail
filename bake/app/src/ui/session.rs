@@ -118,7 +118,6 @@ pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
         .w_full()
         .min_h(k.text_size(22.0))
         .color(agenthail_ui::theme::ink())
-        .placeholder(placeholder(s, x), agenthail_ui::theme::ink3())
         .on_edit(|s: &mut App| &mut s.composer))
         .on_input_key(super::complete::key)
         .on_submit(|s: &mut App, tx: &mut Tx| send(s, tx));
@@ -129,6 +128,7 @@ pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
         (false, attention) => (None, attention.map(|a| row().key("composer-attention").w_full().px(space::S12).pb(space::S8).child(a.truncate().shrink().min_w(0.0)))),
     };
     let input = super::composer_fit::finger_sized(input, k.text(BODY).line_px());
+    let input = super::composer_fit::hinted(input, crate::shell::swipe::draft(s), placeholder(s, x), k.text(BODY), agenthail_ui::theme::ink3());
     let (edge, around) = if form::touch() { (space::S4, 0.0) } else { (space::S8, space::S2) };
     let tools = super::composer_fit::Tools { attach: super::attach::button(s, &x.id, k), stop: super::send_bar::stop(s, &x.id, k), steer: super::send_bar::steer(s, x, k), send: send_button };
     let bar = row().key("composer-row").w_full().gap(space::S8).items_end().px(if tools.stacked() { space::S12 } else { edge }).py(edge);

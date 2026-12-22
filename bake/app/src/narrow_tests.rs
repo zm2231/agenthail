@@ -1272,6 +1272,43 @@ fn a_working_chats_buttons_leave_a_phones_draft_its_whole_line() {
 }
 
 #[test]
+fn an_empty_message_box_keeps_its_hint_on_one_line() {
+    if !isolated("narrow::an_empty_message_box_keeps_its_hint_on_one_line") {
+        return;
+    }
+    let dir = Dir::new("narrow-hint");
+    form::follow_width();
+    let mut rt = super::lead_chat::lead_chat(&dir, serde_json::json!({}), false, (320.0, 669.0));
+    let mut at = 1.0;
+    for (route, named) in [(Route::session("lead"), "Message "), (Route::project("p1"), "Tell ")] {
+        go(&mut rt, route.clone());
+        let one_line = rect(&rt, "composer-field")[3];
+        rt.update(|s, _| {
+            s.sessions = std::sync::Arc::new(s.sessions.iter().cloned().map(|mut x| { x.name = "a chat whose name is far longer than the box is wide".into(); x }).collect());
+        });
+        settle(&mut rt);
+        let hint = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("composer-hint")).unwrap_or_else(|| panic!("{route:?} shows its hint"));
+        let field = rect(&rt, "composer-field");
+        assert!(hint.text.as_deref().is_some_and(|t| t.starts_with(named)), "{:?}", hint.text);
+        assert_eq!(field[3], one_line, "{route:?}: the box stays one line high");
+        assert!(hint.rect[3] < 30.0 && hint.rect[0] >= field[0] - 0.5 && hint.rect[0] + hint.rect[2] <= field[0] + field[2] + 0.5, "{route:?}: {:?} in {field:?}", hint.rect);
+        rt.update(|s, _| s.composer.focused = false);
+        settle(&mut rt);
+        let (x, y) = (hint.rect[0] + 20.0, hint.rect[1] + 8.0);
+        rt.touch(1, rune::TouchPhase::Started, x, y, at);
+        rt.touch(1, rune::TouchPhase::Ended, x, y, at + 0.05);
+        at += 1.0;
+        settle(&mut rt);
+        assert!(rt.state.composer.focused, "{route:?}: a tap on the hint starts typing");
+        rt.update(|s, _| crate::ui::paste::set_composer(s, "x"));
+        settle(&mut rt);
+        assert!(!shown(&rt, "composer-hint"), "{route:?}: typing takes it away");
+        rt.update(|s, _| crate::ui::paste::set_composer(s, ""));
+        settle(&mut rt);
+    }
+}
+
+#[test]
 fn a_phone_on_its_side_has_no_usage_bar_and_shows_two_pieces_of_work_over_the_message_box() {
     if !isolated("narrow::a_phone_on_its_side_has_no_usage_bar_and_shows_two_pieces_of_work_over_the_message_box") {
         return;

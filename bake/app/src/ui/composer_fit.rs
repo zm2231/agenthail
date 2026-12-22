@@ -1,6 +1,6 @@
 use agenthail_ui::form;
 use agenthail_ui::theme::space;
-use rune::{El, ScrollSpec, col, row};
+use rune::{Color, El, ScrollSpec, TextEdit, TextStyle, col, row, text};
 use rune_kit::Kit;
 
 use crate::App;
@@ -16,6 +16,15 @@ pub(crate) fn finger_sized(input: El, line_px: f32) -> El {
         return input;
     }
     input.min_h(form::TARGET).py((form::TARGET - line_px) / 2.0)
+}
+
+pub(crate) fn hinted(input: El, draft: &TextEdit, hint: String, style: TextStyle, color: Color) -> El {
+    if !form::touch() {
+        return input.placeholder(hint, color);
+    }
+    let top = (form::TARGET - style.line_px()) / 2.0;
+    let hint = (draft.text.is_empty() && draft.preedit().is_none()).then(|| text(hint).key("composer-hint").font(style).color(color).truncate().a11y_hidden().pin(Some(top), Some(0.0), None, Some(0.0)));
+    col().w_full().child(input).children(hint)
 }
 
 pub(crate) struct Tools {

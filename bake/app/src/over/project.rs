@@ -76,7 +76,6 @@ pub(crate) fn composer(s: &App, placeholder: &str, lead: &str, quiet: bool, k: &
         .w_full()
         .min_h(if quiet { 21.0 } else { 44.0 })
         .color(strong(k))
-        .placeholder(placeholder.to_string(), weak(k))
         .on_edit(|s: &mut App| &mut s.composer))
         .on_input_key(crate::ui::complete::key)
         .on_submit(move |s: &mut App, tx: &mut Tx| crate::send_to(s, &to, tx));
@@ -87,6 +86,7 @@ pub(crate) fn composer(s: &App, placeholder: &str, lead: &str, quiet: bool, k: &
         (false, attention) => (None, attention.map(|a| a.truncate().shrink().min_w(0.0))),
     };
     let input = crate::ui::composer_fit::finger_sized(input, k.text(BODY.lh(21.0)).line_px());
+    let input = crate::ui::composer_fit::hinted(input, crate::shell::swipe::draft(s), placeholder.to_string(), k.text(BODY.lh(21.0)), weak(k));
     let send = crate::ui::send_bar::send(s, lead, k);
     let tools = crate::ui::composer_fit::Tools {
         attach: crate::ui::attach::button(s, lead, k),
