@@ -31,6 +31,8 @@ pub struct Saved {
     pub session: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<Frame>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panel: Option<f32>,
 }
 
 pub fn read(v: &serde_json::Value) -> Vec<Saved> {
@@ -56,12 +58,12 @@ mod tests {
     #[test]
     fn saved_windows_round_trip_and_skip_bad_or_repeated_rows() {
         let list = vec![
-            Saved { session: "a".into(), frame: Some(Frame { x: 10, y: -20, width: 1800, height: 1640, scale: 2.0, maximized: false, full_screen: true }) },
-            Saved { session: "b".into(), frame: None },
+            Saved { session: "a".into(), frame: Some(Frame { x: 10, y: -20, width: 1800, height: 1640, scale: 2.0, maximized: false, full_screen: true }), panel: Some(410.0) },
+            Saved { session: "b".into(), frame: None, panel: None },
         ];
         assert_eq!(read(&write(&list)), list);
         let messy = json!([{"session": "a"}, {"session": ""}, {"nope": 1}, {"session": "a", "frame": {"x": 1, "y": 2, "width": 3, "height": 4}}, 7]);
-        assert_eq!(read(&messy), vec![Saved { session: "a".into(), frame: None }]);
+        assert_eq!(read(&messy), vec![Saved { session: "a".into(), frame: None, panel: None }]);
         assert!(read(&json!(null)).is_empty());
     }
 

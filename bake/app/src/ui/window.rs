@@ -169,9 +169,19 @@ impl Windows {
         self.open.iter().find(|w| w.id == id).map(|w| w.session.as_str())
     }
 
-    pub fn saved(&self) -> Vec<Saved> {
-        self.open.iter().map(|w| Saved { session: w.session.clone(), frame: w.frame_or_saved() }).collect()
-    }
+}
+
+pub fn saved(s: &App) -> Vec<Saved> {
+    let panel = |id| inspector(s, id).and_then(|(p, fit)| crate::shell::panes::dragged(p, fit));
+    s.windows.open.iter().map(|w| Saved { session: w.session.clone(), frame: w.frame_or_saved(), panel: panel(w.id) }).collect()
+}
+
+pub fn inspector(s: &App, w: Id) -> Option<(&rune_kit::shell::PaneState, &crate::shell::panes::Fit)> {
+    if w == s.windows.current { Some((&s.ov.inspector, &s.ov.chosen.inspector)) } else { s.windows.stash.get(&w).map(|l| (&l.inspector, &l.inspector_chosen)) }
+}
+
+pub fn main_inspector(s: &App) -> (&rune_kit::shell::PaneState, &crate::shell::panes::Fit) {
+    inspector(s, MAIN).unwrap_or((&s.ov.inspector, &s.ov.chosen.inspector))
 }
 
 fn swap_in(s: &mut App, l: &mut Local) {
@@ -311,6 +321,9 @@ pub fn restore(s: &mut App, saved: &[Saved]) -> Vec<Id> {
         let id = open(s, &w.session);
         if let Some(o) = s.windows.open.iter_mut().find(|o| o.id == id) {
             o.frame = w.frame;
+        }
+        if let Some(width) = w.panel {
+            within(s, id, |s| s.ov.inspector.set_width(width));
         }
         ids.push(id);
         queue(s, id, true);

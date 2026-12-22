@@ -203,3 +203,59 @@ fn the_place_beside_the_chat_name_shows_whole_or_not_at_all() {
         }
     }
 }
+
+#[test]
+fn dragged_sidebar_and_panel_widths_are_back_after_a_restart() {
+    if !isolated("small_screen::dragged_sidebar_and_panel_widths_are_back_after_a_restart") {
+        return;
+    }
+    let wide = (1440.0, 900.0);
+    let kept = |rt: &Runtime<App>| serde_json::from_str::<serde_json::Value>(&crate::over::layout::encode(&rt.state)).unwrap();
+    let widths = |rt: &Runtime<App>| (rt.state.ov.sidebar.width(), rt.state.ov.inspector.width());
+    let restarted = |name: &str, size, saved: serde_json::Value| {
+        let dir = Dir::new(name);
+        let file = std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join("Library/Application Support/Agenthail/layout.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, saved.to_string()).unwrap();
+        let mut rt = lead_chat(&dir, (2000.0, 900.0), true);
+        rt.update(|s, _| crate::over::layout::load(s));
+        rt.set_viewport(size, 1.0);
+        settle(&mut rt);
+        rt
+    };
+    let dir = Dir::new("pane-widths");
+    let mut rt = lead_chat(&dir, wide, true);
+    assert_eq!(kept(&rt)["paneWidths"], json!({}), "widths nobody changed aren't saved");
+    let drag = |rt: &mut Runtime<App>, from: f32, to: f32| {
+        rt.pointer_move(from, 500.0);
+        rt.pointer_down(from, 500.0);
+        for step in 1..=4 {
+            rt.pointer_move(from + (to - from) * step as f32 / 4.0, 500.0);
+            rt.frame(DT);
+        }
+        rt.pointer_up(to, 500.0);
+        settle(rt);
+    };
+    let edges: Vec<f32> = rt.elements().into_iter().filter(|e| !e.exiting && e.role == "separator" && e.rect[3] > 400.0).map(|e| e.rect[0] + e.rect[2] / 2.0).collect();
+    let [side, panel] = edges[..] else { panic!("the sidebar and the panel each have an edge to drag: {edges:?}") };
+    drag(&mut rt, panel, panel - 80.0);
+    drag(&mut rt, side, side - 40.0);
+    assert_eq!(widths(&rt), (260.0, 420.0), "both edges were dragged");
+    let saved = kept(&rt);
+    assert_eq!(saved["paneWidths"], json!({"sidebar": 260.0, "inspector": 420.0}));
+
+    let mut again = restarted("pane-widths-again", ZAIN, saved.clone());
+    assert!(widths(&again).1 < 420.0, "a small window still narrows the panel: {:?}", widths(&again));
+    assert_eq!(kept(&again)["paneWidths"], saved["paneWidths"], "the narrowed widths never replace the ones that were dragged");
+    again.set_viewport(wide, 1.0);
+    settle(&mut again);
+    assert_eq!(widths(&again), (260.0, 420.0), "and a larger window shows them");
+    again.update(|s, _| s.ov.inspector.reset_width());
+    settle(&mut again);
+    assert_eq!(kept(&again)["paneWidths"], json!({"sidebar": 260.0}), "resetting the panel forgets its width");
+
+    for odd in [json!({}), json!({"paneWidths": {"sidebar": "wide", "inspector": null}})] {
+        assert_eq!(widths(&restarted("pane-widths-odd", wide, odd)), (300.0, 340.0), "a file without widths opens at the usual ones");
+    }
+    assert_eq!(widths(&restarted("pane-widths-huge", (2400.0, 900.0), json!({"paneWidths": {"sidebar": 9000.0, "inspector": 1.0}}))), (480.0, 260.0), "a width out of range is held to it");
+}
