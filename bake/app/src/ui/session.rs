@@ -77,6 +77,7 @@ fn lead_strip(s: &App, x: &Session, k: &Kit) -> Option<El> {
 pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
     let input = super::paste::field(text_input(&s.composer, k.text(BODY))
         .key("composer")
+        .label(format!("Message {}", x.title()))
         .w_full()
         .min_h(k.text_size(22.0))
         .color(agenthail_ui::theme::ink())

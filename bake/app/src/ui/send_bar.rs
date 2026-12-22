@@ -93,3 +93,21 @@ pub(crate) fn attention(s: &App, x: &Session, k: &Kit) -> Option<El> {
     }
     x.capabilities.reaches_as_note.then(|| text(feed::notice::SENDS_AS_NOTE).font(k.text(META)).color(theme::ink3()).key("sends-as-note"))
 }
+
+pub const CONFIRMED_FOR: std::time::Duration = std::time::Duration::from_secs(2);
+
+pub(crate) fn note_briefly(s: &mut App, id: &str, text: String) {
+    let until = std::time::Instant::now() + CONFIRMED_FOR;
+    s.status_line.insert(id.to_string(), text);
+    s.status_until.insert(id.to_string(), until);
+    agenthail_ui::wake::by(until);
+}
+
+pub(crate) fn expire_notes(s: &mut App) -> bool {
+    let done: Vec<String> = s.status_until.iter().filter(|(_, at)| agenthail_ui::wake::due(**at)).map(|(id, _)| id.clone()).collect();
+    for id in &done {
+        s.status_until.remove(id);
+        s.status_line.remove(id);
+    }
+    !done.is_empty()
+}

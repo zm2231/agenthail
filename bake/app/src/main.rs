@@ -1276,23 +1276,6 @@ pub(crate) fn note(s: &mut App, id: &str, text: String) {
     s.status_line.insert(id.to_string(), text);
 }
 
-pub const CONFIRMED_FOR: Duration = Duration::from_secs(2);
-
-pub(crate) fn note_briefly(s: &mut App, id: &str, text: String) {
-    let until = std::time::Instant::now() + CONFIRMED_FOR;
-    s.status_line.insert(id.to_string(), text);
-    s.status_until.insert(id.to_string(), until);
-    agenthail_ui::wake::by(until);
-}
-
-fn expire_notes(s: &mut App) -> bool {
-    let done: Vec<String> = s.status_until.iter().filter(|(_, at)| agenthail_ui::wake::due(**at)).map(|(id, _)| id.clone()).collect();
-    for id in &done {
-        s.status_until.remove(id);
-        s.status_line.remove(id);
-    }
-    !done.is_empty()
-}
 
 pub fn composer_note(s: &App, id: &str) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
@@ -1377,6 +1360,8 @@ fn take_sent(s: &mut App, id: String, pending: Unsent, retry: bool, result: Resu
             s.status_line.remove(&id);
             s.status_until.remove(&id);
             s.queued.entry(id.clone()).or_default().push((s.snapshots, receipt));
+            ui::queue::invalidate(s, &id);
+            ui::queue::fetch(s, &id);
             ui::connect::confirm(s);
             None
         }
@@ -1388,7 +1373,7 @@ fn take_sent(s: &mut App, id: String, pending: Unsent, retry: bool, result: Resu
                     s.status_line.remove(&id);
                     s.status_until.remove(&id);
                 }
-                Delivered::Steered => note_briefly(s, &id, line),
+                Delivered::Steered => ui::send_bar::note_briefly(s, &id, line),
                 _ => note(s, &id, line),
             }
             ui::complete::delivered(s, &id, &pending.text);
@@ -1852,7 +1837,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     changed |= ui::attach::pump(s);
     changed |= views::pump(s);
     changed |= ui::panel_views::pump(s);
-    changed |= expire_notes(s);
+    changed |= ui::send_bar::expire_notes(s);
     changed |= ui::text_size::pump(s);
     changed |= redeliver(s, tx);
     changed |= transcript::take_behind_moved();

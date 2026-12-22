@@ -70,6 +70,10 @@ mod home;
 mod panel_tabs;
 #[path = "panel_decisions_tests.rs"]
 mod panel_decisions;
+#[path = "steer_now_tests.rs"]
+mod steer_now;
+#[path = "session_rows_tests.rs"]
+mod session_rows;
 #[path = "sidebar_tests.rs"]
 mod sidebar;
 #[cfg(feature = "frame-profile")]
