@@ -364,9 +364,9 @@ fn a_decisions_read_that_comes_back_the_same_does_not_redraw() {
     };
     until_quiet(&mut rt, &reads);
     assert!(rt.state.ov.inbox.inbox.as_ref().is_some_and(|i| i.decisions.len() == 1), "the first read landed");
-    let before = VIEWS.get();
+    let (before, minute) = (VIEWS.get(), rt.state.now);
     reread(&mut rt, "r1");
-    assert_eq!(VIEWS.get() - before, 0, "the same decisions again redraw nothing");
+    assert_eq!(VIEWS.get() - before, u64::from(rt.state.now != minute), "the same decisions again redraw nothing but a new minute");
     *waiting.lock().unwrap() = json!([]);
     let before = VIEWS.get();
     reread(&mut rt, "r2");
