@@ -17,6 +17,7 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -270,10 +271,13 @@ type federationNode struct {
 	gate     *actionGate
 }
 
+const everyAnswer = 50
+
 // actionGate drops the answers to the next N actions after applying them, or
 // truncates their bodies after the headers went out.
-// net/http replays a request carrying an Idempotency-Key once on a reused
-// connection, so losing an answer for certain takes two drops.
+// net/http replays a request carrying an Idempotency-Key for each idle
+// connection it finds closed, so losing an answer for certain takes
+// everyAnswer until drops is set back to 0.
 type actionGate struct {
 	// oldResolve answers a resolve as a host from before ambiguity carried
 	// candidates: 409 ambiguous_target with no candidates.
@@ -293,7 +297,9 @@ type actionGate struct {
 	cutMu         sync.Mutex
 	cut           chan struct{}
 	older         atomic.Bool
-	streams       atomic.Int64
+	// uncompressed answers as a host that never compresses.
+	uncompressed atomic.Bool
+	streams      atomic.Int64
 	// rootlessPrepare answers a move's prepare as a host that ignores its root.
 	rootlessPrepare atomic.Bool
 	// legacyMetadata, when set, is the session metadata body a host from
@@ -302,10 +308,12 @@ type actionGate struct {
 	// unversionedBodies answers body reads as a host from before body
 	// versions: it ignores an expected version and returns none.
 	unversionedBodies atomic.Bool
-	snapshots         atomic.Pointer[snapshotHold]
-	versions          atomic.Pointer[snapshotHold]
-	actions           atomic.Pointer[snapshotHold]
-	transfers         atomic.Pointer[snapshotHold]
+	// unlimitedResults answers as a host from before result limits and their larger body ranges.
+	unlimitedResults atomic.Bool
+	snapshots        atomic.Pointer[snapshotHold]
+	versions         atomic.Pointer[snapshotHold]
+	actions          atomic.Pointer[snapshotHold]
+	transfers        atomic.Pointer[snapshotHold]
 	// beyondVersion counts requests for anything other than /api/v1/version.
 	beyondVersion atomic.Int32
 	// ledgerDrops extends drops and truncate to ledger writes.
@@ -454,6 +462,10 @@ func newFederationNode(t *testing.T, sessionIDs ...string) *federationNode {
 func (n *federationNode) serve(t *testing.T, listener net.Listener) {
 	t.Helper()
 	gated := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set("X-Forwarded-For", "100.64.0.9")
+		if n.gate.uncompressed.Load() || n.gate.unversionedBodies.Load() || n.gate.rootlessPrepare.Load() {
+			r.Header.Del("Accept-Encoding")
+		}
 		if n.gate.proxyDown.Load() {
 			n.gate.proxyRefusals.Add(1)
 			http.Error(w, "bad gateway", http.StatusBadGateway)
@@ -561,6 +573,23 @@ func (n *federationNode) serve(t *testing.T, listener net.Listener) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, *body)
 			return
+		}
+		if n.gate.unlimitedResults.Load() {
+			query := r.URL.Query()
+			query.Del("resultLimit")
+			if r.URL.Path == "/api/v1/session-stream-body" {
+				start, _ := strconv.Atoi(query.Get("start"))
+				if end, err := strconv.Atoi(query.Get("end")); err == nil && end-start > 16<<10 {
+					identity, _ := n.reg.HostIdentity()
+					w.Header().Set(hosts.ResponseHeader, identity.ID)
+					writeAPIError(w, http.StatusBadRequest, "invalid_range", "The body range is invalid.")
+					return
+				}
+				if query.Get("end") == "" {
+					query.Set("end", strconv.Itoa(start+(16<<10)))
+				}
+			}
+			r.URL.RawQuery = query.Encode()
 		}
 		if n.gate.unversionedBodies.Load() && r.URL.Path == "/api/v1/session-stream-body" {
 			query := r.URL.Query()
@@ -805,6 +834,12 @@ func pairedFederationBuilt(t *testing.T, configure func(*federation), localBuild
 	t.Setenv("HOME", t.TempDir())
 	remote := newFederationNode(t, "remote-a", "remote-b")
 	remote.daemon.SetBuild(remoteBuild)
+	local, record := pairWithRemote(t, remote, configure, localBuild)
+	return local, remote, record
+}
+
+func pairWithRemote(t *testing.T, remote *federationNode, configure func(*federation), localBuild buildinfo.Identity) (*federationNode, registry.PairedHost) {
+	t.Helper()
 	remote.serve(t, nil)
 	local := newFederationNode(t, "local-a")
 	local.daemon.SetBuild(localBuild)
@@ -815,6 +850,15 @@ func pairedFederationBuilt(t *testing.T, configure func(*federation), localBuild
 	testkit.Eventually(t, "remote sessions mirrored", 10*time.Second, func() bool {
 		return len(sessionsOf(local.snapshot(t), record.ID)) == 2
 	})
+	return local, record
+}
+
+func pairedWithUncompressedHost(t *testing.T, configure func(*federation)) (*federationNode, *federationNode, registry.PairedHost) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	remote := newFederationNode(t, "remote-a", "remote-b")
+	remote.gate.uncompressed.Store(true)
+	local, record := pairWithRemote(t, remote, configure, buildinfo.Identity{})
 	return local, remote, record
 }
 
@@ -1172,11 +1216,12 @@ func TestFederationQueueCountsCombineHostAndHeldWork(t *testing.T) {
 func TestFederationLostAnswerStaysUnknownAndReplaysByKey(t *testing.T) {
 	local, remote, record := pairedFederation(t)
 	qualified := hosts.Qualify(record.ID, "remote-a")
-	remote.gate.drops.Store(2)
+	remote.gate.drops.Store(everyAnswer)
 	send := local.request(t, http.MethodPost, "/api/v1/actions", map[string]string{"action": "send", "sessionId": qualified, "message": "exactly once"})
 	if send.Code != http.StatusOK || !strings.Contains(send.Body.String(), `"evidence":"unknown"`) {
 		t.Fatalf("lost answer status=%d body=%s", send.Code, send.Body.String())
 	}
+	remote.gate.drops.Store(0)
 	if got := remote.fake.delivered(); len(got) != 1 {
 		t.Fatalf("remote delivered=%v", got)
 	}
@@ -1413,7 +1458,7 @@ func mirroredName(t *testing.T, local *federationNode, hostID, id string) string
 }
 
 func TestAnEventTheMirrorCannotReadIsRepairedFromASnapshotAndARepeatBacksOff(t *testing.T) {
-	local, remote, record := pairedFederationWith(t, func(f *federation) { f.retryMin = time.Hour })
+	local, remote, record := pairedWithUncompressedHost(t, func(f *federation) { f.retryMin = time.Hour })
 	served := remote.gate.snapshotsServed.Load()
 	renameRemote(remote, "remote-a", "unreadable 1")
 	testkit.Eventually(t, "the rename the mirror could not read reaches it through a snapshot", 10*time.Second, func() bool {

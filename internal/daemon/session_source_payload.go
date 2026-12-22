@@ -128,13 +128,20 @@ func unavailableOf(commands *surface.RuntimeCommands) string {
 }
 
 func (s *sessionSource) commandsStored(commands *surface.RuntimeCommands) bool {
-	entry, found, err := s.manager.registry.SessionJournalEntryByProviderKey(s.session.ID, "state:commands")
-	if err != nil || !found {
-		return false
-	}
+	stored, found := s.storedState("commands")
+	return found && slices.Equal(stored.Commands, commandsOf(commands)) && stored.Unavailable == unavailableOf(commands)
+}
+
+func (s *sessionSource) contextStored(usage *surface.ContextUsage) bool {
+	stored, found := s.storedState("context")
+	return found && stored.Context != nil && stored.Context.SameFigures(*usage)
+}
+
+func (s *sessionSource) storedState(kind string) (sessionJournalPayload, bool) {
+	entry, found, err := s.manager.registry.SessionJournalEntryByProviderKey(s.session.ID, "state:"+kind)
 	var stored sessionJournalPayload
-	if json.Unmarshal(entry.Payload, &stored) != nil {
-		return false
+	if err != nil || !found || json.Unmarshal(entry.Payload, &stored) != nil {
+		return sessionJournalPayload{}, false
 	}
-	return slices.Equal(stored.Commands, commandsOf(commands)) && stored.Unavailable == unavailableOf(commands)
+	return stored, true
 }

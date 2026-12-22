@@ -32,7 +32,7 @@ func TestAHeldMessageSentLongerAgoThanHostsKeepReceiptsIsNotSentAgain(t *testing
 	local, remote, record := pairedFederation(t)
 	host, _ := local.daemon.pairedHost(record.ID)
 	host.drain.Lock()
-	remote.gate.drops.Store(2)
+	remote.gate.drops.Store(everyAnswer)
 	send := local.request(t, http.MethodPost, "/api/v1/actions", map[string]string{"action": "send", "sessionId": hosts.Qualify(record.ID, "remote-a"), "message": "sent before a long outage"})
 	if send.Code != http.StatusOK || !strings.Contains(send.Body.String(), `"evidence":"unknown"`) {
 		t.Fatalf("lost answer status=%d body=%s", send.Code, send.Body.String())

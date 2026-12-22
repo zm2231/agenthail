@@ -22,8 +22,9 @@ func (c *Claude) Stream(ctx context.Context, sess *surface.Session, uuid string,
 }
 
 func (c *Claude) streamTimeline(ctx context.Context, sess *surface.Session, uuid string, onEvent func(surface.StreamEvent), timeout time.Duration) error {
-	var commands *surface.CommandsWatch
+	var commands, usage *surface.StateWatch
 	var route *streamRoute
+	var window hostedWindow
 	if uuid == "" {
 		onEvent = surface.SerializedEvents(onEvent)
 		route = c.newStreamRoute(ctx, sess)
@@ -32,6 +33,12 @@ func (c *Claude) streamTimeline(ctx context.Context, sess *surface.Session, uuid
 			return c.Commands(ctx, &listed)
 		}, onEvent)
 		defer commands.Stop()
+		window = c.host.window(sess.ID)
+		measured := *sess
+		usage = surface.WatchContext(ctx, func(ctx context.Context) (*surface.ContextUsage, error) {
+			return c.ContextUsage(ctx, &measured)
+		}, onEvent)
+		defer usage.Stop()
 	}
 	path, err := c.sessionTranscript(sess)
 	if err != nil {
@@ -182,6 +189,7 @@ func (c *Claude) streamTimeline(ctx context.Context, sess *surface.Session, uuid
 				onEvent(surface.StreamEvent{ID: "goal", ProviderKey: "goal", Version: version, Operation: "replace", Kind: "goal", Goal: goal})
 			}
 			commands.Refresh()
+			usage.Refresh()
 		}
 		return nil
 	}
@@ -224,6 +232,13 @@ func (c *Claude) streamTimeline(ctx context.Context, sess *surface.Session, uuid
 		}
 		if route != nil && route.reread(ctx) {
 			commands.Refresh()
+		}
+		if uuid == "" {
+			// Claude reports a turn's window to its host after the turn's last record.
+			if listed := c.host.window(sess.ID); listed != window {
+				window = listed
+				usage.Refresh()
+			}
 		}
 		if err := transcript.Await(ctx, wake); err != nil {
 			return err

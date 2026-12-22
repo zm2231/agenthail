@@ -9,43 +9,65 @@ import (
 // A folder listing waits on the host, which kills its own listing at 15s.
 const commandsListTimeout = 20 * time.Second
 
-// A list runs off the stream's loop so a slow one never holds a timeline
+// The hosted window lookup waits at most 5s on a host that does not answer.
+const contextReadTimeout = 20 * time.Second
+
+// A state is read off the stream's loop so a slow read never holds a timeline
 // event back.
-type CommandsWatch struct {
+type StateWatch struct {
 	refresh chan struct{}
 	cancel  context.CancelFunc
 	done    chan struct{}
 }
 
-func WatchCommands(ctx context.Context, list func(context.Context) (*RuntimeCommands, error), onEvent func(StreamEvent)) *CommandsWatch {
+func WatchCommands(ctx context.Context, list func(context.Context) (*RuntimeCommands, error), onEvent func(StreamEvent)) *StateWatch {
+	var sent *RuntimeCommands
+	var version uint64
+	return watchState(ctx, commandsListTimeout, func(ctx context.Context) (StreamEvent, bool) {
+		commands, err := list(ctx)
+		if err != nil || commands == nil || SameRuntimeCommands(sent, commands) {
+			return StreamEvent{}, false
+		}
+		sent = commands
+		version++
+		return StreamEvent{ID: "commands", ProviderKey: "commands", Version: version, Operation: "replace", Kind: "commands", Commands: commands}, true
+	}, onEvent)
+}
+
+// WatchContext sends every reading. The session source reads the usage again
+// with the session's current record and keeps only a changed figure, so
+// comparing here, against the record the stream started with, could hide one.
+func WatchContext(ctx context.Context, read func(context.Context) (*ContextUsage, error), onEvent func(StreamEvent)) *StateWatch {
+	return watchState(ctx, contextReadTimeout, func(ctx context.Context) (StreamEvent, bool) {
+		usage, err := read(ctx)
+		return StreamEvent{Kind: "context", Context: usage}, err == nil && usage != nil
+	}, onEvent)
+}
+
+func watchState(ctx context.Context, timeout time.Duration, read func(context.Context) (StreamEvent, bool), onEvent func(StreamEvent)) *StateWatch {
 	ctx, cancel := context.WithCancel(ctx)
-	w := &CommandsWatch{refresh: make(chan struct{}, 1), cancel: cancel, done: make(chan struct{})}
+	w := &StateWatch{refresh: make(chan struct{}, 1), cancel: cancel, done: make(chan struct{})}
 	w.refresh <- struct{}{}
 	go func() {
 		defer close(w.done)
-		var sent *RuntimeCommands
-		var version uint64
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-w.refresh:
 			}
-			listCtx, stop := context.WithTimeout(ctx, commandsListTimeout)
-			commands, err := list(listCtx)
+			readCtx, stop := context.WithTimeout(ctx, timeout)
+			event, changed := read(readCtx)
 			stop()
-			if err != nil || commands == nil || ctx.Err() != nil || SameRuntimeCommands(sent, commands) {
-				continue
+			if changed && ctx.Err() == nil {
+				onEvent(event)
 			}
-			sent = commands
-			version++
-			onEvent(StreamEvent{ID: "commands", ProviderKey: "commands", Version: version, Operation: "replace", Kind: "commands", Commands: commands})
 		}
 	}()
 	return w
 }
 
-func (w *CommandsWatch) Refresh() {
+func (w *StateWatch) Refresh() {
 	if w == nil {
 		return
 	}
@@ -55,7 +77,7 @@ func (w *CommandsWatch) Refresh() {
 	}
 }
 
-func (w *CommandsWatch) Stop() {
+func (w *StateWatch) Stop() {
 	if w == nil {
 		return
 	}

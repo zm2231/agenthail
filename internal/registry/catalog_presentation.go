@@ -85,11 +85,17 @@ func (r *Registry) readCatalogPresentation(ctx context.Context, history bool, st
 	if read.Rows, err = catalogPresentationRows(ctx, tx, history); err != nil {
 		return CatalogPresentation{}, err
 	}
-	ends, err := currentTurnEnds(ctx, tx)
+	listed := ""
+	if !history {
+		if listed, err = presentationRowIDs(read.Rows); err != nil {
+			return CatalogPresentation{}, err
+		}
+	}
+	ends, err := currentTurnEndsOf(ctx, tx, listed)
 	if err != nil {
 		return CatalogPresentation{}, err
 	}
-	judgments, err := currentTurnJudgments(ctx, tx)
+	judgments, err := currentTurnJudgmentsOf(ctx, tx, listed)
 	if err != nil {
 		return CatalogPresentation{}, err
 	}
@@ -153,10 +159,19 @@ func (r *Registry) readCatalogPresentation(ctx context.Context, history bool, st
 	return read, tx.Commit()
 }
 
+func presentationRowIDs(rows []CatalogPresentationRow) (string, error) {
+	ids := make([]string, len(rows))
+	for i, row := range rows {
+		ids[i] = row.ID
+	}
+	encoded, err := json.Marshal(ids)
+	return string(encoded), err
+}
+
 func catalogPresentationRows(ctx context.Context, tx *sql.Tx, history bool) ([]CatalogPresentationRow, error) {
 	from := `FROM catalog_sessions cs`
 	if !history {
-		from = `FROM (` + catalogUnretiredSessions + `) unretired JOIN catalog_sessions cs ON cs.session_id=unretired.session_id`
+		from = `FROM (` + catalogUnretiredSessions + `) unretired CROSS JOIN catalog_sessions cs ON cs.session_id=unretired.session_id`
 	}
 	rows, err := tx.QueryContext(ctx, catalogPresentationSelect+from+catalogPresentationJoins)
 	if err != nil {

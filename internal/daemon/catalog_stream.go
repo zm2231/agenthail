@@ -21,7 +21,10 @@ import (
 	"github.com/zm2231/agenthail/internal/surface"
 )
 
-const catalogStreamReplayLimit = 4096
+const (
+	catalogStreamReplayLimit = 4096
+	catalogStreamGather      = 200 * time.Millisecond
+)
 
 type catalogHub struct {
 	registry     *registry.Registry
@@ -48,26 +51,44 @@ var errCatalogFollowerGap = errors.New("the catalog journal no longer holds the 
 // it past them. It returns errCatalogFollowerGap once the journal no longer
 // retains the events after the cursor.
 func (f *catalogFollower) read(limit int) ([]registry.CatalogEvent, error) {
+	window, err := f.window(limit)
+	return window.Events, err
+}
+
+func (f *catalogFollower) window(limit int) (registry.CatalogEventWindow, error) {
 	window, err := f.hub.registry.CatalogEventsAfter(f.cursor, limit)
 	if err != nil {
-		return nil, err
+		return registry.CatalogEventWindow{}, err
 	}
 	if window.Gap {
-		return nil, errCatalogFollowerGap
+		return registry.CatalogEventWindow{}, errCatalogFollowerGap
 	}
 	if len(window.Events) > 0 {
 		f.cursor = window.Events[len(window.Events)-1].Seq
 	}
-	return window.Events, nil
+	return window, nil
+}
+
+func (f *catalogFollower) gather(ctx context.Context, wait time.Duration) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(wait):
+	}
+	select {
+	case <-f.Wake:
+	default:
+	}
+	return true
 }
 
 // changedBeyond reads every event after the cursor and reports whether any is
-// not idle. Events lost to a gap count as a change, and the cursor moves to
-// the end of the journal.
+// not idle. Events the journal dropped count as a change, and the cursor moves
+// to the end of the journal.
 func (f *catalogFollower) changedBeyond(idle func(registry.CatalogEvent) bool) (bool, error) {
 	changed := false
 	for {
-		events, err := f.read(catalogStreamBatch)
+		window, err := f.window(catalogStreamBatch)
 		if errors.Is(err, errCatalogFollowerGap) {
 			_, latest, stateErr := f.hub.registry.CatalogState()
 			if stateErr != nil {
@@ -79,12 +100,8 @@ func (f *catalogFollower) changedBeyond(idle func(registry.CatalogEvent) bool) (
 		if err != nil {
 			return true, err
 		}
-		for _, event := range events {
-			if !idle(event) {
-				changed = true
-			}
-		}
-		if len(events) < catalogStreamBatch {
+		changed = changed || window.Collapsed || slices.ContainsFunc(window.Events, func(event registry.CatalogEvent) bool { return !idle(event) })
+		if len(window.Events) < catalogStreamBatch {
 			return changed, nil
 		}
 	}
@@ -307,15 +324,21 @@ func (d *Daemon) apiCatalogStreamHandler(w http.ResponseWriter, r *http.Request)
 		if mirror {
 			return d.mirroredCatalogEvents(batch)
 		}
-		return d.listedCatalogEvents(batch)
+		return d.listedCatalogEvents(latestUpserts(batch))
 	}
 	write := func(batch []registry.CatalogEvent) bool {
+		if len(batch) == 0 {
+			return true
+		}
+		if !d.apiEventStreamAuthorized(r) {
+			return false
+		}
 		listed, err := view(batch)
 		if err != nil {
 			return false
 		}
 		for _, event := range listed {
-			if !d.apiEventStreamAuthorized(r) || writeCatalogStreamEntry(w, event) != nil {
+			if writeCatalogStreamEntry(w, event) != nil {
 				return false
 			}
 		}
@@ -323,15 +346,15 @@ func (d *Daemon) apiCatalogStreamHandler(w http.ResponseWriter, r *http.Request)
 	}
 	follow := func() bool {
 		for {
-			batch, err := follower.read(catalogStreamBatch)
+			batch, err := follower.read(catalogStreamReplayLimit)
 			if err != nil {
 				d.log.Printf("catalog stream ended: %s", err)
 				return false
 			}
-			if len(batch) > 0 && !write(batch) {
+			if !write(batch) {
 				return false
 			}
-			if len(batch) < catalogStreamBatch {
+			if len(batch) < catalogStreamReplayLimit {
 				return sse.Flush(w) == nil
 			}
 		}
@@ -339,12 +362,37 @@ func (d *Daemon) apiCatalogStreamHandler(w http.ResponseWriter, r *http.Request)
 	if !write(window.Events) || !follow() {
 		return
 	}
+	read := time.Now()
 	sse.Follow(r.Context(), w, follower.Wake, func(struct{}, bool) bool {
+		wait := catalogStreamGather
+		if mirror {
+			wait -= time.Since(read)
+		}
+		if !follower.gather(r.Context(), wait) {
+			return false
+		}
+		read = time.Now()
 		return follow()
 	}, func() bool { return d.apiEventStreamAuthorized(r) })
 }
 
 const catalogStreamBatch = 256
+
+func latestUpserts(batch []registry.CatalogEvent) []registry.CatalogEvent {
+	last := make(map[string]uint64, len(batch))
+	for _, event := range batch {
+		if event.Type == "session.upserted" {
+			last[event.EntityID] = event.Seq
+		}
+	}
+	latest := make([]registry.CatalogEvent, 0, len(batch))
+	for _, event := range batch {
+		if event.Type != "session.upserted" || last[event.EntityID] == event.Seq {
+			latest = append(latest, event)
+		}
+	}
+	return latest
+}
 
 // listedCatalogEvents is the catalog stream a device sees: the session list,
 // not every catalog row. An upsert of a session outside the current list, a
@@ -382,13 +430,14 @@ func (d *Daemon) listedCatalogEvents(batch []registry.CatalogEvent) ([]registry.
 			entities = append(entities, event.EntityID)
 		}
 	}
-	listing, err := d.Registry.CatalogListingForEntities(entities)
-	if err != nil {
-		d.log.Printf("catalog listing: %s", err)
-		return nil, err
-	}
+	var listing registry.CatalogListing
 	var presenter rowPresenter
 	if len(entities) > 0 {
+		var err error
+		if listing, err = d.Registry.CatalogListingForEntities(entities); err != nil {
+			d.log.Printf("catalog listing: %s", err)
+			return nil, err
+		}
 		if presenter, err = d.settledRowPresenter(context.Background(), time.Now()); err != nil {
 			d.log.Printf("catalog presentation: %s", err)
 			return nil, err

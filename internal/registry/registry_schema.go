@@ -556,6 +556,7 @@ CREATE TABLE IF NOT EXISTS catalog_events (
 	created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS catalog_events_created ON catalog_events(created_at DESC, seq DESC);
+CREATE INDEX IF NOT EXISTS catalog_events_upserts ON catalog_events(entity_id, seq) WHERE type='session.upserted';
 DROP TRIGGER IF EXISTS message_queue_catalog_insert;
 CREATE TRIGGER message_queue_catalog_insert AFTER INSERT ON message_queue
 WHEN NEW.status IN ('pending','inflight') AND NOT EXISTS(SELECT 1 FROM sessions WHERE id=NEW.session_id AND host_id<>'')
@@ -937,7 +938,9 @@ CREATE INDEX IF NOT EXISTS turn_judgments_ended ON turn_judgments(ended_at_ms);
 CREATE TABLE IF NOT EXISTS catalog_state (
 	id INTEGER PRIMARY KEY CHECK (id=1),
 	host_epoch TEXT NOT NULL,
-	projection_clock INTEGER NOT NULL DEFAULT 0
+	projection_clock INTEGER NOT NULL DEFAULT 0,
+	events_expired_seq INTEGER NOT NULL DEFAULT 0,
+	events_collapsed_seq INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS signin_profiles (
 	id TEXT PRIMARY KEY,

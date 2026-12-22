@@ -201,6 +201,10 @@ func (b *Board) applyPhaseLabels(data []byte) error {
 func (b *Board) PhaseLabels() map[Phase]string {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
+	return b.phaseLabelsNow()
+}
+
+func (b *Board) phaseLabelsNow() map[Phase]string {
 	out := make(map[Phase]string, len(defaultPhaseLabels))
 	for phase, label := range defaultPhaseLabels {
 		out[phase] = label

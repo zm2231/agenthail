@@ -44,8 +44,10 @@ type sessionStreamWriter struct {
 	sessionID string
 	toItem    func(sessionJournalPayload) surface.TimelineItem
 	view      bodyViewer
-	held      map[string]*heldReply
-	clock     uint64
+	// resultLimit is the most bytes of a tool result sent, 0 for no limit.
+	resultLimit int
+	held        map[string]*heldReply
+	clock       uint64
 }
 
 type heldReply struct {
@@ -73,7 +75,7 @@ func (s *sessionStreamWriter) write(entry registry.SessionJournalEntry) error {
 		return s.writeWhole(entry, row, nil)
 	}
 	item := s.toItem(row)
-	if item.Role != "assistant" || item.Agent != nil || item.Text != row.Body {
+	if s.resultLimit > 0 && item.Kind == "toolResult" || item.Role != "assistant" || item.Agent != nil || item.Text != row.Body {
 		return s.writeWhole(entry, row, &item)
 	}
 	if held != nil && reflect.DeepEqual(held.shape, replyShape(row)) {
@@ -168,5 +170,14 @@ func (s *sessionStreamWriter) writeWhole(entry registry.SessionJournalEntry, row
 		presented := s.toItem(row)
 		item = &presented
 	}
-	return writeSessionStreamEnvelope(s.w, sessionStreamEnvelope{Stream: "session", SessionID: s.sessionID, Seq: entry.Seq, Type: "item", Data: entry.Payload, Item: item})
+	data := entry.Payload
+	if item != nil && cutToolResult(item, journalResultRef(row.Kind, row.ProviderKey), s.resultLimit) {
+		row.Body, row.Truncated, row.BodyRef = item.Text, true, item.BodyRef
+		encoded, err := json.Marshal(row)
+		if err != nil {
+			return err
+		}
+		data = encoded
+	}
+	return writeSessionStreamEnvelope(s.w, sessionStreamEnvelope{Stream: "session", SessionID: s.sessionID, Seq: entry.Seq, Type: "item", Data: data, Item: item})
 }

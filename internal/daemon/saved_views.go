@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/zm2231/agenthail/internal/atomicfile"
 	"github.com/zm2231/agenthail/internal/buildinfo"
 	"github.com/zm2231/agenthail/internal/daemonctl"
@@ -103,12 +102,7 @@ func (d *Daemon) restoreViews(dashboard *dashboardServer) {
 		}
 		dashboard.stateMu.Unlock()
 	}
-	d.presentation.Lock()
-	if d.presentation.epoch == "" {
-		d.presentation.epoch = uuid.NewString()
-	}
-	presentationEpoch := d.presentation.epoch
-	d.presentation.Unlock()
+	presentationEpoch := d.presentation.bootEpoch()
 	pages := &d.savedPages
 	pages.Lock()
 	defer pages.Unlock()

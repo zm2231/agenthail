@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/zm2231/agenthail/internal/dashconfig"
+	"github.com/zm2231/agenthail/internal/httpgzip"
 	"github.com/zm2231/agenthail/internal/uiconf"
 	"github.com/zm2231/agenthail/internal/voice"
 )
@@ -225,5 +227,16 @@ func (d *Daemon) dashboardHandler(dashboard *dashboardServer) http.Handler {
 	mux.Handle("/mcp", d.mcpHandler())
 	mux.Handle(extensionFetchPath, d.extensionFetchHandler())
 	mux.Handle(extensionBadgePath, d.extensionBadgeHandler())
-	return d.dashboardHeaders(accessPathGuard(mux))
+	return d.dashboardHeaders(accessPathGuard(compressAPI(mux)))
+}
+
+func compressAPI(next http.Handler) http.Handler {
+	compressed := httpgzip.Responses(next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			compressed.ServeHTTP(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }

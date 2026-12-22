@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"context"
+	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -27,43 +29,45 @@ type heldWorkLog struct {
 }
 
 type heldWorkCache struct {
-	mu      sync.Mutex
-	built   bool
-	changes heldWorkChanges
-	held    map[string][]heldWorkRow
+	mu         sync.Mutex
+	built      bool
+	generation uint64
+	heads      map[string]int64
+	held       map[string][]heldWorkRow
+	version    uint64
 }
 
-// The presentation version moves inside a work write's commit; the ledger generation only after it.
-type heldWorkChanges struct {
-	generation   uint64
-	presentation uint64
-}
-
-func (d *Daemon) heldWorkBySession() (map[string][]heldWorkRow, error) {
+// heldWorkBySession also returns a version that moves when what sessions hold does. A write from any process moves the
+// heads inside its commit; the generation moves only after it.
+func (d *Daemon) heldWorkBySession() (map[string][]heldWorkRow, uint64, error) {
 	store := d.ledgerStore()
-	generation := store.Generation()
-	presentation, err := d.Registry.CatalogPresentationVersion()
-	if err != nil {
-		return nil, err
-	}
-	changes := heldWorkChanges{generation: generation, presentation: presentation}
 	c := &d.heldWorkRows
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.built && c.changes == changes {
-		return c.held, nil
+	generation := store.Generation()
+	heads, err := store.Heads()
+	if err != nil {
+		return nil, 0, err
+	}
+	if c.built && c.generation == generation && maps.Equal(c.heads, heads) {
+		return c.held, c.version, nil
 	}
 	held, err := readHeldWork(store)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	c.built, c.changes, c.held = true, changes, held
-	return held, nil
+	if !c.built || !reflect.DeepEqual(c.held, held) {
+		c.held = held
+		c.version++
+	}
+	c.built, c.generation, c.heads = true, generation, heads
+	return c.held, c.version, nil
 }
 
-func (d *Daemon) heldWorkForView() (map[string][]heldWorkRow, error) {
+func (d *Daemon) heldWorkForView() (map[string][]heldWorkRow, uint64, error) {
 	if d.presentation.uncached {
-		return readHeldWork(ledger.NewStore(d.Registry.WriteDB(), d.Registry.ReadDB()))
+		held, err := readHeldWork(ledger.NewStore(d.Registry.WriteDB(), d.Registry.ReadDB()))
+		return held, 0, err
 	}
 	return d.heldWorkBySession()
 }

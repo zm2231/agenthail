@@ -81,7 +81,7 @@ func (d *Daemon) buildCatalogViewState() (catalogViewState, error) {
 	if err != nil {
 		return catalogViewState{}, fmt.Errorf("read project leads: %w", err)
 	}
-	held, err := d.heldWorkBySession()
+	held, _, err := d.heldWorkBySession()
 	if err != nil {
 		return catalogViewState{}, fmt.Errorf("read held work: %w", err)
 	}

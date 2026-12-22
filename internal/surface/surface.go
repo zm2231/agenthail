@@ -1260,6 +1260,19 @@ type ContextUsage struct {
 	UpdatedAt             time.Time    `json:"updatedAt,omitzero"`
 }
 
+func (u ContextUsage) SameFigures(other ContextUsage) bool {
+	if (u.AutoCompact == nil) != (other.AutoCompact == nil) || u.AutoCompact != nil && *u.AutoCompact != *other.AutoCompact {
+		return false
+	}
+	if !u.LastCompactedAt.Equal(other.LastCompactedAt) {
+		return false
+	}
+	u.AutoCompact, other.AutoCompact = nil, nil
+	u.LastCompactedAt, other.LastCompactedAt = time.Time{}, time.Time{}
+	u.UpdatedAt, other.UpdatedAt = time.Time{}, time.Time{}
+	return u == other
+}
+
 // AutoCompact is when the running agent compacts its context, as it
 // reports it. Window and Threshold are absent while autocompact is off;
 // DecidedBy is the agent's own name for the input that set the window.

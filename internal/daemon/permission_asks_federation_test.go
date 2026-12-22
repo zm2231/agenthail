@@ -34,8 +34,9 @@ func leadOnTheOtherHost(t *testing.T) leadAcrossHosts {
 	laptop.daemon.discoverCatalog(context.Background())
 	testkit.Eventually(t, "the lead mirrored here and the worker mirrored there", 10*time.Second, func() bool {
 		leads, _ := laptop.reg.ProjectCoordinators(widgetProject)
+		named, _ := laptop.reg.MatchHostSessions(vpsRecord.ID, "@widget-lead")
 		mirrored, _ := vps.reg.MatchHostSessions(laptopRecord.ID, "laptop-a")
-		return len(leads) == 1 && leads[0].HostID == vpsRecord.ID && laptop.daemon.coordinator().LeadSession(leads[0]) == "vps-a" && len(mirrored) == 1
+		return len(leads) == 1 && leads[0].HostID == vpsRecord.ID && laptop.daemon.coordinator().LeadSession(leads[0]) == "vps-a" && len(named) == 1 && len(mirrored) == 1
 	})
 	if _, found, err := laptop.reg.SessionOrigin("laptop-a"); err != nil || found {
 		t.Fatalf("found=%v err=%v, want the worker to have no recorded spawner", found, err)

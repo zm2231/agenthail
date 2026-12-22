@@ -159,6 +159,7 @@ func (d *Daemon) shareLocalProject(projectID string) (projectShare, error) {
 		case err != nil:
 			return projectShare{}, actionFailed(http.StatusInternalServerError, "registry_error", err.Error())
 		}
+		d.ledgerMoved(registry.LedgerProjectKey(record.ID), key)
 		record.Key, record.Joined = key, true
 		d.requestCatalogDiscovery()
 	}
@@ -241,6 +242,7 @@ func (d *Daemon) joinFolder(ctx context.Context, path string, share projectShare
 		case err != nil:
 			return actionResult{}, actionFailed(http.StatusInternalServerError, "registry_error", err.Error())
 		}
+		d.ledgerMoved(registry.LedgerProjectKey(existing.ID), share.Key)
 		if err := d.Registry.SetProjectTitle(existing.ID, share.Title); err != nil {
 			return actionResult{}, actionFailed(http.StatusInternalServerError, "registry_error", err.Error())
 		}

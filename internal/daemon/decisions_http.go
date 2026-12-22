@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/zm2231/agenthail/internal/registry"
 )
 
@@ -63,12 +62,8 @@ func (d *Daemon) settledRows(ctx context.Context) ([]dashboardSession, map[strin
 }
 
 func (d *Daemon) currentSessionView(ctx context.Context) (*sessionViewBuild, error) {
-	d.presentation.Lock()
-	defer d.presentation.Unlock()
-	if d.presentation.epoch == "" {
-		d.presentation.epoch = uuid.NewString()
-	}
-	return d.sessionViewBuildFor(ctx, sessionViewRequest{Scope: "current"}, d.presentation.now())
+	build, _, err := d.sessionViewBuildFor(ctx, sessionViewRequest{Scope: "current"})
+	return build, err
 }
 
 func (d *Daemon) queuedBehind() (map[string][]string, error) {

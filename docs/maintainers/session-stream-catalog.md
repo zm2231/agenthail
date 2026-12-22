@@ -32,6 +32,14 @@ client that sends the tag back in `If-None-Match` gets `304 Not Modified`
 with no body while the cache still holds that snapshot. Filtered, paged and
 `fresh=1` requests on the unscoped path carry no tag. Explicit-scope views have their own ETag binding revision and page size.
 
+JSON answers of 1 KB or more and every event stream under `/api/`, and on the
+daemon's own page ports, are gzipped for a client that sends
+`Accept-Encoding: gzip`. Each stream flush also flushes the compressor, so an
+event never waits for the next one. A compressed answer carries the weak form
+of its ETag (`W/"..."`), and `If-None-Match` accepts either form. A client on
+the same computer, one on loopback with no `X-Forwarded-For`, gets plain bytes.
+Downloads, `/mcp` and proxied app pages are never compressed here.
+
 Explicit `scope` requests use the [canonical session presentation contract](session-presentation-design.md), whose rows carry `freshness` as `generation` and `stale` without `observedAt`: five scopes, family pages, filtered family/session counts, project collapse IDs, and display text plus locale-formatable UTC instants. Use the returned revision with member hydration; a changed revision returns `catalog_changed` (409). CLI `list` drains these pages and fails without partial stdout if a revision changes. Unscoped snapshots and existing `parentId` child pages remain on the previous contract until dashboard/native migration; federation must keep its complete reconciliation set.
 
 The owning host resolves `project` from the session's working directory: the
@@ -114,9 +122,18 @@ expires with journal retention; it never names a host path.
 
 `GET /api/v1/session-stream-body?id=<session>&ref=<bodyRef>&start=<byte>[&end=<byte>][&version=<n>]`
 returns `{sessionId, bodyRef, version, start, end, total, body, truncated}`:
-the bytes from `start` up to `end` (at most 16 KiB, the default), cut back to
-whole UTF-8 characters. `version` is the session sequence of the body's last
-whole write, read in the same transaction as the range. A rewrite of the body
+the bytes from `start` up to `end`, cut back to whole UTF-8 characters. A range
+is at most 256 KiB, which is also what a read without `end` returns; a larger
+one is `400 invalid_range`. An Agenthail from before that cap allows 16 KiB, so
+a reader that leaves out `end` and continues from the returned `end` while
+`truncated` is true reads any body from either.
+
+`version` belongs to the body, not to the item: a client sends the version its
+first body read returned, never the `version` of the stream event or item that
+carried the reference. For a body kept beside its row it is the session
+sequence of the body's last whole write, read in the same transaction as the
+range. For a shortened tool result (below) it is taken from the text, so a
+change to only the row's other fields keeps it. A rewrite of the body
 gives it a new version, even when the new body has the same length and the
 same first bytes; appending to its tail keeps the version, because the bytes
 already read do not change. A ranged reader passes the version of its first
@@ -128,6 +145,49 @@ malformed `version` is `400 invalid_version`, an unknown or expired reference
 routed to the session's host, so the same holds for a session on a paired host.
 A paired host running an Agenthail from before body versions ignores `version`
 and answers without one; a reader then reads that body unpinned, as before.
+
+### Shortened tool results
+
+`resultLimit=<bytes>` on `/api/v1/session` and `/api/v1/session-stream` sends at
+most that many bytes of each `toolResult`, cut back to whole UTF-8 characters,
+with `truncated` true and a `bodyRef` that reads the full text. Every other kind
+is sent as without it, and so is a result that fits. The page holds the same
+items and cursors either way, and its own `truncated` does not count these
+cuts. A stream event is shortened in both `data` and `item`, and a tool result
+that grows is sent as a whole `item` event each time, never as an `append`.
+Without the parameter nothing changes. A value that is not a whole number of at
+least 1 is `400 invalid_result_limit`.
+
+The reference is opaque; put it in the query URL-encoded. It names the item, so
+it reads the text the item holds now: after a rewrite the new text under a new
+`version`, and once the item is removed, trimmed from the journal or missing
+from a rebuilt one, `404 body_unavailable`. A result on an older page read from
+provider history is read from that history again; `503 body_unreadable` means
+the history could not be read just now. A result whose full text was never kept
+has no reference and is sent as stored, whatever its length.
+
+The host that owns the session applies the limit. One running an Agenthail from
+before it ignores the parameter and sends results as without it.
+
+### Context figure
+
+A session's context usage is one journal row, `state:context`, sent as an item
+of kind `context` whose `context` holds the same figure
+`/api/v1/session-metadata` returns: both come from the surface's
+`ContextUsage`. The source reads it again with the session's current record
+before it writes the row, and writes nothing when the figure equals the stored
+one. A new `updatedAt` alone is not a change, so an idle session, a reconnect
+or a restart sends nothing. A long turn updates the row in place, about once
+per model request.
+
+Claude's stream reads the figure when it opens, which catches a change made
+while nothing followed the session, and after each pass that found new transcript
+records, a compaction's boundary included, and when the host listing already in
+memory shows a new window or autocompact report, which Claude gives only after
+a turn's last record. The read runs beside the stream's loop, because asking a
+host that does not answer can take five seconds. It covers the main
+conversation only: records marked `isSidechain` belong to a subagent and are
+skipped.
 
 A source failure
 (provider stream or seed error, or a rejected journal write) is a typed
@@ -167,9 +227,26 @@ envelopes are `{stream:"session",sessionId,seq,type,data}`. Their cursors are
 separate. A catalog stream, a paired host's included, follows the catalog
 journal from its own cursor: catalog writers wake it once their transaction
 commits, and it reads the committed events after its cursor in pages, so a
-reader slow to take a burst catches up instead of being disconnected. It ends
-only when the journal no longer retains the events after its cursor; the
-reconnect then receives `stream_gap`. The following shapes are canonical:
+reader slow to take a burst catches up instead of being disconnected. App and
+dashboard streams wait 200 ms after a wake before they read, so commits that come
+close together arrive as one batch, and send only the last `session.upserted` of
+each session in a batch, under its own `seq`; every other event is sent, in
+order. A paired host's stream sends every event, because the host announces each
+finished turn from its upsert, and reads at once unless it read in the last
+200 ms, so a change waits only once on its way to a client of the other host.
+`seq` always increases but can skip numbers, so clients compare it with their
+cursor and never expect the next number.
+
+The journal keeps its newest 4,096 events whole. Past those it keeps one
+`session.upserted` per session, the last, and every event of any other type, and
+drops both once they are 72 hours old, at most 64 per append. The queue's
+triggers write events without trimming; the next append trims past them.
+`catalog_state.events_expired_seq` is the last sequence dropped by age: a cursor
+below it receives `stream_gap`, and the stream ends for a reader that falls
+behind it. `catalog_state.events_collapsed_seq` is the last sequence checked for
+replaced upserts: a watcher in the daemon that is behind it treats what it missed
+as a change, since the upsert that said so may be gone. The following shapes are
+canonical:
 
 ```json
 {"stream":"catalog","seq":41,"type":"session.upserted","data":{"session":{"id":"s1","surface":"codex","name":"Build","status":"busy","lastActive":"2026-10-03T12:00:00Z","project":{"id":"project-1","displayName":"agenthail","rootPath":"/repo","kind":"git"},"checkout":{"id":"checkout-1","path":"/repo/.worktrees/api","branch":"feat/api","isMain":false,"dirty":true},"freshness":{"generation":7,"observedAt":"2026-10-03T12:00:00Z","stale":false}}}}

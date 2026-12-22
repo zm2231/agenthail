@@ -32,6 +32,9 @@ func decidePR(row registry.SessionPR, status github.Status, viewer string) prVer
 		next.FailedChecks = nil
 	}
 	next.HeadSHA = status.HeadSHA
+	next.FailedChecks = slices.DeleteFunc(slices.Clone(next.FailedChecks), func(name string) bool {
+		return !slices.ContainsFunc(status.Checks, func(c github.Check) bool { return c.Name == name && c.State == github.CheckFailed })
+	})
 	next.RemarksThrough, next.RemarkIDs = remarksThrough(row, status.Remarks)
 	switch status.State {
 	case "merged":
@@ -69,7 +72,11 @@ func decidePR(row registry.SessionPR, status github.Status, viewer string) prVer
 	if len(failed) > 0 {
 		reasons = append(reasons, fmt.Sprintf("checks failed: %s", nameList(failed)))
 	}
-	if checksPassed(status.Checks) && row.PassedHead != status.HeadSHA {
+	if !checksPassed(status.Checks) {
+		if unsettled(status.Checks) {
+			next.PassedHead = ""
+		}
+	} else if row.PassedHead != status.HeadSHA {
 		next.PassedHead = status.HeadSHA
 		reasons = append(reasons, "all required checks passed")
 	}
@@ -112,6 +119,14 @@ func consideredChecks(checks []github.Check) []github.Check {
 func checksPassed(checks []github.Check) bool {
 	considered := consideredChecks(checks)
 	return len(considered) > 0 && !slices.ContainsFunc(considered, func(c github.Check) bool { return c.State != github.CheckPassed })
+}
+
+// unsettled leaves out required checks GitHub does not list: its merge state
+// stands in for them, and that also moves with reviews and the base branch.
+func unsettled(checks []github.Check) bool {
+	return slices.ContainsFunc(consideredChecks(checks), func(c github.Check) bool {
+		return c.State != github.CheckPassed && c.Name != github.UnlistedRequired
+	})
 }
 
 func checkSummary(checks []github.Check) string {
