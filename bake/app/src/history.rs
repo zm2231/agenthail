@@ -103,7 +103,7 @@ pub fn take_older(s: &mut App, id: String, generation: u64, result: Result<Older
 }
 
 pub enum Loading {
-    Pending(Vec<Then>),
+    Pending(Vec<Then>, Vec<Then>),
     Missed(Missed),
 }
 
@@ -128,35 +128,69 @@ fn missed(item: &feed::Item, miss: &feed::body::Miss) -> Missed {
     }
 }
 
+const READ_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
+
+fn needs_body(t: &feed::Transcript, item: &str) -> bool {
+    t.item(item).is_some_and(|i| i.body_ref.is_some() && (i.truncated || t.behind(item)))
+}
+
 pub fn load_body(s: &mut App, id: &str, item: &str, then: Option<Then>, retry: bool) {
-    let Some(client) = s.hosts.client().cloned() else { return };
     let Some(pane) = s.panes.get_mut(id) else { return };
-    let Some((body_ref, version)) = pane.transcript.item(item).filter(|i| i.truncated).and_then(|i| Some((i.body_ref.clone()?, i.version))) else { return };
-    let thens = match pane.expanding.get_mut(item) {
-        Some(Loading::Pending(list)) => {
-            list.extend(then);
+    if !needs_body(&pane.transcript, item) {
+        return;
+    }
+    match pane.expanding.get_mut(item) {
+        Some(Loading::Pending(waiting, _)) => {
+            waiting.extend(then);
             return;
         }
         Some(Loading::Missed(m)) if !(retry && m.retry) => return,
-        _ => then.into_iter().collect(),
-    };
-    pane.expanding.insert(item.to_string(), Loading::Pending(thens));
+        _ => {}
+    }
+    start_body(s, id, item, then.into_iter().collect());
+}
+
+fn start_body(s: &mut App, id: &str, item: &str, ready: Vec<Then>) {
+    let Some(client) = s.hosts.client().cloned() else { return };
+    let Some(pane) = s.panes.get_mut(id) else { return };
+    let Some((body_ref, version)) = pane.transcript.item(item).and_then(|i| Some((i.body_ref.clone()?, i.version))) else { return };
+    pane.expanding.insert(item.to_string(), Loading::Pending(Vec::new(), ready));
+    let now = std::time::Instant::now();
+    let at = pane.read_at.get(item).map_or(now, |last| (*last + READ_EVERY).max(now));
+    pane.read_at.insert(item.to_string(), at);
     let mut counter = s.counter;
     pane.bump_item(item, &mut counter);
     s.counter = counter;
     let (out, id, item, generation) = (s.outbox.clone(), id.to_string(), item.to_string(), pane.generation);
     std::thread::spawn(move || {
+        std::thread::sleep(at.saturating_duration_since(std::time::Instant::now()));
         let result = client.full_body(&id, &body_ref);
         let _ = out.send(Bg::Body(id, generation, item, version, result));
     });
 }
 
+pub fn sighted(s: &mut App, id: &str, item: &str, visible: bool) {
+    let Some(pane) = s.panes.get_mut(id) else { return };
+    if !visible {
+        pane.seen.remove(item);
+        return;
+    }
+    pane.seen.insert(item.to_string());
+    if !pane.transcript.folded(item) {
+        load_body(s, id, item, None, false);
+    }
+}
+
+pub fn fell_behind(pane: &crate::transcript::Pane) -> Vec<String> {
+    pane.seen.iter().filter(|i| pane.transcript.behind(i) && !pane.expanding.contains_key(i.as_str())).cloned().collect()
+}
+
 pub fn take_body(s: &mut App, tx: &mut Tx, id: String, generation: u64, item: String, version: u64, result: Result<String, feed::body::Miss>) {
     let mut counter = s.counter;
     let Some(pane) = s.panes.get_mut(&id).filter(|p| p.generation == generation) else { return };
-    let thens = match pane.expanding.remove(&item) {
-        Some(Loading::Pending(thens)) => thens,
-        _ => Vec::new(),
+    let (waiting, ready) = match pane.expanding.remove(&item) {
+        Some(Loading::Pending(waiting, ready)) => (waiting, ready),
+        _ => (Vec::new(), Vec::new()),
     };
     let Some(shown) = pane.transcript.item(&item).cloned() else { return };
     match result.map(|text| pane.transcript.expand(&item, version, text)) {
@@ -164,22 +198,24 @@ pub fn take_body(s: &mut App, tx: &mut Tx, id: String, generation: u64, item: St
             pane.rebuild(&mut counter);
             s.panes_moved = true;
             s.counter = counter;
-            let full = s.panes.get(&id).and_then(|p| p.transcript.item(&item)).map(|i| i.text.clone()).unwrap_or_default();
-            for then in thens {
+            let behind = pane.transcript.behind(&item);
+            let again = behind && (pane.seen.contains(&item) || !waiting.is_empty());
+            let full = pane.transcript.item(&item).map(|i| i.text.clone()).unwrap_or_default();
+            let (now, later) = if behind { (ready, waiting) } else { (ready.into_iter().chain(waiting).collect(), Vec::new()) };
+            for then in now {
                 match then {
                     Then::Copy => tx.copy(full.clone()),
                     Then::Share(anchor) => share(id.clone(), anchor, full.clone())(s, tx),
                 }
             }
+            if again {
+                start_body(s, &id, &item, later);
+            }
             return;
         }
-        Ok(false) if shown.truncated && shown.version != version => {
+        Ok(false) if needs_body(&pane.transcript, &item) && shown.version != version => {
             s.counter = counter;
-            let mut thens = thens.into_iter();
-            load_body(s, &id, &item, thens.next(), true);
-            for then in thens {
-                load_body(s, &id, &item, Some(then), true);
-            }
+            start_body(s, &id, &item, ready.into_iter().chain(waiting).collect());
             return;
         }
         Ok(false) => {
@@ -197,7 +233,7 @@ pub fn take_body(s: &mut App, tx: &mut Tx, id: String, generation: u64, item: St
 
 pub fn copy_full(session: String, item: String) -> impl Fn(&mut App, &mut Tx) + 'static {
     move |s: &mut App, tx: &mut Tx| match s.panes.get(&session).and_then(|p| p.transcript.item(&item)) {
-        Some(i) if i.truncated && i.body_ref.is_some() => load_body(s, &session, &item, Some(Then::Copy), true),
+        Some(_) if needs_body(&s.panes[&session].transcript, &item) => load_body(s, &session, &item, Some(Then::Copy), true),
         Some(i) => tx.copy(i.text.clone()),
         None => {}
     }
@@ -205,7 +241,7 @@ pub fn copy_full(session: String, item: String) -> impl Fn(&mut App, &mut Tx) + 
 
 pub fn share_full(session: String, anchor: String, item: String) -> impl Fn(&mut App, &mut Tx) + 'static {
     move |s: &mut App, tx: &mut Tx| match s.panes.get(&session).and_then(|p| p.transcript.item(&item)) {
-        Some(i) if i.truncated && i.body_ref.is_some() => load_body(s, &session, &item, Some(Then::Share(anchor.clone())), true),
+        Some(_) if needs_body(&s.panes[&session].transcript, &item) => load_body(s, &session, &item, Some(Then::Share(anchor.clone())), true),
         Some(i) => {
             let text = i.text.clone();
             share(session.clone(), anchor.clone(), text)(s, tx)

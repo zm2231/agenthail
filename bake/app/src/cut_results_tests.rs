@@ -157,15 +157,9 @@ fn note(rt: &Runtime<App>, n: usize) -> Option<(String, bool)> {
     }
 }
 
-#[test]
-fn a_shortened_result_loads_in_full_when_opened_copies_whole_and_says_why_when_it_cannot() {
-    if !isolated("cut_results::a_shortened_result_loads_in_full_when_opened_copies_whole_and_says_why_when_it_cannot") {
-        return;
-    }
-    let bodies = Arc::new(Mutex::new(Bodies { piece: 256 << 10, ..Default::default() }));
+fn chat(dir: &Dir, bodies: &Arc<Mutex<Bodies>>) -> (Runtime<App>, feed::wake::Sender<Message>) {
     let client = serving(bodies.clone());
-    let dir = Dir::new("cut-results");
-    let mut app = app(sessions(&["a"]), &dir);
+    let mut app = app(sessions(&["a"]), dir);
     app.fixtures = None;
     let mut rt = runtime(app, (1440.0, 2400.0));
     rt.update(|s, _| {
@@ -174,13 +168,100 @@ fn a_shortened_result_loads_in_full_when_opened_copies_whole_and_says_why_when_i
     });
     let a = live_pane(&mut rt, "a");
     a.send(Message::CaughtUp).unwrap();
+    (rt, a)
+}
+
+fn reads(bodies: &Mutex<Bodies>, r: &str) -> usize {
+    Bodies::asked_for(bodies, r).iter().filter(|p| p.contains("start=0")).count()
+}
+
+fn run_for(rt: &mut Runtime<App>, ms: u64, mut each: impl FnMut(&Runtime<App>)) {
+    let until = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+    while std::time::Instant::now() < until {
+        rt.frame(DT);
+        each(rt);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn an_open_result_that_keeps_growing_never_shrinks_and_reads_about_once_a_second() {
+    if !isolated("cut_results::an_open_result_that_keeps_growing_never_shrinks_and_reads_about_once_a_second") {
+        return;
+    }
+    let bodies = Arc::new(Mutex::new(Bodies { piece: 256 << 10, ..Default::default() }));
+    let dir = Dir::new("cut-growing");
+    let (mut rt, a) = chat(&dir, &bodies);
+    let first = full("r1", 8 << 10);
+    bodies.lock().unwrap().texts.insert("ref/1".into(), (first.clone(), 1));
+    a.send(said(1, call(1, cut(1, &first, 2)))).unwrap();
+    wait(&mut rt, "the result arrives", |s| s.panes["a"].transcript.item("r1").is_some());
+    open_row(&mut rt, 1);
+    wait(&mut rt, "it loads whole", |s| s.panes["a"].transcript.item("r1").is_some_and(|i| !i.truncated));
+    let mut shown = item(&rt, 1).text.len();
+    let mut last = first;
+    let mut pressed = String::new();
+    for step in 0..20u64 {
+        last = full("r1", (8 << 10) + (step as usize + 1) * (2 << 10));
+        bodies.lock().unwrap().texts.insert("ref/1".into(), (last.clone(), 1));
+        a.send(said(2 + step, json!([cut(1, &last, 3 + step)]))).unwrap();
+        run_for(&mut rt, 100, |rt| {
+            let now = item(rt, 1).text.len();
+            assert!(now >= shown, "the open output never falls back to its start: {now} after {shown}");
+            shown = now;
+        });
+        if step == 9 {
+            pressed = last.clone();
+            press(&mut rt, "copy-r1");
+        }
+    }
+    wait(&mut rt, "the finished output loads whole", |s| s.panes["a"].transcript.item("r1").is_some_and(|i| i.text == last));
+    run_for(&mut rt, 1500, |_| {});
+    let n = reads(&bodies, "ref/1");
+    assert!((3..=5).contains(&n), "one read when opened, about one a second while it grew, one after: {n}");
+    assert_eq!(item(&rt, 1).text, last);
+    let copy = copied(&rt).unwrap_or_default();
+    assert!(copy.len() >= pressed.len() && last.starts_with(&copy), "Copy gives at least all the output there was when pressed: {} of {}", copy.len(), pressed.len());
+}
+
+#[test]
+fn open_results_past_the_chats_cap_stay_quiet_once_loaded() {
+    if !isolated("cut_results::open_results_past_the_chats_cap_stay_quiet_once_loaded") {
+        return;
+    }
+    let bodies = Arc::new(Mutex::new(Bodies { piece: 256 << 10, ..Default::default() }));
+    let dir = Dir::new("cut-cap");
+    let (mut rt, a) = chat(&dir, &bodies);
+    for n in 1..=3 {
+        let text = full(&format!("r{n}"), 7 << 20);
+        bodies.lock().unwrap().texts.insert(format!("ref/{n}"), (text.clone(), 1));
+        a.send(said(n as u64, call(n, cut(n, &text, 2)))).unwrap();
+        wait(&mut rt, "the result arrives", |s| s.panes["a"].transcript.item(&format!("r{n}")).is_some());
+        open_row(&mut rt, n);
+        wait(&mut rt, "it loads whole", |s| s.panes["a"].transcript.item(&format!("r{n}")).is_some_and(|i| !i.truncated));
+    }
+    assert!(item(&rt, 1).truncated, "the oldest folds back to its start");
+    let asked = bodies.lock().unwrap().asked.len();
+    run_for(&mut rt, 2000, |_| {});
+    assert_eq!(bodies.lock().unwrap().asked.len(), asked, "nothing reads again by itself");
+    assert!(item(&rt, 1).truncated && !item(&rt, 2).truncated && !item(&rt, 3).truncated);
+}
+
+#[test]
+fn a_shortened_result_loads_in_full_when_opened_copies_whole_and_says_why_when_it_cannot() {
+    if !isolated("cut_results::a_shortened_result_loads_in_full_when_opened_copies_whole_and_says_why_when_it_cannot") {
+        return;
+    }
+    let bodies = Arc::new(Mutex::new(Bodies { piece: 256 << 10, ..Default::default() }));
+    let dir = Dir::new("cut-results");
+    let (mut rt, a) = chat(&dir, &bodies);
 
     let big = full("r1", 300 << 10);
     bodies.lock().unwrap().texts.insert("ref/1".into(), (big.clone(), 77));
     a.send(said(1, call(1, cut(1, &big, 5)))).unwrap();
     wait(&mut rt, "the first result arrives", |s| s.panes["a"].transcript.item("r1").is_some());
     open_row(&mut rt, 1);
-    assert!(matches!(rt.state.panes["a"].expanding.get("r1"), Some(Loading::Pending(_))) , "opening the row starts loading at once");
+    assert!(matches!(rt.state.panes["a"].expanding.get("r1"), Some(Loading::Pending(..))) , "opening the row starts loading at once");
     wait(&mut rt, "the whole result loads", |s| s.panes["a"].transcript.item("r1").is_some_and(|i| !i.truncated));
     assert_eq!(item(&rt, 1).text, big);
     let asked = Bodies::asked_for(&bodies, "ref/1");
@@ -265,8 +346,7 @@ fn a_shortened_result_loads_in_full_when_opened_copies_whole_and_says_why_when_i
     wait(&mut rt, "the longer result arrives", |s| s.panes["a"].transcript.item("r5").is_some_and(|i| i.version == 3));
     bodies.lock().unwrap().texts.insert("ref/5".into(), (grown.clone(), 1));
     release.send(()).unwrap();
-    wait(&mut rt, "the result that grew loads whole", |s| s.panes["a"].transcript.item("r5").is_some_and(|i| !i.truncated));
-    assert_eq!(item(&rt, 5).text, grown, "it ends with all of the longer result");
+    wait(&mut rt, "the result that grew loads whole", |s| s.panes["a"].transcript.item("r5").is_some_and(|i| i.text == grown));
     open_row(&mut rt, 5);
 
     let whole = full("r6", 3 << 10);

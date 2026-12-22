@@ -24,6 +24,7 @@ pub struct Transcript {
     checkpoint: Option<Checkpoint>,
     expanded: HashMap<String, Expanded>,
     expansions: u64,
+    folded: std::collections::HashSet<String>,
 }
 
 struct Expanded {
@@ -92,10 +93,30 @@ impl Transcript {
         true
     }
 
+    pub fn behind(&self, id: &str) -> bool {
+        self.expanded.get(id).zip(self.item(id)).is_some_and(|(e, item)| e.version != item.version)
+    }
+
+    pub fn folded(&self, id: &str) -> bool {
+        self.folded.contains(id)
+    }
+
     pub fn expand(&mut self, id: &str, version: u64, text: String) -> bool {
         let Some(&at) = self.index.get(id) else { return false };
+        if let Some(e) = self.expanded.get_mut(id).filter(|e| e.version != self.items[at].version) {
+            if version == e.version || text.len() < e.full.len() || !text.starts_with(&e.head) {
+                return false;
+            }
+            self.items[at].text = text.clone();
+            e.full = text;
+            e.version = version;
+            self.touch(at);
+            self.fold_oldest(id);
+            self.revision += 1;
+            return true;
+        }
         let item = &mut self.items[at];
-        if !item.truncated || item.version != version {
+        if !item.truncated {
             return false;
         }
         let text = if text.starts_with(&item.text) {
@@ -115,6 +136,7 @@ impl Transcript {
         };
         let head = std::mem::replace(&mut item.text, text.clone());
         item.truncated = false;
+        self.folded.remove(id);
         self.expansions += 1;
         self.expanded.insert(id.to_string(), Expanded { version, full: text, head, order: self.expansions });
         self.touch(at);
@@ -127,6 +149,7 @@ impl Transcript {
         while self.expanded.values().map(|e| e.full.len()).sum::<usize>() > EXPANDED_CAP {
             let Some(id) = self.expanded.iter().filter(|(id, _)| id.as_str() != keep).min_by_key(|(_, e)| e.order).map(|(id, _)| id.clone()) else { return };
             let Some(e) = self.expanded.remove(&id) else { return };
+            self.folded.insert(id.clone());
             if let Some(&at) = self.index.get(&id) {
                 self.items[at].text = e.head;
                 self.items[at].truncated = true;
@@ -145,8 +168,11 @@ impl Transcript {
         for event in events {
             match event {
                 Event::Upsert(mut item) => {
-                    match self.expanded.get(&item.id) {
-                        Some(e) if item.truncated && e.version == item.version && e.full.starts_with(&item.text) => {
+                    match self.expanded.get_mut(&item.id) {
+                        Some(e) if item.truncated && e.full.starts_with(&item.text) => {
+                            if e.version != item.version {
+                                e.head = item.text.clone();
+                            }
                             item.text = e.full.clone();
                             item.truncated = false;
                         }
@@ -178,6 +204,7 @@ impl Transcript {
                 Event::Remove(id) => {
                     if let Some(at) = self.index.remove(&id) {
                         self.expanded.remove(&id);
+                        self.folded.remove(&id);
                         self.items.remove(at);
                         self.index = self.items.iter().enumerate().map(|(i, item)| (item.id.clone(), i)).collect();
                         self.touch(at);
