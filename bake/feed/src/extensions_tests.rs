@@ -166,10 +166,13 @@ fn the_client_reads_lists_mints_a_web_session_and_posts_actions() {
 
 #[test]
 fn a_question_list_that_cant_be_read_is_an_error_and_never_an_empty_list() {
-    let (client, _rx) = daemon(replies(&[(200, r#"{"requests":"garbled"}"#), (200, r#"{"requests":null}"#), (200, r#"{"requests":[]}"#)]));
+    let (client, _rx) = daemon(replies(&[(200, r#"{"requests":"garbled"}"#), (200, r#"{"requests":null}"#), (200, r#"{"requests":[]}"#), (200, r#"{"requests":[],"providerError":"not running"}"#)]));
     assert!(client.requests("s").is_err(), "so the questions already shown stay, with what was typed for them");
-    assert!(client.requests("s").unwrap().is_empty());
-    assert!(client.requests("s").unwrap().is_empty());
+    for whole in [true, true, false] {
+        let read = client.requests("s").unwrap();
+        assert!(read.open.is_empty());
+        assert_eq!(read.whole, whole, "a list read without the agent doesn't say its questions are closed");
+    }
 }
 
 #[test]
@@ -179,7 +182,7 @@ fn an_extension_grant_ask_is_answered_with_its_option_id() {
         "options":[{"id":"approve","label":"Approve","description":"Grant what board/extension.json declares now"},{"id":"decline","label":"Decline","description":""}],
         "suggested":1}],"createdAt":"2026-11-26T10:00:00Z"}]}"#;
     let (client, rx) = daemon(replies(&[(200, requests), (200, r#"{"ok":true,"result":{"requestId":"ask-7","outcome":"approved"}}"#)]));
-    let open = client.requests("s-builder").unwrap();
+    let open = client.requests("s-builder").unwrap().open;
     let q = &open[0].questions.as_ref().unwrap()[0];
     assert_eq!(q.options.iter().map(|o| o.id.as_str()).collect::<Vec<_>>(), ["approve", "decline"]);
     assert!(crate::catalog::suggests(q.suggested, 1, &q.options[1].label));

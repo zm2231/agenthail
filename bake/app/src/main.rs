@@ -76,6 +76,7 @@ pub enum Bg {
     Sent(String, Unsent, bool, Result<(Delivered, serde_json::Value), feed::catalog::RespondError>),
     Stopped(String, Result<feed::composer::Stop, feed::catalog::RespondError>),
     Requests(String, Vec<OpenRequest>, std::time::Instant),
+    RequestsInPart(String, Vec<OpenRequest>, std::time::Instant),
     Answered(String, String, Result<(), feed::catalog::RespondError>),
     NewSession(ui::new_session::Loaded),
     Looked(String, u64, Result<feed::gone::Gone, feed::gone::Lost>),
@@ -1602,7 +1603,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     while let Ok(message) = s.inbox.try_recv() {
         changed |= arrivals::take(s, message, tx, &mut arrived);
     }
-    ui::secret::forget_closed(s);
+    ui::secret::follow(s);
     ledger_pace::follow(s);
     let polled = streams::poll(s, t);
     changed |= polled.changed;

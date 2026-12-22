@@ -93,7 +93,11 @@ pub(crate) fn take(s: &mut App, message: Bg, tx: &mut Tx, arrived: &mut bool) ->
             false
         }
         Bg::LeadReplacements(list) => ui::notice::take_replacements(s, list),
-        Bg::Requests(id, requests, fetched_at) => take_requests(s, id, requests, fetched_at),
+        Bg::Requests(id, requests, fetched_at) => {
+            ui::secret::listed(s, &id, &requests, fetched_at);
+            take_requests(s, id, requests, fetched_at)
+        }
+        Bg::RequestsInPart(id, requests, fetched_at) => take_requests(s, id, requests, fetched_at),
         Bg::Queue(id, asked, result) => ui::queue::take(s, id, asked, result),
         Bg::Crew(done) => ui::subagents::done(s, done),
         Bg::Notice(done) => acted(|| ui::notice::take(s, done)),

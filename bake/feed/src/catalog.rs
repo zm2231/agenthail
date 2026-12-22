@@ -822,6 +822,12 @@ pub struct RequestAction {
     pub title: String,
 }
 
+/// A session's open questions. When the agent itself couldn't be read, `whole` is false and one missing from `open` may still be waiting.
+pub struct OpenRequests {
+    pub open: Vec<OpenRequest>,
+    pub whole: bool,
+}
+
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct OpenRequest {
@@ -1047,12 +1053,13 @@ impl Client {
         Ok(WorkItem { steps: crate::derive::phase::Steps::from_reply(&value), ..item })
     }
 
-    pub fn requests(&self, session: &str) -> Result<Vec<OpenRequest>> {
+    pub fn requests(&self, session: &str) -> Result<OpenRequests> {
         let value = self.get(&format!("/api/v1/requests?sessionId={}", enc(session)))?;
-        Ok(match &value["requests"] {
+        let open = match &value["requests"] {
             Value::Null => Vec::new(),
             listed => crate::reply::parse(listed.clone())?,
-        })
+        };
+        Ok(OpenRequests { open, whole: value["providerError"].as_str().is_none_or(str::is_empty) })
     }
 
     pub fn respond(&self, session: &str, request: &str, choices: Vec<String>, answers: std::collections::BTreeMap<String, String>) -> std::result::Result<(), RespondError> {

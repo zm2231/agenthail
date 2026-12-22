@@ -1222,6 +1222,55 @@ fn a_secret_answer_is_forgotten_when_its_question_closes_elsewhere_and_an_ordina
 }
 
 #[test]
+fn a_secret_answer_outlasts_a_question_list_read_without_the_agent() {
+    if !isolated("lead_ask::a_secret_answer_outlasts_a_question_list_read_without_the_agent") {
+        return;
+    }
+    let dir = Dir::new("secret-partial");
+    let mut rt = asked_for_a_secret(&dir, json!(true), Arc::new(AtomicBool::new(false)), &Actions::default());
+    rt.paste(FAKE);
+    settle(&mut rt);
+    rt.update(|s, _| s.hosts.connected(feed::catalog::Client::new("http://127.0.0.1:1", "t")));
+    let later = |secs| std::time::Instant::now() + std::time::Duration::from_secs(secs);
+    let open: feed::catalog::OpenRequest = serde_json::from_value(secret_ask(json!(true))).unwrap();
+    send(&rt, Bg::RequestsInPart("lead".into(), Vec::new(), later(1)));
+    settle(&mut rt);
+    assert!(!shown(&rt, "other-ask-s|0"));
+    assert!(rt.state.secrets.holds_words(), "the agent couldn't be read, so the question may still be open");
+    send(&rt, Bg::Requests("lead".into(), vec![open], later(2)));
+    settle(&mut rt);
+    open_decisions(&mut rt);
+    assert!(shown(&rt, "other-ask-s|0") && rt.state.secrets.holds_words(), "it is back with what was typed");
+    send(&rt, Bg::RequestsInPart("lead".into(), Vec::new(), later(3)));
+    settle(&mut rt);
+    send(&rt, Bg::Requests("lead".into(), Vec::new(), later(2)));
+    settle(&mut rt);
+    assert!(rt.state.secrets.holds_words(), "an older list says nothing");
+    send(&rt, Bg::Requests("lead".into(), Vec::new(), later(4)));
+    settle(&mut rt);
+    assert!(!rt.state.secrets.holds_words(), "a whole list without it means it is closed");
+}
+
+#[test]
+fn a_secret_answer_stays_behind_when_switching_computers() {
+    if !isolated("lead_ask::a_secret_answer_stays_behind_when_switching_computers") {
+        return;
+    }
+    let dir = Dir::new("secret-switch");
+    let mut rt = asked_for_a_secret(&dir, json!(true), Arc::new(AtomicBool::new(false)), &Actions::default());
+    rt.paste(FAKE);
+    settle(&mut rt);
+    assert!(rt.state.secrets.holds_words());
+    rt.update(|s, _| {
+        s.typed.insert("ask-1|0".into(), rune::TextEdit::new("ordinary"));
+        crate::pairing::switch::signed_out(s);
+    });
+    assert_eq!(rt.state.typed.values().map(|t| t.text.as_str()).collect::<Vec<_>>(), ["ordinary"], "only the ordinary answer goes along");
+    assert!(!rt.state.secrets.holds_words());
+    assert!(rt.state.composer.text.is_empty() && !crate::over::layout::encode(&rt.state).contains("fake-value"));
+}
+
+#[test]
 fn a_secret_question_the_daemon_never_delivered_is_open_again_with_an_empty_field() {
     if !isolated("lead_ask::a_secret_question_the_daemon_never_delivered_is_open_again_with_an_empty_field") {
         return;

@@ -8,13 +8,28 @@ use super::waiting::{Submit, own_words, typed_key};
 use crate::App;
 use agenthail_ui::theme;
 
+const UNLISTED_KEPT_SECS: f64 = 600.0;
+
 #[derive(Default)]
-pub struct Secrets(HashMap<String, SecretInput>);
+pub struct Secrets {
+    typed: HashMap<String, SecretInput>,
+    asked: HashMap<String, Asked>,
+}
+
+struct Asked {
+    session: String,
+    unlisted: Option<f64>,
+}
 
 impl Secrets {
     #[cfg(test)]
     pub fn holds_words(&self) -> bool {
-        self.0.values().any(filled)
+        self.typed.values().any(filled)
+    }
+
+    fn forget(&mut self, request: &str) {
+        self.typed.retain(|key, _| request_of(key) != Some(request));
+        self.asked.remove(request);
     }
 }
 
@@ -27,7 +42,7 @@ pub(crate) fn has_words(s: &App, request: &OpenRequest, qi: usize, q: &RequestQu
     if request.options_only {
         false
     } else if q.is_secret() {
-        s.secrets.0.get(&key).is_some_and(filled)
+        s.secrets.typed.get(&key).is_some_and(filled)
     } else {
         s.typed.get(&key).is_some_and(|t| !t.text.trim().is_empty())
     }
@@ -42,7 +57,7 @@ pub(crate) fn words(s: &App, request: &OpenRequest, qi: usize, q: &RequestQuesti
     if !has_words(s, request, qi, q) {
         None
     } else if q.is_secret() {
-        s.secrets.0.get(&key).map(|x| x.expose_secret(str::to_string))
+        s.secrets.typed.get(&key).map(|x| x.expose_secret(str::to_string))
     } else {
         s.typed.get(&key).map(|t| t.text.trim().to_string())
     }
@@ -50,21 +65,54 @@ pub(crate) fn words(s: &App, request: &OpenRequest, qi: usize, q: &RequestQuesti
 
 pub(crate) fn forget_words(s: &mut App, request: &str, qi: usize) -> bool {
     let key = typed_key(request, qi);
-    let secret = s.secrets.0.remove(&key).is_some_and(|x| filled(&x));
+    let secret = s.secrets.typed.remove(&key).is_some_and(|x| filled(&x));
     s.typed.remove(&key).is_some_and(|t| !t.text.trim().is_empty()) || secret
 }
 
-pub(crate) fn forget_closed(s: &mut App) {
-    if s.secrets.0.is_empty() {
+fn in_decisions(s: &App) -> impl Iterator<Item = (&str, &str)> {
+    s.ov.inbox.inbox.iter().flat_map(|i| &i.decisions).flat_map(|d| d.requests.iter().map(|r| (r.id.as_str(), d.session_id.as_str())))
+}
+
+pub(crate) fn follow(s: &mut App) {
+    if s.secrets.typed.is_empty() {
+        s.secrets.asked.clear();
         return;
     }
-    let decisions = s.ov.inbox.inbox.iter().flat_map(|i| &i.decisions).flat_map(|d| &d.requests);
-    let open: HashSet<String> = s.requests.values().flatten().chain(decisions).map(|r| r.id.clone()).collect();
-    s.secrets.0.retain(|key, _| request_of(key).is_some_and(|request| open.contains(request)));
+    let shown = s.requests.iter().flat_map(|(id, open)| open.iter().map(|r| (r.id.as_str(), id.as_str())));
+    let open: HashMap<String, String> = in_decisions(s).chain(shown).map(|(request, session)| (request.to_string(), session.to_string())).collect();
+    let typed: HashSet<String> = s.secrets.typed.keys().filter_map(|key| request_of(key)).map(str::to_string).collect();
+    s.secrets.asked.retain(|request, _| typed.contains(request));
+    for request in typed {
+        if let Some(session) = open.get(&request) {
+            s.secrets.asked.insert(request, Asked { session: session.clone(), unlisted: None });
+            continue;
+        }
+        let now = s.clock;
+        match s.secrets.asked.get_mut(&request) {
+            Some(Asked { session, unlisted: unlisted @ None }) => {
+                *unlisted = Some(now);
+                let session = session.clone();
+                crate::fetch_requests(s, &session);
+            }
+            Some(Asked { unlisted: Some(since), .. }) if now - *since < UNLISTED_KEPT_SECS => {}
+            _ => s.secrets.forget(&request),
+        }
+    }
+}
+
+pub(crate) fn listed(s: &mut App, session: &str, requests: &[OpenRequest], fetched_at: std::time::Instant) {
+    if s.secrets.asked.is_empty() || s.requests_at.get(session).is_some_and(|newest| *newest > fetched_at) {
+        return;
+    }
+    let current = |id: &str| feed::composer::current(&s.rekeyed, id).to_string();
+    let closed: Vec<String> = s.secrets.asked.iter().filter(|(request, asked)| current(&asked.session) == current(session) && !requests.iter().any(|r| r.id == **request) && !in_decisions(s).any(|(id, _)| id == request.as_str())).map(|(request, _)| request.clone()).collect();
+    for request in closed {
+        s.secrets.forget(&request);
+    }
 }
 
 pub(crate) fn forget_sent(s: &mut App, request: &str) {
-    s.secrets.0.retain(|key, _| request_of(key) != Some(request));
+    s.secrets.forget(request);
 }
 
 fn request_of(key: &str) -> Option<&str> {
@@ -77,7 +125,7 @@ pub(crate) fn answer_box(s: &App, request: &OpenRequest, qi: usize, q: &RequestQ
         return own_words(s, key, placeholder, submit, k);
     }
     let empty = blank();
-    let secret = s.secrets.0.get(&key).unwrap_or(&empty);
+    let secret = s.secrets.typed.get(&key).unwrap_or(&empty);
     let shown = secret.is_revealed();
     let (lens, eye) = (key.clone(), key.clone());
     let input = secret_input(secret, k.text(theme::BODY))
@@ -89,10 +137,10 @@ pub(crate) fn answer_box(s: &App, request: &OpenRequest, qi: usize, q: &RequestQ
         .py(8.0)
         .color(theme::ink())
         .placeholder(placeholder.to_string(), theme::ink3())
-        .on_secret_edit(move |s: &mut App| s.secrets.0.entry(lens.clone()).or_insert_with(blank));
+        .on_secret_edit(move |s: &mut App| s.secrets.typed.entry(lens.clone()).or_insert_with(blank));
     let input = match submit {
         Some(send) => input.on_submit(move |s: &mut App, _: &mut Tx| {
-            if let Some(words) = s.secrets.0.get(&key).filter(|x| filled(x)).map(|x| x.expose_secret(str::to_string)) {
+            if let Some(words) = s.secrets.typed.get(&key).filter(|x| filled(x)).map(|x| x.expose_secret(str::to_string)) {
                 send(s, words);
             }
         }),
@@ -112,7 +160,7 @@ pub(crate) fn answer_box(s: &App, request: &OpenRequest, qi: usize, q: &RequestQ
         .hover(theme::hover())
         .child(icon(if shown { &glyphs::EYE_OFF } else { &glyphs::EYE }, k.text_size(16.0)).color(theme::ink2()))
         .on_press(move |s: &mut App| {
-            s.secrets.0.entry(eye.clone()).or_insert_with(blank).toggle_visibility();
+            s.secrets.typed.entry(eye.clone()).or_insert_with(blank).toggle_visibility();
         });
     row().w_full().items_center().pr(4.0).radius(theme::radius::CONTROL).fill(theme::raised()).border(1.0, theme::line()).child(input).child(toggle)
 }
