@@ -362,13 +362,8 @@ func (d *Daemon) apiCatalogStreamHandler(w http.ResponseWriter, r *http.Request)
 	if !write(window.Events) || !follow() {
 		return
 	}
-	read := time.Now()
 	sse.Follow(r.Context(), w, follower.Wake, func(struct{}, bool) bool {
-		if !follower.gather(r.Context(), catalogStreamGather-time.Since(read)) {
-			return false
-		}
-		read = time.Now()
-		return follow()
+		return follower.gather(r.Context(), catalogStreamGather) && follow()
 	}, func() bool { return d.apiEventStreamAuthorized(r) })
 }
 
