@@ -5,7 +5,7 @@ use std::time::Instant;
 use serde_json::{Value, json};
 
 use super::kept;
-use super::live::{Fetched, Ledger, Overview};
+use super::live::{Fetched, Ledger, Named, Overview};
 use super::world::{Actor, Recorded};
 use super::*;
 use crate::catalog::Session;
@@ -24,7 +24,7 @@ fn fetched(mut raw: Value, ledgers: Vec<(&str, Result<Vec<Work>, String>)>) -> F
     let sessions: Vec<Session> = crate::reply::parse(raw["sessions"].take()).unwrap();
     let recorded: Recorded = crate::reply::parse(raw).unwrap();
     let ledgers = ledgers.into_iter().map(|(k, r)| (k.to_string(), (Instant::now(), r.map(|rows| rows.into_iter().map(Arc::new).collect())))).collect();
-    Fetched { recorded, sessions: Arc::new(sessions), ledgers, held: Vec::new(), asked: Vec::new(), actors_at: Instant::now(), usage: None, moved: Vec::new() }
+    Fetched { recorded, sessions: Arc::new(sessions), ledgers, held: Vec::new(), usage: None, moved: Vec::new() }
 }
 
 fn work(id: &str, state: &str, actor: &str) -> Work {
@@ -33,8 +33,12 @@ fn work(id: &str, state: &str, actor: &str) -> Work {
 
 fn ledger(rows: Vec<Work>, labels: Value) -> Result<Ledger, String> {
     let steps = super::phase::Steps::from_reply(&json!({ "phaseLabels": labels }));
+    Ok(Ledger { rows: rows.into_iter().map(Arc::new).collect(), steps })
+}
+
+fn builder() -> Named {
     let actors = HashMap::from([("w1".to_string(), Actor { alias: Some("builder".into()), name: Some("Builder".into()), surface: Some("claude".into()) })]);
-    Ok(Ledger { rows: rows.into_iter().map(Arc::new).collect(), actors, asked: Vec::new(), actors_at: Instant::now(), steps })
+    Named { actors, gone: Default::default(), asked: vec!["w1".into()], at: Instant::now() }
 }
 
 fn last_run() -> (Overview, Value) {
@@ -43,6 +47,7 @@ fn last_run() -> (Overview, Value) {
     ov.refresh(fetched(raw.clone(), Vec::new()));
     ov.take_ledger("p", Instant::now(), ledger(vec![work("W1", "in_review", "w1"), work("W2", "open", "w1")], json!({"build": "Make"})));
     ov.take_ledger("old", Instant::now(), ledger(vec![work("W9", "open", "w1")], Value::Null));
+    ov.take_names(builder());
     (ov, raw)
 }
 
@@ -235,12 +240,18 @@ fn a_state_too_big_to_keep_whole_keeps_what_needs_you_first() {
 }
 
 #[test]
-fn kept_names_dont_outlive_the_kept_state() {
+fn a_kept_name_stays_until_a_lookup_says_the_chat_is_gone() {
     let (ov, raw) = last_run();
     let mut back = kept::decode(&ov.keep(DAEMON, &[]).unwrap().encode(), DAEMON).unwrap();
     assert_eq!(back.world(&[]).names.get("w1").map(String::as_str), Some("@builder"));
     back.refresh(fetched(raw, vec![("p", Ok(vec![work("W1", "in_review", "w1")]))]));
-    assert_ne!(back.world(&[]).names.get("w1").map(String::as_str), Some("@builder"), "a name the live read didn't return isn't shown as live");
+    let w = back.world(&[]);
+    assert_eq!(w.name_of("w1"), "@builder", "the live read says nothing about it");
+    assert_eq!(back.wanted().take(), ["w1"], "showing it checks it");
+    back.take_names(Named { actors: HashMap::new(), gone: Default::default(), asked: vec!["w1".into()], at: Instant::now() });
+    assert_eq!(back.world(&[]).name_of("w1"), "@builder", "a lookup that failed says nothing either");
+    back.take_names(Named { actors: HashMap::new(), gone: ["w1".to_string()].into(), asked: vec!["w1".into()], at: Instant::now() });
+    assert_ne!(back.world(&[]).name_of("w1"), "@builder");
 }
 
 #[test]
@@ -326,9 +337,7 @@ fn a_restart_seen_first_by_the_overview_drops_what_was_read_alone_before_it() {
     back.take_ledger("p", Instant::now(), ledger(vec![work("W1", "open", "w1")], Value::Null));
     back.refresh(fetched(listed("2026-11-30T12:11:00Z", "e2", 2, vec![session("a", "p", "idle", "2026-11-30T12:09:00Z")]), vec![("p", Err("timed out".into()))]));
     assert!(!back.kept());
-    let w = back.world(&[]);
-    assert!(board(&w, "p").is_empty(), "rows read before the restart aren't shown as live");
-    assert_ne!(w.names.get("w1").map(String::as_str), Some("@builder"), "nor names read alone before it");
+    assert!(board(&back.world(&[]), "p").is_empty(), "rows read before the restart aren't shown as live");
 }
 
 #[test]

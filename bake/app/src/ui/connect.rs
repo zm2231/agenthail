@@ -83,6 +83,7 @@ fn attach(s: &mut App, client: Client) {
     let (poke, poked) = to_thread();
     crate::watch_overview(client.clone(), s.outbox.clone(), poked, stream);
     s.overview_poke = Some(poke);
+    s.ov.live.wanted().again();
     s.ledger_screen = Default::default();
     crate::over::inbox::start(&mut s.ov.inbox, &client);
     crate::pairing::connected(s, &client);
@@ -763,7 +764,7 @@ mod tests {
         };
         assert_eq!(back.sessions().iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Fix the login page"]);
         let row: feed::derive::Work = serde_json::from_value(serde_json::json!({"id": "W7", "text": "Ship the notes page", "state": "in_review"})).unwrap();
-        let read = feed::derive::live::Ledger { rows: vec![std::sync::Arc::new(row)], actors: Default::default(), asked: Vec::new(), actors_at: std::time::Instant::now(), steps: Default::default() };
+        let read = feed::derive::live::Ledger { rows: vec![std::sync::Arc::new(row)], steps: Default::default() };
         rt.state.outbox.send(crate::Bg::Ledger("q".into(), std::time::Instant::now(), Ok(read))).unwrap();
         let started = std::time::Instant::now();
         loop {
@@ -817,7 +818,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         let row: feed::derive::Work = serde_json::from_value(serde_json::json!({"id": "W8", "text": "Quit right after", "state": "in_review"})).unwrap();
-        let read = feed::derive::live::Ledger { rows: vec![std::sync::Arc::new(row)], actors: Default::default(), asked: Vec::new(), actors_at: std::time::Instant::now(), steps: Default::default() };
+        let read = feed::derive::live::Ledger { rows: vec![std::sync::Arc::new(row)], steps: Default::default() };
         rt.state.outbox.send(crate::Bg::Ledger("q".into(), std::time::Instant::now(), Ok(read))).unwrap();
         rt.frame(1.0 / 60.0);
         crate::kept::save_now(&rt.state);

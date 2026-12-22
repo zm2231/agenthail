@@ -207,7 +207,7 @@ fn approving_on_the_work_page_shows_it_approved_at_once() {
     assert!(!texts.iter().any(|t| t == "Your move" || t == feed::review::UNLISTED), "{texts:?}");
     assert_eq!(verdicts.lock().unwrap().as_slice(), [("W1".to_string(), "approve".to_string())]);
 
-    send(&rt, Bg::Ledger("p1".into(), stale, Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(in_review("W1")).unwrap())], actors: Default::default(), asked: Vec::new(), actors_at: stale, steps: Default::default() })));
+    send(&rt, Bg::Ledger("p1".into(), stale, Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(in_review("W1")).unwrap())], steps: Default::default() })));
     rt.frame(DT);
     rt.frame(DT);
     assert_eq!(rt.state.ov.d.work[&w1].state, "done", "a ledger read that started before the approval doesn't bring the review back");
@@ -265,7 +265,7 @@ fn a_confirmed_review_whose_item_cant_be_read_back_says_what_was_sent() {
     let mut done: serde_json::Value = in_review("W1");
     done["state"] = json!("done");
     done["phase"] = json!("ship");
-    send(&rt, Bg::Ledger("p1".into(), now, Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(done).unwrap()), Arc::new(serde_json::from_value(in_review("W2")).unwrap())], actors: Default::default(), asked: Vec::new(), actors_at: now, steps: Default::default() })));
+    send(&rt, Bg::Ledger("p1".into(), now, Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(done).unwrap()), Arc::new(serde_json::from_value(in_review("W2")).unwrap())], steps: Default::default() })));
     rt.frame(DT);
     rt.frame(DT);
     let texts = shown_texts(&rt);
@@ -273,7 +273,7 @@ fn a_confirmed_review_whose_item_cant_be_read_back_says_what_was_sent() {
     assert!(texts.iter().any(|t| t == "Done. Nothing waits on you."), "{texts:?}");
     assert!(rt.state.ov.inbox.reviewed.is_empty(), "nothing is kept once it shows");
 
-    send(&rt, Bg::Ledger("p1".into(), std::time::Instant::now(), Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(in_review("W1")).unwrap())], actors: Default::default(), asked: Vec::new(), actors_at: now, steps: Default::default() })));
+    send(&rt, Bg::Ledger("p1".into(), std::time::Instant::now(), Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(in_review("W1")).unwrap())], steps: Default::default() })));
     rt.frame(DT);
     rt.frame(DT);
     rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::Home));
@@ -298,7 +298,7 @@ fn a_later_submit_brings_the_review_back_to_needs_you() {
     let now = std::time::Instant::now();
     let mut again = in_review("W1");
     again["timeline"] = json!([{"at": "2026-11-27T08:50:00Z", "actor": "a", "kind": "state", "state": "in_review"}, {"at": "2026-11-27T08:55:00Z", "actor": "a", "kind": "state", "state": "in_review"}]);
-    send(&rt, Bg::Ledger("p1".into(), now, Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(again).unwrap())], actors: Default::default(), asked: Vec::new(), actors_at: now, steps: Default::default() })));
+    send(&rt, Bg::Ledger("p1".into(), now, Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(again).unwrap())], steps: Default::default() })));
     rt.frame(DT);
     rt.frame(DT);
     assert!(rt.state.ov.inbox.reviewed.is_empty());
@@ -357,7 +357,7 @@ fn a_verdict_does_not_come_back_after_the_item_passes_through_check_again() {
         w["phase"] = json!(phase);
         w["timeline"] = json!([{"at": "2026-11-27T08:50:00Z", "actor": "a", "kind": "state", "state": "in_review"}, {"at": "2026-11-27T08:52:00Z", "actor": "agenthail-person", "kind": "state", "state": state}]);
         let at = std::time::Instant::now();
-        Bg::Ledger("p1".into(), at, Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(w).unwrap())], actors: Default::default(), asked: Vec::new(), actors_at: at, steps: Default::default() }))
+        Bg::Ledger("p1".into(), at, Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(w).unwrap())], steps: Default::default() }))
     };
     send(&rt, rows("in_progress", "check"));
     rt.frame(DT);
@@ -413,7 +413,7 @@ fn a_confirmation_that_lands_after_a_new_submit_does_not_hide_the_new_review() {
     rt.update(|s, _| crate::over::inbox::review(s, &d, feed::review::Verdict::Reject, "Please change the wording"));
     let now = std::time::Instant::now();
     rt.update(|s, _| {
-        s.ov.live.take_ledger("p1", now, Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(again.clone()).unwrap())], actors: Default::default(), asked: Vec::new(), actors_at: now, steps: Default::default() }));
+        s.ov.live.take_ledger("p1", now, Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(again.clone()).unwrap())], steps: Default::default() }));
     });
     sent(&mut rt);
     verdicts.lock().unwrap().clear();
@@ -646,7 +646,7 @@ fn a_note_for_a_submit_that_changed_underneath_stays_unsent_with_your_words() {
     let mut again = in_review("W1");
     again["timeline"] = json!([{"at": "2026-11-27T08:50:00Z", "actor": "a", "kind": "state", "state": "in_review"}, {"at": "2026-11-27T08:55:00Z", "actor": "a", "kind": "state", "state": "in_review"}]);
     rt.update(|s, _| {
-        s.ov.live.take_ledger("p1", now, Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(again).unwrap())], actors: Default::default(), asked: Vec::new(), actors_at: now, steps: Default::default() }));
+        s.ov.live.take_ledger("p1", now, Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(again).unwrap())], steps: Default::default() }));
     });
     rt.frame(DT);
     rt.frame(DT);
@@ -882,7 +882,7 @@ fn approving_a_feature_still_moves_on_to_a_covered_item_submitted_again_since() 
     rt.update(|s, _| crate::over::inbox::review(s, &d, feed::review::Verdict::Approve, ""));
     let now = std::time::Instant::now();
     rt.update(|s, _| {
-        s.ov.live.take_ledger("p1", now, Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(in_review("W1")).unwrap()), Arc::new(serde_json::from_value(again.clone()).unwrap())], actors: Default::default(), asked: Vec::new(), actors_at: now, steps: Default::default() }));
+        s.ov.live.take_ledger("p1", now, Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(in_review("W1")).unwrap()), Arc::new(serde_json::from_value(again.clone()).unwrap())], steps: Default::default() }));
     });
     rt.frame(DT);
     sent(&mut rt);

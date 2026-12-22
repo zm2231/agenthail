@@ -89,6 +89,7 @@ pub type Digests = Rc<Vec<(Project, std::sync::Arc<Vec<Line>>)>>;
 
 impl Over {
     pub fn new(mut live: Overview, persist: bool) -> Over {
+        feed::derive::wanted::Wanted::on_new(agenthail_ui::wake::poke);
         let d = live.world(&[]);
         let needs = d.needs();
         Over {

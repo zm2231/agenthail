@@ -68,6 +68,7 @@ pub enum Bg {
     Removed(Vec<feed::watch::Removal>),
     Item(WorkKey, u64, Option<WorkItem>),
     Overview(Box<Fetched>),
+    Names(feed::derive::live::Named),
     Ledger(String, std::time::Instant, Result<Ledger, String>),
     Tail(String, String, Result<Tail, String>, Option<tails::Resume>),
     OverviewError(String, bool),
@@ -232,6 +233,7 @@ pub enum Ask {
     Ledger(String, std::time::Instant),
     Read(String),
     Shown(ledger_pace::OnScreen),
+    Names(Vec<String>),
 }
 
 fn watch_overview(client: Client, tx: feed::wake::Sender<Bg>, poke: Receiver<Ask>, stream: feed::watch::Stream) {
@@ -298,6 +300,7 @@ fn watch_overview(client: Client, tx: feed::wake::Sender<Bg>, poke: Receiver<Ask
                     feed::derive::live::Change::Nothing => {}
                 },
                 Ask::Read(id) => reads.push(id),
+                Ask::Names(ids) => known.need(ids),
                 Ask::Shown(screen) => reads.extend(pace.show(screen)),
                 Ask::Open(id) => {
                     if known.open(&id) {
@@ -318,7 +321,7 @@ fn watch_overview(client: Client, tx: feed::wake::Sender<Bg>, poke: Receiver<Ask
             while let Ok(ask) = poke.try_recv() {
                 take(ask);
             }
-            due |= last.is_none_or(|at| at.elapsed() >= feed::watch::OVERVIEW_EVERY) || known.actors_due(std::time::Instant::now()) || known.strangers_due(std::time::Instant::now()) || known.overview_overdue(std::time::Instant::now());
+            due |= last.is_none_or(|at| at.elapsed() >= feed::watch::OVERVIEW_EVERY) || known.strangers_due(std::time::Instant::now()) || known.overview_overdue(std::time::Instant::now());
             reads.extend(known.retries_due(std::time::Instant::now()));
             reads.extend(pace.due(std::time::Instant::now()));
             reads.extend(known.orphans());
@@ -333,6 +336,14 @@ fn watch_overview(client: Client, tx: feed::wake::Sender<Bg>, poke: Receiver<Ask
                 known.read(&id, started, &result);
                 pace.read(&id, started);
                 if tx.send(Bg::Ledger(id, started, result)).is_err() {
+                    return;
+                }
+            }
+            let unnamed = known.unnamed(std::time::Instant::now());
+            if !unnamed.is_empty() {
+                let named = feed::derive::live::names(&client, unnamed);
+                known.named(&named);
+                if tx.send(Bg::Names(named)).is_err() {
                     return;
                 }
             }
@@ -1586,6 +1597,12 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     changed |= place_overview_timeout(s);
     if s.ov.live.stale() || (s.panes_moved && wake::due_clock(s.built_at + PANE_REBUILD_SECS, s.clock)) {
         changed |= rebuild(s);
+    }
+    if s.overview_poke.is_some() {
+        let names = s.ov.live.wanted().take();
+        if !names.is_empty() {
+            ask_overview(s, Ask::Names(names));
+        }
     }
     if arrived {
         over::nav::refresh(s);

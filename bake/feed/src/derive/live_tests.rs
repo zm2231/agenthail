@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use serde_json::{Value, json};
 
-use super::live::{Change, Fetched, Ledger, Overview, RETRY, STRANGERS_HELD, STRANGER_AGAIN};
+use super::live::{Change, Fetched, Ledger, Named, Overview, RETRY, STRANGERS_HELD, STRANGER_AGAIN};
 use super::world::Actor;
 use super::*;
 use crate::catalog::Session;
@@ -24,14 +24,13 @@ fn recorded(at: &str, sessions: Vec<Session>) -> Recorded {
 }
 
 fn fetched(at: &str, sessions: Vec<Session>, ledgers: Vec<(&str, Result<Vec<Work>, String>)>) -> Fetched {
-    Fetched { recorded: recorded(at, Vec::new()), sessions: Arc::new(sessions), ledgers: ledgers.into_iter().map(|(k, r)| (k.to_string(), (Instant::now(), r.map(|rows| rows.into_iter().map(Arc::new).collect())))).collect(), held: Vec::new(), asked: Vec::new(), actors_at: Instant::now(), usage: None, moved: Vec::new() }
+    Fetched { recorded: recorded(at, Vec::new()), sessions: Arc::new(sessions), ledgers: ledgers.into_iter().map(|(k, r)| (k.to_string(), (Instant::now(), r.map(|rows| rows.into_iter().map(Arc::new).collect())))).collect(), held: Vec::new(), usage: None, moved: Vec::new() }
 }
 
 fn stamped(mut f: Fetched, at: Instant) -> Fetched {
     for (read, _) in f.ledgers.values_mut() {
         *read = at;
     }
-    f.actors_at = at;
     f
 }
 
@@ -142,7 +141,7 @@ fn a_listed_project_without_recent_sessions_gets_its_board_when_opened() {
     assert!(ov.wants("old"));
     assert!(!ov.wants("old"), "one fetch at a time");
     assert_eq!(ov.world(&[]).rows.get("old"), Some(&Rows::Loading));
-    ov.take_ledger("old", Instant::now(), Ok(Ledger { rows: vec![work("w9", "open").into()], actors: HashMap::new(), asked: Vec::new(), actors_at: Instant::now(), steps: Default::default() }));
+    ov.take_ledger("old", Instant::now(), Ok(Ledger { rows: vec![work("w9", "open").into()], steps: Default::default() }));
     let w = ov.world(&[]);
     assert_eq!(board_ids(&w, "old"), ["w9"]);
     assert_eq!(w.rows.get("old"), None);
@@ -174,37 +173,81 @@ fn a_ledger_fetch_that_started_earlier_never_overwrites_a_later_one() {
     let sessions = || vec![session("a", "p", "2026-11-24T11:59:00Z", "idle")];
     let (earlier, later) = (Instant::now(), Instant::now() + std::time::Duration::from_millis(1));
     let mut ov = Overview::default();
-    ov.take_ledger("p", later, Ok(Ledger { rows: vec![work("new", "open").into()], actors: HashMap::new(), asked: Vec::new(), actors_at: later, steps: Default::default() }));
+    ov.take_ledger("p", later, Ok(Ledger { rows: vec![work("new", "open").into()], steps: Default::default() }));
     ov.refresh(stamped(fetched("2026-11-24T12:00:00Z", sessions(), vec![("p", Ok(vec![work("old", "open")]))]), earlier));
     assert_eq!(board_ids(&ov.world(&[]), "p"), ["new"], "a refresh that started first and landed last");
     ov.take_ledger("p", earlier, Err("timed out".into()));
     assert_eq!(ov.world(&[]).rows.get("p"), None, "nor does its failure mark the newer rows stale");
     let latest = later + std::time::Duration::from_millis(1);
     ov.refresh(stamped(fetched("2026-11-24T12:00:20Z", sessions(), vec![("p", Ok(vec![work("newest", "open")]))]), latest));
-    ov.take_ledger("p", later, Ok(Ledger { rows: vec![work("new", "open").into()], actors: HashMap::new(), asked: Vec::new(), actors_at: later, steps: Default::default() }));
+    ov.take_ledger("p", later, Ok(Ledger { rows: vec![work("new", "open").into()], steps: Default::default() }));
     assert_eq!(board_ids(&ov.world(&[]), "p"), ["newest"], "an on-demand fetch that started first and landed last");
 }
 
-fn actor(alias: &str) -> HashMap<String, Actor> {
-    [("helper-1".to_string(), Actor { alias: Some(alias.into()), name: None, surface: None })].into()
+fn called(alias: &str) -> Actor {
+    Actor { alias: Some(alias.into()), name: None, surface: None }
+}
+
+fn named(at: Instant, found: &[(&str, &str)], gone: &[&str]) -> Named {
+    let actors: HashMap<String, Actor> = found.iter().map(|(id, alias)| (id.to_string(), called(alias))).collect();
+    let asked = found.iter().map(|(id, _)| id).chain(gone).map(|id| id.to_string()).collect();
+    Named { actors, gone: gone.iter().map(|id| id.to_string()).collect(), asked, at }
 }
 
 #[test]
-fn actors_from_a_fetch_that_started_earlier_never_replace_later_ones() {
-    let sessions = || vec![session("a", "p", "2026-11-24T11:59:00Z", "idle")];
+fn a_name_looked_up_earlier_never_replaces_a_later_one() {
     let (earlier, later) = (Instant::now(), Instant::now() + std::time::Duration::from_millis(1));
     let mut ov = Overview::default();
-    ov.take_ledger("p", later, Ok(Ledger { rows: vec![], actors: actor("fresh"), asked: Vec::new(), actors_at: later, steps: Default::default() }));
-    let mut stale = fetched("2026-11-24T12:00:00Z", sessions(), vec![]);
-    stale.recorded.actors = actor("stale");
-    ov.refresh(stamped(stale, earlier));
-    assert!(ov.world(&[]).name_of("helper-1").contains("fresh"), "a refresh that started first and landed last");
-    let latest = later + std::time::Duration::from_millis(1);
-    let mut newest = fetched("2026-11-24T12:00:20Z", sessions(), vec![]);
-    newest.recorded.actors = actor("newest");
-    ov.refresh(stamped(newest, latest));
-    ov.take_ledger("p", later, Ok(Ledger { rows: vec![], actors: actor("fresh"), asked: Vec::new(), actors_at: later, steps: Default::default() }));
-    assert!(ov.world(&[]).name_of("helper-1").contains("newest"), "an on-demand fetch that started first and landed last");
+    ov.refresh(fetched("2026-11-24T12:00:00Z", vec![session("a", "p", "2026-11-24T11:59:00Z", "idle")], vec![]));
+    assert!(ov.take_names(named(later, &[("helper-1", "fresh")], &[])));
+    assert!(!ov.take_names(named(earlier, &[("helper-1", "stale")], &[])));
+    assert!(!ov.take_names(named(earlier, &[], &["helper-1"])));
+    ov.refresh(fetched("2026-11-24T12:00:20Z", vec![session("a", "p", "2026-11-24T11:59:00Z", "idle")], vec![]));
+    assert_eq!(ov.world(&[]).name_of("helper-1"), "@fresh", "and an overview keeps it");
+    assert!(ov.take_names(named(later + std::time::Duration::from_millis(1), &[], &["helper-1"])));
+    assert_ne!(ov.world(&[]).name_of("helper-1"), "@fresh", "a chat that is gone loses its name");
+}
+
+#[test]
+fn a_name_is_asked_for_once_it_is_shown_and_only_once() {
+    let mut ov = Overview::default();
+    let mut row = work("w1", "open");
+    row.assignee = Some("helper-1".into());
+    ov.refresh(fetched("2026-11-24T12:00:00Z", vec![session("a", "p", "2026-11-24T11:59:00Z", "idle")], vec![("p", Ok(vec![row]))]));
+    let w = ov.world(&[]);
+    assert!(ov.wanted().take().is_empty(), "nothing on screen names it yet");
+    for shown in ["helper-1", "helper-1", "a", crate::ledger::PERSON, "agenthail-cli", "", "Two Words"] {
+        w.name_of(shown);
+    }
+    assert_eq!(ov.wanted().take(), ["helper-1"], "a listed chat and the person need no lookup");
+    ov.world(&[]).name_of("helper-1");
+    assert!(ov.wanted().take().is_empty());
+    ov.wanted().again();
+    assert_eq!(ov.wanted().take(), ["helper-1"], "a new connection asks again");
+}
+
+#[test]
+fn a_decision_that_names_its_chat_needs_no_lookup() {
+    let decision = |v: Value| serde_json::from_value::<crate::decisions::Decision>(v).unwrap();
+    let mut ov = Overview::default();
+    ov.refresh(fetched("2026-11-24T12:00:00Z", vec![session("a", "p", "2026-11-24T11:59:00Z", "idle")], vec![]));
+    let w = ov.world(&[]);
+    assert_eq!(w.decision_who(&decision(json!({"sessionId": "helper-1", "sessionAlias": "scout"}))).as_deref(), Some("@scout"));
+    assert_eq!(w.decision_who(&decision(json!({"sessionId": "a"}))).as_deref(), Some("a"));
+    assert!(ov.wanted().take().is_empty());
+    assert_eq!(w.decision_who(&decision(json!({"sessionId": "helper-2"}))), None);
+    assert_eq!(ov.wanted().take(), ["helper-2"]);
+    ov.take_names(named(Instant::now(), &[("helper-2", "builder")], &[]));
+    assert_eq!(ov.world(&[]).decision_who(&decision(json!({"sessionId": "helper-2"}))).as_deref(), Some("@builder"));
+}
+
+#[test]
+fn a_listed_chat_keeps_its_own_title_over_a_looked_up_name() {
+    let mut ov = Overview::default();
+    ov.take_names(named(Instant::now(), &[("a", "older")], &[]));
+    ov.refresh(fetched("2026-11-24T12:00:00Z", vec![session("a", "p", "2026-11-24T11:59:00Z", "idle")], vec![]));
+    let w = ov.world(&[]);
+    assert_eq!((w.name_of("a").as_str(), w.title(&w.sessions[0]).as_str()), ("a", "a"));
 }
 
 #[test]
@@ -219,7 +262,7 @@ fn a_burst_of_arrivals_leaves_one_rebuild_pending() {
     for id in ["t1", "t2", "t3"] {
         ov.take_tail(id, "2026-11-24T11:59:00Z".into(), Err("timed out".into()), None);
     }
-    ov.take_ledger("p", Instant::now(), Ok(Ledger { rows: vec![work("w1", "open").into()], actors: HashMap::new(), asked: Vec::new(), actors_at: Instant::now(), steps: Default::default() }));
+    ov.take_ledger("p", Instant::now(), Ok(Ledger { rows: vec![work("w1", "open").into()], steps: Default::default() }));
     ov.refresh(fetched("2026-11-24T12:00:20Z", sessions(), vec![]));
     assert!(ov.stale());
     ov.world(&[]);
@@ -400,15 +443,13 @@ fn sessions_are_ordered_by_catalog_position_not_by_whose_clock_is_later() {
 fn an_overview_skips_ledgers_read_after_their_stream_settled_and_retries_failures_later() {
     let mut known = super::live::Known::default();
     let settled = Some(Instant::now() - std::time::Duration::from_secs(1));
-    let mut f = Fetched { asked: vec!["found".into(), "gone".into()], ..fetched("2026-11-24T12:00:00Z", Vec::new(), vec![("p", Ok(Vec::new())), ("h2::p", Err("status code 404".into()))]) };
-    f.recorded.actors.insert("found".into(), Actor::default());
+    let f = fetched("2026-11-24T12:00:00Z", Vec::new(), vec![("p", Ok(Vec::new())), ("h2::p", Err("status code 404".into()))]);
     assert!(!known.learn(&f));
     assert!(known.skips_ledger("p", settled), "a read ledger waits for the stream to say it changed");
     assert!(!known.skips_ledger("p", None), "without the stream every overview reads it");
     assert!(!known.skips_ledger("p", Some(Instant::now())), "a stream that settled after the read, after a reconnect say, can't vouch for it");
     assert!(known.skips_ledger("h2::p", settled) && known.skips_ledger("h2::p", None), "a failed read waits a minute");
     assert!(!known.skips_ledger("q", settled));
-    assert!(known.skips_actor("found") && known.skips_actor("gone") && !known.skips_actor("new"));
 }
 
 fn keyed(started: Instant) -> Fetched {
@@ -423,7 +464,7 @@ fn a_ledger_that_changes_during_an_overview_read_is_read_again() {
     let f = keyed(Instant::now() - std::time::Duration::from_millis(10));
     assert_eq!(known.changed("shared:x", Instant::now()), Change::Nothing, "nothing is known yet; the read in flight checks for itself");
     assert!(known.learn(&f), "the read began before the change, so it goes again");
-    assert!(!known.skips_ledger("p", Some(f.actors_at)));
+    assert!(!known.skips_ledger("p", Some(f.ledgers["p"].0)));
     assert_eq!(known.changed("shared:x", Instant::now()), Change::Overview, "a wanted ledger that isn't held needs the overview");
 }
 
@@ -449,9 +490,9 @@ fn a_change_heard_after_the_read_landed_reads_that_ledger_alone() {
     assert_eq!(known.changed("project:elsewhere", Instant::now()), Change::Overview, "a ledger no listed project names asks for the overview, which shows a moved or new project");
     assert_eq!(known.changed("project:elsewhere", Instant::now()), Change::Nothing, "and no more than once a minute");
     let at = Instant::now();
-    let read = Ok(Ledger { rows: vec![work("p-W1", "open").into()], actors: HashMap::new(), asked: vec!["missing".into()], actors_at: at, steps: Default::default() });
+    let read = Ok(Ledger { rows: vec![work("p-W1", "open").into()], steps: Default::default() });
     known.read("p", at, &read);
-    assert!(known.skips_ledger("p", Some(at)) && known.skips_actor("missing"), "a single read also records its failed lookups");
+    assert!(known.skips_ledger("p", Some(at)));
 }
 
 #[test]
@@ -461,7 +502,7 @@ fn a_project_opened_outside_the_overview_hears_its_ledger_change_by_key() {
     f.recorded.projects[1].ledger_key = "project:old".into();
     known.learn(&f);
     let opened = Instant::now() - std::time::Duration::from_millis(10);
-    known.read("old", opened, &Ok(Ledger { rows: Vec::new(), actors: HashMap::new(), asked: Vec::new(), actors_at: opened, steps: Default::default() }));
+    known.read("old", opened, &Ok(Ledger { rows: Vec::new(), steps: Default::default() }));
     assert_eq!(known.changed("project:old", Instant::now()), Change::Read("old".into()));
 }
 
@@ -476,25 +517,24 @@ fn a_failed_read_of_an_opened_project_is_tried_again_on_its_own_timer() {
     assert!(known.retries_due(at).is_empty());
     assert_eq!(known.retries_due(due), ["old".to_string()]);
     assert_eq!(known.changed("old", Instant::now()), Change::Nothing, "a change to a failed one waits for its retry");
-    known.read("old", Instant::now(), &Ok(Ledger { rows: Vec::new(), actors: HashMap::new(), asked: Vec::new(), actors_at: Instant::now(), steps: Default::default() }));
+    known.read("old", Instant::now(), &Ok(Ledger { rows: Vec::new(), steps: Default::default() }));
     assert_eq!(known.next_retry(), None);
 }
 
 #[test]
-fn failed_lookups_come_due_when_the_next_overview_starts() {
+fn a_failed_ledger_read_comes_due_from_when_it_started() {
     let mut known = super::live::Known::default();
     let started = Instant::now() - std::time::Duration::from_secs(61);
-    let f = stamped(Fetched { asked: vec!["gone".into()], ..fetched("2026-11-24T12:00:00Z", Vec::new(), vec![("h2::p", Err("status code 404".into()))]) }, started);
-    known.learn(&f);
-    assert!(!known.skips_actor("gone") && !known.skips_ledger("h2::p", None), "retries count from when the read started");
+    known.learn(&stamped(fetched("2026-11-24T12:00:00Z", Vec::new(), vec![("h2::p", Err("status code 404".into()))]), started));
+    assert!(!known.skips_ledger("h2::p", None));
 }
 
 #[test]
 fn a_reopened_ledger_stream_reads_opened_projects_again() {
     let mut known = super::live::Known::default();
     known.learn(&fetched("2026-11-24T12:00:00Z", Vec::new(), vec![("p", Ok(Vec::new()))]));
-    known.read("old", Instant::now(), &Ok(Ledger { rows: Vec::new(), actors: HashMap::new(), asked: Vec::new(), actors_at: Instant::now(), steps: Default::default() }));
-    known.read("p", Instant::now(), &Ok(Ledger { rows: Vec::new(), actors: HashMap::new(), asked: Vec::new(), actors_at: Instant::now(), steps: Default::default() }));
+    known.read("old", Instant::now(), &Ok(Ledger { rows: Vec::new(), steps: Default::default() }));
+    known.read("p", Instant::now(), &Ok(Ledger { rows: Vec::new(), steps: Default::default() }));
     assert_eq!(known.opened(), ["old".to_string()], "projects the overview reads anyway aren't read twice");
 }
 
@@ -516,37 +556,36 @@ fn a_reset_keeps_every_opened_project_but_forgets_what_was_read() {
     let mut known = super::live::Known::default();
     known.learn(&fetched("2026-11-24T12:00:00Z", Vec::new(), vec![("p", Ok(Vec::new()))]));
     known.open("p");
-    known.read("old", Instant::now(), &Ok(Ledger { rows: Vec::new(), actors: HashMap::new(), asked: vec!["gone".into()], actors_at: Instant::now(), steps: Default::default() }));
+    known.read("old", Instant::now(), &Ok(Ledger { rows: Vec::new(), steps: Default::default() }));
     assert_eq!(known.opened(), ["old".to_string()], "only projects outside the overview are read again");
     let mut fresh = known.carry();
     assert_eq!(fresh.opened(), ["old".to_string()], "the overview still reads the other");
     assert_eq!(fresh.changed("old", Instant::now()), Change::Read("old".into()), "both stay followed");
-    assert!(!fresh.skips_ledger("p", Some(Instant::now() - std::time::Duration::from_secs(5))) && !fresh.skips_actor("gone"));
+    assert!(!fresh.skips_ledger("p", Some(Instant::now() - std::time::Duration::from_secs(5))));
     assert!(fresh.open("p"), "nothing is held any more");
 }
 
 #[test]
-fn a_failed_lookup_sets_the_overview_retry_timer() {
+fn a_name_that_wasnt_found_is_looked_up_again_later_and_one_that_was_is_not() {
     let mut known = super::live::Known::default();
     let at = Instant::now();
-    known.read("old", at, &Ok(Ledger { rows: Vec::new(), actors: HashMap::new(), asked: vec!["gone".into()], actors_at: at, steps: Default::default() }));
-    assert_eq!(known.next_retry(), Some(at + super::live::RETRY));
-    assert!(!known.actors_due(at) && known.actors_due(at + super::live::RETRY));
-}
-
-#[test]
-fn a_due_lookup_retires_once_an_overview_no_longer_asks_for_it_and_a_failed_overview_waits() {
-    let mut known = super::live::Known::default();
-    let long_ago = Instant::now() - std::time::Duration::from_secs(120);
-    known.read("old", long_ago, &Ok(Ledger { rows: Vec::new(), actors: HashMap::new(), asked: vec!["listed-now".into()], actors_at: long_ago, steps: Default::default() }));
-    known.unread(Instant::now());
-    assert!(!known.actors_due(Instant::now()), "a failed overview read puts due retries off a minute");
-    assert!(known.skips_actor("listed-now"));
-    let mut known = super::live::Known::default();
-    known.read("old", long_ago, &Ok(Ledger { rows: Vec::new(), actors: HashMap::new(), asked: vec!["listed-now".into()], actors_at: long_ago, steps: Default::default() }));
-    assert!(known.actors_due(Instant::now()));
-    known.learn(&fetched("2026-11-24T12:00:00Z", Vec::new(), Vec::new()));
-    assert!(!known.actors_due(Instant::now()) && known.next_retry().is_none(), "an overview that no longer asks retires it");
+    known.need(vec!["found".into(), "gone".into(), "failed".into(), "listed".into()]);
+    assert!(known.unnamed(at).is_empty(), "until the chats are listed there's no telling which need it");
+    known.learn(&fetched("2026-11-24T12:00:00Z", vec![session("listed", "p", "2026-11-24T11:59:00Z", "idle")], Vec::new()));
+    assert_eq!(known.unnamed(at), ["failed", "found", "gone"]);
+    let mut answer = named(at, &[("found", "builder")], &["gone"]);
+    answer.asked.push("failed".into());
+    known.named(&answer);
+    assert!(known.unnamed(at).is_empty());
+    assert_eq!(known.next_retry(), Some(at + RETRY));
+    assert_eq!(known.unnamed(at + RETRY), ["failed"]);
+    assert_eq!(known.unnamed(at + super::live::GONE_AGAIN), ["failed", "gone"]);
+    let sessions = ["failed", "gone", "listed"].map(|id| session(id, "p", "2026-11-24T11:59:00Z", "idle")).to_vec();
+    known.learn(&fetched("2026-11-24T12:01:00Z", sessions, Vec::new()));
+    assert_eq!(known.next_retry(), None, "chats that are listed now wait for nothing");
+    let mut fresh = known.carry();
+    fresh.learn(&fetched("2026-11-24T12:02:00Z", Vec::new(), Vec::new()));
+    assert_eq!(fresh.unnamed(at).len(), 4, "a reset looks every shown name up again");
 }
 
 #[test]
@@ -559,7 +598,7 @@ fn an_opened_project_that_drops_out_of_the_overview_after_a_reset_is_read_on_its
     known.learn(&fetched("2026-11-24T12:01:00Z", Vec::new(), Vec::new()));
     assert_eq!(known.orphans(), ["p".to_string()], "the overview no longer reads it, so it is read alone");
     assert_eq!(known.changed("p", Instant::now()), Change::Read("p".into()));
-    known.read("p", Instant::now(), &Ok(Ledger { rows: Vec::new(), actors: HashMap::new(), asked: Vec::new(), actors_at: Instant::now(), steps: Default::default() }));
+    known.read("p", Instant::now(), &Ok(Ledger { rows: Vec::new(), steps: Default::default() }));
     assert!(known.orphans().is_empty());
 }
 
@@ -920,14 +959,14 @@ fn the_watcher_keeps_rows_only_for_projects_it_still_reads() {
     };
     known.learn(&read(&[], vec![("p", Ok(vec![work("p-W1", "open")])), ("old", Ok(vec![work("old-W1", "open")]))]));
     assert_eq!(known.rows_held().into_iter().collect::<Vec<_>>(), ["old", "p"]);
-    known.read("opened", Instant::now(), &Ok(Ledger { rows: vec![work("o-W1", "open").into()], actors: HashMap::new(), asked: Vec::new(), actors_at: Instant::now(), steps: Default::default() }));
+    known.read("opened", Instant::now(), &Ok(Ledger { rows: vec![work("o-W1", "open").into()], steps: Default::default() }));
     known.learn(&read(&["p"], vec![]));
     assert_eq!(known.rows_held().into_iter().collect::<Vec<_>>(), ["opened", "p"], "a project no longer read lets its rows go; held and opened ones keep theirs");
     let mut archived = read(&["p"], vec![]);
     archived.recorded.projects.iter_mut().filter(|p| p.id == "opened").for_each(|p| p.archived = true);
     known.learn(&archived);
     assert_eq!(known.rows_held().into_iter().collect::<Vec<_>>(), ["p"], "an opened project archived since lets its rows go");
-    known.read("opened", Instant::now(), &Ok(Ledger { rows: vec![work("o-W1", "open").into()], actors: HashMap::new(), asked: Vec::new(), actors_at: Instant::now(), steps: Default::default() }));
+    known.read("opened", Instant::now(), &Ok(Ledger { rows: vec![work("o-W1", "open").into()], steps: Default::default() }));
     let mut removed = read(&["p"], vec![]);
     removed.recorded.projects.retain(|p| p.id != "opened");
     known.learn(&removed);
@@ -943,7 +982,7 @@ fn a_read_that_finds_nothing_new_within_the_minute_asks_for_no_rebuild() {
     ov.world(&[]);
     ov.refresh(fetched("2026-11-24T12:00:10Z", sessions(), rows()));
     assert!(!ov.stale(), "the same overview read again within the minute");
-    let ledger = |state: &str| Ledger { rows: vec![work("w1", state).into()], actors: HashMap::new(), asked: Vec::new(), actors_at: Instant::now(), steps: Default::default() };
+    let ledger = |state: &str| Ledger { rows: vec![work("w1", state).into()], steps: Default::default() };
     ov.take_ledger("p", Instant::now(), Ok(ledger("open")));
     assert!(!ov.stale(), "the same ledger read again");
 
@@ -953,7 +992,6 @@ fn a_read_that_finds_nothing_new_within_the_minute_asks_for_no_rebuild() {
         ("a work item's state", Box::new(|f| f.ledgers.insert("p".into(), (Instant::now(), Ok(vec![Arc::new(work("w1", "done"))]))).map(drop).unwrap_or(()))),
         ("a failed ledger read", Box::new(|f| f.ledgers.insert("p".into(), (Instant::now(), Err("down".into()))).map(drop).unwrap_or(()))),
         ("a project's name", Box::new(|f| f.recorded.projects[0].display_name = "Renamed".into())),
-        ("an actor", Box::new(|f| f.recorded.actors = HashMap::from([("x".to_string(), Actor { alias: Some("helper".into()), name: None, surface: None })]))),
         ("usage", Box::new(|f| f.recorded.usage = vec![serde_json::from_value(json!({"provider": "claude", "label": "5h", "percent": 40.0})).unwrap()])),
         ("a host", Box::new(|f| f.recorded.hosts = vec![serde_json::from_value(json!({"id": "h", "name": "mini", "state": "up"})).unwrap()])),
         ("a moved project", Box::new(|f| {
@@ -982,7 +1020,7 @@ fn a_read_that_finds_nothing_new_within_the_minute_asks_for_no_rebuild() {
     ov.world(&[]);
     assert!(ov.wants("old"));
     ov.world(&[]);
-    ov.take_ledger("old", Instant::now(), Ok(Ledger { rows: vec![], actors: HashMap::new(), asked: Vec::new(), actors_at: Instant::now(), steps: Default::default() }));
+    ov.take_ledger("old", Instant::now(), Ok(Ledger { rows: vec![], steps: Default::default() }));
     assert!(ov.stale(), "a project that was loading shows its rows");
 }
 
@@ -1033,7 +1071,7 @@ fn ledger_rows_with_a_null_timeline_read_as_empty() {
 
 #[test]
 fn an_item_read_back_after_a_review_shows_until_a_ledger_read_started_after_it_lands() {
-    let ledger = |rows: Vec<Work>, at: Instant| Ok(Ledger { rows: rows.into_iter().map(Arc::new).collect(), actors: HashMap::new(), asked: Vec::new(), actors_at: at, steps: Default::default() });
+    let ledger = |rows: Vec<Work>, at: Instant| Ok(Ledger { rows: rows.into_iter().map(Arc::new).collect(), steps: Default::default() });
     let state = |ov: &mut Overview| ov.world(&[]).work.get(&WorkKey::new("p", "W1")).map(|w| w.state.clone());
     let k = WorkKey::new("p", "W1");
     let t0 = Instant::now();
@@ -1059,7 +1097,7 @@ fn an_item_read_back_after_a_review_shows_until_a_ledger_read_started_after_it_l
 
 #[test]
 fn a_failed_ledger_read_or_an_older_item_read_does_not_undo_a_read_back() {
-    let ledger = |rows: Vec<Work>, at: Instant| Ok(Ledger { rows: rows.into_iter().map(Arc::new).collect(), actors: HashMap::new(), asked: Vec::new(), actors_at: at, steps: Default::default() });
+    let ledger = |rows: Vec<Work>, at: Instant| Ok(Ledger { rows: rows.into_iter().map(Arc::new).collect(), steps: Default::default() });
     let k = WorkKey::new("p", "W1");
     let state = |ov: &mut Overview| ov.world(&[]).work.get(&WorkKey::new("p", "W1")).map(|w| w.state.clone());
     let t0 = Instant::now();
@@ -1079,7 +1117,7 @@ fn a_failed_ledger_read_or_an_older_item_read_does_not_undo_a_read_back() {
 
 #[test]
 fn an_older_ledger_read_that_leaves_out_a_read_back_item_keeps_it() {
-    let ledger = |rows: Vec<Work>, at: Instant| Ok(Ledger { rows: rows.into_iter().map(Arc::new).collect(), actors: HashMap::new(), asked: Vec::new(), actors_at: at, steps: Default::default() });
+    let ledger = |rows: Vec<Work>, at: Instant| Ok(Ledger { rows: rows.into_iter().map(Arc::new).collect(), steps: Default::default() });
     let t0 = Instant::now();
     let ms = |n| t0 + std::time::Duration::from_millis(n);
     let mut ov = Overview::default();

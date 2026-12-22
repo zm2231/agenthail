@@ -64,6 +64,12 @@ pub(crate) fn take(s: &mut App, message: Bg, tx: &mut Tx, arrived: &mut bool) ->
             fetch_tails(s);
             false
         }
+        Bg::Names(named) => {
+            if s.ov.live.take_names(named) {
+                kept::save(s);
+            }
+            false
+        }
         Bg::Ledger(project, started, result) => {
             if s.ov.live.take_ledger(&project, started, result) {
                 kept::save(s);
