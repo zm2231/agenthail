@@ -457,7 +457,7 @@ func (n *federationNode) serve(t *testing.T, listener net.Listener) {
 	t.Helper()
 	gated := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Header.Set("X-Forwarded-For", "100.64.0.9")
-		if n.gate.uncompressed.Load() {
+		if n.gate.uncompressed.Load() || n.gate.unversionedBodies.Load() || n.gate.rootlessPrepare.Load() {
 			r.Header.Del("Accept-Encoding")
 		}
 		if n.gate.proxyDown.Load() {
