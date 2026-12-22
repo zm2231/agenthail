@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
@@ -200,7 +200,7 @@ thread_local! {
     pub(crate) static DIFFS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-pub(crate) fn file_diff(path: String, old: &str, new: &str) -> rune_kit::diff::FileDiff {
+fn file_diff(path: String, old: &str, new: &str) -> rune_kit::diff::FileDiff {
     #[cfg(test)]
     DIFFS.set(DIFFS.get() + 1);
     rune_kit::diff::FileDiff::from_texts(path, old, new)
@@ -220,13 +220,14 @@ struct Change {
     path: String,
     added: usize,
     removed: usize,
+    diff: rune_kit::diff::FileDiff,
 }
 
 impl Counted {
     fn keep_to(&self, items: &[feed::Item]) {
         let mut known = self.0.borrow_mut();
         if known.len() > items.len() {
-            let there: std::collections::HashSet<&str> = items.iter().map(|i| i.id.as_str()).collect();
+            let there: HashSet<&str> = items.iter().map(|i| i.id.as_str()).collect();
             known.retain(|id, _| there.contains(id.as_str()));
         }
     }
@@ -241,8 +242,9 @@ impl Counted {
         let changes: Rc<[Change]> = feed::edits::edits(std::slice::from_ref(item))
             .into_iter()
             .map(|e| {
-                let (added, removed) = counts(&file_diff(e.path.clone(), &e.old, &e.new));
-                Change { path: e.path, added, removed }
+                let diff = file_diff(e.path.clone(), &e.old, &e.new);
+                let (added, removed) = counts(&diff);
+                Change { path: e.path, added, removed, diff }
             })
             .collect();
         self.0.borrow_mut().insert(item.id.clone(), (now, changes.clone()));
@@ -250,7 +252,42 @@ impl Counted {
     }
 }
 
-pub(crate) fn edits_key(s: &App, id: &str) -> Option<u64> {
+#[derive(Clone, Default)]
+pub struct Shown {
+    pub chat: String,
+    edits: Option<u64>,
+    files: Vec<(String, usize)>,
+}
+
+pub(crate) fn show_edits(s: &mut App, id: &str) {
+    let edits = edits_key(s, id);
+    if s.diff_shown.chat == id && s.diff_shown.edits == edits {
+        return;
+    }
+    let (files, diffs): (Vec<_>, Vec<_>) = edited(s, id).into_iter().rev().unzip();
+    let folded: HashSet<(String, usize)> = std::mem::take(&mut s.diff_shown.files).into_iter().enumerate().filter(|(at, _)| s.diff_shown.chat == id && s.diff.collapsed(*at)).map(|(_, file)| file).collect();
+    s.diff.set_files(diffs);
+    for (at, _) in files.iter().enumerate().filter(|(_, file)| folded.contains(file)) {
+        s.diff.set_collapsed(at, true);
+    }
+    s.diff_shown = Shown { chat: id.to_string(), edits, files };
+}
+
+fn edited(s: &App, id: &str) -> Vec<((String, usize), rune_kit::diff::FileDiff)> {
+    let Some(pane) = s.panes.get(id) else { return Vec::new() };
+    let mut out = Vec::new();
+    for item in pane.transcript.items().iter().filter(|i| i.kind == "toolCall") {
+        for (nth, e) in pane.counted.of(item).1.iter().enumerate() {
+            let mut diff = e.diff.clone();
+            let path = Some(short_path(s, id, &e.path));
+            (diff.old_path, diff.new_path) = (path.clone(), path);
+            out.push(((item.id.clone(), nth), diff));
+        }
+    }
+    out
+}
+
+fn edits_key(s: &App, id: &str) -> Option<u64> {
     let pane = s.panes.get(id)?;
     let mut hasher = DefaultHasher::new();
     let mut any = false;

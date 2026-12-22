@@ -168,7 +168,7 @@ pub struct App {
     pub panel_web: web::Webs,
     pub work_pick: HashMap<String, WorkKey>,
     pub diff: rune_kit::diff::DiffState,
-    pub diff_key: (String, Option<u64>),
+    pub diff_shown: ui::session::Shown,
     pub ov: Over,
     pub menus: ui::session_menu::Menus,
     pub limits: ui::limit::Limits,
@@ -397,7 +397,7 @@ fn empty(live: Overview, persist: bool) -> App {
         panel_web: web::Webs::new(),
         work_pick: HashMap::new(),
         diff: rune_kit::diff::DiffState::new(Vec::new()),
-        diff_key: (String::new(), None),
+        diff_shown: Default::default(),
         ov: Over::new(live, persist),
         menus: ui::session_menu::Menus::new(),
         limits: ui::limit::Limits::new(),
@@ -798,10 +798,6 @@ pub fn pick_work(s: &mut App, item: &WorkKey) {
     }
 }
 
-fn session_edits(s: &App, id: &str) -> Vec<feed::edits::Edit> {
-    s.panes.get(id).map(|p| feed::edits::edits(p.transcript.items())).unwrap_or_default()
-}
-
 pub fn short_path(s: &App, id: &str, path: &str) -> String {
     let cwd = session(s, id).and_then(|x| x.checkout_path()).unwrap_or_default();
     if let Some(rel) = path.strip_prefix(&format!("{cwd}/")) {
@@ -813,18 +809,7 @@ pub fn short_path(s: &App, id: &str, path: &str) -> String {
 
 pub fn refresh_diff(s: &mut App) {
     let Some(id) = s.selected().map(str::to_string) else { return };
-    let key = ui::session::edits_key(s, &id);
-    if s.diff_key.0 == id && s.diff_key.1 == key {
-        return;
-    }
-    let edits = session_edits(s, &id);
-    let folded: Vec<usize> = (0..edits.len()).filter(|f| s.diff_key.0 == id && s.diff.files().len() == edits.len() && s.diff.collapsed(*f)).collect();
-    let files = edits.iter().rev().map(|e| ui::session::file_diff(short_path(s, &id, &e.path), &e.old, &e.new)).collect();
-    s.diff.set_files(files);
-    for f in folded {
-        s.diff.set_collapsed(f, true);
-    }
-    s.diff_key = (id, key);
+    ui::session::show_edits(s, &id);
 }
 
 pub fn show_changes(s: &mut App) {

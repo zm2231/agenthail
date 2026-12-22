@@ -1466,15 +1466,16 @@ fn a_quiet_chat_with_many_edits_and_its_panel_open_compares_no_files_again() {
 }
 
 #[test]
-fn the_changes_view_follows_an_edit_that_grows_and_keeps_its_files_folded() {
-    if !isolated("narrow::the_changes_view_follows_an_edit_that_grows_and_keeps_its_files_folded") {
+fn the_changes_view_follows_its_edits_and_a_fold_stays_with_its_file() {
+    if !isolated("narrow::the_changes_view_follows_its_edits_and_a_fold_stays_with_its_file") {
         return;
     }
     let dir = Dir::new("changes-grow");
     let mut rt = super::lead_chat::lead_chat(&dir, serde_json::json!({}), false, (1400.0, 900.0));
-    let edits = |new: &str| -> Vec<feed::Item> {
+    use crate::ui::session::DIFFS;
+    let edits = |shown: &[(&str, &str)]| -> Vec<feed::Item> {
         let edit = |id: &str, new: &str| serde_json::json!({"id": id, "kind": "toolCall", "title": "Edit", "text": serde_json::json!({"file_path": format!("/w/alpha/{id}.rs"), "old_string": "one\n", "new_string": new}).to_string()});
-        serde_json::from_value(serde_json::json!([edit("e1", "one\ntwo\n"), edit("e2", new)])).unwrap()
+        shown.iter().map(|(id, new)| serde_json::from_value(edit(id, new)).unwrap()).collect()
     };
     let show = |rt: &mut Runtime<App>, items: Vec<feed::Item>| {
         rt.update(move |s, _| {
@@ -1483,17 +1484,36 @@ fn the_changes_view_follows_an_edit_that_grows_and_keeps_its_files_folded() {
             pane.transcript = Default::default();
             pane.transcript.prepend(items);
             pane.rebuild(&mut 0);
-            crate::ui::panel::select(s, crate::ui::panel::CHANGES);
+            crate::refresh_diff(s);
         });
         settle(rt);
     };
-    let added = |rt: &Runtime<App>| rt.state.diff.files().iter().map(|f| f.additions()).collect::<Vec<_>>();
-    show(&mut rt, edits("one\ntwo\n"));
-    assert_eq!(added(&rt), [1, 1]);
+    let view = |rt: &Runtime<App>| rt.state.diff.files().iter().enumerate().map(|(at, f)| format!("{} +{}{}", f.path(), f.additions(), if rt.state.diff.collapsed(at) { " folded" } else { "" })).collect::<Vec<_>>();
+    let (two, three) = ("one\ntwo\n", "one\ntwo\nthree\n");
+    show(&mut rt, edits(&[("e1", two), ("e2", two)]));
+    crate::ui::session::file_totals(&rt.state, "lead");
+    let compared = |what: &str, n: usize| assert_eq!(DIFFS.replace(0), n, "{what}");
+    compared("each edit once", 2);
+    rt.update(|s, _| crate::ui::panel::select(s, crate::ui::panel::CHANGES));
+    settle(&mut rt);
+    compared("opening the view uses what was already compared", 0);
+    let name = |id: &str| crate::short_path(&rt.state, "lead", &format!("/w/alpha/{id}.rs"));
+    let (e1, e2, e3) = (name("e1"), name("e2"), name("e3"));
+    assert_eq!(view(&rt), [format!("{e2} +1"), format!("{e1} +1")]);
     rt.update(|s, _| s.diff.set_collapsed(1, true));
-    show(&mut rt, edits("one\ntwo\nthree\n"));
-    assert_eq!(added(&rt), [2, 1], "the newest edit shows all of what it holds now");
-    assert!(rt.state.diff.collapsed(1) && !rt.state.diff.collapsed(0), "a folded file stays folded");
+    show(&mut rt, edits(&[("e1", two), ("e2", three)]));
+    assert_eq!(view(&rt), [format!("{e2} +2"), format!("{e1} +1 folded")], "the newest edit shows all it holds now");
+    compared("only the edit that grew", 1);
+    show(&mut rt, edits(&[("e2", three), ("e1", two)]));
+    assert_eq!(view(&rt), [format!("{e1} +1 folded"), format!("{e2} +2")], "a fold moves with its file");
+    show(&mut rt, edits(&[("e2", three), ("e3", two)]));
+    assert_eq!(view(&rt), [format!("{e3} +1"), format!("{e2} +2")], "a fold ends with its edit");
+    rt.update(|s, _| crate::ui::session::show_edits(s, "not-loaded"));
+    assert!(view(&rt).is_empty(), "another chat never shows this one's files");
+    rt.update(|s, _| crate::ui::session::show_edits(s, "lead"));
+    assert_eq!(view(&rt), [format!("{e3} +1"), format!("{e2} +2")], "back on the chat, its files again");
+    show(&mut rt, Vec::new());
+    assert!(view(&rt).is_empty(), "no edits, no files");
 }
 
 #[test]

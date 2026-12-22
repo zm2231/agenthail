@@ -23,7 +23,7 @@ pub struct Local {
     composer: TextEdit,
     composer_for: Option<String>,
     diff: DiffState,
-    diff_key: (String, Option<u64>),
+    diff_shown: crate::ui::session::Shown,
     cover: Cover,
     revealed: Option<String>,
     wake: agenthail_ui::wake::Wake,
@@ -53,7 +53,7 @@ impl Local {
             composer: TextEdit::new(""),
             composer_for: None,
             diff: DiffState::new(Vec::new()),
-            diff_key: (String::new(), None),
+            diff_shown: Default::default(),
             cover: Cover::default(),
             revealed: None,
             wake: agenthail_ui::wake::Wake::default(),
@@ -176,7 +176,7 @@ fn swap_in(s: &mut App, l: &mut Local) {
     swap(&mut s.composer, &mut l.composer);
     swap(&mut s.composer_for, &mut l.composer_for);
     swap(&mut s.diff, &mut l.diff);
-    swap(&mut s.diff_key, &mut l.diff_key);
+    swap(&mut s.diff_shown, &mut l.diff_shown);
     swap(&mut s.cover, &mut l.cover);
     swap(&mut s.revealed, &mut l.revealed);
     swap(&mut s.wake, &mut l.wake);
@@ -259,8 +259,8 @@ pub fn shown(s: &App) -> Vec<(Id, String)> {
 }
 
 pub fn diff_due(s: &App, w: Id, changed: bool) -> bool {
-    let due = |tab: &Tab, key: &(String, Option<u64>), selected: Option<&str>| crate::ui::panel::changes_shown(tab) && (changed || key.0 != selected.unwrap_or_default());
-    if w == s.windows.current { due(&s.tab, &s.diff_key, s.selected()) } else { s.windows.stash.get(&w).is_some_and(|l| due(&l.tab, &l.diff_key, session_of(&l.nav))) }
+    let due = |tab: &Tab, shown: &crate::ui::session::Shown, selected: Option<&str>| crate::ui::panel::changes_shown(tab) && (changed || shown.chat != selected.unwrap_or_default());
+    if w == s.windows.current { due(&s.tab, &s.diff_shown, s.selected()) } else { s.windows.stash.get(&w).is_some_and(|l| due(&l.tab, &l.diff_shown, session_of(&l.nav))) }
 }
 
 pub fn open(s: &mut App, session: &str) -> Id {
