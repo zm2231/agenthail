@@ -210,14 +210,29 @@ fn requests_asked_for_during_a_read_are_read_once_after_it_with_the_newest_answe
 type Role = std::sync::Arc<std::sync::Mutex<serde_json::Value>>;
 
 fn steady_daemon(role: Role) -> (feed::catalog::Client, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    answering(move |path| {
+        if path.starts_with("/api/v1/session?") {
+            json!({"role": role.lock().unwrap().clone()})
+        } else if path.starts_with("/api/v1/requests") {
+            json!({"requests": [{"id": "r1", "kind": "permission", "tool": "Bash", "title": "Run the tests"}]})
+        } else if path.starts_with("/api/v1/session-settings") {
+            json!({"agentMode": "default"})
+        } else {
+            json!({})
+        }
+    })
+}
+
+fn answering(answer: impl Fn(&str) -> serde_json::Value + Send + Sync + 'static) -> (feed::catalog::Client, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
     use std::io::{BufRead, Write};
+    let answer = std::sync::Arc::new(answer);
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let reads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counted = reads.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
-            let (role, counted) = (role.clone(), counted.clone());
+            let (answer, counted) = (answer.clone(), counted.clone());
             std::thread::spawn(move || {
                 let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
                 let mut line = String::new();
@@ -229,16 +244,7 @@ fn steady_daemon(role: Role) -> (feed::catalog::Client, std::sync::Arc<std::sync
                     }
                 }
                 let path = line.split_whitespace().nth(1).unwrap_or_default().to_string();
-                let reply = if path.starts_with("/api/v1/session?") {
-                    json!({"role": role.lock().unwrap().clone()})
-                } else if path.starts_with("/api/v1/requests") {
-                    json!({"requests": [{"id": "r1", "kind": "permission", "tool": "Bash", "title": "Run the tests"}]})
-                } else if path.starts_with("/api/v1/session-settings") {
-                    json!({"agentMode": "default"})
-                } else {
-                    json!({})
-                };
-                let reply = reply.to_string();
+                let reply = answer(&path).to_string();
                 let mut stream = stream;
                 let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
                 counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -634,4 +640,50 @@ fn the_answer_to_a_question_from_an_earlier_page_lands_at_once() {
     b.send(said(3, json!([{"id": "q1r", "kind": "toolResult", "callId": "ask-1", "text": "yes"}]))).unwrap();
     rt.frame(DT);
     assert_eq!(seq_of(&rt, "b"), 3, "the answer and the output before it land together");
+}
+
+#[test]
+fn a_chat_no_longer_listed_redraws_when_its_lookup_answers_differently_and_not_when_it_answers_the_same() {
+    if !isolated("redraw::a_chat_no_longer_listed_redraws_when_its_lookup_answers_differently_and_not_when_it_answers_the_same") {
+        return;
+    }
+    let said: Role = std::sync::Arc::new(std::sync::Mutex::new(json!("Hello")));
+    let replying = said.clone();
+    let (client, reads) = answering(move |path| {
+        if path.starts_with("/api/v1/session?") {
+            json!({"session": {"id": "z", "name": "Old chat"}, "exchanges": [{"user": "Hi", "assistant": replying.lock().unwrap().clone()}]})
+        } else {
+            json!({})
+        }
+    });
+    let dir = Dir::new("redraw-looked");
+    let mut app = app(sessions(&["a"]), &dir);
+    app.fixtures = None;
+    let mut rt = counting(app);
+    rt.update(|s, _| {
+        s.hosts.connected(client);
+        s.snapshots = 1;
+        crate::over::nav::go(s, agenthail_ui::nav::Route::session("z"));
+    });
+    until_quiet(&mut rt, &reads);
+    let assistant = |rt: &Runtime<App>| match rt.state.missing.get("z").map(|m| &m.look) {
+        Some(crate::ui::gone::Look::Found(g)) => g.exchanges.first().map(|e| e.assistant.clone()),
+        _ => None,
+    };
+    assert_eq!(assistant(&rt).as_deref(), Some("Hello"), "the lookup landed");
+    let again = |rt: &mut Runtime<App>| {
+        let before = VIEWS.get();
+        rt.update_if(|s, _| {
+            crate::ui::gone::changed(s, "z");
+            false
+        });
+        until_quiet(rt, &reads);
+        VIEWS.get() - before
+    };
+    let asked = reads.load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(again(&mut rt), 0, "the same answer again doesn't redraw");
+    assert!(reads.load(std::sync::atomic::Ordering::SeqCst) > asked, "the chat was looked up again");
+    *said.lock().unwrap() = json!("Goodbye");
+    assert!(again(&mut rt) > 0, "a different answer redraws");
+    assert_eq!(assistant(&rt).as_deref(), Some("Goodbye"));
 }
