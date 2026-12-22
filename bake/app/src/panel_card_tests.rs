@@ -195,3 +195,40 @@ fn shot() {
         }
     }
 }
+
+fn start_drag(rt: &mut Runtime<App>) -> (f32, f32, f32) {
+    let width = rt.state.ov.inspector.width();
+    let grip = rect(rt, "inspector-grip");
+    let (x, y) = (grip[0] + grip[2] / 2.0, grip[1] + grip[3] / 2.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    for step in 1..=4 {
+        rt.pointer_move(x - 10.0 * step as f32, y);
+        rt.frame(DT);
+    }
+    assert!(rt.state.ov.chosen.inspector.held(), "a drag on the divider holds the panel's width");
+    (width, x, y)
+}
+
+#[test]
+fn a_drag_that_ends_without_a_release_lets_go_of_the_panel() {
+    if !isolated("panel_card::a_drag_that_ends_without_a_release_lets_go_of_the_panel") {
+        return;
+    }
+    let dir = Dir::new("panel-card-lost");
+    let (mut rt, _) = crew_in(&dir, (1440.0, 900.0));
+    open_panel(&mut rt, "w1");
+    let (before, x, y) = start_drag(&mut rt);
+    rt.cancel_pointer();
+    settle(&mut rt);
+    rt.pointer_up(x, y);
+    settle(&mut rt);
+    assert!(!rt.state.ov.chosen.inspector.held(), "a cancelled drag lets go");
+    assert_eq!(rt.state.ov.inspector.width(), before, "a cancelled drag puts the panel back as it was");
+    start_drag(&mut rt);
+    rt.window_focus(false);
+    settle(&mut rt);
+    rt.window_focus(true);
+    settle(&mut rt);
+    assert!(!rt.state.ov.chosen.inspector.held(), "switching away mid-drag lets go, so the window fits the panel again");
+}
