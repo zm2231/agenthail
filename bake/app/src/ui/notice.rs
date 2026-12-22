@@ -5,7 +5,7 @@ use rune::{El, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
 use agenthail_ui::theme::{self, BODY, BODY_STRONG, META, ink, you, ink3, ink2};
-use agenthail_ui::icons;
+use agenthail_ui::{form, icons};
 
 use crate::{App, Bg};
 
@@ -121,7 +121,14 @@ fn turn(x: &Session, k: &Kit) -> Option<El> {
             crate::over::layout::save(s);
         })
         .child(icon(&icons::CLOSE, k.text_size(11.0)).color(ink3()));
-    Some(row().key("turn-notice").w_full().gap(8.0).items_start().px(15.0).pb(8.0).child(text(notice).font(k.text(META)).color(ink2()).wrap().grow(1.0).w(1.0).min_w(0.0)).child(never).child(close))
+    let words = text(notice).font(k.text(META)).color(ink2()).wrap();
+    let whole = row().key("turn-notice").w_full().gap(8.0).items_start().px(15.0).pb(8.0);
+    Some(if form::touch() {
+        let hide = row().key("turn-notice-actions").w_full().items_center().justify_between().child(never.py((form::TARGET - k.text_size(18.0)) / 2.0)).child(close.size(form::TARGET, form::TARGET));
+        whole.pb(0.0).child(col().w_full().child(words.w_full()).child(hide))
+    } else {
+        whole.child(words.grow(1.0).w(1.0).min_w(0.0)).child(never).child(close)
+    })
 }
 
 pub fn above(s: &App, x: &Session, k: &Kit) -> Option<El> {

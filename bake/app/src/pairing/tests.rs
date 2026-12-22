@@ -281,6 +281,10 @@ fn one_pairing_joins_every_computer_and_a_lost_one_hands_over_without_mixing_up_
         std::thread::sleep(Duration::from_millis(20));
     }
     assert_eq!(at(&rt).as_deref(), Some("h-b"), "it doesn't bounce back");
+    assert_eq!(rt.state.pair.standing.get("h-a"), Some(&computers::Standing::Silent));
+    rt.update(|s, _| s.pair.checked = Some(Instant::now() - super::ASLEEP));
+    until(&mut rt, "h-a to be seen awake", |rt| rt.state.pair.standing.get("h-a") == Some(&computers::Standing::Answers));
+    assert_eq!(at(&rt).as_deref(), Some("h-b"), "seeing it awake doesn't move the phone either");
 
     b.revoked.store(true, Ordering::Release);
     crate::ui::connect::changed(&rt.state);

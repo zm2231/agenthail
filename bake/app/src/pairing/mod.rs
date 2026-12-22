@@ -17,6 +17,7 @@ pub mod view;
 
 const GRACE: Duration = Duration::from_secs(6);
 const AGAIN: Duration = Duration::from_secs(15);
+const ASLEEP: Duration = Duration::from_secs(60);
 
 pub enum Done {
     Paired(Result<Computer, Refusal>),
@@ -270,7 +271,14 @@ pub fn tick(s: &mut App) {
     if s.pair.checking || unpaired() || !on() {
         return;
     }
-    let Some(since) = s.pair.down_since else { return };
+    let Some(since) = s.pair.down_since else {
+        let wait = if s.pair.sheet { AGAIN } else { ASLEEP };
+        let silent = s.pair.standing.values().any(|standing| *standing == Standing::Silent);
+        if silent && s.pair.checked.is_none_or(|at| wake::due_after(at, wait)) {
+            check(s);
+        }
+        return;
+    };
     let refused = s.link.problem == Some(Problem::Refused);
     let waited = refused || wake::due_after(since, GRACE);
     if waited && s.pair.checked.is_none_or(|at| at < since || wake::due_after(at, AGAIN)) {
@@ -305,7 +313,11 @@ fn settle(s: &mut App, found: Vec<(String, Standing)>) {
         forget(host);
         s.pair.standing.remove(host);
     }
+    let back = found.iter().any(|(host, standing)| *standing == Standing::Answers && s.pair.standing.get(host) == Some(&Standing::Silent));
     s.pair.standing.extend(found.iter().filter(|(_, standing)| *standing != Standing::Removed).cloned());
+    if back {
+        crate::over::extensions::changed(s);
+    }
     let Some(at) = s.pair.at.clone() else { return };
     let removed = computers::with(|b| b.get(&at).is_none()) == Some(true);
     if !removed && (s.pair.down_since.is_none() || s.pair.standing.get(&at) == Some(&Standing::Answers)) {

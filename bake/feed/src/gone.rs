@@ -101,11 +101,14 @@ impl Gone {
     }
 }
 
+pub const ELSEWHERE: &str = "Couldn't look this chat up: it's on a computer this one isn't connected to.";
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Detail {
     Found(Value),
     Unreachable,
     Missing,
+    Elsewhere,
     Failed(String),
 }
 
@@ -114,7 +117,7 @@ impl Detail {
         match result {
             Ok(v) => Detail::Found(v),
             Err((503, code)) if code == "host_unreachable" => Detail::Unreachable,
-            Err((404, code)) if code == "host_not_found" => Detail::Failed("it's on a computer this one isn't connected to.".into()),
+            Err((404, code)) if code == "host_not_found" => Detail::Elsewhere,
             Err((404, _)) => Detail::Missing,
             Err((0, message)) => Detail::Failed(message),
             Err((code, name)) if name.is_empty() => Detail::Failed(crate::catalog::status_words(code)),
@@ -198,6 +201,14 @@ impl Lost {
     }
 }
 
+fn elsewhere(id: &str) -> String {
+    let paired = id.split_once("::").and_then(|(host, _)| crate::computers::with(|b| b.get(host).map(|c| c.host_name.clone())).flatten());
+    match paired {
+        Some(name) => format!("This chat is on {name}, which isn't connected. Anything you were writing in it is kept."),
+        None => ELSEWHERE.into(),
+    }
+}
+
 pub fn classify(id: &str, detail: &Detail, listing: Listing, known: Option<&Session>) -> Result<Gone, Lost> {
     let listed = match &listing {
         Listing::Found(r) => Some(r.clone()),
@@ -208,13 +219,14 @@ pub fn classify(id: &str, detail: &Detail, listing: Listing, known: Option<&Sess
     }
     match (detail, &listed) {
         (Detail::Missing, _) => return Err(Lost::Deleted("Agenthail has no chat with this id any more.".into())),
+        (Detail::Elsewhere, None) => return Err(Lost::Failed(elsewhere(id))),
         (Detail::Failed(e), None) => return Err(Lost::Failed(format!("Couldn't look this chat up: {e}"))),
         _ => {}
     }
     let mut row = listed.clone().or_else(|| known.cloned()).or_else(|| detail.row(id)).unwrap_or_else(|| Session { id: id.to_string(), ..Session::default() });
     row.name = crate::search::one_line(&row.name);
     let archived = listed.as_ref().map_or(row.archived, |l| l.archived);
-    let incomplete = matches!(detail, Detail::Failed(_)) || detail.read_error().is_some() || matches!(listing, Listing::Unchecked(_));
+    let incomplete = matches!(detail, Detail::Elsewhere | Detail::Failed(_)) || detail.read_error().is_some() || matches!(listing, Listing::Unchecked(_));
     let why = if archived {
         Why::Archived
     } else if *detail == Detail::Unreachable || !reachable(&row) {
@@ -239,6 +251,7 @@ pub fn classify(id: &str, detail: &Detail, listing: Listing, known: Option<&Sess
     };
     Ok(Gone { row, why, fix, exchanges: detail.exchanges(), read_error: match detail {
         Detail::Failed(e) => Some(e.clone()),
+        Detail::Elsewhere => Some(ELSEWHERE.into()),
         _ => detail.read_error(),
     }, history: detail.history(), incomplete })
 }
@@ -543,6 +556,8 @@ mod tests {
     fn error_replies_are_read_by_status_and_code() {
         assert_eq!(Detail::read(Err((503, "host_unreachable".into()))), Detail::Unreachable);
         assert_eq!(Detail::read(Err((404, "not_found".into()))), Detail::Missing);
+        assert_eq!(Detail::read(Err((404, "host_not_found".into()))), Detail::Elsewhere);
+        assert!(matches!(classify("h-x::s1", &Detail::Elsewhere, Listing::Absent, None), Err(Lost::Failed(m)) if m == ELSEWHERE));
         assert_eq!(Detail::read(Err((409, "host_mismatch".into()))), Detail::Failed("host_mismatch".into()));
         assert_eq!(Detail::read(Err((500, String::new()))), Detail::Failed("Agenthail hit a problem answering. Try again in a moment.".into()));
     }
