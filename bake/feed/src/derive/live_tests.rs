@@ -5,7 +5,7 @@ use std::time::Instant;
 use serde_json::{Value, json};
 
 use super::live::{Change, Fetched, Ledger, Overview, RETRY, STRANGERS_HELD, STRANGER_AGAIN};
-use super::wanted::Named;
+use super::wanted::{Answer, Named};
 use super::world::Actor;
 use super::*;
 use crate::catalog::Session;
@@ -189,10 +189,12 @@ fn called(alias: &str) -> Actor {
     Actor { alias: Some(alias.into()), name: None, surface: None }
 }
 
-fn named(at: Instant, found: &[(&str, &str)], gone: &[&str]) -> Named {
-    let actors: HashMap<String, Actor> = found.iter().map(|(id, alias)| (id.to_string(), called(alias))).collect();
-    let asked = found.iter().map(|(id, _)| id).chain(gone).map(|id| id.to_string()).collect();
-    Named { actors, gone: gone.iter().map(|id| id.to_string()).collect(), asked, at }
+fn found(at: Instant, id: &str, alias: &str) -> Named {
+    Named { id: id.into(), answer: Answer::Found(called(alias)), at }
+}
+
+fn gone(at: Instant, id: &str) -> Named {
+    Named { id: id.into(), answer: Answer::Gone, at }
 }
 
 #[test]
@@ -200,14 +202,14 @@ fn a_name_looked_up_earlier_never_replaces_a_later_one() {
     let (earlier, later) = (Instant::now(), Instant::now() + std::time::Duration::from_millis(1));
     let mut ov = Overview::default();
     ov.refresh(fetched("2026-11-24T12:00:00Z", vec![session("a", "p", "2026-11-24T11:59:00Z", "idle")], vec![]));
-    assert!(ov.take_names(named(later, &[("helper-1", "fresh")], &[])));
-    assert!(!ov.take_names(named(earlier, &[("helper-1", "stale")], &[])));
-    assert!(!ov.take_names(named(earlier, &[], &["helper-1"])));
+    assert!(ov.take_names(found(later, "helper-1", "fresh")));
+    assert!(!ov.take_names(found(earlier, "helper-1", "stale")));
+    assert!(!ov.take_names(gone(earlier, "helper-1")));
     ov.refresh(fetched("2026-11-24T12:00:20Z", vec![session("a", "p", "2026-11-24T11:59:00Z", "idle")], vec![]));
     assert_eq!(ov.world(&[]).name_of("helper-1"), "@fresh", "and an overview keeps it");
-    assert!(ov.take_names(named(later + std::time::Duration::from_millis(1), &[], &["helper-1"])));
+    assert!(ov.take_names(gone(later + std::time::Duration::from_millis(1), "helper-1")));
     assert_ne!(ov.world(&[]).name_of("helper-1"), "@fresh", "a chat that is gone loses its name");
-    assert!(!ov.take_names(named(later, &[("helper-1", "fresh")], &[])));
+    assert!(!ov.take_names(found(later, "helper-1", "fresh")));
     assert_ne!(ov.world(&[]).name_of("helper-1"), "@fresh", "and an older answer that lands late doesn't bring it back");
 }
 
@@ -225,7 +227,8 @@ fn a_name_is_asked_for_once_it_is_shown_and_only_once() {
     assert_eq!(ov.wanted().take(), ["helper-1"], "a listed chat and the person need no lookup");
     ov.world(&[]).name_of("helper-1");
     assert!(ov.wanted().take().is_empty());
-    ov.wanted().again();
+    ov.names_again();
+    ov.world(&[]).name_of("helper-1");
     assert_eq!(ov.wanted().take(), ["helper-1"], "a new connection asks again");
 }
 
@@ -240,14 +243,14 @@ fn a_decision_that_names_its_chat_needs_no_lookup() {
     assert!(ov.wanted().take().is_empty());
     assert_eq!(w.decision_who(&decision(json!({"sessionId": "helper-2"}))), None);
     assert_eq!(ov.wanted().take(), ["helper-2"]);
-    ov.take_names(named(Instant::now(), &[("helper-2", "builder")], &[]));
+    ov.take_names(found(Instant::now(), "helper-2", "builder"));
     assert_eq!(ov.world(&[]).decision_who(&decision(json!({"sessionId": "helper-2"}))).as_deref(), Some("@builder"));
 }
 
 #[test]
 fn a_listed_chat_keeps_its_own_title_over_a_looked_up_name() {
     let mut ov = Overview::default();
-    ov.take_names(named(Instant::now(), &[("a", "older")], &[]));
+    ov.take_names(found(Instant::now(), "a", "older"));
     ov.refresh(fetched("2026-11-24T12:00:00Z", vec![session("a", "p", "2026-11-24T11:59:00Z", "idle")], vec![]));
     let w = ov.world(&[]);
     assert_eq!((w.name_of("a").as_str(), w.title(&w.sessions[0]).as_str()), ("a", "a"));

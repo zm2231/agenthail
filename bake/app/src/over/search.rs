@@ -329,7 +329,7 @@ pub fn run(s: &mut App, command: Command, tx: &mut Tx) {
 }
 
 fn refresh(s: &mut App) {
-    crate::ask_overview(s, crate::Ask::Reset);
+    crate::read_again(s);
     if let Some(client) = s.hosts.client().cloned() {
         crate::over::inbox::refresh(&client, &s.ov.inbox);
     }

@@ -1,5 +1,5 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::collections::HashMap;
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -15,7 +15,7 @@ static RING: OnceLock<fn()> = OnceLock::new();
 
 #[derive(Default)]
 struct Names {
-    seen: HashSet<String>,
+    asked: HashMap<String, Option<Instant>>,
     fresh: Vec<String>,
 }
 
@@ -28,11 +28,15 @@ impl Wanted {
     }
 
     pub(crate) fn want(&self, id: &str) {
+        self.want_at(id, Instant::now());
+    }
+
+    fn want_at(&self, id: &str, now: Instant) {
         let mut names = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if names.seen.contains(id) {
+        if names.asked.get(id).is_some_and(|again| again.is_none_or(|at| now < at)) {
             return;
         }
-        names.seen.insert(id.to_string());
+        names.asked.insert(id.to_string(), None);
         names.fresh.push(id.to_string());
         drop(names);
         if let Some(ring) = RING.get() {
@@ -40,98 +44,63 @@ impl Wanted {
         }
     }
 
+    pub(crate) fn answered(&self, id: &str, answer: &Answer, now: Instant) {
+        let wait = match answer {
+            Answer::Found(_) => return,
+            Answer::Gone => GONE_AGAIN,
+            Answer::Failed => RETRY,
+        };
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).asked.insert(id.to_string(), Some(now + wait));
+    }
+
     pub fn take(&self) -> Vec<String> {
         std::mem::take(&mut self.0.lock().unwrap_or_else(|e| e.into_inner()).fresh)
     }
 
-    pub fn again(&self) {
-        let mut names = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        names.fresh = names.seen.iter().cloned().collect();
+    pub(crate) fn forget(&self) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Names::default();
     }
+}
+
+pub enum Answer {
+    Found(Actor),
+    Gone,
+    Failed,
 }
 
 pub struct Named {
-    pub actors: HashMap<String, Actor>,
-    pub gone: HashSet<String>,
-    pub asked: Vec<String>,
+    pub id: String,
+    pub answer: Answer,
     pub at: Instant,
 }
 
-fn look_up(client: &Client, asked: Vec<String>) -> Named {
-    let mut named = Named { actors: HashMap::new(), gone: HashSet::new(), asked, at: Instant::now() };
-    let read: Vec<_> = std::thread::scope(|scope| {
-        let jobs: Vec<_> = named.asked.iter().map(|id| (id, scope.spawn(move || client.get_coded(&format!("/api/v1/session?id={}&limit=1", crate::catalog::enc(id)))))).collect();
-        jobs.into_iter().filter_map(|(id, h)| Some((id.clone(), h.join().ok()?))).collect()
-    });
-    for (id, reply) in read {
-        match reply {
-            Ok(v) => {
-                let x = &v["session"];
-                named.actors.insert(id, Actor { alias: v["alias"].as_str().map(String::from), name: x["name"].as_str().map(String::from), surface: x["surface"].as_str().map(String::from) });
-            }
-            Err((404, _)) => {
-                named.gone.insert(id);
-            }
-            Err(_) => {}
+fn look_up(client: &Client, id: String) -> Named {
+    let at = Instant::now();
+    let answer = match client.get_coded(&format!("/api/v1/session?id={}&limit=1", crate::catalog::enc(&id))) {
+        Ok(v) => {
+            let x = &v["session"];
+            Answer::Found(Actor { alias: v["alias"].as_str().map(String::from), name: x["name"].as_str().map(String::from), surface: x["surface"].as_str().map(String::from) })
         }
-    }
-    named
+        Err((404, _)) => Answer::Gone,
+        Err(_) => Answer::Failed,
+    };
+    Named { id, answer, at }
 }
 
-#[derive(Default)]
-struct Due(BTreeMap<String, Instant>);
-
-impl Due {
-    fn ask(&mut self, ids: Vec<String>, now: Instant) {
-        self.0.extend(ids.into_iter().map(|id| (id, now)));
+pub fn watch(client: Client, asks: Receiver<String>, send: impl Fn(Named) -> bool + Clone + Send + 'static) {
+    let asks = Arc::new(Mutex::new(asks));
+    for _ in 0..AT_ONCE {
+        let (client, asks, send) = (client.clone(), asks.clone(), send.clone());
+        std::thread::spawn(move || {
+            loop {
+                let heard = asks.lock().unwrap_or_else(|e| e.into_inner()).recv();
+                let Ok(id) = heard else { return };
+                if !send(look_up(&client, id)) {
+                    return;
+                }
+            }
+        });
     }
-
-    fn next(&self) -> Option<Instant> {
-        self.0.values().min().copied()
-    }
-
-    fn some(&self, now: Instant) -> Vec<String> {
-        self.0.iter().filter(|(_, at)| **at <= now).map(|(id, _)| id.clone()).take(AT_ONCE).collect()
-    }
-
-    fn answered(&mut self, named: &Named, now: Instant) {
-        for id in &named.asked {
-            if named.actors.contains_key(id) {
-                self.0.remove(id);
-            } else {
-                self.0.insert(id.clone(), now + if named.gone.contains(id) { GONE_AGAIN } else { RETRY });
-            }
-        }
-    }
-}
-
-pub fn watch(client: Client, asks: Receiver<Vec<String>>, send: impl Fn(Named) -> bool + Send + 'static) {
-    std::thread::spawn(move || {
-        let mut due = Due::default();
-        loop {
-            let heard = match due.next() {
-                Some(at) => asks.recv_timeout(at.saturating_duration_since(Instant::now())),
-                None => asks.recv().map_err(|_| RecvTimeoutError::Disconnected),
-            };
-            match heard {
-                Ok(ids) => due.ask(ids, Instant::now()),
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return,
-            }
-            while let Ok(ids) = asks.try_recv() {
-                due.ask(ids, Instant::now());
-            }
-            let some = due.some(Instant::now());
-            if some.is_empty() {
-                continue;
-            }
-            let named = look_up(&client, some);
-            due.answered(&named, Instant::now());
-            if !send(named) {
-                return;
-            }
-        }
-    });
 }
 
 #[cfg(test)]
@@ -139,27 +108,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_failed_lookup_waits_a_minute_a_gone_chat_ten_and_a_found_one_rests() {
+    fn a_failed_name_is_asked_again_after_a_minute_a_gone_one_after_ten_and_only_if_still_shown() {
+        let wanted = Wanted::default();
         let start = Instant::now();
-        let mut due = Due::default();
-        due.ask(vec!["failed".into(), "found".into(), "gone".into()], start);
-        assert_eq!(due.some(start), ["failed", "found", "gone"]);
-        let named = Named { actors: [("found".to_string(), Actor::default())].into(), gone: ["gone".to_string()].into(), asked: due.some(start), at: start };
+        let show = |at: Instant| {
+            for id in ["failed", "found", "gone"] {
+                wanted.want_at(id, at);
+            }
+            wanted.take()
+        };
+        assert_eq!(show(start), ["failed", "found", "gone"]);
+        assert!(show(start + GONE_AGAIN).is_empty(), "nothing is asked twice while its answer is out");
         let done = start + Duration::from_secs(90);
-        due.answered(&named, done);
-        assert!(due.some(done).is_empty(), "a slow lookup's wait counts from when it ended");
-        assert_eq!(due.next(), Some(done + RETRY));
-        assert_eq!(due.some(done + RETRY), ["failed"]);
-        assert_eq!(due.some(done + GONE_AGAIN), ["failed", "gone"]);
-        due.ask(vec!["found".into()], done);
-        assert_eq!(due.some(done), ["found"], "asking again looks it up again");
-    }
-
-    #[test]
-    fn no_more_than_eight_lookups_run_at_once() {
-        let now = Instant::now();
-        let mut due = Due::default();
-        due.ask((0..20).map(|i| format!("a{i:02}")).collect(), now);
-        assert_eq!(due.some(now).len(), AT_ONCE);
+        wanted.answered("failed", &Answer::Failed, done);
+        wanted.answered("found", &Answer::Found(Actor::default()), done);
+        wanted.answered("gone", &Answer::Gone, done);
+        assert!(show(done).is_empty());
+        assert!(wanted.take().is_empty(), "time alone asks for nothing; a name no longer drawn rests");
+        assert_eq!(show(done + RETRY), ["failed"]);
+        assert_eq!(show(done + GONE_AGAIN), ["gone"]);
+        wanted.forget();
+        assert_eq!(show(done).len(), 3, "after a reset, whatever is drawn is asked for again");
     }
 }

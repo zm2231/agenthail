@@ -9,7 +9,7 @@ use time::OffsetDateTime;
 use crate::catalog::{Client, Session, parse_time};
 use crate::menu::Patch;
 use crate::derive::phase::Steps;
-use crate::derive::wanted::Named;
+use crate::derive::wanted::{Answer, Named};
 use crate::derive::tails::{self, Tail, Tails};
 use crate::derive::world::{Parts, Recorded, Rows, Work, WorkKey, World, prepared};
 use crate::shared::own;
@@ -869,22 +869,26 @@ impl Overview {
         &self.wanted
     }
 
+    pub fn names_again(&mut self) {
+        self.wanted.forget();
+        self.stale = true;
+    }
+
     pub fn take_names(&mut self, named: Named) -> bool {
-        let mut moved = false;
-        for id in &named.gone {
-            if self.actor_at.get(id).is_none_or(|at| *at <= named.at) {
-                self.actor_at.insert(id.clone(), named.at);
-                moved |= self.base.actors.remove(id).is_some();
-            }
+        let Named { id, answer, at } = named;
+        self.wanted.answered(&id, &answer, Instant::now());
+        if matches!(answer, Answer::Failed) || self.actor_at.get(&id).is_some_and(|last| *last > at) {
+            return false;
         }
-        for (id, actor) in named.actors {
-            if self.actor_at.get(&id).is_some_and(|at| *at > named.at) {
-                continue;
+        self.actor_at.insert(id.clone(), at);
+        let moved = match answer {
+            Answer::Found(actor) => {
+                let moved = self.base.actors.get(&id) != Some(&actor);
+                self.base.actors.insert(id, actor);
+                moved
             }
-            self.actor_at.insert(id.clone(), named.at);
-            moved |= self.base.actors.get(&id) != Some(&actor);
-            self.base.actors.insert(id, actor);
-        }
+            _ => self.base.actors.remove(&id).is_some(),
+        };
         self.stale |= moved;
         moved
     }

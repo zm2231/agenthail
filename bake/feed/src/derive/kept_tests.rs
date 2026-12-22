@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use super::kept;
 use super::live::{Fetched, Ledger, Overview};
-use super::wanted::Named;
+use super::wanted::{Answer, Named};
 use super::world::{Actor, Recorded};
 use super::*;
 use crate::catalog::Session;
@@ -38,8 +38,11 @@ fn ledger(rows: Vec<Work>, labels: Value) -> Result<Ledger, String> {
 }
 
 fn builder() -> Named {
-    let actors = HashMap::from([("w1".to_string(), Actor { alias: Some("builder".into()), name: Some("Builder".into()), surface: Some("claude".into()) })]);
-    Named { actors, gone: Default::default(), asked: vec!["w1".into()], at: Instant::now() }
+    named(Answer::Found(Actor { alias: Some("builder".into()), name: Some("Builder".into()), surface: Some("claude".into()) }))
+}
+
+fn named(answer: Answer) -> Named {
+    Named { id: "w1".into(), answer, at: Instant::now() }
 }
 
 fn last_run() -> (Overview, Value) {
@@ -249,9 +252,9 @@ fn a_kept_name_stays_until_a_lookup_says_the_chat_is_gone() {
     let w = back.world(&[]);
     assert_eq!(w.name_of("w1"), "@builder", "the live read says nothing about it");
     assert_eq!(back.wanted().take(), ["w1"], "showing it checks it");
-    back.take_names(Named { actors: HashMap::new(), gone: Default::default(), asked: vec!["w1".into()], at: Instant::now() });
+    back.take_names(named(Answer::Failed));
     assert_eq!(back.world(&[]).name_of("w1"), "@builder", "a lookup that failed says nothing either");
-    back.take_names(Named { actors: HashMap::new(), gone: ["w1".to_string()].into(), asked: vec!["w1".into()], at: Instant::now() });
+    back.take_names(named(Answer::Gone));
     assert_ne!(back.world(&[]).name_of("w1"), "@builder");
 }
 

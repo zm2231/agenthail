@@ -199,7 +199,7 @@ pub struct App {
     last_rows: HashMap<String, Session>,
     hosts: Hosts,
     overview_poke: Option<Sender<Ask>>,
-    names_poke: Option<Sender<Vec<String>>>,
+    names_poke: Option<Sender<String>>,
     fixtures: Option<Fixtures>,
     inbox: Receiver<Bg>,
     outbox: feed::wake::Sender<Bg>,
@@ -650,13 +650,15 @@ pub(crate) fn watch_names(s: &mut App, client: Client) {
     let tx = s.outbox.clone();
     feed::derive::wanted::watch(client, poked, move |named| tx.send(Bg::Names(named)).is_ok());
     s.names_poke = Some(poke);
-    s.ov.live.wanted().again();
+    s.ov.live.names_again();
+}
+
+fn read_again(s: &mut App) {
+    s.ov.live.names_again();
+    ask_overview(s, Ask::Reset);
 }
 
 pub fn ask_overview(s: &App, ask: Ask) {
-    if matches!(ask, Ask::Reset) {
-        s.ov.live.wanted().again();
-    }
     if let Some(poke) = &s.overview_poke {
         let _ = poke.send(ask);
     }
@@ -723,7 +725,7 @@ fn reopened(s: &mut App) {
     over::earlier::reopened(s);
     over::listing::reopened(s);
     over::worktrees::changed(s);
-    ask_overview(s, Ask::Reset);
+    read_again(s);
     over::inbox::reopened(s);
     over::extensions::reopened(s);
     lead_requests_changed(s, None);
@@ -1602,9 +1604,8 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
         changed |= rebuild(s);
     }
     if let Some(poke) = &s.names_poke {
-        let names = s.ov.live.wanted().take();
-        if !names.is_empty() {
-            let _ = poke.send(names);
+        for id in s.ov.live.wanted().take() {
+            let _ = poke.send(id);
         }
     }
     if arrived {

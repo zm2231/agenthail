@@ -60,7 +60,7 @@ fn chats_and_authors(slow: Arc<std::sync::atomic::AtomicBool>) -> (feed::catalog
     let (client, reads) = answering(move |path| {
         if let Some(id) = path.strip_prefix("/api/v1/session?").and_then(|q| q.split('&').find_map(|p| p.strip_prefix("id="))) {
             heard.lock().unwrap().push(id.to_string());
-            while slow.load(std::sync::atomic::Ordering::SeqCst) {
+            while slow.load(std::sync::atomic::Ordering::SeqCst) && id != "crew59" {
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
             return json!({"alias": format!("by-{id}"), "session": {"id": id, "name": id, "surface": "codex"}});
@@ -126,7 +126,7 @@ fn a_launch_with_200_chats_looks_up_only_the_authors_on_screen() {
     let opened = std::mem::take(&mut *looked_up.lock().unwrap());
     assert_eq!(opened, ["author42"], "an opened item looks up its own author, once");
     assert_eq!(rt.state.ov.d.name_of("author42"), "@by-author42");
-    rt.update(|s, _| crate::ask_overview(s, crate::Ask::Reset));
+    rt.update(|s, _| crate::read_again(s));
     until_quiet(&mut rt, &reads);
     let again = std::mem::take(&mut *looked_up.lock().unwrap());
     assert_eq!(again.iter().filter(|id| *id == "author42").count(), 1, "a reset looks the shown names up again without waiting: {again:?}");
@@ -146,7 +146,12 @@ fn a_launch_with_200_chats_looks_up_only_the_authors_on_screen() {
         assert!(std::time::Instant::now() < deadline, "a ledger read waited behind slow name lookups");
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    assert!(looked_up.lock().unwrap().len() <= 8);
+    while rt.state.ov.d.name_of("crew59") != "@by-crew59" {
+        assert!(std::time::Instant::now() < deadline, "an answered name waited for a slow one");
+        rt.frame(DT);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(looked_up.lock().unwrap().len() <= 9, "eight at a time, and the one that was answered");
     slow.store(false, std::sync::atomic::Ordering::SeqCst);
     until_quiet(&mut rt, &reads);
     let crew = std::mem::take(&mut *looked_up.lock().unwrap());
