@@ -143,7 +143,7 @@ func raiseQuestionAsk(tx *sql.Tx, sessionID string, question surface.ProviderQue
 func questionAskQuestions(asked []surface.Question) []AskQuestion {
 	questions := make([]AskQuestion, 0, len(asked))
 	for _, in := range asked {
-		question := AskQuestion{Question: clip(in.Question, MaxAskQuestion)}
+		question := AskQuestion{Question: clip(in.Question, MaxAskQuestion), Secret: in.Secret}
 		if question.Question != in.Question {
 			question.Detail = clip(in.Question, MaxAskDetail)
 		}

@@ -195,7 +195,8 @@ func codexRequest(threadID, method string, params map[string]any) (surface.Reque
 			if text == "" {
 				continue
 			}
-			entry := surface.Question{Question: text, Header: transcript.String(question, "header")}
+			secret, _ := question["isSecret"].(bool)
+			entry := surface.Question{Question: text, Header: transcript.String(question, "header"), Secret: &secret}
 			for _, option := range asList(question["options"]) {
 				object, _ := option.(map[string]any)
 				entry.Options = append(entry.Options, surface.QuestionOption{Label: transcript.String(object, "label"), Description: transcript.String(object, "description")})
