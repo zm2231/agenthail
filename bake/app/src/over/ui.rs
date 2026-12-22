@@ -285,11 +285,6 @@ pub fn needs_button(s: &App, k: &Kit) -> El {
     needs_labelled(n.map_or_else(|| "Needs you".into(), |n| format!("{n} need you")), n.is_some(), k)
 }
 
-pub fn needs_count_button(s: &App, k: &Kit) -> El {
-    let n = s.ov.needs_count();
-    needs_labelled(n.map_or_else(|| "…".into(), |n| n.to_string()), n.is_some(), k)
-}
-
 fn needs_labelled(label: String, counted: bool, k: &Kit) -> El {
     Button::new(label)
         .variant(ButtonVariant::Ghost)

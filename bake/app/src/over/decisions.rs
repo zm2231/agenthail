@@ -1,5 +1,5 @@
 use rune::{El, TextEdit, Tx, col, el, icon, row, text, text_input};
-use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, IconButton, IconButtonVariant, Kit};
+use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit};
 use rune_theme_opencode::icons;
 
 use feed::decisions::Decision;
@@ -159,42 +159,13 @@ pub fn brief_label(s: &App, project: &str) -> &'static str {
     }
 }
 
-fn brief_help(s: &App, project: &str) -> String {
+pub(crate) fn brief_help(s: &App, project: &str) -> String {
     let lead = s.ov.d.project(project).filter(|p| p.lead.is_some()).map(|p| p.lead_name.clone()).unwrap_or_else(|| "the lead".into());
     match brief_label(s, project) {
         "Catch me up" => format!("Catch me up: ask {lead} for a brief on everything since you last wrote to this project"),
         inbox::BRIEF_AS_NEW => format!("{}: the last request may not have reached {lead}; this asks for a brief as a new request", inbox::BRIEF_AS_NEW),
         _ => format!("Asking {lead} for a brief…"),
     }
-}
-
-fn asking(s: &App, project: &str) -> bool {
-    s.ov.inbox.briefs.get(project).is_some_and(|b| b.asking)
-}
-
-pub fn brief_button(s: &App, project: &str, k: &Kit) -> El {
-    let key = project.to_string();
-    Button::new(brief_label(s, project))
-        .variant(ButtonVariant::Ghost)
-        .control_size(ControlSize::Small)
-        .disabled(asking(s, project))
-        .help(brief_help(s, project))
-        .on_press(move |s: &mut App| inbox::ask_brief(s, &key))
-        .build(k)
-        .key(format!("brief-{project}"))
-}
-
-pub fn brief_icon(s: &App, project: &str, k: &Kit) -> El {
-    let key = project.to_string();
-    IconButton::new(&agenthail_ui::icons::MESSAGE)
-        .variant(IconButtonVariant::Ghost)
-        .control_size(ControlSize::Small)
-        .disabled(asking(s, project))
-        .label(brief_label(s, project))
-        .help(brief_help(s, project))
-        .on_press(move |s: &mut App| inbox::ask_brief(s, &key))
-        .build(k)
-        .key(format!("brief-{project}"))
 }
 
 pub fn brief_note(s: &App, project: &str, k: &Kit) -> Option<El> {

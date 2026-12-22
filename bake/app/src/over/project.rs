@@ -3,55 +3,18 @@ use agenthail_ui::page::Page;
 use rune_kit::{IconButton, IconButtonVariant, Kit};
 use rune_theme_opencode::icons;
 
-use crate::over::ui::{self, BODY, BODY_STRONG, META, Room, strong, weak};
+use crate::over::ui::{self, BODY, META, strong, weak};
 use crate::App;
 
-const LEADING_START: &str = "project-leading-start";
-const TRAILING_END: &str = "project-trailing-end";
-const AVATAR: f32 = 18.0;
 const AVATAR_GAP: f32 = 14.0;
-
-fn trailing_key(s: &App, key: &str, room: Room, k: &Kit) -> String {
-    let brief = crate::over::decisions::brief_label(s, key);
-    let panel = crate::over::panel::shown(s).is_some();
-    format!("project-trailing-{room:?}-{:?}-{brief}-{panel}-{}", s.ov.needs_count(), k.text_size(1.0).to_bits())
-}
-
-fn room(s: &App, key: &str, name: &str, k: &Kit) -> Room {
-    let (Some(start), Some(end)) = (ui::fit_width(s, LEADING_START), ui::fit_width(s, TRAILING_END)) else { return Room::Labels };
-    let sep = rune::text::advance("/", k.text(BODY));
-    let arrows = crate::over::nav::width(s);
-    let shown = rune::text::advance(name, k.text(BODY_STRONG)).min(name_most(s));
-    let crumb = rune::text::advance("Projects", k.text(BODY)) + sep + shown + 16.0;
-    let title = arrows + AVATAR + AVATAR_GAP + crumb;
-    let free = end - start - title.max(k.text_size(ui::TOOLBAR_TITLE_MIN)) - ui::toolbar_fade(k);
-    ui::room(s, free, |room| trailing_key(s, key, room, k))
-}
 
 fn name_most(s: &App) -> f32 {
     (ui::CRUMB_MAX - crate::over::nav::width(s)).max(0.0)
 }
 
-pub(crate) fn page(s: &App, key: &str, overview: bool, body: El, k: &Kit) -> Page {
+pub(crate) fn page(s: &App, key: &str, body: El, k: &Kit) -> Page {
     let name = s.ov.d.project(key).map(|p| p.name.clone()).unwrap_or_default();
-    let room = room(s, key, &name, k);
-    let measure = trailing_key(s, key, room, k);
-    let brief = if room == Room::Icons { crate::over::decisions::brief_icon(s, key, k) } else { crate::over::decisions::brief_button(s, key, k) };
-    let start = if room == Room::Labels { ui::new_session_button(Some(key), k) } else { ui::new_session_icon(Some(key), k) };
-    let needs = if room == Room::Icons { ui::needs_count_button(s, k) } else { ui::needs_button(s, k) };
-    let trailing = row()
-        .key("project-trailing")
-        .gap(10.0)
-        .items_center()
-        .children((!overview).then_some(brief))
-        .children((!overview).then_some(start))
-        .children((!overview).then(|| crate::over::projects::menu_button(key, k)))
-        .children((!overview).then_some(needs))
-        .children(crate::over::panel::shown(s).map(|_| crate::over::panel::button(s, k)))
-        .on_layout(move |s: &mut App, b: [f32; 4]| {
-            ui::keep_width(s, &measure, b[2]);
-            ui::keep_width(s, TRAILING_END, b[0] + b[2]);
-        });
+    let trailing = row().key("project-trailing").gap(10.0).items_center().children(crate::over::panel::shown(s).map(|_| crate::over::panel::button(s, k)));
     if let Some(strip) = crate::ui::tabs::strip(s, k) {
         return Page::new(body).title(crate::over::nav::lead_wide(s, k, strip)).actions(trailing);
     }
@@ -62,18 +25,9 @@ pub(crate) fn page(s: &App, key: &str, overview: bool, body: El, k: &Kit) -> Pag
         .shrink()
         .min_w(0.0)
         .children(crate::over::nav::arrows(s, k))
-        .child(row().gap(AVATAR_GAP).items_center().shrink().min_w(0.0).child(ui::avatar(&name, k)).child(ui::crumb_within(&[("Projects", false), (&name, true)], name_most(s), k)))
-        .on_layout(|s: &mut App, r: [f32; 4]| ui::keep_width(s, LEADING_START, r[0]));
+        .child(row().gap(AVATAR_GAP).items_center().shrink().min_w(0.0).child(ui::avatar(&name, k)).child(ui::crumb_within(&[("Projects", false), (&name, true)], name_most(s), k)));
     Page::new(body).title(leading).actions(trailing)
 }
-
-
-
-
-
-
-
-
 
 pub(crate) fn pending_composer(s: &App, key: &str, lead: &str, pad: f32, k: &Kit) -> El {
     let (to, to2) = (key.to_string(), key.to_string());

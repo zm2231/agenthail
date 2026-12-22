@@ -279,6 +279,11 @@ fn with_nothing_to_decide_home_says_so_and_with_no_projects_it_offers_to_add_one
     let rt = opened(&dir, SIZE, true, Scene { projects: Vec::new(), sessions: Vec::new(), ledgers: Vec::new(), decisions: Some(Vec::new()) });
     assert!(says(&rt, "Add a project to start") && rt.find("home-add-project").is_some());
     assert!(says(&rt, "Nothing needs you."));
+    let mut rt = opened(&dir, SIZE, true, Scene { decisions: Some(Vec::new()), ..busy() });
+    rt.update(|s, _| s.ov.inbox.inbox.as_mut().unwrap().notes = vec!["The laptop didn't answer.".into()]);
+    rt.frame(DT);
+    assert!(says(&rt, "Nothing needs you on the computers that answered. 4 agents are working."), "a computer that didn't answer may hold more: {:?}", texts(&rt));
+    let rt = opened(&dir, SIZE, true, Scene { projects: Vec::new(), sessions: Vec::new(), ledgers: Vec::new(), decisions: Some(Vec::new()) });
     assert!(says(&rt, "across 0 projects") && rt.find("home-count-projects").is_some(), "the header still counts projects: {:?}", texts(&rt));
 }
 

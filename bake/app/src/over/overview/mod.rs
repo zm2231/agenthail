@@ -87,9 +87,7 @@ fn catch_me_up(s: &App, p: &Project, archived: bool, k: &Kit) -> El {
         .control_size(ControlSize::Small)
         .disabled(!live || s.ov.inbox.briefs.get(&p.key).is_some_and(|b| b.asking))
         .on_press(move |s: &mut App| catchup::ask(s, &key));
-    if !live {
-        b = b.help("Set a lead first");
-    }
+    b = b.help(if live { crate::over::decisions::brief_help(s, &p.key) } else { "Set a lead first".into() });
     b.build(k).key("overview-catch-me-up")
 }
 
@@ -215,6 +213,6 @@ pub fn page(s: &App, cx: &mut Cx<App>, key: &str, main_kit: &Kit) -> El {
         let composer = crate::over::project::composer(s, &format!("Tell {}…", p.lead_name), lead, true, &k, main_kit).max_w(crate::over::lanes::PAGE_MAX).px(gutter).pt(space::S8);
         main = main.child(col().w_full().child(composer));
     }
-    let page = crate::over::project::page(s, key, true, main, &k);
+    let page = crate::over::project::page(s, key, main, &k);
     ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, Some(key), None, &k)), page, main_kit)
 }

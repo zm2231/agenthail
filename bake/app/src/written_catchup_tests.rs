@@ -69,6 +69,8 @@ fn a_written_catch_up_shows_its_age_changes_since_and_text() {
     assert!(shown.iter().any(|t| t == "3 changes since"), "{shown:?}");
     assert!(shown.iter().any(|t| t.contains("Export shipped")), "the catch-up text shows: {shown:?}");
     assert!(rt.presented("catchup-again").is_none(), "a fresh catch-up is not folded");
+    let help = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("overview-catch-me-up")).find_map(|e| e.help);
+    assert!(help.is_some_and(|h| h.starts_with("Catch me up: ask ")), "the button says what it asks for");
 }
 
 #[test]

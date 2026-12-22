@@ -185,7 +185,9 @@ fn your_move(s: &App, moves: &[Move], k: &Kit, main_kit: &Kit) -> El {
     let notes = s.ov.inbox.inbox.iter().flat_map(|found| found.notes.iter()).enumerate().map(|(i, note)| parts::words(note.clone(), META, theme::ink2(), k).wrap().key(format!("home-note-{i}")));
     if moves.is_empty() {
         let n = working(s);
-        let said = if n == 0 { "Nothing needs you.".to_string() } else { format!("Nothing needs you. {} working.", plural(n, "agent is", "agents are")) };
+        let partial = s.ov.inbox.inbox.as_ref().is_some_and(|found| !found.notes.is_empty() || found.pending);
+        let nothing = if partial { "Nothing needs you on the computers that answered." } else { "Nothing needs you." };
+        let said = if n == 0 { nothing.to_string() } else { format!("{nothing} {} working.", plural(n, "agent is", "agents are")) };
         return c.child(parts::words(said, BODY, theme::ink2(), k).key("home-nothing")).children(notes);
     }
     let heading = row().w_full().gap(space::S8).items_center().child(parts::words("Your move", TITLE, theme::ink(), k)).child(parts::words(moves.len().to_string(), META, theme::you(), k));
