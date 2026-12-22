@@ -86,7 +86,7 @@ pub struct Pane {
     pub reload: usize,
     pub last_batch: f64,
     pub earlier: Earlier,
-    pub expanding: HashMap<String, Option<String>>,
+    pub expanding: HashMap<String, crate::history::Loading>,
     pub shown: HashMap<String, usize>,
     pub generation: u64,
     pub waiting: Vec<feed::source::Message>,
@@ -274,26 +274,40 @@ fn body_tools(cx: &Cx, item: &feed::Item, head: El, k: &Kit) -> El {
 }
 
 fn body_tools_copying(cx: &Cx, item: &feed::Item, mut head: El, copy: String, k: &Kit) -> El {
-    if item.truncated && item.body_ref.is_some() && !cx.pane.held {
+    use crate::history::Loading;
+    let cut = item.truncated && item.body_ref.is_some();
+    if cut && !cx.pane.held {
         let (sid, iid) = (cx.session.to_string(), item.id.clone());
         head = match cx.pane.expanding.get(&item.id) {
-            Some(None) => head.child(text("Loading all of it…").font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink3())),
-            Some(Some(note)) => head
-                .child(text(note.clone()).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::fail()).truncate().max_w(320.0))
-                .child(action(format!("full-{}", item.id), &icons::ROTATE, "Try again", k).on_press(move |s: &mut App| crate::history::load_body(s, &sid, &iid))),
-            None => head.child(action(format!("full-{}", item.id), &icons::CHEVRON_DOWN, "Show all", k).on_press(move |s: &mut App| crate::history::load_body(s, &sid, &iid))),
+            Some(Loading::Pending(_)) => head.child(text("Loading all of it…").font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink3())),
+            Some(Loading::Missed(m)) => head
+                .child(text(m.note.clone()).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::fail()).truncate().max_w(320.0))
+                .children(m.retry.then(|| action(format!("full-{}", item.id), &icons::ROTATE, "Try again", k).on_press(move |s: &mut App| crate::history::load_body(s, &sid, &iid, None, true)))),
+            None => head.child(action(format!("full-{}", item.id), &icons::CHEVRON_DOWN, "Show all", k).on_press(move |s: &mut App| crate::history::load_body(s, &sid, &iid, None, true))),
         };
     }
-    head.child(action(format!("copy-{}", item.id), &icons::COPY, "Copy", k).on_press(crate::history::copy(copy)))
+    let copying = action(format!("copy-{}", item.id), &icons::COPY, "Copy", k);
+    head.child(if cut { copying.on_press(crate::history::copy_full(cx.session.to_string(), item.id.clone())) } else { copying.on_press(crate::history::copy(copy)) })
+}
+
+fn loads_on_sight(cx: &Cx, item: &feed::Item) -> bool {
+    item.kind == "toolResult" && item.truncated && item.body_ref.is_some() && !cx.pane.held
 }
 
 fn entry_body(cx: &Cx, label: &str, item: &feed::Item, body: &str, k: &Kit) -> El {
     let limit = cx.pane.shown.get(&item.id).copied().unwrap_or(SHOWN_BODY);
     let (shown, clipped) = feed::summary::clip(body, limit);
     let head = body_tools(cx, item, row().w_full().gap(space::S4).items_center().child(text(label.to_string()).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink2())).child(el().grow(1.0)), k);
-    let mut c = col().w_full().gap(space::S4).child(head).child(
-        col().w_full().px(space::S12).py(space::S8).radius(radius::CONTROL).fill(agenthail_ui::theme::ground()).child(text(shown.to_string()).font(k.text(META.mono())).color(agenthail_ui::theme::ink()).wrap().selectable(true)),
-    );
+    let mut shown_el = col().w_full().px(space::S12).py(space::S8).radius(radius::CONTROL).fill(agenthail_ui::theme::ground()).child(text(shown.to_string()).font(k.text(META.mono())).color(agenthail_ui::theme::ink()).wrap().selectable(true));
+    if loads_on_sight(cx, item) {
+        let (sid, iid) = (cx.session.to_string(), item.id.clone());
+        shown_el = shown_el.on_visible(move |s: &mut App, visible, _| {
+            if visible {
+                crate::history::load_body(s, &sid, &iid, None, false);
+            }
+        });
+    }
+    let mut c = col().w_full().gap(space::S4).child(head).child(shown_el);
     if clipped {
         let (iid, more) = (item.id.clone(), limit + SHOWN_BODY * 5);
         let block = cx.block.to_string();
@@ -332,7 +346,8 @@ fn entry_el(cx: &Cx, block: &str, entry: &Entry, k: &Kit) -> El {
     if failure {
         line_el = line_el.child(text("failed").font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::fail()));
     }
-    let line_el = line_el.child(icon(if expanded { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, k.text_size(12.0)).color(agenthail_ui::theme::ink3())).on_press(toggle_in(key, block.to_string()));
+    let cut: Vec<String> = entry.bodies().into_iter().filter(|(_, i)| loads_on_sight(cx, i)).map(|(_, i)| i.id.clone()).collect();
+    let line_el = line_el.child(icon(if expanded { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, k.text_size(12.0)).color(agenthail_ui::theme::ink3())).on_press(open_entry(key, block.to_string(), cx.session.to_string(), cut));
     if !expanded {
         return line_el;
     }
@@ -359,6 +374,18 @@ fn toggle_in(id: String, block: String) -> impl Fn(&mut App) + 'static {
             pane.bump(&block, &mut counter);
         }
         s.counter = counter;
+    }
+}
+
+fn open_entry(id: String, block: String, session: String, cut: Vec<String>) -> impl Fn(&mut App) + 'static {
+    let toggled = toggle_in(id.clone(), block);
+    move |s: &mut App| {
+        toggled(s);
+        if s.open.contains(&id) {
+            for item in &cut {
+                crate::history::load_body(s, &session, item, None, false);
+            }
+        }
     }
 }
 
@@ -611,9 +638,7 @@ fn footer(cx: &Cx, block: &Block, k: &Kit) -> Option<El> {
     let mut line = row().gap(6.0).items_center().pt(space::S2);
     if let Some(full) = cx.pane.transcript.item(item).filter(|i| i.truncated && i.body_ref.is_some()) {
         line = body_tools(cx, full, line.children(sent_at(block, k)), k).child(
-            action(format!("share-{item}"), &icons::SHARE, "Share", k)
-                .help("Shares what has loaded so far; Show all loads the rest first")
-                .on_press(crate::history::share(cx.session.to_string(), format!("share-{item}"), full.text.clone())),
+            action(format!("share-{item}"), &icons::SHARE, "Share", k).on_press(crate::history::share_full(cx.session.to_string(), format!("share-{item}"), item.to_string())),
         );
         return Some(if user { col().w_full().items_end().child(line) } else { line });
     }

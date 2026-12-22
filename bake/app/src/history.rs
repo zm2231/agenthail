@@ -102,14 +102,45 @@ pub fn take_older(s: &mut App, id: String, generation: u64, result: Result<Older
     s.counter = counter;
 }
 
-pub fn load_body(s: &mut App, id: &str, item: &str) {
+pub enum Loading {
+    Pending(Vec<Then>),
+    Missed(Missed),
+}
+
+#[derive(Clone)]
+pub enum Then {
+    Copy,
+    Share(String),
+}
+
+pub struct Missed {
+    pub note: String,
+    pub retry: bool,
+}
+
+fn missed(item: &feed::Item, miss: &feed::body::Miss) -> Missed {
+    let output = item.kind == "toolResult";
+    let what = if output { "output" } else { "message" };
+    match miss {
+        feed::body::Miss::Unreadable => Missed { note: format!("Couldn't load the full {what}."), retry: true },
+        feed::body::Miss::Unavailable => Missed { note: if output { "This output is no longer kept.".into() } else { "This message is no longer kept in full.".into() }, retry: false },
+        feed::body::Miss::Failed(e) => Missed { note: format!("Couldn't load the full {what}: {e}"), retry: true },
+    }
+}
+
+pub fn load_body(s: &mut App, id: &str, item: &str, then: Option<Then>, retry: bool) {
     let Some(client) = s.hosts.client().cloned() else { return };
     let Some(pane) = s.panes.get_mut(id) else { return };
     let Some((body_ref, version)) = pane.transcript.item(item).filter(|i| i.truncated).and_then(|i| Some((i.body_ref.clone()?, i.version))) else { return };
-    if pane.expanding.get(item).is_some_and(|note| note.is_none()) {
-        return;
-    }
-    pane.expanding.insert(item.to_string(), None);
+    let thens = match pane.expanding.get_mut(item) {
+        Some(Loading::Pending(list)) => {
+            list.extend(then);
+            return;
+        }
+        Some(Loading::Missed(m)) if !(retry && m.retry) => return,
+        _ => then.into_iter().collect(),
+    };
+    pane.expanding.insert(item.to_string(), Loading::Pending(thens));
     let mut counter = s.counter;
     pane.bump_item(item, &mut counter);
     s.counter = counter;
@@ -120,25 +151,67 @@ pub fn load_body(s: &mut App, id: &str, item: &str) {
     });
 }
 
-pub fn take_body(s: &mut App, id: String, generation: u64, item: String, version: u64, result: Result<String, String>) {
+pub fn take_body(s: &mut App, tx: &mut Tx, id: String, generation: u64, item: String, version: u64, result: Result<String, feed::body::Miss>) {
     let mut counter = s.counter;
     let Some(pane) = s.panes.get_mut(&id).filter(|p| p.generation == generation) else { return };
-    match result {
-        Ok(text) => {
-            pane.expanding.remove(&item);
-            if pane.transcript.expand(&item, version, text) {
-                pane.rebuild(&mut counter);
-                s.panes_moved = true;
-            } else {
-                pane.bump_item(&item, &mut counter);
+    let thens = match pane.expanding.remove(&item) {
+        Some(Loading::Pending(thens)) => thens,
+        _ => Vec::new(),
+    };
+    let Some(shown) = pane.transcript.item(&item).cloned() else { return };
+    match result.map(|text| pane.transcript.expand(&item, version, text)) {
+        Ok(true) => {
+            pane.rebuild(&mut counter);
+            s.panes_moved = true;
+            s.counter = counter;
+            let full = s.panes.get(&id).and_then(|p| p.transcript.item(&item)).map(|i| i.text.clone()).unwrap_or_default();
+            for then in thens {
+                match then {
+                    Then::Copy => tx.copy(full.clone()),
+                    Then::Share(anchor) => share(id.clone(), anchor, full.clone())(s, tx),
+                }
+            }
+            return;
+        }
+        Ok(false) if shown.truncated && shown.version != version => {
+            s.counter = counter;
+            let mut thens = thens.into_iter();
+            load_body(s, &id, &item, thens.next(), true);
+            for then in thens {
+                load_body(s, &id, &item, Some(then), true);
+            }
+            return;
+        }
+        Ok(false) => {
+            if shown.truncated {
+                pane.expanding.insert(item.clone(), Loading::Missed(missed(&shown, &feed::body::Miss::Failed("it changed while loading".into()))));
             }
         }
-        Err(error) => {
-            pane.expanding.insert(item.clone(), Some(format!("Couldn't load the full message: {error}")));
-            pane.bump_item(&item, &mut counter);
+        Err(miss) => {
+            pane.expanding.insert(item.clone(), Loading::Missed(missed(&shown, &miss)));
         }
     }
+    pane.bump_item(&item, &mut counter);
     s.counter = counter;
+}
+
+pub fn copy_full(session: String, item: String) -> impl Fn(&mut App, &mut Tx) + 'static {
+    move |s: &mut App, tx: &mut Tx| match s.panes.get(&session).and_then(|p| p.transcript.item(&item)) {
+        Some(i) if i.truncated && i.body_ref.is_some() => load_body(s, &session, &item, Some(Then::Copy), true),
+        Some(i) => tx.copy(i.text.clone()),
+        None => {}
+    }
+}
+
+pub fn share_full(session: String, anchor: String, item: String) -> impl Fn(&mut App, &mut Tx) + 'static {
+    move |s: &mut App, tx: &mut Tx| match s.panes.get(&session).and_then(|p| p.transcript.item(&item)) {
+        Some(i) if i.truncated && i.body_ref.is_some() => load_body(s, &session, &item, Some(Then::Share(anchor.clone())), true),
+        Some(i) => {
+            let text = i.text.clone();
+            share(session.clone(), anchor.clone(), text)(s, tx)
+        }
+        None => {}
+    }
 }
 
 pub fn show_more(s: &mut App, block: &str, item: &str, limit: usize) {
