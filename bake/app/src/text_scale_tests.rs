@@ -9,7 +9,7 @@ pub(super) fn laid_out(scale: f32, screen: &str, dir: &Dir) -> Runtime<App> {
     laid_out_in(scale, screen, dir, SIZE, None)
 }
 
-fn laid_out_in(scale: f32, screen: &str, dir: &Dir, size: (f32, f32), name: Option<&str>) -> Runtime<App> {
+pub(super) fn laid_out_in(scale: f32, screen: &str, dir: &Dir, size: (f32, f32), name: Option<&str>) -> Runtime<App> {
     crate::look::hold_text_scale(Some(scale));
     let mut all = vec![session("a", 0, name.map_or(json!({}), |n| json!({"name": n}))), session("b", 1, json!({}))];
     all.push(session("q", 3, json!({"surface": "codex", "name": "queue"})));

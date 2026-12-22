@@ -53,8 +53,12 @@ fn elsewhere(s: &App, session: &str, host: &str) -> Option<String> {
     if here.is_some_and(|h| names(h) || (local(h) && local(found))) {
         return None;
     }
-    let name = if found.display_name.is_empty() { &found.name } else { &found.display_name };
-    (!name.is_empty() && name != &found.id).then(|| name.clone())
+    computer_name(found)
+}
+
+pub fn computer_name(host: &Named) -> Option<String> {
+    let name = if host.display_name.is_empty() { &host.name } else { &host.display_name };
+    (!name.trim().is_empty() && name != &host.id).then(|| name.clone())
 }
 
 pub fn badge(who: &Who, size: f32) -> El {
@@ -65,4 +69,8 @@ pub fn badge(who: &Who, size: f32) -> El {
         .justify_center()
         .fill(rune::oklch(0.56, 0.13, who.hue()))
         .child(text(who.initial()).font(rune::TextStyle::new(size * 0.5, 700.0)).color(Color::WHITE))
+}
+
+pub fn ink(name: &str) -> Color {
+    rune::oklch(if theme::paint().dark { 0.78 } else { 0.50 }, 0.12, theme::hue_for(name.trim_start_matches('@')))
 }

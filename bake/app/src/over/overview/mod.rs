@@ -211,7 +211,7 @@ pub fn page(s: &App, cx: &mut Cx<App>, key: &str, main_kit: &Kit) -> El {
     let mut main = col().w_full().h_full().child(scroll);
     if let (Some(lead), false) = (&p.lead, archived) {
         let composer = crate::over::project::composer(s, &format!("Tell {}…", p.lead_name), lead, true, &k, main_kit).max_w(crate::over::lanes::PAGE_MAX).px(gutter).pt(space::S8);
-        main = main.child(col().w_full().child(composer));
+        main = main.child(col().w_full().items_center().children(crate::over::lead::crew_line(s, lead, &k)).child(composer));
     }
     let page = crate::over::project::page(s, key, main, &k);
     ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, Some(key), None, &k)), page, main_kit)

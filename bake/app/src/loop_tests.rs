@@ -2448,3 +2448,6 @@ fn a_pane_read_through_empty_stays_the_transcript_as_live_messages_arrive() {
     batch(&stream, 4, json!([person("u3", 1), person("u4", 2)]));
     assert!(rebuilt(&mut rt) == ["a"] && rt.state.panes["a"].read_through, "live messages after an empty read-through count");
 }
+
+#[path = "lead_chat_tests.rs"]
+mod lead_chat;

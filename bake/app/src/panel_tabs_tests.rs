@@ -15,7 +15,11 @@ fn says(rt: &Runtime<App>, words: &str) -> bool {
 }
 
 fn with_views(dir: &Dir) -> Runtime<App> {
-    let mut rt = super::text_scale::laid_out(1.0, "session", dir);
+    with_views_at(dir, (1440.0, 900.0))
+}
+
+fn with_views_at(dir: &Dir, size: (f32, f32)) -> Runtime<App> {
+    let mut rt = super::text_scale::laid_out_in(1.0, "session", dir, size, None);
     rt.update(|s, _| {
         let items: Vec<feed::Item> = serde_json::from_value(json!([
             {"id": "u2", "kind": "message", "role": "user", "text": "Chart the sales."},
@@ -358,4 +362,50 @@ fn many_tabs_stay_on_one_scrolling_row() {
     }
     let last = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("panel-tab-ext:local/inbox/page")).unwrap().rect;
     assert!(last[0] >= strip[0] - 0.5 && last[0] + last[2] <= strip[0] + strip[2] + 0.5, "selecting a tab scrolls it into view: {last:?} in {strip:?}");
+}
+
+#[test]
+fn overview_decisions_and_changes_stay_in_reach_beside_scrolling_tabs() {
+    if !isolated("panel_tabs::overview_decisions_and_changes_stay_in_reach_beside_scrolling_tabs") {
+        return;
+    }
+    let dir = Dir::new("panel-reach");
+    for size in [(1100.0, 800.0), (1440.0, 900.0)] {
+        let mut rt = with_views_at(&dir, size);
+        publish(&mut rt, 3);
+        rt.update(|s, _| {
+            let items: Vec<feed::Item> = serde_json::from_value(json!([
+                {"id": "c9", "kind": "toolCall", "title": "mcp__agenthail__agenthail_view", "callId": "k9", "text": "{\"name\":\"latency\"}", "timestamp": "2099-01-01T00:00:09Z"},
+                {"id": "r9", "kind": "toolResult", "callId": "k9", "text": "{}", "timestamp": "2099-01-01T00:00:09Z", "view": {"name": "latency", "title": "Latency by region", "height": 240, "version": 1}},
+            ]))
+            .unwrap();
+            if let Some(pane) = s.panes.get_mut("a") {
+                pane.transcript.apply(200, items.into_iter().map(feed::wire::Event::Upsert).collect());
+                let mut counter = 0;
+                pane.rebuild(&mut counter);
+            }
+            crate::ui::panel::pin_extension(s, "local/notes/page");
+            crate::ui::panel::select(s, "ext:local/notes/page");
+        });
+        for _ in 0..60 {
+            rt.frame(DT);
+        }
+        let rect = |key: &str| rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).map(|e| e.rect).unwrap_or_else(|| panic!("{size:?}: {key} is laid out"));
+        let (panel, strip, add) = (rect("panel-tabs"), rect("panel-tabs-scroll"), rect("panel-add-trigger"));
+        for fixed in ["panel-tab-overview", "panel-tab-decisions", "panel-tab-changes"] {
+            let r = rect(fixed);
+            assert!(r[0] >= panel[0] - 0.5 && r[0] + r[2] <= strip[0] + 0.5, "{size:?}: {fixed} {r:?} stays whole, left of the scrolling tabs {strip:?}");
+        }
+        for moving in ["panel-tab-view:sales", "panel-tab-view:latency", "panel-tab-ext:local/notes/page"] {
+            assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some(moving) && e.path.contains("/panel-tabs-scroll/")), "{size:?}: {moving} scrolls");
+        }
+        assert!(strip[0] + strip[2] <= add[0] + 0.5, "{size:?}: + never sits over a tab: {strip:?} {add:?}");
+        let notes = rect("panel-tab-ext:local/notes/page");
+        assert!(notes[0] >= strip[0] - 0.5 && notes[0] + notes[2] <= strip[0] + strip[2] + 0.5, "{size:?}: the chosen tab is scrolled into view");
+        rt.update(|s, _| crate::ui::panel::select(s, crate::ui::panel::OVERVIEW));
+        for _ in 0..30 {
+            rt.frame(DT);
+        }
+        assert_eq!(rt.state.tab, crate::ui::panel::OVERVIEW);
+    }
 }
