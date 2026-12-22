@@ -376,6 +376,7 @@ pub fn view(s: &App, layer: &mut Vec<El>, k: &Kit) {
         .w_full()
         .max_w(k.text_size(640.0))
         .radius(theme::radius::CARD)
+        .backdrop_blur(theme::paint().blur)
         .fill(theme::paint().float)
         .box_shadow(theme::float_shadow(theme::paint().dark))
         .child(search)

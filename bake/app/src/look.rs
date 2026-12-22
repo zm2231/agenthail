@@ -19,6 +19,7 @@ use agenthail_ui::theme::{self, Paint};
 use agenthail_ui::wake::channel;
 
 const SAMPLE_SIDE: u32 = 512;
+const WASH: Color = Color { r: 1.0, g: 1.0, b: 1.0, a: 0.025 };
 const SIGN_IN_WAIT: Duration = Duration::from_secs(10);
 const FIRST_READ_RETRY: Duration = Duration::from_secs(10);
 
@@ -551,7 +552,7 @@ fn chrome_kit(env: &KitEnv, paint: &Paint, roles: Roles, drawn: bool, behinds: B
 fn toned(k: &mut Kit, p: &Paint, roles: Roles, drawn: bool) {
     let c = &mut k.c;
     c.bg_deep = if drawn { p.side } else { Color::TRANSPARENT };
-    (c.bg_base, c.page) = (p.ground, p.ground);
+    (c.bg_base, c.page) = (p.pane, p.pane);
     (c.layer_01, c.surface_base, c.surface_raised, c.surface_raised_base) = (p.raised, p.raised, p.raised, p.raised);
     c.surface_float = p.float;
     (c.hover, c.surface_hover, c.surface_raised_hover) = (p.hover, p.hover, over(p.hover, p.raised));
@@ -570,6 +571,7 @@ fn toned(k: &mut Kit, p: &Paint, roles: Roles, drawn: bool) {
     let float = vec![theme::float_shadow(p.dark)];
     (k.elevation.floating, k.elevation.overlay, k.elevation.md) = (float.clone(), float.clone(), float);
     (k.elevation.raised, k.elevation.button_neutral, k.elevation.button_contrast) = (Vec::new(), Vec::new(), Vec::new());
+    k.metrics.popup_backdrop = (p.float.a < 1.0).then_some(rune_kit::PopupBackdrop { sigma: p.blur, fill_alpha: 1.0, fill: Some(p.float) });
     k.metrics.radio_look = Some(rune_kit::RadioLook { border_width: 1.0, unchecked_border: Some(p.ink3), ..rune_kit::RadioLook::kit(k) });
     k.roles = roles.kit();
     k.c.warning.fg = roles.needs_attention;
@@ -578,7 +580,7 @@ fn toned(k: &mut Kit, p: &Paint, roles: Roles, drawn: bool) {
 fn kit_key(paint: &Paint, roles: &Roles, drawn: bool, behinds: Backdrops, scale: f32) -> String {
     let q = |c: Color| [quant(fl::gamma(c.r)), quant(fl::gamma(c.g)), quant(fl::gamma(c.b)), quant(c.a)];
     let p = paint;
-    let tokens = [p.ground, p.side, p.raised, p.float, p.hover, p.selected, p.line, p.ink, p.ink2, p.ink3, p.you, p.you_wash, p.fail, p.pass, p.focus, p.edge];
+    let tokens = [p.ground, p.side, p.raised, p.float, p.pane, p.glass, p.hover, p.selected, p.line, p.ink, p.ink2, p.ink3, p.you, p.you_wash, p.fail, p.pass, p.focus, p.edge];
     let colors: Vec<[u32; 4]> = tokens.into_iter().chain(behinds).chain(Role::ALL.map(|r| roles.get(r))).map(q).collect();
     format!("{}:{drawn}:{}:{colors:?}", paint.dark, scale.to_bits())
 }
@@ -633,12 +635,17 @@ pub fn frame<S, R>(cx: &mut Cx<S>, session: bool, glass: bool, build: impl FnOnc
             let strength = if session { s.look.session_opacity } else { s.look.opacity };
             let [worst, other, bare] = samples(s, dark, ground);
             let (pane, pane_rgb) = s.look.pane_tint(dark, accent_rgb, worst, ground, tint, strength, s.look.pane_opacity);
+            let (float, float_rgb) = s.look.pane_tint(dark, accent_rgb, worst, ground, tint, strength, s.look.float_opacity);
             paint.blur = s.look.blur / 3.0;
             paint.side = rgb(pane_rgb).alpha(pane);
+            paint.pane = WASH;
+            paint.glass = rgb(float_rgb).alpha(float);
+            paint.float = paint.glass;
             paint.edge = Color::WHITE.alpha(s.look.border);
             let ink = if dark { [0.0; 3] } else { [1.0; 3] };
             [worst, other, bare].map(|w| rgb(fl::blend(fl::blend(ground, w, strength), ink, s.look.dim)))
         } else {
+            paint.blur = 0.0;
             [paint.side; 3]
         };
         let floors: Vec<Color> = behinds.iter().map(|&b| over(paint.side, b)).collect();
@@ -701,6 +708,15 @@ pub fn backdrop(session: bool) -> El {
         }
         root
     })
+}
+
+#[cfg(test)]
+pub fn take_picture(path: &str, decoded: fl::Decoded) {
+    STATE.with_borrow_mut(|s| {
+        if let Some(tx) = &s.tx {
+            let _ = tx.send(Got::Image(path.to_string(), s.screen, Ok(decoded)));
+        }
+    });
 }
 
 #[cfg(test)]

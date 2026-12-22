@@ -288,6 +288,7 @@ pub fn view(s: &App, layer: &mut Vec<El>, k: &Kit) {
         .key("activity")
         .w(720.0)
         .radius(agenthail_ui::theme::radius::CARD)
+        .backdrop_blur(agenthail_ui::theme::paint().blur)
         .fill(agenthail_ui::theme::paint().float)
         .box_shadow(agenthail_ui::theme::float_shadow(agenthail_ui::theme::paint().dark))
         .child(title)

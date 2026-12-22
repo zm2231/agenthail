@@ -136,21 +136,21 @@ fn sidebar_monograms_grow_with_the_text_and_keep_the_name_beside_them() {
     }
 }
 
-struct Capture {
+pub(super) struct Capture {
     gpu: rune::render::Gpu,
     renderer: rune::render::Renderer,
     target: rune::render::Offscreen,
 }
 
 impl Capture {
-    fn new() -> Capture {
+    pub(super) fn new() -> Capture {
         let gpu = rune::render::Gpu::headless();
         let renderer = rune::render::Renderer::new(&gpu.device, rune::render::OFFSCREEN_FORMAT);
         let target = rune::render::Offscreen::new(&gpu.device, SIZE.0 as u32, SIZE.1 as u32);
         Capture { gpu, renderer, target }
     }
 
-    fn pixels<S: 'static>(&mut self, rt: &mut Runtime<S>) -> Vec<u8> {
+    pub(super) fn pixels<S: 'static>(&mut self, rt: &mut Runtime<S>) -> Vec<u8> {
         rt.frame(DT);
         self.renderer.render_runtime_to_offscreen(&self.gpu.device, &self.gpu.queue, &self.target, rt);
         self.target.read(&self.gpu.device)

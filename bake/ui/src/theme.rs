@@ -44,6 +44,8 @@ pub struct Paint {
     pub side: Color,
     pub raised: Color,
     pub float: Color,
+    pub pane: Color,
+    pub glass: Color,
     pub hover: Color,
     pub selected: Color,
     pub line: Color,
@@ -74,6 +76,8 @@ impl Paint {
             side: oklch(0.150, 0.004, GRAPHITE),
             raised: oklch(0.212, 0.005, GRAPHITE),
             float: oklch(0.235, 0.006, GRAPHITE),
+            pane: oklch(0.170, 0.004, GRAPHITE),
+            glass: oklch(0.212, 0.005, GRAPHITE),
             hover: Color::WHITE.alpha(0.045),
             selected: Color::WHITE.alpha(0.085),
             line: Color::WHITE.alpha(0.075),
@@ -106,6 +110,8 @@ impl Paint {
             side: oklch(0.962, 0.003, GRAPHITE),
             raised: oklch(0.968, 0.003, GRAPHITE),
             float: oklch(1.0, 0.0, 0.0),
+            pane: oklch(0.992, 0.002, GRAPHITE),
+            glass: oklch(0.968, 0.003, GRAPHITE),
             hover: Color::BLACK.alpha(0.040),
             selected: Color::BLACK.alpha(0.070),
             line: Color::BLACK.alpha(0.085),
@@ -130,6 +136,8 @@ impl Paint {
             side: f(self.side),
             raised: f(self.raised),
             float: f(self.float),
+            pane: f(self.pane),
+            glass: f(self.glass),
             hover: f(self.hover),
             selected: f(self.selected),
             line: f(self.line),
@@ -171,6 +179,14 @@ pub fn paint() -> Paint {
 
 pub fn ground() -> Color {
     paint().ground
+}
+
+pub fn pane() -> Color {
+    paint().pane
+}
+
+pub fn glass() -> Color {
+    paint().glass
 }
 
 pub fn raised() -> Color {
@@ -250,6 +266,6 @@ fn key_of(p: &Paint) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     (p.dark, p.increased, p.ground, p.side, p.raised, p.float, p.hover, p.selected, p.line, p.ink, p.ink2, p.ink3).hash(&mut h);
-    (p.working, p.you, p.you_fill, p.you_wash, p.fail, p.pass, p.focus, p.edge, p.blur.to_bits()).hash(&mut h);
+    (p.working, p.you, p.you_fill, p.you_wash, p.fail, p.pass, p.focus, p.edge, p.blur.to_bits(), p.pane, p.glass).hash(&mut h);
     h.finish()
 }

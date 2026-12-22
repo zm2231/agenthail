@@ -117,13 +117,15 @@ fn text_on_the_apps_own_cards_and_glass_is_held_to_body_contrast() {
 }
 
 #[test]
-fn glass_makes_only_the_side_translucent() {
-    let paint = Paint { side: Paint::dark().side.alpha(0.5), ..Paint::dark() };
+fn glass_shows_the_wallpaper_through_every_pane_but_keeps_cards_solid() {
+    let dark = Paint::dark();
+    let paint = Paint { side: dark.side.alpha(0.5), pane: rune::Color { r: 1.0, g: 1.0, b: 1.0, a: 0.025 }, ..dark };
     let roles = Roles::of(&Kit::neutral(true));
     let behind = rune::oklch(0.2, 0.02, 250.0);
     let main = main_kit(&KitEnv::new(true), &paint, roles, true, [behind; 3], 1.0);
-    assert_eq!(main.c.bg_deep, paint.side, "the sidebar and panel show the wallpaper through");
-    assert_eq!((main.c.bg_base, main.c.surface_raised), (paint.ground, paint.raised), "the reading column and cards stay on plain ground");
+    assert_eq!(main.c.bg_deep, paint.side, "the sidebar shows the wallpaper through");
+    assert_eq!((main.c.bg_base, main.c.page), (paint.pane, paint.pane), "the main pane and panel show the wallpaper through");
+    assert_eq!(main.c.surface_raised, paint.raised, "cards stay solid");
     assert_eq!((main.c.text_base, main.c.text_muted), (paint.ink, paint.ink2), "a dark wash over the wallpaper is not read as a light surface");
 }
 

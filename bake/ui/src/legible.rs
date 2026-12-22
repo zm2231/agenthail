@@ -44,7 +44,7 @@ pub fn held(color: Color, surfaces: &[Color], min: f32) -> Color {
 }
 
 pub fn surfaces(paint: &Paint, floors: &[Color]) -> Vec<Color> {
-    floors.iter().flat_map(|&f| [f, over(paint.ground, f), over(paint.raised, f), over(paint.float, f)]).collect()
+    floors.iter().flat_map(|&f| [f, over(paint.ground, f), over(paint.pane, f), over(paint.raised, f), over(paint.float, f), over(paint.glass, f)]).collect()
 }
 
 pub fn hold_paint(paint: &mut Paint, roles: &mut Roles, floors: &[Color], body: f32, increased: bool) {

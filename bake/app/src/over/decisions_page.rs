@@ -223,7 +223,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &str, main_kit: &Kit) -> El {
         .child(filter(s, &k));
     let gutter = if narrow(s) { 16.0 } else { 32.0 };
     let page = col().w_full().items_center().gap(12.0).px(gutter).pt(24.0).pb(48.0).child(heading).child(body(s, key, &name, &k, main_kit)).on_layout(|s: &mut App, r: [f32; 4]| ui::keep_width(s, PAGE_WIDTH, r[2]));
-    let main = col().key("decisions-page").w_full().h_full().fill(agenthail_ui::theme::ground()).scroll(ScrollSpec { stick_bottom: false }).child(page);
+    let main = col().key("decisions-page").w_full().h_full().fill(agenthail_ui::theme::pane()).scroll(ScrollSpec { stick_bottom: false }).child(page);
     let project = key.to_string();
     let short = narrow(s);
     let named = !short && !name.is_empty();

@@ -104,7 +104,8 @@ pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
         .w_full()
         .max_w(look::COLUMN)
         .radius(radius::CARD)
-        .fill(agenthail_ui::theme::raised())
+        .backdrop_blur(agenthail_ui::theme::paint().blur)
+        .fill(agenthail_ui::theme::glass())
         .border(if s.attach.dropping { 1.5 } else { 1.0 }, if s.attach.dropping { agenthail_ui::theme::focus() } else { agenthail_ui::theme::line() })
         .child(
             col()
@@ -210,7 +211,7 @@ pub(crate) fn changes_panel(s: &App, id: &str, k: &Kit) -> El {
             .child(text("Edits the agent makes show here as diffs, newest first.").font(k.text(META)).color(ink3()).wrap().max_w(260.0))
             .children(note.map(|n| text(n).font(k.text(META)).color(you()).wrap().max_w(260.0).key("changes-checkout-note")));
     }
-    let look = rune_kit::diff::DiffLook::from_kit(k).border(rune::Color::TRANSPARENT).header(k.c.bg_base).hover(agenthail_ui::theme::hover());
+    let look = rune_kit::diff::DiffLook::from_kit(k).border(rune::Color::TRANSPARENT).header(agenthail_ui::theme::ground()).hover(agenthail_ui::theme::hover());
     let diff = rune_kit::diff::DiffView::new(|s: &App| &s.diff, |s: &mut App| &mut s.diff).key("diff").look(look).file_header({
         let k = k.clone();
         move |s: &App, f, collapsed| file_row(s, f, collapsed, &k)
@@ -242,11 +243,11 @@ fn file_row(s: &App, f: usize, collapsed: bool, k: &Kit) -> El {
         .child(el().grow(1.0).a11y_hidden())
         .children(count(adds, "+", agenthail_ui::theme::pass()))
         .children(count(dels, "−", agenthail_ui::theme::fail()));
-    row_band(row, k)
+    row_band(row)
 }
 
-fn row_band(row: El, k: &Kit) -> El {
-    rune::row().w_full().h_full().items_center().fill(k.c.bg_base).child(row)
+fn row_band(row: El) -> El {
+    rune::row().w_full().h_full().items_center().fill(agenthail_ui::theme::ground()).child(row)
 }
 
 const CARD_MOST: f32 = 400.0;
@@ -349,7 +350,7 @@ pub(crate) fn session_screen(s: &App, k: &Kit) -> El {
             None => gone,
         };
     };
-    let center = col().grow(1.0).h_full().min_w(0.0).fill(agenthail_ui::theme::ground()).child(header(s, x, k)).children(lead_strip(s, x, k).map(|strip| col().w_full().items_center().child(strip))).children(crate::over::lead::part(s, &id, k)).children(refused).children(waiting_part(s, x, k));
+    let center = col().grow(1.0).h_full().min_w(0.0).fill(agenthail_ui::theme::pane()).child(header(s, x, k)).children(lead_strip(s, x, k).map(|strip| col().w_full().items_center().child(strip))).children(crate::over::lead::part(s, &id, k)).children(refused).children(waiting_part(s, x, k));
     let bottom = match feed::notice::read_only(x) {
         Some(why) => read_only(s, x, why, k),
         None => composer(s, x, k),
@@ -397,7 +398,8 @@ pub(crate) fn read_only(s: &App, x: &Session, why: String, k: &Kit) -> El {
         .w_full()
         .max_w(look::COLUMN)
         .radius(radius::CARD)
-        .fill(agenthail_ui::theme::raised())
+        .backdrop_blur(agenthail_ui::theme::paint().blur)
+        .fill(agenthail_ui::theme::glass())
         .border(1.0, agenthail_ui::theme::line())
         .children(crate::ui::background::dock(s, x, k))
         .child(closed_note(why, k));

@@ -76,6 +76,8 @@ mod panel_tabs;
 mod panel_decisions;
 #[path = "panel_card_tests.rs"]
 mod panel_card;
+#[path = "glass_keys_tests.rs"]
+mod glass_keys;
 #[path = "steer_now_tests.rs"]
 mod steer_now;
 #[path = "session_rows_tests.rs"]
