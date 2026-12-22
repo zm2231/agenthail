@@ -4,7 +4,7 @@ use rune::{Cx, El, ScrollSpec, Tx, col, el, icon, row};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, KitCx};
 use rune_theme_opencode::icons;
 
-use feed::decisions::Decision;
+use feed::decisions::{Decision, Own};
 use feed::derive::overview::digest_rows;
 
 use crate::over::decision_card::{self, MAX_W};
@@ -63,7 +63,9 @@ pub fn moves(s: &App) -> Vec<Move<'_>> {
         }
     }
     let Some(inbox) = &s.ov.inbox.inbox else { return out };
-    let mut rest: Vec<&Decision> = inbox.decisions.iter().filter(|d| !seen.contains(&d.id()) && !need_acts::stale(s, d)).collect();
+    let settled = |d: &Decision| feed::review::target(d).and_then(|t| s.ov.d.work.get(&crate::over::WorkKey::new(&t.ledger_key, &t.work_item))).is_some_and(|w| feed::derive::needs::moved_on(w, &d.since) || crate::over::inbox::sent_for(&s.ov.inbox, w).is_some());
+    let archived = |d: &Decision| s.ov.d.session(&d.session_id).is_some_and(|x| x.archived);
+    let mut rest: Vec<&Decision> = inbox.decisions.iter().filter(|d| !seen.contains(&d.id()) && !settled(d) && !archived(d) && !need_acts::stale(s, d)).collect();
     rest.sort_by(|a, b| a.rank().cmp(&b.rank()).then_with(|| a.since.cmp(&b.since)));
     out.extend(rest.into_iter().map(Move::Decision));
     out
@@ -105,7 +107,7 @@ fn sentence(s: &App, mine: Option<usize>, projects: usize, k: &Kit) -> El {
     match mine {
         Some(0) => {}
         Some(n) => said.push(clause(feed::derive::text::needs_you(n), theme::you(), "home-count-needs", scroll_to(YOUR_MOVE), k)),
-        None => said.push(parts::words("Looking for what needs you", META, theme::ink2(), k)),
+        None => said.push(parts::words(if s.ov.own() == Own::Failed { "Couldn't read what needs you" } else { "Looking for what needs you" }, META, theme::ink2(), k)),
     }
     let working = clause(
         format!("{} working", working(s)),
@@ -181,7 +183,7 @@ fn measured_card(card: El, id: String) -> El {
 }
 
 fn looking(s: &App, moves: &[Move]) -> bool {
-    s.ov.inbox.inbox.is_none() && moves.is_empty() && s.hosts.client().is_some()
+    s.ov.own() == Own::Looking && moves.is_empty() && s.hosts.client().is_some()
 }
 
 fn your_move(s: &App, moves: &[Move], k: &Kit, main_kit: &Kit) -> El {
@@ -189,7 +191,12 @@ fn your_move(s: &App, moves: &[Move], k: &Kit, main_kit: &Kit) -> El {
     if looking(s, moves) {
         return c.child(parts::heading("Your move", None, k)).child(crate::over::decisions_page::skeleton(k)).child(crate::over::decisions_page::skeleton(k));
     }
-    let notes = s.ov.inbox.inbox.iter().flat_map(|found| found.notes.iter()).enumerate().map(|(i, note)| parts::words(note.clone(), META, theme::ink2(), k).wrap().key(format!("home-note-{i}")));
+    let unread = s.ov.own() == Own::Failed;
+    let notes = s.ov.inbox.inbox.iter().flat_map(|found| found.notes_beside(unread)).enumerate().map(|(i, note)| parts::words(note, META, theme::ink2(), k).wrap().key(format!("home-note-{i}")));
+    let problem = unread.then(|| crate::over::decisions_page::problem(format!("Couldn't read what needs you on {}. Trying again.", crate::pairing::here()), k));
+    if moves.is_empty() && unread {
+        return c.child(parts::heading("Your move", None, k)).children(problem).children(notes);
+    }
     if moves.is_empty() {
         let n = working(s);
         let partial = s.ov.inbox.inbox.as_ref().is_some_and(|found| !found.notes.is_empty() || found.pending);
@@ -197,8 +204,8 @@ fn your_move(s: &App, moves: &[Move], k: &Kit, main_kit: &Kit) -> El {
         let said = if n == 0 { nothing.to_string() } else { format!("{nothing} {} working.", plural(n, "agent is", "agents are")) };
         return c.child(parts::words(said, BODY, theme::ink2(), k).key("home-nothing")).children(notes);
     }
-    let heading = row().w_full().gap(space::S8).items_center().child(parts::words("Your move", TITLE, theme::ink(), k)).child(parts::words(moves.len().to_string(), META, theme::you(), k));
-    c = c.child(col().key("home-move-head").w_full().gap(space::S12).child(heading).children(notes).on_layout_tx(height(MOVE_HEAD_H.into())));
+    let heading = row().w_full().gap(space::S8).items_center().child(parts::words("Your move", TITLE, theme::ink(), k)).children(crate::over::needs_count(s).map(|n| parts::words(n.to_string(), META, theme::you(), k).key("home-move-count")));
+    c = c.child(col().key("home-move-head").w_full().gap(space::S12).child(heading).children(problem).children(notes).on_layout_tx(height(MOVE_HEAD_H.into())));
     let open = s.ov.open_lanes.contains(MORE_MOVES);
     let fit = fitting(s, moves);
     let shown = if open { moves.len() } else { fit };
@@ -254,7 +261,7 @@ fn since(what: &str, ago: &str) -> String {
 
 fn status(s: &App, p: &Project) -> Vec<(String, bool)> {
     let mut out = Vec::new();
-    let needs = s.ov.needs.iter().filter(|n| n.project_key == p.key).count();
+    let needs = s.ov.needs_in(&p.key).unwrap_or_default();
     if needs > 0 {
         out.push((format!("{needs} need{} you", if needs == 1 { "s" } else { "" }), true));
     }
@@ -408,7 +415,7 @@ fn actions(s: &App, k: &Kit) -> El {
 pub fn page(s: &App, cx: &mut Cx<App>, main_kit: &Kit) -> El {
     let k = cx.kit();
     let moves = moves(s);
-    let mine = if looking(s, &moves) { None } else { s.ov.counted(moves.len()) };
+    let mine = crate::over::needs_count(s);
     let (active, quiet) = active(s);
     let body = col()
         .key("home-body")

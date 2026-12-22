@@ -576,7 +576,7 @@ fn rebuild(s: &mut App) -> bool {
     over::worksearch::follow(s, &places);
     over::search::world_changed(s);
     over::worksearch::world_changed(s);
-    settings::sessions_changed(&s.sessions, &s.ov.needs, s.ov.needs_count());
+    settings::sessions_changed(&s.sessions, &s.ov.needs, over::needs_count(s));
     s.panes_moved = false;
     s.built_at = s.clock;
     #[cfg(test)]
@@ -1718,7 +1718,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
                 s.requests.insert(id.clone(), requests);
                 let focused = over::focused_need(s);
                 over::requested_needs(s, focused);
-                settings::sessions_changed(&s.sessions, &s.ov.needs, s.ov.needs_count());
+                settings::sessions_changed(&s.sessions, &s.ov.needs, over::needs_count(s));
                 over::inbox::card_read(s, &id);
             }
             Bg::Answered(id, request, result) => {

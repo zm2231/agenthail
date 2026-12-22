@@ -148,7 +148,7 @@ fn decisions(s: &App, key: &str, k: &Kit, main_kit: &Kit) -> Option<El> {
     if total == 0 {
         return None;
     }
-    let head = row().w_full().gap(space::S8).items_center().child(parts::words("Your move", TITLE, theme::ink(), k)).child(parts::words(total.to_string(), META, theme::you(), k));
+    let head = row().w_full().gap(space::S8).items_center().child(parts::words("Your move", TITLE, theme::ink(), k)).children(s.ov.needs_in(key).map(|n| parts::words(n.to_string(), META, theme::you(), k)));
     let mut c = col().key(YOUR_MOVE).w_full().gap(space::S12).child(head);
     for n in capped.shown {
         c = c.child(match crate::over::need_acts::answering(s, n) {
@@ -157,8 +157,9 @@ fn decisions(s: &App, key: &str, k: &Kit, main_kit: &Kit) -> Option<El> {
         });
     }
     if capped.hidden > 0 {
+        let label = if s.ov.needs_in(key).is_some() { format!("All {total} decisions →") } else { "All decisions →".to_string() };
         let key = key.to_string();
-        c = c.child(parts::text_button(&format!("All {total} decisions →"), "decisions-all".into(), k).on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::Project { key: key.clone(), view: agenthail_ui::nav::ProjectView::Decisions })));
+        c = c.child(parts::text_button(&label, "decisions-all".into(), k).on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::Project { key: key.clone(), view: agenthail_ui::nav::ProjectView::Decisions })));
     }
     Some(c)
 }
@@ -208,7 +209,7 @@ pub fn page(s: &App, cx: &mut Cx<App>, key: &str, main_kit: &Kit) -> El {
     let width = ui::fit_width(s, WIDTH).unwrap_or(crate::over::lanes::PAGE_MAX + 2.0 * space::S32);
     let narrow = width < parts::NARROW;
     let gutter = agenthail_ui::form::gutter(if width < parts::NARROW { space::S24 } else { space::S32 });
-    let needs = s.ov.needs.iter().filter(|n| n.project_key == p.key).count();
+    let needs = s.ov.needs_in(&p.key).unwrap_or_default();
     let mut body = col().w_full().max_w(crate::over::lanes::PAGE_MAX).gap(space::S32).px(gutter).pt(space::S24).pb(space::S32).child(header(s, &p, archived, needs, &k));
     body = if is_fresh(s, &p, archived) { body.child(fresh(&p, &k)) } else { body.child(columns(s, &p, archived, narrow, &k, main_kit)) };
     let scroll = col()

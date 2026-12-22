@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use feed::brief::Brief;
 use feed::catalog::{Client, RespondError, request_key};
 use feed::composer::Delivered;
-use feed::decisions::{Decision, Fresh, Inbox, Read, Reading, gone, hold_host, request_hold, rev_moved};
+use feed::decisions::{Decision, Fresh, Inbox, Own, Read, Reading, gone, hold_host, request_hold, rev_moved};
 use feed::derive::WorkKey;
 use feed::request::Response;
 use feed::review::{self, Verdict};
@@ -188,6 +188,18 @@ pub fn changed(s: &crate::App) {
     }
 }
 
+#[cfg(test)]
+pub fn asking(s: &mut crate::App) -> std::sync::mpsc::Receiver<Ask> {
+    let (ask, asked) = to_thread::<Ask>();
+    s.ov.inbox.ask = Some(ask);
+    asked
+}
+
+#[cfg(test)]
+pub fn hear(s: &mut crate::App, read: Read) {
+    let _ = s.ov.inbox.tx.send(Done::Inbox(Instant::now(), read));
+}
+
 pub fn reopened(s: &crate::App) {
     if let Some(client) = s.hosts.client() {
         check_version(client, &s.ov.inbox.tx);
@@ -288,6 +300,11 @@ fn drain_done(s: &mut crate::App) -> bool {
                 }
                 if inbox.failed {
                     st.rev = None;
+                }
+                if feed::decisions::own(Some(&inbox)) == Own::Failed
+                    && let Some(ask) = &st.ask
+                {
+                    let _ = ask.send(Ask::Changed);
                 }
                 if let Some((from, true, said)) = &heard {
                     let at = &st.unconfirmed_at;

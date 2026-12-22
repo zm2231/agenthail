@@ -72,6 +72,8 @@ mod panel_toggle;
 mod lanes;
 #[path = "home_tests.rs"]
 mod home;
+#[path = "need_count_tests.rs"]
+mod need_count;
 #[path = "panel_tabs_tests.rs"]
 mod panel_tabs;
 #[path = "panel_decisions_tests.rs"]

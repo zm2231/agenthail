@@ -310,7 +310,7 @@ pub fn session_notice(message: &str, session: String, k: &Kit) -> El {
 }
 
 pub fn needs_button(s: &App, k: &Kit) -> Option<El> {
-    let n = s.ov.needs_count();
+    let n = crate::over::needs_count(s);
     if form::one_page() {
         return n.filter(|n| *n > 0).map(|n| needs_labelled(n.to_string(), true, k).label(feed::derive::text::needs_you(n)));
     }

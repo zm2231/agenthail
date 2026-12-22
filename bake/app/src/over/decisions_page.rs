@@ -1,7 +1,7 @@
 use rune::{Cx, El, ScrollSpec, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Kit, KitCx, SegmentedControl};
 
-use feed::decisions::{Decision, LeadHandled};
+use feed::decisions::{Decision, LeadHandled, Own};
 
 use crate::over::decision_card::{self, MAX_W};
 use agenthail_ui::theme::{BODY, META, PAGE, TITLE};
@@ -148,7 +148,7 @@ fn retry(s: &mut App) {
     }
 }
 
-fn problem(said: String, k: &Kit) -> El {
+pub(crate) fn problem(said: String, k: &Kit) -> El {
     let again = Button::new("Retry").variant(ButtonVariant::Neutral).on_press(retry).build(k).key("decisions-retry");
     row().key("decisions-error").w_full().max_w(MAX_W).gap(12.0).items_center().child(text(said).font(k.text(BODY)).color(agenthail_ui::theme::fail()).wrap().grow(1.0).min_w(0.0)).child(again)
 }
@@ -171,6 +171,9 @@ fn body(s: &App, key: &str, name: &str, k: &Kit, main_kit: &Kit) -> El {
     };
     let shown = s.ov.inbox.shown;
     let (mine, handled, done) = (mine(s, key), handled(s, key), today(s, key));
+    if s.ov.own() == Own::Looking && mine.is_empty() && handled.is_empty() {
+        return c.child(skeleton(k)).child(skeleton(k));
+    }
     if found.failed && mine.is_empty() && handled.is_empty() {
         let why = found.notes.first().cloned().unwrap_or_else(|| "the daemon didn't answer".into());
         c = c.child(problem(format!("Couldn't read decisions: {why}"), k));
@@ -191,7 +194,7 @@ fn body(s: &App, key: &str, name: &str, k: &Kit, main_kit: &Kit) -> El {
             c = c.child(handled_card(s, h, k));
         }
     }
-    if !any {
+    if !any && s.ov.own() == Own::Heard {
         let said = match shown {
             Shown::Lead => format!("{lead} isn't handling anything in {name} for you right now."),
             _ => empty_note(name),
@@ -211,7 +214,11 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &str, main_kit: &Kit) -> El {
     let k = cx.kit();
     let name = s.ov.d.project_name(key);
     let lead = lead_name(s, key);
-    let line = summary(mine(s, key).len(), handled(s, key).len(), lead.as_deref());
+    let line = match (s.ov.own(), mine(s, key).len(), handled(s, key).len()) {
+        (Own::Looking, 0, 0) => "Looking for decisions".into(),
+        (Own::Failed, 0, 0) => "Couldn't read decisions".into(),
+        (_, needs, handled) => summary(needs, handled, lead.as_deref()),
+    };
     let one_page = agenthail_ui::form::one_page();
     let heading = row()
         .w_full()

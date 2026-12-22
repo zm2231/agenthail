@@ -190,7 +190,7 @@ pub fn is_open(s: &App, key: &str, current: Option<&str>) -> bool {
 }
 
 fn needs_in(s: &App, key: &str) -> usize {
-    s.ov.needs_count().map_or(0, |_| s.ov.needs.iter().filter(|n| n.project_key == key).count())
+    s.ov.needs_in(key).unwrap_or_default()
 }
 
 fn on_project(s: &App, key: &str) -> bool {

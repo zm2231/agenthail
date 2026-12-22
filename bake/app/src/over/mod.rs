@@ -32,6 +32,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use feed::decisions::Own;
 use rune::{Cx, El, Key, KeyEvent, TextEdit, Tx};
 use rune_kit::shell::{self, PaneState};
 
@@ -167,15 +168,12 @@ impl Over {
         digests
     }
 
-    pub fn needs_count(&self) -> Option<usize> {
-        self.counted(self.needs.len())
+    pub fn own(&self) -> Own {
+        if self.inbox.reading() { feed::decisions::own(self.inbox.inbox.as_ref()) } else { Own::Heard }
     }
 
-    pub fn counted(&self, n: usize) -> Option<usize> {
-        if !self.inbox.reading() {
-            return Some(n);
-        }
-        feed::decisions::needs_count(self.inbox.inbox.as_ref(), n)
+    pub fn needs_in(&self, project: &str) -> Option<usize> {
+        (self.own() == Own::Heard).then(|| self.needs.iter().filter(|n| n.project_key == project).count())
     }
 
     pub fn arrange(&mut self) {
@@ -368,8 +366,15 @@ fn current_session(s: &App) -> Option<&str> {
     }
 }
 
+pub fn needs_count(s: &App) -> Option<usize> {
+    (s.ov.own() == Own::Heard).then(|| home::moves(s).len())
+}
+
 pub fn next_need(s: &mut App, tx: &mut Tx) {
     if s.ov.needs.is_empty() {
+        if needs_count(s).is_some_and(|n| n > 0) {
+            nav::go(s, Route::Home);
+        }
         return;
     }
     let current = match (s.route(), current_session(s)) {
@@ -394,6 +399,7 @@ pub fn advance(s: &mut App, from: &[Target], said: String) {
             open_target(s, &t);
             s.ov.notice = Some(format!("{said}."));
         }
+        None if s.ov.own() != Own::Heard => s.ov.notice = Some(format!("{said}.")),
         None => s.ov.notice = Some(format!("{said}. Nothing else needs you.")),
     }
 }

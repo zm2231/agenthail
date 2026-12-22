@@ -478,7 +478,7 @@ fn a_busy_session_the_inbox_lists_as_needing_you_shows_nowhere_as_working() {
     assert!(!super::sessions::in_filter(1, x, &needy) && super::sessions::in_filter(2, x, &needy));
     let hits = w.jump("", &needs, &[], true);
     assert!(hits.iter().any(|h| h.title == "P" && h.status.starts_with("1 needs you · quiet")), "{:?}", hits.iter().map(|h| &h.status).collect::<Vec<_>>());
-    assert!(w.jump("", &needs, &[], false).iter().any(|h| h.title == "P" && h.status.starts_with("1 needs you so far · quiet")), "while this computer's decisions are still being read");
+    assert!(w.jump("", &needs, &[], false).iter().any(|h| h.title == "P" && h.status.starts_with("needs you · quiet")), "while this computer's decisions are still being read");
     assert!(w.jump_found(std::slice::from_ref(x), &needs, |_| false)[0].0.status.starts_with("Needs you"));
     let dismissed = HashSet::new();
     assert!(!super::sessions::in_filter(2, x, &dismissed), "once the inbox drops it, the turn alone doesn't put it in Needs you");

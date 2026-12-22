@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use super::*;
-use crate::decisions::{Decision, Inbox, LeadHandled};
+use crate::decisions::{Decision, Inbox, LeadHandled, Part, Unread};
 
 const NOW: &str = "2026-11-24T12:00:00Z";
 const AT: &str = "2026-11-24T11:50:00Z";
@@ -208,8 +208,10 @@ fn a_computer_whose_inbox_was_not_read_keeps_its_sessions_own_signals() {
     let w = world(vec![session("here", json!({"attention": {"kind": "ask", "reason": "Which plan?"}})), session("h2::there", json!({"attention": {"kind": "ask", "reason": "Which port?"}})), loose]);
     let failed = Inbox { failed: true, notes: vec!["This computer's decisions couldn't be read.".into()], ..Default::default() };
     assert_eq!(sessions_of(w.needs_with(Some(&failed))).into_iter().map(|n| n.0).collect::<Vec<_>>(), ["loose", "here", "h2::there"], "a session with no project too");
-    let local_only = Inbox { read: vec![String::new()], decided: vec![String::new()], ..Default::default() };
-    assert_eq!(sessions_of(w.needs_with(Some(&local_only))).into_iter().map(|n| n.0).collect::<Vec<_>>(), ["h2::there"], "this computer's inbox said nothing waits; the unread one keeps its own");
+    let mut here = Inbox { read: vec![String::new()], decided: vec![String::new()], ..Default::default() };
+    assert!(sessions_of(w.needs_with(Some(&here))).is_empty(), "this computer's inbox said nothing waits, and the other one hasn't answered");
+    here.parts = vec![Part::of("h2", "studio", "", Err(Unread::Older))];
+    assert_eq!(sessions_of(w.needs_with(Some(&here))).into_iter().map(|n| n.0).collect::<Vec<_>>(), ["h2::there"], "a version without decisions keeps its chats' own signals");
 }
 
 #[test]
@@ -300,13 +302,19 @@ fn a_listed_review_shows_until_the_ledger_says_it_moved_on_after_that_submit() {
 }
 
 #[test]
-fn work_on_a_computer_that_did_not_answer_still_falls_back_to_its_ledger() {
+fn work_on_another_computer_falls_back_to_its_ledger_only_when_its_version_has_no_decisions() {
     let review = |id: &str| json!({"id": id, "text": id, "state": "in_review", "timeline": [{"at": AT, "kind": "state", "state": "in_review"}]});
     let snapshot = json!({"updatedAt": NOW, "projects": [{"id": "p", "displayName": "P", "ledgerKey": "project:p"}, {"id": "r", "displayName": "R", "ledgerKey": "repo:o/r"}], "sessions": [session("s", json!({}))], "ledgers": {"p": [review("p-W1")], "r": [review("r-W1")]}});
     let w = World::from_json(&snapshot.to_string()).unwrap();
-    let inbox = Inbox { read: vec![String::new()], decided: vec![String::new()], notes: vec!["forge isn't answering, so its decisions aren't shown.".into()], ..Default::default() };
-    let checks: Vec<String> = w.needs_with(Some(&inbox)).into_iter().filter_map(|n| match n.target { Target::Work(k) => Some(k.id), _ => None }).collect();
-    assert_eq!(checks, ["r-W1"], "this computer's own unlisted review isn't yours; the unanswered computer's keeps its ledger signal");
+    let checks = |why| -> Vec<String> {
+        let part = Part::of("h2", "studio", "", Err(why));
+        let inbox = Inbox { read: vec![String::new()], decided: vec![String::new()], notes: part.notes.clone(), parts: vec![part], ..Default::default() };
+        w.needs_with(Some(&inbox)).into_iter().filter_map(|n| match n.target { Target::Work(k) => Some(k.id), _ => None }).collect()
+    };
+    for why in [Unread::Failed, Unread::Away] {
+        assert!(checks(why).is_empty(), "the page says its decisions aren't shown, so none are guessed");
+    }
+    assert_eq!(checks(Unread::Older), ["r-W1"], "this computer's own unlisted review isn't yours; the older computer's keeps its ledger signal");
 }
 
 #[test]

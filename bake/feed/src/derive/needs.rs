@@ -210,7 +210,7 @@ pub fn needy(needs: &[Need], replayed: Option<&str>) -> HashSet<String> {
         .collect()
 }
 
-fn moved_on(w: &Work, listed_since: &str) -> bool {
+pub fn moved_on(w: &Work, listed_since: &str) -> bool {
     let changed = w.timeline.iter().rev().find(|t| t.kind == "state").and_then(|t| parse_time(&t.at));
     w.state != "in_review" && changed.zip(parse_time(listed_since)).is_none_or(|(changed, since)| changed >= since)
 }
@@ -301,14 +301,14 @@ impl World {
 
     pub fn needs_with(&self, inbox: Option<&Inbox>) -> Vec<Need> {
         let mut out: Vec<Need> = Vec::new();
-        let answered = |id: &str| inbox.is_some_and(|i| i.decided.iter().any(|h| h == owner(id)));
+        let guessed = |id: &str| inbox.is_none_or(|i| i.guesses(owner(id)));
         let archived = |id: &str| self.session(id).is_some_and(|x| x.archived);
         for d in inbox.iter().flat_map(|i| &i.decisions).filter(|d| !d.is_review() && !d.session_id.is_empty() && !archived(&d.session_id)) {
             if !out.iter().any(|n| n.target == Target::Session(d.session_id.clone())) {
                 out.push(self.decided(d));
             }
         }
-        for s in self.sessions.iter().filter(|s| !answered(&s.id) && !s.archived && s.set_aside.is_empty()) {
+        for s in self.sessions.iter().filter(|s| guessed(&s.id) && !s.archived && s.set_aside.is_empty()) {
             if out.iter().any(|n| n.target == Target::Session(s.id.clone())) {
                 continue;
             }
@@ -327,7 +327,7 @@ impl World {
             }
             out.push(self.reviewed(d, key, w));
         }
-        let unread = |w: &Work| inbox.is_none_or(|i| !crate::review::answers_for(i, w));
+        let unread = |w: &Work| inbox.is_none_or(|i| i.guesses_reviews() && !crate::review::answers_for(i, w));
         let lead_holds = |w: &Work| inbox.is_some_and(|i| crate::review::lead_of(&i.lead_handling, w).is_some());
         for w in self.works().filter(|w| unread(w) && self.is_waiting_on_you(w) && !lead_holds(w)) {
             if out.iter().any(|n| n.target == Target::Work(w.key())) {

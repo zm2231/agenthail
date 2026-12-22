@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use feed::catalog::{Session, State};
+use feed::decisions::Own;
 use feed::derive::needs::need_of as find_need;
 use feed::derive::sessions::live;
 use feed::listing::{Choice, SCOPES, STATUSES, TreeCheckout, TreeProject, project_choices, status_label, tree};
@@ -106,9 +107,8 @@ fn project_group(s: &App, p: &TreeProject, computers: &HashMap<String, String>, 
     let shown = shown_in(s, p);
     let rows: Vec<&Session> = p.checkouts.iter().flat_map(|c| c.families.iter().flat_map(|f| f.rows.iter().filter(|r| !r.context_only).map(|r| r.session))).collect();
     let needy = feed::derive::needs::needy(&s.ov.needs, None);
-    let needed = |x: &Session| !x.archived && (need_of(s, x).is_some() || x.waits_on_person());
     let working = rows.iter().filter(|x| feed::derive::sessions::counted_working(x, &needy)).count();
-    let needs = rows.iter().filter(|x| needed(x)).count();
+    let needs = if s.ov.own() == Own::Heard { rows.iter().filter(|x| !x.archived && need_of(s, x).is_some()).count() } else { 0 };
     let name = text(p.name.clone()).font(k.text(BODY_STRONG)).color(theme::ink()).truncate();
     let name = if form::compact() { name.max_w(k.text_size(200.0)).shrink_by(0.0) } else { name.shrink() };
     let mut head = row()
@@ -122,7 +122,7 @@ fn project_group(s: &App, p: &TreeProject, computers: &HashMap<String, String>, 
         .child(crate::marks::monogram(&p.name, k))
         .child(name);
     if needs > 0 {
-        head = head.child(needs_count(needs, k).help(format!("{}{}", feed::derive::text::needs_you(needs), if s.ov.needs_count().is_some() { "" } else { " so far" })));
+        head = head.child(needs_count(needs, k).help(feed::derive::text::needs_you(needs)));
     }
     let mut facts = vec![p.chats_label()];
     if working > 0 {

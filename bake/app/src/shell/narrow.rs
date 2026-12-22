@@ -92,7 +92,7 @@ fn panel_button(s: &App, k: &Kit) -> El {
             s.ov.inspector.toggle();
         }
     });
-    if asks > 0 { b.child(text(asks.to_string()).font(k.text(META)).color(theme::you())) } else { b }
+    if asks > 0 && s.ov.own() == feed::decisions::Own::Heard { b.child(text(asks.to_string()).font(k.text(META)).color(theme::you())) } else { b }
 }
 
 fn slide(e: El, dx: f32, dy: f32, still: bool) -> El {
