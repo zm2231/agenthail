@@ -226,12 +226,13 @@ pub(crate) fn changes_panel(s: &App, id: &str, k: &Kit) -> El {
             .child(text("Edits the agent makes show here as diffs, newest first.").font(k.text(META)).color(ink3()).wrap().max_w(260.0))
             .children(note.map(|n| text(n).font(k.text(META)).color(you()).wrap().max_w(260.0).key("changes-checkout-note")));
     }
-    let look = rune_kit::diff::DiffLook::from_kit(k).border(rune::Color::TRANSPARENT).header(agenthail_ui::theme::ground()).hover(agenthail_ui::theme::hover());
+    let (solid, look) = crate::look::diff(k, crate::look::Surface::Pane);
+    let look = look.border(rune::Color::TRANSPARENT).header(agenthail_ui::theme::ground()).hover(agenthail_ui::theme::hover());
     let diff = rune_kit::diff::DiffView::new(|s: &App| &s.diff, |s: &mut App| &mut s.diff).key("diff").look(look).file_header({
         let k = k.clone();
         move |s: &App, f, collapsed| file_row(s, f, collapsed, &k)
     });
-    col().key("changes-panel").w_full().grow(1.0).min_h(0.0).px(super::panel::INSET - space::S8).pb(space::S8).child(diff.build(s, k))
+    col().key("changes-panel").w_full().grow(1.0).min_h(0.0).px(super::panel::INSET - space::S8).pb(space::S8).child(diff.build(s, &solid))
 }
 
 fn file_row(s: &App, f: usize, collapsed: bool, k: &Kit) -> El {

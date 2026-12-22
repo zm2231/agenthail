@@ -66,6 +66,7 @@ struct State {
 
 thread_local! {
     static STATE: RefCell<State> = RefCell::new(State { area: (1440.0, 900.0), scale: 2.0, ..State::default() });
+    static DEEP: Cell<Color> = const { Cell::new(Color::BLACK) };
 }
 
 pub fn view() -> Option<View> {
@@ -657,6 +658,7 @@ pub fn frame<S, R>(cx: &mut Cx<S>, session: bool, glass: bool, build: impl FnOnc
             paint.blur = 0.0;
             [paint.side; 3]
         };
+        DEEP.set(over(if drawn { paint.side } else { Color::TRANSPARENT }, behinds[0]));
         let floors: Vec<Color> = behinds.iter().map(|&b| over(paint.side, b)).collect();
         hold_paint(&mut paint, &mut roles, &floors, s.look.target.max(if increased { 7.0 } else { 4.5 }), increased);
         let scale = s.look.text_scale;
@@ -668,6 +670,30 @@ pub fn frame<S, R>(cx: &mut Cx<S>, session: bool, glass: bool, build: impl FnOnc
     let themes = theme::Themes { main: kit, chrome };
     theme::set(paint);
     cx.with_kit(&themes.main, |cx| build(cx, &themes))
+}
+
+const DIFF_TINT_REACH: f32 = 0.35;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Surface {
+    Pane,
+    Float,
+}
+
+pub fn diff(k: &Kit, on: Surface) -> (Kit, rune_kit::diff::DiffLook) {
+    let paint = theme::paint();
+    let pane = over(paint.pane, DEEP.get());
+    let behind = match on {
+        Surface::Pane => pane,
+        Surface::Float => over(paint.float, pane),
+    };
+    let mut kit = k.clone();
+    (kit.c.bg_base, kit.c.page) = (behind, behind);
+    let tinted = [rune_kit::TextRole::Added, rune_kit::TextRole::Removed].map(|role| behind.mix(kit.role_color(role), DIFF_TINT_REACH));
+    let numbers = rune_kit::legible_on_all(kit.c.text_muted, &[behind, tinted[0], tinted[1]], if kit.is_increased_contrast() { 7.0 } else { 4.5 });
+    let see_through = Color { a: k.c.bg_base.a, ..behind };
+    let look = rune_kit::diff::DiffLook::from_kit(&kit).bg(see_through).faint(numbers).added_number(numbers).removed_number(numbers);
+    (kit, look)
 }
 
 pub fn backdrop(session: bool) -> El {

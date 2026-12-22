@@ -295,7 +295,10 @@ fn change_row(s: &App, h: &History, change: &Change, k: &Kit) -> El {
                 if s.ov.ext.sheets.diff.files().is_empty() {
                     patch = patch.child(text("This change has no file differences to show.".to_string()).font(k.text(META)).color(weak(k)));
                 } else {
-                    patch = patch.child(el().w_full().h(320.0).radius(8.0).border(1.0, crate::over::ui::edge()).child(DiffView::new(|s: &App| &s.ov.ext.sheets.diff, |s: &mut App| &mut s.ov.ext.sheets.diff).key("ext-change-diff").build(s, k)));
+                    patch = patch.child(el().w_full().h(320.0).radius(8.0).border(1.0, crate::over::ui::edge()).child({
+                        let (solid, look) = crate::look::diff(k, crate::look::Surface::Float);
+                        DiffView::new(|s: &App| &s.ov.ext.sheets.diff, |s: &mut App| &mut s.ov.ext.sheets.diff).key("ext-change-diff").look(look).build(s, &solid)
+                    }));
                 }
                 if *truncated {
                     patch = patch.child(text("Cut: the change is larger than this view.".to_string()).font(k.text(META)).color(weak(k)));
