@@ -18,7 +18,7 @@ fn with_events(dir: &Dir) -> Runtime<App> {
         let items: Vec<feed::Item> = serde_json::from_value(json!([
             {"id": "u1", "kind": "message", "role": "user", "text": "Carry on."},
             {"id": "a0", "kind": "message", "role": "assistant", "text": "Done with the first part."},
-            {"id": "d1", "kind": "event", "title": "Turn duration", "text": "4m 12s, of which most was spent waiting on a tool that reported its progress in a single very long line"},
+            {"id": "d1", "kind": "event", "title": "Turn duration", "text": "4m 12s, of which most was spent waiting on a tool that reported its progress in a single very long line that keeps going well past the width of the column it sits in"},
             {"id": "x1", "kind": "a-future-item-kind-whose-name-is-far-wider-than-the-transcript-column-could-ever-hold-on-one-line", "title": "Something new", "text": "body"},
             {"id": "e1", "kind": "event", "title": "Compaction summary", "text": summary()},
             {"id": "e2", "kind": "event", "title": "Host restarted", "text": long_line.trim()},
