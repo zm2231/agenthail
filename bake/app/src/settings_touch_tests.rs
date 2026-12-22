@@ -19,10 +19,10 @@ fn reply(path: &str) -> serde_json::Value {
     let relay = |id: i64, from: &str| json!({"handoff": "turn_complete", "id": id, "from": from, "to": "@release-coordinator", "pattern": "report", "state": "active", "active": true});
     match path {
         "/api/v1/snapshot" => json!({
-            "daemon": {"running": true, "host": {"id": "h1", "name": "studio", "state": "local"}, "hosts": [
+            "daemon": {"running": true, "host": {"id": "h1", "name": "studio", "state": "local"}, "hosts": if VIEW_ONLY.load(std::sync::atomic::Ordering::Relaxed) { json!([]) } else { json!([
                 {"id": "h2", "name": "laptop", "state": "connected", "build": {"version": "1.2.3", "revision": "abcdef0123"}},
                 {"id": "h3", "name": "a-computer-with-a-long-name", "state": "unreachable", "detail": "reach host a-computer-with-a-long-name.example.net:7412: Get \"https://a-computer-with-a-long-name.example.net:7412/api/v1/version\": i/o timeout"},
-            ]},
+            ]) }},
             "surfaces": [{"name": "claude", "connected": true, "health": "healthy", "capabilities": {"send": true}}, {"name": "codex", "connected": true, "health": "degraded", "detail": "The desktop bridge is off", "capabilities": {"send": true}}],
             "relays": [relay(1, "@a-worker-with-a-long-name"), relay(2, "@b")],
             "channels": [{"name": "launch", "members": ["s1"], "memberDetails": [{"id": "s1", "display": "@release-coordinator"}]}],
@@ -479,11 +479,12 @@ fn a_phone_that_may_only_look_offers_what_it_can_change_and_says_where_the_rest_
         assert_eq!(elsewhere, usize::from([1, 2, 3, 5, 6].contains(&i)), "page {i}");
         for e in rt.elements().into_iter().filter(|e| !e.exiting) {
             let words = e.text.or(e.label).unwrap_or_default();
-            assert!(!words.contains("sign-in doesn't include") && !words.contains("scope") && !words.contains("refused"), "page {i} says {words:?}");
+            assert!(!words.contains("sign-in doesn't include") && !words.contains("scope") && !words.contains("refused") && !words.contains("agenthail hosts"), "page {i} says {words:?}");
         }
     }
     show(&mut rt, 3);
     assert!(shown(&rt, "settings-own-device") && says(&rt, "This phone") && !says(&rt, "Revoke"), "this phone's own row, with nothing it may not do");
+    assert!(says(&rt, "No other computers are joined."));
     show(&mut rt, 2);
     assert!(says(&rt, "Text size") && !shown(&rt, "appearance-accents") && !shown(&rt, "appearance-scope"));
     assert!(!shown(&rt, "appearance-clear-text.scale"), "a value this phone's key can't clear isn't offered for clearing");

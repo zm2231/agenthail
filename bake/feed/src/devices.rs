@@ -247,7 +247,13 @@ pub struct Daemon {
     pub refresh_error: Option<String>,
 }
 
-pub const NO_HOSTS: &str = "No other hosts are paired. Run agenthail hosts invite on the other host, then agenthail hosts add here.";
+pub fn no_hosts(touch: bool) -> &'static str {
+    if touch {
+        "No other computers are joined."
+    } else {
+        "No other computers are joined. Run agenthail hosts invite on the other computer, then agenthail hosts add here."
+    }
+}
 
 pub struct Matrix {
     pub size: usize,

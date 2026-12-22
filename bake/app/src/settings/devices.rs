@@ -552,7 +552,7 @@ fn hosts(s: &Prefs, k: &Kit) -> Option<El> {
     }
     let paired = daemon.hosts.as_deref().unwrap_or_default();
     if paired.is_empty() {
-        rows.push(parts::words(dev::NO_HOSTS, k));
+        rows.push(parts::words(dev::no_hosts(agenthail_ui::form::touch()), k));
     }
     rows.extend(paired.iter().map(|h| host_row(s, h, k)));
     Some(section("Computers", rows, None, k))

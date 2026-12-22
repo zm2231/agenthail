@@ -288,7 +288,7 @@ fn move_dialog(m: &Moving, layer: &mut Vec<El>, k: &Kit) {
         Some(Ok(_)) => {
             let hosts = targets(m);
             if hosts.is_empty() {
-                body = body.child(text(feed::devices::NO_HOSTS.to_string()).font(k.text(META)).color(ink2()).wrap().w_full());
+                body = body.child(text(feed::devices::no_hosts(agenthail_ui::form::touch()).to_string()).font(k.text(META)).color(ink2()).wrap().w_full());
             }
             for h in &hosts {
                 body = body.child(host_row(h, m.picked.as_deref() == Some(h.id.as_str()), k));
