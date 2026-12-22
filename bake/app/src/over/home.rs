@@ -343,6 +343,7 @@ fn projects(s: &App, active: &[&Project], quiet: &[&Project], k: &Kit) -> El {
         let open = s.ov.open_lanes.contains(QUIET);
         let fold = row()
             .key("home-quiet")
+            .min_h(agenthail_ui::form::target(0.0))
             .gap(space::S8)
             .items_center()
             .px(space::S8)

@@ -559,6 +559,11 @@ fn every_button_on_a_phone_is_big_enough_for_a_finger() {
     }
     let dir = Dir::new("narrow-targets");
     let mut rt = opened(&dir, PHONE);
+    rt.update(|s, _| {
+        s.sessions = vec![session("a", 0, json!({"capabilities": {"send": true, "model": true, "compact": true}})), session("b", 1, json!({}))].into();
+        s.hosts.connected(session_rows::settings_daemon());
+        s.fixtures = None;
+    });
     let mut small = std::collections::BTreeSet::new();
     let mut look = |rt: &Runtime<App>, page: &str| {
         for e in rt.elements().into_iter().filter(|e| !e.exiting && ["button", "link", "combobox", "menuitem", "tab"].contains(&&*e.role) && e.rect[3] > 0.0 && e.rect[3] < form::TARGET - 0.5) {
@@ -572,6 +577,17 @@ fn every_button_on_a_phone_is_big_enough_for_a_finger() {
         go(&mut rt, route);
         look(&rt, page);
     }
+    go(&mut rt, Route::session("a"));
+    press(&mut rt, "show-panel");
+    let started = std::time::Instant::now();
+    while !shown(&rt, "chip-model-trigger") {
+        assert!(started.elapsed() < WAIT, "the panel never showed the model row");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        settle(&mut rt);
+    }
+    assert!(shown(&rt, "compact"));
+    look(&rt, "panel");
+    press(&mut rt, "close-panel");
     rt.update(|s, tx| crate::over::open_jump(s, tx));
     settle(&mut rt);
     look(&rt, "jump to");

@@ -753,20 +753,20 @@ pub fn sidebar_parts<'a>(s: &App, hidden: Vec<String>, k: &'a Kit) -> Vec<agenth
             let count = hidden.len();
             rune_kit::SidebarRow::new("More projects")
                 .icon(&agenthail_ui::icons::MORE)
-                .height(k.text_size(30.0))
+                .height(agenthail_ui::form::target(k.text_size(30.0)))
                 .detail(count.to_string())
                 .on_select(move |s: &mut App, _| toggle_more(s, hidden.clone()))
                 .build(k)
                 .key("more-projects-trigger")
         }));
     }
-    rows.push(Part::row("add-project", (), move || rune_kit::SidebarRow::new("Add project…").icon(&icons::PLUS).height(k.text_size(30.0)).on_select(|s: &mut App, _| add(s)).build(k).key("add-project")));
+    rows.push(Part::row("add-project", (), move || rune_kit::SidebarRow::new("Add project…").icon(&icons::PLUS).height(agenthail_ui::form::target(k.text_size(30.0))).on_select(|s: &mut App, _| add(s)).build(k).key("add-project")));
     let count = archived(s).len();
     if count > 0 {
         rows.push(Part::row("archived-projects-trigger", count, move || {
             rune_kit::SidebarRow::new("Archived projects")
                 .icon(&agenthail_ui::icons::INBOX)
-                .height(k.text_size(30.0))
+                .height(agenthail_ui::form::target(k.text_size(30.0)))
                 .detail(count.to_string())
                 .on_select(|s: &mut App, _| open_archived(s))
                 .build(k)

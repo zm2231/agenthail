@@ -188,7 +188,7 @@ fn option_row(key: String, picked: bool, label: String, detail: &str, recommende
     row()
         .key(key)
         .w_full()
-        .min_h(k.text_size(36.0))
+        .min_h(agenthail_ui::form::target(k.text_size(36.0)))
         .gap(10.0)
         .items_center()
         .px(8.0)

@@ -20,7 +20,7 @@ pub(crate) fn sections(s: &App, x: &Session, k: &Kit) -> Vec<El> {
 }
 
 fn line(key: String, k: &Kit) -> El {
-    row().key(key).w_full().min_h(k.text_size(24.0)).gap(space::S8).items_center().px(space::S8).ml(-space::S8).radius(radius::CONTROL).hover(theme::hover())
+    row().key(key).w_full().min_h(agenthail_ui::form::target(k.text_size(24.0))).gap(space::S8).items_center().px(space::S8).ml(-space::S8).radius(radius::CONTROL).hover(theme::hover())
 }
 
 fn crew(s: &App, key: &str, lead: &str, k: &Kit) -> El {
