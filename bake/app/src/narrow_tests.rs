@@ -132,3 +132,81 @@ fn a_half_folded_phone_keeps_both_columns_off_the_crease() {
     settle(&mut rt);
     assert!(!shown(&rt, "panel-sheet") && shown(&rt, "status-bar"), "opened flat it is the wide layout again");
 }
+
+fn on_the_crease(rt: &Runtime<App>, across: bool, from: f32, to: f32) -> Vec<String> {
+    let end = if across { rt.viewport().0 } else { rt.viewport().1 };
+    let mut found = Vec::new();
+    for at in (0..).map(|i| i as f32 * 4.0).take_while(|at| *at < end) {
+        for line in [from + 0.5, to - 0.5] {
+            let (x, y) = if across { (at, line) } else { (line, at) };
+            found.extend(rt.elements_at(x, y).into_iter().map(|e| e.path().to_string()).filter(|p| p.contains("/half-open/") && !p.ends_with("/crease")));
+        }
+    }
+    found.dedup();
+    found
+}
+
+#[test]
+fn a_phone_bent_either_way_at_any_width_keeps_text_and_buttons_off_the_crease() {
+    if !isolated("narrow::a_phone_bent_either_way_at_any_width_keeps_text_and_buttons_off_the_crease") {
+        return;
+    }
+    let dir = Dir::new("narrow-crease");
+    let mut rt = opened(&dir, UPRIGHT);
+    for (size, across) in [(UPRIGHT, true), (UPRIGHT, false), (SIDEWAYS, true), (SIDEWAYS, false)] {
+        rt.set_viewport(size, 1.0);
+        let middle = if across { size.1 } else { size.0 } / 2.0;
+        let (from, to) = (middle - 10.0, middle + 10.0);
+        let (bounds, way) = if across { ([0.0, from, size.0, 20.0], DisplayFeatureOrientation::Horizontal) } else { ([from, 0.0, 20.0, size.1], DisplayFeatureOrientation::Vertical) };
+        rt.set_display_features([DisplayFeature::fold(bounds, way, DisplayFeatureState::HalfOpened)]);
+        for (route, panel) in [(Route::Home, false), (Route::project("p1"), false), (Route::session("a"), false), (Route::session("a"), true)] {
+            rt.update(move |s, _| s.ov.inspector.set_open(panel));
+            go(&mut rt, route.clone());
+            assert!(shown(&rt, "half-open") && shown(&rt, if panel { "panel" } else { "half-sidebar" }), "{size:?} {across} {route:?}");
+            assert_eq!(on_the_crease(&rt, across, from, to), Vec::<String>::new(), "{size:?} {across} {route:?}");
+        }
+        press(&mut rt, "show-sidebar");
+        assert!(shown(&rt, "half-sidebar") && !shown(&rt, "panel"), "the sidebar takes the panel's half");
+        press(&mut rt, "show-panel");
+        assert!(shown(&rt, "panel") && !shown(&rt, "half-sidebar"));
+    }
+}
+
+#[test]
+fn a_page_under_the_sidebar_is_hidden_from_a_screen_reader() {
+    if !isolated("narrow::a_page_under_the_sidebar_is_hidden_from_a_screen_reader") {
+        return;
+    }
+    let dir = Dir::new("narrow-covered");
+    let mut rt = opened(&dir, SIDEWAYS);
+    go(&mut rt, Route::session("a"));
+    rt.update(|s, _| s.ov.inspector.set_open(true));
+    settle(&mut rt);
+    let names = |rt: &mut Runtime<App>| rt.accessibility_json().to_string();
+    assert!(names(&mut rt).contains("\"Send\""), "the message box is read while nothing covers it");
+    press(&mut rt, "show-sidebar");
+    assert!(shown(&rt, "sidebar-screen"));
+    assert!(!names(&mut rt).contains("\"Send\""), "the covered page isn't read");
+}
+
+#[test]
+fn a_picture_in_a_chat_shrinks_with_the_screen() {
+    if !isolated("narrow::a_picture_in_a_chat_shrinks_with_the_screen") {
+        return;
+    }
+    let dir = Dir::new("narrow-picture");
+    let mut rt = opened(&dir, UPRIGHT);
+    go(&mut rt, Route::session("a"));
+    let picture = json!([{"id": "i1", "kind": "attachment", "role": "user", "attachment": {"id": "pic", "mediaType": "image/png", "width": 1600, "height": 900}}]);
+    rt.update(move |s, _| {
+        let pane = s.panes.get_mut("a").unwrap();
+        pane.transcript.prepend(serde_json::from_value(picture).unwrap());
+        pane.rebuild(&mut 0);
+    });
+    settle(&mut rt);
+    let before = rect(&rt, "image-pic")[2];
+    rt.set_viewport(PHONE, 1.0);
+    settle(&mut rt);
+    let after = rect(&rt, "image-pic")[2];
+    assert!(before > PHONE.0 && after < PHONE.0, "{before} then {after}");
+}

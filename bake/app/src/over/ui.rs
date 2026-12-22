@@ -306,6 +306,9 @@ pub fn project_for(s: &App, x: &feed::catalog::Session) -> Option<String> {
 }
 
 pub fn frame(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, main_kit: &Kit) -> El {
+    if let Some(fold) = form::shape().fold {
+        return crate::shell::narrow::half_open(cx, s, sidebar, page, fold, main_kit);
+    }
     match form::now() {
         Form::Window => split(cx, s, sidebar, page, main_kit),
         Form::Wide => crate::shell::narrow::wide(cx, s, sidebar, page, main_kit),

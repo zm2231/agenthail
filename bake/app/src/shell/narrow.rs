@@ -2,7 +2,7 @@ use rune::{Anim, Cx, Drag, El, Phase, Spring, SwipeEdge, Transition, Tx, col, el
 use rune::{DisplayFeatureOrientation, Icon};
 use rune_kit::{Kit, KitCx};
 
-use agenthail_ui::form::{self, Form, Shape, TARGET};
+use agenthail_ui::form::{self, Fold, Form, Shape, TARGET};
 use agenthail_ui::page::{Detail, Page};
 use agenthail_ui::theme::{self, META, space};
 
@@ -28,9 +28,12 @@ pub fn measure<S>(cx: &Cx<S>) {
         return;
     }
     let size = cx.window_size();
-    let fold = cx.display_features().iter().find(|f| f.separating && f.orientation == DisplayFeatureOrientation::Vertical).map(|f| [f.bounds[0], f.right()]);
-    let form = form::for_width(size.0);
-    form::set(Shape { form, size, safe: cx.safe_area(), keyboard: cx.keyboard_inset(), fold: fold.filter(|_| form == Form::Wide) });
+    let fold = cx.display_features().iter().find(|f| f.separating).map(|f| {
+        let across = f.orientation == DisplayFeatureOrientation::Horizontal;
+        let (from, long) = if across { (f.bounds[1], f.bounds[3]) } else { (f.bounds[0], f.bounds[2]) };
+        Fold { across, from, to: from + long }
+    });
+    form::set(Shape { form: form::for_width(size.0), size, safe: cx.safe_area(), keyboard: cx.keyboard_inset(), fold });
 }
 
 fn depth(s: &App) -> usize {
@@ -76,7 +79,13 @@ fn sidebar_button(k: &Kit) -> El {
 
 fn panel_button(s: &App, k: &Kit) -> El {
     let asks = s.selected().map_or(0, |id| s.ov.needs.iter().filter(|n| n.target == feed::derive::Target::Session(id.to_string())).count());
-    let b = bar_button("show-panel", &agenthail_ui::icons::PANEL_RIGHT, if asks > 0 { "Show panel, needs you" } else { "Show panel" }, k).gap(space::S4).on_press(|s: &mut App| s.ov.inspector.toggle());
+    let b = bar_button("show-panel", &agenthail_ui::icons::PANEL_RIGHT, if asks > 0 { "Show panel, needs you" } else { "Show panel" }, k).gap(space::S4).on_press(|s: &mut App| {
+        if std::mem::take(&mut s.ov.drawer.open) {
+            s.ov.inspector.set_open(true);
+        } else {
+            s.ov.inspector.toggle();
+        }
+    });
     if asks > 0 { b.child(text(asks.to_string()).font(k.text(META)).color(theme::you())) } else { b }
 }
 
@@ -186,55 +195,68 @@ pub fn frame(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, main_ki
     root
 }
 
-pub fn wide(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, main_kit: &Kit) -> El {
+pub fn wide(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, mut page: Page, main_kit: &Kit) -> El {
     let k = cx.kit();
     let still = cx.is_reduced_motion();
     let shape = form::shape();
     let [top, right, bottom, left] = shape.safe;
     let panel = page.detail.is_some() && s.ov.inspector.is_open();
     let (docked, over) = if panel { (None, sidebar) } else { (sidebar, None) };
-    let mut page = page;
-    if shape.fold.is_some() {
-        page = folded_bar(s, page, over.is_some(), &k);
-    } else if over.is_some() {
+    if over.is_some() {
         page.title = Some(row().items_center().shrink().min_w(0.0).child(sidebar_button(&k)).children(page.title.take()));
     }
-    let body = match shape.fold {
-        Some(fold) => folded(docked, page, fold, left),
-        None => crate::over::ui::split(cx, s, docked, page, main_kit),
-    };
-    let left = if shape.fold.is_some() { 0.0 } else { left };
-    let edge = || el().shrink_by(0.0).fill(if shape.fold.is_some() { theme::ground() } else { k.c.bg_deep });
+    let body = crate::over::ui::split(cx, s, docked, page, main_kit);
+    let edge = || el().shrink_by(0.0).fill(k.c.bg_deep);
     let across = row().w_full().grow(1.0).min_h(0.0).child(edge().w(left).h_full()).child(col().grow(1.0).w(1.0).min_w(0.0).h_full().child(body)).child(edge().w(right).h_full());
-    let root = el().key("wide-page").w_full().h_full().child(col().w_full().h_full().child(edge().w_full().h(top)).child(across).child(edge().w_full().h(bottom.max(shape.keyboard))));
+    let under = col().w_full().h_full().child(edge().w_full().h(top)).child(across).child(edge().w_full().h(bottom.max(shape.keyboard)));
+    let under = if over.is_some() && s.ov.drawer.open { under.inert().a11y_hidden() } else { under };
+    let root = el().key("wide-page").w_full().h_full().child(under);
     match over {
         Some(sidebar) => root.children(drawer(s, sidebar, Shape { form: Form::Medium, ..shape }, still, &k)),
         None => root,
     }
 }
 
-fn folded_bar(s: &App, mut page: Page, sidebar_hidden: bool, k: &Kit) -> Page {
+fn half_bar(s: &App, page: &mut Page, sidebar_hidden: bool, k: &Kit) -> El {
     let back = crate::over::nav::can_back(s).then(|| {
         bar_button("page-back", &agenthail_ui::icons::CHEVRON_LEFT, "Back", k).on_press(|s: &mut App| {
             crate::over::nav::back(s);
         })
     });
-    page.title = Some(row().grow(1.0).items_center().shrink().min_w(0.0).children(sidebar_hidden.then(|| sidebar_button(k))).children(back).children(page.title.take()));
-    if page.detail.is_some() {
-        page.actions = Some(row().items_center().children(page.actions.take()).child(panel_button(s, k)));
-    }
-    page
+    let title = row().grow(1.0).items_center().shrink().min_w(0.0).children(sidebar_hidden.then(|| sidebar_button(k))).children(back).children(page.title.take());
+    let bar = row().w_full().h(TARGET).px(space::S8).items_center().child(title).children(page.actions.take());
+    if page.detail.is_some() { bar.child(panel_button(s, k)) } else { bar }
 }
 
-fn folded(sidebar: Option<El>, page: Page, fold: [f32; 2], left: f32) -> El {
-    let Page { title, actions, body, detail } = page;
-    let bar = row().w_full().h(TARGET).px(space::S8).items_center().child(row().grow(1.0).shrink().min_w(0.0).children(title)).children(actions);
-    let main = |bar: El, body: El| col().key("page").h_full().min_w(0.0).fill(theme::ground()).child(bar).child(col().w_full().grow(1.0).min_h(0.0).child(body));
-    let lead = |e: El| e.w(fold[0]).shrink_by(0.0).pl(left);
-    let (first, second) = match (sidebar, detail) {
-        (Some(sidebar), _) => (lead(col().h_full().px(space::S8).child(sidebar)), main(bar, body)),
-        (None, Some(d)) => (lead(main(bar, body)), col().key("panel").h_full().min_w(0.0).fill(theme::ground()).child(row().w_full().h(TARGET + space::S8).px(space::S8).items_center().child(d.head.w_full())).child(col().w_full().grow(1.0).min_h(0.0).child(d.body.w_full().h_full()))),
-        (None, None) => return main(bar, body).w_full(),
+pub fn half_open(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, mut page: Page, fold: Fold, main_kit: &Kit) -> El {
+    let k = cx.kit();
+    let shape = form::shape();
+    let [top, right, bottom, left] = shape.safe;
+    let panel = page.detail.is_some() && s.ov.inspector.is_open() && !s.ov.drawer.open;
+    let bar = half_bar(s, &mut page, panel && sidebar.is_some(), &k);
+    let main = col()
+        .key("page")
+        .min_w(0.0)
+        .min_h(0.0)
+        .clip_soft(0.0)
+        .fill(theme::ground())
+        .child(bar)
+        .children(crate::ui::connect::bar(s, main_kit).map(|b| row().key("page-link").w_full().px(space::S16).py(space::S4).child(b)))
+        .child(col().w_full().grow(1.0).min_h(0.0).child(page.body));
+    let side = match page.detail.filter(|_| panel) {
+        Some(d) => col().key("panel").child(row().w_full().h(TARGET + space::S8).px(space::S8).items_center().child(d.head.w_full())).child(col().w_full().grow(1.0).min_h(0.0).child(d.body.w_full().h_full())),
+        None => col().key("half-sidebar").px(space::S8).children(sidebar),
     };
-    row().w_full().h_full().fill(theme::ground()).child(first).child(el().w(fold[1] - fold[0]).h_full().shrink_by(0.0)).child(second.grow(1.0).w(1.0))
+    let side = side.min_w(0.0).min_h(0.0).clip_soft(0.0).fill(theme::ground());
+    let root = if fold.across { col() } else { row() }.key("half-open").w_full().h_full().fill(theme::ground());
+    let end = bottom.max(shape.keyboard);
+    if fold.across {
+        let above = fold.from.min(shape.size.1 - shape.keyboard);
+        let crease = el().key("crease").w_full().h(fold.to - above).shrink_by(0.0);
+        return root.child(main.w_full().h(above).shrink_by(0.0).pt(top).pl(left).pr(right)).child(crease).child(side.w_full().h(1.0).grow(1.0).pl(left).pr(right).pb(bottom));
+    }
+    let crease = el().key("crease").w(fold.to - fold.from).h_full().shrink_by(0.0);
+    let (first, second) = if panel { (main, side) } else { (side, main) };
+    let first = first.w(fold.from).shrink_by(0.0).pl(left);
+    root.child(first.h_full().pt(top).pb(end)).child(crease).child(second.w(1.0).grow(1.0).h_full().pt(top).pb(end).pr(right))
 }

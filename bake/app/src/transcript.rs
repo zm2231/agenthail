@@ -699,7 +699,7 @@ pub fn view(s: &App, id: &str, k: &Kit) -> El {
                 (Kind::AgentFold { members, .. }, _) => crate::ui::peers::stamp(s, &key, members.iter()),
                 _ => 0,
             };
-            memo(&block.id, (pane.revs[i], pane.held, open, last, gap.to_bits(), images, agenthail_ui::theme::paint_key(), row_kit.text_scale().to_bits(), roles, today), || block_el(&cx, block, open, gap, last, &row_kit))
+            memo(&block.id, (pane.revs[i], pane.held, open, last, gap.to_bits(), images, agenthail_ui::form::key(), agenthail_ui::theme::paint_key(), row_kit.text_scale().to_bits(), roles, today), || block_el(&cx, block, open, gap, last, &row_kit))
         },
     );
     let watch = id.to_string();

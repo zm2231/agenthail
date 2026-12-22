@@ -331,7 +331,7 @@ fn relook(s: &mut State) {
         if let Some(scale) = s.held_scale {
             s.look.text_scale = scale;
         }
-        #[cfg(debug_assertions)]
+        #[cfg(all(debug_assertions, target_os = "ios"))]
         match std::env::var("AGENTHAIL_THEME").as_deref() {
             Ok("dark") => s.look.theme = fl::Theme::Dark,
             Ok("light") => s.look.theme = fl::Theme::Light,
