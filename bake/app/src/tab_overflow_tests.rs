@@ -52,7 +52,7 @@ fn active_inside(rt: &Runtime<App>, at: &str) {
     let strip = rect(rt, "session-tabs-scroll").unwrap_or_else(|| panic!("{at}: the strip is shown"));
     let tab = rect(rt, &format!("t-tab-{id}")).unwrap_or_else(|| panic!("{at}: the active tab is built"));
     assert!(tab[0] >= strip[0] - 0.5 && tab[0] + tab[2] <= strip[0] + strip[2] + 0.5, "{at}: the active tab {tab:?} is inside the strip {strip:?}");
-    assert!(tab[2] >= 95.5, "{at}: tabs keep at least 96 points: {tab:?}");
+    assert!((tab[2] - 96.0).abs() < 0.5, "{at}: an overflowing strip has shrunk its tabs to 96 points: {tab:?}");
 }
 
 fn kept(rt: &Runtime<App>, n: usize, at: &str) {
