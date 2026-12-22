@@ -140,6 +140,7 @@ pub struct State {
     sending_to: HashSet<String>,
     pub keys: feed::shelf::Keys,
     recent: feed::shelf::Recent,
+    recent_for: Option<(time::OffsetDateTime, f64, bool)>,
     more: ComboboxState,
     more_keys: Vec<String>,
     shortcut_menu: bool,
@@ -170,6 +171,7 @@ impl Default for State {
             sending_to: HashSet::new(),
             keys: Default::default(),
             recent: Default::default(),
+            recent_for: None,
             more: ComboboxState::default(),
             more_keys: Vec::new(),
             shortcut_menu: false,
@@ -677,10 +679,14 @@ pub fn toggle_pin(s: &mut App, key: &str) {
 
 fn keep_recent(s: &mut App) -> bool {
     let at = s.ov.d.shown;
+    let looking = crate::hotkey::any_focused();
+    if s.ov.projects.recent_for.replace((at, s.built_at, looking)) == Some((at, s.built_at, looking)) {
+        return false;
+    }
     let day = at.to_offset(crate::ui::session_ops::offset(at)).date();
     let listed: Vec<feed::shelf::Shelved> = s.ov.d.projects.iter().map(|p| feed::shelf::Shelved { key: &p.key, last_active: &p.last_active }).collect();
     let before = s.ov.projects.recent.clone();
-    s.ov.projects.recent.keep_up(day, &listed, crate::hotkey::any_focused());
+    s.ov.projects.recent.keep_up(day, &listed, looking);
     s.ov.projects.recent != before
 }
 

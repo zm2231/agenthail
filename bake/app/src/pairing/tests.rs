@@ -458,6 +458,23 @@ fn a_computer_that_refuses_the_phone_gets_the_same_wait_and_keeps_its_key() {
 }
 
 #[test]
+fn a_phone_refused_before_it_has_anything_to_show_can_still_reach_its_computers() {
+    if !isolated("a_phone_refused_before_it_has_anything_to_show_can_still_reach_its_computers") {
+        return;
+    }
+    let a = Fake::start("h-a");
+    a.blocked.store(true, Ordering::Release);
+    let kept: Arc<Mutex<Vec<Computer>>> = Arc::new(Mutex::new(vec![serde_json::from_value(json!({"hostID": "h-a", "hostName": "h-a", "endpoint": a.base, "token": SECRET})).unwrap()]));
+    let mut rt = phone(&kept);
+    until(&mut rt, "the refusal", |rt| rt.state.link.problem == Some(feed::connect::Problem::Refused));
+    until(&mut rt, "the way to its computers", |rt| rt.find("connect-computers").is_some());
+    rt.update(|s, _| crate::ui::connect::down(s, feed::connect::Problem::Slow));
+    until(&mut rt, "the same way while it is slow", |rt| rt.state.link.problem == Some(feed::connect::Problem::Slow) && rt.find("connect-computers").is_some());
+    press(&mut rt, "connect-computers");
+    until(&mut rt, "its computers", |rt| rt.find("computers-add").is_some());
+}
+
+#[test]
 fn a_computer_outside_the_network_says_its_chats_arent_shown() {
     if !isolated("a_computer_outside_the_network_says_its_chats_arent_shown") {
         return;

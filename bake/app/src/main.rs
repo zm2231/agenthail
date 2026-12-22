@@ -1957,6 +1957,8 @@ fn on_focus(s: &mut App, focused: bool, _: &mut Tx) {
     ui::window::note_focus(s, ui::window::MAIN, focused);
     if focused {
         pairing::focused(s);
+    } else {
+        kept::leaving(s);
     }
 }
 

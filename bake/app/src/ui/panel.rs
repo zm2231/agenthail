@@ -130,7 +130,8 @@ pub fn entries(s: &App, x: &Session) -> Vec<Entry> {
 
 pub fn selected(s: &App, x: &Session) -> String {
     let tab = super::panel_views::remembered(s, &x.id).unwrap_or_else(|| OVERVIEW.to_string());
-    if entries(s, x).iter().any(|e| e.id == tab) { tab } else { OVERVIEW.to_string() }
+    let there = tab == CHANGES || kind(&tab).is_some_and(|k| (k.entries)(s, x).iter().any(|e| e.id == tab));
+    if there { tab } else { OVERVIEW.to_string() }
 }
 
 pub fn select(s: &mut App, id: &str) {

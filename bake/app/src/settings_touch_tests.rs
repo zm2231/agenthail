@@ -433,7 +433,7 @@ fn a_phone_that_may_only_look_offers_what_it_can_change_and_says_where_the_rest_
         return;
     }
     VIEW_ONLY.store(true, std::sync::atomic::Ordering::Relaxed);
-    crate::look::take_view(crate::look::ticket(), serde_json::from_value(json!({"values": {}, "chosen": {}})).unwrap());
+    crate::look::take_view(crate::look::ticket(), serde_json::from_value(json!({"values": {}, "chosen": {}, "overrides": {"text.scale": "device.phone"}})).unwrap());
     let mut rt = phone((PHONE.0, 4000.0));
     for i in 0..=TABS.len() {
         show(&mut rt, i);
@@ -446,6 +446,28 @@ fn a_phone_that_may_only_look_offers_what_it_can_change_and_says_where_the_rest_
     }
     show(&mut rt, 2);
     assert!(says(&rt, "Text size") && !shown(&rt, "appearance-accents") && !shown(&rt, "appearance-scope"));
+    assert!(!shown(&rt, "appearance-clear-text.scale"), "a value this phone's key can't clear isn't offered for clearing");
+}
+
+#[test]
+fn pictures_waiting_for_the_other_appearance_are_let_go_when_it_changes() {
+    if !isolated("settings_touch::pictures_waiting_for_the_other_appearance_are_let_go_when_it_changes") {
+        return;
+    }
+    crate::look::take_view(crate::look::ticket(), serde_json::from_value(json!({"values": {}, "chosen": {}})).unwrap());
+    let mut rt = phone(PHONE);
+    show(&mut rt, 2);
+    let presets: Vec<feed::look::Preset> = serde_json::from_value(json!((0..9).map(|i| json!({"name": format!("p{i}"), "value": format!("p{i}"), "dark": format!("image: dark-{i}.jpg"), "light": format!("image: light-{i}.jpg")})).collect::<Vec<_>>())).unwrap();
+    rt.state.appearance.loading = 100;
+    rt.update(move |s, _| crate::settings::appearance::take(s, crate::settings::appearance::Got::Presets(Ok(presets))));
+    let waiting = |rt: &Runtime<Prefs>, side: &str| rt.state.appearance.waiting.iter().filter(|p| p.contains(side)).count();
+    assert_eq!((waiting(&rt, "dark"), waiting(&rt, "light")), (9, 0));
+    rt.set_system_dark(false);
+    settle(&mut rt);
+    assert_eq!((waiting(&rt, "dark"), waiting(&rt, "light")), (0, 9), "only what is on screen is still wanted");
+    rt.set_system_dark(true);
+    settle(&mut rt);
+    assert_eq!((waiting(&rt, "dark"), waiting(&rt, "light")), (9, 0), "what was let go is asked for again");
 }
 
 #[test]

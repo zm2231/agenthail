@@ -1170,3 +1170,47 @@ fn a_chat_picked_in_settings_opens_over_the_page_or_sidebar_behind() {
         assert!(!rt.state.ov.drawer.open && !shown(&rt, "sidebar-screen"));
     }
 }
+
+#[test]
+fn a_long_chat_name_beside_the_sidebar_gives_way_to_the_count_of_what_needs_you() {
+    if !isolated("narrow::a_long_chat_name_beside_the_sidebar_gives_way_to_the_count_of_what_needs_you") {
+        return;
+    }
+    let dir = Dir::new("narrow-trail");
+    let mut list = sessions(&["a", "b"]);
+    list[0].name = "a-long-project-name-coach-lead-of-the-whole-thing".into();
+    form::follow_width();
+    let mut rt = runtime(app(list, &dir), SIDEWAYS);
+    rt.set_safe_area([0.0, 84.0, 20.0, 0.0]);
+    settle(&mut rt);
+    go(&mut rt, Route::session("a"));
+    rt.update(|s, _| (s.ov.inbox.inbox, s.ov.inbox.unreached) = (None, true));
+    settle(&mut rt);
+    let bar: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && e.rect[1] < 60.0 && e.rect[0] > 300.0 && e.text.is_some()).collect();
+    let trail = bar.iter().find(|e| e.text.as_deref().is_some_and(|t| t.starts_with("a-long-project"))).expect("the chat's name is in the bar").rect;
+    let count = bar.iter().find(|e| e.text.as_deref() == Some("Needs you")).expect("the way to what needs you is in the bar").rect;
+    assert!(trail[0] + trail[2] <= count[0], "{trail:?} runs into {count:?}");
+}
+
+#[test]
+fn the_files_a_chat_changed_follow_an_edit_that_grows() {
+    if !isolated("narrow::the_files_a_chat_changed_follow_an_edit_that_grows") {
+        return;
+    }
+    let dir = Dir::new("narrow-edit-counts");
+    let mut rt = opened(&dir, SIDEWAYS);
+    let edit = |new: &str| {
+        let text = serde_json::json!({"file_path": "/w/alpha/a.rs", "old_string": "one\n", "new_string": new}).to_string();
+        let item: feed::Item = serde_json::from_value(serde_json::json!({"id": "e1", "kind": "toolCall", "title": "Edit", "text": text})).unwrap();
+        let mut pane = crate::transcript::Pane::new();
+        pane.transcript.prepend(vec![item]);
+        pane
+    };
+    let counted = |rt: &Runtime<App>| crate::ui::session::file_totals(&rt.state, "a").iter().map(|f| (f.added, f.removed, f.edits)).collect::<Vec<_>>();
+    let mut first = edit("one\ntwo\n");
+    rt.state.panes.insert("a".into(), std::mem::replace(&mut first, crate::transcript::Pane::new()));
+    assert_eq!(counted(&rt), [(1, 0, 1)]);
+    assert_eq!(counted(&rt), [(1, 0, 1)], "asked again, the same");
+    rt.state.panes.get_mut("a").unwrap().transcript = edit("one\ntwo\nthree\n").transcript;
+    assert_eq!(counted(&rt), [(2, 0, 1)], "the same edit with more in it is counted again");
+}

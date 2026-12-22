@@ -1,4 +1,7 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::rc::Rc;
 
 use agenthail_ui::theme::{space, radius};
 use rune::{Drag, Phase};
@@ -199,18 +202,49 @@ pub(crate) struct FileTotal {
     pub(crate) edits: usize,
 }
 
+#[derive(Default)]
+pub struct Counted(RefCell<HashMap<String, (u64, Rc<[Change]>)>>);
+
+struct Change {
+    path: String,
+    added: usize,
+    removed: usize,
+}
+
+impl Counted {
+    fn of(&self, item: &feed::Item) -> Rc<[Change]> {
+        let mut hasher = DefaultHasher::new();
+        (&item.title, &item.text).hash(&mut hasher);
+        let now = hasher.finish();
+        if let Some((_, known)) = self.0.borrow().get(&item.id).filter(|(at, _)| *at == now) {
+            return known.clone();
+        }
+        let changes: Rc<[Change]> = feed::edits::edits(std::slice::from_ref(item))
+            .into_iter()
+            .map(|e| {
+                let (added, removed) = counts(&rune_kit::diff::FileDiff::from_texts(e.path.clone(), &e.old, &e.new));
+                Change { path: e.path, added, removed }
+            })
+            .collect();
+        self.0.borrow_mut().insert(item.id.clone(), (now, changes.clone()));
+        changes
+    }
+}
+
 pub(crate) fn file_totals(s: &App, id: &str) -> Vec<FileTotal> {
     let mut out: Vec<FileTotal> = Vec::new();
-    for e in session_edits(s, id) {
-        let path = short_path(s, id, &e.path);
-        let (a, r) = counts(&rune_kit::diff::FileDiff::from_texts(path.clone(), &e.old, &e.new));
-        match out.iter_mut().find(|f| f.path == path) {
-            Some(f) => {
-                f.added += a;
-                f.removed += r;
-                f.edits += 1;
+    let Some(pane) = s.panes.get(id) else { return out };
+    for item in pane.transcript.items().iter().filter(|i| i.kind == "toolCall") {
+        for e in pane.counted.of(item).iter() {
+            let path = short_path(s, id, &e.path);
+            match out.iter_mut().find(|f| f.path == path) {
+                Some(f) => {
+                    f.added += e.added;
+                    f.removed += e.removed;
+                    f.edits += 1;
+                }
+                None => out.push(FileTotal { path, added: e.added, removed: e.removed, edits: 1 }),
             }
-            None => out.push(FileTotal { path, added: a, removed: r, edits: 1 }),
         }
     }
     out

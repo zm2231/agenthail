@@ -365,7 +365,7 @@ fn actions(s: &App, problem: &Problem, size: ControlSize, k: &Kit) -> El {
     if problem.retries() {
         r = r.child(Button::new("Try again").variant(ButtonVariant::Ghost).control_size(size).on_press(retry).build(k).key("connect-retry"));
     }
-    if matches!(problem, Problem::Away(_)) && !drawn(s) {
+    if crate::pairing::on() && !drawn(s) {
         r = r.child(Button::new("Computers").variant(ButtonVariant::Ghost).control_size(size).on_press(crate::pairing::open).build(k).key("connect-computers"));
     }
     r
@@ -736,6 +736,7 @@ mod tests {
         let started = std::time::Instant::now();
         loop {
             rt.frame(1.0 / 60.0);
+            crate::kept::leaving(&rt.state);
             if feed::derive::kept::load(&path, &url).is_some_and(|mut o| o.world(&[]).work.keys().any(|k| k.id == "W7")) {
                 break;
             }

@@ -185,8 +185,8 @@ fn session_page(s: &App, x: Option<&Session>, body: El, c: &Kit) -> Page {
     let (name, key) = (x.project_name(), x.project_key());
     let title = s.ov.d.session(&x.id).map(|w| s.ov.d.title(w)).unwrap_or_else(|| x.title());
     let crumb = crate::over::ui::crumb(&[(&name, false), (&crate::over::ui::short_title(&title, 40), true)], c);
-    let crumb = if s.ov.d.project(&key).is_some() { row().on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::project(key.clone()))).child(crumb) } else { crumb };
-    page.title(crate::over::nav::lead(s, c, row().gap(14.0).items_center().child(crate::over::ui::avatar(&name, c)).child(crumb)))
+    let crumb = if s.ov.d.project(&key).is_some() { row().shrink().min_w(0.0).on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::project(key.clone()))).child(crumb) } else { crumb };
+    page.title(crate::over::nav::lead(s, c, row().gap(14.0).items_center().shrink().min_w(0.0).child(crate::over::ui::avatar(&name, c)).child(crumb)))
 }
 
 pub fn send_button(button: Button, ready: bool, k: &Kit) -> Button {

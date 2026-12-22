@@ -30,8 +30,8 @@ pub struct Form {
     pub presets: Option<Result<Vec<Preset>, Failure>>,
     pub thumbs: HashMap<String, Pixels>,
     asked: HashSet<String>,
-    waiting: VecDeque<String>,
-    loading: usize,
+    pub waiting: VecDeque<String>,
+    pub loading: usize,
     thumbs_dark: Option<bool>,
     pub history_open: bool,
     pub confirm_reset: bool,
@@ -153,14 +153,16 @@ fn thumbs(s: &mut Prefs) {
     if super::view_only(s) {
         return;
     }
-    if let Some(view) = crate::look::view() {
-        for path in fl::Look::from_view(&view).images() {
-            want_thumb(s, &path);
+    let dark = agenthail_ui::theme::paint().dark;
+    if s.appearance.thumbs_dark.replace(dark).is_some_and(|before| before != dark) {
+        for path in std::mem::take(&mut s.appearance.waiting) {
+            s.appearance.asked.remove(&path);
         }
     }
+    if let Some(view) = crate::look::view() {
+        want_chosen(s, &view);
+    }
     let Some(Ok(presets)) = s.appearance.presets.clone() else { return };
-    let dark = agenthail_ui::theme::paint().dark;
-    s.appearance.thumbs_dark = Some(dark);
     for preset in presets {
         let value = if dark { &preset.dark } else { &preset.light };
         match fl::parse_background(value) {
@@ -179,6 +181,15 @@ fn thumbs(s: &mut Prefs) {
 pub fn follow(s: &mut Prefs) {
     if s.tab == TAB && s.appearance.thumbs_dark.is_some_and(|dark| dark != agenthail_ui::theme::paint().dark) {
         thumbs(s);
+    }
+}
+
+fn want_chosen(s: &mut Prefs, view: &fl::View) {
+    if super::view_only(s) {
+        return;
+    }
+    if let fl::Wallpaper::Image(path) = fl::Look::from_view(view).wallpaper(agenthail_ui::theme::paint().dark) {
+        want_thumb(s, path);
     }
 }
 
@@ -290,9 +301,7 @@ pub fn take(s: &mut Prefs, got: Got) {
             match result {
                 Ok(view) => {
                     s.appearance.seen_rev = view.rev.clone();
-                    for path in fl::Look::from_view(&view).images() {
-                        want_thumb(s, &path);
-                    }
+                    want_chosen(s, &view);
                     crate::look::take_view(ticket, view);
                 }
                 Err(f) => {

@@ -1,5 +1,5 @@
 mod agents;
-mod appearance;
+pub(crate) mod appearance;
 mod claude;
 pub(crate) mod devices;
 mod general;

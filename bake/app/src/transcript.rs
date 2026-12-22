@@ -89,6 +89,7 @@ pub struct Pane {
     pub expanding: HashMap<String, Option<String>>,
     pub shown: HashMap<String, usize>,
     pub generation: u64,
+    pub counted: crate::ui::session::Counted,
 }
 
 static PANES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -161,6 +162,7 @@ impl Pane {
             expanding: HashMap::new(),
             shown: HashMap::new(),
             generation: PANES.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            counted: Default::default(),
         }
     }
 

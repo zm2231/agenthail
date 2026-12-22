@@ -280,3 +280,46 @@ fn one_need_reads_as_one_needs_you() {
     assert!(said.iter().any(|t| t == "1 needs you"), "the toolbar says 1 needs you: {said:?}");
     assert!(!said.iter().any(|t| t.contains("1 need you")), "never 1 need you: {said:?}");
 }
+
+fn frames_in(rt: &mut Runtime<App>, secs: f64) -> usize {
+    let (mut drawn, mut idle, mut left) = (0, 0.0, secs);
+    while left > 0.0 {
+        idle += DT;
+        left -= DT;
+        let due = rt.wake_deadline().is_some_and(|at| at <= rt.state.clock + idle);
+        if rt.animating() || due || agenthail_ui::wake::MAIN.rung() {
+            rt.frame(std::mem::take(&mut idle));
+            drawn += 1;
+        }
+    }
+    drawn
+}
+
+#[test]
+fn a_working_dot_costs_a_few_frames_a_second_and_none_when_hidden_or_still() {
+    if !isolated("sidebar::a_working_dot_costs_a_few_frames_a_second_and_none_when_hidden_or_still") {
+        return;
+    }
+    let dir = Dir::new("sidebar-dot-frames");
+    let rested = |rt: &mut Runtime<App>| {
+        frames_in(rt, 3.0);
+        frames_in(rt, 10.0)
+    };
+    let mut rt = crowded(&dir);
+    press(&mut rt, "p-p1");
+    assert!(shown(&rt, "busy-1") && shown(&rt, "busy-2"));
+    let pulsing = rested(&mut rt);
+    let most = (10.0 * agenthail_ui::theme::PULSE_HZ) as usize + 3;
+    assert!((30..=most).contains(&pulsing), "two dots step together at their own rate: {pulsing} frames in 10 s");
+    rt.set_system_reduced_motion(true);
+    let still = rested(&mut rt);
+    assert!(still <= 3, "a still dot asks for nothing: {still} frames in 10 s");
+    rt.set_system_reduced_motion(false);
+    rt.update(|s, _| {
+        s.ov.sidebar.set_open(false);
+        crate::over::nav::go(s, Route::session("idle-0"));
+    });
+    settle(&mut rt);
+    let hidden = rested(&mut rt);
+    assert!(hidden <= 3, "a dot in a closed sidebar asks for nothing: {hidden} frames in 10 s");
+}

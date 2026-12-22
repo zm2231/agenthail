@@ -284,7 +284,7 @@ fn picker(s: &Prefs, Picker { key, label, width, disabled }: Picker<'_>, choices
         .width(width)
         .current(current)
         .placeholder("Choose…")
-        .closed_as(current.and_then(|c| c.split_once(" (")).map(|(first, _)| first).filter(|_| agenthail_ui::form::touch()))
+        .closed_as(current.and_then(|c| c.split_once(" (")).map(|(first, _)| first).filter(|first| agenthail_ui::form::touch() || *first == "Automatic"))
         .label(label.to_string())
         .disabled(disabled)
         .open(open)

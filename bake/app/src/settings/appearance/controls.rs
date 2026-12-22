@@ -17,6 +17,9 @@ pub(super) fn value(s: &Prefs, view: &View, key: &'static str, fallback: f32) ->
 }
 
 pub(super) fn override_chip(s: &Prefs, view: &View, key: &'static str, label: &str, k: &Kit) -> Option<El> {
+    if crate::settings::view_only(s) {
+        return None;
+    }
     let line = view.overrides.get(key)?.clone();
     let owner = match fl::owner(&line, &crate::look::device()) {
         own if own == "This computer" => format!("This {}", parts::own()),

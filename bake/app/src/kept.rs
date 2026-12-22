@@ -1,13 +1,15 @@
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use feed::derive::kept::{self, Kept};
 use feed::derive::live::Overview;
 
 use crate::App;
 
-const SETTLE: std::time::Duration = std::time::Duration::from_secs(1);
+const SETTLE: Duration = Duration::from_secs(1);
+const APART: Duration = Duration::from_secs(30);
 
 static CLOSED: Mutex<bool> = Mutex::new(false);
 
@@ -27,7 +29,7 @@ fn latest(s: &App) -> Option<Kept> {
 
 pub fn save(s: &App) {
     if let Some(kept) = latest(s) {
-        let _ = writer().send(kept);
+        let _ = writer().send(Some(kept));
     }
 }
 
@@ -39,22 +41,68 @@ pub fn save_now(s: &App) {
     *closed = true;
 }
 
-fn writer() -> &'static Sender<Kept> {
-    static WRITER: OnceLock<Sender<Kept>> = OnceLock::new();
+pub fn leaving(s: &App) {
+    if s.ov.persist {
+        let _ = writer().send(None);
+    }
+}
+
+fn writer() -> &'static Sender<Option<Kept>> {
+    static WRITER: OnceLock<Sender<Option<Kept>>> = OnceLock::new();
     WRITER.get_or_init(|| {
-        let (tx, rx) = agenthail_ui::wake::to_thread::<Kept>();
+        let (tx, rx) = agenthail_ui::wake::to_thread::<Option<Kept>>();
         std::thread::spawn(move || {
-            while let Ok(mut latest) = rx.recv() {
-                std::thread::sleep(SETTLE);
-                while let Ok(next) = rx.try_recv() {
-                    latest = next;
-                }
+            write_apart(&rx, SETTLE, APART, |kept| {
                 let closed = CLOSED.lock().expect("kept lock");
                 if let Some(path) = path().filter(|_| !*closed) {
-                    let _ = kept::write(&path, &latest.encode());
+                    let _ = kept::write(&path, &kept.encode());
                 }
-            }
+            })
         });
         tx
     })
+}
+
+fn write_apart<T>(rx: &Receiver<Option<T>>, settle: Duration, apart: Duration, mut write: impl FnMut(T)) {
+    let mut written: Option<Instant> = None;
+    while let Ok(first) = rx.recv() {
+        let Some(mut latest) = first else { continue };
+        let soon = Instant::now() + settle;
+        let due = written.map_or(soon, |at| soon.max(at + apart));
+        loop {
+            match rx.recv_timeout(due.saturating_duration_since(Instant::now())) {
+                Ok(Some(next)) => latest = next,
+                Ok(None) | Err(RecvTimeoutError::Timeout) => break,
+                Err(RecvTimeoutError::Disconnected) => return write(latest),
+            }
+        }
+        write(latest);
+        written = Some(Instant::now());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn steady_news_is_written_now_and_then_and_the_latest_at_once_on_leaving() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (wrote, writes) = std::sync::mpsc::channel();
+        let ms = Duration::from_millis;
+        let writer = std::thread::spawn(move || write_apart(&rx, ms(20), Duration::from_secs(600), |n: u32| wrote.send(n).unwrap()));
+        tx.send(Some(1)).unwrap();
+        assert_eq!(writes.recv_timeout(Duration::from_secs(10)), Ok(1), "the first news is kept soon");
+        for n in 2..=20 {
+            tx.send(Some(n)).unwrap();
+            std::thread::sleep(ms(5));
+        }
+        assert!(writes.recv_timeout(ms(100)).is_err(), "news arriving all the time isn't written each time");
+        tx.send(None).unwrap();
+        assert_eq!(writes.recv_timeout(Duration::from_secs(10)), Ok(20), "leaving writes the latest at once");
+        tx.send(None).unwrap();
+        assert!(writes.recv_timeout(ms(100)).is_err(), "nothing new, nothing written");
+        drop(tx);
+        writer.join().unwrap();
+    }
 }
