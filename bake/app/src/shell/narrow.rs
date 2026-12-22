@@ -154,7 +154,7 @@ fn sheet(s: &App, detail: Detail, shape: Shape, still: bool, k: &Kit) -> Vec<El>
     let [top, right, bottom, left] = shape.safe;
     let close = || bar_button("close-panel", &rune_theme_opencode::icons::CLOSE, "Close panel", k).on_press(|s: &mut App| s.ov.inspector.set_open(false));
     let head = row().key("panel-head").w_full().h(TARGET + space::S8).pl(space::S8).items_center().child(row().grow(1.0).min_w(0.0).child(detail.head.w_full())).child(close());
-    let pane = col().key("panel-sheet").role("region").label("Panel").fill(theme::raised());
+    let pane = col().key("panel-sheet").role("region").label("Panel").fill(theme::raised()).on_hover(|_: &mut App| {});
     let body = col().w_full().grow(1.0).min_h(0.0).child(detail.body.w_full().h_full());
     let shade = shade("panel-shade", still, |s| s.ov.inspector.set_open(false));
     let (pulled, pane, (dx, dy)) = if shape.form == Form::Compact {

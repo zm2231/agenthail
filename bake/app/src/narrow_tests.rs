@@ -835,6 +835,50 @@ fn a_finger_beside_the_clock_scrolls_the_page_and_a_tap_there_does_nothing() {
 }
 
 #[test]
+fn a_touch_on_an_empty_part_of_the_panel_leaves_it_open() {
+    if !isolated("narrow::a_touch_on_an_empty_part_of_the_panel_leaves_it_open") {
+        return;
+    }
+    let dir = Dir::new("narrow-panel-empty");
+    let mut at = 0.0;
+    for size in [PHONE, (466.0, 678.0), UPRIGHT] {
+        let mut rt = opened(&dir, size);
+        if size.0 == 466.0 {
+            rt.set_safe_area([0.0, 84.0, 34.0, 0.0]);
+            rt.set_display_features([covered([382.0, 0.0, 84.0, 174.0])]);
+        }
+        go(&mut rt, Route::session("a"));
+        for tab in [crate::ui::panel::OVERVIEW, crate::ui::panel::CHANGES] {
+            rt.update(move |s, _| {
+                s.ov.inspector.set_open(true);
+                crate::ui::panel::select(s, tab);
+            });
+            settle(&mut rt);
+            let [x, y, wide, tall] = rect(&rt, "panel-sheet");
+            for (across, moved) in [(0.5, 0.0), (0.95, 0.0), (0.5, -60.0), (0.95, -60.0), (0.95, 60.0)] {
+                let (x, y) = (x + wide * across, y + tall * 0.8);
+                at += 1.0;
+                rt.touch(9, rune::TouchPhase::Started, x, y, at);
+                rt.frame(DT);
+                if moved != 0.0 {
+                    rt.touch(9, rune::TouchPhase::Moved, x, y + moved, at + 0.2);
+                    rt.frame(DT);
+                }
+                rt.touch(9, rune::TouchPhase::Ended, x, y + moved, at + 0.4);
+                settle(&mut rt);
+                assert!(rt.state.ov.inspector.is_open(), "{size:?} {tab:?}: a touch at {across} moved by {moved} closed the panel");
+            }
+        }
+        if size.0 < 600.0 {
+            rt.touch(9, rune::TouchPhase::Started, size.0 / 3.0, 4.0, at + 1.0);
+            rt.touch(9, rune::TouchPhase::Ended, size.0 / 3.0, 4.0, at + 1.1);
+            settle(&mut rt);
+            assert!(!rt.state.ov.inspector.is_open(), "{size:?}: a tap on the page above the sheet still closes it");
+        }
+    }
+}
+
+#[test]
 fn a_touch_anywhere_beside_the_attach_button_puts_the_caret_in_the_message() {
     if !isolated("narrow::a_touch_anywhere_beside_the_attach_button_puts_the_caret_in_the_message") {
         return;
