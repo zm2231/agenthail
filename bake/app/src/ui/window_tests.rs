@@ -111,12 +111,35 @@ fn a_moved_session_moves_its_window() {
 fn saved_windows_reopen_with_their_frames() {
     let mut s = app();
     let frame = Frame { x: 40, y: 60, width: 900, height: 820, scale: 1.0, maximized: false, full_screen: false };
-    let ids = restore(&mut s, &[Saved { session: "a".into(), frame: Some(frame) }, Saved { session: "b".into(), frame: None }]);
+    let ids = restore(&mut s, &[Saved { session: "a".into(), frame: Some(frame), panel: None }, Saved { session: "b".into(), frame: None, panel: None }]);
     assert_eq!(ids.len(), 2);
-    assert_eq!(s.windows.saved(), vec![Saved { session: "a".into(), frame: Some(frame) }, Saved { session: "b".into(), frame: None }]);
+    assert_eq!(saved(&s), vec![Saved { session: "a".into(), frame: Some(frame), panel: None }, Saved { session: "b".into(), frame: None, panel: None }]);
     assert_eq!(take_to_show(&mut s), vec![(ids[0], true), (ids[1], true)], "windows saved at quit come back without taking focus");
     show(&mut s, "c");
     assert_eq!(take_to_show(&mut s).len(), 1);
+}
+
+#[test]
+fn each_window_keeps_the_panel_width_dragged_in_it() {
+    let mut s = app();
+    let w = open(&mut s, "a");
+    open(&mut s, "b");
+    s.ov.inspector.set_width(420.0);
+    within(&mut s, w, |s| s.ov.inspector.set_width(310.0));
+    let kept = |s: &App| {
+        let v: serde_json::Value = serde_json::from_str(&crate::over::layout::encode(s)).unwrap();
+        (v["paneWidths"]["inspector"].as_f64(), feed::windows::read(&v["windows"]).into_iter().map(|w| w.panel).collect::<Vec<_>>())
+    };
+    let expected = (Some(420.0), vec![Some(310.0), None]);
+    assert_eq!(kept(&s), expected);
+    enter(&mut s, w);
+    assert_eq!(kept(&s), expected, "saving from inside the second window mixes nothing up");
+    let mut next = app();
+    crate::shell::panes::carry(&s, &mut next);
+    assert_eq!(next.ov.inspector.width(), 420.0, "and a computer switch from there carries the main window's");
+    let ids = restore(&mut next, &saved(&s));
+    assert_eq!(inspector(&next, ids[0]).unwrap().0.width(), 310.0);
+    assert_eq!(kept(&next), expected);
 }
 
 #[test]

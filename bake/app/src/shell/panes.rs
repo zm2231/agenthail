@@ -53,9 +53,13 @@ pub struct Chosen {
 }
 
 pub fn saved(s: &App) -> serde_json::Value {
-    let ov = &s.ov;
-    let widths = [(SIDEBAR, &ov.sidebar, &ov.chosen.sidebar), (INSPECTOR, &ov.inspector, &ov.chosen.inspector)];
-    widths.into_iter().map(|(name, p, fit)| (name, p, fit.wanted(p))).filter(|(_, p, w)| (w - p.default_width()).abs() > 0.5).map(|(name, _, w)| (name.to_string(), serde_json::Value::from(w))).collect::<serde_json::Map<_, _>>().into()
+    let (panel, fit) = crate::ui::window::main_inspector(s);
+    let widths = [(SIDEBAR, dragged(&s.ov.sidebar, &s.ov.chosen.sidebar)), (INSPECTOR, dragged(panel, fit))];
+    widths.into_iter().filter_map(|(name, w)| Some((name.to_string(), w?.into()))).collect::<serde_json::Map<_, _>>().into()
+}
+
+pub fn dragged(p: &PaneState, fit: &Fit) -> Option<f32> {
+    Some(fit.wanted(p)).filter(|w| (w - p.default_width()).abs() > 0.5)
 }
 
 pub fn restore(s: &mut App, saved: &serde_json::Value) {
@@ -68,9 +72,11 @@ pub fn restore(s: &mut App, saved: &serde_json::Value) {
 }
 
 pub fn carry(from: &App, to: &mut App) {
+    let (panel, fit) = crate::ui::window::main_inspector(from);
+    let let_go = |p: &PaneState, fit: &Fit| Fit { chosen: Some(fit.wanted(p)), fitted: fit.fitted, held: false };
     to.ov.sidebar.set_width(from.ov.sidebar.width());
-    to.ov.inspector.set_width(from.ov.inspector.width());
-    to.ov.chosen = from.ov.chosen;
+    to.ov.inspector.set_width(panel.width());
+    to.ov.chosen = Chosen { sidebar: let_go(&from.ov.sidebar, &from.ov.chosen.sidebar), inspector: let_go(panel, fit) };
 }
 
 fn apart_from_default(p: &PaneState, chosen: f32, target: f32) -> f32 {
