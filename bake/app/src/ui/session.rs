@@ -210,7 +210,43 @@ pub(crate) fn changes_panel(s: &App, id: &str, k: &Kit) -> El {
             .child(text("Edits the agent makes show here as diffs, newest first.").font(k.text(META)).color(ink3()).wrap().max_w(260.0))
             .children(note.map(|n| text(n).font(k.text(META)).color(you()).wrap().max_w(260.0).key("changes-checkout-note")));
     }
-    col().key("changes-panel").w_full().grow(1.0).min_h(0.0).px(space::S8).pt(space::S8).pb(space::S8).child(rune_kit::diff::DiffView::new(|s: &App| &s.diff, |s: &mut App| &mut s.diff).key("diff").build(s, k))
+    let look = rune_kit::diff::DiffLook::from_kit(k).border(rune::Color::TRANSPARENT).header(k.c.bg_base).hover(agenthail_ui::theme::hover());
+    let diff = rune_kit::diff::DiffView::new(|s: &App| &s.diff, |s: &mut App| &mut s.diff).key("diff").look(look).file_header({
+        let k = k.clone();
+        move |s: &App, f, collapsed| file_row(s, f, collapsed, &k)
+    });
+    col().key("changes-panel").w_full().grow(1.0).min_h(0.0).px(super::panel::INSET - space::S8).pb(space::S8).child(diff.build(s, k))
+}
+
+fn file_row(s: &App, f: usize, collapsed: bool, k: &Kit) -> El {
+    let Some(file) = s.diff.files().get(f) else { return el() };
+    let (adds, dels) = (file.additions(), file.deletions());
+    let path = file.path().to_string();
+    let count = |n: usize, sign: &str, color| (n > 0).then(|| text(format!("{sign}{n}")).font(k.text(META)).color(color));
+    let row = row()
+        .key(format!("file-row-{f}"))
+        .w_full()
+        .h(k.text_size(28.0))
+        .px(space::S8)
+        .gap(space::S8)
+        .items_center()
+        .radius(radius::CONTROL)
+        .fill(agenthail_ui::theme::raised())
+        .hover(agenthail_ui::theme::hover())
+        .role("button")
+        .label(path.clone())
+        .expanded(!collapsed)
+        .on_press(move |s: &mut App| s.diff.set_collapsed(f, !collapsed))
+        .child(icon(if collapsed { &agenthail_ui::icons::CHEVRON_RIGHT } else { &agenthail_ui::icons::CHEVRON_DOWN }, k.text_size(12.0)).color(ink3()))
+        .child(text(path).font(k.text(META)).color(agenthail_ui::theme::ink()).truncate_head().min_w(0.0).shrink())
+        .child(el().grow(1.0).a11y_hidden())
+        .children(count(adds, "+", agenthail_ui::theme::pass()))
+        .children(count(dels, "−", agenthail_ui::theme::fail()));
+    row_band(row, k)
+}
+
+fn row_band(row: El, k: &Kit) -> El {
+    rune::row().w_full().h_full().items_center().fill(k.c.bg_base).child(row)
 }
 
 const CARD_MOST: f32 = 400.0;

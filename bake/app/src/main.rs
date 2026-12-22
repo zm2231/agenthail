@@ -460,8 +460,7 @@ fn init() -> App {
     (app.ov.looked_now, app.ov.looked) = looked;
     app.ov.arrange();
     if let Some(tab) = arg("--tab") {
-        app.tab = tab;
-        app.ov.inspector.set_open(true);
+        ui::panel::select(&mut app, &tab);
     }
     app
 }

@@ -40,7 +40,7 @@ pub fn entries(s: &App, x: &Session) -> Vec<Entry> {
 
 pub fn body(s: &App, x: &Session, _: &str, k: &Kit) -> El {
     let (listed, mine) = shown(s, x);
-    let mine = mine.then(|| col().w_full().px(space::S12).pb(space::S12).child(col().key("own-asks").w_full().radius(radius::CARD).fill(agenthail_ui::theme::you_wash()).child(super::waiting::waiting_card(s, x, super::waiting::question, false, k))));
+    let mine = mine.then(|| col().w_full().pb(space::S12).child(col().key("own-asks").w_full().radius(radius::CARD).fill(agenthail_ui::theme::you_wash()).child(super::waiting::waiting_card(s, x, super::waiting::question, false, k))));
     if listed.is_empty() && mine.is_none() {
         return col()
             .key("panel-decisions")
@@ -58,5 +58,5 @@ pub fn body(s: &App, x: &Session, _: &str, k: &Kit) -> El {
         .w_full()
         .h_full()
         .scroll(ScrollSpec { stick_bottom: false })
-        .child(col().w_full().pt(12.0).pb(space::S48).children(mine).children(listed.into_iter().map(|d| crate::over::decision_card::card(s, d, None, k, k))))
+        .child(col().w_full().px(super::panel::INSET).gap(space::S12).pt(space::S4).pb(space::S48).children(mine).children(listed.into_iter().map(|d| crate::over::decision_card::card(s, d, None, k, k))))
 }

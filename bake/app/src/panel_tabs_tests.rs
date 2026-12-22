@@ -18,7 +18,7 @@ fn with_views(dir: &Dir) -> Runtime<App> {
     with_views_at(dir, (1440.0, 900.0), 1.0)
 }
 
-fn with_views_at(dir: &Dir, size: (f32, f32), scale: f32) -> Runtime<App> {
+pub(super) fn with_views_at(dir: &Dir, size: (f32, f32), scale: f32) -> Runtime<App> {
     let mut rt = super::text_scale::laid_out_in(scale, "session", dir, size, None);
     rt.update(|s, _| {
         let items: Vec<feed::Item> = serde_json::from_value(json!([
@@ -206,7 +206,7 @@ fn each_window_drives_the_extension_tab_its_own_panel_shows() {
     });
 }
 
-fn apps_daemon() -> feed::catalog::Client {
+pub(super) fn apps_daemon() -> feed::catalog::Client {
     serving(json!([{"id": "notes", "label": "Notes", "state": "loaded", "page": {"port": 1, "entry": "/"}}]), json!({"hosts": []}))
 }
 
@@ -449,7 +449,7 @@ fn the_pinned_tabs_show_their_words_when_nothing_else_needs_the_room() {
                 rt.frame(DT);
             }
             let what = format!("{size:?} at {scale}");
-            if scale > 1.0 && size.0 < 1440.0 {
+            if size.0 < 1440.0 {
                 pinned_stay_whole(&rt, &what);
                 assert!(PINNED.iter().any(|(id, word)| worded(&rt, id, word)), "{what}: words show as far as they fit");
                 continue;
