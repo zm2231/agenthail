@@ -144,7 +144,7 @@ pub fn beside_holes(from: f32, to: f32) -> (f32, f32) {
 
 pub fn foot_room() -> Option<f32> {
     let shape = shape();
-    if shape.safe[1] <= 0.0 || shape.fold.is_some() {
+    if shape.form != Form::Compact || shape.safe[1] <= 0.0 || shape.fold.is_some() {
         return None;
     }
     let under = shape.holes.at_the_edges(shape.size.0).map(|(h, _)| h[1] + h[3]).reduce(f32::max)?;
@@ -178,6 +178,8 @@ mod tests {
         assert_eq!((foot_width(), foot_room()), (Some(466.0), Some(164.0)));
         set(cover(400.0));
         assert_eq!(foot_width(), None, "too little is left between the clock and the keyboard");
+        set(Shape { form: Form::Wide, size: (951.0, 669.0), holes: Holes::new([[867.0, 0.0, 84.0, 174.0]].into_iter()), ..cover(0.0) });
+        assert_eq!(foot_width(), None, "a page beside the sidebar ends where its panel ends");
         set(Shape { holes: Holes::NONE, ..cover(0.0) });
         assert_eq!(foot_width(), None, "a side kept clear for a reason nobody names stays clear");
         set(Shape { fold: Some(Fold { across: true, from: 330.0, to: 350.0 }), ..cover(0.0) });

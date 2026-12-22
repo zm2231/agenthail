@@ -729,6 +729,16 @@ fn a_message_box_below_the_clock_is_as_wide_as_the_screen_and_a_long_draft_stays
     go(&mut rt, Route::Sessions { filter: Default::default(), project: None });
     assert!(shown(&rt, "chats-scope"));
     whole_labels(&rt, "chats-scope");
+
+    rt.set_viewport(SIDEWAYS, 1.0);
+    rt.set_display_features([covered([SIDEWAYS.0 - clock, 0.0, clock, clock_bottom])]);
+    rt.update(|s, _| crate::ui::paste::set_composer(s, ""));
+    for route in [Route::session("a"), Route::project("p1")] {
+        go(&mut rt, route.clone());
+        let ([x, _, wide, _], [page, _, all, _]) = (rect(&rt, "composer-box"), rect(&rt, "main-pane"));
+        assert!(x >= page && x + wide <= page + all, "{route:?} on an open phone: {x} {wide} in {page} {all}");
+        assert!(page + all <= SIDEWAYS.0 - clock);
+    }
 }
 
 #[test]
