@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/zm2231/agenthail/internal/codextest"
+	"github.com/zm2231/agenthail/internal/notify"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/registry/registrytest"
 	"github.com/zm2231/agenthail/internal/surface"
@@ -481,7 +482,7 @@ func TestTheDaemonStopsOnlyAfterAnAnnouncementInFlightFinishes(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	var first sync.Once
 	running, stop := runDaemonWith(t, q.store, func(d *Daemon) {
-		d.notifyDesktop = func(_, _, _, _, _ string, _ []surface.RequestAction) error {
+		d.notifyDesktop = func(_, _, _, _, _ string, _ notify.Buttons) error {
 			first.Do(func() {
 				close(entered)
 				<-release
@@ -530,7 +531,7 @@ func TestAPhonesNotificationDoesNotWaitForTheDesktopOne(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
 	runDaemonWith(t, q.store, func(d *Daemon) {
-		d.notifyDesktop = func(_, _, _, _, _ string, _ []surface.RequestAction) error {
+		d.notifyDesktop = func(_, _, _, _, _ string, _ notify.Buttons) error {
 			<-release
 			return nil
 		}

@@ -188,7 +188,7 @@ func codexRequest(threadID, method string, params map[string]any) (surface.Reque
 		request.AlwaysAllow = true
 	case codexUserInputRequest:
 		request.Kind = surface.WaitingQuestion
-		request.Tool = "request_user_input"
+		request.Tool = surface.CodexQuestionTool
 		for _, raw := range asList(params["questions"]) {
 			question, _ := raw.(map[string]any)
 			text := transcript.String(question, "question")

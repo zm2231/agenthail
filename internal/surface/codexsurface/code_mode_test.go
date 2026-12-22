@@ -56,7 +56,12 @@ text(r.output);`),
 
 func codexStreamedItems(t *testing.T, path string) []surface.TimelineItem {
 	t.Helper()
-	session := &surface.Session{ID: "code-mode", Transcript: path, TranscriptOffsetSet: true}
+	return codexStreamedFrom(t, path, 0)
+}
+
+func codexStreamedFrom(t *testing.T, path string, offset int64) []surface.TimelineItem {
+	t.Helper()
+	session := &surface.Session{ID: "code-mode", Transcript: path, TranscriptOffset: offset, TranscriptOffsetSet: true}
 	var items []surface.TimelineItem
 	index := map[string]int{}
 	err := surfacetest.InDaemon(NewCodex("")).Stream(context.Background(), session, "", func(event surface.StreamEvent) {

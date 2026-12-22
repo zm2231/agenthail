@@ -24,6 +24,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/zm2231/agenthail/internal/claudehost"
 	"github.com/zm2231/agenthail/internal/claudehost/claudehosttest"
+	"github.com/zm2231/agenthail/internal/notify"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/registry/registrytest"
 	"github.com/zm2231/agenthail/internal/surface"
@@ -1102,7 +1103,7 @@ func TestAnAnnouncedRequestStaysAnnouncedWhileItsHostDoesNotAnswer(t *testing.T)
 	}
 	d := newTestDaemon(t, r, []surface.Surface{claude})
 	d.log = log.New(io.Discard, "", 0)
-	d.notifyDesktop = func(string, string, string, string, string, []surface.RequestAction) error { return nil }
+	d.notifyDesktop = func(string, string, string, string, string, notify.Buttons) error { return nil }
 	ctx := context.Background()
 	fixture.Peer(t, opened.PID, "TOOL")
 	var asked *surface.Waiting

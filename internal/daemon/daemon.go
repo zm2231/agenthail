@@ -112,7 +112,7 @@ type Daemon struct {
 	credentialRead func()
 	// notifyDesktop shows a desktop notification; it is NotifyRequest outside
 	// tests.
-	notifyDesktop func(title, message, sessionID, identifier, requestID string, actions []surface.RequestAction) error
+	notifyDesktop func(title, message, sessionID, identifier, requestID string, actions notify.Buttons) error
 	// withdrawDesktop removes a desktop notification; it is
 	// WithdrawNotification outside tests.
 	withdrawDesktop func(identifier string) error

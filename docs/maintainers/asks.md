@@ -49,6 +49,19 @@ A provider request the session waits on (a permission prompt, a question, MCP in
 - `waitingOn` is derived from the open permission asks: the oldest, with every open answerable one in `open`. It is not the row's `ask`, which stays an agent's ask.
 - A request routed to a running lead is listed in the decisions page's `leadHandling`, which the person's inboxes do not show; the person can still answer it in the session.
 
+## Secret answers
+
+Codex marks a question `isSecret` when its answer is a password, a token or the like. Agenthail passes that answer to Codex and keeps it nowhere: not in the registry, an API reply, a log, a notification, the ledger or a paired host's copy.
+
+- **Which questions.** One marked `secret: true`, and a `request_user_input` question with no mark, which an older paired host sends. An older paired host that holds such a question still gets its answer, and stores it as that version does.
+- **What is kept.** That the ask was answered, by whom, how and when, and the answers to the request's ordinary questions. A note on such a request is not kept. The action's receipt holds neither the answer nor a hash of it ([action idempotency](action-idempotency.md#answers)).
+- **Who is asked.** The person, even when a lead would hear the session's other requests. An agent is not refused: one that has the request can answer it as it answers any other, and its own transcript then holds what it typed.
+- **It stays Codex's question.** It is not turned back to `agenthail_ask`, which stores its answers.
+- **Notifications** name the request but take no typed answer. The Mac helper gets `--reply false`, so it leaves out the message reply a session's notification otherwise has: that goes to the chat.
+- **The transcript.** Codex records the answer as the tool's result. Agenthail shows "Answer not shown" for that result, the whole of it when the request also asked ordinary questions. When the result is read without its call, the call is looked up earlier in the rollout, and a result shaped like an answer is withheld if the call is not found.
+- **A question that holds nothing open** (`request_user_input_async`) can only be answered with a chat message, so Agenthail refuses to answer one marked secret and says to answer it in Codex.
+- **CLI.** `agenthail answer <target>` asks for it with a hidden prompt, or reads one line per secret question from stdin. Typed as an argument it is refused, because the shell keeps it.
+
 ## Delivery problems
 
 A message that did not reach its session, or whose arrival the daemon cannot confirm, is an ask of origin `delivery`. The daemon raises and withdraws these itself, in the same transaction as the delivery change, so there is nothing to dismiss elsewhere.
@@ -134,7 +147,7 @@ An agent refused an action that is the person's (`detail.rule: person_only`, `de
 
 ## Questions that would hold the turn
 
-A provider question tool that holds the turn open is turned back to `agenthail_ask` when the session has Agenthail's tools, so a question reaches the person as a decision with its basis, and the turn does not wait on it. The agent reads: "Agenthail did not show this to the person. Ask with agenthail_ask instead: ..."
+A provider question tool that holds the turn open is turned back to `agenthail_ask` when the session has Agenthail's tools, so a question reaches the person as a decision with its basis, and the turn does not wait on it. A request with a [secret question](#secret-answers) is left alone. The agent reads: "Agenthail did not show this to the person. Ask with agenthail_ask instead: ..."
 
 - Claude run by Agenthail: the host denies `AskUserQuestion` with that message, once the session has Agenthail's MCP server. Nothing is held and no ask is raised.
 - Claude in a terminal: the `PreToolUse` hook `agenthail hook ask` (matcher `AskUserQuestion`, installed with the others) denies it the same way, adding that a session without `agenthail_ask` puts the question in its reply.
@@ -209,7 +222,7 @@ Fetch the card when `ask.routedTo` is `person`, `answeredAt` is absent and the s
 - `links` open outside the app.
 - `secret` is on a question Codex asks: `true` when Codex marked its answer secret, `false` when it did not. It is absent on other providers' questions, on agents' asks, from a daemon that does not send it, and on a question such a daemon stored that is still open. Never keep what a person types for a question that is `true`, nor for a Codex question without it.
 - `detail` is what a tool request asks to do, as `agenthail_requests` gives it: the command for a shell, the path and a summary of the change for an edit, the tool input otherwise, cut on a character at 2 KiB. Questions and input forms carry their own text and have none.
-- `actions` exist only for a single-question ask: an option button each when it has 4 or fewer options, plus `reply`.
+- `actions` exist only for a single-question ask: an option button each when it has 4 or fewer options, plus `reply`. A question whose answer is secret has no `reply`.
 - When the session's provider cannot be read (its Codex is not running, its terminal stopped), the reply is still `200`: it lists every ask Agenthail holds for the session, no provider requests, and the provider's error in `providerError`. An approval or a delivery problem is usually raised for a session that is offline, so it must show then. `agenthail_requests` carries the same field.
 - The decisions inbox (`/api/v1/decisions`) lists the same request under the session's `ask` item.
 - Work parked on the person's decision is its own item there: `kind: "parked"`, `group: "waiting"`, `answerable: false`, with the work item's id in `workItem` and the session that parked it in `sessionId`. Clients key items by `sessionId` and `workItem` together, because one session can have both its own item and parked ones.

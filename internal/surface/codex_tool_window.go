@@ -26,6 +26,8 @@ type CodexOpenCall struct {
 	Commands []string
 	Consumed bool
 	Failed   bool
+	// Secret is nil when the call's record could not be read.
+	Secret *bool
 }
 
 type CodexBackgroundCommand struct {

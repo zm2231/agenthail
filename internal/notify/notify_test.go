@@ -69,7 +69,7 @@ func TestARequestNotificationPassesItsButtonsToTheHelper(t *testing.T) {
 		t.Fatal(err)
 	}
 	actions := []surface.RequestAction{{ID: "allow", Title: "Allow"}, {ID: "deny", Title: "Deny"}}
-	if err := NotifyRequest("Agenthail", "worker: Claude wants to run true", "session-1", "agenthail-key", "request-1", actions); err != nil {
+	if err := NotifyRequest("Agenthail", "worker: Claude wants to run true", "session-1", "agenthail-key", "request-1", Buttons{Actions: actions}); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(argsPath)
@@ -79,11 +79,17 @@ func TestARequestNotificationPassesItsButtonsToTheHelper(t *testing.T) {
 	if !strings.Contains(string(data), "--request\nrequest-1\n--actions\n[{\"id\":\"allow\",\"title\":\"Allow\"},{\"id\":\"deny\",\"title\":\"Deny\"}]\n") {
 		t.Fatalf("args = %q", data)
 	}
-	if err := NotifyRequest("Agenthail", "done", "session-1", "", "request-1", nil); err != nil {
+	if err := NotifyRequest("Agenthail", "done", "session-1", "", "request-1", Buttons{}); err != nil {
 		t.Fatal(err)
 	}
 	if data, _ := os.ReadFile(argsPath); !strings.Contains(string(data), "--request\nrequest-1\n") || strings.Contains(string(data), "--actions") {
 		t.Fatalf("a request without buttons = %q", data)
+	}
+	if err := NotifyRequest("Agenthail", "asks for a token", "session-1", "", "request-1", Buttons{NoReply: true}); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(argsPath); !strings.Contains(string(data), "--request\nrequest-1\n--reply\nfalse\n") {
+		t.Fatalf("a request that takes no reply = %q", data)
 	}
 }
 

@@ -23,6 +23,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/zm2231/agenthail/internal/agenttools"
+	"github.com/zm2231/agenthail/internal/notify"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
 	"github.com/zm2231/agenthail/internal/testkit"
@@ -33,7 +34,7 @@ type toldPerson struct {
 	messages []string
 }
 
-func (p *toldPerson) notify(title, message, _, _, _ string, _ []surface.RequestAction) error {
+func (p *toldPerson) notify(title, message, _, _, _ string, _ notify.Buttons) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if title == "Agent acted" {
@@ -468,7 +469,7 @@ func TestARoleThatHidesAToolLeavesItOutOfTheListAndRefusesIt(t *testing.T) {
 func TestAPersonsRolesAndAssignmentsReachEveryPairedHostAndResolveAlikeThere(t *testing.T) {
 	laptop, server := linkedFederation(t)
 	var told []string
-	laptop.daemon.notifyDesktop = func(title, message, _, _, _ string, _ []surface.RequestAction) error {
+	laptop.daemon.notifyDesktop = func(title, message, _, _, _ string, _ notify.Buttons) error {
 		if title == "Agent role changed" {
 			told = append(told, message)
 		}
@@ -584,7 +585,7 @@ func TestThePersonsStoredAgentPolicyBecomesTheRolesItAppliedTo(t *testing.T) {
 		t.Fatal(err)
 	}
 	var told []string
-	d.notifyDesktop = func(title, message, _, _, _ string, _ []surface.RequestAction) error {
+	d.notifyDesktop = func(title, message, _, _, _ string, _ notify.Buttons) error {
 		told = append(told, message)
 		return nil
 	}

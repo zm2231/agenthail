@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zm2231/agenthail/internal/notify"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
 	"github.com/zm2231/agenthail/internal/testkit"
@@ -59,7 +60,7 @@ func TestAFinishedTurnNamesTheSessionOnTheDesktopButNotInThePush(t *testing.T) {
 	pushes := newPushRecorder(t, r)
 	var mu sync.Mutex
 	var desktopTitles []string
-	d.notifyDesktop = func(title, _, _, _, _ string, _ []surface.RequestAction) error {
+	d.notifyDesktop = func(title, _, _, _, _ string, _ notify.Buttons) error {
 		mu.Lock()
 		defer mu.Unlock()
 		desktopTitles = append(desktopTitles, title)
@@ -109,7 +110,7 @@ func TestNoticesNamingAnUnaliasedSessionKeepItsTitleOutOfThePush(t *testing.T) {
 	pushes := newPushRecorder(t, r)
 	var mu sync.Mutex
 	var desktop []string
-	d.notifyDesktop = func(_, message, _, _, _ string, _ []surface.RequestAction) error {
+	d.notifyDesktop = func(_, message, _, _, _ string, _ notify.Buttons) error {
 		mu.Lock()
 		defer mu.Unlock()
 		desktop = append(desktop, message)

@@ -18,6 +18,7 @@ import (
 	"github.com/zm2231/agenthail/internal/dashconfig"
 	"github.com/zm2231/agenthail/internal/deliverypolicy"
 	"github.com/zm2231/agenthail/internal/ledger"
+	"github.com/zm2231/agenthail/internal/notify"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
 )
@@ -436,7 +437,7 @@ func (d *Daemon) announceAsk(ask registry.Ask) {
 	mobile := mobileNotification{Title: titles.push, Message: desktop, SessionID: session.ID, TurnID: ask.ID, EventType: "ask.opened",
 		CollapseID: askNotificationKey(ask.ID), RequestID: ask.ID, DedupeKey: askDedupeKey(d.hostIdentity().ID, ask.ID)}
 	d.background.deliver(func(ctx context.Context) {
-		d.deliverAskNotifications(ctx, titles.desktop, desktop, mobile, request.Actions())
+		d.deliverAskNotifications(ctx, titles.desktop, desktop, mobile, requestButtons(request))
 		d.withdrawIfClosed(ask.ID)
 	})
 }
@@ -456,11 +457,11 @@ func (d *Daemon) withdrawIfClosed(askID string) {
 
 // The desktop notification goes through a helper app that can take seconds
 // to start, so the phone is told alongside it.
-func (d *Daemon) deliverAskNotifications(ctx context.Context, desktopTitle, desktop string, mobile mobileNotification, actions []surface.RequestAction) {
-	mobile.Actions = actions
+func (d *Daemon) deliverAskNotifications(ctx context.Context, desktopTitle, desktop string, mobile mobileNotification, buttons notify.Buttons) {
+	mobile.Actions = buttons.Actions
 	var posted sync.WaitGroup
 	posted.Go(func() {
-		if err := d.notifyDesktop(desktopTitle, desktop, mobile.SessionID, "agenthail-"+mobile.CollapseID, mobile.RequestID, actions); err != nil {
+		if err := d.notifyDesktop(desktopTitle, desktop, mobile.SessionID, "agenthail-"+mobile.CollapseID, mobile.RequestID, buttons); err != nil {
 			d.log.Printf("desktop notification: %s", err)
 		}
 	})
@@ -623,6 +624,9 @@ func (d *Daemon) answerAsk(ctx context.Context, adapter surface.Surface, session
 		return actionResult{}, staleRequest()
 	}
 	request := askRequest(ask)
+	if ask.Origin == registry.AskOriginQuestion && request.HidesAnswers() {
+		return actionResult{}, conflict("Codex marked this answer secret, and an answer from here would show in the chat; answer it in Codex")
+	}
 	decision, err := request.Resolve(response)
 	if err != nil {
 		return actionResult{}, invalidRequest(err.Error())

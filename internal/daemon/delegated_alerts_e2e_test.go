@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"github.com/zm2231/agenthail/internal/codextest"
+	"github.com/zm2231/agenthail/internal/notify"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/registry/registrytest"
-	"github.com/zm2231/agenthail/internal/surface"
 	"github.com/zm2231/agenthail/internal/surface/codexsurface"
 	"github.com/zm2231/agenthail/internal/testkit"
 )
@@ -23,7 +23,7 @@ type desktopRecorder struct {
 	alerts []desktopAlert
 }
 
-func (r *desktopRecorder) notify(_, message, sessionID, _, _ string, _ []surface.RequestAction) error {
+func (r *desktopRecorder) notify(_, message, sessionID, _, _ string, _ notify.Buttons) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.alerts = append(r.alerts, desktopAlert{message: message, sessionID: sessionID})

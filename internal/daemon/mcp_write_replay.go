@@ -2,8 +2,6 @@ package daemon
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"strings"
 
@@ -12,9 +10,9 @@ import (
 
 type mcpRequestHashKey struct{}
 
-func mcpRequestHash(ctx context.Context) string {
-	hash, _ := ctx.Value(mcpRequestHashKey{}).(string)
-	return hash
+func mcpRequestHashesFrom(ctx context.Context) requestHashes {
+	hashes, _ := ctx.Value(mcpRequestHashKey{}).(requestHashes)
+	return hashes
 }
 
 func (w mcpWrite) writeRequest() mcpWrite { return w }
@@ -54,17 +52,16 @@ func (d *Daemon) replayMCPWrite(ctx context.Context, caller *mcpCaller, tool str
 	if err != nil {
 		return ctx, mcpReplay{done: true, err: err}
 	}
-	sum := sha256.Sum256(append([]byte(tool+"\n"), encoded...))
-	hash := hex.EncodeToString(sum[:])
-	ctx = context.WithValue(ctx, mcpRequestHashKey{}, hash)
-	receipt, found, err := d.actionRuns.current(d.Registry, sessionPrincipal(caller.session.ID).ID, key, hash, encoded)
+	hashes := mcpRequestHashes(tool, encoded)
+	ctx = context.WithValue(ctx, mcpRequestHashKey{}, hashes)
+	receipt, found, matches, err := d.actionRuns.current(d.Registry, sessionPrincipal(caller.session.ID).ID, key, hashes, encoded)
 	if err != nil {
 		return ctx, mcpReplay{done: true, err: err}
 	}
 	if !found {
 		return ctx, mcpReplay{}
 	}
-	if receipt.RequestHash != hash {
+	if !matches {
 		return ctx, mcpReplay{done: true, err: refuse("idempotency_conflict", "This clientRequestId was already used for a different request; choose a new one.")}
 	}
 	switch receipt.Status {
