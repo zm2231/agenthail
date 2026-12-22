@@ -293,7 +293,9 @@ type actionGate struct {
 	cutMu         sync.Mutex
 	cut           chan struct{}
 	older         atomic.Bool
-	streams       atomic.Int64
+	// uncompressed answers as a host that never compresses.
+	uncompressed atomic.Bool
+	streams      atomic.Int64
 	// rootlessPrepare answers a move's prepare as a host that ignores its root.
 	rootlessPrepare atomic.Bool
 	// legacyMetadata, when set, is the session metadata body a host from
@@ -454,6 +456,10 @@ func newFederationNode(t *testing.T, sessionIDs ...string) *federationNode {
 func (n *federationNode) serve(t *testing.T, listener net.Listener) {
 	t.Helper()
 	gated := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set("X-Forwarded-For", "100.64.0.9")
+		if n.gate.uncompressed.Load() {
+			r.Header.Del("Accept-Encoding")
+		}
 		if n.gate.proxyDown.Load() {
 			n.gate.proxyRefusals.Add(1)
 			http.Error(w, "bad gateway", http.StatusBadGateway)
@@ -805,6 +811,12 @@ func pairedFederationBuilt(t *testing.T, configure func(*federation), localBuild
 	t.Setenv("HOME", t.TempDir())
 	remote := newFederationNode(t, "remote-a", "remote-b")
 	remote.daemon.SetBuild(remoteBuild)
+	local, record := pairWithRemote(t, remote, configure, localBuild)
+	return local, remote, record
+}
+
+func pairWithRemote(t *testing.T, remote *federationNode, configure func(*federation), localBuild buildinfo.Identity) (*federationNode, registry.PairedHost) {
+	t.Helper()
 	remote.serve(t, nil)
 	local := newFederationNode(t, "local-a")
 	local.daemon.SetBuild(localBuild)
@@ -815,6 +827,15 @@ func pairedFederationBuilt(t *testing.T, configure func(*federation), localBuild
 	testkit.Eventually(t, "remote sessions mirrored", 10*time.Second, func() bool {
 		return len(sessionsOf(local.snapshot(t), record.ID)) == 2
 	})
+	return local, record
+}
+
+func pairedWithUncompressedHost(t *testing.T, configure func(*federation)) (*federationNode, *federationNode, registry.PairedHost) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	remote := newFederationNode(t, "remote-a", "remote-b")
+	remote.gate.uncompressed.Store(true)
+	local, record := pairWithRemote(t, remote, configure, buildinfo.Identity{})
 	return local, remote, record
 }
 
@@ -1413,7 +1434,7 @@ func mirroredName(t *testing.T, local *federationNode, hostID, id string) string
 }
 
 func TestAnEventTheMirrorCannotReadIsRepairedFromASnapshotAndARepeatBacksOff(t *testing.T) {
-	local, remote, record := pairedFederationWith(t, func(f *federation) { f.retryMin = time.Hour })
+	local, remote, record := pairedWithUncompressedHost(t, func(f *federation) { f.retryMin = time.Hour })
 	served := remote.gate.snapshotsServed.Load()
 	renameRemote(remote, "remote-a", "unreadable 1")
 	testkit.Eventually(t, "the rename the mirror could not read reaches it through a snapshot", 10*time.Second, func() bool {
