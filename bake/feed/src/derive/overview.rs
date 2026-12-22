@@ -103,7 +103,7 @@ impl World {
         let elsewhere = project
             .lead
             .iter()
-            .flat_map(|lead| self.crew(lead))
+            .flat_map(|lead| self.started(lead))
             .filter(|x| !project.sessions.contains(&x.id))
             .map(|x| (x, standing(x, needs, self.now)))
             .filter(|(_, st)| *st != Standing::Idle);

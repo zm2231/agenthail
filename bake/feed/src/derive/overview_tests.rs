@@ -70,8 +70,9 @@ fn a_projects_agents_include_its_leads_running_crew_from_other_projects() {
         session("away", "q", Some("lead"), "working"),
         session("away-idle", "q", Some("lead"), "idle"),
         session("stranger", "q", None, "working"),
+        {"id": "away-old", "name": "away-old", "busy": true, "startedBy": "lead", "lastActive": "2026-12-17T11:00:00Z", "project": {"id": "q", "name": "q"}, "display": {"kind": "working", "label": "Working"}},
     ]}).to_string()).unwrap();
     let mut agents: Vec<&str> = world.agents(world.project("p").unwrap(), &[]).iter().map(|(x, _)| x.id.as_str()).collect();
     agents.sort_unstable();
-    assert_eq!(agents, ["away", "here"], "crew working in another project is listed once; idle crew there and other chats are not");
+    assert_eq!(agents, ["away", "away-old", "here"], "crew working in another project is listed once, however long ago it last moved; idle crew there and other chats are not");
 }
