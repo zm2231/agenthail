@@ -70,7 +70,7 @@ fn delivery(s: &Prefs, current: &str, writable: bool, k: &Kit) -> El {
     section(
         "Sending while an agent works",
         vec![row().w_full().px(16.0).py(12.0).child(group).key("settings-delivery")],
-        Some("The Steer now / After this turn chip by the composer switches one message the other way. Agents that can't be steered mid-turn send queued messages after the turn. This setting is shared with your iPhone and other Agenthail apps.".into()), k)
+        Some("The Steer now / After this turn chip by the message box switches one message the other way. Agents that can't be steered mid-turn send queued messages after the turn. This setting is shared with your iPhone and other Agenthail apps.".into()), k)
 }
 
 fn recent(s: &Prefs, hours: i64, writable: bool, layer: &mut Vec<El>, k: &Kit) -> El {

@@ -875,3 +875,13 @@ fn a_stop_with_no_reason_is_named_by_what_the_chat_shows_then_by_the_chat() {
     assert_eq!(title("b"), "Chat b", "with nothing else to say, the chat's name does");
     assert!(shown.iter().all(|n| !n.2.trim().is_empty()), "no card is left without a title: {shown:?}");
 }
+
+#[test]
+fn a_review_with_no_title_and_no_local_item_is_named_by_its_item() {
+    let w = world(vec![session("s", json!({}))]);
+    let untitled = Decision { key: "review:repo:o/r:r-W5".into(), group: "review".into(), work_item: "r-W5".into(), ledger_key: "repo:o/r".into(), host: "h2".into(), ..Default::default() };
+    let inbox = Inbox { decisions: vec![untitled], read: vec!["h2".into()], ..Default::default() };
+    let needs = w.needs_with(Some(&inbox));
+    let review = needs.iter().find(|n| n.target == Target::Work(WorkKey::new("repo:o/r", "r-W5"))).expect("the review needs you");
+    assert_eq!(review.title, "Work item W5", "an untitled review still has a name");
+}

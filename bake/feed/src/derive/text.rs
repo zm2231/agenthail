@@ -100,7 +100,6 @@ pub fn short_id(id: &str) -> String {
     id.rsplit('-').next().unwrap_or(id).to_string()
 }
 
-
 pub fn needs_you(n: usize) -> String {
     format!("{n} need{} you", if n == 1 { "s" } else { "" })
 }
