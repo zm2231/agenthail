@@ -142,3 +142,51 @@ fn a_narrow_sidebar_drops_the_lead_pill_before_the_name() {
         assert!(name.ends_with(", lead"), "at {width}: the row still says it's the lead: {name}");
     }
 }
+
+fn centre_y(r: [f32; 4]) -> f32 {
+    r[1] + r[3] / 2.0
+}
+
+fn two_line_lead_rows(rt: &Runtime<App>, at: &str) -> usize {
+    let all = rt.elements();
+    let mut checked = 0;
+    for pill in all.iter().filter(|e| !e.exiting && e.key.as_deref() == Some("pill-lead")) {
+        let Some((row, _)) = pill.path.split_once("/lines/") else { continue };
+        let inside = |key: &str| all.iter().find(|e| !e.exiting && e.path.starts_with(&format!("{row}/")) && e.key.as_deref() == Some(key)).map(|e| e.rect);
+        if inside("second").is_none() {
+            continue;
+        }
+        let kind = inside("kind-slot").unwrap_or_else(|| panic!("{at}: {row} has its agent icon"));
+        assert!((centre_y(pill.rect) - centre_y(kind)).abs() < 0.5, "{at}: the Lead pill {:?} is centred with the row's icon {kind:?} in {row}", pill.rect);
+        if let Some(time) = inside("trailing") {
+            assert!((centre_y(pill.rect) - centre_y(time)).abs() < 0.5, "{at}: the Lead pill {:?} is centred with the time {time:?} in {row}", pill.rect);
+        }
+        checked += 1;
+    }
+    checked
+}
+
+#[test]
+fn the_lead_pill_on_a_two_line_row_lines_up_with_the_rows_icons() {
+    if !isolated("polish::the_lead_pill_on_a_two_line_row_lines_up_with_the_rows_icons") {
+        return;
+    }
+    let dir = Dir::new("polish-two-line-pill");
+    let mut rt = super::lead_chat::lead_chat(&dir, json!({"name": "Coordinator", "display": {"kind": "waiting", "label": "Waiting on w2"}}), false, (1440.0, 900.0));
+    rt.update(|s, tx| {
+        crate::shell::go::chats(s, tx);
+        let ids = ["lead", "w1", "w2", "w3"];
+        let view = serde_json::from_value(json!({
+            "projects": [{"id": "p1", "name": "Alpha", "counts": {"families": 4, "sessions": 4}, "collapsedFamilyIds": ids}],
+            "families": ids.iter().map(|id| json!({"id": id, "rootId": id, "projectId": "p1", "members": [{"id": id}]})).collect::<Vec<_>>(),
+        }))
+        .unwrap();
+        let page = feed::listing::Page { sessions: s.ov.d.sessions.to_vec(), view, next: None };
+        crate::over::listing::show(s, feed::listing::Listing::first(page));
+    });
+    settle(&mut rt);
+    assert!(two_line_lead_rows(&rt, "Chats") > 0, "Chats shows the lead on two lines");
+    rt.update(crate::shell::go::jump);
+    settle(&mut rt);
+    assert!(two_line_lead_rows(&rt, "Jump") > 0, "Jump shows the lead on two lines");
+}

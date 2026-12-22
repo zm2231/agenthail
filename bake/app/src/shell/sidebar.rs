@@ -230,24 +230,33 @@ pub fn chat_row(c: &ChatRow, base: f32, k: &Kit) -> El {
     let indent = base + c.depth as f32 * CREW;
     let glyph = row().key("state").size(k.text_size(GLYPH), k.text_size(GLYPH)).center().children(c.mark.map(|m| marks::glyph(m, k)));
     let title = text(c.title.clone()).font(k.text(BODY)).color(theme::ink()).truncate().shrink().min_w(0.0).a11y_hidden();
-    let first = if c.lead {
-        let room = rune::text::advance(&c.title, k.text(BODY)).ceil().min(k.text_size(NAME_ROOM));
-        let line = k.text(BODY).line_px();
+    let room = rune::text::advance(&c.title, k.text(BODY)).ceil().min(k.text_size(NAME_ROOM));
+    let lead_line = |key: &str, h: f32, words: El| {
         row()
-            .key("line1")
-            .w_full()
-            .h(line)
+            .key(key.to_string())
+            .h(h)
             .gap(k.text_size(space::S4))
             .items_center()
             .flex_wrap()
             .clip_soft(0.0)
             .a11y_clip()
-            .child(row().key("name").flex_basis(room).min_w(room).grow(1.0).shrink().h(line).items_center().child(title.w_full()))
-            .child(row().key("pill-slot").h(line).items_center().child(pill(&Pill::Lead, k).a11y_hidden()))
-    } else {
-        row().key("line1").w_full().items_center().child(title)
+            .child(words.flex_basis(room).min_w(room).grow(1.0).shrink().h(h))
+            .child(row().key("pill-slot").h(h).items_center().child(pill(&Pill::Lead, k).a11y_hidden()))
     };
-    let lines = col().key("lines").grow(1.0).shrink().min_w(0.0).child(first).children(c.second.as_ref().map(|t| second_line(t, k)));
+    let lines = match (&c.second, c.lead) {
+        (Some(second), true) => {
+            let words = col().key("words").justify_center().child(row().key("line1").w_full().items_center().child(title)).child(second_line(second, k));
+            lead_line("lines", k.text_size(height), words).grow(1.0).shrink().min_w(0.0)
+        }
+        (second, lead) => {
+            let first = if lead {
+                lead_line("line1", k.text(BODY).line_px(), row().key("name").items_center().child(title.w_full())).w_full()
+            } else {
+                row().key("line1").w_full().items_center().child(title)
+            };
+            col().key("lines").grow(1.0).shrink().min_w(0.0).child(first).children(second.as_ref().map(|t| second_line(t, k)))
+        }
+    };
     let trigger = format!("chat-menu-{}", c.id);
     let (menu_id, open_id, right_id) = (c.id.clone(), c.id.clone(), c.id.clone());
     let menu = placed(icon_button("chat-more", &agenthail_ui::icons::MORE, "Chat actions", k), trigger.clone()).absolute(0.0, 0.0).group_opacity(0.0, 1.0).on_press(move |s: &mut App| {
