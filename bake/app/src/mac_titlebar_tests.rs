@@ -64,3 +64,19 @@ fn a_chat_window_keeps_clear_of_the_mac_title_bar_buttons() {
     settled(&mut rt);
     assert_eq!(under_lights(&rt, crate::ui::window::CHROME), Vec::<String>::new());
 }
+
+#[test]
+fn the_main_window_keeps_clear_of_the_mac_title_bar_buttons() {
+    if !isolated("mac_titlebar::the_main_window_keeps_clear_of_the_mac_title_bar_buttons") {
+        return;
+    }
+    let dir = super::Dir::new("mac-titlebar-main");
+    let s = super::app(vec![super::session("a", 0, serde_json::json!({"name": "a-long-chat-name"}))], &dir);
+    let spec = AppSpec::<crate::App> { poll: Some(crate::poll), fonts: rune_theme_opencode::FONTS, families: rune_theme_opencode::FAMILIES, ..AppSpec::new("Agenthail", (1440.0, 900.0), crate::init, crate::ui::view) };
+    let mut rt = rune::App::new(spec).init(move || s).chrome(crate::ui::window::CHROME).headless_runtime((1440.0, 900.0), Env { system_dark: true, scale: 1.0 });
+    for route in [agenthail_ui::nav::Route::Home, agenthail_ui::nav::Route::session("a")] {
+        rt.update(|s, _| crate::over::nav::go(s, route.clone()));
+        settled(&mut rt);
+        assert_eq!(under_lights(&rt, crate::ui::window::CHROME), Vec::<String>::new(), "{route:?}");
+    }
+}

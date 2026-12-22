@@ -53,7 +53,7 @@ pub fn work_row(s: &App, w: &Work, k: &Kit) -> El {
             .fill(theme::raised())
             .hover(theme::hover())
             .on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::Work { key: open.clone() }))
-            .child(ui::fitted(&fit, &title, width, BODY, theme::ink(), 2, k))
+            .child(ui::fitted(&fit, &title, width, BODY, theme::ink(), 2, k).a11y_hidden())
             .child(
                 row()
                     .w_full()
@@ -63,7 +63,8 @@ pub fn work_row(s: &App, w: &Work, k: &Kit) -> El {
                     .child(text(label.clone()).font(k.text(META)).color(theme::ink2()))
                     .child(ui::spacer())
                     .child(text(who.clone()).font(k.text(META)).color(if yours { theme::you() } else { theme::ink3() }).truncate().shrink().min_w(0.0))
-                    .child(text(age.clone()).font(k.text(CAPTION.features(TABULAR))).color(theme::ink3())),
+                    .child(text(age.clone()).font(k.text(CAPTION.features(TABULAR))).color(theme::ink3()))
+                    .a11y_hidden(),
             )
     })
 }

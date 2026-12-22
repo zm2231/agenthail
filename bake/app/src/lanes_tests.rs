@@ -180,6 +180,9 @@ fn a_work_row_is_named_by_its_title_first() {
     let name = row.label.unwrap_or_default();
     assert!(name.starts_with(&format!("{}, ", w.text)), "a screen reader hears the item first: {name:?}");
     assert!(name.contains("Build"), "then where it stands: {name:?}");
+    let tree = rt.accessibility_json().to_string();
+    let start: String = w.text.chars().take(24).collect();
+    assert_eq!(tree.matches(start.as_str()).count(), 1, "the row is announced once, not again by its own text");
 }
 
 fn snap(rt: &mut Runtime<App>, size: (f32, f32), path: &std::path::Path) {

@@ -308,6 +308,21 @@ fn two_apps_with_one_name_say_which_computer_each_is_on() {
     let tab = format!("panel-tab-{}", rt.state.tab);
     let label = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(tab.as_str())).and_then(|e| e.label);
     assert_eq!(label.as_deref(), Some("Disk · zains-mac-mini"), "and the tab says which one it is");
+    rt.update(|s, _| {
+        let id = s.panel.extensions[0].clone();
+        crate::over::extensions::toggle_pin(s, id);
+        crate::over::nav::go(s, agenthail_ui::nav::Route::Apps);
+    });
+    for _ in 0..10 {
+        rt.frame(DT);
+    }
+    let shown: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text.or(e.label)).collect();
+    for name in ["Disk · forge-agents", "Disk · zains-mac-mini"] {
+        assert!(shown.iter().any(|t| t == name), "the Apps page names {name}: {shown:?}");
+    }
+    assert!(shown.iter().any(|t| t == "Pin Disk · forge-agents"), "and so does its pin button: {shown:?}");
+    let pinned: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("pin-"))).filter_map(|e| e.label).collect();
+    assert_eq!(pinned, ["Disk · zains-mac-mini"], "the pinned sidebar entry says which computer");
 }
 
 fn offered_after_reopen(rt: &mut Runtime<App>, words: &str) -> bool {

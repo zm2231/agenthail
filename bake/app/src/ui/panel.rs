@@ -355,12 +355,9 @@ pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
     if apps.is_empty() {
         m = m.item(rune_kit::MenuItem::new(if crate::over::extensions::listing(s) { "Looking for apps…" } else { "No other apps with a page" }).disabled(true));
     }
-    let pages = crate::over::extensions::pages(s);
-    let mut names = feed::extensions::names(&pages);
     for e in apps {
         let id = e.id();
-        let name = names.remove(&id).unwrap_or_else(|| e.label.clone());
-        m = m.item(rune_kit::MenuItem::new(name).on_select(move |s: &mut App| pin_extension(s, &id)));
+        m = m.item(rune_kit::MenuItem::new(e.label.clone()).on_select(move |s: &mut App| pin_extension(s, &id)));
     }
     if !views.is_empty() {
         m = m.separator().group_label("Closed views");

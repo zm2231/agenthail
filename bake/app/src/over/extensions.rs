@@ -117,9 +117,20 @@ fn in_web(s: &mut App, which: Which, f: impl FnOnce(&mut Web)) {
     }
 }
 
-pub fn pages(s: &App) -> Vec<Entry> {
+fn every(s: &App) -> Vec<Entry> {
     let origin = s.hosts.client().map(|c| c.origin().to_string()).unwrap_or_default();
-    s.ov.ext.catalogs.iter().flat_map(|c| c.entries(&origin)).filter(|e| e.kind == Kind::Page && e.unavailable.is_none() && !e.awaits_approval).collect()
+    let mut all: Vec<Entry> = s.ov.ext.catalogs.iter().flat_map(|c| c.entries(&origin)).collect();
+    let names = feed::extensions::names(&all);
+    for e in &mut all {
+        if let Some(name) = names.get(&e.id()) {
+            e.label.clone_from(name);
+        }
+    }
+    all
+}
+
+pub fn pages(s: &App) -> Vec<Entry> {
+    every(s).into_iter().filter(|e| e.kind == Kind::Page && e.unavailable.is_none() && !e.awaits_approval).collect()
 }
 
 pub fn listing(s: &App) -> bool {
@@ -127,7 +138,7 @@ pub fn listing(s: &App) -> bool {
 }
 
 pub fn label(s: &App, id: &str) -> String {
-    feed::extensions::names(&pages(s)).remove(id).or_else(|| find(s, id).map(|e| e.label)).unwrap_or_else(|| "App".into())
+    find(s, id).map(|e| e.label).unwrap_or_else(|| "App".into())
 }
 
 pub fn relist(s: &mut App, host: &Host) {
@@ -144,11 +155,10 @@ pub fn pinned(s: &App) -> Vec<Entry> {
     if s.ov.ext.pins.is_empty() {
         return Vec::new();
     }
-    let origin = s.hosts.client().map(|c| c.origin().to_string()).unwrap_or_default();
-    feed::extensions::pinned(s.ov.ext.catalogs.iter().flat_map(|c| c.entries(&origin)).collect(), &s.ov.ext.pins)
+    feed::extensions::pinned(every(s), &s.ov.ext.pins)
 }
 
-fn toggle_pin(s: &mut App, id: String) {
+pub(crate) fn toggle_pin(s: &mut App, id: String) {
     if !s.ov.ext.pins.remove(&id) {
         s.ov.ext.pins.insert(id);
     }
@@ -310,8 +320,7 @@ pub fn current_entry(s: &App) -> Option<Entry> {
 }
 
 fn find(s: &App, id: &str) -> Option<Entry> {
-    let origin = s.hosts.client().map(|c| c.origin().to_string()).unwrap_or_default();
-    s.ov.ext.catalogs.iter().flat_map(|c| c.entries(&origin)).find(|e| e.id() == id)
+    every(s).into_iter().find(|e| e.id() == id)
 }
 
 pub fn drain(s: &mut App) -> bool {
@@ -636,7 +645,7 @@ fn host_tools(s: &App, catalog: &Catalog, k: &Kit) -> Option<El> {
     Some(row().gap(6.0).items_center().child(history).child(build))
 }
 
-fn catalog_block(s: &App, catalog: &Catalog, titled: bool, origin: &str, k: &Kit) -> El {
+fn catalog_block(s: &App, catalog: &Catalog, titled: bool, k: &Kit) -> El {
     let mut block = col().w_full().gap(10.0);
     let mut head = row().w_full().gap(8.0).items_center().pt(6.0);
     if titled {
@@ -662,7 +671,7 @@ fn catalog_block(s: &App, catalog: &Catalog, titled: bool, origin: &str, k: &Kit
         let empty = if catalog.host.is_local() { "No apps installed. Apps add pages, panel tabs and Home cards. Use New app to describe one.".to_string() } else { format!("No apps on {}.", catalog.host.name) };
         return block.child(text(empty).font(k.text(BODY)).color(theme::ink2()));
     }
-    let all = catalog.entries(origin);
+    let all: Vec<Entry> = every(s).into_iter().filter(|e| e.host_id == catalog.key()).collect();
     let mut card = col().w_full().radius(theme::radius::CARD).fill(theme::raised()).py(theme::space::S4);
     for (i, ext) in list.extensions.iter().enumerate() {
         if i > 0 {
@@ -695,7 +704,6 @@ fn reload_button(s: &App, k: &Kit) -> Option<El> {
 
 pub fn hub(s: &App, cx: &mut Cx<App>, main_kit: &Kit) -> El {
     let k = cx.kit();
-    let origin = s.hosts.client().map(|c| c.origin().to_string()).unwrap_or_default();
     let mut list = col().w_full().max_w(880.0).gap(theme::space::S24).px(theme::space::S32).pt(theme::space::S24).pb(theme::space::S32);
     list = list.child(row().w_full().items_center().child(text("Apps".to_string()).font(k.text(ui::PAGE)).color(theme::ink())).child(ui::spacer()).children(reload_button(s, &k)));
     if s.hosts.client().is_none() {
@@ -707,7 +715,7 @@ pub fn hub(s: &App, cx: &mut Cx<App>, main_kit: &Kit) -> El {
     let shown = sections(s);
     let titled = shown.len() > 1 || shown.iter().any(|c| !c.host.is_local());
     for catalog in shown {
-        list = list.child(catalog_block(s, catalog, titled, &origin, &k));
+        list = list.child(catalog_block(s, catalog, titled, &k));
     }
     let main = col().key("extensions").w_full().h_full().items_center().fill(theme::ground()).scroll(ScrollSpec { stick_bottom: false }).child(list);
     let page = Page::new(main).title(crate::over::nav::title(s, &k, ui::crumb(&[("Apps", true)], &k))).actions(ui::needs_button(s, &k));

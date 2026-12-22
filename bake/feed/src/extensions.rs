@@ -174,7 +174,7 @@ pub fn names<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> std::collectio
     let all: Vec<&Entry> = entries.into_iter().collect();
     all.iter()
         .map(|e| {
-            let shared = all.iter().any(|o| o.id() != e.id() && o.label == e.label);
+            let shared = all.iter().any(|o| o.host_id != e.host_id && o.label == e.label);
             let name = if shared && !e.host_name.is_empty() { format!("{} · {}", e.label, e.host_name) } else { e.label.clone() };
             (e.id(), name)
         })
