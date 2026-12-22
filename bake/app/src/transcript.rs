@@ -465,7 +465,7 @@ fn block_el(cx: &Cx, block: &Block, open: bool, gap: f32, last: bool, k: &Kit) -
         Kind::Assistant(body) => {
             let mut c = col().w_full().gap(space::S8).child(markdown(body, k));
             if let Some(took) = &block.finished {
-                c = c.child(row().gap(space::S4).items_center().child(icon(&icons::CLOCK, k.text_size(12.0)).color(agenthail_ui::theme::ink3())).child(text(format!("Took {took}")).font(k.text(agenthail_ui::theme::CAPTION)).color(agenthail_ui::theme::ink3())));
+                c = c.child(row().w_full().gap(space::S4).items_center().child(icon(&icons::CLOCK, k.text_size(12.0)).color(agenthail_ui::theme::ink3())).child(text(format!("Took {took}")).font(k.text(agenthail_ui::theme::CAPTION)).color(agenthail_ui::theme::ink3()).truncate().shrink().min_w(0.0)));
             }
             c
         }
@@ -519,7 +519,7 @@ fn block_el(cx: &Cx, block: &Block, open: bool, gap: f32, last: bool, k: &Kit) -
         Kind::Files(files) => crate::ui::attach::files_el(cx.app, &block.id, files, k),
         Kind::View { view, latest } => view_el(cx, view, *latest, k),
         Kind::Unknown { title, kind, text: body } => {
-            let head = row().w_full().gap(space::S8).items_center().child(text(title.clone()).font(k.text(agenthail_ui::theme::BODY_STRONG)).color(agenthail_ui::theme::ink()).truncate().min_w(0.0)).child(text(kind.clone()).font(k.text(META.mono())).color(agenthail_ui::theme::ink3()));
+            let head = row().w_full().gap(space::S8).items_center().child(text(title.clone()).font(k.text(agenthail_ui::theme::BODY_STRONG)).color(agenthail_ui::theme::ink()).truncate().min_w(0.0)).child(text(kind.clone()).font(k.text(META.mono())).color(agenthail_ui::theme::ink3()).truncate().shrink().min_w(0.0));
             let content = if body.trim().is_empty() { text("No recorded content.").font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink3()) } else { markdown(body, k) };
             col().key(format!("unknown-{}", block.id)).w_full().gap(space::S4).px(space::S16).py(space::S12).radius(radius::CARD).fill(agenthail_ui::theme::raised()).child(head).child(content)
         }

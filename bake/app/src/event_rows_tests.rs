@@ -17,6 +17,9 @@ fn with_events(dir: &Dir) -> Runtime<App> {
         s.ov.inspector.set_open(true);
         let items: Vec<feed::Item> = serde_json::from_value(json!([
             {"id": "u1", "kind": "message", "role": "user", "text": "Carry on."},
+            {"id": "a0", "kind": "message", "role": "assistant", "text": "Done with the first part."},
+            {"id": "d1", "kind": "event", "title": "Turn duration", "text": "4m 12s, of which most was spent waiting on a tool that reported its progress in a single very long line"},
+            {"id": "x1", "kind": "a-future-item-kind-whose-name-is-far-wider-than-the-transcript-column-could-ever-hold-on-one-line", "title": "Something new", "text": "body"},
             {"id": "e1", "kind": "event", "title": "Compaction summary", "text": summary()},
             {"id": "e2", "kind": "event", "title": "Host restarted", "text": long_line.trim()},
             {"id": "e3", "kind": "event", "title": "A hook reported back after the session moved to another computer and picked up its queued messages again", "text": "line one\nline two"},
@@ -62,6 +65,7 @@ fn a_long_event_folds_to_its_title_and_every_event_row_wraps_to_the_column() {
     assert!(rect(&rt, "event-body-item:e1").is_none(), "its text waits behind the line");
     assert!(!rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|t| t.contains("system-reminder"))), "nothing of the summary is laid out while folded");
     within_column(&rt, "folded");
+    assert!(rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|t| t.starts_with("Took 4m"))), "the turn's duration shows under the reply");
     let header = rect(&rt, "event-item:e3").expect("a long-titled event folds too");
     let column = rect(&rt, "rows-a").unwrap();
     assert!(header[0] + header[2] <= column[0] + column[2] + 0.5 && header[0] + header[2] <= rect(&rt, "panel").unwrap()[0] + 0.5, "a long title stays on its line inside the column: {header:?}");
