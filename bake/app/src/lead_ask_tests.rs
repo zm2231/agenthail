@@ -1127,3 +1127,96 @@ fn send_answers_takes_words_typed_for_a_workers_question_in_the_lead_chat() {
     until(&mut rt, |_| !actions.lock().unwrap().is_empty());
     sent_the_words(&actions);
 }
+
+const FAKE: &str = "fake-value\n  second line";
+
+fn secret_ask(secret: serde_json::Value) -> serde_json::Value {
+    json!({"id": "ask-s", "kind": "question", "tool": "request_user_input", "title": "Deploy", "questions": [
+        {"question": "What is the token?", "options": [], "secret": secret},
+        {"question": "Which region?", "options": [{"id": "east", "label": "East"}, {"id": "west", "label": "West"}], "secret": false},
+    ]})
+}
+
+fn asked_for_a_secret(dir: &Dir, secret: serde_json::Value, answered: Arc<AtomicBool>, actions: &Actions) -> Runtime<App> {
+    let lead = session("lead", 0, json!({"attention": {"kind": "question", "reason": "What is the token?"}}));
+    let mut raw = recorded(1, vec![session("other", 1, json!({})), lead]);
+    raw.projects[0].coordinators = serde_json::from_value(json!([{"name": "lead", "sessionId": "lead", "surface": "codex"}])).unwrap();
+    let mut app = app(Vec::new(), dir);
+    app.ov = crate::over::Over::new(Overview::recorded(raw), false);
+    app.sessions = app.ov.d.sessions.clone();
+    let mut rt = runtime(app, (1440.0, 900.0));
+    let base = daemon_listing(secret_ask(secret), None, answered, actions.clone());
+    rt.update(|s, _| {
+        s.hosts.connected(feed::catalog::Client::new(&base, "t"));
+        crate::over::nav::go(s, agenthail_ui::nav::Route::session("lead"));
+    });
+    until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()));
+    settle(&mut rt);
+    open_decisions(&mut rt);
+    rt.update(|_, tx| tx.focus("other-ask-s|0", true));
+    settle(&mut rt);
+    rt
+}
+
+fn seen(rt: &Runtime<App>, words: &str) -> bool {
+    rt.elements().iter().any(|e| format!("{e:?}").contains(words))
+}
+
+#[test]
+fn a_secret_answer_is_hidden_kept_nowhere_and_sent_whole() {
+    if !isolated("lead_ask::a_secret_answer_is_hidden_kept_nowhere_and_sent_whole") {
+        return;
+    }
+    let dir = Dir::new("secret-answer");
+    let actions = Actions::default();
+    let mut rt = asked_for_a_secret(&dir, json!(true), Arc::new(AtomicBool::new(false)), &actions);
+    rt.paste(FAKE);
+    settle(&mut rt);
+    assert!(rt.state.typed.is_empty() && rt.state.composer.text.is_empty(), "the words go into neither the ordinary answers nor the message box");
+    assert!(!seen(&rt, "fake-value"), "nothing on screen, or read out, shows it");
+    assert!(!crate::over::layout::encode(&rt.state).contains("fake-value"), "and the saved layout doesn't hold it");
+    let eye = |rt: &Runtime<App>| rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("reveal-ask-s|0")).and_then(|e| e.label.map(|l| l.to_string()));
+    assert_eq!(eye(&rt).as_deref(), Some("Show answer"));
+    press(&mut rt, "reveal-ask-s|0");
+    settle(&mut rt);
+    assert_eq!(eye(&rt).as_deref(), Some("Hide answer"), "the button shows it and offers to hide it again");
+    press(&mut rt, "reveal-ask-s|0");
+    settle(&mut rt);
+    assert_eq!(eye(&rt).as_deref(), Some("Show answer"));
+    press(&mut rt, "pick-east");
+    calm(&mut rt);
+    scroll_questions(&mut rt, -800.0);
+    press(&mut rt, "pick-submit");
+    until(&mut rt, |s| s.answering.is_none() && s.requests.get("lead").is_some_and(|r| r.is_empty()));
+    settle(&mut rt);
+    let sent = actions.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1, "one answer goes out: {sent:?}");
+    assert_eq!((&sent[0]["decision"]["answers"]["What is the token?"], &sent[0]["decision"]["choices"]), (&json!(FAKE), &json!(["east"])), "with every line as it was pasted");
+    assert!(rt.state.secrets.is_empty(), "and the app forgets it once it is sent");
+}
+
+#[test]
+fn a_secret_answer_is_forgotten_when_its_question_closes_elsewhere_and_an_ordinary_one_is_shown() {
+    if !isolated("lead_ask::a_secret_answer_is_forgotten_when_its_question_closes_elsewhere_and_an_ordinary_one_is_shown") {
+        return;
+    }
+    let dir = Dir::new("secret-closed");
+    let answered = Arc::new(AtomicBool::new(false));
+    let mut rt = asked_for_a_secret(&dir, json!(true), answered.clone(), &Actions::default());
+    rt.paste(FAKE);
+    settle(&mut rt);
+    assert!(!rt.state.secrets.is_empty());
+    answered.store(true, Ordering::SeqCst);
+    send(&rt, snapshot(2, vec![session("other", 1, json!({})), session("lead", 0, json!({}))], None));
+    until(&mut rt, |s| s.requests.get("lead").is_none_or(|r| r.is_empty()));
+    settle(&mut rt);
+    assert!(rt.state.secrets.is_empty(), "nothing typed outlives the question");
+    for ordinary in [json!(false), json!(null)] {
+        let dir = Dir::new("secret-not");
+        let mut rt = asked_for_a_secret(&dir, ordinary, Arc::new(AtomicBool::new(false)), &Actions::default());
+        rt.paste("eu-1");
+        settle(&mut rt);
+        assert_eq!(rt.state.typed.get("ask-s|0").map(|t| t.text.as_str()), Some("eu-1"), "an answer nobody marked secret is an ordinary one");
+        assert!(rt.find("reveal-ask-s|0").is_none());
+    }
+}

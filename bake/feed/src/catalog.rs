@@ -773,6 +773,14 @@ pub struct RequestQuestion {
     pub links: Vec<RequestLink>,
     #[serde(default)]
     pub detail: String,
+    #[serde(default)]
+    pub secret: Option<bool>,
+}
+
+impl RequestQuestion {
+    pub fn is_secret(&self) -> bool {
+        self.secret == Some(true)
+    }
 }
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]

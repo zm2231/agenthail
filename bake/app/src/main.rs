@@ -160,6 +160,7 @@ pub struct App {
     pub status_until: HashMap<String, std::time::Instant>,
     pub picks: HashMap<String, Vec<String>>,
     pub typed: HashMap<String, TextEdit>,
+    pub secrets: ui::secret::Secrets,
     pub asks: ui::waiting::Asks,
     pub requests_at: HashMap<String, std::time::Instant>,
     request_reads: request_reads::Reads,
@@ -390,6 +391,7 @@ fn empty(live: Overview, persist: bool) -> App {
         status_until: HashMap::new(),
         picks: HashMap::new(),
         typed: HashMap::new(),
+        secrets: Default::default(),
         asks: Default::default(),
         requests_at: HashMap::new(),
         request_reads: request_reads::Reads::default(),
@@ -1597,6 +1599,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     while let Ok(message) = s.inbox.try_recv() {
         changed |= arrivals::take(s, message, tx, &mut arrived);
     }
+    ui::secret::forget_closed(s);
     ledger_pace::follow(s);
     let polled = streams::poll(s, t);
     changed |= polled.changed;
