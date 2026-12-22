@@ -57,8 +57,8 @@ impl Problem {
 
     pub fn unreached(&self) -> bool {
         match self {
-            Problem::NoToken | Problem::NotRunning(_) | Problem::Failed(_) | Problem::StartFailed(_) | Problem::Away(_) => true,
-            Problem::Slow | Problem::Refused | Problem::Incompatible(_) => false,
+            Problem::NoToken | Problem::NotRunning(_) | Problem::Failed(_) | Problem::Away(_) => true,
+            Problem::Slow | Problem::Refused | Problem::Incompatible(_) | Problem::StartFailed(_) => false,
         }
     }
 

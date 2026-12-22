@@ -4,9 +4,9 @@ use rune::{DisplayFeature, DisplayFeatureOrientation, DisplayFeatureState, Touch
 
 use super::*;
 use crate::over::nav;
-use crate::shell::beside::{Under, Web, page, panel};
+use crate::shell::beside::{Slide, Under, Web, page, panel};
 use crate::ui::gone::{Look, tests::missing};
-use crate::web::tests::{current_finishes, current_starts, instant_pages, opened_current, ran};
+use crate::web::tests::{current_finishes, current_starts, instant_pages, opened_current, slid};
 
 const CLOCK: f32 = 84.0;
 const FOLDED: (f32, f32) = (466.0, 678.0);
@@ -179,18 +179,18 @@ fn a_finger_beside_the_clock_scrolls_an_apps_page_and_a_tap_there_does_nothing()
             assert_eq!(under, Some(Under::Web(if in_panel { Web::Panel } else { Web::Page })), "{size:?}");
             let r = rt.presented(strip).unwrap_or_else(|| panic!("{strip} at {size:?}")).0;
             assert!(r[0] + r[2] == size.0 && r[2] == CLOCK, "{strip} fills the column: {r:?}");
-            ran();
+            slid();
             slide(&mut rt, strip, -120.0, 1.0);
             settle(&mut rt);
-            let told = ran();
-            assert!(told.first().is_some_and(|t| t.starts_with("(\"down\", 0.5")), "{told:?}");
-            assert!(told.contains(&"(\"move\", -120);".to_string()), "the app's page follows the finger: {told:?}");
-            assert!(told.last().is_some_and(|t| t.starts_with("(\"up\", -")), "and coasts on: {told:?}");
+            let told = slid();
+            assert!(told.first().is_some_and(|t| matches!(t, Slide::Down(at) if (at - 0.5).abs() < 0.01)), "{told:?}");
+            assert!(told.contains(&Slide::Move(-120.0)), "the app's page follows the finger: {told:?}");
+            assert!(told.last().is_some_and(|t| matches!(t, Slide::Up(speed) if *speed < 0.0)), "and coasts on: {told:?}");
             let was = (rt.state.route().cloned(), rt.state.ov.inspector.is_open());
             rt.touch(8, TouchPhase::Started, r[0] + r[2] / 2.0, r[1] + r[3] / 2.0, 20.0);
             rt.touch(8, TouchPhase::Ended, r[0] + r[2] / 2.0, r[1] + r[3] / 2.0, 20.05);
             settle(&mut rt);
-            assert!(ran().iter().all(|t| t.starts_with("(\"down\"")), "a tap moves nothing");
+            assert!(slid().iter().all(|t| matches!(t, Slide::Down(_))), "a tap moves nothing");
             assert_eq!((rt.state.route().cloned(), rt.state.ov.inspector.is_open()), was, "a tap there does nothing");
         }
     }

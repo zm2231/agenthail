@@ -450,7 +450,7 @@ mod tests {
         assert!(super::says_it(&s, &failed), "the page already says it");
         assert!(!super::says_it(&s, "Agenthail couldn't restart: no daemon"), "any other notice stays");
         use feed::connect::Problem;
-        for (problem, said) in [(Problem::Away("studio".into()), true), (Problem::Failed("timed out".into()), true), (Problem::NoToken, true), (Problem::Refused, false), (Problem::Incompatible(1), false), (Problem::Slow, false)] {
+        for (problem, said) in [(Problem::Away("studio".into()), true), (Problem::Failed("timed out".into()), true), (Problem::NoToken, true), (Problem::Refused, false), (Problem::StartFailed("no daemon".into()), false), (Problem::Incompatible(1), false), (Problem::Slow, false)] {
             s.link.problem = Some(problem.clone());
             assert_eq!(super::says_it(&s, &failed), said, "{problem:?}");
         }

@@ -10,6 +10,8 @@ use time::format_description::well_known::Rfc3339;
 
 use agenthail_ui::wake::channel;
 
+use crate::shell::beside::Slide;
+
 const RENEW_BEFORE: time::Duration = time::Duration::hours(1);
 const RENEW_RETRY: Duration = Duration::from_secs(60);
 const CHECK_RETRY: Duration = Duration::from_secs(60);
@@ -42,7 +44,7 @@ impl Cookie {
 trait Surface {
     fn hand(&self, cookie: &WebSession, page: &str, done: Box<dyn Fn()>) -> Result<(), String>;
     fn load(&self, url: &str) -> Result<(), String>;
-    fn run(&self, script: &str);
+    fn slide(&self, by: Slide);
 }
 
 type Make = Box<dyn Fn(&NativeView, &str, Sender<Load>, Sender<String>) -> Result<Option<Box<dyn Surface>>, String>>;
@@ -290,9 +292,9 @@ impl Web {
         self.pages.get(url).and_then(|p| p.slot.as_ref())
     }
 
-    pub fn slide(&self, by: crate::shell::beside::Slide) {
+    pub fn slide(&self, by: Slide) {
         if let Some(view) = self.page().filter(|p| p.ready).and_then(|p| p.view.as_ref()) {
-            view.run(&by.script());
+            view.slide(by);
         }
     }
 
@@ -524,9 +526,18 @@ impl Surface for wry::WebView {
         self.load_url(url).map_err(|e| format!("Couldn't open {url}: {e}"))
     }
 
-    fn run(&self, script: &str) {
-        let _ = self.evaluate_script(script);
+    fn slide(&self, by: Slide) {
+        slide(self, by);
     }
+}
+
+#[cfg(target_vendor = "apple")]
+pub(crate) fn slide(view: &wry::WebView, by: Slide) {
+    #[cfg(target_os = "ios")]
+    if matches!(by, Slide::Down(_)) {
+        crate::device::coast::stop(view);
+    }
+    let _ = view.evaluate_script(&by.script());
 }
 
 #[cfg(not(target_vendor = "apple"))]
