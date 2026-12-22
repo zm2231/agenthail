@@ -5,8 +5,9 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, ClassBuilder, Sel};
 use objc2::{class, msg_send, sel};
 use objc2_foundation::NSRect;
-use rune::{DisplayFeature, DisplayFeatureOrientation, DisplayFeatureState};
+use rune::{DisplayFeature, DisplayFeatureOcclusion, DisplayFeatureOrientation, DisplayFeatureState};
 
+const ACTIVE_ONLY: usize = 0;
 const INCLUDE_INACTIVE: usize = 1;
 const FLEXIBLE_SIZE: usize = 1 << 1 | 1 << 4;
 
@@ -87,9 +88,16 @@ unsafe fn folds(view: &AnyObject) -> Vec<DisplayFeature> {
     }
     let Some(kinds) = AnyClass::get(c"UIViewReservedRegionKind") else { return Vec::new() };
     unsafe {
-        let kind: Option<Retained<AnyObject>> = msg_send![kinds, divisionRegionKind];
-        let Some(kind) = kind else { return Vec::new() };
-        let regions: Option<Retained<AnyObject>> = msg_send![view, reservedRegionsOfKind: &*kind, options: INCLUDE_INACTIVE];
+        let divided = regions(view, msg_send![kinds, divisionRegionKind], INCLUDE_INACTIVE).into_iter().map(|(bounds, active)| feature(bounds, active));
+        let covered = regions(view, msg_send![kinds, occlusionRegionKind], ACTIVE_ONLY).into_iter().map(|(bounds, _)| feature(bounds, false).with_occlusion(DisplayFeatureOcclusion::Full));
+        divided.chain(covered).collect()
+    }
+}
+
+unsafe fn regions(view: &AnyObject, kind: Option<Retained<AnyObject>>, options: usize) -> Vec<([f32; 4], bool)> {
+    let Some(kind) = kind else { return Vec::new() };
+    unsafe {
+        let regions: Option<Retained<AnyObject>> = msg_send![view, reservedRegionsOfKind: &*kind, options: options];
         let Some(regions) = regions else { return Vec::new() };
         let count: usize = msg_send![&*regions, count];
         (0..count)
@@ -97,7 +105,7 @@ unsafe fn folds(view: &AnyObject) -> Vec<DisplayFeature> {
                 let region: Retained<AnyObject> = msg_send![&*regions, objectAtIndex: i];
                 let frame: NSRect = msg_send![&*region, frame];
                 let active: bool = msg_send![&*region, isActive];
-                feature([frame.origin.x as f32, frame.origin.y as f32, frame.size.width as f32, frame.size.height as f32], active)
+                ([frame.origin.x as f32, frame.origin.y as f32, frame.size.width as f32, frame.size.height as f32], active)
             })
             .collect()
     }
@@ -105,5 +113,5 @@ unsafe fn folds(view: &AnyObject) -> Vec<DisplayFeature> {
 
 fn feature(bounds: [f32; 4], active: bool) -> DisplayFeature {
     let way = if bounds[3] >= bounds[2] { DisplayFeatureOrientation::Vertical } else { DisplayFeatureOrientation::Horizontal };
-    DisplayFeature::fold(bounds, way, if active { DisplayFeatureState::HalfOpened } else { DisplayFeatureState::Flat })
+    DisplayFeature::fold(bounds, way, if active { DisplayFeatureState::HalfOpened } else { DisplayFeatureState::Flat }).with_occlusion(DisplayFeatureOcclusion::None)
 }

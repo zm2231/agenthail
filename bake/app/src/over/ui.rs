@@ -348,20 +348,26 @@ pub fn frame(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, main_ki
     }
 }
 
+const FRAME: f32 = 8.0;
+const BAR_BOTTOM: f32 = FRAME + form::TARGET;
+
 pub fn split(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, main_kit: &Kit) -> El {
     let k = cx.kit();
     let Page { title, actions, body, detail } = page;
     let (has_side, has_rail) = (sidebar.is_some(), detail.is_some());
     let motion = PaneMotion::new().spring(Spring::new(0.3, 0.0));
     let spring = motion.spring_for(&k, if has_side { s.ov.sidebar.width() } else { s.ov.inspector.width() });
+    let (start, end) = form::beside_holes(0.0, form::shape().safe[0] + BAR_BOTTOM);
+    let clear = (end - FRAME - crate::shell::rail::BAND_END).max(0.0);
     let (body, head) = match detail {
         Some(d) => {
-            let docked = crate::shell::rail::dock(s, body, d, spring, main_kit);
+            let docked = crate::shell::rail::dock(s, body, d, spring, clear, main_kit);
             (docked.row, Some(docked.head))
         }
         None => (body, None),
     };
-    let toolbar = actions.into_iter().chain(head).fold(title.into_iter().fold(Toolbar::new(), Toolbar::leading), Toolbar::trailing);
+    let gap = (clear > 0.0 && !(has_rail && s.ov.inspector.is_open())).then(|| el().w(clear).shrink_by(0.0));
+    let toolbar = actions.into_iter().chain(head).chain(gap).fold(title.into_iter().fold(Toolbar::new(), Toolbar::leading), Toolbar::trailing);
     let mut v = SplitView::new(body);
     if let Some(sb) = sidebar {
         v = v.sidebar(&s.ov.sidebar, |s: &mut App| &mut s.ov.sidebar, sb).sidebar_toggle(SidebarToggle::new().size(ControlSize::Large).past_lights(16.0).edge(18.0).gap(4.0).in_header());
@@ -370,14 +376,22 @@ pub fn split(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, main_ki
     }
     let split = v
         .toolbar(toolbar)
-        .titlebar_inset(cx.titlebar_inset())
-        .frame_inset(8.0)
+        .titlebar_inset(cx.titlebar_inset().max(start))
+        .frame_inset(FRAME)
         .toolbar_in_panel()
         .sidebar_padding(14.0, 10.0)
         .pane_motion(motion)
         .reduced_motion(cx.is_reduced_motion())
         .build(&k);
-    crate::shell::panes::window_measured(col().w_full().h_full().child(col().w_full().grow(1.0).min_h(0.0).child(split)).children((form::shape().keyboard == 0.0).then(|| crate::shell::status::bar(s, &k, main_kit))), has_side, has_rail, (s.ov.sidebar.is_open(), s.ov.inspector.is_open()))
+    let bar = (form::shape().keyboard == 0.0).then(|| {
+        let bar = crate::shell::status::bar(s, &k, main_kit);
+        let size = form::shape().size;
+        match form::beside_holes(size.1 - form::shape().safe[2] - form::TARGET, size.1) {
+            (0.0, 0.0) => bar,
+            (start, end) => row().w_full().pl(start).pr(end).fill(agenthail_ui::theme::paint().side).child(bar.shrink()),
+        }
+    });
+    crate::shell::panes::window_measured(col().w_full().h_full().child(col().w_full().grow(1.0).min_h(0.0).child(split)).children(bar), has_side, has_rail, (s.ov.sidebar.is_open(), s.ov.inspector.is_open()))
 }
 
 pub fn crumb(parts: &[(&str, bool)], k: &Kit) -> El {

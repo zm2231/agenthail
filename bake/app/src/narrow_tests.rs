@@ -682,3 +682,68 @@ fn decisions_on_a_phone_stay_inside_its_width_and_keep_each_age_whole() {
         assert!(age.rect[2] >= whole - 1.0, "{route:?}: {:?} is {} of {whole}", age.text, age.rect[2]);
     }
 }
+
+fn covered(bounds: [f32; 4]) -> DisplayFeature {
+    DisplayFeature::fold(bounds, DisplayFeatureOrientation::Vertical, DisplayFeatureState::Flat).with_occlusion(rune::DisplayFeatureOcclusion::Full)
+}
+
+#[test]
+fn a_message_box_below_the_clock_is_as_wide_as_the_screen_and_a_long_draft_stays_under_it() {
+    if !isolated("narrow::a_message_box_below_the_clock_is_as_wide_as_the_screen_and_a_long_draft_stays_under_it") {
+        return;
+    }
+    let dir = Dir::new("narrow-clock");
+    let (w, h, clock, clock_bottom) = (466.0, 678.0, 84.0, 174.0);
+    let mut rt = opened(&dir, (w, h));
+    rt.update(|s, _| {
+        for p in &mut s.ov.d.projects {
+            p.lead = Some("b".into());
+        }
+    });
+    rt.set_safe_area([0.0, clock, 34.0, 0.0]);
+    rt.set_display_features([covered([400.0, 29.0, 37.0, 37.0]), covered([w - clock, 0.0, clock, clock_bottom])]);
+    for route in [Route::session("a"), Route::project("p1")] {
+        go(&mut rt, route.clone());
+        for keyboard in [0.0, 335.0] {
+            rt.set_keyboard_inset(keyboard);
+            for draft in ["", &"a line of a long draft\n".repeat(30)] {
+                rt.update({
+                    let draft = draft.to_string();
+                    move |s, _| crate::ui::paste::set_composer(s, &draft)
+                });
+                settle(&mut rt);
+                let [x, y, wide, tall] = rect(&rt, "composer-box");
+                assert_eq!((x, x + wide), (16.0, w - 16.0), "{route:?}");
+                assert!(y >= clock_bottom && y + tall <= h - keyboard, "{route:?} with a keyboard of {keyboard}: {y} {tall}");
+            }
+        }
+        rt.set_keyboard_inset(0.0);
+        for e in rt.elements().iter().filter(|e| !e.exiting && e.text.is_some() && e.rect[1] < clock_bottom) {
+            assert!(e.rect[0] + e.rect[2] <= w - clock + 0.5, "{route:?}: {:?} runs under the clock: {:?}", e.text, e.rect);
+        }
+    }
+}
+
+#[test]
+fn an_open_phones_toolbar_keeps_clear_of_its_camera() {
+    if !isolated("narrow::an_open_phones_toolbar_keeps_clear_of_its_camera") {
+        return;
+    }
+    let dir = Dir::new("narrow-camera");
+    let mut rt = opened(&dir, SIDEWAYS);
+    rt.set_safe_area([20.0, 0.0, 20.0, 0.0]);
+    for camera in [[884.0, 29.0, 37.0, 37.0], [30.0, 29.0, 37.0, 37.0], [30.0, 603.0, 37.0, 37.0]] {
+        rt.set_display_features([covered(camera)]);
+        for (route, sidebar, panel) in [(Route::Home, true, false), (Route::Home, false, false), (Route::session("a"), true, false), (Route::session("a"), true, true)] {
+            go(&mut rt, route.clone());
+            rt.update(move |s, _| {
+                s.ov.sidebar.set_open(sidebar);
+                s.ov.inspector.set_open(panel);
+            });
+            settle(&mut rt);
+            let [cx, cy, cw, ch] = camera;
+            let under: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && (e.text.is_some() || e.role == "button") && !e.path.contains("sidebar-list") && (panel || !e.path.contains("inspector")) && e.rect[0] < cx + cw && e.rect[0] + e.rect[2] > cx && e.rect[1] < cy + ch && e.rect[1] + e.rect[3] > cy).map(|e| (e.path, e.rect)).collect();
+            assert!(under.is_empty(), "{route:?} sidebar {sidebar} panel {panel} camera {camera:?}: {under:?}");
+        }
+    }
+}

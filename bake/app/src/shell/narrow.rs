@@ -2,7 +2,7 @@ use rune::{Anim, Cx, Drag, El, Phase, Spring, SwipeEdge, Transition, Tx, col, el
 use rune::{DisplayFeatureOrientation, Icon};
 use rune_kit::{Kit, KitCx};
 
-use agenthail_ui::form::{self, Fold, Form, Shape, TARGET};
+use agenthail_ui::form::{self, Fold, Form, Holes, Shape, TARGET};
 use agenthail_ui::page::{Detail, Page};
 use agenthail_ui::theme::{self, META, space};
 
@@ -34,7 +34,8 @@ pub fn measure<S>(cx: &Cx<S>) {
         let (from, long) = if across { (f.bounds[1], f.bounds[3]) } else { (f.bounds[0], f.bounds[2]) };
         Fold { across, from, to: from + long }
     });
-    form::set(Shape { form: form::for_width(size.0), size, safe: cx.safe_area(), keyboard: cx.keyboard_inset(), fold });
+    let holes = Holes::new(cx.display_features().iter().filter(|f| f.is_occluding() && !f.separating).map(|f| f.bounds));
+    form::set(Shape { form: form::for_width(size.0), size, safe: cx.safe_area(), keyboard: cx.keyboard_inset(), fold, holes });
 }
 
 fn depth(s: &App) -> usize {
@@ -226,6 +227,13 @@ pub fn wide(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, mut page: Page, main
     match over {
         Some(sidebar) => root.children(drawer(s, sidebar, Shape { form: Form::Medium, ..shape }, still, &k)),
         None => root,
+    }
+}
+
+pub fn foot_of(e: El) -> El {
+    match form::foot_width() {
+        Some(w) => e.w(w).shrink_by(0.0),
+        None => e.w_full(),
     }
 }
 

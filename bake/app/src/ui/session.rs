@@ -163,15 +163,19 @@ pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
         .children(line)
         .on_layout(|_: &mut App, r: [f32; 4]| crate::trace::composer(r));
     let box_el = match s.cover.room(COMPOSER_BELOW) {
-        Some(room) => box_el.max_h(room),
+        Some(room) => box_el.max_h(foot_most(k).map_or(room, |most| room.min(most))),
         None => box_el,
     };
     dock(s, x, box_el, k)
 }
 
+pub(crate) fn foot_most(k: &Kit) -> Option<f32> {
+    form::foot_room().map(|room| (room - COMPOSER_BELOW - form::foot() - k.text(agenthail_ui::theme::META).line_px() - 2.0 * space::S8).max(form::TARGET))
+}
+
 fn dock(s: &App, x: &Session, box_el: El, k: &Kit) -> El {
     let covered = col().key("composer-dock").w_full().max_w(look::COLUMN).items_center().children(crate::over::lead::crew_line(s, &x.id, k)).child(box_el).on_layout(|s: &mut App, r: [f32; 4]| s.cover.set_composer(r));
-    col().w_full().items_center().px(agenthail_ui::form::gutter(space::S24)).pb(COMPOSER_BELOW + agenthail_ui::form::foot()).mt(-COMPOSER_OVER).child(covered)
+    crate::shell::narrow::foot_of(col()).items_center().px(agenthail_ui::form::gutter(space::S24)).pb(COMPOSER_BELOW + agenthail_ui::form::foot()).mt(-COMPOSER_OVER).child(covered)
 }
 
 fn placeholder(s: &App, x: &Session) -> String {

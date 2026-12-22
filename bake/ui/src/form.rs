@@ -6,6 +6,9 @@ pub const WIDE_FROM: f32 = 900.0;
 pub const TARGET: f32 = 44.0;
 const EDGE: f32 = 16.0;
 const TOUCH_TEXT: f32 = 1.18;
+const HOLES: usize = 4;
+const NEAR: f32 = 64.0;
+const FOOT_LEAST: f32 = 150.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Form {
@@ -30,12 +33,36 @@ pub struct Shape {
     pub safe: [f32; 4],
     pub keyboard: f32,
     pub fold: Option<Fold>,
+    pub holes: Holes,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Holes([[f32; 4]; HOLES]);
+
+impl Holes {
+    pub const NONE: Self = Self([[0.0; 4]; HOLES]);
+
+    pub fn new(found: impl Iterator<Item = [f32; 4]>) -> Self {
+        let mut holes = Self::NONE;
+        for (place, hole) in holes.0.iter_mut().zip(found.filter(|h| h[2] > 0.0 && h[3] > 0.0)) {
+            *place = hole;
+        }
+        holes
+    }
+
+    fn at_the_edges(self, width: f32) -> impl Iterator<Item = ([f32; 4], bool)> {
+        self.0.into_iter().filter(|h| h[2] > 0.0).filter_map(move |h| match (h[0] <= NEAR, width - h[0] - h[2] <= NEAR) {
+            (_, true) => Some((h, true)),
+            (true, false) => Some((h, false)),
+            _ => None,
+        })
+    }
 }
 
 static FOLLOWS: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
-    static SHAPE: Cell<Shape> = const { Cell::new(Shape { form: Form::Window, size: (0.0, 0.0), safe: [0.0; 4], keyboard: 0.0, fold: None }) };
+    static SHAPE: Cell<Shape> = const { Cell::new(Shape { form: Form::Window, size: (0.0, 0.0), safe: [0.0; 4], keyboard: 0.0, fold: None, holes: Holes::NONE }) };
 }
 
 pub fn follow_width() {
@@ -106,6 +133,28 @@ pub fn foot() -> f32 {
     if matches!(shape.form, Form::Compact | Form::Medium) && shape.keyboard == 0.0 && shape.fold.is_none() { (shape.safe[2] - 12.0).max(0.0) } else { 0.0 }
 }
 
+pub fn beside_holes(from: f32, to: f32) -> (f32, f32) {
+    let shape = shape();
+    let width = shape.size.0;
+    let (start, end) = shape.holes.at_the_edges(width).filter(|(h, _)| h[1] < to && h[1] + h[3] > from).fold((0.0, 0.0), |(start, end), (h, trailing)| {
+        if trailing { (start, f32::max(end, width - h[0])) } else { (f32::max(start, h[0] + h[2]), end) }
+    });
+    (f32::max(start - shape.safe[3], 0.0), f32::max(end - shape.safe[1], 0.0))
+}
+
+pub fn foot_room() -> Option<f32> {
+    let shape = shape();
+    if shape.safe[1] <= 0.0 || shape.fold.is_some() {
+        return None;
+    }
+    let under = shape.holes.at_the_edges(shape.size.0).map(|(h, _)| h[1] + h[3]).reduce(f32::max)?;
+    Some(shape.size.1 - shape.keyboard - under).filter(|room| *room >= FOOT_LEAST)
+}
+
+pub fn foot_width() -> Option<f32> {
+    foot_room().map(|_| column() + shape().safe[1])
+}
+
 pub fn text_scale() -> f32 {
     if touch() { TOUCH_TEXT } else { 1.0 }
 }
@@ -113,6 +162,39 @@ pub fn text_scale() -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const CLOCK: [f32; 4] = [382.0, 0.0, 84.0, 174.0];
+    const CAMERA: [f32; 4] = [400.0, 29.0, 37.0, 37.0];
+
+    fn cover(keyboard: f32) -> Shape {
+        Shape { form: Form::Compact, size: (466.0, 678.0), safe: [0.0, 84.0, 34.0, 0.0], keyboard, fold: None, holes: Holes::new([CAMERA, CLOCK].into_iter()) }
+    }
+
+    #[test]
+    fn the_foot_of_a_page_uses_the_width_below_the_clock() {
+        set(cover(0.0));
+        assert_eq!((column(), foot_width(), foot_room()), (382.0, Some(466.0), Some(504.0)));
+        set(cover(340.0));
+        assert_eq!((foot_width(), foot_room()), (Some(466.0), Some(164.0)));
+        set(cover(400.0));
+        assert_eq!(foot_width(), None, "too little is left between the clock and the keyboard");
+        set(Shape { holes: Holes::NONE, ..cover(0.0) });
+        assert_eq!(foot_width(), None, "a side kept clear for a reason nobody names stays clear");
+        set(Shape { fold: Some(Fold { across: true, from: 330.0, to: 350.0 }), ..cover(0.0) });
+        assert_eq!(foot_width(), None);
+    }
+
+    #[test]
+    fn a_bar_stops_short_of_a_camera_at_either_end_and_ignores_one_it_does_not_meet() {
+        let wide = |hole| Shape { form: Form::Wide, size: (951.0, 669.0), safe: [20.0, 0.0, 20.0, 0.0], holes: Holes::new([hole].into_iter()), ..Shape::default() };
+        set(wide([884.0, 29.0, 37.0, 37.0]));
+        assert_eq!(beside_holes(20.0, 72.0), (0.0, 67.0));
+        assert_eq!(beside_holes(72.0, 120.0), (0.0, 0.0));
+        set(wide([30.0, 29.0, 37.0, 37.0]));
+        assert_eq!(beside_holes(20.0, 72.0), (67.0, 0.0));
+        set(wide([266.0, 0.0, 200.0, 82.0]));
+        assert_eq!(beside_holes(20.0, 72.0), (0.0, 0.0));
+    }
 
     #[test]
     fn the_width_alone_picks_the_form() {

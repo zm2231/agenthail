@@ -6,7 +6,7 @@ use agenthail_ui::page::Detail;
 use crate::App;
 
 // rune-kit's Toolbar pads its band's trailing end by this much.
-const BAND_END: f32 = 12.0;
+pub const BAND_END: f32 = 12.0;
 const GRIP: f32 = 6.0;
 const STEP: f32 = 8.0;
 
@@ -19,7 +19,7 @@ fn shown(s: &App) -> f32 {
     s.ov.inspector.shown_width()
 }
 
-pub fn dock(s: &App, main: El, detail: Detail, spring: Spring, k: &Kit) -> Docked {
+pub fn dock(s: &App, main: El, detail: Detail, spring: Spring, clear: f32, k: &Kit) -> Docked {
     let open = s.ov.inspector.is_open();
     let width = s.ov.inspector.width();
     let line = agenthail_ui::theme::paint().edge;
@@ -51,7 +51,7 @@ pub fn dock(s: &App, main: El, detail: Detail, spring: Spring, k: &Kit) -> Docke
             .motion(spring)
             .clip_soft(0.0)
             .items_center()
-            .child(row().w((width - BAND_END).max(0.0)).h_full().items_center().child(detail.head.w_full())),
+            .child(row().w((width - BAND_END - clear).max(0.0)).h_full().items_center().child(detail.head.w_full())),
     );
     let head = if open { head } else { head.a11y_hidden() };
     let row = row().key("main-row").w_full().h_full().min_h(0.0).child(col().key("main-detail").grow(1.0).min_w(0.0).h_full().child(main)).child(slot);

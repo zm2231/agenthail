@@ -101,6 +101,26 @@ pub(crate) fn composer(s: &App, placeholder: &str, lead: &str, quiet: bool, k: &
         .children(lead_session.and_then(|x| crate::ui::send_bar::steer(s, x, k)))
         .child(send);
     let resting = quiet && stuck.is_none() && line.is_none();
+    let box_el = col()
+        .key("composer-box")
+        .w_full()
+        .gap(8.0)
+        .padding(if resting { 8.0 } else { 12.0 })
+        .radius(14.0)
+        .backdrop_blur(agenthail_ui::theme::paint().blur)
+        .fill(agenthail_ui::theme::glass())
+        .border(1.0, if s.attach.dropping { agenthail_ui::theme::ink() } else { ui::edge() })
+        .children(lead_session.and_then(|x| crate::ui::complete::search(s, x, k)))
+        .children(lead_session.and_then(|x| crate::ui::complete::menu(s, x, k)))
+        .children(crate::ui::attach::chips(s, lead, main_kit))
+        .children(crate::ui::paste::editor(s, main_kit))
+        .child(input)
+        .children(stuck)
+        .children(line);
+    let box_el = match crate::ui::session::foot_most(k) {
+        Some(most) => box_el.max_h(most),
+        None => box_el,
+    };
     col()
         .w_full()
         .max_w(agenthail_ui::page::metrics().column_max)
@@ -111,22 +131,5 @@ pub(crate) fn composer(s: &App, placeholder: &str, lead: &str, quiet: bool, k: &
             crate::trace::composer(r);
         })
         .children(lead_session.and_then(|x| crate::ui::notice::above(s, x, main_kit)))
-        .child(
-            col()
-                .key("composer-box")
-                .w_full()
-                .gap(8.0)
-                .padding(if resting { 8.0 } else { 12.0 })
-                .radius(14.0)
-                .backdrop_blur(agenthail_ui::theme::paint().blur)
-                .fill(agenthail_ui::theme::glass())
-                .border(1.0, if s.attach.dropping { agenthail_ui::theme::ink() } else { ui::edge() })
-                .children(lead_session.and_then(|x| crate::ui::complete::search(s, x, k)))
-                .children(lead_session.and_then(|x| crate::ui::complete::menu(s, x, k)))
-                .children(crate::ui::attach::chips(s, lead, main_kit))
-                .children(crate::ui::paste::editor(s, main_kit))
-                .child(input)
-                .children(stuck)
-                .children(line),
-        )
+        .child(box_el)
 }
