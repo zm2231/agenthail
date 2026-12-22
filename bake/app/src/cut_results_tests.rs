@@ -231,6 +231,167 @@ fn an_open_result_that_keeps_growing_never_shrinks_and_reads_at_most_once_a_seco
     assert!(copy.len() >= pressed.len() && last.starts_with(&copy), "Copy gives at least all the output there was when pressed: {} of {}", copy.len(), pressed.len());
 }
 
+struct Growing {
+    seq: u64,
+    version: u64,
+    size: usize,
+}
+
+impl Growing {
+    fn step(&mut self, a: &feed::wake::Sender<Message>, bodies: &Mutex<Bodies>) -> String {
+        self.size += 2 << 10;
+        let text = full("r1", self.size);
+        bodies.lock().unwrap().texts.insert("ref/1".into(), (text.clone(), 1));
+        a.send(said(self.seq, json!([cut(1, &text, self.version)]))).unwrap();
+        self.seq += 1;
+        self.version += 1;
+        text
+    }
+}
+
+fn window_turn(s: &mut App, win: &mut Runtime<App>, key: &str) {
+    std::mem::swap(s, &mut win.state);
+    crate::ui::window::on_enter(&mut win.state, Some(key));
+    win.frame(DT);
+    crate::ui::window::on_leave(&mut win.state, Some(key));
+    std::mem::swap(s, &mut win.state);
+}
+
+fn work_block(rt: &Runtime<App>, n: usize) -> String {
+    rt.state.panes["a"].blocks.iter().find(|b| matches!(&b.kind, feed::blocks::Kind::Work(w) if w.entries.iter().any(|e| e.id() == format!("c{n}")))).map(|b| b.id.clone()).unwrap()
+}
+
+fn set_open(rt: &mut Runtime<App>, key: &str, open: bool) {
+    let key = key.to_string();
+    rt.update(move |s, _| {
+        if open {
+            s.open.insert(key.clone());
+        } else {
+            s.open.remove(&key);
+        }
+        let mut counter = s.counter;
+        for pane in s.panes.values_mut() {
+            pane.bump(&key, &mut counter);
+        }
+        s.counter = counter;
+    });
+}
+
+#[test]
+fn a_growing_result_reads_only_while_its_row_is_on_screen() {
+    if !isolated("cut_results::a_growing_result_reads_only_while_its_row_is_on_screen") {
+        return;
+    }
+    let bodies = Arc::new(Mutex::new(Bodies { piece: 256 << 10, ..Default::default() }));
+    let dir = Dir::new("cut-hidden");
+    let (mut rt, a) = chat(&dir, &bodies);
+    let first = full("r1", 8 << 10);
+    bodies.lock().unwrap().texts.insert("ref/1".into(), (first.clone(), 1));
+    let mut calls = call(1, cut(1, &first, 2)).as_array().unwrap().clone();
+    for n in [20, 21] {
+        calls.extend(call(n, json!({"id": format!("r{n}"), "kind": "toolResult", "text": "done", "callId": format!("k{n}")})).as_array().unwrap().clone());
+    }
+    a.send(said(1, Value::Array(calls))).unwrap();
+    wait(&mut rt, "the result arrives", |s| s.panes["a"].transcript.item("r1").is_some());
+    open_row(&mut rt, 1);
+    wait(&mut rt, "it loads whole", |s| s.panes["a"].transcript.item("r1").is_some_and(|i| !i.truncated));
+    run_for(&mut rt, 300, |_| {});
+    let mut growing = Growing { seq: 2, version: 3, size: 8 << 10 };
+    let mut last = String::new();
+    let whole = |last: &str| {
+        let last = last.to_string();
+        move |s: &App| s.panes["a"].transcript.item("r1").is_some_and(|i| i.text == last)
+    };
+
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("b")));
+    run_for(&mut rt, 300, |_| {});
+    let before = reads(&bodies, "ref/1").len();
+    for _ in 0..8 {
+        last = growing.step(&a, &bodies);
+        run_for(&mut rt, 150, |_| {});
+    }
+    run_for(&mut rt, 1200, |_| {});
+    assert_eq!(reads(&bodies, "ref/1").len(), before, "a chat switched away reads nothing while its output grows");
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("a")));
+    wait(&mut rt, "coming back brings it up to date", whole(&last));
+    run_for(&mut rt, 1500, |_| {});
+    assert_eq!(reads(&bodies, "ref/1").len(), before + 1, "once");
+
+    let block = work_block(&rt, 1);
+    assert!(rt.state.panes["a"].blocks.iter().any(|b| b.id == block && matches!(&b.kind, feed::blocks::Kind::Work(w) if w.folds)), "the work row folds");
+    set_open(&mut rt, &block, false);
+    run_for(&mut rt, 300, |_| {});
+    let before = reads(&bodies, "ref/1").len();
+    for _ in 0..8 {
+        last = growing.step(&a, &bodies);
+        run_for(&mut rt, 150, |_| {});
+    }
+    run_for(&mut rt, 1200, |_| {});
+    assert_eq!(reads(&bodies, "ref/1").len(), before, "a collapsed work row reads nothing while its output grows");
+    set_open(&mut rt, &block, true);
+    wait(&mut rt, "opening the row brings it up to date", whole(&last));
+    run_for(&mut rt, 1500, |_| {});
+    assert_eq!(reads(&bodies, "ref/1").len(), before + 1, "once");
+
+    let w = crate::ui::window::open(&mut rt.state, "a");
+    let key = crate::ui::window::key(w);
+    let spec = rune::AppSpec::<App> { poll: Some(crate::ui::window::poll), on_key: Some(crate::on_key), ..rune::AppSpec::new("Session", (900.0, 2400.0), crate::placeholder, crate::ui::session_window) };
+    let mut win = rune::App::new(spec).init(crate::placeholder).headless_runtime((900.0, 2400.0), rune::Env { system_dark: true, scale: 1.0 });
+    let mut both = |rt: &mut Runtime<App>, ms: u64| {
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+        while std::time::Instant::now() < until {
+            rt.frame(DT);
+            window_turn(&mut rt.state, &mut win, &key);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("b")));
+    both(&mut rt, 500);
+    let before = reads(&bodies, "ref/1").len();
+    for _ in 0..8 {
+        last = growing.step(&a, &bodies);
+        both(&mut rt, 150);
+    }
+    let started = std::time::Instant::now();
+    while !whole(&last)(&rt.state) {
+        assert!(started.elapsed() < WAIT, "the chat open in another window keeps up");
+        both(&mut rt, 20);
+    }
+    assert!(reads(&bodies, "ref/1").len() > before, "the other window still shows it, so it keeps reading");
+
+    crate::ui::window::close(&mut rt.state, w);
+    run_for(&mut rt, 300, |_| {});
+    let before = reads(&bodies, "ref/1").len();
+    for _ in 0..8 {
+        growing.step(&a, &bodies);
+        run_for(&mut rt, 150, |_| {});
+    }
+    run_for(&mut rt, 1200, |_| {});
+    assert_eq!(reads(&bodies, "ref/1").len(), before, "closing the last window showing it stops the reads");
+
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("a")));
+    last = full("r1", growing.size);
+    wait(&mut rt, "coming back brings it up to date", whole(&last));
+    let filler: Vec<Value> = (0..80).map(|n| json!({"id": format!("m{n}"), "kind": "message", "role": "assistant", "text": format!("line {n}\n{}", "words ".repeat(40))})).collect();
+    a.send(said(growing.seq, Value::Array(filler))).unwrap();
+    growing.seq += 1;
+    rt.update(|_, tx| tx.scroll_to_bottom("transcript-a".to_string()));
+    run_for(&mut rt, 600, |_| {});
+    assert!(!crate::transcript::on_screen(&rt.state, "a", "r1"), "the row is out of view");
+    let before = reads(&bodies, "ref/1").len();
+    for _ in 0..8 {
+        last = growing.step(&a, &bodies);
+        run_for(&mut rt, 150, |_| {});
+    }
+    run_for(&mut rt, 1200, |_| {});
+    assert_eq!(reads(&bodies, "ref/1").len(), before, "a row scrolled out of view reads nothing while its output grows");
+    let row = block.clone();
+    rt.update(move |_, tx| tx.scroll_into_view_in("transcript-a".to_string(), row.clone()));
+    wait(&mut rt, "scrolling back brings it up to date", whole(&last));
+    run_for(&mut rt, 1500, |_| {});
+    assert_eq!(reads(&bodies, "ref/1").len(), before + 1, "once");
+}
+
 #[test]
 fn open_results_past_the_chats_cap_stay_quiet_once_loaded() {
     if !isolated("cut_results::open_results_past_the_chats_cap_stay_quiet_once_loaded") {

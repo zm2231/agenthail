@@ -669,6 +669,13 @@ pub fn panels(s: &App) -> Vec<(String, String)> {
     out
 }
 
+pub fn shows_session(s: &App, w: Id, session: &str) -> bool {
+    if w == s.windows.current {
+        return s.selected() == Some(session);
+    }
+    alive(s, w) && s.windows.stash.get(&w).is_some_and(|l| session_of(&l.nav) == Some(session))
+}
+
 pub fn showing(s: &App, session: &str) -> Option<Id> {
     if s.selected() == Some(session) {
         return Some(s.windows.current);

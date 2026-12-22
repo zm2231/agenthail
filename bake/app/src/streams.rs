@@ -62,7 +62,6 @@ fn step(s: &mut App, id: &str, shown: bool, t: f64, now: bool) -> (bool, bool) {
     };
     let (mut caught, mut read, mut statuses, mut panes_moved, mut viewed, mut settled) = (false, false, false, false, false, false);
     let mut streamed: Vec<feed::wire::Streamed> = Vec::new();
-    let mut behind: Vec<String> = Vec::new();
     for message in arrived {
         match message {
             Message::Batch(b) => {
@@ -76,7 +75,6 @@ fn step(s: &mut App, id: &str, shown: bool, t: f64, now: bool) -> (bool, bool) {
                 crate::history::batch_arrived(pane, t);
                 let at = pane.transcript.seq;
                 moved |= pane.transcript.apply(b.seq, b.events);
-                behind.extend(crate::history::fell_behind(pane));
                 panes_moved |= pane.read_through && pane.transcript.seq != at;
             }
             Message::Status(status) => {
@@ -122,8 +120,10 @@ fn step(s: &mut App, id: &str, shown: bool, t: f64, now: bool) -> (bool, bool) {
     if settled {
         crate::ui::inspect::context_moved(s, id);
     }
-    for item in behind {
-        crate::history::load_body(s, id, &item, None, false);
+    if moved {
+        for item in crate::history::fell_behind(s, id) {
+            crate::history::load_body(s, id, &item, None, false);
+        }
     }
     (changed, busy)
 }

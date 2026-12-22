@@ -16,6 +16,7 @@ use agenthail_ui::theme::META;
 use crate::ui::chat_look as look;
 
 mod full;
+pub(crate) use full::on_screen;
 use full::{body_tools_copying, loads_on_sight, on_sight, open_entry};
 
 pub struct Replay {
@@ -90,7 +91,7 @@ pub struct Pane {
     pub last_batch: f64,
     pub earlier: Earlier,
     pub expanding: HashMap<String, crate::history::Loading>,
-    pub seen: HashSet<String>,
+    pub rows: HashMap<crate::ui::window::Id, std::ops::Range<usize>>,
     pub read_at: HashMap<String, std::time::Instant>,
     pub shown: HashMap<String, usize>,
     pub generation: u64,
@@ -168,7 +169,7 @@ impl Pane {
             last_batch: f64::MAX,
             earlier: Earlier::default(),
             expanding: HashMap::new(),
-            seen: HashSet::new(),
+            rows: HashMap::new(),
             read_at: HashMap::new(),
             shown: HashMap::new(),
             generation: PANES.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
@@ -729,9 +730,9 @@ pub fn view(s: &App, id: &str, k: &Kit) -> El {
             memo(&block.id, (pane.revs[i], pane.held, (open, tools), last, gap.to_bits(), images, form::key(), agenthail_ui::theme::paint_key(), row_kit.text_scale().to_bits(), roles, today), || block_el(&cx, block, open, gap, last, &row_kit))
         },
     );
-    let watch = id.to_string();
+    let (watch, win) = (id.to_string(), s.windows.current());
     let under = if form::touch() { s.cover.reserve() } else { 0.0 };
-    let stack = stack.on_visible_rows(move |s: &mut App, rows| crate::history::seen_rows(s, &watch, rows.start));
+    let stack = stack.on_visible_rows(move |s: &mut App, rows| crate::history::seen_rows(s, &watch, win, rows));
     let scroller = col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: true });
     let mut scroll = crate::shell::beside::scrolls(&format!("transcript-{id}"), scroller, 0.0).scroll_margin(under).chain_scroll_offset(watch_end(id.to_string()));
     scroll = crate::shell::swipe::measured(s, scroll, |s, r| s.cover.set_view(r));

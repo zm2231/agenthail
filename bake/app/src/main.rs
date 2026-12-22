@@ -85,6 +85,7 @@ pub enum Bg {
     Recovered(Vec<(feed::queue::Taking, feed::queue::Recovered)>),
     Older(String, u64, Result<feed::history::Older, feed::history::Miss>),
     Body(String, u64, String, u64, Result<String, feed::body::Miss>),
+    BodyDue(String, u64, String),
     Attach(ui::attach::Done),
     Crew(ui::subagents::Done),
     Complete(ui::complete::Done),

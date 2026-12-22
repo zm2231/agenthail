@@ -97,6 +97,10 @@ impl Transcript {
         self.expanded.get(id).zip(self.item(id)).is_some_and(|(e, item)| e.version != item.version)
     }
 
+    pub fn behind_ids(&self) -> impl Iterator<Item = &str> {
+        self.expanded.keys().map(String::as_str).filter(|id| self.behind(id))
+    }
+
     pub fn folded(&self, id: &str) -> bool {
         self.folded.contains(id)
     }

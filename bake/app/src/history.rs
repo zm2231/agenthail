@@ -26,9 +26,10 @@ pub fn caught_up(s: &mut App, id: &str) {
     }
 }
 
-pub fn seen_rows(s: &mut App, id: &str, start: usize) -> bool {
+pub fn seen_rows(s: &mut App, id: &str, window: crate::ui::window::Id, rows: std::ops::Range<usize>) -> bool {
     let Some(pane) = s.panes.get_mut(id) else { return false };
-    pane.earlier.at_top = start == 0;
+    pane.earlier.at_top = rows.start == 0;
+    pane.rows.insert(window, rows);
     pane.earlier.at_top && load_older(s, id)
 }
 
@@ -151,42 +152,75 @@ pub fn load_body(s: &mut App, id: &str, item: &str, then: Option<Then>, retry: b
 }
 
 fn start_body(s: &mut App, id: &str, item: &str, ready: Vec<Then>) {
-    let Some(client) = s.hosts.client().cloned() else { return };
     let Some(pane) = s.panes.get_mut(id) else { return };
-    let Some((body_ref, version)) = pane.transcript.item(item).and_then(|i| Some((i.body_ref.clone()?, i.version))) else { return };
+    if pane.transcript.item(item).and_then(|i| i.body_ref.as_ref()).is_none() {
+        return;
+    }
     pane.expanding.insert(item.to_string(), Loading::Pending(Vec::new(), ready));
-    let now = std::time::Instant::now();
-    let at = pane.read_at.get(item).map_or(now, |last| (*last + READ_EVERY).max(now));
-    pane.read_at.insert(item.to_string(), at);
     let mut counter = s.counter;
     pane.bump_item(item, &mut counter);
     s.counter = counter;
+    let now = std::time::Instant::now();
+    let at = pane.read_at.get(item).map_or(now, |last| *last + READ_EVERY);
+    if at <= now {
+        fetch_body(s, id, item);
+        return;
+    }
     let (out, id, item, generation) = (s.outbox.clone(), id.to_string(), item.to_string(), pane.generation);
     std::thread::spawn(move || {
         std::thread::sleep(at.saturating_duration_since(std::time::Instant::now()));
+        let _ = out.send(Bg::BodyDue(id, generation, item));
+    });
+}
+
+fn fetch_body(s: &mut App, id: &str, item: &str) {
+    let Some(client) = s.hosts.client().cloned() else { return };
+    let Some(pane) = s.panes.get_mut(id) else { return };
+    let Some((body_ref, version)) = pane.transcript.item(item).and_then(|i| Some((i.body_ref.clone()?, i.version))) else { return };
+    pane.read_at.insert(item.to_string(), std::time::Instant::now());
+    let (out, id, item, generation) = (s.outbox.clone(), id.to_string(), item.to_string(), pane.generation);
+    std::thread::spawn(move || {
         let result = client.full_body(&id, &body_ref);
         let _ = out.send(Bg::Body(id, generation, item, version, result));
     });
 }
 
-pub fn sighted(s: &mut App, id: &str, item: &str, visible: bool) {
-    let Some(pane) = s.panes.get_mut(id) else { return };
-    if !visible {
-        pane.seen.remove(item);
+pub fn body_due(s: &mut App, tx: &mut Tx, id: String, generation: u64, item: String) {
+    let looking = crate::transcript::on_screen(s, &id, &item);
+    let Some(pane) = s.panes.get_mut(&id).filter(|p| p.generation == generation) else { return };
+    let asked = match pane.expanding.get(&item) {
+        Some(Loading::Pending(waiting, ready)) => !waiting.is_empty() || !ready.is_empty(),
+        _ => return,
+    };
+    if (looking || asked) && needs_body(&pane.transcript, &item) {
+        fetch_body(s, &id, &item);
         return;
     }
-    pane.seen.insert(item.to_string());
-    if !pane.transcript.folded(item) {
+    let thens: Vec<Then> = match pane.expanding.remove(&item) {
+        Some(Loading::Pending(waiting, ready)) => ready.into_iter().chain(waiting).collect(),
+        _ => Vec::new(),
+    };
+    let mut counter = s.counter;
+    pane.bump_item(&item, &mut counter);
+    s.counter = counter;
+    let text = pane.transcript.item(&item).map(|i| i.text.clone()).unwrap_or_default();
+    settle(s, tx, &id, thens, &text);
+}
+
+pub fn sighted(s: &mut App, id: &str, item: &str, visible: bool) {
+    if visible && s.panes.get(id).is_some_and(|p| !p.transcript.folded(item)) {
         load_body(s, id, item, None, false);
     }
 }
 
-pub fn fell_behind(pane: &crate::transcript::Pane) -> Vec<String> {
-    pane.seen.iter().filter(|i| pane.transcript.behind(i) && !pane.expanding.contains_key(i.as_str())).cloned().collect()
+pub fn fell_behind(s: &App, id: &str) -> Vec<String> {
+    let Some(pane) = s.panes.get(id) else { return Vec::new() };
+    pane.transcript.behind_ids().filter(|i| !pane.expanding.contains_key(*i) && crate::transcript::on_screen(s, id, i)).map(str::to_string).collect()
 }
 
 pub fn take_body(s: &mut App, tx: &mut Tx, id: String, generation: u64, item: String, version: u64, result: Result<String, feed::body::Miss>) {
     let mut counter = s.counter;
+    let looking = crate::transcript::on_screen(s, &id, &item);
     let Some(pane) = s.panes.get_mut(&id).filter(|p| p.generation == generation) else { return };
     pane.read_at.insert(item.clone(), std::time::Instant::now());
     let (waiting, ready) = match pane.expanding.remove(&item) {
@@ -206,7 +240,7 @@ pub fn take_body(s: &mut App, tx: &mut Tx, id: String, generation: u64, item: St
             s.panes_moved = true;
             s.counter = counter;
             let behind = pane.transcript.behind(&item);
-            let again = behind && (pane.seen.contains(&item) || !waiting.is_empty());
+            let again = behind && (looking || !waiting.is_empty());
             let full = pane.transcript.item(&item).map(|i| i.text.clone()).unwrap_or_default();
             let (now, later) = if behind { (ready, waiting) } else { (ready.into_iter().chain(waiting).collect(), Vec::new()) };
             settle(s, tx, &id, now, &full);
@@ -216,7 +250,7 @@ pub fn take_body(s: &mut App, tx: &mut Tx, id: String, generation: u64, item: St
             return;
         }
         Ok(false) if needs_body(&pane.transcript, &item) && shown.version != version => {
-            if pane.seen.contains(&item) || !ready.is_empty() || !waiting.is_empty() {
+            if looking || !ready.is_empty() || !waiting.is_empty() {
                 s.counter = counter;
                 start_body(s, &id, &item, ready.into_iter().chain(waiting).collect());
                 return;
