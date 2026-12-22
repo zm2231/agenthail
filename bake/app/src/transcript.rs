@@ -488,7 +488,25 @@ fn block_el(cx: &Cx, block: &Block, open: bool, gap: f32, last: bool, k: &Kit) -
             }
             c
         }
-        Kind::Annotation(note) | Kind::Notice(note) => row().gap(space::S4).child(text(note.clone()).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink3()).wrap()),
+        Kind::Annotation(note) | Kind::Notice(note) => col().w_full().child(text(note.clone()).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink3()).wrap()),
+        Kind::Event { title, text: body } => {
+            let head = row()
+                .key(format!("event-{}", block.id))
+                .gap(space::S8)
+                .items_center()
+                .px(space::S8)
+                .py(space::S4)
+                .ml(-space::S8)
+                .radius(radius::CONTROL)
+                .role("button")
+                .label(if open { format!("Hide {title}") } else { format!("Show {title}") })
+                .hover(agenthail_ui::theme::hover())
+                .on_press(toggle(block.id.clone()))
+                .child(text(title.clone()).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink2()))
+                .child(icon(if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, k.text_size(12.0)).color(agenthail_ui::theme::ink3()));
+            let c = col().w_full().gap(space::S4).items_start().child(head);
+            if open { c.child(text(body.clone()).key(format!("event-body-{}", block.id)).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink3()).wrap().selectable(true).w_full()) } else { c }
+        }
         Kind::Instructions(_) => row().gap(space::S8).items_center().child(icon(&icons::LAYERS, k.text_size(14.0)).color(agenthail_ui::theme::ink3())).child(text("Instructions").font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink3())),
         Kind::Image(attachment) => crate::ui::attach::image_el(cx.app, cx.session, attachment, k),
         Kind::File(item) => crate::ui::attach::file_el(cx.app, cx.session, item, k),
