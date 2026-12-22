@@ -1258,3 +1258,44 @@ fn a_secret_question_the_daemon_never_delivered_is_open_again_with_an_empty_fiel
     until(&mut rt, |_| actions.lock().unwrap().len() == 2);
     assert_eq!(actions.lock().unwrap()[1]["decision"]["answers"]["What is the token?"], json!("again"), "and it takes a new answer");
 }
+
+#[test]
+fn a_secret_answer_in_the_decisions_list_that_never_arrived_can_be_given_again() {
+    if !isolated("lead_ask::a_secret_answer_in_the_decisions_list_that_never_arrived_can_be_given_again") {
+        return;
+    }
+    let dir = Dir::new("secret-decision");
+    let mut rt = asked_for_a_secret(&dir, json!(true), Arc::new(AtomicBool::new(false)), &Actions::default());
+    rt.paste(FAKE);
+    settle(&mut rt);
+    let listed = |request: serde_json::Value| -> feed::decisions::Decision {
+        let id = request["id"].as_str().unwrap().to_string();
+        serde_json::from_value(json!({"key": format!("request:lead:{id}"), "group": "waiting", "sessionId": "lead", "projectId": "p1", "kind": "question", "reason": "?", "since": "2026-11-27T08:40:00Z", "answerable": true, "requests": [request]})).unwrap()
+    };
+    let (secret, ordinary) = (listed(secret_ask(json!(true))), listed(ask()));
+    let both = vec![secret.clone(), ordinary.clone()];
+    let later = |secs| std::time::Instant::now() + std::time::Duration::from_secs(secs);
+    let read = |rt: &mut Runtime<App>, at| {
+        let both = both.clone();
+        rt.update(move |s, _| crate::over::inbox::read_for_test(s, at, both));
+        settle(rt);
+    };
+    read(&mut rt, later(0));
+    rt.update({
+        let (secret, ordinary) = (secret.clone(), ordinary.clone());
+        move |s, _| {
+            crate::over::inbox::unsure_for_test(s, &secret, "ask-s");
+            crate::over::inbox::unsure_for_test(s, &ordinary, "ask-1");
+        }
+    });
+    settle(&mut rt);
+    let held = |rt: &Runtime<App>| (crate::over::inbox::held(&rt.state, &secret, "ask-s"), crate::over::inbox::held(&rt.state, &ordinary, "ask-1"));
+    assert!(!rt.state.secrets.holds_words(), "the words are gone once they may have been sent");
+    assert_eq!(held(&rt), (true, true));
+    read(&mut rt, later(2));
+    assert_eq!(held(&rt), (true, true), "a list read just after may not know of the answer yet");
+    read(&mut rt, later(20));
+    assert_eq!(held(&rt), (false, true), "one still listed later never got its answer, so it can be given again");
+    let notes: Vec<&String> = rt.state.ov.inbox.notes.keys().collect();
+    assert_eq!(notes, vec![&ordinary.id()], "and nothing says it was sent");
+}

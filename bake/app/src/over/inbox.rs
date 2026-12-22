@@ -243,6 +243,19 @@ pub fn answered(s: &mut crate::App, session: &str) {
     acted(s, OnNeed::Session(session.to_string()));
 }
 
+#[cfg(test)]
+pub fn unsure_for_test(s: &mut crate::App, d: &Decision, request: &str) {
+    s.ov.inbox.answered.insert(d.id(), request.to_string());
+    let error = RespondError { message: "the daemon restarted".into(), code: "submitted".into(), maybe_delivered: true, answered: false, reply: serde_json::Value::Null, status: 0 };
+    let _ = s.ov.inbox.tx.send(Done::Acted(d.id(), "Answered".into(), false, d.host.clone(), d.seen(), Err((error, request_hold(&d.session_id, request)))));
+}
+
+#[cfg(test)]
+pub fn read_for_test(s: &mut crate::App, started: Instant, decisions: Vec<Decision>) {
+    let page = feed::decisions::Page { decisions, ..Default::default() };
+    let _ = s.ov.inbox.tx.send(Done::Inbox(started, feed::decisions::Read::Part(feed::decisions::Part::of("", "", "", Ok(page)))));
+}
+
 pub fn rev_seen(s: &mut crate::App, rev: &str) {
     if rev_moved(&mut s.ov.inbox.rev, rev) {
         changed(s);

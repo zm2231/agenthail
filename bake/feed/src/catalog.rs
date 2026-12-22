@@ -1049,7 +1049,10 @@ impl Client {
 
     pub fn requests(&self, session: &str) -> Result<Vec<OpenRequest>> {
         let value = self.get(&format!("/api/v1/requests?sessionId={}", enc(session)))?;
-        Ok(crate::reply::parse(value["requests"].clone()).unwrap_or_default())
+        Ok(match &value["requests"] {
+            Value::Null => Vec::new(),
+            listed => crate::reply::parse(listed.clone())?,
+        })
     }
 
     pub fn respond(&self, session: &str, request: &str, choices: Vec<String>, answers: std::collections::BTreeMap<String, String>) -> std::result::Result<(), RespondError> {

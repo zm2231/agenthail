@@ -165,6 +165,14 @@ fn the_client_reads_lists_mints_a_web_session_and_posts_actions() {
 }
 
 #[test]
+fn a_question_list_that_cant_be_read_is_an_error_and_never_an_empty_list() {
+    let (client, _rx) = daemon(replies(&[(200, r#"{"requests":"garbled"}"#), (200, r#"{"requests":null}"#), (200, r#"{"requests":[]}"#)]));
+    assert!(client.requests("s").is_err(), "so the questions already shown stay, with what was typed for them");
+    assert!(client.requests("s").unwrap().is_empty());
+    assert!(client.requests("s").unwrap().is_empty());
+}
+
+#[test]
 fn an_extension_grant_ask_is_answered_with_its_option_id() {
     let requests = r#"{"requests":[{"id":"ask-7","kind":"ask","tool":"","title":"Approve board","optionsOnly":true,
         "questions":[{"question":"Approve Board? It asks to send to any session.","header":"","multiSelect":false,
