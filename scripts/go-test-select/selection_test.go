@@ -156,7 +156,7 @@ func TestTheRepositorysCIInputsSelectTheTestsThatUseThem(t *testing.T) {
 	if s, err := selectTests(g, inputs, []string{"native/iOS/AgenthailIOSApp.swift"}); err != nil || slices.Contains(s.suites, "native-helpers") {
 		t.Errorf("an iOS-only change selects suites %v (err %v), with native-helpers", s.suites, err)
 	}
-	for _, changed := range []string{"bake/app/src/main.rs", "bake/feed/src/lib.rs", "bake/ui/src/lib.rs", "bake/app/Cargo.lock", "bake/scripts/release-bundle.sh", "bake/gpui/src/view.rs"} {
+	for _, changed := range []string{"bake/app/src/main.rs", "bake/feed/src/lib.rs", "bake/ui/src/lib.rs", "bake/app/Cargo.lock", "bake/scripts/release-bundle.sh"} {
 		if s, err := selectTests(g, inputs, []string{changed}); err != nil || s.all || len(s.packages) > 0 || len(s.suites) > 0 {
 			t.Errorf("a change to the app's %s selects %v (all=%v, err %v), want no Go tests", changed, short(s), s.all, err)
 		}

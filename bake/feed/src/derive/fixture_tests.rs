@@ -4,7 +4,7 @@ use super::sessions::{FILTERS, in_filter};
 use super::*;
 
 fn recorded() -> Option<World> {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../views/fixture/data.json");
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fixture/data.json");
     let Ok(json) = std::fs::read_to_string(path) else {
         eprintln!("skipped: no recorded snapshot at {path}");
         return None;
@@ -150,7 +150,7 @@ fn since_you_left_lists_the_busiest_projects_first() {
 #[test]
 fn the_same_recording_always_derives_the_same_order() {
     let Some(a) = recorded() else { return };
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../views/fixture/data.json");
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fixture/data.json");
     let order = |w: &World| {
         let needs: Vec<String> = w.needs().iter().map(|n| format!("{:?}", n.target)).collect();
         let digests: Vec<String> = w.digests(WINDOW_HOURS).iter().flat_map(|(_, l)| l.iter().map(|x| format!("{:?}", x.target))).collect();
