@@ -29,6 +29,15 @@ enum ProjectNowPreview {
         switch scenario {
         case "empty":
             return []
+        case "sleeping":
+            let until = ISO8601DateFormatter().string(from: Date().addingTimeInterval(20 * 60))
+            let headline = "Long command outputs no longer flicker or reload while a session is still running"
+            let asleep: [String: Any] = [
+                "alias": "notes-lead",
+                "display": ["kind": "idle", "label": "Sleeping until 18:29 EST · " + headline, "detail": ""],
+                "turnState": ["state": "waiting_work", "reason": headline, "source": "sleep", "until": until],
+            ]
+            return [row("sleeping", "Sort the field notes", minutes: 4, checkout: main, capabilities: capabilities, extra: asleep)]
         case "single":
             return [
                 row("idle", "Update the docs", minutes: 40, checkout: main, capabilities: capabilities),
@@ -55,6 +64,11 @@ enum ProjectNowPreview {
                 row("waiting", "Index titles", status: "busy", minutes: 4, checkout: search, capabilities: capabilities, extra: waiting),
             ]
         }
+    }
+
+    static var coordinators: [[String: Any]] {
+        guard scenario == "sleeping" else { return [] }
+        return [["host": ["id": "computer", "name": "computer", "state": "local"], "name": "notes-lead", "surface": "claude", "sessionId": "sleeping"]]
     }
 
     static var checkouts: [[String: Any]] {
