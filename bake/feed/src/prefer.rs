@@ -138,15 +138,22 @@ impl Told {
 }
 
 fn names_an_address(words: &str, name: &str) -> bool {
-    words.contains("://") || words.contains("url \"") || words.contains("::") || words.split_whitespace().any(|w| {
-        let w = w.trim_matches(|c: char| !c.is_ascii_alphanumeric());
-        let (host, port) = w.rsplit_once(':').unwrap_or((w, ""));
-        let numbered = (2..=5).contains(&port.len()) && port.bytes().all(|b| b.is_ascii_digit()) && host.contains(|c: char| c == '.' || c.is_ascii_alphabetic());
-        let parts: Vec<&str> = host.split('.').collect();
-        let digits = |p: &&str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit());
-        let bare = !host.contains(['@', '/']) && (parts.len() == 4 && parts.iter().all(|p| digits(&p)) || w != name && parts.len() > 2 && parts.last().is_some_and(|p| p.len() > 1 && p.bytes().all(|b| b.is_ascii_alphabetic())) && parts.iter().all(|p| !p.is_empty()));
-        numbered || bare
-    })
+    let word = |w: &str| w.trim_matches(|c: char| !c.is_ascii_alphanumeric()).to_string();
+    let all: Vec<String> = words.split_whitespace().map(word).collect();
+    let named = |i: usize| all[i] == name && all.get(i + 1).is_some_and(|next| next == "proxy");
+    words.contains("://") || words.contains("url \"") || words.contains("::") || all.iter().enumerate().any(|(i, w)| is_address(w) && (!named(i) || is_ip(w)))
+}
+
+fn is_ip(word: &str) -> bool {
+    word.split('.').count() == 4 && word.split('.').all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn is_address(word: &str) -> bool {
+    let (host, port) = word.rsplit_once(':').unwrap_or((word, ""));
+    let numbered = (2..=5).contains(&port.len()) && port.bytes().all(|b| b.is_ascii_digit()) && host.contains(|c: char| c == '.' || c.is_ascii_alphabetic());
+    let parts: Vec<&str> = host.split('.').collect();
+    let dotted = parts.len() > 2 && parts.iter().all(|p| !p.is_empty()) && parts.last().is_some_and(|p| p.len() > 1 && p.bytes().all(|b| b.is_ascii_alphabetic()));
+    numbered || !host.contains(['@', '/']) && (is_ip(host) || dotted)
 }
 
 impl ProxyAccount {
@@ -436,7 +443,7 @@ mod tests {
         let mut dotted = group("Accounts not readable from any host: no host has a management key for the team.work.proxy proxy.");
         dotted.proxy = Proxy { id: "x".into(), name: "team.work.proxy".into(), ..Default::default() };
         assert_eq!(dotted.told(), Some(Told { line: dotted.problem.clone(), detail: None }));
-        for (name, raw) in [("100", "the proxy answered 500: upstream 100.99.0.2"), ("team.work.proxy", "lookup team.work.proxy.example.net: no such host"), ("team.work.proxy", "dial team.work.proxy:8317: refused"), ("100.99.0.2", "upstream 100.99.0.2 is down")] {
+        for (name, raw) in [("100", "the proxy answered 500: upstream 100.99.0.2"), ("team.work.proxy", "lookup team.work.proxy.example.net: no such host"), ("team.work.proxy", "dial team.work.proxy:8317: refused"), ("team.work.proxy", "team.work.proxy proxy: the proxy answered 500: lookup team.work.proxy failed"), ("100.99.0.2", "upstream 100.99.0.2 is down")] {
             let mut g = group(raw);
             g.proxy.name = name.into();
             assert_eq!(g.told(), Some(Told { line: format!("Can't read the {name} proxy's accounts right now."), detail: Some(raw.into()) }));
