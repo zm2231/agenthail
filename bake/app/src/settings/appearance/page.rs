@@ -30,13 +30,14 @@ pub fn page(s: &Prefs, k: &Kit) -> El {
         out = out.child(parts::failure(s, &f, k));
     }
     let device = crate::look::device();
-    let scope_control = SegmentedControl::new(&["All devices", "This computer only"], Some(usize::from(s.appearance.here)))
+    let only = format!("This {} only", parts::own());
+    let scope_control = SegmentedControl::new(&["All devices", only.as_str()], Some(usize::from(s.appearance.here)))
         .label("Apply changes to")
         .fit()
         .on_pick(|s: &mut Prefs, i, _| s.appearance.here = i == 1 && !crate::look::device().is_empty())
         .build(k)
         .key("appearance-scope");
-    let scope_detail = (!device.is_empty()).then(|| format!("This computer is {device}."));
+    let scope_detail = (!device.is_empty()).then(|| format!("This {} is {device}.", parts::own()));
     let mut general = vec![
         parts::line("Apply changes to", scope_detail, scope_control, k),
         segmented(s, &view, Segments { key: "theme", label: "Appearance", choices: &[("System", "system"), ("Light", "light"), ("Dark", "dark")], fallback: "system" }, false, k),

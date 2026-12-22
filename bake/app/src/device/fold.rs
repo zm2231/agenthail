@@ -1,5 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
+use std::thread::LocalKey;
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, ClassBuilder, Sel};
@@ -13,19 +14,28 @@ const FLEXIBLE_SIZE: usize = 1 << 1 | 1 << 4;
 
 thread_local! {
     static WATCHING: Cell<bool> = const { Cell::new(false) };
-    static FOUND: RefCell<Vec<DisplayFeature>> = const { RefCell::new(Vec::new()) };
+    static WATCHING_SETTINGS: Cell<bool> = const { Cell::new(false) };
+    static FOUND: RefCell<Vec<(*const AnyObject, Vec<DisplayFeature>)>> = const { RefCell::new(Vec::new()) };
 }
 
 pub fn watch() {
-    if WATCHING.get() {
+    add(&WATCHING, page);
+}
+
+pub fn watch_settings() {
+    add(&WATCHING_SETTINGS, super::over::view);
+}
+
+fn add(watching: &'static LocalKey<Cell<bool>>, page: fn() -> Option<Retained<AnyObject>>) {
+    if watching.get() {
         return;
     }
     if AnyClass::get(c"UIViewReservedRegionKind").is_none() {
-        WATCHING.set(true);
+        watching.set(true);
         return;
     }
     let Some(page) = page() else { return };
-    WATCHING.set(true);
+    watching.set(true);
     unsafe {
         let bounds: NSRect = msg_send![&*page, bounds];
         let made: *mut AnyObject = msg_send![view_class(), alloc];
@@ -64,7 +74,15 @@ unsafe extern "C-unwind" fn layout(this: &AnyObject, _: Sel) {
         let _: () = msg_send![super(this, class!(UIView)), layoutSubviews];
         folds(this)
     };
-    if FOUND.replace(found.clone()) != found {
+    let at: *const AnyObject = this;
+    let changed = FOUND.with_borrow_mut(|all| match all.iter_mut().find(|(view, _)| *view == at) {
+        Some((_, kept)) => std::mem::replace(kept, found.clone()) != found,
+        None => {
+            all.push((at, found.clone()));
+            !found.is_empty()
+        }
+    });
+    if changed {
         let none: Option<&AnyObject> = None;
         let _: () = unsafe { msg_send![this, performSelector: sel!(tellFold), withObject: none, afterDelay: 0.0f64] };
     }
@@ -75,7 +93,8 @@ unsafe extern "C-unwind" fn tell(this: &AnyObject, _: Sel) {
         let page: *mut AnyObject = msg_send![this, superview];
         page.cast()
     };
-    let found = FOUND.with_borrow(Vec::clone);
+    let at: *const AnyObject = this;
+    let found = FOUND.with_borrow(|all| all.iter().find(|(view, _)| *view == at).map(|(_, found)| found.clone())).unwrap_or_default();
     unsafe { rune::ios::set_display_features(page, &found) };
 }
 

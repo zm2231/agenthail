@@ -903,7 +903,8 @@ pub fn page(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
                 let sheet = sheet_mut(s);
                 sheet.launch.worktree = !sheet.launch.worktree;
             })
-            .build(k);
+            .build(k)
+            .min_h(agenthail_ui::form::target(0.0));
         let mut worktree = col().w_full().gap(8.0).child(toggle);
         if sheet.launch.worktree {
             worktree = worktree.child(

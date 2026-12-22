@@ -64,7 +64,7 @@ fn picked(s: &Prefs, c: &Channel, off: bool, k: &Kit) -> Vec<El> {
     let mut rows = members(s, c, off, k);
     let add = small("Add", "channel-add", off || session_ref(&f.member.text).is_none(), add_member, k);
     let input = field(Field { key: "channel-member", section: Section::Channels, label: "Add a chat", hint: "Find a chat or @alias", who: Some(Who::Member), pick: |s| &mut s.handoffs.member, submit: add_member }, &f.member, off, k);
-    rows.push(line("Add a chat", None, row().gap(8.0).items_center().child(input).child(add), k));
+    rows.push(line("Add a chat", None, parts::spread(row().gap(8.0).items_center()).child(input).child(add), k));
     rows.extend(matches(s, Who::Member, off, k));
     let message = TextArea::new(&f.message)
         .label(format!("Message everyone in #{}", c.name))
@@ -116,7 +116,7 @@ pub fn section(s: &Prefs, h: &Handoffs, off: bool, layer: &mut Vec<El>, k: &Kit)
     }
     let create_button = small("Create", "channel-create", off || handoffs::channel_name(&f.channel_name.text).is_err(), create, k);
     let input = field(Field { key: "channel-name", section: Section::Channels, label: "New channel", hint: "launch-review", who: None, pick: |s| &mut s.handoffs.channel_name, submit: create }, &f.channel_name, off, k);
-    rows.push(line("New channel", None, row().gap(8.0).items_center().child(input).child(create_button), k));
+    rows.push(line("New channel", None, parts::spread(row().gap(8.0).items_center()).child(input).child(create_button), k));
     if !h.channels.is_empty() {
         let choices = h.channels.iter().map(|c| (format!("#{}", c.name), c.name.clone())).collect();
         rows.push(line("Channel", None, parts::select(s, parts::Picker { key: "settings-channel-pick", label: "Channel", disabled: busy(s) }, choices, &f.picked, layer, pick, k), k));

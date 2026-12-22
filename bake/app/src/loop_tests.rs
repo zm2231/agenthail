@@ -54,6 +54,8 @@ mod written_catchup;
 mod nav;
 #[path = "narrow_tests.rs"]
 mod narrow;
+#[path = "settings_touch_tests.rs"]
+mod settings_touch;
 #[path = "tab_move_tests.rs"]
 mod tab_move;
 #[path = "unreached_tests.rs"]

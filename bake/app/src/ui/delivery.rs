@@ -20,6 +20,7 @@ pub enum Asked {
     TakeBack(Box<Queued>),
     Answer { session: String, ask: String },
     ShowSurface(String),
+    ShowChat(String),
 }
 
 thread_local! {
@@ -141,7 +142,11 @@ fn take_asked(s: &mut App) -> bool {
                 let id = feed::composer::current(&s.rekeyed, session).to_string();
                 answer(s, &id, ask);
             }
-            Asked::ShowSurface(surface) => crate::over::sessions::show_surface(s, surface),
+            Asked::ShowSurface(surface) => {
+                crate::over::sessions::show_surface(s, surface);
+                crate::shell::narrow::picked(s);
+            }
+            Asked::ShowChat(id) => crate::select(s, id),
         }
     }
     !list.is_empty()

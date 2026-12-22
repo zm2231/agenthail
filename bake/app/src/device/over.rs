@@ -1,0 +1,104 @@
+use std::cell::RefCell;
+use std::time::Instant;
+
+use dispatch2::DispatchQueue;
+use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
+use objc2::{class, msg_send};
+use rune::AppSpec;
+
+use super::settle::Settle;
+use crate::settings::{self, Prefs, place::Place};
+
+const OVER_FULL_SCREEN: isize = 5;
+
+thread_local! {
+    static SHOWN: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
+    static SETTLE: RefCell<Settle> = const { RefCell::new(Settle::new()) };
+}
+
+struct Over;
+
+impl Place for Over {
+    fn show(&self) {
+        present();
+    }
+
+    fn hide(&self) {
+        DispatchQueue::main().exec_async(dismiss);
+    }
+}
+
+pub fn with_settings(then: fn()) {
+    DispatchQueue::main().exec_async(move || {
+        make();
+        then();
+    });
+}
+
+fn make() {
+    if SHOWN.with_borrow(Option::is_some) {
+        return;
+    }
+    let spec = AppSpec::<Prefs> {
+        poll: Some(|s, t, tx| {
+            super::fold::watch_settings();
+            let changed = settings::poll(s, t, tx);
+            SETTLE.with_borrow_mut(|w| {
+                let redraw = w.redraw(changed, Instant::now());
+                if let Some(at) = w.due() {
+                    s.wake.until(tx, at);
+                }
+                redraw
+            })
+        }),
+        view: |s, cx| {
+            if SETTLE.with_borrow_mut(|w| w.drawn(cx.a11y_active(), Instant::now())) {
+                agenthail_ui::wake::SETTINGS.ring();
+            }
+            settings::view(s, cx)
+        },
+        ..settings::app()
+    };
+    let app = rune::App::new(spec).srgb_blend(true).ambient_fps(crate::AMBIENT_FPS);
+    let handle = app.handle();
+    let controller = unsafe {
+        let Some(view): Option<Retained<AnyObject>> = Retained::from_raw(rune::ios::view_app(app).cast()) else { return };
+        let controller: Retained<AnyObject> = msg_send![class!(UIViewController), new];
+        let _: () = msg_send![&*controller, setView: &*view];
+        let _: () = msg_send![&*controller, setModalPresentationStyle: OVER_FULL_SCREEN];
+        controller
+    };
+    SHOWN.set(Some(controller));
+    settings::keep(handle, Over);
+}
+
+pub(super) fn view() -> Option<Retained<AnyObject>> {
+    let controller = SHOWN.with_borrow(Clone::clone)?;
+    unsafe { msg_send![&*controller, view] }
+}
+
+fn present() {
+    let (Some(controller), Some(page)) = (SHOWN.with_borrow(Clone::clone), super::fold::page()) else { return };
+    unsafe {
+        let _: bool = msg_send![&*page, endEditing: true];
+        let shown: Option<Retained<AnyObject>> = msg_send![&*controller, presentingViewController];
+        let window: Option<Retained<AnyObject>> = msg_send![&*page, window];
+        let Some(window) = window.filter(|_| shown.is_none()) else { return };
+        let root: Option<Retained<AnyObject>> = msg_send![&*window, rootViewController];
+        let Some(root) = root else { return };
+        let none: Option<&AnyObject> = None;
+        let _: () = msg_send![&*root, presentViewController: &*controller, animated: true, completion: none];
+    }
+}
+
+fn dismiss() {
+    let Some(controller) = SHOWN.with_borrow(Clone::clone) else { return };
+    unsafe {
+        let shown: Option<Retained<AnyObject>> = msg_send![&*controller, presentingViewController];
+        let none: Option<&AnyObject> = None;
+        if let Some(under) = shown {
+            let _: () = msg_send![&*under, dismissViewControllerAnimated: true, completion: none];
+        }
+    }
+}

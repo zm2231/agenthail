@@ -12,9 +12,9 @@ use crate::App;
 const FAR: f32 = 80.0;
 const FAST: f32 = 500.0;
 const TURNED_BACK: f32 = -100.0;
-const UNDER_LAG: f32 = 0.3;
+pub const UNDER_LAG: f32 = 0.3;
 const UNDER_SHADE: f32 = 0.2;
-const LANDS_IN: Duration = Duration::from_millis(320);
+pub const LANDS_IN: Duration = Duration::from_millis(320);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum What {
@@ -49,7 +49,7 @@ pub struct State {
     peeking: Cell<bool>,
 }
 
-fn spring() -> Anim {
+pub fn spring() -> Anim {
     Spring::new(0.3, 0.0).into()
 }
 
@@ -193,6 +193,10 @@ fn target(s: &App, form: Form) -> Option<What> {
     }
 }
 
+pub fn commits(d: &Drag, by: f32, speed: f32) -> bool {
+    !d.cancelled() && (speed > FAST || by > FAR && speed > TURNED_BACK)
+}
+
 fn dragged(s: &mut App, d: &Drag, by: f32, speed: f32, still: bool, tx: &mut Tx, start: impl FnOnce(&App) -> Option<(What, f32)>) {
     match d.phase {
         Phase::Down => match s.ov.swipe.slide.as_ref().map(|sl| sl.lands) {
@@ -212,7 +216,7 @@ fn dragged(s: &mut App, d: &Drag, by: f32, speed: f32, still: bool, tx: &mut Tx,
         }
         Phase::Up => {
             let Some(sl) = s.ov.swipe.slide.as_mut() else { return tx.live_only() };
-            let commit = !d.cancelled() && (speed > FAST || by > FAR && speed > TURNED_BACK);
+            let commit = commits(d, by, speed);
             if still {
                 return finish(s, commit);
             }

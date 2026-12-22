@@ -377,7 +377,7 @@ fn empty(live: Overview, persist: bool) -> App {
         ov: Over::new(live, persist),
         menus: ui::session_menu::Menus::new(),
         limits: ui::limit::Limits::new(),
-        accounts: ui::accounts::Accounts::new(),
+        accounts: ui::accounts::Accounts::new(agenthail_ui::wake::channel()),
         prs: ui::pr_link::Prs::new(),
         turn: ui::turn_options::Turns::default(),
         redeliver: HashMap::new(),

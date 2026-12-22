@@ -14,7 +14,7 @@ const DRAWER_MOST: f32 = 340.0;
 const SIDEBAR_LEAST: f32 = 240.0;
 const SHEET_TOP: f32 = 24.0;
 const SHEET_RADIUS: f32 = 16.0;
-const EDGE_SWIPE: f32 = 24.0;
+pub const EDGE_SWIPE: f32 = 24.0;
 const SHADE: f32 = 0.45;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -70,7 +70,7 @@ pub fn back(s: &mut App) {
     }
 }
 
-fn bar_button(key: &str, glyph: &'static Icon, name: &str, k: &Kit) -> El {
+pub fn bar_button(key: &str, glyph: &'static Icon, name: &str, k: &Kit) -> El {
     row().key(key.to_string()).h(TARGET).min_w(TARGET).shrink_by(0.0).center().radius(theme::radius::CONTROL).hover(theme::hover()).role("button").label(name.to_string()).child(icon(glyph, k.text_size(18.0)).color(theme::ink2()))
 }
 
@@ -103,8 +103,10 @@ fn shade(key: &str, still: bool, close: fn(&mut App)) -> El {
     if still { e.transition(Transition::none()) } else { e }
 }
 
-fn foot(s: &App, k: &Kit) -> Option<El> {
-    crate::pairing::view::entry(s).map(|e| crate::pairing::view::entry_el(&e, k).w_full()).or_else(|| super::status::offline(s, k).map(|line| row().w_full().h(TARGET).px(space::S16).items_center().child(line)))
+fn foot(s: &App, k: &Kit) -> El {
+    let computers = crate::pairing::view::entry(s).map(|e| crate::pairing::view::entry_el(&e, k)).or_else(|| super::status::offline(s, k).map(|line| row().h(TARGET).px(space::S16).items_center().child(line)));
+    let settings = bar_button("open-settings", &rune_theme_opencode::icons::SETTINGS_GEAR, "Settings", k).on_press(|_: &mut App| crate::settings::open());
+    row().key("sidebar-foot").w_full().items_center().child(row().w(1.0).grow(1.0).min_w(0.0).children(computers.map(|c| c.shrink().min_w(0.0)))).child(settings)
 }
 
 fn drawer_width(shape: Shape) -> f32 {
@@ -139,7 +141,7 @@ fn drawer(s: &App, sidebar: El, shape: Shape, still: bool, k: &Kit) -> Vec<El> {
         .pl(left + space::S8)
         .pr(end + space::S8)
         .child(col().w_full().grow(1.0).min_h(0.0).child(sidebar))
-        .children(foot(s, k));
+        .child(foot(s, k));
     let body = if whole { body } else { body.claims_drag_axis(true).on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| swipe::sidebar_away(s, d, w, still, tx)) };
     let shade = (!whole).then(|| shade("sidebar-shade", still, |s| s.ov.drawer.open = false));
     match pulled {
@@ -239,7 +241,7 @@ pub fn wide(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, mut page: Page, main
     let shape = form::shape();
     let [top, right, bottom, left] = shape.safe;
     let panel = page.detail.is_some() && s.ov.inspector.is_open();
-    let (docked, over) = if panel { (None, sidebar) } else { (sidebar.map(|e| col().w_full().h_full().child(col().w_full().grow(1.0).min_h(0.0).child(e)).children(foot(s, &k))), None) };
+    let (docked, over) = if panel { (None, sidebar) } else { (sidebar.map(|e| col().w_full().h_full().child(col().w_full().grow(1.0).min_h(0.0).child(e)).child(foot(s, &k))), None) };
     if over.is_some() {
         page.title = Some(row().items_center().shrink().min_w(0.0).child(sidebar_button(&k)).children(page.title.take()));
     }
@@ -276,17 +278,21 @@ fn half_bar(s: &App, page: &mut Page, sidebar_hidden: bool, k: &Kit) -> El {
 
 fn one_half(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, fold: Fold, main_kit: &Kit) -> El {
     let shape = form::shape();
+    let (x, half) = half(shape, fold);
+    let (wide, tall) = half.size;
+    let page = frame_in(cx, s, sidebar, page, half, main_kit);
+    el().key("half-open").w_full().h_full().fill(theme::ground()).child(col().key("one-half").pin(Some(x), Some(0.0), None, None).w(wide).h(tall).clip_soft(0.0).child(page))
+}
+
+pub fn half(shape: Shape, fold: Fold) -> (f32, Shape) {
     let ([top, right, bottom, left], (w, h)) = (shape.safe, shape.size);
-    let (x, half) = if fold.across {
+    if fold.across {
         (0.0, Shape { size: (w, fold.from.min(h - shape.keyboard)), safe: [top, right, 0.0, left], keyboard: 0.0, ..shape })
     } else if w - fold.to >= fold.from {
         (fold.to, Shape { size: (w - fold.to, h), safe: [top, right, bottom, 0.0], ..shape })
     } else {
         (0.0, Shape { size: (fold.from, h), safe: [top, 0.0, bottom, left], ..shape })
-    };
-    let (wide, tall) = half.size;
-    let page = frame_in(cx, s, sidebar, page, half, main_kit);
-    el().key("half-open").w_full().h_full().fill(theme::ground()).child(col().key("one-half").pin(Some(x), Some(0.0), None, None).w(wide).h(tall).clip_soft(0.0).child(page))
+    }
 }
 
 pub fn half_open(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, mut page: Page, fold: Fold, main_kit: &Kit) -> El {
@@ -309,7 +315,7 @@ pub fn half_open(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, mut page: Page,
         .child(col().w_full().grow(1.0).min_h(0.0).child(page.body));
     let side = match page.detail.filter(|_| panel) {
         Some(d) => col().key("panel").child(row().w_full().h(TARGET + space::S8).px(space::S8).items_center().child(d.head.w_full())).child(col().w_full().grow(1.0).min_h(0.0).child(d.body.w_full().h_full())),
-        None => col().key("half-sidebar").px(space::S8).children(sidebar.map(|sidebar| col().w_full().grow(1.0).min_h(0.0).child(sidebar))).children(foot(s, &k)),
+        None => col().key("half-sidebar").px(space::S8).children(sidebar.map(|sidebar| col().w_full().grow(1.0).min_h(0.0).child(sidebar))).child(foot(s, &k)),
     };
     let side = side.min_w(0.0).min_h(0.0).clip_soft(0.0).fill(theme::ground());
     let root = if fold.across { col() } else { row() }.key("half-open").w_full().h_full().fill(theme::ground());

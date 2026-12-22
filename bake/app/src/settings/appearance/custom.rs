@@ -55,7 +55,7 @@ pub(super) fn accent_editor(s: &Prefs, k: &Kit) -> Option<El> {
         .build(k)
         .key("appearance-accent-use");
     let cancel = parts::button("Cancel").control_size(ControlSize::Small).on_press(|s: &mut Prefs| s.appearance.accent_edit = None).build(k).key("appearance-accent-cancel");
-    Some(row().w_full().px(16.0).py(12.0).gap(16.0).key("appearance-accent-editor").child(picker).child(col().gap(8.0).child(apply).child(cancel)))
+    Some(parts::spread(row().w_full().px(16.0).py(12.0).gap(16.0)).key("appearance-accent-editor").child(picker).child(col().gap(8.0).child(apply).child(cancel)))
 }
 
 fn mesh_colors(value: &str) -> Option<Vec<Hsv>> {
@@ -84,6 +84,7 @@ pub(super) fn mesh_value(colors: &[Hsv]) -> String {
 
 pub(super) fn mesh_editor(s: &Prefs, k: &Kit) -> Option<El> {
     let m = s.appearance.mesh_edit.as_ref()?;
+    let cell = agenthail_ui::form::target(36.0);
     let mut grid = col().gap(8.0);
     for r in 0..MESH {
         let mut line = row().gap(8.0);
@@ -91,7 +92,7 @@ pub(super) fn mesh_editor(s: &Prefs, k: &Kit) -> Option<El> {
             let i = r * MESH + c;
             let ring = if i == m.cell { k.c.border_focus } else { theme::line() };
             line = line.child(
-                el().size(36.0, 36.0)
+                el().size(cell, cell)
                     .radius(10.0)
                     .padding(2.0)
                     .border(if i == m.cell { 2.5 } else { 1.0 }, ring)
@@ -146,8 +147,8 @@ pub(super) fn mesh_editor(s: &Prefs, k: &Kit) -> Option<El> {
             .py(12.0)
             .gap(12.0)
             .key("appearance-mesh-editor")
-            .child(text("Pick each corner and edge of a 3 by 3 gradient.").font(k.text(META)).color(theme::ink2()))
-            .child(row().gap(16.0).child(left).child(picker))
+            .child(text("Pick each corner and edge of a 3 by 3 gradient.").font(k.text(META)).color(theme::ink2()).wrap())
+            .child(parts::spread(row().w_full().gap(16.0)).child(left).child(picker))
             .child(row().w_full().justify_end().child(actions)),
     )
 }

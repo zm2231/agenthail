@@ -305,7 +305,8 @@ fn small(label: &str, key: &str, disabled: bool, press: impl Fn(&mut Prefs) + 's
 fn notices(s: &Prefs, k: &Kit) -> Vec<El> {
     let mut out = Vec::new();
     if let Some(reason) = &s.agents.read_only {
-        out.push(text(reason.clone()).font(k.text(META)).color(theme::ink2()).wrap().px(4.0).key("agent-roles-read-only"));
+        let reason = if agenthail_ui::form::touch() { format!("Change roles on {}. They're shown here as they are.", crate::pairing::here()) } else { reason.clone() };
+        out.push(text(reason).font(k.text(META)).color(theme::ink2()).wrap().px(4.0).key("agent-roles-read-only"));
     }
     if let Some(Err(f)) = &s.agents.read {
         let f = Failure { message: format!("Couldn't read the agent roles. {}", f.message), ..f.clone() };
@@ -314,8 +315,14 @@ fn notices(s: &Prefs, k: &Kit) -> Vec<El> {
     out
 }
 
+fn stacked() -> bool {
+    use agenthail_ui::form;
+    form::touch() && (form::one_page() || form::now() != form::Form::Wide)
+}
+
 fn role_list(s: &Prefs, r: &Roles, k: &Kit) -> El {
-    let mut list = col().w(170.0).radius(10.0).fill(theme::raised()).border(1.0, theme::line()).py(4.0);
+    let list = if stacked() { col().w_full() } else { col().w(170.0) };
+    let mut list = list.radius(10.0).fill(theme::raised()).border(1.0, theme::line()).py(4.0);
     for role in &r.roles {
         let chosen = s.agents.selected.as_deref() == Some(role.name.as_str());
         let name = role.name.clone();
@@ -344,8 +351,8 @@ fn decision_row(s: &Prefs, d: &Draft, role: &RoleView, a: &ActionView, locked: b
     let name = a.name.clone();
     let control = picker(s, Picker { key: format!("agent-decision-{}", a.name), label: &a.title(), width: k.text_size(150.0), disabled: locked }, choices, Some(&current), layer, move |s, i| edit(s, |d| d.set_decision(&name, i.checked_sub(1).map(|i| Decision::ALL[i]))), k);
     let dot = el().w(6.0).h(6.0).radius(3.0).fill(if chosen.is_some() { theme::accent() } else { theme::line() });
-    let words = col().grow(1.0).min_w(0.0).child(text(a.title()).font(k.text(BODY)).color(theme::ink()).wrap());
-    row().w_full().gap(12.0).items_center().px(16.0).py(8.0).child(dot).child(words).child(control)
+    let words = parts::lead(col()).child(text(a.title()).font(k.text(BODY)).color(theme::ink()).wrap());
+    parts::spread(row().w_full().gap(12.0).items_center().px(16.0).py(8.0)).child(dot).child(words).child(control)
 }
 
 struct Limit {
@@ -377,7 +384,7 @@ fn detail(s: &Prefs, r: &Roles, role: &RoleView, d: &Draft, layer: &mut Vec<El>,
         .build(k)
         .key("settings-agent-role-description");
     let reaches: Vec<String> = agents::REACHES.iter().map(|(_, t)| t.to_string()).collect();
-    let reach = picker(s, Picker { key: "agent-role-reach".into(), label: "Reach", width: 200.0, disabled: locked }, reaches, Some(agents::reach_title(&d.definition.reach)), layer,|s, i| edit(s, |d| d.definition.reach = agents::REACHES[i].0.into()), k);
+    let reach = picker(s, Picker { key: "agent-role-reach".into(), label: "Reach", width: parts::field(200.0), disabled: locked }, reaches, Some(agents::reach_title(&d.definition.reach)), layer,|s, i| edit(s, |d| d.definition.reach = agents::REACHES[i].0.into()), k);
     let mut out = col().w_full().gap(16.0);
     out = out.child(section(&role.name, vec![row().w_full().px(16.0).py(12.0).child(description.grow(1.0)), line("Reach", None, reach, k)], None, k));
     let actions = r.actions.iter().map(|a| decision_row(s, d, role, a, locked, layer, k)).collect();
@@ -398,8 +405,8 @@ fn detail(s: &Prefs, r: &Roles, role: &RoleView, d: &Draft, layer: &mut Vec<El>,
         for tool in &r.tools {
             let sees = d.sees(tool);
             let (name, every) = (tool.clone(), r.tools.clone());
-            let switch = Switch::new(sees).label(tool.clone()).hide_label().disabled(locked).on_toggle(move |s: &mut Prefs| edit(s, |d| d.set_tool(&name, !sees, &every))).build(k).key(format!("settings-agent-tool-{tool}"));
-            tools.push(row().w_full().gap(16.0).items_center().px(16.0).py(8.0).child(text(tool.clone()).font(k.text(META)).color(theme::ink()).grow(1.0)).child(switch));
+            let switch = parts::easy_to_tap(Switch::new(sees).label(tool.clone()).hide_label().disabled(locked).on_toggle(move |s: &mut Prefs| edit(s, |d| d.set_tool(&name, !sees, &every))).build(k).key(format!("settings-agent-tool-{tool}")));
+            tools.push(row().w_full().gap(16.0).items_center().px(16.0).py(if agenthail_ui::form::touch() { 0.0 } else { 8.0 }).child(text(tool.clone()).font(k.text(META)).color(theme::ink()).grow(1.0)).child(switch));
         }
     }
     out = out.child(section("Agenthail tools", tools, None, k));
@@ -546,7 +553,7 @@ fn orphans(s: &Prefs, k: &Kit) -> Option<El> {
             }, k);
             let discard = small("Discard", &format!("agent-orphan-discard-{}", d.name), false, move |s| s.agents.orphans.retain(|x| x.name != drop), k);
             let words = text(format!("{} was removed elsewhere while it had changes you hadn't saved.", d.name)).font(k.text(META)).color(theme::ink()).wrap();
-            row().w_full().gap(8.0).items_center().px(16.0).py(12.0).child(col().grow(1.0).min_w(0.0).child(words)).child(discard).child(recreate)
+            parts::spread(row().w_full().gap(8.0).items_center().px(16.0).py(12.0)).child(parts::lead(col()).child(words)).child(discard).child(recreate)
         })
         .collect();
     let mut out = col().w_full().gap(8.0).child(section("Unsaved changes", rows, None, k));
@@ -566,7 +573,7 @@ fn roles_page(s: &Prefs, r: &Roles, layer: &mut Vec<El>, k: &Kit) -> El {
         }
         _ => col().w_full().py(24.0).items_center().child(text("Choose a role.").font(k.text(BODY)).color(theme::ink2())),
     };
-    let split = row().w_full().gap(16.0).items_start().child(role_list(s, r, k)).child(col().grow(1.0).min_w(0.0).child(right));
+    let split = if stacked() { col().w_full().gap(16.0).child(role_list(s, r, k)).child(right.w_full()) } else { row().w_full().gap(16.0).items_start().child(role_list(s, r, k)).child(col().grow(1.0).min_w(0.0).child(right)) };
     col().w_full().gap(16.0).children(orphans(s, k)).child(split)
 }
 
@@ -575,13 +582,14 @@ fn session_name(s: &Prefs, id: &str) -> Option<String> {
 }
 
 fn assignment_row(s: &Prefs, a: &Assignment, locked: bool, k: &Kit) -> El {
-    let mut words = col().gap(2.0).grow(1.0).min_w(0.0).child(text(agents::assignment_line(a, |id| session_name(s, id))).font(k.text(BODY)).color(theme::ink())).child(text(agents::assignment_kind(a)).font(k.text(META)).color(theme::ink2()));
+    let named = text(agents::assignment_line(a, |id| session_name(s, id))).font(k.text(BODY)).color(theme::ink());
+    let mut words = parts::lead(col().gap(2.0)).child(if agenthail_ui::form::touch() { named.wrap() } else { named }).child(text(agents::assignment_kind(a)).font(k.text(META)).color(theme::ink2()));
     if let Some(stale) = a.stale.as_deref().filter(|x| !x.is_empty()) {
         words = words.child(text(format!("Applies to no chat: {stale}")).font(k.text(META)).color(theme::fail()).wrap());
     }
     let gone = a.clone();
     let unassign = small("Unassign", &format!("agent-unassign-{}", a.target), locked, move |s| send(s, Request::Unassign(gone.clone()), After::Unassigned), k);
-    row().w_full().gap(12.0).items_center().px(16.0).py(12.0).child(words).child(text(a.role.clone()).font(k.text(BODY)).color(theme::ink2())).child(unassign).key(format!("agent-assignment-{}", a.target))
+    parts::spread(row().w_full().gap(12.0).items_center().px(16.0).py(12.0)).child(words).child(text(a.role.clone()).font(k.text(BODY)).color(theme::ink2())).child(unassign).key(format!("agent-assignment-{}", a.target))
 }
 
 fn target(s: &Prefs) -> String {
@@ -614,18 +622,18 @@ fn assignments_page(s: &Prefs, r: &Roles, layer: &mut Vec<El>, k: &Kit) -> El {
     if kind(s) == Kind::Session {
         let labels: Vec<String> = s.agents.sessions.iter().map(|(_, l)| l.clone()).collect();
         let current = session_name(s, &s.agents.session);
-        rows.push(line("Chat", None, picker(s, Picker { key: "agent-assign-session".into(), label: "Chat", width: 220.0, disabled: locked }, labels, current.as_deref(), layer,|s, i| {
+        rows.push(line("Chat", None, picker(s, Picker { key: "agent-assign-session".into(), label: "Chat", width: parts::field(220.0), disabled: locked }, labels, current.as_deref(), layer,|s, i| {
             if let Some((id, _)) = s.agents.sessions.get(i) {
                 s.agents.session = id.clone();
             }
         }, k), k));
     }
     let (label, hint) = kind(s).field();
-    let typed = TextInput::new(&s.agents.typed).label(label).placeholder(hint).width(Some(220.0)).disabled(locked).on_edit(|s: &mut Prefs| &mut s.agents.typed).build(k).key("settings-agent-assign-target");
+    let typed = TextInput::new(&s.agents.typed).label(label).placeholder(hint).width(Some(parts::field(220.0))).disabled(locked).on_edit(|s: &mut Prefs| &mut s.agents.typed).build(k).key("settings-agent-assign-target");
     rows.push(line(label, None, typed, k));
     let names: Vec<String> = r.roles.iter().map(|x| x.name.clone()).collect();
     let current = (!s.agents.role.is_empty()).then_some(s.agents.role.as_str());
-    rows.push(line("Role", None, picker(s, Picker { key: "agent-assign-role".into(), label: "Role", width: 220.0, disabled: locked }, names.clone(), current, layer, move |s, i| s.agents.role = names[i].clone(), k), k));
+    rows.push(line("Role", None, picker(s, Picker { key: "agent-assign-role".into(), label: "Role", width: parts::field(220.0), disabled: locked }, names.clone(), current, layer, move |s, i| s.agents.role = names[i].clone(), k), k));
     let status = match &s.agents.save_error {
         Some(f) => parts::failure(s, f, k),
         None => text(""),
@@ -648,12 +656,12 @@ fn this_mac(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {
         .map(|a| {
             let current = feed::prefs::AGENT_MODES.iter().find(|(id, _)| *id == a.mode).map(|(_, t)| *t);
             let id = a.id.clone();
-            let control = picker(s, Picker { key: format!("agent-mode-{}", a.id), label: &a.label, width: 220.0, disabled: super::busy(s) }, labels.clone(), current, layer, move |s, i| {
+            let control = picker(s, Picker { key: format!("agent-mode-{}", a.id), label: &a.label, width: parts::field(220.0), disabled: super::busy(s) }, labels.clone(), current, layer, move |s, i| {
                 let (id, mode) = (id.clone(), feed::prefs::AGENT_MODES[i].0);
                 super::write(s, format!("agent-mode-{id}"), Section::Agents, &[Read::Settings], move |c| c.set_agent_mode(&id, mode));
             }, k);
-            let state = text(a.state_line()).font(k.text(META)).color(if a.missing() { theme::fail() } else { theme::ink2() }).wrap();
-            row().w_full().gap(16.0).items_center().px(16.0).py(12.0).child(col().gap(2.0).grow(1.0).min_w(0.0).child(text(a.label.clone()).font(k.text(BODY)).color(theme::ink())).child(state)).child(control)
+            let state = text(parts::here(&a.state_line())).font(k.text(META)).color(if a.missing() { theme::fail() } else { theme::ink2() }).wrap();
+            parts::beside(parts::lead(col().gap(2.0)).child(text(a.label.clone()).font(k.text(BODY)).color(theme::ink())).child(state), control)
         })
         .collect();
     out = out.child(section("Agents", rows, None, k));
@@ -664,7 +672,8 @@ fn this_mac(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {
 }
 
 pub fn page(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {
-    let pages = SegmentedControl::new(&["On this Mac", "Roles", "Assignments"], Some(s.agents.page)).label("Agents").fit().on_pick(|s: &mut Prefs, i, _| {
+    let first = if agenthail_ui::form::touch() { "Installed" } else { "On this Mac" };
+    let pages = SegmentedControl::new(&[first, "Roles", "Assignments"], Some(s.agents.page)).label("Agents").fit().on_pick(|s: &mut Prefs, i, _| {
         let first = s.agents.page == 0;
         s.agents.page = i;
         s.agents.open = None;

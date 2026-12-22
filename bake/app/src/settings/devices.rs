@@ -303,6 +303,13 @@ pub fn take(s: &mut Prefs, got: Got) {
     }
 }
 
+pub fn put_away(s: &mut Prefs) {
+    hide_link(s);
+    if s.dev.pairing.is_some() || s.dev.starting {
+        cancel(s);
+    }
+}
+
 pub fn poll(s: &mut Prefs, tx: &mut Tx) -> bool {
     let now = Instant::now();
     let mut changed = false;
@@ -349,12 +356,17 @@ fn note(s: &Prefs, f: &Failure, k: &Kit) -> El {
     row().w_full().px(12.0).py(12.0).child(parts::failure(s, f, k).grow(1.0))
 }
 
+const THROUGH_IT: &str = "This phone reaches this computer through phone access, so turn it off on the computer.";
+
 fn phone(s: &Prefs, r: &RemoteAccess, k: &Kit) -> El {
     let on = r.enabled;
-    let switch = parts::switch("phone-access", "Phone access", on, busy(s), move |s| set_phone(s, !on), k);
+    let through = on && agenthail_ui::form::touch();
+    let switch = parts::switch("phone-access", "Phone access", on, busy(s) || through, move |s| set_phone(s, !on), k);
     let saving = saving(s, "phone-access");
     let detail = if saving {
         if on { "Turning phone access off…".to_string() } else { "Turning phone access on…".to_string() }
+    } else if through {
+        THROUGH_IT.to_string()
     } else {
         r.detail()
     };
@@ -382,14 +394,11 @@ fn browser(s: &Prefs, r: &RemoteAccess, k: &Kit) -> El {
         .on_press(move |s: &mut Prefs| if showing { hide_link(s) } else { link(s, Use::Show) })
         .build(k)
         .key("settings-browser-qr");
-    let words = col()
-        .gap(8.0)
-        .grow(1.0)
-        .min_w(0.0)
+    let words = parts::lead(col().gap(8.0))
         .child(text(title).font(k.text(BODY)).color(theme::ink()).wrap())
         .child(text(BROWSER_LINK).font(k.text(META)).color(theme::ink2()).wrap())
-        .child(row().gap(8.0).items_center().pt(2.0).child(copy).child(show));
-    let body = row().w_full().gap(12.0).items_start().px(16.0).py(12.0).children(shown.map(qr)).child(words);
+        .child(parts::spread(row().gap(8.0).items_center().pt(2.0)).child(copy).child(show));
+    let body = parts::spread(row().w_full().gap(12.0).items_start().px(16.0).py(12.0)).children(shown.map(qr)).child(words);
     section("Open in a browser", vec![body], None, k)
 }
 
@@ -397,16 +406,13 @@ fn pair(s: &Prefs, enabled: bool, k: &Kit) -> El {
     let mut rows = Vec::new();
     if let Some((p, pixels)) = &s.dev.pairing {
         let cancel = parts::button("Cancel").control_size(ControlSize::Small).on_press(cancel).build(k).key("settings-pair-cancel");
-        let words = col()
-            .gap(8.0)
-            .grow(1.0)
-            .min_w(0.0)
+        let words = parts::lead(col().gap(8.0))
             .child(text("Waiting for the iPhone").font(k.text(BODY)).color(theme::ink()))
             .child(text(format!("Scan with the iPhone's camera, or with Scan pairing code in Agenthail. {}", p.deadline(OffsetDateTime::now_utc()))).font(k.text(META)).color(theme::ink2()).wrap())
             .child(text(p.endpoint.clone()).font(k.text(META)).color(theme::ink2()).wrap())
             .children(s.dev.unchecked.clone().map(|u| text(u).font(k.text(META)).color(theme::fail()).wrap()))
             .child(row().pt(2.0).child(cancel));
-        rows.push(row().w_full().gap(12.0).items_start().px(16.0).py(12.0).children(pixels.as_ref().map(qr)).child(words));
+        rows.push(parts::spread(row().w_full().gap(12.0).items_start().px(16.0).py(12.0)).children(pixels.as_ref().map(qr)).child(words));
     } else {
         let label = if s.dev.starting { "Starting…" } else { "Show pairing code" };
         let button = parts::button(label).control_size(ControlSize::Small).disabled(!enabled || s.dev.starting || s.dev.abandoned || busy(s) || s.client.is_none()).on_press(start).build(k).key("settings-pair");
@@ -465,8 +471,8 @@ fn confirm(s: &Prefs, layer: &mut Vec<El>, k: &Kit) {
                 .build(k)
                 .key("revoke-confirm"),
         );
-    Dialog::new("revoke-device", format!("Disconnect {} from this computer?", d.name))
-        .description("It stops reaching this computer until you pair it again.")
+    Dialog::new("revoke-device", format!("Disconnect {} from {}?", d.name, parts::here("this computer")))
+        .description(parts::here("It stops reaching this computer until you pair it again."))
         .open(true)
         .width(420.0)
         .on_close(close)
@@ -497,7 +503,7 @@ fn hosts(s: &Prefs, k: &Kit) -> Option<El> {
     }
     let mut rows = Vec::new();
     if let Some(h) = &daemon.host {
-        rows.push(parts::fact("This computer", h.name.clone(), k));
+        rows.push(parts::fact(if agenthail_ui::form::touch() { "Connected computer" } else { "This computer" }, h.name.clone(), k));
     }
     let paired = daemon.hosts.as_deref().unwrap_or_default();
     if paired.is_empty() {

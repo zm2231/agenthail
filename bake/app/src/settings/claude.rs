@@ -106,7 +106,7 @@ fn save(s: &mut Prefs) {
 }
 
 fn input(s: &Prefs, edit: &rune::TextEdit, label: &str, hint: &str, pick: for<'a> fn(&'a mut Prefs) -> &'a mut rune::TextEdit, k: &Kit) -> El {
-    TextInput::new(edit).label(label.to_string()).placeholder(hint.to_string()).width(Some(220.0)).disabled(busy(s)).on_edit(pick).on_change(|s: &mut Prefs, _| s.saved_notice = false).build(k)
+    TextInput::new(edit).label(label.to_string()).placeholder(hint.to_string()).width(Some(parts::field(220.0))).disabled(busy(s)).on_edit(pick).on_change(|s: &mut Prefs, _| s.saved_notice = false).build(k)
 }
 
 fn change(s: &Prefs, c: &Compaction, layer: &mut Vec<El>, k: &Kit) -> El {

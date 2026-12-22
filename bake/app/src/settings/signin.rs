@@ -72,9 +72,9 @@ fn consumer_row(s: &Prefs, data: &Signin, i: usize, c: &Consumer, layer: &mut Ve
         Some(key) => parts::select(s, parts::Picker { key, label: &c.label, disabled: busy(s) || s.client.is_none() }, data.choices(), &c.choice(), layer, move |s, choice| bind(s, id.clone(), choice), k),
         None => text(c.choice()).font(k.text(META)).color(theme::ink2()),
     };
-    let mut words = col().gap(4.0).grow(1.0).min_w(0.0).child(text(c.label.clone()).font(k.text(BODY)).color(theme::ink())).child(text(c.resolved()).font(k.text(META)).color(theme::ink()).wrap());
+    let mut words = parts::lead(col().gap(4.0)).child(text(c.label.clone()).font(k.text(BODY)).color(theme::ink())).child(text(c.resolved()).font(k.text(META)).color(theme::ink()).wrap());
     if let Some(p) = c.problem.clone().filter(|p| !p.is_empty()) {
-        words = words.child(text(p).font(k.text(META)).color(theme::fail()).wrap());
+        words = words.child(text(parts::here(&p)).font(k.text(META)).color(theme::fail()).wrap());
     }
     if let Some(u) = c.unavailable.clone().filter(|u| !u.is_empty()) {
         words = words.child(text(u).font(k.text(META)).color(theme::ink2()).wrap());
@@ -82,7 +82,7 @@ fn consumer_row(s: &Prefs, data: &Signin, i: usize, c: &Consumer, layer: &mut Ve
     if !c.purpose.is_empty() {
         words = words.child(text(c.purpose.clone()).font(k.text(META)).color(theme::ink2()).wrap());
     }
-    row().w_full().gap(16.0).items_start().px(16.0).py(12.0).child(words).child(picker)
+    parts::spread(row().w_full().gap(16.0).items_start().px(16.0).py(12.0)).child(words).child(picker)
 }
 
 fn pinned(s: &Prefs, data: &Signin, k: &Kit) -> El {

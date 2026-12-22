@@ -1,0 +1,61 @@
+use std::sync::Arc;
+
+use feed::catalog::{Client, Session};
+use rune::El;
+use rune_kit::Kit;
+
+use super::{Prefs, parts};
+use crate::ui::accounts::{self, Accounts, Reads};
+use crate::ui::delivery::{self, Asked};
+
+pub const TAB: usize = super::TABS.len();
+
+impl Reads for Prefs {
+    fn accounts(&self) -> &Accounts {
+        &self.accounts
+    }
+
+    fn accounts_mut(&mut self) -> &mut Accounts {
+        &mut self.accounts
+    }
+
+    fn client(&self) -> Option<&Client> {
+        self.client.as_ref()
+    }
+
+    fn now(&self) -> time::OffsetDateTime {
+        self.minute
+    }
+
+    fn chats(&self) -> Arc<Vec<Session>> {
+        super::overview::chats()
+    }
+
+    fn recorded(&self, _: &str) -> Option<String> {
+        None
+    }
+
+    fn may_plan(&mut self) -> bool {
+        true
+    }
+
+    fn show(&mut self, chat: &str) {
+        delivery::ask(Asked::ShowChat(chat.to_string()));
+        super::touch::away(self);
+    }
+}
+
+pub fn opened(s: &mut Prefs) {
+    if s.tab == TAB {
+        accounts::start(s);
+    } else if s.accounts.open {
+        accounts::close(s);
+    }
+}
+
+pub fn page(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {
+    if let Some(p) = &s.accounts.planning {
+        accounts::sheet::<Prefs>(p, layer, k);
+    }
+    parts::page().child(accounts::page(s, k))
+}

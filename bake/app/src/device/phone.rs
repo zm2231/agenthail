@@ -16,6 +16,7 @@ use agenthail_ui::wake;
 use super::keychain::Keychain;
 use super::settle::Settle;
 pub use super::camera::camera;
+pub use super::over::with_settings;
 use crate::{AMBIENT_FPS, App, init, link, on_focus, on_key, on_quit, poll, ui};
 
 thread_local! {

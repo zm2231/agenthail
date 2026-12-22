@@ -62,6 +62,10 @@ pub fn run() {
     menubar::install(menubar::with_menus(app)).run();
 }
 
+pub fn with_settings(then: fn()) {
+    then();
+}
+
 #[cfg(not(test))]
 pub fn open_url(url: &str) {
     let _ = std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" }).arg(url).spawn();

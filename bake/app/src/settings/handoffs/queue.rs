@@ -13,18 +13,16 @@ use agenthail_ui::theme::{self, BODY, META};
 fn take_back(s: &mut Prefs, row: &Queued) {
     crate::ui::delivery::ask(crate::ui::delivery::Asked::TakeBack(Box::new(row.clone())));
     super::forget(s);
+    super::super::touch::away(s);
 }
 
 fn item(s: &Prefs, q: &Queued, now: OffsetDateTime, off: bool, k: &Kit) -> El {
-    let mut words = col()
-        .gap(2.0)
-        .grow(1.0)
-        .min_w(0.0)
+    let mut words = parts::lead(col().gap(2.0))
         .child(text(feed::delivery::who(if q.target.trim().is_empty() { &q.session_id } else { &q.target })).font(k.text(BODY)).color(theme::ink()).truncate())
         .child(text(q.headline()).font(k.text(META)).color(theme::ink2()).wrap().max_lines(2))
         .child(text(q.summary(now)).font(k.text(META)).color(if q.last_error.as_deref().is_some_and(|e| !e.trim().is_empty()) { theme::fail() } else { theme::ink2() }).wrap().max_lines(3).selectable(true));
     words = words.child(text(q.status_label()).font(k.text(META)).color(if q.stuck() { theme::fail() } else { theme::ink2() }));
-    let mut actions = row().gap(4.0).items_center();
+    let mut actions = parts::spread(row().gap(4.0).items_center());
     if q.can_take_back() {
         let it = q.clone();
         actions = actions.child(
@@ -43,7 +41,10 @@ fn item(s: &Prefs, q: &Queued, now: OffsetDateTime, off: bool, k: &Kit) -> El {
             parts::button("Open")
                 .control_size(ControlSize::Small)
                 .help("Open what this message is waiting on: its decision, or the conversation")
-                .on_press(move |_: &mut Prefs| crate::ui::delivery::ask(crate::ui::delivery::Asked::Answer { session: session.clone(), ask: ask.clone() }))
+                .on_press(move |s: &mut Prefs| {
+                    crate::ui::delivery::ask(crate::ui::delivery::Asked::Answer { session: session.clone(), ask: ask.clone() });
+                    super::super::touch::away(s);
+                })
                 .build(k)
                 .key(format!("settings-queue-open-{}", q.id)),
         );
@@ -63,7 +64,7 @@ fn item(s: &Prefs, q: &Queued, now: OffsetDateTime, off: bool, k: &Kit) -> El {
                 .key(format!("settings-{key}")),
         );
     }
-    row().w_full().gap(16.0).items_center().px(16.0).py(12.0).child(words).child(actions)
+    parts::beside(words, actions)
 }
 
 pub fn waiting(s: &Prefs, h: &Handoffs, off: bool, k: &Kit) -> El {

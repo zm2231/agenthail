@@ -9,6 +9,8 @@ mod fold;
 #[cfg(target_os = "ios")]
 mod keychain;
 #[cfg(target_os = "ios")]
+mod over;
+#[cfg(target_os = "ios")]
 mod phone;
 #[cfg(any(test, target_os = "ios"))]
 mod settle;

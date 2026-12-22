@@ -601,6 +601,8 @@ pub(crate) fn finger_sized(mut k: Kit) -> Kit {
     }
     (k.metrics.button, k.metrics.icon_button) = (Some(push), Some(square));
     k.metrics.segmented = Some(rune_kit::SegmentedMetrics { height: target, ..rune_kit::SegmentedMetrics::kit(&k) });
+    let fields = k.metrics.field.unwrap_or_else(|| rune_kit::FieldMetrics::kit(&k));
+    k.metrics.field = Some(rune_kit::FieldMetrics { height: fields.height.max(target), large_height: fields.large_height.max(target), ..fields });
     k.segments_fit_labels = true;
     k
 }

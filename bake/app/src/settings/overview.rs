@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use feed::catalog::Session;
 use feed::health::{self, Card, Fix, Grant, Permissions, Tally, Tone};
@@ -24,6 +25,7 @@ pub struct Overview {
 
 thread_local! {
     static LIVE: RefCell<(Tally, usize)> = const { RefCell::new((Tally::new(), 0)) };
+    static CHATS: RefCell<Arc<Vec<Session>>> = RefCell::default();
 }
 
 pub fn initial() -> Overview {
@@ -31,7 +33,12 @@ pub fn initial() -> Overview {
     Overview { tally, needs, ..Overview::default() }
 }
 
-pub fn sessions_changed(sessions: &[Session], needs: &[feed::derive::Need], counted: Option<usize>) {
+pub fn chats() -> Arc<Vec<Session>> {
+    CHATS.with_borrow(Arc::clone)
+}
+
+pub fn sessions_changed(sessions: &Arc<Vec<Session>>, needs: &[feed::derive::Need], counted: Option<usize>) {
+    CHATS.set(sessions.clone());
     let fresh = (health::tally(sessions, needs), counted.unwrap_or_default());
     let moved = LIVE.with(|l| {
         let mut held = l.borrow_mut();
@@ -98,8 +105,8 @@ fn dot(label: String, color: Color, k: &Kit) -> El {
 
 fn grant_row(g: &Grant, k: &Kit) -> El {
     let color = if g.granted() { theme::pass() } else { theme::fail() };
-    let mut line = row().w_full().gap(12.0).items_center().px(16.0).py(8.0).child(text(g.title()).font(k.text(BODY)).color(theme::ink())).child(dot(g.state_label(), color, k)).child(el().grow(1.0));
-    if !g.granted() && !g.url.is_empty() {
+    let mut line = parts::spread(row().w_full().gap(12.0).items_center().px(16.0).py(8.0)).child(text(g.title()).font(k.text(BODY)).color(theme::ink())).child(dot(g.state_label(), color, k)).child(el().grow(1.0));
+    if !g.granted() && !g.url.is_empty() && !agenthail_ui::form::touch() {
         let url = g.url.clone();
         line = line.child(
             parts::button("Open System Settings")
@@ -128,13 +135,8 @@ fn permissions(s: &Prefs, k: &Kit) -> Option<El> {
         let asking = saving(s, "permissions-ask");
         let button = parts::button("Ask macOS").control_size(ControlSize::Small).disabled(asking || busy(s)).on_press(ask).build(k).key("settings-permissions-ask");
         rows.push(
-            row()
-                .w_full()
-                .gap(12.0)
-                .items_center()
-                .px(16.0)
-                .py(8.0)
-                .child(text(health::ASK_NOTE).font(k.text(META)).color(theme::ink2()).wrap().grow(1.0).min_w(0.0))
+            parts::spread(row().w_full().gap(12.0).items_center().px(16.0).py(8.0))
+                .child(parts::lead(text(health::ASK_NOTE).font(k.text(META)).color(theme::ink2()).wrap()))
                 .children(asking.then(|| Spinner::new().size(k.text_size(11.0)).build(k)))
                 .child(button),
         );
@@ -161,14 +163,14 @@ fn details(s: &Prefs, card: &Card, lines: &[String], k: &Kit) -> Option<El> {
     let mut out = col().w_full().gap(4.0).child(row().child(toggle));
     if open {
         for line in lines {
-            out = out.child(text(line.clone()).font(k.text(META)).color(theme::ink2()).wrap());
+            out = out.child(text(parts::here(line)).font(k.text(META)).color(theme::ink2()).wrap());
         }
     }
     Some(out)
 }
 
 fn problem_line(s: &Prefs, card: &Card, sentence: &str, k: &Kit) -> El {
-    let mut line = row().w_full().gap(12.0).items_center().child(text(sentence.to_string()).font(k.text(META)).color(theme::ink2()).wrap().grow(1.0).min_w(0.0));
+    let mut line = parts::spread(row().w_full().gap(12.0).items_center()).child(parts::lead(text(parts::here(sentence)).font(k.text(META)).color(theme::ink2()).wrap()));
     if let Some(f) = card.problem.as_ref().and_then(|p| p.fix.clone()) {
         let key = format!("repair-{}", card.surface);
         let repairing = saving(s, &key);
@@ -187,18 +189,21 @@ fn card_view(s: &Prefs, card: &Card, k: &Kit) -> El {
         Tone::Failed => theme::fail(),
         Tone::Quiet => theme::ink2(),
     };
-    let mut head = row().w_full().gap(12.0).items_center().child(text(card.name.clone()).font(k.text(BODY_STRONG)).color(theme::ink())).child(dot(card.health.label().into(), color, k)).child(el().grow(1.0));
+    let mut head = parts::spread(row().w_full().gap(12.0).items_center()).child(text(card.name.clone()).font(k.text(BODY_STRONG)).color(theme::ink())).child(dot(card.health.label().into(), color, k)).child(el().grow(1.0));
     let surface = card.surface.clone();
     head = head.child(
         parts::button("Show chats")
             .control_size(ControlSize::Small)
             .help(format!("Show every {} chat in the main window", card.name))
-            .on_press(move |_: &mut Prefs| crate::ui::delivery::ask(crate::ui::delivery::Asked::ShowSurface(surface.clone())))
+            .on_press(move |s: &mut Prefs| {
+                crate::ui::delivery::ask(crate::ui::delivery::Asked::ShowSurface(surface.clone()));
+                super::touch::away(s);
+            })
             .build(k)
             .key(format!("settings-sessions-{}", card.surface)),
     );
     let counts = format!("{} working · {} {} · {} queued", card.working, card.current, card.current_label.to_lowercase(), card.queued);
-    let stats = row().gap(8.0).items_center().child(text(counts).font(k.text(META)).color(theme::ink2())).child(text(card.current_window.clone()).font(k.text(META)).color(theme::ink3()));
+    let stats = parts::spread(row().w_full().gap(8.0).items_center()).child(text(counts).font(k.text(META)).color(theme::ink2())).child(text(card.current_window.clone()).font(k.text(META)).color(theme::ink3()));
     let mut body = col().w_full().gap(8.0).px(16.0).py(12.0).child(head).child(stats);
     match &card.problem {
         Some(p) => {
@@ -206,9 +211,9 @@ fn card_view(s: &Prefs, card: &Card, k: &Kit) -> El {
             body = body.children(details(s, card, &p.details, k));
         }
         None => {
-            body = body.child(text(card.detail.clone()).font(k.text(META)).color(theme::ink2()).wrap());
+            body = body.child(text(parts::here(&card.detail)).font(k.text(META)).color(theme::ink2()).wrap());
             if let Some(a) = &card.availability {
-                body = body.child(text(a.clone()).font(k.text(META)).color(theme::ink2()).wrap());
+                body = body.child(text(parts::here(a)).font(k.text(META)).color(theme::ink2()).wrap());
             }
             body = body.children(details(s, card, &card.advice, k));
         }

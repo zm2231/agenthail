@@ -112,10 +112,7 @@ fn editor(s: &Prefs, off: bool, layer: &mut Vec<El>, k: &Kit) -> Vec<El> {
 }
 
 fn relay(s: &Prefs, r: &Relay, now: OffsetDateTime, off: bool, k: &Kit) -> El {
-    let mut words = col()
-        .gap(2.0)
-        .grow(1.0)
-        .min_w(0.0)
+    let mut words = parts::lead(col().gap(2.0))
         .child(text(r.route()).font(k.text(BODY)).color(theme::ink()).wrap())
         .child(text(r.rule()).font(k.text(META)).color(theme::ink2()).wrap())
         .child(text(r.state(now)).font(k.text(META)).color(theme::ink2()).wrap());
@@ -126,7 +123,7 @@ fn relay(s: &Prefs, r: &Relay, now: OffsetDateTime, off: bool, k: &Kit) -> El {
         words = words.child(text(problem).font(k.text(META)).color(theme::you()).wrap());
     }
     let id = r.id;
-    let mut buttons = row().gap(8.0).items_center();
+    let mut buttons = parts::spread(row().gap(8.0).items_center());
     if r.changeable() {
         let (label, action) = if r.paused { ("Resume", "resume") } else { ("Pause", "pause") };
         let key = format!("relay-{action}-{id}");
@@ -145,7 +142,7 @@ fn relay(s: &Prefs, r: &Relay, now: OffsetDateTime, off: bool, k: &Kit) -> El {
     }
     let key = format!("relay-remove-{id}");
     buttons = buttons.child(remove(&key, off || saving(s, &key), move |s| change(s, Section::RelayRows, format!("relay-remove-{id}"), move |c| c.relay_remove(id)), k));
-    row().w_full().gap(16.0).items_center().px(16.0).py(12.0).child(words).child(buttons)
+    parts::beside(words, buttons)
 }
 
 pub fn section(s: &Prefs, h: &Handoffs, off: bool, layer: &mut Vec<El>, k: &Kit) -> El {
