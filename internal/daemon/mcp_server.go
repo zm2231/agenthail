@@ -162,6 +162,7 @@ func (d *Daemon) mcpHandlers() map[string]mcpRegistrar {
 		"agenthail_session_settings": bindMCP(d, d.mcpSessionSettings),
 		"agenthail_alias":            bindMCP(d, d.mcpAlias),
 		"agenthail_pr":               bindMCP(d, d.mcpPR),
+		"agenthail_run":              bindMCP(d, d.mcpRun),
 		"agenthail_queue":            bindMCP(d, d.mcpQueue),
 		"agenthail_limit_release":    bindMCP(d, d.mcpLimitRelease),
 		"agenthail_claude_pool":      bindMCP(d, d.mcpClaudePool),

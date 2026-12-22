@@ -194,6 +194,7 @@ func seedVersion13(t *testing.T, r *Registry) {
 	exec(`INSERT INTO wakeups(source_session_id,target_session_id,message,due_at_ms,created_at_ms) VALUES(?,?,'wake',1,1)`, rekeyedBridge, rekeyedBridge)
 	exec(`INSERT INTO work_records(worktree_path,session_id,repo_root,branch,base_ref,base_commit,state,created_at_ms) VALUES('/repo/.worktrees/ah-x',?,'/repo','ah/x','main','abc','active',1)`, rekeyedBridge)
 	exec(`INSERT INTO session_prs(session_id,repo,number,url,source,linked_at_ms) VALUES(?,'github.com/acme/app',1,'https://github.com/acme/app/pull/1','agent',1)`, rekeyedBridge)
+	exec(`INSERT INTO work_launches(id,session_id,name,kind,argv,cwd,lifetime,state,log_path,started_at_ms) VALUES('run-1',?,'web','process','["npm"]','/repo','settled','running','/tmp/run-1.log',1)`, rekeyedBridge)
 	exec(`INSERT INTO session_ceilings(session_id,ceiling) VALUES(?,'{"permission":"edits"}')`, rekeyedBridge)
 	exec(`INSERT INTO session_accounts(session_id,pin) VALUES(?,'{"provider":"claude","proxy":"shared","account":"a.json","prefix":"a"}')`, rekeyedBridge)
 	exec(`INSERT INTO session_launches(session_id,proxy,why,at_ms) VALUES(?,'shared','',1)`, rekeyedBridge)

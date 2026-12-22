@@ -305,6 +305,9 @@ func (d *Daemon) observeInScan(ctx context.Context, scan *relayScan, adapter sur
 	if completionChanged {
 		d.turnEndedForPush(session.ID)
 	}
+	if completionChanged && !stale && observation.ActiveTurnID == "" {
+		d.requestLaunchStop(session.ID, []string{registry.LaunchUntilTurn}, registry.LaunchStopTurn, turnLaunchCutoff(observation.CompletedAt))
+	}
 	if found && observation.Status == surface.StatusBusy && (previous.LastStatus != surface.StatusBusy || previous.ActiveTurnID != observation.ActiveTurnID) {
 		if arm {
 			d.armCompletionNotification(session.ID)

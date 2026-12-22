@@ -51,6 +51,20 @@ func (d *Daemon) apiScopeHandler(w http.ResponseWriter, r *http.Request) {
 		created.write(w)
 		return
 	}
+	if request.Action == "run" {
+		var asked runRequest
+		if err := json.Unmarshal(request.Run, &asked); err != nil {
+			d.refuseScope(w, caller, request.Action, refuse("invalid", "run: "+err.Error()))
+			return
+		}
+		reply, err := d.agentRun(r.Context(), caller, asked)
+		if err != nil {
+			d.refuseScope(w, caller, request.Action, err)
+			return
+		}
+		writeDashboardJSON(w, http.StatusOK, reply)
+		return
+	}
 	reply, err := d.agentScope(r, caller, request)
 	if err != nil {
 		d.refuseScope(w, caller, request.Action, err)

@@ -236,6 +236,10 @@ func (d *Daemon) dashboardState(ctx context.Context, pageRequest ...registry.Cat
 	if err != nil {
 		return dashboardState{}, fmt.Errorf("read session worktrees: %w", err)
 	}
+	launches, err := d.Registry.SessionLaunchesAll()
+	if err != nil {
+		return dashboardState{}, fmt.Errorf("read session launches: %w", err)
+	}
 	sessionPRs, err := d.Registry.SessionPRs()
 	if err != nil {
 		return dashboardState{}, fmt.Errorf("read session pull requests: %w", err)
@@ -279,6 +283,7 @@ func (d *Daemon) dashboardState(ctx context.Context, pageRequest ...registry.Cat
 		if work, found := works[session.ID]; found {
 			entry.Worktree = newWorkView(work)
 		}
+		entry.Launches = newLaunchViews(launches[session.ID])
 		if prs := sessionPRs[session.ID]; len(prs) > 0 {
 			entry.PRs = d.prs.Views(prs)
 		}

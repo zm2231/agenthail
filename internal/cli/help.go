@@ -112,6 +112,16 @@ Session commands:
                                  Hold a worker's wait's reminders; with neither, for an hour
   signal <condition> <message> [--project name] [--json] [--timeout 30s]
                                  Wake every session of the project whose turn waits on the condition
+  run [--name <name>] [--until settled|turn] [--wait] [--output <dir>]... [--json] -- <program> [args...]
+                                 Start a server or build for your session in this folder, with a free port
+                                 in PORT and AGENTHAIL_PORT_<NAME>; it stops when your work settles, or
+                                 with --until turn when this turn completes; --wait follows it to its exit code
+  run compose [-f <file>]... up [<up flags>]
+                                 Bring a compose project up under its own name, its published ports moved
+                                 to free ones; down --volumes runs when your work settles (Compose 2.24+);
+                                 --name and --until go before compose
+  run stop <name> [--json] | run list [--json]
+                                 Stop one of your launches, or list them with their ports and logs
   wakeup <me|target> (--at <time with zone offset> | --in <duration>) [message] [--json] [--timeout 30s]
                                  Wake yourself or a session you may message at a time, even if it exited
   wakeup list [--json] [--timeout 30s]

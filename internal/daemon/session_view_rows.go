@@ -128,6 +128,7 @@ func presentationRow(record registry.CatalogPresentationRow, source presentation
 		row.EndTurn = endTurnRow(record.TurnEnd)
 		row.Ask = askRow(record.Ask)
 		row.Worktree = workRow(record.Work)
+		row.Launches = newLaunchViews(record.Launches)
 		row.Move = moveRow(record.Move)
 		row.PRs = nil
 		if len(record.PRs) > 0 {

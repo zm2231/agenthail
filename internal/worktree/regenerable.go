@@ -41,8 +41,9 @@ var cacheDirSignature = []byte("Signature: 8a477f597d28d172789f06886806bc55")
 
 // marked tells which ignored files a tool or the repository marked as
 // rebuildable: a CACHEDIR.TAG in a folder below the worktree root, or the
-// RebuildableAttribute. Neither covers anything inside a nested repository
-// or worktree, whose files are its own work.
+// RebuildableAttribute. It also tells which are in a nested repository or
+// worktree, a folder with its own .git, whose files are its own work wherever
+// it sits: inside a regenerable folder, a tagged one or a marked one.
 type marked struct {
 	root      string
 	attribute map[string]bool
@@ -50,19 +51,22 @@ type marked struct {
 	nested    map[string]bool
 }
 
-func markedIn(ctx context.Context, root string, paths []string) (*marked, error) {
-	m := &marked{root: root, attribute: map[string]bool{}, tagged: map[string]bool{}, nested: map[string]bool{}}
+func newMarked(root string) *marked {
+	return &marked{root: root, attribute: map[string]bool{}, tagged: map[string]bool{}, nested: map[string]bool{}}
+}
+
+func (m *marked) readAttribute(ctx context.Context, paths []string) error {
 	if len(paths) == 0 {
-		return m, nil
+		return nil
 	}
 	var input strings.Builder
 	for _, path := range paths {
 		input.WriteString(strings.TrimSuffix(path, "/"))
 		input.WriteByte(0)
 	}
-	out, err := gitInput(ctx, root, input.String(), "check-attr", "-z", "--stdin", RebuildableAttribute)
+	out, err := gitInput(ctx, m.root, input.String(), "check-attr", "-z", "--stdin", RebuildableAttribute)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	fields := strings.Split(out, "\x00")
 	for i := 0; i+2 < len(fields); i += 3 {
@@ -70,33 +74,48 @@ func markedIn(ctx context.Context, root string, paths []string) (*marked, error)
 			m.attribute[fields[i]] = true
 		}
 	}
-	return m, nil
+	return nil
 }
 
 func (m *marked) rebuildable(path string) bool {
-	dirs := strings.Split(strings.TrimSuffix(path, "/"), "/")
-	if !strings.HasSuffix(path, "/") {
-		dirs = dirs[:len(dirs)-1]
-	}
-	tagged := false
-	for i := range dirs {
-		dir := strings.Join(dirs[:i+1], "/")
-		if m.inNested(dir) {
-			return false
+	for _, dir := range folders(path) {
+		if m.isTagged(dir) {
+			return true
 		}
-		tagged = tagged || m.isTagged(dir)
 	}
-	return tagged || m.attribute[strings.TrimSuffix(path, "/")]
+	return m.attribute[strings.TrimSuffix(path, "/")]
 }
 
-func (m *marked) inNested(dir string) bool {
-	nested, seen := m.nested[dir]
-	if !seen {
-		_, err := os.Lstat(filepath.Join(m.root, filepath.FromSlash(dir), ".git"))
-		nested = !os.IsNotExist(err)
-		m.nested[dir] = nested
+// inNested stats one .git per folder of the paths git status listed, once
+// each, and walks no folder. Git lists a nested repository as one entry, even
+// deep inside an ignored folder, and lists nothing inside it.
+func (m *marked) inNested(path string) bool {
+	for _, dir := range folders(path) {
+		nested, seen := m.nested[dir]
+		if !seen {
+			_, err := os.Lstat(filepath.Join(m.root, filepath.FromSlash(dir), ".git"))
+			nested = !os.IsNotExist(err)
+			m.nested[dir] = nested
+		}
+		if nested {
+			return true
+		}
 	}
-	return nested
+	return false
+}
+
+// folders are the folders a worktree-relative path is in, outermost first,
+// and the path itself when git listed it as a folder.
+func folders(path string) []string {
+	parts := strings.Split(strings.TrimSuffix(path, "/"), "/")
+	if !strings.HasSuffix(path, "/") {
+		parts = parts[:len(parts)-1]
+	}
+	dirs := make([]string, len(parts))
+	for i := range parts {
+		dirs[i] = strings.Join(parts[:i+1], "/")
+	}
+	return dirs
 }
 
 func (m *marked) isTagged(dir string) bool {
