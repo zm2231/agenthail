@@ -84,7 +84,7 @@ impl Queued {
         match self.held_by.as_str() {
             "waiting" => "Held: this agent is waiting on you",
             "busy" => "Held: this agent is working",
-            "offline" => "Held: this agent is offline",
+            "offline" => "Held: waiting for this agent to resume",
             "unknown" => "Held: this agent's state is unknown",
             "refused" => "Held: this agent refused to start",
             "retrying" => "Held: waiting to retry",

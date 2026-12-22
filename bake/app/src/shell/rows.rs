@@ -3,7 +3,7 @@ use feed::derive::Target;
 
 use crate::marks::Mark;
 use crate::ui::session_menu::Marks;
-use agenthail_ui::nav::{ProjectView, Route};
+use agenthail_ui::nav::Route;
 
 use crate::App;
 
@@ -32,19 +32,6 @@ pub struct ChatRow {
     pub gist: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum View {
-    Decisions,
-    Work,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct ViewRow {
-    pub view: View,
-    pub count: usize,
-    pub selected: bool,
-}
-
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Group {
     pub key: Option<String>,
@@ -53,7 +40,6 @@ pub struct Group {
     pub age: String,
     pub open: bool,
     pub selected: bool,
-    pub views: Vec<ViewRow>,
     pub chats: Vec<ChatRow>,
     pub more: usize,
 }
@@ -155,44 +141,33 @@ fn candidates<'a>(s: &'a App, p: &crate::over::Project, selected: Option<&str>) 
     rows
 }
 
-pub fn open_by_default(s: &App, key: &str, current: Option<&str>) -> bool {
-    current == Some(key) || s.ov.d.project(key).is_some_and(|p| candidates(s, p, None).iter().any(|c| matches!(mark(s, c.x), Some(Mark::YourMove | Mark::Working))))
-}
-
 pub fn is_open(s: &App, key: &str, current: Option<&str>) -> bool {
-    s.ov.groups.get(key).copied().unwrap_or_else(|| open_by_default(s, key, current))
+    s.ov.groups.get(key).copied().unwrap_or(current == Some(key))
 }
 
 fn needs_in(s: &App, key: &str) -> usize {
     s.ov.needs_count().map_or(0, |_| s.ov.needs.iter().filter(|n| n.project_key == key).count())
 }
 
-fn decisions_in(s: &App, key: &str) -> usize {
-    s.ov.inbox.inbox.as_ref().map_or(0, |found| found.decisions.iter().filter(|d| d.project_id == key && !crate::over::need_acts::stale(s, d)).count())
-}
-
-fn views(s: &App, key: &str) -> Vec<ViewRow> {
-    let on = |view: ProjectView| matches!(s.route(), Some(Route::Project { key: k, view: v }) if k == key && *v == view);
-    let work = on(ProjectView::Work) || matches!(s.route(), Some(Route::Work { key: w }) if s.ov.d.work.get(w).is_some_and(|w| w.project == key));
-    vec![ViewRow { view: View::Decisions, count: decisions_in(s, key), selected: on(ProjectView::Decisions) }, ViewRow { view: View::Work, count: 0, selected: work }]
+fn on_project(s: &App, key: &str) -> bool {
+    match s.route() {
+        Some(Route::Project { key: k, .. }) => k == key,
+        Some(Route::Work { key: w }) => s.ov.d.work.get(w).is_some_and(|w| w.project == key),
+        _ => false,
+    }
 }
 
 pub fn project_group(s: &App, p: &crate::over::Project, current: Option<&str>, selected: Option<&str>) -> Group {
     let open = is_open(s, &p.key, current);
-    let (chats, more) = if open {
-        let (kept, more) = capped(s, candidates(s, p, selected), selected);
-        (kept.into_iter().map(|c| chat_row(s, c.x, c.depth, c.lead, selected)).collect(), more)
-    } else {
-        (Vec::new(), 0)
-    };
+    let (kept, more) = if open { capped(s, candidates(s, p, selected), selected) } else { (Vec::new(), 0) };
+    let chats = kept.into_iter().map(|c| chat_row(s, c.x, c.depth, c.lead, selected)).collect();
     Group {
         key: Some(p.key.clone()),
         name: p.name.clone(),
         needs: needs_in(s, &p.key),
         age: s.ov.d.ago(&p.last_active),
         open,
-        selected: matches!(s.route(), Some(Route::Project { key: k, view: ProjectView::Overview }) if *k == p.key),
-        views: if open { views(s, &p.key) } else { Vec::new() },
+        selected: on_project(s, &p.key),
         chats,
         more,
     }
@@ -206,16 +181,11 @@ pub fn other_group(s: &App, selected: Option<&str>) -> Option<Group> {
     if loose.is_empty() && shown_selected.is_none() {
         return None;
     }
-    let open = s.ov.groups.get(OTHER).copied().unwrap_or(true);
-    let mut chats = Vec::new();
-    let mut more = 0;
-    if open {
-        let (kept, hidden) = capped(s, loose, selected);
-        chats = kept.into_iter().map(|c| chat_row(s, c.x, 0, false, selected)).collect();
-        chats.extend(shown_selected.map(|x| chat_row(s, x, 0, false, selected)));
-        more = hidden;
-    }
-    Some(Group { key: None, name: "Other chats".into(), needs: 0, age: String::new(), open, selected: false, views: Vec::new(), chats, more })
+    let open = s.ov.groups.get(OTHER).copied().unwrap_or(shown_selected.is_some() || loose.iter().any(|c| selected == Some(c.x.id.as_str())));
+    let (kept, more) = if open { capped(s, loose, selected) } else { (Vec::new(), 0) };
+    let mut chats: Vec<ChatRow> = kept.into_iter().map(|c| chat_row(s, c.x, 0, false, selected)).collect();
+    chats.extend(shown_selected.filter(|_| open).map(|x| chat_row(s, x, 0, false, selected)));
+    Some(Group { key: None, name: "Other chats".into(), needs: 0, age: String::new(), open, selected: false, chats, more })
 }
 
 pub fn projects(s: &App, current: Option<&str>, selected: Option<&str>) -> Projects {

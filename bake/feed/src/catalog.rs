@@ -25,14 +25,31 @@ pub struct Named {
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", from = "SentDisplay")]
 pub struct Display {
-    #[serde(default)]
     pub kind: String,
-    #[serde(default)]
     pub label: String,
-    #[serde(default)]
     pub detail: String,
+}
+
+#[derive(Deserialize)]
+struct SentDisplay {
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    label: String,
+    #[serde(default)]
+    detail: String,
+}
+
+/// A message resumes a session with no running process, so "offline" reads as idle.
+impl From<SentDisplay> for Display {
+    fn from(sent: SentDisplay) -> Display {
+        match sent.kind.as_str() {
+            "offline" => Display { kind: "idle".into(), label: "Idle".into(), detail: sent.detail },
+            _ => Display { kind: sent.kind, label: sent.label, detail: sent.detail },
+        }
+    }
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
@@ -458,7 +475,7 @@ impl Session {
         let tone = match self.display.kind.as_str() {
             "waiting" => Tone::NeedsYou,
             "working" | "starting" | "finishing" => Tone::Working,
-            "limited" | "stopped" | "unavailable" | "offline" => Tone::Trouble,
+            "limited" | "stopped" | "unavailable" => Tone::Trouble,
             _ => Tone::Quiet,
         };
         (self.display.label.clone(), tone)

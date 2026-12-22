@@ -10,7 +10,6 @@ const WORD: TextStyle = TextStyle { weight: 600.0, ..theme::CAPTION };
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Pill {
     Lead,
-    Needs(usize),
     Badge(String),
 }
 
@@ -18,7 +17,6 @@ impl Pill {
     fn words(&self) -> String {
         match self {
             Pill::Lead => "Lead".into(),
-            Pill::Needs(n) => n.to_string(),
             Pill::Badge(b) => b.clone(),
         }
     }
@@ -26,14 +24,12 @@ impl Pill {
     fn colors(&self) -> (Color, Color) {
         match self {
             Pill::Lead | Pill::Badge(_) => (theme::ink2(), theme::raised()),
-            Pill::Needs(_) => (theme::on_you(), theme::paint().you_fill),
         }
     }
 
     fn key(&self) -> &'static str {
         match self {
             Pill::Lead => "pill-lead",
-            Pill::Needs(_) => "pill-needs",
             Pill::Badge(_) => "pill-badge",
         }
     }
