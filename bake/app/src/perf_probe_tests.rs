@@ -336,6 +336,13 @@ fn transitions() {
         })
         .collect();
     say(format!("UPSERT snapshot identical to the last, on Session: {}", summary(&same)));
+    let touched: Vec<[f64; 10]> = (0..40)
+        .map(|_| {
+            send(&rt, Bg::Touched(vec![a.clone()]));
+            step(&mut rt)
+        })
+        .collect();
+    say(format!("TOUCH an unchanged row for the open session, as the watcher now sends it: {}", summary(&touched)));
     let asked: Vec<[f64; 10]> = (0..40)
         .map(|_| {
             send(&rt, Bg::Requests(a.clone(), Vec::new(), Instant::now()));

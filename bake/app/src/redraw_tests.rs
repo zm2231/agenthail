@@ -335,7 +335,7 @@ fn subagents_show_loading_only_until_their_first_page_and_a_same_page_refresh_do
     let mut rt = open("a");
     let shows = |rt: &Runtime<App>| rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some("Loading subagents"));
     let child = |name: &str| session("a-sub", 0, json!({"parentId": "a", "name": name}));
-    let mut read = |rt: &mut Runtime<App>, rows: Vec<Session>| {
+    let read = |rt: &mut Runtime<App>, rows: Vec<Session>| {
         let mut seq = 0;
         rt.update(|s, _| seq = crate::ui::subagents::reading(s, "a"));
         rt.frame(DT);
@@ -352,4 +352,121 @@ fn subagents_show_loading_only_until_their_first_page_and_a_same_page_refresh_do
     assert_eq!(ran, 0, "the same page again");
     let (_, ran) = read(&mut rt, vec![child("renamed helper")]);
     assert!(ran > 0, "a changed page redraws");
+}
+
+#[test]
+fn a_touched_chat_from_the_catalog_stream_brings_the_link_back_without_a_new_list() {
+    let mut rt = open("a");
+    send(&rt, Bg::Down(feed::connect::Problem::Slow));
+    settle(&mut rt);
+    assert!(rt.state.link.problem.is_some());
+    let listed = std::sync::Arc::as_ptr(&rt.state.sessions);
+    assert!(views(&mut rt, vec![Bg::Touched(vec!["a".into()])]) > 0, "the link coming back shows");
+    assert!(rt.state.link.problem.is_none());
+    assert_eq!(rt.state.status, "live");
+    assert_eq!(std::sync::Arc::as_ptr(&rt.state.sessions), listed);
+}
+
+type Shared = std::sync::Arc<std::sync::Mutex<serde_json::Value>>;
+
+fn catalog_daemon(snapshot: Shared, requests: Shared) -> (feed::catalog::Client, std::sync::mpsc::Sender<String>, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    use std::io::{BufRead, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let (events, stream) = std::sync::mpsc::channel::<String>();
+    let stream = std::sync::Arc::new(std::sync::Mutex::new(stream));
+    let reads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = reads.clone();
+    std::thread::spawn(move || {
+        for conn in listener.incoming().flatten() {
+            let (snapshot, requests, stream, counted) = (snapshot.clone(), requests.clone(), stream.clone(), counted.clone());
+            std::thread::spawn(move || {
+                let mut reader = std::io::BufReader::new(conn.try_clone().unwrap());
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap_or_default();
+                loop {
+                    let mut header = String::new();
+                    if reader.read_line(&mut header).unwrap_or(0) == 0 || header == "\r\n" {
+                        break;
+                    }
+                }
+                let path = line.split_whitespace().nth(1).unwrap_or_default().to_string();
+                let mut conn = conn;
+                if path.starts_with("/api/v1/catalog-events") || path.starts_with("/api/v1/events") || path.starts_with("/api/v1/ledger/events") {
+                    let _ = write!(conn, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n: connected\n\n");
+                    let _ = conn.flush();
+                    if !path.starts_with("/api/v1/catalog-events") {
+                        std::thread::sleep(WAIT * 4);
+                        return;
+                    }
+                    let Ok(stream) = stream.try_lock() else { return };
+                    while let Ok(event) = stream.recv() {
+                        if write!(conn, "{event}").and_then(|()| conn.flush()).is_err() {
+                            return;
+                        }
+                    }
+                    return;
+                }
+                let reply = if path.starts_with("/api/v1/snapshot") {
+                    snapshot.lock().unwrap().clone()
+                } else if path.starts_with("/api/v1/requests") {
+                    counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    json!({"requests": requests.lock().unwrap().clone()})
+                } else {
+                    json!({})
+                };
+                let reply = reply.to_string();
+                let _ = write!(conn, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
+            });
+        }
+    });
+    (feed::catalog::Client::new(&base, "t"), events, reads)
+}
+
+fn upserted(seq: u64, row: serde_json::Value) -> String {
+    let data = json!({"stream": "catalog", "seq": seq, "type": "session.upserted", "data": {"session": row}});
+    format!("id: {seq}\nevent: session.upserted\ndata: {data}\n\n")
+}
+
+#[test]
+fn a_new_request_beside_an_unchanged_chat_row_shows_without_a_new_chat_list() {
+    if !isolated("redraw::a_new_request_beside_an_unchanged_chat_row_shows_without_a_new_chat_list") {
+        return;
+    }
+    let rows = sessions(&["a", "b"]);
+    let snapshot: Shared = std::sync::Arc::new(std::sync::Mutex::new(json!({"updatedAt": at(1), "hostEpoch": EPOCH, "catalogSeq": 1, "sessions": rows})));
+    let requests: Shared = std::sync::Arc::new(std::sync::Mutex::new(json!([{"id": "r1", "kind": "permission", "tool": "Bash", "title": "Run the tests"}])));
+    let (client, events, reads) = catalog_daemon(snapshot, requests.clone());
+    let dir = Dir::new("redraw-catalog");
+    let mut app = app(rows.clone(), &dir);
+    app.fixtures = None;
+    let mut rt = counting(app);
+    rt.update(|s, _| {
+        s.hosts.connected(client.clone());
+        crate::over::nav::go(s, agenthail_ui::nav::Route::session("a"));
+    });
+    let (poke, poked) = agenthail_ui::wake::to_thread();
+    crate::ui::connect::sessions(client, rt.state.outbox.clone(), poke, poked);
+    until_quiet(&mut rt, &reads);
+    assert!(rt.state.requests.get("a").is_some_and(|r| r.len() == 1), "the open chat's requests landed");
+    let listed = std::sync::Arc::as_ptr(&rt.state.sessions);
+    *requests.lock().unwrap() = json!([{"id": "r1", "kind": "permission", "tool": "Bash", "title": "Run the tests"}, {"id": "r2", "kind": "permission", "tool": "Bash", "title": "Push"}]);
+    let mut same = serde_json::to_value(&rows[0]).unwrap();
+    same["freshness"] = json!("fresh");
+    same["observedAt"] = json!("2026-11-27T10:01:30Z");
+    events.send(upserted(2, same)).unwrap();
+    let started = std::time::Instant::now();
+    while !rt.state.requests.get("a").is_some_and(|r| r.len() == 2) {
+        assert!(started.elapsed() < WAIT, "the new request never showed");
+        rt.frame(DT);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(std::sync::Arc::as_ptr(&rt.state.sessions), listed, "an unchanged row sends no new chat list");
+    events.send(upserted(3, serde_json::to_value(session("a", 0, json!({"alias": "renamed"}))).unwrap())).unwrap();
+    let started = std::time::Instant::now();
+    while rt.state.ov.d.session("a").and_then(|x| x.alias.clone()).as_deref() != Some("renamed") {
+        assert!(started.elapsed() < WAIT, "the renamed row never showed");
+        rt.frame(DT);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
 }

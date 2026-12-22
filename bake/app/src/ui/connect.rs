@@ -53,7 +53,7 @@ fn attach(s: &mut App, client: Client) {
     }
 }
 
-fn sessions(c: Client, tx: feed::wake::Sender<Bg>, poke: Sender<Feed>, poked: Receiver<Feed>) {
+pub(crate) fn sessions(c: Client, tx: feed::wake::Sender<Bg>, poke: Sender<Feed>, poked: Receiver<Feed>) {
     std::thread::spawn(move || {
         let mut catalog = Catalog::default();
         let mut cursor = Arc::new(AtomicU64::new(0));
@@ -177,7 +177,14 @@ fn sessions(c: Client, tx: feed::wake::Sender<Bg>, poke: Sender<Feed>, poked: Re
             if !applied.removed.is_empty() && tx.send(Bg::Removed(applied.removed)).is_err() {
                 return;
             }
-            if applied.changed && tx.send(Bg::Snapshot(feed::watch::stamp(), catalog.epoch().to_string(), catalog.seq(), catalog.sessions().to_vec(), Some(applied.touched))).is_err() {
+            let sent = if applied.changed {
+                tx.send(Bg::Snapshot(feed::watch::stamp(), catalog.epoch().to_string(), catalog.seq(), catalog.sessions().to_vec(), Some(applied.touched)))
+            } else if !applied.touched.is_empty() {
+                tx.send(Bg::Touched(applied.touched))
+            } else {
+                Ok(())
+            };
+            if sent.is_err() {
                 return;
             }
         }

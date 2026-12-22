@@ -52,6 +52,7 @@ use crate::transcript::{Pane, Replay};
 
 pub enum Bg {
     Snapshot(String, String, u64, Vec<Session>, Option<Vec<String>>),
+    Touched(Vec<String>),
     DecisionsRev(String),
     Changed(feed::watch::Wants),
     Reopened,

@@ -3,6 +3,10 @@ use super::*;
 pub(crate) fn take(s: &mut App, message: Bg, tx: &mut Tx, arrived: &mut bool) -> bool {
     match message {
         Bg::Snapshot(at, epoch, seq, sessions, touched) => snapshot(s, &at, &epoch, seq, sessions, touched),
+        Bg::Touched(ids) => {
+            live(s);
+            rows_touched(s, Some(ids))
+        }
         Bg::Changed(wants) => changed_elsewhere(s, wants),
         Bg::Reopened => {
             reopened(s);
@@ -124,8 +128,16 @@ fn snapshot(s: &mut App, at: &str, epoch: &str, seq: u64, sessions: Vec<Session>
         }
     }
     over::projects::catch_up(s);
+    live(s);
+    rows_touched(s, touched)
+}
+
+fn live(s: &mut App) {
     s.status = "live".into();
     ui::connect::up(s);
+}
+
+fn rows_touched(s: &mut App, touched: Option<Vec<String>>) -> bool {
     lead_requests_changed(s, touched.as_deref());
     let mut moved = false;
     for (w, id) in ui::window::shown(s).into_iter().filter(|(_, id)| touched.as_ref().is_none_or(|t| t.contains(id))) {
