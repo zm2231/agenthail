@@ -15,7 +15,7 @@ pub(super) fn asking(dir: &Dir) -> Runtime<App> {
 }
 
 fn next_need(rt: &mut Runtime<App>) {
-    let button = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.ends_with("need you"))).expect("the toolbar offers what needs you");
+    let button = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.ends_with("need you") || t.ends_with("needs you"))).expect("the toolbar offers what needs you");
     let (x, y) = (button.rect[0] + button.rect[2] / 2.0, button.rect[1] + button.rect[3] / 2.0);
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);
