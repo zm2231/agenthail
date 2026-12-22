@@ -33,8 +33,13 @@ pub struct Link {
 pub fn start(s: &mut App) {
     match s.hosts.endpoint().ok_or(Problem::NoToken).and_then(connect::open) {
         Ok(client) => attach(s, client),
-        Err(problem) => down(s, problem),
+        Err(problem) => unopened(s, problem),
     }
+}
+
+pub(crate) fn unopened(s: &mut App, problem: Problem) {
+    s.ov.inbox.unreached = true;
+    down(s, problem);
 }
 
 fn attach(s: &mut App, client: Client) {

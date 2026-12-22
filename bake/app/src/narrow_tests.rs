@@ -955,9 +955,44 @@ fn a_swipe_on_the_first_page_pulls_the_sidebar_in_and_an_open_sheet_follows_its_
             finger.pull(&mut rt, 4.0, 154.0, 300.0);
             assert!((rect(&rt, "panel-sheet")[0] - x - 150.0).abs() < 1.0, "the panel is under the finger");
             finger.lift(&mut rt, 154.0, 300.0);
+            assert!(!shown(&rt, "panel-sheet"));
+            press(&mut rt, "show-panel");
+            finger.pull(&mut rt, x + 40.0, x + 190.0, 500.0);
+            assert!((rect(&rt, "panel-sheet")[0] - x - 150.0).abs() < 1.0, "and so it is from anywhere on it");
+            finger.lift(&mut rt, x + 190.0, 500.0);
         }
         assert!(!shown(&rt, "panel-sheet"));
         assert_eq!(rt.state.route(), Some(&Route::session("a")));
+    }
+}
+
+#[test]
+fn a_sidebar_over_the_page_follows_the_finger_away() {
+    if !isolated("narrow::a_sidebar_over_the_page_follows_the_finger_away") {
+        return;
+    }
+    let dir = Dir::new("narrow-swipe-away");
+    for size in [UPRIGHT, SIDEWAYS] {
+        let mut rt = opened(&dir, size);
+        let mut finger = Finger(0.0);
+        go(&mut rt, Route::session("a"));
+        rt.update(move |s, _| {
+            crate::ui::paste::set_composer(s, "half a thought");
+            s.ov.inspector.set_open(size == SIDEWAYS);
+        });
+        settle(&mut rt);
+        press(&mut rt, "show-sidebar");
+        assert_eq!(rect(&rt, "sidebar-screen")[0], 0.0);
+
+        finger.pull(&mut rt, 260.0, 60.0, 300.0);
+        assert!((rect(&rt, "sidebar-screen")[0] + 200.0).abs() < 1.0, "the sidebar is under the finger: {:?}", rect(&rt, "sidebar-screen"));
+        finger.lift(&mut rt, 240.0, 300.0);
+        assert_eq!((rt.state.ov.drawer.open, rect(&rt, "sidebar-screen")[0]), (true, 0.0), "it comes back when the finger does");
+
+        finger.pull(&mut rt, 260.0, 60.0, 300.0);
+        finger.lift(&mut rt, 60.0, 300.0);
+        assert!(!rt.state.ov.drawer.open && !shown(&rt, "sidebar-screen"));
+        assert_eq!((rt.state.route(), rt.state.composer.text.as_str()), (Some(&Route::session("a")), "half a thought"));
     }
 }
 

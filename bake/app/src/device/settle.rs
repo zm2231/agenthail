@@ -16,7 +16,11 @@ impl Settle {
     }
 
     pub fn drawn(&mut self, listening: bool, now: Instant) -> bool {
-        if std::mem::take(&mut self.again) || !listening {
+        if !listening {
+            *self = Settle::new();
+            return false;
+        }
+        if std::mem::take(&mut self.again) {
             return false;
         }
         self.due.replace(now + LANDED).is_none()
@@ -68,6 +72,15 @@ mod tests {
     fn nothing_is_drawn_again_when_nobody_reads_the_positions() {
         let (mut s, start) = (Settle::new(), Instant::now());
         assert!(!s.drawn(false, start));
+        assert!(!s.redraw(false, start + LANDED));
+    }
+
+    #[test]
+    fn a_waiting_redraw_goes_when_the_reader_is_turned_off() {
+        let (mut s, start) = (Settle::new(), Instant::now());
+        s.drawn(true, start);
+        s.drawn(false, start + LANDED / 2);
+        assert_eq!(s.due(), None);
         assert!(!s.redraw(false, start + LANDED));
     }
 }

@@ -142,3 +142,27 @@ fn a_decision_without_a_chat_is_counted_and_reached() {
     seen.rt.update(|s, tx| crate::over::next_need(s, tx));
     assert_eq!(seen.rt.state.route(), Some(&agenthail_ui::nav::Route::Home));
 }
+
+#[test]
+fn a_computer_that_was_never_reached_gives_no_number_and_no_all_clear() {
+    if !isolated("need_count::a_computer_that_was_never_reached_gives_no_number_and_no_all_clear") {
+        return;
+    }
+    let dir = Dir::new("need-count-unreached");
+    let mut s = app(vec![session("quiet", 3, json!({"name": "quiet"}))], &dir);
+    crate::ui::connect::unopened(&mut s, feed::connect::Problem::NoToken);
+    assert!(s.link.problem.is_some());
+    let (_, asks) = std::sync::mpsc::channel();
+    let mut seen = Seen { rt: runtime(s, SIZE), asks };
+    seen.agrees(None, "no connection");
+    assert!(!seen.says("Nothing needs you") && seen.says("Couldn't read what needs you") && !seen.says("Trying again"));
+    assert_eq!(seen.rt.state.ov.needs_in("p1"), None);
+
+    seen.rt.update(|s, _| {
+        s.hosts.connected(Client::new("http://127.0.0.1:9", "t"));
+        crate::over::inbox::asking(s);
+    });
+    seen.hear(vec![Read::Paired(Some(Vec::new())), sent("", &[])]);
+    seen.agrees(Some(0), "connected, with nothing waiting");
+    assert!(seen.says("Nothing needs you."));
+}

@@ -20,6 +20,7 @@ const LANDS_IN: Duration = Duration::from_millis(320);
 pub enum What {
     Page,
     Sidebar,
+    SidebarAway,
     Panel,
     Sheet,
 }
@@ -32,6 +33,7 @@ struct Before {
 
 pub struct Slide {
     pub what: What,
+    form: Form,
     from: usize,
     far: f32,
     moving: Live<[f32; 2]>,
@@ -58,6 +60,7 @@ impl Slide {
         match self.what {
             What::Sheet => self.moving.snap([0.0, by]),
             What::Sidebar => self.moving.snap([by - self.far, 0.0]),
+            What::SidebarAway => self.moving.snap([-by, 0.0]),
             What::Page | What::Panel => self.moving.snap([by, 0.0]),
         };
         self.under.snap([(done - 1.0) * UNDER_LAG * self.far, 0.0]);
@@ -69,6 +72,7 @@ impl Slide {
         let (to, velocity) = match self.what {
             What::Sheet => ([0.0, done * self.far], [0.0, velocity]),
             What::Sidebar => ([(done - 1.0) * self.far, 0.0], [velocity, 0.0]),
+            What::SidebarAway => ([-done * self.far, 0.0], [-velocity, 0.0]),
             What::Page | What::Panel => ([done * self.far, 0.0], [velocity, 0.0]),
         };
         self.moving.set_with_velocity(to, velocity);
@@ -160,7 +164,7 @@ fn begin(s: &mut App, what: What, far: f32) -> bool {
     if what == What::Page && before.is_none() {
         return false;
     }
-    s.ov.swipe.slide = Some(Slide { what, from: narrow::depth(s), far: far.max(1.0), moving: Live::new([0.0, 0.0]), under: Live::new([0.0, 0.0]), shade: Live::new(0.0), before, lands: None });
+    s.ov.swipe.slide = Some(Slide { what, form: agenthail_ui::form::now(), from: narrow::depth(s), far: far.max(1.0), moving: Live::new([0.0, 0.0]), under: Live::new([0.0, 0.0]), shade: Live::new(0.0), before, lands: None });
     true
 }
 
@@ -172,6 +176,7 @@ fn finish(s: &mut App, commit: bool) {
         }
         What::Page => {}
         What::Sidebar => s.ov.drawer.open = true,
+        What::SidebarAway => s.ov.drawer.open = false,
         What::Panel | What::Sheet => s.ov.inspector.set_open(false),
     }
 }
@@ -228,9 +233,17 @@ pub fn grip(s: &mut App, d: &Drag, far: f32, still: bool, tx: &mut Tx) {
     dragged(s, d, d.dy, d.velocity()[1], still, tx, |_| Some((What::Sheet, far)));
 }
 
+pub fn sidebar_away(s: &mut App, d: &mut Drag, far: f32, still: bool, tx: &mut Tx) {
+    dragged(s, d, -d.dx, -d.velocity()[0], still, tx, |s| s.ov.drawer.open.then_some((What::SidebarAway, far)));
+}
+
+pub fn panel_away(s: &mut App, d: &mut Drag, far: f32, still: bool, tx: &mut Tx) {
+    dragged(s, d, d.dx, d.velocity()[0], still, tx, |_| Some((What::Panel, far)));
+}
+
 pub fn settle(s: &mut App) -> bool {
     let Some(sl) = &s.ov.swipe.slide else { return false };
-    if sl.from != narrow::depth(s) || !agenthail_ui::form::one_page() {
+    if sl.from != narrow::depth(s) || sl.form != agenthail_ui::form::now() || sl.what != What::SidebarAway && !agenthail_ui::form::one_page() {
         s.ov.swipe.slide = None;
         return true;
     }

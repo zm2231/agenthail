@@ -171,7 +171,13 @@ impl Over {
     }
 
     pub fn own(&self) -> Own {
-        if self.inbox.reading() { feed::decisions::own(self.inbox.inbox.as_ref()) } else { Own::Heard }
+        if self.inbox.reading() {
+            feed::decisions::own(self.inbox.inbox.as_ref())
+        } else if self.inbox.unreached {
+            Own::Failed
+        } else {
+            Own::Heard
+        }
     }
 
     pub fn needs_in(&self, project: &str) -> Option<usize> {

@@ -120,7 +120,7 @@ fn sheet_height(shape: Shape) -> f32 {
 }
 
 fn drawer(s: &App, sidebar: El, shape: Shape, still: bool, k: &Kit) -> Vec<El> {
-    let pulled = swipe::slide(s, What::Sidebar);
+    let pulled = swipe::slide(s, What::Sidebar).or_else(|| swipe::slide(s, What::SidebarAway));
     if !s.ov.drawer.open && pulled.is_none() {
         return Vec::new();
     }
@@ -140,6 +140,7 @@ fn drawer(s: &App, sidebar: El, shape: Shape, still: bool, k: &Kit) -> Vec<El> {
         .pr(end + space::S8)
         .child(col().w_full().grow(1.0).min_h(0.0).child(sidebar))
         .children(foot(s, k));
+    let body = if whole { body } else { body.claims_drag_axis(true).on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| swipe::sidebar_away(s, d, w, still, tx)) };
     let shade = (!whole).then(|| shade("sidebar-shade", still, |s| s.ov.drawer.open = false));
     match pulled {
         Some(p) => shade.map(|e| p.shades(e)).into_iter().chain([p.moves(body)]).collect(),
@@ -161,7 +162,7 @@ fn sheet(s: &App, detail: Detail, shape: Shape, still: bool, k: &Kit) -> Vec<El>
         (swipe::slide(s, What::Sheet), pane, (0.0, h))
     } else {
         let w = panel_width(shape);
-        let pane = pane.w(w).pin(None, Some(0.0), Some(0.0), Some(0.0)).pt(top).pr(right).pb(bottom.max(shape.keyboard)).child(head).child(body);
+        let pane = pane.w(w).pin(None, Some(0.0), Some(0.0), Some(0.0)).pt(top).pr(right).pb(bottom.max(shape.keyboard)).child(head).child(body).claims_drag_axis(true).on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| swipe::panel_away(s, d, w, still, tx));
         (swipe::slide(s, What::Panel), pane, (w, 0.0))
     };
     match pulled {
@@ -219,7 +220,7 @@ fn frame_in(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, shape: S
         root = root.children(drawer(s, sidebar, shape, still, &k)).on_edge_drag(SwipeEdge::Left, EDGE_SWIPE, move |s: &mut App, d: &mut Drag, tx: &mut Tx| {
             let far = |what| match what {
                 What::Page => shape.size.0,
-                What::Sidebar => drawer_width(shape),
+                What::Sidebar | What::SidebarAway => drawer_width(shape),
                 What::Panel => panel_width(shape),
                 What::Sheet => sheet_height(shape),
             };
