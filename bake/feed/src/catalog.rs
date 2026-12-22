@@ -944,7 +944,7 @@ impl Client {
     pub(crate) fn session_stream(&self, session: &str, after: u64, budget: Duration) -> Result<impl std::io::BufRead + use<>> {
         let agent = ureq::AgentBuilder::new().timeout(budget).build();
         let response = agent
-            .get(&format!("{}/api/v1/session-stream?id={}&after={after}", self.base, enc(session)))
+            .get(&format!("{}/api/v1/session-stream?id={}&resultLimit={}&after={after}", self.base, enc(session), crate::body::RESULT_LIMIT))
             .set("Authorization", &format!("Bearer {}", self.token))
             .set("Accept", "text/event-stream")
             .call()

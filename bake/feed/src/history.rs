@@ -106,7 +106,7 @@ fn page_miss(code: u16, body: &str) -> Miss {
 
 impl Client {
     pub fn session_page(&self, session: &str, before: i64) -> Result<Page, Miss> {
-        let mut path = format!("/api/v1/session?id={}&timeline=1&limit={PAGE_EXCHANGES}", enc(session));
+        let mut path = format!("/api/v1/session?id={}&timeline=1&limit={PAGE_EXCHANGES}&resultLimit={}", enc(session), crate::body::RESULT_LIMIT);
         if before > 0 {
             path.push_str(&format!("&timelineBefore={before}"));
         }
@@ -198,10 +198,10 @@ mod tests {
             (200, r#"{"catchingUp":true,"timeline":{"nextBefore":0,"items":[]}}"#),
         ]));
         let page = client.session_page("s 1", 0).unwrap();
-        assert_eq!(seen.recv().unwrap().0, "/api/v1/session?id=s+1&timeline=1&limit=50");
+        assert_eq!(seen.recv().unwrap().0, "/api/v1/session?id=s+1&timeline=1&limit=50&resultLimit=1024");
         assert_eq!((page.next_before, page.items[0].body_ref.as_deref(), page.items[0].truncated), (12, Some("body-a"), true));
         assert_eq!(client.session_page("s1", 12), Err(Miss::Gone));
-        assert_eq!(seen.recv().unwrap().0, "/api/v1/session?id=s1&timeline=1&limit=50&timelineBefore=12");
+        assert_eq!(seen.recv().unwrap().0, "/api/v1/session?id=s1&timeline=1&limit=50&resultLimit=1024&timelineBefore=12");
         assert_eq!(client.session_page("s1", 1), Ok(Page::default()));
         assert_eq!(client.session_page("s1", 3), Err(Miss::Failed("transcript unavailable".into())));
         assert_eq!(client.session_page("s1", 3), Err(Miss::Failed("disk".into())));

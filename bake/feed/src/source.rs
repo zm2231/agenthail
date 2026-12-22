@@ -59,7 +59,7 @@ impl Live {
         let id: String = url::form_urlencoded::byte_serialize(self.session.as_bytes()).collect();
         let mut after = 0u64;
         while alive.strong_count() > 0 {
-            let url = format!("{}/api/v1/session-stream?id={id}&after={after}", self.base);
+            let url = format!("{}/api/v1/session-stream?id={id}&resultLimit={}&after={after}", self.base, crate::body::RESULT_LIMIT);
             let response = agent
                 .get(&url)
                 .set("Authorization", &format!("Bearer {}", self.token))

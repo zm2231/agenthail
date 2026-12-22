@@ -3,6 +3,7 @@ use serde_json::Value;
 use crate::catalog::{Client, enc};
 
 pub const BODY_CAP: usize = 8 << 20;
+pub const RESULT_LIMIT: usize = 1024;
 const RESTARTS: usize = 3;
 
 #[derive(Clone, Debug, PartialEq)]
