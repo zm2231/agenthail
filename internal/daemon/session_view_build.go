@@ -18,6 +18,7 @@ type sessionViewCacheKey struct {
 	scope            string
 	filters          SessionViewFilters
 	catalog          registry.CatalogPresentationKey
+	heldWork         uint64
 	codexRecentHours int
 	host             dashboardHost
 	epoch            string
@@ -36,6 +37,7 @@ type sessionViewBuild struct {
 
 type sessionViewCapture struct {
 	key      sessionViewCacheKey
+	held     map[string][]heldWorkRow
 	sequence uint64
 	now      time.Time
 }
@@ -57,8 +59,12 @@ func (d *Daemon) captureSessionView(ctx context.Context, request sessionViewRequ
 	if err != nil {
 		return sessionViewCapture{}, err
 	}
-	key := sessionViewCacheKey{scope: request.Scope, filters: request.Filters, catalog: catalog, codexRecentHours: config.CodexRecentHours, host: d.localHost(), epoch: epoch}
-	return sessionViewCapture{key: key, sequence: sequence, now: now}, nil
+	held, heldVersion, err := d.heldWorkForView()
+	if err != nil {
+		return sessionViewCapture{}, err
+	}
+	key := sessionViewCacheKey{scope: request.Scope, filters: request.Filters, catalog: catalog, heldWork: heldVersion, codexRecentHours: config.CodexRecentHours, host: d.localHost(), epoch: epoch}
+	return sessionViewCapture{key: key, held: held, sequence: sequence, now: now}, nil
 }
 
 func (d *Daemon) buildSessionView(ctx context.Context, request sessionViewRequest, capture sessionViewCapture, projections *presentationFingerprints) (*sessionViewBuild, error) {
@@ -76,10 +82,6 @@ func (d *Daemon) buildSessionView(ctx context.Context, request sessionViewReques
 		d.presentation.building(request.Scope)
 	}
 	read, err := d.readCatalogPresentation(ctx, request, projections)
-	if err != nil {
-		return nil, err
-	}
-	held, err := d.heldWorkForView()
 	if err != nil {
 		return nil, err
 	}
@@ -105,7 +107,7 @@ func (d *Daemon) buildSessionView(ctx context.Context, request sessionViewReques
 		}
 		if record.HostID == "" {
 			row.TurnState = turnStateOf(&row, record.Judgment, directory)
-			row.HeldWork = held[record.ID]
+			row.HeldWork = capture.held[record.ID]
 			local := host
 			row.Host = &local
 			session := surface.Session{ID: record.ID, Surface: row.Surface, Status: row.Status, RuntimeKind: row.RuntimeKind, LastActive: row.LastActive}

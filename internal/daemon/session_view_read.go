@@ -63,18 +63,22 @@ func (p *presentationClock) cached(capture sessionViewCapture) *sessionViewBuild
 	return nil
 }
 
-// store keeps a build unless one captured later has seen another catalog, which this one could only hide.
+func (k sessionViewCacheKey) sameFacts(other sessionViewCacheKey) bool {
+	return k.catalog == other.catalog && k.heldWork == other.heldWork
+}
+
+// store keeps a build unless one captured later has seen other facts, which this one could only hide.
 func (p *presentationClock) store(build *sessionViewBuild) {
 	p.Lock()
 	defer p.Unlock()
 	p.builds++
 	if slices.ContainsFunc(p.views, func(old *sessionViewBuild) bool {
-		return old.key.catalog != build.key.catalog && old.sequence > build.sequence
+		return !old.key.sameFacts(build.key) && old.sequence > build.sequence
 	}) {
 		return
 	}
 	p.views = slices.DeleteFunc(p.views, func(old *sessionViewBuild) bool {
-		return old.key.catalog != build.key.catalog || old.key == build.key
+		return !old.key.sameFacts(build.key) || old.key == build.key
 	})
 	p.views = slices.Insert(p.views, 0, build)
 	if len(p.views) > sessionViewCacheSize {
