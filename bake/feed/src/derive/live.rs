@@ -656,7 +656,8 @@ impl Overview {
         self.base.updated_at = at.to_string();
         self.base.host_epoch = epoch.to_string();
         self.base.catalog_seq = seq;
-        let before = std::mem::replace(&mut self.sessions, Arc::new(sessions));
+        let before = Arc::clone(&self.sessions);
+        self.sessions = shared_sessions(&before, sessions);
         self.reconcile();
         let filed = self.follow_archive();
         self.stale |= ticked || filed || *self.sessions != *before;

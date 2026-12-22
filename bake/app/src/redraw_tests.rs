@@ -93,6 +93,28 @@ fn a_catalog_round_that_changes_nothing_does_not_redraw() {
 }
 
 #[test]
+fn a_heartbeat_with_the_same_chats_in_a_new_minute_does_not_redraw() {
+    let dir = Dir::new("redraw-heartbeat");
+    let mut app = app(sessions(&["a", "b"]), &dir);
+    app.fixtures = None;
+    let mut rt = counting(app);
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("a")));
+    let rows = sessions(&["a", "b"]);
+    let beat = |seq: u64, rows: Vec<Session>| vec![Bg::Snapshot(at(seq), EPOCH.into(), seq, rows, None)];
+    views(&mut rt, beat(2, rows.clone()));
+    for seq in 3..6 {
+        let shown = crate::quiet::shown_minute(&rt.state);
+        settle(&mut rt);
+        let drawn = views(&mut rt, beat(seq, rows.clone()));
+        if crate::quiet::shown_minute(&rt.state) == shown {
+            assert_eq!(drawn, 0, "the same chats in the next catalog minute, with the clock's minute unchanged");
+            return;
+        }
+    }
+    panic!("the wall clock's minute kept turning");
+}
+
+#[test]
 fn send_settings_redraw_only_when_they_change() {
     let mut rt = open("a");
     views(&mut rt, vec![Bg::SendSettings("queue".into(), HashMap::new(), Vec::new())]);
