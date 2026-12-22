@@ -37,7 +37,8 @@ func codexAsyncQuestion(threadID string, item map[string]any) (surface.ProviderQ
 		if strings.TrimSpace(title) == "" {
 			return surface.ProviderQuestion{}, false
 		}
-		asked := surface.Question{Question: title}
+		secret, _ := entry["isSecret"].(bool)
+		asked := surface.Question{Question: title, Secret: &secret}
 		for _, option := range asList(entry["options"]) {
 			if label, _ := option.(string); strings.TrimSpace(label) != "" {
 				asked.Options = append(asked.Options, surface.QuestionOption{Label: label})

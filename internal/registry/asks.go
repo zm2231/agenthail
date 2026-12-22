@@ -55,6 +55,7 @@ type AskQuestion struct {
 	Default     string      `json:"default,omitempty"`
 	Links       []AskLink   `json:"links,omitempty"`
 	Detail      string      `json:"detail,omitempty"`
+	Secret      *bool       `json:"secret,omitempty"`
 }
 
 type AskHop struct {
