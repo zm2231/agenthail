@@ -10,6 +10,7 @@ use crate::App;
 
 const PANEL_MOST: f32 = 360.0;
 const DRAWER_MOST: f32 = 340.0;
+const SIDEBAR_LEAST: f32 = 240.0;
 const SHEET_TOP: f32 = 24.0;
 const SHEET_RADIUS: f32 = 16.0;
 const EDGE_SWIPE: f32 = 24.0;
@@ -156,9 +157,12 @@ fn sheet(detail: Detail, shape: Shape, still: bool, k: &Kit) -> Vec<El> {
 }
 
 pub fn frame(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, main_kit: &Kit) -> El {
+    frame_in(cx, s, sidebar, page, form::shape(), main_kit)
+}
+
+fn frame_in(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, shape: Shape, main_kit: &Kit) -> El {
     let k = cx.kit();
     let still = cx.is_reduced_motion();
-    let shape = form::shape();
     let [top, right, _, left] = shape.safe;
     let Page { title, actions, body, detail } = page;
     let mut bar = row().key("page-bar").w_full().h(TARGET).pl(space::S4).pr(space::S8).items_center();
@@ -236,9 +240,27 @@ fn half_bar(s: &App, page: &mut Page, sidebar_hidden: bool, k: &Kit) -> El {
     if page.detail.is_some() { bar.child(panel_button(s, k)) } else { bar }
 }
 
-pub fn half_open(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, mut page: Page, fold: Fold, main_kit: &Kit) -> El {
-    let k = cx.kit();
+fn one_half(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, fold: Fold, main_kit: &Kit) -> El {
     let shape = form::shape();
+    let ([top, right, bottom, left], (w, h)) = (shape.safe, shape.size);
+    let (x, half) = if fold.across {
+        (0.0, Shape { size: (w, fold.from.min(h - shape.keyboard)), safe: [top, right, 0.0, left], keyboard: 0.0, ..shape })
+    } else if w - fold.to >= fold.from {
+        (fold.to, Shape { size: (w - fold.to, h), safe: [top, right, bottom, 0.0], ..shape })
+    } else {
+        (0.0, Shape { size: (fold.from, h), safe: [top, 0.0, bottom, left], ..shape })
+    };
+    let (wide, tall) = half.size;
+    let page = frame_in(cx, s, sidebar, page, half, main_kit);
+    el().key("half-open").w_full().h_full().fill(theme::ground()).child(col().key("one-half").pin(Some(x), Some(0.0), None, None).w(wide).h(tall).clip_soft(0.0).child(page))
+}
+
+pub fn half_open(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, mut page: Page, fold: Fold, main_kit: &Kit) -> El {
+    let shape = form::shape();
+    if shape.form == Form::Compact {
+        return one_half(cx, s, sidebar, page, fold, main_kit);
+    }
+    let k = cx.kit();
     let [top, right, bottom, left] = shape.safe;
     let panel = page.detail.is_some() && s.ov.inspector.is_open() && !s.ov.drawer.open;
     let bar = half_bar(s, &mut page, panel && sidebar.is_some(), &k);
@@ -261,7 +283,10 @@ pub fn half_open(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, mut page: Page,
     if fold.across {
         let above = fold.from.min(shape.size.1 - shape.keyboard);
         let crease = el().key("crease").w_full().h(fold.to - above).shrink_by(0.0);
-        return root.child(main.w_full().h(above).shrink_by(0.0).pt(top).pl(left).pr(right)).child(crease).child(side.w_full().h(1.0).grow(1.0).pl(left).pr(right).pb(bottom));
+        let root = root.child(main.w_full().h(above).shrink_by(0.0).pt(top).pl(left).pr(right)).child(crease);
+        let left_below = shape.size.1 - fold.to - end;
+        let least = if panel { TARGET * 2.0 } else { SIDEBAR_LEAST };
+        return if left_below < least { root } else { root.child(side.w_full().h(1.0).grow(1.0).pl(left).pr(right).pb(end)) };
     }
     let crease = el().key("crease").w(fold.to - fold.from).h_full().shrink_by(0.0);
     let (first, second) = if panel { (main, side) } else { (side, main) };

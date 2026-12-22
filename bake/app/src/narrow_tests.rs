@@ -139,7 +139,7 @@ fn on_the_crease(rt: &Runtime<App>, across: bool, from: f32, to: f32) -> Vec<Str
     for at in (0..).map(|i| i as f32 * 4.0).take_while(|at| *at < end) {
         for line in [from + 0.5, to - 0.5] {
             let (x, y) = if across { (at, line) } else { (line, at) };
-            found.extend(rt.elements_at(x, y).into_iter().map(|e| e.path().to_string()).filter(|p| p.contains("/half-open/") && !p.ends_with("/crease")));
+            found.extend(rt.elements_at(x, y).into_iter().map(|e| e.path().to_string()).filter(|p| p.contains("/half-open/") && !p.ends_with("/crease") || p.contains("rename-area/") || p.contains("computers-area/")));
         }
     }
     found.dedup();
@@ -169,6 +169,89 @@ fn a_phone_bent_either_way_at_any_width_keeps_text_and_buttons_off_the_crease() 
         assert!(shown(&rt, "half-sidebar") && !shown(&rt, "panel"), "the sidebar takes the panel's half");
         press(&mut rt, "show-panel");
         assert!(shown(&rt, "panel") && !shown(&rt, "half-sidebar"));
+    }
+}
+
+fn bend(rt: &mut Runtime<App>, size: (f32, f32), across: bool) -> (f32, f32) {
+    rt.set_viewport(size, 1.0);
+    let middle = if across { size.1 } else { size.0 } / 2.0;
+    let (from, to) = (middle - 10.0, middle + 10.0);
+    let (bounds, way) = if across { ([0.0, from, size.0, 20.0], DisplayFeatureOrientation::Horizontal) } else { ([from, 0.0, 20.0, size.1], DisplayFeatureOrientation::Vertical) };
+    rt.set_display_features([DisplayFeature::fold(bounds, way, DisplayFeatureState::HalfOpened)]);
+    settle(rt);
+    (from, to)
+}
+
+#[test]
+fn a_sheet_fills_the_width_and_stays_in_one_half_of_a_bent_phone() {
+    if !isolated("narrow::a_sheet_fills_the_width_and_stays_in_one_half_of_a_bent_phone") {
+        return;
+    }
+    let dir = Dir::new("narrow-sheet");
+    let mut rt = opened(&dir, PHONE);
+    go(&mut rt, Route::session("a"));
+    rt.update(|s, _| s.menus.renaming = Some("a".into()));
+    settle(&mut rt);
+    let sheet = rect(&rt, "rename");
+    assert_eq!((sheet[0], sheet[0] + sheet[2]), (8.0, PHONE.0 - 8.0));
+    for (size, across) in [(PHONE, true), (PHONE, false), (UPRIGHT, true), (UPRIGHT, false), (SIDEWAYS, true), (SIDEWAYS, false)] {
+        let (_, to) = bend(&mut rt, size, across);
+        let sheet = rect(&rt, "rename");
+        assert!(sheet[if across { 1 } else { 0 }] >= to && sheet[2] > 100.0, "{size:?} {across} {sheet:?}");
+        assert!(sheet[0] + sheet[2] <= size.0 && sheet[1] + sheet[3] <= size.1, "{size:?} {across} {sheet:?}");
+    }
+}
+
+#[test]
+fn a_bent_phone_too_narrow_for_two_pages_shows_one_in_one_half() {
+    if !isolated("narrow::a_bent_phone_too_narrow_for_two_pages_shows_one_in_one_half") {
+        return;
+    }
+    let dir = Dir::new("narrow-one-half");
+    let mut rt = opened(&dir, PHONE);
+    for across in [true, false] {
+        rt.set_keyboard_inset(0.0);
+        go(&mut rt, Route::session("a"));
+        rt.update(|s, _| s.ov.inspector.set_open(false));
+        let (from, to) = bend(&mut rt, PHONE, across);
+        assert!(shown(&rt, "page") && !shown(&rt, "half-sidebar") && !shown(&rt, "panel") && !shown(&rt, "sidebar-screen"));
+        assert_eq!(on_the_crease(&rt, across, from, to), Vec::<String>::new());
+        press(&mut rt, "show-panel");
+        assert!(shown(&rt, "panel-sheet"));
+        assert_eq!(on_the_crease(&rt, across, from, to), Vec::<String>::new());
+        press(&mut rt, "close-panel");
+        assert!(!shown(&rt, "panel-sheet"));
+        press(&mut rt, "page-back");
+        rt.update(|s, _| s.ov.drawer.open = true);
+        settle(&mut rt);
+        assert!(shown(&rt, "sidebar-screen"));
+        assert_eq!(on_the_crease(&rt, across, from, to), Vec::<String>::new());
+        rt.update(|s, _| s.ov.drawer.open = false);
+    }
+}
+
+#[test]
+fn the_keyboard_never_covers_the_lower_half_of_a_bent_phone() {
+    if !isolated("narrow::the_keyboard_never_covers_the_lower_half_of_a_bent_phone") {
+        return;
+    }
+    let dir = Dir::new("narrow-keyboard");
+    let mut rt = opened(&dir, UPRIGHT);
+    go(&mut rt, Route::session("a"));
+    for (panel, keyboard) in [(false, 200.0), (true, 340.0)] {
+        rt.update(move |s, _| s.ov.inspector.set_open(panel));
+        let (_, to) = bend(&mut rt, UPRIGHT, true);
+        let side = if panel { "panel" } else { "half-sidebar" };
+        rt.set_keyboard_inset(keyboard);
+        settle(&mut rt);
+        let keys = UPRIGHT.1 - keyboard;
+        assert!(shown(&rt, side));
+        let low: Vec<_> = rt.elements_at(UPRIGHT.0 / 2.0, keys + 20.0).into_iter().map(|e| e.path().to_string()).filter(|p| p.contains(&format!("/{side}/"))).collect();
+        assert_eq!(low, Vec::<String>::new());
+        rt.set_keyboard_inset(UPRIGHT.1 - to - 10.0);
+        settle(&mut rt);
+        assert!(!shown(&rt, side) && shown(&rt, "page"), "no room is left under the fold");
+        rt.set_keyboard_inset(0.0);
     }
 }
 

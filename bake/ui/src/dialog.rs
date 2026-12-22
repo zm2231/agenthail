@@ -51,7 +51,7 @@ pub fn over(key: &str, title: &str, close: Option<&TxHandler>, body: El, k: &Kit
     let spring = Spring::new(0.32, 0.0);
     let area = col()
         .key(format!("{key}-area"))
-        .pin(Some(top), Some(right + space::S8), Some(bottom + space::S8), Some(left + space::S8))
+        .pin(Some(left + space::S8), Some(top), Some(right + space::S8), Some(bottom + space::S8))
         .items_center()
         .justify_end()
         .child(sheet)
