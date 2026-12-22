@@ -18,6 +18,7 @@ pub mod proof;
 pub mod review_brief;
 mod same;
 pub mod sessions;
+pub mod stopped;
 pub mod tails;
 pub mod text;
 pub mod timeline;
@@ -42,6 +43,8 @@ mod behaviour_tests;
 mod brief_reply_tests;
 #[cfg(test)]
 mod needs_tests;
+#[cfg(test)]
+mod stopped_tests;
 #[cfg(test)]
 mod live_tests;
 #[cfg(test)]

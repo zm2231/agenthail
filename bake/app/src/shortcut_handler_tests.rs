@@ -63,7 +63,7 @@ fn ready(s: &mut App, from: &Route) {
         s.ov.projects.keys.set(&project(n), n, |p| listed.contains(p));
     }
     s.ov.hands_on = (1..=5).map(chat).collect();
-    s.ov.needs = vec![Need { kind: NeedKind::Question, group: NeedGroup::Waiting, project: "Project 7".into(), project_key: project(7), title: "Which way?".into(), who: chat(7), at: at(1), target: Target::Session(chat(7)), host: String::new(), label: None, questions: 1 }];
+    s.ov.needs = vec![Need { kind: NeedKind::Question, group: NeedGroup::Waiting, project: "Project 7".into(), project_key: project(7), title: "Which way?".into(), who: chat(7), at: at(1), target: Target::Session(chat(7)), host: String::new(), label: None, questions: 1, full: String::new() }];
     crate::over::nav::go(s, from.clone());
 }
 

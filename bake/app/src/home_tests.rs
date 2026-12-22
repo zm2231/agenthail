@@ -320,6 +320,36 @@ fn a_work_item_waiting_on_you_shows_on_home_and_in_its_projects_count() {
     assert_eq!(count.as_deref(), Some("1"), "the sidebar counts it against its project");
 }
 
+#[test]
+fn a_chat_stopped_by_an_api_error_shows_a_plain_reason_with_the_full_text_on_hover() {
+    if !isolated("home::a_chat_stopped_by_an_api_error_shows_a_plain_reason_with_the_full_text_on_hover") {
+        return;
+    }
+    let dir = Dir::new("home-api-error");
+    let raw = "Claude API error: API Error: 400 Claude Code 2.1.280 does not support this model; version 2.1.290 or newer is required. Run 'claude update', or update the Claude desktop app, then try again.";
+    let short = feed::derive::stopped::TOO_OLD;
+    let stopped = session("x", 2, json!({"name": "@perf-app", "status": "idle", "project": {"id": "p2", "name": "p2"}, "attention": {"kind": "stopped", "reason": raw}, "display": {"kind": "stopped", "label": "Stopped", "detail": raw}}));
+    let daemon = json!({"key": "stopped:x", "group": "stopped", "sessionId": "x", "projectId": "p2", "kind": "stopped", "reason": raw, "since": "2026-11-27T09:40:00Z"});
+    for decisions in [vec![daemon], Vec::new()] {
+        let from_daemon = !decisions.is_empty();
+        let mut sessions = crew();
+        sessions.push(stopped.clone());
+        let mut rt = opened(&dir, SIZE, true, Scene { sessions, decisions: Some(decisions), ..busy() });
+        rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::Home));
+        rt.settle_all();
+        rt.frame(DT);
+        let shown = rt.elements().into_iter().filter(|e| !e.exiting).collect::<Vec<_>>();
+        assert!(!shown.iter().any(|e| e.text.as_deref().is_some_and(|t| t.starts_with("Claude API error"))), "no raw error text shows (from the daemon's list: {from_daemon}): {:?}", texts(&rt));
+        let title = shown.iter().find(|e| e.text.as_deref() == Some(short)).unwrap_or_else(|| panic!("the card says {short:?} (from the daemon's list: {from_daemon}): {:?}", texts(&rt)));
+        assert_eq!(title.help.as_deref(), Some(raw), "and keeps the daemon's text as its tooltip");
+        rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::project("p2")));
+        rt.settle_all();
+        rt.frame(DT);
+        let second: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("s-x")).filter_map(|e| e.text).collect();
+        assert!(second.iter().any(|t| t == short) && !second.iter().any(|t| t.starts_with("Claude API error")), "the sidebar row's second line says it plainly (from the daemon's list: {from_daemon}): {second:?}");
+    }
+}
+
 fn snap(rt: &mut Runtime<App>, size: (f32, f32), path: &std::path::Path) {
     let gpu = rune::render::Gpu::headless();
     let mut renderer = rune::render::Renderer::new(&gpu.device, rune::render::OFFSCREEN_FORMAT);

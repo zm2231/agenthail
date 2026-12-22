@@ -41,9 +41,13 @@ fn heading(w: &World, d: &Decision, request: Option<&OpenRequest>) -> String {
     let said = match request {
         Some(request) => waiting::request_heading(request, &who(w, d)),
         None if !d.work_title.is_empty() => d.work_title.clone(),
-        None => d.reason_text(),
+        None => shortened(d).unwrap_or_else(|| d.reason_text()),
     };
     crate::over::plain(&said)
+}
+
+fn shortened(d: &Decision) -> Option<String> {
+    feed::derive::stopped::title(&d.reason_text())
 }
 
 pub fn title_of(w: &World, d: &Decision) -> String {
@@ -188,7 +192,14 @@ pub fn card(s: &App, d: &Decision, questions_max: Option<f32>, k: &Kit, main_kit
         .radius(agenthail_ui::theme::radius::CARD)
         .fill(agenthail_ui::theme::you_wash())
         .child(head(s, d, &id, switcher, k))
-        .children((!repeated).then(|| text(title).font(k.text(TITLE)).color(agenthail_ui::theme::ink()).wrap()))
+        .children((!repeated).then(|| {
+            let full = (!matches!(kind, Kind::Question(..)) && d.work_title.is_empty() && shortened(d).is_some()).then(|| d.reason_text());
+            let shown = text(title).font(k.text(TITLE)).color(agenthail_ui::theme::ink()).wrap();
+            match full {
+                Some(full) => shown.help(full),
+                None => shown,
+            }
+        }))
         .children(work_link(d, k))
         .children(covers(d, k));
     let body = match kind {
