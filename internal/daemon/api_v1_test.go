@@ -29,12 +29,14 @@ import (
 const apiTestPNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
 
 // pairingRemoteAccess turns on remote access through a fake tailscale that
-// serves this daemon at agenthail.example.ts.net:7412.
+// serves this daemon at agenthail.example.ts.net:7412 and, like a CLI newer than
+// its background service, warns on stderr every time.
 func pairingRemoteAccess(t *testing.T) {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	tailscale := filepath.Join(t.TempDir(), "tailscale")
 	script := `#!/bin/sh
+echo 'Warning: client version "1.92.1" != tailscaled server version "1.90.9"' >&2
 case "$*" in
   "status --json") printf '%s\n' '{"BackendState":"Running","Self":{"DNSName":"agenthail.example.ts.net.","Online":true}}' ;;
   "serve status --json") printf '%s\n' '{"AllowFunnel":{},"Web":{"agenthail.example.ts.net:7412":{"Handlers":{"/":{"Proxy":"http://` + dashconfig.DefaultListen + `"}}}}}' ;;
