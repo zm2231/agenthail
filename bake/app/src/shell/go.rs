@@ -1,10 +1,9 @@
-use agenthail_ui::nav::{Event, ProjectView, Route};
+use agenthail_ui::nav::{Event, Route};
 use rune::{PointerPress, Tx};
 
 use crate::App;
 use crate::over;
 use crate::over::nav;
-use crate::shell::rows::View;
 
 pub fn home(s: &mut App, _: &mut Tx) {
     nav::go(s, Route::Home);
@@ -24,18 +23,6 @@ pub fn apps(s: &mut App, _: &mut Tx) {
 
 pub fn project(s: &mut App, key: &str) {
     nav::send(s, Event::ProjectRow(key.to_string()));
-}
-
-pub fn view_route(key: &str, view: View) -> Route {
-    let view = match view {
-        View::Decisions => ProjectView::Decisions,
-        View::Work => ProjectView::Work,
-    };
-    Route::Project { key: key.to_string(), view }
-}
-
-pub fn view(s: &mut App, key: &str, view: View) {
-    nav::go(s, view_route(key, view));
 }
 
 pub fn toggle(s: &mut App, key: &str, open_now: bool) {

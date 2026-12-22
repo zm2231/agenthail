@@ -75,7 +75,7 @@ fn no_reply_is_said_plainly() {
     assert_eq!(world(lead(json!({})), earlier(), late).brief_reply(&asked(false)), Reply::NoReply("No reply from @lead 22m after you asked.".into()));
     assert_eq!(world(lead(json!({})), earlier(), NOW).brief_reply(&asked(false)), Reply::Asked("Asked @lead to catch you up.".into()), "a moment after asking, the notice stands");
     let off = lead(json!({"display": {"kind": "offline", "label": "Offline"}}));
-    assert_eq!(world(off, earlier(), NOW).brief_reply(&asked(false)), Reply::NoReply("@lead is offline and hasn't replied.".into()));
+    assert_eq!(world(off, earlier(), NOW).brief_reply(&asked(false)), Reply::Asked("Asked @lead to catch you up.".into()));
     let stopped = lead(json!({"display": {"kind": "stopped", "label": "Stopped"}}));
     let t = with(earlier(), vec![item("u1", "user", "2026-11-24T11:58:01Z", "t1", ASK)]);
     assert_eq!(world(stopped, t, NOW).brief_reply(&asked(false)), Reply::NoReply("@lead stopped before replying (stopped).".into()));
@@ -209,7 +209,7 @@ fn an_old_read_never_says_no_reply() {
     let mut w = world(replied_since, earlier(), "2026-11-24T12:20:00Z");
     w.tail_read.insert("lead".into(), "2026-11-24T10:01:00Z".into());
     assert_eq!(w.brief_reply(&asked(false)), Reply::Working("Reading @lead's conversation…".into()));
-    let off = lead(json!({"lastActive": "2026-11-24T11:59:00Z", "display": {"kind": "offline", "label": "Offline"}}));
+    let off = lead(json!({"lastActive": "2026-11-24T11:59:00Z", "display": {"kind": "stopped", "label": "Stopped"}}));
     let mut w = world(off, earlier(), NOW);
     w.tail_read.insert("lead".into(), "2026-11-24T10:01:00Z".into());
     assert_eq!(w.brief_reply(&asked(false)), Reply::Working("Reading @lead's conversation…".into()));

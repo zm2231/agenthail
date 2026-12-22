@@ -26,7 +26,7 @@ impl Mark {
             None
         } else if x.waits_on_person() || kind == "waiting" {
             Some(Mark::YourMove)
-        } else if matches!(kind, "limited" | "stopped" | "unavailable" | "offline") {
+        } else if matches!(kind, "limited" | "stopped" | "unavailable") {
             Some(Mark::Failed)
         } else if busy || matches!(kind, "working" | "finishing") {
             Some(Mark::Working)

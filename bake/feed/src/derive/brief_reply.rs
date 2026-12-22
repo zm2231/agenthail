@@ -63,7 +63,7 @@ fn held_up(x: &Session, now: time::OffsetDateTime) -> Option<&'static str> {
 }
 
 fn stopped(x: &Session) -> bool {
-    matches!(x.display.kind.as_str(), "offline" | "stopped" | "limited" | "unavailable")
+    matches!(x.display.kind.as_str(), "stopped" | "limited" | "unavailable")
 }
 
 fn user(i: &Item) -> bool {

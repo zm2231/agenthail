@@ -11,7 +11,7 @@ const REREAD_PAGE: usize = 200;
 pub const SCOPES: [(&str, &str); 4] = [("Working", "running"), ("Recent", "current"), ("All", "all"), ("Archived", "archived")];
 pub const RECENT: usize = 1;
 
-pub const STATUSES: [(&str, &str); 9] = [
+pub const STATUSES: [(&str, &str); 8] = [
     ("unavailable", "Unavailable"),
     ("waiting", "Waiting on you"),
     ("working", "Working"),
@@ -19,7 +19,6 @@ pub const STATUSES: [(&str, &str); 9] = [
     ("stopped", "Stopped"),
     ("finishing", "Finishing"),
     ("queued", "Queued"),
-    ("offline", "Offline"),
     ("idle", "Idle"),
 ];
 

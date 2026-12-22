@@ -326,7 +326,7 @@ pub fn view(s: &App, layer: &mut Vec<El>, k: &Kit) {
             c.menu = false;
             let (a, b, m) = (pick.clone(), pick.clone(), pick.clone());
             list = list.child(agenthail_ui::rows::memo(key.clone(), &c, || {
-                crate::shell::sidebar::chat_row(&c, k)
+                crate::shell::sidebar::chat_row(&c, crate::shell::sidebar::LISTED, k)
                     .key(key.clone())
                     .on_press(move |s: &mut App, tx: &mut Tx| run(s, a.clone(), tx))
                     .on_press_with(rune::Mods::CMD, move |s: &mut App, tx: &mut Tx| run(s, b.clone(), tx))

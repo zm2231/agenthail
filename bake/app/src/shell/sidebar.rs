@@ -10,7 +10,7 @@ use crate::marks::{self, Mark};
 use agenthail_ui::rows::{Part, hash, version};
 use crate::shell::go;
 use crate::shell::pills::{Pill, pill};
-use crate::shell::rows::{self, ChatRow, Group, Second, View, ViewRow};
+use crate::shell::rows::{self, ChatRow, Group, Second};
 use agenthail_ui::theme::{self, BODY, BODY_STRONG, CAPTION, META, space};
 use agenthail_ui::nav::Route;
 
@@ -28,9 +28,12 @@ const MONO: f32 = 18.0;
 const GLYPH: f32 = 14.0;
 const BUTTON: f32 = 20.0;
 const CHILD: f32 = LEFT + CHEVRON_SLOT;
+pub const LISTED: f32 = CHILD;
+const CHAT: f32 = CHILD + space::S12;
 const CREW: f32 = 14.0;
-const TEXT_GAP: f32 = space::S12;
+const TEXT_GAP: f32 = space::S8;
 const MARK_DOT: f32 = 6.0;
+const PIN: f32 = 11.0;
 
 thread_local! {
     static PLACED: RefCell<HashMap<String, [f32; 4]>> = RefCell::default();
@@ -155,7 +158,7 @@ fn chevron(g: &Group, k: &Kit) -> El {
 }
 
 fn group_trailing(g: &Group, k: &Kit) -> El {
-    let shown = if g.needs > 0 { pill(&Pill::Needs(g.needs), k) } else { hint(&g.age, k) };
+    let shown = if g.needs > 0 { text(g.needs.to_string()).key("needs").font(k.text(CAPTION)).color(theme::you()).a11y_hidden() } else { hint(&g.age, k) };
     let mut slot = row().key("trailing").h(k.text_size(BUTTON)).items_center().justify_end().child(shown.group_opacity(if g.selected { 0.0 } else { 1.0 }, 0.0));
     if let Some(key) = g.key.clone() {
         let trigger = format!("group-menu-{key}");
@@ -192,20 +195,6 @@ fn group_head(g: &Group, k: &Kit) -> El {
     r
 }
 
-fn view_row(key: &str, v: &ViewRow, k: &Kit) -> El {
-    let (words, glyph) = match v.view {
-        View::Decisions => ("Decisions", &agenthail_ui::icons::INBOX),
-        View::Work => ("Work", &agenthail_ui::icons::LAYERS),
-    };
-    let id = format!("view-{key}-{words}");
-    let mut r = line(id, VIEW_H, CHILD, v.selected, k).gap(k.text_size(TEXT_GAP)).label(words).child(row().size(k.text_size(GLYPH), k.text_size(GLYPH)).center().child(icon(glyph, k.text_size(GLYPH)).color(theme::ink3())).a11y_hidden()).child(label(words, v.selected, k));
-    if v.view == View::Decisions && v.count > 0 {
-        r = r.description(format!("{} waiting on you", v.count)).child(text(v.count.to_string()).font(k.text(CAPTION)).color(theme::you()).a11y_hidden());
-    }
-    let (key, view) = (key.to_string(), v.view);
-    opens_tabs(r, go::view_route(&key, view)).on_press(move |s: &mut App| go::view(s, &key, view))
-}
-
 fn second_line(second: &Second, k: &Kit) -> El {
     let (words, color) = match second {
         Second::Asks(t) => (t, theme::you()),
@@ -216,9 +205,9 @@ fn second_line(second: &Second, k: &Kit) -> El {
     text(words.clone()).key("second").font(k.text(META)).color(color).truncate().w_full().a11y_hidden()
 }
 
-pub fn chat_row(c: &ChatRow, k: &Kit) -> El {
+pub fn chat_row(c: &ChatRow, base: f32, k: &Kit) -> El {
     let height = if c.second.is_some() { TWO_LINES } else { ONE_LINE };
-    let indent = CHILD + c.depth as f32 * CREW;
+    let indent = base + c.depth as f32 * CREW;
     let glyph = row().key("state").size(k.text_size(GLYPH), k.text_size(GLYPH)).center().children(c.mark.map(|m| marks::glyph(m, k)));
     let mut first = row().key("line1").w_full().gap(k.text_size(space::S4)).items_center().child(text(c.title.clone()).font(k.text(BODY)).color(theme::ink()).truncate().shrink().min_w(0.0).a11y_hidden());
     if c.lead {
@@ -241,9 +230,15 @@ pub fn chat_row(c: &ChatRow, k: &Kit) -> El {
     if let Some(t) = &c.trailing {
         r = r.child(text(t.clone()).key("trailing").font(k.text(CAPTION)).color(theme::ink3()).a11y_hidden());
     }
-    if c.marks.any() {
+    if c.marks.pinned {
+        r = r.child(row().key("pinned").label("Pinned").child(icon(&agenthail_ui::icons::PIN, k.text_size(PIN)).color(theme::ink3())));
+    }
+    if c.marks.snoozed {
+        r = r.child(row().key("snoozed").label("Snoozed").child(icon(&agenthail_ui::icons::CLOCK, k.text_size(PIN)).color(theme::ink3())));
+    }
+    if c.marks.unread {
         let d = k.text_size(MARK_DOT);
-        r = r.child(el().key("marks").size(d, d).radius(d / 2.0).fill(theme::ink3()).label(marks_words(c.marks)));
+        r = r.child(el().key("marks").size(d, d).radius(d / 2.0).fill(theme::ink3()).label("Unread"));
     }
     opens_tabs(r.child(kind), Route::session(&c.id))
         .on_press(move |s: &mut App| go::chat(s, &open_id))
@@ -264,14 +259,10 @@ fn state_words(c: &ChatRow) -> Option<String> {
     })
 }
 
-fn marks_words(m: crate::ui::session_menu::Marks) -> String {
-    [(m.pinned, "Pinned"), (m.unread, "Unread"), (m.snoozed, "Snoozed")].into_iter().filter(|(on, _)| *on).map(|(_, w)| w).collect::<Vec<_>>().join(", ")
-}
-
 fn more_row(g: &Group, k: &Kit) -> El {
     let key = g.key.clone();
     let words = format!("{} more", g.more);
-    line(format!("more-{}", g.id()), VIEW_H, CHILD + k.text_size(GLYPH) + k.text_size(TEXT_GAP), false, k)
+    line(format!("more-{}", g.id()), VIEW_H, CHAT + k.text_size(GLYPH) + k.text_size(TEXT_GAP), false, k)
         .label(words.clone())
         .child(text(words).font(k.text(META)).color(theme::ink3()).a11y_hidden())
         .on_press(move |s: &mut App| go::more_chats(s, key.as_deref()))
@@ -279,21 +270,14 @@ fn more_row(g: &Group, k: &Kit) -> El {
 
 fn group_part<'a>(g: Group, k: &'a Kit) -> Part<'a> {
     let id = format!("group-{}", g.id());
-    let key = g.key.clone().unwrap_or_default();
-    let Group { views, chats, more, .. } = g.clone();
-    let bare = Group { views: Vec::new(), chats: Vec::new(), ..g };
+    let Group { chats, more, .. } = g.clone();
+    let bare = Group { chats: Vec::new(), ..g };
     let head = Group { more: 0, ..bare.clone() };
     let mut parts = vec![Part::row(bare.id(), hash(&head), move || group_head(&head, k))];
-    if bare.open {
-        parts.extend(views.into_iter().map(|v| {
-            let key = key.clone();
-            Part::row(format!("view-{key}-{:?}", v.view), hash(&v), move || view_row(&key, &v, k))
-        }));
-        parts.extend(chats.into_iter().map(|c| Part::row(rows::chat_key(&c.id), hash(&c), move || chat_row(&c, k))));
-        if more > 0 {
-            let tail = bare.clone();
-            parts.push(Part::row(format!("more-{}", bare.id()), (more, &bare.key), move || more_row(&tail, k)));
-        }
+    parts.extend(chats.into_iter().map(|c| Part::row(rows::chat_key(&c.id), hash(&c), move || chat_row(&c, CHAT, k))));
+    if more > 0 {
+        let tail = bare.clone();
+        parts.push(Part::row(format!("more-{}", bare.id()), (more, &bare.key), move || more_row(&tail, k)));
     }
     Part::group(id.clone(), version(bare.open, &parts), move || col().key(id).w_full().gap(space::S2).children(parts.into_iter().map(Part::el)))
 }

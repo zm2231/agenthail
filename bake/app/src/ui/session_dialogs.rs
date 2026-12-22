@@ -19,10 +19,6 @@ impl Marks {
     pub fn of(x: &Session) -> Marks {
         Marks { unread: x.unread(), pinned: x.pinned(), snoozed: x.snoozed(time::OffsetDateTime::now_utc()) }
     }
-
-    pub fn any(self) -> bool {
-        self.unread || self.pinned || self.snoozed
-    }
 }
 
 pub fn button(x: &Session, k: &Kit) -> El {

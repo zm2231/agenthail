@@ -2,12 +2,16 @@ use rune::Runtime;
 use serde_json::json;
 
 use super::{App, DT, Dir, isolated, recorded, runtime, session};
-use agenthail_ui::nav::{ProjectView, Route};
+use agenthail_ui::nav::Route;
 use rune::PointerButton;
 
 const OLD: &str = "2026-11-20T08:00:00Z";
 
 fn crowded(dir: &Dir) -> Runtime<App> {
+    with_pins(dir, &[], &[])
+}
+
+fn with_pins(dir: &Dir, pins: &[(&str, &str)], snoozed: &[&str]) -> Runtime<App> {
     let root = json!({"project": {"id": "p1", "name": "Alpha", "rootPath": "/w/alpha"}});
     let with = |extra: serde_json::Value| {
         let mut v = root.clone();
@@ -24,6 +28,12 @@ fn crowded(dir: &Dir) -> Runtime<App> {
     ];
     list.extend((0..6).map(|i| session(&format!("idle-{i}"), 10 + i, with(json!({})))));
     list.extend((0..2).map(|i| session(&format!("old-{i}"), 30, with(json!({"lastActive": OLD})))));
+    for (id, at) in pins {
+        list.iter_mut().find(|x| x.id == *id).unwrap().pinned_at = Some(at.to_string());
+    }
+    for id in snoozed {
+        list.iter_mut().find(|x| x.id == *id).unwrap().snooze = serde_json::from_value(json!({"wake": "time", "until": "2099-01-01T00:00:00Z"})).unwrap();
+    }
     let mut raw = recorded(1, list);
     raw.projects[0].coordinators = serde_json::from_value(json!([{"name": "lead", "sessionId": "lead", "surface": "claude"}])).unwrap();
     let mut app = crate::empty(feed::derive::live::Overview::recorded(raw), false);
@@ -62,7 +72,8 @@ fn chats_that_are_working_waiting_or_queued_are_never_hidden_by_the_cap() {
         return;
     }
     let dir = Dir::new("sidebar-cap");
-    let rt = crowded(&dir);
+    let mut rt = crowded(&dir);
+    press(&mut rt, "p-p1");
     for id in ["lead", "busy-1", "busy-2", "asks", "queued"] {
         assert!(shown(&rt, id), "{id} shows in its project's group");
     }
@@ -71,6 +82,23 @@ fn chats_that_are_working_waiting_or_queued_are_never_hidden_by_the_cap() {
     assert!(!shown(&rt, "old-0") && !shown(&rt, "old-1"), "idle chats older than a day wait under More");
     let more = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("more-p-p1")).expect("the rest are counted");
     assert_eq!(more.label.as_deref(), Some("6 more"), "four idle chats and two old ones are behind More");
+}
+
+#[test]
+fn a_pin_marks_a_chat_without_changing_where_it_sits() {
+    if !isolated("sidebar::a_pin_marks_a_chat_without_changing_where_it_sits") {
+        return;
+    }
+    let dir = Dir::new("sidebar-pins");
+    let mut rt = with_pins(&dir, &[("old-0", "2026-11-02T08:00:00Z"), ("busy-2", "2026-11-01T08:00:00Z")], &["busy-1"]);
+    assert!(!shown(&rt, "busy-2") && !shown(&rt, "old-0"), "a closed project shows no chats, pinned or not");
+    press(&mut rt, "p-p1");
+    let top = |id: &str| rt.find(&crate::shell::rows::chat_key(id)).unwrap_or_else(|| panic!("{id} shows")).1;
+    assert!(top("busy-1") < top("busy-2"), "a pin moves nothing");
+    assert!(!shown(&rt, "old-0"), "an old pinned chat waits under More like any other");
+    assert_eq!(rt.elements().into_iter().filter(|e| !e.exiting && e.label.as_deref() == Some("Pinned")).count(), 1, "the pinned chat carries the pin");
+    let snoozed = rt.elements().into_iter().filter(|e| !e.exiting && e.label.as_deref() == Some("Snoozed")).count();
+    assert_eq!(snoozed, 1, "the snoozed chat carries the clock");
 }
 
 #[test]
@@ -86,17 +114,19 @@ fn the_selected_chat_shows_even_when_it_is_idle_and_old() {
 }
 
 #[test]
-fn the_chevron_folds_the_group_and_stays_on_the_page() {
-    if !isolated("sidebar::the_chevron_folds_the_group_and_stays_on_the_page") {
+fn projects_start_closed_and_the_chevron_opens_one_without_leaving_the_page() {
+    if !isolated("sidebar::projects_start_closed_and_the_chevron_opens_one_without_leaving_the_page") {
         return;
     }
     let dir = Dir::new("sidebar-chevron");
     let mut rt = crowded(&dir);
-    assert!(rt.state.route() == Some(&Route::Home) && shown(&rt, "asks"), "a project with a chat waiting on you starts open");
+    assert!(rt.state.route() == Some(&Route::Home) && !shown(&rt, "asks") && !shown(&rt, "busy-1"), "a project starts closed even with chats working and waiting on you");
     press(&mut rt, "chevron");
     assert_eq!(rt.state.route(), Some(&Route::Home), "the chevron never navigates");
-    let views = rt.elements().into_iter().any(|e| !e.exiting && e.key.as_deref() == Some("view-p1-Decisions"));
-    assert!(!shown(&rt, "asks") && !views, "the group folds away its rows");
+    assert!(shown(&rt, "asks") && shown(&rt, "busy-1"), "it opens the group");
+    assert!(crate::over::layout::encode(&rt.state).contains(r#""sidebarGroups":{"p1":true}"#), "and a group you opened stays open next time");
+    press(&mut rt, "chevron");
+    assert!(!shown(&rt, "asks"), "the group folds away its rows");
     assert!(crate::over::layout::encode(&rt.state).contains(r#""sidebarGroups":{"p1":false}"#), "the fold is saved with the layout");
     press(&mut rt, "chevron");
     assert!(shown(&rt, "asks"), "and opens again");
@@ -132,10 +162,9 @@ fn each_sidebar_row_opens_its_page_and_a_middle_click_opens_it_in_a_new_tab() {
     }
     let dir = Dir::new("sidebar-routes");
     let mut rt = crowded(&dir);
-    press(&mut rt, "view-p1-Work");
-    assert_eq!(rt.state.route(), Some(&Route::Project { key: "p1".into(), view: ProjectView::Work }), "the Work row opens the project's work");
-    press(&mut rt, "view-p1-Decisions");
-    assert_eq!(rt.state.route(), Some(&Route::Project { key: "p1".into(), view: ProjectView::Decisions }), "the Decisions row opens the project's decisions");
+    press(&mut rt, "p-p1");
+    assert_eq!(rt.state.route(), Some(&Route::project("p1")), "the project's name opens its Overview");
+    assert!(shown(&rt, "asks"), "and opens the group you are now in");
     press(&mut rt, &crate::shell::rows::chat_key("asks"));
     assert_eq!(rt.state.route(), Some(&Route::session("asks")), "a chat row opens the chat");
     let tabs = rt.state.nav.ids().len();

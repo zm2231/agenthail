@@ -69,7 +69,7 @@ pub fn session_row(s: &App, x: &Session, depth: u8, selected: bool, k: &Kit) -> 
     } else {
         None
     };
-    agenthail_ui::rows::memo(format!("srow-{}", x.id), (&c, &place), || crate::shell::sidebar::chat_row(&c, k).key(format!("srow-{}", x.id)).help(place.clone()))
+    agenthail_ui::rows::memo(format!("srow-{}", x.id), (&c, &place), || crate::shell::sidebar::chat_row(&c, crate::shell::sidebar::LISTED, k).key(format!("srow-{}", x.id)).help(place.clone()))
 }
 
 const ALL_PROJECTS: &str = "All projects";

@@ -929,7 +929,7 @@ fn selecting_a_session_scrolls_the_sidebar_to_it() {
         return;
     }
     let dir = Dir::new("reveal");
-    let mut rt = runtime(app(many("target"), &dir), (1100.0, 420.0));
+    let mut rt = runtime(app(many("target"), &dir), (1100.0, 300.0));
 
     rt.update(|s, _| {
         crate::over::nav::go(s, agenthail_ui::nav::Route::session("target"));
