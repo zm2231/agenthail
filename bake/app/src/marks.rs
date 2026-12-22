@@ -1,5 +1,5 @@
 use feed::catalog::Session;
-use rune::{Cycle, El, Icon, LoopSpec, TextStyle, el, icon, oklch, row, text};
+use rune::{Cycle, DotCycle, DotCycleDot, El, Icon, TextStyle, el, icon, oklch, row, text};
 use rune_kit::Kit;
 
 use agenthail_ui::{icons, theme};
@@ -10,7 +10,11 @@ const TILE_RADIUS: f32 = 5.0;
 const TILE_BLEED: f32 = 2.0;
 const SLOT: f32 = 14.0;
 
+const WORKING: f32 = 6.0;
+
 const PULSE: Cycle = Cycle { period: theme::PULSE_SECS, phase: 0.0, stops: &[(0.0, 1.0), (0.5, 0.35), (1.0, 1.0)], still: 1.0, fps: theme::PULSE_HZ };
+
+const WORKING_DOT: &[DotCycleDot] = &[DotCycleDot { x: 0.0, y: 0.0, size: WORKING, radius: WORKING / 2.0, still: 1.0, cycle: Some(PULSE) }];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Mark {
@@ -49,7 +53,10 @@ pub fn glyph(mark: Mark, k: &Kit) -> El {
     };
     let ink3 = theme::ink3();
     let shown = match mark {
-        Mark::Working => dot(6.0).fill(theme::working()).looping(LoopSpec::cycle(PULSE)),
+        Mark::Working => {
+            let side = k.text_size(WORKING);
+            el().size(side, side).dot_cycle(DotCycle { view: WORKING, color: theme::working(), fps: theme::PULSE_HZ, dots: WORKING_DOT, essential: false })
+        }
         Mark::YourMove => dot(7.0).fill(theme::you()),
         Mark::OnAgent => dot(7.0).border(1.5, ink3),
         Mark::Queued => row().gap(k.text_size(theme::space::S2)).child(dot(3.0).fill(ink3)).child(dot(3.0).fill(ink3)),

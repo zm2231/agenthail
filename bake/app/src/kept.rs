@@ -1,5 +1,7 @@
+use std::hash::{DefaultHasher, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -12,6 +14,12 @@ const SETTLE: Duration = Duration::from_secs(1);
 const APART: Duration = Duration::from_secs(30);
 
 static CLOSED: Mutex<bool> = Mutex::new(false);
+static COMPUTER: AtomicU64 = AtomicU64::new(0);
+
+enum Save<T> {
+    Soon(T),
+    Now(T),
+}
 
 fn path() -> Option<PathBuf> {
     Some(kept::path(Path::new(&std::env::var_os("HOME")?)))
@@ -29,8 +37,19 @@ fn latest(s: &App) -> Option<Kept> {
 
 pub fn save(s: &App) {
     if let Some(kept) = latest(s) {
-        let _ = writer().send(Some(kept));
+        let _ = writer().send(Save::Soon((COMPUTER.load(Ordering::Acquire), kept)));
     }
+}
+
+pub fn leaving(s: &App) {
+    if let Some(kept) = latest(s) {
+        let _ = writer().send(Save::Now((COMPUTER.load(Ordering::Acquire), kept)));
+    }
+}
+
+pub fn switched() {
+    COMPUTER.fetch_add(1, Ordering::AcqRel);
+    drop(CLOSED.lock().expect("kept lock"));
 }
 
 pub fn save_now(s: &App) {
@@ -41,21 +60,23 @@ pub fn save_now(s: &App) {
     *closed = true;
 }
 
-pub fn leaving(s: &App) {
-    if s.ov.persist {
-        let _ = writer().send(None);
-    }
-}
-
-fn writer() -> &'static Sender<Option<Kept>> {
-    static WRITER: OnceLock<Sender<Option<Kept>>> = OnceLock::new();
+fn writer() -> &'static Sender<Save<(u64, Kept)>> {
+    static WRITER: OnceLock<Sender<Save<(u64, Kept)>>> = OnceLock::new();
     WRITER.get_or_init(|| {
-        let (tx, rx) = agenthail_ui::wake::to_thread::<Option<Kept>>();
+        let (tx, rx) = agenthail_ui::wake::to_thread();
         std::thread::spawn(move || {
-            write_apart(&rx, SETTLE, APART, |kept| {
+            let mut last = None;
+            write_apart(&rx, SETTLE, APART, |(computer, kept): (u64, Kept)| {
+                let bytes = kept.encode();
+                let mut hasher = DefaultHasher::new();
+                hasher.write(&bytes);
+                let now = Some((computer, hasher.finish()));
                 let closed = CLOSED.lock().expect("kept lock");
-                if let Some(path) = path().filter(|_| !*closed) {
-                    let _ = kept::write(&path, &kept.encode());
+                if *closed || now == last || computer != COMPUTER.load(Ordering::Acquire) {
+                    return;
+                }
+                if path().is_some_and(|path| kept::write(&path, &bytes).is_ok()) {
+                    last = now;
                 }
             })
         });
@@ -63,21 +84,28 @@ fn writer() -> &'static Sender<Option<Kept>> {
     })
 }
 
-fn write_apart<T>(rx: &Receiver<Option<T>>, settle: Duration, apart: Duration, mut write: impl FnMut(T)) {
+fn write_apart<T>(rx: &Receiver<Save<T>>, settle: Duration, apart: Duration, mut write: impl FnMut(T)) {
     let mut written: Option<Instant> = None;
     while let Ok(first) = rx.recv() {
-        let Some(mut latest) = first else { continue };
         let soon = Instant::now() + settle;
         let due = written.map_or(soon, |at| soon.max(at + apart));
+        let mut next = Ok(first);
+        let mut latest = None;
         loop {
-            match rx.recv_timeout(due.saturating_duration_since(Instant::now())) {
-                Ok(Some(next)) => latest = next,
-                Ok(None) | Err(RecvTimeoutError::Timeout) => break,
-                Err(RecvTimeoutError::Disconnected) => return write(latest),
+            match next {
+                Ok(Save::Soon(news)) => latest = Some(news),
+                Ok(Save::Now(news)) => {
+                    latest = Some(news);
+                    break;
+                }
+                Err(_) => break,
             }
+            next = rx.recv_timeout(due.saturating_duration_since(Instant::now()));
         }
-        write(latest);
-        written = Some(Instant::now());
+        if let Some(latest) = latest {
+            write(latest);
+            written = Some(Instant::now());
+        }
     }
 }
 
@@ -90,19 +118,22 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let (wrote, writes) = std::sync::mpsc::channel();
         let ms = Duration::from_millis;
+        let long = Duration::from_secs(10);
         let writer = std::thread::spawn(move || write_apart(&rx, ms(20), Duration::from_secs(600), |n: u32| wrote.send(n).unwrap()));
-        tx.send(Some(1)).unwrap();
-        assert_eq!(writes.recv_timeout(Duration::from_secs(10)), Ok(1), "the first news is kept soon");
+        tx.send(Save::Soon(1)).unwrap();
+        assert_eq!(writes.recv_timeout(long), Ok(1), "the first news is kept soon");
         for n in 2..=20 {
-            tx.send(Some(n)).unwrap();
+            tx.send(Save::Soon(n)).unwrap();
             std::thread::sleep(ms(5));
         }
         assert!(writes.recv_timeout(ms(100)).is_err(), "news arriving all the time isn't written each time");
-        tx.send(None).unwrap();
-        assert_eq!(writes.recv_timeout(Duration::from_secs(10)), Ok(20), "leaving writes the latest at once");
-        tx.send(None).unwrap();
-        assert!(writes.recv_timeout(ms(100)).is_err(), "nothing new, nothing written");
+        tx.send(Save::Now(21)).unwrap();
+        assert_eq!(writes.recv_timeout(long), Ok(21), "leaving writes what is there now, at once");
+        tx.send(Save::Now(22)).unwrap();
+        assert_eq!(writes.recv_timeout(long), Ok(22), "with nothing waiting too");
+        tx.send(Save::Soon(23)).unwrap();
         drop(tx);
+        assert_eq!(writes.recv_timeout(long), Ok(23));
         writer.join().unwrap();
     }
 }

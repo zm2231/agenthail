@@ -31,6 +31,7 @@ fn kept(s: &mut App) -> Value {
 }
 
 fn restart(s: &mut App, kept: Value, moved: Option<Move>) {
+    crate::kept::switched();
     let mut next = crate::beginning(s.ov.persist);
     next.clock = s.clock;
     next.attach.cache = s.attach.cache.take();

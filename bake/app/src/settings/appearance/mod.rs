@@ -30,6 +30,7 @@ pub struct Form {
     pub presets: Option<Result<Vec<Preset>, Failure>>,
     pub thumbs: HashMap<String, Pixels>,
     asked: HashSet<String>,
+    again: HashSet<String>,
     pub waiting: VecDeque<String>,
     pub loading: usize,
     thumbs_dark: Option<bool>,
@@ -158,6 +159,7 @@ fn thumbs(s: &mut Prefs) {
         for path in std::mem::take(&mut s.appearance.waiting) {
             s.appearance.asked.remove(&path);
         }
+        s.appearance.again.clear();
     }
     if let Some(view) = crate::look::view() {
         want_chosen(s, &view);
@@ -194,7 +196,13 @@ fn want_chosen(s: &mut Prefs, view: &fl::View) {
 }
 
 fn want_thumb(s: &mut Prefs, path: &str) {
-    if s.appearance.thumbs.contains_key(path) || s.appearance.asked.contains(path) {
+    if s.appearance.thumbs.contains_key(path) {
+        return;
+    }
+    if s.appearance.asked.contains(path) {
+        if !s.appearance.waiting.iter().any(|p| p == path) {
+            s.appearance.again.insert(path.to_string());
+        }
         return;
     }
     s.appearance.asked.insert(path.to_string());
@@ -202,7 +210,17 @@ fn want_thumb(s: &mut Prefs, path: &str) {
     load_waiting(s);
 }
 
-fn load_waiting(s: &mut Prefs) {
+pub fn load_waiting(s: &mut Prefs) {
+    if super::view_only(s) {
+        for path in std::mem::take(&mut s.appearance.waiting) {
+            s.appearance.asked.remove(&path);
+        }
+        s.appearance.again.clear();
+        return;
+    }
+    if !super::allowance_known(s) {
+        return;
+    }
     while s.appearance.loading < THUMBS_AT_ONCE {
         let Some(path) = s.appearance.waiting.pop_front() else { return };
         let asked = path.clone();
@@ -291,6 +309,9 @@ pub fn take(s: &mut Prefs, got: Got) {
                 }
                 Err(_) => {
                     s.appearance.asked.remove(&path);
+                    if s.appearance.again.remove(&path) {
+                        want_thumb(s, &path);
+                    }
                 }
             }
             load_waiting(s);

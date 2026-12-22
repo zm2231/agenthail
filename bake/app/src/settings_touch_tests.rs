@@ -468,6 +468,43 @@ fn pictures_waiting_for_the_other_appearance_are_let_go_when_it_changes() {
     rt.set_system_dark(true);
     settle(&mut rt);
     assert_eq!((waiting(&rt, "dark"), waiting(&rt, "light")), (9, 0), "what was let go is asked for again");
+
+    let first = rt.state.appearance.waiting.pop_front().unwrap();
+    rt.set_system_dark(false);
+    settle(&mut rt);
+    rt.set_system_dark(true);
+    settle(&mut rt);
+    let wanted = |rt: &Runtime<Prefs>| rt.state.appearance.waiting.iter().filter(|p| **p == first).count();
+    assert_eq!(wanted(&rt), 0, "it is still on its way");
+    let failed = |rt: &mut Runtime<Prefs>| {
+        let first = first.clone();
+        rt.update(move |s, _| crate::settings::appearance::take(s, crate::settings::appearance::Got::Thumb(first, Err("gone".into()))));
+    };
+    failed(&mut rt);
+    assert_eq!(wanted(&rt), 1, "a picture wanted again while on its way is asked for once more when that fails");
+    rt.state.appearance.waiting.clear();
+    failed(&mut rt);
+    assert_eq!(wanted(&rt), 0, "and not over and over");
+}
+
+#[test]
+fn a_phone_asks_for_no_pictures_until_it_knows_what_it_is_allowed() {
+    if !isolated("settings_touch::a_phone_asks_for_no_pictures_until_it_knows_what_it_is_allowed") {
+        return;
+    }
+    crate::look::take_view(crate::look::ticket(), serde_json::from_value(json!({"values": {}, "chosen": {}})).unwrap());
+    let mut rt = phone(PHONE);
+    show(&mut rt, 2);
+    let presets: Vec<feed::look::Preset> = serde_json::from_value(json!([{"name": "p", "value": "p", "dark": "image: dark.jpg", "light": "image: light.jpg"}])).unwrap();
+    let settings = rt.state.settings.take();
+    rt.state.appearance.loading = 0;
+    rt.update(move |s, _| crate::settings::appearance::take(s, crate::settings::appearance::Got::Presets(Ok(presets))));
+    assert_eq!((rt.state.appearance.waiting.len(), rt.state.appearance.loading), (1, 0), "nothing is asked for before the settings are read");
+    let refused = feed::prefs::Failure { denied: true, scope: "settings", ..feed::prefs::Failure::new("no") };
+    rt.state.settings = Some(Err(refused));
+    rt.update(|s, _| crate::settings::appearance::load_waiting(s));
+    assert_eq!((rt.state.appearance.waiting.len(), rt.state.appearance.loading), (0, 0), "a phone that may only look asks for none");
+    rt.state.settings = settings;
 }
 
 #[test]

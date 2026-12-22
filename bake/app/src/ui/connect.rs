@@ -749,6 +749,29 @@ mod tests {
     }
 
     #[test]
+    fn what_waits_to_be_kept_is_dropped_when_another_computer_is_chosen() {
+        let url = std::env::var("AGENTHAIL_API_URL").ok().filter(|_| std::env::var("AGENTHAIL_CONNECT_HOME").is_ok()).unwrap_or_else(|| daemon(Some(listed(0))));
+        let Some(home) = in_child("what_waits_to_be_kept_is_dropped_when_another_computer_is_chosen", &url, Some("t")) else { return };
+        let path = feed::derive::kept::path(&home);
+        let mut rt = runtime();
+        let started = std::time::Instant::now();
+        while rt.state.ov.live.reads() == 0 {
+            rt.frame(1.0 / 60.0);
+            assert!(started.elapsed() < std::time::Duration::from_secs(10), "no overview");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        crate::kept::switched();
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        assert!(!path.exists(), "the last computer's news doesn't replace what is kept for this one");
+        crate::kept::leaving(&rt.state);
+        let started = std::time::Instant::now();
+        while feed::derive::kept::load(&path, &url).is_none() {
+            assert!(started.elapsed() < std::time::Duration::from_secs(10), "leaving keeps what is there now");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    #[test]
     fn quitting_keeps_the_latest_state_at_once() {
         let url = std::env::var("AGENTHAIL_API_URL").ok().filter(|_| std::env::var("AGENTHAIL_CONNECT_HOME").is_ok()).unwrap_or_else(|| daemon(Some(listed(0))));
         let Some(home) = in_child("quitting_keeps_the_latest_state_at_once", &url, Some("t")) else { return };

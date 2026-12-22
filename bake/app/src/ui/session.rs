@@ -212,6 +212,14 @@ struct Change {
 }
 
 impl Counted {
+    fn keep_to(&self, items: &[feed::Item]) {
+        let mut known = self.0.borrow_mut();
+        if known.len() > items.len() {
+            let there: std::collections::HashSet<&str> = items.iter().map(|i| i.id.as_str()).collect();
+            known.retain(|id, _| there.contains(id.as_str()));
+        }
+    }
+
     fn of(&self, item: &feed::Item) -> Rc<[Change]> {
         let mut hasher = DefaultHasher::new();
         (&item.title, &item.text).hash(&mut hasher);
@@ -234,6 +242,7 @@ impl Counted {
 pub(crate) fn file_totals(s: &App, id: &str) -> Vec<FileTotal> {
     let mut out: Vec<FileTotal> = Vec::new();
     let Some(pane) = s.panes.get(id) else { return out };
+    pane.counted.keep_to(pane.transcript.items());
     for item in pane.transcript.items().iter().filter(|i| i.kind == "toolCall") {
         for e in pane.counted.of(item).iter() {
             let path = short_path(s, id, &e.path);

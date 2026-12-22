@@ -368,6 +368,15 @@ pub fn view_only(s: &Prefs) -> bool {
     agenthail_ui::form::touch() && matches!(&s.settings, Some(Err(f)) if f.denied && f.scope == "settings") && matches!(&s.base, Some(Ok(_)))
 }
 
+pub fn allowance_known(s: &Prefs) -> bool {
+    !agenthail_ui::form::touch()
+        || match &s.settings {
+            None => false,
+            Some(Err(f)) if f.denied && f.scope == "settings" => matches!(&s.base, Some(Ok(_))),
+            Some(_) => true,
+        }
+}
+
 fn refused(s: &mut Prefs, what: Option<Read>, failed: bool) {
     if failed && what != Some(Read::Base) {
         s.denied_at = s.tick;
@@ -470,6 +479,7 @@ fn changed_elsewhere(s: &mut Prefs, id: u64, reset: bool) {
 
 fn take(s: &mut Prefs, done: Done) {
     take_one(s, done);
+    appearance::load_waiting(s);
     if s.external && !busy(s) {
         s.external = false;
         reload(s);

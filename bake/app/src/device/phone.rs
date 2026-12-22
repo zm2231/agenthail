@@ -28,7 +28,8 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     if SETTLE.with_borrow_mut(|w| w.drawn(cx.a11y_active(), Instant::now())) {
         wake::poke();
     }
-    ui::view(s, cx)
+    let page = ui::view(s, cx);
+    if super::over::hides_the_page() { page.opacity(0.0) } else { page }
 }
 
 pub fn run() {
@@ -40,13 +41,12 @@ pub fn run() {
             super::fold::watch();
             super::edge::keep_in_front();
             let changed = poll(s, t, tx);
-            SETTLE.with_borrow_mut(|w| {
-                let redraw = w.redraw(changed, Instant::now());
-                if let Some(at) = w.due() {
-                    s.wake.until(tx, at);
-                }
-                redraw
-            })
+            let (changed, due) = SETTLE.with_borrow_mut(|w| (w.redraw(changed, Instant::now()), w.due()));
+            let (redraw, lands) = super::over::behind(changed);
+            for at in due.into_iter().chain(lands) {
+                s.wake.until(tx, at);
+            }
+            redraw
         }),
         on_key: Some(on_key),
         setup: Some(ui::attach::setup),

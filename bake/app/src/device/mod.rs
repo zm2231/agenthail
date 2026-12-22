@@ -13,6 +13,8 @@ mod over;
 #[cfg(target_os = "ios")]
 mod phone;
 #[cfg(any(test, target_os = "ios"))]
+mod cover;
+#[cfg(any(test, target_os = "ios"))]
 mod settle;
 
 #[cfg(not(target_os = "ios"))]

@@ -1,20 +1,23 @@
 use std::cell::RefCell;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use dispatch2::DispatchQueue;
+use dispatch2::{DispatchQueue, DispatchTime};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{class, msg_send};
 use rune::AppSpec;
 
+use super::cover::Cover;
 use super::settle::Settle;
 use crate::settings::{self, Prefs, place::Place};
 
 const OVER_FULL_SCREEN: isize = 5;
+const DRAWN_BY: Duration = Duration::from_millis(50);
 
 thread_local! {
     static SHOWN: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
     static SETTLE: RefCell<Settle> = const { RefCell::new(Settle::new()) };
+    static COVER: RefCell<Cover> = const { RefCell::new(Cover::new()) };
 }
 
 struct Over;
@@ -25,8 +28,24 @@ impl Place for Over {
     }
 
     fn hide(&self) {
-        DispatchQueue::main().exec_async(dismiss);
+        COVER.with_borrow_mut(Cover::leaving);
+        agenthail_ui::wake::poke();
+        let soon = DispatchTime::try_from(DRAWN_BY).unwrap_or(DispatchTime::NOW);
+        if DispatchQueue::main().after(soon, dismiss).is_err() {
+            DispatchQueue::main().exec_async(dismiss);
+        }
     }
+}
+
+pub(super) fn behind(changed: bool) -> (bool, Option<Instant>) {
+    COVER.with_borrow_mut(|c| {
+        let redraw = c.redraw(changed, Instant::now());
+        (redraw, c.due())
+    })
+}
+
+pub(super) fn hides_the_page() -> bool {
+    COVER.with_borrow(Cover::hidden)
 }
 
 pub fn with_settings(then: fn()) {
@@ -90,6 +109,8 @@ fn present() {
         let none: Option<&AnyObject> = None;
         let _: () = msg_send![&*root, presentViewController: &*controller, animated: true, completion: none];
     }
+    COVER.with_borrow_mut(|c| c.covering(Instant::now()));
+    agenthail_ui::wake::poke();
 }
 
 fn dismiss() {
