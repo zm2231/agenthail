@@ -18,6 +18,7 @@ mod notify;
 mod over;
 mod quiet;
 mod request_reads;
+mod streams;
 mod settings;
 mod shell;
 mod trace;
@@ -41,7 +42,6 @@ use feed::composer::{Busy, Delivered, Drafts, TurnOptions, Unconfirmed, Unsent};
 use feed::derive::{Recorded, WorkKey};
 use feed::derive::live::{Fetched, Ledger, Overview};
 use feed::derive::tails::{self, Tail};
-use feed::source::Message;
 use rune::{AppSpec, KeyEvent, TextEdit, Tx, WindowOptions};
 use time::OffsetDateTime;
 
@@ -474,7 +474,6 @@ fn init() -> App {
 }
 
 const PANE_REBUILD_SECS: f64 = 1.0;
-const REPLAY_QUIET_SECS: f64 = 1.5;
 const SETTLE_GRACE: std::time::Duration = std::time::Duration::from_secs(6);
 
 impl App {
@@ -543,6 +542,7 @@ pub fn load_pane(s: &mut App, id: &str) {
         }
         s.panes.insert(id.to_string(), pane);
     }
+    streams::catch_up(s, id);
     while s.lru.len() > 8 {
         let Some(at) = s.lru.iter().position(|x| x != id && !s.windows.holds(x) && s.selected() != Some(x.as_str())) else { break };
         let old = s.lru.remove(at);
@@ -1474,6 +1474,7 @@ fn follow_rekeys(s: &mut App, learned: impl IntoIterator<Item = (String, String)
         if s.composer_for.as_deref() == Some(old.as_str()) {
             s.composer_for = Some(new.clone());
         }
+        streams::catch_up(s, &old);
         if let Some(prev) = s.panes.remove(&old) {
             s.lru.retain(|x| x != &old);
             load_pane(s, &new);
@@ -1548,75 +1549,8 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     while let Ok(message) = s.inbox.try_recv() {
         changed |= arrivals::take(s, message, tx, &mut arrived);
     }
-    let mut busy = false;
-    let mut counter = s.counter;
-    let mut panes_moved = false;
-    let mut caught: Vec<String> = Vec::new();
-    let mut read: Vec<String> = Vec::new();
-    let mut statuses = false;
-    let mut streamed: Vec<(String, feed::wire::Streamed)> = Vec::new();
-    for (id, pane) in s.panes.iter_mut() {
-        let mut moved = false;
-        if let Some(replay) = &mut pane.replay {
-            let (c, more) = replay.pump(t, &mut pane.transcript);
-            moved |= c;
-            busy |= more;
-            if !more {
-                pane.status = "replay finished".into();
-            }
-        }
-        let arrived: Vec<Message> = pane.live.as_ref().map(|rx| rx.try_iter().collect()).unwrap_or_default();
-        if pane.live.is_some() {
-            for message in arrived {
-                match message {
-                    Message::Batch(b) => {
-                        streamed.extend(feed::inspect::streamed(&b.events).into_iter().map(|x| (id.clone(), x)));
-                        history::batch_arrived(pane, t);
-                        let at = pane.transcript.seq;
-                        moved |= pane.transcript.apply(b.seq, b.events);
-                        panes_moved |= pane.read_through && pane.transcript.seq != at;
-                    }
-                    Message::Status(status) => {
-                        if status == "live" && !pane.caught_up {
-                            pane.last_batch = pane.last_batch.min(t);
-                        }
-                        if status.starts_with("reconnecting") && !pane.caught_up && pane.transcript.items().is_empty() && !caught.contains(id) {
-                            caught.push(id.clone());
-                        }
-                        statuses |= pane.status != status;
-                        pane.status = status;
-                    }
-                    Message::CaughtUp => {
-                        caught.push(id.clone());
-                        read.push(id.clone());
-                        panes_moved |= !std::mem::replace(&mut pane.read_through, true);
-                    }
-                    Message::Ended => panes_moved |= std::mem::take(&mut pane.read_through),
-                }
-            }
-            if !pane.caught_up && !caught.contains(id) && wake::due_clock(pane.last_batch + REPLAY_QUIET_SECS, t) {
-                caught.push(id.clone());
-            }
-        }
-        if moved {
-            pane.rebuild(&mut counter);
-            changed = true;
-            panes_moved = true;
-        }
-    }
-    s.counter = counter;
-    s.panes_moved |= panes_moved;
-    changed |= !caught.is_empty() || statuses;
-    for id in caught {
-        history::caught_up(s, &id);
-    }
-    for id in read {
-        s.ov.live.transcript_read(&id);
-    }
-    changed |= !streamed.is_empty();
-    for (id, x) in streamed {
-        ui::inspect::streamed(s, &id, x);
-    }
+    let polled = streams::poll(s, t);
+    changed |= polled.changed;
     changed |= place_overview_timeout(s);
     if s.ov.live.stale() || (s.panes_moved && wake::due_clock(s.built_at + PANE_REBUILD_SECS, s.clock)) {
         changed |= rebuild(s);
@@ -1710,7 +1644,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     if let Some(due) = over::worksearch::wait(s) {
         s.wake.at(tx, due);
     }
-    if busy {
+    if polled.busy {
         s.wake.after(tx, Duration::from_millis(16));
     }
     wake::arm(wake::Window::Main, &mut s.wake, tx);
