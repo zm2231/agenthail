@@ -528,6 +528,8 @@ fn a_message_on_a_phone_shows_its_actions_when_tapped() {
     assert!(rect(&rt, "copy-m1")[3] >= form::TARGET && shown(&rt, "edit-m1") && !shown(&rt, "copy-m2"));
     tap(&mut rt, "Fixed it");
     assert!(shown(&rt, "copy-m2") && !shown(&rt, "copy-m1"), "one message at a time");
+    let ([_, y, _, h], [_, top, _, _]) = (rect(&rt, "copy-m2"), rect(&rt, "composer-row"));
+    assert!(y + h <= top, "the actions of the newest message show above the message box");
     tap(&mut rt, "Fixed it");
     assert!(!shown(&rt, "copy-m2"));
 }

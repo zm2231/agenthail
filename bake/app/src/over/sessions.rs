@@ -109,6 +109,8 @@ fn project_group(s: &App, p: &TreeProject, computers: &HashMap<String, String>, 
     let needed = |x: &Session| !x.archived && (need_of(s, x).is_some() || x.waits_on_person());
     let working = rows.iter().filter(|x| feed::derive::sessions::counted_working(x, &needy)).count();
     let needs = rows.iter().filter(|x| needed(x)).count();
+    let name = text(p.name.clone()).font(k.text(BODY_STRONG)).color(theme::ink()).truncate();
+    let name = if form::compact() { name.max_w(k.text_size(200.0)).shrink_by(0.0) } else { name.shrink() };
     let mut head = row()
         .key(format!("group-head-{}", p.id))
         .w_full()
@@ -118,7 +120,7 @@ fn project_group(s: &App, p: &TreeProject, computers: &HashMap<String, String>, 
         .px(theme::space::S8)
         .radius(theme::radius::CONTROL)
         .child(crate::marks::monogram(&p.name, k))
-        .child(text(p.name.clone()).font(k.text(BODY_STRONG)).color(theme::ink()).truncate().shrink());
+        .child(name);
     if needs > 0 {
         head = head.child(needs_count(needs, k).help(format!("{}{}", feed::derive::text::needs_you(needs), if s.ov.needs_count().is_some() { "" } else { " so far" })));
     }

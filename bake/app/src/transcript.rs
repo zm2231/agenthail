@@ -360,13 +360,14 @@ fn tools_key(block: &str) -> String {
     format!("tools:{block}")
 }
 
-fn show_tools(block: &str) -> impl Fn(&mut App) + 'static {
-    let key = tools_key(block);
-    move |s: &mut App| {
+fn show_tools(session: &str, block: &str) -> impl Fn(&mut App, &mut rune::Tx) + 'static {
+    let (key, list) = (tools_key(block), format!("transcript-{session}"));
+    move |s: &mut App, tx: &mut rune::Tx| {
         let shown = s.open.contains(&key);
         s.open.retain(|k| !k.starts_with("tools:"));
         if !shown {
             s.open.insert(key.clone());
+            tx.scroll_into_view_in(list.clone(), key.clone());
         }
     }
 }
@@ -549,11 +550,8 @@ fn block_el(cx: &Cx, block: &Block, open: bool, gap: f32, last: bool, k: &Kit) -
             row_el.hover_group().child(footer)
         } else {
             let shown = cx.open.contains(&tools_key(&block.id));
-            let row_el = row_el.on_background_press(show_tools(&block.id)).a11y_action("message-tools", if shown { "Hide message actions" } else { "Show message actions" }, {
-                let show = show_tools(&block.id);
-                move |s: &mut App, _| show(s)
-            });
-            if shown { row_el.child(footer) } else { row_el }
+            let row_el = row_el.on_background_press(show_tools(cx.session, &block.id)).a11y_action("message-tools", if shown { "Hide message actions" } else { "Show message actions" }, show_tools(cx.session, &block.id));
+            if shown { row_el.child(footer.key(tools_key(&block.id))) } else { row_el }
         };
     }
     if last { row_el.streaming(true) } else { row_el }
@@ -733,8 +731,9 @@ pub fn view(s: &App, id: &str, k: &Kit) -> El {
         },
     );
     let watch = id.to_string();
+    let under = if form::touch() { s.cover.reserve() } else { 0.0 };
     let stack = stack.on_visible_rows(move |s: &mut App, rows| crate::history::seen_rows(s, &watch, rows.start));
-    let mut scroll = col().key(format!("transcript-{id}")).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: true }).on_scroll_offset(watch_end(id.to_string())).on_layout(|s: &mut App, r: [f32; 4]| s.cover.set_view(r));
+    let mut scroll = col().key(format!("transcript-{id}")).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: true }).scroll_margin(under).on_scroll_offset(watch_end(id.to_string())).on_layout(|s: &mut App, r: [f32; 4]| s.cover.set_view(r));
     if let Some(earlier) = earlier_el(s, id, k) {
         scroll = scroll.child(earlier);
     }

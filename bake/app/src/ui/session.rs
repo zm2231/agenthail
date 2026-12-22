@@ -62,14 +62,21 @@ pub(crate) fn header(s: &App, x: &Session, k: &Kit) -> El {
 
 pub(crate) fn title(s: &App, x: &Session, k: &Kit) -> El {
     let working = x.status(feed::derive::sessions::listed_need(x, &s.ov.needs), s.ov.d.shown).1 == feed::catalog::Tone::Working;
-    let place: Vec<String> = [Some(x.project_name()), x.checkout.branch.clone()].into_iter().flatten().filter(|p| !p.trim().is_empty()).collect();
+    let leads = super::ready::led_by(s, &x.id).map(|p| (p.key.clone(), format!("Leads {}", p.name)));
+    let project = leads.as_ref().map_or_else(|| x.project_name(), |(_, words)| words.clone());
+    let place: Vec<String> = [Some(project), x.checkout.branch.clone()].into_iter().flatten().filter(|p| !p.trim().is_empty()).collect();
     let name = row()
         .w_full()
         .gap(space::S4)
         .items_center()
         .child(text(x.title()).font(k.text(BODY_STRONG)).color(agenthail_ui::theme::ink()).truncate().shrink().min_w(0.0))
         .children(crate::marks::Mark::of(x, working).map(|m| crate::marks::glyph(m, k)));
-    col().key("chat-title").grow(1.0).w(1.0).min_w(0.0).child(name).child(text(place.join(" · ")).font(k.text(CAPTION)).color(agenthail_ui::theme::ink3()).truncate().w_full())
+    let title = col().key("chat-title").grow(1.0).w(1.0).min_w(0.0);
+    let title = match leads {
+        Some((key, words)) => title.role("link").label(format!("{}. {words}", x.title())).on_press(move |s: &mut App| crate::over::nav::send(s, agenthail_ui::nav::Event::ProjectRow(key.clone()))),
+        None => title,
+    };
+    title.child(name).child(text(place.join(" · ")).font(k.text(CAPTION)).color(agenthail_ui::theme::ink3()).truncate().w_full())
 }
 
 fn lead_strip(s: &App, x: &Session, k: &Kit) -> Option<El> {
@@ -379,7 +386,7 @@ pub(crate) fn session_screen(s: &App, k: &Kit) -> El {
             None => gone,
         };
     };
-    let center = col().grow(1.0).h_full().min_w(0.0).children((!agenthail_ui::form::one_page()).then(|| header(s, x, k))).children(lead_strip(s, x, k).map(|strip| col().w_full().items_center().child(strip))).children(crate::over::lead::part(s, &id, k)).children(refused).children(waiting_part(s, x, k));
+    let center = col().grow(1.0).h_full().min_w(0.0).children((!agenthail_ui::form::one_page()).then(|| header(s, x, k))).children(lead_strip(s, x, k).filter(|_| !form::one_page()).map(|strip| col().w_full().items_center().child(strip))).children(crate::over::lead::part(s, &id, k)).children(refused).children(waiting_part(s, x, k));
     let bottom = match feed::notice::read_only(x) {
         Some(why) => read_only(s, x, why, k),
         None => composer(s, x, k),
