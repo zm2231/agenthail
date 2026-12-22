@@ -464,6 +464,6 @@ fn a_computer_outside_the_network_says_its_chats_arent_shown() {
     until(&mut rt, "the list", |rt| shown(rt).contains("Ready"));
     assert!(!shown(&rt).contains("Not joined"));
     a.others.lock().unwrap().clear();
-    rt.update(|s, _| super::open(s));
+    rt.update(|s, _| s.pair.poked = Some(Instant::now() - super::AGAIN));
     until(&mut rt, "h-b to be apart", |rt| shown(rt).contains("Not joined to h-a, so its chats aren't shown"));
 }

@@ -92,6 +92,10 @@ fn clause(label: String, color: rune::Color, key: &str, on: impl Fn(&mut App, &m
     row().key(key.to_string()).min_h(agenthail_ui::form::target(0.0)).items_center().radius(radius::PILL).hover(theme::hover()).on_press(on).child(parts::words(label, META, color, k))
 }
 
+fn listed(s: &App) -> bool {
+    !s.ov.d.projects.is_empty() || s.ov.live.reads() > 0 || s.ov.live.kept() || s.fixtures.is_some()
+}
+
 fn working(s: &App) -> usize {
     s.ov.d.working(&feed::derive::needs::needy(&s.ov.needs, None))
 }
@@ -115,7 +119,10 @@ fn sentence(s: &App, mine: Option<usize>, projects: usize, k: &Kit) -> El {
     );
     let across = clause(format!("across {}", plural(projects, "project", "projects")), theme::ink2(), "home-count-projects", scroll_to(PROJECTS), k);
     if crate::ui::connect::catalog_shown(s) {
-        said.extend([working, across]);
+        said.push(working);
+    }
+    if listed(s) {
+        said.push(across);
     }
     let mut r = row().key("home-sentence").gap(space::S4).items_center().flex_wrap();
     for (i, clause) in said.into_iter().enumerate() {
@@ -322,7 +329,7 @@ fn no_projects(k: &Kit) -> El {
 
 fn projects(s: &App, active: &[&Project], quiet: &[&Project], k: &Kit) -> El {
     let mut c = col().key(PROJECTS).w_full().gap(space::S4).child(parts::heading("Projects", None, k).pb(space::S8).on_layout_tx(height(PROJECTS_HEAD_H.into())));
-    if !crate::ui::connect::catalog_shown(s) {
+    if !listed(s) {
         return c.child(parts::skeleton_rows("home-projects", 4, k));
     }
     if active.is_empty() && quiet.is_empty() {

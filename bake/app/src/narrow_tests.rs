@@ -1,6 +1,6 @@
 use agenthail_ui::form::{self, Form};
 use agenthail_ui::nav::Route;
-use rune::{DisplayFeature, DisplayFeatureOrientation, DisplayFeatureState};
+use rune::{DisplayFeature, DisplayFeatureOrientation, DisplayFeatureState, Key, KeyEvent};
 
 use super::*;
 use crate::over::nav;
@@ -416,7 +416,49 @@ fn a_picker_over_a_sheet_is_the_only_thing_read_and_closing_it_returns_to_the_sh
 }
 
 fn same_title(id: &str, host: &str) -> Session {
-    session(id, 0, json!({"name": "Check the release notes", "host": {"id": host, "name": host}}))
+    on_host(id, host, host)
+}
+
+fn on_host(id: &str, host: &str, name: &str) -> Session {
+    session(id, 0, json!({"name": "Check the release notes", "host": {"id": host, "name": name}}))
+}
+
+#[test]
+fn chats_that_share_a_title_on_computers_that_share_a_name_are_told_apart() {
+    if !isolated("narrow::chats_that_share_a_title_on_computers_that_share_a_name_are_told_apart") {
+        return;
+    }
+    let dir = Dir::new("narrow-twins");
+    let rows = vec![on_host("a", "h1", "mac"), on_host("b", "h2", "mac")];
+    let rt = runtime(app(rows.clone(), &dir), (1440.0, 900.0));
+    let names = crate::shell::rows::alike(&rt.state, &rows);
+    assert!(names.len() == 2 && names["a"] != names["b"], "{names:?}");
+}
+
+#[test]
+fn return_in_jump_to_on_a_phone_opens_only_a_row_that_looks_chosen() {
+    if !isolated("narrow::return_in_jump_to_on_a_phone_opens_only_a_row_that_looks_chosen") {
+        return;
+    }
+    let dir = Dir::new("narrow-jump");
+    let mut rt = opened(&dir, PHONE);
+    rt.update(crate::over::open_jump);
+    settle(&mut rt);
+    let press_key = |rt: &mut Runtime<App>, key: Key| {
+        rt.update(move |s, tx| {
+            crate::over::jump::key(s, &KeyEvent { key: key.clone(), mods: Default::default() }, tx);
+        });
+        settle(rt);
+    };
+    press_key(&mut rt, Key::Enter);
+    assert!(rt.state.ov.jump.is_some() && rt.state.route() == Some(&Route::Home), "nothing is marked, so nothing opens");
+    let count = crate::over::jump::hit_keys(&rt.state).len();
+    for _ in 1..count {
+        press_key(&mut rt, Key::Down);
+    }
+    let last = crate::over::jump::hit_keys(&rt.state).pop().unwrap();
+    let [_, y, _, h] = rect(&rt, &last);
+    assert!(y + h <= PHONE.1, "the marked row is scrolled into view");
 }
 
 #[test]

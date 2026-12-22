@@ -590,16 +590,16 @@ fn toned(k: &mut Kit, p: &Paint, roles: Roles, drawn: bool) {
 }
 
 fn finger_sized(k: &mut Kit) {
-    use agenthail_ui::form::TARGET;
+    let target = agenthail_ui::form::TARGET / k.text_size(1.0);
     let (mut push, mut square) = (rune_kit::ButtonMetrics::kit(k), rune_kit::IconButtonMetrics::kit(k));
     for b in [&mut push.mini, &mut push.small, &mut push.regular, &mut push.large, &mut push.extra_large] {
-        b.height = TARGET;
+        b.height = b.height.max(target);
     }
     for b in [&mut square.mini, &mut square.small, &mut square.regular, &mut square.large, &mut square.extra_large] {
-        b.size = TARGET;
+        b.size = b.size.max(target);
     }
     (k.metrics.button, k.metrics.icon_button) = (Some(push), Some(square));
-    k.metrics.segmented = Some(rune_kit::SegmentedMetrics { height: TARGET, ..rune_kit::SegmentedMetrics::kit(k) });
+    k.metrics.segmented = Some(rune_kit::SegmentedMetrics { height: target, ..rune_kit::SegmentedMetrics::kit(k) });
 }
 
 fn kit_key(paint: &Paint, roles: &Roles, drawn: bool, behinds: Backdrops, scale: f32) -> String {

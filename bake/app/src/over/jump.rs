@@ -173,6 +173,10 @@ fn highlighted(s: &App) -> usize {
     if at == query(s) { *ix } else { 0 }
 }
 
+fn chosen(s: &App) -> bool {
+    !form::touch() || !query(s).trim().is_empty() || highlighted(s) > 0
+}
+
 fn same(a: &Pick, b: &Pick) -> bool {
     match (a, b) {
         (Pick::Found(x) | Pick::Target(Target::Work(x)), Pick::Found(y) | Pick::Target(Target::Work(y))) => x == y,
@@ -204,7 +208,7 @@ pub fn keep_highlight(s: &mut App, change: impl FnOnce(&mut App)) {
 fn highlight(s: &mut App, ix: usize, tx: &mut Tx) {
     s.ov.jump_ix = (query(s).to_string(), ix);
     if let Some(pick) = entries(s).into_iter().filter_map(|e| e.pick).nth(ix) {
-        tx.scroll_into_view_in("jump-list", hit_key(&pick));
+        tx.scroll_into_view_in(if form::touch() { "jump-body" } else { "jump-list" }, hit_key(&pick));
     }
 }
 
@@ -259,6 +263,7 @@ pub fn key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             highlight(s, ix, tx);
             true
         }
+        Key::Enter if !chosen(s) => true,
         Key::Enter => {
             let ix = highlighted(s).min(picks(s).saturating_sub(1));
             run_at(s, ix, tx);
@@ -319,7 +324,7 @@ pub fn view(s: &App, layer: &mut Vec<El>, k: &Kit) {
             list = list.child(row().w_full().gap(theme::space::S8).items_center().px(theme::space::S8).py(theme::space::S8).child(mark(&h.look)).child(text(h.title).font(k.text(META)).color(theme::ink3()).wrap().shrink()));
             continue;
         };
-        let active = i == ix && !form::touch();
+        let active = i == ix && chosen(s);
         i += 1;
         let key = hit_key(pick);
         let chat = match pick {

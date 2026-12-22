@@ -110,8 +110,16 @@ pub fn alike<'a>(s: &App, shown: impl IntoIterator<Item = &'a Session>) -> HashM
     for x in shown {
         by_title.entry(title(s, x)).or_default().push(x);
     }
-    let apart = |rows: &Vec<&Session>| rows.iter().any(|x| computer(x) != computer(rows[0]));
-    by_title.into_values().filter(apart).flatten().map(|x| (x.id.clone(), computer(x))).collect()
+    let host = |x: &Session| if x.host.id.is_empty() { computer(x) } else { x.host.id.clone() };
+    by_title.retain(|_, rows| rows.iter().any(|x| host(x) != host(rows[0])));
+    if by_title.is_empty() {
+        return HashMap::new();
+    }
+    let known = s.ov.d.hosts.iter().map(|h| (h.id.as_str(), h.name.as_str()));
+    let mut theirs: Vec<(&str, &str)> = by_title.values().flatten().map(|x| (x.host.id.as_str(), x.host.name.as_str())).collect();
+    theirs.sort_unstable();
+    let labels = feed::projects::host_labels(known.chain(theirs).filter(|(id, name)| !id.is_empty() && !name.trim().is_empty()));
+    by_title.into_values().flatten().map(|x| (x.id.clone(), labels.get(&x.host.id).cloned().unwrap_or_else(|| computer(x)))).collect()
 }
 
 pub fn chat_row(s: &App, x: &Session, depth: u8, lead: bool, selected: Option<&str>) -> ChatRow {

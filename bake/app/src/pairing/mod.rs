@@ -48,6 +48,7 @@ pub struct Pairing {
     joining: BTreeMap<String, Joining>,
     standing: BTreeMap<String, Standing>,
     poke: Option<Sender<()>>,
+    poked: Option<Instant>,
     down_since: Option<Instant>,
     checking: bool,
     checked: Option<Instant>,
@@ -74,6 +75,7 @@ impl Default for Pairing {
             joining: BTreeMap::new(),
             standing: BTreeMap::new(),
             poke: None,
+            poked: None,
             down_since: None,
             checking: false,
             checked: None,
@@ -251,7 +253,8 @@ pub fn connected(s: &mut App, client: &feed::catalog::Client) {
     }
 }
 
-fn poke(s: &App) {
+fn poke(s: &mut App) {
+    s.pair.poked = Some(Instant::now());
     if let Some(poke) = &s.pair.poke {
         let _ = poke.send(());
     }
@@ -292,6 +295,9 @@ pub fn tick(s: &mut App) {
         return;
     }
     let Some(since) = s.pair.down_since else {
+        if s.pair.sheet && s.pair.poked.is_none_or(|at| wake::due_after(at, AGAIN)) {
+            poke(s);
+        }
         let wait = if s.pair.sheet { AGAIN } else { ASLEEP };
         let silent = s.pair.standing.values().any(|standing| *standing == Standing::Silent);
         if silent && s.pair.checked.is_none_or(|at| wake::due_after(at, wait)) {

@@ -130,7 +130,9 @@ fn project_group(s: &App, p: &TreeProject, computers: &HashMap<String, String>, 
     if !hosts.is_empty() {
         facts.push(format!("on {}", hosts.join(", ")));
     }
-    head = head.child(ui::spacer()).child(text(facts.join(" · ")).font(k.text(META)).color(theme::ink3()));
+    let facts = text(facts.join(" · ")).font(k.text(META)).color(theme::ink3());
+    let facts = if form::compact() { facts.truncate().shrink_by(12.0).min_w(0.0) } else { facts };
+    head = head.child(ui::spacer()).child(facts);
     if s.ov.d.project(&p.id).is_some() {
         let key = p.id.clone();
         head = head.hover(theme::hover()).help("Open project").on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::project(key.clone())));
