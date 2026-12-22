@@ -9,6 +9,7 @@ const TOUCH_TEXT: f32 = 1.18;
 const HOLES: usize = 4;
 const NEAR: f32 = 64.0;
 const FOOT_LEAST: f32 = 150.0;
+const CENTRE_MIN: f32 = 560.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Form {
@@ -126,6 +127,10 @@ pub fn key() -> (Form, u32, bool) {
 
 pub fn target(height: f32) -> f32 {
     if touch() { height.max(TARGET) } else { height }
+}
+
+pub fn centre_min() -> f32 {
+    if touch() { CENTRE_MIN } else { crate::page::metrics().centre_min }
 }
 
 pub fn foot() -> f32 {

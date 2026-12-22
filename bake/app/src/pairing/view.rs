@@ -150,7 +150,13 @@ fn dot(up: bool, k: &Kit) -> El {
     el().size(d, d).shrink_by(0.0).radius(d / 2.0).fill(if up { theme::ink3() } else { theme::you() })
 }
 
-pub fn entry(s: &App, k: &Kit) -> Option<El> {
+#[derive(Hash)]
+pub struct Entry {
+    words: String,
+    all_up: bool,
+}
+
+pub fn entry(s: &App) -> Option<Entry> {
     if !on() || unpaired() {
         return None;
     }
@@ -158,7 +164,11 @@ pub fn entry(s: &App, k: &Kit) -> Option<El> {
     let away = lines.iter().filter(|l| !l.up).count();
     let count = if lines.len() == 1 { lines[0].name.clone() } else { format!("{} computers", lines.len()) };
     let words = if away == 0 { count } else { format!("{count} · {away} not connected") };
-    Some(row().key("computers-entry").w_full().h(TARGET).px(space::S16).gap(space::S8).items_center().radius(theme::radius::CONTROL).hover(theme::hover()).role("button").label(words.clone()).on_press(open).child(dot(away == 0, k)).child(text(words).font(k.text(META)).color(theme::ink3()).truncate()))
+    Some(Entry { words, all_up: away == 0 })
+}
+
+pub fn entry_el(e: &Entry, k: &Kit) -> El {
+    row().key("computers-entry").h(TARGET).px(space::S16).gap(space::S8).items_center().radius(theme::radius::CONTROL).hover(theme::hover()).role("button").label(e.words.clone()).on_press(open).child(dot(e.all_up, k)).child(text(e.words.clone()).font(k.text(META)).color(theme::ink3()).truncate())
 }
 
 fn listed(s: &App, k: &Kit) -> Vec<El> {

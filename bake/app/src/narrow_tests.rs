@@ -764,3 +764,29 @@ fn an_open_phones_toolbar_keeps_clear_of_its_camera() {
         }
     }
 }
+
+#[test]
+fn an_open_phone_fits_every_choice_of_works_filter_its_sidebar_and_a_whole_target_for_usage() {
+    if !isolated("narrow::an_open_phone_fits_every_choice_of_works_filter_its_sidebar_and_a_whole_target_for_usage") {
+        return;
+    }
+    let dir = Dir::new("narrow-open-fits");
+    let mut rt = opened(&dir, SIDEWAYS);
+    rt.update(|s, _| s.ov.d.usage = vec![serde_json::from_value(serde_json::json!({"provider": "claude", "name": "steady-heron", "kind": "weekly", "label": "wk", "percent": 11.0})).unwrap()]);
+    rt.update(|s, _| {
+        let work = feed::derive::Work { id: "W1".into(), text: "A work item".into(), state: "in_review".into(), phase: "check".into(), project: "p1".into(), ledger_key: "p1".into(), ..Default::default() };
+        s.ov.d.work.insert(zk("p1", "W1"), work.into());
+    });
+    let clock = 84.0;
+    for (size, safe) in [(UPRIGHT, [82.0, 0.0, 34.0, 0.0]), (SIDEWAYS, [0.0, clock, 20.0, 0.0])] {
+        rt.set_viewport(size, 1.0);
+        rt.set_safe_area(safe);
+        settle(&mut rt);
+        go(&mut rt, Route::Project { key: "p1".into(), view: agenthail_ui::nav::ProjectView::Work });
+        let ([x, _, w, _], [page, _, all, _]) = (rect(&rt, "lanes-filter"), rect(&rt, if size == SIDEWAYS { "main-pane" } else { "page" }));
+        assert!(x >= page && x + w <= page + all + 0.5, "{size:?}: the filter {x} {w} fits the page {page} {all}");
+        whole_labels(&rt, "lanes-filter");
+    }
+    assert_eq!(rt.state.ov.sidebar.width(), rt.state.ov.sidebar.default_width(), "the sidebar keeps its width beside the page");
+    assert!(rect(&rt, "usage-meters")[3] >= form::TARGET);
+}

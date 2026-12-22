@@ -109,7 +109,7 @@ fn shade(key: &str, still: bool, close: fn(&mut App)) -> El {
 }
 
 fn foot(s: &App, k: &Kit) -> Option<El> {
-    crate::pairing::view::entry(s, k).or_else(|| super::status::offline(s, k).map(|line| row().w_full().h(TARGET).px(space::S16).items_center().child(line)))
+    crate::pairing::view::entry(s).map(|e| crate::pairing::view::entry_el(&e, k).w_full()).or_else(|| super::status::offline(s, k).map(|line| row().w_full().h(TARGET).px(space::S16).items_center().child(line)))
 }
 
 fn drawer(s: &App, sidebar: El, shape: Shape, still: bool, k: &Kit) -> Vec<El> {
