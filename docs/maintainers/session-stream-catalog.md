@@ -32,6 +32,14 @@ client that sends the tag back in `If-None-Match` gets `304 Not Modified`
 with no body while the cache still holds that snapshot. Filtered, paged and
 `fresh=1` requests on the unscoped path carry no tag. Explicit-scope views have their own ETag binding revision and page size.
 
+JSON answers of 1 KB or more and every event stream under `/api/`, and on the
+daemon's own page ports, are gzipped for a client that sends
+`Accept-Encoding: gzip`. Each stream flush also flushes the compressor, so an
+event never waits for the next one. A compressed answer carries the weak form
+of its ETag (`W/"..."`), and `If-None-Match` accepts either form. A client on
+the same computer, one on loopback with no `X-Forwarded-For`, gets plain bytes.
+Downloads, `/mcp` and proxied app pages are never compressed here.
+
 Explicit `scope` requests use the [canonical session presentation contract](session-presentation-design.md), whose rows carry `freshness` as `generation` and `stale` without `observedAt`: five scopes, family pages, filtered family/session counts, project collapse IDs, and display text plus locale-formatable UTC instants. Use the returned revision with member hydration; a changed revision returns `catalog_changed` (409). CLI `list` drains these pages and fails without partial stdout if a revision changes. Unscoped snapshots and existing `parentId` child pages remain on the previous contract until dashboard/native migration; federation must keep its complete reconciliation set.
 
 The owning host resolves `project` from the session's working directory: the
