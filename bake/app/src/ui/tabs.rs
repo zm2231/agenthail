@@ -173,7 +173,7 @@ pub fn route_title(s: &App, route: &Route) -> String {
         }
         Route::Session { id } => session_title(s, id, &label),
         Route::Work { key } => s.ov.d.work.get(key).map(|w| crate::over::ui::short_title(&crate::over::plain(&w.text), 40)).unwrap_or_else(|| key.id.clone()),
-        Route::Sessions { .. } => "Sessions".into(),
+        Route::Sessions { .. } => "Chats".into(),
         Route::Apps => "Apps".into(),
         Route::Page { slot } => crate::over::extensions::label(s, &crate::over::nav::entry_of(slot)),
         Route::NewSession { .. } => "New Chat".into(),

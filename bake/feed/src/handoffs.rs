@@ -359,10 +359,10 @@ impl Sent {
     pub fn summary(&self) -> String {
         let mut parts = vec![];
         if self.sent > 0 {
-            parts.push(format!("delivered to {}", count(self.sent, "session", "sessions")));
+            parts.push(format!("delivered to {}", count(self.sent, "chat", "chats")));
         }
         if self.queued > 0 {
-            parts.push(format!("queued for {}", count(self.queued, "session", "sessions")));
+            parts.push(format!("queued for {}", count(self.queued, "chat", "chats")));
         }
         if self.submitted > 0 {
             parts.push(format!("{} taken but not yet confirmed", count(self.submitted, "delivery", "deliveries")));

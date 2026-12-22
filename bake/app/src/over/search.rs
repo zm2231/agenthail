@@ -292,7 +292,7 @@ pub fn selected(s: &App) -> Option<String> {
 }
 
 pub fn selected_title(s: &App, id: &str) -> String {
-    crate::ui::gone::shown(s, id).map(|x| x.title()).unwrap_or_else(|| "this session".into())
+    crate::ui::gone::shown(s, id).map(|x| x.title()).unwrap_or_else(|| "this chat".into())
 }
 
 pub fn can_stop(s: &App, id: &str) -> bool {

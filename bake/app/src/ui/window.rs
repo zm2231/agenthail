@@ -426,7 +426,7 @@ fn frame_placement(f: Frame) -> WindowPlacement {
 fn retitle(s: &mut App, tx: &mut Tx) {
     let id = s.windows.current;
     let Some(session) = s.windows.session(id) else { return };
-    let title = crate::session(s, session).map(|x| x.title()).unwrap_or_else(|| "Session".into());
+    let title = crate::session(s, session).map(|x| x.title()).unwrap_or_else(|| "Chat".into());
     if let Some(o) = s.windows.open.iter_mut().find(|o| o.id == id && o.title != title) {
         o.title = title.clone();
         tx.set_title(title);

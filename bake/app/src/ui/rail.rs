@@ -180,7 +180,7 @@ fn session_facts(s: &App, x: &Session, k: &Kit) -> El {
         let fact = fact.key(format!("{}-trigger", super::role::MENU)).px(space::S8).mx(-space::S8).radius(radius::CONTROL).role("button").label("Change role");
         if super::role::busy(s) { fact.opacity(0.6) } else { fact.hover(agenthail_ui::theme::hover()).on_press(move |s: &mut App| super::role::open_menu(s, &id)) }
     }));
-    rail_section("Session", rows, k)
+    rail_section("Chat", rows, k)
 }
 
 pub(crate) fn rail(s: &App, x: &Session, k: &Kit) -> El {

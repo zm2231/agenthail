@@ -273,7 +273,7 @@ pub(crate) fn section(s: &App, x: &Session, k: &Kit) -> Option<El> {
     }
     match &panel.history {
         None => body = body.child(text("Loading…".to_string()).font(k.text(META)).color(ink3())),
-        Some(Ok(_)) if queued.is_empty() && history.is_empty() && queue_failed.is_none() => body = body.child(text("No deliveries for this session yet.".to_string()).font(k.text(META)).color(ink2())),
+        Some(Ok(_)) if queued.is_empty() && history.is_empty() && queue_failed.is_none() => body = body.child(text("No deliveries for this chat yet.".to_string()).font(k.text(META)).color(ink2())),
         _ if !history.is_empty() => body = body.child(caption("Recent", k)).children(history.iter().map(|e| history_row(s, &x.id, e, k))),
         _ => {}
     }

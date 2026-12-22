@@ -802,8 +802,8 @@ pub fn model_settled(s: &mut App, id: &str, failed: bool) {
 
 fn models_note(s: &App, id: &str) -> String {
     match s.menus.models_error.get(id) {
-        Some(error) => format!("Couldn't load this session's models: {error}"),
-        None => "This session's models are still loading.".into(),
+        Some(error) => format!("Couldn't load this chat's models: {error}"),
+        None => "This chat's models are still loading.".into(),
     }
 }
 
@@ -1084,7 +1084,7 @@ pub fn search(s: &App, x: &Session, k: &Kit) -> Option<El> {
             })
             .child(text(label).font(k.text(CAPTION)).color(if on { theme::ink() } else { ink3() }))
     };
-    let head = row().w_full().gap(8.0).items_center().child(input).child(scope("This session", false)).child(scope("All sessions", true)).child(text("esc").font(k.text(META)).color(ink3()));
+    let head = row().w_full().gap(8.0).items_center().child(input).child(scope("This chat", false)).child(scope("All chats", true)).child(text("esc").font(k.text(META)).color(ink3()));
     let mut list = col().key("prompt-results").w_full().gap(1.0);
     let forks = !search.all && complete::can_fork(x);
     match search.current() {
@@ -1105,7 +1105,7 @@ pub fn search(s: &App, x: &Session, k: &Kit) -> Option<El> {
                 let chosen = p.text.clone();
                 let mut body = col().grow(1.0).min_w(0.0).gap(2.0).child(text(p.text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default().to_string()).font(k.text(META)).color(theme::ink()).truncate());
                 if search.all {
-                    let title = session(s, &p.session_id).map(|x| x.title()).unwrap_or_else(|| "Another session".into());
+                    let title = session(s, &p.session_id).map(|x| x.title()).unwrap_or_else(|| "Another chat".into());
                     body = body.child(text(title).font(k.text(META)).color(ink3()).truncate());
                 }
                 let mut r = row()

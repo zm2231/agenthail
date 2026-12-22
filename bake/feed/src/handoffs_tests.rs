@@ -73,8 +73,8 @@ fn a_relay_needs_two_different_sessions_and_defaults_its_pattern() {
 
 #[test]
 fn a_channel_send_says_who_it_reached() {
-    assert_eq!(Sent { sent: 1, ..Default::default() }.summary(), "Delivered to 1 session.");
-    assert_eq!(Sent { sent: 2, queued: 1, older: 1, unreachable: vec!["forge".into()], ..Default::default() }.summary(), "Delivered to 2 sessions; queued for 1 session; 1 older chat not reached; held for forge.");
+    assert_eq!(Sent { sent: 1, ..Default::default() }.summary(), "Delivered to 1 chat.");
+    assert_eq!(Sent { sent: 2, queued: 1, older: 1, unreachable: vec!["forge".into()], ..Default::default() }.summary(), "Delivered to 2 chats; queued for 1 chat; 1 older chat not reached; held for forge.");
     assert_eq!(Sent { submitted: 2, skipped: 1, ..Default::default() }.summary(), "2 deliveries taken but not yet confirmed; 1 member skipped.");
     assert_eq!(Sent::default().summary(), "Sent.");
 }
@@ -140,7 +140,7 @@ fn each_change_posts_its_action_and_reports_refusals() {
     client.channel_add("ship", "@writer").unwrap();
     client.channel_remove("ship", "s2").unwrap();
     client.channel_delete("ship").unwrap();
-    assert_eq!(client.channel_send("ship", "hello", "k1").unwrap().summary(), "Delivered to 2 sessions.");
+    assert_eq!(client.channel_send("ship", "hello", "k1").unwrap().summary(), "Delivered to 2 chats.");
     let draft = RelayDraft { from: "@a".into(), to: "@b".into(), ..Default::default() };
     client.relay_add(&draft).unwrap();
     client.relay_remove(7).unwrap();

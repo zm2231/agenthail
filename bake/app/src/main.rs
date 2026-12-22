@@ -525,7 +525,7 @@ pub fn load_pane(s: &mut App, id: &str) {
                     pane.replay = Some(Replay::load(path, f.speed));
                     pane.status = "replay".into();
                 }
-                None => pane.status = "no recording for this session".into(),
+                None => pane.status = "no recording for this chat".into(),
             }
         } else if let Some(Ok(live)) = s.hosts.endpoint().map(|e| e.live(id.to_string())) {
             let (tx, rx) = wake::channel();

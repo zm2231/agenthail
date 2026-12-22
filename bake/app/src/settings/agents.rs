@@ -383,7 +383,7 @@ fn detail(s: &Prefs, r: &Roles, role: &RoleView, d: &Draft, layer: &mut Vec<El>,
         "Limits",
         vec![
             limit_row("Spawn depth", "agent-role-depth", Limit { value: d.depth(), fallback: agents::DEFAULT_DEPTH, range: agents::DEPTH_RANGE }, locked, Draft::set_depth, k),
-            limit_row("Running sessions", "agent-role-running", Limit { value: d.running(), fallback: agents::DEFAULT_RUNNING, range: agents::RUNNING_RANGE }, locked, Draft::set_running, k),
+            limit_row("Running chats", "agent-role-running", Limit { value: d.running(), fallback: agents::DEFAULT_RUNNING, range: agents::RUNNING_RANGE }, locked, Draft::set_running, k),
         ],
         None, k));
     let seen = role.tools.clone().unwrap_or_else(|| r.tools.clone());
@@ -453,7 +453,7 @@ fn remove_dialog(s: &Prefs, role: &RoleView, layer: &mut Vec<El>, k: &Kit) {
     let (title, label, about) = if role.built_in {
         (format!("Reset {} to how Agenthail ships it?", role.name), "Reset", "Its actions, tools and limits go back to their defaults.")
     } else {
-        (format!("Delete {}?", role.name), "Delete", "Sessions assigned this role go back to their usual role.")
+        (format!("Delete {}?", role.name), "Delete", "Chats assigned this role go back to their usual role.")
     };
     let name = role.name.clone();
     let close = |s: &mut Prefs| s.agents.removing = false;
@@ -574,7 +574,7 @@ fn session_name(s: &Prefs, id: &str) -> Option<String> {
 fn assignment_row(s: &Prefs, a: &Assignment, locked: bool, k: &Kit) -> El {
     let mut words = col().gap(2.0).grow(1.0).min_w(0.0).child(text(agents::assignment_line(a, |id| session_name(s, id))).font(k.text(BODY)).color(theme::ink())).child(text(agents::assignment_kind(a)).font(k.text(META)).color(theme::ink2()));
     if let Some(stale) = a.stale.as_deref().filter(|x| !x.is_empty()) {
-        words = words.child(text(format!("Applies to no session: {stale}")).font(k.text(META)).color(theme::fail()).wrap());
+        words = words.child(text(format!("Applies to no chat: {stale}")).font(k.text(META)).color(theme::fail()).wrap());
     }
     let gone = a.clone();
     let unassign = small("Unassign", &format!("agent-unassign-{}", a.target), locked, move |s| send(s, Request::Unassign(gone.clone()), After::Unassigned), k);
@@ -598,7 +598,7 @@ fn assignments_page(s: &Prefs, r: &Roles, layer: &mut Vec<El>, k: &Kit) -> El {
     let locked = !editable(s);
     let mut assigned: Vec<El> = r.assignments.iter().map(|a| assignment_row(s, a, locked, k)).collect();
     if assigned.is_empty() {
-        assigned.push(parts::words("No session, identity or alias has an assigned role. Each acts under its usual role.", k));
+        assigned.push(parts::words("No chat, identity or alias has an assigned role. Each acts under its usual role.", k));
     }
     let kinds: Vec<&str> = Kind::ALL.iter().map(|x| x.title()).collect();
     let picker_kind = SegmentedControl::new(&kinds, Some(s.agents.kind)).label("Kind").fit().on_pick(|s: &mut Prefs, i, _| {
@@ -611,7 +611,7 @@ fn assignments_page(s: &Prefs, r: &Roles, layer: &mut Vec<El>, k: &Kit) -> El {
     if kind(s) == Kind::Session {
         let labels: Vec<String> = s.agents.sessions.iter().map(|(_, l)| l.clone()).collect();
         let current = session_name(s, &s.agents.session);
-        rows.push(line("Session", None, picker(s, Picker { key: "agent-assign-session".into(), label: "Session", width: 220.0, disabled: locked }, labels, current.as_deref(), layer,|s, i| {
+        rows.push(line("Chat", None, picker(s, Picker { key: "agent-assign-session".into(), label: "Chat", width: 220.0, disabled: locked }, labels, current.as_deref(), layer,|s, i| {
             if let Some((id, _)) = s.agents.sessions.get(i) {
                 s.agents.session = id.clone();
             }
