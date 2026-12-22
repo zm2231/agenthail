@@ -356,3 +356,77 @@ fn apps_come_from_every_computer_and_open_with_that_computers_own_key() {
     until(&mut rt, "h-b's own sign-in", |_| asked(&b) > 0);
     assert_eq!(asked(&a), 0, "h-a's key never opens h-b's page");
 }
+
+fn both(a: &Arc<Fake>, b: &Arc<Fake>, kept: &Arc<Mutex<Vec<Computer>>>) -> Runtime<App> {
+    *a.others.lock().unwrap() = vec![b.clone()];
+    *b.others.lock().unwrap() = vec![a.clone()];
+    let mut rt = phone(kept);
+    rt.update(|s, _| super::offered(s, &a.link()));
+    until(&mut rt, "the question", |rt| shown(rt).contains("Add h-a?"));
+    press(&mut rt, "pairing-accept");
+    until(&mut rt, "both", |rt| live(rt, "h-a") && computers::with(|k| k.get("h-b").is_some()) == Some(true));
+    rt
+}
+
+#[test]
+fn a_new_chat_keeps_its_computer_and_its_started_chat_through_a_switch() {
+    if !isolated("a_new_chat_keeps_its_computer_and_its_started_chat_through_a_switch") {
+        return;
+    }
+    let (a, b) = (Fake::start("h-a"), Fake::start("h-b"));
+    *b.sessions.lock().unwrap() = vec![chat("s9", "Someone else's chat")];
+    let mut rt = both(&a, &b, &Arc::default());
+    rt.update(|s, tx| crate::ui::new_session::open(s, Default::default(), tx));
+    rt.update(|s, _| crate::ui::new_session::touch_for_test(s));
+    a.up.store(false, Ordering::Release);
+    a.others.lock().unwrap().clear();
+    b.others.lock().unwrap().clear();
+    until(&mut rt, "h-b to take over", |rt| live(rt, "h-b"));
+    let waited = Instant::now();
+    while waited.elapsed() < Duration::from_secs(1) {
+        rt.frame(1.0 / 60.0);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(crate::ui::new_session::place_for_test(&rt.state), Some(("h-a", "Fix the build", false)), "it still belongs to h-a and can't start on h-b");
+    assert!(shown(&rt).contains("h-a isn't connected."), "{}", shown(&rt));
+    rt.update(|s, _| crate::ui::new_session::halt_for_test(s, "s9"));
+    a.up.store(true, Ordering::Release);
+    b.up.store(false, Ordering::Release);
+    until(&mut rt, "h-a to take over", |rt| live(rt, "h-a"));
+    rt.update(|s, _| assert!(crate::ui::new_session::keep_started(s)));
+    assert_eq!(rt.state.selected(), Some("h-b::s9"), "the started chat is opened on the computer it started on");
+}
+
+#[test]
+fn a_late_answer_about_an_old_key_leaves_the_new_one() {
+    if !isolated("a_late_answer_about_an_old_key_leaves_the_new_one") {
+        return;
+    }
+    let (a, b) = (Fake::start("h-a"), Fake::start("h-b"));
+    let kept = Arc::new(Mutex::new(Vec::new()));
+    let mut rt = both(&a, &b, &kept);
+    let old = Computer::new("h-b", "h-b", &b.base, "an-older-key");
+    rt.update(|s, _| super::take(s, super::Done::Checked(vec![(old, computers::Standing::Removed)])));
+    assert!(computers::with(|k| k.get("h-b").is_some()) == Some(true) && kept.lock().unwrap().len() == 2);
+    let now = computers::with(|k| k.get("h-b").cloned()).flatten().unwrap();
+    rt.update(|s, _| super::take(s, super::Done::Checked(vec![(now, computers::Standing::Removed)])));
+    assert!(computers::with(|k| k.get("h-b").is_some()) == Some(false) && kept.lock().unwrap().len() == 1);
+}
+
+#[test]
+fn looking_at_the_computers_never_hands_over_before_the_wait_is_up() {
+    if !isolated("looking_at_the_computers_never_hands_over_before_the_wait_is_up") {
+        return;
+    }
+    let (a, b) = (Fake::start("h-a"), Fake::start("h-b"));
+    let mut rt = both(&a, &b, &Arc::default());
+    a.up.store(false, Ordering::Release);
+    crate::ui::connect::changed(&rt.state);
+    until(&mut rt, "h-a to be lost", |rt| rt.state.pair.down_since.is_some());
+    let since = rt.state.pair.down_since.unwrap();
+    rt.update(|s, _| super::open(s));
+    until(&mut rt, "the early check", |rt| rt.state.pair.checked.is_some_and(|at| at > since) && !rt.state.pair.checking);
+    assert!(since.elapsed() < super::GRACE && at(&rt).as_deref() == Some("h-a"), "it waits before moving");
+    until(&mut rt, "h-b to take over", |rt| live(rt, "h-b"));
+    assert!(since.elapsed() >= super::GRACE && since.elapsed() < super::AGAIN, "the early check doesn't put the move off");
+}

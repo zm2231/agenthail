@@ -3,6 +3,7 @@ pub mod dialog;
 pub mod form;
 pub mod icons;
 pub mod legible;
+pub mod menu;
 pub mod nav;
 pub mod page;
 pub mod parts;

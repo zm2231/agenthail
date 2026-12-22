@@ -1,6 +1,6 @@
 use std::any::Any;
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
@@ -23,7 +23,7 @@ pub enum Done {
     Paired(Result<Computer, Refusal>),
     Members(Vec<Member>),
     Joining(String, Joining),
-    Checked(Vec<(String, Standing)>),
+    Checked(Vec<(Computer, Standing)>),
     Seen(Result<String, String>),
 }
 
@@ -92,6 +92,12 @@ pub fn unpaired() -> bool {
 
 pub fn here() -> String {
     computers::with(|b| b.current().map(|c| c.host_name.clone())).flatten().unwrap_or_else(|| "this computer".into())
+}
+
+static SAVING: Mutex<()> = Mutex::new(());
+
+pub fn named(host_id: &str) -> String {
+    computers::with(|b| b.get(host_id).map(|c| c.host_name.clone())).flatten().unwrap_or_else(|| host_id.to_string())
 }
 
 const LOOPBACK: bool = cfg!(debug_assertions);
@@ -170,7 +176,9 @@ fn accept(s: &mut App) {
 fn add(invite: &Invite) -> Result<Computer, Refusal> {
     let platform = feed::platform::current();
     let computer = computers::pair(invite, &platform.device_name())?;
+    let saving = SAVING.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(Err(why)) = platform.keep().map(|keep| keep.put(&computer)) {
+        drop(saving);
         computer.sign_out();
         return Err(Refusal { message: format!("This phone couldn't save its key for {}: {why}", computer.host_name), unreachable: false });
     }
@@ -179,17 +187,27 @@ fn add(invite: &Invite) -> Result<Computer, Refusal> {
         b.put(computer.clone());
         before
     });
+    drop(saving);
     if let Some(before) = before.flatten().filter(|b| b != &computer) {
         before.sign_out();
     }
     Ok(computer)
 }
 
-fn forget(host_id: &str) {
-    computers::with(|b| b.drop(host_id));
-    if let Some(Err(why)) = feed::platform::current().keep().map(|keep| keep.remove(host_id)) {
+fn holds(computer: &Computer) -> bool {
+    computers::with(|b| b.get(&computer.host_id) == Some(computer)) == Some(true)
+}
+
+fn forget(computer: &Computer) -> bool {
+    let _saving = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+    if !holds(computer) {
+        return false;
+    }
+    computers::with(|b| b.drop(&computer.host_id));
+    if let Some(Err(why)) = feed::platform::current().keep().map(|keep| keep.remove(&computer.host_id)) {
         eprintln!("agenthail: couldn't remove a signed-out computer's key: {why}");
     }
+    true
 }
 
 pub fn take(s: &mut App, done: Done) {
@@ -281,11 +299,18 @@ pub fn tick(s: &mut App) {
         }
         return;
     };
-    let refused = s.link.problem == Some(Problem::Refused);
-    let waited = refused || wake::due_after(since, GRACE);
-    if waited && s.pair.checked.is_none_or(|at| at < since || wake::due_after(at, AGAIN)) {
+    let counts_from = if refused(s) { since } else { since + GRACE };
+    if waited(s) && s.pair.checked.is_none_or(|at| at < counts_from || wake::due_after(at, AGAIN)) {
         check(s);
     }
+}
+
+fn refused(s: &App) -> bool {
+    s.link.problem == Some(Problem::Refused)
+}
+
+fn waited(s: &App) -> bool {
+    refused(s) || s.pair.down_since.is_some_and(|since| wake::due_after(since, GRACE))
 }
 
 pub fn doubt(s: &mut App) {
@@ -302,32 +327,37 @@ fn check(s: &mut App) {
     let out = s.outbox.clone();
     std::thread::spawn(move || {
         let found = std::thread::scope(|scope| {
-            let asked: Vec<_> = known.iter().map(|c| (c.host_id.clone(), scope.spawn(|| c.standing()))).collect();
-            asked.into_iter().map(|(id, answer)| (id, answer.join().unwrap_or(Standing::Silent))).collect()
+            let asked: Vec<_> = known.iter().map(|c| (c.clone(), scope.spawn(|| c.standing()))).collect();
+            asked.into_iter().map(|(computer, answer)| (computer, answer.join().unwrap_or(Standing::Silent))).collect()
         });
         let _ = out.send(Bg::Pairing(Done::Checked(found)));
     });
 }
 
-fn settle(s: &mut App, found: Vec<(String, Standing)>) {
+fn settle(s: &mut App, found: Vec<(Computer, Standing)>) {
     (s.pair.checking, s.pair.checked) = (false, Some(Instant::now()));
-    let gone: Vec<&String> = found.iter().filter(|(_, standing)| *standing == Standing::Removed).map(|(host, _)| host).collect();
-    let names: Vec<String> = gone.iter().filter_map(|host| computers::with(|b| b.get(host).map(|c| c.host_name.clone())).flatten()).collect();
+    let found: Vec<(Computer, Standing)> = found.into_iter().filter(|(computer, _)| holds(computer)).collect();
+    let (gone, found): (Vec<_>, Vec<_>) = found.into_iter().partition(|(_, standing)| *standing == Standing::Removed);
+    let mut names = Vec::new();
+    for (computer, _) in gone {
+        if forget(&computer) {
+            s.pair.standing.remove(&computer.host_id);
+            names.push(computer.host_name);
+        }
+    }
     if !names.is_empty() {
         s.pair.removed_by = Some(names.join(" and "));
     }
-    for host in gone {
-        forget(host);
-        s.pair.standing.remove(host);
-    }
+    let found: Vec<(String, Standing)> = found.into_iter().map(|(computer, standing)| (computer.host_id, standing)).collect();
     let back = found.iter().any(|(host, standing)| *standing == Standing::Answers && s.pair.standing.get(host) == Some(&Standing::Silent));
-    s.pair.standing.extend(found.iter().filter(|(_, standing)| *standing != Standing::Removed).cloned());
+    s.pair.standing.extend(found.iter().cloned());
     if back {
         crate::over::extensions::changed(s);
+        crate::ui::new_session::reached(s);
     }
     let Some(at) = s.pair.at.clone() else { return };
     let removed = computers::with(|b| b.get(&at).is_none()) == Some(true);
-    if !removed && (s.pair.down_since.is_none() || s.pair.standing.get(&at) == Some(&Standing::Answers)) {
+    if !removed && (!waited(s) || s.pair.standing.get(&at) == Some(&Standing::Answers)) {
         return crate::ui::connect::poke(s);
     }
     let answers = found.iter().find(|(host, standing)| *host != at && *standing == Standing::Answers).map(|(host, _)| host.clone());

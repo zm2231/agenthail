@@ -8,7 +8,8 @@ use feed::projects::{self, Confirm, Entry, Item, TileChange, TileOrder, TileRepl
 use feed::wake::Sender;
 use rune::{El, PointerPress, TextEdit, Tx, col, el, row, text, text_input};
 use agenthail_ui::dialog::Dialog;
-use rune_kit::{Button, ButtonVariant, Combobox, ComboboxEvent, ComboboxOption, ComboboxState, ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuEntry, MenuItem, Placement, SegmentedControl, Select, SelectAppearance};
+use agenthail_ui::menu::{Menu, MenuItem, Select};
+use rune_kit::{Button, ButtonVariant, Combobox, ComboboxEvent, ComboboxOption, ComboboxState, ControlSize, IconButton, IconButtonVariant, Kit, Placement, SegmentedControl, SelectAppearance};
 use rune_theme_opencode::icons;
 
 use crate::App;
@@ -584,7 +585,7 @@ fn entry_item(key: &str, entry: Entry) -> MenuItem {
 
 fn project_menu(s: &App, key: &str, at: Option<PointerPress>, layer: &mut Vec<El>, k: &Kit) {
     let Some(p) = record(s, key) else { return };
-    let mut m = Menu::new("project-menu").open(true).min_width(240.0).on_close(|s: &mut App| s.ov.projects.menu = None);
+    let mut m = Menu::new("project-menu").title(p.name()).open(true).min_width(240.0).on_close(|s: &mut App| s.ov.projects.menu = None);
     m = match at {
         Some(p) => m.at(p.x, p.y),
         None => m.placement(Placement::BottomEnd),
@@ -612,13 +613,13 @@ fn project_menu(s: &App, key: &str, at: Option<PointerPress>, layer: &mut Vec<El
             m = m.item(entry_item(key, entry));
         }
     }
-    if !p.archived && s.ov.d.project(key).is_some() {
+    if !p.archived && s.ov.d.project(key).is_some() && !agenthail_ui::form::touch() {
         m = m.separator();
         for item in shortcut_items(s, key) {
             m = m.item(item);
         }
     }
-    let _ = m.build(k, layer);
+    m.build(k, layer);
 }
 
 fn shortcut_items(s: &App, key: &str) -> Vec<MenuItem> {
@@ -628,7 +629,7 @@ fn shortcut_items(s: &App, key: &str) -> Vec<MenuItem> {
         .iter()
         .map(|n| {
             let (key, n) = (key.to_string(), *n);
-            MenuEntry::item(MenuItem::new(format!("⌃{n}")).key(format!("project-shortcut-{n}")).on_select(move |s: &mut App| set_shortcut(s, &key, Some(n))))
+            MenuItem::new(format!("⌃{n}")).key(format!("project-shortcut-{n}")).on_select(move |s: &mut App| set_shortcut(s, &key, Some(n)))
         })
         .collect();
     let mut out = vec![
@@ -695,6 +696,17 @@ pub fn archived(s: &App) -> Vec<&ProjectRecord> {
 }
 
 fn more_menu(s: &App, layer: &mut Vec<El>, k: &Kit) {
+    if agenthail_ui::form::touch() {
+        let mut m = Menu::new("more-projects").title("More projects").open(s.ov.projects.more.is_open()).on_close(|s: &mut App| s.ov.projects.more.close());
+        for p in s.ov.projects.more_keys.iter().filter_map(|key| s.ov.d.project(key)) {
+            let key = p.key.clone();
+            m = m.item(MenuItem::new(p.name.clone()).on_select(move |s: &mut App| {
+                s.ov.projects.more.close();
+                crate::over::nav::go(s, agenthail_ui::nav::Route::project(key.clone()));
+            }));
+        }
+        return m.build(k, layer);
+    }
     let options: Vec<ComboboxOption> = s.ov.projects.more_keys.iter().filter_map(|key| s.ov.d.project(key)).map(|p| ComboboxOption::new(p.key.clone(), p.name.clone())).collect();
     let _ = Combobox::new("more-projects", &s.ov.projects.more, &options, |s: &mut App| &mut s.ov.projects.more)
         .label("More projects")
@@ -730,7 +742,7 @@ fn archived_menu(s: &App, layer: &mut Vec<El>, k: &Kit) {
             run(s, Job::Archive { project: id.clone(), name: name.clone(), archived: false }, None);
         }));
     }
-    let _ = m.build(k, layer);
+    m.build(k, layer);
 }
 
 pub fn sidebar_parts<'a>(s: &App, hidden: Vec<String>, k: &'a Kit) -> Vec<agenthail_ui::rows::Part<'a>> {

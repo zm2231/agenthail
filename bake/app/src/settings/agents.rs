@@ -4,7 +4,8 @@ use feed::agents::{self, ActionView, Assignment, Change, Decision, Draft, Kind, 
 use feed::prefs::Failure;
 use rune::{El, TextEdit, Tx, col, el, row, text};
 use agenthail_ui::dialog::Dialog;
-use rune_kit::{ControlSize, Kit, SegmentedControl, Select, SelectAppearance, Switch, TextArea, TextInput};
+use agenthail_ui::menu::Select;
+use rune_kit::{ControlSize, Kit, SegmentedControl, SelectAppearance, Switch, TextArea, TextInput};
 
 use super::parts::{self, line, section};
 use super::{Done, Prefs, Read, Section};

@@ -7,7 +7,8 @@ use feed::blocks::Kind;
 use feed::item::{Attachment, AttachedFile, Item};
 use rune::image::ImageCache;
 use rune::{ClipboardContent, El, FileDialogOptions, Icon, PointerPress, SurfaceFit, Tx, Waker, col, el, icon, row, text};
-use rune_kit::{Kit, Menu, MenuItem};
+use agenthail_ui::menu::{Menu, MenuItem};
+use rune_kit::Kit;
 
 use agenthail_ui::icons;
 use agenthail_ui::theme::{self, META, CAPTION, fail, ink3, line, ink2, hover};
@@ -616,7 +617,7 @@ fn run(s: &mut App, target: Target, act_: &'static str, tx: &mut Tx) {
 
 pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
     let Some(open) = &s.attach.menu else { return };
-    let mut m = Menu::new("attachment-menu").open(true).min_width(200.0).at(open.at.x, open.at.y).on_close(|s: &mut App| s.attach.menu = None);
+    let mut m = Menu::new("attachment-menu").title("Attachment").open(true).min_width(200.0).at(open.at.x, open.at.y).on_close(|s: &mut App| s.attach.menu = None);
     let reason = match &open.target {
         Target::Path { reason, .. } => reason.clone(),
         _ => None,
@@ -645,7 +646,7 @@ pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
         }
         m = m.item(item.on_select_tx(move |s: &mut App, tx: &mut Tx| run(s, target.clone(), act_, tx)));
     }
-    let _ = m.build(k, layer);
+    m.build(k, layer);
 }
 
 fn menu_at(target: Target) -> impl Fn(&mut App, PointerPress, &mut Tx) + 'static {

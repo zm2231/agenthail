@@ -236,7 +236,10 @@ fn the_keyboard_never_covers_the_lower_half_of_a_bent_phone() {
         return;
     }
     let dir = Dir::new("narrow-keyboard");
-    let mut rt = opened(&dir, UPRIGHT);
+    form::follow_width();
+    let ids: Vec<String> = std::iter::once("a".to_string()).chain((0..24).map(|i| format!("c{i}"))).collect();
+    let mut rt = runtime(app(sessions(&ids.iter().map(String::as_str).collect::<Vec<_>>()), &dir), UPRIGHT);
+    settle(&mut rt);
     go(&mut rt, Route::session("a"));
     for (panel, keyboard) in [(false, 200.0), (true, 340.0)] {
         rt.update(move |s, _| s.ov.inspector.set_open(panel));
@@ -248,10 +251,21 @@ fn the_keyboard_never_covers_the_lower_half_of_a_bent_phone() {
         assert!(shown(&rt, side));
         let low: Vec<_> = rt.elements_at(UPRIGHT.0 / 2.0, keys + 20.0).into_iter().map(|e| e.path().to_string()).filter(|p| p.contains(&format!("/{side}/"))).collect();
         assert_eq!(low, Vec::<String>::new());
+        rt.set_keyboard_inset(0.0);
+        settle(&mut rt);
+        let list = if panel { "rail" } else { "sidebar-scroll" };
+        rt.wheel(UPRIGHT.0 / 2.0, to + 200.0, -60.0);
+        settle(&mut rt);
+        let scrolled = rt.scroll_offset_f64(list).unwrap().1;
+        assert!(panel || scrolled > 0.0, "the sidebar scrolls");
         rt.set_keyboard_inset(UPRIGHT.1 - to - 10.0);
         settle(&mut rt);
-        assert!(!shown(&rt, side) && shown(&rt, "page"), "no room is left under the fold");
+        let page = rect(&rt, "page");
+        assert!(shown(&rt, side) && page[1] + page[3] <= to, "the message box stays above the keyboard");
+        assert!(!rt.accessibility_json().to_string().contains(if panel { "\"Panel" } else { "\"Navigation\"" }), "what the keyboard covers isn't read");
         rt.set_keyboard_inset(0.0);
+        settle(&mut rt);
+        assert_eq!(rt.scroll_offset_f64(list).unwrap().1, scrolled, "{list} keeps its place under the keyboard");
     }
 }
 
@@ -292,4 +306,60 @@ fn a_picture_in_a_chat_shrinks_with_the_screen() {
     settle(&mut rt);
     let after = rect(&rt, "image-pic")[2];
     assert!(before > PHONE.0 && after < PHONE.0, "{before} then {after}");
+}
+
+#[test]
+fn menus_and_pickers_open_as_sheets_in_one_half_of_a_bent_phone() {
+    if !isolated("narrow::menus_and_pickers_open_as_sheets_in_one_half_of_a_bent_phone") {
+        return;
+    }
+    let dir = Dir::new("narrow-menus");
+    let mut rt = opened(&dir, PHONE);
+    type Set = fn(&mut App, bool);
+    let session: Set = |s, on| s.menus.open = on.then(|| crate::ui::session_menu::Open { session: "a".into(), at: None, sub: true });
+    let add: Set = |s, on| {
+        s.ov.inspector.set_open(on);
+        s.panel.adding = on;
+    };
+    let status: Set = |s, on| s.ov.list.status_open = on;
+    let project: Set = |s, _| crate::over::projects::open_menu(s, "p1", None);
+    for (route, set, sheet) in [
+        (Route::session("a"), session, "session-menu-sheet"),
+        (Route::session("a"), add, "panel-add-sheet"),
+        (crate::over::sessions::route(), status, "status-filter-sheet"),
+        (Route::project("p1"), project, "project-menu-sheet"),
+    ] {
+        go(&mut rt, route);
+        rt.update(move |s, _| set(s, true));
+        for (size, across) in [(PHONE, true), (PHONE, false), (UPRIGHT, true), (UPRIGHT, false), (SIDEWAYS, true), (SIDEWAYS, false)] {
+            let (_, to) = bend(&mut rt, size, across);
+            let at = rect(&rt, sheet);
+            assert!(at[if across { 1 } else { 0 }] >= to && at[0] + at[2] <= size.0 && at[1] + at[3] <= size.1, "{sheet} {size:?} {across} {at:?}");
+            let rows: Vec<_> = rt.elements().into_iter().filter(|e| e.path.contains(&format!("/{sheet}-body/")) && e.role == "button").collect();
+            assert!(!rows.is_empty() && rows.iter().all(|r| r.rect[3] >= form::TARGET), "{sheet} {:?}", rows.iter().map(|r| (&r.path, r.rect)).collect::<Vec<_>>());
+        }
+        rt.update(move |s, _| set(s, false));
+        settle(&mut rt);
+        assert!(!shown(&rt, sheet));
+    }
+}
+
+#[test]
+fn a_menu_on_a_phone_does_what_was_tapped_and_closes_from_its_shade() {
+    if !isolated("narrow::a_menu_on_a_phone_does_what_was_tapped_and_closes_from_its_shade") {
+        return;
+    }
+    let dir = Dir::new("narrow-menu-tap");
+    let mut rt = opened(&dir, PHONE);
+    go(&mut rt, crate::over::sessions::route());
+    press(&mut rt, "status-filter-trigger");
+    assert!(shown(&rt, "status-filter-sheet"));
+    press(&mut rt, "status-filter-1");
+    assert!(rt.state.ov.list.status.is_some() && !rt.state.ov.list.status_open);
+    press(&mut rt, "status-filter-trigger");
+    rt.pointer_move(200.0, 30.0);
+    rt.pointer_down(200.0, 30.0);
+    rt.pointer_up(200.0, 30.0);
+    settle(&mut rt);
+    assert!(!rt.state.ov.list.status_open);
 }

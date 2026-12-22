@@ -1,5 +1,6 @@
 use rune::{El, KeyEvent, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuItem};
+use agenthail_ui::menu::{Menu, MenuItem};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
 
 use feed::catalog::OpenRequest;
 use feed::decisions::Decision;
@@ -254,7 +255,7 @@ pub fn forget_gone_menu(s: &mut App) -> bool {
 pub fn menu(s: &App, layer: &mut Vec<El>, k: &Kit) {
     let Some(id) = s.ov.inbox.menu.as_deref() else { return };
     let Some(d) = listed(s, id) else { return };
-    let mut m = Menu::new(menu_key(id)).open(true).min_width(200.0).on_close(|s: &mut App| s.ov.inbox.menu = None);
+    let mut m = Menu::new(menu_key(id)).title("Decision").open(true).min_width(200.0).on_close(|s: &mut App| s.ov.inbox.menu = None);
     if !d.session_id.is_empty() {
         let session = d.session_id.clone();
         m = m.item(MenuItem::new("Open chat").key("decision-open-session").on_select(move |s: &mut App| {
@@ -286,5 +287,5 @@ pub fn menu(s: &App, layer: &mut Vec<El>, k: &Kit) {
             inbox::not_now(s, &dd);
         }));
     }
-    let _ = m.build(k, layer);
+    m.build(k, layer);
 }

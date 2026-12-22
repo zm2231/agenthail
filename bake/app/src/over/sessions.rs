@@ -3,7 +3,8 @@ use feed::derive::needs::need_of as find_need;
 use feed::derive::sessions::live;
 use feed::listing::{Choice, SCOPES, STATUSES, TreeCheckout, TreeProject, project_choices, status_label, tree};
 use rune::{Color, Cx, El, ScrollSpec, col, el, icon, row, text, text_input};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, KitCx, SegmentedControl, Select};
+use agenthail_ui::menu::Select;
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, KitCx, SegmentedControl};
 use rune_theme_opencode::icons;
 
 use agenthail_ui::page::Page;
@@ -184,6 +185,7 @@ fn bar(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
     statuses.extend(STATUSES.iter().map(|(_, label)| label.to_string()));
     let status = s.ov.list.status.as_deref().map_or(ALL_STATUSES.to_string(), status_label);
     let status = Select::new("status-filter", &statuses)
+        .title("Status")
         .current(Some(&status))
         .open(s.ov.list.status_open)
         .on_toggle(|s: &mut App| s.ov.list.status_open = !s.ov.list.status_open)
@@ -198,6 +200,7 @@ fn bar(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
     surfaces.extend(s.ov.list.surfaces().iter().map(|x| feed::projects::surface_label(x)));
     let surface = s.ov.list.surface.as_deref().map_or(ALL_AGENTS.to_string(), feed::projects::surface_label);
     let surface = Select::new("surface-filter", &surfaces)
+        .title("Agent")
         .current(Some(&surface))
         .open(s.ov.list.surface_open)
         .on_toggle(|s: &mut App| s.ov.list.surface_open = !s.ov.list.surface_open)
@@ -214,6 +217,7 @@ fn bar(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
     names.extend(choices.iter().map(|(_, label)| label.clone()));
     let current = s.ov.sessions_project.as_deref().and_then(|key| choices.iter().find(|(id, _)| id == key)).map_or(ALL_PROJECTS.to_string(), |(_, label)| label.clone());
     let project = Select::new("project-filter", &names)
+        .title("Project")
         .current(Some(&current))
         .open(s.ov.sessions_project_open)
         .on_toggle(|s: &mut App| s.ov.sessions_project_open = !s.ov.sessions_project_open)

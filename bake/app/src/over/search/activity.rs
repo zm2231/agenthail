@@ -5,7 +5,8 @@ use std::time::Instant;
 use feed::search::{Activity, Filter, Page, kind_label};
 use feed::wake::Sender;
 use rune::{Color, El, Key, KeyEvent, ScrollSpec, TextEdit, TextStyle, Tx, col, el, icon, row, text, text_input};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Select, Spinner};
+use agenthail_ui::menu::Select;
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Spinner};
 use rune_theme_opencode::icons;
 
 use agenthail_ui::wake::channel;
@@ -223,6 +224,7 @@ pub fn view(s: &App, layer: &mut Vec<El>, k: &Kit) {
     labels.extend(p.list.kinds.iter().map(|x| kind_label(x)));
     let current = if p.kind.is_empty() { ALL_EVENTS.to_string() } else { kind_label(&p.kind) };
     let kinds = Select::new("activity-kind", &labels)
+        .title("Show")
         .current(Some(&current))
         .open(p.kind_open)
         .on_toggle(|s: &mut App| {

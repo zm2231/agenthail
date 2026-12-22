@@ -2,7 +2,8 @@ use feed::catalog::Session;
 use feed::menu::{self, Act};
 use rune::{El, Tx, col, el, icon, row, text, text_input};
 use agenthail_ui::dialog::Dialog;
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Menu, MenuEntry, MenuItem, Placement};
+use agenthail_ui::menu::{Menu, MenuItem};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Placement};
 
 use agenthail_ui::icons;
 use agenthail_ui::theme::{self, BODY, META, fail, ink3, ink2};
@@ -64,7 +65,7 @@ fn act_icon(act: &Act) -> &'static rune::Icon {
 
 fn session_menu(s: &App, open: &Open, layer: &mut Vec<El>, k: &Kit) {
     let Some(x) = crate::ui::gone::shown(s, &open.session) else { return };
-    let mut m = Menu::new("session-menu").open(true).min_width(220.0).on_close(|s: &mut App| s.menus.open = None);
+    let mut m = Menu::new("session-menu").title(x.title()).open(true).min_width(220.0).on_close(|s: &mut App| s.menus.open = None);
     m = match open.at {
         Some(p) => m.at(p.x, p.y),
         None => m.placement(Placement::BottomEnd),
@@ -94,7 +95,7 @@ fn session_menu(s: &App, open: &Open, layer: &mut Vec<El>, k: &Kit) {
                 m = m.item(item(entry));
                 continue;
             }
-            let sub: Vec<MenuEntry> = std::mem::take(&mut entry.sub).into_iter().map(|e| MenuEntry::item(item(e))).collect();
+            let sub: Vec<MenuItem> = std::mem::take(&mut entry.sub).into_iter().map(&item).collect();
             let parent = MenuItem::new(entry.label).icon(act_icon(&entry.act)).disabled(waiting).submenu(sub, open.sub).on_submenu(|s: &mut App, on| {
                 if let Some(o) = s.menus.open.as_mut() {
                     o.sub = on;
@@ -107,7 +108,7 @@ fn session_menu(s: &App, open: &Open, layer: &mut Vec<El>, k: &Kit) {
         let folded = crate::transcript::focused();
         m = m.separator().item(MenuItem::new("Show work").checked(!folded).on_select(move |s: &mut App| crate::transcript::set_focus(s, !folded)));
     }
-    let _ = m.build(k, layer);
+    m.build(k, layer);
 }
 
 fn chip_menu(s: &App, id: &str, key: &'static str, layer: &mut Vec<El>, k: &Kit) {
@@ -120,7 +121,7 @@ fn chip_menu(s: &App, id: &str, key: &'static str, layer: &mut Vec<El>, k: &Kit)
     if chip.next_turn {
         m = m.separator().group_label("Applies from the next turn");
     }
-    let _ = m.build(k, layer);
+    m.build(k, layer);
 }
 
 fn rename_dialog(s: &App, id: &str, layer: &mut Vec<El>, k: &Kit) {

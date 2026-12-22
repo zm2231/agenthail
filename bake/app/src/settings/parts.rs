@@ -1,6 +1,7 @@
 use feed::prefs::Failure;
 use rune::{El, ScrollSpec, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonSkin, Kit, Select, SelectAppearance, Switch};
+use agenthail_ui::menu::Select;
+use rune_kit::{Button, ButtonSkin, Kit, SelectAppearance, Switch};
 
 use agenthail_ui::theme::{self, BODY, META, TITLE};
 use super::{Prefs, toggle_select};

@@ -286,7 +286,8 @@ pub fn half_open(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, mut page: Page,
         let root = root.child(main.w_full().h(above).shrink_by(0.0).pt(top).pl(left).pr(right)).child(crease);
         let left_below = shape.size.1 - fold.to - end;
         let least = if panel { TARGET * 2.0 } else { SIDEBAR_LEAST };
-        return if left_below < least { root } else { root.child(side.w_full().h(1.0).grow(1.0).pl(left).pr(right).pb(end)) };
+        let side = side.w_full().pl(left).pr(right);
+        return root.child(if left_below < least { side.h(shape.size.1 - fold.to).shrink_by(0.0).pb(bottom).inert().a11y_hidden() } else { side.h(1.0).grow(1.0).pb(end) });
     }
     let crease = el().key("crease").w(fold.to - fold.from).h_full().shrink_by(0.0);
     let (first, second) = if panel { (main, side) } else { (side, main) };

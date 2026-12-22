@@ -3,7 +3,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use feed::create::{self, Host, Launch, Launcher, ModelOption, Outcome, RootPick, RootUsage, SessionOptions};
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, row, text, text_input};
-use rune_kit::{Button, ButtonVariant, Kit, Select, SelectAppearance, Switch};
+use agenthail_ui::menu::Select;
+use rune_kit::{Button, ButtonVariant, Kit, SelectAppearance, Switch};
 
 use agenthail_ui::theme::{self, BODY, META, fail, ink3, ink2};
 use crate::{App, Bg, session};
@@ -47,6 +48,23 @@ enum Choice {
     Tier,
 }
 
+impl Choice {
+    fn name(self) -> &'static str {
+        match self {
+            Choice::Host => "Computer",
+            Choice::Surface => "Agent",
+            Choice::Place => "Project",
+            Choice::Launcher => "Runs in",
+            Choice::Model => "Model",
+            Choice::Effort => "Effort",
+            Choice::Account => "Account",
+            Choice::Permission => "Permissions",
+            Choice::Mode => "Mode",
+            Choice::Tier => "Service tier",
+        }
+    }
+}
+
 pub struct Sheet {
     id: u64,
     launch: Launch,
@@ -72,6 +90,7 @@ pub struct Sheet {
     existing: Option<String>,
     prefill: Prefill,
     filled: (Launch, String),
+    held: bool,
 }
 
 impl Sheet {
@@ -104,6 +123,7 @@ impl Sheet {
             error: None,
             existing: None,
             prefill,
+            held: false,
         }
     }
 
@@ -130,7 +150,7 @@ impl Sheet {
     }
 
     fn host_name(&self) -> String {
-        self.hosts.iter().find(|h| h.id == self.launch.host).map(|h| h.name.clone()).unwrap_or_else(|| if self.launch.host.is_empty() { crate::pairing::here() } else { self.launch.host.clone() })
+        self.hosts.iter().find(|h| h.id == self.launch.host).map(|h| h.name.clone()).unwrap_or_else(|| if self.launch.host.is_empty() { crate::pairing::here() } else { crate::pairing::named(&self.launch.host) })
     }
 
     fn host_ready(&self) -> bool {
@@ -342,6 +362,9 @@ pub fn carried(s: &mut App, moved: Option<&feed::moved::Move>) {
         for host in [&mut sheet.launch.host, &mut sheet.filled.0.host, &mut sheet.prefill.host] {
             *host = moved.host(host, "");
         }
+        sheet.existing = sheet.existing.take().map(|id| moved.id(&id));
+        sheet.held = true;
+        sheet.hosts.clear();
     }
     if std::mem::take(&mut sheet.starting) {
         sheet.submitted = Some(feed::moved::UNCONFIRMED.into());
@@ -349,6 +372,13 @@ pub fn carried(s: &mut App, moved: Option<&feed::moved::Move>) {
     }
     read_hosts(s);
     reload(s);
+}
+
+pub fn reached(s: &mut App) {
+    if s.new_session.as_ref().is_some_and(|sheet| sheet.held && (sheet.options.is_none() || !sheet.host_ready())) {
+        read_hosts(s);
+        reload(s);
+    }
 }
 
 pub fn cancel(s: &mut App) {
@@ -489,7 +519,7 @@ pub fn take(s: &mut App, loaded: Loaded) {
     match loaded {
         Loaded::Hosts(id, Ok(hosts)) if id == sheet.id => {
             sheet.hosts = hosts;
-            if !sheet.host_ready() {
+            if !sheet.host_ready() && !sheet.held {
                 let untouched = sheet.untouched();
                 sheet.launch.host.clear();
                 sheet.folder = TextEdit::new("");
@@ -635,6 +665,7 @@ fn choose(s: &mut App, which: Choice, value: String) {
             if value == sheet.launch.host || !sheet.hosts.iter().any(|h| h.id == value && h.available()) {
                 return;
             }
+            sheet.held = false;
             sheet.launch = Launch { host: value, surface: sheet.launch.surface.clone(), ..Default::default() };
             let folder = if sheet.launch.host == sheet.prefill.host { sheet.prefill.folder.clone() } else { String::new() };
             sheet.folder = TextEdit::new(folder.as_str());
@@ -712,6 +743,7 @@ fn select(key: &'static str, which: Choice, choices: &[(String, String)], curren
     let labels: Vec<&str> = choices.iter().map(|(label, _)| label.as_str()).collect();
     let values: Vec<(String, String)> = choices.to_vec();
     Select::new(key, &labels)
+        .title(which.name())
         .appearance(SelectAppearance::Field)
         .width(268.0)
         .current(choices.iter().find(|(_, value)| value == current).map(|(label, _)| label.as_str()))
@@ -762,7 +794,7 @@ pub fn page(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
     let mut body = col().w_full().max_w(600.0).gap(14.0).px(16.0).pt(20.0).pb(24.0).child(text("New chat".to_string()).font(k.text(theme::BODY_STRONG)).color(theme::ink()));
 
     let mut first = row().w_full().gap(12.0).flex_wrap();
-    if sheet.hosts.len() > 1 {
+    if sheet.hosts.len() > 1 || sheet.held && !sheet.hosts.is_empty() && !sheet.host_ready() {
         let hosts: Vec<(String, String)> = sheet.hosts.iter().filter(|h| h.available()).map(|h| (h.name.clone(), h.id.clone())).collect();
         first = first.child(field("Computer", select("new-session-host", Choice::Host, &hosts, &sheet.launch.host, sheet.open, &mut popups, k), k));
     }
@@ -890,6 +922,9 @@ pub fn page(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
     if sheet.options.is_none() && sheet.load_error.is_none() {
         body = body.child(note(&format!("Loading what {} can start…", sheet.host_name()), ink2(), k));
     }
+    if sheet.held && (sheet.load_error.is_some() || !sheet.host_ready()) {
+        body = body.child(row().child(Button::new("Try again").variant(ButtonVariant::Neutral).on_press(reached).build(k).key("new-session-retry")));
+    }
     for line in [&sheet.load_error, &sheet.model_error].into_iter().flatten() {
         body = body.child(note(line, ink2(), k));
     }
@@ -947,6 +982,18 @@ pub fn folder_for_test(s: &App) -> Option<&str> {
 pub fn touch_for_test(s: &mut App) {
     if let Some(sheet) = s.new_session.as_mut() {
         sheet.message = TextEdit::new("Fix the build");
+    }
+}
+
+#[cfg(test)]
+pub fn place_for_test(s: &App) -> Option<(&str, &str, bool)> {
+    s.new_session.as_ref().map(|sheet| (sheet.launch.host.as_str(), sheet.message.text.as_str(), sheet.can_start()))
+}
+
+#[cfg(test)]
+pub fn halt_for_test(s: &mut App, session: &str) {
+    if let Some(sheet) = s.new_session.as_mut() {
+        sheet.existing = Some(session.into());
     }
 }
 

@@ -1,3 +1,4 @@
+use agenthail_ui::menu::{Menu, MenuItem};
 use agenthail_ui::page::Detail;
 use agenthail_ui::theme::{space, radius};
 
@@ -353,23 +354,23 @@ pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
         return;
     }
     let Some(x) = s.selected().and_then(|id| crate::session(s, id)) else { return };
-    let mut m = rune_kit::Menu::new(ADD).open(true).min_width(220.0).placement(rune_kit::Placement::BottomEnd).on_close(|s: &mut App| s.panel.adding = false);
+    let mut m = Menu::new(ADD).title("Add to the panel").open(true).min_width(220.0).placement(rune_kit::Placement::BottomEnd).on_close(|s: &mut App| s.panel.adding = false);
     let apps: Vec<_> = crate::over::extensions::pages(s).into_iter().filter(|e| !extension_pinned(s, &e.id())).collect();
     let views = super::panel_views::closed(s, x);
     m = m.group_label("Apps");
     if apps.is_empty() {
-        m = m.item(rune_kit::MenuItem::new(if crate::over::extensions::listing(s) { "Looking for apps…" } else { "No other apps with a page" }).disabled(true));
+        m = m.item(MenuItem::new(if crate::over::extensions::listing(s) { "Looking for apps…" } else { "No other apps with a page" }).disabled(true));
     }
     for e in apps {
         let id = e.id();
-        m = m.item(rune_kit::MenuItem::new(e.label.clone()).on_select(move |s: &mut App| pin_extension(s, &id)));
+        m = m.item(MenuItem::new(e.label.clone()).on_select(move |s: &mut App| pin_extension(s, &id)));
     }
     if !views.is_empty() {
         m = m.separator().group_label("Closed views");
         for v in views {
             let name = v.name.clone();
-            m = m.item(rune_kit::MenuItem::new(if v.title.is_empty() { v.name.clone() } else { v.title.clone() }).on_select(move |s: &mut App| open_view(s, &name)));
+            m = m.item(MenuItem::new(if v.title.is_empty() { v.name.clone() } else { v.title.clone() }).on_select(move |s: &mut App| open_view(s, &name)));
         }
     }
-    let _ = m.build(k, layer);
+    m.build(k, layer);
 }

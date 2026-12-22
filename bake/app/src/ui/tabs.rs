@@ -6,7 +6,8 @@ use agenthail_ui::theme::{META, ink, ink2};
 use feed::derive::needs::Target;
 use rune::{El, Tx, row, text};
 use rune_kit::shell::{TabItem, TabItemStatus, TabOrientation, TabStrip};
-use rune_kit::{Kit, Menu, MenuItem};
+use agenthail_ui::menu::{Menu, MenuItem};
+use rune_kit::Kit;
 use rune_theme_opencode::icons;
 use serde_json::{Value, json};
 
@@ -421,7 +422,7 @@ pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
             s.tabs.menu = None;
             close_others(s, id);
         }));
-    let _ = menu.build(k, layer);
+    menu.build(k, layer);
 }
 
 fn route_json(s: &App, route: &Route) -> Value {
