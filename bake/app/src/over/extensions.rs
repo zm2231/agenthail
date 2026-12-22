@@ -13,7 +13,8 @@ use rune_theme_opencode::icons;
 
 use crate::over::extension_sheets::{self, Sheets};
 use agenthail_ui::page::Page;
-use crate::over::ui::{self, BODY, BODY_STRONG, TITLE, META, strong, weak};
+use crate::over::ui::{self, BODY, BODY_STRONG, TITLE, META};
+use agenthail_ui::theme;
 use agenthail_ui::wake::channel;
 use crate::web::{Phase, Web};
 use crate::App;
@@ -421,12 +422,12 @@ pub fn open(s: &mut App, entry: &Entry) {
     }
 }
 
-fn tone_color(tone: Tone, k: &Kit) -> Color {
+fn tone_color(tone: Tone) -> Color {
     match tone {
-        Tone::Good => k.c.success.icon,
-        Tone::Waiting => ui::needs_color(k),
-        Tone::Failed => agenthail_ui::theme::fail(),
-        Tone::Quiet => weak(k),
+        Tone::Good => theme::ink3(),
+        Tone::Waiting => theme::you(),
+        Tone::Failed => theme::fail(),
+        Tone::Quiet => theme::ink3(),
     }
 }
 
@@ -474,29 +475,29 @@ fn pin_button(entry: &Entry, pinned: bool, k: &Kit) -> El {
         .key(format!("ext-pin-{}", entry.id()))
 }
 
+fn app_icon(glyph: &'static rune::Icon, side: f32, k: &Kit) -> El {
+    let side = k.text_size(side);
+    row().size(side, side).radius(theme::radius::CONTROL).center().fill(theme::selected()).child(icon(glyph, side * 0.6).color(theme::ink()))
+}
+
 fn entry_row(entry: &Entry, pinned: bool, k: &Kit) -> El {
-    let mut r = row()
+    let mut words = col().grow(1.0).shrink().min_w(0.0).gap(theme::space::S2).child(row().gap(theme::space::S8).items_center().child(text(entry.label.clone()).font(k.text(BODY)).color(theme::ink()).truncate().shrink()).children(entry.badge.clone().map(|b| text(b).font(k.text(META)).color(theme::ink2()))));
+    words = words.child(text(entry.subtitle()).font(k.text(META)).color(if entry.awaits_approval { theme::you() } else { theme::ink2() }).truncate());
+    let e = entry.clone();
+    row()
         .key(format!("ext-entry-{}", entry.id()))
         .w_full()
-        .gap(10.0)
+        .gap(theme::space::S12)
         .items_center()
-        .px(10.0)
-        .py(8.0)
-        .radius(8.0)
-        .hover(k.c.surface_raised_hover)
-        .child(col().size(28.0, 28.0).radius(7.0).items_center().justify_center().fill(k.c.surface_raised_hover).child(icon(entry_icon(entry), k.text_size(14.0)).color(strong(k))))
-        .child(
-            col()
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .gap(2.0)
-                .child(row().gap(6.0).items_center().child(text(entry.label.clone()).font(k.text(BODY_STRONG)).color(strong(k)).truncate().shrink()).children(entry.badge.clone().map(|b| text(b).font(k.text(META)).color(ui::needs_color(k)))))
-                .child(text(entry.subtitle()).font(k.text(META)).color(if entry.awaits_approval { ui::needs_color(k) } else { weak(k) }).truncate()),
-        );
-    r = r.child(pin_button(entry, pinned, k)).child(icon(&icons::CHEVRON_RIGHT, k.text_size(12.0)).color(weak(k)));
-    let e = entry.clone();
-    r.on_press(move |s: &mut App| open(s, &e))
+        .px(theme::space::S8)
+        .py(theme::space::S4)
+        .radius(theme::radius::CONTROL)
+        .hover(theme::hover())
+        .child(app_icon(entry_icon(entry), 20.0, k))
+        .child(words)
+        .child(pin_button(entry, pinned, k))
+        .child(icon(&icons::CHEVRON_RIGHT, k.text_size(12.0)).color(theme::ink3()))
+        .on_press(move |s: &mut App| open(s, &e))
 }
 
 fn approval_line(s: &App, ext: &Extension, host_local: bool, host_name: &str, k: &Kit) -> Option<El> {
@@ -526,7 +527,7 @@ fn approval_line(s: &App, ext: &Extension, host_local: bool, host_name: &str, k:
                     .key(format!("ext-approve-{}", ext.id)),
             )
         }
-        Approval::Direct => Some(text(format!("Nothing has asked for it yet. {}, approve it with agenthail extensions approve {}.", if host_local { "On this computer".to_string() } else { format!("On {host_name}") }, ext.id)).font(k.text(META)).color(weak(k)).wrap().w_full()),
+        Approval::Direct => Some(text(format!("Nothing has asked for it yet. {}, approve it with agenthail extensions approve {}.", if host_local { "On this computer".to_string() } else { format!("On {host_name}") }, ext.id)).font(k.text(META)).color(theme::ink2()).wrap().w_full()),
     }
 }
 
@@ -534,51 +535,67 @@ fn capability_line(title: &str, caps: &[String], asked: bool, k: &Kit) -> Option
     if caps.is_empty() {
         return None;
     }
-    let mut line = row().w_full().gap(6.0).items_center().wrap().child(text(title.to_string()).font(k.text(META)).color(weak(k)));
-    for cap in caps {
-        let chip = row().px(7.0).py(2.0).radius(6.0);
-        line = line.child(if asked {
-            chip.fill(agenthail_ui::theme::you_wash()).child(text(capability_words(cap)).font(k.text(META)).color(ui::needs_color(k)))
-        } else {
-            chip.fill(k.c.surface_raised_hover).child(text(capability_words(cap)).font(k.text(META)).color(strong(k)))
-        });
-    }
-    Some(line)
+    let words: Vec<String> = caps.iter().map(|c| capability_words(c)).collect();
+    let color = if asked { theme::you() } else { theme::ink2() };
+    Some(text(format!("{title} {}", words.join(" · "))).font(k.text(META)).color(color).wrap().w_full())
 }
 
-fn extension_card(s: &App, ext: &Extension, own: &[&Entry], host: &Host, k: &Kit) -> El {
+fn scope_words(own: &[&Entry]) -> String {
+    let mut words: Vec<&str> = own.iter().map(|e| match e.kind { Kind::Mount(_) => "Web app", Kind::Page => "Page" }).collect();
+    words.dedup();
+    words.join(" · ")
+}
+
+fn extension_row(s: &App, ext: &Extension, own: &[&Entry], host: &Host, k: &Kit) -> El {
     let host_local = host.is_local();
-    let mut head = row()
-        .w_full()
-        .gap(10.0)
-        .items_center()
-        .child(icon(&icons::EXTENSIONS, k.text_size(16.0)).color(strong(k)))
-        .child(text(ext.name()).font(k.text(TITLE)).color(strong(k)).truncate().shrink());
-    if let Some((state, tone)) = status(ext) {
-        head = head.child(ui::pill(&icons::STATUS, &state, tone_color(tone, k), k));
-    }
+    let glyph = own.first().map_or(&icons::EXTENSIONS, |e| entry_icon(e));
+    let mut name = row().gap(theme::space::S8).items_center().child(text(ext.name()).font(k.text(BODY_STRONG)).color(theme::ink()).truncate().shrink());
     if !ext.badge.is_empty() && !own.iter().any(|e| e.badge.is_some()) {
-        head = head.child(text(ext.badge.clone()).font(k.text(META)).color(ui::needs_color(k)));
+        name = name.child(text(ext.badge.clone()).font(k.text(META)).color(theme::ink2()));
     }
-    let mut body = col().w_full().gap(8.0).padding(14.0).child(head);
+    let mut words = col().grow(1.0).shrink().min_w(0.0).gap(theme::space::S2).child(name);
     if !ext.description.is_empty() {
-        body = body.child(text(ext.description.clone()).font(k.text(META)).color(ui::base(k)).wrap().w_full());
+        words = words.child(text(ext.description.clone()).font(k.text(META)).color(theme::ink2()).truncate());
     }
-    body = body.children(capability_line("Allowed to", &ext.capabilities, false, k)).children(capability_line("Asks to", &ext.pending_capabilities, true, k));
+    let mut facts = vec![];
+    let scope = scope_words(own);
+    if !scope.is_empty() {
+        facts.push(text(scope).font(k.text(META)).color(theme::ink3()));
+    }
+    if let Some((state, tone)) = status(ext) {
+        facts.push(text(state).font(k.text(META)).color(tone_color(tone)));
+    }
+    let head = row()
+        .key(format!("ext-row-{}", ext.id))
+        .w_full()
+        .h(k.text_size(52.0))
+        .gap(theme::space::S12)
+        .items_center()
+        .px(theme::space::S16)
+        .child(app_icon(glyph, 24.0, k))
+        .child(words)
+        .children(facts);
+    let indent = theme::space::S16 + k.text_size(24.0) + theme::space::S12;
+    let mut more = col().w_full().gap(theme::space::S4).pl(indent).pr(theme::space::S16);
+    for line in capability_line("Allowed to", &ext.capabilities, false, k).into_iter().chain(capability_line("Asks to", &ext.pending_capabilities, true, k)) {
+        more = more.child(line);
+    }
     for p in problems(ext) {
-        let line = text(p.text).font(k.text(META)).color(if p.failed { agenthail_ui::theme::fail() } else { ui::needs_color(k) }).wrap().w_full();
-        body = body.child(match p.detail {
+        let line = text(p.text).font(k.text(META)).color(if p.failed { theme::fail() } else { theme::you() }).wrap().w_full();
+        more = more.child(match p.detail {
             Some(detail) => line.help(detail),
             None => line,
         });
     }
-    body = body.children(approval_line(s, ext, host_local, &host.name, k).map(|line| row().w_full().child(line)));
-    if own.is_empty() {
-        body = body.child(text("No page. Its jobs and actions run in the background.".to_string()).font(k.text(META)).color(weak(k)));
-    } else {
-        body = body.child(col().w_full().gap(2.0).children(own.iter().map(|e| entry_row(e, s.ov.ext.pins.contains(&e.id()), k))));
+    if let Some(line) = approval_line(s, ext, host_local, &host.name, k) {
+        more = more.child(row().w_full().child(line));
     }
-    col().key(format!("ext-card-{}", ext.id)).w_full().radius(12.0).fill(k.c.surface_base).child(body)
+    if own.is_empty() {
+        more = more.child(text("No page. Its jobs and actions run in the background.".to_string()).font(k.text(META)).color(theme::ink3()));
+    } else {
+        more = more.child(col().w_full().gap(theme::space::S2).ml(-theme::space::S8).children(own.iter().map(|e| entry_row(e, s.ov.ext.pins.contains(&e.id()), k))));
+    }
+    col().key(format!("ext-card-{}", ext.id)).w_full().child(head).child(more.pb(theme::space::S12))
 }
 
 fn sections(s: &App) -> Vec<&Catalog> {
@@ -598,7 +615,7 @@ fn host_tools(s: &App, catalog: &Catalog, k: &Kit) -> Option<El> {
         .on_press(move |s: &mut App| extension_sheets::open_history(s, history_host.clone()))
         .build(k)
         .key(format!("ext-history-{key}"));
-    let build = Button::new("New App…")
+    let build = Button::new("New app…")
         .variant(ButtonVariant::Neutral)
         .control_size(ControlSize::Small)
         .icon(&icons::PLUS)
@@ -615,43 +632,47 @@ fn catalog_block(s: &App, catalog: &Catalog, titled: bool, origin: &str, k: &Kit
     let mut head = row().w_full().gap(8.0).items_center().pt(6.0);
     if titled {
         let title = if catalog.host.is_local() { "On this computer".to_string() } else { format!("On {}", catalog.host.name) };
-        head = head.child(text(title).font(k.text(TITLE)).color(strong(k)));
+        head = head.child(text(title).font(k.text(TITLE)).color(theme::ink()));
     }
     head = head.child(ui::spacer());
     if let Some(at) = catalog.fetched {
         let refreshing = s.ov.ext.listing.contains(&catalog.key());
-        head = head.child(text(feed::extensions::age(at.elapsed().as_secs(), refreshing)).font(k.text(META)).color(weak(k)).key(format!("ext-age-{}", catalog.key())));
+        head = head.child(text(feed::extensions::age(at.elapsed().as_secs(), refreshing)).font(k.text(META)).color(theme::ink3()).key(format!("ext-age-{}", catalog.key())));
     }
     block = block.child(head.children(host_tools(s, catalog, k)));
     if let Some(error) = &catalog.error {
-        block = block.child(text(error.clone()).font(k.text(META)).color(agenthail_ui::theme::fail()).wrap().w_full());
+        block = block.child(text(error.clone()).font(k.text(META)).color(theme::fail()).wrap().w_full());
     }
     let Some(list) = &catalog.list else {
         if catalog.error.is_none() {
-            block = block.child(row().gap(8.0).items_center().child(Spinner::new().size(k.text_size(12.0)).build(k)).child(text("Looking for extensions…".to_string()).font(k.text(META)).color(weak(k))));
+            block = block.child(row().gap(8.0).items_center().child(Spinner::new().size(k.text_size(12.0)).build(k)).child(text("Looking for apps…".to_string()).font(k.text(META)).color(theme::ink3())));
         }
         return block;
     };
     if list.extensions.is_empty() && catalog.error.is_none() {
-        let empty = if catalog.host.is_local() { "No extensions on this computer yet. Use New App to describe one; each one is a folder in ~/.agenthail/extensions.".to_string() } else { format!("No extensions on {}.", catalog.host.name) };
-        return block.child(text(empty).font(k.text(BODY)).color(weak(k)));
+        let empty = if catalog.host.is_local() { "No apps installed. Apps add pages, panel tabs and Home cards. Use New app to describe one.".to_string() } else { format!("No apps on {}.", catalog.host.name) };
+        return block.child(text(empty).font(k.text(BODY)).color(theme::ink2()));
     }
     let all = catalog.entries(origin);
-    for ext in &list.extensions {
+    let mut card = col().w_full().radius(theme::radius::CARD).fill(theme::raised()).py(theme::space::S4);
+    for (i, ext) in list.extensions.iter().enumerate() {
+        if i > 0 {
+            card = card.child(row().w_full().pl(theme::space::S16).child(el().w_full().h(1.0).fill(theme::line())));
+        }
         let own: Vec<&Entry> = all.iter().filter(|e| e.extension_id == ext.id).collect();
-        block = block.child(extension_card(s, ext, &own, &catalog.host, k));
+        card = card.child(extension_row(s, ext, &own, &catalog.host, k));
     }
-    block
+    block.child(card)
 }
 
 fn reload_button(s: &App, k: &Kit) -> Option<El> {
     let has_local = s.ov.ext.catalogs.iter().any(|c| c.host.is_local() && c.list.is_some());
     if !s.ov.ext.settings {
-        return has_local.then(|| text("Reload them with agenthail extensions reload".to_string()).font(k.text(META)).color(weak(k)));
+        return has_local.then(|| text("Reload them with agenthail extensions reload".to_string()).font(k.text(META)).color(theme::ink3()));
     }
     has_local.then(|| {
         let busy = s.ov.ext.acting.is_some();
-        Button::new(if busy { "Working…" } else { "Reload extensions" })
+        Button::new(if busy { "Working…" } else { "Reload apps" })
             .variant(ButtonVariant::Ghost)
             .control_size(ControlSize::Small)
             .icon(&icons::REFRESH)
@@ -666,20 +687,20 @@ fn reload_button(s: &App, k: &Kit) -> Option<El> {
 pub fn hub(s: &App, cx: &mut Cx<App>, main_kit: &Kit) -> El {
     let k = cx.kit();
     let origin = s.client.as_ref().map(|c| c.origin().to_string()).unwrap_or_default();
-    let mut list = col().w_full().max_w(880.0).gap(16.0).px(24.0).pt(16.0).pb(32.0);
-    list = list.child(row().w_full().items_center().child(text("Apps".to_string()).font(k.text(ui::PAGE)).color(strong(&k))).child(ui::spacer()).children(reload_button(s, &k)));
+    let mut list = col().w_full().max_w(880.0).gap(theme::space::S24).px(theme::space::S32).pt(theme::space::S24).pb(theme::space::S32);
+    list = list.child(row().w_full().items_center().child(text("Apps".to_string()).font(k.text(ui::PAGE)).color(theme::ink())).child(ui::spacer()).children(reload_button(s, &k)));
     if s.client.is_none() {
-        list = list.child(text("Fixture mode: no daemon to list extensions from.".to_string()).font(k.text(BODY)).color(weak(&k)));
+        list = list.child(text("Fixture mode: no daemon to list apps from.".to_string()).font(k.text(BODY)).color(theme::ink2()));
     }
     if let Some(error) = &s.ov.ext.hosts_error {
-        list = list.child(text(error.clone()).font(k.text(META)).color(agenthail_ui::theme::fail()).wrap().w_full());
+        list = list.child(text(error.clone()).font(k.text(META)).color(theme::fail()).wrap().w_full());
     }
     let shown = sections(s);
     let titled = shown.len() > 1 || shown.iter().any(|c| !c.host.is_local());
     for catalog in shown {
         list = list.child(catalog_block(s, catalog, titled, &origin, &k));
     }
-    let main = col().key("extensions").w_full().h_full().items_center().scroll(ScrollSpec { stick_bottom: false }).child(list);
+    let main = col().key("extensions").w_full().h_full().items_center().fill(theme::ground()).scroll(ScrollSpec { stick_bottom: false }).child(list);
     let page = Page::new(main).title(crate::over::nav::title(s, &k, ui::crumb(&[("Apps", true)], &k))).actions(ui::needs_button(s, &k));
     ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, None, None, &k)), page, main_kit)
 }
@@ -696,9 +717,9 @@ fn closed(title: &str, detail: String, session: Option<String>, k: &Kit) -> El {
         .justify_center()
         .gap(10.0)
         .padding(32.0)
-        .child(icon(&icons::EXTENSIONS, 28.0).color(weak(k)))
-        .child(text(title.to_string()).font(k.text(TITLE)).color(strong(k)))
-        .child(text(detail).font(k.text(BODY)).color(weak(k)).wrap().max_w(520.0))
+        .child(icon(&icons::EXTENSIONS, 28.0).color(theme::ink3()))
+        .child(text(title.to_string()).font(k.text(TITLE)).color(theme::ink()))
+        .child(text(detail).font(k.text(BODY)).color(theme::ink2()).wrap().max_w(520.0))
         .child(actions)
 }
 
@@ -709,7 +730,7 @@ fn phase_note(web: &Web, host: &str, k: &Kit) -> Option<El> {
         Phase::Loading => "Loading…".into(),
         _ => return None,
     };
-    Some(row().gap(6.0).items_center().child(Spinner::new().size(k.text_size(11.0)).build(k)).child(text(label).font(k.text(META)).color(weak(k)).truncate().max_w(420.0)))
+    Some(row().gap(6.0).items_center().child(Spinner::new().size(k.text_size(11.0)).build(k)).child(text(label).font(k.text(META)).color(theme::ink2()).truncate().max_w(420.0)))
 }
 
 fn page_tools(s: &App, id: &str, k: &Kit) -> El {
@@ -742,7 +763,7 @@ fn page_tools(s: &App, id: &str, k: &Kit) -> El {
 
 pub fn panel_page(s: &App, id: &str, k: &Kit) -> El {
     let Some(entry) = find(s, id) else {
-        return col().w_full().h_full().items_center().justify_center().padding(24.0).child(text("This app isn't on any computer this app can reach.".to_string()).font(k.text(META)).color(weak(k)).wrap().max_w(260.0));
+        return col().w_full().h_full().items_center().justify_center().padding(24.0).child(text("This app isn't on any computer this app can reach.".to_string()).font(k.text(META)).color(theme::ink2()).wrap().max_w(260.0));
     };
     let web = &s.panel_web;
     let slot = entry.url.as_deref().filter(|url| web.shows(url)).and_then(|url| web.slot_for(url));
@@ -754,7 +775,7 @@ pub fn panel_page(s: &App, id: &str, k: &Kit) -> El {
             .justify_center()
             .gap(8.0)
             .padding(24.0)
-            .child(text(message).font(k.text(META)).color(weak(k)).wrap().max_w(260.0))
+            .child(text(message).font(k.text(META)).color(theme::ink2()).wrap().max_w(260.0))
             .child(Button::new("Reload").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(|s: &mut App| s.panel_web.reload()).build(k).key("panel-ext-retry")),
         (Some(_), _, Some(_)) if crate::over::pages_covered(s) => el().w_full().h_full(),
         (Some(_), _, Some(slot)) => el().key("panel-ext-page").w_full().h_full().radius(10.0).native_view(slot),
@@ -778,10 +799,10 @@ pub fn page(s: &App, cx: &mut Cx<App>, id: &str, main_kit: &Kit) -> El {
                     .justify_center()
                     .gap(10.0)
                     .padding(32.0)
-                    .child(icon(&icons::WARNING, 28.0).color(agenthail_ui::theme::fail()))
-                    .child(text(entry.label.clone()).font(k.text(TITLE)).color(strong(&k)))
-                    .child(text(message.clone()).font(k.text(BODY)).color(weak(&k)).wrap().max_w(520.0))
-                    .child(Button::new("Reload").variant(ButtonVariant::Contrast).control_size(ControlSize::Small).on_press(|s: &mut App| s.ov.ext.web.reload()).build(&k).key("ext-retry"))
+                    .child(icon(&icons::WARNING, 28.0).color(theme::fail()))
+                    .child(text(entry.label.clone()).font(k.text(TITLE)).color(theme::ink()))
+                    .child(text(message.clone()).font(k.text(BODY)).color(theme::ink2()).wrap().max_w(520.0))
+                    .child(Button::new("Reload").variant(ButtonVariant::Neutral).control_size(ControlSize::Small).on_press(|s: &mut App| s.ov.ext.web.reload()).build(&k).key("ext-retry"))
             }
             (Some(url), _, Some(_)) if crate::over::pages_covered(s) || !s.ov.ext.web.shows(url) => el().w_full().h_full(),
             (Some(_), _, Some(slot)) => el().key("ext-page").w_full().h_full().radius(10.0).native_view(slot),
@@ -792,12 +813,19 @@ pub fn page(s: &App, cx: &mut Cx<App>, id: &str, main_kit: &Kit) -> El {
         None => closed("This extension was removed", "It is no longer on any computer this app can reach.".into(), None, &k),
     };
     let host = entry.as_ref().map(|e| format!("on {}", e.host_name)).unwrap_or_default();
-    let crumb = row().gap(8.0).items_center().child(row().on_press(|s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::Apps)).child(ui::crumb(&[("Apps", false)], &k))).child(text("/".to_string()).font(k.text(BODY)).color(weak(&k))).child(text(label).font(k.text(BODY_STRONG)).color(strong(&k)).truncate().max_w(380.0)).child(text(host).font(k.text(META)).color(weak(&k)));
-    let mut trailing = row().gap(10.0).items_center();
+    let crumb = row()
+        .gap(theme::space::S8)
+        .items_center()
+        .child(row().on_press(|s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::Apps)).child(ui::crumb(&[("Apps", false)], &k)))
+        .child(icon(&icons::CHEVRON_RIGHT, k.text_size(10.0)).color(theme::ink3()))
+        .children(entry.as_ref().map(|e| app_icon(entry_icon(e), 18.0, &k)))
+        .child(text(label).font(k.text(BODY_STRONG)).color(theme::ink()).truncate().max_w(380.0))
+        .child(text(host).font(k.text(META)).color(theme::ink3()));
+    let mut trailing = row().gap(theme::space::S8).items_center();
     if entry.as_ref().is_some_and(|e| e.url.is_some()) {
         trailing = trailing.children(phase_note(&s.ov.ext.web, entry.as_ref().map_or("the computer", |e| e.host_name.as_str()), &k)).child(page_tools(s, id, &k));
     }
-    let page = Page::new(col().w_full().h_full().padding(6.0).child(main)).title(crate::over::nav::title(s, &k, crumb)).actions(trailing.child(ui::needs_button(s, &k)));
+    let page = Page::new(col().w_full().h_full().padding(6.0).fill(theme::ground()).child(main)).title(crate::over::nav::title(s, &k, crumb)).actions(trailing.child(ui::needs_button(s, &k)));
     ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, None, None, &k)), page, main_kit)
 }
 

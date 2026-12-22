@@ -1,4 +1,4 @@
-use rune::{Color, Cx, El, Icon, Spring, TextStyle, col, el, icon, row, text};
+use rune::{Color, Cx, El, Spring, TextStyle, col, el, icon, row, text};
 use rune_kit::shell::{PaneMotion, SidebarToggle, SplitView, Toolbar};
 use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Keybind, KeybindVariant, Kit, KitCx};
 use rune_theme_opencode::icons;
@@ -9,7 +9,7 @@ use crate::over::PHASES;
 use crate::over::next_need;
 use crate::App;
 
-pub use agenthail_ui::theme::{BODY, BODY_STRONG, META, PAGE, TITLE};
+pub use agenthail_ui::theme::{BODY, BODY_STRONG, CAPTION, META, PAGE, TITLE};
 
 pub fn edge() -> Color {
     agenthail_ui::theme::paint().edge
@@ -180,18 +180,6 @@ pub fn needs_color(_k: &Kit) -> Color {
     agenthail_ui::theme::you()
 }
 
-pub fn pill(glyph: &'static Icon, value: &str, color: Color, k: &Kit) -> El {
-    row()
-        .gap(5.0)
-        .items_center()
-        .px(8.0)
-        .py(3.0)
-        .radius(6.0)
-        .fill(color.alpha(0.13))
-        .child(icon(glyph, k.text_size(12.0)).color(color))
-        .child(text(value.to_string()).font(k.text(META)).color(color))
-}
-
 pub fn stepper(w: &feed::derive::Work, yours: bool, k: &Kit) -> El {
     match feed::derive::phase::shown_step(&w.phase, &w.state) {
         Some(phase) => steps(phase, yours, &w.steps, k),
@@ -248,10 +236,6 @@ pub fn section_head(title: &str, count: Option<usize>, trailing: Option<El>, k: 
         r = r.child(t);
     }
     r
-}
-
-pub fn card(content: El) -> El {
-    col().w_full().radius(agenthail_ui::theme::radius::CARD).fill(agenthail_ui::theme::raised()).child(content)
 }
 
 fn start_session(project: Option<&str>) -> impl Fn(&mut App, &mut rune::Tx) + 'static {

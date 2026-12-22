@@ -57,7 +57,18 @@ fn shown_elsewhere(s: &App, route: &Route) -> Option<usize> {
     s.nav.tabs().iter().position(|t| t.route() == Some(route)).filter(|i| *i != s.nav.active())
 }
 
+pub fn keep_listed(s: &mut App, id: &str) {
+    if s.ov.d.session(id).is_none()
+        && let Some(row) = s.ov.list.listing.as_ref().and_then(|l| l.rows.get(id)).cloned()
+    {
+        super::search::pin_read(s, row);
+    }
+}
+
 pub fn send(s: &mut App, ev: Event) {
+    if let Event::Go(Route::Session { id }) | Event::Replace(Route::Session { id }) | Event::NewTab(Route::Session { id }) | Event::OpenBehind(Route::Session { id }) = &ev {
+        keep_listed(s, id);
+    }
     let tabbed = crate::ui::tabs::strip_on(s);
     let ev = match ev {
         Event::Go(route) => {

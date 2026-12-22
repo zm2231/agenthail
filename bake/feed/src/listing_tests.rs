@@ -72,7 +72,7 @@ fn the_tree_groups_families_by_project_then_checkout_in_the_daemons_order() {
     assert!(app.shows_checkouts() && !t[0].shows_checkouts());
     let crew: Vec<(&str, u8)> = app.checkouts[0].families[0].rows.iter().map(|r| (r.session.id.as_str(), r.depth)).collect();
     assert_eq!(crew, vec![("lead", 0), ("worker", 1)], "rows the client lacks are skipped");
-    assert_eq!((app.sessions_label(), t[0].sessions_label()), ("3 sessions".to_string(), "1 session".to_string()));
+    assert_eq!((app.chats_label(), t[0].chats_label()), ("3 chats".to_string(), "1 chat".to_string()));
 }
 
 #[test]

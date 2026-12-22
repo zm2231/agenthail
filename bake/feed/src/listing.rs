@@ -282,8 +282,8 @@ impl<'a> TreeProject<'a> {
         out
     }
 
-    pub fn sessions_label(&self) -> String {
-        if self.counts.sessions == 1 { "1 session".into() } else { format!("{} sessions", self.counts.sessions) }
+    pub fn chats_label(&self) -> String {
+        if self.counts.sessions == 1 { "1 chat".into() } else { format!("{} chats", self.counts.sessions) }
     }
 
     pub fn shows_checkouts(&self) -> bool {

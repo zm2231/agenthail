@@ -11,7 +11,7 @@ use rune::{PointerPress, TextEdit};
 use crate::{App, open_link, session};
 use agenthail_ui::wake::channel;
 
-pub use super::session_dialogs::{Marks, button, drawn_marks, overlays};
+pub use super::session_dialogs::{Marks, button, overlays};
 
 const RETRY: Duration = Duration::from_secs(30);
 

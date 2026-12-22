@@ -60,6 +60,7 @@ pub fn chat(s: &mut App, id: &str) {
 }
 
 pub fn chat_menu(s: &mut App, id: &str, at: PointerPress) {
+    nav::keep_listed(s, id);
     crate::ui::session_menu::open_at(s, id, at);
 }
 
