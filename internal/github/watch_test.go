@@ -9,11 +9,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestGHWatchesEveryPullRequestOnAHostInOneQuery(t *testing.T) {
 	queries := filepath.Join(t.TempDir(), "queries")
-	open := `{"number":42,"title":"Fix","state":"OPEN","merged":false,"mergeable":"CONFLICTING","headRefOid":"abc","headRefName":"ah/x","reviewDecision":"CHANGES_REQUESTED",
+	open := `{"number":42,"title":"Fix","state":"OPEN","merged":false,"mergeable":"CONFLICTING","headRefOid":"abc","headRefName":"ah/x","reviewDecision":"CHANGES_REQUESTED","baseRef":{"refUpdateRule":null,"rules":{"nodes":[]}},
 "commits":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"nodes":[
 {"__typename":"CheckRun","name":"test","status":"COMPLETED","conclusion":"FAILURE","isRequired":true},
 {"__typename":"CheckRun","name":"lint","status":"IN_PROGRESS","conclusion":"","isRequired":false},
@@ -103,9 +104,9 @@ func TestOnlyTheLatestRunOfEachCheckCounts(t *testing.T) {
 		if started != "" {
 			at = `"2026-11-23T22:34:` + started + `Z"`
 		}
-		suite := fmt.Sprintf(`{"app":{"slug":%q},"workflowRun":null}`, app)
+		suite := fmt.Sprintf(`{"status":"COMPLETED","app":{"slug":%q},"workflowRun":null}`, app)
 		if workflow != 0 {
-			suite = fmt.Sprintf(`{"app":{"slug":%q},"workflowRun":{"workflow":{"databaseId":%d}}}`, app, workflow)
+			suite = fmt.Sprintf(`{"databaseId":%d,"status":"COMPLETED","app":{"slug":%q},"workflowRun":{"workflow":{"databaseId":%d}}}`, workflow, app, workflow)
 		}
 		return fmt.Sprintf(`{"__typename":"CheckRun","name":%q,"status":%q,"conclusion":%q,"startedAt":%s,"databaseId":%d,"checkSuite":%s,"isRequired":%t}`, name, status, conclusion, at, id, suite, required)
 	}
@@ -164,7 +165,47 @@ func TestOnlyTheLatestRunOfEachCheckCounts(t *testing.T) {
 			if err := json.Unmarshal([]byte(raw), &node); err != nil {
 				t.Fatal(err)
 			}
-			if got := node.status(Ref{}).Checks; !slices.Equal(got, tc.want) {
+			if got := node.status(Ref{}, time.Now()).Checks; !slices.Equal(got, tc.want) {
+				t.Fatalf("checks = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestARequiredCheckThatHasNotReportedIsPending(t *testing.T) {
+	const (
+		classic  = `{"refUpdateRule":{"requiredStatusCheckContexts":["build","test"]},"rules":{"nodes":[]}}`
+		rulesets = `{"refUpdateRule":null,"rules":{"nodes":[{"type":"DELETION","parameters":null},{"type":"REQUIRED_STATUS_CHECKS","parameters":{"requiredStatusChecks":[{"context":"build"},{"context":"test"}]}}]}}`
+		none     = `{"refUpdateRule":null,"rules":{"nodes":[]}}`
+		workflow = `{"refUpdateRule":null,"rules":{"nodes":[{"type":"WORKFLOWS","parameters":{}}]}}`
+		denied   = `,"errors":[{"type":"FORBIDDEN","path":["r0","p42","baseRef","refUpdateRule"],"message":"Resource not accessible"}]`
+	)
+	build, waiting := Check{"build", true, CheckPassed}, Check{UnlistedRequired, true, CheckPending}
+	for name, tc := range map[string]struct {
+		state, base, merge, errors string
+		total                      int
+		want                       []Check
+	}{
+		"branch protection":                          {"OPEN", classic, "BLOCKED", "", 1, []Check{build, {"test", true, CheckPending}}},
+		"a ruleset":                                  {"OPEN", rulesets, "BLOCKED", "", 1, []Check{build, {"test", true, CheckPending}}},
+		"no rules":                                   {"OPEN", none, "BLOCKED", "", 1, []Check{build}},
+		"a merged pull request":                      {"MERGED", classic, "UNKNOWN", "", 1, []Check{build}},
+		"unreadable rules, held back by GitHub":      {"OPEN", none, "BLOCKED", denied, 1, []Check{build, waiting}},
+		"unreadable rules, not worked out by GitHub": {"OPEN", none, "UNKNOWN", denied, 1, []Check{build, waiting}},
+		"unreadable rules, mergeable to GitHub":      {"OPEN", none, "UNSTABLE", denied, 1, []Check{build}},
+		"a deleted base branch":                      {"OPEN", "null", "UNKNOWN", "", 1, []Check{build, waiting}},
+		"a required workflow, held back by GitHub":   {"OPEN", workflow, "BLOCKED", "", 1, []Check{build, waiting}},
+		"more checks than one page, mergeable":       {"OPEN", classic, "CLEAN", "", 101, []Check{build}},
+		"more checks than one page, held by GitHub":  {"OPEN", classic, "BLOCKED", "", 101, []Check{build, waiting}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reply := fmt.Sprintf(`{"data":{"viewer":{"login":"agent"},"r0":{"p42":{"number":42,"state":%q,"mergeStateStatus":%q,"baseRef":%s,"commits":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"totalCount":%d,"nodes":[{"__typename":"CheckRun","name":"build","status":"COMPLETED","conclusion":"SUCCESS","isRequired":true}]}}}}]}}}}%s}`, tc.state, tc.merge, tc.base, tc.total, tc.errors)
+			ref := Ref{Repo: Repo{Host: "github.com", Owner: "acme", Name: "app"}, Number: 42}
+			watch, err := stubGH(t, "echo '"+reply+"'").Watch(t.Context(), "github.com", []Ref{ref}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := watch.Statuses[ref].Checks; !slices.Equal(got, tc.want) {
 				t.Fatalf("checks = %+v, want %+v", got, tc.want)
 			}
 		})
