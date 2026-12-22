@@ -742,6 +742,35 @@ fn a_message_box_below_the_clock_is_as_wide_as_the_screen_and_a_long_draft_stays
 }
 
 #[test]
+fn a_touch_anywhere_beside_the_attach_button_puts_the_caret_in_the_message() {
+    if !isolated("narrow::a_touch_anywhere_beside_the_attach_button_puts_the_caret_in_the_message") {
+        return;
+    }
+    let dir = Dir::new("narrow-field");
+    let mut rt = opened(&dir, PHONE);
+    rt.update(|s, _| {
+        for p in &mut s.ov.d.projects {
+            p.lead = Some("b".into());
+        }
+    });
+    let mut at = 0.0;
+    for route in [Route::session("a"), Route::project("p1")] {
+        go(&mut rt, route.clone());
+        for low in [false, true] {
+            rt.update(|s, _| s.composer.focused = false);
+            settle(&mut rt);
+            let [x, y, w, h] = rect(&rt, "composer-row");
+            let (x, y) = (x + w / 2.0, if low { y + h - 8.0 } else { y + 8.0 });
+            at += 1.0;
+            rt.touch(1, rune::TouchPhase::Started, x, y, at);
+            rt.touch(1, rune::TouchPhase::Ended, x, y, at + 0.05);
+            settle(&mut rt);
+            assert!(rt.state.composer.focused, "{route:?} at {x},{y}");
+        }
+    }
+}
+
+#[test]
 fn an_open_phones_toolbar_keeps_clear_of_its_camera() {
     if !isolated("narrow::an_open_phones_toolbar_keeps_clear_of_its_camera") {
         return;

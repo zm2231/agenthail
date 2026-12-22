@@ -86,11 +86,7 @@ pub(crate) fn composer(s: &App, placeholder: &str, lead: &str, quiet: bool, k: &
         (true, attention) => (Some(crate::ui::session::stuck(s, lead, attention.unwrap_or_else(|| text("")), k).px(0.0).pb(0.0)), None),
         (false, attention) => (None, attention.map(|a| a.truncate().shrink().min_w(0.0))),
     };
-    let input = if agenthail_ui::form::touch() {
-        col().w_full().py((agenthail_ui::form::TARGET - k.text(BODY.lh(21.0)).line_px()) / 2.0).child(input)
-    } else {
-        input
-    };
+    let input = crate::ui::composer_fit::finger_sized(input, k.text(BODY.lh(21.0)).line_px());
     let send = crate::ui::send_bar::send(s, lead, k);
     let input = row()
         .key("composer-row")

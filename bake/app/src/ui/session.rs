@@ -122,7 +122,8 @@ pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
         (true, attention) => (Some(stuck(s, &x.id, attention.unwrap_or_else(|| text("")), k)), None),
         (false, attention) => (None, attention.map(|a| row().key("composer-attention").w_full().px(space::S12).pb(space::S8).child(a.truncate().shrink().min_w(0.0)))),
     };
-    let (edge, around) = if form::touch() { (space::S4, (form::TARGET - k.text(BODY).line_px()) / 2.0) } else { (space::S8, space::S2) };
+    let input = super::composer_fit::finger_sized(input, k.text(BODY).line_px());
+    let (edge, around) = if form::touch() { (space::S4, 0.0) } else { (space::S8, space::S2) };
     let bar = row()
         .key("composer-row")
         .w_full()
