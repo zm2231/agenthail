@@ -83,30 +83,28 @@ func newSessionViewPlan(rows []dashboardSession, scope string, filters SessionVi
 			return presentationBefore(*p.rows[p.children[parent][i]], *p.rows[p.children[parent][j]])
 		})
 	}
+	matches := p.matches(filters)
 	for _, candidate := range catalogScopes {
-		families := p.families(candidate, filters)
-		p.view.Counts[candidate] = countViewFamilies(families)
+		tally := p.tally(matches[candidate])
+		p.view.Counts[candidate] = tally.count
 		if candidate == scope {
-			p.view.Families = families
+			p.view.Families, p.view.Summary = p.families(tally.matched), tally.summary
 		}
 	}
-	p.view.Summary = p.summary(p.view.Families)
 	kinds := map[string]bool{}
-	for _, row := range rows {
-		kinds[string(row.Surface)] = true
+	for i := range rows {
+		kinds[string(rows[i].Surface)] = true
 	}
 	for kind := range kinds {
-		summary := SessionViewSurface{Surface: kind, Counts: map[string]SessionViewCount{}}
 		if filters.Surface != "" && filters.Surface != kind {
 			continue
 		}
-		f := filters
-		f.Surface = kind
+		summary := SessionViewSurface{Surface: kind, Counts: map[string]SessionViewCount{}}
 		for _, candidate := range catalogScopes {
-			families := p.families(candidate, f)
-			summary.Counts[candidate] = countViewFamilies(families)
+			tally := p.tally(p.onSurface(matches[candidate], kind))
+			summary.Counts[candidate] = tally.count
 			if candidate == scope {
-				summary.Summary = p.summary(families)
+				summary.Summary = tally.summary
 			}
 		}
 		p.view.Surfaces = append(p.view.Surfaces, summary)
@@ -140,7 +138,7 @@ func presentationBefore(a, b dashboardSession) bool {
 	return a.ID < b.ID
 }
 
-func (p *sessionViewPlan) qualifies(row *dashboardSession, scope string, filters SessionViewFilters) bool {
+func (p *sessionViewPlan) qualifies(row *dashboardSession, filters SessionViewFilters) bool {
 	root := p.rows[p.roots[row.ID]]
 	if root == nil {
 		return false
@@ -151,18 +149,76 @@ func (p *sessionViewPlan) qualifies(row *dashboardSession, scope string, filters
 	if filters.ProjectID != "" && (root.Project == nil || root.Project.ID != filters.ProjectID) {
 		return false
 	}
-	return presentationMatches(row, scope, p.now) && (filters.Surface == "" || string(row.Surface) == filters.Surface) && (filters.Status == "" || row.Display.Kind == filters.Status) && (!filters.Attention || presentationNeedsYou(row)) && (filters.Worktree == "" || settledOnDisk(row.Worktree)) && (filters.Query == "" || strings.Contains(presentationSearch(*row), filters.Query))
+	return (filters.Surface == "" || string(row.Surface) == filters.Surface) && (filters.Status == "" || row.Display.Kind == filters.Status) && (!filters.Attention || presentationNeedsYou(row)) && (filters.Worktree == "" || settledOnDisk(row.Worktree)) && (filters.Query == "" || strings.Contains(presentationSearch(*row), filters.Query))
 }
 
-func (p *sessionViewPlan) families(scope string, filters SessionViewFilters) []SessionViewFamily {
-	matched := map[string]bool{}
-	needed := map[string]bool{}
+func (p *sessionViewPlan) matches(filters SessionViewFilters) map[string][]string {
+	matches := make(map[string][]string, len(catalogScopes))
 	for id, row := range p.rows {
-		if !p.qualifies(row, scope, filters) {
+		if !p.qualifies(row, filters) {
 			continue
 		}
-		matched[id] = true
+		for _, scope := range catalogScopes {
+			if presentationMatches(row, scope, p.now) {
+				matches[scope] = append(matches[scope], id)
+			}
+		}
 	}
+	return matches
+}
+
+func (p *sessionViewPlan) onSurface(ids []string, kind string) []string {
+	if kind == "" {
+		return ids
+	}
+	var kept []string
+	for _, id := range ids {
+		if string(p.rows[id].Surface) == kind {
+			kept = append(kept, id)
+		}
+	}
+	return kept
+}
+
+type sessionViewTally struct {
+	matched map[string]bool
+	count   SessionViewCount
+	summary SessionViewSummary
+}
+
+// tally must count what families would build from the same ids.
+func (p *sessionViewPlan) tally(ids []string) sessionViewTally {
+	t := sessionViewTally{matched: make(map[string]bool, len(ids)), count: SessionViewCount{Sessions: len(ids)}}
+	for _, id := range ids {
+		t.matched[id] = true
+	}
+	type need struct{ attention, working bool }
+	families := map[string]need{}
+	for _, id := range ids {
+		top := id
+		for at := p.up(top, t.matched); at != ""; at = p.up(top, t.matched) {
+			top = at
+		}
+		row, family := p.rows[id], families[top]
+		family.attention = family.attention || presentationNeedsYou(row)
+		family.working = family.working || presentationWorking(row)
+		families[top] = family
+		t.summary.QueuedMessages += row.QueueCount
+	}
+	t.count.Families = len(families)
+	for _, family := range families {
+		switch {
+		case family.attention:
+			t.summary.AttentionFamilies++
+		case family.working:
+			t.summary.WorkingFamilies++
+		}
+	}
+	return t
+}
+
+func (p *sessionViewPlan) families(matched map[string]bool) []SessionViewFamily {
+	needed := map[string]bool{}
 	for id := range matched {
 		for at := id; at != "" && !needed[at]; at = p.up(at, matched) {
 			needed[at] = true
@@ -170,10 +226,11 @@ func (p *sessionViewPlan) families(scope string, filters SessionViewFilters) []S
 	}
 	working := p.workingSubagents(matched)
 	families := []SessionViewFamily{}
-	for id, row := range p.rows {
-		if p.roots[id] == "" || !needed[id] || p.up(id, matched) != "" {
+	for id := range needed {
+		if p.up(id, matched) != "" {
 			continue
 		}
+		row := p.rows[id]
 		family := SessionViewFamily{ID: id, RootID: id, Members: []SessionViewMember{}}
 		if row.Project != nil {
 			family.ProjectID = row.Project.ID
@@ -245,27 +302,4 @@ func countViewFamilies(families []SessionViewFamily) SessionViewCount {
 		}
 	}
 	return count
-}
-
-func (p *sessionViewPlan) summary(families []SessionViewFamily) SessionViewSummary {
-	var result SessionViewSummary
-	for _, family := range families {
-		attention, working := false, false
-		for _, member := range family.Members {
-			if member.ContextOnly {
-				continue
-			}
-			row := p.rows[member.ID]
-			result.QueuedMessages += row.QueueCount
-			attention = attention || presentationNeedsYou(row)
-			working = working || presentationWorking(row)
-		}
-		switch {
-		case attention:
-			result.AttentionFamilies++
-		case working:
-			result.WorkingFamilies++
-		}
-	}
-	return result
 }
