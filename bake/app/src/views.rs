@@ -51,7 +51,7 @@ struct Page {
     fetching: Option<u64>,
     shown_version: u64,
     height: Option<f32>,
-    #[cfg(target_os = "macos")]
+    #[cfg(target_vendor = "apple")]
     theme: u64,
     generation: u64,
     state: State,
@@ -71,7 +71,7 @@ impl Page {
             fetching: None,
             shown_version: 0,
             height: None,
-            #[cfg(target_os = "macos")]
+            #[cfg(target_vendor = "apple")]
             theme: 0,
             generation: 0,
             state: State::Loading,
@@ -493,7 +493,7 @@ fn keep_state(s: &mut App, view: &Key, rev: i64, state: &str) {
     }
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_vendor = "apple", test))]
 pub fn style() -> String {
     let p = agenthail_ui::theme::paint();
     let charts = [p.ink2, p.pass, p.you, p.fail, rune::oklch(0.72, 0.13, 210.0), rune::oklch(0.72, 0.14, 320.0)];
