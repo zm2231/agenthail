@@ -388,7 +388,7 @@ fn offer_back(s: &mut App, mut shut: Vec<(Route, String)>) {
     }
     shut.reverse();
     if s.tabs.closed.is_some() {
-        shut.extend(s.tabs.closed_titles.drain(..));
+        shut.append(&mut s.tabs.closed_titles);
     }
     s.tabs.closed_titles = shut;
     note_closed(s, s.clock + REOPEN_SECS);
@@ -523,7 +523,7 @@ fn list(s: &App, layer: &mut Vec<El>, k: &Kit) {
     }
     let sub = s.tabs.list_sub;
     menu = menu.separator().item(MenuItem::new("Close a Tab").key("tab-list-close").submenu(closing, sub).on_submenu(|s: &mut App, on| s.tabs.list_sub = on));
-    let _ = menu.build_overlay(k, layer);
+    menu.build_overlay(k, layer);
 }
 
 fn route_json(s: &App, route: &Route) -> Value {
