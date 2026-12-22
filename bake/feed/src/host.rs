@@ -11,10 +11,19 @@ const TOKEN_VAR: &str = "AGENTHAIL_API_TOKEN";
 const DASHBOARD_TOKEN: &str = ".agenthail/dashboard.token";
 
 // A file is read again on every resolve, so a daemon that rewrites its key is picked up by the next client.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum TokenSource {
     Given(String),
     File(PathBuf),
+}
+
+impl std::fmt::Debug for TokenSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            TokenSource::Given(_) => f.write_str("Given"),
+            TokenSource::File(path) => f.debug_tuple("File").field(path).finish(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,7 +38,10 @@ impl Endpoint {
     }
 
     pub fn local() -> Result<Self> {
-        Self::local_from(|name| std::env::var(name).ok())
+        match crate::computers::with(|book| book.current().map(crate::computers::Computer::endpoint)) {
+            Some(paired) => paired.ok_or_else(|| anyhow::anyhow!("this phone isn't paired with a computer")),
+            None => Self::local_from(|name| std::env::var(name).ok()),
+        }
     }
 
     pub(crate) fn local_from(var: impl Fn(&str) -> Option<String>) -> Result<Self> {

@@ -114,6 +114,7 @@ impl Detail {
         match result {
             Ok(v) => Detail::Found(v),
             Err((503, code)) if code == "host_unreachable" => Detail::Unreachable,
+            Err((404, code)) if code == "host_not_found" => Detail::Failed("it's on a computer this one isn't connected to.".into()),
             Err((404, _)) => Detail::Missing,
             Err((0, message)) => Detail::Failed(message),
             Err((code, name)) if name.is_empty() => Detail::Failed(crate::catalog::status_words(code)),
