@@ -115,6 +115,59 @@ func TestAMigrationLeavesItsCopyPlainAndTheRegistryCompressesItAndAnyOlderOneLat
 	}
 }
 
+type contextAt struct {
+	context.Context
+	err func() error
+}
+
+func (c contextAt) Err() error { return c.err() }
+
+func TestACompressionStoppedOnceItsOutputIsWholeKeepsThePlainCopy(t *testing.T) {
+	path, newer := registryNewerThanBuildWithBackup(t, false)
+	temporary := compressedBackupPath(path, schemaBackupKey(newer)) + ".tmp"
+	written := contextAt{t.Context(), func() error {
+		if info, err := os.Stat(temporary); err == nil && info.Size() > 0 {
+			return context.Canceled
+		}
+		return nil
+	}}
+	if compressed, err := (&Registry{path: path}).CompressMigrationBackups(written); compressed != 0 || !errors.Is(err, context.Canceled) {
+		t.Fatalf("compressed=%d err=%v", compressed, err)
+	}
+	if got := schemaOf(migrationBackupPath(path, schemaBackupKey(newer))); got != schemaVersion {
+		t.Fatalf("the plain copy reads as schema %d", got)
+	}
+	for _, file := range []string{temporary, strings.TrimSuffix(temporary, ".tmp")} {
+		if _, err := os.Stat(file); !os.IsNotExist(err) {
+			t.Fatalf("%s was left: %v", file, err)
+		}
+	}
+}
+
+func TestACopyPrunedWhileItIsCompressedDoesNotComeBack(t *testing.T) {
+	path, newer := registryNewerThanBuildWithBackup(t, false)
+	pruning := contextAt{t.Context(), func() error {
+		if len(migrationBackups(path)) < 3 {
+			for _, later := range []int{newer + 1, newer + 2} {
+				if err := os.WriteFile(compressedBackupPath(path, schemaBackupKey(later)), []byte("x"), 0600); err != nil {
+					t.Error(err)
+				}
+			}
+			plain := migrationBackupPath(path, schemaBackupKey(newer))
+			if err := os.Remove(plain); err != nil && !os.IsNotExist(err) {
+				t.Error(err)
+			}
+		}
+		return nil
+	}}
+	if _, err := (&Registry{path: path}).CompressMigrationBackups(pruning); err != nil {
+		t.Fatal(err)
+	}
+	if got := migrationBackups(path); len(got) != 2 || got[0] != schemaBackupKey(newer+2) || got[1] != schemaBackupKey(newer+1) {
+		t.Fatalf("kept %v after the prune", got)
+	}
+}
+
 func TestACopyThatCannotBeCompressedStaysAndTheMigrationStands(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "registry.db")
 	registryAtSchema(t, path, schemaVersion-1)

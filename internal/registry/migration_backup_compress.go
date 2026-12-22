@@ -65,13 +65,21 @@ func compressBackup(ctx context.Context, plain string) (bool, error) {
 	if err := writeCompressedCopy(ctx, plain, temporary); err != nil {
 		return false, fmt.Errorf("compress %s: %w", plain, err)
 	}
+	if err := ctx.Err(); err != nil {
+		return false, fmt.Errorf("compress %s: %w", plain, err)
+	}
 	if err := os.Rename(temporary, compressed); err != nil {
 		return false, fmt.Errorf("compress %s: %w", plain, err)
 	}
 	if err := syncDirectory(filepath.Dir(compressed)); err != nil {
 		return false, fmt.Errorf("compress %s: %w", plain, err)
 	}
-	return true, os.Remove(plain)
+	err := os.Remove(plain)
+	if os.IsNotExist(err) {
+		// Another process's migration pruned this copy while it was being compressed.
+		return false, os.Remove(compressed)
+	}
+	return true, err
 }
 
 type readerUntil struct {
