@@ -23,7 +23,7 @@ pub struct Local {
     composer: TextEdit,
     composer_for: Option<String>,
     diff: DiffState,
-    diff_key: (String, usize),
+    diff_key: (String, Option<u64>),
     cover: Cover,
     revealed: Option<String>,
     wake: agenthail_ui::wake::Wake,
@@ -53,7 +53,7 @@ impl Local {
             composer: TextEdit::new(""),
             composer_for: None,
             diff: DiffState::new(Vec::new()),
-            diff_key: (String::new(), usize::MAX),
+            diff_key: (String::new(), None),
             cover: Cover::default(),
             revealed: None,
             wake: agenthail_ui::wake::Wake::default(),
@@ -259,7 +259,7 @@ pub fn shown(s: &App) -> Vec<(Id, String)> {
 }
 
 pub fn diff_due(s: &App, w: Id, changed: bool) -> bool {
-    let due = |tab: &Tab, key: &(String, usize), selected: Option<&str>| crate::ui::panel::changes_shown(tab) && (changed || key.0 != selected.unwrap_or_default());
+    let due = |tab: &Tab, key: &(String, Option<u64>), selected: Option<&str>| crate::ui::panel::changes_shown(tab) && (changed || key.0 != selected.unwrap_or_default());
     if w == s.windows.current { due(&s.tab, &s.diff_key, s.selected()) } else { s.windows.stash.get(&w).is_some_and(|l| due(&l.tab, &l.diff_key, session_of(&l.nav))) }
 }
 

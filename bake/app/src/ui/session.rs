@@ -195,6 +195,17 @@ pub(crate) fn counts(diff: &rune_kit::diff::FileDiff) -> (usize, usize) {
     (added, removed)
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static DIFFS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+pub(crate) fn file_diff(path: String, old: &str, new: &str) -> rune_kit::diff::FileDiff {
+    #[cfg(test)]
+    DIFFS.set(DIFFS.get() + 1);
+    rune_kit::diff::FileDiff::from_texts(path, old, new)
+}
+
 pub(crate) struct FileTotal {
     pub(crate) path: String,
     pub(crate) added: usize,
@@ -220,23 +231,40 @@ impl Counted {
         }
     }
 
-    fn of(&self, item: &feed::Item) -> Rc<[Change]> {
+    fn of(&self, item: &feed::Item) -> (u64, Rc<[Change]>) {
         let mut hasher = DefaultHasher::new();
         (&item.title, &item.text).hash(&mut hasher);
         let now = hasher.finish();
         if let Some((_, known)) = self.0.borrow().get(&item.id).filter(|(at, _)| *at == now) {
-            return known.clone();
+            return (now, known.clone());
         }
         let changes: Rc<[Change]> = feed::edits::edits(std::slice::from_ref(item))
             .into_iter()
             .map(|e| {
-                let (added, removed) = counts(&rune_kit::diff::FileDiff::from_texts(e.path.clone(), &e.old, &e.new));
+                let (added, removed) = counts(&file_diff(e.path.clone(), &e.old, &e.new));
                 Change { path: e.path, added, removed }
             })
             .collect();
         self.0.borrow_mut().insert(item.id.clone(), (now, changes.clone()));
-        changes
+        (now, changes)
     }
+}
+
+pub(crate) fn edits_key(s: &App, id: &str) -> Option<u64> {
+    let pane = s.panes.get(id)?;
+    let mut hasher = DefaultHasher::new();
+    let mut any = false;
+    for (at, changes) in pane.transcript.items().iter().filter(|i| i.kind == "toolCall").map(|i| pane.counted.of(i)) {
+        for e in changes.iter() {
+            any = true;
+            (at, short_path(s, id, &e.path)).hash(&mut hasher);
+        }
+    }
+    any.then(|| hasher.finish())
+}
+
+fn has_edits(s: &App, id: &str) -> bool {
+    s.panes.get(id).is_some_and(|p| p.transcript.items().iter().any(|i| i.kind == "toolCall" && !p.counted.of(i).1.is_empty()))
 }
 
 pub(crate) fn file_totals(s: &App, id: &str) -> Vec<FileTotal> {
@@ -244,7 +272,7 @@ pub(crate) fn file_totals(s: &App, id: &str) -> Vec<FileTotal> {
     let Some(pane) = s.panes.get(id) else { return out };
     pane.counted.keep_to(pane.transcript.items());
     for item in pane.transcript.items().iter().filter(|i| i.kind == "toolCall") {
-        for e in pane.counted.of(item).iter() {
+        for e in pane.counted.of(item).1.iter() {
             let path = short_path(s, id, &e.path);
             match out.iter_mut().find(|f| f.path == path) {
                 Some(f) => {
@@ -272,7 +300,7 @@ fn focus_switch(k: &Kit) -> El {
 }
 
 pub(crate) fn changes_panel(s: &App, id: &str, k: &Kit) -> El {
-    if session_edits(s, id).is_empty() {
+    if !has_edits(s, id) {
         let note = session(s, id).and_then(|x| feed::edits::checkout_note(x, &s.sessions)).map(|n| format!("{n} Only edits made in this conversation show here."));
         return col()
             .w_full()

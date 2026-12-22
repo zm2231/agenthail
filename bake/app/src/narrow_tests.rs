@@ -1423,6 +1423,80 @@ fn the_files_a_chat_changed_follow_an_edit_that_grows() {
 }
 
 #[test]
+fn a_quiet_chat_with_many_edits_and_its_panel_open_compares_no_files_again() {
+    if !isolated("narrow::a_quiet_chat_with_many_edits_and_its_panel_open_compares_no_files_again") {
+        return;
+    }
+    const EDITS: usize = 200;
+    use crate::ui::session::DIFFS;
+    let dir = Dir::new("quiet-edits");
+    let mut rt = super::lead_chat::lead_chat(&dir, serde_json::json!({}), false, (1400.0, 900.0));
+    let edits: Vec<feed::Item> = (0..EDITS)
+        .map(|i| {
+            let text = serde_json::json!({"file_path": format!("/w/alpha/{}.rs", i % 20), "old_string": "one\n", "new_string": format!("one\n{i}\n")}).to_string();
+            serde_json::from_value(serde_json::json!({"id": format!("e{i}"), "kind": "toolCall", "title": "Edit", "text": text})).unwrap()
+        })
+        .collect();
+    rt.update(move |s, _| {
+        crate::load_pane(s, "lead");
+        let pane = s.panes.get_mut("lead").expect("the chat has a transcript");
+        pane.transcript.prepend(edits);
+        pane.rebuild(&mut 0);
+        s.ov.inspector.set_open(true);
+    });
+    settle(&mut rt);
+    for tab in [crate::ui::panel::OVERVIEW, crate::ui::panel::CHANGES] {
+        rt.update(move |s, _| crate::ui::panel::select(s, tab));
+        settle(&mut rt);
+        assert!(crate::over::panel::is_open(&rt.state) && crate::ui::session::file_totals(&rt.state, "lead").len() == 20, "{tab}: the panel is open on the edits");
+        DIFFS.set(0);
+        rt.update(|s, _| {
+            if crate::ui::panel::changes_shown(&s.tab) {
+                crate::refresh_diff(s);
+            }
+        });
+        settle(&mut rt);
+        assert_eq!(DIFFS.get(), 0, "{tab}: drawing the chat again compares nothing already counted");
+        rt.state.panes.get_mut("lead").unwrap().counted = Default::default();
+        settle(&mut rt);
+        assert_eq!(DIFFS.get(), 0, "{tab}: a quiet poll never counts the changes");
+        crate::ui::session::file_totals(&rt.state, "lead");
+        assert_eq!(DIFFS.get(), EDITS, "{tab}: the comparisons are being watched");
+    }
+}
+
+#[test]
+fn the_changes_view_follows_an_edit_that_grows_and_keeps_its_files_folded() {
+    if !isolated("narrow::the_changes_view_follows_an_edit_that_grows_and_keeps_its_files_folded") {
+        return;
+    }
+    let dir = Dir::new("changes-grow");
+    let mut rt = super::lead_chat::lead_chat(&dir, serde_json::json!({}), false, (1400.0, 900.0));
+    let edits = |new: &str| -> Vec<feed::Item> {
+        let edit = |id: &str, new: &str| serde_json::json!({"id": id, "kind": "toolCall", "title": "Edit", "text": serde_json::json!({"file_path": format!("/w/alpha/{id}.rs"), "old_string": "one\n", "new_string": new}).to_string()});
+        serde_json::from_value(serde_json::json!([edit("e1", "one\ntwo\n"), edit("e2", new)])).unwrap()
+    };
+    let show = |rt: &mut Runtime<App>, items: Vec<feed::Item>| {
+        rt.update(move |s, _| {
+            crate::load_pane(s, "lead");
+            let pane = s.panes.get_mut("lead").expect("the chat has a transcript");
+            pane.transcript = Default::default();
+            pane.transcript.prepend(items);
+            pane.rebuild(&mut 0);
+            crate::ui::panel::select(s, crate::ui::panel::CHANGES);
+        });
+        settle(rt);
+    };
+    let added = |rt: &Runtime<App>| rt.state.diff.files().iter().map(|f| f.additions()).collect::<Vec<_>>();
+    show(&mut rt, edits("one\ntwo\n"));
+    assert_eq!(added(&rt), [1, 1]);
+    rt.update(|s, _| s.diff.set_collapsed(1, true));
+    show(&mut rt, edits("one\ntwo\nthree\n"));
+    assert_eq!(added(&rt), [2, 1], "the newest edit shows all of what it holds now");
+    assert!(rt.state.diff.collapsed(1) && !rt.state.diff.collapsed(0), "a folded file stays folded");
+}
+
+#[test]
 fn an_ended_chat_on_a_phone_keeps_every_word_inside_the_page() {
     if !isolated("narrow::an_ended_chat_on_a_phone_keeps_every_word_inside_the_page") {
         return;

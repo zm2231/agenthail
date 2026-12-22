@@ -554,7 +554,7 @@ fn a_session_window_on_changes_follows_new_edits() {
     };
     let key = |s: &mut App| {
         let mut key = (String::new(), 0);
-        within(s, w, |s| key = s.diff_key.clone());
+        within(s, w, |s| key = (s.diff_key.0.clone(), s.diff.files().len()));
         key
     };
     s.panes.get_mut("b").unwrap().transcript.apply(1, vec![edit(1)]);
