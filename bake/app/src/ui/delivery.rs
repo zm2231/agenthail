@@ -128,6 +128,11 @@ fn waits_on_decision(s: &App, ask: &str) -> bool {
     !ask.is_empty() && s.ov.inbox.inbox.as_ref().is_some_and(|i| i.decisions.iter().any(|d| d.requests.iter().any(|r| r.id == ask)))
 }
 
+#[cfg(test)]
+pub fn asked() -> usize {
+    ASKED.with_borrow(Vec::len)
+}
+
 pub fn forget_asked() {
     ASKED.take();
 }

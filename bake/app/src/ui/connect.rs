@@ -77,9 +77,10 @@ pub fn open_again(s: &mut App) {
 fn attach(s: &mut App, client: Client) {
     let (poke, poked) = to_thread();
     s.link.poke = Some(poke.clone());
-    sessions(client.clone(), s.outbox.clone(), poke, poked);
+    let generation = Arc::new(AtomicU64::new(0));
+    sessions(client.clone(), s.outbox.clone(), poke, poked, generation.clone());
     let stream = feed::watch::Stream::default();
-    watch::ledgers(client.clone(), s.outbox.clone(), stream.clone());
+    watch::ledgers(client.clone(), s.outbox.clone(), stream.clone(), generation);
     let (poke, poked) = to_thread();
     crate::watch_overview(client.clone(), s.outbox.clone(), poked, stream);
     s.overview_poke = Some(poke);
@@ -91,12 +92,12 @@ fn attach(s: &mut App, client: Client) {
     }
 }
 
-fn sessions(c: Client, tx: feed::wake::Sender<Bg>, poke: Sender<Feed>, poked: Receiver<Feed>) {
+fn sessions(c: Client, tx: feed::wake::Sender<Bg>, poke: Sender<Feed>, poked: Receiver<Feed>, generation: Arc<AtomicU64>) {
     std::thread::spawn(move || {
+        let _ends = watch::EndsStreams(generation.clone());
         let mut catalog = Catalog::default();
         let mut cursor = Arc::new(AtomicU64::new(0));
         let (mut resume, resumed) = to_thread();
-        let generation = Arc::new(AtomicU64::new(0));
         let mut resumed = Some(resumed);
         let (mut checked, mut last): (Option<Instant>, Option<Instant>) = (None, None);
         let (mut due, mut down, mut gap, mut confirm) = (true, false, false, 0u8);
@@ -527,7 +528,7 @@ mod tests {
         let (client, reads) = snapshot_reads(0);
         let (outbox, _inbox) = agenthail_ui::wake::channel();
         let (poke, poked) = std::sync::mpsc::channel();
-        super::sessions(client, outbox, poke.clone(), poked);
+        super::sessions(client, outbox, poke.clone(), poked, std::sync::Arc::default());
         reads.recv_timeout(Duration::from_secs(10)).expect("the first read never came");
         std::thread::sleep(Duration::from_millis(1200));
         reads.try_iter().for_each(drop);
@@ -800,7 +801,7 @@ mod tests {
         let (client, reads) = snapshot_reads(1);
         let (outbox, _inbox) = agenthail_ui::wake::channel();
         let (poke, poked) = std::sync::mpsc::channel();
-        super::sessions(client, outbox, poke.clone(), poked);
+        super::sessions(client, outbox, poke.clone(), poked, std::sync::Arc::default());
         reads.recv_timeout(Duration::from_secs(10)).expect("the first read never came");
         std::thread::sleep(Duration::from_millis(300));
         assert!(reads.try_recv().is_err(), "the failed read is retried only after the reconnect wait");

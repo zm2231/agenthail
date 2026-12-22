@@ -340,8 +340,10 @@ fn chats_from_the_last_computer_are_not_shown_as_the_next_ones() {
     let mut rt = phone(PHONE);
     crate::settings::overview::sessions_changed(&std::sync::Arc::new(vec![session("a", 1, json!({"name": "a"}))]), &[], Some(3));
     assert_eq!((crate::settings::overview::chats().len(), crate::settings::overview::initial().needs), (1, 3));
+    crate::ui::delivery::ask(crate::ui::delivery::Asked::ShowChat("a".into()));
     rt.update(|s, _| crate::settings::touch::restart(s));
     assert!(crate::settings::overview::chats().is_empty() && rt.state.overview.needs == 0);
+    assert_eq!(crate::ui::delivery::asked(), 0, "a chat asked for on the last computer isn't opened on the next one");
 }
 
 #[test]
@@ -356,6 +358,49 @@ fn a_pairing_code_still_being_made_is_cancelled_where_it_was_asked_for() {
     until(&mut rt, "the request for a code", |_| asked("POST") == 1);
     rt.update(|s, _| crate::settings::touch::restart(s));
     until(&mut rt, "the cancel", |_| asked("DELETE /api/v1/pairings?id=code1") == 1);
+}
+
+fn cancelled(leave: fn(&mut Prefs), answered: bool) {
+    let mut rt = phone(PHONE);
+    show(&mut rt, 3);
+    let asked = |what: &str| PAIRINGS.lock().unwrap().iter().filter(|line| line.starts_with(what)).count();
+    let wait = |what: &str| {
+        let started = std::time::Instant::now();
+        while asked(what) == 0 {
+            assert!(started.elapsed() < WAIT, "{what} never came");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    rt.update(|s, _| crate::settings::devices::start(s));
+    wait("POST");
+    if answered {
+        std::thread::sleep(std::time::Duration::from_millis(600));
+    }
+    leave(&mut rt.state);
+    wait("DELETE /api/v1/pairings?id=code1");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(asked("DELETE"), 1);
+}
+
+#[test]
+fn done_cancels_a_pairing_code_still_being_made_without_opening_settings_again() {
+    if isolated("settings_touch::done_cancels_a_pairing_code_still_being_made_without_opening_settings_again") {
+        cancelled(crate::settings::touch::away, false);
+    }
+}
+
+#[test]
+fn done_cancels_a_pairing_code_that_came_but_was_not_shown_yet() {
+    if isolated("settings_touch::done_cancels_a_pairing_code_that_came_but_was_not_shown_yet") {
+        cancelled(crate::settings::touch::away, true);
+    }
+}
+
+#[test]
+fn another_computer_cancels_a_pairing_code_that_came_but_was_not_shown_yet() {
+    if isolated("settings_touch::another_computer_cancels_a_pairing_code_that_came_but_was_not_shown_yet") {
+        cancelled(crate::settings::touch::restart, true);
+    }
 }
 
 #[test]

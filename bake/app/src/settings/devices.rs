@@ -1,3 +1,4 @@
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use feed::catalog::Client;
@@ -29,6 +30,7 @@ pub enum Got {
     Status(u64, Result<PairingStatus, Failure>),
     Cancelled(bool, u64, Result<Cancel, Failure>),
     Link(u64, Use, Result<String, Failure>),
+    Unwanted,
 }
 
 #[derive(Default)]
@@ -38,6 +40,7 @@ pub struct Devices {
     expires: Option<Instant>,
     starting: bool,
     abandoned: bool,
+    left: Arc<Mutex<bool>>,
     unchecked: Option<String>,
     attempt: u64,
     checking: bool,
@@ -68,26 +71,9 @@ fn spawn(s: &mut Prefs, job: impl FnOnce(&Client) -> Got + Send + 'static) -> bo
     s.in_flight += 1;
     let tx = s.tx.clone();
     std::thread::spawn(move || {
-        if let Err(unheard) = tx.send(Done::Devices(job(&client))) {
-            unused(&client, unheard.0);
-        }
+        let _ = tx.send(Done::Devices(job(&client)));
     });
     true
-}
-
-fn unused(client: &Client, done: Done) {
-    if let Done::Devices(Got::Started(_, Ok(p))) = done {
-        let _ = client.cancel_pairing(&p.id);
-    }
-}
-
-pub fn leave(s: &mut Prefs) {
-    put_away(s);
-    let Some(client) = s.client.clone() else { return };
-    let waiting: Vec<Done> = s.rx.try_iter().collect();
-    if !waiting.is_empty() {
-        std::thread::spawn(move || waiting.into_iter().for_each(|done| unused(&client, done)));
-    }
 }
 
 pub(crate) fn start(s: &mut Prefs) {
@@ -98,7 +84,28 @@ pub(crate) fn start(s: &mut Prefs) {
     s.dev.notice = None;
     s.dev.problem = None;
     let attempt = s.dev.attempt;
-    s.dev.starting = spawn(s, move |c| Got::Started(attempt, c.start_pairing()));
+    let Some(client) = s.client.clone() else {
+        s.dev.problem = Some(super::unread(s));
+        return;
+    };
+    let left = Arc::new(Mutex::new(false));
+    s.dev.left = left.clone();
+    s.dev.starting = true;
+    s.in_flight += 1;
+    let tx = s.tx.clone();
+    std::thread::spawn(move || {
+        let made = client.start_pairing();
+        let left = left.lock().unwrap_or_else(PoisonError::into_inner);
+        if !*left {
+            let _ = tx.send(Done::Devices(Got::Started(attempt, made)));
+            return;
+        }
+        drop(left);
+        if let Ok(p) = made {
+            let _ = client.cancel_pairing(&p.id);
+        }
+        let _ = tx.send(Done::Devices(Got::Unwanted));
+    });
 }
 
 fn cancel(s: &mut Prefs) {
@@ -241,6 +248,7 @@ pub fn take(s: &mut Prefs, got: Got) {
                 }
             }
         }
+        Got::Unwanted => s.dev.abandoned = false,
         Got::Status(attempt, result) => {
             if attempt != s.dev.attempt {
                 return;
@@ -322,8 +330,20 @@ pub fn take(s: &mut Prefs, got: Got) {
 
 pub fn put_away(s: &mut Prefs) {
     hide_link(s);
+    let mut waiting = Vec::new();
+    if s.dev.starting || s.dev.abandoned {
+        *s.dev.left.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        waiting = s.rx.try_iter().collect();
+    }
+    let (made, others): (Vec<_>, Vec<_>) = waiting.into_iter().partition(|done| matches!(done, Done::Devices(Got::Started(..))));
+    for done in made {
+        super::take_one(s, done);
+    }
     if s.dev.pairing.is_some() || s.dev.starting {
         cancel(s);
+    }
+    for done in others {
+        super::take(s, done);
     }
 }
 

@@ -414,10 +414,7 @@ fn watch(s: &Prefs, from: u64) {
                     s.stream_down = None;
                 }
             });
-            let result = client.follow_events(after, opened, |kind, id| {
-                if current.load(Ordering::Acquire) != mine {
-                    return false;
-                }
+            let result = client.follow_events(after, opened, || current.load(Ordering::Acquire) == mine, |kind, id| {
                 after = after.max(id);
                 if feed::prefs::rereads(kind) && handle.is_visible() {
                     let reset = kind == "stream.reset";

@@ -556,3 +556,26 @@ fn a_new_blur_or_decision_fill_alone_gives_menus_a_new_kit() {
     let filled = Paint { you_fill: rune::oklch(0.6, 0.15, 30.0), ..glass };
     assert_ne!(key(&glass), key(&filled), "a new decision button fill builds a new kit");
 }
+
+#[test]
+fn another_computers_appearance_replaces_the_last_ones() {
+    let (tx, rx) = agenthail_ui::wake::channel();
+    let old = ticket();
+    STATE.with_borrow_mut(|s| {
+        s.rx = Some(rx);
+        s.tx = Some(tx.clone());
+        s.view = Some(View::default());
+    });
+    let before = FOLLOWING.load(Ordering::Acquire);
+    moved();
+    assert!(FOLLOWING.load(Ordering::Acquire) > before && tx.send(Got::Problem(None)).is_err(), "nothing listens to the last computer");
+    assert!(view().is_none() && text_scale().is_some(), "its settings can't be edited, and the screen keeps its look until the next one answers");
+    let (tx, rx) = agenthail_ui::wake::channel();
+    STATE.with_borrow_mut(|s| s.rx = Some(rx));
+    tx.send(Got::View(old, Box::default())).unwrap();
+    STATE.with_borrow_mut(pump);
+    assert!(view().is_none(), "a late answer from the last computer is dropped");
+    tx.send(Got::View(ticket(), Box::default())).unwrap();
+    STATE.with_borrow_mut(pump);
+    assert!(view().is_some());
+}

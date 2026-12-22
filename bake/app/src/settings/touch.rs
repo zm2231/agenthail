@@ -54,8 +54,8 @@ fn unwatch(s: &mut Prefs) {
 }
 
 pub fn restart(s: &mut Prefs) {
+    devices::put_away(s);
     unwatch(s);
-    devices::leave(s);
     accounts::close(s);
     super::overview::forget();
     crate::ui::delivery::forget_asked();
@@ -69,8 +69,8 @@ pub fn away(s: &mut Prefs) {
     if !form::touch() {
         return;
     }
-    unwatch(s);
     devices::put_away(s);
+    unwatch(s);
     accounts::close(s);
     WINDOW.with(|w| {
         if let Some((_, place)) = w.get() {
