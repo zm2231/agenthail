@@ -21,6 +21,7 @@ fn lane(s: &App, key: &str, i: usize, items: &[&Work], k: &Kit) -> El {
         .key(format!("board-lane-{i}"))
         .gap(space::S8)
         .px(space::S4)
+        .ml(-space::S4)
         .py(space::S2)
         .radius(radius::CONTROL)
         .items_center()
@@ -32,7 +33,7 @@ fn lane(s: &App, key: &str, i: usize, items: &[&Work], k: &Kit) -> El {
     c = c.children(f.shown.iter().map(|w| crate::over::work_row::work_row(s, w, k)));
     if f.foldable {
         let label = if open { "Show fewer".to_string() } else { format!("{} more", f.hidden) };
-        c = c.child(parts::text_button(&label, format!("lane-more-{i}"), k).on_press(move |s: &mut App| super::catchup::toggle(s, &fold_key)));
+        c = c.child(parts::text_button(&label, format!("lane-more-{i}"), k).ml(-space::S4).on_press(move |s: &mut App| super::catchup::toggle(s, &fold_key)));
     }
     c
 }

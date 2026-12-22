@@ -50,7 +50,7 @@ fn head(i: usize, count: usize, k: &Kit) -> El {
         .w_full()
         .gap(space::S8)
         .items_center()
-        .child(text(LANES[i].to_string()).font(k.text(BODY_STRONG)).color(if i == 0 { theme::you() } else { theme::ink() }))
+        .child(text(LANES[i].to_string()).font(k.text(BODY_STRONG)).color(if i == 0 && count > 0 { theme::you() } else { theme::ink() }))
         .child(text(count.to_string()).font(k.text(META.features(TABULAR))).color(theme::ink3()))
 }
 

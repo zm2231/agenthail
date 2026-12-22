@@ -13,7 +13,7 @@ fn name_most(s: &App) -> f32 {
 
 pub(crate) fn page(s: &App, key: &str, body: El, k: &Kit) -> Page {
     let name = s.ov.d.project(key).map(|p| p.name.clone()).unwrap_or_default();
-    let trailing = row().key("project-trailing").gap(10.0).items_center().children(crate::over::panel::shown(s).map(|_| crate::over::panel::button(s, k)));
+    let trailing = row().key("project-trailing").gap(10.0).items_center().children(crate::over::ui::needs_button(s, k)).children(crate::over::panel::shown(s).map(|_| crate::over::panel::button(s, k)));
     if let Some(strip) = crate::ui::tabs::strip(s, k) {
         return Page::new(body).title(crate::over::nav::lead_wide(s, k, strip)).actions(trailing);
     }
