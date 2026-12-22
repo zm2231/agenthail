@@ -250,6 +250,10 @@ func appendCatalogGapFixture(t *testing.T, path string, count int) {
 		tx.Rollback()
 		t.Fatal(err)
 	}
+	if _, err := tx.Exec(`UPDATE catalog_state SET events_expired_seq=(SELECT MIN(seq)-1 FROM catalog_events)`); err != nil {
+		tx.Rollback()
+		t.Fatal(err)
+	}
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
