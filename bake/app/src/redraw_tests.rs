@@ -304,6 +304,53 @@ fn reads_for_the_open_chat_that_come_back_the_same_do_not_redraw() {
     assert!(VIEWS.get() - before > 0, "a changed role redraws");
 }
 
+#[test]
+fn a_decisions_read_that_comes_back_the_same_does_not_redraw() {
+    if !isolated("redraw::a_decisions_read_that_comes_back_the_same_does_not_redraw") {
+        return;
+    }
+    use std::sync::atomic::Ordering::SeqCst;
+    let waiting: Role = std::sync::Arc::new(std::sync::Mutex::new(json!([{"group": "waiting", "sessionId": "a", "since": "2026-11-24T10:00:00Z"}])));
+    let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (decisions, counted) = (waiting.clone(), asked.clone());
+    let (client, reads) = answering(move |path| {
+        if path.starts_with("/api/v1/decisions") {
+            counted.fetch_add(1, SeqCst);
+            json!({"decisions": decisions.lock().unwrap().clone(), "leadHandling": []})
+        } else {
+            json!({})
+        }
+    });
+    let dir = Dir::new("redraw-decisions");
+    let mut app = app(sessions(&["a", "b"]), &dir);
+    app.fixtures = None;
+    let mut rt = counting(app);
+    rt.update(|s, _| {
+        crate::over::inbox::start(&mut s.ov.inbox, &client);
+        s.hosts.connected(client);
+    });
+    let reread = |rt: &mut Runtime<App>, rev: &str| {
+        let read = asked.load(SeqCst);
+        send(rt, Bg::DecisionsRev(rev.into()));
+        let started = std::time::Instant::now();
+        while asked.load(SeqCst) == read {
+            assert!(started.elapsed() < std::time::Duration::from_secs(30), "the decisions were read again");
+            rt.frame(DT);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        until_quiet(rt, &reads);
+    };
+    until_quiet(&mut rt, &reads);
+    assert!(rt.state.ov.inbox.inbox.as_ref().is_some_and(|i| i.decisions.len() == 1), "the first read landed");
+    let before = VIEWS.get();
+    reread(&mut rt, "r1");
+    assert_eq!(VIEWS.get() - before, 0, "the same decisions again redraw nothing");
+    *waiting.lock().unwrap() = json!([]);
+    let before = VIEWS.get();
+    reread(&mut rt, "r2");
+    assert!(VIEWS.get() - before > 0, "an answered decision redraws");
+}
+
 fn listed(s: &App, names: &[&str]) -> feed::listing::Page {
     let ids: Vec<&str> = s.ov.d.sessions.iter().map(|x| x.id.as_str()).collect();
     let families: Vec<serde_json::Value> = ids.iter().map(|id| json!({"id": id, "rootId": id, "projectId": "p1", "members": [{"id": id}]})).collect();
