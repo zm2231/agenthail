@@ -93,9 +93,18 @@ fn head(s: &App, d: &Decision, id: &str, switcher: Option<El>, k: &Kit) -> El {
     let project = project_name(&s.ov.d, d);
     let age = s.ov.d.ago(&d.since);
     let host = s.ov.d.shown_host(d);
-    let mut facts = row().gap(4.0).items_center().shrink().min_w(0.0).child(text(feed::derive::on_host(&crate::over::ui::short_title(&who(&s.ov.d, d), 28), &host)).font(k.text(META)).color(agenthail_ui::theme::ink2()).truncate().shrink().min_w(0.0));
-    for part in [project, age].into_iter().filter(|p| !p.is_empty()) {
-        facts = facts.child(text(format!("· {part}")).font(k.text(META)).color(agenthail_ui::theme::ink3()).truncate().shrink().min_w(0.0));
+    let who = feed::derive::on_host(&crate::over::ui::short_title(&who(&s.ov.d, d), 28), &host);
+    let (who, project, whole_age) = if agenthail_ui::form::compact() {
+        let here = matches!(s.route(), Some(agenthail_ui::nav::Route::Project { view: agenthail_ui::nav::ProjectView::Decisions, .. }));
+        let named = [who, project].into_iter().filter(|p| !p.is_empty()).take(if here { 1 } else { 2 }).collect::<Vec<_>>();
+        (named.join(" · "), String::new(), true)
+    } else {
+        (who, project, false)
+    };
+    let mut facts = row().gap(4.0).items_center().shrink().min_w(0.0).child(text(who).font(k.text(META)).color(agenthail_ui::theme::ink2()).truncate().shrink().min_w(0.0));
+    for (part, whole) in [(project, false), (age, whole_age)].into_iter().filter(|(p, _)| !p.is_empty()) {
+        let part = text(format!("· {part}")).font(k.text(META)).color(agenthail_ui::theme::ink3());
+        facts = facts.child(if whole { part } else { part.truncate().shrink().min_w(0.0) });
     }
     let menu_key = menu_key(id);
     let more = IconButton::new(&agenthail_ui::icons::MORE)

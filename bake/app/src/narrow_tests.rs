@@ -609,3 +609,51 @@ fn a_page_title_on_a_phone_never_runs_under_its_buttons() {
         assert!(over.is_empty() && x + w <= PHONE.0, "{page}: {over:?}");
     }
 }
+
+#[test]
+fn new_chat_on_a_phone_opens_with_the_keyboard_down_and_fields_as_wide_as_the_page() {
+    if !isolated("narrow::new_chat_on_a_phone_opens_with_the_keyboard_down_and_fields_as_wide_as_the_page") {
+        return;
+    }
+    let dir = Dir::new("narrow-new-chat");
+    let mut rt = opened(&dir, PHONE);
+    rt.update(|s, tx| crate::ui::new_session::open(s, Default::default(), tx));
+    settle(&mut rt);
+    let focused = |rt: &mut Runtime<App>| {
+        rt.key(KeyEvent { key: Key::Text("x".into()), mods: Default::default() });
+        settle(rt);
+        crate::ui::new_session::place_for_test(&rt.state).is_some_and(|(_, message, _)| !message.is_empty())
+    };
+    assert!(!focused(&mut rt), "nothing is typed until a field is tapped");
+    let [x, _, w, _] = rect(&rt, "new-session-alias");
+    assert_eq!((x, w), (16.0, PHONE.0 - 32.0));
+    assert_eq!(rt.elements().iter().filter(|e| !e.exiting && e.text.as_deref() == Some("New chat")).count(), 1, "the page is named once, in its bar");
+    press(&mut rt, "new-session-message");
+    assert!(focused(&mut rt));
+}
+
+#[test]
+fn decisions_on_a_phone_stay_inside_its_width_and_keep_each_age_whole() {
+    if !isolated("narrow::decisions_on_a_phone_stay_inside_its_width_and_keep_each_age_whole") {
+        return;
+    }
+    let dir = Dir::new("narrow-decisions");
+    let mut rt = opened(&dir, PHONE);
+    rt.update(|s, _| {
+        for p in &mut s.ov.d.projects {
+            p.name = "A project whose name is far too long for a phone".into();
+        }
+        let decision = serde_json::from_value(json!({"key": "ask:q1", "group": "waiting", "sessionId": "a", "sessionAlias": "a-helper-with-a-very-long-name", "projectId": "p1", "kind": "ask", "reason": "Which one?", "since": "2026-11-27T08:58:00Z", "answerable": true, "requests": []})).unwrap();
+        s.ov.inbox.inbox = Some(feed::decisions::Inbox { decisions: vec![decision], read: vec![String::new()], decided: vec![String::new()], ..Default::default() });
+    });
+    for route in [Route::Project { key: "p1".into(), view: agenthail_ui::nav::ProjectView::Decisions }, Route::Home] {
+        go(&mut rt, route.clone());
+        let elements: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && e.text.is_some() && e.rect[2] > 0.0).collect();
+        let wide: Vec<_> = elements.iter().filter(|e| e.rect[0] + e.rect[2] > PHONE.0 - 15.5 && !e.path.contains("page-title")).map(|e| (&e.text, e.rect)).collect();
+        assert!(wide.is_empty(), "{route:?}: {wide:?}");
+        let age = elements.iter().find(|e| e.path.contains("ask-card-") && e.text.as_deref().is_some_and(|t| t.starts_with("· ")));
+        let age = age.unwrap_or_else(|| panic!("{route:?} shows the decision's age"));
+        let whole = rune::text::advance(age.text.as_deref().unwrap(), rune_kit::Kit::neutral(true).with_text_scale(form::text_scale()).text(agenthail_ui::theme::META));
+        assert!(age.rect[2] >= whole - 1.0, "{route:?}: {:?} is {} of {whole}", age.text, age.rect[2]);
+    }
+}

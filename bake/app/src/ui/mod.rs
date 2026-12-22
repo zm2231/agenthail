@@ -148,7 +148,13 @@ fn new_session_body(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, layer: &mut Ve
     cx.with_kit(chrome, |cx| {
         let c = cx.kit();
         let sidebar = crate::shell::sidebar::sidebar(s, None, None, &c);
-        crate::over::ui::frame(cx, s, Some(sidebar), session_page(s, None, page, &c), &k)
+        let page = if agenthail_ui::form::one_page() {
+            let title = text("New chat".to_string()).font(c.text(agenthail_ui::theme::BODY_STRONG)).color(agenthail_ui::theme::ink()).truncate().shrink().min_w(0.0);
+            Page::new(page).title(crate::over::nav::title(s, &c, title)).actions(crate::over::ui::needs_button(s, &c))
+        } else {
+            session_page(s, None, page, &c)
+        };
+        crate::over::ui::frame(cx, s, Some(sidebar), page, &k)
     })
 }
 

@@ -3,11 +3,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use feed::create::{self, Host, Launch, Launcher, ModelOption, Outcome, RootPick, RootUsage, SessionOptions};
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, row, text, text_input};
-use agenthail_ui::menu::Select;
+use agenthail_ui::{form, menu::Select};
 use rune_kit::{Button, ButtonVariant, Kit, SelectAppearance, Switch};
 
 use agenthail_ui::theme::{self, BODY, META, fail, ink3, ink2};
 use crate::{App, Bg, session};
+
+const PAD: f32 = 16.0;
+const MAX_W: f32 = 600.0;
 
 pub enum Loaded {
     Hosts(u64, Result<Vec<Host>, String>),
@@ -96,7 +99,7 @@ pub struct Sheet {
 impl Sheet {
     fn new(prefill: Prefill) -> Sheet {
         let mut message = TextEdit::new("");
-        message.focused = true;
+        message.focused = !form::touch();
         let launch = Launch { host: prefill.host.clone(), ..Default::default() };
         Sheet {
             id: ticket(),
@@ -292,7 +295,7 @@ impl Sheet {
         self.existing = None;
         self.error = None;
         self.message = TextEdit::new("");
-        self.message.focused = true;
+        self.message.focused = !form::touch();
     }
 }
 
@@ -326,7 +329,9 @@ pub fn open(s: &mut App, prefill: Prefill, tx: &mut Tx) {
         return;
     }
     show_with(s, prefill);
-    tx.focus("new-session-message", false);
+    if !form::touch() {
+        tx.focus("new-session-message", false);
+    }
 }
 
 fn show_with(s: &mut App, prefill: Prefill) {
@@ -638,7 +643,9 @@ fn start_another(s: &mut App, tx: &mut Tx) {
     }
     if let Some(sheet) = s.new_session.as_mut() {
         sheet.again();
-        tx.focus("new-session-message", false);
+        if !form::touch() {
+            tx.focus("new-session-message", false);
+        }
     }
 }
 
@@ -745,7 +752,7 @@ fn select(key: &'static str, which: Choice, choices: &[(String, String)], curren
     Select::new(key, &labels)
         .title(which.name())
         .appearance(SelectAppearance::Field)
-        .width(268.0)
+        .width(field_width())
         .current(choices.iter().find(|(_, value)| value == current).map(|(label, _)| label.as_str()))
         .placeholder("Choose…")
         .open(open == Some(which))
@@ -763,6 +770,10 @@ fn select(key: &'static str, which: Choice, choices: &[(String, String)], curren
         .build(k, popups)
 }
 
+fn field_width() -> f32 {
+    if form::compact() { (form::column() - 2.0 * PAD).min(MAX_W - 2.0 * PAD) } else { 268.0 }
+}
+
 fn field(name: &str, control: El, k: &Kit) -> El {
     col().gap(5.0).child(text(name.to_string()).font(k.text(META)).color(ink3())).child(control)
 }
@@ -772,7 +783,7 @@ fn line_input(edit: &TextEdit, key: &'static str, placeholder: &str, pick: fn(&m
         .single_line()
         .key(key)
         .label(placeholder.to_string())
-        .w(268.0)
+        .w(field_width())
         .px(10.0)
         .py(6.0)
         .radius(6.0)
@@ -791,7 +802,8 @@ pub fn page(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
     let Some(sheet) = &s.new_session else { return col().w_full().grow(1.0) };
     let mut popups = Vec::new();
     let request = sheet.request();
-    let mut body = col().w_full().max_w(600.0).gap(14.0).px(16.0).pt(20.0).pb(24.0).child(text("New chat".to_string()).font(k.text(theme::BODY_STRONG)).color(theme::ink()));
+    let heading = (!form::one_page()).then(|| text("New chat".to_string()).font(k.text(theme::BODY_STRONG)).color(theme::ink()));
+    let mut body = col().w_full().max_w(MAX_W).gap(14.0).px(PAD).pt(20.0).pb(24.0).children(heading);
 
     let mut first = row().w_full().gap(12.0).flex_wrap();
     if sheet.hosts.len() > 1 || sheet.held && !sheet.hosts.is_empty() && !sheet.host_ready() {
