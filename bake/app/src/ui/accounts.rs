@@ -323,6 +323,13 @@ pub fn drain<S: Reads>(s: &mut S) -> bool {
     changed
 }
 
+const CARD_PAD: f32 = 10.0;
+const METER_GAP: f32 = 8.0;
+const LABEL: f32 = 86.0;
+const PERCENT: f32 = 36.0;
+const RESETS: f32 = 110.0;
+const BAR_LEAST: f32 = 120.0;
+
 fn meter_row<S: Reads>(s: &S, m: &Meter, k: &Kit) -> El {
     let pct = m.percent;
     let color = if m.critical() { fail() } else if pct >= 60.0 || m.severity == "warning" { you() } else { theme::ink() };
@@ -332,15 +339,17 @@ fn meter_row<S: Reads>(s: &S, m: &Meter, k: &Kit) -> El {
         (true, None) => "an old reading".into(),
         (false, _) => m.resets_at.as_deref().and_then(feed::catalog::parse_time).map(|at| ((at - s.now()).whole_seconds() as f64 / 60.0).ceil() as i64).filter(|m| *m > 0).map(|m| format!("resets in {}", span(m))).unwrap_or_else(|| if m.not_started() { "not started".into() } else { String::new() }),
     };
-    let bar = row().grow(1.0).h(4.0).radius(2.0).fill(k.c.border_base).child(el().w_frac((pct / 100.0).clamp(0.02, 1.0) as f32).h(4.0).radius(2.0).fill(color));
-    row()
-        .w_full()
-        .gap(8.0)
-        .items_center()
-        .child(text(m.label.clone()).font(k.text(META)).color(ink2()).w(k.text_size(86.0)).truncate())
-        .child(bar)
-        .child(text(format!("{pct:.0}%")).font(k.text(META)).color(color).w(k.text_size(36.0)))
-        .child(text(resets).font(k.text(META)).color(ink3()).w(k.text_size(110.0)))
+    let track = row().h(4.0).radius(2.0).fill(k.c.border_base).child(el().w_frac((pct / 100.0).clamp(0.02, 1.0) as f32).h(4.0).radius(2.0).fill(color));
+    let label = text(m.label.clone()).font(k.text(META)).color(ink2()).truncate();
+    let percent = text(format!("{pct:.0}%")).font(k.text(META)).color(color);
+    let resets = text(resets).font(k.text(META)).color(ink3());
+    let words = [LABEL, PERCENT, RESETS].map(|w| k.text_size(w));
+    let line = row().w_full().gap(METER_GAP).items_center();
+    if crate::settings::parts::card_room(CARD_PAD) - words.iter().sum::<f32>() - 3.0 * METER_GAP < BAR_LEAST {
+        let line = line.child(label.grow(1.0).min_w(0.0)).child(percent.shrink_by(0.0)).child(resets.shrink_by(0.0));
+        return col().w_full().gap(4.0).py(2.0).child(line).child(track.key("usage-bar").w_full());
+    }
+    line.child(label.w(words[0])).child(track.key("usage-bar").grow(1.0)).child(percent.w(words[1])).child(resets.w(words[2]))
 }
 
 fn chats_line<S: Reads>(s: &S, set: &Set, k: &Kit) -> Option<El> {
@@ -397,7 +406,7 @@ fn account_card<S: Reads>(s: &S, set: &Set, k: &Kit) -> El {
     let mut c = col()
         .w_full()
         .gap(6.0)
-        .padding(10.0)
+        .padding(CARD_PAD)
         .radius(8.0)
         .fill(agenthail_ui::theme::tone(0.04))
         .child(row().gap(8.0).items_center().child(text(set.title()).font(k.text(BODY_STRONG)).color(theme::ink()).truncate()).child(el().grow(1.0)).child(text(set.host.clone()).font(k.text(META)).color(ink3())));
@@ -421,7 +430,7 @@ fn proxy_account<S: Reads>(s: &S, group: &ProxyGroup, a: &ProxyAccount, k: &Kit)
     if !a.status.is_empty() && a.status != "active" {
         head = head.child(text(a.status.clone()).font(k.text(META)).color(you()));
     }
-    let mut c = col().w_full().gap(6.0).padding(10.0).radius(8.0).fill(agenthail_ui::theme::tone(0.04)).child(head);
+    let mut c = col().w_full().gap(6.0).padding(CARD_PAD).radius(8.0).fill(agenthail_ui::theme::tone(0.04)).child(head);
     c = c.children(a.meters.iter().map(|m| meter_row(s, m, k)));
     let on = a.set_to_prefer();
     let toggle = if on { change(Prefer::Off) } else { change(Prefer::On) };

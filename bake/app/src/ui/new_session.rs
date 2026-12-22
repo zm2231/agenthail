@@ -983,7 +983,7 @@ pub fn page(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
     body = body.child(foot);
 
     layer.extend(popups);
-    crate::shell::narrow::scrolls_beside_clock(col().key("new-session").w_full().grow(1.0).min_h(0.0).items_center().scroll(rune::ScrollSpec { stick_bottom: false }), 0.0).child(body)
+    crate::shell::beside::scrolls("new-session", col().w_full().grow(1.0).min_h(0.0).items_center().scroll(rune::ScrollSpec { stick_bottom: false }), 0.0).child(body)
 }
 
 fn capitalized(value: &str) -> String {

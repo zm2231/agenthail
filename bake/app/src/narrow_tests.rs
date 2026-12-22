@@ -835,6 +835,120 @@ fn a_finger_beside_the_clock_scrolls_the_page_and_a_tap_there_does_nothing() {
 }
 
 #[test]
+fn a_finger_beside_the_clock_scrolls_an_open_or_bent_phone_and_a_tap_there_does_nothing() {
+    if !isolated("narrow::a_finger_beside_the_clock_scrolls_an_open_or_bent_phone_and_a_tap_there_does_nothing") {
+        return;
+    }
+    let dir = Dir::new("narrow-beside-clock-open");
+    let ((w, h), clock) = (SIDEWAYS, 84.0);
+    form::follow_width();
+    let ids: Vec<String> = ["a", "b"].into_iter().map(String::from).chain((0..40).map(|i| format!("c{i}"))).collect();
+    let mut rt = runtime(app(sessions(&ids.iter().map(String::as_str).collect::<Vec<_>>()), &dir), SIDEWAYS);
+    rt.update(|s, _| crate::shell::narrow::launched(s));
+    let work = feed::derive::Work { id: "W1".into(), text: "A work item".into(), state: "in_review".into(), phase: "check".into(), description: "A line about the work.\n\n".repeat(60), project: "p1".into(), ledger_key: "p1".into(), ..Default::default() };
+    rt.update(move |s, _| {
+        for i in 0..40 {
+            let id = format!("L{i}");
+            s.ov.d.work.insert(zk("p1", &id), feed::derive::Work { id: id.clone(), text: format!("Piece {i}"), ..work.clone() }.into());
+        }
+        s.ov.d.work.insert(zk("p1", "W1"), work.into());
+        crate::load_pane(s, "a");
+        let said: Vec<_> = (0..60).map(|i| json!({"id": format!("m{i}"), "kind": "message", "role": "user", "text": format!("Message {i}")})).collect();
+        if let Some(pane) = s.panes.get_mut("a") {
+            pane.transcript.prepend(serde_json::from_value(said.into()).unwrap());
+            pane.rebuild(&mut 0);
+        }
+    });
+    super::panel_card::with_an_edit(&mut rt, "a");
+    let x = w - clock / 2.0;
+    let mut at = 0.0;
+    let mut tried = |rt: &mut Runtime<App>, strip: &str, list: &str| {
+        let [left, y, wide, tall] = rect(rt, strip);
+        assert!(left + wide == w && wide == clock && tall > 200.0, "{strip} fills the column: {:?}", [left, y, wide, tall]);
+        let before = rt.scroll_offset_f64(list).unwrap_or_else(|| panic!("{list} is on screen")).1;
+        let way = if before > 0.0 { 1.0 } else { -1.0 };
+        let (from, by) = (y + tall * 0.5, way * tall * 0.3);
+        at += 10.0;
+        rt.touch(7, rune::TouchPhase::Started, x, from, at);
+        for i in 1..=10 {
+            rt.touch(7, rune::TouchPhase::Moved, x, from + by * i as f32 / 10.0, at + 0.03 * i as f64);
+            rt.frame(DT);
+        }
+        rt.touch(7, rune::TouchPhase::Ended, x, from + by, at + 0.31);
+        settle(rt);
+        let moved = rt.scroll_offset_f64(list).unwrap().1 - before;
+        assert!(moved.abs() > 20.0 && (moved < 0.0) == (way > 0.0), "{list} follows the finger from {strip}: {moved}");
+        let was = (rt.state.route().cloned(), rt.state.ov.drawer.open, rt.state.ov.inspector.is_open());
+        for part in [0.1, 0.5, 0.9] {
+            rt.touch(8, rune::TouchPhase::Started, x, y + tall * part, at + 5.0 + part as f64);
+            rt.touch(8, rune::TouchPhase::Ended, x, y + tall * part, at + 5.05 + part as f64);
+            settle(rt);
+        }
+        assert_eq!((rt.state.route().cloned(), rt.state.ov.drawer.open, rt.state.ov.inspector.is_open()), was, "{strip}: a tap did something");
+    };
+    for across in [None, Some(false), Some(true)] {
+        rt.set_safe_area([0.0, clock, 34.0, 0.0]);
+        let fold = across.map(|across| {
+            let middle = if across { h } else { w } / 2.0 - 10.0;
+            let (bounds, way) = if across { ([0.0, middle, w, 20.0], DisplayFeatureOrientation::Horizontal) } else { ([middle, 0.0, 20.0, h], DisplayFeatureOrientation::Vertical) };
+            DisplayFeature::fold(bounds, way, DisplayFeatureState::HalfOpened)
+        });
+        rt.set_display_features(fold.into_iter().chain([covered([w - clock, 0.0, clock, 100.0])]).collect::<Vec<_>>());
+        rt.update(|s, _| s.ov.inspector.set_open(false));
+        let page = if across.is_none() { "wide-beside-clock" } else { "page-beside-clock" };
+        for (route, list) in [(Route::Work { key: zk("p1", "W1") }, "work-p1-W1"), (Route::session("a"), "transcript-a"), (Route::Project { key: "p1".into(), view: agenthail_ui::nav::ProjectView::Work }, "lanes")] {
+            go(&mut rt, route);
+            tried(&mut rt, page, list);
+        }
+        if across == Some(true) {
+            tried(&mut rt, "side-beside-clock", "sidebar-scroll");
+        }
+        go(&mut rt, Route::session("a"));
+        rt.update(|s, _| {
+            s.ov.inspector.set_open(true);
+            crate::ui::panel::select(s, crate::ui::panel::CHANGES);
+        });
+        settle(&mut rt);
+        rt.update(|s, _| {
+            let lines: String = (0..200).map(|i| format!("line {i}\n")).collect();
+            s.diff.set_files(vec![rune_kit::diff::FileDiff::from_texts("notes.md", "", &lines)]);
+        });
+        settle(&mut rt);
+        tried(&mut rt, if across.is_none() { "wide-beside-clock" } else { "side-beside-clock" }, "diff/scroll");
+    }
+}
+
+#[test]
+fn the_strip_beside_the_clock_names_the_list_each_page_shows() {
+    if !isolated("narrow::the_strip_beside_the_clock_names_the_list_each_page_shows") {
+        return;
+    }
+    let dir = Dir::new("narrow-beside-clock-lists");
+    let mut rt = opened(&dir, SIDEWAYS);
+    rt.update(|s, _| {
+        let work = feed::derive::Work { id: "W1".into(), text: "A work item".into(), project: "p1".into(), ledger_key: "p1".into(), ..Default::default() };
+        s.ov.d.work.insert(zk("p1", "W1"), work.into());
+        crate::load_pane(s, "a");
+        if let Some(pane) = s.panes.get_mut("a") {
+            pane.transcript.prepend(serde_json::from_value(json!([{"id": "m1", "kind": "message", "role": "user", "text": "Hello"}])).unwrap());
+            pane.rebuild(&mut 0);
+        }
+    });
+    let project = |view| Route::Project { key: "p1".into(), view };
+    use agenthail_ui::nav::ProjectView;
+    for route in [Route::Home, Route::project("p1"), project(ProjectView::Work), project(ProjectView::Decisions), Route::Work { key: zk("p1", "W1") }, Route::session("a"), Route::Sessions { filter: Default::default(), project: None }, Route::Apps, Route::NewSession { project: None }] {
+        go(&mut rt, route.clone());
+        let list = crate::shell::beside::page(&rt.state).unwrap_or_else(|| panic!("{route:?} names a list"));
+        assert!(rt.scroll_offset_f64(&list).is_some(), "{route:?}: {list} is not a list on the page");
+    }
+    go(&mut rt, Route::session("a"));
+    rt.update(|s, _| s.ov.inspector.set_open(true));
+    settle(&mut rt);
+    let list = crate::shell::beside::panel(&rt.state).unwrap();
+    assert!(rt.scroll_offset_f64(&list).is_some(), "{list} is not a list in the panel");
+}
+
+#[test]
 fn a_touch_on_an_empty_part_of_the_panel_leaves_it_open() {
     if !isolated("narrow::a_touch_on_an_empty_part_of_the_panel_leaves_it_open") {
         return;

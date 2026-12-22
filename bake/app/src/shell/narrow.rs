@@ -6,6 +6,7 @@ use agenthail_ui::form::{self, Fold, Form, Holes, Shape, TARGET};
 use agenthail_ui::page::{Detail, Page};
 use agenthail_ui::theme::{self, META, space};
 
+use super::beside;
 use super::swipe::{self, What};
 use crate::App;
 
@@ -141,7 +142,8 @@ fn drawer(s: &App, sidebar: El, shape: Shape, still: bool, k: &Kit) -> Vec<El> {
         .pl(left + space::S8)
         .pr(end + space::S8)
         .child(col().w_full().grow(1.0).min_h(0.0).child(sidebar))
-        .child(foot(s, k));
+        .child(foot(s, k))
+        .children(whole.then(|| beside::edge("sidebar-beside-clock", clock_in(shape), beside::sidebar)).flatten());
     let body = if whole { body } else { body.claims_drag_axis(true).on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| swipe::sidebar_away(s, d, w, still, tx)) };
     let shade = (!whole).then(|| shade("sidebar-shade", still, |s| s.ov.drawer.open = false));
     match pulled {
@@ -156,15 +158,16 @@ fn sheet(s: &App, detail: Detail, shape: Shape, still: bool, k: &Kit) -> Vec<El>
     let head = row().key("panel-head").w_full().h(TARGET + space::S8).pl(space::S8).items_center().child(row().grow(1.0).min_w(0.0).child(detail.head.w_full())).child(close());
     let pane = col().key("panel-sheet").role("region").label("Panel").fill(theme::raised()).on_hover(|_: &mut App| {});
     let body = col().w_full().grow(1.0).min_h(0.0).child(detail.body.w_full().h_full());
+    let strip = beside::edge("panel-beside-clock", clock_in(shape), beside::panel);
     let shade = shade("panel-shade", still, |s| s.ov.inspector.set_open(false));
     let (pulled, pane, (dx, dy)) = if shape.form == Form::Compact {
         let h = sheet_height(shape);
         let head = col().key("panel-grip").w_full().child(row().w_full().h(space::S12).center().child(el().size(36.0, 4.0).radius(2.0).fill(theme::line()))).child(head).on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| swipe::grip(s, d, h, still, tx));
-        let pane = pane.w_full().h(h + SHEET_RADIUS).pin(Some(0.0), None, Some(0.0), Some(-SHEET_RADIUS)).radius(SHEET_RADIUS).clip_soft(0.0).pl(left).pr(right).pb(bottom.max(shape.keyboard) + SHEET_RADIUS).child(head).child(body);
+        let pane = pane.w_full().h(h + SHEET_RADIUS).pin(Some(0.0), None, Some(0.0), Some(-SHEET_RADIUS)).radius(SHEET_RADIUS).clip_soft(0.0).pl(left).pr(right).pb(bottom.max(shape.keyboard) + SHEET_RADIUS).child(head).child(body).children(strip);
         (swipe::slide(s, What::Sheet), pane, (0.0, h))
     } else {
         let w = panel_width(shape);
-        let pane = pane.w(w).pin(None, Some(0.0), Some(0.0), Some(0.0)).pt(top).pr(right).pb(bottom.max(shape.keyboard)).child(head).child(body).claims_drag_axis(true).on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| swipe::panel_away(s, d, w, still, tx));
+        let pane = pane.w(w).pin(None, Some(0.0), Some(0.0), Some(0.0)).pt(top).pr(right).pb(bottom.max(shape.keyboard)).child(head).child(body).children(strip).claims_drag_axis(true).on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| swipe::panel_away(s, d, w, still, tx));
         (swipe::slide(s, What::Panel), pane, (w, 0.0))
     };
     match pulled {
@@ -206,7 +209,8 @@ fn frame_in(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, shape: S
         .pb(shape.keyboard)
         .child(bar)
         .children(crate::ui::connect::bar(s, main_kit).map(|b| row().key("page-link").w_full().px(space::S16).py(space::S4).child(b)))
-        .child(col().key("page-body").w_full().grow(1.0).min_h(0.0).child(body));
+        .child(col().key("page-body").w_full().grow(1.0).min_h(0.0).child(body))
+        .children(beside::edge("page-beside-clock", clock_in(shape), beside::page));
     let front = el().key(format!("page-{}", depth(s))).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(theme::ground()).transition(Transition::none());
     if swipe::peeking(s) {
         return front.instant_entrances().child(main);
@@ -248,7 +252,7 @@ pub fn wide(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, mut page: Page, main
     let body = crate::over::ui::split(cx, s, docked, page, main_kit);
     let left = if over.is_some() { left + form::beside_holes(shape.size.1 - bottom - 2.0 * TARGET, shape.size.1).0 } else { left };
     let edge = || el().shrink_by(0.0).fill(k.c.bg_deep);
-    let across = row().w_full().grow(1.0).min_h(0.0).child(edge().w(left).h_full()).child(col().grow(1.0).w(1.0).min_w(0.0).h_full().child(body)).child(edge().w(right).h_full());
+    let across = row().w_full().grow(1.0).min_h(0.0).child(edge().w(left).h_full()).child(col().grow(1.0).w(1.0).min_w(0.0).h_full().child(body)).child(edge().w(right).h_full().children(beside::edge("wide-beside-clock", clock_in(shape), if panel { beside::panel } else { beside::page })));
     let under = col().w_full().h_full().child(edge().w_full().h(top)).child(across).child(edge().w_full().h(bottom.max(shape.keyboard)));
     let under = if over.is_some() && s.ov.drawer.open { under.inert().a11y_hidden() } else { under };
     let root = el().key("wide-page").w_full().h_full().child(under);
@@ -258,11 +262,8 @@ pub fn wide(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, mut page: Page, main
     }
 }
 
-pub fn scrolls_beside_clock(scroller: El, inset: f32) -> El {
-    match form::beside_clock() {
-        0.0 => scroller,
-        clock => scroller.w(form::column() - inset + clock).shrink_by(0.0).pr(inset + clock),
-    }
+fn clock_in(shape: Shape) -> f32 {
+    if form::beside_clock() > 0.0 { 0.0 } else { form::clock_column().min(shape.safe[1]) }
 }
 
 pub fn foot_of(e: El) -> El {
@@ -324,6 +325,9 @@ pub fn half_open(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, mut page: Page,
         Some(d) => col().key("panel").child(row().w_full().h(TARGET + space::S8).px(space::S8).items_center().child(d.head.w_full())).child(col().w_full().grow(1.0).min_h(0.0).child(d.body.w_full().h_full())),
         None => col().key("half-sidebar").px(space::S8).children(sidebar.map(|sidebar| col().w_full().grow(1.0).min_h(0.0).child(sidebar))).child(foot(s, &k)),
     };
+    let clock = clock_in(shape);
+    let main = main.children(beside::edge("page-beside-clock", if fold.across || !panel { clock } else { 0.0 }, beside::page));
+    let side = side.children(beside::edge("side-beside-clock", if fold.across || panel { clock } else { 0.0 }, if panel { beside::panel } else { beside::sidebar }));
     let side = side.min_w(0.0).min_h(0.0).clip_soft(0.0).fill(theme::ground());
     let root = if fold.across { col() } else { row() }.key("half-open").w_full().h_full().fill(theme::ground());
     let end = bottom.max(shape.keyboard);

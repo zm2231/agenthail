@@ -6,6 +6,7 @@ use rune::{Anim, Cx, Drag, El, Icon, Live, Phase, ScrollSpec, Spring, SwipeEdge,
 use rune_kit::Kit;
 
 use super::{Prefs, SIDE_WIDTH, TAB_LIST, TABS, WINDOW, accounts, appearance, devices, open_tab, parts, tab_key, unfollowed, usage};
+use crate::shell::beside;
 use crate::shell::narrow::{self, EDGE_SWIPE, bar_button};
 use crate::shell::swipe::{LANDS_IN, UNDER_LAG, commits, spring};
 
@@ -190,7 +191,7 @@ fn tab_row(s: &Prefs, tab: usize, whole: bool, k: &Kit) -> El {
 
 fn list(s: &Prefs, whole: bool, under: f32, k: &Kit) -> El {
     let rows = col().w_full().gap(2.0).px(space::S8).pb(space::S12 + under).children(ORDER.map(|tab| tab_row(s, tab, whole, k)));
-    narrow::scrolls_beside_clock(col().key(TAB_LIST).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }), 0.0).child(rows)
+    beside::scrolls(TAB_LIST, col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }), 0.0).child(rows)
 }
 
 fn page_of(s: &Prefs, page: El, k: &Kit) -> El {
@@ -233,6 +234,10 @@ pub fn side_width() -> f32 {
     SIDE_WIDTH * form::text_scale()
 }
 
+fn page_strip() -> Option<El> {
+    beside::edge("settings-beside-clock", form::clock_column(), |_: &Prefs| Some("settings-scroll".into()))
+}
+
 fn front(main: El) -> El {
     col().key("settings-front").min_w(0.0).min_h(0.0).child(main)
 }
@@ -242,7 +247,7 @@ fn beside(s: &Prefs, page: El, shape: Shape, k: &Kit) -> El {
     let side = col().key("settings-side").w(side_width() + left).shrink_by(0.0).h_full().pt(top).pl(left).fill(theme::paint().side).child(heading(false, k)).child(list(s, false, bottom, k));
     let clear = form::beside_holes(top, top + TARGET).1;
     let bar = row().w_full().h(TARGET).pl(parts::gutter()).pr(space::S4 + clear).items_center().child(title(s, k)).child(done(k));
-    let content = col().key("settings-main").w_full().h_full().pt(top).pr(right).pb(shape.keyboard).fill(theme::ground()).child(bar).child(page_of(s, page, k));
+    let content = col().key("settings-main").w_full().h_full().pt(top).pr(right).pb(shape.keyboard).fill(theme::ground()).child(bar).child(page_of(s, page, k)).children(page_strip());
     row().key("settings-panes").w_full().h_full().child(side).child(front(content).w(1.0).grow(1.0).h_full())
 }
 
@@ -250,7 +255,7 @@ fn both_halves(s: &Prefs, page: El, shape: Shape, fold: Fold, k: &Kit) -> El {
     let [top, right, bottom, left] = shape.safe;
     let clear = form::beside_holes(top, top + TARGET).1;
     let bar = row().w_full().h(TARGET).pl(parts::gutter()).pr(space::S4 + clear).items_center().child(title(s, k)).child(done(k));
-    let main = col().key("settings-main").w_full().h_full().clip_soft(0.0).child(bar).child(page_of(s, page, k));
+    let main = col().key("settings-main").w_full().h_full().clip_soft(0.0).child(bar).child(page_of(s, page, k)).children(page_strip());
     let side = col().key("settings-side").min_w(0.0).min_h(0.0).clip_soft(0.0).fill(theme::paint().side).child(heading(false, k));
     let root = if fold.across { col() } else { row() }.key("settings-panes").w_full().h_full().fill(theme::ground());
     if !fold.across {
@@ -262,7 +267,7 @@ fn both_halves(s: &Prefs, page: El, shape: Shape, fold: Fold, k: &Kit) -> El {
     let below = shape.size.1 - fold.to - shape.keyboard;
     let main = front(main.pt(top).pl(left).pr(right)).w_full().h(above).shrink_by(0.0);
     let crease = el().w_full().h(fold.to - above).shrink_by(0.0);
-    let side = side.w_full().pl(left).pr(right).child(list(s, false, if shape.keyboard > 0.0 { 0.0 } else { bottom }, k));
+    let side = side.w_full().pl(left).pr(right).child(list(s, false, if shape.keyboard > 0.0 { 0.0 } else { bottom }, k)).children(beside::edge("settings-tabs-beside-clock", form::clock_column(), |_: &Prefs| Some(TAB_LIST.into())));
     let side = if below < LIST_LEAST { side.h(shape.size.1 - fold.to).shrink_by(0.0).inert().a11y_hidden() } else { side.h(1.0).grow(1.0).pb(shape.keyboard) };
     root.child(main).child(crease).child(side)
 }

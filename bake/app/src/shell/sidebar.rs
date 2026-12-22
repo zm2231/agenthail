@@ -371,14 +371,13 @@ pub fn sidebar_part<'a>(s: &'a App, current_project: Option<&str>, selected: Opt
         let fade = k.text_size(rune_kit::shell::ROW_HEIGHT);
         let list = col().key("sidebar-list").role("list").label("Navigation").focus_group().focus_follows().w_full().pb(space::S8).gap(space::S2).children(body.into_iter().map(|b| b.el()));
         let scroll = col()
-            .key("sidebar-scroll")
             .w_full()
             .grow(1.0)
             .min_h(0.0)
             .scroll(rune::ScrollSpec { stick_bottom: false })
             .scroll_fade(rune::ScrollFade::strength(fade).below_sticky().with_end(rune::ScrollFade::strength(space::S16)))
             .scroll_margin(fade);
-        let scroll = super::narrow::scrolls_beside_clock(scroll, space::S8).child(list);
+        let scroll = super::beside::scrolls("sidebar-scroll", scroll, space::S8).child(list);
         let body = if form::touch() { col().child(scroll) } else { scroll };
         sb.body(body).build(k)
     })

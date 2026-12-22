@@ -152,10 +152,14 @@ pub fn beside_holes(from: f32, to: f32) -> (f32, f32) {
     (f32::max(start - shape.safe[3], 0.0), f32::max(end - shape.safe[1], 0.0))
 }
 
+pub fn clock_column() -> f32 {
+    let shape = shape();
+    if shape.form != Form::Window && shape.holes.at_the_edges(shape.size.0).any(|(_, trailing)| trailing) { shape.safe[1] } else { 0.0 }
+}
+
 pub fn beside_clock() -> f32 {
     let shape = shape();
-    let named = shape.form == Form::Compact && shape.fold.is_none() && shape.holes.at_the_edges(shape.size.0).any(|(_, trailing)| trailing);
-    if named { shape.safe[1] } else { 0.0 }
+    if shape.form == Form::Compact && shape.fold.is_none() { clock_column() } else { 0.0 }
 }
 
 pub fn foot_room() -> Option<f32> {
@@ -199,6 +203,7 @@ mod tests {
         set(Shape { form: Form::Wide, size: (951.0, 669.0), holes: Holes::new([[867.0, 0.0, 84.0, 174.0]].into_iter()), ..cover(0.0) });
         assert_eq!(foot_width(), None, "a page beside the sidebar ends where its panel ends");
         assert_eq!(beside_clock(), 0.0);
+        assert_eq!(clock_column(), 84.0, "an open phone keeps the column clear beside its page");
         set(Shape { holes: Holes::NONE, ..cover(0.0) });
         assert_eq!(foot_width(), None, "a side kept clear for a reason nobody names stays clear");
         assert_eq!(beside_clock(), 0.0);

@@ -352,7 +352,7 @@ fn kept_for(s: &App) -> Option<Duration> {
 }
 
 pub fn says_it(s: &App, notice: &str) -> bool {
-    agenthail_ui::form::touch() && notice.starts_with(crate::OVERVIEW_FAILED) && s.link.problem.is_some() && !catalog_shown(s)
+    notice.starts_with(crate::OVERVIEW_FAILED) && s.link.problem.is_some() && !catalog_shown(s)
 }
 
 pub fn screen(s: &App, cx: &mut Cx<App>, chrome: &KitTheme) -> Option<El> {
@@ -385,7 +385,7 @@ fn actions(s: &App, problem: &Problem, size: ControlSize, k: &Kit) -> El {
 fn panel(s: &App, problem: &Problem, k: &Kit) -> El {
     let glyph = if *problem == Problem::Slow { &icons::CLOCK } else { &icons::BOLT };
     let mut c = col().key("connect").w_full().h_full().px(16.0).items_center().justify_center().gap(12.0).child(icon(glyph, 28.0).color(ink3())).child(text(problem.title()).font(k.text(PAGE)).color(ink2()));
-    c = c.child(text(problem.detail()).font(k.text(BODY)).color(ink3()).wrap().max_w(460.0));
+    c = c.child(text(problem.detail()).font(k.text(BODY)).color(ink3()).wrap().max_w(460.0).align(rune::Align::Center));
     if *problem == Problem::Slow {
         c = c.child(rune_kit::Loader::new().size(k.text_size(16.0)).color(ink3()).build(k));
     }
@@ -439,6 +439,20 @@ mod tests {
         let mut cold = crate::empty(feed::derive::live::Overview::default(), false);
         super::started(&mut cold, Err(feed::connect::Problem::StartFailed("no daemon".into())));
         assert!(matches!(cold.link.problem, Some(feed::connect::Problem::StartFailed(_))), "starting from the can't-connect screen still shows its failure there");
+    }
+
+    #[test]
+    fn a_failed_refresh_is_left_out_only_where_the_page_says_the_computer_cannot_be_reached() {
+        let failed = format!("{}Agenthail didn't answer", crate::OVERVIEW_FAILED);
+        let mut s = crate::empty(feed::derive::live::Overview::default(), false);
+        assert!(!super::says_it(&s, &failed), "nothing else says why yet");
+        super::down(&mut s, feed::connect::Problem::NotRunning("http://127.0.0.1:7412".into()));
+        assert!(super::says_it(&s, &failed), "the page already says it");
+        assert!(!super::says_it(&s, "Agenthail couldn't restart: no daemon"), "any other notice stays");
+        s.snapshots = 3;
+        assert!(!super::says_it(&s, &failed), "a page with chats on it still says the refresh failed");
+        (s.snapshots, s.link.problem) = (0, None);
+        assert!(!super::says_it(&s, &failed));
     }
 
     fn shown(rt: &Runtime<App>) -> String {

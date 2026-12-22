@@ -3,6 +3,7 @@ pub mod pills;
 pub mod rows;
 pub mod sidebar;
 pub mod status;
+pub mod beside;
 pub mod narrow;
 pub mod swipe;
 pub mod panes;

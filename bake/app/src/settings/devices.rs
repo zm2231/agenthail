@@ -481,7 +481,7 @@ fn devices(s: &Prefs, k: &Kit) -> El {
                         .on_press(move |s: &mut Prefs| s.dev.revoking = Some(target.clone()))
                         .build(k)
                         .key(format!("settings-revoke-{}", d.id));
-                    line(&d.name, Some(d.detail(now)), revoke, k)
+                    line(d.title(), Some(d.detail(now)), revoke, k)
                 })
                 .collect()
         }
@@ -508,8 +508,10 @@ fn confirm(s: &Prefs, layer: &mut Vec<El>, k: &Kit) {
                 .build(k)
                 .key("revoke-confirm"),
         );
-    Dialog::new("revoke-device", format!("Disconnect {} from {}?", d.name, parts::here("this computer")))
-        .description(parts::here("It stops reaching this computer until you pair it again."))
+    let whose = if d.this { "this phone" } else { &d.name };
+    let after = if d.this { "This phone signs out of this computer until you pair it again." } else { "It stops reaching this computer until you pair it again." };
+    Dialog::new("revoke-device", format!("Disconnect {whose} from {}?", parts::here("this computer")))
+        .description(parts::here(after))
         .open(true)
         .width(420.0)
         .on_close(close)
@@ -547,7 +549,7 @@ fn hosts(s: &Prefs, k: &Kit) -> Option<El> {
         rows.push(parts::words(dev::NO_HOSTS, k));
     }
     rows.extend(paired.iter().map(|h| host_row(s, h, k)));
-    Some(section("Hosts", rows, None, k))
+    Some(section("Computers", rows, None, k))
 }
 
 pub fn page(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {

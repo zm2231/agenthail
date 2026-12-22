@@ -77,6 +77,10 @@ pub fn waiting(s: &Prefs, h: &Handoffs, off: bool, k: &Kit) -> El {
     parts::section(&format!("Waiting to go out · {}", h.queue.len()), rows, Some("Messages Agenthail is holding for every chat, including ones that need a decision.".into()), k)
 }
 
+fn close_up(words: &str) -> String {
+    words.lines().map(str::trim_end).filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n")
+}
+
 pub fn recent(h: &Handoffs, k: &Kit) -> El {
     let now = OffsetDateTime::now_utc();
     let mut rows: Vec<El> = Vec::new();
@@ -103,11 +107,20 @@ pub fn recent(h: &Handoffs, k: &Kit) -> El {
                                 .child(text(format!("{} · {}", o.label, o.route)).font(k.text(BODY)).color(if o.tone == Tone::Problem { theme::fail() } else { theme::ink() }).truncate().grow(1.0).min_w(0.0))
                                 .child(text(feed::catalog::ago(&o.created_at, now)).font(k.text(META)).color(theme::ink2())),
                         )
-                        .children(o.detail.map(|d| text(d).font(k.text(META)).color(theme::ink2()).wrap().max_lines(3).selectable(true)))
+                        .children(o.detail.as_deref().map(close_up).filter(|d| !d.is_empty()).map(|d| text(d).font(k.text(META)).color(theme::ink2()).wrap().max_lines(3).selectable(true)))
                         .children(o.problem.map(|p| text(p).font(k.text(META)).color(theme::fail()).wrap())),
                 );
             }
         }
     }
     parts::section("Recent outcomes", rows, None, k)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_message_shows_without_its_empty_lines() {
+        assert_eq!(super::close_up("Ship it.\n\n  - one  \n \n\n"), "Ship it.\n  - one");
+        assert_eq!(super::close_up("\n \n"), "");
+    }
 }

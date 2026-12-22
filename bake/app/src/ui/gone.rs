@@ -247,7 +247,7 @@ fn exchanges(g: &Gone, k: &Kit) -> El {
         }
         c
     }));
-    crate::shell::narrow::scrolls_beside_clock(col().key("gone-exchanges").w_full().grow(1.0).min_h(0.0).items_center().scroll(ScrollSpec { stick_bottom: true }), 0.0).child(list)
+    crate::shell::beside::scrolls("gone-exchanges", col().w_full().grow(1.0).min_h(0.0).items_center().scroll(ScrollSpec { stick_bottom: true }), 0.0).child(list)
 }
 
 pub fn screen(s: &App, id: &str, k: &Kit) -> El {

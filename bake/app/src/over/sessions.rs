@@ -332,7 +332,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, layer: &mut Vec<El>, main_kit: &Kit) -> E
     } else if listing.is_some_and(|l| l.next.is_some()) {
         list = list.child(Button::new("Show more").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(crate::over::listing::more).build(&k).key("sessions-more"));
     }
-    let main = crate::shell::narrow::scrolls_beside_clock(col().key("sessions").w_full().h_full().items_center().scroll(ScrollSpec { stick_bottom: false }), 0.0).child(list);
+    let main = crate::shell::beside::scrolls("sessions", col().w_full().h_full().items_center().scroll(ScrollSpec { stick_bottom: false }), 0.0).child(list);
     let page = Page::new(main).title(crate::over::nav::title(s, &k, ui::crumb(&[("Chats", true)], &k))).actions(ui::needs_button(s, &k));
     ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, None, None, &k)), page, main_kit)
 }

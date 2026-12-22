@@ -43,7 +43,8 @@ fn reply(path: &str) -> serde_json::Value {
         "/api/v1/claude/remote-control" => json!({"available": true, "roots": [root("default"), root("work")]}),
         "/api/v1/claude/compact-settings" => json!({"roots": [root("default"), root("work")]}),
         "/api/v1/notification-preferences" => json!({"preferences": [{"id": "lead-only", "title": "Only the lead's completions in projects with a lead", "detail": "Other agents stay quiet when they finish. Questions always come through.", "default": true, "value": true}]}),
-        "/api/v1/devices" => json!({"devices": [{"id": "d1", "name": "iPhone", "scopes": ["read", "control"], "createdAt": at, "lastSeenAt": at, "pushEnabled": true, "browser": false}]}),
+        "/api/v1/devices" => json!({"devices": [{"id": "d1", "name": "iPhone", "scopes": ["read", "control"], "createdAt": at, "lastSeenAt": at, "pushEnabled": true, "browser": false}, {"id": "d2", "name": "iPhone", "scopes": ["read", "control"], "createdAt": at, "pushEnabled": false, "browser": false}]}),
+        "/api/v1/device" => json!({"device": {"id": "d2", "name": "iPhone"}}),
         "/api/v1/permissions" => json!({"supported": true, "holder": "Agenthail Daemon", "grants": [{"name": "Accessibility", "state": "granted", "pane": "Accessibility", "url": "x-apple.systempreferences:a"}, {"name": "Screen Recording", "state": "denied", "pane": "Screen Recording", "url": "x-apple.systempreferences:b"}, {"name": "Automation", "state": "missing", "pane": "Automation", "url": "x-apple.systempreferences:c"}, {"name": "Automation", "state": "target_not_running", "target": "helper", "targetName": "A Computer Use Helper With A Long Name", "pane": "Automation", "url": ""}]}),
         "/api/v1/agents" => json!({
             "roles": [{"name": "lead", "builtIn": true, "description": "Runs the project", "reach": "project", "definition": {"reach": "project"}, "effectiveDefaults": {"session-create": "allow"}}, {"name": "reviewer", "builtIn": true, "reach": "project", "definition": {"reach": "project"}}],
@@ -134,6 +135,7 @@ fn until(rt: &mut Runtime<Prefs>, what: &str, ready: impl Fn(&Runtime<Prefs>) ->
 
 fn opened(size: (f32, f32)) -> Runtime<Prefs> {
     let mut rt = rune::App::new(crate::settings::app()).headless_runtime(size, Env { system_dark: true, scale: 1.0 });
+    rt.frame(DT);
     rt.update(|s, _| {
         crate::settings::touch::opened(s, None);
         crate::settings::reload(s);
@@ -561,9 +563,10 @@ fn a_healthy_agent_says_so_once_and_keeps_the_rest_behind_details() {
         }
     });
     settle(&mut rt);
-    assert!(says(&rt, "Healthy") && !says(&rt, "Ready") && !says(&rt, "ws://127"));
+    assert!(says(&rt, "Healthy") && !says(&rt, "Ready") && !says(&rt, "ws://127") && !says(&rt, "stays available"));
     assert!(says(&rt, "Notion isn't available right now."), "a failure says why without a tap");
     press(&mut rt, "settings-details-codex");
+    assert!(says(&rt, "stays available in the background."));
     assert_eq!(rt.elements().iter().filter(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.contains("ws://127"))).count(), 1);
 }
 
@@ -616,6 +619,119 @@ fn the_longest_name_a_computer_can_have_breaks_inside_its_card() {
         assert!(look(&rt, tab) >= 1, "{tab} says where to change roles");
     }
     assert!(spilled.is_empty(), "{}", spilled.into_iter().collect::<Vec<_>>().join("\n"));
+}
+
+fn beside_the_clock(rt: &mut Runtime<Prefs>, size: (f32, f32), across: Option<bool>) -> f32 {
+    let clock = 84.0;
+    rt.set_viewport(size, 1.0);
+    rt.set_safe_area([0.0, clock, 34.0, 0.0]);
+    let covered = DisplayFeature::fold([size.0 - clock, 0.0, clock, 100.0], DisplayFeatureOrientation::Vertical, DisplayFeatureState::Flat).with_occlusion(rune::DisplayFeatureOcclusion::Full);
+    let fold = across.map(|across| {
+        let middle = if across { size.1 } else { size.0 } / 2.0 - 10.0;
+        let (bounds, way) = if across { ([0.0, middle, size.0, 20.0], DisplayFeatureOrientation::Horizontal) } else { ([middle, 0.0, 20.0, size.1], DisplayFeatureOrientation::Vertical) };
+        DisplayFeature::fold(bounds, way, DisplayFeatureState::HalfOpened)
+    });
+    rt.set_display_features(fold.into_iter().chain([covered]).collect::<Vec<_>>());
+    settle(rt);
+    size.0 - clock / 2.0
+}
+
+#[test]
+fn a_finger_beside_the_clock_scrolls_settings_on_an_open_or_bent_phone() {
+    if !isolated("settings_touch::a_finger_beside_the_clock_scrolls_settings_on_an_open_or_bent_phone") {
+        return;
+    }
+    let mut rt = phone(SIDEWAYS);
+    show(&mut rt, 1);
+    let mut at = 0.0;
+    for across in [None, Some(false), Some(true)] {
+        let x = beside_the_clock(&mut rt, SIDEWAYS, across);
+        let mut tried = |rt: &mut Runtime<Prefs>, strip: &str, list: &str| {
+            let r = rt.presented(strip).unwrap_or_else(|| panic!("{strip} {across:?}")).0;
+            assert!(r[0] + r[2] == SIDEWAYS.0 && r[2] == 84.0, "{strip} {across:?}: {r:?}");
+            let before = rt.scroll_offset_f64(list).unwrap().1;
+            let (from, to) = (r[1] + r[3] * 0.8, r[1] + r[3] * 0.3);
+            at += 10.0;
+            rt.touch(7, rune::TouchPhase::Started, x, from, at);
+            for i in 1..=10 {
+                rt.touch(7, rune::TouchPhase::Moved, x, from + (to - from) * i as f32 / 10.0, at + 0.03 * i as f64);
+                rt.frame(DT);
+            }
+            let held = rt.scroll_offset_f64(list).unwrap().1 - before;
+            assert!((held - (from - to) as f64).abs() < 12.0, "{list} {across:?} follows the finger: {held}");
+            rt.touch(7, rune::TouchPhase::Ended, x, to, at + 0.31);
+            settle(rt);
+            assert!(rt.scroll_offset_f64(list).unwrap().1 - before >= held - 0.5, "{list} {across:?} coasts on");
+            let tab = rt.state.tab;
+            rt.touch(8, rune::TouchPhase::Started, x, to, at + 5.0);
+            rt.touch(8, rune::TouchPhase::Ended, x, to, at + 5.05);
+            settle(rt);
+            assert!(rt.state.tab == tab && shown(rt, "settings-main"), "a tap there does nothing");
+        };
+        tried(&mut rt, "settings-beside-clock", "settings-scroll");
+        assert_eq!(shown(&rt, "settings-tabs-beside-clock"), across == Some(true));
+        rt.wheel(SIDEWAYS.0 * 0.7, 200.0, 20000.0);
+        settle(&mut rt);
+        for e in rt.elements().iter().filter(|e| !e.exiting && e.text.is_some()) {
+            assert!(e.rect[0] + e.rect[2] <= SIDEWAYS.0 - 84.0 + 0.5, "{across:?}: {:?} runs into the column", e.text);
+        }
+    }
+}
+
+#[test]
+fn cards_reach_as_far_as_done_on_a_phone() {
+    if !isolated("settings_touch::cards_reach_as_far_as_done_on_a_phone") {
+        return;
+    }
+    let mut rt = phone(SIDEWAYS);
+    for across in [None, Some(true), Some(false)] {
+        beside_the_clock(&mut rt, SIDEWAYS, across);
+        show(&mut rt, 1);
+        let done = rt.presented("settings-done").unwrap().0;
+        let scroll = rt.presented("settings-scroll").unwrap().0;
+        let widest = rt.elements().iter().filter(|e| !e.exiting && e.path.contains("settings-scroll/")).map(|e| e.rect[0] + e.rect[2]).filter(|end| *end < scroll[0] + scroll[2] - 1.0).fold(0.0, f32::max);
+        assert!((done[0] + done[2] - widest).abs() <= 24.5, "{across:?}: cards end at {widest}, Done at {}", done[0] + done[2]);
+    }
+}
+
+#[test]
+fn a_usage_bar_has_a_line_of_its_own_where_the_row_is_narrow() {
+    if !isolated("settings_touch::a_usage_bar_has_a_line_of_its_own_where_the_row_is_narrow") {
+        return;
+    }
+    let mut rt = phone(PHONE);
+    show(&mut rt, usage::TAB);
+    let looked = |rt: &Runtime<Prefs>| {
+        let bar = rt.elements().iter().find(|e| !e.exiting && e.path.ends_with("usage-bar")).expect("a bar").rect;
+        let percent = rt.elements().iter().find(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.ends_with('%'))).expect("a percentage").rect;
+        (bar[2], bar[1] >= percent[1] + percent[3] - 1.0)
+    };
+    let (wide, below) = looked(&rt);
+    assert!(wide > 300.0 && below, "402: {wide}");
+    rt.set_viewport(COVER, 1.0);
+    settle(&mut rt);
+    let (wide, below) = looked(&rt);
+    assert!(wide > 300.0 && below, "466: {wide}");
+    for (across, least) in [(Some(false), 300.0), (Some(true), 120.0), (None, 120.0)] {
+        beside_the_clock(&mut rt, SIDEWAYS, across);
+        show(&mut rt, usage::TAB);
+        let (wide, below) = looked(&rt);
+        assert!(wide >= least && below == (across == Some(false)), "{across:?}: {wide} {below}");
+    }
+}
+
+#[test]
+fn the_phone_in_the_hand_is_named_in_the_devices_list() {
+    if !isolated("settings_touch::the_phone_in_the_hand_is_named_in_the_devices_list") {
+        return;
+    }
+    let mut rt = phone((PHONE.0, 3000.0));
+    show(&mut rt, TABS.iter().position(|t| *t == "Devices").unwrap());
+    let named = |words: &str| rt.elements().iter().filter(|e| !e.exiting && e.text.as_deref() == Some(words)).count();
+    assert_eq!((named("This phone"), named("iPhone")), (1, 1));
+    assert!(says(&rt, "iPhone · Notifications off"), "its own name stays beside it");
+    press(&mut rt, "settings-revoke-d2");
+    assert!(says(&rt, "Disconnect this phone from"));
 }
 
 #[test]

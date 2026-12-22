@@ -56,8 +56,19 @@ pub fn page_room() -> f32 {
     match (form::touch(), room()) {
         (false, _) => f32::INFINITY,
         (_, Some(room)) => room,
-        _ => shape.size.0 - right - left - super::touch::side_width() - 2.0 * (gutter() + theme::space::S16),
+        _ => {
+            let whole = match shape.fold {
+                Some(fold) if fold.across => shape.size.0 - right - left,
+                Some(fold) => shape.size.0 - right - fold.to,
+                None => shape.size.0 - right - left - super::touch::side_width(),
+            };
+            whole - 2.0 * (gutter() + theme::space::S16)
+        }
     }
+}
+
+pub fn card_room(padding: f32) -> f32 {
+    page_room() + 2.0 * (theme::space::S16 - padding)
 }
 
 pub fn field(width: f32) -> f32 {
@@ -76,10 +87,14 @@ pub fn own() -> &'static str {
     if form::touch() { "phone" } else { "computer" }
 }
 
+pub fn column() -> f32 {
+    if form::touch() { f32::INFINITY } else { agenthail_ui::page::metrics().settings_width }
+}
+
 pub fn scroll(page: El) -> El {
     let above_the_crease = form::shape().fold.is_some_and(|fold| fold.across);
     let under = if form::touch() && form::shape().keyboard == 0.0 && !above_the_crease { form::shape().safe[2] } else { 0.0 };
-    crate::shell::narrow::scrolls_beside_clock(col().key("settings-scroll").w_full().grow(1.0).min_w(0.0).scroll(ScrollSpec { stick_bottom: false }), 0.0).child(col().w_full().px(gutter()).pt(24.0).pb(32.0 + under).child(page.w_full().max_w(agenthail_ui::page::metrics().settings_width)))
+    crate::shell::beside::scrolls("settings-scroll", col().w_full().grow(1.0).min_w(0.0).scroll(ScrollSpec { stick_bottom: false }), 0.0).child(col().w_full().px(gutter()).pt(24.0).pb(32.0 + under).child(page.w_full().max_w(column())))
 }
 
 pub fn button(label: impl Into<String>) -> Button {

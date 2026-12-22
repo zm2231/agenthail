@@ -7,7 +7,7 @@ mod handoffs;
 mod keyboard;
 mod notify;
 pub(crate) mod overview;
-mod parts;
+pub(crate) mod parts;
 pub mod place;
 mod signin;
 pub mod touch;
@@ -258,6 +258,7 @@ fn fetch(s: &mut Prefs, what: Read) {
     let seq = *seq;
     s.in_flight += 1;
     let tx = s.tx.clone();
+    let touch = agenthail_ui::form::touch();
     std::thread::spawn(move || {
         let got = match what {
             Read::Base => Got::Base(Box::new(client.base_settings().map(|mut base| {
@@ -268,7 +269,7 @@ fn fetch(s: &mut Prefs, what: Read) {
             Read::Remote => Got::Remote(client.remote_control()),
             Read::Compaction => Got::Compaction(client.compaction()),
             Read::Preferences => Got::Preferences(client.notification_preferences()),
-            Read::Devices => Got::Devices(client.devices()),
+            Read::Devices => Got::Devices(if touch { client.devices_from_one() } else { client.devices() }),
             Read::Permissions => Got::Permissions(client.permissions()),
             Read::Signin => Got::Signin(client.signin()),
         };
@@ -666,7 +667,7 @@ fn unfollowed(s: &Prefs, k: &Kit) -> Option<El> {
         (_, Some(why)) => Failure { uncertain: true, ..Failure::new(format!("Can't follow changes made elsewhere right now ({why}), so what shows may be out of date. Settings keeps trying.")) },
         _ => return None,
     };
-    Some(col().w_full().px(parts::gutter()).pt(16.0).child(parts::failure(s, &note, k).max_w(agenthail_ui::page::metrics().settings_width)))
+    Some(col().w_full().px(parts::gutter()).pt(16.0).child(parts::failure(s, &note, k).max_w(parts::column())))
 }
 
 pub const SIZE: (f32, f32) = (820.0, 640.0);

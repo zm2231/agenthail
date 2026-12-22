@@ -231,8 +231,8 @@ fn card_view(s: &Prefs, card: &Card, k: &Kit) -> El {
             if !touch {
                 body = body.child(text(card.detail.clone()).font(k.text(META)).color(theme::ink2()).wrap());
             }
-            if let Some(a) = &card.availability {
-                body = body.child(parts::wrapped(text(parts::here(a)).font(k.text(META)).color(theme::ink2())));
+            if let Some(a) = card.availability.as_ref().filter(|_| !touch) {
+                body = body.child(parts::wrapped(text(a.clone()).font(k.text(META)).color(theme::ink2())));
             }
             let more = if touch { card.more() } else { card.advice.clone() };
             body = body.children(details(s, &card.surface, &more, k));

@@ -212,6 +212,7 @@ impl Card {
         if self.detail != READY && !lines.iter().any(|line| line.starts_with(&self.detail)) {
             lines.insert(0, self.detail.clone());
         }
+        lines.extend(self.availability.clone());
         lines
     }
 

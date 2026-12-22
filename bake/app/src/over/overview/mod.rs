@@ -221,13 +221,12 @@ pub fn page(s: &App, cx: &mut Cx<App>, key: &str, main_kit: &Kit) -> El {
     let mut body = col().w_full().max_w(crate::over::lanes::PAGE_MAX).gap(gap()).px(gutter).pt(if agenthail_ui::form::short() { space::S8 } else { space::S24 }).pb(space::S32).child(header(s, &p, archived, needs, &k));
     body = if is_fresh(s, &p, archived) { body.child(fresh(&p, &k)) } else { body.child(columns(s, &p, archived, narrow, &k, main_kit)) };
     let scroll = col()
-        .key("board")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .scroll(ScrollSpec { stick_bottom: false })
         .on_layout(|s: &mut App, r: [f32; 4]| ui::keep_width(s, WIDTH, r[2]));
-    let scroll = crate::shell::narrow::scrolls_beside_clock(scroll, 0.0).child(body);
+    let scroll = crate::shell::beside::scrolls("board", scroll, 0.0).child(body);
     let mut main = crate::shell::swipe::measured(s, col().w_full().h_full().child(scroll), |s, r| {
         s.cover.set_top(r[1]);
         s.cover.set_bottom(r[1] + r[3]);

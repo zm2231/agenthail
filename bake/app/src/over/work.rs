@@ -173,12 +173,11 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
     };
     let page = col().w_full().max_w(MAIN_MAX + space::S32 + SIDE + space::S32 * 2.0).gap(space::S32).px(agenthail_ui::form::gutter(space::S32)).pt(space::S24).pb(space::S48).child(header).child(columns);
     let body = col()
-        .key(format!("work-{}-{}", key.ledger, key.id))
         .w_full()
         .h_full()
         .scroll(ScrollSpec { stick_bottom: false })
         .on_layout(|s: &mut App, r: [f32; 4]| ui::keep_width(s, MEASURED, r[2]));
-    let body = crate::shell::narrow::scrolls_beside_clock(body, 0.0).child(page);
+    let body = crate::shell::beside::scrolls(&format!("work-{}-{}", key.ledger, key.id), body, 0.0).child(page);
 
     let pkey = w.project.clone();
     let one_page = agenthail_ui::form::one_page();
