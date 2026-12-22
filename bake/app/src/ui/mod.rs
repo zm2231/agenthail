@@ -109,16 +109,16 @@ fn window(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, in_session: bool, main: 
     crate::pairing::view::overlays(s, &mut top, &k);
     crate::over::set_overlaid(!top.is_empty());
     let mut layer = Vec::new();
-    let form = matches!(s.route(), Some(agenthail_ui::nav::Route::NewSession { .. }));
     let body = match (crate::pairing::view::screen(s, cx, chrome).or_else(|| connect::screen(s, cx, chrome)), s.selected()) {
         (Some(body), _) => match session::every_refused_reply(s, &k) {
             Some(panel) => col().w_full().h_full().child(panel).child(body),
             None => body,
         },
         (None, _) if !main => session_body(s, cx, chrome, false),
-        (None, Some(_)) => session_body(s, cx, chrome, true),
-        (None, None) if form => new_session_body(s, cx, chrome, &mut layer),
-        (None, _) => cx.with_kit(chrome, |cx| crate::over::view(s, cx, &mut layer, &k)),
+        (None, _) => {
+            crate::shell::swipe::draw_before(s, || page_body(s, cx, chrome, &mut Vec::new()));
+            page_body(s, cx, chrome, &mut layer)
+        }
     };
     layer.extend(top);
     let root = col()
@@ -127,6 +127,17 @@ fn window(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, in_session: bool, main: 
         .child(crate::look::backdrop(in_session))
         .child(body);
     rune_kit::root(root, layer).on_paste_content(paste::unfocused).on_button(|s: &mut App, button, _| crate::over::nav::on_button(s, button))
+}
+
+fn page_body(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, layer: &mut Vec<El>) -> El {
+    let k = cx.kit();
+    if s.selected().is_some() {
+        session_body(s, cx, chrome, true)
+    } else if matches!(s.route(), Some(agenthail_ui::nav::Route::NewSession { .. })) {
+        new_session_body(s, cx, chrome, layer)
+    } else {
+        cx.with_kit(chrome, |cx| crate::over::view(s, cx, layer, &k))
+    }
 }
 
 fn session_body(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, with_sidebar: bool) -> El {

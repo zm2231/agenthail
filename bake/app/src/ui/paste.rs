@@ -11,7 +11,7 @@ pub struct Editing {
     edit: TextEdit,
 }
 
-fn edit(draft: &str) -> TextEdit {
+pub(crate) fn edit(draft: &str) -> TextEdit {
     let store = paste::shared();
     let mut text = String::with_capacity(draft.len());
     let mut marks = Vec::new();
@@ -149,7 +149,7 @@ fn key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 pub fn editor(s: &App, k: &Kit) -> Option<El> {
-    let editing = s.paste.as_ref()?;
+    let editing = s.paste.as_ref().filter(|_| !crate::shell::swipe::peeking(s))?;
     let input = text_input(&editing.edit, k.text(BODY.mono()))
         .key("paste-editor")
         .label("Pasted text")

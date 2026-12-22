@@ -70,7 +70,7 @@ pub(crate) fn composer(s: &App, placeholder: &str, lead: &str, quiet: bool, k: &
         return col().w_full().max_w(agenthail_ui::page::metrics().column_max).px(28.0).pb(16.0).child(col().w_full().radius(14.0).fill(k.c.surface_raised).border(1.0, ui::edge()).child(crate::ui::session::closed_note(why, k))).on_layout(|s: &mut App, r: [f32; 4]| s.cover.set_composer(r));
     }
     let to = lead.to_string();
-    let input = crate::ui::paste::field(text_input(&s.composer, k.text(BODY.lh(21.0)))
+    let input = crate::ui::paste::field(text_input(crate::shell::swipe::draft(s), k.text(BODY.lh(21.0)))
         .key("composer")
         .label("Message")
         .w_full()
@@ -88,27 +88,20 @@ pub(crate) fn composer(s: &App, placeholder: &str, lead: &str, quiet: bool, k: &
     };
     let input = crate::ui::composer_fit::finger_sized(input, k.text(BODY.lh(21.0)).line_px());
     let send = crate::ui::send_bar::send(s, lead, k);
-    let input = row()
-        .key("composer-row")
-        .w_full()
-        .gap(6.0)
-        .items_end()
-        .children(crate::ui::attach::button(s, lead, k))
-        .child(crate::ui::composer_fit::field(input))
-        .children(crate::ui::send_bar::stop(s, lead, k))
-        .children(lead_session.and_then(|x| crate::ui::send_bar::steer(s, x, k)))
-        .child(send);
-    let input = crate::ui::composer_fit::row(input, if quiet { 21.0 } else { 44.0 }, 0.0, k);
+    let tools = crate::ui::composer_fit::Tools {
+        attach: crate::ui::attach::button(s, lead, k),
+        stop: crate::ui::send_bar::stop(s, lead, k),
+        steer: lead_session.and_then(|x| crate::ui::send_bar::steer(s, x, k)),
+        send,
+    };
+    let (input, tools) = tools.beside(row().key("composer-row").w_full().gap(6.0).items_end(), crate::ui::composer_fit::field(input));
+    let input = crate::ui::composer_fit::fit(input, if quiet { 21.0 } else { 44.0 }, 0.0, k);
     let resting = quiet && stuck.is_none() && line.is_none();
-    col()
-        .w_full()
-        .max_w(agenthail_ui::page::metrics().column_max)
-        .px(if agenthail_ui::form::compact() { 0.0 } else { 28.0 })
-        .pb(BELOW + agenthail_ui::form::foot())
-        .on_layout(|s: &mut App, r: [f32; 4]| {
-            s.cover.set_composer(r);
-            crate::trace::composer(r);
-        })
+    let column = col().w_full().max_w(agenthail_ui::page::metrics().column_max).px(if agenthail_ui::form::compact() { 0.0 } else { 28.0 }).pb(BELOW + agenthail_ui::form::foot());
+    crate::shell::swipe::measured(s, column, |s, r| {
+        s.cover.set_composer(r);
+        crate::trace::composer(r);
+    })
         .children(lead_session.and_then(|x| crate::ui::notice::above(s, x, main_kit)))
         .child(crate::ui::composer_fit::capped(
             s,
@@ -126,6 +119,7 @@ pub(crate) fn composer(s: &App, placeholder: &str, lead: &str, quiet: bool, k: &
                 .children(crate::ui::attach::chips(s, lead, main_kit).map(|c| crate::ui::composer_fit::docks(s, "composer-docks", col().w_full().child(c))))
                 .children(crate::ui::paste::editor(s, main_kit))
                 .child(input)
+                .children(tools)
                 .children(stuck)
                 .children(line),
             BELOW,

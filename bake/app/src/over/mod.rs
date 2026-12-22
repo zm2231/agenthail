@@ -58,6 +58,7 @@ pub struct Over {
     pub sidebar: PaneState,
     pub inspector: PaneState,
     pub drawer: crate::shell::narrow::Drawer,
+    pub swipe: crate::shell::swipe::State,
     pub chosen: crate::shell::panes::Chosen,
     pub jump: Option<TextEdit>,
     pub jump_ix: (String, usize),
@@ -104,6 +105,7 @@ impl Over {
             sidebar: PaneState::new(300.0).range(200.0, 480.0),
             inspector: if agenthail_ui::form::follows_width() { PaneState::new(340.0).range(260.0, 900.0).collapsed() } else { PaneState::new(340.0).range(260.0, 900.0) },
             drawer: Default::default(),
+            swipe: Default::default(),
             chosen: Default::default(),
             jump: None,
             jump_ix: (String::new(), 0),
@@ -434,7 +436,7 @@ pub fn set_overlaid(overlaid: bool) {
 
 pub fn pages_covered(s: &App) -> bool {
     let menus = &s.menus;
-    OVERLAID.with(|o| o.get())
+    OVERLAID.with(|o| o.get()) || crate::shell::swipe::sliding(s)
         || crate::ui::window::open_in(s, s.windows.current())
         || s.ov.notice.is_some()
         || menus.open.is_some()

@@ -248,11 +248,11 @@ fn main(s: &App) -> bool {
 }
 
 pub fn can_back(s: &App) -> bool {
-    main(s) && s.nav.state().can_back(&facts(s))
+    main(s) && crate::shell::swipe::nav(s).state().can_back(&facts(s))
 }
 
 pub fn can_forward(s: &App) -> bool {
-    main(s) && s.nav.state().can_forward(&facts(s))
+    main(s) && crate::shell::swipe::nav(s).state().can_forward(&facts(s))
 }
 
 pub fn rekeyed(s: &mut App, from: &str, to: &str) {
@@ -378,7 +378,7 @@ fn want_words(want: &Want) -> String {
 
 pub fn elsewhere(s: &App, cx: &mut rune::Cx<App>, main_kit: &Kit) -> El {
     let k = cx.kit();
-    let said = match s.nav.state() {
+    let said = match crate::shell::swipe::nav(s).state() {
         State::Gone { route, why, .. } => gone_words(route, *why),
         State::Resolving { want, .. } => want_words(want),
         State::Showing { .. } => String::new(),

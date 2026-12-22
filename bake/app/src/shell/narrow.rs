@@ -1,4 +1,4 @@
-use rune::{Anim, Cx, Drag, El, Phase, Spring, SwipeEdge, Transition, Tx, col, el, icon, row, text};
+use rune::{Anim, Cx, Drag, El, Spring, SwipeEdge, Transition, Tx, col, el, icon, row, text};
 use rune::{DisplayFeatureOrientation, Icon};
 use rune_kit::{Kit, KitCx};
 
@@ -6,6 +6,7 @@ use agenthail_ui::form::{self, Fold, Form, Holes, Shape, TARGET};
 use agenthail_ui::page::{Detail, Page};
 use agenthail_ui::theme::{self, META, space};
 
+use super::swipe::{self, What};
 use crate::App;
 
 const PANEL_MOST: f32 = 360.0;
@@ -14,8 +15,6 @@ const SIDEBAR_LEAST: f32 = 240.0;
 const SHEET_TOP: f32 = 24.0;
 const SHEET_RADIUS: f32 = 16.0;
 const EDGE_SWIPE: f32 = 24.0;
-const SWIPE_FAR: f32 = 80.0;
-const SWIPE_FAST: f32 = 500.0;
 const SHADE: f32 = 0.45;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -38,8 +37,8 @@ pub fn measure<S>(cx: &Cx<S>) {
     form::set(Shape { form: form::for_width(size.0), size, safe: cx.safe_area(), keyboard: cx.keyboard_inset(), fold, holes });
 }
 
-fn depth(s: &App) -> usize {
-    s.nav.state().back().len()
+pub fn depth(s: &App) -> usize {
+    swipe::nav(s).state().back().len()
 }
 
 pub fn launched(s: &mut App) {
@@ -59,7 +58,7 @@ pub fn picked(s: &mut App) {
     }
 }
 
-fn above_sidebar(s: &App) -> bool {
+pub fn above_sidebar(s: &App) -> bool {
     depth(s) > s.ov.drawer.floor && crate::over::nav::can_back(s)
 }
 
@@ -69,10 +68,6 @@ pub fn back(s: &mut App) {
     } else if !above_sidebar(s) || !crate::over::nav::back(s) {
         s.ov.drawer.open = true;
     }
-}
-
-fn swiped(d: &Drag) -> bool {
-    d.phase == Phase::Up && !d.cancelled() && (d.dx > SWIPE_FAR || d.velocity()[0] > SWIPE_FAST)
 }
 
 fn bar_button(key: &str, glyph: &'static Icon, name: &str, k: &Kit) -> El {
@@ -112,13 +107,26 @@ fn foot(s: &App, k: &Kit) -> Option<El> {
     crate::pairing::view::entry(s).map(|e| crate::pairing::view::entry_el(&e, k).w_full()).or_else(|| super::status::offline(s, k).map(|line| row().w_full().h(TARGET).px(space::S16).items_center().child(line)))
 }
 
+fn drawer_width(shape: Shape) -> f32 {
+    if shape.form == Form::Compact { shape.size.0 } else { DRAWER_MOST.min(shape.size.0 - TARGET) + shape.safe[3] }
+}
+
+fn panel_width(shape: Shape) -> f32 {
+    PANEL_MOST.min(shape.size.0 - TARGET) + shape.safe[1]
+}
+
+fn sheet_height(shape: Shape) -> f32 {
+    shape.size.1 - shape.safe[0] - SHEET_TOP
+}
+
 fn drawer(s: &App, sidebar: El, shape: Shape, still: bool, k: &Kit) -> Vec<El> {
-    if !s.ov.drawer.open {
+    let pulled = swipe::slide(s, What::Sidebar);
+    if !s.ov.drawer.open && pulled.is_none() {
         return Vec::new();
     }
     let [top, right, bottom, left] = shape.safe;
     let whole = shape.form == Form::Compact;
-    let w = if whole { shape.size.0 } else { DRAWER_MOST.min(shape.size.0 - TARGET) + left };
+    let w = drawer_width(shape);
     let end = if whole { right } else { 0.0 };
     let body = col()
         .key("sidebar-screen")
@@ -132,29 +140,34 @@ fn drawer(s: &App, sidebar: El, shape: Shape, still: bool, k: &Kit) -> Vec<El> {
         .pr(end + space::S8)
         .child(col().w_full().grow(1.0).min_h(0.0).child(sidebar))
         .children(foot(s, k));
-    let pane = slide(body, -w, 0.0, still);
-    if whole { vec![pane] } else { vec![shade("sidebar-shade", still, |s| s.ov.drawer.open = false), pane] }
+    let shade = (!whole).then(|| shade("sidebar-shade", still, |s| s.ov.drawer.open = false));
+    match pulled {
+        Some(p) => shade.map(|e| p.shades(e)).into_iter().chain([p.moves(body)]).collect(),
+        None => shade.into_iter().chain([slide(body, -w, 0.0, still)]).collect(),
+    }
 }
 
-fn sheet(detail: Detail, shape: Shape, still: bool, k: &Kit) -> Vec<El> {
+fn sheet(s: &App, detail: Detail, shape: Shape, still: bool, k: &Kit) -> Vec<El> {
     let [top, right, bottom, left] = shape.safe;
     let close = || bar_button("close-panel", &rune_theme_opencode::icons::CLOSE, "Close panel", k).on_press(|s: &mut App| s.ov.inspector.set_open(false));
     let head = row().key("panel-head").w_full().h(TARGET + space::S8).pl(space::S8).items_center().child(row().grow(1.0).min_w(0.0).child(detail.head.w_full())).child(close());
     let pane = col().key("panel-sheet").role("region").label("Panel").fill(theme::raised());
     let body = col().w_full().grow(1.0).min_h(0.0).child(detail.body.w_full().h_full());
-    let pane = if shape.form == Form::Compact {
-        let h = shape.size.1 - top - SHEET_TOP;
-        let head = col().key("panel-grip").w_full().child(row().w_full().h(space::S12).center().child(el().size(36.0, 4.0).radius(2.0).fill(theme::line()))).child(head).on_drag(|s: &mut App, d: &mut Drag, _: &mut Tx| {
-            if d.phase == Phase::Up && !d.cancelled() && (d.dy > SWIPE_FAR || d.velocity()[1] > SWIPE_FAST) {
-                s.ov.inspector.set_open(false);
-            }
-        });
-        slide(pane.w_full().h(h + SHEET_RADIUS).pin(Some(0.0), None, Some(0.0), Some(-SHEET_RADIUS)).radius(SHEET_RADIUS).clip_soft(0.0).pl(left).pr(right).pb(bottom.max(shape.keyboard) + SHEET_RADIUS).child(head).child(body), 0.0, h, still)
+    let shade = shade("panel-shade", still, |s| s.ov.inspector.set_open(false));
+    let (pulled, pane, (dx, dy)) = if shape.form == Form::Compact {
+        let h = sheet_height(shape);
+        let head = col().key("panel-grip").w_full().child(row().w_full().h(space::S12).center().child(el().size(36.0, 4.0).radius(2.0).fill(theme::line()))).child(head).on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| swipe::grip(s, d, h, still, tx));
+        let pane = pane.w_full().h(h + SHEET_RADIUS).pin(Some(0.0), None, Some(0.0), Some(-SHEET_RADIUS)).radius(SHEET_RADIUS).clip_soft(0.0).pl(left).pr(right).pb(bottom.max(shape.keyboard) + SHEET_RADIUS).child(head).child(body);
+        (swipe::slide(s, What::Sheet), pane, (0.0, h))
     } else {
-        let w = PANEL_MOST.min(shape.size.0 - TARGET) + right;
-        slide(pane.w(w).pin(None, Some(0.0), Some(0.0), Some(0.0)).pt(top).pr(right).pb(bottom.max(shape.keyboard)).child(head).child(body), w, 0.0, still)
+        let w = panel_width(shape);
+        let pane = pane.w(w).pin(None, Some(0.0), Some(0.0), Some(0.0)).pt(top).pr(right).pb(bottom.max(shape.keyboard)).child(head).child(body);
+        (swipe::slide(s, What::Panel), pane, (w, 0.0))
     };
-    vec![shade("panel-shade", still, |s| s.ov.inspector.set_open(false)), pane]
+    match pulled {
+        Some(p) => vec![p.shades(shade), p.moves(pane)],
+        None => vec![shade, slide(pane, dx, dy, still)],
+    }
 }
 
 pub fn frame(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, main_kit: &Kit) -> El {
@@ -192,18 +205,30 @@ fn frame_in(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, shape: S
         .child(bar)
         .children(crate::ui::connect::bar(s, main_kit).map(|b| row().key("page-link").w_full().px(space::S16).py(space::S4).child(b)))
         .child(col().key("page-body").w_full().grow(1.0).min_h(0.0).child(body));
+    let front = el().key(format!("page-{}", depth(s))).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).transition(Transition::none());
+    if swipe::peeking(s) {
+        return front.instant_entrances().child(main);
+    }
     let covered = sidebar.is_some() && s.ov.drawer.open || detail.is_some() && s.ov.inspector.is_open();
     let main = if covered { main.inert().a11y_hidden() } else { main };
-    let mut root = el().key("one-page").w_full().h_full().clip_soft(0.0).child(main);
+    let front = match swipe::slide(s, What::Page) {
+        Some(p) => p.moves(front),
+        None => front,
+    };
+    let mut root = el().key("one-page").w_full().h_full().clip_soft(0.0).children(swipe::under(s)).child(front.child(main));
     if let Some(sidebar) = sidebar {
-        root = root.children(drawer(s, sidebar, shape, still, &k)).on_edge_drag(SwipeEdge::Left, EDGE_SWIPE, |s: &mut App, d: &mut Drag, _: &mut Tx| {
-            if swiped(d) && !s.ov.drawer.open {
-                back(s);
-            }
+        root = root.children(drawer(s, sidebar, shape, still, &k)).on_edge_drag(SwipeEdge::Left, EDGE_SWIPE, move |s: &mut App, d: &mut Drag, tx: &mut Tx| {
+            let far = |what| match what {
+                What::Page => shape.size.0,
+                What::Sidebar => drawer_width(shape),
+                What::Panel => panel_width(shape),
+                What::Sheet => sheet_height(shape),
+            };
+            swipe::edge(s, d, shape.form, far, still, tx);
         });
     }
     if let Some(d) = detail.filter(|_| s.ov.inspector.is_open()) {
-        root = root.children(sheet(d, shape, still, main_kit));
+        root = root.children(sheet(s, d, shape, still, main_kit));
     }
     root
 }

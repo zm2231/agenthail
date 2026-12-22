@@ -863,3 +863,129 @@ fn an_unbroken_word_in_a_work_item_wraps_on_a_phone_and_is_left_whole_on_a_deskt
     assert!(desktop <= 50.0, "a desktop keeps the word on its own line: {desktop}");
     assert!(phone > 200.0, "a phone breaks it: {phone}");
 }
+
+struct Finger(f64);
+
+impl Finger {
+    fn touch(&mut self, rt: &mut Runtime<App>, phase: rune::TouchPhase, x: f32, y: f32, dt: f64) {
+        self.0 += dt;
+        rt.touch(7, phase, x, y, self.0);
+        rt.frame(DT);
+        rt.frame(DT);
+    }
+
+    fn pull(&mut self, rt: &mut Runtime<App>, from: f32, to: f32, y: f32) {
+        self.touch(rt, rune::TouchPhase::Started, from, y, 1.0);
+        for i in 1..=10 {
+            self.touch(rt, rune::TouchPhase::Moved, from + (to - from) * i as f32 / 10.0, y, 0.05);
+        }
+    }
+
+    fn lift(&mut self, rt: &mut Runtime<App>, x: f32, y: f32) {
+        self.touch(rt, rune::TouchPhase::Moved, x, y, 0.3);
+        self.touch(rt, rune::TouchPhase::Ended, x, y, 0.01);
+        std::thread::sleep(std::time::Duration::from_millis(350));
+        settle(rt);
+    }
+}
+
+#[test]
+fn a_swipe_from_the_edge_carries_the_page_with_the_finger_over_the_one_before() {
+    if !isolated("narrow::a_swipe_from_the_edge_carries_the_page_with_the_finger_over_the_one_before") {
+        return;
+    }
+    let dir = Dir::new("narrow-swipe");
+    let mut rt = opened(&dir, PHONE);
+    let mut finger = Finger(0.0);
+    go(&mut rt, Route::project("p1"));
+    go(&mut rt, Route::session("a"));
+    rt.update(|s, _| crate::ui::paste::set_composer(s, "a draft for a"));
+    settle(&mut rt);
+    let deep = crate::shell::narrow::depth(&rt.state);
+    let (front, under) = (format!("page-{deep}"), format!("page-{}", deep - 1));
+    assert!(!shown(&rt, &under));
+
+    finger.pull(&mut rt, 4.0, 204.0, 300.0);
+    assert!((rect(&rt, &front)[0] - 200.0).abs() < 1.0, "the page is under the finger: {:?}", rect(&rt, &front));
+    let behind = rect(&rt, &under)[0];
+    assert!(behind < 0.0 && behind > -PHONE.0, "the page before shows from behind: {behind}");
+    assert_eq!(rt.state.route(), Some(&Route::session("a")), "nothing moves on until the finger lifts");
+    finger.touch(&mut rt, rune::TouchPhase::Moved, 24.0, 300.0, 0.1);
+    assert!((rect(&rt, &front)[0] - 20.0).abs() < 1.0, "the page goes back with the finger");
+    finger.lift(&mut rt, 24.0, 300.0);
+    assert_eq!((rt.state.route(), rect(&rt, &front)[0], shown(&rt, &under)), (Some(&Route::session("a")), 0.0, false));
+    assert_eq!(rt.state.composer.text, "a draft for a");
+
+    finger.pull(&mut rt, 4.0, 204.0, 300.0);
+    finger.lift(&mut rt, 204.0, 300.0);
+    assert_eq!((rt.state.route(), rect(&rt, &under)[0], shown(&rt, &front)), (Some(&Route::project("p1")), 0.0, false));
+    go(&mut rt, Route::session("a"));
+    assert_eq!(rt.state.composer.text, "a draft for a");
+}
+
+#[test]
+fn a_swipe_on_the_first_page_pulls_the_sidebar_in_and_an_open_sheet_follows_its_grip() {
+    if !isolated("narrow::a_swipe_on_the_first_page_pulls_the_sidebar_in_and_an_open_sheet_follows_its_grip") {
+        return;
+    }
+    let dir = Dir::new("narrow-swipe-sides");
+    for size in [PHONE, UPRIGHT] {
+        let mut rt = opened(&dir, size);
+        let mut finger = Finger(0.0);
+        finger.pull(&mut rt, 4.0, 154.0, 300.0);
+        let [x, _, w, _] = rect(&rt, "sidebar-screen");
+        assert!((x + w - 150.0).abs() < 1.0, "the sidebar's edge is under the finger: {x} {w}");
+        assert!(!rt.state.ov.drawer.open);
+        finger.lift(&mut rt, 154.0, 300.0);
+        assert!(rt.state.ov.drawer.open);
+        assert_eq!(rect(&rt, "sidebar-screen")[0], 0.0);
+
+        go(&mut rt, Route::session("a"));
+        press(&mut rt, "show-panel");
+        let [x, y, _, _] = rect(&rt, "panel-sheet");
+        if size == PHONE {
+            finger.pull(&mut rt, 4.0, 204.0, 300.0);
+            finger.lift(&mut rt, 204.0, 300.0);
+            assert!(shown(&rt, "panel-sheet"), "a sheet that came up from below stays through a sideways swipe");
+            finger.touch(&mut rt, rune::TouchPhase::Started, 200.0, y + 6.0, 1.0);
+            for i in 1..=10 {
+                finger.touch(&mut rt, rune::TouchPhase::Moved, 200.0, y + 6.0 + 20.0 * i as f32, 0.05);
+            }
+            assert!((rect(&rt, "panel-sheet")[1] - y - 200.0).abs() < 1.0, "the sheet is under the finger");
+            finger.lift(&mut rt, 200.0, y + 206.0);
+        } else {
+            finger.pull(&mut rt, 4.0, 154.0, 300.0);
+            assert!((rect(&rt, "panel-sheet")[0] - x - 150.0).abs() < 1.0, "the panel is under the finger");
+            finger.lift(&mut rt, 154.0, 300.0);
+        }
+        assert!(!shown(&rt, "panel-sheet"));
+        assert_eq!(rt.state.route(), Some(&Route::session("a")));
+    }
+}
+
+#[test]
+fn a_working_chats_buttons_leave_a_narrow_phones_draft_its_whole_line() {
+    if !isolated("narrow::a_working_chats_buttons_leave_a_narrow_phones_draft_its_whole_line") {
+        return;
+    }
+    let dir = Dir::new("narrow-steer");
+    form::follow_width();
+    let lead = serde_json::json!({"status": "busy", "display": {"kind": "working", "label": "Working"}, "capabilities": {"send": true, "steer": true, "interrupt": true}});
+    for size in [PHONE, UPRIGHT] {
+        let mut rt = super::lead_chat::lead_chat(&dir, lead.clone(), false, size);
+        for route in [Route::session("lead"), Route::project("p1")] {
+            go(&mut rt, route.clone());
+            rt.update(|s, _| crate::ui::paste::set_composer(s, "a draft while it works"));
+            settle(&mut rt);
+            let (boxed, field, steer) = (rect(&rt, "composer-box"), rect(&rt, "composer-field"), rect(&rt, "steer-now"));
+            assert_eq!(field[1] + field[3] <= steer[1], size == PHONE, "{route:?} at {size:?}: {field:?} {steer:?}");
+            if size == PHONE {
+                assert!(field[2] >= boxed[2] - 32.0, "{route:?}: {field:?} in {boxed:?}");
+            }
+            for key in ["send", "stop", "steer-now"] {
+                let r = rect(&rt, key);
+                assert!(r[0] >= boxed[0] && r[0] + r[2] <= boxed[0] + boxed[2] && r[1] + r[3] <= boxed[1] + boxed[3], "{key}: {r:?} in {boxed:?}");
+            }
+        }
+    }
+}

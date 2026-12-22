@@ -220,7 +220,7 @@ pub fn page(s: &App, cx: &mut Cx<App>, key: &str, main_kit: &Kit) -> El {
         .scroll(ScrollSpec { stick_bottom: false })
         .on_layout(|s: &mut App, r: [f32; 4]| ui::keep_width(s, WIDTH, r[2]))
         .child(body);
-    let mut main = col().w_full().h_full().child(scroll).on_layout(|s: &mut App, r: [f32; 4]| {
+    let mut main = crate::shell::swipe::measured(s, col().w_full().h_full().child(scroll), |s, r| {
         s.cover.set_top(r[1]);
         s.cover.set_bottom(r[1] + r[3]);
     });

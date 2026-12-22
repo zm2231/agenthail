@@ -506,11 +506,11 @@ pub fn session<'a>(s: &'a App, id: &str) -> Option<&'a Session> {
 
 impl App {
     pub fn route(&self) -> Option<&agenthail_ui::nav::Route> {
-        self.nav.route()
+        shell::swipe::nav(self).route()
     }
 
     pub fn selected(&self) -> Option<&str> {
-        over::nav::session_of(&self.nav)
+        over::nav::session_of(shell::swipe::nav(self))
     }
 }
 
@@ -1870,7 +1870,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     changed |= views::pump(s);
     changed |= ui::panel_views::pump(s);
     ui::panel::reveal(s, tx);
-    changed |= ui::send_bar::expire_notes(s);
+    changed |= ui::send_bar::expire_notes(s) | shell::swipe::settle(s);
     let retries: Vec<_> = ui::window::shown(s).into_iter().filter(|(_, id)| ui::subagents::retry_due(s, id)).collect();
     for (w, id) in retries {
         ui::window::within(s, w, |s| ui::subagents::retry(s, &id));

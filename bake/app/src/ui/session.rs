@@ -106,7 +106,7 @@ fn lead_strip(s: &App, x: &Session, k: &Kit) -> Option<El> {
 }
 
 pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
-    let input = super::paste::field(text_input(&s.composer, k.text(BODY))
+    let input = super::paste::field(text_input(crate::shell::swipe::draft(s), k.text(BODY))
         .key("composer")
         .label(format!("Message {}", x.title()))
         .w_full()
@@ -124,19 +124,10 @@ pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
     };
     let input = super::composer_fit::finger_sized(input, k.text(BODY).line_px());
     let (edge, around) = if form::touch() { (space::S4, 0.0) } else { (space::S8, space::S2) };
-    let bar = row()
-        .key("composer-row")
-        .w_full()
-        .gap(space::S8)
-        .items_end()
-        .px(edge)
-        .py(edge)
-        .children(super::attach::button(s, &x.id, k))
-        .child(super::composer_fit::field(input).py(around))
-        .children(super::send_bar::stop(s, &x.id, k))
-        .children(super::send_bar::steer(s, x, k))
-        .child(send_button);
-    let bar = super::composer_fit::row(bar, k.text_size(22.0) + 2.0 * space::S2, space::S8, k);
+    let tools = super::composer_fit::Tools { attach: super::attach::button(s, &x.id, k), stop: super::send_bar::stop(s, &x.id, k), steer: super::send_bar::steer(s, x, k), send: send_button };
+    let bar = row().key("composer-row").w_full().gap(space::S8).items_end().px(if tools.stacked() { space::S12 } else { edge }).py(edge);
+    let (bar, tools) = tools.beside(bar, super::composer_fit::field(input).py(around));
+    let bar = super::composer_fit::fit(bar, k.text_size(22.0) + 2.0 * space::S2, space::S8, k);
     let box_el = col()
         .key("composer-box")
         .w_full()
@@ -159,6 +150,7 @@ pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
         .children(super::complete::menu(s, x, k))
         .children(super::paste::editor(s, k))
         .child(bar)
+        .children(tools.map(|t| t.px(space::S4).pb(space::S4)))
         .children(stuck)
         .children(line)
         .on_layout(|_: &mut App, r: [f32; 4]| crate::trace::composer(r));
@@ -170,7 +162,8 @@ pub(crate) fn foot_most(k: &Kit) -> Option<f32> {
 }
 
 fn dock(s: &App, x: &Session, box_el: El, k: &Kit) -> El {
-    let covered = col().key("composer-dock").w_full().max_w(look::COLUMN).items_center().children(crate::over::lead::crew_line(s, &x.id, k)).child(box_el).on_layout(|s: &mut App, r: [f32; 4]| s.cover.set_composer(r));
+    let covered = col().key("composer-dock").w_full().max_w(look::COLUMN).items_center().children(crate::over::lead::crew_line(s, &x.id, k)).child(box_el);
+    let covered = crate::shell::swipe::measured(s, covered, |s, r| s.cover.set_composer(r));
     crate::shell::narrow::foot_of(col()).items_center().px(agenthail_ui::form::gutter(space::S24)).pb(COMPOSER_BELOW + agenthail_ui::form::foot()).mt(-s.cover.composer.map_or(COMPOSER_OVER, |r| r[3])).child(covered)
 }
 
@@ -392,7 +385,7 @@ pub(crate) fn session_screen(s: &App, k: &Kit) -> El {
         Some(why) => read_only(s, x, why, k),
         None => composer(s, x, k),
     };
-    let screen = conversation(s, &id, center, k).child(bottom).on_layout(|s: &mut App, r: [f32; 4]| s.cover.set_bottom(r[1] + r[3]));
+    let screen = crate::shell::swipe::measured(s, conversation(s, &id, center, k).child(bottom), |s, r| s.cover.set_bottom(r[1] + r[3]));
     if x.read_only || !x.capabilities.send { screen } else { super::attach::drop_target(screen) }
 }
 
@@ -444,7 +437,7 @@ pub(crate) fn read_only(s: &App, x: &Session, why: String, k: &Kit) -> El {
 }
 
 pub(crate) fn conversation(s: &App, id: &str, center: El, k: &Kit) -> El {
-    let center = center.child(el().w_full().h(0.0).on_layout(|s: &mut App, r: [f32; 4]| s.cover.set_top(r[1] + r[3])));
+    let center = center.child(crate::shell::swipe::measured(s, el().w_full().h(0.0), |s, r| s.cover.set_top(r[1] + r[3])));
     let empty = s.panes.get(id).is_none_or(|p| p.blocks.is_empty());
     let body = if empty {
         let status = s.panes.get(id).map(|p| p.status.clone()).unwrap_or_default();

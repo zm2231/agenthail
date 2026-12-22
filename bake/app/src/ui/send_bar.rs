@@ -57,7 +57,7 @@ pub(crate) fn steer(s: &App, x: &Session, k: &Kit) -> Option<El> {
 }
 
 pub(crate) fn send(s: &App, id: &str, k: &Kit) -> El {
-    let ready = !s.composer.text.trim().is_empty() || super::attach::has(s, id);
+    let ready = !crate::shell::swipe::draft(s).text.trim().is_empty() || super::attach::has(s, id);
     let to = id.to_string();
     send_disc(ready, k).on_press(move |s: &mut App, tx: &mut Tx| super::complete::submit(s, &to, tx))
 }

@@ -1,5 +1,6 @@
 use agenthail_ui::form;
-use rune::{El, ScrollSpec, col};
+use agenthail_ui::theme::space;
+use rune::{El, ScrollSpec, col, row};
 use rune_kit::Kit;
 
 use crate::App;
@@ -17,12 +18,35 @@ pub(crate) fn finger_sized(input: El, line_px: f32) -> El {
     input.min_h(form::TARGET).py((form::TARGET - line_px) / 2.0)
 }
 
-pub(crate) fn row(bar: El, line: f32, pad_y: f32, k: &Kit) -> El {
+pub(crate) struct Tools {
+    pub attach: Option<El>,
+    pub stop: Option<El>,
+    pub steer: Option<El>,
+    pub send: El,
+}
+
+impl Tools {
+    pub(crate) fn stacked(&self) -> bool {
+        form::compact() && self.steer.is_some()
+    }
+
+    pub(crate) fn beside(self, bar: El, field: El) -> (El, Option<El>) {
+        let stacked = self.stacked();
+        let Tools { attach, stop, steer, send } = self;
+        if !stacked {
+            return (bar.children(attach).child(field).children(stop).children(steer).child(send), None);
+        }
+        let below = row().key("composer-tools").w_full().shrink_by(0.0).gap(space::S4).items_center().children(attach).child(agenthail_ui::parts::spacer()).children(stop).children(steer).child(send);
+        (bar.child(field), Some(below))
+    }
+}
+
+pub(crate) fn fit(bar: El, line: f32, pad_y: f32, k: &Kit) -> El {
     bar.shrink().min_h(line.max(k.text_size(24.0)) + 2.0 * pad_y)
 }
 
 pub(crate) fn docks(s: &App, key: &'static str, content: El) -> El {
-    let content = content.on_layout(|s: &mut App, r: [f32; 4]| s.cover.set_docks(r[3]));
+    let content = crate::shell::swipe::measured(s, content, |s, r| s.cover.set_docks(r[3]));
     col().key(key).w_full().shrink_by(1000.0).min_h(s.cover.docks.unwrap_or(0.0).min(DOCKS_KEEP)).scroll(ScrollSpec { stick_bottom: false }).child(content)
 }
 
