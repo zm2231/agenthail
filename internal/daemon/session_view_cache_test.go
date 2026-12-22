@@ -88,7 +88,7 @@ func TestASessionViewBuiltAcrossALeadChangeIsNotReused(t *testing.T) {
 	if _, shown := read(false); shown {
 		t.Fatal("an old idle session that leads nothing is current")
 	}
-	d.presentation.building = func() {
+	d.presentation.building = func(string) {
 		d.presentation.building = nil
 		spec := registry.CoordinatorSpec{ProjectID: here.ID, ProjectRoot: cwd, Cwd: cwd, Name: "lead-old", Surface: string(surface.KindCodex), SessionID: old.ID, ChangedAt: time.Now()}
 		if _, err := reg.SetCoordinator(spec, registry.CoordinatorChange{SessionID: old.ID}); err != nil {
