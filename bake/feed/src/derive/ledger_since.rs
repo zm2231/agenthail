@@ -47,9 +47,16 @@ pub fn read(client: &Client, key: &str, held: Option<&Since>, now: OffsetDateTim
         Some(Err(Restart)) => pages(client, key, None)?.and_then(Result::ok).ok_or(NO_LEDGER)?,
         None => return Err(NO_LEDGER.into()),
     };
-    let fresh = pages.rows.into_iter().map(|r| crate::reply::parse::<Work>(r).map(Arc::new).map_err(|e| e.to_string())).collect::<Result<Vec<_>, _>>()?;
+    let mut removed = pages.removed;
+    let mut fresh = Vec::with_capacity(pages.rows.len());
+    for raw in pages.rows {
+        match parsed(raw)? {
+            Ok(work) => fresh.push(Arc::new(work)),
+            Err(Unreadable(id)) => removed.extend(id),
+        }
+    }
     let rows = match held.filter(|_| pages.partial) {
-        Some(held) => merged(&held.rows, fresh, &pages.removed),
+        Some(held) => merged(&held.rows, fresh, &removed),
         None => fresh,
     };
     let cutoff = now - time::Duration::days(RECENT_DAYS);
@@ -57,6 +64,19 @@ pub fn read(client: &Client, key: &str, held: Option<&Since>, now: OffsetDateTim
 }
 
 struct Restart;
+
+struct Unreadable(Option<String>);
+
+/// A finished row that doesn't parse is left out; open work that doesn't parse fails the read rather than vanish.
+fn parsed(raw: Value) -> Result<Result<Work, Unreadable>, String> {
+    let finished = matches!(raw["state"].as_str(), Some("done" | "deleted"));
+    let id = raw["id"].as_str().map(String::from);
+    match crate::reply::parse::<Work>(raw) {
+        Ok(work) => Ok(Ok(work)),
+        Err(_) if finished => Ok(Err(Unreadable(id))),
+        Err(e) => Err(e.to_string()),
+    }
+}
 
 fn pages(client: &Client, key: &str, since: Option<&str>) -> Result<Option<Result<Pages, Restart>>, String> {
     let mut out = Pages { rows: Vec::new(), removed: Vec::new(), steps: Steps::default(), version: None, partial: false };

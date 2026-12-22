@@ -29,6 +29,12 @@ impl Model {
         self.items.insert(id.to_string(), (self.rev, row));
     }
 
+    fn put_unreadable(&mut self, id: &str, state: &str) {
+        self.rev += 1;
+        let row = json!({"id": id, "text": "unreadable", "state": state, "timeline": "not a list"});
+        self.items.insert(id.to_string(), (self.rev, row));
+    }
+
     fn remove(&mut self, id: &str) {
         self.rev += 1;
         self.items.remove(id);
@@ -234,6 +240,38 @@ fn a_read_cut_off_at_twenty_pages_keeps_no_version() {
     let client = daemon(model);
     let got = read(&client, "p", None, now()).unwrap();
     assert!(got.since.is_none(), "a read that stopped with pages left isn't complete");
+}
+
+#[test]
+fn a_finished_row_that_does_not_parse_is_left_out_and_open_work_that_does_not_parse_fails() {
+    let model = Arc::new(Mutex::new(seeded(30)));
+    model.lock().unwrap().put_unreadable("W0", "done");
+    let client = daemon(model.clone());
+    let got = read(&client, "p", None, now()).unwrap();
+    assert!(got.rows.iter().all(|w| w.id != "W0") && got.rows.iter().any(|w| w.id == "W2"), "an unreadable done row is left out of a full read");
+    assert!(got.since.is_some(), "and the read still keeps its version");
+
+    model.lock().unwrap().put("W1", "done", "2026-12-21T10:00:00Z", "readable");
+    let mut partial = Partial { client: client.clone(), since: None };
+    let (held, _) = partial.step().unwrap();
+    assert!(held.iter().any(|w| w.id == "W1"), "the readable copy is held");
+    model.lock().unwrap().put_unreadable("W1", "deleted");
+    let mark = model.lock().unwrap().paths.len();
+    assert_eq!(partial.step().unwrap(), full(&client), "an unreadable row over a held copy ends like a full read");
+    assert!(paths_since(&model, mark)[0].contains("since="));
+
+    model.lock().unwrap().put_unreadable("W2", "open");
+    let held = partial.since.clone();
+    assert!(partial.step().is_err(), "unreadable open work fails the partial read");
+    assert_eq!(partial.since.as_ref().map(Since::version), held.as_ref().map(Since::version), "and keeps the version it held");
+    assert!(read(&client, "p", None, now()).is_err(), "and fails a full read");
+
+    model.lock().unwrap().put("W2", "open", "2026-12-22T11:00:00Z", "readable again");
+    let mark = model.lock().unwrap().paths.len();
+    let got = partial.step().unwrap();
+    let asked = paths_since(&model, mark);
+    assert!(asked.len() == 1 && asked[0].contains("since="), "the next read sends the version held through the failure: {asked:?}");
+    assert_eq!(got, full(&client), "and its held rows merge to a full read");
 }
 
 #[test]
