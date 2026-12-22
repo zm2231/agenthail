@@ -88,3 +88,33 @@ fn the_box_holds_only_the_message_and_model_opens_in_the_panel_even_when_closed(
         assert!(rt.elements().iter().any(|e| e.path.contains("chip-model-menu") && e.text.as_deref() == Some("Sonnet")), "{size:?}: it lists the models");
     }
 }
+
+#[test]
+fn the_host_row_names_a_known_computer_and_is_left_out_otherwise() {
+    if !isolated("session_rows::the_host_row_names_a_known_computer_and_is_left_out_otherwise") {
+        return;
+    }
+    let dir = Dir::new("session-host");
+    let hosts = [
+        ("named", json!({"id": "h1f00d", "name": "forge-agents", "state": "local"}), Some("forge-agents")),
+        ("bare", json!({}), None),
+        ("idonly", json!({"id": "h1f00d", "name": "", "state": "connected"}), None),
+    ];
+    let sessions = hosts.iter().enumerate().map(|(i, (id, host, _))| session(id, i as u64, json!({"host": host}))).collect();
+    let mut rt = runtime(app(sessions, &dir), (1440.0, 900.0));
+    for (id, _, want) in hosts {
+        rt.update(move |s, _| {
+            crate::over::nav::go(s, agenthail_ui::nav::Route::session(id));
+            s.ov.inspector.set_open(true);
+        });
+        for _ in 0..30 {
+            rt.frame(DT);
+        }
+        let rail: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("/rail/")).filter_map(|e| e.text).collect();
+        assert_eq!(rail.iter().any(|t| t == "Host"), want.is_some(), "{id}: {rail:?}");
+        if let Some(name) = want {
+            assert!(rail.iter().any(|t| t == name), "{id}: the computer's name shows: {rail:?}");
+        }
+        assert!(!rail.iter().any(|t| t.contains("h1f00d")), "{id}: never a host id: {rail:?}");
+    }
+}

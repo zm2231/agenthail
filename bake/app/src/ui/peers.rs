@@ -53,8 +53,12 @@ fn elsewhere(s: &App, session: &str, host: &str) -> Option<String> {
     if here.is_some_and(|h| names(h) || (local(h) && local(found))) {
         return None;
     }
-    let name = if found.display_name.is_empty() { &found.name } else { &found.display_name };
-    (!name.is_empty() && name != &found.id).then(|| name.clone())
+    computer_name(found)
+}
+
+pub fn computer_name(host: &Named) -> Option<String> {
+    let name = if host.display_name.is_empty() { &host.name } else { &host.display_name };
+    (!name.trim().is_empty() && name != &host.id).then(|| name.clone())
 }
 
 pub fn badge(who: &Who, size: f32) -> El {
