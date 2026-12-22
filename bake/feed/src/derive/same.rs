@@ -9,7 +9,7 @@ impl World {
             && self.work.len() == other.work.len()
             && self.work.iter().all(|(k, w)| other.work.get(k).is_some_and(|o| Arc::ptr_eq(w, o)))
             && self.transcripts.len() == other.transcripts.len()
-            && self.transcripts.iter().all(|(k, t)| other.transcripts.get(k).is_some_and(|o| Arc::ptr_eq(t, o)))
+            && self.transcripts.iter().all(|(k, t)| other.transcripts.get(k).is_some_and(|o| Arc::ptr_eq(t, o) || **t == **o))
             && self.steps == other.steps
             && self.prompted_before == other.prompted_before
             && self.started_by == other.started_by

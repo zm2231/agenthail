@@ -140,6 +140,17 @@ fn reads_in_flight_stay_bounded_when_the_recent_sessions_change() {
 }
 
 #[test]
+fn a_world_rebuilt_from_unchanged_panes_shows_the_same_and_a_new_line_does_not() {
+    let mut ov = overview_with(vec![session("a", "2026-11-24T11:58:00Z"), session("b", "2026-11-24T11:59:00Z")]);
+    let a = [said("1", "2026-11-24T10:00:00Z", "start")];
+    let b = [said("1", "2026-11-24T11:00:00Z", "other")];
+    let first = ov.world(&[("a", &a, Some(1)), ("b", &b, Some(1))]);
+    assert!(first.same_shown(&ov.world(&[("a", &a, Some(1)), ("b", &b, Some(1))])), "the same panes again");
+    let grown = [said("1", "2026-11-24T10:00:00Z", "start"), said("2", "2026-11-24T11:59:30Z", "more")];
+    assert!(!first.same_shown(&ov.world(&[("a", &grown, Some(2)), ("b", &b, Some(1))])), "a chat that said more");
+}
+
+#[test]
 fn hands_on_comes_from_fetched_tails_and_loaded_panes() {
     let mut ov = overview_with(vec![session("fetched", "2026-11-24T11:58:00Z"), session("paned", "2026-11-24T11:59:00Z")]);
     assert!(ov.world(&[]).hands_on(&[]).is_empty());
