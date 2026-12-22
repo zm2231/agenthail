@@ -3,7 +3,9 @@ package registry
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -40,6 +42,13 @@ func stampSchema(t *testing.T, path string, schema int) {
 	}
 }
 
+func compressBackupsOf(t *testing.T, path string) {
+	t.Helper()
+	if _, err := (&Registry{path: path}).CompressMigrationBackups(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func registryNewerThanBuildWithBackup(t *testing.T, compress bool) (path string, newer int) {
 	t.Helper()
 	path = filepath.Join(t.TempDir(), "registry.db")
@@ -60,14 +69,12 @@ func registryNewerThanBuildWithBackup(t *testing.T, compress bool) (path string,
 	}
 	plain.Close()
 	if compress {
-		if err := compressMigrationBackups(path); err != nil {
-			t.Fatal(err)
-		}
+		compressBackupsOf(t, path)
 	}
 	return path, newer
 }
 
-func TestAMigrationCompressesItsCopyAndAnyOlderOne(t *testing.T) {
+func TestAMigrationLeavesItsCopyPlainAndTheRegistryCompressesItAndAnyOlderOneLater(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "registry.db")
 	registryAtSchema(t, path, schemaVersion-1)
 	older := schemaVersion - 1
@@ -76,10 +83,20 @@ func TestAMigrationCompressesItsCopyAndAnyOlderOne(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	timing, _ := r.Migration()
-	r.Close()
-	if timing.CompressErr != nil || timing.Compress <= 0 {
-		t.Fatalf("timing=%+v", timing)
+	defer r.Close()
+	if got := schemaOf(migrationBackupPath(path, schemaBackupKey(schemaVersion))); got != schemaVersion-1 {
+		t.Fatalf("the open left a plain copy of schema %d, want %d", got, schemaVersion-1)
+	}
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	if compressed, err := r.CompressMigrationBackups(stopped); compressed != 0 || !errors.Is(err, context.Canceled) {
+		t.Fatalf("a compression stopped at once: compressed=%d err=%v", compressed, err)
+	}
+	if got := backupSchema(existingMigrationBackup(path, schemaBackupKey(schemaVersion))); got != schemaVersion-1 {
+		t.Fatalf("after a stopped compression the copy reads as schema %d, want %d", got, schemaVersion-1)
+	}
+	if compressed, err := r.CompressMigrationBackups(t.Context()); compressed != 2 || err != nil {
+		t.Fatalf("compressed=%d err=%v", compressed, err)
 	}
 	for _, target := range []int{schemaVersion, older} {
 		if _, err := os.Stat(migrationBackupPath(path, schemaBackupKey(target))); !os.IsNotExist(err) {
@@ -109,9 +126,9 @@ func TestACopyThatCannotBeCompressedStaysAndTheMigrationStands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	timing, _ := r.Migration()
+	_, err = r.CompressMigrationBackups(t.Context())
 	r.Close()
-	if timing.CompressErr == nil {
+	if err == nil {
 		t.Fatal("the failure was not reported")
 	}
 	if got := schemaOf(path); got != schemaVersion {
@@ -138,9 +155,7 @@ func TestACrashAtAnyStepOfCompressionLeavesAUsableCopy(t *testing.T) {
 		if got := backupSchema(existingMigrationBackup(path, schemaBackupKey(7))); got != schemaVersion {
 			t.Fatalf("before recovery the copy reads as schema %d", got)
 		}
-		if err := compressMigrationBackups(path); err != nil {
-			t.Fatal(err)
-		}
+		compressBackupsOf(t, path)
 		if _, err := os.Stat(migrationBackupPath(path, schemaBackupKey(7))); !os.IsNotExist(err) {
 			t.Fatalf("plain copy stayed: %v", err)
 		}
@@ -161,7 +176,7 @@ func TestACrashAtAnyStepOfCompressionLeavesAUsableCopy(t *testing.T) {
 	})
 	t.Run("after the rename", func(t *testing.T) {
 		path, want := prepare(t)
-		if err := writeCompressedCopy(migrationBackupPath(path, schemaBackupKey(7)), compressedBackupPath(path, schemaBackupKey(7))); err != nil {
+		if err := writeCompressedCopy(t.Context(), migrationBackupPath(path, schemaBackupKey(7)), compressedBackupPath(path, schemaBackupKey(7))); err != nil {
 			t.Fatal(err)
 		}
 		assertRecovers(t, path, want)
@@ -185,6 +200,7 @@ func TestASecondUpgradeToTheSameSchemaReplacesTheCompressedCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.Close()
+	compressBackupsOf(t, path)
 	fresh, err := os.ReadFile(target)
 	if err != nil {
 		t.Fatal(err)
@@ -345,7 +361,7 @@ func TestARefusedRestoreLeavesTheRegistryAlone(t *testing.T) {
 			if err := os.Remove(compressedBackupPath(path, schemaBackupKey(target))); err != nil {
 				t.Fatal(err)
 			}
-			if err := writeCompressedCopy(plain, compressedBackupPath(path, schemaBackupKey(target))); err != nil {
+			if err := writeCompressedCopy(t.Context(), plain, compressedBackupPath(path, schemaBackupKey(target))); err != nil {
 				t.Fatal(err)
 			}
 		},

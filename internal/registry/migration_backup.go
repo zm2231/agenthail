@@ -64,9 +64,6 @@ type MigrationTiming struct {
 	From, To string
 	Backup   time.Duration
 	Migrate  time.Duration
-	Compress time.Duration
-	// CompressErr leaves the uncompressed copy in place, which still restores.
-	CompressErr error
 }
 
 // Every other open waits on the caller's write lock, so this copies pages rather than rebuilding with VACUUM.

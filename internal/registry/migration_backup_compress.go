@@ -1,6 +1,7 @@
 package registry
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -33,39 +34,59 @@ func existingMigrationBackup(path, key string) string {
 	return ""
 }
 
-func compressMigrationBackups(path string) error {
+// CompressMigrationBackups replaces each plain pre-migration copy beside the
+// registry with a compressed one and reports how many it replaced. A copy it
+// fails on, or that ctx ends during, stays as it was and still restores.
+func (r *Registry) CompressMigrationBackups(ctx context.Context) (int, error) {
 	var failures []error
-	for _, key := range migrationBackups(path) {
-		failures = append(failures, compressBackup(migrationBackupPath(path, key)))
+	compressed := 0
+	for _, key := range migrationBackups(r.diskPath()) {
+		done, err := compressBackup(ctx, migrationBackupPath(r.diskPath(), key))
+		if done {
+			compressed++
+		}
+		failures = append(failures, err)
 	}
-	return errors.Join(failures...)
+	return compressed, errors.Join(failures...)
 }
 
 // A copy for one schema in both forms means a crash after the rename, so the compressed one is whole.
-func compressBackup(plain string) error {
+func compressBackup(ctx context.Context, plain string) (bool, error) {
 	compressed := plain + compressedBackupSuffix
 	temporary := compressed + ".tmp"
 	_ = os.Remove(temporary)
 	if _, err := os.Stat(plain); os.IsNotExist(err) {
-		return nil
+		return false, nil
 	}
 	if _, err := os.Stat(compressed); err == nil {
-		return os.Remove(plain)
+		return false, os.Remove(plain)
 	}
 	defer os.Remove(temporary)
-	if err := writeCompressedCopy(plain, temporary); err != nil {
-		return fmt.Errorf("compress %s: %w", plain, err)
+	if err := writeCompressedCopy(ctx, plain, temporary); err != nil {
+		return false, fmt.Errorf("compress %s: %w", plain, err)
 	}
 	if err := os.Rename(temporary, compressed); err != nil {
-		return fmt.Errorf("compress %s: %w", plain, err)
+		return false, fmt.Errorf("compress %s: %w", plain, err)
 	}
 	if err := syncDirectory(filepath.Dir(compressed)); err != nil {
-		return fmt.Errorf("compress %s: %w", plain, err)
+		return false, fmt.Errorf("compress %s: %w", plain, err)
 	}
-	return os.Remove(plain)
+	return true, os.Remove(plain)
 }
 
-func writeCompressedCopy(from, to string) error {
+type readerUntil struct {
+	ctx context.Context
+	io.Reader
+}
+
+func (r readerUntil) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.Reader.Read(p)
+}
+
+func writeCompressedCopy(ctx context.Context, from, to string) error {
 	source, err := os.Open(from)
 	if err != nil {
 		return err
@@ -80,7 +101,7 @@ func writeCompressedCopy(from, to string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(encoder, source); err != nil {
+	if _, err := io.Copy(encoder, readerUntil{ctx, source}); err != nil {
 		return errors.Join(err, encoder.Close())
 	}
 	if err := encoder.Close(); err != nil {

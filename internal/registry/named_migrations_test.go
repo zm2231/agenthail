@@ -110,7 +110,7 @@ func TestTheFirstNamedMigrationsOnASchemaNumberedRegistryKeepTheCopyOlderBuildsR
 	if level := levelOf(path); runs != 1 || level.Schema != schemaVersion || !slices.Equal(level.Applied, []string{"2026-12-01-first"}) {
 		t.Fatalf("runs=%d level=%+v", runs, level)
 	}
-	if _, err := os.Stat(filepath.Join(filepath.Dir(path), "registry-before-v"+strconv.Itoa(schemaVersion)+".db.zst")); err != nil {
+	if _, err := os.Stat(filepath.Join(filepath.Dir(path), "registry-before-v"+strconv.Itoa(schemaVersion)+".db")); err != nil {
 		t.Fatalf("the copy is not where a schema-numbered build's restore looks: %v", err)
 	}
 }

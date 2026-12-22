@@ -63,9 +63,6 @@ func (r *Registry) migrate(allowUpgrade bool) error {
 	}
 	timing.Migrate = time.Since(began)
 	if existing {
-		began = time.Now()
-		timing.CompressErr = compressMigrationBackups(r.diskPath())
-		timing.Compress = time.Since(began)
 		r.migration = &timing
 	}
 	return nil

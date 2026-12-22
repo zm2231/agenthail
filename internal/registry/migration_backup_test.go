@@ -64,7 +64,7 @@ func migrationKeepsACopy(t *testing.T, journal string) {
 	}
 	r.Close()
 
-	kept := compressedBackupPath(path, schemaBackupKey(schemaVersion))
+	kept := migrationBackupPath(path, schemaBackupKey(schemaVersion))
 	info, err := os.Stat(kept)
 	if err != nil || info.Mode().Perm() != 0600 {
 		t.Fatalf("backup %s: err=%v mode=%v", kept, err, info.Mode().Perm())
@@ -175,9 +175,14 @@ func TestABackupWorksInADirectoryWithAnOddName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.Close()
-	if got := backupSchema(compressedBackupPath(path, schemaBackupKey(schemaVersion))); got != schemaVersion-1 {
-		t.Fatalf("backup schema=%d, want %d", got, schemaVersion-1)
+	defer r.Close()
+	for _, compressed := range []bool{false, true} {
+		if compressed {
+			compressBackupsOf(t, path)
+		}
+		if got := backupSchema(existingMigrationBackup(path, schemaBackupKey(schemaVersion))); got != schemaVersion-1 {
+			t.Fatalf("compressed=%v: backup schema=%d, want %d", compressed, got, schemaVersion-1)
+		}
 	}
 }
 
