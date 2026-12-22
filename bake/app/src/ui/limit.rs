@@ -242,7 +242,7 @@ pub(crate) fn card(s: &App, x: &Session, stop: &Stop, k: &Kit) -> El {
         .border_gradient(1.0, you().alpha(0.5), you().alpha(0.12))
         .child(col().size(34.0, 34.0).radius(10.0).items_center().justify_center().fill(you().alpha(0.18)).child(icon(&icons::GAUGE, k.text_size(17.0)).color(you())))
         .child(body);
-    col().w_full().items_center().px(32.0).pb(12.0).child(card_el)
+    col().w_full().items_center().px(agenthail_ui::form::gutter(32.0)).pb(12.0).child(card_el)
 }
 
 fn target_row(id: &str, since: &str, t: &Target, busy: bool, k: &Kit) -> El {

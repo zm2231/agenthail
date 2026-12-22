@@ -226,7 +226,7 @@ pub fn card(s: &App, d: &Decision, questions_max: Option<f32>, k: &Kit, main_kit
 }
 
 pub fn placed(card: El) -> El {
-    col().w_full().items_center().px(32.0).pb(12.0).child(card)
+    col().w_full().items_center().px(agenthail_ui::form::gutter(32.0)).pb(12.0).child(card)
 }
 
 pub fn answered_line(said: &str, ago: &str, k: &Kit) -> El {

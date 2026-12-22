@@ -1258,3 +1258,33 @@ fn the_files_a_chat_changed_follow_an_edit_that_grows() {
     rt.state.panes.get_mut("a").unwrap().transcript = edit("one\ntwo\nthree\n").transcript;
     assert_eq!(counted(&rt), [(2, 0, 1)], "the same edit with more in it is counted again");
 }
+
+#[test]
+fn an_ended_chat_on_a_phone_keeps_every_word_inside_the_page() {
+    if !isolated("narrow::an_ended_chat_on_a_phone_keeps_every_word_inside_the_page") {
+        return;
+    }
+    use crate::ui::gone::{Look, tests::missing};
+    form::follow_width();
+    let dir = Dir::new("narrow-ended");
+    for (size, gutter) in [((402.0, 874.0), 16.0), ((669.0, 951.0), 32.0), ((951.0, 669.0), 32.0)] {
+        let mut rt = opened(&dir, size);
+        let row: Session = serde_json::from_value(serde_json::json!({"id": "gone", "surface": "claude", "name": "Check the release notes", "status": "idle", "archived": true})).unwrap();
+        let exchange = feed::gone::Exchange { from: "You".into(), user: "Check the release notes and say which of them still need a picture before Friday".into(), assistant: "Done: check the release notes.".into() };
+        let gone = feed::gone::Gone { row, why: feed::gone::Why::Archived, fix: Some(feed::gone::Fix::Unarchive), exchanges: vec![exchange], read_error: Some("the file ends in the middle of a message".into()), history: feed::gone::History { returned: 1, cut_text: true }, incomplete: false };
+        rt.update(move |s, _| {
+            nav::go(s, Route::session("gone"));
+            let mut m = missing(Look::Found(Box::new(gone)), 0.0);
+            m.id = "gone".into();
+            s.missing.insert("gone".into(), m);
+        });
+        settle(&mut rt);
+        let page = rt.presented("page").or_else(|| rt.presented("main-pane")).expect("the page is on screen").0;
+        let note = rt.presented("gone-note").expect("the note is on screen").0;
+        assert_eq!((note[0] - page[0]).round(), gutter, "{size:?}: {note:?} in {page:?}");
+        let fix = rt.presented("gone-fix").expect("the chat can be brought back").0;
+        assert!(fix[3] >= 43.5 && fix[0] + fix[2] <= note[0] + note[2], "{size:?}: {fix:?}");
+        let past: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && e.rect[2] > 0.0 && e.text.is_some() && e.rect[0] >= page[0] && e.rect[0] < page[0] + page[2] - 12.0).filter(|e| e.rect[0] + e.rect[2] > page[0] + page[2] - 12.0).map(|e| (e.text, e.rect)).collect();
+        assert!(past.is_empty(), "{size:?}: {past:?}");
+    }
+}

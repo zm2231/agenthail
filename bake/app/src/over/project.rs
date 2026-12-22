@@ -67,7 +67,7 @@ pub(crate) fn pending_composer(s: &App, key: &str, lead: &str, pad: f32, k: &Kit
 pub(crate) fn composer(s: &App, placeholder: &str, lead: &str, quiet: bool, k: &Kit, main_kit: &Kit) -> El {
     let lead = feed::composer::current(&s.rekeyed, lead);
     if let Some(why) = crate::session(s, lead).and_then(feed::notice::read_only) {
-        return col().w_full().max_w(agenthail_ui::page::metrics().column_max).px(28.0).pb(16.0).child(col().w_full().radius(14.0).fill(k.c.surface_raised).border(1.0, ui::edge()).child(crate::ui::session::closed_note(why, k))).on_layout(|s: &mut App, r: [f32; 4]| s.cover.set_composer(r));
+        return col().w_full().max_w(agenthail_ui::page::metrics().column_max).px(agenthail_ui::form::gutter(28.0)).pb(16.0).child(col().w_full().radius(14.0).fill(k.c.surface_raised).border(1.0, ui::edge()).child(crate::ui::session::closed_note(why, k))).on_layout(|s: &mut App, r: [f32; 4]| s.cover.set_composer(r));
     }
     let to = lead.to_string();
     let input = crate::ui::paste::field(text_input(crate::shell::swipe::draft(s), k.text(BODY.lh(21.0)))
