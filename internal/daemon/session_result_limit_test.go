@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/zm2231/agenthail/internal/apitime"
 	"github.com/zm2231/agenthail/internal/hosts"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
@@ -261,6 +262,7 @@ func TestAResultLimitShortensOnlyToolResultsAndTheirRefsReadBackWhole(t *testing
 	}
 	f.source.append(surface.StreamEvent{ID: "call-1", ProviderKey: "timeline:call-1", Version: 1, Operation: "upsert", Kind: "toolCall", Title: "Bash", CallID: "call", Text: call})
 	f.source.append(surface.StreamEvent{ID: "reply-1", ProviderKey: "timeline:reply-1", Version: 1, Operation: "upsert", Kind: "message", Role: "assistant", Text: reply})
+	f.source.append(surface.StreamEvent{ID: "reply-2", ProviderKey: "timeline:reply-2", Version: 1, Operation: "upsert", Kind: "message", Role: "assistant", Text: strings.Repeat(reply, 8)})
 	for id, text := range results {
 		f.result(id, text)
 	}
@@ -269,7 +271,7 @@ func TestAResultLimitShortensOnlyToolResultsAndTheirRefsReadBackWhole(t *testing
 	results["view"] = view
 
 	whole, page := f.page(t, ""), f.page(t, "&resultLimit=1024")
-	if page["call-1"].Text != call || page["reply-1"].Text != reply {
+	if page["call-1"].Text != call || page["reply-1"].Text != reply || page["reply-2"].BodyRef == "" || !reflect.DeepEqual(page["reply-2"], whole["reply-2"]) {
 		t.Fatal("a result limit changed a tool call or a message")
 	}
 	if page["view"].View == nil || page["view"].View.Name != "chart" {
@@ -320,7 +322,7 @@ func TestWithoutAResultLimitAResultIsSentAsStored(t *testing.T) {
 	}
 	for _, query := range []string{"", "&resultLimit=", "&resultLimit=1000000"} {
 		row := f.stream(t, query)("stored")
-		if string(row.Data) != string(entry.Payload) || row.Item.Text != text {
+		if string(row.Data) != string(apitime.Normalize(entry.Payload)) || row.Item.Text != text {
 			t.Fatalf("%q: the stream did not send the journal row as stored", query)
 		}
 	}
