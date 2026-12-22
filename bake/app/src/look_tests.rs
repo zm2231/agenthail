@@ -556,3 +556,39 @@ fn a_new_blur_or_decision_fill_alone_gives_menus_a_new_kit() {
     let filled = Paint { you_fill: rune::oklch(0.6, 0.15, 30.0), ..glass };
     assert_ne!(key(&glass), key(&filled), "a new decision button fill builds a new kit");
 }
+
+#[test]
+fn another_computers_appearance_replaces_the_last_ones() {
+    let (tx, rx) = agenthail_ui::wake::channel();
+    let old = ticket();
+    STATE.with_borrow_mut(|s| {
+        s.rx = Some(rx);
+        s.tx = Some(tx.clone());
+        s.view = Some(View::default());
+    });
+    let shown = || fl::Decoded { original: (1, 1), shown: (1, 1, vec![255; 4]), brightest: (1, 1, vec![255; 4]), darkest: (1, 1, vec![255; 4]), see_through: false };
+    STATE.with_borrow_mut(|s| s.pictures.insert("/same.png".into(), Ok(picture(shown()))));
+    let before = FOLLOWING.load(Ordering::Acquire);
+    moved();
+    assert!(FOLLOWING.load(Ordering::Acquire) > before && tx.send(Got::Problem(None)).is_err(), "nothing listens to the last computer");
+    assert!(view().is_none() && text_scale().is_some(), "its settings can't be edited, and the screen keeps its look until the next one answers");
+    let (tx, rx) = agenthail_ui::wake::channel();
+    STATE.with_borrow_mut(|s| s.rx = Some(rx));
+    tx.send(Got::View(old, Box::default())).unwrap();
+    STATE.with_borrow_mut(pump);
+    assert!(view().is_none(), "a late answer from the last computer is dropped");
+    assert!(STATE.with_borrow(|s| s.pictures.len()) == 1, "the background stays up until the next computer answers");
+    let same = View { values: serde_json::Map::from_iter([("background".to_string(), "image:/same.png".into())]), ..View::default() };
+    tx.send(Got::View(ticket(), Box::new(same))).unwrap();
+    STATE.with_borrow_mut(pump);
+    assert!(view().is_some());
+    let held = || STATE.with_borrow(|s| s.pictures.get("/same.png").map(|p| p.is_ok()));
+    assert_eq!(held(), None, "the last computer's picture isn't used for the same path here");
+    let side = STATE.with_borrow(|s| s.screen);
+    tx.send(Got::Image("/same.png".into(), side, Err("gone".into()))).unwrap();
+    STATE.with_borrow_mut(pump);
+    assert_eq!((held(), problem().is_some()), (Some(false), true), "a picture that can't be read says so");
+    tx.send(Got::Image("/same.png".into(), side, Ok(shown()))).unwrap();
+    STATE.with_borrow_mut(pump);
+    assert_eq!(held(), Some(true));
+}

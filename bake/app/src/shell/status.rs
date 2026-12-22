@@ -2,6 +2,7 @@ use rune::{El, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 
 use crate::App;
+use agenthail_ui::form;
 use agenthail_ui::rows::{Part, hash};
 use agenthail_ui::theme::{self, META, space};
 
@@ -90,8 +91,14 @@ fn computers_el(hosts: &[Computer], k: &Kit) -> Option<El> {
     Some(r)
 }
 
+pub fn offline(s: &App, k: &Kit) -> Option<El> {
+    let hosts = computers(s);
+    let down: Vec<&str> = hosts.iter().filter(|h| !h.up).map(|h| h.full.as_str()).collect();
+    (!down.is_empty()).then(|| row().key("offline-computers").gap(k.text_size(space::S8)).items_center().label(format!("Not connected: {}", down.join(", "))).child(dot(false, k)).child(words(format!("{} not connected", down.len()), k)))
+}
+
 fn meters_el(meters: &[Meter], k: &Kit) -> El {
-    let h = k.text_size(HEIGHT);
+    let h = form::target(k.text_size(HEIGHT));
     let mut r = row().key("usage-meters").h(h).shrink().min_w(0.0).flex_wrap().clip_soft(0.0).a11y_clip().gap(k.text_size(space::S12)).px(space::S4).radius(theme::radius::CONTROL).hover(theme::hover()).label("Usage by account").on_press(crate::ui::accounts::open);
     for m in meters {
         let color = tier_color(m.tier);
@@ -134,10 +141,11 @@ pub fn part<'a>(s: &'a App, k: &'a Kit, main_kit: &'a Kit) -> Part<'a> {
     let meters = meters(s);
     let hosts = computers(s);
     let down = crate::ui::connect::bar(s, main_kit);
-    let shows = hash(&(&meters, &s.ov.inbox.version, s.link.starting, &hosts));
+    let entry = crate::pairing::view::entry(s);
+    let shows = hash(&(&meters, &s.ov.inbox.version, s.link.starting, &hosts, &entry));
     let build = move |down: Option<El>| {
-        let mut r = row().key("status-bar").w_full().h(k.text_size(HEIGHT)).px(space::S12).gap(k.text_size(space::S12)).items_center().fill(theme::paint().side);
-        r = r.children(computers_el(&hosts, k));
+        let mut r = row().key("status-bar").w_full().h(form::target(k.text_size(HEIGHT))).px(space::S12).gap(k.text_size(space::S12)).items_center().fill(theme::paint().side);
+        r = r.children(entry.as_ref().map(|e| crate::pairing::view::entry_el(e, k)).or_else(|| computers_el(&hosts, k)));
         if let Some(down) = down {
             r = r.child(down);
         } else if let Some(v) = &s.ov.inbox.version {

@@ -53,10 +53,6 @@ pub fn body(s: &App, x: &Session, _: &str, k: &Kit) -> El {
             .child(text("Nothing waiting on you").font(k.text(agenthail_ui::theme::BODY_STRONG)).color(agenthail_ui::theme::ink2()))
             .child(text("Questions from this chat land here and stay until you answer them.").font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink3()).wrap().max_w(260.0));
     }
-    col()
-        .key("panel-decisions")
-        .w_full()
-        .h_full()
-        .scroll(ScrollSpec { stick_bottom: false })
-        .child(col().w_full().px(super::panel::INSET).gap(space::S12).pt(space::S4).pb(space::S48).children(mine).children(listed.into_iter().map(|d| crate::over::decision_card::card(s, d, None, k, k))))
+    let list = col().w_full().h_full().scroll(ScrollSpec { stick_bottom: false });
+    crate::shell::beside::scrolls("panel-decisions", list, 0.0).child(col().w_full().px(super::panel::INSET).gap(space::S12).pt(space::S4).pb(space::S48).children(mine).children(listed.into_iter().map(|d| crate::over::decision_card::card(s, d, None, k, k))))
 }

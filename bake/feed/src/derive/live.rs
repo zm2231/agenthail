@@ -9,14 +9,13 @@ use time::OffsetDateTime;
 use crate::catalog::{Client, Session, parse_time};
 use crate::menu::Patch;
 use crate::derive::phase::Steps;
+use crate::derive::wanted::{Answer, Named};
 use crate::derive::tails::{self, Tail, Tails};
-use crate::derive::world::{Actor, Parts, Recorded, Rows, Work, WorkKey, World, prepared};
+use crate::derive::world::{Parts, Recorded, Rows, Work, WorkKey, World, prepared};
 use crate::shared::own;
 use crate::item::Item;
 
 const LEDGER_WINDOW_H: f64 = 72.0;
-const DONE_KEPT: usize = 40;
-const RECENT_DAYS: i64 = 4;
 pub const EXPECT_HOLD: std::time::Duration = std::time::Duration::from_secs(15);
 
 pub struct Fetched {
@@ -24,8 +23,6 @@ pub struct Fetched {
     pub sessions: Arc<Vec<Session>>,
     pub ledgers: HashMap<String, (Instant, Result<Vec<Arc<Work>>, String>)>,
     pub held: Vec<String>,
-    pub asked: Vec<String>,
-    pub actors_at: Instant,
     pub usage: Option<(Instant, Option<Vec<Value>>)>,
     pub moved: Vec<String>,
 }
@@ -56,8 +53,6 @@ pub struct Known {
     wanted: HashSet<String>,
     opened: HashSet<String>,
     changed: HashMap<String, Instant>,
-    actors: HashMap<String, Option<Instant>>,
-    candidates: BTreeSet<String>,
     sessions: Arc<Vec<Session>>,
     rows: HashMap<String, Vec<Arc<Work>>>,
     listed: Option<(HashMap<String, String>, HashSet<String>)>,
@@ -67,6 +62,7 @@ pub struct Known {
     strangers_overflowed: bool,
     failed: crate::watch::Reconnect,
     again_at: Option<Instant>,
+    since: HashMap<String, super::ledger_since::Since>,
 }
 
 pub fn shared_rows(before: Option<&Vec<Arc<Work>>>, project: &str, ledger_key: &str, steps: &Steps, rows: Vec<Work>) -> Vec<Arc<Work>> {
@@ -120,6 +116,7 @@ impl Known {
         let ids: HashMap<String, String> = fetched.recorded.projects.iter().map(|p| (p.id.clone(), if p.ledger_key.is_empty() { p.id.clone() } else { p.ledger_key.clone() })).collect();
         let listed: HashSet<String> = ids.values().cloned().collect();
         self.changed.retain(|key, _| listed.contains(key));
+        self.since.retain(|key, _| listed.contains(key));
         self.strangers.retain(|key, retried| !*retried && !listed.contains(key));
         self.strangers.values_mut().for_each(|retried| *retried = true);
         self.listed = Some((ids, listed));
@@ -132,8 +129,6 @@ impl Known {
         let listed: HashSet<&str> = fetched.recorded.projects.iter().filter(|p| !p.archived).map(|p| p.id.as_str()).collect();
         self.rows.retain(|id, _| listed.contains(id.as_str()) && (self.wanted.contains(id) || self.opened.contains(id)));
         self.sessions = fetched.sessions.clone();
-        self.actors.retain(|_, until| until.is_none_or(|at| at > fetched.actors_at));
-        self.asked(&fetched.asked, &fetched.recorded.actors, fetched.actors_at);
         self.failed.reset();
         self.again_at = None;
         again
@@ -154,9 +149,6 @@ impl Known {
             self.stranger_waits = true;
         }
         let later = at + RETRY;
-        for until in self.actors.values_mut().flatten().filter(|u| **u <= at) {
-            *until = later;
-        }
         for held in self.ledgers.values_mut() {
             if let Some(until) = held.retry.as_mut().filter(|u| **u <= at) {
                 *until = later;
@@ -170,20 +162,10 @@ impl Known {
             self.rows.insert(id.to_string(), l.rows.clone());
         }
         self.hold(id, started, result.as_ref().ok().map(|l| &l.rows));
-        if let Ok(l) = result {
-            self.asked(&l.asked, &l.actors, l.actors_at);
-        }
     }
 
     fn hold(&mut self, id: &str, read_at: Instant, rows: Option<&Vec<Arc<Work>>>) {
         self.ledgers.insert(id.to_string(), Held { read_at, retry: rows.is_none().then(|| read_at + RETRY) });
-        self.candidates.extend(rows.into_iter().flatten().flat_map(|w| &w.timeline).map(|t| t.actor.clone()));
-    }
-
-    fn asked(&mut self, asked: &[String], found: &HashMap<String, Actor>, now: Instant) {
-        for id in asked {
-            self.actors.insert(id.clone(), (!found.contains_key(id)).then(|| now + RETRY));
-        }
     }
 
     pub fn usage_last(&self) -> Option<Vec<Value>> {
@@ -200,6 +182,13 @@ impl Known {
 
     fn stored_key(&self, id: &str) -> &str {
         self.current.get(id).map_or("", String::as_str)
+    }
+
+    fn keep_since(&mut self, key: String, since: Option<super::ledger_since::Since>) {
+        match since {
+            Some(since) => self.since.insert(key, since),
+            None => self.since.remove(&key),
+        };
     }
 
     pub fn ledger_key_of(&self, id: &str) -> String {
@@ -271,16 +260,8 @@ impl Known {
         self.opened.iter().filter(|id| !self.wanted.contains(*id)).cloned().collect()
     }
 
-    fn actor_retries(&self) -> impl Iterator<Item = Instant> + '_ {
-        self.actors.values().filter_map(|until| *until)
-    }
-
     pub fn next_retry(&self) -> Option<Instant> {
-        self.opened_retries().map(|(_, at)| at).chain(self.actor_retries()).chain(self.stranger_retry()).min()
-    }
-
-    pub fn actors_due(&self, now: Instant) -> bool {
-        self.actor_retries().any(|at| at <= now)
+        self.opened_retries().map(|(_, at)| at).chain(self.stranger_retry()).min()
     }
 
     pub fn retries_due(&self, now: Instant) -> Vec<String> {
@@ -307,25 +288,14 @@ impl Known {
     pub fn holds(&self, id: &str, key: &str, settled: Option<Instant>) -> bool {
         self.skips_ledger(id, settled) && self.ledger_key_of(id) == key
     }
-
-    pub fn skips_actor(&self, id: &str) -> bool {
-        match self.actors.get(id) {
-            Some(None) => true,
-            Some(Some(until)) => Instant::now() < *until,
-            None => false,
-        }
-    }
 }
 
 pub struct Ledger {
     pub rows: Vec<Arc<Work>>,
-    pub actors: HashMap<String, Actor>,
-    pub asked: Vec<String>,
-    pub actors_at: Instant,
     pub steps: Steps,
 }
 
-pub fn fetch(client: &Client, known: &Known, settled: Option<Instant>) -> Result<Fetched> {
+pub fn fetch(client: &Client, known: &mut Known, settled: Option<Instant>) -> Result<Fetched> {
     let started = Instant::now();
     let snap = client.get_json("/api/v1/snapshot")?;
     let now = snap["updatedAt"].as_str().and_then(parse_time).unwrap_or_else(OffsetDateTime::now_utc);
@@ -334,10 +304,28 @@ pub fn fetch(client: &Client, known: &Known, settled: Option<Instant>) -> Result
     let key_of: HashMap<String, String> = snap["projects"].as_array().into_iter().flatten().filter_map(|p| Some((p["id"].as_str()?.to_string(), p["ledgerKey"].as_str().filter(|k| !k.is_empty())?.to_string()))).collect();
     let moved = known.moved(&key_of);
     let (held, keys): (Vec<String>, Vec<String>) = snap["projects"].as_array().into_iter().flatten().filter(|p| p["archived"] != json!(true)).filter_map(|p| p["id"].as_str()).filter(|k| recent.contains(*k)).map(String::from).partition(|k| known.holds(k, key_of.get(k).unwrap_or(k), settled));
-    let read: HashMap<String, (Instant, Result<(Vec<Work>, Steps), String>)> = std::thread::scope(|scope| {
-        let jobs: Vec<_> = keys.iter().map(|k| (k.clone(), scope.spawn(|| (Instant::now(), rows(client, key_of.get(k).unwrap_or(k), now))))).collect();
+    let since = &known.since;
+    let read: HashMap<String, (Instant, Result<super::ledger_since::Read, String>)> = std::thread::scope(|scope| {
+        let jobs: Vec<_> = keys
+            .iter()
+            .map(|k| {
+                let key = key_of.get(k).unwrap_or(k);
+                (k.clone(), scope.spawn(move || (Instant::now(), super::ledger_since::read(client, key, since.get(key), now))))
+            })
+            .collect();
         jobs.into_iter().map(|(k, h)| (k, h.join().unwrap_or_else(|_| (Instant::now(), Err("the fetch stopped".into()))))).collect()
     });
+    let read: HashMap<String, (Instant, Result<(Vec<Work>, Steps), String>)> = read
+        .into_iter()
+        .map(|(k, (at, r))| {
+            let key = key_of.get(&k).cloned().unwrap_or_else(|| k.clone());
+            let r = r.map(|read| {
+                known.keep_since(key, read.since);
+                (read.rows, read.steps)
+            });
+            (k, (at, r))
+        })
+        .collect();
     let mut steps = HashMap::new();
     let ledgers: HashMap<String, (Instant, Result<Vec<Arc<Work>>, String>)> = read
         .into_iter()
@@ -378,14 +366,10 @@ pub fn fetch(client: &Client, known: &Known, settled: Option<Instant>) -> Result
         }
     }
     let mut recorded: Recorded = crate::reply::parse(raw)?;
-    let pool: BTreeSet<String> = ledgers.values().filter_map(|(_, r)| r.as_ref().ok()).flatten().flat_map(|w| &w.timeline).map(|t| t.actor.clone()).chain(known.candidates.iter().cloned()).collect();
-    let actors_at = Instant::now();
-    let (found, asked) = actors(client, &sessions, |a| known.skips_actor(a), pool);
-    recorded.actors = found;
     let sessions = shared_sessions(&known.sessions, sessions);
     recorded.activity_missing = activity_missing;
     recorded.steps = steps;
-    Ok(Fetched { recorded, sessions, ledgers, held, asked, actors_at, usage: fresh, moved })
+    Ok(Fetched { recorded, sessions, ledgers, held, usage: fresh, moved })
 }
 
 pub fn with_activity(mut projects: Value, activity: Vec<crate::activity::ProjectActivity>) -> Value {
@@ -412,47 +396,17 @@ fn keep_activity(projects: &mut [crate::derive::world::ProjectRecord], before: &
 
 pub const NO_LEDGER: &str = "Agenthail has no ledger for this project";
 
-pub fn ledger(client: &Client, project: &str, known: &Known) -> Result<Ledger, String> {
-    let (rows, steps) = rows(client, &known.ledger_key_of(project), OffsetDateTime::now_utc())?;
+pub fn ledger(client: &Client, project: &str, known: &mut Known) -> Result<Ledger, String> {
+    let key = known.ledger_key_of(project);
+    let read = super::ledger_since::read(client, &key, known.since.get(&key), OffsetDateTime::now_utc())?;
+    known.keep_since(key, read.since);
+    let (rows, steps) = (read.rows, read.steps);
     let rows = shared_rows(known.rows.get(project), project, known.stored_key(project), &steps, rows);
-    let actors_at = Instant::now();
-    let (actors, asked) = actors(client, known.sessions(), |a| known.skips_actor(a), rows.iter().flat_map(|w| &w.timeline).map(|t| t.actor.clone()).collect());
-    Ok(Ledger { rows, actors, asked, actors_at, steps })
+    Ok(Ledger { rows, steps })
 }
 
 fn hours(now: OffsetDateTime, at: &str) -> f64 {
     parse_time(at).map(|t| (now - t).as_seconds_f64() / 3600.0).unwrap_or(1e9)
-}
-
-fn rows(client: &Client, project: &str, now: OffsetDateTime) -> Result<(Vec<Work>, Steps), String> {
-    let (rows, steps) = client.ledger_rows(project).map_err(|e| e.to_string())?.ok_or(NO_LEDGER)?;
-    let rows = trim(rows, now - time::Duration::days(RECENT_DAYS)).into_iter().map(|r| crate::reply::parse(r).map_err(|e| e.to_string())).collect::<Result<_, _>>()?;
-    Ok((rows, steps))
-}
-
-fn trim(rows: Vec<Value>, cutoff: OffsetDateTime) -> Vec<Value> {
-    let last_at = |r: &Value| r["timeline"].as_array().and_then(|t| t.last()).and_then(|e| e["at"].as_str()).map(String::from).unwrap_or_default();
-    let recent = |r: &Value| parse_time(&last_at(r)).is_some_and(|t| t >= cutoff);
-    let mut done: Vec<&Value> = rows.iter().filter(|r| r["state"] == "done").collect();
-    done.sort_by_key(|r| last_at(r));
-    let kept: BTreeSet<String> = done.iter().rev().take(DONE_KEPT).filter_map(|r| r["id"].as_str().map(String::from)).collect();
-    rows.into_iter().filter(|r| !matches!(r["state"].as_str(), Some("done" | "deleted")) || r["id"].as_str().is_some_and(|id| kept.contains(id)) || recent(r)).collect()
-}
-
-fn actors(client: &Client, sessions: &[Session], skip: impl Fn(&str) -> bool, pool: BTreeSet<String>) -> (HashMap<String, Actor>, Vec<String>) {
-    let listed: BTreeSet<&str> = sessions.iter().map(|s| s.id.as_str()).collect();
-    let wanted: BTreeSet<String> = pool.into_iter().filter(|a| !a.is_empty() && !listed.contains(a.as_str()) && !skip(a) && !a.contains(' ') && !a.starts_with("td:")).collect();
-    let found = std::thread::scope(|scope| {
-        let jobs: Vec<_> = wanted.iter().map(|a| (a.clone(), scope.spawn(|| client.get_json(&format!("/api/v1/session?id={}", crate::catalog::enc(a)))))).collect();
-        jobs.into_iter()
-            .filter_map(|(a, h)| {
-                let v = h.join().ok()?.ok()?;
-                let x = &v["session"];
-                Some((a, Actor { alias: v["alias"].as_str().map(String::from), name: x["name"].as_str().map(String::from), surface: x["surface"].as_str().map(String::from) }))
-            })
-            .collect()
-    });
-    (found, wanted.into_iter().collect())
 }
 
 // Sessions only move forward in time, a project's rows survive a failed fetch,
@@ -482,7 +436,7 @@ pub struct Overview {
     overview_at: Option<OffsetDateTime>,
     kept_epoch: String,
     read_while_kept: HashSet<String>,
-    named_while_kept: HashSet<String>,
+    wanted: super::wanted::Wanted,
     said: HashMap<String, String>,
 }
 
@@ -591,6 +545,7 @@ impl Overview {
             .collect();
         let b = &self.base;
         let read = |k: &String| !self.failed.contains(k);
+        let mentioned: HashSet<&str> = self.ledgers.values().flatten().flat_map(|w| w.timeline.iter().map(|t| t.actor.as_str()).chain(w.assignee.as_deref())).collect();
         Some(super::kept::Kept {
             daemon: daemon.to_string(),
             shown,
@@ -598,7 +553,7 @@ impl Overview {
             listed: (b.projects.clone(), self.sessions.clone(), b.usage.clone(), b.hosts.clone(), b.tile_order.clone(), b.rekeyed.clone()),
             ledgers: self.ledgers.iter().filter(|(k, _)| read(k)).map(|(k, v)| (k.clone(), v.clone())).collect(),
             steps: self.steps.iter().filter(|(k, _)| read(k)).map(|(k, v)| (k.clone(), v.clone())).collect(),
-            actors: b.actors.clone(),
+            actors: b.actors.iter().filter(|(id, _)| self.actor_at.contains_key(*id) || mentioned.contains(id.as_str())).map(|(id, a)| (id.clone(), a.clone())).collect(),
             said,
         })
     }
@@ -643,7 +598,8 @@ impl Overview {
         self.base.updated_at = at.to_string();
         self.base.host_epoch = epoch.to_string();
         self.base.catalog_seq = seq;
-        let before = std::mem::replace(&mut self.sessions, Arc::new(sessions));
+        let before = Arc::clone(&self.sessions);
+        self.sessions = shared_sessions(&before, sessions);
         self.reconcile();
         let filed = self.follow_archive();
         self.stale |= ticked || filed || *self.sessions != *before;
@@ -764,7 +720,7 @@ impl Overview {
     }
 
     fn take(&mut self, fetched: Fetched) -> bool {
-        let Fetched { mut recorded, sessions, ledgers, held, actors_at, moved, .. } = fetched;
+        let Fetched { mut recorded, sessions, ledgers, held, moved, .. } = fetched;
         for id in &moved {
             self.ledgers.remove(id);
             self.steps.remove(id);
@@ -785,13 +741,10 @@ impl Overview {
             self.kept = false;
             self.stale |= !self.said.is_empty();
             self.said.clear();
-            let (read, named) = (std::mem::take(&mut self.read_while_kept), std::mem::take(&mut self.named_while_kept));
+            let read = std::mem::take(&mut self.read_while_kept);
             if restarted {
                 for project in read {
                     self.rows_at.remove(&project);
-                }
-                for id in named {
-                    self.actor_at.remove(&id);
                 }
             }
         }
@@ -809,18 +762,13 @@ impl Overview {
             keep_activity(&mut recorded.projects, &self.base.projects);
         }
         let mut steps = std::mem::take(&mut recorded.steps);
-        let mut carried = std::mem::take(&mut self.base.actors);
-        if settled {
-            carried.retain(|id, _| self.actor_at.contains_key(id));
-        }
-        let actors = std::mem::replace(&mut recorded.actors, carried);
+        recorded.actors = std::mem::take(&mut self.base.actors);
         let old = std::mem::replace(&mut self.base, recorded);
         self.rekey();
         if fresh {
             self.reconcile();
         }
         self.follow_archive();
-        let actors = self.take_actors(actors_at, actors);
         let opened: Vec<String> = self.covered.iter().filter(|k| self.ledgers.contains_key(*k)).cloned().collect();
         self.covered = ledgers.keys().cloned().chain(held).chain(opened).collect();
         for (key, (read_at, result)) in ledgers {
@@ -850,7 +798,7 @@ impl Overview {
         self.rows_at.retain(|k, _| listed.contains(k.as_str()));
         self.items_read.retain(|_, (project, _, _)| listed.contains(project.as_str()));
         let base = &self.base;
-        actors || base.projects != old.projects || base.usage != old.usage || base.hosts != old.hosts || base.tile_order != old.tile_order
+        base.projects != old.projects || base.usage != old.usage || base.hosts != old.hosts || base.tile_order != old.tile_order
     }
 
     pub fn missing_ledgers(&self) -> BTreeSet<String> {
@@ -901,37 +849,51 @@ impl Overview {
         true
     }
 
-    pub fn take_ledger(&mut self, project: &str, started: Instant, result: Result<Ledger, String>) {
+    pub fn take_ledger(&mut self, project: &str, started: Instant, result: Result<Ledger, String>) -> bool {
         let before = self.shown();
         self.pending.remove(project);
+        let mut covered = false;
         if result.is_ok() || self.no_work(project, &result) {
-            self.covered.insert(project.to_string());
+            covered = self.covered.insert(project.to_string());
         }
-        let mut actors = false;
         if self.kept && result.is_ok() {
             self.read_while_kept.insert(project.to_string());
         }
-        let rows = result.map(|l| {
-            if self.kept {
-                self.named_while_kept.extend(l.actors.keys().cloned());
-            }
-            actors = self.take_actors(l.actors_at, l.actors);
-            (l.rows, l.steps)
-        });
+        let rows = result.map(|l| (l.rows, l.steps));
         self.apply(project.to_string(), started, rows);
-        self.stale |= actors || self.moved_since(&before);
+        let moved = self.moved_since(&before);
+        self.stale |= moved;
+        moved || covered
     }
 
-    fn take_actors(&mut self, started: Instant, actors: HashMap<String, Actor>) -> bool {
-        let mut moved = false;
-        for (id, actor) in actors {
-            if self.actor_at.get(&id).is_some_and(|at| *at > started) {
-                continue;
-            }
-            self.actor_at.insert(id.clone(), started);
-            moved |= self.base.actors.get(&id) != Some(&actor);
-            self.base.actors.insert(id, actor);
+    pub fn wanted(&self) -> &super::wanted::Wanted {
+        &self.wanted
+    }
+
+    pub fn names_again(&mut self) {
+        self.wanted.forget();
+        self.stale = true;
+    }
+
+    pub fn take_names(&mut self, named: Named) -> bool {
+        let Named { id, answer, at } = named;
+        if self.actor_at.get(&id).is_some_and(|last| *last > at) {
+            return false;
         }
+        self.wanted.answered(&id, &answer, Instant::now());
+        if matches!(answer, Answer::Failed) {
+            return false;
+        }
+        self.actor_at.insert(id.clone(), at);
+        let moved = match answer {
+            Answer::Found(actor) => {
+                let moved = self.base.actors.get(&id) != Some(&actor);
+                self.base.actors.insert(id, actor);
+                moved
+            }
+            _ => self.base.actors.remove(&id).is_some(),
+        };
+        self.stale |= moved;
         moved
     }
 
@@ -1059,6 +1021,7 @@ impl Overview {
         });
         let fetched = self.transcripts.keys().map(|id| (id, &self.transcripts_at));
         world.said = self.said.clone();
+        world.wanted = self.wanted.clone();
         world.tail_read = fetched.chain(self.tails.read_at()).filter(|(id, _)| !panes_open.contains(id.as_str())).map(|(id, at)| (id.clone(), at.clone())).collect();
         for key in &self.failed {
             world.rows.insert(key.clone(), if self.ledgers.contains_key(key) { Rows::Stale } else { Rows::Unavailable });

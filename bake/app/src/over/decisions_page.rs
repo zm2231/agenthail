@@ -1,7 +1,7 @@
 use rune::{Cx, El, ScrollSpec, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Kit, KitCx, SegmentedControl};
 
-use feed::decisions::{Decision, LeadHandled};
+use feed::decisions::{Decision, LeadHandled, Own};
 
 use crate::over::decision_card::{self, MAX_W};
 use agenthail_ui::theme::{BODY, META, PAGE, TITLE};
@@ -148,7 +148,7 @@ fn retry(s: &mut App) {
     }
 }
 
-fn problem(said: String, k: &Kit) -> El {
+pub(crate) fn problem(said: String, k: &Kit) -> El {
     let again = Button::new("Retry").variant(ButtonVariant::Neutral).on_press(retry).build(k).key("decisions-retry");
     row().key("decisions-error").w_full().max_w(MAX_W).gap(12.0).items_center().child(text(said).font(k.text(BODY)).color(agenthail_ui::theme::fail()).wrap().grow(1.0).min_w(0.0)).child(again)
 }
@@ -171,6 +171,9 @@ fn body(s: &App, key: &str, name: &str, k: &Kit, main_kit: &Kit) -> El {
     };
     let shown = s.ov.inbox.shown;
     let (mine, handled, done) = (mine(s, key), handled(s, key), today(s, key));
+    if s.ov.own() == Own::Looking && mine.is_empty() && handled.is_empty() {
+        return c.child(skeleton(k)).child(skeleton(k));
+    }
     if found.failed && mine.is_empty() && handled.is_empty() {
         let why = found.notes.first().cloned().unwrap_or_else(|| "the daemon didn't answer".into());
         c = c.child(problem(format!("Couldn't read decisions: {why}"), k));
@@ -191,7 +194,7 @@ fn body(s: &App, key: &str, name: &str, k: &Kit, main_kit: &Kit) -> El {
             c = c.child(handled_card(s, h, k));
         }
     }
-    if !any {
+    if !any && s.ov.own() == Own::Heard {
         let said = match shown {
             Shown::Lead => format!("{lead} isn't handling anything in {name} for you right now."),
             _ => empty_note(name),
@@ -211,31 +214,37 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &str, main_kit: &Kit) -> El {
     let k = cx.kit();
     let name = s.ov.d.project_name(key);
     let lead = lead_name(s, key);
-    let line = summary(mine(s, key).len(), handled(s, key).len(), lead.as_deref());
+    let line = match (s.ov.own(), mine(s, key).len(), handled(s, key).len()) {
+        (Own::Looking, 0, 0) => "Looking for decisions".into(),
+        (Own::Failed, 0, 0) => "Couldn't read decisions".into(),
+        (_, needs, handled) => summary(needs, handled, lead.as_deref()),
+    };
+    let one_page = agenthail_ui::form::one_page();
     let heading = row()
         .w_full()
         .max_w(MAX_W)
         .flex_wrap()
         .gap(12.0)
         .items_center()
-        .child(ui::avatar(&name, &k))
-        .child(col().gap(2.0).grow(1.0).min_w(k.text_size(160.0)).child(text("Decisions".to_string()).font(k.text(PAGE)).color(agenthail_ui::theme::ink())).child(text(line).key("decisions-summary").font(k.text(META)).color(agenthail_ui::theme::ink2())))
+        .children((!one_page).then(|| ui::avatar(&name, &k)))
+        .child(col().gap(2.0).grow(1.0).min_w(k.text_size(160.0)).child(text("Decisions".to_string()).font(k.text(PAGE)).color(agenthail_ui::theme::ink())).child(text(line).key("decisions-summary").font(k.text(META)).color(agenthail_ui::theme::ink2()).wrap().w_full()))
         .child(filter(s, &k));
     let gutter = if narrow(s) { 16.0 } else { 32.0 };
     let page = col().w_full().items_center().gap(12.0).px(gutter).pt(24.0).pb(48.0).child(heading).child(body(s, key, &name, &k, main_kit)).on_layout(|s: &mut App, r: [f32; 4]| ui::keep_width(s, PAGE_WIDTH, r[2]));
-    let main = col().key("decisions-page").w_full().h_full().scroll(ScrollSpec { stick_bottom: false }).child(page);
+    let main = crate::shell::beside::scrolls("decisions-page", col().w_full().h_full().scroll(ScrollSpec { stick_bottom: false }), 0.0).child(page);
     let project = key.to_string();
     let short = narrow(s);
-    let named = !short && !name.is_empty();
+    let named = (one_page || !short) && !name.is_empty();
+    let page_named = !one_page && !short;
     let crumb = row()
         .gap(8.0)
         .items_center()
         .shrink()
         .min_w(0.0)
+        .children((short || one_page).then(|| ui::avatar(&name, &k)))
         .children(named.then(|| text(name.clone()).font(k.text(BODY)).color(agenthail_ui::theme::ink2()).truncate().max_w(240.0).shrink().min_w(0.0).on_press(move |s: &mut App| crate::over::nav::send(s, agenthail_ui::nav::Event::ProjectRow(project.clone())))))
-        .children(named.then(|| text("/".to_string()).font(k.text(BODY)).color(agenthail_ui::theme::ink3())))
-        .children(short.then(|| ui::avatar(&name, &k)))
-        .children((!short).then(|| text("Decisions".to_string()).font(k.text(agenthail_ui::theme::BODY_STRONG)).color(agenthail_ui::theme::ink()).truncate().shrink().min_w(0.0)));
+        .children(page_named.then(|| text("/".to_string()).font(k.text(BODY)).color(agenthail_ui::theme::ink3())))
+        .children(page_named.then(|| text("Decisions".to_string()).font(k.text(agenthail_ui::theme::BODY_STRONG)).color(agenthail_ui::theme::ink()).truncate().shrink().min_w(0.0)));
     let page = Page::new(main).title(crate::over::nav::title(s, &k, crumb)).actions(row().gap(10.0).items_center().child(crate::over::projects::menu_button(key, &k)).children(ui::needs_button(s, &k)));
     ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, Some(key), None, &k)), page, main_kit)
 }

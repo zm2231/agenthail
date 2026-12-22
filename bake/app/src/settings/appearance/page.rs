@@ -29,21 +29,27 @@ pub fn page(s: &Prefs, k: &Kit) -> El {
     if let Some(f) = s.appearance.error.clone() {
         out = out.child(parts::failure(s, &f, k));
     }
+    let text_size = Slide { key: "text.scale", label: "Text size", range: (0.8, 1.6), fallback: 1.0, unit: "×" };
+    if agenthail_ui::form::touch() && s.settings.is_none() {
+        return out.child(parts::reading("appearance settings", k));
+    }
+    if crate::settings::view_only(s) {
+        return out.child(parts::section("", vec![slider(s, &view, text_size, false, k)], None, k)).child(parts::elsewhere("Text size is this phone's own. Colours and backgrounds are chosen", k));
+    }
     let device = crate::look::device();
-    let scope_control = SegmentedControl::new(&["All devices", "This computer only"], Some(usize::from(s.appearance.here)))
-        .label("Apply changes to")
-        .fit()
+    let only = format!("This {} only", parts::own());
+    let scope_control = parts::segments(SegmentedControl::new(&["All devices", only.as_str()], Some(usize::from(s.appearance.here))).label("Apply changes to"), true, k)
         .on_pick(|s: &mut Prefs, i, _| s.appearance.here = i == 1 && !crate::look::device().is_empty())
         .build(k)
         .key("appearance-scope");
-    let scope_detail = (!device.is_empty()).then(|| format!("This computer is {device}."));
+    let scope_detail = (!device.is_empty()).then(|| format!("This {} is {device}.", parts::own()));
     let mut general = vec![
         parts::line("Apply changes to", scope_detail, scope_control, k),
         segmented(s, &view, Segments { key: "theme", label: "Appearance", choices: &[("System", "system"), ("Light", "light"), ("Dark", "dark")], fallback: "system" }, false, k),
         accents(s, &view, k),
     ];
     general.extend(accent_editor(s, k));
-    general.push(slider(s, &view, Slide { key: "text.scale", label: "Text size", range: (0.8, 1.6), fallback: 1.0, unit: "×" }, false, k));
+    general.push(slider(s, &view, text_size, false, k));
     out = out.child(parts::section("", general, None, k));
     let chosen_background = chosen(&view, "background", "");
     let is_image = chosen_background.starts_with("image:") || chosen_background.starts_with("art:");

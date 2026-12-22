@@ -1,5 +1,10 @@
+mod arrivals;
+mod differs;
 mod history;
-#[cfg(target_os = "macos")]
+mod device;
+#[cfg(target_vendor = "apple")]
+mod edges;
+#[cfg(target_vendor = "apple")]
 mod cookie_store;
 #[cfg(target_os = "macos")]
 mod hold;
@@ -8,15 +13,19 @@ mod hotkey;
 mod wheel;
 mod instance;
 mod kept;
+mod ledger_pace;
 mod link;
 mod look;
 mod marks;
 mod menubar;
 mod notify;
 mod over;
+mod pairing;
 mod quiet;
+mod request_reads;
 mod settings;
 mod shell;
+mod streams;
 mod trace;
 mod transcript;
 mod ui;
@@ -38,8 +47,7 @@ use feed::composer::{Busy, Delivered, Drafts, TurnOptions, Unconfirmed, Unsent};
 use feed::derive::{Recorded, WorkKey};
 use feed::derive::live::{Fetched, Ledger, Overview};
 use feed::derive::tails::{self, Tail};
-use feed::source::Message;
-use rune::{AppSpec, KeyEvent, TextEdit, Tx, WindowOptions};
+use rune::{KeyEvent, TextEdit, Tx};
 use time::OffsetDateTime;
 
 use agenthail_ui::wake;
@@ -49,6 +57,7 @@ use crate::transcript::{Pane, Replay};
 
 pub enum Bg {
     Snapshot(String, String, u64, Vec<Session>, Option<Vec<String>>),
+    Touched(Vec<String>),
     DecisionsRev(String),
     Changed(feed::watch::Wants),
     Reopened,
@@ -59,6 +68,7 @@ pub enum Bg {
     Removed(Vec<feed::watch::Removal>),
     Item(WorkKey, u64, Option<WorkItem>),
     Overview(Box<Fetched>),
+    Names(feed::derive::wanted::Named),
     Ledger(String, std::time::Instant, Result<Ledger, String>),
     Tail(String, String, Result<Tail, String>, Option<tails::Resume>),
     OverviewError(String, bool),
@@ -80,9 +90,11 @@ pub enum Bg {
     Complete(ui::complete::Done),
     Down(feed::connect::Problem),
     Started(Result<(), feed::connect::Problem>),
+    OpenAgain,
     LeadReplacements(Vec<feed::catalog::LeadReplacement>),
     Notice(ui::notice::Done),
     Link(link::Found),
+    Pairing(pairing::Done),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -120,7 +132,9 @@ pub struct App {
     confirming: HashMap<String, (Confirm, String)>,
     pub queued: HashMap<String, Vec<(u64, Delivered)>>,
     snapshots: u64,
+    ledger_screen: ledger_pace::OnScreen,
     link: ui::connect::Link,
+    pub pair: pairing::Pairing,
     queue_rows: Vec<feed::catalog::QueueRow>,
     pub stopping: HashSet<String>,
     pub queue: HashMap<String, Vec<feed::queue::Queued>>,
@@ -148,13 +162,14 @@ pub struct App {
     pub typed: HashMap<String, TextEdit>,
     pub asks: ui::waiting::Asks,
     pub requests_at: HashMap<String, std::time::Instant>,
+    request_reads: request_reads::Reads,
     pub tab: Tab,
     pub panel: ui::panel::Pins,
     pub views: views::Views,
-    pub panel_web: web::Web,
+    pub panel_web: web::Webs,
     pub work_pick: HashMap<String, WorkKey>,
     pub diff: rune_kit::diff::DiffState,
-    pub diff_key: (String, usize),
+    pub diff_shown: ui::session::Shown,
     pub ov: Over,
     pub menus: ui::session_menu::Menus,
     pub limits: ui::limit::Limits,
@@ -184,6 +199,7 @@ pub struct App {
     last_rows: HashMap<String, Session>,
     hosts: Hosts,
     overview_poke: Option<Sender<Ask>>,
+    names_poke: Option<Sender<String>>,
     fixtures: Option<Fixtures>,
     inbox: Receiver<Bg>,
     outbox: feed::wake::Sender<Bg>,
@@ -217,6 +233,7 @@ pub enum Ask {
     Open(String),
     Ledger(String, std::time::Instant),
     Read(String),
+    Shown(ledger_pace::OnScreen),
 }
 
 fn watch_overview(client: Client, tx: feed::wake::Sender<Bg>, poke: Receiver<Ask>, stream: feed::watch::Stream) {
@@ -226,6 +243,7 @@ fn watch_overview(client: Client, tx: feed::wake::Sender<Bg>, poke: Receiver<Ask
             std::thread::sleep(Duration::from_millis(50));
         }
         let mut known = feed::derive::live::Known::default();
+        let mut pace = ledger_pace::Pace::default();
         let (mut due, mut reset, mut last) = (true, false, None::<std::time::Instant>);
         loop {
             let early = last.filter(|_| due && !reset).map(|at| feed::watch::OVERVIEW_GAP.saturating_sub(at.elapsed())).filter(|left| !left.is_zero());
@@ -236,9 +254,12 @@ fn watch_overview(client: Client, tx: feed::wake::Sender<Bg>, poke: Receiver<Ask
                 }
                 due = false;
                 last = Some(std::time::Instant::now());
-                let message = match feed::derive::live::fetch(&client, &known, stream.settles_at()) {
+                let message = match feed::derive::live::fetch(&client, &mut known, stream.settles_at()) {
                     Ok(fetched) => {
                         due = known.learn(&fetched);
+                        for (id, (at, _)) in &fetched.ledgers {
+                            pace.read(id, *at);
+                        }
                         Bg::Overview(Box::new(fetched))
                     }
                     Err(error) => {
@@ -252,12 +273,13 @@ fn watch_overview(client: Client, tx: feed::wake::Sender<Bg>, poke: Receiver<Ask
             }
             let retry = known.next_retry().map(|at| at.saturating_duration_since(std::time::Instant::now()));
             let again = known.overview_again().map(|at| at.saturating_duration_since(std::time::Instant::now()));
+            let paced = pace.next().map(|at| at.saturating_duration_since(std::time::Instant::now()));
             let wait = if let Some(left) = early {
                 left
             } else if due || !known.orphans().is_empty() {
                 Duration::ZERO
             } else {
-                feed::watch::OVERVIEW_EVERY.saturating_sub(last.map(|at| at.elapsed()).unwrap_or_default()).min(retry.unwrap_or(Duration::MAX)).min(again.unwrap_or(Duration::MAX))
+                feed::watch::OVERVIEW_EVERY.saturating_sub(last.map(|at| at.elapsed()).unwrap_or_default()).min(retry.unwrap_or(Duration::MAX)).min(again.unwrap_or(Duration::MAX)).min(paced.unwrap_or(Duration::MAX))
             };
             let mut reads = Vec::new();
             let mut take = |ask: Ask| match ask {
@@ -268,11 +290,17 @@ fn watch_overview(client: Client, tx: feed::wake::Sender<Bg>, poke: Receiver<Ask
                     (due, reset) = (true, true);
                 }
                 Ask::Ledger(key, at) => match known.changed(&key, at) {
-                    feed::derive::live::Change::Read(id) => reads.push(id),
+                    feed::derive::live::Change::Read(id) => {
+                        let key = known.ledger_key_of(&id);
+                        if pace.changed(id.clone(), key, std::time::Instant::now()) {
+                            reads.push(id);
+                        }
+                    }
                     feed::derive::live::Change::Overview => due = true,
                     feed::derive::live::Change::Nothing => {}
                 },
                 Ask::Read(id) => reads.push(id),
+                Ask::Shown(screen) => reads.extend(pace.show(screen)),
                 Ask::Open(id) => {
                     if known.open(&id) {
                         reads.push(id);
@@ -285,15 +313,16 @@ fn watch_overview(client: Client, tx: feed::wake::Sender<Bg>, poke: Receiver<Ask
             };
             match poke.recv_timeout(wait) {
                 Ok(ask) => take(ask),
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) if retry.is_some_and(|r| r <= wait) && again.is_none_or(|a| a > wait) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) if (retry.is_some_and(|r| r <= wait) || paced.is_some_and(|p| p <= wait)) && again.is_none_or(|a| a > wait) => {}
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => take(Ask::Refresh),
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
             }
             while let Ok(ask) = poke.try_recv() {
                 take(ask);
             }
-            due |= last.is_none_or(|at| at.elapsed() >= feed::watch::OVERVIEW_EVERY) || known.actors_due(std::time::Instant::now()) || known.strangers_due(std::time::Instant::now()) || known.overview_overdue(std::time::Instant::now());
+            due |= last.is_none_or(|at| at.elapsed() >= feed::watch::OVERVIEW_EVERY) || known.strangers_due(std::time::Instant::now()) || known.overview_overdue(std::time::Instant::now());
             reads.extend(known.retries_due(std::time::Instant::now()));
+            reads.extend(pace.due(std::time::Instant::now()));
             reads.extend(known.orphans());
             reads.sort();
             reads.dedup();
@@ -302,8 +331,9 @@ fn watch_overview(client: Client, tx: feed::wake::Sender<Bg>, poke: Receiver<Ask
             }
             for id in reads {
                 let started = std::time::Instant::now();
-                let result = feed::derive::live::ledger(&client, &id, &known);
+                let result = feed::derive::live::ledger(&client, &id, &mut known);
                 known.read(&id, started, &result);
+                pace.read(&id, started);
                 if tx.send(Bg::Ledger(id, started, result)).is_err() {
                     return;
                 }
@@ -332,7 +362,9 @@ fn empty(live: Overview, persist: bool) -> App {
         confirming: HashMap::new(),
         queued: HashMap::new(),
         snapshots: 0,
+        ledger_screen: Default::default(),
         link: Default::default(),
+        pair: Default::default(),
         queue_rows: Vec::new(),
         stopping: HashSet::new(),
         queue: HashMap::new(),
@@ -360,17 +392,18 @@ fn empty(live: Overview, persist: bool) -> App {
         typed: HashMap::new(),
         asks: Default::default(),
         requests_at: HashMap::new(),
+        request_reads: request_reads::Reads::default(),
         tab: ui::panel::OVERVIEW.to_string(),
         panel: Default::default(),
         views: Default::default(),
-        panel_web: web::Web::new(),
+        panel_web: web::Webs::new(),
         work_pick: HashMap::new(),
         diff: rune_kit::diff::DiffState::new(Vec::new()),
-        diff_key: (String::new(), usize::MAX),
+        diff_shown: Default::default(),
         ov: Over::new(live, persist),
         menus: ui::session_menu::Menus::new(),
         limits: ui::limit::Limits::new(),
-        accounts: ui::accounts::Accounts::new(),
+        accounts: ui::accounts::Accounts::new(agenthail_ui::wake::channel()),
         prs: ui::pr_link::Prs::new(),
         turn: ui::turn_options::Turns::default(),
         redeliver: HashMap::new(),
@@ -396,6 +429,7 @@ fn empty(live: Overview, persist: bool) -> App {
         last_rows: HashMap::new(),
         hosts: Hosts::local(),
         overview_poke: None,
+        names_poke: None,
         fixtures: None,
         inbox,
         outbox,
@@ -411,6 +445,17 @@ fn empty(live: Overview, persist: bool) -> App {
 #[cfg(test)]
 fn placeholder() -> App {
     empty(Overview::default(), false)
+}
+
+fn beginning(persist: bool) -> App {
+    let hosts = Hosts::local();
+    let live = hosts.endpoint().and_then(|e| kept::load(&e.base)).unwrap_or_default();
+    let mut app = empty(live, persist);
+    app.hosts = hosts;
+    if app.ov.live.kept() {
+        app.sessions = app.ov.d.sessions.clone();
+    }
+    app
 }
 
 fn init() -> App {
@@ -450,6 +495,7 @@ fn init() -> App {
     app.ov.notice = world_error.or(app.ov.notice.take());
     let looked = (app.ov.looked_now.clone(), app.ov.looked.clone());
     over::nav::restored(&mut app);
+    shell::narrow::launched(&mut app);
     if let Some(project) = arg("--project") {
         over::nav::send(&mut app, agenthail_ui::nav::Event::ProjectRow(project));
     }
@@ -468,7 +514,6 @@ fn init() -> App {
 }
 
 const PANE_REBUILD_SECS: f64 = 1.0;
-const REPLAY_QUIET_SECS: f64 = 1.5;
 const SETTLE_GRACE: std::time::Duration = std::time::Duration::from_secs(6);
 
 impl App {
@@ -487,11 +532,11 @@ pub fn session<'a>(s: &'a App, id: &str) -> Option<&'a Session> {
 
 impl App {
     pub fn route(&self) -> Option<&agenthail_ui::nav::Route> {
-        self.nav.route()
+        shell::swipe::nav(self).route()
     }
 
     pub fn selected(&self) -> Option<&str> {
-        over::nav::session_of(&self.nav)
+        over::nav::session_of(shell::swipe::nav(self))
     }
 }
 
@@ -502,7 +547,7 @@ pub fn listed(s: &App) -> bool {
 pub fn select(s: &mut App, id: &str) {
     let id = &feed::composer::current(&s.rekeyed, id).to_string();
     switch_composer(s);
-    s.composer.focused = true;
+    s.composer.focused = !agenthail_ui::form::follows_width();
     load_pane(s, id);
     if let Some(work) = session(s, id).and_then(|x| x.primary_work(s.work_pick.get(id)).cloned()) {
         fetch_item(s, &work.key());
@@ -532,11 +577,13 @@ pub fn load_pane(s: &mut App, id: &str) {
             }
         } else if let Some(Ok(live)) = s.hosts.endpoint().map(|e| e.live(id.to_string())) {
             let (tx, rx) = wake::channel();
-            std::thread::spawn(move || live.run(tx));
-            pane.live = Some(rx);
+            let (feed, alive) = feed::source::Feed::new(rx);
+            std::thread::spawn(move || live.run(tx, alive));
+            pane.live = Some(feed);
         }
         s.panes.insert(id.to_string(), pane);
     }
+    streams::catch_up(s, id);
     while s.lru.len() > 8 {
         let Some(at) = s.lru.iter().position(|x| x != id && !s.windows.holds(x) && s.selected() != Some(x.as_str())) else { break };
         let old = s.lru.remove(at);
@@ -557,7 +604,7 @@ fn rebuild(s: &mut App) -> bool {
     over::worksearch::follow(s, &places);
     over::search::world_changed(s);
     over::worksearch::world_changed(s);
-    settings::sessions_changed(&s.sessions, &s.ov.needs, s.ov.needs_count());
+    settings::sessions_changed(&s.sessions, &s.ov.needs, over::needs_count(s));
     s.panes_moved = false;
     s.built_at = s.clock;
     #[cfg(test)]
@@ -585,16 +632,30 @@ pub fn fetch_ledger(s: &mut App, project: &str) {
     ask_overview(s, ask);
 }
 
-fn selected_changed(s: &mut App, id: &str) {
+fn selected_changed(s: &mut App, id: &str) -> bool {
     ui::gone::changed(s, id);
     fetch_requests(s, id);
     if ui::queue::wants(s, id) {
         ui::queue::fetch(s, id);
     }
-    ui::subagents::refresh(s, id);
+    let moved = ui::subagents::refresh(s, id);
     if let Some(work) = session(s, id).and_then(|x| x.primary_work(s.work_pick.get(id)).cloned()) {
         fetch_item(s, &work.key());
     }
+    moved
+}
+
+pub(crate) fn watch_names(s: &mut App, client: Client) {
+    let (poke, poked) = feed::wake::to_thread();
+    let tx = s.outbox.clone();
+    feed::derive::wanted::watch(client, poked, move |named| tx.send(Bg::Names(named)).is_ok());
+    s.names_poke = Some(poke);
+    s.ov.live.names_again();
+}
+
+fn read_again(s: &mut App) {
+    s.ov.live.names_again();
+    ask_overview(s, Ask::Reset);
 }
 
 pub fn ask_overview(s: &App, ask: Ask) {
@@ -603,10 +664,12 @@ pub fn ask_overview(s: &App, ask: Ask) {
     }
 }
 
-fn changed_elsewhere(s: &mut App, wants: feed::watch::Wants) {
+fn changed_elsewhere(s: &mut App, wants: feed::watch::Wants) -> bool {
     if wants.reset {
-        return reopened(s);
+        reopened(s);
+        return true;
     }
+    let mut moved = wants.extensions;
     if wants.snapshot {
         ui::connect::changed(s);
         ui::delivery::stale(s);
@@ -634,10 +697,11 @@ fn changed_elsewhere(s: &mut App, wants: feed::watch::Wants) {
         && let Some((w, _)) = ui::window::shown(s).into_iter().find(|(_, x)| *x == id)
     {
         ui::window::within(s, w, |s| {
-            selected_changed(s, &id);
+            moved |= selected_changed(s, &id);
             selected_moved(s, &id);
         });
     }
+    moved
 }
 
 fn lead_requests_changed(s: &mut App, touched: Option<&[String]>) {
@@ -661,7 +725,7 @@ fn reopened(s: &mut App) {
     over::earlier::reopened(s);
     over::listing::reopened(s);
     over::worktrees::changed(s);
-    ask_overview(s, Ask::Reset);
+    read_again(s);
     over::inbox::reopened(s);
     over::extensions::reopened(s);
     lead_requests_changed(s, None);
@@ -680,18 +744,7 @@ pub(crate) fn fetch_requests(s: &mut App, id: &str) {
 
 fn fetch_requests_at(s: &mut App, id: &str, delays_ms: &'static [u64]) {
     if let Some(client) = s.hosts.client().cloned() {
-        let (tx, id) = (s.outbox.clone(), id.to_string());
-        let start = std::time::Instant::now();
-        std::thread::spawn(move || {
-            for at in delays_ms {
-                let due = start + std::time::Duration::from_millis(*at);
-                std::thread::sleep(due.saturating_duration_since(std::time::Instant::now()));
-                let fetched_at = std::time::Instant::now();
-                if let Ok(requests) = client.requests(&id) {
-                    let _ = tx.send(Bg::Requests(id.clone(), requests, fetched_at));
-                }
-            }
-        });
+        s.request_reads.fetch(client, s.outbox.clone(), id.to_string(), delays_ms);
     }
 }
 
@@ -717,7 +770,7 @@ pub fn open_link(url: &str) {
         #[cfg(test)]
         OPENED_LINKS.with(|o| o.borrow_mut().push(url.to_string()));
         #[cfg(not(test))]
-        let _ = std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" }).arg(url).spawn();
+        device::open_url(url);
     }
 }
 
@@ -762,10 +815,6 @@ pub fn pick_work(s: &mut App, item: &WorkKey) {
     }
 }
 
-pub fn session_edits(s: &App, id: &str) -> Vec<feed::edits::Edit> {
-    s.panes.get(id).map(|p| feed::edits::edits(p.transcript.items())).unwrap_or_default()
-}
-
 pub fn short_path(s: &App, id: &str, path: &str) -> String {
     let cwd = session(s, id).and_then(|x| x.checkout_path()).unwrap_or_default();
     if let Some(rel) = path.strip_prefix(&format!("{cwd}/")) {
@@ -777,13 +826,7 @@ pub fn short_path(s: &App, id: &str, path: &str) -> String {
 
 pub fn refresh_diff(s: &mut App) {
     let Some(id) = s.selected().map(str::to_string) else { return };
-    let edits = session_edits(s, &id);
-    if s.diff_key == (id.clone(), edits.len()) {
-        return;
-    }
-    let files = edits.iter().rev().map(|e| rune_kit::diff::FileDiff::from_texts(short_path(s, &id, &e.path), &e.old, &e.new)).collect();
-    s.diff.set_files(files);
-    s.diff_key = (id, edits.len());
+    ui::session::show_edits(s, &id);
 }
 
 pub fn show_changes(s: &mut App) {
@@ -801,7 +844,8 @@ fn fetch_item(s: &mut App, key: &WorkKey) {
     }
 }
 
-fn items_changed(s: &mut App, ledger: Option<&str>) {
+fn items_changed(s: &mut App, ledger: Option<&str>) -> bool {
+    let before = s.items.clone();
     let shown: Vec<WorkKey> = ui::window::shown(s).into_iter().filter_map(|(_, id)| session(s, &id).and_then(|x| x.primary_work(s.work_pick.get(&id))).map(|w| w.key())).collect();
     let kept = |k: &WorkKey| shown.contains(k) || ledger.is_some_and(|l| l != k.ledger);
     s.items.retain(|k, _| kept(k));
@@ -809,6 +853,7 @@ fn items_changed(s: &mut App, ledger: Option<&str>) {
     for key in shown.iter().filter(|k| ledger.is_none_or(|l| l == k.ledger)) {
         read_item(s, key);
     }
+    s.items != before
 }
 
 fn read_item(s: &mut App, key: &WorkKey) {
@@ -848,7 +893,10 @@ pub fn send_to(s: &mut App, id: &str, tx: &mut Tx) {
 }
 
 pub fn closed(s: &App, id: &str) -> bool {
-    session(s, id).is_some_and(|x| feed::notice::read_only(x).is_some())
+    match session(s, id) {
+        Some(x) => feed::notice::read_only(x).is_some(),
+        None => pairing::on(),
+    }
 }
 
 pub fn steer_now(s: &mut App, id: &str, tx: &mut Tx) {
@@ -1436,7 +1484,7 @@ pub(crate) fn move_member(set: &mut HashSet<String>, old: &str, new: &str) {
     }
 }
 
-fn follow_rekeys(s: &mut App, learned: impl IntoIterator<Item = (String, String)>) {
+fn follow_rekeys(s: &mut App, learned: impl IntoIterator<Item = (String, String)>) -> bool {
     let mut rekeyed = s.rekeyed.clone();
     for (old, new) in learned {
         if feed::composer::reaches(&rekeyed, &new, &old) {
@@ -1445,8 +1493,9 @@ fn follow_rekeys(s: &mut App, learned: impl IntoIterator<Item = (String, String)
         rekeyed.insert(old, new);
     }
     if rekeyed == s.rekeyed {
-        return;
+        return false;
     }
+    over::layout::touched();
     let before = std::mem::replace(&mut s.rekeyed, rekeyed);
     ui::complete::leave_all_history(s);
     if let Some(id) = s.composer_for.clone() {
@@ -1473,6 +1522,7 @@ fn follow_rekeys(s: &mut App, learned: impl IntoIterator<Item = (String, String)
         if s.composer_for.as_deref() == Some(old.as_str()) {
             s.composer_for = Some(new.clone());
         }
+        streams::catch_up(s, &old);
         if let Some(prev) = s.panes.remove(&old) {
             s.lru.retain(|x| x != &old);
             load_pane(s, &new);
@@ -1512,6 +1562,7 @@ fn follow_rekeys(s: &mut App, learned: impl IntoIterator<Item = (String, String)
         let draft = s.drafts.get(&id).to_string();
         ui::paste::set_composer(s, &draft);
     }
+    true
 }
 
 fn bar_shows_the_wait(s: &App) -> bool {
@@ -1544,265 +1595,19 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     let mut arrived = false;
     let before = quiet::outside(s);
     while let Ok(message) = s.inbox.try_recv() {
-        changed |= !matches!(message, Bg::Snapshot(..) | Bg::Overview(..) | Bg::Tail(..) | Bg::Ledger(..));
-        match message {
-            Bg::Snapshot(at, epoch, seq, sessions, touched) => {
-                let taken = s.ov.live.take_sessions(&at, &epoch, seq, sessions);
-                if taken {
-                    kept::save(s);
-                }
-                if taken && s.ov.live.stale() {
-                    s.sessions = s.ov.live.shared_sessions();
-                    feed::holders::pins().prune(&s.sessions);
-                    over::nav::catalog(s);
-                    fetch_tails(s);
-                    for project in s.ov.live.missing_ledgers() {
-                        fetch_ledger(s, &project);
-                    }
-                }
-                over::projects::catch_up(s);
-                s.status = "live".into();
-                ui::connect::up(s);
-                lead_requests_changed(s, touched.as_deref());
-                for (w, id) in ui::window::shown(s).into_iter().filter(|(_, id)| touched.as_ref().is_none_or(|t| t.contains(id))) {
-                    changed |= touched.is_some();
-                    ui::window::within(s, w, |s| {
-                        selected_changed(s, &id);
-                        if touched.is_some() {
-                            selected_moved(s, &id);
-                        }
-                    });
-                }
-            }
-            Bg::Changed(wants) => changed_elsewhere(s, wants),
-            Bg::Reopened => reopened(s),
-            Bg::LedgerChanged(key, at) => {
-                ui::ready::ledger_changed(s, &key);
-                items_changed(s, Some(&key));
-                over::worksearch::ledger_changed(s, Some(&key));
-                ask_overview(s, Ask::Ledger(key, at));
-            }
-            Bg::LedgersReopened => {
-                ui::ready::reopened(s);
-                items_changed(s, None);
-                over::worksearch::ledger_changed(s, None);
-                ask_overview(s, Ask::Reopened);
-            }
-            Bg::SessionNews => {
-                ask_overview(s, Ask::Refresh);
-                over::listing::news(s);
-                over::worktrees::changed(s);
-            }
-            Bg::SessionsMoved => over::listing::news(s),
-            Bg::Removed(gone) => {
-                over::search::removed(s, &gone);
-                follow_rekeys(s, gone.iter().filter_map(|r| Some((r.id.clone(), r.rekeyed_to.clone()?))));
-                over::earlier::removed(s, &gone);
-                over::listing::removed(s, &gone);
-                over::worktrees::changed(s);
-            }
-            Bg::Item(id, seq, item) => {
-                if s.item_reads.1.get(&id) == Some(&seq) {
-                    s.item_reads.1.remove(&id);
-                    match item {
-                        Some(item) => s.items.insert(id, item),
-                        None => s.items.remove(&id),
-                    };
-                }
-            }
-            Bg::Overview(mut fetched) => {
-                if s.ov.notice.as_deref().is_some_and(|n| n.starts_with(OVERVIEW_FAILED)) {
-                    s.ov.notice = None;
-                }
-                (s.ov.overview_timeout, s.ov.timeout_due) = (None, false);
-                follow_rekeys(s, std::mem::take(&mut fetched.recorded.rekeyed));
-                s.earlier.activity_missing = fetched.recorded.activity_missing;
-                ui::ready::moved(s, &fetched.moved);
-                s.ov.live.refresh(*fetched);
-                kept::save(s);
-                ui::connect::answered(s);
-                s.sessions = s.ov.live.shared_sessions();
-                feed::holders::pins().prune(&s.sessions);
-                over::nav::catalog(s);
-                fetch_tails(s);
-                for project in s.ov.live.missing_ledgers() {
-                    fetch_ledger(s, &project);
-                }
-                arrived = true;
-            }
-            Bg::Tail(id, last_active, result, at) => {
-                s.ov.live.take_tail(&id, last_active, result, at);
-                kept::save(s);
-                fetch_tails(s);
-            }
-            Bg::Ledger(project, started, result) => {
-                s.ov.live.take_ledger(&project, started, result);
-                kept::save(s);
-            }
-            Bg::OverviewError(error, timed_out) => {
-                let failure = format!("{OVERVIEW_FAILED}{error}");
-                if timed_out {
-                    (s.ov.overview_timeout, s.ov.timeout_due) = (Some(failure), true);
-                } else {
-                    s.ov.notice = Some(failure);
-                    (s.ov.overview_timeout, s.ov.timeout_due) = (None, false);
-                }
-            }
-            Bg::SendSettings(busy, rekeyed, queue) => {
-                s.snapshots += 1;
-                s.queue_rows = queue;
-                s.busy_default = Busy::parse(&busy);
-                follow_rekeys(s, rekeyed);
-                ui::complete::goals_moved(s);
-                let (rows, keys, seen) = (&s.queue_rows, &s.rekeyed, s.snapshots);
-                let mut left = Vec::new();
-                for (id, receipts) in s.queued.iter_mut() {
-                    let before = receipts.len();
-                    receipts.retain(|(at, receipt)| feed::composer::queued_note(rows, keys, id, receipt, seen >= at + 2).is_some());
-                    if receipts.len() < before {
-                        left.push(id.clone());
-                    }
-                }
-                s.queued.retain(|_, receipts| !receipts.is_empty());
-                for id in left {
-                    ui::complete::refresh(s, &id);
-                }
-            }
-            Bg::DecisionsRev(rev) => over::inbox::rev_seen(s, &rev),
-            Bg::LeadReplacements(list) => ui::notice::take_replacements(s, list),
-            Bg::Notice(done) => ui::notice::take(s, done),
-            Bg::Link(found) => link::found(s, found),
-            Bg::Sent(id, pending, retry, result) => take_sent(s, id, pending, retry, result),
-            Bg::Stopped(id, result) => {
-                let id = feed::composer::current(&s.rekeyed, &id).to_string();
-                s.stopping.remove(&id);
-                let status = match result {
-                    Ok(stop) => stop.note().to_string(),
-                    Err(error) if error.maybe_delivered => format!("Stop sent, not confirmed: {}", error.message),
-                    Err(error) => format!("Couldn't stop: {}", error.message),
-                };
-                note(s, &id, status);
-            }
-            Bg::Requests(id, requests, fetched_at) => {
-                if s.requests_at.get(&id).is_some_and(|newest| *newest > fetched_at) {
-                    continue;
-                }
-                s.requests_at.insert(id.clone(), fetched_at);
-                s.reopen_undelivered(&requests, fetched_at);
-                if requests.iter().any(|r| !s.is_settled(&r.id) && !s.answer_status.contains_key(&r.id)) && s.status_line.get(&id).is_some_and(|l| s.answer_status.values().any(|a| a == l)) {
-                    s.status_line.remove(&id);
-                }
-                s.requests.insert(id.clone(), requests);
-                let focused = over::focused_need(s);
-                over::requested_needs(s, focused);
-                settings::sessions_changed(&s.sessions, &s.ov.needs, s.ov.needs_count());
-                over::inbox::card_read(s, &id);
-            }
-            Bg::Answered(id, request, result) => {
-                s.answering = None;
-                if let Some(done_at) = s.settled.get_mut(&request) {
-                    *done_at = Some(std::time::Instant::now());
-                }
-                let status = match result {
-                    Ok(()) => "Answered".to_string(),
-                    Err(error) if error.maybe_delivered => format!("Sent, not confirmed: {}", error.message),
-                    Err(error) => {
-                        s.settled.remove(&request);
-                        format!("Not answered: {}", error.message)
-                    }
-                };
-                note(s, &id, status.clone());
-                s.answer_status.insert(request.clone(), status);
-                fetch_requests_at(s, &id, &[0, 2000, 6000, 9000]);
-                over::inbox::answered(s, &id);
-            }
-            Bg::NewSession(loaded) => ui::new_session::take(s, loaded),
-            Bg::Queue(id, asked, result) => ui::queue::take(s, id, asked, result),
-            Bg::Crew(done) => ui::subagents::done(s, done),
-            Bg::QueueDone(id, queue_id, done) => ui::queue::done(s, id, queue_id, done),
-            Bg::Recovered(back) => ui::queue::restore(s, back),
-            Bg::Older(id, generation, result) => history::take_older(s, id, generation, result),
-            Bg::Body(id, generation, item, version, result) => history::take_body(s, id, generation, item, version, result),
-            Bg::Attach(done) => ui::attach::done(s, done, tx),
-            Bg::Complete(done) => ui::complete::done(s, done),
-            Bg::Down(problem) => ui::connect::down(s, problem),
-            Bg::Started(result) => ui::connect::started(s, result),
-            Bg::Looked(id, seq, result) => ui::gone::looked(s, &id, seq, result),
-            Bg::Fixed(id, seq, fix, result) => ui::gone::fixed(s, &id, seq, fix, result),
-        }
+        changed |= arrivals::take(s, message, tx, &mut arrived);
     }
-    let mut busy = false;
-    let mut counter = s.counter;
-    let mut panes_moved = false;
-    let mut caught: Vec<String> = Vec::new();
-    let mut read: Vec<String> = Vec::new();
-    let mut statuses = false;
-    let mut streamed: Vec<(String, feed::wire::Streamed)> = Vec::new();
-    for (id, pane) in s.panes.iter_mut() {
-        let mut moved = false;
-        if let Some(replay) = &mut pane.replay {
-            let (c, more) = replay.pump(t, &mut pane.transcript);
-            moved |= c;
-            busy |= more;
-            if !more {
-                pane.status = "replay finished".into();
-            }
-        }
-        let arrived: Vec<Message> = pane.live.as_ref().map(|rx| rx.try_iter().collect()).unwrap_or_default();
-        if pane.live.is_some() {
-            for message in arrived {
-                match message {
-                    Message::Batch(b) => {
-                        streamed.extend(feed::inspect::streamed(&b.events).into_iter().map(|x| (id.clone(), x)));
-                        history::batch_arrived(pane, t);
-                        let at = pane.transcript.seq;
-                        moved |= pane.transcript.apply(b.seq, b.events);
-                        panes_moved |= pane.read_through && pane.transcript.seq != at;
-                    }
-                    Message::Status(status) => {
-                        if status == "live" && !pane.caught_up {
-                            pane.last_batch = pane.last_batch.min(t);
-                        }
-                        if status.starts_with("reconnecting") && !pane.caught_up && pane.transcript.items().is_empty() && !caught.contains(id) {
-                            caught.push(id.clone());
-                        }
-                        statuses |= pane.status != status;
-                        pane.status = status;
-                    }
-                    Message::CaughtUp => {
-                        caught.push(id.clone());
-                        read.push(id.clone());
-                        panes_moved |= !std::mem::replace(&mut pane.read_through, true);
-                    }
-                    Message::Ended => panes_moved |= std::mem::take(&mut pane.read_through),
-                }
-            }
-            if !pane.caught_up && !caught.contains(id) && wake::due_clock(pane.last_batch + REPLAY_QUIET_SECS, t) {
-                caught.push(id.clone());
-            }
-        }
-        if moved {
-            pane.rebuild(&mut counter);
-            changed = true;
-            panes_moved = true;
-        }
-    }
-    s.counter = counter;
-    s.panes_moved |= panes_moved;
-    changed |= !caught.is_empty() || statuses;
-    for id in caught {
-        history::caught_up(s, &id);
-    }
-    for id in read {
-        s.ov.live.transcript_read(&id);
-    }
-    changed |= !streamed.is_empty();
-    for (id, x) in streamed {
-        ui::inspect::streamed(s, &id, x);
-    }
+    ledger_pace::follow(s);
+    let polled = streams::poll(s, t);
+    changed |= polled.changed;
     changed |= place_overview_timeout(s);
     if s.ov.live.stale() || (s.panes_moved && wake::due_clock(s.built_at + PANE_REBUILD_SECS, s.clock)) {
         changed |= rebuild(s);
+    }
+    if let Some(poke) = &s.names_poke {
+        for id in s.ov.live.wanted().take() {
+            let _ = poke.send(id);
+        }
     }
     if arrived {
         over::nav::refresh(s);
@@ -1847,7 +1652,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     changed |= views::pump(s);
     changed |= ui::panel_views::pump(s);
     ui::panel::reveal(s, tx);
-    changed |= ui::send_bar::expire_notes(s);
+    changed |= ui::send_bar::expire_notes(s) | shell::swipe::settle(s);
     let retries: Vec<_> = ui::window::shown(s).into_iter().filter(|(_, id)| ui::subagents::retry_due(s, id)).collect();
     for (w, id) in retries {
         ui::window::within(s, w, |s| ui::subagents::retry(s, &id));
@@ -1867,6 +1672,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     changed |= ui::notice::poll(s);
     changed |= ui::tabs::expire(s);
     changed |= over::nav::due(s);
+    pairing::tick(s);
     if s.ov.live.stale() {
         changed |= rebuild(s);
     }
@@ -1876,7 +1682,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     if let Some(id) = s.composer_for.clone() {
         s.drafts.set(&id, &ui::paste::draft(s));
     }
-    over::layout::save(s);
+    over::layout::save_if_touched(s, changed);
     changed |= minute(s);
     if quiet::shown_minute(s).is_some_and(|m| m != s.ov.d.shown) {
         changed |= rebuild(s);
@@ -1893,7 +1699,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     if let Some(due) = over::worksearch::wait(s) {
         s.wake.at(tx, due);
     }
-    if busy {
+    if polled.busy {
         s.wake.after(tx, Duration::from_millis(16));
     }
     wake::arm(wake::Window::Main, &mut s.wake, tx);
@@ -1929,6 +1735,11 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 fn on_focus(s: &mut App, focused: bool, _: &mut Tx) {
     hotkey::focus(feed::hotkey::Window::Main, focused);
     ui::window::note_focus(s, ui::window::MAIN, focused);
+    if focused {
+        pairing::focused(s);
+    } else {
+        kept::leaving(s);
+    }
 }
 
 fn on_quit(s: &mut App, _: &mut Tx) {
@@ -1945,57 +1756,5 @@ fn on_quit(s: &mut App, _: &mut Tx) {
 pub const AMBIENT_FPS: f32 = 30.0;
 
 fn main() {
-    // An installer reopens the app with MAC_APP_QUIET set, to come back behind the app in front.
-    let quiet = std::env::var_os("MAC_APP_QUIET").is_some();
-    #[cfg(target_os = "macos")]
-    rune_mac::launch();
-    if let Some(code) = notify::helper() {
-        std::process::exit(code);
-    }
-    if args().iter().any(|a| a == "--voice") {
-        voice::run_alone(quiet);
-        return;
-    }
-    if args().iter().any(|a| a == "--link-scheme") {
-        println!("{}", link::SCHEME);
-        return;
-    }
-    rune::url_schemes([link::SCHEME]);
-    if !rune::single_instance(link::INSTANCE) || !instance::only_copy(link::LOCK, quiet) {
-        return;
-    }
-    notify::listen();
-    #[cfg(target_os = "macos")]
-    wheel::install();
-    let main = rune::App::new(AppSpec::<App> {
-        poll: Some(poll),
-        on_key: Some(on_key),
-        setup: Some(ui::attach::setup),
-        fonts: rune_theme_opencode::FONTS,
-        families: rune_theme_opencode::FAMILIES,
-        min_size: Some(shell::onscreen::MIN_SIZE),
-        ..AppSpec::new("Agenthail", (1440.0, 900.0), init, ui::view)
-    });
-    let mut app = main
-        .turn_scope_with_key(ui::window::on_enter, ui::window::on_leave)
-        .chrome(ui::window::CHROME)
-        .window_options(WindowOptions::default().transparent(true).resizable(true).visible(true))
-        .srgb_blend(true)
-        .ambient_fps(AMBIENT_FPS)
-        .on_quit(on_quit)
-        .on_focus(on_focus)
-        .on_window(shell::onscreen::watch)
-        .on_displays(|_, _| shell::onscreen::refit())
-        .on_open_url(link::on_open_url);
-    wake::connect(&wake::MAIN, app.handle());
-    hotkey::keep(app.handle());
-    app.handle().update(|_, _| hotkey::sync());
-    let mut prefs = settings::spec();
-    prefs.options = WindowOptions::default().visible(false).resizable(true);
-    let (handle, window) = app.window(prefs);
-    settings::keep(handle, window);
-    if quiet {
-        app = app.open_inactive();
-    }
-    menubar::install(menubar::with_menus(app)).run();
+    device::run();
 }

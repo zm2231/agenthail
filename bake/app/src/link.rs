@@ -15,6 +15,9 @@ pub struct Found {
 }
 
 pub fn on_open_url(s: &mut App, url: &str, tx: &mut Tx) {
+    if crate::pairing::on() && feed::computers::is_invite(url) {
+        return crate::pairing::offered(s, url);
+    }
     let Some(link) = Link::parse(url, SCHEME) else {
         eprintln!("agenthail: ignored a link it doesn't handle");
         return;

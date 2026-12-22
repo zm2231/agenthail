@@ -1,7 +1,9 @@
 use feed::catalog::Session;
 use feed::native_queue::{self as nq, Act};
 use rune::{El, col, el, row, text, text_input};
-use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, IconButton, IconButtonVariant, Kit, Menu, MenuItem};
+use agenthail_ui::dialog::Dialog;
+use agenthail_ui::menu::{Menu, MenuItem};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
 
 use super::{Editor, act, close_editor, fetch, open_editor, reload, save_editor};
 use crate::App;
@@ -99,7 +101,7 @@ fn row_menu(s: &App, session: &str, item_id: &str, layer: &mut Vec<El>, k: &Kit)
             act(s, &session, a.clone());
         }
     };
-    let mut m = Menu::new(menu_key(item_id)).open(true).min_width(180.0).on_close(|s: &mut App| s.native_queue.menu = None);
+    let mut m = Menu::new(menu_key(item_id)).title("Queued message").open(true).min_width(180.0).on_close(|s: &mut App| s.native_queue.menu = None);
     m = m.item(MenuItem::new("Start now").key("codex-queue-start-now").on_select(run(Act::Start(Some(item.id.clone())))));
     if let Some(original) = item.editable_text() {
         let (session, id) = (session.to_string(), item.id.clone());
@@ -119,7 +121,7 @@ fn row_menu(s: &App, session: &str, item_id: &str, layer: &mut Vec<El>, k: &Kit)
         m = m.item(MenuItem::new("Move down").key("codex-queue-move-down").disabled(index + 1 == q.items.len()).on_select(shift(1)));
     }
     m = m.separator().item(MenuItem::new("Delete").key("codex-queue-delete").danger(true).on_select(run(Act::Delete(item.id.clone()))));
-    let _ = m.build(k, layer);
+    m.build(k, layer);
 }
 
 fn editor(e: &Editor, layer: &mut Vec<El>, k: &Kit) {
@@ -145,7 +147,7 @@ fn editor(e: &Editor, layer: &mut Vec<El>, k: &Kit) {
         .child(Button::new("Cancel").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(close_editor).build(k).key("codex-queue-editor-cancel"))
         .child(Button::new(save).variant(ButtonVariant::Contrast).control_size(ControlSize::Small).disabled(!ok).on_press(save_editor).build(k).key("codex-queue-editor-save"));
     let title = if e.item.is_none() { "Add to Codex queue" } else { "Edit queued input" };
-    Dialog::new("codex-queue-editor", title).open(true).fit().width(400.0).on_close(close_editor).child(body.child(buttons)).build(k, layer);
+    Dialog::new("codex-queue-editor", title).open(true).width(400.0).on_close(close_editor).child(body.child(buttons)).build(k, layer);
 }
 
 pub(crate) fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {

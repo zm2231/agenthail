@@ -1,12 +1,100 @@
 use feed::prefs::Failure;
 use rune::{El, ScrollSpec, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonSkin, Kit, Select, SelectAppearance, Switch};
+use agenthail_ui::menu::Select;
+use rune_kit::{Button, ButtonSkin, Kit, SegmentedControl, SelectAppearance, Switch};
 
+use agenthail_ui::form;
 use agenthail_ui::theme::{self, BODY, META, TITLE};
 use super::{Prefs, toggle_select};
 
+const WORDS: f32 = 160.0;
+
+pub fn gutter() -> f32 {
+    match (form::touch(), form::compact()) {
+        (false, _) => theme::space::S32,
+        (true, true) => theme::space::S16,
+        (true, false) => theme::space::S24,
+    }
+}
+
+pub fn spread(row: El) -> El {
+    if form::touch() { row.flex_wrap() } else { row }
+}
+
+pub fn told(words: El) -> El {
+    if form::touch() { words.wrap_anywhere().min_w(0.0).shrink() } else { words }
+}
+
+pub fn wrapped(words: El) -> El {
+    if form::touch() { words.wrap_anywhere() } else { words.wrap() }
+}
+
+pub fn lead(words: El) -> El {
+    let words = words.grow(1.0).min_w(0.0);
+    if form::touch() { words.flex_basis(WORDS) } else { words }
+}
+
+pub fn room() -> Option<f32> {
+    let shape = form::shape();
+    let shape = shape.fold.map_or(shape, |fold| crate::shell::narrow::half(shape, fold).1);
+    let [_, right, _, left] = shape.safe;
+    form::compact().then(|| shape.size.0 - left - right - 2.0 * (gutter() + theme::space::S16))
+}
+
+pub fn segments(control: SegmentedControl, in_card: bool, k: &Kit) -> SegmentedControl {
+    let Some(room) = room() else {
+        return control.fit();
+    };
+    let held = control.width(Some(if in_card { room } else { room + 2.0 * theme::space::S16 }));
+    let even = Kit { segments_fit_labels: false, ..k.clone() };
+    if held.labels_fit(&even) { held.fit() } else { held }
+}
+
+pub fn page_room() -> f32 {
+    let shape = form::shape();
+    let [_, right, _, left] = shape.safe;
+    match (form::touch(), room()) {
+        (false, _) => f32::INFINITY,
+        (_, Some(room)) => room,
+        _ => {
+            let whole = match shape.fold {
+                Some(fold) if fold.across => shape.size.0 - right - left,
+                Some(fold) => shape.size.0 - right - fold.to,
+                None => shape.size.0 - right - left - super::touch::side_width(),
+            };
+            whole - 2.0 * (gutter() + theme::space::S16)
+        }
+    }
+}
+
+pub fn card_room(padding: f32) -> f32 {
+    page_room() + 2.0 * (theme::space::S16 - padding)
+}
+
+pub fn field(width: f32) -> f32 {
+    room().unwrap_or((width * form::text_scale()).min(page_room()))
+}
+
+pub fn here(words: &str) -> String {
+    if !form::touch() {
+        return words.to_string();
+    }
+    let name = crate::pairing::here();
+    words.replace("this Mac", &name).replace("this computer", &name)
+}
+
+pub fn own() -> &'static str {
+    if form::touch() { "phone" } else { "computer" }
+}
+
+pub fn column() -> f32 {
+    if form::touch() { f32::INFINITY } else { agenthail_ui::page::metrics().settings_width }
+}
+
 pub fn scroll(page: El) -> El {
-    col().key("settings-scroll").w_full().grow(1.0).min_w(0.0).scroll(ScrollSpec { stick_bottom: false }).child(col().w_full().px(theme::space::S32).pt(24.0).pb(32.0).child(page.w_full().max_w(agenthail_ui::page::metrics().settings_width)))
+    let above_the_crease = form::shape().fold.is_some_and(|fold| fold.across);
+    let under = if form::touch() && form::shape().keyboard == 0.0 && !above_the_crease { form::shape().safe[2] } else { 0.0 };
+    crate::shell::beside::scrolls("settings-scroll", col().w_full().grow(1.0).min_w(0.0).scroll(ScrollSpec { stick_bottom: false }), 0.0).child(col().w_full().px(gutter()).pt(24.0).pb(32.0 + under).child(page.w_full().max_w(column())))
 }
 
 pub fn button(label: impl Into<String>) -> Button {
@@ -43,43 +131,58 @@ pub fn section(title: &str, rows: Vec<El>, footer: Option<String>, k: &Kit) -> E
     }
     out = out.child(card);
     if let Some(footer) = footer {
-        out = out.child(text(footer).font(k.text(META)).color(theme::ink2()).wrap());
+        out = out.child(wrapped(text(here(&footer)).font(k.text(META)).color(theme::ink2())));
     }
     out
 }
 
 pub fn line(label: &str, detail: Option<String>, control: El, k: &Kit) -> El {
-    let mut words = col().gap(2.0).grow(1.0).min_w(0.0).child(text(label.to_string()).font(k.text(BODY)).color(theme::ink()).wrap());
+    let mut words = lead(col().gap(2.0)).child(text(label.to_string()).font(k.text(BODY)).color(theme::ink()).wrap());
     if let Some(detail) = detail.filter(|d| !d.is_empty()) {
-        words = words.child(text(detail).font(k.text(META)).color(theme::ink2()).wrap());
+        words = words.child(wrapped(text(here(&detail)).font(k.text(META)).color(theme::ink2())));
+    }
+    beside(words, control)
+}
+
+pub fn beside(words: El, control: El) -> El {
+    if form::touch() {
+        return row().w_full().flex_wrap().gaps(0.0, 16.0).items_center().px(16.0).py(6.0).child(words.py(6.0)).child(control.max_w_full());
     }
     row().w_full().gap(16.0).items_center().px(16.0).py(12.0).child(words).child(control)
 }
 
+pub fn easy_to_tap(switch: El) -> El {
+    if form::touch() { switch.min_w(form::TARGET).min_h(form::TARGET).justify_end() } else { switch }
+}
+
 pub fn fact(label: &str, value: String, k: &Kit) -> El {
-    row().w_full().gap(16.0).items_center().px(16.0).py(8.0).child(text(label.to_string()).font(k.text(BODY)).color(theme::ink()).grow(1.0)).child(text(value).font(k.text(BODY)).color(theme::ink2()))
+    spread(row().w_full().gap(16.0).items_center().px(16.0).py(8.0)).child(text(label.to_string()).font(k.text(BODY)).color(theme::ink()).grow(1.0)).child(told(text(value).font(k.text(BODY)).color(theme::ink2())))
 }
 
 pub fn words(value: impl Into<String>, k: &Kit) -> El {
-    row().w_full().px(16.0).py(12.0).child(text(value.into()).font(k.text(META)).color(theme::ink2()).wrap().grow(1.0))
+    row().w_full().px(16.0).py(12.0).child(wrapped(text(here(&value.into())).font(k.text(META)).color(theme::ink2())).grow(1.0))
+}
+
+pub fn elsewhere(what: &str, k: &Kit) -> El {
+    wrapped(text(format!("{what} in Agenthail on {}.", crate::pairing::here())).key("settings-elsewhere").font(k.text(META)).color(theme::ink2()))
 }
 
 pub fn problem(value: impl Into<String>, k: &Kit) -> El {
-    row().w_full().px(16.0).py(12.0).child(text(value.into()).font(k.text(META)).color(theme::fail()).wrap().grow(1.0))
+    row().w_full().px(16.0).py(12.0).child(wrapped(text(here(&value.into())).font(k.text(META)).color(theme::fail())).grow(1.0))
 }
 
 pub fn failure(s: &Prefs, f: &Failure, k: &Kit) -> El {
     let f = &super::explain(s, f);
     let color = if f.denied || f.uncertain { theme::you() } else { theme::fail() };
-    text(f.message.clone()).font(k.text(META)).color(color).wrap()
+    wrapped(text(here(&f.message)).font(k.text(META)).color(color))
 }
 
 pub fn reading(what: &str, k: &Kit) -> El {
-    text(format!("Reading {what}…")).font(k.text(META)).color(theme::ink3())
+    text(here(&format!("Reading {what}…"))).font(k.text(META)).color(theme::ink3())
 }
 
 pub fn switch(key: &str, label: &str, on: bool, disabled: bool, flip: impl Fn(&mut Prefs) + 'static, k: &Kit) -> El {
-    Switch::new(on).label(label.to_string()).hide_label().disabled(disabled).on_toggle(flip).build(k).key(format!("settings-{key}"))
+    easy_to_tap(Switch::new(on).label(label.to_string()).hide_label().disabled(disabled).on_toggle(flip).build(k).key(format!("settings-{key}")))
 }
 
 pub struct Picker<'a> {
@@ -94,7 +197,7 @@ pub fn select(s: &Prefs, Picker { key, label, disabled }: Picker<'_>, choices: V
     let values = choices.clone();
     Select::new(key, &labels)
         .appearance(SelectAppearance::Field)
-        .width(220.0)
+        .width(field(220.0))
         .current(picked)
         .placeholder("Choose…")
         .label(label.to_string())

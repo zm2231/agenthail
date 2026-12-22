@@ -20,6 +20,7 @@ pub enum Asked {
     TakeBack(Box<Queued>),
     Answer { session: String, ask: String },
     ShowSurface(String),
+    ShowChat(String),
 }
 
 thread_local! {
@@ -127,6 +128,15 @@ fn waits_on_decision(s: &App, ask: &str) -> bool {
     !ask.is_empty() && s.ov.inbox.inbox.as_ref().is_some_and(|i| i.decisions.iter().any(|d| d.requests.iter().any(|r| r.id == ask)))
 }
 
+#[cfg(test)]
+pub fn asked() -> usize {
+    ASKED.with_borrow(Vec::len)
+}
+
+pub fn forget_asked() {
+    ASKED.take();
+}
+
 fn take_asked(s: &mut App) -> bool {
     let list = ASKED.with_borrow_mut(std::mem::take);
     for what in &list {
@@ -142,7 +152,12 @@ fn take_asked(s: &mut App) -> bool {
                 answer(s, &id, ask);
             }
             Asked::ShowSurface(surface) => crate::over::sessions::show_surface(s, surface),
+            Asked::ShowChat(id) => {
+                let id = feed::composer::current(&s.rekeyed, id).to_string();
+                crate::over::nav::go(s, agenthail_ui::nav::Route::session(&id));
+            }
         }
+        crate::shell::narrow::picked(s);
     }
     !list.is_empty()
 }
@@ -154,8 +169,7 @@ pub fn poll(s: &mut App) -> bool {
             && panel.asked == Some(seq)
         {
             panel.asked = None;
-            panel.history = Some(history);
-            changed = true;
+            changed |= crate::differs::set(&mut panel.history, Some(history));
         }
     }
     let shown = shown(s);

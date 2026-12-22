@@ -5,7 +5,8 @@ use std::time::Instant;
 use feed::search::{Activity, Filter, Page, kind_label};
 use feed::wake::Sender;
 use rune::{Color, El, Key, KeyEvent, ScrollSpec, TextEdit, TextStyle, Tx, col, el, icon, row, text, text_input};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Select, Spinner};
+use agenthail_ui::menu::Select;
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Spinner};
 use rune_theme_opencode::icons;
 
 use agenthail_ui::wake::channel;
@@ -223,6 +224,7 @@ pub fn view(s: &App, layer: &mut Vec<El>, k: &Kit) {
     labels.extend(p.list.kinds.iter().map(|x| kind_label(x)));
     let current = if p.kind.is_empty() { ALL_EVENTS.to_string() } else { kind_label(&p.kind) };
     let kinds = Select::new("activity-kind", &labels)
+        .title("Show")
         .current(Some(&current))
         .open(p.kind_open)
         .on_toggle(|s: &mut App| {
@@ -252,8 +254,7 @@ pub fn view(s: &App, layer: &mut Vec<El>, k: &Kit) {
         .border_sides([0.0, 0.0, 1.0, 0.0], ui::rule(k))
         .child(icon(&icons::MAGNIFYING_GLASS, k.text_size(16.0)).color(k.c.icon_base))
         .child(input)
-        .child(kinds)
-        .child(ui::ghost_keys(&["esc"], k));
+        .child(kinds);
     let mut list = col().w_full().gap(2.0).padding(8.0);
     let long = too_long(p);
     if long {
@@ -283,6 +284,13 @@ pub fn view(s: &App, layer: &mut Vec<El>, k: &Kit) {
     } else if p.list.has_more && !long {
         foot = foot.child(Button::new("Load more").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).build(k).key("activity-more").on_press(|s: &mut App| load(s, false)));
     }
+    if agenthail_ui::form::touch() {
+        let close = rune::TxHandler::new(|s: &mut App, _: &mut Tx| close(s));
+        layer.extend(agenthail_ui::dialog::full("activity", "Activity history", &close, search, list.child(foot), k));
+        layer.extend(pops);
+        return;
+    }
+    let search = search.child(ui::ghost_keys(&["esc"], k));
     let title = row().w_full().gap(10.0).items_center().px(16.0).pt(14.0).child(text("Activity history".to_string()).font(k.text(BODY_STRONG)).color(strong(k))).child(ui::spacer());
     let panel = col()
         .key("activity")

@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use feed::catalog::Session;
 use feed::derive::Target;
 
@@ -28,6 +30,7 @@ pub struct ChatRow {
     pub lead: bool,
     pub mark: Option<Mark>,
     pub second: Option<Second>,
+    pub computer: Option<String>,
     pub marks: Marks,
     pub selected: bool,
     pub gist: String,
@@ -94,16 +97,42 @@ fn second(s: &App, x: &Session, mark: Option<Mark>) -> Option<Second> {
     }
 }
 
+fn title(s: &App, x: &Session) -> String {
+    feed::derive::text::short_title(&s.ov.d.title(x), TITLE_CHARS)
+}
+
+fn computer(x: &Session) -> String {
+    if x.host.name.trim().is_empty() { crate::pairing::here() } else { x.host.name.clone() }
+}
+
+pub fn alike<'a>(s: &App, shown: impl IntoIterator<Item = &'a Session>) -> HashMap<String, String> {
+    let mut by_title: HashMap<String, Vec<&Session>> = HashMap::new();
+    for x in shown {
+        by_title.entry(title(s, x)).or_default().push(x);
+    }
+    let host = |x: &Session| if x.host.id.is_empty() { computer(x) } else { x.host.id.clone() };
+    by_title.retain(|_, rows| rows.iter().any(|x| host(x) != host(rows[0])));
+    if by_title.is_empty() {
+        return HashMap::new();
+    }
+    let known = s.ov.d.hosts.iter().map(|h| (h.id.as_str(), h.name.as_str()));
+    let mut theirs: Vec<(&str, &str)> = by_title.values().flatten().map(|x| (x.host.id.as_str(), x.host.name.as_str())).collect();
+    theirs.sort_unstable();
+    let labels = feed::projects::host_labels(known.chain(theirs).filter(|(id, name)| !id.is_empty() && !name.trim().is_empty()));
+    by_title.into_values().flatten().map(|x| (x.id.clone(), labels.get(&x.host.id).cloned().unwrap_or_else(|| computer(x)))).collect()
+}
+
 pub fn chat_row(s: &App, x: &Session, depth: u8, lead: bool, selected: Option<&str>) -> ChatRow {
     let mark = mark(s, x);
     ChatRow {
         id: x.id.clone(),
-        title: feed::derive::text::short_title(&s.ov.d.title(x), TITLE_CHARS),
+        title: title(s, x),
         surface: x.surface.clone(),
         depth,
         lead,
         mark,
         second: second(s, x, mark),
+        computer: None,
         marks: Marks::of(x),
         selected: selected == Some(x.id.as_str()),
         gist: crate::over::lead::waiting_words(&s.ov.d.gist(x)),
@@ -161,7 +190,7 @@ pub fn is_open(s: &App, key: &str, current: Option<&str>) -> bool {
 }
 
 fn needs_in(s: &App, key: &str) -> usize {
-    s.ov.needs_count().map_or(0, |_| s.ov.needs.iter().filter(|n| n.project_key == key).count())
+    s.ov.needs_in(key).unwrap_or_default()
 }
 
 fn on_project(s: &App, key: &str) -> bool {
@@ -213,7 +242,11 @@ pub fn other_group(s: &App, selected: Option<&str>) -> Option<Group> {
 pub fn projects(s: &App, current: Option<&str>, selected: Option<&str>) -> Projects {
     let wanted = |key: &str| current == Some(key) || s.ov.needs.iter().any(|n| n.project_key == key) || s.ov.groups.get(key) == Some(&true);
     let shelf = crate::over::projects::shelf(s, None, wanted);
-    let groups = shelf.pinned.iter().chain(&shelf.recent).filter_map(|key| s.ov.d.project(key)).map(|p| project_group(s, p, current, selected)).chain(other_group(s, selected)).collect();
+    let mut groups: Vec<Group> = shelf.pinned.iter().chain(&shelf.recent).filter_map(|key| s.ov.d.project(key)).map(|p| project_group(s, p, current, selected)).chain(other_group(s, selected)).collect();
+    let mut computers = alike(s, groups.iter().flat_map(|g| &g.chats).filter_map(|c| s.ov.d.session(&c.id).or_else(|| crate::ui::gone::shown(s, &c.id))));
+    for c in groups.iter_mut().flat_map(|g| &mut g.chats) {
+        c.computer = computers.remove(&c.id);
+    }
     Projects { groups, more: shelf.more }
 }
 

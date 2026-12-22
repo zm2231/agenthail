@@ -53,7 +53,7 @@ fn tail(items: Vec<Item>) -> Tail {
 fn overview_with(sessions: Vec<Session>) -> Overview {
     let recorded: Recorded = serde_json::from_value(json!({"updatedAt": "2026-11-24T12:00:00Z", "projects": [{"id": "p", "displayName": "P"}]})).unwrap();
     let mut ov = Overview::default();
-    ov.refresh(Fetched { recorded, sessions: std::sync::Arc::new(sessions), ledgers: Default::default(), held: Vec::new(), asked: Vec::new(), actors_at: Instant::now(), usage: None, moved: Vec::new() });
+    ov.refresh(Fetched { recorded, sessions: std::sync::Arc::new(sessions), ledgers: Default::default(), held: Vec::new(), usage: None, moved: Vec::new() });
     ov
 }
 
@@ -137,6 +137,17 @@ fn reads_in_flight_stay_bounded_when_the_recent_sessions_change() {
     assert!(tails.due(&batch("b"), now, &HashSet::new()).is_empty(), "earlier reads still count while they run");
     tails.take(&first[0].0, first[0].1.clone(), Err("timed out".into()));
     assert_eq!(tails.due(&batch("b"), now, &HashSet::new()).len(), 1);
+}
+
+#[test]
+fn a_world_rebuilt_from_unchanged_panes_shows_the_same_and_a_new_line_does_not() {
+    let mut ov = overview_with(vec![session("a", "2026-11-24T11:58:00Z"), session("b", "2026-11-24T11:59:00Z")]);
+    let a = [said("1", "2026-11-24T10:00:00Z", "start")];
+    let b = [said("1", "2026-11-24T11:00:00Z", "other")];
+    let first = ov.world(&[("a", &a, Some(1)), ("b", &b, Some(1))]);
+    assert!(first.same_shown(&ov.world(&[("a", &a, Some(1)), ("b", &b, Some(1))])), "the same panes again");
+    let grown = [said("1", "2026-11-24T10:00:00Z", "start"), said("2", "2026-11-24T11:59:30Z", "more")];
+    assert!(!first.same_shown(&ov.world(&[("a", &grown, Some(2)), ("b", &b, Some(1))])), "a chat that said more");
 }
 
 #[test]

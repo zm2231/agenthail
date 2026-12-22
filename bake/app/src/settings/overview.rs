@@ -1,8 +1,9 @@
 use std::cell::RefCell;
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use feed::catalog::Session;
-use feed::health::{self, Card, Fix, Grant, Permissions, Tally, Tone};
+use feed::health::{self, Card, Fix, Grant, Permissions, Standing, Tally, Tone};
 use feed::prefs::Failure;
 use rune::{Color, El, col, el, row, text};
 use rune_kit::{ControlSize, Kit, Spinner};
@@ -16,14 +17,15 @@ pub const TAB: usize = 0;
 #[derive(Default)]
 pub struct Overview {
     pub permissions: Option<Result<Permissions, Failure>>,
-    tally: Tally,
-    needs: usize,
+    pub tally: Tally,
+    pub needs: usize,
     shown: HashSet<String>,
     stale: bool,
 }
 
 thread_local! {
     static LIVE: RefCell<(Tally, usize)> = const { RefCell::new((Tally::new(), 0)) };
+    static CHATS: RefCell<Arc<Vec<Session>>> = RefCell::default();
 }
 
 pub fn initial() -> Overview {
@@ -31,7 +33,17 @@ pub fn initial() -> Overview {
     Overview { tally, needs, ..Overview::default() }
 }
 
-pub fn sessions_changed(sessions: &[Session], needs: &[feed::derive::Need], counted: Option<usize>) {
+pub fn forget() {
+    LIVE.take();
+    CHATS.take();
+}
+
+pub fn chats() -> Arc<Vec<Session>> {
+    CHATS.with_borrow(Arc::clone)
+}
+
+pub fn sessions_changed(sessions: &Arc<Vec<Session>>, needs: &[feed::derive::Need], counted: Option<usize>) {
+    CHATS.set(sessions.clone());
     let fresh = (health::tally(sessions, needs), counted.unwrap_or_default());
     let moved = LIVE.with(|l| {
         let mut held = l.borrow_mut();
@@ -93,13 +105,17 @@ fn fix(s: &mut Prefs, card: &Card, fix: &Fix) {
 }
 
 fn dot(label: String, color: Color, k: &Kit) -> El {
-    row().gap(4.0).items_center().child(el().size(7.0, 7.0).radius(3.5).fill(color)).child(text(label).font(k.text(META)).color(theme::ink2()))
+    row().gap(4.0).min_w(0.0).shrink().items_center().child(el().size(7.0, 7.0).shrink_by(0.0).radius(3.5).fill(color)).child(parts::told(text(label).font(k.text(META)).color(theme::ink2())))
 }
 
 fn grant_row(g: &Grant, k: &Kit) -> El {
-    let color = if g.granted() { theme::pass() } else { theme::fail() };
-    let mut line = row().w_full().gap(12.0).items_center().px(16.0).py(8.0).child(text(g.title()).font(k.text(BODY)).color(theme::ink())).child(dot(g.state_label(), color, k)).child(el().grow(1.0));
-    if !g.granted() && !g.url.is_empty() {
+    let color = match g.standing() {
+        Standing::Granted => theme::pass(),
+        Standing::Refused => theme::fail(),
+        Standing::Unchecked => theme::ink3(),
+    };
+    let mut line = parts::spread(row().w_full().gap(12.0).items_center().px(16.0).py(8.0)).child(parts::told(text(g.title()).font(k.text(BODY)).color(theme::ink()))).child(dot(g.state_label(), color, k)).child(el().grow(1.0));
+    if !g.granted() && !g.url.is_empty() && !agenthail_ui::form::touch() {
         let url = g.url.clone();
         line = line.child(
             parts::button("Open System Settings")
@@ -124,17 +140,18 @@ fn permissions(s: &Prefs, k: &Kit) -> Option<El> {
         rows.push(parts::problem(problem, k));
     }
     rows.extend(state.grants.iter().map(|g| grant_row(g, k)));
-    if state.askable() {
+    if agenthail_ui::form::touch() {
+        if !state.grants.iter().any(|g| g.standing() == Standing::Refused) {
+            return Some(section("Privacy permissions", rows, state.held_by(), k));
+        }
+        let words = format!("macOS asks for these on its own screen. Open Agenthail's Settings on {} to allow them.", crate::pairing::here());
+        rows.push(row().w_full().px(16.0).py(12.0).child(parts::lead(parts::wrapped(text(words).font(k.text(META)).color(theme::ink2())))).key("settings-permissions-there"));
+    } else if state.askable() {
         let asking = saving(s, "permissions-ask");
         let button = parts::button("Ask macOS").control_size(ControlSize::Small).disabled(asking || busy(s)).on_press(ask).build(k).key("settings-permissions-ask");
         rows.push(
-            row()
-                .w_full()
-                .gap(12.0)
-                .items_center()
-                .px(16.0)
-                .py(8.0)
-                .child(text(health::ASK_NOTE).font(k.text(META)).color(theme::ink2()).wrap().grow(1.0).min_w(0.0))
+            parts::spread(row().w_full().gap(12.0).items_center().px(16.0).py(8.0))
+                .child(parts::lead(text(health::ASK_NOTE).font(k.text(META)).color(theme::ink2()).wrap()))
                 .children(asking.then(|| Spinner::new().size(k.text_size(11.0)).build(k)))
                 .child(button),
         );
@@ -143,12 +160,13 @@ fn permissions(s: &Prefs, k: &Kit) -> Option<El> {
     Some(section("Privacy permissions", rows, footer, k))
 }
 
-fn details(s: &Prefs, card: &Card, lines: &[String], k: &Kit) -> Option<El> {
+pub fn details(s: &Prefs, id: &str, lines: &[String], k: &Kit) -> Option<El> {
     if lines.is_empty() {
         return None;
     }
-    let open = s.overview.shown.contains(&card.surface);
-    let id = card.surface.clone();
+    let open = s.overview.shown.contains(id);
+    let key = format!("settings-details-{id}");
+    let id = id.to_string();
     let toggle = parts::button("Details")
         .control_size(ControlSize::Small)
         .on_press(move |s: &mut Prefs| {
@@ -157,18 +175,18 @@ fn details(s: &Prefs, card: &Card, lines: &[String], k: &Kit) -> Option<El> {
             }
         })
         .build(k)
-        .key(format!("settings-details-{}", card.surface));
+        .key(key);
     let mut out = col().w_full().gap(4.0).child(row().child(toggle));
     if open {
         for line in lines {
-            out = out.child(text(line.clone()).font(k.text(META)).color(theme::ink2()).wrap());
+            out = out.child(parts::wrapped(text(parts::here(line)).font(k.text(META)).color(theme::ink2())));
         }
     }
     Some(out)
 }
 
 fn problem_line(s: &Prefs, card: &Card, sentence: &str, k: &Kit) -> El {
-    let mut line = row().w_full().gap(12.0).items_center().child(text(sentence.to_string()).font(k.text(META)).color(theme::ink2()).wrap().grow(1.0).min_w(0.0));
+    let mut line = parts::spread(row().w_full().gap(12.0).items_center()).child(parts::lead(parts::wrapped(text(parts::here(sentence)).font(k.text(META)).color(theme::ink2()))));
     if let Some(f) = card.problem.as_ref().and_then(|p| p.fix.clone()) {
         let key = format!("repair-{}", card.surface);
         let repairing = saving(s, &key);
@@ -187,30 +205,37 @@ fn card_view(s: &Prefs, card: &Card, k: &Kit) -> El {
         Tone::Failed => theme::fail(),
         Tone::Quiet => theme::ink2(),
     };
-    let mut head = row().w_full().gap(12.0).items_center().child(text(card.name.clone()).font(k.text(BODY_STRONG)).color(theme::ink())).child(dot(card.health.label().into(), color, k)).child(el().grow(1.0));
+    let mut head = parts::spread(row().w_full().gap(12.0).items_center()).child(text(card.name.clone()).font(k.text(BODY_STRONG)).color(theme::ink())).child(dot(card.health.label().into(), color, k)).child(el().grow(1.0));
     let surface = card.surface.clone();
     head = head.child(
         parts::button("Show chats")
             .control_size(ControlSize::Small)
             .help(format!("Show every {} chat in the main window", card.name))
-            .on_press(move |_: &mut Prefs| crate::ui::delivery::ask(crate::ui::delivery::Asked::ShowSurface(surface.clone())))
+            .on_press(move |s: &mut Prefs| {
+                crate::ui::delivery::ask(crate::ui::delivery::Asked::ShowSurface(surface.clone()));
+                super::touch::away(s);
+            })
             .build(k)
             .key(format!("settings-sessions-{}", card.surface)),
     );
     let counts = format!("{} working · {} {} · {} queued", card.working, card.current, card.current_label.to_lowercase(), card.queued);
-    let stats = row().gap(8.0).items_center().child(text(counts).font(k.text(META)).color(theme::ink2())).child(text(card.current_window.clone()).font(k.text(META)).color(theme::ink3()));
+    let stats = parts::spread(row().w_full().gap(8.0).items_center()).child(text(counts).font(k.text(META)).color(theme::ink2())).child(text(card.current_window.clone()).font(k.text(META)).color(theme::ink3()));
     let mut body = col().w_full().gap(8.0).px(16.0).py(12.0).child(head).child(stats);
     match &card.problem {
         Some(p) => {
             body = body.child(problem_line(s, card, &p.sentence, k));
-            body = body.children(details(s, card, &p.details, k));
+            body = body.children(details(s, &card.surface, &p.details, k));
         }
         None => {
-            body = body.child(text(card.detail.clone()).font(k.text(META)).color(theme::ink2()).wrap());
-            if let Some(a) = &card.availability {
-                body = body.child(text(a.clone()).font(k.text(META)).color(theme::ink2()).wrap());
+            let touch = agenthail_ui::form::touch();
+            if !touch {
+                body = body.child(text(card.detail.clone()).font(k.text(META)).color(theme::ink2()).wrap());
             }
-            body = body.children(details(s, card, &card.advice, k));
+            if let Some(a) = card.availability.as_ref().filter(|_| !touch) {
+                body = body.child(parts::wrapped(text(a.clone()).font(k.text(META)).color(theme::ink2())));
+            }
+            let more = if touch { card.more() } else { card.advice.clone() };
+            body = body.children(details(s, &card.surface, &more, k));
         }
     }
     body

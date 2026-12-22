@@ -1,5 +1,6 @@
 use rune::{El, KeyEvent, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuItem};
+use agenthail_ui::menu::{Menu, MenuItem};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
 
 use feed::catalog::OpenRequest;
 use feed::decisions::Decision;
@@ -92,9 +93,18 @@ fn head(s: &App, d: &Decision, id: &str, switcher: Option<El>, k: &Kit) -> El {
     let project = project_name(&s.ov.d, d);
     let age = s.ov.d.ago(&d.since);
     let host = s.ov.d.shown_host(d);
-    let mut facts = row().gap(4.0).items_center().shrink().min_w(0.0).child(text(feed::derive::on_host(&crate::over::ui::short_title(&who(&s.ov.d, d), 28), &host)).font(k.text(META)).color(agenthail_ui::theme::ink2()).truncate().shrink().min_w(0.0));
-    for part in [project, age].into_iter().filter(|p| !p.is_empty()) {
-        facts = facts.child(text(format!("· {part}")).font(k.text(META)).color(agenthail_ui::theme::ink3()).truncate().shrink().min_w(0.0));
+    let who = feed::derive::on_host(&crate::over::ui::short_title(&who(&s.ov.d, d), 28), &host);
+    let (who, project, whole_age) = if agenthail_ui::form::compact() {
+        let here = matches!(s.route(), Some(agenthail_ui::nav::Route::Project { view: agenthail_ui::nav::ProjectView::Decisions, .. }));
+        let named = [who, project].into_iter().filter(|p| !p.is_empty()).take(if here { 1 } else { 2 }).collect::<Vec<_>>();
+        (named.join(" · "), String::new(), true)
+    } else {
+        (who, project, false)
+    };
+    let mut facts = row().gap(4.0).items_center().shrink().min_w(0.0).child(text(who).font(k.text(META)).color(agenthail_ui::theme::ink2()).truncate().shrink().min_w(0.0));
+    for (part, whole) in [(project, false), (age, whole_age)].into_iter().filter(|(p, _)| !p.is_empty()) {
+        let part = text(format!("· {part}")).font(k.text(META)).color(agenthail_ui::theme::ink3());
+        facts = facts.child(if whole { part } else { part.truncate().shrink().min_w(0.0) });
     }
     let menu_key = menu_key(id);
     let more = IconButton::new(&agenthail_ui::icons::MORE)
@@ -216,7 +226,7 @@ pub fn card(s: &App, d: &Decision, questions_max: Option<f32>, k: &Kit, main_kit
 }
 
 pub fn placed(card: El) -> El {
-    col().w_full().items_center().px(32.0).pb(12.0).child(card)
+    col().w_full().items_center().px(agenthail_ui::form::gutter(32.0)).pb(12.0).child(card)
 }
 
 pub fn answered_line(said: &str, ago: &str, k: &Kit) -> El {
@@ -254,7 +264,7 @@ pub fn forget_gone_menu(s: &mut App) -> bool {
 pub fn menu(s: &App, layer: &mut Vec<El>, k: &Kit) {
     let Some(id) = s.ov.inbox.menu.as_deref() else { return };
     let Some(d) = listed(s, id) else { return };
-    let mut m = Menu::new(menu_key(id)).open(true).min_width(200.0).on_close(|s: &mut App| s.ov.inbox.menu = None);
+    let mut m = Menu::new(menu_key(id)).title("Decision").open(true).min_width(200.0).on_close(|s: &mut App| s.ov.inbox.menu = None);
     if !d.session_id.is_empty() {
         let session = d.session_id.clone();
         m = m.item(MenuItem::new("Open chat").key("decision-open-session").on_select(move |s: &mut App| {
@@ -286,5 +296,5 @@ pub fn menu(s: &App, layer: &mut Vec<El>, k: &Kit) {
             inbox::not_now(s, &dd);
         }));
     }
-    let _ = m.build(k, layer);
+    m.build(k, layer);
 }

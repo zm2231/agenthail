@@ -1,7 +1,9 @@
 use feed::catalog::Session;
 use feed::menu::{self, Act};
 use rune::{El, Tx, col, el, icon, row, text, text_input};
-use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit, Menu, MenuEntry, MenuItem, Placement};
+use agenthail_ui::dialog::Dialog;
+use agenthail_ui::menu::{Menu, MenuItem};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Placement};
 
 use agenthail_ui::icons;
 use agenthail_ui::theme::{self, BODY, META, fail, ink3, ink2};
@@ -25,7 +27,7 @@ pub fn button(x: &Session, k: &Kit) -> El {
     let id = x.id.clone();
     col()
         .key("session-menu-trigger")
-        .size(30.0, 30.0)
+        .size(agenthail_ui::form::target(30.0), agenthail_ui::form::target(30.0))
         .radius(9.0)
         .items_center()
         .justify_center()
@@ -63,7 +65,7 @@ fn act_icon(act: &Act) -> &'static rune::Icon {
 
 fn session_menu(s: &App, open: &Open, layer: &mut Vec<El>, k: &Kit) {
     let Some(x) = crate::ui::gone::shown(s, &open.session) else { return };
-    let mut m = Menu::new("session-menu").open(true).min_width(220.0).on_close(|s: &mut App| s.menus.open = None);
+    let mut m = Menu::new("session-menu").title(x.title()).open(true).min_width(220.0).on_close(|s: &mut App| s.menus.open = None);
     m = match open.at {
         Some(p) => m.at(p.x, p.y),
         None => m.placement(Placement::BottomEnd),
@@ -81,6 +83,9 @@ fn session_menu(s: &App, open: &Open, layer: &mut Vec<El>, k: &Kit) {
     if let Some(lead) = menu::make_lead(x, crate::over::projects::leads(s, &x.id)) {
         groups[0].push(lead);
     }
+    if agenthail_ui::form::touch() {
+        groups.iter_mut().for_each(|g| g.retain(|e| e.act != Act::Window));
+    }
     for (i, group) in groups.into_iter().enumerate() {
         if i > 0 {
             m = m.separator();
@@ -90,7 +95,7 @@ fn session_menu(s: &App, open: &Open, layer: &mut Vec<El>, k: &Kit) {
                 m = m.item(item(entry));
                 continue;
             }
-            let sub: Vec<MenuEntry> = std::mem::take(&mut entry.sub).into_iter().map(|e| MenuEntry::item(item(e))).collect();
+            let sub: Vec<MenuItem> = std::mem::take(&mut entry.sub).into_iter().map(&item).collect();
             let parent = MenuItem::new(entry.label).icon(act_icon(&entry.act)).disabled(waiting).submenu(sub, open.sub).on_submenu(|s: &mut App, on| {
                 if let Some(o) = s.menus.open.as_mut() {
                     o.sub = on;
@@ -99,7 +104,11 @@ fn session_menu(s: &App, open: &Open, layer: &mut Vec<El>, k: &Kit) {
             m = m.item(parent);
         }
     }
-    let _ = m.build(k, layer);
+    if agenthail_ui::form::one_page() {
+        let folded = crate::transcript::focused();
+        m = m.separator().item(MenuItem::new("Show work").checked(!folded).on_select(move |s: &mut App| crate::transcript::set_focus(s, !folded)));
+    }
+    m.build(k, layer);
 }
 
 fn chip_menu(s: &App, id: &str, key: &'static str, layer: &mut Vec<El>, k: &Kit) {
@@ -112,7 +121,7 @@ fn chip_menu(s: &App, id: &str, key: &'static str, layer: &mut Vec<El>, k: &Kit)
     if chip.next_turn {
         m = m.separator().group_label("Applies from the next turn");
     }
-    let _ = m.build(k, layer);
+    m.build(k, layer);
 }
 
 fn rename_dialog(s: &App, id: &str, layer: &mut Vec<El>, k: &Kit) {
@@ -153,7 +162,7 @@ fn rename_dialog(s: &App, id: &str, layer: &mut Vec<El>, k: &Kit) {
                 .key("rename-save"),
         );
     let description = if current.is_some() { "Other agents and links use this name to reach the chat. Leave it empty to clear it." } else { "Other agents and links use this name to reach the chat." };
-    Dialog::new("rename", format!("Rename {title}")).description(description).open(true).fit().width(400.0).on_close(close_rename).child(body.child(buttons)).build(k, layer);
+    Dialog::new("rename", format!("Rename {title}")).description(description).open(true).width(400.0).on_close(close_rename).child(body.child(buttons)).build(k, layer);
 }
 
 fn confirm_dialog(c: &Confirm, layer: &mut Vec<El>, k: &Kit) {
@@ -169,7 +178,6 @@ fn confirm_dialog(c: &Confirm, layer: &mut Vec<El>, k: &Kit) {
     Dialog::new("confirm-mode", format!("Switch to {}?", c.choice.label))
         .description("The agent will run tools without asking you first.")
         .open(true)
-        .fit()
         .width(400.0)
         .on_close(|s: &mut App| s.menus.confirm = None)
         .child(buttons)

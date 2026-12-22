@@ -9,6 +9,16 @@ use feed::watch::{CatalogEvent, Ledgers, Opened, Stream, Wants, backoff, wants};
 
 use crate::Bg;
 
+const ENDED: u64 = u64::MAX;
+
+pub struct EndsStreams(pub Arc<AtomicU64>);
+
+impl Drop for EndsStreams {
+    fn drop(&mut self) {
+        self.0.store(ENDED, Ordering::Release);
+    }
+}
+
 pub enum Feed {
     Poke,
     Changed,
@@ -30,11 +40,8 @@ pub fn events(client: Client, mut after: u64, tx: feed::wake::Sender<Bg>, genera
                         gone.set(tx.send(Bg::Reopened).is_err());
                     }
                 },
+                &current,
                 |e| {
-                    if !current() {
-                        gone.set(true);
-                        return false;
-                    }
                     if e.id > 0 {
                         after = after.max(e.id);
                     }
@@ -55,10 +62,11 @@ pub fn events(client: Client, mut after: u64, tx: feed::wake::Sender<Bg>, genera
     });
 }
 
-pub fn ledgers(client: Client, tx: feed::wake::Sender<Bg>, stream: Stream) {
+pub fn ledgers(client: Client, tx: feed::wake::Sender<Bg>, stream: Stream, generation: Arc<AtomicU64>) {
+    let wanted = move || generation.load(Ordering::Acquire) != ENDED;
     std::thread::spawn(move || {
         let (mut seen, mut failures, mut lost) = (Ledgers::default(), 0u32, false);
-        loop {
+        while wanted() {
             let gone = Cell::new(false);
             let result = client.follow_ledgers(
                 || {
@@ -67,6 +75,7 @@ pub fn ledgers(client: Client, tx: feed::wake::Sender<Bg>, stream: Stream) {
                         gone.set(true);
                     }
                 },
+                &wanted,
                 |e| {
                     if let Some(key) = seen.changed(&e, stream.settled())
                         && tx.send(Bg::LedgerChanged(key, Instant::now())).is_err()
@@ -93,11 +102,7 @@ pub fn catalog(client: Client, cursor: Arc<AtomicU64>, resume: Receiver<()>, tx:
         let mut failures = 0u32;
         while current() {
             let mut gone = false;
-            let result = client.follow_catalog(cursor.load(Ordering::Acquire), |e| {
-                if !current() {
-                    gone = true;
-                    return false;
-                }
+            let result = client.follow_catalog(cursor.load(Ordering::Acquire), &current, |e| {
                 let Some(event) = CatalogEvent::of(&e) else { return true };
                 cursor.fetch_max(event.seq, Ordering::AcqRel);
                 gone |= tx.send(Feed::Catalog(mine, event)).is_err();
@@ -117,7 +122,35 @@ pub fn catalog(client: Client, cursor: Arc<AtomicU64>, resume: Receiver<()>, tx:
                 Ok(Opened::Stream) => failures = 0,
                 Err(_) => failures += 1,
             }
+            if failures == 1 && crate::pairing::on() && tx.send(Feed::Poke).is_err() {
+                return;
+            }
             std::thread::sleep(backoff(failures));
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nothing_keeps_reconnecting_to_a_computer_left_while_it_was_asleep() {
+        let generation = Arc::new(AtomicU64::new(0));
+        let (bg, _kept) = agenthail_ui::wake::channel();
+        let (feed, _fed) = std::sync::mpsc::channel();
+        let (_resume, resumed) = std::sync::mpsc::channel();
+        let asleep = || Client::new("http://127.0.0.1:1", "sample");
+        events(asleep(), 0, bg.clone(), generation.clone(), 0);
+        ledgers(asleep(), bg, Stream::default(), generation.clone());
+        catalog(asleep(), Arc::default(), resumed, feed, generation.clone(), 0);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(Arc::strong_count(&generation) > 1);
+        drop(EndsStreams(generation.clone()));
+        let started = Instant::now();
+        while Arc::strong_count(&generation) > 1 {
+            assert!(started.elapsed() < std::time::Duration::from_secs(20), "a stream is still trying");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
 }

@@ -284,6 +284,7 @@ pub fn reread(detail: crate::gone::Detail, known: &Session) -> Recheck {
     let v = match detail {
         Detail::Found(v) => v,
         Detail::Missing | Detail::Unreachable => return Recheck::Gone,
+        Detail::Elsewhere => return Recheck::Unknown(crate::gone::ELSEWHERE.into()),
         Detail::Failed(e) => return Recheck::Unknown(e),
     };
     let Ok(fresh) = crate::reply::parse::<Session>(v["session"].clone()) else {

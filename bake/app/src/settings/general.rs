@@ -33,7 +33,7 @@ fn name_section(s: &Prefs, person: &Person, writable: bool, k: &Kit) -> El {
         .on_press(move |s: &mut Prefs| save_name(s, &current))
         .build(k)
         .key("settings-name-save");
-    let mut buttons = row().gap(8.0).items_center().child(save);
+    let mut buttons = parts::spread(row().gap(8.0).items_center()).child(save);
     if person.set {
         let reset = parts::button("Use this account's name")
             .control_size(ControlSize::Small)
@@ -66,10 +66,15 @@ fn delivery(s: &Prefs, current: &str, writable: bool, k: &Kit) -> El {
             write(s, "delivery", Section::General, GENERAL, move |c| c.change_delivery(prefs::Delivery::Busy(mode.into())));
         })
     };
-    let group = RadioGroup::new().item(item("Queue the message (default)", "queue")).item(item("Steer the running turn", "steer")).disabled(off).build(k);
+    let choices = [item("Queue the message (default)", "queue"), item("Steer the running turn", "steer")];
+    let group = if agenthail_ui::form::touch() {
+        rune::col().w_full().role("radiogroup").children(choices.map(|choice| choice.build(k).w_full().min_h(agenthail_ui::form::TARGET).items_center()))
+    } else {
+        choices.into_iter().fold(RadioGroup::new(), RadioGroup::item).disabled(off).build(k)
+    };
     section(
         "Sending while an agent works",
-        vec![row().w_full().px(16.0).py(12.0).child(group).key("settings-delivery")],
+        vec![row().w_full().px(16.0).py(if agenthail_ui::form::touch() { 4.0 } else { 12.0 }).child(group).key("settings-delivery")],
         Some("The Steer now / After this turn chip by the message box switches one message the other way. Agents that can't be steered mid-turn send queued messages after the turn. This setting is shared with your iPhone and other Agenthail apps.".into()), k)
 }
 
@@ -121,6 +126,7 @@ pub fn page(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {
     let writable = settings.is_some();
     match &s.settings {
         None => out = out.child(parts::reading("settings", k)),
+        Some(Err(_)) if super::view_only(s) => out = out.child(parts::elsewhere("This phone shows your settings as they are. Change the greyed-out ones", k)),
         Some(Err(f)) if f.denied && super::token_verified(s) => out = out.child(parts::failure(s, &Failure { message: READ_ONLY.into(), scope: "", ..f.clone() }, k)),
         Some(Err(f)) => out = out.child(parts::failure(s, f, k)),
         Some(Ok(_)) => {}

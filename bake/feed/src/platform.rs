@@ -16,6 +16,9 @@ pub trait Platform: Send + Sync {
     fn local_socket(&self) -> Option<PathBuf>;
     fn restart_daemon(&self) -> Result<(), Problem>;
     fn sign_in_return(&self) -> Result<Box<dyn SignInReturn>, String>;
+    fn keep(&self) -> Option<&dyn crate::computers::Keep> {
+        None
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,6 +36,17 @@ pub enum Convert {
 
 pub trait SignInReturn: Send {
     fn wait(&self, state: &str, wait: Duration, cancel: &AtomicBool) -> Result<String, String>;
+}
+
+pub fn read_file(path: &Path, most: u64) -> Result<Vec<u8>, Picked> {
+    let meta = std::fs::metadata(path).map_err(|_| Picked::Unreadable)?;
+    if meta.is_dir() {
+        return Err(Picked::Folder);
+    }
+    if meta.len() > most {
+        return Err(Picked::TooLarge);
+    }
+    std::fs::read(path).map_err(|_| Picked::Unreadable)
 }
 
 static INSTALLED: OnceLock<Box<dyn Platform>> = OnceLock::new();

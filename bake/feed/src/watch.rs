@@ -26,10 +26,17 @@ pub struct Event {
     pub data: Value,
 }
 
-pub fn read(reader: impl BufRead, mut on: impl FnMut(Event) -> bool) -> std::io::Result<()> {
+pub fn read(reader: impl BufRead, on: impl FnMut(Event) -> bool) -> std::io::Result<()> {
+    read_while(reader, || true, on)
+}
+
+pub fn read_while(reader: impl BufRead, wanted: impl Fn() -> bool, mut on: impl FnMut(Event) -> bool) -> std::io::Result<()> {
     let (mut kind, mut id, mut data) = (String::new(), 0u64, String::new());
     for line in reader.lines() {
         let line = line?;
+        if !wanted() {
+            return Ok(());
+        }
         if let Some(v) = line.strip_prefix("event:") {
             kind = v.trim().to_string();
         } else if let Some(v) = line.strip_prefix("id:") {
@@ -211,16 +218,18 @@ impl Catalog {
                 Ok(row) if !row.id.is_empty() => {
                     out.touched.push(row.id.clone());
                     match self.sessions.iter_mut().find(|x| x.id == row.id) {
+                        Some(x) if *x == row => {}
                         Some(x) => {
                             out.placed |= row.placement.is_none() || x.placement != row.placement;
                             *x = row;
+                            out.changed = true;
                         }
                         None => {
                             self.sessions.push(row);
                             out.news = true;
+                            out.changed = true;
                         }
                     }
-                    out.changed = true;
                 }
                 _ => out.reread = true,
             },
@@ -313,26 +322,26 @@ impl Client {
         }
     }
 
-    pub fn follow(&self, after: u64, opened: impl FnOnce(), on: impl FnMut(Event) -> bool) -> Result<()> {
+    pub fn follow(&self, after: u64, opened: impl FnOnce(), wanted: impl Fn() -> bool, on: impl FnMut(Event) -> bool) -> Result<()> {
         let reader = self.stream(&format!("/api/v1/events?after={after}"), Some(after)).map_err(|(_, e)| anyhow!(e))?;
         opened();
-        Ok(read(reader, on)?)
+        Ok(read_while(reader, wanted, on)?)
     }
 
-    pub fn follow_catalog(&self, after: u64, on: impl FnMut(Event) -> bool) -> Result<Opened> {
+    pub fn follow_catalog(&self, after: u64, wanted: impl Fn() -> bool, on: impl FnMut(Event) -> bool) -> Result<Opened> {
         let reader = match self.stream(&format!("/api/v1/catalog-events?after={}", enc(&after.to_string())), Some(after)) {
             Err((409, _)) => return Ok(Opened::Gap),
             Err((_, e)) => return Err(anyhow!(e)),
             Ok(r) => r,
         };
-        read(reader, on)?;
+        read_while(reader, wanted, on)?;
         Ok(Opened::Stream)
     }
 
-    pub fn follow_ledgers(&self, opened: impl FnOnce(), on: impl FnMut(Event) -> bool) -> Result<()> {
+    pub fn follow_ledgers(&self, opened: impl FnOnce(), wanted: impl Fn() -> bool, on: impl FnMut(Event) -> bool) -> Result<()> {
         let reader = self.stream("/api/v1/ledger/events", None).map_err(|(_, e)| anyhow!(e))?;
         opened();
-        Ok(read(reader, on)?)
+        Ok(read_while(reader, wanted, on)?)
     }
 }
 

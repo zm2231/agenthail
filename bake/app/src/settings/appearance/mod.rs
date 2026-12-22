@@ -4,7 +4,7 @@ mod custom;
 mod history;
 mod page;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use feed::catalog::Client;
 use feed::host::Endpoint;
@@ -18,6 +18,7 @@ pub use page::page;
 
 pub const TAB: usize = 2;
 const THUMB_SIDE: u32 = 192;
+const THUMBS_AT_ONCE: usize = 4;
 
 #[derive(Default)]
 pub struct Form {
@@ -29,6 +30,10 @@ pub struct Form {
     pub presets: Option<Result<Vec<Preset>, Failure>>,
     pub thumbs: HashMap<String, Pixels>,
     asked: HashSet<String>,
+    again: HashSet<String>,
+    pub waiting: VecDeque<String>,
+    pub loading: usize,
+    thumbs_dark: Option<bool>,
     pub history_open: bool,
     pub confirm_reset: bool,
     seen_rev: String,
@@ -69,7 +74,7 @@ fn history(s: &mut Prefs) {
 }
 
 pub fn opened(s: &mut Prefs) {
-    if s.tab != TAB {
+    if s.tab != TAB || super::view_only(s) {
         return;
     }
     history(s);
@@ -95,7 +100,7 @@ pub fn changed(s: &mut Prefs) {
 
 pub fn scope(s: &Prefs) -> Scope {
     let device = crate::look::device();
-    if s.appearance.here && !device.is_empty() { Scope::ThisComputer(device) } else { Scope::Everywhere }
+    if (s.appearance.here || super::view_only(s)) && !device.is_empty() { Scope::ThisComputer(device) } else { Scope::Everywhere }
 }
 
 pub fn history_settled(s: &Prefs) -> bool {
@@ -146,39 +151,88 @@ pub fn slide(s: &mut Prefs, key: &'static str, label: &str, value: f32, done: bo
 }
 
 fn thumbs(s: &mut Prefs) {
-    if let Some(view) = crate::look::view() {
-        for path in fl::Look::from_view(&view).images() {
-            want_thumb(s, &path);
+    if super::view_only(s) {
+        return;
+    }
+    let dark = agenthail_ui::theme::paint().dark;
+    if s.appearance.thumbs_dark.replace(dark).is_some_and(|before| before != dark) {
+        for path in std::mem::take(&mut s.appearance.waiting) {
+            s.appearance.asked.remove(&path);
         }
+        s.appearance.again.clear();
+    }
+    if let Some(view) = crate::look::view() {
+        want_chosen(s, &view);
     }
     let Some(Ok(presets)) = s.appearance.presets.clone() else { return };
     for preset in presets {
-        for value in [&preset.dark, &preset.light] {
-            match fl::parse_background(value) {
-                Some(fl::Wallpaper::Image(path)) => want_thumb(s, &path),
-                Some(fl::Wallpaper::Mesh { columns, rows, colors }) if !s.appearance.thumbs.contains_key(value.as_str()) => {
-                    let (w, h, rgba) = fl::mesh(columns, rows, &colors, 1.6);
-                    let pixels = Pixels::new();
-                    pixels.set(w, h, rgba);
-                    s.appearance.thumbs.insert(value.clone(), pixels);
-                }
-                _ => {}
+        let value = if dark { &preset.dark } else { &preset.light };
+        match fl::parse_background(value) {
+            Some(fl::Wallpaper::Image(path)) => want_thumb(s, &path),
+            Some(fl::Wallpaper::Mesh { columns, rows, colors }) if !s.appearance.thumbs.contains_key(value.as_str()) => {
+                let (w, h, rgba) = fl::mesh(columns, rows, &colors, 1.6);
+                let pixels = Pixels::new();
+                pixels.set(w, h, rgba);
+                s.appearance.thumbs.insert(value.clone(), pixels);
             }
+            _ => {}
         }
     }
 }
 
-fn want_thumb(s: &mut Prefs, path: &str) {
-    if s.appearance.thumbs.contains_key(path) || s.appearance.asked.contains(path) {
+pub fn follow(s: &mut Prefs) {
+    if s.tab == TAB && s.appearance.thumbs_dark.is_some_and(|dark| dark != agenthail_ui::theme::paint().dark) {
+        thumbs(s);
+    }
+}
+
+fn want_chosen(s: &mut Prefs, view: &fl::View) {
+    if super::view_only(s) {
         return;
     }
-    let asked = path.to_string();
-    let started = spawn(s, move |c| {
-        let got = c.ui_background(&asked).and_then(|data| fl::thumbnail(&data, THUMB_SIDE));
-        Got::Thumb(asked, got)
-    });
-    if started {
-        s.appearance.asked.insert(path.to_string());
+    if let fl::Wallpaper::Image(path) = fl::Look::from_view(view).wallpaper(agenthail_ui::theme::paint().dark) {
+        want_thumb(s, path);
+    }
+}
+
+fn want_thumb(s: &mut Prefs, path: &str) {
+    if s.appearance.thumbs.contains_key(path) {
+        return;
+    }
+    if s.appearance.asked.contains(path) {
+        if !s.appearance.waiting.iter().any(|p| p == path) {
+            s.appearance.again.insert(path.to_string());
+        }
+        return;
+    }
+    s.appearance.asked.insert(path.to_string());
+    s.appearance.waiting.push_back(path.to_string());
+    load_waiting(s);
+}
+
+pub fn load_waiting(s: &mut Prefs) {
+    if super::view_only(s) {
+        for path in std::mem::take(&mut s.appearance.waiting) {
+            s.appearance.asked.remove(&path);
+        }
+        s.appearance.again.clear();
+        return;
+    }
+    if !super::allowance_known(s) {
+        return;
+    }
+    while s.appearance.loading < THUMBS_AT_ONCE {
+        let Some(path) = s.appearance.waiting.pop_front() else { return };
+        let asked = path.clone();
+        let started = spawn(s, move |c| {
+            let got = c.ui_background(&asked).and_then(|data| fl::thumbnail(&data, THUMB_SIDE));
+            Got::Thumb(asked, got)
+        });
+        if started {
+            s.appearance.loading += 1;
+        } else {
+            s.appearance.asked.remove(&path);
+        }
     }
 }
 
@@ -245,13 +299,22 @@ pub fn take(s: &mut Prefs, got: Got) {
             s.appearance.presets = Some(p);
             thumbs(s);
         }
-        Got::Thumb(path, Ok((w, h, rgba))) => {
-            let pixels = Pixels::new();
-            pixels.set(w, h, rgba);
-            s.appearance.thumbs.insert(path, pixels);
-        }
-        Got::Thumb(path, Err(_)) => {
-            s.appearance.asked.remove(&path);
+        Got::Thumb(path, read) => {
+            s.appearance.loading = s.appearance.loading.saturating_sub(1);
+            match read {
+                Ok((w, h, rgba)) => {
+                    let pixels = Pixels::new();
+                    pixels.set(w, h, rgba);
+                    s.appearance.thumbs.insert(path, pixels);
+                }
+                Err(_) => {
+                    s.appearance.asked.remove(&path);
+                    if s.appearance.again.remove(&path) {
+                        want_thumb(s, &path);
+                    }
+                }
+            }
+            load_waiting(s);
         }
         Got::Wrote(ticket, result) => {
             s.appearance.writing = false;
@@ -259,9 +322,7 @@ pub fn take(s: &mut Prefs, got: Got) {
             match result {
                 Ok(view) => {
                     s.appearance.seen_rev = view.rev.clone();
-                    for path in fl::Look::from_view(&view).images() {
-                        want_thumb(s, &path);
-                    }
+                    want_chosen(s, &view);
                     crate::look::take_view(ticket, view);
                 }
                 Err(f) => {

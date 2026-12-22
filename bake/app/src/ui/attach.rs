@@ -7,7 +7,8 @@ use feed::blocks::Kind;
 use feed::item::{Attachment, AttachedFile, Item};
 use rune::image::ImageCache;
 use rune::{ClipboardContent, El, FileDialogOptions, Icon, PointerPress, SurfaceFit, Tx, Waker, col, el, icon, row, text};
-use rune_kit::{Kit, Menu, MenuItem};
+use agenthail_ui::menu::{Menu, MenuItem};
+use rune_kit::Kit;
 
 use agenthail_ui::icons;
 use agenthail_ui::theme::{self, META, CAPTION, fail, ink3, line, ink2, hover};
@@ -129,9 +130,7 @@ fn keep(id: &str, name: &str, data: &[u8]) -> Result<PathBuf, String> {
     let next = folder.join(format!(".{}.part", attach::safe_name(name, "file")));
     std::fs::write(&next, data).map_err(|e| e.to_string())?;
     std::fs::rename(&next, &target).map_err(|e| e.to_string())?;
-    let stamp = format!("0081;{:08x};Agenthail;", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or_default());
-    let marked = std::process::Command::new("/usr/bin/xattr").args(["-w", "com.apple.quarantine", &stamp]).arg(&target).status().is_ok_and(|s| s.success());
-    if !marked {
+    if !crate::device::mark_downloaded(&target) {
         let _ = std::fs::remove_dir_all(&folder);
         return Err("The file couldn't be marked as downloaded, so it wasn't kept.".into());
     }
@@ -618,7 +617,7 @@ fn run(s: &mut App, target: Target, act_: &'static str, tx: &mut Tx) {
 
 pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
     let Some(open) = &s.attach.menu else { return };
-    let mut m = Menu::new("attachment-menu").open(true).min_width(200.0).at(open.at.x, open.at.y).on_close(|s: &mut App| s.attach.menu = None);
+    let mut m = Menu::new("attachment-menu").title("Attachment").open(true).min_width(200.0).at(open.at.x, open.at.y).on_close(|s: &mut App| s.attach.menu = None);
     let reason = match &open.target {
         Target::Path { reason, .. } => reason.clone(),
         _ => None,
@@ -647,7 +646,7 @@ pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
         }
         m = m.item(item.on_select_tx(move |s: &mut App, tx: &mut Tx| run(s, target.clone(), act_, tx)));
     }
-    let _ = m.build(k, layer);
+    m.build(k, layer);
 }
 
 fn menu_at(target: Target) -> impl Fn(&mut App, PointerPress, &mut Tx) + 'static {
@@ -669,7 +668,7 @@ pub fn button(s: &App, id: &str, k: &Kit) -> Option<El> {
     can_attach(s, id).then(|| {
         col()
             .key("attach")
-            .size(30.0, 30.0)
+            .size(agenthail_ui::form::target(30.0), agenthail_ui::form::target(30.0))
             .radius(9.0)
             .items_center()
             .justify_center()
@@ -701,7 +700,7 @@ pub fn chips(s: &App, id: &str, k: &Kit) -> Option<El> {
             .items_center()
             .pl(3.0)
             .pr(5.0)
-            .h(k.text_size(24.0))
+            .h(agenthail_ui::form::target(k.text_size(24.0)))
             .radius(6.0)
             .fill(hover())
             .border(1.0, if failed_ { fail().alpha(0.6) } else { line() })
@@ -715,7 +714,7 @@ pub fn chips(s: &App, id: &str, k: &Kit) -> Option<El> {
                 c = c.child(
                     col()
                         .key(format!("chip-retry-{local}"))
-                        .size(k.text_size(16.0), k.text_size(16.0))
+                        .size(agenthail_ui::form::target(k.text_size(16.0)), agenthail_ui::form::target(k.text_size(16.0)))
                         .items_center()
                         .justify_center()
                         .label(format!("Upload {} again", chip.name))
@@ -728,7 +727,7 @@ pub fn chips(s: &App, id: &str, k: &Kit) -> Option<El> {
         c = c.child(
             col()
                 .key(format!("chip-remove-{local}"))
-                .size(k.text_size(16.0), k.text_size(16.0))
+                .size(agenthail_ui::form::target(k.text_size(16.0)), agenthail_ui::form::target(k.text_size(16.0)))
                 .radius(4.0)
                 .items_center()
                 .justify_center()
@@ -755,7 +754,7 @@ pub fn image_el(s: &App, session: &str, a: &Attachment, k: &Kit) -> El {
         _ => None,
     };
     let ratio = a.ratio().or(decoded).unwrap_or(PLACEHOLDER_RATIO).clamp(0.5, 4.0);
-    let width = IMAGE_WIDTH.min(IMAGE_HEIGHT * ratio);
+    let width = IMAGE_WIDTH.min(IMAGE_HEIGHT * ratio).min(agenthail_ui::form::column() - 2.0 * super::chat_look::COLUMN_PAD);
     let frame = col().key(format!("image-{}", a.id)).size(width, width / ratio).radius(10.0).fill(hover()).border(1.0, line()).items_center().justify_center();
     let body = match picture {
         Some(Picture::Ready(image)) => {
@@ -837,7 +836,7 @@ pub fn files_el(s: &App, block: &str, files: &[AttachedFile], k: &Kit) -> El {
             .gap(6.0)
             .items_center()
             .px(8.0)
-            .h(k.text_size(26.0))
+            .h(agenthail_ui::form::target(k.text_size(26.0)))
             .radius(7.0)
             .fill(hover())
             .border(1.0, line())

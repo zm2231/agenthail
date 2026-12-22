@@ -1,11 +1,16 @@
+use std::collections::HashMap;
+
 use feed::catalog::{Session, State};
+use feed::decisions::Own;
 use feed::derive::needs::need_of as find_need;
 use feed::derive::sessions::live;
 use feed::listing::{Choice, SCOPES, STATUSES, TreeCheckout, TreeProject, project_choices, status_label, tree};
 use rune::{Color, Cx, El, ScrollSpec, col, el, icon, row, text, text_input};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, KitCx, SegmentedControl, Select};
+use agenthail_ui::menu::Select;
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, KitCx, SegmentedControl};
 use rune_theme_opencode::icons;
 
+use agenthail_ui::form;
 use agenthail_ui::page::Page;
 use crate::marks::Mark;
 use crate::shell::rows::{self, Second};
@@ -49,7 +54,7 @@ fn mark(s: &App, x: &Session) -> Option<Mark> {
     if need_of(s, x).is_some() { Some(Mark::YourMove) } else { Mark::of(x, live(x, &s.ov.needs)) }
 }
 
-pub fn session_row(s: &App, x: &Session, depth: u8, selected: bool, k: &Kit) -> El {
+pub fn session_row(s: &App, x: &Session, depth: u8, selected: bool, computer: Option<String>, k: &Kit) -> El {
     let branch = x.checkout.branch.clone().unwrap_or_default();
     let mut place = vec![s.ov.d.role(x).to_string(), agent(x), x.host.name.clone()];
     if !branch.is_empty() {
@@ -58,6 +63,7 @@ pub fn session_row(s: &App, x: &Session, depth: u8, selected: bool, k: &Kit) -> 
     let place = place.join(" · ");
     let mut c = rows::chat_row(s, x, depth, s.ov.d.is_lead(&x.id), selected.then_some(x.id.as_str()));
     c.mark = mark(s, x);
+    c.computer = computer;
     if c.second.is_none() {
         let (line, _, _) = status_line(s, x, k);
         c.second = Some(crate::over::preview(&line)).filter(|l| l != "Working").map(Second::Gist);
@@ -91,37 +97,44 @@ fn needs_count(n: usize, k: &Kit) -> El {
     text(n.to_string()).font(k.text(CAPTION)).color(theme::you())
 }
 
-fn project_group(s: &App, p: &TreeProject, k: &Kit) -> El {
+fn shown_in<'a>(s: &App, p: &TreeProject<'a>) -> TreeProject<'a> {
+    p.shown(s.ov.list.expanded.contains(&p.id), s.selected())
+}
+
+fn project_group(s: &App, p: &TreeProject, computers: &HashMap<String, String>, k: &Kit) -> El {
     let expanded = s.ov.list.expanded.contains(&p.id);
     let keeping = s.selected();
-    let shown = p.shown(expanded, keeping);
+    let shown = shown_in(s, p);
     let rows: Vec<&Session> = p.checkouts.iter().flat_map(|c| c.families.iter().flat_map(|f| f.rows.iter().filter(|r| !r.context_only).map(|r| r.session))).collect();
     let needy = feed::derive::needs::needy(&s.ov.needs, None);
-    let needed = |x: &Session| !x.archived && (need_of(s, x).is_some() || x.waits_on_person());
     let working = rows.iter().filter(|x| feed::derive::sessions::counted_working(x, &needy)).count();
-    let needs = rows.iter().filter(|x| needed(x)).count();
+    let needs = if s.ov.own() == Own::Heard { rows.iter().filter(|x| !x.archived && need_of(s, x).is_some()).count() } else { 0 };
+    let name = text(p.name.clone()).font(k.text(BODY_STRONG)).color(theme::ink()).truncate();
+    let name = if form::compact() { name.max_w(k.text_size(200.0)).shrink_by(0.0) } else { name.shrink() };
     let mut head = row()
         .key(format!("group-head-{}", p.id))
         .w_full()
-        .h(k.text_size(30.0))
+        .h(form::target(k.text_size(30.0)))
         .gap(theme::space::S8)
         .items_center()
         .px(theme::space::S8)
         .radius(theme::radius::CONTROL)
         .child(crate::marks::monogram(&p.name, k))
-        .child(text(p.name.clone()).font(k.text(BODY_STRONG)).color(theme::ink()).truncate().shrink());
+        .child(name);
     if needs > 0 {
-        head = head.child(needs_count(needs, k).help(format!("{}{}", feed::derive::text::needs_you(needs), if s.ov.needs_count().is_some() { "" } else { " so far" })));
+        head = head.child(needs_count(needs, k).help(feed::derive::text::needs_you(needs)));
     }
     let mut facts = vec![p.chats_label()];
     if working > 0 {
         facts.push(format!("{working} working"));
     }
-    let hosts = p.hosts();
+    let hosts = p.hosts(&crate::pairing::here());
     if !hosts.is_empty() {
         facts.push(format!("on {}", hosts.join(", ")));
     }
-    head = head.child(ui::spacer()).child(text(facts.join(" · ")).font(k.text(META)).color(theme::ink3()));
+    let facts = text(facts.join(" · ")).font(k.text(META)).color(theme::ink3());
+    let facts = if form::compact() { facts.truncate().shrink_by(12.0).min_w(0.0) } else { facts };
+    head = head.child(ui::spacer()).child(facts);
     if s.ov.d.project(&p.id).is_some() {
         let key = p.id.clone();
         head = head.hover(theme::hover()).help("Open project").on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::project(key.clone())));
@@ -134,7 +147,7 @@ fn project_group(s: &App, p: &TreeProject, k: &Kit) -> El {
         }
         for f in &c.families {
             for r in &f.rows {
-                body = body.child(session_row(s, r.session, r.depth, false, k));
+                body = body.child(session_row(s, r.session, r.depth, false, computers.get(&r.session.id).cloned(), k));
             }
         }
     }
@@ -143,7 +156,7 @@ fn project_group(s: &App, p: &TreeProject, k: &Kit) -> El {
         body = body.child(
             row()
                 .key(format!("more-{}", p.id))
-                .h(k.text_size(30.0))
+                .h(form::target(k.text_size(30.0)))
                 .items_center()
                 .pl(theme::space::S8 + k.text_size(14.0) + theme::space::S8)
                 .pr(theme::space::S8)
@@ -177,13 +190,16 @@ fn project_choice(s: &App, id: &str, name: &str) -> Choice {
 
 fn bar(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
     let view = s.ov.list.listing.as_ref().filter(|_| crate::over::listing::current(s)).map(|l| &l.view);
-    let labels: Vec<String> = SCOPES.iter().map(|(label, scope)| view.and_then(|v| v.count(scope)).map_or(label.to_string(), |n| format!("{label} {n}"))).collect();
-    let scopes = SegmentedControl::new(&labels, Some(s.ov.list.scope)).label("Show").fit().on_pick(|s: &mut App, i, _| s.ov.list.scope = i).build(k);
+    let compact = form::compact();
+    let labels: Vec<String> = SCOPES.iter().map(|(label, scope)| view.filter(|_| !compact).and_then(|v| v.count(scope)).map_or(label.to_string(), |n| format!("{label} {n}"))).collect();
+    let scopes = SegmentedControl::new(&labels, Some(s.ov.list.scope)).label("Show");
+    let scopes = ui::filter_wide(scopes).on_pick(|s: &mut App, i, _| s.ov.list.scope = i).build(k).key("chats-scope");
 
     let mut statuses: Vec<String> = vec![ALL_STATUSES.into()];
     statuses.extend(STATUSES.iter().map(|(_, label)| label.to_string()));
     let status = s.ov.list.status.as_deref().map_or(ALL_STATUSES.to_string(), status_label);
     let status = Select::new("status-filter", &statuses)
+        .title("Status")
         .current(Some(&status))
         .open(s.ov.list.status_open)
         .on_toggle(|s: &mut App| s.ov.list.status_open = !s.ov.list.status_open)
@@ -198,6 +214,7 @@ fn bar(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
     surfaces.extend(s.ov.list.surfaces().iter().map(|x| feed::projects::surface_label(x)));
     let surface = s.ov.list.surface.as_deref().map_or(ALL_AGENTS.to_string(), feed::projects::surface_label);
     let surface = Select::new("surface-filter", &surfaces)
+        .title("Agent")
         .current(Some(&surface))
         .open(s.ov.list.surface_open)
         .on_toggle(|s: &mut App| s.ov.list.surface_open = !s.ov.list.surface_open)
@@ -214,6 +231,7 @@ fn bar(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
     names.extend(choices.iter().map(|(_, label)| label.clone()));
     let current = s.ov.sessions_project.as_deref().and_then(|key| choices.iter().find(|(id, _)| id == key)).map_or(ALL_PROJECTS.to_string(), |(_, label)| label.clone());
     let project = Select::new("project-filter", &names)
+        .title("Project")
         .current(Some(&current))
         .open(s.ov.sessions_project_open)
         .on_toggle(|s: &mut App| s.ov.sessions_project_open = !s.ov.sessions_project_open)
@@ -232,6 +250,7 @@ fn bar(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
         .items_center()
         .px(theme::space::S8)
         .py(theme::space::S4)
+        .min_h(form::target(0.0))
         .radius(theme::radius::CONTROL)
         .fill(theme::raised())
         .child(icon(&icons::MAGNIFYING_GLASS, k.text_size(14.0)).color(theme::ink3()))
@@ -246,10 +265,16 @@ fn bar(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
                 .placeholder("Search chats".to_string(), theme::ink3())
                 .on_edit(|s: &mut App| &mut s.ov.sessions_query),
         );
+    let refined = s.ov.list.status.is_some() || s.ov.list.surface.is_some();
+    let clear = || Button::new("Clear filters").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(|s: &mut App| s.ov.list.clear_refinement()).build(k);
+    if compact {
+        let filters = row().w_full().gap(theme::space::S8).items_center().flex_wrap().child(status).child(surface).child(project).children(refined.then(clear));
+        return col().w_full().gap(theme::space::S12).child(search.w_full()).child(scopes).child(filters);
+    }
     let head = row().w_full().gap(theme::space::S12).items_center().child(text("Chats".to_string()).font(k.text(PAGE)).color(theme::ink())).child(ui::spacer()).child(search);
     let mut bar = row().w_full().gap(theme::space::S8).items_center().flex_wrap().child(scopes).child(ui::spacer()).child(status).child(surface);
-    if s.ov.list.status.is_some() || s.ov.list.surface.is_some() {
-        bar = bar.child(Button::new("Clear filters").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(|s: &mut App| s.ov.list.clear_refinement()).build(k));
+    if refined {
+        bar = bar.child(clear());
     }
     col().w_full().gap(theme::space::S16).child(head).child(bar.child(project))
 }
@@ -272,9 +297,14 @@ fn empty_note(s: &App) -> &'static str {
     }
 }
 
+pub fn lists_rows(s: &App) -> bool {
+    let listing = s.ov.list.listing.as_ref().filter(|_| crate::over::listing::current(s));
+    listing.is_some_and(|l| !tree(&l.view, |id| s.ov.d.session(id).or_else(|| l.rows.get(id))).is_empty())
+}
+
 pub fn view(s: &App, cx: &mut Cx<App>, layer: &mut Vec<El>, main_kit: &Kit) -> El {
     let k = cx.kit();
-    let mut list = col().w_full().max_w(880.0).gap(theme::space::S24).px(theme::space::S32).pt(theme::space::S24).pb(theme::space::S32).child(bar(s, layer, &k));
+    let mut list = col().w_full().max_w(880.0).gap(theme::space::S24).px(form::gutter(theme::space::S32)).pt(form::gutter(theme::space::S24)).pb(theme::space::S32).child(bar(s, layer, &k));
     let listing = s.ov.list.listing.as_ref().filter(|_| crate::over::listing::current(s));
     let projects = listing.map(|l| tree(&l.view, |id| s.ov.d.session(id).or_else(|| l.rows.get(id)))).unwrap_or_default();
     if projects.is_empty() {
@@ -283,8 +313,10 @@ pub fn view(s: &App, cx: &mut Cx<App>, layer: &mut Vec<El>, main_kit: &Kit) -> E
             list = list.child(text(note.to_string()).font(k.text(BODY)).color(theme::ink2()).pt(theme::space::S8));
         }
     }
+    let visible: Vec<TreeProject> = projects.iter().map(|p| shown_in(s, p)).collect();
+    let computers = rows::alike(s, visible.iter().flat_map(|p| &p.checkouts).flat_map(|c| &c.families).flat_map(|f| &f.rows).map(|r| r.session));
     for p in &projects {
-        list = list.child(project_group(s, p, &k));
+        list = list.child(project_group(s, p, &computers, &k));
     }
     if let Some(error) = &s.ov.list.error {
         list = list.child(
@@ -300,7 +332,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, layer: &mut Vec<El>, main_kit: &Kit) -> E
     } else if listing.is_some_and(|l| l.next.is_some()) {
         list = list.child(Button::new("Show more").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(crate::over::listing::more).build(&k).key("sessions-more"));
     }
-    let main = col().key("sessions").w_full().h_full().items_center().scroll(ScrollSpec { stick_bottom: false }).child(list);
+    let main = crate::shell::beside::scrolls("sessions", col().w_full().h_full().items_center().scroll(ScrollSpec { stick_bottom: false }), 0.0).child(list);
     let page = Page::new(main).title(crate::over::nav::title(s, &k, ui::crumb(&[("Chats", true)], &k))).actions(ui::needs_button(s, &k));
     ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, None, None, &k)), page, main_kit)
 }

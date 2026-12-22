@@ -6,6 +6,7 @@ const RETRY: f64 = 20.0;
 
 static LOOKUPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+#[derive(PartialEq)]
 pub enum Look {
     Pending,
     Found(Box<Gone>),
@@ -65,7 +66,9 @@ fn watch_one(s: &mut App, id: String) -> bool {
     if let Some(x) = session(s, &id).filter(|x| !x.archived)
         && s.missing.get(&id).is_none_or(|m| m.fixing.is_none())
     {
-        s.last_rows.insert(id.clone(), x.clone());
+        if s.last_rows.get(&id) != Some(x) {
+            s.last_rows.insert(id.clone(), x.clone());
+        }
         if s.missing.remove(&id).is_none() {
             return false;
         }
@@ -91,28 +94,30 @@ fn watch_one(s: &mut App, id: String) -> bool {
         return false;
     }
     let seq = LOOKUPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-    match s.missing.get_mut(&id) {
+    let first = match s.missing.get_mut(&id) {
         Some(m) => {
             m.asked = s.clock;
             m.asking = Some(seq);
             m.stale = false;
+            false
         }
         None => {
             s.missing.insert(id.clone(), Missing { id: id.clone(), look: Look::Pending, asked: s.clock, asking: Some(seq), fixing: None, fresh: false, stale: false, error: None });
+            true
         }
-    }
+    };
     let known = s.last_rows.get(&id).cloned().or_else(|| s.ov.d.session(&id).cloned());
     let tx = s.outbox.clone();
     std::thread::spawn(move || {
         let result = client.look_up(&id, known.as_ref());
         let _ = tx.send(Bg::Looked(id, seq, result));
     });
-    true
+    first
 }
 
-pub fn looked(s: &mut App, id: &str, seq: u64, result: Result<Gone, Lost>) {
+pub fn looked(s: &mut App, id: &str, seq: u64, result: Result<Gone, Lost>) -> bool {
     if s.missing.get(id).is_none_or(|m| m.asking != Some(seq)) {
-        return;
+        return false;
     }
     let look = match result {
         Ok(g) => Look::Found(Box::new(g)),
@@ -123,13 +128,14 @@ pub fn looked(s: &mut App, id: &str, seq: u64, result: Result<Gone, Lost>) {
             if !s.rekeyed.contains_key(id) {
                 crate::follow_rekeys(s, [(id.to_string(), now)]);
             }
-            return;
+            return true;
         }
     };
-    let Some(m) = s.missing.get_mut(id) else { return };
+    let Some(m) = s.missing.get_mut(id) else { return false };
     m.asking = None;
-    m.fresh = true;
+    let moved = !std::mem::replace(&mut m.fresh, true) || m.look != look;
     m.look = look;
+    moved
 }
 
 pub fn settled(s: &App, id: &str) -> bool {
@@ -197,18 +203,7 @@ fn banner(s: &App, m: &Missing, g: &Gone, k: &Kit) -> El {
     if let Some(e) = &m.error {
         text_col = text_col.child(text(e.clone()).font(k.text(META)).color(fail()).wrap());
     }
-    let mut r = row()
-        .key("gone-note")
-        .w_full()
-        .gap(12.0)
-        .items_center()
-        .px(14.0)
-        .py(10.0)
-        .radius(12.0)
-        .fill(you().alpha(0.10))
-        .border(1.0, you().alpha(0.25))
-        .child(icon(&icons::CLOCK, k.text_size(16.0)).color(you()))
-        .child(text_col);
+    let mut actions = Vec::new();
     if let Some(f) = g.fix {
         let label = match (m.fixing, m.fresh) {
             (Some(_), _) => format!("{}…", f.doing()),
@@ -216,13 +211,19 @@ fn banner(s: &App, m: &Missing, g: &Gone, k: &Kit) -> El {
             (None, true) => f.label().to_string(),
         };
         let id = m.id.clone();
-        r = r.child(Button::new(label).variant(ButtonVariant::Ghost).build(k).key("gone-fix").on_press(move |s: &mut App| self::fix(s, &id, f)));
+        actions.push(Button::new(label).variant(ButtonVariant::Ghost).build(k).key("gone-fix").on_press(move |s: &mut App| self::fix(s, &id, f)));
     }
     if crate::over::inbox::can_dismiss(s, &m.id, None) {
         let id = m.id.clone();
-        r = r.child(Button::new("Dismiss").variant(ButtonVariant::Ghost).build(k).key("waiting-dismiss").on_press(move |s: &mut App| crate::over::inbox::dismiss_in_session(s, &id, None)));
+        actions.push(Button::new("Dismiss").variant(ButtonVariant::Ghost).build(k).key("waiting-dismiss").on_press(move |s: &mut App| crate::over::inbox::dismiss_in_session(s, &id, None)));
     }
-    col().w_full().px(32.0).pb(12.0).child(r)
+    let said = row().w_full().gap(12.0).items_center().child(icon(&icons::CLOCK, k.text_size(16.0)).color(you())).child(text_col);
+    let r = match agenthail_ui::form::compact() && !actions.is_empty() {
+        true => col().w_full().gap(4.0).child(said).child(row().w_full().gap(8.0).justify_end().children(actions)),
+        false => said.children(actions),
+    };
+    let r = r.key("gone-note").px(14.0).py(10.0).radius(12.0).fill(you().alpha(0.10)).border(1.0, you().alpha(0.25));
+    col().w_full().px(agenthail_ui::form::gutter(32.0)).pb(12.0).child(r)
 }
 
 fn failed_view(message: &str, k: &Kit) -> El {
@@ -233,6 +234,7 @@ fn failed_view(message: &str, k: &Kit) -> El {
         .items_center()
         .justify_center()
         .gap(12.0)
+        .px(agenthail_ui::form::gutter(24.0))
         .child(text(message.to_string()).font(k.text(BODY_STRONG)).color(ink2()).wrap())
         .child(Button::new("Go to Home").variant(ButtonVariant::Ghost).build(k).key("gone-now").on_press(|s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::Home)))
         .child(el().h(80.0))
@@ -240,9 +242,8 @@ fn failed_view(message: &str, k: &Kit) -> El {
 
 fn exchanges(g: &Gone, k: &Kit) -> El {
     let turn = |who: &str, body: &str, color: Color| col().w_full().gap(4.0).child(label(who, k)).child(text(body.to_string()).font(k.text(BODY)).color(color).wrap());
-    let mut head = row().w_full().gap(10.0).items_center();
-    head = head.child(text(g.history.note()).font(k.text(META)).color(ink3()));
-    let list = col().w_full().max_w(agenthail_ui::page::metrics().column_max).gap(18.0).px(32.0).py(16.0).child(head).children(g.exchanges.iter().map(|e| {
+    let head = text(g.history.note()).font(k.text(META)).color(ink3()).wrap();
+    let list = col().w_full().max_w(agenthail_ui::page::metrics().column_max).gap(18.0).px(agenthail_ui::form::gutter(32.0)).py(16.0).child(head).children(g.exchanges.iter().map(|e| {
         let mut c = col().w_full().gap(10.0);
         if !e.user.is_empty() {
             c = c.child(turn(&e.from, &e.user, theme::ink()));
@@ -252,7 +253,15 @@ fn exchanges(g: &Gone, k: &Kit) -> El {
         }
         c
     }));
-    col().key("gone-exchanges").w_full().grow(1.0).min_h(0.0).items_center().scroll(ScrollSpec { stick_bottom: true }).child(list)
+    crate::shell::beside::scrolls("gone-exchanges", col().w_full().grow(1.0).min_h(0.0).items_center().scroll(ScrollSpec { stick_bottom: true }), 0.0).child(list)
+}
+
+pub fn list(s: &App, id: &str) -> Option<String> {
+    let Look::Found(g) = &s.missing.get(id)?.look else { return None };
+    if !g.exchanges.is_empty() {
+        return Some("gone-exchanges".into());
+    }
+    s.panes.get(id).is_some_and(|p| !p.blocks.is_empty()).then(|| format!("transcript-{id}"))
 }
 
 pub fn screen(s: &App, id: &str, k: &Kit) -> El {
@@ -267,17 +276,17 @@ pub fn screen(s: &App, id: &str, k: &Kit) -> El {
             } else if s.panes.get(id).is_some_and(|p| !p.blocks.is_empty()) {
                 conversation(s, id, center, k)
             } else {
-                center.child(col().key("gone-empty").w_full().grow(1.0).items_center().justify_center().child(text(g.empty_note()).font(k.text(BODY_STRONG)).color(ink3()).wrap()).child(el().h(80.0)))
+                center.child(col().key("gone-empty").w_full().grow(1.0).px(agenthail_ui::form::gutter(24.0)).items_center().justify_center().child(text(g.empty_note()).font(k.text(BODY_STRONG)).color(ink3()).wrap()).child(el().h(80.0)))
             }
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
-    fn missing(look: Look, asked: f64) -> Missing {
+    pub fn missing(look: Look, asked: f64) -> Missing {
         Missing { id: "s1".into(), look, asked, asking: None, fixing: None, fresh: true, stale: false, error: None }
     }
 

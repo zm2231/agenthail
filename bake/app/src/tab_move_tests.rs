@@ -195,7 +195,7 @@ fn a_live_batch_before_the_first_history_page_does_not_blank_the_held_conversati
     showing(&mut rt, "a");
     hop(&mut rt, "a", "hb::a", 2);
     let (stream, live) = agenthail_ui::wake::channel();
-    rt.update(|s, _| s.panes.get_mut("hb::a").unwrap().live = Some(live));
+    rt.update(|s, _| s.panes.get_mut("hb::a").unwrap().live = Some(feed::source::Feed::new(live).0));
     let latest = items(serde_json::json!([{"id": "u2", "kind": "message", "role": "user", "text": "Next note HERON-TWO."}]));
     stream.send(feed::source::Message::Batch(feed::source::Batch { seq: 1, events: latest.into_iter().map(feed::wire::Event::Upsert).collect() })).unwrap();
     rt.frame(DT);

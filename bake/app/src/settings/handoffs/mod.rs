@@ -283,7 +283,7 @@ pub fn field(Field { key, section, label, hint, who, pick, submit }: Field, edit
     TextInput::new(edit)
         .label(label.to_string())
         .placeholder(hint.to_string())
-        .width(Some(240.0))
+        .width(Some(parts::field(240.0)))
         .disabled(off)
         .on_edit(pick)
         .on_change(move |s: &mut Prefs, _: &mut Tx| {

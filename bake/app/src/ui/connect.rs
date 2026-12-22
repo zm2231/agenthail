@@ -26,39 +26,79 @@ pub struct Link {
     pub starting: bool,
     poke: Option<Sender<Feed>>,
     as_of: Option<Instant>,
-    reported: Option<Instant>,
-    answered: Option<Instant>,
+    answered: bool,
+    opening: bool,
+}
+
+impl Link {
+    pub fn opening(&self) -> bool {
+        self.opening
+    }
 }
 
 pub fn start(s: &mut App) {
     match s.hosts.endpoint().ok_or(Problem::NoToken).and_then(connect::open) {
         Ok(client) => attach(s, client),
-        Err(problem) => down(s, problem),
+        Err(problem) => unopened(s, problem),
+    }
+}
+
+pub(crate) fn unopened(s: &mut App, problem: Problem) {
+    s.ov.inbox.unreached = true;
+    down(s, problem);
+    open_later(s);
+}
+
+fn open_later(s: &mut App) {
+    if s.link.opening || s.hosts.endpoint().is_none() {
+        return;
+    }
+    s.link.opening = true;
+    let tx = s.outbox.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(RECONNECT);
+        let _ = tx.send(Bg::OpenAgain);
+    });
+}
+
+pub fn open_again(s: &mut App) {
+    s.link.opening = false;
+    if s.hosts.client().is_some() {
+        return;
+    }
+    match s.hosts.endpoint().map(connect::open) {
+        Some(Ok(client)) => attach(s, client),
+        Some(Err(_)) => open_later(s),
+        None => {}
     }
 }
 
 fn attach(s: &mut App, client: Client) {
     let (poke, poked) = to_thread();
     s.link.poke = Some(poke.clone());
-    sessions(client.clone(), s.outbox.clone(), poke, poked);
+    let generation = Arc::new(AtomicU64::new(0));
+    sessions(client.clone(), s.outbox.clone(), poke, poked, generation.clone());
     let stream = feed::watch::Stream::default();
-    watch::ledgers(client.clone(), s.outbox.clone(), stream.clone());
+    watch::ledgers(client.clone(), s.outbox.clone(), stream.clone(), generation);
     let (poke, poked) = to_thread();
     crate::watch_overview(client.clone(), s.outbox.clone(), poked, stream);
     s.overview_poke = Some(poke);
+    crate::watch_names(s, client.clone());
+    s.ledger_screen = Default::default();
     crate::over::inbox::start(&mut s.ov.inbox, &client);
+    crate::pairing::connected(s, &client);
     s.hosts.connected(client);
     if s.ov.live.kept() {
         crate::fetch_tails(s);
     }
 }
 
-fn sessions(c: Client, tx: feed::wake::Sender<Bg>, poke: Sender<Feed>, poked: Receiver<Feed>) {
+pub(crate) fn sessions(c: Client, tx: feed::wake::Sender<Bg>, poke: Sender<Feed>, poked: Receiver<Feed>, generation: Arc<AtomicU64>) {
     std::thread::spawn(move || {
+        let _ends = watch::EndsStreams(generation.clone());
         let mut catalog = Catalog::default();
         let mut cursor = Arc::new(AtomicU64::new(0));
         let (mut resume, resumed) = to_thread();
-        let generation = Arc::new(AtomicU64::new(0));
         let mut resumed = Some(resumed);
         let (mut checked, mut last): (Option<Instant>, Option<Instant>) = (None, None);
         let (mut due, mut down, mut gap, mut confirm) = (true, false, false, 0u8);
@@ -177,7 +217,14 @@ fn sessions(c: Client, tx: feed::wake::Sender<Bg>, poke: Sender<Feed>, poked: Re
             if !applied.removed.is_empty() && tx.send(Bg::Removed(applied.removed)).is_err() {
                 return;
             }
-            if applied.changed && tx.send(Bg::Snapshot(feed::watch::stamp(), catalog.epoch().to_string(), catalog.seq(), catalog.sessions().to_vec(), Some(applied.touched))).is_err() {
+            let sent = if applied.changed {
+                tx.send(Bg::Snapshot(feed::watch::stamp(), catalog.epoch().to_string(), catalog.seq(), catalog.sessions().to_vec(), Some(applied.touched)))
+            } else if !applied.touched.is_empty() {
+                tx.send(Bg::Touched(applied.touched))
+            } else {
+                Ok(())
+            };
+            if sent.is_err() {
                 return;
             }
         }
@@ -185,8 +232,9 @@ fn sessions(c: Client, tx: feed::wake::Sender<Bg>, poke: Sender<Feed>, poked: Re
 }
 
 pub fn down(s: &mut App, problem: Problem) {
-    let answered_since = s.link.answered.is_some_and(|at| s.link.reported.is_none_or(|r| at > r));
-    s.link.reported = Some(Instant::now());
+    let problem = crate::pairing::problem(problem);
+    crate::pairing::down(s);
+    let answered_since = std::mem::take(&mut s.link.answered);
     if !matches!(s.link.problem, Some(Problem::StartFailed(_))) {
         s.status = problem.status();
         s.link.problem = Some(problem);
@@ -197,15 +245,16 @@ pub fn down(s: &mut App, problem: Problem) {
 }
 
 pub fn up(s: &mut App) {
+    crate::pairing::up(s);
     s.link.as_of = Some(Instant::now());
-    s.link.reported = s.link.as_of;
+    s.link.answered = false;
     if !matches!(s.link.problem, Some(Problem::StartFailed(_))) {
         s.link.problem = None;
     }
 }
 
 pub fn answered(s: &mut App) {
-    s.link.answered = Some(Instant::now());
+    s.link.answered = true;
     reread(s);
 }
 
@@ -213,6 +262,12 @@ fn reread(s: &App) {
     if s.link.problem.as_ref().is_some_and(|p| !matches!(p, Problem::StartFailed(_)))
         && let Some(poke) = &s.link.poke
     {
+        let _ = poke.send(Feed::Poke);
+    }
+}
+
+pub fn poke(s: &App) {
+    if let Some(poke) = s.link.poke.as_ref().filter(|_| s.link.problem.is_some()) {
         let _ = poke.send(Feed::Poke);
     }
 }
@@ -298,6 +353,10 @@ fn kept_for(s: &App) -> Option<Duration> {
     Some(Duration::try_from(now - s.ov.live.kept_at().unwrap_or(now)).unwrap_or_default())
 }
 
+pub fn says_it(s: &App, notice: &str) -> bool {
+    notice.starts_with(crate::OVERVIEW_FAILED) && s.link.problem.as_ref().is_some_and(Problem::unreached) && !catalog_shown(s)
+}
+
 pub fn screen(s: &App, cx: &mut Cx<App>, chrome: &KitTheme) -> Option<El> {
     let k = cx.kit();
     if catalog_shown(s) {
@@ -313,19 +372,22 @@ fn actions(s: &App, problem: &Problem, size: ControlSize, k: &Kit) -> El {
     if s.link.starting {
         return r.child(rune_kit::Loader::new().size(k.text_size(12.0)).color(ink3()).build(k)).child(text("Starting Agenthail…").font(k.text(META)).color(ink2()));
     }
-    if let Some(label) = problem.start() {
+    if let Some(label) = problem.start().filter(|_| !crate::pairing::on()) {
         r = r.child(Button::new(label).variant(ButtonVariant::Contrast).control_size(size).on_press(start_daemon).build(k).key("connect-start"));
     }
     if problem.retries() {
         r = r.child(Button::new("Try again").variant(ButtonVariant::Ghost).control_size(size).on_press(retry).build(k).key("connect-retry"));
+    }
+    if crate::pairing::on() && !drawn(s) {
+        r = r.child(Button::new("Computers").variant(ButtonVariant::Ghost).control_size(size).on_press(crate::pairing::open).build(k).key("connect-computers"));
     }
     r
 }
 
 fn panel(s: &App, problem: &Problem, k: &Kit) -> El {
     let glyph = if *problem == Problem::Slow { &icons::CLOCK } else { &icons::BOLT };
-    let mut c = col().key("connect").w_full().h_full().items_center().justify_center().gap(12.0).child(icon(glyph, 28.0).color(ink3())).child(text(problem.title()).font(k.text(PAGE)).color(ink2()));
-    c = c.child(text(problem.detail()).font(k.text(BODY)).color(ink3()).wrap().max_w(460.0));
+    let mut c = col().key("connect").w_full().h_full().px(16.0).items_center().justify_center().gap(12.0).child(icon(glyph, 28.0).color(ink3())).child(text(problem.title()).font(k.text(PAGE)).color(ink2()));
+    c = c.child(text(problem.detail()).font(k.text(BODY)).color(ink3()).wrap().max_w(460.0).align(rune::Align::Center));
     if *problem == Problem::Slow {
         c = c.child(rune_kit::Loader::new().size(k.text_size(16.0)).color(ink3()).build(k));
     }
@@ -379,6 +441,26 @@ mod tests {
         let mut cold = crate::empty(feed::derive::live::Overview::default(), false);
         super::started(&mut cold, Err(feed::connect::Problem::StartFailed("no daemon".into())));
         assert!(matches!(cold.link.problem, Some(feed::connect::Problem::StartFailed(_))), "starting from the can't-connect screen still shows its failure there");
+    }
+
+    #[test]
+    fn a_failed_refresh_is_left_out_only_where_the_page_says_the_computer_cannot_be_reached() {
+        let failed = format!("{}Agenthail didn't answer", crate::OVERVIEW_FAILED);
+        let mut s = crate::empty(feed::derive::live::Overview::default(), false);
+        assert!(!super::says_it(&s, &failed), "nothing else says why yet");
+        super::down(&mut s, feed::connect::Problem::NotRunning("http://127.0.0.1:7412".into()));
+        assert!(super::says_it(&s, &failed), "the page already says it");
+        assert!(!super::says_it(&s, "Agenthail couldn't restart: no daemon"), "any other notice stays");
+        use feed::connect::Problem;
+        for (problem, said) in [(Problem::Away("studio".into()), true), (Problem::Failed("timed out".into()), true), (Problem::NoToken, true), (Problem::Refused, false), (Problem::StartFailed("no daemon".into()), false), (Problem::Incompatible(1), false), (Problem::Slow, false)] {
+            s.link.problem = Some(problem.clone());
+            assert_eq!(super::says_it(&s, &failed), said, "{problem:?}");
+        }
+        s.link.problem = Some(Problem::NotRunning("http://127.0.0.1:7412".into()));
+        s.snapshots = 3;
+        assert!(!super::says_it(&s, &failed), "a page with chats on it still says the refresh failed");
+        (s.snapshots, s.link.problem) = (0, None);
+        assert!(!super::says_it(&s, &failed));
     }
 
     fn shown(rt: &Runtime<App>) -> String {
@@ -480,7 +562,7 @@ mod tests {
         let (client, reads) = snapshot_reads(0);
         let (outbox, _inbox) = agenthail_ui::wake::channel();
         let (poke, poked) = std::sync::mpsc::channel();
-        super::sessions(client, outbox, poke.clone(), poked);
+        super::sessions(client, outbox, poke.clone(), poked, std::sync::Arc::default());
         reads.recv_timeout(Duration::from_secs(10)).expect("the first read never came");
         std::thread::sleep(Duration::from_millis(1200));
         reads.try_iter().for_each(drop);
@@ -682,11 +764,12 @@ mod tests {
         };
         assert_eq!(back.sessions().iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Fix the login page"]);
         let row: feed::derive::Work = serde_json::from_value(serde_json::json!({"id": "W7", "text": "Ship the notes page", "state": "in_review"})).unwrap();
-        let read = feed::derive::live::Ledger { rows: vec![std::sync::Arc::new(row)], actors: Default::default(), asked: Vec::new(), actors_at: std::time::Instant::now(), steps: Default::default() };
+        let read = feed::derive::live::Ledger { rows: vec![std::sync::Arc::new(row)], steps: Default::default() };
         rt.state.outbox.send(crate::Bg::Ledger("q".into(), std::time::Instant::now(), Ok(read))).unwrap();
         let started = std::time::Instant::now();
         loop {
             rt.frame(1.0 / 60.0);
+            crate::kept::leaving(&rt.state);
             if feed::derive::kept::load(&path, &url).is_some_and(|mut o| o.world(&[]).work.keys().any(|k| k.id == "W7")) {
                 break;
             }
@@ -696,6 +779,29 @@ mod tests {
         let text = settle(&mut rt, "Pancake");
         assert!(!rt.state.ov.live.kept() && text.contains("Pancake"), "{text}");
         assert!(!text.contains("Updating · as of"), "live state isn't marked as kept: {text}");
+    }
+
+    #[test]
+    fn what_waits_to_be_kept_is_dropped_when_another_computer_is_chosen() {
+        let url = std::env::var("AGENTHAIL_API_URL").ok().filter(|_| std::env::var("AGENTHAIL_CONNECT_HOME").is_ok()).unwrap_or_else(|| daemon(Some(listed(0))));
+        let Some(home) = in_child("what_waits_to_be_kept_is_dropped_when_another_computer_is_chosen", &url, Some("t")) else { return };
+        let path = feed::derive::kept::path(&home);
+        let mut rt = runtime();
+        let started = std::time::Instant::now();
+        while rt.state.ov.live.reads() == 0 {
+            rt.frame(1.0 / 60.0);
+            assert!(started.elapsed() < std::time::Duration::from_secs(10), "no overview");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        crate::kept::switched();
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        assert!(!path.exists(), "the last computer's news doesn't replace what is kept for this one");
+        crate::kept::leaving(&rt.state);
+        let started = std::time::Instant::now();
+        while feed::derive::kept::load(&path, &url).is_none() {
+            assert!(started.elapsed() < std::time::Duration::from_secs(10), "leaving keeps what is there now");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
     }
 
     #[test]
@@ -712,7 +818,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         let row: feed::derive::Work = serde_json::from_value(serde_json::json!({"id": "W8", "text": "Quit right after", "state": "in_review"})).unwrap();
-        let read = feed::derive::live::Ledger { rows: vec![std::sync::Arc::new(row)], actors: Default::default(), asked: Vec::new(), actors_at: std::time::Instant::now(), steps: Default::default() };
+        let read = feed::derive::live::Ledger { rows: vec![std::sync::Arc::new(row)], steps: Default::default() };
         rt.state.outbox.send(crate::Bg::Ledger("q".into(), std::time::Instant::now(), Ok(read))).unwrap();
         rt.frame(1.0 / 60.0);
         crate::kept::save_now(&rt.state);
@@ -753,7 +859,7 @@ mod tests {
         let (client, reads) = snapshot_reads(1);
         let (outbox, _inbox) = agenthail_ui::wake::channel();
         let (poke, poked) = std::sync::mpsc::channel();
-        super::sessions(client, outbox, poke.clone(), poked);
+        super::sessions(client, outbox, poke.clone(), poked, std::sync::Arc::default());
         reads.recv_timeout(Duration::from_secs(10)).expect("the first read never came");
         std::thread::sleep(Duration::from_millis(300));
         assert!(reads.try_recv().is_err(), "the failed read is retried only after the reconnect wait");

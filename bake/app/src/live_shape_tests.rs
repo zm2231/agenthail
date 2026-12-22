@@ -26,7 +26,7 @@ fn poll(path: &str, later: i64, without: Option<&str>, sent: &mut Sent) -> Bg {
         })
         .collect();
     sent.sessions = feed::derive::live::shared_sessions(&sent.sessions, std::mem::take(&mut recorded.sessions));
-    Bg::Overview(Box::new(Fetched { recorded, sessions: sent.sessions.clone(), ledgers, held: Vec::new(), asked: Vec::new(), actors_at: std::time::Instant::now(), usage: None, moved: Vec::new() }))
+    Bg::Overview(Box::new(Fetched { recorded, sessions: sent.sessions.clone(), ledgers, held: Vec::new(), usage: None, moved: Vec::new() }))
 }
 
 #[derive(Default)]
@@ -266,6 +266,6 @@ fn median(mut v: Vec<f64>) -> f64 {
     v[v.len() / 2]
 }
 
-fn phase_ms() -> [f64; 18] {
-    rune::take_frame_phases()
+fn phase_ms() -> Vec<f64> {
+    rune::take_frame_phases().to_vec()
 }

@@ -28,7 +28,7 @@ pub fn skeleton_rows(tag: &str, n: usize, k: &Kit) -> El {
 }
 
 pub fn text_button(label: &str, key: String, k: &Kit) -> El {
-    row().key(key).px(space::S4).py(space::S2).radius(radius::CONTROL).hover(hover()).child(words(label, META, ink2(), k))
+    row().key(key).min_h(agenthail_ui::form::target(0.0)).items_center().px(space::S4).py(space::S2).radius(radius::CONTROL).hover(hover()).child(words(label, META, ink2(), k))
 }
 
 pub fn pill(label: &str, k: &Kit) -> El {

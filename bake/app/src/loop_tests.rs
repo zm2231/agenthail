@@ -52,6 +52,12 @@ mod decisions_page;
 mod written_catchup;
 #[path = "nav_tests.rs"]
 mod nav;
+#[path = "beside_tests.rs"]
+mod beside;
+#[path = "narrow_tests.rs"]
+mod narrow;
+#[path = "settings_touch_tests.rs"]
+mod settings_touch;
 #[path = "tab_move_tests.rs"]
 mod tab_move;
 #[path = "unreached_tests.rs"]
@@ -70,6 +76,8 @@ mod panel_toggle;
 mod lanes;
 #[path = "home_tests.rs"]
 mod home;
+#[path = "need_count_tests.rs"]
+mod need_count;
 #[path = "panel_tabs_tests.rs"]
 mod panel_tabs;
 #[path = "panel_decisions_tests.rs"]
@@ -106,6 +114,19 @@ mod live_shape;
 #[cfg(feature = "frame-profile")]
 #[path = "row_cost_tests.rs"]
 mod row_cost;
+#[cfg(feature = "frame-profile")]
+#[path = "perf_probe_tests.rs"]
+mod perf_probe;
+#[path = "redraw_tests.rs"]
+mod redraw;
+#[path = "launch_reads_tests.rs"]
+mod launch_reads;
+#[path = "ledger_pace_tests.rs"]
+mod ledger_pace;
+#[path = "uptime_tests.rs"]
+mod uptime;
+#[path = "context_refetch_tests.rs"]
+mod context_refetch;
 
 const DT: f64 = 1.0 / 60.0;
 const EPOCH: &str = "e1";
@@ -229,7 +250,7 @@ fn send(rt: &Runtime<App>, message: Bg) {
 }
 
 fn fetched(mut recorded: Recorded) -> Fetched {
-    Fetched { sessions: std::sync::Arc::new(std::mem::take(&mut recorded.sessions)), recorded, ledgers: HashMap::new(), held: Vec::new(), asked: Vec::new(), actors_at: std::time::Instant::now(), usage: None, moved: Vec::new() }
+    Fetched { sessions: std::sync::Arc::new(std::mem::take(&mut recorded.sessions)), recorded, ledgers: HashMap::new(), held: Vec::new(), usage: None, moved: Vec::new() }
 }
 
 fn wake_in(rt: &Runtime<App>) -> f64 {
@@ -452,7 +473,7 @@ fn unframed(app: App) -> Runtime<App> {
 fn streaming(app: &mut App, id: &str) -> feed::wake::Sender<feed::source::Message> {
     let (stream, live) = agenthail_ui::wake::channel();
     let mut pane = Pane::new();
-    pane.live = Some(live);
+    pane.live = Some(feed::source::Feed::new(live).0);
     app.panes.insert(id.into(), pane);
     stream
 }
@@ -492,6 +513,16 @@ fn settle(rt: &mut Runtime<App>) {
     while agenthail_ui::wake::MAIN.rung() {
         assert!(started.elapsed() < WAIT, "the loop keeps waking itself");
         rt.frame(DT);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+fn settle_poll(rt: &mut Runtime<App>) {
+    let started = std::time::Instant::now();
+    while agenthail_ui::wake::MAIN.rung() {
+        assert!(started.elapsed() < WAIT, "the loop keeps waking itself");
+        let clock = rt.state.clock + DT;
+        rt.update_if(|s, tx| crate::poll(s, clock, tx));
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }
@@ -741,7 +772,7 @@ fn a_stream_that_goes_quiet_catches_up_at_its_deadline_and_redraws() {
     stream.send(feed::source::Message::Status("live".into())).unwrap();
     rt.frame(DT);
     let wake = wake_in(&rt);
-    assert!((wake - crate::REPLAY_QUIET_SECS).abs() < 0.1, "wakes when the stream goes quiet, in {wake}");
+    assert!((wake - crate::streams::REPLAY_QUIET_SECS).abs() < 0.1, "wakes when the stream goes quiet, in {wake}");
     let poll_at = |rt: &mut Runtime<App>, clock: f64| {
         let mut drew = false;
         rt.update_if(|s, tx| {
@@ -803,6 +834,164 @@ fn a_layout_that_cannot_be_written_retries_on_a_wait_not_in_a_loop() {
 }
 
 #[test]
+fn a_quiet_poll_does_not_encode_the_layout_and_a_typed_draft_is_still_saved() {
+    if !isolated("a_quiet_poll_does_not_encode_the_layout_and_a_typed_draft_is_still_saved") {
+        return;
+    }
+    let dir = Dir::new("layout-quiet");
+    let mut first = app(sessions(&["a"]), &dir);
+    first.ov.persist = true;
+    let mut rt = runtime(first, (1440.0, 900.0));
+    for _ in 0..30 {
+        rt.frame(DT);
+    }
+    let before = crate::over::layout::encodes();
+    for _ in 0..30 {
+        let clock = rt.state.clock + DT;
+        rt.update_if(|s, tx| crate::poll(s, clock, tx));
+    }
+    assert_eq!(crate::over::layout::encodes(), before, "polls with nothing new encode nothing");
+
+    rt.update(|s, _| s.drafts.set("x", "typed just now"));
+    let saved = std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join("Library/Application Support/Agenthail/layout.json");
+    let started = std::time::Instant::now();
+    while !std::fs::read_to_string(&saved).is_ok_and(|t| t.contains("typed just now")) {
+        assert!(started.elapsed() < WAIT, "the typed draft reaches the saved layout");
+        rt.frame(DT);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    for _ in 0..3 {
+        let clock = rt.state.clock + DT;
+        rt.update_if(|s, tx| crate::poll(s, clock, tx));
+    }
+    let settled = crate::over::layout::encodes();
+    for _ in 0..30 {
+        let clock = rt.state.clock + DT;
+        rt.update_if(|s, tx| crate::poll(s, clock, tx));
+    }
+    assert_eq!(crate::over::layout::encodes(), settled, "quiet again after the save");
+}
+
+#[test]
+fn a_change_reaches_the_saved_layout_with_no_wake_but_its_own() {
+    if !isolated("a_change_reaches_the_saved_layout_with_no_wake_but_its_own") {
+        return;
+    }
+    let _rings = rings();
+    let dir = Dir::new("layout-own-wake");
+    let mut first = app(vec![session("a", 0, json!({"capabilities": {"send": true}}))], &dir);
+    first.ov.persist = true;
+    let mut rt = runtime(first, (1440.0, 900.0));
+    let saved = std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join("Library/Application Support/Agenthail/layout.json");
+    let run = |rt: &mut Runtime<App>, for_ms: u64| {
+        let started = std::time::Instant::now();
+        let mut last = started;
+        while started.elapsed() < std::time::Duration::from_millis(for_ms) {
+            let since = last.elapsed().as_secs_f64();
+            let due = rt.wake_deadline().is_some_and(|at| at <= rt.state.clock + since);
+            if agenthail_ui::wake::MAIN.rung() || due {
+                rt.frame(since.max(DT));
+                last = std::time::Instant::now();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    };
+    rt.settle_all();
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("a")));
+    let frames = |rt: &mut Runtime<App>| {
+        for _ in 0..100 {
+            rt.frame(DT);
+            std::thread::sleep(std::time::Duration::from_millis(3));
+        }
+    };
+    frames(&mut rt);
+    rt.update(|s, tx| {
+        s.composer.focused = true;
+        tx.focus("composer", false);
+    });
+    frames(&mut rt);
+    run(&mut rt, 500);
+    assert!(rt.presented("composer").is_some_and(|_| rt.state.composer.focused), "the message box is ready: {:?} {:?}", rt.state.route(), rt.elements().iter().filter(|e| e.focused).map(|e| e.path.clone()).collect::<Vec<_>>());
+    type Change = (&'static str, fn(&mut Runtime<App>));
+    let changes: [Change; 4] = [
+        ("typed in the box", |rt| rt.ime(rune::Ime::Commit("typed in the box".into()))),
+        (" and more", |rt| rt.ime(rune::Ime::Commit(" and more".into()))),
+        ("a lead's draft", |rt| rt.update(|s, _| { s.ov.projects.lead_drafts.insert("p1".into(), rune::TextEdit::new("a lead's draft")); })),
+        ("folded-group", |rt| rt.update(|s, _| { s.ov.groups.insert("folded-group".into(), true); })),
+    ];
+    let mut missed = Vec::new();
+    for (mark, change) in changes {
+        change(&mut rt);
+        rt.frame(DT);
+        run(&mut rt, 800);
+        if !std::fs::read_to_string(&saved).unwrap_or_default().contains(mark) {
+            missed.push(mark);
+        }
+    }
+    assert!(rt.state.composer.text.contains("typed in the box and more"), "{:?}", rt.state.composer.text);
+    let (views, encodes) = (agenthail_ui::rows::built::views(), crate::over::layout::encodes());
+    run(&mut rt, 1500);
+    assert_eq!((agenthail_ui::rows::built::views() - views, crate::over::layout::encodes() - encodes), (0, 0), "a save redraws nothing, and nothing more is encoded once it is made");
+    rt.ime(rune::Ime::Commit("!".into()));
+    rt.frame(DT);
+    let views = agenthail_ui::rows::built::views();
+    let encodes = crate::over::layout::encodes();
+    run(&mut rt, 250);
+    assert!(crate::over::layout::encodes() - encodes <= 2, "one more key is saved once or twice");
+    run(&mut rt, 1500);
+    assert!(agenthail_ui::rows::built::views() - views <= 1, "the save after a key draws no more frames: {}", agenthail_ui::rows::built::views() - views);
+    assert!(missed.is_empty(), "not saved within a second of the change: {missed:?}");
+}
+
+#[test]
+fn opening_renaming_and_closing_a_window_each_reach_the_saved_layout_without_a_redraw() {
+    if !isolated("opening_renaming_and_closing_a_window_each_reach_the_saved_layout_without_a_redraw") {
+        return;
+    }
+    let dir = Dir::new("layout-windows");
+    let mut first = app(sessions(&["a", "b"]), &dir);
+    first.ov.persist = true;
+    let mut rt = runtime(first, (1440.0, 900.0));
+    for _ in 0..30 {
+        rt.frame(DT);
+    }
+    let saved = std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join("Library/Application Support/Agenthail/layout.json");
+    let windows = || -> Vec<String> {
+        let layout: serde_json::Value = std::fs::read_to_string(&saved).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        feed::windows::read(&layout["windows"]).into_iter().map(|w| w.session).collect()
+    };
+    let mut reaches = |act: &dyn Fn(&mut App), want: &[&str]| {
+        rt.update_if(|s, _| {
+            act(s);
+            false
+        });
+        let started = std::time::Instant::now();
+        while windows() != want {
+            assert!(started.elapsed() < WAIT, "the saved windows are {:?}, not {want:?}", windows());
+            rt.update_if(|s, _| {
+                crate::over::layout::save_if_touched(s, false);
+                false
+            });
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    reaches(
+        &|s| {
+            crate::ui::window::open(s, "b");
+        },
+        &["b"],
+    );
+    reaches(&|s| crate::ui::window::rekeyed(s, "b", "c"), &["c"]);
+    reaches(
+        &|s| {
+            let id = s.windows.of("c").unwrap();
+            crate::ui::window::close(s, id);
+        },
+        &[],
+    );
+}
+
+#[test]
 fn a_copied_path_note_arms_its_own_expiry() {
     if !isolated("a_copied_path_note_arms_its_own_expiry") {
         return;
@@ -860,12 +1049,13 @@ fn a_post_while_only_a_session_window_runs_rings_main_which_drains_it() {
         let mut id = 0;
         main.update(|s, _| id = crate::ui::window::open(s, "a"));
         settle(&mut main);
-        let base = rang.lock().unwrap().len();
         let spec = AppSpec::<App> { poll: Some(crate::ui::window::poll), ..AppSpec::new("Session", (900.0, 820.0), crate::placeholder, crate::ui::session_window) };
         let mut window = rune::App::new(spec).headless_runtime((900.0, 820.0), Env { system_dark: true, scale: 1.0 });
         std::mem::swap(&mut main.state, &mut window.state);
         crate::ui::window::on_enter(&mut window.state, Some(&format!("session-{id}")));
         window.frame(DT);
+        settle_poll(&mut window);
+        let base = rang.lock().unwrap().len();
         let out = window.state.outbox.clone();
         let poster = std::thread::spawn(move || {
             out.send(snapshot(2, sessions(&["a", "b"]), None)).unwrap();
@@ -884,6 +1074,8 @@ fn a_post_while_only_a_session_window_runs_rings_main_which_drains_it() {
         let polled = rang.lock().unwrap().len();
         main.frame(DT);
         assert!(main.state.ov.d.session("b").is_some(), "main's poll takes it");
+        let clock = main.state.clock + DT;
+        main.update_if(|s, tx| crate::poll(s, clock, tx));
         let owed = agenthail_ui::wake::MAIN.rung();
         let by = rang_by(&rang, base, poster);
         assert!(by <= 1, "the post rings main once, not {by} times");

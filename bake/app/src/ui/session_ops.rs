@@ -8,7 +8,8 @@ use feed::menu::Offer;
 use feed::moves::{self, Notice};
 use feed::wake::Sender;
 use rune::{El, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit};
+use agenthail_ui::dialog::Dialog;
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 use time::{OffsetDateTime, UtcOffset};
 
 use crate::App;
@@ -113,7 +114,7 @@ fn send_move(s: &mut App, session: &str, title: &str, host: &str, host_name: &st
         return;
     }
     let asker = s.windows.current();
-    let here = if s.menus.ops.here.is_empty() { "this computer".to_string() } else { s.menus.ops.here.clone() };
+    let here = if s.menus.ops.here.is_empty() { crate::pairing::here() } else { s.menus.ops.here.clone() };
     let (session, title, host, host_name) = (session.to_string(), title.to_string(), host.to_string(), host_name.to_string());
     spawn(s, move |c| Done::Moved(c.move_session(&session, &host, &host_name, stop_terminal).notice(&session, &title, &host, &host_name, &here), asker));
 }
@@ -245,7 +246,7 @@ fn adopt_dialog(a: &Adopting, layer: &mut Vec<El>, k: &Kit) {
                 .key("adopt-open"),
         ],
     };
-    Dialog::new("adopt", format!("Open {} in Agenthail", a.title)).description(adopt::ABOUT).open(true).fit().width(460.0).on_close(close_adopt).child(body.child(buttons(actions))).build(k, layer);
+    Dialog::new("adopt", format!("Open {} in Agenthail", a.title)).description(adopt::ABOUT).open(true).width(460.0).on_close(close_adopt).child(body.child(buttons(actions))).build(k, layer);
 }
 
 fn host_row(h: &Host, picked: bool, k: &Kit) -> El {
@@ -287,7 +288,7 @@ fn move_dialog(m: &Moving, layer: &mut Vec<El>, k: &Kit) {
         Some(Ok(_)) => {
             let hosts = targets(m);
             if hosts.is_empty() {
-                body = body.child(text(feed::devices::NO_HOSTS.to_string()).font(k.text(META)).color(ink2()).wrap().w_full());
+                body = body.child(text(feed::devices::no_hosts(agenthail_ui::form::touch()).to_string()).font(k.text(META)).color(ink2()).wrap().w_full());
             }
             for h in &hosts {
                 body = body.child(host_row(h, m.picked.as_deref() == Some(h.id.as_str()), k));
@@ -302,7 +303,6 @@ fn move_dialog(m: &Moving, layer: &mut Vec<El>, k: &Kit) {
     Dialog::new("move", format!("Move {}", m.title))
         .description(moves::ABOUT)
         .open(true)
-        .fit()
         .width(380.0)
         .on_close(|s: &mut App| s.menus.ops.moving = None)
         .child(body.child(col().w_full().pt(8.0).child(buttons(actions))))
@@ -323,7 +323,7 @@ fn notice_dialog(n: &Notice, layer: &mut Vec<El>, k: &Kit) {
     if !n.message.is_empty() {
         body = body.child(text(n.message.clone()).font(k.text(META)).color(ink2()).wrap().w_full());
     }
-    Dialog::new("move-notice", n.title.clone()).open(true).fit().width(420.0).on_close(dismiss).child(body.child(buttons(actions))).build(k, layer);
+    Dialog::new("move-notice", n.title.clone()).open(true).width(420.0).on_close(dismiss).child(body.child(buttons(actions))).build(k, layer);
 }
 
 pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {

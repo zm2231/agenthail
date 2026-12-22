@@ -170,6 +170,9 @@ fn shown(s: &App, x: &Session) -> (Vec<Item>, Option<String>) {
 }
 
 pub fn menu(s: &App, x: &Session, k: &Kit) -> Option<El> {
+    if crate::shell::swipe::peeking(s) {
+        return None;
+    }
     let (items, notice) = shown(s, x);
     if items.is_empty() && notice.is_none() {
         return None;
@@ -516,7 +519,7 @@ pub fn rekey(s: &mut App, old: &str, new: &str) {
     if let Some(waiting) = c.goal_queued.remove(old) {
         c.goal_queued.entry(new.to_string()).or_default().extend(waiting);
     }
-    c.prompts_asked.remove(old);
+    let asked = c.prompts_asked.remove(old).is_some() || c.prompts_asked.contains_key(new);
     c.commands.remove(old);
     c.commands_asked.remove(old);
     if c.session.as_deref() == Some(old) {
@@ -528,7 +531,9 @@ pub fn rekey(s: &mut App, old: &str, new: &str) {
         search.results = None;
     }
     rebuild(s, new);
-    refresh(s, new);
+    if asked || s.complete.session.as_deref() == Some(new) {
+        refresh(s, new);
+    }
     if far {
         super::queue::invalidate(s, new);
         let at = s.queue_epoch;
@@ -944,14 +949,14 @@ fn goal_waits(s: &App, id: &str) -> Vec<GoalWait> {
         .collect()
 }
 
-pub fn queue_read(s: &mut App, id: &str, asked: u64, whole: Option<(String, Vec<feed::queue::Queued>)>) {
+pub fn queue_read(s: &mut App, id: &str, asked: u64, whole: Option<(String, Vec<feed::queue::Queued>)>) -> bool {
     if let Some((host, rows)) = whole {
         let key = (id.to_string(), host);
         if s.complete.goal_reads.get(&key).is_none_or(|(at, _)| *at <= asked) {
             s.complete.goal_reads.insert(key, (asked, rows));
         }
     }
-    settle_goals(s);
+    settle_goals(s)
 }
 
 pub fn goal_note(s: &App, id: &str) -> Option<&'static str> {
@@ -965,16 +970,22 @@ pub fn goal_note(s: &App, id: &str) -> Option<&'static str> {
     }
 }
 
-pub fn goals_moved(s: &mut App) {
-    settle_goals(s);
+pub fn goals_waiting(s: &App) -> bool {
+    !s.complete.goal_queued.is_empty()
+}
+
+pub fn goals_moved(s: &mut App) -> bool {
+    let moved = settle_goals(s);
     let far: Vec<String> = s.complete.goal_queued.iter().filter(|(_, list)| list.iter().any(|g| g.host.is_some())).map(|(id, _)| id.clone()).collect();
     for id in far {
         super::queue::fetch(s, &id);
     }
+    moved
 }
 
-fn settle_goals(s: &mut App) {
+fn settle_goals(s: &mut App) -> bool {
     let ids: Vec<String> = s.complete.goal_queued.keys().cloned().collect();
+    let mut moved = false;
     for id in ids {
         let waits = goal_waits(s, &id);
         let Some(waiting) = s.complete.goal_queued.get_mut(&id) else { continue };
@@ -988,7 +999,9 @@ fn settle_goals(s: &mut App) {
         if ran {
             super::inspect::metadata_moved(s, &id);
         }
+        moved |= ran;
     }
+    moved
 }
 
 const GOAL_ASKED_UNKNOWN: &str = "Agenthail can't tell whether this goal was set, and sending it the same way gets the same answer. Check the chat, then use Set goal again as new in its Goal section.";
@@ -1057,7 +1070,7 @@ fn fork_at(s: &mut App, from: &str, item: &str, turn: Option<String>, text: Stri
 }
 
 pub fn search(s: &App, x: &Session, k: &Kit) -> Option<El> {
-    let search = s.complete.search.as_ref().filter(|q| q.session == x.id)?;
+    let search = s.complete.search.as_ref().filter(|q| q.session == x.id && !crate::shell::swipe::peeking(s))?;
     let input = text_input(&search.query, k.text(BODY))
         .single_line()
         .key("prompt-search")

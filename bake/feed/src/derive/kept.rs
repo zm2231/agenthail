@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -49,6 +49,10 @@ fn finished(w: &Work) -> bool {
 }
 
 impl Kept {
+    pub fn unread(&self) -> HashSet<String> {
+        self.listed.1.iter().filter(|s| s.unread()).map(|s| s.id.clone()).collect()
+    }
+
     pub fn encode(self) -> Vec<u8> {
         let (projects, sessions, usage, hosts, tile_order, rekeyed) = &self.listed;
         let (updated_at, host_epoch, catalog_seq) = &self.at;

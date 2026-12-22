@@ -562,11 +562,60 @@ pub fn owner(id: &str) -> &str {
     id.split_once("::").map(|(h, _)| h).unwrap_or_default()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Own {
+    Looking,
+    Failed,
+    Heard,
+}
+
+pub fn own(inbox: Option<&Inbox>) -> Own {
+    let Some(inbox) = inbox else { return Own::Looking };
+    if inbox.decided.iter().any(String::is_empty) || inbox.older("") {
+        return Own::Heard;
+    }
+    if inbox.parts.iter().any(|p| p.host.is_empty()) { Own::Failed } else { Own::Looking }
+}
+
 pub fn needs_count(inbox: Option<&Inbox>, shown: usize) -> Option<usize> {
-    inbox.filter(|i| i.parts.iter().any(|p| p.host.is_empty())).map(|_| shown)
+    (own(inbox) == Own::Heard).then_some(shown)
 }
 
 impl Inbox {
+    pub fn older(&self, host: &str) -> bool {
+        self.parts.iter().any(|p| p.host == host && p.unread == Some(Unread::Older))
+    }
+
+    pub fn guesses(&self, host: &str) -> bool {
+        !self.decided.iter().any(|h| h == host) && (host.is_empty() || own(Some(self)) != Own::Heard || self.older(host))
+    }
+
+    pub fn notes_beside(&self, own_said: bool) -> Vec<String> {
+        let own = self.parts.iter().filter(|p| own_said && p.host.is_empty()).flat_map(|p| &p.notes).collect::<Vec<_>>();
+        self.notes.iter().filter(|n| !own.contains(n)).cloned().collect()
+    }
+
+    pub fn guesses_reviews(&self) -> bool {
+        self.guesses("") || self.parts.iter().any(|p| self.guesses(&p.host))
+    }
+
+    pub fn shows_same(&self, other: &Inbox) -> bool {
+        let Inbox { decisions, lead_handling, notes, read, decided, failed, parts, paired, unlisted, pending, cleared } = self;
+        let part = |a: &Part, b: &Part| {
+            let Part { host, name, decisions, lead_handling, notes, read, decided, failed, unread, started: _ } = a;
+            (host, name, decisions, lead_handling, notes, read, decided, failed, unread) == (&b.host, &b.name, &b.decisions, &b.lead_handling, &b.notes, &b.read, &b.decided, &b.failed, &b.unread)
+        };
+        let gone = |a: &Cleared, b: &Cleared| {
+            let Cleared { id, since, requests, at: _ } = a;
+            (id, since, requests) == (&b.id, &b.since, &b.requests)
+        };
+        (decisions, lead_handling, notes, read, decided, failed, paired, unlisted, pending) == (&other.decisions, &other.lead_handling, &other.notes, &other.read, &other.decided, &other.failed, &other.paired, &other.unlisted, &other.pending)
+            && parts.len() == other.parts.len()
+            && parts.iter().zip(&other.parts).all(|(a, b)| part(a, b))
+            && cleared.len() == other.cleared.len()
+            && cleared.iter().zip(&other.cleared).all(|(a, b)| gone(a, b))
+    }
+
     pub fn add(&mut self, page: Page, host: &str, host_name: &str, own: &str) {
         let q = |id: &str| qualify(id, host, own);
         self.read.push(host.to_string());
@@ -830,7 +879,7 @@ impl Client {
 }
 
 impl Part {
-    pub(crate) fn of(host: &str, name: &str, own: &str, page: Result<Page, Unread>) -> Part {
+    pub fn of(host: &str, name: &str, own: &str, page: Result<Page, Unread>) -> Part {
         let mut part = Part { host: host.into(), name: name.into(), ..Default::default() };
         match page {
             Ok(page) => {
@@ -1092,7 +1141,30 @@ mod tests {
         let answered = merge(Inbox::default(), [listed(&["h2"]), part("h2", "{}")]);
         assert_eq!(needs_count(Some(&answered), 0), None, "a paired computer answering first doesn't say nothing needs you");
         assert_eq!(needs_count(Some(&merge(answered.clone(), [part("", "{}")])), 1), Some(1));
-        assert_eq!(needs_count(Some(&merge(answered, [unread("", Unread::Failed)])), 0), Some(0), "a failed read counts what is shown and says why elsewhere");
+        for why in [Unread::Failed, Unread::Away] {
+            let failed = merge(answered.clone(), [unread("", why)]);
+            assert_eq!((own(Some(&failed)), needs_count(Some(&failed), 3)), (Own::Failed, None), "a failed first read gives no number");
+            let good = merge(failed, [part("", "{}")]);
+            assert_eq!(needs_count(Some(&good), 2), Some(2));
+            assert_eq!(needs_count(Some(&merge(good, [unread("", why)])), 2), Some(2), "a failed read after a good one keeps the last good number");
+        }
+        assert_eq!(needs_count(Some(&merge(answered, [unread("", Unread::Older)])), 3), Some(3), "a version without decisions counts what its chats say");
+    }
+
+    #[test]
+    fn a_computer_that_has_not_answered_is_only_guessed_at_before_this_one_answers_or_when_it_never_can() {
+        let guesses = |i: &Inbox| (i.guesses(""), i.guesses("h2"));
+        let first = merge(Inbox::default(), [listed(&["h2"])]);
+        assert_eq!(guesses(&first), (true, true), "nothing read yet");
+        assert_eq!(guesses(&merge(first.clone(), [unread("", Unread::Failed)])), (true, true));
+        let here = merge(first, [part("", "{}")]);
+        assert_eq!(guesses(&here), (false, false), "it has not answered yet");
+        for why in [Unread::Failed, Unread::Away] {
+            assert_eq!(guesses(&merge(here.clone(), [unread("h2", why)])), (false, false));
+        }
+        assert_eq!(guesses(&merge(here.clone(), [unread("h2", Unread::Older)])), (false, true), "its version has no decisions to send");
+        assert_eq!(guesses(&merge(here.clone(), [part("h2", "{}")])), (false, false));
+        assert_eq!(guesses(&merge(here, [part("h2", "{}"), unread("h2", Unread::Older)])), (false, false), "what it last sent still stands");
     }
 
     #[test]

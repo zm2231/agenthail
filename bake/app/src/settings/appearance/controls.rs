@@ -17,8 +17,14 @@ pub(super) fn value(s: &Prefs, view: &View, key: &'static str, fallback: f32) ->
 }
 
 pub(super) fn override_chip(s: &Prefs, view: &View, key: &'static str, label: &str, k: &Kit) -> Option<El> {
+    if crate::settings::view_only(s) {
+        return None;
+    }
     let line = view.overrides.get(key)?.clone();
-    let owner = fl::owner(&line, &crate::look::device());
+    let owner = match fl::owner(&line, &crate::look::device()) {
+        own if own == "This computer" => format!("This {}", parts::own()),
+        other => other,
+    };
     let change = Change::clear_override(key, label, &line);
     Some(
         parts::button(format!("{owner} ↺"))
@@ -32,7 +38,7 @@ pub(super) fn override_chip(s: &Prefs, view: &View, key: &'static str, label: &s
 }
 
 pub(super) fn row_for(s: &Prefs, view: &View, key: &'static str, label: &str, control: El, k: &Kit) -> El {
-    let control = row().gap(8.0).items_center().child(control).children(override_chip(s, view, key, label, k));
+    let control = parts::spread(row().gap(8.0).items_center()).child(control).children(override_chip(s, view, key, label, k));
     parts::line(label, None, control, k)
 }
 
@@ -47,9 +53,7 @@ pub(super) fn segmented(s: &Prefs, view: &View, Segments { key, label, choices, 
     let current = chosen(view, key, fallback);
     let labels: Vec<&str> = choices.iter().map(|(l, _)| *l).collect();
     let picked = choices.iter().position(|(_, v)| *v == current);
-    let control = SegmentedControl::new(&labels, picked)
-        .label(label)
-        .fit()
+    let control = parts::segments(SegmentedControl::new(&labels, picked).label(label), true, k)
         .on_pick(move |s: &mut Prefs, i, _| {
             if disabled || writing(s) {
                 return;
@@ -85,7 +89,11 @@ pub(super) fn slider(s: &Prefs, view: &View, Slide { key, label, range, fallback
                 .width(200.0)
                 .disabled(disabled || writing(s))
                 .on_change(move |s: &mut Prefs, n, done| slide(s, key, &label.to_lowercase(), n, done))
-                .build(k),
+                .on_cancel(move |s: &mut Prefs| {
+                    s.appearance.drafts.remove(key);
+                })
+                .build(k)
+                .touch_drag_axis(true),
         )
         .child(text(format!("{}{unit}", number(v))).font(k.text(META)).color(theme::ink2()).w(44.0));
     row_for(s, view, key, label, control, k)
@@ -100,14 +108,21 @@ pub(super) fn switch(s: &Prefs, view: &View, key: &'static str, label: &'static 
     row_for(s, view, key, label, control, k)
 }
 
+const SWATCH_LEAST: f32 = 36.0;
+
 pub(super) fn swatch(fill: El, selected: bool, help: &str, press: impl Fn(&mut Prefs) + 'static) -> El {
     let ring = if selected { theme::ink() } else { Color::TRANSPARENT };
-    el().size(24.0, 24.0).radius(12.0).border(1.5, ring).center().child(fill.size(18.0, 18.0).radius(9.0)).key(format!("appearance-swatch-{help}")).role("button").label(help.to_string()).help(help.to_string()).on_press(press)
+    let ringed = el().size(24.0, 24.0).radius(12.0).border(1.5, ring).center().child(fill.size(18.0, 18.0).radius(9.0));
+    let target = agenthail_ui::form::target(24.0);
+    let fits = parts::page_room() / (ACCENTS.len() + 2) as f32;
+    let wide = if fits < SWATCH_LEAST { target } else { target.min(fits) };
+    let whole = if target > 24.0 { el().size(wide, target).center().child(ringed) } else { ringed };
+    whole.key(format!("appearance-swatch-{help}")).role("button").label(help.to_string()).help(help.to_string()).on_press(press)
 }
 
 pub(super) fn accents(s: &Prefs, view: &View, k: &Kit) -> El {
     let current = chosen(view, "theme.accent", "system").to_string();
-    let mut r = row().gap(8.0).items_center().key("appearance-accents");
+    let mut r = if agenthail_ui::form::touch() { row().flex_wrap().max_w(parts::page_room()) } else { row().gap(8.0) }.items_center().key("appearance-accents");
     let rainbow = el().linear_gradient(std::f32::consts::FRAC_PI_2, [(0.0, Color { r: 1.0, g: 0.1, b: 0.1, a: 1.0 }), (0.5, Color { r: 0.1, g: 0.8, b: 0.2, a: 1.0 }), (1.0, Color { r: 0.3, g: 0.2, b: 1.0, a: 1.0 })]);
     r = r.child(swatch(rainbow, current == "system", "System accent", |s: &mut Prefs| {
         if !writing(s) {

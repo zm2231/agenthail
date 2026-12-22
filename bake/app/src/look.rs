@@ -2,12 +2,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
-use std::time::Duration;
 
-use feed::catalog::Client;
 use feed::host::Endpoint;
 use feed::wake::Sender;
-use feed::watch::Reconnect;
 use feed::look::{self as fl, Fit, Look, Rgb, Tint, View, Wallpaper};
 use rune::{Color, Cx, El, Pixels, PixelsWrap, SystemMaterial, Tx, el};
 use rune_kit::{Kit, KitCx, KitEnv, KitTheme};
@@ -18,10 +15,10 @@ use agenthail_ui::text_roles::{Role, Roles};
 use agenthail_ui::theme::{self, Paint};
 use agenthail_ui::wake::channel;
 
+mod follow;
+
 const SAMPLE_SIDE: u32 = 512;
 const WASH: Color = Color { r: 1.0, g: 1.0, b: 1.0, a: 0.025 };
-const SIGN_IN_WAIT: Duration = Duration::from_secs(10);
-const FIRST_READ_RETRY: Duration = Duration::from_secs(10);
 
 type Raw = (u32, u32, Vec<u8>);
 
@@ -45,6 +42,7 @@ enum Got {
 struct State {
     look: Look,
     view: Option<View>,
+    last_computers: bool,
     device: String,
     pictures: HashMap<String, Result<Picture, String>>,
     meshes: HashMap<String, Picture>,
@@ -70,7 +68,7 @@ thread_local! {
 }
 
 pub fn view() -> Option<View> {
-    STATE.with_borrow(|s| s.view.clone())
+    STATE.with_borrow(|s| s.view.clone().filter(|_| !s.last_computers))
 }
 
 pub fn accent() -> Option<Color> {
@@ -116,6 +114,7 @@ fn scheme_of(look: &Look) -> rune::ColorScheme {
 static TICKET: AtomicU64 = AtomicU64::new(0);
 static SCREEN: AtomicU32 = AtomicU32::new(2880);
 static CHOSEN: AtomicU64 = AtomicU64::new(0);
+static FOLLOWING: AtomicU64 = AtomicU64::new(0);
 
 pub fn ticket() -> u64 {
     TICKET.fetch_add(1, Ordering::Relaxed) + 1
@@ -143,8 +142,20 @@ fn start(s: &mut State) {
     } else {
         #[cfg(test)]
         FOLLOWERS.fetch_add(1, Ordering::SeqCst);
-        std::thread::spawn(move || follow(tx));
+        let mine = FOLLOWING.fetch_add(1, Ordering::AcqRel) + 1;
+        std::thread::spawn(move || follow::follow(tx, mine));
     }
+}
+
+pub fn moved() {
+    STATE.with_borrow_mut(|s| {
+        if s.rx.take().is_some() {
+            FOLLOWING.fetch_add(1, Ordering::AcqRel);
+            s.tx = None;
+            s.last_computers = true;
+            s.applied = ticket();
+        }
+    });
 }
 
 fn redecode(s: &mut State) {
@@ -172,110 +183,6 @@ fn redecode(s: &mut State) {
 
 fn screen_side() -> u32 {
     rune::displays().iter().map(|d| d.size.0.max(d.size.1)).max().unwrap_or(2880)
-}
-
-struct Reader {
-    class: &'static str,
-    device: String,
-    decoded_at: u32,
-    fetched: Vec<String>,
-    tx: Sender<Got>,
-}
-
-fn follow(tx: Sender<Got>) {
-    let mut client = loop {
-        match Endpoint::local().and_then(|e| e.client()) {
-            Ok(client) => break client,
-            Err(e) => {
-                if tx.send(Got::Problem(Some(format!("Can't read appearance settings without Agenthail's sign-in ({e}); waiting for it.")))).is_err() {
-                    return;
-                }
-                std::thread::sleep(SIGN_IN_WAIT);
-            }
-        }
-    };
-    let device = feed::platform::current().device_name();
-    if tx.send(Got::Device(device.clone())).is_err() {
-        return;
-    }
-    let reader = RefCell::new(Reader { class: feed::platform::current().device_class(), device, decoded_at: 0, fetched: Vec::new(), tx: tx.clone() });
-    let mut cursor: Option<u64> = None;
-    let mut reconnect = Reconnect::default();
-    loop {
-        if let Ok(fresh) = Endpoint::local().and_then(|e| e.client()) {
-            client = fresh;
-        }
-        let after = match cursor {
-            Some(after) => after,
-            None => match client.base_settings() {
-                Ok(base) => base.event_cursor,
-                Err(f) => {
-                    if tx.send(Got::Problem(Some(format!("Couldn't read appearance settings: {}", f.message)))).is_err() {
-                        return;
-                    }
-                    std::thread::sleep(FIRST_READ_RETRY);
-                    continue;
-                }
-            },
-        };
-        let (open, last, heard) = (Cell::new(true), Cell::new(after), Cell::new(false));
-        let result = client.follow_events(
-            after,
-            || open.set(read(&client, &mut reader.borrow_mut())),
-            |kind, id| {
-                last.set(last.get().max(id));
-                heard.set(true);
-                if kind == "ui.changed" || kind == "stream.reset" {
-                    open.set(read(&client, &mut reader.borrow_mut()));
-                }
-                open.get()
-            },
-        );
-        if !open.get() {
-            return;
-        }
-        cursor = Some(last.get());
-        if heard.get() {
-            reconnect.reset();
-        }
-        if let Err(e) = result
-            && tx.send(Got::Problem(Some(format!("Can't follow appearance changes right now ({e}); reconnecting.")))).is_err()
-        {
-            return;
-        }
-        std::thread::sleep(reconnect.next());
-    }
-}
-
-fn read(client: &Client, r: &mut Reader) -> bool {
-    let ticket = ticket();
-    let view = match client.ui_view(r.class, &r.device) {
-        Ok(view) => view,
-        Err(f) => return r.tx.send(Got::Problem(Some(format!("Couldn't read appearance settings: {}", f.message)))).is_ok(),
-    };
-    let paths = Look::from_view(&view).images();
-    let side = SCREEN.load(Ordering::Relaxed);
-    if side != r.decoded_at {
-        r.decoded_at = side;
-        r.fetched.clear();
-    }
-    r.fetched.retain(|p| paths.contains(p));
-    if r.tx.send(Got::View(ticket, Box::new(view))).is_err() {
-        return false;
-    }
-    for path in paths {
-        if r.fetched.contains(&path) {
-            continue;
-        }
-        let got = client.ui_background(&path).and_then(|data| fl::decode(&data, side, SAMPLE_SIDE));
-        if got.is_ok() {
-            r.fetched.push(path.clone());
-        }
-        if r.tx.send(Got::Image(path, side, got)).is_err() {
-            return false;
-        }
-    }
-    true
 }
 
 fn picture(d: fl::Decoded) -> Picture {
@@ -333,6 +240,12 @@ fn relook(s: &mut State) {
         if let Some(scale) = s.held_scale {
             s.look.text_scale = scale;
         }
+        #[cfg(all(debug_assertions, target_os = "ios"))]
+        match std::env::var("AGENTHAIL_THEME").as_deref() {
+            Ok("dark") => s.look.theme = fl::Theme::Dark,
+            Ok("light") => s.look.theme = fl::Theme::Light,
+            _ => {}
+        }
     }
 }
 
@@ -351,6 +264,9 @@ fn pump(s: &mut State) {
             Got::View(ticket, v) if ticket > s.applied => {
                 s.applied = ticket;
                 s.view = Some(*v);
+                if std::mem::take(&mut s.last_computers) {
+                    s.pictures.clear();
+                }
                 let before = s.look.images();
                 relook(s);
                 if s.look.images() != before {
@@ -538,7 +454,7 @@ fn main_kit(env: &KitEnv, paint: &Paint, roles: Roles, drawn: bool, behinds: Bac
         agenthail_ui::cream::kit(&mut k);
     }
     toned(&mut k, paint, roles, drawn);
-    hold_kit(k, env.increased_contrast, behinds).with_text_scale(scale)
+    finger_sized(hold_kit(k, env.increased_contrast, behinds).with_text_scale(scale))
 }
 
 fn chrome_kit(env: &KitEnv, paint: &Paint, roles: Roles, drawn: bool, behinds: Backdrops, scale: f32) -> Kit {
@@ -548,7 +464,7 @@ fn chrome_kit(env: &KitEnv, paint: &Paint, roles: Roles, drawn: bool, behinds: B
         agenthail_ui::cream::kit(&mut k);
     }
     toned(&mut k, paint, roles, drawn);
-    hold_kit(k, env.increased_contrast, behinds).with_text_scale(scale)
+    finger_sized(hold_kit(k, env.increased_contrast, behinds).with_text_scale(scale))
 }
 
 fn toned(k: &mut Kit, p: &Paint, roles: Roles, drawn: bool) {
@@ -581,12 +497,32 @@ fn toned(k: &mut Kit, p: &Paint, roles: Roles, drawn: bool) {
     k.metrics.switch_look = Some(rune_kit::SwitchLook::flat(k));
 }
 
+pub(crate) fn finger_sized(mut k: Kit) -> Kit {
+    if !agenthail_ui::form::touch() {
+        return k;
+    }
+    let target = agenthail_ui::form::TARGET;
+    let (mut push, mut square) = (k.metrics.button.unwrap_or_else(|| rune_kit::ButtonMetrics::kit(&k)), k.metrics.icon_button.unwrap_or_else(|| rune_kit::IconButtonMetrics::kit(&k)));
+    for b in [&mut push.mini, &mut push.small, &mut push.regular, &mut push.large, &mut push.extra_large] {
+        b.height = b.height.max(target);
+    }
+    for b in [&mut square.mini, &mut square.small, &mut square.regular, &mut square.large, &mut square.extra_large] {
+        b.size = b.size.max(target);
+    }
+    (k.metrics.button, k.metrics.icon_button) = (Some(push), Some(square));
+    k.metrics.segmented = Some(rune_kit::SegmentedMetrics { height: target, ..rune_kit::SegmentedMetrics::kit(&k) });
+    let fields = k.metrics.field.unwrap_or_else(|| rune_kit::FieldMetrics::kit(&k));
+    k.metrics.field = Some(rune_kit::FieldMetrics { height: fields.height.max(target), large_height: fields.large_height.max(target), ..fields });
+    k.segments_fit_labels = true;
+    k
+}
+
 fn kit_key(paint: &Paint, roles: &Roles, drawn: bool, behinds: Backdrops, scale: f32) -> String {
     let q = |c: Color| [quant(fl::gamma(c.r)), quant(fl::gamma(c.g)), quant(fl::gamma(c.b)), quant(c.a)];
     let p = paint;
     let tokens = [p.ground, p.side, p.raised, p.float, p.pane, p.glass, p.hover, p.selected, p.line, p.ink, p.ink2, p.ink3, p.working, p.accent, p.on_accent, p.you, p.you_fill, p.you_wash, p.fail, p.pass, p.edge];
     let colors: Vec<[u32; 4]> = tokens.into_iter().chain(behinds).chain(Role::ALL.map(|r| roles.get(r))).map(q).collect();
-    format!("{}:{drawn}:{}:{}:{colors:?}", paint.dark, scale.to_bits(), paint.blur.to_bits())
+    format!("{}:{drawn}:{}:{}:{}:{colors:?}", paint.dark, scale.to_bits(), paint.blur.to_bits(), agenthail_ui::form::touch())
 }
 
 fn served(look: &Look, dark: bool, system_accent: Rgb) -> (Paint, Roles, Rgb) {
@@ -661,7 +597,7 @@ pub fn frame<S, R>(cx: &mut Cx<S>, session: bool, glass: bool, build: impl FnOnc
         DEEP.set(over(if drawn { paint.side } else { Color::TRANSPARENT }, behinds[0]));
         let floors: Vec<Color> = behinds.iter().map(|&b| over(paint.side, b)).collect();
         hold_paint(&mut paint, &mut roles, &floors, s.look.target.max(if increased { 7.0 } else { 4.5 }), increased);
-        let scale = s.look.text_scale;
+        let scale = s.look.text_scale * agenthail_ui::form::text_scale();
         let key = kit_key(&paint, &roles, drawn, behinds, scale);
         let kit = cached(s, format!("kit:{key}"), move |env| main_kit(env, &paint, roles, drawn, behinds, scale));
         let chrome = cached(s, format!("chrome:{key}"), move |env| chrome_kit(env, &paint, roles, drawn, behinds, scale));

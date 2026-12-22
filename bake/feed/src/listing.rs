@@ -271,14 +271,23 @@ impl<'a> TreeProject<'a> {
         self.counts.families.max(self.family_count())
     }
 
-    pub fn hosts(&self) -> Vec<String> {
-        let mut out: Vec<String> = Vec::new();
-        for h in self.checkouts.iter().filter_map(|c| c.host.clone()) {
-            if !out.contains(&h) {
-                out.push(h);
+    pub fn hosts(&self, connected: &str) -> Vec<String> {
+        let (mut own, mut others): (Option<&str>, Vec<&str>) = (None, Vec::new());
+        for x in self.checkouts.iter().flat_map(|c| &c.families).flat_map(|f| &f.rows).filter(|r| !r.context_only).map(|r| r.session) {
+            let name = x.host.name.as_str();
+            if !remote(x) {
+                own = Some(if name.is_empty() { connected } else { name });
+                continue;
+            }
+            let name = if name.is_empty() { &x.host.id } else { name };
+            if !others.contains(&name) {
+                others.push(name);
             }
         }
-        out
+        if others.is_empty() {
+            return Vec::new();
+        }
+        own.into_iter().chain(others).map(String::from).collect()
     }
 
     pub fn chats_label(&self) -> String {

@@ -121,7 +121,8 @@ pub struct AgentSwitch {
 
 pub const AGENT_MODES: [(&str, &str); 3] = [("auto", "Automatic (when installed)"), ("on", "On"), ("off", "Off")];
 
-pub const AGENT_SWITCH_NOTE: &str = "Agenthail works with each agent installed on this Mac. One that is not installed is unavailable, not a problem. Turn an agent on to make a missing one a failure, or off to leave it alone. agenthail agents use sets the same thing.";
+pub const AGENT_SWITCH_NOTE: &str = "Agenthail works with each agent installed on this Mac. One that is not installed is unavailable, not a problem. Turn an agent on to make a missing one a failure, or off to leave it alone.";
+pub const AGENT_SWITCH_COMMAND: &str = "agenthail agents use sets the same thing.";
 
 impl AgentSwitch {
     pub fn missing(&self) -> bool {
@@ -403,15 +404,15 @@ pub fn rereads(event: &str) -> bool {
     matches!(event, "settings.updated" | "stream.reset" | "device.paired" | "device.revoked" | "host.paired" | "host.removed" | "host.state")
 }
 
-pub fn read_events(reader: impl std::io::BufRead, mut on: impl FnMut(&str, u64) -> bool) -> std::io::Result<()> {
-    crate::watch::read(reader, |e| on(&e.kind, e.id))
+pub fn read_events(reader: impl std::io::BufRead, wanted: impl Fn() -> bool, mut on: impl FnMut(&str, u64) -> bool) -> std::io::Result<()> {
+    crate::watch::read_while(reader, wanted, |e| on(&e.kind, e.id))
 }
 
 impl Client {
-    pub fn follow_events(&self, after: u64, opened: impl FnOnce(), on: impl FnMut(&str, u64) -> bool) -> anyhow::Result<()> {
+    pub fn follow_events(&self, after: u64, opened: impl FnOnce(), wanted: impl Fn() -> bool, on: impl FnMut(&str, u64) -> bool) -> anyhow::Result<()> {
         let reader = self.event_stream(after, Duration::from_secs(120))?;
         opened();
-        read_events(reader, on).map_err(|e| anyhow::anyhow!(crate::catalog::body_failure(&e)))
+        read_events(reader, wanted, on).map_err(|e| anyhow::anyhow!(crate::catalog::body_failure(&e)))
     }
 }
 
@@ -747,7 +748,7 @@ mod tests {
     fn settings_changes_are_read_from_the_event_stream() {
         let stream = "id: 7\nevent: session.updated\ndata: {}\n\n: keepalive\n\nid: 8\nevent: settings.updated\ndata: {\"source\":\"dashboard\"}\n\nid: 9\nevent: stream.reset\ndata: {}\n\nid: 10\nevent: settings.updated\ndata: {}\n\n";
         let mut seen = Vec::new();
-        read_events(std::io::Cursor::new(stream), |kind, id| {
+        read_events(std::io::Cursor::new(stream), || true, |kind, id| {
             seen.push((kind.to_string(), id, rereads(kind)));
             id < 9
         })

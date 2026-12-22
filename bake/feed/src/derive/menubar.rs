@@ -94,7 +94,7 @@ impl MenuBar {
             said.push(format!("{} working", self.working_count));
         }
         if said.len() == 1 {
-            said.push("nothing needs you".into());
+            said.push(if self.needs_you.is_some() { "nothing needs you" } else { "looking for what needs you" }.into());
         }
         said.join(" · ")
     }
@@ -347,6 +347,7 @@ mod tests {
         assert_eq!(bar.status(Link::Connected), "Agenthail · 1 working");
         assert_eq!(MenuBar { needs_you: Some(1), working_count: 0, ..bar.clone() }.status(Link::Connected), "Agenthail · 1 needs you");
         assert_eq!(MenuBar { working_count: 0, ..bar.clone() }.status(Link::Connected), "Agenthail · nothing needs you");
+        assert_eq!(MenuBar { needs_you: None, working_count: 0, ..bar.clone() }.status(Link::Connected), "Agenthail · looking for what needs you");
         assert_eq!(bar.status(Link::Down), "Agenthail isn't running");
         assert!(bar.sections().iter().all(|x| x.more.is_none()));
     }

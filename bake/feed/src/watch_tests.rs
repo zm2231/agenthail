@@ -95,7 +95,7 @@ fn a_known_session_moves_in_the_list_only_when_its_placement_changes() {
     let mut c = Catalog::default();
     c.adopt(vec![serde_json::from_value(json!({"id": "a", "status": "idle", "placement": "p1"})).unwrap()], "e", 10);
     let same = c.apply(vec![placed(11, "a", "idle", "p1")]);
-    assert!(same.changed && !same.placed && !same.news);
+    assert!(!same.changed && !same.placed && !same.news && same.touched == ["a"]);
     let moved = c.apply(vec![placed(12, "a", "working", "p2")]);
     assert!(moved.placed && !moved.news, "a moved session rereads the list, not the overview");
     let queued = c.apply(vec![CatalogEvent { seq: 13, kind: "session.queue".into(), data: json!({"sessionId": "a", "queueCount": 1}) }]);
@@ -337,4 +337,84 @@ fn reconnects_back_off_to_twenty_seconds_and_reset_on_an_event() {
     assert_eq!(delays, [1, 2, 4, 8, 16, 20, 20]);
     r.reset();
     assert_eq!(r.next().as_secs(), 1);
+}
+
+#[test]
+fn a_quiet_stream_ends_soon_after_nobody_wants_it() {
+    use std::io::{BufRead, Write};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let (closed, hung_up) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let closed = closed.clone();
+            std::thread::spawn(move || {
+                let mut lines = std::io::BufReader::new(stream.try_clone().unwrap()).lines();
+                while lines.next().and_then(|line| line.ok()).is_some_and(|line| !line.is_empty()) {}
+                let mut stream = stream;
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n");
+                while write!(stream, ": keepalive\n\n").and_then(|()| stream.flush()).is_ok() {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                let _ = closed.send(());
+            });
+        }
+    });
+    let client = Client::new(&base, "sample");
+    let ends = |follow: &dyn Fn(&dyn Fn() -> bool)| {
+        let wanted = AtomicBool::new(true);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(100));
+                wanted.store(false, Ordering::Release);
+            });
+            follow(&|| wanted.load(Ordering::Acquire));
+        });
+        assert!(!wanted.load(Ordering::Acquire), "it stays open while it is wanted");
+        hung_up.recv_timeout(Duration::from_secs(10)).expect("the connection closes");
+    };
+    ends(&|wanted| client.follow(0, || {}, wanted, |_| true).unwrap());
+    ends(&|wanted| client.follow_ledgers(|| {}, wanted, |_| true).unwrap());
+    ends(&|wanted| {
+        client.follow_catalog(0, wanted, |_| true).unwrap();
+    });
+    ends(&|wanted| client.follow_events(0, || {}, wanted, |_, _| true).unwrap());
+}
+
+#[test]
+fn an_upsert_equal_to_the_held_row_is_a_touch_not_a_change() {
+    let mut c = Catalog::default();
+    c.adopt(vec![row("a", "idle"), row("b", "idle")], "e", 10);
+    let read_again = CatalogEvent { seq: 11, kind: "session.upserted".into(), data: json!({"session": {"id": "a", "status": "idle", "freshness": "fresh", "observedAt": "2026-11-27T10:00:00Z"}}) };
+    assert_eq!(c.apply(vec![read_again]), Applied { touched: vec!["a".into()], ..Applied::default() });
+    assert_eq!(c.seq(), 11, "the dropped row still moves the cursor");
+    assert!(c.apply(vec![upsert(11, "a", "working")]).touched.is_empty(), "a replay of a seen position is ignored");
+    assert!(c.apply(vec![upsert(12, "a", "working")]).changed);
+    assert!(!c.apply(vec![upsert(13, "a", "working")]).changed);
+    assert!(c.apply(vec![upsert(12, "a", "idle")]).touched.is_empty(), "an older row arriving late doesn't undo the newer one");
+    assert_eq!(statuses(&c)[0], ("a".into(), "working".into()));
+}
+
+#[test]
+fn an_equal_upsert_compares_with_the_watchers_latest_row_after_resets_removals_and_archives() {
+    let mut c = Catalog::default();
+    c.adopt(vec![row("a", "idle")], "e", 10);
+    c.adopt(vec![row("a", "working")], "e", 20);
+    assert!(c.apply(vec![upsert(21, "a", "idle")]).changed, "compared with the row the reset brought");
+    let removed = CatalogEvent { seq: 22, kind: "session.removed".into(), data: json!({"sessionId": "a"}) };
+    assert!(c.apply(vec![removed]).changed);
+    let back = c.apply(vec![upsert(23, "a", "idle")]);
+    assert!(back.changed && back.news, "the same row coming back after a removal is listed again");
+    let rekeyed = CatalogEvent { seq: 24, kind: "session.removed".into(), data: json!({"sessionId": "a", "rekeyedTo": "a2"}) };
+    assert!(c.apply(vec![rekeyed]).changed);
+    assert!(c.apply(vec![upsert(25, "a2", "idle")]).changed, "the new id is a new row");
+    let archived = CatalogEvent { seq: 26, kind: "session.upserted".into(), data: json!({"session": {"id": "a2", "status": "idle", "archived": true}}) };
+    assert!(c.apply(vec![archived]).changed);
+    assert!(c.apply(vec![upsert(27, "a2", "idle")]).changed, "unarchiving is a change");
+    let queued = |seq: u64, n: i64| CatalogEvent { seq, kind: "session.queue".into(), data: json!({"sessionId": "a2", "queueCount": n}) };
+    let counted = |seq: u64, n: i64| CatalogEvent { seq, kind: "session.upserted".into(), data: json!({"session": {"id": "a2", "status": "idle", "queueCount": n}}) };
+    assert!(c.apply(vec![queued(28, 2)]).changed);
+    assert!(!c.apply(vec![counted(29, 2)]).changed, "a row carrying the queue count already patched in");
+    assert!(c.apply(vec![counted(30, 1)]).changed, "a row with another count");
 }

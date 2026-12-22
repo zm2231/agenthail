@@ -554,18 +554,19 @@ fn a_session_window_on_changes_follows_new_edits() {
     };
     let key = |s: &mut App| {
         let mut key = (String::new(), 0);
-        within(s, w, |s| key = s.diff_key.clone());
+        within(s, w, |s| key = (s.diff_shown.chat.clone(), s.diff.files().len()));
         key
     };
     s.panes.get_mut("b").unwrap().transcript.apply(1, vec![edit(1)]);
     within(&mut s, w, crate::show_changes);
     assert_eq!(key(&mut s), ("b".to_string(), 1));
 
-    s.panes.get_mut("b").unwrap().transcript.apply(2, vec![edit(2)]);
-    s.outbox.send(crate::Bg::SessionsMoved).unwrap();
+    let (live, rx) = agenthail_ui::wake::channel();
+    s.panes.get_mut("b").unwrap().live = Some(feed::source::Feed::new(rx).0);
+    live.send(feed::source::Message::Batch(feed::source::Batch { seq: 2, events: vec![edit(2)] })).unwrap();
     turn(&mut s, &mut main, "main");
     assert_eq!(key(&mut s), ("b".to_string(), 2), "the window's diff follows the edit");
-    assert_eq!(s.diff_key.0, "", "main's own diff is untouched");
+    assert_eq!(s.diff_shown.chat, "", "main's own diff is untouched");
 }
 
 #[test]
@@ -1180,4 +1181,36 @@ fn a_moved_ledger_rewrites_the_work_routes_of_a_session_window_and_its_history()
     enter(&mut s, MAIN);
     let saved: serde_json::Value = serde_json::from_str(&crate::over::layout::encode(&s)).unwrap();
     assert_eq!(saved["navTabs"], main_tabs, "and the layout saves the main window's tabs after the move");
+}
+
+#[test]
+fn a_chat_shown_in_a_second_window_streams_like_the_open_chat_and_a_wait_is_armed_only_while_output_is_held() {
+    let (mut s, _, _, _) = two_windows();
+    let batch = |seq: u64| {
+        let items: Vec<feed::Item> = serde_json::from_value(serde_json::json!([{"id": "r", "kind": "message", "role": "assistant", "text": format!("reply {seq}")}])).unwrap();
+        feed::source::Message::Batch(feed::source::Batch { seq, events: items.into_iter().map(feed::wire::Event::Upsert).collect() })
+    };
+    let mut streams = Vec::new();
+    for id in ["b", "c"] {
+        let (tx, rx) = agenthail_ui::wake::channel();
+        let mut pane = crate::transcript::Pane::new();
+        (pane.live, pane.caught_up) = (Some(feed::source::Feed::new(rx).0), true);
+        s.panes.insert(id.to_string(), pane);
+        streams.push(tx);
+    }
+    let seqs = |s: &App| (s.panes["b"].transcript.seq, s.panes["c"].transcript.seq);
+    let poll = |s: &mut App, t: f64| {
+        agenthail_ui::wake::begin(agenthail_ui::wake::Window::Main);
+        crate::streams::poll(s, t);
+        agenthail_ui::wake::pending(agenthail_ui::wake::Window::Main).len()
+    };
+    streams.iter().for_each(|tx| tx.send(batch(1)).unwrap());
+    assert_eq!(poll(&mut s, 10.0), 0);
+    assert_eq!(seqs(&s), (1, 1), "output after a quiet spell lands at once");
+    streams.iter().for_each(|tx| tx.send(batch(2)).unwrap());
+    assert!(poll(&mut s, 10.05) > 0, "held output arms a wait");
+    assert_eq!(seqs(&s), (2, 1), "the chat in the second window is on screen; the other waits its quarter second");
+    assert_eq!(poll(&mut s, 10.3), 0, "nothing held, nothing armed");
+    assert_eq!(seqs(&s), (2, 2));
+    assert_eq!(poll(&mut s, 11.0), 0, "idle panes arm nothing");
 }

@@ -241,11 +241,14 @@ fn a_closed_project_with_unread_chats_shows_the_dot_unless_something_needs_you()
     assert!(rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("needs")), "the needs count shows");
 }
 
-fn working_mark(rt: &Runtime<App>) -> Option<rune::Color> {
+fn working_mark(rt: &mut Runtime<App>) -> Option<rune::Color> {
     let all = rt.elements();
     let row = all.iter().find(|e| !e.exiting && e.key.as_deref() == Some("chats")).expect("the Chats row shows").rect;
     let mark = all.iter().find(|e| !e.exiting && e.key.as_deref() == Some("mark-Working") && inside(row, e.rect))?.rect;
-    all.iter().find(|e| !e.exiting && inside(mark, e.rect) && e.fill.a > 0.0).map(|e| e.fill)
+    rt.frame_snapshot(DT).snapshot.commands.iter().find_map(|c| match c {
+        rune::PaintCommand::Fill { role: "dot_cycle", shape, color, .. } if inside(mark, shape.rect) => Some(rune::Color { a: 1.0, ..*color }),
+        _ => None,
+    })
 }
 
 #[test]
@@ -255,16 +258,16 @@ fn the_chats_row_shows_a_working_mark_in_the_accent_only_while_something_works()
     }
     let dir = Dir::new("sidebar-working-mark");
     let mut rt = crowded(&dir);
-    assert_eq!(working_mark(&rt), Some(agenthail_ui::theme::accent()), "two chats work, so the Chats row carries the working mark");
+    assert_eq!(working_mark(&mut rt), Some(agenthail_ui::theme::accent()), "two chats work, so the Chats row carries the working mark");
     let before = agenthail_ui::theme::accent();
     let view: feed::look::View = serde_json::from_value(json!({"colors": {"accent": {"dark": "#a371f7", "light": "#a371f7"}}, "chosen": {"theme.accent": "#a371f7"}})).unwrap();
     crate::look::take_view(crate::look::ticket(), view);
     settle(&mut rt);
-    let after = working_mark(&rt).expect("the mark stays");
+    let after = working_mark(&mut rt).expect("the mark stays");
     assert!(after != before && after == agenthail_ui::theme::accent(), "it takes the picked accent: {after:?}");
     let dir = Dir::new("sidebar-no-working");
-    let rt = built(&dir, calm);
-    assert_eq!(working_mark(&rt), None, "nothing works, so no mark");
+    let mut rt = built(&dir, calm);
+    assert_eq!(working_mark(&mut rt), None, "nothing works, so no mark");
 }
 
 #[test]
@@ -279,4 +282,60 @@ fn one_need_reads_as_one_needs_you() {
     let said: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).filter(|t| t.contains("need")).collect();
     assert!(said.iter().any(|t| t == "1 needs you"), "the toolbar says 1 needs you: {said:?}");
     assert!(!said.iter().any(|t| t.contains("1 need you")), "never 1 need you: {said:?}");
+}
+
+fn frames_in(rt: &mut Runtime<App>, secs: f64) -> usize {
+    let (mut drawn, mut idle, mut left) = (0, 0.0, secs);
+    while left > 0.0 {
+        idle += DT;
+        left -= DT;
+        let due = rt.wake_deadline().is_some_and(|at| at <= rt.state.clock + idle);
+        if rt.animating() || due || agenthail_ui::wake::MAIN.rung() {
+            rt.frame(std::mem::take(&mut idle));
+            drawn += 1;
+        }
+    }
+    drawn
+}
+
+#[test]
+fn a_working_dot_costs_a_few_frames_a_second_and_none_when_hidden_or_still() {
+    if !isolated("sidebar::a_working_dot_costs_a_few_frames_a_second_and_none_when_hidden_or_still") {
+        return;
+    }
+    let dir = Dir::new("sidebar-dot-frames");
+    let rested = |rt: &mut Runtime<App>| {
+        frames_in(rt, 3.0);
+        frames_in(rt, 10.0)
+    };
+    let mut rt = crowded(&dir);
+    press(&mut rt, "p-p1");
+    assert!(shown(&rt, "busy-1") && shown(&rt, "busy-2"));
+    let pulsing = rested(&mut rt);
+    let most = (10.0 * agenthail_ui::theme::PULSE_HZ) as usize + 3;
+    assert!((30..=most).contains(&pulsing), "two dots step together at their own rate: {pulsing} frames in 10 s");
+    for (i, wait) in [0.07, 0.19, 0.11, 0.23, 0.05, 0.17].into_iter().enumerate() {
+        rt.update(move |s, _| {
+            let mut list = s.sessions.to_vec();
+            let x = list.iter_mut().find(|x| x.id == format!("idle-{i}")).unwrap();
+            (x.status, x.display) = ("busy".into(), feed::catalog::Display { kind: "working".into(), label: "Working".into(), detail: String::new() });
+            s.sessions = list.into();
+        });
+        frames_in(&mut rt, wait);
+    }
+    let marks = rt.elements().iter().filter(|e| !e.exiting && e.key.as_deref() == Some("mark-Working")).count();
+    assert!(marks >= 5, "chats that started at different moments all pulse: {marks}");
+    let crowd = rested(&mut rt);
+    assert!(crowd <= most, "{marks} dots cost the frames of one: {crowd} in 10 s");
+    rt.set_system_reduced_motion(true);
+    let still = rested(&mut rt);
+    assert!(still <= 3, "a still dot asks for nothing: {still} frames in 10 s");
+    rt.set_system_reduced_motion(false);
+    rt.update(|s, _| {
+        s.ov.sidebar.set_open(false);
+        crate::over::nav::go(s, Route::session("old-0"));
+    });
+    settle(&mut rt);
+    let hidden = rested(&mut rt);
+    assert!(hidden <= 3, "a dot in a closed sidebar asks for nothing: {hidden} frames in 10 s");
 }

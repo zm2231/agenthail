@@ -20,14 +20,25 @@ rune-notify = { git = "https://github.com/anomalyco/rune", rev = "8aff10c78deeaf
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+[target.'cfg(target_vendor = "apple")'.dependencies]
+wry = "0.58"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 rune-mac = { git = "https://github.com/anomalyco/rune", rev = "8aff10c78deeaf4ed558d179a70cfb9a8c8eb007" }
-wry = "0.58"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSEvent", "NSRunningApplication", "libc"] }
 objc2 = "0.6"
 block2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSUserDefaults", "NSData", "NSString", "NSBundle", "NSGeometry", "NSHTTPCookie", "NSDictionary", "NSDate"] }
 objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore", "WKHTTPCookieStore"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSDate", "NSDictionary", "NSError", "NSGeometry", "NSHTTPCookie", "NSString", "NSValue"] }
+objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "dispatch2", "objc2-core-foundation", "objc2-quartz-core", "AVAnimation", "AVCaptureDevice", "AVCaptureInput", "AVCaptureMetadataOutput", "AVCaptureOutputBase", "AVCaptureSession", "AVCaptureVideoPreviewLayer", "AVMediaFormat", "AVMetadataObject"] }
+objc2-ui-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "objc2-quartz-core", "UIResponder", "UIView"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore", "WKHTTPCookieStore"] }
+block2 = "0.6"
+dispatch2 = "0.3"
 
 [dev-dependencies]
 agenthail-ui = { path = "../ui", features = ["probe"] }
@@ -44,3 +55,11 @@ naga = { git = "https://github.com/anomalyco/rune", rev = "8aff10c78deeaf4ed558d
 
 [profile.release]
 debug = false
+
+[profile.perf]
+inherits = "release"
+opt-level = 3
+codegen-units = 16
+lto = false
+debug = false
+incremental = false

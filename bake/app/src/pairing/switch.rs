@@ -1,0 +1,66 @@
+use feed::computers;
+use feed::moved::Move;
+use serde_json::Value;
+
+use super::Pairing;
+use crate::App;
+use crate::over::layout;
+
+pub fn to(s: &mut App, host: &str) {
+    let kept = kept(s);
+    if computers::with(|b| b.choose(host)) != Some(true) {
+        return;
+    }
+    let moved = s.pair.at.replace(host.to_string()).filter(|from| from != host);
+    restart(s, kept, moved.as_deref().map(|from| Move { from, to: host }));
+}
+
+pub fn signed_out(s: &mut App) {
+    let kept = kept(s);
+    s.pair.sheet = false;
+    restart(s, kept, None);
+}
+
+fn kept(s: &mut App) -> Value {
+    crate::ui::paste::finish(s);
+    if let Some(id) = s.composer_for.clone() {
+        let draft = crate::ui::paste::draft(s);
+        s.drafts.set(&id, &draft);
+    }
+    serde_json::from_str(&layout::encode(s)).unwrap_or(Value::Null)
+}
+
+fn restart(s: &mut App, kept: Value, moved: Option<Move>) {
+    crate::kept::switched();
+    let mut next = crate::beginning(s.ov.persist);
+    next.clock = s.clock;
+    next.attach.cache = s.attach.cache.take();
+    next.new_session = s.new_session.take();
+    next.pair = Pairing { invite: s.pair.invite.take(), adding: s.pair.adding, sheet: s.pair.sheet, code: s.pair.code, error: s.pair.error.take(), standing: std::mem::take(&mut s.pair.standing), ..Pairing::default() };
+    next.pair.at = s.pair.at.take();
+    next.pair.removed_by = s.pair.removed_by.take();
+    next.pair.link = std::mem::replace(&mut s.pair.link, rune::TextEdit::new(""));
+    let named = |key: &str| match (&moved, key.split_once('|')) {
+        (Some(m), Some((request, field))) => format!("{}|{field}", m.id(request)),
+        (Some(m), None) => m.id(key),
+        (None, _) => key.to_string(),
+    };
+    next.typed = s.typed.drain().map(|(key, text)| (named(&key), text)).collect();
+    next.picks = s.picks.drain().map(|(key, picks)| (named(&key), picks)).collect();
+    let drawer = s.ov.drawer.open;
+    let kept = match &moved {
+        Some(moved) => moved.layout(kept),
+        None => kept,
+    };
+    *s = next;
+    crate::ui::connect::start(s);
+    layout::apply(s, &kept);
+    crate::over::nav::restored(s);
+    crate::shell::narrow::resumed(s, drawer);
+    crate::ui::new_session::carried(s, moved.as_ref());
+    s.ov.arrange();
+    layout::save(s);
+    crate::ui::text_size::left();
+    crate::look::moved();
+    crate::settings::moved(!super::unpaired());
+}

@@ -104,7 +104,27 @@ fn a_remote_root_names_its_host_and_keeps_its_own_checkout() {
     let t = tree(&v, |id| rows.get(id));
     let hosts: Vec<(String, Option<String>)> = t[0].checkouts.iter().map(|c| (c.id.clone(), c.host.clone())).collect();
     assert_eq!(hosts, vec![("/r/app@h2".to_string(), Some("forge".to_string())), ("/r/app".to_string(), None)]);
-    assert_eq!(t[0].hosts(), vec!["forge".to_string()]);
+    assert_eq!(t[0].hosts("this computer"), vec!["mini", "forge"], "chats on both computers name both");
+}
+
+#[test]
+fn a_group_names_its_computers_unless_all_its_chats_are_on_the_connected_one() {
+    let on = |id: &str, host: &str| {
+        let mut x: Session = session(id, "/r/app", Some("main"), false);
+        if !host.is_empty() {
+            x.host = serde_json::from_value(json!({"id": format!("h-{host}"), "name": host, "state": "connected"})).unwrap();
+        }
+        x
+    };
+    let hosts = |all: Vec<Session>, families: Vec<Value>| {
+        let rows: HashMap<String, Session> = all.into_iter().map(|x| (x.id.clone(), x)).collect();
+        let v = view(json!([{"id": "p", "name": "p", "counts": {"families": families.len(), "sessions": rows.len()}, "collapsedFamilyIds": []}]), families);
+        tree(&v, |id| rows.get(id))[0].hosts("this computer")
+    };
+    assert!(hosts(vec![on("a", ""), on("b", "")], vec![family("a", "p", "", &[("a", 0)]), family("b", "p", "", &[("b", 0)])]).is_empty());
+    assert_eq!(hosts(vec![on("a", "laptop")], vec![family("a", "p", "", &[("a", 0)])]), vec!["laptop"]);
+    assert_eq!(hosts(vec![on("a", "laptop"), on("b", "server"), on("c", "")], vec![family("a", "p", "", &[("a", 0)]), family("b", "p", "", &[("b", 0)]), family("c", "p", "", &[("c", 0)])]), vec!["mini", "laptop", "server"]);
+    assert_eq!(hosts(vec![on("a", ""), on("b", "laptop")], vec![family("a", "p", "", &[("a", 0), ("b", 1)])]), vec!["mini", "laptop"], "a worker on another computer counts too");
 }
 
 #[test]

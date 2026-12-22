@@ -13,7 +13,7 @@ fn nothing_needing_you_hides_the_toolbar_count_and_home_says_active_now() {
     }
     let dir = Dir::new("polish-home");
     let chat = laid_out(1.0, "session", &dir);
-    assert_eq!(chat.state.ov.needs_count(), Some(0), "nothing needs you in this fixture");
+    assert_eq!(crate::over::needs_count(&chat.state), Some(0), "nothing needs you in this fixture");
     let shown = texts(&chat);
     assert!(shown.iter().any(|(t, _, _)| t == "Show work"), "the chat's toolbar is drawn");
     assert!(!shown.iter().any(|(t, _, _)| t.ends_with("need you")), "the toolbar shows no count when nothing needs you: {:?}", shown.iter().map(|t| &t.0).collect::<Vec<_>>());

@@ -19,6 +19,7 @@ fn lane(s: &App, key: &str, i: usize, items: &[&Work], k: &Kit) -> El {
     let project = key.to_string();
     let head = row()
         .key(format!("board-lane-{i}"))
+        .min_h(agenthail_ui::form::target(0.0))
         .gap(space::S8)
         .px(space::S4)
         .ml(-space::S4)

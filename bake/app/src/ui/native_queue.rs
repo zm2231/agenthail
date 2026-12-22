@@ -143,15 +143,17 @@ fn act(s: &mut App, id: &str, act: Act) -> Option<u64> {
     Some(op)
 }
 
-fn settled(s: &mut App, done: Done) {
+fn settled(s: &mut App, done: Done) -> bool {
     match done {
         Done::Listed { session, generation, read, more, result } => {
             if result.is_ok() {
                 s.native_queue.keys.observed(&session, read);
             }
+            let before = s.native_queue.queues.get(&session).cloned();
             if s.native_queue.queues.get_mut(&session).is_some_and(|q| q.listed(&session, generation, more, result) && q.take_dirty()) {
                 fetch(s, &session, false);
             }
+            s.native_queue.queues.get(&session) != before.as_ref()
         }
         Done::Changed { session, generation, op, key, act, outcome } => {
             s.native_queue.keys.settled(&key, &outcome);
@@ -161,12 +163,12 @@ fn settled(s: &mut App, done: Done) {
                 e.error = outcome.error().map(str::to_string);
                 e.unknown = matches!(outcome, Outcome::Unknown(_));
             }
-            let Some(q) = s.native_queue.queues.get_mut(&session).filter(|q| q.current(&session, generation)) else { return };
+            let Some(q) = s.native_queue.queues.get_mut(&session).filter(|q| q.current(&session, generation)) else { return true };
             if !q.mutated(&session, generation, &outcome) {
                 if q.take_dirty() || matches!(outcome, Outcome::Unknown(_)) {
                     fetch(s, &session, false);
                 }
-                return;
+                return true;
             }
             if editing {
                 s.native_queue.editor = None;
@@ -175,6 +177,7 @@ fn settled(s: &mut App, done: Done) {
                 crate::ask_overview(s, crate::Ask::Refresh);
             }
             fetch(s, &session, false);
+            true
         }
     }
 }
@@ -182,8 +185,7 @@ fn settled(s: &mut App, done: Done) {
 pub fn drain(s: &mut App) -> bool {
     let mut changed = false;
     while let Ok(done) = s.native_queue.rx.try_recv() {
-        changed = true;
-        settled(s, done);
+        changed |= settled(s, done);
     }
     let shown: Vec<String> = super::window::shown_sessions(s).into_iter().filter(|id| session(s, id).is_some_and(nq::shown)).collect();
     if s.hosts.client().is_some() {

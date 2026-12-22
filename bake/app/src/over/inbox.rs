@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use feed::brief::Brief;
 use feed::catalog::{Client, RespondError, request_key};
 use feed::composer::Delivered;
-use feed::decisions::{Decision, Fresh, Inbox, Read, Reading, gone, hold_host, request_hold, rev_moved};
+use feed::decisions::{Decision, Fresh, Inbox, Own, Read, Reading, gone, hold_host, request_hold, rev_moved};
 use feed::derive::WorkKey;
 use feed::request::Response;
 use feed::review::{self, Verdict};
@@ -92,6 +92,7 @@ pub struct State {
     reading: Reading,
     rev: Option<String>,
     ask: Option<std::sync::mpsc::Sender<Ask>>,
+    pub unreached: bool,
     pub open: Option<String>,
     commenting: HashMap<String, Comment>,
     pub replies: HashMap<String, TextEdit>,
@@ -115,7 +116,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         let (tx, rx) = channel();
-        State { tx, rx, inbox: None, commenting: HashMap::new(), acting: HashSet::new(), unconfirmed: HashSet::new(), unconfirmed_at: HashMap::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, read_here: None, decided: HashMap::new(), permissions: HashMap::new(), review_old: HashMap::new(), note: None, daemon: None, fresh: Fresh::default(), reading: Reading::default(), rev: None, ask: None, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), covers: HashMap::new(), moved: HashMap::new(), words: HashMap::new(), refused: Default::default(), hurried: Hurried::default(), menu: None, shown: Default::default(), settled_log: Default::default() }
+        State { tx, rx, inbox: None, commenting: HashMap::new(), acting: HashSet::new(), unconfirmed: HashSet::new(), unconfirmed_at: HashMap::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, read_here: None, decided: HashMap::new(), permissions: HashMap::new(), review_old: HashMap::new(), note: None, daemon: None, fresh: Fresh::default(), reading: Reading::default(), rev: None, ask: None, unreached: false, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), covers: HashMap::new(), moved: HashMap::new(), words: HashMap::new(), refused: Default::default(), hurried: Hurried::default(), menu: None, shown: Default::default(), settled_log: Default::default() }
     }
 }
 
@@ -188,6 +189,18 @@ pub fn changed(s: &crate::App) {
     }
 }
 
+#[cfg(test)]
+pub fn asking(s: &mut crate::App) -> std::sync::mpsc::Receiver<Ask> {
+    let (ask, asked) = to_thread::<Ask>();
+    s.ov.inbox.ask = Some(ask);
+    asked
+}
+
+#[cfg(test)]
+pub fn hear(s: &mut crate::App, read: Read) {
+    let _ = s.ov.inbox.tx.send(Done::Inbox(Instant::now(), read));
+}
+
 pub fn reopened(s: &crate::App) {
     if let Some(client) = s.hosts.client() {
         check_version(client, &s.ov.inbox.tx);
@@ -245,13 +258,13 @@ pub fn drain(s: &mut crate::App) -> bool {
 }
 
 fn drain_done(s: &mut crate::App) -> bool {
-    let decided = s.ov.inbox.decided.clone();
+    let led = led_requests(s);
+    let mut decisions_moved = false;
     let mut changed = false;
     let held = s.ov.inbox.review_old.len();
     s.ov.inbox.review_old.retain(|_, at| !agenthail_ui::wake::due_after(*at, OLD_RECHECK));
     changed |= s.ov.inbox.review_old.len() != held;
     while let Ok(done) = s.ov.inbox.rx.try_recv() {
-        changed = true;
         let st = &mut s.ov.inbox;
         match done {
             Done::Inbox(started, read) => {
@@ -280,6 +293,7 @@ fn drain_done(s: &mut crate::App) -> bool {
                     Read::Paired(_) => None,
                 };
                 let inbox = Inbox::merged(st.inbox.as_ref(), read, started);
+                let held = (st.words.len(), st.unconfirmed.len());
                 if let Some(ask) = &st.ask
                     && let Some((from, answered, said)) = &heard
                     && let Some(settled) = st.hurried.read(started, said, from, *answered)
@@ -288,6 +302,11 @@ fn drain_done(s: &mut crate::App) -> bool {
                 }
                 if inbox.failed {
                     st.rev = None;
+                }
+                if feed::decisions::own(Some(&inbox)) == Own::Failed
+                    && let Some(ask) = &st.ask
+                {
+                    let _ = ask.send(Ask::Changed);
                 }
                 if let Some((from, true, said)) = &heard {
                     let at = &st.unconfirmed_at;
@@ -299,6 +318,8 @@ fn drain_done(s: &mut crate::App) -> bool {
                 let acting = &st.acting;
                 st.words.retain(|id, (d, ..)| acting.contains(id) || still(id, &d.host));
                 let moved = st.inbox.as_ref().is_none_or(|was| was.decisions != inbox.decisions || was.lead_handling != inbox.lead_handling || was.read != inbox.read || was.pending != inbox.pending || was.notes != inbox.notes);
+                changed |= held != (st.words.len(), st.unconfirmed.len()) || st.inbox.as_ref().is_none_or(|was| !was.shows_same(&inbox));
+                decisions_moved |= moved;
                 if moved || !s.ov.inbox.reviewed.is_empty() {
                     s.ov.live.touch();
                 }
@@ -309,6 +330,7 @@ fn drain_done(s: &mut crate::App) -> bool {
                 }
             }
             Done::Acted(id, outcome, reviewed, host, shown, result) => {
+                changed = true;
                 let acted_id = id.clone();
                 let acted_host = host.clone();
                 let mut back = None;
@@ -394,6 +416,7 @@ fn drain_done(s: &mut crate::App) -> bool {
                 acted_on_host(s, OnNeed::Decision(acted_id), acted_host);
             }
             Done::Brief(project, result) => {
+                changed = true;
                 let b = st.briefs.entry(project).or_default();
                 b.asking = false;
                 match result {
@@ -422,6 +445,7 @@ fn drain_done(s: &mut crate::App) -> bool {
                 }
             }
             Done::Replied(id, who, words, host, result) => {
+                changed = true;
                 let replied_id = id.clone();
                 st.replying.remove(&id);
                 match result {
@@ -450,6 +474,7 @@ fn drain_done(s: &mut crate::App) -> bool {
                 acted_on_host(s, OnNeed::Decision(replied_id), host);
             }
             Done::Version(shown, daemon) => {
+                changed |= st.version != shown || (daemon.is_some() && daemon != st.daemon);
                 st.version = shown;
                 if daemon.is_some() && daemon != st.daemon {
                     if st.daemon.is_some() {
@@ -470,10 +495,17 @@ fn drain_done(s: &mut crate::App) -> bool {
     if changed {
         watch_briefs(s);
     }
-    if s.ov.inbox.decided != decided {
+    if decisions_moved || led_requests(s) != led {
         decided_moved(s);
+        changed = true;
     }
     changed
+}
+
+fn led_requests(s: &crate::App) -> Vec<String> {
+    let mut led: Vec<String> = s.requests.keys().filter(|id| crate::over::request_led(s, id)).cloned().collect();
+    led.sort_unstable();
+    led
 }
 
 pub fn decided_moved(s: &mut crate::App) {

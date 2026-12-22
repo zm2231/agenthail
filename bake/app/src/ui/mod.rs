@@ -8,7 +8,7 @@ use crate::transcript;
 
 use agenthail_ui::page::Page;
 pub(crate) use agenthail_ui::parts::{keys, label, spacer, state_color};
-use crate::{App, Bg, answer_request, pick_work, session_edits, short_path, show_changes, send, session, toggle_pick, open_link};
+use crate::{App, Bg, answer_request, pick_work, short_path, show_changes, send, session, toggle_pick, open_link};
 
 pub mod accounts;
 pub mod attach;
@@ -61,19 +61,22 @@ use waiting::*;
 
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
+    crate::over::layout::touched();
     #[cfg(test)]
     agenthail_ui::rows::built::viewed();
+    crate::shell::narrow::measure(cx);
     let in_session = s.selected().is_some() || matches!(s.route(), Some(agenthail_ui::nav::Route::NewSession { .. }));
     crate::look::frame(cx, in_session, true, |cx, themes| window(s, cx, &themes.chrome, in_session, true))
 }
 
 pub fn session_window(s: &App, cx: &mut Cx<App>) -> El {
+    crate::over::layout::touched();
     crate::look::frame(cx, true, true, |cx, themes| window(s, cx, &themes.chrome, true, false))
 }
 
 fn notice_here(s: &App, main: bool) -> Option<&str> {
     if main {
-        return s.ov.notice.as_deref();
+        return s.ov.notice.as_deref().filter(|n| !connect::says_it(s, n));
     }
     crate::over::window_notice(s, s.selected()?)
 }
@@ -105,18 +108,19 @@ fn window(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, in_session: bool, main: 
     panel::overlays(s, &mut top, &k);
     role::overlays(s, &mut top, &k);
     tabs::overlays(s, &mut top, &k);
+    crate::pairing::view::overlays(s, &mut top, &k);
     crate::over::set_overlaid(!top.is_empty());
     let mut layer = Vec::new();
-    let form = matches!(s.route(), Some(agenthail_ui::nav::Route::NewSession { .. }));
-    let body = match (connect::screen(s, cx, chrome), s.selected()) {
+    let body = match (crate::pairing::view::screen(s, cx, chrome).or_else(|| connect::screen(s, cx, chrome)), s.selected()) {
         (Some(body), _) => match session::every_refused_reply(s, &k) {
             Some(panel) => col().w_full().h_full().child(panel).child(body),
             None => body,
         },
         (None, _) if !main => session_body(s, cx, chrome, false),
-        (None, Some(_)) => session_body(s, cx, chrome, true),
-        (None, None) if form => new_session_body(s, cx, chrome, &mut layer),
-        (None, _) => cx.with_kit(chrome, |cx| crate::over::view(s, cx, &mut layer, &k)),
+        (None, _) => {
+            crate::shell::swipe::draw_before(s, || page_body(s, cx, chrome, &mut Vec::new()));
+            page_body(s, cx, chrome, &mut layer)
+        }
     };
     layer.extend(top);
     let root = col()
@@ -125,6 +129,17 @@ fn window(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, in_session: bool, main: 
         .child(crate::look::backdrop(in_session))
         .child(body);
     rune_kit::root(root, layer).on_paste_content(paste::unfocused).on_button(|s: &mut App, button, _| crate::over::nav::on_button(s, button))
+}
+
+fn page_body(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, layer: &mut Vec<El>) -> El {
+    let k = cx.kit();
+    if s.selected().is_some() {
+        session_body(s, cx, chrome, true)
+    } else if matches!(s.route(), Some(agenthail_ui::nav::Route::NewSession { .. })) {
+        new_session_body(s, cx, chrome, layer)
+    } else {
+        cx.with_kit(chrome, |cx| crate::over::view(s, cx, layer, &k))
+    }
 }
 
 fn session_body(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, with_sidebar: bool) -> El {
@@ -147,11 +162,20 @@ fn new_session_body(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, layer: &mut Ve
     cx.with_kit(chrome, |cx| {
         let c = cx.kit();
         let sidebar = crate::shell::sidebar::sidebar(s, None, None, &c);
-        crate::over::ui::frame(cx, s, Some(sidebar), session_page(s, None, page, &c), &k)
+        let page = if agenthail_ui::form::one_page() {
+            let title = text("New chat".to_string()).font(c.text(agenthail_ui::theme::BODY_STRONG)).color(agenthail_ui::theme::ink()).truncate().shrink().min_w(0.0);
+            Page::new(page).title(crate::over::nav::title(s, &c, title)).actions(crate::over::ui::needs_button(s, &c))
+        } else {
+            session_page(s, None, page, &c)
+        };
+        crate::over::ui::frame(cx, s, Some(sidebar), page, &k)
     })
 }
 
 fn session_page(s: &App, x: Option<&Session>, body: El, c: &Kit) -> Page {
+    if let Some(x) = x.filter(|_| agenthail_ui::form::one_page()) {
+        return Page::new(body).title(session::title(s, x, c)).actions(session_menu::button(x, c));
+    }
     let trailing = row().gap(6.0).items_center().children(crate::over::ui::needs_button(s, c));
     if let Some(strip) = tabs::strip(s, c) {
         return Page::new(body).title(crate::over::nav::lead_wide(s, c, strip)).actions(trailing);
@@ -163,8 +187,8 @@ fn session_page(s: &App, x: Option<&Session>, body: El, c: &Kit) -> Page {
     let (name, key) = (x.project_name(), x.project_key());
     let title = s.ov.d.session(&x.id).map(|w| s.ov.d.title(w)).unwrap_or_else(|| x.title());
     let crumb = crate::over::ui::crumb(&[(&name, false), (&crate::over::ui::short_title(&title, 40), true)], c);
-    let crumb = if s.ov.d.project(&key).is_some() { row().on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::project(key.clone()))).child(crumb) } else { crumb };
-    page.title(crate::over::nav::lead(s, c, row().gap(14.0).items_center().child(crate::over::ui::avatar(&name, c)).child(crumb)))
+    let crumb = if s.ov.d.project(&key).is_some() { row().shrink().min_w(0.0).on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::project(key.clone()))).child(crumb) } else { crumb };
+    page.title(crate::over::nav::lead(s, c, row().gap(14.0).items_center().shrink().min_w(0.0).child(crate::over::ui::avatar(&name, c)).child(crumb)))
 }
 
 pub fn send_button(button: Button, ready: bool, k: &Kit) -> Button {

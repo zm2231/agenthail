@@ -79,9 +79,7 @@ fn tri(key: &'static str, value: Option<bool>, set: fn(&mut CompactDraft, Option
         Some(true) => 1,
         Some(false) => 2,
     };
-    SegmentedControl::new(&["Leave as is", "On", "Off"], Some(picked))
-        .label(key)
-        .fit()
+    super::parts::segments(SegmentedControl::new(&["Leave as is", "On", "Off"], Some(picked)).label(key), true, k)
         .on_pick(move |s: &mut Prefs, i, _| {
             if busy(s) {
                 return;
@@ -106,7 +104,7 @@ fn save(s: &mut Prefs) {
 }
 
 fn input(s: &Prefs, edit: &rune::TextEdit, label: &str, hint: &str, pick: for<'a> fn(&'a mut Prefs) -> &'a mut rune::TextEdit, k: &Kit) -> El {
-    TextInput::new(edit).label(label.to_string()).placeholder(hint.to_string()).width(Some(220.0)).disabled(busy(s)).on_edit(pick).on_change(|s: &mut Prefs, _| s.saved_notice = false).build(k)
+    TextInput::new(edit).label(label.to_string()).placeholder(hint.to_string()).width(Some(parts::field(220.0))).disabled(busy(s)).on_edit(pick).on_change(|s: &mut Prefs, _| s.saved_notice = false).build(k)
 }
 
 fn change(s: &Prefs, c: &Compaction, layer: &mut Vec<El>, k: &Kit) -> El {
@@ -158,6 +156,9 @@ fn save_failure(f: &prefs::Failure) -> prefs::Failure {
 
 pub fn page(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {
     let mut out = parts::page();
+    if super::view_only(s) {
+        return out.child(parts::elsewhere("Remote Control and compaction are set", k));
+    }
     match &s.remote {
         None => out = out.child(parts::reading("Remote Control", k)),
         Some(Err(f)) => out = out.child(parts::failure(s, &file_failure(f), k)),

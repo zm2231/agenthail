@@ -1,10 +1,12 @@
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use feed::catalog::Client;
 use feed::devices::{self as dev, Cancel, Device, Host, Pairing, PairingStatus, Progress, RemoteAccess};
 use feed::prefs::Failure;
 use rune::{El, ImageFilter, Pixels, Tx, col, el, row, text};
-use rune_kit::{ControlSize, Dialog, Kit};
+use agenthail_ui::dialog::Dialog;
+use rune_kit::{ControlSize, Kit};
 use time::OffsetDateTime;
 
 use super::parts::{self, line, section};
@@ -28,15 +30,18 @@ pub enum Got {
     Status(u64, Result<PairingStatus, Failure>),
     Cancelled(bool, u64, Result<Cancel, Failure>),
     Link(u64, Use, Result<String, Failure>),
+    Unwanted,
 }
 
 #[derive(Default)]
 pub struct Devices {
     pub list: Option<Result<Vec<Device>, Failure>>,
+    pub own: Option<Device>,
     pairing: Option<(Pairing, Option<Pixels>)>,
     expires: Option<Instant>,
     starting: bool,
     abandoned: bool,
+    left: Arc<Mutex<bool>>,
     unchecked: Option<String>,
     attempt: u64,
     checking: bool,
@@ -72,7 +77,7 @@ fn spawn(s: &mut Prefs, job: impl FnOnce(&Client) -> Got + Send + 'static) -> bo
     true
 }
 
-fn start(s: &mut Prefs) {
+pub(crate) fn start(s: &mut Prefs) {
     if s.dev.starting || s.dev.abandoned || s.dev.pairing.is_some() || busy(s) {
         return;
     }
@@ -80,7 +85,28 @@ fn start(s: &mut Prefs) {
     s.dev.notice = None;
     s.dev.problem = None;
     let attempt = s.dev.attempt;
-    s.dev.starting = spawn(s, move |c| Got::Started(attempt, c.start_pairing()));
+    let Some(client) = s.client.clone() else {
+        s.dev.problem = Some(super::unread(s));
+        return;
+    };
+    let left = Arc::new(Mutex::new(false));
+    s.dev.left = left.clone();
+    s.dev.starting = true;
+    s.in_flight += 1;
+    let tx = s.tx.clone();
+    std::thread::spawn(move || {
+        let made = client.start_pairing();
+        let left = left.lock().unwrap_or_else(PoisonError::into_inner);
+        if !*left {
+            let _ = tx.send(Done::Devices(Got::Started(attempt, made)));
+            return;
+        }
+        drop(left);
+        if let Ok(p) = made {
+            let _ = client.cancel_pairing(&p.id);
+        }
+        let _ = tx.send(Done::Devices(Got::Unwanted));
+    });
 }
 
 fn cancel(s: &mut Prefs) {
@@ -223,6 +249,7 @@ pub fn take(s: &mut Prefs, got: Got) {
                 }
             }
         }
+        Got::Unwanted => s.dev.abandoned = false,
         Got::Status(attempt, result) => {
             if attempt != s.dev.attempt {
                 return;
@@ -302,6 +329,25 @@ pub fn take(s: &mut Prefs, got: Got) {
     }
 }
 
+pub fn put_away(s: &mut Prefs) {
+    hide_link(s);
+    let mut waiting = Vec::new();
+    if s.dev.starting || s.dev.abandoned {
+        *s.dev.left.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        waiting = s.rx.try_iter().collect();
+    }
+    let (made, others): (Vec<_>, Vec<_>) = waiting.into_iter().partition(|done| matches!(done, Done::Devices(Got::Started(..))));
+    for done in made {
+        super::take_one(s, done);
+    }
+    if s.dev.pairing.is_some() || s.dev.starting {
+        cancel(s);
+    }
+    for done in others {
+        super::take(s, done);
+    }
+}
+
 pub fn poll(s: &mut Prefs, tx: &mut Tx) -> bool {
     let now = Instant::now();
     let mut changed = false;
@@ -348,12 +394,17 @@ fn note(s: &Prefs, f: &Failure, k: &Kit) -> El {
     row().w_full().px(12.0).py(12.0).child(parts::failure(s, f, k).grow(1.0))
 }
 
+const THROUGH_IT: &str = "This phone reaches this computer through phone access, so turn it off on the computer.";
+
 fn phone(s: &Prefs, r: &RemoteAccess, k: &Kit) -> El {
     let on = r.enabled;
-    let switch = parts::switch("phone-access", "Phone access", on, busy(s), move |s| set_phone(s, !on), k);
+    let through = on && agenthail_ui::form::touch();
+    let switch = parts::switch("phone-access", "Phone access", on, busy(s) || through, move |s| set_phone(s, !on), k);
     let saving = saving(s, "phone-access");
     let detail = if saving {
         if on { "Turning phone access off…".to_string() } else { "Turning phone access on…".to_string() }
+    } else if through {
+        THROUGH_IT.to_string()
     } else {
         r.detail()
     };
@@ -381,14 +432,11 @@ fn browser(s: &Prefs, r: &RemoteAccess, k: &Kit) -> El {
         .on_press(move |s: &mut Prefs| if showing { hide_link(s) } else { link(s, Use::Show) })
         .build(k)
         .key("settings-browser-qr");
-    let words = col()
-        .gap(8.0)
-        .grow(1.0)
-        .min_w(0.0)
+    let words = parts::lead(col().gap(8.0))
         .child(text(title).font(k.text(BODY)).color(theme::ink()).wrap())
         .child(text(BROWSER_LINK).font(k.text(META)).color(theme::ink2()).wrap())
-        .child(row().gap(8.0).items_center().pt(2.0).child(copy).child(show));
-    let body = row().w_full().gap(12.0).items_start().px(16.0).py(12.0).children(shown.map(qr)).child(words);
+        .child(parts::spread(row().gap(8.0).items_center().pt(2.0)).child(copy).child(show));
+    let body = parts::spread(row().w_full().gap(12.0).items_start().px(16.0).py(12.0)).children(shown.map(qr)).child(words);
     section("Open in a browser", vec![body], None, k)
 }
 
@@ -396,16 +444,13 @@ fn pair(s: &Prefs, enabled: bool, k: &Kit) -> El {
     let mut rows = Vec::new();
     if let Some((p, pixels)) = &s.dev.pairing {
         let cancel = parts::button("Cancel").control_size(ControlSize::Small).on_press(cancel).build(k).key("settings-pair-cancel");
-        let words = col()
-            .gap(8.0)
-            .grow(1.0)
-            .min_w(0.0)
+        let words = parts::lead(col().gap(8.0))
             .child(text("Waiting for the iPhone").font(k.text(BODY)).color(theme::ink()))
             .child(text(format!("Scan with the iPhone's camera, or with Scan pairing code in Agenthail. {}", p.deadline(OffsetDateTime::now_utc()))).font(k.text(META)).color(theme::ink2()).wrap())
             .child(text(p.endpoint.clone()).font(k.text(META)).color(theme::ink2()).wrap())
             .children(s.dev.unchecked.clone().map(|u| text(u).font(k.text(META)).color(theme::fail()).wrap()))
             .child(row().pt(2.0).child(cancel));
-        rows.push(row().w_full().gap(12.0).items_start().px(16.0).py(12.0).children(pixels.as_ref().map(qr)).child(words));
+        rows.push(parts::spread(row().w_full().gap(12.0).items_start().px(16.0).py(12.0)).children(pixels.as_ref().map(qr)).child(words));
     } else {
         let label = if s.dev.starting { "Starting…" } else { "Show pairing code" };
         let button = parts::button(label).control_size(ControlSize::Small).disabled(!enabled || s.dev.starting || s.dev.abandoned || busy(s) || s.client.is_none()).on_press(start).build(k).key("settings-pair");
@@ -437,12 +482,17 @@ fn devices(s: &Prefs, k: &Kit) -> El {
                         .on_press(move |s: &mut Prefs| s.dev.revoking = Some(target.clone()))
                         .build(k)
                         .key(format!("settings-revoke-{}", d.id));
-                    line(&d.name, Some(d.detail(now)), revoke, k)
+                    line(d.title(), Some(d.detail(now)), revoke, k)
                 })
                 .collect()
         }
     };
     section("Paired devices", rows, None, k)
+}
+
+fn own(s: &Prefs, k: &Kit) -> Option<El> {
+    let d = s.dev.own.as_ref()?;
+    Some(section("Paired devices", vec![line(d.title(), Some(d.detail(OffsetDateTime::now_utc())), el(), k).key("settings-own-device")], None, k))
 }
 
 fn confirm(s: &Prefs, layer: &mut Vec<El>, k: &Kit) {
@@ -464,22 +514,23 @@ fn confirm(s: &Prefs, layer: &mut Vec<El>, k: &Kit) {
                 .build(k)
                 .key("revoke-confirm"),
         );
-    Dialog::new("revoke-device", format!("Disconnect {} from this computer?", d.name))
-        .description("It stops reaching this computer until you pair it again.")
+    let whose = if d.this { "this phone" } else { &d.name };
+    let after = if d.this { "This phone signs out of this computer until you pair it again." } else { "It stops reaching this computer until you pair it again." };
+    Dialog::new("revoke-device", format!("Disconnect {whose} from {}?", parts::here("this computer")))
+        .description(parts::here(after))
         .open(true)
-        .fit()
         .width(420.0)
         .on_close(close)
         .child(buttons)
         .build(k, layer);
 }
 
-fn host_row(h: &Host, k: &Kit) -> El {
+fn host_row(s: &Prefs, h: &Host, k: &Kit) -> El {
     let (dot, words) = if h.healthy() { (theme::pass(), theme::ink2()) } else { (theme::fail(), theme::fail()) };
     let state = row().key("host-state").gap(6.0).items_center().child(el().size(7.0, 7.0).radius(3.5).fill(dot)).child(text(h.state_label()).font(k.text(BODY)).color(words));
-    let mut c = col().w_full().gap(2.0).px(16.0).py(12.0).child(row().w_full().gap(16.0).items_center().child(text(h.name.clone()).font(k.text(BODY)).color(theme::ink()).grow(1.0)).child(state));
+    let mut c = col().w_full().gap(2.0).px(16.0).py(12.0).child(row().w_full().gap(16.0).items_center().child(parts::told(text(h.name.clone()).font(k.text(BODY)).color(theme::ink())).grow(1.0)).child(state.shrink_by(0.0)));
     if let Some(detail) = h.detail.clone().filter(|d| !d.is_empty()) {
-        c = c.child(text(detail).font(k.text(META)).color(theme::ink2()).wrap());
+        c = c.children(super::overview::details(s, &format!("host-{}", h.id), &[detail], k));
     }
     if let Some(build) = &h.build {
         c = c.child(text(build.label()).font(k.text(META)).color(theme::ink2()));
@@ -497,18 +548,21 @@ fn hosts(s: &Prefs, k: &Kit) -> Option<El> {
     }
     let mut rows = Vec::new();
     if let Some(h) = &daemon.host {
-        rows.push(parts::fact("This computer", h.name.clone(), k));
+        rows.push(parts::fact(if agenthail_ui::form::touch() { "Connected computer" } else { "This computer" }, h.name.clone(), k));
     }
     let paired = daemon.hosts.as_deref().unwrap_or_default();
     if paired.is_empty() {
-        rows.push(parts::words(dev::NO_HOSTS, k));
+        rows.push(parts::words(dev::no_hosts(agenthail_ui::form::touch()), k));
     }
-    rows.extend(paired.iter().map(|h| host_row(h, k)));
-    Some(section("Hosts", rows, None, k))
+    rows.extend(paired.iter().map(|h| host_row(s, h, k)));
+    Some(section("Computers", rows, None, k))
 }
 
 pub fn page(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {
     let mut out = parts::page();
+    if super::view_only(s) {
+        return out.child(parts::elsewhere("Phone access, pairing codes and paired devices are", k)).children(own(s, k)).children(hosts(s, k));
+    }
     if let Some(f) = s.notes.get(&Section::Devices) {
         out = out.child(parts::failure(s, f, k));
     }

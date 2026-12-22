@@ -18,7 +18,7 @@ pub(crate) fn build(sessions: &[Session], actors: &HashMap<String, Actor>, work:
         match named {
             Some(n) => {
                 named_ids.insert(id.clone());
-                names.insert(id.clone(), n);
+                names.entry(id.clone()).or_insert(n);
             }
             None => {
                 names.entry(id.clone()).or_insert_with(|| kind_and_id(a.surface.as_deref(), id));
@@ -51,11 +51,21 @@ fn kind_and_id(surface: Option<&str>, id: &str) -> String {
 }
 
 impl World {
+    fn want_name(&self, id: &str) {
+        let looked_up = !id.is_empty() && !id.contains(' ') && !id.starts_with("td:") && !matches!(id, crate::ledger::PERSON | "agenthail-cli" | "agenthail");
+        if looked_up && (self.unlisted.contains(id) || !self.names.contains_key(id)) {
+            self.wanted.want(id);
+        }
+    }
+
     pub fn title(&self, s: &Session) -> String {
         self.names.get(&s.id).cloned().unwrap_or_else(|| s.title())
     }
 
     pub fn decision_who(&self, d: &crate::decisions::Decision) -> Option<String> {
+        if d.named().is_none() {
+            self.want_name(&d.session_id);
+        }
         self.session(&d.session_id).map(|x| self.title(x)).or_else(|| self.named.contains(&d.session_id).then(|| self.names.get(&d.session_id).cloned()).flatten()).or_else(|| d.named())
     }
 
@@ -104,6 +114,11 @@ impl World {
     }
 
     pub fn name_of(&self, actor: &str) -> String {
+        self.want_name(actor);
+        self.name_known(actor)
+    }
+
+    pub(super) fn name_known(&self, actor: &str) -> String {
         match actor {
             crate::ledger::PERSON => return "You".into(),
             "agenthail-cli" => return "Command line".into(),
@@ -128,6 +143,7 @@ impl World {
 
     pub fn worker_named(&self, w: &Work) -> Option<String> {
         let actor = worker_id(w);
+        self.want_name(&actor);
         let known = matches!(actor.as_str(), crate::ledger::PERSON | "agenthail-cli" | "agenthail") || actor.contains(' ') || self.named.contains(&actor);
         known.then(|| self.name_of(&actor))
     }

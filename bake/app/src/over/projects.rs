@@ -7,7 +7,9 @@ use feed::derive::world::ProjectRecord;
 use feed::projects::{self, Confirm, Entry, Item, TileChange, TileOrder, TileReply, Tiles};
 use feed::wake::Sender;
 use rune::{El, PointerPress, TextEdit, Tx, col, el, row, text, text_input};
-use rune_kit::{Button, ButtonVariant, Combobox, ComboboxEvent, ComboboxOption, ComboboxState, ControlSize, Dialog, IconButton, IconButtonVariant, Kit, Menu, MenuEntry, MenuItem, Placement, SegmentedControl, Select, SelectAppearance};
+use agenthail_ui::dialog::Dialog;
+use agenthail_ui::menu::{Menu, MenuItem, Select};
+use rune_kit::{Button, ButtonVariant, Combobox, ComboboxEvent, ComboboxOption, ComboboxState, ControlSize, IconButton, IconButtonVariant, Kit, Placement, SegmentedControl, SelectAppearance};
 use rune_theme_opencode::icons;
 
 use crate::App;
@@ -138,6 +140,7 @@ pub struct State {
     sending_to: HashSet<String>,
     pub keys: feed::shelf::Keys,
     recent: feed::shelf::Recent,
+    recent_for: Option<(time::OffsetDateTime, f64, bool)>,
     more: ComboboxState,
     more_keys: Vec<String>,
     shortcut_menu: bool,
@@ -168,6 +171,7 @@ impl Default for State {
             sending_to: HashSet::new(),
             keys: Default::default(),
             recent: Default::default(),
+            recent_for: None,
             more: ComboboxState::default(),
             more_keys: Vec::new(),
             shortcut_menu: false,
@@ -583,7 +587,7 @@ fn entry_item(key: &str, entry: Entry) -> MenuItem {
 
 fn project_menu(s: &App, key: &str, at: Option<PointerPress>, layer: &mut Vec<El>, k: &Kit) {
     let Some(p) = record(s, key) else { return };
-    let mut m = Menu::new("project-menu").open(true).min_width(240.0).on_close(|s: &mut App| s.ov.projects.menu = None);
+    let mut m = Menu::new("project-menu").title(p.name()).open(true).min_width(240.0).on_close(|s: &mut App| s.ov.projects.menu = None);
     m = match at {
         Some(p) => m.at(p.x, p.y),
         None => m.placement(Placement::BottomEnd),
@@ -611,13 +615,13 @@ fn project_menu(s: &App, key: &str, at: Option<PointerPress>, layer: &mut Vec<El
             m = m.item(entry_item(key, entry));
         }
     }
-    if !p.archived && s.ov.d.project(key).is_some() {
+    if !p.archived && s.ov.d.project(key).is_some() && !agenthail_ui::form::touch() {
         m = m.separator();
         for item in shortcut_items(s, key) {
             m = m.item(item);
         }
     }
-    let _ = m.build(k, layer);
+    m.build(k, layer);
 }
 
 fn shortcut_items(s: &App, key: &str) -> Vec<MenuItem> {
@@ -627,7 +631,7 @@ fn shortcut_items(s: &App, key: &str) -> Vec<MenuItem> {
         .iter()
         .map(|n| {
             let (key, n) = (key.to_string(), *n);
-            MenuEntry::item(MenuItem::new(format!("⌃{n}")).key(format!("project-shortcut-{n}")).on_select(move |s: &mut App| set_shortcut(s, &key, Some(n))))
+            MenuItem::new(format!("⌃{n}")).key(format!("project-shortcut-{n}")).on_select(move |s: &mut App| set_shortcut(s, &key, Some(n)))
         })
         .collect();
     let mut out = vec![
@@ -675,10 +679,14 @@ pub fn toggle_pin(s: &mut App, key: &str) {
 
 fn keep_recent(s: &mut App) -> bool {
     let at = s.ov.d.shown;
+    let looking = crate::hotkey::any_focused();
+    if s.ov.projects.recent_for.replace((at, s.built_at, looking)) == Some((at, s.built_at, looking)) {
+        return false;
+    }
     let day = at.to_offset(crate::ui::session_ops::offset(at)).date();
     let listed: Vec<feed::shelf::Shelved> = s.ov.d.projects.iter().map(|p| feed::shelf::Shelved { key: &p.key, last_active: &p.last_active }).collect();
     let before = s.ov.projects.recent.clone();
-    s.ov.projects.recent.keep_up(day, &listed, crate::hotkey::any_focused());
+    s.ov.projects.recent.keep_up(day, &listed, looking);
     s.ov.projects.recent != before
 }
 
@@ -694,6 +702,17 @@ pub fn archived(s: &App) -> Vec<&ProjectRecord> {
 }
 
 fn more_menu(s: &App, layer: &mut Vec<El>, k: &Kit) {
+    if agenthail_ui::form::touch() {
+        let mut m = Menu::new("more-projects").title("More projects").open(s.ov.projects.more.is_open()).on_close(|s: &mut App| s.ov.projects.more.close());
+        for p in s.ov.projects.more_keys.iter().filter_map(|key| s.ov.d.project(key)) {
+            let key = p.key.clone();
+            m = m.item(MenuItem::new(p.name.clone()).on_select(move |s: &mut App| {
+                s.ov.projects.more.close();
+                crate::over::nav::go(s, agenthail_ui::nav::Route::project(key.clone()));
+            }));
+        }
+        return m.build(k, layer);
+    }
     let options: Vec<ComboboxOption> = s.ov.projects.more_keys.iter().filter_map(|key| s.ov.d.project(key)).map(|p| ComboboxOption::new(p.key.clone(), p.name.clone())).collect();
     let _ = Combobox::new("more-projects", &s.ov.projects.more, &options, |s: &mut App| &mut s.ov.projects.more)
         .label("More projects")
@@ -729,7 +748,7 @@ fn archived_menu(s: &App, layer: &mut Vec<El>, k: &Kit) {
             run(s, Job::Archive { project: id.clone(), name: name.clone(), archived: false }, None);
         }));
     }
-    let _ = m.build(k, layer);
+    m.build(k, layer);
 }
 
 pub fn sidebar_parts<'a>(s: &App, hidden: Vec<String>, k: &'a Kit) -> Vec<agenthail_ui::rows::Part<'a>> {
@@ -740,20 +759,20 @@ pub fn sidebar_parts<'a>(s: &App, hidden: Vec<String>, k: &'a Kit) -> Vec<agenth
             let count = hidden.len();
             rune_kit::SidebarRow::new("More projects")
                 .icon(&agenthail_ui::icons::MORE)
-                .height(k.text_size(30.0))
+                .height(agenthail_ui::form::target(k.text_size(30.0)))
                 .detail(count.to_string())
                 .on_select(move |s: &mut App, _| toggle_more(s, hidden.clone()))
                 .build(k)
                 .key("more-projects-trigger")
         }));
     }
-    rows.push(Part::row("add-project", (), move || rune_kit::SidebarRow::new("Add project…").icon(&icons::PLUS).height(k.text_size(30.0)).on_select(|s: &mut App, _| add(s)).build(k).key("add-project")));
+    rows.push(Part::row("add-project", (), move || rune_kit::SidebarRow::new("Add project…").icon(&icons::PLUS).height(agenthail_ui::form::target(k.text_size(30.0))).on_select(|s: &mut App, _| add(s)).build(k).key("add-project")));
     let count = archived(s).len();
     if count > 0 {
         rows.push(Part::row("archived-projects-trigger", count, move || {
             rune_kit::SidebarRow::new("Archived projects")
                 .icon(&agenthail_ui::icons::INBOX)
-                .height(k.text_size(30.0))
+                .height(agenthail_ui::form::target(k.text_size(30.0)))
                 .detail(count.to_string())
                 .on_select(|s: &mut App, _| open_archived(s))
                 .build(k)
@@ -895,7 +914,7 @@ fn sheet_view(s: &App, sheet: &Sheet, layer: &mut Vec<El>, k: &Kit) {
                 let labels = projects::host_labels(s.ov.projects.hosts.iter().map(|h| (h.id.as_str(), h.name.as_str())));
                 let choices = s.ov.projects.hosts.iter().map(|h| {
                     let name = labels.get(&h.id).cloned().unwrap_or_else(|| h.name.clone());
-                    (if h.is_local() { format!("{name} · this computer") } else { name }, h.id.clone())
+                    (if h.is_local() && !crate::pairing::on() { format!("{name} · this computer") } else { name }, h.id.clone())
                 }).collect();
                 body = body.child(field("Computer", select(Picker { key: "project-host", pick: Pick::Host, placeholder: "This computer", on: pick_host }, choices, host, open, &mut popups, k), k));
             }
@@ -948,7 +967,7 @@ fn sheet_view(s: &App, sheet: &Sheet, layer: &mut Vec<El>, k: &Kit) {
     if let Some(error) = &s.ov.projects.error {
         body = body.child(text(error.clone()).font(k.text(META)).color(agenthail_ui::theme::fail()).wrap().w_full());
     }
-    let mut dialog = Dialog::new("project-sheet", title).open(true).fit().width(440.0).on_close(|s: &mut App| {
+    let mut dialog = Dialog::new("project-sheet", title).open(true).width(440.0).on_close(|s: &mut App| {
         if !locked(s) {
             close_sheet(s);
         }
@@ -985,7 +1004,7 @@ fn confirm_view(c: &Confirm, layer: &mut Vec<El>, k: &Kit) {
                 .build(k)
                 .key("project-confirm-go"),
         );
-    Dialog::new("project-confirm", format!("{}?", c.action)).description(c.message.clone()).open(true).fit().width(420.0).on_close(|s: &mut App| s.ov.projects.confirm = None).child(buttons).build(k, layer);
+    Dialog::new("project-confirm", format!("{}?", c.action)).description(c.message.clone()).open(true).width(420.0).on_close(|s: &mut App| s.ov.projects.confirm = None).child(buttons).build(k, layer);
 }
 
 pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {

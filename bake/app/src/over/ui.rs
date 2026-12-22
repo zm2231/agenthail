@@ -1,9 +1,10 @@
 use rune::{Color, Cx, El, Spring, TextStyle, col, el, icon, row, text};
 use rune_kit::shell::{PaneMotion, SidebarToggle, SplitView, Toolbar};
-use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Keybind, KeybindVariant, Kit, KitCx};
+use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Keybind, KeybindVariant, Kit, KitCx, SegmentedControl};
 use rune_theme_opencode::icons;
 
 
+use agenthail_ui::form::{self, Form};
 use agenthail_ui::page::Page;
 use crate::over::PHASES;
 use crate::over::next_need;
@@ -173,6 +174,9 @@ pub fn spacer() -> El {
 }
 
 pub fn ghost_keys(keys: &[&str], k: &Kit) -> El {
+    if agenthail_ui::form::touch() {
+        return el().a11y_hidden();
+    }
     Keybind::new(keys).variant(KeybindVariant::Ghost).build(k)
 }
 
@@ -306,7 +310,11 @@ pub fn session_notice(message: &str, session: String, k: &Kit) -> El {
 }
 
 pub fn needs_button(s: &App, k: &Kit) -> Option<El> {
-    match s.ov.needs_count() {
+    let n = crate::over::needs_count(s);
+    if form::one_page() {
+        return n.filter(|n| *n > 0).map(|n| needs_labelled(n.to_string(), true, k).label(feed::derive::text::needs_you(n)));
+    }
+    match n {
         Some(0) => None,
         Some(n) => Some(needs_labelled(feed::derive::text::needs_you(n), true, k)),
         None => Some(needs_labelled("Needs you".into(), false, k)),
@@ -330,19 +338,40 @@ pub fn project_for(s: &App, x: &feed::catalog::Session) -> Option<String> {
 }
 
 pub fn frame(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, main_kit: &Kit) -> El {
+    if let Some(fold) = form::shape().fold {
+        return crate::shell::narrow::half_open(cx, s, sidebar, page, fold, main_kit);
+    }
+    match form::now() {
+        Form::Window => split(cx, s, sidebar, page, main_kit),
+        Form::Wide => crate::shell::narrow::wide(cx, s, sidebar, page, main_kit),
+        Form::Compact | Form::Medium => crate::shell::narrow::frame(cx, s, sidebar, page, main_kit),
+    }
+}
+
+pub fn filter_wide(control: SegmentedControl) -> SegmentedControl {
+    if form::compact() { control.width(Some(form::column() - 2.0 * form::gutter(0.0))) } else { control.fit() }
+}
+
+const FRAME: f32 = 8.0;
+const BAR_BOTTOM: f32 = FRAME + form::TARGET;
+
+pub fn split(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, main_kit: &Kit) -> El {
     let k = cx.kit();
     let Page { title, actions, body, detail } = page;
     let (has_side, has_rail) = (sidebar.is_some(), detail.is_some());
     let motion = PaneMotion::new().spring(Spring::new(0.3, 0.0));
     let spring = motion.spring_for(&k, if has_side { s.ov.sidebar.width() } else { s.ov.inspector.width() });
+    let (start, end) = form::beside_holes(0.0, form::shape().safe[0] + BAR_BOTTOM);
+    let clear = (end - FRAME - crate::shell::rail::BAND_END).max(0.0);
     let (body, head) = match detail {
         Some(d) => {
-            let docked = crate::shell::rail::dock(s, body, d, spring, main_kit);
+            let docked = crate::shell::rail::dock(s, body, d, spring, clear, main_kit);
             (docked.row, Some(docked.head))
         }
         None => (body, None),
     };
-    let toolbar = actions.into_iter().chain(head).fold(title.into_iter().fold(Toolbar::new(), Toolbar::leading), Toolbar::trailing);
+    let gap = (clear > 0.0 && !(has_rail && s.ov.inspector.is_open())).then(|| el().w(clear).shrink_by(0.0));
+    let toolbar = actions.into_iter().chain(head).chain(gap).fold(title.into_iter().fold(Toolbar::new(), Toolbar::leading), Toolbar::trailing);
     let mut v = SplitView::new(body);
     if let Some(sb) = sidebar {
         v = v.sidebar(&s.ov.sidebar, |s: &mut App| &mut s.ov.sidebar, sb).sidebar_toggle(SidebarToggle::new().size(ControlSize::Large).past_lights(16.0).edge(18.0).gap(4.0).in_header());
@@ -351,14 +380,22 @@ pub fn frame(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, main_ki
     }
     let split = v
         .toolbar(toolbar)
-        .titlebar_inset(cx.titlebar_inset())
-        .frame_inset(8.0)
+        .titlebar_inset(cx.titlebar_inset().max(start))
+        .frame_inset(FRAME)
         .toolbar_in_panel()
         .sidebar_padding(14.0, 10.0)
         .pane_motion(motion)
         .reduced_motion(cx.is_reduced_motion())
         .build(&k);
-    crate::shell::panes::window_measured(col().w_full().h_full().child(col().w_full().grow(1.0).min_h(0.0).child(split)).child(crate::shell::status::bar(s, &k, main_kit)), has_side, has_rail, (s.ov.sidebar.is_open(), s.ov.inspector.is_open()))
+    let bar = if form::touch() { crate::ui::connect::bar(s, main_kit).map(|b| row().key("page-link").w_full().px(16.0).py(4.0).child(b)) } else { Some(crate::shell::status::bar(s, &k, main_kit)) };
+    let bar = bar.filter(|_| form::shape().keyboard == 0.0).map(|bar| {
+        let size = form::shape().size;
+        match form::beside_holes(size.1 - form::shape().safe[2] - form::TARGET, size.1) {
+            (0.0, 0.0) => bar,
+            (start, end) => row().w_full().pl(start).pr(end).fill(agenthail_ui::theme::paint().side).child(bar.shrink()),
+        }
+    });
+    crate::shell::panes::window_measured(col().w_full().h_full().child(col().w_full().grow(1.0).min_h(0.0).child(split)).children(bar), has_side, has_rail, (s.ov.sidebar.is_open(), s.ov.inspector.is_open()))
 }
 
 pub fn crumb(parts: &[(&str, bool)], k: &Kit) -> El {
@@ -366,6 +403,7 @@ pub fn crumb(parts: &[(&str, bool)], k: &Kit) -> El {
 }
 
 pub fn crumb_within(parts: &[(&str, bool)], most: f32, k: &Kit) -> El {
+    let (parts, most) = if form::one_page() { (&parts[parts.len().saturating_sub(1)..], f32::MAX) } else { (parts, most) };
     let mut r = row().gap(8.0).items_center().shrink().min_w(0.0);
     for (i, (p, strong_)) in parts.iter().enumerate() {
         if i > 0 {

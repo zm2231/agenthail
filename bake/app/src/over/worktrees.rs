@@ -81,14 +81,10 @@ pub fn poll(s: &mut App) -> bool {
             continue;
         }
         s.worktrees.asked = None;
-        match got {
-            Ok(sessions) => {
-                s.worktrees.sessions = sessions;
-                s.worktrees.error = None;
-            }
-            Err(error) => s.worktrees.error = Some(error),
-        }
-        changed = true;
+        changed |= match got {
+            Ok(sessions) => crate::differs::set(&mut s.worktrees.sessions, sessions) | crate::differs::set(&mut s.worktrees.error, None),
+            Err(error) => crate::differs::set(&mut s.worktrees.error, Some(error)),
+        };
         if s.worktrees.again {
             read(s);
         }

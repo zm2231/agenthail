@@ -40,7 +40,7 @@ pub(crate) fn working(s: &App, p: &Project) -> usize {
 fn clause(label: String, color: rune::Color, target: Option<&'static str>, k: &Kit) -> El {
     let t = parts::words(label, META, color, k);
     match target {
-        Some(to) => row().radius(radius::PILL).hover(theme::hover()).on_press(move |_: &mut App, tx: &mut Tx| tx.scroll_into_view(to.to_string())).child(t),
+        Some(to) => row().min_h(agenthail_ui::form::target(0.0)).items_center().radius(radius::PILL).hover(theme::hover()).on_press(move |_: &mut App, tx: &mut Tx| tx.scroll_into_view(to.to_string())).child(t),
         None => t,
     }
 }
@@ -99,7 +99,16 @@ fn header(s: &App, p: &Project, archived: bool, needs: usize, k: &Kit) -> El {
     let new = IconButton::new(&icons::PLUS).variant(IconButtonVariant::Ghost).control_size(ControlSize::Small).label("New chat").help("New chat ⌘N").shortcut("⌘N").disabled(archived);
     let pk = p.key.clone();
     let new = new.on_press(move |s: &mut App, tx: &mut Tx| crate::ui::new_session::open(s, crate::ui::new_session::project_prefill(s, &pk), tx)).build(k).key("overview-new-chat");
-    let actions = row().key("overview-actions").gap(space::S8).items_center().child(catch_me_up(s, p, archived, k)).child(new).child(crate::over::projects::menu_button(&p.key, k));
+    let actions = row().key("overview-actions").gap(space::S8).items_center().child(catch_me_up(s, p, archived, k)).child(new);
+    if agenthail_ui::form::one_page() {
+        let archived = archived.then(|| parts::pill("Archived", k));
+        return col().key("overview-header").w_full().gap(space::S12).child(sentence(s, p, needs, k)).child(actions.children(archived));
+    }
+    let actions = actions.child(crate::over::projects::menu_button(&p.key, k));
+    if agenthail_ui::form::short() {
+        let archived = archived.then(|| parts::pill("Archived", k));
+        return row().key("overview-header").w_full().gap(space::S16).items_center().child(sentence(s, p, needs, k).grow(1.0).w(1.0).min_w(0.0)).children(archived).child(actions);
+    }
     col()
         .key("overview-header")
         .w_full()
@@ -143,7 +152,7 @@ fn decisions(s: &App, key: &str, k: &Kit, main_kit: &Kit) -> Option<El> {
     if total == 0 {
         return None;
     }
-    let head = row().w_full().gap(space::S8).items_center().child(parts::words("Your move", TITLE, theme::ink(), k)).child(parts::words(total.to_string(), META, theme::you(), k));
+    let head = row().w_full().gap(space::S8).items_center().child(parts::words("Your move", TITLE, theme::ink(), k)).children(s.ov.needs_in(key).map(|n| parts::words(n.to_string(), META, theme::you(), k)));
     let mut c = col().key(YOUR_MOVE).w_full().gap(space::S12).child(head);
     for n in capped.shown {
         c = c.child(match crate::over::need_acts::answering(s, n) {
@@ -152,8 +161,9 @@ fn decisions(s: &App, key: &str, k: &Kit, main_kit: &Kit) -> Option<El> {
         });
     }
     if capped.hidden > 0 {
+        let label = if s.ov.needs_in(key).is_some() { format!("All {total} decisions →") } else { "All decisions →".to_string() };
         let key = key.to_string();
-        c = c.child(parts::text_button(&format!("All {total} decisions →"), "decisions-all".into(), k).on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::Project { key: key.clone(), view: agenthail_ui::nav::ProjectView::Decisions })));
+        c = c.child(parts::text_button(&label, "decisions-all".into(), k).on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::Project { key: key.clone(), view: agenthail_ui::nav::ProjectView::Decisions })));
     }
     Some(c)
 }
@@ -176,11 +186,15 @@ fn is_fresh(s: &App, p: &Project, archived: bool) -> bool {
     !archived && p.sessions.is_empty() && lead(p) == Lead::None && !s.ov.d.has_work(&p.key) && !s.ov.d.rows.contains_key(&p.key)
 }
 
+fn gap() -> f32 {
+    if agenthail_ui::form::short() { space::S12 } else { space::S32 }
+}
+
 fn columns(s: &App, p: &Project, archived: bool, narrow: bool, k: &Kit, main_kit: &Kit) -> El {
     let loading = s.ov.d.rows.get(&p.key) == Some(&Rows::Loading) && !s.ov.d.has_work(&p.key);
     let main = col()
         .key("overview-main")
-        .gap(space::S32)
+        .gap(gap())
         .children(decisions(s, &p.key, k, main_kit))
         .child(catchup::section(s, p, loading, k, main_kit))
         .child(lanes::section(s, &p.key, k));
@@ -202,25 +216,24 @@ pub fn page(s: &App, cx: &mut Cx<App>, key: &str, main_kit: &Kit) -> El {
     let Some((p, archived)) = project(s, key) else { return col() };
     let width = ui::fit_width(s, WIDTH).unwrap_or(crate::over::lanes::PAGE_MAX + 2.0 * space::S32);
     let narrow = width < parts::NARROW;
-    let gutter = if width < parts::NARROW { space::S24 } else { space::S32 };
-    let needs = s.ov.needs.iter().filter(|n| n.project_key == p.key).count();
-    let mut body = col().w_full().max_w(crate::over::lanes::PAGE_MAX).gap(space::S32).px(gutter).pt(space::S24).pb(space::S32).child(header(s, &p, archived, needs, &k));
+    let gutter = agenthail_ui::form::gutter(if width < parts::NARROW { space::S24 } else { space::S32 });
+    let needs = s.ov.needs_in(&p.key).unwrap_or_default();
+    let mut body = col().w_full().max_w(crate::over::lanes::PAGE_MAX).gap(gap()).px(gutter).pt(if agenthail_ui::form::short() { space::S8 } else { space::S24 }).pb(space::S32).child(header(s, &p, archived, needs, &k));
     body = if is_fresh(s, &p, archived) { body.child(fresh(&p, &k)) } else { body.child(columns(s, &p, archived, narrow, &k, main_kit)) };
     let scroll = col()
-        .key("board")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .scroll(ScrollSpec { stick_bottom: false })
-        .on_layout(|s: &mut App, r: [f32; 4]| ui::keep_width(s, WIDTH, r[2]))
-        .child(body);
-    let mut main = col().w_full().h_full().child(scroll).on_layout(|s: &mut App, r: [f32; 4]| {
+        .on_layout(|s: &mut App, r: [f32; 4]| ui::keep_width(s, WIDTH, r[2]));
+    let scroll = crate::shell::beside::scrolls("board", scroll, 0.0).child(body);
+    let mut main = crate::shell::swipe::measured(s, col().w_full().h_full().child(scroll), |s, r| {
         s.cover.set_top(r[1]);
         s.cover.set_bottom(r[1] + r[3]);
     });
     if let (Some(lead), false) = (&p.lead, archived) {
         let composer = crate::over::project::composer(s, &format!("Tell {}…", p.lead_name), lead, true, &k, main_kit).max_w(crate::over::lanes::PAGE_MAX).px(gutter).pt(space::S8);
-        main = main.child(col().w_full().items_center().children(crate::over::lead::crew_line(s, lead, &k)).child(composer));
+        main = main.child(crate::shell::narrow::foot_of(col()).items_center().children(crate::over::lead::crew_line(s, lead, &k)).child(composer));
     }
     let page = crate::over::project::page(s, key, main, &k);
     ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, Some(key), None, &k)), page, main_kit)

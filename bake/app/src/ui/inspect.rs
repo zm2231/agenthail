@@ -5,7 +5,8 @@ use feed::catalog::{RespondError, Session};
 use feed::inspect::{self, GoalAct, LifecycleAct, LifecycleResult, Metadata};
 use feed::wake::Sender;
 use rune::{El, ScrollSpec, TextEdit, Tx, col, el, icon, row, text, text_input};
-use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit};
+use agenthail_ui::dialog::Dialog;
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 use time::OffsetDateTime;
 
 use agenthail_ui::wake::channel;
@@ -151,7 +152,7 @@ fn current(s: &App, id: &str) -> String {
 }
 
 fn catch_up(s: &mut App) {
-    let due: Vec<String> = s.inspect.missed.iter().filter(|(id, m)| showing(s, id) && m.asked.is_none_or(|at| agenthail_ui::wake::due_after(at, CATCH_UP))).map(|(id, _)| id.clone()).collect();
+    let due: Vec<String> = s.inspect.missed.iter().filter(|(id, m)| showing(s, id) && !s.missing.contains_key(*id) && m.asked.is_none_or(|at| agenthail_ui::wake::due_after(at, CATCH_UP))).map(|(id, _)| id.clone()).collect();
     for id in due {
         if let Some(miss) = s.inspect.missed.get_mut(&id) {
             let now = std::time::Instant::now();
@@ -162,12 +163,13 @@ fn catch_up(s: &mut App) {
     }
 }
 
-pub(crate) fn caught_up(s: &mut App, id: &str, kind: &str, ticket: u64) {
-    let Some(miss) = s.inspect.missed.get_mut(id).filter(|m| ticket > m.after) else { return };
-    miss.kinds.remove(kind);
+pub(crate) fn caught_up(s: &mut App, id: &str, kind: &str, ticket: u64) -> bool {
+    let Some(miss) = s.inspect.missed.get_mut(id).filter(|m| ticket > m.after) else { return false };
+    let moved = miss.kinds.remove(kind);
     if miss.kinds.is_empty() {
         s.inspect.missed.remove(id);
     }
+    moved
 }
 
 pub fn keep_shown(s: &mut App) {
@@ -184,10 +186,11 @@ pub(crate) fn ticket(s: &mut App) -> u64 {
     s.inspect.reads.ticket()
 }
 
-pub(crate) fn read(s: &mut App, id: &str, ticket: u64, result: Result<Metadata, String>) {
+pub(crate) fn read(s: &mut App, id: &str, ticket: u64, result: Result<Metadata, String>) -> bool {
     let stale = asked_before_merge(s, id, ticket);
     let id = &current(s, id);
     let held = super::window::held_anywhere(s).iter().any(|x| x == id);
+    let mut moved = false;
     if held && !stale && s.inspect.reads.accept(id, ticket) {
         let old = s.inspect.meta.get(id);
         let data = match result {
@@ -196,14 +199,15 @@ pub(crate) fn read(s: &mut App, id: &str, ticket: u64, result: Result<Metadata, 
         };
         let data = if streamed_since(s, id, "goal", ticket) { data.keep_goal(s.inspect.meta.get(id)) } else { data };
         let goal = !data.goal_failed;
-        s.inspect.meta.insert(id.to_string(), data);
+        moved |= crate::differs::put(&mut s.inspect.meta, id.to_string(), data);
         if goal {
-            caught_up(s, id, "goal", ticket);
+            moved |= caught_up(s, id, "goal", ticket);
         }
     }
     if s.inspect.reads.landed(id, ticket) {
         metadata_moved(s, id);
     }
+    moved
 }
 
 pub(crate) fn streamed(s: &mut App, id: &str, x: feed::wire::Streamed) {
@@ -313,6 +317,17 @@ pub fn expand(s: &mut App, id: &str) {
 
 pub(crate) fn returned(s: &mut App, id: &str) {
     miss(s, id, &["goal", "context"]);
+}
+
+pub(crate) fn context_moved(s: &mut App, id: &str) {
+    if s.missing.contains_key(id) {
+        return;
+    }
+    if showing(s, id) {
+        metadata_moved(s, id);
+    } else {
+        miss(s, id, &["context"]);
+    }
 }
 
 pub(crate) fn metadata_moved(s: &mut App, id: &str) {
@@ -691,7 +706,7 @@ fn editor(s: &App, editing: &Editing, layer: &mut Vec<El>, k: &Kit) {
         .child(el().grow(1.0))
         .child(Button::new("Cancel").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(close_editor).build(k).key("goal-editor-cancel"))
         .child(Button::new("Save").variant(ButtonVariant::Contrast).control_size(ControlSize::Small).disabled(!ok).on_press(save_editor).build(k).key("goal-editor-save"));
-    Dialog::new("goal-editor", editing.act.title()).open(true).fit().width(400.0).on_close(close_editor).child(body.child(buttons)).build(k, layer);
+    Dialog::new("goal-editor", editing.act.title()).open(true).width(400.0).on_close(close_editor).child(body.child(buttons)).build(k, layer);
 }
 
 fn logs(s: &App, id: &str, output: &str, layer: &mut Vec<El>, k: &Kit) {
@@ -712,7 +727,7 @@ fn logs(s: &App, id: &str, output: &str, layer: &mut Vec<El>, k: &Kit) {
                 .child(el().grow(1.0))
                 .child(Button::new("Done").variant(ButtonVariant::Contrast).control_size(ControlSize::Small).on_press(|s: &mut App| s.inspect.logs = None).build(k).key("logs-done")),
         );
-    Dialog::new("session-logs", format!("Logs for {title}")).open(true).fit().width(560.0).on_close(|s: &mut App| s.inspect.logs = None).child(body).build(k, layer);
+    Dialog::new("session-logs", format!("Logs for {title}")).open(true).width(560.0).on_close(|s: &mut App| s.inspect.logs = None).child(body).build(k, layer);
 }
 
 pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {

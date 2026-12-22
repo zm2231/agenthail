@@ -7,6 +7,7 @@ use super::{Prefs, set, writing};
 use agenthail_ui::theme::{self, META};
 
 const TILE_COLUMNS: usize = 4;
+const TILE_COLUMNS_COMPACT: usize = 3;
 const TILE_WIDTH: f32 = 120.0;
 
 pub(super) fn swatch_fill(s: &Prefs, value: &str) -> El {
@@ -32,8 +33,8 @@ pub(super) fn swatch_fill(s: &Prefs, value: &str) -> El {
 
 pub(super) fn tile(name: &str, key: String, fill: El, selected: bool, press: impl Fn(&mut Prefs, &mut rune::Tx) + 'static, k: &Kit) -> El {
     let border = if selected { (2.5, k.c.border_focus) } else { (1.0, theme::line()) };
-    col()
-        .w(TILE_WIDTH)
+    let tile = if agenthail_ui::form::touch() { col().w(1.0).grow(1.0).min_w(0.0) } else { col().w(TILE_WIDTH) };
+    tile
         .gap(4.0)
         .items_center()
         .key(key)
@@ -85,12 +86,11 @@ pub(super) fn grid(s: &Prefs, view: &View, k: &Kit) -> El {
     tiles.push(tile("Image…", "appearance-bg-image".into(), image_fill, current.starts_with("image:"), super::choose_image, k));
     let mut grid = col().w_full().gap(12.0).px(16.0).py(12.0).key("appearance-backgrounds");
     let mut it = tiles.into_iter().peekable();
+    let columns = if agenthail_ui::form::compact() { TILE_COLUMNS_COMPACT } else { TILE_COLUMNS };
     while it.peek().is_some() {
-        let mut r = row().w_full().gap(12.0);
-        for t in it.by_ref().take(TILE_COLUMNS) {
-            r = r.child(t);
-        }
-        grid = grid.child(r);
+        let line: Vec<El> = it.by_ref().take(columns).collect();
+        let short = if agenthail_ui::form::touch() { columns - line.len() } else { 0 };
+        grid = grid.child(row().w_full().gap(12.0).children(line).children((0..short).map(|_| el().w(1.0).grow(1.0))));
     }
     if s.appearance.presets.is_none() {
         grid = grid.child(text("Reading the built-in backgrounds…").font(k.text(META)).color(theme::ink2()));

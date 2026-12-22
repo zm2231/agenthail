@@ -7,6 +7,7 @@ mod gist;
 pub mod hands_on;
 pub mod jump;
 pub mod kept;
+pub mod ledger_since;
 pub mod live;
 pub mod menubar;
 pub mod meter;
@@ -23,6 +24,7 @@ pub mod tails;
 pub mod text;
 pub mod timeline;
 pub mod turn_end;
+pub mod wanted;
 pub mod work;
 pub mod world;
 
@@ -47,6 +49,8 @@ mod needs_tests;
 mod stopped_tests;
 #[cfg(test)]
 mod live_tests;
+#[cfg(test)]
+mod ledger_since_tests;
 #[cfg(test)]
 mod kept_tests;
 #[cfg(test)]

@@ -66,7 +66,8 @@ fn until(rt: &mut Runtime<App>, what: &str, done: impl Fn(&App) -> bool) {
 }
 
 fn opened(s: &App) -> bool {
-    s.ov.ext.web.slot().is_some() && s.ov.ext.web.phase() == Phase::Failed(OPENS.into())
+    let reached = if cfg!(target_vendor = "apple") { Phase::Loading } else { Phase::Failed(OPENS.into()) };
+    s.ov.ext.web.slot().is_some() && s.ov.ext.web.phase() == reached
 }
 
 fn page_tab(s: &App) -> usize {
