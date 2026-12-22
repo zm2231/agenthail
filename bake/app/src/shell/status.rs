@@ -95,7 +95,10 @@ fn meters_el(meters: &[Meter], k: &Kit) -> El {
     for m in meters {
         let color = tier_color(m.tier);
         let bar = row().w(BAR_W).h(BAR_H).radius(BAR_H / 2.0).fill(theme::line()).child(el().w(f32::from_bits(m.fill)).h(BAR_H).radius(BAR_H / 2.0).fill(color));
-        let mut one = row().gap(k.text_size(space::S4)).items_center().help(m.until.clone()).child(words(format!("{} {}", m.who, m.pct), k)).child(bar);
+        let mut one = row().gap(k.text_size(space::S4)).items_center().shrink().min_w(0.0).help(m.until.clone()).child(words(format!("{} {}", m.who, m.pct), k)).child(bar);
+        if !m.until.is_empty() {
+            one = one.child(words(m.until.clone(), k).key("until").truncate().shrink().min_w(0.0));
+        }
         if m.tier > 0 {
             one = one.label(format!("{} {}, nearly used up", m.who, m.pct));
         }

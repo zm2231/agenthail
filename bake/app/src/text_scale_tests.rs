@@ -980,3 +980,36 @@ fn narrowed_panes_spring_back_to_the_persons_widths_when_the_window_grows() {
     settle(&mut rt);
     assert_eq!(widths(&rt), (300.0, 340.0), "and the reset is the person's choice");
 }
+
+#[test]
+fn usage_meters_show_their_reset_inline_and_give_it_up_first_when_short() {
+    if !isolated("text_scale::usage_meters_show_their_reset_inline_and_give_it_up_first_when_short") {
+        return;
+    }
+    let dir = Dir::new("text-scale-meter-reset");
+    let mut resets_wide = 0.0;
+    for (size, count) in [((1440.0, 900.0), 1), (SMALLEST, 8)] {
+        let mut rt = laid_out_in(1.0, "now", &dir, size, None);
+        rt.update(|s, _| {
+            let reset = (s.now + time::Duration::days(3)).format(&time::format_description::well_known::Rfc3339).unwrap();
+            s.ov.d.usage = (0..count).map(|i| serde_json::from_value(serde_json::json!({"provider": "claude", "name": format!("a{i}"), "kind": "weekly", "label": "wk", "percent": 11.0, "resetsAt": reset})).unwrap()).collect();
+        });
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
+        let meters = rect(&rt, "usage-meters");
+        let shown = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("usage-meters")).collect::<Vec<_>>();
+        let words: Vec<_> = shown.iter().filter(|e| e.text.as_deref().is_some_and(|t| t.ends_with("11%"))).collect();
+        assert_eq!(words.len(), count, "{size:?}: each meter names its account and percent");
+        let edge = (meters[0] + meters[2]).min(size.0);
+        assert!(words.iter().all(|e| e.rect[0] + e.rect[2] <= edge + 0.5), "{size:?}: every account and percent stays in view: edge {edge} words {:?}", words.iter().map(|e| e.rect).collect::<Vec<_>>());
+        let resets: Vec<_> = shown.iter().filter(|e| e.key.as_deref() == Some("until")).collect();
+        assert_eq!(resets.len(), count, "{size:?}: each meter carries its reset time");
+        if count == 1 {
+            assert!(resets[0].text.as_deref() == Some("3d 0h") && resets[0].rect[2] > 0.0, "the reset time shows inline when there is room: {:?}", resets[0]);
+            resets_wide = resets[0].rect[2];
+        } else {
+            assert!(resets.iter().all(|e| e.rect[2] < resets_wide - 0.5), "with eight meters in the smallest window the reset times give way: {:?}", resets.iter().map(|e| e.rect).collect::<Vec<_>>());
+        }
+    }
+}
