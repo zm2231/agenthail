@@ -375,6 +375,7 @@ pub fn note_focus(s: &mut App, id: Id, focused: bool) {
 }
 
 pub fn menu_act(s: &mut App, act: super::keys::Act, tx: &mut Tx) {
+    crate::over::layout::touched();
     let w = s.windows.focused;
     if w == s.windows.current || !exists(s, w) {
         super::keys::run(s, act, tx);
@@ -695,6 +696,9 @@ pub fn poll(s: &mut App, _: f64, tx: &mut rune::Tx) -> bool {
     changed |= super::complete::pump(s);
     keep_draft(s);
     super::paste::settle(s);
+    if changed {
+        crate::over::layout::touched();
+    }
     changed
 }
 

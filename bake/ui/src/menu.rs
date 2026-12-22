@@ -283,6 +283,13 @@ impl Menu {
     }
 }
 
+fn reads(field: El, whole: Option<String>) -> El {
+    match whole {
+        Some(whole) => field.a11y_value(whole),
+        None => field,
+    }
+}
+
 type Choose = Rc<dyn Fn(String) -> TxHandler>;
 
 pub struct Select {
@@ -290,6 +297,7 @@ pub struct Select {
     title: Option<String>,
     options: Vec<String>,
     current: Option<String>,
+    closed_as: bool,
     open: bool,
     field: rune_kit::Select,
     close: Option<TxHandler>,
@@ -299,7 +307,7 @@ pub struct Select {
 impl Select {
     pub fn new<T: AsRef<str>>(key: impl Into<String>, options: &[T]) -> Select {
         let key = key.into();
-        Select { field: rune_kit::Select::new(key.clone(), options), options: options.iter().map(|o| o.as_ref().to_string()).collect(), key, title: None, current: None, open: false, close: None, choose: None }
+        Select { field: rune_kit::Select::new(key.clone(), options), options: options.iter().map(|o| o.as_ref().to_string()).collect(), key, title: None, current: None, closed_as: false, open: false, close: None, choose: None }
     }
 
     fn field(mut self, change: impl FnOnce(rune_kit::Select) -> rune_kit::Select) -> Select {
@@ -338,7 +346,8 @@ impl Select {
         self.field(|f| f.current(current))
     }
 
-    pub fn closed_as(self, words: Option<&str>) -> Select {
+    pub fn closed_as(mut self, words: Option<&str>) -> Select {
+        self.closed_as = words.is_some();
         self.field(|f| f.current_label(words))
     }
 
@@ -369,8 +378,10 @@ impl Select {
     }
 
     pub fn build(self, k: &Kit, layer: &mut Vec<El>) -> El {
+        let whole = self.current.clone().filter(|_| self.closed_as);
         if !form::touch() {
-            return self.field.build(k, layer);
+            let field = self.field.build(k, layer);
+            return reads(field, whole);
         }
         if self.open {
             let rows = self.options.iter().enumerate().flat_map(|(i, option)| {
@@ -381,6 +392,6 @@ impl Select {
             let body = col().w_full().children(rows);
             layer.extend(over(&format!("{}-sheet", self.key), self.title.as_deref().unwrap_or("Choose"), self.close.as_ref(), body, k));
         }
-        self.field.trigger(k).min_h(TARGET)
+        reads(self.field.trigger(k).min_h(TARGET), whole)
     }
 }

@@ -476,6 +476,7 @@ fn an_automatic_agent_shows_a_short_word_and_opens_on_its_own_option() {
     let mut rt = opened(SIZE);
     show(&mut rt, TABS.iter().position(|t| *t == "Agents").unwrap());
     assert!(says(&rt, "Automatic") && !says(&rt, "(when installed)"));
+    assert!(rt.accessibility_tree().nodes.iter().any(|(_, n)| n.value() == Some("Automatic (when installed)")), "the field reads its whole choice aloud");
     let picker = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref() == Some("Automatic")).expect("the picker is on screen").rect;
     rt.pointer_down(picker[0] + 4.0, picker[1] + 4.0);
     rt.pointer_up(picker[0] + 4.0, picker[1] + 4.0);

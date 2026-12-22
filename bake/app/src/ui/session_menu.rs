@@ -611,6 +611,7 @@ fn settled(s: &mut App, done: Done) -> bool {
             let current = s.menus.renaming.as_deref() == Some(id.as_str()) && s.menus.rename_seq == seq;
             match result {
                 Ok(alias) => {
+                    s.ov.live.wanted().renamed(&id);
                     land(s, &id, Patch::Alias((!alias.is_empty()).then_some(alias)));
                     if current {
                         close_rename(s);

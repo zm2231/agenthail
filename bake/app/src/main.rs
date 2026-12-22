@@ -1495,6 +1495,7 @@ fn follow_rekeys(s: &mut App, learned: impl IntoIterator<Item = (String, String)
     if rekeyed == s.rekeyed {
         return false;
     }
+    over::layout::touched();
     let before = std::mem::replace(&mut s.rekeyed, rekeyed);
     ui::complete::leave_all_history(s);
     if let Some(id) = s.composer_for.clone() {
