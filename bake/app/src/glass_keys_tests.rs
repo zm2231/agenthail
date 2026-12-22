@@ -236,6 +236,24 @@ fn glass_keys_change_every_pane_and_the_message_box() {
     let (first, second) = (w.drawn(&[("glass.border", json!(0))]), w.drawn(&[("glass.border", json!(0.3))]));
     let by = moved(&first, &second, border);
     assert!(by >= 2.0, "glass.border changes the card's edge: moved {by}");
+    let b = w.rect("composer-box");
+    let outline = Area { name: "message box edge", x: (b[0] + b[2] * 0.3, b[0] + b[2] * 0.7), y: (b[1], b[1] + 1.0) };
+    let by = moved(&first, &second, outline);
+    assert!(by >= 2.0, "glass.border draws the message box's outline: moved {by}");
+}
+
+#[test]
+fn glass_border_outlines_popovers() {
+    if !isolated("glass_keys::glass_border_outlines_popovers") {
+        return;
+    }
+    let dir = Dir::new("glass-jump-border");
+    let mut w = Window::on("jump", &dir);
+    let (first, second) = (w.drawn(&[("glass.border", json!(0))]), w.drawn(&[("glass.border", json!(0.3))]));
+    let jump = w.rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("jump") && e.rect[2] > 400.0).expect("Jump is open").rect;
+    let edge = Area { name: "Jump edge", x: (jump[0], jump[0] + 1.0), y: (jump[1] + 40.0, jump[1] + jump[3] - 40.0) };
+    let by = moved(&first, &second, edge);
+    assert!(by >= 2.0, "glass.border outlines Jump: moved {by}");
 }
 
 #[test]
@@ -310,6 +328,65 @@ fn shot() {
             let rgba = w.drawn(&change);
             let name = format!("glass-{screen}-{theme}-{}.png", if wall == "none" { "plain" } else { "wallpaper" });
             rune::render::write_png(&out.join(name), WIDE.0, WIDE.1, &rgba).unwrap();
+        }
+    }
+}
+
+#[test]
+fn zain_shot() {
+    let Some(out) = std::env::var_os("AGENTHAIL_SHOT_DIR") else { return };
+    if !isolated("glass_keys::zain_shot") {
+        return;
+    }
+    let out = std::path::PathBuf::from(out);
+    let art = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../internal/uiconf/art/field-dark.jpg")).expect("the field art is in the repository");
+    let dir = Dir::new("glass-zain");
+    for screen in ["session", "now"] {
+        let mut w = Window::on(screen, &dir);
+        let view: feed::look::View = serde_json::from_value(json!({
+            "values": {"theme": "dark", "background": "image: art/field-dark.jpg", "glass": "on", "glass.opacity": 0, "glass.blur": 0, "glass.composer.opacity": 0.3, "glass.readability": "auto", "glass.border": 0.08, "glass.tint": "ground"},
+            "colors": {"accent": {"dark": "#a371f7", "light": "#a371f7"}},
+            "chosen": {"background": "art: field", "theme.accent": "#a371f7"},
+        }))
+        .unwrap();
+        crate::look::take_view(crate::look::ticket(), view);
+        crate::look::take_picture("art/field-dark.jpg", feed::look::decode(&art, 2880, 512).expect("the field art decodes"));
+        for _ in 0..3 {
+            w.rt.frame(DT);
+        }
+        settle(&mut w.rt);
+        let rgba = w.screen.pixels(&mut w.rt);
+        rune::render::write_png(&out.join(format!("zain-{}-dark.png", if screen == "now" { "home" } else { "chat" })), WIDE.0, WIDE.1, &rgba).unwrap();
+    }
+}
+
+#[test]
+fn the_cards_edge_runs_all_the_way_round_without_a_wallpaper() {
+    if !isolated("glass_keys::the_cards_edge_runs_all_the_way_round_without_a_wallpaper") {
+        return;
+    }
+    let dir = Dir::new("card-edge");
+    for (screen, panel) in [("session", true), ("session", false), ("sessions", false), ("now", false)] {
+        for theme in ["dark", "light"] {
+            let mut w = Window::on(screen, &dir);
+            w.rt.update(move |s, _| s.ov.inspector.set_open(panel));
+            w.rt.set_system_dark(theme == "dark");
+            let rgba = w.drawn(&[("theme", json!(theme)), ("background", json!("none")), ("background.light", json!("none"))]);
+            let card = w.rect("main-pane");
+            let at = |x: f32, y: f32| {
+                let i = ((y as u32 * WIDE.0 + x as u32) * 4) as usize;
+                [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32]
+            };
+            let apart = |a: [i32; 3], b: [i32; 3]| (0..3).map(|c| (a[c] - b[c]).abs()).max().unwrap_or(0);
+            let (left, bottom) = (card[0], card[1] + card[3] - 1.0);
+            for y in [card[1] + 120.0, card[1] + card[3] * 0.5, bottom - 20.0] {
+                let by = apart(at(left, y), at(left + 4.0, y));
+                assert!(by >= 3, "{screen} panel {panel} {theme}: the card's left edge shows at y {y}: {by}");
+            }
+            for x in [card[0] + 40.0, card[0] + card[2] * 0.5] {
+                let by = apart(at(x, bottom), at(x, bottom - 4.0));
+                assert!(by >= 3, "{screen} panel {panel} {theme}: the card's bottom edge shows at x {x}: {by}");
+            }
         }
     }
 }

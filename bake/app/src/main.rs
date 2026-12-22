@@ -1808,15 +1808,17 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     for w in due {
         ui::window::within(s, w, refresh_diff);
     }
-    if s.selected().is_none() {
-        s.revealed = None;
-    } else if s.revealed.as_deref() != s.selected()
-        && s.ov.sidebar.is_open()
-        && let Some(id) = s.selected().map(str::to_string)
-        && (s.ov.d.session(&id).is_some() || ui::gone::shown(s, &id).is_some())
-    {
-        tx.scroll_into_view_in("sidebar-scroll", crate::shell::rows::chat_key(&id));
-        s.revealed = Some(id);
+    let row = match s.route() {
+        Some(agenthail_ui::nav::Route::Project { key, .. }) => Some(crate::shell::rows::project_key(key)),
+        _ => s.selected().filter(|id| s.ov.d.session(id).is_some() || ui::gone::shown(s, id).is_some()).map(crate::shell::rows::chat_key),
+    };
+    match row {
+        None => s.revealed = None,
+        Some(row) if s.revealed.as_deref() != Some(row.as_str()) && s.ov.sidebar.is_open() => {
+            tx.scroll_into_view_in("sidebar-scroll", row.clone());
+            s.revealed = Some(row);
+        }
+        Some(_) => {}
     }
     voice::share(s.built_at, &s.ov.d, &s.ov.needs);
     if s.ov.live.follow_tail(voice::watched()) {
@@ -1967,7 +1969,7 @@ fn main() {
         setup: Some(ui::attach::setup),
         fonts: rune_theme_opencode::FONTS,
         families: rune_theme_opencode::FAMILIES,
-        min_size: Some((1100.0, 700.0)),
+        min_size: Some(shell::onscreen::MIN_SIZE),
         ..AppSpec::new("Agenthail", (1440.0, 900.0), init, ui::view)
     });
     let mut app = main
@@ -1978,6 +1980,8 @@ fn main() {
         .ambient_fps(AMBIENT_FPS)
         .on_quit(on_quit)
         .on_focus(on_focus)
+        .on_window(shell::onscreen::watch)
+        .on_displays(|_, _| shell::onscreen::refit())
         .on_open_url(link::on_open_url);
     wake::connect(&wake::MAIN, app.handle());
     hotkey::keep(app.handle());

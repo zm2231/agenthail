@@ -10,7 +10,7 @@ pub(crate) fn rail_section(title: &str, body: El, k: &Kit) -> El {
 
 pub(crate) fn rail_section_with(title: &str, trailing: Vec<El>, body: El, k: &Kit) -> El {
     let head = row().w_full().min_h(k.text_size(20.0)).gap(space::S8).items_center().child(text(title.to_string()).font(k.text(agenthail_ui::theme::TITLE)).color(agenthail_ui::theme::ink())).child(spacer()).children(trailing);
-    col().w_full().gap(space::S12).pt(space::S24).child(head).child(col().w_full().child(body))
+    col().key(format!("section-{title}")).w_full().gap(space::S12).pt(space::S24).child(head).child(col().w_full().child(body))
 }
 
 pub(crate) fn phase_stepper(phase: &str, state: &str, steps: &feed::derive::phase::Steps, yours: bool, k: &Kit) -> El {
@@ -87,12 +87,11 @@ fn on_this_work(s: &App, x: &Session, work: &feed::catalog::HeldWork, yours: boo
             let item = w.key();
             row()
                 .key(format!("held-{}-{}", w.project_key, w.item_id))
-                .w_full()
                 .gap(space::S8)
                 .items_center()
                 .px(space::S8)
                 .py(space::S4)
-                .ml(-space::S8)
+                .mx(-space::S8)
                 .radius(radius::CONTROL)
                 .hover(agenthail_ui::theme::hover())
                 .on_press(move |s: &mut App| pick_work(s, &item))
@@ -137,19 +136,18 @@ fn changes(s: &App, x: &Session, k: &Kit) -> Option<El> {
             let name = f.path.rsplit('/').next().unwrap_or(&f.path).to_string();
             row()
                 .key(format!("file-{}", f.path))
-                .w_full()
                 .gap(space::S8)
                 .items_center()
                 .px(space::S8)
                 .py(space::S4)
-                .ml(-space::S8)
+                .mx(-space::S8)
                 .radius(radius::CONTROL)
                 .hover(agenthail_ui::theme::hover())
                 .on_press(show_changes)
                 .child(col().grow(1.0).min_w(0.0).child(text(name).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink()).truncate()).child(text(f.path.clone()).font(k.text(agenthail_ui::theme::CAPTION)).color(agenthail_ui::theme::ink3()).truncate()))
+                .children((f.edits > 1).then(|| text(format!("×{}", f.edits)).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink3())))
                 .child(count(format!("+{}", f.added)))
                 .child(count(format!("−{}", f.removed)))
-                .children((f.edits > 1).then(|| text(format!("×{}", f.edits)).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink3())))
         }))
         .children((files.len() > 8).then(|| text(format!("and {} more", files.len() - 8)).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink3()).pt(space::S4)));
     Some(rail_section("Changes", list, k))

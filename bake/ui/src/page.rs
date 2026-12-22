@@ -24,8 +24,8 @@ impl Page {
         self
     }
 
-    pub fn actions(mut self, actions: El) -> Page {
-        self.actions = Some(actions);
+    pub fn actions(mut self, actions: impl Into<Option<El>>) -> Page {
+        self.actions = actions.into();
         self
     }
 

@@ -572,6 +572,7 @@ fn toned(k: &mut Kit, p: &Paint, roles: Roles, drawn: bool) {
     (k.elevation.floating, k.elevation.overlay, k.elevation.md) = (float.clone(), float.clone(), float);
     (k.elevation.raised, k.elevation.button_neutral, k.elevation.button_contrast) = (Vec::new(), Vec::new(), Vec::new());
     k.metrics.popup_backdrop = (p.float.a < 1.0).then_some(rune_kit::PopupBackdrop { sigma: p.blur, fill_alpha: 1.0, fill: Some(p.float) });
+    k.metrics.popover = (p.float.a < 1.0).then(|| rune_kit::PopoverMetrics { border_color: Some(p.edge), ..rune_kit::PopoverMetrics::kit(k) });
     k.metrics.radio_look = Some(rune_kit::RadioLook { border_width: 1.0, unchecked_border: Some(p.ink3), ..rune_kit::RadioLook::kit(k) });
     k.roles = roles.kit();
     k.c.warning.fg = roles.needs_attention;

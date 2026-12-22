@@ -78,6 +78,10 @@ mod panel_decisions;
 mod panel_card;
 #[path = "glass_keys_tests.rs"]
 mod glass_keys;
+#[path = "small_screen_tests.rs"]
+mod small_screen;
+#[path = "polish_tests.rs"]
+mod polish;
 #[path = "steer_now_tests.rs"]
 mod steer_now;
 #[path = "session_rows_tests.rs"]
@@ -929,7 +933,7 @@ fn a_link_waiting_for_the_list_opens_when_a_snapshot_lists_its_session_and_revea
     rt.frame(DT);
     assert_eq!(rt.state.selected(), Some("target"));
     assert!(rt.state.selected().is_some());
-    assert_eq!(rt.state.revealed.as_deref(), Some("target"));
+    assert_eq!(rt.state.revealed.as_deref(), Some("s-target"));
 
     rt.settle_all();
     rt.frame(DT);
@@ -947,7 +951,7 @@ fn selecting_a_session_scrolls_the_sidebar_to_it() {
 
     rt.update(|s, _| {
         crate::over::nav::go(s, agenthail_ui::nav::Route::session("target"));
-        s.revealed = Some("target".into());
+        s.revealed = Some("s-target".into());
     });
     rt.settle_all();
     rt.frame(DT);
@@ -956,7 +960,7 @@ fn selecting_a_session_scrolls_the_sidebar_to_it() {
 
     rt.state.revealed = None;
     rt.frame(DT);
-    assert_eq!(rt.state.revealed.as_deref(), Some("target"));
+    assert_eq!(rt.state.revealed.as_deref(), Some("s-target"));
     rt.settle_all();
     rt.frame(DT);
     rt.frame(DT);

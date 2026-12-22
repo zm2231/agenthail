@@ -290,6 +290,7 @@ pub fn view(s: &App, layer: &mut Vec<El>, k: &Kit) {
         .radius(agenthail_ui::theme::radius::CARD)
         .backdrop_blur(agenthail_ui::theme::paint().blur)
         .fill(agenthail_ui::theme::paint().float)
+        .border(1.0, agenthail_ui::theme::glass_edge().unwrap_or(rune::Color::TRANSPARENT))
         .box_shadow(agenthail_ui::theme::float_shadow(agenthail_ui::theme::paint().dark))
         .child(title)
         .child(search)

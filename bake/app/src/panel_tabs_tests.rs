@@ -55,7 +55,7 @@ fn the_session_panel_is_tabs_and_changes_moved_into_it() {
     assert!(rt.find("rail").is_some(), "Overview shows the chat's sections");
     press(&mut rt, "panel-tab-changes");
     assert_eq!(rt.state.tab, crate::ui::panel::CHANGES);
-    assert!(says(&rt, "No file edits in this conversation yet"), "Changes shows in the panel");
+    assert!(says(&rt, "No file edits in this chat yet"), "Changes shows in the panel");
     assert!(rt.find("rail").is_none(), "Overview's sections leave with their tab");
     rt.update(|s, _| crate::show_changes(s));
     assert!(rt.state.ov.inspector.is_open() && rt.state.tab == crate::ui::panel::CHANGES, "Show changes opens the panel on Changes");

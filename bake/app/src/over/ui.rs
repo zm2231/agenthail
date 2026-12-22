@@ -280,9 +280,12 @@ pub fn session_notice(message: &str, session: String, k: &Kit) -> El {
     col().absolute(0.0, 0.0).w_full().h_full().items_end().justify_end().padding(24.0).child(toast)
 }
 
-pub fn needs_button(s: &App, k: &Kit) -> El {
-    let n = s.ov.needs_count();
-    needs_labelled(n.map_or_else(|| "Needs you".into(), |n| format!("{n} need you")), n.is_some(), k)
+pub fn needs_button(s: &App, k: &Kit) -> Option<El> {
+    match s.ov.needs_count() {
+        Some(0) => None,
+        Some(n) => Some(needs_labelled(format!("{n} need you"), true, k)),
+        None => Some(needs_labelled("Needs you".into(), false, k)),
+    }
 }
 
 fn needs_labelled(label: String, counted: bool, k: &Kit) -> El {
@@ -330,7 +333,7 @@ pub fn frame(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, main_ki
         .pane_motion(motion)
         .reduced_motion(cx.is_reduced_motion())
         .build(&k);
-    crate::shell::panes::window_measured(col().w_full().h_full().child(col().w_full().grow(1.0).min_h(0.0).child(split)).child(crate::shell::status::bar(s, &k, main_kit)), has_side, has_rail)
+    crate::shell::panes::window_measured(col().w_full().h_full().child(col().w_full().grow(1.0).min_h(0.0).child(split)).child(crate::shell::status::bar(s, &k, main_kit)), has_side, has_rail, (s.ov.sidebar.is_open(), s.ov.inspector.is_open()))
 }
 
 pub fn crumb(parts: &[(&str, bool)], k: &Kit) -> El {

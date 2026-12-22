@@ -717,7 +717,7 @@ pub fn hub(s: &App, cx: &mut Cx<App>, main_kit: &Kit) -> El {
     for catalog in shown {
         list = list.child(catalog_block(s, catalog, titled, &k));
     }
-    let main = col().key("extensions").w_full().h_full().items_center().fill(theme::pane()).scroll(ScrollSpec { stick_bottom: false }).child(list);
+    let main = col().key("extensions").w_full().h_full().items_center().scroll(ScrollSpec { stick_bottom: false }).child(list);
     let page = Page::new(main).title(crate::over::nav::title(s, &k, ui::crumb(&[("Apps", true)], &k))).actions(ui::needs_button(s, &k));
     ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, None, None, &k)), page, main_kit)
 }
@@ -842,7 +842,7 @@ pub fn page(s: &App, cx: &mut Cx<App>, id: &str, main_kit: &Kit) -> El {
     if entry.as_ref().is_some_and(|e| e.url.is_some()) {
         trailing = trailing.children(phase_note(&s.ov.ext.web, entry.as_ref().map_or("the computer", |e| e.host_name.as_str()), &k)).child(page_tools(s, id, &k));
     }
-    let page = Page::new(col().w_full().h_full().padding(6.0).fill(theme::pane()).child(main)).title(crate::over::nav::title(s, &k, crumb)).actions(trailing.child(ui::needs_button(s, &k)));
+    let page = Page::new(col().w_full().h_full().padding(6.0).child(main)).title(crate::over::nav::title(s, &k, crumb)).actions(trailing.children(ui::needs_button(s, &k)));
     ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, None, None, &k)), page, main_kit)
 }
 

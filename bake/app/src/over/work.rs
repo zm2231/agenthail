@@ -101,7 +101,7 @@ fn standing(s: &App, w: &crate::over::Work) -> (String, bool) {
 fn not_found(s: &App, cx: &mut Cx<App>, key: &WorkKey, main_kit: &Kit) -> El {
     let k = cx.kit();
     let note = col().key("work-note").w_full().padding(space::S24).children(crate::over::worksearch::note(s, key).map(|n| text(n).font(k.text(BODY)).color(weak(&k)).wrap()));
-    let page = Page { title: crate::over::nav::arrows(s, &k), actions: Some(ui::needs_button(s, &k)), body: note, detail: None };
+    let page = Page { title: crate::over::nav::arrows(s, &k), actions: ui::needs_button(s, &k), body: note, detail: None };
     ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, None, None, &k)), page, main_kit)
 }
 

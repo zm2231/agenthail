@@ -378,6 +378,7 @@ pub fn view(s: &App, layer: &mut Vec<El>, k: &Kit) {
         .radius(theme::radius::CARD)
         .backdrop_blur(theme::paint().blur)
         .fill(theme::paint().float)
+        .border(1.0, theme::glass_edge().unwrap_or(rune::Color::TRANSPARENT))
         .box_shadow(theme::float_shadow(theme::paint().dark))
         .child(search)
         .child(col().key("jump-list").w_full().max_h(520.0).scroll(ScrollSpec { stick_bottom: false }).child(list))

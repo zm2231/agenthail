@@ -151,7 +151,7 @@ fn new_session_body(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, layer: &mut Ve
 }
 
 fn session_page(s: &App, x: Option<&Session>, body: El, c: &Kit) -> Page {
-    let trailing = row().gap(6.0).items_center().child(crate::over::ui::needs_button(s, c));
+    let trailing = row().gap(6.0).items_center().children(crate::over::ui::needs_button(s, c));
     if let Some(strip) = tabs::strip(s, c) {
         return Page::new(body).title(crate::over::nav::lead_wide(s, c, strip)).actions(trailing);
     }

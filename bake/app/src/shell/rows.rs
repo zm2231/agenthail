@@ -50,7 +50,7 @@ pub struct Group {
 impl Group {
     pub fn id(&self) -> String {
         match &self.key {
-            Some(key) => format!("p-{key}"),
+            Some(key) => project_key(key),
             None => "p-other".into(),
         }
     }
@@ -64,6 +64,10 @@ pub struct Projects {
 
 pub fn chat_key(id: &str) -> String {
     format!("s-{id}")
+}
+
+pub fn project_key(key: &str) -> String {
+    format!("p-{key}")
 }
 
 pub fn holds_up(mark: Option<Mark>) -> bool {

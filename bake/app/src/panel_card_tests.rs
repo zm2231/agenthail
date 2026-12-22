@@ -26,7 +26,7 @@ fn pick(rt: &mut Runtime<App>, tab: &str) {
     settle(rt);
 }
 
-fn with_an_edit(rt: &mut Runtime<App>, id: &str) {
+pub(super) fn with_an_edit(rt: &mut Runtime<App>, id: &str) {
     let id = id.to_string();
     rt.update(move |s, _| {
         crate::load_pane(s, &id);

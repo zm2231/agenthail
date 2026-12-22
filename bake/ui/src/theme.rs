@@ -181,12 +181,13 @@ pub fn ground() -> Color {
     paint().ground
 }
 
-pub fn pane() -> Color {
-    paint().pane
-}
-
 pub fn glass() -> Color {
     paint().glass
+}
+
+pub fn glass_edge() -> Option<Color> {
+    let p = paint();
+    (p.glass.a < 1.0).then_some(p.edge)
 }
 
 pub fn raised() -> Color {

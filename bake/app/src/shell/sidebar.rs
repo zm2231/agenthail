@@ -301,9 +301,17 @@ pub fn sidebar_part<'a>(s: &'a App, current_project: Option<&str>, selected: Opt
         for h in heads {
             sb = sb.header(h.el());
         }
-        for b in body {
-            sb = sb.child(b.el());
-        }
-        sb.build(k)
+        let fade = k.text_size(rune_kit::shell::ROW_HEIGHT);
+        let list = col().key("sidebar-list").role("list").label("Navigation").focus_group().focus_follows().w_full().pb(space::S8).gap(space::S2).children(body.into_iter().map(|b| b.el()));
+        let scroll = col()
+            .key("sidebar-scroll")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(rune::ScrollSpec { stick_bottom: false })
+            .scroll_fade(rune::ScrollFade::strength(fade).below_sticky().with_end(rune::ScrollFade::strength(space::S16)))
+            .scroll_margin(fade)
+            .child(list);
+        sb.body(scroll).build(k)
     })
 }
