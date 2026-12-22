@@ -9,10 +9,11 @@ use feed::derive::overview::{changes_since, collapsed, digest_rows};
 use agenthail_ui::theme::{self, radius, space, BODY, BODY_STRONG, CAPTION, META};
 use super::parts;
 use crate::App;
-use crate::over::{Happened, Line, Project};
+use crate::over::{Happened, Line, Project, ui};
 
 const READ_LINES: usize = 10;
 const READ_CHARS: usize = 720;
+const SHORT_CAP: usize = 2;
 pub const DIGEST: &str = "overview-digest";
 
 pub enum Slot {
@@ -164,17 +165,22 @@ fn digest_row(s: &App, l: &Line, k: &Kit) -> El {
 fn digest(s: &App, p: &Project, lines: &[Line], since_written: bool, hours: f64, k: &Kit) -> El {
     let fold = format!("{}/digest-all", p.key);
     let open = s.ov.open_lanes.contains(&fold);
-    let rows = digest_rows(lines, open);
+    let mut rows = digest_rows(lines, open);
+    let short = agenthail_ui::form::short() && lines.len() > SHORT_CAP;
+    if short && !open {
+        rows.shown.truncate(1);
+    }
     let span = if hours >= 48.0 { format!("{}d", (hours / 24.0).round()) } else { format!("{}h", hours.max(1.0).round()) };
     let meta = format!("{span} · {} change{}", lines.len(), if lines.len() == 1 { "" } else { "s" });
     let title = if since_written { "Since it was written" } else { "Since you looked" };
-    let mut c = col().key(DIGEST).w_full().gap(space::S4).child(parts::heading(title, Some(meta), k).pb(space::S4));
-    c = c.children(rows.shown.iter().map(|l| digest_row(s, l, k)));
-    if rows.hidden > 0 || open && lines.len() > feed::derive::overview::DIGEST_CAP {
+    let more = (short || rows.hidden > 0 || open && lines.len() > feed::derive::overview::DIGEST_CAP).then(|| {
         let label = if open { "Show fewer".to_string() } else { format!("Show all {}", lines.len()) };
-        c = c.child(parts::text_button(&label, "digest-show-all".into(), k).ml(space::S4).on_press(move |s: &mut App| toggle(s, &fold)));
-    }
-    c
+        parts::text_button(&label, "digest-show-all".into(), k).on_press(move |s: &mut App| toggle(s, &fold))
+    });
+    let heading = parts::heading(title, Some(meta), k);
+    let (heading, below) = if short { (heading.child(ui::spacer()).children(more), None) } else { (heading.pb(space::S4), more) };
+    let rows = rows.shown.iter().map(|l| digest_row(s, l, k));
+    col().key(DIGEST).w_full().gap(space::S4).child(heading).children(rows).children(below.map(|b| b.ml(space::S4)))
 }
 
 fn quiet(s: &App, p: &Project, k: &Kit) -> El {
