@@ -453,12 +453,20 @@ fn return_in_jump_to_on_a_phone_opens_only_a_row_that_looks_chosen() {
     press_key(&mut rt, Key::Enter);
     assert!(rt.state.ov.jump.is_some() && rt.state.route() == Some(&Route::Home), "nothing is marked, so nothing opens");
     let count = crate::over::jump::hit_keys(&rt.state).len();
+    for key in [Key::Down, Key::Down, Key::Up] {
+        press_key(&mut rt, key);
+    }
+    assert_eq!(rt.state.ov.jump_ix.1, 0);
+    let first = crate::over::jump::hit_keys(&rt.state).remove(0);
+    assert!(crate::over::jump::marked(&rt.state).is_some_and(|p| crate::over::jump::hit_key(&p) == first), "the first row stays marked after coming back to it");
     for _ in 1..count {
         press_key(&mut rt, Key::Down);
     }
     let last = crate::over::jump::hit_keys(&rt.state).pop().unwrap();
     let [_, y, _, h] = rect(&rt, &last);
     assert!(y + h <= PHONE.1, "the marked row is scrolled into view");
+    press_key(&mut rt, Key::Enter);
+    assert!(rt.state.ov.jump.is_none() || rt.state.route() != Some(&Route::Home), "Return opens the marked row");
 }
 
 #[test]

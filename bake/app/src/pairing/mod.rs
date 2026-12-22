@@ -291,13 +291,16 @@ pub fn focused(s: &mut App) {
 }
 
 pub fn tick(s: &mut App) {
-    if s.pair.checking || unpaired() || !on() {
+    if unpaired() || !on() {
+        return;
+    }
+    if s.pair.sheet && s.pair.poked.is_none_or(|at| wake::due_after(at, AGAIN)) {
+        poke(s);
+    }
+    if s.pair.checking {
         return;
     }
     let Some(since) = s.pair.down_since else {
-        if s.pair.sheet && s.pair.poked.is_none_or(|at| wake::due_after(at, AGAIN)) {
-            poke(s);
-        }
         let wait = if s.pair.sheet { AGAIN } else { ASLEEP };
         let silent = s.pair.standing.values().any(|standing| *standing == Standing::Silent);
         if silent && s.pair.checked.is_none_or(|at| wake::due_after(at, wait)) {

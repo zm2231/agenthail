@@ -174,7 +174,7 @@ fn highlighted(s: &App) -> usize {
 }
 
 fn chosen(s: &App) -> bool {
-    !form::touch() || !query(s).trim().is_empty() || highlighted(s) > 0
+    !form::touch() || !query(s).trim().is_empty() || s.ov.jump_moved
 }
 
 fn same(a: &Pick, b: &Pick) -> bool {
@@ -195,8 +195,12 @@ pub fn highlighted_pick(s: &App) -> Option<Pick> {
     picks.into_iter().nth(ix)
 }
 
+pub fn marked(s: &App) -> Option<Pick> {
+    highlighted_pick(s).filter(|_| chosen(s))
+}
+
 pub fn keep_highlight(s: &mut App, change: impl FnOnce(&mut App)) {
-    let before = highlighted_pick(s);
+    let before = marked(s);
     change(s);
     if let Some(p) = before
         && let Some(ix) = entries(s).into_iter().filter_map(|e| e.pick).position(|q| same(&p, &q))
@@ -206,6 +210,7 @@ pub fn keep_highlight(s: &mut App, change: impl FnOnce(&mut App)) {
 }
 
 fn highlight(s: &mut App, ix: usize, tx: &mut Tx) {
+    s.ov.jump_moved = true;
     s.ov.jump_ix = (query(s).to_string(), ix);
     if let Some(pick) = entries(s).into_iter().filter_map(|e| e.pick).nth(ix) {
         tx.scroll_into_view_in(if form::touch() { "jump-body" } else { "jump-list" }, hit_key(&pick));
@@ -254,7 +259,7 @@ pub fn key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             true
         }
         Key::Down => {
-            let ix = (highlighted(s) + 1).min(picks(s).saturating_sub(1));
+            let ix = if chosen(s) { highlighted(s) + 1 } else { 0 }.min(picks(s).saturating_sub(1));
             highlight(s, ix, tx);
             true
         }
@@ -290,6 +295,7 @@ pub fn view(s: &App, layer: &mut Vec<El>, k: &Kit) {
         .on_edit(|s: &mut App| {
             if s.ov.jump_ix.0 != query(s) {
                 s.ov.jump_ix = (query(s).to_string(), 0);
+                s.ov.jump_moved = false;
             }
             s.ov.jump.as_mut().expect("jump open")
         })
@@ -373,7 +379,7 @@ pub fn view(s: &App, layer: &mut Vec<El>, k: &Kit) {
                 .child(mark(&h.look))
                 .child(body)
                 .child(text(crate::over::preview(&h.badge)).font(k.text(CAPTION)).color(theme::ink3()));
-            if active { r.fill(theme::selected()).child(icon(&icons::ENTER, k.text_size(12.0)).color(theme::ink3())) } else { r.hover(theme::hover()) }
+            if active { r.fill(theme::selected()).children((!form::touch()).then(|| icon(&icons::ENTER, k.text_size(12.0)).color(theme::ink3()))) } else { r.hover(theme::hover()) }
         }));
     }
     if form::touch() {

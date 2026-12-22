@@ -684,7 +684,10 @@ fn reload_button(s: &App, k: &Kit) -> Option<El> {
 pub fn hub(s: &App, cx: &mut Cx<App>, main_kit: &Kit) -> El {
     let k = cx.kit();
     let mut list = col().w_full().max_w(880.0).gap(theme::space::S24).px(form::gutter(theme::space::S32)).pt(theme::space::S24).pb(theme::space::S32);
-    list = list.child(row().w_full().items_center().child(text("Apps".to_string()).font(k.text(ui::PAGE)).color(theme::ink())).child(ui::spacer()).children(reload_button(s, &k)));
+    let (name, reload) = ((!form::one_page()).then(|| text("Apps".to_string()).font(k.text(ui::PAGE)).color(theme::ink())), reload_button(s, &k));
+    if name.is_some() || reload.is_some() {
+        list = list.child(row().w_full().items_center().children(name).child(ui::spacer()).children(reload));
+    }
     if s.hosts.client().is_none() {
         list = list.child(text("Fixture mode: no daemon to list apps from.".to_string()).font(k.text(BODY)).color(theme::ink2()));
     }

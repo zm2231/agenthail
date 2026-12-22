@@ -60,6 +60,7 @@ pub struct Over {
     pub chosen: crate::shell::panes::Chosen,
     pub jump: Option<TextEdit>,
     pub jump_ix: (String, usize),
+    pub jump_moved: bool,
     pub need_ix: usize,
     pub open_lanes: HashSet<String>,
     pub widths: HashMap<String, f32>,
@@ -105,6 +106,7 @@ impl Over {
             chosen: Default::default(),
             jump: None,
             jump_ix: (String::new(), 0),
+            jump_moved: false,
             need_ix: 0,
             open_lanes: HashSet::new(),
             widths: HashMap::new(),
@@ -405,6 +407,7 @@ pub fn open_jump(s: &mut App, tx: &mut Tx) {
     edit.focused = true;
     s.ov.jump = Some(edit);
     s.ov.jump_ix = (String::new(), 0);
+    s.ov.jump_moved = false;
     search::forget_codex(s);
     worksearch::forget(s);
     crate::ui::window::give(s, crate::ui::window::Kind::Jump, crate::ui::window::MAIN);

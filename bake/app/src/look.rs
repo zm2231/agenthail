@@ -543,7 +543,7 @@ fn main_kit(env: &KitEnv, paint: &Paint, roles: Roles, drawn: bool, behinds: Bac
         agenthail_ui::cream::kit(&mut k);
     }
     toned(&mut k, paint, roles, drawn);
-    hold_kit(k, env.increased_contrast, behinds).with_text_scale(scale)
+    finger_sized(hold_kit(k, env.increased_contrast, behinds).with_text_scale(scale))
 }
 
 fn chrome_kit(env: &KitEnv, paint: &Paint, roles: Roles, drawn: bool, behinds: Backdrops, scale: f32) -> Kit {
@@ -553,7 +553,7 @@ fn chrome_kit(env: &KitEnv, paint: &Paint, roles: Roles, drawn: bool, behinds: B
         agenthail_ui::cream::kit(&mut k);
     }
     toned(&mut k, paint, roles, drawn);
-    hold_kit(k, env.increased_contrast, behinds).with_text_scale(scale)
+    finger_sized(hold_kit(k, env.increased_contrast, behinds).with_text_scale(scale))
 }
 
 fn toned(k: &mut Kit, p: &Paint, roles: Roles, drawn: bool) {
@@ -584,14 +584,14 @@ fn toned(k: &mut Kit, p: &Paint, roles: Roles, drawn: bool) {
     k.roles = roles.kit();
     k.c.warning.fg = roles.needs_attention;
     k.metrics.switch_look = Some(rune_kit::SwitchLook::flat(k));
-    if agenthail_ui::form::touch() {
-        finger_sized(k);
-    }
 }
 
-fn finger_sized(k: &mut Kit) {
-    let target = agenthail_ui::form::TARGET / k.text_size(1.0);
-    let (mut push, mut square) = (rune_kit::ButtonMetrics::kit(k), rune_kit::IconButtonMetrics::kit(k));
+fn finger_sized(mut k: Kit) -> Kit {
+    if !agenthail_ui::form::touch() {
+        return k;
+    }
+    let target = agenthail_ui::form::TARGET;
+    let (mut push, mut square) = (rune_kit::ButtonMetrics::kit(&k), rune_kit::IconButtonMetrics::kit(&k));
     for b in [&mut push.mini, &mut push.small, &mut push.regular, &mut push.large, &mut push.extra_large] {
         b.height = b.height.max(target);
     }
@@ -599,7 +599,8 @@ fn finger_sized(k: &mut Kit) {
         b.size = b.size.max(target);
     }
     (k.metrics.button, k.metrics.icon_button) = (Some(push), Some(square));
-    k.metrics.segmented = Some(rune_kit::SegmentedMetrics { height: target, ..rune_kit::SegmentedMetrics::kit(k) });
+    k.metrics.segmented = Some(rune_kit::SegmentedMetrics { height: target, ..rune_kit::SegmentedMetrics::kit(&k) });
+    k
 }
 
 fn kit_key(paint: &Paint, roles: &Roles, drawn: bool, behinds: Backdrops, scale: f32) -> String {
