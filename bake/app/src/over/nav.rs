@@ -145,6 +145,7 @@ fn run(s: &mut App, fx: Effect) {
 fn left_overlays(s: &mut App) {
     super::close_palette(s);
     s.ov.inbox.menu = None;
+    crate::ui::session_menu::close(s);
     if s.windows.current() == window::MAIN {
         s.ov.notice = None;
     }

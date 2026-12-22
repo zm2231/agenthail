@@ -80,6 +80,8 @@ mod panel_card;
 mod glass_keys;
 #[path = "project_page_tests.rs"]
 mod project_page;
+#[path = "chat_target_tests.rs"]
+mod chat_target;
 #[path = "small_screen_tests.rs"]
 mod small_screen;
 #[path = "polish_tests.rs"]

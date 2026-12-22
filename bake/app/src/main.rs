@@ -1486,6 +1486,7 @@ fn follow_rekeys(s: &mut App, learned: impl IntoIterator<Item = (String, String)
         }
         ui::attach::rekey(s, &old, &new);
         ui::complete::rekey(s, &old, &new);
+        ui::session_menu::rekey(s, &old, &new);
         ui::window::rekeyed(s, &old, &new);
         move_key(&mut s.status_line, &old, &new);
         move_key(&mut s.status_until, &old, &new);
