@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -17,6 +17,7 @@ static RING: OnceLock<fn()> = OnceLock::new();
 struct Names {
     asked: HashMap<String, Option<Instant>>,
     fresh: Vec<String>,
+    outdated: HashSet<String>,
 }
 
 #[derive(Clone, Default)]
@@ -49,7 +50,12 @@ impl Wanted {
             Answer::Found(_) | Answer::Gone => now + KNOWN_AGAIN,
             Answer::Failed => now + RETRY,
         };
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).asked.insert(id.to_string(), Some(again));
+        let mut names = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if names.outdated.remove(id) {
+            names.asked.remove(id);
+        } else {
+            names.asked.insert(id.to_string(), Some(again));
+        }
     }
 
     pub fn take(&self) -> Vec<String> {
@@ -62,7 +68,12 @@ impl Wanted {
     }
 
     pub fn renamed(&self, id: &str) {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).asked.remove(id);
+        let mut names = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if names.asked.get(id) == Some(&None) {
+            names.outdated.insert(id.to_string());
+        } else {
+            names.asked.remove(id);
+        }
     }
 
     pub(crate) fn forget(&self) {
@@ -138,6 +149,11 @@ mod tests {
         wanted.answered("found", &Answer::Found(Actor::default()), done);
         wanted.renamed("found");
         assert_eq!(show(done), ["found"], "a chat renamed here is asked for at once");
+        wanted.renamed("found");
+        wanted.answered("found", &Answer::Found(Actor::default()), done);
+        assert_eq!(show(done), ["found"], "an answer on its way when the chat was renamed may hold the old name");
+        wanted.answered("found", &Answer::Found(Actor::default()), done);
+        assert!(show(done).is_empty(), "the answer after it settles the name");
         wanted.forget();
         assert_eq!(show(done).len(), 3, "after a reset, whatever is drawn is asked for again");
     }
