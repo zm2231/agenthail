@@ -207,11 +207,16 @@ fn each_window_drives_the_extension_tab_its_own_panel_shows() {
 }
 
 fn apps_daemon() -> feed::catalog::Client {
+    serving(json!([{"id": "notes", "label": "Notes", "state": "loaded", "page": {"port": 1, "entry": "/"}}]), json!({"hosts": []}))
+}
+
+fn serving(apps: serde_json::Value, hosts: serde_json::Value) -> feed::catalog::Client {
     use std::io::{BufRead, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
+            let (apps, hosts) = (apps.clone(), hosts.clone());
             std::thread::spawn(move || {
                 let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
                 let mut first = String::new();
@@ -222,10 +227,10 @@ fn apps_daemon() -> feed::catalog::Client {
                         break;
                     }
                 }
-                let reply = if first.starts_with("GET /api/v1/extensions ") {
-                    json!({"host": "running", "extensions": [{"id": "notes", "label": "Notes", "state": "loaded", "page": {"port": 1, "entry": "/"}}]})
+                let reply = if first.starts_with("GET /api/v1/extensions") {
+                    json!({"host": "running", "extensions": apps})
                 } else if first.starts_with("GET /api/v1/hosts") {
-                    json!({"hosts": []})
+                    hosts
                 } else {
                     json!({"items": []})
                 }
@@ -285,6 +290,36 @@ fn the_add_menu_offers_apps_with_a_page_and_closed_views() {
 
     press(&mut rt, "panel-add-trigger");
     assert!(!offered(&rt, "Sales by week"), "an open view isn't listed as closed");
+}
+
+#[test]
+fn two_apps_with_one_name_say_which_computer_each_is_on() {
+    if !isolated("panel_tabs::two_apps_with_one_name_say_which_computer_each_is_on") {
+        return;
+    }
+    let dir = Dir::new("panel-add-twins");
+    let mut rt = with_views(&dir);
+    let disk = json!([{"id": "disk", "label": "Disk", "state": "loaded", "page": {"port": 1, "entry": "/"}}]);
+    let hosts = json!({"host": {"id": "h1", "name": "forge-agents"}, "hosts": [{"id": "h2", "name": "zains-mac-mini", "state": "connected"}]});
+    rt.update(|s, _| s.hosts.connected(serving(disk, hosts)));
+    press(&mut rt, "panel-add-trigger");
+    pick(&mut rt, "Disk · zains-mac-mini");
+    assert!(offered_after_reopen(&mut rt, "Disk · forge-agents"), "the other Disk is named by its computer too");
+    let tab = format!("panel-tab-{}", rt.state.tab);
+    let label = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(tab.as_str())).and_then(|e| e.label);
+    assert_eq!(label.as_deref(), Some("Disk · zains-mac-mini"), "and the tab says which one it is");
+}
+
+fn offered_after_reopen(rt: &mut Runtime<App>, words: &str) -> bool {
+    press(rt, "panel-add-trigger");
+    let started = std::time::Instant::now();
+    while !offered(rt, words) && started.elapsed() < WAIT {
+        rt.frame(DT);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let shown = offered(rt, words);
+    press(rt, "panel-add-trigger");
+    shown
 }
 
 #[test]

@@ -170,6 +170,17 @@ pub struct Entry {
     pub approval_session: Option<String>,
 }
 
+pub fn names<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> std::collections::HashMap<String, String> {
+    let all: Vec<&Entry> = entries.into_iter().collect();
+    all.iter()
+        .map(|e| {
+            let shared = all.iter().any(|o| o.id() != e.id() && o.label == e.label);
+            let name = if shared && !e.host_name.is_empty() { format!("{} · {}", e.label, e.host_name) } else { e.label.clone() };
+            (e.id(), name)
+        })
+        .collect()
+}
+
 impl Entry {
     pub fn id(&self) -> String {
         entry_id(&self.host_id, &self.extension_id, &self.kind)

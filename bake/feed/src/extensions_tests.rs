@@ -284,3 +284,19 @@ fn an_extension_without_a_label_is_named_in_words() {
     ext.label = "Forge".into();
     assert_eq!(ext.name(), "Forge");
 }
+
+fn page_on(host_id: &str, host_name: &str, id: &str, label: &str) -> Entry {
+    Entry { host_id: host_id.into(), host_name: host_name.into(), extension_id: id.into(), extension_label: label.into(), kind: Kind::Page, label: label.into(), detail: None, icon: String::new(), order: 0, offered: false, badge: None, url: None, unavailable: None, awaits_approval: false, approval_session: None }
+}
+
+#[test]
+fn apps_that_share_a_name_say_which_computer_they_are_on() {
+    let here = page_on("h1", "forge-agents", "disk", "Disk");
+    let there = page_on("h2", "zains-mac-mini", "disk", "Disk");
+    let board = page_on("h1", "forge-agents", "board", "Board");
+    let shown = names([&here, &there, &board]);
+    assert_eq!(shown[&here.id()], "Disk · forge-agents");
+    assert_eq!(shown[&there.id()], "Disk · zains-mac-mini");
+    assert_eq!(shown[&board.id()], "Board", "a name no other app shares stays as it is");
+    assert_eq!(names([&here, &board])[&here.id()], "Disk", "one Disk needs no computer");
+}

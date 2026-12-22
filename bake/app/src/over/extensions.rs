@@ -127,7 +127,7 @@ pub fn listing(s: &App) -> bool {
 }
 
 pub fn label(s: &App, id: &str) -> String {
-    find(s, id).map(|e| e.label).unwrap_or_else(|| "App".into())
+    feed::extensions::names(&pages(s)).remove(id).or_else(|| find(s, id).map(|e| e.label)).unwrap_or_else(|| "App".into())
 }
 
 pub fn relist(s: &mut App, host: &Host) {
