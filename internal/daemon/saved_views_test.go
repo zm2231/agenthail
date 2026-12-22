@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -168,8 +170,13 @@ func TestTheSavedViewFormatFollowsEveryFieldTheAppsRead(t *testing.T) {
 	type untyped struct {
 		Value any `json:"value"`
 	}
-	if err := (&viewShape{seen: map[reflect.Type]bool{}}).add(reflect.TypeFor[untyped](), "untyped"); err == nil {
-		t.Fatal("a field that can hold any value was given a shape")
+	type encoded struct {
+		Level slog.Level `json:"level"`
+	}
+	for _, opaque := range []reflect.Type{reflect.TypeFor[untyped](), reflect.TypeFor[encoded]()} {
+		if err := (&viewShape{seen: map[reflect.Type]bool{}}).add(opaque, opaque.Name()); err == nil {
+			t.Fatalf("%s, whose JSON its type does not say, was given a shape", opaque)
+		}
 	}
 }
 
@@ -197,6 +204,7 @@ func TestSavedViewsThatDoNotFitThisDaemonAreIgnored(t *testing.T) {
 			page.(map[string]any)["snapshot"].(map[string]any)["hostEpoch"] = "another-catalog"
 		}
 	}
+	logs := map[string]string{"another view format": "another view format", "another host": "another host", "another catalog": "another catalog"}
 	for name, spoil := range map[string]func(t *testing.T){
 		"unreadable": func(t *testing.T) {
 			if err := os.WriteFile(savedViewsPath(), []byte("{not json"), 0o600); err != nil {
@@ -218,7 +226,11 @@ func TestSavedViewsThatDoNotFitThisDaemonAreIgnored(t *testing.T) {
 			}
 			d.saveViews(before)
 			spoil(t)
+			logged := captureLog(d)
 			restarted := d.dashboardHandler(restart(d))
+			if !strings.Contains(logged.String(), logs[name]) {
+				t.Fatalf("the log does not say why: %s", logged)
+			}
 			for read, path := range firstReads {
 				if readSavedViews(t, getSnapshot(t, restarted, path, "")).stale() {
 					t.Fatalf("the %s came from saved views that do not fit this daemon; want it built", read)

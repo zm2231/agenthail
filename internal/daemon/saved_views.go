@@ -103,6 +103,13 @@ func (d *Daemon) restoreViews(dashboard *dashboardServer) {
 		d.log.Printf("saved views: %s; the first views wait for their builds", refused)
 		return
 	}
+	otherCatalog := saved.Overview != nil && saved.Overview.HostEpoch != epoch
+	for _, page := range saved.Pages {
+		otherCatalog = otherCatalog || page.Snapshot.HostEpoch != epoch
+	}
+	if otherCatalog {
+		d.log.Printf("saved views: some were written from another catalog; those wait for their builds")
+	}
 	if saved.Overview != nil && saved.Overview.HostEpoch == epoch {
 		state := *saved.Overview
 		state.Daemon = cloneDashboardDaemon(state.Daemon)

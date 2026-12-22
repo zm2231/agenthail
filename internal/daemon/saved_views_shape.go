@@ -2,13 +2,17 @@ package daemon
 
 import (
 	"crypto/sha256"
+	"encoding"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/zm2231/agenthail/internal/browserhost"
+	"github.com/zm2231/agenthail/internal/surface"
 )
 
 // savedViewsEdition is raised when a saved value changes its meaning and keeps
@@ -20,10 +24,14 @@ var savedUntyped = map[string][]reflect.Type{
 	"dashboardState.Daemon": {reflect.TypeFor[dashboardHost](), reflect.TypeFor[[]dashboardHostHealth](), reflect.TypeFor[browserhost.Status]()},
 }
 
-// savedEncoders are types whose JSON is not their fields, with the type they
-// write instead.
-var savedEncoders = map[reflect.Type]reflect.Type{
-	reflect.TypeFor[SessionViewSnapshot](): reflect.TypeFor[sessionViewRow](),
+// savedEncoders names what the saved types with their own JSON encoding write:
+// a type whose fields it takes, or text. A json.RawMessage holds a value the
+// registry stores, which every build passes on as it is.
+var savedEncoders = map[reflect.Type]any{
+	reflect.TypeFor[SessionViewSnapshot]():   reflect.TypeFor[sessionViewRow](),
+	reflect.TypeFor[time.Time]():             "RFC 3339 time",
+	reflect.TypeFor[json.RawMessage]():       "stored JSON",
+	reflect.TypeFor[surface.PersonMessage](): "turn or note",
 }
 
 // savedViewsFormat identifies the JSON this build saves and serves its views
@@ -45,6 +53,19 @@ type viewShape struct {
 
 func (s *viewShape) add(t reflect.Type, at string) error {
 	fmt.Fprintf(&s.text, "%s ", t.Kind())
+	if encodesItself(t) {
+		written, known := savedEncoders[t]
+		if !known {
+			return fmt.Errorf("%s writes its own JSON at %s: say what in savedEncoders", t, at)
+		}
+		if text, ok := written.(string); ok {
+			s.text.WriteString(text + " ")
+			return nil
+		}
+		if err := s.add(written.(reflect.Type), at); err != nil {
+			return err
+		}
+	}
 	switch t.Kind() {
 	case reflect.Interface:
 		values, known := savedUntyped[at]
@@ -86,8 +107,13 @@ func (s *viewShape) addStruct(t reflect.Type) error {
 		}
 		s.text.WriteString("} ")
 	}
-	if written, ok := savedEncoders[t]; ok {
-		return s.add(written, t.Name())
-	}
 	return nil
+}
+
+func encodesItself(t reflect.Type) bool {
+	if t.Kind() == reflect.Pointer || t.Kind() == reflect.Interface {
+		return false
+	}
+	pointer := reflect.PointerTo(t)
+	return pointer.Implements(reflect.TypeFor[json.Marshaler]()) || pointer.Implements(reflect.TypeFor[encoding.TextMarshaler]())
 }
