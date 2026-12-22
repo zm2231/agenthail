@@ -165,7 +165,20 @@ impl ProxyAccount {
 
 impl ProxyGroup {
     pub fn told(&self) -> Option<Told> {
-        (!self.problem.is_empty()).then(|| Told::or(&self.problem, || format!("Can't read the {} proxy's accounts right now.", self.proxy.name)))
+        if self.problem.is_empty() {
+            return None;
+        }
+        if self.proxy.id.is_empty() {
+            return Some(Told::or(&self.problem, || format!("The proxy settings on {} aren't valid.", self.host)));
+        }
+        let plain = || format!("Can't read the {} proxy's accounts right now.", self.proxy.name);
+        let told = Told::or(&self.problem.replace(&self.proxy.name, "proxy"), plain);
+        Some(Told { line: if told.detail.is_some() { told.line } else { self.problem.clone() }, detail: told.detail.map(|_| self.problem.clone()) })
+    }
+
+    pub fn heading(&self) -> String {
+        let name = if self.proxy.id.is_empty() { "Proxies".to_string() } else { format!("{} proxy", self.proxy.name) };
+        if self.local { name } else { format!("{name} · read from {}", self.host) }
     }
 
     pub fn has_peers(&self, account: &ProxyAccount) -> bool {
@@ -175,11 +188,11 @@ impl ProxyGroup {
 
 pub fn proxies(sets: &[Set]) -> Vec<ProxyGroup> {
     let mut out: Vec<ProxyGroup> = Vec::new();
-    let mut ordered: Vec<&Set> = sets.iter().filter(|s| s.provider == "proxy" && s.proxy.as_ref().is_some_and(|p| !p.id.is_empty())).collect();
+    let mut ordered: Vec<&Set> = sets.iter().filter(|s| s.provider == "proxy" && (!s.problem.is_empty() || s.proxy.as_ref().is_some_and(|p| !p.id.is_empty()))).collect();
     ordered.sort_by_key(|s| !s.local);
     for set in ordered {
         let proxy = set.proxy.clone().unwrap_or_default();
-        if out.iter().any(|g| g.proxy.id == proxy.id) {
+        if !proxy.id.is_empty() && out.iter().any(|g| g.proxy.id == proxy.id) {
             continue;
         }
         let problem = if set.problem.is_empty() { set.proxy_problem.clone() } else { set.problem.clone() };
@@ -410,7 +423,7 @@ mod tests {
         assert_eq!(set("claude", "").told(), None);
         assert_eq!(set("claude", "Not signed in; no usage reported.").told().unwrap().detail, None);
         assert_eq!(set("claude", "Get https://api.example.com/usage: EOF").told().unwrap().line, "Can't read usage for sam@example.com right now.");
-        let group = |problem: &str| ProxyGroup { proxy: Proxy { name: "shared".into(), ..Default::default() }, host: "studio".into(), local: false, accounts: Vec::new(), problem: problem.into(), reading: false };
+        let group = |problem: &str| ProxyGroup { proxy: Proxy { id: "x".into(), name: "shared".into(), ..Default::default() }, host: "studio".into(), local: false, accounts: Vec::new(), problem: problem.into(), reading: false };
         let raw = "shared proxy unreachable at http://10.0.0.4:8317: connection refused";
         assert_eq!(group(raw).told(), Some(Told { line: "Can't read the shared proxy's accounts right now.".into(), detail: Some(raw.into()) }));
         assert_eq!(group("Every shared Claude account is over its ceiling.").told().unwrap().detail, None);
@@ -418,6 +431,14 @@ mod tests {
         for raw in ["proxy shared: url \"100.99.0.2\" must be an http or https URL", "proxy shared: url \"studio\" must be an http or https URL", "dial 100.99.0.2: refused", "lookup studio.example.net: no such host", "dial fd7a:115c::1: refused"] {
             assert_eq!(group(raw).told().unwrap().line, "Can't read the shared proxy's accounts right now.", "{raw}");
         }
+        let mut dotted = group("Accounts not readable from any host: no host has a management key for the team.work.proxy proxy.");
+        dotted.proxy = Proxy { id: "x".into(), name: "team.work.proxy".into(), ..Default::default() };
+        assert_eq!(dotted.told(), Some(Told { line: dotted.problem.clone(), detail: None }));
+        let invalid = "proxy shared: url \"100.99.0.2\" must be an http or https URL";
+        let sets: Vec<Set> = ["studio", "laptop"].iter().map(|h| Set { host: h.to_string(), local: *h == "studio", provider: "proxy".into(), problem: invalid.into(), ..Default::default() }).collect();
+        let shown: Vec<(String, Option<Told>)> = proxies(&sets).iter().map(|g| (g.heading(), g.told())).collect();
+        let told = |host: &str| Some(Told { line: format!("The proxy settings on {host} aren't valid."), detail: Some(invalid.into()) });
+        assert_eq!(shown, [("Proxies".to_string(), told("studio")), ("Proxies · read from laptop".to_string(), told("laptop"))]);
         for plain in ["could not read settings.json", "needs Agenthail v0.2.266 or later.", "sam.lee@mail.example.com is signed out", "proxy \"shared\" is listed twice"] {
             assert!(!names_an_address(plain), "{plain}");
         }

@@ -509,11 +509,10 @@ pub fn page<S: Reads>(s: &S, k: &Kit) -> El {
                 body = body.child(text("Accounts").font(k.text(BODY_STRONG)).color(theme::ink())).children(plain.into_iter().map(|set| account_card(s, set, k)));
             }
             for group in prefer::proxies(sets) {
-                let heading = if group.local { format!("{} proxy", group.proxy.name) } else { format!("{} proxy · read from {}", group.proxy.name, group.host) };
-                body = body.child(text(heading).font(k.text(BODY_STRONG)).color(theme::ink()).pt(4.0));
+                body = body.child(text(group.heading()).font(k.text(BODY_STRONG)).color(theme::ink()).pt(4.0));
                 body = body.children(group.accounts.iter().map(|a| proxy_account(s, &group, a, k)));
                 if let Some(told) = group.told() {
-                    body = body.child(problem(s, format!("proxy:{}", group.proxy.id), told, you(), k));
+                    body = body.child(problem(s, format!("proxy:{}", if group.proxy.id.is_empty() { &group.host } else { &group.proxy.id }), told, you(), k));
                 }
             }
             if let Some(holder) = &s.accounts().pool {

@@ -55,6 +55,7 @@ fn reply(path: &str) -> serde_json::Value {
             {"host": "studio", "hostId": "h1", "local": true, "provider": "claude", "name": "default", "account": "sam.with.a.long.address@example.com", "root": "/roots/default", "meters": [meter]},
             {"host": "studio", "hostId": "h1", "local": true, "provider": "claude", "name": "shared", "root": "/roots/work", "proxy": {"id": "x", "name": "shared"}},
             {"host": "studio", "hostId": "h1", "local": true, "provider": "proxy", "proxy": {"id": "x", "name": "shared"}, "accounts": [account("one"), account("two")]},
+            {"host": "laptop", "hostId": "h2", "provider": "proxy", "problem": "proxy shared: url \"100.99.0.2\" must be an http or https URL"},
             {"host": "laptop", "hostId": "h2", "problem": "laptop: laptop.example.net:7412 answered HTTP 502, but no Agenthail daemon answered behind it"},
         ]}),
         "/api/v1/pairings" => json!({"id": "code1", "expiresAt": "2099-01-02T03:04:05Z", "pairingURL": "agenthail://pair?sample"}),
@@ -601,6 +602,9 @@ fn a_computer_that_cannot_give_its_usage_keeps_its_address_behind_details() {
     assert!(address(&rt));
     press(&mut rt, "usage-details-h2::");
     assert!(says(&rt, "Can't reach laptop right now.") && !address(&rt));
+    assert!(says(&rt, "The proxy settings on laptop aren't valid.") && !says(&rt, "100.99.0.2"));
+    press(&mut rt, "usage-details-proxy:laptop");
+    assert!(says(&rt, "100.99.0.2"));
 }
 
 #[test]
@@ -634,6 +638,7 @@ fn a_mac_keeps_a_computers_address_behind_details_too() {
     assert!(says_it(&mac, "Can't reach laptop right now.") && !says_it(&mac, "laptop.example.net"));
     press_on(&mut mac, "usage-details-h2::");
     assert!(says_it(&mac, "laptop.example.net"));
+    assert!(says_it(&mac, "The proxy settings on laptop aren't valid.") && !says_it(&mac, "100.99.0.2"));
 
     sample_computer();
     let mut rt = opened((SIZE.0, 4000.0));
