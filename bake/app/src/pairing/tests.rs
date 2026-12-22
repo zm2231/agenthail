@@ -142,6 +142,10 @@ impl Fake {
                 Some(f) => (200, json!({"pairingUrl": f.link()})),
                 None => (503, json!({"error": {"code": "host_unreachable", "message": "asleep"}})),
             },
+            "/api/v1/hosts" => (200, json!({"hosts": others.iter().map(|f| json!({"id": f.id, "name": f.id, "state": "connected"})).collect::<Vec<_>>()})),
+            "/api/v1/extensions" if path.contains("host=") => (502, json!({"error": {"code": "not_relayed", "message": "pages aren't passed on"}})),
+            "/api/v1/extensions" => (200, json!({"host": "running", "extensions": [{"id": format!("notes-{}", self.id), "label": format!("Notes on {}", self.id), "state": "loaded", "page": {"port": 4400, "entry": "/", "published": true}}]})),
+            "/api/v1/web-session" => (200, json!({"name": "s", "value": self.id, "expiresAt": "2099-01-01T00:00:00Z"})),
             _ => (200, json!({})),
         }
     }
@@ -324,4 +328,26 @@ fn a_message_caught_by_a_lost_computer_is_never_sent_again_by_itself() {
     let held = rt.state.unsent.latest("h-a::s1").expect("the message is kept with its chat");
     assert!(held.outcome_unknown && held.text == "ship it" && rt.state.unsent.latest("s1").is_none());
     assert!(shown(&rt).to_lowercase().contains("not confirmed"), "{}", shown(&rt));
+}
+
+#[test]
+fn apps_come_from_every_computer_and_open_with_that_computers_own_key() {
+    if !isolated("apps_come_from_every_computer_and_open_with_that_computers_own_key") {
+        return;
+    }
+    let (a, b) = (Fake::start("h-a"), Fake::start("h-b"));
+    *a.others.lock().unwrap() = vec![b.clone()];
+    let mut rt = phone(&Arc::default());
+    rt.update(|s, _| super::offered(s, &a.link()));
+    until(&mut rt, "the question", |rt| shown(rt).contains("Add h-a?"));
+    press(&mut rt, "pairing-accept");
+    until(&mut rt, "both", |rt| live(rt, "h-a") && computers::with(|k| k.get("h-b").is_some()) == Some(true));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::Apps));
+    until(&mut rt, "both apps", |rt| shown(rt).contains("Notes on h-a") && shown(rt).contains("Notes on h-b"));
+    let page = crate::over::extensions::pages(&rt.state).into_iter().find(|e| e.host_id == "h-b").unwrap();
+    assert!(page.url.is_some(), "{page:?}");
+    let asked = |fake: &Fake| fake.heard.lock().unwrap().iter().filter(|(path, _)| path == "/api/v1/web-session").count();
+    rt.update(|s, _| crate::over::extensions::open(s, &page));
+    until(&mut rt, "h-b's own sign-in", |_| asked(&b) > 0);
+    assert_eq!(asked(&a), 0, "h-a's key never opens h-b's page");
 }

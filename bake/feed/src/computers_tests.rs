@@ -104,6 +104,8 @@ fn the_other_computers_of_the_network_are_its_active_hosts() {
         (200, good),
         (503, r#"{"error":{"code":"host_unreachable","message":"away"}}"#.to_string()),
         (403, r#"{"error":{"code":"removed","message":"This device was removed from the network."}}"#.to_string()),
+        (502, r#"{"error":{"code":"introduction_failed","message":"Laptop would not make a pairing link: This device was removed from the network."}}"#.to_string()),
+        (502, r#"{"error":{"code":"introduction_failed","message":"Laptop would not make a pairing link: context deadline exceeded"}}"#.to_string()),
     ];
     let (client, seen) = crate::mock::daemon(replies);
     assert_eq!(client.network_members().unwrap(), vec![Member { id: "h-b".into(), name: "Laptop".into() }]);
@@ -111,6 +113,8 @@ fn the_other_computers_of_the_network_are_its_active_hosts() {
     assert_eq!(client.introduce("h-d", true), Introduced::Refused(OTHER_COMPUTER.into()), "a link for another computer than asked");
     assert_eq!(client.introduce("h-b", true), Introduced::Asleep);
     assert_eq!(client.introduce("h-b", true), Introduced::Refused("This device was removed from the network.".into()));
+    assert!(matches!(client.introduce("h-b", true), Introduced::Refused(why) if why.starts_with("Laptop would not")), "the other computer passes on that the phone was removed there");
+    assert_eq!(client.introduce("h-b", true), Introduced::Asleep, "a computer that didn't answer in time is tried again");
     assert_eq!(seen.recv().unwrap().0, "/api/v1/network");
     assert_eq!(seen.recv().unwrap(), ("/api/v1/network/introduce".into(), json!({"host": "h-b"})));
 }

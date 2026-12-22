@@ -41,7 +41,7 @@ pub struct Local {
     popup: super::complete::Popup,
     inspector: rune_kit::shell::PaneState,
     inspector_chosen: crate::shell::panes::Fit,
-    panel_web: crate::web::Web,
+    panel_web: crate::web::Webs,
     look: u64,
 }
 
@@ -75,7 +75,7 @@ impl Local {
                 p
             },
             inspector_chosen: Default::default(),
-            panel_web: crate::web::Web::new(),
+            panel_web: crate::web::Webs::new(),
             look: u64::MAX,
         }
     }

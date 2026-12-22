@@ -16,7 +16,8 @@ use agenthail_ui::page::Page;
 use crate::over::ui::{self, BODY, BODY_STRONG, TITLE, META};
 use agenthail_ui::theme;
 use agenthail_ui::wake::channel;
-use crate::web::{Phase, Web};
+use crate::over::extension_web::{Which, address, drive, in_web, own, serving, with_own};
+use crate::web::Webs;
 use crate::App;
 
 const PAIRED_EVERY: Duration = Duration::from_secs(30);
@@ -24,16 +25,10 @@ const FAILED_AT_LEAST: Duration = Duration::from_secs(10);
 
 pub enum Done {
     Hosts(Result<Vec<Host>, String>),
-    Listed(u64, String, Result<List, String>),
+    Listed(u64, String, String, Result<List, String>),
     Acted(String, Result<List, RespondError>),
-    Signed(Which, Result<WebSession, String>),
-    Checked(Which, String, String, Result<bool, String>),
-}
-
-#[derive(Clone, Copy)]
-pub enum Which {
-    Screen,
-    Panel(crate::ui::window::Id),
+    Signed(Which, String, Result<WebSession, String>),
+    Checked(Which, String, String, String, Result<bool, String>),
 }
 
 pub struct Catalog {
@@ -41,16 +36,21 @@ pub struct Catalog {
     pub list: Option<List>,
     pub error: Option<String>,
     pub fetched: Option<Instant>,
+    origin: String,
     failed_at: Option<Instant>,
 }
 
 impl Catalog {
+    fn new(host: Host) -> Catalog {
+        Catalog { host, list: None, error: None, fetched: None, origin: String::new(), failed_at: None }
+    }
+
     fn key(&self) -> String {
         host_key(&self.host)
     }
 
-    fn entries(&self, origin: &str) -> Vec<Entry> {
-        self.list.as_ref().map(|l| entries(l, &self.key(), &self.host.name, origin)).unwrap_or_default()
+    fn entries(&self) -> Vec<Entry> {
+        self.list.as_ref().map(|l| entries(l, &self.key(), &self.host.name, &self.origin)).unwrap_or_default()
     }
 }
 
@@ -59,7 +59,7 @@ pub struct State {
     pub hosts_error: Option<String>,
     pub settings: bool,
     pub acting: Option<String>,
-    pub web: Web,
+    pub web: Webs,
     pub sheets: Sheets,
     pub pins: BTreeSet<String>,
     fetched_at: Option<Instant>,
@@ -70,14 +70,14 @@ pub struct State {
     listing: HashSet<String>,
     stale: HashSet<String>,
     generation: HashMap<String, u64>,
-    tx: Sender<Done>,
+    pub(super) tx: Sender<Done>,
     rx: Receiver<Done>,
 }
 
 impl State {
     pub fn new() -> State {
         let (tx, rx) = channel();
-        State { catalogs: Vec::new(), hosts_error: None, settings: false, acting: None, web: Web::new(), sheets: Sheets::new(), pins: BTreeSet::new(), fetched_at: None, ages: Vec::new(), hosts_pending: false, hosts_failed_at: None, again: false, listing: HashSet::new(), stale: HashSet::new(), generation: HashMap::new(), tx, rx }
+        State { catalogs: Vec::new(), hosts_error: None, settings: false, acting: None, web: Webs::new(), sheets: Sheets::new(), pins: BTreeSet::new(), fetched_at: None, ages: Vec::new(), hosts_pending: false, hosts_failed_at: None, again: false, listing: HashSet::new(), stale: HashSet::new(), generation: HashMap::new(), tx, rx }
     }
 }
 
@@ -102,24 +102,8 @@ fn kept(s: &App) -> bool {
     shown(s) || !s.ov.ext.pins.is_empty() || !s.panel.extensions.is_empty()
 }
 
-fn web(s: &mut App, which: Which) -> &mut Web {
-    match which {
-        Which::Screen => &mut s.ov.ext.web,
-        Which::Panel(_) => &mut s.panel_web,
-    }
-}
-
-fn in_web(s: &mut App, which: Which, f: impl FnOnce(&mut Web)) {
-    match which {
-        Which::Screen => f(&mut s.ov.ext.web),
-        Which::Panel(w) if crate::ui::window::alive(s, w) => crate::ui::window::within(s, w, |s| f(&mut s.panel_web)),
-        Which::Panel(_) => {}
-    }
-}
-
 fn every(s: &App) -> Vec<Entry> {
-    let origin = s.hosts.client().map(|c| c.origin().to_string()).unwrap_or_default();
-    let mut all: Vec<Entry> = s.ov.ext.catalogs.iter().flat_map(|c| c.entries(&origin)).collect();
+    let mut all: Vec<Entry> = s.ov.ext.catalogs.iter().flat_map(Catalog::entries).collect();
     let names = feed::extensions::names(&all);
     for e in &mut all {
         if let Some(name) = names.get(&e.id()) {
@@ -169,7 +153,7 @@ pub fn refresh(s: &mut App) {
     s.ov.ext.settings = feed::extensions::holds_settings(&client);
     s.ov.ext.fetched_at = Some(Instant::now());
     if !s.ov.ext.catalogs.iter().any(|c| c.host.is_local()) {
-        s.ov.ext.catalogs.insert(0, Catalog { host: local_host(), list: None, error: None, fetched: None, failed_at: None });
+        s.ov.ext.catalogs.insert(0, Catalog::new(local_host()));
     }
     list(s, &local_host());
     read_hosts(s, client);
@@ -182,22 +166,23 @@ fn read_hosts(s: &mut App, client: feed::catalog::Client) {
     s.ov.ext.hosts_pending = true;
     let tx = s.ov.ext.tx.clone();
     std::thread::spawn(move || {
-        let _ = tx.send(Done::Hosts(client.hosts().map_err(|e| e.to_string())));
+        let _ = tx.send(Done::Hosts(client.hosts().map(with_own).map_err(|e| e.to_string())));
     });
 }
 
 fn list(s: &mut App, host: &Host) {
-    let Some(client) = s.hosts.client().cloned() else { return };
     let key = host_key(host);
+    let Some(client) = serving(s, &key) else { return };
+    let relayed = (!host.is_local() && own(&key).is_none()).then(|| host.id.clone());
     if !s.ov.ext.listing.insert(key.clone()) {
         return;
     }
     let generation = s.ov.ext.generation.entry(key.clone()).or_default();
     *generation += 1;
-    let (tx, generation, host) = (s.ov.ext.tx.clone(), *generation, host.clone());
+    let (tx, generation) = (s.ov.ext.tx.clone(), *generation);
     std::thread::spawn(move || {
-        let result = client.extensions((!host.is_local()).then_some(host.id.as_str())).map_err(|e| e.to_string());
-        let _ = tx.send(Done::Listed(generation, key, result));
+        let result = client.extensions(relayed.as_deref()).map_err(|e| e.to_string());
+        let _ = tx.send(Done::Listed(generation, key, client.origin().to_string(), result));
     });
 }
 
@@ -226,8 +211,8 @@ fn reload_all(s: &mut App) {
 
 fn take(s: &mut App, done: Done) {
     let done = match done {
-        Done::Signed(which, result) => return in_web(s, which, |web| web.signed(result, time::OffsetDateTime::now_utc())),
-        Done::Checked(which, page, value, known) => return in_web(s, which, |web| web.checked(&page, &value, known)),
+        Done::Signed(which, host, result) => return in_web(s, which, &host, |web| web.signed(result, time::OffsetDateTime::now_utc())),
+        Done::Checked(which, host, page, value, known) => return in_web(s, which, &host, |web| web.checked(&page, &value, known)),
         other => other,
     };
     match &done {
@@ -239,7 +224,10 @@ fn take(s: &mut App, done: Done) {
                 list(s, host);
             }
         }
-        Done::Listed(_, key, _) => {
+        Done::Listed(_, key, _, result) => {
+            if result.is_err() && own(key).is_some() {
+                crate::pairing::doubt(s);
+            }
             s.ov.ext.listing.remove(key);
             if s.ov.ext.stale.remove(key)
                 && let Some(host) = s.ov.ext.catalogs.iter().find(|c| c.key() == *key).map(|c| c.host.clone())
@@ -251,14 +239,14 @@ fn take(s: &mut App, done: Done) {
     }
     let ext = &mut s.ov.ext;
     match done {
-        Done::Listed(generation, key, _) if ext.generation.get(&key) != Some(&generation) => {}
+        Done::Listed(generation, key, ..) if ext.generation.get(&key) != Some(&generation) => {}
         Done::Hosts(Ok(hosts)) => {
             ext.hosts_error = None;
             ext.hosts_failed_at = None;
             let mut old: Vec<Catalog> = std::mem::take(&mut ext.catalogs);
             for host in hosts {
                 let at = old.iter().position(|c| c.host.id == host.id);
-                let mut catalog = at.map(|i| old.remove(i)).unwrap_or(Catalog { host: host.clone(), list: None, error: None, fetched: None, failed_at: None });
+                let mut catalog = at.map(|i| old.remove(i)).unwrap_or_else(|| Catalog::new(host.clone()));
                 if !host.available() {
                     catalog.error = Some(format!("{} can't be reached right now.", host.name));
                 }
@@ -270,7 +258,7 @@ fn take(s: &mut App, done: Done) {
             ext.hosts_error = Some(format!("Couldn't read the computers: {error}"));
             ext.hosts_failed_at = Some(Instant::now());
         }
-        Done::Listed(_, key, result) => {
+        Done::Listed(_, key, origin, result) => {
             if let Some(catalog) = ext.catalogs.iter_mut().find(|c| c.key() == key) {
                 match result {
                     Ok(list) => {
@@ -278,6 +266,7 @@ fn take(s: &mut App, done: Done) {
                             catalog.error = list.host_problem(&catalog.host.name);
                         }
                         catalog.list = Some(list);
+                        catalog.origin = origin;
                         catalog.fetched = Some(Instant::now());
                     }
                     Err(error) => catalog.error = Some(error),
@@ -289,11 +278,13 @@ fn take(s: &mut App, done: Done) {
             ext.acting = None;
             match result {
                 Ok(list) => {
+                    let origin = s.hosts.client().map(|c| c.origin().to_string());
                     *ext.generation.entry("local".into()).or_default() += 1;
                     ext.fetched_at = Some(Instant::now());
                     if let Some(local) = ext.catalogs.iter_mut().find(|c| c.host.is_local()) {
                         local.error = list.host_problem(&local.host.name);
                         local.list = Some(list);
+                        local.origin = origin.unwrap_or_default();
                         local.fetched = Some(Instant::now());
                         local.failed_at = local.error.as_ref().map(|_| Instant::now());
                     }
@@ -310,8 +301,7 @@ pub fn slots(s: &App) -> Option<std::collections::HashSet<agenthail_ui::nav::Slo
     if !shown(s) || s.ov.ext.fetched_at.is_none() || !s.ov.ext.listing.is_empty() || s.ov.ext.hosts_pending || s.ov.ext.hosts_error.is_some() {
         return None;
     }
-    let origin = s.hosts.client().map(|c| c.origin().to_string()).unwrap_or_default();
-    Some(s.ov.ext.catalogs.iter().flat_map(|c| c.entries(&origin)).filter_map(|e| crate::over::nav::slot_of(&e.id())).collect())
+    Some(s.ov.ext.catalogs.iter().flat_map(Catalog::entries).filter_map(|e| crate::over::nav::slot_of(&e.id())).collect())
 }
 
 pub fn current_entry(s: &App) -> Option<Entry> {
@@ -319,7 +309,7 @@ pub fn current_entry(s: &App) -> Option<Entry> {
     find(s, id)
 }
 
-fn find(s: &App, id: &str) -> Option<Entry> {
+pub(super) fn find(s: &App, id: &str) -> Option<Entry> {
     every(s).into_iter().find(|e| e.id() == id)
 }
 
@@ -374,35 +364,15 @@ pub fn drain(s: &mut App) -> bool {
         s.ov.ext.ages = ages;
         changed = true;
     }
-    let want = current_entry(s).and_then(|e| e.url);
+    let want = current_entry(s).and_then(address);
     changed |= drive(s, Which::Screen, want);
     for w in crate::ui::window::extension_panels(s) {
         crate::ui::window::within(s, w, |s| {
-            let want = crate::ui::panel::extension_tab(s).and_then(|id| find(s, id)).and_then(|e| e.url);
+            let want = crate::ui::panel::extension_tab(s).and_then(|id| find(s, id)).and_then(address);
             changed |= drive(s, Which::Panel(w), want);
         });
     }
     changed
-}
-
-fn drive(s: &mut App, which: Which, want: Option<String>) -> bool {
-    if let Some(client) = s.hosts.client().cloned()
-        && want.is_some()
-        && web(s, which).sign_in_due(time::OffsetDateTime::now_utc())
-    {
-        let tx = s.ov.ext.tx.clone();
-        std::thread::spawn(move || {
-            let _ = tx.send(Done::Signed(which, client.web_session().map_err(|e| e.message)));
-        });
-    }
-    if let Some((page, cookie)) = web(s, which).check_due(want.as_deref()) {
-        let tx = s.ov.ext.tx.clone();
-        std::thread::spawn(move || {
-            let known = feed::extensions::session_known(&page, &cookie);
-            let _ = tx.send(Done::Checked(which, page, cookie.value, known));
-        });
-    }
-    web(s, which).pump(want.as_deref())
 }
 
 pub fn changed(s: &mut App) {
@@ -493,7 +463,7 @@ fn pin_button(entry: &Entry, pinned: bool, k: &Kit) -> El {
         .key(format!("ext-pin-{}", entry.id()))
 }
 
-fn app_icon(glyph: &'static rune::Icon, side: f32, k: &Kit) -> El {
+pub(super) fn app_icon(glyph: &'static rune::Icon, side: f32, k: &Kit) -> El {
     let side = k.text_size(side);
     row().size(side, side).radius(theme::radius::CONTROL).center().fill(theme::selected()).child(icon(glyph, side * 0.6).color(theme::ink()))
 }
@@ -719,130 +689,6 @@ pub fn hub(s: &App, cx: &mut Cx<App>, main_kit: &Kit) -> El {
     }
     let main = col().key("extensions").w_full().h_full().items_center().scroll(ScrollSpec { stick_bottom: false }).child(list);
     let page = Page::new(main).title(crate::over::nav::title(s, &k, ui::crumb(&[("Apps", true)], &k))).actions(ui::needs_button(s, &k));
-    ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, None, None, &k)), page, main_kit)
-}
-
-fn closed(title: &str, detail: String, session: Option<String>, k: &Kit) -> El {
-    let mut actions = row().gap(8.0).child(Button::new("All apps").variant(ButtonVariant::Neutral).control_size(ControlSize::Small).on_press(|s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::Apps)).build(k).key("ext-all"));
-    if let Some(session) = session {
-        actions = actions.child(Button::new("Open the request").variant(ButtonVariant::Contrast).control_size(ControlSize::Small).on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::session(&session))).build(k).key("ext-open-ask"));
-    }
-    col()
-        .w_full()
-        .h_full()
-        .items_center()
-        .justify_center()
-        .gap(10.0)
-        .padding(32.0)
-        .child(icon(&icons::EXTENSIONS, 28.0).color(theme::ink3()))
-        .child(text(title.to_string()).font(k.text(TITLE)).color(theme::ink()))
-        .child(text(detail).font(k.text(BODY)).color(theme::ink2()).wrap().max_w(520.0))
-        .child(actions)
-}
-
-fn phase_note(web: &Web, host: &str, k: &Kit) -> Option<El> {
-    let label = match web.phase() {
-        _ if web.slow() => format!("Still loading. If it doesn't open, check that {host} is serving it, then Reload."),
-        Phase::SigningIn => "Signing in…".into(),
-        Phase::Loading => "Loading…".into(),
-        _ => return None,
-    };
-    Some(row().gap(6.0).items_center().child(Spinner::new().size(k.text_size(11.0)).build(k)).child(text(label).font(k.text(META)).color(theme::ink2()).truncate().max_w(420.0)))
-}
-
-fn page_tools(s: &App, id: &str, k: &Kit) -> El {
-    let fill = !s.ov.sidebar.is_open();
-    let tabbed = crate::ui::panel::extension_pinned(s, id);
-    let pin = id.to_string();
-    row()
-        .gap(4.0)
-        .items_center()
-        .child(
-            rune_kit::IconButton::new(&agenthail_ui::icons::PANEL_RIGHT)
-                .label(if tabbed { "In the chat panel" } else { "Add to the chat panel" })
-                .help(if tabbed { "Shown as a tab in the chat panel" } else { "Add as a tab in the chat panel" })
-                .control_size(ControlSize::Small)
-                .on_press(move |s: &mut App| crate::ui::panel::pin_extension(s, &pin))
-                .build(k)
-                .key("ext-page-panel"),
-        )
-        .child(rune_kit::IconButton::new(&icons::REFRESH).label("Reload").help("Reload").control_size(ControlSize::Small).on_press(|s: &mut App| s.ov.ext.web.reload()).build(k).key("ext-page-reload"))
-        .child(
-            rune_kit::IconButton::new(if fill { &icons::COLLAPSE } else { &icons::EXPAND })
-                .label(if fill { "Show the sidebar" } else { "Fill the window" })
-                .help(if fill { "Show the sidebar" } else { "Fill the window" })
-                .control_size(ControlSize::Small)
-                .on_press(|s: &mut App| s.ov.sidebar.toggle())
-                .build(k)
-                .key("ext-page-fill"),
-        )
-}
-
-pub fn panel_page(s: &App, id: &str, k: &Kit) -> El {
-    let Some(entry) = find(s, id) else {
-        return col().w_full().h_full().items_center().justify_center().padding(24.0).child(text("This app isn't on any computer this app can reach.".to_string()).font(k.text(META)).color(theme::ink2()).wrap().max_w(260.0));
-    };
-    let web = &s.panel_web;
-    let slot = entry.url.as_deref().filter(|url| web.shows(url)).and_then(|url| web.slot_for(url));
-    let body = match (&entry.url, web.phase(), slot) {
-        (Some(_), Phase::Failed(message), _) => col()
-            .w_full()
-            .h_full()
-            .items_center()
-            .justify_center()
-            .gap(8.0)
-            .padding(24.0)
-            .child(text(message).font(k.text(META)).color(theme::ink2()).wrap().max_w(260.0))
-            .child(Button::new("Reload").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(|s: &mut App| s.panel_web.reload()).build(k).key("panel-ext-retry")),
-        (Some(_), _, Some(_)) if crate::over::pages_covered(s) => el().w_full().h_full(),
-        (Some(_), _, Some(slot)) => el().key("panel-ext-page").w_full().h_full().radius(10.0).native_view(slot),
-        (Some(_), _, _) => col().w_full().h_full().items_center().justify_center().child(Spinner::new().size(k.text_size(14.0)).build(k)),
-        (None, _, _) => closed(&entry.label, entry.closed_reason(), entry.approval_session.clone(), k),
-    };
-    col().w_full().h_full().px(crate::ui::panel::INSET).pb(crate::ui::panel::INSET).child(col().key("panel-ext-body").w_full().h_full().child(body))
-}
-
-pub fn page(s: &App, cx: &mut Cx<App>, id: &str, main_kit: &Kit) -> El {
-    let k = cx.kit();
-    let entry = find(s, id);
-    let label = entry.as_ref().map(|e| e.label.clone()).unwrap_or_else(|| "App".into());
-    let main = match &entry {
-        Some(entry) => match (&entry.url, &s.ov.ext.web.phase(), s.ov.ext.web.slot()) {
-            (Some(_), Phase::Failed(message), _) => {
-                col()
-                    .w_full()
-                    .h_full()
-                    .items_center()
-                    .justify_center()
-                    .gap(10.0)
-                    .padding(32.0)
-                    .child(icon(&icons::WARNING, 28.0).color(theme::fail()))
-                    .child(text(entry.label.clone()).font(k.text(TITLE)).color(theme::ink()))
-                    .child(text(message.clone()).font(k.text(BODY)).color(theme::ink2()).wrap().max_w(520.0))
-                    .child(Button::new("Reload").variant(ButtonVariant::Neutral).control_size(ControlSize::Small).on_press(|s: &mut App| s.ov.ext.web.reload()).build(&k).key("ext-retry"))
-            }
-            (Some(url), _, Some(_)) if crate::over::pages_covered(s) || !s.ov.ext.web.shows(url) => el().w_full().h_full(),
-            (Some(_), _, Some(slot)) => el().key("ext-page").w_full().h_full().radius(10.0).native_view(slot),
-            (Some(_), _, None) => el().w_full().h_full(),
-            (None, _, _) => closed(&entry.label, entry.closed_reason(), entry.approval_session.clone(), &k),
-        },
-        None if s.ov.ext.catalogs.iter().all(|c| c.list.is_none()) => col().w_full().h_full().items_center().justify_center().child(Spinner::new().size(k.text_size(16.0)).build(&k)),
-        None => closed("This extension was removed", "It is no longer on any computer this app can reach.".into(), None, &k),
-    };
-    let host = entry.as_ref().map(|e| format!("on {}", e.host_name)).unwrap_or_default();
-    let crumb = row()
-        .gap(theme::space::S8)
-        .items_center()
-        .child(row().on_press(|s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::Apps)).child(ui::crumb(&[("Apps", false)], &k)))
-        .child(icon(&icons::CHEVRON_RIGHT, k.text_size(10.0)).color(theme::ink3()))
-        .children(entry.as_ref().map(|e| app_icon(entry_icon(e), 18.0, &k)))
-        .child(text(label).font(k.text(BODY_STRONG)).color(theme::ink()).truncate().max_w(380.0))
-        .child(text(host).font(k.text(META)).color(theme::ink3()));
-    let mut trailing = row().gap(theme::space::S8).items_center();
-    if entry.as_ref().is_some_and(|e| e.url.is_some()) {
-        trailing = trailing.children(phase_note(&s.ov.ext.web, entry.as_ref().map_or("the computer", |e| e.host_name.as_str()), &k)).child(page_tools(s, id, &k));
-    }
-    let page = Page::new(col().w_full().h_full().padding(6.0).child(main)).title(crate::over::nav::title(s, &k, crumb)).actions(trailing.children(ui::needs_button(s, &k)));
     ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, None, None, &k)), page, main_kit)
 }
 

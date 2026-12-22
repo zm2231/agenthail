@@ -398,6 +398,45 @@ impl Web {
     }
 }
 
+pub struct Webs {
+    host: String,
+    now: Web,
+    others: HashMap<String, Web>,
+}
+
+impl Webs {
+    pub fn new() -> Webs {
+        Webs { host: "local".into(), now: Web::new(), others: HashMap::new() }
+    }
+
+    pub fn turn(&mut self, host: &str) {
+        if self.host == host {
+            return;
+        }
+        let next = self.others.remove(host).unwrap_or_else(Web::new);
+        let left = std::mem::replace(&mut self.host, host.to_string());
+        self.others.insert(left, std::mem::replace(&mut self.now, next));
+        self.now.pages.values_mut().for_each(|page| page.cookie_set = None);
+    }
+
+    pub fn of(&mut self, host: &str) -> Option<&mut Web> {
+        if self.host == host { Some(&mut self.now) } else { self.others.get_mut(host) }
+    }
+}
+
+impl std::ops::Deref for Webs {
+    type Target = Web;
+    fn deref(&self) -> &Web {
+        &self.now
+    }
+}
+
+impl std::ops::DerefMut for Webs {
+    fn deref_mut(&mut self) -> &mut Web {
+        &mut self.now
+    }
+}
+
 fn leaves(url: &str, page: &str) -> bool {
     (url.starts_with("http://") || url.starts_with("https://")) && !feed::extensions::same_origin(url, page)
 }

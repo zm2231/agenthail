@@ -211,7 +211,7 @@ fn view_body(s: &App, x: &Session, id: &str, k: &Kit) -> El {
 }
 
 fn extension_body(s: &App, _: &Session, id: &str, k: &Kit) -> El {
-    crate::over::extensions::panel_page(s, id.trim_start_matches(EXTENSION), k)
+    crate::over::extension_page::panel_page(s, id.trim_start_matches(EXTENSION), k)
 }
 
 pub fn frame(s: &App, key: &Key, height: Option<f32>, k: &Kit) -> El {

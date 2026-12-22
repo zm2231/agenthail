@@ -8,6 +8,7 @@ use crate::catalog::{Client, RespondError, transport_words};
 use crate::host::{Endpoint, TokenSource};
 
 pub const NOT_A_CODE: &str = "This pairing code is not a secure Agenthail Tailscale link.";
+const REMOVED: &str = "removed from the network";
 pub const OTHER_COMPUTER: &str = "This pairing code is for a different computer than it names. Show a new code on the computer and try again.";
 const CHECK: Duration = Duration::from_secs(8);
 
@@ -266,7 +267,7 @@ impl Client {
                 Ok(_) => Introduced::Refused(OTHER_COMPUTER.into()),
                 Err(why) => Introduced::Refused(why),
             },
-            Err(e) if matches!(e.status, 0 | 502..=504) => Introduced::Asleep,
+            Err(e) if matches!(e.status, 0 | 502..=504) && !e.message.contains(REMOVED) => Introduced::Asleep,
             Err(e) => Introduced::Refused(e.message),
         }
     }

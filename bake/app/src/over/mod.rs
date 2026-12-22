@@ -3,6 +3,8 @@ pub mod decisions;
 pub mod decisions_page;
 pub mod earlier;
 pub mod extension_sheets;
+pub mod extension_page;
+mod extension_web;
 pub mod extensions;
 pub mod home;
 pub mod inbox;
@@ -469,7 +471,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, layer: &mut Vec<El>, main_kit: &Kit) -> E
         },
         Some(Route::Project { key, view: ProjectView::Overview }) => overview::page(s, cx, key, main_kit),
         Some(Route::Project { key, view: ProjectView::Decisions }) => decisions_page::view(s, cx, key, main_kit),
-        Some(Route::Project { view: ProjectView::Page(slot), .. } | Route::Page { slot }) => extensions::page(s, cx, &nav::entry_of(slot), main_kit),
+        Some(Route::Project { view: ProjectView::Page(slot), .. } | Route::Page { slot }) => extension_page::page(s, cx, &nav::entry_of(slot), main_kit),
         Some(Route::Work { key }) => work::view(s, cx, key, layer, main_kit),
         Some(Route::Sessions { .. }) => sessions::view(s, cx, layer, main_kit),
         Some(Route::Apps) => extensions::hub(s, cx, main_kit),

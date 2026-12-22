@@ -117,6 +117,7 @@ fn stop_scan(s: &mut App) {
     s.pair.scan = None;
 }
 
+#[cfg(target_os = "ios")]
 pub fn unread(s: &mut App, why: &str) {
     s.pair.error = Some(format!("This phone couldn't read its saved computers: {why}. Close Agenthail and open it again."));
 }
@@ -208,6 +209,7 @@ pub fn take(s: &mut App, done: Done) {
         Done::Joining(host, now) => {
             if now == Joining::Joined {
                 s.pair.standing.insert(host.clone(), Standing::Answers);
+                crate::over::extensions::changed(s);
             }
             s.pair.joining.insert(host, now);
         }
@@ -268,6 +270,12 @@ pub fn tick(s: &mut App) {
     let refused = s.link.problem == Some(Problem::Refused);
     let waited = refused || wake::due_after(since, GRACE);
     if waited && s.pair.checked.is_none_or(|at| at < since || wake::due_after(at, AGAIN)) {
+        check(s);
+    }
+}
+
+pub fn doubt(s: &mut App) {
+    if s.pair.checked.is_none_or(|at| at.elapsed() >= AGAIN) {
         check(s);
     }
 }
