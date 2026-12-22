@@ -22,6 +22,7 @@ type backgroundWork struct {
 	mu            sync.Mutex
 	idle          *sync.Cond
 	running       int
+	delivering    int
 	round         *workRound
 	stopped       bool
 }
@@ -57,11 +58,13 @@ func (b *backgroundWork) deliver(work func(ctx context.Context)) bool {
 		return false
 	}
 	b.running++
+	b.delivering++
 	go func() {
 		defer func() {
 			b.mu.Lock()
 			defer b.mu.Unlock()
 			b.running--
+			b.delivering--
 			b.idle.Broadcast()
 		}()
 		work(b.delivery)
@@ -96,6 +99,22 @@ func (b *backgroundWork) begin() (context.Context, func(), bool) {
 		round.running--
 		b.idle.Broadcast()
 	}, true
+}
+
+// awaitDeliveries returns once no delivery is going out, or after deliveryGrace.
+func (b *backgroundWork) awaitDeliveries() {
+	deadline := time.Now().Add(deliveryGrace)
+	late := time.AfterFunc(deliveryGrace, func() {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.idle.Broadcast()
+	})
+	defer late.Stop()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for b.delivering > 0 && time.Now().Before(deadline) {
+		b.idle.Wait()
+	}
 }
 
 // restart ends the work running now, deliveries aside, and takes new work,

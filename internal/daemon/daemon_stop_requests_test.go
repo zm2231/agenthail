@@ -12,6 +12,7 @@ import (
 
 	"github.com/zm2231/agenthail/internal/httpdrain"
 	"github.com/zm2231/agenthail/internal/registry"
+	"github.com/zm2231/agenthail/internal/testkit"
 )
 
 type stoppableDaemon struct {
@@ -166,4 +167,25 @@ func TestWhatIsAcceptedAfterTheLoopsStopIsSentOrKeptForTheNextStart(t *testing.T
 	if n := pushes.count("turn.completed"); n == 0 {
 		t.Error("the turn's push was dropped")
 	}
+}
+
+func TestANotificationStillGoingOutAtTheStopIsWaitedForWhileTheDaemonAnswers(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	d, r, _, from, _ := daemonFixture(t)
+	pushes := newPushRecorder(t, r)
+	stall := make(chan struct{})
+	pushes.stall = stall
+	running := runStoppable(t, d)
+	d.announceAsk(registry.Ask{ID: "ask-slow", SessionID: from.ID, Title: "Ship it?", RoutedTo: registry.AskToPerson, CreatedAt: time.Now()})
+	testkit.Eventually(t, "the push to reach its relay", 10*time.Second, func() bool { return pushes.count("ask.opened") == 1 })
+	closing := make(chan struct{})
+	running.atClose = func() { close(closing) }
+	running.signal()
+	select {
+	case <-closing:
+		t.Error("the servers closed while a notification was still going out")
+	case <-time.After(300 * time.Millisecond):
+	}
+	close(stall)
+	running.awaitStop(t)
 }

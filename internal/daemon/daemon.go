@@ -535,6 +535,7 @@ func (d *Daemon) run(ctx context.Context, closeServers func(*stopSteps)) error {
 			stop.do("message contexts", func() { <-contextsDone })
 			stop.do("ledger sorter", func() { <-sorterDone })
 			stop.do("paired hosts", d.stopFederation)
+			stop.do("notifications going out", d.background.awaitDeliveries)
 			closeServers(stop)
 			stop.do("late turn pushes", d.flushTurnPushes)
 			stop.do("late background work", d.background.stop)

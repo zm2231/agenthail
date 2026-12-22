@@ -6,10 +6,9 @@ import (
 	"time"
 )
 
-const (
-	maxConnections = 8
-	stopReadGrace  = 250 * time.Millisecond
-)
+const maxConnections = 8
+
+var stopReadGrace = 250 * time.Millisecond
 
 type connections struct {
 	mu       sync.Mutex
