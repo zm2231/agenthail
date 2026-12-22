@@ -43,6 +43,13 @@ export default function (ah: any) {
     return result;
   };
 
+  // Changes to a project's links and its sync runs read a link and write it
+  // back around calls to Linear and the ledger, so they take turns.
+  const alone = async <T>(named: unknown, work: (project: string) => Promise<T>): Promise<T> => {
+    const project = await projectKey(deps, text(named));
+    return runner.exclusive(project, () => work(project));
+  };
+
   const personOnly = (ctx: any, why = "Only the person sets up which projects sync with Linear, from the Linear page.") => {
     if (!PERSON.has(ctx?.caller?.kind)) throw refuse("forbidden", why);
   };
@@ -66,26 +73,26 @@ export default function (ah: any) {
 
   ah.action("remove", async (input: any, ctx: any) => {
     personOnly(ctx);
-    const project = await projectKey(deps, text(input?.project));
-    if (!store.saved(project)) throw refuse("not_found", `${text(input?.project)} is not set up`);
-    store.removeConfig(project);
-    badge();
-    return { removed: project };
+    return alone(input?.project, async (project) => {
+      if (!store.saved(project)) throw refuse("not_found", `${text(input?.project)} is not set up`);
+      store.removeConfig(project);
+      badge();
+      return { removed: project };
+    });
   });
 
   ah.action("backfill", async (input: any, ctx: any) => {
     personOnly(ctx, "Only the person creates Linear issues for existing items, from the Linear page.");
-    const project = await projectKey(deps, text(input?.project));
-    if (input?.dryRun !== false) return backfill(deps, project, true);
-    const result = await runner.exclusive(project, () => backfill(deps, project, false));
+    if (input?.dryRun !== false) return backfill(deps, text(input?.project), true);
+    const result = await alone(input?.project, (project) => backfill(deps, project, false));
     badge();
     return result;
   });
 
-  ah.action("link", (input: any) => link(deps, text(input?.project), text(input?.item), text(input?.issue)));
-  ah.action("import", (input: any) => importIssue(deps, text(input?.project), text(input?.issue), text(input?.parent) || undefined));
+  ah.action("link", (input: any) => alone(input?.project, (project) => link(deps, project, text(input?.item), text(input?.issue))));
+  ah.action("import", (input: any) => alone(input?.project, (project) => importIssue(deps, project, text(input?.issue), text(input?.parent) || undefined)));
   ah.action("unlink", async (input: any) => {
-    await unlink(deps, text(input?.project), text(input?.item));
+    await alone(input?.project, (project) => unlink(deps, project, text(input?.item)));
     badge();
     return { unlinked: text(input?.item) };
   });
