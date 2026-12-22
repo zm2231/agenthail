@@ -239,7 +239,7 @@ func TestARetriedRemoteTaskIsNotRecordedHereOnceItsParentMovedAway(t *testing.T)
 	create := func() actionReply {
 		return local.daemon.performAction(context.Background(), sessionPrincipal("local-a"), actionFormatAPIv1, body, "lost-task")
 	}
-	remote.gate.drops.Store(2)
+	remote.gate.drops.Store(everyAnswer)
 	if lost := create(); lost.Status != http.StatusGatewayTimeout {
 		t.Fatalf("a create whose answer was lost = %d %s", lost.Status, lost.Body)
 	}
@@ -271,7 +271,7 @@ func TestARetriedRemoteTaskTheHostIsStillStartingStaysOpen(t *testing.T) {
 	create := func() actionReply {
 		return local.daemon.performAction(context.Background(), sessionPrincipal("local-a"), actionFormatAPIv1, body, "slow-task")
 	}
-	remote.gate.drops.Store(2)
+	remote.gate.drops.Store(everyAnswer)
 	if lost := create(); lost.Status != http.StatusGatewayTimeout {
 		t.Fatalf("a create whose answer was lost = %d %s", lost.Status, lost.Body)
 	}
@@ -374,7 +374,7 @@ func TestASpawnerRetryingALostArchiveOfItsRemoteChildLeavesNoNoticeArmed(t *test
 	archive := func() actionReply {
 		return f.local.daemon.performAction(context.Background(), sessionPrincipal("local-a"), actionFormatAPIv1, body, "lost-archive")
 	}
-	f.remote.gate.drops.Store(2)
+	f.remote.gate.drops.Store(everyAnswer)
 	if lost := archive(); lost.Status != http.StatusGatewayTimeout && lost.Status != http.StatusOK {
 		t.Fatalf("an archive whose answer was lost = %d %s", lost.Status, lost.Body)
 	}

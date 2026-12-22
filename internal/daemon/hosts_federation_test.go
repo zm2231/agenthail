@@ -271,10 +271,13 @@ type federationNode struct {
 	gate     *actionGate
 }
 
+const everyAnswer = 50
+
 // actionGate drops the answers to the next N actions after applying them, or
 // truncates their bodies after the headers went out.
-// net/http replays a request carrying an Idempotency-Key once on a reused
-// connection, so losing an answer for certain takes two drops.
+// net/http replays a request carrying an Idempotency-Key for each idle
+// connection it finds closed, so losing an answer for certain takes
+// everyAnswer until drops is set back to 0.
 type actionGate struct {
 	// oldResolve answers a resolve as a host from before ambiguity carried
 	// candidates: 409 ambiguous_target with no candidates.
@@ -1213,11 +1216,12 @@ func TestFederationQueueCountsCombineHostAndHeldWork(t *testing.T) {
 func TestFederationLostAnswerStaysUnknownAndReplaysByKey(t *testing.T) {
 	local, remote, record := pairedFederation(t)
 	qualified := hosts.Qualify(record.ID, "remote-a")
-	remote.gate.drops.Store(2)
+	remote.gate.drops.Store(everyAnswer)
 	send := local.request(t, http.MethodPost, "/api/v1/actions", map[string]string{"action": "send", "sessionId": qualified, "message": "exactly once"})
 	if send.Code != http.StatusOK || !strings.Contains(send.Body.String(), `"evidence":"unknown"`) {
 		t.Fatalf("lost answer status=%d body=%s", send.Code, send.Body.String())
 	}
+	remote.gate.drops.Store(0)
 	if got := remote.fake.delivered(); len(got) != 1 {
 		t.Fatalf("remote delivered=%v", got)
 	}

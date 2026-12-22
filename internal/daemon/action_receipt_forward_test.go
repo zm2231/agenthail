@@ -27,7 +27,7 @@ func (n *federationNode) keyedAction(t *testing.T, key string, body any) *httpte
 func TestAResendAfterAnUnansweredForwardLearnsTheHostsOutcomeWithoutRunningTwice(t *testing.T) {
 	local, remote, record := pairedFederation(t)
 	action := map[string]string{"action": "interrupt", "sessionId": hosts.Qualify(record.ID, "remote-a")}
-	remote.gate.drops.Store(2)
+	remote.gate.drops.Store(everyAnswer)
 	lost := local.keyedAction(t, "stop-once", action)
 	if lost.Code != http.StatusGatewayTimeout || apiErrorCode(t, lost) != "host_outcome_unknown" {
 		t.Fatalf("lost answer status=%d body=%s", lost.Code, lost.Body.String())
@@ -52,7 +52,7 @@ func TestAResendAfterAnUnansweredForwardLearnsTheHostsOutcomeWithoutRunningTwice
 func TestConcurrentResendsAfterAnUnansweredForwardRunOnceAndAgree(t *testing.T) {
 	local, remote, record := pairedFederation(t)
 	action := map[string]string{"action": "interrupt", "sessionId": hosts.Qualify(record.ID, "remote-a")}
-	remote.gate.drops.Store(2)
+	remote.gate.drops.Store(everyAnswer)
 	if lost := local.keyedAction(t, "stop-race", action); lost.Code != http.StatusGatewayTimeout {
 		t.Fatalf("lost answer status=%d body=%s", lost.Code, lost.Body.String())
 	}
@@ -90,7 +90,7 @@ func TestAResendForwardsTheSameBodyItFirstSent(t *testing.T) {
 		t.Fatal(err)
 	}
 	action := map[string]string{"action": "channel-send", "host": "vps", "channel": "release", "message": "ship it"}
-	remote.gate.drops.Store(2)
+	remote.gate.drops.Store(everyAnswer)
 	if lost := local.keyedAction(t, "channel-once", action); lost.Code != http.StatusGatewayTimeout {
 		t.Fatalf("lost answer status=%d body=%s", lost.Code, lost.Body.String())
 	}
@@ -107,7 +107,7 @@ func TestAResendForwardsTheSameBodyItFirstSent(t *testing.T) {
 func TestAResendGoesToTheHostThatMayHaveRunItEvenAfterTheRouteChanged(t *testing.T) {
 	local, remote, record := pairedFederation(t)
 	action := map[string]string{"action": "interrupt", "sessionId": "remote-a"}
-	remote.gate.drops.Store(2)
+	remote.gate.drops.Store(everyAnswer)
 	lost := local.keyedAction(t, "stop-moved", action)
 	if lost.Code != http.StatusGatewayTimeout {
 		t.Fatalf("lost answer status=%d body=%s", lost.Code, lost.Body.String())
@@ -137,7 +137,7 @@ func TestAResendGoesToTheHostThatMayHaveRunItEvenAfterTheRouteChanged(t *testing
 func TestAResendToAHostNoLongerPairedIsUnknownNotARoutingError(t *testing.T) {
 	local, remote, record := pairedFederation(t)
 	action := map[string]string{"action": "interrupt", "sessionId": hosts.Qualify(record.ID, "remote-a")}
-	remote.gate.drops.Store(2)
+	remote.gate.drops.Store(everyAnswer)
 	if lost := local.keyedAction(t, "stop-unpaired", action); lost.Code != http.StatusGatewayTimeout {
 		t.Fatalf("lost answer status=%d body=%s", lost.Code, lost.Body.String())
 	}
