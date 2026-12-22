@@ -52,6 +52,10 @@ func (d *Daemon) apiSessionStreamHandler(w http.ResponseWriter, r *http.Request)
 		writeAPIError(w, http.StatusConflict, "stream_unsupported", "This session does not expose a live stream.")
 		return
 	}
+	resultLimit, ok := requestedResultLimit(w, r)
+	if !ok {
+		return
+	}
 	after, err := sse.Cursor(r)
 	if err != nil {
 		writeAPIError(w, http.StatusBadRequest, "invalid_cursor", "The session stream cursor is invalid.")
@@ -72,14 +76,15 @@ func (d *Daemon) apiSessionStreamHandler(w http.ResponseWriter, r *http.Request)
 		writeDashboardJSON(w, http.StatusConflict, map[string]any{"error": map[string]any{"code": "stream_gap", "message": "The session stream cursor is no longer retained."}, "earliestSeq": window.EarliestSeq, "latestSeq": window.LatestSeq})
 		return
 	}
-	d.writeSessionStream(w, r, sessionID, after, window, subscription.Wake)
+	d.writeSessionStream(w, r, sessionID, after, resultLimit, window, subscription.Wake)
 }
 
-func (d *Daemon) writeSessionStream(w http.ResponseWriter, r *http.Request, sessionID string, after uint64, window registry.SessionJournalWindow, wake <-chan struct{}) {
+func (d *Daemon) writeSessionStream(w http.ResponseWriter, r *http.Request, sessionID string, after uint64, resultLimit int, window registry.SessionJournalWindow, wake <-chan struct{}) {
 	sse.Open(w)
 	stream := newSessionStreamWriter(w, sessionID, d.journalItemReader(sessionID), func(ref string, head, from int) (registry.SessionJournalBodyView, bool, error) {
 		return d.Registry.SessionJournalBodyView(sessionID, ref, head, from)
 	})
+	stream.resultLimit = resultLimit
 	watermark := window.LatestSeq
 	if watermark < after {
 		watermark = after
@@ -126,10 +131,10 @@ func (d *Daemon) sessionStreamBodyHandler(w http.ResponseWriter, r *http.Request
 		writeAPIError(w, http.StatusBadRequest, "invalid_range", "The body range is invalid.")
 		return
 	}
-	end := start + sessionStreamBodyBytes
+	end := start + sessionBodyRangeBytes
 	if value := strings.TrimSpace(r.URL.Query().Get("end")); value != "" {
 		end, err = strconv.Atoi(value)
-		if err != nil || end < start || end-start > sessionStreamBodyBytes {
+		if err != nil || end < start || end-start > sessionBodyRangeBytes {
 			writeAPIError(w, http.StatusBadRequest, "invalid_range", "The body range is invalid.")
 			return
 		}
@@ -143,13 +148,17 @@ func (d *Daemon) sessionStreamBodyHandler(w http.ResponseWriter, r *http.Request
 		}
 		expected = &version
 	}
-	part, err := d.Registry.SessionJournalBodyRange(id, ref, start, end, expected)
+	part, err := d.sessionBodyRange(r.Context(), id, ref, start, end, expected)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeAPIError(w, http.StatusNotFound, "body_unavailable", "The retained body is unavailable.")
 		return
 	}
 	if errors.Is(err, registry.ErrSessionJournalBodyRewritten) {
 		writeAPIErrorWith(w, http.StatusConflict, bodyRewrittenCode, "The body was rewritten since that version; read it again from the start.", map[string]any{"version": part.Version, "total": part.Total})
+		return
+	}
+	if errors.Is(err, errResultBodyUnreadable) {
+		writeAPIError(w, http.StatusServiceUnavailable, "body_unreadable", "The session's history could not be read; try again.")
 		return
 	}
 	if err != nil {

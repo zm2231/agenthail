@@ -52,7 +52,7 @@ func ReadWindow(ctx context.Context, path string, format Format, floor, before i
 	end := info.Size()
 	if before > 0 {
 		if before > end {
-			return nil, fmt.Errorf("activity transcript changed; refresh the session")
+			return nil, surface.ErrTranscriptCursor
 		}
 		end = before
 	}
@@ -64,7 +64,7 @@ func ReadWindow(ctx context.Context, path string, format Format, floor, before i
 	result.TranscriptOffsetSet = true
 	result.TranscriptIdentity = FileIdentity(info)
 	if floor > end {
-		return nil, fmt.Errorf("activity transcript changed; refresh the session")
+		return nil, surface.ErrTranscriptCursor
 	}
 	starts := format.TurnStarts()
 	for window := TimelineFirstWindow; ; window *= 2 {
