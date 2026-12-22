@@ -13,8 +13,8 @@ pub struct Secrets(HashMap<String, SecretInput>);
 
 impl Secrets {
     #[cfg(test)]
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+    pub fn holds_words(&self) -> bool {
+        self.0.values().any(filled)
     }
 }
 
@@ -59,9 +59,16 @@ pub(crate) fn forget_closed(s: &mut App) {
         return;
     }
     let decisions = s.ov.inbox.inbox.iter().flat_map(|i| &i.decisions).flat_map(|d| &d.requests);
-    let answered = |id: &str| s.settled.get(id).is_some_and(Option::is_some);
-    let open: HashSet<String> = s.requests.values().flatten().chain(decisions).map(|r| r.id.clone()).filter(|id| !answered(id)).collect();
-    s.secrets.0.retain(|key, _| key.split_once('|').is_some_and(|(request, _)| open.contains(request)));
+    let open: HashSet<String> = s.requests.values().flatten().chain(decisions).map(|r| r.id.clone()).collect();
+    s.secrets.0.retain(|key, _| request_of(key).is_some_and(|request| open.contains(request)));
+}
+
+pub(crate) fn forget_sent(s: &mut App, request: &str) {
+    s.secrets.0.retain(|key, _| request_of(key) != Some(request));
+}
+
+fn request_of(key: &str) -> Option<&str> {
+    key.rsplit_once('|').map(|(request, _)| request)
 }
 
 pub(crate) fn answer_box(s: &App, request: &OpenRequest, qi: usize, q: &RequestQuestion, placeholder: &str, submit: Option<Submit>, k: &Kit) -> El {

@@ -310,7 +310,10 @@ fn drain_done(s: &mut crate::App) -> bool {
                 }
                 if let Some((from, true, said)) = &heard {
                     let at = &st.unconfirmed_at;
-                    st.unconfirmed.retain(|hold| hold_host(hold) != from || at.get(hold).is_some_and(|set| started < *set) || said.decisions.iter().any(|d| d.holds(hold)));
+                    let back = |d: &Decision, hold: &str| d.asks_secret(hold) && at.get(hold).is_some_and(|set| started >= *set + crate::SETTLE_GRACE);
+                    st.unconfirmed.retain(|hold| hold_host(hold) != from || at.get(hold).is_some_and(|set| started < *set) || said.decisions.iter().any(|d| d.holds(hold) && !back(d, hold)));
+                    let undelivered: Vec<String> = at.keys().filter(|hold| !st.unconfirmed.contains(*hold) && said.decisions.iter().any(|d| back(d, hold))).cloned().collect();
+                    st.notes.retain(|_, (hold, _)| !undelivered.contains(hold));
                     let kept = &st.unconfirmed;
                     st.unconfirmed_at.retain(|hold, _| kept.contains(hold));
                 }
@@ -335,6 +338,7 @@ fn drain_done(s: &mut crate::App) -> bool {
                 let acted_host = host.clone();
                 let mut back = None;
                 let mut settled = false;
+                let unsure = result.as_ref().is_err_and(|(e, _)| e.maybe_delivered);
                 let mut decided: Vec<crate::over::Target> = Vec::new();
                 st.acting.remove(&id);
                 let answered = st.answered.remove(&id);
@@ -406,6 +410,9 @@ fn drain_done(s: &mut crate::App) -> bool {
                     let who = s.ov.d.work.get(key).and_then(|w| w.assignee.clone()).map(|a| s.ov.d.name_of(&a));
                     let said = who.map_or_else(|| outcome.clone(), |who| format!("{outcome} for {who}"));
                     crate::over::advance(s, &decided, said);
+                }
+                if let Some(request) = answered.filter(|_| settled || unsure) {
+                    crate::ui::secret::forget_sent(s, &request);
                 }
                 if let Some(key) = back {
                     crate::over::worksearch::read_back(s, &key);

@@ -777,6 +777,12 @@ pub struct RequestQuestion {
     pub secret: Option<bool>,
 }
 
+impl OpenRequest {
+    pub fn asks_secret(&self) -> bool {
+        self.questions.iter().flatten().any(RequestQuestion::is_secret)
+    }
+}
+
 impl RequestQuestion {
     pub fn is_secret(&self) -> bool {
         self.secret == Some(true)

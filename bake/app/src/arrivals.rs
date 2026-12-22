@@ -211,9 +211,15 @@ fn take_requests(s: &mut App, id: String, requests: Vec<OpenRequest>, fetched_at
     }
     let led = over::request_led(s, &id);
     s.requests_at.insert(id.clone(), fetched_at);
-    let settled = s.settled.len();
-    s.reopen_undelivered(&requests, fetched_at);
-    let mut moved = s.settled.len() != settled || over::request_led(s, &id) != led;
+    let reopened = s.reopen_undelivered(&requests, fetched_at);
+    let mut moved = !reopened.is_empty() || over::request_led(s, &id) != led;
+    for request in reopened {
+        if let Some(said) = s.answer_status.remove(&request)
+            && s.status_line.get(&id) == Some(&said)
+        {
+            s.status_line.remove(&id);
+        }
+    }
     if requests.iter().any(|r| !s.is_settled(&r.id) && !s.answer_status.contains_key(&r.id)) && s.status_line.get(&id).is_some_and(|l| s.answer_status.values().any(|a| a == l)) {
         moved |= s.status_line.remove(&id).is_some();
     }
@@ -242,6 +248,9 @@ fn answered(s: &mut App, id: String, request: String, result: Result<(), feed::c
     s.answering = None;
     if let Some(done_at) = s.settled.get_mut(&request) {
         *done_at = Some(std::time::Instant::now());
+    }
+    if result.as_ref().err().is_none_or(|e| e.maybe_delivered) {
+        ui::secret::forget_sent(s, &request);
     }
     let status = match result {
         Ok(()) => "Answered".to_string(),

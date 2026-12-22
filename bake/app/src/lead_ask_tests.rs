@@ -1192,7 +1192,7 @@ fn a_secret_answer_is_hidden_kept_nowhere_and_sent_whole() {
     let sent = actions.lock().unwrap().clone();
     assert_eq!(sent.len(), 1, "one answer goes out: {sent:?}");
     assert_eq!((&sent[0]["decision"]["answers"]["What is the token?"], &sent[0]["decision"]["choices"]), (&json!(FAKE), &json!(["east"])), "with every line as it was pasted");
-    assert!(rt.state.secrets.is_empty(), "and the app forgets it once it is sent");
+    assert!(!rt.state.secrets.holds_words(), "and the app forgets it once it is sent");
 }
 
 #[test]
@@ -1205,12 +1205,12 @@ fn a_secret_answer_is_forgotten_when_its_question_closes_elsewhere_and_an_ordina
     let mut rt = asked_for_a_secret(&dir, json!(true), answered.clone(), &Actions::default());
     rt.paste(FAKE);
     settle(&mut rt);
-    assert!(!rt.state.secrets.is_empty());
+    assert!(rt.state.secrets.holds_words());
     answered.store(true, Ordering::SeqCst);
     send(&rt, snapshot(2, vec![session("other", 1, json!({})), session("lead", 0, json!({}))], None));
     until(&mut rt, |s| s.requests.get("lead").is_none_or(|r| r.is_empty()));
     settle(&mut rt);
-    assert!(rt.state.secrets.is_empty(), "nothing typed outlives the question");
+    assert!(!rt.state.secrets.holds_words(), "nothing typed outlives the question");
     for ordinary in [json!(false), json!(null)] {
         let dir = Dir::new("secret-not");
         let mut rt = asked_for_a_secret(&dir, ordinary, Arc::new(AtomicBool::new(false)), &Actions::default());
@@ -1219,4 +1219,42 @@ fn a_secret_answer_is_forgotten_when_its_question_closes_elsewhere_and_an_ordina
         assert_eq!(rt.state.typed.get("ask-s|0").map(|t| t.text.as_str()), Some("eu-1"), "an answer nobody marked secret is an ordinary one");
         assert!(rt.find("reveal-ask-s|0").is_none());
     }
+}
+
+#[test]
+fn a_secret_question_the_daemon_never_delivered_is_open_again_with_an_empty_field() {
+    if !isolated("lead_ask::a_secret_question_the_daemon_never_delivered_is_open_again_with_an_empty_field") {
+        return;
+    }
+    let dir = Dir::new("secret-undelivered");
+    let actions = Actions::default();
+    let mut rt = asked_for_a_secret(&dir, json!(true), Arc::new(AtomicBool::new(false)), &actions);
+    rt.paste(FAKE);
+    settle(&mut rt);
+    press(&mut rt, "pick-east");
+    calm(&mut rt);
+    scroll_questions(&mut rt, -800.0);
+    press(&mut rt, "pick-submit");
+    until(&mut rt, |s| s.answering.is_none() && s.settled.get("ask-s").is_some_and(Option::is_some));
+    settle(&mut rt);
+    assert!(!rt.state.secrets.holds_words(), "the words are gone once the daemon takes them");
+    let again: feed::catalog::OpenRequest = serde_json::from_value(secret_ask(json!(true))).unwrap();
+    let later = |secs| std::time::Instant::now() + std::time::Duration::from_secs(secs);
+    send(&rt, Bg::Requests("lead".into(), vec![again.clone()], later(1)));
+    settle(&mut rt);
+    assert!(!shown(&rt, "other-ask-s|0"), "a list read just after the answer may still hold the question");
+    send(&rt, Bg::Requests("lead".into(), vec![again], later(20)));
+    settle(&mut rt);
+    open_decisions(&mut rt);
+    assert!(shown(&rt, "other-ask-s|0"), "but one that is still there later was never answered");
+    assert!(!shown(&rt, "answer-sent") && rt.state.status_line.get("lead").is_none() && !says(&rt, "Sending"), "so nothing says it was sent: {:?}", rt.state.status_line);
+    assert!(!seen(&rt, "fake-value"));
+    assert!(!rt.state.secrets.holds_words(), "and its field starts empty");
+    rt.update(|_, tx| tx.focus("other-ask-s|0", true));
+    rt.paste("again");
+    settle(&mut rt);
+    scroll_questions(&mut rt, -800.0);
+    press(&mut rt, "pick-submit");
+    until(&mut rt, |_| actions.lock().unwrap().len() == 2);
+    assert_eq!(actions.lock().unwrap()[1]["decision"]["answers"]["What is the token?"], json!("again"), "and it takes a new answer");
 }

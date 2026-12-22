@@ -34,6 +34,7 @@ pub struct Send {
     pub session: Option<String>,
     pub request: Option<String>,
     pub actions: Vec<Action>,
+    pub no_reply: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -107,6 +108,7 @@ pub fn command(args: &[String]) -> Option<Result<Command, Usage>> {
                 session: got("session").filter(|s| !s.is_empty()),
                 request: got("request").filter(|r| !r.is_empty()),
                 actions: got("actions").and_then(|a| serde_json::from_str(&a).ok()).unwrap_or_default(),
+                no_reply: got("reply").as_deref() == Some("false"),
             })),
             _ => Err(Usage("send requires --title and --message".into())),
         },
@@ -182,10 +184,11 @@ pub fn post(send: &Send, fallback_identifier: impl FnOnce() -> String) -> Post {
     let mut adding = None;
     if let Some(session) = &send.session {
         info.push((SESSION_KEY.to_string(), session.clone()));
-        category = SESSION.into();
+        category = if send.no_reply { COMPLETION } else { SESSION }.into();
         if let (true, Some(request)) = (answerable, &send.request) {
             info.push((REQUEST_KEY.to_string(), request.clone()));
-            let made = request_category(request, &send.actions);
+            let actions: Vec<Action> = send.actions.iter().filter(|a| !send.no_reply || a.id != REQUEST_REPLY).cloned().collect();
+            let made = request_category(request, &actions);
             category = made.id.clone();
             adding = Some(made);
         }

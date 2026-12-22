@@ -523,8 +523,11 @@ impl App {
         self.settled.contains_key(request)
     }
 
-    fn reopen_undelivered(&mut self, requests: &[OpenRequest], fetched_at: std::time::Instant) {
-        self.settled.retain(|id, done_at| !(requests.iter().any(|r| &r.id == id) && done_at.is_some_and(|at| fetched_at >= at + SETTLE_GRACE)));
+    fn reopen_undelivered(&mut self, requests: &[OpenRequest], fetched_at: std::time::Instant) -> Vec<String> {
+        let back = |id: &str| self.settled.get(id).copied().flatten().is_some_and(|at| fetched_at >= at + SETTLE_GRACE);
+        let reopened: Vec<String> = requests.iter().map(|r| r.id.clone()).filter(|id| back(id)).collect();
+        self.settled.retain(|id, _| !reopened.contains(id));
+        reopened
     }
 }
 

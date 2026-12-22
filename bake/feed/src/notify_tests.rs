@@ -24,6 +24,7 @@ fn reads_the_daemons_send_with_every_flag() {
         session: Some("s1".into()),
         request: Some("r1".into()),
         actions: vec![Action { id: "allow".into(), title: "Allow".into() }, Action { id: "deny".into(), title: "Deny".into() }],
+        ..Default::default()
     };
     assert_eq!(got, Some(Ok(Command::Send(want))));
 }
@@ -134,9 +135,23 @@ fn a_post_for_a_session_threads_under_it_and_offers_reply() {
 }
 
 #[test]
+fn a_secret_question_is_answered_in_the_app_and_never_from_its_notification() {
+    let args: Vec<String> = ["send", "--title", "Deploy", "--message", "What is the token?", "--session", "s1", "--request", "r1", "--reply", "false"].map(String::from).to_vec();
+    let Some(Ok(Command::Send(send))) = command(&args) else { panic!("it is a send") };
+    let p = post(&send, || "x".into());
+    let buttons = base_categories().into_iter().find(|c| Some(&c.id) == p.category.as_ref()).unwrap().buttons;
+    assert!(buttons.iter().all(|b| !b.text_input), "nothing typed there could end up in the chat: {buttons:?}");
+    let session = p.info.iter().find(|(k, _)| k == SESSION_KEY).map(|(_, v)| v.as_str());
+    assert_eq!(route(session, None, Some(OPEN), None), Route::Open(Some("s1".into())), "and opening it goes to the chat");
+    let offered = Send { actions: vec![Action { id: "deny".into(), title: "Decline".into() }, Action { id: "reply".into(), title: "Reply".into() }], ..send };
+    let made = post(&offered, || "x".into()).adding.unwrap();
+    assert_eq!(made.buttons.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), vec!["deny"]);
+}
+
+#[test]
 fn an_answerable_request_posts_with_its_buttons() {
     let actions = vec![Action { id: "allow".into(), title: "Allow".into() }];
-    let send = Send { title: "t".into(), message: "m".into(), identifier: Some("ask".into()), session: Some("s1".into()), request: Some("r1".into()), actions: actions.clone() };
+    let send = Send { title: "t".into(), message: "m".into(), identifier: Some("ask".into()), session: Some("s1".into()), request: Some("r1".into()), actions: actions.clone(), ..Default::default() };
     let p = post(&send, || unreachable!());
     assert_eq!(p.category.as_deref(), Some("AGENTHAIL_REQ_r1"));
     assert_eq!(p.info, vec![("sessionId".to_string(), "s1".to_string()), ("requestId".to_string(), "r1".to_string())]);
