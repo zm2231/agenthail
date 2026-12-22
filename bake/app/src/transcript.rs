@@ -1,5 +1,5 @@
 use agenthail_ui::theme::{space, radius};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use feed::Transcript;
@@ -90,6 +90,9 @@ pub struct Pane {
     pub shown: HashMap<String, usize>,
     pub generation: u64,
     pub counted: crate::ui::session::Counted,
+    pub waiting: Vec<feed::source::Message>,
+    pub applied_at: Option<f64>,
+    pub asks: HashSet<String>,
 }
 
 static PANES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -163,6 +166,9 @@ impl Pane {
             shown: HashMap::new(),
             generation: PANES.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             counted: Default::default(),
+            waiting: Vec::new(),
+            applied_at: None,
+            asks: HashSet::new(),
         }
     }
 

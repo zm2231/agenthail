@@ -6,6 +6,7 @@ const RETRY: f64 = 20.0;
 
 static LOOKUPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+#[derive(PartialEq)]
 pub enum Look {
     Pending,
     Found(Box<Gone>),
@@ -91,28 +92,30 @@ fn watch_one(s: &mut App, id: String) -> bool {
         return false;
     }
     let seq = LOOKUPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-    match s.missing.get_mut(&id) {
+    let first = match s.missing.get_mut(&id) {
         Some(m) => {
             m.asked = s.clock;
             m.asking = Some(seq);
             m.stale = false;
+            false
         }
         None => {
             s.missing.insert(id.clone(), Missing { id: id.clone(), look: Look::Pending, asked: s.clock, asking: Some(seq), fixing: None, fresh: false, stale: false, error: None });
+            true
         }
-    }
+    };
     let known = s.last_rows.get(&id).cloned().or_else(|| s.ov.d.session(&id).cloned());
     let tx = s.outbox.clone();
     std::thread::spawn(move || {
         let result = client.look_up(&id, known.as_ref());
         let _ = tx.send(Bg::Looked(id, seq, result));
     });
-    true
+    first
 }
 
-pub fn looked(s: &mut App, id: &str, seq: u64, result: Result<Gone, Lost>) {
+pub fn looked(s: &mut App, id: &str, seq: u64, result: Result<Gone, Lost>) -> bool {
     if s.missing.get(id).is_none_or(|m| m.asking != Some(seq)) {
-        return;
+        return false;
     }
     let look = match result {
         Ok(g) => Look::Found(Box::new(g)),
@@ -123,13 +126,14 @@ pub fn looked(s: &mut App, id: &str, seq: u64, result: Result<Gone, Lost>) {
             if !s.rekeyed.contains_key(id) {
                 crate::follow_rekeys(s, [(id.to_string(), now)]);
             }
-            return;
+            return true;
         }
     };
-    let Some(m) = s.missing.get_mut(id) else { return };
+    let Some(m) = s.missing.get_mut(id) else { return false };
     m.asking = None;
-    m.fresh = true;
+    let moved = !std::mem::replace(&mut m.fresh, true) || m.look != look;
     m.look = look;
+    moved
 }
 
 pub fn settled(s: &App, id: &str) -> bool {

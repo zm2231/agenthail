@@ -203,6 +203,11 @@ fn transitions() {
     app.status = "fixtures".into();
     let stream_a = streaming(&mut app, &a);
     let stream_b = streaming(&mut app, &b);
+    let hidden: Vec<(String, feed::wake::Sender<Message>)> = (0..rows.len()).filter(|i| *i != a_ix && *i != b_ix).take(5).map(|i| {
+        let id = id_of(i);
+        let stream = streaming(&mut app, &id);
+        (id, stream)
+    }).collect();
     let mut rt = probe_runtime(app);
     let mut real = 0;
     let first = match std::env::var_os("AGENTHAIL_PERF_STREAM") {
@@ -230,6 +235,10 @@ fn transitions() {
     stream_a.send(Message::CaughtUp).unwrap();
     stream_b.send(Message::Batch(Batch { seq: 1, events: history(40) })).unwrap();
     stream_b.send(Message::CaughtUp).unwrap();
+    for (_, stream) in &hidden {
+        stream.send(Message::Batch(Batch { seq: 1, events: history(40) })).unwrap();
+        stream.send(Message::CaughtUp).unwrap();
+    }
     quiet(&mut rt);
     say(format!("WORLD real-stream-events={real} pane-a-blocks={} scale={scale} sessions={} projects={} open={} busiest-project-idle-open={} needs={}", rt.state.panes.get(&a).map_or(0, |p| p.blocks.len()), rows.len(), snap["projects"].as_array().map_or(0, Vec::len), rows.iter().filter(|r| r["open"] == json!(true)).count(), members.len(), rt.state.ov.needs.len()));
 
@@ -271,8 +280,8 @@ fn transitions() {
     let to_now = |s: &mut App| crate::over::nav::go(s, Route::Home);
     let to_sessions = |s: &mut App| crate::over::nav::go(s, Route::Sessions { filter: Default::default(), project: None });
     let to_project = move |s: &mut App| crate::over::nav::go(s, Route::Project { key: key.as_str().into(), view: agenthail_ui::nav::ProjectView::Overview });
-    let to_a = move |s: &mut App| crate::select(s, &a1);
-    let to_b = move |s: &mut App| crate::select(s, &b1);
+    let to_a = move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::session(a1.clone()));
+    let to_b = move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::session(b1.clone()));
     let screens: [(&str, &dyn Fn(&mut App)); 5] = [("Now", &to_now), ("Sessions", &to_sessions), ("Project", &to_project), ("Session(200 items)", &to_a), ("Session(40 items)", &to_b)];
     for (name, go) in screens {
         rt.update(|s, _| go(s));
@@ -377,7 +386,7 @@ fn transitions() {
     say(format!("EVENT a session event for the open session: {}", summary(&wants)));
 
     for (name, id, ix, stream) in [("Session(200 items)", &a, a_ix, &stream_a), ("Session(40 items)", &b, b_ix, &stream_b)] {
-        rt.update(|s, _| crate::select(s, id));
+        rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session(id.clone())));
         seq += 1;
         send(&rt, Bg::Snapshot(at.clone(), epoch.clone(), seq, variant(ix, "busy"), Some(vec![id.clone()])));
         quiet(&mut rt);
@@ -427,6 +436,32 @@ fn transitions() {
     }
 
     rt.update(|s, _| to_a(s));
+    quiet(&mut rt);
+    let grow = |text: &mut String, id: &str| -> Vec<Event> {
+        text.push_str("The export reads rows in batches ");
+        let items: Vec<feed::Item> = serde_json::from_value(json!([{"id": id, "kind": "message", "role": "assistant", "text": text}])).unwrap();
+        items.into_iter().map(Event::Upsert).collect()
+    };
+    let mut next = 900_000u64;
+    for (name, open, others) in [("the open chat only", true, false), ("the open chat and 5 chats not shown", true, true), ("5 chats not shown only", false, true)] {
+        let mut texts = vec![String::from("Working.\n\n"); hidden.len() + 1];
+        let out: Vec<[f64; 10]> = (0..60)
+            .map(|_| {
+                next += 1;
+                if open {
+                    stream_a.send(Message::Batch(Batch { seq: next, events: grow(&mut texts[0], "vis") })).unwrap();
+                }
+                if others {
+                    for (k, (_, stream)) in hidden.iter().enumerate() {
+                        stream.send(Message::Batch(Batch { seq: next, events: grow(&mut texts[k + 1], "hid") })).unwrap();
+                    }
+                }
+                step(&mut rt)
+            })
+            .collect();
+        say(format!("HIDDEN streaming into {name}: {}", summary(&out)));
+        quiet(&mut rt);
+    }
     scroll(&mut rt, "transcript (200 items)", &format!("transcript-{a}"));
     scroll(&mut rt, "sidebar", "sidebar-scroll");
     rt.update(|s, _| to_sessions(s));

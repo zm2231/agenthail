@@ -119,6 +119,8 @@ mod row_cost;
 mod perf_probe;
 #[path = "redraw_tests.rs"]
 mod redraw;
+#[path = "launch_reads_tests.rs"]
+mod launch_reads;
 
 const DT: f64 = 1.0 / 60.0;
 const EPOCH: &str = "e1";
@@ -754,7 +756,7 @@ fn a_stream_that_goes_quiet_catches_up_at_its_deadline_and_redraws() {
     stream.send(feed::source::Message::Status("live".into())).unwrap();
     rt.frame(DT);
     let wake = wake_in(&rt);
-    assert!((wake - crate::REPLAY_QUIET_SECS).abs() < 0.1, "wakes when the stream goes quiet, in {wake}");
+    assert!((wake - crate::streams::REPLAY_QUIET_SECS).abs() < 0.1, "wakes when the stream goes quiet, in {wake}");
     let poll_at = |rt: &mut Runtime<App>, clock: f64| {
         let mut drew = false;
         rt.update_if(|s, tx| {

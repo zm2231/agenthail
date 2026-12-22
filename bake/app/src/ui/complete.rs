@@ -519,7 +519,7 @@ pub fn rekey(s: &mut App, old: &str, new: &str) {
     if let Some(waiting) = c.goal_queued.remove(old) {
         c.goal_queued.entry(new.to_string()).or_default().extend(waiting);
     }
-    c.prompts_asked.remove(old);
+    let asked = c.prompts_asked.remove(old).is_some() || c.prompts_asked.contains_key(new);
     c.commands.remove(old);
     c.commands_asked.remove(old);
     if c.session.as_deref() == Some(old) {
@@ -531,7 +531,9 @@ pub fn rekey(s: &mut App, old: &str, new: &str) {
         search.results = None;
     }
     rebuild(s, new);
-    refresh(s, new);
+    if asked || s.complete.session.as_deref() == Some(new) {
+        refresh(s, new);
+    }
     if far {
         super::queue::invalidate(s, new);
         let at = s.queue_epoch;

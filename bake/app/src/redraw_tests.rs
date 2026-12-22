@@ -2,6 +2,7 @@ use std::cell::Cell;
 
 use feed::catalog::{LeadReplacement, OpenRequest, QueueRow, WorkItem};
 use feed::derive::WorkKey;
+use feed::source::Message;
 use feed::watch::Wants;
 
 use super::*;
@@ -209,14 +210,29 @@ fn requests_asked_for_during_a_read_are_read_once_after_it_with_the_newest_answe
 type Role = std::sync::Arc<std::sync::Mutex<serde_json::Value>>;
 
 fn steady_daemon(role: Role) -> (feed::catalog::Client, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    answering(move |path| {
+        if path.starts_with("/api/v1/session?") {
+            json!({"role": role.lock().unwrap().clone()})
+        } else if path.starts_with("/api/v1/requests") {
+            json!({"requests": [{"id": "r1", "kind": "permission", "tool": "Bash", "title": "Run the tests"}]})
+        } else if path.starts_with("/api/v1/session-settings") {
+            json!({"agentMode": "default"})
+        } else {
+            json!({})
+        }
+    })
+}
+
+pub(super) fn answering(answer: impl Fn(&str) -> serde_json::Value + Send + Sync + 'static) -> (feed::catalog::Client, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
     use std::io::{BufRead, Write};
+    let answer = std::sync::Arc::new(answer);
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let reads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counted = reads.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
-            let (role, counted) = (role.clone(), counted.clone());
+            let (answer, counted) = (answer.clone(), counted.clone());
             std::thread::spawn(move || {
                 let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
                 let mut line = String::new();
@@ -228,16 +244,7 @@ fn steady_daemon(role: Role) -> (feed::catalog::Client, std::sync::Arc<std::sync
                     }
                 }
                 let path = line.split_whitespace().nth(1).unwrap_or_default().to_string();
-                let reply = if path.starts_with("/api/v1/session?") {
-                    json!({"role": role.lock().unwrap().clone()})
-                } else if path.starts_with("/api/v1/requests") {
-                    json!({"requests": [{"id": "r1", "kind": "permission", "tool": "Bash", "title": "Run the tests"}]})
-                } else if path.starts_with("/api/v1/session-settings") {
-                    json!({"agentMode": "default"})
-                } else {
-                    json!({})
-                };
-                let reply = reply.to_string();
+                let reply = answer(&path).to_string();
                 let mut stream = stream;
                 let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
                 counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -247,7 +254,7 @@ fn steady_daemon(role: Role) -> (feed::catalog::Client, std::sync::Arc<std::sync
     (feed::catalog::Client::new(&base, "t"), reads)
 }
 
-fn until_quiet(rt: &mut Runtime<App>, reads: &std::sync::atomic::AtomicUsize) {
+pub(super) fn until_quiet(rt: &mut Runtime<App>, reads: &std::sync::atomic::AtomicUsize) {
     let started = std::time::Instant::now();
     let (mut seen, mut still) = (usize::MAX, 0);
     while still < 40 {
@@ -469,4 +476,214 @@ fn a_new_request_beside_an_unchanged_chat_row_shows_without_a_new_chat_list() {
         rt.frame(DT);
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
+}
+
+fn live_pane(rt: &mut Runtime<App>, id: &str) -> feed::wake::Sender<Message> {
+    let (stream, live) = agenthail_ui::wake::channel();
+    let mut live = Some(live);
+    rt.update_if(|s, _| {
+        let mut pane = crate::transcript::Pane::new();
+        pane.live = live.take();
+        pane.caught_up = true;
+        s.panes.insert(id.to_string(), pane);
+        false
+    });
+    stream
+}
+
+fn said(seq: u64, items: serde_json::Value) -> Message {
+    let items: Vec<feed::Item> = serde_json::from_value(items).unwrap();
+    Message::Batch(feed::source::Batch { seq, events: items.into_iter().map(feed::wire::Event::Upsert).collect() })
+}
+
+fn reply(text: &str) -> serde_json::Value {
+    json!([{"id": "r", "kind": "message", "role": "assistant", "text": text}])
+}
+
+fn seq_of(rt: &Runtime<App>, id: &str) -> u64 {
+    rt.state.panes[id].transcript.seq
+}
+
+#[test]
+fn output_of_a_chat_not_on_screen_never_redraws_and_lands_within_a_quarter_second() {
+    let mut rt = open("a");
+    let b = live_pane(&mut rt, "b");
+    settle(&mut rt);
+    let before = VIEWS.get();
+    let mut applied = 0;
+    let mut text = String::new();
+    for seq in 1..=60u64 {
+        text.push_str("more ");
+        b.send(said(seq, reply(&text))).unwrap();
+        let at = seq_of(&rt, "b");
+        rt.frame(DT);
+        applied += u64::from(seq_of(&rt, "b") != at);
+    }
+    assert!(VIEWS.get() - before <= 1, "only the world's once-a-second rebuild redraws, never the stream itself: {}", VIEWS.get() - before);
+    assert!(applied <= 5, "a second of output lands at most about four times, landed {applied}");
+    for _ in 0..16 {
+        rt.frame(DT);
+    }
+    assert_eq!(seq_of(&rt, "b"), 60, "the last batch lands once the quarter second is up");
+}
+
+#[test]
+fn output_of_the_open_chat_redraws_at_most_about_thirty_times_a_second() {
+    let mut rt = open("a");
+    let a = live_pane(&mut rt, "a");
+    settle(&mut rt);
+    let before = VIEWS.get();
+    let mut text = String::new();
+    for seq in 1..=60u64 {
+        text.push_str("more ");
+        a.send(said(seq, reply(&text))).unwrap();
+        rt.frame(DT);
+    }
+    rt.frame(DT);
+    rt.frame(DT);
+    let views = VIEWS.get() - before;
+    assert!(views > 0 && views <= 34, "60 batches a frame apart redraw about every other frame, redrew {views}");
+    assert_eq!(seq_of(&rt, "a"), 60);
+}
+
+#[test]
+fn events_that_matter_land_at_once_after_the_output_queued_before_them() {
+    let ask = |id: &str| json!({"id": id, "kind": "toolCall", "title": "AskUserQuestion", "callId": "ask-1", "text": "{}"});
+    let cases: Vec<(&str, Message)> = vec![
+        ("a question asked", said(3, json!([ask("q1")]))),
+        ("a question answered", said(3, json!([{"id": "q1r", "kind": "toolResult", "callId": "ask-1", "text": "yes"}]))),
+        ("the turn finished", Message::Batch(feed::source::Batch { seq: 3, events: vec![feed::wire::Event::Done] })),
+        ("an error", Message::Batch(feed::source::Batch { seq: 3, events: vec![feed::wire::Event::SourceError("lost".into())] })),
+        ("a notice such as a usage limit", said(3, json!([{"id": "n1", "kind": "notice", "title": "Usage limit", "text": "Out of usage"}]))),
+        ("an event line", said(3, json!([{"id": "e1", "kind": "event", "title": "Compacted", "text": ""}]))),
+        ("the chat ended its turn", said(3, json!([{"id": "t1", "kind": "toolCall", "title": "agenthail_end_turn", "text": "{}"}]))),
+        ("the stream status", Message::Status("reconnecting".into())),
+        ("the stream ended", Message::Ended),
+        ("the history read caught up", Message::CaughtUp),
+    ];
+    for (name, event) in cases {
+        let mut rt = open("a");
+        let b = live_pane(&mut rt, "b");
+        b.send(said(1, json!([ask("q1")]))).unwrap();
+        rt.frame(DT);
+        assert_eq!(seq_of(&rt, "b"), 1, "{name}: the first batch after a quiet spell lands at once");
+        b.send(said(2, json!([{"id": "m2", "kind": "message", "role": "assistant", "text": "queued"}]))).unwrap();
+        rt.frame(DT);
+        assert_eq!(seq_of(&rt, "b"), 1, "{name}: plain output waits");
+        b.send(event).unwrap();
+        rt.frame(DT);
+        let items: Vec<&str> = rt.state.panes["b"].transcript.items().iter().map(|i| i.id.as_str()).collect();
+        assert!(items.contains(&"m2"), "{name}: the queued output landed with it, got {items:?}");
+        assert!(seq_of(&rt, "b") >= 2, "{name}: in order");
+    }
+}
+
+#[test]
+fn opening_a_chat_shows_its_queued_output_at_once() {
+    let mut rt = open("a");
+    let b = live_pane(&mut rt, "b");
+    b.send(said(1, reply("first"))).unwrap();
+    rt.frame(DT);
+    b.send(said(2, reply("first and second"))).unwrap();
+    rt.frame(DT);
+    assert_eq!(seq_of(&rt, "b"), 1, "held while the chat is not on screen");
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("b")));
+    assert_eq!(seq_of(&rt, "b"), 2, "caught up before the chat draws");
+}
+
+#[test]
+fn output_held_when_a_chat_is_rekeyed_moves_with_it() {
+    let mut rt = open("a");
+    let b = live_pane(&mut rt, "b");
+    b.send(said(1, reply("first"))).unwrap();
+    rt.frame(DT);
+    b.send(said(2, json!([{"id": "m2", "kind": "message", "role": "assistant", "text": "queued"}]))).unwrap();
+    rt.frame(DT);
+    assert_eq!(seq_of(&rt, "b"), 1, "held while the chat is not on screen");
+    rt.update(|s, _| {
+        crate::follow_rekeys(s, [("b".to_string(), "b2".to_string())]);
+    });
+    assert!(rt.state.panes["b2"].blocks.iter().any(|x| x.id == "item:m2"), "the held output shows under the chat's new id");
+}
+
+#[test]
+fn the_answer_to_a_question_asked_long_ago_lands_at_once() {
+    let mut rt = open("a");
+    let b = live_pane(&mut rt, "b");
+    b.send(said(1, json!([{"id": "q1", "kind": "toolCall", "title": "AskUserQuestion", "callId": "ask-1", "text": "{}"}]))).unwrap();
+    rt.frame(DT);
+    let many: Vec<serde_json::Value> = (0..40).map(|i| json!({"id": format!("x{i}"), "kind": "message", "role": "assistant", "text": "meanwhile"})).collect();
+    b.send(said(2, json!(many))).unwrap();
+    for _ in 0..20 {
+        rt.frame(DT);
+    }
+    assert_eq!(seq_of(&rt, "b"), 2);
+    b.send(said(3, reply("still going"))).unwrap();
+    rt.frame(DT);
+    b.send(said(4, json!([{"id": "q1r", "kind": "toolResult", "callId": "ask-1", "text": "yes"}]))).unwrap();
+    rt.frame(DT);
+    assert_eq!(seq_of(&rt, "b"), 4, "the answer and the output before it land together");
+}
+
+#[test]
+fn the_answer_to_a_question_from_an_earlier_page_lands_at_once() {
+    let mut rt = open("a");
+    let b = live_pane(&mut rt, "b");
+    let generation = rt.state.panes["b"].generation;
+    let page: Vec<feed::Item> = serde_json::from_value(json!([{"id": "q1", "kind": "toolCall", "title": "AskUserQuestion", "callId": "ask-1", "text": "{}"}])).unwrap();
+    send(&rt, Bg::Older("b".into(), generation, Ok(feed::history::Older { items: page, next: 0, anchored: true })));
+    b.send(said(1, reply("first"))).unwrap();
+    rt.frame(DT);
+    b.send(said(2, reply("first, then more"))).unwrap();
+    rt.frame(DT);
+    assert_eq!(seq_of(&rt, "b"), 1, "plain output waits");
+    b.send(said(3, json!([{"id": "q1r", "kind": "toolResult", "callId": "ask-1", "text": "yes"}]))).unwrap();
+    rt.frame(DT);
+    assert_eq!(seq_of(&rt, "b"), 3, "the answer and the output before it land together");
+}
+
+#[test]
+fn a_chat_no_longer_listed_redraws_when_its_lookup_answers_differently_and_not_when_it_answers_the_same() {
+    if !isolated("redraw::a_chat_no_longer_listed_redraws_when_its_lookup_answers_differently_and_not_when_it_answers_the_same") {
+        return;
+    }
+    let said: Role = std::sync::Arc::new(std::sync::Mutex::new(json!("Hello")));
+    let replying = said.clone();
+    let (client, reads) = answering(move |path| {
+        if path.starts_with("/api/v1/session?") {
+            json!({"session": {"id": "z", "name": "Old chat"}, "exchanges": [{"user": "Hi", "assistant": replying.lock().unwrap().clone()}]})
+        } else {
+            json!({})
+        }
+    });
+    let dir = Dir::new("redraw-looked");
+    let mut app = app(sessions(&["a"]), &dir);
+    app.fixtures = None;
+    let mut rt = counting(app);
+    rt.update(|s, _| {
+        s.hosts.connected(client);
+        s.snapshots = 1;
+        crate::over::nav::go(s, agenthail_ui::nav::Route::session("z"));
+    });
+    until_quiet(&mut rt, &reads);
+    let assistant = |rt: &Runtime<App>| match rt.state.missing.get("z").map(|m| &m.look) {
+        Some(crate::ui::gone::Look::Found(g)) => g.exchanges.first().map(|e| e.assistant.clone()),
+        _ => None,
+    };
+    assert_eq!(assistant(&rt).as_deref(), Some("Hello"), "the lookup landed");
+    let again = |rt: &mut Runtime<App>| {
+        let before = VIEWS.get();
+        rt.update_if(|s, _| {
+            crate::ui::gone::changed(s, "z");
+            false
+        });
+        until_quiet(rt, &reads);
+        VIEWS.get() - before
+    };
+    let asked = reads.load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(again(&mut rt), 0, "the same answer again doesn't redraw");
+    assert!(reads.load(std::sync::atomic::Ordering::SeqCst) > asked, "the chat was looked up again");
+    *said.lock().unwrap() = json!("Goodbye");
+    assert!(again(&mut rt) > 0, "a different answer redraws");
+    assert_eq!(assistant(&rt).as_deref(), Some("Goodbye"));
 }

@@ -105,7 +105,7 @@ pub(crate) fn take(s: &mut App, message: Bg, tx: &mut Tx, arrived: &mut bool) ->
         Bg::Down(problem) => acted(|| ui::connect::down(s, problem)),
         Bg::Started(result) => acted(|| ui::connect::started(s, result)),
         Bg::OpenAgain => acted(|| ui::connect::open_again(s)),
-        Bg::Looked(id, seq, result) => acted(|| ui::gone::looked(s, &id, seq, result)),
+        Bg::Looked(id, seq, result) => ui::gone::looked(s, &id, seq, result),
         Bg::Fixed(id, seq, fix, result) => acted(|| ui::gone::fixed(s, &id, seq, fix, result)),
     }
 }
