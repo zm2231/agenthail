@@ -287,8 +287,7 @@ struct IOSSessionRow: View {
             }
             .font(.caption)
             .foregroundStyle(session.needsPerson ? PhonePalette.attention : PhonePalette.muted)
-            .lineLimit(1)
-            .fixedSize()
+            .lineLimit(2)
         } else if kind == .unavailable {
             Text("Unavailable")
                 .font(.caption)
@@ -336,8 +335,7 @@ struct IOSSessionRow: View {
             Text(said)
                 .font(.caption)
                 .foregroundStyle(PhonePalette.muted)
-                .lineLimit(1)
-                .fixedSize()
+                .lineLimit(2)
         } else if SessionDisplayKind.idleLead(session) {
             HStack(spacing: 4) {
                 Image(systemName: "flag")
