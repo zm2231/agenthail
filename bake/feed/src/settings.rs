@@ -289,8 +289,6 @@ impl Chip {
             return self.value.clone();
         }
         match self.key {
-            "effort" => "Effort".into(),
-            "mode" => "Default mode".into(),
             "account" => "Project default".into(),
             _ => "Default".into(),
         }
@@ -543,7 +541,9 @@ mod tests {
         assert_eq!((chips[0].value.as_str(), chips[0].label().as_str()), ("opus", "Opus 5.5"));
         assert!(chips[0].changeable && !chips[0].next_turn);
         assert_eq!(ids(&chips[1]), vec!["low", "medium", "high", "xhigh", "max"]);
-        assert_eq!(chips[1].label(), "Effort");
+        assert_eq!(chips[1].label(), "Default", "an unreported effort reads as a value beside its name");
+        let unset = Chip { value: String::new(), choices: Vec::new(), ..chips[2].clone() };
+        assert_eq!(unset.label(), "Default", "an unreported mode reads as a value beside its name");
         assert_eq!(chips[1].note.as_deref(), Some("the Claude host reports no effort for this session"));
         assert_eq!(chips[2].label(), "Bypass permissions");
         assert!(chips[2].changeable);
