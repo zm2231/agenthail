@@ -187,7 +187,7 @@ impl Page {
             self.view = Some(view);
         }
         let Some(view) = &self.view else { return Ok(false) };
-        if !matches!(&self.cookie, Cookie::Setting(_, v, _) | Cookie::Set(v) if *v == cookie.value) {
+        if !matches!(self.cookie, Cookie::Setting(..)) && self.cookie != Cookie::Set(cookie.value.clone()) {
             let (handed, taken) = (self.handed + 1, self.taken.0.clone());
             view.hand(cookie, &self.url, Box::new(move || taken.send(handed).unwrap_or(())))?;
             self.handed = handed;

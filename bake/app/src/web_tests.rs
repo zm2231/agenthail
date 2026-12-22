@@ -487,27 +487,42 @@ fn a_cookie_the_store_refuses_fails_that_page_alone_and_reload_tries_again() {
     assert_eq!(store.borrow().handed.iter().filter(|Handed(page, ..)| page == A).count(), 1, "Reload hands the cookie over again");
 }
 
+fn handed_values(store: &std::rc::Rc<std::cell::RefCell<Store>>) -> Vec<String> {
+    store.borrow().handed.iter().map(|Handed(_, value, _)| value.clone()).collect()
+}
+
 #[test]
-fn a_renewed_cookie_is_stored_without_reloading_and_only_the_newest_answer_counts() {
+fn one_cookie_hand_over_at_a_time_and_the_wanted_one_goes_next() {
     let (mut web, store) = faked();
     web.pump(Some(A));
     web.pump(Some(A));
-    answer(&store, 0);
-    web.pump(Some(A));
-    assert_eq!(store.borrow().loaded.len(), 1);
     sign(&mut web, "v2");
     web.pump(Some(A));
-    sign(&mut web, "v3");
+    assert_eq!(handed_values(&store), ["v"], "a newer cookie waits while one is being stored");
+    answer(&store, 0);
     web.pump(Some(A));
-    let values: Vec<String> = store.borrow().handed.iter().map(|Handed(_, value, _)| value.clone()).collect();
-    assert_eq!(values, ["v", "v2", "v3"]);
+    assert_eq!(handed_values(&store), ["v", "v2"], "the wanted cookie goes once the older one is stored");
+    assert!(store.borrow().loaded.is_empty(), "nothing loads before the wanted cookie is stored");
     answer(&store, 1);
     web.pump(Some(A));
-    assert!(matches!(&web.pages[A].cookie, Cookie::Setting(_, v, _) if v == "v3"), "an answer for an older cookie is ignored");
+    assert_eq!(store.borrow().loaded, [A]);
+
+    sign(&mut web, "v3");
+    web.pump(Some(A));
+    sign(&mut web, "v4");
+    web.pump(Some(A));
+    assert_eq!(handed_values(&store), ["v", "v2", "v3"], "a renewal waits for the one before it");
+    web.pages[A].follow.0.send(OTHER.into()).unwrap();
+    web.pump(Some(A));
     answer(&store, 2);
     web.pump(Some(A));
-    assert_eq!(web.pages[A].cookie, Cookie::Set("v3".into()));
-    assert_eq!(store.borrow().loaded.len(), 1, "a renewed cookie never reloads the page");
+    assert_eq!(handed_values(&store), ["v", "v2", "v3", "v4"]);
+    assert!(matches!(&web.pages[A].cookie, Cookie::Setting(_, v, _) if v == "v4"));
+    assert_eq!(store.borrow().loaded, [A], "nothing loads with a cookie that is no longer wanted");
+    answer(&store, 3);
+    web.pump(Some(A));
+    assert_eq!(web.pages[A].cookie, Cookie::Set("v4".into()));
+    assert_eq!(store.borrow().loaded, [A, OTHER], "the waiting link loads once the wanted cookie is stored, and the page never reloads");
 }
 
 #[test]
