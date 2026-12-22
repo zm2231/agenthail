@@ -320,7 +320,7 @@ fn entry_el(cx: &Cx, block: &str, entry: &Entry, k: &Kit) -> El {
         .radius(radius::CONTROL)
         .hover(agenthail_ui::theme::hover())
         .child(icon(glyph, k.text_size(14.0)).color(if failure { agenthail_ui::theme::fail() } else { agenthail_ui::theme::ink3() }))
-        .child(text(title).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink()))
+        .child(text(title).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink()).truncate().shrink().min_w(0.0))
         .child(text(detail).font(k.text(if code { META.mono() } else { agenthail_ui::theme::META })).color(agenthail_ui::theme::ink2()).truncate().grow(1.0).min_w(0.0));
     if failure {
         line_el = line_el.child(text("failed").font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::fail()));
@@ -378,10 +378,13 @@ fn work_el(cx: &Cx, id: &str, work: &Work, open: bool, k: &Kit) -> El {
         .ml(-space::S8)
         .radius(radius::CONTROL)
         .hover(agenthail_ui::theme::hover())
+        .shrink()
+        .min_w(0.0)
         .child(lead)
-        .child(text(label).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink2()))
+        .child(text(label).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink2()).truncate().shrink().min_w(0.0))
         .child(icon(if shown && work.folds { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, k.text_size(12.0)).color(agenthail_ui::theme::ink3()))
         .on_press(toggle(id.to_string()));
+    let head = row().w_full().child(head);
     let entries: Vec<&Entry> = if shown {
         work.entries.iter().collect()
     } else if work.live {
@@ -410,7 +413,7 @@ fn agent_el(cx: &Cx, block: &str, entry: &AgentEntry, k: &Kit) -> El {
         .gap(space::S8)
         .items_center()
         .child(icon(if incoming { &icons::CORNER } else { &icons::ARROW_RIGHT }, k.text_size(12.0)).color(ink3()))
-        .child(text(said.clone()).font(k.text(rune::TextStyle { weight: BODY_STRONG.weight, ..META })).color(ink()))
+        .child(text(said.clone()).font(k.text(rune::TextStyle { weight: BODY_STRONG.weight, ..META })).color(ink()).truncate().shrink().min_w(0.0))
         .children(who.computer.as_ref().map(|c| text(format!("on {c}")).font(k.text(META)).color(ink3())));
     if !expanded {
         head = head.child(text(first_line(&entry.agent.summary, 400)).font(k.text(META)).color(ink2()).truncate().grow(1.0).min_w(0.0));
@@ -478,11 +481,13 @@ fn block_el(cx: &Cx, block: &Block, open: bool, gap: f32, last: bool, k: &Kit) -
                 .ml(-space::S8)
                 .radius(radius::CONTROL)
                 .hover(agenthail_ui::theme::hover())
+                .shrink()
+                .min_w(0.0)
                 .child(icon(&icons::MESSAGE, k.text_size(14.0)).color(agenthail_ui::theme::ink3()))
-                .child(text(label.clone()).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink2()))
+                .child(text(label.clone()).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink2()).truncate().shrink().min_w(0.0))
                 .child(icon(if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, k.text_size(12.0)).color(agenthail_ui::theme::ink3()))
                 .on_press(toggle(block.id.clone()));
-            let mut c = col().w_full().gap(6.0).items_start().child(head);
+            let mut c = col().w_full().gap(6.0).items_start().child(row().w_full().child(head));
             if open {
                 c = c.children(members.iter().map(|e| agent_el(cx, &block.id, e, k)));
             }
