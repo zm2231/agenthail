@@ -223,20 +223,20 @@ fn shot() {
         render(&mut rt, SIZE, &out.join(format!("{screen}-from-1.6-to-{scale}.png")));
     }
     let agents = crate::settings::TABS.iter().position(|t| *t == "Agents").expect("an Agents tab");
-    for (name, tab, page) in [("settings", 0, 0), ("keyboard", 1, 2), ("agents", agents, 0)] {
-        let mut rt = settings_on(tab, page);
+    for (name, tab) in [("settings", 0), ("general", crate::settings::GENERAL_TAB), ("agents", agents)] {
+        let mut rt = settings_on(tab);
         render(&mut rt, SETTINGS, &out.join(format!("{name}-{scale}.png")));
     }
     let mut rt = roles_shown();
     render(&mut rt, SETTINGS, &out.join(format!("roles-{scale}.png")));
 }
 
-pub(super) const SETTINGS: (f32, f32) = (720.0, 620.0);
+pub(super) const SETTINGS: (f32, f32) = crate::settings::SIZE;
 const LONG_ROLE: &str = "release-captain-for-the-weekly-train-42";
 
 fn roles_shown() -> Runtime<crate::settings::Prefs> {
     let agents = crate::settings::TABS.iter().position(|t| *t == "Agents").expect("an Agents tab");
-    let mut rt = settings_on(agents, 0);
+    let mut rt = settings_on(agents);
     rt.update(|s, _| {
         let roles = serde_json::from_value(json!({"roles": [
             {"name": "lead", "builtIn": true},
@@ -265,7 +265,7 @@ fn a_long_role_name_stays_inside_the_role_list_at_larger_text() {
     assert!(row[3] > lead[3] * 1.5, "the long name wraps onto more lines: {row:?} vs {lead:?}");
 }
 
-pub(super) fn settings_on(tab: usize, page: usize) -> Runtime<crate::settings::Prefs> {
+pub(super) fn settings_on(tab: usize) -> Runtime<crate::settings::Prefs> {
     let spec = AppSpec::<crate::settings::Prefs> {
         poll: Some(crate::settings::poll),
         fonts: rune_theme_opencode::FONTS,
@@ -273,27 +273,11 @@ pub(super) fn settings_on(tab: usize, page: usize) -> Runtime<crate::settings::P
         ..AppSpec::new("Settings", SETTINGS, crate::settings::init, crate::settings::view)
     };
     let mut rt = rune::App::new(spec).headless_runtime(SETTINGS, Env { system_dark: true, scale: 1.0 });
-    rt.update(|s, _| {
-        s.tab = tab;
-        s.general_page = page;
-    });
+    rt.update(|s, _| s.tab = tab);
     rt.frame(DT);
     rt.settle_all();
     rt.frame(DT);
     rt
-}
-
-#[test]
-fn the_open_settings_tab_stays_in_view_when_larger_text_makes_the_tabs_scroll() {
-    if !isolated("text_scale::the_open_settings_tab_stays_in_view_when_larger_text_makes_the_tabs_scroll") {
-        return;
-    }
-    crate::look::hold_text_scale(Some(1.6));
-    let agents = crate::settings::TABS.iter().position(|t| *t == "Agents").expect("an Agents tab");
-    let rt = settings_on(agents, 0);
-    let [x, _, w, _] = rt.presented("settings-tabs").expect("the tab strip is on screen").0;
-    let [sx, _, sw, _] = rt.presented(&format!("settings-tabs/segment{agents}")).expect("the Agents tab is laid out").0;
-    assert!(sx >= x - 0.5 && sx + sw <= x + w + 0.5, "the Agents tab {:?} shows inside the strip {:?}", (sx, sw), (x, w));
 }
 
 #[test]
@@ -326,22 +310,24 @@ fn command_zero_resets_the_text_size_and_shift_command_n_opens_now() {
 }
 
 #[test]
-fn every_settings_tab_can_be_reached_when_larger_text_makes_the_tabs_scroll() {
-    if !isolated("text_scale::every_settings_tab_can_be_reached_when_larger_text_makes_the_tabs_scroll") {
+fn every_settings_tab_is_listed_and_opens_at_larger_text() {
+    if !isolated("text_scale::every_settings_tab_is_listed_and_opens_at_larger_text") {
         return;
     }
     crate::look::hold_text_scale(Some(1.6));
-    let rt = settings_on(0, 0);
-    let [x, _, w, _] = rt.presented("settings-tabs").expect("the tab strip is on screen").0;
-    let [sx, _, sw, _] = rt.presented("settings-tabs/segment0").expect("the Overview tab is laid out").0;
-    assert!(sx >= x - 0.5 && sx + sw <= x + w + 0.5, "Overview {:?} shows inside the strip {:?} at the start", (sx, sw), (x, w));
-    crate::look::hold_text_scale(Some(1.0));
-    let rt = settings_on(0, 0);
-    let [x, _, w, _] = rt.presented("settings-tabs").unwrap().0;
-    let first = rt.presented("settings-tabs/segment0").unwrap().0;
-    let last = rt.presented(&format!("settings-tabs/segment{}", crate::settings::TABS.len() - 1)).unwrap().0;
-    let (left, right) = (first[0] - x, x + w - (last[0] + last[2]));
-    assert!(left > 8.0 && (left - right).abs() < 1.0, "the tabs sit centred when they fit: {left} vs {right}");
+    let mut rt = settings_on(0);
+    let list = rt.presented(crate::settings::TAB_LIST).expect("the tab list is on screen").0;
+    for (i, name) in crate::settings::TABS.iter().enumerate() {
+        let tab = rt.presented(&crate::settings::tab_key(i)).unwrap_or_else(|| panic!("{name} is listed")).0;
+        assert!(tab[0] >= list[0] - 0.5 && tab[0] + tab[2] <= list[0] + list[2] + 0.5, "{name} {tab:?} fits the list's width {list:?}");
+        assert!(tab[1] >= list[1] - 0.5 && tab[1] + tab[3] <= list[1] + list[3] + 0.5, "{name} {tab:?} shows without scrolling in {list:?}");
+    }
+    let last = crate::settings::TABS.len() - 1;
+    let (x, y) = rt.find(&crate::settings::tab_key(last)).expect("the last tab can be clicked");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(DT);
+    assert_eq!(rt.state.tab, last, "clicking it opens it");
 }
 
 #[test]
@@ -473,74 +459,6 @@ fn the_sidebar_shows_nows_keys_only_while_no_command_holds_them() {
     rt.key(rune::KeyEvent { key: rune::Key::Command('n'), mods: rune::Mods { cmd: true, shift: true, ..rune::Mods::default() } });
     rt.frame(DT);
     assert!((rt.state.route() != Some(&agenthail_ui::nav::Route::Home)), "and ⇧⌘N does what was saved for it");
-}
-
-#[test]
-fn the_settings_tabs_show_which_side_has_more_when_larger_text_makes_them_scroll() {
-    if !isolated("text_scale::the_settings_tabs_show_which_side_has_more_when_larger_text_makes_them_scroll") {
-        return;
-    }
-    let agents = crate::settings::TABS.iter().position(|t| *t == "Agents").expect("an Agents tab");
-    let sides = |scale: f32, tab: usize| {
-        crate::look::hold_text_scale(Some(scale));
-        let mut rt = settings_on(tab, 0);
-        for _ in 0..3 {
-            rt.frame(DT);
-        }
-        rt.settle_all();
-        rt.frame(DT);
-        (rt.presented("settings-tabs-before").is_some(), rt.presented("settings-tabs-after").is_some())
-    };
-    assert_eq!(sides(1.0, 0), (false, false), "the tabs fit at 1.0");
-    for scale in [1.5, 1.6] {
-        assert_eq!(sides(scale, 0), (false, true), "with Overview open at {scale}, more tabs wait to the right");
-        assert_eq!(sides(scale, agents), (true, false), "with Agents open at {scale}, more tabs wait to the left");
-    }
-    crate::look::hold_text_scale(Some(1.6));
-    let mut rt = settings_on(0, 0);
-    let settle = |rt: &mut Runtime<crate::settings::Prefs>| {
-        for _ in 0..40 {
-            rt.frame(DT);
-        }
-        rt.settle_all();
-        rt.frame(DT);
-    };
-    let press = |rt: &mut Runtime<crate::settings::Prefs>, key: &str| {
-        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} is shown"));
-        rt.pointer_move(x, y);
-        rt.pointer_down(x, y);
-        rt.pointer_up(x, y);
-    };
-    let first = |rt: &Runtime<crate::settings::Prefs>| rt.presented("settings-tabs/segment0").expect("Overview is laid out").0[0];
-    settle(&mut rt);
-    let start = first(&rt);
-    press(&mut rt, "settings-tabs-after");
-    settle(&mut rt);
-    assert!(first(&rt) < start - 50.0, "the right chevron scrolls toward the later tabs: {start} -> {}", first(&rt));
-    assert_eq!(rt.state.tab, 0, "and leaves the open tab alone");
-    for _ in 0..4 {
-        if rt.presented("settings-tabs-after").is_some() {
-            press(&mut rt, "settings-tabs-after");
-            settle(&mut rt);
-        }
-    }
-    assert!(rt.presented("settings-tabs-after").is_none(), "at the end the right chevron goes");
-    let end = first(&rt);
-    press(&mut rt, "settings-tabs-before");
-    settle(&mut rt);
-    assert!(first(&rt) > end + 50.0, "the left chevron scrolls back toward Overview: {end} -> {}", first(&rt));
-    assert_eq!(rt.state.tab, 0, "while Overview stays open");
-
-    rt.update(|_, tx| tx.scroll_to_x("settings-tabs", 0.0));
-    settle(&mut rt);
-    assert!(rt.presented("settings-tabs-before").is_none(), "back at the start the left chevron goes");
-    rt.update(|_, tx| tx.scroll_to_x("settings-tabs", 10_000.0));
-    settle(&mut rt);
-    let scrolled = first(&rt);
-    assert!(rt.presented("settings-tabs-after").is_none() && rt.presented("settings-tabs-before").is_some(), "scrolled by hand to the end, only the left chevron shows");
-    press(&mut rt, "settings-tabs-before");
-    settle(&mut rt);
-    assert!(first(&rt) > scrolled + 50.0 && rt.state.tab == 0, "after a scroll by hand the left chevron still moves the strip: {scrolled} -> {}", first(&rt));
 }
 
 #[test]
@@ -786,7 +704,7 @@ fn legible_shot() {
                     settled(&mut rt);
                     render(&mut rt, SIZE, &out.join(format!("{screen}-{tag}.png")));
                 }
-                let mut rt = settings_on(0, 0);
+                let mut rt = settings_on(0);
                 rt.set_system_dark(dark);
                 rt.set_system_increased_contrast(increased);
                 for _ in 0..6 {

@@ -62,7 +62,7 @@ impl Metrics {
         },
         column_max: 780.0,
         centre_min: 640.0,
-        settings_width: 600.0,
+        settings_width: 560.0,
     };
 }
 

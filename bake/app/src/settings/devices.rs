@@ -4,12 +4,12 @@ use feed::catalog::Client;
 use feed::devices::{self as dev, Cancel, Device, Host, Pairing, PairingStatus, Progress, RemoteAccess};
 use feed::prefs::Failure;
 use rune::{El, ImageFilter, Pixels, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit};
+use rune_kit::{ControlSize, Dialog, Kit};
 use time::OffsetDateTime;
 
 use super::parts::{self, line, section};
 use super::{Done, Prefs, Read, Section, busy, saving, write};
-use agenthail_ui::theme::{self, BODY, META, pass, fail, ink2};
+use agenthail_ui::theme::{self, BODY, META};
 
 const CHECK_EVERY: Duration = Duration::from_millis(1500);
 const QR_SHOWN: Duration = Duration::from_secs(60);
@@ -345,7 +345,7 @@ fn qr(pixels: &Pixels) -> El {
 }
 
 fn note(s: &Prefs, f: &Failure, k: &Kit) -> El {
-    row().w_full().px(10.0).py(10.0).child(parts::failure(s, f, k).grow(1.0))
+    row().w_full().px(12.0).py(12.0).child(parts::failure(s, f, k).grow(1.0))
 }
 
 fn phone(s: &Prefs, r: &RemoteAccess, k: &Kit) -> El {
@@ -371,45 +371,45 @@ fn browser(s: &Prefs, r: &RemoteAccess, k: &Kit) -> El {
         Some(_) => r.dns_name.clone().filter(|d| !d.is_empty()).unwrap_or_else(|| "Browser link".into()),
         None => "Browser link hidden".into(),
     };
-    let copy_label = if s.dev.copied_until.is_some() { "Copied" } else { "Copy Browser Link" };
-    let copy = Button::new(copy_label).control_size(ControlSize::Small).disabled(s.dev.linking.is_some() || busy(s)).on_press(|s: &mut Prefs| link(s, Use::Copy)).build(k).key("settings-browser-copy");
-    let show_label = if shown.is_some() { "Hide QR Code" } else { "Show QR Code" };
+    let copy_label = if s.dev.copied_until.is_some() { "Copied" } else { "Copy browser link" };
+    let copy = parts::button(copy_label).control_size(ControlSize::Small).disabled(s.dev.linking.is_some() || busy(s)).on_press(|s: &mut Prefs| link(s, Use::Copy)).build(k).key("settings-browser-copy");
+    let show_label = if shown.is_some() { "Hide QR code" } else { "Show QR code" };
     let showing = shown.is_some();
-    let show = Button::new(show_label)
+    let show = parts::button(show_label)
         .control_size(ControlSize::Small)
         .disabled(!showing && (s.dev.linking.is_some() || busy(s)))
         .on_press(move |s: &mut Prefs| if showing { hide_link(s) } else { link(s, Use::Show) })
         .build(k)
         .key("settings-browser-qr");
     let words = col()
-        .gap(6.0)
+        .gap(8.0)
         .grow(1.0)
         .min_w(0.0)
         .child(text(title).font(k.text(BODY)).color(theme::ink()).wrap())
-        .child(text(BROWSER_LINK).font(k.text(META)).color(ink2()).wrap())
+        .child(text(BROWSER_LINK).font(k.text(META)).color(theme::ink2()).wrap())
         .child(row().gap(8.0).items_center().pt(2.0).child(copy).child(show));
-    let body = row().w_full().gap(14.0).items_start().px(14.0).py(12.0).children(shown.map(qr)).child(words);
+    let body = row().w_full().gap(12.0).items_start().px(16.0).py(12.0).children(shown.map(qr)).child(words);
     section("Open in a browser", vec![body], None, k)
 }
 
 fn pair(s: &Prefs, enabled: bool, k: &Kit) -> El {
     let mut rows = Vec::new();
     if let Some((p, pixels)) = &s.dev.pairing {
-        let cancel = Button::new("Cancel").control_size(ControlSize::Small).on_press(cancel).build(k).key("settings-pair-cancel");
+        let cancel = parts::button("Cancel").control_size(ControlSize::Small).on_press(cancel).build(k).key("settings-pair-cancel");
         let words = col()
-            .gap(6.0)
+            .gap(8.0)
             .grow(1.0)
             .min_w(0.0)
             .child(text("Waiting for the iPhone").font(k.text(BODY)).color(theme::ink()))
-            .child(text(format!("Scan with the iPhone's camera, or with Scan pairing code in Agenthail. {}", p.deadline(OffsetDateTime::now_utc()))).font(k.text(META)).color(ink2()).wrap())
-            .child(text(p.endpoint.clone()).font(k.text(META)).color(ink2()).wrap())
-            .children(s.dev.unchecked.clone().map(|u| text(u).font(k.text(META)).color(fail()).wrap()))
+            .child(text(format!("Scan with the iPhone's camera, or with Scan pairing code in Agenthail. {}", p.deadline(OffsetDateTime::now_utc()))).font(k.text(META)).color(theme::ink2()).wrap())
+            .child(text(p.endpoint.clone()).font(k.text(META)).color(theme::ink2()).wrap())
+            .children(s.dev.unchecked.clone().map(|u| text(u).font(k.text(META)).color(theme::fail()).wrap()))
             .child(row().pt(2.0).child(cancel));
-        rows.push(row().w_full().gap(14.0).items_start().px(14.0).py(12.0).children(pixels.as_ref().map(qr)).child(words));
+        rows.push(row().w_full().gap(12.0).items_start().px(16.0).py(12.0).children(pixels.as_ref().map(qr)).child(words));
     } else {
-        let label = if s.dev.starting { "Starting…" } else { "Show Pairing Code" };
-        let button = Button::new(label).control_size(ControlSize::Small).disabled(!enabled || s.dev.starting || s.dev.abandoned || busy(s) || s.client.is_none()).on_press(start).build(k).key("settings-pair");
-        rows.push(row().w_full().px(14.0).py(10.0).child(button));
+        let label = if s.dev.starting { "Starting…" } else { "Show pairing code" };
+        let button = parts::button(label).control_size(ControlSize::Small).disabled(!enabled || s.dev.starting || s.dev.abandoned || busy(s) || s.client.is_none()).on_press(start).build(k).key("settings-pair");
+        rows.push(row().w_full().px(16.0).py(12.0).child(button));
     }
     if let Some(n) = &s.dev.notice {
         rows.push(parts::words(n.clone(), k));
@@ -430,8 +430,8 @@ fn devices(s: &Prefs, k: &Kit) -> El {
             list.iter()
                 .map(|d| {
                     let target = d.clone();
-                    let revoke = Button::new("Revoke")
-                        .variant(ButtonVariant::Danger)
+                    let revoke = parts::button("Revoke")
+                        .skin_with(parts::danger)
                         .control_size(ControlSize::Small)
                         .disabled(busy(s))
                         .on_press(move |s: &mut Prefs| s.dev.revoking = Some(target.clone()))
@@ -452,12 +452,12 @@ fn confirm(s: &Prefs, layer: &mut Vec<El>, k: &Kit) {
         .w_full()
         .gap(8.0)
         .px(16.0)
-        .py(14.0)
+        .py(12.0)
         .child(el().grow(1.0))
-        .child(Button::new("Cancel").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(close).build(k).key("revoke-cancel"))
+        .child(parts::button("Cancel").control_size(ControlSize::Small).on_press(close).build(k).key("revoke-cancel"))
         .child(
-            Button::new("Disconnect")
-                .variant(ButtonVariant::Danger)
+            parts::button("Disconnect")
+                .skin_with(parts::danger)
                 .control_size(ControlSize::Small)
                 .disabled(busy(s))
                 .on_press(revoke)
@@ -475,16 +475,16 @@ fn confirm(s: &Prefs, layer: &mut Vec<El>, k: &Kit) {
 }
 
 fn host_row(h: &Host, k: &Kit) -> El {
-    let state = text(h.state_label()).font(k.text(BODY)).color(if h.healthy() { pass() } else { fail() });
-    let mut c = col().w_full().gap(2.0).px(14.0).py(10.0).child(row().w_full().gap(16.0).items_center().child(text(h.name.clone()).font(k.text(BODY)).color(theme::ink()).grow(1.0)).child(state));
+    let state = text(h.state_label()).font(k.text(BODY)).color(if h.healthy() { theme::ink2() } else { theme::fail() });
+    let mut c = col().w_full().gap(2.0).px(16.0).py(12.0).child(row().w_full().gap(16.0).items_center().child(text(h.name.clone()).font(k.text(BODY)).color(theme::ink()).grow(1.0)).child(state));
     if let Some(detail) = h.detail.clone().filter(|d| !d.is_empty()) {
-        c = c.child(text(detail).font(k.text(META)).color(ink2()).wrap());
+        c = c.child(text(detail).font(k.text(META)).color(theme::ink2()).wrap());
     }
     if let Some(build) = &h.build {
-        c = c.child(text(build.label()).font(k.text(META)).color(ink2()));
+        c = c.child(text(build.label()).font(k.text(META)).color(theme::ink2()));
     }
     if let Some(notice) = h.notice.clone().filter(|n| !n.is_empty()) {
-        c = c.child(text(notice).font(k.text(META)).color(fail()).wrap());
+        c = c.child(text(notice).font(k.text(META)).color(theme::fail()).wrap());
     }
     c
 }

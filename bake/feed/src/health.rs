@@ -148,7 +148,7 @@ pub enum Fix {
 impl Fix {
     pub fn label(&self) -> &str {
         match self {
-            Fix::BrowserSignIn => "Open Browser Sign-in",
+            Fix::BrowserSignIn => "Open browser sign-in",
             Fix::Repair { label, .. } => label,
         }
     }
@@ -311,7 +311,7 @@ fn signin_reason(text: &str) -> String {
 fn repair_label(action: &str, daemon_label: Option<&str>) -> String {
     match action {
         "codex-launch" => "Launch Codex".into(),
-        "runtime-ensure" => "Start Codex Service".into(),
+        "runtime-ensure" => "Start Codex service".into(),
         _ => daemon_label.filter(|l| !l.is_empty()).unwrap_or("Fix").into(),
     }
 }
@@ -473,7 +473,7 @@ mod tests {
             "runtime": {"name": "Codex app server", "reachable": true, "durable": false, "problem": "unsupervised", "detail": "Not under launchd", "remediation": "agenthail runtime ensure", "notes": [{"problem": "x", "message": "Old build", "remediation": "update"}]}}));
         let p = problem(&ensure).unwrap();
         assert_eq!(p.sentence, "The Codex background service will stop after a restart.");
-        assert_eq!(p.fix.as_ref().map(Fix::label), Some("Start Codex Service"));
+        assert_eq!(p.fix.as_ref().map(Fix::label), Some("Start Codex service"));
         assert_eq!(p.details, vec!["Codex app server is reachable but not supervised", "Codex app server is open now but will not restart automatically.", "Not under launchd. Fix: agenthail runtime ensure", "Old build. Fix: update"]);
         let stopped = problem(&surface(json!({"name": "codex", "health": "degraded", "healthDetail": "down", "repairAction": "runtime-ensure"}))).unwrap();
         assert_eq!(stopped.sentence, "The Codex background service isn't running.");

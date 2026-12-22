@@ -1,10 +1,10 @@
 use feed::look::{self as fl, Change, View};
 use rune::{Color, El, el, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, SegmentedControl, Slider};
+use rune_kit::{ControlSize, Kit, SegmentedControl, Slider};
 
 use super::{Prefs, number, set, slide, write, writing};
 use crate::settings::parts;
-use agenthail_ui::theme::{self, META, ink2};
+use agenthail_ui::theme::{self, META};
 
 const ACCENTS: [&str; 6] = ["#4f8ff7", "#3fb68b", "#e9a23b", "#e5534b", "#a371f7", "#e86ba5"];
 
@@ -21,8 +21,7 @@ pub(super) fn override_chip(s: &Prefs, view: &View, key: &'static str, label: &s
     let owner = fl::owner(&line, &crate::look::device());
     let change = Change::clear_override(key, label, &line);
     Some(
-        Button::new(format!("{owner} ↺"))
-            .variant(ButtonVariant::Ghost)
+        parts::button(format!("{owner} ↺"))
             .help(format!("{owner} has its own value for this. Click to clear it."))
             .control_size(ControlSize::Small)
             .disabled(writing(s))
@@ -75,7 +74,7 @@ pub(super) struct Slide {
 pub(super) fn slider(s: &Prefs, view: &View, Slide { key, label, range, fallback, unit }: Slide, disabled: bool, k: &Kit) -> El {
     let v = value(s, view, key, fallback);
     let control = row()
-        .gap(10.0)
+        .gap(12.0)
         .items_center()
         .child(
             Slider::new(format!("appearance-{key}"), v)
@@ -88,7 +87,7 @@ pub(super) fn slider(s: &Prefs, view: &View, Slide { key, label, range, fallback
                 .on_change(move |s: &mut Prefs, n, done| slide(s, key, &label.to_lowercase(), n, done))
                 .build(k),
         )
-        .child(text(format!("{}{unit}", number(v))).font(k.text(META)).color(ink2()).w(44.0));
+        .child(text(format!("{}{unit}", number(v))).font(k.text(META)).color(theme::ink2()).w(44.0));
     row_for(s, view, key, label, control, k)
 }
 
@@ -108,7 +107,7 @@ pub(super) fn swatch(fill: El, selected: bool, help: &str, press: impl Fn(&mut P
 
 pub(super) fn accents(s: &Prefs, view: &View, k: &Kit) -> El {
     let current = chosen(view, "theme.accent", "system").to_string();
-    let mut r = row().gap(6.0).items_center().key("appearance-accents");
+    let mut r = row().gap(8.0).items_center().key("appearance-accents");
     let rainbow = el().linear_gradient(std::f32::consts::FRAC_PI_2, [(0.0, Color { r: 1.0, g: 0.1, b: 0.1, a: 1.0 }), (0.5, Color { r: 0.1, g: 0.8, b: 0.2, a: 1.0 }), (1.0, Color { r: 0.3, g: 0.2, b: 1.0, a: 1.0 })]);
     r = r.child(swatch(rainbow, current == "system", "System accent", |s: &mut Prefs| {
         if !writing(s) {
@@ -129,7 +128,7 @@ pub(super) fn accents(s: &Prefs, view: &View, k: &Kit) -> El {
         let c = fl::hex(&current).unwrap_or([0.5; 3]);
         el().fill(Color { r: fl::linear(c[0]), g: fl::linear(c[1]), b: fl::linear(c[2]), a: 1.0 })
     } else {
-        el().fill(theme::hover()).border(1.0, theme::ink3()).center().child(text("+").font(k.text(META)).color(theme::ink()))
+        el().fill(theme::selected()).border(1.0, theme::ink3()).center().child(text("+").font(k.text(META)).color(theme::ink()))
     };
     r = r.child(swatch(any, custom, "Any colour", |s: &mut Prefs| {
         if !writing(s) {

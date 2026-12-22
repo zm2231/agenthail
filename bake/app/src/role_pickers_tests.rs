@@ -11,7 +11,7 @@ const RENAME: &str = "Rename its own project";
 fn roles_with_actions(scale: f32) -> Runtime<Prefs> {
     crate::look::hold_text_scale(Some(scale));
     let agents = TABS.iter().position(|t| *t == "Agents").expect("an Agents tab");
-    let mut rt = settings_on(agents, 0);
+    let mut rt = settings_on(agents);
     rt.update(|s, _| {
         let roles = serde_json::from_value(json!({
             "roles": [{"name": "lead", "builtIn": true, "reach": "project", "definition": {"reach": "project"}, "effectiveDefaults": {"project-rename": "allow"}}],
@@ -55,7 +55,7 @@ fn reveal(rt: &mut Runtime<Prefs>, name: &str) {
         if r[1] >= 0.0 && r[1] + r[3] <= SETTINGS.1 {
             return;
         }
-        rt.wheel(SETTINGS.0 * 0.6, SETTINGS.1 * 0.6, 80.0);
+        rt.wheel(SETTINGS.0 * 0.6, SETTINGS.1 * 0.6, -80.0);
         settle(rt);
     }
     panic!("the {name} field scrolls into view: {:?}", field(rt, name));
