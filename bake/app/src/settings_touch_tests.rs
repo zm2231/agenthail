@@ -72,9 +72,23 @@ fn sample_computer() {
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             std::thread::spawn(move || {
-                let mut lines = std::io::BufReader::new(stream.try_clone().unwrap()).lines();
-                let first = lines.next().and_then(Result::ok).unwrap_or_default();
-                while lines.next().and_then(Result::ok).is_some_and(|line| !line.is_empty()) {}
+                let mut from = std::io::BufReader::new(stream.try_clone().unwrap());
+                let mut line = || {
+                    let mut line = String::new();
+                    from.read_line(&mut line).ok();
+                    line.trim_end().to_string()
+                };
+                let (first, mut length) = (line(), 0);
+                loop {
+                    let header = line().to_ascii_lowercase();
+                    if header.is_empty() {
+                        break;
+                    }
+                    if let Some(n) = header.strip_prefix("content-length:") {
+                        length = n.trim().parse().unwrap();
+                    }
+                }
+                let _ = std::io::Read::read_exact(&mut from, &mut vec![0; length]);
                 let pairing = first.contains(" /api/v1/pairings");
                 if pairing {
                     PAIRINGS.lock().unwrap().push(first.clone());

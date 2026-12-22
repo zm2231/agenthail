@@ -26,8 +26,7 @@ pub struct Link {
     pub starting: bool,
     poke: Option<Sender<Feed>>,
     as_of: Option<Instant>,
-    reported: Option<Instant>,
-    answered: Option<Instant>,
+    answered: bool,
     opening: bool,
 }
 
@@ -226,8 +225,7 @@ fn sessions(c: Client, tx: feed::wake::Sender<Bg>, poke: Sender<Feed>, poked: Re
 pub fn down(s: &mut App, problem: Problem) {
     let problem = crate::pairing::problem(problem);
     crate::pairing::down(s);
-    let answered_since = s.link.answered.is_some_and(|at| s.link.reported.is_none_or(|r| at > r));
-    s.link.reported = Some(Instant::now());
+    let answered_since = std::mem::take(&mut s.link.answered);
     if !matches!(s.link.problem, Some(Problem::StartFailed(_))) {
         s.status = problem.status();
         s.link.problem = Some(problem);
@@ -240,14 +238,14 @@ pub fn down(s: &mut App, problem: Problem) {
 pub fn up(s: &mut App) {
     crate::pairing::up(s);
     s.link.as_of = Some(Instant::now());
-    s.link.reported = s.link.as_of;
+    s.link.answered = false;
     if !matches!(s.link.problem, Some(Problem::StartFailed(_))) {
         s.link.problem = None;
     }
 }
 
 pub fn answered(s: &mut App) {
-    s.link.answered = Some(Instant::now());
+    s.link.answered = true;
     reread(s);
 }
 
