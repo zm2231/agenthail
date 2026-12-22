@@ -68,6 +68,7 @@ struct Fake {
     base: String,
     up: AtomicBool,
     revoked: AtomicBool,
+    blocked: AtomicBool,
     dies_on_send: AtomicBool,
     sessions: Mutex<Vec<Value>>,
     others: Mutex<Vec<Arc<Fake>>>,
@@ -78,7 +79,7 @@ impl Fake {
     fn start(id: &'static str) -> Arc<Fake> {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
-        let fake = Arc::new(Fake { id, base, up: true.into(), revoked: false.into(), dies_on_send: false.into(), sessions: Mutex::default(), others: Mutex::default(), heard: Mutex::default() });
+        let fake = Arc::new(Fake { id, base, up: true.into(), revoked: false.into(), blocked: false.into(), dies_on_send: false.into(), sessions: Mutex::default(), others: Mutex::default(), heard: Mutex::default() });
         let serving = fake.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
@@ -125,6 +126,9 @@ impl Fake {
 
     fn reply(&self, path: &str, body: &Value, token: &str) -> (u16, Value) {
         let others = self.others.lock().unwrap();
+        if self.blocked.load(Ordering::Acquire) {
+            return (403, json!({"error": {"code": "forbidden", "message": "blocked"}}));
+        }
         if path == "/api/v1/pair" {
             return if body["secret"] == SECRET { (201, json!({"token": format!("token-{}", self.id), "host": {"id": self.id, "name": self.id}})) } else { (401, json!({"error": {"code": "pairing_invalid"}})) };
         }
@@ -429,4 +433,37 @@ fn looking_at_the_computers_never_hands_over_before_the_wait_is_up() {
     assert!(since.elapsed() < super::GRACE && at(&rt).as_deref() == Some("h-a"), "it waits before moving");
     until(&mut rt, "h-b to take over", |rt| live(rt, "h-b"));
     assert!(since.elapsed() >= super::GRACE && since.elapsed() < super::AGAIN, "the early check doesn't put the move off");
+}
+
+#[test]
+fn a_computer_that_refuses_the_phone_gets_the_same_wait_and_keeps_its_key() {
+    if !isolated("a_computer_that_refuses_the_phone_gets_the_same_wait_and_keeps_its_key") {
+        return;
+    }
+    let (a, b) = (Fake::start("h-a"), Fake::start("h-b"));
+    let mut rt = both(&a, &b, &Arc::default());
+    a.blocked.store(true, Ordering::Release);
+    crate::ui::connect::changed(&rt.state);
+    until(&mut rt, "h-a to refuse", |rt| rt.state.link.problem == Some(feed::connect::Problem::Refused) && rt.state.pair.down_since.is_some());
+    let since = rt.state.pair.down_since.unwrap();
+    until(&mut rt, "the early check", |rt| rt.state.pair.checked.is_some_and(|at| at > since) && !rt.state.pair.checking);
+    assert!(since.elapsed() < super::GRACE && at(&rt).as_deref() == Some("h-a"), "it waits before moving");
+    until(&mut rt, "h-b to take over", |rt| live(rt, "h-b"));
+    assert!(since.elapsed() >= super::GRACE && since.elapsed() < super::AGAIN, "moved after {:?}", since.elapsed());
+    assert!(computers::with(|k| k.get("h-a").is_some()) == Some(true), "a refusal isn't a removal");
+}
+
+#[test]
+fn a_computer_outside_the_network_says_its_chats_arent_shown() {
+    if !isolated("a_computer_outside_the_network_says_its_chats_arent_shown") {
+        return;
+    }
+    let (a, b) = (Fake::start("h-a"), Fake::start("h-b"));
+    let mut rt = both(&a, &b, &Arc::default());
+    rt.update(|s, _| super::open(s));
+    until(&mut rt, "the list", |rt| shown(rt).contains("Ready"));
+    assert!(!shown(&rt).contains("Not joined"));
+    a.others.lock().unwrap().clear();
+    rt.update(|s, _| super::open(s));
+    until(&mut rt, "h-b to be apart", |rt| shown(rt).contains("Not joined to h-a, so its chats aren't shown"));
 }

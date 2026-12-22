@@ -115,10 +115,15 @@ struct Line {
 
 fn lines(s: &App) -> Vec<Line> {
     let paired = computers::with(|b| b.all().to_vec()).unwrap_or_default();
+    let members = s.pair.members.as_deref();
+    let apart = |id: &str| s.pair.at.as_deref() != Some(id) && members.is_some_and(|all| !all.iter().any(|m| m.id == id));
     let mut lines: Vec<Line> = paired
         .iter()
         .map(|c| {
             let current = s.pair.at.as_ref() == Some(&c.host_id);
+            if apart(&c.host_id) {
+                return Line { id: c.host_id.clone(), name: c.host_name.clone(), state: format!("Not joined to {}, so its chats aren't shown", super::here()), up: false };
+            }
             let (state, up) = match s.pair.standing.get(&c.host_id) {
                 _ if current && s.pair.down_since.is_none() => ("Connected", true),
                 _ if current => ("Not connected", false),
@@ -129,7 +134,7 @@ fn lines(s: &App) -> Vec<Line> {
             Line { id: c.host_id.clone(), name: c.host_name.clone(), state: state.into(), up }
         })
         .collect();
-    for member in s.pair.members.iter().filter(|m| !paired.iter().any(|c| c.host_id == m.id)) {
+    for member in members.unwrap_or_default().iter().filter(|m| !paired.iter().any(|c| c.host_id == m.id)) {
         let (state, up) = match s.pair.joining.get(&member.id) {
             Some(Joining::Asleep) => ("Asleep or offline. Joins when it's back.".to_string(), false),
             Some(Joining::Refused(why)) => (why.clone(), false),

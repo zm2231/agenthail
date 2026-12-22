@@ -11,7 +11,7 @@ use rune_kit::{Kit, MarkdownStyle};
 use rune_kit::markdown::Markdown;
 
 use crate::App;
-use agenthail_ui::icons;
+use agenthail_ui::{form, icons};
 use agenthail_ui::theme::META;
 use crate::ui::chat_look as look;
 
@@ -356,6 +356,21 @@ fn toggle_in(id: String, block: String) -> impl Fn(&mut App) + 'static {
     }
 }
 
+fn tools_key(block: &str) -> String {
+    format!("tools:{block}")
+}
+
+fn show_tools(block: &str) -> impl Fn(&mut App) + 'static {
+    let key = tools_key(block);
+    move |s: &mut App| {
+        let shown = s.open.contains(&key);
+        s.open.retain(|k| !k.starts_with("tools:"));
+        if !shown {
+            s.open.insert(key.clone());
+        }
+    }
+}
+
 fn toggle(id: String) -> impl Fn(&mut App) + 'static {
     toggle_in(id.clone(), id)
 }
@@ -530,7 +545,16 @@ fn block_el(cx: &Cx, block: &Block, open: bool, gap: f32, last: bool, k: &Kit) -
     };
     let mut row_el = col().w_full().max_w(look::COLUMN).px(look::COLUMN_PAD).pt(gap).child(body);
     if let Some(footer) = footer(cx, block, k) {
-        row_el = row_el.hover_group().child(footer);
+        row_el = if !form::touch() {
+            row_el.hover_group().child(footer)
+        } else {
+            let shown = cx.open.contains(&tools_key(&block.id));
+            let row_el = row_el.on_background_press(show_tools(&block.id)).a11y_action("message-tools", if shown { "Hide message actions" } else { "Show message actions" }, {
+                let show = show_tools(&block.id);
+                move |s: &mut App, _| show(s)
+            });
+            if shown { row_el.child(footer) } else { row_el }
+        };
     }
     if last { row_el.streaming(true) } else { row_el }
 }
@@ -577,8 +601,9 @@ fn action(key: String, glyph: &'static rune::Icon, label: &str, k: &Kit) -> El {
         .key(key)
         .gap(space::S4)
         .items_center()
-        .px(space::S4)
+        .px(if form::touch() { space::S12 } else { space::S4 })
         .py(space::S2)
+        .min_h(form::target(0.0))
         .radius(radius::CONTROL)
         .hover(agenthail_ui::theme::hover())
         .press_scale(0.96)
@@ -593,7 +618,7 @@ fn footer(cx: &Cx, block: &Block, k: &Kit) -> Option<El> {
         Kind::Assistant(body) => (body.clone(), false),
         _ => return None,
     };
-    let mut tools = row().gap(space::S2).items_center().group_opacity(if agenthail_ui::form::touch() { 1.0 } else { 0.0 }, 1.0).children(sent_at(block, k));
+    let mut tools = row().gap(space::S2).items_center().group_opacity(if form::touch() { 1.0 } else { 0.0 }, 1.0).children(sent_at(block, k));
     tools = tools.child(action(format!("copy-{item}"), &icons::COPY, "Copy", k).on_press(crate::history::copy(body.clone())));
     tools = tools.child(action(format!("share-{item}"), &icons::SHARE, "Share", k).on_press(crate::history::share(cx.session.to_string(), format!("share-{item}"), body.clone())));
     let images = cx.pane.transcript.images_with(item);
@@ -692,6 +717,7 @@ pub fn view(s: &App, id: &str, k: &Kit) -> El {
             let Some(pane) = s.panes.get(&key) else { return col() };
             let block = &pane.blocks[i];
             let open = s.open.contains(&block.id);
+            let tools = form::touch() && s.open.contains(&tools_key(&block.id));
             let last = i + 1 == pane.blocks.len() && pane.transcript.turn_open;
             let gap = gap_for(&pane.blocks, i);
             let cx = Cx { session: &key, block: &block.id, pane, open: &s.open, app: s };
@@ -703,7 +729,7 @@ pub fn view(s: &App, id: &str, k: &Kit) -> El {
                 (Kind::AgentFold { members, .. }, _) => crate::ui::peers::stamp(s, &key, members.iter()),
                 _ => 0,
             };
-            memo(&block.id, (pane.revs[i], pane.held, open, last, gap.to_bits(), images, agenthail_ui::form::key(), agenthail_ui::theme::paint_key(), row_kit.text_scale().to_bits(), roles, today), || block_el(&cx, block, open, gap, last, &row_kit))
+            memo(&block.id, (pane.revs[i], pane.held, (open, tools), last, gap.to_bits(), images, form::key(), agenthail_ui::theme::paint_key(), row_kit.text_scale().to_bits(), roles, today), || block_el(&cx, block, open, gap, last, &row_kit))
         },
     );
     let watch = id.to_string();

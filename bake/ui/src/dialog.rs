@@ -22,16 +22,21 @@ pub fn room(shape: Shape) -> [f32; 4] {
 }
 
 pub fn over(key: &str, title: &str, close: Option<&TxHandler>, body: El, k: &Kit) -> Vec<El> {
+    sheet(key, title, close, None, body, k)
+}
+
+pub fn full(key: &str, title: &str, close: &TxHandler, top: El, body: El, k: &Kit) -> Vec<El> {
+    sheet(key, title, Some(close), Some(top), body, k)
+}
+
+fn sheet(key: &str, title: &str, close: Option<&TxHandler>, fixed: Option<El>, body: El, k: &Kit) -> Vec<El> {
     let shape = form::shape();
     let [top, right, bottom, left] = room(shape);
-    let closes = |e: El| match close {
-        Some(close) => e.on_press(close.clone()),
-        None => e,
-    };
-    let shade = closes(el().key(format!("{key}-shade")).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(rune::Color::BLACK.alpha(SHADE)).label("Close"));
-    let x = closes(row().key(format!("{key}-close")).size(TARGET, TARGET).shrink_by(0.0).center().radius(theme::radius::CONTROL).hover(theme::hover()).role("button").label("Close")).child(icon(&rune_theme_opencode::icons::CLOSE, k.text_size(18.0)).color(theme::ink2()));
+    let shade = el().key(format!("{key}-shade")).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(rune::Color::BLACK.alpha(SHADE)).a11y_hidden();
+    let x = |close: &TxHandler| row().key(format!("{key}-close")).size(TARGET, TARGET).shrink_by(0.0).center().radius(theme::radius::CONTROL).hover(theme::hover()).role("button").label("Close").on_press(close.clone()).child(icon(&rune_theme_opencode::icons::CLOSE, k.text_size(18.0)).color(theme::ink2()));
     let head = row().w_full().min_h(TARGET).pl(space::S16).pr(space::S4).py(space::S4).items_center().child(text(title.to_string()).font(k.text(PAGE)).color(theme::ink()).wrap().grow(1.0).min_w(0.0));
-    let head = if close.is_some() { head.child(x) } else { head };
+    let head = head.children(close.map(|c| if fixed.is_some() { x(c) } else { x(c).autofocus() }));
+    let tall = fixed.is_some();
     let scroll = col().key(format!("{key}-body")).w_full().shrink().min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(body);
     let sheet = col()
         .key(key.to_string())
@@ -47,7 +52,13 @@ pub fn over(key: &str, title: &str, close: Option<&TxHandler>, body: El, k: &Kit
         .border(1.0, theme::line())
         .pb(space::S8)
         .child(head)
+        .children(fixed)
         .child(scroll);
+    let sheet = if tall { sheet.h_full() } else { sheet };
+    let sheet = match close {
+        Some(close) => sheet.modal_handler(true, close.clone()),
+        None => sheet.modal_trap(),
+    };
     let spring = Spring::new(0.32, 0.0);
     let area = col()
         .key(format!("{key}-area"))

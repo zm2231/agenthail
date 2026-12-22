@@ -44,7 +44,7 @@ pub struct Pairing {
     sheet: bool,
     code: bool,
     scan: Option<Scan>,
-    members: Vec<Member>,
+    members: Option<Vec<Member>>,
     joining: BTreeMap<String, Joining>,
     standing: BTreeMap<String, Standing>,
     poke: Option<Sender<()>>,
@@ -70,7 +70,7 @@ impl Default for Pairing {
             sheet: false,
             code: false,
             scan: None,
-            members: Vec::new(),
+            members: None,
             joining: BTreeMap::new(),
             standing: BTreeMap::new(),
             poke: None,
@@ -230,7 +230,7 @@ pub fn take(s: &mut App, done: Done) {
                 s.pair.invite = None;
             }
         }
-        Done::Members(members) => s.pair.members = members,
+        Done::Members(members) => s.pair.members = Some(members),
         Done::Joining(host, now) => {
             if now == Joining::Joined {
                 s.pair.standing.insert(host.clone(), Standing::Answers);
@@ -299,18 +299,20 @@ pub fn tick(s: &mut App) {
         }
         return;
     };
-    let counts_from = if refused(s) { since } else { since + GRACE };
-    if waited(s) && s.pair.checked.is_none_or(|at| at < counts_from || wake::due_after(at, AGAIN)) {
+    let counts_from = if waited(s) {
+        since + GRACE
+    } else if s.link.problem == Some(Problem::Refused) {
+        since
+    } else {
+        return;
+    };
+    if s.pair.checked.is_none_or(|at| at < counts_from || wake::due_after(at, AGAIN)) {
         check(s);
     }
 }
 
-fn refused(s: &App) -> bool {
-    s.link.problem == Some(Problem::Refused)
-}
-
 fn waited(s: &App) -> bool {
-    refused(s) || s.pair.down_since.is_some_and(|since| wake::due_after(since, GRACE))
+    s.pair.down_since.is_some_and(|since| wake::due_after(since, GRACE))
 }
 
 pub fn doubt(s: &mut App) {

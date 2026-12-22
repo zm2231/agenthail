@@ -1,4 +1,4 @@
-mod activity;
+pub(crate) mod activity;
 mod pins;
 
 use rune_kit::Kit;

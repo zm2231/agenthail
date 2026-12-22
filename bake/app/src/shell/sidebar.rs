@@ -35,6 +35,7 @@ const CREW: f32 = 14.0;
 const TEXT_GAP: f32 = space::S8;
 const MARK_DOT: f32 = 6.0;
 const PIN: f32 = 11.0;
+const COMPUTER_MOST: f32 = 120.0;
 
 thread_local! {
     static PLACED: RefCell<HashMap<String, [f32; 4]>> = RefCell::default();
@@ -70,7 +71,7 @@ fn label(words: &str, on: bool, k: &Kit) -> El {
 }
 
 fn icon_button(key: impl Into<String>, glyph: &'static Icon, name: &str, k: &Kit) -> El {
-    let side = k.text_size(BUTTON);
+    let side = form::target(k.text_size(BUTTON));
     row().key(key.into()).size(side, side).center().radius(theme::radius::PILL).hover(theme::hover()).label(name.to_string()).child(icon(glyph, k.text_size(GLYPH)).color(theme::ink2()))
 }
 
@@ -137,7 +138,7 @@ fn projects_heading(k: &Kit) -> El {
     row()
         .key("projects-heading")
         .w_full()
-        .h(k.text_size(HEAD_H))
+        .h(form::target(k.text_size(HEAD_H)))
         .pl(CHILD)
         .pr(space::S8)
         .pt(space::S8)
@@ -151,7 +152,7 @@ fn projects_heading(k: &Kit) -> El {
 
 fn chevron(g: &Group, k: &Kit) -> El {
     let (key, open) = (g.key.clone().unwrap_or_else(|| rows::OTHER.into()), g.open);
-    let side = k.text_size(CHEVRON_SLOT);
+    let side = form::target(k.text_size(CHEVRON_SLOT));
     let glyph = if open { &agenthail_ui::icons::CHEVRON_DOWN } else { &agenthail_ui::icons::CHEVRON_RIGHT };
     row()
         .key("chevron")
@@ -199,7 +200,10 @@ fn group_trailing(g: &Group, k: &Kit) -> El {
 
 fn group_head(g: &Group, k: &Kit) -> El {
     let id = g.id();
-    let mut r = line(id.clone(), HEAD_H, LEFT, g.selected, k).label(g.name.clone()).description(if g.needs > 0 { feed::derive::text::needs_you(g.needs) } else if folded_unread(g) { "Unread chats".into() } else { g.age.clone() }).child(chevron(g, k));
+    let mut r = line(id.clone(), HEAD_H, LEFT, g.selected, k).label(g.name.clone()).description(if g.needs > 0 { feed::derive::text::needs_you(g.needs) } else if folded_unread(g) { "Unread chats".into() } else { g.age.clone() });
+    let slot = k.text_size(CHEVRON_SLOT);
+    let (lead, end) = if form::touch() { (el().w(slot), Some(chevron(g, k).mr(-space::S8))) } else { (chevron(g, k), None) };
+    r = r.child(lead);
     let name = text(g.name.clone()).key("name").font(k.text(BODY_STRONG)).color(theme::ink()).truncate().grow(1.0).shrink().min_w(0.0).a11y_hidden();
     match g.key.clone() {
         Some(key) => {
@@ -218,28 +222,34 @@ fn group_head(g: &Group, k: &Kit) -> El {
             r = r.child(el().w(marks::tile(k) + k.text_size(space::S8))).child(name).children(folded_unread(g).then(|| row().key("trailing").pr(k.text_size(space::S8)).child(unread_dot(k)))).on_press(move |s: &mut App| go::toggle(s, rows::OTHER, open));
         }
     }
-    r
+    r.children(end)
 }
 
-fn second_line(second: &Second, k: &Kit) -> El {
-    let (words, color) = match second {
-        Second::Asks(t) => (t, theme::you()),
-        Second::OnAgent(t) => (t, theme::ink2()),
-        Second::Error(t) => (t, theme::fail()),
-        Second::Gist(t) => (t, theme::ink2()),
-    };
-    text(words.clone()).key("second").font(k.text(META)).color(color).truncate().w_full().a11y_hidden()
+fn second_line(c: &ChatRow, k: &Kit) -> Option<El> {
+    let words = c.second.as_ref().map(|second| {
+        let (words, color) = match second {
+            Second::Asks(t) => (t, theme::you()),
+            Second::OnAgent(t) => (t, theme::ink2()),
+            Second::Error(t) => (t, theme::fail()),
+            Second::Gist(t) => (t, theme::ink2()),
+        };
+        text(words.clone()).key("second").font(k.text(META)).color(color).truncate()
+    });
+    let Some(computer) = &c.computer else { return words.map(|w| w.w_full().a11y_hidden()) };
+    let name = if words.is_some() { format!("{computer} · ") } else { computer.clone() };
+    let name = text(name).key("computer").font(k.text(META)).color(theme::ink3()).truncate().max_w(k.text_size(COMPUTER_MOST)).shrink_by(0.0);
+    Some(row().key("second-line").w_full().child(name).children(words.map(|w| w.grow(1.0).shrink().min_w(0.0))).a11y_hidden())
 }
 
 pub fn chat_row(c: &ChatRow, base: f32, k: &Kit) -> El {
-    let height = if c.second.is_some() { TWO_LINES } else { ONE_LINE };
+    let height = if c.second.is_some() || c.computer.is_some() { TWO_LINES } else { ONE_LINE };
     let indent = base + c.depth as f32 * CREW;
     let glyph = row().key("state").size(k.text_size(GLYPH), k.text_size(GLYPH)).center().children(c.mark.map(|m| marks::glyph(m, k)));
     let mut first = row().key("line1").w_full().gap(k.text_size(space::S4)).items_center().child(text(c.title.clone()).font(k.text(BODY)).color(theme::ink()).truncate().shrink().min_w(0.0).a11y_hidden());
     if c.lead {
         first = first.child(pill(&Pill::Lead, k));
     }
-    let lines = col().key("lines").grow(1.0).shrink().min_w(0.0).child(first).children(c.second.as_ref().map(|t| second_line(t, k)));
+    let lines = col().key("lines").grow(1.0).shrink().min_w(0.0).child(first).children(second_line(c, k));
     let trigger = format!("chat-menu-{}", c.id);
     let (menu_id, open_id, right_id) = (c.id.clone(), c.id.clone(), c.id.clone());
     let menu = placed(icon_button("chat-more", &agenthail_ui::icons::MORE, "Chat actions", k), trigger.clone()).absolute(0.0, 0.0).group_opacity(0.0, 1.0).on_press(move |s: &mut App| {
@@ -271,6 +281,12 @@ pub fn chat_row(c: &ChatRow, base: f32, k: &Kit) -> El {
 }
 
 fn state_words(c: &ChatRow) -> Option<String> {
+    let state = mark_words(c);
+    let Some(computer) = &c.computer else { return state };
+    Some(state.map_or_else(|| format!("On {computer}"), |state| format!("On {computer}. {state}")))
+}
+
+fn mark_words(c: &ChatRow) -> Option<String> {
     let state = match c.mark? {
         Mark::Working => "Working",
         Mark::YourMove => "Your move",

@@ -3,6 +3,7 @@ use rune_kit::Kit;
 use super::*;
 use crate::Confirm;
 use super::chat_look as look;
+use agenthail_ui::form;
 
 const COMPOSER_BELOW: f32 = 18.0;
 const COMPOSER_OVER: f32 = 120.0;
@@ -114,15 +115,16 @@ pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
         (true, attention) => (Some(stuck(s, &x.id, attention.unwrap_or_else(|| text("")), k)), None),
         (false, attention) => (None, attention.map(|a| row().key("composer-attention").w_full().px(space::S12).pb(space::S8).child(a.truncate().shrink().min_w(0.0)))),
     };
+    let (edge, around) = if form::touch() { (space::S4, (form::TARGET - k.text(BODY).line_px()) / 2.0) } else { (space::S8, space::S2) };
     let bar = row()
         .key("composer-row")
         .w_full()
         .gap(space::S8)
         .items_end()
-        .px(space::S8)
-        .py(space::S8)
+        .px(edge)
+        .py(edge)
         .children(super::attach::button(s, &x.id, k))
-        .child(col().grow(1.0).w(1.0).min_w(0.0).py(space::S2).child(input))
+        .child(col().grow(1.0).w(1.0).min_w(0.0).py(around).child(input))
         .children(super::send_bar::stop(s, &x.id, k))
         .children(super::send_bar::steer(s, x, k))
         .child(send_button);
@@ -254,7 +256,7 @@ fn file_row(s: &App, f: usize, collapsed: bool, k: &Kit) -> El {
     let row = row()
         .key(format!("file-row-{f}"))
         .w_full()
-        .h(k.text_size(28.0))
+        .h(form::target(k.text_size(28.0)))
         .px(space::S8)
         .gap(space::S8)
         .items_center()

@@ -4,7 +4,7 @@ use feed::queue::{Op, Queued};
 use rune::{El, Tx, col, icon, row, text};
 use rune_kit::Kit;
 
-use agenthail_ui::icons;
+use agenthail_ui::{form, icons};
 use crate::App;
 
 pub(crate) enum Offer {
@@ -40,7 +40,7 @@ pub(crate) fn steer(s: &App, x: &Session, k: &Kit) -> Option<El> {
             .gap(space::S4)
             .items_center()
             .px(space::S8)
-            .h(k.text_size(24.0))
+            .h(form::target(k.text_size(24.0)))
             .radius(radius::CONTROL)
             .role("button")
             .label("Steer now")
@@ -63,18 +63,14 @@ pub(crate) fn send(s: &App, id: &str, k: &Kit) -> El {
 }
 
 pub(crate) fn send_disc(ready: bool, k: &Kit) -> El {
-    col()
-        .key("send")
-        .size(k.text_size(24.0), k.text_size(24.0))
-        .radius(k.text_size(12.0))
-        .items_center()
-        .justify_center()
-        .fill(if ready { theme::accent() } else { theme::ink3().alpha(0.4) })
-        .role("button")
-        .label("Send")
-        .press_scale(0.92)
-        .motion(SPRING)
-        .child(icon(&icons::ARROW_UP, k.text_size(14.0)).color(if ready { theme::mark_on(theme::accent()) } else { theme::ground() }))
+    disc("send", "Send", if ready { theme::accent() } else { theme::ink3().alpha(0.4) }, k, icon(&icons::ARROW_UP, k.text_size(14.0)).color(if ready { theme::mark_on(theme::accent()) } else { theme::ground() }))
+}
+
+fn disc(key: &str, name: &str, fill: rune::Color, k: &Kit, mark: El) -> El {
+    let side = k.text_size(24.0);
+    let button = |e: El| e.key(key.to_string()).role("button").label(name.to_string()).press_scale(0.92).motion(SPRING);
+    let disc = col().size(side, side).radius(side / 2.0).items_center().justify_center().fill(fill).child(mark);
+    if form::touch() { button(col().size(form::TARGET, form::TARGET).items_center().justify_center().child(disc)) } else { button(disc) }
 }
 
 pub(crate) fn stop(s: &App, id: &str, k: &Kit) -> Option<El> {
@@ -83,19 +79,8 @@ pub(crate) fn stop(s: &App, id: &str, k: &Kit) -> Option<El> {
     }
     let to = id.to_string();
     Some(
-        col()
-            .key("stop")
-            .size(k.text_size(24.0), k.text_size(24.0))
-            .radius(k.text_size(12.0))
-            .items_center()
-            .justify_center()
-            .fill(theme::fail().alpha(if s.stopping.contains(id) { 0.35 } else { 0.9 }))
-            .role("button")
-            .label("Stop")
-            .press_scale(0.92)
-            .motion(SPRING)
-            .on_press(move |s: &mut App| crate::stop(s, &to))
-            .child(icon(&icons::STOP, k.text_size(11.0)).color(theme::ground())),
+        disc("stop", "Stop", theme::fail().alpha(if s.stopping.contains(id) { 0.35 } else { 0.9 }), k, icon(&icons::STOP, k.text_size(11.0)).color(theme::ground()))
+            .on_press(move |s: &mut App| crate::stop(s, &to)),
     )
 }
 
@@ -112,7 +97,8 @@ pub(crate) fn attention(s: &App, x: &Session, k: &Kit) -> Option<El> {
     if let Some(note) = note {
         return Some(text(note).font(k.text(META)).color(if unsent { theme::you() } else { theme::ink2() }).key("composer-note"));
     }
-    x.capabilities.reaches_as_note.then(|| text(feed::notice::SENDS_AS_NOTE).font(k.text(META)).color(theme::ink3()).key("sends-as-note"))
+    let said_above = form::compact() && super::notice::shows_turn(x);
+    (x.capabilities.reaches_as_note && !said_above).then(|| text(feed::notice::SENDS_AS_NOTE).font(k.text(META)).color(theme::ink3()).key("sends-as-note"))
 }
 
 pub const CONFIRMED_FOR: std::time::Duration = std::time::Duration::from_secs(2);

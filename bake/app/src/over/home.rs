@@ -89,7 +89,7 @@ fn scroll_to(to: &'static str) -> impl Fn(&mut App, &mut Tx) + 'static {
 }
 
 fn clause(label: String, color: rune::Color, key: &str, on: impl Fn(&mut App, &mut Tx) + 'static, k: &Kit) -> El {
-    row().key(key.to_string()).radius(radius::PILL).hover(theme::hover()).on_press(on).child(parts::words(label, META, color, k))
+    row().key(key.to_string()).min_h(agenthail_ui::form::target(0.0)).items_center().radius(radius::PILL).hover(theme::hover()).on_press(on).child(parts::words(label, META, color, k))
 }
 
 fn working(s: &App) -> usize {

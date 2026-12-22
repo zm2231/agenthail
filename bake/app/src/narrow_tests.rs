@@ -363,3 +363,165 @@ fn a_menu_on_a_phone_does_what_was_tapped_and_closes_from_its_shade() {
     settle(&mut rt);
     assert!(!rt.state.ov.list.status_open);
 }
+
+#[test]
+fn a_sheet_on_a_phone_is_all_a_screen_reader_can_reach() {
+    if !isolated("narrow::a_sheet_on_a_phone_is_all_a_screen_reader_can_reach") {
+        return;
+    }
+    let dir = Dir::new("narrow-modal");
+    let mut rt = opened(&dir, PHONE);
+    let read = |rt: &mut Runtime<App>| rt.accessibility_json().to_string();
+    go(&mut rt, crate::over::sessions::route());
+    assert!(read(&mut rt).contains("Search chats"));
+    press(&mut rt, "status-filter-trigger");
+    let sheet = read(&mut rt);
+    assert!(sheet.contains("Waiting on you") && !sheet.contains("Search chats"), "only the sheet is read: {sheet}");
+    press(&mut rt, "status-filter-sheet-close");
+    assert!(!rt.state.ov.list.status_open && read(&mut rt).contains("Search chats"));
+
+    go(&mut rt, Route::session("a"));
+    rt.update(|s, _| s.menus.open = Some(crate::ui::session_menu::Open { session: "a".into(), at: None, sub: true }));
+    settle(&mut rt);
+    let menu = read(&mut rt);
+    assert!(menu.contains("Rename") && !menu.contains("\"Send\""), "only the menu is read");
+    let rename = rt.elements().into_iter().find(|e| !e.exiting && e.role == "button" && e.label.as_deref().is_some_and(|l| l.starts_with("Rename"))).and_then(|e| e.key).unwrap();
+    press(&mut rt, &rename);
+    let dialog = read(&mut rt);
+    assert!(shown(&rt, "rename") && !dialog.contains("\"Send\""), "{dialog}");
+    rt.update(|s, _| s.ov.jump = None);
+    settle(&mut rt);
+}
+
+#[test]
+fn a_picker_over_a_sheet_is_the_only_thing_read_and_closing_it_returns_to_the_sheet() {
+    if !isolated("narrow::a_picker_over_a_sheet_is_the_only_thing_read_and_closing_it_returns_to_the_sheet") {
+        return;
+    }
+    let dir = Dir::new("narrow-nested");
+    let mut rt = opened(&dir, PHONE);
+    let read = |rt: &mut Runtime<App>| rt.accessibility_json().to_string();
+    go(&mut rt, Route::Home);
+    rt.update(crate::over::search::activity::open);
+    settle(&mut rt);
+    let sheet = read(&mut rt);
+    assert!(sheet.contains("Search activity") && !sheet.contains("\"Back\""), "{sheet}");
+    press(&mut rt, "activity-kind-trigger");
+    let picker = read(&mut rt);
+    assert!(shown(&rt, "activity-kind-sheet") && !picker.contains("Search activity"), "{picker}");
+    let [_, y, _, _] = rect(&rt, "activity-kind-sheet-close");
+    assert!(rt.elements_at(200.0, y + 10.0).iter().all(|e| !e.path().contains("/activity-input")), "the picker is on top");
+    press(&mut rt, "activity-kind-sheet-close");
+    assert!(!shown(&rt, "activity-kind-sheet") && read(&mut rt).contains("Search activity"));
+}
+
+fn same_title(id: &str, host: &str) -> Session {
+    session(id, 0, json!({"name": "Check the release notes", "host": {"id": host, "name": host}}))
+}
+
+#[test]
+fn chats_that_share_a_title_say_which_computer_they_are_on() {
+    if !isolated("narrow::chats_that_share_a_title_say_which_computer_they_are_on") {
+        return;
+    }
+    let dir = Dir::new("narrow-alike");
+    for size in [(1440.0, 900.0), PHONE] {
+        if size == PHONE {
+            form::follow_width();
+        }
+        let mut rt = runtime(app(vec![same_title("a", "Studio"), same_title("b", "Laptop"), session("c", 0, json!({"name": "Alone", "host": {"id": "Studio", "name": "Studio"}}))], &dir), size);
+        rt.update(|s, _| s.ov.groups.extend(s.ov.d.projects.iter().map(|p| (p.key.clone(), true)).chain([(String::new(), true)]).collect::<Vec<_>>()));
+        settle(&mut rt);
+        let names = |rt: &Runtime<App>| {
+            let mut names: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref() == Some("computer")).filter_map(|e| e.text).map(|t| t.trim_end_matches(" · ").to_string()).collect();
+            names.sort();
+            names
+        };
+        if size == PHONE {
+            press(&mut rt, "page-back");
+        }
+        assert_eq!(names(&rt), ["Laptop", "Studio"], "{size:?}: only the two that share a title");
+        assert!(rt.accessibility_json().to_string().contains("On Laptop"), "{size:?}");
+        rt.update(|s, tx| {
+            s.ov.drawer = Default::default();
+            crate::over::open_jump(s, tx);
+        });
+        settle(&mut rt);
+        assert!(names(&rt).iter().filter(|n| *n == "Laptop").count() >= 1, "{size:?}: Jump to says so too");
+    }
+}
+
+#[test]
+fn a_message_on_a_phone_shows_its_actions_when_tapped() {
+    if !isolated("narrow::a_message_on_a_phone_shows_its_actions_when_tapped") {
+        return;
+    }
+    let dir = Dir::new("narrow-tools");
+    let mut rt = opened(&dir, PHONE);
+    go(&mut rt, Route::session("a"));
+    rt.update(|s, _| {
+        let pane = s.panes.get_mut("a").unwrap();
+        pane.transcript.prepend(serde_json::from_value(json!([{"id": "m1", "kind": "message", "role": "user", "text": "Fix the build"}, {"id": "m2", "kind": "message", "role": "assistant", "text": "Fixed it"}])).unwrap());
+        pane.rebuild(&mut 0);
+    });
+    settle(&mut rt);
+    let tap = |rt: &mut Runtime<App>, words: &str| {
+        let r = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref() == Some(words)).unwrap_or_else(|| panic!("{words}")).rect;
+        let (x, y) = (r[0] + 10.0, r[1] + r[3] / 2.0);
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        settle(rt);
+    };
+    assert!(!shown(&rt, "copy-m1") && !shown(&rt, "copy-m2"));
+    tap(&mut rt, "Fix the build");
+    assert!(rect(&rt, "copy-m1")[3] >= form::TARGET && shown(&rt, "edit-m1") && !shown(&rt, "copy-m2"));
+    tap(&mut rt, "Fixed it");
+    assert!(shown(&rt, "copy-m2") && !shown(&rt, "copy-m1"), "one message at a time");
+    tap(&mut rt, "Fixed it");
+    assert!(!shown(&rt, "copy-m2"));
+}
+
+#[test]
+fn a_phone_says_sends_as_a_note_once_in_one_line_and_explains_it_when_tapped() {
+    if !isolated("narrow::a_phone_says_sends_as_a_note_once_in_one_line_and_explains_it_when_tapped") {
+        return;
+    }
+    let dir = Dir::new("narrow-note");
+    form::follow_width();
+    let mut rt = runtime(app(vec![session("a", 0, json!({"capabilities": {"send": true, "personMessage": "note"}}))], &dir), PHONE);
+    go(&mut rt, Route::session("a"));
+    let said = |rt: &Runtime<App>, words: &str| rt.elements().into_iter().filter(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.contains(words))).count();
+    assert_eq!((said(&rt, feed::notice::SENDS_AS_NOTE), said(&rt, "What you write reaches")), (1, 0));
+    assert_eq!(rect(&rt, "turn-notice-more")[3], form::TARGET);
+    press(&mut rt, "turn-notice-more");
+    assert_eq!((said(&rt, feed::notice::SENDS_AS_NOTE), said(&rt, "What you write reaches")), (1, 1));
+    press(&mut rt, "turn-notice-close");
+    assert!(!shown(&rt, "turn-notice") && shown(&rt, "sends-as-note"), "once hidden, the short line under the box still says it");
+}
+
+#[test]
+fn every_button_on_a_phone_is_big_enough_for_a_finger() {
+    if !isolated("narrow::every_button_on_a_phone_is_big_enough_for_a_finger") {
+        return;
+    }
+    let dir = Dir::new("narrow-targets");
+    let mut rt = opened(&dir, PHONE);
+    let mut small = std::collections::BTreeSet::new();
+    let mut look = |rt: &Runtime<App>, page: &str| {
+        for e in rt.elements().into_iter().filter(|e| !e.exiting && ["button", "link", "combobox", "menuitem", "tab"].contains(&&*e.role) && e.rect[3] > 0.0 && e.rect[3] < form::TARGET - 0.5) {
+            small.insert(format!("{page}: {:?} {:?} {}x{}", e.key, e.label.or(e.text), e.rect[2].round(), e.rect[3].round()));
+        }
+    };
+    look(&rt, "home");
+    press(&mut rt, "page-back");
+    look(&rt, "sidebar");
+    for (page, route) in [("chats", crate::over::sessions::route()), ("project", Route::project("p1")), ("chat", Route::session("a")), ("apps", Route::Apps), ("new chat", Route::NewSession { project: None })] {
+        go(&mut rt, route);
+        look(&rt, page);
+    }
+    rt.update(|s, tx| crate::over::open_jump(s, tx));
+    settle(&mut rt);
+    look(&rt, "jump to");
+    assert!(small.is_empty(), "{}", small.into_iter().collect::<Vec<_>>().join("\n"));
+}

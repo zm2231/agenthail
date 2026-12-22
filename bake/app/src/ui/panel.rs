@@ -276,7 +276,7 @@ pub fn panel(s: &App, x: &Session, k: &Kit) -> Detail {
             .gap(space::S4)
             .items_center()
             .px(TAB_PX)
-            .h(k.text_size(28.0))
+            .h(agenthail_ui::form::target(k.text_size(28.0)))
             .radius(radius::CONTROL)
             .motion(SPRING)
             .role("tab")
