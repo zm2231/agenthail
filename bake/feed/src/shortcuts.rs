@@ -190,6 +190,7 @@ pub const FIXED: &[(&str, &str)] = &[
     ("mod+comma", "Settings"),
     ("shift+mod+s", "Chats"),
     (NOW, "Home"),
+    ("shift+mod+d", "Decisions for this project"),
     ("mod+j", "Next chat that needs you"),
     ("mod+1", "Your recent chat 1"),
     ("mod+2", "Your recent chat 2"),
@@ -581,5 +582,37 @@ mod tests {
         for not in ["escape", "shift+tab", "shift+f5", "ctrl+a", "alt+left", "mod+enter", "f1"] {
             assert!(!s(not).types(), "{not}");
         }
+    }
+
+    fn swift_fixed() -> Vec<(Stored, String)> {
+        let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../native/macOS/SharedAppShortcuts.swift")).unwrap();
+        let list = source.split("static let fixed").nth(1).and_then(|rest| rest.split("\n    ]").next()).expect("the Mac app lists the fixed shortcuts");
+        list.lines()
+            .filter_map(|line| line.trim().strip_prefix("(StoredShortcut(carbonKeyCode: "))
+            .map(|entry| {
+                let (code, rest) = entry.split_once(", carbonModifiers: ").unwrap();
+                let (mods, rest) = rest.split_once("), \"").unwrap();
+                let title = rest.split_once('"').unwrap().0.to_string();
+                let key = code.strip_prefix("kVK_ANSI_").or_else(|| code.strip_prefix("kVK_")).unwrap().to_lowercase();
+                let mut spec: Vec<&str> = mods
+                    .split(" | ")
+                    .map(|m| match m {
+                        "cmdKey" => "mod",
+                        "shiftKey" => "shift",
+                        "controlKey" => "ctrl",
+                        "optionKey" => "alt",
+                        other => panic!("unknown modifier {other}"),
+                    })
+                    .collect();
+                spec.push(&key);
+                (s(&spec.join("+")), title)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_mac_app_reserves_the_same_fixed_keys() {
+        let rust: Vec<(Stored, String)> = FIXED.iter().map(|(spec, title)| (s(spec), title.to_string())).collect();
+        assert_eq!(swift_fixed(), rust);
     }
 }
