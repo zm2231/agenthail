@@ -53,10 +53,7 @@ pub(super) fn segmented(s: &Prefs, view: &View, Segments { key, label, choices, 
     let current = chosen(view, key, fallback);
     let labels: Vec<&str> = choices.iter().map(|(l, _)| *l).collect();
     let picked = choices.iter().position(|(_, v)| *v == current);
-    let whole = parts::room().filter(|_| choices.len() > 3);
-    let control = SegmentedControl::new(&labels, picked).label(label);
-    let control = if whole.is_some() { control.width(whole) } else { control.fit() };
-    let control = control
+    let control = parts::segments(SegmentedControl::new(&labels, picked).label(label), true, k)
         .on_pick(move |s: &mut Prefs, i, _| {
             if disabled || writing(s) {
                 return;

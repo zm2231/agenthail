@@ -79,9 +79,7 @@ fn tri(key: &'static str, value: Option<bool>, set: fn(&mut CompactDraft, Option
         Some(true) => 1,
         Some(false) => 2,
     };
-    SegmentedControl::new(&["Leave as is", "On", "Off"], Some(picked))
-        .label(key)
-        .fit()
+    super::parts::segments(SegmentedControl::new(&["Leave as is", "On", "Off"], Some(picked)).label(key), true, k)
         .on_pick(move |s: &mut Prefs, i, _| {
             if busy(s) {
                 return;

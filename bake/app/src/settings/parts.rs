@@ -1,7 +1,7 @@
 use feed::prefs::Failure;
 use rune::{El, ScrollSpec, Tx, col, el, row, text};
 use agenthail_ui::menu::Select;
-use rune_kit::{Button, ButtonSkin, Kit, SelectAppearance, Switch};
+use rune_kit::{Button, ButtonSkin, Kit, SegmentedControl, SelectAppearance, Switch};
 
 use agenthail_ui::form;
 use agenthail_ui::theme::{self, BODY, META, TITLE};
@@ -39,6 +39,15 @@ pub fn room() -> Option<f32> {
     let shape = shape.fold.map_or(shape, |fold| crate::shell::narrow::half(shape, fold).1);
     let [_, right, _, left] = shape.safe;
     form::compact().then(|| shape.size.0 - left - right - 2.0 * (gutter() + theme::space::S16))
+}
+
+pub fn segments(control: SegmentedControl, in_card: bool, k: &Kit) -> SegmentedControl {
+    let Some(room) = room() else {
+        return control.fit();
+    };
+    let held = control.width(Some(if in_card { room } else { room + 2.0 * theme::space::S16 }));
+    let even = Kit { segments_fit_labels: false, ..k.clone() };
+    if held.labels_fit(&even) { held.fit() } else { held }
 }
 
 pub fn page_room() -> f32 {

@@ -60,7 +60,7 @@ fn reply(path: &str) -> serde_json::Value {
     }
 }
 
-const LONG: &str = "a-computer-whose-name-is-as-long-as-any-name-is-allowed-to-be-x";
+const LONG: &str = "acomputerwhosenameisaslongasanynameisallowedtobeandhasnohyphensx";
 
 static LONG_NAMES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static VIEW_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -252,7 +252,7 @@ fn faults(rt: &mut Runtime<Prefs>, page: &str, size: (f32, f32)) -> std::collect
                 found.insert(format!("{page} at {}: {named:?} runs off the side, {}..{}", size.0, x.round(), (x + w).round()));
             }
             let mut around = e.path.as_str();
-            while let Some((outer, _)) = around.rsplit_once('/').filter(|_| e.text.is_some()) {
+            while let Some((outer, _)) = around.rsplit_once('/').filter(|_| e.text.is_some() || e.role == "radio") {
                 around = outer;
                 if let Some([left, _, wide, _]) = held.get(outer).filter(|r| r[2] > 0.0 && (x + w > r[0] + r[2] + 0.5 || x < r[0] - 0.5)) {
                     found.insert(format!("{page} at {}: {named:?} leaves its box, {}..{} in {}..{}", size.0, x.round(), (x + w).round(), left.round(), (left + wide).round()));
@@ -310,6 +310,28 @@ fn every_settings_page_fits_every_phone_width_with_controls_big_enough_for_a_fin
             rt.pointer_up(x, y);
             settle(&mut rt);
             found.append(&mut faults(&mut rt, inner, size));
+        }
+    }
+    assert!(found.is_empty(), "{}", found.into_iter().collect::<Vec<_>>().join("\n"));
+}
+
+#[test]
+fn every_choice_stays_in_its_column_beside_the_clock_at_larger_text() {
+    if !isolated("settings_touch::every_choice_stays_in_its_column_beside_the_clock_at_larger_text") {
+        return;
+    }
+    let mut rt = phone(COVER);
+    rt.set_safe_area([0.0, 84.0, 34.0, 0.0]);
+    let mut found = std::collections::BTreeSet::new();
+    for scale in [1.0, 1.3, 1.6] {
+        let view: feed::look::View = serde_json::from_value(json!({"values": {"text.scale": scale}, "chosen": {"text.scale": scale.to_string()}})).unwrap();
+        crate::look::take_view(crate::look::ticket(), view);
+        settle(&mut rt);
+        for page in 0..=TABS.len() {
+            show(&mut rt, page);
+            for e in rt.elements().iter().filter(|e| !e.exiting && e.role == "radio" && e.rect[0] + e.rect[2] > COVER.0 - 84.0 - 16.0 + 0.5) {
+                found.insert(format!("page {page} at {scale}: {:?} ends at {}", e.label, (e.rect[0] + e.rect[2]).round()));
+            }
         }
     }
     assert!(found.is_empty(), "{}", found.into_iter().collect::<Vec<_>>().join("\n"));
@@ -566,19 +588,34 @@ fn the_longest_name_a_computer_can_have_breaks_inside_its_card() {
     }
     LONG_NAMES.store(true, std::sync::atomic::Ordering::Relaxed);
     let mut rt = phone((PHONE.0, 4000.0));
-    let (mut named, mut spilled) = (0, Vec::new());
+    let mut spilled = std::collections::BTreeSet::new();
+    let mut look = |rt: &Runtime<Prefs>, page: &str| {
+        spilled.extend(rt.overflow_warnings().into_iter().map(|w| format!("{page}: {}", w.message)));
+        rt.elements().iter().filter(|e| !e.exiting && e.key.as_deref() != Some("settings-whose") && e.text.as_deref().is_some_and(|t| t.contains(LONG))).count()
+    };
     for page in 0..TABS.len() {
         show(&mut rt, page);
-        for e in rt.elements().iter().filter(|e| !e.exiting && e.key.as_deref() != Some("settings-whose") && e.text.as_deref().is_some_and(|t| t.contains(LONG))) {
-            named += 1;
-            if e.rect[3] < 26.0 {
-                spilled.push(format!("{}: {:?} stays on one line", TABS[page], e.text));
-            }
-        }
-        spilled.extend(faults(&mut rt, TABS[page], (PHONE.0, 4000.0)));
+        let named = look(&rt, TABS[page]);
+        assert!(page != 0 || named >= 2, "a permission's target and where to allow one: {named}");
+        assert!(page != 3 || named >= 3, "the connected computer and two paired ones: {named}");
     }
-    assert!(named >= 4, "the connected computer, two paired ones and a permission's target: {named}");
-    assert!(spilled.is_empty(), "{}", spilled.join("\n"));
+    VIEW_ONLY.store(true, std::sync::atomic::Ordering::Relaxed);
+    let mut rt = phone((PHONE.0, 4000.0));
+    for page in 0..TABS.len() {
+        show(&mut rt, page);
+        look(&rt, TABS[page]);
+    }
+    show(&mut rt, 6);
+    for tab in ["Roles", "Assignments"] {
+        let at = rt.elements().into_iter().find(|e| !e.exiting && e.role == "radio" && e.label.as_deref() == Some(tab)).unwrap_or_else(|| panic!("no {tab}")).rect;
+        let (x, y) = (at[0] + at[2] / 2.0, at[1] + at[3] / 2.0);
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        settle(&mut rt);
+        assert!(look(&rt, tab) >= 1, "{tab} says where to change roles");
+    }
+    assert!(spilled.is_empty(), "{}", spilled.into_iter().collect::<Vec<_>>().join("\n"));
 }
 
 #[test]

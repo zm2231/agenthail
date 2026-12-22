@@ -308,7 +308,7 @@ fn notices(s: &Prefs, k: &Kit) -> Vec<El> {
     if s.agents.read_only.is_some() || super::view_only(s) {
         let reason = s.agents.read_only.clone().unwrap_or_default();
         let reason = if agenthail_ui::form::touch() { format!("Change roles on {}. They're shown here as they are.", crate::pairing::here()) } else { reason };
-        out.push(text(reason).font(k.text(META)).color(theme::ink2()).wrap().px(4.0).key("agent-roles-read-only"));
+        out.push(parts::wrapped(text(reason).font(k.text(META)).color(theme::ink2())).px(4.0).key("agent-roles-read-only"));
     }
     if let Some(Err(f)) = &s.agents.read {
         let f = Failure { message: format!("Couldn't read the agent roles. {}", f.message), ..f.clone() };
@@ -614,7 +614,7 @@ fn assignments_page(s: &Prefs, r: &Roles, layer: &mut Vec<El>, k: &Kit) -> El {
         assigned.push(parts::words("No chat, identity or alias has an assigned role. Each acts under its usual role.", k));
     }
     let kinds: Vec<&str> = Kind::ALL.iter().map(|x| x.title()).collect();
-    let picker_kind = SegmentedControl::new(&kinds, Some(s.agents.kind)).label("Kind").fit().on_pick(|s: &mut Prefs, i, _| {
+    let picker_kind = parts::segments(SegmentedControl::new(&kinds, Some(s.agents.kind)).label("Kind"), true, k).on_pick(|s: &mut Prefs, i, _| {
         if s.agents.kind != i {
             s.agents.kind = i;
             s.agents.typed = TextEdit::new("");
@@ -678,7 +678,7 @@ fn this_mac(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {
 
 pub fn page(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {
     let first = if agenthail_ui::form::touch() { "Installed" } else { "On this Mac" };
-    let pages = SegmentedControl::new(&[first, "Roles", "Assignments"], Some(s.agents.page)).label("Agents").fit().on_pick(|s: &mut Prefs, i, _| {
+    let pages = parts::segments(SegmentedControl::new(&[first, "Roles", "Assignments"], Some(s.agents.page)).label("Agents"), false, k).on_pick(|s: &mut Prefs, i, _| {
         let first = s.agents.page == 0;
         s.agents.page = i;
         s.agents.open = None;

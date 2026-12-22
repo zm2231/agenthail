@@ -74,18 +74,20 @@ fn writer() -> &'static Sender<Save<(u64, Kept)>> {
                 let now = Some((computer, hasher.finish()));
                 let closed = CLOSED.lock().expect("kept lock");
                 if *closed || now == last || computer != COMPUTER.load(Ordering::Acquire) {
-                    return;
+                    return true;
                 }
-                if path().is_some_and(|path| kept::write(&path, &bytes).is_ok()) {
+                let done = path().is_some_and(|path| kept::write(&path, &bytes).is_ok());
+                if done {
                     last = now;
                 }
+                done
             })
         });
         tx
     })
 }
 
-fn write_apart<T>(rx: &Receiver<Save<(u64, T)>>, settle: Duration, apart: Duration, unread: impl Fn(&T) -> HashSet<String>, mut write: impl FnMut((u64, T))) {
+fn write_apart<T>(rx: &Receiver<Save<(u64, T)>>, settle: Duration, apart: Duration, unread: impl Fn(&T) -> HashSet<String>, mut write: impl FnMut((u64, T)) -> bool) {
     let mut written: Option<(u64, Instant, HashSet<String>)> = None;
     while let Ok(first) = rx.recv() {
         let mut due = Instant::now();
@@ -114,7 +116,11 @@ fn write_apart<T>(rx: &Receiver<Save<(u64, T)>>, settle: Duration, apart: Durati
         }
         if let Some(latest) = latest {
             let (computer, left) = (latest.0, unread(&latest.1));
-            write(latest);
+            let done = write(latest);
+            let left = match written.take() {
+                Some((before, _, still)) if !done && before == computer => still,
+                _ => left,
+            };
             written = Some((computer, Instant::now(), left));
         }
     }
@@ -130,7 +136,7 @@ mod tests {
         let (wrote, writes) = std::sync::mpsc::channel();
         let ms = Duration::from_millis;
         let long = Duration::from_secs(10);
-        let writer = std::thread::spawn(move || write_apart(&rx, ms(20), Duration::from_secs(600), |_| HashSet::new(), |(_, n): (u64, u32)| wrote.send(n).unwrap()));
+        let writer = std::thread::spawn(move || write_apart(&rx, ms(20), Duration::from_secs(600), |_| HashSet::new(), |(_, n): (u64, u32)| wrote.send(n).is_ok()));
         tx.send(Save::Soon((1, 1))).unwrap();
         assert_eq!(writes.recv_timeout(long), Ok(1), "the first news is kept soon");
         for n in 2..=20 {
@@ -157,16 +163,19 @@ mod tests {
         let (wrote, writes) = std::sync::mpsc::channel();
         let ms = Duration::from_millis;
         let long = Duration::from_secs(10);
-        let unread = |ids: &&'static [&'static str]| ids.iter().map(|id| id.to_string()).collect();
-        let writer = std::thread::spawn(move || write_apart(&rx, ms(20), Duration::from_secs(600), unread, |(_, ids)| wrote.send(ids).unwrap()));
-        let say = |ids: &'static [&'static str]| tx.send(Save::Soon((1, ids))).unwrap();
-        say(&["a", "b"]);
+        type Ids = &'static [&'static str];
+        let unread = |(ids, _): &(Ids, bool)| ids.iter().map(|id| id.to_string()).collect();
+        let writer = std::thread::spawn(move || write_apart(&rx, ms(20), Duration::from_secs(600), unread, |(_, (ids, works))| wrote.send(ids).is_ok() && works));
+        let say = |ids: Ids, works: bool| tx.send(Save::Soon((1, (ids, works)))).unwrap();
+        say(&["a", "b"], true);
         assert_eq!(writes.recv_timeout(long).unwrap(), ["a", "b"]);
-        say(&["a", "b", "c"]);
+        say(&["a", "b", "c"], true);
         assert!(writes.recv_timeout(ms(100)).is_err(), "another unread chat is ordinary news");
-        say(&["b", "c"]);
+        say(&["b", "c"], false);
         assert_eq!(writes.recv_timeout(long).unwrap(), ["b", "c"], "a read one is not left looking unread");
-        say(&["b", "c"]);
+        say(&["b", "c"], true);
+        assert_eq!(writes.recv_timeout(long).unwrap(), ["b", "c"], "a write that failed is tried again soon");
+        say(&["b", "c"], true);
         assert!(writes.recv_timeout(ms(100)).is_err(), "and the wait is back to normal");
         drop(tx);
         writer.join().unwrap();

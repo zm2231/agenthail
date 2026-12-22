@@ -145,7 +145,7 @@ fn permissions(s: &Prefs, k: &Kit) -> Option<El> {
             return Some(section("Privacy permissions", rows, state.held_by(), k));
         }
         let words = format!("macOS asks for these on its own screen. Open Agenthail's Settings on {} to allow them.", crate::pairing::here());
-        rows.push(row().w_full().px(16.0).py(12.0).child(parts::lead(text(words).font(k.text(META)).color(theme::ink2()).wrap())).key("settings-permissions-there"));
+        rows.push(row().w_full().px(16.0).py(12.0).child(parts::lead(parts::wrapped(text(words).font(k.text(META)).color(theme::ink2())))).key("settings-permissions-there"));
     } else if state.askable() {
         let asking = saving(s, "permissions-ask");
         let button = parts::button("Ask macOS").control_size(ControlSize::Small).disabled(asking || busy(s)).on_press(ask).build(k).key("settings-permissions-ask");

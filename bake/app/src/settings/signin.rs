@@ -136,9 +136,7 @@ pub fn show(s: &mut Prefs) {
 }
 
 pub fn pages(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {
-    let pick = SegmentedControl::new(&PAGES, Some(s.signin.page))
-        .label("Devices")
-        .fit()
+    let pick = parts::segments(SegmentedControl::new(&PAGES, Some(s.signin.page)).label("Devices"), false, k)
         .on_pick(|s: &mut Prefs, i, _| {
             let was = super::devices::shown(s);
             s.signin.page = i;

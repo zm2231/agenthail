@@ -38,9 +38,7 @@ pub fn page(s: &Prefs, k: &Kit) -> El {
     }
     let device = crate::look::device();
     let only = format!("This {} only", parts::own());
-    let scope_control = SegmentedControl::new(&["All devices", only.as_str()], Some(usize::from(s.appearance.here)))
-        .label("Apply changes to")
-        .fit()
+    let scope_control = parts::segments(SegmentedControl::new(&["All devices", only.as_str()], Some(usize::from(s.appearance.here))).label("Apply changes to"), true, k)
         .on_pick(|s: &mut Prefs, i, _| s.appearance.here = i == 1 && !crate::look::device().is_empty())
         .build(k)
         .key("appearance-scope");
