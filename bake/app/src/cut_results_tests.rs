@@ -15,6 +15,7 @@ struct Bodies {
     script: HashMap<String, VecDeque<(u16, Value)>>,
     held: HashMap<String, std::sync::mpsc::Receiver<()>>,
     asked: Vec<String>,
+    started: Vec<(String, std::time::Instant)>,
 }
 
 impl Bodies {
@@ -25,6 +26,9 @@ impl Bodies {
         let gate = {
             let mut b = this.lock().unwrap();
             b.asked.push(path.to_string());
+            if q["start"] == "0" {
+                b.started.push((r.clone(), std::time::Instant::now()));
+            }
             if let Some(reply) = b.script.get_mut(&r).and_then(VecDeque::pop_front) {
                 return reply;
             }
@@ -171,8 +175,8 @@ fn chat(dir: &Dir, bodies: &Arc<Mutex<Bodies>>) -> (Runtime<App>, feed::wake::Se
     (rt, a)
 }
 
-fn reads(bodies: &Mutex<Bodies>, r: &str) -> usize {
-    Bodies::asked_for(bodies, r).iter().filter(|p| p.contains("start=0")).count()
+fn reads(bodies: &Mutex<Bodies>, r: &str) -> Vec<std::time::Instant> {
+    bodies.lock().unwrap().started.iter().filter(|(x, _)| x == r).map(|(_, at)| *at).collect()
 }
 
 fn run_for(rt: &mut Runtime<App>, ms: u64, mut each: impl FnMut(&Runtime<App>)) {
@@ -202,7 +206,6 @@ fn an_open_result_that_keeps_growing_never_shrinks_and_reads_about_once_a_second
     let mut shown = item(&rt, 1).text.len();
     let mut last = first;
     let mut pressed = String::new();
-    let began = std::time::Instant::now();
     for step in 0..20u64 {
         last = full("r1", (8 << 10) + (step as usize + 1) * (2 << 10));
         bodies.lock().unwrap().texts.insert("ref/1".into(), (last.clone(), 1));
@@ -217,12 +220,13 @@ fn an_open_result_that_keeps_growing_never_shrinks_and_reads_about_once_a_second
             press(&mut rt, "copy-r1");
         }
     }
-    let grew = began.elapsed();
     wait(&mut rt, "the finished output loads whole", |s| s.panes["a"].transcript.item("r1").is_some_and(|i| i.text == last));
-    let settled = began.elapsed();
     run_for(&mut rt, 1500, |_| {});
-    let n = reads(&bodies, "ref/1");
-    assert!(n >= 3 && n as f64 <= 2.0 + grew.as_secs_f64().ceil(), "one read when opened, about one a second while it grew, one after: {n} reads, grew for {grew:?}, whole after {settled:?}");
+    let started = reads(&bodies, "ref/1");
+    let gaps: Vec<std::time::Duration> = started.windows(2).map(|w| w[1] - w[0]).collect();
+    assert!(started.len() >= 3, "a read when opened, more while it grew, and one after: {gaps:?}");
+    let paced = (0..started.len()).all(|i| (i + 1..started.len()).all(|j| (started[j] - started[i]).as_secs_f64() >= (j - i) as f64 - 0.4));
+    assert!(paced, "reads start at most about once a second: {gaps:?}");
     assert_eq!(item(&rt, 1).text, last);
     let copy = copied(&rt).unwrap_or_default();
     assert!(copy.len() >= pressed.len() && last.starts_with(&copy), "Copy gives at least all the output there was when pressed: {} of {}", copy.len(), pressed.len());
