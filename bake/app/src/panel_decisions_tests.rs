@@ -297,3 +297,39 @@ fn answering_the_tab_or_the_chats_own_approval_leaves_the_other_waiting() {
     assert!(shown_in(&rt, "panel-decisions", &w2), "and the tab still holds w2's ask");
     assert!(rt.state.ov.inbox.inbox.as_ref().is_some_and(|i| i.decisions.iter().any(|d| d.session_id == "w2")), "which is still listed as waiting");
 }
+
+#[test]
+fn a_chat_that_ended_waiting_on_you_shows_its_reason_on_the_card_and_the_line() {
+    if !isolated("panel_decisions::a_chat_that_ended_waiting_on_you_shows_its_reason_on_the_card_and_the_line") {
+        return;
+    }
+    let dir = Dir::new("panel-decisions-reason");
+    let reason = "Zain: the 11 go-live decisions in the launch plan, starting with model routing";
+    let ended = session("ended", 1, json!({"endTurn": {"headline": reason, "at": "2026-12-19T08:58:00Z"}, "attention": {"kind": "ask", "reason": reason}, "turnState": {"state": "waiting_person", "source": "facts"}}));
+    let mut app = app(Vec::new(), &dir);
+    app.ov = crate::over::Over::new(Overview::recorded(recorded(1, vec![ended])), false);
+    app.sessions = app.ov.d.sessions.clone();
+    let mut rt = runtime(app, (1440.0, 900.0));
+    rt.update(|s, _| {
+        crate::over::nav::go(s, agenthail_ui::nav::Route::session("ended"));
+        crate::load_pane(s, "ended");
+        let items: Vec<feed::Item> = serde_json::from_value(json!([
+            {"id": "u1", "kind": "message", "role": "user", "text": "Get the launch ready."},
+            {"id": "a1", "kind": "message", "role": "assistant", "text": "The plan is written up.\n\nTwo things about how it ran:\n\n- No update was needed\n- The checks passed"},
+        ]))
+        .unwrap();
+        if let Some(pane) = s.panes.get_mut("ended") {
+            pane.transcript.prepend(items);
+            pane.rebuild(&mut 0);
+        }
+        s.ov.inspector.set_open(false);
+    });
+    settle(&mut rt);
+    assert_eq!(line(&rt), Some(format!("Waiting on you · {reason}")), "the chat's line names what it waits on");
+    open_panel(&mut rt, "ended");
+    rt.update(|s, _| crate::ui::panel::select(s, crate::ui::panel_decisions::DECISIONS));
+    settle(&mut rt);
+    let card: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("own-asks/") && e.text.is_some()).filter_map(|e| e.text).collect();
+    assert!(card.iter().any(|t| t == reason), "the card says the same words: {card:?}");
+    assert!(!card.iter().any(|t| t.contains("Two things") || t.contains("- No update")), "and not the last paragraph of the reply: {card:?}");
+}

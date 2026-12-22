@@ -322,7 +322,7 @@ fn waiting_content(s: &App, x: &Session, k: &Kit) -> (Option<El>, Option<(El, bo
 
 fn question_line(s: &App, x: &Session, k: &Kit) -> El {
     let words = match super::waiting::questions(&open_requests(s, x)) {
-        0 => match x.attention.as_ref().map(|a| a.reason.trim()).filter(|r| !r.is_empty()) {
+        0 => match super::waiting::waiting_reason(x) {
             Some(reason) => format!("Waiting on you · {reason}"),
             None => "Waiting on you".to_string(),
         },

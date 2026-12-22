@@ -56,6 +56,11 @@ pub(crate) fn recent_answers(s: &App, x: &Session) -> Vec<(String, String)> {
     s.panes.get(&x.id).map(|p| feed::question::open_question(p.transcript.items(), 1)).unwrap_or_default()
 }
 
+pub(crate) fn waiting_reason(x: &Session) -> Option<String> {
+    let reason = x.attention.as_ref().map(|a| a.reason.trim()).filter(|r| !r.is_empty())?;
+    Some(feed::derive::stopped::title(reason).unwrap_or_else(|| reason.to_string()))
+}
+
 pub(crate) fn question_in(body: &str) -> Option<String> {
     let paragraphs: Vec<&str> = body.split("\n\n").map(str::trim).filter(|p| !p.is_empty()).collect();
     let pick = paragraphs.iter().rev().find(|p| p.contains('?')).or(paragraphs.last())?;
@@ -621,10 +626,9 @@ pub(crate) fn waiting_card(s: &App, x: &Session, pick: fn(&OpenRequest) -> bool,
     if let Some(place) = shown.is_none().then(|| feed::inspect::unreached(x)).flatten() {
         return unreached_card(s, x, place, roomy, k);
     }
-    let asked = shown.is_none().then(|| recent_answers(s, x).first().and_then(|(_, body)| question_in(body))).flatten();
-    let reason = x.attention.as_ref().map(|a| a.reason.clone()).filter(|r| !r.is_empty());
-    let summary = Some(x.summary()).filter(|t| t != "Needs you" && t != "Working" && !t.is_empty());
-    let question = shown.map(|r| request_heading(r, &x.title())).or(asked).or(reason).or(summary).unwrap_or_else(|| "This chat is waiting for you.".into());
+    let summary = || Some(x.summary()).filter(|t| t != "Needs you" && t != "Working" && !t.is_empty());
+    let asked = || recent_answers(s, x).first().and_then(|(_, body)| question_in(body));
+    let question = shown.map(|r| request_heading(r, &x.title())).or_else(|| waiting_reason(x)).or_else(asked).or_else(summary).unwrap_or_else(|| "This chat is waiting for you.".into());
     let offers = shown.is_some();
     let reply = Button::new(if offers { "Something else" } else { "Reply" }).variant(if offers { ButtonVariant::Neutral } else { ButtonVariant::Submit }).icon(&icons::CORNER).build(k).key("waiting-reply");
     let reply = match shown.map(|r| (r.id.clone(), answer_field(s, r))) {
