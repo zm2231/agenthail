@@ -47,7 +47,7 @@ fn press(rt: &mut Runtime<App>, key: &str) {
 }
 
 fn speed(rt: &Runtime<App>) -> Option<String> {
-    rt.elements().into_iter().find(|e| e.path.ends_with("composer-turn-speed")).and_then(|e| e.label)
+    rt.elements().into_iter().find(|e| e.path.ends_with("turn-speed")).and_then(|e| e.label)
 }
 
 fn sent(rt: &mut Runtime<App>, heard: &std::sync::mpsc::Receiver<serde_json::Value>, words: &str) -> serde_json::Value {
@@ -82,11 +82,16 @@ fn a_codex_message_is_normal_or_fast_and_a_fast_one_carries_the_tier() {
     rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("c")));
     rt.frame(DT);
     rt.frame(DT);
-    assert_eq!(speed(&rt).as_deref(), Some("Speed, Normal"));
+    assert!(!rt.elements().iter().any(|e| e.path.contains("composer-box") && e.key.as_deref() == Some("turn-speed")), "the message box carries no speed control");
+    rt.update(|s, _| s.ov.inspector.set_open(true));
+    for _ in 0..20 {
+        rt.frame(DT);
+    }
+    assert_eq!(speed(&rt).as_deref(), Some("Speed, Normal"), "Speed is a row of the panel's Session section");
     let normal = sent(&mut rt, &heard, "first");
     assert_eq!((normal["message"].as_str(), normal.get("serviceTier"), normal.get("outputSchema")), (Some("first"), None, None), "a normal message leaves the tier to the session: {normal}");
 
-    press(&mut rt, "composer-turn-speed");
+    press(&mut rt, "turn-speed");
     assert_eq!(speed(&rt).as_deref(), Some("Speed, Fast"));
     assert!(rt.elements().iter().all(|e| !e.path.contains("turn-options") && !e.path.contains("turn-tier") && !e.path.contains("turn-schema")), "no dialog, tier list or schema field opens");
     let fast = sent(&mut rt, &heard, "second");
@@ -94,7 +99,7 @@ fn a_codex_message_is_normal_or_fast_and_a_fast_one_carries_the_tier() {
     let again = sent(&mut rt, &heard, "third");
     assert_eq!(again["serviceTier"].as_str(), Some("fast"), "Fast stays on for the next message: {again}");
 
-    press(&mut rt, "composer-turn-speed");
+    press(&mut rt, "turn-speed");
     assert_eq!(speed(&rt).as_deref(), Some("Speed, Normal"));
     let back = sent(&mut rt, &heard, "fourth");
     assert_eq!(back.get("serviceTier"), None, "{back}");
@@ -102,7 +107,7 @@ fn a_codex_message_is_normal_or_fast_and_a_fast_one_carries_the_tier() {
     rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("a")));
     rt.frame(DT);
     rt.frame(DT);
-    assert_eq!(speed(&rt), None, "a Claude session has no speed chip");
+    assert_eq!(speed(&rt), None, "a Claude session has no speed row");
 }
 
 #[test]

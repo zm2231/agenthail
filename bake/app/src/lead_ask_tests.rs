@@ -71,6 +71,11 @@ fn press(rt: &mut Runtime<App>, key: &str) {
     settle(rt);
 }
 
+fn open_decisions(rt: &mut Runtime<App>) {
+    press(rt, "question-line");
+    calm(rt);
+}
+
 fn next_need(rt: &mut Runtime<App>) {
     let button = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.ends_with("need you"))).expect("the toolbar offers what needs you");
     let (x, y) = (button.rect[0] + button.rect[2] / 2.0, button.rect[1] + button.rect[3] / 2.0);
@@ -110,7 +115,8 @@ fn the_leads_open_ask_is_answered_from_the_project_lead_chat() {
     });
     until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()));
     settle(&mut rt);
-    assert!(shown(&rt, "waiting-card"), "the lead's question shows in the lead chat");
+    open_decisions(&mut rt);
+    assert!(shown(&rt, "waiting-card"), "the lead's question shows in the Decisions tab");
     assert!(says(&rt, "Rubio"), "with its options");
 
     press(&mut rt, "pick-o0");
@@ -164,6 +170,7 @@ fn the_lead_chat_catches_up_on_asks_raised_and_closed_while_disconnected() {
     send(&rt, Bg::Reopened);
     until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()));
     settle(&mut rt);
+    open_decisions(&mut rt);
     assert!(says(&rt, "Rubio"), "a question raised while the link was down shows once it is back");
     answered.store(true, Ordering::SeqCst);
     send(&rt, snapshot(2, vec![session("other", 1, json!({})), lead()], None));
@@ -201,6 +208,7 @@ fn something_else_answers_the_leads_ask_in_its_own_words() {
     });
     until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()));
     settle(&mut rt);
+    open_decisions(&mut rt);
     press(&mut rt, "waiting-reply");
     assert!(!rt.state.composer.focused, "the reply box below gives up the keyboard");
     rt.paste("Start with the governor instead");
@@ -386,7 +394,7 @@ fn a_new_question_counts_from_the_same_read_that_draws_its_card() {
 
     send(&rt, Bg::Requests("lead".into(), vec![open()], std::time::Instant::now()));
     settle(&mut rt);
-    assert!(shown(&rt, "waiting-card"), "the card shows");
+    assert!(shown(&rt, "question-line"), "the question shows");
     assert_eq!((lead_needs(&rt.state).len(), rt.state.ov.needs_count()), (1, Some(1)), "and the same read counts it");
     assert!(says(&rt, "1 need you"), "the toolbar counts it with the rest of what needs you");
 
@@ -564,7 +572,7 @@ fn a_newer_decisions_read_fills_an_empty_card() {
     rt.update(|s, _| crate::fetch_requests(s, "lead"));
     until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| r.is_empty()));
     settle(&mut rt);
-    assert!(!shown(&rt, "waiting-card"), "the card's read holds nothing");
+    assert!(!shown(&rt, "question-line"), "the card's read holds nothing");
     answered.store(false, Ordering::SeqCst);
     let listed: feed::decisions::Decision = serde_json::from_value(json!({"group": "waiting", "key": "ask:ask-1", "sessionId": "lead", "projectId": "p1", "kind": "ask", "reason": "Rubio first?", "since": "2026-11-27T08:57:00Z", "answerable": true, "requests": [ask()]})).unwrap();
     rt.update(move |s, _| {
@@ -574,7 +582,7 @@ fn a_newer_decisions_read_fills_an_empty_card() {
     });
     until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()));
     settle(&mut rt);
-    assert!(shown(&rt, "waiting-card"), "the card a newer decisions read lists is read and shows");
+    assert!(shown(&rt, "question-line"), "the question a newer decisions read lists is read and shows");
     assert_eq!(lead_needs(&rt.state).len(), 1, "and counts once");
 }
 
@@ -837,6 +845,7 @@ fn lead_chat_with_questions(dir: &Dir, size: (f32, f32), count: usize) -> Runtim
     });
     until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()));
     settle(&mut rt);
+    open_decisions(&mut rt);
     rt
 }
 
@@ -926,6 +935,7 @@ fn a_question_is_dismissed_only_once_its_decision_has_arrived() {
     });
     until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()));
     settle(&mut rt);
+    open_decisions(&mut rt);
     let dismiss = |rt: &Runtime<App>| rt.elements().iter().find(|e| !e.exiting && e.key.as_deref() == Some("question-dismiss")).map(|e| e.opacity).expect("the question offers Dismiss");
     assert!(dismiss(&rt) < 0.9, "Dismiss is dimmed while the inbox has no decision for the question");
     press(&mut rt, "question-dismiss");
@@ -964,6 +974,7 @@ fn a_question_from_a_session_holding_an_item_is_dismissed_after_a_real_decisions
     });
     until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()) && s.ov.inbox.inbox.as_ref().is_some_and(|i| !i.decisions.is_empty()));
     settle(&mut rt);
+    open_decisions(&mut rt);
     let dismiss = rt.elements().iter().find(|e| !e.exiting && e.key.as_deref() == Some("question-dismiss")).map(|e| e.opacity).expect("the question offers Dismiss");
     assert!(dismiss > 0.9, "the daemon's decision for the question makes Dismiss live, though the asking session holds a work item");
     press(&mut rt, "question-dismiss");
@@ -1021,7 +1032,7 @@ fn calm(rt: &mut Runtime<App>) {
 }
 
 fn scroll_questions(rt: &mut Runtime<App>, dy: f32) {
-    let (x, y) = rt.find("compound-scroll").or_else(|| rt.find("card-region")).expect("the questions scroll");
+    let (x, y) = rt.find("compound-scroll").or_else(|| rt.find("panel-decisions")).expect("the questions scroll");
     rt.wheel_xy(x, y, 0.0, dy);
     rt.wheel_ended();
     calm(rt);
@@ -1077,6 +1088,7 @@ fn send_answers_takes_words_typed_for_one_of_several_questions() {
     });
     until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()));
     calm(&mut rt);
+    open_decisions(&mut rt);
     answer_three_and_type_the_third(&mut rt, &actions);
     until(&mut rt, |_| !actions.lock().unwrap().is_empty());
     sent_the_words(&actions);

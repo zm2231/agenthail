@@ -89,7 +89,7 @@ fn host_key(host: &Host) -> String {
 }
 
 fn shown(s: &App) -> bool {
-    matches!(s.route(), Some(agenthail_ui::nav::Route::Apps | agenthail_ui::nav::Route::Page { .. }))
+    s.panel.adding || matches!(s.route(), Some(agenthail_ui::nav::Route::Apps | agenthail_ui::nav::Route::Page { .. }))
 }
 
 fn wanted(s: &App, host: &Host) -> bool {
@@ -114,6 +114,15 @@ fn in_web(s: &mut App, which: Which, f: impl FnOnce(&mut Web)) {
         Which::Panel(w) if crate::ui::window::alive(s, w) => crate::ui::window::within(s, w, |s| f(&mut s.panel_web)),
         Which::Panel(_) => {}
     }
+}
+
+pub fn pages(s: &App) -> Vec<Entry> {
+    let origin = s.client.as_ref().map(|c| c.origin().to_string()).unwrap_or_default();
+    s.ov.ext.catalogs.iter().flat_map(|c| c.entries(&origin)).filter(|e| e.kind == Kind::Page && e.unavailable.is_none() && !e.awaits_approval).collect()
+}
+
+pub fn listing(s: &App) -> bool {
+    s.ov.ext.hosts_pending || !s.ov.ext.listing.is_empty() || s.ov.ext.fetched_at.is_none()
 }
 
 pub fn label(s: &App, id: &str) -> String {

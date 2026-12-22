@@ -407,7 +407,9 @@ fn a_session_at_larger_text_in_the_smallest_window_keeps_its_controls_and_messag
     let line = k.text(agenthail_ui::theme::BODY).size;
     assert!(field[3] >= 2.0 * line, "the message box {field:?} is tall enough for the wrapped placeholder");
     let send = rect(&rt, "send");
-    assert!(field[1] + field[3] <= send[1] + 0.5, "the message box {field:?} ends above Send {send:?}");
+    let bar = rect(&rt, "composer-box");
+    assert!(field[0] + field[2] <= send[0] + 0.5, "the message box {field:?} ends before Send {send:?}");
+    assert!(send[0] + send[2] <= bar[0] + bar[2] + 0.5 && send[1] + send[3] <= bar[1] + bar[3] + 0.5, "Send {send:?} stays inside the box {bar:?}");
 }
 
 #[test]

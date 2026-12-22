@@ -1,9 +1,8 @@
-use agenthail_ui::theme::{space, radius};
 use std::collections::HashMap;
 
 use feed::catalog::Session;
 use feed::composer::{TurnOptions, turn_label};
-use rune::{El, row, text};
+use rune::{El, text};
 use rune_kit::Kit;
 
 use crate::App;
@@ -36,23 +35,14 @@ pub fn rekey(s: &mut App, old: &str, new: &str) {
     }
 }
 
-pub fn chip(s: &App, x: &Session, k: &Kit) -> Option<El> {
+pub fn row(s: &App, x: &Session, k: &Kit) -> Option<El> {
     if !takes(x) {
         return None;
     }
     let on = fast(s, &x.id);
     let label = turn_label(on);
     let id = x.id.clone();
-    let mut chip = row()
-        .key("composer-turn-speed")
-        .px(6.0)
-        .py(space::S2)
-        .radius(radius::CONTROL)
-        .role("button")
-        .label(format!("Speed, {label}"))
-        .help(if on { "Messages you send here ask for the fast tier. Press for normal." } else { "Messages you send here use the session's own tier. Press for fast." })
-        .on_press(move |s: &mut App| toggle(s, &id))
-        .child(text(label).font(k.text(agenthail_ui::theme::META)).color(if on { agenthail_ui::theme::ink() } else { agenthail_ui::theme::ink2() }));
-    chip = if on { chip.fill(agenthail_ui::theme::selected()) } else { chip.hover(agenthail_ui::theme::hover()) };
-    Some(chip)
+    let value = text(label).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink());
+    let fact = super::chips::fact("Speed", value, k).help(if on { "Messages you send here ask for the fast tier. Press for normal." } else { "Messages you send here use the session's own tier. Press for fast." });
+    Some(super::chips::pickable(fact, "turn-speed".into(), format!("Speed, {label}"), k).on_press(move |s: &mut App| toggle(s, &id)))
 }

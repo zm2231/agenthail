@@ -105,6 +105,8 @@ fn held_daemon(release: std::sync::mpsc::Receiver<()>) -> String {
                 let body = if String::from_utf8_lossy(&sent).contains("hello") {
                     let _ = release.lock().unwrap().recv();
                     json!({"ok": true, "ref": "@lead", "result": {"evidence": "delivered", "sessionId": "lead"}})
+                } else if line.contains("/api/v1/prompts") {
+                    json!({"ok": true, "prompts": [], "nextBefore": ""})
                 } else {
                     json!({"ok": true})
                 };

@@ -492,13 +492,6 @@ fn block_el(cx: &Cx, block: &Block, open: bool, gap: f32, last: bool, k: &Kit) -
     if last { row_el.streaming(true) } else { row_el }
 }
 
-fn block_view_name(block: &Block) -> &str {
-    match &block.kind {
-        Kind::View { view, .. } => &view.name,
-        _ => "",
-    }
-}
-
 fn view_el(cx: &Cx, view: &feed::item::ViewRef, latest: bool, k: &Kit) -> El {
     let title = if view.title.trim().is_empty() { view.name.clone() } else { view.title.clone() };
     if !latest {
@@ -511,9 +504,8 @@ fn view_el(cx: &Cx, view: &feed::item::ViewRef, latest: bool, k: &Kit) -> El {
     }
     let key = crate::views::Key::new(cx.session, &view.name, crate::views::Place::Inline);
     let height = cx.app.views.height(&key, view.height);
-    let (open, pin, session) = (view.name.clone(), view.name.clone(), cx.session.to_string());
+    let open = view.name.clone();
     if !cx.app.views.is_live(&key) {
-        let open = view.name.clone();
         return row()
             .key(format!("view-parked-{}", cx.block))
             .w_full()
@@ -527,15 +519,13 @@ fn view_el(cx: &Cx, view: &feed::item::ViewRef, latest: bool, k: &Kit) -> El {
             .child(text(title).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink()).truncate().grow(1.0).min_w(0.0))
             .child(action(format!("view-open-{}", view.name), &agenthail_ui::icons::PANEL_RIGHT, "Open in panel", k).on_press(move |s: &mut crate::App| crate::ui::panel::open_view(s, &open)));
     }
-    let pinned = crate::ui::panel::view_pinned(cx.app, cx.session, &view.name);
     let head = row()
         .w_full()
         .gap(space::S8)
         .items_center()
         .child(icon(&agenthail_ui::icons::VIEW, k.text_size(14.0)).color(agenthail_ui::theme::ink3()))
         .child(text(title).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink()).truncate().grow(1.0).min_w(0.0))
-        .child(action(format!("view-open-{}", view.name), &agenthail_ui::icons::PANEL_RIGHT, "Open in panel", k).on_press(move |s: &mut crate::App| crate::ui::panel::open_view(s, &open)))
-        .child(action(format!("view-pin-{}", view.name), &agenthail_ui::icons::PIN, if pinned { "Pinned" } else { "Pin as tab" }, k).on_press(move |s: &mut crate::App| crate::ui::panel::pin_view(s, &session, &pin)));
+        .child(action(format!("view-open-{}", view.name), &agenthail_ui::icons::PANEL_RIGHT, "Open in panel", k).on_press(move |s: &mut crate::App| crate::ui::panel::open_view(s, &open)));
     col().key(format!("view-{}", cx.block)).w_full().gap(6.0).child(head).child(crate::ui::panel::frame(cx.app, &key, Some(height), k))
 }
 
@@ -665,7 +655,7 @@ pub fn view(s: &App, id: &str, k: &Kit) -> El {
             let images = match (&block.kind, block.id.strip_prefix("item:")) {
                 (Kind::User(_), Some(item)) => pane.transcript.images_with(item),
                 (Kind::Image(_) | Kind::File(_) | Kind::Files(_), _) => s.attach.rev as usize,
-                (Kind::View { .. }, _) => s.views.rev as usize ^ ((crate::ui::panel::view_pinned(s, &key, block_view_name(block)) as usize) << 48),
+                (Kind::View { .. }, _) => s.views.rev as usize,
                 _ => 0,
             };
             memo(&block.id, (pane.revs[i], pane.held, open, last, gap.to_bits(), images, agenthail_ui::theme::paint_key(), row_kit.text_scale().to_bits(), roles, today), || block_el(&cx, block, open, gap, last, &row_kit))
