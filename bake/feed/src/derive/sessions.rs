@@ -156,8 +156,13 @@ impl World {
         }
     }
 
+    pub fn started(&self, lead: &str) -> Vec<&Session> {
+        self.sessions.iter().filter(|s| self.started_by.get(&s.id).map(String::as_str) == Some(lead) && !s.archived).collect()
+    }
+
     pub fn crew(&self, lead: &str) -> Vec<&Session> {
-        let mut list: Vec<&Session> = self.sessions.iter().filter(|s| self.started_by.get(&s.id).map(String::as_str) == Some(lead) && !s.archived && self.hours(&s.last_active) < CREW_HOURS).collect();
+        let mut list = self.started(lead);
+        list.retain(|s| self.hours(&s.last_active) < CREW_HOURS);
         list.sort_by(|a, b| b.last_active.cmp(&a.last_active));
         list
     }

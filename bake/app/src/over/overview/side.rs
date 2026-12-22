@@ -176,18 +176,41 @@ fn worktree_card(id: String, cleaning: bool, kept: Option<String>, about: &str, 
         .children(kept.map(|n| parts::words(n, META, theme::fail(), k).wrap()))
 }
 
+fn disclosure(id: &str, label: String, fold: String, open: bool, k: &Kit) -> El {
+    row()
+        .key(id.to_string())
+        .w_full()
+        .gap(space::S8)
+        .px(space::S4)
+        .py(space::S4)
+        .radius(radius::CONTROL)
+        .items_center()
+        .hover(theme::hover())
+        .on_press(move |s: &mut App| super::catchup::toggle(s, &fold))
+        .child(rune::icon(if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, k.text_size(12.0)).color(theme::ink3()))
+        .child(parts::words(label, BODY, theme::ink2(), k))
+}
+
 pub fn worktrees(s: &App, key: &str, k: &Kit) -> Option<El> {
     let rows = projects::settled_rows(&s.ov.d.sessions, crate::over::worktrees::archived(s, key), key);
     let failed = crate::over::worktrees::error(s, key);
     if rows.is_empty() && failed.is_none() {
         return None;
     }
-    let mut c = col().key("overview-worktrees").w_full().gap(space::S2).child(parts::heading("Worktrees", Some(format!("{} left behind", rows.len())), k).pb(space::S4));
+    let fold = format!("{key}/worktrees");
+    let open = s.ov.open_lanes.contains(&fold);
+    let mut c = col().key("overview-worktrees").w_full().gap(space::S2);
+    if !rows.is_empty() {
+        c = c.child(disclosure("worktrees-disclosure", format!("Worktrees · {} left behind", rows.len()), fold, open, k));
+    }
     if let Some(error) = failed {
         let again = Button::new("Retry").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(crate::over::worktrees::changed).build(k).key("worktrees-retry");
         c = c.child(row().w_full().gap(space::S8).items_center().child(parts::words(format!("Couldn't read the worktrees of archived chats: {error}"), META, theme::fail(), k).wrap().grow(1.0).min_w(0.0)).child(again));
     }
-    Some(c.children(rows.iter().map(|(x, w)| worktree_row(s, x, w, k))))
+    if open {
+        c = c.children(rows.iter().map(|(x, w)| worktree_row(s, x, w, k)));
+    }
+    Some(c)
 }
 
 pub fn earlier(s: &App, key: &str, k: &Kit) -> El {
@@ -204,20 +227,7 @@ pub fn earlier(s: &App, key: &str, k: &Kit) -> El {
         parts.push(format!("{folders} folder{}", if folders == 1 { "" } else { "s" }));
     }
     let label = if parts.is_empty() { "Earlier".to_string() } else { format!("Earlier · {}", parts.join(", ")) };
-    let toggle = fold.clone();
-    let head = row()
-        .key("earlier-disclosure")
-        .w_full()
-        .gap(space::S8)
-        .px(space::S4)
-        .py(space::S4)
-        .radius(radius::CONTROL)
-        .items_center()
-        .hover(theme::hover())
-        .on_press(move |s: &mut App| super::catchup::toggle(s, &toggle))
-        .child(rune::icon(if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, k.text_size(12.0)).color(theme::ink3()))
-        .child(parts::words(label, BODY, theme::ink2(), k));
-    let mut c = col().key("overview-earlier").w_full().gap(space::S8).child(head);
+    let mut c = col().key("overview-earlier").w_full().gap(space::S8).child(disclosure("earlier-disclosure", label, fold, open, k));
     if open {
         c = c.child(col().w_full().gap(space::S12).pl(space::S8).child(crate::over::earlier::section(s, key, k)).children(crate::over::earlier::folders(s, key, k)));
     }

@@ -459,7 +459,7 @@ fn settled(s: &mut App, job: Job, from_sheet: Option<u64>, result: Result<Settle
             } else if error.code == "project_active" {
                 error.message.clone()
             } else if error.code == "no_members" {
-                "No conversation in this project can take a message right now.".to_string()
+                "No chat in this project can take a message right now.".to_string()
             } else if error.code == "partial" {
                 format!("{} was only partly done. {}.", job.what(), error.message)
             } else if error.maybe_delivered { format!("{} may have gone through anyway: {}. Check before trying again.", job.what(), error.message) } else { format!("{} didn't work: {}", job.what(), error.message) };
