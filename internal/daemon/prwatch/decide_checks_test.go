@@ -60,3 +60,16 @@ func TestAWakeSaysWhichFailedCheckMatters(t *testing.T) {
 		t.Fatalf("the first line reads %q", first)
 	}
 }
+
+func TestAPassIsNotToldAgainWhenOnlyTheMergeStateMoves(t *testing.T) {
+	build := github.Check{Name: "build", Required: true, State: github.CheckPassed}
+	waiting := github.Check{Name: github.UnlistedRequired, Required: true, State: github.CheckPending}
+	row, told := registry.SessionPR{Watch: true}, 0
+	for _, checks := range [][]github.Check{{build, waiting}, {build}, {build, waiting}, {build}} {
+		verdict := decidePR(row, github.Status{State: "open", HeadSHA: "aaaaaaa", Checks: checks}, "")
+		row, told = verdict.row, told+len(verdict.reasons)
+	}
+	if told != 1 {
+		t.Fatalf("the pass was told %d times", told)
+	}
+}

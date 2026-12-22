@@ -10,19 +10,9 @@ import (
 )
 
 const (
-	CheckPending = "pending"
-	CheckPassed  = "passed"
-	CheckFailed  = "failed"
-
 	RemarkReview  = "review"
 	RemarkComment = "comment"
 )
-
-type Check struct {
-	Name     string
-	Required bool
-	State    string
-}
 
 type Remark struct {
 	ID     string
@@ -64,50 +54,30 @@ type RateLimitedError struct {
 
 func (e *RateLimitedError) Error() string { return e.Message }
 
-const watchFields = `number title state merged mergeable headRefOid headRefName reviewDecision ` +
-	`commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename ` +
-	`...on CheckRun{name status conclusion startedAt databaseId checkSuite{app{slug} workflowRun{workflow{databaseId}}} isRequired(pullRequestNumber:%d)} ` +
+const watchFields = `number title state merged mergeable mergeStateStatus headRefOid headRefName reviewDecision ` +
+	`baseRef{refUpdateRule{requiredStatusCheckContexts} rules(first:100){nodes{type parameters{...on RequiredStatusChecksParameters{requiredStatusChecks{context}}}}}} ` +
+	`commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){totalCount nodes{__typename ` +
+	`...on CheckRun{name status conclusion startedAt completedAt databaseId checkSuite{databaseId status updatedAt app{slug} workflowRun{workflow{databaseId name}}} isRequired(pullRequestNumber:%d)} ` +
 	`...on StatusContext{context state createdAt isRequired(pullRequestNumber:%d)}}}}}}} ` +
 	`reviews(last:20){nodes{id state submittedAt author{login}}} ` +
 	`comments(last:20){nodes{id createdAt author{login}}}`
 
 type watchNode struct {
-	Number         int    `json:"number"`
-	Title          string `json:"title"`
-	State          string `json:"state"`
-	Merged         bool   `json:"merged"`
-	Mergeable      string `json:"mergeable"`
-	HeadRefOid     string `json:"headRefOid"`
-	HeadRefName    string `json:"headRefName"`
-	ReviewDecision string `json:"reviewDecision"`
-	Commits        struct {
+	Number           int       `json:"number"`
+	Title            string    `json:"title"`
+	State            string    `json:"state"`
+	Merged           bool      `json:"merged"`
+	Mergeable        string    `json:"mergeable"`
+	MergeStateStatus string    `json:"mergeStateStatus"`
+	HeadRefOid       string    `json:"headRefOid"`
+	HeadRefName      string    `json:"headRefName"`
+	ReviewDecision   string    `json:"reviewDecision"`
+	BaseRef          *baseNode `json:"baseRef"`
+	Commits          struct {
 		Nodes []struct {
 			Commit struct {
 				StatusCheckRollup *struct {
-					Contexts struct {
-						Nodes []struct {
-							Typename   string    `json:"__typename"`
-							Name       string    `json:"name"`
-							Status     string    `json:"status"`
-							Conclusion string    `json:"conclusion"`
-							Context    string    `json:"context"`
-							State      string    `json:"state"`
-							StartedAt  time.Time `json:"startedAt"`
-							CreatedAt  time.Time `json:"createdAt"`
-							DatabaseID int64     `json:"databaseId"`
-							CheckSuite *struct {
-								App *struct {
-									Slug string `json:"slug"`
-								} `json:"app"`
-								WorkflowRun *struct {
-									Workflow struct {
-										DatabaseID int64 `json:"databaseId"`
-									} `json:"workflow"`
-								} `json:"workflowRun"`
-							} `json:"checkSuite"`
-							IsRequired bool `json:"isRequired"`
-						} `json:"nodes"`
-					} `json:"contexts"`
+					Contexts contextsNode `json:"contexts"`
 				} `json:"statusCheckRollup"`
 			} `json:"commit"`
 		} `json:"nodes"`
@@ -133,7 +103,7 @@ type watchNode struct {
 	} `json:"comments"`
 }
 
-func (n watchNode) status(ref Ref) Status {
+func (n watchNode) status(ref Ref, now time.Time) Status {
 	status := Status{Ref: ref, Title: n.Title, State: strings.ToLower(n.State), HeadSHA: n.HeadRefOid, HeadRef: n.HeadRefName, Mergeable: strings.ToLower(n.Mergeable), Review: "none"}
 	if n.Merged {
 		status.State = "merged"
@@ -144,49 +114,15 @@ func (n watchNode) status(ref Ref) Status {
 	case "CHANGES_REQUESTED":
 		status.Review = "changes_requested"
 	}
+	var contexts contextsNode
 	for _, commit := range n.Commits.Nodes {
-		if commit.Commit.StatusCheckRollup == nil {
-			continue
+		if rollup := commit.Commit.StatusCheckRollup; rollup != nil {
+			contexts = rollup.Contexts
 		}
-		type run struct {
-			at    time.Time
-			id    int64
-			index int
-		}
-		type producer struct {
-			kind, app, name string
-			workflow        int64
-		}
-		latest := map[producer]run{}
-		for _, context := range commit.Commit.StatusCheckRollup.Contexts.Nodes {
-			check := Check{Required: context.IsRequired}
-			this := run{at: context.StartedAt, id: context.DatabaseID, index: len(status.Checks)}
-			if context.Typename == "StatusContext" {
-				check.Name, check.State, this.at = context.Context, statusContextState(context.State), context.CreatedAt
-			} else {
-				check.Name, check.State = context.Name, checkRunState(context.Status, context.Conclusion)
-			}
-			key := producer{kind: context.Typename, name: check.Name}
-			if suite := context.CheckSuite; suite != nil {
-				if suite.App != nil {
-					key.app = suite.App.Slug
-				}
-				if suite.WorkflowRun != nil {
-					key.workflow = suite.WorkflowRun.Workflow.DatabaseID
-				}
-			}
-			seen, found := latest[key]
-			if !found {
-				latest[key] = this
-				status.Checks = append(status.Checks, check)
-				continue
-			}
-			if newerRun(this.at, this.id, seen.at, seen.id) {
-				this.index = seen.index
-				latest[key] = this
-				status.Checks[seen.index] = check
-			}
-		}
+	}
+	status.Checks = contexts.checks(now)
+	if status.State == "open" {
+		status.Checks = append(status.Checks, n.awaited(status.Checks, contexts.truncated())...)
 	}
 	for _, review := range n.Reviews.Nodes {
 		if review.State == "PENDING" {
@@ -207,38 +143,6 @@ func login(author *struct {
 		return ""
 	}
 	return author.Login
-}
-
-// A queued rerun has no startedAt yet and is still the newest run.
-func newerRun(at time.Time, id int64, thanAt time.Time, thanID int64) bool {
-	switch {
-	case at.IsZero() != thanAt.IsZero():
-		return at.IsZero()
-	case !at.Equal(thanAt):
-		return at.After(thanAt)
-	}
-	return id > thanID
-}
-
-func checkRunState(status, conclusion string) string {
-	if status != "COMPLETED" {
-		return CheckPending
-	}
-	switch conclusion {
-	case "SUCCESS", "NEUTRAL", "SKIPPED":
-		return CheckPassed
-	}
-	return CheckFailed
-}
-
-func statusContextState(state string) string {
-	switch state {
-	case "SUCCESS":
-		return CheckPassed
-	case "FAILURE", "ERROR":
-		return CheckFailed
-	}
-	return CheckPending
 }
 
 func (g GH) Watch(ctx context.Context, host string, refs []Ref, releases []Repo) (Watch, error) {
@@ -280,6 +184,13 @@ func (g GH) Watch(ctx context.Context, host string, refs []Ref, releases []Repo)
 	if err != nil {
 		return Watch{}, err
 	}
+	now := time.Now()
+	unreadable := map[string]bool{}
+	for _, failure := range reply.Errors {
+		if len(failure.Path) > 2 && failure.Path[2] == "baseRef" {
+			unreadable[fmt.Sprint(failure.Path[0], ".", failure.Path[1])] = true
+		}
+	}
 	watch := Watch{Statuses: map[Ref]Status{}, Releases: map[Repo]Release{}}
 	var viewer struct {
 		Login string `json:"login"`
@@ -305,7 +216,10 @@ func (g GH) Watch(ctx context.Context, host string, refs []Ref, releases []Repo)
 		for _, ref := range byRepo[repo] {
 			var node *watchNode
 			if err := json.Unmarshal(fields[fmt.Sprintf("p%d", ref.Number)], &node); err == nil && node != nil {
-				watch.Statuses[ref] = node.status(ref)
+				if unreadable[fmt.Sprintf("r%d.p%d", i, ref.Number)] {
+					node.BaseRef = nil
+				}
+				watch.Statuses[ref] = node.status(ref, now)
 			}
 		}
 		if latest, asked := fields["latestRelease"]; asked {
