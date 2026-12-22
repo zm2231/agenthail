@@ -1,5 +1,6 @@
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use feed::computers::{self, Keep};
 use feed::connect::Problem;
@@ -8,16 +9,25 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{class, msg_send};
 use objc2_foundation::NSString;
-use rune::{AppHandle, AppSpec};
+use rune::{AppHandle, AppSpec, Cx, El};
 
 use agenthail_ui::wake;
 
 use super::keychain::Keychain;
+use super::settle::Settle;
 pub use super::camera::camera;
 use crate::{AMBIENT_FPS, App, init, link, on_focus, on_key, on_quit, poll, ui};
 
 thread_local! {
     static HANDLE: OnceCell<AppHandle<App>> = const { OnceCell::new() };
+    static SETTLE: RefCell<Settle> = const { RefCell::new(Settle::new()) };
+}
+
+fn view(s: &App, cx: &mut Cx<App>) -> El {
+    if SETTLE.with_borrow_mut(|w| w.drawn(cx.a11y_active(), Instant::now())) {
+        wake::poke();
+    }
+    ui::view(s, cx)
 }
 
 pub fn run() {
@@ -28,13 +38,20 @@ pub fn run() {
         poll: Some(|s, t, tx| {
             super::fold::watch();
             super::edge::keep_in_front();
-            poll(s, t, tx)
+            let changed = poll(s, t, tx);
+            SETTLE.with_borrow_mut(|w| {
+                let redraw = w.redraw(changed, Instant::now());
+                if let Some(at) = w.due() {
+                    s.wake.until(tx, at);
+                }
+                redraw
+            })
         }),
         on_key: Some(on_key),
         setup: Some(ui::attach::setup),
         fonts: rune_theme_opencode::FONTS,
         families: rune_theme_opencode::FAMILIES,
-        ..AppSpec::new("Agenthail", (390.0, 844.0), init, ui::view)
+        ..AppSpec::new("Agenthail", (390.0, 844.0), init, view)
     })
     .turn_scope_with_key(ui::window::on_enter, ui::window::on_leave)
     .srgb_blend(true)

@@ -10,6 +10,8 @@ mod fold;
 mod keychain;
 #[cfg(target_os = "ios")]
 mod phone;
+#[cfg(any(test, target_os = "ios"))]
+mod settle;
 
 #[cfg(not(target_os = "ios"))]
 pub use desktop::*;
