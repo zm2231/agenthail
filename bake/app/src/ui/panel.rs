@@ -50,9 +50,53 @@ pub struct Pins {
     pub adding: bool,
     revealed: String,
     width: f32,
+    add: f32,
 }
 
-const ROOMY: f32 = 460.0;
+const TITLE_MOST: f32 = 140.0;
+const TITLE_LEAST: f32 = 72.0;
+
+struct Fit {
+    words: Vec<bool>,
+    most: f32,
+}
+
+fn count_of(title: &str) -> Option<&str> {
+    title.split_once(" · ").map(|(_, n)| n)
+}
+
+fn fit(s: &App, fixed: &[Entry], moving: &[Entry], chosen: &str, k: &Kit) -> Fit {
+    let font = k.text(META);
+    let pad = 2.0 * space::S8;
+    let word = |e: &Entry| pad + rune::text::advance(&e.title, font);
+    let glyph = |e: &Entry| pad + k.text_size(14.0) + count_of(&e.title).map_or(0.0, |n| space::S4 + rune::text::advance(n, font));
+    let close = space::S4 + k.text_size(10.0);
+    let tab = |e: &Entry, most: f32| pad + rune::text::advance(&e.title, font).min(most) + if e.closes { close } else { 0.0 };
+    let gaps = |n: usize| space::S2 * n.saturating_sub(1) as f32;
+    let strip = |most: f32| if moving.is_empty() { 0.0 } else { 2.0 * space::S4 + gaps(moving.len()) + moving.iter().map(|e| tab(e, most)).sum::<f32>() };
+    let between = if moving.is_empty() { space::S4 } else { 3.0 * space::S4 + 1.0 };
+    let add = if s.panel.add > 0.0 { s.panel.add } else { k.text_size(20.0) };
+    let bar = space::S12 + gaps(fixed.len()) + between + space::S8 + add + 1.0;
+    let room = s.panel.width;
+    let mut words = vec![true; fixed.len()];
+    let used = |words: &[bool]| bar + fixed.iter().zip(words).map(|(e, w)| if *w { word(e) } else { glyph(e) }).sum::<f32>();
+    let focus = moving.iter().find(|e| e.id == chosen).or(moving.first());
+    let need = focus.map_or(0.0, |e| (2.0 * space::S4 + tab(e, TITLE_MOST)).min(strip(TITLE_MOST)));
+    if room > 0.0 {
+        for i in (0..fixed.len()).rev() {
+            if used(&words) + need <= room {
+                break;
+            }
+            if fixed[i].id != chosen {
+                words[i] = false;
+            }
+        }
+    }
+    let left = if room > 0.0 { room - used(&words) } else { f32::MAX };
+    let one = 2.0 * space::S4 + pad + moving.iter().any(|e| e.closes).then_some(close).unwrap_or(0.0);
+    let most = if strip(TITLE_MOST) <= left { TITLE_MOST } else { (left - one).clamp(TITLE_LEAST, TITLE_MOST) };
+    Fit { words, most }
+}
 
 fn pinned(id: &str) -> Option<&'static rune::Icon> {
     match id {
@@ -208,9 +252,9 @@ pub fn panel(s: &App, x: &Session, k: &Kit) -> El {
     use super::chat_look as look;
     let chosen = selected(s, x);
     let session = x.id.clone();
-    let roomy = s.panel.width >= ROOMY;
     let (fixed, moving): (Vec<Entry>, Vec<Entry>) = entries(s, x).into_iter().partition(|e| pinned(&e.id).is_some());
-    let tab_el = |entry: Entry| {
+    let fit = fit(s, &fixed, &moving, &chosen, k);
+    let tab_el = |(entry, word): (Entry, bool)| {
         let on = entry.id == chosen;
         let fresh = !on && super::panel_views::unseen(s, x, &entry.id);
         let (pick, shut, session) = (entry.id.clone(), entry.id.clone(), session.clone());
@@ -227,12 +271,13 @@ pub fn panel(s: &App, x: &Session, k: &Kit) -> El {
             .on_press(move |s: &mut App| select(s, &pick))
             .children(fresh.then(|| el().key(format!("panel-tab-new-{}", entry.id)).size(6.0, 6.0).radius(3.0).fill(agenthail_ui::theme::you())));
         let ink = if on { agenthail_ui::theme::ink() } else { agenthail_ui::theme::ink2() };
-        tab = match pinned(&entry.id).filter(|_| !roomy) {
+        tab = match pinned(&entry.id).filter(|_| !word) {
             Some(glyph) => {
-                let count = entry.title.split_once(" · ").map(|(_, n)| n.to_string());
-                tab.help(entry.title.clone()).child(icon(glyph, k.text_size(14.0)).color(ink)).children(count.map(|n| text(n).font(k.text(agenthail_ui::theme::META)).color(ink)))
+                let count = count_of(&entry.title).map(str::to_string);
+                tab.help(entry.title.clone()).child(icon(glyph, k.text_size(14.0)).color(ink)).children(count.map(|n| text(n).font(k.text(META)).color(ink)))
             }
-            None => tab.child(text(entry.title).font(k.text(agenthail_ui::theme::META)).color(ink).truncate().max_w(if roomy { 140.0 } else { 72.0 })),
+            None if pinned(&entry.id).is_some() => tab.child(text(entry.title).font(k.text(META)).color(ink)),
+            None => tab.help(entry.title.clone()).child(text(entry.title).font(k.text(META)).color(ink).truncate().max_w(fit.most)),
         };
         if entry.closes {
             tab = tab.child(
@@ -252,8 +297,10 @@ pub fn panel(s: &App, x: &Session, k: &Kit) -> El {
         }
         if on { tab.fill(agenthail_ui::theme::selected()) } else { tab.hover(agenthail_ui::theme::hover()) }
     };
-    let fixed = row().key("panel-tabs-fixed").gap(space::S2).items_center().pl(space::S12).children(fixed.into_iter().map(tab_el));
-    let tabs = row().gap(space::S2).items_center().px(space::S4).children(moving.into_iter().map(tab_el));
+    let roomy = fit.most >= TITLE_MOST;
+    let extra = !moving.is_empty();
+    let fixed = row().key("panel-tabs-fixed").gap(space::S2).items_center().pl(space::S12).children(fixed.into_iter().zip(fit.words.clone()).map(tab_el));
+    let tabs = row().gap(space::S2).items_center().px(space::S4).children(moving.into_iter().map(|e| (e, true)).map(tab_el));
     let add = rune_kit::IconButton::new(&rune_theme_opencode::icons::PLUS)
         .label("Add a tab")
         .help("Add an app or a closed view as a tab")
@@ -261,7 +308,12 @@ pub fn panel(s: &App, x: &Session, k: &Kit) -> El {
         .expanded(s.panel.adding)
         .on_press(|s: &mut App| s.panel.adding = !s.panel.adding)
         .build(k)
-        .key(format!("{ADD}-trigger"));
+        .key(format!("{ADD}-trigger"))
+        .on_layout(|s: &mut App, r: [f32; 4]| {
+            if (s.panel.add - r[2]).abs() > 0.5 {
+                s.panel.add = r[2];
+            }
+        });
     let strip = col().key("panel-tabs-scroll").grow(1.0).w(1.0).min_w(0.0).scroll_x().scroll_fade(rune::ScrollFade::strength(if roomy { 28.0 } else { 18.0 }).full_at(4.0)).child(tabs);
     let rule = el().w(1.0).h(k.text_size(16.0)).fill(agenthail_ui::theme::line());
     let bar = row()
@@ -272,10 +324,14 @@ pub fn panel(s: &App, x: &Session, k: &Kit) -> El {
         .pt(space::S8)
         .pb(space::S8)
         .pr(space::S8)
-        .on_layout(|s: &mut App, r: [f32; 4]| s.panel.width = r[2])
+        .on_layout(|s: &mut App, r: [f32; 4]| {
+            if (s.panel.width - r[2]).abs() > 0.5 {
+                s.panel.width = r[2];
+            }
+        })
         .child(fixed)
-        .child(rule)
-        .child(strip)
+        .children(extra.then_some(rule))
+        .child(if extra { strip } else { el().grow(1.0) })
         .child(add);
     let body = kind(&chosen).map(|kind| (kind.body)(s, x, &chosen, k)).unwrap_or_else(|| super::rail::rail(s, x, k));
     col().key("panel").w_full().h_full().fill(look::side()).child(bar).child(col().key(format!("panel-body-{chosen}")).w_full().grow(1.0).min_h(0.0).child(body))

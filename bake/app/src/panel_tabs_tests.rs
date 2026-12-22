@@ -15,11 +15,11 @@ fn says(rt: &Runtime<App>, words: &str) -> bool {
 }
 
 fn with_views(dir: &Dir) -> Runtime<App> {
-    with_views_at(dir, (1440.0, 900.0))
+    with_views_at(dir, (1440.0, 900.0), 1.0)
 }
 
-fn with_views_at(dir: &Dir, size: (f32, f32)) -> Runtime<App> {
-    let mut rt = super::text_scale::laid_out_in(1.0, "session", dir, size, None);
+fn with_views_at(dir: &Dir, size: (f32, f32), scale: f32) -> Runtime<App> {
+    let mut rt = super::text_scale::laid_out_in(scale, "session", dir, size, None);
     rt.update(|s, _| {
         let items: Vec<feed::Item> = serde_json::from_value(json!([
             {"id": "u2", "kind": "message", "role": "user", "text": "Chart the sales."},
@@ -364,48 +364,100 @@ fn many_tabs_stay_on_one_scrolling_row() {
     assert!(last[0] >= strip[0] - 0.5 && last[0] + last[2] <= strip[0] + strip[2] + 0.5, "selecting a tab scrolls it into view: {last:?} in {strip:?}");
 }
 
+const PINNED: [(&str, &str); 3] = [("overview", "Overview"), ("decisions", "Decisions"), ("changes", "Changes")];
+
+fn tab_rect(rt: &Runtime<App>, key: &str) -> Option<[f32; 4]> {
+    rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).map(|e| e.rect)
+}
+
+fn worded(rt: &Runtime<App>, id: &str, word: &str) -> bool {
+    let inside = format!("/panel-tab-{id}/");
+    rt.elements().iter().any(|e| !e.exiting && e.path.contains(&inside) && e.text.as_deref().is_some_and(|t| t.starts_with(word)))
+}
+
+fn pinned_stay_whole(rt: &Runtime<App>, what: &str) {
+    let tabs = tab_rect(rt, "panel-tabs").unwrap();
+    let edge = tab_rect(rt, "panel-tabs-scroll").map_or_else(|| tab_rect(rt, "panel-add-trigger").unwrap()[0], |r| r[0]);
+    for (id, word) in PINNED {
+        let r = tab_rect(rt, &format!("panel-tab-{id}")).unwrap_or_else(|| panic!("{what}: {id} is laid out"));
+        assert!(r[0] >= tabs[0] - 0.5 && r[0] + r[2] <= edge + 0.5, "{what}: {id} {r:?} stays whole, left of {edge}");
+        let tab = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(&format!("panel-tab-{id}"))).unwrap();
+        assert!(tab.label.as_deref().is_some_and(|l| l.starts_with(word)), "{what}: {id} keeps its name for assistive tech: {:?}", tab.label);
+    }
+}
+
+#[test]
+fn the_pinned_tabs_show_their_words_when_nothing_else_needs_the_room() {
+    if !isolated("panel_tabs::the_pinned_tabs_show_their_words_when_nothing_else_needs_the_room") {
+        return;
+    }
+    let dir = Dir::new("panel-words");
+    for scale in [1.0, 1.3] {
+        for size in [(1100.0, 800.0), (1440.0, 900.0)] {
+            let mut rt = super::text_scale::laid_out_in(scale, "session", &dir, size, None);
+            for _ in 0..40 {
+                rt.frame(DT);
+            }
+            let what = format!("{size:?} at {scale}");
+            if scale > 1.0 && size.0 < 1440.0 {
+                pinned_stay_whole(&rt, &what);
+                assert!(PINNED.iter().any(|(id, word)| worded(&rt, id, word)), "{what}: words show as far as they fit");
+                continue;
+            }
+            for (id, word) in PINNED {
+                assert!(worded(&rt, id, word), "{what}: {id} shows its word with room to spare: {:?}", rt.elements().into_iter().filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("panel-tab") || k == "panel-add-trigger")).map(|e| (e.key, e.rect)).collect::<Vec<_>>());
+            }
+            pinned_stay_whole(&rt, &what);
+        }
+    }
+}
+
 #[test]
 fn overview_decisions_and_changes_stay_in_reach_beside_scrolling_tabs() {
     if !isolated("panel_tabs::overview_decisions_and_changes_stay_in_reach_beside_scrolling_tabs") {
         return;
     }
     let dir = Dir::new("panel-reach");
-    for size in [(1100.0, 800.0), (1440.0, 900.0)] {
-        let mut rt = with_views_at(&dir, size);
-        publish(&mut rt, 3);
-        rt.update(|s, _| {
-            let items: Vec<feed::Item> = serde_json::from_value(json!([
-                {"id": "c9", "kind": "toolCall", "title": "mcp__agenthail__agenthail_view", "callId": "k9", "text": "{\"name\":\"latency\"}", "timestamp": "2099-01-01T00:00:09Z"},
-                {"id": "r9", "kind": "toolResult", "callId": "k9", "text": "{}", "timestamp": "2099-01-01T00:00:09Z", "view": {"name": "latency", "title": "Latency by region", "height": 240, "version": 1}},
-            ]))
-            .unwrap();
-            if let Some(pane) = s.panes.get_mut("a") {
-                pane.transcript.apply(200, items.into_iter().map(feed::wire::Event::Upsert).collect());
-                let mut counter = 0;
-                pane.rebuild(&mut counter);
+    for scale in [1.0, 1.3] {
+        for size in [(1100.0, 800.0), (1440.0, 900.0)] {
+            let what = format!("{size:?} at {scale}");
+            let mut rt = with_views_at(&dir, size, scale);
+            publish(&mut rt, 3);
+            rt.update(|s, _| {
+                let items: Vec<feed::Item> = serde_json::from_value(json!([
+                    {"id": "c9", "kind": "toolCall", "title": "mcp__agenthail__agenthail_view", "callId": "k9", "text": "{\"name\":\"latency\"}", "timestamp": "2099-01-01T00:00:09Z"},
+                    {"id": "r9", "kind": "toolResult", "callId": "k9", "text": "{}", "timestamp": "2099-01-01T00:00:09Z", "view": {"name": "latency", "title": "Latency by region", "height": 240, "version": 1}},
+                ]))
+                .unwrap();
+                if let Some(pane) = s.panes.get_mut("a") {
+                    pane.transcript.apply(200, items.into_iter().map(feed::wire::Event::Upsert).collect());
+                    let mut counter = 0;
+                    pane.rebuild(&mut counter);
+                }
+                crate::ui::panel::pin_extension(s, "local/notes/page");
+                crate::ui::panel::select(s, "ext:local/notes/page");
+            });
+            for _ in 0..60 {
+                rt.frame(DT);
             }
-            crate::ui::panel::pin_extension(s, "local/notes/page");
-            crate::ui::panel::select(s, "ext:local/notes/page");
-        });
-        for _ in 0..60 {
-            rt.frame(DT);
+            let rect = |key: &str| tab_rect(&rt, key).unwrap_or_else(|| panic!("{what}: {key} is laid out"));
+            let (strip, add) = (rect("panel-tabs-scroll"), rect("panel-add-trigger"));
+            pinned_stay_whole(&rt, &what);
+            for moving in ["panel-tab-view:sales", "panel-tab-view:latency", "panel-tab-ext:local/notes/page"] {
+                assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some(moving) && e.path.contains("/panel-tabs-scroll/")), "{what}: {moving} scrolls");
+            }
+            assert!(strip[0] + strip[2] <= add[0] + 0.5, "{what}: + never sits over a tab: {strip:?} {add:?}");
+            let notes = rect("panel-tab-ext:local/notes/page");
+            assert!(notes[0] >= strip[0] - 0.5 && notes[0] + notes[2] <= strip[0] + strip[2] + 0.5, "{what}: the chosen tab is scrolled into view");
+            for (id, word) in PINNED {
+                rt.update(move |s, _| crate::ui::panel::select(s, id));
+                for _ in 0..30 {
+                    rt.frame(DT);
+                }
+                assert_eq!(rt.state.tab, id);
+                assert!(worded(&rt, id, word), "{what}: the chosen {id} keeps its word");
+                pinned_stay_whole(&rt, &what);
+            }
         }
-        let rect = |key: &str| rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).map(|e| e.rect).unwrap_or_else(|| panic!("{size:?}: {key} is laid out"));
-        let (panel, strip, add) = (rect("panel-tabs"), rect("panel-tabs-scroll"), rect("panel-add-trigger"));
-        for fixed in ["panel-tab-overview", "panel-tab-decisions", "panel-tab-changes"] {
-            let r = rect(fixed);
-            assert!(r[0] >= panel[0] - 0.5 && r[0] + r[2] <= strip[0] + 0.5, "{size:?}: {fixed} {r:?} stays whole, left of the scrolling tabs {strip:?}");
-        }
-        for moving in ["panel-tab-view:sales", "panel-tab-view:latency", "panel-tab-ext:local/notes/page"] {
-            assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some(moving) && e.path.contains("/panel-tabs-scroll/")), "{size:?}: {moving} scrolls");
-        }
-        assert!(strip[0] + strip[2] <= add[0] + 0.5, "{size:?}: + never sits over a tab: {strip:?} {add:?}");
-        let notes = rect("panel-tab-ext:local/notes/page");
-        assert!(notes[0] >= strip[0] - 0.5 && notes[0] + notes[2] <= strip[0] + strip[2] + 0.5, "{size:?}: the chosen tab is scrolled into view");
-        rt.update(|s, _| crate::ui::panel::select(s, crate::ui::panel::OVERVIEW));
-        for _ in 0..30 {
-            rt.frame(DT);
-        }
-        assert_eq!(rt.state.tab, crate::ui::panel::OVERVIEW);
     }
 }
