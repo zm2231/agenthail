@@ -27,7 +27,7 @@ pub(crate) struct Tools {
 
 impl Tools {
     pub(crate) fn stacked(&self) -> bool {
-        form::compact() && self.steer.is_some()
+        form::touch() && self.steer.is_some()
     }
 
     pub(crate) fn beside(self, bar: El, field: El) -> (El, Option<El>) {

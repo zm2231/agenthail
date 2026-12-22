@@ -962,24 +962,21 @@ fn a_swipe_on_the_first_page_pulls_the_sidebar_in_and_an_open_sheet_follows_its_
 }
 
 #[test]
-fn a_working_chats_buttons_leave_a_narrow_phones_draft_its_whole_line() {
-    if !isolated("narrow::a_working_chats_buttons_leave_a_narrow_phones_draft_its_whole_line") {
+fn a_working_chats_buttons_leave_a_phones_draft_its_whole_line() {
+    if !isolated("narrow::a_working_chats_buttons_leave_a_phones_draft_its_whole_line") {
         return;
     }
     let dir = Dir::new("narrow-steer");
     form::follow_width();
     let lead = serde_json::json!({"status": "busy", "display": {"kind": "working", "label": "Working"}, "capabilities": {"send": true, "steer": true, "interrupt": true}});
-    for size in [PHONE, UPRIGHT] {
+    for size in [PHONE, UPRIGHT, SIDEWAYS] {
         let mut rt = super::lead_chat::lead_chat(&dir, lead.clone(), false, size);
         for route in [Route::session("lead"), Route::project("p1")] {
             go(&mut rt, route.clone());
             rt.update(|s, _| crate::ui::paste::set_composer(s, "a draft while it works"));
             settle(&mut rt);
             let (boxed, field, steer) = (rect(&rt, "composer-box"), rect(&rt, "composer-field"), rect(&rt, "steer-now"));
-            assert_eq!(field[1] + field[3] <= steer[1], size == PHONE, "{route:?} at {size:?}: {field:?} {steer:?}");
-            if size == PHONE {
-                assert!(field[2] >= boxed[2] - 32.0, "{route:?}: {field:?} in {boxed:?}");
-            }
+            assert!(field[1] + field[3] <= steer[1] && field[2] >= boxed[2] - 32.0, "{route:?} at {size:?}: {field:?} over {steer:?} in {boxed:?}");
             for key in ["send", "stop", "steer-now"] {
                 let r = rect(&rt, key);
                 assert!(r[0] >= boxed[0] && r[0] + r[2] <= boxed[0] + boxed[2] && r[1] + r[3] <= boxed[1] + boxed[3], "{key}: {r:?} in {boxed:?}");
