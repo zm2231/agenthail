@@ -217,6 +217,38 @@ func TestARelayToASessionItsHostRemovedDuringTheMoveIsDroppedAndNamed(t *testing
 
 func TestARelayToASessionStillReachableIsTakenOver(t *testing.T) {
 	const target = "relay-target"
+	listed := func(t *testing.T, r *Registry) {
+		t.Helper()
+		otherSession(t, r, target)
+		state := CatalogSessionState{Session: surface.Session{ID: target, Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexAppServer}, Project: []byte(`{}`), Checkout: []byte(`{}`), ProjectionFingerprint: `{"id":"` + target + `"}`}
+		if _, _, err := r.RecordCatalogSession(state, CatalogEvent{DedupeKey: "session.upserted:" + target, Type: "session.upserted", EntityID: target, Payload: []byte(`{}`)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	moveAway := func(t *testing.T, r *Registry) {
+		t.Helper()
+		identity, err := r.HostIdentity()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := r.BeginMoveOut("move-out", target, arrivalHome, []byte(`{}`), MoveCarry{}, identity.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.SetMoveState("move-out", MoveSent, "", MovePreparing); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("a moving session its host's discovery misses keeps its listed row", func(t *testing.T) {
+		r := registryWithHosts(t, arrivalHome)
+		listed(t, r)
+		moveAway(t, r)
+		if events, err := r.RecordCatalogDiscovery(surface.KindCodex, map[string]struct{}{}, time.Now(), true, 1); err != nil || len(events) != 0 {
+			t.Fatalf("a pass that missed the moving session published %+v err=%v", events, err)
+		}
+		if _, found, err := r.CatalogProjection(target); err != nil || !found {
+			t.Fatalf("found=%v err=%v, want the moving session's row kept", found, err)
+		}
+	})
 	mirror := func(t *testing.T, r *Registry, unavailable string) {
 		t.Helper()
 		if err := mirrorRelayTarget(t, r, arrivalPeer, target, unavailable); err != nil {
@@ -225,17 +257,17 @@ func TestARelayToASessionStillReachableIsTakenOver(t *testing.T) {
 	}
 	for name, during := range map[string]func(*testing.T, *Registry){
 		"a session of this host that discovery no longer lists": func(t *testing.T, r *Registry) {
-			otherSession(t, r, target)
-			state := CatalogSessionState{Session: surface.Session{ID: target, Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexAppServer}, Project: []byte(`{}`), Checkout: []byte(`{}`), ProjectionFingerprint: `{"id":"` + target + `"}`}
-			if _, _, err := r.RecordCatalogSession(state, CatalogEvent{DedupeKey: "session.upserted:" + target, Type: "session.upserted", EntityID: target, Payload: []byte(`{}`)}); err != nil {
-				t.Fatal(err)
-			}
+			listed(t, r)
 			if _, err := r.RecordCatalogDiscovery(surface.KindCodex, map[string]struct{}{}, time.Now(), true, 1); err != nil {
 				t.Fatal(err)
 			}
 			if _, listed, err := r.CatalogProjection(target); err != nil || listed {
 				t.Fatalf("listed=%v err=%v, want the row gone", listed, err)
 			}
+		},
+		"a session of this host that is itself moving away": func(t *testing.T, r *Registry) {
+			listed(t, r)
+			moveAway(t, r)
 		},
 		"a paired host's session retired there": func(t *testing.T, r *Registry) {
 			mirror(t, r, "")
