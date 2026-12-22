@@ -78,6 +78,8 @@ mod panel_decisions;
 mod panel_card;
 #[path = "glass_keys_tests.rs"]
 mod glass_keys;
+#[path = "project_page_tests.rs"]
+mod project_page;
 #[path = "small_screen_tests.rs"]
 mod small_screen;
 #[path = "polish_tests.rs"]

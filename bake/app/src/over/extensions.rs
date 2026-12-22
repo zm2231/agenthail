@@ -90,7 +90,7 @@ fn host_key(host: &Host) -> String {
 }
 
 fn shown(s: &App) -> bool {
-    s.panel.adding || matches!(s.route(), Some(agenthail_ui::nav::Route::Apps | agenthail_ui::nav::Route::Page { .. }))
+    s.panel.adding || s.route().is_some_and(|r| matches!(r, agenthail_ui::nav::Route::Apps) || r.page().is_some())
 }
 
 fn wanted(s: &App, host: &Host) -> bool {

@@ -206,6 +206,7 @@ enum Look {
 
 fn look(s: &App, tab: &Tab) -> Look {
     match shown_route(tab) {
+        Some(route) if route.page().is_some() => Look::Icon(3),
         Some(Route::Session { id }) => Look::Kind(crate::session(s, id).map(|x| x.surface.clone()).unwrap_or_default()),
         Some(Route::Project { key, .. }) => Look::Avatar(project_name(s, key)),
         Some(Route::NewSession { .. }) => Look::Icon(1),
