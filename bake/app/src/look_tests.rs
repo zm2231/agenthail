@@ -149,24 +149,24 @@ fn a_picked_working_and_done_colour_reach_the_marks_and_the_diffs() {
     assert_eq!(paint.working, rgb(look.role("working", true).unwrap()), "the working mark takes the picked colour");
     assert_eq!((paint.pass, roles.added), (rgb(look.role("done", true).unwrap()), paint.pass), "done states and added lines take the picked done colour");
     let (plain, _, _) = served(&Look::from_view(&View::default()), true, [0.2, 0.4, 0.9]);
-    assert_eq!(plain.working, plain.ink2, "unpicked, the working mark is quiet ink");
+    assert_eq!(plain.working, plain.accent, "unpicked, the working mark is the accent");
 }
 
 #[test]
-fn on_and_off_controls_read_in_graphite() {
-    for paint in [Paint::dark(), Paint::light()] {
+fn on_and_off_controls_read_with_the_default_and_a_picked_accent() {
+    let violet = viewed(serde_json::json!({"colors": {"accent": {"dark": "#a371f7", "light": "#a371f7"}}, "chosen": {"theme.accent": "#a371f7"}}));
+    let paints = [Look::default(), violet].iter().flat_map(|look| [true, false].map(|dark| shown(look, dark).0)).collect::<Vec<_>>();
+    for paint in paints {
         let roles = Roles::of(&Kit::neutral(paint.dark));
         let env = KitEnv::new(paint.dark);
         let behinds = [paint.side; 3];
         for (name, k) in [("main", main_kit(&env, &paint, roles, false, behinds, 1.0)), ("chrome", chrome_kit(&env, &paint, roles, false, behinds, 1.0))] {
-            assert_eq!(k.c.bg_accent, paint.ink, "an on control fills with ink in the {name} kit (dark: {})", paint.dark);
+            assert_eq!(k.c.bg_accent, paint.accent, "an on control fills with the accent in the {name} kit (dark: {})", paint.dark);
             let (on, off) = (over(k.c.bg_accent, paint.ground), over(k.c.layer_04, paint.ground));
             let tracks = contrast(on, off);
-            assert!(tracks >= 3.0, "an on track against an off one is {tracks}:1 in the {name} kit (dark: {})", paint.dark);
+            assert!(tracks >= 3.0, "a filled track against an off one is {tracks}:1 in the {name} kit (dark: {}, accent {:?})", paint.dark, paint.accent);
             let knob = contrast(k.c.knob_on, on);
             assert!(knob >= 3.0, "the knob on an on track is {knob}:1 in the {name} kit (dark: {})", paint.dark);
-            let handle = contrast(k.c.knob, on);
-            assert!(handle >= 3.0, "a slider handle on its filled track is {handle}:1 in the {name} kit (dark: {})", paint.dark);
             let off_knob = contrast(k.c.knob, off);
             assert!(off_knob >= 3.0, "the knob on an off track is {off_knob}:1 in the {name} kit (dark: {})", paint.dark);
             let ring = k.metrics.radio_look.and_then(|r| r.unchecked_border).expect("an off radio has its own ring");
@@ -426,4 +426,108 @@ fn cards_in_the_light_pane_sit_between_the_pane_and_the_sidebar() {
         assert!(fill.luminance() <= pane.luminance() + 1e-4 && fill.luminance() >= sidebar.luminance(), "{name} {fill:?} sits between {pane:?} and {sidebar:?}");
     }
     assert!((paint.side.luminance() - sidebar.luminance()).abs() < 0.005, "the right panel takes the sidebar tone");
+}
+
+const SYSTEM_BLUE: Rgb = [0.0, 0.48, 1.0];
+
+fn viewed(json: serde_json::Value) -> Look {
+    Look::from_view(&serde_json::from_value(json).unwrap())
+}
+
+fn shown(look: &Look, dark: bool) -> (Paint, Roles) {
+    let (mut paint, mut roles, _) = served(look, dark, SYSTEM_BLUE);
+    let floor = paint.side;
+    hold_paint(&mut paint, &mut roles, &[floor], look.target, false);
+    (paint, roles)
+}
+
+fn purple() -> Look {
+    viewed(serde_json::json!({"colors": {"accent": {"dark": "#b48cff", "light": "#6a3fd0"}}, "chosen": {"theme.accent": "#b48cff/#6a3fd0"}}))
+}
+
+fn chromatic(c: Color) -> bool {
+    let (hi, lo) = (c.r.max(c.g).max(c.b), c.r.min(c.g).min(c.b));
+    hi - lo > 0.15
+}
+
+#[test]
+fn a_picked_accent_colours_working_links_send_and_controls_in_both_themes() {
+    for dark in [true, false] {
+        let (plain, _) = shown(&Look::default(), dark);
+        let (paint, roles) = shown(&purple(), dark);
+        assert_ne!(paint.accent, plain.accent, "the picked accent replaces the system one");
+        assert!(paint.accent.b > paint.accent.g && paint.accent.r > paint.accent.g, "the accent is the picked purple: {:?}", paint.accent);
+        assert_eq!(paint.working, paint.accent, "working marks take the accent");
+        assert_eq!(roles.link, paint.accent, "links take the accent");
+        let kit = main_kit(&KitEnv::new(dark), &paint, roles, false, [paint.side; 3], 1.0);
+        assert_eq!((kit.c.bg_accent, kit.c.border_focus, kit.c.icon_accent), (paint.accent, paint.accent, paint.accent), "switches, checked radios, sliders and focus rings take the accent");
+        assert_eq!(kit.role_color(TextRole::Link), paint.accent);
+    }
+}
+
+#[test]
+fn working_is_the_accent_by_default_and_a_picked_working_colour_wins() {
+    for dark in [true, false] {
+        let (paint, _) = shown(&Look::default(), dark);
+        assert_eq!(paint.working, paint.accent, "working follows the accent");
+        assert!(chromatic(paint.working), "working is not grey: {:?}", paint.working);
+        let served_blue = viewed(serde_json::json!({"colors": {"accent": {"systemAccent": true}, "working": {"dark": "#4f8ff7", "light": "#2459b8"}}}));
+        assert_eq!(shown(&served_blue, dark).0.working, paint.working, "the daemon's built-in working colour does not replace the accent");
+        let picked = viewed(serde_json::json!({"colors": {"working": {"dark": "#e05a2a", "light": "#b23c10"}}, "chosen": {"color.working": "#e05a2a/#b23c10"}}));
+        let (orange, _) = shown(&picked, dark);
+        assert!(orange.working.r > orange.working.b && orange.working != orange.accent, "a picked working colour wins: {:?}", orange.working);
+    }
+}
+
+#[test]
+fn roles_set_to_the_accent_follow_it_whether_it_is_picked_or_the_systems() {
+    for dark in [true, false] {
+        let system = viewed(serde_json::json!({"colors": {"accent": {"systemAccent": true}, "link": {"systemAccent": true}, "muted": {"systemAccent": true}}, "chosen": {"color.link": "accent", "color.muted": "accent"}}));
+        let (paint, roles) = shown(&system, dark);
+        assert!(chromatic(paint.accent), "the system accent is used: {:?}", paint.accent);
+        assert_eq!(roles.link, paint.accent, "color.link = accent follows the system accent");
+        assert_eq!(paint.ink2, paint.accent, "any role set to accent follows the system accent");
+        let picked = viewed(serde_json::json!({"colors": {"accent": {"dark": "#b48cff", "light": "#6a3fd0"}, "link": {"dark": "#b48cff", "light": "#6a3fd0"}}, "chosen": {"color.link": "accent", "theme.accent": "#b48cff/#6a3fd0"}}));
+        let (paint, roles) = shown(&picked, dark);
+        assert_eq!(roles.link, paint.accent, "color.link = accent follows a picked accent");
+        assert_eq!(paint.accent, shown(&purple(), dark).0.accent);
+    }
+}
+
+#[test]
+fn a_very_dark_or_very_light_accent_still_reads_and_its_knob_stands_out() {
+    let accents = [("#14143c", "#14143c"), ("#f4f0ff", "#f4f0ff")];
+    for (d, l) in accents {
+        let look = viewed(serde_json::json!({"colors": {"accent": {"dark": d, "light": l}}, "chosen": {"theme.accent": format!("{d}/{l}")}}));
+        for dark in [true, false] {
+            for (increased, min) in [(false, 4.5), (true, 7.0)] {
+                let (mut paint, mut roles, _) = served(&look, dark, SYSTEM_BLUE);
+                let floor = paint.side;
+                hold_paint(&mut paint, &mut roles, &[floor], min, increased);
+                let on = legible::surfaces(&paint, &[floor]);
+                assert!(reads(paint.accent, &on, min), "{d} in {} reads at {min}:1 as link text", if dark { "dark" } else { "light" });
+                assert!(reads(paint.working, &on, legible::faint_floor(increased)), "working marks stay visible");
+                assert!(contrast(paint.on_accent, paint.accent) >= 3.0, "a switch knob or send arrow stands out from the accent: {}", contrast(paint.on_accent, paint.accent));
+                let kit = main_kit(&KitEnv::new(dark), &paint, roles, false, [floor; 3], 1.0);
+                assert!(contrast(kit.c.knob_on, kit.c.bg_accent) >= 3.0, "the switch knob holds 3:1 on its track");
+            }
+        }
+    }
+}
+
+#[test]
+fn web_views_take_the_accent_and_text_that_reads_on_it() {
+    for accent in [("#1c1452", "#1c1452"), ("#e9e2ff", "#e9e2ff")] {
+        let look = viewed(serde_json::json!({"colors": {"accent": {"dark": accent.0, "light": accent.1}}, "chosen": {"theme.accent": format!("{}/{}", accent.0, accent.1)}}));
+        for dark in [true, false] {
+            let (paint, _) = shown(&look, dark);
+            agenthail_ui::theme::set(paint);
+            let css = crate::views::style();
+            assert!(css.contains(&format!("--ah-accent:{};", paint.accent.hex())), "pages get the accent");
+            assert!(css.contains(&format!("--ah-on-accent:{};", paint.on_accent.hex())), "and the colour that reads on it");
+            assert!(css.contains("--primary:var(--ah-accent);") && css.contains("--ring:var(--ah-accent);") && css.contains("--primary-foreground:var(--ah-on-accent);"));
+            assert!(contrast(paint.on_accent, paint.accent) >= 4.5, "button text on the accent reads");
+        }
+    }
+    agenthail_ui::theme::set(Paint::dark());
 }

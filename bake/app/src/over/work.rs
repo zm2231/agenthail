@@ -131,7 +131,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
         .gap(space::S8)
         .child(text(plain(&w.text)).font(k.text(PAGE)).color(theme::ink()).wrap())
         .child(text(meta_line(s, w)).font(k.text(META)).color(theme::ink2()).wrap())
-        .child(row().w_full().pt(space::S8).child(ui::stepper(w, s.ov.d.whose_move(w) == "You", &k)))
+        .child(row().w_full().pt(space::S8).child(ui::stepper(w, &ui::Step::of(s, w), &k)))
         .children((!reviewing).then(|| standing(s, w)).map(|(n, yours)| text(n).font(k.text(META)).color(if yours { theme::you() } else { theme::ink2() }).wrap()))
         .children(notes.into_iter().map(|n| text(n).font(k.text(META)).color(theme::you()).wrap()));
 

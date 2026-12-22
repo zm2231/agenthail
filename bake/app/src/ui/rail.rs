@@ -13,11 +13,12 @@ pub(crate) fn rail_section_with(title: &str, trailing: Vec<El>, body: El, k: &Ki
     col().w_full().gap(space::S12).pt(space::S24).child(head).child(col().w_full().child(body))
 }
 
-pub(crate) fn phase_stepper(phase: &str, state: &str, steps: &feed::derive::phase::Steps, yours: bool, k: &Kit) -> El {
+pub(crate) fn phase_stepper(phase: &str, state: &str, steps: &feed::derive::phase::Steps, step: &crate::over::ui::Step, k: &Kit) -> El {
     let Some(current) = feed::derive::phase::shown_step(phase, state) else {
         return row().w_full().child(text(feed::derive::phase::step_word(phase, state, steps)).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink2()));
     };
-    let now = if yours { agenthail_ui::theme::you() } else { agenthail_ui::theme::ink() };
+    let now = step.color();
+    let named = if step.yours { agenthail_ui::theme::you() } else { agenthail_ui::theme::ink() };
     let mut nodes = row().w_full().items_center();
     for i in 0..PHASES.len() {
         let size = if i == current { 10.0 } else { 6.0 };
@@ -32,7 +33,7 @@ pub(crate) fn phase_stepper(phase: &str, state: &str, steps: &feed::derive::phas
         }
     }
     let names = row().w_full().children(steps.names().enumerate().map(|(i, name)| {
-        let t = text(name.to_string()).font(k.text(agenthail_ui::theme::CAPTION)).color(if i == current { now } else { agenthail_ui::theme::ink3() });
+        let t = text(name.to_string()).font(k.text(agenthail_ui::theme::CAPTION)).color(if i == current { named } else { agenthail_ui::theme::ink3() });
         let cell = col().grow(1.0);
         match i {
             0 => cell.items_start().child(t),
@@ -73,7 +74,7 @@ fn on_this_work(s: &App, x: &Session, work: &feed::catalog::HeldWork, yours: boo
     }
     let open = key.clone();
     meta = meta.child(spacer()).child(link_text("open-work-page".into(), "Open work page".into(), k).on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::Work { key: open.clone() })));
-    let mut body = col().w_full().gap(space::S12).child(text(work.text.clone()).font(k.text(agenthail_ui::theme::BODY_STRONG)).color(agenthail_ui::theme::ink()).wrap_anywhere().max_lines(3)).child(phase_stepper(phase, &state, &steps, yours, k)).child(meta);
+    let mut body = col().w_full().gap(space::S12).child(text(work.text.clone()).font(k.text(agenthail_ui::theme::BODY_STRONG)).color(agenthail_ui::theme::ink()).wrap_anywhere().max_lines(3)).child(phase_stepper(phase, &state, &steps, &crate::over::ui::Step { yours, working: x.state(s.ov.d.shown) == State::Working, shipped: state == "done" }, k)).child(meta);
     if let Some(i) = item.filter(|i| !i.acceptance.is_empty()) {
         body = body.child(note("Expected", i.acceptance.clone(), k));
     }
@@ -198,7 +199,7 @@ pub(crate) fn rail(s: &App, x: &Session, k: &Kit) -> El {
     parts.extend(changes(s, x, k));
     if let Some(plan) = &x.plan {
         let total = plan.total.max(1) as f32;
-        let bar = row().w_full().h(3.0).radius(2.0).fill(agenthail_ui::theme::line()).child(el().w(240.0 * plan.done as f32 / total).h(3.0).radius(2.0).fill(agenthail_ui::theme::ink2()).motion(SPRING));
+        let bar = row().w_full().h(3.0).radius(2.0).fill(agenthail_ui::theme::line()).child(el().w(240.0 * plan.done as f32 / total).h(3.0).radius(2.0).fill(if x.state(s.ov.d.shown) == State::Working { agenthail_ui::theme::working() } else { agenthail_ui::theme::ink2() }).motion(SPRING));
         parts.push(rail_section("Progress", col().w_full().gap(space::S8).child(text(format!("{} of {} tasks done", plan.done, plan.total)).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink())).child(bar), k));
     }
     if !x.prs.is_empty() {

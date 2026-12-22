@@ -57,7 +57,7 @@ fn view_el(s: &App, request: &str, view: &BasisView, k: &Kit) -> El {
         .py(2.0)
         .radius(6.0)
         .hover(hover())
-        .child(text(if chosen { "Commenting on this".to_string() } else { "Comment on this".to_string() }).font(k.text(META)).color(if chosen { ink() } else { ink3() }))
+        .child(text(if chosen { "Commenting on this".to_string() } else { "Comment on this".to_string() }).font(k.text(META)).color(if chosen { theme::accent() } else { ink3() }))
         .on_press(move |s: &mut App| {
             if s.asks.comment_views.get(&request_id) == Some(&pin) {
                 s.asks.comment_views.remove(&request_id);
@@ -216,7 +216,7 @@ fn composer(s: &App, request: &OpenRequest, session: &str, busy: bool, k: &Kit) 
     let mut c = col().w_full().gap(6.0).child(note("Comment on a part above, or write a general comment. An open comment holds the decision until the asker revises it. To dismiss it, write the reason here first.".into(), k));
     if let Some(q) = quote {
         let clear = id.clone();
-        c = c.child(row().w_full().gap(8.0).items_center().child(text(format!("On: “{q}”")).font(k.text(META)).color(ink()).truncate().grow(1.0).min_w(0.0)).child(text("Clear".to_string()).font(k.text(META)).color(ink3()).on_press(move |s: &mut App| {
+        c = c.child(row().w_full().gap(8.0).items_center().child(text(format!("On: “{q}”")).font(k.text(META)).color(theme::accent()).truncate().grow(1.0).min_w(0.0)).child(text("Clear".to_string()).font(k.text(META)).color(ink3()).on_press(move |s: &mut App| {
             s.asks.quotes.remove(&clear);
         })));
     }

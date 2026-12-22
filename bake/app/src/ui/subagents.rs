@@ -339,7 +339,7 @@ fn claude_row(s: &App, link: &ClaudeSubagent, k: &Kit) -> El {
     let mut top = row()
         .w_full()
         .gap(8.0)
-        .child(el().size(7.0, 7.0).radius(3.5).mt(5.0).fill(if link.working { ink() } else { ink3() }))
+        .child(if link.working { crate::marks::glyph(crate::marks::Mark::Working, k) } else { el().size(7.0, 7.0).radius(3.5).mt(5.0).fill(ink3()) })
         .child(text(link.title()).font(k.text(META)).color(theme::ink()).wrap().max_lines(2).grow(1.0).min_w(0.0));
     if !link.last_active.is_empty() {
         top = top.child(text(catalog::ago(&link.last_active, s.now)).font(k.text(META)).color(ink3()));

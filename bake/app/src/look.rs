@@ -516,6 +516,7 @@ fn quant(x: f32) -> u32 {
 }
 
 const KEPT_KITS: usize = 16;
+const LIGHT_OFF_TRACK: f32 = 0.14;
 
 fn cached(s: &mut State, key: String, build: impl Fn(&KitEnv) -> Kit + 'static) -> KitTheme {
     let hit = match s.kits.iter().position(|(k, _)| *k == key) {
@@ -556,7 +557,7 @@ fn toned(k: &mut Kit, p: &Paint, roles: Roles, drawn: bool) {
     c.surface_float = p.float;
     (c.hover, c.surface_hover, c.surface_raised_hover) = (p.hover, p.hover, over(p.hover, p.raised));
     (c.pressed, c.bg_accent, c.knob_on) = (p.selected, p.accent, p.on_accent);
-    (c.knob, c.layer_04) = if p.dark { (p.ink3, p.selected) } else { (p.float, p.ink3) };
+    (c.knob, c.layer_04) = if p.dark { (p.ink3, p.selected) } else { (p.ink2, Color::BLACK.alpha(LIGHT_OFF_TRACK)) };
     (c.border_muted, c.border_weak) = (p.edge, p.line);
     (c.border_focus, c.icon_accent) = (p.accent, p.accent);
     (c.bg_icon_button_contrast, c.submit_fg) = (p.you_fill, theme::on_you());
