@@ -9,6 +9,7 @@ const WINDOW_WIDTH: &str = "window-width";
 pub struct Fit {
     chosen: Option<f32>,
     fitted: Option<f32>,
+    held: bool,
 }
 
 impl Fit {
@@ -16,9 +17,21 @@ impl Fit {
         self.chosen
     }
 
+    pub fn hold(&mut self, held: bool) {
+        self.held = held;
+    }
+
+    pub fn held(&self) -> bool {
+        self.held
+    }
+
+    fn resizing(&self, p: &PaneState) -> bool {
+        self.held || p.is_resizing()
+    }
+
     fn take(&mut self, p: &PaneState) -> f32 {
         let expected = self.fitted.or(self.chosen);
-        if p.is_resizing() || expected.is_none_or(|w| (w - p.width()).abs() > 0.5) {
+        if self.resizing(p) || expected.is_none_or(|w| (w - p.width()).abs() > 0.5) {
             self.chosen = Some(p.width());
         }
         self.chosen.unwrap_or(p.width())
@@ -50,7 +63,7 @@ pub fn fit_panes(window: f32, side: Option<(&mut PaneState, &mut Fit)>, rail: Op
         .collect();
     let mut over = panes.iter().filter(|(p, _, _)| p.is_open()).map(|(_, _, w)| *w).sum::<f32>() + agenthail_ui::page::metrics().centre_min - window;
     for (p, fit, w) in panes.iter_mut() {
-        if p.is_resizing() {
+        if fit.resizing(p) {
             continue;
         }
         let give = if p.is_open() { over.min(*w - p.min_width()).max(0.0) } else { 0.0 };

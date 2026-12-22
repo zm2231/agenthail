@@ -9,10 +9,6 @@ pub(crate) const CODE: TextStyle = TextStyle::new(12.5, 400.0).mono();
 pub(crate) const COLUMN: f32 = 720.0;
 pub(crate) const COLUMN_PAD: f32 = 20.0;
 
-pub(crate) fn side() -> Color {
-    theme::paint().side
-}
-
 pub(crate) fn float() -> Color {
     theme::paint().float
 }

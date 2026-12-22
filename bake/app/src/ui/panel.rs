@@ -1,3 +1,4 @@
+use agenthail_ui::page::Detail;
 use agenthail_ui::theme::{space, radius};
 
 use feed::catalog::Session;
@@ -54,6 +55,9 @@ pub struct Pins {
     add: f32,
 }
 
+pub const INSET: f32 = space::S16;
+const TAB_PX: f32 = 6.0;
+const TABS_PL: f32 = INSET - TAB_PX;
 const TITLE_MOST: f32 = 140.0;
 const TITLE_LEAST: f32 = 72.0;
 
@@ -67,8 +71,8 @@ fn count_of(title: &str) -> Option<&str> {
 }
 
 fn fit(s: &App, fixed: &[Entry], moving: &[Entry], chosen: &str, k: &Kit) -> Fit {
-    let font = k.text(META);
-    let pad = 2.0 * space::S8;
+    let font = tab_font(k);
+    let pad = 2.0 * TAB_PX;
     let word = |e: &Entry| pad + rune::text::advance(&e.title, font);
     let glyph = |e: &Entry| pad + k.text_size(14.0) + count_of(&e.title).map_or(0.0, |n| space::S4 + rune::text::advance(n, font));
     let close = space::S4 + k.text_size(10.0);
@@ -77,7 +81,7 @@ fn fit(s: &App, fixed: &[Entry], moving: &[Entry], chosen: &str, k: &Kit) -> Fit
     let strip = |most: f32| if moving.is_empty() { 0.0 } else { 2.0 * space::S4 + gaps(moving.len()) + moving.iter().map(|e| tab(e, most)).sum::<f32>() };
     let between = if moving.is_empty() { space::S4 } else { 3.0 * space::S4 + 1.0 };
     let add = if s.panel.add > 0.0 { s.panel.add } else { k.text_size(20.0) };
-    let bar = space::S12 + gaps(fixed.len()) + between + space::S8 + add + 0.5;
+    let bar = TABS_PL + gaps(fixed.len()) + between + add + 0.5;
     let here = s.panel.width > 0.0 && s.panel.measured_in == s.windows.current().to_string();
     let room = if here { s.panel.width } else { s.ov.inspector.width() };
     let mut words = vec![true; fixed.len()];
@@ -100,6 +104,10 @@ fn fit(s: &App, fixed: &[Entry], moving: &[Entry], chosen: &str, k: &Kit) -> Fit
     let one = 2.0 * space::S4 + pad + moving.iter().any(|e| e.closes).then_some(close).unwrap_or(0.0);
     let most = if strip(TITLE_MOST) <= left { TITLE_MOST } else { (left - one).clamp(TITLE_LEAST, TITLE_MOST) };
     Fit { words, most }
+}
+
+fn tab_font(k: &Kit) -> rune::TextStyle {
+    rune::TextStyle { weight: k.ty.ui_medium.weight, tracking: 0.0, ..k.ty.ui_compact }
 }
 
 fn pinned(id: &str) -> Option<&'static rune::Icon> {
@@ -199,7 +207,7 @@ fn extension_entries(s: &App, _: &Session) -> Vec<Entry> {
 fn view_body(s: &App, x: &Session, id: &str, k: &Kit) -> El {
     let name = id.trim_start_matches(super::panel_views::VIEW);
     let key = Key::new(&x.id, name, Place::Tab);
-    col().w_full().h_full().px(10.0).py(10.0).child(frame(s, &key, None, k).grow(1.0))
+    col().w_full().h_full().px(INSET).pb(INSET).child(frame(s, &key, None, k).grow(1.0))
 }
 
 fn extension_body(s: &App, _: &Session, id: &str, k: &Kit) -> El {
@@ -252,8 +260,8 @@ fn placed(s: &App, key: &Key, height: Option<f32>, covered: bool, k: &Kit) -> El
     }
 }
 
-pub fn panel(s: &App, x: &Session, k: &Kit) -> El {
-    use super::chat_look as look;
+pub fn panel(s: &App, x: &Session, k: &Kit) -> Detail {
+    let font = tab_font(k);
     let chosen = selected(s, x);
     let session = x.id.clone();
     let (fixed, moving): (Vec<Entry>, Vec<Entry>) = entries(s, x).into_iter().partition(|e| pinned(&e.id).is_some());
@@ -266,8 +274,8 @@ pub fn panel(s: &App, x: &Session, k: &Kit) -> El {
             .key(format!("panel-tab-{}", entry.id))
             .gap(space::S4)
             .items_center()
-            .px(space::S8)
-            .h(k.text_size(24.0))
+            .px(TAB_PX)
+            .h(k.text_size(28.0))
             .radius(radius::CONTROL)
             .motion(SPRING)
             .role("tab")
@@ -278,10 +286,10 @@ pub fn panel(s: &App, x: &Session, k: &Kit) -> El {
         tab = match pinned(&entry.id).filter(|_| !word) {
             Some(glyph) => {
                 let count = count_of(&entry.title).map(str::to_string);
-                tab.help(entry.title.clone()).child(icon(glyph, k.text_size(14.0)).color(ink)).children(count.map(|n| text(n).font(k.text(META)).color(ink)))
+                tab.help(entry.title.clone()).child(icon(glyph, k.text_size(14.0)).color(ink)).children(count.map(|n| text(n).font(font).color(ink)))
             }
-            None if pinned(&entry.id).is_some() => tab.child(text(entry.title).font(k.text(META)).color(ink)),
-            None => tab.help(entry.title.clone()).child(text(entry.title).font(k.text(META)).color(ink).truncate().max_w(fit.most)),
+            None if pinned(&entry.id).is_some() => tab.child(text(entry.title).font(font).color(ink)),
+            None => tab.help(entry.title.clone()).child(text(entry.title).font(font).color(ink).truncate().max_w(fit.most)),
         };
         if entry.closes {
             tab = tab.child(
@@ -303,7 +311,7 @@ pub fn panel(s: &App, x: &Session, k: &Kit) -> El {
     };
     let roomy = fit.most >= TITLE_MOST;
     let extra = !moving.is_empty();
-    let fixed = row().key("panel-tabs-fixed").gap(space::S2).items_center().pl(space::S12).grow(if extra { 0.0 } else { 1.0 }).children(fixed.into_iter().zip(fit.words.clone()).map(tab_el));
+    let fixed = row().key("panel-tabs-fixed").gap(space::S2).items_center().pl(TABS_PL).grow(if extra { 0.0 } else { 1.0 }).children(fixed.into_iter().zip(fit.words.clone()).map(tab_el));
     let tabs = row().gap(space::S2).items_center().px(space::S4).children(moving.into_iter().map(|e| (e, true)).map(tab_el));
     let add = rune_kit::IconButton::new(&rune_theme_opencode::icons::PLUS)
         .label("Add a tab")
@@ -325,9 +333,6 @@ pub fn panel(s: &App, x: &Session, k: &Kit) -> El {
         .w_full()
         .gap(space::S4)
         .items_center()
-        .pt(space::S8)
-        .pb(space::S8)
-        .pr(space::S8)
         .on_layout(|s: &mut App, r: [f32; 4]| {
             let window = s.windows.current().to_string();
             if (s.panel.width - r[2]).abs() > 0.5 || s.panel.measured_in != window {
@@ -340,7 +345,7 @@ pub fn panel(s: &App, x: &Session, k: &Kit) -> El {
         .children(extra.then_some(strip))
         .child(add);
     let body = kind(&chosen).map(|kind| (kind.body)(s, x, &chosen, k)).unwrap_or_else(|| super::rail::rail(s, x, k));
-    col().key("panel").w_full().h_full().fill(look::side()).child(bar).child(col().key(format!("panel-body-{chosen}")).w_full().grow(1.0).min_h(0.0).child(body))
+    Detail { head: bar, body: col().key("panel").w_full().h_full().child(col().key(format!("panel-body-{chosen}")).w_full().grow(1.0).min_h(0.0).child(body)) }
 }
 
 pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {

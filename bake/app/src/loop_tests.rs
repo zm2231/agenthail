@@ -74,6 +74,8 @@ mod home;
 mod panel_tabs;
 #[path = "panel_decisions_tests.rs"]
 mod panel_decisions;
+#[path = "panel_card_tests.rs"]
+mod panel_card;
 #[path = "steer_now_tests.rs"]
 mod steer_now;
 #[path = "session_rows_tests.rs"]
@@ -2453,6 +2455,12 @@ fn a_pane_read_through_empty_stays_the_transcript_as_live_messages_arrive() {
 
 #[path = "lead_chat_tests.rs"]
 mod lead_chat;
+
+#[path = "event_rows_tests.rs"]
+mod event_rows;
+
+#[path = "subagent_retry_tests.rs"]
+mod subagent_retry;
 
 #[path = "colours_tests.rs"]
 mod colours;

@@ -173,7 +173,7 @@ pub fn brief_note(s: &App, project: &str, k: &Kit) -> Option<El> {
     let (note, failed) = shown.notice?;
     let said = text(note).font(k.text(META)).color(if failed { ui::needs_color(k) } else { base(k) }).wrap().shrink().min_w(0.0);
     let Some(lead) = shown.open else { return Some(said) };
-    let open = Button::new("Open conversation")
+    let open = Button::new("Open chat")
         .variant(ButtonVariant::Ghost)
         .control_size(ControlSize::Small)
         .on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::session(&lead)))

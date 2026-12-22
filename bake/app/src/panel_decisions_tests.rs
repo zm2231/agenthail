@@ -21,7 +21,7 @@ fn asking(id: &str, minutes_ago: u64, question: &str) -> Session {
 
 const ASKS: [(&str, &str); 2] = [("w1", "Ship the parser first?"), ("w2", "Drop the old flag?")];
 
-type Answered = Arc<Mutex<HashSet<String>>>;
+pub(super) type Answered = Arc<Mutex<HashSet<String>>>;
 
 fn daemon(answered: Answered) -> String {
     use std::io::{BufRead, BufReader, Write};
@@ -67,12 +67,16 @@ fn daemon(answered: Answered) -> String {
 }
 
 fn crew(dir: &Dir) -> (Runtime<App>, Answered) {
+    crew_in(dir, (1440.0, 900.0))
+}
+
+pub(super) fn crew_in(dir: &Dir, size: (f32, f32)) -> (Runtime<App>, Answered) {
     let mut raw = recorded(1, vec![session("lead", 0, json!({})), asking("w1", 1, ASKS[0].1), asking("w2", 2, ASKS[1].1), session("quiet", 3, json!({}))]);
     raw.projects[0].coordinators = serde_json::from_value(json!([{"name": "lead", "sessionId": "lead", "surface": "claude"}])).unwrap();
     let mut app = app(Vec::new(), dir);
     app.ov = crate::over::Over::new(Overview::recorded(raw), false);
     app.sessions = app.ov.d.sessions.clone();
-    let mut rt = runtime(app, (1440.0, 900.0));
+    let mut rt = runtime(app, size);
     let answered = Answered::default();
     let base = daemon(answered.clone());
     let decisions: Vec<feed::decisions::Decision> = ASKS.iter().map(|(id, q)| serde_json::from_value(listed(id, q)).unwrap()).collect();
@@ -89,7 +93,7 @@ fn crew(dir: &Dir) -> (Runtime<App>, Answered) {
     (rt, answered)
 }
 
-fn open_panel(rt: &mut Runtime<App>, id: &str) {
+pub(super) fn open_panel(rt: &mut Runtime<App>, id: &str) {
     rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session(id)));
     settle(rt);
     rt.update(|s, _| s.ov.inspector.set_open(true));

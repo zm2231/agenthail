@@ -460,8 +460,7 @@ fn init() -> App {
     (app.ov.looked_now, app.ov.looked) = looked;
     app.ov.arrange();
     if let Some(tab) = arg("--tab") {
-        app.tab = tab;
-        app.ov.inspector.set_open(true);
+        ui::panel::select(&mut app, &tab);
     }
     app
 }
@@ -1843,6 +1842,10 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     changed |= ui::panel_views::pump(s);
     ui::panel::reveal(s, tx);
     changed |= ui::send_bar::expire_notes(s);
+    let retries: Vec<_> = ui::window::shown(s).into_iter().filter(|(_, id)| ui::subagents::retry_due(s, id)).collect();
+    for (w, id) in retries {
+        ui::window::within(s, w, |s| ui::subagents::retry(s, &id));
+    }
     changed |= ui::text_size::pump(s);
     changed |= redeliver(s, tx);
     changed |= transcript::take_behind_moved();

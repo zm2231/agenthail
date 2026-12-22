@@ -169,6 +169,15 @@ fn a_worktree_change_rebuilds_only_its_worktree_row() {
     let dir = Dir::new("rows-worktrees");
     let mut rt = world(&dir);
     board(&mut rt);
+    assert!(rt.find("worktree-m1").is_none(), "worktrees start folded behind their count");
+    let (px, py) = rt.find("worktrees-disclosure").expect("the count shows");
+    rt.pointer_down(px, py);
+    rt.pointer_up(px, py);
+    for _ in 0..3 {
+        rt.frame(1.0 / 60.0);
+    }
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
     shown(&rt, "worktree-m1");
     shown(&rt, "worktree-m2");
     let m2 = "worktree-m2".to_string();

@@ -6,7 +6,12 @@ pub struct Page {
     pub title: Option<El>,
     pub actions: Option<El>,
     pub body: El,
-    pub detail: Option<El>,
+    pub detail: Option<Detail>,
+}
+
+pub struct Detail {
+    pub head: El,
+    pub body: El,
 }
 
 impl Page {
@@ -24,7 +29,7 @@ impl Page {
         self
     }
 
-    pub fn detail(mut self, detail: Option<El>) -> Page {
+    pub fn detail(mut self, detail: Option<Detail>) -> Page {
         self.detail = detail;
         self
     }

@@ -799,7 +799,7 @@ pub fn panel_page(s: &App, id: &str, k: &Kit) -> El {
         (Some(_), _, _) => col().w_full().h_full().items_center().justify_center().child(Spinner::new().size(k.text_size(14.0)).build(k)),
         (None, _, _) => closed(&entry.label, entry.closed_reason(), entry.approval_session.clone(), k),
     };
-    col().w_full().h_full().padding(8.0).child(body)
+    col().w_full().h_full().px(crate::ui::panel::INSET).pb(crate::ui::panel::INSET).child(col().key("panel-ext-body").w_full().h_full().child(body))
 }
 
 pub fn page(s: &App, cx: &mut Cx<App>, id: &str, main_kit: &Kit) -> El {
