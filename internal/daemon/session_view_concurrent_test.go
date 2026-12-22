@@ -243,6 +243,7 @@ func comparableRow(t *testing.T, row dashboardSession) string {
 	t.Helper()
 	// Only a stream row carries listed, and only a list row a bare freshness.
 	row.Freshness, row.ObservedAt, row.Listed = nil, time.Time{}, false
+	row.LastActive = row.LastActive.UTC()
 	encoded, err := json.Marshal(row)
 	if err != nil {
 		t.Fatal(err)
