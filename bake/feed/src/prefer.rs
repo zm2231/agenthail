@@ -88,6 +88,18 @@ pub struct Set {
 }
 
 impl Set {
+    pub fn told(&self) -> Option<Told> {
+        if self.problem.is_empty() {
+            return None;
+        }
+        if self.provider.is_empty() && self.problem.starts_with(&format!("{}: ", self.host)) {
+            let gone = self.problem.contains("no Agenthail daemon answered") || self.problem.contains("reach host");
+            let line = if gone { format!("Can't reach {} right now.", self.host) } else { format!("Can't read usage from {} right now.", self.host) };
+            return Some(Told { line, detail: Some(self.problem.clone()) });
+        }
+        Some(Told::or(&self.problem, || format!("Can't read usage for {} right now.", self.title())))
+    }
+
     pub fn title(&self) -> String {
         match self.provider.as_str() {
             "codex" => "Codex".into(),
@@ -109,6 +121,26 @@ pub struct ProxyGroup {
     pub reading: bool,
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Told {
+    pub line: String,
+    pub detail: Option<String>,
+}
+
+impl Told {
+    pub fn or(raw: &str, plain: impl FnOnce() -> String) -> Told {
+        if names_an_address(raw) { Told { line: plain(), detail: Some(raw.to_string()) } } else { Told { line: raw.to_string(), detail: None } }
+    }
+}
+
+fn names_an_address(words: &str) -> bool {
+    words.contains("://")
+        || words.split_whitespace().any(|w| {
+            let w = w.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+            w.rsplit_once(':').is_some_and(|(host, port)| (2..=5).contains(&port.len()) && port.bytes().all(|b| b.is_ascii_digit()) && host.contains(|c: char| c == '.' || c.is_ascii_alphabetic()))
+        })
+}
+
 impl ProxyAccount {
     pub fn set_to_prefer(&self) -> bool {
         self.preferred || self.preference >= 10.0
@@ -128,6 +160,10 @@ impl ProxyAccount {
 }
 
 impl ProxyGroup {
+    pub fn told(&self) -> Option<Told> {
+        (!self.problem.is_empty()).then(|| Told::or(&self.problem, || format!("Can't read the {} proxy's accounts right now.", self.proxy.name)))
+    }
+
     pub fn has_peers(&self, account: &ProxyAccount) -> bool {
         self.accounts.iter().any(|a| a.id != account.id && a.provider == account.provider)
     }
@@ -353,6 +389,29 @@ mod tests {
             ]}
         ]))
         .unwrap()
+    }
+
+    #[test]
+    fn a_paired_computers_error_keeps_its_address_out_of_the_line() {
+        let set = |provider: &str, problem: &str| Set { host: "studio".into(), provider: provider.into(), account: "sam@example.com".into(), problem: problem.into(), ..Default::default() };
+        let gone = "studio: studio.example.net:7412 answered HTTP 502, but no Agenthail daemon answered behind it";
+        let timed_out = "studio: reach host studio.example.net:7412: dial tcp: i/o timeout";
+        let refused = "studio: the daemon there answered 500";
+        for (raw, line) in [(gone, "Can't reach studio right now."), (timed_out, "Can't reach studio right now."), (refused, "Can't read usage from studio right now.")] {
+            assert_eq!(set("", raw).told(), Some(Told { line: line.into(), detail: Some(raw.into()) }));
+        }
+        for plain in ["studio did not answer in time.", "studio runs an older Agenthail. Update it to see its usage."] {
+            assert_eq!(set("", plain).told(), Some(Told { line: plain.into(), detail: None }));
+        }
+        assert_eq!(set("claude", "").told(), None);
+        assert_eq!(set("claude", "Not signed in; no usage reported.").told().unwrap().detail, None);
+        assert_eq!(set("claude", "Get https://api.example.com/usage: EOF").told().unwrap().line, "Can't read usage for sam@example.com right now.");
+        let group = |problem: &str| ProxyGroup { proxy: Proxy { name: "shared".into(), ..Default::default() }, host: "studio".into(), local: false, accounts: Vec::new(), problem: problem.into(), reading: false };
+        let raw = "shared proxy unreachable at http://10.0.0.4:8317: connection refused";
+        assert_eq!(group(raw).told(), Some(Told { line: "Can't read the shared proxy's accounts right now.".into(), detail: Some(raw.into()) }));
+        assert_eq!(group("Every shared Claude account is over its ceiling.").told().unwrap().detail, None);
+        assert!(names_an_address("dial 10.0.0.4:8317: refused") && names_an_address("(studio.example.net:7412)") && names_an_address("[fd7a::1]:7412"));
+        assert!(!names_an_address("resets at 3:45") && !names_an_address("12:30") && !names_an_address("status: 502"));
     }
 
     #[test]

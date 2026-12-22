@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use feed::catalog::{Client, RespondError, Session};
 use feed::limit::span;
 use feed::pool_signin::{Holder, Step};
-use feed::prefer::{self, Meter, Plan, Prefer, ProxyAccount, ProxyGroup, Set};
+use feed::prefer::{self, Meter, Plan, Prefer, ProxyAccount, ProxyGroup, Set, Told};
 use feed::wake::Sender;
 use rune::{El, ScrollSpec, col, el, icon, row, text};
 use agenthail_ui::dialog::Dialog;
@@ -102,6 +102,7 @@ pub struct Accounts {
     pub pool: Option<Holder>,
     pub adding: Option<Adding>,
     chats_open: HashSet<String>,
+    details_open: HashSet<String>,
     seq: u64,
     sets_seq: u64,
     pub refresh_error: Option<String>,
@@ -113,7 +114,7 @@ pub struct Accounts {
 
 impl Accounts {
     pub fn new((tx, rx): (Sender<Done>, Receiver<Done>)) -> Accounts {
-        Accounts { open: false, sets: None, planning: None, pool: None, adding: None, chats_open: HashSet::new(), seq: 0, sets_seq: 0, refresh_error: None, asked_at: None, in_flight: false, tx, rx }
+        Accounts { open: false, sets: None, planning: None, pool: None, adding: None, chats_open: HashSet::new(), details_open: HashSet::new(), seq: 0, sets_seq: 0, refresh_error: None, asked_at: None, in_flight: false, tx, rx }
     }
 }
 
@@ -202,6 +203,7 @@ fn stop_adding<S: Reads>(s: &mut S) {
 fn close_sheet<S: Reads>(s: &mut S) {
     if !s.accounts_mut().planning.as_ref().is_some_and(|p| p.applying) {
         s.accounts_mut().planning = None;
+        s.accounts_mut().details_open.remove("change");
     }
 }
 
@@ -402,6 +404,21 @@ fn sessions_on<S: Reads>(s: &S, set: &Set, most: usize, k: &Kit) -> Vec<El> {
         .collect()
 }
 
+fn problem<S: Reads>(s: &S, id: String, told: Told, color: rune::Color, k: &Kit) -> El {
+    let mut c = col().w_full().gap(4.0).child(text(told.line).font(k.text(META)).color(color).wrap().w_full());
+    let Some(detail) = told.detail else { return c };
+    let showing = s.accounts().details_open.contains(&id);
+    let key = format!("usage-details-{id}");
+    let toggle = move |s: &mut S| {
+        let shown = &mut s.accounts_mut().details_open;
+        if !shown.remove(&id) {
+            shown.insert(id.clone());
+        }
+    };
+    c = c.child(row().child(Button::new("Details").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(toggle).build(k).key(key)));
+    if showing { c.child(text(detail).font(k.text(META)).color(ink2()).wrap_anywhere().w_full().selectable(true)) } else { c }
+}
+
 fn account_card<S: Reads>(s: &S, set: &Set, k: &Kit) -> El {
     let mut c = col()
         .w_full()
@@ -411,8 +428,8 @@ fn account_card<S: Reads>(s: &S, set: &Set, k: &Kit) -> El {
         .fill(agenthail_ui::theme::tone(0.04))
         .child(row().gap(8.0).items_center().child(text(set.title()).font(k.text(BODY_STRONG)).color(theme::ink()).truncate()).child(el().grow(1.0)).child(text(set.host.clone()).font(k.text(META)).color(ink3())));
     c = c.children(set.meters.iter().map(|m| meter_row(s, m, k)));
-    if !set.problem.is_empty() {
-        c = c.child(text(set.problem.clone()).font(k.text(META)).color(you()).wrap());
+    if let Some(told) = set.told() {
+        c = c.child(problem(s, format!("{}:{}:{}", set.host_id, set.provider, set.root), told, you(), k));
     } else if let Some(proxy) = set.via() {
         c = c.child(text(format!("Runs through the {proxy} proxy; its accounts are below")).font(k.text(META)).color(ink2()).wrap());
     } else if set.meters.is_empty() {
@@ -476,11 +493,16 @@ fn proxy_account<S: Reads>(s: &S, group: &ProxyGroup, a: &ProxyAccount, k: &Kit)
 pub fn page<S: Reads>(s: &S, k: &Kit) -> El {
     let mut body = col().w_full().gap(10.0);
     if let Some(error) = &s.accounts().refresh_error {
-        body = body.child(text(format!("Couldn't refresh usage, so these readings may be out of date: {error}")).font(k.text(META)).color(fail()).wrap());
+        let stale = "Couldn't refresh usage, so these readings may be out of date";
+        let mut told = Told::or(error, || format!("{stale}."));
+        if told.detail.is_none() {
+            told.line = format!("{stale}: {error}");
+        }
+        body = body.child(problem(s, "refresh".into(), told, fail(), k));
     }
     match &s.accounts().sets {
         None => body = body.child(text("Reading usage…").font(k.text(META)).color(ink2())),
-        Some(Err(error)) => body = body.child(text(error.clone()).font(k.text(META)).color(fail()).wrap()),
+        Some(Err(error)) => body = body.child(problem(s, "refresh".into(), Told::or(error, || "Couldn't read usage right now.".into()), fail(), k)),
         Some(Ok(sets)) => {
             let plain = prefer::accounts(sets);
             if !plain.is_empty() {
@@ -490,8 +512,8 @@ pub fn page<S: Reads>(s: &S, k: &Kit) -> El {
                 let heading = if group.local { format!("{} proxy", group.proxy.name) } else { format!("{} proxy · read from {}", group.proxy.name, group.host) };
                 body = body.child(text(heading).font(k.text(BODY_STRONG)).color(theme::ink()).pt(4.0));
                 body = body.children(group.accounts.iter().map(|a| proxy_account(s, &group, a, k)));
-                if !group.problem.is_empty() {
-                    body = body.child(text(group.problem.clone()).font(k.text(META)).color(you()).wrap());
+                if let Some(told) = group.told() {
+                    body = body.child(problem(s, format!("proxy:{}", group.proxy.id), told, you(), k));
                 }
             }
             if let Some(holder) = &s.accounts().pool {
@@ -547,7 +569,7 @@ fn title(c: &Change) -> String {
     }
 }
 
-pub fn sheet<S: Reads>(p: &Planning, layer: &mut Vec<El>, k: &Kit) {
+pub fn sheet<S: Reads>(s: &S, p: &Planning, layer: &mut Vec<El>, k: &Kit) {
     let mut body = col().w_full().gap(6.0).px(16.0);
     let ready = match &p.plan {
         None => {
@@ -555,7 +577,11 @@ pub fn sheet<S: Reads>(p: &Planning, layer: &mut Vec<El>, k: &Kit) {
             false
         }
         Some(Err(error)) => {
-            body = body.child(text(format!("Couldn't preview the change: {error}")).font(k.text(META)).color(fail()).wrap());
+            let mut told = Told::or(error, || "Couldn't preview the change.".into());
+            if told.detail.is_none() {
+                told.line = format!("Couldn't preview the change: {error}");
+            }
+            body = body.child(problem(s, "change".into(), told, fail(), k));
             false
         }
         Some(Ok(plan)) => {
@@ -578,7 +604,7 @@ pub fn sheet<S: Reads>(p: &Planning, layer: &mut Vec<El>, k: &Kit) {
     if let Some(result) = &p.result {
         body = match result {
             Ok(message) => body.child(text(message.clone()).font(k.text(META)).color(pass()).wrap()),
-            Err(message) => body.child(text(message.clone()).font(k.text(META)).color(fail()).wrap()),
+            Err(message) => body.child(problem(s, "change".into(), Told::or(message, || "Couldn't change the proxy's accounts.".into()), fail(), k)),
         };
     }
     let finished = matches!(p.result, Some(Ok(_)));
@@ -607,6 +633,6 @@ pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
         panel(s, layer, k);
     }
     if let Some(p) = s.accounts.planning.as_ref().filter(|_| shows(s, Kind::AccountPlan)) {
-        sheet::<App>(p, layer, k);
+        sheet(s, p, layer, k);
     }
 }
