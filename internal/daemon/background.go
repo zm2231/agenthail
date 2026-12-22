@@ -7,7 +7,7 @@ import (
 )
 
 // deliveryGrace is how long a stopping daemon lets a notification it has begun go out.
-var deliveryGrace = 5 * time.Second
+const deliveryGrace = 5 * time.Second
 
 // backgroundWork owns the goroutines that outlive the call that starts them:
 // announcements, withdrawals, queued commands and refreshes. Each one runs
@@ -19,6 +19,7 @@ type backgroundWork struct {
 	cancel        context.CancelFunc
 	delivery      context.Context
 	cutDeliveries context.CancelFunc
+	grace         time.Duration
 	mu            sync.Mutex
 	idle          *sync.Cond
 	running       int
@@ -32,7 +33,7 @@ type workRound struct{ running int }
 func newBackgroundWork() *backgroundWork {
 	ctx, cancel := context.WithCancel(context.Background())
 	delivery, cut := context.WithCancel(context.Background())
-	work := &backgroundWork{ctx: ctx, cancel: cancel, delivery: delivery, cutDeliveries: cut, round: &workRound{}}
+	work := &backgroundWork{ctx: ctx, cancel: cancel, delivery: delivery, cutDeliveries: cut, grace: deliveryGrace, round: &workRound{}}
 	work.idle = sync.NewCond(&work.mu)
 	return work
 }
@@ -105,8 +106,8 @@ func (b *backgroundWork) begin() (context.Context, func(), bool) {
 // awaitDeliveries returns once no delivery is going out, and cuts those still
 // going after deliveryGrace.
 func (b *backgroundWork) awaitDeliveries() {
-	deadline := time.Now().Add(deliveryGrace)
-	late := time.AfterFunc(deliveryGrace, func() {
+	deadline := time.Now().Add(b.grace)
+	late := time.AfterFunc(b.grace, func() {
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		b.idle.Broadcast()
@@ -149,7 +150,7 @@ func (b *backgroundWork) stop() {
 	b.mu.Lock()
 	b.stopped = true
 	b.cancel()
-	cut := time.AfterFunc(deliveryGrace, b.cutDeliveries)
+	cut := time.AfterFunc(b.grace, b.cutDeliveries)
 	b.mu.Unlock()
 	defer cut.Stop()
 	b.wait()

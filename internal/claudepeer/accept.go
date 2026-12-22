@@ -6,15 +6,17 @@ import (
 	"time"
 )
 
-const maxConnections = 8
-
-var stopReadGrace = 250 * time.Millisecond
+const (
+	maxConnections = 8
+	stopReadGrace  = 250 * time.Millisecond
+)
 
 type connections struct {
-	mu       sync.Mutex
-	open     map[net.Conn]struct{}
-	stopping bool
-	handlers sync.WaitGroup
+	stopGrace time.Duration
+	mu        sync.Mutex
+	open      map[net.Conn]struct{}
+	stopping  bool
+	handlers  sync.WaitGroup
 }
 
 func (c *connections) accept(ln net.Listener, deadline time.Duration, handle func(net.Conn)) {
@@ -48,7 +50,7 @@ func (c *connections) admit(conn net.Conn, deadline time.Duration) {
 	c.open[conn] = struct{}{}
 	_ = conn.SetDeadline(time.Now().Add(deadline))
 	if c.stopping {
-		_ = conn.SetReadDeadline(time.Now().Add(stopReadGrace))
+		_ = conn.SetReadDeadline(time.Now().Add(c.stopGrace))
 	}
 }
 
@@ -64,7 +66,7 @@ func (c *connections) finish() {
 	c.mu.Lock()
 	c.stopping = true
 	for conn := range c.open {
-		_ = conn.SetReadDeadline(time.Now().Add(stopReadGrace))
+		_ = conn.SetReadDeadline(time.Now().Add(c.stopGrace))
 	}
 	c.mu.Unlock()
 	c.handlers.Wait()

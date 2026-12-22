@@ -29,23 +29,29 @@ const (
 	lastDialRetry  = 500 * time.Millisecond
 )
 
-var callDialWait = 30 * time.Second
-
-// startWait bounds how long the relay holds the session's handshake for the
-// daemon: past the daemon's own wait for a new session's registration, and
-// well inside the time Claude allows a server to start.
-var startWait = 8 * time.Second
+type waits struct {
+	// start bounds how long the relay holds the session's handshake for the
+	// daemon: past the daemon's own wait for a new session's registration, and
+	// well inside the time Claude allows a server to start.
+	start time.Duration
+	// call bounds how long a tool call waits to reach a daemon that is away.
+	call time.Duration
+}
 
 func Run(ctx context.Context, socket, version string, in io.ReadCloser, out io.WriteCloser) error {
+	return run(ctx, socket, version, in, out, waits{start: 8 * time.Second, call: 30 * time.Second})
+}
+
+func run(ctx context.Context, socket, version string, in io.ReadCloser, out io.WriteCloser, wait waits) error {
 	server := mcp.NewServer(&mcp.Implementation{Name: "agenthail", Version: version}, &mcp.ServerOptions{
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{ListChanged: true}},
 		Instructions: agenttools.ServerInstructions,
 	})
-	relay := &relay{server: server, client: mcp.NewClient(&mcp.Implementation{Name: "agenthail-stdio", Version: version}, nil), socket: socket}
+	relay := &relay{server: server, client: mcp.NewClient(&mcp.Implementation{Name: "agenthail-stdio", Version: version}, nil), socket: socket, callWait: wait.call}
 	server.AddReceivingMiddleware(relay.holdPartialTools)
 	relayCtx, stop := context.WithCancel(ctx)
 	defer stop()
-	startCtx, started := context.WithTimeout(relayCtx, startWait)
+	startCtx, started := context.WithTimeout(relayCtx, wait.start)
 	registered := relay.register(startCtx)
 	started()
 	session, err := server.Connect(ctx, &mcp.IOTransport{Reader: in, Writer: out}, nil)
@@ -59,10 +65,11 @@ func Run(ctx context.Context, socket, version string, in io.ReadCloser, out io.W
 }
 
 type relay struct {
-	server *mcp.Server
-	client *mcp.Client
-	socket string
-	loaded atomic.Bool
+	server   *mcp.Server
+	client   *mcp.Client
+	socket   string
+	loaded   atomic.Bool
+	callWait time.Duration
 }
 
 // Each AddTool can announce a change on its own, so a session that refetches mid-registration would see only some tools.
@@ -134,7 +141,7 @@ func forward(daemon *mcp.ClientSession, name string) mcp.ToolHandler {
 func (r *relay) socketClient() *http.Client {
 	return &http.Client{Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			deadline := time.Now().Add(callDialWait)
+			deadline := time.Now().Add(r.callWait)
 			for wait := firstDialRetry; ; wait = min(wait*2, lastDialRetry) {
 				conn, err := (&net.Dialer{}).DialContext(ctx, "unix", r.socket)
 				if err == nil || !r.loaded.Load() || !daemonAway(err) || time.Now().Add(wait).After(deadline) {

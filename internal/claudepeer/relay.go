@@ -69,7 +69,7 @@ func runReplyRelay(ctx context.Context, c Config, parent io.Reader, ready io.Wri
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var listeners sync.WaitGroup
-	var conns connections
+	conns := connections{stopGrace: c.stopReadGrace}
 	listeners.Go(func() {
 		conns.accept(ln, firstLineDeadline, func(conn net.Conn) { handleRelay(conn, reg, c, socketPath) })
 	})

@@ -1574,7 +1574,7 @@ func TestClaudeGuardDropsAreRecordedWithTheirReason(t *testing.T) {
 	})
 }
 
-func stoppableWorker(t *testing.T) (*registry.Registry, Ready, func()) {
+func stoppableWorker(t *testing.T, grace time.Duration) (*registry.Registry, Ready, func()) {
 	t.Helper()
 	home, regPath := shortTempDir(t, "cp-home-"), filepath.Join(t.TempDir(), "registry.db")
 	s := surface.Session{ID: "operator", Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeCLI, Cwd: "/tmp/project", Status: surface.StatusIdle}
@@ -1586,7 +1586,7 @@ func stoppableWorker(t *testing.T) (*registry.Registry, Ready, func()) {
 	if err := reg.RecordObservedSession(s); err != nil {
 		t.Fatal(err)
 	}
-	worker, stop := startWorker(t, Config{Home: home, RegistryPath: regPath, Session: s, SocketDir: shortTempDir(t, "cp-socks-")})
+	worker, stop := startWorker(t, Config{Home: home, RegistryPath: regPath, Session: s, SocketDir: shortTempDir(t, "cp-socks-"), stopReadGrace: grace})
 	return reg, worker, stop
 }
 
@@ -1605,9 +1605,7 @@ func messageTo(worker Ready) frame {
 }
 
 func TestAStoppingWorkerTakesAMessageStillArriving(t *testing.T) {
-	defer func(grace time.Duration) { stopReadGrace = grace }(stopReadGrace)
-	stopReadGrace = 20 * time.Second
-	reg, worker, stop := stoppableWorker(t)
+	reg, worker, stop := stoppableWorker(t, 20*time.Second)
 	message, _ := json.Marshal(messageTo(worker))
 	arriving := openTo(t, worker.SocketPath)
 	if _, err := arriving.Write(message[:20]); err != nil {
@@ -1634,7 +1632,7 @@ func TestAStoppingWorkerTakesAMessageStillArriving(t *testing.T) {
 }
 
 func TestAStoppingWorkerDoesNotWaitOutASilentConnection(t *testing.T) {
-	_, worker, stop := stoppableWorker(t)
+	_, worker, stop := stoppableWorker(t, stopReadGrace)
 	openTo(t, worker.SocketPath)
 	openTo(t, worker.ControlPath)
 	sendFrames(t, worker.SocketPath, messageTo(worker))

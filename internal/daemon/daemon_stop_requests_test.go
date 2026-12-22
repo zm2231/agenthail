@@ -191,10 +191,9 @@ func TestANotificationStillGoingOutAtTheStopIsWaitedForWhileTheDaemonAnswers(t *
 }
 
 func TestANotificationThatOutlastsItsGraceIsCutBeforeTheServersClose(t *testing.T) {
-	defer func(grace time.Duration) { deliveryGrace = grace }(deliveryGrace)
-	deliveryGrace = 200 * time.Millisecond
 	t.Setenv("HOME", t.TempDir())
 	d, _, _, _, _ := daemonFixture(t)
+	d.background.grace = 200 * time.Millisecond
 	running := runStoppable(t, d)
 	var going context.Context
 	d.background.deliver(func(ctx context.Context) {

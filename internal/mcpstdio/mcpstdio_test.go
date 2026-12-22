@@ -51,15 +51,13 @@ func fakeDaemon(t *testing.T, ready *atomic.Bool) string {
 }
 
 func TestASessionNeverSeesPartOfTheToolsTheRelayAddsLate(t *testing.T) {
-	defer func(wait time.Duration) { startWait = wait }(startWait)
-	startWait = 50 * time.Millisecond
 	var ready atomic.Bool
 	socket := fakeDaemon(t, &ready)
 	clientIn, relayOut := io.Pipe()
 	relayIn, clientOut := io.Pipe()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	go Run(ctx, socket, "test", relayIn, relayOut)
+	go run(ctx, socket, "test", relayIn, relayOut, waits{start: 50 * time.Millisecond, call: 30 * time.Second})
 	changed := make(chan struct{}, 1)
 	client := mcp.NewClient(&mcp.Implementation{Name: "session", Version: "test"}, &mcp.ClientOptions{
 		ToolListChangedHandler: func(context.Context, *mcp.ToolListChangedRequest) {
@@ -143,13 +141,13 @@ func countingDaemon(t *testing.T, drop *atomic.Bool) *countedDaemon {
 	return d
 }
 
-func relayedSession(t *testing.T, socket string) *mcp.ClientSession {
+func relayedSession(t *testing.T, socket string, callWait time.Duration) *mcp.ClientSession {
 	t.Helper()
 	clientIn, relayOut := io.Pipe()
 	relayIn, clientOut := io.Pipe()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	go Run(ctx, socket, "test", relayIn, relayOut)
+	go run(ctx, socket, "test", relayIn, relayOut, waits{start: 8 * time.Second, call: callWait})
 	session, err := mcp.NewClient(&mcp.Implementation{Name: "session", Version: "test"}, nil).Connect(ctx, &mcp.IOTransport{Reader: clientIn, Writer: clientOut}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -160,7 +158,7 @@ func relayedSession(t *testing.T, socket string) *mcp.ClientSession {
 
 func TestACallMadeWhileTheDaemonRestartsRunsOnceItIsBack(t *testing.T) {
 	d := countingDaemon(t, new(atomic.Bool))
-	session := relayedSession(t, d.socket)
+	session := relayedSession(t, d.socket, 30*time.Second)
 	d.stop()
 	time.AfterFunc(700*time.Millisecond, d.serve)
 	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "send"})
@@ -175,7 +173,7 @@ func TestACallMadeWhileTheDaemonRestartsRunsOnceItIsBack(t *testing.T) {
 func TestACallTheDaemonMayHaveReadIsNotSentAgain(t *testing.T) {
 	var drop atomic.Bool
 	d := countingDaemon(t, &drop)
-	session := relayedSession(t, d.socket)
+	session := relayedSession(t, d.socket, 30*time.Second)
 	drop.Store(true)
 	time.AfterFunc(300*time.Millisecond, func() {
 		drop.Store(false)
@@ -195,7 +193,7 @@ func TestACallTheDaemonMayHaveReadIsNotSentAgain(t *testing.T) {
 
 func TestACallCanceledDuringARestartIsNeverSent(t *testing.T) {
 	d := countingDaemon(t, new(atomic.Bool))
-	session := relayedSession(t, d.socket)
+	session := relayedSession(t, d.socket, 30*time.Second)
 	d.stop()
 	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer cancel()
@@ -210,10 +208,8 @@ func TestACallCanceledDuringARestartIsNeverSent(t *testing.T) {
 }
 
 func TestACallToADaemonThatStaysDownFailsOnceItsWaitEnds(t *testing.T) {
-	defer func(wait time.Duration) { callDialWait = wait }(callDialWait)
-	callDialWait = 300 * time.Millisecond
 	d := countingDaemon(t, new(atomic.Bool))
-	session := relayedSession(t, d.socket)
+	session := relayedSession(t, d.socket, 300*time.Millisecond)
 	d.stop()
 	if result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "send"}); err == nil && !result.IsError {
 		t.Fatalf("a call with no daemon succeeded: %+v", result)

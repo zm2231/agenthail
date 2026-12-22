@@ -29,6 +29,8 @@ type Config struct {
 	ProcessToken string
 	ReplyRelay   bool
 	BusyDelivery string
+
+	stopReadGrace time.Duration
 }
 
 type Ready struct {
@@ -155,7 +157,7 @@ func RunWorker(ctx context.Context, config Config, parent io.Reader, ready io.Wr
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var listeners sync.WaitGroup
-	var conns connections
+	conns := connections{stopGrace: c.stopReadGrace}
 	listeners.Go(func() { heartbeat(ctx.Done(), recordPath, record, reg, c.Session.ID) })
 	listeners.Go(func() {
 		conns.accept(ln, firstLineDeadline, func(conn net.Conn) { handlePeer(conn, reg, c, socketPath) })
@@ -191,6 +193,9 @@ func RunWorker(ctx context.Context, config Config, parent io.Reader, ready io.Wr
 }
 
 func normalizeConfig(c Config) (Config, error) {
+	if c.stopReadGrace == 0 {
+		c.stopReadGrace = stopReadGrace
+	}
 	if c.Home == "" {
 		c.Home, _ = os.UserHomeDir()
 	}
