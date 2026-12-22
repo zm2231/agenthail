@@ -626,6 +626,11 @@ fn a_page_title_on_a_phone_never_runs_under_its_buttons() {
         let wide: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && e.text.is_some() && e.rect[0] + e.rect[2] > PHONE.0 + 0.5).map(|e| (e.text, e.rect)).collect();
         assert!(wide.is_empty(), "{page} runs off the screen: {wide:?}");
         assert!(!rt.elements().iter().any(|e| !e.exiting && matches!(e.text.as_deref(), Some("⌘" | "C" | "J"))), "{page} shows no keyboard hints");
+        let label = rune_kit::Kit::neutral(true).with_text_scale(form::text_scale()).ty.ui;
+        for e in rt.elements().iter().filter(|e| !e.exiting && e.path.contains("/lanes-filter/")) {
+            let Some(text) = e.text.as_deref() else { continue };
+            assert!(e.rect[2] >= rune::text::advance(text, label) - 1.0, "{text:?} is cut in the Work filter: {:?}", e.rect);
+        }
     }
 }
 

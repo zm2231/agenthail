@@ -600,6 +600,7 @@ fn finger_sized(mut k: Kit) -> Kit {
     }
     (k.metrics.button, k.metrics.icon_button) = (Some(push), Some(square));
     k.metrics.segmented = Some(rune_kit::SegmentedMetrics { height: target, ..rune_kit::SegmentedMetrics::kit(&k) });
+    k.segments_fit_labels = true;
     k
 }
 
