@@ -349,3 +349,13 @@ fn a_decision_menu_closes_when_its_decision_goes_and_keys_work_again() {
     drawn(&mut rt);
     assert!(matches!(rt.state.route(), Some(Route::Sessions { .. })), "and the next shortcut is not swallowed");
 }
+
+#[test]
+fn a_card_says_how_many_chats_its_question_holds_up() {
+    let card = |item: &str, held: &[&str]| crate::over::decision_card::work_line(&feed::decisions::Decision { work_item: item.into(), holds_up: held.iter().map(|h| h.to_string()).collect(), ..Default::default() });
+    assert_eq!(card("W12", &[]).as_deref(), Some("W12"));
+    assert_eq!(card("W12", &["a"]).as_deref(), Some("Holds up W12"));
+    assert_eq!(card("W12", &["a", "b", "c"]).as_deref(), Some("Holds up W12 and 3 chats"));
+    assert_eq!(card("", &["a", "b"]).as_deref(), Some("Holds up 2 chats"), "a question with no work item still says what waits on it");
+    assert_eq!(card("", &[]), None);
+}

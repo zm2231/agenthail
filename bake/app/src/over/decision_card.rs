@@ -60,12 +60,24 @@ fn phase_word(phase: &str) -> String {
     c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
 
+fn chats(n: usize) -> String {
+    if n == 1 { "1 chat".into() } else { format!("{n} chats") }
+}
+
 pub fn work_line(d: &Decision) -> Option<String> {
-    if d.work_item.is_empty() || !d.covers.is_empty() {
+    if !d.covers.is_empty() {
         return None;
     }
+    let held = d.holds_up.len();
+    if d.work_item.is_empty() {
+        return (held > 0).then(|| format!("Holds up {}", chats(held)));
+    }
     let item = crate::over::short_id(&d.work_item);
-    let mut said = if d.holds_up.is_empty() { item } else { format!("Holds up {item}") };
+    let mut said = match held {
+        0 => item,
+        1 => format!("Holds up {item}"),
+        n => format!("Holds up {item} and {}", chats(n)),
+    };
     if !d.phase.is_empty() {
         said = format!("{said} · {}", phase_word(&d.phase));
     }
@@ -98,7 +110,7 @@ fn work_link(d: &Decision, k: &Kit) -> Option<El> {
     let said = work_line(d)?;
     let key = WorkKey::new(&d.ledger_key, &d.work_item);
     let line = text(said).font(k.text(META)).color(agenthail_ui::theme::ink2()).truncate();
-    Some(if d.ledger_key.is_empty() { line } else { line.on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::Work { key: key.clone() })) })
+    Some(if d.ledger_key.is_empty() || d.work_item.is_empty() { line } else { line.on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::Work { key: key.clone() })) })
 }
 
 fn covers(d: &Decision, k: &Kit) -> Option<El> {
