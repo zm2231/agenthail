@@ -74,7 +74,7 @@ fn consumer_row(s: &Prefs, data: &Signin, i: usize, c: &Consumer, layer: &mut Ve
     };
     let mut words = parts::lead(col().gap(4.0)).child(text(c.label.clone()).font(k.text(BODY)).color(theme::ink())).child(text(c.resolved()).font(k.text(META)).color(theme::ink()).wrap());
     if let Some(p) = c.problem.clone().filter(|p| !p.is_empty()) {
-        words = words.child(text(parts::here(&p)).font(k.text(META)).color(theme::fail()).wrap());
+        words = words.child(parts::wrapped(text(parts::here(&p)).font(k.text(META)).color(theme::fail())));
     }
     if let Some(u) = c.unavailable.clone().filter(|u| !u.is_empty()) {
         words = words.child(text(u).font(k.text(META)).color(theme::ink2()).wrap());

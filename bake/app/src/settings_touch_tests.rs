@@ -60,6 +60,9 @@ fn reply(path: &str) -> serde_json::Value {
     }
 }
 
+const LONG: &str = "a-computer-whose-name-is-as-long-as-any-name-is-allowed-to-be-x";
+
+static LONG_NAMES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static VIEW_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const NEEDS_SETTINGS: [&str; 6] = ["/api/v1/settings", "/api/v1/signin", "/api/v1/claude/remote-control", "/api/v1/claude/compact-settings", "/api/v1/devices", "/api/v1/pairings"];
 
@@ -105,6 +108,7 @@ fn sample_computer() {
                 let refused = VIEW_ONLY.load(std::sync::atomic::Ordering::Relaxed) && NEEDS_SETTINGS.contains(&path.as_str());
                 let status = if refused { "403 Forbidden" } else { "200 OK" };
                 let body = if refused { json!({"error": {"code": "missing_scope", "message": "This device's token does not hold the settings scope."}}) } else { reply(&path) }.to_string();
+                let body = if LONG_NAMES.load(std::sync::atomic::Ordering::Relaxed) { ["studio", "laptop", "a-computer-with-a-long-name", "A Computer Use Helper With A Long Name"].iter().fold(body, |b, name| b.replace(&format!("\"{name}\""), &format!("\"{LONG}\""))) } else { body };
                 let mut stream = stream;
                 let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
             });
@@ -553,6 +557,28 @@ fn a_computer_that_cannot_be_reached_keeps_the_technical_reason_behind_details()
     assert!(!technical(&rt));
     press(&mut rt, "settings-details-host-h3");
     assert!(technical(&rt));
+}
+
+#[test]
+fn the_longest_name_a_computer_can_have_breaks_inside_its_card() {
+    if !isolated("settings_touch::the_longest_name_a_computer_can_have_breaks_inside_its_card") {
+        return;
+    }
+    LONG_NAMES.store(true, std::sync::atomic::Ordering::Relaxed);
+    let mut rt = phone((PHONE.0, 4000.0));
+    let (mut named, mut spilled) = (0, Vec::new());
+    for page in 0..TABS.len() {
+        show(&mut rt, page);
+        for e in rt.elements().iter().filter(|e| !e.exiting && e.key.as_deref() != Some("settings-whose") && e.text.as_deref().is_some_and(|t| t.contains(LONG))) {
+            named += 1;
+            if e.rect[3] < 26.0 {
+                spilled.push(format!("{}: {:?} stays on one line", TABS[page], e.text));
+            }
+        }
+        spilled.extend(faults(&mut rt, TABS[page], (PHONE.0, 4000.0)));
+    }
+    assert!(named >= 4, "the connected computer, two paired ones and a permission's target: {named}");
+    assert!(spilled.is_empty(), "{}", spilled.join("\n"));
 }
 
 #[test]

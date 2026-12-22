@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -66,7 +67,7 @@ fn writer() -> &'static Sender<Save<(u64, Kept)>> {
         let (tx, rx) = agenthail_ui::wake::to_thread();
         std::thread::spawn(move || {
             let mut last = None;
-            write_apart(&rx, SETTLE, APART, |(computer, kept): (u64, Kept)| {
+            write_apart(&rx, SETTLE, APART, Kept::unread, |(computer, kept): (u64, Kept)| {
                 let bytes = kept.encode();
                 let mut hasher = DefaultHasher::new();
                 hasher.write(&bytes);
@@ -84,8 +85,8 @@ fn writer() -> &'static Sender<Save<(u64, Kept)>> {
     })
 }
 
-fn write_apart<T>(rx: &Receiver<Save<(u64, T)>>, settle: Duration, apart: Duration, mut write: impl FnMut((u64, T))) {
-    let mut written: Option<(u64, Instant)> = None;
+fn write_apart<T>(rx: &Receiver<Save<(u64, T)>>, settle: Duration, apart: Duration, unread: impl Fn(&T) -> HashSet<String>, mut write: impl FnMut((u64, T))) {
+    let mut written: Option<(u64, Instant, HashSet<String>)> = None;
     while let Ok(first) = rx.recv() {
         let mut due = Instant::now();
         let mut next = Ok(first);
@@ -93,9 +94,13 @@ fn write_apart<T>(rx: &Receiver<Save<(u64, T)>>, settle: Duration, apart: Durati
         loop {
             match next {
                 Ok(Save::Soon(news)) => {
+                    let soon = Instant::now() + settle;
+                    let last = written.as_ref().filter(|(computer, ..)| *computer == news.0);
                     if latest.as_ref().is_none_or(|(computer, _)| *computer != news.0) {
-                        let soon = Instant::now() + settle;
-                        due = written.filter(|(computer, _)| *computer == news.0).map_or(soon, |(_, at)| soon.max(at + apart));
+                        due = last.map_or(soon, |(_, at, _)| soon.max(*at + apart));
+                    }
+                    if due > soon && last.is_some_and(|(.., before)| !before.is_subset(&unread(&news.1))) {
+                        due = soon;
                     }
                     latest = Some(news);
                 }
@@ -108,9 +113,9 @@ fn write_apart<T>(rx: &Receiver<Save<(u64, T)>>, settle: Duration, apart: Durati
             next = rx.recv_timeout(due.saturating_duration_since(Instant::now()));
         }
         if let Some(latest) = latest {
-            let computer = latest.0;
+            let (computer, left) = (latest.0, unread(&latest.1));
             write(latest);
-            written = Some((computer, Instant::now()));
+            written = Some((computer, Instant::now(), left));
         }
     }
 }
@@ -125,7 +130,7 @@ mod tests {
         let (wrote, writes) = std::sync::mpsc::channel();
         let ms = Duration::from_millis;
         let long = Duration::from_secs(10);
-        let writer = std::thread::spawn(move || write_apart(&rx, ms(20), Duration::from_secs(600), |(_, n): (u64, u32)| wrote.send(n).unwrap()));
+        let writer = std::thread::spawn(move || write_apart(&rx, ms(20), Duration::from_secs(600), |_| HashSet::new(), |(_, n): (u64, u32)| wrote.send(n).unwrap()));
         tx.send(Save::Soon((1, 1))).unwrap();
         assert_eq!(writes.recv_timeout(long), Ok(1), "the first news is kept soon");
         for n in 2..=20 {
@@ -143,6 +148,27 @@ mod tests {
         tx.send(Save::Soon((2, 25))).unwrap();
         drop(tx);
         assert_eq!(writes.recv_timeout(long), Ok(25));
+        writer.join().unwrap();
+    }
+
+    #[test]
+    fn a_chat_that_was_read_is_written_soon_and_new_unread_ones_wait_their_turn() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (wrote, writes) = std::sync::mpsc::channel();
+        let ms = Duration::from_millis;
+        let long = Duration::from_secs(10);
+        let unread = |ids: &&'static [&'static str]| ids.iter().map(|id| id.to_string()).collect();
+        let writer = std::thread::spawn(move || write_apart(&rx, ms(20), Duration::from_secs(600), unread, |(_, ids)| wrote.send(ids).unwrap()));
+        let say = |ids: &'static [&'static str]| tx.send(Save::Soon((1, ids))).unwrap();
+        say(&["a", "b"]);
+        assert_eq!(writes.recv_timeout(long).unwrap(), ["a", "b"]);
+        say(&["a", "b", "c"]);
+        assert!(writes.recv_timeout(ms(100)).is_err(), "another unread chat is ordinary news");
+        say(&["b", "c"]);
+        assert_eq!(writes.recv_timeout(long).unwrap(), ["b", "c"], "a read one is not left looking unread");
+        say(&["b", "c"]);
+        assert!(writes.recv_timeout(ms(100)).is_err(), "and the wait is back to normal");
+        drop(tx);
         writer.join().unwrap();
     }
 }

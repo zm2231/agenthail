@@ -179,14 +179,14 @@ pub fn details(s: &Prefs, id: &str, lines: &[String], k: &Kit) -> Option<El> {
     let mut out = col().w_full().gap(4.0).child(row().child(toggle));
     if open {
         for line in lines {
-            out = out.child(text(parts::here(line)).font(k.text(META)).color(theme::ink2()).wrap());
+            out = out.child(parts::wrapped(text(parts::here(line)).font(k.text(META)).color(theme::ink2())));
         }
     }
     Some(out)
 }
 
 fn problem_line(s: &Prefs, card: &Card, sentence: &str, k: &Kit) -> El {
-    let mut line = parts::spread(row().w_full().gap(12.0).items_center()).child(parts::lead(text(parts::here(sentence)).font(k.text(META)).color(theme::ink2()).wrap()));
+    let mut line = parts::spread(row().w_full().gap(12.0).items_center()).child(parts::lead(parts::wrapped(text(parts::here(sentence)).font(k.text(META)).color(theme::ink2()))));
     if let Some(f) = card.problem.as_ref().and_then(|p| p.fix.clone()) {
         let key = format!("repair-{}", card.surface);
         let repairing = saving(s, &key);
@@ -232,7 +232,7 @@ fn card_view(s: &Prefs, card: &Card, k: &Kit) -> El {
                 body = body.child(text(card.detail.clone()).font(k.text(META)).color(theme::ink2()).wrap());
             }
             if let Some(a) = &card.availability {
-                body = body.child(text(parts::here(a)).font(k.text(META)).color(theme::ink2()).wrap());
+                body = body.child(parts::wrapped(text(parts::here(a)).font(k.text(META)).color(theme::ink2())));
             }
             let more = if touch { card.more() } else { card.advice.clone() };
             body = body.children(details(s, &card.surface, &more, k));

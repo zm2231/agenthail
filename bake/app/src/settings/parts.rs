@@ -22,7 +22,11 @@ pub fn spread(row: El) -> El {
 }
 
 pub fn told(words: El) -> El {
-    if form::touch() { words.wrap().min_w(0.0).shrink() } else { words }
+    if form::touch() { words.wrap_anywhere().min_w(0.0).shrink() } else { words }
+}
+
+pub fn wrapped(words: El) -> El {
+    if form::touch() { words.wrap_anywhere() } else { words.wrap() }
 }
 
 pub fn lead(words: El) -> El {
@@ -103,7 +107,7 @@ pub fn section(title: &str, rows: Vec<El>, footer: Option<String>, k: &Kit) -> E
     }
     out = out.child(card);
     if let Some(footer) = footer {
-        out = out.child(text(here(&footer)).font(k.text(META)).color(theme::ink2()).wrap());
+        out = out.child(wrapped(text(here(&footer)).font(k.text(META)).color(theme::ink2())));
     }
     out
 }
@@ -111,7 +115,7 @@ pub fn section(title: &str, rows: Vec<El>, footer: Option<String>, k: &Kit) -> E
 pub fn line(label: &str, detail: Option<String>, control: El, k: &Kit) -> El {
     let mut words = lead(col().gap(2.0)).child(text(label.to_string()).font(k.text(BODY)).color(theme::ink()).wrap());
     if let Some(detail) = detail.filter(|d| !d.is_empty()) {
-        words = words.child(text(here(&detail)).font(k.text(META)).color(theme::ink2()).wrap());
+        words = words.child(wrapped(text(here(&detail)).font(k.text(META)).color(theme::ink2())));
     }
     beside(words, control)
 }
@@ -128,25 +132,25 @@ pub fn easy_to_tap(switch: El) -> El {
 }
 
 pub fn fact(label: &str, value: String, k: &Kit) -> El {
-    spread(row().w_full().gap(16.0).items_center().px(16.0).py(8.0)).child(text(label.to_string()).font(k.text(BODY)).color(theme::ink()).grow(1.0)).child(text(value).font(k.text(BODY)).color(theme::ink2()))
+    spread(row().w_full().gap(16.0).items_center().px(16.0).py(8.0)).child(text(label.to_string()).font(k.text(BODY)).color(theme::ink()).grow(1.0)).child(told(text(value).font(k.text(BODY)).color(theme::ink2())))
 }
 
 pub fn words(value: impl Into<String>, k: &Kit) -> El {
-    row().w_full().px(16.0).py(12.0).child(text(here(&value.into())).font(k.text(META)).color(theme::ink2()).wrap().grow(1.0))
+    row().w_full().px(16.0).py(12.0).child(wrapped(text(here(&value.into())).font(k.text(META)).color(theme::ink2())).grow(1.0))
 }
 
 pub fn elsewhere(what: &str, k: &Kit) -> El {
-    text(format!("{what} in Agenthail on {}.", crate::pairing::here())).key("settings-elsewhere").font(k.text(META)).color(theme::ink2()).wrap()
+    wrapped(text(format!("{what} in Agenthail on {}.", crate::pairing::here())).key("settings-elsewhere").font(k.text(META)).color(theme::ink2()))
 }
 
 pub fn problem(value: impl Into<String>, k: &Kit) -> El {
-    row().w_full().px(16.0).py(12.0).child(text(here(&value.into())).font(k.text(META)).color(theme::fail()).wrap().grow(1.0))
+    row().w_full().px(16.0).py(12.0).child(wrapped(text(here(&value.into())).font(k.text(META)).color(theme::fail())).grow(1.0))
 }
 
 pub fn failure(s: &Prefs, f: &Failure, k: &Kit) -> El {
     let f = &super::explain(s, f);
     let color = if f.denied || f.uncertain { theme::you() } else { theme::fail() };
-    text(here(&f.message)).font(k.text(META)).color(color).wrap()
+    wrapped(text(here(&f.message)).font(k.text(META)).color(color))
 }
 
 pub fn reading(what: &str, k: &Kit) -> El {

@@ -314,13 +314,26 @@ fn a_working_dot_costs_a_few_frames_a_second_and_none_when_hidden_or_still() {
     let pulsing = rested(&mut rt);
     let most = (10.0 * agenthail_ui::theme::PULSE_HZ) as usize + 3;
     assert!((30..=most).contains(&pulsing), "two dots step together at their own rate: {pulsing} frames in 10 s");
+    for (i, wait) in [0.07, 0.19, 0.11, 0.23, 0.05, 0.17].into_iter().enumerate() {
+        rt.update(move |s, _| {
+            let mut list = s.sessions.to_vec();
+            let x = list.iter_mut().find(|x| x.id == format!("idle-{i}")).unwrap();
+            (x.status, x.display) = ("busy".into(), feed::catalog::Display { kind: "working".into(), label: "Working".into(), detail: String::new() });
+            s.sessions = list.into();
+        });
+        frames_in(&mut rt, wait);
+    }
+    let marks = rt.elements().iter().filter(|e| !e.exiting && e.key.as_deref() == Some("mark-Working")).count();
+    assert!(marks >= 5, "chats that started at different moments all pulse: {marks}");
+    let crowd = rested(&mut rt);
+    assert!(crowd <= most, "{marks} dots cost the frames of one: {crowd} in 10 s");
     rt.set_system_reduced_motion(true);
     let still = rested(&mut rt);
     assert!(still <= 3, "a still dot asks for nothing: {still} frames in 10 s");
     rt.set_system_reduced_motion(false);
     rt.update(|s, _| {
         s.ov.sidebar.set_open(false);
-        crate::over::nav::go(s, Route::session("idle-0"));
+        crate::over::nav::go(s, Route::session("old-0"));
     });
     settle(&mut rt);
     let hidden = rested(&mut rt);

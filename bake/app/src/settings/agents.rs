@@ -665,7 +665,7 @@ fn this_mac(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {
                 let (id, mode) = (id.clone(), feed::prefs::AGENT_MODES[i].0);
                 super::write(s, format!("agent-mode-{id}"), Section::Agents, &[Read::Settings], move |c| c.set_agent_mode(&id, mode));
             }, k);
-            let state = text(parts::here(&a.state_line())).font(k.text(META)).color(if a.missing() { theme::fail() } else { theme::ink2() }).wrap();
+            let state = parts::wrapped(text(parts::here(&a.state_line())).font(k.text(META)).color(if a.missing() { theme::fail() } else { theme::ink2() }));
             parts::beside(parts::lead(col().gap(2.0)).child(text(a.label.clone()).font(k.text(BODY)).color(theme::ink())).child(state), control)
         })
         .collect();
