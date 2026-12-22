@@ -167,7 +167,7 @@ type dashboardQueue struct {
 	Evidence        surface.DeliveryEvidence `json:"evidence"`
 	Operation       registry.QueueOperation  `json:"operation"`
 	BusyDelivery    string                   `json:"busyDelivery,omitempty"`
-	Attachments     []map[string]any         `json:"attachments,omitempty"`
+	Attachments     []uploadView             `json:"attachments,omitempty"`
 	Author          surface.Author           `json:"author"`
 	AskID           string                   `json:"askId,omitempty"`
 	SenderNames     *[]string                `json:"senderNames,omitempty"`
