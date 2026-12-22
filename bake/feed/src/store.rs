@@ -103,8 +103,9 @@ impl Transcript {
 
     pub fn expand(&mut self, id: &str, version: u64, text: String) -> bool {
         let Some(&at) = self.index.get(id) else { return false };
-        if let Some(e) = self.expanded.get_mut(id).filter(|e| e.version != self.items[at].version) {
-            if version == e.version || text.len() < e.full.len() || !text.starts_with(&e.head) {
+        let newest = self.items[at].version;
+        if let Some(e) = self.expanded.get_mut(id).filter(|e| e.version != newest) {
+            if version == e.version || (text.len() < e.full.len() && version != newest) || !text.starts_with(&e.head) {
                 return false;
             }
             self.items[at].text = text.clone();

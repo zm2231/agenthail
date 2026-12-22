@@ -381,4 +381,51 @@ fn a_shortened_result_loads_in_full_when_opened_copies_whole_and_says_why_when_i
     a.send(said(8, call(7, cut(7, &seventh, 2)))).unwrap();
     wait(&mut rt, "a row already open loads once it is on screen", |s| s.panes["a"].transcript.item("r7").is_some_and(|i| !i.truncated));
     assert_eq!((item(&rt, 7).text, Bodies::asked_for(&bodies, "ref/7").len()), (seventh, 1));
+    rt.update(|s, _| {
+        s.open.remove("entry:c7");
+    });
+
+    let long = full("r8", 8 << 10);
+    bodies.lock().unwrap().texts.insert("ref/8".into(), (long.clone(), 1));
+    a.send(said(9, call(8, cut(8, &long, 2)))).unwrap();
+    wait(&mut rt, "the eighth result arrives", |s| s.panes["a"].transcript.item("r8").is_some());
+    open_row(&mut rt, 8);
+    wait(&mut rt, "it loads whole", |s| s.panes["a"].transcript.item("r8").is_some_and(|i| !i.truncated));
+    run_for(&mut rt, 300, |_| {});
+    let shorter = full("r8", 4 << 10);
+    let (release, gate) = std::sync::mpsc::channel();
+    {
+        let mut b = bodies.lock().unwrap();
+        b.texts.insert("ref/8".into(), (shorter.clone(), 2));
+        b.held.insert("ref/8".into(), gate);
+    }
+    a.send(said(10, json!([cut(8, &shorter, 3)]))).unwrap();
+    wait(&mut rt, "the rewrite arrives", |s| s.panes["a"].transcript.item("r8").is_some_and(|i| i.version == 3));
+    press(&mut rt, "copy-r8");
+    wait(&mut rt, "the newer read is under way", |_| reads(&bodies, "ref/8").len() == 2);
+    release.send(()).unwrap();
+    wait(&mut rt, "the shorter rewrite replaces the longer text", |s| s.panes["a"].transcript.item("r8").is_some_and(|i| i.text == shorter));
+    assert_eq!(copied(&rt).as_deref(), Some(shorter.as_str()), "a copy during the read gets the rewritten text");
+    open_row(&mut rt, 8);
+
+    let ninth = full("r9", 4 << 10);
+    let (release, gate) = std::sync::mpsc::channel();
+    {
+        let mut b = bodies.lock().unwrap();
+        b.texts.insert("ref/9".into(), (ninth.clone(), 1));
+        b.held.insert("ref/9".into(), gate);
+    }
+    a.send(said(11, call(9, cut(9, &ninth, 2)))).unwrap();
+    wait(&mut rt, "the ninth result arrives", |s| s.panes["a"].transcript.item("r9").is_some());
+    open_row(&mut rt, 9);
+    wait(&mut rt, "its read is under way", |_| reads(&bodies, "ref/9").len() == 1);
+    open_row(&mut rt, 9);
+    let rewritten = full("R9", 4 << 10);
+    bodies.lock().unwrap().texts.insert("ref/9".into(), (rewritten.clone(), 2));
+    a.send(said(12, json!([{"id": "r9", "kind": "toolResult", "text": &rewritten[..1024], "truncated": true, "bodyRef": "ref/9", "version": 3, "callId": "k9"}]))).unwrap();
+    wait(&mut rt, "the rewrite arrives", |s| s.panes["a"].transcript.item("r9").is_some_and(|i| i.version == 3));
+    release.send(()).unwrap();
+    run_for(&mut rt, 1500, |_| {});
+    assert_eq!(reads(&bodies, "ref/9").len(), 1, "a closed row whose read came back out of date doesn't read again");
+    assert!(item(&rt, 9).truncated);
 }

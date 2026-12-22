@@ -214,12 +214,14 @@ pub fn take_body(s: &mut App, tx: &mut Tx, id: String, generation: u64, item: St
             return;
         }
         Ok(false) if needs_body(&pane.transcript, &item) && shown.version != version => {
-            s.counter = counter;
-            start_body(s, &id, &item, ready.into_iter().chain(waiting).collect());
-            return;
+            if pane.seen.contains(&item) || !ready.is_empty() || !waiting.is_empty() {
+                s.counter = counter;
+                start_body(s, &id, &item, ready.into_iter().chain(waiting).collect());
+                return;
+            }
         }
         Ok(false) => {
-            if shown.truncated {
+            if shown.truncated || pane.transcript.behind(&item) {
                 pane.expanding.insert(item.clone(), Loading::Missed(missed(&shown, &feed::body::Miss::Failed("it changed while loading".into()))));
             }
         }
