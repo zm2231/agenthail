@@ -22,8 +22,18 @@ pub struct Transcript {
     pub seq: u64,
     dirty: Option<usize>,
     checkpoint: Option<Checkpoint>,
-    expanded: HashMap<String, (u64, String)>,
+    expanded: HashMap<String, Expanded>,
+    expansions: u64,
 }
+
+struct Expanded {
+    version: u64,
+    full: String,
+    head: String,
+    order: u64,
+}
+
+pub const EXPANDED_CAP: usize = 16 << 20;
 
 fn is_prompt(item: &Item) -> bool {
     starts_turn(item) && item.agent.is_none()
@@ -103,12 +113,26 @@ impl Transcript {
                 },
             }
         };
-        item.text = text.clone();
+        let head = std::mem::replace(&mut item.text, text.clone());
         item.truncated = false;
-        self.expanded.insert(id.to_string(), (version, text));
+        self.expansions += 1;
+        self.expanded.insert(id.to_string(), Expanded { version, full: text, head, order: self.expansions });
         self.touch(at);
+        self.fold_oldest(id);
         self.revision += 1;
         true
+    }
+
+    fn fold_oldest(&mut self, keep: &str) {
+        while self.expanded.values().map(|e| e.full.len()).sum::<usize>() > EXPANDED_CAP {
+            let Some(id) = self.expanded.iter().filter(|(id, _)| id.as_str() != keep).min_by_key(|(_, e)| e.order).map(|(id, _)| id.clone()) else { return };
+            let Some(e) = self.expanded.remove(&id) else { return };
+            if let Some(&at) = self.index.get(&id) {
+                self.items[at].text = e.head;
+                self.items[at].truncated = true;
+                self.touch(at);
+            }
+        }
     }
 
     fn touch(&mut self, at: usize) {
@@ -122,8 +146,8 @@ impl Transcript {
             match event {
                 Event::Upsert(mut item) => {
                     match self.expanded.get(&item.id) {
-                        Some((version, full)) if item.truncated && *version == item.version && full.starts_with(&item.text) => {
-                            item.text = full.clone();
+                        Some(e) if item.truncated && e.version == item.version && e.full.starts_with(&item.text) => {
+                            item.text = e.full.clone();
                             item.truncated = false;
                         }
                         Some(_) => {
@@ -338,6 +362,22 @@ mod tests {
         let mut other = Transcript::default();
         other.apply(1, vec![Event::Upsert(Item { agent: Some(peer), ..head })]);
         assert!(!other.expand("c", 1, "[agenthail] Checks failed on 7d73b5d".into()), "only the command line's routing is dropped");
+    }
+
+    #[test]
+    fn loaded_bodies_past_the_chats_cap_fold_back_oldest_first() {
+        let mut t = Transcript::default();
+        let heads: Vec<Item> = ["a", "b", "c"].iter().map(|id| Item { truncated: true, body_ref: Some("r".into()), version: 1, ..item(id, "head") }).collect();
+        t.apply(1, heads.into_iter().map(Event::Upsert).collect());
+        let full = |n: usize| format!("head{}", "x".repeat(n));
+        assert!(t.expand("a", 1, full(EXPANDED_CAP / 2)));
+        assert!(t.expand("b", 1, full(EXPANDED_CAP / 3)));
+        assert!(!t.item("a").unwrap().truncated && !t.item("b").unwrap().truncated, "both fit");
+        assert!(t.expand("c", 1, full(EXPANDED_CAP / 3)));
+        assert_eq!((t.item("a").unwrap().text.as_str(), t.item("a").unwrap().truncated), ("head", true), "the oldest goes back to its head");
+        assert!(!t.item("b").unwrap().truncated && !t.item("c").unwrap().truncated);
+        assert!(t.expand("a", 1, full(EXPANDED_CAP / 2)), "and loads again when asked");
+        assert!(t.item("b").unwrap().truncated && !t.item("c").unwrap().truncated);
     }
 
     #[test]
