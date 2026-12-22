@@ -562,7 +562,7 @@ fn a_session_window_on_changes_follows_new_edits() {
     assert_eq!(key(&mut s), ("b".to_string(), 1));
 
     let (live, rx) = agenthail_ui::wake::channel();
-    s.panes.get_mut("b").unwrap().live = Some(rx);
+    s.panes.get_mut("b").unwrap().live = Some(feed::source::Feed::new(rx).0);
     live.send(feed::source::Message::Batch(feed::source::Batch { seq: 2, events: vec![edit(2)] })).unwrap();
     turn(&mut s, &mut main, "main");
     assert_eq!(key(&mut s), ("b".to_string(), 2), "the window's diff follows the edit");
@@ -1194,7 +1194,7 @@ fn a_chat_shown_in_a_second_window_streams_like_the_open_chat_and_a_wait_is_arme
     for id in ["b", "c"] {
         let (tx, rx) = agenthail_ui::wake::channel();
         let mut pane = crate::transcript::Pane::new();
-        (pane.live, pane.caught_up) = (Some(rx), true);
+        (pane.live, pane.caught_up) = (Some(feed::source::Feed::new(rx).0), true);
         s.panes.insert(id.to_string(), pane);
         streams.push(tx);
     }

@@ -554,8 +554,9 @@ pub fn load_pane(s: &mut App, id: &str) {
             }
         } else if let Some(Ok(live)) = s.hosts.endpoint().map(|e| e.live(id.to_string())) {
             let (tx, rx) = wake::channel();
-            std::thread::spawn(move || live.run(tx));
-            pane.live = Some(rx);
+            let (feed, alive) = feed::source::Feed::new(rx);
+            std::thread::spawn(move || live.run(tx, alive));
+            pane.live = Some(feed);
         }
         s.panes.insert(id.to_string(), pane);
     }

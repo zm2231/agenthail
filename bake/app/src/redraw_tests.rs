@@ -489,7 +489,7 @@ fn live_pane(rt: &mut Runtime<App>, id: &str) -> feed::wake::Sender<Message> {
     let mut live = Some(live);
     rt.update_if(|s, _| {
         let mut pane = crate::transcript::Pane::new();
-        pane.live = live.take();
+        pane.live = live.take().map(|rx| feed::source::Feed::new(rx).0);
         pane.caught_up = true;
         s.panes.insert(id.to_string(), pane);
         false
