@@ -83,10 +83,10 @@ fn a_failed_renewal_keeps_a_page_whose_cookie_still_works() {
 fn renewing_the_cookie_keeps_the_open_page() {
     let mut web = signed_in();
     open(&mut web, A, true);
-    web.pages.get_mut(A).unwrap().cookie_set = Some("v".into());
+    web.pages.get_mut(A).unwrap().cookie = Cookie::Set("v".into());
     web.signed(Ok(WebSession { value: "v2".into(), ..session("2026-11-27T22:00:00Z") }), now());
     assert!(web.pages[A].opened && web.pages[A].ready);
-    assert_ne!(web.pages[A].cookie_set.as_deref(), Some("v2"), "the new cookie is handed over on the next pump, without loading again");
+    assert_eq!(web.pages[A].cookie, Cookie::Set("v".into()), "the new cookie is handed over on the next pump, without loading again");
 }
 
 #[test]
@@ -381,4 +381,180 @@ fn a_failed_page_shows_no_slow_note() {
     web.pages.get_mut(A).unwrap().phase = Phase::Loading;
     web.failure = Some("Couldn't sign in".into());
     assert!(!web.slow());
+}
+
+struct Handed(String, String, Box<dyn Fn()>);
+
+#[derive(Default)]
+struct Store {
+    handed: Vec<Handed>,
+    loaded: Vec<String>,
+    refuse: Option<String>,
+}
+
+struct Fake(std::rc::Rc<std::cell::RefCell<Store>>);
+
+impl Surface for Fake {
+    fn hand(&self, cookie: &WebSession, page: &str, done: Box<dyn Fn()>) -> Result<(), String> {
+        let mut store = self.0.borrow_mut();
+        if let Some(error) = &store.refuse {
+            return Err(error.clone());
+        }
+        store.handed.push(Handed(page.to_string(), cookie.value.clone(), done));
+        Ok(())
+    }
+
+    fn load(&self, url: &str) -> Result<(), String> {
+        self.0.borrow_mut().loaded.push(url.to_string());
+        Ok(())
+    }
+}
+
+fn faked() -> (Web, std::rc::Rc<std::cell::RefCell<Store>>) {
+    let store = std::rc::Rc::new(std::cell::RefCell::new(Store::default()));
+    let mut web = signed_in();
+    let shared = store.clone();
+    web.make = Box::new(move |_, _, _, _| Ok(Some(Box::new(Fake(shared.clone())) as Box<dyn Surface>)));
+    (web, store)
+}
+
+fn answer(store: &std::rc::Rc<std::cell::RefCell<Store>>, at: usize) {
+    (store.borrow().handed[at].2)();
+}
+
+fn age_hand(web: &mut Web, url: &str) {
+    let page = web.pages.get_mut(url).unwrap();
+    let Cookie::Setting(_, _, since) = &mut page.cookie else { panic!("no cookie is being stored: {:?}", page.cookie) };
+    *since = Instant::now() - UNREACHED;
+}
+
+fn sign(web: &mut Web, value: &str) {
+    web.signed(Ok(WebSession { value: value.into(), ..session("2026-11-27T22:00:00Z") }), now());
+}
+
+#[test]
+fn a_page_loads_only_once_its_cookie_is_stored_however_late_the_answer() {
+    let (mut web, store) = faked();
+    web.pump(Some(A));
+    web.pump(Some(A));
+    assert_eq!(store.borrow().handed.len(), 1);
+    web.pump(Some(A));
+    web.pump(Some(A));
+    assert_eq!(store.borrow().handed.len(), 1, "a cookie being stored is handed over once");
+    assert!(store.borrow().loaded.is_empty(), "nothing loads before the cookie store answers");
+    assert_eq!(web.phase(), Phase::Loading);
+    answer(&store, 0);
+    assert!(web.pump(Some(A)));
+    assert_eq!(store.borrow().loaded, vec![A.to_string()]);
+    assert!(web.pages[A].opened);
+}
+
+#[test]
+fn an_answer_after_the_tab_changed_opens_the_page_on_return_and_one_for_a_dropped_page_is_ignored() {
+    let (mut web, store) = faked();
+    web.pump(Some(A));
+    web.pump(Some(A));
+    web.pump(Some(B));
+    answer(&store, 0);
+    web.pump(Some(B));
+    web.pump(Some(B));
+    assert!(!store.borrow().loaded.contains(&A.to_string()), "a page in a tab left behind doesn't load");
+    assert_eq!(web.pages[A].cookie, Cookie::Set("v".into()));
+    web.pump(Some(A));
+    assert!(store.borrow().loaded.contains(&A.to_string()));
+    assert_eq!(store.borrow().handed.iter().filter(|Handed(page, ..)| page == A).count(), 1, "a stored cookie isn't handed over again");
+    let b = store.borrow().handed.iter().position(|Handed(page, ..)| page == B).expect("B was handed its cookie");
+    web.pages.remove(B);
+    answer(&store, b);
+    web.pump(Some(A));
+    assert_eq!(store.borrow().loaded, vec![A.to_string()], "an answer for a dropped page changes nothing");
+}
+
+#[test]
+fn a_cookie_the_store_refuses_fails_that_page_alone_and_reload_tries_again() {
+    let (mut web, store) = faked();
+    store.borrow_mut().refuse = Some("Couldn't hand the page its sign-in: refused".into());
+    web.pump(Some(A));
+    assert!(web.pump(Some(A)));
+    assert_eq!(web.phase(), Phase::Failed("Couldn't hand the page its sign-in: refused".into()));
+    assert!(store.borrow().loaded.is_empty());
+    store.borrow_mut().refuse = None;
+    web.pump(Some(B));
+    web.pump(Some(B));
+    assert_eq!(store.borrow().handed.len(), 1, "another page still signs in");
+    web.retry(A);
+    web.pump(Some(A));
+    assert_eq!(store.borrow().handed.iter().filter(|Handed(page, ..)| page == A).count(), 1, "Reload hands the cookie over again");
+}
+
+#[test]
+fn a_renewed_cookie_is_stored_without_reloading_and_only_the_newest_answer_counts() {
+    let (mut web, store) = faked();
+    web.pump(Some(A));
+    web.pump(Some(A));
+    answer(&store, 0);
+    web.pump(Some(A));
+    assert_eq!(store.borrow().loaded.len(), 1);
+    sign(&mut web, "v2");
+    web.pump(Some(A));
+    sign(&mut web, "v3");
+    web.pump(Some(A));
+    let values: Vec<String> = store.borrow().handed.iter().map(|Handed(_, value, _)| value.clone()).collect();
+    assert_eq!(values, ["v", "v2", "v3"]);
+    answer(&store, 1);
+    web.pump(Some(A));
+    assert!(matches!(&web.pages[A].cookie, Cookie::Setting(_, v, _) if v == "v3"), "an answer for an older cookie is ignored");
+    answer(&store, 2);
+    web.pump(Some(A));
+    assert_eq!(web.pages[A].cookie, Cookie::Set("v3".into()));
+    assert_eq!(store.borrow().loaded.len(), 1, "a renewed cookie never reloads the page");
+}
+
+#[test]
+fn a_cookie_store_that_never_answers_fails_the_page_and_its_late_answer_is_ignored() {
+    let (mut web, store) = faked();
+    web.pump(Some(A));
+    web.pump(Some(A));
+    age_hand(&mut web, A);
+    assert!(web.pump(Some(A)));
+    assert!(matches!(web.phase(), Phase::Failed(m) if m.contains("sign-in wasn't stored")));
+    web.retry(A);
+    web.pump(Some(A));
+    assert_eq!(store.borrow().handed.len(), 2, "Reload hands the cookie over again");
+    answer(&store, 0);
+    web.pump(Some(A));
+    assert!(store.borrow().loaded.is_empty(), "the first, abandoned answer doesn't open the page");
+    answer(&store, 1);
+    web.pump(Some(A));
+    assert_eq!(store.borrow().loaded, vec![A.to_string()]);
+}
+
+#[test]
+fn a_renewal_the_store_never_answers_fails_the_open_page_and_reload_hands_the_new_cookie_over() {
+    let (mut web, store) = faked();
+    web.pump(Some(A));
+    web.pump(Some(A));
+    answer(&store, 0);
+    web.pump(Some(A));
+    let page = web.pages.get_mut(A).unwrap();
+    page.arrived = true;
+    page.ready = true;
+    page.phase = Phase::Shown;
+    sign(&mut web, "v2");
+    web.pump(Some(A));
+    assert_eq!(store.borrow().handed.len(), 2);
+    age_hand(&mut web, A);
+    assert!(web.pump(Some(A)));
+    assert!(matches!(web.phase(), Phase::Failed(m) if m.contains("sign-in wasn't stored")));
+    assert_eq!(web.pages[A].cookie, Cookie::Unset);
+    web.retry(A);
+    web.pump(Some(A));
+    let values: Vec<String> = store.borrow().handed.iter().map(|Handed(_, value, _)| value.clone()).collect();
+    assert_eq!(values, ["v", "v2", "v2"], "Reload hands the renewed cookie over again");
+    answer(&store, 1);
+    web.pump(Some(A));
+    assert!(matches!(&web.pages[A].cookie, Cookie::Setting(_, v, _) if v == "v2"), "the abandoned answer is ignored");
+    answer(&store, 2);
+    web.pump(Some(A));
+    assert_eq!(store.borrow().loaded.len(), 2, "the page loads again once the renewed cookie is stored");
 }

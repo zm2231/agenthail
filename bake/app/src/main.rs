@@ -1,5 +1,7 @@
 mod history;
 #[cfg(target_os = "macos")]
+mod cookie_store;
+#[cfg(target_os = "macos")]
 mod hold;
 mod hotkey;
 #[cfg(target_os = "macos")]
