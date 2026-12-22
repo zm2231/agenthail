@@ -412,7 +412,9 @@ fn a_confirmation_that_lands_after_a_new_submit_does_not_hide_the_new_review() {
     again["timeline"] = json!([{"at": "2026-11-27T08:50:00Z", "actor": "a", "kind": "state", "state": "in_review"}, {"at": "2026-11-27T08:55:00Z", "actor": "a", "kind": "state", "state": "in_review"}]);
     rt.update(|s, _| crate::over::inbox::review(s, &d, feed::review::Verdict::Reject, "Please change the wording"));
     let now = std::time::Instant::now();
-    rt.update(|s, _| s.ov.live.take_ledger("p1", now, Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(again.clone()).unwrap())], actors: Default::default(), asked: Vec::new(), actors_at: now, steps: Default::default() })));
+    rt.update(|s, _| {
+        s.ov.live.take_ledger("p1", now, Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(again.clone()).unwrap())], actors: Default::default(), asked: Vec::new(), actors_at: now, steps: Default::default() }));
+    });
     sent(&mut rt);
     verdicts.lock().unwrap().clear();
     read_here(&mut rt);
@@ -643,7 +645,9 @@ fn a_note_for_a_submit_that_changed_underneath_stays_unsent_with_your_words() {
     let now = std::time::Instant::now();
     let mut again = in_review("W1");
     again["timeline"] = json!([{"at": "2026-11-27T08:50:00Z", "actor": "a", "kind": "state", "state": "in_review"}, {"at": "2026-11-27T08:55:00Z", "actor": "a", "kind": "state", "state": "in_review"}]);
-    rt.update(|s, _| s.ov.live.take_ledger("p1", now, Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(again).unwrap())], actors: Default::default(), asked: Vec::new(), actors_at: now, steps: Default::default() })));
+    rt.update(|s, _| {
+        s.ov.live.take_ledger("p1", now, Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(again).unwrap())], actors: Default::default(), asked: Vec::new(), actors_at: now, steps: Default::default() }));
+    });
     rt.frame(DT);
     rt.frame(DT);
     rt.update(|s, _| crate::over::inbox::send_changes(s));
@@ -877,7 +881,9 @@ fn approving_a_feature_still_moves_on_to_a_covered_item_submitted_again_since() 
     again["timeline"] = json!([{"at": "2026-11-27T08:50:00Z", "actor": "a", "kind": "state", "state": "in_review"}, {"at": "2026-11-27T08:55:00Z", "actor": "a", "kind": "state", "state": "in_review"}]);
     rt.update(|s, _| crate::over::inbox::review(s, &d, feed::review::Verdict::Approve, ""));
     let now = std::time::Instant::now();
-    rt.update(|s, _| s.ov.live.take_ledger("p1", now, Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(in_review("W1")).unwrap()), Arc::new(serde_json::from_value(again.clone()).unwrap())], actors: Default::default(), asked: Vec::new(), actors_at: now, steps: Default::default() })));
+    rt.update(|s, _| {
+        s.ov.live.take_ledger("p1", now, Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(in_review("W1")).unwrap()), Arc::new(serde_json::from_value(again.clone()).unwrap())], actors: Default::default(), asked: Vec::new(), actors_at: now, steps: Default::default() }));
+    });
     rt.frame(DT);
     sent(&mut rt);
     rt.frame(DT);

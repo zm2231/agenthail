@@ -83,6 +83,7 @@ fn attach(s: &mut App, client: Client) {
     let (poke, poked) = to_thread();
     crate::watch_overview(client.clone(), s.outbox.clone(), poked, stream);
     s.overview_poke = Some(poke);
+    s.ledger_screen = Default::default();
     crate::over::inbox::start(&mut s.ov.inbox, &client);
     crate::pairing::connected(s, &client);
     s.hosts.connected(client);

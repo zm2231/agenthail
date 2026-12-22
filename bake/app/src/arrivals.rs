@@ -65,8 +65,9 @@ pub(crate) fn take(s: &mut App, message: Bg, tx: &mut Tx, arrived: &mut bool) ->
             false
         }
         Bg::Ledger(project, started, result) => {
-            s.ov.live.take_ledger(&project, started, result);
-            kept::save(s);
+            if s.ov.live.take_ledger(&project, started, result) {
+                kept::save(s);
+            }
             false
         }
         Bg::OverviewError(error, timed_out) => {
