@@ -20,11 +20,15 @@ fn texts_in(rt: &Runtime<App>, key: &str) -> Vec<String> {
 }
 
 fn lead_chat(dir: &Dir, lead: serde_json::Value, crew_busy: bool, size: (f32, f32)) -> Runtime<App> {
+    lead_chat_with(dir, lead, crew_busy, Vec::new(), size)
+}
+
+fn lead_chat_with(dir: &Dir, lead: serde_json::Value, crew_busy: bool, extra: Vec<Session>, size: (f32, f32)) -> Runtime<App> {
     let mut lead = lead;
     lead["capabilities"] = json!({"send": true});
     let busy = |id: &str, mins: u64| session(id, mins, if crew_busy { json!({"startedBy": "lead", "status": "busy", "display": {"kind": "working", "label": "Working"}}) } else { json!({"startedBy": "lead", "display": {"kind": "idle", "label": "Idle"}}) });
     let done = session("w3", 4, json!({"startedBy": "lead", "display": {"kind": "idle", "label": "Idle"}, "turnState": {"state": "done"}}));
-    let mut raw = recorded(1, vec![session("lead", 0, lead), busy("w1", 1), busy("w2", 2), done]);
+    let mut raw = recorded(1, [vec![session("lead", 0, lead), busy("w1", 1), busy("w2", 2), done], extra].concat());
     raw.projects[0].coordinators = serde_json::from_value(json!([{"name": "lead", "sessionId": "lead", "surface": "claude"}])).unwrap();
     let mut app = app(Vec::new(), dir);
     app.ov = crate::over::Over::new(Overview::recorded(raw), false);
@@ -84,6 +88,25 @@ fn a_crew_name_opens_its_chat() {
     let mut rt = lead_chat(&dir, json!({}), true, (1440.0, 900.0));
     press(&mut rt, "lead-line-w2");
     assert_eq!(rt.state.route(), Some(&agenthail_ui::nav::Route::session("w2")), "the name opens w2's chat");
+}
+
+#[test]
+fn a_waited_on_name_links_only_to_the_one_crew_member_it_names() {
+    if !isolated("lead_chat::a_waited_on_name_links_only_to_the_one_crew_member_it_names") {
+        return;
+    }
+    let dir = Dir::new("lead-line-names");
+    let others = vec![
+        session("alex", 5, json!({"name": "@alex"})),
+        session("t1", 6, json!({"name": "twin", "startedBy": "lead"})),
+        session("t2", 7, json!({"name": "twin", "startedBy": "lead"})),
+    ];
+    let rt = lead_chat_with(&dir, json!({"display": {"kind": "waiting", "label": "Waiting on @alex, twin, w2"}}), false, others, (1440.0, 900.0));
+    let words = texts_in(&rt, "lead-line");
+    assert!(words.iter().any(|t| t == "@alex") && words.iter().any(|t| t == "twin"), "the names still show: {words:?}");
+    assert!(rect(&rt, "lead-line-alex").is_none(), "a chat outside the crew that shares the name is not linked");
+    assert!(rect(&rt, "lead-line-t1").is_none() && rect(&rt, "lead-line-t2").is_none(), "a name two crew members share links to neither");
+    assert!(rect(&rt, "lead-line-w2").is_some(), "the one crew member named links to its chat");
 }
 
 #[test]

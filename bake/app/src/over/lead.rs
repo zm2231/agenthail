@@ -66,8 +66,12 @@ pub fn crew_line(s: &App, id: &str, k: &Kit) -> Option<El> {
 fn named(s: &App, crew: &[&Session], who: &str) -> (String, Option<String>) {
     let bare = who.trim_start_matches('@');
     let same = |c: &Session| s.ov.d.title(c).trim_start_matches('@') == bare || c.alias.as_deref().is_some_and(|a| a.trim_start_matches('@') == bare);
-    let found = crew.iter().copied().find(|c| same(c)).or_else(|| s.ov.d.sessions.iter().find(|c| !c.archived && same(c)));
-    (who.to_string(), found.map(|c| c.id.clone()))
+    let mut found = crew.iter().filter(|c| same(c));
+    let only = match (found.next(), found.next()) {
+        (Some(c), None) => Some(c.id.clone()),
+        _ => None,
+    };
+    (who.to_string(), only)
 }
 
 fn crew_name(name: String, session: Option<String>, comma: bool, k: &Kit) -> El {

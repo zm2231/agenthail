@@ -46,11 +46,7 @@ pub(crate) fn header(s: &App, x: &Session, k: &Kit) -> El {
 
 fn lead_strip(s: &App, x: &Session, k: &Kit) -> Option<El> {
     let project = super::ready::led_by(s, &x.id)?;
-    let working = s.ov.d.crew(&x.id).into_iter().filter(|c| c.state(s.ov.d.shown) == State::Working).count();
-    let words = match working {
-        0 => format!("Leads {}", project.name),
-        n => format!("Leads {} · {n} crew working", project.name),
-    };
+    let words = format!("Leads {}", project.name);
     let key = project.key.clone();
     Some(
         row()
