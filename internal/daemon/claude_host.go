@@ -216,7 +216,7 @@ func (d *Daemon) watchRetiringClaudeHost(ctx context.Context, host claudehost.Cl
 				if event.Kind == "retired" {
 					d.relayRetiredNotice(host, event)
 				}
-				if event.Kind == "request_opened" || event.Kind == "request_resolved" || event.Kind == "tasks" || event.Kind == "exited" {
+				if event.Kind == "request_opened" || event.Kind == "request_resolved" || event.Kind == "tasks" || event.Kind == "exited" || event.Kind == "context" {
 					d.claudeHostChanged()
 				}
 				if event.Kind == "state" || event.Kind == "request_resolved" || event.Kind == "tasks" || event.Kind == "context" {

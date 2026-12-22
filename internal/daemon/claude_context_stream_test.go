@@ -231,3 +231,47 @@ func TestAnOpenHostedClaudeChatStreamsTheWindowClaudeReportsAfterItsTurn(t *test
 		return item.Context != nil && item.Context.UsedTokens == 100 && item.Context.CompactionCount == 1 && item.Context.ContextWindow == 1_000_000
 	})
 }
+
+func TestAChatOnARetiringHostStreamsAChangeToWhenClaudeCompactsIt(t *testing.T) {
+	fixture := claudehosttest.New(t, "")
+	ctx := context.Background()
+	client, err := fixture.Manager(t, "1.0.0").Ensure(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := uuid.NewString()
+	fixture.Open(t, client, id)
+	claude := claudesurface.NewClaude(nil, fixture.Home)
+	r := hostRegistry(t)
+	if err := r.RecordObservedSession(hostedSession(t, claude, id)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Send(ctx, claudehost.SendRequest{SessionID: id, UUID: uuid.NewString(), Text: "BACKGROUND 60000", Origin: &claudehost.Origin{Kind: "human"}}); err != nil {
+		t.Fatal(err)
+	}
+	testkit.Eventually(t, "the turn to end", 15*time.Second, func() bool { return len(fixture.Turns(t, id)) == 1 })
+	manager := fixture.Manager(t, "1.1.0")
+	if client, err = manager.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if retiring := client.Retiring(); len(retiring) != 1 {
+		t.Fatalf("retiring hosts=%v, want the old one", retiring)
+	}
+	d := newTestDaemon(t, r, []surface.Surface{claude})
+	d.SetClaudeHost(manager)
+	server, _ := serveTestDaemon(t, d)
+	items, _ := openSessionStream(t, server.URL, e2eToken, id)
+	testkit.Eventually(t, "the chat's figure with autocompact on", 15*time.Second, func() bool {
+		usage := readContextMetadata(t, server.URL, e2eToken, id)
+		return usage.AutoCompact != nil && usage.AutoCompact.Enabled
+	})
+	// The daemon's first catalog passes read the host too and would hide a
+	// change its event did not announce.
+	time.Sleep(6 * time.Second)
+	if _, err := client.SetAutoCompact(ctx, id, false); err != nil {
+		t.Fatal(err)
+	}
+	streamedUntil(t, items, "autocompact turned off", func(item streamedItem) bool {
+		return item.Context != nil && item.Context.AutoCompact != nil && !item.Context.AutoCompact.Enabled
+	})
+}

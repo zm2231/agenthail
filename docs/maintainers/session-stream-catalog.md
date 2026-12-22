@@ -180,7 +180,8 @@ one. A new `updatedAt` alone is not a change, so an idle session, a reconnect
 or a restart sends nothing. A long turn updates the row in place, about once
 per model request.
 
-Claude's stream reads the figure after each pass that found new transcript
+Claude's stream reads the figure when it opens, which catches a change made
+while nothing followed the session, and after each pass that found new transcript
 records, a compaction's boundary included, and when the host listing already in
 memory shows a new window or autocompact report, which Claude gives only after
 a turn's last record. The read runs beside the stream's loop, because asking a
