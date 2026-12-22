@@ -613,7 +613,7 @@ fn a_page_title_on_a_phone_never_runs_under_its_buttons() {
             for p in &mut s.ov.d.projects {
                 p.name = "A project whose name is far too long for the top of a phone".into();
             }
-            let work = feed::derive::Work { id: "W1".into(), text: "A work item whose title is far too long for the top of a phone".into(), state: "in_progress".into(), project: "p1".into(), ledger_key: "p1".into(), ..Default::default() };
+            let work = feed::derive::Work { id: "W1".into(), text: "A work item whose title is far too long for the top of a phone".into(), state: "in_review".into(), phase: "check".into(), description: format!("Run {}", "module::".repeat(20)), project: "p1".into(), ledger_key: "p1".into(), ..Default::default() };
             s.ov.d.work.insert(item, work.into());
         }
     });
@@ -623,6 +623,9 @@ fn a_page_title_on_a_phone_never_runs_under_its_buttons() {
         let over: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("/page-title/") && e.rect[0] + e.rect[2] > x + w + 0.5).map(|e| (e.path, e.rect)).collect();
         assert!(rt.elements().iter().any(|e| e.path.contains("/page-title/")), "{page} has a title");
         assert!(over.is_empty() && x + w <= PHONE.0, "{page}: {over:?}");
+        let wide: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && e.text.is_some() && e.rect[0] + e.rect[2] > PHONE.0 + 0.5).map(|e| (e.text, e.rect)).collect();
+        assert!(wide.is_empty(), "{page} runs off the screen: {wide:?}");
+        assert!(!rt.elements().iter().any(|e| !e.exiting && matches!(e.text.as_deref(), Some("⌘" | "C" | "J"))), "{page} shows no keyboard hints");
     }
 }
 

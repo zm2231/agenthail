@@ -314,6 +314,9 @@ pub(crate) fn put_down_composer(s: &mut App, _: &mut Tx) {
 }
 
 fn pager_hint(k: &Kit) -> El {
+    if agenthail_ui::form::touch() {
+        return row();
+    }
     row().gap(4.0).items_center().child(keys(&["1–9"], k)).child(keys(&["←", "→"], k)).child(keys(&["↩"], k))
 }
 

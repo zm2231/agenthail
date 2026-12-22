@@ -10,6 +10,7 @@ use agenthail_ui::page::Page;
 use crate::over::{Work, ui, work_row};
 use crate::App;
 
+const SHORT: [&str; 4] = ["You", "Now", "Up next", "Shipped"];
 const COLUMNS_FROM: f32 = 1100.0;
 pub(crate) const PAGE_MAX: f32 = 1120.0;
 const MEASURED: &str = "lanes-width";
@@ -66,10 +67,11 @@ fn lane(s: &App, i: usize, items: &[&Work], k: &Kit) -> El {
 }
 
 fn filter(l: &Lanes, k: &Kit) -> El {
-    let names: Vec<&str> = std::iter::once("All").chain(LANES).collect();
-    SegmentedControl::new(&names, Some(l.lane.map_or(0, |i| i + 1)))
-        .label("Show lane")
-        .fit()
+    let compact = agenthail_ui::form::compact();
+    let names: Vec<&str> = std::iter::once("All").chain(if compact { SHORT } else { LANES }).collect();
+    let filter = SegmentedControl::new(&names, Some(l.lane.map_or(0, |i| i + 1))).label("Show lane");
+    let filter = if compact { filter.width(None) } else { filter.fit() };
+    filter
         .on_pick(|s: &mut App, i, _| pick(s, i.checked_sub(1)))
         .build(k)
         .key("lanes-filter")
@@ -94,12 +96,13 @@ pub fn view(s: &App, cx: &mut Cx<App>, l: &Lanes, main_kit: &Kit) -> El {
     let board = s.ov.d.ledger(key);
     let note = s.ov.d.rows.get(key).map(|r| r.note());
     let empty = s.ov.d.works().all(|w| w.project != key);
+    let one_page = agenthail_ui::form::one_page();
     let header = row()
         .w_full()
         .gap(space::S12)
         .items_center()
         .flex_wrap()
-        .child(crate::marks::monogram(&p.name, &k))
+        .children((!one_page).then(|| crate::marks::monogram(&p.name, &k)))
         .child(col().gap(space::S2).shrink().min_w(0.0).child(text("Work".to_string()).font(k.text(PAGE)).color(theme::ink())).children((!empty).then(|| text(summary(board.open(), board.shipped())).font(k.text(META.features(TABULAR))).color(theme::ink2()))))
         .child(ui::spacer())
         .children((!empty).then(|| filter(l, &k)));
@@ -116,7 +119,8 @@ pub fn view(s: &App, cx: &mut Cx<App>, l: &Lanes, main_kit: &Kit) -> El {
         .on_layout(|s: &mut App, r: [f32; 4]| ui::keep_width(s, MEASURED, r[2]))
         .child(page);
     let pkey = key.to_string();
-    let crumb = row().shrink().min_w(0.0).min_h(agenthail_ui::form::target(0.0)).items_center().on_press(move |s: &mut App| crate::over::nav::send(s, agenthail_ui::nav::Event::ProjectRow(pkey.clone()))).child(ui::crumb(&[(&p.name, false), ("Work", true)], &k));
+    let parts: &[(&str, bool)] = if one_page { &[(&p.name, true)] } else { &[(&p.name, false), ("Work", true)] };
+    let crumb = row().shrink().min_w(0.0).min_h(agenthail_ui::form::target(0.0)).items_center().on_press(move |s: &mut App| crate::over::nav::send(s, agenthail_ui::nav::Event::ProjectRow(pkey.clone()))).child(ui::crumb(parts, &k));
     let page = Page::new(main).title(crate::over::nav::title(s, &k, row().gap(space::S12).items_center().shrink().min_w(0.0).child(crate::marks::monogram(&p.name, &k)).child(crumb))).actions(ui::needs_button(s, &k));
     ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, Some(key), None, &k)), page, main_kit)
 }

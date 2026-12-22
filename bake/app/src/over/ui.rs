@@ -174,6 +174,9 @@ pub fn spacer() -> El {
 }
 
 pub fn ghost_keys(keys: &[&str], k: &Kit) -> El {
+    if agenthail_ui::form::touch() {
+        return el().a11y_hidden();
+    }
     Keybind::new(keys).variant(KeybindVariant::Ghost).build(k)
 }
 

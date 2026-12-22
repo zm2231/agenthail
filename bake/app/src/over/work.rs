@@ -74,8 +74,8 @@ fn proof_row(i: usize, step: &Step, k: &Kit) -> El {
                         .children((!revision.is_empty()).then(|| text(revision).font(k.text(CAPTION)).color(theme::ink3())))
                         .child(text(outcome.label().to_string()).font(k.text(CAPTION)).color(color)),
                 )
-                .child(text(format!("Expected: {}", plain(&step.expected))).font(k.text(META)).color(theme::ink2()).wrap())
-                .child(text(format!("Observed: {observed}")).font(k.text(META)).color(if step.observed.is_empty() { theme::ink3() } else { theme::ink2() }).wrap()),
+                .child(text(format!("Expected: {}", plain(&step.expected))).font(k.text(META)).color(theme::ink2()).wrap_anywhere())
+                .child(text(format!("Observed: {observed}")).font(k.text(META)).color(if step.observed.is_empty() { theme::ink3() } else { theme::ink2() }).wrap_anywhere()),
         );
     if i == 0 { r } else { r.border_sides([1.0, 0.0, 0.0, 0.0], theme::line()) }
 }
@@ -130,7 +130,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
     let header = col()
         .w_full()
         .gap(space::S8)
-        .child(text(plain(&w.text)).font(k.text(PAGE)).color(theme::ink()).wrap())
+        .child(text(plain(&w.text)).font(k.text(PAGE)).color(theme::ink()).wrap_anywhere())
         .child(text(meta_line(s, w)).font(k.text(META)).color(theme::ink2()).wrap())
         .child(row().w_full().pt(space::S8).child(ui::stepper(w, &ui::Step::of(s, w), &k)))
         .children((!reviewing).then(|| standing(s, w)).map(|(n, yours)| text(n).font(k.text(META)).color(if yours { theme::you() } else { theme::ink2() }).wrap()))
@@ -139,7 +139,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
     let goal = if w.description.trim().is_empty() {
         text("No description was recorded for this item.".to_string()).font(k.text(META)).color(theme::ink3())
     } else {
-        text(plain(&w.description)).font(k.text(READ)).color(theme::ink()).wrap().max_w(680.0)
+        text(plain(&w.description)).font(k.text(READ)).color(theme::ink()).wrap_anywhere().max_w(680.0)
     };
 
     let main = col()
@@ -226,7 +226,7 @@ fn your_move(s: &App, w: &crate::over::Work, listed: Option<&feed::decisions::De
                 .pl(space::S12)
                 .border_sides([0.0, 0.0, 0.0, 2.0], theme::ink3())
                 .child(text("What was asked".to_string()).font(k.text(META)).color(theme::ink2()))
-                .child(text(plain(&w.acceptance)).font(k.text(BODY)).color(theme::ink()).wrap())
+                .child(text(plain(&w.acceptance)).font(k.text(BODY)).color(theme::ink()).wrap_anywhere())
         }))
         .child(verdict_row(s, w, listed, revision, k))
         .child(links.w_full().child(ui::spacer()).child(Button::new("Next waiting").variant(ButtonVariant::Ghost).icon(&icons::ARROW_RIGHT).build(k).key("work-next").on_press(crate::over::next_need)).child(ui::ghost_keys(&["⌘", "J"], k)))
@@ -240,7 +240,7 @@ fn brief(w: &crate::over::Work, k: &Kit) -> Option<El> {
     }
     let mut c = col().w_full().gap(space::S12);
     for (t, b) in &rows {
-        c = c.child(col().w_full().gap(space::S2).child(text(t.to_string()).font(k.text(META)).color(theme::ink2())).child(text(b.clone()).font(k.text(BODY)).color(theme::ink()).wrap()));
+        c = c.child(col().w_full().gap(space::S2).child(text(t.to_string()).font(k.text(META)).color(theme::ink2())).child(text(b.clone()).font(k.text(BODY)).color(theme::ink()).wrap_anywhere()));
     }
     Some(section("Review brief", Some("read this before the proof".into()), c, k))
 }
@@ -393,7 +393,7 @@ fn verdict_row(s: &App, w: &crate::over::Work, d: Option<&feed::decisions::Decis
         crate::over::inbox::outdated(st, d).then(feed::review::needs_newer_note).or_else(|| crate::over::inbox::note_of(st, d))
     };
     if let Some(n) = note {
-        r = r.child(text(n).font(k.text(META)).color(theme::you()).wrap());
+        r = r.child(text(n).font(k.text(META)).color(theme::you()).wrap().shrink().min_w(0.0));
     }
     r
 }
@@ -427,7 +427,7 @@ fn timeline(s: &App, w: &crate::over::Work, max: usize, k: &Kit) -> El {
                         .gap(space::S2)
                         .pb(space::S12)
                         .child(row().gap(space::S8).items_center().child(text(s.ov.d.name_of(&t.actor)).font(k.text(BODY_STRONG)).color(theme::ink()).truncate().shrink()).child(text(s.ov.d.ago(&t.at)).font(k.text(CAPTION.features(TABULAR))).color(theme::ink3())))
-                        .child(text(clip(&step.what, 180)).font(k.text(META)).color(theme::ink2()).wrap().max_lines(3)),
+                        .child(text(clip(&step.what, 180)).font(k.text(META)).color(theme::ink2()).wrap_anywhere().max_lines(3)),
                 ),
         );
     }
