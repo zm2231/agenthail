@@ -37,7 +37,7 @@ use feed::derive::{Recorded, WorkKey};
 use feed::derive::live::{Fetched, Ledger, Overview};
 use feed::derive::tails::{self, Tail};
 use feed::source::Message;
-use rune::{AppSpec, Chrome, KeyEvent, TextEdit, Tx, WindowOptions};
+use rune::{AppSpec, KeyEvent, TextEdit, Tx, WindowOptions};
 use time::OffsetDateTime;
 
 use agenthail_ui::wake;
@@ -1969,7 +1969,7 @@ fn main() {
     });
     let mut app = main
         .turn_scope_with_key(ui::window::on_enter, ui::window::on_leave)
-        .chrome(Chrome { full_size_content: true, traffic_lights: Some((20.0, 20.0)), drag_regions: true })
+        .chrome(ui::window::CHROME)
         .window_options(WindowOptions::default().transparent(true).resizable(true).visible(true))
         .srgb_blend(true)
         .ambient_fps(AMBIENT_FPS)

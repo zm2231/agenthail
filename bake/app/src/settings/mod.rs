@@ -154,6 +154,7 @@ pub fn spec() -> rune::WindowSpec<Prefs> {
             ..rune::AppSpec::new("Settings", SIZE, init, view)
         },
     )
+    .chrome(CHROME)
     .srgb_blend(true)
     .map_app(|app| app.ambient_fps(crate::AMBIENT_FPS))
 }
@@ -708,6 +709,8 @@ pub const GENERAL_TAB: usize = 1;
 pub const CLAUDE_TAB: usize = 5;
 const SIDE_WIDTH: f32 = 180.0;
 const ROW_HEIGHT: f32 = 30.0;
+const TITLE_BAND: f32 = 40.0;
+pub const CHROME: rune::Chrome = rune::Chrome { full_size_content: true, traffic_lights: Some((16.0, 14.0)), drag_regions: true };
 pub const TAB_LIST: &str = "settings-tabs";
 
 pub fn tab_key(i: usize) -> String {
@@ -755,9 +758,11 @@ fn tab_row(i: usize, open: bool, k: &rune_kit::Kit) -> El {
     if open { item.fill(theme::selected()) } else { item.hover(theme::hover()) }
 }
 
-fn tab_list(s: &Prefs, k: &rune_kit::Kit) -> El {
+fn tab_list(s: &Prefs, titled: bool, k: &rune_kit::Kit) -> El {
     let rows = col().w_full().gap(2.0).px(8.0).pt(12.0).pb(12.0).children((0..TABS.len()).map(|i| tab_row(i, s.tab == i, k)));
-    col().key(TAB_LIST).w(k.text_size(SIDE_WIDTH)).h_full().fill(theme::paint().side).scroll(ScrollSpec { stick_bottom: false }).child(rows)
+    let list = col().key(TAB_LIST).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(rows);
+    let side = col().key("settings-side").w(k.text_size(SIDE_WIDTH)).h_full().fill(theme::paint().side);
+    if titled { side.child(rune::el().key("settings-title-band").w_full().h(TITLE_BAND).window_drag()).child(list) } else { side.child(list) }
 }
 
 fn window(s: &Prefs, cx: &mut Cx<Prefs>) -> El {
@@ -773,7 +778,7 @@ fn window(s: &Prefs, cx: &mut Cx<Prefs>) -> El {
         _ => general_pages(s, &mut layer, &k),
     };
     let content = col().grow(1.0).min_w(0.0).h_full().fill(theme::ground()).children(unfollowed(s, &k)).child(parts::scroll(page));
-    let body = row().w_full().h_full().child(tab_list(s, &k)).child(content);
+    let body = row().w_full().h_full().child(tab_list(s, cx.titlebar_inset() > 0.0, &k)).child(content);
     rune_kit::root(body, layer).on_window_focus(|s: &mut Prefs, focused, _| {
         crate::hotkey::focus(feed::hotkey::Window::Settings, focused);
         if !focused {

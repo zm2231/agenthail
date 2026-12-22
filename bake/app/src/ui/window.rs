@@ -12,6 +12,8 @@ use crate::over::nav::session_of;
 
 use crate::{App, Tab};
 
+pub const CHROME: Chrome = Chrome { full_size_content: true, traffic_lights: Some((20.0, 20.0)), drag_regions: true };
+
 pub type Id = u64;
 pub const MAIN: Id = 0;
 
@@ -400,7 +402,7 @@ pub fn open_shown(s: &mut App, tx: &mut Tx) {
         let mut spec = SharedWindowSpec::new(key(id), "Chat", (900.0, 820.0), super::session_window)
             .min_size((620.0, 480.0))
             .options(WindowOptions::default().transparent(true).resizable(true).visible(true))
-            .chrome(Chrome { full_size_content: true, traffic_lights: Some((20.0, 20.0)), drag_regions: true })
+            .chrome(CHROME)
             .srgb_blend(true)
             .poll(poll)
             .on_key(crate::on_key)

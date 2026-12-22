@@ -18,6 +18,8 @@ mod keyboard;
 mod role_pickers;
 #[path = "project_menus_tests.rs"]
 mod project_menus;
+#[path = "mac_titlebar_tests.rs"]
+mod mac_titlebar;
 #[path = "shortcut_handler_tests.rs"]
 mod shortcut_handlers;
 #[path = "work_steps_tests.rs"]

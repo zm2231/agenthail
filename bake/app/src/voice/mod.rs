@@ -391,7 +391,7 @@ pub fn open(target: &str, name: &str) {
     WINDOW.with(|w| *w.borrow_mut() = Some(handle));
 }
 
-fn spec() -> AppSpec<Win> {
+pub(crate) fn spec() -> AppSpec<Win> {
     AppSpec::<Win> {
         poll: Some(poll),
         fonts: rune_theme_opencode::FONTS,
@@ -419,7 +419,7 @@ pub fn run_alone(quiet: bool) {
         .run();
 }
 
-const CHROME: Chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 18.0)), drag_regions: true };
+pub(crate) const CHROME: Chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 18.0)), drag_regions: true };
 
 fn shown(visible: bool) -> bool {
     if let Some(handle) = WINDOW.with(|slot| slot.borrow().clone()) {
