@@ -789,4 +789,8 @@ fn an_open_phone_fits_every_choice_of_works_filter_its_sidebar_and_a_whole_targe
     }
     assert_eq!(rt.state.ov.sidebar.width(), rt.state.ov.sidebar.default_width(), "the sidebar keeps its width beside the page");
     assert!(rect(&rt, "usage-meters")[3] >= form::TARGET);
+    rt.update(|s, tx| crate::ui::new_session::open(s, Default::default(), tx));
+    settle(&mut rt);
+    let (field, page) = (rect(&rt, "new-session-alias")[2], rect(&rt, "main-pane")[2]);
+    assert!(2.0 * field + 12.0 + 32.0 <= page, "New chat's fields pair up beside the sidebar: {field} in {page}");
 }

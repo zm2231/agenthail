@@ -771,7 +771,11 @@ fn select(key: &'static str, which: Choice, choices: &[(String, String)], curren
 }
 
 fn field_width() -> f32 {
-    if form::compact() { (form::column() - 2.0 * PAD).min(MAX_W - 2.0 * PAD) } else { 268.0 }
+    match form::now() {
+        _ if form::compact() => (form::column() - 2.0 * PAD).min(MAX_W - 2.0 * PAD),
+        form::Form::Wide => 248.0,
+        _ => 268.0,
+    }
 }
 
 fn field(name: &str, control: El, k: &Kit) -> El {
