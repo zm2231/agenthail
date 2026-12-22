@@ -105,7 +105,7 @@ fn fix(s: &mut Prefs, card: &Card, fix: &Fix) {
 }
 
 fn dot(label: String, color: Color, k: &Kit) -> El {
-    row().gap(4.0).items_center().child(el().size(7.0, 7.0).radius(3.5).fill(color)).child(text(label).font(k.text(META)).color(theme::ink2()))
+    row().gap(4.0).min_w(0.0).shrink().items_center().child(el().size(7.0, 7.0).shrink_by(0.0).radius(3.5).fill(color)).child(parts::told(text(label).font(k.text(META)).color(theme::ink2())))
 }
 
 fn grant_row(g: &Grant, k: &Kit) -> El {
@@ -114,7 +114,7 @@ fn grant_row(g: &Grant, k: &Kit) -> El {
         Standing::Refused => theme::fail(),
         Standing::Unchecked => theme::ink3(),
     };
-    let mut line = parts::spread(row().w_full().gap(12.0).items_center().px(16.0).py(8.0)).child(text(g.title()).font(k.text(BODY)).color(theme::ink())).child(dot(g.state_label(), color, k)).child(el().grow(1.0));
+    let mut line = parts::spread(row().w_full().gap(12.0).items_center().px(16.0).py(8.0)).child(parts::told(text(g.title()).font(k.text(BODY)).color(theme::ink()))).child(dot(g.state_label(), color, k)).child(el().grow(1.0));
     if !g.granted() && !g.url.is_empty() && !agenthail_ui::form::touch() {
         let url = g.url.clone();
         line = line.child(
@@ -160,12 +160,13 @@ fn permissions(s: &Prefs, k: &Kit) -> Option<El> {
     Some(section("Privacy permissions", rows, footer, k))
 }
 
-fn details(s: &Prefs, card: &Card, lines: &[String], k: &Kit) -> Option<El> {
+pub fn details(s: &Prefs, id: &str, lines: &[String], k: &Kit) -> Option<El> {
     if lines.is_empty() {
         return None;
     }
-    let open = s.overview.shown.contains(&card.surface);
-    let id = card.surface.clone();
+    let open = s.overview.shown.contains(id);
+    let key = format!("settings-details-{id}");
+    let id = id.to_string();
     let toggle = parts::button("Details")
         .control_size(ControlSize::Small)
         .on_press(move |s: &mut Prefs| {
@@ -174,7 +175,7 @@ fn details(s: &Prefs, card: &Card, lines: &[String], k: &Kit) -> Option<El> {
             }
         })
         .build(k)
-        .key(format!("settings-details-{}", card.surface));
+        .key(key);
     let mut out = col().w_full().gap(4.0).child(row().child(toggle));
     if open {
         for line in lines {
@@ -223,7 +224,7 @@ fn card_view(s: &Prefs, card: &Card, k: &Kit) -> El {
     match &card.problem {
         Some(p) => {
             body = body.child(problem_line(s, card, &p.sentence, k));
-            body = body.children(details(s, card, &p.details, k));
+            body = body.children(details(s, &card.surface, &p.details, k));
         }
         None => {
             let touch = agenthail_ui::form::touch();
@@ -234,7 +235,7 @@ fn card_view(s: &Prefs, card: &Card, k: &Kit) -> El {
                 body = body.child(text(parts::here(a)).font(k.text(META)).color(theme::ink2()).wrap());
             }
             let more = if touch { card.more() } else { card.advice.clone() };
-            body = body.children(details(s, card, &more, k));
+            body = body.children(details(s, &card.surface, &more, k));
         }
     }
     body

@@ -517,12 +517,12 @@ fn confirm(s: &Prefs, layer: &mut Vec<El>, k: &Kit) {
         .build(k, layer);
 }
 
-fn host_row(h: &Host, k: &Kit) -> El {
+fn host_row(s: &Prefs, h: &Host, k: &Kit) -> El {
     let (dot, words) = if h.healthy() { (theme::pass(), theme::ink2()) } else { (theme::fail(), theme::fail()) };
     let state = row().key("host-state").gap(6.0).items_center().child(el().size(7.0, 7.0).radius(3.5).fill(dot)).child(text(h.state_label()).font(k.text(BODY)).color(words));
-    let mut c = col().w_full().gap(2.0).px(16.0).py(12.0).child(row().w_full().gap(16.0).items_center().child(text(h.name.clone()).font(k.text(BODY)).color(theme::ink()).grow(1.0)).child(state));
+    let mut c = col().w_full().gap(2.0).px(16.0).py(12.0).child(row().w_full().gap(16.0).items_center().child(parts::told(text(h.name.clone()).font(k.text(BODY)).color(theme::ink())).grow(1.0)).child(state.shrink_by(0.0)));
     if let Some(detail) = h.detail.clone().filter(|d| !d.is_empty()) {
-        c = c.child(text(detail).font(k.text(META)).color(theme::ink2()).wrap());
+        c = if agenthail_ui::form::touch() { c.children(super::overview::details(s, &format!("host-{}", h.id), &[detail], k)) } else { c.child(text(detail).font(k.text(META)).color(theme::ink2()).wrap()) };
     }
     if let Some(build) = &h.build {
         c = c.child(text(build.label()).font(k.text(META)).color(theme::ink2()));
@@ -546,7 +546,7 @@ fn hosts(s: &Prefs, k: &Kit) -> Option<El> {
     if paired.is_empty() {
         rows.push(parts::words(dev::NO_HOSTS, k));
     }
-    rows.extend(paired.iter().map(|h| host_row(h, k)));
+    rows.extend(paired.iter().map(|h| host_row(s, h, k)));
     Some(section("Hosts", rows, None, k))
 }
 

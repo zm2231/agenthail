@@ -21,7 +21,7 @@ fn reply(path: &str) -> serde_json::Value {
         "/api/v1/snapshot" => json!({
             "daemon": {"running": true, "host": {"id": "h1", "name": "studio", "state": "local"}, "hosts": [
                 {"id": "h2", "name": "laptop", "state": "connected", "build": {"version": "1.2.3", "revision": "abcdef0123"}},
-                {"id": "h3", "name": "a-computer-with-a-long-name", "state": "error", "error": "reach host a-computer-with-a-long-name.example.net:7412: Get \"https://a-computer-with-a-long-name.example.net:7412/api/v1/version\": i/o timeout"},
+                {"id": "h3", "name": "a-computer-with-a-long-name", "state": "unreachable", "detail": "reach host a-computer-with-a-long-name.example.net:7412: Get \"https://a-computer-with-a-long-name.example.net:7412/api/v1/version\": i/o timeout"},
             ]},
             "surfaces": [{"name": "claude", "connected": true, "health": "healthy", "capabilities": {"send": true}}, {"name": "codex", "connected": true, "health": "degraded", "detail": "The desktop bridge is off", "capabilities": {"send": true}}],
             "relays": [relay(1, "@a-worker-with-a-long-name"), relay(2, "@b")],
@@ -44,7 +44,7 @@ fn reply(path: &str) -> serde_json::Value {
         "/api/v1/claude/compact-settings" => json!({"roots": [root("default"), root("work")]}),
         "/api/v1/notification-preferences" => json!({"preferences": [{"id": "lead-only", "title": "Only the lead's completions in projects with a lead", "detail": "Other agents stay quiet when they finish. Questions always come through.", "default": true, "value": true}]}),
         "/api/v1/devices" => json!({"devices": [{"id": "d1", "name": "iPhone", "scopes": ["read", "control"], "createdAt": at, "lastSeenAt": at, "pushEnabled": true, "browser": false}]}),
-        "/api/v1/permissions" => json!({"supported": true, "holder": "Agenthail Daemon", "grants": [{"name": "Accessibility", "state": "granted", "pane": "Accessibility", "url": "x-apple.systempreferences:a"}, {"name": "Screen Recording", "state": "denied", "pane": "Screen Recording", "url": "x-apple.systempreferences:b"}, {"name": "Automation", "state": "missing", "pane": "Automation", "url": "x-apple.systempreferences:c"}]}),
+        "/api/v1/permissions" => json!({"supported": true, "holder": "Agenthail Daemon", "grants": [{"name": "Accessibility", "state": "granted", "pane": "Accessibility", "url": "x-apple.systempreferences:a"}, {"name": "Screen Recording", "state": "denied", "pane": "Screen Recording", "url": "x-apple.systempreferences:b"}, {"name": "Automation", "state": "missing", "pane": "Automation", "url": "x-apple.systempreferences:c"}, {"name": "Automation", "state": "target_not_running", "target": "helper", "targetName": "A Computer Use Helper With A Long Name", "pane": "Automation", "url": ""}]}),
         "/api/v1/agents" => json!({
             "roles": [{"name": "lead", "builtIn": true, "description": "Runs the project", "reach": "project", "definition": {"reach": "project"}, "effectiveDefaults": {"session-create": "allow"}}, {"name": "reviewer", "builtIn": true, "reach": "project", "definition": {"reach": "project"}}],
             "actions": [{"name": "session-create", "default": "allow", "detail": "Start a session on this computer"}],
@@ -236,7 +236,9 @@ fn faults(rt: &mut Runtime<Prefs>, page: &str, size: (f32, f32)) -> std::collect
     let mut found = std::collections::BTreeSet::new();
     let small = |e: &rune::ElementInfo| ["button", "link", "combobox", "menuitem", "tab", "switch", "radio", "checkbox"].contains(&&*e.role) && e.rect[3] > 0.0 && e.rect[3] < form::TARGET - 0.5;
     for _ in 0..12 {
-        for e in rt.elements().into_iter().filter(|e| !e.exiting && e.rect[2] > 0.0) {
+        let all = rt.elements();
+        let held: std::collections::HashMap<&str, [f32; 4]> = all.iter().filter(|e| !e.exiting).map(|e| (e.path.as_str(), e.rect)).collect();
+        for e in all.iter().filter(|e| !e.exiting && e.rect[2] > 0.0) {
             let [x, _, w, h] = e.rect;
             let named = e.label.clone().or_else(|| e.text.clone()).unwrap_or_default();
             if named.is_empty() {
@@ -245,7 +247,15 @@ fn faults(rt: &mut Runtime<Prefs>, page: &str, size: (f32, f32)) -> std::collect
             if x < -0.5 || x + w > size.0 + 0.5 {
                 found.insert(format!("{page} at {}: {named:?} runs off the side, {}..{}", size.0, x.round(), (x + w).round()));
             }
-            if small(&e) {
+            let mut around = e.path.as_str();
+            while let Some((outer, _)) = around.rsplit_once('/').filter(|_| e.text.is_some()) {
+                around = outer;
+                if let Some([left, _, wide, _]) = held.get(outer).filter(|r| r[2] > 0.0 && (x + w > r[0] + r[2] + 0.5 || x < r[0] - 0.5)) {
+                    found.insert(format!("{page} at {}: {named:?} leaves its box, {}..{} in {}..{}", size.0, x.round(), (x + w).round(), left.round(), (left + wide).round()));
+                    break;
+                }
+            }
+            if small(e) {
                 found.insert(format!("{page} at {}: {named:?} ({}) is {}x{}", size.0, e.role, w.round(), h.round()));
             }
             if e.text.is_some() && w < 100.0 && h > 60.0 {
@@ -529,6 +539,20 @@ fn a_healthy_agent_says_so_once_and_keeps_the_rest_behind_details() {
     assert!(says(&rt, "Notion isn't available right now."), "a failure says why without a tap");
     press(&mut rt, "settings-details-codex");
     assert_eq!(rt.elements().iter().filter(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.contains("ws://127"))).count(), 1);
+}
+
+#[test]
+fn a_computer_that_cannot_be_reached_keeps_the_technical_reason_behind_details() {
+    if !isolated("settings_touch::a_computer_that_cannot_be_reached_keeps_the_technical_reason_behind_details") {
+        return;
+    }
+    let mut rt = phone((PHONE.0, 4000.0));
+    show(&mut rt, TABS.iter().position(|t| *t == "Devices").unwrap());
+    assert!(says(&rt, "Unreachable"));
+    let technical = |rt: &Runtime<Prefs>| rt.elements().iter().any(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.contains("i/o timeout")));
+    assert!(!technical(&rt));
+    press(&mut rt, "settings-details-host-h3");
+    assert!(technical(&rt));
 }
 
 #[test]

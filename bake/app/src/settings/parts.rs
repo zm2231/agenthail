@@ -21,6 +21,10 @@ pub fn spread(row: El) -> El {
     if form::touch() { row.flex_wrap() } else { row }
 }
 
+pub fn told(words: El) -> El {
+    if form::touch() { words.wrap().min_w(0.0).shrink() } else { words }
+}
+
 pub fn lead(words: El) -> El {
     let words = words.grow(1.0).min_w(0.0);
     if form::touch() { words.flex_basis(WORDS) } else { words }
