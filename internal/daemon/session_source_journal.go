@@ -32,6 +32,9 @@ func (s *sessionSource) append(event surface.StreamEvent) {
 				event.Context = usage
 			}
 		}
+		if s.contextStored(event.Context) {
+			return
+		}
 	}
 	if err := s.attributeCodexInput(&event); err != nil {
 		s.mu.Lock()

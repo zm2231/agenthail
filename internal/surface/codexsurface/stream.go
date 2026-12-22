@@ -11,7 +11,7 @@ import (
 )
 
 func (c *Codex) Stream(ctx context.Context, sess *surface.Session, uuid string, onEvent func(surface.StreamEvent), timeout time.Duration) error {
-	var commands *surface.CommandsWatch
+	var commands *surface.StateWatch
 	if uuid == "" {
 		onEvent = surface.SerializedEvents(onEvent)
 		listed := *sess

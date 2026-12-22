@@ -168,7 +168,10 @@ retiring session closes only after its pending report. A result counts every mod
 the turn called, side queries included, so the report decides which entry is
 the main one. The host lists the window with its session (`contextWindow`,
 `contextModel`; `0` and empty before the first result) and emits a `context`
-event when either changes. Claude writes this figure nowhere on disk, so a
+event when either changes, or when the autocompact report below does. The
+daemon then reads the listing again, so an open session's stream carries the
+new window (see [Context figure](session-stream-catalog.md#context-figure)).
+Claude writes this figure nowhere on disk, so a
 session the host does not run has no such window. The report's own `maxTokens`
 is the auto-compact window, not the model's, and is not used for it.
 

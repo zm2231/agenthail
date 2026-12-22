@@ -99,8 +99,8 @@ func (d *Daemon) claudeHostChanged() {
 }
 
 // watchClaudeHostRequests asks for a catalog pass whenever the host opens or
-// resolves a request or a session's background tasks change, so a session
-// shows what it waits on and runs as soon as Claude reports it rather than at
+// resolves a request, or a session's background tasks or context window change,
+// so a session shows them as soon as Claude reports it rather than at
 // the next scheduled pass. A dropped subscription may
 // mean a new host, which numbers its events from the start again, so the
 // next one reads the host's whole buffer; repeated passes coalesce.
@@ -113,7 +113,7 @@ func (d *Daemon) watchClaudeHostRequests(ctx context.Context) {
 			d.claudeHostFollowed.set(hello.PID, cancel)
 		}, func(event claudehost.Event) {
 			d.recordPeerHold(event)
-			if event.Kind == "request_opened" || event.Kind == "request_resolved" || event.Kind == "tasks" {
+			if event.Kind == "request_opened" || event.Kind == "request_resolved" || event.Kind == "tasks" || event.Kind == "context" {
 				d.claudeHostChanged()
 			}
 		})
@@ -219,7 +219,7 @@ func (d *Daemon) watchRetiringClaudeHost(ctx context.Context, host claudehost.Cl
 				if event.Kind == "request_opened" || event.Kind == "request_resolved" || event.Kind == "tasks" || event.Kind == "exited" {
 					d.claudeHostChanged()
 				}
-				if event.Kind == "state" || event.Kind == "request_resolved" || event.Kind == "tasks" {
+				if event.Kind == "state" || event.Kind == "request_resolved" || event.Kind == "tasks" || event.Kind == "context" {
 					d.wakeIdleCompaction()
 				}
 			})

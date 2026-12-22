@@ -169,6 +169,25 @@ has no reference and is sent as stored, whatever its length.
 The host that owns the session applies the limit. One running an Agenthail from
 before it ignores the parameter and sends results as without it.
 
+### Context figure
+
+A session's context usage is one journal row, `state:context`, sent as an item
+of kind `context` whose `context` holds the same figure
+`/api/v1/session-metadata` returns: both come from the surface's
+`ContextUsage`. The source reads it again with the session's current record
+before it writes the row, and writes nothing when the figure equals the stored
+one. A new `updatedAt` alone is not a change, so an idle session, a reconnect
+or a restart sends nothing. A long turn updates the row in place, about once
+per model request.
+
+Claude's stream reads the figure after each pass that found new transcript
+records, a compaction's boundary included, and when the host listing already in
+memory shows a new window or autocompact report, which Claude gives only after
+a turn's last record. The read runs beside the stream's loop, because asking a
+host that does not answer can take five seconds. It covers the main
+conversation only: records marked `isSidechain` belong to a subagent and are
+skipped.
+
 A source failure
 (provider stream or seed error, or a rejected journal write) is a typed
 `source-error` reset with a bounded `reason`, not a removal. A rejected write

@@ -268,6 +268,29 @@ func (h *claudeHost) session(ctx context.Context, conversation string, pid int) 
 	return session, ok && session.PID == pid
 }
 
+type hostedWindow struct {
+	pid         int
+	model       string
+	tokens      int64
+	autoCompact claudehost.AutoCompact
+}
+
+// window is what the last listing read says of a conversation's context. It
+// never asks a host.
+func (h *claudeHost) window(conversation string) hostedWindow {
+	if h == nil {
+		return hostedWindow{}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	session := h.open[conversation]
+	window := hostedWindow{pid: session.PID, model: session.ContextModel, tokens: session.ContextWindow}
+	if session.AutoCompact != nil {
+		window.autoCompact = *session.AutoCompact
+	}
+	return window
+}
+
 // readState reads the processes the host recorded starting. One counts only
 // while its pid runs with the recorded start time; a different start time means
 // another process reused the pid.
