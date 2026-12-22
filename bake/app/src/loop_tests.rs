@@ -2453,3 +2453,9 @@ fn a_pane_read_through_empty_stays_the_transcript_as_live_messages_arrive() {
 
 #[path = "lead_chat_tests.rs"]
 mod lead_chat;
+
+#[path = "event_rows_tests.rs"]
+mod event_rows;
+
+#[path = "subagent_retry_tests.rs"]
+mod subagent_retry;

@@ -25,9 +25,12 @@ struct ClaudeAsk {
     stamp: String,
     at: Instant,
     failed: bool,
+    misses: u8,
     seq: u64,
     in_flight: bool,
 }
+
+const MISSES_SHOWN: u8 = 2;
 
 #[derive(Default)]
 pub struct Crew {
@@ -210,10 +213,19 @@ fn claude(s: &mut App, id: &str) {
     }
     s.crew.seq += 1;
     let seq = s.crew.seq;
-    s.crew.claude_asked.insert(id.to_string(), ClaudeAsk { stamp, at: Instant::now(), failed: false, seq, in_flight: true });
+    let misses = s.crew.claude_asked.get(id).map_or(0, |a| a.misses);
+    s.crew.claude_asked.insert(id.to_string(), ClaudeAsk { stamp, at: Instant::now(), failed: false, misses, seq, in_flight: true });
     let id = id.to_string();
     let ticket = super::inspect::ticket(s);
     spawn(s, move |c| Done::Claude(id.clone(), seq, ticket, Box::new(c.claude_subagents(&id))));
+}
+
+pub(crate) fn retry_due(s: &App, id: &str) -> bool {
+    s.hosts.client().is_some() && s.crew.claude_asked.get(id).is_some_and(|a| a.failed && !a.in_flight && agenthail_ui::wake::due(a.at + crew::CLAUDE_EVERY))
+}
+
+pub(crate) fn retry(s: &mut App, id: &str) {
+    claude(s, id);
 }
 
 pub(crate) fn done(s: &mut App, done: Done) {
@@ -246,6 +258,7 @@ fn take(s: &mut App, done: Done) {
         Done::Claude(id, seq, ticket, read) => {
             let Some(asked) = s.crew.claude_asked.get_mut(&id).filter(|a| a.seq == seq) else { return };
             asked.in_flight = false;
+            let unanswered = read.metadata.is_err();
             super::inspect::read(s, &id, ticket, read.metadata);
             let Some(asked) = s.crew.claude_asked.get_mut(&id) else { return };
             let result = read.subagents;
@@ -255,11 +268,19 @@ fn take(s: &mut App, done: Done) {
             }
             match result {
                 Ok(list) => {
+                    asked.misses = 0;
                     s.crew.claude_errors.remove(&id);
                     s.crew.claude.insert(id, list);
                 }
                 Err(error) => {
                     asked.failed = true;
+                    agenthail_ui::wake::by(asked.at + crew::CLAUDE_EVERY);
+                    if unanswered {
+                        asked.misses = asked.misses.saturating_add(1);
+                        if asked.misses < MISSES_SHOWN {
+                            return;
+                        }
+                    }
                     s.crew.claude.remove(&id);
                     s.crew.claude_errors.insert(id, error);
                 }
@@ -407,4 +428,11 @@ pub(crate) fn section(s: &App, x: &Session, k: &Kit) -> Option<El> {
         }
     }
     Some(rail_section("Subagents", body, k))
+}
+
+#[cfg(test)]
+pub(crate) fn age_claude_ask(s: &mut App, id: &str, by: Duration) {
+    if let Some(a) = s.crew.claude_asked.get_mut(id) {
+        a.at = a.at.checked_sub(by).unwrap_or(a.at);
+    }
 }

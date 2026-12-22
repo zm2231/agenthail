@@ -34,8 +34,11 @@ pub enum Kind {
     File(Item),
     Files(Vec<AttachedFile>),
     View { view: ViewRef, latest: bool },
+    Event { title: String, text: String },
     Unknown { title: String, kind: String, text: String },
 }
+
+const EVENT_LINE_MOST: usize = 200;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Block {
@@ -269,7 +272,13 @@ pub fn build(items: &[Item], options: &Options) -> Vec<Block> {
             "event" => {
                 flush!();
                 let text = item.text.trim();
-                let kind = if text.is_empty() { Kind::Annotation(item.title.clone()) } else { Kind::Notice(format!("{}: {}", item.title, text)) };
+                let kind = if text.is_empty() {
+                    Kind::Annotation(item.title.clone())
+                } else if text.contains('\n') || text.chars().count() > EVENT_LINE_MOST {
+                    Kind::Event { title: item.title.clone(), text: text.into() }
+                } else {
+                    Kind::Notice(format!("{}: {}", item.title, text))
+                };
                 blocks.push(Block::new(format!("item:{}", item.id), kind, None));
             }
             "context" | "goal" | "done" | "phase" => {}
