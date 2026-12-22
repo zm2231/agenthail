@@ -55,3 +55,11 @@ naga = { git = "https://github.com/anomalyco/rune", rev = "8aff10c78deeaf4ed558d
 
 [profile.release]
 debug = false
+
+[profile.perf]
+inherits = "release"
+opt-level = 3
+codegen-units = 16
+lto = false
+debug = false
+incremental = false

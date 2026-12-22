@@ -123,20 +123,20 @@ pub fn poll(s: &mut App) -> bool {
         }
         let count = s.readies.counts.entry(project.clone()).or_default();
         count.again |= stale;
-        match got {
+        let ready = match got {
             Ok(ready) => {
-                count.ready = Some(ready);
                 count.retry_at = None;
+                Some(ready)
             }
             Err(_) => {
-                count.ready = None;
                 count.retry_at = Some(Instant::now() + RETRY);
+                None
             }
-        }
+        };
+        changed |= crate::differs::set(&mut count.ready, ready);
         if count.again {
             read(s, &project);
         }
-        changed = true;
     }
     let Some(project) = wanted(s) else { return changed };
     let due = match s.readies.counts.get(&project) {

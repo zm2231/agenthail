@@ -561,8 +561,9 @@ fn a_session_window_on_changes_follows_new_edits() {
     within(&mut s, w, crate::show_changes);
     assert_eq!(key(&mut s), ("b".to_string(), 1));
 
-    s.panes.get_mut("b").unwrap().transcript.apply(2, vec![edit(2)]);
-    s.outbox.send(crate::Bg::SessionsMoved).unwrap();
+    let (live, rx) = agenthail_ui::wake::channel();
+    s.panes.get_mut("b").unwrap().live = Some(rx);
+    live.send(feed::source::Message::Batch(feed::source::Batch { seq: 2, events: vec![edit(2)] })).unwrap();
     turn(&mut s, &mut main, "main");
     assert_eq!(key(&mut s), ("b".to_string(), 2), "the window's diff follows the edit");
     assert_eq!(s.diff_key.0, "", "main's own diff is untouched");

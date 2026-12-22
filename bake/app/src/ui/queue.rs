@@ -41,7 +41,7 @@ pub(crate) fn fetch(s: &mut App, id: &str) {
     });
 }
 
-pub(crate) fn take(s: &mut App, id: String, asked: u64, result: Result<feed::queue::Read, String>) {
+pub(crate) fn take(s: &mut App, id: String, asked: u64, result: Result<feed::queue::Read, String>) -> bool {
     if s.queue_fetching.get(&id) == Some(&asked) {
         s.queue_fetching.remove(&id);
     }
@@ -49,23 +49,22 @@ pub(crate) fn take(s: &mut App, id: String, asked: u64, result: Result<feed::que
     let moved = current != id;
     let id = current;
     if asked < valid_from(s, &id) {
-        return;
+        return false;
     }
     match result {
         Ok(read) => {
+            let mut shown = false;
             if s.queue_note.get(&id).is_some_and(|n| n.starts_with(READ_FAILED)) {
-                s.queue_note.remove(&id);
+                shown |= s.queue_note.remove(&id).is_some();
             }
             let whole = (read.partial.is_none() && !moved).then(|| (read.host.clone(), read.rows.clone()));
             if let Some(partial) = read.partial {
-                s.queue_note.insert(id.clone(), partial);
+                shown |= crate::differs::put(&mut s.queue_note, id.clone(), partial);
             }
-            s.queue.insert(id.clone(), read.rows);
-            super::complete::queue_read(s, &id, asked, whole);
+            shown |= crate::differs::put(&mut s.queue, id.clone(), read.rows);
+            super::complete::queue_read(s, &id, asked, whole) | shown
         }
-        Err(_) => {
-            s.queue_note.insert(id, format!("{READ_FAILED}."));
-        }
+        Err(_) => crate::differs::put(&mut s.queue_note, id, format!("{READ_FAILED}.")),
     }
 }
 

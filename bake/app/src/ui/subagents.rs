@@ -83,10 +83,11 @@ pub fn holds(s: &App, id: &str) -> bool {
     held(s).contains(id)
 }
 
-fn touch(s: &mut App, id: &str) {
+fn touch(s: &mut App, id: &str) -> bool {
     s.crew.recent.retain(|x| x != id);
     s.crew.recent.push(id.to_string());
     let held = held(s);
+    let shown = (s.crew.pages.len(), s.crew.errors.len(), s.crew.claude.len(), s.crew.claude_errors.len(), s.crew.expanded.len(), s.crew.rows.len());
     while s.crew.recent.len() > KEPT {
         let Some(at) = s.crew.recent.iter().position(|x| !held.contains(x)) else { break };
         let old = s.crew.recent.remove(at);
@@ -108,6 +109,7 @@ fn touch(s: &mut App, id: &str) {
     if s.crew.row_asked.len() > KEPT {
         s.crew.row_asked.retain(|id, a| a.in_flight || held.contains(id));
     }
+    shown != (s.crew.pages.len(), s.crew.errors.len(), s.crew.claude.len(), s.crew.claude_errors.len(), s.crew.expanded.len(), s.crew.rows.len())
 }
 
 pub(crate) fn load(s: &mut App, id: &str) {
@@ -123,13 +125,14 @@ pub(crate) fn load(s: &mut App, id: &str) {
     refresh(s, id);
 }
 
-pub(crate) fn refresh(s: &mut App, id: &str) {
+pub(crate) fn refresh(s: &mut App, id: &str) -> bool {
     if s.hosts.client().is_none() || s.selected().is_none() {
-        return;
+        return false;
     }
     let line = lineage(s, id);
+    let mut moved = false;
     for at in line.iter().rev() {
-        touch(s, at);
+        moved |= touch(s, at);
     }
     let unresolved_subagent = session(s, id).is_none() && known(s, id).and_then(crew::parent_of).is_some();
     if (s.crew.rows.contains_key(id) || unresolved_subagent) && outside(s, id) {
@@ -141,9 +144,10 @@ pub(crate) fn refresh(s: &mut App, id: &str) {
         }
     }
     for at in &line {
-        page(s, at);
+        moved |= page(s, at);
     }
     claude(s, id);
+    moved
 }
 
 fn outside(s: &App, id: &str) -> bool {
@@ -177,28 +181,43 @@ fn loading(s: &App, id: &str) -> bool {
     s.crew.asked.get(id).is_some_and(|a| a.in_flight)
 }
 
-fn page(s: &mut App, id: &str) {
-    let Some(x) = known(s, id) else { return };
+#[cfg(test)]
+pub(crate) fn reading(s: &mut App, id: &str) -> u64 {
+    touch(s, id);
+    s.crew.seq += 1;
+    let seq = s.crew.seq;
+    s.crew.asked.insert(id.to_string(), PageAsk { key: String::new(), at: Instant::now(), seq, in_flight: true });
+    seq
+}
+
+fn first_loading(s: &App, id: &str) -> bool {
+    loading(s, id) && !s.crew.pages.contains_key(id)
+}
+
+fn page(s: &mut App, id: &str) -> bool {
+    let Some(x) = known(s, id) else { return false };
     if !crew::page_wanted(x, listed(s, id)) {
-        if !loading(s, id) {
-            keep_open_lineage(s, id, &[]);
-            s.crew.pages.remove(id);
-            s.crew.asked.remove(id);
-            s.crew.errors.remove(id);
+        if loading(s, id) {
+            return false;
         }
-        return;
+        let kept = keep_open_lineage(s, id, &[]);
+        let page = s.crew.pages.remove(id).is_some();
+        s.crew.asked.remove(id);
+        return kept | page | s.crew.errors.remove(id).is_some();
     }
     let key = crew::page_key(x);
     let held = held(s);
     let holds_open = s.crew.pages.get(id).is_some_and(|rows| rows.iter().any(|x| held.contains(&x.id)));
     if s.crew.asked.get(id).is_some_and(|a| a.in_flight || !crew::page_due(a.key == key, a.at.elapsed(), holds_open)) {
-        return;
+        return false;
     }
     s.crew.seq += 1;
     let seq = s.crew.seq;
     s.crew.asked.insert(id.to_string(), PageAsk { key, at: Instant::now(), seq, in_flight: true });
     let id = id.to_string();
+    let shown = first_loading(s, &id);
     spawn(s, move |c| Done::Page(id.clone(), seq, c.subagent_sessions(&id)));
+    shown
 }
 
 fn claude(s: &mut App, id: &str) {
@@ -228,49 +247,49 @@ pub(crate) fn retry(s: &mut App, id: &str) {
     claude(s, id);
 }
 
-pub(crate) fn done(s: &mut App, done: Done) {
-    take(s, done);
+pub(crate) fn done(s: &mut App, done: Done) -> bool {
+    let moved = take(s, done);
     settle(s);
+    moved
 }
 
-fn take(s: &mut App, done: Done) {
+fn take(s: &mut App, done: Done) -> bool {
     match done {
         Done::Page(id, seq, result) => {
-            let Some(asked) = s.crew.asked.get_mut(&id).filter(|a| a.seq == seq) else { return };
+            let first = first_loading(s, &id);
+            let Some(asked) = s.crew.asked.get_mut(&id).filter(|a| a.seq == seq) else { return false };
             asked.in_flight = false;
             if !s.crew.recent.contains(&id) {
                 s.crew.asked.remove(&id);
-                return;
+                return first;
             }
             match result {
                 Ok(mut rows) => {
                     let seen = &mut s.crew.seen;
                     rows.retain(|x| seen.read(&x.id, seq, true) || !seen.absent(&x.id));
-                    s.crew.errors.remove(&id);
-                    keep_open_lineage(s, &id, &rows);
-                    s.crew.pages.insert(id, rows);
+                    let error = s.crew.errors.remove(&id).is_some();
+                    let kept = keep_open_lineage(s, &id, &rows);
+                    first | error | kept | crate::differs::put(&mut s.crew.pages, id, rows)
                 }
-                Err(error) => {
-                    s.crew.errors.insert(id, error);
-                }
+                Err(error) => first | crate::differs::put(&mut s.crew.errors, id, error),
             }
         }
         Done::Claude(id, seq, ticket, read) => {
-            let Some(asked) = s.crew.claude_asked.get_mut(&id).filter(|a| a.seq == seq) else { return };
+            let Some(asked) = s.crew.claude_asked.get_mut(&id).filter(|a| a.seq == seq) else { return false };
             asked.in_flight = false;
             let unanswered = read.metadata.is_err();
-            super::inspect::read(s, &id, ticket, read.metadata);
-            let Some(asked) = s.crew.claude_asked.get_mut(&id) else { return };
+            let metadata = super::inspect::read(s, &id, ticket, read.metadata);
+            let Some(asked) = s.crew.claude_asked.get_mut(&id) else { return metadata };
             let result = read.subagents;
             if !s.crew.recent.contains(&id) {
                 s.crew.claude_asked.remove(&id);
-                return;
+                return metadata;
             }
             match result {
                 Ok(list) => {
                     asked.misses = 0;
-                    s.crew.claude_errors.remove(&id);
-                    s.crew.claude.insert(id, list);
+                    let error = s.crew.claude_errors.remove(&id).is_some();
+                    metadata | error | crate::differs::put(&mut s.crew.claude, id, list)
                 }
                 Err(error) => {
                     asked.failed = true;
@@ -278,30 +297,22 @@ fn take(s: &mut App, done: Done) {
                     if unanswered {
                         asked.misses = asked.misses.saturating_add(1);
                         if asked.misses < MISSES_SHOWN {
-                            return;
+                            return metadata;
                         }
                     }
-                    s.crew.claude.remove(&id);
-                    s.crew.claude_errors.insert(id, error);
+                    let list = s.crew.claude.remove(&id).is_some();
+                    metadata | list | crate::differs::put(&mut s.crew.claude_errors, id, error)
                 }
             }
         }
         Done::Row(id, seq, result) => {
-            let Some(asked) = s.crew.row_asked.get_mut(&id).filter(|a| a.seq == seq) else { return };
+            let Some(asked) = s.crew.row_asked.get_mut(&id).filter(|a| a.seq == seq) else { return false };
             asked.in_flight = false;
             asked.at = Instant::now();
             match *result {
-                RowRead::Found(row) => {
-                    if s.crew.seen.read(&id, seq, true) {
-                        s.crew.rows.insert(id, row);
-                    }
-                }
-                RowRead::Gone => {
-                    if s.crew.seen.read(&id, seq, false) {
-                        evict(s, &id);
-                    }
-                }
-                RowRead::Failed(_) => {}
+                RowRead::Found(row) => s.crew.seen.read(&id, seq, true) && crate::differs::put(&mut s.crew.rows, id, row),
+                RowRead::Gone => s.crew.seen.read(&id, seq, false) && evict(s, &id),
+                RowRead::Failed(_) => false,
             }
         }
     }
@@ -314,11 +325,14 @@ pub(crate) fn forget(s: &mut App, id: &str) {
     settle(s);
 }
 
-fn evict(s: &mut App, id: &str) {
-    s.crew.rows.remove(id);
+fn evict(s: &mut App, id: &str) -> bool {
+    let mut moved = s.crew.rows.remove(id).is_some();
     for rows in s.crew.pages.values_mut() {
+        let before = rows.len();
         rows.retain(|x| x.id != id);
+        moved |= rows.len() != before;
     }
+    moved
 }
 
 fn settle(s: &mut App) {
@@ -328,13 +342,15 @@ fn settle(s: &mut App) {
     s.crew.seen.settle(oldest);
 }
 
-fn keep_open_lineage(s: &mut App, parent: &str, rows: &[Session]) {
-    let Some(old) = s.crew.pages.get(parent) else { return };
+fn keep_open_lineage(s: &mut App, parent: &str, rows: &[Session]) -> bool {
+    let Some(old) = s.crew.pages.get(parent) else { return false };
     let held = held(s);
     let kept: Vec<Session> = old.iter().filter(|x| held.contains(&x.id) && !rows.iter().any(|r| r.id == x.id) && !listed(s, &x.id) && !s.crew.seen.absent(&x.id)).cloned().collect();
+    let mut moved = false;
     for row in kept {
-        s.crew.rows.insert(row.id.clone(), row);
+        moved |= crate::differs::put(&mut s.crew.rows, row.id.clone(), row);
     }
+    moved
 }
 
 fn child_row(s: &App, c: &Session, k: &Kit) -> El {
@@ -376,7 +392,7 @@ pub(crate) fn section(s: &App, x: &Session, k: &Kit) -> Option<El> {
     let parent = crew::parent_of(x).and_then(|p| session(s, &p));
     let mut children = crew::children(&x.id, &s.sessions, s.crew.pages.get(&x.id).map(Vec::as_slice).unwrap_or_default());
     crew::in_daemon_order(&mut children, &s.sessions);
-    let loading = loading(s, &x.id);
+    let loading = first_loading(s, &x.id);
     let error = s.crew.errors.get(&x.id);
     let observed = s.crew.claude.get(&x.id).map(|c| c.list(s.crew.expanded.contains(&x.id)));
     let total = observed.as_ref().map_or(0, |o| o.total);

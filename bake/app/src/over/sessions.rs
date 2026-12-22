@@ -297,6 +297,11 @@ fn empty_note(s: &App) -> &'static str {
     }
 }
 
+pub fn lists_rows(s: &App) -> bool {
+    let listing = s.ov.list.listing.as_ref().filter(|_| crate::over::listing::current(s));
+    listing.is_some_and(|l| !tree(&l.view, |id| s.ov.d.session(id).or_else(|| l.rows.get(id))).is_empty())
+}
+
 pub fn view(s: &App, cx: &mut Cx<App>, layer: &mut Vec<El>, main_kit: &Kit) -> El {
     let k = cx.kit();
     let mut list = col().w_full().max_w(880.0).gap(theme::space::S24).px(form::gutter(theme::space::S32)).pt(form::gutter(theme::space::S24)).pb(theme::space::S32).child(bar(s, layer, &k));

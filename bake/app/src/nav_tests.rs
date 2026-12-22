@@ -177,7 +177,9 @@ fn a_rekeyed_session_stays_open_in_its_tab() {
     go(&mut rt, Route::project("p1"));
     rt.update(|s, _| nav::send(s, Event::NewTab(Route::session("a"))));
     settle(&mut rt);
-    rt.update(|s, _| crate::follow_rekeys(s, [("a".to_string(), "a2".to_string())]));
+    rt.update(|s, _| {
+        crate::follow_rekeys(s, [("a".to_string(), "a2".to_string())]);
+    });
     settle(&mut rt);
     assert_eq!((rt.state.nav.active(), here(&rt)), (1, Some(Route::session("a2"))), "the open chat follows its new id in place");
     assert_eq!(rt.state.selected(), Some("a2"));

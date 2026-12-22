@@ -29,10 +29,11 @@ pub enum Done {
     Acked(i64, Result<(), String>),
 }
 
-pub fn take_replacements(s: &mut App, list: Vec<LeadReplacement>) {
+pub fn take_replacements(s: &mut App, list: Vec<LeadReplacement>) -> bool {
     let n = &mut s.notices;
     n.acked.retain(|id| list.iter().any(|r| r.id == *id));
-    n.replacements = list.into_iter().filter(|r| !n.acked.contains(&r.id)).collect();
+    let shown = list.into_iter().filter(|r| !n.acked.contains(&r.id)).collect();
+    crate::differs::set(&mut n.replacements, shown)
 }
 
 pub fn take(s: &mut App, done: Done) {

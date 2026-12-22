@@ -516,6 +516,9 @@ jobs:
       - name: Test the app
         working-directory: bake/app
         run: cargo test --locked
+      - name: Check the app's frame-profile tests build
+        working-directory: bake/app
+        run: cargo check --locked --tests --features frame-profile
 
   # The package job builds and checks the same bundle when it runs.
   app-build:

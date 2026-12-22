@@ -154,6 +154,15 @@ pub fn show(s: &mut App, listing: Listing) {
     s.ov.list.listing = Some(listing);
 }
 
+#[cfg(test)]
+pub fn refreshed(s: &mut App, page: Page) {
+    let want = request(s);
+    let st = &mut s.ov.list;
+    st.seq += 1;
+    st.asked = Some((st.seq, Read::Again, want.clone()));
+    st.tx.send((st.seq, Read::Again, want, Ok(Got::Page(page)))).unwrap();
+}
+
 pub fn current(s: &App) -> bool {
     s.ov.list.shown.as_ref() == Some(&request(s))
 }
@@ -253,6 +262,12 @@ fn take(s: &mut App, read: Read, request: Request, got: Result<Got, String>) {
     }
 }
 
+type Shown = (Option<Listing>, Option<String>, Vec<String>, Vec<(String, String)>, HashSet<String>, HashSet<String>, Option<Request>, Option<Request>);
+
+fn shown(st: &State) -> Shown {
+    (st.listing.clone(), st.error.clone(), st.surfaces.clone(), st.projects.clone(), st.expanded.clone(), st.filled.clone(), st.shown.clone(), st.failed.clone())
+}
+
 pub fn poll(s: &mut App) -> bool {
     let mut changed = false;
     while let Ok((seq, read, request, got)) = s.ov.list.rx.try_recv() {
@@ -260,11 +275,14 @@ pub fn poll(s: &mut App) -> bool {
             continue;
         }
         s.ov.list.asked = None;
-        changed = true;
+        let loading = read == Read::More || !crate::over::sessions::lists_rows(s);
         if request != self::request(s) {
+            changed |= loading;
             continue;
         }
+        let before = shown(&s.ov.list);
         take(s, read, request, got);
+        changed |= loading || shown(&s.ov.list) != before;
     }
     let visible = matches!(s.route(), Some(agenthail_ui::nav::Route::Sessions { .. }));
     s.ov.list.visible = visible;

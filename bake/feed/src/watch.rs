@@ -218,16 +218,18 @@ impl Catalog {
                 Ok(row) if !row.id.is_empty() => {
                     out.touched.push(row.id.clone());
                     match self.sessions.iter_mut().find(|x| x.id == row.id) {
+                        Some(x) if *x == row => {}
                         Some(x) => {
                             out.placed |= row.placement.is_none() || x.placement != row.placement;
                             *x = row;
+                            out.changed = true;
                         }
                         None => {
                             self.sessions.push(row);
                             out.news = true;
+                            out.changed = true;
                         }
                     }
-                    out.changed = true;
                 }
                 _ => out.reread = true,
             },

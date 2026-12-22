@@ -1,0 +1,90 @@
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use feed::catalog::Client;
+
+use crate::Bg;
+
+#[derive(Default)]
+struct Running {
+    seq: u64,
+    reads: HashMap<String, (u64, bool)>,
+    #[cfg(test)]
+    asked: usize,
+}
+
+#[derive(Clone, Default)]
+pub struct Reads(Arc<Mutex<Running>>);
+
+struct Held(Reads, String, u64);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let mut running = self.0.0.lock().unwrap_or_else(|e| e.into_inner());
+        if running.reads.get(&self.1).is_some_and(|(seq, _)| *seq == self.2) {
+            running.reads.remove(&self.1);
+        }
+    }
+}
+
+impl Reads {
+    fn begin(&self, id: &str) -> Option<Held> {
+        let mut running = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        #[cfg(test)]
+        {
+            running.asked += 1;
+        }
+        if let Some((_, again)) = running.reads.get_mut(id) {
+            *again = true;
+            return None;
+        }
+        running.seq += 1;
+        let seq = running.seq;
+        running.reads.insert(id.to_string(), (seq, false));
+        Some(Held(self.clone(), id.to_string(), seq))
+    }
+
+    fn again(&self, held: &Held) -> bool {
+        let mut running = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        match running.reads.get_mut(&held.1) {
+            Some((seq, again)) if *seq == held.2 && *again => {
+                *again = false;
+                true
+            }
+            Some((seq, _)) if *seq == held.2 => {
+                running.reads.remove(&held.1);
+                false
+            }
+            _ => false,
+        }
+    }
+
+    /// Reads a session's open requests after each delay; a read asked for while one is under way runs once when it lands.
+    pub fn fetch(&self, client: Client, tx: feed::wake::Sender<Bg>, id: String, delays_ms: &'static [u64]) {
+        let reads = self.clone();
+        let start = Instant::now();
+        std::thread::spawn(move || {
+            for at in delays_ms {
+                std::thread::sleep((start + Duration::from_millis(*at)).saturating_duration_since(Instant::now()));
+                let Some(held) = reads.begin(&id) else { continue };
+                loop {
+                    let fetched_at = Instant::now();
+                    if let Ok(requests) = client.requests(&id) {
+                        let _ = tx.send(Bg::Requests(id.clone(), requests, fetched_at));
+                    }
+                    if !reads.again(&held) {
+                        break;
+                    }
+                }
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+impl Reads {
+    pub fn asked(&self) -> usize {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).asked
+    }
+}
