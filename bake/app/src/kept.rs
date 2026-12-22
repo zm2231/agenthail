@@ -84,16 +84,21 @@ fn writer() -> &'static Sender<Save<(u64, Kept)>> {
     })
 }
 
-fn write_apart<T>(rx: &Receiver<Save<T>>, settle: Duration, apart: Duration, mut write: impl FnMut(T)) {
-    let mut written: Option<Instant> = None;
+fn write_apart<T>(rx: &Receiver<Save<(u64, T)>>, settle: Duration, apart: Duration, mut write: impl FnMut((u64, T))) {
+    let mut written: Option<(u64, Instant)> = None;
     while let Ok(first) = rx.recv() {
-        let soon = Instant::now() + settle;
-        let due = written.map_or(soon, |at| soon.max(at + apart));
+        let mut due = Instant::now();
         let mut next = Ok(first);
-        let mut latest = None;
+        let mut latest: Option<(u64, T)> = None;
         loop {
             match next {
-                Ok(Save::Soon(news)) => latest = Some(news),
+                Ok(Save::Soon(news)) => {
+                    if latest.as_ref().is_none_or(|(computer, _)| *computer != news.0) {
+                        let soon = Instant::now() + settle;
+                        due = written.filter(|(computer, _)| *computer == news.0).map_or(soon, |(_, at)| soon.max(at + apart));
+                    }
+                    latest = Some(news);
+                }
                 Ok(Save::Now(news)) => {
                     latest = Some(news);
                     break;
@@ -103,8 +108,9 @@ fn write_apart<T>(rx: &Receiver<Save<T>>, settle: Duration, apart: Duration, mut
             next = rx.recv_timeout(due.saturating_duration_since(Instant::now()));
         }
         if let Some(latest) = latest {
+            let computer = latest.0;
             write(latest);
-            written = Some(Instant::now());
+            written = Some((computer, Instant::now()));
         }
     }
 }
@@ -119,21 +125,24 @@ mod tests {
         let (wrote, writes) = std::sync::mpsc::channel();
         let ms = Duration::from_millis;
         let long = Duration::from_secs(10);
-        let writer = std::thread::spawn(move || write_apart(&rx, ms(20), Duration::from_secs(600), |n: u32| wrote.send(n).unwrap()));
-        tx.send(Save::Soon(1)).unwrap();
+        let writer = std::thread::spawn(move || write_apart(&rx, ms(20), Duration::from_secs(600), |(_, n): (u64, u32)| wrote.send(n).unwrap()));
+        tx.send(Save::Soon((1, 1))).unwrap();
         assert_eq!(writes.recv_timeout(long), Ok(1), "the first news is kept soon");
         for n in 2..=20 {
-            tx.send(Save::Soon(n)).unwrap();
+            tx.send(Save::Soon((1, n))).unwrap();
             std::thread::sleep(ms(5));
         }
         assert!(writes.recv_timeout(ms(100)).is_err(), "news arriving all the time isn't written each time");
-        tx.send(Save::Now(21)).unwrap();
+        tx.send(Save::Now((1, 21))).unwrap();
         assert_eq!(writes.recv_timeout(long), Ok(21), "leaving writes what is there now, at once");
-        tx.send(Save::Now(22)).unwrap();
+        tx.send(Save::Now((1, 22))).unwrap();
         assert_eq!(writes.recv_timeout(long), Ok(22), "with nothing waiting too");
-        tx.send(Save::Soon(23)).unwrap();
+        tx.send(Save::Soon((1, 23))).unwrap();
+        tx.send(Save::Soon((2, 24))).unwrap();
+        assert_eq!(writes.recv_timeout(long), Ok(24), "another computer's first news waits for nothing of the last one's");
+        tx.send(Save::Soon((2, 25))).unwrap();
         drop(tx);
-        assert_eq!(writes.recv_timeout(long), Ok(23));
+        assert_eq!(writes.recv_timeout(long), Ok(25));
         writer.join().unwrap();
     }
 }

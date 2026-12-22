@@ -241,11 +241,14 @@ fn a_closed_project_with_unread_chats_shows_the_dot_unless_something_needs_you()
     assert!(rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("needs")), "the needs count shows");
 }
 
-fn working_mark(rt: &Runtime<App>) -> Option<rune::Color> {
+fn working_mark(rt: &mut Runtime<App>) -> Option<rune::Color> {
     let all = rt.elements();
     let row = all.iter().find(|e| !e.exiting && e.key.as_deref() == Some("chats")).expect("the Chats row shows").rect;
     let mark = all.iter().find(|e| !e.exiting && e.key.as_deref() == Some("mark-Working") && inside(row, e.rect))?.rect;
-    all.iter().find(|e| !e.exiting && inside(mark, e.rect) && e.fill.a > 0.0).map(|e| e.fill)
+    rt.frame_snapshot(DT).snapshot.commands.iter().find_map(|c| match c {
+        rune::PaintCommand::Fill { role: "dot_cycle", shape, color, .. } if inside(mark, shape.rect) => Some(rune::Color { a: 1.0, ..*color }),
+        _ => None,
+    })
 }
 
 #[test]
@@ -255,16 +258,16 @@ fn the_chats_row_shows_a_working_mark_in_the_accent_only_while_something_works()
     }
     let dir = Dir::new("sidebar-working-mark");
     let mut rt = crowded(&dir);
-    assert_eq!(working_mark(&rt), Some(agenthail_ui::theme::accent()), "two chats work, so the Chats row carries the working mark");
+    assert_eq!(working_mark(&mut rt), Some(agenthail_ui::theme::accent()), "two chats work, so the Chats row carries the working mark");
     let before = agenthail_ui::theme::accent();
     let view: feed::look::View = serde_json::from_value(json!({"colors": {"accent": {"dark": "#a371f7", "light": "#a371f7"}}, "chosen": {"theme.accent": "#a371f7"}})).unwrap();
     crate::look::take_view(crate::look::ticket(), view);
     settle(&mut rt);
-    let after = working_mark(&rt).expect("the mark stays");
+    let after = working_mark(&mut rt).expect("the mark stays");
     assert!(after != before && after == agenthail_ui::theme::accent(), "it takes the picked accent: {after:?}");
     let dir = Dir::new("sidebar-no-working");
-    let rt = built(&dir, calm);
-    assert_eq!(working_mark(&rt), None, "nothing works, so no mark");
+    let mut rt = built(&dir, calm);
+    assert_eq!(working_mark(&mut rt), None, "nothing works, so no mark");
 }
 
 #[test]

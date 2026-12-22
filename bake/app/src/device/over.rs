@@ -7,7 +7,7 @@ use objc2::runtime::AnyObject;
 use objc2::{class, msg_send};
 use rune::AppSpec;
 
-use super::cover::Cover;
+use super::cover::{Cover, Standing};
 use super::settle::Settle;
 use crate::settings::{self, Prefs, place::Place};
 
@@ -39,9 +39,23 @@ impl Place for Over {
 
 pub(super) fn behind(changed: bool) -> (bool, Option<Instant>) {
     COVER.with_borrow_mut(|c| {
-        let redraw = c.redraw(changed, Instant::now());
+        let redraw = c.redraw(changed, Instant::now(), standing);
         (redraw, c.due())
     })
+}
+
+fn standing() -> Standing {
+    let Some(controller) = SHOWN.with_borrow(Clone::clone) else { return Standing::Absent };
+    unsafe {
+        let under: Option<Retained<AnyObject>> = msg_send![&*controller, presentingViewController];
+        let coming: bool = msg_send![&*controller, isBeingPresented];
+        let going: bool = msg_send![&*controller, isBeingDismissed];
+        match under {
+            None => Standing::Absent,
+            Some(_) if coming || going => Standing::Moving,
+            Some(_) => Standing::Over,
+        }
+    }
 }
 
 pub(super) fn hides_the_page() -> bool {
