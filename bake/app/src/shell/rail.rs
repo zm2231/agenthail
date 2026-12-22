@@ -35,9 +35,12 @@ pub fn dock(s: &App, main: El, detail: Detail, spring: Spring, k: &Kit) -> Docke
         .clip_soft(0.0)
         .child(col().key("pane-content").w(width).h_full().pin(Some(0.0), Some(0.0), None, Some(0.0)).child(detail.body.w_full().h_full()));
     if open {
-        slot = edge(slot).child(grip(s));
+        slot = edge(slot);
     } else {
         slot = slot.a11y_hidden();
+    }
+    if open || s.ov.chosen.inspector.held() {
+        slot = slot.child(grip(s));
     }
     let head = edge(
         row()
@@ -68,20 +71,26 @@ fn grip(s: &App) -> El {
         .fill(Color::TRANSPARENT)
         .opacity(0.02)
         .on_drag(|s: &mut App, d: &mut Drag, tx: &mut Tx| match d.phase {
-            Phase::Down => d.data = s.ov.inspector.width(),
+            Phase::Down => {
+                d.data = s.ov.inspector.width();
+                s.ov.chosen.inspector.hold(true);
+            }
             Phase::Move => {
                 s.ov.inspector.drag_to(d.data - d.dx);
                 tx.instant();
             }
-            Phase::Up if d.cancelled() => {
-                s.ov.inspector.set_open(true);
-                s.ov.inspector.set_width(d.data);
+            Phase::Up => {
+                if d.cancelled() {
+                    s.ov.inspector.set_open(true);
+                    s.ov.inspector.set_width(d.data);
+                }
+                s.ov.chosen.inspector.hold(false);
             }
-            Phase::Up => {}
         })
         .on_double_press(|s: &mut App| s.ov.inspector.reset_width())
         .on_step(|s: &mut App, steps: i32, _: &mut Tx| {
             let w = s.ov.inspector.width() + steps as f32 * STEP;
             s.ov.inspector.set_width(w);
         })
+        .on_set_value(|s: &mut App, value: f64, _: &mut Tx| s.ov.inspector.set_width(value as f32))
 }

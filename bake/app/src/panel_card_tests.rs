@@ -108,8 +108,28 @@ fn the_panel_resizes_and_closes_inside_the_card() {
     }
     assert!((rt.state.ov.inspector.width() - (before + 60.0)).abs() < 1.0, "dragging the divider 60pt left widens the panel by 60pt: {before} -> {}", rt.state.ov.inspector.width());
     assert_one_card(&rt, 1440.0);
+    let dragged = rt.state.ov.inspector.width();
+    rt.update(|s, _| {
+        let ov = &mut s.ov;
+        crate::shell::panes::fit_panes(900.0, None, Some((&mut ov.inspector, &mut ov.chosen.inspector)));
+    });
+    assert_eq!(rt.state.ov.inspector.width(), dragged, "fitting the window leaves a width the person is still dragging alone");
+    rt.pointer_move(x + 400.0, y);
+    rt.frame(DT);
+    assert!(!rt.state.ov.inspector.is_open(), "dragging the divider far past the panel's minimum closes it");
+    rt.pointer_move(x - 60.0, y);
+    rt.frame(DT);
+    assert!(rt.state.ov.inspector.is_open() && (rt.state.ov.inspector.width() - dragged).abs() < 1.0, "dragging back in the same gesture opens it again at the dragged width");
     rt.pointer_up(x - 60.0, y);
     settle(&mut rt);
+    assert_one_card(&rt, 1440.0);
+    rt.update(|s, _| {
+        let ov = &mut s.ov;
+        crate::shell::panes::fit_panes(1440.0, None, Some((&mut ov.inspector, &mut ov.chosen.inspector)));
+    });
+    assert!(rt.accessibility_action("inspector-grip", rune::accesskit::Action::SetValue, Some(rune::accesskit::ActionData::NumericValue(500.0))), "the divider takes a width from a screen reader");
+    settle(&mut rt);
+    assert_eq!(rt.state.ov.inspector.width(), 500.0, "a screen reader sets the panel's width through the divider");
     assert_one_card(&rt, 1440.0);
     rt.update(|s, _| crate::over::panel::toggle(s));
     settle(&mut rt);
