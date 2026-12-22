@@ -3,8 +3,8 @@ use feed::menu::{self, Act};
 use rune::{El, Tx, col, el, icon, row, text, text_input};
 use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit, Menu, MenuEntry, MenuItem, Placement};
 
-use crate::icons;
-use crate::theme::{self, BODY, META, accent, failed, faint, muted};
+use agenthail_ui::icons;
+use agenthail_ui::theme::{self, BODY, META, fail, ink3, ink2};
 use crate::ui::session_menu::{Confirm, Open, chips_for, choose, close_rename, current_alias, run, save_rename, set};
 use crate::App;
 
@@ -19,25 +19,6 @@ impl Marks {
     pub fn of(x: &Session) -> Marks {
         Marks { unread: x.unread(), pinned: x.pinned(), snoozed: x.snoozed(time::OffsetDateTime::now_utc()) }
     }
-
-    pub fn any(self) -> bool {
-        self.unread || self.pinned || self.snoozed
-    }
-}
-
-pub fn drawn_marks(m: Marks, k: &Kit) -> El {
-    let mut r = row().gap(4.0).items_center();
-    if m.unread {
-        let d = k.text_size(7.0);
-        r = r.child(el().size(d, d).radius(d / 2.0).fill(accent()));
-    }
-    if m.pinned {
-        r = r.child(icon(&icons::PIN, k.text_size(11.0)).color(faint()));
-    }
-    if m.snoozed {
-        r = r.child(icon(&icons::CLOCK, k.text_size(11.0)).color(faint()).label("Snoozed"));
-    }
-    r
 }
 
 pub fn button(x: &Session, k: &Kit) -> El {
@@ -48,8 +29,8 @@ pub fn button(x: &Session, k: &Kit) -> El {
         .radius(9.0)
         .items_center()
         .justify_center()
-        .hover(crate::theme::ink(0.08))
-        .label("Session actions")
+        .hover(agenthail_ui::theme::tone(0.08))
+        .label("Chat actions")
         .on_press(move |s: &mut App| {
             s.menus.chip = None;
             s.menus.open = match &s.menus.open {
@@ -57,7 +38,7 @@ pub fn button(x: &Session, k: &Kit) -> El {
                 _ => Some(Open { session: id.clone(), at: None, sub: false }),
             };
         })
-        .child(icon(&icons::MORE, k.text_size(16.0)).color(muted()))
+        .child(icon(&icons::MORE, k.text_size(16.0)).color(ink2()))
 }
 
 fn act_icon(act: &Act) -> &'static rune::Icon {
@@ -147,14 +128,14 @@ fn rename_dialog(s: &App, id: &str, layer: &mut Vec<El>, k: &Kit) {
         .label("Name")
         .grow(1.0)
         .min_w(0.0)
-        .color(theme::text())
-        .placeholder("name", faint())
+        .color(theme::ink())
+        .placeholder("name", ink3())
         .on_edit(|s: &mut App| &mut s.menus.rename_text)
         .on_submit(|s: &mut App, _: &mut Tx| save_rename(s));
-    let field = row().w_full().gap(6.0).items_center().px(10.0).py(7.0).radius(8.0).fill(theme::wash()).border(1.0, theme::line()).child(text("@").font(k.text(BODY)).color(muted())).child(input);
+    let field = row().w_full().gap(6.0).items_center().px(10.0).py(7.0).radius(8.0).fill(theme::hover()).border(1.0, theme::line()).child(text("@").font(k.text(BODY)).color(ink2())).child(input);
     let mut body = col().w_full().gap(10.0).px(16.0).pb(16.0).child(field);
     if let Some(message) = s.menus.rename_error.clone().or_else(|| (!text_now.is_empty()).then_some(problem).flatten().map(String::from)) {
-        body = body.child(text(message).font(k.text(META)).color(failed()).wrap().w_full());
+        body = body.child(text(message).font(k.text(META)).color(fail()).wrap().w_full());
     }
     let save_label = if s.menus.rename_saving { "Saving…" } else if clearing { "Clear name" } else { "Save" };
     let buttons = row()
@@ -171,7 +152,7 @@ fn rename_dialog(s: &App, id: &str, layer: &mut Vec<El>, k: &Kit) {
                 .build(k)
                 .key("rename-save"),
         );
-    let description = if current.is_some() { "Other agents and links use this name to reach the session. Leave it empty to clear it." } else { "Other agents and links use this name to reach the session." };
+    let description = if current.is_some() { "Other agents and links use this name to reach the chat. Leave it empty to clear it." } else { "Other agents and links use this name to reach the chat." };
     Dialog::new("rename", format!("Rename {title}")).description(description).open(true).fit().width(400.0).on_close(close_rename).child(body.child(buttons)).build(k, layer);
 }
 

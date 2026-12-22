@@ -94,7 +94,7 @@ fn moved(reply: &Value, host_name: &str) -> Moved {
             .as_array()
             .into_iter()
             .flatten()
-            .map(|r| format!("Relay #{} was not taken over: session {}, which it sends to, left this computer's view during the move.", r["relayId"].as_i64().unwrap_or_default(), r["toSession"].as_str().unwrap_or_default()))
+            .map(|r| format!("Relay #{} was not taken over: chat {}, which it sends to, left this computer's view during the move.", r["relayId"].as_i64().unwrap_or_default(), r["toSession"].as_str().unwrap_or_default()))
             .collect(),
     }
 }
@@ -142,8 +142,8 @@ impl Outcome {
             }
             Outcome::NeedsConsent(question) => ("Stop the terminal and move?".to_string(), question.clone().unwrap_or_else(|| format!("A terminal is running {title}. Moving it stops that terminal.")), true),
             Outcome::Refused(message) => (format!("Couldn't move {title}"), format!("{message}\n\nIt stays on {here}."), false),
-            Outcome::Failed(message) => (format!("Couldn't finish moving {title}"), format!("{message}\n\nThe session's row shows where it is now."), false),
-            Outcome::Lost => ("Lost the connection during the move".to_string(), format!("This app can't tell whether the move to {host_name} went through. The session's row shows how it ends."), false),
+            Outcome::Failed(message) => (format!("Couldn't finish moving {title}"), format!("{message}\n\nThe chat's row shows where it is now."), false),
+            Outcome::Lost => ("Lost the connection during the move".to_string(), format!("This app can't tell whether the move to {host_name} went through. The chat's row shows how it ends."), false),
         };
         Notice { session: session.to_string(), host: host.to_string(), host_name: host_name.to_string(), title: heading, message, retry }
     }
@@ -222,7 +222,7 @@ mod tests {
         ]));
         let Outcome::Moved(m) = client.move_session("s1", "h1", "forge", false) else { panic!() };
         assert_eq!((m.host_name.as_str(), m.stopped.as_deref(), m.mcp_servers.clone()), ("forge", Some("terminal"), vec!["linear".to_string()]));
-        assert_eq!(m.dropped_relays, vec!["Relay #7 was not taken over: session s9, which it sends to, left this computer's view during the move."]);
+        assert_eq!(m.dropped_relays, vec!["Relay #7 was not taken over: chat s9, which it sends to, left this computer's view during the move."]);
         assert_eq!(seen.recv().unwrap(), ("/api/v1/session-moves".to_string(), json!({"sessionId": "s1", "host": "h1"})));
         assert_eq!(client.move_session("s1", "h1", "forge", true), Outcome::Unsettled);
         assert_eq!(seen.recv().unwrap().1, json!({"sessionId": "s1", "host": "h1", "stopTerminal": true}));
@@ -258,11 +258,11 @@ mod tests {
         assert_eq!(asked.message, "Claude is running this conversation in a terminal (process 7). Stop it and move the conversation?");
         assert_eq!(Outcome::Refused("no room".into()).notice("s1", "@scout", "h1", "forge", "mac").message, "no room\n\nIt stays on mac.");
         let failed = Outcome::Failed("record the sent move: disk full".into()).notice("s1", "@scout", "h1", "forge", "mac");
-        assert_eq!((failed.title.as_str(), failed.message.as_str()), ("Couldn't finish moving @scout", "record the sent move: disk full\n\nThe session's row shows where it is now."), "a failure can come after the conversation left, so it doesn't say where it is");
+        assert_eq!((failed.title.as_str(), failed.message.as_str()), ("Couldn't finish moving @scout", "record the sent move: disk full\n\nThe chat's row shows where it is now."), "a failure can come after the conversation left, so it doesn't say where it is");
         let waiting = Outcome::Waiting("a turn is running".into()).notice("s1", "@scout", "h1", "forge", "mac");
         assert_eq!((waiting.title.as_str(), waiting.message.as_str(), waiting.retry), ("@scout moves to forge once it's idle", "@scout is busy (a turn is running). The move waits on mac and runs when it's idle; agenthail move list shows it.", false));
         assert_eq!(Outcome::Unsettled.notice("s1", "@scout", "h1", "forge", "mac").title, "The move to forge hasn't settled");
         let lost = Outcome::Lost.notice("s1", "@scout", "h1", "forge", "mac");
-        assert_eq!((lost.title.as_str(), lost.message.as_str()), ("Lost the connection during the move", "This app can't tell whether the move to forge went through. The session's row shows how it ends."));
+        assert_eq!((lost.title.as_str(), lost.message.as_str()), ("Lost the connection during the move", "This app can't tell whether the move to forge went through. The chat's row shows how it ends."));
     }
 }

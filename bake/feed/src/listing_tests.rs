@@ -72,7 +72,7 @@ fn the_tree_groups_families_by_project_then_checkout_in_the_daemons_order() {
     assert!(app.shows_checkouts() && !t[0].shows_checkouts());
     let crew: Vec<(&str, u8)> = app.checkouts[0].families[0].rows.iter().map(|r| (r.session.id.as_str(), r.depth)).collect();
     assert_eq!(crew, vec![("lead", 0), ("worker", 1)], "rows the client lacks are skipped");
-    assert_eq!((app.sessions_label(), t[0].sessions_label()), ("3 sessions".to_string(), "1 session".to_string()));
+    assert_eq!((app.chats_label(), t[0].chats_label()), ("3 chats".to_string(), "1 chat".to_string()));
 }
 
 #[test]
@@ -212,7 +212,7 @@ fn every_working_count_counts_the_same_sessions() {
     assert_eq!(shared, ["a", "b"]);
     let by_project: usize = crate::derive::sessions::busy_by_project(&list, &needy).iter().map(|b| b.2).sum();
     let filter = crate::derive::sessions::in_filter(1, &list[0], &needy) as usize + list[1..].iter().filter(|x| crate::derive::sessions::in_filter(1, x, &needy)).count();
-    let need = crate::derive::Need { kind: crate::derive::NeedKind::Question, group: crate::derive::Group::Waiting, project: String::new(), project_key: String::new(), title: String::new(), who: String::new(), at: String::new(), target: crate::derive::Target::Session("g".into()), host: String::new(), label: None, questions: 1 };
+    let need = crate::derive::Need { kind: crate::derive::NeedKind::Question, group: crate::derive::Group::Waiting, project: String::new(), project_key: String::new(), title: String::new(), who: String::new(), at: String::new(), target: crate::derive::Target::Session("g".into()), host: String::new(), label: None, questions: 1, full: String::new() };
     let tally: i64 = crate::health::tally(&list, &[need]).values().map(|c| c.working).sum();
     assert_eq!((by_project, filter, tally as usize), (2, 2, 2), "the status bar, the Now chips, the filters and Settings agree");
     let shown_somewhere = |x: &Session| (0..4).any(|f| f != 0 && crate::derive::sessions::in_filter(f, x, &needy));

@@ -8,7 +8,7 @@ use rune::{AppSpec, Env, Runtime};
 use serde_json::json;
 
 use crate::transcript::Pane;
-use crate::{App, Bg, Fixtures, Screen};
+use crate::{App, Bg, Fixtures};
 
 #[path = "text_scale_tests.rs"]
 mod text_scale;
@@ -18,6 +18,10 @@ mod keyboard;
 mod role_pickers;
 #[path = "project_menus_tests.rs"]
 mod project_menus;
+#[path = "mac_titlebar_tests.rs"]
+mod mac_titlebar;
+#[path = "shortcut_handler_tests.rs"]
+mod shortcut_handlers;
 #[path = "work_steps_tests.rs"]
 mod work_steps;
 #[path = "turn_speed_tests.rs"]
@@ -34,14 +38,18 @@ mod rows_memo_lines;
 mod now_regions;
 #[path = "cream_tests.rs"]
 mod cream;
-#[path = "thin_panel_tests.rs"]
-mod thin_panel;
 #[path = "open_need_tests.rs"]
 mod open_need;
 #[path = "card_scroll_tests.rs"]
 mod card_scroll;
 #[path = "lead_ask_tests.rs"]
 mod lead_ask;
+#[path = "catchup_tests.rs"]
+mod catchup;
+#[path = "decisions_page_tests.rs"]
+mod decisions_page;
+#[path = "written_catchup_tests.rs"]
+mod written_catchup;
 #[path = "nav_tests.rs"]
 mod nav;
 #[path = "tab_move_tests.rs"]
@@ -58,8 +66,40 @@ mod goal_queue;
 mod draft_import;
 #[path = "panel_toggle_tests.rs"]
 mod panel_toggle;
+#[path = "lanes_tests.rs"]
+mod lanes;
+#[path = "home_tests.rs"]
+mod home;
 #[path = "panel_tabs_tests.rs"]
 mod panel_tabs;
+#[path = "panel_decisions_tests.rs"]
+mod panel_decisions;
+#[path = "panel_card_tests.rs"]
+mod panel_card;
+#[path = "glass_keys_tests.rs"]
+mod glass_keys;
+#[path = "project_page_tests.rs"]
+mod project_page;
+#[path = "chat_target_tests.rs"]
+mod chat_target;
+#[path = "tab_overflow_tests.rs"]
+mod tab_overflow;
+#[path = "small_screen_tests.rs"]
+mod small_screen;
+#[path = "polish_tests.rs"]
+mod polish;
+#[path = "composer_fit_tests.rs"]
+mod composer_fit;
+#[path = "diff_colours_tests.rs"]
+mod diff_colours;
+#[path = "steer_now_tests.rs"]
+mod steer_now;
+#[path = "session_rows_tests.rs"]
+mod session_rows;
+#[path = "agent_rows_tests.rs"]
+mod agent_rows;
+#[path = "sidebar_tests.rs"]
+mod sidebar;
 #[cfg(feature = "frame-profile")]
 #[path = "live_shape_tests.rs"]
 mod live_shape;
@@ -198,7 +238,7 @@ fn wake_in(rt: &Runtime<App>) -> f64 {
 
 fn shown_in_sidebar(rt: &Runtime<App>, id: &str) -> bool {
     let Some(([_, top, _, height], _)) = rt.presented("sidebar-scroll") else { return false };
-    let Some(([_, y, _, h], _)) = rt.presented(&crate::over::ui::session_key(id)) else { return false };
+    let Some(([_, y, _, h], _)) = rt.presented(&crate::shell::rows::chat_key(id)) else { return false };
     y >= top && y + h <= top + height
 }
 
@@ -295,7 +335,7 @@ fn a_failed_project_order_is_sent_again_on_the_next_read_within_the_same_minute(
     fail(&mut rt);
     send(&rt, read("2026-11-27T10:04:30Z"));
     rt.frame(DT);
-    assert!(!rt.state.ov.projects.tiles.unsent(), "an overview read older than the session list still sends the order again");
+    assert!(!rt.state.ov.projects.tiles.unsent(), "an overview read older than the chat list still sends the order again");
 }
 
 #[test]
@@ -356,7 +396,7 @@ fn daemon_log() -> (feed::catalog::Client, std::sync::mpsc::Receiver<(String, st
 #[test]
 fn a_ledger_asked_for_between_overview_reads_is_read_without_waiting_for_the_next_one() {
     let (client, log, release) = daemon_log();
-    let (outbox, inbox) = crate::wake::channel();
+    let (outbox, inbox) = agenthail_ui::wake::channel();
     let (poke, poked) = std::sync::mpsc::channel();
     let stream = feed::watch::Stream::default();
     stream.open();
@@ -410,7 +450,7 @@ fn unframed(app: App) -> Runtime<App> {
 }
 
 fn streaming(app: &mut App, id: &str) -> feed::wake::Sender<feed::source::Message> {
-    let (stream, live) = crate::wake::channel();
+    let (stream, live) = agenthail_ui::wake::channel();
     let mut pane = Pane::new();
     pane.live = Some(live);
     app.panes.insert(id.into(), pane);
@@ -420,7 +460,7 @@ fn streaming(app: &mut App, id: &str) -> feed::wake::Sender<feed::source::Messag
 fn rings() -> std::sync::Arc<std::sync::atomic::AtomicUsize> {
     let rings = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counted = rings.clone();
-    crate::wake::MAIN.install(move || {
+    agenthail_ui::wake::MAIN.install(move || {
         counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     });
     rings
@@ -431,7 +471,7 @@ type Rang = std::sync::Arc<std::sync::Mutex<Vec<std::thread::ThreadId>>>;
 fn tagged_rings() -> Rang {
     let rang = Rang::default();
     let heard = rang.clone();
-    crate::wake::MAIN.install(move || heard.lock().unwrap().push(std::thread::current().id()));
+    agenthail_ui::wake::MAIN.install(move || heard.lock().unwrap().push(std::thread::current().id()));
     rang
 }
 
@@ -449,7 +489,7 @@ fn rung(rings: &std::sync::atomic::AtomicUsize) -> usize {
 
 fn settle(rt: &mut Runtime<App>) {
     let started = std::time::Instant::now();
-    while crate::wake::MAIN.rung() {
+    while agenthail_ui::wake::MAIN.rung() {
         assert!(started.elapsed() < WAIT, "the loop keeps waking itself");
         rt.frame(DT);
         std::thread::sleep(std::time::Duration::from_millis(5));
@@ -539,7 +579,7 @@ fn a_post_that_lands_while_the_loop_drains_wakes_it_again() {
     }
     let rang = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let heard = rang.clone();
-    crate::wake::MAIN.install(move || heard.lock().unwrap().push(std::thread::current().id()));
+    agenthail_ui::wake::MAIN.install(move || heard.lock().unwrap().push(std::thread::current().id()));
     let me = std::thread::current().id();
     let mine = |from: usize| rang.lock().unwrap()[from..].iter().filter(|id| **id == me).count();
     let others = |from: usize| rang.lock().unwrap()[from..].iter().any(|id| *id != me);
@@ -680,7 +720,7 @@ fn a_second_unconfirmed_change_keeps_its_own_expiry_after_the_first_lapses() {
             continue;
         }
         assert_eq!(rt.state.ov.d.session("a").and_then(|x| x.alias.clone()), None);
-        let next = crate::wake::next(crate::wake::Window::Main).expect("a deadline is armed");
+        let next = agenthail_ui::wake::next(agenthail_ui::wake::Window::Main).expect("a deadline is armed");
         assert_eq!(next, second, "the second change's expiry is armed");
         break;
     }
@@ -738,7 +778,7 @@ fn a_layout_that_cannot_be_written_retries_on_a_wait_not_in_a_loop() {
             assert!(started.elapsed() < WAIT, "the layout never reached the state it waits for");
             let since = last.elapsed().as_secs_f64();
             let due = rt.wake_deadline().is_some_and(|at| at <= rt.state.clock + since);
-            if crate::wake::MAIN.rung() || due {
+            if agenthail_ui::wake::MAIN.rung() || due {
                 let reach = rt.wake_deadline().filter(|_| due).map_or(0.0, |at| at - rt.state.clock + 0.001);
                 rt.frame(since.max(reach).max(DT));
                 last = std::time::Instant::now();
@@ -774,7 +814,7 @@ fn a_copied_path_note_arms_its_own_expiry() {
     rt.update(|s, _| s.attach.sent.entry("k".into()).or_default().copied = Some(copied));
     let clock = rt.state.clock + DT;
     rt.update_if(|s, tx| crate::poll(s, clock, tx));
-    let next = crate::wake::next(crate::wake::Window::Main).expect("the note's expiry is woken for");
+    let next = agenthail_ui::wake::next(agenthail_ui::wake::Window::Main).expect("the note's expiry is woken for");
     assert_eq!(next, copied + std::time::Duration::from_secs(2), "wakes when the note lapses");
 }
 
@@ -786,7 +826,7 @@ fn a_module_result_wakes_the_loop_and_shows_in_one_frame() {
     let rings = rings();
     let dir = Dir::new("module");
     let mut a = app(sessions(&["a"]), &dir);
-    a.client = Some(answering(r#"{"role":{"label":"worker","source":"assigned"}}"#));
+    a.hosts.connected(answering(r#"{"role":{"label":"worker","source":"assigned"}}"#));
     let mut rt = unframed(a);
     rt.frame(DT);
     settle(&mut rt);
@@ -833,18 +873,18 @@ fn a_post_while_only_a_session_window_runs_rings_main_which_drains_it() {
         })
         .join()
         .unwrap();
-        assert!(crate::wake::MAIN.rung(), "main's wake is asked for since main last polled, whichever window is in front");
+        assert!(agenthail_ui::wake::MAIN.rung(), "main's wake is asked for since main last polled, whichever window is in front");
         for _ in 0..3 {
             window.frame(DT);
         }
         assert!(window.state.ov.d.session("b").is_none(), "the app-wide drain runs only in main's poll");
-        assert!(crate::wake::MAIN.rung(), "main's wake stays owed until main polls");
+        assert!(agenthail_ui::wake::MAIN.rung(), "main's wake stays owed until main polls");
         crate::ui::window::on_leave(&mut window.state, Some(&format!("session-{id}")));
         std::mem::swap(&mut main.state, &mut window.state);
         let polled = rang.lock().unwrap().len();
         main.frame(DT);
         assert!(main.state.ov.d.session("b").is_some(), "main's poll takes it");
-        let owed = crate::wake::MAIN.rung();
+        let owed = agenthail_ui::wake::MAIN.rung();
         let by = rang_by(&rang, base, poster);
         assert!(by <= 1, "the post rings main once, not {by} times");
         if owed {
@@ -869,7 +909,7 @@ fn a_closed_tab_note_arms_its_own_expiry_and_no_other_timer() {
     let dir = Dir::new("expiry");
     let mut rt = unframed(app(sessions(&["a"]), &dir));
     rt.frame(DT);
-    rt.update(|s, _| s.tabs.closed = Some(("a".into(), "a".into(), s.clock + 5.0)));
+    rt.update(|s, _| s.tabs.closed = Some((agenthail_ui::nav::Route::session("a"), "a".into(), s.clock + 5.0)));
     rt.frame(DT);
     let wake = wake_in(&rt);
     assert!((wake - 5.0).abs() < 0.1, "wakes when the note expires, in {wake}");
@@ -896,14 +936,14 @@ fn a_link_waiting_for_the_list_opens_when_a_snapshot_lists_its_session_and_revea
 
     rt.update(|s, tx| crate::link::on_open_url(s, &format!("{}://session/@far", crate::link::SCHEME), tx));
     rt.frame(DT);
-    assert_eq!(rt.state.selected, None, "the link waits until the sessions are listed");
+    assert_eq!(rt.state.selected(), None, "the link waits until the chats are listed");
 
     rt.state.fixtures = fixtures;
     send(&rt, snapshot(2, many("target"), None));
     rt.frame(DT);
-    assert_eq!(rt.state.selected.as_deref(), Some("target"));
-    assert!(rt.state.screen == Screen::Session);
-    assert_eq!(rt.state.revealed.as_deref(), Some("target"));
+    assert_eq!(rt.state.selected(), Some("target"));
+    assert!(rt.state.selected().is_some());
+    assert_eq!(rt.state.revealed.as_deref(), Some("s-target"));
 
     rt.settle_all();
     rt.frame(DT);
@@ -917,11 +957,11 @@ fn selecting_a_session_scrolls_the_sidebar_to_it() {
         return;
     }
     let dir = Dir::new("reveal");
-    let mut rt = runtime(app(many("target"), &dir), (1100.0, 420.0));
+    let mut rt = runtime(app(many("target"), &dir), (1100.0, 300.0));
 
     rt.update(|s, _| {
-        crate::over::open_session(s, "target");
-        s.revealed = Some("target".into());
+        crate::over::nav::go(s, agenthail_ui::nav::Route::session("target"));
+        s.revealed = Some("s-target".into());
     });
     rt.settle_all();
     rt.frame(DT);
@@ -930,7 +970,7 @@ fn selecting_a_session_scrolls_the_sidebar_to_it() {
 
     rt.state.revealed = None;
     rt.frame(DT);
-    assert_eq!(rt.state.revealed.as_deref(), Some("target"));
+    assert_eq!(rt.state.revealed.as_deref(), Some("s-target"));
     rt.settle_all();
     rt.frame(DT);
     rt.frame(DT);
@@ -942,17 +982,18 @@ fn previous_and_next_session_from_now_walk_needs_you_from_its_first_session() {
     if !isolated("previous_and_next_session_from_now_walk_needs_you_from_its_first_session") {
         return;
     }
-    use crate::over::{Group, Need, NeedKind, Target};
+    use crate::over::{Need, NeedKind, Target};
+    use feed::derive::Group;
     let dir = Dir::new("now-step");
     let mut rt = runtime(app(sessions(&["a", "b", "c"]), &dir), (1440.0, 900.0));
-    let need = |target: Target, title: &str| Need { kind: NeedKind::Question, group: Group::Waiting, project: "Alpha".into(), project_key: "p1".into(), title: title.into(), who: "a".into(), at: "2026-11-27T08:50:00Z".into(), target, host: String::new(), label: None, questions: 0 };
+    let need = |target: Target, title: &str| Need { kind: NeedKind::Question, group: Group::Waiting, project: "Alpha".into(), project_key: "p1".into(), title: title.into(), who: "a".into(), at: "2026-11-27T08:50:00Z".into(), target, host: String::new(), label: None, questions: 0, full: String::new() };
     let cmd = |key: rune::Key| rune::KeyEvent { key, mods: rune::Mods { cmd: true, ..rune::Mods::default() } };
     rt.update(|s, _| {
         s.ov.needs = vec![need(Target::Work(zk("p1", "p1-W1")), "Approve the plan"), need(Target::Session("c".into()), "First question"), need(Target::Session("a".into()), "Second question")];
-        crate::over::go(s, Screen::Now);
+        crate::over::nav::go(s, agenthail_ui::nav::Route::Home);
     });
     rt.frame(DT);
-    let on = |rt: &Runtime<App>| (rt.state.screen == Screen::Now, crate::over::search::selected(&rt.state));
+    let on = |rt: &Runtime<App>| ((rt.state.route() == Some(&agenthail_ui::nav::Route::Home)), crate::over::search::selected(&rt.state));
 
     rt.key(cmd(rune::Key::Down));
     rt.frame(DT);
@@ -964,7 +1005,7 @@ fn previous_and_next_session_from_now_walk_needs_you_from_its_first_session() {
     rt.frame(DT);
     assert_eq!(on(&rt), (false, Some("c".into())), "previous walks back up");
 
-    rt.update(|s, _| crate::over::go(s, Screen::Now));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::Home));
     rt.frame(DT);
     rt.key(cmd(rune::Key::Up));
     rt.frame(DT);
@@ -975,7 +1016,7 @@ fn previous_and_next_session_from_now_walk_needs_you_from_its_first_session() {
 
     rt.update(|s, _| {
         s.ov.needs = (2..=5).map(|i| need(Target::Work(zk("p1", &format!("p1-W{i}"))), "Approve the plan")).chain([need(Target::Session("b".into()), "A later question")]).collect();
-        crate::over::go(s, Screen::Now);
+        crate::over::nav::go(s, agenthail_ui::nav::Route::Home);
     });
     rt.frame(DT);
     rt.key(cmd(rune::Key::Down));
@@ -984,7 +1025,7 @@ fn previous_and_next_session_from_now_walk_needs_you_from_its_first_session() {
 
     rt.update(|s, _| {
         s.ov.needs.clear();
-        crate::over::go(s, Screen::Now);
+        crate::over::nav::go(s, agenthail_ui::nav::Route::Home);
     });
     rt.frame(DT);
     rt.key(cmd(rune::Key::Down));
@@ -1003,9 +1044,9 @@ fn a_snapshot_that_did_not_touch_the_selected_session_does_not_reread_it() {
     let list = || vec![session("a", 0, held.clone()), session("b", 1, json!({}))];
     let mut rt = runtime(app(list(), &dir), (1440.0, 900.0));
 
-    rt.update(|s, _| crate::over::open_session(s, "a"));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("a")));
     rt.frame(DT);
-    assert!(rt.state.items.contains_key(&zk("p1", "W1")), "opening the session reads its work item");
+    assert!(rt.state.items.contains_key(&zk("p1", "W1")), "opening the chat reads its work item");
 
     rt.state.items.clear();
     send(&rt, snapshot(2, list(), Some(&["b"])));
@@ -1314,7 +1355,7 @@ fn read_here(rt: &mut Runtime<App>) {
     let asked = std::time::Instant::now();
     while !rt.state.ov.inbox.read_here.is_some_and(|at| at >= asked) {
         assert!(asked.elapsed() < WAIT, "this computer's decisions were not read again");
-        rt.update(|s, _| crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox));
+        rt.update(|s, _| crate::over::inbox::refresh(s.hosts.client().unwrap(), &s.ov.inbox));
         std::thread::sleep(std::time::Duration::from_millis(5));
         rt.frame(DT);
     }
@@ -1342,7 +1383,7 @@ fn jump_finds_a_session_only_the_daemon_lists_and_opens_it() {
     }
     let dir = Dir::new("jump-daemon-sessions");
     let mut a = app(sessions(&["a"]), &dir);
-    a.client = Some(answering(r#"{"sessions": [{"id": "dead1-id", "surface": "claude", "name": "Ended work", "alias": "dead1", "display": {"kind": "offline", "label": "Offline"}}], "view": {}}"#));
+    a.hosts.connected(answering(r#"{"sessions": [{"id": "dead1-id", "surface": "claude", "name": "Ended work", "alias": "dead1", "display": {"kind": "offline", "label": "Offline"}}], "view": {}}"#));
     let mut rt = runtime(a, (1440.0, 900.0));
     rt.state.ov.jump = Some(rune::TextEdit::new("d1"));
     rt.frame(DT);
@@ -1356,9 +1397,112 @@ fn jump_finds_a_session_only_the_daemon_lists_and_opens_it() {
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(DT);
-    assert!(rt.state.screen == Screen::Session && rt.state.selected.as_deref() == Some("dead1-id"), "pressing it opens the session");
+    assert!(rt.state.selected().is_some() && rt.state.selected() == Some("dead1-id"), "pressing it opens the chat");
     assert!(rt.state.ov.jump.is_none(), "Jump closes");
-    assert_eq!(crate::session(&rt.state, "dead1-id").and_then(|x| x.alias.clone()).as_deref(), Some("dead1"), "the session reads from the daemon's row");
+    assert_eq!(crate::session(&rt.state, "dead1-id").and_then(|x| x.alias.clone()).as_deref(), Some("dead1"), "the chat reads from the daemon's row");
+}
+
+#[test]
+fn jump_opens_a_session_only_the_daemon_lists_on_a_middle_click() {
+    if !isolated("jump_opens_a_session_only_the_daemon_lists_on_a_middle_click") {
+        return;
+    }
+    let dir = Dir::new("jump-daemon-middle");
+    let mut a = app(sessions(&["a"]), &dir);
+    a.hosts.connected(answering(r#"{"sessions": [{"id": "dead1-id", "surface": "claude", "name": "Ended work", "alias": "dead1", "display": {"kind": "offline", "label": "Offline"}}], "view": {}}"#));
+    let mut rt = runtime(a, (1440.0, 900.0));
+    rt.state.ov.jump = Some(rune::TextEdit::new("d1"));
+    rt.frame(DT);
+    rt.frame(0.26);
+    until(&mut rt, |s| crate::over::search::sessions_for(s).is_some_and(|f| f.is_some()));
+    rt.frame(DT);
+    rt.frame(DT);
+    let (x, y) = rt.find("hit-l:dead1-id").expect("the match is on screen");
+    rt.pointer_move(x, y);
+    rt.button_down(x, y, rune::PointerButton::Middle);
+    rt.frame(DT);
+    rt.button_up(x, y, rune::PointerButton::Middle);
+    rt.frame(DT);
+    assert!(rt.state.ov.jump.is_none(), "Jump closes");
+    assert_eq!(crate::session(&rt.state, "dead1-id").and_then(|x| x.alias.clone()).as_deref(), Some("dead1"), "the chat reads from the daemon's row");
+}
+
+#[test]
+fn jump_keeps_search_failures_out_of_the_palette() {
+    if !isolated("jump_keeps_search_failures_out_of_the_palette") {
+        return;
+    }
+    let failure = "stat /home/someone/.codex/sessions: no such file or directory";
+    let refused = (500, json!({"error": failure}).to_string());
+    let every_search_fails = Searches { chats: refused.clone(), work: refused.clone(), codex: refused };
+    let codex_flags_its_history = Searches {
+        chats: (200, r#"{"sessions": [], "view": {}}"#.into()),
+        work: (200, r#"{"items": []}"#.into()),
+        codex: (200, json!({"results": [], "remoteError": failure}).to_string()),
+    };
+    let cases = [
+        (every_search_fails, vec![crate::over::jump::CHATS_UNSEARCHABLE, crate::over::jump::WORK_UNSEARCHABLE, feed::search::CODEX_UNSEARCHABLE]),
+        (codex_flags_its_history, vec![feed::search::CODEX_UNSEARCHABLE]),
+    ];
+    for (n, (searches, lines)) in cases.into_iter().enumerate() {
+        let dir = Dir::new(&format!("jump-search-failure-{n}"));
+        let mut a = app(sessions(&["a"]), &dir);
+        a.hosts.connected(searches_answering(searches));
+        let mut rt = runtime(a, (1440.0, 900.0));
+        rt.state.ov.jump = Some(rune::TextEdit::new("importer"));
+        rt.frame(DT);
+        rt.frame(0.26);
+        until(&mut rt, |s| {
+            crate::over::search::codex_for(s).is_some_and(|f| f.is_some())
+                && crate::over::search::sessions_for(s).is_some_and(|f| f.is_some())
+                && crate::over::worksearch::found_for(s).is_some_and(|f| f.is_some())
+        });
+        rt.frame(DT);
+        let texts: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect();
+        for line in lines {
+            assert!(texts.iter().any(|t| t == line), "the palette says {line:?}: {texts:?}");
+        }
+        assert!(!texts.iter().any(|t| t.contains("stat ") || t.contains("/home") || t.contains("/.codex")), "no part of the daemon's error reaches the palette: {texts:?}");
+    }
+}
+
+struct Searches {
+    chats: (u16, String),
+    work: (u16, String),
+    codex: (u16, String),
+}
+
+fn searches_answering(searches: Searches) -> feed::catalog::Client {
+    use std::io::{BufRead, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let searches = std::sync::Arc::new(searches);
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let searches = searches.clone();
+            std::thread::spawn(move || {
+                let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+                let mut request = String::new();
+                let _ = reader.read_line(&mut request);
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                }
+                let (status, body) = if request.contains("surface=codex") {
+                    &searches.codex
+                } else if request.contains("/api/v1/ledger/search") {
+                    &searches.work
+                } else {
+                    &searches.chats
+                };
+                let mut stream = stream;
+                let _ = write!(stream, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            });
+        }
+    });
+    feed::catalog::Client::new(&base, "t")
 }
 
 const HELD: u64 = u64::MAX;
@@ -1430,7 +1574,7 @@ fn an_open_jump_asks_again_when_sessions_or_a_ledger_change_and_keeps_its_text_a
     let dir = Dir::new("jump-asks-again");
     let mut a = app(sessions(&["ended-a", "ended-b"]), &dir);
     let (client, heard) = sessions_api_heard(vec![(0, "first"), (0, "second"), (0, "third"), (0, "fourth")], true);
-    a.client = Some(client);
+    a.hosts.connected(client);
     let mut rt = runtime(a, (1440.0, 900.0));
     rt.state.ov.jump = Some(rune::TextEdit::new("ended"));
     rt.frame(DT);
@@ -1454,7 +1598,7 @@ fn an_open_jump_asks_again_when_sessions_or_a_ledger_change_and_keeps_its_text_a
         assert!(now == was || due.is_some_and(|due| changed >= due), "a change right after a reply waits out the gap from that reply");
         waiting.extend(due.filter(|_| now == was));
     }
-    let wakes = crate::wake::pending(crate::wake::Window::Main);
+    let wakes = agenthail_ui::wake::pending(agenthail_ui::wake::Window::Main);
     assert!(waiting.iter().all(|due| wakes.contains(due)), "the gap's end is a wake: {waiting:?} in {wakes:?}");
     if let Some(due) = waiting.iter().max() {
         std::thread::sleep(due.saturating_duration_since(std::time::Instant::now()));
@@ -1478,13 +1622,13 @@ fn an_open_jump_asks_again_when_sessions_or_a_ledger_change_and_keeps_its_text_a
     assert_eq!(asked(&heard), (0, 1), "a ledger change asks the work search again");
     send(&rt, Bg::Removed(vec![feed::watch::Removal { id: "second".into(), unlisted: true, rekeyed_to: None }]));
     showing(&mut rt, "third", "W3");
-    assert_eq!(asked(&heard), (1, 0), "removing a shown match asks the session search again");
+    assert_eq!(asked(&heard), (1, 0), "removing a shown match asks the chat search again");
     assert_eq!(highlighted_session(&rt).as_deref(), Some("ended-b"));
     std::thread::sleep(crate::over::search::AGAIN);
-    crate::wake::begin(crate::wake::Window::Main);
+    agenthail_ui::wake::begin(agenthail_ui::wake::Window::Main);
     assert!(rt.state.ov.live.patch("ended-b", feed::menu::Patch::Alias(Some("eb".into())), std::time::Instant::now()), "the alias lands");
     crate::rebuild(&mut rt.state);
-    let wakes = crate::wake::pending(crate::wake::Window::Main);
+    let wakes = agenthail_ui::wake::pending(agenthail_ui::wake::Window::Main);
     assert!(wakes.iter().any(|at| *at <= std::time::Instant::now()), "a rebuild after the searches drained asks for a wake itself: {wakes:?}");
     let before = search_asks(&rt.state);
     rt.frame(DT);
@@ -1537,7 +1681,7 @@ fn a_change_before_the_session_search_asks_still_asks_the_work_search_again() {
     let dir = Dir::new("jump-work-before-sessions");
     let mut a = app(sessions(&["ended-a", "ended-b"]), &dir);
     let (client, heard) = sessions_api_heard(vec![(0, "first")], true);
-    a.client = Some(client);
+    a.hosts.connected(client);
     let mut rt = runtime(a, (1440.0, 900.0));
     rt.state.ov.jump = Some(rune::TextEdit::new("ended"));
     rt.frame(DT);
@@ -1546,7 +1690,7 @@ fn a_change_before_the_session_search_asks_still_asks_the_work_search_again() {
     crate::over::search::forget_codex(&mut rt.state);
     send(&rt, overview(2, sessions(&["ended-b"])));
     rt.frame(DT);
-    assert!(crate::over::search::sessions_for(&rt.state).is_none(), "the session search hasn't asked when the change lands");
+    assert!(crate::over::search::sessions_for(&rt.state).is_none(), "the chat search hasn't asked when the change lands");
     until(&mut rt, |s| work_found(s).is_some_and(|w| w.is_ok_and(|w| w == ["W2"])) && found_ids(s).is_some());
     let works = heard.try_iter().filter(|p| p.starts_with("/api/v1/ledger/search")).count();
     assert_eq!(works, 2, "the work search asked before the change asks once more");
@@ -1560,7 +1704,7 @@ fn a_match_removed_while_jump_waits_for_the_daemon_is_asked_for_again() {
     let dir = Dir::new("jump-removed-in-flight");
     let mut a = app(sessions(&["a"]), &dir);
     let (client, heard, release) = sessions_api_holding(vec![(HELD, "first"), (0, "second")]);
-    a.client = Some(client);
+    a.hosts.connected(client);
     let mut rt = runtime(a, (1440.0, 900.0));
     rt.state.ov.jump = Some(rune::TextEdit::new("ended"));
     rt.frame(DT);
@@ -1584,7 +1728,7 @@ fn a_removal_while_jump_waits_that_the_reply_does_not_list_asks_nothing_again() 
     let dir = Dir::new("jump-unrelated-removal");
     let mut a = app(sessions(&["a"]), &dir);
     let (client, heard, release) = sessions_api_holding(vec![(HELD, "first"), (0, "second")]);
-    a.client = Some(client);
+    a.hosts.connected(client);
     let mut rt = runtime(a, (1440.0, 900.0));
     rt.state.ov.jump = Some(rune::TextEdit::new("ended"));
     rt.frame(DT);
@@ -1677,7 +1821,7 @@ fn an_open_jump_shows_the_new_name_of_a_match_only_the_daemon_finds() {
     let dir = Dir::new("jump-daemon-match-renamed");
     let mut a = app(sessions(&["a"]), &dir);
     let (client, heard, release) = held_sessions_api(vec![ended("dead1", "old"), ended("dead1", "renamed"), ended("a", "a")]);
-    a.client = Some(client);
+    a.hosts.connected(client);
     let mut rt = runtime(a, (1440.0, 900.0));
     release.send(()).unwrap();
     rt.state.ov.jump = Some(rune::TextEdit::new("ended"));
@@ -1723,7 +1867,7 @@ fn naming_a_hidden_match_only_the_daemon_finds_brings_it_into_an_open_jump() {
     let ghost = json!({"id": "ghost1", "surface": "claude", "name": unnamed});
     let named = json!({"id": "ghost1", "surface": "claude", "name": unnamed, "alias": "named"});
     let (client, heard, release) = held_sessions_api(vec![ghost, named]);
-    a.client = Some(client);
+    a.hosts.connected(client);
     let mut rt = runtime(a, (1440.0, 900.0));
     release.send(()).unwrap();
     rt.state.ov.jump = Some(rune::TextEdit::new("ended"));
@@ -1748,7 +1892,7 @@ fn a_change_while_jump_waits_for_the_daemon_asks_again_only_for_a_match_the_repl
     let dir = Dir::new("jump-changed-in-flight");
     let mut a = app(sessions(&["a"]), &dir);
     let (client, heard, release) = held_sessions_api(vec![ended("dead1", "old"), ended("dead1", "renamed"), ended("dead1", "renamed again")]);
-    a.client = Some(client);
+    a.hosts.connected(client);
     let mut rt = runtime(a, (1440.0, 900.0));
     rt.state.ov.jump = Some(rune::TextEdit::new("ended"));
     rt.frame(DT);
@@ -1779,7 +1923,7 @@ fn an_older_session_search_reply_is_dropped() {
     let dir = Dir::new("jump-session-replies");
     let mut a = app(sessions(&["a"]), &dir);
     let (client, heard, release) = sessions_api_holding(vec![(HELD, "older"), (0, "newer")]);
-    a.client = Some(client);
+    a.hosts.connected(client);
     let mut rt = runtime(a, (1440.0, 900.0));
     let typed = |rt: &mut Runtime<App>, q: &str| {
         rt.state.ov.jump = Some(rune::TextEdit::new(q));
@@ -1807,9 +1951,9 @@ fn a_late_session_match_keeps_the_highlighted_row() {
     let dir = Dir::new("jump-session-highlight");
     let mut a = app(sessions(&["a"]), &dir);
     let (client, heard, release) = sessions_api_holding(vec![(HELD, "late")]);
-    a.client = Some(client);
+    a.hosts.connected(client);
     let mut rt = runtime(a, (1440.0, 900.0));
-    rt.state.ov.jump = Some(rune::TextEdit::new("ssion"));
+    rt.state.ov.jump = Some(rune::TextEdit::new("chat"));
     rt.frame(DT);
     until(&mut rt, |_| heard.try_iter().any(|p| p.starts_with("/api/v1/snapshot")));
     let before = crate::over::jump::highlighted_pick(&rt.state).map(|p| crate::over::jump::hit_key(&p));
@@ -1829,7 +1973,7 @@ fn a_highlighted_daemon_match_stays_highlighted_once_the_session_is_listed_here(
     }
     let dir = Dir::new("jump-listed-becomes-target");
     let mut a = app(vec![session("other", 30, json!({"name": "late other", "alias": "other"}))], &dir);
-    a.client = Some(sessions_api(vec![(0, "late")]));
+    a.hosts.connected(sessions_api(vec![(0, "late")]));
     let mut rt = runtime(a, (1440.0, 900.0));
     rt.state.ov.jump = Some(rune::TextEdit::new("late"));
     rt.frame(DT);
@@ -1859,7 +2003,7 @@ fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() 
     let (release, held) = std::sync::mpsc::channel();
     let holding = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let mut a = app(sessions(&["a", "exporter"]), &dir);
-    a.client = Some(feed::catalog::Client::new(&ledger_api(tx, held, holding.clone()), "t"));
+    a.hosts.connected(feed::catalog::Client::new(&ledger_api(tx, held, holding.clone()), "t"));
     let mut rt = runtime(a, (1440.0, 900.0));
     let typed = |rt: &mut Runtime<App>, q: &str| {
         rt.state.ov.jump = Some(rune::TextEdit::new(q));
@@ -1907,7 +2051,7 @@ fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() 
     both.sort();
     assert_eq!(both, ["/api/v1/ledger/search?q=exp&limit=20", "/api/v1/ledger/search?q=export&limit=20"], "the newer query doesn't wait for the older one");
     let hits = crate::over::jump::hit_keys(&rt.state);
-    assert!(hits.len() == 2 && hits.iter().all(|h| rt.presented(h).is_some()), "the work match and the session are listed: {hits:?}");
+    assert!(hits.len() == 2 && hits.iter().all(|h| rt.presented(h).is_some()), "the work match and the chat are listed: {hits:?}");
 
     typed(&mut rt, "broken");
     rt.frame(0.21);
@@ -1924,7 +2068,7 @@ fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() 
 
     let item = "/api/v1/ledger?projectKey=shared%3Az&view=item&id=z-W9";
     crate::over::worksearch::open(&mut rt.state, &zk("shared:z", "z-W9"));
-    assert!(rt.state.screen == Screen::Work(zk("shared:z", "z-W9")));
+    assert!((rt.state.route() == Some(&agenthail_ui::nav::Route::Work { key: zk("shared:z", "z-W9") })));
     assert!(rt.state.ov.jump.is_none());
     assert_eq!(crate::over::worksearch::note(&rt.state, &zk("shared:z", "z-W9")).as_deref(), Some("Loading this work item…"));
     until(&mut rt, |s| s.ov.d.work.contains_key(&zk("shared:z", "z-W9")));
@@ -1970,7 +2114,7 @@ fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() 
 
     let (mine, other) = (zk("shared:z", "z-W9"), zk("shared:q", "z-W9"));
     crate::over::worksearch::open(&mut rt.state, &other);
-    assert!(rt.state.screen == Screen::Work(other.clone()) && rt.state.ov.notice.is_none());
+    assert!((rt.state.route() == Some(&agenthail_ui::nav::Route::Work { key: other.clone() })) && rt.state.ov.notice.is_none());
     until(&mut rt, |s| s.ov.d.work.contains_key(&other));
     assert_eq!(asked(&paths), ["/api/v1/ledger?projectKey=shared%3Aq&view=item&id=z-W9"], "the same id in another ledger is read from that ledger");
     let w = &rt.state.ov.d.work[&mine];
@@ -1983,7 +2127,7 @@ fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() 
     assert_eq!((posted["projectKey"].as_str(), posted["itemId"].as_str(), posted["action"].as_str()), (Some("shared:q"), Some("z-W9"), Some("claim")), "a move on one of them goes to its own ledger");
     assert_eq!(claimed[1], "/api/v1/ledger?projectKey=shared%3Aq&view=item&id=z-W9", "and only that one is read again");
     assert_eq!(rt.state.ov.d.work[&mine].state, "in_progress", "the other is untouched");
-    crate::over::go(&mut rt.state, Screen::Work(mine.clone()));
+    crate::over::nav::go(&mut rt.state, agenthail_ui::nav::Route::Work { key: mine.clone() });
     quiet(&mut rt);
     assert!(asked(&paths).is_empty(), "the loaded one still opens without a read");
     crate::over::work::start(&mut rt.state, &mine, feed::ledger::Move::Comment);
@@ -2027,12 +2171,12 @@ fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() 
     send(&rt, Bg::LedgersReopened);
     rt.frame(DT);
     assert_eq!(asked_n(&mut rt, &paths, 1).len(), 1, "so does a reconnect that may have missed changes");
-    crate::over::go(&mut rt.state, Screen::Now);
+    crate::over::nav::go(&mut rt.state, agenthail_ui::nav::Route::Home);
     send(&rt, Bg::LedgerChanged("shared:z".into(), std::time::Instant::now()));
     rt.frame(DT);
     quiet(&mut rt);
     assert!(asked(&paths).is_empty(), "a found item that isn't on screen isn't reread on every change");
-    crate::over::go(&mut rt.state, Screen::Work(zk("shared:z", "z-W8")));
+    crate::over::nav::go(&mut rt.state, agenthail_ui::nav::Route::Work { key: zk("shared:z", "z-W8") });
     assert_eq!(asked_n(&mut rt, &paths, 1).len(), 1, "coming back to a found item rereads it");
 
     crate::over::worksearch::open(&mut rt.state, &zk("shared:z", "z-W7"));
@@ -2046,8 +2190,8 @@ fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() 
 
     crate::over::worksearch::open(&mut rt.state, &zk("shared:z", "z-W6"));
     until(&mut rt, |s| crate::over::worksearch::note(s, &zk("shared:z", "z-W6")).is_some_and(|n| n.starts_with("Couldn't open")));
-    crate::over::go(&mut rt.state, Screen::Now);
-    crate::over::go(&mut rt.state, Screen::Work(zk("shared:z", "z-W6")));
+    crate::over::nav::go(&mut rt.state, agenthail_ui::nav::Route::Home);
+    crate::over::nav::go(&mut rt.state, agenthail_ui::nav::Route::Work { key: zk("shared:z", "z-W6") });
     quiet(&mut rt);
     send(&rt, Bg::LedgerChanged("shared:z".into(), std::time::Instant::now()));
     rt.frame(DT);
@@ -2106,7 +2250,7 @@ fn showing_one_surface_opens_every_session_of_it_with_the_search_cleared() {
     s.ov.list.status = Some("idle".into());
     crate::over::sessions::show_surface(&mut s, "codex");
     let want = crate::over::listing::request(&s);
-    assert!(matches!(s.screen, Screen::Sessions));
+    assert!(matches!(s.route(), Some(agenthail_ui::nav::Route::Sessions { .. })));
     assert_eq!((want.scope.as_str(), want.surface.as_deref(), want.query.as_str(), want.status.as_deref()), ("all", Some("codex"), "", Some("idle")), "like the Mac app, the status filter stays");
 }
 
@@ -2154,12 +2298,12 @@ fn a_turn_event_for_the_shown_session_rereads_its_deliveries() {
     let mut rt = unframed(app(sessions(&["a", "b"]), &dir));
     let (client, heard) = history_api();
     rt.update(|s, _| {
-        s.client = Some(client);
+        s.hosts.connected(client);
         s.fixtures = None;
-        crate::over::open_session(s, "a");
+        crate::over::nav::go(s, agenthail_ui::nav::Route::session("a"));
     });
     until(&mut rt, |s| !crate::ui::delivery::shown_ids(s, "a").is_empty());
-    assert_eq!(crate::ui::delivery::shown_ids(&rt.state, "a"), vec![1], "opening the session reads its deliveries");
+    assert_eq!(crate::ui::delivery::shown_ids(&rt.state, "a"), vec![1], "opening the chat reads its deliveries");
     let history = |heard: &std::sync::mpsc::Receiver<String>| heard.try_iter().filter(|p| p.starts_with("/api/v1/history?sessionId=a")).count();
     history(&heard);
     let turn = |id: &str| Bg::Changed(feed::watch::wants(&feed::watch::Event { id: 1, kind: "turn.completed".into(), data: serde_json::json!({"entityId": id}) }));
@@ -2182,9 +2326,9 @@ fn a_background_session_window_keeps_its_own_deliveries() {
     let mut rt = unframed(app(sessions(&["a", "b"]), &dir));
     let (client, heard) = history_api();
     rt.update(|s, _| {
-        s.client = Some(client);
+        s.hosts.connected(client);
         s.fixtures = None;
-        crate::over::open_session(s, "a");
+        crate::over::nav::go(s, agenthail_ui::nav::Route::session("a"));
         crate::ui::window::open(s, "b");
     });
     let shown = |rt: &Runtime<App>, id: &str| crate::ui::delivery::shown_ids(&rt.state, id);
@@ -2324,3 +2468,15 @@ fn a_pane_read_through_empty_stays_the_transcript_as_live_messages_arrive() {
     batch(&stream, 4, json!([person("u3", 1), person("u4", 2)]));
     assert!(rebuilt(&mut rt) == ["a"] && rt.state.panes["a"].read_through, "live messages after an empty read-through count");
 }
+
+#[path = "lead_chat_tests.rs"]
+mod lead_chat;
+
+#[path = "event_rows_tests.rs"]
+mod event_rows;
+
+#[path = "subagent_retry_tests.rs"]
+mod subagent_retry;
+
+#[path = "colours_tests.rs"]
+mod colours;

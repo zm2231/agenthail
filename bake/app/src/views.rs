@@ -73,7 +73,7 @@ impl Page {
             theme: 0,
             generation: 0,
             state: State::Loading,
-            messages: crate::wake::channel(),
+            messages: agenthail_ui::wake::channel(),
         }
     }
 }
@@ -112,7 +112,7 @@ pub struct Views {
 
 impl Default for Views {
     fn default() -> Views {
-        Views { pages: HashMap::new(), recent: Vec::new(), live: HashSet::new(), done: crate::wake::channel(), saves: HashMap::new(), issued: 0, asked: Vec::new(), rev: 0 }
+        Views { pages: HashMap::new(), recent: Vec::new(), live: HashSet::new(), done: agenthail_ui::wake::channel(), saves: HashMap::new(), issued: 0, asked: Vec::new(), rev: 0 }
     }
 }
 
@@ -252,7 +252,7 @@ fn decision_views(s: &App) -> (Lists, Lists) {
             shown.extend(crate::ui::waiting::open_request(s, x));
         }
     }
-    if let crate::Screen::Project(key) = &s.screen {
+    if let Some(agenthail_ui::nav::Route::Project { key, .. }) = s.route() {
         shown.extend(crate::over::crew_asks(s, key).into_iter().flat_map(|d| d.requests.iter()));
     }
     let rest = inbox.iter().filter(|d| !d.requests.iter().any(|r| shown.iter().any(|x| x.id == r.id))).map(|d| d.requests.iter().flat_map(views).collect()).collect();
@@ -336,7 +336,7 @@ pub fn pump(s: &mut App) -> bool {
         .map(|(k, _)| k.clone())
         .collect();
     for key in fetch {
-        let Some(client) = s.client.clone() else { continue };
+        let Some(client) = s.hosts.client().cloned() else { continue };
         let fetch = s.views.issue();
         if let Some(page) = s.views.pages.get_mut(&key) {
             page.fetching = Some(fetch);
@@ -403,7 +403,7 @@ fn messages(s: &mut App, key: &Key) -> bool {
                 }
             }
             Some(Message::Call { id, body }) => {
-                let Some(client) = s.client.clone() else {
+                let Some(client) = s.hosts.client().cloned() else {
                     reply(s, key, id, &Err("Not connected to Agenthail.".into()));
                     continue;
                 };
@@ -431,7 +431,7 @@ fn saved_state(body: &str) -> Option<String> {
 }
 
 fn start(s: &mut App, save: Save) {
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         answer(s, &save.waiters, &Err("Not connected to Agenthail.".into()));
         return;
     };
@@ -483,20 +483,21 @@ fn keep_state(s: &mut App, view: &Key, rev: i64, state: &str) {
 }
 
 pub fn style() -> String {
-    let p = crate::theme::paint();
-    let charts = [p.accent, p.done, p.attention, p.failed, rune::oklch(0.72, 0.13, 210.0), rune::oklch(0.72, 0.14, 320.0)];
+    let p = agenthail_ui::theme::paint();
+    let charts = [p.ink2, p.pass, p.you, p.fail, rune::oklch(0.72, 0.13, 210.0), rune::oklch(0.72, 0.14, 320.0)];
     let mut vars = vec![
-        ("--ah-text", p.text.hex()),
-        ("--ah-muted", p.muted.hex()),
-        ("--ah-faint", p.faint.hex()),
-        ("--ah-card", p.card.hex()),
-        ("--ah-raised", p.raised.hex()),
+        ("--ah-text", p.ink.hex()),
+        ("--ah-muted", p.ink2.hex()),
+        ("--ah-faint", p.ink3.hex()),
+        ("--ah-card", p.raised.hex()),
+        ("--ah-raised", p.float.hex()),
         ("--ah-line", p.line.hex()),
-        ("--ah-wash", p.wash.hex()),
+        ("--ah-wash", p.hover.hex()),
         ("--ah-accent", p.accent.hex()),
-        ("--ah-done", p.done.hex()),
-        ("--ah-failed", p.failed.hex()),
-        ("--ah-attention", p.attention.hex()),
+        ("--ah-on-accent", p.on_accent.hex()),
+        ("--ah-done", p.pass.hex()),
+        ("--ah-failed", p.fail.hex()),
+        ("--ah-attention", p.you.hex()),
     ];
     let names = ["--ah-chart-1", "--ah-chart-2", "--ah-chart-3", "--ah-chart-4", "--ah-chart-5", "--ah-chart-6"];
     vars.extend(names.into_iter().zip(charts.map(|c| c.hex())));
@@ -508,7 +509,7 @@ pub fn style() -> String {
         ("--popover", "--ah-raised"),
         ("--popover-foreground", "--ah-text"),
         ("--primary", "--ah-accent"),
-        ("--primary-foreground", "--ah-card"),
+        ("--primary-foreground", "--ah-on-accent"),
         ("--secondary", "--ah-wash"),
         ("--secondary-foreground", "--ah-text"),
         ("--muted", "--ah-wash"),
@@ -547,7 +548,7 @@ fn reply(s: &mut App, key: &Key, id: u64, result: &Result<String, String>) {
 
 #[cfg(target_os = "macos")]
 fn show(s: &mut App, key: &Key) -> bool {
-    let theme = crate::theme::paint_key();
+    let theme = agenthail_ui::theme::paint_key();
     let Some(page) = s.views.pages.get(key) else { return false };
     let Some(loaded) = page.loaded.as_ref() else { return false };
     if !page.slot.in_window() {

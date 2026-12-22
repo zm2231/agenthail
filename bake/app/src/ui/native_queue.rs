@@ -6,7 +6,7 @@ use feed::wake::Sender;
 use rune::TextEdit;
 
 use crate::{App, session};
-use crate::wake::channel;
+use agenthail_ui::wake::channel;
 
 mod view;
 
@@ -72,7 +72,7 @@ fn writable(s: &App, id: &str) -> bool {
 }
 
 fn spawn(s: &App, job: impl FnOnce(&feed::catalog::Client) -> Done + Send + 'static) {
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     let tx = s.native_queue.tx.clone();
     std::thread::spawn(move || {
         let _ = tx.send(job(&client));
@@ -112,7 +112,7 @@ fn reload(s: &mut App, id: &str) {
 }
 
 fn fetch(s: &mut App, id: &str, more: bool) {
-    if s.client.is_none() {
+    if s.hosts.client().is_none() {
         return;
     }
     let Some(q) = s.native_queue.queues.get_mut(id) else { return };
@@ -128,7 +128,7 @@ fn fetch(s: &mut App, id: &str, more: bool) {
 
 fn act(s: &mut App, id: &str, act: Act) -> Option<u64> {
     s.native_queue.menu = None;
-    if s.client.is_none() {
+    if s.hosts.client().is_none() {
         s.ov.notice = Some("Fixture mode: not sent".into());
         return None;
     }
@@ -186,7 +186,7 @@ pub fn drain(s: &mut App) -> bool {
         settled(s, done);
     }
     let shown: Vec<String> = super::window::shown_sessions(s).into_iter().filter(|id| session(s, id).is_some_and(nq::shown)).collect();
-    if s.client.is_some() {
+    if s.hosts.client().is_some() {
         for id in shown.iter().filter(|id| !s.native_queue.queues.contains_key(id.as_str())).cloned().collect::<Vec<_>>() {
             load(s, &id);
             changed = true;

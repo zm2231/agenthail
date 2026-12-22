@@ -1,0 +1,62 @@
+use feed::catalog::Session;
+use feed::decisions::Decision;
+use agenthail_ui::theme::{radius, space};
+use rune::{El, ScrollSpec, col, text};
+use rune_kit::Kit;
+
+use crate::App;
+
+use super::panel::Entry;
+
+pub const DECISIONS: &str = "decisions";
+
+pub fn open<'a>(s: &'a App, x: &Session) -> Vec<&'a Decision> {
+    let me = feed::composer::current(&s.rekeyed, &x.id);
+    let Some(found) = &s.ov.inbox.inbox else { return Vec::new() };
+    let mut list: Vec<&Decision> = found.decisions.iter().filter(|d| !d.session_id.is_empty() && feed::composer::current(&s.rekeyed, &d.session_id) == me && crate::over::need_acts::answers(d) && !crate::over::need_acts::stale(s, d)).collect();
+    for p in s.ov.d.projects.iter().filter(|p| p.lead.as_deref().is_some_and(|l| feed::composer::current(&s.rekeyed, l) == me)) {
+        for d in crate::over::crew_asks(s, &p.key) {
+            if !list.iter().any(|o| o.id() == d.id()) {
+                list.push(d);
+            }
+        }
+    }
+    list
+}
+
+fn shown<'a>(s: &'a App, x: &Session) -> (Vec<&'a Decision>, bool) {
+    let mine = super::session::waits_for_answer(s, x);
+    let me = feed::composer::current(&s.rekeyed, &x.id);
+    let listed = open(s, x).into_iter().filter(|d| !mine || feed::composer::current(&s.rekeyed, &d.session_id) != me).collect();
+    (listed, mine)
+}
+
+pub fn entries(s: &App, x: &Session) -> Vec<Entry> {
+    let (listed, mine) = shown(s, x);
+    let own = if mine { super::waiting::questions(&super::waiting::open_requests(s, x)).max(1) } else { 0 };
+    let n = listed.len() + own;
+    vec![Entry { id: DECISIONS.to_string(), title: if n == 0 { "Decisions".to_string() } else { format!("Decisions · {n}") }, closes: false }]
+}
+
+pub fn body(s: &App, x: &Session, _: &str, k: &Kit) -> El {
+    let (listed, mine) = shown(s, x);
+    let mine = mine.then(|| col().w_full().pb(space::S12).child(col().key("own-asks").w_full().radius(radius::CARD).fill(agenthail_ui::theme::you_wash()).child(super::waiting::waiting_card(s, x, super::waiting::question, false, k))));
+    if listed.is_empty() && mine.is_none() {
+        return col()
+            .key("panel-decisions")
+            .w_full()
+            .grow(1.0)
+            .items_center()
+            .justify_center()
+            .gap(space::S8)
+            .padding(space::S24)
+            .child(text("Nothing waiting on you").font(k.text(agenthail_ui::theme::BODY_STRONG)).color(agenthail_ui::theme::ink2()))
+            .child(text("Questions from this chat land here and stay until you answer them.").font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink3()).wrap().max_w(260.0));
+    }
+    col()
+        .key("panel-decisions")
+        .w_full()
+        .h_full()
+        .scroll(ScrollSpec { stick_bottom: false })
+        .child(col().w_full().px(super::panel::INSET).gap(space::S12).pt(space::S4).pb(space::S48).children(mine).children(listed.into_iter().map(|d| crate::over::decision_card::card(s, d, None, k, k))))
+}

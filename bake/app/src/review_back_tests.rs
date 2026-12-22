@@ -164,8 +164,8 @@ fn reviewing_with(name: &str, reads_fail: Arc<std::sync::atomic::AtomicBool>) ->
     let verdicts = Arc::new(Mutex::new(Vec::new()));
     let base = review_api(verdicts.clone(), reads_fail);
     rt.update(|s, _| {
-        s.client = Some(feed::catalog::Client::new(&base, "t"));
-        crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox);
+        s.hosts.connected(feed::catalog::Client::new(&base, "t"));
+        crate::over::inbox::refresh(s.hosts.client().unwrap(), &s.ov.inbox);
     });
     let (w1, w2) = (zk("project:p1", "W1"), zk("project:p1", "W2"));
     until(&mut rt, |s| s.ov.d.work.contains_key(&w1) && s.ov.d.work.contains_key(&w2) && crate::over::work_review(s, &w1).is_some() && crate::over::work_review(s, &w2).is_some());
@@ -178,9 +178,9 @@ fn reviewing(name: &str, reads_fail: bool) -> (Runtime<App>, Verdicts, Dir) {
 }
 
 fn open(rt: &mut Runtime<App>, key: &feed::derive::WorkKey) -> feed::decisions::Decision {
-    rt.update(|s, _| crate::over::go(s, Screen::Work(key.clone())));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::Work { key: key.clone() }));
     rt.frame(DT);
-    assert!(shown_texts(rt).iter().any(|t| t == "Waiting on you"));
+    assert!(shown_texts(rt).iter().any(|t| t == "Your move"));
     crate::over::work_review(&rt.state, key).unwrap()
 }
 
@@ -199,12 +199,12 @@ fn approving_on_the_work_page_shows_it_approved_at_once() {
     assert!(!needs_for(&rt.state, &w1), "its Needs you row goes as soon as the approval is confirmed");
     assert!(needs_for(&rt.state, &w2), "the other review still needs you");
     until(&mut rt, |s| s.ov.d.work[&w1].state == "done");
-    rt.update(|s, _| crate::over::go(s, Screen::Work(w1.clone())));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::Work { key: w1.clone() }));
     rt.frame(DT);
     let texts = shown_texts(&rt);
     assert!(texts.iter().any(|t| t == "You approved it."), "{texts:?}");
     assert!(texts.iter().any(|t| t == "Done. Nothing waits on you."), "{texts:?}");
-    assert!(!texts.iter().any(|t| t == "Waiting on you" || t == feed::review::UNLISTED), "{texts:?}");
+    assert!(!texts.iter().any(|t| t == "Your move" || t == feed::review::UNLISTED), "{texts:?}");
     assert_eq!(verdicts.lock().unwrap().as_slice(), [("W1".to_string(), "approve".to_string())]);
 
     send(&rt, Bg::Ledger("p1".into(), stale, Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(in_review("W1")).unwrap())], actors: Default::default(), asked: Vec::new(), actors_at: stale, steps: Default::default() })));
@@ -231,11 +231,11 @@ fn asking_for_changes_on_the_work_page_shows_it_sent_back_at_once() {
     assert!(!needs_for(&rt.state, &w2), "its Needs you row goes as soon as it's confirmed");
     assert!(needs_for(&rt.state, &w1), "the other review still needs you");
     until(&mut rt, |s| s.ov.d.work[&w2].state == "in_progress");
-    rt.update(|s, _| crate::over::go(s, Screen::Work(w2.clone())));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::Work { key: w2.clone() }));
     rt.frame(DT);
     let texts = shown_texts(&rt);
     assert!(texts.iter().any(|t| t == "You sent it back with your note."), "{texts:?}");
-    assert!(!texts.iter().any(|t| t == "Waiting on you" || t == feed::review::UNLISTED), "{texts:?}");
+    assert!(!texts.iter().any(|t| t == "Your move" || t == feed::review::UNLISTED), "{texts:?}");
     assert_eq!(verdicts.lock().unwrap().as_slice(), [("W2".to_string(), "reject".to_string())]);
 }
 
@@ -254,12 +254,12 @@ fn a_confirmed_review_whose_item_cant_be_read_back_says_what_was_sent() {
     rt.frame(DT);
     assert!(!needs_for(&rt.state, &w1), "a confirmed approval leaves Needs you even before the item is read again");
     assert_eq!(rt.state.ov.d.work[&w1].state, "in_review");
-    rt.update(|s, _| crate::over::go(s, Screen::Work(w1.clone())));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::Work { key: w1.clone() }));
     rt.frame(DT);
     let texts = shown_texts(&rt);
     assert!(texts.iter().any(|t| t == "You approved it."), "the page shows what was sent before the item is read again: {texts:?}");
     assert!(texts.iter().any(|t| t == "Done. Nothing waits on you."), "{texts:?}");
-    assert!(!texts.iter().any(|t| t == "Waiting on you" || t == feed::review::UNLISTED), "{texts:?}");
+    assert!(!texts.iter().any(|t| t == "Your move" || t == feed::review::UNLISTED), "{texts:?}");
 
     let now = std::time::Instant::now();
     let mut done: serde_json::Value = in_review("W1");
@@ -276,8 +276,8 @@ fn a_confirmed_review_whose_item_cant_be_read_back_says_what_was_sent() {
     send(&rt, Bg::Ledger("p1".into(), std::time::Instant::now(), Ok(feed::derive::live::Ledger { rows: vec![Arc::new(serde_json::from_value(in_review("W1")).unwrap())], actors: Default::default(), asked: Vec::new(), actors_at: now, steps: Default::default() })));
     rt.frame(DT);
     rt.frame(DT);
-    rt.update(|s, _| crate::over::go(s, Screen::Now));
-    rt.update(|s, _| crate::over::go(s, Screen::Work(w1.clone())));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::Home));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::Work { key: w1.clone() }));
     rt.frame(DT);
     let texts = shown_texts(&rt);
     assert!(!texts.iter().any(|t| t == "You approved it." || t == "Approved"), "a later review of the same item starts clean: {texts:?}");
@@ -303,17 +303,19 @@ fn a_later_submit_brings_the_review_back_to_needs_you() {
     rt.frame(DT);
     assert!(rt.state.ov.inbox.reviewed.is_empty());
     assert!(!needs_for(&rt.state, &w1), "until your reviews list it again, Now doesn't ask for it");
-    rt.update(|s, _| crate::over::go(s, Screen::Work(w1.clone())));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::Work { key: w1.clone() }));
     rt.frame(DT);
     let texts = shown_texts(&rt);
     assert!(texts.iter().any(|t| t == "In review") && texts.iter().any(|t| t == feed::review::UNLISTED), "an unlisted review doesn't claim it waits on you: {texts:?}");
-    assert!(!texts.iter().any(|t| t == "Asked for changes" || t == "You sent it back with your note." || t == "Waiting on you"), "{texts:?}");
+    assert!(!texts.iter().any(|t| t == "Asked for changes" || t == "You sent it back with your note." || t == "Your move"), "{texts:?}");
+    let ink = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref() == Some(feed::review::UNLISTED)).and_then(|e| e.text_color);
+    assert_eq!(ink, Some(agenthail_ui::theme::ink2()), "a note that isn't the person's move isn't amber");
     verdicts.lock().unwrap().clear();
     read_here(&mut rt);
     until(&mut rt, |s| s.ov.d.work.contains_key(&w1) && crate::over::work_review(s, &w1).is_some());
     rt.frame(DT);
     assert!(needs_for(&rt.state, &w1), "once your reviews list the new submit, Now asks for it");
-    assert!(shown_texts(&rt).iter().any(|t| t == "Waiting on you"), "and its page takes the review");
+    assert!(shown_texts(&rt).iter().any(|t| t == "Your move"), "and its page takes the review");
 }
 
 #[test]
@@ -346,7 +348,7 @@ fn a_verdict_does_not_come_back_after_the_item_passes_through_check_again() {
     rt.update(|s, _| crate::over::inbox::review(s, &d, feed::review::Verdict::Reject, "Please change the wording"));
     sent(&mut rt);
     until(&mut rt, |s| s.ov.d.work[&w2].state == "in_progress");
-    rt.update(|s, _| crate::over::go(s, Screen::Work(w2.clone())));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::Work { key: w2.clone() }));
     rt.frame(DT);
     assert!(shown_texts(&rt).iter().any(|t| t == "You sent it back with your note."));
     let rows = |state: &str, phase: &str| {
@@ -383,7 +385,7 @@ fn a_found_item_whose_read_back_fails_is_read_again_until_it_lands() {
     sent(&mut rt);
     until(&mut rt, |s| crate::over::worksearch::note(s, &w3).is_some_and(|n| n.starts_with("Couldn't refresh")));
     assert_eq!(rt.state.ov.d.work[&w3].state, "in_review");
-    rt.update(|s, _| crate::over::go(s, Screen::Work(w3.clone())));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::Work { key: w3.clone() }));
     rt.frame(DT);
     assert!(shown_texts(&rt).iter().any(|t| t == "You approved it."));
     fail.store(false, std::sync::atomic::Ordering::SeqCst);
@@ -482,7 +484,7 @@ fn an_open_work_page_follows_its_project_to_a_new_ledger_key() {
     let (w1, w3) = (zk("project:p1", "W1"), zk("project:p1", "W3"));
     rt.update(|s, _| crate::over::worksearch::open(s, &w3));
     until(&mut rt, |s| s.ov.d.work.contains_key(&w3));
-    rt.update(|s, _| crate::over::go(s, Screen::Work(w1.clone())));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::Work { key: w1.clone() }));
     rt.frame(DT);
     let mut raw = recorded(2, sessions(&["a"]));
     raw.projects = serde_json::from_value(json!([{"id": "p1", "displayName": "Alpha", "ledgerKey": "shared:p1", "lastActive": at(2)}])).unwrap();
@@ -490,17 +492,15 @@ fn an_open_work_page_follows_its_project_to_a_new_ledger_key() {
     rt.frame(DT);
     rt.frame(DT);
     let (moved1, moved3) = (zk("shared:p1", "W1"), zk("shared:p1", "W3"));
-    assert!(rt.state.screen == Screen::Work(moved1.clone()), "the open page moves to the item's new key");
+    assert!((rt.state.route() == Some(&agenthail_ui::nav::Route::Work { key: moved1.clone() })), "the open page moves to the item's new key");
     assert!(shown_texts(&rt).iter().any(|t| t == "Ship W1"), "and still shows it");
-    use crate::over::nav::Place;
-    let places = rt.state.ov.history.places().to_vec();
-    assert!(places.contains(&Place::Work(moved3.clone())) && !places.contains(&Place::Work(w3.clone())), "a page opened from search earlier moves too");
-    assert_eq!(rt.state.ov.history.current(), Some(&Place::Work(moved1.clone())), "the page shown is kept under its new key");
+    let back = rt.state.nav.state().back().to_vec();
+    assert!(back.contains(&agenthail_ui::nav::Route::Work { key: moved3.clone() }) && !back.contains(&agenthail_ui::nav::Route::Work { key: w3.clone() }), "a page opened from search earlier moves too");
 
     rt.update(|s, _| {
         assert!(crate::over::nav::back(s), "an earlier page");
     });
-    assert!(rt.state.screen == Screen::Work(moved3.clone()), "Back returns to the earlier page under its new key");
+    assert!((rt.state.route() == Some(&agenthail_ui::nav::Route::Work { key: moved3.clone() })), "Back returns to the earlier page under its new key");
     until(&mut rt, |s| s.ov.d.work.contains_key(&moved3));
     rt.frame(DT);
     assert!(!rt.state.ov.d.work.contains_key(&w3), "it is read under the new key and the old copy goes");
@@ -524,7 +524,7 @@ fn a_work_page_not_read_yet_follows_its_project_to_a_new_ledger_key() {
     send(&rt, Bg::Overview(Box::new(fetched(raw))));
     rt.frame(DT);
     let moved = zk("shared:p1", "W3");
-    assert!(rt.state.screen == Screen::Work(moved.clone()), "a page whose item never loaded still moves to the new key");
+    assert!((rt.state.route() == Some(&agenthail_ui::nav::Route::Work { key: moved.clone() })), "a page whose item never loaded still moves to the new key");
     until(&mut rt, |s| s.ov.d.work.contains_key(&moved));
     rt.frame(DT);
     assert!(!rt.state.ov.d.work.contains_key(&w3));
@@ -554,7 +554,7 @@ fn a_search_result_listed_before_a_rekey_opens_under_the_new_key() {
     rt.pointer_up(x, y);
     rt.frame(DT);
     let moved = zk("shared:p1", "W3");
-    assert!(rt.state.screen == Screen::Work(moved.clone()), "pressing it opens the item under its new key");
+    assert!((rt.state.route() == Some(&agenthail_ui::nav::Route::Work { key: moved.clone() })), "pressing it opens the item under its new key");
     until(&mut rt, |s| s.ov.d.work.contains_key(&moved));
 }
 
@@ -579,7 +579,7 @@ fn a_search_answered_after_a_rekey_opens_under_the_new_key() {
     let hit = crate::over::jump::hit_keys(&rt.state).into_iter().find(|k| k.contains("W3")).expect("the search result is listed");
     assert!(hit.contains("shared:p1") && !hit.contains("project:p1"), "a result that answers after the move carries the new key: {hit}");
     crate::over::worksearch::open(&mut rt.state, &zk("project:p1", "W3"));
-    assert!(rt.state.screen == Screen::Work(zk("shared:p1", "W3")), "an item opened by its old key opens under the new one");
+    assert!((rt.state.route() == Some(&agenthail_ui::nav::Route::Work { key: zk("shared:p1", "W3") })), "an item opened by its old key opens under the new one");
 }
 
 #[test]
@@ -596,13 +596,13 @@ fn a_work_page_follows_its_project_when_a_renamed_remote_changes_its_id_and_key(
     };
     send(&rt, Bg::Overview(Box::new(fetched(project(2, "p1", "project:p1")))));
     rt.frame(DT);
-    rt.update(|s, _| crate::over::go(s, Screen::Work(w1.clone())));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::Work { key: w1.clone() }));
     rt.frame(DT);
     assert!(shown_texts(&rt).iter().any(|t| t == "Ship W1"));
     send(&rt, Bg::Overview(Box::new(fetched(project(3, "repo:github.com/o/alpha-renamed", "shared:p1")))));
     rt.frame(DT);
     let moved = zk("shared:p1", "W1");
-    assert!(rt.state.screen == Screen::Work(moved.clone()), "the page follows the folder's project to its new key");
+    assert!((rt.state.route() == Some(&agenthail_ui::nav::Route::Work { key: moved.clone() })), "the page follows the folder's project to its new key");
     until(&mut rt, |s| s.ov.d.work.contains_key(&moved));
     rt.frame(DT);
     assert!(shown_texts(&rt).iter().any(|t| t == "Ship W1"), "{:?}", shown_texts(&rt));
@@ -674,9 +674,9 @@ fn an_item_resubmitted_before_you_press_is_left_undecided_and_said_plainly() {
     let newer = crate::over::work_review(&rt.state, &w1).unwrap();
     assert_eq!(newer.proof_line().as_deref(), Some("1 passed"), "the newer submit's proof is what's listed");
     let texts = shown_texts(&rt);
-    assert!(texts.iter().any(|t| t == "Waiting on you") && texts.contains(&note), "the Work page says it changed: {texts:?}");
+    assert!(texts.iter().any(|t| t == "Your move") && texts.contains(&note), "the Work page says it changed: {texts:?}");
     assert!(needs_for(&rt.state, &w1), "Now still asks for it");
-    rt.update(|s, _| crate::over::go(s, Screen::Now));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::Home));
     rt.frame(DT);
     rt.frame(DT);
     assert!(shown_texts(&rt).contains(&note), "Now says it changed too: {:?}", shown_texts(&rt));
@@ -797,9 +797,9 @@ fn approving_shows_the_new_phase_and_moves_on_to_the_next_review_at_once() {
     rt.update(|s, _| crate::over::inbox::review(s, &d, feed::review::Verdict::Approve, ""));
     sent(&mut rt);
     rt.frame(DT);
-    assert!(rt.state.screen == Screen::Work(w2.clone()), "the next review opens");
+    assert!((rt.state.route() == Some(&agenthail_ui::nav::Route::Work { key: w2.clone() })), "the next review opens");
     assert!(rt.state.ov.notice.as_deref().is_some_and(|n| n.starts_with("Approved")), "{:?}", rt.state.ov.notice);
-    rt.update(|s, _| crate::over::go(s, Screen::Work(w1.clone())));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::Work { key: w1.clone() }));
     rt.frame(DT);
     assert_eq!(rt.state.ov.d.work[&w1].state, "in_review", "the item hasn't been read again yet");
     let texts = shown_texts(&rt);
@@ -829,9 +829,9 @@ fn asking_for_changes_shows_it_back_in_build_and_moves_on() {
     });
     sent(&mut rt);
     rt.frame(DT);
-    assert!(rt.state.screen != Screen::Work(w2.clone()), "the next thing that needs you opens");
+    assert!(rt.state.route() != Some(&agenthail_ui::nav::Route::Work { key: w2.clone() }), "the next thing that needs you opens");
     assert!(rt.state.ov.notice.as_deref().is_some_and(|n| n.starts_with("Asked for changes")), "{:?}", rt.state.ov.notice);
-    rt.update(|s, _| crate::over::go(s, Screen::Work(w2.clone())));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::Work { key: w2.clone() }));
     rt.frame(DT);
     let texts = shown_texts(&rt);
     assert!(texts.iter().any(|t| t == "You sent it back with your note."), "{texts:?}");
@@ -859,7 +859,7 @@ fn approving_a_feature_skips_the_items_it_covered_even_when_they_were_never_read
     rt.update(|s, _| crate::over::inbox::review(s, &d, feed::review::Verdict::Approve, ""));
     sent(&mut rt);
     rt.frame(DT);
-    assert!(rt.state.screen == Screen::Work(w1.clone()), "the approval covered W3, so nothing else opens");
+    assert!((rt.state.route() == Some(&agenthail_ui::nav::Route::Work { key: w1.clone() })), "the approval covered W3, so nothing else opens");
     assert_eq!(rt.state.ov.notice.as_deref(), Some("Approved. Nothing else needs you."));
 }
 
@@ -881,7 +881,7 @@ fn approving_a_feature_still_moves_on_to_a_covered_item_submitted_again_since() 
     rt.frame(DT);
     sent(&mut rt);
     rt.frame(DT);
-    assert!(rt.state.screen == Screen::Work(w2.clone()), "W2 was submitted again after the approval it was covered by, so it opens next: {:?}", rt.state.ov.notice);
+    assert!((rt.state.route() == Some(&agenthail_ui::nav::Route::Work { key: w2.clone() })), "W2 was submitted again after the approval it was covered by, so it opens next: {:?}", rt.state.ov.notice);
 }
 
 #[test]
@@ -896,7 +896,7 @@ fn deciding_with_nothing_else_waiting_says_so_and_stays() {
         s.ov.needs.retain(|n| n.target == crate::over::Target::Work(w1.clone()));
         crate::over::advance(s, &[crate::over::Target::Work(w1.clone())], "Approved".into());
     });
-    assert!(rt.state.screen == Screen::Work(w1.clone()));
+    assert!((rt.state.route() == Some(&agenthail_ui::nav::Route::Work { key: w1.clone() })));
     assert_eq!(rt.state.ov.notice.as_deref(), Some("Approved. Nothing else needs you."));
 }
 
@@ -909,10 +909,10 @@ fn the_review_card_has_next_waiting_by_click_and_shortcut() {
     let (w1, w2) = (zk("project:p1", "W1"), zk("project:p1", "W2"));
     open(&mut rt, &w1);
     press_key(&mut rt, "work-next");
-    assert!(rt.state.screen == Screen::Work(w2.clone()), "Next waiting opens the next review");
+    assert!((rt.state.route() == Some(&agenthail_ui::nav::Route::Work { key: w2.clone() })), "Next waiting opens the next review");
     rt.key(rune::KeyEvent { key: rune::Key::Command('j'), mods: rune::Mods { cmd: true, ..rune::Mods::default() } });
     rt.frame(DT);
-    assert!(matches!(&rt.state.screen, Screen::Work(k) if k.id != "W2"), "and so does its shortcut");
+    assert!(matches!(rt.state.route(), Some(agenthail_ui::nav::Route::Work { key }) if key.id != "W2"), "and so does its shortcut");
 }
 
 fn render(rt: &mut Runtime<App>, path: &std::path::Path) {
@@ -940,7 +940,7 @@ fn shot() {
     rt.update(|s, _| crate::over::inbox::review(s, &d, feed::review::Verdict::Approve, ""));
     sent(&mut rt);
     render(&mut rt, &out.join("2-after-approve.png"));
-    rt.update(|s, _| crate::over::go(s, Screen::Work(w1.clone())));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::Work { key: w1.clone() }));
     render(&mut rt, &out.join("3-approved-item-before-reread.png"));
     ITEMS_HELD.store(false, std::sync::atomic::Ordering::SeqCst);
 }

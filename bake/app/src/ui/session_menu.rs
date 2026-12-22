@@ -8,10 +8,10 @@ use feed::settings::{self, Chip, Choice, ContextUsage, ModelOption, Pick, Sessio
 use feed::wake::Sender;
 use rune::{PointerPress, TextEdit};
 
-use crate::{App, Screen, open_link, session};
-use crate::wake::channel;
+use crate::{App, open_link, session};
+use agenthail_ui::wake::channel;
 
-pub use super::session_dialogs::{Marks, button, drawn_marks, overlays};
+pub use super::session_dialogs::{Marks, button, overlays};
 
 const RETRY: Duration = Duration::from_secs(30);
 
@@ -125,7 +125,7 @@ pub fn chips_for(s: &App, id: &str) -> Vec<Chip> {
 }
 
 fn spawn(s: &App, after: Duration, job: impl FnOnce(&Client) -> Option<Done> + Send + 'static) {
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     let tx = s.menus.tx.clone();
     std::thread::spawn(move || {
         std::thread::sleep(after);
@@ -182,7 +182,7 @@ pub fn load(s: &mut App, id: &str) {
 }
 
 pub(crate) fn changed(s: &mut App, id: &str) {
-    if s.client.is_none() || !super::window::shown_sessions(s).iter().any(|x| x == id) {
+    if s.hosts.client().is_none() || !super::window::shown_sessions(s).iter().any(|x| x == id) {
         return;
     }
     s.menus.refreshed.insert(id.to_string(), Instant::now());
@@ -191,7 +191,7 @@ pub(crate) fn changed(s: &mut App, id: &str) {
 }
 
 pub(crate) fn agent_mode_changed(s: &mut App, id: &str) {
-    if s.client.is_some() && session(s, id).is_some_and(|x| feed::create::is_acp(&x.surface)) {
+    if s.hosts.client().is_some() && session(s, id).is_some_and(|x| feed::create::is_acp(&x.surface)) {
         fetch_settings(s, id, Duration::ZERO);
     }
 }
@@ -214,16 +214,16 @@ pub(crate) fn streamed_context(s: &mut App, id: &str, usage: Option<ContextUsage
 }
 
 pub fn ensure_models(s: &mut App, id: &str) {
-    if s.client.is_none() || session(s, id).is_none() {
+    if s.hosts.client().is_none() || session(s, id).is_none() {
         return;
     }
-    if !s.menus.settings.contains_key(id) && s.menus.settings_asked.get(id).is_none_or(|at| crate::wake::due_after(*at, RETRY)) {
+    if !s.menus.settings.contains_key(id) && s.menus.settings_asked.get(id).is_none_or(|at| agenthail_ui::wake::due_after(*at, RETRY)) {
         s.menus.settings_asked.insert(id.to_string(), Instant::now());
         fetch_settings(s, id, Duration::ZERO);
     }
     let retry = match s.menus.models_asked.get(id) {
         None => true,
-        Some(at) => s.menus.models_error.contains_key(id) && crate::wake::due_after(*at, RETRY),
+        Some(at) => s.menus.models_error.contains_key(id) && agenthail_ui::wake::due_after(*at, RETRY),
     };
     if retry {
         fetch_models(s, id);
@@ -232,7 +232,7 @@ pub fn ensure_models(s: &mut App, id: &str) {
 
 fn fetch_models(s: &mut App, id: &str) {
     let surface = session(s, id).map(|x| x.surface.clone()).unwrap_or_default();
-    if surface.is_empty() || s.client.is_none() || !s.menus.models_loading.insert(id.to_string()) {
+    if surface.is_empty() || s.hosts.client().is_none() || !s.menus.models_loading.insert(id.to_string()) {
         return;
     }
     s.menus.models_asked.insert(id.to_string(), Instant::now());
@@ -248,7 +248,7 @@ fn failed_now(s: &mut App, id: &str) {
 }
 
 fn refresh_shown(s: &mut App) {
-    if s.client.is_none() {
+    if s.hosts.client().is_none() {
         return;
     }
     let shown = super::window::shown_sessions(s);
@@ -264,7 +264,7 @@ fn refresh_one(s: &mut App, id: &str) {
     }
     let unread = s.menus.settings.get(id).is_some_and(|x| x.agent_mode_unread);
     let failed = unread || s.menus.note.contains_key(id) || s.menus.context_error.contains_key(id) || s.menus.models_error.contains_key(id);
-    let due = s.menus.refreshed.get(id).is_none_or(|at| crate::wake::due_after(*at, RETRY));
+    let due = s.menus.refreshed.get(id).is_none_or(|at| agenthail_ui::wake::due_after(*at, RETRY));
     if !failed || !due {
         return;
     }
@@ -281,7 +281,7 @@ fn refresh_one(s: &mut App, id: &str) {
 }
 
 pub(super) fn not_sent(s: &mut App) -> bool {
-    if s.client.is_none() {
+    if s.hosts.client().is_none() {
         s.ov.notice = Some("Fixture mode: not sent".into());
         return true;
     }
@@ -343,7 +343,7 @@ pub fn run(s: &mut App, id: &str, act: Act) {
             super::gone::recheck(s, id);
             if act == Act::Archive(true) {
                 let project = super::gone::shown(s, id).and_then(|x| crate::over::ui::project_for(s, x));
-                let order = crate::over::ui::sidebar_order(s, project.as_deref(), Some(id));
+                let order = crate::shell::rows::order(s, project.as_deref(), Some(id));
                 s.menus.leaving.insert(id.to_string(), order);
             }
             let revision = super::gone::shown(s, id).and_then(|x| x.read_state.as_ref()).map(|r| r.revision.clone()).unwrap_or_default();
@@ -367,6 +367,23 @@ pub fn run(s: &mut App, id: &str, act: Act) {
             });
         }
     }
+}
+
+pub fn close(s: &mut App) {
+    s.menus.open = None;
+    s.menus.chip = None;
+    s.menus.confirm = None;
+}
+
+pub(crate) fn rekey(s: &mut App, old: &str, new: &str) {
+    let m = &mut s.menus;
+    let ids = m.open.iter_mut().map(|o| &mut o.session).chain(m.chip.iter_mut().map(|(id, _)| id)).chain(m.confirm.iter_mut().map(|c| &mut c.session)).chain(m.renaming.iter_mut());
+    for id in ids.filter(|id| *id == old) {
+        *id = new.to_string();
+    }
+    crate::move_key(&mut m.settings, old, new);
+    crate::move_key(&mut m.models, old, new);
+    crate::move_key(&mut m.models_error, old, new);
 }
 
 pub fn changing(s: &App, id: &str) -> bool {
@@ -433,7 +450,7 @@ pub fn save_rename(s: &mut App) {
         return;
     }
     if changing(s, &id) || !super::gone::settled(s, &id) || !s.menus.busy.insert((id.clone(), "menu")) {
-        s.menus.rename_error = Some("Another change to this session is still on its way.".into());
+        s.menus.rename_error = Some("Another change to this chat is still on its way.".into());
         return;
     }
     super::gone::recheck(s, &id);
@@ -482,13 +499,13 @@ fn stamp() -> String {
 fn leave_archived(s: &mut App, id: &str) {
     let Some(order) = s.menus.leaving.remove(id) else { return };
     let now = feed::composer::current(&s.rekeyed, id).to_string();
-    if s.screen != Screen::Session || s.selected.as_deref() != Some(now.as_str()) {
+    if s.selected().is_none() || s.selected() != Some(now.as_str()) {
         return;
     }
     let order: Vec<String> = order.iter().map(|x| feed::composer::current(&s.rekeyed, x).to_string()).collect();
     match feed::gone::next_after(&order, &now, |x| session(s, x).is_some_and(|x| !x.archived)) {
-        Some(next) => crate::over::open_session(s, &next),
-        None => crate::over::go(s, Screen::Now),
+        Some(next) => crate::over::nav::go(s, agenthail_ui::nav::Route::session(&next)),
+        None => crate::over::nav::go(s, agenthail_ui::nav::Route::Home),
     }
 }
 
@@ -562,9 +579,6 @@ fn settled(s: &mut App, done: Done) {
             if act == Act::Archive(true) {
                 leave_archived(s, &id);
             }
-            if act == Act::Reopen {
-                super::tabs::reopened(s, &id, Ok(()));
-            }
         }
         Done::Reopened(id, act, Ok(unstarted)) => {
             let doing = verb(&act);
@@ -578,9 +592,6 @@ fn settled(s: &mut App, done: Done) {
             s.menus.busy.remove(&(id.clone(), "menu"));
             super::gone::recheck(s, &id);
             s.menus.leaving.remove(&id);
-            if act == Act::Reopen {
-                super::tabs::reopened(s, &id, Err(error.maybe_delivered));
-            }
             crate::over::say_on(s, &id, failure(verb(&act), &error));
         }
         Done::Renamed(id, seq, result) => {
@@ -673,7 +684,7 @@ pub fn drain(s: &mut App) -> bool {
         changed = true;
     }
     if let Some(at) = s.ov.live.next_expiry() {
-        crate::wake::by(at);
+        agenthail_ui::wake::by(at);
     }
     if let Some((id, key)) = s.menus.chip.clone()
         && !chips_for(s, &id).iter().any(|c| c.key == key && c.changeable)

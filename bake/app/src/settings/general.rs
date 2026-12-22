@@ -1,6 +1,6 @@
 use feed::prefs::{self, Failure, Person};
 use rune::{El, Tx, row};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, RadioGroup, RadioItem, TextInput};
+use rune_kit::{ControlSize, Kit, RadioGroup, RadioItem, TextInput};
 
 use super::parts::{self, line, section};
 use super::{Prefs, Read, Section, busy, write};
@@ -27,7 +27,7 @@ fn name_section(s: &Prefs, person: &Person, writable: bool, k: &Kit) -> El {
         .on_submit(move |s: &mut Prefs, _: &mut Tx| save_name(s, &current))
         .build(k);
     let current = person.clone();
-    let save = Button::new("Save")
+    let save = parts::button("Save")
         .control_size(ControlSize::Small)
         .disabled(!writable || busy || prefs::name_submission(&s.name.text, person).is_none())
         .on_press(move |s: &mut Prefs| save_name(s, &current))
@@ -35,8 +35,7 @@ fn name_section(s: &Prefs, person: &Person, writable: bool, k: &Kit) -> El {
         .key("settings-name-save");
     let mut buttons = row().gap(8.0).items_center().child(save);
     if person.set {
-        let reset = Button::new("Use This Account's Name")
-            .variant(ButtonVariant::Ghost)
+        let reset = parts::button("Use this account's name")
             .control_size(ControlSize::Small)
             .disabled(!writable || busy)
             .on_press(|s: &mut Prefs| {
@@ -47,17 +46,17 @@ fn name_section(s: &Prefs, person: &Person, writable: bool, k: &Kit) -> El {
             .key("settings-name-reset");
         buttons = buttons.child(reset);
     }
-    let field = rune::col().w_full().gap(10.0).px(14.0).py(12.0).child(input).child(buttons);
+    let field = rune::col().w_full().gap(12.0).px(16.0).py(12.0).child(input).child(buttons);
     section("Your name", vec![field], Some(prefs::name_footer(person)), k)
 }
 
 fn composer(k: &Kit) -> El {
     let shown = !feed::notice::shared().hidden;
-    let flip = parts::switch("turn-notice", "Show the terminal session note above the composer", shown, false, |_: &mut Prefs| {
+    let flip = parts::switch("turn-notice", "Show the terminal session note above the message box", shown, false, |_: &mut Prefs| {
         feed::notice::change(|n| n.set_shown(n.hidden));
-        crate::wake::poke();
+        agenthail_ui::wake::poke();
     }, k);
-    section("Composer", vec![line("Show the terminal session note above the composer", None, flip, k)], None, k)
+    section("Message box", vec![line("Show the terminal session note above the message box", None, flip, k)], None, k)
 }
 
 fn delivery(s: &Prefs, current: &str, writable: bool, k: &Kit) -> El {
@@ -70,8 +69,8 @@ fn delivery(s: &Prefs, current: &str, writable: bool, k: &Kit) -> El {
     let group = RadioGroup::new().item(item("Queue the message (default)", "queue")).item(item("Steer the running turn", "steer")).disabled(off).build(k);
     section(
         "Sending while an agent works",
-        vec![row().w_full().px(14.0).py(12.0).child(group).key("settings-delivery")],
-        Some("The Steer now / After this turn chip by the composer switches one message the other way. Agents that can't be steered mid-turn send queued messages after the turn. This setting is shared with your iPhone and other Agenthail apps.".into()), k)
+        vec![row().w_full().px(16.0).py(12.0).child(group).key("settings-delivery")],
+        Some("The Steer now / After this turn chip by the message box switches one message the other way. Agents that can't be steered mid-turn send queued messages after the turn. This setting is shared with your iPhone and other Agenthail apps.".into()), k)
 }
 
 fn recent(s: &Prefs, hours: i64, writable: bool, layer: &mut Vec<El>, k: &Kit) -> El {
@@ -87,13 +86,13 @@ fn recent(s: &Prefs, hours: i64, writable: bool, layer: &mut Vec<El>, k: &Kit) -
 
 fn limits(s: &Prefs, d: &prefs::Dashboard, writable: bool, k: &Kit) -> El {
     let on = d.switches_after_limit();
-    let toggle = parts::switch("switch-after-limit", "Switch a stopped session to another account of its proxy with room", on, !writable || busy(s), move |s| {
+    let toggle = parts::switch("switch-after-limit", "Switch a stopped chat to another account of its proxy with room", on, !writable || busy(s), move |s| {
         write(s, "switch", Section::General, GENERAL, move |c| c.set_switch_after_limit(!on));
     }, k);
     section(
         "After a usage limit",
-        vec![line("Switch a stopped session to another account of its proxy with room", None, toggle, k)],
-        Some("Messages to a Claude session a usage limit stopped wait for the limit to reset. A session Agenthail runs through an account proxy can instead switch to another account of that proxy with room and continue there, under the same Claude config root.".into()), k)
+        vec![line("Switch a stopped chat to another account of its proxy with room", None, toggle, k)],
+        Some("Messages to a Claude chat a usage limit stopped wait for the limit to reset. A chat Agenthail runs through an account proxy can instead switch to another account of that proxy with room and continue there, under the same Claude config root.".into()), k)
 }
 
 fn default_root(s: &Prefs, settings: &prefs::Settings, layer: &mut Vec<El>, k: &Kit) -> Option<El> {
@@ -104,15 +103,15 @@ fn default_root(s: &Prefs, settings: &prefs::Settings, layer: &mut Vec<El>, k: &
     choices.extend(settings.claude_roots.iter().map(|r| (r.clone(), r.clone())));
     let current = settings.claude_default_root.clone();
     let shown = current.clone();
-    let pick = parts::select(s, parts::Picker { key: "settings-default-root", label: "Claude root for sessions you start", disabled: busy(s) }, choices, &shown, layer, move |s, value| {
+    let pick = parts::select(s, parts::Picker { key: "settings-default-root", label: "Claude root for chats you start", disabled: busy(s) }, choices, &shown, layer, move |s, value| {
         if value != current {
             write(s, "default-root", Section::General, GENERAL, move |c| c.set_claude_default_root(&value));
         }
     }, k);
     Some(section(
         "Claude root",
-        vec![line("Claude root for sessions you start", None, pick, k)],
-        Some("A session an agent starts stays in the agent's root, and a replacement lead in the old lead's root. Sessions never move to another root on their own.".into()), k))
+        vec![line("Claude root for chats you start", None, pick, k)],
+        Some("A chat an agent starts stays in the agent's root, and a replacement lead in the old lead's root. Chats never move to another root on their own.".into()), k))
 }
 
 pub fn page(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {

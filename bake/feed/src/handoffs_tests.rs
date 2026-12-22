@@ -59,7 +59,7 @@ fn a_relay_needs_two_different_sessions_and_defaults_its_pattern() {
     d.from = " @research ".into();
     assert!(d.problem().is_some());
     d.to = "@research".into();
-    assert_eq!(d.problem(), Some("A session can't hand off to itself."));
+    assert_eq!(d.problem(), Some("A chat can't hand off to itself."));
     d.to = "@builder".into();
     assert_eq!(d.problem(), None);
     assert_eq!(d.body(), json!({"fromId": "@research", "toId": "@builder", "pattern": ".*", "once": false, "handoff": "turn_finished"}));
@@ -73,8 +73,8 @@ fn a_relay_needs_two_different_sessions_and_defaults_its_pattern() {
 
 #[test]
 fn a_channel_send_says_who_it_reached() {
-    assert_eq!(Sent { sent: 1, ..Default::default() }.summary(), "Delivered to 1 session.");
-    assert_eq!(Sent { sent: 2, queued: 1, older: 1, unreachable: vec!["forge".into()], ..Default::default() }.summary(), "Delivered to 2 sessions; queued for 1 session; 1 older session not reached; held for forge.");
+    assert_eq!(Sent { sent: 1, ..Default::default() }.summary(), "Delivered to 1 chat.");
+    assert_eq!(Sent { sent: 2, queued: 1, older: 1, unreachable: vec!["forge".into()], ..Default::default() }.summary(), "Delivered to 2 chats; queued for 1 chat; 1 older chat not reached; held for forge.");
     assert_eq!(Sent { submitted: 2, skipped: 1, ..Default::default() }.summary(), "2 deliveries taken but not yet confirmed; 1 member skipped.");
     assert_eq!(Sent::default().summary(), "Sent.");
 }
@@ -93,7 +93,7 @@ fn session_search_offers_local_sessions_and_names_them_for_the_daemon() {
     let (path, _) = rx.recv().unwrap();
     assert_eq!(path, "/api/v1/snapshot?scope=all&members=1&limit=20&q=doc+%26+pass");
     let all = picks(found.clone(), false);
-    assert_eq!(all.iter().map(|p| (p.label(), p.target())).collect::<Vec<_>>(), vec![("@writer".into(), "@writer".into()), ("Docs pass".into(), "h1::b".into()), ("Untitled session".to_string(), "h1::d".to_string())]);
+    assert_eq!(all.iter().map(|p| (p.label(), p.target())).collect::<Vec<_>>(), vec![("@writer".into(), "@writer".into()), ("Docs pass".into(), "h1::b".into()), ("Untitled chat".to_string(), "h1::d".to_string())]);
     assert_eq!(picks(found, true).iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), vec!["h1::a", "h1::d"]);
     assert!(client.find_sessions("x").unwrap_err().denied);
     let empty: Found = serde_json::from_str(r#"{"sessions":null}"#).unwrap();
@@ -140,7 +140,7 @@ fn each_change_posts_its_action_and_reports_refusals() {
     client.channel_add("ship", "@writer").unwrap();
     client.channel_remove("ship", "s2").unwrap();
     client.channel_delete("ship").unwrap();
-    assert_eq!(client.channel_send("ship", "hello", "k1").unwrap().summary(), "Delivered to 2 sessions.");
+    assert_eq!(client.channel_send("ship", "hello", "k1").unwrap().summary(), "Delivered to 2 chats.");
     let draft = RelayDraft { from: "@a".into(), to: "@b".into(), ..Default::default() };
     client.relay_add(&draft).unwrap();
     client.relay_remove(7).unwrap();
@@ -198,9 +198,9 @@ fn an_edit_sends_only_what_changed() {
     e.pattern = " SHIP ".into();
     assert_eq!(e.body(&spaced).unwrap()["pattern"], " SHIP ", "a changed one is sent as typed");
     e.to = "@a".into();
-    assert_eq!(e.problem(&was.from), Some("A session can't hand off to itself."));
+    assert_eq!(e.problem(&was.from), Some("A chat can't hand off to itself."));
     e.to = " ".into();
-    assert_eq!(e.problem(&was.from), Some("Name the session that receives them."));
+    assert_eq!(e.problem(&was.from), Some("Name the chat that receives them."));
 }
 
 #[test]
@@ -257,9 +257,9 @@ fn look_alike_sessions_are_told_apart_by_where_and_when_they_ran() {
     let now = at("2026-11-26T12:00:00Z");
     let pick = |id: &str, surface: &str, cwd: &str, active: &str| Pick { id: id.into(), surface: surface.into(), cwd: cwd.into(), last_active: active.into(), ..Default::default() };
     let found = vec![pick("a", "claude", "/w/app", "2026-11-26T11:55:00Z"), pick("b", "codex", "/w/app", ""), pick("c", "claude", "/w/app", "2026-11-26T10:00:00Z"), Pick { id: "d".into(), alias: Some("lead".into()), ..Default::default() }];
-    assert_eq!(labels(&found, now), vec!["Untitled session · Claude in app · active 5m ago", "Untitled session · Codex in app", "Untitled session · Claude in app · active 2h ago", "@lead"]);
+    assert_eq!(labels(&found, now), vec!["Untitled chat · Claude in app · active 5m ago", "Untitled chat · Codex in app", "Untitled chat · Claude in app · active 2h ago", "@lead"]);
     let twins = vec![pick("a", "claude", "/w/app", ""), pick("b", "claude", "/w/app", "")];
-    assert_eq!(labels(&twins, now), vec!["Untitled session · Claude in app (1 of 2)", "Untitled session · Claude in app (2 of 2)"]);
+    assert_eq!(labels(&twins, now), vec!["Untitled chat · Claude in app (1 of 2)", "Untitled chat · Claude in app (2 of 2)"]);
     let named = |id: &str, name: &str| Pick { name: name.into(), ..pick(id, "claude", "/w/app", "") };
     let tricky = vec![named("a", "Review"), named("b", "Review"), named("c", "Review · Claude in app (1 of 2)")];
     let got = labels(&tricky, now);
@@ -270,9 +270,9 @@ fn look_alike_sessions_are_told_apart_by_where_and_when_they_ran() {
 fn a_refused_handoff_change_says_why_in_words() {
     let said = |m: &str| relay_failure(Failure::new(m)).message;
     assert!(said("relay route would create a cycle").contains("back and forth in a loop"));
-    assert_eq!(said("resolve destination agent: no such session"), "Agenthail couldn't find the session to hand off to.");
+    assert_eq!(said("resolve destination agent: no such session"), "Agenthail couldn't find the chat to hand off to.");
     assert_eq!(said("sql: constraint failed"), "Agenthail couldn't change this handoff.");
     let unsure = relay_failure(Failure { uncertain: true, ..Failure::new("The daemon didn't confirm the change (forward to host: context deadline exceeded).") });
     assert!(unsure.uncertain && !unsure.message.contains("deadline"), "{}", unsure.message);
-    assert!(said("relay transcript changed before its saved cursor; restore the transcript or recreate the relay").starts_with("This session's conversation was rewritten"));
+    assert!(said("relay transcript changed before its saved cursor; restore the transcript or recreate the relay").starts_with("This chat's conversation was rewritten"));
 }

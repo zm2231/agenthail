@@ -272,7 +272,7 @@ impl Plan {
             lines.push("Other accounts are not changed.".into());
         }
         if !self.release.is_empty() {
-            lines.push(format!("Releases the sessions on {}, so they move on their next request.", self.release.iter().map(|a| a.label.as_str()).collect::<Vec<_>>().join(", ")));
+            lines.push(format!("Releases the chats on {}, so they move on their next request.", self.release.iter().map(|a| a.label.as_str()).collect::<Vec<_>>().join(", ")));
         }
         lines
     }
@@ -285,7 +285,7 @@ impl Plan {
             .iter()
             .map(|h| {
                 let running: Vec<&str> = h.sessions.iter().map(|s| s.name.as_str()).collect();
-                let tail = if running.is_empty() { " · no running sessions".to_string() } else { format!(" · running: {}", running.join(", ")) };
+                let tail = if running.is_empty() { " · no running chats".to_string() } else { format!(" · running: {}", running.join(", ")) };
                 format!("{}: {}{tail}", h.host, h.roots.join(", "))
             })
             .collect()
@@ -432,7 +432,7 @@ mod tests {
     #[test]
     fn a_plan_reads_as_the_native_sheet_does() {
         let empty: Plan = crate::reply::parse(json!({"set": "on", "planId": "p2", "changes": null, "release": null, "hosts": [{"host": "mac", "roots": null, "sessions": null}], "warnings": null})).unwrap();
-        assert_eq!(empty.affect_lines(), ["mac:  · no running sessions"]);
+        assert_eq!(empty.affect_lines(), ["mac:  · no running chats"]);
         let plan: Plan = crate::reply::parse(json!({
             "set": "only", "planId": "p1",
             "changes": [{"id": "spare.json", "label": "spare", "before": 0, "after": 10}, {"id": "lead.json", "label": "lead", "before": 10, "after": 0}, {"id": "x", "label": "x", "before": 2.5, "after": 0}],
@@ -442,9 +442,9 @@ mod tests {
         .unwrap();
         assert_eq!(
             plan.change_lines(),
-            ["spare: not preferred → preferred", "lead: preferred → not preferred", "x: preference 2.5 → not preferred", "Releases the sessions on lead, so they move on their next request."]
+            ["spare: not preferred → preferred", "lead: preferred → not preferred", "x: preference 2.5 → not preferred", "Releases the chats on lead, so they move on their next request."]
         );
-        assert_eq!(plan.affect_lines(), ["mac: ~/.claude-proxy · running: @scout", "laptop: ~/.p · no running sessions"]);
+        assert_eq!(plan.affect_lines(), ["mac: ~/.claude-proxy · running: @scout", "laptop: ~/.p · no running chats"]);
         let on = Plan { set: "on".into(), release: Vec::new(), ..plan.clone() };
         assert_eq!(on.change_lines().last().map(String::as_str), Some("Other accounts are not changed."));
         let nothing = Plan { nothing: Some("spare is already preferred.".into()), ..plan };

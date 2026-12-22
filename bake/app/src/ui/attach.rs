@@ -9,8 +9,8 @@ use rune::image::ImageCache;
 use rune::{ClipboardContent, El, FileDialogOptions, Icon, PointerPress, SurfaceFit, Tx, Waker, col, el, icon, row, text};
 use rune_kit::{Kit, Menu, MenuItem};
 
-use crate::icons;
-use crate::theme::{self, META, META_BOLD, failed, faint, line, muted, wash};
+use agenthail_ui::icons;
+use agenthail_ui::theme::{self, META, CAPTION, fail, ink3, line, ink2, hover};
 use crate::{App, Bg};
 
 const CHIP_ROWS_SHOWN: f32 = 2.5;
@@ -266,7 +266,7 @@ fn file_name(path: &Path) -> String {
 }
 
 fn add_imported(s: &mut App) {
-    if (s.client.is_none() && s.fixtures.is_none()) || s.attach.importing.is_empty() {
+    if (s.hosts.client().is_none() && s.fixtures.is_none()) || s.attach.importing.is_empty() {
         return;
     }
     let mut groups: Vec<(String, bool, Vec<PathBuf>)> = Vec::new();
@@ -335,7 +335,7 @@ pub fn paste(s: &mut App, content: &ClipboardContent) -> bool {
 }
 
 fn upload(s: &mut App, id: &str, local: u64, name: String, data: std::sync::Arc<[u8]>) {
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         s.attach.tray.uploaded(local, Err("Fixture mode: not uploaded".into()));
         return;
     };
@@ -510,7 +510,7 @@ pub fn pump(s: &mut App) -> bool {
     {
         changed = true;
         s.attach.rev += 1;
-        let Some(client) = s.client.clone() else {
+        let Some(client) = s.hosts.client().cloned() else {
             s.attach.pictures.insert(a.id.clone(), Picture::Failed("Couldn't load image".into()));
             continue;
         };
@@ -534,7 +534,7 @@ pub fn pump(s: &mut App) -> bool {
         changed = true;
     }
     for sent in s.attach.sent.values_mut() {
-        if sent.copied.is_some_and(|at| crate::wake::due_after(at, COPIED_FOR)) {
+        if sent.copied.is_some_and(|at| agenthail_ui::wake::due_after(at, COPIED_FOR)) {
             sent.copied = None;
             s.attach.rev += 1;
             changed = true;
@@ -571,7 +571,7 @@ fn fetch(s: &mut App, key: &str, session: &str, id: &str, name: &str, then: Then
     if sent.loading {
         return;
     }
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         sent.failure = Some("Not available without the daemon".into());
         return;
     };
@@ -673,11 +673,11 @@ pub fn button(s: &App, id: &str, k: &Kit) -> Option<El> {
             .radius(9.0)
             .items_center()
             .justify_center()
-            .hover(crate::theme::ink(0.08))
+            .hover(agenthail_ui::theme::tone(0.08))
             .label("Attach files or images")
             .help("Attach files or images")
             .on_press(choose)
-            .child(icon(&icons::PAPERCLIP, k.text_size(15.0)).color(muted()))
+            .child(icon(&icons::PAPERCLIP, k.text_size(15.0)).color(ink2()))
     })
 }
 
@@ -693,7 +693,7 @@ pub fn chips(s: &App, id: &str, k: &Kit) -> Option<El> {
         let failed_ = matches!(chip.state, State::Failed(_) | State::Gone(_));
         let thumb = match s.attach.thumbs.get(&local).filter(|_| chip.image) {
             Some(image) => el().size(18.0, 18.0).radius(4.0).pixels_fit(image.pixels(), SurfaceFit::Fill),
-            None => col().size(k.text_size(18.0), k.text_size(18.0)).items_center().justify_center().child(icon(if chip.image { &icons::IMAGE } else { &icons::FILE }, k.text_size(12.0)).color(faint())),
+            None => col().size(k.text_size(18.0), k.text_size(18.0)).items_center().justify_center().child(icon(if chip.image { &icons::IMAGE } else { &icons::FILE }, k.text_size(12.0)).color(ink3())),
         };
         let mut c = row()
             .key(format!("chip-{local}"))
@@ -703,13 +703,13 @@ pub fn chips(s: &App, id: &str, k: &Kit) -> Option<El> {
             .pr(5.0)
             .h(k.text_size(24.0))
             .radius(6.0)
-            .fill(wash())
-            .border(1.0, if failed_ { failed().alpha(0.6) } else { line() })
+            .fill(hover())
+            .border(1.0, if failed_ { fail().alpha(0.6) } else { line() })
             .help(chip.help())
             .child(thumb)
-            .child(text(chip.name.clone()).font(k.text(META)).color(theme::text()).truncate().max_w(220.0));
+            .child(text(chip.name.clone()).font(k.text(META)).color(theme::ink()).truncate().max_w(220.0));
         match chip.state {
-            State::Uploading => c = c.child(rune_kit::Loader::new().size(k.text_size(10.0)).color(faint()).build(k)),
+            State::Uploading => c = c.child(rune_kit::Loader::new().size(k.text_size(10.0)).color(ink3()).build(k)),
             State::Failed(_) if chip.data.is_some() => {
                 let session = id.to_string();
                 c = c.child(
@@ -720,7 +720,7 @@ pub fn chips(s: &App, id: &str, k: &Kit) -> Option<El> {
                         .justify_center()
                         .label(format!("Upload {} again", chip.name))
                         .on_press(move |s: &mut App| retry_upload(s, &session, local))
-                        .child(icon(&icons::ROTATE, k.text_size(11.0)).color(failed())),
+                        .child(icon(&icons::ROTATE, k.text_size(11.0)).color(fail())),
                 )
             }
             State::Ready(_) | State::Failed(_) | State::Gone(_) => {}
@@ -732,18 +732,18 @@ pub fn chips(s: &App, id: &str, k: &Kit) -> Option<El> {
                 .radius(4.0)
                 .items_center()
                 .justify_center()
-                .hover(crate::theme::ink(0.08))
+                .hover(agenthail_ui::theme::tone(0.08))
                 .label(format!("Remove {}", chip.name))
                 .on_press(move |s: &mut App| remove(s, local))
-                .child(icon(&icons::CLOSE, k.text_size(10.0)).color(muted())),
+                .child(icon(&icons::CLOSE, k.text_size(10.0)).color(ink2())),
         );
         r = r.child(c);
     }
     if let Some(warning) = &s.attach.unsaved {
-        r = r.child(text(warning.clone()).font(k.text(META)).color(failed()).wrap().w_full());
+        r = r.child(text(warning.clone()).font(k.text(META)).color(fail()).wrap().w_full());
     }
     if preparing > 0 {
-        r = r.child(row().h(k.text_size(24.0)).gap(6.0).items_center().child(rune_kit::Loader::new().size(k.text_size(10.0)).color(faint()).build(k)).child(text("Adding…").font(k.text(META)).color(faint())));
+        r = r.child(row().h(k.text_size(24.0)).gap(6.0).items_center().child(rune_kit::Loader::new().size(k.text_size(10.0)).color(ink3()).build(k)).child(text("Adding…").font(k.text(META)).color(ink3())));
     }
     Some(col().key("attachment-tray").w_full().max_h(CHIP_ROWS_SHOWN * 24.0 + (CHIP_ROWS_SHOWN - 1.0) * 6.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(r))
 }
@@ -756,7 +756,7 @@ pub fn image_el(s: &App, session: &str, a: &Attachment, k: &Kit) -> El {
     };
     let ratio = a.ratio().or(decoded).unwrap_or(PLACEHOLDER_RATIO).clamp(0.5, 4.0);
     let width = IMAGE_WIDTH.min(IMAGE_HEIGHT * ratio);
-    let frame = col().key(format!("image-{}", a.id)).size(width, width / ratio).radius(10.0).fill(wash()).border(1.0, line()).items_center().justify_center();
+    let frame = col().key(format!("image-{}", a.id)).size(width, width / ratio).radius(10.0).fill(hover()).border(1.0, line()).items_center().justify_center();
     let body = match picture {
         Some(Picture::Ready(image)) => {
             let (open, from, target) = (a.clone(), session.to_string(), Target::Image { session: session.to_string(), attachment: a.clone() });
@@ -773,11 +773,11 @@ pub fn image_el(s: &App, session: &str, a: &Attachment, k: &Kit) -> El {
                 col()
                     .gap(2.0)
                     .items_center()
-                    .child(text("Couldn't load image").font(k.text(META)).color(muted()))
-                    .child(row().key(format!("image-retry-{}", a.id)).px(6.0).py(2.0).radius(5.0).hover(wash()).on_press(move |s: &mut App| retry_picture(s, &id)).child(text("Retry").font(k.text(META_BOLD)).color(theme::accent()))),
+                    .child(text("Couldn't load image").font(k.text(META)).color(ink2()))
+                    .child(row().key(format!("image-retry-{}", a.id)).px(6.0).py(2.0).radius(5.0).hover(hover()).on_press(move |s: &mut App| retry_picture(s, &id)).child(text("Retry").font(k.text(CAPTION)).color(theme::ink()))),
             )
         }
-        _ => frame.child(rune_kit::Loader::new().size(k.text_size(14.0)).color(faint()).build(k)),
+        _ => frame.child(rune_kit::Loader::new().size(k.text_size(14.0)).color(ink3()).build(k)),
     };
     row().w_full().child(body)
 }
@@ -802,22 +802,22 @@ pub fn file_el(s: &App, session: &str, item: &Item, k: &Kit) -> El {
         .px(12.0)
         .py(8.0)
         .radius(10.0)
-        .fill(wash())
+        .fill(hover())
         .border(1.0, line())
         .label(if reason.is_none() { format!("Open {name}") } else { name.clone() })
-        .child(col().w(28.0).items_center().child(icon(kind_icon(attach::file_kind(&name, media)), k.text_size(20.0)).color(muted())))
-        .child(col().grow(1.0).min_w(0.0).gap(2.0).child(text(name.clone()).font(k.text(META_BOLD)).color(theme::text()).truncate()).child(text(detail).font(k.text(META)).color(faint()).wrap().max_lines(2)));
+        .child(col().w(28.0).items_center().child(icon(kind_icon(attach::file_kind(&name, media)), k.text_size(20.0)).color(ink2())))
+        .child(col().grow(1.0).min_w(0.0).gap(2.0).child(text(name.clone()).font(k.text(CAPTION)).color(theme::ink()).truncate()).child(text(detail).font(k.text(META)).color(ink3()).wrap().max_lines(2)));
     if sent.is_some_and(|x| x.loading) {
-        card = card.child(rune_kit::Loader::new().size(k.text_size(12.0)).color(faint()).build(k));
+        card = card.child(rune_kit::Loader::new().size(k.text_size(12.0)).color(ink3()).build(k));
     }
     let target = Target::File { session: session.to_string(), item: Box::new(item.clone()) };
     card = card.on_secondary_press(menu_at(target));
     if reason.is_none() {
         let (session, item) = (session.to_string(), item.clone());
-        card = card.hover(crate::theme::ink(0.08)).help(format!("Preview {name}")).on_press(move |s: &mut App, tx: &mut Tx| fetch_sent(s, &session, &item, Then::Look, tx));
+        card = card.hover(agenthail_ui::theme::tone(0.08)).help(format!("Preview {name}")).on_press(move |s: &mut App, tx: &mut Tx| fetch_sent(s, &session, &item, Then::Look, tx));
     } else if item.files.first().is_some_and(|f| !f.path.is_empty()) {
         let (key, path) = (item.id.clone(), item.files[0].path.clone());
-        card = card.help(reason.unwrap_or_default()).child(row().key(format!("copy-path-{}", item.id)).px(6.0).py(2.0).radius(5.0).hover(crate::theme::ink(0.08)).on_press(move |s: &mut App, tx: &mut Tx| copy_path(s, &key, &path, tx)).child(text("Copy Path").font(k.text(META)).color(theme::accent())));
+        card = card.help(reason.unwrap_or_default()).child(row().key(format!("copy-path-{}", item.id)).px(6.0).py(2.0).radius(5.0).hover(agenthail_ui::theme::tone(0.08)).on_press(move |s: &mut App, tx: &mut Tx| copy_path(s, &key, &path, tx)).child(text("Copy Path").font(k.text(META)).color(theme::ink())));
     }
     row().w_full().child(card)
 }
@@ -839,13 +839,13 @@ pub fn files_el(s: &App, block: &str, files: &[AttachedFile], k: &Kit) -> El {
             .px(8.0)
             .h(k.text_size(26.0))
             .radius(7.0)
-            .fill(wash())
+            .fill(hover())
             .border(1.0, line())
             .help(file.path.clone())
-            .child(icon(kind_icon(attach::file_kind(&file.name, "")), k.text_size(13.0)).color(muted()))
-            .child(text(file.name.clone()).font(k.text(META)).color(theme::text()).truncate().max_w(240.0));
+            .child(icon(kind_icon(attach::file_kind(&file.name, "")), k.text_size(13.0)).color(ink2()))
+            .child(text(file.name.clone()).font(k.text(META)).color(theme::ink()).truncate().max_w(240.0));
         if !label.is_empty() {
-            chip = chip.child(text(label).font(k.text(META)).color(faint()));
+            chip = chip.child(text(label).font(k.text(META)).color(ink3()));
         }
         let (menu_key, menu_path) = (key.clone(), file.path.clone());
         chip = chip.on_secondary_press(move |s: &mut App, at, _: &mut Tx| {
@@ -854,7 +854,7 @@ pub fn files_el(s: &App, block: &str, files: &[AttachedFile], k: &Kit) -> El {
         });
         if !file.path.is_empty() {
             let path = file.path.clone();
-            chip = chip.hover(crate::theme::ink(0.08)).on_press(move |s: &mut App, tx: &mut Tx| match attach::local_reason(&path) {
+            chip = chip.hover(agenthail_ui::theme::tone(0.08)).on_press(move |s: &mut App, tx: &mut Tx| match attach::local_reason(&path) {
                 None => act(tx, Then::Open, Path::new(&path)),
                 Some(_) => copy_path(s, &key, &path, tx),
             });

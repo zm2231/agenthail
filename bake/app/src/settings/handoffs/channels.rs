@@ -1,6 +1,6 @@
 use feed::handoffs::{self, Channel, Handoffs, session_ref};
 use rune::{El, TextEdit, col, row};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextArea};
+use rune_kit::{ControlSize, Kit, TextArea};
 
 use super::super::parts::{self, line};
 use super::super::{Prefs, Section, busy, saving};
@@ -17,7 +17,7 @@ fn create(s: &mut Prefs) {
 fn add_member(s: &mut Prefs) {
     let channel = s.handoffs.picked.clone();
     let Some(target) = session_ref(&super::sent(s, Who::Member)) else {
-        return note(s, Section::Channels, Some("Name the session to add."));
+        return note(s, Section::Channels, Some("Name the chat to add."));
     };
     if !channel.is_empty() {
         change(s, Section::Channels, format!("channel-add-{channel}"), move |c| c.channel_add(&channel, &target));
@@ -63,8 +63,8 @@ fn picked(s: &Prefs, c: &Channel, off: bool, k: &Kit) -> Vec<El> {
     let f = &s.handoffs;
     let mut rows = members(s, c, off, k);
     let add = small("Add", "channel-add", off || session_ref(&f.member.text).is_none(), add_member, k);
-    let input = field(Field { key: "channel-member", section: Section::Channels, label: "Add a session", hint: "Find a session or @alias", who: Some(Who::Member), pick: |s| &mut s.handoffs.member, submit: add_member }, &f.member, off, k);
-    rows.push(line("Add a session", None, row().gap(8.0).items_center().child(input).child(add), k));
+    let input = field(Field { key: "channel-member", section: Section::Channels, label: "Add a chat", hint: "Find a chat or @alias", who: Some(Who::Member), pick: |s| &mut s.handoffs.member, submit: add_member }, &f.member, off, k);
+    rows.push(line("Add a chat", None, row().gap(8.0).items_center().child(input).child(add), k));
     rows.extend(matches(s, Who::Member, off, k));
     let message = TextArea::new(&f.message)
         .label(format!("Message everyone in #{}", c.name))
@@ -76,11 +76,11 @@ fn picked(s: &Prefs, c: &Channel, off: bool, k: &Kit) -> Vec<El> {
         .on_change(|s: &mut Prefs, _: &mut rune::Tx| edited(s, Section::Channels))
         .build(k)
         .key("settings-channel-message");
-    rows.push(row().w_full().px(14.0).py(10.0).child(message.grow(1.0)));
+    rows.push(row().w_full().px(16.0).py(12.0).child(message.grow(1.0)));
     let name = c.name.clone();
     let delete_key = format!("channel-delete-{name}");
-    let delete = Button::new("Delete Channel")
-        .variant(ButtonVariant::Danger)
+    let delete = parts::button("Delete channel")
+        .skin_with(parts::danger)
         .control_size(ControlSize::Small)
         .disabled(off || saving(s, &delete_key))
         .on_press(move |s: &mut Prefs| {
@@ -90,7 +90,7 @@ fn picked(s: &Prefs, c: &Channel, off: bool, k: &Kit) -> Vec<El> {
         .build(k)
         .key("settings-channel-delete");
     let send_button = small("Send", "channel-send", off || f.message.text.trim().is_empty(), send, k);
-    rows.push(row().w_full().gap(8.0).items_center().px(14.0).py(10.0).child(delete).child(col().grow(1.0)).child(send_button));
+    rows.push(row().w_full().gap(8.0).items_center().px(16.0).py(12.0).child(delete).child(col().grow(1.0)).child(send_button));
     rows
 }
 

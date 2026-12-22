@@ -148,15 +148,15 @@ fn known(error: &str) -> Option<&'static str> {
     let e = error.trim();
     Some(match e {
         _ if stops_relay(e) => "The conversation it watches was rewritten, so this version of Agenthail can't tell which replies are new and won't hand them off. A newer Agenthail starts handing off its new replies again.",
-        _ if e.starts_with("destination is read-only") => "The session it hands off to is read-only, so it can't take messages.",
-        _ if e.starts_with("waiting for background work") => "Waiting for the session's background work to finish.",
-        _ if e.contains("does not support replayable completions") => "This session's replies can't be handed off.",
-        _ if e.contains("does not support goal-completed handoffs") => "This session has no goals, so it can't hand off when one completes.",
-        _ if e.starts_with("goal state unavailable") => "Agenthail couldn't read the session's goal. It tries again on its own.",
-        _ if e.starts_with("waiting for") && e.contains("goal") => "Waiting for the session's goal to complete.",
-        _ if e.starts_with("the goal is ") && e.ends_with("waiting for it to resume") => "The session's goal is paused; waiting for it to resume.",
-        _ if e.starts_with("no adapter") => "Agenthail can't reach this session.",
-        "target is active and queuing is disabled" => "The session was working, and messages to it aren't set to wait.",
+        _ if e.starts_with("destination is read-only") => "The chat it hands off to is read-only, so it can't take messages.",
+        _ if e.starts_with("waiting for background work") => "Waiting for the chat's background work to finish.",
+        _ if e.contains("does not support replayable completions") => "This chat's replies can't be handed off.",
+        _ if e.contains("does not support goal-completed handoffs") => "This chat has no goals, so it can't hand off when one completes.",
+        _ if e.starts_with("goal state unavailable") => "Agenthail couldn't read the chat's goal. It tries again on its own.",
+        _ if e.starts_with("waiting for") && e.contains("goal") => "Waiting for the chat's goal to complete.",
+        _ if e.starts_with("the goal is ") && e.ends_with("waiting for it to resume") => "The chat's goal is paused; waiting for it to resume.",
+        _ if e.starts_with("no adapter") => "Agenthail can't reach this chat.",
+        "target is active and queuing is disabled" => "The chat was working, and messages to it aren't set to wait.",
         _ => return None,
     })
 }
@@ -176,7 +176,7 @@ pub fn who(name: &str) -> String {
     let hex = |t: &str| !t.is_empty() && t.chars().all(|c| c.is_ascii_hexdigit() || matches!(c, '-' | '…'));
     let id_like = n.starts_with("session_") || n.starts_with("cse_") || n.contains("::") || (n.len() >= 8 && hex(n) && (n.contains('-') || n.ends_with('…')));
     if id_like {
-        return "A session".into();
+        return "A chat".into();
     }
     let named = match n.split_once('/') {
         Some((surface, rest)) if !surface.is_empty() && surface.chars().all(|c| c.is_ascii_lowercase()) && !rest.trim().is_empty() => rest,
@@ -321,7 +321,7 @@ mod tests {
         let got = outcomes(&history);
         assert_eq!(got.iter().map(|o| o.id).collect::<Vec<_>>(), vec![1, 3, 5]);
         assert_eq!((got[0].label.as_str(), got[0].route.as_str(), got[0].detail.as_deref(), got[0].tone), ("Delivered", "@a → @b", Some("ship it"), Tone::Done));
-        assert_eq!((got[1].label.as_str(), got[1].detail.as_deref(), got[1].problem.as_deref(), got[1].tone), ("Not delivered", Some("x"), Some("The session was working, and messages to it aren't set to wait."), Tone::Problem));
+        assert_eq!((got[1].label.as_str(), got[1].detail.as_deref(), got[1].problem.as_deref(), got[1].tone), ("Not delivered", Some("x"), Some("The chat was working, and messages to it aren't set to wait."), Tone::Problem));
         assert_eq!((got[2].label.as_str(), got[2].tone, got[2].problem.as_deref(), got[2].target.as_str()), ("Never confirmed", Tone::Problem, None, "Fix the importer"));
         let unsure = outcomes(&[entry(json!({"id": 9, "kind": "unknown", "evidence": "unknown", "message": "ship it", "error": "socket closed before the reply"}))]);
         assert_eq!((unsure[0].detail.as_deref(), unsure[0].problem.as_deref()), (Some("ship it"), Some("Agenthail couldn't confirm it arrived.")), "an uncertain send keeps its message and doesn't claim it failed");
@@ -460,12 +460,12 @@ mod tests {
 
     #[test]
     fn unnamed_sessions_read_as_a_session_never_their_id() {
-        assert_eq!(who("he9e165a4c12a::24b29010-cd03-41ea-95cb-…"), "A session");
-        assert_eq!(who("ffca76e5-12fd-4436-b1f2-da8c5cba9dd6"), "A session");
+        assert_eq!(who("he9e165a4c12a::24b29010-cd03-41ea-95cb-…"), "A chat");
+        assert_eq!(who("ffca76e5-12fd-4436-b1f2-da8c5cba9dd6"), "A chat");
         assert_eq!(who("@sb"), "@sb");
-        assert_eq!(who("session_01ab23cd"), "A session");
-        assert_eq!(who("cse_9f8e7d6c5b4a3…"), "A session");
-        assert_eq!(who("01a23344-997d-7a51-a084-1…"), "A session");
+        assert_eq!(who("session_01ab23cd"), "A chat");
+        assert_eq!(who("cse_9f8e7d6c5b4a3…"), "A chat");
+        assert_eq!(who("01a23344-997d-7a51-a084-1…"), "A chat");
         assert_eq!(who("Reviewer2"), "Reviewer2");
         assert_eq!(who("build-2024"), "build-2024");
         assert_eq!(who("claude/Fix the importer"), "Fix the importer");
@@ -473,15 +473,15 @@ mod tests {
         assert_eq!(who("agenthail-person"), "You");
         assert_eq!(who("Agenthail"), "Agenthail");
         let got = outcomes(&[entry(json!({"id": 1, "kind": "sent", "evidence": "delivered", "message": "hi", "source": "agenthail-cli", "target": "01a23344-997d-7a51-a084-11a9f4e4761d"}))]);
-        assert_eq!(got[0].route, "The command line → A session");
+        assert_eq!(got[0].route, "The command line → A chat");
     }
 
     #[test]
     fn errors_read_as_what_happened_and_internal_ones_stay_out() {
         assert!(relay_problem("read its completions for its relays: relay transcript changed before its saved cursor; restore the transcript or recreate the relay").starts_with("The conversation it watches was rewritten"));
-        assert_eq!(relay_problem("destination is read-only: run agenthail launch codex"), "The session it hands off to is read-only, so it can't take messages.");
-        assert_eq!(relay_problem("the goal is paused; waiting for it to resume"), "The session's goal is paused; waiting for it to resume.");
-        assert_eq!(relay_problem("waiting for the goal's final turn to finish"), "Waiting for the session's goal to complete.");
+        assert_eq!(relay_problem("destination is read-only: run agenthail launch codex"), "The chat it hands off to is read-only, so it can't take messages.");
+        assert_eq!(relay_problem("the goal is paused; waiting for it to resume"), "The chat's goal is paused; waiting for it to resume.");
+        assert_eq!(relay_problem("waiting for the goal's final turn to finish"), "Waiting for the chat's goal to complete.");
         assert_eq!(relay_problem("sql: database is locked"), "Agenthail couldn't hand off the last reply. It tries again on its own.");
         assert_eq!(problem("queue storage failed: disk"), "Agenthail couldn't deliver it.");
         assert_eq!(problem("Claude did not run /goal ship: exit 1"), "Agenthail couldn't deliver it.");

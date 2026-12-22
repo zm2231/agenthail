@@ -1,88 +1,93 @@
+use agenthail_ui::theme::{self, META, radius, space};
 use feed::catalog::Session;
-use feed::settings::{Chip, ContextUsage};
+use feed::settings::Chip;
 use rune::{El, icon, row, text};
 use rune_kit::{Kit, ProgressCircle};
 
 use crate::App;
-use crate::icons;
-use crate::theme::{META, faint, muted, wash};
+use agenthail_ui::icons;
 use crate::ui::session_menu::{chips_for, compact};
 
-fn chip_el(s: &App, x: &Session, chip: &Chip, k: &Kit) -> El {
-    let busy = s.menus.busy.contains(&(x.id.clone(), chip.key));
-    let label = if busy { "Changing…".to_string() } else { chip.label() };
-    let mut el = row()
-        .key(format!("chip-{}-trigger", chip.key))
-        .gap(4.0)
+pub fn fact(name: &str, value: El, k: &Kit) -> El {
+    row()
+        .w_full()
+        .min_h(k.text_size(24.0))
+        .gap(space::S8)
         .items_center()
-        .px(8.0)
-        .py(3.0)
-        .radius(7.0)
-        .fill(wash())
-        .border(1.0, crate::theme::outline())
-        .label(format!("{}, {}", chip.name, chip.label()))
-        .child(text(label).font(k.text(META)).color(muted()).truncate().max_w(200.0));
+        .child(text(name.to_string()).font(k.text(META)).color(theme::ink3()))
+        .child(super::spacer())
+        .child(value)
+}
+
+pub fn pickable(fact: El, key: String, label: String, k: &Kit) -> El {
+    fact.child(icon(&icons::CHEVRON_DOWN, k.text_size(10.0)).color(theme::ink3())).key(key).px(space::S8).mx(-space::S8).radius(radius::CONTROL).role("button").label(label).hover(theme::hover())
+}
+
+fn chip_row(s: &App, x: &Session, chip: &Chip, k: &Kit) -> El {
+    let busy = s.menus.busy.contains(&(x.id.clone(), chip.key));
+    let value = if busy { "Changing…".to_string() } else { chip.label() };
+    let mut el = fact(chip.name, text(value).font(k.text(META)).color(theme::ink()).truncate().max_w(180.0), k);
     if let Some(note) = &chip.note {
         el = el.description(note.clone());
     }
+    let key = format!("chip-{}-trigger", chip.key);
     if !chip.changeable || busy {
-        return el;
+        return el.key(key).label(format!("{}, {}", chip.name, chip.label()));
     }
-    let (id, key) = (x.id.clone(), chip.key);
-    el.hover(crate::theme::ink(0.08))
-        .on_press(move |s: &mut App| {
-            s.menus.open = None;
-            s.menus.chip = match &s.menus.chip {
-                Some((open, k)) if *open == id && *k == key => None,
-                _ => Some((id.clone(), key)),
-            };
-        })
-        .child(icon(&icons::SELECTOR, k.text_size(11.0)).color(faint()))
+    let (id, which) = (x.id.clone(), chip.key);
+    pickable(el, key, format!("{}, {}", chip.name, chip.label()), k).on_press(move |s: &mut App| {
+        s.menus.open = None;
+        s.menus.chip = match &s.menus.chip {
+            Some((open, k)) if *open == id && *k == which => None,
+            _ => Some((id.clone(), which)),
+        };
+    })
 }
 
-fn context_el(usage: &ContextUsage, k: &Kit) -> El {
-    let mut r = row().key("context-use").gap(5.0).items_center().px(4.0).label(format!("Context {}", usage.label()));
-    if let Some(f) = usage.fraction() {
-        r = r.child(ProgressCircle::new(f).size(14.0).label("Context used").build(k));
-    }
-    let words = if usage.compacting { "Compacting…".to_string() } else { usage.label() };
-    r.child(text(words).font(k.text(META)).color(faint()))
-}
-
-fn compact_el(s: &App, x: &Session, k: &Kit) -> El {
-    let busy = s.menus.busy.contains(&(x.id.clone(), "compact"));
-    let id = x.id.clone();
-    let mut b = row()
-        .key("compact")
-        .gap(4.0)
-        .items_center()
-        .px(8.0)
-        .py(3.0)
-        .radius(7.0)
-        .border(1.0, crate::theme::outline())
-        .child(icon(&icons::SHRINK, k.text_size(11.0)).color(faint()))
-        .child(text(if busy { "Compacting…" } else { "Compact" }).font(k.text(META)).color(muted()));
-    if !busy {
-        b = b.hover(crate::theme::ink(0.08)).on_press(move |s: &mut App| compact(s, &id));
-    }
-    b
-}
-
-pub fn turn(s: &App, x: &Session, k: &Kit) -> El {
-    let mut r = row().key("turn-chips").w_full().flex_wrap().gap(6.0).items_center();
-    for chip in chips_for(s, &x.id) {
-        r = r.child(chip_el(s, x, &chip, k));
-    }
+fn context_row(s: &App, x: &Session, k: &Kit) -> Option<El> {
+    let compacting = s.menus.busy.contains(&(x.id.clone(), "compact"));
+    let mut value = row().key("context-use").gap(space::S8).items_center().justify_end().flex_wrap().shrink().min_w(0.0);
     if let Some(usage) = s.menus.context.get(&x.id) {
-        r = r.child(context_el(usage, k));
+        if let Some(f) = usage.fraction() {
+            value = value.child(ProgressCircle::new(f).size(14.0).label("Context used").build(k));
+        }
+        let words = if usage.compacting { "Compacting…".to_string() } else { usage.label() };
+        value = value.label(format!("Context {}", usage.label())).child(text(words).font(k.text(META)).color(theme::ink()));
     } else if let Some(error) = s.menus.context_error.get(&x.id) {
-        r = r.child(text(format!("Context use unknown: {error}")).font(k.text(META)).color(faint()).truncate().max_w(280.0).key("context-use"));
+        value = value.child(text(format!("unknown: {error}")).font(k.text(META)).color(theme::ink3()).truncate().max_w(180.0));
+    } else if !x.capabilities.compact {
+        return None;
     }
     if x.capabilities.compact {
-        r = r.child(compact_el(s, x, k));
+        let id = x.id.clone();
+        let mut button = row()
+            .key("compact")
+            .gap(space::S4)
+            .items_center()
+            .px(6.0)
+            .py(space::S2)
+            .radius(radius::CONTROL)
+            .fill(theme::hover())
+            .role("button")
+            .child(icon(&icons::SHRINK, k.text_size(12.0)).color(theme::ink3()))
+            .child(text(if compacting { "Compacting…" } else { "Compact" }).font(k.text(META)).color(theme::ink2()));
+        if !compacting {
+            button = button.hover(theme::selected()).on_press(move |s: &mut App| compact(s, &id));
+        }
+        value = value.child(button);
     }
+    Some(fact("Context", value, k))
+}
+
+pub fn rows(s: &App, x: &Session, k: &Kit) -> Vec<El> {
+    let agent = row().key("session-agent").gap(space::S4).items_center().child(crate::marks::kind(&x.surface, k)).child(text(x.surface.clone()).font(k.text(META)).color(theme::ink()));
+    let mut out = vec![fact("Agent", agent, k)];
+    out.extend(chips_for(s, &x.id).iter().map(|chip| chip_row(s, x, chip, k)));
+    out.extend(super::turn_options::row(s, x, k));
+    out.extend(context_row(s, x, k));
+    out.extend(super::holders::row(s, x, k));
     if let Some(note) = s.menus.note.get(&x.id) {
-        r = r.child(text(note.clone()).font(k.text(META)).color(faint()));
+        out.push(text(note.clone()).font(k.text(META)).color(theme::ink3()).wrap().key("session-settings-note"));
     }
-    r
+    out
 }

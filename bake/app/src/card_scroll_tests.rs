@@ -55,14 +55,15 @@ fn waiting_session(dir: &Dir, lead: bool) -> Runtime<App> {
     stream.send(feed::source::Message::CaughtUp).unwrap();
     let base = daemon(permission_ask());
     rt.update(|s, _| {
-        s.client = Some(feed::catalog::Client::new(&base, "t"));
-        if lead {
-            crate::over::go(s, Screen::Project("p1".into()));
-        } else {
-            crate::over::open_session(s, "e2");
-        }
+        s.hosts.connected(feed::catalog::Client::new(&base, "t"));
+        crate::over::nav::go(s, agenthail_ui::nav::Route::session("e2"));
     });
     until(&mut rt, |s| s.requests.get("e2").is_some_and(|r| !r.is_empty()) && s.panes.get("e2").is_some_and(|p| !p.blocks.is_empty()));
+    settle(&mut rt);
+    let (x, y) = rt.find("question-line").expect("the chat shows the question line");
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
     settle(&mut rt);
     std::mem::forget(stream);
     rt
@@ -82,11 +83,11 @@ const CONTROLS: [&str; 5] = ["Allow once", "Deny", "Send answers", "Dismiss", "N
 
 fn pickable(rt: &Runtime<App>, e: &rune::ElementInfo) -> bool {
     let (x, y) = (e.rect[0] + e.rect[2] * 0.5, e.rect[1] + e.rect[3] * 0.5);
-    x >= 0.0 && y >= 0.0 && x < SIZE.0 && y < SIZE.1 && rt.element_at(x, y).is_some_and(|p| p.path().contains("card-region") && e.path.starts_with(p.path()))
+    x >= 0.0 && y >= 0.0 && x < SIZE.0 && y < SIZE.1 && rt.element_at(x, y).is_some_and(|p| p.path().contains("panel-decisions") && e.path.starts_with(p.path()))
 }
 
 fn unreached_controls(rt: &mut Runtime<App>) -> Vec<String> {
-    let [x, y, w, _] = rt.presented("card-region").expect("the card has its region").0;
+    let [x, y, w, _] = rt.presented("panel-decisions").expect("the Decisions tab is open").0;
     let mut reached = std::collections::HashSet::new();
     for _ in 0..60 {
         for e in rt.elements().iter().filter(|e| !e.exiting && e.text.as_deref().is_some_and(|t| CONTROLS.contains(&t))) {
@@ -105,8 +106,8 @@ fn unreached_controls(rt: &mut Runtime<App>) -> Vec<String> {
 }
 
 #[test]
-fn a_tall_waiting_card_scrolls_to_every_control_above_the_composer() {
-    if !isolated("card_scroll::a_tall_waiting_card_scrolls_to_every_control_above_the_composer") {
+fn a_tall_question_scrolls_to_every_control_in_the_decisions_tab() {
+    if !isolated("card_scroll::a_tall_question_scrolls_to_every_control_in_the_decisions_tab") {
         return;
     }
     let dir = Dir::new("card-scroll");
@@ -124,8 +125,8 @@ fn a_tall_waiting_card_scrolls_to_every_control_above_the_composer() {
 }
 
 #[test]
-fn a_tall_waiting_card_in_the_lead_chat_scrolls_to_every_control() {
-    if !isolated("card_scroll::a_tall_waiting_card_in_the_lead_chat_scrolls_to_every_control") {
+fn a_tall_question_from_the_project_page_scrolls_to_every_control() {
+    if !isolated("card_scroll::a_tall_question_from_the_project_page_scrolls_to_every_control") {
         return;
     }
     let dir = Dir::new("card-scroll-lead");

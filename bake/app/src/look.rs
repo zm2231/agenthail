@@ -5,17 +5,18 @@ use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 use feed::catalog::Client;
+use feed::host::Endpoint;
 use feed::wake::Sender;
 use feed::watch::Reconnect;
 use feed::look::{self as fl, Fit, Look, Rgb, Tint, View, Wallpaper};
 use rune::{Color, Cx, El, Pixels, PixelsWrap, SystemMaterial, Tx, el};
 use rune_kit::{Kit, KitCx, KitEnv, KitTheme};
 
-use legible::{Backdrops, hold_kit, hold_paint, over};
+use agenthail_ui::legible::{Backdrops, hold_kit, hold_paint, over};
 
-use crate::text_roles::{Role, Roles};
-use crate::theme::{self, Paint};
-use crate::wake::channel;
+use agenthail_ui::text_roles::{Role, Roles};
+use agenthail_ui::theme::{self, Paint};
+use agenthail_ui::wake::channel;
 
 const SAMPLE_SIDE: u32 = 512;
 const WASH: Color = Color { r: 1.0, g: 1.0, b: 1.0, a: 0.025 };
@@ -60,14 +61,20 @@ struct State {
     increased: bool,
     screen: u32,
     held_scale: Option<f32>,
+    accent: Option<Rgb>,
 }
 
 thread_local! {
     static STATE: RefCell<State> = RefCell::new(State { area: (1440.0, 900.0), scale: 2.0, ..State::default() });
+    static DEEP: Cell<Color> = const { Cell::new(Color::BLACK) };
 }
 
 pub fn view() -> Option<View> {
     STATE.with_borrow(|s| s.view.clone())
+}
+
+pub fn accent() -> Option<Color> {
+    STATE.with_borrow(|s| s.accent.map(rgb))
 }
 
 pub fn text_scale() -> Option<f32> {
@@ -150,7 +157,7 @@ fn redecode(s: &mut State) {
     let (Some(tx), paths) = (s.tx.clone(), s.look.images()) else { return };
     let chosen = CHOSEN.load(Ordering::Relaxed);
     std::thread::spawn(move || {
-        let Ok(client) = Client::from_env() else { return };
+        let Ok(client) = Endpoint::local().and_then(|e| e.client()) else { return };
         for path in paths {
             if SCREEN.load(Ordering::Relaxed) != side || CHOSEN.load(Ordering::Relaxed) != chosen {
                 return;
@@ -177,7 +184,7 @@ struct Reader {
 
 fn follow(tx: Sender<Got>) {
     let mut client = loop {
-        match Client::from_env() {
+        match Endpoint::local().and_then(|e| e.client()) {
             Ok(client) => break client,
             Err(e) => {
                 if tx.send(Got::Problem(Some(format!("Can't read appearance settings without Agenthail's sign-in ({e}); waiting for it.")))).is_err() {
@@ -187,15 +194,15 @@ fn follow(tx: Sender<Got>) {
             }
         }
     };
-    let device = fl::device_name();
+    let device = feed::platform::current().device_name();
     if tx.send(Got::Device(device.clone())).is_err() {
         return;
     }
-    let reader = RefCell::new(Reader { class: fl::device_class(), device, decoded_at: 0, fetched: Vec::new(), tx: tx.clone() });
+    let reader = RefCell::new(Reader { class: feed::platform::current().device_class(), device, decoded_at: 0, fetched: Vec::new(), tx: tx.clone() });
     let mut cursor: Option<u64> = None;
     let mut reconnect = Reconnect::default();
     loop {
-        if let Ok(fresh) = Client::from_env() {
+        if let Ok(fresh) = Endpoint::local().and_then(|e| e.client()) {
             client = fresh;
         }
         let after = match cursor {
@@ -434,12 +441,17 @@ fn srgb(c: Color) -> Rgb {
     [fl::gamma(c.r), fl::gamma(c.g), fl::gamma(c.b)]
 }
 
+fn base(dark: bool) -> Paint {
+    if dark { Paint::dark() } else { Paint::plain_light().map(agenthail_ui::cream::cream) }
+}
+
 fn text_surfaces(dark: bool) -> [Rgb; 3] {
-    if dark { [ground_rgb(true), [0.11, 0.11, 0.125], [0.14, 0.14, 0.16]] } else { [ground_rgb(false), [1.0; 3], [0.93, 0.93, 0.945]] }
+    let p = base(dark);
+    [p.ground, p.side, p.raised].map(srgb)
 }
 
 fn ground_rgb(dark: bool) -> Rgb {
-    if dark { [0.086, 0.086, 0.094] } else { [0.957, 0.957, 0.965] }
+    srgb(base(dark).side)
 }
 
 fn wallpaper_key(w: &Wallpaper) -> String {
@@ -506,6 +518,7 @@ fn quant(x: f32) -> u32 {
 }
 
 const KEPT_KITS: usize = 16;
+const LIGHT_OFF_TRACK: f32 = 0.14;
 
 fn cached(s: &mut State, key: String, build: impl Fn(&KitEnv) -> Kit + 'static) -> KitTheme {
     let hit = match s.kits.iter().position(|(k, _)| *k == key) {
@@ -518,62 +531,62 @@ fn cached(s: &mut State, key: String, build: impl Fn(&KitEnv) -> Kit + 'static) 
     theme
 }
 
-fn main_kit(env: &KitEnv, paint: &Paint, roles: Roles, translucent: bool, behinds: Backdrops, scale: f32) -> Kit {
+fn main_kit(env: &KitEnv, paint: &Paint, roles: Roles, drawn: bool, behinds: Backdrops, scale: f32) -> Kit {
     let neutral = Kit::neutral(paint.dark);
     let mut k = if env.increased_contrast { neutral.increased_contrast() } else { neutral };
     if !paint.dark {
-        crate::cream::kit(&mut k);
-        k.c.surface_base = crate::cream::inset();
+        agenthail_ui::cream::kit(&mut k);
     }
-    if translucent {
-        k.c.bg_deep = paint.pane;
-        k.c.bg_base = WASH;
-        k.c.border_muted = paint.border;
-    }
-    k.c.text_base = paint.text;
-    k.c.text_muted = paint.muted;
-    k.c.text_faint = paint.faint;
-    accented(&mut k, paint.accent);
-    k.roles = roles.kit();
-    k.c.warning.fg = roles.needs_attention;
+    toned(&mut k, paint, roles, drawn);
     hold_kit(k, env.increased_contrast, behinds).with_text_scale(scale)
 }
 
-fn chrome_kit(env: &KitEnv, paint: &Paint, roles: Roles, translucent: bool, drawn: bool, behinds: Backdrops, scale: f32) -> Kit {
+fn chrome_kit(env: &KitEnv, paint: &Paint, roles: Roles, drawn: bool, behinds: Backdrops, scale: f32) -> Kit {
     let base = rune_theme_opencode::kit(paint.dark);
     let mut k = if env.increased_contrast { base.increased_contrast() } else { base.clone() };
     if !paint.dark {
-        crate::cream::kit(&mut k);
-        k.c.surface_base = crate::cream::inset();
+        agenthail_ui::cream::kit(&mut k);
     }
-    if translucent {
-        k.c.bg_deep = paint.pane;
-        k.c.bg_base = WASH;
-        k.c.border_muted = paint.border;
-    } else if paint.dark {
-        k.c.bg_deep = if drawn { paint.card_deep } else { Color::TRANSPARENT };
-        k.c.border_muted = Color::WHITE.alpha(0.09);
-    }
-    k.c.text_strong = paint.text;
-    k.c.text_base = paint.text;
-    k.c.text_weak = paint.muted;
-    accented(&mut k, paint.accent);
-    k.roles = roles.kit();
-    k.c.warning.fg = roles.needs_attention;
+    toned(&mut k, paint, roles, drawn);
     hold_kit(k, env.increased_contrast, behinds).with_text_scale(scale)
 }
 
-fn kit_key(paint: &Paint, roles: &Roles, translucent: bool, drawn: bool, behinds: Backdrops, scale: f32) -> String {
-    let q = |c: Color| [quant(fl::gamma(c.r)), quant(fl::gamma(c.g)), quant(fl::gamma(c.b)), quant(c.a)];
-    let colors: Vec<[u32; 4]> = [paint.text, paint.muted, paint.faint, paint.accent, paint.pane, paint.border, paint.card_deep].into_iter().chain(behinds).chain(Role::ALL.map(|r| roles.get(r))).map(q).collect();
-    format!("{}:{translucent}:{drawn}:{}:{colors:?}", paint.dark, scale.to_bits())
+fn toned(k: &mut Kit, p: &Paint, roles: Roles, drawn: bool) {
+    let c = &mut k.c;
+    c.bg_deep = if drawn { p.side } else { Color::TRANSPARENT };
+    (c.bg_base, c.page) = (p.pane, p.pane);
+    (c.layer_01, c.surface_base, c.surface_raised, c.surface_raised_base) = (p.raised, p.raised, p.raised, p.raised);
+    c.surface_float = p.float;
+    (c.hover, c.surface_hover, c.surface_raised_hover) = (p.hover, p.hover, over(p.hover, p.raised));
+    (c.pressed, c.bg_accent, c.knob_on) = (p.selected, p.accent, theme::mark_on(p.accent));
+    (c.knob, c.layer_04) = if p.dark { (p.ink, p.selected) } else { (p.ink2, Color::BLACK.alpha(LIGHT_OFF_TRACK)) };
+    (c.border_muted, c.border_weak) = (p.edge, p.line);
+    (c.border_focus, c.icon_accent) = (p.accent, p.accent);
+    (c.bg_icon_button_contrast, c.submit_fg) = (p.you_fill, theme::on_you());
+    (c.submit_hover, c.submit_highlight) = (Color::BLACK.alpha(0.06), Color::BLACK.alpha(0.12));
+    (c.text_strong, c.text_base, c.text_accent) = (p.ink, p.ink, roles.link);
+    (c.text_weak, c.text_muted, c.text_faint) = (p.ink2, p.ink2, p.ink3);
+    for (state, ink, wash) in [(&mut c.warning, p.you, p.you_wash), (&mut c.danger, p.fail, p.fail.alpha(0.12)), (&mut c.success, p.pass, p.pass.alpha(0.12)), (&mut c.info, p.ink2, p.hover)] {
+        (state.fg, state.icon, state.bg, state.border) = (ink, ink, wash, Color::TRANSPARENT);
+    }
+    k.motion.hover = Some((theme::FADE, theme::FADE));
+    let float = vec![theme::float_shadow(p.dark)];
+    (k.elevation.floating, k.elevation.overlay, k.elevation.md) = (float.clone(), float.clone(), float);
+    (k.elevation.raised, k.elevation.button_neutral, k.elevation.button_contrast) = (Vec::new(), Vec::new(), Vec::new());
+    k.metrics.popup_backdrop = (p.float.a < 1.0).then_some(rune_kit::PopupBackdrop { sigma: p.blur, fill_alpha: 1.0, fill: Some(p.float) });
+    k.metrics.popover = (p.float.a < 1.0).then(|| rune_kit::PopoverMetrics { border_color: Some(p.edge), ..rune_kit::PopoverMetrics::kit(k) });
+    k.metrics.radio_look = Some(rune_kit::RadioLook { border_width: 1.0, unchecked_border: Some(p.ink3), ..rune_kit::RadioLook::kit(k) });
+    k.roles = roles.kit();
+    k.c.warning.fg = roles.needs_attention;
+    k.metrics.switch_look = Some(rune_kit::SwitchLook::flat(k));
 }
 
-fn accented(k: &mut Kit, a: Color) {
-    k.c.bg_accent = a;
-    k.c.text_accent = a;
-    k.c.icon_accent = a;
-    k.c.border_focus = a;
+fn kit_key(paint: &Paint, roles: &Roles, drawn: bool, behinds: Backdrops, scale: f32) -> String {
+    let q = |c: Color| [quant(fl::gamma(c.r)), quant(fl::gamma(c.g)), quant(fl::gamma(c.b)), quant(c.a)];
+    let p = paint;
+    let tokens = [p.ground, p.side, p.raised, p.float, p.pane, p.glass, p.hover, p.selected, p.line, p.ink, p.ink2, p.ink3, p.working, p.accent, p.on_accent, p.you, p.you_fill, p.you_wash, p.fail, p.pass, p.edge];
+    let colors: Vec<[u32; 4]> = tokens.into_iter().chain(behinds).chain(Role::ALL.map(|r| roles.get(r))).map(q).collect();
+    format!("{}:{drawn}:{}:{}:{colors:?}", paint.dark, scale.to_bits(), paint.blur.to_bits())
 }
 
 fn served(look: &Look, dark: bool, system_accent: Rgb) -> (Paint, Roles, Rgb) {
@@ -585,30 +598,30 @@ fn served(look: &Look, dark: bool, system_accent: Rgb) -> (Paint, Roles, Rgb) {
         }
         look.role(name, dark).map(rgb).unwrap_or(fallback)
     };
-    paint.text = role("body", paint.text);
-    paint.muted = role("muted", paint.muted);
-    paint.faint = role("faint", paint.faint);
-    paint.attention = role("needs-you", paint.attention);
-    paint.done = role("done", paint.done);
-    paint.failed = role("error", paint.failed);
     paint.accent = rgb(accent_rgb);
-    paint.accent_deep = rgb(fl::blend(accent_rgb, [0.0; 3], 0.35));
+    paint.ink = role("body", paint.ink);
+    paint.ink2 = role("muted", paint.ink2);
+    paint.ink3 = role("faint", paint.ink3);
+    paint.you = role("needs-you", paint.you);
+    paint.fail = role("error", paint.fail);
+    paint.pass = role("done", paint.pass);
+    paint.working = role("working", paint.accent);
     let roles = Roles {
-        meta: role("meta", paint.faint),
+        meta: role("meta", paint.ink3),
         link: role("link", paint.accent),
-        code: role("code", paint.text),
-        working: role("working", paint.accent),
-        added: role("done", paint.done),
-        removed: role("diff.removed", paint.failed),
-        peer: role("peer", paint.text),
-        needs_attention: paint.attention,
-        done: paint.done,
-        error: paint.failed,
+        code: role("code", paint.ink),
+        working: paint.working,
+        added: paint.pass,
+        removed: role("diff.removed", paint.fail),
+        peer: role("peer", paint.ink),
+        needs_attention: paint.you,
+        done: paint.pass,
+        error: paint.fail,
     };
     if dark {
         return (paint, roles, accent_rgb);
     }
-    (paint.map(crate::cream::cream), crate::cream::roles(roles), accent_rgb)
+    (paint.map(agenthail_ui::cream::cream), agenthail_ui::cream::roles(roles), accent_rgb)
 }
 
 pub fn frame<S, R>(cx: &mut Cx<S>, session: bool, glass: bool, build: impl FnOnce(&mut Cx<S>, &theme::Themes) -> R) -> R {
@@ -622,6 +635,7 @@ pub fn frame<S, R>(cx: &mut Cx<S>, session: bool, glass: bool, build: impl FnOnc
         }
         let dark = s.look.dark(system_dark);
         let (mut paint, mut roles, accent_rgb) = served(&s.look, dark, system_accent);
+        s.accent = Some(accent_rgb);
         paint.increased = increased;
         let translucent = glass && s.look.translucent(dark);
         let drawn = s.look.drawn(dark);
@@ -632,38 +646,54 @@ pub fn frame<S, R>(cx: &mut Cx<S>, session: bool, glass: bool, build: impl FnOnc
             let [worst, other, bare] = samples(s, dark, ground);
             let (pane, pane_rgb) = s.look.pane_tint(dark, accent_rgb, worst, ground, tint, strength, s.look.pane_opacity);
             let (float, float_rgb) = s.look.pane_tint(dark, accent_rgb, worst, ground, tint, strength, s.look.float_opacity);
-            paint.card = paint.card.alpha(0.6);
-            paint.card_deep = paint.card_deep.alpha(0.7);
-            paint.raised = paint.raised.alpha(0.78);
-            paint.glass_tint = rgb(float_rgb).alpha(float);
             paint.blur = s.look.blur / 3.0;
-            paint.ground = rgb(ground);
-            paint.pane = rgb(pane_rgb).alpha(pane);
-            paint.border = Color::WHITE.alpha(s.look.border);
+            paint.side = rgb(pane_rgb).alpha(pane);
+            paint.pane = WASH;
+            paint.glass = rgb(float_rgb).alpha(float);
+            paint.float = paint.glass;
+            paint.edge = Color::WHITE.alpha(s.look.border);
             let ink = if dark { [0.0; 3] } else { [1.0; 3] };
             [worst, other, bare].map(|w| rgb(fl::blend(fl::blend(ground, w, strength), ink, s.look.dim)))
         } else {
-            paint.glass_tint = paint.card.alpha(if dark { 0.78 } else { 1.0 });
-            [paint.card_deep; 3]
+            paint.blur = 0.0;
+            [paint.side; 3]
         };
-        let floors: Vec<Color> = if translucent {
-            behinds.iter().flat_map(|&b| {
-                let pane = over(paint.pane, b);
-                [pane, over(WASH, pane)]
-            }).collect()
-        } else {
-            behinds.to_vec()
-        };
+        DEEP.set(over(if drawn { paint.side } else { Color::TRANSPARENT }, behinds[0]));
+        let floors: Vec<Color> = behinds.iter().map(|&b| over(paint.side, b)).collect();
         hold_paint(&mut paint, &mut roles, &floors, s.look.target.max(if increased { 7.0 } else { 4.5 }), increased);
         let scale = s.look.text_scale;
-        let key = kit_key(&paint, &roles, translucent, drawn, behinds, scale);
-        let kit = cached(s, format!("kit:{key}"), move |env| main_kit(env, &paint, roles, translucent, behinds, scale));
-        let chrome = cached(s, format!("chrome:{key}"), move |env| chrome_kit(env, &paint, roles, translucent, drawn, behinds, scale));
+        let key = kit_key(&paint, &roles, drawn, behinds, scale);
+        let kit = cached(s, format!("kit:{key}"), move |env| main_kit(env, &paint, roles, drawn, behinds, scale));
+        let chrome = cached(s, format!("chrome:{key}"), move |env| chrome_kit(env, &paint, roles, drawn, behinds, scale));
         (paint, kit, chrome)
     });
     let themes = theme::Themes { main: kit, chrome };
     theme::set(paint);
     cx.with_kit(&themes.main, |cx| build(cx, &themes))
+}
+
+const DIFF_TINT_REACH: f32 = 0.35;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Surface {
+    Pane,
+    Float,
+}
+
+pub fn diff(k: &Kit, on: Surface) -> (Kit, rune_kit::diff::DiffLook) {
+    let paint = theme::paint();
+    let pane = over(paint.pane, DEEP.get());
+    let behind = match on {
+        Surface::Pane => pane,
+        Surface::Float => over(paint.float, pane),
+    };
+    let mut kit = k.clone();
+    (kit.c.bg_base, kit.c.page) = (behind, behind);
+    let tinted = [rune_kit::TextRole::Added, rune_kit::TextRole::Removed].map(|role| behind.mix(kit.role_color(role), DIFF_TINT_REACH));
+    let numbers = rune_kit::legible_on_all(kit.c.text_muted, &[behind, tinted[0], tinted[1]], if kit.is_increased_contrast() { 7.0 } else { 4.5 });
+    let see_through = Color { a: k.c.bg_base.a, ..behind };
+    let look = rune_kit::diff::DiffLook::from_kit(&kit).bg(see_through).faint(numbers).added_number(numbers).removed_number(numbers);
+    (kit, look)
 }
 
 pub fn backdrop(session: bool) -> El {
@@ -681,7 +711,7 @@ pub fn backdrop(session: bool) -> El {
             });
         });
         if !s.look.drawn(dark) {
-            let base = base.fill(paint.card_deep);
+            let base = base.fill(rgb(ground_rgb(dark)));
             return if dark && s.look.glass { base.system_material(SystemMaterial::Glass) } else { base };
         }
         let strength = if session { s.look.session_opacity } else { s.look.opacity };
@@ -704,15 +734,24 @@ pub fn backdrop(session: bool) -> El {
             Wallpaper::None | Wallpaper::Desktop => None,
         };
         let blur = if s.look.translucent(dark) { s.look.blur / 3.0 } else { 0.0 };
-        let mut root = base.clip_rounded(0.0).fill(paint.ground);
+        let mut root = base.clip_rounded(0.0).fill(rgb(ground_rgb(dark)));
         if let Some(art) = art {
             root = root.child(el().absolute(0.0, 0.0).w_full().h_full().opacity(strength).blur(blur).child(art));
         }
         if s.look.dim > 0.0 {
-            root = root.child(el().absolute(0.0, 0.0).w_full().h_full().fill(if dark { Color::BLACK } else { paint.card }.alpha(s.look.dim)));
+            root = root.child(el().absolute(0.0, 0.0).w_full().h_full().fill(if dark { Color::BLACK } else { paint.float }.alpha(s.look.dim)));
         }
         root
     })
+}
+
+#[cfg(test)]
+pub fn take_picture(path: &str, decoded: fl::Decoded) {
+    STATE.with_borrow_mut(|s| {
+        if let Some(tx) = &s.tx {
+            let _ = tx.send(Got::Image(path.to_string(), s.screen, Ok(decoded)));
+        }
+    });
 }
 
 #[cfg(test)]
@@ -723,9 +762,6 @@ pub fn hold_glass(background: Wallpaper) {
         s.generation += 1;
     });
 }
-
-#[path = "look_legible.rs"]
-mod legible;
 
 #[cfg(test)]
 #[path = "look_tests.rs"]

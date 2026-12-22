@@ -15,7 +15,7 @@ use rune_notify::Click;
 use rune::Tx;
 
 use crate::App;
-use crate::wake::channel;
+use agenthail_ui::wake::channel;
 
 #[cfg(target_os = "macos")]
 const QUICK: Duration = Duration::from_millis(4500);
@@ -115,7 +115,7 @@ pub fn listen() {
             center::activate();
         }
         CLICKS.lock().unwrap_or_else(|e| e.into_inner()).push(click);
-        crate::wake::poke();
+        agenthail_ui::wake::poke();
     });
 }
 
@@ -141,7 +141,7 @@ fn show(s: &mut App, session: &str) {
         return;
     }
     crate::menubar::front(s);
-    crate::ui::window::within(s, crate::ui::window::MAIN, |s| crate::over::open_session(s, session));
+    crate::ui::window::within(s, crate::ui::window::MAIN, |s| crate::over::nav::go(s, agenthail_ui::nav::Route::session(session)));
 }
 
 fn current(s: &App, route: Route) -> Route {
@@ -157,7 +157,7 @@ fn current(s: &App, route: Route) -> Route {
 pub(crate) fn act(s: &mut App, route: Route, at: Instant, rx: &mut Tx) {
     let route = current(s, route);
     let tx = s.notify.tx.clone();
-    let client = s.client.clone();
+    let client = s.hosts.client().cloned();
     match (route, client) {
         (Route::Nothing, _) => {}
         (Route::Open(Some(session)), _) => show(s, &session),
@@ -229,10 +229,10 @@ pub fn tick(s: &mut App, rx: &mut Tx) -> bool {
     changed |= unsent_replies(s);
     let now = Instant::now();
     let clicks = std::mem::take(&mut *CLICKS.lock().unwrap_or_else(|e| e.into_inner()));
-    if !clicks.is_empty() && s.client.is_none() {
+    if !clicks.is_empty() && s.hosts.client().is_none() {
         std::thread::spawn(|| {
             std::thread::sleep(CONNECTING);
-            crate::wake::poke();
+            agenthail_ui::wake::poke();
         });
     }
     let mut due: Vec<(Instant, Route)> = std::mem::take(&mut s.notify.waiting);

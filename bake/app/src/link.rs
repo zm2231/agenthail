@@ -1,6 +1,4 @@
-use std::cell::RefCell;
-
-use feed::link::{self, Link, Waiting};
+use agenthail_ui::nav::{Event, Link, Panel, Route, State, Want};
 use feed::search::Command;
 use rune::Tx;
 
@@ -12,12 +10,8 @@ pub const INSTANCE: &str = if RELEASE { "com.agenthail.app" } else { "com.agenth
 pub const LOCK: &str = if RELEASE { "menu-app.lock" } else { "bake-app.lock" };
 
 pub struct Found {
-    ask: u64,
+    want: Want,
     result: Result<feed::catalog::Session, String>,
-}
-
-thread_local! {
-    static WAITING: RefCell<Waiting> = RefCell::new(Waiting::default());
 }
 
 pub fn on_open_url(s: &mut App, url: &str, tx: &mut Tx) {
@@ -26,68 +20,59 @@ pub fn on_open_url(s: &mut App, url: &str, tx: &mut Tx) {
         return;
     };
     crate::menubar::front(s);
-    WAITING.with_borrow_mut(Waiting::moved);
+    crate::ui::window::within(s, crate::ui::window::MAIN, |s| follow(s, link, tx));
+}
+
+fn follow(s: &mut App, link: Link, tx: &mut Tx) {
     match link {
-        Link::Open => {}
-        Link::NewSession => crate::over::search::run(s, Command::NewSession, tx),
-        Link::Session(reference) if s.fixtures.is_some() => open(s, &reference),
-        Link::Session(reference) => {
-            if let Some(reference) = WAITING.with_borrow_mut(|w| w.hold(reference)) {
-                open(s, &reference);
-            }
+        Link::Route(Route::NewSession { project: None }) => crate::over::search::run(s, Command::NewSession, tx),
+        Link::Route(Route::NewSession { project: Some(key) }) => {
+            let prefill = crate::ui::new_session::project_prefill(s, &key);
+            crate::ui::new_session::open(s, prefill, tx);
+        }
+        link => {
+            let now = s.clock;
+            crate::over::nav::send(s, Event::Link { link, now });
         }
     }
 }
 
-pub fn moved() {
-    WAITING.with_borrow_mut(Waiting::moved);
-}
-
-pub fn keeping(s: &mut App, step: impl FnOnce(&mut App)) {
-    let waiting = WAITING.take();
-    step(s);
-    WAITING.set(waiting);
-}
-
-pub fn listed(s: &mut App) {
-    if let Some(reference) = WAITING.with_borrow_mut(Waiting::listed) {
-        open(s, &reference);
-    }
-}
-
-fn open(s: &mut App, reference: &str) {
-    let reference = feed::composer::current(&s.rekeyed, reference).to_string();
-    if let Some(id) = link::resolve(&s.sessions, &reference) {
-        let id = id.to_string();
-        crate::over::open_session(s, &id);
-        return;
-    }
-    let Some(client) = s.client.clone() else {
-        crate::over::open_session(s, &reference);
-        return;
-    };
-    let ask = WAITING.with_borrow_mut(Waiting::ask);
+pub fn resolve(s: &mut App, want: Want) {
+    let Want::Session { reference, .. } = &want else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
+    let reference = reference.clone();
     let tx = s.outbox.clone();
     std::thread::spawn(move || {
         let result = client.session_for_link(&reference);
-        let _ = tx.send(Bg::Link(Found { ask, result }));
+        let _ = tx.send(Bg::Link(Found { want, result }));
     });
 }
 
 pub fn found(s: &mut App, found: Found) {
-    if !WAITING.with_borrow_mut(|w| w.answered(found.ask)) {
+    crate::ui::window::within(s, crate::ui::window::MAIN, |s| settle(s, found));
+}
+
+fn settle(s: &mut App, found: Found) {
+    let State::Resolving { want, attempt, .. } = s.nav.state() else { return };
+    if *want != found.want {
         return;
     }
-    let mut row = match found.result {
-        Ok(row) => row,
+    let attempt = *attempt;
+    match found.result {
+        Ok(mut row) => {
+            row.id = feed::composer::current(&s.rekeyed, &row.id).to_string();
+            let id = row.id.clone();
+            if !s.sessions.iter().any(|x| x.id == id) {
+                crate::over::search::pin_read(s, row);
+            }
+            crate::over::nav::go(s, Route::session(id));
+            if matches!(found.want, Want::Session { panel: Some(Panel::Decisions), .. }) {
+                crate::over::nav::show_decisions(s);
+            }
+        }
         Err(message) => {
             s.ov.notice = Some(message);
-            return;
+            crate::over::nav::send(s, Event::Due { attempt, now: f64::INFINITY });
         }
-    };
-    row.id = feed::composer::current(&s.rekeyed, &row.id).to_string();
-    match link::resolve(&s.sessions, &row.id).map(str::to_string) {
-        Some(id) => crate::over::open_session(s, &id),
-        None => crate::over::search::open_read(s, row),
     }
 }

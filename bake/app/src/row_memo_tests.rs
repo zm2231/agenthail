@@ -1,6 +1,7 @@
 use super::*;
-use crate::over::rows::built;
-use crate::over::{Group, Need, NeedKind, Target};
+use agenthail_ui::rows::built;
+use crate::over::{Need, NeedKind, Target};
+use feed::derive::Group;
 
 const SIZE: (f32, f32) = (1440.0, 900.0);
 
@@ -76,7 +77,7 @@ fn a_session_change_rebuilds_only_its_sidebar_row() {
     }
     let dir = Dir::new("rows-sidebar");
     let mut rt = runtime(app(three(), &dir), SIZE);
-    rt.update(|s, _| crate::over::go(s, Screen::Project("p1".into())));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::project("p1")));
     settle(&mut rt);
     for id in ["s-a", "s-b", "s-c"] {
         shown(&rt, id);
@@ -85,7 +86,7 @@ fn a_session_change_rebuilds_only_its_sidebar_row() {
     assert_eq!(snapshot_rebuilt(&mut rt, 3, "s-", with("b", json!({"name": "Bravo renamed"}))), ["s-b"], "a new title");
     assert_eq!(snapshot_rebuilt(&mut rt, 4, "s-", with("b", json!({"name": "Bravo renamed", "status": "busy"}))), ["s-b"], "busy");
     assert_eq!(snapshot_rebuilt(&mut rt, 5, "s-", with("b", json!({"name": "Bravo renamed", "status": "busy", "display": {"label": "Waiting on you"}}))), ["s-b"], "waiting");
-    assert_eq!(rebuilt(&mut rt, "s-", |s| crate::over::open_session(s, "c")), ["s-c"], "selection draws on the opened row only");
+    assert_eq!(rebuilt(&mut rt, "s-", |s| crate::over::nav::go(s, agenthail_ui::nav::Route::session("c"))), ["s-c"], "selection draws on the opened row only");
     assert_eq!(rebuilt(&mut rt, "s-", |_| crate::look::hold_text_scale(Some(1.2))), ["s-a", "s-b", "s-c"], "a new text size redraws every row");
 }
 
@@ -96,11 +97,11 @@ fn a_project_change_rebuilds_only_its_sidebar_project_row() {
     }
     let dir = Dir::new("rows-projects");
     let mut rt = runtime(app(three(), &dir), SIZE);
-    rt.update(|s, _| crate::over::go(s, Screen::Sessions));
+    rt.update(|s, _| crate::over::nav::go(s, crate::over::sessions::route()));
     settle(&mut rt);
     shown(&rt, "p-p1");
     assert_eq!(rebuilt(&mut rt, "p-", |_| {}), Vec::<String>::new(), "nothing changed");
-    let need = |s: &App| Need { kind: NeedKind::Question, group: Group::Waiting, project: "Alpha".into(), project_key: "p1".into(), title: "Which way?".into(), who: "a".into(), at: s.ov.d.sessions[0].last_active.clone(), target: Target::Session("a".into()), host: String::new(), label: None, questions: 0 };
+    let need = |s: &App| Need { kind: NeedKind::Question, group: Group::Waiting, project: "Alpha".into(), project_key: "p1".into(), title: "Which way?".into(), who: "a".into(), at: s.ov.d.sessions[0].last_active.clone(), target: Target::Session("a".into()), host: String::new(), label: None, questions: 0, full: String::new() };
     assert_eq!(rebuilt(&mut rt, "p-", |s| s.ov.needs = vec![need(s)]), ["p-p1"], "its waiting count");
     assert_eq!(rebuilt(&mut rt, "p-", |s| s.ov.d.projects[0].name = "Renamed".into()), ["p-p1"], "its name");
     assert_eq!(rebuilt(&mut rt, "p-", |s| s.ov.d.projects[0].last_active = "2026-01-01T00:00:00Z".into()), ["p-p1"], "its age");
@@ -114,7 +115,7 @@ fn a_session_change_rebuilds_only_its_row_in_the_sessions_list() {
     let dir = Dir::new("rows-list");
     let mut rt = runtime(app(three(), &dir), SIZE);
     rt.update(|s, _| {
-        crate::over::go(s, Screen::Sessions);
+        crate::over::nav::go(s, crate::over::sessions::route());
         let view = serde_json::from_value(json!({
             "projects": [{"id": "p1", "name": "Alpha", "counts": {"families": 3, "sessions": 3}, "collapsedFamilyIds": ["a", "b", "c"]}],
             "families": [{"id": "a", "rootId": "a", "projectId": "p1", "members": [{"id": "a"}]}, {"id": "b", "rootId": "b", "projectId": "p1", "members": [{"id": "b"}]}, {"id": "c", "rootId": "c", "projectId": "p1", "members": [{"id": "c"}]}],
@@ -134,66 +135,6 @@ fn a_session_change_rebuilds_only_its_row_in_the_sessions_list() {
     assert_eq!(rebuilt(&mut rt, "srow-", |s| x(s, "c").last_active = "2026-01-01T00:00:00Z".into()), ["srow-c"], "its idle age");
     let titled = snapshot_rebuilt(&mut rt, 2, "srow-", with("a", json!({"name": "Alpha renamed"})));
     assert!(titled.contains(&"srow-a".to_string()), "a new title: {titled:?}");
-}
-
-fn now_with(rt: &mut Runtime<App>) {
-    rt.update(|s, _| {
-        crate::over::go(s, Screen::Now);
-        s.ov.now_brief = false;
-        crate::over::layout::set_collapsed(s, [false, false, false]);
-        for id in ["c", "d", "e"] {
-            if let Some(x) = feed::shared::own(&mut s.ov.d.sessions).iter_mut().find(|x| x.id == id) {
-                x.status = "busy".into();
-            }
-        }
-        s.ov.hands_on = vec!["a".into(), "b".into()];
-        let need = |id: &str, title: &str| Need { kind: NeedKind::Question, group: Group::Waiting, project: "Alpha".into(), project_key: "p1".into(), title: title.into(), who: id.into(), at: "2026-11-27T08:50:00Z".into(), target: Target::Session(id.into()), host: String::new(), label: None, questions: 0 };
-        s.ov.needs = vec![need("a", "First question"), need("f", "Second question"), need("c", "Third question")];
-    });
-    settle(rt);
-}
-
-#[test]
-fn a_change_rebuilds_only_its_row_on_now() {
-    if !isolated("rows_memo::a_change_rebuilds_only_its_row_on_now") {
-        return;
-    }
-    let dir = Dir::new("rows-now");
-    let mut all = three();
-    all.push(session("d", 3, json!({"name": "Delta four"})));
-    all.push(session("e", 4, json!({"name": "Echo five"})));
-    all.push(session("f", 5, json!({"name": "Foxtrot six"})));
-    let mut rt = runtime(app(all, &dir), SIZE);
-    now_with(&mut rt);
-    for id in ["hands-a", "hands-b", "moving-d", "moving-e", "need-s:a", "need-s:f", "need-s:c"] {
-        shown(&rt, id);
-    }
-    assert!(rt.presented("moving-c").is_none(), "a working session that needs you is not moving");
-    assert_eq!(rebuilt(&mut rt, "", |_| {}), Vec::<String>::new(), "nothing changed");
-
-    assert_eq!(rebuilt(&mut rt, "hands-", |s| x(s, "b").status = "busy".into()), ["hands-b"], "a hands-on session starts working");
-    assert_eq!(rebuilt(&mut rt, "hands-", |s| x(s, "b").last_active = "2026-01-01T00:00:00Z".into()), Vec::<String>::new(), "a working card shows no age");
-    assert_eq!(rebuilt(&mut rt, "hands-", |s| x(s, "a").last_active = "2026-01-01T00:00:00Z".into()), ["hands-a"], "its idle age");
-    assert_eq!(rebuilt(&mut rt, "hands-", |s| x(s, "a").project.as_mut().unwrap().display_name = "Renamed".into()), ["hands-a"], "its project");
-    assert_eq!(rebuilt(&mut rt, "hands-", |s| s.ov.hands_on.swap(0, 1)), ["hands-a", "hands-b"], "a reorder renumbers both shortcuts");
-
-    let moving = rebuilt(&mut rt, "moving-", |s| x(s, "d").display.detail = "Running the tests".into());
-    assert_eq!(moving.len(), 1, "one moving row rebuilds: {moving:?}");
-    let moving = rebuilt(&mut rt, "moving-", |s| x(s, "d").project.as_mut().unwrap().display_name = "Other".into());
-    assert_eq!(moving.len(), 1, "its project: {moving:?}");
-
-    assert_eq!(rebuilt(&mut rt, "need-", |s| s.ov.needs[1].title = "Second, reworded".into()), ["need-s:f"], "a need's title");
-    assert_eq!(rebuilt(&mut rt, "need-", |s| s.ov.needs[2].who = "someone else".into()), ["need-s:c"], "who asked");
-    assert_eq!(rebuilt(&mut rt, "need-", |s| s.ov.needs[0].label = Some("W7".into())), ["need-s:a"], "its label");
-    assert_eq!(rebuilt(&mut rt, "need-", |s| s.ov.needs[0].at = "2026-01-01T00:00:00Z".into()), ["need-s:a"], "its age");
-    assert_eq!(rebuilt(&mut rt, "need-", |s| s.ov.needs[0].kind = NeedKind::Approval), ["need-s:a"], "its kind");
-
-    assert_eq!(rebuilt(&mut rt, "need-", |s| s.ov.need_ix = 1), ["need-s:a", "need-s:f"], "focus moves between two rows");
-
-    assert_eq!(rebuilt(&mut rt, "moving-", |s| x(s, "e").status = "idle".into()), Vec::<String>::new(), "a session that stops moving leaves the rows below it");
-
-    let any = rebuilt(&mut rt, "", |s| s.ov.needs[2].title = "Third, reworded".into());
-    assert!(any.iter().all(|id| !id.starts_with("hands-") && !id.starts_with("moving-")), "a need's change leaves the rail: {any:?}");
 }
 
 #[test]
@@ -242,30 +183,29 @@ fn board(dir: &Dir) -> Runtime<App> {
     app.status = "fixtures".into();
     let mut rt = runtime(app, SIZE);
     rt.update(|s, _| {
-        s.ov.boards.insert("p1".into(), true);
-        crate::over::go(s, Screen::Project("p1".into()));
+        crate::over::nav::go(s, agenthail_ui::nav::Route::project("p1"));
     });
     settle(&mut rt);
     rt
 }
 
 #[test]
-fn a_work_change_rebuilds_only_its_board_card() {
-    if !isolated("rows_memo::a_work_change_rebuilds_only_its_board_card") {
+fn a_work_change_rebuilds_only_its_overview_row() {
+    if !isolated("rows_memo::a_work_change_rebuilds_only_its_overview_row") {
         return;
     }
     let dir = Dir::new("rows-board");
     let mut rt = board(&dir);
     let card = |rt: &Runtime<App>, id: &str| {
         let w = rt.state.ov.d.work.values().find(|w| w.id == id).unwrap();
-        format!("w-{}-{}", w.ledger_key(), w.id)
+        format!("work-row-{}-{}", w.ledger_key(), w.id)
     };
     for id in ["W1", "W2", "W3"] {
         shown(&rt, &card(&rt, id));
     }
-    assert_eq!(rebuilt(&mut rt, "w-", |_| {}), Vec::<String>::new(), "nothing changed");
-    assert_eq!(rebuilt(&mut rt, "w-", |s| work(s, "W2").text = "Check the import again".into()), [card(&rt, "W2")], "its text");
-    assert_eq!(rebuilt(&mut rt, "w-", |s| work(s, "W1").phase = "review".into()), [card(&rt, "W1")], "its step");
+    assert_eq!(rebuilt(&mut rt, "work-row-", |_| {}), Vec::<String>::new(), "nothing changed");
+    assert_eq!(rebuilt(&mut rt, "work-row-", |s| work(s, "W2").text = "Check the import again".into()), [card(&rt, "W2")], "its text");
+    assert_eq!(rebuilt(&mut rt, "work-row-", |s| work(s, "W1").phase = "review".into()), [card(&rt, "W1")], "its step");
 }
 
 fn asking(id: &str, minute: u64) -> Session {
@@ -273,31 +213,68 @@ fn asking(id: &str, minute: u64) -> Session {
 }
 
 #[test]
-fn a_need_arriving_above_the_focused_one_builds_only_its_row() {
-    if !isolated("rows_memo::a_need_arriving_above_the_focused_one_builds_only_its_row") {
+fn a_need_arriving_above_the_focused_one_keeps_the_focus_on_it() {
+    if !isolated("rows_memo::a_need_arriving_above_the_focused_one_keeps_the_focus_on_it") {
         return;
     }
     let dir = Dir::new("rows-arrive");
     let three = || vec![asking("a", 20), asking("b", 30), asking("c", 40)];
     let mut rt = runtime(app(three(), &dir), SIZE);
     rt.update(|s, _| {
-        crate::over::go(s, Screen::Now);
-        s.ov.now_brief = false;
-        crate::over::layout::set_collapsed(s, [false, false, false]);
+        crate::over::nav::go(s, agenthail_ui::nav::Route::Home);
         s.ov.need_ix = 1;
     });
     settle(&mut rt);
     let focused = |rt: &Runtime<App>| rt.state.ov.needs.get(rt.state.ov.need_ix).map(|n| n.target.clone());
     assert_eq!(rt.state.ov.needs.iter().map(|n| n.target.clone()).collect::<Vec<_>>(), ["a", "b", "c"].map(|x| Target::Session(x.into())));
     assert_eq!(focused(&rt), Some(Target::Session("b".into())));
-    for id in ["need-s:a", "need-s:b", "need-s:c"] {
-        shown(&rt, id);
-    }
     let mut more = three();
     more.push(asking("d", 10));
-    assert_eq!(snapshot_rebuilt(&mut rt, 2, "need-", more), ["need-s:d"], "an older need sorts to the top and builds only its row");
-    assert_eq!(rt.state.ov.needs[0].target, Target::Session("d".into()));
+    snapshot_rebuilt(&mut rt, 2, "", more);
+    assert_eq!(rt.state.ov.needs[0].target, Target::Session("d".into()), "an older need sorts to the top");
     assert_eq!(focused(&rt), Some(Target::Session("b".into())), "focus stays on the same need");
-    assert_eq!(snapshot_rebuilt(&mut rt, 3, "need-", three()), Vec::<String>::new(), "it leaving builds nothing");
-    assert_eq!(focused(&rt), Some(Target::Session("b".into())), "focus still on the same need");
+    snapshot_rebuilt(&mut rt, 3, "", three());
+    assert_eq!(focused(&rt), Some(Target::Session("b".into())), "focus still on the same need when it leaves");
+}
+
+#[test]
+fn a_chat_only_the_listing_knows_is_kept_when_opened_in_a_tab() {
+    if !isolated("rows_memo::a_chat_only_the_listing_knows_is_kept_when_opened_in_a_tab") {
+        return;
+    }
+    let dir = Dir::new("rows-listed");
+    let mut rt = runtime(app(three(), &dir), SIZE);
+    rt.update(|s, _| {
+        crate::over::nav::go(s, crate::over::sessions::route());
+        let mut older = s.ov.d.sessions[0].clone();
+        older.id = "z".into();
+        let view = serde_json::from_value(json!({
+            "projects": [{"id": "p1", "name": "Alpha", "counts": {"families": 1, "sessions": 1}, "collapsedFamilyIds": ["z"]}],
+            "families": [{"id": "z", "rootId": "z", "projectId": "p1", "members": [{"id": "z"}]}],
+        }))
+        .unwrap();
+        let page = feed::listing::Page { sessions: vec![older], view, next: None };
+        crate::over::listing::show(s, feed::listing::Listing::first(page));
+    });
+    settle(&mut rt);
+    assert!(rt.state.ov.d.session("z").is_none(), "only the listing has it");
+    rt.update(|s, _| crate::over::nav::send(s, agenthail_ui::nav::Event::NewTab(agenthail_ui::nav::Route::session("z"))));
+    assert!(!matches!(crate::over::search::pinned(&rt.state, "z"), feed::search::Pinned::Unpinned), "a new tab keeps the listed row");
+    assert_eq!(rt.state.route(), Some(&agenthail_ui::nav::Route::session("z")), "and shows the chat in it");
+}
+
+#[test]
+fn a_working_jump_row_shows_its_gist_without_repeating_working() {
+    if !isolated("rows_memo::a_working_jump_row_shows_its_gist_without_repeating_working") {
+        return;
+    }
+    let dir = Dir::new("rows-jump-working");
+    let mut list = with("a", json!({"status": "busy", "display": {"kind": "working", "label": "Working"}, "heldWork": [{"id": "p1-W1", "text": "Spec the refutation search"}]}));
+    list[1] = session("b", 1, json!({"name": "Bravo two", "status": "busy", "display": {"kind": "working", "label": "Working"}}));
+    let mut rt = runtime(app(list, &dir), SIZE);
+    rt.update(|s, _| s.ov.jump = Some(rune::TextEdit::new("")));
+    settle(&mut rt);
+    let texts: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect();
+    assert!(texts.iter().any(|t| t == "Spec the refutation search"), "the gist stays: {texts:?}");
+    assert!(!texts.iter().any(|t| t == "Working" || t.starts_with("Working · ")), "the dot already says working: {texts:?}");
 }

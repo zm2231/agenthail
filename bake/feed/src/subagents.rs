@@ -229,7 +229,7 @@ pub enum RowRead {
 }
 
 pub fn detail_row(detail: &Value) -> Result<Session, String> {
-    let Value::Object(mut raw) = detail["session"].clone() else { return Err("Agenthail returned no session".into()) };
+    let Value::Object(mut raw) = detail["session"].clone() else { return Err("Agenthail returned no chat".into()) };
     for key in ["capabilities", "readOnly", "readOnlyReason", "archived", "attention"] {
         if let Some(v) = detail.get(key).filter(|v| !v.is_null()) {
             raw.insert(key.into(), v.clone());
@@ -240,7 +240,7 @@ pub fn detail_row(detail: &Value) -> Result<Session, String> {
     }
     let row: Session = crate::reply::parse(Value::Object(raw)).map_err(|e| e.to_string())?;
     if row.id.is_empty() {
-        return Err("Agenthail returned no session".into());
+        return Err("Agenthail returned no chat".into());
     }
     Ok(row)
 }
@@ -256,7 +256,7 @@ impl Client {
                 Ok(rows) => return Ok(rows),
             }
         }
-        Err("The session list kept changing. Try again.".into())
+        Err("The chat list kept changing. Try again.".into())
     }
 
     fn subagent_pages(&self, parent: &str) -> Result<Vec<Session>, (u16, String)> {
@@ -491,7 +491,7 @@ mod tests {
     fn a_catalog_that_keeps_changing_gives_up() {
         let conflict = r#"{"error":{"code":"cursor_expired"}}"#;
         let (client, _asked) = daemon(replies(&[(409, conflict), (409, conflict), (409, conflict)]));
-        assert_eq!(client.subagent_sessions("p").unwrap_err(), "The session list kept changing. Try again.");
+        assert_eq!(client.subagent_sessions("p").unwrap_err(), "The chat list kept changing. Try again.");
         let (client, _asked) = daemon(replies(&[(404, r#"{"error":{"code":"not_found"}}"#)]));
         assert_eq!(client.subagent_sessions("p").unwrap_err(), "not_found");
     }

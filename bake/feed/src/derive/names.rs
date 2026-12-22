@@ -45,7 +45,7 @@ fn kind_and_id(surface: Option<&str>, id: &str) -> String {
         Some("claude") => "Claude",
         Some("codex") => "Codex",
         Some("notion") => "Notion",
-        _ => "Session",
+        _ => "Chat",
     };
     format!("{kind} {short}")
 }
@@ -69,7 +69,7 @@ impl World {
 
     pub fn reply_name(&self, d: &crate::decisions::Decision) -> String {
         let (who, host) = self.named_with_host(d, self.reviewed_work(d));
-        let who = who.or_else(|| Some(d.work_title.clone()).filter(|t| !t.is_empty())).unwrap_or_else(|| "the session".into());
+        let who = who.or_else(|| Some(d.work_title.clone()).filter(|t| !t.is_empty())).unwrap_or_else(|| "the chat".into());
         super::needs::on_host(&who, &host)
     }
 

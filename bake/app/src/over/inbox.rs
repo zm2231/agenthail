@@ -14,7 +14,7 @@ use feed::wake::Sender;
 use feed::watch::{Ask, Hurried, OnNeed};
 use rune::TextEdit;
 
-use crate::wake::{channel, to_thread};
+use agenthail_ui::wake::{channel, to_thread};
 
 const OLD_RECHECK: Duration = Duration::from_secs(300);
 
@@ -100,19 +100,22 @@ pub struct State {
     reply_keys: HashMap<String, (String, String)>,
     pub reply_unknown: HashSet<String>,
     answered: HashMap<String, String>,
-    pub drawn: std::cell::RefCell<crate::over::revisions::Revisions<Decision>>,
+    pub drawn: std::cell::RefCell<agenthail_ui::revisions::Revisions<Decision>>,
     pub reviewed: HashMap<WorkKey, Sent>,
     covers: HashMap<String, Vec<(String, String)>>,
     moved: HashMap<String, (time::OffsetDateTime, String)>,
     words: HashMap<String, (Decision, String, String)>,
     refused: std::collections::VecDeque<(Decision, String, String)>,
     hurried: Hurried,
+    pub menu: Option<String>,
+    pub shown: crate::over::decisions_page::Shown,
+    pub settled_log: crate::over::decisions_page::Answered,
 }
 
 impl Default for State {
     fn default() -> Self {
         let (tx, rx) = channel();
-        State { tx, rx, inbox: None, commenting: HashMap::new(), acting: HashSet::new(), unconfirmed: HashSet::new(), unconfirmed_at: HashMap::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, read_here: None, decided: HashMap::new(), permissions: HashMap::new(), review_old: HashMap::new(), note: None, daemon: None, fresh: Fresh::default(), reading: Reading::default(), rev: None, ask: None, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), covers: HashMap::new(), moved: HashMap::new(), words: HashMap::new(), refused: Default::default(), hurried: Hurried::default() }
+        State { tx, rx, inbox: None, commenting: HashMap::new(), acting: HashSet::new(), unconfirmed: HashSet::new(), unconfirmed_at: HashMap::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, read_here: None, decided: HashMap::new(), permissions: HashMap::new(), review_old: HashMap::new(), note: None, daemon: None, fresh: Fresh::default(), reading: Reading::default(), rev: None, ask: None, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), covers: HashMap::new(), moved: HashMap::new(), words: HashMap::new(), refused: Default::default(), hurried: Hurried::default(), menu: None, shown: Default::default(), settled_log: Default::default() }
     }
 }
 
@@ -186,7 +189,7 @@ pub fn changed(s: &crate::App) {
 }
 
 pub fn reopened(s: &crate::App) {
-    if let Some(client) = &s.client {
+    if let Some(client) = s.hosts.client() {
         check_version(client, &s.ov.inbox.tx);
     }
     changed(s);
@@ -202,7 +205,7 @@ fn acted(s: &mut crate::App, on: OnNeed) {
 }
 
 fn acted_on_host(s: &mut crate::App, on: OnNeed, host: String) {
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     s.ov.inbox.hurried.add(on, host, Instant::now());
     read_now(&client, &s.ov.inbox, Ask::Acted);
 }
@@ -245,7 +248,7 @@ fn drain_done(s: &mut crate::App) -> bool {
     let decided = s.ov.inbox.decided.clone();
     let mut changed = false;
     let held = s.ov.inbox.review_old.len();
-    s.ov.inbox.review_old.retain(|_, at| !crate::wake::due_after(*at, OLD_RECHECK));
+    s.ov.inbox.review_old.retain(|_, at| !agenthail_ui::wake::due_after(*at, OLD_RECHECK));
     changed |= s.ov.inbox.review_old.len() != held;
     while let Ok(done) = s.ov.inbox.rx.try_recv() {
         changed = true;
@@ -343,6 +346,9 @@ fn drain_done(s: &mut crate::App) -> bool {
                             }
                         }
                         if let Some(inbox) = st.inbox.as_mut().filter(|_| outcome != COMMENTED) {
+                            if let Some(d) = inbox.decisions.iter().find(|d| d.id() == id) {
+                                st.settled_log.note(&s.ov.d, d, &outcome);
+                            }
                             inbox.settled(&id, answered.as_deref(), &covered, &shown);
                         }
                     }
@@ -374,7 +380,7 @@ fn drain_done(s: &mut crate::App) -> bool {
                 if settled {
                     s.ov.live.touch();
                 }
-                if let Some(key) = back.as_ref().filter(|key| !decided.is_empty() && s.screen == crate::Screen::Work((*key).clone())) {
+                if let Some(key) = back.as_ref().filter(|key| !decided.is_empty() && s.route() == Some(&agenthail_ui::nav::Route::Work { key: (*key).clone() })) {
                     let who = s.ov.d.work.get(key).and_then(|w| w.assignee.clone()).map(|a| s.ov.d.name_of(&a));
                     let said = who.map_or_else(|| outcome.clone(), |who| format!("{outcome} for {who}"));
                     crate::over::advance(s, &decided, said);
@@ -436,7 +442,7 @@ fn drain_done(s: &mut crate::App) -> bool {
                         } else if e.maybe_delivered {
                             format!("Sent to {who}, not confirmed: {}", e.message)
                         } else {
-                            format!("Couldn't send to {who}: {}. Open the session to retry.", e.message)
+                            format!("Couldn't send to {who}: {}. Open the chat to retry.", e.message)
                         };
                         st.notes.insert(id, (hold, why));
                     }
@@ -454,6 +460,7 @@ fn drain_done(s: &mut crate::App) -> bool {
             }
         }
     }
+    changed |= crate::over::decision_card::forget_gone_menu(s);
     if s.ov.inbox.note.is_none()
         && let Some((decision, title, words)) = s.ov.inbox.refused.pop_front()
     {
@@ -537,7 +544,7 @@ fn act(s: &mut crate::App, d: &Decision, outcome: &str, shown: Vec<(String, Stri
     if s.ov.inbox.acting.contains(&id) {
         return;
     }
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         s.ov.inbox.notes.insert(id, (d.hold_key(), "Fixture mode: not sent".into()));
         return;
     };
@@ -552,19 +559,6 @@ fn act(s: &mut crate::App, d: &Decision, outcome: &str, shown: Vec<(String, Stri
     });
 }
 
-pub fn accept(s: &mut crate::App, d: &Decision) {
-    if d.recommended().is_none() || s.ov.inbox.unconfirmed.contains(&d.hold_key()) {
-        return;
-    }
-    if let Some((request, _)) = d.recommended().filter(|_| !s.ov.inbox.acting.contains(&d.id()) && s.client.is_some()) {
-        s.ov.inbox.answered.insert(d.id(), request);
-    }
-    act(s, d, "Accepted the recommended answer", d.seen(), |client, d| {
-        let (request, choices) = d.recommended().expect("checked above");
-        client.respond(&d.session_id, &request, choices, Default::default()).map(|_| None).map_err(|e| (e, d.hold_key()))
-    });
-}
-
 pub fn held(s: &crate::App, d: &Decision, request: &str) -> bool {
     let st = &s.ov.inbox;
     st.acting.contains(&d.id()) || st.unconfirmed.contains(&request_hold(&d.session_id, request))
@@ -575,22 +569,11 @@ pub fn answer(s: &mut crate::App, d: &Decision, request: &str, response: Respons
         return;
     }
     let request = request.to_string();
-    if !s.ov.inbox.acting.contains(&d.id()) && s.client.is_some() {
+    if !s.ov.inbox.acting.contains(&d.id()) && s.hosts.client().is_some() {
         s.ov.inbox.answered.insert(d.id(), request.clone());
     }
     let outcome = if response.choices.is_empty() { "Answered in your own words" } else { "Answered" };
     act(s, d, outcome, d.seen(), move |client, d| client.answer(&d.session_id, &request, &response).map(|_| None).map_err(|e| (e, request_hold(&d.session_id, &request))));
-}
-
-pub fn toggle_open(s: &mut crate::App, d: &Decision, tx: &mut rune::Tx) {
-    let id = d.id();
-    crate::ui::waiting::put_down_composer(s, tx);
-    if s.ov.inbox.open.as_ref() == Some(&id) {
-        s.ov.inbox.open = None;
-        return;
-    }
-    tx.focus_when_shown(format!("decision-answer-{id}"), false);
-    s.ov.inbox.open = Some(id);
 }
 
 pub fn reply(s: &mut crate::App, d: &Decision) {
@@ -610,7 +593,7 @@ fn send_reply(s: &mut crate::App, d: &Decision) {
         return;
     }
     let who = title_of(s, d);
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         s.ov.inbox.notes.insert(id, (d.hold_key(), "Fixture mode: not sent".into()));
         return;
     };
@@ -634,21 +617,6 @@ fn send_reply(s: &mut crate::App, d: &Decision) {
         });
         let _ = tx.send(Done::Replied(id, who, words, host, result));
     });
-}
-
-pub fn shift_target(s: &crate::App) -> Option<&Decision> {
-    let st = &s.ov.inbox;
-    st.inbox.as_ref()?.decisions.iter().find(|d| d.recommended().is_some() && !st.unconfirmed.contains(&d.hold_key()) && !st.acting.contains(&d.id()) && !crate::over::need_acts::stale(s, d))
-}
-
-pub fn accept_first(s: &mut crate::App) -> bool {
-    match shift_target(s).cloned() {
-        Some(d) => {
-            accept(s, &d);
-            true
-        }
-        None => false,
-    }
 }
 
 pub fn comment_key(request: &str) -> String {
@@ -892,7 +860,7 @@ pub fn settle_briefs(s: &mut crate::App) {
 }
 
 pub fn ask_brief(s: &mut crate::App, project: &str) {
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         s.ov.inbox.briefs.insert(project.into(), BriefState { notice: Some("Fixture mode: not sent".into()), failed: true, ..Default::default() });
         return;
     };
@@ -919,6 +887,6 @@ pub fn ask_brief(s: &mut crate::App, project: &str) {
 }
 
 fn shown_review(s: &crate::App) -> Option<WorkKey> {
-    let crate::Screen::Work(key) = &s.screen else { return None };
+    let Some(agenthail_ui::nav::Route::Work { key }) = s.route() else { return None };
     crate::over::listed_review(s, key).map(|_| key.clone())
 }

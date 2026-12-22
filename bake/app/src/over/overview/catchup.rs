@@ -1,0 +1,212 @@
+use rune::{El, Tx, col, el, icon, row};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
+use rune_theme_opencode::icons;
+
+use feed::brief::Written;
+use feed::derive::brief_reply::Reply;
+use feed::derive::overview::{changes_since, collapsed, digest_rows};
+
+use agenthail_ui::theme::{self, radius, space, BODY, BODY_STRONG, CAPTION, META};
+use super::parts;
+use crate::App;
+use crate::over::{Happened, Line, Project};
+
+const READ_LINES: usize = 10;
+const READ_CHARS: usize = 720;
+pub const DIGEST: &str = "overview-digest";
+
+pub enum Slot {
+    Asking { who: String, status: String },
+    Failed { who: String, reason: String },
+    Written(Written),
+    Empty,
+}
+
+pub fn slot(s: &App, p: &Project) -> Slot {
+    let b = s.ov.inbox.briefs.get(&p.key);
+    let reply = crate::over::decisions::brief_reply(s, &p.key);
+    let who = p.lead_name.clone();
+    if b.is_some_and(|b| b.asking) {
+        return Slot::Asking { who: who.clone(), status: format!("Asking {who}…") };
+    }
+    match reply {
+        Some(Reply::Asked(t) | Reply::Working(t)) => Slot::Asking { who, status: t },
+        Some(Reply::NoReply(reason)) => Slot::Failed { who, reason },
+        replied @ Some(Reply::Replied { .. }) => feed::brief::written(&s.ov.d, b.and_then(|b| b.asked.as_ref()), replied.as_ref()).map_or(Slot::Empty, Slot::Written),
+        None => match b.filter(|b| b.failed).and_then(|b| b.notice.clone()) {
+            Some(reason) => Slot::Failed { who, reason },
+            None => Slot::Empty,
+        },
+    }
+}
+
+pub fn ask(s: &mut App, project: &str) {
+    crate::over::inbox::ask_brief(s, project);
+}
+
+fn left_rule(content: El) -> El {
+    row().w_full().gap(space::S16).items_stretch().child(el().w(space::S2).fill(theme::ink3())).child(content.grow(1.0).min_w(0.0))
+}
+
+fn again_button(label: &str, project: &str, k: &Kit) -> El {
+    let key = project.to_string();
+    Button::new(label).variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(move |s: &mut App| ask(s, &key)).build(k).key("catchup-again")
+}
+
+fn clamp(markdown: &str) -> Option<String> {
+    let lines: Vec<&str> = markdown.lines().collect();
+    if lines.len() <= READ_LINES && markdown.chars().count() <= READ_CHARS {
+        return None;
+    }
+    let mut kept = lines.iter().take(READ_LINES).copied().collect::<Vec<_>>().join("\n");
+    if kept.chars().count() > READ_CHARS {
+        kept = format!("{}…", kept.chars().take(READ_CHARS).collect::<String>().trim_end());
+    }
+    Some(kept)
+}
+
+fn written(s: &App, p: &Project, w: &Written, changes: usize, k: &Kit, main_kit: &Kit) -> El {
+    let fold = format!("{}/catchup-all", p.key);
+    let open = s.ov.open_lanes.contains(&fold);
+    let changed = format!("{changes} change{} since", if changes == 1 { "" } else { "s" });
+    let head = row()
+        .w_full()
+        .gap(space::S8)
+        .items_center()
+        .flex_wrap()
+        .child(parts::words(format!("{}'s catch-up", w.by), BODY_STRONG, theme::ink(), k))
+        .child(parts::words(format!("written {} ago ·", s.ov.d.ago(&w.at)), META, theme::ink2(), k))
+        .child(parts::text_button(&changed, "catchup-changes".into(), k).on_press(|_: &mut App, tx: &mut Tx| tx.scroll_into_view(DIGEST.to_string())));
+    if collapsed(s.ov.d.hours(&w.at), changes) {
+        return left_rule(col().w_full().gap(space::S8).items_start().child(head).child(again_button("Catch me up again", &p.key, k))).key("catchup-written");
+    }
+    let cut = clamp(&w.markdown);
+    let body = match (&cut, open) {
+        (Some(short), false) => short.clone(),
+        _ => w.markdown.clone(),
+    };
+    let mut c = col().w_full().gap(space::S8).items_start().child(head).child(col().w_full().max_w(680.0).child(crate::transcript::markdown(&body, main_kit)));
+    if cut.is_some() {
+        c = c.child(parts::text_button(if open { "Show less" } else { "Read all" }, "catchup-read-all".into(), k).on_press(move |s: &mut App| toggle(s, &fold)));
+    }
+    left_rule(c).key("catchup-written")
+}
+
+pub fn toggle(s: &mut App, fold: &str) {
+    if !s.ov.open_lanes.remove(fold) {
+        s.ov.open_lanes.insert(fold.to_string());
+    }
+}
+
+fn asking(who: &str, status: &str, k: &Kit) -> El {
+    let head = row().w_full().gap(space::S8).items_center().child(parts::words(format!("Asked {who}"), BODY_STRONG, theme::ink(), k)).child(parts::words(status, META, theme::ink2(), k).truncate().shrink().min_w(0.0));
+    let bars = col().w_full().gap(space::S8).pt(space::S4).children([0.92, 0.8, 0.55].iter().enumerate().map(|(i, f)| el().key(format!("catchup-skeleton-{i}")).h(space::S12).w(f * 560.0).radius(radius::PILL).fill(theme::raised())));
+    left_rule(col().w_full().gap(space::S4).child(head).child(bars)).key("catchup-asking")
+}
+
+fn failed(who: &str, reason: &str, project: &str, k: &Kit) -> El {
+    let reason = reason.trim_end_matches('.');
+    row()
+        .key("catchup-failed")
+        .w_full()
+        .gap(space::S12)
+        .items_center()
+        .child(parts::words(format!("{who} didn't answer the catch-up: {reason}."), META, theme::fail(), k).wrap().grow(1.0).min_w(0.0))
+        .child(again_button("Try again", project, k))
+}
+
+fn glyph(kind: Happened, k: &Kit) -> El {
+    let size = k.text_size(14.0);
+    let mark = match kind {
+        Happened::Waiting => return crate::marks::glyph(crate::marks::Mark::YourMove, k),
+        Happened::Failed => return crate::marks::glyph(crate::marks::Mark::Failed, k),
+        Happened::Shipped => icon(&icons::CHECK_SMALL, size).color(theme::pass()),
+        Happened::Moved => icon(&icons::ARROW_RIGHT, size).color(theme::ink3()),
+        Happened::Said => icon(&icons::SPEECH_BUBBLE, size).color(theme::ink3()),
+    };
+    row().size(size, size).center().child(mark)
+}
+
+pub(crate) fn verb(l: &Line) -> String {
+    match l.kind {
+        Happened::Shipped => "Shipped".into(),
+        Happened::Waiting => "Waiting on you".into(),
+        Happened::Failed => "Failed".into(),
+        Happened::Moved => "Started".into(),
+        Happened::Said => format!("{} said", crate::over::ui::short_title(&l.detail, 28)),
+    }
+}
+
+fn digest_row(s: &App, l: &Line, k: &Kit) -> El {
+    let key = format!("digest-{:?}-{}", l.kind, agenthail_ui::rows::target_id(&l.target));
+    let ago = s.ov.d.ago(&l.at);
+    let shows = (l.kind, &l.target, &l.text, &l.detail, &ago, k.text_size(1.0).to_bits());
+    agenthail_ui::rows::memo(key.clone(), shows, || {
+        let t = l.target.clone();
+        row()
+            .key(key)
+            .w_full()
+            .py(space::S8)
+            .gap(space::S8)
+            .px(space::S8)
+            .radius(radius::CONTROL)
+            .items_center()
+            .hover(theme::hover())
+            .on_press(move |s: &mut App| crate::over::open_target(s, &t))
+            .child(glyph(l.kind, k))
+            .child(parts::words(verb(l), BODY, theme::ink2(), k))
+            .child(parts::words(l.text.clone(), BODY, theme::ink(), k).truncate().grow(1.0).min_w(0.0))
+            .child(parts::words(ago.clone(), CAPTION, theme::ink3(), k))
+    })
+}
+
+fn digest(s: &App, p: &Project, lines: &[Line], since_written: bool, hours: f64, k: &Kit) -> El {
+    let fold = format!("{}/digest-all", p.key);
+    let open = s.ov.open_lanes.contains(&fold);
+    let rows = digest_rows(lines, open);
+    let span = if hours >= 48.0 { format!("{}d", (hours / 24.0).round()) } else { format!("{}h", hours.max(1.0).round()) };
+    let meta = format!("{span} · {} change{}", lines.len(), if lines.len() == 1 { "" } else { "s" });
+    let title = if since_written { "Since it was written" } else { "Since you looked" };
+    let mut c = col().key(DIGEST).w_full().gap(space::S4).child(parts::heading(title, Some(meta), k).pb(space::S4));
+    c = c.children(rows.shown.iter().map(|l| digest_row(s, l, k)));
+    if rows.hidden > 0 || open && lines.len() > feed::derive::overview::DIGEST_CAP {
+        let label = if open { "Show fewer".to_string() } else { format!("Show all {}", lines.len()) };
+        c = c.child(parts::text_button(&label, "digest-show-all".into(), k).ml(space::S4).on_press(move |s: &mut App| toggle(s, &fold)));
+    }
+    c
+}
+
+fn quiet(s: &App, p: &Project, k: &Kit) -> El {
+    let looked = s.ov.looked.get(&p.key).map(|at| s.ov.d.ago(at)).filter(|a| !a.is_empty());
+    let said = match looked {
+        Some(a) if a == "now" => "Nothing changed since you looked just now.".to_string(),
+        Some(a) => format!("Nothing changed since you looked {a} ago."),
+        None => "Nothing changed in the last 12 hours.".to_string(),
+    };
+    row().key("catchup-quiet").w_full().gap(space::S8).items_center().child(parts::words(said, BODY, theme::ink2(), k))
+}
+
+pub fn section(s: &App, p: &Project, loading: bool, k: &Kit, main_kit: &Kit) -> El {
+    let slot = slot(s, p);
+    let written_at = match &slot {
+        Slot::Written(w) => Some(w.at.clone()),
+        _ => None,
+    };
+    let looked = s.ov.looked.get(&p.key).map(String::as_str);
+    let hours = written_at.as_deref().map_or_else(|| s.ov.d.window(looked), |at| s.ov.d.hours(at));
+    let lines = s.ov.d.digest(p, hours);
+    let mut c = col().key("overview-catchup").w_full().gap(space::S24);
+    match &slot {
+        Slot::Asking { who, status } => c = c.child(asking(who, status, k)),
+        Slot::Failed { who, reason } => c = c.child(failed(who, reason, &p.key, k)),
+        Slot::Written(w) => c = c.child(written(s, p, w, changes_since(&lines, &w.at), k, main_kit)),
+        Slot::Empty => {}
+    }
+    if loading {
+        return c.child(col().w_full().gap(space::S4).child(parts::heading("Since you looked", None, k)).child(parts::skeleton_rows("digest", 4, k)));
+    }
+    if lines.is_empty() && written_at.is_none() {
+        return c.child(quiet(s, p, k));
+    }
+    c.child(digest(s, p, &lines, written_at.is_some(), hours, k))
+}

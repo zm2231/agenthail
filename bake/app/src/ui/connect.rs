@@ -9,11 +9,11 @@ use feed::watch::{Catalog, SAFETY};
 use rune::{Cx, El, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, KitCx, KitTheme};
 
-use crate::icons;
+use agenthail_ui::icons;
 use crate::ui::watch::{self, Feed};
-use crate::theme::{BODY, HEADING, META, failed, faint, muted};
+use agenthail_ui::theme::{BODY, PAGE, META, fail, ink3, ink2};
 use crate::{App, Bg};
-use crate::wake::to_thread;
+use agenthail_ui::wake::to_thread;
 
 const RECONNECT: Duration = Duration::from_secs(5);
 const SETTLE: Duration = Duration::from_secs(2);
@@ -31,7 +31,7 @@ pub struct Link {
 }
 
 pub fn start(s: &mut App) {
-    match connect::open() {
+    match s.hosts.endpoint().ok_or(Problem::NoToken).and_then(connect::open) {
         Ok(client) => attach(s, client),
         Err(problem) => down(s, problem),
     }
@@ -47,7 +47,7 @@ fn attach(s: &mut App, client: Client) {
     crate::watch_overview(client.clone(), s.outbox.clone(), poked, stream);
     s.overview_poke = Some(poke);
     crate::over::inbox::start(&mut s.ov.inbox, &client);
-    s.client = Some(client);
+    s.hosts.connected(client);
     if s.ov.live.kept() {
         crate::fetch_tails(s);
     }
@@ -233,7 +233,7 @@ pub fn retry(s: &mut App) {
     if matches!(s.link.problem, Some(Problem::StartFailed(_))) {
         s.link.problem = None;
     }
-    if s.client.is_none() {
+    if s.hosts.client().is_none() {
         return start(s);
     }
     if let Some(poke) = &s.link.poke {
@@ -248,7 +248,7 @@ pub fn start_daemon(s: &mut App) {
     s.link.starting = true;
     let tx = s.outbox.clone();
     std::thread::spawn(move || {
-        let result = connect::start_daemon();
+        let result = feed::platform::current().restart_daemon();
         if result.is_ok() {
             std::thread::sleep(SETTLE);
         }
@@ -286,6 +286,10 @@ fn drawn(s: &App) -> bool {
     s.snapshots > 0 || s.ov.live.reads() > 0 || s.ov.live.kept()
 }
 
+pub(crate) fn catalog_shown(s: &App) -> bool {
+    drawn(s) || s.fixtures.is_some()
+}
+
 fn kept_for(s: &App) -> Option<Duration> {
     if !s.ov.live.kept() {
         return None;
@@ -296,18 +300,18 @@ fn kept_for(s: &App) -> Option<Duration> {
 
 pub fn screen(s: &App, cx: &mut Cx<App>, chrome: &KitTheme) -> Option<El> {
     let k = cx.kit();
-    if drawn(s) || s.fixtures.is_some() {
+    if catalog_shown(s) {
         return None;
     }
     let problem = s.link.problem.as_ref()?;
     let panel = panel(s, problem, &k);
-    Some(cx.with_kit(chrome, |cx| crate::over::ui::frame(cx, s, None, panel, None, rune_kit::shell::Toolbar::new(), &k)))
+    Some(cx.with_kit(chrome, |cx| crate::over::ui::frame(cx, s, None, agenthail_ui::page::Page::new(panel), &k)))
 }
 
 fn actions(s: &App, problem: &Problem, size: ControlSize, k: &Kit) -> El {
     let mut r = row().gap(8.0).items_center();
     if s.link.starting {
-        return r.child(rune_kit::Loader::new().size(k.text_size(12.0)).color(faint()).build(k)).child(text("Starting Agenthail…").font(k.text(META)).color(muted()));
+        return r.child(rune_kit::Loader::new().size(k.text_size(12.0)).color(ink3()).build(k)).child(text("Starting Agenthail…").font(k.text(META)).color(ink2()));
     }
     if let Some(label) = problem.start() {
         r = r.child(Button::new(label).variant(ButtonVariant::Contrast).control_size(size).on_press(start_daemon).build(k).key("connect-start"));
@@ -320,10 +324,10 @@ fn actions(s: &App, problem: &Problem, size: ControlSize, k: &Kit) -> El {
 
 fn panel(s: &App, problem: &Problem, k: &Kit) -> El {
     let glyph = if *problem == Problem::Slow { &icons::CLOCK } else { &icons::BOLT };
-    let mut c = col().key("connect").w_full().h_full().items_center().justify_center().gap(12.0).child(icon(glyph, 28.0).color(faint())).child(text(problem.title()).font(k.text(HEADING)).color(muted()));
-    c = c.child(text(problem.detail()).font(k.text(BODY)).color(faint()).wrap().max_w(460.0));
+    let mut c = col().key("connect").w_full().h_full().items_center().justify_center().gap(12.0).child(icon(glyph, 28.0).color(ink3())).child(text(problem.title()).font(k.text(PAGE)).color(ink2()));
+    c = c.child(text(problem.detail()).font(k.text(BODY)).color(ink3()).wrap().max_w(460.0));
     if *problem == Problem::Slow {
-        c = c.child(rune_kit::Loader::new().size(k.text_size(16.0)).color(faint()).build(k));
+        c = c.child(rune_kit::Loader::new().size(k.text_size(16.0)).color(ink3()).build(k));
     }
     c.child(actions(s, problem, ControlSize::Regular, k)).child(el().h(80.0))
 }
@@ -340,10 +344,10 @@ pub fn bar(s: &App, k: &Kit) -> Option<El> {
     };
     let r = row().key("connect-bar").gap(6.0).items_center();
     let r = match problem {
-        Some(_) => r.child(el().size(6.0, 6.0).radius(3.0).fill(failed())),
-        None => r.child(rune_kit::Loader::new().size(k.text_size(10.0)).color(faint()).build(k)),
+        Some(_) => r.child(el().size(6.0, 6.0).radius(3.0).fill(fail())),
+        None => r.child(rune_kit::Loader::new().size(k.text_size(10.0)).color(ink3()).build(k)),
     };
-    let r = r.child(text(line).font(k.text(META)).color(muted()));
+    let r = r.child(text(line).font(k.text(META)).color(ink2()));
     Some(match problem {
         Some(problem) => r.child(actions(s, problem, ControlSize::Small, k)).help(problem.detail()),
         None => r.help("Agenthail hasn't answered yet. This is what it showed when the app last read it."),
@@ -474,7 +478,7 @@ mod tests {
     fn a_change_rereads_the_session_list_once_things_go_quiet_not_a_second_later() {
         use std::time::{Duration, Instant};
         let (client, reads) = snapshot_reads(0);
-        let (outbox, _inbox) = crate::wake::channel();
+        let (outbox, _inbox) = agenthail_ui::wake::channel();
         let (poke, poked) = std::sync::mpsc::channel();
         super::sessions(client, outbox, poke.clone(), poked);
         reads.recv_timeout(Duration::from_secs(10)).expect("the first read never came");
@@ -747,7 +751,7 @@ mod tests {
     fn an_answered_overview_rereads_the_session_list_at_once_after_a_failed_read() {
         use std::time::{Duration, Instant};
         let (client, reads) = snapshot_reads(1);
-        let (outbox, _inbox) = crate::wake::channel();
+        let (outbox, _inbox) = agenthail_ui::wake::channel();
         let (poke, poked) = std::sync::mpsc::channel();
         super::sessions(client, outbox, poke.clone(), poked);
         reads.recv_timeout(Duration::from_secs(10)).expect("the first read never came");
@@ -771,6 +775,6 @@ mod tests {
         let answered = Instant::now();
         super::answered(&mut s);
         let again = reads.recv_timeout(super::RECONNECT * 2).expect("no reread");
-        assert!(again.duration_since(answered) < super::RECONNECT / 2, "the session list waited {:?} after Agenthail answered", again.duration_since(answered));
+        assert!(again.duration_since(answered) < super::RECONNECT / 2, "the chat list waited {:?} after Agenthail answered", again.duration_since(answered));
     }
 }

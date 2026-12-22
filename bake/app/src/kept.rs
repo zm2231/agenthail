@@ -20,7 +20,7 @@ pub fn load(daemon: &str) -> Option<Overview> {
 }
 
 fn latest(s: &App) -> Option<Kept> {
-    let client = s.client.as_ref().filter(|_| s.ov.persist && !s.ov.live.kept())?;
+    let client = s.hosts.client().filter(|_| s.ov.persist && !s.ov.live.kept())?;
     let panes: Vec<(&str, &[feed::Item], Option<u64>)> = s.panes.iter().map(|(id, p)| (id.as_str(), p.transcript.items(), p.read_through.then_some(p.transcript.seq))).collect();
     s.ov.live.keep(client.base(), &panes)
 }
@@ -42,7 +42,7 @@ pub fn save_now(s: &App) {
 fn writer() -> &'static Sender<Kept> {
     static WRITER: OnceLock<Sender<Kept>> = OnceLock::new();
     WRITER.get_or_init(|| {
-        let (tx, rx) = crate::wake::to_thread::<Kept>();
+        let (tx, rx) = agenthail_ui::wake::to_thread::<Kept>();
         std::thread::spawn(move || {
             while let Ok(mut latest) = rx.recv() {
                 std::thread::sleep(SETTLE);

@@ -54,7 +54,7 @@ fn read_page(value: &Value) -> Result<Page, Miss> {
         return Err(Miss::Failed(error.to_string()));
     }
     if value["catchingUp"].as_bool() == Some(true) {
-        return Err(Miss::Failed("the session is still catching up".into()));
+        return Err(Miss::Failed("the chat is still catching up".into()));
     }
     let timeline: Timeline = crate::reply::parse(value["timeline"].clone()).map_err(|e| Miss::Failed(e.to_string()))?;
     if let Some(reason) = timeline.unavailable_reason.filter(|r| !r.is_empty()) {
@@ -262,7 +262,7 @@ mod tests {
         assert_eq!(client.session_page("s1", 3), Err(Miss::Failed("transcript unavailable".into())));
         assert_eq!(client.session_page("s1", 3), Err(Miss::Failed("disk".into())));
         assert_eq!(client.session_page("s1", 3), Err(Miss::Failed("Session journal could not be read.".into())));
-        assert_eq!(client.session_page("s1", 0), Err(Miss::Failed("the session is still catching up".into())));
+        assert_eq!(client.session_page("s1", 0), Err(Miss::Failed("the chat is still catching up".into())));
     }
 
     #[test]

@@ -142,8 +142,8 @@ impl ClaudeRun {
         [
             named("Type", &self.run_type),
             named("Provider state", &self.provider_state),
-            named("Session", &self.session_id),
-            named("Resume session", &self.resume_session_id),
+            named("Chat", &self.session_id),
+            named("Resume chat", &self.resume_session_id),
             at("Created", &self.created_at),
             at("Updated", &self.updated_at),
             (!self.record_path.is_empty()).then(|| format!("Record: {}", self.record_path)),
@@ -417,14 +417,14 @@ pub fn lifecycle_any(l: Lifecycle) -> bool {
 }
 
 pub fn lifecycle_title(x: &Session) -> &'static str {
-    if x.runtime_kind.as_deref() == Some("claude-bg") { "Background session" } else { "Process" }
+    if x.runtime_kind.as_deref() == Some("claude-bg") { "Background chat" } else { "Process" }
 }
 
 pub fn lifecycle_detail(x: &Session) -> &'static str {
     match x.runtime_kind.as_deref() {
         Some("claude-bg") => "A Claude Code background job.",
-        Some("claude-host") => "Agenthail runs this session. Logs shows what its Claude process wrote to stderr; Stop closes it, and the next message or Resume opens it again.",
-        _ => "Controls for this session's process.",
+        Some("claude-host") => "Agenthail runs this chat. Logs shows what its Claude process wrote to stderr; Stop closes it, and the next message or Resume opens it again.",
+        _ => "Controls for this chat's process.",
     }
 }
 
@@ -451,9 +451,9 @@ impl Unreached {
 
     pub fn detail(self) -> &'static str {
         match self {
-            Unreached::Restart => "Nothing shows this prompt, so no one can answer it. Stop and resume the session to clear it; messages you send wait until then.",
-            Unreached::Terminal => "Agenthail can't answer this one. Answer it in the session's terminal. Messages you send wait until then.",
-            Unreached::Dialog | Unreached::Elsewhere => "Agenthail can't answer this one. Answer it where the session runs, such as its terminal. Messages you send wait until then.",
+            Unreached::Restart => "Nothing shows this prompt, so no one can answer it. Stop and resume the chat to clear it; messages you send wait until then.",
+            Unreached::Terminal => "Agenthail can't answer this one. Answer it in the chat's terminal. Messages you send wait until then.",
+            Unreached::Dialog | Unreached::Elsewhere => "Agenthail can't answer this one. Answer it where the chat runs, such as its terminal. Messages you send wait until then.",
         }
     }
 }
@@ -781,9 +781,9 @@ mod tests {
         let l = lifecycle(&host);
         assert!(lifecycle_any(l) && LifecycleAct::ALL.iter().all(|a| a.offered(l)));
         assert_eq!(lifecycle_title(&host), "Process");
-        assert!(lifecycle_detail(&host).starts_with("Agenthail runs this session."));
+        assert!(lifecycle_detail(&host).starts_with("Agenthail runs this chat."));
         let bg = session(json!({"id": "b", "runtimeKind": "claude-bg", "capabilities": {"lifecycle": {"stop": true}}}));
-        assert_eq!((lifecycle_title(&bg), lifecycle_detail(&bg)), ("Background session", "A Claude Code background job."));
+        assert_eq!((lifecycle_title(&bg), lifecycle_detail(&bg)), ("Background chat", "A Claude Code background job."));
         assert!(LifecycleAct::Stop.offered(lifecycle(&bg)) && !LifecycleAct::Logs.offered(lifecycle(&bg)));
         let closed = session(json!({"id": "b", "readOnly": true, "capabilities": {"lifecycle": {"stop": true, "resume": true}}}));
         assert!(!lifecycle_any(lifecycle(&closed)));

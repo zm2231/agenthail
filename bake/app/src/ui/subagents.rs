@@ -25,9 +25,12 @@ struct ClaudeAsk {
     stamp: String,
     at: Instant,
     failed: bool,
+    misses: u8,
     seq: u64,
     in_flight: bool,
 }
+
+const MISSES_SHOWN: u8 = 2;
 
 #[derive(Default)]
 pub struct Crew {
@@ -56,7 +59,7 @@ pub(crate) fn fetched<'a>(s: &'a App, id: &str) -> Option<&'a Session> {
 }
 
 fn spawn(s: &App, job: impl FnOnce(&feed::catalog::Client) -> Done + Send + 'static) {
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     let out = s.outbox.clone();
     std::thread::spawn(move || {
         let _ = out.send(Bg::Crew(job(&client)));
@@ -121,7 +124,7 @@ pub(crate) fn load(s: &mut App, id: &str) {
 }
 
 pub(crate) fn refresh(s: &mut App, id: &str) {
-    if s.client.is_none() || s.screen != Screen::Session {
+    if s.hosts.client().is_none() || s.selected().is_none() {
         return;
     }
     let line = lineage(s, id);
@@ -210,10 +213,19 @@ fn claude(s: &mut App, id: &str) {
     }
     s.crew.seq += 1;
     let seq = s.crew.seq;
-    s.crew.claude_asked.insert(id.to_string(), ClaudeAsk { stamp, at: Instant::now(), failed: false, seq, in_flight: true });
+    let misses = s.crew.claude_asked.get(id).map_or(0, |a| a.misses);
+    s.crew.claude_asked.insert(id.to_string(), ClaudeAsk { stamp, at: Instant::now(), failed: false, misses, seq, in_flight: true });
     let id = id.to_string();
     let ticket = super::inspect::ticket(s);
     spawn(s, move |c| Done::Claude(id.clone(), seq, ticket, Box::new(c.claude_subagents(&id))));
+}
+
+pub(crate) fn retry_due(s: &App, id: &str) -> bool {
+    s.hosts.client().is_some() && s.crew.claude_asked.get(id).is_some_and(|a| a.failed && !a.in_flight && agenthail_ui::wake::due(a.at + crew::CLAUDE_EVERY))
+}
+
+pub(crate) fn retry(s: &mut App, id: &str) {
+    claude(s, id);
 }
 
 pub(crate) fn done(s: &mut App, done: Done) {
@@ -246,6 +258,7 @@ fn take(s: &mut App, done: Done) {
         Done::Claude(id, seq, ticket, read) => {
             let Some(asked) = s.crew.claude_asked.get_mut(&id).filter(|a| a.seq == seq) else { return };
             asked.in_flight = false;
+            let unanswered = read.metadata.is_err();
             super::inspect::read(s, &id, ticket, read.metadata);
             let Some(asked) = s.crew.claude_asked.get_mut(&id) else { return };
             let result = read.subagents;
@@ -255,11 +268,19 @@ fn take(s: &mut App, done: Done) {
             }
             match result {
                 Ok(list) => {
+                    asked.misses = 0;
                     s.crew.claude_errors.remove(&id);
                     s.crew.claude.insert(id, list);
                 }
                 Err(error) => {
                     asked.failed = true;
+                    agenthail_ui::wake::by(asked.at + crew::CLAUDE_EVERY);
+                    if unanswered {
+                        asked.misses = asked.misses.saturating_add(1);
+                        if asked.misses < MISSES_SHOWN {
+                            return;
+                        }
+                    }
                     s.crew.claude.remove(&id);
                     s.crew.claude_errors.insert(id, error);
                 }
@@ -327,26 +348,26 @@ fn child_row(s: &App, c: &Session, k: &Kit) -> El {
         .px(6.0)
         .py(5.0)
         .radius(7.0)
-        .hover(crate::theme::ink(0.06))
+        .hover(agenthail_ui::theme::tone(0.06))
         .help(if c.archived { "Archived" } else { state.label() })
         .on_press(move |s: &mut App| crate::select(s, &id))
         .child(el().size(7.0, 7.0).radius(3.5).fill(state_color(state)))
-        .child(text(crew::label(c)).font(k.text(META_BOLD)).color(theme::text()).truncate().grow(1.0).min_w(0.0))
-        .child(text(catalog::ago(&c.last_active, s.now)).font(k.text(META)).color(faint()))
+        .child(text(crew::label(c)).font(k.text(CAPTION)).color(theme::ink()).truncate().grow(1.0).min_w(0.0))
+        .child(text(catalog::ago(&c.last_active, s.now)).font(k.text(META)).color(ink3()))
 }
 
 fn claude_row(s: &App, link: &ClaudeSubagent, k: &Kit) -> El {
     let mut top = row()
         .w_full()
         .gap(8.0)
-        .child(el().size(7.0, 7.0).radius(3.5).mt(5.0).fill(if link.working { accent() } else { faint() }))
-        .child(text(link.title()).font(k.text(META)).color(theme::text()).wrap().max_lines(2).grow(1.0).min_w(0.0));
+        .child(if link.working { crate::marks::glyph(crate::marks::Mark::Working, k) } else { el().size(7.0, 7.0).radius(3.5).mt(5.0).fill(ink3()) })
+        .child(text(link.title()).font(k.text(META)).color(theme::ink()).wrap().max_lines(2).grow(1.0).min_w(0.0));
     if !link.last_active.is_empty() {
-        top = top.child(text(catalog::ago(&link.last_active, s.now)).font(k.text(META)).color(faint()));
+        top = top.child(text(catalog::ago(&link.last_active, s.now)).font(k.text(META)).color(ink3()));
     }
     let mut c = col().key(format!("claude-subagent-{}", link.key())).w_full().gap(1.0).px(6.0).py(4.0).help(if link.working { "Working" } else { "Idle" }).child(top);
     if let Some(kind) = link.kind_label() {
-        c = c.child(text(kind.to_string()).font(k.text(META)).color(faint()).pl(15.0));
+        c = c.child(text(kind.to_string()).font(k.text(META)).color(ink3()).pl(15.0));
     }
     c
 }
@@ -375,22 +396,22 @@ pub(crate) fn section(s: &App, x: &Session, k: &Kit) -> Option<El> {
                 .px(6.0)
                 .py(5.0)
                 .radius(7.0)
-                .hover(crate::theme::ink(0.06))
+                .hover(agenthail_ui::theme::tone(0.06))
                 .on_press(move |s: &mut App| crate::select(s, &id))
-                .child(icon(&icons::CORNER, k.text_size(12.0)).color(accent()))
-                .child(text(format!("Spawned by {}", p.title())).font(k.text(META_BOLD)).color(accent()).truncate().min_w(0.0)),
+                .child(icon(&icons::CORNER, k.text_size(12.0)).color(ink()))
+                .child(text(format!("Spawned by {}", p.title())).font(k.text(CAPTION)).color(ink()).truncate().min_w(0.0)),
         );
     }
     body = body.children(children.iter().map(|c| child_row(s, c, k)));
     if loading || error.is_some() {
         let note = error.map_or_else(|| "Loading subagents".to_string(), |e| format!("Couldn't load subagents: {e}"));
-        body = body.child(text(note).font(k.text(META)).color(if error.is_some() { attention() } else { faint() }).wrap().px(6.0).py(4.0));
+        body = body.child(text(note).font(k.text(META)).color(if error.is_some() { you() } else { ink3() }).wrap().px(6.0).py(4.0));
     }
     if let Some(e) = claude_error {
-        body = body.child(text(format!("Couldn't read Claude's subagents: {e}")).font(k.text(META)).color(attention()).wrap().px(6.0).py(4.0));
+        body = body.child(text(format!("Couldn't read Claude's subagents: {e}")).font(k.text(META)).color(you()).wrap().px(6.0).py(4.0));
     }
     if let Some(o) = observed.filter(|o| o.total > 0) {
-        body = body.child(text(o.summary()).font(k.text(META)).color(faint()).px(6.0).pt(if children.is_empty() && parent.is_none() { 0.0 } else { 8.0 }).pb(2.0));
+        body = body.child(text(o.summary()).font(k.text(META)).color(ink3()).px(6.0).pt(if children.is_empty() && parent.is_none() { 0.0 } else { 8.0 }).pb(2.0));
         body = body.children(o.shown.iter().map(|l| claude_row(s, l, k)));
         if o.earlier > 0 {
             let id = x.id.clone();
@@ -406,5 +427,12 @@ pub(crate) fn section(s: &App, x: &Session, k: &Kit) -> Option<El> {
             );
         }
     }
-    Some(rail_section("Subagents", &icons::USERS, body, k))
+    Some(rail_section("Subagents", body, k))
+}
+
+#[cfg(test)]
+pub(crate) fn age_claude_ask(s: &mut App, id: &str, by: Duration) {
+    if let Some(a) = s.crew.claude_asked.get_mut(id) {
+        a.at = a.at.checked_sub(by).unwrap_or(a.at);
+    }
 }

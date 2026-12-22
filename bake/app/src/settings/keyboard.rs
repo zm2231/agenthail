@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use feed::shortcuts::{ANY_APP, ANY_APP_ID, COMMANDS, Group, Shortcuts};
 use rune::{El, Shortcut, ShortcutError, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, ShortcutRecorder, ShortcutRecorderState, shortcut_error_message};
+use rune_kit::{ControlSize, Kit, ShortcutRecorder, ShortcutRecorderState, shortcut_error_message};
 
 use super::Prefs;
 use super::parts::{self, line, section};
@@ -31,10 +31,8 @@ enum Wait {
 }
 pub const NOTHING_ARRIVED: &str = "Nothing arrived; that shortcut may be taken by another app.";
 
-pub const PAGE: usize = 2;
-
 pub fn opened(s: &mut Prefs) {
-    if s.tab != super::GENERAL_TAB || s.general_page != PAGE {
+    if s.tab != super::GENERAL_TAB {
         return;
     }
     bindings::refresh();
@@ -223,7 +221,7 @@ fn any_app_row(s: &Prefs, k: &Kit) -> El {
         .error_message(|error, shortcut| message(ANY_APP_ID, error, shortcut))
         .build(k);
     let recorder = hinted(s, ANY_APP_ID, recorder, k);
-    let row = line(ANY_APP, Some("Brings Agenthail forward with the session palette open, from any app.".to_string()), recorder, k);
+    let row = line(ANY_APP, Some("Brings Agenthail forward with the chat palette open, from any app.".to_string()), recorder, k);
     section("", vec![row], crate::hotkey::note(), k)
 }
 
@@ -253,8 +251,7 @@ fn command_row(s: &Prefs, id: &'static str, title: &str, k: &Kit) -> El {
     if customized {
         let blocker = bindings::read(|sc| sc.default_blocker(id));
         let help = blocker.map_or_else(|| "Use the default shortcut.".to_string(), |owner| format!("The default is used by {owner}."));
-        let reset = Button::new("Reset")
-            .variant(ButtonVariant::Ghost)
+        let reset = parts::button("Reset")
             .control_size(ControlSize::Small)
             .disabled(blocker.is_some())
             .help(help)
@@ -272,7 +269,7 @@ pub fn page(s: &Prefs, k: &Kit) -> El {
         let rows = COMMANDS.iter().filter(|c| c.group == group).map(|c| command_row(s, c.id, c.title, k)).collect();
         out = out.child(section(group.title(), rows, None, k));
     }
-    let restore = Button::new("Restore Defaults")
+    let restore = parts::button("Restore defaults")
         .control_size(ControlSize::Small)
         .disabled(!bindings::read(Shortcuts::any_customized))
         .on_press(restore)
@@ -280,10 +277,10 @@ pub fn page(s: &Prefs, k: &Kit) -> El {
         .key("settings-shortcuts-restore");
     let current = s.keyboard.kept_at == bindings::generation();
     for (title, owner) in s.keyboard.kept.iter().filter(|_| current) {
-        out = out.child(text(format!("{title} kept its shortcut: its default is used by {owner}.")).font(k.text(crate::theme::META)).color(crate::theme::muted()).wrap().px(4.0));
+        out = out.child(text(format!("{title} kept its shortcut: its default is used by {owner}.")).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink2()).wrap().px(4.0));
     }
     if let Some(unsaved) = &s.keyboard.unsaved {
-        out = out.child(text(unsaved.clone()).font(k.text(crate::theme::META)).color(crate::theme::muted()).wrap().px(4.0));
+        out = out.child(text(unsaved.clone()).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink2()).wrap().px(4.0));
     }
     out.child(row().w_full().child(el().grow(1.0)).child(restore))
 }

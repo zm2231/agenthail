@@ -5,15 +5,15 @@ use super::*;
 use crate::views::{Key, Place};
 
 fn heading(label: &str, k: &Kit) -> El {
-    text(label.to_string()).font(k.text(META_BOLD)).color(muted())
+    text(label.to_string()).font(k.text(CAPTION)).color(ink2())
 }
 
 fn para(body: &str, k: &Kit) -> El {
-    text(body.trim().to_string()).font(k.text(BODY)).color(theme::text()).wrap()
+    text(body.trim().to_string()).font(k.text(BODY)).color(theme::ink()).wrap()
 }
 
 fn note(body: String, k: &Kit) -> El {
-    text(body).font(k.text(META)).color(faint()).wrap()
+    text(body).font(k.text(META)).color(ink3()).wrap()
 }
 
 fn anchor(request: &str, quote: &str, k: &Kit) -> El {
@@ -25,8 +25,8 @@ fn anchor(request: &str, quote: &str, k: &Kit) -> El {
         .px(6.0)
         .py(2.0)
         .radius(6.0)
-        .hover(wash())
-        .child(text("Comment on this".to_string()).font(k.text(META)).color(faint()))
+        .hover(hover())
+        .child(text("Comment on this".to_string()).font(k.text(META)).color(ink3()))
         .on_press(move |s: &mut App| {
             s.asks.quotes.insert(request.clone(), quote.clone());
         })
@@ -41,7 +41,7 @@ fn part(request: &str, title: &str, body: El, quote: &str, k: &Kit) -> El {
 }
 
 fn bullets(items: &[String], k: &Kit) -> El {
-    col().w_full().gap(3.0).children(items.iter().map(|i| text(format!("• {}", i.trim())).font(k.text(BODY)).color(theme::text()).wrap()))
+    col().w_full().gap(3.0).children(items.iter().map(|i| text(format!("• {}", i.trim())).font(k.text(BODY)).color(theme::ink()).wrap()))
 }
 
 fn view_el(s: &App, request: &str, view: &BasisView, k: &Kit) -> El {
@@ -56,8 +56,8 @@ fn view_el(s: &App, request: &str, view: &BasisView, k: &Kit) -> El {
         .px(6.0)
         .py(2.0)
         .radius(6.0)
-        .hover(wash())
-        .child(text(if chosen { "Commenting on this".to_string() } else { "Comment on this".to_string() }).font(k.text(META)).color(if chosen { accent() } else { faint() }))
+        .hover(hover())
+        .child(text(if chosen { "Commenting on this".to_string() } else { "Comment on this".to_string() }).font(k.text(META)).color(if chosen { theme::accent() } else { ink3() }))
         .on_press(move |s: &mut App| {
             if s.asks.comment_views.get(&request_id) == Some(&pin) {
                 s.asks.comment_views.remove(&request_id);
@@ -72,8 +72,8 @@ fn view_el(s: &App, request: &str, view: &BasisView, k: &Kit) -> El {
         .px(6.0)
         .py(2.0)
         .radius(6.0)
-        .hover(wash())
-        .child(text("Enlarge".to_string()).font(k.text(META)).color(faint()))
+        .hover(hover())
+        .child(text("Enlarge".to_string()).font(k.text(META)).color(ink3()))
         .on_press(move |s: &mut App| s.asks.enlarged = Some(big.clone()));
     let shown = if enlarged {
         placeholder(&key, "Shown enlarged", k)
@@ -81,13 +81,13 @@ fn view_el(s: &App, request: &str, view: &BasisView, k: &Kit) -> El {
         crate::ui::panel::frame(s, &key, Some(height), k)
     } else {
         let ask = key.clone();
-        placeholder(&key, "Show the view", k).hover(wash()).on_press(move |s: &mut App| s.views.ask(&ask))
+        placeholder(&key, "Show the view", k).hover(hover()).on_press(move |s: &mut App| s.views.ask(&ask))
     };
     col()
         .key(format!("basis-view-{}-{}", view.name, view.version))
         .w_full()
         .gap(6.0)
-        .child(row().w_full().gap(8.0).items_center().child(icon(&icons::VIEW, k.text_size(13.0)).color(faint())).child(text(format!("{title} · version {}{live}", view.version)).font(k.text(META_BOLD)).color(muted()).truncate().grow(1.0).min_w(0.0)).children(s.views.is_live(&key).then_some(enlarge)).child(on))
+        .child(row().w_full().gap(8.0).items_center().child(icon(&icons::VIEW, k.text_size(13.0)).color(ink3())).child(text(format!("{title} · version {}{live}", view.version)).font(k.text(CAPTION)).color(ink2()).truncate().grow(1.0).min_w(0.0)).children(s.views.is_live(&key).then_some(enlarge)).child(on))
         .child(shown)
 }
 
@@ -100,7 +100,7 @@ fn placeholder(key: &Key, label: &str, k: &Kit) -> El {
         .justify_center()
         .radius(10.0)
         .border(1.0, line())
-        .child(text(label.to_string()).font(k.text(META)).color(faint()))
+        .child(text(label.to_string()).font(k.text(META)).color(ink3()))
 }
 
 pub(crate) fn enlarged_dialog(s: &App, layer: &mut Vec<El>, k: &Kit) {
@@ -123,7 +123,7 @@ fn intent_el(request: &str, basis: &Basis, k: &Kit) -> Vec<El> {
     let said: Vec<String> = intent.words.iter().map(|w| w.text.clone()).chain(intent.clauses.iter().cloned()).collect();
     if !said.is_empty() {
         let quote = said.join(" ");
-        out.push(part(request, "What you asked for", col().w_full().gap(3.0).px(10.0).py(6.0).radius(8.0).fill(crate::theme::ink(0.04)).children(said.iter().map(|w| para(w, k))), &quote, k));
+        out.push(part(request, "What you asked for", col().w_full().gap(3.0).px(10.0).py(6.0).radius(8.0).fill(agenthail_ui::theme::tone(0.04)).children(said.iter().map(|w| para(w, k))), &quote, k));
     }
     if !intent.preserves.is_empty() {
         out.push(part(request, "What must not change", bullets(&intent.preserves, k), &intent.preserves.join("; "), k));
@@ -154,7 +154,7 @@ fn intent_el(request: &str, basis: &Basis, k: &Kit) -> Vec<El> {
 fn scoping_el(request: &str, basis: &Basis, k: &Kit) -> Vec<El> {
     let mut out = Vec::new();
     if let Some(work) = basis.work.as_ref().filter(|w| !w.scope_missing.is_empty()) {
-        out.push(text(format!("Scoping still misses: {}", work.scope_missing.join(", "))).font(k.text(META)).color(attention()).wrap());
+        out.push(text(format!("Scoping still misses: {}", work.scope_missing.join(", "))).font(k.text(META)).color(you()).wrap());
     }
     for (title, body) in basis.sections() {
         out.push(part(request, &title, para(&body, k), &body, k));
@@ -216,7 +216,7 @@ fn composer(s: &App, request: &OpenRequest, session: &str, busy: bool, k: &Kit) 
     let mut c = col().w_full().gap(6.0).child(note("Comment on a part above, or write a general comment. An open comment holds the decision until the asker revises it. To dismiss it, write the reason here first.".into(), k));
     if let Some(q) = quote {
         let clear = id.clone();
-        c = c.child(row().w_full().gap(8.0).items_center().child(text(format!("On: “{q}”")).font(k.text(META)).color(accent()).truncate().grow(1.0).min_w(0.0)).child(text("Clear".to_string()).font(k.text(META)).color(faint()).on_press(move |s: &mut App| {
+        c = c.child(row().w_full().gap(8.0).items_center().child(text(format!("On: “{q}”")).font(k.text(META)).color(theme::accent()).truncate().grow(1.0).min_w(0.0)).child(text("Clear".to_string()).font(k.text(META)).color(ink3()).on_press(move |s: &mut App| {
             s.asks.quotes.remove(&clear);
         })));
     }
@@ -232,21 +232,21 @@ pub(crate) fn basis_el(s: &App, request: &OpenRequest, session: &str, busy: bool
     let mut head = col()
         .w_full()
         .gap(4.0)
-        .child(text(format!("{} · revision {}{}", basis.kind_label(), basis.revision, if basis.decider == "lead" { " · the lead decides" } else { "" })).font(k.text(META_BOLD)).color(muted()))
+        .child(text(format!("{} · revision {}{}", basis.kind_label(), basis.revision, if basis.decider == "lead" { " · the lead decides" } else { "" })).font(k.text(CAPTION)).color(ink2()))
         ;
     let answered_below = request.questions.as_ref().is_some_and(|q| !q.is_empty());
     if !answered_below {
-        head = head.child(text(basis.text.clone()).font(k.text(BODY_BOLD)).color(theme::text()).wrap());
+        head = head.child(text(basis.text.clone()).font(k.text(BODY_STRONG)).color(theme::ink()).wrap());
     }
     if !answered_below && !basis.recommendation.is_empty() {
-        head = head.child(text(format!("Recommended: {}", basis.recommendation)).font(k.text(BODY)).color(theme::text()).wrap());
+        head = head.child(text(format!("Recommended: {}", basis.recommendation)).font(k.text(BODY)).color(theme::ink()).wrap());
     }
     let options: Vec<String> = basis.options.iter().map(|o| if o.does.is_empty() { o.label.clone() } else { format!("{}: {}", o.label, o.does) }).collect();
     if !answered_below && !options.is_empty() {
         head = head.child(bullets(&options, k));
     }
     if !basis.current {
-        head = head.child(text(format!("This is revision {}; a newer one replaced it.", basis.revision)).font(k.text(META)).color(attention()).wrap());
+        head = head.child(text(format!("This is revision {}; a newer one replaced it.", basis.revision)).font(k.text(META)).color(you()).wrap());
     }
     let body = col()
         .key(format!("basis-{id}"))

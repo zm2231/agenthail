@@ -19,7 +19,7 @@ fn card_after(reply: &str) -> Runtime<App> {
     ]))
     .unwrap();
     rt.update(|s, _| {
-        crate::over::open_session(s, "a");
+        crate::over::nav::go(s, agenthail_ui::nav::Route::session("a"));
         if let Some(pane) = s.panes.get_mut("a") {
             pane.transcript.prepend(items);
             let mut counter = 0;
@@ -27,6 +27,11 @@ fn card_after(reply: &str) -> Runtime<App> {
         }
     });
     rt.frame(DT);
+    rt.settle_all();
+    rt.frame(DT);
+    let (x, y) = rt.find("question-line").expect("the chat shows the waiting line");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
     rt.settle_all();
     rt.frame(DT);
     rt

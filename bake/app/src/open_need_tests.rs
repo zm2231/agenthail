@@ -14,8 +14,9 @@ pub(super) fn asking(dir: &Dir) -> Runtime<App> {
     runtime(app, (1440.0, 900.0))
 }
 
-fn press(rt: &mut Runtime<App>, key: &str) {
-    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} is on screen"));
+fn next_need(rt: &mut Runtime<App>) {
+    let button = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.ends_with("need you") || t.ends_with("needs you"))).expect("the toolbar offers what needs you");
+    let (x, y) = (button.rect[0] + button.rect[2] / 2.0, button.rect[1] + button.rect[3] / 2.0);
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
@@ -35,15 +36,15 @@ fn a_needs_row_for_the_open_session_shows_what_it_wants() {
     let mut rt = asking(&dir);
     assert_eq!(rt.state.ov.needs.iter().map(|n| n.target.clone()).collect::<Vec<_>>(), [crate::over::Target::Session("c".into())]);
     rt.update(|s, _| {
-        crate::over::open_session(s, "c");
+        crate::over::nav::go(s, agenthail_ui::nav::Route::session("c"));
         s.composer.focused = false;
     });
     settle(&mut rt);
     assert!(!says(&rt, "is already open"));
-    press(&mut rt, "need-s:c");
-    assert!(rt.state.screen == Screen::Session && rt.state.selected.as_deref() == Some("c"), "it stays on the session");
+    next_need(&mut rt);
+    assert!(rt.state.selected().is_some() && rt.state.selected() == Some("c"), "it stays on the chat");
     assert!(rt.state.composer.focused, "the reply box takes the keyboard");
-    assert!(says(&rt, "Charlie three is already open. Wants your answer: Which branch should this land on?"), "it says what the session wants");
+    assert!(says(&rt, "Charlie three is already open. Wants your answer: Which branch should this land on?"), "it says what the chat wants");
 }
 
 #[test]
@@ -53,10 +54,10 @@ fn a_needs_row_for_another_session_opens_it() {
     }
     let dir = Dir::new("open-other-need");
     let mut rt = asking(&dir);
-    rt.update(|s, _| crate::over::open_session(s, "a"));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("a")));
     settle(&mut rt);
-    press(&mut rt, "need-s:c");
-    assert_eq!(rt.state.selected.as_deref(), Some("c"));
+    next_need(&mut rt);
+    assert_eq!(rt.state.selected(), Some("c"));
     assert!(!says(&rt, "is already open"));
 }
 
@@ -128,11 +129,11 @@ fn needs_you_follows_the_inbox_once_it_is_read() {
     app.sessions = app.ov.d.sessions.clone();
     let mut rt = runtime(app, (1440.0, 900.0));
     let targets = |s: &App| s.ov.needs.iter().map(|n| n.target.clone()).collect::<Vec<_>>();
-    assert_eq!(targets(&rt.state), [crate::over::Target::Session("quiet".into())], "before the inbox is read, the session's own signals decide");
+    assert_eq!(targets(&rt.state), [crate::over::Target::Session("quiet".into())], "before the inbox is read, the chat's own signals decide");
     let base = decisions_api(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
     rt.update(|s, _| {
-        s.client = Some(feed::catalog::Client::new(&base, "t"));
-        crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox);
+        s.hosts.connected(feed::catalog::Client::new(&base, "t"));
+        crate::over::inbox::refresh(s.hosts.client().unwrap(), &s.ov.inbox);
     });
     until(&mut rt, |s| s.ov.inbox.inbox.is_some());
     until(&mut rt, |s| targets(s) == [crate::over::Target::Session("a".into())]);
@@ -166,20 +167,20 @@ fn needs_you_follows_this_computers_inbox_once_it_has_been_read() {
         read_here(rt);
         settle(rt);
     };
-    rt.update(|s, _| s.client = Some(feed::catalog::Client::new(&base, "t")));
+    rt.update(|s, _| s.hosts.connected(feed::catalog::Client::new(&base, "t")));
     read(&mut rt);
-    assert_eq!(rt.state.ov.needs.len(), 1, "an unread inbox leaves the session's own ask");
+    assert_eq!(rt.state.ov.needs.len(), 1, "an unread inbox leaves the chat's own ask");
     failing.store(false, Ordering::SeqCst);
     read(&mut rt);
     assert!(rt.state.ov.needs.is_empty(), "a read inbox with nothing for it takes it off");
     failing.store(true, Ordering::SeqCst);
     read(&mut rt);
-    assert!(rt.state.ov.needs.is_empty(), "and a failed read keeps what the daemon last said rather than the session's own signal");
+    assert!(rt.state.ov.needs.is_empty(), "and a failed read keeps what the daemon last said rather than the chat's own signal");
 }
 
 #[test]
-fn nows_need_card_answers_a_form_inline_and_the_list_below_leaves_it_to_the_card() {
-    if !isolated("open_need::nows_need_card_answers_a_form_inline_and_the_list_below_leaves_it_to_the_card") {
+fn home_answers_a_form_in_its_decision_card_and_shows_it_once() {
+    if !isolated("open_need::home_answers_a_form_in_its_decision_card_and_shows_it_once") {
         return;
     }
     let dir = Dir::new("need-form");
@@ -188,36 +189,14 @@ fn nows_need_card_answers_a_form_inline_and_the_list_below_leaves_it_to_the_card
     let id = waiting.id();
     rt.update(|s, _| {
         s.ov.inbox.inbox = Some(feed::decisions::Inbox { decisions: vec![waiting], ..Default::default() });
-        crate::over::go(s, Screen::Now);
+        crate::over::nav::go(s, agenthail_ui::nav::Route::Home);
     });
     settle(&mut rt);
     assert_eq!(rt.state.ov.needs.iter().map(|n| n.target.clone()).collect::<Vec<_>>(), [crate::over::Target::Session("c".into())]);
-    let panels = |rt: &Runtime<App>| rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref() == Some(format!("decision-answer-{id}").as_str())).map(|e| e.path).collect::<Vec<_>>();
-    assert!(panels(&rt).is_empty());
-    press(&mut rt, "need-focus-answer");
-    let shown = panels(&rt);
-    assert_eq!(shown.len(), 1, "the form shows once: {shown:?}");
-    assert!(shown[0].contains("focus-card"), "inside the need card: {shown:?}");
-    assert!(rt.find("field-env-prod").is_some() && rt.find("input-submit").is_some(), "with its fields and Submit");
-    let label = |rt: &Runtime<App>, key: &str| rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains(key)).find_map(|e| e.text.filter(|t| !t.is_empty()));
-    assert_eq!(label(&rt, "need-focus-answer").as_deref(), Some("Hide"), "the card's button closes it again");
-    assert!(rt.find(&format!("decision-{id}")).is_none(), "Decisions doesn't list the same ask again");
-    press(&mut rt, "need-focus-answer");
-    assert!(panels(&rt).is_empty(), "and closing it closes the card's form");
-    assert_eq!(label(&rt, "need-focus-answer").as_deref(), Some("Answer…"));
-
-    rt.update(|s, _| s.ov.now_brief = true);
-    settle(&mut rt);
-    let row = format!("need-row-{id}-answer");
-    press(&mut rt, &row);
-    for _ in 0..30 {
-        rt.frame(DT);
-        rt.settle_all();
-    }
-    let shown = panels(&rt);
-    assert_eq!(shown.len(), 1, "Brief opens the form in the list: {shown:?}");
-    let (_, y) = rt.find(&format!("decision-answer-{id}")).expect("the form is laid out");
-    assert!(y > 0.0 && y < 900.0, "and scrolls it into view: y {y}");
+    let cards = rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref() == Some(format!("ask-card-{id}").as_str())).count();
+    assert_eq!(cards, 1, "the need and its decision show as one card");
+    assert!(rt.find("field-env-prod").is_some() && rt.find("input-submit").is_some(), "with its fields and Submit, answerable in place");
+    assert!(says(&rt, "Your move"), "under Your move");
 }
 
 #[test]
@@ -238,7 +217,7 @@ fn a_reply_to_a_session_in_needs_you_takes_it_off_without_waiting_for_the_next_p
     rt.update(|s, _| {
         let client = feed::catalog::Client::new(&base, "t");
         crate::over::inbox::start(&mut s.ov.inbox, &client);
-        s.client = Some(client);
+        s.hosts.connected(client);
     });
     until(&mut rt, |s| s.ov.needs.len() == 1);
     let pending = crate::fresh(&rt.state, "a", "Call it Aurora".into(), Vec::new());
@@ -279,7 +258,7 @@ fn waiting_on_the_person(name: &str) -> (Runtime<App>, Actions) {
     rt.update(|s, _| {
         let client = feed::catalog::Client::new(&base, "t");
         crate::over::inbox::start(&mut s.ov.inbox, &client);
-        s.client = Some(client);
+        s.hosts.connected(client);
     });
     until(&mut rt, |s| s.ov.needs.len() == 1);
     (rt, actions)
@@ -304,7 +283,7 @@ fn a_reply_from_a_notification_takes_the_session_off_needs_you_without_waiting_f
     until(&mut rt, |s| s.ov.needs.is_empty());
     let sent = actions.lock().unwrap().clone();
     assert_eq!(sent.len(), 1);
-    assert_eq!((&sent[0]["action"], &sent[0]["sessionId"], &sent[0]["message"]), (&json!("send"), &json!("a"), &json!("Call it Aurora")), "the reply went to the session with its words: {}", sent[0]);
+    assert_eq!((&sent[0]["action"], &sent[0]["sessionId"], &sent[0]["message"]), (&json!("send"), &json!("a"), &json!("Call it Aurora")), "the reply went to the chat with its words: {}", sent[0]);
     assert!(cleared_by(&rt) < due, "it left Needs you without a read that started at the next paced read");
 }
 
@@ -319,14 +298,14 @@ fn an_answer_from_a_notification_takes_the_session_off_needs_you_without_waiting
     until(&mut rt, |s| s.ov.needs.is_empty());
     let sent = actions.lock().unwrap().clone();
     assert_eq!(sent.len(), 1);
-    assert_eq!((&sent[0]["action"], &sent[0]["sessionId"], &sent[0]["requestId"]), (&json!("respond"), &json!("a"), &json!("r1")), "the answer went to the session's request: {}", sent[0]);
+    assert_eq!((&sent[0]["action"], &sent[0]["sessionId"], &sent[0]["requestId"]), (&json!("respond"), &json!("a"), &json!("r1")), "the answer went to the chat's request: {}", sent[0]);
     assert_eq!(sent[0]["decision"], json!({"choices": ["allow"], "answers": {}}), "with the chosen option and nothing else");
     assert!(cleared_by(&rt) < due, "it left Needs you without a read that started at the next paced read");
 }
 
 #[test]
-fn now_lists_each_ask_once_with_its_decision_actions_on_the_need() {
-    if !isolated("open_need::now_lists_each_ask_once_with_its_decision_actions_on_the_need") {
+fn home_lists_each_decision_once_with_the_computers_notes() {
+    if !isolated("open_need::home_lists_each_decision_once_with_the_computers_notes") {
         return;
     }
     let dir = Dir::new("need-once");
@@ -338,19 +317,15 @@ fn now_lists_each_ask_once_with_its_decision_actions_on_the_need() {
     let ids = [charlie.id(), alice.id(), loose.id()];
     rt.update(|s, _| {
         s.ov.inbox.inbox = Some(feed::decisions::Inbox { decisions: vec![charlie, alice, loose], read: vec![String::new()], decided: vec![String::new()], ..Default::default() });
-        crate::over::go(s, Screen::Now);
+        crate::over::nav::go(s, agenthail_ui::nav::Route::Home);
     });
     crate::rebuild(&mut rt.state);
     settle(&mut rt);
     assert_eq!(rt.state.ov.needs.len(), 2, "one need for each session that asks");
-    assert!(rt.find("need-s:c").is_some() && rt.find("need-s:a").is_some(), "both are in the Needs you list");
-    assert!(rt.find(&format!("decision-{}", ids[0])).is_none() && rt.find(&format!("decision-{}", ids[1])).is_none(), "neither is listed again under Decisions");
-    assert!(rt.find(&format!("decision-{}", ids[2])).is_some() && says(&rt, "More decisions"), "an ask no need covers still shows, under More decisions");
-    assert!(rt.find("need-row-s:a-not-now").is_some(), "the need row offers Not now, as the decision did");
-    press(&mut rt, "need-row-s:a-not-now");
-    assert_eq!(rt.state.ov.inbox.notes.get(&ids[1]).map(|(_, n)| n.as_str()), Some("Fixture mode: not sent"), "and Not now acts on the decision behind it");
-    assert!(says(&rt, "Fixture mode: not sent"), "with its note on the need row");
-    assert!(says(&rt, "Nothing new since you left.") && !says(&rt, "Each line opens"), "Since you left says there is nothing new instead of pointing at lines it doesn't have");
+    let cards = |rt: &Runtime<App>, id: &str| rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref() == Some(format!("ask-card-{id}").as_str())).count();
+    for id in &ids {
+        assert_eq!(cards(&rt, id), 1, "{id} shows once, a need's decision and one no need covers alike");
+    }
     rt.update(|s, _| {
         let inbox = s.ov.inbox.inbox.as_mut().unwrap();
         inbox.decisions.retain(|d| d.session_id == "c");
@@ -360,10 +335,10 @@ fn now_lists_each_ask_once_with_its_decision_actions_on_the_need() {
     crate::rebuild(&mut rt.state);
     settle(&mut rt);
     let els = rt.elements();
-    let head = els.iter().find(|e| !e.exiting && e.key.as_deref() == Some("decisions-head")).expect("the Decisions heading").rect;
+    let page = els.iter().find(|e| !e.exiting && e.key.as_deref() == Some("home-your-move")).expect("Your move").rect;
     let note = els.iter().find(|e| !e.exiting && e.text.as_deref() == Some(LONG_NOTE)).expect("the long note").rect;
-    assert!(note[0] + note[2] <= head[0] + head[2] + 0.5, "a long computer note ends inside the Decisions list: {note:?} vs {head:?}");
-    assert!(says(&rt, "Nothing else needs you on the computers that answered.") && !says(&rt, "Nothing needs you on the computers that answered."), "with a need on screen, the empty Decisions list speaks of anything else");
+    assert!(note[0] + note[2] <= page[0] + page[2] + 0.5, "a long computer note ends inside Your move: {note:?} vs {page:?}");
+    assert!(says(&rt, "The computer forge didn't answer."));
     let charlie = rt.state.ov.inbox.inbox.as_ref().unwrap().decisions[0].clone();
     rt.update(|s, _| { s.ov.inbox.notes.insert(charlie.id(), (charlie.hold_key(), "Not now didn't go through".into())); });
     settle(&mut rt);
@@ -384,27 +359,25 @@ fn a_need_acts_on_the_decision_it_shows_and_names_what_a_group_covers() {
     let ids = [parked.id(), ask.id()];
     rt.update(|s, _| {
         s.ov.inbox.inbox = Some(feed::decisions::Inbox { decisions: vec![parked, ask], read: vec![String::new()], decided: vec![String::new()], ..Default::default() });
-        crate::over::go(s, Screen::Now);
+        crate::over::nav::go(s, agenthail_ui::nav::Route::Home);
     });
     crate::rebuild(&mut rt.state);
     settle(&mut rt);
     let n = rt.state.ov.needs.first().cloned().expect("a need for c");
     assert_eq!(crate::over::need_acts::backing(&rt.state, &n).map(|d| d.id()), Some(ids[0].clone()), "the need acts on the decision it was built from");
-    assert!(rt.find("need-focus-answer").is_none(), "so it doesn't offer to answer a different ask");
-    assert!(says(&rt, "Parked") && !says(&rt, "Wants your answer"), "and a parked item reads as parked, not as a question");
-    assert!(rt.find(&format!("decision-{}", ids[1])).is_some(), "that ask keeps its own row, with its own Answer");
-    assert!(rt.find(&format!("decision-{}", ids[0])).is_none(), "and the parked item isn't listed twice");
-    assert!(says(&rt, "Covers 1 items"), "the need says how many items Not now would set aside");
-    assert!(says(&rt, "Renew the certificate") && says(&rt, "Rotate the password"), "and names them, with the item the need is about");
-    assert!(!says(&rt, "W6 "), "without their ids");
+    let cards = |rt: &Runtime<App>, id: &str| rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref() == Some(format!("ask-card-{id}").as_str())).count();
+    assert_eq!((cards(&rt, &ids[0]), cards(&rt, &ids[1])), (1, 1), "the parked item and the ask each show once, in their own cards");
+    assert!(says(&rt, "Covers 1 items"), "the card says how many items Not now would set aside");
+    assert!(says(&rt, "W6 · Renew the certificate"), "and names them");
     let mut later = decision(json!({"group": "holding", "kind": "parked", "sessionId": "c", "projectId": "p1", "workItem": "p1-W7", "workTitle": "Move the backups", "reason": "Parked until you say", "since": "2026-11-27T08:45:00Z"}));
     later.covers = vec![decision(json!({"group": "holding", "kind": "parked", "sessionId": "c", "workItem": "p1-W8", "workTitle": "Prune old logs"}))];
-    rt.update(|s, _| s.ov.inbox.inbox.as_mut().unwrap().decisions.push(later));
+    rt.update(|s, _| {
+        s.ov.inbox.inbox.as_mut().unwrap().decisions.push(later);
+        s.ov.open_lanes.insert("home/your-move".into());
+    });
     crate::rebuild(&mut rt.state);
     settle(&mut rt);
-    assert!(says(&rt, "Move the backups") && says(&rt, "W8") && !says(&rt, "p1-W8") && !says(&rt, "p1-W7"), "a leftover decision names its items the way the app does, never by their full ids");
-    let labels: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("focus-card")).filter_map(|e| e.text).filter(|t| t.starts_with("Reply")).collect();
-    assert_eq!(labels, ["Reply…"], "one way to reply, which opens the reply box");
+    assert!(says(&rt, "Move the backups") && says(&rt, "W8 · Prune old logs") && !says(&rt, "p1-W8") && !says(&rt, "p1-W7"), "a leftover decision names its items the way the app does, never by their full ids");
 }
 
 const LONG_NOTE: &str = "The computer buildbox-in-the-closet didn't answer the last three reads, so its decisions may be missing from this list until it is back on the network and reachable again.";

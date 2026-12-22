@@ -172,7 +172,7 @@ impl Client {
             error
         })?;
         crate::reply::member(&reply, "prs").map_err(|e| RespondError {
-            message: format!("the daemon's answer didn't list the session's pull requests: {e}"),
+            message: format!("the daemon's answer didn't list the chat's pull requests: {e}"),
             code: "unreadable_reply".into(),
             maybe_delivered: true,
             answered: true,

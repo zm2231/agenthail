@@ -8,7 +8,7 @@ use super::controls::{Segments, Slide, accents, chosen, segmented, slider, switc
 use super::custom::{accent_editor, mesh_editor};
 use super::history::history;
 use crate::settings::parts;
-use crate::theme::{self, META};
+use agenthail_ui::theme::{self, META};
 
 pub fn page(s: &Prefs, k: &Kit) -> El {
     let mut out = parts::page().key("appearance-page");
@@ -24,7 +24,7 @@ pub fn page(s: &Prefs, k: &Kit) -> El {
         out = out.child(parts::section("Problems in ui.conf", rows, Some("These lines are skipped; the rest of the file still applies.".into()), k));
     }
     if let Some(p) = crate::look::problem() {
-        out = out.child(text(p).font(k.text(META)).color(theme::attention()).wrap().px(4.0));
+        out = out.child(text(p).font(k.text(META)).color(theme::you()).wrap().px(4.0));
     }
     if let Some(f) = s.appearance.error.clone() {
         out = out.child(parts::failure(s, &f, k));
@@ -51,7 +51,7 @@ pub fn page(s: &Prefs, k: &Kit) -> El {
     background.extend(mesh_editor(s, k));
     background.push(slider(s, &view, Slide { key: "background.dim", label: "Dim", range: (0.0, 0.8), fallback: 0.0, unit: "" }, false, k));
     background.push(slider(s, &view, Slide { key: "background.opacity", label: "Strength on empty views", range: (0.0, 1.0), fallback: 1.0, unit: "" }, false, k));
-    background.push(slider(s, &view, Slide { key: "background.session-opacity", label: "Strength in a session", range: (0.0, 1.0), fallback: 1.0, unit: "" }, false, k));
+    background.push(slider(s, &view, Slide { key: "background.session-opacity", label: "Strength in a chat", range: (0.0, 1.0), fallback: 1.0, unit: "" }, false, k));
     if is_image {
         background.push(segmented(s, &view, Segments { key: "background.fit", label: "Fit", choices: &[("Cover", "cover"), ("Contain", "contain"), ("Center", "center"), ("Tile", "tile")], fallback: "cover" }, false, k));
         background.push(segmented(s, &view, Segments { key: "background.position", label: "Position", choices: &[("Center", "center"), ("Top", "top"), ("Bottom", "bottom"), ("Left", "left"), ("Right", "right")], fallback: "center" }, false, k));

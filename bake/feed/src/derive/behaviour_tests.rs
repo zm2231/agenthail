@@ -386,7 +386,7 @@ fn a_busy_session_waiting_on_a_form_needs_you_and_is_not_moving() {
     let needs: Vec<Target> = w.needs().into_iter().map(|n| n.target).collect();
     assert_eq!(needs, [Target::Session("asking".into())]);
     let hits = w.jump("", &[], &[], true);
-    assert!(hits.iter().any(|h| h.title == "P" && h.status.starts_with("1 moving")), "{:?}", hits.iter().map(|h| &h.status).collect::<Vec<_>>());
+    assert!(hits.iter().any(|h| h.title == "P" && h.status.starts_with("1 working")), "{:?}", hits.iter().map(|h| &h.status).collect::<Vec<_>>());
     let found: Vec<crate::catalog::Session> = ["asking", "works"].iter().map(|id| w.session(id).unwrap().clone()).collect();
     let status: Vec<String> = w.jump_found(&found, &[], |_| false).into_iter().map(|(h, _)| h.status).collect();
     assert!(status[0].starts_with("Needs you") && status[1].starts_with("Working"), "{status:?}");
@@ -477,8 +477,8 @@ fn a_busy_session_the_inbox_lists_as_needing_you_shows_nowhere_as_working() {
     assert_eq!(w.working(&needy), 0);
     assert!(!super::sessions::in_filter(1, x, &needy) && super::sessions::in_filter(2, x, &needy));
     let hits = w.jump("", &needs, &[], true);
-    assert!(hits.iter().any(|h| h.title == "P" && h.status.starts_with("1 need you · quiet")), "{:?}", hits.iter().map(|h| &h.status).collect::<Vec<_>>());
-    assert!(w.jump("", &needs, &[], false).iter().any(|h| h.title == "P" && h.status.starts_with("1 need you so far · quiet")), "while this computer's decisions are still being read");
+    assert!(hits.iter().any(|h| h.title == "P" && h.status.starts_with("1 needs you · quiet")), "{:?}", hits.iter().map(|h| &h.status).collect::<Vec<_>>());
+    assert!(w.jump("", &needs, &[], false).iter().any(|h| h.title == "P" && h.status.starts_with("1 needs you so far · quiet")), "while this computer's decisions are still being read");
     assert!(w.jump_found(std::slice::from_ref(x), &needs, |_| false)[0].0.status.starts_with("Needs you"));
     let dismissed = HashSet::new();
     assert!(!super::sessions::in_filter(2, x, &dismissed), "once the inbox drops it, the turn alone doesn't put it in Needs you");

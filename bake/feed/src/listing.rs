@@ -11,7 +11,7 @@ const REREAD_PAGE: usize = 200;
 pub const SCOPES: [(&str, &str); 4] = [("Working", "running"), ("Recent", "current"), ("All", "all"), ("Archived", "archived")];
 pub const RECENT: usize = 1;
 
-pub const STATUSES: [(&str, &str); 9] = [
+pub const STATUSES: [(&str, &str); 8] = [
     ("unavailable", "Unavailable"),
     ("waiting", "Waiting on you"),
     ("working", "Working"),
@@ -19,7 +19,6 @@ pub const STATUSES: [(&str, &str); 9] = [
     ("stopped", "Stopped"),
     ("finishing", "Finishing"),
     ("queued", "Queued"),
-    ("offline", "Offline"),
     ("idle", "Idle"),
 ];
 
@@ -192,9 +191,9 @@ impl Listing {
 }
 
 fn read(client: &Client, path: &str) -> Result<Page, String> {
-    let page = client.get_reply(path).map_err(|(code, body)| failure("the session list", code, &body))?;
-    let sessions = crate::reply::member(&page, "sessions").map_err(|e| format!("Agenthail sent sessions this app can't read: {e}"))?;
-    let view = crate::reply::parse(page["view"].clone()).map_err(|e| format!("Agenthail sent a session list this app can't read: {e}"))?;
+    let page = client.get_reply(path).map_err(|(code, body)| failure("the chat list", code, &body))?;
+    let sessions = crate::reply::member(&page, "sessions").map_err(|e| format!("Agenthail sent chats this app can't read: {e}"))?;
+    let view = crate::reply::parse(page["view"].clone()).map_err(|e| format!("Agenthail sent a chat list this app can't read: {e}"))?;
     Ok(Page { sessions, view, next: page["nextCursor"].as_str().filter(|c| !c.is_empty()).map(String::from) })
 }
 
@@ -282,8 +281,8 @@ impl<'a> TreeProject<'a> {
         out
     }
 
-    pub fn sessions_label(&self) -> String {
-        if self.counts.sessions == 1 { "1 session".into() } else { format!("{} sessions", self.counts.sessions) }
+    pub fn chats_label(&self) -> String {
+        if self.counts.sessions == 1 { "1 chat".into() } else { format!("{} chats", self.counts.sessions) }
     }
 
     pub fn shows_checkouts(&self) -> bool {

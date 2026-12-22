@@ -7,7 +7,7 @@ use feed::search::{Pinned, Recheck};
 use feed::wake::Sender;
 
 use crate::App;
-use crate::wake::channel;
+use agenthail_ui::wake::channel;
 
 const RETRY: Duration = Duration::from_secs(20);
 
@@ -85,7 +85,7 @@ impl Pins {
             && match self.checked.get(id) {
                 None => true,
                 Some(None) => false,
-                Some(Some(failed)) => crate::wake::due_after(*failed, RETRY),
+                Some(Some(failed)) => agenthail_ui::wake::due_after(*failed, RETRY),
             }
     }
 
@@ -138,7 +138,7 @@ fn recheck(s: &mut App) -> bool {
     if !pins.due(&id) {
         return dropped;
     }
-    let Some(client) = s.client.clone() else { return dropped };
+    let Some(client) = s.hosts.client().cloned() else { return dropped };
     let pins = &mut s.ov.search.pins;
     pins.requests += 1;
     let (seq, revision) = (pins.requests, pins.revision.get(&id).copied().unwrap_or_default());
@@ -205,7 +205,7 @@ mod tests {
         let mut p = Pins::default();
         p.pin_read(row.clone());
         assert_eq!(verdict(&p, "c1"), "verified");
-        check(&mut p, "c1", Recheck::Unlisted("Agenthail's session list hides this kind of session".into()));
+        check(&mut p, "c1", Recheck::Unlisted("Agenthail's chat list hides this kind of chat".into()));
         assert_eq!(verdict(&p, "c1"), "verified");
         p.pin(row.clone());
         assert_eq!(verdict(&p, "c1"), "withheld", "a search pin of the same session is checked again");
@@ -226,7 +226,7 @@ mod tests {
         assert!(!p.due("c1"), "a verified pin isn't read again on a timer");
         p.patch("c1", &feed::menu::Patch::Alias(Some("x".into())));
         assert!(p.due("c1"), "a change to the pin checks it again");
-        check(&mut p, "c1", Recheck::Unlisted("Agenthail's session list hides this kind of session".into()));
+        check(&mut p, "c1", Recheck::Unlisted("Agenthail's chat list hides this kind of chat".into()));
         assert!(!p.due("c1"), "a session the list can't show is settled");
         p.pin(row.clone());
         check(&mut p, "c1", Recheck::Unknown("offline".into()));
@@ -234,6 +234,6 @@ mod tests {
         p.checked.insert("c1".into(), Instant::now().checked_sub(RETRY));
         assert!(p.due("c1"));
         p.pin_read(row);
-        assert!(!p.due("c1"), "a pin read from the session itself needs no check");
+        assert!(!p.due("c1"), "a pin read from the chat itself needs no check");
     }
 }

@@ -63,7 +63,7 @@ fn held_up(x: &Session, now: time::OffsetDateTime) -> Option<&'static str> {
 }
 
 fn stopped(x: &Session) -> bool {
-    matches!(x.display.kind.as_str(), "offline" | "stopped" | "limited" | "unavailable")
+    matches!(x.display.kind.as_str(), "stopped" | "limited" | "unavailable")
 }
 
 fn user(i: &Item) -> bool {
@@ -163,6 +163,13 @@ impl World {
 
     pub fn brief_reply_with(&self, a: &Asked, needs: &[Need]) -> Reply {
         self.brief(a, needs).0
+    }
+
+    pub fn brief_said(&self, a: &Asked) -> Option<(String, String)> {
+        let f = self.find_ask(a)?;
+        let items: &[Item] = self.transcripts.get(&a.session).map_or(&[], |t| t);
+        let i = said(own_turn(after_ask(items, &f), &f.turn), &f.turn)?;
+        Some((i.text.trim().to_string(), i.timestamp.clone().unwrap_or_else(|| f.at.clone())))
     }
 
     pub fn brief_final(&self, a: &Asked) -> Option<Reply> {

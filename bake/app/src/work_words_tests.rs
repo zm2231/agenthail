@@ -102,8 +102,8 @@ fn a_refused_comment_or_park_comes_back_with_its_words() {
     let base = work_api(replies.clone(), posted.clone());
     let w1 = zk("project:p1", "W1");
     rt.update(|s, _| {
-        s.client = Some(feed::catalog::Client::new(&base, "t"));
-        crate::over::go(s, Screen::Work(w1.clone()));
+        s.hosts.connected(feed::catalog::Client::new(&base, "t"));
+        crate::over::nav::go(s, agenthail_ui::nav::Route::Work { key: w1.clone() });
     });
     until(&mut rt, |s| s.ov.d.work.contains_key(&w1));
     rt.frame(DT);

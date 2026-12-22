@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 
 use feed::catalog::Client;
+use feed::host::Endpoint;
 #[cfg(target_os = "macos")]
 use feed::voice::Peer;
 use feed::derive::World;
@@ -24,7 +25,7 @@ use feed::voice::Setup;
 use feed::wake::Sender;
 use rune::{AppSpec, Chrome, CloseResponse, MicPermission, NativeView, Recorder, TextEdit, Tx, WindowHandle, WindowOptions, WindowSpec};
 
-use crate::wake::voice_channel;
+use agenthail_ui::wake::voice_channel;
 
 thread_local! {
     static WINDOW: RefCell<Option<WindowHandle>> = const { RefCell::new(None) };
@@ -60,7 +61,7 @@ pub fn share(built: f64, world: &World, needs: &[feed::derive::Need]) {
         s.activity = world.voice_activity(&s.watched, needs);
         s.version += 1;
     });
-    crate::wake::VOICE.ring();
+    agenthail_ui::wake::VOICE.ring();
 }
 
 pub fn watched() -> Option<String> {
@@ -112,7 +113,7 @@ pub struct Win {
     clock: f64,
     save_after: f64,
     minute: time::OffsetDateTime,
-    wake: crate::wake::Wake,
+    wake: agenthail_ui::wake::Wake,
     #[cfg(target_os = "macos")]
     page_spent: bool,
 }
@@ -120,7 +121,7 @@ pub struct Win {
 impl Win {
     fn new(target: &str, name: &str) -> Win {
         let recording = crate::settings::fixtures();
-        let client = if recording { None } else { Client::from_env().ok() };
+        let client = if recording { None } else { Endpoint::local().and_then(|e| e.client()).ok() };
         let peer = match &client {
             Some(c) => c.voice_peer(),
             None if recording => Err("Voice needs the Agenthail daemon; this run plays a recording and has no daemon connection.".into()),
@@ -164,7 +165,7 @@ impl Win {
             clock: 0.0,
             save_after: 0.0,
             minute: time::OffsetDateTime::now_utc(),
-            wake: crate::wake::Wake::default(),
+            wake: agenthail_ui::wake::Wake::default(),
             #[cfg(target_os = "macos")]
             page_spent: false,
         }
@@ -295,7 +296,7 @@ impl Win {
             let moved = s.watched != watched;
             s.watched = watched;
             if moved {
-                crate::wake::poke();
+                agenthail_ui::wake::poke();
                 if matches!(self.ask, Some(Ask::StopTarget(..) | Ask::Interrupt)) {
                     self.ask = None;
                 }
@@ -371,7 +372,7 @@ pub fn open(target: &str, name: &str) {
     let open = WINDOW.with(|w| w.borrow().clone());
     if let Some(handle) = open {
         ROUTE.with(|r| *r.borrow_mut() = Some((target.to_string(), name.to_string())));
-        crate::wake::VOICE.ring();
+        agenthail_ui::wake::VOICE.ring();
         if HIDDEN.replace(false) {
             handle.show();
         }
@@ -385,12 +386,12 @@ pub fn open(target: &str, name: &str) {
         .srgb_blend(true)
         .map_app(|app| app.on_close_request(close_request).on_close(closed).on_visibility(seen).on_focus(focused).ambient_fps(crate::AMBIENT_FPS));
     reset_shared();
-    crate::wake::connect(&crate::wake::VOICE, window.app.handle());
+    agenthail_ui::wake::connect(&agenthail_ui::wake::VOICE, window.app.handle());
     let handle = rune::open_window(window);
     WINDOW.with(|w| *w.borrow_mut() = Some(handle));
 }
 
-fn spec() -> AppSpec<Win> {
+pub(crate) fn spec() -> AppSpec<Win> {
     AppSpec::<Win> {
         poll: Some(poll),
         fonts: rune_theme_opencode::FONTS,
@@ -406,7 +407,7 @@ pub fn run_alone(quiet: bool) {
     if quiet {
         app = app.open_inactive();
     }
-    crate::wake::connect(&crate::wake::VOICE, app.handle());
+    agenthail_ui::wake::connect(&agenthail_ui::wake::VOICE, app.handle());
     ALONE.with(|slot| *slot.borrow_mut() = Some(app.handle()));
     app.chrome(CHROME)
         .window_options(WindowOptions::default().transparent(true).resizable(true).visible(true))
@@ -418,7 +419,7 @@ pub fn run_alone(quiet: bool) {
         .run();
 }
 
-const CHROME: Chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 18.0)), drag_regions: true };
+pub(crate) const CHROME: Chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 18.0)), drag_regions: true };
 
 fn shown(visible: bool) -> bool {
     if let Some(handle) = WINDOW.with(|slot| slot.borrow().clone()) {
@@ -513,7 +514,7 @@ fn closed(w: &mut Win, _: &mut Tx) {
         w.web = None;
     }
     WINDOW.with(|slot| *slot.borrow_mut() = None);
-    crate::wake::VOICE.uninstall();
+    agenthail_ui::wake::VOICE.uninstall();
     reset_shared();
 }
 
@@ -523,7 +524,7 @@ pub fn take_opened_session() -> Option<String> {
 
 pub fn open_timeline(id: &str) {
     OPENED.with(|o| *o.borrow_mut() = Some(id.to_string()));
-    crate::wake::poke();
+    agenthail_ui::wake::poke();
 }
 
 thread_local! {
@@ -555,7 +556,7 @@ pub fn trace(from: &'static str, w: &Win) {
 }
 
 fn poll(w: &mut Win, t: f64, tx: &mut Tx) -> bool {
-    crate::wake::VOICE.rearm();
+    agenthail_ui::wake::VOICE.rearm();
     w.clock = t;
     let mut changed = w.fresh_page();
     changed |= w.build_peer();
@@ -644,7 +645,7 @@ fn poll(w: &mut Win, t: f64, tx: &mut Tx) -> bool {
     if let Some(at) = due {
         w.wake.at(tx, at.max(t));
     }
-    w.wake.until(tx, crate::wake::instant(feed::wake::next_minute(now)));
+    w.wake.until(tx, agenthail_ui::wake::instant(feed::wake::next_minute(now)));
     match while_hidden(w) {
         Some(Hidden::Close) => tx.close_window(),
         Some(Hidden::Reveal) => {

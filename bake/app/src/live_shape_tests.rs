@@ -1,5 +1,5 @@
 use super::*;
-use crate::over::rows::built;
+use agenthail_ui::rows::built;
 
 fn raw(path: &str, later: i64, without: Option<&str>) -> Recorded {
     let mut v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
@@ -67,11 +67,7 @@ fn probe() {
         app.ov.inbox.inbox = Some(inbox);
     }
     let mut rt = runtime(app, (1440.0, 900.0));
-    rt.update(|s, _| {
-        crate::over::go(s, Screen::Now);
-        s.ov.now_brief = false;
-        crate::over::layout::set_collapsed(s, [false, false, false]);
-    });
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::Home));
     for _ in 0..6 {
         rt.settle_all();
         rt.frame(DT);
@@ -168,10 +164,10 @@ fn probe() {
         let rows = built::take().len();
         let listed = top.as_deref().is_some_and(|id| rt.state.ov.d.session(id).is_some());
         if without.is_some() {
-            assert!(!listed, "the session leaving at +{later} s left");
+            assert!(!listed, "the chat leaving at +{later} s left");
             left += 1;
         } else if round % 8 == 0 && round > 0 {
-            assert!(listed, "the session coming back at +{later} s came back");
+            assert!(listed, "the chat coming back at +{later} s came back");
             back += 1;
         }
         if built::views() == views {

@@ -6,6 +6,7 @@ publish = false
 license = "MIT"
 
 [dependencies]
+agenthail-ui = { path = "../ui" }
 feed = { path = "../feed" }
 png = "0.18"
 serde = { version = "1", features = ["derive"] }
@@ -25,10 +26,14 @@ wry = "0.58"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSEvent", "NSRunningApplication", "libc"] }
 objc2 = "0.6"
 block2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSUserDefaults", "NSData", "NSString", "NSBundle", "NSGeometry"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSUserDefaults", "NSData", "NSString", "NSBundle", "NSGeometry", "NSHTTPCookie", "NSDictionary", "NSDate"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore", "WKHTTPCookieStore"] }
+
+[dev-dependencies]
+agenthail-ui = { path = "../ui", features = ["probe"] }
 
 [features]
-frame-profile = ["rune/frame-profile"]
+frame-profile = ["rune/frame-profile", "agenthail-ui/frame-profile"]
 
 [patch.crates-io]
 winit = { git = "https://github.com/anomalyco/rune", rev = "8aff10c78deeaf4ed558d179a70cfb9a8c8eb007" }

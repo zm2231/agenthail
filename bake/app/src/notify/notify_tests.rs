@@ -34,7 +34,7 @@ fn a_reply_with_no_daemon_after_the_wait_is_kept_and_shown() {
     let mut tx = rune::Tx::default();
     act(&mut s, Route::Reply { session: "s1".into(), text: "my words".into() }, Instant::now() - CONNECTING, &mut tx);
     assert_eq!(refused(&s, "s1"), vec![(0, "my words".to_string())]);
-    assert_eq!(s.selected.as_deref(), Some("s1"));
+    assert_eq!(s.selected(), Some("s1"));
 }
 
 #[test]
@@ -51,32 +51,32 @@ fn a_waiting_reply_that_times_out_redraws_and_stays_listed() {
 fn a_banner_click_opens_its_session_in_the_main_window_from_any_window() {
     let mut s = crate::empty(Overview::default(), false);
     let mut tx = rune::Tx::default();
-    crate::select(&mut s, "a");
+    crate::over::nav::go(&mut s, agenthail_ui::nav::Route::session("a"));
     let other = crate::ui::window::open(&mut s, "c");
     crate::ui::window::within(&mut s, other, |s| act(s, Route::Open(Some("b".into())), Instant::now(), &mut tx));
-    assert_eq!((s.windows.current(), s.selected.as_deref()), (crate::ui::window::MAIN, Some("b")));
-    assert!(s.screen == crate::Screen::Session);
-    crate::ui::window::within(&mut s, other, |s| assert_eq!(s.selected.as_deref(), Some("c"), "the other window keeps its session"));
+    assert_eq!((s.windows.current(), s.selected()), (crate::ui::window::MAIN, Some("b")));
+    assert!(s.selected().is_some());
+    crate::ui::window::within(&mut s, other, |s| assert_eq!(s.selected(), Some("c"), "the other window keeps its session"));
 }
 
 #[test]
 fn a_banner_click_for_a_session_in_its_own_window_leaves_the_main_window_alone() {
     let mut s = crate::empty(Overview::default(), false);
     let mut tx = rune::Tx::default();
-    crate::select(&mut s, "a");
+    crate::over::nav::go(&mut s, agenthail_ui::nav::Route::session("a"));
     let held = crate::ui::window::open(&mut s, "b");
     crate::ui::window::take_to_show(&mut s);
     act(&mut s, Route::Open(Some("b".into())), Instant::now(), &mut tx);
-    assert_eq!(s.selected.as_deref(), Some("a"));
-    assert_eq!(crate::ui::window::take_to_show(&mut s), vec![(held, false)], "the session's own window is asked to show");
+    assert_eq!(s.selected(), Some("a"));
+    assert_eq!(crate::ui::window::take_to_show(&mut s), vec![(held, false)], "the chat's own window is asked to show");
 }
 
 #[test]
 fn a_banner_click_on_a_renamed_session_opens_its_current_id() {
     let mut s = crate::empty(Overview::default(), false);
     let mut tx = rune::Tx::default();
-    crate::select(&mut s, "a");
+    crate::over::nav::go(&mut s, agenthail_ui::nav::Route::session("a"));
     s.rekeyed.insert("old".into(), "new".into());
     act(&mut s, Route::Open(Some("old".into())), Instant::now(), &mut tx);
-    assert_eq!(s.selected.as_deref(), Some("new"));
+    assert_eq!(s.selected(), Some("new"));
 }

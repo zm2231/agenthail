@@ -12,11 +12,13 @@ pub mod menubar;
 pub mod meter;
 mod names;
 pub mod needs;
+pub mod overview;
 pub mod phase;
 pub mod proof;
 pub mod review_brief;
 mod same;
 pub mod sessions;
+pub mod stopped;
 pub mod tails;
 pub mod text;
 pub mod timeline;
@@ -42,6 +44,8 @@ mod brief_reply_tests;
 #[cfg(test)]
 mod needs_tests;
 #[cfg(test)]
+mod stopped_tests;
+#[cfg(test)]
 mod live_tests;
 #[cfg(test)]
 mod kept_tests;
@@ -51,3 +55,5 @@ mod tails_tests;
 mod steps_tests;
 #[cfg(test)]
 mod digest_held_tests;
+#[cfg(test)]
+mod overview_tests;

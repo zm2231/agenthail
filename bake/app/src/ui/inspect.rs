@@ -8,10 +8,10 @@ use rune::{El, ScrollSpec, TextEdit, Tx, col, el, icon, row, text, text_input};
 use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit};
 use time::OffsetDateTime;
 
-use crate::wake::channel;
+use agenthail_ui::wake::channel;
 use super::rail::rail_section;
-use crate::icons;
-use crate::theme::{self, BODY, META, META_BOLD, accent, attention, failed, faint, muted, wash};
+use agenthail_ui::icons;
+use agenthail_ui::theme::{self, BODY, META, CAPTION, ink, you, fail, ink3, ink2, hover};
 use crate::{App, session};
 
 pub enum Done {
@@ -72,7 +72,7 @@ fn showing(s: &App, id: &str) -> bool {
 }
 
 fn spawn(s: &App, job: impl FnOnce(&feed::catalog::Client) -> Done + Send + 'static) -> bool {
-    let Some(client) = s.client.clone() else { return false };
+    let Some(client) = s.hosts.client().cloned() else { return false };
     let tx = s.inspect.tx.clone();
     std::thread::spawn(move || {
         let _ = tx.send(job(&client));
@@ -151,12 +151,12 @@ fn current(s: &App, id: &str) -> String {
 }
 
 fn catch_up(s: &mut App) {
-    let due: Vec<String> = s.inspect.missed.iter().filter(|(id, m)| showing(s, id) && m.asked.is_none_or(|at| crate::wake::due_after(at, CATCH_UP))).map(|(id, _)| id.clone()).collect();
+    let due: Vec<String> = s.inspect.missed.iter().filter(|(id, m)| showing(s, id) && m.asked.is_none_or(|at| agenthail_ui::wake::due_after(at, CATCH_UP))).map(|(id, _)| id.clone()).collect();
     for id in due {
         if let Some(miss) = s.inspect.missed.get_mut(&id) {
             let now = std::time::Instant::now();
             miss.asked = Some(now);
-            crate::wake::by(now + CATCH_UP);
+            agenthail_ui::wake::by(now + CATCH_UP);
         }
         metadata_moved(s, &id);
     }
@@ -171,7 +171,7 @@ pub(crate) fn caught_up(s: &mut App, id: &str, kind: &str, ticket: u64) {
 }
 
 pub fn keep_shown(s: &mut App) {
-    let held = super::window::selected_anywhere(s);
+    let held = super::window::held_anywhere(s);
     s.inspect.overlay.keep(&held);
     s.inspect.meta.retain(|k, _| held.contains(k));
     s.inspect.reads.keep_only(&held);
@@ -187,7 +187,7 @@ pub(crate) fn ticket(s: &mut App) -> u64 {
 pub(crate) fn read(s: &mut App, id: &str, ticket: u64, result: Result<Metadata, String>) {
     let stale = asked_before_merge(s, id, ticket);
     let id = &current(s, id);
-    let held = super::window::selected_anywhere(s).iter().any(|x| x == id);
+    let held = super::window::held_anywhere(s).iter().any(|x| x == id);
     if held && !stale && s.inspect.reads.accept(id, ticket) {
         let old = s.inspect.meta.get(id);
         let data = match result {
@@ -231,7 +231,7 @@ pub(crate) fn streamed(s: &mut App, id: &str, x: feed::wire::Streamed) {
 }
 
 fn miss(s: &mut App, id: &str, kinds: &[&'static str]) {
-    if !super::window::selected_anywhere(s).iter().any(|x| x == id) {
+    if !super::window::held_anywhere(s).iter().any(|x| x == id) {
         return;
     }
     let after = s.inspect.reads.issued();
@@ -316,7 +316,7 @@ pub(crate) fn returned(s: &mut App, id: &str) {
 }
 
 pub(crate) fn metadata_moved(s: &mut App, id: &str) {
-    if !showing(s, id) || s.client.is_none() || !s.inspect.reads.want(id) {
+    if !showing(s, id) || s.hosts.client().is_none() || !s.inspect.reads.want(id) {
         return;
     }
     let ticket = super::session_menu::reread(s, id);
@@ -324,7 +324,7 @@ pub(crate) fn metadata_moved(s: &mut App, id: &str) {
 }
 
 fn goal_act(s: &mut App, id: &str, act: GoalAct, typed: &str) -> bool {
-    if s.client.is_none() {
+    if s.hosts.client().is_none() {
         s.ov.notice = Some("Fixture mode: not sent".into());
         return false;
     }
@@ -381,7 +381,7 @@ fn save_editor(s: &mut App) {
 }
 
 pub(crate) fn run(s: &mut App, id: &str, act: LifecycleAct, tell: bool) {
-    if s.client.is_none() {
+    if s.hosts.client().is_none() {
         s.ov.notice = Some("Fixture mode: not sent".into());
         return;
     }
@@ -558,23 +558,23 @@ fn goal_section(s: &App, x: &Session, k: &Kit) -> Option<El> {
         .enumerate()
         .map(|(i, again)| {
             let (id, shown) = (x.id.clone(), again.clone());
-            col().w_full().gap(4.0).key(format!("goal-interrupted-{i}")).child(text(shown).font(k.text(META)).color(theme::text()).wrap().w_full()).child(small(super::complete::GOAL_AS_NEW, format!("goal-again-as-new-{i}"), ButtonVariant::Neutral, busy, move |s: &mut App| super::complete::goal_as_new(s, &id, &again), k))
+            col().w_full().gap(4.0).key(format!("goal-interrupted-{i}")).child(text(shown).font(k.text(META)).color(theme::ink()).wrap().w_full()).child(small(super::complete::GOAL_AS_NEW, format!("goal-again-as-new-{i}"), ButtonVariant::Neutral, busy, move |s: &mut App| super::complete::goal_as_new(s, &id, &again), k))
         })
         .collect();
     let mut body = col().w_full().gap(8.0);
     if let Some(goal) = goal {
-        let tint = if goal.needs_attention() { attention() } else { muted() };
-        let status = row().gap(5.0).items_center().px(7.0).py(2.0).radius(9.0).fill(wash()).child(icon(&icons::TARGET, k.text_size(11.0)).color(tint)).child(text(goal.display_status()).font(k.text(META)).color(tint));
+        let tint = if goal.needs_attention() { you() } else { ink2() };
+        let status = row().gap(5.0).items_center().px(7.0).py(2.0).radius(9.0).fill(hover()).child(icon(&icons::TARGET, k.text_size(11.0)).color(tint)).child(text(goal.display_status()).font(k.text(META)).color(tint));
         let long = goal.objective.len() > 240 || goal.objective.lines().count() > 4;
         let expanded = s.inspect.expanded.contains(&x.id);
-        let objective = text(goal.objective.clone()).font(k.text(BODY)).color(theme::text()).wrap().w_full();
+        let objective = text(goal.objective.clone()).font(k.text(BODY)).color(theme::ink()).wrap().w_full();
         body = body.child(row().w_full().child(el().grow(1.0)).child(status)).child(if expanded || !long { objective } else { objective.max_lines(4) });
         if long {
             let id = x.id.clone();
             body = body.child(
                 text(if expanded { "Less" } else { "More" })
                     .font(k.text(META))
-                    .color(accent())
+                    .color(ink())
                     .key("goal-more")
                     .help(if expanded { "Show less of the goal" } else { "Show the whole goal" })
                     .on_press(move |s: &mut App| {
@@ -588,14 +588,14 @@ fn goal_section(s: &App, x: &Session, k: &Kit) -> Option<El> {
         let clock = super::background::clock();
         let times = goal.times(now, clock, local_offset);
         for line in [goal.reason().map(str::to_string), Some(goal.usage()), Some(times)].into_iter().flatten().filter(|l| !l.is_empty()) {
-            body = body.child(text(line).font(k.text(META)).color(muted()).wrap());
+            body = body.child(text(line).font(k.text(META)).color(ink2()).wrap());
         }
     }
     body = body.children(interrupted).child(buttons);
     if let Some((bad, note)) = s.inspect.goal_note.get(&x.id) {
-        body = body.child(text(note.clone()).font(k.text(META)).color(if *bad { failed() } else { muted() }).wrap());
+        body = body.child(text(note.clone()).font(k.text(META)).color(if *bad { fail() } else { ink2() }).wrap());
     }
-    Some(rail_section("Goal", &icons::TARGET, body, k))
+    Some(rail_section("Goal", body, k))
 }
 
 fn show_logs(s: &mut App, id: &str) {
@@ -620,11 +620,11 @@ fn process_section(s: &App, x: &Session, k: &Kit) -> Option<El> {
     let busy = p.is_some_and(|p| !p.running.is_empty());
     let mut body = col().w_full().gap(8.0);
     match p.and_then(|p| p.status.as_ref()) {
-        Some(status) => body = body.child(text(status.line()).font(k.text(META)).color(theme::text()).wrap()),
-        None => body = body.child(text(inspect::lifecycle_detail(x)).font(k.text(META)).color(muted()).wrap()),
+        Some(status) => body = body.child(text(status.line()).font(k.text(META)).color(theme::ink()).wrap()),
+        None => body = body.child(text(inspect::lifecycle_detail(x)).font(k.text(META)).color(ink2()).wrap()),
     }
     if let Some(outcome) = p.and_then(|p| p.outcome.clone()) {
-        body = body.child(text(outcome).font(k.text(META)).color(muted()));
+        body = body.child(text(outcome).font(k.text(META)).color(ink2()));
     }
     if p.is_some_and(|p| p.logs.is_some()) {
         let id = x.id.clone();
@@ -634,11 +634,11 @@ fn process_section(s: &App, x: &Session, k: &Kit) -> Option<El> {
         let id = x.id.clone();
         small(act.label(), format!("process-{}", act.name()), ButtonVariant::Neutral, busy, move |s: &mut App| run(s, &id, act, false), k)
     }));
-    body = body.child(if busy { buttons.child(text("Working…").font(k.text(META)).color(faint())) } else { buttons });
+    body = body.child(if busy { buttons.child(text("Working…").font(k.text(META)).color(ink3())) } else { buttons });
     if let Some(error) = p.and_then(|p| p.error.clone()) {
-        body = body.child(text(error).font(k.text(META)).color(failed()).wrap());
+        body = body.child(text(error).font(k.text(META)).color(fail()).wrap());
     }
-    Some(rail_section(inspect::lifecycle_title(x), &icons::TERMINAL, body, k))
+    Some(rail_section(inspect::lifecycle_title(x), body, k))
 }
 
 fn runs_section(s: &App, x: &Session, k: &Kit) -> Vec<El> {
@@ -649,20 +649,20 @@ fn runs_section(s: &App, x: &Session, k: &Kit) -> Vec<El> {
         let clock = super::background::clock();
         let mut body = col().w_full().gap(8.0);
         if runs.is_empty() {
-            body = body.child(text(inspect::NO_RUNS).font(k.text(META)).color(muted()));
+            body = body.child(text(inspect::NO_RUNS).font(k.text(META)).color(ink2()));
         }
         for run in runs {
             let facts = run.lines(now, clock, local_offset);
-            let mut entry = col().w_full().gap(2.0).child(text(format!("Job: {}", run.job_id)).font(k.text(META_BOLD)).color(theme::text()).wrap_anywhere());
+            let mut entry = col().w_full().gap(2.0).child(text(format!("Job: {}", run.job_id)).font(k.text(CAPTION)).color(theme::ink()).wrap_anywhere());
             if !facts.is_empty() {
-                entry = entry.child(text(facts.join(" · ")).font(k.text(META)).color(muted()).wrap_anywhere());
+                entry = entry.child(text(facts.join(" · ")).font(k.text(META)).color(ink2()).wrap_anywhere());
             }
             body = body.child(entry);
         }
-        out.push(rail_section("Claude runs", &icons::ACTIVITY, body, k));
+        out.push(rail_section("Claude runs", body, k));
     }
     if !data.warnings.is_empty() {
-        out.push(rail_section("Not available right now", &icons::CLOCK, col().w_full().gap(4.0).children(data.warnings.iter().map(|w| text(w.clone()).font(k.text(META)).color(muted()).wrap_anywhere())), k));
+        out.push(rail_section("Not available right now", col().w_full().gap(4.0).children(data.warnings.iter().map(|w| text(w.clone()).font(k.text(META)).color(ink2()).wrap_anywhere())), k));
     }
     out
 }
@@ -678,12 +678,12 @@ pub(crate) fn below(s: &App, x: &Session, k: &Kit) -> Vec<El> {
 fn editor(s: &App, editing: &Editing, layer: &mut Vec<El>, k: &Kit) {
     let budget = editing.act == GoalAct::Budget;
     let ok = inspect::can_save(editing.act, &editing.text.text, budget_of(s, &editing.session));
-    let mut input = text_input(&editing.text, k.text(BODY)).key("goal-editor-input").grow(1.0).min_w(0.0).color(theme::text()).on_edit(|s: &mut App| &mut s.inspect.editing.as_mut().expect("goal editor is open").text);
-    input = if budget { input.single_line().label("Tokens").placeholder("Tokens", faint()).on_submit(|s: &mut App, _: &mut Tx| save_editor(s)) } else { input.label("Goal").min_h(100.0) };
-    let field = row().w_full().px(10.0).py(7.0).radius(8.0).fill(wash()).border(1.0, theme::line()).child(input);
+    let mut input = text_input(&editing.text, k.text(BODY)).key("goal-editor-input").grow(1.0).min_w(0.0).color(theme::ink()).on_edit(|s: &mut App| &mut s.inspect.editing.as_mut().expect("goal editor is open").text);
+    input = if budget { input.single_line().label("Tokens").placeholder("Tokens", ink3()).on_submit(|s: &mut App, _: &mut Tx| save_editor(s)) } else { input.label("Goal").min_h(100.0) };
+    let field = row().w_full().px(10.0).py(7.0).radius(8.0).fill(hover()).border(1.0, theme::line()).child(input);
     let mut body = col().w_full().gap(10.0).px(16.0).pb(16.0).child(field);
     if budget {
-        body = body.child(text("Leave empty to remove the budget.").font(k.text(META)).color(muted()));
+        body = body.child(text("Leave empty to remove the budget.").font(k.text(META)).color(ink2()));
     }
     let buttons = row()
         .w_full()
@@ -703,7 +703,7 @@ fn logs(s: &App, id: &str, output: &str, layer: &mut Vec<El>, k: &Kit) {
         .gap(10.0)
         .px(16.0)
         .pb(16.0)
-        .child(col().key("logs-scroll").w_full().h(300.0).px(10.0).py(8.0).radius(8.0).fill(wash()).border(1.0, theme::line()).scroll(ScrollSpec { stick_bottom: true }).child(text(shown).font(k.text(META.mono())).color(theme::text()).wrap_anywhere().w_full()))
+        .child(col().key("logs-scroll").w_full().h(300.0).px(10.0).py(8.0).radius(8.0).fill(hover()).border(1.0, theme::line()).scroll(ScrollSpec { stick_bottom: true }).child(text(shown).font(k.text(META.mono())).color(theme::ink()).wrap_anywhere().w_full()))
         .child(
             row()
                 .w_full()

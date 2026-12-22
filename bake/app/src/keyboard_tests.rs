@@ -4,7 +4,7 @@ use rune_kit::ShortcutRecorderState;
 
 use super::text_scale::settings_on;
 use super::{DT, isolated};
-use crate::settings::{GENERAL_TAB, KEYBOARD_NOTHING_ARRIVED as NOTHING_ARRIVED, KEYBOARD_PAGE, Prefs, keyboard_opened, keyboard_recorder, keyboard_timed_out};
+use crate::settings::{GENERAL_TAB, KEYBOARD_NOTHING_ARRIVED as NOTHING_ARRIVED, Prefs, keyboard_opened, keyboard_recorder, keyboard_timed_out};
 use crate::ui::bindings;
 
 fn shows(rt: &Runtime<Prefs>, said: &str) -> bool {
@@ -37,7 +37,7 @@ fn a_shortcut_no_key_reaches_times_out_with_the_hint_and_keeps_the_old_binding()
     }
     let chosen = Stored::parse("alt+mod+space").expect("a valid shortcut");
     bindings::change(|sc| sc.set_any_app(Some(chosen))).expect("saved").expect("free");
-    let mut rt = settings_on(GENERAL_TAB, KEYBOARD_PAGE);
+    let mut rt = settings_on(GENERAL_TAB);
     rt.update(|s, _| keyboard_opened(s));
     rt.frame(DT);
     for (key, id) in [("settings-shortcut-newSession", "newSession"), ("settings-shortcut-any-app", ANY_APP_ID)] {
@@ -67,7 +67,7 @@ fn a_key_just_after_the_shortcut_hint_appears_is_still_recorded() {
     if !isolated("keyboard::a_key_just_after_the_shortcut_hint_appears_is_still_recorded") {
         return;
     }
-    let mut rt = settings_on(GENERAL_TAB, KEYBOARD_PAGE);
+    let mut rt = settings_on(GENERAL_TAB);
     rt.update(|s, _| keyboard_opened(s));
     rt.frame(DT);
     let before = saved("newSession");

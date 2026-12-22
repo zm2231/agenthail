@@ -9,8 +9,8 @@ use rune::{El, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 
 use crate::App;
-use crate::over::ui::{self, META, META_MED, base, strong, weak};
-use crate::wake::channel;
+use crate::over::ui::{self, META, base, strong, weak};
+use agenthail_ui::wake::channel;
 
 #[derive(Default)]
 struct Shown {
@@ -44,7 +44,7 @@ impl Default for Earlier {
 }
 
 fn more(s: &mut App, key: &str) {
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     s.earlier.seq += 1;
     let seq = s.earlier.seq;
     let shown = s.earlier.projects.entry(key.to_string()).or_default();
@@ -62,7 +62,7 @@ fn more(s: &mut App, key: &str) {
 }
 
 fn reread(s: &mut App, key: &str) {
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     let Some(shown) = s.earlier.projects.get_mut(key) else { return };
     if shown.asked.is_some() {
         return;
@@ -186,7 +186,7 @@ pub fn poll(s: &mut App) -> bool {
 
 fn open(s: &mut App, key: &str, id: &str) {
     if s.ov.d.session(id).is_some() {
-        crate::over::open_session(s, id);
+        crate::over::nav::go(s, agenthail_ui::nav::Route::session(id));
     } else if let Some(x) = s.earlier.projects.get(key).and_then(|p| p.sessions.iter().find(|x| x.id == id)).cloned() {
         crate::over::search::open_read(s, x);
     }
@@ -197,7 +197,7 @@ fn session_row(s: &App, key: &str, x: &Session, k: &Kit) -> El {
     let title = ui::short_title(&s.ov.d.title(x), 34);
     let ago = s.ov.d.ago(&x.last_active);
     let shows = (key, &x.id, &place, &title, &ago);
-    crate::over::rows::memo(format!("earlier-row-{}", x.id), shows, || {
+    agenthail_ui::rows::memo(format!("earlier-row-{}", x.id), shows, || {
         let (key, id) = (key.to_string(), x.id.clone());
         col()
             .key(format!("earlier-row-{}", x.id))
@@ -208,7 +208,7 @@ fn session_row(s: &App, key: &str, x: &Session, k: &Kit) -> El {
             .radius(8.0)
             .hover(k.c.surface_raised_hover)
             .on_press(move |s: &mut App| open(s, &key, &id))
-            .child(row().w_full().gap(6.0).items_center().child(text(title.clone()).font(k.text(META_MED)).color(strong(k)).truncate().shrink()).child(ui::spacer()).child(text(ago.clone()).font(k.text(META)).color(weak(k))))
+            .child(row().w_full().gap(6.0).items_center().child(text(title.clone()).font(k.text(META)).color(strong(k)).truncate().shrink()).child(ui::spacer()).child(text(ago.clone()).font(k.text(META)).color(weak(k))))
             .children((!place.is_empty()).then(|| text(place.clone()).font(k.text(META)).color(weak(k)).truncate()))
     })
 }
@@ -230,11 +230,11 @@ pub fn section(s: &App, key: &str, k: &Kit) -> El {
     let rows = if open { earlier(&s.ov.d.sessions, fetched, key, lead.as_deref(), s.now) } else { Vec::new() };
     let mut c = col().w_full().gap(6.0).child(ui::section_head("Earlier", open.then_some(rows.len()), Some(toggle), k));
     if !open {
-        return c.child(text("Sessions quiet for more than a day.".to_string()).font(k.text(META)).color(weak(k)));
+        return c.child(text("Chats quiet for more than a day.".to_string()).font(k.text(META)).color(weak(k)));
     }
     let loading = shown.is_some_and(|x| x.asked.is_some());
     if rows.is_empty() && !loading && shown.is_some_and(|x| x.read && x.next.is_none()) {
-        c = c.child(text("No earlier sessions.".to_string()).font(k.text(META)).color(weak(k)));
+        c = c.child(text("No earlier chats.".to_string()).font(k.text(META)).color(weak(k)));
     }
     c = c.children(rows.iter().map(|x| session_row(s, key, x, k)));
     if let Some(error) = shown.and_then(|x| x.error.clone()) {

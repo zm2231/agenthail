@@ -22,7 +22,39 @@ pub struct MenuBar {
     pub needs_you: Option<usize>,
     pub needs: Vec<Row>,
     pub working: Vec<Row>,
+    pub working_count: usize,
     pub recent: Vec<Row>,
+    pub usage: Vec<String>,
+}
+
+pub struct Section<'a> {
+    pub title: String,
+    pub rows: &'a [Row],
+    pub more: Option<More>,
+    pub waits_on_you: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum More {
+    Needs(usize),
+    Working(usize),
+}
+
+impl More {
+    pub const NEEDS_ID: &str = "more-needs";
+    pub const WORKING_ID: &str = "more-working";
+
+    pub fn id(self) -> &'static str {
+        match self {
+            More::Needs(_) => More::NEEDS_ID,
+            More::Working(_) => More::WORKING_ID,
+        }
+    }
+
+    pub fn label(self) -> String {
+        let (More::Needs(n) | More::Working(n)) = self;
+        format!("{n} more…")
+    }
 }
 
 impl MenuBar {
@@ -41,18 +73,56 @@ impl MenuBar {
         MenuBar {
             needs_you: Some(needs.len()),
             needs: needs.iter().take(SHOWN).map(need_row).collect(),
+            working_count: working.len(),
             working: working.into_iter().take(SHOWN).map(|x| row(w, x, false)).collect(),
             recent: recent.into_iter().take(SHOWN).map(|x| row(w, x, true)).collect(),
+            usage: super::meter::shown(&w.usage, w.now).iter().map(usage_line).collect(),
         }
     }
 
-    pub fn sections(&self) -> Vec<(String, &[Row])> {
+    pub fn status(&self, link: Link) -> String {
+        if link != Link::Connected {
+            return link.label().to_string();
+        }
+        let mut said = vec!["Agenthail".to_string()];
+        match self.needs_you {
+            Some(1) => said.push("1 needs you".into()),
+            Some(n) if n > 1 => said.push(format!("{n} need you")),
+            _ => {}
+        }
+        if self.working_count > 0 {
+            said.push(format!("{} working", self.working_count));
+        }
+        if said.len() == 1 {
+            said.push("nothing needs you".into());
+        }
+        said.join(" · ")
+    }
+
+    pub fn sections(&self) -> Vec<Section<'_>> {
         let needs = match self.needs_you {
             None => "Needs you".to_string(),
-            Some(n) if n > self.needs.len() => format!("Needs you ({n}, {} shown)", self.needs.len()),
             Some(n) => format!("Needs you ({n})"),
         };
-        [(needs, &self.needs[..]), ("Working".to_string(), &self.working[..]), ("Recent".to_string(), &self.recent[..])].into_iter().filter(|(_, rows)| !rows.is_empty()).collect()
+        let more_needs = self.needs_you.unwrap_or_default().saturating_sub(self.needs.len());
+        let more_working = self.working_count.saturating_sub(self.working.len());
+        [
+            Section { title: needs, rows: &self.needs, more: (more_needs > 0).then_some(More::Needs(more_needs)), waits_on_you: true },
+            Section { title: "Working".to_string(), rows: &self.working, more: (more_working > 0).then_some(More::Working(more_working)), waits_on_you: false },
+            Section { title: "Recent".to_string(), rows: &self.recent, more: None, waits_on_you: false },
+        ]
+        .into_iter()
+        .filter(|x| !x.rows.is_empty())
+        .collect()
+    }
+}
+
+fn usage_line(m: &super::meter::Shown) -> String {
+    let percent = format!("{} {:.0}%", m.who, m.percent);
+    match m.until.as_str() {
+        "" => percent,
+        until if until.starts_with("read ") || until == "not started" => format!("{percent} · {until}"),
+        until => format!("{percent} · resets in {until}"),
     }
 }
 
@@ -133,7 +203,7 @@ fn row(w: &World, x: &Session, age: bool) -> Row {
 }
 
 fn surface(name: &str) -> String {
-    if name.is_empty() { "Session".to_string() } else { capital(name) }
+    if name.is_empty() { "Chat".to_string() } else { capital(name) }
 }
 
 pub fn item_id(target: &Target) -> String {
@@ -212,18 +282,20 @@ mod tests {
         let sessions = (0..8).map(|i| session(&format!("s{i}"), json!({"status": "busy", "lastActive": format!("2026-11-24T11:0{i}:00Z")}))).collect();
         let w = world(sessions);
         let needs: Vec<Need> = (0..7)
-            .map(|i| Need { kind: super::super::NeedKind::Check, group: super::super::Group::Waiting, project: "P".into(), project_key: "p".into(), title: "Same title".into(), who: "@worker".into(), at: String::new(), target: Target::Work(super::super::WorkKey::new("p", format!("p-W{i}"))), host: String::new(), label: Some(format!("W{i}")), questions: 0 })
+            .map(|i| Need { kind: super::super::NeedKind::Check, group: super::super::Group::Waiting, project: "P".into(), project_key: "p".into(), title: "Same title".into(), who: "@worker".into(), at: String::new(), target: Target::Work(super::super::WorkKey::new("p", format!("p-W{i}"))), host: String::new(), label: Some(format!("W{i}")), questions: 0, full: String::new() })
             .collect();
         let bar = MenuBar::build(&w, &needs);
         assert_eq!(ids(&bar.working), ["open-session:s7", "open-session:s6", "open-session:s5", "open-session:s4", "open-session:s3"]);
         assert_eq!(bar.needs.len(), SHOWN);
-        let titles: Vec<String> = bar.sections().into_iter().map(|(t, _)| t).collect();
-        assert_eq!(titles, ["Needs you (7, 5 shown)", "Working"]);
+        let shown: Vec<(String, Option<More>)> = bar.sections().into_iter().map(|x| (x.title, x.more)).collect();
+        assert_eq!(shown, [("Needs you (7)".to_string(), Some(More::Needs(2))), ("Working".to_string(), Some(More::Working(3)))]);
+        assert_eq!(More::Working(3).label(), "3 more…");
+        assert_eq!(bar.status(Link::Connected), "Agenthail · 7 need you · 8 working");
         assert_eq!(bar.needs[0].label, "Same title  ·  @worker  ·  P W0");
         assert_ne!(bar.needs[0].label, bar.needs[1].label);
         assert_eq!(badge(bar.needs_you.unwrap_or_default()), (7, "7 things need you".to_string()));
         let looking = MenuBar { needs_you: None, ..bar };
-        assert_eq!(looking.sections()[0].0, "Needs you", "no count while this computer's decisions are still being read");
+        assert_eq!(looking.sections()[0].title, "Needs you", "no count while this computer's decisions are still being read");
     }
 
     #[test]
@@ -234,7 +306,7 @@ mod tests {
             session("quiet", json!({})),
             session("helper-b", json!({"status": "busy", "display": {"kind": "finishing"}, "subagent": {"parentId": "quiet"}})),
         ]);
-        let needs = vec![Need { kind: super::super::NeedKind::Question, group: super::super::Group::Waiting, project: "P".into(), project_key: "p".into(), title: "Pick one".into(), who: "helper-b".into(), at: String::new(), target: Target::Session("helper-b".into()), host: String::new(), label: None, questions: 0 }];
+        let needs = vec![Need { kind: super::super::NeedKind::Question, group: super::super::Group::Waiting, project: "P".into(), project_key: "p".into(), title: "Pick one".into(), who: "helper-b".into(), at: String::new(), target: Target::Session("helper-b".into()), host: String::new(), label: None, questions: 0, full: String::new() }];
         let bar = MenuBar::build(&w, &needs);
         assert!(bar.working.is_empty(), "{:?}", ids(&bar.working));
     }
@@ -265,8 +337,33 @@ mod tests {
     fn nothing_waiting_clears_the_badge() {
         let bar = MenuBar::build(&world(vec![session("quiet", json!({}))]), &[]);
         assert_eq!(badge(bar.needs_you.unwrap_or_default()), (0, String::new()));
-        let titles: Vec<String> = bar.sections().into_iter().map(|(t, _)| t).collect();
+        let titles: Vec<String> = bar.sections().into_iter().map(|x| x.title).collect();
         assert_eq!(titles, ["Recent"]);
+    }
+
+    #[test]
+    fn the_status_line_counts_what_needs_you_and_what_is_working_once_connected() {
+        let bar = MenuBar::build(&world(vec![session("busy", json!({"status": "busy"})), session("quiet", json!({}))]), &[]);
+        assert_eq!(bar.status(Link::Connected), "Agenthail · 1 working");
+        assert_eq!(MenuBar { needs_you: Some(1), working_count: 0, ..bar.clone() }.status(Link::Connected), "Agenthail · 1 needs you");
+        assert_eq!(MenuBar { working_count: 0, ..bar.clone() }.status(Link::Connected), "Agenthail · nothing needs you");
+        assert_eq!(bar.status(Link::Down), "Agenthail isn't running");
+        assert!(bar.sections().iter().all(|x| x.more.is_none()));
+    }
+
+    #[test]
+    fn usage_lists_each_current_meter_with_its_reset() {
+        let w = World::from_json(
+            &json!({"updatedAt": "2026-11-24T12:00:00Z", "projects": [], "sessions": [], "usage": [
+                {"provider": "claude", "kind": "weekly", "label": "weekly", "percent": 11.4, "resetsAt": "2026-11-27T12:00:00Z"},
+                {"provider": "codex", "kind": "weekly", "label": "weekly", "percent": 76.0},
+                {"provider": "claude", "kind": "weekly", "label": "weekly", "percent": 50.0, "until": "2026-11-24T11:00:00Z"},
+            ]})
+            .to_string(),
+        )
+        .unwrap();
+        let bar = MenuBar::build(&w, &[]);
+        assert_eq!(bar.usage, ["Claude wk 11% · resets in 3d 0h", "Codex wk 76%"]);
     }
 
     #[test]

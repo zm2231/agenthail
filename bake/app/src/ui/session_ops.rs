@@ -13,9 +13,9 @@ use time::{OffsetDateTime, UtcOffset};
 
 use crate::App;
 use crate::ui::window::{Id, Kind, may_open, shows};
-use crate::icons;
-use crate::theme::{self, BODY, META, failed, faint, muted};
-use crate::wake::channel;
+use agenthail_ui::icons;
+use agenthail_ui::theme::{self, BODY, META, fail, ink3, ink2};
+use agenthail_ui::wake::channel;
 
 pub enum Done {
     Adopted(String, Result<Adopted, RespondError>),
@@ -64,7 +64,7 @@ pub fn offer(s: &App, id: &str) -> Offer {
 }
 
 fn spawn(s: &App, job: impl FnOnce(&feed::catalog::Client) -> Done + Send + 'static) {
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     let tx = s.menus.ops.tx.clone();
     std::thread::spawn(move || {
         let _ = tx.send(job(&client));
@@ -169,8 +169,8 @@ pub fn drain(s: &mut App) -> bool {
                     crate::over::say_on(s, &id, format!("Opening it in Agenthail didn't work: {}", error.message));
                 }
                 super::gone::recheck(s, &id);
-                if let Some(new) = reopen.filter(|_| s.selected.as_deref() == Some(id.as_str())) {
-                    crate::over::open_session(s, &new);
+                if let Some(new) = reopen.filter(|_| s.selected() == Some(id.as_str())) {
+                    crate::over::nav::go(s, agenthail_ui::nav::Route::session(&new));
                 }
             }
             Done::Hosts(seq, result) => {
@@ -215,12 +215,12 @@ fn buttons(children: Vec<El>) -> El {
 
 fn adopt_dialog(a: &Adopting, layer: &mut Vec<El>, k: &Kit) {
     let mut body = col().w_full().gap(10.0).px(16.0).pb(16.0);
-    let line = |t: &str| text(t.to_string()).font(k.text(META)).color(muted()).wrap().w_full();
+    let line = |t: &str| text(t.to_string()).font(k.text(META)).color(ink2()).wrap().w_full();
     match &a.phase {
         Phase::Ready | Phase::Adopting => {}
-        Phase::Confirm(question) => body = body.child(text(question.clone()).font(k.text(META)).color(theme::text()).wrap().w_full()).child(line(adopt::STOPPING)),
+        Phase::Confirm(question) => body = body.child(text(question.clone()).font(k.text(META)).color(theme::ink()).wrap().w_full()).child(line(adopt::STOPPING)),
         Phase::Done(message) => body = body.child(line(message)),
-        Phase::Failed(message) => body = body.child(text(message.clone()).font(k.text(META)).color(failed()).wrap().w_full()),
+        Phase::Failed(message) => body = body.child(text(message.clone()).font(k.text(META)).color(fail()).wrap().w_full()),
     }
     let cancel = small("Cancel", ButtonVariant::Ghost).on_press(close_adopt).build(k).key("adopt-cancel");
     let actions = match &a.phase {
@@ -260,21 +260,21 @@ fn host_row(h: &Host, picked: bool, k: &Kit) -> El {
         .py(7.0)
         .radius(8.0)
         .label(h.name.clone())
-        .child(el().size(12.0, 12.0).radius(6.0).border(if picked { 4.0 } else { 1.5 }, if picked { theme::accent() } else { faint() }))
-        .child(icon(&icons::SERVER, k.text_size(13.0)).color(if up { muted() } else { faint() }))
-        .child(text(h.name.clone()).font(k.text(BODY)).color(if up { theme::text() } else { faint() }).truncate().shrink())
+        .child(el().size(12.0, 12.0).radius(6.0).border(if picked { 4.0 } else { 1.5 }, if picked { theme::ink() } else { ink3() }))
+        .child(icon(&icons::SERVER, k.text_size(13.0)).color(if up { ink2() } else { ink3() }))
+        .child(text(h.name.clone()).font(k.text(BODY)).color(if up { theme::ink() } else { ink3() }).truncate().shrink())
         .child(el().grow(1.0));
     if up {
-        r = r.hover(theme::ink(0.06)).on_press(move |s: &mut App| {
+        r = r.hover(theme::tone(0.06)).on_press(move |s: &mut App| {
             if let Some(m) = s.menus.ops.moving.as_mut() {
                 m.picked = Some(id.clone());
             }
         });
     } else {
-        r = r.child(text(feed::devices::Host { state: h.state.clone(), ..Default::default() }.state_label()).font(k.text(META)).color(faint()));
+        r = r.child(text(feed::devices::Host { state: h.state.clone(), ..Default::default() }.state_label()).font(k.text(META)).color(ink3()));
     }
     if picked {
-        r = r.fill(theme::wash());
+        r = r.fill(theme::hover());
     }
     r
 }
@@ -282,12 +282,12 @@ fn host_row(h: &Host, picked: bool, k: &Kit) -> El {
 fn move_dialog(m: &Moving, layer: &mut Vec<El>, k: &Kit) {
     let mut body = col().w_full().gap(4.0).px(16.0).pb(16.0);
     match &m.hosts {
-        None => body = body.child(text("Looking for your other computers…".to_string()).font(k.text(META)).color(muted())),
-        Some(Err(error)) => body = body.child(text(format!("Couldn't list your other computers: {error}")).font(k.text(META)).color(failed()).wrap().w_full()),
+        None => body = body.child(text("Looking for your other computers…".to_string()).font(k.text(META)).color(ink2())),
+        Some(Err(error)) => body = body.child(text(format!("Couldn't list your other computers: {error}")).font(k.text(META)).color(fail()).wrap().w_full()),
         Some(Ok(_)) => {
             let hosts = targets(m);
             if hosts.is_empty() {
-                body = body.child(text(feed::devices::NO_HOSTS.to_string()).font(k.text(META)).color(muted()).wrap().w_full());
+                body = body.child(text(feed::devices::NO_HOSTS.to_string()).font(k.text(META)).color(ink2()).wrap().w_full());
             }
             for h in &hosts {
                 body = body.child(host_row(h, m.picked.as_deref() == Some(h.id.as_str()), k));
@@ -321,7 +321,7 @@ fn notice_dialog(n: &Notice, layer: &mut Vec<El>, k: &Kit) {
     };
     let mut body = col().w_full().gap(10.0).px(16.0).pb(16.0);
     if !n.message.is_empty() {
-        body = body.child(text(n.message.clone()).font(k.text(META)).color(muted()).wrap().w_full());
+        body = body.child(text(n.message.clone()).font(k.text(META)).color(ink2()).wrap().w_full());
     }
     Dialog::new("move-notice", n.title.clone()).open(true).fit().width(420.0).on_close(dismiss).child(body.child(buttons(actions))).build(k, layer);
 }
@@ -350,7 +350,7 @@ mod tests {
     #[test]
     fn each_move_notice_shows_in_the_window_that_asked_for_its_move() {
         let mut s = crate::empty(feed::derive::live::Overview::default(), false);
-        crate::select(&mut s, "a");
+        crate::over::nav::go(&mut s, agenthail_ui::nav::Route::session("a"));
         let w = window::open(&mut s, "b");
         let _ = s.menus.ops.tx.send(Done::Moved(notice("a"), MAIN));
         let _ = s.menus.ops.tx.send(Done::Moved(notice("a"), w));
@@ -366,7 +366,7 @@ mod tests {
     #[test]
     fn a_move_asked_from_main_also_tells_the_session_s_own_window() {
         let mut s = crate::empty(feed::derive::live::Overview::default(), false);
-        crate::select(&mut s, "a");
+        crate::over::nav::go(&mut s, agenthail_ui::nav::Route::session("a"));
         let w = window::open(&mut s, "b");
         let _ = s.menus.ops.tx.send(Done::Moved(Notice { message: "the host refused".into(), ..notice("b") }, MAIN));
         drain(&mut s);

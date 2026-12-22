@@ -289,8 +289,6 @@ impl Chip {
             return self.value.clone();
         }
         match self.key {
-            "effort" => "Effort".into(),
-            "mode" => "Default mode".into(),
             "account" => "Project default".into(),
             _ => "Default".into(),
         }
@@ -401,7 +399,7 @@ fn offered(settings: &SessionSettings, models: &[ModelOption], caps: &crate::cat
     } else if claude {
         let value = settings.permission.as_ref().map(|p| p.mode.clone()).unwrap_or_default();
         if hosted || !value.is_empty() {
-            let note = (!hosted).then(|| "Only sessions Agenthail runs can change this".to_string()).or_else(|| note("permission"));
+            let note = (!hosted).then(|| "Only chats Agenthail runs can change this".to_string()).or_else(|| note("permission"));
             out.push(Chip { key: "mode", name: "Permission mode", value, choices: claude_modes(), changeable: hosted, next_turn: false, steps: true, note });
         }
     } else if crate::create::is_acp(&settings.surface) {
@@ -543,7 +541,9 @@ mod tests {
         assert_eq!((chips[0].value.as_str(), chips[0].label().as_str()), ("opus", "Opus 5.5"));
         assert!(chips[0].changeable && !chips[0].next_turn);
         assert_eq!(ids(&chips[1]), vec!["low", "medium", "high", "xhigh", "max"]);
-        assert_eq!(chips[1].label(), "Effort");
+        assert_eq!(chips[1].label(), "Default", "an unreported effort reads as a value beside its name");
+        let unset = Chip { value: String::new(), choices: Vec::new(), ..chips[2].clone() };
+        assert_eq!(unset.label(), "Default", "an unreported mode reads as a value beside its name");
         assert_eq!(chips[1].note.as_deref(), Some("the Claude host reports no effort for this session"));
         assert_eq!(chips[2].label(), "Bypass permissions");
         assert!(chips[2].changeable);

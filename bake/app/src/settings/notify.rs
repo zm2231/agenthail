@@ -1,6 +1,6 @@
 use feed::prefs::{Notify, NotifyStatus, Preference};
 use rune::{El, row};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
+use rune_kit::{ControlSize, Kit};
 
 use super::parts::{self, line, section};
 use super::{Prefs, Read, Section, busy, notify, saving, write};
@@ -10,15 +10,15 @@ fn desktop(s: &Prefs, status: &NotifyStatus, k: &Kit) -> El {
     let on = status.enabled;
     let switch = parts::switch("desktop-notifications", "Desktop notifications", on, toggling, move |s| notify(s, if on { Notify::Disable } else { Notify::Enable }), k);
     let detail = if saving(s, Notify::Enable.action()) { "Asking macOS for permission…".to_string() } else { status.detail() };
-    let test = Button::new("Send Test Notification")
+    let test = parts::button("Send test notification")
         .control_size(ControlSize::Small)
         .disabled(!on || busy(s))
         .on_press(|s: &mut Prefs| notify(s, Notify::Test))
         .build(k)
         .key("settings-notify-test");
-    let mut buttons = row().gap(8.0).items_center().px(14.0).py(10.0).child(test);
+    let mut buttons = row().gap(8.0).items_center().px(16.0).py(12.0).child(test);
     if status.denied() {
-        buttons = buttons.child(Button::new("Open System Settings…").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).disabled(busy(s)).on_press(|s: &mut Prefs| notify(s, Notify::OpenSettings)).build(k));
+        buttons = buttons.child(parts::button("Open System Settings…").control_size(ControlSize::Small).disabled(busy(s)).on_press(|s: &mut Prefs| notify(s, Notify::OpenSettings)).build(k));
     }
     let problem = status.problem().is_some() && !saving(s, Notify::Enable.action());
     let mut rows = vec![line("Desktop notifications", (!problem).then_some(detail), switch, k)];

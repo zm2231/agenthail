@@ -448,7 +448,7 @@ pub enum Outcome {
     Failed(String),
 }
 
-const UNKNOWN: &str = "Agenthail can't tell whether this session started. Check the sidebar before trying again.";
+const UNKNOWN: &str = "Agenthail can't tell whether this chat started. Check the sidebar before trying again.";
 
 fn session_id(reply: &Value) -> Option<String> {
     reply["session"]["id"].as_str().or_else(|| reply["sessionId"].as_str()).filter(|id| !id.is_empty()).map(str::to_string)
@@ -462,7 +462,7 @@ pub fn outcome(reply: std::result::Result<Value, RespondError>, launch: &Launch)
                 return Outcome::Started { session, note: warning };
             }
             if reply["status"] == "submitted" && reply.get("accepted").is_none() {
-                return Outcome::Submitted("Agenthail is still starting this session. It appears in the sidebar once it starts.".into());
+                return Outcome::Submitted("Agenthail is still starting this chat. It appears in the sidebar once it starts.".into());
             }
             let target = reply["launcher"].as_str().map(str::to_string).or_else(|| launch.launcher.as_ref().map(|l| l.title().to_string())).unwrap_or_else(|| launch.surface.clone());
             let note = format!("Submitted to {target}. It appears in the sidebar once it starts.");
@@ -800,7 +800,7 @@ mod tests {
         ]);
         let launch = claude();
         assert_eq!(client.create_session(&launch), Outcome::Started { session: "s2".into(), note: "slow host".into() });
-        assert_eq!(client.create_session(&launch), Outcome::Submitted("Agenthail is still starting this session. It appears in the sidebar once it starts.".into()));
+        assert_eq!(client.create_session(&launch), Outcome::Submitted("Agenthail is still starting this chat. It appears in the sidebar once it starts.".into()));
         assert_eq!(client.create_session(&launch), Outcome::Halted { session: "s3".into(), message: "model refused".into() });
         assert_eq!(client.create_session(&launch), Outcome::Failed("claude exited".into()));
         assert_eq!(client.create_session(&launch), Outcome::Failed("cwd must be an absolute path".into()));

@@ -71,7 +71,7 @@ fn shown(refused: Option<Refusal>, tried: Option<Stored>) {
 }
 
 pub fn keep(handle: AppHandle<App>) {
-    let (tx, rx) = crate::wake::to_thread();
+    let (tx, rx) = agenthail_ui::wake::to_thread();
     let worker = handle.clone();
     let spawned = std::thread::Builder::new().name("agenthail-shortcut".into()).spawn(move || run(worker, rx));
     if let Err(error) = spawned {
@@ -170,7 +170,7 @@ fn covered(s: &App) -> bool {
         || menus.renaming.is_some()
         || menus.confirm.is_some()
         || s.attach.menu.is_some()
-        || (s.screen == crate::Screen::Sessions && (s.ov.list.status_open || s.ov.list.surface_open || s.ov.sessions_project_open))
+        || (matches!(s.route(), Some(agenthail_ui::nav::Route::Sessions { .. })) && (s.ov.list.status_open || s.ov.list.surface_open || s.ov.sessions_project_open))
         || s.holder_menu.is_some()
 }
 

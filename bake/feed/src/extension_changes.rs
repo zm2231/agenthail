@@ -192,7 +192,7 @@ impl Client {
             Some(_) => Ok(started),
             None => {
                 confirmed(reply.clone())?;
-                Err(RespondError { message: "the daemon took it but named no builder session".into(), code: "no_session".into(), maybe_delivered: true, answered: true, reply, status: 0 })
+                Err(RespondError { message: "the daemon took it but named no builder chat".into(), code: "no_session".into(), maybe_delivered: true, answered: true, reply, status: 0 })
             }
         }
     }

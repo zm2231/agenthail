@@ -5,8 +5,8 @@ use feed::create::{self, Host, Launch, Launcher, ModelOption, Outcome, RootPick,
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, row, text, text_input};
 use rune_kit::{Button, ButtonVariant, Kit, Select, SelectAppearance, Switch};
 
-use crate::theme::{self, BODY, META, failed, faint, muted};
-use crate::{App, Bg, Screen, session};
+use agenthail_ui::theme::{self, BODY, META, fail, ink3, ink2};
+use crate::{App, Bg, session};
 
 pub enum Loaded {
     Hosts(u64, Result<Vec<Host>, String>),
@@ -72,7 +72,6 @@ pub struct Sheet {
     existing: Option<String>,
     prefill: Prefill,
     filled: (Launch, String),
-    from: Option<Screen>,
 }
 
 impl Sheet {
@@ -83,7 +82,6 @@ impl Sheet {
         Sheet {
             id: ticket(),
             filled: (launch.clone(), prefill.folder.clone()),
-            from: None,
             launch,
             hosts: Vec::new(),
             folder: TextEdit::new(prefill.folder.as_str()),
@@ -252,7 +250,7 @@ impl Sheet {
                 Next::Stay
             }
             Outcome::Halted { session, message } => {
-                self.error = Some(format!("The session started, but its first message failed: {message}"));
+                self.error = Some(format!("The chat started, but its first message failed: {message}"));
                 self.existing = Some(session);
                 Next::Stay
             }
@@ -279,9 +277,9 @@ impl Sheet {
 }
 
 pub fn prefill_for(s: &App) -> Prefill {
-    match &s.screen {
-        Screen::Project(key) => project_prefill(s, key),
-        Screen::Session => s.selected.as_deref().and_then(|id| session(s, id)).map(|x| Prefill { host: host_of(x), folder: x.checkout_path().unwrap_or_default() }).unwrap_or_default(),
+    match s.route() {
+        Some(agenthail_ui::nav::Route::Project { key, .. } | agenthail_ui::nav::Route::NewSession { project: Some(key) }) => project_prefill(s, key),
+        Some(agenthail_ui::nav::Route::Session { id }) => session(s, id).map(|x| Prefill { host: host_of(x), folder: x.checkout_path().unwrap_or_default() }).unwrap_or_default(),
         _ => Prefill::default(),
     }
 }
@@ -311,34 +309,21 @@ pub fn open(s: &mut App, prefill: Prefill, tx: &mut Tx) {
     tx.focus("new-session-message", false);
 }
 
-pub fn show(s: &mut App) {
-    if s.windows.current() != super::window::MAIN {
-        return;
-    }
-    let prefill = prefill_for(s);
-    show_with(s, prefill);
-}
-
 fn show_with(s: &mut App, prefill: Prefill) {
     if s.new_session.is_none() {
         start_form(s, prefill);
     }
-    let from = s.screen.clone();
-    if let Some(sheet) = s.new_session.as_mut().filter(|_| from != Screen::NewSession) {
-        sheet.from = Some(from);
-    }
-    super::tabs::shown(s, feed::tabs::NEW_SESSION);
-    crate::over::go(s, Screen::NewSession);
+    crate::over::nav::go(s, agenthail_ui::nav::Route::NewSession { project: None });
 }
 
 fn start_form(s: &mut App, prefill: Prefill) {
     let mut sheet = Sheet::new(prefill);
-    if s.client.is_none() {
+    if s.hosts.client().is_none() {
         sheet.load_error = Some("Agenthail isn't connected, so nothing can start from here.".into());
     }
     let id = sheet.id;
     s.new_session = Some(sheet);
-    if let Some(client) = s.client.clone() {
+    if let Some(client) = s.hosts.client().cloned() {
         let out = s.outbox.clone();
         std::thread::spawn(move || {
             let _ = out.send(Bg::NewSession(Loaded::Hosts(id, client.hosts().map_err(|e| e.to_string()))));
@@ -351,17 +336,47 @@ pub fn cancel(s: &mut App) {
     close(s);
 }
 
-pub fn opened_from(s: &App) -> Option<Screen> {
-    s.new_session.as_ref().and_then(|x| x.from.clone()).filter(|from| !matches!(from, Screen::Session | Screen::NewSession))
+fn showing(s: &App) -> bool {
+    matches!(s.route(), Some(agenthail_ui::nav::Route::NewSession { .. }))
+}
+
+fn form_tabs(s: &App) -> Vec<agenthail_ui::nav::TabId> {
+    s.nav.tabs().iter().zip(s.nav.ids()).filter(|(t, _)| matches!(t.route(), Some(agenthail_ui::nav::Route::NewSession { .. }))).map(|(_, id)| *id).collect()
+}
+
+pub fn arrived(s: &mut App) {
+    if s.new_session.is_none() {
+        let prefill = prefill_for(s);
+        start_form(s, prefill);
+    }
+}
+
+pub fn left(s: &mut App) {
+    if !form_tabs(s).is_empty() || keep_started(s) {
+        return;
+    }
+    if s.new_session.as_ref().is_some_and(Sheet::untouched) {
+        s.new_session = None;
+    }
+}
+
+fn close_hidden_forms(s: &mut App) {
+    let active = s.nav.ids()[s.nav.active()];
+    for id in form_tabs(s).into_iter().filter(|id| *id != active) {
+        if let Some(i) = s.nav.index_of(id) {
+            crate::over::nav::send(s, agenthail_ui::nav::Event::CloseTab(i));
+        }
+    }
 }
 
 pub fn keep_started(s: &mut App) -> bool {
     let Some((session, error)) = s.new_session.as_ref().and_then(|x| Some((x.existing.clone()?, x.error.clone()))) else { return false };
-    let showing = s.screen == Screen::NewSession;
-    super::tabs::replace(s, feed::tabs::NEW_SESSION, &session);
     s.new_session = None;
-    if showing {
-        crate::over::open_session(s, &session);
+    close_hidden_forms(s);
+    if showing(s) {
+        crate::over::nav::send(s, agenthail_ui::nav::Event::Replace(agenthail_ui::nav::Route::session(&session)));
+    } else {
+        crate::over::nav::send(s, agenthail_ui::nav::Event::OpenBehind(agenthail_ui::nav::Route::session(&session)));
     }
     if error.is_some() {
         s.ov.notice = error;
@@ -373,27 +388,26 @@ fn close(s: &mut App) {
     if keep_started(s) {
         return;
     }
-    if s.tabs.tabs.contains(feed::tabs::NEW_SESSION) {
-        return super::tabs::close(s, feed::tabs::NEW_SESSION);
-    }
     s.new_session = None;
-    if s.screen == Screen::NewSession {
-        crate::over::back(s);
+    close_hidden_forms(s);
+    if showing(s) && !crate::over::nav::back(s) {
+        crate::over::nav::send(s, agenthail_ui::nav::Event::Replace(agenthail_ui::nav::Route::Home));
     }
 }
 
 fn opened(s: &mut App, session: &str, note: Option<String>) {
-    let elsewhere = s.screen != Screen::NewSession;
-    super::tabs::replace(s, feed::tabs::NEW_SESSION, session);
+    let elsewhere = !showing(s);
     s.new_session = None;
+    close_hidden_forms(s);
     if elsewhere {
+        crate::over::nav::send(s, agenthail_ui::nav::Event::OpenBehind(agenthail_ui::nav::Route::session(session)));
         let said = match note {
-            Some(note) => format!("The new session started. {note}"),
-            None => "The new session started.".to_string(),
+            Some(note) => format!("The new chat started. {note}"),
+            None => "The new chat started.".to_string(),
         };
         s.ov.notice = Some(started_words(s, &said));
     } else {
-        crate::over::open_session(s, session);
+        crate::over::nav::send(s, agenthail_ui::nav::Event::Replace(agenthail_ui::nav::Route::session(session)));
         if note.is_some() {
             s.ov.notice = note;
         }
@@ -403,7 +417,7 @@ fn opened(s: &mut App, session: &str, note: Option<String>) {
 fn reload(s: &mut App) {
     let Some(sheet) = s.new_session.as_mut() else { return };
     let generation = sheet.restart_loads();
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     let (out, host) = (s.outbox.clone(), sheet.launch.host.clone());
     std::thread::spawn(move || {
         let _ = out.send(Bg::NewSession(Loaded::Options(generation, client.session_options(&host).map_err(|e| e.to_string()))));
@@ -417,7 +431,7 @@ fn load_models(s: &mut App) {
     if surface.is_empty() || surface == create::NOTION || sheet.models.contains_key(&surface) {
         return;
     }
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     let (out, generation, host) = (s.outbox.clone(), sheet.generation, sheet.launch.host.clone());
     std::thread::spawn(move || {
         let models = client.models(&surface, &host).map_err(|e| e.to_string());
@@ -427,7 +441,7 @@ fn load_models(s: &mut App) {
 
 fn load_accounts(s: &mut App) {
     let Some(sheet) = s.new_session.as_ref() else { return };
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     let roots = sheet.options.as_ref().map(|o| o.claude_config_roots.clone()).unwrap_or_default();
     let (generation, host) = (sheet.generation, sheet.launch.host.clone());
     if roots.len() > 1 {
@@ -493,7 +507,7 @@ pub fn take(s: &mut App, loaded: Loaded) {
             Ok(models) => {
                 sheet.models.insert(surface, models);
             }
-            Err(error) if surface == sheet.launch.surface => sheet.model_error = Some(format!("The model list isn't available, so the session uses the default model. ({error})")),
+            Err(error) if surface == sheet.launch.surface => sheet.model_error = Some(format!("The model list isn't available, so the chat uses the default model. ({error})")),
             Err(_) => {}
         },
         Loaded::Pick(generation, pick) if generation == sheet.generation => sheet.pick = Some(pick),
@@ -515,13 +529,13 @@ fn created(s: &mut App, id: u64, outcome: Outcome) {
         Next::Stay => {
             let said = match (&sheet.error, &sheet.existing, &sheet.submitted) {
                 (Some(error), Some(_), _) => Some(error.clone()),
-                (Some(error), None, _) => Some(format!("The new session didn't start: {error}")),
+                (Some(error), None, _) => Some(format!("The new chat didn't start: {error}")),
                 (None, _, Some(note)) => Some(note.clone()),
                 _ => None,
             };
             super::window::within(s, super::window::MAIN, |s| {
-                if s.screen != Screen::NewSession {
-                    let more = if super::tabs::on() { "The New Session tab has the details." } else { "New Session still has the details." };
+                if !matches!(s.route(), Some(agenthail_ui::nav::Route::NewSession { .. })) {
+                    let more = if super::tabs::on() { "The New Chat tab has the details." } else { "New Chat still has the details." };
                     s.ov.notice = said.map(|said| format!("{}. {more}", said.trim_end_matches('.')));
                 }
             });
@@ -530,21 +544,21 @@ fn created(s: &mut App, id: u64, outcome: Outcome) {
 }
 
 fn started_words(s: &App, said: &str) -> String {
-    if super::tabs::on() || s.windows.current() != super::window::MAIN { said.to_string() } else { format!("{said} Go to Session finds it.") }
+    if super::tabs::on() || s.windows.current() != super::window::MAIN { said.to_string() } else { format!("{said} Go to Chat finds it.") }
 }
 
 fn cancelled_form_created(s: &mut App, outcome: Outcome) {
     let (session, notice) = match outcome {
-        Outcome::Started { session, note } => (Some(session), if note.is_empty() { "The new session started.".into() } else { format!("The new session started. {note}") }),
+        Outcome::Started { session, note } => (Some(session), if note.is_empty() { "The new chat started.".into() } else { format!("The new chat started. {note}") }),
         Outcome::Unknown { session, message } => (session, message),
         Outcome::Submitted(note) => (None, note),
-        Outcome::Halted { session, message } => (Some(session), format!("The new session started, but its first message failed: {message}")),
-        Outcome::Failed(message) => (None, format!("The new session didn't start: {message}")),
+        Outcome::Halted { session, message } => (Some(session), format!("The new chat started, but its first message failed: {message}")),
+        Outcome::Failed(message) => (None, format!("The new chat didn't start: {message}")),
     };
     super::window::within(s, super::window::MAIN, |s| {
         let notice = match &session {
             Some(session) => {
-                super::tabs::add(s, session);
+                crate::over::nav::send(s, agenthail_ui::nav::Event::OpenBehind(agenthail_ui::nav::Route::session(session)));
                 started_words(s, &notice)
             }
             None => notice,
@@ -558,7 +572,7 @@ fn start(s: &mut App) {
     if !sheet.can_start() {
         return;
     }
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     sheet.starting = true;
     sheet.error = None;
     sheet.existing = None;
@@ -570,7 +584,7 @@ fn start(s: &mut App) {
 
 fn start_another(s: &mut App, tx: &mut Tx) {
     if let Some((session, error)) = s.new_session.as_ref().and_then(|x| Some((x.existing.clone()?, x.error.clone()))) {
-        super::tabs::add(s, &session);
+        crate::over::nav::send(s, agenthail_ui::nav::Event::OpenBehind(agenthail_ui::nav::Route::session(&session)));
         s.ov.notice = error;
     }
     if let Some(sheet) = s.new_session.as_mut() {
@@ -655,7 +669,7 @@ fn sheet_mut(s: &mut App) -> &mut Sheet {
 }
 
 pub fn on_key(s: &mut App, ev: &KeyEvent) -> bool {
-    if s.screen != Screen::NewSession || s.new_session.is_none() || super::window::open_in(s, s.windows.current()) {
+    if !matches!(s.route(), Some(agenthail_ui::nav::Route::NewSession { .. })) || s.new_session.is_none() || super::window::open_in(s, s.windows.current()) {
         return false;
     }
     match &ev.key {
@@ -699,7 +713,7 @@ fn select(key: &'static str, which: Choice, choices: &[(String, String)], curren
 }
 
 fn field(name: &str, control: El, k: &Kit) -> El {
-    col().gap(5.0).child(text(name.to_string()).font(k.text(META)).color(faint())).child(control)
+    col().gap(5.0).child(text(name.to_string()).font(k.text(META)).color(ink3())).child(control)
 }
 
 fn line_input(edit: &TextEdit, key: &'static str, placeholder: &str, pick: fn(&mut Sheet) -> &mut TextEdit, k: &Kit) -> El {
@@ -711,10 +725,10 @@ fn line_input(edit: &TextEdit, key: &'static str, placeholder: &str, pick: fn(&m
         .px(10.0)
         .py(6.0)
         .radius(6.0)
-        .fill(theme::wash())
+        .fill(theme::hover())
         .border(1.0, theme::line())
-        .color(theme::text())
-        .placeholder(placeholder.to_string(), faint())
+        .color(theme::ink())
+        .placeholder(placeholder.to_string(), ink3())
         .on_edit(move |s: &mut App| pick(sheet_mut(s)))
 }
 
@@ -726,7 +740,7 @@ pub fn page(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
     let Some(sheet) = &s.new_session else { return col().w_full().grow(1.0) };
     let mut popups = Vec::new();
     let request = sheet.request();
-    let mut body = col().w_full().max_w(600.0).gap(14.0).px(16.0).pt(20.0).pb(24.0).child(text("New session".to_string()).font(k.text(theme::BODY_BOLD)).color(theme::text()));
+    let mut body = col().w_full().max_w(600.0).gap(14.0).px(16.0).pt(20.0).pb(24.0).child(text("New chat".to_string()).font(k.text(theme::BODY_STRONG)).color(theme::ink()));
 
     let mut first = row().w_full().gap(12.0).flex_wrap();
     if sheet.hosts.len() > 1 {
@@ -779,7 +793,7 @@ pub fn page(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
                 std::iter::once((default.to_string(), String::new())).chain(pairs.iter().map(|(value, label)| (label.to_string(), value.to_string()))).collect()
             };
             tune = tune
-                .child(field("Mode", select("new-session-mode", Choice::Mode, &with_default("Session default", &create::CODEX_MODES), &sheet.launch.mode, sheet.open, &mut popups, k), k))
+                .child(field("Mode", select("new-session-mode", Choice::Mode, &with_default("Chat default", &create::CODEX_MODES), &sheet.launch.mode, sheet.open, &mut popups, k), k))
                 .child(field("Service tier", select("new-session-tier", Choice::Tier, &with_default("Runtime default", &create::CODEX_SERVICE_TIERS), &sheet.launch.service_tier, sheet.open, &mut popups, k), k));
         }
         if sheet.launch.surface == create::CLAUDE && !request.in_terminal() {
@@ -806,10 +820,10 @@ pub fn page(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
             .px(10.0)
             .py(8.0)
             .radius(6.0)
-            .fill(theme::wash())
+            .fill(theme::hover())
             .border(1.0, theme::line())
-            .color(theme::text())
-            .placeholder("Optional JSON object".to_string(), faint())
+            .color(theme::ink())
+            .placeholder("Optional JSON object".to_string(), ink3())
             .on_edit(|s: &mut App| &mut sheet_mut(s).schema);
         body = body.child(field("Output JSON schema", schema, k));
     }
@@ -846,28 +860,28 @@ pub fn page(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
         .px(10.0)
         .py(8.0)
         .radius(6.0)
-        .fill(theme::wash())
+        .fill(theme::hover())
         .border(1.0, theme::line())
-        .color(theme::text())
-        .placeholder("What should the agent do?".to_string(), faint())
+        .color(theme::ink())
+        .placeholder("What should the agent do?".to_string(), ink3())
         .on_edit(|s: &mut App| &mut sheet_mut(s).message)
         .on_submit(|s: &mut App, _: &mut Tx| start(s));
     body = body.child(field("First message", message, k));
 
     if sheet.options.is_none() && sheet.load_error.is_none() {
-        body = body.child(note(&format!("Loading what {} can start…", sheet.host_name()), muted(), k));
+        body = body.child(note(&format!("Loading what {} can start…", sheet.host_name()), ink2(), k));
     }
     for line in [&sheet.load_error, &sheet.model_error].into_iter().flatten() {
-        body = body.child(note(line, muted(), k));
+        body = body.child(note(line, ink2(), k));
     }
     if let Some(error) = &sheet.error {
-        body = body.child(note(error, failed(), k));
+        body = body.child(note(error, fail(), k));
     }
 
     let mut foot = row().w_full().gap(8.0).items_center().pt(4.0);
     if let Some(submitted) = &sheet.submitted {
         foot = foot
-            .child(note(submitted, muted(), k).shrink());
+            .child(note(submitted, ink2(), k).shrink());
         foot = if sheet.uncertain {
             foot.child(Button::new("Start again").variant(ButtonVariant::Ghost).on_press(start_again).build(k))
         } else {
@@ -883,11 +897,11 @@ pub fn page(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
         } else {
             request.problem().unwrap_or_default().to_string()
         };
-        foot = foot.child(text(hint).font(k.text(META)).color(faint()).grow(1.0).shrink().truncate());
+        foot = foot.child(text(hint).font(k.text(META)).color(ink3()).grow(1.0).shrink().truncate());
         if sheet.existing.is_some() {
             foot = foot
                 .child(Button::new("Start another").variant(ButtonVariant::Ghost).on_press(start_another).build(k))
-                .child(Button::new("Open the session").variant(ButtonVariant::Contrast).on_press(open_existing).build(k));
+                .child(Button::new("Open the chat").variant(ButtonVariant::Contrast).on_press(open_existing).build(k));
         } else {
             foot = foot
                 .child(Button::new("Cancel").variant(ButtonVariant::Ghost).on_press(close).build(k))
@@ -906,6 +920,11 @@ fn capitalized(value: &str) -> String {
 }
 
 #[cfg(test)]
+pub fn folder_for_test(s: &App) -> Option<&str> {
+    s.new_session.as_ref().map(|sheet| sheet.folder.text.as_str())
+}
+
+#[cfg(test)]
 pub fn touch_for_test(s: &mut App) {
     if let Some(sheet) = s.new_session.as_mut() {
         sheet.message = TextEdit::new("Fix the build");
@@ -915,164 +934,173 @@ pub fn touch_for_test(s: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use feed::tabs::NEW_SESSION;
+    use agenthail_ui::nav::{Event, Route};
 
     fn app() -> App {
         let mut s = crate::empty(feed::derive::live::Overview::default(), false);
         s.fixtures = Some(crate::Fixtures { dir: std::env::temp_dir().display().to_string(), streams: HashMap::new(), speed: 1.0 });
-        for id in ["a", "b"] {
-            crate::over::open_session(&mut s, id);
-        }
-        crate::ui::tabs::activate(&mut s, "a");
+        crate::over::nav::go(&mut s, Route::session("a"));
+        crate::over::nav::send(&mut s, Event::NewTab(Route::session("b")));
+        activate(&mut s, 0);
         s
     }
 
-    fn ids(s: &App) -> Vec<&str> {
-        s.tabs.tabs.tabs().iter().map(|t| t.id.as_str()).collect()
+    fn activate(s: &mut App, i: usize) {
+        let tab = s.nav.ids()[i];
+        crate::ui::tabs::activate(s, tab);
+    }
+
+    fn form() -> Route {
+        Route::NewSession { project: None }
+    }
+
+    fn routes(s: &App) -> Vec<Route> {
+        s.nav.tabs().iter().map(|t| t.route().cloned().unwrap()).collect()
+    }
+
+    fn started(session: &str) -> Outcome {
+        Outcome::Started { session: session.into(), note: String::new() }
+    }
+
+    fn halted() -> Outcome {
+        Outcome::Halted { session: "c".into(), message: "model refused".into() }
     }
 
     #[test]
     fn a_started_session_takes_the_new_session_tab_in_place() {
         let mut s = app();
-        show(&mut s);
-        assert_eq!(ids(&s), ["a", NEW_SESSION, "b"]);
+        show_with(&mut s, Prefill::default());
+        assert_eq!(routes(&s), [form(), Route::session("b")]);
         let id = s.new_session.as_ref().unwrap().id;
-        take(&mut s, Loaded::Created(id, Outcome::Started { session: "c".into(), note: String::new() }));
-        assert_eq!((ids(&s), s.tabs.tabs.active(), s.selected.as_deref()), (vec!["a", "c", "b"], Some("c"), Some("c")));
-        assert!(s.screen == Screen::Session && s.new_session.is_none());
-    }
-
-    #[test]
-    fn an_untouched_new_session_closes_when_another_tab_shows_and_a_filled_one_stays() {
-        let mut s = app();
-        show(&mut s);
-        crate::ui::tabs::activate(&mut s, "b");
-        assert_eq!(ids(&s), ["a", "b"]);
+        take(&mut s, Loaded::Created(id, started("c")));
+        assert_eq!((routes(&s), s.nav.active(), s.selected()), (vec![Route::session("c"), Route::session("b")], 0, Some("c")));
         assert!(s.new_session.is_none());
-        show(&mut s);
-        s.new_session.as_mut().unwrap().message = TextEdit::new("Fix the build");
-        crate::over::open_session(&mut s, "a");
-        assert_eq!(ids(&s), ["a", "b", NEW_SESSION]);
-        crate::ui::tabs::activate(&mut s, NEW_SESSION);
-        assert_eq!(s.new_session.as_ref().unwrap().message.text, "Fix the build", "going back finds the form as it was");
-        assert!(s.screen == Screen::NewSession);
+        assert!(crate::over::nav::back(&mut s) && s.selected() == Some("a"), "back skips the form");
     }
 
     #[test]
-    fn a_new_session_whose_choices_loaded_is_still_untouched_and_closes_when_you_switch_away() {
+    fn an_untouched_form_is_dropped_when_you_move_on_and_a_filled_one_waits_behind_back() {
         let mut s = app();
-        show(&mut s);
+        show_with(&mut s, Prefill::default());
+        crate::over::nav::go(&mut s, Route::project("p1"));
+        assert!(s.new_session.is_none());
+        show_with(&mut s, Prefill::default());
+        touch_for_test(&mut s);
+        crate::over::nav::go(&mut s, Route::session("a"));
+        assert!(s.new_session.is_some());
+        crate::over::nav::back(&mut s);
+        assert_eq!(s.new_session.as_ref().unwrap().message.text, "Fix the build", "going back finds the form as it was");
+        assert_eq!(s.route(), Some(&form()));
+    }
+
+    #[test]
+    fn a_new_session_whose_choices_loaded_is_still_untouched_and_is_dropped_when_you_move_on() {
+        let mut s = app();
+        show_with(&mut s, Prefill::default());
         let generation = s.new_session.as_ref().unwrap().generation;
         let claude = create::Surface { id: create::CLAUDE.into(), ..Default::default() };
         let options = SessionOptions { surfaces: vec![claude], projects: vec![create::LaunchProject { root_path: "/work/app".into(), ..Default::default() }], ..Default::default() };
         take(&mut s, Loaded::Options(generation, Ok(options)));
         let sheet = s.new_session.as_ref().unwrap();
         assert!(sheet.launch.surface == create::CLAUDE && sheet.folder.text == "/work/app" && sheet.untouched());
-        crate::ui::tabs::activate(&mut s, "b");
-        assert_eq!(ids(&s), ["a", "b"]);
+        crate::over::nav::go(&mut s, Route::project("p1"));
+        assert!(s.new_session.is_none());
     }
 
     #[test]
     fn a_session_started_from_a_cancelled_form_leaves_the_newer_form_alone() {
         let mut s = app();
-        show(&mut s);
+        show_with(&mut s, Prefill::default());
         let first = s.new_session.as_ref().unwrap().id;
         close(&mut s);
-        show(&mut s);
+        assert_eq!(s.selected(), Some("a"));
+        show_with(&mut s, Prefill::default());
         let second = s.new_session.as_ref().unwrap().id;
-        take(&mut s, Loaded::Created(first, Outcome::Started { session: "c".into(), note: String::new() }));
-        assert!(s.screen == Screen::NewSession && s.new_session.as_ref().is_some_and(|x| x.id == second));
-        assert_eq!((ids(&s), s.tabs.tabs.active()), (vec!["a", NEW_SESSION, "c", "b"], Some(NEW_SESSION)));
-        assert_eq!(s.ov.notice.as_deref(), Some("The new session started."));
-        crate::ui::tabs::activate(&mut s, "b");
-        take(&mut s, Loaded::Created(first, Outcome::Started { session: "d".into(), note: String::new() }));
-        assert_eq!((s.tabs.tabs.active(), s.selected.as_deref()), (Some("b"), Some("b")), "a cancelled form's session never pulls you away");
-        assert!(s.tabs.tabs.contains("d"));
+        take(&mut s, Loaded::Created(first, started("c")));
+        assert!(s.route() == Some(&form()) && s.new_session.as_ref().is_some_and(|x| x.id == second));
+        assert_eq!((routes(&s), s.nav.active()), (vec![form(), Route::session("c"), Route::session("b")], 0));
+        assert_eq!(s.ov.notice.as_deref(), Some("The new chat started."));
+        activate(&mut s, 2);
+        take(&mut s, Loaded::Created(first, started("d")));
+        assert_eq!(s.selected(), Some("b"), "a cancelled form's session never pulls you away");
+        assert!(routes(&s).contains(&Route::session("d")));
     }
 
     #[test]
     fn a_session_that_starts_while_you_are_on_another_tab_takes_its_tab_quietly() {
         let mut s = app();
-        show(&mut s);
-        s.new_session.as_mut().unwrap().message = TextEdit::new("Fix the build");
+        show_with(&mut s, Prefill::default());
+        touch_for_test(&mut s);
         let id = s.new_session.as_ref().unwrap().id;
-        crate::ui::tabs::activate(&mut s, "b");
-        take(&mut s, Loaded::Created(id, Outcome::Started { session: "c".into(), note: String::new() }));
-        assert_eq!((ids(&s), s.tabs.tabs.active(), s.selected.as_deref()), (vec!["a", "c", "b"], Some("b"), Some("b")));
-        assert_eq!(s.ov.notice.as_deref(), Some("The new session started."));
+        activate(&mut s, 1);
+        take(&mut s, Loaded::Created(id, started("c")));
+        assert_eq!((routes(&s), s.selected()), (vec![Route::session("b"), Route::session("c")], Some("b")));
+        assert_eq!(s.ov.notice.as_deref(), Some("The new chat started."));
         assert!(s.new_session.is_none());
     }
 
     #[test]
-    fn a_started_session_keeps_its_tab_until_the_catalog_lists_it_and_a_half_started_one_gets_a_tab_too() {
+    fn a_half_started_session_from_a_cancelled_form_gets_a_tab() {
         let mut s = app();
-        show(&mut s);
+        show_with(&mut s, Prefill::default());
         let first = s.new_session.as_ref().unwrap().id;
         close(&mut s);
-        take(&mut s, Loaded::Created(first, Outcome::Halted { session: "c".into(), message: "model refused".into() }));
-        assert!(s.tabs.tabs.contains("c") && s.selected.as_deref() == Some("a"));
-        assert_eq!(s.ov.notice.as_deref(), Some("The new session started, but its first message failed: model refused"));
-        crate::ui::tabs::reconcile(&mut s, true);
-        assert!(s.tabs.tabs.contains("c"), "a catalog that doesn't list it yet keeps its tab");
-        let listed = |id: &str| serde_json::from_value::<feed::catalog::Session>(serde_json::json!({"id": id, "surface": "claude", "name": id, "status": "idle", "open": true})).unwrap();
-        s.sessions = vec![listed("a"), listed("b"), listed("c")].into();
-        crate::ui::tabs::reconcile(&mut s, true);
-        s.sessions = vec![listed("a"), listed("b")].into();
-        crate::ui::tabs::reconcile(&mut s, true);
-        assert!(!s.tabs.tabs.contains("c"), "once listed, it follows the catalog like any tab");
+        take(&mut s, Loaded::Created(first, halted()));
+        assert!(routes(&s).contains(&Route::session("c")) && s.selected() == Some("a"));
+        assert_eq!(s.ov.notice.as_deref(), Some("The new chat started, but its first message failed: model refused"));
     }
 
     #[test]
     fn closing_a_form_whose_session_started_keeps_the_session_in_its_tab() {
         let mut s = app();
-        show(&mut s);
+        show_with(&mut s, Prefill::default());
         let id = s.new_session.as_ref().unwrap().id;
-        take(&mut s, Loaded::Created(id, Outcome::Halted { session: "c".into(), message: "model refused".into() }));
-        assert!(s.screen == Screen::NewSession, "the form stays to say what failed");
+        take(&mut s, Loaded::Created(id, halted()));
+        assert_eq!(s.route(), Some(&form()), "the form stays to say what failed");
         open_existing(&mut s);
-        assert_eq!((ids(&s), s.selected.as_deref()), (vec!["a", "c", "b"], Some("c")));
-        assert_eq!(s.ov.notice.as_deref(), Some("The session started, but its first message failed: model refused"));
+        assert_eq!((routes(&s), s.selected()), (vec![Route::session("c"), Route::session("b")], Some("c")));
+        assert_eq!(s.ov.notice.as_deref(), Some("The chat started, but its first message failed: model refused"));
         assert!(s.new_session.is_none());
     }
 
     #[test]
-    fn a_start_that_halts_while_you_are_on_another_tab_says_so() {
+    fn a_start_that_halts_while_you_are_on_another_tab_says_so_and_closing_the_form_keeps_the_session() {
         let mut s = app();
-        show(&mut s);
+        show_with(&mut s, Prefill::default());
         touch_for_test(&mut s);
         let id = s.new_session.as_ref().unwrap().id;
-        crate::ui::tabs::activate(&mut s, "b");
-        take(&mut s, Loaded::Created(id, Outcome::Halted { session: "c".into(), message: "model refused".into() }));
-        assert_eq!(s.selected.as_deref(), Some("b"));
-        assert_eq!(s.ov.notice.as_deref(), Some("The session started, but its first message failed: model refused. The New Session tab has the details."));
-        crate::ui::tabs::close(&mut s, NEW_SESSION);
-        assert!(s.tabs.tabs.contains("c"), "closing the form keeps the started session's tab");
-        assert_eq!((s.selected.as_deref(), s.ov.notice.as_deref()), (Some("b"), Some("The session started, but its first message failed: model refused")));
+        activate(&mut s, 1);
+        take(&mut s, Loaded::Created(id, halted()));
+        assert_eq!(s.selected(), Some("b"));
+        assert_eq!(s.ov.notice.as_deref(), Some("The chat started, but its first message failed: model refused. The New Chat tab has the details."));
+        let tab = s.nav.ids()[0];
+        crate::ui::tabs::close(&mut s, tab);
+        assert_eq!(routes(&s), [Route::session("b"), Route::session("c")], "closing the form keeps the started session's tab");
+        assert_eq!((s.selected(), s.ov.notice.as_deref()), (Some("b"), Some("The chat started, but its first message failed: model refused")));
     }
 
     #[test]
     fn start_another_after_a_half_start_keeps_the_started_session_in_a_tab() {
         let mut s = app();
-        show(&mut s);
+        show_with(&mut s, Prefill::default());
         let id = s.new_session.as_ref().unwrap().id;
-        take(&mut s, Loaded::Created(id, Outcome::Halted { session: "c".into(), message: "model refused".into() }));
+        take(&mut s, Loaded::Created(id, halted()));
         choose(&mut s, Choice::Effort, "high".into());
         let mut rt = rune::Runtime::new((), |_, _| rune::el(), (10.0, 10.0), rune::Env::new(true, 1.0));
         rt.update(|_, tx| start_another(&mut s, tx));
-        assert!(s.tabs.tabs.contains("c") && s.tabs.tabs.contains(NEW_SESSION) && s.screen == Screen::NewSession);
-        assert_eq!(s.ov.notice.as_deref(), Some("The session started, but its first message failed: model refused"));
+        assert_eq!((routes(&s), s.route()), (vec![form(), Route::session("c"), Route::session("b")], Some(&form())));
+        assert_eq!(s.ov.notice.as_deref(), Some("The chat started, but its first message failed: model refused"));
         assert!(s.new_session.as_ref().is_some_and(|x| x.existing.is_none()));
     }
 
     #[test]
     fn cancelling_leaves_the_strip_as_it_was() {
         let mut s = app();
-        let before = (ids(&s).iter().map(|x| x.to_string()).collect::<Vec<_>>(), s.tabs.tabs.active().map(str::to_string));
-        show(&mut s);
+        let before = (routes(&s), s.nav.active());
+        show_with(&mut s, Prefill::default());
         close(&mut s);
-        let after = (ids(&s).iter().map(|x| x.to_string()).collect::<Vec<_>>(), s.tabs.tabs.active().map(str::to_string));
-        assert_eq!(before, after);
-        assert!(s.screen == Screen::Session && s.selected.as_deref() == Some("a") && s.new_session.is_none());
+        assert_eq!((routes(&s), s.nav.active()), before);
+        assert!(s.selected() == Some("a") && s.new_session.is_none());
     }
 
     #[test]
@@ -1103,7 +1131,7 @@ mod tests {
         assert!(sheet.can_start());
         assert!(matches!(sheet.settle(Outcome::Halted { session: "s1".into(), message: "model refused".into() }), Next::Stay));
         assert_eq!(sheet.existing.as_deref(), Some("s1"));
-        assert!(!sheet.can_start(), "the session exists, so Start would make a second one");
+        assert!(!sheet.can_start(), "the chat exists, so Start would make a second one");
         sheet.again();
         assert!(sheet.message.text.is_empty() && sheet.existing.is_none());
     }

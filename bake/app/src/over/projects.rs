@@ -4,15 +4,15 @@ use std::sync::mpsc::Receiver;
 use feed::catalog::{Client, RespondError};
 use feed::create::Host;
 use feed::derive::world::ProjectRecord;
-use feed::projects::{self, Confirm, Entry, Item, Offer, TileChange, TileOrder, TileReply, Tiles, Worktree};
+use feed::projects::{self, Confirm, Entry, Item, TileChange, TileOrder, TileReply, Tiles};
 use feed::wake::Sender;
 use rune::{El, PointerPress, TextEdit, Tx, col, el, row, text, text_input};
 use rune_kit::{Button, ButtonVariant, Combobox, ComboboxEvent, ComboboxOption, ComboboxState, ControlSize, Dialog, IconButton, IconButtonVariant, Kit, Menu, MenuEntry, MenuItem, Placement, SegmentedControl, Select, SelectAppearance};
 use rune_theme_opencode::icons;
 
 use crate::App;
-use crate::over::ui::{self, BODY, META, META_MED, base, strong, weak};
-use crate::wake::channel;
+use crate::over::ui::{BODY, META, base, strong, weak};
+use agenthail_ui::wake::channel;
 
 const SURFACES: [(&str, &str); 2] = [("claude", "Claude"), ("codex", "Codex")];
 
@@ -143,8 +143,8 @@ pub struct State {
     shortcut_menu: bool,
     hosts: Vec<Host>,
     folders: HashMap<String, Vec<String>>,
-    cleaning: HashSet<String>,
-    kept: HashMap<String, String>,
+    pub(crate) cleaning: HashSet<String>,
+    pub(crate) kept: HashMap<String, String>,
     behind: Vec<String>,
     tx: Sender<Done>,
     rx: Receiver<Done>,
@@ -182,6 +182,10 @@ impl Default for State {
     }
 }
 
+pub fn set_lead(s: &mut App, key: &str, tx: &mut Tx) {
+    choose(s, key, Item::Lead { change: false }, tx);
+}
+
 pub fn listed(s: &App) -> Vec<&crate::over::Project> {
     let mut list: Vec<&crate::over::Project> = s.ov.d.projects.iter().collect();
     s.ov.projects.tiles.arrangement.sort(&mut list, |p| p.key.as_str(), |p| p.name.as_str());
@@ -197,7 +201,7 @@ fn record<'a>(s: &'a App, key: &str) -> Option<&'a ProjectRecord> {
 }
 
 fn run(s: &mut App, job: Job, from_sheet: Option<u64>) {
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         s.ov.notice = Some("Fixture mode: not sent".into());
         return;
     };
@@ -223,13 +227,13 @@ fn run(s: &mut App, job: Job, from_sheet: Option<u64>) {
     });
 }
 
-fn ask(s: &mut App, confirm: Confirm, job: Job, from_sheet: Option<u64>) {
+pub(crate) fn ask(s: &mut App, confirm: Confirm, job: Job, from_sheet: Option<u64>) {
     s.ov.projects.menu = None;
     s.ov.projects.confirm = Some((confirm, job, from_sheet));
 }
 
 fn change_tiles(s: &mut App, change: TileChange) {
-    if s.client.is_some() && !s.ov.projects.tiles.heard() {
+    if s.hosts.client().is_some() && !s.ov.projects.tiles.heard() {
         s.ov.notice = Some("Agenthail hasn't sent the project order yet; this change is sent once it does.".into());
     }
     let arranged = arranged(s);
@@ -239,7 +243,7 @@ fn change_tiles(s: &mut App, change: TileChange) {
 }
 
 fn send_tiles(s: &mut App, order: TileOrder) {
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         let _ = s.ov.projects.tiles.answered(TileReply::Saved(order));
         return;
     };
@@ -298,10 +302,6 @@ pub fn add(s: &mut App) {
     open_sheet(s, Sheet::Add { host: String::new(), folder: focused(""), title: Box::new(TextEdit::new("")) });
 }
 
-pub fn set_lead(s: &mut App, key: &str, tx: &mut Tx) {
-    choose(s, key, Item::Lead { change: false }, tx);
-}
-
 pub fn message_lead(s: &mut App, key: &str) {
     let text = s.ov.projects.lead_drafts.get(key).map(|t| t.text.trim().to_string()).unwrap_or_default();
     let Some(p) = s.ov.d.project(key) else { return };
@@ -329,7 +329,7 @@ pub fn leads(s: &App, session: &str) -> bool {
 }
 
 fn load_hosts(s: &mut App) {
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     let tx = s.ov.projects.tx.clone();
     std::thread::spawn(move || {
         let _ = tx.send(Done::Hosts(client.hosts().map_err(|e| e.to_string())));
@@ -337,7 +337,7 @@ fn load_hosts(s: &mut App) {
 }
 
 fn load_folders(s: &mut App, host: &str) {
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     if s.ov.projects.folders.contains_key(host) {
         return;
     }
@@ -459,7 +459,7 @@ fn settled(s: &mut App, job: Job, from_sheet: Option<u64>, result: Result<Settle
             } else if error.code == "project_active" {
                 error.message.clone()
             } else if error.code == "no_members" {
-                "No conversation in this project can take a message right now.".to_string()
+                "No chat in this project can take a message right now.".to_string()
             } else if error.code == "partial" {
                 format!("{} was only partly done. {}.", job.what(), error.message)
             } else if error.maybe_delivered { format!("{} may have gone through anyway: {}. Check before trying again.", job.what(), error.message) } else { format!("{} didn't work: {}", job.what(), error.message) };
@@ -487,14 +487,6 @@ pub fn catch_up(s: &mut App) {
 
 pub fn drain(s: &mut App) -> bool {
     let mut changed = false;
-    if let crate::Screen::Project(key) = &s.screen
-        && s.ov.d.project(key).is_none()
-    {
-        let notice = s.ov.notice.take();
-        crate::link::keeping(s, |s| crate::over::nav::redirect(s, |s| crate::over::go(s, crate::Screen::Now)));
-        s.ov.notice = notice;
-        changed = true;
-    }
     let gone = match &s.ov.projects.sheet {
         Some(Sheet::Rename { project, .. } | Sheet::Lead { project, .. } | Sheet::Broadcast { project, .. }) => s.ov.d.record(project).is_none(),
         _ => false,
@@ -519,7 +511,7 @@ pub fn drain(s: &mut App) -> bool {
         changed = true;
     }
     changed |= keep_recent(s);
-    let remote = s.ov.d.tile_order.clone().or_else(|| s.client.is_none().then(TileOrder::default));
+    let remote = s.ov.d.tile_order.clone().or_else(|| s.hosts.client().is_none().then(TileOrder::default));
     let reads = s.ov.live.reads();
     let fresh = s.ov.projects.seen_reads != Some(reads);
     s.ov.projects.seen_reads = Some(reads);
@@ -567,7 +559,7 @@ pub fn open_menu(s: &mut App, key: &str, at: Option<PointerPress>) {
 
 pub fn menu_button(key: &str, k: &Kit) -> El {
     let key = key.to_string();
-    IconButton::new(&crate::icons::MORE)
+    IconButton::new(&agenthail_ui::icons::MORE)
         .variant(IconButtonVariant::Ghost)
         .label("Project actions")
         .on_press(move |s: &mut App| open_menu(s, &key, None))
@@ -596,8 +588,23 @@ fn project_menu(s: &App, key: &str, at: Option<PointerPress>, layer: &mut Vec<El
         Some(p) => m.at(p.x, p.y),
         None => m.placement(Placement::BottomEnd),
     };
+    let decisions = !p.archived && s.ov.d.project(key).is_some();
+    if decisions {
+        let key = key.to_string();
+        m = m.item(MenuItem::new("Open Decisions").shortcut("⌘⇧D").key("project-open-decisions").on_select(move |s: &mut App| {
+            s.ov.projects.menu = None;
+            crate::over::nav::go(s, agenthail_ui::nav::Route::Project { key: key.clone(), view: agenthail_ui::nav::ProjectView::Decisions });
+        }));
+    }
+    if decisions {
+        let key = key.to_string();
+        m = m.item(MenuItem::new("Open Work").key("project-open-work").on_select(move |s: &mut App| {
+            s.ov.projects.menu = None;
+            crate::over::nav::go(s, agenthail_ui::nav::Route::Project { key: key.clone(), view: agenthail_ui::nav::ProjectView::Work });
+        }));
+    }
     for (i, group) in projects::entries(p, &s.ov.projects.tiles.arrangement, &arranged(s)).into_iter().enumerate() {
-        if i > 0 {
+        if i > 0 || decisions {
             m = m.separator();
         }
         for entry in group {
@@ -653,7 +660,7 @@ fn set_shortcut(s: &mut App, key: &str, slot: Option<u8>) {
 
 pub fn go_to_shortcut(s: &mut App, slot: u8) -> bool {
     let Some(key) = s.ov.projects.keys.project(slot).filter(|k| s.ov.d.project(k).is_some()).map(str::to_string) else { return false };
-    crate::over::go(s, crate::Screen::Project(key));
+    crate::over::nav::go(s, agenthail_ui::nav::Route::project(key));
     true
 }
 
@@ -694,7 +701,7 @@ fn more_menu(s: &App, layer: &mut Vec<El>, k: &Kit) {
         .empty_message("No project matches")
         .width(k.text_size(260.0))
         .max_height(k.text_size(320.0))
-        .on_choose(|s: &mut App, key: &str, _| crate::over::go(s, crate::Screen::Project(key.to_string())))
+        .on_choose(|s: &mut App, key: &str, _| crate::over::nav::go(s, agenthail_ui::nav::Route::project(key.to_string())))
         .build(k, layer);
 }
 
@@ -725,14 +732,14 @@ fn archived_menu(s: &App, layer: &mut Vec<El>, k: &Kit) {
     let _ = m.build(k, layer);
 }
 
-pub fn sidebar_parts<'a>(s: &App, hidden: Vec<String>, k: &'a Kit) -> Vec<crate::over::rows::Part<'a>> {
-    use crate::over::rows::Part;
+pub fn sidebar_parts<'a>(s: &App, hidden: Vec<String>, k: &'a Kit) -> Vec<agenthail_ui::rows::Part<'a>> {
+    use agenthail_ui::rows::Part;
     let mut rows = Vec::new();
     if !hidden.is_empty() {
-        rows.push(Part::row("more-projects-trigger", crate::over::rows::hash(&hidden), move || {
+        rows.push(Part::row("more-projects-trigger", agenthail_ui::rows::hash(&hidden), move || {
             let count = hidden.len();
             rune_kit::SidebarRow::new("More projects")
-                .icon(&crate::icons::MORE)
+                .icon(&agenthail_ui::icons::MORE)
                 .height(k.text_size(30.0))
                 .detail(count.to_string())
                 .on_select(move |s: &mut App, _| toggle_more(s, hidden.clone()))
@@ -745,7 +752,7 @@ pub fn sidebar_parts<'a>(s: &App, hidden: Vec<String>, k: &'a Kit) -> Vec<crate:
     if count > 0 {
         rows.push(Part::row("archived-projects-trigger", count, move || {
             rune_kit::SidebarRow::new("Archived projects")
-                .icon(&crate::icons::INBOX)
+                .icon(&agenthail_ui::icons::INBOX)
                 .height(k.text_size(30.0))
                 .detail(count.to_string())
                 .on_select(|s: &mut App, _| open_archived(s))
@@ -765,8 +772,8 @@ fn line_input(edit: &TextEdit, key: &'static str, label: &str, pick: fn(&mut She
         .px(10.0)
         .py(7.0)
         .radius(8.0)
-        .fill(crate::theme::wash())
-        .border(1.0, crate::theme::line())
+        .fill(agenthail_ui::theme::hover())
+        .border(1.0, agenthail_ui::theme::line())
         .color(strong(k))
         .placeholder(label.to_string(), weak(k))
         .on_edit(move |s: &mut App| match s.ov.projects.sheet.as_mut().and_then(pick) {
@@ -852,8 +859,8 @@ fn sheet_view(s: &App, sheet: &Sheet, layer: &mut Vec<El>, k: &Kit) {
                     .px(10.0)
                     .py(7.0)
                     .radius(8.0)
-                    .fill(crate::theme::wash())
-                    .border(1.0, crate::theme::line())
+                    .fill(agenthail_ui::theme::hover())
+                    .border(1.0, agenthail_ui::theme::line())
                     .child(rune::text(text.text.clone()).font(k.text(BODY)).color(weak(k)).wrap().w_full()),
                 None => col().w_full().child(
                     text_input(text, k.text(BODY))
@@ -864,8 +871,8 @@ fn sheet_view(s: &App, sheet: &Sheet, layer: &mut Vec<El>, k: &Kit) {
                         .px(10.0)
                         .py(7.0)
                         .radius(8.0)
-                        .fill(crate::theme::wash())
-                        .border(1.0, crate::theme::line())
+                        .fill(agenthail_ui::theme::hover())
+                        .border(1.0, agenthail_ui::theme::line())
                         .color(strong(k))
                         .placeholder("Message".to_string(), weak(k))
                         .on_edit(|s: &mut App| match s.ov.projects.sheet.as_mut() {
@@ -905,7 +912,7 @@ fn sheet_view(s: &App, sheet: &Sheet, layer: &mut Vec<El>, k: &Kit) {
             let current = record(s, project).map(|p| p.name().to_string()).unwrap_or_default();
             let mut body = col().w_full().gap(12.0).child(line_input(name, "project-name", "Name", |sh| if let Sheet::Rename { name, .. } = sh { Some(name) } else { None }, k));
             if let Some(problem) = projects::rename_problem(&name.text, &current).filter(|p| !p.is_empty()) {
-                body = body.child(text(problem.to_string()).font(k.text(META)).color(crate::theme::failed()));
+                body = body.child(text(problem.to_string()).font(k.text(META)).color(agenthail_ui::theme::fail()));
             }
             (format!("Rename {current}"), Some("The name applies on every computer where this project was added.".to_string()), body, "Save")
         }
@@ -933,13 +940,13 @@ fn sheet_view(s: &App, sheet: &Sheet, layer: &mut Vec<El>, k: &Kit) {
                 .build(k);
             body = body.child(field("Agent", agents, k)).child(field("Name (optional)", line_input(name, "lead-name", "Name", |sh| if let Sheet::Lead { name, .. } = sh { Some(name) } else { None }, k), k));
             if places.is_empty() {
-                body = body.child(text("No computer with this project is connected.".to_string()).font(k.text(META)).color(crate::theme::failed()).wrap().w_full());
+                body = body.child(text("No computer with this project is connected.".to_string()).font(k.text(META)).color(agenthail_ui::theme::fail()).wrap().w_full());
             }
             (format!("Lead of {}", p.name()), Some(p.lead_note()), body, "Start Lead")
         }
     };
     if let Some(error) = &s.ov.projects.error {
-        body = body.child(text(error.clone()).font(k.text(META)).color(crate::theme::failed()).wrap().w_full());
+        body = body.child(text(error.clone()).font(k.text(META)).color(agenthail_ui::theme::fail()).wrap().w_full());
     }
     let mut dialog = Dialog::new("project-sheet", title).open(true).fit().width(440.0).on_close(|s: &mut App| {
         if !locked(s) {
@@ -1017,83 +1024,4 @@ pub fn close_top(s: &mut App) {
         return;
     }
     close_sheet(s);
-}
-
-fn settled_row(s: &App, x: &feed::catalog::Session, w: &Worktree, k: &Kit) -> El {
-    let id = x.id.clone();
-    let cleaning = s.ov.projects.cleaning.contains(&id);
-    let title = ui::short_title(&s.ov.d.title(x), 30);
-    let ago = s.ov.d.ago(&x.last_active);
-    let kept = s.ov.projects.kept.get(&id).cloned();
-    let shows = (&id, cleaning, &title, &ago, &kept, format!("{w:?}"));
-    crate::over::rows::memo(format!("worktree-{id}"), shows, || settled_card(id.clone(), cleaning, &title, &ago, kept.as_deref(), w, k))
-}
-
-fn settled_card(id: String, cleaning: bool, title: &str, ago: &str, kept: Option<&str>, w: &Worktree, k: &Kit) -> El {
-    let mut c = col()
-        .key(format!("worktree-{id}"))
-        .w_full()
-        .gap(6.0)
-        .padding(10.0)
-        .radius(10.0)
-        .fill(k.c.surface_base)
-        .border(1.0, ui::edge())
-        .child(row().w_full().gap(8.0).items_center().child(text(title.to_string()).font(k.text(META_MED)).color(strong(k)).truncate().shrink()).child(ui::spacer()).child(text(ago.to_string()).font(k.text(META)).color(weak(k))))
-        .child(text(w.name().to_string()).font(k.text(META)).color(base(k)).truncate());
-    let offer = w.offer();
-    if let Some(h) = &w.hint {
-        c = c.child(text(h.reason.clone()).font(k.text(META)).color(weak(k)).wrap());
-        if !h.command.is_empty() {
-            c = c.child(text(h.command.clone()).font(k.text(META)).color(base(k)).wrap());
-        }
-    }
-    if offer == Offer::Remove {
-        c = c.child(text("Remove deletes its folder and branch if nothing in them would be lost.".to_string()).font(k.text(META)).color(weak(k)).wrap());
-    }
-    if let Some(note) = kept {
-        c = c.child(text(note.to_string()).font(k.text(META)).color(ui::needs_color(k)).wrap());
-    }
-    let button = |label: &str, key: String, job: Job, confirm: Confirm| {
-        Button::new(if cleaning { "Removing…" } else { label })
-            .variant(ButtonVariant::Ghost)
-            .control_size(ControlSize::Small)
-            .disabled(cleaning)
-            .on_press(move |s: &mut App| ask(s, confirm.clone(), job.clone(), None))
-            .build(k)
-            .key(key)
-    };
-    let clean = Job::Clean { session: id.clone(), ignored: Vec::new() };
-    let mut actions = row().gap(6.0).items_center();
-    actions = match &offer {
-        Offer::Remove => actions.child(button("Remove…", format!("worktree-{id}-remove"), clean, projects::confirm_worktree(w))),
-        Offer::Check | Offer::Ignored(_) => actions.child(button("Check again…", format!("worktree-{id}-check"), clean, projects::confirm_worktree(w))),
-    };
-    if let Offer::Ignored(paths) = &offer {
-        actions = actions.child(button("Remove anyway…", format!("worktree-{id}-ignored"), Job::Clean { session: id.clone(), ignored: paths.clone() }, projects::confirm_ignored(w, paths)));
-    }
-    c.child(actions)
-}
-
-pub fn worktrees(s: &App, key: &str, k: &Kit) -> Option<El> {
-    let rows = projects::settled_rows(&s.ov.d.sessions, crate::over::worktrees::archived(s, key), key);
-    let failed = crate::over::worktrees::error(s, key);
-    if rows.is_empty() && failed.is_none() {
-        return None;
-    }
-    let mut c = col().w_full().gap(8.0).child(ui::section_head("Worktrees", Some(rows.len()), Some(ui::section_note("left behind", k)), k));
-    if let Some(error) = failed {
-        let again = Button::new("Try again").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(crate::over::worktrees::changed).build(k).key("worktrees-retry");
-        c = c.child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .items_center()
-                .child(text(format!("Couldn't read the worktrees of archived sessions: {error}")).font(k.text(META)).color(ui::needs_color(k)).wrap().grow(1.0).min_w(0.0))
-                .child(again),
-        );
-    }
-    for (x, w) in &rows {
-        c = c.child(settled_row(s, x, w, k));
-    }
-    Some(c)
 }

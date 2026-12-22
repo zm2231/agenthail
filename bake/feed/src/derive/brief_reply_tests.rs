@@ -75,7 +75,7 @@ fn no_reply_is_said_plainly() {
     assert_eq!(world(lead(json!({})), earlier(), late).brief_reply(&asked(false)), Reply::NoReply("No reply from @lead 22m after you asked.".into()));
     assert_eq!(world(lead(json!({})), earlier(), NOW).brief_reply(&asked(false)), Reply::Asked("Asked @lead to catch you up.".into()), "a moment after asking, the notice stands");
     let off = lead(json!({"display": {"kind": "offline", "label": "Offline"}}));
-    assert_eq!(world(off, earlier(), NOW).brief_reply(&asked(false)), Reply::NoReply("@lead is offline and hasn't replied.".into()));
+    assert_eq!(world(off, earlier(), NOW).brief_reply(&asked(false)), Reply::Asked("Asked @lead to catch you up.".into()));
     let stopped = lead(json!({"display": {"kind": "stopped", "label": "Stopped"}}));
     let t = with(earlier(), vec![item("u1", "user", "2026-11-24T11:58:01Z", "t1", ASK)]);
     assert_eq!(world(stopped, t, NOW).brief_reply(&asked(false)), Reply::NoReply("@lead stopped before replying (stopped).".into()));
@@ -209,7 +209,7 @@ fn an_old_read_never_says_no_reply() {
     let mut w = world(replied_since, earlier(), "2026-11-24T12:20:00Z");
     w.tail_read.insert("lead".into(), "2026-11-24T10:01:00Z".into());
     assert_eq!(w.brief_reply(&asked(false)), Reply::Working("Reading @lead's conversation…".into()));
-    let off = lead(json!({"lastActive": "2026-11-24T11:59:00Z", "display": {"kind": "offline", "label": "Offline"}}));
+    let off = lead(json!({"lastActive": "2026-11-24T11:59:00Z", "display": {"kind": "stopped", "label": "Stopped"}}));
     let mut w = world(off, earlier(), NOW);
     w.tail_read.insert("lead".into(), "2026-11-24T10:01:00Z".into());
     assert_eq!(w.brief_reply(&asked(false)), Reply::Working("Reading @lead's conversation…".into()));
@@ -279,7 +279,7 @@ fn a_lead_blocked_on_a_prompt_is_not_said_to_be_working_on_the_catch_up() {
 fn a_lead_the_inbox_lists_as_needing_you_is_not_said_to_be_working_on_the_catch_up() {
     use super::needs::{Need, NeedKind, Target};
     let finishing = lead(json!({"status": "busy", "display": {"kind": "finishing", "label": "Finishing"}}));
-    let needs = vec![Need { kind: NeedKind::Question, group: super::Group::Waiting, project: "P".into(), project_key: "p".into(), title: "Pick one".into(), who: "@lead".into(), at: String::new(), target: Target::Session("lead".into()), host: String::new(), label: None, questions: 0 }];
+    let needs = vec![Need { kind: NeedKind::Question, group: super::Group::Waiting, project: "P".into(), project_key: "p".into(), title: "Pick one".into(), who: "@lead".into(), at: String::new(), target: Target::Session("lead".into()), host: String::new(), label: None, questions: 0, full: String::new() }];
     assert_eq!(world(finishing.clone(), earlier(), NOW).brief_reply_with(&asked(true), &needs), Reply::Asked("Asked @lead to catch you up.".into()));
     let t = with(earlier(), vec![item("u1", "user", "2026-11-24T11:58:01Z", "t1", ASK)]);
     assert_eq!(world(finishing, t, NOW).brief_reply_with(&asked(true), &needs), Reply::Working("@lead has your request.".into()));

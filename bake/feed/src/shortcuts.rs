@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 pub const DOMAIN: &str = "com.agenthail.app";
 pub const KEY: &str = "keyboardShortcuts";
 pub const ANY_APP_KEY: &str = "KeyboardShortcuts_openPalette";
-pub const ANY_APP: &str = "Open sessions from any app";
+pub const ANY_APP: &str = "Open chats from any app";
 pub const ANY_APP_ID: &str = "openPalette";
 
 const CMD: i64 = 0x100;
@@ -140,9 +140,9 @@ impl Group {
 
     pub fn title(self) -> &'static str {
         match self {
-            Group::Sessions => "Sessions",
+            Group::Sessions => "Chats",
             Group::View => "View",
-            Group::Composer => "Composer",
+            Group::Composer => "Message box",
         }
     }
 }
@@ -152,13 +152,13 @@ const fn cmd(id: &'static str, title: &'static str, default: &'static str, group
 }
 
 pub const COMMANDS: &[Command] = &[
-    cmd("newSession", "New session", "mod+n", Group::Sessions),
-    cmd("goToSession", "Go to session", "mod+k", Group::Sessions),
-    cmd("findSession", "Find session", "mod+f", Group::Sessions),
-    cmd("previousSession", "Previous session", "mod+up", Group::Sessions),
-    cmd("nextSession", "Next session", "mod+down", Group::Sessions),
+    cmd("newSession", "New chat", "mod+n", Group::Sessions),
+    cmd("goToSession", "Go to chat", "mod+k", Group::Sessions),
+    cmd("findSession", "Find chat", "mod+f", Group::Sessions),
+    cmd("previousSession", "Previous chat", "mod+up", Group::Sessions),
+    cmd("nextSession", "Next chat", "mod+down", Group::Sessions),
     cmd("talk", "Talk to orchestrator", "alt+mod+t", Group::Sessions),
-    Command { id: "openInNewWindow", title: "Open session in new window", default: None, group: Group::Sessions },
+    Command { id: "openInNewWindow", title: "Open chat in new window", default: None, group: Group::Sessions },
     cmd("newTab", "New tab", "mod+t", Group::Sessions),
     cmd("closeTab", "Close tab", "mod+w", Group::Sessions),
     cmd("nextTab", "Next tab", "shift+mod+bracketright", Group::Sessions),
@@ -188,15 +188,15 @@ pub const NOW: &str = "shift+mod+n";
 
 pub const FIXED: &[(&str, &str)] = &[
     ("mod+comma", "Settings"),
-    ("shift+mod+s", "Sessions"),
-    (NOW, "Now"),
-    ("mod+j", "Next session that needs you"),
-    ("mod+1", "Hands-on session 1"),
-    ("mod+2", "Hands-on session 2"),
-    ("mod+3", "Hands-on session 3"),
-    ("mod+4", "Hands-on session 4"),
-    ("mod+5", "Hands-on session 5"),
-    ("alt+mod+b", "Show or hide the brief"),
+    ("shift+mod+s", "Chats"),
+    (NOW, "Home"),
+    ("shift+mod+d", "Decisions for this project"),
+    ("mod+j", "Next chat that needs you"),
+    ("mod+1", "Your recent chat 1"),
+    ("mod+2", "Your recent chat 2"),
+    ("mod+3", "Your recent chat 3"),
+    ("mod+4", "Your recent chat 4"),
+    ("mod+5", "Your recent chat 5"),
     ("ctrl+1", "Project shortcut 1"),
     ("ctrl+2", "Project shortcut 2"),
     ("ctrl+3", "Project shortcut 3"),
@@ -206,14 +206,8 @@ pub const FIXED: &[(&str, &str)] = &[
     ("ctrl+7", "Project shortcut 7"),
     ("ctrl+8", "Project shortcut 8"),
     ("ctrl+9", "Project shortcut 9"),
-    ("ctrl+tab", "Next hands-on session"),
-    ("ctrl+shift+tab", "Previous hands-on session"),
-    ("alt+mod+1", "Show or hide the first pane"),
-    ("alt+mod+2", "Show or hide the second pane"),
-    ("alt+mod+3", "Show or hide the third pane"),
-    ("shift+alt+mod+1", "Focus the first pane"),
-    ("shift+alt+mod+2", "Focus the second pane"),
-    ("shift+alt+mod+3", "Focus the third pane"),
+    ("ctrl+tab", "Next of your recent chats"),
+    ("ctrl+shift+tab", "Previous of your recent chats"),
     ("mod+q", "Quit Agenthail"),
     ("mod+h", "Hide Agenthail"),
     ("mod+m", "Minimize"),
@@ -234,7 +228,7 @@ pub const MAC_APP_ONLY: &[(&str, &str, Option<&str>)] = &[
     ("expandAgentMessages", "Expand agent messages", Some("alt+mod+e")),
     ("send", "Send", Some("mod+enter")),
     ("sendAlternate", "Send the other way (queue or steer)", Some("alt+mod+enter")),
-    ("rename", "Rename session", None),
+    ("rename", "Rename chat", None),
 ];
 
 pub fn command(id: &str) -> Option<&'static Command> {
@@ -430,9 +424,9 @@ mod tests {
     #[test]
     fn off_macos_the_shortcut_from_any_app_clashes_by_the_keys_it_presses() {
         let mut sc = Shortcuts::default();
-        assert_eq!(sc.set_any_app_on(Some(s("super+k")), false), Ok(()), "Super+K isn't Go to session's Ctrl+K");
+        assert_eq!(sc.set_any_app_on(Some(s("super+k")), false), Ok(()), "Super+K isn't Go to chat's Ctrl+K");
         assert_eq!(sc.owner_on(s("mod+k"), "goToSession", false), None);
-        assert_eq!(sc.set_any_app_on(Some(s("ctrl+k")), false), Err("Go to session"), "Ctrl+K is Go to session off macOS");
+        assert_eq!(sc.set_any_app_on(Some(s("ctrl+k")), false), Err("Go to chat"), "Ctrl+K is Go to chat off macOS");
         assert_eq!(sc.set_any_app_on(Some(s("ctrl+s")), false), Err("Stash the draft, or bring it back"));
         assert_eq!(sc.set_any_app_on(Some(s("ctrl+alt+g")), false), Ok(()));
         assert_eq!(sc.owner_on(s("alt+mod+g"), "refresh", false), Some(ANY_APP), "an in-app Ctrl+Alt+G would clash");
@@ -441,7 +435,7 @@ mod tests {
         let mut folded = Shortcuts::load(Some(br#"{"refresh":{"carbonKeyCode":5,"carbonModifiers":4352}}"#), None);
         assert_eq!(folded.set_any_app_on(Some(s("ctrl+g")), false), Err("Refresh"));
         let mut mac = Shortcuts::default();
-        assert_eq!(mac.set_any_app_on(Some(s("super+k")), true), Err("Go to session"), "on macOS Super is ⌘");
+        assert_eq!(mac.set_any_app_on(Some(s("super+k")), true), Err("Go to chat"), "on macOS Super is ⌘");
         assert_eq!(mac.set_any_app_on(Some(s("ctrl+k")), true), Ok(()));
     }
 
@@ -485,7 +479,7 @@ mod tests {
         assert_eq!(sc.get("textActual"), None, "the Mac app's saved ⌘0 keeps it");
         assert_eq!(sc.default_blocker("textActual"), Some("New tab"));
         assert_eq!(sc.spec("refresh").as_deref(), Some("shift+mod+n"));
-        assert_eq!(sc.command_on(NOW), Some("Refresh"), "the Mac app's saved ⇧⌘N takes Now's keys");
+        assert_eq!(sc.command_on(NOW), Some("Refresh"), "the Mac app's saved ⇧⌘N takes Home's keys");
         assert_eq!(Shortcuts::default().command_on(NOW), None);
         assert_eq!(sc.spec("textBigger").as_deref(), Some("mod+equal"), "untaken defaults stay");
         let mut freed = sc.clone();
@@ -496,8 +490,8 @@ mod tests {
     #[test]
     fn a_taken_shortcut_is_refused_with_its_owner() {
         let mut sc = Shortcuts::default();
-        assert_eq!(sc.set("refresh", Some(s("mod+k"))), Err("Go to session"));
-        assert_eq!(sc.set("refresh", Some(s("mod+j"))), Err("Next session that needs you"));
+        assert_eq!(sc.set("refresh", Some(s("mod+k"))), Err("Go to chat"));
+        assert_eq!(sc.set("refresh", Some(s("mod+j"))), Err("Next chat that needs you"));
         assert_eq!(sc.set("refresh", Some(s("mod+r"))), Ok(()), "a command's own shortcut is not a clash");
         assert!(!sc.customized("refresh"), "choosing the default stores nothing");
         assert_eq!(sc.set("goToSession", Some(s("mod+g"))), Ok(()));
@@ -525,29 +519,28 @@ mod tests {
     }
 
     #[test]
-    fn the_mac_apps_own_commands_and_pane_keys_are_taken() {
+    fn the_mac_apps_own_commands_are_taken() {
         let mut sc = Shortcuts::default();
         assert_eq!(sc.set("refresh", Some(s("mod+enter"))), Err("Send"));
-        assert_eq!(sc.set("refresh", Some(s("alt+mod+2"))), Err("Show or hide the second pane"));
-        assert_eq!(sc.set("refresh", Some(s("shift+alt+mod+3"))), Err("Focus the third pane"));
         let mut moved = Shortcuts::load(Some(br#"{"send":{"carbonKeyCode":36,"carbonModifiers":4352},"toggleSidebar":null}"#), None);
         assert_eq!(moved.set("refresh", Some(s("mod+enter"))), Ok(()), "the Mac app moved Send elsewhere");
         assert_eq!(moved.set("stop", Some(s("ctrl+mod+enter"))), Err("Send"));
         assert_eq!(moved.set("stop", Some(s("ctrl+mod+s"))), Ok(()), "the Mac app cleared its sidebar shortcut");
         assert_eq!(sc.set("refresh", Some(s("mod+t"))), Err("New tab"));
+        assert_eq!(sc.set("refresh", Some(s("alt+mod+2"))), Ok(()), "the app has no panes to toggle");
     }
 
     #[test]
     fn restoring_defaults_keeps_a_shortcut_whose_default_the_mac_app_took() {
         let native = br#"{"goToSession":{"carbonKeyCode":5,"carbonModifiers":256},"rename":{"carbonKeyCode":40,"carbonModifiers":256},"refresh":{"carbonKeyCode":15,"carbonModifiers":768}}"#;
         let mut sc = Shortcuts::load(Some(native), None);
-        assert_eq!(sc.reset_all(), vec![("Go to session", "Rename session")]);
+        assert_eq!(sc.reset_all(), vec![("Go to chat", "Rename chat")]);
         assert_eq!(sc.spec("goToSession").as_deref(), Some("mod+g"));
         assert_eq!(sc.spec("refresh").as_deref(), Some("mod+r"));
         let mut chained = Shortcuts::load(Some(br#"{"goToSession":{"carbonKeyCode":15,"carbonModifiers":256},"refresh":{"carbonKeyCode":5,"carbonModifiers":256},"rename":{"carbonKeyCode":40,"carbonModifiers":256}}"#), None);
         chained.reset_all();
         assert_eq!(chained.spec("goToSession").as_deref(), Some("mod+r"), "kept, its default is Rename's");
-        assert_eq!(chained.spec("refresh").as_deref(), Some("mod+g"), "kept, its default is Go to session's kept shortcut");
+        assert_eq!(chained.spec("refresh").as_deref(), Some("mod+g"), "kept, its default is Go to chat's kept shortcut");
         for c in COMMANDS {
             if let Some(mine) = chained.get(c.id) {
                 assert_eq!(chained.owner(mine, c.id), None, "{} clashes after restoring", c.id);
@@ -568,7 +561,7 @@ mod tests {
         let mut sc = Shortcuts::default();
         assert_eq!(sc.any_app(), None, "the Mac app ships it unset");
         assert!(!sc.any_customized());
-        assert_eq!(sc.set_any_app_on(Some(s("mod+k")), true), Err("Go to session"));
+        assert_eq!(sc.set_any_app_on(Some(s("mod+k")), true), Err("Go to chat"));
         assert_eq!(sc.set_any_app_on(Some(s("mod+q")), true), Err("Quit Agenthail"));
         assert_eq!(sc.set_any_app_on(Some(s("alt+mod+k")), true), Ok(()));
         assert_eq!(sc.set_any_app_on(Some(s("alt+mod+k")), true), Ok(()), "its own shortcut is not a clash");
@@ -589,5 +582,37 @@ mod tests {
         for not in ["escape", "shift+tab", "shift+f5", "ctrl+a", "alt+left", "mod+enter", "f1"] {
             assert!(!s(not).types(), "{not}");
         }
+    }
+
+    fn swift_fixed() -> Vec<(Stored, String)> {
+        let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../native/macOS/SharedAppShortcuts.swift")).unwrap();
+        let list = source.split("static let fixed").nth(1).and_then(|rest| rest.split("\n    ]").next()).expect("the Mac app lists the fixed shortcuts");
+        list.lines()
+            .filter_map(|line| line.trim().strip_prefix("(StoredShortcut(carbonKeyCode: "))
+            .map(|entry| {
+                let (code, rest) = entry.split_once(", carbonModifiers: ").unwrap();
+                let (mods, rest) = rest.split_once("), \"").unwrap();
+                let title = rest.split_once('"').unwrap().0.to_string();
+                let key = code.strip_prefix("kVK_ANSI_").or_else(|| code.strip_prefix("kVK_")).unwrap().to_lowercase();
+                let mut spec: Vec<&str> = mods
+                    .split(" | ")
+                    .map(|m| match m {
+                        "cmdKey" => "mod",
+                        "shiftKey" => "shift",
+                        "controlKey" => "ctrl",
+                        "optionKey" => "alt",
+                        other => panic!("unknown modifier {other}"),
+                    })
+                    .collect();
+                spec.push(&key);
+                (s(&spec.join("+")), title)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_mac_app_reserves_the_same_fixed_keys() {
+        let rust: Vec<(Stored, String)> = FIXED.iter().map(|(spec, title)| (s(spec), title.to_string())).collect();
+        assert_eq!(swift_fixed(), rust);
     }
 }

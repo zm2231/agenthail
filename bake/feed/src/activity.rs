@@ -5,7 +5,7 @@ use crate::catalog::{Client, Session, enc, parse_time};
 use crate::search::failure;
 
 pub const EARLIER_PAGE: usize = 50;
-pub const ACTIVITY_UNREAD: &str = "Couldn't read project activity, so projects with only older sessions may be missing. Agenthail tries again on the next refresh.";
+pub const ACTIVITY_UNREAD: &str = "Couldn't read project activity, so projects with only older chats may be missing. Agenthail tries again on the next refresh.";
 const RECENT_HOURS: i64 = 24;
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
@@ -69,8 +69,8 @@ impl Client {
         if let Some(c) = cursor {
             path.push_str(&format!("&cursor={}", enc(c)));
         }
-        let page = self.get_reply(&path).map_err(|(code, body)| failure("earlier sessions", code, &body))?;
-        let sessions = crate::reply::member(&page, "sessions").map_err(|e| format!("Agenthail sent sessions this app can't read: {e}"))?;
+        let page = self.get_reply(&path).map_err(|(code, body)| failure("earlier chats", code, &body))?;
+        let sessions = crate::reply::member(&page, "sessions").map_err(|e| format!("Agenthail sent chats this app can't read: {e}"))?;
         Ok(Page { sessions, next: page["nextCursor"].as_str().filter(|c| !c.is_empty()).map(String::from) })
     }
 

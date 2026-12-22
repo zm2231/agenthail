@@ -195,7 +195,7 @@ pub fn offered(x: &Session, offer: Offer) -> Vec<Vec<Entry>> {
         open.push(terminal);
     }
     if x.callable() {
-        let mut call = Entry::on(Act::Call, "Call this session…");
+        let mut call = Entry::on(Act::Call, "Call this chat…");
         if !x.local() {
             call.enabled = false;
             call.note = Some(format!("Runs on {}", x.host.name));
@@ -263,9 +263,9 @@ fn pull_requests(x: &Session) -> Vec<Entry> {
         watch.note = Some(if !pr.problem.is_empty() {
             pr.problem.clone()
         } else if pr.watch {
-            "Changes to it wake this session".into()
+            "Changes to it wake this chat".into()
         } else {
-            "Wakes this session when it changes, and settles its worktree on merge".into()
+            "Wakes this chat when it changes, and settles its worktree on merge".into()
         });
         out.push(watch);
         out.push(Entry::on(Act::PrUnlink(pr.url.clone()), format!("Unlink {which}")));
@@ -405,7 +405,7 @@ mod tests {
         x.runtime_kind = Some("claude-bg".into());
         x.capabilities.lifecycle = crate::catalog::Lifecycle { stop: true, ..Default::default() };
         let groups = entries(&x);
-        assert_eq!((groups[1][0].label.as_str(), groups[1][0].sub.len()), ("Background session", 1));
+        assert_eq!((groups[1][0].label.as_str(), groups[1][0].sub.len()), ("Background chat", 1));
         x.read_only = true;
         assert!(!entries(&x).concat().iter().any(|e| matches!(e.act, Act::Process(_))));
         x.read_only = false;
@@ -534,7 +534,7 @@ mod tests {
         assert!(!entries(&x).concat().iter().any(|e| e.act == Act::Call));
         x.surface = "claude".into();
         let call = entries(&x).concat().into_iter().find(|e| e.act == Act::Call).unwrap();
-        assert_eq!((call.label.as_str(), call.enabled), ("Call this session…", true));
+        assert_eq!((call.label.as_str(), call.enabled), ("Call this chat…", true));
         x.host = Named { name: "forge".into(), state: "connected".into(), ..Default::default() };
         let call = entries(&x).concat().into_iter().find(|e| e.act == Act::Call).unwrap();
         assert!(!call.enabled);

@@ -148,7 +148,7 @@ pub enum Fix {
 impl Fix {
     pub fn label(&self) -> &str {
         match self {
-            Fix::BrowserSignIn => "Open Browser Sign-in",
+            Fix::BrowserSignIn => "Open browser sign-in",
             Fix::Repair { label, .. } => label,
         }
     }
@@ -282,7 +282,7 @@ pub fn problem(s: &Surface) -> Option<Problem> {
     }
     let fix = s.repair_action.as_ref().filter(|a| !a.is_empty()).map(|action| Fix::Repair { action: action.clone(), label: repair_label(action, s.repair_label.as_deref()) });
     match s.repair_action.as_deref() {
-        Some("codex-launch") => return made("Codex isn't connected: launch it through Agenthail to reach its sessions.".into(), fix),
+        Some("codex-launch") => return made("Codex isn't connected: launch it through Agenthail to reach its chats.".into(), fix),
         Some("runtime-ensure") => {
             let sentence = if lower.contains("reachable but not supervised") { "The Codex background service will stop after a restart." } else { "The Codex background service isn't running." };
             return made(sentence.into(), fix);
@@ -311,7 +311,7 @@ fn signin_reason(text: &str) -> String {
 fn repair_label(action: &str, daemon_label: Option<&str>) -> String {
     match action {
         "codex-launch" => "Launch Codex".into(),
-        "runtime-ensure" => "Start Codex Service".into(),
+        "runtime-ensure" => "Start Codex service".into(),
         _ => daemon_label.filter(|l| !l.is_empty()).unwrap_or("Fix").into(),
     }
 }
@@ -403,7 +403,7 @@ pub fn summary(daemon: &crate::devices::Daemon, surfaces: &[Surface], tally: &Ta
         parts.push(format!("{working} working"));
     }
     if needs > 0 {
-        parts.push(format!("{needs} need{} you", if needs == 1 { "s" } else { "" }));
+        parts.push(crate::derive::text::needs_you(needs));
     }
     if queued > 0 {
         parts.push(format!("{} queued", count(queued, "message")));
@@ -467,13 +467,13 @@ mod tests {
     #[test]
     fn codex_problems_offer_the_native_repairs() {
         let launch = problem(&surface(json!({"name": "codex", "health": "unavailable", "error": "no app server", "repairAction": "codex-launch", "repairLabel": "Launch"}))).unwrap();
-        assert_eq!(launch.sentence, "Codex isn't connected: launch it through Agenthail to reach its sessions.");
+        assert_eq!(launch.sentence, "Codex isn't connected: launch it through Agenthail to reach its chats.");
         assert_eq!(launch.fix, Some(Fix::Repair { action: "codex-launch".into(), label: "Launch Codex".into() }));
         let ensure = surface(json!({"name": "codex", "health": "degraded", "connected": true, "healthDetail": "Codex app server is reachable but not supervised", "repairAction": "runtime-ensure",
             "runtime": {"name": "Codex app server", "reachable": true, "durable": false, "problem": "unsupervised", "detail": "Not under launchd", "remediation": "agenthail runtime ensure", "notes": [{"problem": "x", "message": "Old build", "remediation": "update"}]}}));
         let p = problem(&ensure).unwrap();
         assert_eq!(p.sentence, "The Codex background service will stop after a restart.");
-        assert_eq!(p.fix.as_ref().map(Fix::label), Some("Start Codex Service"));
+        assert_eq!(p.fix.as_ref().map(Fix::label), Some("Start Codex service"));
         assert_eq!(p.details, vec!["Codex app server is reachable but not supervised", "Codex app server is open now but will not restart automatically.", "Not under launchd. Fix: agenthail runtime ensure", "Old build. Fix: update"]);
         let stopped = problem(&surface(json!({"name": "codex", "health": "degraded", "healthDetail": "down", "repairAction": "runtime-ensure"}))).unwrap();
         assert_eq!(stopped.sentence, "The Codex background service isn't running.");
@@ -516,7 +516,7 @@ mod tests {
         assert_eq!(tally(&judged, &[])["claude"].working, 0, "a session waiting on you isn't working");
         let running = [session(json!({"id": "p", "surface": "claude", "observedSubagents": {"count": 1, "working": 1}})), session(json!({"id": "f", "surface": "claude", "display": {"kind": "finishing"}}))];
         assert_eq!(tally(&running, &[])["claude"].working, 2, "working through subagents or finishing background work");
-        let listed = crate::derive::Need { kind: crate::derive::NeedKind::Question, group: crate::derive::Group::Waiting, project: String::new(), project_key: String::new(), title: "Pick one".into(), who: "a".into(), at: String::new(), target: crate::derive::Target::Session("a".into()), host: String::new(), label: None, questions: 0 };
+        let listed = crate::derive::Need { kind: crate::derive::NeedKind::Question, group: crate::derive::Group::Waiting, project: String::new(), project_key: String::new(), title: "Pick one".into(), who: "a".into(), at: String::new(), target: crate::derive::Target::Session("a".into()), host: String::new(), label: None, questions: 0, full: String::new() };
         assert_eq!(tally(&sessions, &[listed])["claude"].working, 0, "nor one the inbox lists as needing you");
         assert_eq!(summary(&daemon(json!({})), &surfaces, &Tally::new(), 0).0, "Start Agenthail to deliver work.");
         assert_eq!(summary(&daemon(json!({"running": true, "stale": true, "refreshError": "codex timed out"})), &surfaces, &Tally::new(), 0), ("Showing cached data. codex timed out".into(), true));

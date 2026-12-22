@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
-use std::path::PathBuf;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -185,7 +184,7 @@ impl Kind {
 
     pub fn title(self) -> &'static str {
         match self {
-            Kind::Session => "Session",
+            Kind::Session => "Chat",
             Kind::Identity => "Identity",
             Kind::Alias => "Alias",
         }
@@ -193,9 +192,9 @@ impl Kind {
 
     pub fn footer(self) -> &'static str {
         match self {
-            Kind::Session => "The session acts under this role in place of its usual one.",
+            Kind::Session => "The chat acts under this role in place of its usual one.",
             Kind::Identity => "An agent identity holds the role wherever it runs.",
-            Kind::Alias => "Whichever session holds the alias acts under this role.",
+            Kind::Alias => "Whichever chat holds the alias acts under this role.",
         }
     }
 
@@ -227,7 +226,7 @@ impl Request {
     }
 }
 
-pub const REACHES: [(&str, &str); 3] = [("descendants", "Sessions it started"), ("project", "Its project"), ("all", "Every session")];
+pub const REACHES: [(&str, &str); 3] = [("descendants", "Chats it started"), ("project", "Its project"), ("all", "Every chat")];
 pub const DEFAULT_DEPTH: i64 = 3;
 pub const DEFAULT_RUNNING: i64 = 8;
 pub const DEPTH_RANGE: std::ops::RangeInclusive<i64> = 1..=20;
@@ -403,10 +402,6 @@ pub fn limit_label(value: i64, fallback: i64) -> String {
     if value == fallback { format!("{value} (default)") } else { value.to_string() }
 }
 
-pub fn socket_path() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".agenthail/local.sock"))
-}
-
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(4);
 
 #[derive(Debug, PartialEq)]
@@ -418,7 +413,7 @@ pub enum SocketError {
 fn socket_call(method: &str, target: &str, body: Option<&Value>) -> Result<Value, SocketError> {
     #[cfg(unix)]
     {
-        let Some(path) = socket_path().filter(|p| p.exists()) else { return Err(SocketError::Missing) };
+        let Some(path) = crate::platform::current().local_socket().filter(|p| p.exists()) else { return Err(SocketError::Missing) };
         let mut stream = match std::os::unix::net::UnixStream::connect(&path) {
             Ok(s) => s,
             Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused) => return Err(SocketError::Missing),

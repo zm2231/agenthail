@@ -5,15 +5,15 @@ use std::time::{Duration, Instant};
 
 use feed::catalog::{Client, RespondError};
 use feed::limit::span;
-use feed::pool_signin::{Callback, CALLBACK_PORT, Holder, Step};
+use feed::pool_signin::{Holder, Step};
 use feed::prefer::{self, Meter, Plan, Prefer, ProxyAccount, ProxyGroup, Set};
 use feed::wake::Sender;
 use rune::{El, ScrollSpec, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit, Switch};
 
-use crate::theme::{self, BODY_BOLD, LABEL, META, attention, done, failed, faint, muted};
+use agenthail_ui::theme::{self, BODY_STRONG, META, you, pass, fail, ink3, ink2};
 use crate::{App, select};
-use crate::wake::channel;
+use agenthail_ui::wake::channel;
 
 pub enum Done {
     Sets(u64, Result<Vec<Set>, String>),
@@ -71,7 +71,7 @@ impl Accounts {
 }
 
 fn spawn(s: &App, job: impl FnOnce(&Client) -> Done + Send + 'static) {
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     let tx = s.accounts.tx.clone();
     std::thread::spawn(move || {
         let _ = tx.send(job(&client));
@@ -91,7 +91,7 @@ pub fn open(s: &mut App) {
         return;
     }
     s.accounts.open = true;
-    if s.client.is_none() {
+    if s.hosts.client().is_none() {
         let recorded = s.fixtures.as_ref().and_then(|f| std::fs::read_to_string(format!("{}/usage.json", f.dir)).ok()).and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
         s.accounts.sets = Some(match recorded {
             Some(value) => feed::reply::parse(value["sets"].clone()).map_err(|e| e.to_string()),
@@ -118,11 +118,11 @@ fn add_account(s: &mut App) {
     if s.accounts.adding.as_ref().is_some_and(|a| a.result.is_none()) {
         return;
     }
-    let (Some(client), Some(holder)) = (s.client.clone(), s.accounts.pool.clone()) else { return };
+    let (Some(client), Some(holder)) = (s.hosts.client().cloned(), s.accounts.pool.clone()) else { return };
     s.accounts.seq += 1;
     let seq = s.accounts.seq;
     let cancel = Arc::new(AtomicBool::new(false));
-    let callback = match Callback::bind(CALLBACK_PORT) {
+    let callback = match feed::platform::current().sign_in_return() {
         Ok(callback) => callback,
         Err(error) => {
             s.accounts.adding = Some(Adding { seq, step: None, result: Some(Err(error)), cancel });
@@ -160,7 +160,7 @@ fn preview(s: &mut App, change: Change) {
     s.accounts.seq += 1;
     let seq = s.accounts.seq;
     s.accounts.planning = Some(Planning { change: change.clone(), plan: None, applying: false, result: None, seq });
-    if s.client.is_none() {
+    if s.hosts.client().is_none() {
         let recorded = s.fixtures.as_ref().and_then(|f| std::fs::read_to_string(format!("{}/prefer-plan.json", f.dir)).ok());
         let plan = recorded.map(|t| serde_json::from_str::<Plan>(&t).map_err(|e| e.to_string())).unwrap_or_else(|| Err("Fixture mode: the proxy is read from the daemon".into()));
         if let Some(p) = s.accounts.planning.as_mut() {
@@ -184,7 +184,7 @@ fn apply(s: &mut App) {
     if p.applying {
         return;
     }
-    if s.client.is_none() {
+    if s.hosts.client().is_none() {
         p.result = Some(Err("Fixture mode: not sent".into()));
         return;
     }
@@ -263,7 +263,7 @@ pub fn drain(s: &mut App) -> bool {
         changed = true;
         settled(s, done);
     }
-    if s.accounts.open && s.client.is_some() && !s.accounts.in_flight && s.accounts.asked_at.is_none_or(|at| crate::wake::due_after(at, USAGE_EVERY)) {
+    if s.accounts.open && s.hosts.client().is_some() && !s.accounts.in_flight && s.accounts.asked_at.is_none_or(|at| agenthail_ui::wake::due_after(at, USAGE_EVERY)) {
         fetch(s);
     }
     changed
@@ -271,7 +271,7 @@ pub fn drain(s: &mut App) -> bool {
 
 fn meter_row(s: &App, m: &Meter, k: &Kit) -> El {
     let pct = m.percent;
-    let color = if m.critical() { failed() } else if pct >= 60.0 || m.severity == "warning" { attention() } else { theme::text() };
+    let color = if m.critical() { fail() } else if pct >= 60.0 || m.severity == "warning" { you() } else { theme::ink() };
     let read = m.as_of.as_deref().and_then(feed::catalog::parse_time).map(|at| ((s.now - at).whole_seconds() / 60).max(1));
     let resets = match (m.aged, read) {
         (true, Some(minutes)) => format!("read {} ago", span(minutes)),
@@ -283,10 +283,10 @@ fn meter_row(s: &App, m: &Meter, k: &Kit) -> El {
         .w_full()
         .gap(8.0)
         .items_center()
-        .child(text(m.label.clone()).font(k.text(META)).color(muted()).w(86.0).truncate())
+        .child(text(m.label.clone()).font(k.text(META)).color(ink2()).w(86.0).truncate())
         .child(bar)
         .child(text(format!("{pct:.0}%")).font(k.text(META)).color(color).w(36.0))
-        .child(text(resets).font(k.text(META)).color(faint()).w(110.0))
+        .child(text(resets).font(k.text(META)).color(ink3()).w(110.0))
 }
 
 fn sessions_on(s: &App, set: &Set, k: &Kit) -> Vec<El> {
@@ -300,15 +300,15 @@ fn sessions_on(s: &App, set: &Set, k: &Kit) -> Vec<El> {
                 .key(format!("usage-session-{}", x.id))
                 .gap(6.0)
                 .items_center()
-                .hover(crate::theme::ink(0.06))
+                .hover(agenthail_ui::theme::tone(0.06))
                 .radius(6.0)
                 .px(4.0)
                 .on_press(move |s: &mut App| {
                     close(s);
                     select(s, &id);
                 })
-                .child(el().size(6.0, 6.0).radius(3.0).fill(if x.limit(s.now).is_some() { attention() } else { faint() }))
-                .child(text(x.title()).font(k.text(META)).color(muted()).truncate())
+                .child(el().size(6.0, 6.0).radius(3.0).fill(if x.limit(s.now).is_some() { you() } else { ink3() }))
+                .child(text(x.title()).font(k.text(META)).color(ink2()).truncate())
         })
         .collect()
 }
@@ -319,36 +319,36 @@ fn account_card(s: &App, set: &Set, k: &Kit) -> El {
         .gap(6.0)
         .padding(10.0)
         .radius(8.0)
-        .fill(crate::theme::ink(0.04))
-        .child(row().gap(8.0).items_center().child(text(set.title()).font(k.text(BODY_BOLD)).color(theme::text()).truncate()).child(el().grow(1.0)).child(text(set.host.clone()).font(k.text(META)).color(faint())));
+        .fill(agenthail_ui::theme::tone(0.04))
+        .child(row().gap(8.0).items_center().child(text(set.title()).font(k.text(BODY_STRONG)).color(theme::ink()).truncate()).child(el().grow(1.0)).child(text(set.host.clone()).font(k.text(META)).color(ink3())));
     c = c.children(set.meters.iter().map(|m| meter_row(s, m, k)));
     if !set.problem.is_empty() {
-        c = c.child(text(set.problem.clone()).font(k.text(META)).color(attention()).wrap());
+        c = c.child(text(set.problem.clone()).font(k.text(META)).color(you()).wrap());
     } else if let Some(proxy) = set.via() {
-        c = c.child(text(format!("Runs through the {proxy} proxy; its accounts are below")).font(k.text(META)).color(muted()));
+        c = c.child(text(format!("Runs through the {proxy} proxy; its accounts are below")).font(k.text(META)).color(ink2()));
     } else if set.meters.is_empty() {
-        c = c.child(text("No current reading").font(k.text(META)).color(faint()));
+        c = c.child(text("No current reading").font(k.text(META)).color(ink3()));
     }
     c.children(sessions_on(s, set, k))
 }
 
 fn proxy_account(s: &App, group: &ProxyGroup, a: &ProxyAccount, k: &Kit) -> El {
     let change = |set: Prefer| Change { proxy: group.proxy.id.clone(), account: a.id.clone(), label: a.label.clone(), set, now: false };
-    let mut head = row().gap(8.0).items_center().child(text(a.label.clone()).font(k.text(BODY_BOLD)).color(theme::text()).truncate());
+    let mut head = row().gap(8.0).items_center().child(text(a.label.clone()).font(k.text(BODY_STRONG)).color(theme::ink()).truncate());
     if a.routed {
-        head = head.child(text("in use").font(k.text(META)).color(done()));
+        head = head.child(text("in use").font(k.text(META)).color(pass()));
     }
     if !a.status.is_empty() && a.status != "active" {
-        head = head.child(text(a.status.clone()).font(k.text(META)).color(attention()));
+        head = head.child(text(a.status.clone()).font(k.text(META)).color(you()));
     }
-    let mut c = col().w_full().gap(6.0).padding(10.0).radius(8.0).fill(crate::theme::ink(0.04)).child(head);
+    let mut c = col().w_full().gap(6.0).padding(10.0).radius(8.0).fill(agenthail_ui::theme::tone(0.04)).child(head);
     c = c.children(a.meters.iter().map(|m| meter_row(s, m, k)));
     let on = a.set_to_prefer();
     let toggle = if on { change(Prefer::Off) } else { change(Prefer::On) };
     let help = if on && !a.preferred { "Set to prefer, though it doesn't lead routing now; turning it off changes only this account" } else { "Changes only this account's preference" };
     let mut actions = row().gap(8.0).items_center().child(
         Button::new(a.prefer_label())
-            .variant(if on { ButtonVariant::Submit } else { ButtonVariant::Neutral })
+            .variant(if on { ButtonVariant::Contrast } else { ButtonVariant::Neutral })
             .control_size(ControlSize::Small)
             .help(help)
             .on_press(move |s: &mut App| preview(s, toggle.clone()))
@@ -379,7 +379,7 @@ fn proxy_account(s: &App, group: &ProxyGroup, a: &ProxyAccount, k: &Kit) -> El {
             .key(format!("status-{}-{}", group.proxy.id, a.id)),
     );
     if let Some(on) = a.set_on.as_ref().filter(|o| !o.is_empty()) {
-        actions = actions.child(text(format!("set on {on}")).font(k.text(META)).color(faint()));
+        actions = actions.child(text(format!("set on {on}")).font(k.text(META)).color(ink3()));
     }
     c.child(actions)
 }
@@ -387,29 +387,29 @@ fn proxy_account(s: &App, group: &ProxyGroup, a: &ProxyAccount, k: &Kit) -> El {
 fn panel(s: &App, layer: &mut Vec<El>, k: &Kit) {
     let mut body = col().w_full().gap(10.0);
     if let Some(error) = &s.accounts.refresh_error {
-        body = body.child(text(format!("Couldn't refresh usage, so these readings may be out of date: {error}")).font(k.text(META)).color(failed()).wrap());
+        body = body.child(text(format!("Couldn't refresh usage, so these readings may be out of date: {error}")).font(k.text(META)).color(fail()).wrap());
     }
     match &s.accounts.sets {
-        None => body = body.child(text("Reading usage…").font(k.text(META)).color(muted())),
-        Some(Err(error)) => body = body.child(text(error.clone()).font(k.text(META)).color(failed()).wrap()),
+        None => body = body.child(text("Reading usage…").font(k.text(META)).color(ink2())),
+        Some(Err(error)) => body = body.child(text(error.clone()).font(k.text(META)).color(fail()).wrap()),
         Some(Ok(sets)) => {
             let plain = prefer::accounts(sets);
             if !plain.is_empty() {
-                body = body.child(text("ACCOUNTS").font(k.text(LABEL)).color(faint())).children(plain.into_iter().map(|set| account_card(s, set, k)));
+                body = body.child(text("Accounts").font(k.text(BODY_STRONG)).color(theme::ink())).children(plain.into_iter().map(|set| account_card(s, set, k)));
             }
             for group in prefer::proxies(sets) {
-                let heading = if group.local { format!("{} PROXY", group.proxy.name.to_uppercase()) } else { format!("{} PROXY · READ FROM {}", group.proxy.name.to_uppercase(), group.host.to_uppercase()) };
-                body = body.child(text(heading).font(k.text(LABEL)).color(faint()).pt(4.0));
+                let heading = if group.local { format!("{} proxy", group.proxy.name) } else { format!("{} proxy · read from {}", group.proxy.name, group.host) };
+                body = body.child(text(heading).font(k.text(BODY_STRONG)).color(theme::ink()).pt(4.0));
                 body = body.children(group.accounts.iter().map(|a| proxy_account(s, &group, a, k)));
                 if !group.problem.is_empty() {
-                    body = body.child(text(group.problem.clone()).font(k.text(META)).color(attention()).wrap());
+                    body = body.child(text(group.problem.clone()).font(k.text(META)).color(you()).wrap());
                 }
             }
             if let Some(holder) = &s.accounts.pool {
                 body = body.child(add_row(s, holder, k));
             }
             if sets.is_empty() {
-                body = body.child(text("No usage has been read yet.").font(k.text(META)).color(muted()));
+                body = body.child(text("No usage has been read yet.").font(k.text(META)).color(ink2()));
             }
         }
     }
@@ -422,12 +422,12 @@ fn add_row(s: &App, holder: &Holder, k: &Kit) -> El {
     let adding = s.accounts.adding.as_ref();
     let running = adding.is_some_and(|a| a.result.is_none());
     let (line, color) = match adding {
-        None => (format!("Signs a Claude account into the pool on {} in your browser.", holder.host_name), muted()),
-        Some(Adding { result: Some(Ok(message)), .. }) => (message.clone(), done()),
-        Some(Adding { result: Some(Err(message)), .. }) => (message.clone(), failed()),
-        Some(Adding { step: Some(Step::Finishing), .. }) => ("Adding the account to the pool…".into(), muted()),
-        Some(Adding { step: Some(Step::Browser), .. }) => ("Sign in in your browser; this waits up to 5 minutes.".into(), muted()),
-        Some(_) => (format!("Asking {} for a sign-in page…", holder.host_name), muted()),
+        None => (format!("Signs a Claude account into the pool on {} in your browser.", holder.host_name), ink2()),
+        Some(Adding { result: Some(Ok(message)), .. }) => (message.clone(), pass()),
+        Some(Adding { result: Some(Err(message)), .. }) => (message.clone(), fail()),
+        Some(Adding { step: Some(Step::Finishing), .. }) => ("Adding the account to the pool…".into(), ink2()),
+        Some(Adding { step: Some(Step::Browser), .. }) => ("Sign in in your browser; this waits up to 5 minutes.".into(), ink2()),
+        Some(_) => (format!("Asking {} for a sign-in page…", holder.host_name), ink2()),
     };
     let button = if running {
         Button::new("Cancel").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(stop_adding).build(k).key("pool-add-cancel")
@@ -455,34 +455,34 @@ fn sheet(p: &Planning, layer: &mut Vec<El>, k: &Kit) {
     let mut body = col().w_full().gap(6.0).px(16.0);
     let ready = match &p.plan {
         None => {
-            body = body.child(text("Reading the proxy…").font(k.text(META)).color(muted()));
+            body = body.child(text("Reading the proxy…").font(k.text(META)).color(ink2()));
             false
         }
         Some(Err(error)) => {
-            body = body.child(text(format!("Couldn't preview the change: {error}")).font(k.text(META)).color(failed()).wrap());
+            body = body.child(text(format!("Couldn't preview the change: {error}")).font(k.text(META)).color(fail()).wrap());
             false
         }
         Some(Ok(plan)) => {
-            body = body.children(plan.change_lines().into_iter().map(|l| text(l).font(k.text(META)).color(theme::text()).wrap()));
+            body = body.children(plan.change_lines().into_iter().map(|l| text(l).font(k.text(META)).color(theme::ink()).wrap()));
             let affects = plan.affect_lines();
             if !affects.is_empty() {
-                body = body.child(text("AFFECTS").font(k.text(LABEL)).color(faint()).pt(6.0)).children(affects.into_iter().map(|l| text(l).font(k.text(META)).color(muted()).wrap()));
+                body = body.child(text("Affects").font(k.text(BODY_STRONG)).color(theme::ink()).pt(6.0)).children(affects.into_iter().map(|l| text(l).font(k.text(META)).color(ink2()).wrap()));
             }
             if plan.changes_anything() {
-                body = body.children(plan.warnings.iter().map(|w| text(w.clone()).font(k.text(META)).color(attention()).wrap()));
-                body = body.children(plan.confirm.clone().filter(|c| !c.is_empty()).map(|c| text(c).font(k.text(META)).color(muted()).wrap()));
+                body = body.children(plan.warnings.iter().map(|w| text(w.clone()).font(k.text(META)).color(you()).wrap()));
+                body = body.children(plan.confirm.clone().filter(|c| !c.is_empty()).map(|c| text(c).font(k.text(META)).color(ink2()).wrap()));
             }
             plan.changes_anything()
         }
     };
     if p.change.set == Prefer::Only {
-        let switch = Switch::new(p.change.now).label("Move running sessions").description("Releases the sessions on the accounts it turns off; each moves on its next request and rebuilds its prompt cache.").on_toggle(toggle_now).build(k);
+        let switch = Switch::new(p.change.now).label("Move running chats").description("Releases the chats on the accounts it turns off; each moves on its next request and rebuilds its prompt cache.").on_toggle(toggle_now).build(k);
         body = body.child(el().h(4.0)).child(switch);
     }
     if let Some(result) = &p.result {
         body = match result {
-            Ok(message) => body.child(text(message.clone()).font(k.text(META)).color(done()).wrap()),
-            Err(message) => body.child(text(message.clone()).font(k.text(META)).color(failed()).wrap()),
+            Ok(message) => body.child(text(message.clone()).font(k.text(META)).color(pass()).wrap()),
+            Err(message) => body.child(text(message.clone()).font(k.text(META)).color(fail()).wrap()),
         };
     }
     let finished = matches!(p.result, Some(Ok(_)));

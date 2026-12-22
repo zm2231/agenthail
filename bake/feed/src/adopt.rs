@@ -38,7 +38,7 @@ impl Phase {
         match result {
             Ok(Adopted::Opened { summary, .. }) => Phase::Done(summary),
             Ok(Adopted::NeedsConsent(question)) => Phase::Confirm(question),
-            Ok(Adopted::Busy(reason)) => Phase::Failed(format!("The session is busy: {reason}. Open it in Agenthail when it is idle.")),
+            Ok(Adopted::Busy(reason)) => Phase::Failed(format!("The chat is busy: {reason}. Open it in Agenthail when it is idle.")),
             Err(error) if error.maybe_delivered => Phase::Failed(format!("Opening it may not have gone through: {}", error.message)),
             Err(error) => Phase::Failed(error.message),
         }
@@ -131,7 +131,7 @@ mod tests {
     #[test]
     fn each_answer_reads_like_the_mac_sheet() {
         assert_eq!(Phase::after(Ok(Adopted::NeedsConsent(ASK.into()))), Phase::Confirm(ASK.into()));
-        assert_eq!(Phase::after(Ok(Adopted::Busy("a turn is running".into()))), Phase::Failed("The session is busy: a turn is running. Open it in Agenthail when it is idle.".into()));
+        assert_eq!(Phase::after(Ok(Adopted::Busy("a turn is running".into()))), Phase::Failed("The chat is busy: a turn is running. Open it in Agenthail when it is idle.".into()));
         assert_eq!(Phase::after(Ok(Adopted::Opened { summary: "Opened in Agenthail.".into(), session: None })), Phase::Done("Opened in Agenthail.".into()));
     }
 }

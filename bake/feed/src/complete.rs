@@ -101,16 +101,18 @@ pub enum Slash {
     Steer,
     Model,
     Goal,
+    Catchup,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Can {
     pub stop: bool,
     pub steer: bool,
+    pub catch_up: bool,
 }
 
 impl Slash {
-    pub const ALL: [Slash; 6] = [Slash::Name, Slash::Compact, Slash::Stop, Slash::Steer, Slash::Model, Slash::Goal];
+    pub const ALL: [Slash; 7] = [Slash::Name, Slash::Compact, Slash::Stop, Slash::Steer, Slash::Model, Slash::Goal, Slash::Catchup];
 
     pub fn word(self) -> &'static str {
         match self {
@@ -120,6 +122,7 @@ impl Slash {
             Slash::Steer => "steer",
             Slash::Model => "model",
             Slash::Goal => "goal",
+            Slash::Catchup => "catchup",
         }
     }
 
@@ -142,7 +145,8 @@ impl Slash {
             Slash::Stop => "Stop the current turn",
             Slash::Steer => "Redirect the current turn",
             Slash::Model => "Choose the active model",
-            Slash::Goal => "Set the session goal",
+            Slash::Goal => "Set the chat goal",
+            Slash::Catchup => "Ask the lead to catch you up",
         }
     }
 
@@ -156,6 +160,7 @@ impl Slash {
                 Slash::Steer => can.steer,
                 Slash::Model => caps.model,
                 Slash::Goal => caps.goal_set,
+                Slash::Catchup => can.catch_up,
             })
             .collect()
     }
@@ -196,7 +201,7 @@ impl Input {
     pub fn problem(&self) -> Option<String> {
         match self {
             Input::MissingArgument(c) => Some(format!("{} needs a value.", c.token())),
-            Input::Unavailable(c) => Some(format!("{} isn't available for this session right now.", c.token())),
+            Input::Unavailable(c) => Some(format!("{} isn't available for this chat right now.", c.token())),
             Input::Message | Input::Command(..) => None,
         }
     }
@@ -598,7 +603,7 @@ impl Client {
         let reply = crate::catalog::confirmed(self.action_keyed("session-fork", payload, key)?)?;
         let id = reply["result"]["session"]["id"].as_str().unwrap_or_default();
         if id.is_empty() {
-            return Err(RespondError { message: "the daemon didn't say which session it made".into(), code: "submitted".into(), maybe_delivered: true, answered: true, reply, status: 0 });
+            return Err(RespondError { message: "the daemon didn't say which chat it made".into(), code: "submitted".into(), maybe_delivered: true, answered: true, reply, status: 0 });
         }
         Ok(match session.split_once("::") {
             Some((host, _)) if !id.is_empty() && !id.contains("::") => format!("{host}::{id}"),
@@ -643,7 +648,7 @@ mod tests {
         let caps = Capabilities { compact: true, model: true, ..Capabilities::default() };
         let idle = Slash::available(&caps, Can::default());
         assert_eq!(idle, vec![Slash::Name, Slash::Compact, Slash::Model]);
-        let busy = Slash::available(&Capabilities { goal_set: true, ..caps }, Can { stop: true, steer: true });
+        let busy = Slash::available(&Capabilities { goal_set: true, ..caps }, Can { stop: true, steer: true, catch_up: true });
         assert_eq!(busy, Slash::ALL.to_vec());
         assert_eq!(Slash::Steer.item().insertion, "/steer ");
         assert_eq!(Slash::Model.item().insertion, "/model ");
@@ -662,7 +667,7 @@ mod tests {
         assert_eq!(Input::parse("/model", &all), Input::Command(Slash::Model, String::new()));
         assert_eq!(Input::parse("/stop", &[Slash::Name]), Input::Unavailable(Slash::Stop));
         assert_eq!(Input::parse("/goal", &all).problem().as_deref(), Some("/goal needs a value."));
-        assert_eq!(Input::parse("/stop", &[]).problem().as_deref(), Some("/stop isn't available for this session right now."));
+        assert_eq!(Input::parse("/stop", &[]).problem().as_deref(), Some("/stop isn't available for this chat right now."));
     }
 
     #[test]

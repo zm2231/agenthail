@@ -9,7 +9,7 @@ use feed::prefs::Failure;
 use feed::wake::Sender;
 
 use crate::App;
-use crate::wake::channel;
+use agenthail_ui::wake::channel;
 
 const WRITE_AFTER: Duration = Duration::from_secs(1);
 
@@ -36,7 +36,7 @@ pub fn step(s: &mut App, steps: Option<i32>) {
     };
     let next = fl::text_scale_step(scale, steps);
     crate::look::hold_text_scale(Some(next));
-    let asker = s.selected.clone().filter(|_| s.windows.current() != crate::ui::window::MAIN);
+    let asker = s.selected().map(str::to_string).filter(|_| s.windows.current() != crate::ui::window::MAIN);
     STATE.with_borrow_mut(|st| {
         st.asker = asker;
         st.due = Some((next, Instant::now() + WRITE_AFTER));
@@ -104,7 +104,7 @@ pub fn pump(s: &mut App) -> bool {
         if !wrote.is_empty() {
             st.writing = false;
         }
-        let due = st.due.filter(|(_, at)| !st.writing && crate::wake::due(*at)).map(|(scale, _)| scale);
+        let due = st.due.filter(|(_, at)| !st.writing && agenthail_ui::wake::due(*at)).map(|(scale, _)| scale);
         if due.is_some() {
             st.due = None;
             st.writing = true;
@@ -128,7 +128,7 @@ pub fn pump(s: &mut App) -> bool {
         }
     }
     let Some((scale, tx, asker)) = due else { return changed };
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         STATE.with_borrow_mut(|st| st.writing = false);
         return changed;
     };
@@ -136,7 +136,7 @@ pub fn pump(s: &mut App) -> bool {
     let turn = turn();
     std::thread::spawn(move || {
         turn.wait();
-        let _ = tx.send((asker, client.ui_change(fl::device_class(), &device, &Change::text_scale(scale, &device)).map(drop)));
+        let _ = tx.send((asker, client.ui_change(feed::platform::current().device_class(), &device, &Change::text_scale(scale, &device)).map(drop)));
     });
     changed
 }

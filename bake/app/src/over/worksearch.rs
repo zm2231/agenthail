@@ -7,9 +7,8 @@ use feed::derive::world::{Work, WorkKey, World};
 use feed::wake::Sender;
 use feed::worksearch::{Search, work_query};
 
-use crate::over::go;
-use crate::{App, Screen};
-use crate::wake::channel;
+use crate::App;
+use agenthail_ui::wake::channel;
 
 pub const SETTLE: Duration = Duration::from_millis(200);
 const AGAIN: Duration = Duration::from_millis(500);
@@ -112,7 +111,7 @@ pub fn requery(s: &mut App) {
     let st = &mut s.ov.worksearch;
     if st.asked.is_some() {
         st.stale = true;
-        crate::wake::by(st.landed.map_or_else(std::time::Instant::now, |at| at + AGAIN));
+        agenthail_ui::wake::by(st.landed.map_or_else(std::time::Instant::now, |at| at + AGAIN));
     }
 }
 
@@ -151,7 +150,7 @@ fn ask(s: &mut App, q: String) {
     st.stale = false;
     st.basis = s.ov.d.jump_basis();
     let seq = st.requests;
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         s.ov.worksearch.answered = seq;
         s.ov.worksearch.asked = Some((q, seq, Some(Err("Work search needs a running Agenthail.".into()))));
         return;
@@ -193,7 +192,7 @@ fn settle(s: &mut App) -> bool {
 
 fn due_again(st: &State) -> bool {
     let waiting = st.asked.as_ref().is_some_and(|(_, seq, _)| *seq != st.answered);
-    st.stale && !waiting && st.landed.is_none_or(|at| crate::wake::due_after(at, AGAIN))
+    st.stale && !waiting && st.landed.is_none_or(|at| agenthail_ui::wake::due_after(at, AGAIN))
 }
 
 pub fn wait(s: &App) -> Option<f64> {
@@ -287,7 +286,7 @@ pub fn drain(s: &mut App) -> bool {
     let reads = &s.ov.worksearch.reads;
     s.ov.worksearch.retries.retain(|k, (at, _)| at.is_finite() || reads.contains_key(k));
     let clock = s.clock;
-    let due: Vec<WorkKey> = s.ov.worksearch.retries.iter().filter(|(_, (at, _))| crate::wake::due_clock(*at, clock)).map(|(k, _)| k.clone()).collect();
+    let due: Vec<WorkKey> = s.ov.worksearch.retries.iter().filter(|(_, (at, _))| agenthail_ui::wake::due_clock(*at, clock)).map(|(k, _)| k.clone()).collect();
     for key in due {
         s.ov.worksearch.retries.entry(key.clone()).and_modify(|(at, _)| *at = f64::INFINITY);
         if !loaded(s, &key) && s.ov.worksearch.found.contains_key(&key) && !s.ov.worksearch.reads.contains_key(&key) {
@@ -303,7 +302,7 @@ fn loaded(s: &App, key: &WorkKey) -> bool {
 }
 
 fn read(s: &mut App, key: &WorkKey) {
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         s.ov.worksearch.opening.insert(key.clone(), Some("Opening this work item needs a running Agenthail.".into()));
         return;
     };
@@ -343,7 +342,7 @@ pub fn read_back(s: &mut App, key: &WorkKey) {
         }
         return;
     }
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     let (tx, key, started) = (s.ov.worksearch.tx.clone(), key.clone(), std::time::Instant::now());
     std::thread::spawn(move || {
         let read = client.found_work(&key.ledger, &key.id);
@@ -353,7 +352,7 @@ pub fn read_back(s: &mut App, key: &WorkKey) {
 
 pub fn open(s: &mut App, key: &WorkKey) {
     let key = s.ov.worksearch.retired.get(&key.ledger).map_or_else(|| key.clone(), |now| WorkKey::new(now, &key.id));
-    go(s, Screen::Work(key));
+    crate::over::nav::go(s, agenthail_ui::nav::Route::Work { key: key });
 }
 
 pub fn reread(s: &mut App, key: &WorkKey) {
@@ -364,7 +363,7 @@ pub fn reread(s: &mut App, key: &WorkKey) {
 
 pub fn ledger_changed(s: &mut App, ledger: Option<&str>) {
     requery(s);
-    let Screen::Work(key) = s.screen.clone() else { return };
+    let Some(agenthail_ui::nav::Route::Work { key }) = s.route().cloned() else { return };
     if ledger.is_none_or(|l| l == key.ledger) {
         reread(s, &key);
     }
@@ -376,7 +375,6 @@ pub fn follow(s: &mut App, before: &HashMap<String, HashSet<String>>) {
         return;
     }
     requery(s);
-    let rekey = |key: &WorkKey| moved.get(&key.ledger).map(|now| WorkKey::new(now, &key.id));
     let st = &mut s.ov.worksearch;
     let held: Vec<WorkKey> = st.found.keys().chain(st.opening.keys()).chain(st.reads.keys()).chain(st.retries.keys()).filter(|k| moved.contains_key(&k.ledger)).cloned().collect();
     for old in held {
@@ -391,17 +389,8 @@ pub fn follow(s: &mut App, before: &HashMap<String, HashSet<String>>) {
         search.rekey(&moved);
     }
     feed::worksearch::retire(&mut st.retired, &moved);
-    s.ov.history.map(|place| match place {
-        crate::over::nav::Place::Work(key) => rekey(key).map(crate::over::nav::Place::Work),
-        _ => None,
-    });
     s.ov.world_changed();
-    if let Screen::Work(key) = &s.screen
-        && let Some(now) = rekey(key)
-    {
-        s.screen = Screen::Work(now.clone());
-        reread(s, &now);
-    }
+    crate::over::nav::ledgers_moved(s, &moved);
 }
 
 pub fn note(s: &App, key: &WorkKey) -> Option<String> {

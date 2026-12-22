@@ -10,9 +10,8 @@ use rune_kit::diff::{DiffState, DiffView, parse};
 use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit, Spinner};
 
 use crate::App;
-use crate::over::open_session;
 use crate::over::ui::{BODY, META, strong, weak};
-use crate::wake::channel;
+use agenthail_ui::wake::channel;
 
 const HISTORY_LIMIT: usize = 50;
 
@@ -80,7 +79,7 @@ pub fn open_history(s: &mut App, host: Host) {
 
 fn load(s: &mut App) {
     let Some(host) = s.ov.ext.sheets.history.as_ref().map(|h| h.host.clone()) else { return };
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         if let Some(h) = s.ov.ext.sheets.history.as_mut() {
             h.changes = Some(Err("Fixture mode: no daemon to read history from.".into()));
         }
@@ -103,7 +102,7 @@ fn toggle_patch(s: &mut App, rev: String) {
         return;
     }
     let host = h.host.clone();
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     let (tx, seq) = (s.ov.ext.sheets.tx.clone(), next(s));
     if let Some(h) = s.ov.ext.sheets.history.as_mut() {
         h.patch = Some((rev.clone(), seq, None));
@@ -119,7 +118,7 @@ fn undo(s: &mut App, rev: String) {
     if h.undoing.is_some() {
         return;
     }
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         s.ov.notice = Some("Fixture mode: not sent".into());
         return;
     };
@@ -156,7 +155,7 @@ fn start(s: &mut App) {
     if b.starting || message.is_empty() {
         return;
     }
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         s.ov.notice = Some("Fixture mode: not sent".into());
         return;
     };
@@ -222,15 +221,15 @@ fn settle(s: &mut App, done: Done) {
                     s.ov.ext.sheets.building = None;
                     crate::over::extensions::relist(s, &host);
                     if let Some(id) = started.session_id() {
-                        open_session(s, &id);
+                        crate::over::nav::go(s, agenthail_ui::nav::Route::session(&id));
                         if let Some(failure) = &started.failure {
-                            s.ov.notice = Some(format!("The builder session was made, but it may not have started: {failure}"));
+                            s.ov.notice = Some(format!("The builder chat was made, but it may not have started: {failure}"));
                         } else if started.unconfirmed() {
-                            s.ov.notice = Some("The builder session was made, but the daemon hasn't confirmed its first message ran yet.".into());
+                            s.ov.notice = Some("The builder chat was made, but the daemon hasn't confirmed its first message ran yet.".into());
                         }
                     }
                 }
-                Err(e) if e.maybe_delivered => b.failure = Some(format!("It may have started anyway: {}. Check your sessions before trying again.", e.message)),
+                Err(e) if e.maybe_delivered => b.failure = Some(format!("It may have started anyway: {}. Check your chats before trying again.", e.message)),
                 Err(e) => b.failure = Some(e.message),
             }
         }
@@ -290,13 +289,16 @@ fn change_row(s: &App, h: &History, change: &Change, k: &Kit) -> El {
     if let Some((_, _, shown)) = h.patch.as_ref().filter(|_| open) {
         card = card.child(match shown {
             None => row().gap(6.0).items_center().child(Spinner::new().size(k.text_size(11.0)).build(k)).child(text("Reading the patch…".to_string()).font(k.text(META)).color(weak(k))),
-            Some(Err(error)) => text(error.clone()).font(k.text(META)).color(crate::theme::failed()).wrap().w_full(),
+            Some(Err(error)) => text(error.clone()).font(k.text(META)).color(agenthail_ui::theme::fail()).wrap().w_full(),
             Some(Ok(truncated)) => {
                 let mut patch = col().w_full().gap(4.0);
                 if s.ov.ext.sheets.diff.files().is_empty() {
                     patch = patch.child(text("This change has no file differences to show.".to_string()).font(k.text(META)).color(weak(k)));
                 } else {
-                    patch = patch.child(el().w_full().h(320.0).radius(8.0).border(1.0, crate::over::ui::edge()).child(DiffView::new(|s: &App| &s.ov.ext.sheets.diff, |s: &mut App| &mut s.ov.ext.sheets.diff).key("ext-change-diff").build(s, k)));
+                    patch = patch.child(el().w_full().h(320.0).radius(8.0).border(1.0, crate::over::ui::edge()).child({
+                        let (solid, look) = crate::look::diff(k, crate::look::Surface::Float);
+                        DiffView::new(|s: &App| &s.ov.ext.sheets.diff, |s: &mut App| &mut s.ov.ext.sheets.diff).key("ext-change-diff").look(look).build(s, &solid)
+                    }));
                 }
                 if *truncated {
                     patch = patch.child(text("Cut: the change is larger than this view.".to_string()).font(k.text(META)).color(weak(k)));
@@ -312,11 +314,11 @@ fn history_dialog(s: &App, h: &History, layer: &mut Vec<El>, k: &Kit) {
     let note = if h.host.is_local() { "Changes are kept as they are made. Undo any change here.".to_string() } else { format!("Changes on {}. Undo any change here.", h.host.name) };
     let mut body = col().w_full().gap(8.0).px(16.0).pb(16.0);
     if let Some(failure) = &h.failure {
-        body = body.child(text(failure.clone()).font(k.text(META)).color(crate::theme::failed()).wrap().w_full());
+        body = body.child(text(failure.clone()).font(k.text(META)).color(agenthail_ui::theme::fail()).wrap().w_full());
     }
     body = body.child(match &h.changes {
         None => row().w_full().h(120.0).items_center().justify_center().child(Spinner::new().size(k.text_size(14.0)).build(k)),
-        Some(Err(error)) => text(error.clone()).font(k.text(META)).color(crate::theme::failed()).wrap().w_full(),
+        Some(Err(error)) => text(error.clone()).font(k.text(META)).color(agenthail_ui::theme::fail()).wrap().w_full(),
         Some(Ok(changes)) if changes.is_empty() => text("No changes recorded yet.".to_string()).font(k.text(BODY)).color(weak(k)),
         Some(Ok(changes)) => col().key("ext-history-list").w_full().max_h(460.0).scroll(ScrollSpec { stick_bottom: false }).children(changes.iter().map(|c| change_row(s, h, c, k))),
     });
@@ -333,8 +335,8 @@ fn build_dialog(b: &Building, layer: &mut Vec<El>, k: &Kit) {
         .px(10.0)
         .py(7.0)
         .radius(8.0)
-        .fill(crate::theme::wash())
-        .border(1.0, crate::theme::line())
+        .fill(agenthail_ui::theme::hover())
+        .border(1.0, agenthail_ui::theme::line())
         .color(strong(k))
         .placeholder("A board of open work across my projects".to_string(), weak(k))
         .on_edit(|s: &mut App| match s.ov.ext.sheets.building.as_mut() {
@@ -343,7 +345,7 @@ fn build_dialog(b: &Building, layer: &mut Vec<El>, k: &Kit) {
         });
     let mut body = col().w_full().gap(10.0).px(16.0).pb(16.0).child(input);
     if let Some(failure) = &b.failure {
-        body = body.child(text(failure.clone()).font(k.text(META)).color(crate::theme::failed()).wrap().w_full());
+        body = body.child(text(failure.clone()).font(k.text(META)).color(agenthail_ui::theme::fail()).wrap().w_full());
     }
     let empty = b.text.text.trim().is_empty();
     let buttons = row()
@@ -354,7 +356,7 @@ fn build_dialog(b: &Building, layer: &mut Vec<El>, k: &Kit) {
         .child(small(if b.starting { "Starting…" } else { "Start Builder" }, ButtonVariant::Contrast).disabled(b.starting || empty).on_press(start).build(k).key("ext-build-start"));
     let title = build_title((!b.host.is_local()).then_some(b.host.name.as_str()));
     Dialog::new("ext-build", title)
-        .description("Describe what it should show or do. A builder session starts, and its changes are kept as it makes them.")
+        .description("Describe what it should show or do. A builder chat starts, and its changes are kept as it makes them.")
         .open(true)
         .fit()
         .width(480.0)

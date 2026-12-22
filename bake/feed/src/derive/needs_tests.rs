@@ -216,7 +216,7 @@ fn a_computer_whose_inbox_was_not_read_keeps_its_sessions_own_signals() {
 fn a_session_the_inbox_lists_is_not_listed_again_from_its_own_signal() {
     let w = world(vec![session("asker", json!({"attention": {"kind": "ask", "reason": "Which plan?"}}))]);
     let unread = Inbox { decisions: vec![decision("waiting", "asker", "request", "Which port?")], ..Default::default() };
-    assert_eq!(sessions_of(w.needs_with(Some(&unread))).len(), 1, "one need for the session, the one its decision backs");
+    assert_eq!(sessions_of(w.needs_with(Some(&unread))).len(), 1, "one need for the chat, the one its decision backs");
 }
 
 #[test]
@@ -365,7 +365,7 @@ fn a_copy_whose_watch_turned_back_on_waits_for_its_read_and_ties_go_to_the_first
         assert_eq!(shown(first, second), "passing", "a watched copy not read since its watch turned on doesn't beat a read one");
     }
     for (first, second) in [(("b", pr(true, "passing", Some(AT))), ("a", pr(true, "failing", Some(AT)))), (("a", pr(true, "failing", Some(AT))), ("b", pr(true, "passing", Some(AT))))] {
-        assert_eq!(shown(first, second), "failing", "tied copies go to the session first by id, as the work page picks them");
+        assert_eq!(shown(first, second), "failing", "tied copies go to the chat first by id, as the work page picks them");
     }
 }
 
@@ -592,7 +592,7 @@ fn a_paired_computers_decision_names_its_session_project_and_computer_without_an
         [
             ("@importer on forge".to_string(), "web".to_string(), "Pick a parser".to_string()),
             ("@merger on forge".to_string(), "web".to_string(), "Merge?".to_string()),
-            ("A session on forge".to_string(), String::new(), "Ship it?".to_string()),
+            ("A chat on forge".to_string(), String::new(), "Ship it?".to_string()),
             ("Tidy the docs on forge".to_string(), "docs".to_string(), "Which tone?".to_string()),
         ]
     );
@@ -618,7 +618,7 @@ fn a_nameless_actor_and_an_unloaded_review_still_take_the_name_the_other_compute
         got,
         [
             ("Pick a parser".to_string(), "@importer on forge".to_string()),
-            ("Tidy the docs".to_string(), "A session on forge".to_string()),
+            ("Tidy the docs".to_string(), "A chat on forge".to_string()),
             ("Wire the export".to_string(), "@exporter on forge".to_string()),
         ]
     );
@@ -864,4 +864,24 @@ fn a_computer_never_read_shows_no_wait_the_person_dismissed() {
     waiting["attention"] = json!({"kind": "turn", "reason": "Pick a name"});
     let got: Vec<(String, NeedKind)> = needs(vec![session("dismissed", dismissed), session("waiting", waiting)]).into_iter().map(|n| (n.0, n.1)).collect();
     assert_eq!(got, [("waiting".to_string(), NeedKind::Waiting)]);
+}
+
+#[test]
+fn a_stop_with_no_reason_is_named_by_what_the_chat_shows_then_by_the_chat() {
+    let stopped = |id: &str, label: &str| session(id, json!({"name": format!("Chat {id}"), "attention": {"kind": "stopped", "reason": ""}, "display": {"kind": "stopped", "label": label}}));
+    let shown = needs(vec![stopped("a", "Which branch should I use?"), stopped("b", "")]);
+    let title = |id: &str| shown.iter().find(|n| n.0 == id).map(|n| n.2.clone()).unwrap_or_else(|| panic!("{id} needs you"));
+    assert_eq!(title("a"), "Which branch should I use?", "the chat's own line names the card");
+    assert_eq!(title("b"), "Chat b", "with nothing else to say, the chat's name does");
+    assert!(shown.iter().all(|n| !n.2.trim().is_empty()), "no card is left without a title: {shown:?}");
+}
+
+#[test]
+fn a_review_with_no_title_and_no_local_item_is_named_by_its_item() {
+    let w = world(vec![session("s", json!({}))]);
+    let untitled = Decision { key: "review:repo:o/r:r-W5".into(), group: "review".into(), work_item: "r-W5".into(), ledger_key: "repo:o/r".into(), host: "h2".into(), ..Default::default() };
+    let inbox = Inbox { decisions: vec![untitled], read: vec!["h2".into()], ..Default::default() };
+    let needs = w.needs_with(Some(&inbox));
+    let review = needs.iter().find(|n| n.target == Target::Work(WorkKey::new("repo:o/r", "r-W5"))).expect("the review needs you");
+    assert_eq!(review.title, "Work item W5", "an untitled review still has a name");
 }

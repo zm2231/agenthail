@@ -85,18 +85,18 @@ impl Gone {
         match (&self.read_error, &self.why) {
             (Some(_), _) => "Nothing could be read from this conversation.".into(),
             (None, Why::Offline(_)) => "Its conversation can't be read while it's offline.".into(),
-            (None, _) => "Agenthail returned no conversation for this session.".into(),
+            (None, _) => "Agenthail returned no conversation for this chat.".into(),
         }
     }
 
     pub fn note(&self) -> String {
         match &self.why {
-            Why::Archived => "This session was archived. You're reading what it last had.".into(),
-            Why::Offline(host) if host.is_empty() => "This session is offline because its computer isn't reachable.".into(),
-            Why::Offline(host) => format!("This session is offline because {host} isn't reachable."),
-            Why::Stopped => "This session isn't running. You're reading what it last had.".into(),
-            Why::Unlisted => "Agenthail no longer lists this session. You're reading what it last had.".into(),
-            Why::Unchecked(e) => format!("Agenthail no longer lists this session, and couldn't check whether it was archived: {e}"),
+            Why::Archived => "This chat was archived. You're reading what it last had.".into(),
+            Why::Offline(host) if host.is_empty() => "This chat is offline because its computer isn't reachable.".into(),
+            Why::Offline(host) => format!("This chat is offline because {host} isn't reachable."),
+            Why::Stopped => "This chat isn't running. You're reading what it last had.".into(),
+            Why::Unlisted => "Agenthail no longer lists this chat. You're reading what it last had.".into(),
+            Why::Unchecked(e) => format!("Agenthail no longer lists this chat, and couldn't check whether it was archived: {e}"),
         }
     }
 }
@@ -206,8 +206,8 @@ pub fn classify(id: &str, detail: &Detail, listing: Listing, known: Option<&Sess
         return Err(Lost::Moved(now));
     }
     match (detail, &listed) {
-        (Detail::Missing, _) => return Err(Lost::Deleted("Agenthail has no session with this id any more.".into())),
-        (Detail::Failed(e), None) => return Err(Lost::Failed(format!("Couldn't look this session up: {e}"))),
+        (Detail::Missing, _) => return Err(Lost::Deleted("Agenthail has no chat with this id any more.".into())),
+        (Detail::Failed(e), None) => return Err(Lost::Failed(format!("Couldn't look this chat up: {e}"))),
         _ => {}
     }
     let mut row = listed.clone().or_else(|| known.cloned()).or_else(|| detail.row(id)).unwrap_or_else(|| Session { id: id.to_string(), ..Session::default() });
@@ -355,7 +355,7 @@ mod tests {
         let listed = row(json!({"id": "s1", "status": "offline", "host": {"state": "local"}, "capabilities": {"lifecycle": {"resume": true}}}));
         let g = classify("s1", &detail(), Listing::Found(listed), None).unwrap();
         assert_eq!((g.why.clone(), g.fix), (Why::Stopped, Some(Fix::Resume)));
-        assert_eq!(g.note(), "This session isn't running. You're reading what it last had.");
+        assert_eq!(g.note(), "This chat isn't running. You're reading what it last had.");
         let open = row(json!({"id": "s1", "open": true, "current": true, "host": {"state": "local"}}));
         assert_eq!(classify("s1", &detail(), Listing::Found(open), None).unwrap().why, Why::Unlisted);
     }
@@ -366,7 +366,7 @@ mod tests {
         let g = classify("s1", &Detail::Unreachable, Listing::Absent, Some(&known)).unwrap();
         assert_eq!(g.why, Why::Offline("buildbox".into()));
         assert_eq!(g.fix, None);
-        assert_eq!(g.note(), "This session is offline because buildbox isn't reachable.");
+        assert_eq!(g.note(), "This chat is offline because buildbox isn't reachable.");
         let able = row(json!({"id": "s1", "host": {"name": "buildbox", "state": "disconnected"}, "capabilities": {"lifecycle": {"resume": true}}}));
         let g = classify("s1", &Detail::Failed("timeout".into()), Listing::Found(able), None).unwrap();
         assert_eq!((g.why, g.fix), (Why::Offline("buildbox".into()), Some(Fix::Resume)));
@@ -407,7 +407,7 @@ mod tests {
 
     #[test]
     fn a_session_the_daemon_never_heard_of_gives_an_error_not_a_spinner() {
-        assert!(matches!(classify("s1", &Detail::Missing, Listing::Absent, None), Err(Lost::Deleted(m)) if m.contains("no session")));
+        assert!(matches!(classify("s1", &Detail::Missing, Listing::Absent, None), Err(Lost::Deleted(m)) if m.contains("no chat")));
         assert!(matches!(classify("s1", &Detail::Failed("refused".into()), Listing::Absent, None), Err(Lost::Failed(m)) if m.contains("refused")));
         let g = classify("s1", &Detail::Unreachable, Listing::Absent, None).unwrap();
         assert_eq!((g.row.id.as_str(), &g.why), ("s1", &Why::Offline(String::new())));
@@ -445,7 +445,7 @@ mod tests {
     #[test]
     fn a_lookup_that_fails_shows_the_error_even_with_a_remembered_row() {
         let known = row(json!({"id": "s1", "name": "Fix it", "host": {"state": "local"}}));
-        assert!(matches!(classify("s1", &Detail::Missing, Listing::Absent, Some(&known)), Err(Lost::Deleted(m)) if m.contains("no session")));
+        assert!(matches!(classify("s1", &Detail::Missing, Listing::Absent, Some(&known)), Err(Lost::Deleted(m)) if m.contains("no chat")));
         assert!(matches!(classify("s1", &Detail::Failed("refused".into()), Listing::Unchecked("refused".into()), Some(&known)), Err(Lost::Failed(m)) if m.contains("refused")));
     }
 

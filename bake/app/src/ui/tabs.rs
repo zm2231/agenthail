@@ -1,52 +1,40 @@
+use std::collections::HashMap;
+
+use agenthail_ui::nav::{Event, Link, Nav, ProjectView, Route, State as Tab, TabId, Want};
+use agenthail_ui::rows::Part;
+use agenthail_ui::theme::{META, ink, ink2};
 use feed::derive::needs::Target;
-use feed::tabs::{self, Tabs};
-use rune::{El, Tx, row, text};
-use rune_kit::shell::{TabItem, TabItemStatus, TabOrientation, TabStrip};
-use rune_kit::{Kit, Menu, MenuItem};
+use rune::{Color, El, Tx, el, row, text};
+use rune_kit::shell::{TabItem, TabItemStatus, TabOrientation, TabOverflow, TabStrip};
+use rune_kit::{Kit, Menu, MenuEntry, MenuItem};
+use rune_theme_opencode::icons;
+use serde_json::{Value, json};
 
 use super::window::{self, MAIN};
-use crate::theme::{META, accent, muted};
-use crate::over::rows::Part;
-use crate::{App, Screen};
+use crate::App;
 
 pub const REOPEN_SECS: f64 = 6.0;
-pub const ARCHIVED_SECS: f64 = 10.0;
+const SCHEME: &str = "agenthail";
+const STRIP: &str = "session-tabs";
+const LIST: &str = "tab-list";
+const TAB_MIN: f32 = 96.0;
+const TAB_MAX: f32 = 224.0;
+const TAB_GAP: f32 = 6.0;
+const TAB_RADIUS: f32 = 6.0;
+const LIST_WIDTH: f32 = 40.0;
 
-#[derive(Clone)]
-pub struct Archived {
-    pub id: String,
-    pub title: String,
-    pub until: f64,
-    pub unarchiving: bool,
-    pub failed: bool,
-    pub unsure: bool,
-}
-
+#[derive(Default)]
 pub struct State {
-    pub tabs: Tabs,
-    pub capacity: usize,
-    start: f32,
-    end: f32,
-    right: f32,
-    framed: (f32, f32),
-    owed: bool,
-    pub closed: Option<(String, String, f64)>,
-    closed_titles: Vec<(String, String)>,
-    displaced: Vec<tabs::Displaced>,
-    making_room: bool,
-    started: Vec<String>,
-    moving: Vec<(String, String, bool)>,
-    pub archived: Option<Archived>,
-    pub menu: Option<(String, rune::PointerPress)>,
-    restoring: bool,
-    unlisted: bool,
+    pub width: Option<f32>,
+    pub listing: bool,
+    pub list_sub: bool,
+    shown_at: Option<(TabId, u32, usize)>,
+    used: Vec<TabId>,
+    pub closed: Option<(Route, String, f64)>,
+    closed_titles: Vec<(Route, String)>,
+    pub menu: Option<(TabId, rune::PointerPress)>,
+    names: HashMap<String, (Option<String>, Option<String>)>,
     last_on: Option<bool>,
-}
-
-impl Default for State {
-    fn default() -> State {
-        State { tabs: Tabs::default(), capacity: usize::MAX, start: 0.0, end: 0.0, right: 0.0, framed: (0.0, 0.0), owed: false, closed: None, closed_titles: Vec::new(), displaced: Vec::new(), making_room: false, started: Vec::new(), moving: Vec::new(), archived: None, menu: None, restoring: false, unlisted: false, last_on: None }
-    }
 }
 
 pub fn on() -> bool {
@@ -57,22 +45,30 @@ fn in_main(s: &App) -> bool {
     s.windows.current() == MAIN
 }
 
-fn on_tab_screen(s: &App) -> bool {
-    matches!(s.screen, Screen::Session | Screen::NewSession)
+pub fn strip_on(s: &App) -> bool {
+    on() && in_main(s)
 }
 
-fn showing(s: &App, id: &str) -> bool {
-    match s.screen {
-        Screen::Session => s.selected.as_deref() == Some(id),
-        Screen::NewSession => id == tabs::NEW_SESSION,
-        _ => false,
+pub fn shown(s: &App) -> bool {
+    strip_on(s) && (s.nav.tabs().len() > 1 || s.tabs.closed.is_some())
+}
+
+pub fn seen(s: &mut App) {
+    let id = s.nav.ids()[s.nav.active()];
+    let live: Vec<TabId> = s.nav.ids().to_vec();
+    s.tabs.used.retain(|u| *u != id && live.contains(u));
+    s.tabs.used.push(id);
+    if s.tabs.menu.as_ref().is_some_and(|(m, _)| !live.contains(m)) {
+        s.tabs.menu = None;
     }
 }
 
-fn title(s: &App, id: &str, label: &str) -> String {
-    match crate::session(s, id) {
-        Some(x) => tabs::title(x.alias.as_deref(), Some(&x.name), id, label),
-        None => s.tabs.tabs.tabs().iter().find(|t| t.id == id).map(|t| tabs::title(t.alias.as_deref(), t.name.as_deref(), id, label)).unwrap_or_else(|| tabs::title(None, None, id, label)),
+pub fn rekeyed(s: &mut App, from: &str, to: &str) {
+    let moved = Route::session(from);
+    for (route, _) in s.tabs.closed.iter_mut().map(|(r, t, _)| (r, t)).chain(s.tabs.closed_titles.iter_mut().map(|(r, t)| (r, t))) {
+        if *route == moved {
+            *route = Route::session(to);
+        }
     }
 }
 
@@ -80,87 +76,27 @@ fn needs_you(s: &App, id: &str) -> bool {
     s.ov.needs.iter().any(|n| n.target == Target::Session(id.to_string()))
 }
 
-fn holds(s: &App, id: &str) -> bool {
-    if id == tabs::NEW_SESSION {
-        return s.new_session.as_ref().is_some_and(|x| !x.untouched());
-    }
-    s.tabs.started.iter().any(|x| x == id) || !s.drafts.get(id).trim().is_empty() || needs_you(s, id) || crate::session(s, id).is_some_and(|x| x.pinned())
-}
-
-fn name(s: &mut App, id: &str) {
-    let (alias, name) = match crate::session(s, id) {
-        Some(x) => (x.alias.clone(), Some(x.name.clone())),
-        None => return,
-    };
-    s.tabs.tabs.name(id, alias.as_deref(), name.as_deref());
-}
-
-pub fn shown(s: &mut App, id: &str) {
-    if !in_main(s) {
-        return;
-    }
-    if !on() {
-        if id != tabs::NEW_SESSION && !holds(s, tabs::NEW_SESSION) {
-            s.new_session = None;
-        }
-        return;
-    }
-    leave_new_session(s, id);
-    let added = !s.tabs.tabs.contains(id);
-    s.tabs.tabs.open(id);
-    s.tabs.displaced.retain(|d| d.tab.id != id);
-    name(s, id);
-    if added {
-        s.tabs.making_room = id == tabs::NEW_SESSION;
-        s.tabs.owed |= s.tabs.capacity == usize::MAX;
-        fit(s);
+fn shown_route(tab: &Tab) -> Option<&Route> {
+    match tab {
+        Tab::Showing { route, .. } | Tab::Gone { route, .. } => Some(route),
+        Tab::Resolving { .. } => None,
     }
 }
 
-pub fn add(s: &mut App, id: &str) {
-    if !in_main(s) || !on() || s.tabs.tabs.contains(id) {
-        return;
+fn saved_route(tab: &Tab) -> Route {
+    match tab {
+        Tab::Showing { route, .. } | Tab::Gone { route, .. } => route.clone(),
+        Tab::Resolving { want, .. } => want.route(),
     }
-    s.tabs.tabs.add_behind(id);
-    s.tabs.displaced.retain(|d| d.tab.id != id);
-    s.tabs.started.push(id.to_string());
-    name(s, id);
-    s.tabs.owed |= s.tabs.capacity == usize::MAX;
-    fit(s);
-}
-
-fn fit(s: &mut App) {
-    let capacity = s.tabs.capacity;
-    let named: Vec<(String, String)> = s.tabs.tabs.tabs().iter().map(|t| (t.id.clone(), title(s, &t.id, "alias"))).collect();
-    let before = s.tabs.tabs.clone();
-    let mut tabs = std::mem::take(&mut s.tabs.tabs);
-    let shut = tabs.fit(capacity, |id| holds(s, id));
-    s.tabs.tabs = tabs;
-    if s.tabs.making_room && capacity != usize::MAX {
-        s.tabs.making_room = false;
-        if s.tabs.tabs.contains(tabs::NEW_SESSION) {
-            s.tabs.displaced = before.displaced(&shut, tabs::NEW_SESSION);
-        }
-    }
-    forget_new_session(s);
-    if shut.is_empty() {
-        return;
-    }
-    let mut titles: Vec<(String, String)> = shut.iter().rev().filter_map(|id| named.iter().find(|(n, _)| n == id).cloned()).collect();
-    if s.tabs.closed.is_some() {
-        titles.extend(s.tabs.closed_titles.iter().cloned());
-    }
-    s.tabs.closed_titles = titles;
-    note_closed(s, s.clock + REOPEN_SECS);
 }
 
 fn note_closed(s: &mut App, until: f64) {
-    let Some((last, _)) = s.tabs.closed_titles.first() else {
+    let Some((last, _)) = s.tabs.closed_titles.first().cloned() else {
         s.tabs.closed = None;
         return;
     };
     let titles: Vec<String> = s.tabs.closed_titles.iter().map(|(_, t)| t.clone()).collect();
-    s.tabs.closed = Some((last.clone(), closed_words(&titles), until));
+    s.tabs.closed = Some((last, closed_words(&titles), until));
 }
 
 fn closed_words(titles: &[String]) -> String {
@@ -171,342 +107,188 @@ fn closed_words(titles: &[String]) -> String {
     }
 }
 
-pub fn unmeasured(s: &mut App) {
-    (s.tabs.capacity, s.tabs.start, s.tabs.end, s.tabs.right) = (usize::MAX, 0.0, 0.0, 0.0);
+fn measured(s: &mut App, width: f32) {
+    if s.tabs.width.is_none_or(|w| (w - width).abs() > 0.5) {
+        s.tabs.width = Some(width);
+    }
 }
 
-pub fn trailing_at(s: &mut App, r: [f32; 4]) {
-    (s.tabs.end, s.tabs.right) = (r[0], r[0] + r[2]);
-    refit(s);
+fn overflows(s: &App, k: &Kit) -> bool {
+    let n = s.nav.tabs().len() as f32;
+    s.tabs.width.is_some_and(|w| n * k.text_size(TAB_MIN).max(TAB_MIN) + (n - 1.0) * TAB_GAP > w)
 }
 
-fn refit(s: &mut App) {
-    let (start, end) = (s.tabs.start, s.tabs.end);
-    if start <= 0.0 || end <= 0.0 {
+pub fn reveal(s: &mut App, tx: &mut Tx) {
+    if !shown(s) {
+        s.tabs.shown_at = None;
         return;
     }
-    let frame = (start, s.tabs.right);
-    let moved = frame != s.tabs.framed;
-    s.tabs.framed = frame;
-    s.tabs.capacity = tabs::capacity(end - start - BAR_GAP);
-    if std::mem::take(&mut s.tabs.owed) | moved {
-        fit(s);
+    let Some(width) = s.tabs.width else { return };
+    let id = s.nav.ids()[s.nav.active()];
+    let at = (id, width.round() as u32, s.nav.tabs().len());
+    if s.tabs.shown_at != Some(at) {
+        s.tabs.shown_at = Some(at);
+        tx.scroll_into_view_in(format!("{STRIP}-scroll"), format!("t-{}", key(id)));
     }
 }
 
-fn leave_new_session(s: &mut App, next: &str) {
-    if next != tabs::NEW_SESSION && s.tabs.tabs.active() == Some(tabs::NEW_SESSION) && !holds(s, tabs::NEW_SESSION) {
-        s.tabs.tabs.close(tabs::NEW_SESSION);
-        forget_new_session(s);
-    }
-}
-
-fn show(s: &mut App, id: &str) {
-    if id == tabs::NEW_SESSION {
-        super::new_session::show(s);
-    } else {
-        crate::over::open_session(s, id);
-    }
-}
-
-pub fn activate(s: &mut App, id: &str) {
-    leave_new_session(s, id);
-    s.tabs.tabs.activate(id);
-    show(s, id);
-}
-
-fn show_active(s: &mut App) {
-    match s.tabs.tabs.active().map(str::to_string) {
-        Some(id) => show(s, &id),
-        None => crate::over::go(s, Screen::Now),
-    }
-}
-
-fn forget_new_session(s: &mut App) {
-    if s.tabs.tabs.contains(tabs::NEW_SESSION) {
-        return;
-    }
-    s.new_session = None;
-    s.tabs.making_room = false;
-    let all: Vec<tabs::Displaced> = std::mem::take(&mut s.tabs.displaced).into_iter().filter(|d| !s.tabs.tabs.contains(&d.tab.id)).collect();
-    if all.is_empty() {
-        return;
-    }
-    let room = s.tabs.capacity.saturating_sub(s.tabs.tabs.tabs().len());
-    let (left, back) = all.split_at(all.len().saturating_sub(room));
-    s.tabs.tabs.restore(back);
-    s.tabs.closed_titles.retain(|(id, _)| !all.iter().any(|d| d.tab.id == *id));
-    if !left.is_empty() {
-        let named = left.iter().rev().map(|d| {
-            let t = match crate::session(s, &d.tab.id) {
-                Some(x) => tabs::title(x.alias.as_deref(), Some(&x.name), &d.tab.id, "alias"),
-                None => tabs::title(d.tab.alias.as_deref(), d.tab.name.as_deref(), &d.tab.id, "alias"),
-            };
-            (d.tab.id.clone(), t)
-        });
-        let mut titles: Vec<(String, String)> = named.collect();
-        titles.append(&mut s.tabs.closed_titles);
-        s.tabs.closed_titles = titles;
-        note_closed(s, s.clock + REOPEN_SECS);
-    } else if let Some(until) = s.tabs.closed.as_ref().map(|(_, _, until)| *until) {
-        note_closed(s, until);
-    }
-}
-
-pub fn close(s: &mut App, id: &str) {
-    if id == tabs::NEW_SESSION && super::new_session::keep_started(s) {
-        return;
-    }
-    let showing = showing(s, id);
-    let from = super::new_session::opened_from(s).filter(|_| id == tabs::NEW_SESSION && showing);
-    s.tabs.tabs.close(id);
-    forget_new_session(s);
-    match from {
-        Some(page) => crate::over::go(s, page),
-        None if showing => show_active(s),
-        None => {}
-    }
-}
-
-pub fn close_others(s: &mut App, id: &str) {
-    s.tabs.displaced.clear();
-    s.tabs.tabs.close_others(id);
-    forget_new_session(s);
-    if on_tab_screen(s) && !showing(s, id) {
-        show_active(s);
-    }
-}
-
-pub fn replace(s: &mut App, old: &str, new: &str) {
-    if in_main(s) && on() && s.tabs.tabs.contains(old) {
-        s.tabs.displaced.clear();
-        s.tabs.tabs.replace(old, new);
-        s.tabs.started.push(new.to_string());
-        name(s, new);
-    }
-}
-
-pub fn step(s: &mut App, offset: isize) {
-    if !in_main(s) {
-        return;
-    }
-    if let Some(next) = s.tabs.tabs.neighbour(offset).map(str::to_string) {
-        activate(s, &next);
-    }
-}
-
-pub fn reopen(s: &mut App) {
-    if let Some((id, _, _)) = s.tabs.closed.take() {
-        show(s, &id);
-    }
-}
-
-pub fn to_window(s: &mut App, id: &str) {
-    close(s, id);
-    window::show(s, id);
-}
-
-pub fn active_tab(s: &App) -> Option<&str> {
-    (in_main(s) && on() && on_tab_screen(s)).then(|| s.tabs.tabs.active()).flatten()
-}
-
-pub fn rekeyed(s: &mut App, old: &str, new: &str) {
-    if !s.sessions.iter().any(|x| x.id == new) && !s.tabs.moving.iter().any(|(o, n, _)| o == old && n == new) {
-        s.tabs.moving.push((old.to_string(), new.to_string(), false));
-    }
-}
-
-pub fn listed_moves(s: &mut App, rekeyed: &std::collections::HashMap<String, String>) {
-    for (old, new, known) in &mut s.tabs.moving {
-        *known = feed::composer::current(rekeyed, old) == new.as_str();
-    }
-}
-
-pub fn settles(s: &App) -> bool {
-    s.tabs.moving.iter().any(|(_, _, known)| *known)
-}
-
-pub fn reconcile(s: &mut App, settled: bool) {
-    if s.tabs.unlisted {
-        return;
-    }
-    let rekeyed = s.rekeyed.clone();
-    let mut moving = std::mem::take(&mut s.tabs.moving);
-    let listed = |id: &str| s.sessions.iter().any(|x| x.id == id);
-    moving.retain(|(old, new, known)| !(settled && *known && !listed(old)) && !listed(new));
-    s.tabs.moving = moving.clone();
-    let moving = |id: &str| moving.iter().any(|(_, x, _)| x == id);
-    let showing = (in_main(s) && s.screen == Screen::Session).then(|| s.selected.clone()).flatten();
-    let now = |id: &String| feed::composer::current(&rekeyed, id).to_string();
-    let mut started: Vec<String> = std::mem::take(&mut s.tabs.started).iter().map(now).collect();
-    started.retain(|id| crate::session(s, id).is_none() && s.tabs.tabs.tabs().iter().any(|t| now(&t.id) == *id));
-    s.tabs.started = started;
-    if let Some(a) = s.tabs.archived.as_mut() {
-        a.id = now(&a.id);
-    }
-    let mut displaced = std::mem::take(&mut s.tabs.displaced);
-    for d in &mut displaced {
-        d.tab.id = now(&d.tab.id);
-        d.after = d.after.iter().map(now).collect();
-        d.used_before = d.used_before.iter().map(now).collect();
-        d.used_after = d.used_after.as_ref().map(|after| after.iter().map(now).collect());
-    }
-    displaced.retain(|d| moving(&d.tab.id) || crate::session(s, &d.tab.id).is_some_and(|x| !x.archived));
-    s.tabs.displaced = displaced;
-    let gone = |id: &str| {
-        let id = feed::composer::current(&rekeyed, id);
-        !moving(id) && crate::session(s, id).is_none_or(|x| x.archived)
-    };
-    let left: Vec<(String, String)> = s.tabs.closed_titles.iter().filter(|(id, _)| !gone(id)).map(|(id, t)| (now(id), t.clone())).collect();
-    if left != s.tabs.closed_titles {
-        s.tabs.closed_titles = left;
-        if let Some(until) = s.tabs.closed.as_ref().map(|(_, _, until)| *until) {
-            note_closed(s, until);
+fn session_title(s: &App, id: &str, label: &str) -> String {
+    match crate::session(s, id) {
+        Some(x) => feed::tabs::title(x.alias.as_deref(), Some(&x.name), id, label),
+        None => {
+            let (alias, name) = s.tabs.names.get(id).cloned().unwrap_or_default();
+            feed::tabs::title(alias.as_deref(), name.as_deref(), id, label)
         }
     }
-    let mut tabs = std::mem::take(&mut s.tabs.tabs);
-    let dropped = tabs.reconcile(|id| feed::composer::current(&rekeyed, id).to_string(), |id| {
-        id == tabs::NEW_SESSION || showing.as_deref() == Some(id) || moving(id) || s.tabs.started.iter().any(|x| x == id) || crate::session(s, id).is_some_and(|x| !x.archived)
-    });
-    s.tabs.tabs = tabs;
-    let ids: Vec<String> = s.tabs.tabs.tabs().iter().map(|t| t.id.clone()).collect();
-    for id in ids {
-        name(s, &id);
-    }
-    let dropped: Vec<String> = dropped.iter().map(|id| feed::composer::current(&rekeyed, id).to_string()).collect();
-    if let Some(id) = dropped.iter().find(|id| crate::session(s, id).is_some_and(|x| x.archived)) {
-        let t = title(s, id, "alias");
-        s.tabs.archived = Some(Archived { id: id.clone(), title: t, until: s.clock + ARCHIVED_SECS, unarchiving: false, failed: false, unsure: false });
-    }
-    if s.screen == Screen::Session && s.selected.as_ref().is_some_and(|sel| dropped.contains(sel)) {
-        show_active(s);
-    }
 }
 
-pub fn unarchive(s: &mut App) {
-    let Some(id) = s.tabs.archived.as_ref().filter(|a| !a.unarchiving).map(|a| a.id.clone()) else { return };
-    if crate::ui::session_menu::changing(s, &id) {
-        return;
-    }
-    let Some(a) = s.tabs.archived.as_mut() else { return };
-    (a.unarchiving, a.failed, a.unsure) = (true, false, false);
-    crate::ui::session_menu::run(s, &id, feed::menu::Act::Reopen);
-    if !crate::ui::session_menu::changing(s, &id) {
-        reopened(s, &id, Err(false));
-    }
+fn project_name(s: &App, key: &str) -> String {
+    s.ov.d.project(key).map(|p| p.name.clone()).unwrap_or_else(|| key.rsplit('/').next().unwrap_or(key).to_string())
 }
 
-pub fn reopened(s: &mut App, id: &str, result: Result<(), bool>) {
-    let now = feed::composer::current(&s.rekeyed, id).to_string();
-    let Some(a) = s.tabs.archived.as_mut().filter(|a| feed::composer::current(&s.rekeyed, &a.id) == now) else { return };
-    match result {
-        Ok(()) => {
-            s.tabs.archived = None;
-            crate::over::open_session(s, &now);
+pub fn route_title(s: &App, route: &Route) -> String {
+    let label = crate::look::tabs().label;
+    match route {
+        Route::Home => "Home".into(),
+        Route::Project { key, view } => {
+            let name = project_name(s, key);
+            match view {
+                ProjectView::Overview => name,
+                ProjectView::Decisions => format!("{name} · Decisions"),
+                ProjectView::Work => format!("{name} · Work"),
+                ProjectView::Page(slot) => format!("{name} · {}", crate::over::extensions::label(s, &crate::over::nav::entry_of(slot))),
+            }
         }
-        Err(unsure) => (a.unarchiving, a.failed, a.unsure) = (false, true, unsure),
+        Route::Session { id } => session_title(s, id, &label),
+        Route::Work { key } => s.ov.d.work.get(key).map(|w| crate::over::ui::short_title(&crate::over::plain(&w.text), 40)).unwrap_or_else(|| key.id.clone()),
+        Route::Sessions { .. } => "Chats".into(),
+        Route::Apps => "Apps".into(),
+        Route::Page { slot } => crate::over::extensions::label(s, &crate::over::nav::entry_of(slot)),
+        Route::NewSession { .. } => "New Chat".into(),
     }
 }
 
-fn reopens(s: &App, a: &Archived) -> bool {
-    crate::ui::gone::shown(s, &a.id).is_none_or(|x| x.capabilities.lifecycle.resume)
-}
-
-pub fn expire(s: &mut App) -> bool {
-    let clock = s.clock;
-    let before = (s.tabs.closed.is_some(), s.tabs.archived.clone().map(|a| (a.unarchiving, a.failed, a.unsure)));
-    if let Some(a) = s.tabs.archived.clone().filter(|a| (a.unarchiving || a.failed) && !crate::ui::session_menu::changing(s, &a.id))
-        && crate::session(s, &a.id).is_some_and(|x| !x.archived && (x.open || !a.failed))
-    {
-        s.tabs.archived = None;
-        crate::over::open_session(s, &a.id);
+fn tab_title(s: &App, tab: &Tab) -> String {
+    match tab {
+        Tab::Resolving { want: Want::Session { reference, .. }, .. } => format!("Opening {reference}…"),
+        Tab::Resolving { .. } => "Opening…".into(),
+        Tab::Showing { route, .. } | Tab::Gone { route, .. } => route_title(s, route),
     }
-    if s.tabs.closed.take_if(|(_, _, until)| crate::wake::due_clock(*until, clock)).is_some() {
-        s.tabs.closed_titles.clear();
-    }
-    s.tabs.archived.take_if(|a| !a.unarchiving && !a.failed && crate::wake::due_clock(a.until, clock));
-    before != (s.tabs.closed.is_some(), s.tabs.archived.clone().map(|a| (a.unarchiving, a.failed, a.unsure)))
-}
-
-pub fn strip(s: &App, k: &Kit, sizes: bool) -> Option<El> {
-    strip_part(s, k, sizes).map(|p| p.el())
 }
 
 #[derive(Hash)]
 struct Shown {
-    id: String,
+    id: TabId,
     title: String,
-    project: String,
+    look: Look,
     status: u8,
     marked: bool,
+    active: bool,
 }
 
-pub fn strip_part<'a>(s: &'a App, k: &'a Kit, sizes: bool) -> Option<Part<'a>> {
-    if !in_main(s) || !on() {
+#[derive(Hash)]
+enum Look {
+    Kind(String),
+    Avatar(String),
+    Icon(u8),
+}
+
+fn look(s: &App, tab: &Tab) -> Look {
+    match shown_route(tab) {
+        Some(route) if route.page().is_some() => Look::Icon(3),
+        Some(Route::Session { id }) => Look::Kind(crate::session(s, id).map(|x| x.surface.clone()).unwrap_or_default()),
+        Some(Route::Project { key, .. }) => Look::Avatar(project_name(s, key)),
+        Some(Route::NewSession { .. }) => Look::Icon(1),
+        Some(Route::Sessions { .. }) => Look::Icon(2),
+        Some(Route::Apps | Route::Page { .. }) => Look::Icon(3),
+        Some(Route::Work { .. }) => Look::Icon(4),
+        Some(Route::Home) | None => Look::Icon(0),
+    }
+}
+
+fn status(s: &App, tab: &Tab) -> u8 {
+    match shown_route(tab) {
+        Some(Route::Session { id }) if needs_you(s, id) => 2,
+        Some(Route::Session { id }) if s.ov.d.session(id).is_some_and(feed::derive::sessions::busy) => 1,
+        _ => 0,
+    }
+}
+
+fn key(id: TabId) -> String {
+    format!("tab-{id}")
+}
+
+fn id_of(key: &str) -> Option<TabId> {
+    key.strip_prefix("tab-")?.parse().ok()
+}
+
+pub fn strip(s: &App, k: &Kit) -> Option<El> {
+    strip_part(s, k).map(|p| p.el())
+}
+
+pub fn strip_part<'a>(s: &'a App, k: &'a Kit) -> Option<Part<'a>> {
+    if !shown(s) {
         return None;
     }
     let closed = s.tabs.closed.as_ref().map(|(_, t, _)| t.clone());
-    let archived = s.tabs.archived.as_ref().map(|a| (a.title.clone(), a.failed, a.unsure, a.unarchiving, reopens(s, a)));
-    if s.tabs.tabs.tabs().is_empty() {
-        if closed.is_none() && archived.is_none() {
-            return None;
-        }
-        return Some(Part::row("tab-notices", crate::over::rows::hash(&(&closed, &archived)), move || row().shrink().min_w(0.0).children(notice(s, k))));
-    }
-    let label = crate::look::tabs().label;
-    let shown: Vec<Shown> = s
-        .tabs
-        .tabs
+    let active_id = s.nav.ids()[s.nav.active()];
+    let tabs: Vec<Shown> = s
+        .nav
         .tabs()
         .iter()
-        .map(|t| Shown {
-            id: t.id.clone(),
-            title: title(s, &t.id, &label),
-            project: crate::session(s, &t.id).map(|x| x.project_name()).unwrap_or_default(),
-            status: if needs_you(s, &t.id) {
-                2
-            } else if s.ov.d.session(&t.id).is_some_and(feed::derive::sessions::busy) {
-                1
-            } else {
-                0
-            },
-            marked: s.tabs.menu.as_ref().is_some_and(|(m, _)| *m == t.id),
-        })
+        .zip(s.nav.ids())
+        .map(|(tab, id)| Shown { id: *id, title: tab_title(s, tab), look: look(s, tab), status: status(s, tab), marked: s.tabs.menu.as_ref().is_some_and(|(m, _)| m == id), active: *id == active_id })
         .collect();
-    let active = s.tabs.tabs.active().filter(|_| on_tab_screen(s)).map(str::to_string);
-    let v = crate::over::rows::hash(&(sizes, &shown, &active, &closed, &archived));
+    let active = key(active_id);
+    let overflowing = overflows(s, k);
+    let width = s.tabs.width.map(f32::to_bits);
+    let v = agenthail_ui::rows::hash(&(&tabs, &active, &closed, overflowing, width, s.tabs.listing));
     Some(Part::row("tab-strip", v, move || {
-        let items = shown.into_iter().map(|t| {
+        let (pressed, hover) = (k.c.pressed, k.c.hover);
+        let mut plain = k.clone();
+        plain.c.pressed = Color::TRANSPARENT;
+        plain.c.hover = Color::TRANSPARENT;
+        let count = tabs.len();
+        let items = tabs.into_iter().map(|t| {
             let status = match t.status {
                 2 => Some(TabItemStatus::Attention),
                 1 => Some(TabItemStatus::Busy),
                 _ => None,
             };
-            let id = t.id.clone();
-            let item = TabItem::new(t.id, t.title);
-            let item = if id == tabs::NEW_SESSION { item.icon(&crate::icons::PENCIL) } else { item.avatar(crate::over::ui::avatar(&t.project, 16.0)) };
-            item
-                .status(status)
-                .marked(t.marked)
-                .decorate(move |el, _| el.on_secondary_press(move |s: &mut App, at, _: &mut Tx| s.tabs.menu = Some((id.clone(), at))))
+            let id = t.id;
+            let item = TabItem::new(key(t.id), t.title);
+            let item = match &t.look {
+                Look::Kind(surface) => item.avatar(crate::marks::kind(surface, k)),
+                Look::Avatar(name) => item.avatar(crate::over::ui::avatar(name, k)),
+                Look::Icon(n) => item.icon(look_icon(*n)),
+            };
+            let wash = if t.active { pressed } else if t.marked { hover } else { Color::TRANSPARENT };
+            item.status(status).marked(t.marked).decorate(move |el, _| el.radius(TAB_RADIUS).fill(wash).hover(if wash == Color::TRANSPARENT { hover } else { wash }).on_secondary_press(move |s: &mut App, at, _: &mut Tx| s.tabs.menu = Some((id, at))))
         });
-        let strip = TabStrip::<App>::new("session-tabs", TabOrientation::Horizontal)
+        let mut strip = TabStrip::<App>::new(STRIP, TabOrientation::Horizontal)
             .tabs(items)
-            .active(active.as_deref())
-            .label("Sessions")
-            .on_select(|s: &mut App, id, _| activate(s, id))
-            .on_close(|s: &mut App, id, _| close(s, id))
-            .build(k)
-            .grow(1.0)
-            .min_w(0.0);
-        let strip = if sizes {
-            strip.on_layout(|s: &mut App, r: [f32; 4]| {
-                s.tabs.start = r[0];
-                refit(s);
+            .active(Some(active.as_str()))
+            .label("Tabs")
+            .viewport_width(width.map(f32::from_bits))
+            .overflow(TabOverflow::ShrinkThenScroll { min_width: TAB_MIN, max_width: TAB_MAX, pinned_width: 36.0, fade_width: 24.0 })
+            .gap(TAB_GAP)
+            .overflow_chevrons(false)
+            .fill(Color::TRANSPARENT)
+            .busy_indicator(|k| crate::marks::glyph(crate::marks::Mark::Working, k))
+            .on_select(|s: &mut App, key, _| {
+                if let Some(id) = id_of(key) {
+                    activate(s, id);
+                }
             })
-        } else {
-            strip
-        };
+            .on_close(|s: &mut App, key, _| {
+                if let Some(id) = id_of(key) {
+                    close(s, id);
+                }
+            });
+        if overflowing {
+            strip = strip.trailing_action(list_button(count, k)).trailing_width(k.text_size(LIST_WIDTH));
+        }
+        let strip = strip.build(&plain).grow(1.0).min_w(0.0).on_layout(|s: &mut App, r: [f32; 4]| measured(s, r[2]));
         let mut bar = row().w_full().items_center().gap(BAR_GAP).child(strip);
         if let Some(n) = notice(s, k) {
             bar = bar.child(n);
@@ -515,167 +297,283 @@ pub fn strip_part<'a>(s: &'a App, k: &'a Kit, sizes: bool) -> Option<Part<'a>> {
     }))
 }
 
+fn look_icon(n: u8) -> &'static rune::Icon {
+    match n {
+        1 => &agenthail_ui::icons::PENCIL,
+        2 => &agenthail_ui::icons::MESSAGE,
+        3 => &icons::EXTENSIONS,
+        4 => &icons::CHECKLIST,
+        _ => &agenthail_ui::icons::HOME,
+    }
+}
+
+fn list_button(count: usize, k: &Kit) -> El {
+    let button = row()
+        .key("tab-list-button")
+        .h(k.text_size(24.0))
+        .min_w(k.text_size(28.0))
+        .px(6.0)
+        .gap(2.0)
+        .center()
+        .radius(TAB_RADIUS)
+        .role("button")
+        .label(format!("All {count} tabs"))
+        .focusable(true)
+        .hover(k.c.hover)
+        .on_press(|s: &mut App| s.tabs.listing = !s.tabs.listing)
+        .child(text(count.to_string()).font(k.text(META)).color(ink2()))
+        .child(rune::icon(&agenthail_ui::icons::CHEVRON_DOWN, k.text_size(10.0)).color(ink2()));
+    Menu::new(LIST).trigger(button).build_trigger(k)
+}
+
 const BAR_GAP: f32 = 8.0;
 const NOTICE_PAD: f32 = 8.0;
 const NOTICE_GAP: f32 = 4.0;
 
-#[derive(Clone, Copy, PartialEq)]
-enum Notice {
-    Archived,
-    Closed,
-}
-
-fn notices(s: &App) -> Vec<Notice> {
-    let mut out = Vec::new();
-    if s.tabs.archived.is_some() {
-        out.push(Notice::Archived);
-    }
-    if s.tabs.closed.is_some() {
-        out.push(Notice::Closed);
-    }
-    out
-}
-
-fn notice_words(s: &App, n: Notice) -> Option<(String, &'static str)> {
-    if n == Notice::Closed {
-        let (_, t, _) = s.tabs.closed.as_ref()?;
-        return Some((format!("Closed {t} ·"), "Reopen"));
-    }
-    let a = s.tabs.archived.as_ref()?;
-    Some(match (a.failed, a.unarchiving) {
-        (true, _) if a.unsure => (format!("{} may not have reopened ·", a.title), "Try Again"),
-        (true, _) => (format!("{} didn't reopen ·", a.title), "Try Again"),
-        (false, true) => (format!("Reopening {}…", a.title), ""),
-        (false, false) => (format!("{} was archived ·", a.title), if reopens(s, a) { "Reopen" } else { "Unarchive" }),
-    })
-}
-
 pub fn notice_room(s: &App, k: &Kit) -> f32 {
+    let Some((_, names, _)) = &s.tabs.closed else { return 0.0 };
     let width = |t: &str| rune::text::advance(t, k.text(META));
-    let shown = notices(s);
-    let words: f32 = shown
-        .iter()
-        .filter_map(|n| notice_words(s, *n))
-        .map(|(said, action)| 2.0 * NOTICE_PAD + width(&said) + if action.is_empty() { 0.0 } else { NOTICE_GAP + width(action) })
-        .sum();
-    if shown.is_empty() {
-        return 0.0;
-    }
-    let beside = if s.tabs.tabs.tabs().is_empty() { 0.0 } else { BAR_GAP };
-    beside + words + BAR_GAP * (shown.len() - 1) as f32
+    BAR_GAP + 2.0 * NOTICE_PAD + width(&format!("Closed {names} ·")) + NOTICE_GAP + width("Reopen")
 }
 
 fn notice(s: &App, k: &Kit) -> Option<El> {
-    let shown: Vec<El> = notices(s).into_iter().filter_map(|n| one_notice(s, n, k)).collect();
-    match shown.len() {
-        0 => None,
-        1 => shown.into_iter().next(),
-        _ => Some(row().shrink().min_w(0.0).gap(BAR_GAP).items_center().children(shown)),
+    let (_, names, _) = s.tabs.closed.as_ref()?;
+    let keeps = 2.0 * NOTICE_PAD + NOTICE_GAP + rune::text::advance("Reopen", k.text(META));
+    let why = format!("Reopen {names}");
+    Some(
+        row()
+            .key("tab-reopen")
+            .shrink()
+            .min_w(keeps)
+            .gap(NOTICE_GAP)
+            .px(NOTICE_PAD)
+            .py(3.0)
+            .radius(10.0)
+            .fill(k.c.surface_raised)
+            .child(text(format!("Closed {names} ·")).font(k.text(META)).color(ink2()).truncate().shrink().min_w(0.0))
+            .child(text("Reopen".to_string()).font(k.text(META)).color(ink()))
+            .help(why)
+            .on_press(|s: &mut App| reopen(s)),
+    )
+}
+
+pub fn activate(s: &mut App, id: TabId) {
+    if let Some(i) = s.nav.index_of(id) {
+        crate::over::nav::send(s, Event::ActivateTab(i));
     }
 }
 
-fn one_notice(s: &App, which: Notice, k: &Kit) -> Option<El> {
-    let (said, action) = notice_words(s, which)?;
-    let keeps = if action.is_empty() { 0.0 } else { 2.0 * NOTICE_PAD + NOTICE_GAP + rune::text::advance(action, k.text(META)) };
-    let n = row()
-        .key(if which == Notice::Closed { "tab-reopen" } else { "tab-archived" })
-        .shrink()
-        .min_w(keeps)
-        .gap(NOTICE_GAP)
-        .px(NOTICE_PAD)
-        .py(3.0)
-        .radius(10.0)
-        .fill(k.c.surface_raised)
-        .child(text(said).font(k.text(META)).color(muted()).truncate().shrink().min_w(0.0));
-    if which == Notice::Closed {
-        let names = s.tabs.closed.as_ref().map(|(_, names, _)| names.as_str()).unwrap_or_default();
-        let why = if s.tabs.closed_titles.len() > 1 {
-            format!("Closed {names}. Agenthail closed the least recently used tabs to make room")
-        } else {
-            format!("Closed {names}. Agenthail closed the least recently used tab to make room")
-        };
-        return Some(n.child(text(action.to_string()).font(k.text(META)).color(accent())).help(why).on_press(|s: &mut App| reopen(s)));
+pub fn close(s: &mut App, id: TabId) {
+    if let Some(shut) = shut(s, id) {
+        offer_back(s, vec![shut]);
     }
-    if action.is_empty() {
-        return Some(n);
+}
+
+fn shut(s: &mut App, id: TabId) -> Option<(Route, String)> {
+    let i = s.nav.index_of(id)?;
+    let route = saved_route(&s.nav.tabs()[i]);
+    let title = route_title(s, &route);
+    let form = matches!(route, Route::NewSession { .. });
+    let alone = s.nav.tabs().len() == 1;
+    crate::over::nav::send(s, Event::CloseTab(i));
+    if form {
+        super::new_session::left(s);
     }
-    Some(n.child(text(action.to_string()).font(k.text(META)).color(accent())).on_press(|s: &mut App| {
-        if let Some(a) = s.tabs.archived.as_mut() {
-            a.unarchiving = false;
+    (!form && !(alone && route == Route::Home)).then_some((route, title))
+}
+
+fn offer_back(s: &mut App, mut shut: Vec<(Route, String)>) {
+    if shut.is_empty() {
+        return;
+    }
+    shut.reverse();
+    if s.tabs.closed.is_some() {
+        shut.append(&mut s.tabs.closed_titles);
+    }
+    s.tabs.closed_titles = shut;
+    note_closed(s, s.clock + REOPEN_SECS);
+}
+
+pub fn close_others(s: &mut App, id: TabId) {
+    let others: Vec<TabId> = s.nav.ids().iter().copied().filter(|x| *x != id).collect();
+    activate(s, id);
+    let shut: Vec<(Route, String)> = others.into_iter().filter_map(|other| shut(s, other)).collect();
+    offer_back(s, shut);
+}
+
+pub fn step(s: &mut App, offset: isize) {
+    if !strip_on(s) {
+        return;
+    }
+    let n = s.nav.tabs().len() as isize;
+    let next = ((s.nav.active() as isize + offset) % n + n) % n;
+    crate::over::nav::send(s, Event::ActivateTab(next as usize));
+}
+
+pub fn reopen(s: &mut App) {
+    if let Some((route, _, _)) = s.tabs.closed.take() {
+        s.tabs.closed_titles.retain(|(r, _)| *r != route);
+        if !s.tabs.closed_titles.is_empty() {
+            note_closed(s, s.clock + REOPEN_SECS);
         }
-        unarchive(s);
-    }))
+        crate::over::nav::send(s, Event::NewTab(route));
+    }
+}
+
+pub fn to_window(s: &mut App, id: TabId) {
+    let Some(Route::Session { id: session }) = s.nav.index_of(id).and_then(|i| shown_route(&s.nav.tabs()[i]).cloned()) else { return };
+    let _ = shut(s, id);
+    window::show(s, &session);
+}
+
+pub fn closes_tab(s: &App) -> bool {
+    strip_on(s) && (s.nav.tabs().len() > 1 || s.route() != Some(&Route::Home))
+}
+
+pub fn close_active(s: &mut App) {
+    let id = s.nav.ids()[s.nav.active()];
+    close(s, id);
+}
+
+pub fn expire(s: &mut App) -> bool {
+    let clock = s.clock;
+    if s.tabs.closed.take_if(|(_, _, until)| agenthail_ui::wake::due_clock(*until, clock)).is_some() {
+        s.tabs.closed_titles.clear();
+        return true;
+    }
+    false
 }
 
 pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
+    if s.tabs.listing && shown(s) && in_main(s) {
+        list(s, layer, k);
+    }
     let Some((id, at)) = s.tabs.menu.clone().filter(|_| in_main(s)) else { return };
-    let many = s.tabs.tabs.tabs().len() > 1;
-    let composing = id == tabs::NEW_SESSION;
-    let (a, b, c) = (id.clone(), id.clone(), id);
+    let Some(i) = s.nav.index_of(id) else { return };
+    let many = s.nav.tabs().len() > 1;
+    let session = matches!(shown_route(&s.nav.tabs()[i]), Some(Route::Session { .. }));
     let menu = Menu::new("tab-menu")
         .open(true)
         .at(at.x, at.y)
         .min_width(200.0)
         .on_close(|s: &mut App| s.tabs.menu = None)
-        .item(MenuItem::new("Open in New Window").disabled(composing).on_select(move |s: &mut App| {
+        .item(MenuItem::new("Open in New Window").disabled(!session).on_select(move |s: &mut App| {
             s.tabs.menu = None;
-            to_window(s, &a);
+            to_window(s, id);
         }))
         .separator()
         .item(MenuItem::new("Close Tab").on_select(move |s: &mut App| {
             s.tabs.menu = None;
-            close(s, &b);
+            close(s, id);
         }))
         .item(MenuItem::new("Close Other Tabs").disabled(!many).on_select(move |s: &mut App| {
             s.tabs.menu = None;
-            close_others(s, &c);
+            close_others(s, id);
         }));
     let _ = menu.build(k, layer);
 }
 
-pub fn saved(s: &App) -> serde_json::Value {
-    let mut tabs = s.tabs.tabs.clone();
-    tabs.close(tabs::NEW_SESSION);
-    tabs.restore(&s.tabs.displaced);
-    let mut saved = tabs.to_json();
+fn tab_lead(s: &App, tab: &Tab, k: &Kit) -> El {
+    let side = k.text_size(16.0);
+    let mark = match look(s, tab) {
+        Look::Kind(surface) => crate::marks::kind(&surface, k),
+        Look::Avatar(name) => crate::over::ui::avatar(&name, k),
+        Look::Icon(n) => rune::icon(look_icon(n), k.text_size(14.0)).color(ink2()),
+    };
+    let dot = match status(s, tab) {
+        2 => Some(agenthail_ui::theme::you()),
+        1 => Some(agenthail_ui::theme::working()),
+        _ => None,
+    };
+    let d = k.text_size(6.0);
+    row().size(side, side).center().child(mark).children(dot.map(|c| el().absolute(side - d / 2.0, -d / 2.0).size(d, d).radius(d / 2.0).fill(c)))
+}
+
+fn tab_words(s: &App, tab: &Tab, active: bool) -> String {
+    let state = match status(s, tab) {
+        2 => ", needs you",
+        1 => ", working",
+        _ => "",
+    };
+    format!("{}{state}{}", tab_title(s, tab), if active { ", current tab" } else { "" })
+}
+
+fn list(s: &App, layer: &mut Vec<El>, k: &Kit) {
+    let active = s.nav.active();
+    let mut menu = Menu::new(LIST).open(true).min_width(260.0).max_width(420.0).placement(rune_kit::Placement::BottomEnd).on_close(|s: &mut App| s.tabs.listing = false);
+    let mut closing = Vec::new();
+    for (i, (tab, id)) in s.nav.tabs().iter().zip(s.nav.ids()).enumerate() {
+        let id = *id;
+        let title = tab_title(s, tab);
+        menu = menu.item(
+            MenuItem::new(title.clone())
+                .key(format!("tab-list-{id}"))
+                .lead(tab_lead(s, tab, k))
+                .a11y_label(tab_words(s, tab, i == active))
+                .selected(i == active)
+                .on_select(move |s: &mut App| {
+                    s.tabs.listing = false;
+                    activate(s, id);
+                }),
+        );
+        closing.push(MenuEntry::item(MenuItem::new(title.clone()).key(format!("tab-list-close-{id}")).a11y_label(format!("Close {title}")).on_select(move |s: &mut App| {
+            s.tabs.listing = false;
+            close(s, id);
+        })));
+    }
+    let sub = s.tabs.list_sub;
+    menu = menu.separator().item(MenuItem::new("Close a Tab").key("tab-list-close").submenu(closing, sub).on_submenu(|s: &mut App, on| s.tabs.list_sub = on));
+    menu.build_overlay(k, layer);
+}
+
+fn route_json(s: &App, route: &Route) -> Value {
+    let title = route_title(s, route);
+    match route.url(SCHEME) {
+        Some(url) => json!({ "url": url, "title": title }),
+        None => json!({ "sessions": true, "title": title }),
+    }
+}
+
+fn route_of(v: &Value) -> Option<Route> {
+    if v["sessions"] == true {
+        return Some(Route::Sessions { filter: Default::default(), project: None });
+    }
+    match Link::parse(v["url"].as_str()?, SCHEME)? {
+        Link::Route(route) => Some(route),
+        Link::Session { reference, .. } => Some(Route::session(reference)),
+        Link::Lead(key) => Some(Route::project(key)),
+    }
+}
+
+pub fn saved(s: &App) -> Value {
+    let nav = crate::ui::window::main_nav(s);
+    let tabs: Vec<Value> = nav.tabs().iter().map(|t| route_json(s, &saved_route(t))).collect();
+    let mut saved = json!({ "tabs": tabs, "active": nav.active() });
     if let Some(on) = crate::look::tabs_setting().map(|t| t.on).or(s.tabs.last_on) {
-        saved["on"] = serde_json::Value::Bool(on);
+        saved["on"] = Value::Bool(on);
     }
     saved
 }
 
-pub fn load(s: &mut App, v: &serde_json::Value) {
-    if let Some(tabs) = Tabs::from_json(v) {
-        s.tabs.tabs = tabs;
+pub fn load(s: &mut App, saved: &Value, older: &Value) {
+    if let Some(tabs) = saved["tabs"].as_array() {
+        let routes: Vec<(Route, Option<&str>)> = tabs.iter().filter_map(|t| route_of(t).map(|r| (r, t["title"].as_str()))).collect();
+        for (route, title) in &routes {
+            if let (Route::Session { id }, Some(title)) = (route, title) {
+                s.tabs.names.insert(id.clone(), (None, Some(title.to_string())));
+            }
+        }
+        let active = saved["active"].as_u64().unwrap_or(0) as usize;
+        s.nav = Nav::restore(routes.into_iter().map(|(r, _)| r).collect(), active);
+        s.tabs.last_on = saved["on"].as_bool();
+        return;
     }
-    s.tabs.last_on = v["on"].as_bool();
-}
-
-pub fn setting(s: &App, known: Option<tabs::Setting>) -> Option<tabs::Setting> {
-    known.or_else(|| s.tabs.last_on.filter(|_| s.ov.live.kept()).map(|on| tabs::Setting { on, ..tabs::Setting::default() }))
-}
-
-pub fn show_restored(s: &mut App) {
-    s.tabs.restoring = s.tabs.tabs.active().is_some_and(|id| id != tabs::NEW_SESSION);
-    s.tabs.unlisted = !s.tabs.tabs.tabs().is_empty();
-}
-
-pub fn listed(s: &mut App) {
-    s.tabs.unlisted = false;
-}
-
-pub fn settle_restore(s: &mut App, setting: Option<tabs::Setting>) -> bool {
-    if s.screen != Screen::Now {
-        s.tabs.restoring = false;
+    let Some((tabs, active)) = feed::tabs::read_session_tabs(older) else { return };
+    for t in &tabs {
+        s.tabs.names.insert(t.id.clone(), (t.alias.clone(), t.name.clone()));
     }
-    let shown = !s.tabs.unlisted || s.tabs.tabs.active().is_some_and(|id| s.sessions.iter().any(|x| x.id == id));
-    let Some(setting) = setting.filter(|_| s.tabs.restoring && shown) else { return false };
-    s.tabs.restoring = false;
-    let Some(id) = s.tabs.tabs.active().filter(|_| setting.on && in_main(s)).map(str::to_string) else { return false };
-    let looked = (s.ov.looked_now.clone(), s.ov.looked.clone());
-    show(s, &id);
-    (s.ov.looked_now, s.ov.looked) = looked;
-    true
+    s.nav = Nav::restore(tabs.into_iter().map(|t| Route::session(t.id)).collect(), active.unwrap_or(0));
+    s.tabs.last_on = older["on"].as_bool();
 }
 
 #[cfg(test)]

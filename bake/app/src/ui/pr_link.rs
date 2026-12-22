@@ -8,9 +8,9 @@ use feed::wake::Sender;
 use rune::{El, TextEdit, Tx, el, row, text, text_input};
 use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit};
 
-use crate::theme::{self, BODY, META, failed, faint};
+use agenthail_ui::theme::{self, BODY, META, fail, ink3};
 use crate::{App, session};
-use crate::wake::channel;
+use agenthail_ui::wake::channel;
 
 pub enum Done {
     Changed(String, PrOp, String, u64, Result<Vec<Pr>, RespondError>),
@@ -44,12 +44,12 @@ fn what(op: PrOp) -> &'static str {
 }
 
 fn send(s: &mut App, id: &str, op: PrOp, pr: &str) -> bool {
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         s.ov.notice = Some("Fixture mode: not sent".into());
         return false;
     };
     if !s.menus.busy.insert((id.to_string(), "pr")) {
-        crate::over::say_on(s, id, "Another change to this session's pull requests is still on its way.".into());
+        crate::over::say_on(s, id, "Another change to this chat's pull requests is still on its way.".into());
         return false;
     }
     s.prs.seq += 1;
@@ -104,7 +104,7 @@ fn save(s: &mut App) {
         s.prs.link_seq = s.prs.seq;
         s.prs.saving = true;
         s.prs.error = None;
-    } else if s.client.is_none() {
+    } else if s.hosts.client().is_none() {
         close(s);
     }
 }
@@ -130,7 +130,7 @@ fn settled(s: &mut App, done: Done) {
         }
         Err(error) if dialog => {
             s.prs.saving = false;
-            s.prs.error = Some(if error.maybe_delivered { format!("It may have been linked anyway: {}. Check the session's pull requests before trying again.", error.message) } else { error.message });
+            s.prs.error = Some(if error.maybe_delivered { format!("It may have been linked anyway: {}. Check the chat's pull requests before trying again.", error.message) } else { error.message });
         }
         Err(error) => {
             crate::over::say_on(s, &id, if error.maybe_delivered { format!("{} may not have gone through: {}", what(op), error.message) } else { format!("{} didn't work: {}", what(op), error.message) });
@@ -163,14 +163,14 @@ fn dialog(s: &App, id: &str, layer: &mut Vec<El>, k: &Kit) {
         .label("Pull request")
         .grow(1.0)
         .min_w(0.0)
-        .color(theme::text())
-        .placeholder("https://github.com/owner/repo/pull/12, or 12", faint())
+        .color(theme::ink())
+        .placeholder("https://github.com/owner/repo/pull/12, or 12", ink3())
         .on_edit(|s: &mut App| &mut s.prs.text)
         .on_submit(|s: &mut App, _: &mut Tx| save(s));
-    let field = row().w_full().px(10.0).py(7.0).radius(8.0).fill(theme::wash()).border(1.0, theme::line()).child(input);
+    let field = row().w_full().px(10.0).py(7.0).radius(8.0).fill(theme::hover()).border(1.0, theme::line()).child(input);
     let mut body = rune::col().w_full().gap(10.0).px(16.0).pb(16.0).child(field);
     if let Some(message) = s.prs.error.clone().or_else(|| (!typed.trim().is_empty()).then_some(problem).flatten().map(String::from)) {
-        body = body.child(text(message).font(k.text(META)).color(failed()).wrap().w_full());
+        body = body.child(text(message).font(k.text(META)).color(fail()).wrap().w_full());
     }
     let buttons = row()
         .w_full()
@@ -180,7 +180,7 @@ fn dialog(s: &App, id: &str, layer: &mut Vec<El>, k: &Kit) {
         .child(Button::new(if s.prs.saving { "Linking…" } else { "Link" }).variant(ButtonVariant::Contrast).control_size(ControlSize::Small).disabled(s.prs.saving || problem.is_some()).on_press(save).build(k).key("pr-link-save"));
     let title = session(s, id).map(|x| x.title()).unwrap_or_default();
     Dialog::new("pr-link", format!("Link a pull request to {title}"))
-        .description("A number picks the pull request with that number already linked to this session, or else the one in the session's own repository; if linked pull requests in more than one repository share the number, paste the link instead. Linking also watches it, so changes to it wake the session.")
+        .description("A number picks the pull request with that number already linked to this chat, or else the one in the chat's own repository; if linked pull requests in more than one repository share the number, paste the link instead. Linking also watches it, so changes to it wake the chat.")
         .open(true)
         .fit()
         .width(440.0)

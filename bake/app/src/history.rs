@@ -33,14 +33,14 @@ pub fn seen_rows(s: &mut App, id: &str, start: usize) -> bool {
 }
 
 pub fn can_load(s: &App, id: &str) -> bool {
-    s.client.is_some() && s.panes.get(id).is_some_and(|p| p.caught_up && p.earlier.more())
+    s.hosts.client().is_some() && s.panes.get(id).is_some_and(|p| p.caught_up && p.earlier.more())
 }
 
 pub fn load_older(s: &mut App, id: &str) -> bool {
     if !can_load(s, id) {
         return false;
     }
-    let Some(client) = s.client.clone() else { return false };
+    let Some(client) = s.hosts.client().cloned() else { return false };
     let Some(pane) = s.panes.get_mut(id) else { return false };
     if pane.earlier.loading || pane.earlier.note.is_some() {
         return false;
@@ -102,7 +102,7 @@ pub fn take_older(s: &mut App, id: String, generation: u64, result: Result<Older
 }
 
 pub fn load_body(s: &mut App, id: &str, item: &str) {
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     let Some(pane) = s.panes.get_mut(id) else { return };
     let Some((body_ref, version)) = pane.transcript.item(item).filter(|i| i.truncated).and_then(|i| Some((i.body_ref.clone()?, i.version))) else { return };
     if pane.expanding.get(item).is_some_and(|note| note.is_none()) {

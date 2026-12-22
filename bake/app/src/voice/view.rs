@@ -4,8 +4,8 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Kit, KitCx};
 use rune_theme_opencode::icons as theme_icons;
 
 use super::{Ask, Win, open_timeline};
-use crate::icons;
-use crate::theme::{self, BODY, BODY_BOLD, META, META_BOLD, TITLE, accent, failed, faint, line, muted, wash};
+use agenthail_ui::icons;
+use agenthail_ui::theme::{self, BODY, BODY_STRONG, META, CAPTION, TITLE, ink, fail, ink3, line, ink2, hover};
 
 pub fn view(w: &Win, cx: &mut Cx<Win>) -> El {
     super::trace("view", w);
@@ -17,7 +17,7 @@ fn window(w: &Win, cx: &mut Cx<Win>) -> El {
     col()
         .w_full()
         .h_full()
-        .fill(theme::card_deep())
+        .fill(theme::ground())
         .child(el().key("voice-peer").absolute(0.0, 0.0).size(1.0, 1.0).opacity(0.01).focusable(false).native_view(&w.slot))
         .child(header(w, &k))
         .child(col().key("voice-body").w_full().grow(1.0).shrink().scroll(ScrollSpec { stick_bottom: true }).scroll_edge_fade(24.0).child(body(w, &k)))
@@ -35,8 +35,8 @@ fn header(w: &Win, k: &Kit) -> El {
         .radius(18.0)
         .items_center()
         .justify_center()
-        .fill(wash())
-        .child(icon(&theme_icons::WAVEFORM, k.text_size(18.0)).color(if live { accent() } else { muted() }));
+        .fill(hover())
+        .child(icon(&theme_icons::WAVEFORM, k.text_size(18.0)).color(if live { ink() } else { ink2() }));
     let route = match w.call.route_name() {
         Some(name) => format!("Routed to {name}"),
         None if w.call.routed() => format!("Calls {}", shown_name(w)),
@@ -46,8 +46,8 @@ fn header(w: &Win, k: &Kit) -> El {
         .gap(2.0)
         .grow(1.0)
         .shrink()
-        .child(text(w.call.title()).font(k.text(BODY_BOLD)).color(theme::text()).key("voice-status"))
-        .child(text(route).font(k.text(META)).color(muted()).truncate());
+        .child(text(w.call.title()).font(k.text(BODY_STRONG)).color(theme::ink()).key("voice-status"))
+        .child(text(route).font(k.text(META)).color(ink2()).truncate());
     let new = small("New conversation", ButtonVariant::Ghost)
         .icon(&icons::PENCIL)
         .help("Start a new orchestrator conversation")
@@ -60,7 +60,7 @@ fn header(w: &Win, k: &Kit) -> El {
     if w.ask == Some(Ask::NewConversation) {
         head = head.child(confirm(
             "Start a new orchestrator conversation?",
-            "This creates a separate Codex thread. The current conversation stays in Sessions.",
+            "This creates a separate Codex thread. The current conversation stays in Chats.",
             "Start new conversation",
             |w: &mut Win| {
                 w.ask = None;
@@ -79,10 +79,10 @@ fn confirm(title: &str, detail: &str, yes: &str, act: fn(&mut Win), k: &Kit) -> 
         .gap(8.0)
         .padding(12.0)
         .radius(10.0)
-        .fill(wash())
+        .fill(hover())
         .border(1.0, line())
-        .child(text(title.to_string()).font(k.text(BODY_BOLD)).color(theme::text()))
-        .child(text(detail.to_string()).font(k.text(META)).color(muted()).wrap().w_full())
+        .child(text(title.to_string()).font(k.text(BODY_STRONG)).color(theme::ink()))
+        .child(text(detail.to_string()).font(k.text(META)).color(ink2()).wrap().w_full())
         .child(
             row()
                 .w_full()
@@ -112,33 +112,33 @@ fn body(w: &Win, k: &Kit) -> El {
                 .gap(8.0)
                 .padding(12.0)
                 .radius(10.0)
-                .fill(failed().alpha(0.12))
-                .border(1.0, failed().alpha(0.35))
-                .child(row().gap(8.0).items_center().child(icon(&icons::MIC_OFF, k.text_size(15.0)).color(failed())).child(text("Microphone access is off for Agenthail").font(k.text(BODY_BOLD)).color(failed())))
-                .child(note("Turn on Agenthail in System Settings, Privacy & Security, Microphone, then call again.", theme::text(), k))
+                .fill(fail().alpha(0.12))
+                .border(1.0, fail().alpha(0.35))
+                .child(row().gap(8.0).items_center().child(icon(&icons::MIC_OFF, k.text_size(15.0)).color(fail())).child(text("Microphone access is off for Agenthail").font(k.text(BODY_STRONG)).color(fail())))
+                .child(note("Turn on Agenthail in System Settings, Privacy & Security, Microphone, then call again.", theme::ink(), k))
                 .child(row().child(settings)),
         );
     }
     let (error, from_error) = w.call.error.as_deref().filter(|_| !w.call.mic_denied).map(without_tools_notice).unwrap_or_default();
     if let Some(error) = error {
-        b = b.child(note(error, failed(), k).key("voice-error"));
+        b = b.child(note(error, fail(), k).key("voice-error"));
     }
     if let Some(error) = &w.call.connection_error {
-        b = b.child(note(error.clone(), failed(), k));
+        b = b.child(note(error.clone(), fail(), k));
     }
     let raw = w.call.state.as_ref().and_then(|s| s.message.clone()).filter(|m| !m.is_empty() && w.call.error.as_ref() != Some(m));
     let (message, from_message) = raw.as_deref().map(without_tools_notice).unwrap_or_default();
     if let Some(message) = message {
         let shown = w.call.note(&message);
-        b = b.child(note(shown.text, if shown.error { failed() } else { muted() }, k).key("voice-note"));
+        b = b.child(note(shown.text, if shown.error { fail() } else { ink2() }, k).key("voice-note"));
     }
     if let Some(notice) = from_message.or(from_error) {
         b = b.child(tools_notice(w, notice, k));
     }
     if w.call.state.as_ref().is_some_and(|s| s.occupied) {
-        b = b.child(note(OCCUPIED, muted(), k).key("voice-occupied"));
+        b = b.child(note(OCCUPIED, ink2(), k).key("voice-occupied"));
     } else if w.call.elsewhere() {
-        b = b.child(note(ELSEWHERE, muted(), k).key("voice-elsewhere"));
+        b = b.child(note(ELSEWHERE, ink2(), k).key("voice-elsewhere"));
     }
     b = b.child(transcript(w, k));
     if let Some(brief) = briefing(w, k) {
@@ -175,10 +175,10 @@ fn tools_notice(w: &Win, notice: String, k: &Kit) -> El {
         .gap(8.0)
         .padding(12.0)
         .radius(10.0)
-        .fill(accent().alpha(0.08))
-        .border(1.0, accent().alpha(0.3))
-        .child(row().gap(8.0).items_center().child(icon(&icons::SPARKLES, k.text_size(15.0)).color(accent())).child(text("Newer voice tools are available").font(k.text(BODY_BOLD)).color(theme::text())))
-        .child(note(notice, muted(), k))
+        .fill(ink().alpha(0.08))
+        .border(1.0, ink().alpha(0.3))
+        .child(row().gap(8.0).items_center().child(icon(&icons::SPARKLES, k.text_size(15.0)).color(ink())).child(text("Newer voice tools are available").font(k.text(BODY_STRONG)).color(theme::ink())))
+        .child(note(notice, ink2(), k))
         .child(row().child(new))
 }
 
@@ -192,8 +192,8 @@ fn operator(w: &Win, (id, routed): (String, Option<String>), k: &Kit) -> El {
         .w_full()
         .items_center()
         .gap(8.0)
-        .child(icon(&icons::TERMINAL, k.text_size(13.0)).color(muted()))
-        .child(text(label).font(k.text(META)).color(muted()).truncate().shrink().key("voice-operator-state"))
+        .child(icon(&icons::TERMINAL, k.text_size(13.0)).color(ink2()))
+        .child(text(label).font(k.text(META)).color(ink2()).truncate().shrink().key("voice-operator-state"))
         .child(el().grow(1.0));
     if routed.is_none() && w.activity.as_ref().is_some_and(|a| a.busy) {
         head = head.child(
@@ -209,7 +209,7 @@ fn operator(w: &Win, (id, routed): (String, Option<String>), k: &Kit) -> El {
     head = head.child(small("Open timeline", ButtonVariant::GhostMuted).on_press(move |_: &mut Win| open_timeline(&id)).build(k).key("voice-timeline"));
     let mut block = col().key("voice-operator").w_full().gap(6.0).child(head);
     if let Some(latest) = w.activity.as_ref().and_then(|a| a.latest.clone()) {
-        block = block.child(text(latest).font(k.text(META)).color(faint()).wrap().w_full().key("voice-operator-latest"));
+        block = block.child(text(latest).font(k.text(META)).color(ink3()).wrap().w_full().key("voice-operator-latest"));
     }
     if routed.is_none() && w.ask == Some(Ask::Interrupt) {
         block = block.child(confirm(
@@ -236,26 +236,26 @@ fn briefing(w: &Win, k: &Kit) -> Option<El> {
         .gap(4.0)
         .padding(12.0)
         .radius(10.0)
-        .fill(wash())
+        .fill(hover())
         .border(1.0, line())
-        .child(text(brief.summary(name, time::OffsetDateTime::now_utc())).font(k.text(META)).color(muted()).wrap().w_full());
+        .child(text(brief.summary(name, time::OffsetDateTime::now_utc())).font(k.text(META)).color(ink2()).wrap().w_full());
     if let Some(left) = brief.left_out() {
-        card = card.child(text(left).font(k.text(META)).color(faint()).wrap().w_full());
+        card = card.child(text(left).font(k.text(META)).color(ink3()).wrap().w_full());
     }
     Some(card)
 }
 
 fn details(w: &Win, k: &Kit) -> El {
-    let mut list = col().key("voice-details").w_full().gap(14.0).padding(12.0).radius(10.0).fill(wash()).border(1.0, line());
+    let mut list = col().key("voice-details").w_full().gap(14.0).padding(12.0).radius(10.0).fill(hover()).border(1.0, line());
     for section in w.call.details() {
-        let mut group = col().w_full().gap(4.0).child(text(section.title).font(k.text(META_BOLD)).color(muted()));
+        let mut group = col().w_full().gap(4.0).child(text(section.title).font(k.text(CAPTION)).color(ink2()));
         for (name, value) in section.rows {
             group = group.child(
                 row()
                     .w_full()
                     .gap(12.0)
-                    .child(text(name).font(k.text(META)).color(faint()).w(130.0))
-                    .child(text(value).font(k.text(META)).color(theme::text()).wrap().grow(1.0).shrink().min_w(0.0).selectable(true)),
+                    .child(text(name).font(k.text(META)).color(ink3()).w(130.0))
+                    .child(text(value).font(k.text(META)).color(theme::ink()).wrap().grow(1.0).shrink().min_w(0.0).selectable(true)),
             );
         }
         list = list.child(group);
@@ -267,11 +267,11 @@ fn route_field(w: &Win, k: &Kit) -> El {
     let input = text_input(&w.route_edit, k.text(BODY))
         .single_line()
         .key("voice-route")
-        .label("Session route")
+        .label("Chat route")
         .grow(1.0)
         .min_w(0.0)
-        .color(theme::text())
-        .placeholder("Find a session or project lead, or type an ID or alias", faint())
+        .color(theme::ink())
+        .placeholder("Find a chat or project lead, or type an ID or alias", ink3())
         .on_edit(|w: &mut Win| &mut w.route_edit)
         .on_input_change(|w: &mut Win, _: &mut Tx| {
             w.held = None;
@@ -285,7 +285,7 @@ fn route_field(w: &Win, k: &Kit) -> El {
     let hint = if w.route_edit.text.trim().is_empty() {
         "Leave blank to use Agenthail's normal orchestration workflow."
     } else {
-        "This routes work only to that exact existing session."
+        "This routes work only to that exact existing chat."
     };
     let mut field = col()
         .w_full()
@@ -296,12 +296,12 @@ fn route_field(w: &Win, k: &Kit) -> El {
                 w.picking = None;
             }
         })
-        .child(text("Session route (optional)").font(k.text(META_BOLD)).color(muted()))
-        .child(row().w_full().px(10.0).py(7.0).radius(8.0).fill(wash()).border(1.0, line()).child(input));
+        .child(text("Chat route (optional)").font(k.text(CAPTION)).color(ink2()))
+        .child(row().w_full().px(10.0).py(7.0).radius(8.0).fill(hover()).border(1.0, line()).child(input));
     if let Some(list) = pick_list(w, k) {
         field = field.child(list);
     }
-    field.child(text(hint).font(k.text(META)).color(faint()).wrap().w_full())
+    field.child(text(hint).font(k.text(META)).color(ink3()).wrap().w_full())
 }
 
 fn shown_picks(w: &Win) -> Vec<&Pick> {
@@ -384,11 +384,11 @@ fn pick_list(w: &Win, k: &Kit) -> Option<El> {
         return None;
     }
     let at = w.picking.unwrap_or(0).min(picks.len() - 1);
-    let mut list = col().key("voice-picks").w_full().gap(2.0).padding(6.0).radius(8.0).fill(theme::card_deep()).border(1.0, line());
+    let mut list = col().key("voice-picks").w_full().gap(2.0).padding(6.0).radius(8.0).fill(theme::ground()).border(1.0, line());
     let mut last = "";
     for (i, pick) in picks.into_iter().enumerate() {
         if pick.group != last {
-            list = list.child(text(pick.group.to_string()).font(k.text(META_BOLD)).color(faint()).px(8.0).pt(if last.is_empty() { 2.0 } else { 8.0 }).pb(2.0));
+            list = list.child(text(pick.group.to_string()).font(k.text(CAPTION)).color(ink3()).px(8.0).pt(if last.is_empty() { 2.0 } else { 8.0 }).pb(2.0));
             last = pick.group;
         }
         let chosen = pick.clone();
@@ -401,9 +401,9 @@ fn pick_list(w: &Win, k: &Kit) -> Option<El> {
             .radius(6.0)
             .focusable(true)
             .on_press(move |w: &mut Win| w.pick(&chosen))
-            .child(text(feed::derive::text::preview(&pick.label())).font(k.text(BODY)).color(theme::text()).truncate())
-            .child(text(feed::derive::text::preview(&pick.status)).font(k.text(META)).color(muted()).truncate());
-        r = if i == at { r.fill(wash()) } else { r.hover(wash()) };
+            .child(text(feed::derive::text::preview(&pick.label())).font(k.text(BODY)).color(theme::ink()).truncate())
+            .child(text(feed::derive::text::preview(&pick.status)).font(k.text(META)).color(ink2()).truncate());
+        r = if i == at { r.fill(hover()) } else { r.hover(hover()) };
         list = list.child(r);
     }
     Some(list)
@@ -420,8 +420,8 @@ fn transcript(w: &Win, k: &Kit) -> El {
             .w_full()
             .gap(6.0)
             .py(8.0)
-            .child(text("What would you like to work on?").font(k.text(TITLE)).color(theme::text()))
-            .child(note("Talk to the Agenthail orchestrator, or route this call to one exact existing Codex or Claude session.", muted(), k));
+            .child(text("What would you like to work on?").font(k.text(TITLE)).color(theme::ink()))
+            .child(note("Talk to the Agenthail orchestrator, or route this call to one exact existing Codex or Claude chat.", ink2(), k));
     }
     let mut list = col().w_full().gap(12.0).key("voice-transcript");
     for (i, call) in calls.into_iter().enumerate() {
@@ -435,7 +435,7 @@ fn transcript(w: &Win, k: &Kit) -> El {
                     .items_center()
                     .pt(4.0)
                     .child(el().h(1.0).grow(1.0).fill(line()))
-                    .child(text(at).font(k.text(META)).color(faint()))
+                    .child(text(at).font(k.text(META)).color(ink3()))
                     .child(el().h(1.0).grow(1.0).fill(line())),
             );
         }
@@ -460,10 +460,10 @@ fn said(w: &Win, mut list: El, call: &feed::voice::Said, k: &Kit) -> El {
             .key(format!("voice-line-{}-{}", call.attempt, line.id))
             .w_full()
             .gap(4.0)
-            .child(text(who).font(k.text(META_BOLD)).color(muted()))
-            .child(text(words).font(k.text(BODY)).color(theme::text()).wrap().w_full().selectable(true));
+            .child(text(who).font(k.text(CAPTION)).color(ink2()))
+            .child(text(words).font(k.text(BODY)).color(theme::ink()).wrap().w_full().selectable(true));
         if let Some(held) = line.kept {
-            let mut kept = row().gap(8.0).items_center().child(text("Kept with voice, not sent").font(k.text(META)).color(faint()));
+            let mut kept = row().gap(8.0).items_center().child(text("Kept with voice, not sent").font(k.text(META)).color(ink3()));
             if sendable(w, &call.attempt, &held) {
                 let send = small(format!("Send to {}", shown_name(w)), ButtonVariant::Ghost)
                     .on_press(move |w: &mut Win| {
@@ -486,10 +486,10 @@ fn controls(w: &Win, k: &Kit) -> El {
     let call = &w.call;
     let occupied = call.state.as_ref().is_some_and(|s| s.occupied);
     if call.hangup_pending {
-        return dock.child(note("Audio ended locally. Confirming hangup…", muted(), k));
+        return dock.child(note("Audio ended locally. Confirming hangup…", ink2(), k));
     }
     if call.hangup_unconfirmed {
-        return dock.child(note("Audio is off locally. Agenthail didn't confirm the hangup.", muted(), k)).child(
+        return dock.child(note("Audio is off locally. Agenthail didn't confirm the hangup.", ink2(), k)).child(
             row().child(
                 small("Try hangup again", ButtonVariant::Danger)
                     .icon(&icons::PHONE_OFF)
@@ -522,7 +522,7 @@ fn controls(w: &Win, k: &Kit) -> El {
                 .w_full(),
         );
         if let Some(reason) = call.unavailable().filter(|r| r != OCCUPIED && r != ELSEWHERE && call.error.as_ref() != Some(r) && call.connection_error.as_ref() != Some(r)) {
-            let tone = if call.setup_stuck() { failed() } else { faint() };
+            let tone = if call.setup_stuck() { fail() } else { ink3() };
             dock = dock.child(text(reason).font(k.text(META)).color(tone).wrap().w_full().key("voice-unavailable"));
         }
         if call.routed() {
@@ -537,9 +537,9 @@ fn controls(w: &Win, k: &Kit) -> El {
         && current.as_ref() == Some(stop)
     {
         dock = dock.child(confirm(
-            "Stop the selected session's active turn?",
+            "Stop the selected chat's active turn?",
             "Audio stays connected. This doesn't hang up or stop any other agent.",
-            "Stop selected session",
+            "Stop selected chat",
             |w: &mut Win| {
                 let Some(Ask::StopTarget(stop)) = w.ask.take() else { return };
                 let effects = w.call.interrupt_target(&stop);
@@ -569,7 +569,7 @@ fn controls(w: &Win, k: &Kit) -> El {
         }
         if let Some(stop) = current {
             buttons = buttons.child(
-                small("Stop selected session", ButtonVariant::Ghost)
+                small("Stop selected chat", ButtonVariant::Ghost)
                     .icon(&icons::STOP)
                     .disabled(call.working())
                     .on_press(move |w: &mut Win| w.ask = Some(Ask::StopTarget(stop.clone())))
@@ -607,7 +607,7 @@ fn controls(w: &Win, k: &Kit) -> El {
         );
     buttons = buttons.child(call_buttons);
     dock = dock.child(buttons).child(
-        row().w_full().justify_end().child(text("Hanging up ends the audio. Your agents keep working.").font(k.text(META)).color(faint()).key("voice-hangup-note")),
+        row().w_full().justify_end().child(text("Hanging up ends the audio. Your agents keep working.").font(k.text(META)).color(ink3()).key("voice-hangup-note")),
     );
     if connected {
         let input = text_input(&w.typed, k.text(BODY))
@@ -616,14 +616,14 @@ fn controls(w: &Win, k: &Kit) -> El {
             .label("Type to the call")
             .grow(1.0)
             .min_w(0.0)
-            .color(theme::text())
-            .placeholder("Type to the call", faint())
+            .color(theme::ink())
+            .placeholder("Type to the call", ink3())
             .on_edit(|w: &mut Win| {
                 w.typed_id = None;
                 &mut w.typed
             })
             .on_submit(|w: &mut Win, _: &mut Tx| send_typed(w));
-        dock = dock.child(row().w_full().px(10.0).py(7.0).radius(8.0).fill(wash()).border(1.0, line()).child(input));
+        dock = dock.child(row().w_full().px(10.0).py(7.0).radius(8.0).fill(hover()).border(1.0, line()).child(input));
     }
     dock
 }

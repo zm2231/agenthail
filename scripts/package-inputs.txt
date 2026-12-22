@@ -19,6 +19,7 @@ docs/brand/**
 native/GenerateIcon.swift
 bake/app/**
 bake/feed/**
+bake/ui/**
 bake/rust-toolchain.toml
 bake/scripts/release-bundle.sh
 bake/scripts/release-entitlements.plist

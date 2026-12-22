@@ -6,14 +6,19 @@ use feed::windows::{Frame, Saved};
 use rune::{Chrome, SharedWindowSpec, TextEdit, Tx, WindowOptions, WindowPlacement};
 use rune_kit::diff::DiffState;
 
-use crate::{App, Screen, Tab};
+use agenthail_ui::nav::{Event, Nav, Route};
+
+use crate::over::nav::session_of;
+
+use crate::{App, Tab};
+
+pub const CHROME: Chrome = Chrome { full_size_content: true, traffic_lights: Some((20.0, 20.0)), drag_regions: true };
 
 pub type Id = u64;
 pub const MAIN: Id = 0;
 
 pub struct Local {
-    selected: Option<String>,
-    screen: Screen,
+    nav: Nav,
     tab: Tab,
     composer: TextEdit,
     composer_for: Option<String>,
@@ -21,7 +26,7 @@ pub struct Local {
     diff_key: (String, usize),
     cover: Cover,
     revealed: Option<String>,
-    wake: crate::wake::Wake,
+    wake: agenthail_ui::wake::Wake,
     paste: Option<super::paste::Editing>,
     holder_menu: Option<String>,
     attach_menu: Option<super::attach::Open>,
@@ -35,16 +40,15 @@ pub struct Local {
     rename_seq: u64,
     popup: super::complete::Popup,
     inspector: rune_kit::shell::PaneState,
-    inspector_chosen: crate::over::ui::Fit,
+    inspector_chosen: crate::shell::panes::Fit,
     panel_web: crate::web::Web,
     look: u64,
 }
 
 impl Local {
-    fn blank(id: Id, selected: Option<String>, screen: Screen) -> Local {
+    fn blank(id: Id, nav: Nav) -> Local {
         Local {
-            selected,
-            screen,
+            nav,
             tab: crate::ui::panel::OVERVIEW.to_string(),
             composer: TextEdit::new(""),
             composer_for: None,
@@ -52,7 +56,7 @@ impl Local {
             diff_key: (String::new(), usize::MAX),
             cover: Cover::default(),
             revealed: None,
-            wake: crate::wake::Wake::default(),
+            wake: agenthail_ui::wake::Wake::default(),
             paste: None,
             holder_menu: None,
             attach_menu: None,
@@ -167,8 +171,7 @@ impl Windows {
 }
 
 fn swap_in(s: &mut App, l: &mut Local) {
-    swap(&mut s.selected, &mut l.selected);
-    swap(&mut s.screen, &mut l.screen);
+    swap(&mut s.nav, &mut l.nav);
     swap(&mut s.tab, &mut l.tab);
     swap(&mut s.composer, &mut l.composer);
     swap(&mut s.composer_for, &mut l.composer_for);
@@ -215,12 +218,19 @@ pub fn enter(s: &mut App, w: Id) {
         return;
     }
     keep_draft(s);
-    let mut next = s.windows.stash.remove(&w).unwrap_or_else(|| Local::blank(w, None, Screen::Now));
+    let mut next = s.windows.stash.remove(&w).unwrap_or_else(|| Local::blank(w, Nav::new(Route::Home)));
     swap_in(s, &mut next);
     let left = s.windows.current;
     s.windows.stash.insert(left, next);
     s.windows.current = w;
     take_draft(s);
+}
+
+pub fn main_nav(s: &App) -> &Nav {
+    match s.windows.stash.get(&MAIN).filter(|_| s.windows.current != MAIN) {
+        Some(l) => &l.nav,
+        None => &s.nav,
+    }
 }
 
 pub fn ids(s: &App) -> Vec<Id> {
@@ -229,11 +239,12 @@ pub fn ids(s: &App) -> Vec<Id> {
     ids
 }
 
-pub fn selected_anywhere(s: &App) -> Vec<String> {
-    let mut out: Vec<String> = s.selected.iter().cloned().collect();
-    for l in s.windows.stash.iter().filter(|(id, _)| **id != s.windows.current).map(|(_, l)| l) {
-        if let Some(id) = l.selected.clone().filter(|id| !out.contains(id)) {
-            out.push(id);
+pub fn held_anywhere(s: &App) -> Vec<String> {
+    let mut out: Vec<String> = s.selected().map(str::to_string).into_iter().collect();
+    let stashed = s.windows.stash.iter().filter(|(id, _)| **id != s.windows.current).map(|(_, l)| &l.nav);
+    for id in std::iter::once(&s.nav).chain(stashed).flat_map(crate::over::nav::open_sessions) {
+        if !out.iter().any(|x| x == id) {
+            out.push(id.to_string());
         }
     }
     out
@@ -241,15 +252,15 @@ pub fn selected_anywhere(s: &App) -> Vec<String> {
 
 pub fn shown(s: &App) -> Vec<(Id, String)> {
     let mut out: Vec<(Id, String)> = shown_sessions(s).into_iter().filter_map(|id| showing(s, &id).map(|w| (w, id))).collect();
-    if let Some(id) = s.selected.clone().filter(|id| !out.iter().any(|(_, x)| x == id)) {
+    if let Some(id) = s.selected().map(str::to_string).filter(|id| !out.iter().any(|(_, x)| x == id)) {
         out.push((s.windows.current, id));
     }
     out
 }
 
 pub fn diff_due(s: &App, w: Id, changed: bool) -> bool {
-    let due = |tab: &Tab, key: &(String, usize), selected: &Option<String>| crate::ui::panel::changes_shown(tab) && (changed || key.0 != selected.clone().unwrap_or_default());
-    if w == s.windows.current { due(&s.tab, &s.diff_key, &s.selected) } else { s.windows.stash.get(&w).is_some_and(|l| due(&l.tab, &l.diff_key, &l.selected)) }
+    let due = |tab: &Tab, key: &(String, usize), selected: Option<&str>| crate::ui::panel::changes_shown(tab) && (changed || key.0 != selected.unwrap_or_default());
+    if w == s.windows.current { due(&s.tab, &s.diff_key, s.selected()) } else { s.windows.stash.get(&w).is_some_and(|l| due(&l.tab, &l.diff_key, session_of(&l.nav))) }
 }
 
 pub fn open(s: &mut App, session: &str) -> Id {
@@ -260,7 +271,7 @@ pub fn open(s: &mut App, session: &str) -> Id {
     s.windows.next += 1;
     let id = s.windows.next;
     s.windows.open.push(Opened { id, session: session.clone(), frame: None, title: String::new(), handle: None });
-    s.windows.stash.insert(id, Local::blank(id, Some(session.clone()), Screen::Session));
+    s.windows.stash.insert(id, Local::blank(id, Nav::new(Route::session(session.clone()))));
     let back = s.windows.current;
     enter(s, id);
     crate::select(s, &session);
@@ -388,10 +399,10 @@ pub fn note_frames(s: &mut App) {
 pub fn open_shown(s: &mut App, tx: &mut Tx) {
     for (id, restored) in take_to_show(s) {
         let Some(o) = s.windows.open.iter().find(|o| o.id == id) else { continue };
-        let mut spec = SharedWindowSpec::new(key(id), "Session", (900.0, 820.0), super::session_window)
+        let mut spec = SharedWindowSpec::new(key(id), "Chat", (900.0, 820.0), super::session_window)
             .min_size((620.0, 480.0))
             .options(WindowOptions::default().transparent(true).resizable(true).visible(true))
-            .chrome(Chrome { full_size_content: true, traffic_lights: Some((20.0, 20.0)), drag_regions: true })
+            .chrome(CHROME)
             .srgb_blend(true)
             .poll(poll)
             .on_key(crate::on_key)
@@ -417,7 +428,7 @@ fn frame_placement(f: Frame) -> WindowPlacement {
 fn retitle(s: &mut App, tx: &mut Tx) {
     let id = s.windows.current;
     let Some(session) = s.windows.session(id) else { return };
-    let title = crate::session(s, session).map(|x| x.title()).unwrap_or_else(|| "Session".into());
+    let title = crate::session(s, session).map(|x| x.title()).unwrap_or_else(|| "Chat".into());
     if let Some(o) = s.windows.open.iter_mut().find(|o| o.id == id && o.title != title) {
         o.title = title.clone();
         tx.set_title(title);
@@ -428,10 +439,9 @@ pub fn rekeyed(s: &mut App, old: &str, new: &str) {
     for o in s.windows.open.iter_mut().filter(|o| o.session == old) {
         o.session = new.to_string();
     }
+    let facts = crate::over::nav::facts(s);
     for l in s.windows.stash.values_mut() {
-        if l.selected.as_deref() == Some(old) {
-            l.selected = Some(new.to_string());
-        }
+        let _ = agenthail_ui::nav::step(&mut l.nav, &facts, Event::Rekeyed { from: old.to_string(), to: new.to_string() });
         if l.composer_for.as_deref() == Some(old) {
             l.composer_for = Some(new.to_string());
         }
@@ -557,11 +567,10 @@ fn drop_dialog(s: &mut App, kind: Kind) {
 
 fn showing_other(s: &App, session: &str) -> Option<Id> {
     let session = feed::composer::current(&s.rekeyed, session);
-    let shows = |screen: &Screen, selected: &Option<String>| *screen == Screen::Session && selected.as_deref() == Some(session);
-    if shows(&s.screen, &s.selected) {
+    if s.selected() == Some(session) {
         return Some(s.windows.current);
     }
-    std::iter::once(MAIN).chain(s.windows.open.iter().map(|o| o.id)).filter(|w| *w != s.windows.current).find(|w| s.windows.stash.get(w).is_some_and(|l| shows(&l.screen, &l.selected)))
+    std::iter::once(MAIN).chain(s.windows.open.iter().map(|o| o.id)).filter(|w| *w != s.windows.current).find(|w| s.windows.stash.get(w).is_some_and(|l| session_of(&l.nav) == Some(session)))
 }
 
 pub fn owner(s: &App, kind: Kind) -> Option<Id> {
@@ -623,11 +632,10 @@ pub fn asker_or_showing(s: &App, asker: Id, session: &str) -> Option<Id> {
 
 
 pub fn shown_sessions(s: &App) -> Vec<String> {
-    let shows = |screen: &Screen, selected: &Option<String>| selected.clone().filter(|_| *screen == Screen::Session);
-    let mut out: Vec<String> = shows(&s.screen, &s.selected).into_iter().collect();
+    let mut out: Vec<String> = s.selected().map(str::to_string).into_iter().collect();
     for (_, l) in s.windows.stash.iter().filter(|(id, _)| **id != s.windows.current) {
-        if let Some(id) = shows(&l.screen, &l.selected).filter(|id| !out.contains(id)) {
-            out.push(id);
+        if let Some(id) = session_of(&l.nav).filter(|id| !out.iter().any(|x| x == id)) {
+            out.push(id.to_string());
         }
     }
     out
@@ -638,35 +646,34 @@ pub fn alive(s: &App, w: Id) -> bool {
 }
 
 pub fn extension_panels(s: &App) -> Vec<Id> {
-    let shows = |screen: &Screen, tab: &Tab, inspector: &rune_kit::shell::PaneState| *screen == Screen::Session && inspector.is_open() && crate::ui::panel::is_extension(tab);
-    let mut out: Vec<Id> = shows(&s.screen, &s.tab, &s.ov.inspector).then_some(s.windows.current).into_iter().collect();
-    out.extend(s.windows.stash.iter().filter(|(id, l)| **id != s.windows.current && shows(&l.screen, &l.tab, &l.inspector)).map(|(id, _)| *id));
+    let shows = |session: Option<&str>, tab: &Tab, inspector: &rune_kit::shell::PaneState| session.is_some() && inspector.is_open() && crate::ui::panel::is_extension(tab);
+    let mut out: Vec<Id> = shows(s.selected(), &s.tab, &s.ov.inspector).then_some(s.windows.current).into_iter().collect();
+    out.extend(s.windows.stash.iter().filter(|(id, l)| **id != s.windows.current && shows(session_of(&l.nav), &l.tab, &l.inspector)).map(|(id, _)| *id));
     out
 }
 
 pub fn panels(s: &App) -> Vec<(String, String)> {
-    let open = |screen: &Screen, selected: &Option<String>, tab: &Tab, inspector: &rune_kit::shell::PaneState| selected.clone().filter(|_| *screen == Screen::Session && inspector.is_open()).map(|id| (id, tab.clone()));
-    let mut out: Vec<(String, String)> = open(&s.screen, &s.selected, &s.tab, &s.ov.inspector).into_iter().collect();
+    let open = |session: Option<&str>, tab: &Tab, inspector: &rune_kit::shell::PaneState| session.filter(|_| inspector.is_open()).map(|id| (id.to_string(), tab.clone()));
+    let mut out: Vec<(String, String)> = open(s.selected(), &s.tab, &s.ov.inspector).into_iter().collect();
     for (_, l) in s.windows.stash.iter().filter(|(id, _)| **id != s.windows.current) {
-        out.extend(open(&l.screen, &l.selected, &l.tab, &l.inspector));
+        out.extend(open(session_of(&l.nav), &l.tab, &l.inspector));
     }
     out
 }
 
 pub fn showing(s: &App, session: &str) -> Option<Id> {
-    let shows = |screen: &Screen, selected: &Option<String>| *screen == Screen::Session && selected.as_deref() == Some(session);
-    if shows(&s.screen, &s.selected) {
+    if s.selected() == Some(session) {
         return Some(s.windows.current);
     }
-    s.windows.stash.iter().filter(|(id, _)| **id != s.windows.current).find(|(_, l)| shows(&l.screen, &l.selected)).map(|(id, _)| *id)
+    s.windows.stash.iter().filter(|(id, _)| **id != s.windows.current).find(|(_, l)| session_of(&l.nav) == Some(session)).map(|(id, _)| *id)
 }
 
 pub fn poll(s: &mut App, _: f64, tx: &mut rune::Tx) -> bool {
     let mut changed = false;
     if let Some(session) = s.windows.session(s.windows.current).map(str::to_string)
-        && s.selected.as_deref() != Some(session.as_str())
+        && s.selected() != Some(session.as_str())
     {
-        crate::select(s, &session);
+        crate::over::nav::go(s, Route::session(session));
         changed = true;
     }
     changed |= crate::look::poll_seen(&mut s.windows.look, tx);

@@ -7,6 +7,7 @@ mod page;
 use std::collections::{HashMap, HashSet};
 
 use feed::catalog::Client;
+use feed::host::Endpoint;
 use feed::look::{self as fl, Change, Entry, Preset, Scope, View};
 use feed::prefs::Failure;
 use rune::{FileDialogOptions, Pixels, Tx};
@@ -52,7 +53,7 @@ fn spawn(s: &mut Prefs, job: impl FnOnce(&Client) -> Got + Send + 'static) -> bo
         s.appearance.error = Some(super::unread(s));
         return false;
     };
-    let client = Client::from_env().unwrap_or(client);
+    let client = Endpoint::local().and_then(|e| e.client()).unwrap_or(client);
     s.in_flight += 1;
     let tx = s.tx.clone();
     std::thread::spawn(move || {
@@ -121,7 +122,7 @@ pub fn write(s: &mut Prefs, change: Change) {
             turn.wait();
         }
         let ticket = crate::look::ticket();
-        Got::Wrote(ticket, c.ui_change(fl::device_class(), &device, &change))
+        Got::Wrote(ticket, c.ui_change(feed::platform::current().device_class(), &device, &change))
     }) {
         s.appearance.writing = true;
     }
@@ -224,7 +225,7 @@ fn upload(s: &mut Prefs, path: std::path::PathBuf) {
             Err(f) => return Got::Wrote(0, Err(f)),
         };
         let ticket = crate::look::ticket();
-        Got::Wrote(ticket, c.ui_change(fl::device_class(), &device, &Change::set(&scope, "background", &format!("image: {stored}"), &format!("background to {name}"))))
+        Got::Wrote(ticket, c.ui_change(feed::platform::current().device_class(), &device, &Change::set(&scope, "background", &format!("image: {stored}"), &format!("background to {name}"))))
     });
     s.appearance.writing = started;
     if !started {

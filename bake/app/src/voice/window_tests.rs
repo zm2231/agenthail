@@ -3,7 +3,7 @@ use rune::{AppSpec, Env, Runtime, col, text};
 use rune_kit::KitCx;
 
 use super::{Win, scenes, spec};
-use crate::theme;
+use agenthail_ui::theme;
 
 const DT: f64 = 1.0 / 60.0;
 const MAIN: (f32, f32) = (900.0, 1000.0);
@@ -19,7 +19,7 @@ fn page<S>(cx: &mut rune::Cx<S>) -> rune::El {
         let mut page = col().w_full().h_full().child(crate::look::backdrop(false));
         let mut lines = col().absolute(40.0, 40.0).gap(10.0);
         for i in 0..34 {
-            lines = lines.child(text(format!("Waiting on you · Next 2-minute phone run, line {i} of the busy window behind")).font(k.text(theme::TITLE)).color(theme::text()));
+            lines = lines.child(text(format!("Waiting on you · Next 2-minute phone run, line {i} of the busy window behind")).font(k.text(theme::TITLE)).color(theme::ink()));
         }
         page = page.child(lines);
         page
@@ -69,10 +69,10 @@ fn the_call_window_stays_solid_while_the_main_window_is_glass() {
         let mut voice = voice_window(dark, "transferred");
         main.frame(DT);
         if dark {
-            assert!(theme::card_deep().a < 1.0, "the main window draws glass in dark mode");
+            assert!(theme::paint().side.a < 1.0, "the main window draws glass in dark mode");
         }
         voice.frame(DT);
-        let solid = theme::card_deep().a;
+        let solid = theme::paint().side.a;
         if let Some(mut shots) = Shots::new() {
             shots.take(dark);
         }
@@ -185,7 +185,7 @@ fn returning_to_the_orchestrator_moves_the_activity_line_back() {
 fn a_stop_confirmed_for_one_session_never_stops_another() {
     use feed::voice::Stop;
     let mut rt = voice_window(true, "transferred");
-    let asked = |rt: &Runtime<Win>| rt.elements().iter().any(|e| e.text.as_deref() == Some("Stop the selected session's active turn?"));
+    let asked = |rt: &Runtime<Win>| rt.elements().iter().any(|e| e.text.as_deref() == Some("Stop the selected chat's active turn?"));
     let mut confirmed = None;
     rt.update(|w, _| {
         w.take_shared();
@@ -244,7 +244,7 @@ fn the_transfer_button_names_and_routes_to_the_highlighted_session() {
     rt.frame(DT);
     let mut chosen = None;
     rt.update(|w, _| chosen = super::view::highlighted(w));
-    let chosen = chosen.expect("typing shows the session list with one highlighted");
+    let chosen = chosen.expect("typing shows the chat list with one highlighted");
     assert_ne!(chosen.id, "sh");
     let labels: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).filter(|t| t.starts_with("Transfer to")).collect();
     assert_eq!(labels, [format!("Transfer to {}", chosen.label())], "the button names the highlighted session, not the typed text");
@@ -267,7 +267,7 @@ fn the_call_button_names_and_calls_the_highlighted_session() {
     rt.frame(DT);
     let mut chosen = None;
     rt.update(|w, _| chosen = super::view::highlighted(w));
-    let chosen = chosen.expect("typing shows the session list with one highlighted");
+    let chosen = chosen.expect("typing shows the chat list with one highlighted");
     let call_label = |rt: &Runtime<Win>| rt.elements().into_iter().filter_map(|e| e.text).filter(|t| t.starts_with("Call ") || t == "Talk to orchestrator").collect::<Vec<_>>();
     assert_eq!(call_label(&rt), [format!("Call {}", chosen.label())]);
     rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });

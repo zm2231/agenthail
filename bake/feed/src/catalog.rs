@@ -25,14 +25,31 @@ pub struct Named {
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", from = "SentDisplay")]
 pub struct Display {
-    #[serde(default)]
     pub kind: String,
-    #[serde(default)]
     pub label: String,
-    #[serde(default)]
     pub detail: String,
+}
+
+#[derive(Deserialize)]
+struct SentDisplay {
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    label: String,
+    #[serde(default)]
+    detail: String,
+}
+
+/// A message resumes a session with no running process, so "offline" reads as idle.
+impl From<SentDisplay> for Display {
+    fn from(sent: SentDisplay) -> Display {
+        match sent.kind.as_str() {
+            "offline" => Display { kind: "idle".into(), label: "Idle".into(), detail: sent.detail },
+            _ => Display { kind: sent.kind, label: sent.label, detail: sent.detail },
+        }
+    }
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
@@ -416,7 +433,7 @@ impl Session {
     pub fn title(&self) -> String {
         match &self.alias {
             Some(alias) if !alias.trim().is_empty() => format!("@{}", crate::search::one_line(alias)),
-            _ if self.name.trim_start().starts_with('<') || self.name.trim().is_empty() => "Untitled session".into(),
+            _ if self.name.trim_start().starts_with('<') || self.name.trim().is_empty() => "Untitled chat".into(),
             _ => crate::search::one_line(&self.name),
         }
     }
@@ -458,7 +475,7 @@ impl Session {
         let tone = match self.display.kind.as_str() {
             "waiting" => Tone::NeedsYou,
             "working" | "starting" | "finishing" => Tone::Working,
-            "limited" | "stopped" | "unavailable" | "offline" => Tone::Trouble,
+            "limited" | "stopped" | "unavailable" => Tone::Trouble,
             _ => Tone::Quiet,
         };
         (self.display.label.clone(), tone)
@@ -611,7 +628,7 @@ pub(crate) fn no_ledger(code: u16, body: &str) -> bool {
 pub const OUTCOME_UNKNOWN: &str = "action_outcome_unknown";
 
 pub fn unknown_outcome(message: &str) -> String {
-    format!("{} The outcome is unknown; check the session before retrying.", message.trim_end())
+    format!("{} The outcome is unknown; check the chat before retrying.", message.trim_end())
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -857,14 +874,9 @@ pub(crate) fn enc(value: &str) -> String {
     url::form_urlencoded::byte_serialize(value.as_bytes()).collect()
 }
 
-pub const STREAM_GAP: &str = "the session stream no longer holds that position";
+pub const STREAM_GAP: &str = "the chat stream no longer holds that position";
 
 impl Client {
-    pub fn from_env() -> Result<Self> {
-        let (base, token) = crate::daemon()?;
-        Ok(Self::new(&base, &token))
-    }
-
     pub fn new(base: &str, token: &str) -> Self {
         let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(5)).timeout(Duration::from_secs(30)).build();
         Self { base: base.trim_end_matches('/').into(), token: token.into(), agent, picks: None }
@@ -1298,7 +1310,7 @@ mod status_tests {
         for (left, word) in [(r#","status":"busy""#, "Working"), (r#","attention":{"kind":"turn","reason":"Say which"}"#, "Needs you"), ("", "Done")] {
             let mut x = session(&format!(r#","archived":true,"display":{{"kind":"idle","label":"Archived"}}{left}"#));
             crate::menu::Patch::Archived(false).apply(&mut x);
-            assert_eq!(x.status(false, now).0, word, "unarchiving starts the session again, so until the daemon's row lands the word comes from what the row shows now");
+            assert_eq!(x.status(false, now).0, word, "unarchiving starts the chat again, so until the daemon's row lands the word comes from what the row shows now");
         }
         let mut x = session(r#","display":{"kind":"idle","label":"Waiting"}"#);
         crate::menu::Patch::Archived(true).apply(&mut x);
@@ -1313,6 +1325,6 @@ mod status_tests {
         let waiting = r#","turnState":{"state":"waiting_person","reason":"Say which org"}"#;
         assert_eq!(session(waiting).state(now), super::State::NeedsYou);
         let dismissed = session(&format!(r#"{waiting},"setAside":"turn""#));
-        assert_ne!(dismissed.state(now), super::State::NeedsYou, "a dismissed wait leaves the session's card and its Needs you look");
+        assert_ne!(dismissed.state(now), super::State::NeedsYou, "a dismissed wait leaves the chat's card and its Needs you look");
     }
 }

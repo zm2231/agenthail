@@ -238,8 +238,8 @@ pub struct RelayEdit {
 impl RelayEdit {
     pub fn problem(&self, from: &str) -> Option<&'static str> {
         match session_ref(&self.to) {
-            None => Some("Name the session that receives them."),
-            Some(to) if to == from.trim() => Some("A session can't hand off to itself."),
+            None => Some("Name the chat that receives them."),
+            Some(to) if to == from.trim() => Some("A chat can't hand off to itself."),
             _ => None,
         }
     }
@@ -314,9 +314,9 @@ pub struct RelayDraft {
 impl RelayDraft {
     pub fn problem(&self) -> Option<&'static str> {
         match (session_ref(&self.from), session_ref(&self.to)) {
-            (None, _) => Some("Name the session whose replies hand off."),
-            (_, None) => Some("Name the session that receives them."),
-            (Some(a), Some(b)) if a == b => Some("A session can't hand off to itself."),
+            (None, _) => Some("Name the chat whose replies hand off."),
+            (_, None) => Some("Name the chat that receives them."),
+            (Some(a), Some(b)) if a == b => Some("A chat can't hand off to itself."),
             _ => None,
         }
     }
@@ -359,10 +359,10 @@ impl Sent {
     pub fn summary(&self) -> String {
         let mut parts = vec![];
         if self.sent > 0 {
-            parts.push(format!("delivered to {}", count(self.sent, "session", "sessions")));
+            parts.push(format!("delivered to {}", count(self.sent, "chat", "chats")));
         }
         if self.queued > 0 {
-            parts.push(format!("queued for {}", count(self.queued, "session", "sessions")));
+            parts.push(format!("queued for {}", count(self.queued, "chat", "chats")));
         }
         if self.submitted > 0 {
             parts.push(format!("{} taken but not yet confirmed", count(self.submitted, "delivery", "deliveries")));
@@ -371,7 +371,7 @@ impl Sent {
             parts.push(format!("{} skipped", count(self.skipped, "member", "members")));
         }
         if self.older > 0 {
-            parts.push(format!("{} not reached", count(self.older, "older session", "older sessions")));
+            parts.push(format!("{} not reached", count(self.older, "older chat", "older chats")));
         }
         if !self.unreachable.is_empty() {
             parts.push(format!("held for {}", self.unreachable.join(", ")));
@@ -425,7 +425,7 @@ impl Pick {
     pub fn label(&self) -> String {
         match self.alias() {
             Some(alias) => format!("@{alias}"),
-            None if self.name.trim().is_empty() => "Untitled session".into(),
+            None if self.name.trim().is_empty() => "Untitled chat".into(),
             None => self.name.trim().to_string(),
         }
     }
@@ -441,7 +441,7 @@ pub fn labels(found: &[Pick], now: OffsetDateTime) -> Vec<String> {
         let surface = match p.surface.as_str() {
             "claude" => "Claude",
             "codex" => "Codex",
-            "" => "Session",
+            "" => "Chat",
             other => other,
         };
         match p.cwd.trim_end_matches('/').rsplit('/').next().filter(|f| !f.is_empty()) {
@@ -548,17 +548,17 @@ fn relay_failure(f: Failure) -> Failure {
     }
     let m = f.message.trim();
     let words = if m.starts_with("resolve source agent") {
-        "Agenthail couldn't find the session whose replies hand off."
+        "Agenthail couldn't find the chat whose replies hand off."
     } else if m.starts_with("resolve destination agent") || m == "destination session not found" {
-        "Agenthail couldn't find the session to hand off to."
+        "Agenthail couldn't find the chat to hand off to."
     } else if m.contains("before its saved cursor") {
-        "This session's conversation was rewritten, so Agenthail can't follow its replies to hand them off."
+        "This chat's conversation was rewritten, so Agenthail can't follow its replies to hand them off."
     } else if m.contains("would create a cycle") {
         "That handoff would pass replies back and forth in a loop, so Agenthail didn't add it."
     } else if m.contains("stays paused") {
-        "The handoff stays paused: Agenthail couldn't read what the session said while it was paused. Try again once the session is back."
+        "The handoff stays paused: Agenthail couldn't read what the chat said while it was paused. Try again once the chat is back."
     } else if m == "destination surface is not configured" || m.starts_with("destination is read-only") {
-        "The session it hands off to can't take messages."
+        "The chat it hands off to can't take messages."
     } else {
         "Agenthail couldn't change this handoff."
     };

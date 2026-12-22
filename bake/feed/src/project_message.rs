@@ -37,11 +37,11 @@ pub struct Broadcast {
 }
 
 pub fn prompt(project: &str) -> String {
-    format!("Message every active conversation in {project}")
+    format!("Message every active chat in {project}")
 }
 
 pub fn help(project: &str) -> String {
-    format!("Send one message to every active conversation in {project}")
+    format!("Send one message to every active chat in {project}")
 }
 
 fn named(parts: &[&str]) -> String {

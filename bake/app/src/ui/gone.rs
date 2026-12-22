@@ -43,9 +43,9 @@ fn due(m: &Missing, clock: f64) -> bool {
         return true;
     }
     match &m.look {
-        Look::Found(g) => g.incomplete && crate::wake::due_clock(m.asked + RETRY, clock),
+        Look::Found(g) => g.incomplete && agenthail_ui::wake::due_clock(m.asked + RETRY, clock),
         Look::Deleted(_) => false,
-        Look::Pending | Look::Failed(_) => crate::wake::due_clock(m.asked + RETRY, clock),
+        Look::Pending | Look::Failed(_) => agenthail_ui::wake::due_clock(m.asked + RETRY, clock),
     }
 }
 
@@ -76,11 +76,11 @@ fn watch_one(s: &mut App, id: String) -> bool {
     if super::session_menu::changing(s, &id) {
         return false;
     }
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         if s.missing.contains_key(&id) {
             return false;
         }
-        let why = if s.fixtures.is_some() { "This session isn't in the recording.".to_string() } else { s.link.problem.as_ref().map_or_else(|| format!("Agenthail isn't connected: {}", s.status), |p| p.detail()) };
+        let why = if s.fixtures.is_some() { "This chat isn't in the recording.".to_string() } else { s.link.problem.as_ref().map_or_else(|| format!("Agenthail isn't connected: {}", s.status), |p| p.detail()) };
         s.missing.insert(id.clone(), not_found(id, why, s.clock));
         return true;
     };
@@ -151,7 +151,7 @@ pub fn recheck(s: &mut App, id: &str) {
 }
 
 fn fix(s: &mut App, id: &str, fix: Fix) {
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     if s.missing.get(id).is_none_or(|m| !m.fresh || m.fixing.is_some() || super::session_menu::changing(s, &m.id)) {
         return;
     }
@@ -190,12 +190,12 @@ pub fn fixed(s: &mut App, id: &str, seq: u64, fix: Fix, result: Result<(), feed:
 }
 
 fn banner(s: &App, m: &Missing, g: &Gone, k: &Kit) -> El {
-    let mut text_col = col().grow(1.0).min_w(0.0).gap(3.0).child(text(g.note()).font(k.text(BODY_BOLD)).color(theme::text()).wrap());
+    let mut text_col = col().grow(1.0).min_w(0.0).gap(3.0).child(text(g.note()).font(k.text(BODY_STRONG)).color(theme::ink()).wrap());
     if let Some(e) = &g.read_error {
-        text_col = text_col.child(text(format!("Couldn't read all of its conversation: {e}")).font(k.text(META)).color(attention()).wrap());
+        text_col = text_col.child(text(format!("Couldn't read all of its conversation: {e}")).font(k.text(META)).color(you()).wrap());
     }
     if let Some(e) = &m.error {
-        text_col = text_col.child(text(e.clone()).font(k.text(META)).color(failed()).wrap());
+        text_col = text_col.child(text(e.clone()).font(k.text(META)).color(fail()).wrap());
     }
     let mut r = row()
         .key("gone-note")
@@ -205,9 +205,9 @@ fn banner(s: &App, m: &Missing, g: &Gone, k: &Kit) -> El {
         .px(14.0)
         .py(10.0)
         .radius(12.0)
-        .fill(attention().alpha(0.10))
-        .border(1.0, attention().alpha(0.25))
-        .child(icon(&icons::CLOCK, k.text_size(16.0)).color(attention()))
+        .fill(you().alpha(0.10))
+        .border(1.0, you().alpha(0.25))
+        .child(icon(&icons::CLOCK, k.text_size(16.0)).color(you()))
         .child(text_col);
     if let Some(f) = g.fix {
         let label = match (m.fixing, m.fresh) {
@@ -233,22 +233,22 @@ fn failed_view(message: &str, k: &Kit) -> El {
         .items_center()
         .justify_center()
         .gap(12.0)
-        .child(text(message.to_string()).font(k.text(BODY_BOLD)).color(muted()).wrap())
-        .child(Button::new("Go to Now").variant(ButtonVariant::Ghost).build(k).key("gone-now").on_press(|s: &mut App| crate::over::go(s, Screen::Now)))
+        .child(text(message.to_string()).font(k.text(BODY_STRONG)).color(ink2()).wrap())
+        .child(Button::new("Go to Home").variant(ButtonVariant::Ghost).build(k).key("gone-now").on_press(|s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::Home)))
         .child(el().h(80.0))
 }
 
 fn exchanges(g: &Gone, k: &Kit) -> El {
     let turn = |who: &str, body: &str, color: Color| col().w_full().gap(4.0).child(label(who, k)).child(text(body.to_string()).font(k.text(BODY)).color(color).wrap());
     let mut head = row().w_full().gap(10.0).items_center();
-    head = head.child(text(g.history.note()).font(k.text(META)).color(faint()));
-    let list = col().w_full().max_w(780.0).gap(18.0).px(32.0).py(16.0).child(head).children(g.exchanges.iter().map(|e| {
+    head = head.child(text(g.history.note()).font(k.text(META)).color(ink3()));
+    let list = col().w_full().max_w(agenthail_ui::page::metrics().column_max).gap(18.0).px(32.0).py(16.0).child(head).children(g.exchanges.iter().map(|e| {
         let mut c = col().w_full().gap(10.0);
         if !e.user.is_empty() {
-            c = c.child(turn(&e.from, &e.user, theme::text()));
+            c = c.child(turn(&e.from, &e.user, theme::ink()));
         }
         if !e.assistant.is_empty() {
-            c = c.child(turn("Agent", &e.assistant, muted()));
+            c = c.child(turn("Agent", &e.assistant, ink2()));
         }
         c
     }));
@@ -256,18 +256,18 @@ fn exchanges(g: &Gone, k: &Kit) -> El {
 }
 
 pub fn screen(s: &App, id: &str, k: &Kit) -> El {
-    let Some(m) = s.missing.get(id) else { return transcript::loading("Loading sessions…".into(), k) };
+    let Some(m) = s.missing.get(id) else { return transcript::loading("Loading chats…".into(), k) };
     match &m.look {
-        Look::Pending => transcript::loading("Looking for this session…".into(), k),
+        Look::Pending => transcript::loading("Looking for this chat…".into(), k),
         Look::Deleted(e) | Look::Failed(e) => failed_view(e, k),
         Look::Found(g) => {
-            let center = col().grow(1.0).h_full().min_w(0.0).child(header(s, &g.row, k)).child(banner(s, m, g, k)).children(crate::over::session_ask(s, id).map(|d| super::session::card_region(crate::over::decisions::ask_card(s, d, k))));
+            let center = col().grow(1.0).h_full().min_w(0.0).child(header(s, &g.row, k)).child(banner(s, m, g, k)).children(crate::over::session_ask(s, id).map(|d| super::session::card_region(crate::over::decision_card::placed(crate::over::decisions::ask_card(s, d, k)))));
             if !g.exchanges.is_empty() {
                 center.child(exchanges(g, k))
             } else if s.panes.get(id).is_some_and(|p| !p.blocks.is_empty()) {
                 conversation(s, id, center, k)
             } else {
-                center.child(col().key("gone-empty").w_full().grow(1.0).items_center().justify_center().child(text(g.empty_note()).font(k.text(BODY_BOLD)).color(faint()).wrap()).child(el().h(80.0)))
+                center.child(col().key("gone-empty").w_full().grow(1.0).items_center().justify_center().child(text(g.empty_note()).font(k.text(BODY_STRONG)).color(ink3()).wrap()).child(el().h(80.0)))
             }
         }
     }
@@ -286,7 +286,7 @@ mod tests {
         let mut m = missing(Look::Deleted("gone".into()), 0.0);
         assert!(!due(&m, 1000.0), "an answer isn't looked up again on a timer");
         m.stale = true;
-        assert!(due(&m, 1000.0), "a change to the session looks it up again");
+        assert!(due(&m, 1000.0), "a change to the chat looks it up again");
         m.stale = false;
         m.asked = f64::NEG_INFINITY;
         assert!(due(&m, 0.0), "an action on it looks it up again");
@@ -320,7 +320,7 @@ mod tests {
         let said = "Reopening didn't finish: it's unarchived, but it couldn't start again: no Claude";
         assert_eq!(s.missing["s1"].error.as_deref(), Some(said), "the banner says it while it shows");
         assert_eq!(s.ov.notice.as_deref(), Some(said), "and so does the notice, which outlasts the banner");
-        assert!(watch_one(&mut s, "s1".into()), "the session lists again, so the live view replaces the banner");
+        assert!(watch_one(&mut s, "s1".into()), "the chat lists again, so the live view replaces the banner");
         assert_eq!(s.ov.notice.as_deref(), Some(said));
         s.ov.notice = None;
         s.missing.insert("s1".into(), missing(Look::Pending, 0.0));
@@ -328,7 +328,7 @@ mod tests {
         let e = feed::catalog::RespondError { message: "no Claude".into(), code: "conflict".into(), maybe_delivered: false, reply: serde_json::Value::Null, answered: false, status: 409 };
         fixed(&mut s, "s1", 8, Fix::Reopen, Err(e));
         assert_eq!(s.ov.notice.as_deref(), Some("Reopening didn't work: no Claude"), "the person left and came back before it answered");
-        super::super::window::within(&mut s, w, |s| assert_eq!(super::super::notice_here(s, false), Some("Reopening didn't work: no Claude"), "the session's own window shows it too"));
+        super::super::window::within(&mut s, w, |s| assert_eq!(super::super::notice_here(s, false), Some("Reopening didn't work: no Claude"), "the chat's own window shows it too"));
         super::super::window::within(&mut s, w, |s| s.ov.notice = Some("Something else".into()));
         super::super::window::within(&mut s, w, |s| assert_eq!(super::super::notice_here(s, false), Some("Reopening didn't work: no Claude"), "another notice stays in the main window"));
     }
@@ -338,26 +338,24 @@ mod tests {
         let mut s = crate::empty(feed::derive::live::Overview::default(), false);
         let row: Session = serde_json::from_value(serde_json::json!({"id": "hb::s1", "surface": "claude", "name": "Fix the importer", "status": "idle", "host": {"id": "hb", "name": "studio-b", "state": "connected"}})).unwrap();
         s.sessions = vec![row].into();
-        crate::over::open_session(&mut s, "s1");
+        crate::over::nav::go(&mut s, agenthail_ui::nav::Route::session("s1"));
         let mut m = missing(Look::Pending, 0.0);
         m.asking = Some(5);
         s.missing.insert("s1".into(), m);
         looked(&mut s, "s1", 4, Err(Lost::Moved("hb::s1".into())));
-        assert_eq!(s.selected.as_deref(), Some("s1"), "an older lookup's answer is ignored");
+        assert_eq!(s.selected(), Some("s1"), "an older lookup's answer is ignored");
         looked(&mut s, "s1", 5, Err(Lost::Moved("hb::s1".into())));
-        assert_eq!(s.selected.as_deref(), Some("hb::s1"), "the open screen follows the session to its new id");
+        assert_eq!(s.selected(), Some("hb::s1"), "the open screen follows the chat to its new id");
         assert!(!s.missing.contains_key("s1"), "no note says the old id is gone");
-        let tabs: Vec<String> = s.tabs.tabs.tabs().iter().map(|t| t.id.clone()).collect();
-        assert!(tabs.contains(&"hb::s1".to_string()) && !tabs.contains(&"s1".to_string()), "{tabs:?}");
+        assert_eq!(s.nav.tabs().iter().map(|t| t.route().cloned()).collect::<Vec<_>>(), [Some(agenthail_ui::nav::Route::session("hb::s1"))]);
         let mut back = missing(Look::Pending, 0.0);
         back.id = "hb::s1".into();
         back.asking = Some(6);
         s.missing.insert("hb::s1".into(), back);
         looked(&mut s, "hb::s1", 6, Err(Lost::Moved("s1".into())));
-        assert_eq!(s.selected.as_deref(), Some("s1"), "moved back, the screen follows it home");
+        assert_eq!(s.selected(), Some("s1"), "moved back, the screen follows it home");
         assert_eq!((feed::composer::current(&s.rekeyed, "s1"), feed::composer::current(&s.rekeyed, "hb::s1")), ("s1", "s1"), "no cycle: {:?}", s.rekeyed);
-        let tabs: Vec<String> = s.tabs.tabs.tabs().iter().map(|t| t.id.clone()).collect();
-        assert!(tabs.contains(&"s1".to_string()) && !tabs.contains(&"hb::s1".to_string()), "{tabs:?}");
+        assert_eq!(s.nav.tabs().iter().map(|t| t.route().cloned()).collect::<Vec<_>>(), [Some(agenthail_ui::nav::Route::session("s1"))]);
     }
 
     #[test]
@@ -365,22 +363,22 @@ mod tests {
         let mut s = crate::empty(feed::derive::live::Overview::default(), false);
         let row: Session = serde_json::from_value(serde_json::json!({"id": "s1", "surface": "claude", "name": "Fix the importer", "status": "idle"})).unwrap();
         s.sessions = vec![row].into();
-        crate::over::open_session(&mut s, "s1");
+        crate::over::nav::go(&mut s, agenthail_ui::nav::Route::session("s1"));
         let mut m = missing(Look::Pending, 0.0);
         m.asking = Some(5);
         s.missing.insert("s1".into(), m);
         crate::follow_rekeys(&mut s, [("s1".to_string(), "s1b".to_string())]);
-        assert_eq!(s.selected.as_deref(), Some("s1b"));
+        assert_eq!(s.selected(), Some("s1b"));
         looked(&mut s, "s1", 5, Err(Lost::Moved("hb::s1".into())));
         assert_eq!(s.rekeyed.get("s1").map(String::as_str), Some("s1b"), "the daemon's rekey stands");
-        assert_eq!(s.selected.as_deref(), Some("s1b"));
+        assert_eq!(s.selected(), Some("s1b"));
         assert!(!s.missing.contains_key("s1"));
     }
 
     #[test]
     fn a_late_move_back_chains_through_a_newer_rekey_of_where_it_lands() {
         let mut s = crate::empty(feed::derive::live::Overview::default(), false);
-        crate::over::open_session(&mut s, "hb::s1");
+        crate::over::nav::go(&mut s, agenthail_ui::nav::Route::session("hb::s1"));
         let mut m = missing(Look::Pending, 0.0);
         m.id = "hb::s1".into();
         m.asking = Some(5);
@@ -389,7 +387,7 @@ mod tests {
         looked(&mut s, "hb::s1", 5, Err(Lost::Moved("s1".into())));
         assert_eq!(s.rekeyed.get("s1").map(String::as_str), Some("s2"), "the daemon's rekey stands");
         assert_eq!(feed::composer::current(&s.rekeyed, "hb::s1"), "s2");
-        assert_eq!(s.selected.as_deref(), Some("s2"), "the screen ends where the session is now");
+        assert_eq!(s.selected(), Some("s2"), "the screen ends where the chat is now");
     }
 
     #[test]
@@ -401,7 +399,7 @@ mod tests {
         let card = format!("ask-card-{}", d.id());
         s.ov.inbox.inbox = Some(feed::decisions::Inbox { decisions: vec![d], read: vec![String::new()], decided: vec![String::new()], ..Default::default() });
         crate::rebuild(&mut s);
-        crate::over::open_session(&mut s, "s1");
+        crate::over::nav::go(&mut s, agenthail_ui::nav::Route::session("s1"));
         let gone = Gone { row, why: feed::gone::Why::Unlisted, fix: None, exchanges: Vec::new(), read_error: None, history: Default::default(), incomplete: false };
         s.missing.insert("s1".into(), missing(Look::Found(Box::new(gone)), 0.0));
         let size = (1200.0, 800.0);
@@ -419,7 +417,7 @@ mod tests {
         let mut s = crate::empty(feed::derive::live::Overview::default(), false);
         let row: Session = serde_json::from_value(serde_json::json!({"id": "s1", "surface": "claude", "name": "Fix the importer", "alias": "fixer", "status": "idle", "archived": true})).unwrap();
         s.sessions = vec![row.clone()].into();
-        crate::over::open_session(&mut s, "s1");
+        crate::over::nav::go(&mut s, agenthail_ui::nav::Route::session("s1"));
         let gone = Gone { row, why: feed::gone::Why::Archived, fix: Some(Fix::Reopen), exchanges: Vec::new(), read_error: None, history: Default::default(), incomplete: false };
         s.missing.insert("s1".into(), missing(Look::Found(Box::new(gone)), 0.0));
         let size = (1200.0, 800.0);
@@ -428,7 +426,7 @@ mod tests {
         rt.frame(1.0 / 60.0);
         rt.frame(1.0 / 60.0);
         let said: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text.or(e.label)).collect();
-        assert!(said.iter().any(|t| t == "This session was archived. You're reading what it last had."), "{said:?}");
+        assert!(said.iter().any(|t| t == "This chat was archived. You're reading what it last had."), "{said:?}");
         assert!(rt.presented("gone-fix").is_some() && said.iter().any(|t| t == "Reopen"), "{said:?}");
     }
 }

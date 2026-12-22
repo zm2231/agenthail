@@ -71,6 +71,20 @@ fn press(rt: &mut Runtime<App>, key: &str) {
     settle(rt);
 }
 
+fn open_decisions(rt: &mut Runtime<App>) {
+    press(rt, "question-line");
+    calm(rt);
+}
+
+fn next_need(rt: &mut Runtime<App>) {
+    let button = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.ends_with("need you") || t.ends_with("needs you"))).expect("the toolbar offers what needs you");
+    let (x, y) = (button.rect[0] + button.rect[2] / 2.0, button.rect[1] + button.rect[3] / 2.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(rt);
+}
+
 fn shown(rt: &Runtime<App>, key: &str) -> bool {
     rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some(key))
 }
@@ -95,17 +109,15 @@ fn the_leads_open_ask_is_answered_from_the_project_lead_chat() {
     let (answered, actions) = (Arc::new(AtomicBool::new(false)), Actions::default());
     let base = daemon(answered.clone(), actions.clone());
     rt.update(|s, _| {
-        s.client = Some(feed::catalog::Client::new(&base, "t"));
-        crate::over::open_session(s, "other");
-        crate::over::go(s, Screen::Project("p1".into()));
+        s.hosts.connected(feed::catalog::Client::new(&base, "t"));
+        crate::over::nav::go(s, agenthail_ui::nav::Route::session("other"));
+        crate::over::nav::go(s, agenthail_ui::nav::Route::session("lead"));
     });
     until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()));
     settle(&mut rt);
-    assert!(shown(&rt, "waiting-card"), "the lead's question shows in the lead chat");
+    open_decisions(&mut rt);
+    assert!(shown(&rt, "waiting-card"), "the lead's question shows in the Decisions tab");
     assert!(says(&rt, "Rubio"), "with its options");
-    assert!(shown(&rt, "project-need-s:lead"), "Waiting on you lists it");
-    assert!(says(&rt, "Answer one question"), "as a question");
-    assert_eq!(rt.state.selected.as_deref(), Some("other"), "another session is still the selected one");
 
     press(&mut rt, "pick-o0");
     press(&mut rt, "pick-submit");
@@ -113,7 +125,7 @@ fn the_leads_open_ask_is_answered_from_the_project_lead_chat() {
     settle(&mut rt);
     let sent = actions.lock().unwrap().clone();
     assert_eq!(sent.len(), 1, "one answer goes out: {sent:?}");
-    assert_eq!((sent[0]["sessionId"].as_str(), sent[0]["requestId"].as_str()), (Some("lead"), Some("ask-1")), "to the lead, not the selected session: {sent:?}");
+    assert_eq!((sent[0]["sessionId"].as_str(), sent[0]["requestId"].as_str()), (Some("lead"), Some("ask-1")), "to the lead: {sent:?}");
     assert!(!says(&rt, "Rubio"), "the question leaves the lead chat once answered");
     assert_eq!(rt.state.status_line.get("lead").map(String::as_str), Some("Answered"));
     let next: feed::catalog::OpenRequest = serde_json::from_value(json!({"id": "ask-2", "kind": "ask", "questions": [{"question": "Which governor?", "options": [{"id": "o0", "label": "Newsom"}]}]})).unwrap();
@@ -147,9 +159,9 @@ fn the_lead_chat_catches_up_on_asks_raised_and_closed_while_disconnected() {
     let answered = Arc::new(AtomicBool::new(true));
     let base = daemon(answered.clone(), Actions::default());
     rt.update(|s, _| {
-        s.client = Some(feed::catalog::Client::new(&base, "t"));
-        crate::over::open_session(s, "other");
-        crate::over::go(s, Screen::Project("p1".into()));
+        s.hosts.connected(feed::catalog::Client::new(&base, "t"));
+        crate::over::nav::go(s, agenthail_ui::nav::Route::session("other"));
+        crate::over::nav::go(s, agenthail_ui::nav::Route::session("lead"));
     });
     until(&mut rt, |s| s.requests.contains_key("lead"));
     settle(&mut rt);
@@ -158,20 +170,21 @@ fn the_lead_chat_catches_up_on_asks_raised_and_closed_while_disconnected() {
     send(&rt, Bg::Reopened);
     until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()));
     settle(&mut rt);
+    open_decisions(&mut rt);
     assert!(says(&rt, "Rubio"), "a question raised while the link was down shows once it is back");
     answered.store(true, Ordering::SeqCst);
     send(&rt, snapshot(2, vec![session("other", 1, json!({})), lead()], None));
     until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| r.is_empty()));
     settle(&mut rt);
     assert!(!says(&rt, "Rubio"), "and one closed elsewhere leaves with the next full read");
-    rt.update(|s, _| crate::over::layout::toggle_board(s, "p1"));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::project("p1")));
     settle(&mut rt);
     answered.store(false, Ordering::SeqCst);
     send(&rt, snapshot(3, vec![session("other", 1, json!({})), lead()], None));
     until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()));
-    rt.update(|s, _| crate::over::layout::toggle_board(s, "p1"));
+    rt.update(|s, _| assert!(crate::over::nav::back(s)));
     settle(&mut rt);
-    assert!(says(&rt, "Rubio"), "one raised while the board was showing is there on coming back to the lead chat");
+    assert!(says(&rt, "Rubio"), "one raised while the Overview was showing is there on coming back to the lead chat");
 }
 
 #[test]
@@ -190,11 +203,12 @@ fn something_else_answers_the_leads_ask_in_its_own_words() {
     let actions = Actions::default();
     let base = daemon(Arc::new(AtomicBool::new(false)), actions.clone());
     rt.update(|s, _| {
-        s.client = Some(feed::catalog::Client::new(&base, "t"));
-        crate::over::go(s, Screen::Project("p1".into()));
+        s.hosts.connected(feed::catalog::Client::new(&base, "t"));
+        crate::over::nav::go(s, agenthail_ui::nav::Route::session("lead"));
     });
     until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()));
     settle(&mut rt);
+    open_decisions(&mut rt);
     press(&mut rt, "waiting-reply");
     assert!(!rt.state.composer.focused, "the reply box below gives up the keyboard");
     rt.paste("Start with the governor instead");
@@ -224,13 +238,13 @@ fn its_waiting_row_takes_an_answer_to_the_leads_ask() {
     let actions = Actions::default();
     let base = daemon(Arc::new(AtomicBool::new(false)), actions.clone());
     rt.update(|s, _| {
-        s.client = Some(feed::catalog::Client::new(&base, "t"));
-        crate::over::go(s, Screen::Project("p1".into()));
+        s.hosts.connected(feed::catalog::Client::new(&base, "t"));
+        crate::over::nav::go(s, agenthail_ui::nav::Route::session("lead"));
     });
     until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()));
     settle(&mut rt);
-    press(&mut rt, "project-need-s:lead");
-    assert!(rt.state.screen == Screen::Project("p1".into()), "the lead chat stays");
+    next_need(&mut rt);
+    assert_eq!(rt.state.selected(), Some("lead"), "the lead chat stays");
     assert!(!rt.state.composer.focused, "the question takes the keyboard, not the message box");
     rt.paste("Start with the governor instead");
     settle(&mut rt);
@@ -260,16 +274,16 @@ fn its_waiting_row_opens_the_reply_box_of_an_approval() {
     let listed: feed::decisions::Decision = serde_json::from_value(json!({"group": "waiting", "key": "request:lead", "sessionId": "lead", "projectId": "p1", "kind": "request", "reason": "Run the migration", "since": "2026-11-27T08:57:00Z", "answerable": true, "requests": [approval.clone()]})).unwrap();
     let base = daemon_with(approval, Arc::new(AtomicBool::new(false)), Actions::default());
     rt.update(move |s, _| {
-        s.client = Some(feed::catalog::Client::new(&base, "t"));
+        s.hosts.connected(feed::catalog::Client::new(&base, "t"));
         decided(s);
         s.ov.inbox.inbox.as_mut().unwrap().decisions = vec![listed];
         crate::rebuild(s);
-        crate::over::go(s, Screen::Project("p1".into()));
+        crate::over::nav::go(s, agenthail_ui::nav::Route::session("lead"));
     });
     until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()));
     settle(&mut rt);
     assert!(!shown(&rt, "other-ask-1|reply"), "the reply box starts closed");
-    press(&mut rt, "project-need-s:lead");
+    next_need(&mut rt);
     assert!(!rt.state.composer.focused, "the message box gives up the keyboard");
     assert!(shown(&rt, "other-ask-1|reply"), "the approval's reply box opens to take it");
 }
@@ -296,22 +310,21 @@ fn a_workers_ask_is_answered_from_the_lead_chat_without_opening_the_worker() {
     let (answered, actions) = (Arc::new(AtomicBool::new(false)), Actions::default());
     let base = daemon_listing(grant(), Some(listed), answered, actions.clone());
     rt.update(move |s, _| {
-        s.client = Some(feed::catalog::Client::new(&base, "t"));
+        s.hosts.connected(feed::catalog::Client::new(&base, "t"));
         decided(s);
         s.ov.inbox.inbox.as_mut().unwrap().decisions = vec![decision];
         crate::rebuild(s);
-        crate::over::open_session(s, "other");
+        crate::over::nav::go(s, agenthail_ui::nav::Route::session("other"));
     });
     settle(&mut rt);
-    let tabs = |s: &App| s.tabs.tabs.tabs().iter().map(|t| t.id.clone()).collect::<Vec<_>>();
+    let tabs = |s: &App| s.nav.tabs().len();
     let before = tabs(&rt.state);
     let card = format!("ask-card-{}", rt.state.ov.inbox.inbox.as_ref().unwrap().decisions[0].id());
-    press(&mut rt, "need-s:w");
-    assert!(rt.state.screen == Screen::Project("p1".into()), "the row opens the lead chat");
+    next_need(&mut rt);
+    assert_eq!(rt.state.selected(), Some("lead"), "the row opens the lead chat");
     assert!(shown(&rt, &card), "with the worker's ask as a card");
     assert!(says(&rt, "Approve") && says(&rt, "Decline"), "offering its choices");
-    assert_eq!(rt.state.selected.as_deref(), Some("other"), "the worker's chat isn't opened");
-    assert_eq!(tabs(&rt.state), before, "and no tab opens or closes");
+    assert_eq!(tabs(&rt.state), before, "the worker's chat isn't opened and no tab opens or closes");
 
     press(&mut rt, "pick-approve");
     press(&mut rt, "pick-submit");
@@ -352,10 +365,12 @@ fn counting_with(dir: &Dir, answered: Option<Arc<AtomicBool>>, request: serde_js
     let mut rt = runtime(app, (1440.0, 900.0));
     let base = answered.map(|a| daemon_with(request, a, Actions::default()));
     rt.update(move |s, _| {
-        s.client = base.map(|b| feed::catalog::Client::new(&b, "t"));
+        if let Some(b) = base {
+            s.hosts.connected(feed::catalog::Client::new(&b, "t"));
+        }
         decided(s);
         crate::rebuild(s);
-        crate::over::go(s, Screen::Project("p1".into()));
+        crate::over::nav::go(s, agenthail_ui::nav::Route::session("lead"));
         s.requests.clear();
         s.requests_at.clear();
     });
@@ -381,9 +396,9 @@ fn a_new_question_counts_from_the_same_read_that_draws_its_card() {
 
     send(&rt, Bg::Requests("lead".into(), vec![open()], std::time::Instant::now()));
     settle(&mut rt);
-    assert!(shown(&rt, "waiting-card"), "the card shows");
+    assert!(shown(&rt, "question-line"), "the question shows");
     assert_eq!((lead_needs(&rt.state).len(), rt.state.ov.needs_count()), (1, Some(1)), "and the same read counts it");
-    assert!(shown(&rt, "project-need-s:lead") && says(&rt, "Answer one question"), "Waiting on you lists it with what it wants");
+    assert!(says(&rt, "1 needs you"), "the toolbar counts it with the rest of what needs you");
 
     rt.update(|s, _| {
         crate::rebuild(s);
@@ -536,7 +551,6 @@ fn a_card_holding_a_permission_beside_the_listed_question_answers_that_question(
     assert_eq!((need.kind, need.title.as_str()), (crate::over::NeedKind::Question, "Rubio first?"), "the need is the card's question; the permission's route is the daemon's to say");
     let through = crate::over::need_acts::answering(&rt.state, &need).map(|d| d.requests.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
     assert_eq!(through, Some(vec!["ask-1".to_string()]), "so its answer opens that same question");
-    assert_eq!(crate::over::inbox::shift_target(&rt.state).map(|d| d.id()), Some("ask:ask-1".to_string()), "and Shift-Return accepts its recommendation");
 
     let other: feed::catalog::OpenRequest = serde_json::from_value(json!({"id": "ask-2", "kind": "ask", "title": "Which governor?"})).unwrap();
     let still: feed::catalog::OpenRequest = serde_json::from_value(ask()).unwrap();
@@ -546,8 +560,7 @@ fn a_card_holding_a_permission_beside_the_listed_question_answers_that_question(
     assert_eq!(need.wanted(), "Answer 2 questions");
     assert!(crate::over::need_acts::answering(&rt.state, &need).is_none(), "a decision holding only one of the card's questions doesn't answer for both");
     let listed = rt.state.ov.inbox.inbox.as_ref().unwrap().decisions[0].clone();
-    assert!(crate::over::need_acts::stale(&rt.state, &listed), "it isn't listed under More decisions either");
-    assert!(crate::over::inbox::shift_target(&rt.state).is_none(), "and Shift-Return doesn't accept its recommendation");
+    assert!(crate::over::need_acts::stale(&rt.state, &listed), "it isn't listed on Home's Your move either");
 }
 
 #[test]
@@ -561,7 +574,7 @@ fn a_newer_decisions_read_fills_an_empty_card() {
     rt.update(|s, _| crate::fetch_requests(s, "lead"));
     until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| r.is_empty()));
     settle(&mut rt);
-    assert!(!shown(&rt, "waiting-card"), "the card's read holds nothing");
+    assert!(!shown(&rt, "question-line"), "the card's read holds nothing");
     answered.store(false, Ordering::SeqCst);
     let listed: feed::decisions::Decision = serde_json::from_value(json!({"group": "waiting", "key": "ask:ask-1", "sessionId": "lead", "projectId": "p1", "kind": "ask", "reason": "Rubio first?", "since": "2026-11-27T08:57:00Z", "answerable": true, "requests": [ask()]})).unwrap();
     rt.update(move |s, _| {
@@ -571,7 +584,7 @@ fn a_newer_decisions_read_fills_an_empty_card() {
     });
     until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()));
     settle(&mut rt);
-    assert!(shown(&rt, "waiting-card"), "the card a newer decisions read lists is read and shows");
+    assert!(shown(&rt, "question-line"), "the question a newer decisions read lists is read and shows");
     assert_eq!(lead_needs(&rt.state).len(), 1, "and counts once");
 }
 
@@ -674,20 +687,20 @@ fn a_decision_holding_a_question_and_a_permission_acts_only_while_its_card_holds
     let acts = |s: &App| {
         let d = s.ov.inbox.inbox.as_ref().unwrap().decisions[0].clone();
         let need = s.ov.needs.iter().find(|n| n.target == crate::over::Target::Session("lead".into())).cloned();
-        (need.map(|n| (n.kind, crate::over::need_acts::backing(s, &n).is_some())), crate::over::need_acts::stale(s, &d), crate::over::inbox::shift_target(s).is_some())
+        (need.map(|n| (n.kind, crate::over::need_acts::backing(s, &n).is_some())), crate::over::need_acts::stale(s, &d))
     };
-    assert_eq!(acts(&rt.state), (Some((crate::over::NeedKind::Approval, true)), false, true), "with both open, the row, More decisions and Shift-Return all act on the decision");
+    assert_eq!(acts(&rt.state), (Some((crate::over::NeedKind::Approval, true)), false), "with both open, the need and the listing both act on the decision");
 
     let only: feed::catalog::OpenRequest = serde_json::from_value(ask()).unwrap();
     send(&rt, Bg::Requests("lead".into(), vec![only], std::time::Instant::now()));
     settle(&mut rt);
-    assert_eq!(acts(&rt.state), (Some((crate::over::NeedKind::Question, false)), true, false), "with the permission gone, none of them acts on the decision that still holds it");
+    assert_eq!(acts(&rt.state), (Some((crate::over::NeedKind::Question, false)), true), "with the permission gone, neither acts on the decision that still holds it");
 
     let other: feed::catalog::OpenRequest = serde_json::from_value(json!({"id": "perm-2", "kind": "approval", "tool": "Bash", "title": "Run git tag", "actions": [{"id": "allow", "title": "Allow"}]})).unwrap();
     let still: feed::catalog::OpenRequest = serde_json::from_value(ask()).unwrap();
     send(&rt, Bg::Requests("lead".into(), vec![still, other], std::time::Instant::now()));
     settle(&mut rt);
-    assert_eq!(acts(&rt.state), (Some((crate::over::NeedKind::Question, false)), true, false), "a different permission doesn't bring back the listed one's row");
+    assert_eq!(acts(&rt.state), (Some((crate::over::NeedKind::Question, false)), true), "a different permission doesn't bring back the listed one's row");
     assert_eq!(lead_needs(&rt.state), [(crate::over::NeedKind::Question, "Rubio first?".to_string())]);
 }
 
@@ -714,7 +727,7 @@ fn a_newer_decisions_read_brings_a_permission_to_its_card_and_takes_it_off() {
     assert_eq!(lead_needs(&rt.state), [(crate::over::NeedKind::Approval, "Run git push".to_string())], "the listed permission is on its card and in Needs you");
 
     rt.update(|s, _| {
-        s.client = Some(feed::catalog::Client::new("http://127.0.0.1:9", "t"));
+        s.hosts.connected(feed::catalog::Client::new("http://127.0.0.1:9", "t"));
         s.ov.inbox.inbox.as_mut().unwrap().decisions = Vec::new();
         decided(s);
         crate::over::inbox::decided_moved(s);
@@ -724,7 +737,7 @@ fn a_newer_decisions_read_brings_a_permission_to_its_card_and_takes_it_off() {
     answered.store(true, Ordering::SeqCst);
     let base = daemon_with(permission(), answered.clone(), Actions::default());
     rt.update(move |s, _| {
-        s.client = Some(feed::catalog::Client::new(&base, "t"));
+        s.hosts.connected(feed::catalog::Client::new(&base, "t"));
         decided(s);
         crate::over::inbox::decided_moved(s);
     });
@@ -829,11 +842,12 @@ fn lead_chat_with_questions(dir: &Dir, size: (f32, f32), count: usize) -> Runtim
     let mut rt = runtime(app, size);
     let base = daemon_with(long_questions(count), Arc::new(AtomicBool::new(false)), Actions::default());
     rt.update(|s, _| {
-        s.client = Some(feed::catalog::Client::new(&base, "t"));
-        crate::over::go(s, Screen::Project("p1".into()));
+        s.hosts.connected(feed::catalog::Client::new(&base, "t"));
+        crate::over::nav::go(s, agenthail_ui::nav::Route::session("lead"));
     });
     until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()));
     settle(&mut rt);
+    open_decisions(&mut rt);
     rt
 }
 
@@ -918,11 +932,12 @@ fn a_question_is_dismissed_only_once_its_decision_has_arrived() {
     let (answered, actions) = (Arc::new(AtomicBool::new(false)), Actions::default());
     let base = daemon(answered, actions.clone());
     rt.update(|s, _| {
-        s.client = Some(feed::catalog::Client::new(&base, "t"));
-        crate::over::open_session(s, "lead");
+        s.hosts.connected(feed::catalog::Client::new(&base, "t"));
+        crate::over::nav::go(s, agenthail_ui::nav::Route::session("lead"));
     });
     until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()));
     settle(&mut rt);
+    open_decisions(&mut rt);
     let dismiss = |rt: &Runtime<App>| rt.elements().iter().find(|e| !e.exiting && e.key.as_deref() == Some("question-dismiss")).map(|e| e.opacity).expect("the question offers Dismiss");
     assert!(dismiss(&rt) < 0.9, "Dismiss is dimmed while the inbox has no decision for the question");
     press(&mut rt, "question-dismiss");
@@ -955,12 +970,13 @@ fn a_question_from_a_session_holding_an_item_is_dismissed_after_a_real_decisions
     let listed = json!([{"key": "ask:ask-1", "group": "waiting", "sessionId": "lead", "sessionAlias": "lead", "projectId": "p1", "kind": "ask", "reason": "Rubio first?", "since": "2026-11-27T08:58:00Z", "answerable": true, "requests": [ask()], "workItem": "p1-W1", "workTitle": "The lead's item", "ledgerKey": "p1"}]);
     let base = daemon_listing(ask(), Some(listed), answered, actions.clone());
     rt.update(|s, _| {
-        s.client = Some(feed::catalog::Client::new(&base, "t"));
-        crate::over::open_session(s, "lead");
-        crate::over::inbox::refresh(s.client.as_ref().unwrap(), &s.ov.inbox);
+        s.hosts.connected(feed::catalog::Client::new(&base, "t"));
+        crate::over::nav::go(s, agenthail_ui::nav::Route::session("lead"));
+        crate::over::inbox::refresh(s.hosts.client().unwrap(), &s.ov.inbox);
     });
     until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()) && s.ov.inbox.inbox.as_ref().is_some_and(|i| !i.decisions.is_empty()));
     settle(&mut rt);
+    open_decisions(&mut rt);
     let dismiss = rt.elements().iter().find(|e| !e.exiting && e.key.as_deref() == Some("question-dismiss")).map(|e| e.opacity).expect("the question offers Dismiss");
     assert!(dismiss > 0.9, "the daemon's decision for the question makes Dismiss live, though the asking session holds a work item");
     press(&mut rt, "question-dismiss");
@@ -990,7 +1006,7 @@ fn a_workers_ask_card_fits_its_content_and_leaves_the_line_and_composer_clear() 
             decided(s);
             s.ov.inbox.inbox.as_mut().unwrap().decisions = vec![listed];
             crate::rebuild(s);
-            crate::over::go(s, Screen::Project("p1".into()));
+            crate::over::nav::go(s, agenthail_ui::nav::Route::session("lead"));
         });
         settle(&mut rt);
         let els: Vec<rune::ElementInfo> = rt.elements().into_iter().filter(|e| !e.exiting).collect();
@@ -1018,7 +1034,7 @@ fn calm(rt: &mut Runtime<App>) {
 }
 
 fn scroll_questions(rt: &mut Runtime<App>, dy: f32) {
-    let (x, y) = rt.find("compound-scroll").or_else(|| rt.find("card-region")).expect("the questions scroll");
+    let (x, y) = rt.find("compound-scroll").or_else(|| rt.find("panel-decisions")).expect("the questions scroll");
     rt.wheel_xy(x, y, 0.0, dy);
     rt.wheel_ended();
     calm(rt);
@@ -1069,11 +1085,12 @@ fn send_answers_takes_words_typed_for_one_of_several_questions() {
     let actions = Actions::default();
     let base = daemon_with(four_questions(), Arc::new(AtomicBool::new(false)), actions.clone());
     rt.update(|s, _| {
-        s.client = Some(feed::catalog::Client::new(&base, "t"));
-        crate::over::go(s, Screen::Project("p1".into()));
+        s.hosts.connected(feed::catalog::Client::new(&base, "t"));
+        crate::over::nav::go(s, agenthail_ui::nav::Route::session("lead"));
     });
     until(&mut rt, |s| s.requests.get("lead").is_some_and(|r| !r.is_empty()));
     calm(&mut rt);
+    open_decisions(&mut rt);
     answer_three_and_type_the_third(&mut rt, &actions);
     until(&mut rt, |_| !actions.lock().unwrap().is_empty());
     sent_the_words(&actions);
@@ -1097,14 +1114,14 @@ fn send_answers_takes_words_typed_for_a_workers_question_in_the_lead_chat() {
     let actions = Actions::default();
     let base = daemon_listing(serde_json::Value::Null, Some(listed), Arc::new(AtomicBool::new(false)), actions.clone());
     rt.update(move |s, _| {
-        s.client = Some(feed::catalog::Client::new(&base, "t"));
+        s.hosts.connected(feed::catalog::Client::new(&base, "t"));
         decided(s);
         s.ov.inbox.inbox.as_mut().unwrap().decisions = vec![decision];
         crate::rebuild(s);
-        crate::over::open_session(s, "other");
+        crate::over::nav::go(s, agenthail_ui::nav::Route::session("other"));
     });
     settle(&mut rt);
-    press(&mut rt, "need-s:w");
+    next_need(&mut rt);
     calm(&mut rt);
     answer_three_and_type_the_third(&mut rt, &actions);
     until(&mut rt, |_| !actions.lock().unwrap().is_empty());

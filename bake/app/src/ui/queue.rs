@@ -27,7 +27,7 @@ pub(crate) fn invalidate(s: &mut App, id: &str) {
 }
 
 pub(crate) fn fetch(s: &mut App, id: &str) {
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     if s.queue_fetching.get(id).is_some_and(|&asked| asked >= valid_from(s, id)) {
         return;
     }
@@ -70,7 +70,7 @@ pub(crate) fn take(s: &mut App, id: String, asked: u64, result: Result<feed::que
 }
 
 pub(crate) fn run(s: &mut App, id: &str, row: Queued, op: Op) {
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     let working = (row.host.clone(), row.id);
     if !s.queue_working.insert(working.clone()) {
         return;
@@ -128,7 +128,7 @@ pub(crate) fn done(s: &mut App, id: String, working: (String, i64), done: Done) 
         }
         Done::Steered(receipt) => {
             drop_row(s);
-            s.status_line.insert(id.clone(), receipt.note(1));
+            super::send_bar::note_briefly(s, &id, receipt.note(1));
         }
         Done::SteerUnconfirmed(message) => {
             drop_row(s);
@@ -168,7 +168,7 @@ pub(crate) fn recover(s: &mut App) {
     if leftover.is_empty() {
         return;
     }
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         let back = leftover.iter().map(|t| (t.clone(), Recovered::Restore { text: t.text.clone(), may_have_arrived: true })).collect();
         restore(s, back);
         return;
@@ -262,14 +262,14 @@ fn row_el(s: &App, x: &Session, item: &Queued, k: &Kit) -> El {
         .gap(10.0)
         .items_center()
         .px(12.0)
-        .child(icon(&icons::CLOCK, k.text_size(13.0)).color(faint()))
+        .child(icon(&icons::CLOCK, k.text_size(13.0)).color(ink3()))
         .child(
             col()
                 .grow(1.0)
                 .min_w(0.0)
                 .gap(2.0)
-                .child(text(item.headline()).font(k.text(META_BOLD)).color(theme::text()).truncate())
-                .child(text(if working { "Working…".to_string() } else { item.summary(s.now) }).font(k.text(META)).color(faint()).truncate()),
+                .child(text(item.headline()).font(k.text(CAPTION)).color(theme::ink()).truncate())
+                .child(text(if working { "Working…".to_string() } else { item.summary(s.now) }).font(k.text(META)).color(ink3()).truncate()),
         )
         .child(actions)
 }
@@ -286,7 +286,7 @@ pub(crate) fn dock(s: &App, x: &Session, k: &Kit) -> Option<El> {
         c = c.child(col().key("queue-dock-rows").w_full().max_h(SHOWN as f32 * ROW_HEIGHT).scroll(ScrollSpec { stick_bottom: false }).child(rows_el));
     }
     if let Some(note) = note {
-        c = c.child(row().w_full().h(NOTE_HEIGHT).px(12.0).items_center().child(text(note.clone()).font(k.text(META)).color(attention()).wrap().max_lines(2)));
+        c = c.child(row().w_full().h(NOTE_HEIGHT).px(12.0).items_center().child(text(note.clone()).font(k.text(META)).color(you()).wrap().max_lines(2)));
     }
     Some(c)
 }

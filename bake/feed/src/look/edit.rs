@@ -28,19 +28,6 @@ pub const KEYS: [&str; 17] = [
 
 const IMAGE_LIMIT: u64 = 64 << 20;
 
-pub fn device_class() -> &'static str {
-    if cfg!(target_os = "macos") { "mac" } else { "web" }
-}
-
-pub fn device_name() -> String {
-    let named = if cfg!(target_os = "macos") {
-        std::process::Command::new("scutil").args(["--get", "ComputerName"]).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-    } else {
-        std::fs::read_to_string("/etc/hostname").ok().map(|h| h.trim().to_string())
-    };
-    named.filter(|n| !n.is_empty()).unwrap_or_default()
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Scope {
     Everywhere,
@@ -166,7 +153,7 @@ const KEY_LABELS: [(&str, &str); 17] = [
     ("background.position", "background position"),
     ("background.dim", "background dim"),
     ("background.opacity", "background strength on empty views"),
-    ("background.session-opacity", "background strength in a session"),
+    ("background.session-opacity", "background strength in a chat"),
     ("glass", "translucent panes"),
     ("glass.blur", "blur"),
     ("glass.tint", "tint colour"),

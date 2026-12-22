@@ -9,7 +9,7 @@ use rune::El;
 use rune_kit::{Kit, Menu, MenuItem, Placement};
 
 use crate::App;
-use crate::wake::channel;
+use agenthail_ui::wake::channel;
 
 type Read = (String, u64, Result<Option<SessionRole>, String>);
 type Listed = (u64, Result<Loaded, String>);
@@ -51,7 +51,7 @@ pub fn open_menu(s: &mut App, id: &str) {
     if let Some(open) = s.roles.menu.clone() {
         s.roles.menu = Some(feed::composer::current(&s.rekeyed, &open).to_string());
     }
-    let shown_here = s.roles.menu.as_deref().is_some_and(|m| s.selected.as_deref() == Some(feed::composer::current(&s.rekeyed, m)));
+    let shown_here = s.roles.menu.as_deref().is_some_and(|m| s.selected() == Some(feed::composer::current(&s.rekeyed, m)));
     if s.roles.menu.is_some() && !shown_here && super::window::owner(s, super::window::Kind::RoleMenu).is_none_or(|w| w == here) {
         s.roles.menu = None;
     }
@@ -62,7 +62,7 @@ pub fn open_menu(s: &mut App, id: &str) {
         }
         return;
     }
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         s.ov.notice = Some("Fixture mode: not sent".into());
         return;
     };
@@ -89,7 +89,7 @@ fn choose(s: &mut App, id: &str, request: Request) {
     if s.roles.writing.is_some() {
         return;
     }
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     s.roles.writing = Some(id.to_string());
     let (id, tx) = (id.to_string(), s.roles.wrote.0.clone());
     std::thread::spawn(move || {
@@ -120,7 +120,7 @@ pub fn menu_open(s: &App) -> bool {
 }
 
 pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
-    let Some(id) = s.roles.menu.clone().filter(|id| super::window::shows(s, super::window::Kind::RoleMenu) && s.selected.as_deref() == Some(feed::composer::current(&s.rekeyed, id))) else { return };
+    let Some(id) = s.roles.menu.clone().filter(|id| super::window::shows(s, super::window::Kind::RoleMenu) && s.selected() == Some(feed::composer::current(&s.rekeyed, id))) else { return };
     let id = feed::composer::current(&s.rekeyed, &id).to_string();
     let mut m = Menu::new(MENU).open(true).min_width(220.0).placement(Placement::BottomEnd).group_label("Role").on_close(|s: &mut App| s.roles.menu = None);
     match &s.roles.list {
@@ -154,7 +154,7 @@ pub fn load(s: &mut App, id: &str) {
 }
 
 pub fn refresh(s: &mut App, id: &str) {
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     s.roles.seq += 1;
     let (id, seq, tx) = (id.to_string(), s.roles.seq, s.roles.tx.clone());
     s.roles.newest.insert(id.clone(), seq);
@@ -216,7 +216,7 @@ pub fn drain(s: &mut App) -> bool {
         }
     }
     let shown = super::window::shown_sessions(s);
-    let due: Vec<String> = s.roles.failed.iter().filter(|(id, at)| shown.contains(id) && crate::wake::due_after(**at, RETRY)).map(|(id, _)| id.clone()).collect();
+    let due: Vec<String> = s.roles.failed.iter().filter(|(id, at)| shown.contains(id) && agenthail_ui::wake::due_after(**at, RETRY)).map(|(id, _)| id.clone()).collect();
     for id in due {
         s.roles.failed.remove(&id);
         refresh(s, &id);

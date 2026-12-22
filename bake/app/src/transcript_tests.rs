@@ -20,7 +20,7 @@ fn code_blocks_and_tables_sit_on_the_light_paper_and_dark_stays_as_it_was() {
         let raw = Kit::neutral(dark);
         let kit = markdown_kit(dark, false, &raw);
         for (got, was) in [(kit.c.layer_01, raw.c.layer_01), (kit.c.bg_base, raw.c.bg_base), (kit.c.border_base, raw.c.border_base)] {
-            let want = if dark { was } else { crate::cream::cream(was) };
+            let want = if dark { was } else { agenthail_ui::cream::cream(was) };
             assert_eq!(got, want, "dark: {dark}");
         }
     }

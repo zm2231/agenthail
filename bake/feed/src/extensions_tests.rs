@@ -47,7 +47,7 @@ fn every_page_and_mount_is_an_entry_in_hub_order() {
 
     let broken = &all[1];
     assert_eq!(broken.url, None);
-    assert_eq!(broken.unavailable.as_deref(), Some("It can't load because its files have a mistake. Ask the session that built it to fix it."));
+    assert_eq!(broken.unavailable.as_deref(), Some("It can't load because its files have a mistake. Ask the chat that built it to fix it."));
 
     let admin = &all[2];
     assert!(admin.awaits_approval);
@@ -96,11 +96,11 @@ fn problems_name_what_failed_and_what_waits() {
     let list = sample();
     let board = list.extensions.iter().find(|e| e.id == "board").unwrap();
     let texts: Vec<(String, bool)> = problems(board).into_iter().map(|p| (p.text, p.failed)).collect();
-    assert_eq!(texts, [("Waits for your approval: Send to any session".to_string(), false), ("Sessions don't get its tools right now.".to_string(), false), ("Its last background run failed.".to_string(), true)]);
+    assert_eq!(texts, [("Waits for your approval: Send to any chat".to_string(), false), ("Chats don't get its tools right now.".to_string(), false), ("Its last background run failed.".to_string(), true)]);
     assert_eq!(status(board), Some(("Has a problem".to_string(), Tone::Failed)));
     let broken = list.extensions.iter().find(|e| e.id == "broken").unwrap();
     assert_eq!(status(broken), Some(("Can't load".to_string(), Tone::Failed)));
-    assert_eq!(problems(broken).into_iter().map(|p| p.text).collect::<Vec<_>>(), ["It can't load because its files have a mistake. Ask the session that built it to fix it."]);
+    assert_eq!(problems(broken).into_iter().map(|p| p.text).collect::<Vec<_>>(), ["It can't load because its files have a mistake. Ask the chat that built it to fix it."]);
 }
 
 #[test]
@@ -258,7 +258,7 @@ fn a_page_cookie_is_marked_secure_only_for_an_https_page() {
 
 #[test]
 fn a_card_speaks_of_what_an_extension_may_do_not_its_keys() {
-    assert_eq!(capability_words("read.all"), "Read every session and its events");
+    assert_eq!(capability_words("read.all"), "Read every chat and its events");
     assert_eq!(capability_words("tools"), "Offer tools to agents");
     assert_eq!(capability_words("tools.extra"), "Tools extra");
     let list = sample();
@@ -283,4 +283,20 @@ fn an_extension_without_a_label_is_named_in_words() {
     assert_eq!(ext.name(), "Build watch");
     ext.label = "Forge".into();
     assert_eq!(ext.name(), "Forge");
+}
+
+fn page_on(host_id: &str, host_name: &str, id: &str, label: &str) -> Entry {
+    Entry { host_id: host_id.into(), host_name: host_name.into(), extension_id: id.into(), extension_label: label.into(), kind: Kind::Page, label: label.into(), detail: None, icon: String::new(), order: 0, offered: false, badge: None, url: None, unavailable: None, awaits_approval: false, approval_session: None }
+}
+
+#[test]
+fn apps_that_share_a_name_say_which_computer_they_are_on() {
+    let here = page_on("h1", "forge-agents", "disk", "Disk");
+    let there = page_on("h2", "zains-mac-mini", "disk", "Disk");
+    let board = page_on("h1", "forge-agents", "board", "Board");
+    let shown = names([&here, &there, &board]);
+    assert_eq!(shown[&here.id()], "Disk · forge-agents");
+    assert_eq!(shown[&there.id()], "Disk · zains-mac-mini");
+    assert_eq!(shown[&board.id()], "Board", "a name no other app shares stays as it is");
+    assert_eq!(names([&here, &board])[&here.id()], "Disk", "one Disk needs no computer");
 }

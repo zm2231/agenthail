@@ -7,9 +7,9 @@ use feed::activity::{Ready, ready_label};
 use feed::wake::Sender;
 use rune::{El, row, text};
 
-use crate::theme::{META_BOLD, accent};
-use crate::{App, Screen};
-use crate::wake::channel;
+use agenthail_ui::theme::{CAPTION, accent};
+use crate::App;
+use agenthail_ui::wake::channel;
 
 pub const RETRY: Duration = Duration::from_secs(10);
 
@@ -42,16 +42,16 @@ pub fn led_by<'a>(s: &'a App, session: &str) -> Option<&'a crate::over::Project>
 }
 
 fn wanted(s: &App) -> Option<String> {
-    let lead = match &s.screen {
-        Screen::Session => s.selected.clone()?,
-        Screen::Project(key) => s.ov.d.project(key)?.lead.clone()?,
+    let lead = match s.route() {
+        Some(agenthail_ui::nav::Route::Session { id }) => id.clone(),
+        Some(agenthail_ui::nav::Route::Project { key, .. }) => s.ov.d.project(key)?.lead.clone()?,
         _ => return None,
     };
     led_by(s, &lead).map(|p| p.key.clone())
 }
 
 fn read(s: &mut App, project: &str) {
-    let Some(client) = s.client.clone() else { return };
+    let Some(client) = s.hosts.client().cloned() else { return };
     s.readies.seq += 1;
     let seq = s.readies.seq;
     let count = s.readies.counts.entry(project.to_string()).or_default();
@@ -141,7 +141,7 @@ pub fn poll(s: &mut App) -> bool {
     let Some(project) = wanted(s) else { return changed };
     let due = match s.readies.counts.get(&project) {
         None => true,
-        Some(c) => !c.asked && c.retry_at.is_some_and(crate::wake::due),
+        Some(c) => !c.asked && c.retry_at.is_some_and(agenthail_ui::wake::due),
     };
     if due {
         read(s, &project);
@@ -162,13 +162,12 @@ pub fn link(s: &App, project: &str, k: &Kit) -> Option<El> {
             .px(8.0)
             .py(3.0)
             .radius(6.0)
-            .hover(crate::theme::ink(0.06))
+            .hover(agenthail_ui::theme::tone(0.06))
             .help("Open this project's work list".to_string())
             .on_press(move |s: &mut App| {
-                crate::over::nav::set_board(s, &key, true);
-                crate::over::go(s, Screen::Project(key.clone()));
+                crate::over::nav::send(s, agenthail_ui::nav::Event::ProjectRow(key.clone()));
             })
-            .child(text(label).font(k.text(META_BOLD)).color(accent())),
+            .child(text(label).font(k.text(CAPTION)).color(accent())),
     )
 }
 

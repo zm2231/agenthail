@@ -4,8 +4,10 @@ use feed::catalog::{LeadReplacement, Session};
 use rune::{El, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
-use crate::theme::{self, BODY, BODY_BOLD, META, accent, attention, faint, muted};
-use crate::{App, Bg, icons};
+use agenthail_ui::theme::{self, BODY, BODY_STRONG, META, ink, you, ink3, ink2};
+use agenthail_ui::icons;
+
+use crate::{App, Bg};
 
 #[derive(Default)]
 pub struct Notices {
@@ -49,7 +51,7 @@ pub fn take(s: &mut App, done: Done) {
 
 fn acknowledge(s: &mut App, id: i64) {
     s.notices.error = None;
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         s.notices.error = Some("Fixture mode: not acknowledged".into());
         return;
     };
@@ -72,17 +74,17 @@ fn banner(r: &LeadReplacement, k: &Kit) -> El {
         .px(14.0)
         .py(9.0)
         .radius(10.0)
-        .fill(attention().alpha(0.10))
-        .border(1.0, attention().alpha(0.35))
-        .child(icon(&icons::ROTATE, k.text_size(14.0)).color(attention()))
+        .fill(you().alpha(0.10))
+        .border(1.0, you().alpha(0.35))
+        .child(icon(&icons::ROTATE, k.text_size(14.0)).color(you()))
         .child(
             col()
                 .grow(1.0)
                 .w(1.0)
                 .min_w(0.0)
                 .gap(3.0)
-                .child(text(format!("@{} runs in this new conversation", r.name)).font(k.text(BODY_BOLD)).color(theme::text()).wrap().w_full())
-                .child(text(r.reason.clone()).font(k.text(BODY)).color(muted()).wrap().w_full().max_lines(2)),
+                .child(text(format!("@{} runs in this new conversation", r.name)).font(k.text(BODY_STRONG)).color(theme::ink()).wrap().w_full())
+                .child(text(r.reason.clone()).font(k.text(BODY)).color(ink2()).wrap().w_full().max_lines(2)),
         )
         .child(ack)
 }
@@ -95,7 +97,7 @@ fn turn(x: &Session, k: &Kit) -> Option<El> {
     let id = x.id.clone();
     let never = text("Don\u{2019}t show again")
         .font(k.text(META))
-        .color(accent())
+        .color(ink())
         .key("turn-notice-hide")
         .role("button")
         .help("Hide this note for every terminal session. Turn it back on in Settings > General.")
@@ -110,21 +112,21 @@ fn turn(x: &Session, k: &Kit) -> Option<El> {
         .radius(5.0)
         .items_center()
         .justify_center()
-        .hover(crate::theme::ink(0.08))
-        .label("Hide for this session")
-        .help("Hide for this session")
+        .hover(agenthail_ui::theme::tone(0.08))
+        .label("Hide for this chat")
+        .help("Hide for this chat")
         .on_press(move |s: &mut App| {
             feed::notice::change(|n| n.dismiss(&id));
             crate::settings::redraw();
             crate::over::layout::save(s);
         })
-        .child(icon(&icons::CLOSE, k.text_size(11.0)).color(faint()));
-    Some(row().key("turn-notice").w_full().gap(8.0).items_start().px(15.0).pb(8.0).child(text(notice).font(k.text(META)).color(muted()).wrap().grow(1.0).w(1.0).min_w(0.0)).child(never).child(close))
+        .child(icon(&icons::CLOSE, k.text_size(11.0)).color(ink3()));
+    Some(row().key("turn-notice").w_full().gap(8.0).items_start().px(15.0).pb(8.0).child(text(notice).font(k.text(META)).color(ink2()).wrap().grow(1.0).w(1.0).min_w(0.0)).child(never).child(close))
 }
 
 pub fn above(s: &App, x: &Session, k: &Kit) -> Option<El> {
     let banners: Vec<El> = s.notices.replacements.iter().filter(|r| r.session_id == x.id && !s.notices.acking.contains(&r.id)).map(|r| banner(r, k)).collect();
-    let error = s.notices.error.as_ref().filter(|_| !banners.is_empty()).map(|e| text(e.clone()).font(k.text(META)).color(attention()).wrap().w_full());
+    let error = s.notices.error.as_ref().filter(|_| !banners.is_empty()).map(|e| text(e.clone()).font(k.text(META)).color(you()).wrap().w_full());
     let turn = turn(x, k);
     if banners.is_empty() && turn.is_none() {
         return None;

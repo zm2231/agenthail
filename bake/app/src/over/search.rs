@@ -10,8 +10,8 @@ use feed::search::{Codex, Command, codex_query};
 use feed::wake::Sender;
 use rune::{El, KeyEvent, Tx};
 
-use crate::wake::channel;
-use crate::{App, Screen};
+use agenthail_ui::wake::channel;
+use crate::App;
 
 pub(super) const SETTLE: Duration = Duration::from_millis(250);
 pub const AGAIN: Duration = Duration::from_millis(500);
@@ -58,7 +58,7 @@ pub fn patch_pinned(s: &mut App, id: &str, patch: &feed::menu::Patch) {
 pub fn open_pinned(s: &mut App, row: Session) {
     let id = row.id.clone();
     s.ov.search.pins.pin(row);
-    crate::over::open_session(s, &id);
+    crate::over::nav::go(s, agenthail_ui::nav::Route::session(&id));
 }
 
 pub fn pin_read(s: &mut App, row: Session) {
@@ -68,7 +68,7 @@ pub fn pin_read(s: &mut App, row: Session) {
 pub fn open_read(s: &mut App, row: Session) {
     let id = row.id.clone();
     pin_read(s, row);
-    crate::over::open_session(s, &id);
+    crate::over::nav::go(s, agenthail_ui::nav::Route::session(&id));
 }
 
 pub fn activity_open(s: &App) -> bool {
@@ -134,7 +134,7 @@ fn matched(st: &State, id: &str) -> bool {
 
 fn mark(st: &mut State) {
     st.stale = true;
-    crate::wake::by(st.landed.map_or_else(Instant::now, |at| at + AGAIN));
+    agenthail_ui::wake::by(st.landed.map_or_else(Instant::now, |at| at + AGAIN));
 }
 
 fn waiting(st: &State) -> bool {
@@ -142,7 +142,7 @@ fn waiting(st: &State) -> bool {
 }
 
 fn due_again(st: &State) -> bool {
-    st.stale && st.sessions.is_some() && !waiting(st) && st.landed.is_none_or(|at| crate::wake::due_after(at, AGAIN))
+    st.stale && st.sessions.is_some() && !waiting(st) && st.landed.is_none_or(|at| agenthail_ui::wake::due_after(at, AGAIN))
 }
 
 #[cfg(test)]
@@ -179,7 +179,7 @@ fn ask_sessions(s: &mut App, q: String) {
     st.basis = s.ov.d.jump_basis();
     st.stale = false;
     st.named.clear();
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         s.ov.search.answered = seq;
         s.ov.search.sessions = Some((q, seq, Some(Ok(Vec::new()))));
         return;
@@ -198,7 +198,7 @@ fn ask_codex(s: &mut App, q: String) {
     let st = &mut s.ov.search;
     st.requests += 1;
     let seq = st.requests;
-    let Some(client) = s.client.clone() else {
+    let Some(client) = s.hosts.client().cloned() else {
         s.ov.search.codex = Some((q, seq, Some(Err("Codex history search needs a running Agenthail.".into()))));
         return;
     };
@@ -234,11 +234,11 @@ fn settle_codex(s: &mut App) -> bool {
             }
             st.typed = Some((q, Instant::now()));
             st.stale = false;
-            crate::wake::due_after(Instant::now(), SETTLE);
+            agenthail_ui::wake::due_after(Instant::now(), SETTLE);
             return false;
         }
     }
-    if !st.typed.as_ref().is_some_and(|(_, at)| crate::wake::due_after(*at, SETTLE)) {
+    if !st.typed.as_ref().is_some_and(|(_, at)| agenthail_ui::wake::due_after(*at, SETTLE)) {
         return false;
     }
     let mut asked = false;
@@ -288,11 +288,11 @@ pub fn drain(s: &mut App) -> bool {
 }
 
 pub fn selected(s: &App) -> Option<String> {
-    (s.screen == Screen::Session).then(|| s.selected.clone()).flatten()
+    (s.selected().is_some()).then(|| s.selected().map(str::to_string)).flatten()
 }
 
 pub fn selected_title(s: &App, id: &str) -> String {
-    crate::ui::gone::shown(s, id).map(|x| x.title()).unwrap_or_else(|| "this session".into())
+    crate::ui::gone::shown(s, id).map(|x| x.title()).unwrap_or_else(|| "this chat".into())
 }
 
 pub fn can_stop(s: &App, id: &str) -> bool {
@@ -330,7 +330,7 @@ pub fn run(s: &mut App, command: Command, tx: &mut Tx) {
 
 fn refresh(s: &mut App) {
     crate::ask_overview(s, crate::Ask::Reset);
-    if let Some(client) = s.client.clone() {
+    if let Some(client) = s.hosts.client().cloned() {
         crate::over::inbox::refresh(&client, &s.ov.inbox);
     }
     match selected(s) {
@@ -340,6 +340,6 @@ fn refresh(s: &mut App) {
             crate::ui::queue::fetch(s, &id);
             crate::ui::role::refresh(s, &id);
         }
-        None => crate::over::arrive(s),
+        None => crate::over::nav::refresh(s),
     }
 }

@@ -7,7 +7,7 @@ use crate::item::Item;
 use crate::summary::is_call;
 
 pub const LEADS: &str = "Project leads";
-pub const SESSIONS: &str = "Sessions";
+pub const SESSIONS: &str = "Chats";
 pub const SHOWN: usize = 6;
 
 #[derive(Clone, Debug, PartialEq)]

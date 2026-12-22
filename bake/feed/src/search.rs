@@ -6,6 +6,7 @@ use crate::catalog::{Client, Session, enc};
 pub const CODEX_MIN_CHARS: usize = 3;
 pub const HISTORY_PAGE: usize = 25;
 pub const HISTORY_MAX_QUERY: usize = 200;
+pub const CODEX_UNSEARCHABLE: &str = "Older Codex threads can't be searched on this computer.";
 
 pub fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -35,7 +36,7 @@ impl Codex {
 
     pub fn note(&self, shown: usize) -> Option<String> {
         match &self.remote_error {
-            Some(e) => Some(format!("Only Agenthail's saved Codex conversations were searched: {e}")),
+            Some(_) => Some(CODEX_UNSEARCHABLE.into()),
             None if shown == 0 => Some("No older matches.".into()),
             None => None,
         }
@@ -49,7 +50,7 @@ pub fn read_codex(value: &Value) -> Result<Codex, String> {
     };
     let mut hits = Vec::new();
     for row in rows {
-        let mut session: Session = crate::reply::parse(row["session"].clone()).map_err(|e| format!("Codex history search returned a session Agenthail can't read: {e}"))?;
+        let mut session: Session = crate::reply::parse(row["session"].clone()).map_err(|e| format!("Codex history search returned a chat Agenthail can't read: {e}"))?;
         session.name = one_line(&session.name);
         let snippet = one_line(row["snippet"].as_str().unwrap_or_default());
         hits.push(CodexHit { session, snippet });
@@ -286,10 +287,10 @@ pub fn reread(detail: crate::gone::Detail, known: &Session) -> Recheck {
         Detail::Failed(e) => return Recheck::Unknown(e),
     };
     let Ok(fresh) = crate::reply::parse::<Session>(v["session"].clone()) else {
-        return Recheck::Unknown("Agenthail sent a session this app can't read".into());
+        return Recheck::Unknown("Agenthail sent a chat this app can't read".into());
     };
     if fresh.id != known.id {
-        return Recheck::Unknown("Agenthail answered for a different session".into());
+        return Recheck::Unknown("Agenthail answered for a different chat".into());
     }
     let mut row = known.clone();
     row.surface = fresh.surface;
@@ -338,7 +339,7 @@ impl Client {
             }
         }
         if delegated || hidden_from_list(known) {
-            return Recheck::Unlisted("Agenthail's session list hides this kind of session".into());
+            return Recheck::Unlisted("Agenthail's chat list hides this kind of chat".into());
         }
         found
     }
@@ -370,7 +371,7 @@ pub struct Selected<'a> {
 
 pub fn commands(query: &str, selected: Option<Selected>, panel: Option<bool>) -> Vec<CommandRow> {
     let q = one_line(query).to_lowercase();
-    let mut rows = vec![CommandRow { command: Command::NewSession, title: "New session".into(), shortcut: "⌘N" }];
+    let mut rows = vec![CommandRow { command: Command::NewSession, title: "New chat".into(), shortcut: "⌘N" }];
     if let Some(x) = selected {
         if x.can_stop {
             rows.push(CommandRow { command: Command::Stop, title: format!("Stop {}", one_line(x.title)), shortcut: "⌘." });
@@ -430,7 +431,7 @@ mod tests {
         assert_eq!(named.hits[0].session.title(), "Port the export to the new schema");
         assert_eq!(one_line(" Fix\nthe   importer "), "Fix the importer");
         assert!(found.hits[0].session.capabilities.lifecycle.resume);
-        assert_eq!(found.note(1).unwrap(), "Only Agenthail's saved Codex conversations were searched: Codex history search is unavailable in this Codex version");
+        assert_eq!(found.note(1).as_deref(), Some(CODEX_UNSEARCHABLE));
         let empty = read_codex(&json!({"results": [], "remoteError": ""})).unwrap();
         assert_eq!(empty.remote_error, None);
         assert_eq!(empty.note(0).as_deref(), Some("No older matches."));

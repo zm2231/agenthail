@@ -7,13 +7,13 @@ use crate::catalog::Session;
 
 pub const REMEMBERED: usize = 500;
 pub const SENDS_AS_NOTE: &str = "Sends as a note";
-pub const READ_ONLY: &str = "This session is closed. You can read it, but not message it.";
+pub const READ_ONLY: &str = "This chat is closed. You can read it, but not message it.";
 
 pub fn reply_refusal(row: &crate::subagents::RowRead) -> Option<String> {
     match row {
         crate::subagents::RowRead::Found(x) => read_only(x),
-        crate::subagents::RowRead::Gone => Some("This session no longer exists.".into()),
-        crate::subagents::RowRead::Failed(error) => Some(format!("Couldn't check the session is still open: {error}")),
+        crate::subagents::RowRead::Gone => Some("This chat no longer exists.".into()),
+        crate::subagents::RowRead::Failed(error) => Some(format!("Couldn't check the chat is still open: {error}")),
     }
 }
 
@@ -124,7 +124,7 @@ mod tests {
         let archived = detail_row(&json!({"session": {"id": "s1"}, "capabilities": {"send": true}, "archived": true})).unwrap();
         assert_eq!(reply_refusal(&RowRead::Found(archived)), None, "archiving files a session away; it can still be messaged");
         assert!(reply_refusal(&RowRead::Gone).is_some());
-        assert_eq!(reply_refusal(&RowRead::Failed("timed out".into())).as_deref(), Some("Couldn't check the session is still open: timed out"));
+        assert_eq!(reply_refusal(&RowRead::Failed("timed out".into())).as_deref(), Some("Couldn't check the chat is still open: timed out"));
         let error = refused("Read-only here.".into());
         assert!(!error.maybe_delivered && error.message == "Read-only here.");
     }
