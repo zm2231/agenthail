@@ -386,6 +386,7 @@ fn a_new_chat_keeps_its_computer_and_its_started_chat_through_a_switch() {
     let mut rt = both(&a, &b, &Arc::default());
     rt.update(|s, tx| crate::ui::new_session::open(s, Default::default(), tx));
     rt.update(|s, _| crate::ui::new_session::touch_for_test(s));
+    rt.update(|s, _| s.ov.inspector.set_width(420.0));
     a.up.store(false, Ordering::Release);
     a.others.lock().unwrap().clear();
     b.others.lock().unwrap().clear();
@@ -397,6 +398,7 @@ fn a_new_chat_keeps_its_computer_and_its_started_chat_through_a_switch() {
     }
     assert_eq!(crate::ui::new_session::place_for_test(&rt.state), Some(("h-a", "Fix the build", false)), "it still belongs to h-a and can't start on h-b");
     assert!(shown(&rt).contains("h-a isn't connected."), "{}", shown(&rt));
+    assert_eq!(rt.state.ov.inspector.width(), 420.0, "the panel keeps its width through the switch");
     rt.update(|s, _| crate::ui::new_session::halt_for_test(s, "s9"));
     a.up.store(true, Ordering::Release);
     b.up.store(false, Ordering::Release);

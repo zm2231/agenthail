@@ -90,6 +90,7 @@ pub(crate) fn encode(s: &App) -> String {
         "turnNotice": feed::notice::shared().to_json(),
         "extensionPins": s.ov.ext.pins.iter().collect::<Vec<_>>(),
         "panelExtensions": s.panel.extensions,
+        "paneWidths": crate::shell::panes::saved(s),
         "chatPanels": s.panel.chats.to_json(),
         "projectTiles": serde_json::to_value(s.ov.projects.tiles.saved()).unwrap_or(Value::Null),
         "projectKeys": s.ov.projects.keys.to_json(),
@@ -128,6 +129,7 @@ pub fn load(s: &mut App) {
         (Some(from), None) => s.pair.at = Some(from),
         _ => {}
     }
+    crate::shell::panes::restore(s, &v["paneWidths"]);
     apply(s, &v);
 }
 
