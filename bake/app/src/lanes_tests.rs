@@ -167,6 +167,21 @@ fn an_item_that_left_review_says_where_it_stands_instead_of_asking_for_a_verdict
     }
 }
 
+#[test]
+fn a_work_row_is_named_by_its_title_first() {
+    if !isolated("lanes::a_work_row_is_named_by_its_title_first") {
+        return;
+    }
+    let dir = Dir::new("lanes-row-name");
+    let rt = opened_with(&dir, (1440.0, 900.0), true, Some(busy()), |s| crate::over::lanes::open(s, "p1", None));
+    let w = rt.state.ov.d.works().find(|w| w.id == "p1-W10").expect("p1-W10 is recorded");
+    let key = format!("work-row-{}-{}", w.ledger_key(), w.id);
+    let row = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key.as_str())).expect("the row is on screen");
+    let name = row.label.unwrap_or_default();
+    assert!(name.starts_with(&format!("{}, ", w.text)), "a screen reader hears the item first: {name:?}");
+    assert!(name.contains("Build"), "then where it stands: {name:?}");
+}
+
 fn snap(rt: &mut Runtime<App>, size: (f32, f32), path: &std::path::Path) {
     let gpu = rune::render::Gpu::headless();
     let mut renderer = rune::render::Renderer::new(&gpu.device, rune::render::OFFSCREEN_FORMAT);

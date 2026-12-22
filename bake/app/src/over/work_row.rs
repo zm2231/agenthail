@@ -39,8 +39,11 @@ pub fn work_row(s: &App, w: &Work, k: &Kit) -> El {
     let shows = (&key, phase, &label, yours, &who, &title, &age, width.map(f32::to_bits), k.text_size(1.0).to_bits());
     agenthail_ui::rows::memo(fit.clone(), shows, || {
         let open = key.clone();
+        let named = [title.as_str(), label.as_str(), who.as_str(), age.as_str()].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(", ");
         col()
             .key(fit.clone())
+            .role("button")
+            .label(named)
             .w_full()
             .min_w(0.0)
             .gap(space::S4)
