@@ -1,12 +1,16 @@
 package sse
 
 import (
+	"bufio"
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/zm2231/agenthail/internal/httpgzip"
 )
 
 // wedgedClient is a stream whose reader has stopped: a write blocks until the
@@ -68,5 +72,34 @@ func TestAStreamWhoseClientStopsReadingEnds(t *testing.T) {
 	case <-ended:
 	case <-time.After(10 * time.Second):
 		t.Fatal("a stream whose client stopped reading was never ended")
+	}
+}
+
+func TestACompressedStreamStillSendsItsKeepalives(t *testing.T) {
+	keepalive := keepalivePeriod
+	keepalivePeriod = 10 * time.Millisecond
+	t.Cleanup(func() { keepalivePeriod = keepalive })
+	server := httptest.NewServer(httpgzip.Responses(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		Open(w)
+		Follow(r.Context(), w, make(chan struct{}), func(struct{}, bool) bool { return true }, func() bool { return true })
+	})))
+	t.Cleanup(server.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	request, _ := http.NewRequestWithContext(ctx, http.MethodGet, server.URL, nil)
+	request.Header.Set("X-Forwarded-For", "100.64.0.7")
+	response, err := server.Client().Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if !response.Uncompressed {
+		t.Fatalf("the stream was not compressed: %v", response.Header)
+	}
+	lines := bufio.NewReader(response.Body)
+	for _, want := range []string{": connected\n", "\n", ": keepalive\n", "\n", ": keepalive\n"} {
+		if line, err := lines.ReadString('\n'); err != nil || line != want {
+			t.Fatalf("read %q, %v; want %q", line, err, want)
+		}
 	}
 }

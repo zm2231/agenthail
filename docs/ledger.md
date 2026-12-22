@@ -448,7 +448,7 @@ GET /api/v1/ledger/events                                   # ledger.changed, on
 - **Caching.** Every answer carries an `ETag`, a hash of its exact bytes. Send it back as `If-None-Match` and an unchanged answer is `304 Not Modified`. Two different answers never share a tag, including after the daemon rebuilds a board from the log.
 - **Sync.** On a host that replicates the ledger, the board's `sync` shows the owner, the pulled cursor, writes not yet replayed, the owner's head as last seen, and how far behind that is. A write from this host goes to the owner, and the daemon pulls right after, so a read that follows shows it. If that pull fails, the write still stands, since the owner recorded it. `sync.error` says why the pull failed until a later pull succeeds.
 - **The change stream.** `GET /api/v1/ledger/events` is server-sent events, and keeps no history:
-  - On connect, it sends a `ledger.changed` event with the current `version` for every project with a ledger. The version is the board's ETag.
+  - On connect, it sends a `ledger.changed` event with the current `version` for every project with a ledger. The version is the board's ETag, without the `W/` a compressed answer puts in front of it.
   - After that, it sends one event per changed project at most once a second, however many events were written meanwhile. A client that reads slowly gets the newest version of each project it missed, and is never dropped.
   - A client that reconnects should refetch what it shows.
 
