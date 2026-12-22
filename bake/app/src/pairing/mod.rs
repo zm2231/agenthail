@@ -51,6 +51,7 @@ pub struct Pairing {
     down_since: Option<Instant>,
     checking: bool,
     checked: Option<Instant>,
+    removed_by: Option<String>,
 }
 
 struct Scan {
@@ -76,6 +77,7 @@ impl Default for Pairing {
             down_since: None,
             checking: false,
             checked: None,
+            removed_by: None,
         }
     }
 }
@@ -309,7 +311,12 @@ fn check(s: &mut App) {
 
 fn settle(s: &mut App, found: Vec<(String, Standing)>) {
     (s.pair.checking, s.pair.checked) = (false, Some(Instant::now()));
-    for (host, _) in found.iter().filter(|(_, standing)| *standing == Standing::Removed) {
+    let gone: Vec<&String> = found.iter().filter(|(_, standing)| *standing == Standing::Removed).map(|(host, _)| host).collect();
+    let names: Vec<String> = gone.iter().filter_map(|host| computers::with(|b| b.get(host).map(|c| c.host_name.clone())).flatten()).collect();
+    if !names.is_empty() {
+        s.pair.removed_by = Some(names.join(" and "));
+    }
+    for host in gone {
         forget(host);
         s.pair.standing.remove(host);
     }

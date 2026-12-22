@@ -63,7 +63,11 @@ fn ways(s: &App, k: &Kit) -> Vec<El> {
         .on_edit(|s: &mut App| &mut s.pair.link)
         .on_submit(|s: &mut App, _: &mut Tx| typed(s));
     let entry = row().w_full().min_h(TARGET).px(space::S12).items_center().radius(theme::radius::CONTROL).fill(theme::hover()).border(1.0, theme::line()).child(entry);
-    let mut steps = vec![text(title).font(k.text(PAGE)).color(theme::ink()).wrap(), said(help, k)];
+    let mut steps = vec![text(title).font(k.text(PAGE)).color(theme::ink()).wrap()];
+    if let Some(name) = s.pair.removed_by.as_ref().filter(|_| unpaired()) {
+        steps.push(said(format!("This phone was removed from {name}. Anything you were writing is kept for when you pair again."), k).key("pairing-removed").color(theme::ink()));
+    }
+    steps.push(said(help, k));
     steps.extend(failed(s, k));
     steps.push(
         col()

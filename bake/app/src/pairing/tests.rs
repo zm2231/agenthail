@@ -296,6 +296,7 @@ fn one_pairing_joins_every_computer_and_a_lost_one_hands_over_without_mixing_up_
     a.revoked.store(true, Ordering::Release);
     crate::ui::connect::changed(&rt.state);
     until(&mut rt, "the pairing page again", |rt| shown(rt).contains("Connect to your computer"));
+    assert!(shown(&rt).contains("This phone was removed from h-a."), "{}", shown(&rt));
     assert!(kept.lock().unwrap().is_empty());
     crate::over::layout::save_now(&rt.state).unwrap();
     let file = std::fs::read_to_string(Path::new(&std::env::var("HOME").unwrap()).join("Library/Application Support/Agenthail/layout.json")).unwrap();
