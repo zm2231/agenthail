@@ -223,7 +223,7 @@ fn steady_daemon(role: Role) -> (feed::catalog::Client, std::sync::Arc<std::sync
     })
 }
 
-fn answering(answer: impl Fn(&str) -> serde_json::Value + Send + Sync + 'static) -> (feed::catalog::Client, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+pub(super) fn answering(answer: impl Fn(&str) -> serde_json::Value + Send + Sync + 'static) -> (feed::catalog::Client, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
     use std::io::{BufRead, Write};
     let answer = std::sync::Arc::new(answer);
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -254,7 +254,7 @@ fn answering(answer: impl Fn(&str) -> serde_json::Value + Send + Sync + 'static)
     (feed::catalog::Client::new(&base, "t"), reads)
 }
 
-fn until_quiet(rt: &mut Runtime<App>, reads: &std::sync::atomic::AtomicUsize) {
+pub(super) fn until_quiet(rt: &mut Runtime<App>, reads: &std::sync::atomic::AtomicUsize) {
     let started = std::time::Instant::now();
     let (mut seen, mut still) = (usize::MAX, 0);
     while still < 40 {

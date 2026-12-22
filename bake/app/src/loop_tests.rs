@@ -111,6 +111,8 @@ mod row_cost;
 mod perf_probe;
 #[path = "redraw_tests.rs"]
 mod redraw;
+#[path = "launch_reads_tests.rs"]
+mod launch_reads;
 
 const DT: f64 = 1.0 / 60.0;
 const EPOCH: &str = "e1";
