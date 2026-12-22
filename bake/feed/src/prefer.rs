@@ -138,10 +138,10 @@ impl Told {
 }
 
 fn names_an_address(words: &str, name: &str) -> bool {
-    let word = |w: &str| w.trim_matches(|c: char| !c.is_ascii_alphanumeric()).to_string();
-    let all: Vec<String> = words.split_whitespace().map(word).collect();
-    let named = |i: usize| all[i] == name && all.get(i + 1).is_some_and(|next| next == "proxy");
-    words.contains("://") || words.contains("url \"") || words.contains("::") || all.iter().enumerate().any(|(i, w)| is_address(w) && (!named(i) || is_ip(w)))
+    let all: Vec<&str> = words.split_whitespace().collect();
+    let bare = |w: &str| w.trim_matches(|c: char| !c.is_ascii_alphanumeric()).to_string();
+    let named = |i: usize| all[i] == name && all.get(i + 1).is_some_and(|next| bare(next) == "proxy");
+    words.contains("://") || words.contains("url \"") || words.contains("::") || all.iter().enumerate().any(|(i, w)| is_address(&bare(w)) && (!named(i) || is_ip(&bare(w))))
 }
 
 fn is_ip(word: &str) -> bool {
@@ -440,9 +440,11 @@ mod tests {
         for raw in ["proxy shared: url \"100.99.0.2\" must be an http or https URL", "proxy shared: url \"studio\" must be an http or https URL", "dial 100.99.0.2: refused", "lookup studio.example.net: no such host", "dial fd7a:115c::1: refused"] {
             assert_eq!(group(raw).told().unwrap().line, "Can't read the shared proxy's accounts right now.", "{raw}");
         }
-        let mut dotted = group("Accounts not readable from any host: no host has a management key for the team.work.proxy proxy.");
-        dotted.proxy = Proxy { id: "x".into(), name: "team.work.proxy".into(), ..Default::default() };
-        assert_eq!(dotted.told(), Some(Told { line: dotted.problem.clone(), detail: None }));
+        for name in ["team.work.proxy", "team.work.proxy_", "team.work.proxy-"] {
+            let mut dotted = group(&format!("Accounts not readable from any host: no host has a management key for the {name} proxy."));
+            dotted.proxy.name = name.into();
+            assert_eq!(dotted.told(), Some(Told { line: dotted.problem.clone(), detail: None }));
+        }
         for (name, raw) in [("100", "the proxy answered 500: upstream 100.99.0.2"), ("team.work.proxy", "lookup team.work.proxy.example.net: no such host"), ("team.work.proxy", "dial team.work.proxy:8317: refused"), ("team.work.proxy", "team.work.proxy proxy: the proxy answered 500: lookup team.work.proxy failed"), ("100.99.0.2", "upstream 100.99.0.2 is down")] {
             let mut g = group(raw);
             g.proxy.name = name.into();
