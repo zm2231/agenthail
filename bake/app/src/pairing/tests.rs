@@ -244,6 +244,8 @@ fn one_pairing_joins_every_computer_and_a_lost_one_hands_over_without_mixing_up_
     let kept = Arc::new(Mutex::new(Vec::new()));
     let mut rt = phone(&kept);
     until(&mut rt, "the pairing page", |rt| shown(rt).contains("Connect to your computer"));
+    rt.update(|s, _| crate::ui::attach::setup(s, Arc::new(|| {})));
+    rt.frame(1.0 / 60.0);
     assert!(rt.find("pairing-scan").is_some() && rt.find("pairing-paste").is_some());
 
     rt.update(|s, _| super::offered(s, "https://example.com"));
@@ -255,6 +257,7 @@ fn one_pairing_joins_every_computer_and_a_lost_one_hands_over_without_mixing_up_
     until(&mut rt, "h-a", |rt| live(rt, "h-a"));
     until(&mut rt, "h-b to join and h-c to be asleep", |rt| computers::with(|k| k.get("h-b").is_some()) == Some(true) && rt.state.pair.joining.get("h-c") == Some(&super::Joining::Asleep));
     assert_eq!(kept.lock().unwrap().iter().map(|c| c.host_id.clone()).collect::<Vec<_>>(), ["h-a", "h-b"]);
+    assert!(rt.state.attach.cache.is_some(), "pictures in chats can load once the phone is paired");
 
     rt.update(|s, _| super::open(s));
     until(&mut rt, "the list", |rt| shown(rt).contains("Ready"));
@@ -270,6 +273,7 @@ fn one_pairing_joins_every_computer_and_a_lost_one_hands_over_without_mixing_up_
     a.up.store(false, Ordering::Release);
     until(&mut rt, "h-b to take over", |rt| live(rt, "h-b"));
     let s = &rt.state;
+    assert!(s.attach.cache.is_some(), "and after another computer takes over");
     assert_eq!(s.selected(), Some("h-a::s1"), "the open chat stays the same chat");
     assert_eq!((s.drafts.get("h-a::s1"), s.drafts.get("s1")), ("only for h-a", ""), "the draft never lands in the chat that shares its title");
     rt.update(crate::send);

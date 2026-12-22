@@ -264,7 +264,9 @@ fn pump(s: &mut State) {
             Got::View(ticket, v) if ticket > s.applied => {
                 s.applied = ticket;
                 s.view = Some(*v);
-                s.last_computers = false;
+                if std::mem::take(&mut s.last_computers) {
+                    s.pictures.clear();
+                }
                 let before = s.look.images();
                 relook(s);
                 if s.look.images() != before {

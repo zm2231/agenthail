@@ -33,6 +33,7 @@ fn kept(s: &mut App) -> Value {
 fn restart(s: &mut App, kept: Value, moved: Option<Move>) {
     let mut next = crate::beginning(s.ov.persist);
     next.clock = s.clock;
+    next.attach.cache = s.attach.cache.take();
     next.new_session = s.new_session.take();
     next.pair = Pairing { invite: s.pair.invite.take(), adding: s.pair.adding, sheet: s.pair.sheet, code: s.pair.code, error: s.pair.error.take(), standing: std::mem::take(&mut s.pair.standing), ..Pairing::default() };
     next.pair.at = s.pair.at.take();
@@ -58,6 +59,7 @@ fn restart(s: &mut App, kept: Value, moved: Option<Move>) {
     crate::ui::new_session::carried(s, moved.as_ref());
     s.ov.arrange();
     layout::save(s);
+    crate::ui::text_size::supersede();
     crate::look::moved();
     crate::settings::moved(!super::unpaired());
 }

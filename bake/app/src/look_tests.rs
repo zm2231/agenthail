@@ -566,6 +566,8 @@ fn another_computers_appearance_replaces_the_last_ones() {
         s.tx = Some(tx.clone());
         s.view = Some(View::default());
     });
+    let shown = || fl::Decoded { original: (1, 1), shown: (1, 1, vec![255; 4]), brightest: (1, 1, vec![255; 4]), darkest: (1, 1, vec![255; 4]), see_through: false };
+    STATE.with_borrow_mut(|s| s.pictures.insert("/same.png".into(), Ok(picture(shown()))));
     let before = FOLLOWING.load(Ordering::Acquire);
     moved();
     assert!(FOLLOWING.load(Ordering::Acquire) > before && tx.send(Got::Problem(None)).is_err(), "nothing listens to the last computer");
@@ -575,7 +577,18 @@ fn another_computers_appearance_replaces_the_last_ones() {
     tx.send(Got::View(old, Box::default())).unwrap();
     STATE.with_borrow_mut(pump);
     assert!(view().is_none(), "a late answer from the last computer is dropped");
-    tx.send(Got::View(ticket(), Box::default())).unwrap();
+    assert!(STATE.with_borrow(|s| s.pictures.len()) == 1, "the background stays up until the next computer answers");
+    let same = View { values: serde_json::Map::from_iter([("background".to_string(), "image:/same.png".into())]), ..View::default() };
+    tx.send(Got::View(ticket(), Box::new(same))).unwrap();
     STATE.with_borrow_mut(pump);
     assert!(view().is_some());
+    let held = || STATE.with_borrow(|s| s.pictures.get("/same.png").map(|p| p.is_ok()));
+    assert_eq!(held(), None, "the last computer's picture isn't used for the same path here");
+    let side = STATE.with_borrow(|s| s.screen);
+    tx.send(Got::Image("/same.png".into(), side, Err("gone".into()))).unwrap();
+    STATE.with_borrow_mut(pump);
+    assert_eq!((held(), problem().is_some()), (Some(false), true), "a picture that can't be read says so");
+    tx.send(Got::Image("/same.png".into(), side, Ok(shown()))).unwrap();
+    STATE.with_borrow_mut(pump);
+    assert_eq!(held(), Some(true));
 }
