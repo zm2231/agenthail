@@ -56,6 +56,7 @@
 -- migration 2026-12-17-computers-form-one-network
 -- migration 2026-12-19-agents-launch-servers-through-agenthail
 -- migration 2026-12-22-a-phone-asleep-keeps-its-place
+-- migration 2026-12-23-transcripts-are-searched-for-limits-once
 
 -- index action_receipts_updated
 CREATE INDEX action_receipts_updated ON action_receipts(updated_at) WHERE status='completed';
@@ -1473,6 +1474,15 @@ CREATE TABLE turn_waits (
 	snooze_event TEXT NOT NULL DEFAULT '',
 	snoozed_by TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY (session_id, origin_turn)
+);
+
+-- table usage_limit_reads
+CREATE TABLE usage_limit_reads (
+	session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+	transcript TEXT NOT NULL,
+	modified_ns INTEGER NOT NULL,
+	size INTEGER NOT NULL,
+	rules INTEGER NOT NULL
 );
 
 -- table wakeups

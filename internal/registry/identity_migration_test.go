@@ -202,6 +202,7 @@ func seedVersion13(t *testing.T, r *Registry) {
 	exec(`INSERT INTO session_context(session_id,fingerprint,delivered_at_ms) VALUES(?,'f',1)`, rekeyedBridge)
 	exec(`INSERT INTO message_senders_unknown(session_id,before_ms) VALUES(?,1)`, rekeyedBridge)
 	exec(`INSERT INTO limit_resumes(session_id,turn_id,refused_at_ms) VALUES(?,'refused',1)`, rekeyedBridge)
+	exec(`INSERT INTO usage_limit_reads(session_id,transcript,modified_ns,size,rules) VALUES(?,'/t.jsonl',1,1,1)`, rekeyedBridge)
 	exec(`INSERT INTO codex_read_states(session_id,revision,updated_at_ms) VALUES(?,'rev-1',1)`, rekeyedBridge)
 	exec(`INSERT INTO decision_dismissals(session_id,state_key,dismissed_at_ms) VALUES(?,'stopped',1)`, rekeyedBridge)
 	now := time.Now().UTC().Format(time.RFC3339Nano)

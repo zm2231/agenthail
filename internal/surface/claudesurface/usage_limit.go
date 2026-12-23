@@ -28,3 +28,5 @@ func (c *Claude) ReadUsageLimit(ctx context.Context, sess *surface.Session, tran
 	}
 	return surface.UsageLimitEvidence{Account: observation.UsageAccount, SettledAt: observation.SettledAt, Stop: observation.LimitStop}, nil
 }
+
+func (c *Claude) UsageLimitRules() int { return 1 }

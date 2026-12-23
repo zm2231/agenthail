@@ -234,6 +234,7 @@ func rekeySessionTx(tx *sql.Tx, tables map[string]bool, oldID, newID string) err
 		{"session_codex_config", `INSERT OR IGNORE INTO session_codex_config(session_id,overrides,updated_at_ms) SELECT ?2,overrides,updated_at_ms FROM session_codex_config WHERE session_id=?1`, false},
 		{"codex_read_states", `UPDATE OR IGNORE codex_read_states SET session_id=?2 WHERE session_id=?1`, false},
 		{"limit_resumes", `UPDATE OR IGNORE limit_resumes SET session_id=?2 WHERE session_id=?1`, false},
+		{"usage_limit_reads", `UPDATE OR IGNORE usage_limit_reads SET session_id=?2 WHERE session_id=?1`, false},
 		{"decision_dismissals", `INSERT OR IGNORE INTO decision_dismissals(session_id,state_key,dismissed_at_ms) SELECT ?2,state_key,dismissed_at_ms FROM decision_dismissals WHERE session_id=?1`, false},
 		{"decision_dismissals", `DELETE FROM decision_dismissals WHERE session_id=?1`, false},
 		{"move_dropped_relays", `UPDATE move_dropped_relays SET session_id=?2 WHERE session_id=?1`, false},

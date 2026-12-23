@@ -2,10 +2,10 @@ package daemon
 
 import (
 	"context"
+	"maps"
 	"net/http"
 	"os"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/zm2231/agenthail/internal/registry"
@@ -17,17 +17,20 @@ const (
 	// a usage-limit stop to be looked for: a weekly limit resets days later.
 	limitSweepWindow = 8 * 24 * time.Hour
 	limitStopEvery   = 30 * time.Second
+	// limitReadSettle is how long before a pass a transcript must have last
+	// changed for its read to count: a file system may record times to the
+	// second or two, so a later change can carry the same time.
+	limitReadSettle = 2 * time.Second
 )
 
 type limitStops struct {
-	mu     sync.Mutex
-	seen   map[string]time.Time
+	seen   map[string]registry.UsageLimitRead
 	offers *limitOffers
 	claims limitSwitchClaims
 }
 
 func newLimitStops() *limitStops {
-	return &limitStops{seen: map[string]time.Time{}, offers: newLimitOffers()}
+	return &limitStops{offers: newLimitOffers()}
 }
 
 func (d *Daemon) runLimitStops(ctx context.Context) {
@@ -86,15 +89,23 @@ func (d *Daemon) releaseResetLimitStops(now time.Time) {
 }
 
 // sweepLimitStops reads the transcript of each local Claude session that
-// changed recently and since the last pass, recording a usage-limit stop and
-// forgetting one that something ran after. It reads transcripts only, so a
-// pass asks nothing of the sessions' processes or of Claude.
+// changed recently and since it was last read, by this run or one before,
+// recording a usage-limit stop and forgetting one that something ran after. It
+// reads transcripts only, so a pass asks nothing of the sessions' processes or
+// of Claude.
 func (d *Daemon) sweepLimitStops(ctx context.Context, now time.Time) {
 	sessions, err := d.Registry.ListSessionsOf(surface.KindClaude)
 	if err != nil {
 		d.log.Printf("list sessions for usage-limit stops: %s", err)
 		return
 	}
+	if d.limitStops.seen == nil {
+		if d.limitStops.seen, err = d.Registry.UsageLimitReads(); err != nil {
+			d.log.Printf("read which transcripts were searched for usage-limit stops: %s", err)
+			return
+		}
+	}
+	done := map[string]registry.UsageLimitRead{}
 	recorded := map[string]registry.LimitResume{}
 	if stops, err := d.Registry.LimitResumes(); err == nil {
 		for _, stop := range stops {
@@ -119,35 +130,45 @@ func (d *Daemon) sweepLimitStops(ctx context.Context, now time.Time) {
 			transcripts[reader] = reader.UsageLimitTranscripts()
 		}
 		transcript := transcripts[reader](session)
-		changed, recent := d.limitStops.transcriptChanged(session.ID, transcript, now)
-		if _, stopped := recorded[session.ID]; !recent && !stopped {
+		if transcript == "" {
 			continue
 		}
-		if !changed {
+		info, err := os.Stat(transcript)
+		if err != nil {
+			continue
+		}
+		if _, stopped := recorded[session.ID]; !stopped && now.Sub(info.ModTime()) >= limitSweepWindow {
+			continue
+		}
+		read := registry.UsageLimitRead{Transcript: transcript, ModifiedNS: info.ModTime().UnixNano(), Size: info.Size(), Rules: reader.UsageLimitRules()}
+		if d.limitStops.seen[session.ID] == read {
 			continue
 		}
 		operationCtx, cancel := context.WithTimeout(ctx, surfaceOperationTimeout)
 		evidence, err := reader.ReadUsageLimit(operationCtx, session, transcript)
 		cancel()
 		if err != nil {
-			d.limitStops.forget(session.ID)
 			continue
 		}
 		if stop := evidence.Stop; stop != nil {
-			if d.scriptedRun(adapter, session) {
-				continue
+			if !d.scriptedRun(adapter, session) {
+				err = d.Registry.RecordLimitStop(*session, evidence.Account, *stop)
 			}
-			if err := d.Registry.RecordLimitStop(*session, evidence.Account, *stop); err != nil {
-				d.log.Printf("record usage-limit stop of %s: %s", d.resolveDisplay(session.ID), err)
-			}
+		} else if stop, stopped := recorded[session.ID]; stopped {
+			err = d.Registry.ClearLimitStop(session.ID, stop.TurnID)
+		}
+		if err != nil {
+			d.log.Printf("record what %s says about usage limits: %s", d.resolveDisplay(session.ID), err)
 			continue
 		}
-		if stop, stopped := recorded[session.ID]; stopped {
-			if err := d.Registry.ClearLimitStop(session.ID, stop.TurnID); err != nil {
-				d.log.Printf("clear usage-limit stop of %s: %s", d.resolveDisplay(session.ID), err)
-			}
+		if now.Sub(info.ModTime()) >= limitReadSettle {
+			done[session.ID] = read
 		}
 	}
+	if err := d.Registry.SaveUsageLimitReads(done); err != nil {
+		d.log.Printf("save which transcripts were searched for usage-limit stops: %s", err)
+	}
+	maps.Copy(d.limitStops.seen, done)
 	d.limitStops.offers.forget()
 }
 
@@ -232,34 +253,6 @@ func (d *Daemon) limitStopChanged(sessionID string) {
 	d.limitStops.offers.forget()
 	d.publishEvent("state.changed", sessionID, map[string]string{"source": "limit-stop"})
 	d.requestObservation()
-}
-
-// transcriptChanged reports whether a session's transcript changed since the
-// last pass and whether it changed within the sweep window. A session with no
-// transcript has nothing to read.
-func (l *limitStops) transcriptChanged(sessionID, transcript string, now time.Time) (bool, bool) {
-	if transcript == "" {
-		return false, false
-	}
-	info, err := os.Stat(transcript)
-	if err != nil {
-		return false, false
-	}
-	stamp := info.ModTime()
-	recent := now.Sub(stamp) < limitSweepWindow
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if previous, ok := l.seen[sessionID]; ok && previous.Equal(stamp) {
-		return false, recent
-	}
-	l.seen[sessionID] = stamp
-	return true, recent
-}
-
-func (l *limitStops) forget(sessionID string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	delete(l.seen, sessionID)
 }
 
 // dashboardLimitResume is a session's usage-limit stop as clients show it.

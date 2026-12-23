@@ -1112,6 +1112,9 @@ type UsageLimitReader interface {
 	// lists them once however many sessions it reads.
 	UsageLimitTranscripts() func(*Session) string
 	ReadUsageLimit(ctx context.Context, sess *Session, transcript string) (UsageLimitEvidence, error)
+	// UsageLimitRules is raised when ReadUsageLimit would answer differently
+	// for a transcript it has read before, so each is read once more.
+	UsageLimitRules() int
 }
 
 type UsageLimitEvidence struct {

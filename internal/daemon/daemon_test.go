@@ -51,6 +51,8 @@ type daemonSurface struct {
 	listErr       error
 	observeCalls  atomic.Int32
 	transcripts   map[string]string
+	limitFails    map[string]bool
+	limitRules    int
 	limitReads    atomic.Int32
 	listings      atomic.Int32
 	startOptions  []surface.SessionStartOptions

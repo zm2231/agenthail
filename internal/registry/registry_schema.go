@@ -171,6 +171,13 @@ CREATE TABLE IF NOT EXISTS limit_resumes (
 	attempts INTEGER NOT NULL DEFAULT 0,
 	updated_at_ms INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS usage_limit_reads (
+	session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+	transcript TEXT NOT NULL,
+	modified_ns INTEGER NOT NULL,
+	size INTEGER NOT NULL,
+	rules INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS session_origins (
 	session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
 	via TEXT NOT NULL,

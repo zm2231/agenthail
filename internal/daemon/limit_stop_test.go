@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -57,11 +58,21 @@ func (f *daemonSurface) UsageLimitTranscripts() func(*surface.Session) string {
 
 func (f *daemonSurface) ReadUsageLimit(_ context.Context, session *surface.Session, _ string) (surface.UsageLimitEvidence, error) {
 	f.limitReads.Add(1)
+	if f.limitFails[session.ID] {
+		return surface.UsageLimitEvidence{}, errors.New("the transcript could not be read")
+	}
 	observation := f.observations[session.ID]
 	if observation == nil {
 		return surface.UsageLimitEvidence{}, nil
 	}
 	return surface.UsageLimitEvidence{Account: observation.UsageAccount, SettledAt: observation.SettledAt, Stop: observation.LimitStop}, nil
+}
+
+func (f *daemonSurface) UsageLimitRules() int { return f.limitRules }
+
+func (f *limitFixture) restart() {
+	f.d = newTestDaemon(f.t, f.r, []surface.Surface{f.fake})
+	f.fake.limitReads.Store(0)
 }
 
 func (f *limitFixture) observe(id string, at time.Time, observation *surface.TurnObservation) {
@@ -167,10 +178,52 @@ func TestAnUnchangedTranscriptIsNotReadAgain(t *testing.T) {
 	f := newLimitFixture(t, "worker")
 	refusedAt := time.Now().Add(-time.Hour).Truncate(time.Second)
 	f.refused("worker", "/roots/work", "u1", refusedAt, refusedAt.Add(time.Hour))
-	f.pass(refusedAt.Add(time.Second))
-	f.pass(refusedAt.Add(2 * time.Second))
+	f.pass(refusedAt.Add(time.Minute))
+	f.pass(refusedAt.Add(2 * time.Minute))
 	if reads := f.fake.limitReads.Load(); reads != 1 {
 		t.Fatalf("read %d times", reads)
+	}
+}
+
+func TestARestartReadsOnlyTheTranscriptsStillDue(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	at := now.Add(-time.Hour)
+	f := newLimitFixture(t, "unchanged", "changed", "failed", "just-written")
+	settled := &surface.TurnObservation{Status: surface.StatusIdle, SettledAt: at}
+	for _, id := range []string{"unchanged", "changed", "failed"} {
+		f.observe(id, at, settled)
+	}
+	f.observe("just-written", now.Add(-time.Second), settled)
+	f.fake.limitFails = map[string]bool{"failed": true}
+	f.pass(now)
+
+	f.restart()
+	f.fake.limitFails = nil
+	f.refused("changed", "/roots/work", "u1", at.Add(time.Minute), now.Add(time.Hour))
+	f.refused("failed", "/roots/work", "u2", at, now.Add(time.Hour))
+	f.refused("just-written", "/roots/work", "u3", now.Add(-time.Second), now.Add(time.Hour))
+	f.pass(now.Add(time.Minute))
+	if reads := f.fake.limitReads.Load(); reads != 3 {
+		t.Fatalf("read %d transcripts after a restart; want the changed, the failed and the one written as the last pass began", reads)
+	}
+	for _, id := range []string{"changed", "failed", "just-written"} {
+		if state := f.state(id); state != registry.LimitResumeWaiting {
+			t.Fatalf("%s: state=%q, want waiting", id, state)
+		}
+	}
+
+	f.restart()
+	f.pass(now.Add(2 * time.Minute))
+	if reads := f.fake.limitReads.Load(); reads != 0 {
+		t.Fatalf("read %d unchanged transcripts after a restart", reads)
+	}
+
+	f.restart()
+	f.fake.limitRules++
+	f.pass(now.Add(3 * time.Minute))
+	f.pass(now.Add(4 * time.Minute))
+	if reads := f.fake.limitReads.Load(); reads != 4 {
+		t.Fatalf("read %d transcripts under new rules; want each of the 4 once", reads)
 	}
 }
 
