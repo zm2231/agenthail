@@ -123,6 +123,56 @@ func TestAfterARestartTheAppsFirstReadsAnswerFromTheSavedViewsBeforeAnyBuild(t *
 	}
 }
 
+func TestAfterARestartThePlainOverviewAnswersAtOnceAndTheAppsAreToldWhenItIsBuilt(t *testing.T) {
+	d, _, _, before, handler, _ := baseFixture(t)
+	getSnapshot(t, handler, "/api/v1/snapshot", "")
+	d.saveViews(before)
+	dashboard := restart(d)
+	restarted := d.dashboardHandler(dashboard)
+	_, events, _ := d.events.subscribe(0)
+	defer events.Cancel()
+
+	d.catalogView.mu.Lock()
+	held := true
+	release := func() {
+		if held {
+			held = false
+			d.catalogView.mu.Unlock()
+		}
+	}
+	defer release()
+	for _, path := range []string{"/api/v1/snapshot", "/api/v1/snapshot?sessions=none"} {
+		asked := time.Now()
+		if !readSavedViews(t, getSnapshot(t, restarted, path, "")).stale() {
+			t.Fatalf("%s is not marked stale while its build is held", path)
+		}
+		if took := time.Since(asked); took >= dashboardStaleWait {
+			t.Fatalf("%s took %s; want the saved overview without the wait for a build", path, took)
+		}
+	}
+	fresh := make(chan *httptest.ResponseRecorder, 1)
+	go func() { fresh <- getSnapshot(t, restarted, "/api/v1/snapshot?fresh=1", "") }()
+	select {
+	case <-fresh:
+		t.Fatal("a fresh read was answered from the saved overview without waiting")
+	case <-time.After(200 * time.Millisecond):
+	}
+	release()
+
+	select {
+	case <-events.Wake:
+	case <-time.After(15 * time.Second):
+		t.Fatal("no event told the apps to read the built overview")
+	}
+	if published, _ := events.read(); !slices.ContainsFunc(published, func(event apiEvent) bool { return event.Type == "state.changed" && event.EntityID == "" }) {
+		t.Fatalf("events after the build: %+v; want state.changed", published)
+	}
+	if readSavedViews(t, getSnapshot(t, restarted, "/api/v1/snapshot", "")).stale() {
+		t.Fatal("the read the event asked for is still the saved overview")
+	}
+	<-fresh
+}
+
 func TestAnUpdatedDaemonAnswersFromTheViewsTheBuildBeforeItSaved(t *testing.T) {
 	d, _, _, before, handler, _ := baseFixture(t)
 	d.SetBuild(buildinfo.Identity{Version: "v0.0.1", Revision: "before"})

@@ -183,6 +183,11 @@ func (d *Daemon) publishRawEvent(eventType, entityID string, value any) {
 	if changesSnapshot(eventType) {
 		d.invalidateDashboard()
 	}
+	d.announceEvent(eventType, entityID, value)
+}
+
+// announceEvent does not invalidate the built overview, as publishing does.
+func (d *Daemon) announceEvent(eventType, entityID string, value any) {
 	if d.events != nil {
 		if _, err := d.events.publish(eventType, entityID, value); err != nil {
 			d.log.Printf("publish %s: %s", eventType, err)

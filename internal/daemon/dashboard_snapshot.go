@@ -82,7 +82,9 @@ func (d *Daemon) dashboardStateCached(dashboard *dashboardServer, w http.Respons
 // A request waits for a rebuild that covers the catalog and version it saw,
 // and for a fresh one, a rebuild that started after it asked. Once a state
 // has been built it waits at most dashboardStaleWait, then gets the last
-// state marked stale and untagged, as it does when the rebuild fails.
+// state marked stale and untagged, as it does when the rebuild fails. While
+// that state is the overview saved before a restart, only a fresh request
+// waits: any other gets it at once, and an event when the rebuild replaces it.
 func (d *Daemon) cachedDashboardState(ctx context.Context, dashboard *dashboardServer, fresh bool) (dashboardState, string, error) {
 	hostEpoch, catalogSeq, catalogErr := d.Registry.CatalogState()
 	now := time.Now()
@@ -95,6 +97,10 @@ func (d *Daemon) cachedDashboardState(ctx context.Context, dashboard *dashboardS
 		return state, tag, nil
 	}
 	previous, previousAt, hadPrevious := dashboard.state, dashboard.stateAt, !dashboard.stateAt.IsZero()
+	staleWait := dashboardStaleWait
+	if dashboard.restored && !fresh {
+		staleWait, dashboard.rereadOwed = 0, true
+	}
 	dashboard.stateMu.Unlock()
 	var built taggedDashboardState
 	var err error
@@ -111,7 +117,7 @@ func (d *Daemon) cachedDashboardState(ctx context.Context, dashboard *dashboardS
 		}
 		waitCtx, cancel := ctx, context.CancelFunc(func() {})
 		if hadPrevious {
-			waitCtx, cancel = context.WithTimeout(ctx, dashboardStaleWait)
+			waitCtx, cancel = context.WithTimeout(ctx, staleWait)
 		}
 		built, err = d.awaitDashboardBuild(waitCtx, dashboard, want)
 		cancel()
@@ -262,16 +268,22 @@ func (d *Daemon) rebuildDashboardState(ctx context.Context, dashboard *dashboard
 		return taggedDashboardState{}, err
 	}
 	dashboard.timed.Store(true)
-	dashboard.stateMu.Lock()
-	defer dashboard.stateMu.Unlock()
-	if !supersedes(dashboard, state, version) {
-		return taggedDashboardState{state: state, tag: dashboardSnapshotTag(state, version, builtAt)}, nil
+	if dashboard.adopt(state, version, builtAt) {
+		d.announceEvent("state.changed", "", map[string]string{"source": "first-overview"})
 	}
-	dashboard.state = state
-	dashboard.stateAt = builtAt
-	dashboard.cachedVersion = version
-	dashboard.restored = false
 	return taggedDashboardState{state: state, tag: dashboardSnapshotTag(state, version, builtAt)}, nil
+}
+
+func (d *dashboardServer) adopt(state dashboardState, version uint64, builtAt time.Time) (rereadOwed bool) {
+	d.stateMu.Lock()
+	defer d.stateMu.Unlock()
+	if !supersedes(d, state, version) {
+		return false
+	}
+	rereadOwed = d.rereadOwed
+	d.state, d.stateAt, d.cachedVersion = state, builtAt, version
+	d.restored, d.rereadOwed = false, false
+	return rereadOwed
 }
 
 // A build that finishes after a newer one must not replace it.
