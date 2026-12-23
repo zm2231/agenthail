@@ -130,7 +130,7 @@ fn state(mut value: Value) -> State {
     State { events, ..feed::reply::parse(value).unwrap_or_default() }
 }
 
-fn job(effects: Vec<Effect>) -> Option<Job> {
+pub(super) fn job(effects: Vec<Effect>) -> Option<Job> {
     effects.into_iter().find_map(|e| if let Effect::Fetch(job) = e { Some(job) } else { None })
 }
 

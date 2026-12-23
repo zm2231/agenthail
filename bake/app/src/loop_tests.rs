@@ -77,7 +77,7 @@ mod panel_toggle;
 #[path = "lanes_tests.rs"]
 mod lanes;
 #[path = "phone_tests.rs"]
-mod phone;
+pub(crate) mod phone;
 #[path = "phone_pages_tests.rs"]
 mod phone_pages;
 #[path = "phone_frame_tests.rs"]

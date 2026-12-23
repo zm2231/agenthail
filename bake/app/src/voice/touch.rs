@@ -9,11 +9,15 @@ use agenthail_ui::menu::{Menu, MenuItem};
 use rune::TxHandler;
 
 use super::{Ask, Win, open_timeline, view};
+use crate::shell::beside::{self, Under};
 use crate::shell::narrow::{self, bar_button};
 
 const READS: f32 = 640.0;
 const DOCK_LEAST: f32 = 220.0;
 const CALL_BUTTON: f32 = 48.0;
+const BELOW: &str = "voice-below";
+
+impl beside::Slides for Win {}
 
 pub fn window(w: &Win, cx: &mut Cx<Win>) -> El {
     let k = cx.kit();
@@ -26,19 +30,21 @@ pub fn window(w: &Win, cx: &mut Cx<Win>) -> El {
     {
         let clear = said.2.safe[1];
         return root(vec![
-            half("voice-said", said, false).child(beside(header(w, said.2, &k), clear)).children(trouble(w, said.2, &k).map(|t| beside(t, clear))).child(beside(said_so_far(w, said.2, &k), clear).grow(1.0).shrink().min_h(0.0)),
-            half("voice-act", dock, true).child(beside(controls(w, &k), dock.2.safe[1])),
+            half("voice-said", said, false).child(clear_of(header(w, said.2, &k), clear)).children(trouble(w, said.2, &k).map(|t| clear_of(t, clear))).child(clear_of(said_so_far(w, said.2, None, &k), clear).grow(1.0).shrink().min_h(0.0)),
+            half("voice-act", dock, true).child(clear_of(controls(w, &k), dock.2.safe[1])),
         ]);
     }
     let (x, shape) = shape.fold.map_or((0.0, shape), |fold| narrow::half(shape, fold));
     let clear = shape.safe[1];
     let below_clock = if form::foot_width().is_some() { 0.0 } else { clear };
-    let page = half("voice-page", (x, 0.0, shape), true)
-        .child(beside(header(w, shape, &k), clear))
-        .children(trouble(w, shape, &k).map(|t| beside(t, clear)))
-        .child(beside(said_so_far(w, shape, &k), clear).grow(1.0).shrink().min_h(0.0))
-        .child(beside(controls(w, &k), below_clock));
-    root(vec![page])
+    let wide = beside::full_width(rune::memo::window_layout_with("voice-controls", |r| r[1]));
+    let trouble = trouble(w, shape, &k);
+    let said = said_so_far(w, shape, wide.then_some(trouble.is_none()), &k);
+    let trouble = trouble.map(|t| if wide { beside::head(BELOW, 0.0, t) } else { t });
+    let below = col().key(BELOW).w_full().grow(1.0).shrink().min_h(0.0).pr(if wide { 0.0 } else { clear }).children(trouble).child(said);
+    let cover = wide.then(|| beside::clock_cover::<Win>(Under::list(body_key(w)), 0.0, theme::ground(), &k)).flatten();
+    let page = half("voice-page", (x, 0.0, shape), true).child(clear_of(header(w, shape, &k), clear)).child(below).child(clear_of(controls(w, &k), below_clock));
+    root(vec![page.children(cover)])
 }
 
 type Placed = (f32, f32, Shape);
@@ -61,7 +67,7 @@ fn half(key: &'static str, (x, y, shape): Placed, foot: bool) -> El {
     col().key(key).pin(Some(x), Some(y), None, None).w(shape.size.0).h(shape.size.1).pt(top).pb(under).pl(left)
 }
 
-fn beside(inside: El, clear: f32) -> El {
+fn clear_of(inside: El, clear: f32) -> El {
     col().w_full().pr(clear).child(inside)
 }
 
@@ -171,7 +177,7 @@ pub(super) fn body_key(w: &Win) -> &'static str {
     if w.call.has_local_call() { "voice-talk" } else { "voice-body" }
 }
 
-fn said_so_far(w: &Win, shape: Shape, k: &Kit) -> El {
+fn said_so_far(w: &Win, shape: Shape, under_clock: Option<bool>, k: &Kit) -> El {
     let picking = w.picking.is_some();
     let live = w.call.has_local_call();
     let part = || col().w_full().px(space::S16).py(space::S12);
@@ -181,8 +187,16 @@ fn said_so_far(w: &Win, shape: Shape, k: &Kit) -> El {
     let heading_first = live || super::history::calls(w.call.state.as_ref()).is_empty();
     let (before, after) = if heading_first { (said, None) } else { (None, said) };
     let (above, below) = if live { (None, trouble) } else { (trouble, None) };
-    let body = [above, before, routing, after, below].into_iter().fold(col(), |body, part| body.child(col().w_full().children(part)));
-    col().key(body_key(w)).w_full().grow(1.0).shrink().min_h(0.0).scroll(ScrollSpec { stick_bottom: live && !picking }).scroll_edge_fade(24.0).child(middle(body.w_full()))
+    let list = body_key(w);
+    let headed = under_clock == Some(true) && !live && (before.is_some() || routing.is_some());
+    let mut head = headed;
+    let body = [above, before, routing, after, below].into_iter().fold(col(), |body, part| {
+        let part = part.map(|part| if std::mem::take(&mut head) { beside::head(list, 0.0, part) } else { part });
+        body.child(col().w_full().children(part))
+    });
+    let scroller = col().w_full().grow(1.0).shrink().min_h(0.0).scroll(ScrollSpec { stick_bottom: live && !picking }).scroll_edge_fade(24.0);
+    let scroller = if under_clock.is_some() { beside::scrolls_unkept(list, scroller, headed) } else { scroller.key(list) };
+    scroller.child(middle(body.w_full()))
 }
 
 fn routing(w: &Win, k: &Kit) -> Option<El> {

@@ -560,14 +560,14 @@ pub(super) fn hanging_up(w: &Win, k: &Kit) -> Option<Vec<El>> {
                 .key("voice-hangup-again")
         };
         let host = w.call.host();
-        let (words, said) = if w.call.left_over().is_none() {
-            (format!("{host} didn't answer. It ends the call by itself within a minute."), form::touch() && w.call.error.is_some())
+        let words = if w.call.left_over().is_none() {
+            format!("{host} didn't answer. It ends the call by itself within a minute.")
         } else if w.call.unanswered_again {
-            (format!("{host} didn't confirm that the last call ended. Try again in a moment."), false)
+            format!("{host} didn't confirm that the last call ended. Try again in a moment.")
         } else {
-            (format!("{host} still has the last call. Hang up again before you call it."), false)
+            format!("{host} still has the last call. Hang up again before you call it.")
         };
-        (!said).then(|| note(words, ink2(), k)).into_iter().chain([row().w_full().child(again)]).collect()
+        vec![note(words, ink2(), k), row().w_full().child(again)]
     })
 }
 

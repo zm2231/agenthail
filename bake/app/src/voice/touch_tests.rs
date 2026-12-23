@@ -513,3 +513,6 @@ fn the_strip_names_the_computer_and_leads_to_the_call_at_every_size() {
         }
     }
 }
+
+#[path = "touch_cover_tests.rs"]
+mod cover;

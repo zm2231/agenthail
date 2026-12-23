@@ -10,7 +10,7 @@ pub(super) const SIDEWAYS: (f32, f32) = (951.0, 669.0);
 pub(super) const CLOCK: f32 = 84.0;
 
 #[derive(Clone, Copy)]
-pub(super) enum Screen {
+pub(crate) enum Screen {
     Cover,
     Phone,
     Upright,
@@ -18,9 +18,9 @@ pub(super) enum Screen {
 }
 
 impl Screen {
-    pub(super) const ALL: [Screen; 4] = [Screen::Cover, Screen::Phone, Screen::Upright, Screen::Sideways];
+    pub(crate) const ALL: [Screen; 4] = [Screen::Cover, Screen::Phone, Screen::Upright, Screen::Sideways];
 
-    pub(super) fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Screen::Cover => "cover",
             Screen::Phone => "phone",
@@ -29,7 +29,7 @@ impl Screen {
         }
     }
 
-    pub(super) fn size(self) -> (f32, f32) {
+    pub(crate) fn size(self) -> (f32, f32) {
         match self {
             Screen::Cover => COVER,
             Screen::Phone => PHONE,
@@ -38,7 +38,7 @@ impl Screen {
         }
     }
 
-    pub(super) fn shape<S: 'static>(self, rt: &mut Runtime<S>) {
+    pub(crate) fn shape<S: 'static>(self, rt: &mut Runtime<S>) {
         let covered = |bounds| DisplayFeature::fold(bounds, DisplayFeatureOrientation::Vertical, DisplayFeatureState::Flat).with_occlusion(rune::DisplayFeatureOcclusion::Full);
         match self {
             Screen::Cover => {
@@ -61,14 +61,14 @@ impl Screen {
     }
 }
 
-pub(super) struct Shots {
+pub(crate) struct Shots {
     gpu: rune::render::Gpu,
     renderer: rune::render::Renderer,
     out: std::path::PathBuf,
 }
 
 impl Shots {
-    pub(super) fn new() -> Option<Shots> {
+    pub(crate) fn new() -> Option<Shots> {
         let out = std::path::PathBuf::from(std::env::var_os("AGENTHAIL_SHOT_DIR")?);
         let gpu = rune::render::Gpu::headless();
         let renderer = rune::render::Renderer::new(&gpu.device, rune::render::OFFSCREEN_FORMAT);
@@ -110,7 +110,7 @@ impl Shots {
         self.take_as_is(rt, size, name);
     }
 
-    pub(super) fn take_as_is<S: 'static>(&mut self, rt: &mut Runtime<S>, size: (f32, f32), name: &str) {
+    pub(crate) fn take_as_is<S: 'static>(&mut self, rt: &mut Runtime<S>, size: (f32, f32), name: &str) {
         let target = rune::render::Offscreen::new(&self.gpu.device, size.0 as u32, size.1 as u32);
         for _ in 0..3 {
             rt.frame(DT);
