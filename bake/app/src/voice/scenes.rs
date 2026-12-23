@@ -18,6 +18,7 @@ pub const SCENES: &[(&str, Scene)] = &[
     ("occupied", occupied),
     ("elsewhere", elsewhere),
     ("unconfirmed", unconfirmed),
+    ("still-held", still_held),
     ("host-ended", host_ended),
     ("new-conversation", new_conversation),
     ("briefed", briefed),
@@ -305,6 +306,14 @@ fn unconfirmed(w: &mut Win) {
     if let Some(stop) = job(w.call.hangup()) {
         w.call.reply(stop, Err("the daemon didn't answer in time".into()), 1.0);
     }
+}
+
+fn still_held(w: &mut Win) {
+    unconfirmed(w);
+    let id = w.call.state.as_ref().and_then(|s| s.attempt_id.clone());
+    w.call.expire(100.0);
+    let refresh = w.call.tick(100.0);
+    answer(&mut w.call, refresh, json!({"phase": "unknown", "attemptId": id}));
 }
 
 fn host_ended(w: &mut Win) {

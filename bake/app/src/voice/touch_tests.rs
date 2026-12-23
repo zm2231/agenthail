@@ -427,6 +427,20 @@ fn a_call_that_ended_says_so_with_its_reason_once_even_while_the_computer_is_gon
 }
 
 #[test]
+fn a_computer_that_still_has_the_last_call_offers_to_hang_up_again() {
+    if !alone("a_computer_that_still_has_the_last_call_offers_to_hang_up_again") {
+        return;
+    }
+    for size in [PHONE, COVER, UPRIGHT, SIDEWAYS] {
+        let mut rt = opened(size, "still-held");
+        assert!(says(&rt, "still has the last call. Hang up again before you call it."), "{size:?}");
+        assert!(rect(&rt, "voice-call").is_none() && !types(&rt), "{size:?}");
+        press(&mut rt, "voice-hangup-again");
+        assert!(rt.state.call.working() && rt.state.call.can_hang_up_again(), "{size:?}: it is asked again");
+    }
+}
+
+#[test]
 fn a_page_without_a_call_starts_at_its_top_on_one_left_edge() {
     if !alone("a_page_without_a_call_starts_at_its_top_on_one_left_edge") {
         return;

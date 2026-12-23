@@ -186,7 +186,7 @@ fn said_so_far(w: &Win, shape: Shape, k: &Kit) -> El {
 }
 
 fn routing(w: &Win, k: &Kit) -> Option<El> {
-    if w.away() || w.ask == Some(Ask::NewConversation) || w.call.hangup_unconfirmed || settled(w) {
+    if w.away() || w.ask == Some(Ask::NewConversation) || w.call.can_hang_up_again() || settled(w) {
         return None;
     }
     Some(col().key("voice-routing").w_full().gap(space::S12).child(view::route_field(w, k)).children(view::transfer(w, k).map(|button| row().w_full().child(button))))

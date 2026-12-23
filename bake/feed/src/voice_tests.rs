@@ -372,6 +372,191 @@ fn a_computer_that_still_holds_an_unanswered_hang_up_is_told_again_when_it_is_ba
 }
 
 #[test]
+fn a_computer_that_cannot_say_whether_the_call_ended_can_be_told_again_after_the_deadline() {
+    let mut call = ready();
+    let id = started(&mut call, 0.0);
+    let unknown = || Ok(state(json!({"phase": "unknown", "attemptId": id})));
+    let stop = only_job(&call.hangup());
+    call.reply(stop, Err("Codex did not confirm".into()), 1.0);
+    let read = refresh(&call.tick(41.0));
+    assert!(!call.active());
+    let told = only_job(&call.reply(read, unknown(), 41.0));
+    assert_eq!((told.req.clone(), told.action.clone().unwrap().attempt_id), (Req::Stop, Some(id.clone())));
+    call.reply(told, Err("Codex did not confirm".into()), 42.0);
+    let read = refresh(&call.tick(43.0));
+    assert!(call.reply(read, unknown(), 43.0).is_empty(), "by itself it asks once");
+    assert!(call.can_hang_up_again() && call.still_held && !call.elsewhere() && !call.can_call());
+    assert_eq!(call.title(), "Call ended");
+
+    let again = only_job(&call.hangup());
+    assert_eq!((again.req.clone(), again.action.clone().unwrap().attempt_id), (Req::Stop, Some(id.clone())));
+    assert!(call.working() && call.hangup().is_empty(), "one at a time");
+    assert!(!call.active() && call.hangup_over_at().is_none(), "asking again starts no new deadline");
+    call.reply(again, Err("Codex did not confirm".into()), 44.0);
+    assert!(!call.working() && call.still_held && call.can_hang_up_again());
+
+    let again = only_job(&call.hangup());
+    call.reply(again, Ok(state(json!({"phase": "ended", "attemptId": id}))), 45.0);
+    assert!(!call.can_hang_up_again() && call.can_call(), "{:?}", call.unavailable());
+}
+
+#[test]
+fn a_call_made_here_before_is_still_ours_to_hang_up_after_another_line_or_a_restart() {
+    let mut before = ready();
+    let ended = started(&mut before, 0.0);
+    before.hangup();
+    let mut cut = ready();
+    let killed = started(&mut cut, 0.0);
+    let restarted = Trail::load(&cut.trail.save(), 1, |_| false).unwrap();
+    for (id, trail) in [(ended, before.trail.clone()), (killed, restarted)] {
+        let mut call = ready();
+        call.trail = trail;
+        let read = refresh(&call.tick(2.0));
+        let told = only_job(&call.reply(read, Ok(state(json!({"phase": "unknown", "attemptId": id}))), 2.0));
+        assert_eq!((told.req.clone(), told.action.clone().unwrap().attempt_id), (Req::Stop, Some(id.clone())));
+        assert!(call.can_hang_up_again() && !call.elsewhere());
+        call.reply(told, Ok(state(json!({"phase": "ended", "attemptId": id}))), 3.0);
+        assert!(call.can_call());
+    }
+    let mut call = ready();
+    call.trail = cut.trail.clone();
+    let id = cut.attempt().unwrap().to_string();
+    let read = refresh(&call.tick(2.0));
+    assert!(call.reply(read, Ok(state(json!({"phase": "connected", "attemptId": id}))), 2.0).is_empty(), "a call still running in another window is left alone");
+    assert!(call.elsewhere() && !call.can_hang_up_again());
+}
+
+type Ending = (&'static str, fn(&mut Call) -> (String, Vec<Effect>));
+
+const ENDINGS: &[Ending] = &[
+    ("hung up here", |call| (connected(call), call.hangup())),
+    ("hung up while the start was on its way", |call| {
+        let id = dialed(call);
+        let start = only_job(&call.peer("offer", "v=0", 0.0));
+        let mut out = call.hangup();
+        out.extend(call.reply(start, Err("timed out".into()), 1.0));
+        (id, out)
+    }),
+    ("the audio failed", |call| (connected(call), call.peer("connection", "failed", 1.0))),
+    ("the audio never came back", |call| {
+        let id = connected(call);
+        call.peer("connection", "disconnected", 1.0);
+        (id, call.tick(20.0))
+    }),
+    ("the audio reported an error", |call| (connected(call), call.peer("error", "no input", 1.0))),
+    ("the audio page went away", |call| {
+        let id = connected(call);
+        let out = call.peer("unavailable", "gone", 1.0);
+        call.peer("ready", "", 1.0);
+        (id, out)
+    }),
+    ("the system ended it", |call| (connected(call), call.peer("ended", "system_reset", 1.0))),
+    ("the computer stopped answering", |call| (connected(call), call.tick(31.0))),
+    ("the computer lost track of it", |call| {
+        let id = connected(call);
+        let read = refresh(&call.tick(5.0));
+        let out = call.reply(read, Ok(state(json!({"phase": "unknown", "attemptId": id}))), 5.0);
+        (id, out)
+    }),
+    ("a heartbeat said it lost track of it", |call| {
+        let id = connected(call);
+        let sent = beat(&call.tick(10.0)).unwrap();
+        let out = call.reply(sent, Ok(state(json!({"phase": "unknown", "attemptId": id}))), 10.0);
+        (id, out)
+    }),
+    ("the computer was stopping it", |call| {
+        let id = connected(call);
+        let read = refresh(&call.tick(5.0));
+        let out = call.reply(read, Ok(state(json!({"phase": "stopping", "attemptId": id}))), 5.0);
+        (id, out)
+    }),
+    ("the start had no answer", |call| {
+        let id = dialed(call);
+        let start = only_job(&call.peer("offer", "v=0", 0.0));
+        let out = call.reply(start, Err("timed out".into()), 1.0);
+        (id, out)
+    }),
+    ("the start was refused for another call", |call| {
+        let id = dialed(call);
+        let start = only_job(&call.peer("offer", "v=0", 0.0));
+        let host = Some(state(json!({"phase": "connected", "attemptId": "another-window"})));
+        let out = call.reply(start, Err(Failure { message: "busy".into(), host, unanswered: false }), 1.0);
+        (id, out)
+    }),
+    ("the start reached another chat", |call| {
+        let id = dialed(call);
+        let start = only_job(&call.peer("offer", "v=0", 0.0));
+        let out = call.reply(start, Ok(state(json!({"phase": "negotiating", "attemptId": id, "target": {"id": "other", "name": "Other"}}))), 1.0);
+        (id, out)
+    }),
+    ("the computer never heard it connected", |call| {
+        let id = started(call, 0.0);
+        call.peer("connection", "connected", 0.0);
+        let up = only_job(&call.peer("channel", "open", 0.0));
+        (id, call.reply(up, Err("timed out".into()), 1.0))
+    }),
+    ("the computer never heard about mute", |call| {
+        let id = connected(call);
+        let muted = only_job(&call.toggle_mute());
+        (id, call.reply(muted, Err("timed out".into()), 1.0))
+    }),
+    ("the window closed", |call| {
+        let id = connected(call);
+        let out = call.close();
+        let trail = call.trail.clone();
+        *call = ready();
+        call.trail = trail;
+        (id, out)
+    }),
+    ("another computer was called in between", |call| {
+        let id = connected(call);
+        let out = call.hangup();
+        let trail = call.trail.clone();
+        *call = ready();
+        call.trail = trail;
+        (id, out)
+    }),
+    ("the app was closed by the system", |call| {
+        let id = connected(call);
+        let trail = Trail::load(&call.trail.save(), 1, |_| false).unwrap();
+        *call = ready();
+        call.trail = trail;
+        (id, Vec::new())
+    }),
+];
+
+#[test]
+fn however_a_call_ends_unconfirmed_it_is_over_here_and_the_computer_can_be_told_again() {
+    for (ending, end) in ENDINGS {
+        for phase in ["negotiating", "connected", "unknown"] {
+            let what = format!("{ending}, then {phase}");
+            let mut call = ready();
+            let (id, out) = end(&mut call);
+            assert!(!call.has_local_call(), "{what}");
+            for stop in jobs(&out).into_iter().filter(|j| matches!(j.req, Req::Stop | Req::Abandon)) {
+                assert_eq!(stop.action.clone().unwrap().attempt_id.as_ref(), Some(&id), "{what}");
+                call.reply(stop, Err("timed out".into()), 32.0);
+            }
+            let held = || Ok(state(json!({"phase": phase, "attemptId": id})));
+            let mut asked = Vec::new();
+            for at in [100.0, 102.0, 104.0] {
+                call.refreshing = false;
+                let read = refresh(&call.tick(at));
+                assert!(!call.active(), "{what}: nothing here waits for the computer any more");
+                asked.extend(jobs(&call.reply(read, held(), at)));
+            }
+            assert_eq!(asked.len(), 1, "{what}: told once by itself");
+            assert_eq!((asked[0].req.clone(), asked[0].action.clone().unwrap().attempt_id), (Req::Stop, Some(id.clone())), "{what}");
+            call.reply(asked.remove(0), Err("timed out".into()), 105.0);
+            assert!(call.can_hang_up_again() && !call.elsewhere() && call.title() == "Call ended", "{what}: {}", call.title());
+            let again = only_job(&call.hangup());
+            call.reply(again, Ok(state(json!({"phase": "ended", "attemptId": id}))), 106.0);
+            assert!(!call.can_hang_up_again() && call.can_call(), "{what}: {:?}", call.unavailable());
+        }
+    }
+}
+
+#[test]
 fn audio_the_system_turned_off_is_shown_and_reported_silent_until_it_is_back() {
     let mut call = ready();
     let id = started(&mut call, 0.0);

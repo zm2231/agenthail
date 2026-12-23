@@ -123,6 +123,10 @@ impl Trail {
         self.attempts.iter().rev().find(|a| self.own.contains(&a.id)).or(self.attempts.last())
     }
 
+    pub fn over(&self, id: &str) -> bool {
+        self.attempts.iter().any(|a| a.id == id && a.cause.is_some())
+    }
+
     pub fn begin(&mut self, id: &str, clock: f64) {
         let started_ms = i64::try_from(OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000).unwrap_or(i64::MAX);
         self.attempts.push(Attempt { id: id.into(), started_ms, owner: self.pid, clock, ..Attempt::default() });

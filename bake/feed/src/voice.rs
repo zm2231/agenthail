@@ -544,7 +544,8 @@ pub struct Call {
     input_revision: i64,
     hangup_attempt: Option<String>,
     hangup_by: f64,
-    told_again: bool,
+    told_again: Option<String>,
+    pub still_held: bool,
     closed: bool,
     refreshing: bool,
     next_refresh: f64,
@@ -605,7 +606,16 @@ impl Call {
     }
 
     fn hung_up(&self, state: &State) -> bool {
-        state.has_call() && self.hangup_attempt.is_some() && state.attempt_id == self.hangup_attempt
+        state.has_call() && state.attempt_id.as_ref().is_some_and(|id| self.hangup_attempt.as_ref() == Some(id) || self.trail.over(id))
+    }
+
+    pub fn left_over(&self) -> Option<&str> {
+        let state = self.state.as_ref().filter(|s| !self.active() && !s.occupied && s.phase != "stopping" && self.hung_up(s))?;
+        state.attempt_id.as_deref()
+    }
+
+    pub fn can_hang_up_again(&self) -> bool {
+        self.hangup_unconfirmed || self.left_over().is_some()
     }
 
     pub fn elsewhere(&self) -> bool {
@@ -723,6 +733,9 @@ impl Call {
         }
         if self.lost_at.is_some() {
             return "Reconnecting audio…".into();
+        }
+        if self.left_over().is_some() {
+            return "Call ended".into();
         }
         match self.state.as_ref().map(|s| s.phase.as_str()) {
             Some("starting" | "negotiating") => "Connecting audio…",
@@ -997,6 +1010,14 @@ impl Call {
     }
 
     pub fn hangup(&mut self) -> Vec<Effect> {
+        if let Some(id) = self.left_over().map(str::to_string) {
+            if !self.working && !self.closed {
+                self.begin_work();
+                self.still_held = false;
+                self.fetch(Req::Stop, Some(Action::new("stop").attempt(&id)));
+            }
+            return self.drain();
+        }
         self.end_call("local_hangup");
         self.drain()
     }
@@ -1018,7 +1039,6 @@ impl Call {
         if let Some(id) = &local {
             self.trail.end(id, cause, self.clock);
             self.hangup_by = self.last_beat + HEARTBEAT_EXPIRY_SECS;
-            self.told_again = false;
         }
         self.ended |= local.is_some() && self.start_submitted;
         let stop = self.start_submitted || self.hangup_unconfirmed;
@@ -1334,6 +1354,7 @@ impl Call {
             }
             Req::Abandon => {}
             Req::Stop => {
+                self.end_work(job.work);
                 let asked = job.action.as_ref().and_then(|a| a.attempt_id.clone());
                 if current && self.hangup_pending && asked.is_some() && asked == self.hangup_attempt {
                     match result {
@@ -1342,6 +1363,11 @@ impl Call {
                             self.hangup_pending = false;
                             self.hangup_unconfirmed = true;
                         }
+                    }
+                } else if current && asked.is_some() && asked.as_deref() == self.left_over() {
+                    match result {
+                        Ok(next) => self.state = Some(next),
+                        Err(_) => self.still_held = true,
                     }
                 }
             }
@@ -1441,9 +1467,10 @@ impl Call {
             self.host_stopped(next);
             return;
         }
-        if !self.active() && !self.told_again && self.hung_up(&next) && !["stopping", "unknown"].contains(&next.phase.as_str()) {
-            self.told_again = true;
-            let stop = Action { attempt_id: self.hangup_attempt.clone(), ..Action::new("stop") };
+        if !self.active() && !self.working && !next.occupied && next.phase != "stopping" && self.hung_up(&next) && self.told_again != next.attempt_id {
+            self.told_again = next.attempt_id.clone();
+            self.still_held = false;
+            let stop = Action { attempt_id: next.attempt_id.clone(), ..Action::new("stop") };
             self.fetch(Req::Stop, Some(stop));
         }
         let terminal = next.terminal();
