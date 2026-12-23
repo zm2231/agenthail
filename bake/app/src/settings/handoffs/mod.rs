@@ -107,6 +107,7 @@ pub fn flush(s: &mut Prefs) {
     if let Some(Ok(base)) = &s.base {
         let listed = &base.handoffs;
         s.handoffs.unsettled.lock().unwrap().keep_channels(listed);
+        s.handoffs.shown.close_changed(listed);
         if s.handoffs.editing.as_ref().is_some_and(|e| !listed.relays.iter().any(|r| r.id == e.id && r.changeable())) {
             s.handoffs.editing = None;
             leave(&mut s.handoffs.shown, messages::Page::EditHandoff);

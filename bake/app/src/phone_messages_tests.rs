@@ -87,6 +87,38 @@ fn deleting_a_handoff_or_a_channel_asks_first() {
     }
 }
 
+fn replaced(path: &str) -> Option<serde_json::Value> {
+    let mut reply = reply(path);
+    (path == "/api/v1/snapshot").then(|| {
+        reply["channels"] = json!([{"name": "launch", "members": [], "memberDetails": []}]);
+        reply
+    })
+}
+
+#[test]
+fn a_channel_replaced_by_another_of_the_same_name_is_not_deleted() {
+    if !isolated("settings_touch::messages::a_channel_replaced_by_another_of_the_same_name_is_not_deleted") {
+        return;
+    }
+    for asked in [false, true] {
+        let mut rt = messages((PHONE.0, 4000.0));
+        press(&mut rt, "settings-channel-launch");
+        press(&mut rt, "settings-channel-more");
+        if asked {
+            press(&mut rt, "settings-messages-delete");
+        }
+        read(&mut rt);
+        assert_eq!((shown(&rt, "settings-messages-delete"), says(&rt, "Delete #launch?")), (!asked, asked), "the same channel read again changes nothing");
+        answer_with(replaced);
+        read(&mut rt);
+        assert!(!shown(&rt, "settings-messages-delete") && !shown(&rt, "settings-delete-confirm"), "asked: {asked}");
+        assert!(written().is_empty());
+        press(&mut rt, "settings-channel-more");
+        press(&mut rt, "settings-messages-delete");
+        assert!(says(&rt, "Delete #launch?"), "the new one can still be deleted");
+    }
+}
+
 #[test]
 fn a_half_filled_form_survives_back_folding_and_a_computer_that_goes_away() {
     if !isolated("settings_touch::messages::a_half_filled_form_survives_back_folding_and_a_computer_that_goes_away") {

@@ -28,7 +28,20 @@ pub enum Page {
 #[derive(Clone, Debug, PartialEq)]
 pub enum More {
     Handoff(i64),
-    Channel(String),
+    Channel { name: String, chats: Vec<String> },
+}
+
+impl More {
+    fn listed(&self, h: &Handoffs) -> bool {
+        match self {
+            More::Handoff(id) => h.relays.iter().any(|r| r.id == *id),
+            More::Channel { name, chats } => h.channel(name).is_some_and(|c| chats_of(c) == *chats),
+        }
+    }
+}
+
+fn chats_of(c: &Channel) -> Vec<String> {
+    c.people().into_iter().map(|m| m.id).collect()
 }
 
 #[derive(Default)]
@@ -37,6 +50,13 @@ pub struct Shown {
     pub more: Option<More>,
     pub deleting: Option<More>,
     pub all: bool,
+}
+
+impl Shown {
+    pub fn close_changed(&mut self, h: &Handoffs) {
+        self.more.take_if(|what| !what.listed(h));
+        self.deleting.take_if(|what| !what.listed(h));
+    }
 }
 
 pub struct Form {
@@ -419,7 +439,7 @@ fn channel_page(s: &Prefs, c: &Channel, still: bool, k: &Kit) -> Form {
         .build(k)
         .key("settings-channel-message");
     let send = button("Send", "settings-channel-send".into(), off || f.message.text.trim().is_empty(), channels::send, k);
-    let menu = more("settings-channel-more".into(), &format!("#{}", c.name), More::Channel(c.name.clone()), k);
+    let menu = more("settings-channel-more".into(), &format!("#{}", c.name), More::Channel { name: c.name.clone(), chats: chats_of(c) }, k);
     let body = parts::page().child(section("Chats", rows, None, k)).child(section(&write, vec![row().w_full().px(space::S16).py(space::S12).child(message.w(1.0).grow(1.0))], None, k));
     Form { title: format!("#{}", c.name), body, foot: foot(told(s, Section::Channels, vec![menu, send], k)) }
 }
@@ -452,9 +472,12 @@ fn delete(s: &mut Prefs) {
     if busy(s) {
         return;
     }
+    if let Some(Ok(b)) = &s.base {
+        s.handoffs.shown.close_changed(&b.handoffs);
+    }
     match s.handoffs.shown.deleting.take() {
         Some(More::Handoff(id)) => relays::delete(s, id),
-        Some(More::Channel(name)) => channels::delete(s, &name),
+        Some(More::Channel { name, .. }) => channels::delete(s, &name),
         None => {}
     }
 }
@@ -464,7 +487,7 @@ pub fn sheets(s: &Prefs, layer: &mut Vec<El>, k: &Kit) {
     let off = !handoffs::writable(s) || busy(s);
     let named = |what: &More| match what {
         More::Handoff(id) => listed(s, *id).map(|r| (sentence(r), r.changeable().then(|| r.clone()))),
-        More::Channel(name) => Some((format!("#{name}"), None)),
+        More::Channel { name, .. } => Some((format!("#{name}"), None)),
     };
     if let Some((what, (title, edit))) = shown.more.as_ref().and_then(|w| Some((w.clone(), named(w)?))) {
         let mut menu = Menu::new("settings-messages-more").title(title).open(true).on_close(|s: &mut Prefs| s.handoffs.shown.more = None);
@@ -486,7 +509,7 @@ pub fn sheets(s: &Prefs, layer: &mut Vec<El>, k: &Kit) {
     if let Some((what, (title, _))) = shown.deleting.as_ref().and_then(|w| Some((w, named(w)?))) {
         let (ask, about) = match what {
             More::Handoff(_) => ("Delete this handoff?".to_string(), format!("{title}. This stops for good.")),
-            More::Channel(_) => (format!("Delete {title}?"), "Its chats stay, but messages to it stop.".into()),
+            More::Channel { .. } => (format!("Delete {title}?"), "Its chats stay, but messages to it stop.".into()),
         };
         let confirm = parts::button("Delete").skin_with(parts::danger).control_size(ControlSize::Small).disabled(off).on_press(delete).build(k).key("settings-delete-confirm");
         let buttons = row().w_full().gap(space::S8).px(space::S16).py(space::S12).child(el().grow(1.0)).child(button("Cancel", "settings-delete-cancel".into(), false, stop, k)).child(confirm);
