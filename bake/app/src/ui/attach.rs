@@ -752,7 +752,7 @@ pub fn file_el(s: &App, session: &str, item: &Item, k: &Kit) -> El {
         let (key, path) = (item.id.clone(), item.files[0].path.clone());
         card = card.help(reason.unwrap_or_default()).child(row().key(format!("copy-path-{}", item.id)).px(6.0).py(2.0).radius(5.0).hover(agenthail_ui::theme::tone(0.08)).on_press(move |s: &mut App, tx: &mut Tx| copy_path(s, &key, &path, tx)).child(text("Copy Path").font(k.text(META)).color(theme::ink())));
     }
-    row().w_full().child(card)
+    row().w_full().children(item.role_is("user").then(agenthail_ui::parts::spacer)).child(card)
 }
 
 pub fn files_el(s: &App, block: &str, files: &[AttachedFile], k: &Kit) -> El {

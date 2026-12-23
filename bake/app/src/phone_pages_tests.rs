@@ -538,6 +538,7 @@ enum Chat {
     Draft,
     Offline,
     Wide,
+    File,
 }
 
 fn chat(kind: Chat) -> Vec<feed::Item> {
@@ -546,6 +547,12 @@ fn chat(kind: Chat) -> Vec<feed::Item> {
         Chat::Wide => json!([
             {"id": "u1", "kind": "message", "role": "user", "text": "Show me the widths on every screen."},
             {"id": "a1", "kind": "message", "role": "assistant", "text": "Here are the widths.\n\n| Screen | Width | Height | Clock | Fold | Columns | Keyboard | Fits |\n|---|---|---|---|---|---|---|---|\n| Cover | 466 | 678 | 84 | no | one | 300 | yes |\n| Phone | 402 | 874 | none | no | one | 335 | yes |\n| Unfolded | 669 | 951 | none | yes | two | 335 | two columns |\n\nAnd the line that sets it:\n\n```rust\nlet width = form::column().min(shape.size.0 - shape.safe[1] - shape.safe[3]).max(form::TARGET * 4.0); // keeps the column inside the safe area\n```\n\nThat's all three screens."},
+        ]),
+        Chat::File => json!([
+            {"id": "u1", "kind": "message", "role": "user", "text": "Here's the cover layout spec."},
+            {"id": "f1", "kind": "file", "role": "user", "title": "cover-spec.pdf", "files": [{"name": "cover-spec.pdf", "path": "/specs/cover-spec.pdf", "bytes": 48000}], "attachment": {"id": "att-1", "mediaType": "application/pdf", "bytes": 48000, "name": "cover-spec.pdf"}},
+            {"id": "f2", "kind": "file", "role": "assistant", "title": "widths.csv", "text": "The widths I measured", "files": [{"name": "widths.csv", "path": "/w/widths.csv", "bytes": 900}], "attachment": {"id": "att-2", "mediaType": "text/csv", "bytes": 900, "name": "widths.csv"}},
+            {"id": "a1", "kind": "message", "role": "assistant", "text": "Read it; the widths are in the file above."},
         ]),
         Chat::One => json!([{"id": "u1", "kind": "message", "role": "user", "text": "Can you check the folded cover?"}]),
         Chat::Short | Chat::Waiting => json!([
@@ -674,7 +681,7 @@ fn chat_shot() {
     form::follow_width();
     as_phone();
     let small = [Screen::Cover, Screen::Phone];
-    let cases: [(&str, Data, &'static str, Chat, &[Screen]); 12] = [
+    let cases: [(&str, Data, &'static str, Chat, &[Screen]); 13] = [
         ("one-message", Data::Busy, "a", Chat::One, &small),
         ("long-draft", Data::Busy, "a", Chat::Draft, &small),
         ("offline", Data::Busy, "a", Chat::Offline, &small),
@@ -686,6 +693,7 @@ fn chat_shot() {
         ("photo", Data::Busy, "a", Chat::Photo, &small),
         ("agents", Data::Busy, "a", Chat::Agents, &small),
         ("failed-send", Data::Busy, "a", Chat::FailedSend, &small),
+        ("file", Data::Busy, "a", Chat::File, &small),
         ("largest-text", Data::LongName, "a", Chat::Long, &small),
     ];
     for (tag, data, id, kind, screens) in cases {

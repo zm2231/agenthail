@@ -102,6 +102,24 @@ fn your_photo_sits_on_the_right_like_your_messages() {
 }
 
 #[test]
+fn a_file_you_sent_sits_on_the_right_and_an_agents_file_on_the_left() {
+    if !isolated("phone_pages::chat::a_file_you_sent_sits_on_the_right_and_an_agents_file_on_the_left") {
+        return;
+    }
+    form::follow_width();
+    for screen in [Screen::Cover, Screen::Phone] {
+        let dir = Dir::new("chat-file-side");
+        let rt = chat_open(&dir, screen, Data::Busy, false, "a", Chat::File);
+        let all = rt.elements();
+        let bubble = all.iter().filter(|e| !e.exiting && e.path.contains("/item:u1/") && e.rect[2] > 0.0).map(|e| e.rect[0] + e.rect[2]).fold(f32::MIN, f32::max);
+        let reply = all.iter().filter(|e| !e.exiting && e.path.contains("/item:a1/") && e.text.is_some()).map(|e| e.rect[0]).fold(f32::MAX, f32::min);
+        let (yours, theirs) = (presented(&rt, "sent-file-f1"), presented(&rt, "sent-file-f2"));
+        assert!((yours[0] + yours[2] - bubble).abs() < 0.5, "{}: your file {yours:?} ends where your bubble ends ({bubble})", screen.name());
+        assert!((theirs[0] - reply).abs() < 0.5, "{}: the agent's file {theirs:?} starts where its words start ({reply})", screen.name());
+    }
+}
+
+#[test]
 fn on_touch_an_agent_row_puts_its_words_under_its_name_and_the_group_has_even_gaps() {
     if !isolated("phone_pages::chat::on_touch_an_agent_row_puts_its_words_under_its_name_and_the_group_has_even_gaps") {
         return;
