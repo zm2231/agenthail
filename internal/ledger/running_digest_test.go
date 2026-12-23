@@ -109,3 +109,62 @@ func TestALedgerMovedAwayLeavesNoRunningDigestForTheNextOneUnderItsKey(t *testin
 		t.Fatalf("digest %+v differed=%v err=%v; want the full one", digest, differed, err)
 	}
 }
+
+// A repair can fill the positions it emptied again, so their count and sum stay what they were.
+func TestARepairStartsTheRunningDigestOver(t *testing.T) {
+	digest := func(t *testing.T, host syncHost, key string) {
+		t.Helper()
+		_, cursor, err := host.store.Owner(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		running, differed, err := host.store.RunningLogDigest(key, cursor, time.Now())
+		if err != nil || differed {
+			t.Fatalf("differed=%v err=%v", differed, err)
+		}
+		if full, err := host.store.LogDigest(key, cursor); err != nil || running != full {
+			t.Fatalf("running %+v, full %+v (%v)", running, full, err)
+		}
+	}
+	t.Run("the owner went back", func(t *testing.T) {
+		const key = "repo:github.com/example/widget"
+		mac, owner := newSyncHost(t), newSyncHost(t)
+		at := time.Now().Add(-time.Hour)
+		addItems(t, owner, key, at, "one", "two", "three")
+		adopt(t, key, mac, owner)
+		backup, err := owner.store.LatestSeq(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		addItems(t, owner, key, at, "lost")
+		syncOnce(t, key, mac, owner)
+		digest(t, mac, key)
+		rewindOwner(t, owner, backup, key)
+		addItems(t, owner, key, at.Add(time.Minute), "new")
+		theirs, err := owner.store.ExportEvents(key, backup, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found, err := mac.store.Diverge(key, backup+1, theirs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := mac.store.TakeOwnerLog(key, owner.id, found.Repair()); err != nil {
+			t.Fatal(err)
+		}
+		pullAll(t, key, mac, owner)
+		sameLedger(t, key, mac, owner)
+		digest(t, mac, key)
+	})
+	t.Run("this host went back", func(t *testing.T) {
+		r := restoreFollower(t)
+		r.recordOverTheLostNumbers(t)
+		syncOnce(t, restoredKey, r.mac, r.owner)
+		digest(t, r.mac, restoredKey)
+		if err := r.mac.store.SendHiddenAgain(restoredKey, r.owner.id, r.hidden(t)); err != nil {
+			t.Fatal(err)
+		}
+		pullAll(t, restoredKey, r.mac, r.owner)
+		digest(t, r.mac, restoredKey)
+	})
+}
