@@ -518,7 +518,7 @@ fn touch_question_line(s: &App, x: &Session, k: &Kit) -> El {
         1 => ("Waiting on you · 1 question".to_string(), shown.map(|r| super::waiting::request_heading(r, &x.title()))),
         n => (format!("Waiting on you · {n} questions"), shown.map(|r| super::waiting::request_heading(r, &x.title()))),
     };
-    let (id, request) = (x.id.clone(), shown.map(|r| r.id.clone()));
+    let id = x.id.clone();
     let label = match &named {
         Some(named) => format!("{words}. {named}"),
         None => words.clone(),
@@ -544,9 +544,6 @@ fn touch_question_line(s: &App, x: &Session, k: &Kit) -> El {
                 .children(named.map(|named| text(named).key("question-line-named").font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink2()).truncate().min_w(0.0))),
         )
         .on_press(move |s: &mut App, tx: &mut Tx| {
-            if let Some(request) = &request {
-                s.asks.show(&id, request);
-            }
             answer_in_panel(s, &id);
             tx.scroll_into_view_in("panel-decisions", "own-asks");
         });
