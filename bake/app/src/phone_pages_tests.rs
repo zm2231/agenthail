@@ -125,7 +125,7 @@ fn opened(dir: &Dir, size: (f32, f32), shape: impl FnOnce(&mut Runtime<App>), da
 
 fn opened_from(dir: &Dir, size: (f32, f32), shape: impl FnOnce(&mut Runtime<App>), data: Data, dark: bool, saved: bool) -> Runtime<App> {
     let lead_extra = match data {
-        Data::LeadWorking => json!({"name": "Product lead", "status": "busy", "display": {"kind": "working", "label": "Working"}, "endTurn": {"headline": "Moving the usage meters into the status menu, then checking the folded cover"}}),
+        Data::LeadWorking => json!({"name": "Product lead", "status": "busy", "display": {"kind": "working", "label": "Working"}, "endTurn": {"headline": "Moving the usage meters into the status menu, then checking the folded cover, the unfolded phone and the phone on its side before the release"}}),
         Data::LeadIdle => json!({"name": "Product lead"}),
         _ => json!({"name": "Product lead", "attention": {"kind": "question", "reason": "Which layout should the folded cover use?"}}),
     };
@@ -164,7 +164,9 @@ fn opened_from(dir: &Dir, size: (f32, f32), shape: impl FnOnce(&mut Runtime<App>
     };
     for _ in 0..90 {
         if let Some(r) = rows {
-            rt.update(move |s, _| drop(s.ov.d.rows.insert("p1".into(), r)));
+            rt.update(move |s, _| {
+                s.ov.d.rows.insert("p1".into(), r);
+            });
         }
         rt.frame(DT);
     }
@@ -190,7 +192,9 @@ fn then(rt: &mut Runtime<App>, then: Then, keyboard: f32) {
             s.ov.inbox.briefs.insert("p1".into(), b);
         }),
         Then::Changes => {
-            rt.update(|s, _| drop(s.ov.open_lanes.insert("p1/digest-all".into())));
+            rt.update(|s, _| {
+                s.ov.open_lanes.insert("p1/digest-all".into());
+            });
             rt.frame(DT);
             rt.update(|_, tx| tx.scroll_into_view(crate::over::overview::catchup::DIGEST.to_string()));
         }
@@ -294,25 +298,25 @@ fn mac_shot() {
     }
 }
 
-fn sentence(rt: &Runtime<App>) -> Option<String> {
-    rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref() == Some("overview-sentence")).find_map(|e| e.text)
-}
-
 #[test]
 fn a_phone_page_drawn_from_saved_data_says_when_it_was_saved() {
     if !isolated("phone_pages::a_phone_page_drawn_from_saved_data_says_when_it_was_saved") {
         return;
     }
     form::follow_width();
-    for (data, starts) in [(Data::LeadWorking, "Product lead: Moving"), (Data::Empty, "as of ")] {
+    for data in [Data::LeadWorking, Data::Empty] {
         let dir = Dir::new("phone-saved");
-        let rt = opened_from(&dir, PHONE, |rt| Screen::Phone.shape(rt), data, false, true);
-        let line = sentence(&rt).expect("a saved page has a line under its title");
-        assert!(line.contains("as of "), "{line}");
-        assert!(line.starts_with(starts), "{line}");
+        let rt = opened_from(&dir, COVER, |rt| Screen::Cover.shape(rt), data, false, true);
+        let at = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("overview-saved-at")).expect("a saved page says when it was saved");
+        assert!(at.text.as_deref().is_some_and(|t| t.starts_with("as of ")), "{:?}", at.text);
+        assert!(at.rect[2] > 0.0 && at.rect[0] + at.rect[2] < COVER.0 - CLOCK - 16.0, "drawn whole at its own width, clear of the clock: {:?}", at.rect);
+        if let Some(line) = rt.presented("overview-sentence") {
+            assert!(line.0[3] > 30.0, "the lead's line fills two lines in this test: {:?}", line.0);
+            assert!(at.rect[1] >= line.0[1] + line.0[3] - 0.5, "the time sits under the lead's line, which can't push it out: {:?} {:?}", at.rect, line.0);
+        }
         let dir = Dir::new("phone-live");
-        let rt = opened(&dir, PHONE, |rt| Screen::Phone.shape(rt), data, false);
-        assert!(!sentence(&rt).is_some_and(|l| l.contains("as of ")), "a live page has no time");
+        let rt = opened(&dir, COVER, |rt| Screen::Cover.shape(rt), data, false);
+        assert!(rt.presented("overview-saved-at").is_none(), "a live page has no time");
     }
 }
 

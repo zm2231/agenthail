@@ -70,14 +70,15 @@ fn written(s: &App, p: &Project, w: &Written, changes: usize, band: Option<f32>,
     let fold = format!("{}/catchup-all", p.key);
     let open = s.ov.open_lanes.contains(&fold);
     let changed = format!("{changes} change{} since", if changes == 1 { "" } else { "s" });
+    let touch = agenthail_ui::form::touch();
     let head = row()
         .w_full()
         .gap(space::S8)
         .items_center()
         .flex_wrap()
         .child(parts::words(format!("{}'s catch-up", w.by), BODY_STRONG, theme::ink(), k))
-        .child(parts::words(format!("written {} ago ·", s.ov.d.ago(&w.at)), META, theme::ink2(), k))
-        .child(parts::text_button(&changed, "catchup-changes".into(), k).on_press(|_: &mut App, tx: &mut Tx| tx.scroll_into_view(DIGEST.to_string())));
+        .child(parts::words(format!("written {} ago{}", s.ov.d.ago(&w.at), if touch { "" } else { " ·" }), META, theme::ink2(), k))
+        .child(parts::text_button(&changed, "catchup-changes".into(), k).ml(if touch { -space::S4 } else { 0.0 }).on_press(|_: &mut App, tx: &mut Tx| tx.scroll_into_view(DIGEST.to_string())));
     let head = super::beside_clock(band, head);
     if collapsed(s.ov.d.hours(&w.at), changes) {
         return left_rule(col().w_full().gap(space::S8).items_start().child(head).child(again_button("Catch me up again", &p.key, k))).key("catchup-written");

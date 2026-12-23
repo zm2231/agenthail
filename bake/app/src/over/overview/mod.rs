@@ -75,8 +75,13 @@ fn touch_sentence(s: &App, p: &Project, k: &Kit) -> Option<El> {
     if others > 0 && said.is_empty() {
         said.push(format!("{others} agent{} working", if others == 1 { "" } else { "s" }));
     }
-    said.extend(as_of(s));
-    (!said.is_empty()).then(|| parts::words(said.join(" · "), META, theme::ink2(), k).wrap().max_lines(2).key("overview-sentence"))
+    let line = (!said.is_empty()).then(|| parts::words(said.join(" · "), META, theme::ink2(), k).wrap().max_lines(2).key("overview-sentence"));
+    let saved = as_of(s).map(|at| row().child(parts::words(at, META, theme::ink3(), k).key("overview-saved-at")));
+    match (line, saved) {
+        (None, None) => None,
+        (Some(line), None) => Some(line),
+        (line, saved) => Some(col().w_full().gap(space::S2).children(line).children(saved)),
+    }
 }
 
 fn sentence(s: &App, p: &Project, k: &Kit) -> Option<El> {
