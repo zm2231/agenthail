@@ -26,7 +26,7 @@ fn on_touch_the_message_box_and_the_chat_share_their_left_and_right_edges() {
         let dir = Dir::new("chat-edges-line-up");
         let rt = chat_open(&dir, screen, Data::Busy, false, "a", Chat::Long);
         let boxed = presented(&rt, "composer-box");
-        let line = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("/rows-a/") && e.text.as_deref().is_some_and(|t| t.starts_with("The cover keeps"))).next_back().map(|e| e.rect).expect("the reply's long paragraph is on screen");
+        let line = rt.elements().into_iter().rfind(|e| !e.exiting && e.path.contains("/rows-a/") && e.text.as_deref().is_some_and(|t| t.starts_with("The cover keeps"))).map(|e| e.rect).expect("the reply's long paragraph is on screen");
         assert!((boxed[0] - line[0]).abs() < 0.5 && (boxed[0] + boxed[2] - line[0] - line[2]).abs() < 0.5, "{}: the box {boxed:?} and the text {line:?} share both edges", screen.name());
     }
 }
