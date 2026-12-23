@@ -1,0 +1,185 @@
+name: iPhone app
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - bake/**
+      - native/iOS/Assets.xcassets/**
+      - scripts/codesign-with-retry.sh
+      - scripts/ios-release-plist-check.sh
+      - scripts/iphone-app.sh
+      - scripts/iphone-inputs.txt
+      - .github/workflows/iphone-app.yml
+      - .github/workflows/release.yml
+  workflow_call:
+    inputs:
+      version:
+        description: Release version such as v0.2.0
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iphone-app-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      iphone: ${{ steps.inputs.outputs.iphone }}
+      full: ${{ steps.full.outputs.full }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - id: full
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.head_ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: scripts/ci-full-gate.sh
+      - id: inputs
+        env:
+          EVENT: ${{ github.event_name }}
+          HEAD_REF: ${{ github.head_ref }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          STACKED: ${{ github.event.pull_request.stack != null }}
+          STACK_BASE_REF: ${{ github.event.pull_request.stack.base.ref }}
+        run: scripts/ci-inputs.sh iphone
+
+  archive:
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.iphone == 'true' || needs.changes.outputs.full == 'true') }}
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      IOS_BUNDLE_ID: ${{ vars.AGENTHAIL_IOS_BUNDLE_ID }}
+      SIGNED: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+      VERSION: ${{ inputs.version || 'v0.0.0' }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Install the app's Rust toolchain
+        working-directory: bake/app
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: bake/app -> target
+          shared-key: iphone-app
+      - name: Build the app for iPhone and iPad
+        run: scripts/iphone-app.sh bundle device "$RUNNER_TEMP/Agenthail.app" "$VERSION" "$GITHUB_RUN_NUMBER"
+      - name: Package this build's symbols
+        run: scripts/iphone-app.sh dsyms "$RUNNER_TEMP/Agenthail.app" "$RUNNER_TEMP/dsyms/Agenthail-iOS-${VERSION#v}-dSYMs.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: agenthail-ios-dsyms
+          path: ${{ runner.temp }}/dsyms/*.zip
+          if-no-files-found: error
+          retention-days: ${{ github.event_name == 'pull_request' && 7 || 90 }}
+      - name: Import signing assets
+        if: env.SIGNED == 'true'
+        env:
+          SIGNING_IDENTITIES_P12: ${{ secrets.APPLE_IOS_SIGNING_IDENTITIES_P12_BASE64 }}
+          SIGNING_IDENTITIES_P12_PASSWORD: ${{ secrets.APPLE_IOS_SIGNING_IDENTITIES_P12_PASSWORD }}
+          PROVISIONING_PROFILE: ${{ secrets.APPLE_IOS_PROVISIONING_PROFILE_BASE64 }}
+          ASC_KEY: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
+          ASC_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+        run: scripts/iphone-app.sh import
+      - name: Sign and check the app
+        if: env.SIGNED == 'true'
+        run: |
+          scripts/iphone-app.sh sign "$RUNNER_TEMP/Agenthail.app" "$RUNNER_TEMP/export/Agenthail.ipa"
+          scripts/iphone-app.sh verify "$RUNNER_TEMP/export/Agenthail.ipa" "$VERSION" "$GITHUB_RUN_NUMBER"
+      - name: Validate the app with App Store Connect without uploading
+        if: env.SIGNED == 'true'
+        env:
+          ASC_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: scripts/iphone-app.sh validate "$RUNNER_TEMP/export/Agenthail.ipa"
+      - name: Remove the signing assets
+        if: always()
+        env:
+          ASC_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+        run: scripts/iphone-app.sh clean
+      - uses: actions/upload-artifact@v7
+        if: github.event_name != 'pull_request'
+        with:
+          name: agenthail-ios-release
+          path: ${{ runner.temp }}/export/Agenthail.ipa
+          if-no-files-found: error
+          retention-days: 7
+
+  launch:
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.iphone == 'true' || needs.changes.outputs.full == 'true') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        device: [iPhone, iPad]
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Install the app's Rust toolchain
+        working-directory: bake/app
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: bake/app -> target
+          shared-key: iphone-app-simulator
+          save-if: ${{ matrix.device == 'iPhone' }}
+      - name: Build the app for the simulator
+        run: scripts/iphone-app.sh bundle simulator "$RUNNER_TEMP/Agenthail.app" v0.0.0 1
+      - name: Open the app and check it stays open
+        run: scripts/iphone-app.sh launch "$RUNNER_TEMP/Agenthail.app" "${{ matrix.device }}" "$RUNNER_TEMP/launch.png"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: iphone-app-launch-${{ matrix.device }}
+          path: ${{ runner.temp }}/launch.png
+          if-no-files-found: ignore
+          retention-days: 7
+
+  tests:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.json
+    steps:
+      - uses: actions/checkout@v5
+      - name: Libraries the app links and the software GPU its tests draw on
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwayland-dev libxkbcommon-dev libvulkan1 mesa-vulkan-drivers
+      - name: Install the app's Rust toolchain
+        working-directory: bake/app
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            bake/feed -> target
+            bake/ui -> target
+            bake/app -> target
+          shared-key: app-test
+          save-if: false
+      - name: Test the app and its libraries
+        run: |
+          for part in feed ui app; do
+            (cd "bake/$part" && cargo test --locked)
+          done

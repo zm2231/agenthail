@@ -47,12 +47,15 @@ fn add(watching: &'static LocalKey<Cell<bool>>, page: fn() -> Option<Retained<An
 }
 
 pub(super) fn page() -> Option<Retained<AnyObject>> {
+    unsafe { msg_send![&*controller()?, view] }
+}
+
+pub(super) fn controller() -> Option<Retained<AnyObject>> {
     unsafe {
         let app: Option<Retained<AnyObject>> = msg_send![class!(UIApplication), sharedApplication];
         let windows: Option<Retained<AnyObject>> = msg_send![&*app?, windows];
         let window: Option<Retained<AnyObject>> = msg_send![&*windows?, firstObject];
-        let controller: Option<Retained<AnyObject>> = msg_send![&*window?, rootViewController];
-        msg_send![&*controller?, view]
+        msg_send![&*window?, rootViewController]
     }
 }
 

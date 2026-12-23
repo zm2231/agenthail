@@ -1,6 +1,8 @@
 #[cfg(not(target_os = "ios"))]
 mod desktop;
 #[cfg(target_os = "ios")]
+mod blank;
+#[cfg(target_os = "ios")]
 mod camera;
 #[cfg(target_os = "ios")]
 pub mod coast;
@@ -14,6 +16,8 @@ mod keychain;
 mod over;
 #[cfg(target_os = "ios")]
 mod phone;
+#[cfg(target_os = "ios")]
+mod scene;
 #[cfg(any(test, target_os = "ios"))]
 mod cover;
 #[cfg(any(test, target_os = "ios"))]

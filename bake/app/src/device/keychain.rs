@@ -1,10 +1,12 @@
 use feed::computers::{Computer, Keep};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2_foundation::{NSArray, NSData, NSDictionary, NSNumber, NSString};
+use objc2_foundation::{NSArray, NSBundle, NSData, NSDictionary, NSNumber, NSString};
 
 const SERVICE: &str = "com.agenthail.ios";
+const GROUP_KEY: &str = "AgenthailKeychainGroup";
 const MISSING: i32 = -25300;
+const NOT_ENTITLED: i32 = -34018;
 
 type Attributes = NSDictionary<NSString, AnyObject>;
 
@@ -14,6 +16,7 @@ unsafe extern "C" {
     static kSecClassGenericPassword: &'static NSString;
     static kSecAttrService: &'static NSString;
     static kSecAttrAccount: &'static NSString;
+    static kSecAttrAccessGroup: &'static NSString;
     static kSecAttrAccessible: &'static NSString;
     static kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly: &'static NSString;
     static kSecValueData: &'static NSString;
@@ -47,6 +50,30 @@ fn one(account: &NSString) -> Retained<Attributes> {
     unsafe { attributes(&[(kSecClass, kSecClassGenericPassword), (kSecAttrService, &service), (kSecAttrAccount, account)]) }
 }
 
+fn shared_group() -> Option<Retained<NSString>> {
+    let group = NSBundle::mainBundle().objectForInfoDictionaryKey(&NSString::from_str(GROUP_KEY))?;
+    group.downcast::<NSString>().ok()
+}
+
+fn add(account: &NSString, secret: &NSData) -> i32 {
+    let service = NSString::from_str(SERVICE);
+    let item = |group: Option<&NSString>| unsafe {
+        let mut pairs: Vec<(&NSString, &AnyObject)> = vec![
+            (kSecClass, kSecClassGenericPassword),
+            (kSecAttrService, &service),
+            (kSecAttrAccount, account),
+            (kSecValueData, secret),
+            (kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly),
+        ];
+        pairs.extend(group.map(|group| (kSecAttrAccessGroup, group as &AnyObject)));
+        SecItemAdd(&attributes(&pairs), std::ptr::null_mut())
+    };
+    match shared_group().map(|group| item(Some(&group))) {
+        None | Some(NOT_ENTITLED) => item(None),
+        Some(status) => status,
+    }
+}
+
 impl Keep for Keychain {
     fn all(&self) -> Result<Vec<Computer>, String> {
         let (service, yes) = (NSString::from_str(SERVICE), NSNumber::new_bool(true));
@@ -65,24 +92,12 @@ impl Keep for Keychain {
 
     fn put(&self, computer: &Computer) -> Result<(), String> {
         let secret = NSData::with_bytes(&serde_json::to_vec(computer).map_err(|_| "its details can't be saved")?);
-        let (service, account) = (NSString::from_str(SERVICE), account(&computer.host_id));
+        let account = account(&computer.host_id);
         let status = unsafe {
             let changes = attributes(&[(kSecValueData, &secret), (kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)]);
-            match SecItemUpdate(&one(&account), &changes) {
-                MISSING => {
-                    let item = attributes(&[
-                        (kSecClass, kSecClassGenericPassword),
-                        (kSecAttrService, &service),
-                        (kSecAttrAccount, &account),
-                        (kSecValueData, &secret),
-                        (kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly),
-                    ]);
-                    SecItemAdd(&item, std::ptr::null_mut())
-                }
-                status => status,
-            }
+            SecItemUpdate(&one(&account), &changes)
         };
-        done(status)
+        done(if status == MISSING { add(&account, &secret) } else { status })
     }
 
     fn remove(&self, host_id: &str) -> Result<(), String> {

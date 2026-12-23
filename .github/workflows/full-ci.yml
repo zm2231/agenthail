@@ -23,6 +23,21 @@ jobs:
       - name: CI
         run: scripts/ci-full-label.sh ci.yml gate package
 
+  iphone-app:
+    if: ${{ github.event.label.name == 'full-ci' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      actions: write
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: iPhone app
+        run: scripts/ci-full-label.sh iphone-app.yml changes archive
+
   ui-all:
     if: ${{ github.event.label.name == 'ui-all' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
