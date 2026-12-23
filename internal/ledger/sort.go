@@ -19,6 +19,8 @@ type SortedPayload struct {
 	Confidence  float64 `json:"confidence"`
 	Model       string  `json:"model"`
 	Ms          int64   `json:"ms"`
+	// GoalName is the goal the sorter chose; its id may name another goal by the time the answer is in.
+	GoalName string `json:"-"`
 }
 
 type Sorted struct {
@@ -104,7 +106,7 @@ func (s *Store) RecordSort(projectKey string, p SortedPayload, now time.Time) (b
 		return false, err
 	}
 	defer release()
-	if !board.sortable(p.UtteranceID, p.GoalID) {
+	if !board.sortable(p.UtteranceID, p.GoalID, p.GoalName) {
 		return false, nil
 	}
 	data, err := json.Marshal(p)
@@ -223,13 +225,14 @@ func (b *Board) provisional(utteranceID string) bool {
 	return u != nil && !retracted && !u.Attached && u.Sorted == nil
 }
 
-func (b *Board) sortable(utteranceID, goalID string) bool {
+func (b *Board) sortable(utteranceID, goalID, goalName string) bool {
 	if !b.provisional(utteranceID) {
 		return false
 	}
 	b.mu.RLock()
 	defer b.mu.RUnlock()
-	return b.goals[goalID] != nil
+	goal := b.goals[goalID]
+	return goal != nil && (goalName == "" || goal.Name == goalName)
 }
 
 func (b *Board) sortGoals(before []Event, utteranceID string) []SortGoal {

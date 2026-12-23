@@ -75,12 +75,17 @@ func (h ledgerSyncHealth) String() string {
 	return line
 }
 
+const reusedIDsShown = 40
+
 func reusedIDLines(ids []ledger.ReusedID) string {
 	if len(ids) == 0 {
 		return ""
 	}
 	lines := "\n    ids that no longer name what they did:"
-	for _, id := range ids {
+	for i, id := range ids {
+		if i == reusedIDsShown {
+			return lines + fmt.Sprintf("\n    - and %d more, in agenthail doctor --json", len(ids)-i)
+		}
 		lines += "\n    - " + id.String()
 	}
 	return lines

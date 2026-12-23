@@ -183,6 +183,15 @@ func replayBatch(pending []ledger.Event) []ledger.Event {
 
 func (d *Daemon) pullLedger(ctx context.Context, host *pairedHost, key string) (int64, error) {
 	store := d.ledgerStore()
+	if last, _ := d.ledgerSync.last(key); last.Check.Stopped != "" {
+		theirs, err := d.ownerLedgerDigest(ctx, host, key, last.Check.Through)
+		if err != nil {
+			return last.Head, err
+		}
+		if theirs == last.Check.owner {
+			return last.Head, ledgerStopped{last.Check.Stopped}
+		}
+	}
 	compared, unchanged, repaired := false, false, false
 	for {
 		_, cursor, err := store.Owner(key)

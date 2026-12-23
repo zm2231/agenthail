@@ -139,33 +139,37 @@ type Repair struct {
 	Resend   []Event
 
 	mine []Event
+	self string
+	gone goneIDs
+}
+
+type goneIDs [][]byte
+
+func (g goneIDs) namedBy(e Event) bool {
+	return slices.ContainsFunc(g, func(id []byte) bool { return bytes.Contains(e.Payload, id) })
 }
 
 var resentTypes = map[EventType]bool{EventUtterance: true, EventContext: true, EventUnfiled: true, EventReclassified: true, EventSorted: true}
 
 // An unsent event that names something the owner lost is set aside too: the owner gives that id to something else.
 func (d Divergence) Repair() Repair {
-	r := Repair{First: d.First, mine: d.mine}
-	var gone [][]byte
+	r := Repair{First: d.First, mine: d.mine, self: d.self}
 	for _, e := range d.Lost {
 		if id, _ := issued(e); id != "" {
 			quoted, _ := json.Marshal(id)
-			gone = append(gone, quoted)
+			r.gone = append(r.gone, quoted)
 		}
-	}
-	namesLost := func(e Event) bool {
-		return slices.ContainsFunc(gone, func(id []byte) bool { return bytes.Contains(e.Payload, id) })
 	}
 	for _, e := range d.Lost {
 		_, taken := d.theirs[originOf(e)]
-		if _, worded := d.refs[e.Ref]; e.ActorHostID == d.self && resentTypes[e.Type] && !taken && !worded && !namesLost(e) {
+		if _, worded := d.refs[e.Ref]; e.ActorHostID == d.self && resentTypes[e.Type] && !taken && !worded && !r.gone.namedBy(e) {
 			r.Resend = append(r.Resend, e)
 		} else {
 			r.SetAside = append(r.SetAside, e)
 		}
 	}
 	for _, e := range d.unsent {
-		if namesLost(e) {
+		if r.gone.namedBy(e) {
 			r.SetAside = append(r.SetAside, e)
 		}
 	}
@@ -195,6 +199,15 @@ func (s *Store) TakeOwnerLog(projectKey, owner string, r Repair) error {
 		}) {
 			return ErrLogMoved
 		}
+		unsent, err := unsentOf(tx, projectKey, r.self, -1)
+		if err != nil {
+			return err
+		}
+		for _, e := range unsent {
+			if r.gone.namedBy(e) && !slices.ContainsFunc(r.SetAside, func(aside Event) bool { return aside.Seq == e.Seq }) {
+				return ErrLogMoved
+			}
+		}
 		for _, e := range r.Resend {
 			if _, err := tx.Exec(`UPDATE ledger_events SET owner_seq=0 WHERE seq=?`, e.Seq); err != nil {
 				return err
@@ -215,7 +228,8 @@ func (s *Store) TakeOwnerLog(projectKey, owner string, r Repair) error {
 				}
 			}
 		}
-		_, err = tx.Exec(`UPDATE ledger_state SET owner_cursor=MIN(owner_cursor,?) WHERE project_key=?`, r.First-1, projectKey)
+		// Not First-1: the owner may give this project positions between its last event and First.
+		_, err = tx.Exec(`UPDATE ledger_state SET owner_cursor=MIN(owner_cursor,(SELECT COALESCE(MAX(owner_seq),0) FROM ledger_events WHERE project_key=?1)) WHERE project_key=?1`, projectKey)
 		return err
 	})
 }

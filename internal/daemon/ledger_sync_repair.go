@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	ledgerTellRetry   = time.Minute
+	ledgerTellRetry   = 10 * time.Minute
 	ledgerNoticeNames = 40
 )
 
@@ -153,11 +153,14 @@ func (d *Daemon) tellLedgerLead(host *pairedHost, key string) {
 			return true
 		}
 		if err := d.sendLedgerNotice(key, deliveryKey, message); err != nil {
+			if told.failed[key].IsZero() {
+				d.log.Printf("ledger sync with %s: tell the lead of %s: %s", host.record.Name, key, err)
+			}
 			told.failed[key] = time.Now()
-			d.log.Printf("ledger sync with %s: tell the lead of %s: %s", host.record.Name, key, err)
 			return false
 		}
 		told.keys[deliveryKey] = true
+		delete(told.failed, key)
 		return true
 	}
 	check := last.Check

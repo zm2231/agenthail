@@ -281,6 +281,11 @@ func TestALedgerWhoseOwnerLostTooMuchStopsAndKeepsEverything(t *testing.T) {
 			if n := countEvents(t, s.owner.reg, ledger.EventUtterance, words); n != 0 {
 				t.Fatal("words were sent to an owner whose log differs")
 			}
+			pulls := s.owner.gate.ledgerPulls.Load()
+			s.sync(t)
+			if more := s.owner.gate.ledgerPulls.Load() - pulls; more != 0 {
+				t.Fatalf("a stopped ledger asked the owner for events %d times", more)
+			}
 			view := syncViewOf(t, s.mac)
 			if view.Stopped == "" || view.Log != "mismatch" || view.Lag != nil || view.Unreplayed != 1 || len(view.SetAside) != 0 {
 				t.Fatalf("sync status: %+v", view)
@@ -395,5 +400,27 @@ func TestTheLedgerPageShowsADifferenceInsteadOfHowFarBehind(t *testing.T) {
 	sync := board["sync"].(map[string]any)
 	if _, behind := sync["behind"]; behind || sync["log"] != "mismatch" || !strings.Contains(sync["error"].(string), "is stopped") {
 		t.Fatalf("the ledger page's sync: %v", sync)
+	}
+}
+
+func TestAStoppedLedgerGoesOnOnceTheOwnerHasItsEventsBack(t *testing.T) {
+	s := shareLedger(t)
+	if _, err := s.owner.reg.WriteDB().Exec(`CREATE TABLE newer_backup AS SELECT * FROM ledger_events`); err != nil {
+		t.Fatal(err)
+	}
+	s.restoreOwner(t, 0)
+	s.sync(t)
+	if view := syncViewOf(t, s.mac); view.Stopped == "" {
+		t.Fatalf("sync status: %+v", view)
+	}
+	if _, err := s.owner.reg.WriteDB().Exec(`INSERT INTO ledger_events SELECT * FROM newer_backup`); err != nil {
+		t.Fatal(err)
+	}
+	s.owner.daemon.ledgerStore().Forget(widgetKey)
+	capturePrompt(t, s.mac, "local-a", "p-again", "words after the newer backup")
+	s.sync(t)
+	sameLedgerOnBothHosts(t, widgetKey, s.mac, s.owner)
+	if view := syncViewOf(t, s.mac); view.Stopped != "" || view.Log != "match" {
+		t.Fatalf("sync status: %+v", view)
 	}
 }

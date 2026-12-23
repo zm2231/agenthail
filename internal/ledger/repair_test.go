@@ -76,3 +76,58 @@ func TestARepairPlannedFromAnOlderLogChangesNothing(t *testing.T) {
 	}
 	sameLedger(t, key, mac, owner)
 }
+
+func TestARepairedHostSeesEventsTheOwnerWritesBeforeTheFirstLostPosition(t *testing.T) {
+	const key, other = "repo:github.com/example/widget", "repo:github.com/example/other"
+	mac, owner := newSyncHost(t), newSyncHost(t)
+	at := time.Now().Add(-time.Hour)
+	addItems(t, owner, key, at, "one", "two", "three")
+	adopt(t, key, mac, owner)
+	backup, err := owner.store.LatestSeq(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addItems(t, owner, other, at, "in between")
+	addItems(t, owner, key, at, "lost")
+	syncOnce(t, key, mac, owner)
+	for _, query := range []string{`DELETE FROM ledger_events WHERE seq>?1`, `UPDATE sqlite_sequence SET seq=?1 WHERE name='ledger_events'`} {
+		if _, err := owner.db.Exec(query, backup); err != nil {
+			t.Fatal(err)
+		}
+	}
+	owner.store.Forget(key, other)
+	found, err := mac.store.Diverge(key, backup+2, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mac.store.TakeOwnerLog(key, owner.id, found.Repair()); err != nil {
+		t.Fatal(err)
+	}
+	addItems(t, owner, key, at, "new")
+	syncOnce(t, key, mac, owner)
+	sameLedger(t, key, mac, owner)
+}
+
+func TestARepairStopsWhenAnEventNamingALostIDIsRecordedMeanwhile(t *testing.T) {
+	const key = "repo:github.com/example/widget"
+	mac, owner := newSyncHost(t), newSyncHost(t)
+	addItems(t, owner, key, time.Now(), "one", "two", "three")
+	adopt(t, key, mac, owner)
+	found, err := mac.store.Diverge(key, 3, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repair := found.Repair()
+	if _, err := mac.store.AppendEvent(ledger.Event{ProjectKey: key, Type: ledger.EventWorkComment, Payload: []byte(`{"itemId":"widget-W3","text":"late"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := mac.store.TakeOwnerLog(key, owner.id, repair); err != ledger.ErrLogMoved {
+		t.Fatalf("the repair went on past an event naming a lost item: %v", err)
+	}
+	if found, err = mac.store.Diverge(key, 3, nil); err != nil {
+		t.Fatal(err)
+	}
+	if again := found.Repair(); len(again.SetAside) != 2 {
+		t.Fatalf("the next repair sets aside %d events, want the item and the comment on it", len(again.SetAside))
+	}
+}
