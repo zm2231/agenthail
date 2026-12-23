@@ -148,9 +148,10 @@ fn clear_to(top: f32, tall: f32) -> f32 {
 fn reveal_top(tx: &mut Tx) {
     tx.read_layout(LIST, |_: &mut App, view, tx| {
         let Some([_, top, _, tall]) = view else { return };
+        let room = beside::room(LIST);
         tx.read_layout(OPEN, move |_: &mut App, card, tx| {
             let Some(card) = card else { return };
-            let from = clear_from(card, top);
+            let from = clear_from(card, top + room);
             if card[1] < from || card[1] > clear_to(top, tall) - form::TARGET {
                 tx.scroll_key_to(OPEN, from - top + TOP);
             }
@@ -177,7 +178,8 @@ fn show_note(left: u8, typed: Option<String>, tx: &mut Tx) {
     tx.read_layout(OPEN, move |_: &mut App, card, tx| {
         let (Some([_, top, _, tall]), Some([_, y, _, h])) = (view.get(), card) else { return };
         let (end, to) = (h - space::S8, clear_to(top, tall));
-        let from = if form::beside_clock() > 0.0 { form::clock_bottom().max(top) } else { top };
+        let under_line = top + beside::room(LIST);
+        let from = if form::beside_clock() > 0.0 { form::clock_bottom().max(under_line) } else { under_line };
         let crowded = field.get().is_some_and(|field: [f32; 4]| y + end - field[1] + space::S16 > to - from);
         if crowded {
             tx.blur();

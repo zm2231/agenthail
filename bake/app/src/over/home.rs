@@ -203,7 +203,7 @@ fn problem(s: &App, k: &Kit) -> Option<El> {
 
 fn nothing(s: &App) -> &'static str {
     let partial = s.ov.inbox.inbox.as_ref().is_some_and(|found| !found.notes.is_empty() || found.pending);
-    if partial { "Nothing needs you on the computers that answered." } else { "Nothing needs you." }
+    if partial || agenthail_ui::form::touch() && !crate::pairing::covered(s) { "Nothing needs you on the computers that answered." } else { "Nothing needs you." }
 }
 
 fn your_move(s: &App, moves: &[Move], k: &Kit, main_kit: &Kit) -> El {
