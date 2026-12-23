@@ -32,13 +32,18 @@ func (r *runningDigests) of(projectKey string) *runningDigest {
 	return running
 }
 
-// forget clears each digest in place, so a call that already looked one up does not go on with it.
+// forget clears a digest before dropping it, so a call that already looked it up does not go on with it.
 func (r *runningDigests) forget(projectKeys []string) {
 	for _, key := range projectKeys {
-		running := r.of(key)
-		running.mu.Lock()
-		running.log = nil
-		running.mu.Unlock()
+		r.mu.Lock()
+		running := r.byKey[key]
+		delete(r.byKey, key)
+		r.mu.Unlock()
+		if running != nil {
+			running.mu.Lock()
+			running.log = nil
+			running.mu.Unlock()
+		}
 	}
 }
 
