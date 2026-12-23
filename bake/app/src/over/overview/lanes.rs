@@ -89,15 +89,25 @@ fn unread(s: &App, p: &Project, band: Option<f32>, k: &Kit) -> Option<El> {
     if s.ov.d.has_work(key) {
         return None;
     }
-    let said = match rows {
-        Some(Rows::Unavailable | Rows::Stale) => return Some(super::beside_clock(band, failed(key, "Couldn't load this project's work.", k))),
-        _ if p.lead.is_some() => format!("Nothing here yet. Tell {} what you want done and the work shows up here.", super::lead_name(s, p)),
-        _ => "Nothing here yet. Set a lead to plan the work, and it shows up here.".to_string(),
-    };
-    Some(super::beside_clock(band, parts::words(said, BODY, theme::ink2(), k).wrap().key("work-none")))
+    Some(super::beside_clock(band, match rows {
+        Some(Rows::Unavailable | Rows::Stale) => failed(key, NOT_LOADED, k),
+        _ => nothing_yet(s, p, k),
+    }))
 }
 
-pub fn section(s: &App, key: &str, k: &Kit) -> El {
+const NOT_LOADED: &str = "Couldn't load this project's work.";
+const LAST_HAD: &str = "Couldn't refresh the work. This is what it last had.";
+
+fn nothing_yet(s: &App, p: &Project, k: &Kit) -> El {
+    let said = match p.lead {
+        Some(_) => format!("Nothing here yet. Tell {} what you want done and the work shows up here.", super::lead_name(s, p)),
+        None => "Nothing here yet. Set a lead to plan the work, and it shows up here.".to_string(),
+    };
+    parts::words(said, BODY, theme::ink2(), k).wrap().key("work-none")
+}
+
+pub fn section(s: &App, p: &Project, k: &Kit) -> El {
+    let key = p.key.as_str();
     let rows = s.ov.d.rows.get(key).copied();
     let has = s.ov.d.has_work(key);
     let mut c = col().key(WORK).w_full().gap(space::S12);
@@ -111,13 +121,13 @@ pub fn section(s: &App, key: &str, k: &Kit) -> El {
     if !has {
         c = c.child(parts::heading("Work", None, k));
         return match rows {
-            Some(Rows::Unavailable | Rows::Stale) => c.child(failed(key, "Couldn't read the ledger. Retry asks the daemon again.", k)),
-            _ => c.child(parts::words(crate::over::lanes::NO_LEDGER, BODY, theme::ink2(), k).wrap().key("work-none")),
+            Some(Rows::Unavailable | Rows::Stale) => c.child(failed(key, NOT_LOADED, k)),
+            _ => c.child(nothing_yet(s, p, k)),
         };
     }
     c = c.child(heading(s, key, k));
     if rows == Some(Rows::Stale) {
-        c = c.child(failed(key, "Couldn't refresh the ledger. Showing what it last had.", k));
+        c = c.child(failed(key, LAST_HAD, k));
     }
     let board = s.ov.d.board(key);
     let listed = in_your_move(s, key);
@@ -146,20 +156,21 @@ pub fn touch_sections(s: &App, p: &Project, band: Option<f32>, k: &Kit) -> Vec<E
     let board = s.ov.d.board(key);
     let mut out = Vec::new();
     if s.ov.d.rows.get(key) == Some(&Rows::Stale) {
-        out.push(super::beside_clock(band.take(), failed(key, "Couldn't refresh the work. This is what it last had.", k)));
+        out.push(super::beside_clock(band.take(), failed(key, LAST_HAD, k)));
     }
-    let now = &board.lanes[1];
+    let listed = in_your_move(s, key);
+    let unlisted = |i: usize| board.lanes[i].iter().copied().filter(|w| !listed.contains(&w.key())).collect::<Vec<_>>();
+    let (now, next) = (unlisted(1), unlisted(2));
     if !now.is_empty() {
         let fold_key = format!("{key}/{}", LANES[1]);
         let open = s.ov.open_lanes.contains(&fold_key);
-        let f = fold(now, open);
+        let f = fold(&now, open);
         let more = f.foldable.then(|| {
             let label = if open { "Show fewer".to_string() } else { format!("{} more", f.hidden) };
             parts::text_button(&label, "lane-more-1".into(), k).on_press(move |s: &mut App| super::catchup::toggle(s, &fold_key))
         });
         out.push(group("lane-1", "Working now", now.len(), band.take(), None, f.shown.iter().map(|w| crate::over::work_row::work_row(s, w, false, k)), more, k));
     }
-    let next = &board.lanes[2];
     if !next.is_empty() {
         let open = s.ov.d.ledger(key).open();
         let all = all_work(key, &format!("All {open} open →"), k);

@@ -73,8 +73,9 @@ fn touch_sentence(s: &App, p: &Project, k: &Kit) -> Option<El> {
     }
     let others = working(s, p) - usize::from(busy);
     if others > 0 && said.is_empty() {
-        said.push(format!("{others} working"));
+        said.push(format!("{others} agent{} working", if others == 1 { "" } else { "s" }));
     }
+    said.extend(as_of(s));
     (!said.is_empty()).then(|| parts::words(said.join(" · "), META, theme::ink2(), k).wrap().max_lines(2).key("overview-sentence"))
 }
 
@@ -84,7 +85,7 @@ fn sentence(s: &App, p: &Project, k: &Kit) -> Option<El> {
     }
     let name = lead_name(s, p);
     let said = match lead(p) {
-        Lead::Live(_) => format!("{name} leads"),
+        Lead::Live(_) => format!("Led by {name}"),
         Lead::Pending { .. } => format!("{name} is starting"),
         Lead::None => "No lead".into(),
     };
@@ -205,11 +206,11 @@ pub(crate) fn need_card(n: &Need, k: &Kit) -> El {
         .children({
             let said = Some(crate::over::preview(&n.title)).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| n.who.clone());
             (!said.trim().is_empty()).then(|| {
-                let title = parts::words(ui::short_title(&said, 140), BODY_STRONG, theme::ink(), k).wrap().max_lines(2);
+                let title = parts::words(ui::short_title(&said, 140), BODY_STRONG, theme::ink(), k).wrap().max_lines(parts::title_lines(k));
                 if n.full.is_empty() { title } else { title.help(n.full.clone()) }
             })
         })
-        .child(row().w_full().gap(space::S4).items_center().child(parts::words(n.wanted(), META, theme::you(), k)).children((!n.who.trim().is_empty()).then(|| parts::words(format!("· {}", n.who), META, theme::ink3(), k).truncate().shrink().min_w(0.0))));
+        .child(wanted(n, k));
     row()
         .key(format!("project-need-{}", agenthail_ui::rows::target_id(&n.target)))
         .w_full()
@@ -221,6 +222,18 @@ pub(crate) fn need_card(n: &Need, k: &Kit) -> El {
         .hover(theme::hover())
         .on_press(move |s: &mut App, tx: &mut Tx| crate::over::open_need(s, &t, tx))
         .child(about)
+}
+
+fn wanted(n: &Need, k: &Kit) -> El {
+    let who = n.who.trim();
+    let action = parts::words(n.wanted(), META, theme::you(), k);
+    if who.is_empty() {
+        return action;
+    }
+    if parts::title_lines(k) > 2 {
+        return col().w_full().gap(space::S2).child(action).child(parts::words(who.to_string(), META, theme::ink3(), k).wrap().max_lines(2));
+    }
+    row().w_full().gap(space::S4).items_start().child(action).child(parts::words(format!("· {who}"), META, theme::ink3(), k).wrap().max_lines(2).shrink().min_w(0.0))
 }
 
 fn decisions(s: &App, key: &str, band: Option<f32>, k: &Kit, main_kit: &Kit) -> Option<El> {
@@ -274,19 +287,19 @@ fn columns(s: &App, p: &Project, archived: bool, narrow: bool, k: &Kit, main_kit
     let loading = s.ov.d.rows.get(&p.key) == Some(&Rows::Loading) && !s.ov.d.has_work(&p.key);
     let touch = agenthail_ui::form::touch();
     let mut band = if touch { band(s) } else { None };
+    let brief = if touch { catchup::brief(s, p, band, k, main_kit) } else { None };
+    if brief.is_some() {
+        band = None;
+    }
     let your_move = decisions(s, &p.key, band, k, main_kit);
     if your_move.is_some() {
         band = None;
     }
-    let main = col().key("overview-main").gap(gap()).children(your_move);
+    let main = col().key("overview-main").gap(gap()).children(brief).children(your_move);
     let main = if touch {
-        let brief = catchup::brief(s, p, k, main_kit).map(|b| match band.take() {
-            Some(h) => col().w_full().child(col().min_h(h)).child(b),
-            None => b,
-        });
-        main.children(brief).children(lanes::touch_sections(s, p, band, k)).children(catchup::changed(s, p, k))
+        main.children(lanes::touch_sections(s, p, band, k)).children(catchup::changed(s, p, k))
     } else {
-        main.children(catchup::section(s, p, loading, k, main_kit)).child(lanes::section(s, &p.key, k))
+        main.children(catchup::section(s, p, loading, k, main_kit)).child(lanes::section(s, p, k))
     };
     let live_lead = matches!(lead(p), Lead::Live(_) | Lead::None) && !archived;
     let side = col()

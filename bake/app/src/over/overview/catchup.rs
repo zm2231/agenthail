@@ -66,7 +66,7 @@ fn clamp(markdown: &str) -> Option<String> {
     Some(kept)
 }
 
-fn written(s: &App, p: &Project, w: &Written, changes: usize, k: &Kit, main_kit: &Kit) -> El {
+fn written(s: &App, p: &Project, w: &Written, changes: usize, band: Option<f32>, k: &Kit, main_kit: &Kit) -> El {
     let fold = format!("{}/catchup-all", p.key);
     let open = s.ov.open_lanes.contains(&fold);
     let changed = format!("{changes} change{} since", if changes == 1 { "" } else { "s" });
@@ -78,6 +78,7 @@ fn written(s: &App, p: &Project, w: &Written, changes: usize, k: &Kit, main_kit:
         .child(parts::words(format!("{}'s catch-up", w.by), BODY_STRONG, theme::ink(), k))
         .child(parts::words(format!("written {} ago ·", s.ov.d.ago(&w.at)), META, theme::ink2(), k))
         .child(parts::text_button(&changed, "catchup-changes".into(), k).on_press(|_: &mut App, tx: &mut Tx| tx.scroll_into_view(DIGEST.to_string())));
+    let head = super::beside_clock(band, head);
     if collapsed(s.ov.d.hours(&w.at), changes) {
         return left_rule(col().w_full().gap(space::S8).items_start().child(head).child(again_button("Catch me up again", &p.key, k))).key("catchup-written");
     }
@@ -99,10 +100,10 @@ pub fn toggle(s: &mut App, fold: &str) {
     }
 }
 
-fn asking(who: &str, status: &str, k: &Kit) -> El {
+fn asking(who: &str, status: &str, band: Option<f32>, k: &Kit) -> El {
     let head = row().w_full().gap(space::S8).items_center().child(parts::words(format!("Asked {who}"), BODY_STRONG, theme::ink(), k)).child(parts::words(status, META, theme::ink2(), k).truncate().shrink().min_w(0.0));
     let bars = col().w_full().gap(space::S8).pt(space::S4).children([0.92, 0.8, 0.55].iter().enumerate().map(|(i, f)| row().w_full().max_w(560.0).child(el().key(format!("catchup-skeleton-{i}")).h(space::S12).grow(*f).radius(radius::PILL).fill(theme::raised())).child(el().grow(1.0 - f))));
-    left_rule(col().w_full().gap(space::S4).child(head).child(bars)).key("catchup-asking")
+    left_rule(col().w_full().gap(space::S4).child(super::beside_clock(band, head)).child(bars)).key("catchup-asking")
 }
 
 fn failed(who: &str, reason: &str, project: &str, k: &Kit) -> El {
@@ -141,7 +142,7 @@ pub(crate) fn verb(l: &Line) -> String {
 fn digest_row(s: &App, l: &Line, k: &Kit) -> El {
     let key = format!("digest-{:?}-{}", l.kind, agenthail_ui::rows::target_id(&l.target));
     let ago = s.ov.d.ago(&l.at);
-    let shows = (l.kind, &l.target, &l.text, &l.detail, &ago, k.text_size(1.0).to_bits());
+    let shows = (l.kind, &l.target, &l.text, &l.detail, &ago, k.text_size(1.0).to_bits(), agenthail_ui::form::touch());
     agenthail_ui::rows::memo(key.clone(), shows, || {
         let t = l.target.clone();
         row()
@@ -157,7 +158,10 @@ fn digest_row(s: &App, l: &Line, k: &Kit) -> El {
             .on_press(move |s: &mut App| crate::over::open_target(s, &t))
             .child(glyph(l.kind, k))
             .child(parts::words(verb(l), BODY, theme::ink2(), k))
-            .child(parts::words(l.text.clone(), BODY, theme::ink(), k).truncate().grow(1.0).min_w(0.0))
+            .child({
+                let t = parts::words(l.text.clone(), BODY, theme::ink(), k).grow(1.0).min_w(0.0);
+                if agenthail_ui::form::touch() { t.wrap().max_lines(2) } else { t.truncate() }
+            })
             .child(parts::words(ago.clone(), CAPTION, theme::ink3(), k))
     })
 }
@@ -183,11 +187,11 @@ fn digest(s: &App, p: &Project, lines: &[Line], since_written: bool, hours: f64,
     col().key(DIGEST).w_full().gap(space::S4).child(heading).children(rows).children(below.map(|b| b.ml(space::S4)))
 }
 
-fn brief_el(s: &App, p: &Project, slot: &Slot, lines: &[Line], k: &Kit, main_kit: &Kit) -> Option<El> {
+fn brief_el(s: &App, p: &Project, slot: &Slot, lines: &[Line], band: Option<f32>, k: &Kit, main_kit: &Kit) -> Option<El> {
     match slot {
-        Slot::Asking { who, status } => Some(asking(who, status, k)),
-        Slot::Failed { who, reason } => Some(failed(who, reason, &p.key, k)),
-        Slot::Written(w) => Some(written(s, p, w, changes_since(lines, &w.at), k, main_kit)),
+        Slot::Asking { who, status } => Some(asking(who, status, band, k)),
+        Slot::Failed { who, reason } => Some(super::beside_clock(band, failed(who, reason, &p.key, k))),
+        Slot::Written(w) => Some(written(s, p, w, changes_since(lines, &w.at), band, k, main_kit)),
         Slot::Empty => None,
     }
 }
@@ -204,7 +208,7 @@ pub fn section(s: &App, p: &Project, loading: bool, k: &Kit, main_kit: &Kit) -> 
     let written = matches!(slot, Slot::Written(_));
     let hours = hours_of(s, p, &slot);
     let lines = s.ov.d.digest(p, hours);
-    let brief = brief_el(s, p, &slot, &lines, k, main_kit);
+    let brief = brief_el(s, p, &slot, &lines, None, k, main_kit);
     let below = if loading {
         Some(col().w_full().gap(space::S4).child(parts::heading("Since you looked", None, k)).child(parts::skeleton_rows("digest", 4, k)))
     } else if lines.is_empty() && !written {
@@ -218,10 +222,10 @@ pub fn section(s: &App, p: &Project, loading: bool, k: &Kit, main_kit: &Kit) -> 
     Some(col().key("overview-catchup").w_full().gap(space::S24).children(brief).children(below))
 }
 
-pub fn brief(s: &App, p: &Project, k: &Kit, main_kit: &Kit) -> Option<El> {
+pub fn brief(s: &App, p: &Project, band: Option<f32>, k: &Kit, main_kit: &Kit) -> Option<El> {
     let slot = slot(s, p);
     let lines = s.ov.d.digest(p, hours_of(s, p, &slot));
-    brief_el(s, p, &slot, &lines, k, main_kit)
+    brief_el(s, p, &slot, &lines, band, k, main_kit)
 }
 
 fn line_part(label: String, key: &str, k: &Kit) -> El {

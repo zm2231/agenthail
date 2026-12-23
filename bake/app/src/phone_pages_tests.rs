@@ -72,12 +72,15 @@ enum Data {
     Loading,
     Failed,
     LongName,
+    FourCards,
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Then {
     Nothing,
     CatchUp,
+    Written,
+    Unanswered,
     Changes,
     Keyboard,
 }
@@ -98,6 +101,10 @@ fn items(data: Data) -> serde_json::Value {
     if data != Data::LeadIdle {
         out.push(json!({"id": "p1-W20", "text": "Answer a lone question from the phone, including one that asks for a password", "type": "bug", "priority": "P1", "state": "in_review", "phase": "check", "assignee": "a"}));
     }
+    if data == Data::FourCards {
+        out.push(json!({"id": "p1-W21", "text": "Keep a half-typed answer when the app switches to another computer", "type": "bug", "priority": "P1", "state": "in_review", "phase": "check", "assignee": "b"}));
+        out.push(json!({"id": "p1-W22", "text": "Hide the switcher picture of a secret answer", "type": "bug", "priority": "P1", "state": "in_review", "phase": "check", "assignee": "a"}));
+    }
     for i in 0..12 {
         let taken = if i == 1 { json!("b") } else { json!(null) };
         out.push(json!({"id": format!("p1-W{}", 30 + i), "text": format!("Queued follow-up {} from the visual audit of the installed app on the folding phone", i + 1), "type": if i % 3 == 0 { "bug" } else { "task" }, "priority": format!("P{}", 1 + i % 3), "state": "open", "assignee": taken}));
@@ -108,9 +115,15 @@ fn items(data: Data) -> serde_json::Value {
     serde_json::Value::Array(out)
 }
 
+const CATCH_UP: &str = "The sidebar width fix is in build and the dock badge is in review.\n\n- Two answers from the phone wait on you\n- Nothing is blocked\n- The usage meters move next";
+
 const LONG_NAME: &str = "The phone and folding phone layout audit for the installed app";
 
 fn opened(dir: &Dir, size: (f32, f32), shape: impl FnOnce(&mut Runtime<App>), data: Data, dark: bool) -> Runtime<App> {
+    opened_from(dir, size, shape, data, dark, false)
+}
+
+fn opened_from(dir: &Dir, size: (f32, f32), shape: impl FnOnce(&mut Runtime<App>), data: Data, dark: bool, saved: bool) -> Runtime<App> {
     let lead_extra = match data {
         Data::LeadWorking => json!({"name": "Product lead", "status": "busy", "display": {"kind": "working", "label": "Working"}, "endTurn": {"headline": "Moving the usage meters into the status menu, then checking the folded cover"}}),
         Data::LeadIdle => json!({"name": "Product lead"}),
@@ -131,7 +144,8 @@ fn opened(dir: &Dir, size: (f32, f32), shape: impl FnOnce(&mut Runtime<App>), da
     if !matches!(data, Data::Empty | Data::Loading | Data::Failed) {
         raw.ledgers.insert("p1".into(), serde_json::from_value(items(data)).unwrap());
     }
-    let mut app = crate::empty(Overview::recorded(raw), false);
+    let ov = if saved { Overview::last_seen(raw, None, HashMap::new()) } else { Overview::recorded(raw) };
+    let mut app = crate::empty(ov, false);
     app.sessions = app.ov.d.sessions.clone();
     app.now = app.ov.d.now;
     app.fixtures = Some(Fixtures { dir: dir.path(), streams: HashMap::new(), speed: 1.0 });
@@ -160,9 +174,19 @@ fn opened(dir: &Dir, size: (f32, f32), shape: impl FnOnce(&mut Runtime<App>), da
 fn then(rt: &mut Runtime<App>, then: Then, keyboard: f32) {
     match then {
         Then::Nothing => {}
-        Then::CatchUp => rt.update(|s, _| {
+        Then::CatchUp | Then::Written | Then::Unanswered => rt.update(move |s, _| {
             let mut b = crate::over::inbox::BriefState::default();
-            b.asking = true;
+            match then {
+                Then::Written => {
+                    b.asked = Some(feed::derive::brief_reply::Asked { session: "x".into(), who: "Product lead".into(), at: "2026-11-27T09:55:00Z".into(), notice: String::new(), queued: false, found: None, prior: None, stamp: None });
+                    b.replied = Some(feed::derive::brief_reply::Reply::Replied { who: "Product lead".into(), text: CATCH_UP.into() });
+                }
+                Then::Unanswered => {
+                    b.failed = true;
+                    b.notice = Some("it was still busy after two minutes".into());
+                }
+                _ => b.asking = true,
+            }
             s.ov.inbox.briefs.insert("p1".into(), b);
         }),
         Then::Changes => {
@@ -234,7 +258,18 @@ fn shot() {
     for (data, tag) in [(Data::LeadWorking, "lead-working"), (Data::LeadIdle, "lead-idle"), (Data::NoLead, "no-lead"), (Data::Loading, "loading"), (Data::Failed, "failed"), (Data::LongName, "long-name")] {
         phone(&mut shots, &small, data, Then::Nothing, tag);
     }
-    phone(&mut shots, &small, Data::Busy, Then::CatchUp, "catch-me-up");
+    for (after, tag) in [(Then::CatchUp, "catch-me-up-asking"), (Then::Written, "catch-me-up-written"), (Then::Unanswered, "catch-me-up-failed")] {
+        phone(&mut shots, &[Screen::Cover], Data::FourCards, after, tag);
+    }
+    for (data, tag) in [(Data::LeadWorking, "saved-lead-working"), (Data::Empty, "saved-empty")] {
+        for (look, dark) in [("dark", true), ("light", false)] {
+            for screen in small {
+                let dir = Dir::new("phone-pages");
+                let mut rt = opened_from(&dir, screen.size(), |rt| screen.shape(rt), data, dark, true);
+                shots.take(&mut rt, screen.size(), &format!("project-{tag}-{}-{look}", screen.name()));
+            }
+        }
+    }
     phone(&mut shots, &small, Data::Busy, Then::Changes, "changes-open");
     phone(&mut shots, &small, Data::Busy, Then::Keyboard, "keyboard");
     crate::look::hold_text_scale(Some(1.6));
@@ -257,4 +292,61 @@ fn mac_shot() {
             }
         }
     }
+}
+
+fn sentence(rt: &Runtime<App>) -> Option<String> {
+    rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref() == Some("overview-sentence")).find_map(|e| e.text)
+}
+
+#[test]
+fn a_phone_page_drawn_from_saved_data_says_when_it_was_saved() {
+    if !isolated("phone_pages::a_phone_page_drawn_from_saved_data_says_when_it_was_saved") {
+        return;
+    }
+    form::follow_width();
+    for (data, starts) in [(Data::LeadWorking, "Product lead: Moving"), (Data::Empty, "as of ")] {
+        let dir = Dir::new("phone-saved");
+        let rt = opened_from(&dir, PHONE, |rt| Screen::Phone.shape(rt), data, false, true);
+        let line = sentence(&rt).expect("a saved page has a line under its title");
+        assert!(line.contains("as of "), "{line}");
+        assert!(line.starts_with(starts), "{line}");
+        let dir = Dir::new("phone-live");
+        let rt = opened(&dir, PHONE, |rt| Screen::Phone.shape(rt), data, false);
+        assert!(!sentence(&rt).is_some_and(|l| l.contains("as of ")), "a live page has no time");
+    }
+}
+
+#[test]
+fn catch_me_up_answers_above_your_move_on_a_phone() {
+    if !isolated("phone_pages::catch_me_up_answers_above_your_move_on_a_phone") {
+        return;
+    }
+    form::follow_width();
+    for (after, key) in [(Then::CatchUp, "catchup-asking"), (Then::Written, "catchup-written"), (Then::Unanswered, "catchup-failed")] {
+        let dir = Dir::new("phone-catchup");
+        let mut rt = opened(&dir, COVER, |rt| Screen::Cover.shape(rt), Data::FourCards, false);
+        then(&mut rt, after, 0.0);
+        let (answer, buttons, cards) = (rt.presented(key).expect(key).0, rt.presented("overview-actions").unwrap().0, rt.presented("overview-your-move").unwrap().0);
+        assert!(answer[1] > buttons[1] && answer[1] + answer[3] <= cards[1], "{key} {answer:?} sits between the buttons {buttons:?} and Your move {cards:?}");
+    }
+}
+
+#[test]
+fn a_review_waiting_on_you_shows_once_even_while_the_ledger_still_says_it_is_in_build() {
+    if !isolated("phone_pages::a_review_waiting_on_you_shows_once_even_while_the_ledger_still_says_it_is_in_build") {
+        return;
+    }
+    form::follow_width();
+    let dir = Dir::new("phone-once");
+    let mut rt = opened(&dir, PHONE, |rt| Screen::Phone.shape(rt), Data::Busy, false);
+    let review = feed::decisions::Decision { key: "review:shared:p1:p1-W10".into(), group: "review".into(), work_item: "p1-W10".into(), work_title: "Keep the sidebar width".into(), ledger_key: "shared:p1".into(), project_id: "p1".into(), since: "2026-11-27T10:00:00Z".into(), ..Default::default() };
+    rt.update(move |s, _| s.ov.inbox.inbox = Some(feed::decisions::Inbox { decisions: vec![review], read: vec![String::new()], decided: vec![String::new()], ..Default::default() }));
+    crate::rebuild(&mut rt.state);
+    for _ in 0..30 {
+        rt.frame(DT);
+    }
+    let w10 = feed::derive::WorkKey::new("shared:p1", "p1-W10");
+    assert!(rt.state.ov.needs.iter().any(|n| n.target == feed::derive::needs::Target::Work(w10.clone())), "the review is a need");
+    let rows: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.key).filter(|k| k.starts_with("work-row-") && k.ends_with("-p1-W10")).collect();
+    assert!(rows.is_empty(), "under Your move only, not again as a work row: {rows:?}");
 }
