@@ -65,6 +65,55 @@ fn a_failed_send_on_touch_starts_its_words_and_buttons_at_16_with_retry_first() 
 }
 
 #[test]
+fn an_empty_chat_on_a_computer_that_cannot_be_reached_says_it_will_load_when_the_computer_is_back() {
+    if !isolated("phone_pages::chat::an_empty_chat_on_a_computer_that_cannot_be_reached_says_it_will_load_when_the_computer_is_back") {
+        return;
+    }
+    form::follow_width();
+    as_phone();
+    let dir = Dir::new("chat-offline-empty");
+    let mut rt = opened(&dir, PHONE, |rt| Screen::Phone.shape(rt), Data::Busy, false);
+    rt.update(|s, _| {
+        crate::over::nav::go(s, Route::session("b"));
+        crate::load_pane(s, "b");
+        s.fixtures = None;
+        s.snapshots = 3;
+        crate::ui::connect::down(s, feed::connect::Problem::NotRunning("http://127.0.0.1:7412".into()));
+        if let Some(pane) = s.panes.get_mut("b") {
+            pane.status = "reconnecting: Agenthail isn't reachable".into();
+        }
+    });
+    settle(&mut rt);
+    assert!(rt.presented("page-link").is_some(), "the connection bar is showing");
+    let words: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("empty-b")).filter_map(|e| e.text).collect();
+    assert_eq!(words, vec![crate::transcript::UNREACHED.to_string()], "the chat says once, in plain words, that it loads when the computer is back");
+}
+
+#[test]
+fn a_message_still_being_sent_again_reads_in_plain_ink_and_one_not_sent_in_red() {
+    if !isolated("phone_pages::chat::a_message_still_being_sent_again_reads_in_plain_ink_and_one_not_sent_in_red") {
+        return;
+    }
+    form::follow_width();
+    let dir = Dir::new("chat-resending");
+    let mut rt = chat_open(&dir, Screen::Phone, Data::Busy, false, "a", Chat::Short);
+    let now = feed::composer::now_ms();
+    rt.update(move |s, _| s.unsent.add("a", feed::composer::Unsent { session: "a".into(), text: "Can you also check the sideways layout?".into(), key: "k1".into(), maybe_delivered: true, unanswered: true, sent_at: now, tries: 1, error: "the computer didn't answer".into(), ..Default::default() }));
+    settle(&mut rt);
+    let note = |rt: &Runtime<App>| rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("composer-note")).and_then(|e| e.text.map(|t| (t, e.text_color)));
+    let (words, color) = note(&rt).expect("the note under the box shows");
+    assert!(words.contains("Sending again automatically"), "the note says it's sending again: {words}");
+    assert_eq!(color, Some(agenthail_ui::theme::ink2()), "a message still being sent isn't a failure, so it isn't red");
+    rt.update(|s, _| {
+        s.unsent.remove("a", "k1");
+        s.unsent.add("a", feed::composer::Unsent { session: "a".into(), text: "Can you also check the sideways layout?".into(), key: "k2".into(), maybe_delivered: false, tries: 3, error: "the computer didn't answer".into(), ..Default::default() });
+    });
+    settle(&mut rt);
+    let (_, color) = note(&rt).expect("the note under the box shows");
+    assert_eq!(color, Some(agenthail_ui::theme::fail()), "a message that wasn't sent is red");
+}
+
+#[test]
 fn on_touch_the_offline_bar_leaves_the_placeholder_plain() {
     if !isolated("phone_pages::chat::on_touch_the_offline_bar_leaves_the_placeholder_plain") {
         return;
@@ -288,4 +337,136 @@ fn on_touch_open_in_new_window_opens_the_chat_in_the_one_window() {
     frames(&mut rt);
     assert!(rt.state.windows.open.is_empty() && crate::ui::window::take_to_show(&mut rt.state).is_empty(), "windows saved on a computer don't come back on a phone");
     assert!(matches!(rt.state.route(), Some(Route::Session { id }) if id == "b"), "and the chat on screen stays");
+}
+
+fn stroke(rt: &mut Runtime<App>, at: &mut f64, points: &[(f32, f32)], step: f64) {
+    let (first, rest) = points.split_first().expect("a stroke has a start");
+    rt.touch(5, rune::TouchPhase::Started, first.0, first.1, *at);
+    let mut last = *first;
+    for to in rest {
+        for i in 1..=10 {
+            let t = i as f32 / 10.0;
+            *at += step;
+            rt.touch(5, rune::TouchPhase::Moved, last.0 + (to.0 - last.0) * t, last.1 + (to.1 - last.1) * t, *at);
+            rt.frame(DT);
+        }
+        last = *to;
+    }
+    *at += step;
+    rt.touch(5, rune::TouchPhase::Ended, last.0, last.1, *at);
+    *at += 1.0;
+    settle(rt);
+}
+
+fn actions_open(rt: &Runtime<App>) -> Vec<String> {
+    rt.state.open.iter().filter(|k| k.starts_with("tools:")).cloned().collect()
+}
+
+#[test]
+fn on_touch_a_drag_on_a_message_never_opens_its_actions_and_a_tap_right_after_opens_them_once() {
+    if !isolated("phone_pages::chat::on_touch_a_drag_on_a_message_never_opens_its_actions_and_a_tap_right_after_opens_them_once") {
+        return;
+    }
+    form::follow_width();
+    for screen in [Screen::Phone, Screen::Cover] {
+        let dir = Dir::new("chat-drag-not-tap");
+        let mut rt = chat_open(&dir, screen, Data::Busy, false, "a", Chat::Wide);
+        let (table, _, code, _) = wide_parts(&rt);
+        let mut at = 0.0;
+        let mid = |b: [f32; 4]| (b[0] + b[2] / 2.0, b[1] + b[3] / 2.0);
+        let left = |b: [f32; 4]| (b[0] + 40.0, b[1] + b[3] / 2.0);
+        let right = |b: [f32; 4]| (b[0] + b[2] - 30.0, b[1] + b[3] / 2.0);
+        let strokes: [(&str, [f32; 4], Vec<(f32, f32)>, f64); 7] = [
+            ("sideways on the code", code, vec![right(code), left(code)], 0.02),
+            ("sideways on the table", table, vec![right(table), left(table)], 0.02),
+            ("past the code's left end", code, vec![left(code), (left(code).0 + 120.0, left(code).1)], 0.02),
+            ("past the table's right end", table, vec![right(table), left(table), right(table), left(table), left(table)], 0.02),
+            ("out and back on the code", code, vec![mid(code), (mid(code).0 - 100.0, mid(code).1), mid(code)], 0.02),
+            ("a swipe back let go early", code, vec![(10.0, mid(code).1), (50.0, mid(code).1)], 0.05),
+            ("a flick on the code", code, vec![right(code), (right(code).0 - 150.0, right(code).1)], 0.003),
+        ];
+        for (what, block, points, step) in strokes {
+            stroke(&mut rt, &mut at, &points, step);
+            assert!(matches!(rt.state.route(), Some(Route::Session { .. })), "{}: {what} stays in the chat", screen.name());
+            assert_eq!(actions_open(&rt), Vec::<String>::new(), "{}: {what} is not a tap, so no message opens its actions", screen.name());
+            let tap = mid(block);
+            stroke(&mut rt, &mut at, &[tap], 0.02);
+            assert_eq!(actions_open(&rt), vec!["tools:item:a1".to_string()], "{}: a tap on the block right after {what} opens its message's actions once", screen.name());
+            stroke(&mut rt, &mut at, &[tap], 0.02);
+            assert_eq!(actions_open(&rt), Vec::<String>::new(), "{}: a second tap after {what} closes them", screen.name());
+        }
+        let mut fresh = chat_open(&dir, screen, Data::Busy, false, "a", Chat::Wide);
+        let hold = left(wide_parts(&fresh).2);
+        fresh.touch(5, rune::TouchPhase::Started, hold.0, hold.1, 0.0);
+        for i in 1..=60 {
+            fresh.frame(DT);
+            fresh.touch(5, rune::TouchPhase::Moved, hold.0, hold.1, DT as f64 * i as f64);
+        }
+        fresh.touch(5, rune::TouchPhase::Ended, hold.0, hold.1, 1.1);
+        settle(&mut fresh);
+        assert!(fresh.touch_selection_snapshot().is_some(), "{}: a long press on the code still selects its text", screen.name());
+        assert_eq!(actions_open(&fresh), Vec::<String>::new(), "{}: selecting text doesn't open the message's actions", screen.name());
+        crate::OPENED_LINKS.with(|o| o.borrow_mut().clear());
+        let word = fresh.find("https://example.com/screens").expect("the link is drawn");
+        let mut then = 2.0;
+        stroke(&mut fresh, &mut then, &[word], 0.02);
+        assert_eq!(crate::OPENED_LINKS.with(|o| std::mem::take(&mut *o.borrow_mut())), vec!["https://example.com/screens".to_string()], "{}: a tap on a link opens it", screen.name());
+        assert_eq!(actions_open(&fresh), Vec::<String>::new(), "{}: a tap on a link opens only the link", screen.name());
+        stroke(&mut rt, &mut at, &[mid(code)], 0.02);
+        let copy = presented(&rt, "copy-a1");
+        while rt.take_copy_request().is_some() {}
+        stroke(&mut rt, &mut at, &[(copy[0] + copy[2] / 2.0, copy[1] + copy[3] / 2.0)], 0.02);
+        assert!(rt.take_copy_request().is_some(), "{}: Copy still copies", screen.name());
+        assert_eq!(actions_open(&rt), vec!["tools:item:a1".to_string()], "{}: pressing Copy leaves the actions open", screen.name());
+    }
+}
+
+
+#[test]
+fn on_touch_the_message_box_corners_never_show_the_words_behind_it() {
+    if !isolated("phone_pages::chat::on_touch_the_message_box_corners_never_show_the_words_behind_it") {
+        return;
+    }
+    form::follow_width();
+    for dark in [false, true] {
+        for screen in Screen::ALL {
+            let at = format!("{} {}", screen.name(), if dark { "dark" } else { "light" });
+            let dir = Dir::new("box-corners");
+            let mut rt = chat_open(&dir, screen, Data::Busy, dark, "a", Chat::Long);
+            rt.set_keyboard_inset(0.0);
+            settle(&mut rt);
+            let bx = presented(&rt, "composer-box");
+            let end = offset(&rt);
+            let behind = |rt: &Runtime<App>| rt.elements().into_iter().any(|e| !e.exiting && e.path.contains("/rows-a/") && e.text.as_deref().is_some_and(|t| t.len() > 20) && e.rect[0] <= bx[0] + 2.0 && e.rect[0] + e.rect[2] >= bx[0] + bx[2] - 2.0 && e.rect[1] <= bx[1] + 2.0 && e.rect[1] + e.rect[3] >= bx[1] + 6.0);
+            let mut d = 0.0;
+            while !behind(&rt) {
+                d += 2.0;
+                assert!(d < 400.0, "{at}: a line of words can sit behind the top of the box");
+                rt.update(move |_, tx| tx.scroll_to_y("transcript-a", end - d));
+                settle(&mut rt);
+            }
+            let mut screen_px = super::super::text_scale::Capture::sized(screen.size());
+            let px = screen_px.pixels(&mut rt);
+            let w = screen.size().0 as usize;
+            let at_px = |x: f32, y: f32| {
+                let i = (y as usize * w + x as usize) * 4;
+                [px[i], px[i + 1], px[i + 2]]
+            };
+            let ground = at_px(bx[0] + 1.0, bx[1] + bx[3] + 6.0);
+            let r = agenthail_ui::theme::radius::CARD;
+            for (corner, cx, cy) in [("top left", bx[0] + r, bx[1] + r), ("top right", bx[0] + bx[2] - r, bx[1] + r), ("bottom left", bx[0] + r, bx[1] + bx[3] - r), ("bottom right", bx[0] + bx[2] - r, bx[1] + bx[3] - r)] {
+                for i in 0..r as i32 {
+                    for j in 0..r as i32 {
+                        let x = if cx < bx[0] + bx[2] / 2.0 { bx[0] + i as f32 + 0.5 } else { bx[0] + bx[2] - i as f32 - 0.5 };
+                        let y = if cy < bx[1] + bx[3] / 2.0 { bx[1] + j as f32 + 0.5 } else { bx[1] + bx[3] - j as f32 - 0.5 };
+                        if (x - cx).hypot(y - cy) < r + 1.5 {
+                            continue;
+                        }
+                        let got = at_px(x, y);
+                        assert!(got.iter().zip(ground).all(|(a, b)| a.abs_diff(b) <= 16), "{at}: outside the box's {corner} corner at ({x}, {y}) the page shows, not the words behind it: {got:?} vs {ground:?}");
+                    }
+                }
+            }
+        }
+    }
 }

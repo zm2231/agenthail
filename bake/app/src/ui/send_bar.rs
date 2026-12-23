@@ -90,7 +90,8 @@ pub(crate) fn stop(s: &App, id: &str, k: &Kit) -> Option<El> {
 }
 
 pub(crate) fn attention(s: &App, x: &Session, k: &Kit) -> Option<El> {
-    let unsent = s.unsent.has(&x.id);
+    let now = feed::composer::now_ms();
+    let unsent = s.unsent.list(&x.id).iter().any(|u| !u.redelivering(now));
     let note = crate::composer_note(s, &x.id);
     if x.moving.is_some() {
         let moving = text(feed::moves::COMPOSER_NOTE).font(k.text(META)).color(theme::ink2()).key("move-note");

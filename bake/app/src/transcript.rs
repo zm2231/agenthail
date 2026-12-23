@@ -17,6 +17,7 @@ use crate::ui::chat_look as look;
 
 mod agent;
 mod full;
+mod moved;
 use agent::agent_el;
 pub(crate) use full::on_screen;
 use full::{body_tools_copying, loads_on_sight, on_sight, open_entry};
@@ -371,6 +372,9 @@ fn tools_key(block: &str) -> String {
 fn show_tools(session: &str, block: &str) -> impl Fn(&mut App, &mut rune::Tx) + 'static {
     let (key, list) = (tools_key(block), format!("transcript-{session}"));
     move |s: &mut App, tx: &mut rune::Tx| {
+        if tx.touch_tap() && moved::moved() {
+            return;
+        }
         let shown = s.open.contains(&key);
         s.open.retain(|k| !k.starts_with("tools:"));
         if !shown {
@@ -507,7 +511,7 @@ fn block_el(cx: &Cx, block: &Block, open: bool, gap: f32, last: bool, k: &Kit) -
             row_el.hover_group().child(footer)
         } else {
             let shown = cx.open.contains(&tools_key(&block.id));
-            let row_el = row_el.on_background_press(show_tools(cx.session, &block.id)).a11y_action("message-tools", if shown { "Hide message actions" } else { "Show message actions" }, show_tools(cx.session, &block.id));
+            let row_el = moved::watched(row_el).on_background_press(show_tools(cx.session, &block.id)).a11y_action("message-tools", if shown { "Hide message actions" } else { "Show message actions" }, show_tools(cx.session, &block.id));
             if shown { row_el.child(footer.key(tools_key(&block.id))) } else { row_el }
         };
     }
@@ -622,6 +626,7 @@ pub fn empty(s: &App, id: &str, note: String, k: &Kit) -> El {
 }
 
 const EMPTY: &str = "No messages yet. What you send and what the agent says shows here.";
+pub const UNREACHED: &str = "This chat loads when the computer is back.";
 
 fn earlier_el(s: &App, id: &str, k: &Kit) -> Option<El> {
     let pane = s.panes.get(id)?;
@@ -697,7 +702,7 @@ pub fn view(s: &App, id: &str, k: &Kit) -> El {
     let top_fade = form::touch().then(|| k.text(agenthail_ui::theme::BODY).line_px());
     let room = crate::shell::beside::room(&format!("transcript-{id}"));
     let stack = stack.pt(band.as_ref().map_or(0.0, |b| b.clear - room).max(top_fade.unwrap_or(0.0)));
-    let mut scroll = crate::shell::beside::scrolls_rows(&format!("transcript-{id}"), Some(&format!("rows-{id}")), scroller, 0.0).scroll_margin(under).chain_scroll_offset(watch_end(id.to_string()));
+    let mut scroll = crate::shell::beside::scrolls_rows(&format!("transcript-{id}"), Some(crate::shell::keep::Rows::Feed(&format!("rows-{id}"))), scroller, 0.0).scroll_margin(under).chain_scroll_offset(watch_end(id.to_string()));
     if band.is_none() {
         scroll = scroll.pr(form::beside_clock());
     }

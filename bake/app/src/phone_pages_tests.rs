@@ -16,6 +16,7 @@ pub(super) enum Data {
     Failed,
     LongName,
     FourCards,
+    ManyChats,
     Fresh,
 }
 
@@ -80,6 +81,7 @@ pub(super) fn opened_from(dir: &Dir, size: (f32, f32), shape: impl FnOnce(&mut R
         Data::Empty | Data::Loading | Data::Failed => vec![session("x", 0, json!({"name": "Product lead"}))],
         Data::NoLead => crew(),
         Data::Fresh => Vec::new(),
+        Data::ManyChats => [vec![session("x", 0, lead_extra)], crew(), (0..14).map(|i| session(&format!("c{i}"), 20 + i, json!({"name": format!("phone-check-{}", i + 1), "status": "busy", "display": {"kind": "working", "label": "Working"}, "project": place}))).collect()].concat(),
         _ => [vec![session("x", 0, lead_extra)], crew()].concat(),
     };
     let mut raw = recorded(1, sessions);
@@ -427,7 +429,7 @@ fn chat(kind: Chat) -> Vec<feed::Item> {
         Chat::Long | Chat::Keyboard | Chat::FailedSend | Chat::Draft | Chat::Offline => return chat_items(),
         Chat::Wide => json!([
             {"id": "u1", "kind": "message", "role": "user", "text": "Show me the widths on every screen."},
-            {"id": "a1", "kind": "message", "role": "assistant", "text": "Here are the widths.\n\n| Screen | Width | Height | Clock | Fold | Columns | Keyboard | Fits |\n|---|---|---|---|---|---|---|---|\n| Cover | 466 | 678 | 84 | no | one | 300 | yes |\n| Phone | 402 | 874 | none | no | one | 335 | yes |\n| Unfolded | 669 | 951 | none | yes | two | 335 | two columns |\n\nAnd the line that sets it:\n\n```rust\nlet width = form::column().min(shape.size.0 - shape.safe[1] - shape.safe[3]).max(form::TARGET * 4.0); // keeps the column inside the safe area\n```\n\nThat's all three screens."},
+            {"id": "a1", "kind": "message", "role": "assistant", "text": "Here are the widths.\n\n| Screen | Width | Height | Clock | Fold | Columns | Keyboard | Fits |\n|---|---|---|---|---|---|---|---|\n| Cover | 466 | 678 | 84 | no | one | 300 | yes |\n| Phone | 402 | 874 | none | no | one | 335 | yes |\n| Unfolded | 669 | 951 | none | yes | two | 335 | two columns |\n\nAnd the line that sets it:\n\n```rust\nlet width = form::column().min(shape.size.0 - shape.safe[1] - shape.safe[3]).max(form::TARGET * 4.0); // keeps the column inside the safe area\n```\n\nThat's all three [screens](https://example.com/screens)."},
         ]),
         Chat::File => json!([
             {"id": "u1", "kind": "message", "role": "user", "text": "Here's the cover layout spec."},
@@ -911,6 +913,7 @@ fn a_rightward_drag_on_a_wide_block_scrolls_it_and_only_the_edge_or_a_block_that
             assert!(!pulls_page(&mut rt, (mid, y), mid + 120.0), "{}: a rightward drag on the {part} at its left end does not go back", screen.name());
             let now = if part == "code" { wide_parts(&rt).3 } else { wide_parts(&rt).1 };
             assert!((now[0] - inner[0]).abs() < 1.0 && matches!(rt.state.route(), Some(Route::Session { .. })), "{}: the {part} stays at its left end in the chat", screen.name());
+            assert!(!rt.state.open.iter().any(|k| k.starts_with("tools:")), "{}: a rightward drag on the {part} is not a tap, so the message's actions stay closed", screen.name());
             assert!(pulls_page(&mut rt, (10.0, y), 130.0), "{}: a drag from within 24 of the edge over the {part} goes back", screen.name());
         }
         let dir = Dir::new("chat-fits-back");
@@ -949,6 +952,7 @@ fn a_wide_table_and_a_long_code_line_on_a_phone_scroll_sideways_instead_of_wrapp
             let moved = if name == "code" { wide_parts(&rt).3 } else { wide_parts(&rt).1 };
             assert!(moved[0] < inner[0] - 60.0, "{}: a sideways drag on the {name} scrolls it: {inner:?} -> {moved:?}", screen.name());
             assert!(rt.presented("transcript-a").is_some() && matches!(rt.state.route(), Some(Route::Session { .. })), "{}: the drag stays in the chat", screen.name());
+            assert!(!rt.state.open.iter().any(|k| k.starts_with("tools:")), "{}: a sideways drag on the {name} is not a tap, so the message's actions stay closed", screen.name());
         }
     }
 }
@@ -1000,6 +1004,130 @@ fn a_chat_keeps_its_place_through_a_fold_and_a_turn() {
     }
 }
 
+#[test]
+fn a_chat_scrolled_up_after_a_fold_keeps_that_place_through_the_next_fold() {
+    if !isolated("phone_pages::a_chat_scrolled_up_after_a_fold_keeps_that_place_through_the_next_fold") {
+        return;
+    }
+    form::follow_width();
+    for (from, to) in [(Screen::Upright, Screen::Cover), (Screen::Phone, Screen::Upright), (Screen::Upright, Screen::Sideways)] {
+        for how in ["together", "size first", "rest first", "camera late"] {
+            let at = format!("{} -> {} -> {}, {how}", from.name(), to.name(), from.name());
+            let dir = Dir::new("chat-refold");
+            let mut rt = chat_open(&dir, from, Data::Busy, false, "a", Chat::Long);
+            rt.update(|s, _| crate::over::nav::catalog(s));
+            rt.frame(DT);
+            let (w, h) = from.size();
+            drag(&mut rt, (w / 2.0, h * 0.3), (w / 2.0, h * 0.7), |rt| {
+                rt.frame(DT);
+            });
+            for _ in 0..60 {
+                rt.frame(DT);
+            }
+            let held = middle_row(&rt, "transcript-a", "/rows-a/").unwrap_or_else(|| panic!("{at}: a message is in the middle of the chat"));
+            for screen in [to, from] {
+                match how {
+                    "size first" => {
+                        rt.set_viewport(screen.size(), 1.0);
+                        rt.frame(DT);
+                        reshape(&mut rt, screen);
+                    }
+                    "rest first" => {
+                        screen.shape(&mut rt);
+                        rt.frame(DT);
+                        reshape(&mut rt, screen);
+                    }
+                    _ => reshape(&mut rt, screen),
+                }
+            }
+            if how == "camera late" {
+                let island = DisplayFeature::fold([from.size().0 / 2.0 - 63.0, 11.0, 126.0, 37.0], DisplayFeatureOrientation::Vertical, DisplayFeatureState::Flat).with_occlusion(rune::DisplayFeatureOcclusion::Full);
+                rt.set_display_features([island]);
+                for _ in 0..30 {
+                    rt.frame(DT);
+                }
+            }
+            for _ in 0..3 {
+                drag(&mut rt, (w / 2.0, h * 0.3), (w / 2.0, h * 0.7), |rt| {
+                    rt.frame(DT);
+                });
+            }
+            for _ in 0..60 {
+                rt.frame(DT);
+            }
+            assert!(rt.presented("jump-to-latest").is_some(), "{at}: scrolled up, away from the end");
+            let row = middle_row(&rt, "transcript-a", "/rows-a/").unwrap_or_else(|| panic!("{at}: a message is in the middle of the chat"));
+            for screen in [to, from] {
+                reshape(&mut rt, screen);
+                assert!(row_in_view(&rt, "transcript-a", &row), "{at}: {row} stays in view on the {}", screen.name());
+                assert!(held == row || middle_row(&rt, "transcript-a", "/rows-a/").as_ref() != Some(&held), "{at}: the chat shows {row}, not {held} from the fold before, on the {}", screen.name());
+            }
+        }
+    }
+}
+
+#[test]
+fn turning_a_chat_scrolled_up_never_shows_a_frame_of_its_end() {
+    if !isolated("phone_pages::turning_a_chat_scrolled_up_never_shows_a_frame_of_its_end") {
+        return;
+    }
+    form::follow_width();
+    for (from, to) in [(Screen::Phone, Screen::Sideways), (Screen::Upright, Screen::Sideways), (Screen::Upright, Screen::Cover)] {
+        let dir = Dir::new("chat-turn-frames");
+        let mut rt = chat_open(&dir, from, Data::Busy, false, "a", Chat::Long);
+        rt.update(|s, _| crate::over::nav::catalog(s));
+        rt.frame(DT);
+        let (w, h) = from.size();
+        for _ in 0..3 {
+            drag(&mut rt, (w / 2.0, h * 0.3), (w / 2.0, h * 0.7), |rt| {
+                rt.frame(DT);
+            });
+        }
+        for _ in 0..60 {
+            rt.frame(DT);
+        }
+        let row = middle_row(&rt, "transcript-a", "/rows-a/").expect("a message is in the middle of the chat");
+        for screen in [to, from] {
+            rt.set_viewport(screen.size(), 1.0);
+            screen.shape(&mut rt);
+            for frame in 0..30 {
+                rt.frame(DT);
+                let end = rt.elements().into_iter().any(|e| !e.exiting && e.key.as_deref() == Some("item:a5") && rt.presented("transcript-a").is_some_and(|v| e.rect[1] < v.0[1] + v.0[3]));
+                assert!(!end || row_in_view(&rt, "transcript-a", &row), "{} -> {}: frame {frame} shows the chat's end instead of {row}", from.name(), screen.name());
+            }
+            assert!(row_in_view(&rt, "transcript-a", &row), "{} -> {}: {row} is in view", from.name(), screen.name());
+        }
+    }
+}
+
+#[test]
+fn box_corner_shot() {
+    if std::env::var_os("AGENTHAIL_SHOT_DIR").is_none() || !isolated("phone_pages::box_corner_shot") {
+        return;
+    }
+    let Some(mut shots) = Shots::new() else { return };
+    form::follow_width();
+    as_phone();
+    for (look, dark) in [("dark", true), ("light", false)] {
+        for screen in Screen::ALL {
+            let dir = Dir::new("box-corner");
+            let mut rt = chat_open(&dir, screen, Data::Busy, dark, "a", Chat::Long);
+            rt.set_keyboard_inset(0.0);
+            for _ in 0..60 {
+                rt.frame(DT);
+            }
+            let end = offset(&rt);
+            for d in [8.0, 16.0, 24.0] {
+                rt.update(move |_, tx| tx.scroll_to_y("transcript-a", end - d));
+                for _ in 0..30 {
+                    rt.frame(DT);
+                }
+                shots.take(&mut rt, screen.size(), &format!("corner-{}-{look}-{d}", screen.name()));
+            }
+        }
+    }
+}
+
 fn keyed_at_middle(rt: &Runtime<App>, list: &str) -> Option<String> {
     let view = rt.presented(list)?.0;
     let mid = view[1] + view[3] / 2.0;
@@ -1045,6 +1173,366 @@ fn a_project_page_keeps_its_place_after_going_back_and_through_a_fold() {
         rt.update(|s, _| crate::over::nav::go(s, Route::project("p1")));
         settle(&mut rt);
         assert!(rt.scroll_offset_f64("board").is_some_and(|o| o.1 < 1.0), "{}: opened again rather than gone back to, the page starts at its top", screen.name());
+    }
+}
+
+fn fling(rt: &mut Runtime<App>, from: (f32, f32), by: f32) {
+    rt.touch(9, rune::TouchPhase::Started, from.0, from.1, 0.0);
+    for i in 1..=6 {
+        rt.touch(9, rune::TouchPhase::Moved, from.0, from.1 + by * i as f32 / 6.0, 0.012 * i as f64);
+        rt.frame(DT);
+    }
+    rt.touch(9, rune::TouchPhase::Ended, from.0, from.1 + by, 0.08);
+    for _ in 0..3 {
+        rt.frame(DT);
+    }
+}
+
+fn shape_arrives(rt: &mut Runtime<App>, screen: Screen, how: &str) {
+    match how {
+        "size first" => {
+            rt.set_viewport(screen.size(), 1.0);
+            rt.frame(DT);
+            screen.shape(rt);
+        }
+        "clock first" => {
+            screen.shape(rt);
+            rt.frame(DT);
+            rt.set_viewport(screen.size(), 1.0);
+        }
+        _ => {
+            rt.set_viewport(screen.size(), 1.0);
+            screen.shape(rt);
+        }
+    }
+    for _ in 0..60 {
+        rt.frame(DT);
+    }
+}
+
+#[test]
+fn folding_or_turning_while_a_flicked_list_still_glides_keeps_the_row_on_screen_then() {
+    if !isolated("phone_pages::folding_or_turning_while_a_flicked_list_still_glides_keeps_the_row_on_screen_then") {
+        return;
+    }
+    form::follow_width();
+    let work = Route::Project { key: "p1".into(), view: agenthail_ui::nav::ProjectView::Work };
+    for (from, to) in [(Screen::Upright, Screen::Cover), (Screen::Cover, Screen::Upright), (Screen::Phone, Screen::Sideways)] {
+        for how in ["together", "size first", "clock first"] {
+            for page in ["chat", "work"] {
+                let at = format!("{page} {} -> {}, {how}", from.name(), to.name());
+                let dir = Dir::new("fling-fold");
+                let (w, h) = from.size();
+                let (mut rt, list, by) = if page == "chat" {
+                    let mut rt = chat_open(&dir, from, Data::Busy, false, "a", Chat::Long);
+                    rt.update(|s, _| crate::over::nav::catalog(s));
+                    rt.frame(DT);
+                    (rt, "transcript-a", h * 0.4)
+                } else {
+                    let mut rt = opened(&dir, from.size(), |rt| from.shape(rt), Data::Busy, false);
+                    let go = work.clone();
+                    rt.update(move |s, _| crate::over::nav::go(s, go));
+                    for _ in 0..60 {
+                        rt.frame(DT);
+                    }
+                    (rt, "lanes", -h * 0.4)
+                };
+                if page == "chat" {
+                    drag(&mut rt, (w / 2.0, h * 0.3), (w / 2.0, h * 0.7), |rt| {
+                        rt.frame(DT);
+                    });
+                }
+                fling(&mut rt, (w / 2.0, h * 0.5 - by / 2.0), by);
+                let before = rt.scroll_offset_f64(list).map(|o| o.1);
+                rt.frame(DT);
+                assert!(rt.scroll_offset_f64(list).map(|o| o.1) != before, "{at}: the list still glides when the shape changes");
+                let row = if page == "chat" { middle_row(&rt, list, "/rows-a/") } else { keyed_at_middle(&rt, list) }.unwrap_or_else(|| panic!("{at}: a row is on screen"));
+                shape_arrives(&mut rt, to, how);
+                assert!(row_in_view(&rt, list, &row), "{at}: {row}, on screen when the shape changed, stays on screen");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_page_cut_short_by_another_shape_comes_back_to_where_it_was_last_scrolled() {
+    if !isolated("phone_pages::a_page_cut_short_by_another_shape_comes_back_to_where_it_was_last_scrolled") {
+        return;
+    }
+    form::follow_width();
+    let work = Route::Project { key: "p1".into(), view: agenthail_ui::nav::ProjectView::Work };
+    let (from, to) = (Screen::Upright, Screen::Cover);
+    for how in ["together", "size first", "clock first"] {
+        let at = format!("{} -> {} -> {}, {how}", from.name(), to.name(), from.name());
+        let dir = Dir::new("cut-short");
+        let mut rt = opened(&dir, from.size(), |rt| from.shape(rt), Data::Busy, false);
+        let go = work.clone();
+        rt.update(move |s, _| crate::over::nav::go(s, go));
+        for _ in 0..60 {
+            rt.frame(DT);
+        }
+        let (w, h) = from.size();
+        for _ in 0..6 {
+            drag(&mut rt, (w * 0.4, h * 0.8), (w * 0.4, h * 0.3), |rt| {
+                rt.frame(DT);
+            });
+        }
+        for _ in 0..60 {
+            rt.frame(DT);
+        }
+        let left = rt.scroll_offset_f64("lanes").expect("the page scrolls").1;
+        shape_arrives(&mut rt, to, how);
+        let there = rt.scroll_offset_f64("lanes").expect("the page scrolls").1;
+        assert!(there < left - 1.0, "{at}: the page ends sooner on the {}: {there} vs {left}", to.name());
+        shape_arrives(&mut rt, from, how);
+        let back = rt.scroll_offset_f64("lanes").expect("the page scrolls").1;
+        assert!((back - left).abs() < 1.0, "{at}: the page comes back where it was left: {left} -> {back}");
+        drag(&mut rt, (w * 0.4, h * 0.3), (w * 0.4, h * 0.6), |rt| {
+            rt.frame(DT);
+        });
+        for _ in 0..60 {
+            rt.frame(DT);
+        }
+        let later = rt.scroll_offset_f64("lanes").expect("the page scrolls").1;
+        assert!(later < left - 100.0, "{at}: scrolled up by hand: {left} -> {later}");
+        shape_arrives(&mut rt, to, how);
+        shape_arrives(&mut rt, from, how);
+        let again = rt.scroll_offset_f64("lanes").expect("the page scrolls").1;
+        assert!((again - later).abs() < 1.0, "{at}: the page comes back where it was last scrolled to, not where it was before: {later} -> {again}");
+    }
+}
+
+fn page_at(dir: &Dir, screen: Screen, route: &Route) -> Runtime<App> {
+    let mut rt = opened(dir, screen.size(), |rt| screen.shape(rt), Data::Busy, false);
+    let go = route.clone();
+    rt.update(move |s, _| crate::over::nav::go(s, go));
+    for _ in 0..60 {
+        rt.frame(DT);
+    }
+    rt
+}
+
+#[test]
+fn folding_and_unfolding_five_times_without_a_touch_leaves_a_page_exactly_where_it_was() {
+    if !isolated("phone_pages::folding_and_unfolding_five_times_without_a_touch_leaves_a_page_exactly_where_it_was") {
+        return;
+    }
+    form::follow_width();
+    let pages = [(Route::project("p1"), "board"), (Route::Project { key: "p1".into(), view: agenthail_ui::nav::ProjectView::Work }, "lanes")];
+    for (route, list) in pages {
+        for (from, to) in [(Screen::Upright, Screen::Cover), (Screen::Cover, Screen::Upright)] {
+            for how in ["together", "size first", "clock first"] {
+                let at = format!("{list} {} <-> {}, {how}", from.name(), to.name());
+                let dir = Dir::new("no-drift");
+                let mut rt = page_at(&dir, from, &route);
+                let (w, h) = from.size();
+                drag(&mut rt, (w * 0.4, h * 0.75), (w * 0.4, h * 0.45), |rt| {
+                    rt.frame(DT);
+                });
+                for _ in 0..60 {
+                    rt.frame(DT);
+                }
+                let left = rt.scroll_offset_f64(list).expect("the page scrolls").1;
+                assert!(left > 50.0, "{at}: scrolled part way down: {left}");
+                for _ in 0..5 {
+                    shape_arrives(&mut rt, to, how);
+                    shape_arrives(&mut rt, from, how);
+                }
+                let back = rt.scroll_offset_f64(list).expect("the page scrolls").1;
+                assert!((back - left).abs() < 0.5, "{at}: five folds later the page is where it was: {left} -> {back}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_finger_scroll_while_a_fold_settles_wins_over_the_kept_place() {
+    if !isolated("phone_pages::a_finger_scroll_while_a_fold_settles_wins_over_the_kept_place") {
+        return;
+    }
+    form::follow_width();
+    let work = Route::Project { key: "p1".into(), view: agenthail_ui::nav::ProjectView::Work };
+    for (from, to) in [(Screen::Upright, Screen::Cover), (Screen::Cover, Screen::Upright)] {
+        let at = format!("{} -> {}", from.name(), to.name());
+        let dir = Dir::new("settling-scroll");
+        let mut rt = page_at(&dir, from, &work);
+        let (w, h) = from.size();
+        drag(&mut rt, (w * 0.4, h * 0.75), (w * 0.4, h * 0.45), |rt| {
+            rt.frame(DT);
+        });
+        for _ in 0..60 {
+            rt.frame(DT);
+        }
+        let kept = rt.scroll_offset_f64("lanes").expect("the page scrolls").1;
+        rt.set_viewport(to.size(), 1.0);
+        rt.frame(DT);
+        rt.frame(DT);
+        let (w, h) = to.size();
+        let (x, top, bottom) = (w * 0.4, h * 0.35, h * 0.8);
+        rt.touch(8, rune::TouchPhase::Started, x, bottom, 5.0);
+        for i in 1..=20 {
+            let y = bottom + (top - bottom) * i as f32 / 20.0;
+            rt.touch(8, rune::TouchPhase::Moved, x, y, 5.0 + 0.05 * i as f64);
+            rt.frame(DT);
+            if i == 8 {
+                to.shape(&mut rt);
+                rt.frame(DT);
+                rt.frame(DT);
+            }
+        }
+        let held = rt.scroll_offset_f64("lanes").expect("the page scrolls").1;
+        rt.touch(8, rune::TouchPhase::Ended, x, top, 6.1);
+        for _ in 0..60 {
+            rt.frame(DT);
+        }
+        let now = rt.scroll_offset_f64("lanes").expect("the page scrolls").1;
+        assert!(held > kept + 100.0, "{at}: the finger moved the page on from its kept place: {kept} -> {held}");
+        assert!(now > held - 1.0, "{at}: the page stays where the finger took it, not pulled back to {kept}: {held} -> {now}");
+    }
+}
+
+fn settings_over(size: (f32, f32), screen: Screen) -> Runtime<crate::settings::Prefs> {
+    let mut prefs = rune::App::new(crate::settings::app()).headless_runtime(size, rune::Env { system_dark: false, scale: 1.0 });
+    screen.shape(&mut prefs);
+    prefs.update(|s, _| crate::settings::touch::opened(s, None));
+    for _ in 0..60 {
+        prefs.frame(DT);
+    }
+    prefs
+}
+
+#[test]
+fn settings_open_over_a_chat_through_a_turn_leaves_the_chat_on_its_row() {
+    if !isolated("phone_pages::settings_open_over_a_chat_through_a_turn_leaves_the_chat_on_its_row") {
+        return;
+    }
+    form::follow_width();
+    for (from, to) in [(Screen::Phone, Screen::Sideways), (Screen::Upright, Screen::Cover)] {
+        let at = format!("{} -> {}", from.name(), to.name());
+        let dir = Dir::new("settings-over");
+        let mut rt = chat_open(&dir, from, Data::Busy, false, "a", Chat::Long);
+        rt.update(|s, _| crate::over::nav::catalog(s));
+        rt.frame(DT);
+        let (w, h) = from.size();
+        for _ in 0..3 {
+            drag(&mut rt, (w / 2.0, h * 0.3), (w / 2.0, h * 0.7), |rt| {
+                rt.frame(DT);
+            });
+        }
+        for _ in 0..60 {
+            rt.frame(DT);
+        }
+        let row = middle_row(&rt, "transcript-a", "/rows-a/").unwrap_or_else(|| panic!("{at}: a message is in the middle of the chat"));
+        let mut prefs = settings_over(from.size(), from);
+        for screen in [to, from] {
+            reshape(&mut rt, screen);
+            reshape(&mut prefs, screen);
+            for _ in 0..10 {
+                prefs.frame(DT);
+                rt.frame(DT);
+            }
+            assert!(row_in_view(&rt, "transcript-a", &row), "{at}: with Settings open, the chat keeps {row} in view on the {}", screen.name());
+        }
+    }
+}
+
+fn swipe_back(rt: &mut Runtime<App>, size: (f32, f32), to: f32, mid: impl FnOnce(&Runtime<App>)) {
+    let y = size.1 * 0.55;
+    rt.touch(4, rune::TouchPhase::Started, 4.0, y, 0.0);
+    for i in 1..=20 {
+        rt.touch(4, rune::TouchPhase::Moved, 4.0 + (to - 4.0) * i as f32 / 20.0, y, 0.03 * i as f64);
+        rt.frame(DT);
+    }
+    for _ in 0..10 {
+        rt.frame(DT);
+    }
+    mid(rt);
+    rt.touch(4, rune::TouchPhase::Ended, to, y, 1.5);
+    let started = std::time::Instant::now();
+    while crate::shell::swipe::sliding(&rt.state) && started.elapsed() < WAIT {
+        rt.frame(DT);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    for _ in 0..60 {
+        rt.frame(DT);
+    }
+}
+
+#[test]
+fn a_swipe_back_shows_and_lands_on_the_place_the_page_was_left_at() {
+    if !isolated("phone_pages::a_swipe_back_shows_and_lands_on_the_place_the_page_was_left_at") {
+        return;
+    }
+    form::follow_width();
+    let frames = |rt: &mut Runtime<App>| {
+        for _ in 0..60 {
+            rt.frame(DT);
+        }
+    };
+    let pages = [
+        ("home", Route::Home, "home-page", Some(1.6)),
+        ("project", Route::project("p1"), "board", None),
+        ("work", Route::Project { key: "p1".into(), view: agenthail_ui::nav::ProjectView::Work }, "lanes", None),
+        ("chats", Route::Sessions { filter: Default::default(), project: None }, "sessions", None),
+    ];
+    for screen in [Screen::Cover, Screen::Phone, Screen::Upright] {
+        for (name, route, list, scale) in pages.clone() {
+            if name == "home" && matches!(screen, Screen::Upright) {
+                continue;
+            }
+            let at = format!("{} {name}", screen.name());
+            match scale {
+                Some(scale) => crate::look::hold_text_scale(Some(scale)),
+                None => crate::look::release_text_scale(),
+            }
+            let dir = Dir::new("swipe-place");
+            let mut rt = opened(&dir, screen.size(), |rt| screen.shape(rt), if name == "chats" { Data::ManyChats } else { Data::Busy }, false);
+            let go = route.clone();
+            rt.update(move |s, _| crate::over::nav::go(s, go));
+            if name == "chats" {
+                rt.update(|s, _| {
+                    let ids: Vec<String> = s.ov.d.sessions.iter().map(|x| x.id.clone()).collect();
+                    let families: Vec<serde_json::Value> = ids.iter().map(|id| json!({"id": id, "rootId": id, "projectId": "p1", "members": [{"id": id}]})).collect();
+                    let view = serde_json::from_value(json!({"projects": [{"id": "p1", "name": "Agenthail Phone", "counts": {"families": ids.len(), "sessions": ids.len()}, "collapsedFamilyIds": ids}], "families": families})).unwrap();
+                    let page = feed::listing::Page { sessions: s.ov.d.sessions.to_vec(), view, next: None };
+                    crate::over::listing::show(s, feed::listing::Listing::first(page));
+                });
+            }
+            frames(&mut rt);
+            let (w, h) = screen.size();
+            drag(&mut rt, (w * 0.4, h * 0.75), (w * 0.4, h * 0.45), |rt| {
+                rt.frame(DT);
+            });
+            frames(&mut rt);
+            assert!(rt.scroll_offset_f64(list).is_some_and(|o| o.1 > 40.0), "{at}: the page scrolled down");
+            let row = keyed_at_middle(&rt, list).unwrap_or_else(|| panic!("{at}: a row is in the middle of the page"));
+            let inside = format!("/{list}/");
+            let y = move |rt: &Runtime<App>, row: &str| rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(row) && e.path.contains(&inside)).map(|e| e.rect[1]);
+            let before = y(&rt, &row).expect("the row is on screen");
+            for cancelled in [true, false] {
+                rt.update(|s, _| crate::over::nav::go(s, Route::session("a")));
+                frames(&mut rt);
+                let reach = if cancelled { 40.0 } else { screen.size().0 * 0.8 };
+                let (row_mid, y_mid) = (row.clone(), y.clone());
+                let at_mid = at.clone();
+                swipe_back(&mut rt, screen.size(), reach, move |rt| {
+                    if !cancelled {
+                        let under = y_mid(rt, &row_mid);
+                        assert!(under.is_some_and(|u| (u - before).abs() < 2.0), "{at_mid}: during the swipe the page underneath shows {row_mid} where it was: {before} -> {under:?}");
+                    }
+                });
+                if cancelled {
+                    assert!(matches!(rt.state.route(), Some(Route::Session { .. })), "{at}: a swipe let go early stays in the chat");
+                    rt.update(|s, _| {
+                        crate::over::nav::back(s);
+                    });
+                    frames(&mut rt);
+                }
+                assert!(rt.state.route() == Some(&route), "{at} cancelled {cancelled}: back on the page: {:?}", rt.state.route());
+                let after = y(&rt, &row);
+                assert!(after.is_some_and(|after| (after - before).abs() < 2.0), "{at}: after {}, {row} is where it was: {before} -> {after:?}", if cancelled { "a cancelled swipe and Back" } else { "a swipe back" });
+            }
+        }
     }
 }
 

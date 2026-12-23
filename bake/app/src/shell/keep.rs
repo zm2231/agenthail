@@ -1,4 +1,5 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::any::TypeId;
 use std::collections::HashMap;
 
 use agenthail_ui::form;
@@ -21,6 +22,13 @@ struct Kept {
     moves: u64,
     shape: Option<form::Shape>,
     visit: Option<u64>,
+    held: bool,
+}
+
+#[derive(Clone, Copy)]
+pub enum Rows<'a> {
+    Page(&'a str),
+    Feed(&'a str),
 }
 
 #[derive(Default)]
@@ -42,24 +50,33 @@ impl Screen for App {
 }
 
 thread_local! {
+    static UNDER: Cell<bool> = const { Cell::new(false) };
     static KEPT: RefCell<HashMap<String, Kept>> = RefCell::default();
     static UNREAD: RefCell<Vec<(String, String)>> = const { RefCell::new(Vec::new()) };
-    static SHOWN: RefCell<Shown> = RefCell::default();
+    static SHOWN: RefCell<HashMap<TypeId, Shown>> = RefCell::default();
 }
 
 pub fn navigating(back: bool) {
-    SHOWN.with_borrow_mut(|shown| {
+    SHOWN.with_borrow_mut(|windows| {
+        let shown = windows.entry(TypeId::of::<App>()).or_default();
         shown.visit += 1;
         shown.returned = back;
         shown.settled = false;
     });
 }
 
+pub fn under<T>(draw: impl FnOnce() -> T) -> T {
+    UNDER.set(true);
+    let drawn = draw();
+    UNDER.set(false);
+    drawn
+}
+
 #[cfg(test)]
 pub fn forget() {
     KEPT.with_borrow_mut(HashMap::clear);
     UNREAD.with_borrow_mut(Vec::clear);
-    SHOWN.take();
+    SHOWN.with_borrow_mut(HashMap::clear);
 }
 
 fn steady() -> form::Shape {
@@ -70,25 +87,41 @@ fn with<T>(list: &str, f: impl FnOnce(&mut Kept) -> T) -> T {
     KEPT.with_borrow_mut(|kept| f(kept.entry(list.to_string()).or_default()))
 }
 
-pub fn kept<S: Screen + 'static>(list: &str, rows: Option<&str>, scroller: El) -> El {
+pub fn kept<S: Screen + 'static>(list: &str, rows: Option<Rows>, scroller: El) -> El {
     let (watched, laid) = (list.to_string(), list.to_string());
-    let rows = rows.map(str::to_string);
-    scroller.scroll_anchor().chain_scroll_offset(move |at| watch(&watched, rows.as_deref(), at)).chain_on_layout_tx(move |s: &mut S, _, tx| restore(&laid, s.screen(), tx))
+    let (rows, feed) = match rows {
+        Some(Rows::Page(rows)) => (Some(rows.to_string()), false),
+        Some(Rows::Feed(rows)) => (Some(rows.to_string()), true),
+        None => (None, false),
+    };
+    let mounted = list.to_string();
+    if UNDER.get() {
+        return scroller.scroll_anchor().on_mount(move |_: &mut S, tx| show(&mounted, tx)).chain_on_layout_tx(move |_: &mut S, _, tx| show(&laid, tx));
+    }
+    scroller
+        .scroll_anchor()
+        .chain_scroll_offset(move |at| watch(&watched, rows.as_deref(), feed, at))
+        .on_mount(move |s: &mut S, tx| restore(&mounted, TypeId::of::<S>(), s.screen(), tx))
+        .chain_on_layout_tx(move |s: &mut S, _, tx| restore(&laid, TypeId::of::<S>(), s.screen(), tx))
 }
 
-fn watch(list: &str, rows: Option<&str>, at: ScrollPos) {
+fn watch(list: &str, rows: Option<&str>, feed: bool, at: ScrollPos) {
     if at.source == ScrollSource::None {
         return;
     }
+    let at_end = at.max[1] - at.offset[1] < AT_END;
     let place = match rows {
         None => Some(Place::Y(at.offset[1])),
-        Some(_) if at.max[1] - at.offset[1] < AT_END => Some(Place::End),
+        Some(_) if feed && at_end => Some(Place::End),
         Some(_) => None,
     };
     with(list, |k| {
-        if k.shape != Some(steady()) {
+        if at.source == ScrollSource::Direct {
+            k.shape = Some(steady());
+        } else if k.shape != Some(steady()) || k.held && at_end {
             return;
         }
+        k.held = false;
         k.moves += 1;
         match (place, rows) {
             (Some(place), _) => k.place = Some(place),
@@ -120,8 +153,9 @@ pub fn read(tx: &mut Tx) {
     }
 }
 
-fn restore(list: &str, screen: String, tx: &mut Tx) {
-    let (visit, returned) = SHOWN.with_borrow_mut(|shown| {
+fn restore(list: &str, window: TypeId, screen: String, tx: &mut Tx) {
+    let (visit, returned) = SHOWN.with_borrow_mut(|windows| {
+        let shown = windows.entry(window).or_default();
         if shown.settled && shown.screen != screen {
             shown.visit += 1;
             shown.returned = false;
@@ -136,8 +170,19 @@ fn restore(list: &str, screen: String, tx: &mut Tx) {
         let reshaped = !arrived && k.shape.is_some_and(|s| s != shape);
         k.shape = Some(shape);
         k.visit = Some(visit);
-        (reshaped || arrived && returned).then(|| k.place.clone()).flatten()
+        let place = (reshaped || arrived && returned).then(|| k.place.clone()).flatten();
+        k.held |= place.is_some();
+        place
     });
+    go_to(list, place, tx);
+}
+
+fn show(list: &str, tx: &mut Tx) {
+    let place = KEPT.with_borrow(|kept| kept.get(list).and_then(|k| k.place.clone()));
+    go_to(list, place, tx);
+}
+
+fn go_to(list: &str, place: Option<Place>, tx: &mut Tx) {
     match place {
         Some(Place::End) => tx.scroll_to_bottom(list.to_string()),
         Some(Place::Row(row, at)) => tx.scroll_key_to(row, at),

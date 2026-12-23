@@ -175,6 +175,7 @@ pub(crate) fn foot_most(k: &Kit) -> Option<f32> {
 
 fn dock(s: &App, x: &Session, box_el: El, k: &Kit) -> El {
     let box_el = crate::shell::swipe::measured(s, box_el, |s, r| s.cover.set_box_top(r[1]));
+    let box_el = if form::touch() { col().w_full().items_center().child(rune::el().key("composer-corners").pin(Some(0.0), Some(0.0), Some(0.0), None).h(radius::CARD).fill(agenthail_ui::theme::ground()).a11y_hidden()).child(box_el) } else { box_el };
     let (column, edge) = if form::touch() { (look::COLUMN - 2.0 * look::COLUMN_PAD, look::COLUMN_PAD) } else { (look::COLUMN, agenthail_ui::form::gutter(space::S24)) };
     let covered = col().key("composer-dock").w_full().max_w(column).items_center().children(crate::over::lead::crew_line(s, &x.id, k)).child(box_el);
     let covered = crate::shell::swipe::measured(s, covered, |s, r| s.cover.set_composer(r));
@@ -624,9 +625,12 @@ pub(crate) fn conversation(s: &App, id: &str, center: El, k: &Kit) -> El {
     let empty = s.panes.get(id).is_none_or(|p| p.blocks.is_empty());
     let body = if empty {
         let status = s.panes.get(id).map(|p| p.status.clone()).unwrap_or_default();
+        let read = s.panes.get(id).is_some_and(|p| p.caught_up);
         let said_above = form::touch() && super::connect::bar_shown(s);
         let note = if said_above {
             "This chat hasn't loaded yet.".to_string()
+        } else if !read && (s.link.problem.is_some() || status.starts_with("reconnecting")) {
+            transcript::UNREACHED.to_string()
         } else if matches!(status.as_str(), "" | "loading" | "live") {
             "Loading the transcript…".to_string()
         } else {
