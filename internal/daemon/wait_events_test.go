@@ -266,7 +266,7 @@ func TestAWaitThatNeverHappensEndsAtItsHoursAndTellsTheAgentWhy(t *testing.T) {
 		t.Fatalf("the wait ended early: %q", wakes)
 	}
 	f.d.sweepEventWaits(time.Now().Add(3 * time.Hour))
-	if wakes := eventWakes(t, f.r, "worker"); len(wakes) != 1 || !strings.Contains(wakes[0], "Pull request #1485 has not merged or closed in 2 hours, so the wait on it ended") {
+	if wakes := eventWakes(t, f.r, "worker"); len(wakes) != 1 || !strings.Contains(wakes[0], "Pull request #1485 has not merged or closed in 2 hours, so the wait on it ended") || agentOnlyWord(surface.NoticeNews(wakes[0])) != "" {
 		t.Fatalf("the deadline woke the worker with %q", wakes)
 	}
 	if page := freshDecisions(t, f.d); len(waitingTurns(page)) != 0 {
