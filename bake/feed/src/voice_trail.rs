@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
 pub const KEPT_CALLS: usize = 20;
+pub const KEPT_UNSETTLED: usize = 200;
 pub const UNFINISHED: &str = "process_terminated_or_unknown";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +50,8 @@ pub struct Attempt {
     pub failed_at: Option<String>,
     #[serde(default)]
     pub owner: u32,
+    #[serde(default)]
+    pub unsettled: bool,
     #[serde(skip)]
     clock: f64,
 }
@@ -104,12 +107,14 @@ impl Trail {
 
     fn cap(&mut self) -> bool {
         let before = self.attempts.len();
-        let mut extra = before.saturating_sub(KEPT_CALLS);
-        self.attempts.retain(|a| {
-            let drop = extra > 0 && a.cause.is_some();
-            extra -= usize::from(drop);
-            !drop
-        });
+        for (unsettled, kept) in [(false, KEPT_CALLS), (true, KEPT_UNSETTLED)] {
+            let mut extra = self.attempts.iter().filter(|a| a.unsettled == unsettled).count().saturating_sub(kept);
+            self.attempts.retain(|a| {
+                let drop = extra > 0 && a.unsettled == unsettled && a.cause.is_some();
+                extra -= usize::from(drop);
+                !drop
+            });
+        }
         let attempts = &self.attempts;
         self.own.retain(|id| attempts.iter().any(|a| a.id == *id));
         self.attempts.len() < before
@@ -125,6 +130,13 @@ impl Trail {
 
     pub fn over(&self, id: &str) -> bool {
         self.attempts.iter().any(|a| a.id == id && a.cause.is_some())
+    }
+
+    pub fn settle(&mut self, id: &str, settled: bool) {
+        if let Some(attempt) = self.attempts.iter_mut().find(|a| a.id == id && a.unsettled == settled) {
+            attempt.unsettled = !settled;
+            self.changed = true;
+        }
     }
 
     pub fn begin(&mut self, id: &str, clock: f64) {

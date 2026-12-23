@@ -363,8 +363,9 @@ fn a_computer_that_still_holds_an_unanswered_hang_up_is_told_again_when_it_is_ba
     assert!(!call.active());
     let again = call.reply(read, Ok(state(json!({"phase": "connected", "attemptId": id}))), 41.0);
     let again = only_job(&again);
-    assert_eq!((again.req.clone(), again.action.unwrap().attempt_id), (Req::Stop, Some(id.clone())));
-    assert!(!call.active() && !call.elsewhere());
+    assert_eq!((again.req.clone(), again.action.clone().unwrap().attempt_id), (Req::Stop, Some(id.clone())));
+    assert!(!call.active() && !call.elsewhere() && !call.can_call());
+    call.reply(again, Err("timed out".into()), 42.0);
     assert_eq!(call.unavailable().as_deref(), Some("Agenthail still has a call."));
     let read = refresh(&call.tick(43.0));
     call.reply(read, Ok(state(json!({"phase": "ended", "attemptId": id}))), 43.0);
@@ -385,7 +386,7 @@ fn a_computer_that_cannot_say_whether_the_call_ended_can_be_told_again_after_the
     call.reply(told, Err("Codex did not confirm".into()), 42.0);
     let read = refresh(&call.tick(43.0));
     assert!(call.reply(read, unknown(), 43.0).is_empty(), "by itself it asks once");
-    assert!(call.can_hang_up_again() && call.still_held && !call.elsewhere() && !call.can_call());
+    assert!(call.can_hang_up_again() && call.unanswered_again && !call.elsewhere() && !call.can_call());
     assert_eq!(call.title(), "Call ended");
 
     let again = only_job(&call.hangup());
@@ -393,7 +394,7 @@ fn a_computer_that_cannot_say_whether_the_call_ended_can_be_told_again_after_the
     assert!(call.working() && call.hangup().is_empty(), "one at a time");
     assert!(!call.active() && call.hangup_over_at().is_none(), "asking again starts no new deadline");
     call.reply(again, Err("Codex did not confirm".into()), 44.0);
-    assert!(!call.working() && call.still_held && call.can_hang_up_again());
+    assert!(!call.working() && call.unanswered_again && call.can_hang_up_again());
 
     let again = only_job(&call.hangup());
     call.reply(again, Ok(state(json!({"phase": "ended", "attemptId": id}))), 45.0);
@@ -554,6 +555,60 @@ fn however_a_call_ends_unconfirmed_it_is_over_here_and_the_computer_can_be_told_
             assert!(!call.can_hang_up_again() && call.can_call(), "{what}: {:?}", call.unavailable());
         }
     }
+}
+
+#[test]
+fn an_unsettled_call_stays_ours_through_many_later_calls_and_a_restart() {
+    let mut call = ready();
+    let id = connected(&mut call);
+    call.hangup();
+    let mut trail = call.trail.clone();
+    for _ in 0..KEPT_CALLS + 5 {
+        let mut later = ready();
+        later.trail = trail;
+        let id = connected(&mut later);
+        later.hangup();
+        let read = refresh(&later.tick(1.0));
+        later.reply(read, Ok(state(json!({"phase": "ended", "attemptId": id}))), 1.0);
+        trail = later.trail.clone();
+    }
+    assert_eq!(trail.attempts.iter().filter(|a| !a.unsettled).count(), KEPT_CALLS);
+    let mut call = ready();
+    call.trail = Trail::load(&trail.save(), 1, |_| false).unwrap();
+    let read = refresh(&call.tick(2.0));
+    let told = only_job(&call.reply(read, Ok(state(json!({"phase": "unknown", "attemptId": id}))), 2.0));
+    assert_eq!(told.action.clone().unwrap().attempt_id, Some(id.clone()));
+    assert!(call.can_hang_up_again() && !call.elsewhere());
+    call.reply(told, Ok(state(json!({"phase": "ended", "attemptId": id}))), 3.0);
+    assert!(call.can_call() && call.trail.attempts.iter().all(|a| !a.unsettled));
+
+    let mut trail = Trail::default();
+    for n in 0..KEPT_UNSETTLED + 5 {
+        let id = n.to_string();
+        trail.begin(&id, 0.0);
+        trail.settle(&id, false);
+        trail.end(&id, "local_hangup", 0.0);
+    }
+    trail.begin("last", 0.0);
+    assert_eq!(trail.attempts.iter().filter(|a| a.unsettled).count(), KEPT_UNSETTLED, "it can't grow for ever");
+}
+
+#[test]
+fn only_one_request_to_hang_up_again_is_on_its_way_at_a_time() {
+    let mut call = ready();
+    let id = connected(&mut call);
+    let stop = only_job(&call.hangup().into_iter().filter(|e| matches!(e, Effect::Fetch(_))).collect::<Vec<_>>());
+    call.reply(stop, Err("timed out".into()), 1.0);
+    let read = refresh(&call.tick(60.0));
+    let told = only_job(&call.reply(read, Ok(state(json!({"phase": "unknown", "attemptId": id}))), 60.0));
+    assert!(call.working() && call.hangup().is_empty());
+    let read = refresh(&call.tick(62.0));
+    call.reply(read, Ok(state(json!({"phase": "ended", "attemptId": id}))), 62.0);
+    assert!(!call.working() && call.can_call(), "a read that says it ended frees the call button");
+    let select = call.call();
+    assert!(call.working() && !select.is_empty());
+    call.reply(told, Err("timed out".into()), 63.0);
+    assert!(call.working() && call.has_local_call() && !call.unanswered_again, "the late answer leaves the new call alone");
 }
 
 #[test]

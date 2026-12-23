@@ -558,8 +558,8 @@ pub(super) fn hanging_up(w: &Win, k: &Kit) -> Option<Vec<El>> {
         let host = w.call.host();
         let (words, said) = if w.call.left_over().is_none() {
             (format!("{host} didn't answer. It ends the call by itself within a minute."), form::touch() && w.call.error.is_some())
-        } else if w.call.still_held {
-            (format!("{host} still couldn't end the last call. Try again in a moment."), false)
+        } else if w.call.unanswered_again {
+            (format!("{host} didn't confirm that the last call ended. Try again in a moment."), false)
         } else {
             (format!("{host} still has the last call. Hang up again before you call it."), false)
         };

@@ -8,7 +8,7 @@ use crate::catalog::Client;
 
 #[path = "voice_trail.rs"]
 mod trail;
-pub use trail::{Attempt, KEPT_CALLS, Setup, Trail, UNFINISHED};
+pub use trail::{Attempt, KEPT_CALLS, KEPT_UNSETTLED, Setup, Trail, UNFINISHED};
 
 #[path = "voice_details.rs"]
 mod details;
@@ -545,7 +545,8 @@ pub struct Call {
     hangup_attempt: Option<String>,
     hangup_by: f64,
     told_again: Option<String>,
-    pub still_held: bool,
+    telling: Option<u64>,
+    pub unanswered_again: bool,
     closed: bool,
     refreshing: bool,
     next_refresh: f64,
@@ -927,6 +928,7 @@ impl Call {
             "offer" => {
                 if let Some(id) = self.attempt.clone() {
                     self.start_submitted = true;
+                    self.trail.settle(&id, false);
                     self.last_beat = now;
                     let start = Action { sdp: Some(value.into()), ..Action::new("start").attempt(&id) };
                     self.fetch(Req::Start(id), Some(start));
@@ -1012,14 +1014,19 @@ impl Call {
     pub fn hangup(&mut self) -> Vec<Effect> {
         if let Some(id) = self.left_over().map(str::to_string) {
             if !self.working && !self.closed {
-                self.begin_work();
-                self.still_held = false;
-                self.fetch(Req::Stop, Some(Action::new("stop").attempt(&id)));
+                self.tell_again(&id);
             }
             return self.drain();
         }
         self.end_call("local_hangup");
         self.drain()
+    }
+
+    fn tell_again(&mut self, id: &str) {
+        self.begin_work();
+        self.telling = Some(self.work);
+        self.unanswered_again = false;
+        self.fetch(Req::Stop, Some(Action::new("stop").attempt(id)));
     }
 
     fn end_call(&mut self, cause: &str) {
@@ -1366,8 +1373,11 @@ impl Call {
                     }
                 } else if current && asked.is_some() && asked.as_deref() == self.left_over() {
                     match result {
-                        Ok(next) => self.state = Some(next),
-                        Err(_) => self.still_held = true,
+                        Ok(next) => {
+                            self.settled(&next);
+                            self.state = Some(next);
+                        }
+                        Err(_) => self.unanswered_again = true,
                     }
                 }
             }
@@ -1454,6 +1464,14 @@ impl Call {
         self.unsent.clear();
     }
 
+    fn settled(&mut self, next: &State) {
+        let Some(id) = next.attempt_id.as_ref().filter(|_| next.terminal()) else { return };
+        self.trail.settle(id, true);
+        if let Some(work) = self.telling.take() {
+            self.end_work(work);
+        }
+    }
+
     fn refreshed(&mut self, next: State) {
         let ours = self.attempt.is_some() && next.attempt_id == self.attempt;
         if next.phase == "unknown" && ours {
@@ -1469,10 +1487,11 @@ impl Call {
         }
         if !self.active() && !self.working && !next.occupied && next.phase != "stopping" && self.hung_up(&next) && self.told_again != next.attempt_id {
             self.told_again = next.attempt_id.clone();
-            self.still_held = false;
-            let stop = Action { attempt_id: next.attempt_id.clone(), ..Action::new("stop") };
-            self.fetch(Req::Stop, Some(stop));
+            if let Some(id) = &next.attempt_id {
+                self.tell_again(id);
+            }
         }
+        self.settled(&next);
         let terminal = next.terminal();
         if terminal && (self.hangup_pending || self.hangup_unconfirmed) && next.attempt_id != self.hangup_attempt {
             return;
