@@ -36,11 +36,11 @@ pub fn scrolls_headed(list: &str, scroller: El, inset: f32) -> El {
     wide::<App>(list, None, scroller, inset, Starts::Beside)
 }
 
-pub fn scrolls_rows(list: &str, rows: Option<&str>, scroller: El, inset: f32) -> El {
+pub fn scrolls_rows(list: &str, rows: Option<super::keep::Rows>, scroller: El, inset: f32) -> El {
     wide::<App>(list, rows, scroller, inset, Starts::Beside)
 }
 
-pub fn scrolls_in<S: super::keep::Screen + 'static>(list: &str, rows: Option<&str>, scroller: El, inset: f32) -> El {
+pub fn scrolls_in<S: super::keep::Screen + 'static>(list: &str, rows: Option<super::keep::Rows>, scroller: El, inset: f32) -> El {
     wide::<S>(list, rows, scroller, inset, Starts::Below)
 }
 
@@ -50,7 +50,7 @@ enum Starts {
     Beside,
 }
 
-fn wide<S: super::keep::Screen + 'static>(list: &str, rows: Option<&str>, scroller: El, inset: f32, starts: Starts) -> El {
+fn wide<S: super::keep::Screen + 'static>(list: &str, rows: Option<super::keep::Rows>, scroller: El, inset: f32, starts: Starts) -> El {
     if !form::touch() {
         return scroller.key(list.to_string());
     }
