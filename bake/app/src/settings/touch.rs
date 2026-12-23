@@ -222,7 +222,7 @@ fn page_of(s: &Prefs, page: El, k: &Kit) -> El {
 }
 
 fn title(s: &Prefs, k: &Kit) -> El {
-    text(phone::name(s.tab)).key("settings-title").font(k.text(PAGE)).color(theme::ink()).truncate().grow(1.0).min_w(0.0)
+    text(phone::title(s.tab)).key("settings-title").font(k.text(PAGE)).color(theme::ink()).truncate().grow(1.0).min_w(0.0)
 }
 
 fn stacked(s: &Prefs, page: El, shape: Shape, still: bool, k: &Kit) -> El {

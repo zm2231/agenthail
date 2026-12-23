@@ -45,6 +45,10 @@ pub fn name(tab: usize) -> &'static str {
     }
 }
 
+pub fn title(tab: usize) -> &'static str {
+    if tab == appearance::TAB { "Colours" } else { name(tab) }
+}
+
 pub fn glyph(tab: usize) -> &'static Icon {
     match tab {
         ALERTS => &kit::NOTIFICATIONS,

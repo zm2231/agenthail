@@ -571,7 +571,9 @@ pub fn page<S: Reads>(s: &S, k: &Kit) -> El {
     if let Some(error) = s.accounts().refresh_error.as_ref().filter(|_| !s.away()) {
         let stale = "Couldn't refresh usage, so these readings may be out of date";
         let mut told = Told::or(error, || format!("{stale}."));
-        if told.detail.is_none() {
+        if form::touch() {
+            told = Told { line: format!("{stale}."), detail: Some(error.clone()) };
+        } else if told.detail.is_none() {
             told.line = format!("{stale}: {error}");
         }
         body = body.child(problem(s, "refresh".into(), told, fail(), k));
@@ -579,6 +581,7 @@ pub fn page<S: Reads>(s: &S, k: &Kit) -> El {
     match &s.accounts().sets {
         None => body = body.child(text("Reading usage…").font(k.text(META)).color(ink2())),
         Some(Err(_)) if s.away() => {}
+        Some(Err(error)) if form::touch() => body = body.child(problem(s, "refresh".into(), Told { line: format!("Couldn't read usage from {}.", crate::pairing::here()), detail: Some(error.clone()) }, fail(), k)),
         Some(Err(error)) => body = body.child(problem(s, "refresh".into(), Told::or(error, || "Couldn't read usage right now.".into()), fail(), k)),
         Some(Ok(sets)) => {
             let plain = prefer::accounts(sets);

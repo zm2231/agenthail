@@ -108,6 +108,39 @@ fn a_server_error_is_said_once_with_its_cause_behind_a_tap() {
     }
     press(&mut rt, "settings-unread-why");
     assert_eq!(times(&rt, "database is locked"), 1);
+    goto(&mut rt, usage::TAB);
+    rt.update(|s, _| crate::settings::usage::opened(s));
+    until(&mut rt, "the usage error", |rt| times(rt, "Couldn't read") > 0);
+    assert_eq!((times(&rt, "Couldn't read"), times(&rt, "Couldn't read usage from studio."), times(&rt, "database is locked")), (1, 1, 0));
+    press(&mut rt, "usage-details-refresh");
+    assert_eq!(times(&rt, "database is locked"), 1);
+}
+
+#[test]
+fn an_accounts_rare_actions_are_behind_more_and_its_state_stays_on_the_row() {
+    if !at("an_accounts_rare_actions_are_behind_more_and_its_state_stays_on_the_row") {
+        return;
+    }
+    let mut rt = begin((PHONE.0, 3000.0));
+    read(&mut rt);
+    goto(&mut rt, usage::TAB);
+    rt.update(|s, _| crate::settings::usage::opened(s));
+    until(&mut rt, "the usage", |rt| says(rt, "one@example.com"));
+    assert!(says(&rt, "the only one preferred") && !says(&rt, "Prefer only this") && !says(&rt, "Disable"));
+    press(&mut rt, "usage-more-x-two");
+    assert!(says(&rt, "Prefer only this") && says(&rt, "Disable"));
+    press(&mut rt, "status-x-two");
+    assert!(says(&rt, "Disable two@example.com?") && !says(&rt, "Prefer only this"), "it still asks before changing anything");
+    press(&mut rt, "prefer-cancel");
+    rt.update(|s, _| {
+        if let Some(Ok(sets)) = &mut crate::ui::accounts::Reads::accounts_mut(s).sets {
+            sets.iter_mut().flat_map(|set| &mut set.accounts).filter(|a| a.id == "two").for_each(|a| a.status = "disabled".into());
+        }
+    });
+    settle(&mut rt);
+    assert!(says(&rt, "disabled"));
+    press(&mut rt, "usage-more-x-two");
+    assert!(says(&rt, "Enable"));
 }
 
 fn paired(id: &str) -> feed::computers::Computer {

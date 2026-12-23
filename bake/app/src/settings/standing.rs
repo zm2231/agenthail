@@ -60,7 +60,7 @@ pub fn away(s: &Prefs) -> bool {
 
 fn shows(tab: usize, what: Read) -> bool {
     match what {
-        Read::Base => !matches!(tab, phone::ALERTS | phone::TEXT_SIZE),
+        Read::Base => !matches!(tab, phone::ALERTS | phone::TEXT_SIZE | super::usage::TAB),
         Read::Preferences => tab == phone::ALERTS,
         Read::Permissions => tab == super::overview::TAB,
         Read::Settings => phone::ALLOWED.contains(&tab),
