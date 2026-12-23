@@ -56,6 +56,7 @@
 -- migration 2026-12-17-computers-form-one-network
 -- migration 2026-12-19-agents-launch-servers-through-agenthail
 -- migration 2026-12-22-a-phone-asleep-keeps-its-place
+-- migration 2026-12-23-worktrees-find-their-sessions-by-folder
 
 -- index action_receipts_updated
 CREATE INDEX action_receipts_updated ON action_receipts(updated_at) WHERE status='completed';
@@ -208,6 +209,9 @@ CREATE INDEX session_moves_conversation ON session_moves(conversation, role, sta
 
 -- index session_prs_watched
 CREATE INDEX session_prs_watched ON session_prs(repo) WHERE watch=1 AND unlinked=0;
+
+-- index sessions_cwd
+CREATE INDEX sessions_cwd ON sessions(cwd);
 
 -- index sessions_parent
 CREATE INDEX sessions_parent ON sessions(parent_session_id) WHERE parent_session_id<>'';
