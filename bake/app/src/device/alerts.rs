@@ -1,6 +1,6 @@
 use std::ffi::c_void;
 use std::ptr::NonNull;
-use std::sync::mpsc;
+use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 use block2::{Block, RcBlock};
@@ -47,7 +47,7 @@ fn defaults() -> Retained<AnyObject> {
     unsafe { msg_send![class!(NSUserDefaults), standardUserDefaults] }
 }
 
-fn wait<T>(answers: mpsc::Receiver<Result<T, String>>) -> Result<T, String> {
+fn wait<T>(answers: Receiver<Result<T, String>>) -> Result<T, String> {
     answers.recv_timeout(PATIENCE).unwrap_or_else(|_| Err("Apple didn't answer in time.".into()))
 }
 
@@ -80,13 +80,13 @@ impl Handset for Alerts {
         if !supported {
             return Err(UNSUPPORTED.into());
         }
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = agenthail_ui::wake::channel();
         let made = RcBlock::new(move |key: *mut NSString, error: *mut NSError| {
             let _ = tx.send(answered(key, error, NSString::to_string));
         });
         let _: () = unsafe { msg_send![&*service, generateKeyWithCompletionHandler: &*made] };
         let key = wait(rx)?;
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = agenthail_ui::wake::channel();
         let proved = RcBlock::new(move |statement: *mut NSData, error: *mut NSError| {
             let _ = tx.send(answered(statement, error, NSData::to_vec));
         });

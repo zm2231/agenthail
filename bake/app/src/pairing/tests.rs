@@ -143,7 +143,6 @@ impl Fake {
             "/v1/attest/challenge" => return (200, json!({"challengeId": "c", "challenge": "AAAA"})),
             "/v1/register" if body["deviceToken"].is_string() => return (200, json!({"installationId": "i", "credential": "k", "expiresAt": 4_000_000_000_000_i64})),
             "/v1/register" | "/v1/register/check" => return (200, json!({})),
-            "/api/v1/version" => return (200, json!({"pushRelayUrl": self.base})),
             _ => {}
         }
         if self.revoked.load(Ordering::Acquire) || token != format!("token-{}", self.id) {
@@ -160,6 +159,7 @@ impl Fake {
                 Some(f) => (200, json!({"pairingUrl": f.link()})),
                 None => (503, json!({"error": {"code": "host_unreachable", "message": "asleep"}})),
             },
+            "/api/v1/version" => (200, json!({"pushRelayUrl": self.base})),
             "/api/v1/requests" => (200, json!({"requests": *self.requests.lock().unwrap()})),
             "/api/v1/hosts" => (200, json!({"hosts": others.iter().map(|f| json!({"id": f.id, "name": f.id, "state": "connected"})).collect::<Vec<_>>()})),
             "/api/v1/extensions" if path.contains("host=") => (502, json!({"error": {"code": "not_relayed", "message": "pages aren't passed on"}})),
