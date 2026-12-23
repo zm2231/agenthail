@@ -352,6 +352,82 @@ fn settings_shot_moving() {
     }
 }
 
+fn goes_away(rt: &mut Runtime<Prefs>) {
+    TROUBLE.store(GONE, Ordering::Relaxed);
+    rt.update(|s, _| crate::settings::reload(s));
+    waited(rt);
+}
+
+fn cover(shots: &mut Shots, text: &str) {
+    for (page, name) in [(None, "list")].into_iter().chain(PAGES.into_iter().take(6).map(|(page, name)| (Some(page), name))) {
+        TROUBLE.store(0, Ordering::Relaxed);
+        let mut rt = fresh(Screen::Cover, true);
+        waited(&mut rt);
+        if let Some(page) = page {
+            at_page(&mut rt, page);
+        }
+        shots.take(&mut rt, COVER, &format!("cover-{name}-{text}"));
+        goes_away(&mut rt);
+        shots.take(&mut rt, COVER, &format!("cover-{name}-{text}-unreachable"));
+    }
+}
+
+#[test]
+fn settings_shot_cover() {
+    let Some(mut shots) = part("settings_shot_cover", Permission::Allowed) else { return };
+    cover(&mut shots, "normal");
+}
+
+#[test]
+fn settings_shot_cover_largest() {
+    let Some(mut shots) = part("settings_shot_cover_largest", Permission::Allowed) else { return };
+    crate::look::hold_text_scale(Some(1.6));
+    cover(&mut shots, "largest");
+}
+
+#[test]
+fn on_the_folded_cover_a_page_starts_beside_the_clock_and_stays_put_when_the_computer_goes_away() {
+    if !isolated("settings_touch::phone::on_the_folded_cover_a_page_starts_beside_the_clock_and_stays_put_when_the_computer_goes_away") {
+        return;
+    }
+    begin(Permission::Allowed);
+    let clock = [382.0, 174.0];
+    let place = |rt: &Runtime<Prefs>, what: &str| rt.elements().into_iter().find(|e| !e.exiting && !e.path.contains("settings-list/") && (e.key.as_deref() == Some(what) || e.text.as_deref() == Some(what))).unwrap_or_else(|| panic!("{what} is on screen")).rect;
+    for (page, first, next) in [
+        (pages_of::ALERTS, "settings-phone-alerts", Some(("When agents finish", 0.5))),
+        (pages_of::TEXT_SIZE, "settings-text-size", Some(("Message box", 28.0))),
+        (usage::TAB, "sam@example.com", None),
+        (4, "@frontend", None),
+        (0, "Notion", Some(("Claude", 28.0))),
+        (pages_of::COMPUTERS, "settings-computer-here", Some(("settings-computer-h2", 0.5))),
+    ] {
+        TROUBLE.store(0, Ordering::Relaxed);
+        let mut rt = fresh(Screen::Cover, true);
+        waited(&mut rt);
+        at_page(&mut rt, page);
+        let [x, y, w, _] = place(&rt, first);
+        assert!(y < clock[1] && x + w <= clock[0], "page {page}: {first} is beside the clock, not at {:?}", [x, y, w]);
+        let was = next.map(|(next, _)| place(&rt, next));
+        if let Some(was) = was {
+            assert!(was[1] >= clock[1], "page {page}: what follows clears the clock: {was:?}");
+        }
+        goes_away(&mut rt);
+        let away = place(&rt, "settings-away");
+        assert!(away[1] < clock[1] && away[0] + away[2] <= clock[0], "page {page}: {away:?}");
+        if let (Some((next, most)), Some(was)) = (next, was) {
+            assert!((place(&rt, next)[1] - was[1]).abs() < most, "page {page}: {next} moved from {was:?} to {:?}", place(&rt, next));
+        }
+    }
+    TROUBLE.store(0, Ordering::Relaxed);
+    let mut rt = fresh(Screen::Cover, true);
+    waited(&mut rt);
+    let row = |rt: &Runtime<Prefs>, page| rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(tab(page).as_str())).expect("the list has the page").rect;
+    let (alerts, usage) = (row(&rt, pages_of::ALERTS), row(&rt, usage::TAB));
+    assert!(alerts[1] < clock[1] && alerts[0] + alerts[2] <= clock[0] && usage[1] >= clock[1], "{alerts:?} {usage:?}");
+    goes_away(&mut rt);
+    assert!((row(&rt, usage::TAB)[1] - usage[1]).abs() < 0.5, "the computer's settings stay where they were");
+}
+
 fn forms(shots: &mut Shots, tag: &str) {
     for screen in Screen::ALL {
         let keyboard = if matches!(screen, Screen::Cover) { 300.0 } else { 335.0 };

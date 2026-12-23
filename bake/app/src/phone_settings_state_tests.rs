@@ -49,7 +49,7 @@ pub fn written() -> Vec<String> {
 }
 
 const EVERY: [usize; 6] = [ALERTS, TEXT_SIZE, usage::TAB, 4, 0, COMPUTERS];
-const LEAD: &str = "Only the lead, in projects with one";
+const LEAD: &str = "Only the project lead";
 
 #[test]
 fn a_computer_that_never_answered_is_said_once_and_the_macs_pages_stay_away() {
@@ -79,7 +79,7 @@ fn a_computer_that_stops_answering_keeps_what_was_read_and_turns_its_controls_of
     goto(&mut rt, ALERTS);
     TROUBLE.store(GONE, Ordering::Relaxed);
     read(&mut rt);
-    assert_eq!(times(&rt, "What shows may be out of date."), 1);
+    assert_eq!(times(&rt, "This may be out of date."), 1);
     tap(&mut rt, LEAD);
     assert!(written().is_empty(), "a choice the computer can't hear isn't sent: {:?}", written());
     goto(&mut rt, COMPUTERS);

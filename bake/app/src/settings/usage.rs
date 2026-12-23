@@ -4,7 +4,8 @@ use feed::catalog::{Client, Session};
 use rune::El;
 use rune_kit::Kit;
 
-use super::{Prefs, parts};
+use super::Prefs;
+use super::parts::Blocks;
 use crate::ui::accounts::{self, Accounts, Reads};
 use crate::ui::delivery::{self, Asked};
 
@@ -57,10 +58,13 @@ pub fn opened(s: &mut Prefs) {
     }
 }
 
-pub fn page(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {
+pub fn page(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> Blocks {
     if let Some(p) = &s.accounts.planning {
         accounts::sheet(s, p, layer, k);
     }
     accounts::more(s, layer, k);
-    parts::page().child(accounts::page(s, k))
+    let (mut all, first) = accounts::blocks(s, k);
+    let rest = all.split_off(first);
+    let listed = |blocks: Vec<El>| (!blocks.is_empty()).then(|| accounts::list(blocks));
+    Blocks { gap: accounts::GAP, ..Blocks::new(listed(all), listed(rest).into_iter().collect()) }
 }

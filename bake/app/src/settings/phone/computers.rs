@@ -3,7 +3,7 @@ use rune::{Color, El, col, el, icon, row, text};
 use rune_kit::{ControlSize, Kit};
 use time::OffsetDateTime;
 
-use super::super::parts::{self, section};
+use super::super::parts::{self, Blocks, section};
 use super::super::{Prefs, standing};
 use agenthail_ui::icons;
 use agenthail_ui::theme::{self, BODY, META, space};
@@ -43,7 +43,7 @@ fn add(s: &mut Prefs) {
     super::super::touch::away(s);
 }
 
-pub fn page(s: &Prefs, k: &Kit) -> El {
+pub fn page(s: &Prefs, k: &Kit) -> Blocks {
     let here = (!standing::away(s)).then(|| ("This phone is connected here".into(), theme::ink2()));
     let mut rows = vec![computer(&crate::pairing::here(), here, Vec::new(), k).key("settings-computer-here")];
     match &s.base {
@@ -51,12 +51,12 @@ pub fn page(s: &Prefs, k: &Kit) -> El {
         Some(Ok(b)) => rows.extend(b.daemon.hosts.iter().flatten().map(|h| other(s, h, k))),
         Some(Err(_)) => {}
     }
-    let mut out = parts::page().child(section("", rows, None, k));
+    let mut out = parts::led("", rows, k);
     if crate::pairing::on() {
-        out = out.child(row().child(parts::button("Add a computer").control_size(ControlSize::Small).on_press(add).build(k).key("settings-add-computer")));
+        out.rest.push(row().child(parts::button("Add a computer").control_size(ControlSize::Small).on_press(add).build(k).key("settings-add-computer")));
     }
     if let Some(d) = &s.dev.own {
-        out = out.child(section("", vec![parts::line(d.title(), Some(d.detail(OffsetDateTime::now_utc())), el(), k).key("settings-own-device")], None, k));
+        out.rest.push(section("", vec![parts::line(d.title(), Some(d.detail(OffsetDateTime::now_utc())), el(), k).key("settings-own-device")], None, k));
     }
     out
 }

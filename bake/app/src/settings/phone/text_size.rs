@@ -1,7 +1,7 @@
 use rune::{El, col, row, text};
 use rune_kit::{Kit, Slider};
 
-use super::super::parts::{self, section};
+use super::super::parts::{self, Blocks, section};
 use super::super::{Prefs, explain};
 use crate::ui::text_size;
 use agenthail_ui::theme::{self, BODY, META, space};
@@ -34,7 +34,7 @@ fn slider(scale: f32, k: &Kit) -> El {
         .step(STEP)
         .label("Text size")
         .hide_label()
-        .width((parts::page_room() - 2.0 * (LETTER + space::S12)).max(LETTER))
+        .width((parts::page_room() - agenthail_ui::form::beside_clock() - 2.0 * (LETTER + space::S12)).max(LETTER))
         .on_change(|s: &mut Prefs, value, done| {
             let scale = picked(value);
             if done {
@@ -62,12 +62,10 @@ fn note(k: &Kit) -> El {
     section("Message box", vec![parts::line(label, None, flip, k)], Some("In a chat that runs in a terminal, a line above the message box says that what you write arrives as a note, not as your own turn.".into()), k)
 }
 
-pub fn page(s: &Prefs, k: &Kit) -> El {
+pub fn page(s: &Prefs, k: &Kit) -> Blocks {
     let scale = s.appearance.drafts.get(DRAFT).copied().unwrap_or_else(text_size::now);
     let foot = if text_size::unsaved() { format!("{} on this phone. {} hasn't saved it yet; this phone keeps trying.", percent(scale), crate::pairing::here()) } else { format!("{} on this phone.", percent(scale)) };
-    let mut out = parts::page().child(section("", vec![slider(scale, k), sample(scale, k)], Some(foot), k));
-    if let Some(f) = text_size::problem() {
-        out = out.child(parts::wrapped(text(format!("Couldn't save the text size: {}", explain(s, &f).message)).font(k.text(META)).color(theme::fail())));
-    }
-    out.child(note(k))
+    let first = section("", vec![slider(scale, k), sample(scale, k)], Some(foot), k);
+    let problem = text_size::problem().map(|f| parts::wrapped(text(format!("Couldn't save the text size: {}", explain(s, &f).message)).font(k.text(META)).color(theme::fail())));
+    Blocks::new(Some(first), problem.into_iter().chain([note(k)]).collect())
 }

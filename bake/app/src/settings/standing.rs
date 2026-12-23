@@ -84,17 +84,17 @@ fn causes(s: &Prefs) -> Vec<String> {
 pub fn unreached(s: &Prefs, k: &Kit) -> Option<El> {
     let has_read = matches!(&s.base, Some(Ok(_)));
     let words = if away(s) {
-        format!("Can't reach {}. Trying again.{}", crate::pairing::here(), if has_read { " What shows may be out of date." } else { "" })
+        format!("Can't reach {}. {}", crate::pairing::here(), if has_read { "This may be out of date." } else { "Trying again." })
     } else if s.stream_down.is_some() && has_read && s.trouble.is_empty() {
-        "What shows may be out of date. Trying again.".to_string()
+        "This may be out of date. Trying again.".to_string()
     } else {
         return None;
     };
     Some(parts::wrapped(text(words).key("settings-away").font(k.text(META)).color(theme::ink2())))
 }
 
-pub fn line(s: &Prefs, k: &Kit) -> Option<El> {
-    let told = unreached(s, k).or_else(|| {
+pub fn told(s: &Prefs, k: &Kit) -> Option<El> {
+    unreached(s, k).or_else(|| {
         let causes = causes(s);
         if causes.is_empty() {
             return None;
@@ -104,8 +104,11 @@ pub fn line(s: &Prefs, k: &Kit) -> Option<El> {
         let why = parts::button(if shown { "Hide why" } else { "Why" }).control_size(ControlSize::Small).on_press(|s: &mut Prefs| s.overview.flip("unread")).build(k).key("settings-unread-why");
         let list = shown.then(|| causes.into_iter().map(|c| parts::wrapped(text(c).font(k.text(META)).color(theme::ink2())))).into_iter().flatten();
         Some(col().w_full().gap(8.0).child(said).child(rune::row().child(why)).children(list))
-    })?;
-    Some(col().w_full().px(parts::gutter()).pt(16.0).child(told))
+    })
+}
+
+pub fn line(s: &Prefs, k: &Kit) -> Option<El> {
+    Some(col().w_full().px(parts::gutter()).pt(16.0).child(told(s, k)?))
 }
 
 pub fn unread(s: &Prefs) -> bool {

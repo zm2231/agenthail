@@ -333,6 +333,7 @@ pub fn drain<S: Reads>(s: &mut S) -> bool {
 }
 
 const CARD_PAD: f32 = 10.0;
+pub const GAP: f32 = 10.0;
 const METER_GAP: f32 = 8.0;
 const LABEL: f32 = 86.0;
 const PERCENT: f32 = 36.0;
@@ -566,8 +567,14 @@ pub fn more<S: Reads>(s: &S, layer: &mut Vec<El>, k: &Kit) {
     menu.item(item(set, "status", label, about.into())).build(k, layer);
 }
 
-pub fn page<S: Reads>(s: &S, k: &Kit) -> El {
-    let mut body = col().w_full().gap(10.0);
+pub fn list(blocks: Vec<El>) -> El {
+    col().w_full().gap(GAP).children(blocks)
+}
+
+pub fn blocks<S: Reads>(s: &S, k: &Kit) -> (Vec<El>, usize) {
+    let mut body = Vec::new();
+    let mut first = None;
+    let opening = if super::text_size::now() > LARGE { 1 } else { 2 };
     if let Some(error) = s.accounts().refresh_error.as_ref().filter(|_| !s.away()) {
         let stale = "Couldn't refresh usage, so these readings may be out of date";
         let mut told = Told::or(error, || format!("{stale}."));
@@ -576,38 +583,42 @@ pub fn page<S: Reads>(s: &S, k: &Kit) -> El {
         } else if told.detail.is_none() {
             told.line = format!("{stale}: {error}");
         }
-        body = body.child(problem(s, "refresh".into(), told, fail(), k));
+        body.push(problem(s, "refresh".into(), told, fail(), k));
     }
     match &s.accounts().sets {
-        None => body = body.child(text("Reading usage…").font(k.text(META)).color(ink2())),
+        None => body.push(text("Reading usage…").font(k.text(META)).color(ink2())),
         Some(Err(_)) if s.away() => {}
-        Some(Err(error)) if form::touch() => body = body.child(problem(s, "refresh".into(), Told { line: format!("Couldn't read usage from {}.", crate::pairing::here()), detail: Some(error.clone()) }, fail(), k)),
-        Some(Err(error)) => body = body.child(problem(s, "refresh".into(), Told::or(error, || "Couldn't read usage right now.".into()), fail(), k)),
+        Some(Err(error)) if form::touch() => body.push(problem(s, "refresh".into(), Told { line: format!("Couldn't read usage from {}.", crate::pairing::here()), detail: Some(error.clone()) }, fail(), k)),
+        Some(Err(error)) => body.push(problem(s, "refresh".into(), Told::or(error, || "Couldn't read usage right now.".into()), fail(), k)),
         Some(Ok(sets)) => {
             let plain = prefer::accounts(sets);
             if !plain.is_empty() {
-                body = body.child(text("Accounts").font(k.text(BODY_STRONG)).color(theme::ink())).children(plain.into_iter().map(|set| account_card(s, set, k)));
+                first = Some(body.len() + opening);
+                body.push(text("Accounts").font(k.text(BODY_STRONG)).color(theme::ink()));
+                body.extend(plain.into_iter().map(|set| account_card(s, set, k)));
             }
             for group in prefer::proxies(sets) {
-                body = body.child(if form::touch() { named(group.heading(), k) } else { text(group.heading()).font(k.text(BODY_STRONG)).color(theme::ink()) }.pt(4.0));
-                body = body.children(group.accounts.iter().map(|a| proxy_account(s, &group, a, k)));
+                first.get_or_insert(body.len() + opening);
+                body.push(if form::touch() { named(group.heading(), k) } else { text(group.heading()).font(k.text(BODY_STRONG)).color(theme::ink()) }.pt(4.0));
+                body.extend(group.accounts.iter().map(|a| proxy_account(s, &group, a, k)));
                 if let Some(told) = group.told() {
-                    body = body.child(problem(s, format!("proxy:{}", if group.proxy.id.is_empty() { &group.host } else { &group.proxy.id }), told, ink2(), k));
+                    body.push(problem(s, format!("proxy:{}", if group.proxy.id.is_empty() { &group.host } else { &group.proxy.id }), told, ink2(), k));
                 }
             }
             if let Some(holder) = &s.accounts().pool {
-                body = body.child(add_row(s, holder, k));
+                body.push(add_row(s, holder, k));
             }
             if sets.is_empty() {
-                body = body.child(text("No usage has been read yet.").font(k.text(META)).color(ink2()));
+                body.push(text("No usage has been read yet.").font(k.text(META)).color(ink2()));
             }
         }
     }
-    body
+    let first = first.unwrap_or(body.len()).min(body.len());
+    (body, first)
 }
 
 fn panel(s: &App, layer: &mut Vec<El>, k: &Kit) {
-    let scroll = col().key("usage-scroll").w_full().max_h(520.0).px(16.0).scroll(ScrollSpec { stick_bottom: false }).child(page(s, k));
+    let scroll = col().key("usage-scroll").w_full().max_h(520.0).px(16.0).scroll(ScrollSpec { stick_bottom: false }).child(list(blocks(s, k).0));
     let buttons = row().w_full().px(16.0).py(12.0).child(el().grow(1.0)).child(Button::new("Done").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(close::<App>).build(k).key("usage-done"));
     Dialog::new("usage", "Usage").description("Each Claude account's limits, and which accounts a proxy prefers.").open(true).width(460.0).on_close(close::<App>).child(scroll).child(buttons).build(k, layer);
 }

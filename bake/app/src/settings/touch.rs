@@ -6,6 +6,7 @@ use rune::{Anim, Cx, Drag, El, Live, Phase, ScrollSpec, Spring, SwipeEdge, Trans
 use rune_kit::Kit;
 
 use super::{Prefs, TAB_LIST, WINDOW, accounts, devices, open_tab, parts, phone, standing, tab_key, unfollowed};
+use super::parts::Blocks;
 use super::phone::messages::Form;
 use crate::shell::beside;
 use crate::shell::narrow::{self, EDGE_SWIPE, bar_button};
@@ -199,14 +200,14 @@ fn tab_row(s: &Prefs, tab: usize, whole: bool, k: &Kit) -> El {
     if chosen { item.fill(theme::selected()) } else { item.hover(theme::hover()) }
 }
 
-fn group(s: &Prefs, title: El, note: Option<El>, tabs: &[usize], whole: bool, k: &Kit) -> El {
+fn group(s: &Prefs, title: El, tabs: &[usize], whole: bool, k: &Kit) -> El {
     let title = parts::told(title.font(k.text(META)).color(theme::ink2()));
-    let head = col().w_full().px(space::S8).pb(space::S4).gap(space::S4).child(title).children(note);
+    let head = col().w_full().px(space::S8).pb(space::S4).gap(space::S4).child(title);
     col().w_full().gap(2.0).child(head).children(tabs.iter().map(|tab| tab_row(s, *tab, whole, k)))
 }
 
 fn list(s: &Prefs, whole: bool, under: f32, k: &Kit) -> El {
-    let away = whole.then(|| standing::unreached(s, k)).flatten();
+    let whose = whole.then(|| standing::unreached(s, k)).flatten().unwrap_or_else(|| text(crate::pairing::here()).key("settings-whose"));
     let rest = (standing::paired(s) && standing::known(s)).then(|| {
         let words = format!("Other settings are changed in Agenthail on {}.", crate::pairing::here());
         col().w_full().px(space::S8).child(parts::wrapped(text(words).key("settings-elsewhere").font(k.text(META)).color(theme::ink2())))
@@ -217,14 +218,14 @@ fn list(s: &Prefs, whole: bool, under: f32, k: &Kit) -> El {
         .px(space::S8)
         .pt(space::S8)
         .pb(space::S16 + under)
-        .child(group(s, text("This phone"), None, phone::own(), whole, k))
-        .child(group(s, text(crate::pairing::here()).key("settings-whose"), away, &phone::computers(s), whole, k))
+        .child(beside::head(TAB_LIST, space::S8, group(s, text("This phone"), phone::own(), whole, k)))
+        .child(group(s, whose, &phone::computers(s), whole, k))
         .children(rest);
-    beside::scrolls_in::<Prefs>(TAB_LIST, None, col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }), 0.0).child(rows)
+    beside::scrolls_headed_in::<Prefs>(TAB_LIST, col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }), 0.0).child(rows)
 }
 
 struct Shown {
-    page: El,
+    page: Blocks,
     form: Option<Form>,
 }
 
@@ -248,8 +249,9 @@ fn wide_page(s: &Prefs, shown: Shown, clear: f32, under: f32, k: &Kit) -> [El; 2
     }
 }
 
-fn page_of(s: &Prefs, page: El, k: &Kit) -> El {
-    col().key(format!("settings-page-{}", s.tab)).w_full().grow(1.0).min_h(0.0).children(unfollowed(s, k)).child(parts::scroll(page).min_h(0.0))
+fn page_of(s: &Prefs, page: Blocks, k: &Kit) -> El {
+    let (pinned, headed) = if form::beside_clock() > 0.0 { (None, standing::told(s, k)) } else { (standing::line(s, k), None) };
+    col().key(format!("settings-page-{}", s.tab)).w_full().grow(1.0).min_h(0.0).children(pinned).child(parts::blocks(headed, page).min_h(0.0))
 }
 
 fn title(s: &Prefs, k: &Kit) -> El {
@@ -343,7 +345,7 @@ fn both_halves(s: &Prefs, shown: Shown, shape: Shape, fold: Fold, k: &Kit) -> El
     root.child(main).child(crease).child(side)
 }
 
-pub fn frame(s: &Prefs, cx: &Cx<Prefs>, page: El, form: Option<Form>, k: &Kit) -> El {
+pub fn frame(s: &Prefs, cx: &Cx<Prefs>, page: Blocks, form: Option<Form>, k: &Kit) -> El {
     let shape = form::shape();
     let shown = Shown { page, form };
     let placed = |x: f32, (w, h): (f32, f32), panes: El| el().key("settings-narrow").w_full().h_full().fill(theme::ground()).child(el().key("settings-half").pin(Some(x), Some(0.0), None, None).w(w).h(h).child(panes));

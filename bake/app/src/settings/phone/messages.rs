@@ -8,7 +8,7 @@ use rune_kit::{ControlSize, Kit, TextArea, TextInput};
 use time::OffsetDateTime;
 
 use super::super::handoffs::{self, Who, channels, forget, queue, relays};
-use super::super::parts::{self, section};
+use super::super::parts::{self, Blocks, section};
 use super::super::{Prefs, Section, busy, saving, touch};
 use crate::ui::delivery::{Asked, ask};
 use agenthail_ui::dialog::Dialog;
@@ -268,11 +268,10 @@ fn opens(label: &str, key: &str, page: Page, off: bool, k: &Kit) -> El {
     row().w_full().px(space::S16).py(space::S8).child(button(label, key.into(), off, move |s| open(s, page.clone()), k))
 }
 
-pub fn page(s: &Prefs, k: &Kit) -> El {
-    let out = parts::page();
+pub fn page(s: &Prefs, k: &Kit) -> Blocks {
     let h = match &s.base {
-        None => return out.child(parts::reading("messages", k)),
-        Some(Err(_)) => return out,
+        None => return Blocks::new(None, vec![parts::reading("messages", k)]),
+        Some(Err(_)) => return Blocks::new(None, Vec::new()),
         Some(Ok(b)) => &b.handoffs,
     };
     let now = OffsetDateTime::now_utc();
@@ -290,11 +289,12 @@ pub fn page(s: &Prefs, k: &Kit) -> El {
     rules.push(opens("New handoff", "settings-relay-new", Page::NewHandoff, locked, k));
     let mut groups: Vec<El> = h.channels.iter().map(|c| channel(c, k)).collect();
     groups.push(opens("New channel", "settings-channel-new", Page::NewChannel, locked, k));
-    out.children(locked.then(|| parts::failure(s, &handoffs::read_only(s), k)))
-        .child(section("Waiting to go out", first, None, k))
-        .child(recent(s, h, now, k))
-        .child(section("Automatic handoffs", rules, Some("When one chat finishes, its reply is sent to another.".into()), k))
-        .child(section("Channels", groups, Some("Everyone in a channel receives what is sent to it.".into()), k))
+    let mut out = parts::led("Waiting to go out", first, k);
+    out.rest.extend(locked.then(|| parts::failure(s, &handoffs::read_only(s), k)));
+    out.rest.push(recent(s, h, now, k));
+    out.rest.push(section("Automatic handoffs", rules, Some("When one chat finishes, its reply is sent to another.".into()), k));
+    out.rest.push(section("Channels", groups, Some("Everyone in a channel receives what is sent to it.".into()), k));
+    out
 }
 
 fn next(s: &Prefs, key: &str) -> Option<&'static str> {

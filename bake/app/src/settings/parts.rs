@@ -6,6 +6,7 @@ use rune_kit::{Button, ButtonSkin, Kit, SegmentedControl, SelectAppearance, Swit
 use agenthail_ui::form;
 use agenthail_ui::theme::{self, BODY, META, TITLE};
 use super::{Prefs, toggle_select};
+use crate::shell::beside;
 
 const WORDS: f32 = 160.0;
 
@@ -96,9 +97,8 @@ pub fn scroll(page: El) -> El {
 }
 
 pub fn scroll_as(key: &str, to_the_end: bool, page: El) -> El {
-    let above_the_crease = form::shape().fold.is_some_and(|fold| fold.across);
-    let under = if to_the_end && form::touch() && form::shape().keyboard == 0.0 && !above_the_crease { form::shape().safe[2] } else { 0.0 };
-    crate::shell::beside::scrolls_in::<Prefs>(key, None, col().w_full().grow(1.0).min_w(0.0).scroll(ScrollSpec { stick_bottom: false }), 0.0).child(col().w_full().px(gutter()).pt(24.0).pb(32.0 + under).child(page.w_full().max_w(column())))
+    let under = if to_the_end { under() } else { 0.0 };
+    beside::scrolls_in::<Prefs>(key, None, scroller(), 0.0).child(col().w_full().px(gutter()).pt(24.0).pb(32.0 + under).child(page.w_full().max_w(column())))
 }
 
 pub fn button(label: impl Into<String>) -> Button {
@@ -119,6 +119,52 @@ fn skin(s: ButtonSkin, ink: rune::Color) -> ButtonSkin {
 
 pub fn page() -> El {
     col().gap(24.0)
+}
+
+pub struct Blocks {
+    pub first: Option<El>,
+    pub gap: f32,
+    pub rest: Vec<El>,
+}
+
+impl Blocks {
+    pub fn new(first: Option<El>, rest: Vec<El>) -> Blocks {
+        Blocks { first, gap: theme::space::S24, rest }
+    }
+}
+
+impl From<El> for Blocks {
+    fn from(page: El) -> Blocks {
+        Blocks::new(None, vec![page.w_full()])
+    }
+}
+
+pub fn led(title: &str, mut rows: Vec<El>, k: &Kit) -> Blocks {
+    let rest = if form::beside_clock() > 0.0 && rows.len() > 1 { rows.split_off(1) } else { Vec::new() };
+    let first = Some(section(title, rows, None, k));
+    if rest.is_empty() { Blocks::new(first, Vec::new()) } else { Blocks { gap: theme::space::S8, ..Blocks::new(first, vec![section("", rest, None, k)]) } }
+}
+
+pub fn blocks(told: Option<El>, blocks: Blocks) -> El {
+    let key = "settings-scroll";
+    let Blocks { first, gap, rest } = blocks;
+    let rest = (!rest.is_empty()).then(|| page().w_full().children(rest));
+    if form::beside_clock() <= 0.0 {
+        return scroll(col().gap(gap).children(first).children(rest));
+    }
+    let above = theme::space::S4;
+    let head = beside::head(key, above, col().w_full().gap(theme::space::S4).children(told).children(first));
+    let page = col().w_full().gap(gap).px(gutter()).pt(above).pb(32.0 + under()).child(head).children(rest);
+    beside::scrolls_headed_in::<Prefs>(key, scroller(), 0.0).child(page)
+}
+
+fn scroller() -> El {
+    col().w_full().grow(1.0).min_w(0.0).scroll(ScrollSpec { stick_bottom: false })
+}
+
+fn under() -> f32 {
+    let above_the_crease = form::shape().fold.is_some_and(|fold| fold.across);
+    if form::touch() && form::shape().keyboard == 0.0 && !above_the_crease { form::shape().safe[2] } else { 0.0 }
 }
 
 pub fn section(title: &str, rows: Vec<El>, footer: Option<String>, k: &Kit) -> El {

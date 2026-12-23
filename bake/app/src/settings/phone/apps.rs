@@ -2,7 +2,7 @@ use feed::health::{self, Card, Fix, Permissions, Standing, Tone};
 use rune::{El, col, icon, row, text};
 use rune_kit::{ControlSize, Kit, Spinner};
 
-use super::super::parts::{self, section};
+use super::super::parts::{self, Blocks};
 use super::super::{Prefs, Section, busy, overview, saving, standing};
 use agenthail_ui::form::TARGET;
 use agenthail_ui::theme::{self, BODY, META, space};
@@ -81,11 +81,10 @@ fn refused(p: &Permissions) -> Option<String> {
     Some(format!("{} {are} off on {}. Turn {them} on there.", list(&off), crate::pairing::here()))
 }
 
-pub fn page(s: &Prefs, k: &Kit) -> El {
-    let out = parts::page();
+pub fn page(s: &Prefs, k: &Kit) -> Blocks {
     let base = match &s.base {
-        None => return out.child(parts::reading("agent apps", k)),
-        Some(Err(_)) => return out,
+        None => return Blocks::new(None, vec![parts::reading("agent apps", k)]),
+        Some(Err(_)) => return Blocks::new(None, Vec::new()),
         Some(Ok(b)) => b,
     };
     let mut cards = health::cards(&base.surfaces, &s.overview.tally, base.codex_recent_hours);
@@ -94,9 +93,10 @@ pub fn page(s: &Prefs, k: &Kit) -> El {
     let stale = (base.daemon.stale == Some(true) && !standing::away(s)).then(|| base.daemon.refresh_error.clone().filter(|e| !e.is_empty()).map_or_else(|| "This may be out of date.".to_string(), |why| format!("This may be out of date. {why}")));
     let said = |words: String| parts::wrapped(text(parts::here(&words)).font(k.text(META)).color(theme::ink2()));
     let grants = s.overview.permissions.as_ref().and_then(|p| p.as_ref().ok());
-    let mut out = out.children(stale.map(said)).child(section("", rows, None, k));
-    if let Some(f) = s.notes.get(&Section::Overview) {
-        out = out.child(parts::failure(s, f, k));
-    }
-    out.children(grants.and_then(|p| p.problem.clone()).filter(|p| !p.is_empty()).map(said)).children(grants.and_then(refused).map(|words| col().key("settings-permissions-there").w_full().child(said(words))))
+    let mut out = parts::led("", rows, k);
+    out.rest.extend(stale.map(said));
+    out.rest.extend(s.notes.get(&Section::Overview).map(|f| parts::failure(s, f, k)));
+    out.rest.extend(grants.and_then(|p| p.problem.clone()).filter(|p| !p.is_empty()).map(said));
+    out.rest.extend(grants.and_then(refused).map(|words| col().key("settings-permissions-there").w_full().child(said(words))));
+    out
 }

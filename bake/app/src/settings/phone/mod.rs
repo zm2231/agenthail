@@ -7,6 +7,7 @@ mod text_size;
 use rune::{El, Icon};
 use rune_kit::Kit;
 
+use super::parts::Blocks;
 use super::{CLAUDE_TAB, GENERAL_TAB, Prefs, TABS, agents, appearance, handoffs, overview, parts, signin, standing, usage};
 use agenthail_ui::icons;
 use rune_theme_opencode::icons as kit;
@@ -75,13 +76,15 @@ pub fn spoken(tab: usize, value: &str) -> String {
     if tab == handoffs::TAB { format!("{value} waiting") } else { value.to_string() }
 }
 
-pub fn page(s: &Prefs, k: &Kit) -> El {
+pub fn page(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> Blocks {
     match s.tab {
+        _ if standing::unread(s) => Blocks::new(None, s.settings.is_none().then(|| parts::reading("settings", k)).into_iter().collect()),
         ALERTS => alerts::page(s, k),
         TEXT_SIZE => text_size::page(s, k),
         COMPUTERS => computers::page(s, k),
         overview::TAB => apps::page(s, k),
         handoffs::TAB => messages::page(s, k),
-        _ => parts::page(),
+        usage::TAB => usage::page(s, layer, k),
+        _ => super::page(s, layer, k).into(),
     }
 }

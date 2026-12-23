@@ -33,7 +33,11 @@ pub fn scrolls(list: &str, scroller: El, inset: f32) -> El {
 }
 
 pub fn scrolls_headed(list: &str, scroller: El, inset: f32) -> El {
-    wide::<App>(list, None, scroller, inset, Starts::Beside)
+    scrolls_headed_in::<App>(list, scroller, inset)
+}
+
+pub fn scrolls_headed_in<S: super::keep::Screen + 'static>(list: &str, scroller: El, inset: f32) -> El {
+    wide::<S>(list, None, scroller, inset, Starts::Beside)
 }
 
 pub fn scrolls_rows(list: &str, rows: Option<&str>, scroller: El, inset: f32) -> El {

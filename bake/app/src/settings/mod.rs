@@ -789,31 +789,30 @@ fn tab_list(s: &Prefs, titled: bool, k: &rune_kit::Kit) -> El {
     if titled { side.child(rune::el().key("settings-title-band").w_full().h(TITLE_BAND).window_drag()).child(list) } else { side.child(list) }
 }
 
+fn page(s: &Prefs, layer: &mut Vec<El>, k: &rune_kit::Kit) -> El {
+    match s.tab {
+        overview::TAB => overview::page(s, k),
+        CLAUDE_TAB => claude::page(s, layer, k),
+        signin::TAB => signin::pages(s, layer, k),
+        handoffs::TAB => handoffs::page(s, layer, k),
+        appearance::TAB => appearance::page(s, k),
+        agents::TAB => agents::page(s, layer, k),
+        _ => general_pages(s, layer, k),
+    }
+}
+
 fn window(s: &Prefs, cx: &mut Cx<Prefs>) -> El {
     let k = cx.kit();
     let mut layer = Vec::new();
-    let page = match s.tab {
-        _ if standing::unread(s) => match &s.settings {
-            None => parts::page().child(parts::reading("settings", &k)),
-            Some(_) => parts::page(),
-        },
-        overview::TAB | handoffs::TAB | phone::ALERTS | phone::TEXT_SIZE | phone::COMPUTERS if agenthail_ui::form::touch() => phone::page(s, &k),
-        overview::TAB => overview::page(s, &k),
-        CLAUDE_TAB => claude::page(s, &mut layer, &k),
-        signin::TAB => signin::pages(s, &mut layer, &k),
-        handoffs::TAB => handoffs::page(s, &mut layer, &k),
-        appearance::TAB => appearance::page(s, &k),
-        agents::TAB => agents::page(s, &mut layer, &k),
-        usage::TAB => usage::page(s, &mut layer, &k),
-        _ => general_pages(s, &mut layer, &k),
-    };
     if agenthail_ui::form::touch() {
+        let page = phone::page(s, &mut layer, &k);
         let form = phone::messages::form(s, &mut layer, &k);
         if s.tab == handoffs::TAB {
             phone::messages::sheets(s, &mut layer, &k);
         }
         return rune_kit::root(touch::frame(s, cx, page, form, &k), layer);
     }
+    let page = page(s, &mut layer, &k);
     let content = col().grow(1.0).min_w(0.0).h_full().fill(theme::ground()).children(unfollowed(s, &k)).child(parts::scroll(page));
     let body = row().w_full().h_full().child(tab_list(s, cx.titlebar_inset() > 0.0, &k)).child(content);
     rune_kit::root(body, layer).on_window_focus(|s: &mut Prefs, focused, _| {
