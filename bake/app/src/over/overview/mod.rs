@@ -1,5 +1,5 @@
 pub mod catchup;
-mod lanes;
+pub(crate) mod lanes;
 pub(crate) use lanes::in_your_move;
 pub(crate) mod parts;
 mod side;

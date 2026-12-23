@@ -50,11 +50,11 @@ fn lane(s: &App, key: &str, i: usize, items: &[&Work], k: &Kit) -> El {
     c
 }
 
-fn said_above(s: &App) -> bool {
+pub(crate) fn said_above(s: &App) -> bool {
     agenthail_ui::form::touch() && crate::ui::connect::unreached(s) && crate::ui::connect::bar_shown(s)
 }
 
-fn failed(s: &App, key: &str, said: &str, k: &Kit) -> El {
+pub(crate) fn failed(s: &App, key: &str, said: &str, k: &Kit) -> El {
     let project = key.to_string();
     let words = if said_above(s) { parts::words(NOT_LOADED_QUIET, META, theme::ink3(), k) } else { parts::words(said, META, theme::fail(), k) };
     row()
@@ -95,11 +95,11 @@ fn unread(s: &App, p: &Project, band: Option<f32>, k: &Kit) -> Option<El> {
     }))
 }
 
-const NOT_LOADED: &str = "Couldn't load this project's work.";
-const LAST_HAD: &str = "Couldn't refresh the work. This is what it last had.";
+pub(crate) const NOT_LOADED: &str = "Couldn't load this project's work.";
+pub(crate) const LAST_HAD: &str = "Couldn't refresh the work. This is what it last had.";
 const NOT_LOADED_QUIET: &str = "This project's work hasn't loaded.";
 
-fn nothing_yet(s: &App, p: &Project, k: &Kit) -> El {
+pub(crate) fn nothing_yet(s: &App, p: &Project, k: &Kit) -> El {
     let said = match p.lead {
         Some(_) => format!("Nothing here yet. Tell {} what you want done and the work shows up here.", super::lead_name(s, p)),
         None => "Nothing here yet. Set a lead to plan the work, and it shows up here.".to_string(),

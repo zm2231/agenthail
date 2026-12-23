@@ -758,7 +758,7 @@ fn under_the_clock(r: [f32; 4]) -> bool {
 
 fn words_in(rt: &Runtime<App>, list: &str) -> Vec<(String, [f32; 4])> {
     let inside = format!("/{list}/");
-    rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains(&inside)).filter_map(|e| e.text.map(|t| (t, e.rect))).filter(|(t, _)| !t.trim().is_empty()).collect()
+    rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains(&inside) && !e.path.contains("/lanes-filter-scroll/")).filter_map(|e| e.text.map(|t| (t, e.rect))).filter(|(t, _)| !t.trim().is_empty()).collect()
 }
 
 fn rows(rt: &Runtime<App>, list: &str) -> Vec<(String, String, [f32; 4])> {
@@ -908,6 +908,10 @@ fn what_a_page_scrolls_to_on_purpose_lands_below_the_clock() {
     form::follow_width();
     let dir = Dir::new("frame-landing");
     let mut rt = at(&dir, Screen::Cover, Data::Busy, false, Route::Project { key: "p1".into(), view: ProjectView::Work });
+    rt.update(|s, _| {
+        s.ov.lanes.insert("p1".into(), Some(2));
+    });
+    frames(&mut rt);
     let all = rows(&rt, "lanes");
     assert!(all.len() > 6, "the Work page lists its items: {all:?}");
     for from in [0.0, 5000.0] {

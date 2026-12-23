@@ -876,13 +876,14 @@ fn a_finger_beside_the_clock_scrolls_an_open_or_bent_phone_and_a_tap_there_does_
     let ids: Vec<String> = ["a", "b"].into_iter().map(String::from).chain((0..40).map(|i| format!("c{i}"))).collect();
     let mut rt = runtime(app(sessions(&ids.iter().map(String::as_str).collect::<Vec<_>>()), &dir), SIDEWAYS);
     rt.update(|s, _| crate::shell::narrow::launched(s));
-    let work = feed::derive::Work { id: "W1".into(), text: "A work item".into(), state: "in_review".into(), phase: "check".into(), description: "A line about the work.\n\n".repeat(60), project: "p1".into(), ledger_key: "p1".into(), ..Default::default() };
+    let work = feed::derive::Work { id: "W1".into(), text: "A work item".into(), state: "in_review".into(), phase: "check".into(), proof: (0..60).map(|i| feed::derive::proof::Step { title: format!("Check {i}"), ..Default::default() }).collect(), project: "p1".into(), ledger_key: "p1".into(), ..Default::default() };
     rt.update(move |s, _| {
         for i in 0..40 {
             let id = format!("L{i}");
             s.ov.d.work.insert(zk("p1", &id), feed::derive::Work { id: id.clone(), text: format!("Piece {i}"), ..work.clone() }.into());
         }
         s.ov.d.work.insert(zk("p1", "W1"), work.into());
+        s.ov.lanes.insert("p1".into(), Some(1));
         crate::load_pane(s, "a");
         let said: Vec<_> = (0..60).map(|i| json!({"id": format!("m{i}"), "kind": "message", "role": "user", "text": format!("Message {i}")})).collect();
         if let Some(pane) = s.panes.get_mut("a") {
