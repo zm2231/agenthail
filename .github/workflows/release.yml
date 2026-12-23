@@ -142,7 +142,7 @@ jobs:
           SUITE: ${{ matrix.suite }}
           JOB: ${{ matrix.job }}
         run: |
-          once=(-count=1 -timeout 25m)
+          once=(-count=1 -timeout 20m)
           case "$SUITE" in
             rest)
               go test $(go list ./... | grep -vxE 'github.com/zm2231/agenthail/internal/(daemon|surface/claudesurface|surface/codexsurface)') "${once[@]}"
@@ -319,7 +319,7 @@ jobs:
           JOB: ${{ matrix.job }}
         run: |
           export AGENTHAIL_BROWSER_TEST_BROWSERS="$HOME/.cache/agenthail-build/playwright"
-          once=(-count=1 -timeout 15m)
+          once=(-count=1 -timeout 12m)
           case "$SUITE" in
             rest)
               go test $(go list ./... | grep -vxE 'github.com/zm2231/agenthail/internal/(daemon|surface/claudesurface|surface/codexsurface)') "${once[@]}"

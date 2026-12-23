@@ -67,5 +67,14 @@ read -r nightly_tests tests <<<"$(minutes TEST_TIMEOUT)"
 [ $((tests + 5)) -le "$job" ] && [ $((nightly_tests + 5)) -le "$nightly_job" ] ||
 	{ echo "FAIL: verify's tests may run $tests and $nightly_tests minutes in jobs of $job and $nightly_job, too long for a stuck test to print its name"; failures=$((failures + 1)); }
 
+for workflow in ci release; do
+	awk '/^  [a-z-]+:$/ {job = $1; limit = 0}
+		/^    timeout-minutes: / {match($0, /[0-9]+( \}\})?$/); limit = substr($0, RSTART) + 0}
+		match($0, / -timeout [0-9]+m/) {found++; tests = substr($0, RSTART + 10) + 0
+			if (tests + 5 > limit) {print "FAIL: " job " runs tests with a " tests " minute limit in a " limit " minute job"; bad = 1}}
+		END {if (!found) print "FAIL: found no test limits"; exit bad || !found}' "$ROOT/.github/workflows/$workflow.yml" ||
+		{ echo "in $workflow.yml"; failures=$((failures + 1)); }
+done
+
 [ "$failures" -eq 0 ] || exit 1
 echo "ci-darwin-tests ok"
