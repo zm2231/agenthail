@@ -170,6 +170,10 @@ impl Platform for Phone {
         Err(Problem::StartFailed(ON_COMPUTER.into()))
     }
 
+    fn starts_daemon(&self) -> bool {
+        false
+    }
+
     fn sign_in_return(&self) -> Result<Box<dyn SignInReturn>, String> {
         Err(ON_COMPUTER.into())
     }

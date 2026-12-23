@@ -434,7 +434,7 @@ fn your_move_on_a_phone_counts_what_the_sidebar_counts() {
     assert!(named, "the row names the agent it's assigned to");
 }
 
-fn offline(rt: &mut Runtime<App>) {
+fn offline(rt: &mut Runtime<App>, rows: feed::derive::Rows) {
     rt.update(|s, _| {
         s.fixtures = None;
         s.snapshots = 3;
@@ -442,7 +442,7 @@ fn offline(rt: &mut Runtime<App>) {
     });
     for _ in 0..10 {
         rt.update(|s, _| {
-            s.ov.d.rows.insert("p1".into(), feed::derive::Rows::Unavailable);
+            s.ov.d.rows.insert("p1".into(), rows);
         });
         rt.frame(DT);
     }
@@ -456,13 +456,27 @@ fn work_that_never_loaded_says_so_beside_retry_while_the_bar_says_the_computer_i
     form::follow_width();
     let dir = Dir::new("phone-offline");
     let mut rt = opened(&dir, PHONE, |rt| Screen::Phone.shape(rt), Data::Failed, false);
-    offline(&mut rt);
+    offline(&mut rt, feed::derive::Rows::Unavailable);
     assert!(rt.presented("connect-bar").is_some(), "the bar says the computer can't be reached");
     let row = rt.presented("work-failed").expect("the work section still offers Retry").0;
     let words: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting && e.rect[1] >= row[1] - 0.5 && e.rect[1] + e.rect[3] <= row[1] + row[3] + 0.5).filter_map(|e| e.text).collect();
     assert!(words.iter().any(|t| t == "This project's work hasn't loaded."), "Retry says what it retries: {words:?}");
     assert!(words.iter().any(|t| t == "Retry"), "{words:?}");
     assert!(!words.iter().any(|t| t.starts_with("Couldn't")), "the bar already says why: {words:?}");
+}
+
+#[test]
+fn older_work_on_screen_leaves_retry_to_the_bar_while_the_computer_is_offline() {
+    if !isolated("phone_pages::older_work_on_screen_leaves_retry_to_the_bar_while_the_computer_is_offline") {
+        return;
+    }
+    form::follow_width();
+    let dir = Dir::new("phone-offline-older");
+    let mut rt = opened(&dir, PHONE, |rt| Screen::Phone.shape(rt), Data::Busy, false);
+    offline(&mut rt, feed::derive::Rows::Stale);
+    assert!(rt.presented("connect-retry").is_some(), "the bar offers Try again");
+    assert!(rt.presented("lane-1").is_some(), "the older work stays on screen");
+    assert!(rt.presented("work-failed").is_none() && rt.presented("work-retry").is_none(), "no second Retry under the bar's");
 }
 
 

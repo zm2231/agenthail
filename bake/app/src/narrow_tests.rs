@@ -558,7 +558,7 @@ fn a_phone_offers_no_calls_and_a_window_does() {
         return;
     }
     let dir = Dir::new("narrow-calls");
-    let mut calls = |rt: &mut Runtime<App>| {
+    let calls = |rt: &mut Runtime<App>| {
         rt.update(|s, _| s.sessions = vec![session("a", 0, json!({"surface": "codex"}))].into());
         go(rt, Route::Home);
         let talk = shown(rt, "talk");
