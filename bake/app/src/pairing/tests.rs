@@ -260,9 +260,9 @@ fn one_pairing_joins_every_computer_and_a_lost_one_hands_over_without_mixing_up_
     assert!(rt.state.attach.cache.is_some(), "pictures in chats can load once the phone is paired");
 
     rt.update(|s, _| super::open(s));
-    until(&mut rt, "the list", |rt| shown(rt).contains("Ready"));
+    until(&mut rt, "the list, after the retry that opening it starts", |rt| shown(rt).contains("Ready") && shown(rt).contains("Asleep or offline. Joins when it's back."));
     let list = shown(&rt);
-    assert!(list.contains("Connected") && list.contains("Asleep or offline. Joins when it's back."), "{list}");
+    assert!(list.contains("Connected"), "{list}");
     assert!(!list.contains("Can't reach"), "a sleeping computer isn't an error: {list}");
     rt.update(|s, _| super::close(s));
 
@@ -500,8 +500,7 @@ fn a_phone_whose_only_computer_is_gone_can_still_reach_its_computers_and_add_one
     if !isolated("a_phone_whose_only_computer_is_gone_can_still_reach_its_computers_and_add_one") {
         return;
     }
-    let gone = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
-    let kept: Arc<Mutex<Vec<Computer>>> = Arc::new(Mutex::new(vec![serde_json::from_value(json!({"hostID": "h-a", "hostName": "h-a", "endpoint": format!("http://{gone}"), "token": SECRET})).unwrap()]));
+    let kept: Arc<Mutex<Vec<Computer>>> = Arc::new(Mutex::new(vec![serde_json::from_value(json!({"hostID": "h-a", "hostName": "h-a", "endpoint": "http://127.0.0.1:1", "token": SECRET})).unwrap()]));
     let mut rt = phone(&kept);
     until(&mut rt, "the lost computer", |rt| rt.state.ov.notice.is_some() && shown(rt).contains("Can't reach your computer"));
     assert!(!shown(&rt).contains("Couldn't refresh the overview"), "the page says it once");

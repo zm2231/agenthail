@@ -747,18 +747,20 @@ fn a_chat_no_longer_listed_redraws_when_its_lookup_answers_differently_and_not_w
     };
     assert_eq!(assistant(&rt).as_deref(), Some("Hello"), "the lookup landed");
     let again = |rt: &mut Runtime<App>| {
-        let before = VIEWS.get();
+        let (before, minute) = (VIEWS.get(), rt.state.now);
         rt.update_if(|s, _| {
             crate::ui::gone::changed(s, "z");
             false
         });
         until_quiet(rt, &reads);
-        VIEWS.get() - before
+        (VIEWS.get() - before, u64::from(rt.state.now != minute))
     };
     let asked = reads.load(std::sync::atomic::Ordering::SeqCst);
-    assert_eq!(again(&mut rt), 0, "the same answer again doesn't redraw");
+    let (drawn, minute) = again(&mut rt);
+    assert_eq!(drawn, minute, "the same answer again redraws nothing but a new minute");
     assert!(reads.load(std::sync::atomic::Ordering::SeqCst) > asked, "the chat was looked up again");
     *said.lock().unwrap() = json!("Goodbye");
-    assert!(again(&mut rt) > 0, "a different answer redraws");
+    let (drawn, minute) = again(&mut rt);
+    assert!(drawn > minute, "a different answer redraws");
     assert_eq!(assistant(&rt).as_deref(), Some("Goodbye"));
 }
