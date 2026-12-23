@@ -20,11 +20,12 @@ pub enum Shown {
 const FILTERS: [(Shown, &str, &str); 3] = [(Shown::NeedYou, "Need you", "You"), (Shown::Lead, "Handled by lead", "Lead"), (Shown::All, "All", "All")];
 const PAGE_WIDTH: &str = "decisions-page-width";
 const NARROW: f32 = 420.0;
+const TOP: f32 = 24.0;
 const NARROW_TOUCH: f32 = 455.0;
 
 fn narrow(s: &App, k: &Kit) -> bool {
     let least = if agenthail_ui::form::touch() { k.text_size(NARROW_TOUCH) / agenthail_ui::form::text_scale() } else { NARROW };
-    ui::fit_width(s, PAGE_WIDTH).is_some_and(|w| w < least)
+    ui::fit_width(s, PAGE_WIDTH).is_some_and(|w| w - agenthail_ui::form::beside_clock() < least)
 }
 
 const ANSWERED_KEPT: usize = 64;
@@ -232,8 +233,8 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &str, main_kit: &Kit) -> El {
         .child(col().gap(2.0).grow(1.0).min_w(k.text_size(160.0)).child(text("Decisions".to_string()).font(k.text(PAGE)).color(agenthail_ui::theme::ink())).child(text(line).key("decisions-summary").font(k.text(META)).color(agenthail_ui::theme::ink2()).wrap().w_full()))
         .child(filter(s, &k));
     let gutter = agenthail_ui::form::gutter(if narrow(s, &k) { 16.0 } else { 32.0 });
-    let page = col().w_full().items_center().gap(12.0).px(gutter).pt(24.0).pb(48.0).child(heading).child(body(s, key, &name, &k, main_kit)).on_layout(|s: &mut App, r: [f32; 4]| ui::keep_width(s, PAGE_WIDTH, r[2]));
-    let main = crate::shell::beside::scrolls("decisions-page", col().w_full().h_full().scroll(ScrollSpec { stick_bottom: false }), 0.0).child(page);
+    let page = col().w_full().items_center().gap(12.0).px(gutter).pt(TOP).pb(48.0).child(crate::shell::beside::head("decisions-page", TOP, heading)).child(body(s, key, &name, &k, main_kit)).on_layout(|s: &mut App, r: [f32; 4]| ui::keep_width(s, PAGE_WIDTH, r[2]));
+    let main = crate::shell::beside::scrolls_headed("decisions-page", col().w_full().h_full().scroll(ScrollSpec { stick_bottom: false }), 0.0).child(page);
     let project = key.to_string();
     let short = narrow(s, &k);
     let named = (one_page || !short) && !name.is_empty();

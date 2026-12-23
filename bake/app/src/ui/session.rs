@@ -384,15 +384,10 @@ pub(crate) fn changes_panel(s: &App, id: &str, k: &Kit) -> El {
         let k = k.clone();
         move |s: &App, f, collapsed| file_row(s, f, collapsed, &k)
     });
-    col().key("changes-panel").w_full().grow(1.0).min_h(0.0).px(super::panel::INSET - space::S8).pb(space::S8).child(diff.build(s, &solid)).children(diff_beside_clock())
+    beside::starts_below("changes-panel", col().w_full().grow(1.0).min_h(0.0).px(super::panel::INSET - space::S8).pb(space::S8).child(diff.build(s, &solid)))
 }
 
 pub const DIFF_SCROLL: &str = "diff/scroll";
-
-fn diff_beside_clock() -> Option<El> {
-    let clock = form::beside_clock();
-    (clock > 0.0).then(|| beside::strip("changes-beside-clock", clock, |_: &App| beside::Under::list(DIFF_SCROLL)).pin(None, Some(0.0), Some(-clock), Some(0.0)))
-}
 
 fn file_row(s: &App, f: usize, collapsed: bool, k: &Kit) -> El {
     let Some(file) = s.diff.files().get(f) else { return el() };
