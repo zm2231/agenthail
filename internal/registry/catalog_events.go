@@ -89,6 +89,21 @@ func (r *Registry) AppendCatalogEventTx(tx *sql.Tx, input CatalogEvent) (Catalog
 }
 
 func appendCatalogEventTx(tx *sql.Tx, input CatalogEvent) (CatalogEvent, bool, error) {
+	event, created, err := insertCatalogEventTx(tx, input)
+	if err != nil || !created {
+		return event, created, err
+	}
+	if err := trimCatalogEventsAfterTx(tx, event.Seq); err != nil {
+		return CatalogEvent{}, false, err
+	}
+	return event, true, nil
+}
+
+func trimCatalogEventsAfterTx(tx *sql.Tx, latest uint64) error {
+	return trimCatalogEventsTx(tx, int64(latest)-catalogEventRetention, time.Now().Add(-catalogEventAge))
+}
+
+func insertCatalogEventTx(tx *sql.Tx, input CatalogEvent) (CatalogEvent, bool, error) {
 	if tx == nil {
 		return CatalogEvent{}, false, fmt.Errorf("catalog event transaction is required")
 	}
@@ -118,9 +133,6 @@ func appendCatalogEventTx(tx *sql.Tx, input CatalogEvent) (CatalogEvent, bool, e
 		return CatalogEvent{}, false, err
 	}
 	input.Seq = uint64(sequence)
-	if err := trimCatalogEventsTx(tx, sequence-catalogEventRetention, time.Now().Add(-catalogEventAge)); err != nil {
-		return CatalogEvent{}, false, err
-	}
 	return input, true, nil
 }
 

@@ -117,7 +117,7 @@ func TestALocalRegistryErrorNeverMarksTheHostDown(t *testing.T) {
 	local, _, record := pairedFederationWith(t, func(f *federation) { f.downGrace = 0 })
 	host, _ := local.daemon.pairedHost(record.ID)
 	var outage hostOutage
-	local.daemon.hostFailed(host, &outage, localMirror(errors.New("database is locked")))
+	local.daemon.hostFailed(context.Background(), host, &outage, localMirror(errors.New("database is locked")))
 	if !outage.since.IsZero() || outage.down {
 		t.Fatalf("a local error started an outage: %+v", outage)
 	}
