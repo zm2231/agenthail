@@ -248,7 +248,11 @@ func (s *Store) PendingReplay(projectKey string, limit int) ([]Event, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.read.Query(`SELECT `+eventColumns+` FROM ledger_events WHERE project_key=? AND actor_host_id=? AND owner_seq=0 ORDER BY seq LIMIT ?`, projectKey, self, limit)
+	return unsentOf(s.read, projectKey, self, limit)
+}
+
+func unsentOf(q querier, projectKey, self string, limit int) ([]Event, error) {
+	rows, err := q.Query(`SELECT `+eventColumns+` FROM ledger_events WHERE project_key=? AND actor_host_id=? AND owner_seq=0 ORDER BY seq LIMIT ?`, projectKey, self, limit)
 	if err != nil {
 		return nil, err
 	}

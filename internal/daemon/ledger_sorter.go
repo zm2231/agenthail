@@ -3,6 +3,7 @@ package daemon
 import (
 	"cmp"
 	"context"
+	"errors"
 	"maps"
 	"net/http"
 	"os"
@@ -304,8 +305,10 @@ func (d *Daemon) sortOne(ctx context.Context, config systemone.Config, job sortJ
 		}
 		return nil
 	}
-	payload := ledger.SortedPayload{UtteranceID: job.utteranceID, GoalID: answer.Choice, Confidence: answer.Confidence, Model: config.Model, Ms: took}
-	if _, err := store.RecordSort(job.key, payload, time.Now()); err != nil {
+	payload := ledger.SortedPayload{UtteranceID: job.utteranceID, GoalID: answer.Choice, Repairs: input.Repairs, Confidence: answer.Confidence, Model: config.Model, Ms: took}
+	if _, err := store.RecordSort(job.key, payload, time.Now()); errors.Is(err, ledger.ErrLogMoved) {
+		return d.sortOne(ctx, config, job)
+	} else if err != nil {
 		d.log.Printf("ledger sorter: file %s in %s: %s", job.utteranceID, job.key, err)
 	}
 	return nil
