@@ -1252,6 +1252,37 @@ fn a_secret_answer_outlasts_a_question_list_read_without_the_agent() {
 }
 
 #[test]
+fn a_secret_answer_follows_its_chat_to_a_new_id() {
+    if !isolated("lead_ask::a_secret_answer_follows_its_chat_to_a_new_id") {
+        return;
+    }
+    let dir = Dir::new("secret-rekeyed");
+    let answered = Arc::new(AtomicBool::new(false));
+    let mut rt = asked_for_a_secret(&dir, json!(true), answered.clone(), &Actions::default());
+    rt.paste(FAKE);
+    settle(&mut rt);
+    let later = |secs| std::time::Instant::now() + std::time::Duration::from_secs(secs);
+    let open: feed::catalog::OpenRequest = serde_json::from_value(secret_ask(json!(true))).unwrap();
+    let reads = rt.state.request_reads.asked();
+    rt.update(|s, _| {
+        s.rekeyed.insert("lead".into(), "lead-2".into());
+        s.requests.remove("lead");
+    });
+    send(&rt, Bg::Requests("lead-2".into(), vec![open], later(5)));
+    send(&rt, Bg::Requests("lead".into(), Vec::new(), later(4)));
+    settle(&mut rt);
+    assert!(rt.state.secrets.holds_words(), "an older list under the old id says nothing");
+    assert_eq!(rt.state.request_reads.asked(), reads);
+    answered.store(true, Ordering::SeqCst);
+    send(&rt, Bg::RequestsInPart("lead-2".into(), Vec::new(), later(6)));
+    settle(&mut rt);
+    assert!(rt.state.secrets.holds_words() && rt.state.request_reads.asked() > reads, "the app asks whether it is closed");
+    send(&rt, Bg::Requests("lead-2".into(), Vec::new(), later(7)));
+    settle(&mut rt);
+    assert!(!rt.state.secrets.holds_words());
+}
+
+#[test]
 fn a_secret_answer_stays_behind_when_switching_computers() {
     if !isolated("lead_ask::a_secret_answer_stays_behind_when_switching_computers") {
         return;

@@ -91,7 +91,7 @@ pub(crate) fn follow(s: &mut App) {
         match s.secrets.asked.get_mut(&request) {
             Some(Asked { session, unlisted: unlisted @ None }) => {
                 *unlisted = Some(now);
-                let session = session.clone();
+                let session = feed::composer::current(&s.rekeyed, session).to_string();
                 crate::fetch_requests(s, &session);
             }
             Some(Asked { unlisted: Some(since), .. }) if now - *since < UNLISTED_KEPT_SECS => {}
@@ -101,10 +101,13 @@ pub(crate) fn follow(s: &mut App) {
 }
 
 pub(crate) fn listed(s: &mut App, session: &str, requests: &[OpenRequest], fetched_at: std::time::Instant) {
-    if s.secrets.asked.is_empty() || s.requests_at.get(session).is_some_and(|newest| *newest > fetched_at) {
+    if s.secrets.asked.is_empty() {
         return;
     }
     let current = |id: &str| feed::composer::current(&s.rekeyed, id).to_string();
+    if s.requests_at.iter().any(|(id, newest)| *newest > fetched_at && current(id) == current(session)) {
+        return;
+    }
     let closed: Vec<String> = s.secrets.asked.iter().filter(|(request, asked)| current(&asked.session) == current(session) && !requests.iter().any(|r| r.id == **request) && !in_decisions(s).any(|(id, _)| id == request.as_str())).map(|(request, _)| request.clone()).collect();
     for request in closed {
         s.secrets.forget(&request);
@@ -131,8 +134,7 @@ pub(crate) fn answer_box(s: &App, request: &OpenRequest, qi: usize, q: &RequestQ
     let input = secret_input(secret, k.text(theme::BODY))
         .key(format!("other-{key}"))
         .label(if q.question.is_empty() { "Secret answer".to_string() } else { q.question.clone() })
-        .grow(1.0)
-        .min_w(0.0)
+        .w_full()
         .px(12.0)
         .py(8.0)
         .color(theme::ink())
@@ -162,5 +164,5 @@ pub(crate) fn answer_box(s: &App, request: &OpenRequest, qi: usize, q: &RequestQ
         .on_press(move |s: &mut App| {
             s.secrets.typed.entry(eye.clone()).or_insert_with(blank).toggle_visibility();
         });
-    row().w_full().items_center().pr(4.0).radius(theme::radius::CONTROL).fill(theme::raised()).border(1.0, theme::line()).child(input).child(toggle)
+    row().w_full().items_center().pr(4.0).radius(theme::radius::CONTROL).fill(theme::raised()).border(1.0, theme::line()).child(col().grow(1.0).min_w(0.0).child(input)).child(toggle)
 }
