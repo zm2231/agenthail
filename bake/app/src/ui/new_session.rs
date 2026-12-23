@@ -619,9 +619,11 @@ fn close(s: &mut App) {
     }
 }
 
-fn message_in_doubt(in_front: bool) -> String {
-    let (chat, place) = if in_front { ("This chat", "the box below") } else { ("The new chat", "that chat's message box") };
-    format!("{chat} started, but your message may not have arrived. It's in {place}; check the chat before sending it again.")
+const MESSAGE_IN_DOUBT: &str = "The new chat started, but your message may not have arrived.";
+
+fn put_back_in_doubt(s: &mut App, session: &str, words: &str) {
+    put_in_box(s, session, words);
+    super::notice::message_in_doubt(s, session);
 }
 
 fn opened(s: &mut App, session: &str, note: Option<String>, arrived: bool) {
@@ -631,15 +633,15 @@ fn opened(s: &mut App, session: &str, note: Option<String>, arrived: bool) {
     if elsewhere {
         crate::over::nav::send(s, agenthail_ui::nav::Event::OpenBehind(agenthail_ui::nav::Route::session(session)));
         let said = match note {
-            _ if !arrived => message_in_doubt(false),
+            _ if !arrived => MESSAGE_IN_DOUBT.to_string(),
             Some(note) => format!("The new chat started. {note}"),
             None => "The new chat started.".to_string(),
         };
         s.ov.notice = Some(started_words(s, &said));
     } else {
         crate::over::nav::send(s, agenthail_ui::nav::Event::Replace(agenthail_ui::nav::Route::session(session)));
-        if let Some(note) = if arrived { note } else { Some(message_in_doubt(true)) } {
-            s.ov.notice = Some(note);
+        if note.is_some() {
+            s.ov.notice = note;
         }
     }
 }
@@ -769,7 +771,7 @@ fn created(s: &mut App, id: u64, outcome: Outcome, words: String) {
     match sheet.settle(outcome) {
         Next::Open { session, notice, arrived } => {
             if !arrived {
-                put_in_box(s, &session, &words);
+                put_back_in_doubt(s, &session, &words);
             }
             super::window::within(s, super::window::MAIN, |s| opened(s, &session, notice, arrived))
         }
@@ -795,12 +797,14 @@ fn started_words(s: &App, said: &str) -> String {
 }
 
 fn cancelled_form_created(s: &mut App, outcome: Outcome, words: &str) {
-    if let Outcome::Halted { session, .. } | Outcome::MessageUnknown(session) = &outcome {
-        put_in_box(s, session, words);
+    match &outcome {
+        Outcome::Halted { session, .. } => put_in_box(s, session, words),
+        Outcome::MessageUnknown(session) => put_back_in_doubt(s, session, words),
+        _ => {}
     }
     let (session, notice) = match outcome {
         Outcome::Started { session, note } => (Some(session), if note.is_empty() { "The new chat started.".into() } else { format!("The new chat started. {note}") }),
-        Outcome::MessageUnknown(session) => (Some(session), message_in_doubt(false)),
+        Outcome::MessageUnknown(session) => (Some(session), MESSAGE_IN_DOUBT.into()),
         Outcome::Unknown { message: note, .. } | Outcome::Submitted(note) | Outcome::Running(note) => (None, note),
         Outcome::Halted { session, message } => (Some(session), format!("The new chat started, but its first message failed: {message}")),
         Outcome::Failed(message) => (None, format!("The new chat didn't start: {message}")),
@@ -1392,7 +1396,7 @@ mod tests {
         take(&mut s, Loaded::Created(first, Outcome::MessageUnknown("c".into()), "Fix the build".into()));
         assert_eq!(s.drafts.get("c"), "Fix the build");
         assert!(routes(&s).contains(&Route::session("c")) && s.selected() == Some("a"));
-        assert_eq!(s.ov.notice.as_deref(), Some("The new chat started, but your message may not have arrived. It's in that chat's message box; check the chat before sending it again."));
+        assert_eq!(s.ov.notice.as_deref(), Some(MESSAGE_IN_DOUBT));
     }
 
     #[test]

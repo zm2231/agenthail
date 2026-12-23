@@ -137,6 +137,11 @@ fn write(rt: &mut Runtime<App>, words: &'static str) {
     frames(rt);
 }
 
+fn write_in_chat(rt: &mut Runtime<App>, words: &'static str) {
+    rt.update(move |s, _| crate::ui::paste::set_composer(s, words));
+    frames(rt);
+}
+
 fn from_project(rt: &mut Runtime<App>, host: &'static str, folder: &'static str) {
     rt.update(move |s, tx| new_session::open(s, Prefill { host: host.into(), folder: folder.into(), from_project: true }, tx));
     frames(rt);
@@ -456,6 +461,27 @@ fn a_message_that_may_not_have_arrived_waits_in_the_open_chat_with_a_warning() {
     assert!(says(&rt, "This chat started, but your message may not have arrived. It's in the box below; check the chat before sending it again."), "{}", words(&rt));
     assert!(!says(&rt, "can't tell whether this chat started"));
     assert_eq!(computer.asked().len(), 1, "nothing is sent twice by itself");
+    assert!(rt.state.ov.notice.is_none(), "nothing covers the box");
+    rt.update(|s, tx| crate::send(s, tx));
+    frames(&mut rt);
+    assert!(draft(&rt, "b").is_empty(), "the message went");
+    write_in_chat(&mut rt, "And the tests");
+    assert!(!there(&rt, "message-in-doubt"), "the warning was about the message that went");
+}
+
+#[test]
+fn the_warning_about_a_message_in_doubt_can_be_hidden() {
+    if !phone("the_warning_about_a_message_in_doubt_can_be_hidden") {
+        return;
+    }
+    let mut rt = opened(&Dir::new("new-chat-hide-doubt"), Screen::Cover.size(), |rt| Screen::Cover.shape(rt), Data::Busy, true);
+    rt.update(|s, tx| new_session::open(s, Prefill { folder: "/work/agenthail-phone".into(), ..Default::default() }, tx));
+    write(&mut rt, "Fix the build");
+    rt.update(|s, _| new_session::outcome_for_test(s, feed::create::Outcome::MessageUnknown("a".into())));
+    frames(&mut rt);
+    tap(&mut rt, "message-in-doubt-close");
+    assert!(!there(&rt, "message-in-doubt"));
+    assert_eq!(draft(&rt, "a"), "Fix the build");
 }
 
 #[test]
