@@ -11,6 +11,15 @@ const FLUNG: f32 = 50.0;
 
 thread_local! {
     static AT: RefCell<HashMap<String, f32>> = RefCell::default();
+    static MEASURED: std::cell::Cell<Option<(form::Shape, f32)>> = const { std::cell::Cell::new(None) };
+}
+
+fn steady(shape: form::Shape) -> form::Shape {
+    form::Shape { keyboard: 0.0, ..shape }
+}
+
+pub fn measured(view: [f32; 4]) {
+    MEASURED.set(Some((steady(form::shape()), view[1])));
 }
 
 pub fn remember(list: &str) -> impl Fn(ScrollPos) + 'static {
@@ -119,12 +128,13 @@ pub struct Band {
     pub cover: Option<El>,
 }
 
-pub fn band(view: Option<[f32; 4]>) -> Option<Band> {
+pub fn band() -> Option<Band> {
     let clock = form::beside_clock();
     if clock <= 0.0 {
         return None;
     }
-    let clear = (form::clock_bottom() - view?[1]).max(0.0);
+    let top = MEASURED.get().filter(|(shape, _)| *shape == steady(form::shape()))?.1;
+    let clear = (form::clock_bottom() - top).max(0.0);
     let ground = agenthail_ui::theme::ground();
     let cover = (clear > 0.0).then(|| {
         let fade = el().w(BAND_FADE).h_full().linear_gradient(std::f32::consts::FRAC_PI_2, vec![(0.0, rune::Color { a: 0.0, ..ground }), (1.0, ground)]);

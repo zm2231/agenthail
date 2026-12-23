@@ -676,10 +676,25 @@ fn a_chat_on_the_folded_cover_uses_the_full_width_and_never_leaves_a_word_under_
     }
     let first = top_of(&rt, "Question 0").expect("scrolled to its start, the first message is in view");
     assert!(first >= bottom - 0.5, "the first message starts below the clock, so every word can be scrolled clear of it: {first}");
-    rt.update(|s, _| s.cover.view = None);
-    rt.frame(DT);
-    let early: Vec<_> = words(&rt).into_iter().filter(|(_, r)| under_clock(*r, bottom)).filter(|_| rt.presented("clock-band").is_none()).collect();
-    assert!(early.is_empty(), "before the chat is measured, nothing shows in the clock column: {early:?}");
+    for from in [Screen::Phone, Screen::Upright] {
+        let dir = Dir::new("cover-chat-refold");
+        let mut rt = chat_open(&dir, from, Data::Busy, false, "a", Chat::Long);
+        rt.set_viewport(COVER, 1.0);
+        Screen::Cover.shape(&mut rt);
+        rt.frame(DT);
+        let bottom = form::clock_bottom();
+        let early: Vec<_> = words(&rt).into_iter().filter(|(_, r)| under_clock(*r, bottom)).filter(|_| rt.presented("clock-band").is_none()).collect();
+        assert!(early.is_empty(), "the first frame on the cover after {} shows nothing in the clock column: {early:?}", from.name());
+        let band = rt.presented("clock-band").map(|b| b.0);
+        if let Some(band) = band {
+            let view = rt.presented("transcript-a").expect("the chat is on screen").0;
+            assert!(band[1] + band[3] >= bottom - 0.5 || view[1] >= bottom, "the band reaches the clock's bottom on the first frame: {band:?}");
+        }
+        for _ in 0..30 {
+            rt.frame(DT);
+        }
+        assert!(rt.presented("clock-band").is_some(), "once measured on the cover, the band is drawn");
+    }
 }
 
 fn top_of(rt: &Runtime<App>, words: &str) -> Option<f32> {

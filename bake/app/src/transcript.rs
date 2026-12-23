@@ -738,13 +738,16 @@ pub fn view(s: &App, id: &str, k: &Kit) -> El {
     let under = if form::touch() { s.cover.reserve() } else { 0.0 };
     let stack = stack.on_visible_rows(move |s: &mut App, rows| crate::history::seen_rows(s, &watch, win, rows));
     let scroller = col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: true });
-    let band = crate::shell::beside::band(s.cover.view);
+    let band = crate::shell::beside::band();
     let stack = stack.pt(band.as_ref().map_or(0.0, |b| b.clear));
     let mut scroll = crate::shell::beside::scrolls(&format!("transcript-{id}"), scroller, 0.0).scroll_margin(under).chain_scroll_offset(watch_end(id.to_string()));
     if band.is_some() {
         scroll = scroll.pr(0.0);
     }
-    scroll = crate::shell::swipe::measured(s, scroll, |s, r| s.cover.set_view(r));
+    scroll = crate::shell::swipe::measured(s, scroll, |s, r| {
+        crate::shell::beside::measured(r);
+        s.cover.set_view(r);
+    });
     if let Some(earlier) = earlier_el(s, id, k) {
         scroll = scroll.child(earlier);
     }
