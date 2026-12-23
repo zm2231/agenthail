@@ -2,15 +2,16 @@ use std::time::Instant;
 
 use agenthail_ui::form::{self, Fold, Form, Shape, TARGET};
 use agenthail_ui::theme::{self, BODY, META, PAGE, space};
-use rune::{Anim, Cx, Drag, El, Icon, Live, Phase, ScrollSpec, Spring, SwipeEdge, Transition, Tx, col, el, icon, row, text};
+use rune::{Anim, Cx, Drag, El, Live, Phase, ScrollSpec, Spring, SwipeEdge, Transition, Tx, col, el, icon, row, text};
 use rune_kit::Kit;
 
-use super::{Prefs, SIDE_WIDTH, TAB_LIST, TABS, WINDOW, accounts, appearance, devices, open_tab, parts, tab_key, unfollowed, usage};
+use super::{Prefs, TAB_LIST, WINDOW, accounts, devices, open_tab, parts, phone, standing, tab_key, unfollowed};
 use crate::shell::beside;
 use crate::shell::narrow::{self, EDGE_SWIPE, bar_button};
 use crate::shell::swipe::{self, LANDS_IN, UNDER_LAG, commits, spring};
 
-const ORDER: [usize; TABS.len() + 1] = [0, 1, appearance::TAB, usage::TAB, 3, 4, 5, 6];
+const SIDE: f32 = 240.0;
+const SIDE_MOST: f32 = 0.4;
 
 const LIST_LEAST: f32 = 4.0 * TARGET;
 
@@ -90,6 +91,12 @@ fn finish(s: &mut Prefs, commit: bool) {
 }
 
 pub fn settle(s: &mut Prefs) -> bool {
+    if form::touch() && !phone::listed(s, s.tab) {
+        open_tab(s, phone::ALERTS);
+        devices::put_away(s);
+        (s.touch.open, s.touch.slide) = (false, None);
+        return true;
+    }
     let beside = matches!(form::now(), Form::Medium | Form::Wide);
     match s.touch.slide.as_ref() {
         _ if beside && !s.touch.open => {
@@ -151,40 +158,34 @@ fn back(s: &mut Prefs) {
     devices::put_away(s);
 }
 
-fn name(tab: usize) -> &'static str {
-    TABS.get(tab).copied().unwrap_or("Usage")
-}
-
-fn glyph(tab: usize) -> &'static Icon {
-    super::TAB_ICONS.get(tab).copied().unwrap_or(&agenthail_ui::icons::GAUGE)
-}
-
 fn done(k: &Kit) -> El {
     row().key("settings-done").h(TARGET).min_w(TARGET).px(space::S12).shrink_by(0.0).center().radius(theme::radius::CONTROL).hover(theme::hover()).role("button").label("Done").on_press(away).child(text("Done").font(k.text(BODY)).color(theme::accent()))
 }
 
 fn heading(close: bool, k: &Kit) -> El {
-    let bar = row().w_full().h(TARGET).pl(space::S16).pr(space::S4).items_center().child(text("Settings").font(k.text(PAGE)).color(theme::ink()).grow(1.0)).children(close.then(|| done(k)));
-    let whose = text(format!("On {}", crate::pairing::here())).key("settings-whose").font(k.text(META)).color(theme::ink2()).truncate();
-    col().w_full().child(bar).child(row().w_full().px(space::S16).pb(space::S8).child(whose))
+    row().w_full().h(TARGET).pl(space::S16).pr(space::S4).shrink_by(0.0).items_center().child(text("Settings").font(k.text(PAGE)).color(theme::ink()).grow(1.0)).children(close.then(|| done(k)))
 }
 
 fn tab_row(s: &Prefs, tab: usize, whole: bool, k: &Kit) -> El {
     let chosen = !whole && s.tab == tab;
     let ink = if whole || chosen { theme::ink() } else { theme::ink2() };
+    let value = phone::value(s, tab);
+    let label = value.as_ref().map_or_else(|| phone::name(tab).to_string(), |v| format!("{}, {}", phone::name(tab), phone::spoken(tab, v)));
     let item = row()
         .key(tab_key(tab))
         .w_full()
-        .h(form::target(if whole { TARGET + space::S4 } else { TARGET }))
+        .min_h(form::target(if whole { TARGET + space::S4 } else { TARGET }))
         .gap(space::S12)
         .px(space::S8)
+        .py(space::S8)
         .items_center()
         .radius(theme::radius::CONTROL)
         .role("button")
-        .label(name(tab))
-        .child(icon(glyph(tab), k.text_size(16.0)).color(theme::ink2()))
-        .child(text(name(tab)).font(k.text(BODY)).color(ink).truncate().grow(1.0).min_w(0.0))
-        .children(whole.then(|| icon(&agenthail_ui::icons::CHEVRON_RIGHT, k.text_size(14.0)).color(theme::ink3())))
+        .label(label)
+        .child(icon(phone::glyph(tab), k.text_size(16.0)).color(theme::ink2()).shrink_by(0.0))
+        .child(text(phone::name(tab)).font(k.text(BODY)).color(ink).wrap().grow(1.0).min_w(0.0))
+        .children(value.map(|v| text(v).key(format!("settings-value-{tab}")).font(k.text(BODY)).color(theme::ink2()).shrink_by(0.0)))
+        .children(whole.then(|| icon(&agenthail_ui::icons::CHEVRON_RIGHT, k.text_size(14.0)).color(theme::ink3()).shrink_by(0.0)))
         .on_press(move |s: &mut Prefs| {
             open_tab(s, tab);
             s.touch.open = true;
@@ -192,8 +193,27 @@ fn tab_row(s: &Prefs, tab: usize, whole: bool, k: &Kit) -> El {
     if chosen { item.fill(theme::selected()) } else { item.hover(theme::hover()) }
 }
 
+fn group(s: &Prefs, title: El, note: Option<El>, tabs: &[usize], whole: bool, k: &Kit) -> El {
+    let title = parts::told(title.font(k.text(META)).color(theme::ink2()));
+    let head = col().w_full().px(space::S8).pb(space::S4).gap(space::S4).child(title).children(note);
+    col().w_full().gap(2.0).child(head).children(tabs.iter().map(|tab| tab_row(s, *tab, whole, k)))
+}
+
 fn list(s: &Prefs, whole: bool, under: f32, k: &Kit) -> El {
-    let rows = col().w_full().gap(2.0).px(space::S8).pb(space::S12 + under).children(ORDER.map(|tab| tab_row(s, tab, whole, k)));
+    let away = whole.then(|| standing::unreached(s, k)).flatten();
+    let rest = (standing::paired(s) && standing::known(s)).then(|| {
+        let words = format!("Other settings are changed in Agenthail on {}.", crate::pairing::here());
+        row().w_full().px(space::S8).child(parts::wrapped(text(words).key("settings-elsewhere").font(k.text(META)).color(theme::ink2())))
+    });
+    let rows = col()
+        .w_full()
+        .gap(space::S24)
+        .px(space::S8)
+        .pt(space::S8)
+        .pb(space::S16 + under)
+        .child(group(s, text("This phone"), None, phone::own(), whole, k))
+        .child(group(s, text(crate::pairing::here()).key("settings-whose"), away, &phone::computers(s), whole, k))
+        .children(rest);
     beside::scrolls_in::<Prefs>(TAB_LIST, None, col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }), 0.0).child(rows)
 }
 
@@ -202,7 +222,7 @@ fn page_of(s: &Prefs, page: El, k: &Kit) -> El {
 }
 
 fn title(s: &Prefs, k: &Kit) -> El {
-    text(name(s.tab)).key("settings-title").font(k.text(PAGE)).color(theme::ink()).truncate().grow(1.0).min_w(0.0)
+    text(phone::name(s.tab)).key("settings-title").font(k.text(PAGE)).color(theme::ink()).truncate().grow(1.0).min_w(0.0)
 }
 
 fn stacked(s: &Prefs, page: El, shape: Shape, still: bool, k: &Kit) -> El {
@@ -235,7 +255,7 @@ fn stacked(s: &Prefs, page: El, shape: Shape, still: bool, k: &Kit) -> El {
 }
 
 pub fn side_width() -> f32 {
-    SIDE_WIDTH * form::text_scale()
+    (SIDE * form::text_scale()).min(form::shape().size.0 * SIDE_MOST)
 }
 
 fn cover(list: &str, k: &Kit) -> Option<El> {
@@ -254,7 +274,7 @@ fn beside(s: &Prefs, page: El, shape: Shape, k: &Kit) -> El {
     let [top, right, bottom, left] = shape.safe;
     let side = col().key("settings-side").w(side_width() + left).shrink_by(0.0).h_full().pt(top).pl(left).fill(theme::paint().side).child(heading(false, k)).child(list(s, false, bottom, k));
     let clear = form::beside_holes(top, top + TARGET).1;
-    let bar = row().w_full().h(TARGET).pl(parts::gutter()).pr(space::S4 + clear).items_center().child(title(s, k)).child(done(k));
+    let bar = row().w_full().h(TARGET).pl(parts::gutter()).pr(parts::gutter() - space::S12 + clear).items_center().child(title(s, k)).child(done(k));
     let content = col().key("settings-main").w_full().h_full().pt(top).pr(right).pb(shape.keyboard).fill(theme::ground()).child(bar).child(page_of(s, page, k)).children(page_strip());
     row().key("settings-panes").w_full().h_full().child(side).child(front(content).w(1.0).grow(1.0).h_full())
 }
@@ -262,7 +282,7 @@ fn beside(s: &Prefs, page: El, shape: Shape, k: &Kit) -> El {
 fn both_halves(s: &Prefs, page: El, shape: Shape, fold: Fold, k: &Kit) -> El {
     let [top, right, bottom, left] = shape.safe;
     let clear = form::beside_holes(top, top + TARGET).1;
-    let bar = row().w_full().h(TARGET).pl(parts::gutter()).pr(space::S4 + clear).items_center().child(title(s, k)).child(done(k));
+    let bar = row().w_full().h(TARGET).pl(parts::gutter()).pr(parts::gutter() - space::S12 + clear).items_center().child(title(s, k)).child(done(k));
     let main = col().key("settings-main").w_full().h_full().clip_soft(0.0).child(bar).child(page_of(s, page, k)).children(page_strip());
     let side = col().key("settings-side").min_w(0.0).min_h(0.0).clip_soft(0.0).fill(theme::paint().side).child(heading(false, k));
     let root = if fold.across { col() } else { row() }.key("settings-panes").w_full().h_full().fill(theme::ground());

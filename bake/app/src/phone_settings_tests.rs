@@ -85,8 +85,8 @@ fn day_to_day(path: &str) -> Option<serde_json::Value> {
             sent(4, "@reviewer", "Look at the settings pages next", None),
         ]}),
         "/api/v1/notification-preferences" => json!({"preferences": [
-            {"id": "lead-only", "title": "Only the lead's completions in projects with a lead", "detail": "Other agents in a project with a lead stay quiet when they finish. Questions, permission requests and Needs you always come through.", "default": true, "value": true},
-            {"id": "agent-started", "title": "Turns other agents start", "detail": "Tell me when an agent finishes a turn that only other agents' messages started. Questions, permission requests and Needs you always come through.", "default": true, "value": false},
+            {"id": "leadCompletionsOnly", "title": "Only the lead's completions in projects with a lead", "detail": "Other agents in a project with a lead stay quiet when they finish. Questions, permission requests and Needs you always come through.", "default": true, "value": true},
+            {"id": "agentStartedTurns", "title": "Turns other agents start", "detail": "Tell me when an agent finishes a turn that only other agents' messages started. Questions, permission requests and Needs you always come through.", "default": true, "value": false},
         ]}),
         "/api/v1/device" => json!({"device": {"id": "d2", "name": "Sam's iPhone", "createdAt": ago(60 * 24 * 30), "lastSeenAt": ago(0), "pushEnabled": true}}),
         "/api/v1/devices" => json!({"devices": [
@@ -181,11 +181,7 @@ fn begin(alerts: Permission) {
     crate::settings::overview::sessions_changed(&std::sync::Arc::new(chats), &[], Some(2));
 }
 
-const PAGES: [(usize, &str); 8] = [(0, "overview"), (1, "general"), (2, "appearance"), (usize::MAX, "usage"), (3, "devices"), (4, "delivery"), (5, "claude"), (6, "agents")];
-
-fn index(page: usize) -> usize {
-    if page == usize::MAX { usage::TAB } else { page }
-}
+const PAGES: [(usize, &str); 11] = [(pages_of::ALERTS, "alerts"), (pages_of::TEXT_SIZE, "text-size"), (usage::TAB, "usage"), (4, "messages"), (0, "apps"), (pages_of::COMPUTERS, "computers"), (1, "general"), (2, "colours"), (3, "phones"), (5, "claude"), (6, "agents")];
 
 fn fresh(screen: Screen, dark: bool) -> Runtime<Prefs> {
     let mut rt = rune::App::new(crate::settings::app()).headless_runtime(screen.size(), Env { system_dark: dark, scale: 1.0 });
@@ -211,9 +207,9 @@ fn at_page(rt: &mut Runtime<Prefs>, page: usize) {
     if shown(rt, "settings-back") {
         press(rt, "settings-back");
     }
-    rt.update(move |_, tx| tx.scroll_into_view(tab(index(page))));
+    rt.update(move |_, tx| tx.scroll_into_view(tab(page)));
     settle(rt);
-    press(rt, &tab(index(page)));
+    press(rt, &tab(page));
     waited(rt);
 }
 
@@ -225,7 +221,7 @@ fn every(shots: &mut Shots, tag: &str, screens: &[Screen], looks: &[(&str, bool)
             if !shown(&rt, "settings-side") {
                 shots.take(&mut rt, screen.size(), &format!("list-{tag}-{}-{look}", screen.name()));
             }
-            for (page, name) in PAGES {
+            for (page, name) in PAGES.into_iter().filter(|(page, _)| pages(&rt).contains(page)).collect::<Vec<_>>() {
                 at_page(&mut rt, page);
                 shots.take(&mut rt, screen.size(), &format!("{name}-{tag}-{}-{look}", screen.name()));
             }
@@ -246,11 +242,14 @@ fn whole(shots: &mut Shots, tag: &str) {
     for (page, name) in PAGES {
         let mut rt = fresh(Screen::Phone, true);
         waited(&mut rt);
+        if !pages(&rt).contains(&page) {
+            continue;
+        }
         let size = (PHONE.0, 2400.0);
         rt.set_viewport(size, 1.0);
         at_page(&mut rt, page);
         shots.take(&mut rt, size, &format!("whole-{name}-{tag}"));
-        for choice in if name == "agents" { &["Roles", "Assignments"][..] } else if name == "devices" { &["Browser sign-in"][..] } else { &[] } {
+        for choice in if name == "agents" { &["Roles", "Assignments"][..] } else if name == "phones" { &["Browser sign-in"][..] } else { &[] } {
             choose(&mut rt, choice);
             shots.take(&mut rt, size, &format!("whole-{name}-{}-{tag}", choice.to_lowercase().replace(' ', "-")));
         }

@@ -49,7 +49,7 @@ fn written() -> Vec<String> {
 }
 
 const EVERY: [usize; 6] = [ALERTS, TEXT_SIZE, usage::TAB, 4, 0, COMPUTERS];
-const LEAD: &str = "Only the lead's completions in projects with a lead";
+const LEAD: &str = "Only the lead, in projects with one";
 
 #[test]
 fn a_computer_that_never_answered_is_said_once_and_the_macs_pages_stay_away() {

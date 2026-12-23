@@ -66,6 +66,10 @@ pub fn value(s: &Prefs, tab: usize) -> Option<String> {
     }
 }
 
+pub fn spoken(tab: usize, value: &str) -> String {
+    if tab == handoffs::TAB { format!("{value} waiting") } else { value.to_string() }
+}
+
 pub fn page(s: &Prefs, k: &Kit) -> El {
     match s.tab {
         ALERTS => alerts::page(s, k),

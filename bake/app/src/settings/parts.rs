@@ -163,10 +163,6 @@ pub fn words(value: impl Into<String>, k: &Kit) -> El {
     row().w_full().px(16.0).py(12.0).child(wrapped(text(here(&value.into())).font(k.text(META)).color(theme::ink2())).grow(1.0))
 }
 
-pub fn elsewhere(what: &str, k: &Kit) -> El {
-    wrapped(text(format!("{what} in Agenthail on {}.", crate::pairing::here())).key("settings-elsewhere").font(k.text(META)).color(theme::ink2()))
-}
-
 pub fn problem(value: impl Into<String>, k: &Kit) -> El {
     row().w_full().px(16.0).py(12.0).child(wrapped(text(here(&value.into())).font(k.text(META)).color(theme::fail())).grow(1.0))
 }

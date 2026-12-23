@@ -191,7 +191,7 @@ pub(crate) fn init() -> Prefs {
         wake: agenthail_ui::wake::Wake::default(),
         stream_down: None,
         external: false,
-        tab: overview::TAB,
+        tab: if agenthail_ui::form::follows_width() { phone::ALERTS } else { overview::TAB },
         revealed_tab: None,
         base: None,
         settings: None,
