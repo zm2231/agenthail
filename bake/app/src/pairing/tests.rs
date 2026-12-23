@@ -34,6 +34,9 @@ impl Keep for Kept {
     }
 }
 
+#[path = "alert_tests.rs"]
+mod alerts;
+
 struct Phone(Kept);
 
 impl Platform for Phone {
@@ -61,6 +64,9 @@ impl Platform for Phone {
     fn keep(&self) -> Option<&dyn Keep> {
         Some(&self.0)
     }
+    fn handset(&self) -> Option<&dyn feed::push::Handset> {
+        alerts::HANDSET.get().map(|h| h as _)
+    }
 }
 
 struct Fake {
@@ -71,6 +77,7 @@ struct Fake {
     blocked: AtomicBool,
     dies_on_send: AtomicBool,
     sessions: Mutex<Vec<Value>>,
+    requests: Mutex<Vec<Value>>,
     others: Mutex<Vec<Arc<Fake>>>,
     heard: Mutex<Vec<(String, Value)>>,
 }
@@ -79,7 +86,7 @@ impl Fake {
     fn start(id: &'static str) -> Arc<Fake> {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
-        let fake = Arc::new(Fake { id, base, up: true.into(), revoked: false.into(), blocked: false.into(), dies_on_send: false.into(), sessions: Mutex::default(), others: Mutex::default(), heard: Mutex::default() });
+        let fake = Arc::new(Fake { id, base, up: true.into(), revoked: false.into(), blocked: false.into(), dies_on_send: false.into(), sessions: Mutex::default(), requests: Mutex::default(), others: Mutex::default(), heard: Mutex::default() });
         let serving = fake.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
@@ -132,6 +139,13 @@ impl Fake {
         if path == "/api/v1/pair" {
             return if body["secret"] == SECRET { (201, json!({"token": format!("token-{}", self.id), "host": {"id": self.id, "name": self.id}})) } else { (401, json!({"error": {"code": "pairing_invalid"}})) };
         }
+        match path {
+            "/v1/attest/challenge" => return (200, json!({"challengeId": "c", "challenge": "AAAA"})),
+            "/v1/register" if body["deviceToken"].is_string() => return (200, json!({"installationId": "i", "credential": "k", "expiresAt": 4_000_000_000_000_i64})),
+            "/v1/register" | "/v1/register/check" => return (200, json!({})),
+            "/api/v1/version" => return (200, json!({"pushRelayUrl": self.base})),
+            _ => {}
+        }
         if self.revoked.load(Ordering::Acquire) || token != format!("token-{}", self.id) {
             return (401, json!({"error": {"code": "unauthorized", "message": "A valid Agenthail device token is required."}}));
         }
@@ -146,6 +160,7 @@ impl Fake {
                 Some(f) => (200, json!({"pairingUrl": f.link()})),
                 None => (503, json!({"error": {"code": "host_unreachable", "message": "asleep"}})),
             },
+            "/api/v1/requests" => (200, json!({"requests": *self.requests.lock().unwrap()})),
             "/api/v1/hosts" => (200, json!({"hosts": others.iter().map(|f| json!({"id": f.id, "name": f.id, "state": "connected"})).collect::<Vec<_>>()})),
             "/api/v1/extensions" if path.contains("host=") => (502, json!({"error": {"code": "not_relayed", "message": "pages aren't passed on"}})),
             "/api/v1/extensions" => (200, json!({"host": "running", "extensions": [{"id": format!("notes-{}", self.id), "label": format!("Notes on {}", self.id), "state": "loaded", "page": {"port": 4400, "entry": "/", "published": true}}]})),

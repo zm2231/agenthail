@@ -1,6 +1,8 @@
 #[cfg(not(target_os = "ios"))]
 mod desktop;
 #[cfg(target_os = "ios")]
+mod alerts;
+#[cfg(target_os = "ios")]
 mod blank;
 #[cfg(target_os = "ios")]
 mod camera;

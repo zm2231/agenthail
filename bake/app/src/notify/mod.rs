@@ -21,6 +21,7 @@ use agenthail_ui::wake::channel;
 const QUICK: Duration = Duration::from_millis(4500);
 #[cfg(target_os = "macos")]
 const ASKING: Duration = Duration::from_secs(120);
+const HOST_KEY: &str = "host";
 const CONNECTING: Duration = Duration::from_secs(30);
 
 static CLICKS: Mutex<Vec<Click>> = Mutex::new(Vec::new());
@@ -29,6 +30,7 @@ pub struct State {
     waiting: Vec<(Instant, Route)>,
     replies: Vec<(String, String)>,
     refused: Vec<(String, String)>,
+    asked: Option<(Instant, String, String)>,
     tx: Sender<String>,
     rx: Receiver<String>,
 }
@@ -36,7 +38,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         let (tx, rx) = channel();
-        State { waiting: Vec::new(), replies: Vec::new(), refused: Vec::new(), tx, rx }
+        State { waiting: Vec::new(), replies: Vec::new(), refused: Vec::new(), asked: None, tx, rx }
     }
 }
 
@@ -164,6 +166,10 @@ pub(crate) fn act(s: &mut App, route: Route, at: Instant, rx: &mut Tx) {
         (Route::Open(Some(session)), _) => {
             show(s, &session);
         }
+        (Route::Question { session, request }, _) if crate::alerts::available() => {
+            show(s, &session);
+            s.notify.asked = Some((at, session, request));
+        }
         (Route::Question { session, request }, _) => {
             s.asks.show(&session, &request);
             let w = show(s, &session);
@@ -228,6 +234,31 @@ fn unsent_replies(s: &mut App) -> bool {
     shown
 }
 
+fn show_asked(s: &mut App) -> bool {
+    let Some((at, session, request)) = s.notify.asked.take() else { return false };
+    let session = feed::composer::current(&s.rekeyed, &session).to_string();
+    if s.selected() != Some(session.as_str()) || at.elapsed() >= CONNECTING {
+        return false;
+    }
+    if !s.requests.get(&session).is_some_and(|open| open.iter().any(|r| r.id == request && !s.is_settled(&r.id))) {
+        s.notify.asked = Some((at, session, request));
+        return false;
+    }
+    s.asks.show(&session, &request);
+    crate::over::nav::show_decisions(s);
+    true
+}
+
+fn arrive(s: &mut App, click: &Click) -> Route {
+    let route = route(click);
+    if !crate::pairing::on() || route == Route::Nothing {
+        return route;
+    }
+    crate::settings::leave();
+    crate::pairing::close(s);
+    crate::alerts::arrive(s, click.get(HOST_KEY), route)
+}
+
 pub fn tick(s: &mut App, rx: &mut Tx) -> bool {
     let mut changed = false;
     let answered: Vec<String> = s.notify.rx.try_iter().collect();
@@ -244,11 +275,14 @@ pub fn tick(s: &mut App, rx: &mut Tx) -> bool {
         });
     }
     let mut due: Vec<(Instant, Route)> = std::mem::take(&mut s.notify.waiting);
-    due.extend(clicks.iter().map(|c| (now, route(c))));
+    for click in &clicks {
+        due.push((now, arrive(s, click)));
+    }
     let waited = due.len();
     for (at, route) in due {
         act(s, route, at, rx);
     }
+    changed |= show_asked(s);
     changed || !clicks.is_empty() || s.notify.waiting.len() != waited
 }
 
