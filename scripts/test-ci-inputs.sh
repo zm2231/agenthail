@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks which changes run the package, app and iPhone jobs, and that every packaging script the package job runs, every file the app jobs' scripts name, and every file with iPhone-only code, is one of their inputs.
+# Checks which changes run the package, app and iPhone jobs, and that every packaging script the package job runs, every file the app jobs' scripts name, every file outside bake/ the app's Rust code names, and every file with iPhone-only code, is one of their inputs.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -60,6 +60,8 @@ check app "a change to the app's library runs it" true pull_request feature fals
 check app "a change to the app's shared screens runs it" true pull_request feature false "" bake/ui/src/lib.rs
 check app "a toolchain change runs it" true pull_request feature false "" bake/rust-toolchain.toml
 check app "a bundle script change runs it" true pull_request feature false "" bake/scripts/release-bundle.sh
+check app "a change to the Mac shortcuts its tests read runs it" true pull_request feature false "" native/macOS/SharedAppShortcuts.swift
+check app "a change to the background art its tests read runs it" true push "" false "" internal/uiconf/art/field-dark.jpg
 check app "a Go change skips it" false pull_request feature false "" internal/daemon/daemon.go go.mod
 check app "a change to the input list runs it" true pull_request feature false "" scripts/app-inputs.txt
 check app "a stack diffs against its base" false pull_request feature true main internal/cli/run.go
@@ -129,6 +131,16 @@ covered() {
 }
 ONLY='^(scripts|packaging|bake/scripts)/' covered package-inputs.txt package
 covered app-inputs.txt app-test app-build
+git -C "$ROOT" grep -hoE '(\.\./){2,}[A-Za-z0-9_][A-Za-z0-9_.{}/-]*' -- 'bake/*.rs' |
+	sed -E -e 's#^(\.\./)+##' -e 's/\{[^}]*\}/*/g' | sort -u >"$WORK/outside"
+found=0
+while read -r pattern; do
+	while read -r path; do
+		found=$((found + 1))
+		grep -qxF "$path" "$WORK/covered" || fail "the app's Rust code reads $path, which scripts/app-inputs.txt does not name"
+	done < <(git -C "$ROOT" ls-files -- ":(glob)$pattern")
+done <"$WORK/outside"
+[ "$found" -gt 0 ] || fail "found no files outside bake/ that the app's Rust code reads"
 
 # main.rs is exempt although it declares Apple-only modules (target_vendor): nearly every app change touches it.
 git -C "$ROOT" ls-files -- $(sed 's/^/:(glob)/' "$ROOT/scripts/iphone-inputs.txt") >"$WORK/covered"
