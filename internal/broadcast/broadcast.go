@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -14,6 +13,7 @@ import (
 	"github.com/zm2231/agenthail/internal/coordinator"
 	"github.com/zm2231/agenthail/internal/delivery"
 	"github.com/zm2231/agenthail/internal/hosts"
+	"github.com/zm2231/agenthail/internal/projectresolve"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
 )
@@ -71,7 +71,7 @@ func projects(reg *registry.Registry) (map[string]Project, error) {
 	}
 	for _, spec := range coordinators {
 		if _, ok := found[spec.ProjectID]; !ok {
-			found[spec.ProjectID] = Project{ID: spec.ProjectID, DisplayName: filepath.Base(spec.ProjectRoot)}
+			found[spec.ProjectID] = Project{ID: spec.ProjectID, DisplayName: projectresolve.CoordinatorProjectName(spec)}
 		}
 	}
 	return found, nil
