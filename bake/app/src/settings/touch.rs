@@ -203,7 +203,7 @@ fn list(s: &Prefs, whole: bool, under: f32, k: &Kit) -> El {
     let away = whole.then(|| standing::unreached(s, k)).flatten();
     let rest = (standing::paired(s) && standing::known(s)).then(|| {
         let words = format!("Other settings are changed in Agenthail on {}.", crate::pairing::here());
-        row().w_full().px(space::S8).child(parts::wrapped(text(words).key("settings-elsewhere").font(k.text(META)).color(theme::ink2())))
+        col().w_full().px(space::S8).child(parts::wrapped(text(words).key("settings-elsewhere").font(k.text(META)).color(theme::ink2())))
     });
     let rows = col()
         .w_full()
@@ -255,7 +255,7 @@ fn stacked(s: &Prefs, page: El, shape: Shape, still: bool, k: &Kit) -> El {
 }
 
 pub fn side_width() -> f32 {
-    (SIDE * form::text_scale()).min(form::shape().size.0 * SIDE_MOST)
+    (SIDE * crate::ui::text_size::now()).min(form::shape().size.0 * SIDE_MOST)
 }
 
 fn cover(list: &str, k: &Kit) -> Option<El> {

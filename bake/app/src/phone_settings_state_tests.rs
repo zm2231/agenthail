@@ -201,3 +201,41 @@ fn a_text_size_picked_while_the_computer_is_away_applies_at_once_and_is_saved_la
     }
     assert!(written().iter().any(|w| w.starts_with("POST /api/v1/ui") && w.contains("= 1.3")), "{:?}", written());
 }
+
+struct Window(std::rc::Rc<std::cell::RefCell<Vec<&'static str>>>);
+
+impl crate::settings::place::Place for Window {
+    fn show(&self) {
+        self.0.borrow_mut().push("shown");
+    }
+    fn hide(&self) {
+        self.0.borrow_mut().push("hidden");
+    }
+}
+
+#[test]
+fn closing_the_computers_sheet_comes_back_to_the_page_it_was_opened_from() {
+    if !at("closing_the_computers_sheet_comes_back_to_the_page_it_was_opened_from") {
+        return;
+    }
+    let mut rt = begin((PHONE.0, 3000.0));
+    feed::computers::open(vec![paired("desk"), paired("attic")], Some("desk"));
+    let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    crate::settings::keep(rune::App::new(crate::settings::app()).handle(), Window(seen.clone()));
+    let dir = Dir::new("computers-sheet");
+    let mut main = runtime(app(sessions(&["a"]), &dir), PHONE);
+    main.frame(DT);
+    read(&mut rt);
+    goto(&mut rt, COMPUTERS);
+    press(&mut rt, "settings-add-computer");
+    assert_eq!(*seen.borrow(), ["hidden"]);
+    main.update(|s, _| assert!(crate::ui::delivery::poll(s)));
+    main.update(|s, _| crate::pairing::close(s));
+    assert_eq!(*seen.borrow(), ["hidden", "shown"]);
+    assert!(rt.state.tab == COMPUTERS && shown(&rt, "settings-front"), "the page is where it was");
+    main.update(|s, _| {
+        crate::pairing::open(s);
+        crate::pairing::close(s);
+    });
+    assert_eq!(seen.borrow().len(), 2, "a sheet opened from the chats closes to the chats");
+}

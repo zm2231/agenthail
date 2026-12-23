@@ -16,9 +16,9 @@ fn state(h: &Host) -> (String, Color) {
     }
 }
 
-fn computer(name: &str, (said, color): (String, Color), more: Vec<(String, Color)>, k: &Kit) -> El {
+fn computer(name: &str, state: Option<(String, Color)>, more: Vec<(String, Color)>, k: &Kit) -> El {
     let small = |(words, color): (String, Color)| parts::wrapped(text(words).font(k.text(META)).color(color));
-    col().w_full().gap(space::S2).px(space::S16).py(space::S12).child(parts::told(text(name.to_string()).font(k.text(BODY)).color(theme::ink()))).child(small((said, color))).children(more.into_iter().map(small))
+    col().w_full().gap(space::S2).px(space::S16).py(space::S12).child(parts::told(text(name.to_string()).font(k.text(BODY)).color(theme::ink()))).children(state.map(small)).children(more.into_iter().map(small))
 }
 
 fn other(s: &Prefs, h: &Host, k: &Kit) -> El {
@@ -26,7 +26,7 @@ fn other(s: &Prefs, h: &Host, k: &Kit) -> El {
     let (id, reason) = (format!("computer-{}", h.id), told(&h.detail));
     let open = s.overview.shows(&id);
     let more = [(reason.clone().filter(|_| open), theme::ink2()), (told(&h.notice), theme::fail())].into_iter().filter_map(|(words, color)| Some((words?, color))).collect();
-    let row = computer(&h.name, state(h), more, k);
+    let row = computer(&h.name, Some(state(h)), more, k);
     let row = if reason.is_none() {
         row
     } else {
@@ -44,8 +44,8 @@ fn add(s: &mut Prefs) {
 }
 
 pub fn page(s: &Prefs, k: &Kit) -> El {
-    let here = if standing::away(s) { "Can't be reached" } else { "This phone is connected here" };
-    let mut rows = vec![computer(&crate::pairing::here(), (here.into(), theme::ink2()), Vec::new(), k).key("settings-computer-here")];
+    let here = (!standing::away(s)).then(|| ("This phone is connected here".into(), theme::ink2()));
+    let mut rows = vec![computer(&crate::pairing::here(), here, Vec::new(), k).key("settings-computer-here")];
     match &s.base {
         None => rows.push(parts::words("Reading the other computers…", k)),
         Some(Ok(b)) => rows.extend(b.daemon.hosts.iter().flatten().map(|h| other(s, h, k))),

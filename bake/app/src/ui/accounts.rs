@@ -337,6 +337,7 @@ const METER_GAP: f32 = 8.0;
 const LABEL: f32 = 86.0;
 const PERCENT: f32 = 36.0;
 const RESETS: f32 = 110.0;
+const RESETS_TOUCH: f32 = 124.0;
 const BAR_LEAST: f32 = 120.0;
 const LARGE: f32 = 1.2;
 
@@ -354,11 +355,11 @@ fn meter_row<S: Reads>(s: &S, m: &Meter, k: &Kit) -> El {
     let label = if form::touch() { label.wrap() } else { label.truncate() };
     let percent = text(format!("{pct:.0}%")).font(k.text(META)).color(color);
     let resets = text(resets).font(k.text(META)).color(ink3());
-    let words = [LABEL, PERCENT, RESETS].map(|w| k.text_size(w));
+    let words = [LABEL, PERCENT, if form::touch() { RESETS_TOUCH } else { RESETS }].map(|w| k.text_size(w));
     let line = row().w_full().gap(METER_GAP).items_center();
     if crate::settings::parts::card_room(CARD_PAD) - words.iter().sum::<f32>() - 3.0 * METER_GAP < BAR_LEAST {
         let line = line.child(label.grow(1.0).min_w(0.0)).child(percent.shrink_by(0.0));
-        if form::touch() && form::text_scale() > LARGE {
+        if form::touch() && super::text_size::now() > LARGE {
             return col().w_full().gap(4.0).py(2.0).child(line).child(track.key("usage-bar").w_full()).child(resets.wrap());
         }
         let line = line.child(resets.shrink_by(0.0));

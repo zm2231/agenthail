@@ -38,7 +38,7 @@ pub fn room() -> Option<f32> {
     let shape = form::shape();
     let shape = shape.fold.map_or(shape, |fold| crate::shell::narrow::half(shape, fold).1);
     let [_, right, _, left] = shape.safe;
-    form::compact().then(|| shape.size.0 - left - right - 2.0 * (gutter() + theme::space::S16))
+    form::compact().then(|| shape.size.0 - left - right + form::beside_clock() - 2.0 * (gutter() + theme::space::S16))
 }
 
 pub fn segments(control: SegmentedControl, in_card: bool, k: &Kit) -> SegmentedControl {

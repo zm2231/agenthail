@@ -381,6 +381,33 @@ fn every_settings_page_fits_every_phone_width_with_controls_big_enough_for_a_fin
 }
 
 #[test]
+fn a_paired_phone_fits_every_page_and_its_list_at_normal_and_largest_text() {
+    if !isolated("settings_touch::a_paired_phone_fits_every_page_and_its_list_at_normal_and_largest_text") {
+        return;
+    }
+    VIEW_ONLY.store(true, std::sync::atomic::Ordering::Relaxed);
+    let mut rt = phone(PHONE);
+    let mut found = std::collections::BTreeSet::new();
+    for scale in [1.0, 1.6] {
+        crate::look::hold_text_scale(Some(scale));
+        for size in [PHONE, COVER, UPRIGHT, SIDEWAYS] {
+            rt.set_viewport(size, 1.0);
+            settle(&mut rt);
+            if shown(&rt, "settings-back") {
+                press(&mut rt, "settings-back");
+            }
+            found.append(&mut faults(&mut rt, &format!("the list at {scale}"), size));
+            for i in pages(&rt) {
+                show(&mut rt, i);
+                found.append(&mut faults(&mut rt, &format!("{} at {scale}", pages_of::name(i)), size));
+                found.extend(rt.overflow_warnings().into_iter().map(|w| format!("{} at {scale}, {}: {}", pages_of::name(i), size.0, w.message)));
+            }
+        }
+    }
+    assert!(found.is_empty(), "{}", found.into_iter().collect::<Vec<_>>().join("\n"));
+}
+
+#[test]
 fn every_choice_stays_in_its_column_beside_the_clock_at_larger_text() {
     if !isolated("settings_touch::every_choice_stays_in_its_column_beside_the_clock_at_larger_text") {
         return;

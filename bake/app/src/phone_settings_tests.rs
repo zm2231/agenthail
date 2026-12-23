@@ -179,6 +179,7 @@ fn begin(alerts: Permission) {
         chat("s3", "codex", json!({"name": "Fix the flaky import test"})),
     ];
     crate::settings::overview::sessions_changed(&std::sync::Arc::new(chats), &[], Some(2));
+    crate::pairing::answers_as("studio");
 }
 
 const PAGES: [(usize, &str); 11] = [(pages_of::ALERTS, "alerts"), (pages_of::TEXT_SIZE, "text-size"), (usage::TAB, "usage"), (4, "messages"), (0, "apps"), (pages_of::COMPUTERS, "computers"), (1, "general"), (2, "colours"), (3, "phones"), (5, "claude"), (6, "agents")];
