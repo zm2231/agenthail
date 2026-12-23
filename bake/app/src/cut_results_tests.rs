@@ -15,6 +15,7 @@ struct Bodies {
     script: HashMap<String, VecDeque<(u16, Value)>>,
     held: HashMap<String, std::sync::mpsc::Receiver<()>>,
     asked: Vec<String>,
+    more: std::collections::HashSet<String>,
     started: Vec<(String, std::time::Instant)>,
 }
 
@@ -26,21 +27,35 @@ impl Bodies {
         let gate = {
             let mut b = this.lock().unwrap();
             b.asked.push(path.to_string());
-            if q["start"] == "0" {
+            if q["start"] == "0" || !b.more.contains(&r) {
                 b.started.push((r.clone(), std::time::Instant::now()));
             }
             if let Some(reply) = b.script.get_mut(&r).and_then(VecDeque::pop_front) {
+                b.more.remove(&r);
                 return reply;
             }
             b.held.remove(&r)
         };
-        let answered = |b: &Bodies| {
+        let answered = |b: &mut Bodies| {
             let (text, version) = b.texts[&r].clone();
             let start: usize = q["start"].parse().unwrap();
+            if q.get("version").is_some_and(|v| *v != version.to_string()) {
+                b.more.remove(&r);
+                return (409, json!({"error": {"code": "body_rewritten", "message": "rewritten"}, "version": version, "total": text.len()}));
+            }
+            if start > text.len() {
+                b.more.remove(&r);
+                return (400, json!({"error": {"code": "invalid_range", "message": "The body range is invalid."}}));
+            }
             let end = (start + b.piece).min(text.len());
+            if end < text.len() {
+                b.more.insert(r.clone());
+            } else {
+                b.more.remove(&r);
+            }
             (200, json!({"sessionId": "a", "bodyRef": r, "version": version, "start": start, "end": end, "total": text.len(), "body": &text[start..end], "truncated": end < text.len()}))
         };
-        let early = answered(&this.lock().unwrap());
+        let early = answered(&mut this.lock().unwrap());
         match gate {
             Some(gate) => {
                 let _ = gate.recv();
@@ -227,6 +242,8 @@ fn an_open_result_that_keeps_growing_never_shrinks_and_reads_at_most_once_a_seco
     assert!(started.len() >= 3, "a read when opened, more while it grew, and one after: {gaps:?}");
     assert!(gaps.iter().all(|g| *g >= std::time::Duration::from_secs(1)), "each read starts a second or more after the last one: {gaps:?}");
     assert_eq!(item(&rt, 1).text, last);
+    let starts: Vec<usize> = Bodies::asked_for(&bodies, "ref/1").iter().map(|p| p.split("start=").nth(1).and_then(|v| v.split('&').next()).unwrap().parse().unwrap()).collect();
+    assert!(starts[0] == 0 && starts[1..].iter().all(|s| *s >= 8 << 10), "only the first read takes it from the start; later ones ask for what it grew by: {starts:?}");
     let copy = copied(&rt).unwrap_or_default();
     assert!(copy.len() >= pressed.len() && last.starts_with(&copy), "Copy gives at least all the output there was when pressed: {} of {}", copy.len(), pressed.len());
 }

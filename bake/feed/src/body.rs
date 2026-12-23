@@ -13,9 +13,21 @@ pub enum Miss {
     Failed(String),
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Body {
+    pub text: String,
+    pub version: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Held<'a> {
+    pub text: &'a str,
+    pub version: &'a str,
+}
+
 struct Read {
     body: String,
-    pinned: bool,
+    version: Option<String>,
     pieces: usize,
 }
 
@@ -25,8 +37,8 @@ enum Stop {
 }
 
 impl Client {
-    pub fn full_body(&self, session: &str, body_ref: &str) -> Result<String, Miss> {
-        read_body(|start, version| {
+    pub fn full_body(&self, session: &str, body_ref: &str, held: Option<Held>) -> Result<Body, Miss> {
+        read_body(held, |start, version| {
             let mut path = format!("/api/v1/session-stream-body?id={}&ref={}&start={start}", enc(session), enc(body_ref));
             if let Some(v) = version {
                 path.push_str(&format!("&version={}", enc(v)));
@@ -36,12 +48,19 @@ impl Client {
     }
 }
 
-pub fn read_body(mut fetch: impl FnMut(usize, Option<&str>) -> Result<Value, (u16, String)>) -> Result<String, Miss> {
+pub fn read_body(held: Option<Held>, mut fetch: impl FnMut(usize, Option<&str>) -> Result<Value, (u16, String)>) -> Result<Body, Miss> {
+    if let Some(held) = held {
+        match pass(&mut fetch, Some(held)) {
+            Ok(read) => return Ok(Body { text: read.body, version: read.version }),
+            Err(Stop::Rewritten | Stop::Miss(Miss::Failed(_))) => {}
+            Err(Stop::Miss(miss)) => return Err(miss),
+        }
+    }
     for _ in 0..RESTARTS {
-        match pass(&mut fetch) {
-            Ok(read) if read.pinned || read.pieces == 1 => return Ok(read.body),
-            Ok(read) => match pass(&mut fetch) {
-                Ok(again) if again.body == read.body => return Ok(read.body),
+        match pass(&mut fetch, None) {
+            Ok(read) if read.version.is_some() || read.pieces == 1 => return Ok(Body { text: read.body, version: read.version }),
+            Ok(read) => match pass(&mut fetch, None) {
+                Ok(again) if again.body == read.body => return Ok(Body { text: read.body, version: None }),
                 Ok(_) | Err(Stop::Rewritten) => {}
                 Err(Stop::Miss(miss)) => return Err(miss),
             },
@@ -52,17 +71,22 @@ pub fn read_body(mut fetch: impl FnMut(usize, Option<&str>) -> Result<Value, (u1
     Err(Miss::Failed("it kept changing while loading".into()))
 }
 
-fn pass(fetch: &mut impl FnMut(usize, Option<&str>) -> Result<Value, (u16, String)>) -> Result<Read, Stop> {
-    let (mut body, mut start, mut version, mut total, mut pieces) = (String::new(), 0usize, None::<String>, None::<u64>, 0);
+fn pass(fetch: &mut impl FnMut(usize, Option<&str>) -> Result<Value, (u16, String)>, held: Option<Held>) -> Result<Read, Stop> {
+    let (mut body, mut version) = held.map_or((String::new(), None), |h| (h.text.to_string(), Some(h.version.to_string())));
+    let (mut start, mut total, mut pieces) = (body.len(), None::<u64>, 0);
     loop {
         let value = fetch(start, version.as_deref()).map_err(|(code, text)| refused(code, &text))?;
         pieces += 1;
+        let answered = match &value["version"] {
+            Value::Number(n) => Some(n.to_string()),
+            Value::String(s) if !s.is_empty() => Some(s.clone()),
+            _ => None,
+        };
+        if held.is_some() && pieces == 1 && (answered != version || value["total"].as_u64().is_none_or(|t| t < start as u64)) {
+            return Err(Stop::Rewritten);
+        }
         if start == 0 {
-            version = match &value["version"] {
-                Value::Number(n) => Some(n.to_string()),
-                Value::String(s) if !s.is_empty() => Some(s.clone()),
-                _ => None,
-            };
+            version = answered;
         }
         let now = value["total"].as_u64().unwrap_or_default();
         if version.is_none() && *total.get_or_insert(now) != now {
@@ -74,7 +98,7 @@ fn pass(fetch: &mut impl FnMut(usize, Option<&str>) -> Result<Value, (u16, Strin
             if body.len() as u64 != now {
                 return Err(Stop::Rewritten);
             }
-            return Ok(Read { body, pinned: version.is_some(), pieces });
+            return Ok(Read { body, version, pieces });
         }
         if end <= start {
             return Err(Stop::Miss(Miss::Failed("the daemon stopped returning more of it".into())));
