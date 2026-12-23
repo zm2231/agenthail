@@ -177,3 +177,57 @@ fn on_touch_the_waiting_line_is_two_lines_a_finger_tall_and_opens_the_question_i
     }
     crate::look::release_text_scale();
 }
+
+#[test]
+fn chat_moves_shot() {
+    if std::env::var_os("AGENTHAIL_SHOT_DIR").is_none() || !isolated("phone_pages::chat::chat_moves_shot") {
+        return;
+    }
+    let Some(mut shots) = Shots::new() else { return };
+    form::follow_width();
+    as_phone();
+    for (look, dark) in [("dark", true), ("light", false)] {
+        for screen in [Screen::Phone, Screen::Cover] {
+            let dir = Dir::new("shot-wide");
+            let mut rt = chat_open(&dir, screen, Data::Busy, dark, "a", Chat::Wide);
+            shots.take(&mut rt, screen.size(), &format!("chat-wide-rest-{}-{look}", screen.name()));
+            let (table, _, code, _) = wide_parts(&rt);
+            for block in [code, table] {
+                let y = block[1] + block[3] / 2.0;
+                drag(&mut rt, (block[0] + block[2] - 30.0, y), (block[0] + 30.0, y), |rt| {
+                    rt.frame(DT);
+                });
+            }
+            shots.take(&mut rt, screen.size(), &format!("chat-wide-scrolled-{}-{look}", screen.name()));
+        }
+        for (from, to) in [(Screen::Upright, Screen::Cover), (Screen::Cover, Screen::Upright)] {
+            for (place, back) in [("middle", 500.0), ("end", 0.0)] {
+                let dir = Dir::new("shot-fold");
+                let mut rt = chat_open(&dir, from, Data::Busy, dark, "a", Chat::Long);
+                if back > 0.0 {
+                    let y = offset(&rt) - back;
+                    rt.update(move |_, tx| tx.scroll_to_y("transcript-a", y));
+                    settle(&mut rt);
+                }
+                let tag = format!("chat-fold-{place}-{}-to-{}", from.name(), to.name());
+                shots.take(&mut rt, from.size(), &format!("{tag}-1-before-{look}"));
+                reshape(&mut rt, to);
+                shots.take(&mut rt, to.size(), &format!("{tag}-2-after-{look}"));
+                reshape(&mut rt, from);
+                shots.take(&mut rt, from.size(), &format!("{tag}-3-back-{look}"));
+            }
+        }
+        for screen in [Screen::Cover, Screen::Phone] {
+            let dir = Dir::new("shot-waiting");
+            let mut rt = chat_open(&dir, screen, Data::Busy, dark, "x", Chat::Waiting);
+            asking(&mut rt, "q2");
+            shots.take(&mut rt, screen.size(), &format!("chat-waiting-several-{}-{look}", screen.name()));
+            let line = presented(&rt, "question-line");
+            let (x, y) = (line[0] + line[2] / 2.0, line[1] + line[3] / 2.0);
+            rt.touch(3, rune::TouchPhase::Started, x, y, 0.0);
+            rt.touch(3, rune::TouchPhase::Ended, x, y, 0.1);
+            settle(&mut rt);
+            shots.take(&mut rt, screen.size(), &format!("chat-waiting-tapped-{}-{look}", screen.name()));
+        }
+    }
+}
