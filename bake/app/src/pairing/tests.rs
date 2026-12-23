@@ -161,7 +161,7 @@ impl Fake {
             },
             "/api/v1/version" => (200, json!({"pushRelayUrl": self.base})),
             "/api/v1/requests" => (200, json!({"requests": *self.requests.lock().unwrap()})),
-            "/api/v1/hosts" => (200, json!({"hosts": others.iter().map(|f| json!({"id": f.id, "name": f.id, "state": "connected"})).collect::<Vec<_>>()})),
+            "/api/v1/hosts" => (200, json!({"hosts": others.iter().map(|f| json!({"id": f.id, "name": f.id, "state": if f.up.load(Ordering::Acquire) { "connected" } else { "unreachable" }})).collect::<Vec<_>>()})),
             "/api/v1/extensions" if path.contains("host=") => (502, json!({"error": {"code": "not_relayed", "message": "pages aren't passed on"}})),
             "/api/v1/extensions" => (200, json!({"host": "running", "extensions": [{"id": format!("notes-{}", self.id), "label": format!("Notes on {}", self.id), "state": "loaded", "page": {"port": 4400, "entry": "/", "published": true}}]})),
             "/api/v1/web-session" => (200, json!({"name": "s", "value": self.id, "expiresAt": "2099-01-01T00:00:00Z"})),
@@ -526,4 +526,96 @@ fn a_phone_whose_only_computer_is_gone_can_still_reach_its_computers_and_add_one
     until(&mut rt, "its computers", |rt| rt.find("computers-add").is_some());
     press(&mut rt, "computers-add");
     until(&mut rt, "the way to pair", |rt| rt.find("pairing-paste").is_some());
+}
+
+fn line(rt: &Runtime<App>) -> Option<String> {
+    rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("/connect-line")).and_then(|e| e.text)
+}
+
+fn recheck(rt: &mut Runtime<App>) {
+    rt.update(|s, _| s.pair.checked = Some(Instant::now() - super::ASLEEP));
+}
+
+fn moved(a: &Arc<Fake>, b: &Arc<Fake>) -> Runtime<App> {
+    let mut rt = both(a, b, &Arc::default());
+    assert_eq!((line(&rt), super::left(&rt.state)), (None, None));
+    a.up.store(false, Ordering::Release);
+    until(&mut rt, "h-b to take over and say so", |rt| live(rt, "h-b") && line(rt).as_deref() == Some("Can't reach h-a · showing h-b"));
+    assert_eq!(super::left(&rt.state), Some("h-a"));
+    rt
+}
+
+#[test]
+fn moving_off_a_lost_computer_says_so_until_it_is_back_among_what_is_shown() {
+    if !isolated("moving_off_a_lost_computer_says_so_until_it_is_back_among_what_is_shown") {
+        return;
+    }
+    let (a, b) = (Fake::start("h-a"), Fake::start("h-b"));
+    let mut rt = moved(&a, &b);
+    until(&mut rt, "who h-b is joined to", |rt| rt.state.pair.members.is_some());
+    assert!(!super::covered(&rt.state), "nothing of h-a's is read");
+    assert!(rt.find("connect-switch").is_none());
+
+    b.up.store(false, Ordering::Release);
+    crate::ui::connect::changed(&rt.state);
+    until(&mut rt, "both to be named", |rt| line(rt).is_some_and(|l| l.starts_with("Can't reach h-a or h-b")));
+    b.up.store(true, Ordering::Release);
+    crate::ui::connect::changed(&rt.state);
+    until(&mut rt, "h-a alone again", |rt| line(rt).as_deref() == Some("Can't reach h-a · showing h-b"));
+
+    a.up.store(true, Ordering::Release);
+    recheck(&mut rt);
+    until(&mut rt, "the line to go", |rt| line(rt).is_none());
+    assert_eq!((at(&rt).as_deref(), super::left(&rt.state)), (Some("h-b"), None), "and the page stays where it is");
+    rt.update(|s, _| crate::over::inbox::changed(s));
+    until(&mut rt, "h-a to be read through h-b", |rt| super::covered(&rt.state));
+}
+
+#[test]
+fn a_lost_computer_that_is_back_but_not_joined_offers_the_way_to_it() {
+    if !isolated("a_lost_computer_that_is_back_but_not_joined_offers_the_way_to_it") {
+        return;
+    }
+    let (a, b) = (Fake::start("h-a"), Fake::start("h-b"));
+    let mut rt = both(&a, &b, &Arc::default());
+    b.others.lock().unwrap().clear();
+    a.up.store(false, Ordering::Release);
+    until(&mut rt, "h-b to take over", |rt| live(rt, "h-b") && rt.state.pair.members.is_some());
+    assert_eq!(line(&rt).as_deref(), Some("Can't reach h-a · showing h-b"));
+    a.up.store(true, Ordering::Release);
+    recheck(&mut rt);
+    until(&mut rt, "h-a to be back", |rt| line(rt).as_deref() == Some("h-a is back"));
+    assert_eq!((at(&rt).as_deref(), super::left(&rt.state)), (Some("h-b"), None), "nothing moves by itself");
+    assert!(!super::covered(&rt.state), "h-a answers, but h-b doesn't pass on its work");
+    press(&mut rt, "connect-switch");
+    until(&mut rt, "h-a", |rt| live(rt, "h-a"));
+    assert_eq!(line(&rt), None);
+
+    a.up.store(false, Ordering::Release);
+    until(&mut rt, "h-b again", |rt| live(rt, "h-b") && line(rt).is_some());
+    rt.update(|s, _| super::switch::to(s, "h-b"));
+    until(&mut rt, "h-b, picked by hand", |rt| live(rt, "h-b"));
+    assert_eq!((line(&rt), super::left(&rt.state)), (None, None), "a computer the person picked isn't explained");
+}
+
+#[test]
+fn a_phone_with_three_joined_computers_names_only_the_one_it_lost() {
+    if !isolated("a_phone_with_three_joined_computers_names_only_the_one_it_lost") {
+        return;
+    }
+    let (a, b, c) = (Fake::start("h-a"), Fake::start("h-b"), Fake::start("h-c"));
+    *c.others.lock().unwrap() = vec![a.clone(), b.clone()];
+    let mut rt = both(&a, &b, &Arc::default());
+    *a.others.lock().unwrap() = vec![b.clone(), c.clone()];
+    *b.others.lock().unwrap() = vec![a.clone(), c.clone()];
+    rt.update(|s, _| super::open(s));
+    until(&mut rt, "all three", |_| computers::with(|k| k.all().len()) == Some(3));
+    rt.update(|s, _| super::close(s));
+    a.up.store(false, Ordering::Release);
+    until(&mut rt, "another one to take over", |rt| at(rt).as_deref() != Some("h-a") && rt.state.snapshots > 0);
+    rt.update(|s, _| crate::over::inbox::changed(s));
+    until(&mut rt, "what the joined ones say", |rt| rt.state.ov.inbox.inbox.as_ref().is_some_and(|i| !i.pending));
+    assert_eq!(rt.state.ov.inbox.inbox.as_ref().unwrap().notes, ["h-a isn't answering, so its decisions aren't shown."]);
+    assert!(line(&rt).is_some_and(|l| l.starts_with("Can't reach h-a · showing ")));
+    assert!(!super::covered(&rt.state));
 }

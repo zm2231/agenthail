@@ -55,6 +55,7 @@ pub struct Pairing {
     checking: bool,
     checked: Option<Instant>,
     removed_by: Option<String>,
+    left: Option<String>,
 }
 
 struct Scan {
@@ -83,6 +84,7 @@ impl Default for Pairing {
             checking: false,
             checked: None,
             removed_by: None,
+            left: None,
         }
     }
 }
@@ -259,7 +261,10 @@ pub fn take(s: &mut App, done: Done) {
                 s.pair.invite = None;
             }
         }
-        Done::Members(members) => s.pair.members = Some(members),
+        Done::Members(members) => {
+            s.pair.members = Some(members);
+            rejoined(s);
+        }
         Done::Joining(host, now) => {
             if now == Joining::Joined {
                 s.pair.standing.insert(host.clone(), Standing::Answers);
@@ -272,6 +277,46 @@ pub fn take(s: &mut App, done: Done) {
         Done::Seen(_) if s.pair.scan.is_none() => {}
         Done::Seen(Ok(code)) => offered(s, &code),
         Done::Seen(Err(why)) => (s.pair.scan, s.pair.error) = (None, Some(why)),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Left {
+    Away(String),
+    Back(String),
+}
+
+pub fn left_behind(s: &App) -> Option<Left> {
+    let host = s.pair.left.clone()?;
+    Some(if s.pair.standing.get(&host) == Some(&Standing::Answers) { Left::Back(host) } else { Left::Away(host) })
+}
+
+pub fn left(s: &App) -> Option<&str> {
+    s.pair.left.as_deref().filter(|host| s.pair.standing.get(*host) != Some(&Standing::Answers))
+}
+
+pub fn covered(s: &App) -> bool {
+    let read = |host: &str| s.ov.inbox.inbox.as_ref().is_some_and(|found| found.parts.iter().any(|p| p.host == host && p.read && p.unread.is_none()));
+    computers::with(|b| b.all().iter().all(|c| if s.pair.at.as_ref() == Some(&c.host_id) { s.snapshots > 0 && s.link.problem.is_none() } else { read(&c.host_id) })).unwrap_or(true)
+}
+
+fn rejoined(s: &mut App) {
+    let joined = |host: &str| s.pair.members.as_ref().is_some_and(|all| all.iter().any(|m| m.id == host));
+    let over = s.pair.left.as_deref().is_some_and(|host| computers::with(|b| b.get(host).is_none()) == Some(true) || s.pair.standing.get(host) == Some(&Standing::Answers) && joined(host));
+    if over {
+        s.pair.left = None;
+    }
+}
+
+#[cfg(test)]
+pub fn moved_from(s: &mut App, host: &str, answers: bool) {
+    (s.pair.at, s.pair.checked, s.pair.left) = (computers::current().map(|c| c.host_id), Some(Instant::now()), Some(host.into()));
+    s.pair.standing.insert(host.into(), if answers { Standing::Answers } else { Standing::Silent });
+}
+
+pub fn go_back(s: &mut App) {
+    if let Some(host) = s.pair.left.clone() {
+        switch::to(s, &host);
     }
 }
 
@@ -329,7 +374,7 @@ pub fn tick(s: &mut App) {
         return;
     }
     let Some(since) = s.pair.down_since else {
-        let wait = if s.pair.sheet { AGAIN } else { ASLEEP };
+        let wait = if s.pair.sheet || s.pair.left.is_some() { AGAIN } else { ASLEEP };
         let silent = s.pair.standing.values().any(|standing| *standing == Standing::Silent);
         if silent && s.pair.checked.is_none_or(|at| wake::due_after(at, wait)) {
             check(s);
@@ -391,6 +436,7 @@ fn settle(s: &mut App, found: Vec<(Computer, Standing)>) {
     let found: Vec<(String, Standing)> = found.into_iter().map(|(computer, standing)| (computer.host_id, standing)).collect();
     let back = found.iter().any(|(host, standing)| *standing == Standing::Answers && s.pair.standing.get(host) == Some(&Standing::Silent));
     s.pair.standing.extend(found.iter().cloned());
+    rejoined(s);
     if back {
         crate::over::extensions::changed(s);
         crate::ui::new_session::reached(s);
@@ -403,7 +449,11 @@ fn settle(s: &mut App, found: Vec<(Computer, Standing)>) {
     let answers = found.iter().find(|(host, standing)| *host != at && *standing == Standing::Answers).map(|(host, _)| host.clone());
     let next = answers.or_else(|| computers::with(|b| b.all().first().map(|c| c.host_id.clone())).flatten().filter(|_| removed));
     match next {
-        Some(next) => switch::to(s, &next),
+        Some(next) => {
+            let left = if removed { s.pair.left.take().filter(|host| *host != next) } else { Some(at) };
+            switch::to(s, &next);
+            s.pair.left = left;
+        }
         None if removed => switch::signed_out(s),
         None => {}
     }

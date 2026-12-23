@@ -213,6 +213,11 @@ fn shot_connection() {
                 rt.update(|s, _| s.ov.drawer.open = false);
                 frames(&mut rt);
                 shots.take(&mut rt, screen.size(), &format!("link-several-page{size}-{}-{look}", screen.name()));
+                for (name, answers) in [("moved", false), ("back", true)] {
+                    let mut rt = at(&dir, screen, Data::Busy, dark, Route::Home);
+                    moved(&mut rt, answers);
+                    shots.take(&mut rt, screen.size(), &format!("link-{name}{size}-{}-{look}", screen.name()));
+                }
                 paired_with(Some("Studio"));
                 for (name, data, why) in &states {
                     let mut rt = at(&dir, screen, Data::Busy, dark, Route::Home);
@@ -521,6 +526,16 @@ fn the_count_of_working_chats_gives_way_before_the_word_chats_is_cut() {
     assert!(fits && gives_way, "the shapes cover both: {fits} {gives_way}");
 }
 
+fn moved(rt: &mut Runtime<App>, answers: bool) {
+    feed::computers::with(|b| b.choose("h2"));
+    rt.update(move |s, _| {
+        crate::pairing::moved_from(s, "h1", answers);
+        (s.fixtures, s.snapshots) = (None, 3);
+    });
+    polled(rt);
+    frames(rt);
+}
+
 fn away() -> feed::connect::Problem {
     feed::connect::Problem::Away("Studio".into())
 }
@@ -665,6 +680,28 @@ fn the_connection_line_sits_under_the_page_bar_and_keeps_its_words_and_button_wh
         }
     }
     assert!(own_line, "Try again takes its own line where it doesn't fit beside the words");
+}
+
+#[test]
+fn the_way_back_to_a_computer_is_whole_on_every_shape() {
+    if !isolated("phone_frame::the_way_back_to_a_computer_is_whole_on_every_shape") {
+        return;
+    }
+    form::follow_width();
+    three_computers();
+    let dir = Dir::new("frame-back");
+    for screen in SHAPES {
+        for (_, scale) in TEXTS {
+            crate::look::hold_text_scale(Some(scale));
+            let mut rt = at(&dir, screen, Data::Busy, false, Route::Home);
+            moved(&mut rt, true);
+            let when = format!("{} at {scale}", screen.name());
+            let (link, words, button) = (rt.presented("page-link").unwrap().0, rt.presented("connect-line").unwrap().0, rt.presented("connect-switch").unwrap().0);
+            assert!(says(&rt, "Studio is back") && says(&rt, "Switch to Studio"), "{when}: {:?}", texts(&rt));
+            assert!(button[2] >= form::TARGET && button[3] >= form::TARGET - 0.5 && button[0] + button[2] <= link[0] + link[2] + 0.5, "{when}: {button:?} in {link:?}");
+            assert!(words[0] + words[2] <= button[0] + 0.5 || words[1] + words[3] <= button[1] + 0.5, "{when}: {words:?} and {button:?} don't overlap");
+        }
+    }
 }
 
 #[test]
