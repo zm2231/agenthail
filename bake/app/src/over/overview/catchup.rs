@@ -265,7 +265,7 @@ pub fn changed(s: &App, p: &Project, k: &Kit) -> Option<El> {
         let chevron = icon(if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, k.text_size(12.0)).color(theme::ink3());
         line = line.child(line_part(label, "digest-changes", k).child(chevron).on_press(move |s: &mut App| toggle(s, &fold)));
     }
-    let rows = open.then(|| lines.iter().map(|l| digest_row(s, l, k)).collect::<Vec<_>>()).unwrap_or_default();
+    let rows = if open { lines.iter().map(|l| digest_row(s, l, k)).collect() } else { Vec::new() };
     let slack = ((agenthail_ui::form::target(0.0) - k.text(META).line_px()) / 2.0).max(0.0);
     Some(col().key(DIGEST).w_full().gap(space::S4).mt(-slack).mb(if open { 0.0 } else { -slack }).child(line).children(rows))
 }

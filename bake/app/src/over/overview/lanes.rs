@@ -52,7 +52,7 @@ fn lane(s: &App, key: &str, i: usize, items: &[&Work], k: &Kit) -> El {
 
 fn failed(s: &App, key: &str, said: &str, k: &Kit) -> El {
     let project = key.to_string();
-    let said_above = agenthail_ui::form::touch() && crate::ui::connect::unreached(s);
+    let said_above = agenthail_ui::form::touch() && crate::ui::connect::unreached(s) && crate::ui::connect::bar_shown(s);
     row()
         .key("work-failed")
         .w_full()
@@ -138,9 +138,9 @@ pub fn section(s: &App, p: &Project, k: &Kit) -> El {
     c.child(lanes)
 }
 
-fn group(id: &str, title: &str, count: usize, band: Option<f32>, trailing: Option<El>, rows: impl IntoIterator<Item = El>, more: Option<El>, k: &Kit) -> El {
+fn group(id: &str, title: &str, count: usize, band: Option<f32>, trailing: Option<El>, k: &Kit) -> El {
     let head = parts::heading(title, Some(count.to_string()), k).children(trailing.map(|t| row().grow(1.0).justify_end().child(t.mr(-space::S4))));
-    col().key(id.to_string()).w_full().gap(space::S8).child(super::beside_clock(band, head)).children(rows).children(more.map(|m| m.ml(-space::S4)))
+    col().key(id.to_string()).w_full().gap(space::S8).child(super::beside_clock(band, head))
 }
 
 pub fn touch_sections(s: &App, p: &Project, band: Option<f32>, k: &Kit) -> Vec<El> {
@@ -165,12 +165,12 @@ pub fn touch_sections(s: &App, p: &Project, band: Option<f32>, k: &Kit) -> Vec<E
             let label = if open { "Show fewer".to_string() } else { format!("{} more", f.hidden) };
             parts::text_button(&label, "lane-more-1".into(), k).on_press(move |s: &mut App| super::catchup::toggle(s, &fold_key))
         });
-        out.push(group("lane-1", "Working now", now.len(), band.take(), None, f.shown.iter().map(|w| crate::over::work_row::work_row(s, w, false, k)), more, k));
+        out.push(group("lane-1", "Working now", now.len(), band.take(), None, k).children(f.shown.iter().map(|w| crate::over::work_row::work_row(s, w, false, k))).children(more.map(|m| m.ml(-space::S4))));
     }
     if !next.is_empty() {
         let open = s.ov.d.ledger(key).open();
         let all = all_work(key, &format!("All {open} open →"), k);
-        out.push(group("lane-2", "Up next", next.len(), band.take(), Some(all), next.iter().take(UP_NEXT_SHOWN).map(|w| crate::over::work_row::work_row(s, w, false, k)), None, k));
+        out.push(group("lane-2", "Up next", next.len(), band.take(), Some(all), k).children(next.iter().take(UP_NEXT_SHOWN).map(|w| crate::over::work_row::work_row(s, w, false, k))));
     }
     if out.is_empty() && listed.is_empty() {
         out.push(super::beside_clock(band, parts::words("Nothing open right now.", BODY, theme::ink2(), k).key("work-none")));

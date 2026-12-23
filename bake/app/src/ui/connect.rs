@@ -354,7 +354,7 @@ fn kept_for(s: &App) -> Option<Duration> {
 }
 
 pub fn says_it(s: &App, notice: &str) -> bool {
-    notice.starts_with(crate::OVERVIEW_FAILED) && unreached(s) && s.fixtures.is_none()
+    notice.starts_with(crate::OVERVIEW_FAILED) && unreached(s) && s.fixtures.is_none() && (bar_shown(s) || !catalog_shown(s))
 }
 
 pub fn unreached(s: &App) -> bool {
@@ -362,7 +362,7 @@ pub fn unreached(s: &App) -> bool {
 }
 
 pub fn bar_shown(s: &App) -> bool {
-    drawn(s) && s.fixtures.is_none() && (s.ov.live.kept() || s.link.problem.is_some())
+    drawn(s) && s.fixtures.is_none() && (s.ov.live.kept() || s.link.problem.is_some()) && !crate::over::ui::bottom_bar_covered()
 }
 
 pub fn screen(s: &App, cx: &mut Cx<App>, chrome: &KitTheme) -> Option<El> {
@@ -469,6 +469,24 @@ mod tests {
         assert!(super::bar_shown(&s) && super::says_it(&s, &failed), "a page with chats on it says it in the bar at its top");
         (s.snapshots, s.link.problem) = (0, None);
         assert!(!super::says_it(&s, &failed));
+    }
+
+    #[test]
+    fn a_failed_refresh_still_says_so_while_the_keyboard_covers_the_bar() {
+        use agenthail_ui::form::{self, Form, Shape};
+        let failed = format!("{}Agenthail didn't answer", crate::OVERVIEW_FAILED);
+        let mut s = crate::empty(feed::derive::live::Overview::default(), false);
+        s.snapshots = 3;
+        super::down(&mut s, feed::connect::Problem::NotRunning("http://127.0.0.1:7412".into()));
+        let unfolded = Shape { form: Form::Wide, size: (951.0, 669.0), ..Shape::default() };
+        for (keyboard, covered) in [(0.0, false), (300.0, true)] {
+            form::set(Shape { keyboard, ..unfolded });
+            assert_eq!(super::bar_shown(&s), !covered, "keyboard {keyboard}");
+            assert_eq!(super::says_it(&s, &failed), !covered, "the notice stands in for the bar the keyboard covers");
+        }
+        form::set(Shape { keyboard: 300.0, form: Form::Compact, size: (402.0, 874.0), ..Shape::default() });
+        assert!(super::bar_shown(&s), "a phone keeps the bar at its top above the keyboard");
+        form::set(Shape::default());
     }
 
     fn shown(rt: &Runtime<App>) -> String {
