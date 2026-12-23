@@ -804,11 +804,16 @@ fn a_finger_beside_the_clock_scrolls_the_page_and_a_tap_there_does_nothing() {
     };
     let pages = [
         (Route::Home, "home-page"),
-        (Route::project("p1"), "board"),
         (Route::Work { key: zk("p1", "W1") }, "work-p1-W1"),
         (Route::session("a"), "transcript-a"),
         (Route::Sessions { filter: Default::default(), project: None }, "sessions"),
     ];
+    go(&mut rt, Route::project("p1"));
+    let [_, y, wide, tall] = rect(&rt, "board");
+    assert_eq!(wide, w, "the project page runs below the clock to the edge");
+    let before = rt.scroll_offset_f64("board").unwrap().1;
+    stroke(&mut rt, y + tall * 0.6, y + tall * 0.1);
+    assert!((rt.scroll_offset_f64("board").unwrap().1 - before).abs() > 20.0, "the project page scrolls from beside the clock");
     let mut tried = |rt: &mut Runtime<App>, list: &str| {
         let [x, y, wide, tall] = rect(rt, list);
         assert_eq!(x + wide, w, "{list} takes a finger as far as the edge");
@@ -1534,11 +1539,11 @@ fn a_phone_on_its_side_has_no_usage_bar_and_shows_two_pieces_of_work_over_the_me
         assert!(!shown(&rt, "status-bar") && !shown(&rt, "usage-meters"));
         let (side, foot) = (rect(&rt, "sidebar-list"), rect(&rt, "offline-computers"));
         assert!(foot[0] < side[0] + side[2] && foot[1] + foot[3] <= SIDEWAYS.1 - 20.0, "{foot:?} is at the foot of the sidebar {side:?}");
-        let end = rect(&rt, "lead-line")[1];
+        let end = rect(&rt, "composer-box")[1];
         let mut rows: Vec<[f32; 4]> = rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("work-row-"))).map(|e| e.rect).collect();
         rows.sort_by(|a, b| a[1].total_cmp(&b[1]));
         assert!(rows.len() >= 2 && rows[1][1] + rows[1][3] <= end, "{changes} changes: two whole rows above {end}: {rows:?}");
-        assert_eq!(shown(&rt, "digest-show-all"), changes > 2, "{changes} changes: the rest are one tap away");
+        assert!(shown(&rt, "digest-line"), "{changes} changes: one line says what changed");
 
         go(&mut rt, Route::session("lead"));
         rt.update(|s, _| s.ov.inspector.set_open(true));
