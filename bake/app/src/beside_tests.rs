@@ -99,18 +99,29 @@ fn a_finger_beside_the_clock_catches_a_page_that_is_still_coasting() {
     }
     form::follow_width();
     let dir = Dir::new("beside-coast");
-    let ids: Vec<String> = (0..80).map(|i| format!("c{i}")).collect();
-    let mut rt = runtime(app(sessions(&ids.iter().map(String::as_str).collect::<Vec<_>>()), &dir), SIDEWAYS);
+    let mut rt = runtime(app(sessions(&["a"]), &dir), SIDEWAYS);
     with_a_clock(&mut rt, SIDEWAYS);
-    go(&mut rt, Route::Sessions { filter: Default::default(), project: None });
-    let list = "sessions";
-    slide(&mut rt, "wide-beside-clock", -150.0, 1.0);
+    let list = "gone-exchanges";
+    rt.update(|s, _| {
+        let row: Session = serde_json::from_value(json!({"id": "old", "surface": "claude", "name": "Release notes", "status": "idle", "archived": true})).unwrap();
+        let exchange = |i: usize| feed::gone::Exchange { from: "You".into(), user: format!("Question {i}"), assistant: "An answer.\n".repeat(4) };
+        let mut all = s.sessions.to_vec();
+        all.push(row.clone());
+        s.sessions = all.into();
+        nav::go(s, Route::session("old"));
+        let gone = feed::gone::Gone { row, why: feed::gone::Why::Archived, fix: None, exchanges: (0..60).map(exchange).collect(), read_error: None, history: Default::default(), incomplete: false };
+        let mut m = missing(Look::Found(Box::new(gone)), 0.0);
+        m.id = "old".into();
+        s.missing.insert("old".into(), m);
+    });
+    settle(&mut rt);
+    slide(&mut rt, "wide-beside-clock", 150.0, 1.0);
     let let_go = offset(&rt, list);
     for _ in 0..6 {
         rt.frame(DT);
     }
     let coasting = offset(&rt, list);
-    assert!(coasting > let_go + 10.0, "it coasts on after the finger lifts: {let_go} to {coasting}");
+    assert!(coasting < let_go - 10.0, "it coasts on after the finger lifts: {let_go} to {coasting}");
     let [x, y, w, h] = rt.presented("wide-beside-clock").unwrap().0;
     let (x, y) = (x + w / 2.0, y + h / 2.0);
     rt.touch(9, TouchPhase::Started, x, y, 2.0);
@@ -120,12 +131,12 @@ fn a_finger_beside_the_clock_catches_a_page_that_is_still_coasting() {
         rt.frame(DT);
     }
     assert!((offset(&rt, list) - caught).abs() < 0.5, "a finger holds it still: {caught} to {}", offset(&rt, list));
-    rt.touch(9, TouchPhase::Moved, x, y - 30.0, 2.3);
+    rt.touch(9, TouchPhase::Moved, x, y + 30.0, 2.3);
     rt.frame(DT);
-    let moved = offset(&rt, list) - caught;
+    let moved = caught - offset(&rt, list);
     assert!((20.0..=31.0).contains(&moved), "and moves it from where it stopped: {moved}");
-    rt.touch(9, TouchPhase::Moved, x, y - 30.0, 3.0);
-    rt.touch(9, TouchPhase::Ended, x, y - 30.0, 3.1);
+    rt.touch(9, TouchPhase::Moved, x, y + 30.0, 3.0);
+    rt.touch(9, TouchPhase::Ended, x, y + 30.0, 3.1);
 }
 
 #[test]

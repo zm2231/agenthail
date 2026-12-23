@@ -379,6 +379,11 @@ fn mac_shot() {
     for (look, dark) in [("dark", true), ("light", false)] {
         for (size, name) in [((1440.0, 900.0), "wide"), (crate::shell::onscreen::MIN_SIZE, "narrowest")] {
             shots.take(&mut page_open(&dir, size, |_| {}, dark, Some(listed(Item::Review, 8)), None), size, &format!("mac-page-{name}-{look}"));
+            for (state, tag) in [(Rows::Loading, "loading"), (Rows::Unavailable, "failed")] {
+                let mut rt = page_open(&dir, size, |_| {}, dark, None, None);
+                rows(&mut rt, state);
+                shots.take(&mut rt, size, &format!("mac-page-{tag}-{name}-{look}"));
+            }
             for (which, tag) in [(Item::Review, "review"), (Item::Building, "building"), (Item::Queued, "queued"), (Item::Done, "done")] {
                 let mut rt = item_at(&dir, size, |_| {}, dark, which);
                 shots.take(&mut rt, size, &format!("mac-item-{tag}-{name}-{look}"));

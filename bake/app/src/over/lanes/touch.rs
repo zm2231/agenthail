@@ -11,6 +11,7 @@ use super::{Lanes, pick};
 use crate::App;
 use crate::over::overview::{self, lanes as project, parts};
 use crate::over::{Project, Work, ui, work_row};
+use crate::shell::beside;
 
 const LIST: &str = "lanes";
 const SHOWN: usize = 5;
@@ -19,6 +20,7 @@ const HEADS: [&str; 4] = ["Your move", "Working now", "Up next", "Shipped this w
 const NOTHING: [&str; 4] = ["Nothing waits on you.", "Nobody is working on anything right now.", "Nothing is waiting to be picked up.", "Nothing shipped this week."];
 const FILTER_PAD: f32 = space::S8;
 const ROW: f32 = 84.0;
+const HEADED: usize = 2;
 
 fn show(s: &mut App, lane: Option<usize>, tx: &mut Tx) {
     pick(s, lane);
@@ -30,7 +32,7 @@ fn filter(l: &Lanes, k: &Kit) -> El {
     let at = FILTERS.iter().position(|(_, lane)| *lane == l.lane).unwrap_or(0);
     let control = SegmentedControl::new(&names, Some(at)).label("Show");
     let widest = names.iter().map(|n| rune::text::advance(n, k.ty.ui)).fold(0.0, f32::max) + 2.0 * FILTER_PAD;
-    let fits = widest * names.len() as f32 <= form::column() - 2.0 * form::gutter(0.0);
+    let fits = widest * names.len() as f32 <= form::column() - form::beside_clock() - 2.0 * form::gutter(0.0);
     let control = if fits { ui::filter_wide(control) } else { control.fit() };
     let control = control.on_pick(|s: &mut App, i, tx| show(s, FILTERS.get(i).and_then(|(_, lane)| *lane), tx)).build(k).key("lanes-filter");
     if fits { row().w_full().child(control) } else { row().key("lanes-filter-scroll").w_full().scroll_x().scroll_fade(rune::ScrollFade::strength(18.0).full_at(4.0)).child(control) }
@@ -102,14 +104,16 @@ fn rows(s: &App, p: &Project, l: &Lanes, k: &Kit) -> Vec<El> {
         out.push(project::failed(s, &p.key, project::LAST_HAD, k));
     }
     out.extend(listing(s, l, k));
-    out
+    let below = out.split_off(HEADED.min(out.len()));
+    [beside::head(LIST, space::S8, col().w_full().gap(space::S8).children(out))].into_iter().chain(below).collect()
 }
 
 pub(super) fn view(s: &App, cx: &mut Cx<App>, p: &Project, l: &Lanes, main_kit: &Kit) -> El {
     let k = cx.kit();
     let list = col().key("lanes-rows").w_full().max_w(parts::MAIN_MAX).gap(space::S8).children(rows(s, p, l, &k)).growth(GrowthSpec::default()).virtualize(ROW);
     let page = col().w_full().px(form::gutter(space::S24)).pt(space::S8).pb(space::S48).child(list);
-    let body = crate::shell::beside::scrolls_rows(LIST, Some("lanes-rows"), col().w_full().h_full().scroll(rune::ScrollSpec { stick_bottom: false }), 0.0).child(page);
+    let scroller = col().w_full().h_full().scroll(rune::ScrollSpec { stick_bottom: false });
+    let body = if s.ov.d.has_work(&p.key) { beside::scrolls_rows(LIST, Some("lanes-rows"), scroller, 0.0) } else { beside::scrolls_in::<App>(LIST, Some("lanes-rows"), scroller, 0.0) }.child(page);
     let pkey = p.key.clone();
     let page = Page::new(body).title(bar(s, &p.name, move |s| crate::over::nav::send(s, agenthail_ui::nav::Event::ProjectRow(pkey.clone())), &k)).actions(ui::needs_button(s, &k));
     ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, Some(&p.key), None, &k)), page, main_kit)

@@ -482,3 +482,34 @@ fn everything_tapped_is_a_finger_tall_and_nothing_runs_off_the_page() {
         crate::look::release_text_scale();
     });
 }
+
+#[test]
+fn the_first_block_sits_beside_the_clock_and_the_next_starts_below_it_at_full_width() {
+    on_phones("the_first_block_sits_beside_the_clock_and_the_next_starts_below_it_at_full_width", |dir, screen| {
+        for from in Screen::ALL.into_iter().filter(|_| screen.name() == Screen::Cover.name()) {
+            let pages = [
+                ("list", page(dir, from, Some(listed(Item::Review, 40)), None), "lanes-rows"),
+                ("filtered", page(dir, from, Some(listed(Item::Building, 40)), Some(2)), "lanes-rows"),
+                ("review", item(dir, from, Item::Review), "work-rows"),
+                ("building", item(dir, from, Item::Building), "work-rows"),
+                ("done", item(dir, from, Item::Done), "work-rows"),
+            ];
+            for (what, mut rt, rows) in pages {
+                let what = format!("{what} from {}", from.name());
+                if from.name() != screen.name() {
+                    reshape_as(&mut rt, screen, Arrives::SizeLast);
+                }
+                let list = list_of(&rt);
+                assert_eq!(rt.scroll_offset_f64(&list).unwrap().1, 0.0, "{what}: the page stays at its top");
+                let (left, bottom) = (screen.size().0 - form::beside_clock(), form::clock_bottom());
+                assert!(bottom > 0.0, "{what}: there is a clock");
+                let under: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains(&format!("/{list}/")) && e.text.is_some() && e.rect[1] < bottom && e.rect[0] + e.rect[2] > left + 0.5).map(|e| (e.text, e.rect)).collect();
+                assert!(under.is_empty(), "{what}: under the clock: {under:?}");
+                let first = rt.presented("beside-clock").unwrap_or_else(|| panic!("{what}: a first block")).0;
+                assert!((bottom - 0.5..bottom + 60.0).contains(&(first[1] + first[3])), "{what}: the first block ends at the clock's foot, not {first:?}");
+                let whole = rt.presented(rows).unwrap().0;
+                assert!(whole[2] >= form::column() - 2.0 * form::gutter(0.0) - 1.0, "{what}: the rest is as wide as the page: {whole:?}");
+            }
+        }
+    });
+}

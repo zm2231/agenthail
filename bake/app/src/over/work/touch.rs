@@ -12,6 +12,7 @@ use feed::worksearch::Unread;
 
 use super::*;
 use crate::over::overview::{lanes as project, parts};
+use crate::shell::beside;
 
 const ASKED_LINES: usize = 6;
 const GOAL_LINES: usize = 8;
@@ -52,7 +53,7 @@ pub(super) fn page(s: &App, cx: &mut Cx<App>, read: &Work, w: &Work, main_kit: &
     let away = acts.shown.is_empty() || s.ov.work.sends.held(&key).is_some_and(|m| acts.more.contains(&m));
     let (above, beside) = if away { (doubts, Vec::new()) } else { (Vec::new(), doubts) };
 
-    let mut rows = vec![head(s, w, reviewing && listed.is_none(), &k)];
+    let mut rows = vec![beside::head(&list(&key), space::S8, head(s, w, reviewing && listed.is_none(), &k))];
     rows.extend(lines(s, w, listed.is_none(), &k));
     rows.extend(row_of(above).map(|r| r.key("work-sends")));
     if reviewing {
@@ -81,15 +82,19 @@ pub(super) fn page(s: &App, cx: &mut Cx<App>, read: &Work, w: &Work, main_kit: &
 
     let more = (!acts.more.is_empty()).then(|| more_button(&key, &k));
     let actions = row().gap(space::S4).items_center().children(ui::needs_button(s, &k)).children(more);
-    framed(s, cx, &key, Some(&w.project), rows, Some(actions), main_kit)
+    framed(s, cx, &key, Some(&w.project), rows, true, Some(actions), main_kit)
 }
 
-fn framed(s: &App, cx: &mut Cx<App>, key: &WorkKey, project: Option<&str>, rows: Vec<El>, actions: Option<El>, main_kit: &Kit) -> El {
+fn list(key: &WorkKey) -> String {
+    format!("work-{}-{}", key.ledger, key.id)
+}
+
+fn framed(s: &App, cx: &mut Cx<App>, key: &WorkKey, project: Option<&str>, rows: Vec<El>, headed: bool, actions: Option<El>, main_kit: &Kit) -> El {
     let k = cx.kit();
-    let list = format!("work-{}-{}", key.ledger, key.id);
     let rows = col().key("work-rows").w_full().max_w(parts::MAIN_MAX).gap(space::S24).children(rows).growth(rune::GrowthSpec::default()).virtualize(SECTION).virtual_overscan(8.0, 4.0);
     let page = col().w_full().px(form::gutter(space::S24)).pt(space::S8).pb(space::S48).child(rows);
-    let body = crate::shell::beside::scrolls_rows(&list, Some("work-rows"), col().w_full().h_full().scroll(ScrollSpec { stick_bottom: false }), 0.0).child(page);
+    let (list, scroller) = (list(key), col().w_full().h_full().scroll(ScrollSpec { stick_bottom: false }));
+    let body = if headed { beside::scrolls_rows(&list, Some("work-rows"), scroller, 0.0) } else { beside::scrolls_in::<App>(&list, Some("work-rows"), scroller, 0.0) }.child(page);
     let name = project.map(|p| s.ov.d.project_name(p)).unwrap_or_default();
     let open = project.map(str::to_string);
     let bar = crate::over::lanes::touch::bar(s, &name, move |s| all_work(s, open.as_deref()), &k);
@@ -119,7 +124,7 @@ pub(super) fn missing(s: &App, cx: &mut Cx<App>, key: &WorkKey, main_kit: &Kit) 
         }
         _ => vec![parts::skeleton_rows("work", 5, &k)],
     };
-    framed(s, cx, key, project, rows, ui::needs_button(s, &k), main_kit)
+    framed(s, cx, key, project, rows, false, ui::needs_button(s, &k), main_kit)
 }
 
 fn row_of(parts: Vec<El>) -> Option<El> {
