@@ -59,9 +59,9 @@ keeps the only record of tabs:
   fails when Chromium has not confirmed that in 12 seconds, and the daemon logs
   it. The close stays requested and completes when Chromium answers, so the
   daemon does not repeat it; a Chromium that never answers ends with its host.
-- The daemon shortens long addresses, titles and dialog messages when a `list`
-  would exceed the tool result limit. If that is not enough it leaves out the
-  newest tabs and says how many in `omitted`.
+- `tabs.list` shortens long addresses, titles and dialog messages when the
+  result would exceed the caller's `limit`. If that is not enough it leaves out
+  the newest tabs and says how many in `omitted`.
 - `tabs.list` reads the host; nothing is cached in the daemon. When the host
   or Chromium restarts, every tab is gone: `list` is empty, an old id answers
   `not_found` (tab ids are random, so one never names a newer tab), and `open`

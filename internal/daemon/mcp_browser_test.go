@@ -3,7 +3,6 @@ package daemon
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -362,30 +361,24 @@ func TestAScriptThatADialogInterruptsIsStillStopped(t *testing.T) {
 	})
 }
 
-func TestAListOfTabsAlwaysFitsTheResult(t *testing.T) {
-	list := func(count int, url string) map[string]any {
-		tabs := make([]any, count)
-		for i := range tabs {
-			tabs[i] = map[string]any{"tab": fmt.Sprintf("t%012d", i), "url": url, "title": "Title", "dialog": map[string]any{"type": "alert", "message": strings.Repeat("&", 900)}}
+func TestAListOfTabsWithLongAddressesFitsTheResult(t *testing.T) {
+	f := newBrowserFixture(t)
+	eventually(t, "the browser host answers", func() bool { return f.host.Status().State != browserhost.StateUnavailable })
+	long := f.page + "/?" + strings.Repeat("q", 1900)
+	var opened []string
+	for range 10 {
+		opened = append(opened, browse(t, f.parent, map[string]any{"action": "open", "url": long})["tab"].(string))
+	}
+	listed := browse(t, f.parent, map[string]any{"action": "list"})
+	tabs := listed["tabs"].([]any)
+	if len(tabs) != len(opened) || listed["omitted"] != nil {
+		t.Fatalf("%d of %d tabs are listed, omitted %v", len(tabs), len(opened), listed["omitted"])
+	}
+	for i, tab := range tabs {
+		entry := tab.(map[string]any)
+		if entry["tab"] != opened[i] || entry["title"] != "Counter" || !strings.HasPrefix(entry["url"].(string), f.page+"/?qqq") {
+			t.Errorf("tab %d = %v", i, entry)
 		}
-		out := map[string]any{"tabs": tabs}
-		fitTabs(out)
-		if encoded, err := json.Marshal(out); err != nil || len(encoded) > mcpOutputLimit {
-			t.Fatalf("%d tabs encode to %d bytes, err %v", count, len(encoded), err)
-		}
-		return out
-	}
-	long := "https://example.com/?" + strings.Repeat("q", 2000)
-	if out := list(2, long); out["tabs"].([]any)[1].(map[string]any)["url"] != long {
-		t.Error("tabs that fit were shortened")
-	}
-	if out := list(20, long); len(out["tabs"].([]any)) != 20 || out["omitted"] != nil {
-		t.Errorf("of 20 tabs %d are listed, omitted %v", len(out["tabs"].([]any)), out["omitted"])
-	}
-	out := list(2000, long)
-	kept := len(out["tabs"].([]any))
-	if kept < 20 || out["omitted"] != fmt.Sprintf("%d newer tabs are left out; close some of these to see them.", 2000-kept) {
-		t.Errorf("of 2000 tabs %d are listed, omitted %v", kept, out["omitted"])
 	}
 }
 

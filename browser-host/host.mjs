@@ -7,6 +7,7 @@ import readline from 'node:readline';
 import { parseArgs } from 'node:util';
 import { Output, Tabs } from '@zmerchant/browser-tabs';
 import { Browser } from './browser.mjs';
+import { fitTabs } from './list.mjs';
 
 const PROTOCOL = 2;
 const MAX_LINE = 1 << 20;
@@ -31,8 +32,9 @@ const tabs = new Tabs({ browser, output });
 browser.disconnected = () => tabs.forget();
 
 const methods = {
-  ...Object.fromEntries(['open', 'navigate', 'snapshot', 'text', 'links', 'screenshot', 'scroll', 'act', 'dismiss', 'wait', 'evaluate', 'dialog', 'resize', 'list', 'close', 'closeOwner']
+  ...Object.fromEntries(['open', 'navigate', 'snapshot', 'text', 'links', 'screenshot', 'scroll', 'act', 'dismiss', 'wait', 'evaluate', 'dialog', 'resize', 'close', 'closeOwner']
     .map(name => [`tabs.${name}`, params => tabs[name](params)])),
+  'tabs.list': async params => fitTabs(await tabs.list(params), params.limit),
   hello: () => ({ protocol: PROTOCOL, hostVersion: args.version, pid: process.pid }),
   status: () => browser.status(),
   launch: async () => {

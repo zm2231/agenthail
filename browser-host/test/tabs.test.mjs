@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import os from 'node:os';
 import { encodedBytes, excerpt, Output, Tabs } from '@zmerchant/browser-tabs';
+import { fitTabs } from '../list.mjs';
 import { call, callWith, parentOf, processesUnder, startHost } from './support.mjs';
 
 const LIMIT = 16 << 10;
@@ -119,6 +120,23 @@ test('an excerpt is cut at a line so its encoding, with the daemon\'s escapes, f
   assert.deepEqual(excerpt('- short', 4096), { text: '- short', truncated: false });
 });
 
+test('a list shortens what it shows of each tab before it leaves any out', () => {
+  const list = count => ({ tabs: Array.from({ length: count }, (_, i) => ({ tab: `t${String(i).padStart(12, '0')}`, url: `https://example.com/?${'q'.repeat(2000)}`, title: 'Title', dialog: { type: 'alert', message: '&'.repeat(200) } })) });
+  const fit = count => {
+    const out = fitTabs(list(count), LIMIT - 512);
+    assert.ok(resultBytes(out) <= LIMIT, `${count} tabs take ${resultBytes(out)} bytes`);
+    return out;
+  };
+  assert.deepEqual(fit(2), list(2));
+  assert.deepEqual(fitTabs(list(2000)), list(2000));
+  assert.equal(fit(20).tabs.length, 20);
+  assert.equal(fit(20).omitted, undefined);
+  const many = fit(2000);
+  assert.ok(many.tabs.length > 20);
+  assert.equal(many.tabs[0].tab, 't000000000000');
+  assert.match(many.omitted, new RegExp(`^${2000 - many.tabs.length} newer tabs`));
+});
+
 test('an agent opens a page, acts on snapshot refs, waits for text and answers a dialog', { timeout: 600_000 }, async t => {
   const url = await serve(t);
   const host = startHost(t, process.env.AGENTHAIL_BROWSER_TEST_BROWSERS);
@@ -141,10 +159,10 @@ test('an agent opens a page, acts on snapshot refs, waits for text and answers a
   await ok(host.socket, 'tabs.dialog', { owner, tab, accept: true });
   await ok(host.socket, 'tabs.wait', { owner, tab, text: 'confirmed', timeoutMs: 5000 });
 
-  const listed = await ok(host.socket, 'tabs.list', { owner });
+  const listed = await ok(host.socket, 'tabs.list', { limit: LIMIT, owner });
   assert.deepEqual(listed.tabs.map(entry => entry.tab), [tab]);
   await ok(host.socket, 'tabs.close', { owner, tab });
-  assert.deepEqual((await ok(host.socket, 'tabs.list', { owner })).tabs, []);
+  assert.deepEqual((await ok(host.socket, 'tabs.list', { limit: LIMIT, owner })).tabs, []);
 });
 
 test('a client without the daemon\'s secret reaches no tab, even naming its owner', { timeout: 600_000 }, async t => {
@@ -153,12 +171,12 @@ test('a client without the daemon\'s secret reaches no tab, even naming its owne
   const owner = 'session-a';
   const { tab } = await ok(host.socket, 'tabs.open', { owner, url });
   for (const token of [undefined, '', 'guessed-secret-of-the-same-length!!!']) {
-    for (const [method, params] of [['hello', {}], ['tabs.list', { owner }], ['tabs.snapshot', { limit: LIMIT, owner, tab }], ['tabs.close', { owner, tab }], ['tabs.closeOwner', { owner }]]) {
+    for (const [method, params] of [['hello', {}], ['tabs.list', { limit: LIMIT, owner }], ['tabs.snapshot', { limit: LIMIT, owner, tab }], ['tabs.close', { owner, tab }], ['tabs.closeOwner', { owner }]]) {
       const response = await callWith(token, host.socket, method, params);
       assert.equal(response.error?.code, 'unauthorized', `${method} with token ${JSON.stringify(token)}: ${JSON.stringify(response)}`);
     }
   }
-  assert.deepEqual((await ok(host.socket, 'tabs.list', { owner })).tabs.map(entry => entry.tab), [tab]);
+  assert.deepEqual((await ok(host.socket, 'tabs.list', { limit: LIMIT, owner })).tabs.map(entry => entry.tab), [tab]);
 });
 
 test('a dialog opened while a page loads or during a wait is returned at once', { timeout: 600_000 }, async t => {
@@ -192,7 +210,7 @@ test('when Chromium crashes under a running host its tabs are gone and open star
   const [chromium] = processesUnder(host.dir, 'chrome-headless-shell').filter(pid => parentOf(pid) === host.child.pid);
   assert.ok(chromium, 'no Chromium under the host');
   process.kill(chromium, 'SIGKILL');
-  for (let attempt = 0; (await ok(host.socket, 'tabs.list', { owner })).tabs.length > 0; attempt++) {
+  for (let attempt = 0; (await ok(host.socket, 'tabs.list', { limit: LIMIT, owner })).tabs.length > 0; attempt++) {
     assert.ok(attempt < 100, 'the tab outlived its browser');
     await new Promise(resolve => setTimeout(resolve, 100));
   }
@@ -214,12 +232,12 @@ test('each owner has its own cookies and cannot reach another owner\'s tabs', { 
 
   assert.equal((await call(host.socket, 'tabs.snapshot', { limit: LIMIT, owner: 'session-b', tab: first.tab })).error.code, 'not_found');
   assert.equal((await call(host.socket, 'tabs.close', { owner: 'session-b', tab: first.tab })).error.code, 'not_found');
-  assert.deepEqual((await ok(host.socket, 'tabs.list', { owner: 'session-b' })).tabs.map(entry => entry.tab), [other.tab]);
+  assert.deepEqual((await ok(host.socket, 'tabs.list', { limit: LIMIT, owner: 'session-b' })).tabs.map(entry => entry.tab), [other.tab]);
 
   const closed = await ok(host.socket, 'tabs.closeOwner', { owner: 'session-a' });
   assert.deepEqual(closed.closed.sort(), [first.tab, mine.tab].sort());
-  assert.deepEqual((await ok(host.socket, 'tabs.list', { owner: 'session-a' })).tabs, []);
-  assert.equal((await ok(host.socket, 'tabs.list', { owner: 'session-b' })).tabs.length, 1);
+  assert.deepEqual((await ok(host.socket, 'tabs.list', { limit: LIMIT, owner: 'session-a' })).tabs, []);
+  assert.equal((await ok(host.socket, 'tabs.list', { limit: LIMIT, owner: 'session-b' })).tabs.length, 1);
 });
 
 test('a snapshot too long to return whole fits the limit, names the file that holds all of it, and its refs work', { timeout: 600_000 }, async t => {
@@ -277,7 +295,7 @@ test('a page whose title and URL are each over the limit still returns a result 
   const host = startHost(t, process.env.AGENTHAIL_BROWSER_TEST_BROWSERS);
   const owner = 'session-a';
   const { tab } = await ok(host.socket, 'tabs.open', { owner, url: `${url}/titled#${'x'.repeat(20_000)}` });
-  for (const [method, params] of [['tabs.snapshot', { limit: LIMIT }], ['tabs.screenshot', {}], ['tabs.list', {}]]) {
+  for (const [method, params] of [['tabs.snapshot', { limit: LIMIT }], ['tabs.screenshot', {}], ['tabs.list', { limit: LIMIT }]]) {
     const result = await ok(host.socket, method, { owner, tab, ...params });
     assert.ok(resultBytes(result) <= LIMIT, `${method} encodes to ${resultBytes(result)} bytes`);
   }
