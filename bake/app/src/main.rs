@@ -1751,6 +1751,7 @@ fn on_focus(s: &mut App, focused: bool, _: &mut Tx) {
         pairing::focused(s);
         alerts::focused();
     } else {
+        ui::secret::away(s);
         kept::leaving(s);
     }
 }

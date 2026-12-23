@@ -144,6 +144,12 @@ pub(crate) fn listed(s: &mut App, session: &str, requests: &[OpenRequest], fetch
     }
 }
 
+pub(crate) fn away(s: &mut App) {
+    if agenthail_ui::form::follows_width() {
+        s.secrets.conceal(None);
+    }
+}
+
 pub(crate) fn forget_sent(s: &mut App, request: &str) {
     forget(s, request);
 }
@@ -186,7 +192,7 @@ pub(crate) fn answer_box(s: &App, request: &OpenRequest, qi: usize, q: &RequestQ
         .px(12.0)
         .py(8.0)
         .color(theme::ink())
-        .placeholder("Type or paste the answer", theme::ink3())
+        .placeholder("Your answer", theme::ink3())
         .on_secret_edit(move |s: &mut App| s.secrets.typed.entry(lens.clone()).or_insert_with(blank));
     let send: Option<Rc<dyn Fn(&mut App)>> = submit.map(|send| {
         Rc::new(move |s: &mut App| {
@@ -198,15 +204,15 @@ pub(crate) fn answer_box(s: &App, request: &OpenRequest, qi: usize, q: &RequestQ
     let input = match send {
         Some(go) => {
             let enter = go.clone();
-            col().grow(1.0).min_w(0.0).child(input.on_submit(move |s: &mut App, _: &mut Tx| go(s))).on_key_preview(move |s: &mut App, ev: &KeyEvent, _: &mut Tx| {
-                let plain = ev.key == Key::Enter && ev.mods == Mods::default();
+            col().grow(1.0).min_w(0.0).clip_soft(0.0).child(input.on_submit(move |s: &mut App, _: &mut Tx| go(s))).on_key_preview(move |s: &mut App, ev: &KeyEvent, _: &mut Tx| {
+                let plain = (ev.key == Key::Enter && ev.mods == Mods::default()) || super::waiting::keyboard_return(ev);
                 if plain {
                     enter(s);
                 }
                 plain
             })
         }
-        None => col().grow(1.0).min_w(0.0).child(input),
+        None => col().grow(1.0).min_w(0.0).clip_soft(0.0).child(input),
     };
     let size = agenthail_ui::form::target(k.text_size(28.0));
     let toggle = col()

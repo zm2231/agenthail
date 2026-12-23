@@ -89,6 +89,11 @@ enum Sent {
     Return,
     RevealedReturn,
     Button,
+    KeyboardReturn,
+}
+
+fn keyboard_return(rt: &mut Runtime<App>) {
+    rt.key(rune::KeyEvent { key: rune::Key::Text("\n".into()), mods: rune::Mods::default() });
 }
 
 #[test]
@@ -96,7 +101,7 @@ fn return_and_the_send_button_send_a_secret_answer_when_it_is_the_only_question(
     if !isolated("lead_ask::secret_answer::return_and_the_send_button_send_a_secret_answer_when_it_is_the_only_question") {
         return;
     }
-    for how in [Sent::Return, Sent::RevealedReturn, Sent::Button] {
+    for how in [Sent::Return, Sent::RevealedReturn, Sent::Button, Sent::KeyboardReturn] {
         let dir = Dir::new("secret-only");
         let actions = Actions::default();
         let mut only = secret_ask(json!(true));
@@ -120,6 +125,7 @@ fn return_and_the_send_button_send_a_secret_answer_when_it_is_the_only_question(
                 rt.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
             }
             Sent::Button => press(&mut rt, "answer-send"),
+            Sent::KeyboardReturn => keyboard_return(&mut rt),
         }
         until(&mut rt, |_| !actions.lock().unwrap().is_empty());
         settle(&mut rt);
@@ -637,4 +643,83 @@ fn shot() {
             snap(&mut rt, format!("secret-{look}-{tag}-5-several-filled.png"));
         }
     }
+}
+
+#[test]
+fn the_phone_keyboards_return_sends_words_typed_for_a_lone_question() {
+    if !isolated("lead_ask::secret_answer::the_phone_keyboards_return_sends_words_typed_for_a_lone_question") {
+        return;
+    }
+    let mut with_options = lone(json!(false));
+    with_options["questions"][0]["options"] = json!([{"id": "saved", "label": "Use the saved one"}]);
+    for (name, ask) in [("with options", with_options), ("no options", lone(json!(false)))] {
+        let dir = Dir::new("keyboard-return");
+        let actions = Actions::default();
+        let mut rt = asked_as(&dir, ask, Arc::new(AtomicBool::new(false)), &actions);
+        rt.paste("my own words");
+        settle(&mut rt);
+        keyboard_return(&mut rt);
+        until(&mut rt, |_| !actions.lock().unwrap().is_empty());
+        settle(&mut rt);
+        assert_eq!(sent_answers(&actions), vec![json!("my own words")], "{name}: one answer, with no line break added");
+    }
+    let dir = Dir::new("keyboard-return-several");
+    let actions = Actions::default();
+    let mut rt = asked_as(&dir, secret_ask(json!(false)), Arc::new(AtomicBool::new(false)), &actions);
+    rt.paste("my own words");
+    keyboard_return(&mut rt);
+    for _ in 0..30 {
+        rt.frame(DT);
+    }
+    assert!(actions.lock().unwrap().is_empty(), "with several questions the keyboard's Return still sends nothing");
+}
+
+#[test]
+fn a_shown_secret_answer_is_hidden_when_the_phone_app_goes_to_the_background() {
+    if !isolated("lead_ask::secret_answer::a_shown_secret_answer_is_hidden_when_the_phone_app_goes_to_the_background") {
+        return;
+    }
+    let dir = Dir::new("secret-away");
+    let mut rt = asked_as(&dir, lone(json!(true)), Arc::new(AtomicBool::new(false)), &Actions::default());
+    rt.paste(FAKE);
+    settle(&mut rt);
+    press(&mut rt, "reveal-ask-s|0");
+    let away = |rt: &mut Runtime<App>| {
+        rt.update(|s, tx| crate::on_focus(s, false, tx));
+        settle(rt);
+        rt.update(|s, tx| crate::on_focus(s, true, tx));
+        settle(rt);
+    };
+    away(&mut rt);
+    assert_eq!(eye(&rt).as_deref(), Some("Hide answer"), "on a computer, switching to another app leaves it shown");
+    agenthail_ui::form::follow_width();
+    away(&mut rt);
+    assert_eq!(eye(&rt).as_deref(), Some("Show answer"), "on a phone it is hidden before the app switcher's picture");
+    assert_eq!(held(&rt).as_deref(), Some(FAKE), "and the value stays");
+}
+
+#[test]
+fn a_question_with_no_options_offers_no_picking_hints_and_no_something_else() {
+    if !isolated("lead_ask::secret_answer::a_question_with_no_options_offers_no_picking_hints_and_no_something_else") {
+        return;
+    }
+    let mut with_options = lone(json!(false));
+    with_options["questions"][0]["options"] = json!([{"id": "saved", "label": "Use the saved one"}]);
+    for (name, ask) in [("secret", lone(json!(true))), ("ordinary", lone(json!(false)))] {
+        let dir = Dir::new("no-options-card");
+        let rt = asked_unfocused(&dir, ask, Arc::new(AtomicBool::new(false)), &Actions::default());
+        assert!(!seen(&rt, "Pick one") && !seen(&rt, "Pick any"), "{name}: nothing to pick");
+        assert!(!seen(&rt, "1–9") && !seen(&rt, "\"←\""), "{name}: no number or arrow keys");
+        assert!(seen(&rt, "↩"), "{name}: Return still sends");
+        assert!(rt.find("waiting-reply").is_none(), "{name}: no Something else beside the field");
+        assert!(rt.find("waiting-next").is_some(), "{name}: Next waiting stays");
+    }
+    let dir = Dir::new("options-card");
+    let rt = asked_unfocused(&dir, with_options, Arc::new(AtomicBool::new(false)), &Actions::default());
+    assert!(seen(&rt, "1–9") && seen(&rt, "\"←\"") && rt.find("waiting-reply").is_some(), "a question with options keeps its keys and Something else");
+    let dir = Dir::new("several-card");
+    let rt = asked_unfocused(&dir, secret_ask(json!(true)), Arc::new(AtomicBool::new(false)), &Actions::default());
+    let picks = rt.elements().iter().filter(|e| e.text.as_deref() == Some("Pick one")).count();
+    assert_eq!(picks, 1, "of two questions, only the one with options says Pick one");
+    assert!(seen(&rt, "1–9"), "and the card keeps its number keys");
 }
