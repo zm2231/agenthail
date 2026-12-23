@@ -389,7 +389,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        job: ${{ fromJSON(inputs.nightly && '[0, 1, 2, 3]' || '[0, 1]') }}
+        job: ${{ fromJSON(inputs.nightly && '[0, 1, 2, 3]' || '[0, 1, 2]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
