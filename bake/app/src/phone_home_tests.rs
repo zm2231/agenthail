@@ -385,6 +385,58 @@ fn a_question_opens_by_itself_only_when_it_is_the_only_one_on_arriving() {
     assert_eq!(cards_open(&rt), ["ask:ask-3"], "arriving again opens it");
 }
 
+fn heard(rt: &mut Runtime<App>, host: &str, sent: &[serde_json::Value]) {
+    let decisions = serde_json::from_value(serde_json::Value::Array(sent.to_vec())).unwrap();
+    let read = Read::Part(Part::of(host, host, "", Ok(Page { decisions, ..Default::default() })));
+    merge(rt, read);
+}
+
+fn merge(rt: &mut Runtime<App>, read: Read) {
+    rt.update(move |s, _| {
+        s.ov.inbox.inbox = Some(Inbox::merged(s.ov.inbox.inbox.as_ref(), read, std::time::Instant::now()));
+        s.ov.needs = s.ov.d.needs_with(s.ov.inbox.inbox.as_ref());
+    });
+    frames(rt);
+}
+
+#[test]
+fn a_question_opens_by_itself_only_once_every_computer_has_answered() {
+    if !isolated("home::phone::a_question_opens_by_itself_only_once_every_computer_has_answered") {
+        return;
+    }
+    on_a_phone();
+    let dir = Dir::new("phone-home-late");
+    let all = decisions();
+    for own in [&all[..0], &all[..1]] {
+        let mut rt = home_with(&dir, Screen::Phone, Vec::new());
+        rt.update(|s, _| s.ov.inbox.inbox = None);
+        go(&mut rt, agenthail_ui::nav::Route::project("p1"));
+        merge(&mut rt, Read::Paired(Some(vec!["h2".into()])));
+        heard(&mut rt, "", own);
+        go(&mut rt, agenthail_ui::nav::Route::Home);
+        assert!(cards_open(&rt).is_empty(), "nothing opens while h2 is still being read");
+        heard(&mut rt, "h2", &all[2..3]);
+        assert_eq!(cards_open(&rt).len(), usize::from(own.is_empty()), "{} here and one on h2: {:?}", own.len(), texts(&rt));
+        assert_eq!(asks(&rt).len(), if own.is_empty() { 0 } else { 2 });
+    }
+}
+
+#[test]
+fn an_open_question_keeps_the_space_between_groups_below_it() {
+    if !isolated("home::phone::an_open_question_keeps_the_space_between_groups_below_it") {
+        return;
+    }
+    on_a_phone();
+    let dir = Dir::new("phone-home-gap");
+    for screen in Screen::ALL {
+        let mut rt = state(&dir, screen, false, State::Busy);
+        let next = asks(&rt)[1].clone();
+        open_first(&mut rt);
+        let card = rt.presented(&format!("ask-card-{}", cards_open(&rt)[0])).unwrap().0;
+        assert!(top(&rt, &format!("home-ask-{next}")) - (card[1] + card[3]) >= 16.0, "{}", screen.name());
+    }
+}
+
 fn slide(rt: &mut Runtime<App>, end: rune::TouchPhase, mut during: impl FnMut(&Runtime<App>)) {
     let y = 400.0;
     rt.touch(5, rune::TouchPhase::Started, 4.0, y, 10.0);

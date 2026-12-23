@@ -24,6 +24,7 @@ const ROWS: &str = "home-rows";
 const WORKING: &str = "home-working";
 const SHOWN_WORKING: usize = 3;
 const QUESTION_LINES: usize = 3;
+const PROJECT_CHARS: usize = 18;
 const TOP: f32 = space::S8;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -39,10 +40,14 @@ pub fn navigated(s: &mut App, back: bool) {
     }
 }
 
+fn all_heard(s: &App) -> bool {
+    listed(s) && s.ov.own() != Own::Looking && s.ov.inbox.inbox.as_ref().is_none_or(|found| !found.pending)
+}
+
 fn opened(s: &App, moves: &[Move]) -> Option<String> {
     match (&s.ov.home, moves) {
         (Opened::Settled(id), _) => id.clone(),
-        (Opened::Arriving, [only @ Move::Decision(_)]) => Some(only.id()),
+        (Opened::Arriving, [only @ Move::Decision(_)]) if all_heard(s) => Some(only.id()),
         (Opened::Arriving, _) => None,
     }
 }
@@ -52,7 +57,7 @@ fn settles(s: &App, e: El) -> El {
         return e;
     }
     e.on_layout_tx(|s: &mut App, _: [f32; 4], tx: &mut Tx| {
-        if s.ov.home == Opened::Arriving {
+        if s.ov.home == Opened::Arriving && all_heard(s) {
             s.ov.home = Opened::Settled(opened(s, &super::moves(s)));
         } else {
             tx.live_only();
@@ -101,12 +106,13 @@ fn need_row(s: &App, n: &Need, k: &Kit) -> El {
 }
 
 fn move_row(s: &App, m: &Move, open: Option<&str>, k: &Kit, main_kit: &Kit) -> El {
+    let is_open = open == Some(m.id().as_str());
     let shown = match m {
-        Move::Decision(d) if open == Some(m.id().as_str()) => decision_card::card(s, d, None, k, main_kit),
+        Move::Decision(d) if is_open => decision_card::card(s, d, None, k, main_kit),
         Move::Decision(d) => decision_row(s, d, k),
         Move::Need(n) => need_row(s, n, k),
     };
-    col().key(format!("home-move-{}", m.id())).w_full().shrink_by(0.0).child(shown)
+    col().key(format!("home-move-{}", m.id())).w_full().shrink_by(0.0).pb(if is_open { space::S16 } else { 0.0 }).child(shown)
 }
 
 fn move_heading(s: &App, open: bool, k: &Kit) -> El {
@@ -164,7 +170,7 @@ pub fn running(s: &App) -> Vec<&Session> {
 
 fn working_row(s: &App, x: &Session, away: bool, k: &Kit) -> El {
     let title = s.ov.d.title(x);
-    let doing = facts([x.project.as_ref().map(|_| x.project_name()).unwrap_or_default(), crate::over::preview(&x.display.detail)]);
+    let doing = facts([x.project.as_ref().map(|_| ui::short_title(&x.project_name(), PROJECT_CHARS)).unwrap_or_default(), crate::over::preview(&x.display.detail)]);
     let key = format!("home-chat-{}", x.id);
     let shows = (&title, &doing, away, k.text_size(1.0).to_bits());
     agenthail_ui::rows::memo(key.clone(), shows, || {
