@@ -14,7 +14,6 @@ on:
       - scripts/iphone-app.sh
       - scripts/iphone-inputs.txt
       - .github/workflows/iphone-app.yml
-      - .github/workflows/release.yml
   push:
     branches: [main]
     paths:

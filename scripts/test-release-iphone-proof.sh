@@ -132,4 +132,26 @@ for bad in skipped failure cancelled ""; do
 	[ ! -s "$work/output" ] || fail "launches that ended '$bad' were recorded as checked"
 done
 
+app="$ROOT/.github/workflows/iphone-app.yml" release="$ROOT/.github/workflows/release.yml"
+yq -o=json . "$app" >"$work/app.json"
+yq -o=json . "$release" >"$work/release.json"
+of_release() { jq -er "$1" "$work/release.json"; }
+[ "$(of_release '.jobs["iphone-app"].uses')" = ./.github/workflows/iphone-app.yml ] || fail "the release does not call the iPhone app workflow"
+[ "$(of_release '.jobs["iphone-app"].secrets')" = inherit ] || fail "the release does not pass its secrets to the iPhone app workflow"
+missing="$(jq -r --slurpfile release "$work/release.json" '.on.workflow_call.inputs | to_entries[] | select(.value.required) | .key | select($release[0].jobs["iphone-app"].with[.] == null)' "$work/app.json")"
+[ -z "$missing" ] || fail "the release calls the iPhone app workflow without $missing"
+refused="$(jq -r --slurpfile release "$work/release.json" '
+	{none: 0, read: 1, write: 2} as $level
+	| $release[0].jobs["iphone-app"].permissions as $granted
+	| .permissions as $default
+	| .jobs | to_entries[] | .key as $job | (.value.permissions // $default) | to_entries[]
+	| select($level[.value] > $level[$granted[.key] // "none"]) | "\($job) needs \(.key): \(.value)"' "$work/app.json")"
+[ -z "$refused" ] || fail "GitHub refuses to start a release that grants the iPhone app workflow too little: $refused"
+jq -e '.on.workflow_call.outputs | has("checked")' "$work/app.json" >/dev/null || fail "the iPhone app workflow does not say whether the app was checked"
+of_release '.jobs.testflight.if' | grep -qF "needs.iphone-app.outputs.checked == 'true'" ||
+	fail "the TestFlight upload does not require the app's checks"
+ipa="$(of_release '.jobs.testflight.steps[] | select((.uses // "") | startswith("actions/download-artifact@")) | .with.name')"
+jq -e --arg name "$ipa" 'any(.jobs.archive.steps[]; ((.uses // "") | startswith("actions/upload-artifact@")) and .with.name == $name)' "$work/app.json" >/dev/null ||
+	fail "the TestFlight upload downloads $ipa, which the iPhone app workflow does not make"
+
 echo "release iPhone proof tests passed"
