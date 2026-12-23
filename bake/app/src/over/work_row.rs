@@ -31,8 +31,15 @@ pub fn work_row(s: &App, w: &Work, meter: bool, k: &Kit) -> El {
     let step = ui::Step::of(s, w);
     let yours = step.yours;
     let now = step.color();
-    let who = if yours { "Your move".to_string() } else if whose == "Anyone" { String::new() } else { ui::short_title(&whose, 22) };
+    let project = s.ov.d.project(&w.project);
+    let whose = match project {
+        Some(p) if !meter && whose == p.lead_name => crate::over::overview::lead_name(s, p),
+        _ => whose,
+    };
+    let taken = meter || w.assignee.as_deref().is_some_and(|a| !a.trim().is_empty());
+    let who = if yours { "Your move".to_string() } else if whose == "Anyone" || !taken { String::new() } else { ui::short_title(&whose, 22) };
     let (phase, label) = ui::mini_shown(w);
+    let label = if !meter && matches!(w.state.as_str(), "open" | "ready") { String::new() } else { label };
     let fit = format!("work-row-{}-{}", w.ledger_key(), w.id);
     let width = ui::fit_width(s, &fit);
     let title = plain(&w.text);
@@ -42,6 +49,7 @@ pub fn work_row(s: &App, w: &Work, meter: bool, k: &Kit) -> El {
     agenthail_ui::rows::memo(fit.clone(), shows, || {
         let open = key.clone();
         let named = [title.as_str(), label.as_str(), who.as_str(), age.as_str()].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(", ");
+        let second = meter || phase.is_some() || ![&label, &who, &age].iter().all(|t| t.is_empty());
         col()
             .key(fit.clone())
             .role("button")
@@ -49,24 +57,24 @@ pub fn work_row(s: &App, w: &Work, meter: bool, k: &Kit) -> El {
             .w_full()
             .min_w(0.0)
             .gap(space::S4)
-            .px(space::S12)
-            .py(space::S8)
-            .radius(radius::CONTROL)
+            .px(if meter { space::S12 } else { space::S16 })
+            .py(if meter { space::S8 } else { space::S12 })
+            .radius(if meter { radius::CONTROL } else { radius::CARD })
             .fill(theme::raised())
             .hover(theme::hover())
             .on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::Work { key: open.clone() }))
             .child(ui::fitted(&fit, &title, width, BODY, theme::ink(), lines, k).a11y_hidden())
-            .child(
+            .children(second.then(|| {
                 row()
                     .w_full()
                     .gap(space::S8)
                     .items_center()
                     .children(meter.then(|| phase_meter(phase, now, k)))
-                    .child(text(label.clone()).font(k.text(META)).color(theme::ink2()))
+                    .children((!label.is_empty()).then(|| text(label.clone()).font(k.text(META)).color(theme::ink2())))
                     .child(ui::spacer())
-                    .child(text(who.clone()).font(k.text(META)).color(if yours { theme::you() } else { theme::ink3() }).truncate().shrink().min_w(0.0))
-                    .child(text(age.clone()).font(k.text(CAPTION.features(TABULAR))).color(theme::ink3()))
-                    .a11y_hidden(),
-            )
+                    .children((!who.is_empty()).then(|| text(who.clone()).font(k.text(META)).color(if yours { theme::you() } else { theme::ink3() }).truncate().shrink().min_w(0.0)))
+                    .children((!age.is_empty()).then(|| text(age.clone()).font(k.text(CAPTION.features(TABULAR))).color(theme::ink3())))
+                    .a11y_hidden()
+            }))
     })
 }

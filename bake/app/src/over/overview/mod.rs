@@ -17,6 +17,7 @@ use crate::over::{Need, Project, ui};
 const WIDTH: &str = "overview-width";
 const YOUR_MOVE: &str = "overview-your-move";
 const TOP: &str = "overview-top";
+const HEADER: &str = "overview-header";
 
 fn project(s: &App, key: &str) -> Option<(Project, bool)> {
     if let Some(p) = s.ov.d.project(key) {
@@ -46,28 +47,48 @@ fn clause(label: String, color: rune::Color, target: Option<&'static str>, k: &K
     }
 }
 
+pub(crate) fn lead_name(s: &App, p: &Project) -> String {
+    p.lead.as_deref().and_then(|id| s.ov.d.session(id)).map(|x| s.ov.d.title(x)).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| p.lead_name.clone())
+}
+
+fn lead_working(s: &App, p: &Project) -> bool {
+    let Lead::Live(id) = lead(p) else { return false };
+    s.ov.d.session(id).is_some_and(|x| feed::derive::overview::standing(x, &s.ov.needs, s.ov.d.now) == Standing::Working)
+}
+
 fn doing(s: &App, p: &Project) -> Option<String> {
     let Lead::Live(id) = lead(p) else { return None };
     let gist = crate::over::lead::waiting_words(&s.ov.d.gist(s.ov.d.session(id)?));
     Some(gist).filter(|g| !g.trim().is_empty())
 }
 
-fn sentence(s: &App, p: &Project, k: &Kit) -> El {
-    let touch = agenthail_ui::form::touch();
-    let mut parts: Vec<El> = Vec::new();
-    parts.push(clause(
-        match lead(p) {
-            Lead::Live(_) => format!("{} leads", p.lead_name),
-            Lead::Pending { .. } => format!("{} is starting", p.lead_name),
-            Lead::None => "No lead".into(),
-        },
-        theme::ink2(),
-        None,
-        k,
-    ));
-    if let Some(d) = doing(s, p).filter(|_| touch) {
-        parts.push(parts::words(d, META, theme::ink2(), k).truncate().shrink().min_w(0.0));
+fn touch_sentence(s: &App, p: &Project, k: &Kit) -> Option<El> {
+    let name = lead_name(s, p);
+    let busy = lead_working(s, p);
+    let mut said: Vec<String> = Vec::new();
+    match lead(p) {
+        Lead::Live(_) if busy => said.extend(doing(s, p).map(|d| format!("{name}: {d}"))),
+        Lead::Pending { .. } => said.push(format!("{name} is starting")),
+        _ => {}
     }
+    let others = working(s, p) - usize::from(busy);
+    if others > 0 && said.is_empty() {
+        said.push(format!("{others} working"));
+    }
+    (!said.is_empty()).then(|| parts::words(said.join(" · "), META, theme::ink2(), k).wrap().max_lines(2).key("overview-sentence"))
+}
+
+fn sentence(s: &App, p: &Project, k: &Kit) -> Option<El> {
+    if agenthail_ui::form::touch() {
+        return touch_sentence(s, p, k);
+    }
+    let name = lead_name(s, p);
+    let said = match lead(p) {
+        Lead::Live(_) => format!("{name} leads"),
+        Lead::Pending { .. } => format!("{name} is starting"),
+        Lead::None => "No lead".into(),
+    };
+    let mut parts: Vec<El> = vec![clause(said, theme::ink2(), None, k)];
     let n = working(s, p);
     if n > 0 {
         parts.push(clause(format!("{n} working"), theme::ink2(), Some(side::AGENTS), k));
@@ -82,7 +103,7 @@ fn sentence(s: &App, p: &Project, k: &Kit) -> El {
         }
         r = r.child(part);
     }
-    r
+    Some(r)
 }
 
 fn catch_me_up(s: &App, p: &Project, archived: bool, k: &Kit) -> El {
@@ -108,11 +129,37 @@ fn touch_header(s: &App, p: &Project, archived: bool, k: &Kit) -> El {
     let pk = p.key.clone();
     let new = crate::ui::quiet_button(Button::new("New chat"), k).control_size(action_size()).icon(&icons::PLUS).help("New chat ⌘N").disabled(archived).on_press(move |s: &mut App, tx: &mut Tx| crate::ui::new_session::open(s, crate::ui::new_session::project_prefill(s, &pk), tx));
     let menu = (!agenthail_ui::form::one_page()).then(|| crate::over::projects::menu_button(&p.key, k));
-    let actions = row().key("overview-actions").gap(space::S8).items_center().child(catch_me_up(s, p, archived, k)).child(action(new.build(k)).key("overview-new-chat")).children(menu).children(archived.then(|| parts::pill("Archived", k)));
-    let header = col().key("overview-header").w_full().gap(space::S12).pr(agenthail_ui::form::beside_clock()).child(sentence(s, p, k)).child(actions);
+    let first = if lead(p) == Lead::None && !archived {
+        let pk = p.key.clone();
+        action(crate::ui::quiet_button(Button::new("Set lead…"), k).control_size(action_size()).on_press(move |s: &mut App, tx: &mut Tx| crate::over::projects::set_lead(s, &pk, tx)).build(k)).key("lead-set")
+    } else {
+        catch_me_up(s, p, archived, k)
+    };
+    let actions = row().key("overview-actions").gap(space::S8).items_center().child(first).child(action(new.build(k)).key("overview-new-chat")).children(menu).children(archived.then(|| parts::pill("Archived", k)));
+    col()
+        .key(HEADER)
+        .w_full()
+        .gap(space::S12)
+        .pr(agenthail_ui::form::beside_clock())
+        .children(sentence(s, p, k))
+        .child(actions)
+        .on_layout(|s: &mut App, r: [f32; 4]| ui::keep_width(s, HEADER, r[3]))
+}
+
+fn band(s: &App) -> Option<f32> {
     match agenthail_ui::form::clock_bottom() {
-        0.0 => header,
-        clock => header.min_h((clock - ui::fit_width(s, TOP).unwrap_or(0.0) - top_pad()).max(0.0)),
+        0.0 => None,
+        clock => {
+            let above = ui::fit_width(s, TOP).unwrap_or(0.0) + top_pad() + ui::fit_width(s, HEADER).unwrap_or(0.0) + gap();
+            Some((clock - above).max(0.0))
+        }
+    }
+}
+
+pub(crate) fn beside_clock(band: Option<f32>, e: El) -> El {
+    match band {
+        Some(h) => col().w_full().min_h(h).pr(agenthail_ui::form::beside_clock()).child(e),
+        None => e,
     }
 }
 
@@ -134,19 +181,19 @@ fn header(s: &App, p: &Project, archived: bool, k: &Kit) -> El {
     let actions = row().key("overview-actions").gap(space::S8).items_center().child(catch_me_up(s, p, archived, k)).child(new);
     if agenthail_ui::form::one_page() {
         let archived = archived.then(|| parts::pill("Archived", k));
-        return col().key("overview-header").w_full().gap(space::S12).child(sentence(s, p, k)).child(actions.children(archived));
+        return col().key("overview-header").w_full().gap(space::S12).children(sentence(s, p, k)).child(actions.children(archived));
     }
     let actions = actions.child(crate::over::projects::menu_button(&p.key, k));
     if agenthail_ui::form::short() {
         let archived = archived.then(|| parts::pill("Archived", k));
-        return row().key("overview-header").w_full().gap(space::S16).items_center().child(sentence(s, p, k).grow(1.0).w(1.0).min_w(0.0)).children(archived).child(actions);
+        return row().key("overview-header").w_full().gap(space::S16).items_center().children(sentence(s, p, k).map(|e| e.grow(1.0).w(1.0).min_w(0.0))).children(archived).child(actions);
     }
     col()
         .key("overview-header")
         .w_full()
         .gap(space::S4)
         .child(row().w_full().gap(space::S16).items_center().child(title).child(ui::spacer()).child(actions))
-        .child(sentence(s, p, k).pl(crate::marks::tile(k) + space::S12))
+        .children(sentence(s, p, k).map(|e| e.pl(crate::marks::tile(k) + space::S12)))
 }
 
 pub(crate) fn need_card(n: &Need, k: &Kit) -> El {
@@ -176,7 +223,7 @@ pub(crate) fn need_card(n: &Need, k: &Kit) -> El {
         .child(about)
 }
 
-fn decisions(s: &App, key: &str, k: &Kit, main_kit: &Kit) -> Option<El> {
+fn decisions(s: &App, key: &str, band: Option<f32>, k: &Kit, main_kit: &Kit) -> Option<El> {
     let capped = your_move(&s.ov.needs, key);
     let extra = if agenthail_ui::form::touch() { lanes::waiting_beyond_needs(s, key) } else { Vec::new() };
     let total = capped.shown.len() + capped.hidden;
@@ -185,7 +232,7 @@ fn decisions(s: &App, key: &str, k: &Kit, main_kit: &Kit) -> Option<El> {
     }
     let count = s.ov.needs_in(key).map(|n| n + extra.len()).filter(|n| *n > 0);
     let head = row().w_full().gap(space::S8).items_center().child(parts::words("Your move", TITLE, theme::ink(), k)).children(count.map(|n| parts::words(n.to_string(), META, theme::you(), k)));
-    let mut c = col().key(YOUR_MOVE).w_full().gap(space::S12).child(head);
+    let mut c = col().key(YOUR_MOVE).w_full().gap(space::S12).child(beside_clock(band, head));
     for n in capped.shown {
         c = c.child(match crate::over::need_acts::answering(s, n) {
             Some(d) => crate::over::decisions::ask_card(s, d, main_kit),
@@ -226,20 +273,29 @@ fn gap() -> f32 {
 fn columns(s: &App, p: &Project, archived: bool, narrow: bool, k: &Kit, main_kit: &Kit) -> El {
     let loading = s.ov.d.rows.get(&p.key) == Some(&Rows::Loading) && !s.ov.d.has_work(&p.key);
     let touch = agenthail_ui::form::touch();
-    let main = col().key("overview-main").gap(gap()).children(decisions(s, &p.key, k, main_kit));
+    let mut band = if touch { band(s) } else { None };
+    let your_move = decisions(s, &p.key, band, k, main_kit);
+    if your_move.is_some() {
+        band = None;
+    }
+    let main = col().key("overview-main").gap(gap()).children(your_move);
     let main = if touch {
-        main.children(catchup::brief(s, p, k, main_kit)).children(lanes::touch_sections(s, &p.key, k)).children(catchup::changed(s, p, k))
+        let brief = catchup::brief(s, p, k, main_kit).map(|b| match band.take() {
+            Some(h) => col().w_full().child(col().min_h(h)).child(b),
+            None => b,
+        });
+        main.children(brief).children(lanes::touch_sections(s, p, band, k)).children(catchup::changed(s, p, k))
     } else {
         main.children(catchup::section(s, p, loading, k, main_kit)).child(lanes::section(s, &p.key, k))
     };
-    let live_lead = matches!(lead(p), Lead::Live(_)) && !archived;
+    let live_lead = matches!(lead(p), Lead::Live(_) | Lead::None) && !archived;
     let side = col()
         .key("overview-side")
         .gap(gap())
         .children((!(touch && live_lead)).then(|| side::lead_block(s, p, archived, k)))
         .children(side::agents(s, p, k))
         .children(side::worktrees(s, &p.key, k))
-        .child(side::earlier(s, &p.key, k));
+        .children(side::earlier(s, &p.key, k));
     if narrow {
         return col().w_full().gap(gap()).child(main.w_full()).child(side.w_full());
     }
@@ -270,7 +326,7 @@ pub fn page(s: &App, cx: &mut Cx<App>, key: &str, main_kit: &Kit) -> El {
         s.cover.set_bottom(r[1] + r[3]);
     });
     if let (Some(lead), false) = (&p.lead, archived) {
-        let composer = crate::over::project::composer(s, &format!("Tell {}…", p.lead_name), lead, true, &k, main_kit).max_w(crate::over::lanes::PAGE_MAX).px(gutter).pt(space::S8);
+        let composer = crate::over::project::composer(s, &format!("Tell {}…", lead_name(s, &p)), lead, true, &k, main_kit).max_w(crate::over::lanes::PAGE_MAX).px(gutter).pt(space::S8);
         let crew = (!agenthail_ui::form::touch()).then(|| crate::over::lead::crew_line(s, lead, &k)).flatten();
         main = main.child(crate::shell::narrow::foot_of(col()).items_center().children(crew).child(composer));
     }

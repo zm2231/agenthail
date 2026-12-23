@@ -10,7 +10,7 @@ use feed::derive::{Rows, WorkKey};
 use agenthail_ui::theme::{self, radius, space, BODY, BODY_STRONG, META};
 use super::parts;
 use crate::App;
-use crate::over::Work;
+use crate::over::{Project, Work};
 
 pub const WORK: &str = "overview-work";
 const UP_NEXT_SHOWN: usize = 3;
@@ -80,18 +80,21 @@ fn heading(s: &App, key: &str, k: &Kit) -> El {
     parts::heading("Work", Some(summary(ledger.open(), ledger.shipped())), k).child(crate::over::ui::spacer()).child(all_work(key, "All work →", k))
 }
 
-fn unread(s: &App, key: &str, k: &Kit) -> Option<El> {
+fn unread(s: &App, p: &Project, band: Option<f32>, k: &Kit) -> Option<El> {
+    let key = p.key.as_str();
     let rows = s.ov.d.rows.get(key).copied();
     if rows == Some(Rows::Loading) && !s.ov.d.has_work(key) {
-        return Some(col().w_full().gap(space::S8).child(parts::heading("Working now", None, k)).child(parts::skeleton_rows("lane-1", 3, k)));
+        return Some(col().w_full().gap(space::S8).child(super::beside_clock(band, parts::heading("Working now", None, k))).child(parts::skeleton_rows("lane-1", 3, k)));
     }
     if s.ov.d.has_work(key) {
         return None;
     }
-    Some(match rows {
-        Some(Rows::Unavailable | Rows::Stale) => failed(key, "Couldn't read the work list. Retry asks the daemon again.", k),
-        _ => parts::words("No work filed yet. It shows here when agents file items.", BODY, theme::ink2(), k).wrap().key("work-none"),
-    })
+    let said = match rows {
+        Some(Rows::Unavailable | Rows::Stale) => return Some(super::beside_clock(band, failed(key, "Couldn't load this project's work.", k))),
+        _ if p.lead.is_some() => format!("Nothing here yet. Tell {} what you want done and the work shows up here.", super::lead_name(s, p)),
+        _ => "Nothing here yet. Set a lead to plan the work, and it shows up here.".to_string(),
+    };
+    Some(super::beside_clock(band, parts::words(said, BODY, theme::ink2(), k).wrap().key("work-none")))
 }
 
 pub fn section(s: &App, key: &str, k: &Kit) -> El {
@@ -129,24 +132,21 @@ pub fn section(s: &App, key: &str, k: &Kit) -> El {
     c.child(lanes)
 }
 
-fn group(id: &str, title: &str, count: usize, rows: impl IntoIterator<Item = El>, more: Option<El>, k: &Kit) -> El {
-    col()
-        .key(id.to_string())
-        .w_full()
-        .gap(space::S8)
-        .child(parts::heading(title, Some(count.to_string()), k))
-        .children(rows)
-        .children(more)
+fn group(id: &str, title: &str, count: usize, band: Option<f32>, trailing: Option<El>, rows: impl IntoIterator<Item = El>, more: Option<El>, k: &Kit) -> El {
+    let head = parts::heading(title, Some(count.to_string()), k).children(trailing.map(|t| row().grow(1.0).justify_end().child(t.mr(-space::S4))));
+    col().key(id.to_string()).w_full().gap(space::S8).child(super::beside_clock(band, head)).children(rows).children(more.map(|m| m.ml(-space::S4)))
 }
 
-pub fn touch_sections(s: &App, key: &str, k: &Kit) -> Vec<El> {
-    if let Some(none) = unread(s, key, k) {
+pub fn touch_sections(s: &App, p: &Project, band: Option<f32>, k: &Kit) -> Vec<El> {
+    let key = p.key.as_str();
+    if let Some(none) = unread(s, p, band, k) {
         return vec![none];
     }
+    let mut band = band;
     let board = s.ov.d.board(key);
     let mut out = Vec::new();
     if s.ov.d.rows.get(key) == Some(&Rows::Stale) {
-        out.push(failed(key, "Couldn't refresh the work list. Showing what it last had.", k));
+        out.push(super::beside_clock(band.take(), failed(key, "Couldn't refresh the work. This is what it last had.", k)));
     }
     let now = &board.lanes[1];
     if !now.is_empty() {
@@ -157,16 +157,16 @@ pub fn touch_sections(s: &App, key: &str, k: &Kit) -> Vec<El> {
             let label = if open { "Show fewer".to_string() } else { format!("{} more", f.hidden) };
             parts::text_button(&label, "lane-more-1".into(), k).on_press(move |s: &mut App| super::catchup::toggle(s, &fold_key))
         });
-        out.push(group("lane-1", "Working now", now.len(), f.shown.iter().map(|w| crate::over::work_row::work_row(s, w, false, k)), more, k));
+        out.push(group("lane-1", "Working now", now.len(), band.take(), None, f.shown.iter().map(|w| crate::over::work_row::work_row(s, w, false, k)), more, k));
     }
     let next = &board.lanes[2];
     if !next.is_empty() {
         let open = s.ov.d.ledger(key).open();
-        let more = all_work(key, &format!("All {open} open →"), k);
-        out.push(group("lane-2", "Up next", next.len(), next.iter().take(UP_NEXT_SHOWN).map(|w| crate::over::work_row::work_row(s, w, false, k)), Some(more), k));
+        let all = all_work(key, &format!("All {open} open →"), k);
+        out.push(group("lane-2", "Up next", next.len(), band.take(), Some(all), next.iter().take(UP_NEXT_SHOWN).map(|w| crate::over::work_row::work_row(s, w, false, k)), None, k));
     }
     if out.is_empty() && waiting_beyond_needs(s, key).is_empty() && in_your_move(s, key).is_empty() {
-        out.push(parts::words("Nothing open right now.", BODY, theme::ink2(), k).key("work-none"));
+        out.push(super::beside_clock(band, parts::words("Nothing open right now.", BODY, theme::ink2(), k).key("work-none")));
     }
     out
 }

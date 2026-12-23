@@ -26,7 +26,7 @@ pub enum Slot {
 pub fn slot(s: &App, p: &Project) -> Slot {
     let b = s.ov.inbox.briefs.get(&p.key);
     let reply = crate::over::decisions::brief_reply(s, &p.key);
-    let who = p.lead_name.clone();
+    let who = super::lead_name(s, p);
     if b.is_some_and(|b| b.asking) {
         return Slot::Asking { who: who.clone(), status: format!("Asking {who}…") };
     }
@@ -101,7 +101,7 @@ pub fn toggle(s: &mut App, fold: &str) {
 
 fn asking(who: &str, status: &str, k: &Kit) -> El {
     let head = row().w_full().gap(space::S8).items_center().child(parts::words(format!("Asked {who}"), BODY_STRONG, theme::ink(), k)).child(parts::words(status, META, theme::ink2(), k).truncate().shrink().min_w(0.0));
-    let bars = col().w_full().gap(space::S8).pt(space::S4).children([0.92, 0.8, 0.55].iter().enumerate().map(|(i, f)| el().key(format!("catchup-skeleton-{i}")).h(space::S12).w(f * 560.0).radius(radius::PILL).fill(theme::raised())));
+    let bars = col().w_full().gap(space::S8).pt(space::S4).children([0.92, 0.8, 0.55].iter().enumerate().map(|(i, f)| row().w_full().max_w(560.0).child(el().key(format!("catchup-skeleton-{i}")).h(space::S12).grow(*f).radius(radius::PILL).fill(theme::raised())).child(el().grow(1.0 - f))));
     left_rule(col().w_full().gap(space::S4).child(head).child(bars)).key("catchup-asking")
 }
 
@@ -150,7 +150,7 @@ fn digest_row(s: &App, l: &Line, k: &Kit) -> El {
             .min_h(agenthail_ui::form::target(0.0))
             .py(space::S8)
             .gap(space::S8)
-            .px(space::S8)
+            .px(if agenthail_ui::form::touch() { 0.0 } else { space::S8 })
             .radius(radius::CONTROL)
             .items_center()
             .hover(theme::hover())
@@ -224,32 +224,31 @@ pub fn brief(s: &App, p: &Project, k: &Kit, main_kit: &Kit) -> Option<El> {
     brief_el(s, p, &slot, &lines, k, main_kit)
 }
 
+fn line_part(label: String, key: &str, k: &Kit) -> El {
+    row().key(key.to_string()).min_h(agenthail_ui::form::target(0.0)).gap(space::S4).items_center().radius(radius::CONTROL).hover(theme::hover()).child(parts::words(label, META, theme::ink2(), k))
+}
+
 pub fn changed(s: &App, p: &Project, k: &Kit) -> Option<El> {
     let hours = hours_of(s, p, &slot(s, p));
     let lines = s.ov.d.digest(p, hours);
     let shipped = s.ov.d.ledger(&p.key).shipped();
-    let mut said = Vec::new();
-    if shipped > 0 {
-        said.push(format!("{shipped} shipped this week"));
-    }
-    if !lines.is_empty() {
-        let since = if s.ov.looked.contains_key(&p.key) { "since you looked".to_string() } else { format!("in {}h", hours.max(1.0).round()) };
-        said.push(format!("{} change{} {since}", lines.len(), if lines.len() == 1 { "" } else { "s" }));
-    }
-    if said.is_empty() {
+    if shipped == 0 && lines.is_empty() {
         return None;
     }
     let fold = format!("{}/digest-all", p.key);
     let open = s.ov.open_lanes.contains(&fold);
-    let mut c = col().key(DIGEST).w_full().gap(space::S4);
-    let line = row().w_full().gap(space::S8).items_center().child(parts::words(said.join(" · "), META, theme::ink2(), k).truncate().shrink().min_w(0.0));
-    if lines.is_empty() {
-        return Some(c.child(line.key("digest-line")));
+    let mut line = row().key("digest-line").w_full().gap(space::S8).items_center().flex_wrap();
+    if shipped > 0 {
+        let key = p.key.clone();
+        line = line.child(line_part(format!("{shipped} shipped this week →"), "digest-shipped", k).on_press(move |s: &mut App| crate::over::lanes::open(s, &key, Some(3))));
     }
-    let chevron = icon(if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, k.text_size(12.0)).color(theme::ink3());
-    c = c.child(line.key("digest-line").min_h(agenthail_ui::form::target(0.0)).radius(radius::CONTROL).hover(theme::hover()).child(chevron).on_press(move |s: &mut App| toggle(s, &fold)));
-    if open {
-        c = c.children(lines.iter().map(|l| digest_row(s, l, k)));
+    if !lines.is_empty() {
+        let since = if s.ov.looked.contains_key(&p.key) { "since you looked".to_string() } else { format!("in {}h", hours.max(1.0).round()) };
+        let label = format!("{} change{} {since}", lines.len(), if lines.len() == 1 { "" } else { "s" });
+        let chevron = icon(if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, k.text_size(12.0)).color(theme::ink3());
+        line = line.child(line_part(label, "digest-changes", k).child(chevron).on_press(move |s: &mut App| toggle(s, &fold)));
     }
-    Some(c)
+    let rows = open.then(|| lines.iter().map(|l| digest_row(s, l, k)).collect::<Vec<_>>()).unwrap_or_default();
+    let slack = ((agenthail_ui::form::target(0.0) - k.text(META).line_px()) / 2.0).max(0.0);
+    Some(col().key(DIGEST).w_full().gap(space::S4).mt(-slack).mb(if open { 0.0 } else { -slack }).child(line).children(rows))
 }
