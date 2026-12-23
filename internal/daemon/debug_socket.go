@@ -22,15 +22,15 @@ import (
 
 // startDebugSocket serves the runtime profiles on a Unix socket only the
 // daemon's user can open.
-func (d *Daemon) startDebugSocket() (func(), error) {
+func (d *Daemon) startDebugSocket() (func(time.Duration), error) {
 	path := daemonctl.DebugSocketPath()
 	listener, err := listenUserSocket(path)
 	if err != nil {
 		return nil, err
 	}
 	stop := serveDebug(listener, debugProfileHandler(), d.log.Printf)
-	return func() {
-		stop()
+	return func(grace time.Duration) {
+		stop(grace)
 		_ = os.Remove(path)
 	}, nil
 }
@@ -69,14 +69,14 @@ var debugWriteTimeout = time.Minute
 
 // serveDebug bounds every response by a write deadline, so a client that stops
 // reading cannot hold a goroutine.
-func serveDebug(listener net.Listener, handler http.Handler, logf func(string, ...any)) func() {
+func serveDebug(listener net.Listener, handler http.Handler, logf func(string, ...any)) func(time.Duration) {
 	server := httpdrain.New(&http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, WriteTimeout: debugWriteTimeout, IdleTimeout: debugWriteTimeout})
 	go func() {
 		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logf("debug socket: %s", err)
 		}
 	}()
-	return func() { server.Close(errDaemonStopping) }
+	return func(grace time.Duration) { server.Close(errDaemonStopping, max(0, grace-2*stopSettle)) }
 }
 
 func debugProfileHandler() http.Handler {

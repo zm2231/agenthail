@@ -455,18 +455,18 @@ func (d *Daemon) Run(ctx context.Context) error {
 // run calls closeServers once everything that may stop while requests are
 // still answered has. What those requests leave behind is flushed after it.
 func (d *Daemon) run(ctx context.Context, closeServers func(*stopSteps)) error {
-	stop := &stopSteps{}
+	stop := &stopSteps{logf: d.log.Printf}
 	signaled := make(chan struct{})
 	context.AfterFunc(ctx, func() {
 		stop.signal = time.Now()
 		close(signaled)
 	})
-	defer d.sources.shutdown()
 	home, err := os.UserHomeDir()
 	if err == nil {
 		err = surface.RecordDaemonClaudeRoot(home)
 	}
 	if err != nil {
+		d.sources.shutdown()
 		return fmt.Errorf("record the daemon's Claude config root, which every process needs to read the daemon's Claude conversations: %w", err)
 	}
 	var loops sync.WaitGroup
@@ -532,20 +532,20 @@ func (d *Daemon) run(ctx context.Context, closeServers func(*stopSteps)) error {
 		case <-ctx.Done():
 			<-signaled
 			d.log.Printf("stopping")
-			stop.do("observations", d.observeJobs.wait)
-			stop.do("turn pushes", d.flushTurnPushes)
-			stop.do("background work", d.background.restart)
-			stop.do("turn judgments", d.parkTurnJudgments)
-			stop.do("loops", loops.Wait)
-			stop.do("message contexts", func() { <-contextsDone })
-			stop.do("ledger sorter", func() { <-sorterDone })
-			stop.do("paired hosts", d.stopFederation)
-			stop.do("notifications going out", d.background.awaitDeliveries)
+			stop.do("observations", pushesBy, untimed(d.observeJobs.wait))
+			stop.do("turn pushes", pushesBy, d.flushTurnPushes)
+			stop.do("background work", loopsBy, untimed(d.background.restart))
+			stop.do("turn judgments", loopsBy, untimed(d.parkTurnJudgments))
+			stop.do("loops", loopsBy, untimed(loops.Wait))
+			stop.do("message contexts", loopsBy, untimed(func() { <-contextsDone }))
+			stop.do("ledger sorter", loopsBy, untimed(func() { <-sorterDone }))
+			stop.do("paired hosts", loopsBy, untimed(d.stopFederation))
+			stop.do("notifications going out", deliveriesBy, d.background.awaitDeliveries)
 			closeServers(stop)
-			stop.do("late turn pushes", d.flushTurnPushes)
-			stop.do("late background work", d.background.stop)
-			stop.do("late turn judgments", d.parkTurnJudgments)
-			stop.do("session sources", d.sources.shutdown)
+			stop.do("late turn pushes", stopBy, d.flushTurnPushes)
+			stop.do("late background work", stopBy, d.background.stop)
+			stop.do("late turn judgments", stopBy, untimed(d.parkTurnJudgments))
+			stop.do("session sources", stopBy, untimed(d.sources.shutdown))
 			d.log.Printf("stopped %s", stop)
 			return nil
 		case <-observerTicker.C:
@@ -654,10 +654,10 @@ func (d *Daemon) RunWithSignal() error {
 		}
 	}()
 	d.readMessageBaseline()
-	var stopSockets []func()
+	var stopSockets []func(time.Duration)
 	for _, socket := range []struct {
 		name  string
-		start func() (func(), error)
+		start func() (func(time.Duration), error)
 	}{{"debug", d.startDebugSocket}, {"MCP", d.startMCPSocket}, {"local", d.startLocalSocket}} {
 		if stopSocket, err := socket.start(); err != nil {
 			d.log.Printf("%s socket unavailable: %s", socket.name, err)
@@ -669,7 +669,7 @@ func (d *Daemon) RunWithSignal() error {
 	stopPeers, err := d.startClaudePeers(context.WithoutCancel(ctx))
 	if err != nil {
 		d.log.Printf("Claude peer registration unavailable: %s", err)
-		stopPeers = func() {}
+		stopPeers = func(time.Duration) {}
 	}
 	return d.serve(ctx, stopSockets, stopPeers)
 }
@@ -677,10 +677,10 @@ func (d *Daemon) RunWithSignal() error {
 // Serve runs the daemon with its dashboard until ctx ends, then shuts the
 // dashboard down.
 func (d *Daemon) Serve(ctx context.Context) error {
-	return d.serve(ctx, nil, func() {})
+	return d.serve(ctx, nil, func(time.Duration) {})
 }
 
-func (d *Daemon) serve(ctx context.Context, stopSockets []func(), stopPeers func()) error {
+func (d *Daemon) serve(ctx context.Context, stopSockets []func(time.Duration), stopPeers func(time.Duration)) error {
 	d.readMessageBaseline()
 	dashboard, err := d.startDashboard()
 	closed := false
@@ -691,13 +691,13 @@ func (d *Daemon) serve(ctx context.Context, stopSockets []func(), stopPeers func
 		closed = true
 		servers := stopSockets
 		if dashboard != nil {
-			stop.do("saved views", func() { d.saveViews(dashboard) })
-			servers = append(servers, func() { d.logHeld(dashboard.shutdown()) })
+			stop.do("saved views", savedViewsBy, untimed(func() { d.saveViews(dashboard) }))
+			servers = append(servers, func(grace time.Duration) { d.logHeld(dashboard.shutdown(grace)) })
 		}
-		stop.do("servers", func() { together(servers...) })
-		stop.do("Claude peers", stopPeers)
+		stop.do("servers", serversBy, func(grace time.Duration) { together(grace, servers...) })
+		stop.do("Claude peers", peersBy, stopPeers)
 	}
-	defer closeServers(&stopSteps{})
+	defer func() { closeServers(&stopSteps{signal: time.Now(), logf: d.log.Printf}) }()
 	if err != nil {
 		return err
 	}

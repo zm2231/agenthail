@@ -47,7 +47,7 @@ func TestTheDashboardAnswersNothingBeforeItsSurfacesHaveTheirCredentials(t *test
 	t.Cleanup(func() {
 		release()
 		if dashboard := <-started; dashboard != nil {
-			_ = dashboard.shutdown()
+			_ = dashboard.shutdown(testStopGrace)
 		}
 	})
 	failed := make(chan error, 1)

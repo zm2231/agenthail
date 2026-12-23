@@ -173,8 +173,8 @@ func (d *Daemon) sendSettledTurnPush(sessionID string, entry *pendingTurnPush, r
 	d.notifyTurnCompleted(entry.notice, sessionID, entry.turnID)
 }
 
-// A stopping daemon sends what it still holds, each under its own deadline, since the stop cancels background work and a restarted daemon does not see the turn end again; a needs-you verdict for a turn it flushed is not sent after it.
-func (d *Daemon) flushTurnPushes() {
+// A stopping daemon sends what it still holds, within the time given, since the stop cancels background work and a restarted daemon does not see the turn end again; a needs-you verdict for a turn it flushed is not sent after it.
+func (d *Daemon) flushTurnPushes(within time.Duration) {
 	p := d.turnPushes
 	p.mu.Lock()
 	held := make(map[string]*pendingTurnPush, len(p.pending))
@@ -199,7 +199,7 @@ func (d *Daemon) flushTurnPushes() {
 		sends.Add(1)
 		go func() {
 			defer sends.Done()
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), within)
 			defer cancel()
 			d.deliverTurnCompleted(ctx, entry.notice, sessionID, entry.turnID)
 		}()

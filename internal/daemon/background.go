@@ -6,9 +6,6 @@ import (
 	"time"
 )
 
-// deliveryGrace is how long a stopping daemon lets a notification it has begun go out.
-const deliveryGrace = 5 * time.Second
-
 // backgroundWork owns the goroutines that outlive the call that starts them:
 // announcements, withdrawals, queued commands and refreshes. Each one runs
 // with the daemon's lifetime context, and stop cancels that context and
@@ -19,7 +16,6 @@ type backgroundWork struct {
 	cancel        context.CancelFunc
 	delivery      context.Context
 	cutDeliveries context.CancelFunc
-	grace         time.Duration
 	mu            sync.Mutex
 	idle          *sync.Cond
 	running       int
@@ -33,7 +29,7 @@ type workRound struct{ running int }
 func newBackgroundWork() *backgroundWork {
 	ctx, cancel := context.WithCancel(context.Background())
 	delivery, cut := context.WithCancel(context.Background())
-	work := &backgroundWork{ctx: ctx, cancel: cancel, delivery: delivery, cutDeliveries: cut, grace: deliveryGrace, round: &workRound{}}
+	work := &backgroundWork{ctx: ctx, cancel: cancel, delivery: delivery, cutDeliveries: cut, round: &workRound{}}
 	work.idle = sync.NewCond(&work.mu)
 	return work
 }
@@ -51,7 +47,7 @@ func (b *backgroundWork) start(work func(ctx context.Context)) bool {
 }
 
 // deliver starts work that nothing repeats after a restart: stop leaves it
-// deliveryGrace to finish.
+// its grace to finish.
 func (b *backgroundWork) deliver(work func(ctx context.Context)) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -104,10 +100,10 @@ func (b *backgroundWork) begin() (context.Context, func(), bool) {
 }
 
 // awaitDeliveries returns once no delivery is going out, and cuts those still
-// going after deliveryGrace.
-func (b *backgroundWork) awaitDeliveries() {
-	deadline := time.Now().Add(b.grace)
-	late := time.AfterFunc(b.grace, func() {
+// going after grace.
+func (b *backgroundWork) awaitDeliveries(grace time.Duration) {
+	deadline := time.Now().Add(grace)
+	late := time.AfterFunc(grace, func() {
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		b.idle.Broadcast()
@@ -146,11 +142,11 @@ func (b *backgroundWork) wait() {
 	}
 }
 
-func (b *backgroundWork) stop() {
+func (b *backgroundWork) stop(grace time.Duration) {
 	b.mu.Lock()
 	b.stopped = true
 	b.cancel()
-	cut := time.AfterFunc(b.grace, b.cutDeliveries)
+	cut := time.AfterFunc(grace, b.cutDeliveries)
 	b.mu.Unlock()
 	defer cut.Stop()
 	b.wait()

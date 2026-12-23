@@ -87,7 +87,7 @@ func TestTheDebugSocketServesEachRuntimeProfileToItsOwnerOnly(t *testing.T) {
 	if response, err := client.Get("http://daemon/profiles/threadcreate"); err != nil || response.StatusCode != http.StatusNotFound {
 		t.Fatalf("an unlisted profile was served: %v %v", response, err)
 	}
-	stop()
+	stop(testStopGrace)
 	if _, err := os.Lstat(daemonctl.DebugSocketPath()); !os.IsNotExist(err) {
 		t.Fatalf("socket left behind after stop: %v", err)
 	}
@@ -168,7 +168,7 @@ func TestADebugClientThatStopsReadingCannotHoldTheServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	stopped := make(chan struct{})
-	go func() { stop(); close(stopped) }()
+	go func() { stop(testStopGrace); close(stopped) }()
 	select {
 	case <-stopped:
 	case <-time.After(5 * time.Second):
@@ -190,7 +190,7 @@ func TestTheDebugSocketSamplesTheDaemonsCPUOneProfileAtATime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer stop()
+	defer stopping(stop)()
 	client := debugClient()
 	for _, bad := range []string{"0", "301", "soon"} {
 		if response, err := client.Get("http://daemon/profiles/cpu?seconds=" + bad); err != nil || response.StatusCode != http.StatusBadRequest {
@@ -237,7 +237,7 @@ func TestACPUProfileWhoseClientLeftFreesTheProfiler(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer stop()
+	defer stopping(stop)()
 	client := debugClient()
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()

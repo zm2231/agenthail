@@ -261,7 +261,7 @@ func TestTheDashboardStopsOnlyOnceTheBuildsItStartedHaveEnded(t *testing.T) {
 		t.Fatal("the first page after the restart was built; want the saved one while its build runs")
 	}
 	<-reached
-	if held := after.shutdown(); len(held) != 0 {
+	if held := after.shutdown(testStopGrace); len(held) != 0 {
 		t.Fatalf("held=%+v", held)
 	}
 	d.savedPages.Lock()

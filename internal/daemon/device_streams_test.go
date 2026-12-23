@@ -38,7 +38,7 @@ func serveDeviceStreams(t *testing.T, d *Daemon) (string, *dashboardServer) {
 	dashboard := &dashboardServer{token: dashboardTestToken, cancel: cancel}
 	dashboard.server = httpdrain.New(&http.Server{Handler: d.dashboardHandler(dashboard), BaseContext: func(net.Listener) context.Context { return serverCtx }})
 	go dashboard.server.Serve(listener)
-	t.Cleanup(func() { dashboard.shutdown() })
+	t.Cleanup(func() { dashboard.shutdown(testStopGrace) })
 	return "http://" + listener.Addr().String(), dashboard
 }
 
@@ -105,7 +105,7 @@ func TestAPhonesStreamClosesAreRecordedWithHowTheyEndedAndTheirTailnetPath(t *te
 
 	openDeviceStream(t, base+"/api/v1/catalog-events", token, "100.88.30.98")
 	openDeviceStream(t, base+"/api/v1/events", dashboardTestToken, "100.88.30.98")
-	if held := dashboard.shutdown(); len(held) != 0 {
+	if held := dashboard.shutdown(testStopGrace); len(held) != 0 {
 		t.Fatalf("held=%+v", held)
 	}
 	stopped := waitForDeviceStreams(t, reg, deviceID, "catalog-events", 1)[0]

@@ -11,7 +11,7 @@ import (
 	"github.com/zm2231/agenthail/internal/surface"
 )
 
-func (d *Daemon) startClaudePeers(ctx context.Context) (func(), error) {
+func (d *Daemon) startClaudePeers(ctx context.Context) (func(time.Duration), error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, err
@@ -31,7 +31,7 @@ func (d *Daemon) startClaudePeers(ctx context.Context) (func(), error) {
 		defer close(done)
 		d.runClaudePeerRegistration(ctx, manager.Advertise, func(now time.Time) { manager.RetireInactive(now, surface.ActiveWindow) })
 	}()
-	return func() { cancel(); <-done; manager.Close() }, nil
+	return func(grace time.Duration) { cancel(); <-done; manager.Close(grace) }, nil
 }
 
 func (d *Daemon) peerSenderClass(ctx context.Context, sender surface.Session) string {

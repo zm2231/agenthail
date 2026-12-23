@@ -33,7 +33,7 @@ func TestARootAddedWhileTheDaemonRunsGetsTheRelayAndAnEditedEntryIsLeftAlone(t *
 		t.Fatal(err)
 	}
 	d := &Daemon{log: log.New(io.Discard, "", 0), background: newBackgroundWork()}
-	t.Cleanup(d.background.stop)
+	t.Cleanup(func() { d.background.stop(time.Second) })
 	d.keepMCPRelays(&relayKeeper{home: home, executable: executable, codex: codexsurface.CodexHome{Codex: filepath.Join(home, "no-codex")}})
 
 	addedConfig := surface.ClaudeGlobalConfigPath(home, added)

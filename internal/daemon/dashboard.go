@@ -170,8 +170,9 @@ func boundTo(listener net.Listener, address string) bool {
 	return ok && err == nil && bound.Port == want.Port && bound.IP.Equal(want.IP)
 }
 
-func (d *dashboardServer) shutdown() []httpdrain.Held {
-	held := d.server.Close(errDaemonStopping)
+func (d *dashboardServer) shutdown(grace time.Duration) []httpdrain.Held {
+	end := time.Now().Add(grace)
+	held := d.server.Close(errDaemonStopping, max(0, grace-2*stopSettle))
 	began, ended := time.Now(), make(chan struct{})
 	go func() {
 		defer close(ended)
@@ -179,7 +180,7 @@ func (d *dashboardServer) shutdown() []httpdrain.Held {
 	}()
 	select {
 	case <-ended:
-	case <-time.After(httpdrain.ReadGrace):
+	case <-time.After(min(httpdrain.ReadGrace, time.Until(end))):
 		held = append(held, httpdrain.Held{Name: "a view build", Took: time.Since(began), Cut: true})
 	}
 	return held

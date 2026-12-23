@@ -9,9 +9,7 @@ import (
 )
 
 const (
-	ReadGrace = time.Second
-	// A caller that never hears back may repeat its change, so changes get longer.
-	ChangeGrace = 5 * time.Second
+	ReadGrace   = time.Second
 	unusedGrace = 100 * time.Millisecond
 	answerGrace = 250 * time.Millisecond
 	checkEvery  = 5 * time.Millisecond
@@ -24,6 +22,7 @@ type Server struct {
 	calls   map[*call]struct{}
 	closing chan struct{}
 	cause   error
+	grace   time.Duration
 	quiet   time.Time
 }
 
@@ -111,14 +110,17 @@ func Closing(ctx context.Context) <-chan struct{} {
 	return nil
 }
 
-func (s *Server) Close(cause error) []Held {
+// Close gives reads at most ReadGrace and changes all of grace, since a caller
+// that never hears back may repeat its change. It returns within a quarter of a
+// second of grace.
+func (s *Server) Close(cause error, grace time.Duration) []Held {
 	began := time.Now()
 	s.mu.Lock()
 	if s.cause != nil {
 		s.mu.Unlock()
 		return nil
 	}
-	s.cause = cause
+	s.cause, s.grace = cause, grace
 	close(s.closing)
 	for c := range s.calls {
 		if c.stream {
@@ -164,18 +166,16 @@ func (s *Server) settled(cause error, since time.Duration, held map[*call]*Held)
 	}
 	waiting := false
 	for c := range s.calls {
-		grace := ReadGrace
-		if c.changes {
-			grace = ChangeGrace
+		grace := s.grace
+		if !c.changes {
+			grace = min(grace, ReadGrace)
 		}
-		if since >= ReadGrace && !c.stream && held[c] == nil {
+		if since >= min(grace, ReadGrace) && !c.stream && held[c] == nil {
 			held[c] = &Held{Name: c.name}
 		}
-		if since >= grace && !c.stream {
-			if h := held[c]; h != nil && !h.Cut {
-				h.Cut = true
-				c.cancel(cause)
-			}
+		if h := held[c]; h != nil && since >= grace && !h.Cut {
+			h.Cut = true
+			c.cancel(cause)
 		}
 		if since < grace+answerGrace {
 			waiting = true

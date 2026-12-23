@@ -29,7 +29,7 @@ const unnamedSession = "\x00unnamed"
 // startLocalSocket serves what only the person may do. A dashboard token is
 // readable by every process the person runs, agents included, so a write
 // here is told apart by the process that makes it, which the kernel names.
-func (d *Daemon) startLocalSocket() (func(), error) {
+func (d *Daemon) startLocalSocket() (func(time.Duration), error) {
 	path := daemonctl.LocalSocketPath()
 	listener, err := listenUserSocket(path)
 	if err != nil {
@@ -54,8 +54,8 @@ func (d *Daemon) startLocalSocket() (func(), error) {
 			d.log.Printf("local socket: %s", err)
 		}
 	}()
-	return func() {
-		d.closeServer(server)
+	return func(grace time.Duration) {
+		d.closeServer(server, max(0, grace-2*stopSettle))
 		_ = os.Remove(path)
 	}, nil
 }
