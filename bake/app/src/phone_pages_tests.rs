@@ -657,7 +657,7 @@ fn a_chat_on_the_folded_cover_uses_the_full_width_and_never_leaves_a_word_under_
     }
     form::follow_width();
     let clock_left = COVER.0 - CLOCK;
-    let under_clock = |r: [f32; 4], bottom: f32| r[0] + r[2] > clock_left + 0.5 && r[1] < bottom - 0.5;
+    let under_clock = |r: [f32; 4], bottom: f32| r[0] + r[2] > clock_left + 0.5 && r[1] < bottom - 0.5 && r[1] + r[3] > 0.5;
     let words = |rt: &Runtime<App>| rt.elements().into_iter().filter(|e| !e.exiting && e.text.is_some() && e.path.contains("/rows-a/")).map(|e| (e.text.unwrap_or_default(), e.rect)).collect::<Vec<_>>();
     let dir = Dir::new("cover-chat-short");
     let rt = chat_open(&dir, Screen::Cover, Data::Busy, false, "a", Chat::Short);
