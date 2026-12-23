@@ -33,7 +33,7 @@ objc2-web-kit = { version = "0.3", default-features = false, features = ["std", 
 
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSDate", "NSDictionary", "NSError", "NSGeometry", "NSHTTPCookie", "NSString", "NSValue"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSBundle", "NSData", "NSDate", "NSDictionary", "NSError", "NSGeometry", "NSHTTPCookie", "NSString", "NSValue"] }
 objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "dispatch2", "objc2-core-foundation", "objc2-quartz-core", "AVAnimation", "AVCaptureDevice", "AVCaptureInput", "AVCaptureMetadataOutput", "AVCaptureOutputBase", "AVCaptureSession", "AVCaptureVideoPreviewLayer", "AVMediaFormat", "AVMetadataObject"] }
 objc2-ui-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "objc2-quartz-core", "UIResponder", "UIView"] }
 objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore", "WKHTTPCookieStore"] }
