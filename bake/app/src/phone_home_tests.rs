@@ -203,6 +203,13 @@ fn shots_on(test: &str, screen: Screen) {
             take(&mut rt, tag);
             typing(&mut rt, screen);
             take(&mut rt, &format!("{tag}-keyboard"));
+            let (mut rt, _) = not_sent(&dir, screen, dark);
+            take(&mut rt, &format!("{tag}-not-sent"));
+            if focus(&mut rt).is_none() {
+                rt.set_keyboard_inset(0.0);
+                frames(&mut rt);
+                take(&mut rt, &format!("{tag}-not-sent-after"));
+            }
             if large {
                 crate::look::hold_text_scale(Some(1.0));
                 crate::look::release_text_scale();
@@ -289,19 +296,63 @@ fn asks(rt: &Runtime<App>) -> Vec<String> {
     rows.into_iter().map(|(_, id)| id).collect()
 }
 
+fn focus(rt: &mut Runtime<App>) -> Option<String> {
+    let at = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let to = at.clone();
+    rt.update(move |_, tx| *to.borrow_mut() = tx.focused().map(str::to_string));
+    at.take()
+}
+
+fn view(rt: &Runtime<App>, screen: Screen, keyboard: f32) -> (f32, f32) {
+    let [_, y, _, h] = rt.presented("home-page").unwrap().0;
+    (y, (y + h).min(screen.size().1 - keyboard))
+}
+
+fn at_largest(large: bool, f: impl FnOnce()) {
+    if large {
+        crate::look::hold_text_scale(Some(1.6));
+    }
+    f();
+    crate::look::hold_text_scale(Some(1.0));
+    crate::look::release_text_scale();
+}
+
 fn open_first(rt: &mut Runtime<App>) {
     let first = asks(rt).remove(0);
     tap(rt, &format!("home-ask-{first}"));
 }
 
-fn unreachable_answer(dir: &Dir, screen: Screen, dark: bool) -> Runtime<App> {
-    let mut rt = state(dir, screen, dark, State::Offline);
+fn goes_away(rt: &mut Runtime<App>) {
     rt.update(|s, _| {
         let sent = std::mem::take(&mut s.ov.inbox.inbox.as_mut().unwrap().decisions);
         let heard = Read::Part(Part::of("", "", "", Ok(Page { decisions: sent, ..Default::default() })));
         s.ov.inbox.inbox = Some(Inbox::merged(None, heard, std::time::Instant::now()));
         s.hosts.connected(feed::catalog::Client::new("http://127.0.0.1:1", "t"));
     });
+}
+
+fn not_sent(dir: &Dir, screen: Screen, dark: bool) -> (Runtime<App>, f32) {
+    let mut rt = state(dir, screen, dark, State::Busy);
+    goes_away(&mut rt);
+    open_first(&mut rt);
+    let (_, keyboard) = typing(&mut rt, screen);
+    rt.ime(rune::Ime::Commit("At three".into()));
+    frames(&mut rt);
+    tap(&mut rt, "pick-submit");
+    for _ in 0..200 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        rt.frame(DT);
+        if texts(&rt).iter().any(|t| t.starts_with("Not sent")) {
+            break;
+        }
+    }
+    frames(&mut rt);
+    (rt, keyboard)
+}
+
+fn unreachable_answer(dir: &Dir, screen: Screen, dark: bool) -> Runtime<App> {
+    let mut rt = state(dir, screen, dark, State::Offline);
+    goes_away(&mut rt);
     frames(&mut rt);
     open_first(&mut rt);
     let option = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.key).find(|k| k.starts_with("pick-ask")).expect("the question has options");
@@ -778,6 +829,177 @@ fn the_field_you_type_in_is_above_the_keyboard() {
             assert!(y >= page && y + h <= screen.size().1 - keyboard, "{} large {large}: the field is at {y} and {h} tall, above a keyboard of {keyboard}", screen.name());
             crate::look::hold_text_scale(Some(1.0));
             crate::look::release_text_scale();
+        }
+    }
+}
+
+fn first_row(rt: &Runtime<App>) -> String {
+    let from = top(rt, "home-page");
+    let mut rows: Vec<(f32, String)> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("/home-page/")).filter_map(|e| Some((e.rect[1], e.key.filter(|k| ["home-ask-", "home-chat-", "home-project-"].iter().any(|p| k.starts_with(p)))?))).filter(|(y, _)| *y >= from).collect();
+    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+    rows.into_iter().map(|(_, key)| key).next().expect("a row is in view")
+}
+
+fn scroll_by_hand(rt: &mut Runtime<App>, to: &str) {
+    let mut at = 30.0;
+    for _ in 0..12 {
+        let far = rt.presented(to).map_or(250.0, |(r, _)| r[1] - top(rt, "home-page") - 40.0);
+        if far < 20.0 {
+            break;
+        }
+        let by = far.min(250.0);
+        rt.touch(9, rune::TouchPhase::Started, 200.0, 500.0, at);
+        for i in 1..=10 {
+            rt.touch(9, rune::TouchPhase::Moved, 200.0, 500.0 - by * i as f32 / 10.0, at + 0.03 * i as f64);
+            rt.frame(DT);
+        }
+        rt.touch(9, rune::TouchPhase::Moved, 200.0, 500.0 - by, at + 0.8);
+        rt.touch(9, rune::TouchPhase::Ended, 200.0, 500.0 - by, at + 0.81);
+        frames(rt);
+        at += 2.0;
+    }
+    assert!(rt.scroll_offset_f64("home-page").unwrap().1 > 100.0, "the finger scrolled the page");
+}
+
+#[test]
+fn home_comes_back_to_the_same_row_after_unfolding_to_a_shape_that_reaches_its_end() {
+    if !isolated("home::phone::home_comes_back_to_the_same_row_after_unfolding_to_a_shape_that_reaches_its_end") {
+        return;
+    }
+    on_a_phone();
+    let dir = Dir::new("phone-home-refold");
+    let mut lost = Vec::new();
+    for through in [Screen::Sideways, Screen::Upright] {
+        for arrives in [Arrives::Together, Arrives::SizeFirst, Arrives::SizeLast] {
+            for which in [State::Busy, State::Crowded, State::Long] {
+                let name = format!("through {} {arrives:?} {}", through.name(), STATES.iter().find(|(s, _)| std::mem::discriminant(s) == std::mem::discriminant(&which)).map_or("long", |(_, tag)| tag));
+                let mut rt = state(&dir, Screen::Cover, false, which);
+                scroll_by_hand(&mut rt, "home-project-p3");
+                let (row, before) = (first_row(&rt), rt.scroll_offset_f64("home-page").unwrap().1);
+                for fold in 1..=2 {
+                    reshape_as(&mut rt, through, arrives);
+                    let open = rt.scroll_offset_f64("home-page").unwrap().1;
+                    reshape_as(&mut rt, Screen::Cover, arrives);
+                    let (now, after) = (first_row(&rt), rt.scroll_offset_f64("home-page").unwrap().1);
+                    if now != row {
+                        lost.push(format!("{name}, fold {fold}: {row} at {before}, unfolded {open}, back {now} at {after}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(lost.is_empty(), "{}", lost.join("\n"));
+}
+
+fn three_in_one(id: &str, session: &str) -> serde_json::Value {
+    let mut d = ask(id, session, "p1", "Which account should the app use?", ["The live account", "The test account"]);
+    let first = d["requests"][0].clone();
+    let more = (2..=3).map(|n| {
+        let mut r = first.clone();
+        r["id"] = json!(format!("{id}-{n}"));
+        r["questions"][0]["question"] = json!(format!("Question {n}: ship the price change today, or wait for the Monday batch with the rest?"));
+        r
+    });
+    let all: Vec<_> = std::iter::once(first.clone()).chain(more).collect();
+    d["requests"] = json!(all);
+    d
+}
+
+#[test]
+fn the_next_question_after_sending_starts_at_the_top_of_the_page() {
+    if !isolated("home::phone::the_next_question_after_sending_starts_at_the_top_of_the_page") {
+        return;
+    }
+    on_a_phone();
+    let dir = Dir::new("phone-home-next");
+    for screen in Screen::ALL {
+        for large in [false, true] {
+            for second in [false, true] {
+                at_largest(large, || {
+                    let all = decisions();
+                    let three = three_in_one("ask-9", "a");
+                    let sent = if second { vec![all[0].clone(), three.clone()] } else { vec![three.clone(), all[0].clone()] };
+                    let mut rt = home_with(&dir, screen, sent);
+                    tap(&mut rt, "home-ask-ask:ask-9");
+                    rt.update(|_, tx| tx.scroll_into_view("pick-submit"));
+                    frames(&mut rt);
+                    let hidden = top(&rt, "home-open") < view(&rt, screen, 0.0).0;
+                    let was = top(&rt, "home-open");
+                    let mut left = three.clone();
+                    left["requests"].as_array_mut().unwrap().remove(0);
+                    waiting(&mut rt, if second { vec![all[0].clone(), left] } else { vec![left, all[0].clone()] });
+                    let name = format!("{} large {large} second {second} hidden {hidden}", screen.name());
+                    assert!(texts(&rt).iter().any(|t| t.starts_with("Question 2")), "{name}: {:?}", texts(&rt));
+                    let [x, y, w, _] = rt.presented("home-open").unwrap().0;
+                    let (from, to) = view(&rt, screen, 0.0);
+                    let clear = if matches!(screen, Screen::Cover) && x + w > screen.size().0 - CLOCK { 174.0 } else { from };
+                    assert!(y >= clear - 0.5 && y < to - 100.0, "{name}: the question starts at {y}, in {clear} to {to}");
+                    assert!(hidden || was < clear || (y - was).abs() < 0.5, "{name}: a card whose top shows stays put: {was} to {y}");
+                });
+            }
+        }
+    }
+}
+
+#[test]
+fn an_answer_that_was_not_sent_says_so_above_the_keyboard() {
+    if !isolated("home::phone::an_answer_that_was_not_sent_says_so_above_the_keyboard") {
+        return;
+    }
+    on_a_phone();
+    let dir = Dir::new("phone-home-unsent");
+    for screen in Screen::ALL {
+        for large in [false, true] {
+            at_largest(large, || {
+                let (mut rt, keyboard) = not_sent(&dir, screen, false);
+                let name = format!("{} large {large}", screen.name());
+                let line = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.starts_with("Not sent"))).unwrap_or_else(|| panic!("{name}: {:?}", texts(&rt)));
+                let (from, to) = view(&rt, screen, keyboard);
+                assert!(line.rect[1] >= from && line.rect[1] + line.rect[3] <= to, "{name}: the line is at {:?}, in {from} to {to}", line.rect);
+                let at = focus(&mut rt).unwrap_or_default();
+                assert!(!at.contains("|note"), "{name}: the caret went to the note: {at}");
+                assert_eq!(at.is_empty(), large && matches!(screen, Screen::Cover), "{name}: the keyboard goes away only when the line and the field can't both show: {at}");
+            });
+        }
+    }
+}
+
+fn turn(rt: &mut Runtime<App>, sideways: bool, arrives: Arrives) {
+    let (w, h) = Screen::Phone.size();
+    let size = if sideways { (h, w) } else { (w, h) };
+    let shape = |rt: &mut Runtime<App>| if sideways { rt.set_safe_area([0.0, 59.0, 21.0, 59.0]) } else { Screen::Phone.shape(rt) };
+    if arrives == Arrives::SizeLast {
+        shape(rt);
+        rt.frame(DT);
+        rt.set_viewport(size, 1.0);
+    } else {
+        rt.set_viewport(size, 1.0);
+        if arrives == Arrives::SizeFirst {
+            rt.frame(DT);
+        }
+        shape(rt);
+    }
+    frames(rt);
+}
+
+#[test]
+fn a_phone_turned_sideways_and_back_comes_back_to_where_you_last_scrolled() {
+    if !isolated("home::phone::a_phone_turned_sideways_and_back_comes_back_to_where_you_last_scrolled") {
+        return;
+    }
+    on_a_phone();
+    let dir = Dir::new("phone-home-turns");
+    for arrives in [Arrives::Together, Arrives::SizeFirst, Arrives::SizeLast] {
+        for which in [State::Crowded, State::Long] {
+            let long = matches!(which, State::Long);
+            let mut rt = state(&dir, Screen::Phone, false, which);
+            for to in ["home-chat-s1", "home-project-p1", "home-project-p3"] {
+                scroll_by_hand(&mut rt, to);
+                let row = first_row(&rt);
+                turn(&mut rt, true, arrives);
+                turn(&mut rt, false, arrives);
+                assert_eq!(first_row(&rt), row, "{arrives:?} long {long}: scrolled to {to}");
+            }
         }
     }
 }

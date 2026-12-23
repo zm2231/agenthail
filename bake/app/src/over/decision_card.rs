@@ -30,6 +30,13 @@ fn kind<'a>(s: &App, d: &'a Decision) -> Kind<'a> {
     }
 }
 
+pub fn asked<'a>(s: &App, d: &'a Decision) -> Option<&'a str> {
+    match kind(s, d) {
+        Kind::Question(request, _) => Some(&request.id),
+        _ => None,
+    }
+}
+
 pub fn who(w: &World, d: &Decision) -> String {
     w.shown_who(d).unwrap_or_else(|| "A chat".into())
 }
