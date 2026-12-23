@@ -215,7 +215,8 @@ fn a_tapped_question_opens_its_chat_and_shows_once_it_is_known() {
     hand(Permission::Allowed);
     let desk = Fake::start("desk");
     desk.sessions.lock().unwrap().push(chat("s1", "Printer"));
-    desk.requests.lock().unwrap().extend(["r1", "r2"].map(|id| json!({"id": id, "kind": "question", "title": id})));
+    let question = |id: &str| json!({"id": id, "kind": "question", "title": id});
+    desk.requests.lock().unwrap().push(question("r1"));
     let kept = Arc::new(Mutex::new(vec![paired(&desk)]));
     let mut rt = phone(&kept);
     until(&mut rt, "the desk", |rt| live(rt, "desk"));
@@ -228,7 +229,8 @@ fn a_tapped_question_opens_its_chat_and_shows_once_it_is_known() {
     tapped(&mut rt, "desk", Route::Question { session: "s1".into(), request: "r2".into() });
     rt.frame(1.0 / 60.0);
     assert!(!rt.state.ov.inspector.is_open(), "its question isn't known yet");
-    rt.state.requests.insert("s1".into(), ["r1", "r2"].map(|id| serde_json::from_value(json!({"id": id, "kind": "question", "title": id})).unwrap()).to_vec());
+    desk.requests.lock().unwrap().push(question("r2"));
+    crate::fetch_requests(&mut rt.state, "s1");
     until(&mut rt, "the question", |rt| rt.state.ov.inspector.is_open());
     let x = feed::catalog::Session { id: "s1".into(), ..Default::default() };
     assert_eq!(crate::ui::waiting::open_request(&rt.state, &x).map(|r| r.id.as_str()), Some("r2"));
