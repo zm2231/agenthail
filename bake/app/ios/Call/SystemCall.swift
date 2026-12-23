@@ -41,6 +41,7 @@ final class CallKitCall: NSObject, CallSystem, @preconcurrency CXProviderDelegat
     }()
     private var callID: UUID?
     private var name = ""
+    private var begun = false
     private var activation: CheckedContinuation<Void, any Error>?
     private var deadline: Task<Void, Never>?
 
@@ -48,6 +49,7 @@ final class CallKitCall: NSObject, CallSystem, @preconcurrency CXProviderDelegat
         guard callID == nil else { throw CallFailure.busy }
         _ = provider
         callID = id
+        begun = false
         self.name = name
         try await withCheckedThrowingContinuation { continuation in
             activation = continuation
@@ -119,6 +121,7 @@ final class CallKitCall: NSObject, CallSystem, @preconcurrency CXProviderDelegat
         update.hasVideo = false
         provider.reportCall(with: action.callUUID, updated: update)
         provider.reportOutgoingCall(with: action.callUUID, startedConnectingAt: Date())
+        begun = true
         action.fulfill()
     }
 
@@ -143,7 +146,7 @@ final class CallKitCall: NSObject, CallSystem, @preconcurrency CXProviderDelegat
     }
 
     func provider(_: CXProvider, didActivate session: AVAudioSession) {
-        guard callID != nil else { return }
+        guard callID != nil, begun else { return }
         onActivation?(session, true)
         settle()
     }

@@ -37,7 +37,12 @@ impl<D: Device> Line<D> {
         call.name(target, name);
         call.trail = trail;
         call.peer("ready", "", 0.0);
+        call.visible = false;
         Line { call, computer: computer.into(), name: name.into(), device, ended: None, finishing: false, save_after: 0.0 }
+    }
+
+    pub fn show(&mut self, shown: bool) {
+        self.call.visible = shown;
     }
 
     pub fn act(&mut self, action: impl FnOnce(&mut Call) -> Vec<Effect>) {

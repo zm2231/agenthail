@@ -11,13 +11,20 @@ final class FakeSystem: CallSystem {
     var waits = false
     var running = false
     var connections = 0
+    var starts = 0
     private var waiting: CheckedContinuation<Void, any Error>?
 
     func start(id _: UUID, name _: String) async throws {
+        starts += 1
         if let refusal { throw refusal }
         running = true
         if waits { try await withCheckedThrowingContinuation { waiting = $0 } }
         onActivation?(.sharedInstance(), true)
+    }
+
+    func proceed() {
+        waiting?.resume()
+        waiting = nil
     }
 
     func connected() { connections += 1 }
@@ -108,7 +115,9 @@ struct CallTests {
             ("a refused start says why and leaves nothing on", refused),
             ("a library error never shows its own words", libraryError),
             ("ending while iOS decides starts nothing", endedEarly),
+            ("a call ended before it began never reaches iOS", endedAtOnce),
             ("an earlier call can't touch the next", stale),
+            ("an earlier call's audio going off late leaves the next one its own", lateDeactivation),
             ("hold and mute silence the microphone together", silence),
         ]
         for (name, test) in tests {
@@ -192,6 +201,30 @@ struct CallTests {
         rig.call.end()
         await rig.settle()
         expect(rig.said.isEmpty && rig.off && rig.peer.offers == 0, "\(rig.said)")
+    }
+
+    static func endedAtOnce() async {
+        let rig = Rig()
+        rig.call.start(first, name: "Orchestrator")
+        rig.call.end()
+        await rig.settle()
+        expect(rig.system.starts == 0 && rig.off && rig.peer.offers == 0 && rig.said.isEmpty, "\(rig.said)")
+        rig.call.start(first, name: "Orchestrator")
+        rig.call.start(second, name: "Orchestrator")
+        await rig.settle()
+        expect(rig.system.starts == 1 && rig.said == ["B audio on", "B offer v=0 offer"], "\(rig.said)")
+    }
+
+    static func lateDeactivation() async {
+        let rig = Rig()
+        await rig.start(first)
+        rig.system.waits = true
+        await rig.start(second)
+        rig.system.onActivation?(.sharedInstance(), false)
+        expect(!rig.audio, "nothing is on until iOS turns the next call's audio on")
+        rig.system.proceed()
+        await rig.settle()
+        expect(rig.audio && rig.system.running && rig.said.last == "B offer v=0 offer", "\(rig.said)")
     }
 
     static func stale() async {

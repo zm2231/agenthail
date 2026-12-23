@@ -314,7 +314,9 @@ API: `{"action":"heartbeat","attemptId":"<current attempt>"}` with the paired
 token. The host accepts it only from the call's owner for the current active
 attempt; it renews liveness without calling Codex. The apps send the first
 heartbeat after the host accepts `start`, then one every 10 seconds, and hang up
-locally if none succeeds for 30 seconds. Once a call has sent a heartbeat, state
+locally if none succeeds for 30 seconds. The Mac app and the Rust iPhone app give
+each heartbeat 8 seconds on a new connection and try a failed one again after 2,
+so a call outlives a change of network. Once a call has sent a heartbeat, state
 reads (`GET`) no longer renew it, so an idle open screen cannot keep a dead call
 alive. The web dashboard does not enroll and keeps using its state reads. An
 unrenewed call is stopped after about 40 seconds with terminal reason

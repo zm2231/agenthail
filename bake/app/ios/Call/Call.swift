@@ -56,6 +56,7 @@ final class PhoneCall {
         listen(attempt, to: peer)
         Task {
             do {
+                guard self.attempt == attempt else { return }
                 try await system.start(id: id, name: name)
                 guard self.attempt == attempt else { return }
                 let sdp = try await peer.offer()
