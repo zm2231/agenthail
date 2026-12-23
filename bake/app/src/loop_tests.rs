@@ -66,6 +66,8 @@ mod unreached;
 mod end_turn_wait;
 #[path = "paste_unfocused_tests.rs"]
 mod paste_unfocused;
+#[path = "attach_phone_tests.rs"]
+mod attach_phone;
 #[path = "goal_queue_tests.rs"]
 mod goal_queue;
 #[path = "draft_import_tests.rs"]

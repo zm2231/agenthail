@@ -76,6 +76,12 @@ pub fn mark_downloaded(file: &Path) -> bool {
     std::process::Command::new("/usr/bin/xattr").args(["-w", "com.apple.quarantine", &stamp]).arg(file).status().is_ok_and(|s| s.success())
 }
 
+pub fn takes_photos() -> bool {
+    false
+}
+
+pub fn take_photo(_: super::Taken) {}
+
 pub fn camera(_: &rune::NativeView, _: super::Seen) -> Option<Box<dyn std::any::Any>> {
     None
 }

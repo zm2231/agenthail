@@ -7,12 +7,19 @@ use feed::blocks::Kind;
 use feed::item::{Attachment, AttachedFile, Item};
 use rune::image::ImageCache;
 use rune::{ClipboardContent, El, FileDialogOptions, Icon, PointerPress, SurfaceFit, Tx, Waker, col, el, icon, row, text};
-use agenthail_ui::menu::{Menu, MenuItem};
 use rune_kit::Kit;
 
 use agenthail_ui::icons;
 use agenthail_ui::theme::{self, META, CAPTION, fail, ink3, line, ink2, hover};
 use crate::{App, Bg};
+
+mod add;
+mod menu;
+
+pub use menu::overlays;
+#[cfg(test)]
+pub(crate) use add::took;
+use menu::menu_at;
 
 const CHIP_ROWS_SHOWN: f32 = 2.5;
 const PICTURES_AT_ONCE: usize = 3;
@@ -53,6 +60,7 @@ pub enum Target {
     Image { session: String, attachment: Attachment },
     File { session: String, item: Box<Item> },
     Path { key: String, path: String, reason: Option<String> },
+    New { session: String },
 }
 
 pub struct Open {
@@ -295,16 +303,6 @@ fn notice_saving(s: &mut App) -> bool {
     let changed = now != s.attach.unsaved;
     s.attach.unsaved = now;
     changed
-}
-
-pub fn choose(s: &mut App, tx: &mut Tx) {
-    let Some(id) = target(s) else { return };
-    let options = FileDialogOptions { title: "Attach files or images".into(), ..Default::default() };
-    tx.open_files(options, move |s: &mut App, result, _| match result {
-        Ok(Some(paths)) => add_paths(s, &id, paths),
-        Ok(None) => {}
-        Err(error) => crate::note(s, &id, format!("Couldn't open the file picker: {error}")),
-    });
 }
 
 pub fn dropped(s: &mut App, paths: &[PathBuf]) {
@@ -589,70 +587,6 @@ fn copy_path(s: &mut App, key: &str, path: &str, tx: &mut Tx) {
     s.attach.rev += 1;
 }
 
-fn run(s: &mut App, target: Target, act_: &'static str, tx: &mut Tx) {
-    s.attach.menu = None;
-    match (target, act_) {
-        (Target::Image { session, attachment }, "open") => open_picture(s, &session, &attachment, Then::Open, tx),
-        (Target::Image { session, attachment }, "look") => open_picture(s, &session, &attachment, Then::Look, tx),
-        (Target::Image { session, attachment }, "reveal") => open_picture(s, &session, &attachment, Then::Reveal, tx),
-        (Target::Image { attachment, .. }, "copy") => {
-            if let Some(Picture::Ready(image)) = s.attach.pictures.get(&attachment.id) {
-                tx.copy_image(image);
-            }
-        }
-        (Target::File { session, item }, "open") => fetch_sent(s, &session, &item, Then::Open, tx),
-        (Target::File { session, item }, "look") => fetch_sent(s, &session, &item, Then::Look, tx),
-        (Target::File { session, item }, "reveal") => fetch_sent(s, &session, &item, Then::Reveal, tx),
-        (Target::File { item, .. }, "copy") => {
-            let path = item.files.first().map(|f| f.path.clone()).unwrap_or_default();
-            copy_path(s, &item.id, &path, tx);
-        }
-        (Target::Path { path, reason: None, .. }, "open") => act(tx, Then::Open, Path::new(&path)),
-        (Target::Path { path, reason: None, .. }, "look") => act(tx, Then::Look, Path::new(&path)),
-        (Target::Path { path, reason: None, .. }, "reveal") => act(tx, Then::Reveal, Path::new(&path)),
-        (Target::Path { key, path, .. }, "copy") => copy_path(s, &key, &path, tx),
-        _ => {}
-    }
-}
-
-pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
-    let Some(open) = &s.attach.menu else { return };
-    let mut m = Menu::new("attachment-menu").title("Attachment").open(true).min_width(200.0).at(open.at.x, open.at.y).on_close(|s: &mut App| s.attach.menu = None);
-    let reason = match &open.target {
-        Target::Path { reason, .. } => reason.clone(),
-        _ => None,
-    };
-    let entries: Vec<(&str, &'static str, bool)> = match &open.target {
-        Target::Image { attachment, .. } => {
-            let ready = matches!(s.attach.pictures.get(&attachment.id), Some(Picture::Ready(_)));
-            vec![("Quick Look", "look", ready), ("Open in Preview", "open", ready), ("Show in Finder", "reveal", ready), ("Copy Image", "copy", ready)]
-        }
-        Target::File { session, item } => {
-            let host = crate::session(s, session).map(|x| x.host.name.clone());
-            let opens = attach::sent_reason(item, host.as_deref()).is_none();
-            let path = item.files.first().is_some_and(|f| !f.path.is_empty());
-            vec![("Quick Look", "look", opens), ("Open", "open", opens), ("Show in Finder", "reveal", opens), ("Copy Path", "copy", path)]
-        }
-        Target::Path { path, reason, .. } => {
-            let opens = reason.is_none();
-            vec![("Quick Look", "look", opens), ("Open", "open", opens), ("Show in Finder", "reveal", opens), ("Copy Path", "copy", !path.is_empty())]
-        }
-    };
-    for (label, act_, enabled) in entries {
-        let target = open.target.clone();
-        let mut item = MenuItem::new(label).disabled(!enabled);
-        if let (false, Some(why)) = (enabled, &reason) {
-            item = item.description(why.clone());
-        }
-        m = m.item(item.on_select_tx(move |s: &mut App, tx: &mut Tx| run(s, target.clone(), act_, tx)));
-    }
-    m.build(k, layer);
-}
-
-fn menu_at(target: Target) -> impl Fn(&mut App, PointerPress, &mut Tx) + 'static {
-    move |s: &mut App, at, _: &mut Tx| s.attach.menu = Some(Open { target: target.clone(), at })
-}
-
 fn kind_icon(kind: FileKind) -> &'static Icon {
     match kind {
         FileKind::Pdf | FileKind::Text => &icons::FILE_TEXT,
@@ -675,7 +609,7 @@ pub fn button(s: &App, id: &str, k: &Kit) -> Option<El> {
             .hover(agenthail_ui::theme::tone(0.08))
             .label("Attach files or images")
             .help("Attach files or images")
-            .on_press(choose)
+            .on_press(add::pressed)
             .child(icon(&icons::PAPERCLIP, k.text_size(15.0)).color(ink2()))
     })
 }

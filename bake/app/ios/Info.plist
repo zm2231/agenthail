@@ -42,7 +42,7 @@
 	<key>MinimumOSVersion</key>
 	<string>18.0</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Scan the pairing code shown by Agenthail on your computer.</string>
+	<string>Scan the pairing code shown by Agenthail on your computer, or take a photo to send to an agent.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
