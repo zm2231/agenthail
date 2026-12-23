@@ -99,7 +99,7 @@ refs() {
 # covered <inputs list> <ci.yml job>...: every tracked file those jobs or a script they run names, transitively, must be an input
 # or excluded by a ! line, unless ONLY is set and does not match it; a directory stands for its files, and NOT_PATHS lists words such as `npm ci` that only look like one.
 covered() {
-	local list="$1" spec=() excluded=() line job path queue=() seen=" "
+	local list="$1" spec=() excluded=() line job path queue=() seen=" " checked=0
 	shift
 	while read -r line; do
 		[ -n "$line" ] || continue
@@ -124,10 +124,12 @@ covered() {
 		queue=("${queue[@]:1}")
 		case "$seen" in *" $path "*) continue ;; esac
 		seen+="$path "
-		[[ "$path" =~ ${ONLY:-} ]] || continue
+		[[ "$path" =~ ${ONLY:-.} ]] || continue
+		checked=$((checked + 1))
 		grep -qxF "$path" "$WORK/covered" || fail "the $* jobs read $path, which scripts/$list does not name"
 		case "$path" in *.sh) queue+=($(refs <"$ROOT/$path")) ;; esac
 	done
+	[ "$checked" -gt 0 ] || fail "checked none of the files the $* jobs run"
 }
 ONLY='^(scripts|packaging|bake/scripts)/' covered package-inputs.txt package
 covered app-inputs.txt app-test app-build
