@@ -1050,3 +1050,6 @@ fn a_project_page_keeps_its_place_after_going_back_and_through_a_fold() {
 
 #[path = "phone_chat_tests.rs"]
 mod chat;
+
+#[path = "phone_new_chat_tests.rs"]
+mod new_chat;

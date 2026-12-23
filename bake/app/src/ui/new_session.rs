@@ -1016,6 +1016,27 @@ pub fn halt_for_test(s: &mut App, session: &str) {
 }
 
 #[cfg(test)]
+pub fn write_for_test(s: &mut App, words: &str) {
+    sheet_mut(s).message = TextEdit::new(words);
+}
+
+#[cfg(test)]
+pub fn starting_for_test(s: &mut App) {
+    sheet_mut(s).starting = true;
+}
+
+#[cfg(test)]
+pub fn worktree_for_test(s: &mut App) {
+    sheet_mut(s).launch.worktree = true;
+}
+
+#[cfg(test)]
+pub fn outcome_for_test(s: &mut App, outcome: Outcome) {
+    let id = sheet_mut(s).id;
+    take(s, Loaded::Created(id, outcome));
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use agenthail_ui::nav::{Event, Route};
