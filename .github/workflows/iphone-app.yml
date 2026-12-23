@@ -157,7 +157,7 @@ jobs:
         if: always()
         with:
           name: iphone-app-launch-${{ matrix.device }}
-          path: ${{ runner.temp }}/launch.png
+          path: ${{ runner.temp }}/launch*.png
           if-no-files-found: ignore
           retention-days: 7
 

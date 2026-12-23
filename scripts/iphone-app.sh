@@ -326,6 +326,34 @@ dsyms() {
 	rm -rf "$stage"
 }
 
+shows_something() {
+	local small shades
+	small="$(mktemp -d)"
+	sips -s format bmp -z 64 64 "$1" --out "$small/picture.bmp" >/dev/null
+	shades="$(tail -c +139 "$small/picture.bmp" | xxd -p -c1 | sort -u | wc -l)"
+	rm -rf "$small"
+	((shades > 8))
+}
+
+picture() {
+	local device="$1" shot="$2" screens screen shown=1
+	screens="$(xcrun simctl io "$device" enumerate | awk '/Device Name:/ {name = $NF} /Screen Type: Integrated/ {print name}')"
+	if [ "$(wc -w <<<"$screens")" -lt 2 ]; then
+		xcrun simctl io "$device" screenshot "$shot" && shows_something "$shot"
+		return
+	fi
+	for screen in $screens; do
+		xcrun simctl io "$device" screenshot --display="$screen" "${shot%.png}-$screen.png" || return
+		if shows_something "${shot%.png}-$screen.png"; then
+			echo "screen $screen is lit"
+			shown=0
+		else
+			echo "screen $screen is blank"
+		fi
+	done
+	return "$shown"
+}
+
 launch() {
 	local app="$1" family="$2" shot="$3" device pid
 	device="$(xcrun simctl list devices available --json |
@@ -337,8 +365,9 @@ launch() {
 	pid="$(xcrun simctl launch "$device" "$IOS_BUNDLE_ID" | awk '{print $2}')"
 	[[ "$pid" =~ ^[0-9]+$ ]] || fail "the app did not start on $family"
 	sleep 20
-	xcrun simctl io "$device" screenshot "$shot"
 	ps -p "$pid" >/dev/null || fail "the app closed within 20 seconds on $family"
+	picture "$device" "$shot" || fail "no picture shows the app on $family"
+	ps -p "$pid" >/dev/null || fail "the app closed while its picture was taken on $family"
 }
 
 case "${1:-}" in
