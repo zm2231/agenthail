@@ -284,14 +284,17 @@ pub(super) fn answering(answer: impl Fn(&str) -> serde_json::Value + Send + Sync
 
 pub(super) fn until_quiet(rt: &mut Runtime<App>, reads: &std::sync::atomic::AtomicUsize) {
     let started = std::time::Instant::now();
-    let (mut seen, mut still) = (usize::MAX, 0);
-    while still < 40 {
+    let (mut seen, mut since, mut frames) = (usize::MAX, started, 0);
+    while frames < 5 || since.elapsed() < std::time::Duration::from_millis(500) {
         assert!(started.elapsed() < WAIT, "the reads never settled");
         rt.frame(DT);
         std::thread::sleep(std::time::Duration::from_millis(10));
         let now = reads.load(std::sync::atomic::Ordering::SeqCst);
-        still = if now == seen { still + 1 } else { 0 };
-        seen = now;
+        if now == seen {
+            frames += 1;
+        } else {
+            (seen, since, frames) = (now, std::time::Instant::now(), 0);
+        }
     }
 }
 

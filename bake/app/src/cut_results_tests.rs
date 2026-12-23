@@ -353,12 +353,22 @@ fn a_growing_result_reads_only_while_its_row_is_on_screen() {
 
     last = growing.step(&a, &bodies);
     wait(&mut rt, "an update on screen reads at once", whole(&last));
-    let before = reads(&bodies, "ref/1").len();
-    last = growing.step(&a, &bodies);
-    wait(&mut rt, "the next read waits its turn", |s| matches!(s.panes["a"].expanding.get("r1"), Some(Loading::Pending(..))));
-    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("b")));
+    let started = std::time::Instant::now();
+    let (left, before) = loop {
+        assert!(started.elapsed() < WAIT, "the chat was never left before its next read came due");
+        let before = reads(&bodies, "ref/1").len();
+        last = growing.step(&a, &bodies);
+        wait(&mut rt, "the next read waits its turn", |s| matches!(s.panes["a"].expanding.get("r1"), Some(Loading::Pending(..))));
+        rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("b")));
+        let left = std::time::Instant::now();
+        if reads(&bodies, "ref/1").len() == before {
+            break (left, before);
+        }
+        rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("a")));
+        wait(&mut rt, "back on screen it catches up", whole(&last));
+    };
     run_for(&mut rt, 1500, |_| {});
-    assert_eq!(reads(&bodies, "ref/1").len(), before, "a read still waiting its turn when the chat is left doesn't happen");
+    assert!(reads(&bodies, "ref/1").iter().all(|at| *at < left), "a read still waiting its turn when the chat is left doesn't happen");
     rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("a")));
     wait(&mut rt, "coming back brings it up to date", whole(&last));
     run_for(&mut rt, 1500, |_| {});
@@ -451,14 +461,38 @@ fn a_read_never_hangs_offline_and_never_copies_a_removed_result() {
     assert_eq!(reads(&bodies, "ref/1").len(), 1);
 
     let mut growing = Growing { n: 1, seq: 2, version: 3, size: 8 << 10 };
+    let (release, gate) = std::sync::mpsc::channel();
+    bodies.lock().unwrap().held.insert("ref/1".into(), gate);
     growing.step(&a, &bodies);
     wait(&mut rt, "the next read waits its turn", |s| matches!(s.panes["a"].expanding.get("r1"), Some(Loading::Pending(..))));
     press(&mut rt, "copy-r1");
     a.send(Message::Batch(feed::source::Batch { seq: growing.seq, events: vec![feed::wire::Event::Remove("r1".into())] })).unwrap();
+    wait(&mut rt, "the result is removed", |s| s.panes["a"].transcript.item("r1").is_none());
+    let removed = std::time::Instant::now();
+    drop(release);
     run_for(&mut rt, 1500, |_| {});
-    assert_eq!(copied(&rt), None, "a copy waiting on a result that was removed copies nothing");
+    assert_eq!(copied(&rt), None, "a copy waiting on a result that was removed copies nothing, even when a read under way lands after");
     assert!(!rt.state.panes["a"].expanding.contains_key("r1"));
-    assert_eq!(reads(&bodies, "ref/1").len(), 1, "and reads nothing");
+    assert!(reads(&bodies, "ref/1").iter().all(|at| *at < removed), "and nothing is read once it is gone");
+
+    let third = full("r3", 8 << 10);
+    bodies.lock().unwrap().texts.insert("ref/3".into(), (third.clone(), 1));
+    a.send(said(growing.seq + 1, call(3, cut(3, &third, 2)))).unwrap();
+    wait(&mut rt, "the third result arrives", |s| s.panes["a"].transcript.item("r3").is_some());
+    open_row(&mut rt, 3);
+    wait(&mut rt, "opening it on screen loads it", |s| s.panes["a"].transcript.item("r3").is_some_and(|i| !i.truncated));
+    let mut growing = Growing { n: 3, seq: growing.seq + 2, version: 3, size: 8 << 10 };
+    let (release, gate) = std::sync::mpsc::channel();
+    bodies.lock().unwrap().held.insert("ref/3".into(), gate);
+    growing.step(&a, &bodies);
+    wait(&mut rt, "its next read is under way", |_| reads(&bodies, "ref/3").len() == 2);
+    press(&mut rt, "copy-r3");
+    a.send(Message::Batch(feed::source::Batch { seq: growing.seq, events: vec![feed::wire::Event::Remove("r3".into())] })).unwrap();
+    wait(&mut rt, "the third result is removed", |s| s.panes["a"].transcript.item("r3").is_none());
+    drop(release);
+    wait(&mut rt, "the read that was under way lands", |s| !s.panes["a"].expanding.contains_key("r3"));
+    run_for(&mut rt, 300, |_| {});
+    assert_eq!(copied(&rt), None, "a read that lands after its result was removed copies nothing");
 }
 
 #[test]
@@ -491,7 +525,7 @@ fn open_results_past_the_chats_cap_stay_quiet_once_loaded() {
     if !isolated("cut_results::open_results_past_the_chats_cap_stay_quiet_once_loaded") {
         return;
     }
-    let bodies = Arc::new(Mutex::new(Bodies { piece: 256 << 10, ..Default::default() }));
+    let bodies = Arc::new(Mutex::new(Bodies { piece: 8 << 20, ..Default::default() }));
     let dir = Dir::new("cut-cap");
     let (mut rt, a) = chat(&dir, &bodies);
     for n in 1..=3 {
