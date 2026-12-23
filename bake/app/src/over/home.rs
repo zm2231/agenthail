@@ -15,6 +15,10 @@ use agenthail_ui::nav::Route;
 use agenthail_ui::theme::{self, BODY, BODY_STRONG, META, PAGE, TITLE, radius, space};
 use crate::App;
 
+mod touch;
+
+pub use touch::{Opened, navigated};
+
 const YOUR_MOVE: &str = "home-your-move";
 const PROJECTS: &str = "home-projects";
 const MORE_MOVES: &str = "home/your-move";
@@ -91,7 +95,7 @@ fn scroll_to(to: &'static str) -> impl Fn(&mut App, &mut Tx) + 'static {
 }
 
 fn clause(label: String, color: rune::Color, key: &str, on: impl Fn(&mut App, &mut Tx) + 'static, k: &Kit) -> El {
-    row().key(key.to_string()).min_h(agenthail_ui::form::target(0.0)).items_center().radius(radius::PILL).hover(theme::hover()).on_press(on).child(parts::words(label, META, color, k))
+    row().key(key.to_string()).items_center().radius(radius::PILL).hover(theme::hover()).on_press(on).child(parts::words(label, META, color, k))
 }
 
 fn listed(s: &App) -> bool {
@@ -186,21 +190,34 @@ fn looking(s: &App, moves: &[Move]) -> bool {
     s.ov.own() == Own::Looking && moves.is_empty() && s.hosts.client().is_some()
 }
 
+fn notes(s: &App, k: &Kit) -> Vec<El> {
+    let unread = s.ov.own() == Own::Failed;
+    let here = agenthail_ui::form::touch().then(crate::pairing::here);
+    s.ov.inbox.inbox.iter().flat_map(|found| found.notes_beside(unread, here.as_deref())).enumerate().map(|(i, note)| parts::words(note, META, theme::ink2(), k).wrap().key(format!("home-note-{i}"))).collect()
+}
+
+fn problem(s: &App, k: &Kit) -> Option<El> {
+    let again = if s.ov.inbox.reading() || s.link.opening() { " Trying again." } else { "" };
+    (s.ov.own() == Own::Failed).then(|| crate::over::decisions_page::problem(format!("Couldn't read what needs you on {}.{again}", crate::pairing::here()), k))
+}
+
+fn nothing(s: &App) -> &'static str {
+    let partial = s.ov.inbox.inbox.as_ref().is_some_and(|found| !found.notes.is_empty() || found.pending);
+    if partial { "Nothing needs you on the computers that answered." } else { "Nothing needs you." }
+}
+
 fn your_move(s: &App, moves: &[Move], k: &Kit, main_kit: &Kit) -> El {
     let mut c = col().key(YOUR_MOVE).w_full().gap(space::S12);
     if looking(s, moves) {
         return c.child(parts::heading("Your move", None, k)).child(crate::over::decisions_page::skeleton(k)).child(crate::over::decisions_page::skeleton(k));
     }
     let unread = s.ov.own() == Own::Failed;
-    let notes = s.ov.inbox.inbox.iter().flat_map(|found| found.notes_beside(unread)).enumerate().map(|(i, note)| parts::words(note, META, theme::ink2(), k).wrap().key(format!("home-note-{i}")));
-    let problem = unread.then(|| crate::over::decisions_page::problem(format!("Couldn't read what needs you on {}.{}", crate::pairing::here(), if s.ov.inbox.reading() || s.link.opening() { " Trying again." } else { "" }), k));
+    let (notes, problem) = (notes(s, k), problem(s, k));
     if moves.is_empty() && unread {
         return c.child(parts::heading("Your move", None, k)).children(problem).children(notes);
     }
     if moves.is_empty() {
-        let n = working(s);
-        let partial = s.ov.inbox.inbox.as_ref().is_some_and(|found| !found.notes.is_empty() || found.pending);
-        let nothing = if partial { "Nothing needs you on the computers that answered." } else { "Nothing needs you." };
+        let (n, nothing) = (working(s), nothing(s));
         let said = if n == 0 { nothing.to_string() } else { format!("{nothing} {} working.", plural(n, "agent is", "agents are")) };
         return c.child(parts::words(said, BODY, theme::ink2(), k).key("home-nothing")).children(notes);
     }
@@ -277,18 +294,6 @@ fn status(s: &App, p: &Project) -> Vec<(String, bool)> {
     out
 }
 
-fn status_line(status: &[(String, bool)], k: &Kit) -> El {
-    let mut line = row().w_full().gap(space::S4).items_center().min_w(0.0);
-    for (i, (said, you)) in status.iter().enumerate() {
-        if i > 0 {
-            line = line.child(parts::words("·", META, theme::ink3(), k).shrink_by(0.0));
-        }
-        let said = parts::words(said.clone(), META, if *you { theme::you() } else { theme::ink3() }, k);
-        line = line.child(if i + 1 == status.len() { said.truncate().shrink().min_w(0.0) } else { said.shrink_by(0.0) });
-    }
-    line
-}
-
 fn project_row(s: &App, p: &Project, k: &Kit) -> El {
     let key = format!("home-project-{}", p.key);
     let status = status(s, p);
@@ -304,10 +309,8 @@ fn project_row(s: &App, p: &Project, k: &Kit) -> El {
             line = line.child(parts::words(said.clone(), META, if *you { theme::you() } else { theme::ink3() }, k));
         }
         let head = row().w_full().gap(space::S8).items_center().child(parts::words(p.name.clone(), BODY_STRONG, theme::ink(), k).truncate().shrink().min_w(0.0));
-        let compact = agenthail_ui::form::compact();
-        let (head, below) = if compact { (head, Some(status_line(&status, k))) } else { (head.child(line), None) };
-        let mut about = col().grow(1.0).shrink().min_w(0.0).gap(space::S2).child(head).children(below);
-        if !digest.is_empty() && !compact {
+        let mut about = col().grow(1.0).shrink().min_w(0.0).gap(space::S2).child(head.child(line));
+        if !digest.is_empty() {
             about = about.child(digest_links(&p.key, &digest, k));
         }
         let route = Route::project(&open);
@@ -350,7 +353,6 @@ fn projects(s: &App, active: &[&Project], quiet: &[&Project], k: &Kit) -> El {
         let open = s.ov.open_lanes.contains(QUIET);
         let fold = row()
             .key("home-quiet")
-            .min_h(agenthail_ui::form::target(0.0))
             .gap(space::S8)
             .items_center()
             .px(space::S8)
@@ -412,8 +414,7 @@ fn actions(s: &App, k: &Kit) -> El {
     })
 }
 
-pub fn page(s: &App, cx: &mut Cx<App>, main_kit: &Kit) -> El {
-    let k = cx.kit();
+fn body(s: &App, k: &Kit, main_kit: &Kit) -> El {
     let moves = moves(s);
     let mine = crate::over::needs_count(s);
     let (active, quiet) = active(s);
@@ -422,7 +423,7 @@ pub fn page(s: &App, cx: &mut Cx<App>, main_kit: &Kit) -> El {
         .w_full()
         .max_w(MAX_W + 2.0 * space::S32)
         .gap(space::S32)
-        .px(agenthail_ui::form::gutter(space::S32))
+        .px(space::S32)
         .pt(space::S24)
         .pb(space::S48)
         .on_layout_tx(|s: &mut App, r: [f32; 4], tx: &mut Tx| {
@@ -433,10 +434,15 @@ pub fn page(s: &App, cx: &mut Cx<App>, main_kit: &Kit) -> El {
                 s.ov.widths.retain(|key, _| !key.starts_with(CARD_H));
             }
         })
-        .child(header(s, mine, active.len(), &k))
-        .child(your_move(s, &moves, &k, main_kit))
-        .child(projects(s, &active, &quiet, &k));
-    let main = crate::shell::beside::scrolls("home-page", col().w_full().h_full().items_center().scroll(ScrollSpec { stick_bottom: false }), 0.0).chain_on_layout_tx(height(VIEW_H.into())).child(body);
-    let page = agenthail_ui::page::Page::new(main).title(title(s, &k)).actions(actions(s, &k));
+        .child(header(s, mine, active.len(), k))
+        .child(your_move(s, &moves, k, main_kit))
+        .child(projects(s, &active, &quiet, k));
+    col().key("home-page").w_full().h_full().items_center().scroll(ScrollSpec { stick_bottom: false }).chain_on_layout_tx(height(VIEW_H.into())).child(body)
+}
+
+pub fn page(s: &App, cx: &mut Cx<App>, main_kit: &Kit) -> El {
+    let k = cx.kit();
+    let (main, title) = if agenthail_ui::form::touch() { (touch::body(s, &k, main_kit), touch::title(s, &k)) } else { (body(s, &k, main_kit), title(s, &k)) };
+    let page = agenthail_ui::page::Page::new(main).title(title).actions(actions(s, &k));
     ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, None, None, &k)), page, main_kit)
 }
