@@ -15,6 +15,10 @@ use agenthail_ui::{form, icons};
 use agenthail_ui::theme::META;
 use crate::ui::chat_look as look;
 
+mod full;
+pub(crate) use full::on_screen;
+use full::{body_tools_copying, loads_on_sight, on_sight, open_entry};
+
 pub struct Replay {
     lines: Vec<(f64, String)>,
     next: usize,
@@ -86,7 +90,9 @@ pub struct Pane {
     pub reload: usize,
     pub last_batch: f64,
     pub earlier: Earlier,
-    pub expanding: HashMap<String, Option<String>>,
+    pub expanding: HashMap<String, crate::history::Loading>,
+    pub rows: HashMap<crate::ui::window::Id, HashSet<String>>,
+    pub read_at: HashMap<String, std::time::Instant>,
     pub shown: HashMap<String, usize>,
     pub generation: u64,
     pub counted: crate::ui::session::Counted,
@@ -164,6 +170,8 @@ impl Pane {
             last_batch: f64::MAX,
             earlier: Earlier::default(),
             expanding: HashMap::new(),
+            rows: HashMap::new(),
+            read_at: HashMap::new(),
             shown: HashMap::new(),
             generation: PANES.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             counted: Default::default(),
@@ -277,27 +285,12 @@ fn body_tools(cx: &Cx, item: &feed::Item, head: El, k: &Kit) -> El {
     body_tools_copying(cx, item, head, item.text.clone(), k)
 }
 
-fn body_tools_copying(cx: &Cx, item: &feed::Item, mut head: El, copy: String, k: &Kit) -> El {
-    if item.truncated && item.body_ref.is_some() && !cx.pane.held {
-        let (sid, iid) = (cx.session.to_string(), item.id.clone());
-        head = match cx.pane.expanding.get(&item.id) {
-            Some(None) => head.child(text("Loading all of it…").font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink3())),
-            Some(Some(note)) => head
-                .child(text(note.clone()).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::fail()).truncate().max_w(320.0))
-                .child(action(format!("full-{}", item.id), &icons::ROTATE, "Try again", k).on_press(move |s: &mut App| crate::history::load_body(s, &sid, &iid))),
-            None => head.child(action(format!("full-{}", item.id), &icons::CHEVRON_DOWN, "Show all", k).on_press(move |s: &mut App| crate::history::load_body(s, &sid, &iid))),
-        };
-    }
-    head.child(action(format!("copy-{}", item.id), &icons::COPY, "Copy", k).on_press(crate::history::copy(copy)))
-}
-
 fn entry_body(cx: &Cx, label: &str, item: &feed::Item, body: &str, k: &Kit) -> El {
     let limit = cx.pane.shown.get(&item.id).copied().unwrap_or(SHOWN_BODY);
     let (shown, clipped) = feed::summary::clip(body, limit);
     let head = body_tools(cx, item, row().w_full().gap(space::S4).items_center().child(text(label.to_string()).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink2())).child(el().grow(1.0)), k);
-    let mut c = col().w_full().gap(space::S4).child(head).child(
-        col().w_full().px(space::S12).py(space::S8).radius(radius::CONTROL).fill(agenthail_ui::theme::ground()).child(text(shown.to_string()).font(k.text(META.mono())).color(agenthail_ui::theme::ink()).wrap().selectable(true)),
-    );
+    let body_el = col().w_full().px(space::S12).py(space::S8).radius(radius::CONTROL).fill(agenthail_ui::theme::ground()).child(text(shown.to_string()).font(k.text(META.mono())).color(agenthail_ui::theme::ink()).wrap().selectable(true));
+    let mut c = col().w_full().gap(space::S4).child(head).child(on_sight(cx, item, body_el));
     if clipped {
         let (iid, more) = (item.id.clone(), limit + SHOWN_BODY * 5);
         let block = cx.block.to_string();
@@ -336,7 +329,8 @@ fn entry_el(cx: &Cx, block: &str, entry: &Entry, k: &Kit) -> El {
     if failure {
         line_el = line_el.child(text("failed").font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::fail()));
     }
-    let line_el = line_el.child(icon(if expanded { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, k.text_size(12.0)).color(agenthail_ui::theme::ink3())).on_press(toggle_in(key, block.to_string()));
+    let cut: Vec<String> = entry.bodies().into_iter().filter(|(_, i)| loads_on_sight(cx, i)).map(|(_, i)| i.id.clone()).collect();
+    let line_el = line_el.child(icon(if expanded { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, k.text_size(12.0)).color(agenthail_ui::theme::ink3())).on_press(open_entry(key, block.to_string(), cx.session.to_string(), cut));
     if !expanded {
         return line_el;
     }
@@ -638,9 +632,7 @@ fn footer(cx: &Cx, block: &Block, k: &Kit) -> Option<El> {
     let mut line = row().gap(6.0).items_center().pt(space::S2);
     if let Some(full) = cx.pane.transcript.item(item).filter(|i| i.truncated && i.body_ref.is_some()) {
         line = body_tools(cx, full, line.children(sent_at(block, k)), k).child(
-            action(format!("share-{item}"), &icons::SHARE, "Share", k)
-                .help("Shares what has loaded so far; Show all loads the rest first")
-                .on_press(crate::history::share(cx.session.to_string(), format!("share-{item}"), full.text.clone())),
+            action(format!("share-{item}"), &icons::SHARE, "Share", k).on_press(crate::history::share_full(cx.session.to_string(), format!("share-{item}"), item.to_string())),
         );
         return Some(if user { col().w_full().items_end().child(line) } else { line });
     }
@@ -740,9 +732,9 @@ pub fn view(s: &App, id: &str, k: &Kit) -> El {
             memo(&block.id, (pane.revs[i], pane.held, (open, tools), last, gap.to_bits(), images, form::key(), agenthail_ui::theme::paint_key(), row_kit.text_scale().to_bits(), roles, today), || block_el(&cx, block, open, gap, last, &row_kit))
         },
     );
-    let watch = id.to_string();
+    let (watch, win) = (id.to_string(), s.windows.current());
     let under = if form::touch() { s.cover.reserve() } else { 0.0 };
-    let stack = stack.on_visible_rows(move |s: &mut App, rows| crate::history::seen_rows(s, &watch, rows.start));
+    let stack = stack.on_visible_rows(move |s: &mut App, rows| crate::history::seen_rows(s, &watch, win, rows));
     let scroller = col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: true });
     let mut scroll = crate::shell::beside::scrolls(&format!("transcript-{id}"), scroller, 0.0).scroll_margin(under).chain_scroll_offset(watch_end(id.to_string()));
     scroll = crate::shell::swipe::measured(s, scroll, |s, r| s.cover.set_view(r));

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/zm2231/agenthail/internal/hosts"
+	"github.com/zm2231/agenthail/internal/notify"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
 )
@@ -71,7 +72,7 @@ func (d *Daemon) notifyMirroredCompletion(host *pairedHost, rawID string, row da
 	titles := sessionTitles(row.Surface, row.Alias, row.Name, row.Cwd)
 	notification := mobileNotification{Title: titles.push, Message: body, SessionID: row.ID, TurnID: completion.TurnID, EventType: "turn.completed", CollapseID: turnNotificationKey(host.record.ID, rawID, completion.TurnID), DedupeKey: completionDedupeKey(host.record.ID, rawID, completion.TurnID)}
 	d.background.deliver(func(ctx context.Context) {
-		if err := d.notifyDesktop(titles.desktop, body, row.ID, "", "", nil); err != nil {
+		if err := d.notifyDesktop(titles.desktop, body, row.ID, "", "", notify.Buttons{}); err != nil {
 			d.log.Printf("desktop notification: %s", err)
 		}
 		notificationCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -94,34 +95,35 @@ func (d *Daemon) notifyMirroredAsk(host *pairedHost, rawID string, row dashboard
 	mobile := mobileNotification{Title: titles.push, Message: desktop, SessionID: row.ID, TurnID: ask.ID, EventType: "ask.opened",
 		CollapseID: askNotificationKey(ask.ID), RequestID: ask.ID, DedupeKey: askDedupeKey(host.record.ID, ask.ID)}
 	d.background.deliver(func(ctx context.Context) {
-		d.deliverAskNotifications(ctx, titles.desktop, desktop, mobile, d.mirroredAskActions(ctx, host, rawID, ask.ID))
+		d.deliverAskNotifications(ctx, titles.desktop, desktop, mobile, d.mirroredAskButtons(ctx, host, rawID, ask.ID, row.Surface))
 	})
 }
 
-func (d *Daemon) mirroredAskActions(ctx context.Context, host *pairedHost, rawID, askID string) []surface.RequestAction {
+func (d *Daemon) mirroredAskButtons(ctx context.Context, host *pairedHost, rawID, askID string, kind surface.SurfaceKind) notify.Buttons {
+	unread := notify.Buttons{NoReply: kind == surface.KindCodex}
 	readCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	response, err := host.client.Do(readCtx, http.MethodGet, "/api/v1/requests", url.Values{"sessionId": {rawID}}, nil, nil)
 	if err != nil {
 		d.log.Printf("read %s on %s for its buttons: %s", askID, host.record.Name, err)
-		return nil
+		return unread
 	}
 	body, err := hosts.ReadResponse(response)
 	if err != nil || response.StatusCode != http.StatusOK {
 		d.log.Printf("read %s on %s for its buttons: %d %v", askID, host.record.Name, response.StatusCode, err)
-		return nil
+		return unread
 	}
 	var listed struct {
 		Requests []openRequestView `json:"requests"`
 	}
 	if err := json.Unmarshal(body, &listed); err != nil {
 		d.log.Printf("read %s on %s for its buttons: %s", askID, host.record.Name, err)
-		return nil
+		return unread
 	}
 	for _, request := range listed.Requests {
 		if request.ID == askID {
-			return request.Actions
+			return notify.Buttons{Actions: request.Actions, NoReply: request.HidesAnswers()}
 		}
 	}
-	return nil
+	return unread
 }

@@ -97,7 +97,7 @@ func (s *codexBackgroundState) apply(line []byte) {
 	if turnID := codexRecordTurnID(record); turnID != "" {
 		s.turnID = turnID
 	}
-	codexRecordItems(&s.window, record, s.turnID)
+	codexRecordItems(&s.window, record, s.turnID, nil)
 }
 
 func (c *Codex) forgetUnreadBackground() {

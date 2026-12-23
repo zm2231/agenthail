@@ -127,6 +127,11 @@ fn step(s: &mut App, id: &str, shown: bool, t: f64, now: bool) -> (bool, bool) {
     if settled {
         crate::ui::inspect::context_moved(s, id);
     }
+    if moved {
+        for item in crate::history::fell_behind(s, id) {
+            crate::history::load_body(s, id, &item, None, false);
+        }
+    }
     (changed, busy)
 }
 

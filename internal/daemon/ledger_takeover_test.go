@@ -11,6 +11,7 @@ import (
 
 	"github.com/zm2231/agenthail/internal/github"
 	"github.com/zm2231/agenthail/internal/ledger"
+	"github.com/zm2231/agenthail/internal/notify"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
 )
@@ -32,7 +33,7 @@ func TestTheLeadFinishesAMergedItemWhoseHolderIsArchivedButTheDaemonNotTheCaller
 	}
 	var mu sync.Mutex
 	var told []string
-	d.notifyDesktop = func(_, message, _, _, _ string, _ []surface.RequestAction) error {
+	d.notifyDesktop = func(_, message, _, _, _ string, _ notify.Buttons) error {
 		mu.Lock()
 		defer mu.Unlock()
 		told = append(told, message)

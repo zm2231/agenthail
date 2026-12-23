@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/zm2231/agenthail/internal/coordinator"
+	"github.com/zm2231/agenthail/internal/notify"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
 )
@@ -86,7 +87,7 @@ func (d *Daemon) notifyReplacement(ctx context.Context, entry registry.Coordinat
 	replaced := func(name func(string) string) string {
 		return fmt.Sprintf("@%s now runs in %s, replacing %s: %s (by %s).", entry.Name, name(entry.SessionID), entry.PreviousSessionID, replacementWhy(entry), coordinator.ChangedByLabel(entry.ChangedBy, name))
 	}
-	if err := d.notifyDesktop("Lead replaced", replaced(d.resolveDisplay), entry.SessionID, "agenthail-"+key, "", nil); err != nil {
+	if err := d.notifyDesktop("Lead replaced", replaced(d.resolveDisplay), entry.SessionID, "agenthail-"+key, "", notify.Buttons{}); err != nil {
 		d.log.Printf("desktop notification: %s", err)
 	}
 	notifyCtx, cancel := context.WithTimeout(ctx, 15*time.Second)

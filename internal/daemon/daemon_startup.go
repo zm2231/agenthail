@@ -1,6 +1,9 @@
 package daemon
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 type daemonStartup struct {
 	launched     time.Time
@@ -23,10 +26,7 @@ func (d *Daemon) logRegistryStartup() {
 		return
 	}
 	if migration, migrated := d.Registry.Migration(); migrated {
-		d.log.Printf("registry migrated from %s to %s: backup %s, migration %s, compress %s", migration.From, migration.To, migration.Backup.Round(time.Millisecond), migration.Migrate.Round(time.Millisecond), migration.Compress.Round(time.Millisecond))
-		if migration.CompressErr != nil {
-			d.log.Printf("registry backup left uncompressed: %v", migration.CompressErr)
-		}
+		d.log.Printf("registry migrated from %s to %s: backup %s, migration %s", migration.From, migration.To, migration.Backup.Round(time.Millisecond), migration.Migrate.Round(time.Millisecond))
 	}
 }
 
@@ -36,4 +36,17 @@ func (d *Daemon) logStarted() {
 		return
 	}
 	d.log.Printf("started; %d surfaces, %s after launch", len(d.Surfaces), time.Since(d.startup.began).Round(time.Millisecond))
+}
+
+// compressMigrationBackups runs on every start, since a CLI command may have
+// migrated the registry, or the last run may have stopped before it finished.
+func (d *Daemon) compressMigrationBackups(ctx context.Context) {
+	began := time.Now()
+	compressed, err := d.Registry.CompressMigrationBackups(ctx)
+	if compressed > 0 {
+		d.log.Printf("compressed %d registry backup(s) in %s", compressed, time.Since(began).Round(time.Millisecond))
+	}
+	if err != nil {
+		d.log.Printf("registry backup left uncompressed: %v", err)
+	}
 }

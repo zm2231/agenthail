@@ -147,8 +147,8 @@ func TestAPairedHostPassesOnWhetherAQuestionIsSecretToTheLeadAndThePerson(t *tes
 	l.laptop.daemon.syncWaits(*worker, &surface.Waiting{Kind: surface.WaitingQuestion, ID: "call_q", Answerable: true})
 	l.laptop.daemon.background.wait()
 	asks, err := l.laptop.reg.OpenPermissionAsks(l.worker)
-	if err != nil || len(asks) != 1 || asks[0].RoutedTo != "vps-a" {
-		t.Fatalf("asks=%+v err=%v, want one held by the lead on the paired host", asks, err)
+	if err != nil || len(asks) != 1 || asks[0].RoutedTo != registry.AskToPerson {
+		t.Fatalf("asks=%+v err=%v, want one with the person, since an answer is secret", asks, err)
 	}
 
 	shown := func(who string) {
@@ -165,9 +165,9 @@ func TestAPairedHostPassesOnWhetherAQuestionIsSecretToTheLeadAndThePerson(t *tes
 			t.Fatalf("%s: the paired host reads %v, want %v", who, got, want)
 		}
 	}
-	shown("while the lead holds it")
-	if passed := l.laptop.daemon.escalateAsk(asks[0], "", registry.AskPassedOn); passed.RoutedTo != registry.AskToPerson {
-		t.Fatalf("passed on to %q, want the person", passed.RoutedTo)
+	shown("while the person holds it")
+	if _, err := l.laptop.reg.RouteAsk(asks[0].ID, "vps-a", registry.AskPassedOn, time.Now()); err != nil {
+		t.Fatal(err)
 	}
-	shown("once passed on to the person")
+	shown("while the lead holds it")
 }

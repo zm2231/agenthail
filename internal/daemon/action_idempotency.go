@@ -2,8 +2,6 @@ package daemon
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -50,7 +48,7 @@ func (d *Daemon) idempotentActionHandler(next http.HandlerFunc) http.HandlerFunc
 			writeAPIError(w, http.StatusBadRequest, "invalid_request", "The action request is invalid.")
 			return
 		}
-		d.idempotentReply(principalFromRequest(r), key, raw, mcpRequestHash(r.Context()), func(_ *actionAttempt, body []byte) actionReply {
+		d.idempotentReply(principalFromRequest(r), key, raw, mcpRequestHashesFrom(r.Context()), func(_ *actionAttempt, body []byte) actionReply {
 			r.Body = io.NopCloser(bytes.NewReader(body))
 			recorder := newActionRecorder()
 			next(recorder, r)
@@ -59,7 +57,7 @@ func (d *Daemon) idempotentActionHandler(next http.HandlerFunc) http.HandlerFunc
 	}
 }
 
-func (d *Daemon) idempotentReply(p principal, rawKey string, body []byte, requestHash string, run func(attempt *actionAttempt, body []byte) actionReply) actionReply {
+func (d *Daemon) idempotentReply(p principal, rawKey string, body []byte, hashes requestHashes, run func(attempt *actionAttempt, body []byte) actionReply) actionReply {
 	key := strings.TrimSpace(rawKey)
 	if key == "" {
 		return run(&actionAttempt{}, body)
@@ -81,11 +79,10 @@ func (d *Daemon) idempotentReply(p principal, rawKey string, body []byte, reques
 			writeAPIError(w, http.StatusBadRequest, "invalid_request", "The action request is invalid.")
 		})
 	}
-	if requestHash == "" {
-		hash := sha256.Sum256(canonical)
-		requestHash = hex.EncodeToString(hash[:])
+	if hashes == (requestHashes{}) {
+		hashes = actionRequestHashes(canonical)
 	}
-	claim, err := d.actionRuns.claim(d.Registry, principalID, key, requestHash, canonical)
+	claim, matches, err := d.actionRuns.claim(d.Registry, principalID, key, hashes, canonical)
 	if err != nil {
 		return replyWith(func(w http.ResponseWriter) {
 			writeAPIError(w, http.StatusInternalServerError, "action_reservation_failed", "The action reservation could not be recorded.")
@@ -94,7 +91,7 @@ func (d *Daemon) idempotentReply(p principal, rawKey string, body []byte, reques
 	if !claim.Acquired {
 		return replyWith(func(w http.ResponseWriter) {
 			switch {
-			case claim.Receipt.RequestHash != requestHash:
+			case !matches:
 				writeAPIError(w, http.StatusConflict, "action_idempotency_mismatch", "The Idempotency-Key was already used for a different action request.")
 			case claim.Receipt.Status == registry.ActionReceiptCompleted:
 				if err := replayActionReceipt(w, claim.Receipt.Receipt); err != nil {
@@ -110,6 +107,7 @@ func (d *Daemon) idempotentReply(p principal, rawKey string, body []byte, reques
 	if len(claim.Receipt.Receipt) > 0 {
 		var prior actionForward
 		if json.Unmarshal(claim.Receipt.Receipt, &prior) == nil && prior.Host != "" {
+			prior = prior.restored(body)
 			attempt.prior = &prior
 		}
 	}
@@ -118,16 +116,16 @@ func (d *Daemon) idempotentReply(p principal, rawKey string, body []byte, reques
 	if provisionalActionReply(reply) {
 		var memo []byte
 		if attempt.forwarded != nil {
-			memo, _ = json.Marshal(attempt.forwarded)
+			memo, _ = json.Marshal(attempt.forwarded.memo())
 		}
-		if err := d.Registry.RetryActionReceipt(principalID, key, requestHash, memo, now); err != nil {
+		if err := d.Registry.RetryActionReceipt(principalID, key, claim.Receipt.RequestHash, memo, now); err != nil {
 			d.logRuntimeError("action receipt "+key, err)
 		}
 		return reply
 	}
 	replay, err := encodeActionReplay(reply)
 	if err == nil {
-		err = d.Registry.CompleteActionReceipt(principalID, key, requestHash, replay, now)
+		err = d.Registry.CompleteActionReceipt(principalID, key, claim.Receipt.RequestHash, replay, now)
 	}
 	if err != nil {
 		d.logRuntimeError("action receipt "+key, err)

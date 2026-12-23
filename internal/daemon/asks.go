@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/zm2231/agenthail/internal/dashconfig"
 	"github.com/zm2231/agenthail/internal/deliverypolicy"
 	"github.com/zm2231/agenthail/internal/ledger"
+	"github.com/zm2231/agenthail/internal/notify"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
 )
@@ -240,6 +242,10 @@ func askReminderKey(askID, hearerID string) string {
 	return askNoticeKey(askID, hearerID) + "-again"
 }
 
+func askReopenedKey(askID, hearerID string, daemon time.Time) string {
+	return askNoticeKey(askID, hearerID) + "-reopened-" + strconv.FormatInt(daemon.UnixMilli(), 10)
+}
+
 func (d *Daemon) askNoticeFor(ask registry.Ask, hearerID string, again bool) string {
 	header := fmt.Sprintf("%s asks: %s", d.resolveDisplay(ask.SessionID), ask.Title)
 	if again {
@@ -365,7 +371,7 @@ func (d *Daemon) sweepAsks(ctx context.Context, now time.Time) {
 	}
 	var held []registry.Ask
 	for _, ask := range open {
-		if ask.RoutedTo != registry.AskToPerson && ask.Origin != registry.AskOriginDelivery {
+		if ask.RoutedTo != registry.AskToPerson && ask.Origin != registry.AskOriginDelivery && !d.reopenedUnconfirmed(ask.ID) {
 			held = append(held, ask)
 		}
 	}
@@ -403,7 +409,7 @@ func (d *Daemon) remindAskHearer(ask registry.Ask) {
 }
 
 func (d *Daemon) withdrawAskNotices(askID, hearerID string) {
-	for _, key := range []string{askNoticeKey(askID, hearerID), askReminderKey(askID, hearerID)} {
+	for _, key := range []string{askNoticeKey(askID, hearerID), askReminderKey(askID, hearerID), askReopenedKey(askID, hearerID, d.builtAt)} {
 		if _, err := d.Registry.CancelPendingByKey(key); err != nil {
 			d.log.Printf("withdraw the notice of %s: %s", askID, err)
 		}
@@ -436,7 +442,7 @@ func (d *Daemon) announceAsk(ask registry.Ask) {
 	mobile := mobileNotification{Title: titles.push, Message: desktop, SessionID: session.ID, TurnID: ask.ID, EventType: "ask.opened",
 		CollapseID: askNotificationKey(ask.ID), RequestID: ask.ID, DedupeKey: askDedupeKey(d.hostIdentity().ID, ask.ID)}
 	d.background.deliver(func(ctx context.Context) {
-		d.deliverAskNotifications(ctx, titles.desktop, desktop, mobile, request.Actions())
+		d.deliverAskNotifications(ctx, titles.desktop, desktop, mobile, requestButtons(request))
 		d.withdrawIfClosed(ask.ID)
 	})
 }
@@ -456,11 +462,11 @@ func (d *Daemon) withdrawIfClosed(askID string) {
 
 // The desktop notification goes through a helper app that can take seconds
 // to start, so the phone is told alongside it.
-func (d *Daemon) deliverAskNotifications(ctx context.Context, desktopTitle, desktop string, mobile mobileNotification, actions []surface.RequestAction) {
-	mobile.Actions = actions
+func (d *Daemon) deliverAskNotifications(ctx context.Context, desktopTitle, desktop string, mobile mobileNotification, buttons notify.Buttons) {
+	mobile.Actions = buttons.Actions
 	var posted sync.WaitGroup
 	posted.Go(func() {
-		if err := d.notifyDesktop(desktopTitle, desktop, mobile.SessionID, "agenthail-"+mobile.CollapseID, mobile.RequestID, actions); err != nil {
+		if err := d.notifyDesktop(desktopTitle, desktop, mobile.SessionID, "agenthail-"+mobile.CollapseID, mobile.RequestID, buttons); err != nil {
 			d.log.Printf("desktop notification: %s", err)
 		}
 	})
@@ -623,6 +629,9 @@ func (d *Daemon) answerAsk(ctx context.Context, adapter surface.Surface, session
 		return actionResult{}, staleRequest()
 	}
 	request := askRequest(ask)
+	if ask.Origin == registry.AskOriginQuestion && request.HidesAnswers() {
+		return actionResult{}, conflict("Codex marked this answer secret, and an answer from here would show in the chat; answer it in Codex")
+	}
 	decision, err := request.Resolve(response)
 	if err != nil {
 		return actionResult{}, invalidRequest(err.Error())

@@ -105,12 +105,19 @@ func OpenSettings() error {
 // Notify shows a desktop notification. A non-empty identifier replaces an
 // earlier notification with the same identifier rather than adding one.
 func Notify(title, message, sessionID, identifier string) error {
-	return NotifyRequest(title, message, sessionID, identifier, "", nil)
+	return NotifyRequest(title, message, sessionID, identifier, "", Buttons{})
+}
+
+// NoReply takes away the message reply a session's notification otherwise
+// offers: what is typed there goes to the session's chat, where it shows.
+type Buttons struct {
+	Actions []surface.RequestAction
+	NoReply bool
 }
 
 // NotifyRequest is Notify for a session's open request, with the buttons that
 // answer it from the notification when it has any.
-func NotifyRequest(title, message, sessionID, identifier, requestID string, actions []surface.RequestAction) error {
+func NotifyRequest(title, message, sessionID, identifier, requestID string, buttons Buttons) error {
 	config, err := LoadConfig()
 	if err != nil {
 		return err
@@ -136,12 +143,15 @@ func NotifyRequest(title, message, sessionID, identifier, requestID string, acti
 	if requestID != "" {
 		args = append(args, "--request", requestID)
 	}
-	if requestID != "" && len(actions) > 0 {
-		encoded, err := json.Marshal(actions)
+	if requestID != "" && len(buttons.Actions) > 0 {
+		encoded, err := json.Marshal(buttons.Actions)
 		if err != nil {
 			return err
 		}
 		args = append(args, "--actions", string(encoded))
+	}
+	if buttons.NoReply {
+		args = append(args, "--reply", "false")
 	}
 	_, err = runNotificationHelper(5*time.Second, args...)
 	return err

@@ -49,6 +49,9 @@ func (c *Codex) Observe(ctx context.Context, sess *surface.Session) (*surface.Tu
 	}
 	observation.Unheld = unheld && observation.Status != surface.StatusBusy
 	observation.WaitingOn = c.preciseWait(ctx, conn, sess, observation.WaitingOn)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	path, info, err := c.home.statRollout(sess)
 	if err == nil && !codexCompressed(path) {
 		observation.Plan = c.plan(ctx, path, info)

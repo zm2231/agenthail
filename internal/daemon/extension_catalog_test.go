@@ -15,7 +15,7 @@ import (
 
 	"github.com/zm2231/agenthail/internal/extension"
 	"github.com/zm2231/agenthail/internal/gitstore"
-	"github.com/zm2231/agenthail/internal/surface"
+	"github.com/zm2231/agenthail/internal/notify"
 )
 
 const catalogServer = `
@@ -64,7 +64,7 @@ type catalogRun struct {
 func startCatalogDaemon(t *testing.T, home string, catalog fakeCatalog) *catalogRun {
 	t.Helper()
 	run := &catalogRun{}
-	run.f = startExtensionDaemon(t, home, extensionDaemonOptions{catalog: catalog, notify: func(_, message, _, _, _ string, _ []surface.RequestAction) error {
+	run.f = startExtensionDaemon(t, home, extensionDaemonOptions{catalog: catalog, notify: func(_, message, _, _, _ string, _ notify.Buttons) error {
 		run.mu.Lock()
 		defer run.mu.Unlock()
 		run.notices = append(run.notices, message)

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"time"
 
+	"github.com/zm2231/agenthail/internal/notify"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
 )
@@ -214,7 +215,7 @@ func (d *Daemon) notifyMirroredNeedsYou(host *pairedHost, rawID string, row dash
 
 func (d *Daemon) sendTurnNeedsYou(sessionID, desktopTitle, desktop string, mobile mobileNotification) {
 	d.background.deliver(func(ctx context.Context) {
-		if err := d.notifyDesktop(desktopTitle, desktop, sessionID, "", "", nil); err != nil {
+		if err := d.notifyDesktop(desktopTitle, desktop, sessionID, "", "", notify.Buttons{}); err != nil {
 			d.log.Printf("desktop notification: %s", err)
 		}
 		notificationCtx, cancel := context.WithTimeout(ctx, 15*time.Second)

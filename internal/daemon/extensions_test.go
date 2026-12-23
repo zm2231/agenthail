@@ -22,6 +22,7 @@ import (
 
 	"github.com/zm2231/agenthail/internal/extension"
 	"github.com/zm2231/agenthail/internal/nodehost"
+	"github.com/zm2231/agenthail/internal/notify"
 	"github.com/zm2231/agenthail/internal/poll"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
@@ -137,7 +138,7 @@ type extensionDaemonOptions struct {
 	log     io.Writer
 	launch  func(nodehost.Launch) (nodehost.Launch, error)
 	catalog extensionCatalog
-	notify  func(title, message, sessionID, identifier, requestID string, actions []surface.RequestAction) error
+	notify  func(title, message, sessionID, identifier, requestID string, actions notify.Buttons) error
 }
 
 func startExtensionDaemon(t *testing.T, home string, opts extensionDaemonOptions) *extensionFixture {

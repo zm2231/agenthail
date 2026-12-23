@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/zm2231/agenthail/internal/dashconfig"
+	"github.com/zm2231/agenthail/internal/notify"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
 )
@@ -89,7 +91,54 @@ func (d *Daemon) syncWaits(session surface.Session, waiting *surface.Waiting) bo
 	for _, ask := range sync.Opened {
 		d.tellPermission(ask)
 	}
+	d.tellReopened(session.ID)
 	return sync.Changed()
+}
+
+func (d *Daemon) reopenUndeliveredAnswers() {
+	reopened, err := d.Registry.ReopenUndeliveredAnswers(d.builtAt, time.Now())
+	if err != nil {
+		d.log.Printf("reopen the answers a stopped daemon did not deliver: %s", err)
+	}
+	d.permissionMu.Lock()
+	defer d.permissionMu.Unlock()
+	d.permissionReopened = make(map[string]bool, len(reopened))
+	for _, id := range reopened {
+		d.permissionReopened[id] = true
+	}
+}
+
+func (d *Daemon) wasReopened(askID string) bool {
+	d.permissionMu.Lock()
+	defer d.permissionMu.Unlock()
+	return d.permissionReopened[askID]
+}
+
+func (d *Daemon) reopenedUnconfirmed(askID string) bool {
+	d.permissionMu.Lock()
+	defer d.permissionMu.Unlock()
+	return d.permissionReopened[askID] && d.permissionTold[askID] == ""
+}
+
+// Runs after a wait sync, which closes a reopened ask its provider no longer
+// holds, so only one that can still be answered is told.
+func (d *Daemon) tellReopened(sessionID string) {
+	d.permissionMu.Lock()
+	none := len(d.permissionReopened) == 0
+	d.permissionMu.Unlock()
+	if none {
+		return
+	}
+	open, err := d.Registry.OpenPermissionAsks(sessionID)
+	if err != nil {
+		d.log.Printf("read the reopened asks of %s: %s", d.resolveDisplay(sessionID), err)
+		return
+	}
+	for _, ask := range open {
+		if d.wasReopened(ask.ID) {
+			d.tellPermission(ask)
+		}
+	}
 }
 
 func (d *Daemon) tellPermissionAsks(open []registry.Ask) {
@@ -119,6 +168,10 @@ func (d *Daemon) tellPermission(ask registry.Ask) {
 		if d.redirectHeldQuestion(ctx, ask) {
 			return
 		}
+		if ask.RoutedTo != registry.AskToPerson && d.asksForSecret(ctx, ask) {
+			d.escalateAsk(ask, registry.AskToPerson, registry.AskEscalated)
+			return
+		}
 		if ask.RoutedTo == registry.AskToPerson {
 			d.announcePermission(ctx, ask)
 		} else {
@@ -138,6 +191,9 @@ func (d *Daemon) forgetPermission(askID string) {
 
 func (d *Daemon) closePermissionAsk(ask registry.Ask) {
 	d.forgetPermission(ask.ID)
+	d.permissionMu.Lock()
+	delete(d.permissionReopened, ask.ID)
+	d.permissionMu.Unlock()
 	if ask.RoutedTo != registry.AskToPerson {
 		d.withdrawAskNotices(ask.ID, ask.RoutedTo)
 	}
@@ -183,15 +239,18 @@ func (d *Daemon) announcePermission(ctx context.Context, ask registry.Ask) {
 	desktop := elsewhereWaitingMessage(d.resolveDisplay(conversationID), waiting, session.RuntimeKind, restartable)
 	key := askNotificationKey(ask.ID)
 	mobile := mobileNotification{Title: "Agenthail", Message: elsewhereWaitingMessage(notificationSurfaceName(session.Surface), waiting, session.RuntimeKind, restartable), SessionID: conversationID, TurnID: ask.ID, EventType: "session.waiting", CollapseID: key}
-	var actions []surface.RequestAction
+	buttons := notify.Buttons{NoReply: ask.WaitKind == surface.WaitingQuestion && session.Surface == surface.KindCodex}
 	if request, open := d.permissionRequest(ctx, *session, ask); open {
 		// A notification's buttons answer the session it names, so one that
 		// carries a request names the session that holds it.
 		mobile.SessionID, mobile.RequestID = session.ID, ask.ID
 		desktop = fmt.Sprintf("%s: %s", d.resolveDisplay(session.ID), request.Prompt())
-		actions = request.Actions()
+		buttons = requestButtons(request)
 	}
-	d.deliverAskNotifications(ctx, mobile.Title, desktop, mobile, actions)
+	if d.wasReopened(ask.ID) {
+		desktop, mobile.Message = desktop+"\n"+answerLost, mobile.Message+"\n"+answerLost
+	}
+	d.deliverAskNotifications(ctx, mobile.Title, desktop, mobile, buttons)
 	if ctx.Err() != nil {
 		return
 	}
@@ -199,6 +258,10 @@ func (d *Daemon) announcePermission(ctx context.Context, ask registry.Ask) {
 		d.log.Printf("mark %s announced: %s", ask.ID, err)
 	}
 	d.withdrawIfClosed(ask.ID)
+}
+
+func requestButtons(request surface.Request) notify.Buttons {
+	return notify.Buttons{Actions: request.Actions(), NoReply: request.HidesAnswers()}
 }
 
 func (d *Daemon) noticePermission(ctx context.Context, ask registry.Ask, again bool) {
@@ -223,6 +286,8 @@ func (d *Daemon) noticePermission(ctx context.Context, ask registry.Ask, again b
 	key := askNoticeKey(ask.ID, ask.RoutedTo)
 	if again {
 		key = askReminderKey(ask.ID, ask.RoutedTo)
+	} else if d.wasReopened(ask.ID) {
+		key, message = askReopenedKey(ask.ID, ask.RoutedTo, d.builtAt), message+"\n"+answerLost
 	}
 	d.taskNoticeMu.Lock()
 	read := !again && d.taskRequestsRead[ask.SessionID] == (taskRequestRead{waitingID: ask.ID, reader: ask.RoutedTo})
@@ -236,6 +301,8 @@ func (d *Daemon) noticePermission(ctx context.Context, ask registry.Ask, again b
 		d.escalateAsk(ask, registry.AskToPerson, registry.AskEscalated)
 	}
 }
+
+const answerLost = "Agenthail restarted before the last answer was delivered. Answer it again."
 
 const noticeDetailLimit = 200
 
@@ -299,9 +366,42 @@ func (d *Daemon) answerPermission(ctx context.Context, adapter surface.Surface, 
 	}
 	decision, err := request.Resolve(response)
 	if err != nil {
-		return actionResult{}, invalidRequest(err.Error())
+		message := err.Error()
+		if request.HidesAnswers() {
+			message = "answer every question of request " + request.ID + ", each with one of its options' ids or in answers under the question's text"
+		}
+		return actionResult{}, invalidRequest(message)
 	}
-	return d.applyPermission(ctx, adapter, responder, session, ask, decision, by, actor)
+	return d.applyPermission(ctx, adapter, responder, session, ask, decision, keptAnswer(request, decision), by, actor)
+}
+
+func askAnswer(decision surface.Decision) registry.AskAnswer {
+	return registry.AskAnswer{Answers: decision.Answers, Note: strings.TrimSpace(decision.Message)}
+}
+
+func keptAnswer(request surface.Request, decision surface.Decision) registry.AskAnswer {
+	if !request.HidesAnswers() {
+		return askAnswer(decision)
+	}
+	kept := maps.Clone(decision.Answers)
+	for _, question := range request.Questions {
+		if request.HidesAnswer(question) {
+			delete(kept, question.Question)
+		}
+	}
+	return registry.AskAnswer{Answers: kept}
+}
+
+func (d *Daemon) asksForSecret(ctx context.Context, ask registry.Ask) bool {
+	if ask.WaitKind != surface.WaitingQuestion && ask.WaitKind != "" {
+		return false
+	}
+	session, err := d.Registry.Session(ask.SessionID)
+	if err != nil || session.Surface != surface.KindCodex {
+		return false
+	}
+	request, open := d.permissionRequest(ctx, *session, ask)
+	return open && request.HidesAnswers()
 }
 
 // permissionResponder returns what answers the provider request behind ask.
@@ -327,8 +427,8 @@ func (d *Daemon) permissionResponder(ctx context.Context, adapter surface.Surfac
 	return responder, nil
 }
 
-func (d *Daemon) applyPermission(ctx context.Context, adapter surface.Surface, responder surface.Responder, session *surface.Session, ask registry.Ask, decision surface.Decision, by, actor string) (actionResult, error) {
-	claimed, err := d.Registry.ClaimAsk(ask.ID, registry.AskAnswer{Answers: decision.Answers, Note: strings.TrimSpace(decision.Message)}, by, actor, time.Now())
+func (d *Daemon) applyPermission(ctx context.Context, adapter surface.Surface, responder surface.Responder, session *surface.Session, ask registry.Ask, decision surface.Decision, kept registry.AskAnswer, by, actor string) (actionResult, error) {
+	claimed, err := d.Registry.ClaimAsk(ask.ID, kept, by, actor, time.Now())
 	if err != nil {
 		return actionResult{}, actionFailed(http.StatusInternalServerError, "registry_error", err.Error())
 	}
@@ -337,6 +437,10 @@ func (d *Daemon) applyPermission(ctx context.Context, adapter surface.Surface, r
 	}
 	outcome, err := responder.Respond(ctx, session, ask.Ref, decision)
 	if err != nil {
+		// The next start reopens an answer left claimed and asks for it again; an open ask would be told to nobody.
+		if errors.Is(context.Cause(ctx), errDaemonStopping) {
+			return actionResult{}, actionFailed(http.StatusBadGateway, "bad_gateway", err.Error())
+		}
 		if releaseErr := d.Registry.ReleaseAsk(ask.ID); releaseErr != nil {
 			d.log.Printf("release the answer to %s: %s", ask.ID, releaseErr)
 		}

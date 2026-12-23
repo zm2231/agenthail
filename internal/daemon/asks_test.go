@@ -19,6 +19,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/zm2231/agenthail/internal/hosts"
+	"github.com/zm2231/agenthail/internal/notify"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
 	"github.com/zm2231/agenthail/internal/testkit"
@@ -466,16 +467,17 @@ func TestTwoDevicesAnsweringAtOnceSendOneAnswer(t *testing.T) {
 type requestPush struct {
 	message, requestID string
 	actions            []surface.RequestAction
+	noReply            bool
 }
 
 func TestANotificationButtonAnswersASingleQuestionAsk(t *testing.T) {
 	f := newAskFixture(t)
 	var mu sync.Mutex
 	var pushed []requestPush
-	f.d.notifyDesktop = func(_, message, _, _, requestID string, actions []surface.RequestAction) error {
+	f.d.notifyDesktop = func(_, message, _, _, requestID string, actions notify.Buttons) error {
 		mu.Lock()
 		defer mu.Unlock()
-		pushed = append(pushed, requestPush{message, requestID, actions})
+		pushed = append(pushed, requestPush{message, requestID, actions.Actions, actions.NoReply})
 		return nil
 	}
 	id, _ := f.raise(t, f.person, deployAsk)["askId"].(string)

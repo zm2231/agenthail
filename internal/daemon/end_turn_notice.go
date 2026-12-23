@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zm2231/agenthail/internal/notify"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
 )
@@ -184,7 +185,7 @@ func (ask *dashboardAsk) asksPerson() bool {
 type turnCompletedNotice struct {
 	titles                              notificationTitles
 	desktop, mobile, requestID, outcome string
-	actions                             []surface.RequestAction
+	buttons                             notify.Buttons
 	quiet                               bool
 	agentStarted                        bool
 }

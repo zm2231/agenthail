@@ -34,5 +34,6 @@ func (d *Daemon) withdrawReplacedRequest(ctx context.Context, adapter surface.Su
 	if err != nil {
 		return actionResult{}, err
 	}
-	return d.applyPermission(ctx, adapter, responder, session, ask, surface.Decision{Behavior: "deny", Message: note}, registry.AskToPerson, actor)
+	decision := surface.Decision{Behavior: "deny", Message: note}
+	return d.applyPermission(ctx, adapter, responder, session, ask, decision, askAnswer(decision), registry.AskToPerson, actor)
 }

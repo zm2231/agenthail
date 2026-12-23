@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/zm2231/agenthail/internal/agentroles"
+	"github.com/zm2231/agenthail/internal/notify"
 )
 
 // agentNotices holds what to tell the person once an agent's action that
@@ -120,7 +121,7 @@ func samePersonMessage(text string) personMessage { return personMessage{desktop
 func (d *Daemon) tellPerson(ctx context.Context, title string, message personMessage, sessionID, eventType string) {
 	key := strings.ReplaceAll(eventType, ".", "-") + "-" + uuid.NewString()
 	if d.notifyDesktop != nil {
-		if err := d.notifyDesktop(title, message.desktop, sessionID, "agenthail-"+key, "", nil); err != nil {
+		if err := d.notifyDesktop(title, message.desktop, sessionID, "agenthail-"+key, "", notify.Buttons{}); err != nil {
 			d.log.Printf("desktop notification: %s", err)
 		}
 	}
