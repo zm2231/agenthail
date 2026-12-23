@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::cmp::Reverse;
 use std::rc::Rc;
 
-use rune::{El, ScrollSpec, Tx, col, el, icon, row};
+use rune::{El, GrowthSpec, ScrollSpec, Tx, col, el, icon, row};
 use rune_kit::Kit;
 use rune_theme_opencode::icons;
 
@@ -23,16 +23,26 @@ use crate::shell::beside;
 
 const LIST: &str = "home-page";
 const ROWS: &str = "home-rows";
+const OPEN: &str = "home-open";
 const WORKING: &str = "home-working";
 const SHOWN_WORKING: usize = 3;
 const QUESTION_LINES: usize = 3;
 const PROJECT_CHARS: usize = 18;
+const ROW: f32 = 60.0;
+const SETTLES: u8 = 6;
 const TOP: f32 = space::S8;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Opened {
     Arriving { scrolled: Rc<Cell<bool>> },
-    Settled(Option<String>),
+    Settled(Option<String>, Option<Showing>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Showing {
+    decision: String,
+    asked: Option<String>,
+    said: Option<String>,
 }
 
 impl Default for Opened {
@@ -53,7 +63,7 @@ fn all_heard(s: &App) -> bool {
 
 fn opened(s: &App, moves: &[Move]) -> Option<String> {
     match (&s.ov.home, moves) {
-        (Opened::Settled(id), _) => id.clone(),
+        (Opened::Settled(id, _), _) => id.clone(),
         (Opened::Arriving { scrolled }, [only @ Move::Decision(_)]) if all_heard(s) && !scrolled.get() => Some(only.id()),
         (Opened::Arriving { .. }, _) => None,
     }
@@ -65,7 +75,7 @@ fn settles(s: &App, e: El) -> El {
     }
     e.on_layout_tx(|s: &mut App, _: [f32; 4], tx: &mut Tx| {
         if matches!(s.ov.home, Opened::Arriving { .. }) && all_heard(s) {
-            s.ov.home = Opened::Settled(opened(s, &super::moves(s)));
+            s.ov.home = Opened::Settled(opened(s, &super::moves(s)), None);
         } else {
             tx.live_only();
         }
@@ -80,7 +90,7 @@ fn watched(s: &App, scroller: El) -> El {
     let scrolled = scrolled.clone();
     scroller.chain_scroll_offset(move |at| scrolled.set(scrolled.get() || at.offset[1] > 1.0)).on_touch(|s: &mut App, _, _| {
         if matches!(s.ov.home, Opened::Arriving { .. }) {
-            s.ov.home = Opened::Settled(None);
+            s.ov.home = Opened::Settled(None, None);
         }
         false
     })
@@ -116,7 +126,7 @@ fn decision_row(s: &App, d: &Decision, k: &Kit) -> El {
     let who = feed::derive::on_host(&ui::short_title(&decision_card::who(&s.ov.d, d), 28), &s.ov.d.shown_host(d));
     let meta = facts([who, decision_card::project_name(&s.ov.d, d), s.ov.d.ago(&d.since)]);
     let id = d.id();
-    question(format!("home-ask-{id}"), decision_card::title_of(&s.ov.d, d), meta, &icons::CHEVRON_DOWN, k).on_press(move |s: &mut App| s.ov.home = Opened::Settled(Some(id.clone())))
+    question(format!("home-ask-{id}"), decision_card::title_of(&s.ov.d, d), meta, &icons::CHEVRON_DOWN, k).on_press(move |s: &mut App| s.ov.home = Opened::Settled(Some(id.clone()), None))
 }
 
 fn need_row(s: &App, n: &Need, k: &Kit) -> El {
@@ -126,10 +136,80 @@ fn need_row(s: &App, n: &Need, k: &Kit) -> El {
     question(format!("home-need-{}", agenthail_ui::rows::target_id(&n.target)), title, meta, &icons::CHEVRON_RIGHT, k).on_press(move |s: &mut App, tx: &mut Tx| crate::over::open_need(s, &target, tx))
 }
 
+fn clear_from([x, _, w, _]: [f32; 4], top: f32) -> f32 {
+    if x + w > form::shape().size.0 - form::beside_clock() { form::clock_bottom().max(top) } else { top }
+}
+
+fn clear_to(top: f32, tall: f32) -> f32 {
+    let shape = form::shape();
+    (top + tall).min(shape.size.1 - shape.keyboard)
+}
+
+fn reveal_top(tx: &mut Tx) {
+    tx.read_layout(LIST, |_: &mut App, view, tx| {
+        let Some([_, top, _, tall]) = view else { return };
+        tx.read_layout(OPEN, move |_: &mut App, card, tx| {
+            let Some(card) = card else { return };
+            let from = clear_from(card, top);
+            if card[1] < from || card[1] > clear_to(top, tall) - form::TARGET {
+                tx.scroll_key_to(OPEN, from - top + TOP);
+            }
+        });
+    });
+}
+
+fn reveal_note(left: u8, tx: &mut Tx) {
+    let typed = tx.focused().filter(|_| tx.text_focused()).map(str::to_string);
+    show_note(left, typed, tx);
+}
+
+fn show_note(left: u8, typed: Option<String>, tx: &mut Tx) {
+    if left == 0 {
+        return;
+    }
+    let (view, field) = (Rc::new(Cell::new(None)), Rc::new(Cell::new(None)));
+    let seen = view.clone();
+    tx.read_layout(LIST, move |_: &mut App, rect, _| seen.set(rect));
+    if let Some(typed) = typed.clone() {
+        let seen = field.clone();
+        tx.read_layout(typed, move |_: &mut App, rect, _| seen.set(rect));
+    }
+    tx.read_layout(OPEN, move |_: &mut App, card, tx| {
+        let (Some([_, top, _, tall]), Some([_, y, _, h])) = (view.get(), card) else { return };
+        let (end, to) = (h - space::S8, clear_to(top, tall));
+        let from = if form::beside_clock() > 0.0 { form::clock_bottom().max(top) } else { top };
+        let crowded = field.get().is_some_and(|field: [f32; 4]| y + end - field[1] + space::S16 > to - from);
+        if crowded {
+            tx.blur();
+        }
+        if y + end > to {
+            tx.scroll_key_to(OPEN, to - end - top);
+        }
+        show_note(left - 1, typed.filter(|_| !crowded), tx);
+    });
+}
+
+fn follows(s: &App, d: &Decision) -> El {
+    let now = Showing { decision: d.id(), asked: decision_card::asked(s, d).map(str::to_string), said: crate::over::inbox::note_of(&s.ov.inbox, d) };
+    let end = el().key(format!("home-showing-{}-{}", now.asked.as_deref().unwrap_or_default(), now.said.as_deref().unwrap_or_default())).w_full();
+    if crate::shell::swipe::peeking(s) {
+        return end;
+    }
+    end.on_mount(move |s: &mut App, tx: &mut Tx| {
+        let Opened::Settled(_, showing) = &mut s.ov.home else { return };
+        let was = showing.replace(now.clone()).filter(|was| was.decision == now.decision);
+        match was {
+            Some(was) if was.asked != now.asked => reveal_top(tx),
+            Some(was) if was.said != now.said && now.said.is_some() => reveal_note(SETTLES, tx),
+            _ => {}
+        }
+    })
+}
+
 fn move_row(s: &App, m: &Move, open: Option<&str>, k: &Kit, main_kit: &Kit) -> El {
     let is_open = open == Some(m.id().as_str());
     let shown = match m {
-        Move::Decision(d) if is_open => decision_card::card(s, d, None, k, main_kit),
+        Move::Decision(d) if is_open => col().w_full().child(col().key(OPEN).w_full().child(decision_card::card(s, d, None, k, main_kit))).child(follows(s, d)),
         Move::Decision(d) => decision_row(s, d, k),
         Move::Need(n) => need_row(s, n, k),
     };
@@ -138,7 +218,7 @@ fn move_row(s: &App, m: &Move, open: Option<&str>, k: &Kit, main_kit: &Kit) -> E
 
 fn move_heading(s: &App, open: bool, k: &Kit) -> El {
     let count = crate::over::needs_count(s).map(|n| parts::words(n.to_string(), META, theme::you(), k).key("home-move-count"));
-    let close = open.then(|| parts::text_button("Close", "home-close".into(), k).min_w(form::TARGET).justify_center().on_press(|s: &mut App| s.ov.home = Opened::Settled(None)));
+    let close = open.then(|| parts::text_button("Close", "home-close".into(), k).min_w(form::TARGET).justify_center().on_press(|s: &mut App| s.ov.home = Opened::Settled(None, None)));
     settles(s, heading("Your move", YOUR_MOVE, true, k).children(count).child(ui::spacer()).children(close))
 }
 
@@ -305,15 +385,8 @@ pub fn body(s: &App, k: &Kit, main_kit: &Kit) -> El {
     rows.extend(working(s, k));
     rows.extend(projects(s, &active, &quiet, k));
     let rest = rows.split_off(rows.len().min(beside_clock));
-    let body = col()
-        .key(ROWS)
-        .w_full()
-        .max_w(MAX_W + 2.0 * space::S32)
-        .px(form::gutter(space::S32))
-        .pt(TOP)
-        .pb(space::S32 + form::foot())
-        .child(beside::head(LIST, TOP, col().key("home-first").w_full().children(rows)))
-        .children(rest);
-    let scroller = beside::scrolls_headed(LIST, col().w_full().h_full().items_center().scroll(ScrollSpec { stick_bottom: false }), 0.0);
-    watched(s, scroller).child(body)
+    let list = col().key(ROWS).w_full().child(beside::head(LIST, TOP, col().key("home-first").w_full().children(rows))).children(rest).growth(GrowthSpec::default()).virtualize(ROW);
+    let page = col().w_full().max_w(MAX_W + 2.0 * space::S32).px(form::gutter(space::S32)).pt(TOP).pb(space::S32 + form::foot()).child(list);
+    let scroller = beside::scrolls_rows(LIST, Some(crate::shell::keep::Rows::Page(ROWS)), col().w_full().h_full().items_center().scroll(ScrollSpec { stick_bottom: false }), 0.0);
+    watched(s, scroller).child(page)
 }
