@@ -406,7 +406,7 @@ fn actions(s: &App, k: &Kit) -> El {
     let room = room(s, k);
     let measure = trailing_key(room, k);
     let new = if room == Room::Labels { ui::new_session_button(None, k) } else { ui::new_session_icon(None, k) };
-    row().key("home-trailing").gap(10.0).items_center().child(talk(room, k)).child(new).on_layout(move |s: &mut App, b: [f32; 4]| {
+    row().key("home-trailing").gap(10.0).items_center().children((!agenthail_ui::form::touch()).then(|| talk(room, k))).child(new).on_layout(move |s: &mut App, b: [f32; 4]| {
         ui::keep_width(s, &measure, b[2]);
         ui::keep_width(s, TRAILING_END, b[0] + b[2]);
     })

@@ -6,6 +6,10 @@ use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{class, msg_send};
 use objc2_foundation::NSString;
 
+unsafe extern "C" {
+    fn NSLog(format: &NSString, ...);
+}
+
 const CONNECTED: &str = "UISceneWillConnectNotification";
 const MAIN_WINDOW: &str = "UIWindowSceneSessionRoleApplication";
 
@@ -35,10 +39,13 @@ fn adopt(scene: &AnyObject) {
         if had.is_some() || role.is_none_or(|r| r.to_string() != MAIN_WINDOW) {
             return;
         }
+        let saved: Option<Retained<AnyObject>> = msg_send![&*session, configuration];
+        let name: Option<Retained<NSString>> = saved.and_then(|c| msg_send![&*c, name]);
         let ours: Retained<AnyObject> = msg_send![handler, new];
         let options = None::<&AnyObject>;
         let _: () = msg_send![scene, setDelegate: &*ours];
         let _: () = msg_send![&*ours, scene: scene, willConnectToSession: &*session, options: options];
+        let name = name.map_or("nothing".into(), |n| n.to_string().replace('%', "%%"));
+        NSLog(&NSString::from_str(&format!("agenthail: a window came back without its handler; attached one (saved as {name})")));
     }
-    eprintln!("agenthail: a window came back without its handler; attached one");
 }

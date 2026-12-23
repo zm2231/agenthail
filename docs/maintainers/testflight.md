@@ -73,6 +73,19 @@ Both must be created manually in Certificates, Identifiers & Profiles; a profile
 
 [`scripts/ios-sign.sh`](../../scripts/ios-sign.sh) imports the signing identities and both profiles, and refuses a profile managed by Xcode, one for the wrong team or bundle, one that lists devices or allows debugging, one without the team's keychain groups, an expired one, or one that does not include the Apple Distribution certificate. It then archives, exports with each bundle mapped to its profile, and verifies both bundles' identifiers and entitlements. Release runs it before uploading, and the `ios-release` pull request check runs it without uploading, so a signing or provisioning mismatch fails the pull request first.
 
+## Choose which iPhone app a release ships
+
+The repository variable `AGENTHAIL_IOS_APP` picks the iPhone app a release builds, checks and uploads. Both use the same bundle ID, TestFlight group, version and build number, so either one installs over the other.
+
+| Value | App | What must pass before the upload |
+| --- | --- | --- |
+| `swift`, or not set | The Swift app in `native/` | The iOS archive and the iOS suite described above |
+| `rune` | The Rust app in `bake/app` | The [iPhone app workflow](../../.github/workflows/iphone-app.yml): its tests, a launch on an iPhone and an iPad simulator, signing, and App Store Connect validation |
+
+Any other value stops the release. To go back, set the variable to `swift` or delete it, then release again: TestFlight offers the highest build number, so a new Swift build replaces the Rust one. A tester can also install an earlier build from the app's page in TestFlight. Paired computers are kept in both directions.
+
+[`scripts/iphone-app.sh`](../../scripts/iphone-app.sh) builds and signs the Rust app with the same signing identity and the app's profile. It has no notification service, so it does not use that profile. The same workflow runs on pull requests that change the app: it signs and validates with App Store Connect but never uploads, and pull requests from forks are built without signing. Each run keeps the build's symbols as the `agenthail-ios-dsyms` artifact, for 90 days on a release, to read a crash report from that exact build.
+
 ## Device acceptance for notification answers
 
 A release that changes request notifications, the notification service or the relay is accepted on a physical iPhone after the relay deploys, alongside the physical voice check. On the TestFlight build, with the phone locked, answer from the notification:

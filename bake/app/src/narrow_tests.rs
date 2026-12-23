@@ -553,6 +553,29 @@ fn a_phone_says_sends_as_a_note_once_in_one_line_and_explains_it_when_tapped() {
 }
 
 #[test]
+fn a_phone_offers_no_calls_and_a_window_does() {
+    if !isolated("narrow::a_phone_offers_no_calls_and_a_window_does") {
+        return;
+    }
+    let dir = Dir::new("narrow-calls");
+    let mut calls = |rt: &mut Runtime<App>| {
+        rt.update(|s, _| s.sessions = vec![session("a", 0, json!({"surface": "codex"}))].into());
+        go(rt, Route::Home);
+        let talk = shown(rt, "talk");
+        go(rt, Route::session("a"));
+        rt.update(|s, _| s.menus.open = Some(crate::ui::session_menu::Open { session: "a".into(), at: None, sub: true }));
+        settle(rt);
+        let menu = rt.accessibility_json().to_string();
+        assert!(menu.contains("Rename"), "{menu}");
+        (talk, menu.contains("Call this chat"))
+    };
+    let mut desk = runtime(app(sessions(&["a"]), &dir), (1440.0, 900.0));
+    assert_eq!(calls(&mut desk), (true, true));
+    let mut phone = opened(&dir, PHONE);
+    assert_eq!(calls(&mut phone), (false, false));
+}
+
+#[test]
 fn every_button_on_a_phone_is_big_enough_for_a_finger() {
     if !isolated("narrow::every_button_on_a_phone_is_big_enough_for_a_finger") {
         return;

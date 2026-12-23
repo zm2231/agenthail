@@ -84,7 +84,7 @@ fn session_menu(s: &App, open: &Open, layer: &mut Vec<El>, k: &Kit) {
         groups[0].push(lead);
     }
     if agenthail_ui::form::touch() {
-        groups.iter_mut().for_each(|g| g.retain(|e| e.act != Act::Window));
+        groups.iter_mut().for_each(|g| g.retain(|e| !matches!(e.act, Act::Window | Act::Call)));
     }
     for (i, group) in groups.into_iter().enumerate() {
         if i > 0 {
