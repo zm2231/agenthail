@@ -471,7 +471,7 @@ struct Page {
 
 fn page(p: &Page, cx: &mut Cx<Page>) -> El {
     under_strip(Some(&p.running), cx, |p: &mut Page| p.opened = true, |cx| {
-        narrow::measure(cx);
+        narrow::sized(cx);
         el().w_full().h_full()
     })
 }

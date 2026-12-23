@@ -17,7 +17,6 @@ use crate::over::{Need, Project, ui};
 
 const WIDTH: &str = "overview-width";
 const YOUR_MOVE: &str = "overview-your-move";
-const TOP: &str = "overview-top";
 const HEADER: &str = "overview-header";
 
 fn project(s: &App, key: &str) -> Option<(Project, bool)> {
@@ -154,18 +153,12 @@ fn touch_header(s: &App, p: &Project, archived: bool, k: &Kit) -> El {
 }
 
 fn band(s: &App) -> Option<f32> {
-    match agenthail_ui::form::clock_bottom() {
-        0.0 => None,
-        clock => {
-            let above = ui::fit_width(s, TOP).unwrap_or(0.0) + top_pad() + ui::fit_width(s, HEADER).unwrap_or(0.0) + gap();
-            Some((clock - above).max(0.0))
-        }
-    }
+    (agenthail_ui::form::beside_clock() > 0.0).then(|| top_pad() + ui::fit_width(s, HEADER).unwrap_or(0.0) + gap())
 }
 
 pub(crate) fn beside_clock(band: Option<f32>, e: El) -> El {
     match band {
-        Some(h) => col().w_full().min_h(h).pr(agenthail_ui::form::beside_clock()).child(e),
+        Some(above) => crate::shell::beside::head("board", above, e),
         None => e,
     }
 }
@@ -336,11 +329,8 @@ pub fn page(s: &App, cx: &mut Cx<App>, key: &str, main_kit: &Kit) -> El {
         .grow(1.0)
         .min_h(0.0)
         .scroll(ScrollSpec { stick_bottom: false })
-        .on_layout(|s: &mut App, r: [f32; 4]| {
-            ui::keep_width(s, WIDTH, r[2]);
-            ui::keep_width(s, TOP, r[1]);
-        });
-    let scroll = crate::shell::beside::scrolls("board", scroll, 0.0);
+        .on_layout(|s: &mut App, r: [f32; 4]| ui::keep_width(s, WIDTH, r[2]));
+    let scroll = crate::shell::beside::scrolls_headed("board", scroll, 0.0);
     let scroll = if agenthail_ui::form::touch() { scroll.pr(0.0).scroll_edge_fade(space::S24) } else { scroll }.child(body);
     let mut main = crate::shell::swipe::measured(s, col().w_full().h_full().child(scroll), |s, r| {
         s.cover.set_top(r[1]);

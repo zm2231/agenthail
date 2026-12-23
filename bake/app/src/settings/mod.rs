@@ -147,6 +147,12 @@ pub struct Prefs {
     rx: Receiver<Done>,
 }
 
+impl crate::shell::keep::Screen for Prefs {
+    fn screen(&self) -> String {
+        String::new()
+    }
+}
+
 pub fn app() -> rune::AppSpec<Prefs> {
     rune::AppSpec::<Prefs> {
         poll: Some(poll),
@@ -617,6 +623,7 @@ pub(crate) fn poll(s: &mut Prefs, _: f64, tx: &mut Tx) -> bool {
     changed |= keyboard::poll(s, tx);
     changed |= crate::ui::accounts::drain(s);
     changed |= touch::settle(s);
+    crate::shell::beside::settle::<Prefs>(agenthail_ui::wake::Window::Settings, tx);
     let alerts = crate::alerts::revision();
     changed |= std::mem::replace(&mut s.alerts, alerts) != alerts;
     appearance::follow(s);
@@ -717,7 +724,7 @@ fn open_tab(s: &mut Prefs, i: usize) {
 
 pub fn view(s: &Prefs, cx: &mut Cx<Prefs>) -> El {
     crate::voice::touch::with_way_back(cx, |cx| {
-        crate::shell::narrow::measure(cx);
+        crate::shell::narrow::measure(cx, agenthail_ui::wake::Window::Settings);
         crate::look::frame(cx, false, false, |cx, _| window(s, cx))
     })
 }

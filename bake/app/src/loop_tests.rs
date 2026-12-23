@@ -76,8 +76,12 @@ mod draft_import;
 mod panel_toggle;
 #[path = "lanes_tests.rs"]
 mod lanes;
+#[path = "phone_tests.rs"]
+mod phone;
 #[path = "phone_pages_tests.rs"]
 mod phone_pages;
+#[path = "phone_frame_tests.rs"]
+mod phone_frame;
 #[path = "home_tests.rs"]
 mod home;
 #[path = "need_count_tests.rs"]
@@ -241,6 +245,7 @@ fn app(sessions: Vec<Session>, dir: &Dir) -> App {
 }
 
 fn runtime(app: App, size: (f32, f32)) -> Runtime<App> {
+    crate::shell::keep::forget();
     let spec = AppSpec::<App> {
         poll: Some(crate::poll),
         on_key: Some(crate::on_key),

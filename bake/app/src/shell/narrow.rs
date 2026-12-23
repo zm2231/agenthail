@@ -5,6 +5,7 @@ use rune_kit::{Kit, KitCx};
 use agenthail_ui::form::{self, Fold, Form, Holes, Shape, TARGET};
 use agenthail_ui::page::{Detail, Page};
 use agenthail_ui::theme::{self, META, space};
+use agenthail_ui::wake::Window;
 
 use super::beside;
 use super::swipe::{self, What};
@@ -24,7 +25,17 @@ pub struct Drawer {
     floor: usize,
 }
 
-pub fn measure<S>(cx: &Cx<S>) {
+pub fn measure<S>(cx: &Cx<S>, window: Window) {
+    if !form::follows_width() {
+        return;
+    }
+    sized(cx);
+    let typing = form::shape().keyboard > 0.0;
+    let roots: &[&str] = if window == Window::Main { &["one-page", "wide-page", "half-open"] } else { &["settings-narrow"] };
+    beside::caret(window, typing.then(|| roots.iter().find_map(|root| cx.caret(root))).flatten());
+}
+
+pub fn sized<S>(cx: &Cx<S>) {
     if !form::follows_width() {
         return;
     }
@@ -79,8 +90,8 @@ fn sidebar_button(k: &Kit) -> El {
     bar_button("show-sidebar", &rune_kit::shell::SIDEBAR, "Show sidebar", k).on_press(|s: &mut App| s.ov.drawer.open = true)
 }
 
-fn panel_button(s: &App, k: &Kit) -> El {
-    let asks = s.selected().map_or(0, |id| s.ov.needs.iter().filter(|n| n.target == feed::derive::Target::Session(id.to_string())).count());
+pub(crate) fn panel_button(s: &App, k: &Kit) -> El {
+    let asks = s.selected().and_then(|id| crate::session(s, id)).map_or(0, |x| crate::ui::panel_decisions::count(s, x));
     let b = bar_button("show-panel", &agenthail_ui::icons::PANEL_RIGHT, if asks > 0 { "Show panel, needs you" } else { "Show panel" }, k).gap(space::S4).on_press(|s: &mut App| {
         if std::mem::take(&mut s.ov.drawer.open) {
             s.ov.inspector.set_open(true);
@@ -143,7 +154,8 @@ fn drawer(s: &App, sidebar: El, shape: Shape, still: bool, k: &Kit) -> Vec<El> {
         .pr(end + space::S8)
         .child(col().w_full().grow(1.0).min_h(0.0).child(sidebar))
         .child(foot(s, k))
-        .children(whole.then(|| beside::edge("sidebar-beside-clock", clock_in(shape), beside::sidebar)).flatten());
+        .children(whole.then(|| beside::edge("sidebar-beside-clock", clock_in(shape), beside::sidebar)).flatten())
+        .children(whole.then(|| beside::clock_cover::<App>(beside::sidebar(s), 0.0, theme::ground(), k)).flatten());
     let body = if whole { body } else { body.claims_drag_axis(true).on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| swipe::sidebar_away(s, d, w, still, tx)) };
     let shade = (!whole).then(|| shade("sidebar-shade", still, |s| s.ov.drawer.open = false));
     match pulled {
@@ -163,7 +175,7 @@ fn sheet(s: &App, detail: Detail, shape: Shape, still: bool, k: &Kit) -> Vec<El>
     let (pulled, pane, (dx, dy)) = if shape.form == Form::Compact {
         let h = sheet_height(shape);
         let head = col().key("panel-grip").w_full().child(row().w_full().h(space::S12).center().child(el().size(36.0, 4.0).radius(2.0).fill(theme::line()))).child(head).on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| swipe::grip(s, d, h, still, tx));
-        let pane = pane.w_full().h(h + SHEET_RADIUS).pin(Some(0.0), None, Some(0.0), Some(-SHEET_RADIUS)).radius(SHEET_RADIUS).clip_soft(0.0).pl(left).pr(right).pb(bottom.max(shape.keyboard) + SHEET_RADIUS).child(head).child(body).children(strip);
+        let pane = pane.w_full().h(h + SHEET_RADIUS).pin(Some(0.0), None, Some(0.0), Some(-SHEET_RADIUS)).radius(SHEET_RADIUS).clip_soft(0.0).pl(left).pr(right).pb(bottom.max(shape.keyboard) + SHEET_RADIUS).child(head).child(body).children(strip).children(beside::clock_cover::<App>(beside::panel(s), shape.size.1 - h + SHEET_RADIUS, theme::raised(), k).map(|c| c.pin(None, Some(SHEET_RADIUS), Some(0.0), None)));
         (swipe::slide(s, What::Sheet), pane, (0.0, h))
     } else {
         let w = panel_width(shape);
@@ -185,7 +197,7 @@ fn frame_in(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, shape: S
     let still = cx.is_reduced_motion();
     let [top, right, _, left] = shape.safe;
     let Page { title, actions, body, detail } = page;
-    let mut bar = row().key("page-bar").w_full().h(TARGET).pl(space::S4).pr(space::S8).items_center();
+    let mut bar = row().key("page-bar").w_full().min_h(TARGET).pl(space::S4).pr(space::S8).items_center();
     if sidebar.is_some() {
         let medium = shape.form == Form::Medium;
         if medium {
@@ -195,7 +207,7 @@ fn frame_in(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, shape: S
             bar = bar.child(bar_button("page-back", &agenthail_ui::icons::CHEVRON_LEFT, "Back", &k).on_press(back));
         }
     }
-    bar = bar.child(row().key("page-title").grow(1.0).shrink().min_w(0.0).items_center().children(title)).children(actions.map(|a| a.shrink_by(0.0)));
+    bar = bar.child(row().key("page-title").grow(1.0).shrink().min_w(0.0).py(space::S4).items_center().children(title)).children(actions.map(|a| a.shrink_by(0.0)));
     if detail.is_some() {
         bar = bar.child(panel_button(s, &k));
     }
@@ -210,7 +222,8 @@ fn frame_in(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, shape: S
         .child(bar)
         .children(crate::ui::connect::bar(s, main_kit).map(|b| row().key("page-link").w_full().px(space::S16).py(space::S4).child(b)))
         .child(col().key("page-body").w_full().grow(1.0).min_h(0.0).child(body))
-        .children(beside::edge("page-beside-clock", clock_by(shape, beside::page(s)), beside::page));
+        .children(beside::edge("page-beside-clock", clock_by(shape, beside::page(s)), beside::page))
+        .children(beside::clock_cover::<App>(beside::page(s), 0.0, theme::ground(), main_kit));
     let front = el().key(format!("page-{}", depth(s))).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(theme::ground()).transition(Transition::none());
     if swipe::peeking(s) {
         return front.instant_entrances().child(main);
@@ -314,8 +327,8 @@ fn half_bar(s: &App, page: &mut Page, sidebar_hidden: bool, k: &Kit) -> El {
             crate::over::nav::back(s);
         })
     });
-    let title = row().grow(1.0).items_center().shrink().min_w(0.0).children(sidebar_hidden.then(|| sidebar_button(k))).children(back).children(page.title.take());
-    let bar = row().w_full().h(TARGET).px(space::S8).items_center().child(title).children(page.actions.take());
+    let title = row().grow(1.0).items_center().shrink().min_w(0.0).py(space::S4).children(sidebar_hidden.then(|| sidebar_button(k))).children(back).children(page.title.take());
+    let bar = row().w_full().min_h(TARGET).px(space::S8).items_center().child(title).children(page.actions.take());
     if page.detail.is_some() { bar.child(panel_button(s, k)) } else { bar }
 }
 

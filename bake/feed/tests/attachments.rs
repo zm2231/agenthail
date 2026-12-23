@@ -13,7 +13,7 @@ fn shape(items: &[Item]) -> Vec<(String, String)> {
                 Kind::User(t) => format!("user {t}"),
                 Kind::Assistant(t) => format!("assistant {t}"),
                 Kind::Files(files) => format!("files {}", files.iter().map(|f| format!("{}={:?}", f.name, f.bytes)).collect::<Vec<_>>().join(",")),
-                Kind::Image(a) => format!("image {} {} {}x{}", a.id, a.media_type, a.width, a.height),
+                Kind::Image { attachment: a, .. } => format!("image {} {} {}x{}", a.id, a.media_type, a.width, a.height),
                 Kind::File(item) => format!("file {}", feed::attach::sent_name(item)),
                 Kind::Annotation(t) => format!("note {t}"),
                 other => format!("{other:?}"),

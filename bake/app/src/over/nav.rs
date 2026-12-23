@@ -66,6 +66,7 @@ pub fn keep_listed(s: &mut App, id: &str) {
 }
 
 pub fn send(s: &mut App, ev: Event) {
+    let (was, back) = (s.route().cloned(), matches!(ev, Event::Back));
     if let Event::Go(Route::Session { id }) | Event::Replace(Route::Session { id }) | Event::NewTab(Route::Session { id }) | Event::OpenBehind(Route::Session { id }) = &ev {
         keep_listed(s, id);
     }
@@ -103,6 +104,9 @@ pub fn send(s: &mut App, ev: Event) {
     }
     if went {
         crate::shell::narrow::picked(s);
+    }
+    if s.route() != was.as_ref() {
+        crate::shell::keep::navigating(back);
     }
     crate::ui::tabs::seen(s);
 }

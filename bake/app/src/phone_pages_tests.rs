@@ -1,69 +1,12 @@
 use agenthail_ui::form;
 use agenthail_ui::nav::Route;
-use rune::{DisplayFeature, DisplayFeatureOrientation, DisplayFeatureState};
 
+use super::phone::*;
 use super::*;
 
-const COVER: (f32, f32) = (466.0, 678.0);
-const PHONE: (f32, f32) = (402.0, 874.0);
-const UPRIGHT: (f32, f32) = (669.0, 951.0);
-const SIDEWAYS: (f32, f32) = (951.0, 669.0);
-const CLOCK: f32 = 84.0;
-
-#[derive(Clone, Copy)]
-enum Screen {
-    Cover,
-    Phone,
-    Upright,
-    Sideways,
-}
-
-impl Screen {
-    const ALL: [Screen; 4] = [Screen::Cover, Screen::Phone, Screen::Upright, Screen::Sideways];
-
-    fn name(self) -> &'static str {
-        match self {
-            Screen::Cover => "cover",
-            Screen::Phone => "phone",
-            Screen::Upright => "upright",
-            Screen::Sideways => "sideways",
-        }
-    }
-
-    fn size(self) -> (f32, f32) {
-        match self {
-            Screen::Cover => COVER,
-            Screen::Phone => PHONE,
-            Screen::Upright => UPRIGHT,
-            Screen::Sideways => SIDEWAYS,
-        }
-    }
-
-    fn shape(self, rt: &mut Runtime<App>) {
-        let covered = |bounds| DisplayFeature::fold(bounds, DisplayFeatureOrientation::Vertical, DisplayFeatureState::Flat).with_occlusion(rune::DisplayFeatureOcclusion::Full);
-        match self {
-            Screen::Cover => {
-                rt.set_safe_area([0.0, CLOCK, 34.0, 0.0]);
-                rt.set_display_features([covered([400.0, 29.0, 37.0, 37.0]), covered([COVER.0 - CLOCK, 0.0, CLOCK, 174.0])]);
-            }
-            Screen::Phone => {
-                rt.set_safe_area([62.0, 0.0, 34.0, 0.0]);
-                rt.set_display_features([]);
-            }
-            Screen::Upright => {
-                rt.set_safe_area([24.0, 0.0, 20.0, 0.0]);
-                rt.set_display_features([]);
-            }
-            Screen::Sideways => {
-                rt.set_safe_area([20.0, 0.0, 20.0, 0.0]);
-                rt.set_display_features([covered([SIDEWAYS.0 - CLOCK, 0.0, CLOCK, 174.0])]);
-            }
-        }
-    }
-}
 
 #[derive(Clone, Copy, PartialEq)]
-enum Data {
+pub(super) enum Data {
     Busy,
     Empty,
     LeadWorking,
@@ -120,7 +63,7 @@ const CATCH_UP: &str = "The sidebar width fix is in build and the dock badge is 
 
 const LONG_NAME: &str = "The phone and folding phone layout audit for the installed app";
 
-fn opened(dir: &Dir, size: (f32, f32), shape: impl FnOnce(&mut Runtime<App>), data: Data, dark: bool) -> Runtime<App> {
+pub(super) fn opened(dir: &Dir, size: (f32, f32), shape: impl FnOnce(&mut Runtime<App>), data: Data, dark: bool) -> Runtime<App> {
     opened_from(dir, size, shape, data, dark, false)
 }
 
@@ -212,31 +155,6 @@ fn then(rt: &mut Runtime<App>, then: Then, keyboard: f32) {
     }
 }
 
-struct Shots {
-    gpu: rune::render::Gpu,
-    renderer: rune::render::Renderer,
-    out: std::path::PathBuf,
-}
-
-impl Shots {
-    fn new() -> Option<Shots> {
-        let out = std::path::PathBuf::from(std::env::var_os("AGENTHAIL_SHOT_DIR")?);
-        let gpu = rune::render::Gpu::headless();
-        let renderer = rune::render::Renderer::new(&gpu.device, rune::render::OFFSCREEN_FORMAT);
-        Some(Shots { gpu, renderer, out })
-    }
-
-    fn take(&mut self, rt: &mut Runtime<App>, size: (f32, f32), name: &str) {
-        let target = rune::render::Offscreen::new(&self.gpu.device, size.0 as u32, size.1 as u32);
-        rt.settle_all();
-        for _ in 0..3 {
-            rt.frame(DT);
-            self.renderer.render_runtime_to_offscreen(&self.gpu.device, &self.gpu.queue, &target, rt);
-        }
-        rune::render::write_png(&self.out.join(format!("{name}.png")), size.0 as u32, size.1 as u32, &target.read(&self.gpu.device)).unwrap();
-    }
-}
-
 fn phone(shots: &mut Shots, screens: &[Screen], data: Data, after: Then, tag: &str) {
     for (look, dark) in [("dark", true), ("light", false)] {
         for &screen in screens {
@@ -260,6 +178,7 @@ fn shot() {
     }
     let Some(mut shots) = Shots::new() else { return };
     form::follow_width();
+    as_phone();
     let small = [Screen::Cover, Screen::Phone];
     phone(&mut shots, &Screen::ALL, Data::Busy, Then::Nothing, "busy");
     phone(&mut shots, &Screen::ALL, Data::Empty, Then::Nothing, "empty");
@@ -316,7 +235,7 @@ fn mac_chat_shot() {
     let Some(mut shots) = Shots::new() else { return };
     for (look, dark) in [("dark", true), ("light", false)] {
         for (size, name) in [((1440.0, 900.0), "wide"), (crate::shell::onscreen::MIN_SIZE, "narrowest")] {
-            for (kind, tag) in [(Chat::Long, "long"), (Chat::FailedSend, "failed-send")] {
+            for (kind, tag) in [(Chat::Long, "long"), (Chat::FailedSend, "failed-send"), (Chat::Photo, "photo"), (Chat::Agents, "agents"), (Chat::File, "file")] {
                 let dir = Dir::new("mac-chat");
                 let mut rt = chat_open_at(&dir, size, |_| {}, 0.0, Data::Busy, dark, "a", kind);
                 shots.take(&mut rt, size, &format!("mac-chat-{tag}-{name}-{look}"));
@@ -434,15 +353,11 @@ fn your_move_on_a_phone_counts_what_the_sidebar_counts() {
     assert!(named, "the row names the agent it's assigned to");
 }
 
-fn offline(rt: &mut Runtime<App>) {
-    rt.update(|s, _| {
-        s.fixtures = None;
-        s.snapshots = 3;
-        crate::ui::connect::down(s, feed::connect::Problem::NotRunning("http://127.0.0.1:7412".into()));
-    });
+fn offline(rt: &mut Runtime<App>, rows: feed::derive::Rows) {
+    daemon_down(rt);
     for _ in 0..10 {
         rt.update(|s, _| {
-            s.ov.d.rows.insert("p1".into(), feed::derive::Rows::Unavailable);
+            s.ov.d.rows.insert("p1".into(), rows);
         });
         rt.frame(DT);
     }
@@ -456,13 +371,27 @@ fn work_that_never_loaded_says_so_beside_retry_while_the_bar_says_the_computer_i
     form::follow_width();
     let dir = Dir::new("phone-offline");
     let mut rt = opened(&dir, PHONE, |rt| Screen::Phone.shape(rt), Data::Failed, false);
-    offline(&mut rt);
+    offline(&mut rt, feed::derive::Rows::Unavailable);
     assert!(rt.presented("connect-bar").is_some(), "the bar says the computer can't be reached");
     let row = rt.presented("work-failed").expect("the work section still offers Retry").0;
     let words: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting && e.rect[1] >= row[1] - 0.5 && e.rect[1] + e.rect[3] <= row[1] + row[3] + 0.5).filter_map(|e| e.text).collect();
     assert!(words.iter().any(|t| t == "This project's work hasn't loaded."), "Retry says what it retries: {words:?}");
     assert!(words.iter().any(|t| t == "Retry"), "{words:?}");
     assert!(!words.iter().any(|t| t.starts_with("Couldn't")), "the bar already says why: {words:?}");
+}
+
+#[test]
+fn older_work_on_screen_leaves_retry_to_the_bar_while_the_computer_is_offline() {
+    if !isolated("phone_pages::older_work_on_screen_leaves_retry_to_the_bar_while_the_computer_is_offline") {
+        return;
+    }
+    form::follow_width();
+    let dir = Dir::new("phone-offline-older");
+    let mut rt = opened(&dir, PHONE, |rt| Screen::Phone.shape(rt), Data::Busy, false);
+    offline(&mut rt, feed::derive::Rows::Stale);
+    assert!(rt.presented("connect-retry").is_some(), "the bar offers Try again");
+    assert!(rt.presented("lane-1").is_some(), "the older work stays on screen");
+    assert!(rt.presented("work-failed").is_none() && rt.presented("work-retry").is_none(), "no second Retry under the bar's");
 }
 
 
@@ -486,11 +415,27 @@ enum Chat {
     Photo,
     Agents,
     FailedSend,
+    One,
+    Draft,
+    Offline,
+    Wide,
+    File,
 }
 
 fn chat(kind: Chat) -> Vec<feed::Item> {
     let items = match kind {
-        Chat::Long | Chat::Keyboard | Chat::FailedSend => return chat_items(),
+        Chat::Long | Chat::Keyboard | Chat::FailedSend | Chat::Draft | Chat::Offline => return chat_items(),
+        Chat::Wide => json!([
+            {"id": "u1", "kind": "message", "role": "user", "text": "Show me the widths on every screen."},
+            {"id": "a1", "kind": "message", "role": "assistant", "text": "Here are the widths.\n\n| Screen | Width | Height | Clock | Fold | Columns | Keyboard | Fits |\n|---|---|---|---|---|---|---|---|\n| Cover | 466 | 678 | 84 | no | one | 300 | yes |\n| Phone | 402 | 874 | none | no | one | 335 | yes |\n| Unfolded | 669 | 951 | none | yes | two | 335 | two columns |\n\nAnd the line that sets it:\n\n```rust\nlet width = form::column().min(shape.size.0 - shape.safe[1] - shape.safe[3]).max(form::TARGET * 4.0); // keeps the column inside the safe area\n```\n\nThat's all three screens."},
+        ]),
+        Chat::File => json!([
+            {"id": "u1", "kind": "message", "role": "user", "text": "Here's the cover layout spec."},
+            {"id": "f1", "kind": "file", "role": "user", "title": "cover-spec.pdf", "files": [{"name": "cover-spec.pdf", "path": "/specs/cover-spec.pdf", "bytes": 48000}], "attachment": {"id": "att-1", "mediaType": "application/pdf", "bytes": 48000, "name": "cover-spec.pdf"}},
+            {"id": "f2", "kind": "file", "role": "assistant", "title": "widths.csv", "text": "The widths I measured", "files": [{"name": "widths.csv", "path": "/w/widths.csv", "bytes": 900}], "attachment": {"id": "att-2", "mediaType": "text/csv", "bytes": 900, "name": "widths.csv"}},
+            {"id": "a1", "kind": "message", "role": "assistant", "text": "Read it; the widths are in the file above."},
+        ]),
+        Chat::One => json!([{"id": "u1", "kind": "message", "role": "user", "text": "Can you check the folded cover?"}]),
         Chat::Short | Chat::Waiting => json!([
             {"id": "u1", "kind": "message", "role": "user", "text": "Which layout should the folded cover use?"},
             {"id": "a1", "kind": "message", "role": "assistant", "text": "Two options: keep the page beside the clock all the way down, or only at the top. Which do you want?"},
@@ -535,6 +480,12 @@ fn chat_open_at(dir: &Dir, size: (f32, f32), shape: impl FnOnce(&mut Runtime<App
         }
         match kind {
             Chat::Keyboard => crate::ui::paste::set_composer(s, "Can you also check the sideways layout on the folded cover before the release?"),
+            Chat::Draft => crate::ui::paste::set_composer(s, &(0..12).map(|i| format!("Line {i} of a long draft about the folded cover.")).collect::<Vec<_>>().join("\n")),
+            Chat::Offline => {
+                s.fixtures = None;
+                s.snapshots = 3;
+                crate::ui::connect::down(s, feed::connect::Problem::NotRunning("http://127.0.0.1:7412".into()));
+            }
             Chat::FailedSend => s.unsent.add(id, feed::composer::Unsent { session: id.into(), text: "Can you also check the sideways layout?".into(), key: "k1".into(), maybe_delivered: false, tries: 3, error: "the computer didn't answer".into(), ..Default::default() }),
             _ => {}
         }
@@ -576,8 +527,12 @@ fn chat_shot() {
     }
     let Some(mut shots) = Shots::new() else { return };
     form::follow_width();
+    as_phone();
     let small = [Screen::Cover, Screen::Phone];
-    let cases: [(&str, Data, &'static str, Chat, &[Screen]); 9] = [
+    let cases: [(&str, Data, &'static str, Chat, &[Screen]); 13] = [
+        ("one-message", Data::Busy, "a", Chat::One, &small),
+        ("long-draft", Data::Busy, "a", Chat::Draft, &small),
+        ("offline", Data::Busy, "a", Chat::Offline, &small),
         ("long", Data::Busy, "a", Chat::Long, &Screen::ALL),
         ("short", Data::Busy, "a", Chat::Short, &small),
         ("waiting", Data::Busy, "x", Chat::Waiting, &small),
@@ -586,6 +541,7 @@ fn chat_shot() {
         ("photo", Data::Busy, "a", Chat::Photo, &small),
         ("agents", Data::Busy, "a", Chat::Agents, &small),
         ("failed-send", Data::Busy, "a", Chat::FailedSend, &small),
+        ("file", Data::Busy, "a", Chat::File, &small),
         ("largest-text", Data::LongName, "a", Chat::Long, &small),
     ];
     for (tag, data, id, kind, screens) in cases {
@@ -602,3 +558,495 @@ fn chat_shot() {
     }
     crate::look::release_text_scale();
 }
+
+#[test]
+fn a_chat_on_the_folded_cover_uses_the_full_width_and_never_leaves_a_word_under_the_clock() {
+    if !isolated("phone_pages::a_chat_on_the_folded_cover_uses_the_full_width_and_never_leaves_a_word_under_the_clock") {
+        return;
+    }
+    form::follow_width();
+    let clock_left = COVER.0 - CLOCK;
+    let under_clock = |r: [f32; 4], bottom: f32| r[0] + r[2] > clock_left + 0.5 && r[1] < bottom - 0.5 && r[1] + r[3] > 0.5;
+    let words = |rt: &Runtime<App>| rt.elements().into_iter().filter(|e| !e.exiting && e.text.is_some() && e.path.contains("/rows-a/")).map(|e| (e.text.unwrap_or_default(), e.rect)).collect::<Vec<_>>();
+    let dir = Dir::new("cover-chat-short");
+    let rt = chat_open(&dir, Screen::Cover, Data::Busy, false, "a", Chat::Short);
+    let bottom = form::clock_bottom();
+    assert!(bottom > 100.0, "the cover has its clock column");
+    let hidden: Vec<_> = words(&rt).into_iter().filter(|(_, r)| under_clock(*r, bottom)).collect();
+    assert!(hidden.is_empty(), "a short chat never puts a word beside the clock: {hidden:?}");
+    let dir = Dir::new("cover-chat-long");
+    let mut rt = chat_open(&dir, Screen::Cover, Data::Busy, false, "a", Chat::Long);
+    let covered = |rt: &Runtime<App>, when: &str| {
+        let bottom = form::clock_bottom();
+        let all = rt.elements();
+        let band = all.iter().position(|e| !e.exiting && e.key.as_deref() == Some("clock-band")).unwrap_or_else(|| panic!("{when}: the clock column is covered"));
+        let r = all[band].rect;
+        assert!((r[0] - clock_left).abs() < 0.5 && r[1].abs() < 0.5 && (r[0] + r[2] - COVER.0).abs() < 0.5 && (r[1] + r[3] - bottom).abs() < 0.5, "{when}: the cover fills the clock column down to the clock: {r:?}");
+        let over = all.iter().enumerate().filter(|(_, e)| !e.exiting && e.text.is_some() && e.path.contains("/rows-a/") && under_clock(e.rect, bottom)).map(|(i, e)| (i, e.text.clone())).filter(|(i, _)| *i > band).collect::<Vec<_>>();
+        assert!(over.is_empty(), "{when}: words in the clock column are drawn under its cover: {over:?}");
+        let fade = all.iter().position(|e| !e.exiting && e.key.as_deref() == Some("clock-band-fade")).unwrap_or_else(|| panic!("{when}: the cover's bottom edge fades"));
+        let f = all[fade].rect;
+        assert!((f[1] - bottom).abs() < 0.5 && f[3] >= 20.0 && (f[0] - clock_left).abs() < 0.5 && fade > band, "{when}: a soft edge runs below the cover: {f:?}");
+    };
+    covered(&rt, "at rest");
+    assert!(words(&rt).iter().any(|(_, r)| under_clock(*r, bottom)), "a long chat slides under the cover");
+    assert!(words(&rt).iter().any(|(_, r)| r[1] > bottom && r[0] + r[2] > clock_left + 0.5), "below the clock, messages use the full width");
+    rt.update(|_, tx| tx.scroll_to_y("transcript-a", 0.0));
+    for _ in 0..60 {
+        rt.frame(DT);
+    }
+    let first = top_of(&rt, "Question 0").expect("scrolled to its start, the first message is in view");
+    assert!(first >= bottom - 0.5, "the first message starts below the clock, so every word can be scrolled clear of it: {first}");
+    daemon_down(&mut rt);
+    for _ in 0..10 {
+        rt.frame(DT);
+    }
+    assert!(rt.presented("page-link").is_some() && rt.presented("transcript-a").is_some(), "the connection bar sits above the chat");
+    rt.update(|s, _| crate::ui::connect::up(s));
+    rt.frame(DT);
+    assert!(rt.presented("page-link").is_none(), "the connection bar is gone");
+    covered(&rt, "the first frame after the connection bar goes");
+    for from in [Screen::Phone, Screen::Upright] {
+        let dir = Dir::new("cover-chat-refold");
+        let mut rt = chat_open(&dir, from, Data::Busy, false, "a", Chat::Long);
+        assert!(rt.presented("clock-band").is_none(), "{} has no clock column to cover", from.name());
+        rt.set_viewport(COVER, 1.0);
+        Screen::Cover.shape(&mut rt);
+        rt.frame(DT);
+        covered(&rt, &format!("the first frame on the cover after {}", from.name()));
+    }
+}
+
+fn top_of(rt: &Runtime<App>, words: &str) -> Option<f32> {
+    rt.elements().into_iter().filter(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.starts_with(words))).map(|e| e.rect[1]).reduce(f32::min)
+}
+
+fn offset(rt: &Runtime<App>) -> f32 {
+    rt.scroll_offset_f64("transcript-a").expect("the transcript scrolls").1 as f32
+}
+
+#[test]
+fn cover_chat_shot() {
+    if std::env::var_os("AGENTHAIL_SHOT_DIR").is_none() || !isolated("phone_pages::cover_chat_shot") {
+        return;
+    }
+    let Some(mut shots) = Shots::new() else { return };
+    form::follow_width();
+    as_phone();
+    for (look, dark) in [("dark", true), ("light", false)] {
+        let dir = Dir::new("cover-chat");
+        let mut rt = chat_open(&dir, Screen::Cover, Data::Busy, dark, "a", Chat::Long);
+        shots.take(&mut rt, COVER, &format!("chat-long-end-cover-{look}"));
+        let end = offset(&rt);
+        shots.scrolled_to(&mut rt, COVER, "transcript-a", end - 200.0);
+        let view = rt.state.cover.view.map_or(0.0, |v| v[1]);
+        for (words, tag) in [("Question 5", "bubble"), ("fn clamp", "code")] {
+            let top = top_of(&rt, words).unwrap_or_else(|| panic!("{words} is in view"));
+            let at = offset(&rt) + top - view - 50.0;
+            shots.scrolled_to(&mut rt, COVER, "transcript-a", at);
+            shots.take_as_is(&mut rt, COVER, &format!("chat-long-middle-{tag}-cover-{look}"));
+        }
+        shots.scrolled_to(&mut rt, COVER, "transcript-a", 0.0);
+        shots.take_as_is(&mut rt, COVER, &format!("chat-long-start-cover-{look}"));
+        let dir = Dir::new("cover-chat-keyboard");
+        let mut rt = chat_open(&dir, Screen::Cover, Data::Busy, dark, "a", Chat::Keyboard);
+        let end = offset(&rt);
+        shots.scrolled_to(&mut rt, COVER, "transcript-a", end - 400.0);
+        shots.take_as_is(&mut rt, COVER, &format!("chat-keyboard-middle-cover-{look}"));
+    }
+}
+
+#[test]
+fn a_chat_on_a_phone_has_one_header_that_grows_with_its_text() {
+    if !isolated("phone_pages::a_chat_on_a_phone_has_one_header_that_grows_with_its_text") {
+        return;
+    }
+    form::follow_width();
+    for scale in [None, Some(1.6)] {
+        crate::look::hold_text_scale(scale);
+        for screen in Screen::ALL {
+            let dir = Dir::new("phone-chat-header");
+            let mut rt = chat_open(&dir, screen, Data::Busy, false, "a", Chat::Long);
+            let at = format!("{} at {scale:?}", screen.name());
+            assert!(rt.presented("session-header").is_none() && rt.presented("focus-switch").is_none(), "{at}: no second header row");
+            let texts: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect();
+            assert!(!texts.iter().any(|t| t.contains("need you")), "{at}: no needs button in a chat on touch: {texts:?}");
+            let title = rt.presented("chat-title").unwrap_or_else(|| panic!("{at}: the chat's name is in the header")).0;
+            assert!(title[2] > 40.0, "{at}: the name is drawn: {title:?}");
+            if let Some(bar) = rt.presented("page-bar") {
+                assert!(title[1] >= bar.0[1] - 0.5 && title[1] + title[3] <= bar.0[1] + bar.0[3] + 0.5, "{at}: the header holds the whole name and project: {title:?} in {:?}", bar.0);
+            }
+            rt.update(|s, _| s.menus.open = Some(crate::ui::session_menu::Open { session: "a".into(), at: None, sub: false }));
+            rt.frame(DT);
+            let texts: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect();
+            assert!(texts.iter().any(|t| t == "Focus") && texts.iter().any(|t| t == "Show work"), "{at}: Focus and Show work are in the chat's menu: {texts:?}");
+        }
+    }
+    crate::look::release_text_scale();
+}
+
+
+#[test]
+fn a_chat_on_the_folded_cover_stays_beside_the_clock_while_the_box_leaves_little_room_and_keeps_its_end() {
+    if !isolated("phone_pages::a_chat_on_the_folded_cover_stays_beside_the_clock_while_the_box_leaves_little_room_and_keeps_its_end") {
+        return;
+    }
+    form::follow_width();
+    let clock_left = COVER.0 - CLOCK;
+    let settle = |rt: &mut Runtime<App>| {
+        for _ in 0..60 {
+            rt.frame(DT);
+        }
+    };
+    let words = |rt: &Runtime<App>| {
+        let box_top = rt.presented("composer-box").expect("the message box is on screen").0[1];
+        let view = rt.presented("transcript-a").expect("the chat is on screen").0;
+        let shown = rt.elements().into_iter().filter(|e| !e.exiting && e.text.is_some() && e.path.contains("/rows-a/") && e.rect[1] + e.rect[3] > view[1] && e.rect[1] < view[1] + view[3]).map(|e| e.rect).collect::<Vec<_>>();
+        (box_top, shown)
+    };
+    let check = |rt: &Runtime<App>, narrow: bool, when: &str| {
+        let (box_top, shown) = words(rt);
+        let wide = shown.iter().any(|r| r[0] + r[2] > clock_left + 0.5);
+        assert_eq!(!wide, narrow, "{when}: the chat {} beside the clock (box top {box_top})", if narrow { "stays in the narrow column" } else { "uses the full width" });
+        let last = shown.iter().map(|r| r[1] + r[3]).fold(0.0, f32::max);
+        assert!(rt.presented("jump-to-latest").is_none() && last <= box_top + 0.5 && last >= box_top - 60.0, "{when}: the end of the chat stays at the end, just above the box: last line ends at {last}, box at {box_top}");
+    };
+    let dir = Dir::new("cover-chat-room");
+    let mut rt = chat_open(&dir, Screen::Cover, Data::Busy, false, "a", Chat::Long);
+    check(&rt, false, "at rest");
+    rt.set_keyboard_inset(300.0);
+    settle(&mut rt);
+    check(&rt, true, "with the keyboard up");
+    rt.set_keyboard_inset(0.0);
+    settle(&mut rt);
+    check(&rt, false, "after the keyboard goes");
+    let draft = (0..12).map(|i| format!("Line {i} of a long draft about the folded cover.")).collect::<Vec<_>>().join("\n");
+    rt.update(move |s, _| crate::ui::paste::set_composer(s, &draft));
+    settle(&mut rt);
+    check(&rt, true, "with a tall draft");
+    rt.update(|s, _| crate::ui::paste::set_composer(s, ""));
+    settle(&mut rt);
+    check(&rt, false, "after the draft is cleared");
+}
+
+#[test]
+fn nothing_from_a_chat_shows_below_its_message_box() {
+    if !isolated("phone_pages::nothing_from_a_chat_shows_below_its_message_box") {
+        return;
+    }
+    form::follow_width();
+    for scale in [None, Some(1.6)] {
+        crate::look::hold_text_scale(scale);
+        for screen in Screen::ALL {
+            let dir = Dir::new("chat-below-box");
+            let mut rt = chat_open(&dir, screen, Data::Busy, false, "a", Chat::Long);
+            for at in ["end", "start"] {
+                if at == "start" {
+                    rt.update(|_, tx| tx.scroll_to_y("transcript-a", 0.0));
+                    for _ in 0..60 {
+                        rt.frame(DT);
+                    }
+                }
+                let view = rt.presented("transcript-a").expect("the chat is on screen").0;
+                let boxed = rt.presented("composer-box").expect("the message box is on screen").0;
+                assert!(view[1] + view[3] <= boxed[1] + boxed[3] - agenthail_ui::theme::radius::CARD + 0.5, "{} at {scale:?}, {at}: the chat ends above the box's rounded bottom corners: chat {view:?}, box {boxed:?}", screen.name());
+            }
+        }
+    }
+    crate::look::release_text_scale();
+}
+
+#[test]
+fn a_chat_on_touch_fades_under_its_header_and_leaves_room_above_its_box() {
+    if !isolated("phone_pages::a_chat_on_touch_fades_under_its_header_and_leaves_room_above_its_box") {
+        return;
+    }
+    form::follow_width();
+    for scale in [None, Some(1.6)] {
+        crate::look::hold_text_scale(scale);
+        for screen in Screen::ALL {
+            let at = format!("{} at {scale:?}", screen.name());
+            let dir = Dir::new("chat-edges");
+            let mut rt = chat_open(&dir, screen, Data::Busy, false, "a", Chat::Long);
+            let all = rt.elements();
+            let view = rt.presented("transcript-a").expect("the chat is on screen").0;
+            let fade = all.iter().position(|e| !e.exiting && e.key.as_deref() == Some("chat-top-fade")).unwrap_or_else(|| panic!("{at}: the chat fades under its header"));
+            let f = all[fade].rect;
+            assert!((f[1] - view[1]).abs() < 0.5 && f[3] >= 20.0 && f[2] >= view[2].min(f[2]) - 0.5, "{at}: the fade runs along the chat's top edge: {f:?} on {view:?}");
+            let under = all.iter().enumerate().filter(|(i, e)| *i > fade && !e.exiting && e.text.is_some() && e.path.contains("/rows-a/") && e.rect[1] < f[1] + f[3]).count();
+            assert_eq!(under, 0, "{at}: rows passing under the header are drawn beneath the fade");
+            let boxed = rt.presented("composer-box").expect("the message box is on screen").0;
+            let last = all.iter().filter(|e| !e.exiting && e.text.is_some() && e.path.contains("/rows-a/") && e.rect[1] < view[1] + view[3]).map(|e| e.rect[1] + e.rect[3]).fold(0.0, f32::max);
+            assert!(last <= boxed[1] - 20.0, "{at}: the last line has room above the box: line ends {last}, box at {}", boxed[1]);
+            rt.update(|_, tx| tx.scroll_to_y("transcript-a", 0.0));
+            for _ in 0..60 {
+                rt.frame(DT);
+            }
+            let first = top_of(&rt, "Question 0").expect("scrolled to its start, the first message is in view");
+            assert!(first >= f[1] + f[3] - 0.5, "{at}: at the start, the first message sits below the fade: {first}");
+        }
+    }
+    crate::look::release_text_scale();
+}
+
+#[test]
+fn the_message_box_on_touch_starts_its_words_at_16_and_keeps_its_buttons_apart_at_every_text_size() {
+    if !isolated("phone_pages::the_message_box_on_touch_starts_its_words_at_16_and_keeps_its_buttons_apart_at_every_text_size") {
+        return;
+    }
+    form::follow_width();
+    for scale in [None, Some(1.6)] {
+        crate::look::hold_text_scale(scale);
+        for screen in Screen::ALL {
+            for kind in [Chat::Long, Chat::Keyboard] {
+                let at = format!("{} at {scale:?}, draft {}", screen.name(), kind == Chat::Keyboard);
+                let dir = Dir::new("chat-box");
+                let rt = chat_open(&dir, screen, Data::LongName, false, "a", kind);
+                let all = rt.elements();
+                let boxed = rt.presented("composer-box").expect("the message box is on screen").0;
+                let words = if kind == Chat::Keyboard { "composer" } else { "composer-hint" };
+                let w = rt.presented(words).unwrap_or_else(|| panic!("{at}: {words} is shown")).0;
+                assert!((w[0] - boxed[0] - agenthail_ui::theme::space::S16).abs() < 0.5, "{at}: {words} starts 16 in from the box: {w:?} in {boxed:?}");
+                let disc = |name: &str| all.iter().find(|e| !e.exiting && e.path.ends_with(&format!("/{name}/#0"))).unwrap_or_else(|| panic!("{at}: {name} is shown")).rect;
+                let (stop, send) = (disc("stop"), disc("send"));
+                assert!(send[0] - (stop[0] + stop[2]) >= agenthail_ui::theme::space::S8, "{at}: Stop and Send stand apart: {stop:?} {send:?}");
+                for d in [stop, send] {
+                    assert!(d[1] >= boxed[1] + agenthail_ui::theme::space::S4 - 0.5 && d[1] + d[3] <= boxed[1] + boxed[3] - agenthail_ui::theme::space::S4 + 0.5, "{at}: the box grows around its buttons: {d:?} in {boxed:?}");
+                }
+            }
+        }
+    }
+    crate::look::release_text_scale();
+}
+
+#[test]
+fn a_lead_chat_on_the_folded_cover_measures_its_room_to_the_message_box_not_the_crew_line() {
+    if !isolated("phone_pages::a_lead_chat_on_the_folded_cover_measures_its_room_to_the_message_box_not_the_crew_line") {
+        return;
+    }
+    form::follow_width();
+    let clock_left = COVER.0 - CLOCK;
+    let dir = Dir::new("cover-lead-room");
+    let mut rt = super::lead_chat::lead_chat(&dir, json!({}), true, COVER);
+    Screen::Cover.shape(&mut rt);
+    rt.update(|s, _| {
+        crate::load_pane(s, "lead");
+        if let Some(pane) = s.panes.get_mut("lead") {
+            pane.transcript.prepend(chat(Chat::Long));
+            pane.rebuild(&mut 0);
+        }
+    });
+    let settle = |rt: &mut Runtime<App>| {
+        for _ in 0..60 {
+            rt.frame(DT);
+        }
+    };
+    settle(&mut rt);
+    let line = rt.presented("lead-line").expect("the crew line sits over the box").0;
+    let bottom = form::clock_bottom();
+    let wide = |rt: &Runtime<App>| rt.elements().into_iter().any(|e| !e.exiting && e.text.is_some() && e.path.contains("/rows-lead/") && e.rect[1] + e.rect[3] > bottom && e.rect[0] + e.rect[2] > clock_left + 0.5);
+    let box_top = |rt: &Runtime<App>| rt.presented("composer-box").expect("the message box is on screen").0[1];
+    let mut keyboard = 0.0;
+    for (room, full) in [(210.0, true), (190.0, false)] {
+        for _ in 0..6 {
+            keyboard += box_top(&rt) - (bottom + room);
+            rt.set_keyboard_inset(keyboard);
+            settle(&mut rt);
+        }
+        let now = box_top(&rt);
+        assert!((now - bottom - room).abs() < 1.0, "the box sits {room} below the clock: {now}");
+        assert!(line[3] > 0.0 && now - line[3] - bottom < 200.0 || !full, "the crew line reaches inside 200 of the clock");
+        assert_eq!(wide(&rt), full, "with {room} between the clock and the box, the chat {}", if full { "uses the full width" } else { "stays beside the clock" });
+    }
+}
+
+fn drag(rt: &mut Runtime<App>, from: (f32, f32), to: (f32, f32), mut frame: impl FnMut(&mut Runtime<App>)) {
+    rt.touch(8, rune::TouchPhase::Started, from.0, from.1, 0.0);
+    for i in 1..=20 {
+        let t = i as f32 / 20.0;
+        rt.touch(8, rune::TouchPhase::Moved, from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t, 0.05 * i as f64);
+        frame(rt);
+    }
+    rt.touch(8, rune::TouchPhase::Ended, to.0, to.1, 1.1);
+    for _ in 0..30 {
+        frame(rt);
+    }
+}
+
+fn wide_parts(rt: &Runtime<App>) -> ([f32; 4], [f32; 4], [f32; 4], [f32; 4]) {
+    let all = rt.elements();
+    let find = |part: &str, inner: bool| all.iter().filter(|e| !e.exiting && e.path.contains("/rows-a/") && e.path.contains(part)).find(|e| if inner { e.path.ends_with("/th") || e.text.as_deref().is_some_and(|t| t.starts_with("let width")) } else { e.path.ends_with(part) }).map(|e| e.rect).unwrap_or_else(|| panic!("{part} is on screen"));
+    (find("/b1/scroll", false), find("/b1/scroll", true), find("/b3/scroll", false), find("/b3/scroll", true))
+}
+
+fn pulls_page(rt: &mut Runtime<App>, from: (f32, f32), to: f32) -> bool {
+    rt.touch(6, rune::TouchPhase::Started, from.0, from.1, 0.0);
+    for i in 1..=10 {
+        rt.touch(6, rune::TouchPhase::Moved, from.0 + (to - from.0) * i as f32 / 10.0, from.1, 0.05 * i as f64);
+        rt.frame(DT);
+        rt.frame(DT);
+    }
+    let sliding = crate::shell::swipe::sliding(&rt.state);
+    rt.touch(6, rune::TouchPhase::Ended, to, from.1, 0.6);
+    for _ in 0..40 {
+        rt.frame(DT);
+    }
+    sliding
+}
+
+#[test]
+fn a_rightward_drag_on_a_wide_block_scrolls_it_and_only_the_edge_or_a_block_that_fits_goes_back() {
+    if !isolated("phone_pages::a_rightward_drag_on_a_wide_block_scrolls_it_and_only_the_edge_or_a_block_that_fits_goes_back") {
+        return;
+    }
+    form::follow_width();
+    for screen in [Screen::Phone, Screen::Cover] {
+        for part in ["table", "code"] {
+            let dir = Dir::new("chat-wide-back");
+            let mut rt = chat_open(&dir, screen, Data::Busy, false, "a", Chat::Wide);
+            let (table, header, code, line) = wide_parts(&rt);
+            let (block, inner) = if part == "code" { (code, line) } else { (table, header) };
+            let y = block[1] + block[3] / 2.0;
+            let mid = block[0] + block[2] / 2.0;
+            assert!(!pulls_page(&mut rt, (mid, y), mid + 120.0), "{}: a rightward drag on the {part} at its left end does not go back", screen.name());
+            let now = if part == "code" { wide_parts(&rt).3 } else { wide_parts(&rt).1 };
+            assert!((now[0] - inner[0]).abs() < 1.0 && matches!(rt.state.route(), Some(Route::Session { .. })), "{}: the {part} stays at its left end in the chat", screen.name());
+            assert!(pulls_page(&mut rt, (10.0, y), 130.0), "{}: a drag from within 24 of the edge over the {part} goes back", screen.name());
+        }
+        let dir = Dir::new("chat-fits-back");
+        let mut rt = chat_open(&dir, screen, Data::Busy, false, "a", Chat::Long);
+        let all = rt.elements();
+        let fits = all.iter().find(|e| !e.exiting && e.path.contains("/item:a5/") && e.path.ends_with("/b2/scroll")).map(|e| e.rect);
+        let header = all.iter().find(|e| !e.exiting && e.path.contains("/item:a5/") && e.path.contains("/b2/scroll/") && e.path.ends_with("/th")).map(|e| e.rect);
+        if let (Some(fits), Some(header)) = (fits, header) {
+            assert!(header[2] <= fits[2] + 0.5, "{}: the short table fits its box: {header:?} in {fits:?}", screen.name());
+            let y = fits[1] + fits[3] / 2.0;
+            let mid = fits[0] + fits[2] / 2.0;
+            assert!(pulls_page(&mut rt, (mid, y), mid + 120.0), "{}: a block that fits has nothing to scroll, so the drag goes back", screen.name());
+        } else {
+            panic!("{}: a block that fits is on screen", screen.name());
+        }
+    }
+}
+
+#[test]
+fn a_wide_table_and_a_long_code_line_on_a_phone_scroll_sideways_instead_of_wrapping() {
+    if !isolated("phone_pages::a_wide_table_and_a_long_code_line_on_a_phone_scroll_sideways_instead_of_wrapping") {
+        return;
+    }
+    form::follow_width();
+    for screen in [Screen::Phone, Screen::Cover] {
+        let dir = Dir::new("chat-wide");
+        let mut rt = chat_open(&dir, screen, Data::Busy, false, "a", Chat::Wide);
+        let (table, header, code, line) = wide_parts(&rt);
+        assert!(line[3] < 30.0 && line[2] > code[2], "{}: the code line stays on one line and runs past its block: {line:?} in {code:?}", screen.name());
+        assert!(header[2] > table[2], "{}: the table keeps its columns and runs past the chat: {header:?} in {table:?}", screen.name());
+        for (block, inner, name) in [(code, line, "code"), (table, header, "table")] {
+            let y = block[1] + block[3] / 2.0;
+            drag(&mut rt, (block[0] + block[2] - 30.0, y), (block[0] + 40.0, y), |rt| {
+                rt.frame(DT);
+            });
+            let moved = if name == "code" { wide_parts(&rt).3 } else { wide_parts(&rt).1 };
+            assert!(moved[0] < inner[0] - 60.0, "{}: a sideways drag on the {name} scrolls it: {inner:?} -> {moved:?}", screen.name());
+            assert!(rt.presented("transcript-a").is_some() && matches!(rt.state.route(), Some(Route::Session { .. })), "{}: the drag stays in the chat", screen.name());
+        }
+    }
+}
+
+fn middle_row(rt: &Runtime<App>, list: &str, rows: &str) -> Option<String> {
+    let view = rt.presented(list)?.0;
+    let mid = view[1] + view[3] / 2.0;
+    rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains(rows) && e.key.as_deref().is_some_and(|k| k.starts_with("item:")) && e.rect[1] <= mid && e.rect[1] + e.rect[3] >= mid).find_map(|e| e.key)
+}
+
+fn row_in_view(rt: &Runtime<App>, list: &str, key: &str) -> bool {
+    let Some(view) = rt.presented(list).map(|v| v.0) else { return false };
+    rt.elements().into_iter().any(|e| !e.exiting && e.key.as_deref() == Some(key) && e.rect[1] < view[1] + view[3] - 20.0 && e.rect[1] + e.rect[3] > view[1] + 20.0)
+}
+
+
+#[test]
+fn a_chat_keeps_its_place_through_a_fold_and_a_turn() {
+    if !isolated("phone_pages::a_chat_keeps_its_place_through_a_fold_and_a_turn") {
+        return;
+    }
+    form::follow_width();
+    for (from, to) in [(Screen::Upright, Screen::Cover), (Screen::Cover, Screen::Upright), (Screen::Upright, Screen::Sideways), (Screen::Phone, Screen::Upright)] {
+        for back in [500.0, 0.0, -1.0] {
+            let at = format!("{} -> {} -> {}, {back} up", from.name(), to.name(), from.name());
+            let dir = Dir::new("chat-place");
+            let mut rt = chat_open(&dir, from, Data::Busy, false, "a", Chat::Long);
+            if back >= 0.0 {
+                let end = offset(&rt);
+                let y = if back > 0.0 { end - back } else { 60.0 };
+                rt.update(move |_, tx| tx.scroll_to_y("transcript-a", y));
+                for _ in 0..60 {
+                    rt.frame(DT);
+                }
+                let row = middle_row(&rt, "transcript-a", "/rows-a/").unwrap_or_else(|| panic!("{at}: a message is in the middle of the chat"));
+                rt.update(|s, _| crate::over::nav::catalog(s));
+                rt.frame(DT);
+                for screen in [to, from] {
+                    reshape(&mut rt, screen);
+                    assert!(row_in_view(&rt, "transcript-a", &row), "{at}: {row} stays in view on the {}", screen.name());
+                }
+            } else {
+                for screen in [to, from] {
+                    reshape(&mut rt, screen);
+                    assert!(rt.presented("jump-to-latest").is_none() && rt.presented("item:a5").is_some(), "{at}: at the end, the chat stays at its end on the {}", screen.name());
+                }
+            }
+        }
+    }
+}
+
+fn keyed_at_middle(rt: &Runtime<App>, list: &str) -> Option<String> {
+    let view = rt.presented(list)?.0;
+    let mid = view[1] + view[3] / 2.0;
+    let inside = format!("/{list}/");
+    rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains(&inside) && e.key.is_some() && e.rect[3] > 0.0 && e.rect[1] <= mid && e.rect[1] + e.rect[3] >= mid).min_by(|a, b| a.rect[3].total_cmp(&b.rect[3])).and_then(|e| e.key)
+}
+
+#[test]
+fn a_project_page_keeps_its_place_after_going_back_and_through_a_fold() {
+    if !isolated("phone_pages::a_project_page_keeps_its_place_after_going_back_and_through_a_fold") {
+        return;
+    }
+    form::follow_width();
+    let settle = |rt: &mut Runtime<App>| {
+        for _ in 0..60 {
+            rt.frame(DT);
+        }
+    };
+    for screen in [Screen::Cover, Screen::Upright] {
+        let dir = Dir::new("page-place");
+        let mut rt = opened(&dir, screen.size(), |rt| screen.shape(rt), Data::Busy, false);
+        rt.update(|_, tx| tx.scroll_to_y("board", 300.0));
+        settle(&mut rt);
+        let row = keyed_at_middle(&rt, "board").unwrap_or_else(|| panic!("{}: a row is in the middle of the page", screen.name()));
+        let y = |rt: &Runtime<App>, row: &str| rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(row) && e.path.contains("/board/")).map(|e| e.rect[1]);
+        let before = y(&rt, &row).expect("the row is on screen");
+        assert!(rt.scroll_offset_f64("board").is_some_and(|o| o.1 > 200.0), "{}: the page scrolled down", screen.name());
+        rt.update(|s, _| crate::over::nav::go(s, Route::session("a")));
+        settle(&mut rt);
+        rt.update(|s, _| {
+            crate::over::nav::back(s);
+        });
+        settle(&mut rt);
+        let after = y(&rt, &row);
+        assert!(after.is_some_and(|after| (after - before).abs() < 2.0), "{}: after going back from a chat, {row} is where it was: {before} -> {after:?}", screen.name());
+        let other = if matches!(screen, Screen::Cover) { Screen::Upright } else { Screen::Cover };
+        for to in [other, screen] {
+            reshape(&mut rt, to);
+            assert!(row_in_view(&rt, "board", &row), "{} -> {}: {row} stays on screen", screen.name(), to.name());
+        }
+        rt.update(|s, _| crate::over::nav::go(s, Route::session("a")));
+        settle(&mut rt);
+        rt.update(|s, _| crate::over::nav::go(s, Route::project("p1")));
+        settle(&mut rt);
+        assert!(rt.scroll_offset_f64("board").is_some_and(|o| o.1 < 1.0), "{}: opened again rather than gone back to, the page starts at its top", screen.name());
+    }
+}
+
+#[path = "phone_chat_tests.rs"]
+mod chat;

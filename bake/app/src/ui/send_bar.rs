@@ -70,7 +70,12 @@ fn disc(key: &str, name: &str, fill: rune::Color, k: &Kit, mark: El) -> El {
     let side = k.text_size(24.0);
     let button = |e: El| e.key(key.to_string()).role("button").label(name.to_string()).press_scale(0.92).motion(SPRING);
     let disc = col().size(side, side).radius(side / 2.0).items_center().justify_center().fill(fill).child(mark);
-    if form::touch() { button(col().size(form::TARGET, form::TARGET).items_center().justify_center().child(disc)) } else { button(disc) }
+    if form::touch() {
+        let slot = super::composer_fit::slot(k);
+        button(col().size(slot, slot).items_center().justify_center().child(disc))
+    } else {
+        button(disc)
+    }
 }
 
 pub(crate) fn stop(s: &App, id: &str, k: &Kit) -> Option<El> {
@@ -95,7 +100,7 @@ pub(crate) fn attention(s: &App, x: &Session, k: &Kit) -> Option<El> {
         });
     }
     if let Some(note) = note {
-        return Some(text(note).font(k.text(META)).color(if unsent { theme::you() } else { theme::ink2() }).key("composer-note"));
+        return Some(text(note).font(k.text(META)).color(if unsent { theme::fail() } else { theme::ink2() }).key("composer-note"));
     }
     let said_above = form::compact() && super::notice::shows_turn(x);
     (x.capabilities.reaches_as_note && !said_above).then(|| text(feed::notice::SENDS_AS_NOTE).font(k.text(META)).color(theme::ink3()).key("sends-as-note"))

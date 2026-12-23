@@ -77,7 +77,8 @@ pub(crate) fn title(s: &App, x: &Session, k: &Kit) -> El {
         .items_center()
         .child(text(x.title()).font(k.text(BODY_STRONG)).color(agenthail_ui::theme::ink()).truncate().shrink().min_w(0.0))
         .children(crate::marks::Mark::of(x, working).map(|m| crate::marks::glyph(m, k)));
-    let title = col().key("chat-title").grow(1.0).w(1.0).min_w(0.0);
+    let title = col().key("chat-title").min_w(0.0);
+    let title = if form::one_page() { title.grow(1.0).w(1.0) } else { title.shrink() };
     let title = match leads {
         Some((key, words)) => title.role("link").label(format!("{}. {words}", x.title())).on_press(move |s: &mut App| crate::over::nav::send(s, agenthail_ui::nav::Event::ProjectRow(key.clone()))),
         None => title,
@@ -127,11 +128,16 @@ pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
         (true, attention) => (Some(stuck(s, &x.id, attention.unwrap_or_else(|| text("")), k)), None),
         (false, attention) => (None, attention.map(|a| row().key("composer-attention").w_full().px(space::S12).pb(space::S8).child(a.truncate().shrink().min_w(0.0)))),
     };
-    let input = super::composer_fit::finger_sized(input, k.text(BODY).line_px());
-    let input = super::composer_fit::hinted(input, crate::shell::swipe::draft(s), placeholder(s, x), k.text(BODY), agenthail_ui::theme::ink3());
+    let input = super::composer_fit::finger_sized(input, k.text(BODY).line_px(), super::composer_fit::slot(k));
+    let input = super::composer_fit::hinted(input, crate::shell::swipe::draft(s), placeholder(s, x), k.text(BODY), agenthail_ui::theme::ink3(), super::composer_fit::slot(k));
     let (edge, around) = if form::touch() { (space::S4, 0.0) } else { (space::S8, space::S2) };
     let tools = super::composer_fit::Tools { attach: super::attach::button(s, &x.id, k), stop: super::send_bar::stop(s, &x.id, k), steer: super::send_bar::steer(s, x, k), send: send_button };
-    let bar = row().key("composer-row").w_full().gap(space::S8).items_end().px(if tools.stacked() { space::S12 } else { edge }).py(edge);
+    let bar = row().key("composer-row").w_full().gap(space::S8).items_end().py(edge);
+    let bar = match (form::touch(), tools.stacked()) {
+        (true, stacked) => bar.pl(space::S16).pr(if stacked { space::S16 } else { edge }),
+        (false, true) => bar.px(space::S12),
+        (false, false) => bar.px(edge),
+    };
     let (bar, tools) = tools.beside(bar, super::composer_fit::field(input).py(around));
     let bar = super::composer_fit::fit(bar, k.text_size(22.0) + 2.0 * space::S2, space::S8, k);
     let box_el = col()
@@ -168,14 +174,16 @@ pub(crate) fn foot_most(k: &Kit) -> Option<f32> {
 }
 
 fn dock(s: &App, x: &Session, box_el: El, k: &Kit) -> El {
-    let covered = col().key("composer-dock").w_full().max_w(look::COLUMN).items_center().children(crate::over::lead::crew_line(s, &x.id, k)).child(box_el);
+    let box_el = crate::shell::swipe::measured(s, box_el, |s, r| s.cover.set_box_top(r[1]));
+    let (column, edge) = if form::touch() { (look::COLUMN - 2.0 * look::COLUMN_PAD, look::COLUMN_PAD) } else { (look::COLUMN, agenthail_ui::form::gutter(space::S24)) };
+    let covered = col().key("composer-dock").w_full().max_w(column).items_center().children(crate::over::lead::crew_line(s, &x.id, k)).child(box_el);
     let covered = crate::shell::swipe::measured(s, covered, |s, r| s.cover.set_composer(r));
-    crate::shell::narrow::foot_of(col()).items_center().px(agenthail_ui::form::gutter(space::S24)).pb(COMPOSER_BELOW + agenthail_ui::form::foot()).mt(-s.cover.composer.map_or(COMPOSER_OVER, |r| r[3])).child(covered)
+    crate::shell::narrow::foot_of(col()).items_center().px(edge).pb(COMPOSER_BELOW + agenthail_ui::form::foot()).mt(-s.cover.composer.map_or(COMPOSER_OVER, |r| (r[3] - radius::CARD).max(0.0))).child(covered)
 }
 
 fn placeholder(s: &App, x: &Session) -> String {
     match &s.link.problem {
-        Some(problem) => format!("{} · Message {}…", problem.bar(None), x.title()),
+        Some(problem) if !(form::touch() && super::connect::bar_shown(s)) => format!("{} · Message {}…", problem.bar(None), x.title()),
         _ => format!("Message {}…", x.title()),
     }
 }
@@ -472,6 +480,9 @@ fn waiting_content(s: &App, x: &Session, k: &Kit) -> (Option<El>, Option<(El, bo
 }
 
 fn question_line(s: &App, x: &Session, k: &Kit) -> El {
+    if form::touch() {
+        return touch_question_line(s, x, k);
+    }
     let words = match super::waiting::questions(&open_requests(s, x)) {
         0 => match super::waiting::waiting_reason(x) {
             Some(reason) => format!("Waiting on you · {reason}"),
@@ -499,6 +510,46 @@ fn question_line(s: &App, x: &Session, k: &Kit) -> El {
     col().w_full().items_center().pb(space::S12).child(col().w_full().max_w(look::COLUMN).px(look::COLUMN_PAD - space::S8).child(line))
 }
 
+fn touch_question_line(s: &App, x: &Session, k: &Kit) -> El {
+    let open = open_requests(s, x);
+    let shown = super::waiting::shown_of(s, &x.id, &open.iter().copied().filter(|r| super::waiting::question(r)).collect::<Vec<_>>());
+    let (words, named) = match super::waiting::questions(&open) {
+        0 => ("Waiting on you".to_string(), super::waiting::waiting_reason(x)),
+        1 => ("Waiting on you · 1 question".to_string(), shown.map(|r| super::waiting::request_heading(r, &x.title()))),
+        n => (format!("Waiting on you · {n} questions"), shown.map(|r| super::waiting::request_heading(r, &x.title()))),
+    };
+    let id = x.id.clone();
+    let label = match &named {
+        Some(named) => format!("{words}. {named}"),
+        None => words.clone(),
+    };
+    let line = row()
+        .key("question-line")
+        .w_full()
+        .min_w(0.0)
+        .min_h(form::target(0.0))
+        .gap(space::S8)
+        .items_center()
+        .px(space::S8)
+        .py(space::S4)
+        .radius(radius::CONTROL)
+        .role("button")
+        .label(label)
+        .child(icon(&icons::HAND, k.text_size(13.0)).color(agenthail_ui::theme::you()))
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .child(text(words).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::you()).truncate().min_w(0.0))
+                .children(named.map(|named| text(named).key("question-line-named").font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink2()).truncate().min_w(0.0))),
+        )
+        .on_press(move |s: &mut App, tx: &mut Tx| {
+            answer_in_panel(s, &id);
+            beside::land::<App>("panel-decisions", "own-asks", tx);
+        });
+    col().w_full().items_center().pb(space::S12).child(col().w_full().max_w(look::COLUMN).px(look::COLUMN_PAD - space::S8).child(line))
+}
+
 pub(crate) fn answer_in_panel(s: &mut App, id: &str) {
     let here = s.selected().is_some_and(|open| feed::composer::current(&s.rekeyed, open) == feed::composer::current(&s.rekeyed, id));
     if !here {
@@ -517,7 +568,7 @@ pub(crate) fn session_screen(s: &App, k: &Kit) -> El {
             None => gone,
         };
     };
-    let center = col().grow(1.0).h_full().min_w(0.0).children((!agenthail_ui::form::one_page()).then(|| header(s, x, k))).children(lead_strip(s, x, k).filter(|_| !form::one_page()).map(|strip| col().w_full().items_center().child(strip))).children(crate::over::lead::part(s, &id, k)).children(refused).children(waiting_part(s, x, k));
+    let center = col().grow(1.0).h_full().min_w(0.0).children((!form::touch()).then(|| header(s, x, k))).children(lead_strip(s, x, k).filter(|_| !form::touch()).map(|strip| col().w_full().items_center().child(strip))).children(crate::over::lead::part(s, &id, k)).children(refused).children(waiting_part(s, x, k));
     let bottom = match feed::notice::read_only(x) {
         Some(why) => read_only(s, x, why, k),
         None => composer(s, x, k),
@@ -592,21 +643,27 @@ pub(crate) fn stuck(s: &App, id: &str, status: El, k: &Kit) -> El {
         None => status,
     };
     let actions = stuck_actions(s, id, k);
-    col().key(format!("send-stuck-{id}")).w_full().px(10.0).pb(6.0).gap(space::S4).child(status.wrap().max_lines(2).w_full()).child(row().w_full().gap(space::S8).items_center().flex_wrap().children(actions))
+    let actions = row().w_full().gap(space::S8).items_center().flex_wrap().children(actions);
+    let (inset, actions) = if form::touch() { (space::S16, actions.ml(-button_pad(k))) } else { (10.0, actions) };
+    col().key(format!("send-stuck-{id}")).w_full().px(inset).pb(6.0).gap(space::S4).child(status.wrap().max_lines(2).w_full()).child(actions)
+}
+
+fn button_pad(k: &Kit) -> f32 {
+    k.metrics.button.unwrap_or_else(|| rune_kit::ButtonMetrics::kit(k)).regular.padding_x
 }
 
 fn stuck_actions(s: &App, id: &str, k: &Kit) -> Vec<El> {
     let (again, back, drop, new) = (id.to_string(), id.to_string(), id.to_string(), id.to_string());
     let mut out = Vec::new();
+    if crate::can_retry(s, id) {
+        out.push(Button::new("Retry").variant(ButtonVariant::Ghost).icon(&icons::ROTATE).build(k).key("send-retry").on_press(move |s: &mut App, tx: &mut Tx| crate::retry(s, &again, tx)));
+    }
     if crate::unsent_held(s, id) {
         out.push(Button::new(crate::confirm_label(s, id, Confirm::PutBack)).variant(ButtonVariant::Ghost).build(k).key("send-put-back").on_press(move |s: &mut App| crate::put_back_unsent(s, &back)));
     }
     out.push(Button::new(crate::confirm_label(s, id, Confirm::Discard)).variant(ButtonVariant::Ghost).build(k).key("send-dismiss").on_press(move |s: &mut App| crate::dismiss_unsent(s, &drop)));
     if crate::offers_new_send(s, id) {
         out.push(Button::new(crate::confirm_label(s, id, Confirm::SendNew)).variant(ButtonVariant::Ghost).build(k).key("send-new").on_press(move |s: &mut App, tx: &mut Tx| crate::send_as_new(s, &new, tx)));
-    }
-    if crate::can_retry(s, id) {
-        out.push(Button::new("Retry").variant(ButtonVariant::Ghost).icon(&icons::ROTATE).build(k).key("send-retry").on_press(move |s: &mut App, tx: &mut Tx| crate::retry(s, &again, tx)));
     }
     out
 }

@@ -9,7 +9,7 @@ use agenthail_ui::theme::{self, BODY, BODY_STRONG, META, CAPTION, TITLE, ink, fa
 
 pub fn view(w: &Win, cx: &mut Cx<Win>) -> El {
     super::trace("view", w);
-    crate::shell::narrow::measure(cx);
+    crate::shell::narrow::sized(cx);
     crate::look::frame(cx, false, false, |cx, _| if form::touch() { super::touch::window(w, cx) } else { window(w, cx) })
 }
 

@@ -295,6 +295,10 @@ pub fn open(s: &mut App, session: &str) -> Id {
 }
 
 pub fn show(s: &mut App, session: &str) -> Id {
+    if agenthail_ui::form::follows_width() {
+        within(s, MAIN, |s| crate::over::nav::go(s, Route::session(session.to_string())));
+        return MAIN;
+    }
     let id = open(s, session);
     if let Some(handle) = s.windows.open.iter().find(|o| o.id == id).and_then(|o| o.handle.as_ref()) {
         handle.show();
@@ -317,7 +321,7 @@ pub fn take_to_show(s: &mut App) -> Vec<(Id, bool)> {
 
 pub fn restore(s: &mut App, saved: &[Saved]) -> Vec<Id> {
     let mut ids = Vec::new();
-    for w in saved {
+    for w in saved.iter().filter(|_| !agenthail_ui::form::follows_width()) {
         let id = open(s, &w.session);
         if let Some(o) = s.windows.open.iter_mut().find(|o| o.id == id) {
             o.frame = w.frame;

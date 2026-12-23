@@ -31,10 +31,14 @@ fn shown<'a>(s: &'a App, x: &Session) -> (Vec<&'a Decision>, bool) {
     (listed, mine)
 }
 
-pub fn entries(s: &App, x: &Session) -> Vec<Entry> {
+pub fn count(s: &App, x: &Session) -> usize {
     let (listed, mine) = shown(s, x);
     let own = if mine { super::waiting::questions(&super::waiting::open_requests(s, x)).max(1) } else { 0 };
-    let n = listed.len() + own;
+    listed.len() + own
+}
+
+pub fn entries(s: &App, x: &Session) -> Vec<Entry> {
+    let n = count(s, x);
     vec![Entry { id: DECISIONS.to_string(), title: if n == 0 { "Decisions".to_string() } else { format!("Decisions · {n}") }, closes: false }]
 }
 

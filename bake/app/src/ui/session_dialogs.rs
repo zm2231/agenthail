@@ -104,9 +104,12 @@ fn session_menu(s: &App, open: &Open, layer: &mut Vec<El>, k: &Kit) {
             m = m.item(parent);
         }
     }
-    if agenthail_ui::form::one_page() {
+    if agenthail_ui::form::touch() {
         let folded = crate::transcript::focused();
-        m = m.separator().item(MenuItem::new("Show work").checked(!folded).on_select(move |s: &mut App| crate::transcript::set_focus(s, !folded)));
+        m = m
+            .separator()
+            .item(MenuItem::new("Focus").checked(folded).on_select(|s: &mut App| crate::transcript::set_focus(s, true)))
+            .item(MenuItem::new("Show work").checked(!folded).on_select(|s: &mut App| crate::transcript::set_focus(s, false)));
     }
     m.build(k, layer);
 }

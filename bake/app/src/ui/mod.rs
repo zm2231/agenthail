@@ -66,7 +66,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     #[cfg(test)]
     agenthail_ui::rows::built::viewed();
     crate::voice::touch::with_way_back(cx, |cx| {
-        crate::shell::narrow::measure(cx);
+        crate::shell::narrow::measure(cx, agenthail_ui::wake::Window::Main);
         let in_session = s.selected().is_some() || matches!(s.route(), Some(agenthail_ui::nav::Route::NewSession { .. }));
         crate::look::frame(cx, in_session, true, |cx, themes| window(s, cx, &themes.chrome, in_session, true))
     })
@@ -176,8 +176,11 @@ fn new_session_body(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, layer: &mut Ve
 }
 
 fn session_page(s: &App, x: Option<&Session>, body: El, c: &Kit) -> Page {
-    if let Some(x) = x.filter(|_| agenthail_ui::form::one_page()) {
-        return Page::new(body).title(session::title(s, x, c)).actions(session_menu::button(x, c));
+    if let Some(x) = x.filter(|_| agenthail_ui::form::touch()) {
+        let one_page = agenthail_ui::form::one_page();
+        let panel = (!one_page && crate::over::panel::shown(s).is_some()).then(|| crate::shell::narrow::panel_button(s, c));
+        let title = if one_page { session::title(s, x, c) } else { crate::over::nav::lead(s, c, session::title(s, x, c)) };
+        return Page::new(body).title(title).actions(row().gap(theme::space::S4).items_center().child(session_menu::button(x, c)).children(panel));
     }
     let trailing = row().gap(6.0).items_center().children(crate::over::ui::needs_button(s, c));
     if let Some(strip) = tabs::strip(s, c) {

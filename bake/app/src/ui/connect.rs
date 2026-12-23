@@ -380,7 +380,7 @@ fn actions(s: &App, problem: &Problem, size: ControlSize, k: &Kit) -> El {
     if s.link.starting {
         return r.child(rune_kit::Loader::new().size(k.text_size(12.0)).color(ink3()).build(k)).child(text("Starting Agenthail…").font(k.text(META)).color(ink2()));
     }
-    if let Some(label) = problem.start().filter(|_| !crate::pairing::on()) {
+    if let Some(label) = problem.start().filter(|_| !crate::pairing::on() && feed::platform::current().starts_daemon()) {
         r = r.child(Button::new(label).variant(ButtonVariant::Contrast).control_size(size).on_press(start_daemon).build(k).key("connect-start"));
     }
     if problem.retries() {
