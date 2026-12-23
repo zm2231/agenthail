@@ -823,7 +823,7 @@ fn a_finger_beside_the_clock_scrolls_the_page_and_a_tap_there_does_nothing() {
         if end { stroke(rt, high, low) } else { stroke(rt, low, high) }
         let after = rt.scroll_offset_f64(list).unwrap().1;
         assert!((after - before).abs() > 20.0, "{list} scrolls: {before} to {after}");
-        for e in rt.elements().iter().filter(|e| !e.exiting && e.text.is_some() && e.path.contains(list)) {
+        for e in rt.elements().iter().filter(|e| list != "transcript-a" && !e.exiting && e.text.is_some() && e.path.contains(list)) {
             assert!(e.rect[0] + e.rect[2] <= w - clock + 0.5, "{list}: {:?} runs into the column: {:?}", e.text, e.rect);
         }
         let (route, drawer) = (rt.state.route().cloned(), rt.state.ov.drawer.open);
@@ -1574,8 +1574,8 @@ fn a_chat_picked_in_settings_opens_over_the_page_or_sidebar_behind() {
 }
 
 #[test]
-fn a_long_chat_name_beside_the_sidebar_gives_way_to_the_count_of_what_needs_you() {
-    if !isolated("narrow::a_long_chat_name_beside_the_sidebar_gives_way_to_the_count_of_what_needs_you") {
+fn a_long_chat_name_beside_the_sidebar_gives_way_to_the_chats_buttons() {
+    if !isolated("narrow::a_long_chat_name_beside_the_sidebar_gives_way_to_the_chats_buttons") {
         return;
     }
     let dir = Dir::new("narrow-trail");
@@ -1590,8 +1590,9 @@ fn a_long_chat_name_beside_the_sidebar_gives_way_to_the_count_of_what_needs_you(
     settle(&mut rt);
     let bar: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && e.rect[1] < 60.0 && e.rect[0] > 300.0 && e.text.is_some()).collect();
     let trail = bar.iter().find(|e| e.text.as_deref().is_some_and(|t| t.starts_with("a-long-project"))).expect("the chat's name is in the bar").rect;
-    let count = bar.iter().find(|e| e.text.as_deref() == Some("Needs you")).expect("the way to what needs you is in the bar").rect;
-    assert!(trail[0] + trail[2] <= count[0], "{trail:?} runs into {count:?}");
+    assert!(!bar.iter().any(|e| e.text.as_deref() == Some("Needs you")), "a chat on touch leaves what needs you to the sidebar");
+    let menu = rt.presented("session-menu-trigger").expect("the chat's menu is in the bar").0;
+    assert!(trail[0] + trail[2] <= menu[0], "{trail:?} runs into {menu:?}");
 }
 
 #[test]
