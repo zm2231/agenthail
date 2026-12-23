@@ -19,6 +19,10 @@ pub struct Asks {
 }
 
 impl Asks {
+    pub(crate) fn turn_to(&mut self, request: &str, step: usize) {
+        self.step.insert(request.to_string(), step);
+    }
+
     pub(crate) fn show(&mut self, owner: &str, request: &str) {
         self.shown.insert(owner.to_string(), request.to_string());
     }
@@ -175,7 +179,7 @@ fn pick_el(request: &str, (qi, count): (usize, usize), siblings: Vec<String>, op
     el = el.on_press(move |s: &mut App, tx: &mut Tx| {
         put_down_composer(s, tx);
         s.asks.step.insert(request.clone(), if multi || count < 2 { qi } else { qi + 1 });
-        let was_typed = s.typed.remove(&format!("{request}|{qi}")).is_some_and(|t| !t.text.trim().is_empty());
+        let was_typed = super::secret::forget_words(s, &request, qi);
         if was_typed {
             s.picks.entry(request.clone()).or_default().retain(|p| !siblings.contains(p));
         }
@@ -211,6 +215,14 @@ fn option_row(key: String, picked: bool, label: String, detail: &str, recommende
         .child(words)
 }
 
+fn takes_note(request: &OpenRequest) -> bool {
+    request.takes_note() && !request.asks_secret()
+}
+
+pub(crate) fn typed_key(request: &str, qi: usize) -> String {
+    format!("{request}|{qi}")
+}
+
 pub(crate) type Submit = Box<dyn Fn(&mut App, String)>;
 
 pub(crate) fn own_words(s: &App, key: String, placeholder: &str, submit: Option<Submit>, k: &Kit) -> El {
@@ -228,34 +240,44 @@ pub(crate) fn own_words(s: &App, key: String, placeholder: &str, submit: Option<
         .color(agenthail_ui::theme::ink())
         .placeholder(placeholder.to_string(), agenthail_ui::theme::ink3())
         .on_edit(move |s: &mut App| s.typed.entry(lens.clone()).or_insert_with(|| rune::TextEdit::new("")));
-    match submit {
-        Some(send) => input.on_submit(move |s: &mut App, _: &mut Tx| {
-            let words = s.typed.get(&key).map(|t| t.text.trim().to_string()).unwrap_or_default();
-            if !words.is_empty() {
-                send(s, words);
-            }
-        }),
-        None => input,
-    }
+    let Some(send) = submit else { return input };
+    let go: std::rc::Rc<dyn Fn(&mut App)> = std::rc::Rc::new(move |s: &mut App| {
+        let words = s.typed.get(&key).map(|t| t.text.trim().to_string()).unwrap_or_default();
+        if !words.is_empty() {
+            send(s, words);
+        }
+    });
+    let enter = go.clone();
+    col().w_full().child(input.on_submit(move |s: &mut App, _: &mut Tx| go(s))).on_key_preview(move |s: &mut App, ev: &KeyEvent, _: &mut Tx| {
+        let ours = keyboard_return(ev);
+        if ours {
+            enter(s);
+        }
+        ours
+    })
+}
+
+fn compound_ready(s: &App, request: &OpenRequest) -> bool {
+    let picks = s.picks.get(&request.id);
+    let picked = |q: &feed::catalog::RequestQuestion| q.options.iter().any(|o| picks.is_some_and(|p| p.contains(&o.id)));
+    request.questions.as_ref().is_some_and(|all| !all.is_empty() && all.iter().enumerate().all(|(qi, q)| super::secret::has_words(s, request, qi, q) || picked(q)))
 }
 
 pub(crate) fn compound_answer(s: &App, request: &OpenRequest) -> Option<Response> {
-    let picks = s.picks.get(&request.id).cloned().unwrap_or_default();
-    let questions = request.questions.clone().unwrap_or_default();
-    let typed_for = |qi: usize| if request.options_only { String::new() } else { s.typed.get(&format!("{}|{qi}", request.id)).map(|t| t.text.trim().to_string()).unwrap_or_default() };
-    let mut chosen: Vec<String> = picks.iter().filter(|p| questions.iter().any(|q| q.options.iter().any(|o| &o.id == *p))).cloned().collect();
+    if !compound_ready(s, request) {
+        return None;
+    }
+    let questions = request.questions.as_deref().unwrap_or_default();
+    let mut chosen: Vec<String> = s.picks.get(&request.id).into_iter().flatten().filter(|p| questions.iter().any(|q| q.options.iter().any(|o| &o.id == *p))).cloned().collect();
     let mut answers = std::collections::BTreeMap::new();
     for (qi, q) in questions.iter().enumerate() {
-        let own = typed_for(qi);
-        if !own.is_empty() {
+        if let Some(own) = super::secret::words(s, request, qi, q) {
             chosen.retain(|p| !q.options.iter().any(|o| &o.id == p));
             answers.insert(q.question.clone(), own);
         }
     }
-    let answered = |qi: usize, q: &feed::catalog::RequestQuestion| !typed_for(qi).is_empty() || q.options.iter().any(|o| picks.contains(&o.id));
-    let ready = !questions.is_empty() && questions.iter().enumerate().all(|(qi, q)| answered(qi, q));
-    let note = if request.takes_note() { s.typed.get(&format!("{}|note", request.id)).map(|t| t.text.trim().to_string()).unwrap_or_default() } else { String::new() };
-    ready.then(|| Response { message: note, ..Response::picks(chosen, answers) })
+    let note = if takes_note(request) { s.typed.get(&format!("{}|note", request.id)).map(|t| t.text.trim().to_string()).unwrap_or_default() } else { String::new() };
+    Some(Response { message: note, ..Response::picks(chosen, answers) })
 }
 
 fn compound_el(s: &App, request: &OpenRequest, route: &Route, busy: bool, k: &Kit) -> El {
@@ -264,11 +286,10 @@ fn compound_el(s: &App, request: &OpenRequest, route: &Route, busy: bool, k: &Ki
     let step = s.asks.step.get(&request.id).copied().unwrap_or(0);
     let reviewing = questions.len() > 1 && step >= questions.len();
     let mut list = col().w_full().gap(12.0).pt(4.0);
-    let typed_for = |qi: usize| s.typed.get(&format!("{}|{qi}", request.id)).map(|t| t.text.trim().to_string()).unwrap_or_default();
     for (qi, q) in questions.iter().enumerate() {
-        let key = format!("{}|{qi}", request.id);
+        let key = typed_key(&request.id, qi);
         let siblings: Vec<String> = q.options.iter().map(|o| o.id.clone()).collect();
-        let hint = if q.multi_select { "Pick any" } else { "Pick one" };
+        let hint = (!q.options.is_empty()).then_some(if q.multi_select { "Pick any" } else { "Pick one" });
         let current = questions.len() > 1 && qi == step;
         let (rid, at) = (request.id.clone(), qi);
         list = list.child(
@@ -284,27 +305,46 @@ fn compound_el(s: &App, request: &OpenRequest, route: &Route, busy: bool, k: &Ki
                     put_down_composer(s, tx);
                     s.asks.step.insert(rid.clone(), at);
                 })
-                .child(row().w_full().gap(8.0).items_start().children((questions.len() > 1).then(|| text(format!("{}/{}", qi + 1, questions.len())).font(k.text(CAPTION)).color(if current { you() } else { ink3() }))).child(text(q.question.clone()).font(k.text(BODY_STRONG)).color(theme::ink()).wrap().grow(1.0).shrink()).child(text(hint).font(k.text(META)).color(ink3())))
+                .child(row().w_full().gap(8.0).items_start().children((questions.len() > 1).then(|| text(format!("{}/{}", qi + 1, questions.len())).font(k.text(CAPTION)).color(if current { you() } else { ink3() }))).child(text(q.question.clone()).font(k.text(BODY_STRONG)).color(theme::ink()).wrap().grow(1.0).shrink()).children(hint.map(|h| text(h).font(k.text(META)).color(ink3()))))
                 .children(question_context(q, k))
                 .children(q.options.iter().enumerate().map(|(i, o)| {
                     let recommended = feed::catalog::suggests(q.suggested, i, &o.label);
-                    pick_el(&request.id, (qi, questions.len()), siblings.clone(), o, PickState { multi: q.multi_select, picked: picks.contains(&o.id) && typed_for(qi).is_empty(), recommended, busy }, k)
+                    pick_el(&request.id, (qi, questions.len()), siblings.clone(), o, PickState { multi: q.multi_select, picked: picks.contains(&o.id) && !super::secret::has_words(s, request, qi, q), recommended, busy }, k)
                 }))
-                .children((!request.options_only).then(|| own_words(s, key.clone(), "Or answer in your own words", None, k))),
+                .children((!request.options_only).then(|| super::secret::answer_box(s, request, qi, q, "Or answer in your own words", None, k))),
         );
     }
-    if request.takes_note() {
+    if takes_note(request) {
         list = list.child(own_words(s, format!("{}|note", request.id), "Add a note for the agent (optional)", None, k));
     }
-    let response = if busy { None } else { compound_answer(s, request) };
-    let submit = crate::ui::send_button(Button::new(if route.sending(s, &request.id) { "Sending…" } else { "Send answers" }).icon(&icons::ARROW_UP), response.is_some(), k).build(k).key("pick-submit");
-    let (id, to) = (request.id.clone(), route.clone());
-    let submit = match response {
-        Some(response) => submit.on_press(move |s: &mut App| to.answer(s, &id, response.clone())),
-        None => submit,
+    let ready = !busy && compound_ready(s, request);
+    let submit = crate::ui::send_button(Button::new(if route.sending(s, &request.id) { "Sending…" } else { "Send answers" }).icon(&icons::ARROW_UP), ready, k).build(k).key("pick-submit");
+    let (asked, to) = (request.clone(), route.clone());
+    let submit = if ready {
+        submit.on_press(move |s: &mut App| {
+            if let Some(response) = compound_answer(s, &asked) {
+                to.answer(s, &asked.id, response);
+            }
+        })
+    } else {
+        submit
     };
     let submit = if reviewing { row().radius(10.0).border(1.0, you().alpha(0.6)).child(submit) } else { submit };
-    list.child(row().w_full().flex_wrap().gap(10.0).items_center().child(submit).children(decline(s, request, route, busy, k)).child(spacer()).child(pager_hint(k)))
+    list.child(row().w_full().flex_wrap().gap(10.0).items_center().child(submit).children(decline(s, request, route, busy, k)).child(spacer()).child(pager_hint(questions.iter().any(|q| !q.options.is_empty()), true, k)))
+}
+
+fn answer_button(s: &App, request: &OpenRequest, q: &feed::catalog::RequestQuestion, route: &Route, busy: bool, send: std::rc::Rc<dyn Fn(&mut App, String)>, k: &Kit) -> El {
+    let ready = !busy && super::secret::has_words(s, request, 0, q);
+    let button = crate::ui::send_button(Button::new(if route.sending(s, &request.id) { "Sending…" } else { "Send" }).icon(&icons::ARROW_UP), ready, k).build(k).key("answer-send");
+    if !ready {
+        return button;
+    }
+    let (asked, q) = (request.clone(), q.clone());
+    button.on_press(move |s: &mut App| {
+        if let Some(words) = super::secret::words(s, &asked, 0, &q) {
+            send(s, words);
+        }
+    })
 }
 
 fn decline(s: &App, request: &OpenRequest, route: &Route, busy: bool, k: &Kit) -> Option<El> {
@@ -324,11 +364,19 @@ pub(crate) fn put_down_composer(s: &mut App, _: &mut Tx) {
     s.composer.focused = false;
 }
 
-fn pager_hint(k: &Kit) -> El {
+fn pager_hint(numbers: bool, arrows: bool, k: &Kit) -> El {
     if agenthail_ui::form::touch() {
         return row();
     }
-    row().gap(4.0).items_center().child(keys(&["1–9"], k)).child(keys(&["←", "→"], k)).child(keys(&["↩"], k))
+    row().gap(4.0).items_center().children(numbers.then(|| keys(&["1–9"], k))).children(arrows.then(|| keys(&["←", "→"], k))).child(keys(&["↩"], k))
+}
+
+fn field_only(r: &OpenRequest) -> bool {
+    r.elicitation.is_none() && single_question(r).is_some_and(|q| q.options.is_empty())
+}
+
+pub(crate) fn keyboard_return(ev: &KeyEvent) -> bool {
+    ev.mods == rune::Mods::default() && matches!(&ev.key, Key::Text(t) if t == "\n")
 }
 
 pub(crate) fn request_heading(request: &OpenRequest, who: &str) -> String {
@@ -351,7 +399,7 @@ pub(crate) fn request_heading(request: &OpenRequest, who: &str) -> String {
 }
 
 fn single_question(request: &OpenRequest) -> Option<&feed::catalog::RequestQuestion> {
-    request.questions.as_ref().and_then(|q| q.first()).filter(|q| !q.multi_select && !q.options.is_empty() && !request.uses_pager())
+    request.questions.as_ref().and_then(|q| q.first()).filter(|q| !q.multi_select && !request.uses_pager())
 }
 
 fn request_choices(request: &OpenRequest) -> Vec<Choice> {
@@ -520,8 +568,10 @@ fn request_body_plain(s: &App, request: &OpenRequest, route: Route, busy: bool, 
     c = c.child(col().w_full().gap(6.0).pt(4.0).children(request_choices(request).into_iter().enumerate().map(|(i, choice)| choice_el(i, choice, busy, &route, k))));
     if let Some(q) = question.filter(|_| !request.options_only) {
         let (id, to, asked) = (request.id.clone(), route.clone(), q.question.clone());
-        let send = move |s: &mut App, words: String| to.answer(s, &id, Response::picks(Vec::new(), [(asked.clone(), words)].into_iter().collect()));
-        c = c.child(own_words(s, format!("{}|0", request.id), "Or answer in your own words, then press Return", if busy { None } else { Some(Box::new(send)) }, k)).child(row().gap(10.0).items_center().children(decline(s, request, &route, busy, k)).child(spacer()).child(pager_hint(k)));
+        let send: std::rc::Rc<dyn Fn(&mut App, String)> = std::rc::Rc::new(move |s: &mut App, words: String| to.answer(s, &id, Response::picks(Vec::new(), [(asked.clone(), words)].into_iter().collect())));
+        let button = (q.is_secret() || q.options.is_empty()).then(|| answer_button(s, request, q, &route, busy, send.clone(), k));
+        let submit: Option<Submit> = (!busy).then(|| Box::new(move |s: &mut App, words: String| send(s, words)) as Submit);
+        c = c.child(super::secret::answer_box(s, request, 0, q, "Or answer in your own words, then press Return", submit, k)).child(row().w_full().flex_wrap().gap(10.0).items_center().children(button).children(decline(s, request, &route, busy, k)).child(spacer()).child(pager_hint(!q.options.is_empty(), !q.options.is_empty(), k)));
     } else if replying {
         c = c.child(reply_box(s, request, &route, busy, k));
     }
@@ -584,7 +634,7 @@ pub(crate) fn pager_key(s: &mut App, ev: &KeyEvent, route: &Route) -> bool {
     let mut picks = s.picks.get(&request.id).cloned().unwrap_or_default();
     if let PagerKey::Pick(n) = key
         && let Some(q) = questions.get(step).filter(|q| n <= q.options.len())
-        && s.typed.remove(&format!("{}|{step}", request.id)).is_some_and(|t| !t.text.trim().is_empty())
+        && super::secret::forget_words(s, &request.id, step)
     {
         picks.retain(|p| !q.options.iter().any(|o| &o.id == p));
     }
@@ -640,7 +690,8 @@ pub(crate) fn waiting_card(s: &App, x: &Session, pick: fn(&OpenRequest) -> bool,
     let question = shown.map(|r| request_heading(r, &x.title())).or_else(|| waiting_reason(x)).or_else(asked).or_else(summary).unwrap_or_else(|| "This chat is waiting for you.".into());
     let offers = shown.is_some();
     let reply = Button::new(if offers { "Something else" } else { "Reply" }).variant(if offers { ButtonVariant::Neutral } else { ButtonVariant::Submit }).icon(&icons::CORNER).build(k).key("waiting-reply");
-    let reply = match shown.map(|r| (r.id.clone(), answer_field(s, r))) {
+    let reply = match shown.filter(|r| !field_only(r)).map(|r| (r.id.clone(), answer_field(s, r))) {
+        None if shown.is_some() => None,
         None => Some(reply.on_press(|_: &mut App, tx: &mut Tx| tx.focus("composer", true))),
         Some((_, None)) => None,
         Some((id, Some(field))) => Some(reply.on_press(move |s: &mut App, tx: &mut Tx| focus_answer(s, &id, &field, tx))),

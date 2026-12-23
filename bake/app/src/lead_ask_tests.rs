@@ -49,6 +49,10 @@ fn daemon_listing(request: serde_json::Value, decisions: Option<serde_json::Valu
                 "/api/v1/requests" if (path.contains("sessionId=lead") || path.contains("s9")) && open && !request.is_null() => (200, json!({"requests": [request]})),
                 "/api/v1/requests" => (200, json!({"requests": []})),
                 "/api/v1/decisions" if decisions.is_some() => (200, json!({"decisions": if open { decisions.unwrap() } else { json!([]) }, "leadHandling": []})),
+                "/api/v1/actions" if request["refusesAnswers"] == json!(true) => {
+                    actions.lock().unwrap().push(serde_json::from_slice(&sent).unwrap_or_default());
+                    (400, json!({"error": {"code": "invalid_request", "message": "request ask-s offers no choice"}}))
+                }
                 "/api/v1/actions" => {
                     actions.lock().unwrap().push(serde_json::from_slice(&sent).unwrap_or_default());
                     answered.store(true, Ordering::SeqCst);
@@ -1127,3 +1131,6 @@ fn send_answers_takes_words_typed_for_a_workers_question_in_the_lead_chat() {
     until(&mut rt, |_| !actions.lock().unwrap().is_empty());
     sent_the_words(&actions);
 }
+
+#[path = "secret_answer_tests.rs"]
+mod secret_answer;

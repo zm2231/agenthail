@@ -70,7 +70,7 @@ fn insert(s: &mut App, content: &ClipboardContent) -> bool {
 
 pub fn unfocused(s: &mut App, content: &ClipboardContent, tx: &mut Tx) {
     let Some(id) = crate::over::composer_target(s) else { return };
-    if !crate::session(s, &id).is_some_and(|x| x.capabilities.send && !x.read_only) {
+    if super::secret::paste_into(s, &id, content.text(), tx) || !crate::session(s, &id).is_some_and(|x| x.capabilities.send && !x.read_only) {
         return;
     }
     if !(super::attach::paste(s, content) || insert(s, content)) {

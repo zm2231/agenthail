@@ -24,10 +24,14 @@ mod phone;
 mod scene;
 #[cfg(target_os = "ios")]
 mod shutter;
+#[cfg(target_os = "ios")]
+mod veil;
 #[cfg(any(test, target_os = "ios"))]
 mod cover;
 #[cfg(any(test, target_os = "ios"))]
 mod settle;
+#[cfg(any(test, target_os = "ios"))]
+mod veiled;
 
 #[cfg(not(target_os = "ios"))]
 pub use desktop::*;

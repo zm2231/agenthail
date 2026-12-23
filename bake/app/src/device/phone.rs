@@ -29,6 +29,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     if SETTLE.with_borrow_mut(|w| w.drawn(cx.a11y_active(), Instant::now())) {
         wake::poke();
     }
+    super::veil::drew(s.secrets.showing());
     let page = ui::view(s, cx);
     if super::over::hides_the_page() { page.opacity(0.0) } else { page }
 }
@@ -38,6 +39,7 @@ pub fn run() {
     let _ = feed::platform::install(Box::new(Phone { name: device_name() }));
     super::blank::explain_a_blank_screen();
     super::scene::handle_every_window();
+    super::veil::cover_secrets_when_left();
     crate::notify::listen();
     super::alerts::quiet_for_the_chat_on_screen();
     let unread = remember();
@@ -45,7 +47,7 @@ pub fn run() {
         poll: Some(|s, t, tx| {
             super::fold::watch();
             super::edge::keep_in_front();
-            let changed = poll(s, t, tx);
+            let changed = poll(s, t, tx) || super::veil::wants_a_frame();
             let (changed, due) = SETTLE.with_borrow_mut(|w| (w.redraw(changed, Instant::now()), w.due()));
             let (redraw, lands) = super::over::behind(changed);
             for at in due.into_iter().chain(lands) {

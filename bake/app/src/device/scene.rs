@@ -25,7 +25,7 @@ pub fn handle_every_window() {
     on(CONNECTED, |scene| adopt(scene));
 }
 
-fn on(name: &str, act: fn(&AnyObject)) {
+pub(super) fn on(name: &str, act: fn(&AnyObject)) {
     let heard = RcBlock::new(move |note: NonNull<AnyObject>| {
         let about: Option<Retained<AnyObject>> = unsafe { msg_send![note.as_ref(), object] };
         if let Some(about) = about {

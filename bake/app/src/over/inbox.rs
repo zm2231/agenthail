@@ -243,6 +243,19 @@ pub fn answered(s: &mut crate::App, session: &str) {
     acted(s, OnNeed::Session(session.to_string()));
 }
 
+#[cfg(test)]
+pub fn unsure_for_test(s: &mut crate::App, d: &Decision, request: &str) {
+    s.ov.inbox.answered.insert(d.id(), request.to_string());
+    let error = RespondError { message: "the daemon restarted".into(), code: "submitted".into(), maybe_delivered: true, answered: false, reply: serde_json::Value::Null, status: 0 };
+    let _ = s.ov.inbox.tx.send(Done::Acted(d.id(), "Answered".into(), false, d.host.clone(), d.seen(), Err((error, request_hold(&d.session_id, request)))));
+}
+
+#[cfg(test)]
+pub fn read_for_test(s: &mut crate::App, started: Instant, decisions: Vec<Decision>) {
+    let page = feed::decisions::Page { decisions, ..Default::default() };
+    let _ = s.ov.inbox.tx.send(Done::Inbox(started, feed::decisions::Read::Part(feed::decisions::Part::of("", "", "", Ok(page)))));
+}
+
 pub fn rev_seen(s: &mut crate::App, rev: &str) {
     if rev_moved(&mut s.ov.inbox.rev, rev) {
         changed(s);
@@ -310,7 +323,10 @@ fn drain_done(s: &mut crate::App) -> bool {
                 }
                 if let Some((from, true, said)) = &heard {
                     let at = &st.unconfirmed_at;
-                    st.unconfirmed.retain(|hold| hold_host(hold) != from || at.get(hold).is_some_and(|set| started < *set) || said.decisions.iter().any(|d| d.holds(hold)));
+                    let back = |d: &Decision, hold: &str| d.asks_secret(hold) && at.get(hold).is_some_and(|set| started >= *set + crate::SETTLE_GRACE);
+                    st.unconfirmed.retain(|hold| hold_host(hold) != from || at.get(hold).is_some_and(|set| started < *set) || said.decisions.iter().any(|d| d.holds(hold) && !back(d, hold)));
+                    let undelivered: Vec<String> = at.keys().filter(|hold| !st.unconfirmed.contains(*hold) && said.decisions.iter().any(|d| back(d, hold))).cloned().collect();
+                    st.notes.retain(|_, (hold, _)| !undelivered.contains(hold));
                     let kept = &st.unconfirmed;
                     st.unconfirmed_at.retain(|hold, _| kept.contains(hold));
                 }
@@ -335,6 +351,7 @@ fn drain_done(s: &mut crate::App) -> bool {
                 let acted_host = host.clone();
                 let mut back = None;
                 let mut settled = false;
+                let unsure = result.as_ref().is_err_and(|(e, _)| e.maybe_delivered);
                 let mut decided: Vec<crate::over::Target> = Vec::new();
                 st.acting.remove(&id);
                 let answered = st.answered.remove(&id);
@@ -406,6 +423,11 @@ fn drain_done(s: &mut crate::App) -> bool {
                     let who = s.ov.d.work.get(key).and_then(|w| w.assignee.clone()).map(|a| s.ov.d.name_of(&a));
                     let said = who.map_or_else(|| outcome.clone(), |who| format!("{outcome} for {who}"));
                     crate::over::advance(s, &decided, said);
+                }
+                match answered {
+                    Some(request) if settled || unsure => crate::ui::secret::forget_sent(s, &request),
+                    Some(request) => crate::ui::secret::refused(s, &request),
+                    None => {}
                 }
                 if let Some(key) = back {
                     crate::over::worksearch::read_back(s, &key);
