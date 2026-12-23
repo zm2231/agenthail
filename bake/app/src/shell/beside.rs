@@ -14,6 +14,7 @@ const FLUNG: f32 = 50.0;
 thread_local! {
     static AT: RefCell<HashMap<String, f32>> = RefCell::default();
     static CARET: Cell<[(Option<[f32; 4]>, f32); 2]> = const { Cell::new([(None, 0.0); 2]) };
+    static OVER: RefCell<Option<(String, f32)>> = const { RefCell::new(None) };
     static LANDING: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
     static SHOWN: RefCell<[Option<Typing>; 2]> = const { RefCell::new([None, None]) };
 }
@@ -33,7 +34,11 @@ pub fn scrolls(list: &str, scroller: El, inset: f32) -> El {
 }
 
 pub fn scrolls_headed(list: &str, scroller: El, inset: f32) -> El {
-    wide::<App>(list, None, scroller, inset, Starts::Beside)
+    scrolls_headed_in::<App>(list, scroller, inset)
+}
+
+pub fn scrolls_headed_in<S: super::keep::Screen + 'static>(list: &str, scroller: El, inset: f32) -> El {
+    wide::<S>(list, None, scroller, inset, Starts::Beside)
 }
 
 pub fn scrolls_rows(list: &str, rows: Option<&str>, scroller: El, inset: f32) -> El {
@@ -56,10 +61,13 @@ fn wide<S: super::keep::Screen + 'static>(list: &str, rows: Option<&str>, scroll
     }
     AT.with_borrow_mut(|lists| *lists.entry(list.to_string()).or_insert(0.0));
     let scroller = super::keep::kept::<S>(list, rows, scroller.key(list.to_string()).chain_scroll_offset(remember(list)));
-    match form::beside_clock() {
+    let scroller = match form::beside_clock() {
         0.0 => scroller,
-        clock => scroller.w(form::column() - inset + clock).shrink_by(0.0).pr(inset).children(stop(under_clock(list), starts)),
-    }
+        clock => scroller.w(form::column() - inset + clock).shrink_by(0.0).pr(inset),
+    };
+    let room = room(list);
+    let spacer = el().key("line-room").w_full().h(if starts == Starts::Beside { room } else { 0.0 }).shrink_by(0.0).no_scroll_anchor().a11y_hidden();
+    scroller.child(stop(under_clock(list).max(room), starts)).child(spacer)
 }
 
 /// The page's first block, laid out beside the clock on the folded cover and at least as tall as what is left of it, so
@@ -70,7 +78,7 @@ pub fn head(list: &str, above: f32, block: El) -> El {
     if !form::touch() {
         return block;
     }
-    let left = if form::beside_clock() > 0.0 { (under_clock(list) - above).max(0.0) } else { 0.0 };
+    let left = if form::beside_clock() > 0.0 { (under_clock(list) - above - room(list)).max(0.0) } else { 0.0 };
     col().key("beside-clock").w_full().shrink_by(0.0).min_h(left).pr(form::beside_clock()).child(block)
 }
 
@@ -95,17 +103,17 @@ const STUCK: f32 = 1.0;
 
 // Rune stops a revealed row clear of whatever is stuck at the top of its list, and an element counts as stuck only once
 // it has moved, so this one sits a point lower than its own place.
-fn stop(clock: f32, starts: Starts) -> Option<El> {
-    let h = clock - STUCK;
-    let e = (h > 0.0).then(|| el().key("clock-stop").w_full().h(h).shrink_by(0.0).sticky_top(STUCK).no_scroll_anchor().a11y_hidden())?;
-    Some(match starts {
-        Starts::Below => e.mb(STUCK),
+fn stop(clock: f32, starts: Starts) -> El {
+    let h = (clock - STUCK).max(0.0);
+    let e = el().key("clock-stop").w_full().h(h).shrink_by(0.0).sticky_top(STUCK).no_scroll_anchor().a11y_hidden();
+    match starts {
+        Starts::Below => e.mb(clock - h),
         Starts::Beside => e.mb(-h),
-    })
+    }
 }
 
 pub fn land<S: 'static>(list: &str, key: &str, tx: &mut Tx) {
-    tx.scroll_key_to(key.to_string(), 0.0);
+    tx.scroll_key_to(key.to_string(), room(list));
     if form::beside_clock() > 0.0 {
         LANDING.replace(Some((list.to_string(), key.to_string())));
         wake::poke();
@@ -119,6 +127,18 @@ fn landed<S: 'static>(tx: &mut Tx) {
             tx.scroll_key_to(key, (form::clock_bottom() - rect[1]).max(0.0));
         }
     });
+}
+
+pub fn lies_over(s: &App, room: f32) {
+    let list = match page(s) {
+        Some(Under::List(list)) if room > 0.0 => Some((list, room)),
+        _ => None,
+    };
+    OVER.replace(list);
+}
+
+pub fn room(list: &str) -> f32 {
+    OVER.with_borrow(|over| over.as_ref().filter(|(l, _)| l == list).map_or(0.0, |(_, room)| *room))
 }
 
 pub fn settle<S: 'static>(window: Window, tx: &mut Tx) {
@@ -279,7 +299,8 @@ fn typing<S: 'static>(window: Window, tx: &mut Tx) {
     tx.read_layout(field, move |_: &mut S, rect, tx| {
         let (Some(rect), Some(view)) = (rect, view.get()) else { return };
         let by_clock = rect[0] + rect[2] > shape.size.0 - form::beside_clock();
-        let from = if by_clock { form::clock_bottom().max(view[1]) } else { view[1] };
+        let top = view[1] + room(&list);
+        let from = if by_clock { form::clock_bottom().max(top) } else { top };
         let to = (view[1] + view[3]).min(shape.size.1 - shape.keyboard);
         let [_, y, _, h] = if rect[3] <= to - from { rect } else { caret.unwrap_or(rect) };
         let clear = ((to - from - h) / 2.0).clamp(0.0, AROUND);
@@ -318,6 +339,9 @@ pub fn edge<S: Slides + 'static>(key: &str, wide: f32, under: impl Fn(&S) -> Opt
 }
 
 pub fn page(s: &App) -> Option<Under> {
+    if let Some(whole) = crate::ui::connect::whole_shown(s) {
+        return Under::list(whole);
+    }
     match s.route() {
         None | Some(Route::Home) => Under::list("home-page"),
         Some(Route::Project { view: ProjectView::Overview, .. }) => Under::list("board"),

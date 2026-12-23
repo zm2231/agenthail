@@ -624,8 +624,15 @@ pub(crate) fn conversation(s: &App, id: &str, center: El, k: &Kit) -> El {
     let empty = s.panes.get(id).is_none_or(|p| p.blocks.is_empty());
     let body = if empty {
         let status = s.panes.get(id).map(|p| p.status.clone()).unwrap_or_default();
-        let note = if matches!(status.as_str(), "" | "loading" | "live") { "Loading the transcript…".to_string() } else { status };
-        transcript::empty(s, id, note, k)
+        let said_above = form::touch() && super::connect::bar_shown(s);
+        let note = if said_above {
+            "This chat hasn't loaded yet.".to_string()
+        } else if matches!(status.as_str(), "" | "loading" | "live") {
+            "Loading the transcript…".to_string()
+        } else {
+            status
+        };
+        col().w_full().h_full().pt(crate::shell::beside::room(&format!("transcript-{id}"))).child(transcript::empty(s, id, note, k))
     } else {
         transcript::view(s, id, k)
     };

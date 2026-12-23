@@ -67,7 +67,7 @@ pub(super) fn opened(dir: &Dir, size: (f32, f32), shape: impl FnOnce(&mut Runtim
     opened_from(dir, size, shape, data, dark, false)
 }
 
-fn opened_from(dir: &Dir, size: (f32, f32), shape: impl FnOnce(&mut Runtime<App>), data: Data, dark: bool, saved: bool) -> Runtime<App> {
+pub(super) fn opened_from(dir: &Dir, size: (f32, f32), shape: impl FnOnce(&mut Runtime<App>), data: Data, dark: bool, saved: bool) -> Runtime<App> {
     let lead_extra = match data {
         Data::LeadWorking => json!({"name": "Product lead", "status": "busy", "display": {"kind": "working", "label": "Working"}, "endTurn": {"headline": "Moving the usage meters into the status menu, then checking the folded cover, the unfolded phone and the phone on its side before the release"}}),
         Data::LeadIdle => json!({"name": "Product lead"}),
@@ -407,7 +407,7 @@ fn chat_items() -> Vec<feed::Item> {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Chat {
+pub(super) enum Chat {
     Long,
     Short,
     Waiting,
@@ -455,7 +455,7 @@ fn chat(kind: Chat) -> Vec<feed::Item> {
     serde_json::from_value(items).unwrap()
 }
 
-fn chat_open(dir: &Dir, screen: Screen, data: Data, dark: bool, id: &'static str, kind: Chat) -> Runtime<App> {
+pub(super) fn chat_open(dir: &Dir, screen: Screen, data: Data, dark: bool, id: &'static str, kind: Chat) -> Runtime<App> {
     let keyboard = if matches!(screen, Screen::Cover) { 300.0 } else { 335.0 };
     chat_open_at(dir, screen.size(), |rt| screen.shape(rt), keyboard, data, dark, id, kind)
 }

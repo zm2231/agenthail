@@ -1687,6 +1687,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     changed |= ui::tabs::expire(s);
     changed |= over::nav::due(s);
     pairing::tick(s);
+    changed |= ui::connect::tick(s);
     if s.ov.live.stale() {
         changed |= rebuild(s);
     }

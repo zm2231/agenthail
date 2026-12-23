@@ -585,7 +585,7 @@ fn every_button_on_a_phone_is_big_enough_for_a_finger() {
     rt.update(|s, _| {
         s.sessions = vec![session("a", 0, json!({"capabilities": {"send": true, "model": true, "compact": true}})), session("b", 1, json!({}))].into();
         s.hosts.connected(session_rows::settings_daemon());
-        s.fixtures = None;
+        (s.fixtures, s.snapshots) = (None, 1);
     });
     let mut small = std::collections::BTreeSet::new();
     let mut look = |rt: &Runtime<App>, page: &str| {

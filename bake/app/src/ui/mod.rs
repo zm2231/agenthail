@@ -133,6 +133,7 @@ fn window(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, in_session: bool, main: 
 }
 
 fn page_body(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, layer: &mut Vec<El>) -> El {
+    crate::shell::beside::lies_over(s, connect::room(s));
     let k = cx.kit();
     if s.selected().is_some() {
         session_body(s, cx, chrome, true)

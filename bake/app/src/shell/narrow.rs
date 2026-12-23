@@ -228,8 +228,7 @@ fn frame_in(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, shape: S
         .pr(right)
         .pb(shape.keyboard)
         .child(bar)
-        .children(crate::ui::connect::bar(s, main_kit).map(|b| row().key("page-link").w_full().px(space::S16).py(space::S4).child(b)))
-        .child(col().key("page-body").w_full().grow(1.0).min_h(0.0).child(body))
+        .child(under_line(s, body, 0.0, main_kit))
         .children(beside::edge("page-beside-clock", clock_by(shape, beside::page(s)), beside::page))
         .children(beside::clock_cover::<App>(beside::page(s), 0.0, theme::ground(), main_kit));
     let front = el().key(format!("page-{}", depth(s))).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(theme::ground()).transition(Transition::none());
@@ -257,6 +256,13 @@ fn frame_in(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, shape: S
         root = root.children(sheet(s, d, shape, still, main_kit));
     }
     root
+}
+
+fn under_line(s: &App, body: El, outline: f32, k: &Kit) -> El {
+    let line = crate::ui::connect::line(s, k).map(|line| row().key("page-link").pin(Some(outline), Some(0.0), Some(outline), None).px(space::S16).fill(theme::ground()).child(line));
+    let body = col().key("page-body").w_full().grow(1.0).min_h(0.0).child(body);
+    let over_a_list = matches!(beside::page(s), Some(beside::Under::List(_)));
+    col().w_full().grow(1.0).min_h(0.0).pt(if over_a_list { 0.0 } else { crate::ui::connect::room(s) }).child(body).children(line)
 }
 
 fn page_starts(x: f32, tx: &mut Tx) {
@@ -290,7 +296,7 @@ pub fn wide(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, mut page: Page, main
     let still = cx.is_reduced_motion();
     let panel = page.detail.is_some() && s.ov.inspector.is_open();
     let round = k.radius.lg - OUTLINE;
-    page.body = pane(s, page.body, OUTLINE, [0.0, 0.0, if panel { 0.0 } else { round }, round]);
+    page.body = pane(s, under_line(s, page.body, OUTLINE, main_kit), OUTLINE, [0.0, 0.0, if panel { 0.0 } else { round }, round]);
     if swipe::peeking(s) {
         return page.body;
     }
@@ -364,7 +370,7 @@ pub fn half_open(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, mut page: Page,
     if shape.form == Form::Compact {
         return one_half(cx, s, sidebar, page, fold, main_kit);
     }
-    page.body = pane(s, page.body, 0.0, [0.0; 4]);
+    page.body = pane(s, under_line(s, page.body, 0.0, main_kit), 0.0, [0.0; 4]);
     if swipe::peeking(s) {
         return page.body;
     }
@@ -380,8 +386,7 @@ pub fn half_open(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, mut page: Page,
         .clip_soft(0.0)
         .fill(theme::ground())
         .child(bar)
-        .children(crate::ui::connect::bar(s, main_kit).map(|b| row().key("page-link").w_full().px(space::S16).py(space::S4).child(b)))
-        .child(col().w_full().grow(1.0).min_h(0.0).child(page.body));
+        .child(page.body);
     let main = swipes_back(main, still);
     let side = match page.detail.filter(|_| panel) {
         Some(d) => col().key("panel").child(row().w_full().h(TARGET + space::S8).px(space::S8).items_center().child(d.head.w_full())).child(col().w_full().grow(1.0).min_h(0.0).child(d.body.w_full().h_full())),

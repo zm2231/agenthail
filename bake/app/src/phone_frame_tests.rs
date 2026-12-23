@@ -2,7 +2,7 @@ use agenthail_ui::form;
 use agenthail_ui::nav::{ProjectView, Route};
 
 use super::phone::*;
-use super::phone_pages::{Data, opened};
+use super::phone_pages::{Chat, Data, chat_open, opened, opened_from};
 use super::*;
 use crate::over::nav;
 
@@ -139,12 +139,22 @@ fn paired_with(name: Option<&str>) {
     feed::computers::open(list, name.map(|_| "h1"));
 }
 
+fn polled(rt: &mut Runtime<App>) {
+    rt.frame(DT);
+    rt.update(|s, tx| _ = crate::poll(s, 0.0, tx));
+    rt.frame(DT);
+}
+
 fn cut_off(rt: &mut Runtime<App>, data: bool, why: feed::connect::Problem) {
     rt.update(move |s, _| {
         s.fixtures = None;
         s.snapshots = if data { 3 } else { 0 };
+        if data {
+            crate::ui::connect::answered_ago(s, std::time::Duration::from_secs(5 * 60));
+        }
         crate::ui::connect::down(s, why);
     });
+    polled(rt);
     frames(rt);
 }
 
@@ -187,13 +197,23 @@ fn shot_connection() {
         for screen in SHAPES {
             for (size, scale) in TEXTS {
                 crate::look::hold_text_scale(Some(scale));
-                let mut rt = runtime(crate::empty(Overview::default(), false), screen.size());
-                rt.set_system_dark(dark);
-                screen.shape(&mut rt);
-                frames(&mut rt);
-                rt.update(|s, _| crate::shell::narrow::launched(s));
-                frames(&mut rt);
+                let mut rt = first_open(screen, scale, dark);
                 shots.take(&mut rt, screen.size(), &format!("link-first-open{size}-{}-{look}", screen.name()));
+                let mut rt = kept_from_before(&dir, screen, dark);
+                shots.take(&mut rt, screen.size(), &format!("link-older-data-connecting{size}-{}-{look}", screen.name()));
+                let mut rt = at(&dir, screen, Data::Busy, dark, Route::Home);
+                cut_off(&mut rt, true, away());
+                let again = rt.presented("connect-retry").unwrap().0;
+                tap(&mut rt, again);
+                shots.take_as_is(&mut rt, screen.size(), &format!("link-trying{size}-{}-{look}", screen.name()));
+                three_computers();
+                let mut rt = sidebar_at_in(&dir, screen, scale, dark);
+                cut_off(&mut rt, true, away());
+                shots.take(&mut rt, screen.size(), &format!("link-several-sidebar{size}-{}-{look}", screen.name()));
+                rt.update(|s, _| s.ov.drawer.open = false);
+                frames(&mut rt);
+                shots.take(&mut rt, screen.size(), &format!("link-several-page{size}-{}-{look}", screen.name()));
+                paired_with(Some("Studio"));
                 for (name, data, why) in &states {
                     let mut rt = at(&dir, screen, Data::Busy, dark, Route::Home);
                     cut_off(&mut rt, *data, why.clone());
@@ -215,7 +235,7 @@ fn shot_pairing() {
                 paired_with(None);
                 let mut rt = at(&dir, screen, Data::Busy, dark, Route::Home);
                 shots.take(&mut rt, screen.size(), &format!("pairing-first{size}-{}-{look}", screen.name()));
-                rt.update(|s, _| crate::pairing::offered(s, "agenthail://pair?endpoint=https%3A%2F%2Fstudio.example.ts.net&secret=not-a-real-code&host=h1&name=Studio"));
+                rt.update(|s, _| crate::pairing::offered(s, "agenthail://pair?endpoint=https%3A%2F%2Fstudio.example.ts.net&secret=not-a-real-pairing-code&host=h1&name=Studio"));
                 shots.take(&mut rt, screen.size(), &format!("pairing-confirm{size}-{}-{look}", screen.name()));
                 paired_with(Some("Studio"));
                 let mut rt = at(&dir, screen, Data::Busy, dark, Route::Home);
@@ -328,9 +348,25 @@ fn shot_folds() {
     }
 }
 
+fn three_computers() {
+    feed::computers::open([("h1", "Studio"), ("h2", "Forge"), ("h3", "Laptop")].map(|(id, name)| feed::computers::Computer::new(id, name, "http://127.0.0.1:1", "a-test-key")).into(), Some("h1"));
+}
+
+fn kept_from_before(dir: &Dir, screen: Screen, dark: bool) -> Runtime<App> {
+    let mut rt = opened_from(dir, screen.size(), |rt| screen.shape(rt), Data::Busy, dark, true);
+    go(&mut rt, Route::Home);
+    rt.update(|s, _| s.fixtures = None);
+    polled(&mut rt);
+    rt
+}
+
 fn sidebar_at(dir: &Dir, screen: Screen, scale: f32) -> Runtime<App> {
+    sidebar_at_in(dir, screen, scale, false)
+}
+
+fn sidebar_at_in(dir: &Dir, screen: Screen, scale: f32, dark: bool) -> Runtime<App> {
     crate::look::hold_text_scale(Some(scale));
-    let mut rt = at(dir, screen, Data::Busy, false, Route::Home);
+    let mut rt = at(dir, screen, Data::Busy, dark, Route::Home);
     rt.update(move |s, _| {
         crate::shell::go::toggle(s, "p1", false);
         s.ov.drawer.open = screen != Screen::Sideways;
@@ -359,7 +395,7 @@ fn every_project_and_chat_in_the_sidebar_has_a_button_for_its_actions_that_never
     form::follow_width();
     let dir = Dir::new("frame-row-actions");
     for screen in SHAPES {
-        for (_, scale) in TEXTS {
+        for scale in if screen == Screen::Cover { vec![1.0, 1.6] } else { vec![1.0] } {
             let mut rt = sidebar_at(&dir, screen, scale);
             let when = format!("{} at {scale}", screen.name());
             for (key, menu) in [("project-more", "project-menu-sheet"), ("chat-more", "session-menu-sheet")] {
@@ -385,16 +421,33 @@ fn every_project_and_chat_in_the_sidebar_has_a_button_for_its_actions_that_never
 }
 
 #[test]
+fn a_projects_name_keeps_clear_of_its_count() {
+    if !isolated("phone_frame::a_projects_name_keeps_clear_of_its_count") {
+        return;
+    }
+    form::follow_width();
+    let dir = Dir::new("frame-count");
+    for screen in SHAPES {
+        for (_, scale) in TEXTS {
+            let rt = sidebar_at(&dir, screen, scale);
+            let part = |key: &str| rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("/p-p1/") && e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("{key} on the {}", screen.name())).rect;
+            let (name, count) = (part("name"), part("needs"));
+            assert!(name[2] > 0.0 && count[0] - name[0] - name[2] >= 8.0 - 0.5, "{} at {scale}: {name:?} then {count:?}", screen.name());
+        }
+    }
+}
+
+#[test]
 fn the_sidebars_foot_names_settings_and_keeps_it_whole_beside_or_under_the_computer() {
     if !isolated("phone_frame::the_sidebars_foot_names_settings_and_keeps_it_whole_beside_or_under_the_computer") {
         return;
     }
     form::follow_width();
     let dir = Dir::new("frame-foot");
-    for name in ["Studio", "The long computer name in the back room upstairs"] {
+    for (name, scales) in [("Studio", &[1.0, 1.6][..]), ("The long computer name in the back room upstairs", &[1.6][..])] {
         paired_with(Some(name));
         for screen in SHAPES {
-            for (_, scale) in TEXTS {
+            for &scale in scales {
                 let mut rt = sidebar_at(&dir, screen, scale);
                 let when = format!("{name}, {} at {scale}", screen.name());
                 let (foot, settings, computer) = (rt.presented("sidebar-foot").unwrap().0, rt.presented("open-settings").unwrap().0, rt.presented("computers-entry").unwrap().0);
@@ -466,6 +519,235 @@ fn the_count_of_working_chats_gives_way_before_the_word_chats_is_cut() {
         }
     }
     assert!(fits && gives_way, "the shapes cover both: {fits} {gives_way}");
+}
+
+fn away() -> feed::connect::Problem {
+    feed::connect::Problem::Away("Studio".into())
+}
+
+fn first_open(screen: Screen, scale: f32, dark: bool) -> Runtime<App> {
+    crate::look::hold_text_scale(Some(scale));
+    let mut rt = runtime(crate::empty(Overview::default(), false), screen.size());
+    rt.set_system_dark(dark);
+    screen.shape(&mut rt);
+    frames(&mut rt);
+    rt.update(|s, _| crate::shell::narrow::launched(s));
+    frames(&mut rt);
+    rt
+}
+
+fn texts(rt: &Runtime<App>) -> Vec<(String, [f32; 4])> {
+    rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text.map(|t| (t, e.rect))).filter(|(t, _)| !t.trim().is_empty()).collect()
+}
+
+fn says(rt: &Runtime<App>, words: &str) -> bool {
+    texts(rt).iter().any(|(t, _)| t.contains(words))
+}
+
+#[test]
+fn before_a_computer_has_answered_no_page_shows_anything_but_the_connection() {
+    if !isolated("phone_frame::before_a_computer_has_answered_no_page_shows_anything_but_the_connection") {
+        return;
+    }
+    use feed::connect::Problem;
+    form::follow_width();
+    paired_with(Some("Studio"));
+    for screen in SHAPES {
+        let mut rt = first_open(screen, 1.0, false);
+        for (problem, title) in [
+            (None, "Connecting to Studio…"),
+            (Some(away()), "Can't reach Studio"),
+            (Some(Problem::Slow), "Studio is slow to answer"),
+            (Some(Problem::Refused), "Studio turned this phone down"),
+            (Some(Problem::Incompatible(0)), "Studio needs an update"),
+            (Some(Problem::Incompatible(9)), "This app needs an update"),
+        ] {
+            rt.update(move |s, _| s.link.problem = problem);
+            for (page, _, route) in pages() {
+                go(&mut rt, route);
+                let when = format!("{page} on the {}", screen.name());
+                assert!(says(&rt, title), "{when} says {title}: {:?}", texts(&rt));
+                let other: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && e.text.as_deref().is_some_and(|t| !t.trim().is_empty()) && !e.path.contains("/connect/")).map(|e| (e.path, e.text)).collect();
+                assert!(other.is_empty(), "{when} says something else: {other:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_connection_line_coming_and_going_leaves_the_row_being_read_where_it_is() {
+    if !isolated("phone_frame::the_connection_line_coming_and_going_leaves_the_row_being_read_where_it_is") {
+        return;
+    }
+    form::follow_width();
+    paired_with(Some("Studio"));
+    let dir = Dir::new("frame-line-moves");
+    for screen in SHAPES {
+        for (page, list, route) in pages().into_iter().filter(|p| p.0 != "new-chat") {
+            let mut rt = if page == "chat" { chat_open(&dir, screen, Data::Busy, false, "a", Chat::Long) } else { at(&dir, screen, Data::Busy, false, route) };
+            with_rows(&mut rt, page);
+            if page == "home" {
+                with_rows(&mut rt, "decisions");
+            }
+            rt.update(|s, _| (s.fixtures, s.snapshots) = (None, 3));
+            let most = rt.scroll_max_f64(list).unwrap().1 as f32;
+            if most < 100.0 {
+                continue;
+            }
+            for from in if page == "chat" { vec![most / 2.0, most] } else { vec![(most / 2.0).max(60.0)] } {
+                rt.update(move |_, tx| tx.scroll_to_y(list, from));
+                frames(&mut rt);
+                let view = rt.presented(list).unwrap().0;
+                let (from_y, to_y) = (view[1].max(form::clock_bottom()) + 60.0, view[1] + view[3] - 60.0);
+                let (words, path, was) = rt
+                    .elements()
+                    .into_iter()
+                    .filter(|e| !e.exiting && e.path.contains(&format!("/{list}/")) && e.rect[1] >= from_y && e.rect[1] + e.rect[3] <= to_y)
+                    .find_map(|e| e.text.filter(|t| t.len() > 3).map(|t| (t, e.path, e.rect[1])))
+                    .unwrap_or_else(|| panic!("{page} on the {}: words are in view", screen.name()));
+                let y = |rt: &Runtime<App>| rt.elements().into_iter().find(|e| !e.exiting && e.path == path && e.text.as_deref() == Some(words.as_str())).map_or(f32::NAN, |e| e.rect[1]);
+                let still = |rt: &mut Runtime<App>, when: &str| {
+                    for n in 0..8 {
+                        rt.update(|s, tx| _ = crate::poll(s, 0.0, tx));
+                        rt.frame(DT);
+                        assert!((y(rt) - was).abs() < 1.0, "{page} on the {} from {from} of {most}, frame {n} after the line {when}: {words:?} was at {was} and is at {}", screen.name(), y(rt));
+                    }
+                };
+                {
+                    rt.update(|s, tx| {
+                        crate::ui::connect::down(s, away());
+                        crate::poll(s, 0.0, tx);
+                    });
+                    still(&mut rt, "came");
+                    assert!(rt.presented("connect-bar").is_some(), "{page} on the {}: the line shows", screen.name());
+                    rt.update(|s, tx| {
+                        crate::ui::connect::up(s);
+                        crate::poll(s, 0.0, tx);
+                    });
+                    still(&mut rt, "went");
+                    assert!(rt.presented("connect-bar").is_none(), "{page} on the {}: the line is gone", screen.name());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_connection_line_sits_under_the_page_bar_and_keeps_its_words_and_button_whole() {
+    if !isolated("phone_frame::the_connection_line_sits_under_the_page_bar_and_keeps_its_words_and_button_whole") {
+        return;
+    }
+    form::follow_width();
+    let dir = Dir::new("frame-line");
+    let mut own_line = false;
+    for name in ["Studio", "The long computer name in the back room upstairs"] {
+        paired_with(Some(name));
+        for screen in SHAPES {
+            for (_, scale) in TEXTS {
+                crate::look::hold_text_scale(Some(scale));
+                let mut rt = at(&dir, screen, Data::Busy, false, Route::Home);
+                cut_off(&mut rt, true, away());
+                let when = format!("{name}, {} at {scale}", screen.name());
+                let (link, body) = (rt.presented("page-link").unwrap_or_else(|| panic!("{when}: the line shows")).0, rt.presented("page-body").unwrap().0);
+                assert!((link[1] - body[1]).abs() < 0.5, "{when}: the line {link:?} is at the top of the page {body:?}");
+                let most = if name == "Studio" { 2.0 } else { 3.5 } * form::TARGET;
+                assert!(link[3] <= most, "{when}: the line {link:?} leaves the page its room {body:?}");
+                let (words, again) = (rt.presented("connect-line").unwrap().0, rt.presented("connect-retry").unwrap().0);
+                assert!(says(&rt, &format!("Can't reach {name} · from 5m ago")), "{when}: {:?}", texts(&rt));
+                assert!(again[3] >= form::TARGET - 0.5 && again[0] + again[2] <= link[0] + link[2] + 0.5 && words[0] + words[2] <= link[0] + link[2] + 0.5, "{when}: {words:?} and {again:?} stay in {link:?}");
+                assert!(words[0] + words[2] <= again[0] + 0.5 || words[1] + words[3] <= again[1] + 0.5, "{when}: {words:?} and {again:?} don't overlap");
+                own_line |= words[1] + words[3] <= again[1] + 0.5;
+                assert!(says(&rt, "Which layout should the folded cover use?"), "{when}: the question that was waiting can still be read");
+                rt.set_keyboard_inset(KEYBOARD.min(screen.size().1 / 2.0));
+                frames(&mut rt);
+                assert!(rt.presented("connect-line").is_some(), "{when}: the line stays while the keyboard is up");
+            }
+        }
+    }
+    assert!(own_line, "Try again takes its own line where it doesn't fit beside the words");
+}
+
+#[test]
+fn nothing_a_page_starts_with_is_behind_the_connection_line() {
+    if !isolated("phone_frame::nothing_a_page_starts_with_is_behind_the_connection_line") {
+        return;
+    }
+    form::follow_width();
+    paired_with(Some("Studio"));
+    let dir = Dir::new("frame-line-covers");
+    for screen in SHAPES {
+        for (_, scale) in TEXTS {
+            crate::look::hold_text_scale(Some(scale));
+            let mut rt = at(&dir, screen, Data::Busy, false, Route::Home);
+            cut_off(&mut rt, true, away());
+            for (page, list, route) in pages() {
+                go(&mut rt, route);
+                polled(&mut rt);
+                rt.update(move |_, tx| tx.scroll_to_y(list, 0.0));
+                frames(&mut rt);
+                let line = rt.presented("page-link").unwrap_or_else(|| panic!("{page} on the {}: the line shows", screen.name())).0;
+                let behind: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("/page-body/") && e.rect[1] < line[1] + line[3] - 0.5 && e.rect[1] + e.rect[3] > line[1] + 0.5 && e.rect[0] < line[0] + line[2]).filter_map(|e| e.text.filter(|t| !t.trim().is_empty())).collect();
+                assert!(behind.is_empty(), "{page} on the {} at {scale}: {behind:?} behind {line:?}", screen.name());
+            }
+        }
+    }
+}
+
+#[test]
+fn what_the_app_showed_last_time_can_be_read_while_it_connects() {
+    if !isolated("phone_frame::what_the_app_showed_last_time_can_be_read_while_it_connects") {
+        return;
+    }
+    form::follow_width();
+    paired_with(Some("Studio"));
+    let dir = Dir::new("frame-kept");
+    for screen in SHAPES {
+        let rt = kept_from_before(&dir, screen, false);
+        assert!(says(&rt, "Connecting to Studio… · from ") && says(&rt, "Which layout should the folded cover use?"), "{}: {:?}", screen.name(), texts(&rt));
+        assert!(rt.presented("connect-retry").is_none(), "{}: there is nothing to try again yet", screen.name());
+    }
+}
+
+#[test]
+fn one_computer_that_cannot_be_reached_is_the_only_one_named() {
+    if !isolated("phone_frame::one_computer_that_cannot_be_reached_is_the_only_one_named") {
+        return;
+    }
+    form::follow_width();
+    let dir = Dir::new("frame-several");
+    for (several, foot) in [(false, "Can't reach Studio"), (true, "3 computers · 1 not connected")] {
+        if several { three_computers() } else { paired_with(Some("Studio")) }
+        let mut rt = sidebar_at(&dir, Screen::Phone, 1.0);
+        cut_off(&mut rt, true, away());
+        let entry = rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("/computers-entry/") && e.text.is_some()).and_then(|e| e.text);
+        assert_eq!(entry.as_deref(), Some(foot));
+        rt.update(|s, _| s.ov.drawer.open = false);
+        frames(&mut rt);
+        assert!(says(&rt, "Can't reach Studio") && !says(&rt, "Can't reach your") && !says(&rt, "Forge"), "{:?}", texts(&rt));
+    }
+}
+
+#[test]
+fn everything_on_the_pairing_page_can_be_scrolled_into_view() {
+    if !isolated("phone_frame::everything_on_the_pairing_page_can_be_scrolled_into_view") {
+        return;
+    }
+    form::follow_width();
+    let dir = Dir::new("frame-pairing");
+    for screen in SHAPES {
+        for (_, scale) in TEXTS {
+            crate::look::hold_text_scale(Some(scale));
+            paired_with(None);
+            let mut rt = at(&dir, screen, Data::Busy, false, Route::Home);
+            let when = format!("{} at {scale}", screen.name());
+            let title = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("Connect to your computer")).unwrap_or_else(|| panic!("{when}: the page has its title")).rect;
+            assert!(title[1] >= form::clock_bottom(), "{when}: {title:?} starts below the clock");
+            rt.update(|_, tx| tx.scroll_to_bottom("pairing"));
+            frames(&mut rt);
+            let link = rt.presented("pairing-link").unwrap_or_else(|| panic!("{when}: the link's field")).0;
+            assert!(link[1] >= form::clock_bottom() && link[1] + link[3] <= screen.size().1, "{when}: {link:?}");
+        }
+    }
 }
 
 const CLOCK_LEFT: f32 = COVER.0 - CLOCK;

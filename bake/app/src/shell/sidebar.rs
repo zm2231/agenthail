@@ -195,7 +195,7 @@ fn group_trailing(g: &Group, k: &Kit) -> El {
             let trigger = format!("group-menu-{key}");
             placed(icon_button("project-more", &agenthail_ui::icons::MORE, &format!("Actions for {}", g.name), k), trigger.clone()).on_press(move |s: &mut App| go::project_menu(s, &key, below(&trigger)))
         });
-        return row().key("trailing").items_center().justify_end().child(shown).children(more);
+        return row().key("trailing").pl(space::S8).shrink_by(0.0).items_center().justify_end().child(shown).children(more);
     }
     let mut slot = row().key("trailing").h(k.text_size(BUTTON)).items_center().justify_end().child(shown.group_opacity(if g.selected { 0.0 } else { 1.0 }, 0.0));
     if let Some(key) = g.key.clone() {
