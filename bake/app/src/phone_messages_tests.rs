@@ -87,10 +87,10 @@ fn deleting_a_handoff_or_a_channel_asks_first() {
     }
 }
 
-fn replaced(path: &str) -> Option<serde_json::Value> {
+fn launch(path: &str, chats: &[&str]) -> Option<serde_json::Value> {
     let mut reply = reply(path);
     (path == "/api/v1/snapshot").then(|| {
-        reply["channels"] = json!([{"name": "launch", "members": [], "memberDetails": []}]);
+        reply["channels"] = json!([{"name": "launch", "members": chats, "memberDetails": chats.iter().map(|id| json!({"id": id, "display": format!("@{id}")})).collect::<Vec<_>>()}]);
         reply
     })
 }
@@ -102,14 +102,17 @@ fn a_channel_replaced_by_another_of_the_same_name_is_not_deleted() {
     }
     for asked in [false, true] {
         let mut rt = messages((PHONE.0, 4000.0));
+        answer_with(|path| launch(path, &["s1", "s2"]));
+        read(&mut rt);
         press(&mut rt, "settings-channel-launch");
         press(&mut rt, "settings-channel-more");
         if asked {
             press(&mut rt, "settings-messages-delete");
         }
+        answer_with(|path| launch(path, &["s2", "s1"]));
         read(&mut rt);
         assert_eq!((shown(&rt, "settings-messages-delete"), says(&rt, "Delete #launch?")), (!asked, asked), "the same channel read again changes nothing");
-        answer_with(replaced);
+        answer_with(|path| launch(path, &[]));
         read(&mut rt);
         assert!(!shown(&rt, "settings-messages-delete") && !shown(&rt, "settings-delete-confirm"), "asked: {asked}");
         assert!(written().is_empty());

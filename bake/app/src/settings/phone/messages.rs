@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use feed::delivery::{Outcome, who};
 use feed::handoffs::{Channel, GOAL_COMPLETED, Handoffs, Relay, TURN_FINISHED, WORDS, channel_name, rule_choices, rule_of, session_ref};
 use feed::queue::Queued;
@@ -28,7 +30,7 @@ pub enum Page {
 #[derive(Clone, Debug, PartialEq)]
 pub enum More {
     Handoff(i64),
-    Channel { name: String, chats: Vec<String> },
+    Channel { name: String, chats: BTreeSet<String> },
 }
 
 impl More {
@@ -40,7 +42,7 @@ impl More {
     }
 }
 
-fn chats_of(c: &Channel) -> Vec<String> {
+fn chats_of(c: &Channel) -> BTreeSet<String> {
     c.people().into_iter().map(|m| m.id).collect()
 }
 
