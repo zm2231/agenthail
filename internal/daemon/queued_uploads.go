@@ -6,19 +6,19 @@ import (
 	"github.com/zm2231/agenthail/internal/surface"
 )
 
-func attachmentViews(stored surface.Uploads) []map[string]any {
-	views := make([]map[string]any, 0, len(stored))
+func attachmentViews(stored surface.Uploads) []uploadView {
+	views := make([]uploadView, 0, len(stored))
 	for _, upload := range stored {
-		views = append(views, uploadView(upload))
+		views = append(views, viewUpload(upload))
 	}
 	return views
 }
 
-func (d *Daemon) handBack(stored surface.Uploads) []map[string]any {
+func (d *Daemon) handBack(stored surface.Uploads) []uploadView {
 	views := attachmentViews(stored)
 	for index, upload := range stored {
 		if _, err := d.uploads.Resolve(upload.ID); err != nil {
-			views[index]["missing"] = true
+			views[index].Missing = true
 		}
 	}
 	return views

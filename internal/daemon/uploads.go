@@ -84,7 +84,7 @@ func (d *Daemon) apiUploadHandler(w http.ResponseWriter, r *http.Request) {
 		writeUploadError(w, err)
 		return
 	}
-	writeDashboardJSON(w, http.StatusOK, map[string]any{"upload": uploadView(upload)})
+	writeDashboardJSON(w, http.StatusOK, map[string]any{"upload": viewUpload(upload)})
 }
 
 func writeUploadError(w http.ResponseWriter, err error) {
@@ -101,12 +101,18 @@ func writeUploadError(w http.ResponseWriter, err error) {
 
 // uploadView is what a client sees: never the stored path, which belongs to
 // the daemon's machine.
-func uploadView(upload surface.Upload) map[string]any {
-	view := map[string]any{"id": upload.ID, "name": upload.Name, "mediaType": upload.MediaType, "bytes": upload.Bytes}
-	if upload.Width > 0 {
-		view["width"], view["height"] = upload.Width, upload.Height
-	}
-	return view
+type uploadView struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	MediaType string `json:"mediaType"`
+	Bytes     int64  `json:"bytes"`
+	Width     int    `json:"width,omitempty"`
+	Height    int    `json:"height,omitempty"`
+	Missing   bool   `json:"missing,omitempty"`
+}
+
+func viewUpload(upload surface.Upload) uploadView {
+	return uploadView{ID: upload.ID, Name: upload.Name, MediaType: upload.MediaType, Bytes: upload.Bytes, Width: upload.Width, Height: upload.Height}
 }
 
 // resolveUploads turns the ids a send names into stored files.
