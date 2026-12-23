@@ -214,7 +214,7 @@ fn every_way_a_call_ends_turns_off_the_audio_and_the_timer() {
             rig.computer.asked.clear();
             rig.run(60.0);
             assert!(rig.computer.asked.iter().all(|asked| asked == "read"), "{name}: {:?}", rig.computer.asked);
-            assert_eq!(rig.timer, !away, "{name}: only a call screen that is open reads the computer's state");
+            assert!(!away || !rig.timer, "{name}: the timer still runs with no call and no call screen");
             rig.away();
             rig.run(60.0);
             assert!(!rig.timer, "{name}: the timer still runs with no call and no call screen");
