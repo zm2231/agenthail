@@ -125,7 +125,7 @@ func (d *Daemon) apiLedgerSyncEventsHandler(w http.ResponseWriter, r *http.Reque
 		if len(events) > 0 {
 			through = events[len(events)-1].Seq
 		}
-		digest, err := d.ledgerStore().LogDigest(key, through)
+		digest, err := d.runningLedgerDigest(key, through)
 		if err != nil {
 			writeLedgerError(w, err)
 			return

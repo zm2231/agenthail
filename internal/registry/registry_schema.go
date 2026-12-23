@@ -988,6 +988,7 @@ CREATE TABLE IF NOT EXISTS ledger_events (
 CREATE INDEX IF NOT EXISTS ledger_events_project ON ledger_events(project_key, seq);
 CREATE UNIQUE INDEX IF NOT EXISTS ledger_events_ref ON ledger_events(project_key, ref) WHERE ref != '';
 CREATE UNIQUE INDEX IF NOT EXISTS ledger_events_origin ON ledger_events(project_key, actor_host_id, origin_seq) WHERE origin_seq > 0;
+CREATE INDEX IF NOT EXISTS ledger_events_owner ON ledger_events(project_key, owner_seq) WHERE owner_seq > 0;
 CREATE TABLE IF NOT EXISTS ledger_grants (
 	project_key TEXT NOT NULL,
 	session_id TEXT NOT NULL,

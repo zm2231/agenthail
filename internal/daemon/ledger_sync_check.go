@@ -28,7 +28,10 @@ func (d *Daemon) checkLedgerLog(ctx context.Context, host *pairedHost, key strin
 	}
 	check.Through = owner.Through
 	store := d.ledgerStore()
-	local, err := store.LogDigest(key, owner.Through)
+	local, err := d.runningLedgerDigest(key, owner.Through)
+	if err == nil && local != *owner {
+		local, err = store.LogDigest(key, owner.Through)
+	}
 	if err != nil {
 		check.Error = err.Error()
 		return check
@@ -61,6 +64,14 @@ func (d *Daemon) checkLedgerLog(ctx context.Context, host *pairedHost, key strin
 		check.Error = err.Error()
 	}
 	return check
+}
+
+func (d *Daemon) runningLedgerDigest(key string, through int64) (ledger.LogDigest, error) {
+	digest, differed, err := d.ledgerStore().RunningLogDigest(key, through, time.Now())
+	if differed {
+		d.log.Printf("ledger %s: the running log digest through %d did not match the full one; using the full one", key, through)
+	}
+	return digest, err
 }
 
 // localAround is this host's digest just before and at the first difference; the owner's prefix through it never changes, so equal values here mean the difference is still there.
