@@ -1053,3 +1053,6 @@ mod chat;
 
 #[path = "phone_new_chat_tests.rs"]
 mod new_chat;
+
+#[path = "phone_new_chat_starts_tests.rs"]
+mod new_chat_starts;

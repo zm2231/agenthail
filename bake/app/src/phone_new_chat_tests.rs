@@ -7,7 +7,7 @@ use crate::ui::new_session;
 const TASK: &str = "Move the usage meters into the status menu, and check the sideways layout on the folded cover before the release.";
 
 #[derive(Clone, Copy, PartialEq)]
-enum Form {
+pub(super) enum Form {
     Ready,
     FromHome,
     Codex,
@@ -23,6 +23,8 @@ enum Form {
     Refused,
     Halted,
     Unknown,
+    UnknownForGood,
+    Running,
     Submitted,
     Worktree,
 }
@@ -42,7 +44,7 @@ fn options(form: Form, path: &str) -> serde_json::Value {
         }
         _ => projects.extend(["Customer portal", "Marketing site", "Support inbox triage"].iter().map(|n| json!({"id": n, "displayName": n, "rootPath": format!("/work/{}", n.to_lowercase().replace(' ', "-")), "kind": "git"}))),
     }
-    let mut surfaces = vec![json!({"id": "claude", "workspace": true, "connected": true}), json!({"id": "codex", "workspace": true, "connected": true})];
+    let mut surfaces = vec![json!({"id": "claude", "workspace": true, "connected": true}), json!({"id": "codex", "workspace": true, "connected": true}), json!({"id": "devin", "label": "Devin", "workspace": true, "connected": true, "modes": ["ask", "plan"]})];
     if form == Form::Codex || path.contains("codex-only") {
         surfaces.remove(0);
     }
@@ -65,24 +67,25 @@ fn computer(form: Form) -> feed::catalog::Client {
         std::mem::forget(held);
         return feed::catalog::Client::new(&base, "t");
     }
-    answering_paths(move |path| {
-        if path.starts_with("/api/v1/hosts") {
-            let hosts = if form == Form::OneComputer { json!([]) } else { json!([{"id": "h2", "name": "Build server", "state": "connected"}, {"id": "h3", "name": "MacBook Pro", "state": "offline"}]) };
-            json!({"host": {"id": "h1", "name": "Mac mini"}, "hosts": hosts})
-        } else if path.starts_with("/api/v1/session-options/claude-pick") {
-            json!({"pick": {"root": "", "name": "default", "reason": "most left this week, resets Friday"}})
-        } else if path.starts_with("/api/v1/session-options/claude-usage") {
-            let two = path.contains("two");
-            json!({"root": if two { "/c/two" } else { "/c/one" }, "usage": {"limits": [{"kind": "5h", "percent": if two { 71 } else { 12 }}, {"kind": "weekly", "percent": if two { 88 } else { 34 }}]}})
-        } else if path.starts_with("/api/v1/session-options") {
-            if form == Form::LoadFailed { json!("the computer sent something else") } else { options(form, path) }
-        } else if path.starts_with("/api/v1/models") {
-            json!({"models": [{"id": "default", "displayName": "Default (recommended)", "default": true, "supportedReasoningEfforts": ["low", "medium", "high"]}, {"id": "opus", "displayName": "Opus"}, {"id": "sonnet", "displayName": "Sonnet"}]})
-        } else {
-            json!({})
-        }
-    })
-    .0
+    answering_paths(move |path| read(form, path)).0
+}
+
+pub(super) fn read(form: Form, path: &str) -> serde_json::Value {
+    if path.starts_with("/api/v1/hosts") {
+        let hosts = if form == Form::OneComputer { json!([]) } else { json!([{"id": "h2", "name": "Build server", "state": "connected"}, {"id": "h3", "name": "MacBook Pro", "state": "offline"}]) };
+        json!({"host": {"id": "h1", "name": "Mac mini"}, "hosts": hosts})
+    } else if path.starts_with("/api/v1/session-options/claude-pick") {
+        json!({"pick": {"root": "", "name": "default", "reason": "most left this week, resets Friday"}})
+    } else if path.starts_with("/api/v1/session-options/claude-usage") {
+        let two = path.contains("two");
+        json!({"root": if two { "/c/two" } else { "/c/one" }, "usage": {"limits": [{"kind": "5h", "percent": if two { 71 } else { 12 }}, {"kind": "weekly", "percent": if two { 88 } else { 34 }}]}})
+    } else if path.starts_with("/api/v1/session-options") {
+        if form == Form::LoadFailed { json!("the computer sent something else") } else { options(form, path) }
+    } else if path.starts_with("/api/v1/models") {
+        json!({"models": [{"id": "default", "displayName": "Default (recommended)", "default": true, "supportedReasoningEfforts": ["low", "medium", "high"]}, {"id": "opus", "displayName": "Opus"}, {"id": "sonnet", "displayName": "Sonnet"}]})
+    } else {
+        json!({})
+    }
 }
 
 fn form_open(dir: &Dir, size: (f32, f32), shape: impl FnOnce(&mut Runtime<App>), dark: bool, form: Form) -> Runtime<App> {
@@ -93,7 +96,7 @@ fn form_open(dir: &Dir, size: (f32, f32), shape: impl FnOnce(&mut Runtime<App>),
     });
     rt.update(move |s, tx| {
         let folder = if matches!(form, Form::NoProjects | Form::FromHome) { String::new() } else { "/work/agenthail-phone".into() };
-        new_session::open(s, new_session::Prefill { host: String::new(), folder }, tx);
+        new_session::open(s, new_session::Prefill { folder, ..Default::default() }, tx);
     });
     let settled = if matches!(form, Form::Loading) { 40 } else { 90 };
     for _ in 0..settled {
@@ -109,8 +112,12 @@ fn form_open(dir: &Dir, size: (f32, f32), shape: impl FnOnce(&mut Runtime<App>),
             Form::Starting => new_session::starting_for_test(s),
             Form::Refused => new_session::outcome_for_test(s, Outcome::Failed("Claude isn't signed in on Mac mini. Sign in there, then try again.".into())),
             Form::Halted => new_session::outcome_for_test(s, Outcome::Halted { session: "a".into(), message: "Claude is out of usage until 4:30 PM.".into() }),
-            Form::Unknown => new_session::outcome_for_test(s, Outcome::Unknown { session: None, message: "Agenthail can't tell whether this chat started. Check the sidebar before trying again.".into() }),
-            Form::Submitted => new_session::outcome_for_test(s, Outcome::Submitted("Agenthail is still starting this chat. It appears in the sidebar once it starts.".into())),
+            Form::Unknown | Form::UnknownForGood => {
+                let message = feed::create::unconfirmed("Agenthail can't tell whether this chat started.");
+                new_session::outcome_for_test(s, Outcome::Unknown { session: None, message, again: form == Form::Unknown });
+            }
+            Form::Running => new_session::outcome_for_test(s, Outcome::Running("Agenthail is still starting this chat. It appears in Chats once it starts.".into())),
+            Form::Submitted => new_session::outcome_for_test(s, Outcome::Submitted("Submitted to tmux. It appears in Chats once it starts.".into())),
             Form::Worktree => new_session::worktree_for_test(s),
             Form::Unreachable => {
                 s.snapshots = 3;
@@ -120,38 +127,40 @@ fn form_open(dir: &Dir, size: (f32, f32), shape: impl FnOnce(&mut Runtime<App>),
         }
     });
     settle(&mut rt);
+    frames(&mut rt);
     rt
 }
 
-fn on(dir: &Dir, screen: Screen, dark: bool, form: Form) -> Runtime<App> {
+impl Screen {
+    pub(super) fn keyboard(self) -> f32 {
+        if matches!(self, Screen::Cover) { 300.0 } else { 335.0 }
+    }
+}
+
+pub(super) fn on(dir: &Dir, screen: Screen, dark: bool, form: Form) -> Runtime<App> {
     form_open(dir, screen.size(), |rt| screen.shape(rt), dark, form)
 }
 
-fn tap(rt: &mut Runtime<App>, key: &'static str) {
+pub(super) fn tap(rt: &mut Runtime<App>, key: &'static str) {
     rt.update(move |_, tx| tx.scroll_into_view(key.to_string()));
     settle(rt);
     let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} is on screen"));
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
+    rt.frame(DT);
     settle(rt);
+    frames(rt);
 }
 
-fn keyboard_up(rt: &mut Runtime<App>, screen: Screen) {
+pub(super) fn keyboard_up(rt: &mut Runtime<App>, screen: Screen) {
     tap(rt, "new-session-message");
-    rt.set_keyboard_inset(match screen {
-        Screen::Cover => 300.0,
-        _ => 335.0,
-    });
+    rt.set_keyboard_inset(screen.keyboard());
     settle(rt);
+    frames(rt);
 }
 
-fn to_the_end(rt: &mut Runtime<App>) {
-    rt.update(|_, tx| tx.scroll_to_y("new-session", 9000.0));
-    settle(rt);
-}
-
-const STATES: [(&str, Form); 15] = [
+const STATES: [(&str, Form); 17] = [
     ("ready", Form::Ready),
     ("from-home", Form::FromHome),
     ("codex", Form::Codex),
@@ -165,54 +174,124 @@ const STATES: [(&str, Form); 15] = [
     ("refused", Form::Refused),
     ("halted", Form::Halted),
     ("unknown", Form::Unknown),
+    ("unknown-for-good", Form::UnknownForGood),
+    ("running", Form::Running),
     ("submitted", Form::Submitted),
     ("worktree", Form::Worktree),
 ];
 
-#[test]
-fn new_chat_shot() {
-    if std::env::var_os("AGENTHAIL_SHOT_DIR").is_none() || !isolated("phone_pages::new_chat::new_chat_shot") {
+fn scroll_sheet(rt: &mut Runtime<App>, list: &'static str) {
+    rt.update(move |_, tx| tx.scroll_to_y(list, 9000.0));
+    settle(rt);
+}
+
+fn new_chat_shots(test: &str, screen: Screen, dark: bool) {
+    if std::env::var_os("AGENTHAIL_SHOT_DIR").is_none() || !isolated(&format!("phone_pages::new_chat::{test}")) {
         return;
     }
     let Some(mut shots) = Shots::new() else { return };
     form::follow_width();
     as_phone();
-    for (look, dark) in [("dark", true), ("light", false)] {
-        for screen in Screen::ALL {
-            let mut shot = |rt: &mut Runtime<App>, tag: &str| shots.take(rt, screen.size(), &format!("new-chat-{tag}-{}-{look}", screen.name()));
-            for (tag, form) in STATES {
-                let dir = Dir::new("phone-new-chat");
-                let mut rt = on(&dir, screen, dark, form);
-                shot(&mut rt, tag);
-                to_the_end(&mut rt);
-                shot(&mut rt, &format!("{tag}-end"));
-            }
-            let dir = Dir::new("phone-new-chat");
-            let mut rt = on(&dir, screen, dark, Form::Written);
-            keyboard_up(&mut rt, screen);
-            shot(&mut rt, "keyboard");
-            let mut rt = on(&dir, screen, dark, Form::ManyChoices);
-            tap(&mut rt, "new-session-place-trigger");
-            shot(&mut rt, "choosing-project");
-            crate::look::hold_text_scale(Some(1.6));
-            let mut rt = on(&dir, screen, dark, Form::Written);
-            shot(&mut rt, "largest-text");
-            keyboard_up(&mut rt, screen);
-            shot(&mut rt, "largest-text-keyboard");
-            crate::look::hold_text_scale(Some(1.0));
-            crate::look::release_text_scale();
-        }
-        for (from, to) in [(Screen::Upright, Screen::Cover), (Screen::Cover, Screen::Upright), (Screen::Upright, Screen::Sideways)] {
-            let dir = Dir::new("phone-new-chat");
-            let mut rt = on(&dir, from, dark, Form::Written);
-            rt.update(|_, tx| tx.scroll_to_y("new-session", 300.0));
-            settle(&mut rt);
-            let tag = format!("new-chat-fold-{}-to-{}", from.name(), to.name());
-            shots.take(&mut rt, from.size(), &format!("{tag}-1-before-{look}"));
-            reshape(&mut rt, to);
-            shots.take(&mut rt, to.size(), &format!("{tag}-2-after-{look}"));
-        }
+    let look = if dark { "dark" } else { "light" };
+    let mut shot = |rt: &mut Runtime<App>, tag: &str| shots.take(rt, screen.size(), &format!("new-chat-{tag}-{}-{look}", screen.name()));
+    let dir = Dir::new("phone-new-chat");
+    for (tag, form) in STATES {
+        let mut rt = on(&dir, screen, dark, form);
+        shot(&mut rt, tag);
     }
+    let mut rt = on(&dir, screen, dark, Form::Written);
+    shot(&mut rt, "written");
+    keyboard_up(&mut rt, screen);
+    shot(&mut rt, "keyboard");
+    let mut rt = on(&dir, screen, dark, Form::Unreachable);
+    keyboard_up(&mut rt, screen);
+    shot(&mut rt, "unreachable-keyboard");
+    let mut rt = on(&dir, screen, dark, Form::Unknown);
+    keyboard_up(&mut rt, screen);
+    shot(&mut rt, "unknown-keyboard");
+    for (tag, form) in [("options", Form::Written), ("options-codex", Form::Codex), ("options-copy", Form::Worktree)] {
+        let mut rt = on(&dir, screen, dark, form);
+        tap(&mut rt, "new-session-options");
+        shot(&mut rt, tag);
+        scroll_sheet(&mut rt, "new-session-options-sheet-body");
+        shot(&mut rt, &format!("{tag}-end"));
+    }
+    let mut rt = on(&dir, screen, dark, Form::Written);
+    tap(&mut rt, "new-session-options");
+    tap(&mut rt, "new-session-launcher");
+    tap(&mut rt, "new-session-launcher-1");
+    shot(&mut rt, "options-in-terminal");
+    let mut rt = on(&dir, screen, dark, Form::Written);
+    tap(&mut rt, "new-session-options");
+    tap(&mut rt, "new-session-alias");
+    rt.set_keyboard_inset(screen.keyboard());
+    settle(&mut rt);
+    shot(&mut rt, "options-keyboard");
+    let mut rt = on(&dir, screen, dark, Form::ManyChoices);
+    tap(&mut rt, "new-session-place");
+    shot(&mut rt, "choosing-project");
+    scroll_sheet(&mut rt, "new-session-place-sheet-body");
+    shot(&mut rt, "choosing-project-end");
+    tap(&mut rt, "new-session-another-folder");
+    shot(&mut rt, "another-folder");
+    let mut rt = on(&dir, screen, dark, Form::Written);
+    tap(&mut rt, "new-session-more");
+    shot(&mut rt, "more");
+    tap(&mut rt, "new-session-discard");
+    shot(&mut rt, "discard");
+    let mut rt = on(&dir, screen, dark, Form::UnknownForGood);
+    tap(&mut rt, "new-session-again");
+    shot(&mut rt, "start-again");
+    crate::look::hold_text_scale(Some(1.6));
+    let mut rt = on(&dir, screen, dark, Form::Written);
+    shot(&mut rt, "largest-text");
+    keyboard_up(&mut rt, screen);
+    shot(&mut rt, "largest-text-keyboard");
+    let mut rt = on(&dir, screen, dark, Form::Halted);
+    shot(&mut rt, "largest-text-halted");
+    let mut rt = on(&dir, screen, dark, Form::Written);
+    tap(&mut rt, "new-session-options");
+    shot(&mut rt, "largest-text-options");
+}
+
+#[test]
+fn new_chat_cover_dark_shot() {
+    new_chat_shots("new_chat_cover_dark_shot", Screen::Cover, true);
+}
+
+#[test]
+fn new_chat_cover_light_shot() {
+    new_chat_shots("new_chat_cover_light_shot", Screen::Cover, false);
+}
+
+#[test]
+fn new_chat_phone_dark_shot() {
+    new_chat_shots("new_chat_phone_dark_shot", Screen::Phone, true);
+}
+
+#[test]
+fn new_chat_phone_light_shot() {
+    new_chat_shots("new_chat_phone_light_shot", Screen::Phone, false);
+}
+
+#[test]
+fn new_chat_upright_dark_shot() {
+    new_chat_shots("new_chat_upright_dark_shot", Screen::Upright, true);
+}
+
+#[test]
+fn new_chat_upright_light_shot() {
+    new_chat_shots("new_chat_upright_light_shot", Screen::Upright, false);
+}
+
+#[test]
+fn new_chat_sideways_dark_shot() {
+    new_chat_shots("new_chat_sideways_dark_shot", Screen::Sideways, true);
+}
+
+#[test]
+fn new_chat_sideways_light_shot() {
+    new_chat_shots("new_chat_sideways_light_shot", Screen::Sideways, false);
 }
 
 #[test]

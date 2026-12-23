@@ -1,5 +1,5 @@
 use anyhow::Result;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::catalog::{Client, RespondError, enc};
@@ -61,7 +61,7 @@ pub struct LaunchProject {
     pub kind: String,
 }
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Launcher {
     pub id: String,
@@ -314,7 +314,8 @@ pub fn permission_modes(surface: &str) -> &'static [(&'static str, &'static str)
 }
 
 /// One session to start. Empty strings mean the host's default; `host` empty is this computer.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
 pub struct Launch {
     pub host: String,
     pub surface: String,
@@ -366,21 +367,25 @@ impl Launch {
     }
 
     pub fn problem(&self) -> Option<&'static str> {
-        let alias = self.alias_name();
         if self.surface.is_empty() {
             Some("Choose an agent.")
         } else if self.message.trim().is_empty() {
             Some("Write the first message.")
         } else if self.uses_folder() && self.folder.trim().is_empty() {
             Some("Choose a project or folder.")
-        } else if alias.chars().count() > 80 || alias.contains([' ', '\t', '\r', '\n', '/', '#']) {
+        } else {
+            self.options_problem()
+        }
+    }
+
+    pub fn options_problem(&self) -> Option<&'static str> {
+        let alias = self.alias_name();
+        if alias.chars().count() > 80 || alias.contains([' ', '\t', '\r', '\n', '/', '#']) {
             Some("A name is up to 80 characters, without spaces, / or #.")
         } else if self.launcher.as_ref().is_some_and(|l| !l.available) {
             Some("That terminal isn't available on this computer.")
-        } else if let Err(problem) = self.schema() {
-            Some(problem)
         } else {
-            None
+            self.schema().err()
         }
     }
 
@@ -438,48 +443,105 @@ impl Launch {
     }
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Attempt {
+    pub key: String,
+    pub action: String,
+    pub payload: Value,
+    pub at: i64,
+    pub receipt: bool,
+}
+
+// A day under the 30 days the daemon keeps receipts.
+const RECEIPT_MS: i64 = 29 * 24 * 60 * 60 * 1000;
+
+impl Attempt {
+    pub fn new(launch: &Launch, now_ms: i64) -> Attempt {
+        Attempt { key: crate::catalog::request_key(), action: launch.action().into(), payload: launch.payload(), at: now_ms, receipt: true }
+    }
+
+    pub fn answers(&self, launch: &Launch, now_ms: i64) -> bool {
+        self.receipt && (0..RECEIPT_MS).contains(&(now_ms - self.at)) && self.action == launch.action() && self.payload == launch.payload()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Ask {
+    First,
+    Again,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Outcome {
     Started { session: String, note: String },
+    Running(String),
     Submitted(String),
     Halted { session: String, message: String },
     /// Agenthail can't tell whether it started; starting again may make a second one.
-    Unknown { session: Option<String>, message: String },
+    Unknown { session: Option<String>, message: String, again: bool },
     Failed(String),
 }
 
-const UNKNOWN: &str = "Agenthail can't tell whether this chat started. Check the sidebar before trying again.";
+fn listed() -> &'static str {
+    if crate::platform::current().starts_daemon() { "the sidebar" } else { "Chats" }
+}
+
+pub fn unconfirmed(why: &str) -> String {
+    format!("{why} Check {} before trying again.", listed())
+}
+
+fn unknown() -> String {
+    unconfirmed("Agenthail can't tell whether this chat started.")
+}
 
 fn session_id(reply: &Value) -> Option<String> {
     reply["session"]["id"].as_str().or_else(|| reply["sessionId"].as_str()).filter(|id| !id.is_empty()).map(str::to_string)
 }
 
-pub fn outcome(reply: std::result::Result<Value, RespondError>, launch: &Launch) -> Outcome {
+fn about_the_repeat(error: &RespondError) -> bool {
+    !error.answered || matches!(error.status, 401 | 403 | 404 | 408 | 429 | 500..)
+}
+
+pub fn outcome(reply: std::result::Result<Value, RespondError>, launch: &Launch, ask: Ask) -> Outcome {
     match reply {
         Ok(reply) => {
             let warning = reply["warning"].as_str().unwrap_or_default().to_string();
             if let Some(session) = session_id(&reply) {
+                if reply["sent"] == false {
+                    return Outcome::Halted { session, message: "it was interrupted before the message reached it.".into() };
+                }
                 return Outcome::Started { session, note: warning };
             }
             if reply["status"] == "submitted" && reply.get("accepted").is_none() {
-                return Outcome::Submitted("Agenthail is still starting this chat. It appears in the sidebar once it starts.".into());
+                return Outcome::Running(format!("Agenthail is still starting this chat. It appears in {} once it starts.", listed()));
             }
             let target = reply["launcher"].as_str().map(str::to_string).or_else(|| launch.launcher.as_ref().map(|l| l.title().to_string())).unwrap_or_else(|| launch.surface.clone());
-            let note = format!("Submitted to {target}. It appears in the sidebar once it starts.");
+            let note = format!("Submitted to {target}. It appears in {} once it starts.", listed());
             Outcome::Submitted(if warning.is_empty() { note } else { format!("{note}\n{warning}") })
         }
         Err(error) => {
             let session = session_id(&error.reply);
-            if matches!(error.code.as_str(), "create_unknown" | "host_outcome_unknown") || error.outcome_unknown() {
-                return Outcome::Unknown { session, message: UNKNOWN.into() };
+            if error.code == "create_unknown" || error.outcome_unknown() {
+                return Outcome::Unknown { session, message: unknown(), again: false };
+            }
+            if error.code == "host_outcome_unknown" {
+                return Outcome::Unknown { session, message: unknown(), again: true };
             }
             if let Some(session) = session {
                 return Outcome::Halted { session, message: error.message };
             }
-            if error.code == "create_failed" || !error.maybe_delivered {
+            if error.code == "create_failed" {
                 return Outcome::Failed(error.message);
             }
-            Outcome::Unknown { session: None, message: format!("{UNKNOWN} ({})", error.message) }
+            let unread = !error.answered || error.code.is_empty() || error.code == "unreadable_reply";
+            let told = |again| Outcome::Unknown { session: None, message: format!("{} ({})", unknown(), error.message), again };
+            match ask {
+                Ask::Again if matches!(error.code.as_str(), "host_transit" | "host_incompatible" | "action_idempotency_mismatch") => told(false),
+                Ask::Again if about_the_repeat(&error) || error.maybe_delivered => told(true),
+                Ask::First if error.maybe_delivered => told(unread),
+                _ => Outcome::Failed(error.message),
+            }
         }
     }
 }
@@ -523,8 +585,8 @@ impl Client {
         Ok(crate::reply::parse(self.get_json(&path("/api/v1/session-options/claude-usage", &[format!("root={}", enc(root)), host_query(host)]))?)?)
     }
 
-    pub fn create_session(&self, launch: &Launch) -> Outcome {
-        outcome(self.action(launch.action(), launch.payload()), launch)
+    pub fn create_session(&self, launch: &Launch, attempt: &Attempt, ask: Ask) -> Outcome {
+        outcome(self.action_pinned(&attempt.action, attempt.payload.clone(), &attempt.key, None), launch, ask)
     }
 }
 
@@ -541,7 +603,7 @@ mod tests {
     use std::net::TcpListener;
     use std::sync::mpsc;
 
-    fn daemon(replies: Vec<(u16, &'static str)>) -> (Client, mpsc::Receiver<(String, Value)>) {
+    fn daemon(replies: Vec<(u16, &'static str)>) -> (Client, mpsc::Receiver<(String, Value, String)>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let (tx, rx) = mpsc::channel();
@@ -552,7 +614,7 @@ mod tests {
                 let mut line = String::new();
                 reader.read_line(&mut line).unwrap();
                 let target = line.split_whitespace().nth(1).unwrap_or_default().to_string();
-                let mut length = 0usize;
+                let (mut length, mut key) = (0usize, String::new());
                 loop {
                     let mut header = String::new();
                     reader.read_line(&mut header).unwrap();
@@ -562,12 +624,13 @@ mod tests {
                     }
                     match header.split_once(':') {
                         Some((name, value)) if name.eq_ignore_ascii_case("content-length") => length = value.trim().parse().unwrap(),
+                        Some((name, value)) if name.eq_ignore_ascii_case("idempotency-key") => key = value.trim().to_string(),
                         _ => {}
                     }
                 }
                 let mut raw = vec![0; length];
                 reader.read_exact(&mut raw).unwrap();
-                tx.send((target, serde_json::from_slice(&raw).unwrap_or(Value::Null))).unwrap();
+                tx.send((target, serde_json::from_slice(&raw).unwrap_or(Value::Null), key)).unwrap();
                 let mut stream = stream;
                 write!(stream, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
             }
@@ -779,8 +842,8 @@ mod tests {
     fn starting_posts_the_launch_and_reads_the_new_session() {
         let (client, seen) = daemon(vec![(201, r#"{"ok":true,"session":{"id":"s-new","surface":"claude"},"result":{"uuid":"u1"},"worktree":{"path":"/w/.worktrees/x"}}"#)]);
         let launch = Launch { worktree: true, ..claude() };
-        assert_eq!(client.create_session(&launch), Outcome::Started { session: "s-new".into(), note: String::new() });
-        let (target, body) = seen.recv().unwrap();
+        assert_eq!(first(&client, &launch), Outcome::Started { session: "s-new".into(), note: String::new() });
+        let (target, body, _) = seen.recv().unwrap();
         assert_eq!(target, "/api/v1/actions");
         assert_eq!(body, json!({"action": "session-create", "surface": "claude", "message": "Fix the build", "cwd": "/work/app", "isolation": "worktree"}));
     }
@@ -799,22 +862,80 @@ mod tests {
             (409, r#"{"error":{"code":"action_outcome_unknown","message":"This request was interrupted before its outcome was recorded, so it may have happened."},"sessionId":""}"#),
         ]);
         let launch = claude();
-        assert_eq!(client.create_session(&launch), Outcome::Started { session: "s2".into(), note: "slow host".into() });
-        assert_eq!(client.create_session(&launch), Outcome::Submitted("Agenthail is still starting this chat. It appears in the sidebar once it starts.".into()));
-        assert_eq!(client.create_session(&launch), Outcome::Halted { session: "s3".into(), message: "model refused".into() });
-        assert_eq!(client.create_session(&launch), Outcome::Failed("claude exited".into()));
-        assert_eq!(client.create_session(&launch), Outcome::Failed("cwd must be an absolute path".into()));
-        assert!(matches!(client.create_session(&launch), Outcome::Unknown { session: None, .. }));
-        assert!(matches!(client.create_session(&launch), Outcome::Unknown { session: None, .. }));
-        assert!(matches!(client.create_session(&launch), Outcome::Unknown { session: None, .. }));
-        assert_eq!(client.create_session(&launch), Outcome::Unknown { session: None, message: UNKNOWN.into() }, "an interrupted create may have started");
+        assert_eq!(first(&client, &launch), Outcome::Started { session: "s2".into(), note: "slow host".into() });
+        assert_eq!(first(&client, &launch), Outcome::Running("Agenthail is still starting this chat. It appears in the sidebar once it starts.".into()));
+        assert_eq!(first(&client, &launch), Outcome::Halted { session: "s3".into(), message: "model refused".into() });
+        assert_eq!(first(&client, &launch), Outcome::Failed("claude exited".into()));
+        assert_eq!(first(&client, &launch), Outcome::Failed("cwd must be an absolute path".into()));
+        assert!(matches!(first(&client, &launch), Outcome::Unknown { session: None, .. }));
+        assert!(matches!(first(&client, &launch), Outcome::Unknown { session: None, .. }));
+        assert!(matches!(first(&client, &launch), Outcome::Unknown { session: None, .. }));
+        assert_eq!(first(&client, &launch), Outcome::Unknown { session: None, message: unknown(), again: false }, "an interrupted create may have started");
     }
 
     #[test]
     fn a_launcher_that_answers_without_a_session_was_submitted() {
         let reply = Ok(json!({"ok": true, "status": "pending", "accepted": true, "launcher": "tmux", "warning": "focus it yourself"}));
-        assert_eq!(outcome(reply, &claude()), Outcome::Submitted("Submitted to tmux. It appears in the sidebar once it starts.\nfocus it yourself".into()));
+        assert_eq!(outcome(reply, &claude(), Ask::First), Outcome::Submitted("Submitted to tmux. It appears in the sidebar once it starts.\nfocus it yourself".into()));
         let unsent = Err(RespondError { message: "connection refused".into(), code: String::new(), maybe_delivered: false, reply: Value::Null, answered: false, status: 0 });
-        assert_eq!(outcome(unsent, &claude()), Outcome::Failed("connection refused".into()));
+        assert_eq!(outcome(unsent, &claude(), Ask::First), Outcome::Failed("connection refused".into()));
+    }
+
+    fn first(client: &Client, launch: &Launch) -> Outcome {
+        client.create_session(launch, &Attempt::new(launch, 0), Ask::First)
+    }
+
+    #[test]
+    fn asking_again_sends_the_same_request_under_the_same_key() {
+        let (client, seen) = daemon(vec![(504, r#"{"error":{"code":"host_outcome_unknown","message":"no answer"}}"#), (201, r#"{"ok":true,"session":{"id":"s1"}}"#), (201, r#"{"ok":true,"session":{"id":"s2"}}"#)]);
+        let launch = claude();
+        let attempt = Attempt::new(&launch, 0);
+        assert!(matches!(client.create_session(&launch, &attempt, Ask::First), Outcome::Unknown { again: true, .. }));
+        assert_eq!(client.create_session(&launch, &attempt, Ask::Again), Outcome::Started { session: "s1".into(), note: String::new() });
+        first(&client, &launch);
+        let [one, again, fresh] = [seen.recv().unwrap(), seen.recv().unwrap(), seen.recv().unwrap()];
+        assert_eq!(one, again);
+        assert!(!one.2.is_empty() && one.2 != fresh.2, "a new start never reuses an old receipt");
+    }
+
+    #[test]
+    fn a_repeat_is_offered_only_while_it_would_find_the_first_request() {
+        let launch = claude();
+        let attempt = Attempt::new(&launch, 1000);
+        let day = 24 * 60 * 60 * 1000;
+        assert!(attempt.answers(&launch, 1000) && attempt.answers(&launch, 28 * day));
+        assert!(!attempt.answers(&launch, 1000 + 30 * day), "the computer has dropped the receipt");
+        assert!(!attempt.answers(&launch, 0), "a clock set back can't tell how old it is");
+        assert!(!attempt.answers(&Launch { message: "Something else".into(), ..claude() }, 1000));
+        assert!(!attempt.answers(&Launch { host: "h2".into(), ..claude() }, 1000));
+        assert!(!Attempt { receipt: false, ..attempt.clone() }.answers(&launch, 1000));
+        let kept: Attempt = serde_json::from_value(serde_json::to_value(&attempt).unwrap()).unwrap();
+        assert_eq!(kept, attempt);
+    }
+
+    #[test]
+    fn a_repeat_that_gets_no_real_answer_leaves_the_first_start_unknown() {
+        let refused = |status: u16, code: &str| RespondError { status, ..RespondError::from_status("session-create", status, &json!({"error": {"code": code, "message": "no"}}).to_string()) };
+        let again = |error: RespondError| match outcome(Err(error), &claude(), Ask::Again) {
+            Outcome::Unknown { again, .. } => Some(again),
+            _ => None,
+        };
+        let unsent = RespondError { message: "connection refused".into(), code: String::new(), maybe_delivered: false, reply: Value::Null, answered: false, status: 0 };
+        assert_eq!(again(unsent), Some(true));
+        for status in [401, 403, 404, 408, 429, 500, 503] {
+            assert_eq!(again(refused(status, "x")), Some(true), "{status}");
+        }
+        assert_eq!(again(refused(504, "host_outcome_unknown")), Some(true));
+        for code in ["host_transit", "host_incompatible", "action_idempotency_mismatch", "action_outcome_unknown"] {
+            assert_eq!(again(refused(409, code)), Some(false), "{code}");
+        }
+        assert_eq!(again(refused(502, "create_failed")), None);
+        assert_eq!(outcome(Err(refused(400, "invalid_request")), &claude(), Ask::Again), Outcome::Failed("no".into()));
+    }
+
+    #[test]
+    fn a_chat_interrupted_before_its_message_arrived_says_the_message_did_not() {
+        let reply = Ok(json!({"ok": true, "session": {"id": "s1"}, "sent": false, "detail": "x"}));
+        assert!(matches!(outcome(reply, &claude(), Ask::First), Outcome::Halted { session, .. } if session == "s1"));
     }
 }

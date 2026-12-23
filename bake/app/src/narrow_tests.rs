@@ -676,9 +676,11 @@ fn new_chat_on_a_phone_opens_with_the_keyboard_down_and_fields_as_wide_as_the_pa
         crate::ui::new_session::place_for_test(&rt.state).is_some_and(|(_, message, _)| !message.is_empty())
     };
     assert!(!focused(&mut rt), "nothing is typed until a field is tapped");
-    let [x, _, w, h] = rect(&rt, "new-session-alias");
-    assert_eq!((x, w), (16.0, PHONE.0 - 32.0));
-    assert!((form::TARGET..form::TARGET + 6.0).contains(&h), "{h}");
+    for key in ["new-session-place", "new-session-options", "new-session-message"] {
+        let [x, _, w, h] = rect(&rt, key);
+        assert_eq!((x, w), (16.0, PHONE.0 - 32.0), "{key}");
+        assert!(h >= form::TARGET, "{key}: {h}");
+    }
     assert_eq!(rt.elements().iter().filter(|e| !e.exiting && e.text.as_deref() == Some("New chat")).count(), 1, "the page is named once, in its bar");
     press(&mut rt, "new-session-message");
     assert!(focused(&mut rt));
@@ -1096,8 +1098,8 @@ fn an_open_phone_fits_every_choice_of_works_filter_and_its_sidebar() {
     assert_eq!(rt.state.ov.sidebar.width(), rt.state.ov.sidebar.default_width(), "the sidebar keeps its width beside the page");
     rt.update(|s, tx| crate::ui::new_session::open(s, Default::default(), tx));
     settle(&mut rt);
-    let (field, page) = (rect(&rt, "new-session-alias")[2], rect(&rt, "main-pane")[2]);
-    assert!(2.0 * field + 12.0 + 32.0 <= page, "New chat's fields pair up beside the sidebar: {field} in {page}");
+    let ([x, _, w, _], [page, _, all, _]) = (rect(&rt, "new-session-message"), rect(&rt, "main-pane"));
+    assert!(x >= page + 16.0 && x + w <= page + all - 16.0, "New chat's message fits beside the sidebar: {x} {w} in {page} {all}");
 }
 
 #[test]
