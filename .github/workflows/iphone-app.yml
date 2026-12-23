@@ -126,13 +126,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  launch:
+  simulator:
     needs: changes
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.iphone == 'true' || needs.changes.outputs.full == 'true') }}
-    strategy:
-      fail-fast: false
-      matrix:
-        device: [iPhone, iPad]
     runs-on: xcode-27
     timeout-minutes: 60
     steps:
@@ -148,9 +144,34 @@ jobs:
         with:
           workspaces: bake/app -> target
           shared-key: iphone-app-simulator-xcode-27
-          save-if: ${{ matrix.device == 'iPhone' }}
       - name: Build the app for the simulator
         run: scripts/iphone-app.sh bundle simulator "$RUNNER_TEMP/Agenthail.app" v0.0.0 1
+      - name: Pack the app with its permissions and symlinks
+        run: tar -czf "$RUNNER_TEMP/Agenthail-simulator.tar.gz" -C "$RUNNER_TEMP" Agenthail.app
+      - uses: actions/upload-artifact@v7
+        with:
+          name: iphone-app-simulator
+          path: ${{ runner.temp }}/Agenthail-simulator.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  launch:
+    needs: simulator
+    if: ${{ !cancelled() && needs.simulator.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        device: [iPhone, iPad]
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: iphone-app-simulator
+          path: ${{ runner.temp }}/simulator
+      - name: Unpack the app
+        run: tar -xzf "$RUNNER_TEMP/simulator/Agenthail-simulator.tar.gz" -C "$RUNNER_TEMP"
       - name: Open the app and check it stays open
         run: scripts/iphone-app.sh launch "$RUNNER_TEMP/Agenthail.app" "${{ matrix.device }}" "$RUNNER_TEMP/launch.png"
       - uses: actions/upload-artifact@v7
