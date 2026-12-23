@@ -545,7 +545,7 @@ fn touch_question_line(s: &App, x: &Session, k: &Kit) -> El {
         )
         .on_press(move |s: &mut App, tx: &mut Tx| {
             answer_in_panel(s, &id);
-            tx.scroll_key_to("own-asks", 0.0);
+            beside::land::<App>("panel-decisions", "own-asks", tx);
         });
     col().w_full().items_center().pb(space::S12).child(col().w_full().max_w(look::COLUMN).px(look::COLUMN_PAD - space::S8).child(line))
 }

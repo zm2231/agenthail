@@ -1,9 +1,11 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use agenthail_ui::form;
 use agenthail_ui::nav::{ProjectView, Route};
-use rune::{Drag, El, Phase, ScrollPos, Tx, el};
+use agenthail_ui::wake::{self, Window};
+use rune::{Drag, El, Phase, ScrollPos, Tx, col, el};
 
 use crate::App;
 
@@ -11,6 +13,9 @@ const FLUNG: f32 = 50.0;
 
 thread_local! {
     static AT: RefCell<HashMap<String, f32>> = RefCell::default();
+    static CARET: Cell<[(Option<[f32; 4]>, f32); 2]> = const { Cell::new([(None, 0.0); 2]) };
+    static LANDING: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
+    static SHOWN: RefCell<[Option<Typing>; 2]> = const { RefCell::new([None, None]) };
 }
 
 pub fn remember(list: &str) -> impl Fn(ScrollPos) + 'static {
@@ -27,19 +32,92 @@ pub fn scrolls(list: &str, scroller: El, inset: f32) -> El {
     scrolls_in::<App>(list, None, scroller, inset)
 }
 
+pub fn scrolls_headed(list: &str, scroller: El, inset: f32) -> El {
+    wide::<App>(list, None, scroller, inset, Starts::Beside)
+}
+
 pub fn scrolls_rows(list: &str, rows: Option<&str>, scroller: El, inset: f32) -> El {
-    scrolls_in::<App>(list, rows, scroller, inset)
+    wide::<App>(list, rows, scroller, inset, Starts::Beside)
 }
 
 pub fn scrolls_in<S: super::keep::Screen + 'static>(list: &str, rows: Option<&str>, scroller: El, inset: f32) -> El {
+    wide::<S>(list, rows, scroller, inset, Starts::Below)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Starts {
+    Below,
+    Beside,
+}
+
+fn wide<S: super::keep::Screen + 'static>(list: &str, rows: Option<&str>, scroller: El, inset: f32, starts: Starts) -> El {
     if !form::touch() {
         return scroller.key(list.to_string());
     }
+    AT.with_borrow_mut(|lists| *lists.entry(list.to_string()).or_insert(0.0));
     let scroller = super::keep::kept::<S>(list, rows, scroller.key(list.to_string()).chain_scroll_offset(remember(list)));
     match form::beside_clock() {
         0.0 => scroller,
-        clock => scroller.w(form::column() - inset + clock).shrink_by(0.0).pr(inset + clock),
+        clock => scroller.w(form::column() - inset + clock).shrink_by(0.0).pr(inset).children(stop(under_clock(list), starts)),
     }
+}
+
+/// The page's first block, laid out beside the clock on the folded cover and at least as tall as what is left of it, so
+/// the next block starts below the clock at full width. `above` is the page's own padding over the block. Use it for a
+/// block that fills most of that height, about 130 points: a shorter one leaves a hole under it, and a page that has
+/// nothing taller should start below the clock with [`scrolls`].
+pub fn head(list: &str, above: f32, block: El) -> El {
+    if !form::touch() {
+        return block;
+    }
+    let left = if form::beside_clock() > 0.0 { (under_clock(list) - above).max(0.0) } else { 0.0 };
+    col().key("beside-clock").w_full().shrink_by(0.0).min_h(left).pr(form::beside_clock()).child(block)
+}
+
+fn under_clock(list: &str) -> f32 {
+    let bottom = form::clock_bottom();
+    if bottom <= 0.0 {
+        return 0.0;
+    }
+    let top = rune::memo::window_layout_with(list, |r| r[1]).unwrap_or(form::shape().safe[0] + form::TARGET);
+    (bottom - top).max(0.0)
+}
+
+const STUCK: f32 = 1.0;
+
+// Rune stops a revealed row clear of whatever is stuck at the top of its list, and an element counts as stuck only once
+// it has moved, so this one sits a point lower than its own place.
+fn stop(clock: f32, starts: Starts) -> Option<El> {
+    let h = clock - STUCK;
+    let e = (h > 0.0).then(|| el().key("clock-stop").w_full().h(h).shrink_by(0.0).sticky_top(STUCK).no_scroll_anchor().a11y_hidden())?;
+    Some(match starts {
+        Starts::Below => e.mb(STUCK),
+        Starts::Beside => e.mb(-h),
+    })
+}
+
+pub fn land<S: 'static>(list: &str, key: &str, tx: &mut Tx) {
+    tx.scroll_key_to(key.to_string(), 0.0);
+    if form::beside_clock() > 0.0 {
+        LANDING.replace(Some((list.to_string(), key.to_string())));
+        wake::poke();
+    }
+}
+
+fn landed<S: 'static>(tx: &mut Tx) {
+    let Some((list, key)) = LANDING.take() else { return };
+    tx.read_layout(list, move |_: &mut S, rect, tx| {
+        if let Some(rect) = rect {
+            tx.scroll_key_to(key, (form::clock_bottom() - rect[1]).max(0.0));
+        }
+    });
+}
+
+pub fn settle<S: 'static>(window: Window, tx: &mut Tx) {
+    if window == Window::Main {
+        landed::<S>(tx);
+    }
+    typing::<S>(window, tx);
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -123,16 +201,81 @@ pub fn strip<S: Slides + 'static>(key: &str, wide: f32, under: impl Fn(&S) -> Op
 const BAND_FADE: f32 = 24.0;
 const ROOM_LEAST: f32 = 200.0;
 
-pub fn clock_cover(s: &App, k: &rune_kit::Kit) -> Option<El> {
+pub fn clock_cover<S: Slides + 'static>(list: Option<Under>, top: f32, ground: rune::Color, k: &rune_kit::Kit) -> Option<El> {
     let clock = form::beside_clock();
-    let chat = matches!(page(s), Some(Under::List(list)) if list.starts_with("transcript-"));
-    if clock <= 0.0 || !chat {
+    let tall = form::clock_bottom() - top;
+    let Some(under @ Under::List(_)) = list else { return None };
+    let chat = matches!(&under, Under::List(list) if list.starts_with("transcript-"));
+    let soft = if chat { k.text(agenthail_ui::theme::BODY).line_px() } else { agenthail_ui::theme::space::S8 };
+    if clock <= 0.0 || tall <= 0.0 {
         return None;
     }
-    let ground = agenthail_ui::theme::ground();
-    let solid = el().key("clock-band").w(clock).h(form::clock_bottom()).fill(ground);
-    let fade = el().key("clock-band-fade").w(clock).h(k.text(agenthail_ui::theme::BODY).line_px()).linear_gradient(std::f32::consts::PI, vec![(0.0, ground), (1.0, rune::Color { a: 0.0, ..ground })]);
-    Some(rune::col().pin(None, Some(0.0), Some(0.0), None).a11y_hidden().child(solid).child(fade))
+    let solid = strip("clock-band", clock, move |_: &S| Some(under.clone())).h(tall).fill(ground);
+    let fade = el().key("clock-band-fade").w(clock).h(soft).linear_gradient(std::f32::consts::PI, vec![(0.0, ground), (1.0, rune::Color { a: 0.0, ..ground })]);
+    Some(col().pin(None, Some(0.0), Some(0.0), None).a11y_hidden().child(solid).child(fade))
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Typing {
+    field: String,
+    caret: Option<[u32; 2]>,
+    keyboard: u32,
+}
+
+pub fn caret(window: Window, at: Option<[f32; 4]>) {
+    let mut all = CARET.get();
+    let now = (at, form::shape().keyboard);
+    if std::mem::replace(&mut all[window as usize], now) != now {
+        CARET.set(all);
+        match window {
+            Window::Main => wake::MAIN.ring(),
+            Window::Settings => wake::SETTINGS.ring(),
+        }
+    }
+}
+
+#[cfg(test)]
+pub fn caret_now() -> Option<[f32; 4]> {
+    CARET.get()[Window::Main as usize].0
+}
+
+fn inside(path: &str, list: &str, key: &str) -> String {
+    let mut steps: Vec<_> = path.split('/').skip_while(|part| *part != list).filter(|part| !part.starts_with('#')).collect();
+    steps.pop();
+    steps.push(key);
+    steps.join("/")
+}
+
+fn typing<S: 'static>(window: Window, tx: &mut Tx) {
+    let shape = form::shape();
+    let field = (form::touch() && shape.keyboard > 0.0 && tx.text_focused()).then(|| tx.focused_path().map(str::to_string)).flatten();
+    let list = field.as_ref().and_then(|path| AT.with_borrow(|lists| lists.keys().find(|list| path.split('/').any(|part| part == list.as_str())).cloned()));
+    let field = field.zip(list.as_ref()).zip(tx.focused()).map(|((path, list), key)| inside(&path, list, key));
+    let (Some(field), Some(list)) = (field, list) else {
+        SHOWN.with_borrow_mut(|shown| shown[window as usize] = None);
+        return;
+    };
+    let caret = CARET.get()[window as usize].0;
+    let now = Typing { field: field.clone(), caret: caret.map(|c| [c[0].to_bits(), (c[1] + AT.with_borrow(|lists| lists.get(&list).copied().unwrap_or_default())).round().to_bits()]), keyboard: shape.keyboard.to_bits() };
+    if SHOWN.with_borrow(|shown| shown[window as usize].as_ref() == Some(&now)) {
+        return;
+    }
+    SHOWN.with_borrow_mut(|shown| shown[window as usize] = Some(now));
+    let view = Rc::new(Cell::new(None));
+    let seen = view.clone();
+    tx.read_layout(list.clone(), move |_: &mut S, rect, _| seen.set(rect));
+    tx.read_layout(field, move |_: &mut S, rect, tx| {
+        let (Some(rect), Some(view)) = (rect, view.get()) else { return };
+        let by_clock = rect[0] + rect[2] > shape.size.0 - form::beside_clock();
+        let from = if by_clock { form::clock_bottom().max(view[1]) } else { view[1] };
+        let to = (view[1] + view[3]).min(shape.size.1 - shape.keyboard);
+        let [_, y, _, h] = if rect[3] <= to - from { rect } else { caret.unwrap_or(rect) };
+        let by = if y < from { y - from } else { (y + h - to).max(0.0).min(y - from) };
+        if by.abs() > 0.5 {
+            let at = AT.with_borrow(|lists| lists.get(&list).copied().unwrap_or_default());
+            tx.scroll_to_y(list, at + by);
+        }
+    });
 }
 
 pub struct Band {

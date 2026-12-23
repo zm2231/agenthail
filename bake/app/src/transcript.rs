@@ -697,8 +697,8 @@ pub fn view(s: &App, id: &str, k: &Kit) -> El {
     let top_fade = form::touch().then(|| k.text(agenthail_ui::theme::BODY).line_px());
     let stack = stack.pt(band.as_ref().map_or(0.0, |b| b.clear).max(top_fade.unwrap_or(0.0)));
     let mut scroll = crate::shell::beside::scrolls_rows(&format!("transcript-{id}"), Some(&format!("rows-{id}")), scroller, 0.0).scroll_margin(under).chain_scroll_offset(watch_end(id.to_string()));
-    if band.is_some() {
-        scroll = scroll.pr(0.0);
+    if band.is_none() {
+        scroll = scroll.pr(form::beside_clock());
     }
     scroll = crate::shell::swipe::measured(s, scroll, |s, r| s.cover.set_view(r));
     if let Some(earlier) = earlier_el(s, id, k) {

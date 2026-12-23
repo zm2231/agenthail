@@ -20,9 +20,11 @@ pub enum Shown {
 const FILTERS: [(Shown, &str, &str); 3] = [(Shown::NeedYou, "Need you", "You"), (Shown::Lead, "Handled by lead", "Lead"), (Shown::All, "All", "All")];
 const PAGE_WIDTH: &str = "decisions-page-width";
 const NARROW: f32 = 420.0;
+const NARROW_TOUCH: f32 = 455.0;
 
-fn narrow(s: &App) -> bool {
-    ui::fit_width(s, PAGE_WIDTH).is_some_and(|w| w < NARROW)
+fn narrow(s: &App, k: &Kit) -> bool {
+    let least = if agenthail_ui::form::touch() { k.text_size(NARROW_TOUCH) / agenthail_ui::form::text_scale() } else { NARROW };
+    ui::fit_width(s, PAGE_WIDTH).is_some_and(|w| w < least)
 }
 
 const ANSWERED_KEPT: usize = 64;
@@ -155,7 +157,7 @@ pub(crate) fn problem(said: String, k: &Kit) -> El {
 
 fn filter(s: &App, k: &Kit) -> El {
     let at = FILTERS.iter().position(|(f, ..)| *f == s.ov.inbox.shown).unwrap_or(0);
-    let short = narrow(s);
+    let short = narrow(s, k);
     let labels: Vec<&str> = FILTERS.iter().map(|(_, long, brief)| if short { *brief } else { *long }).collect();
     let control = SegmentedControl::new(&labels, Some(at)).label("Show decisions").fit().on_pick(|s: &mut App, i, _| s.ov.inbox.shown = FILTERS[i].0).build(k);
     row().key("decisions-filter").child(control)
@@ -229,11 +231,11 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &str, main_kit: &Kit) -> El {
         .children((!one_page).then(|| ui::avatar(&name, &k)))
         .child(col().gap(2.0).grow(1.0).min_w(k.text_size(160.0)).child(text("Decisions".to_string()).font(k.text(PAGE)).color(agenthail_ui::theme::ink())).child(text(line).key("decisions-summary").font(k.text(META)).color(agenthail_ui::theme::ink2()).wrap().w_full()))
         .child(filter(s, &k));
-    let gutter = if narrow(s) { 16.0 } else { 32.0 };
+    let gutter = agenthail_ui::form::gutter(if narrow(s, &k) { 16.0 } else { 32.0 });
     let page = col().w_full().items_center().gap(12.0).px(gutter).pt(24.0).pb(48.0).child(heading).child(body(s, key, &name, &k, main_kit)).on_layout(|s: &mut App, r: [f32; 4]| ui::keep_width(s, PAGE_WIDTH, r[2]));
     let main = crate::shell::beside::scrolls("decisions-page", col().w_full().h_full().scroll(ScrollSpec { stick_bottom: false }), 0.0).child(page);
     let project = key.to_string();
-    let short = narrow(s);
+    let short = narrow(s, &k);
     let named = (one_page || !short) && !name.is_empty();
     let page_named = !one_page && !short;
     let crumb = row()

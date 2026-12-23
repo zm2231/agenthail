@@ -5,6 +5,7 @@ use rune_kit::{Kit, KitCx};
 use agenthail_ui::form::{self, Fold, Form, Holes, Shape, TARGET};
 use agenthail_ui::page::{Detail, Page};
 use agenthail_ui::theme::{self, META, space};
+use agenthail_ui::wake::Window;
 
 use super::beside;
 use super::swipe::{self, What};
@@ -24,7 +25,7 @@ pub struct Drawer {
     floor: usize,
 }
 
-pub fn measure<S>(cx: &Cx<S>) {
+pub fn measure<S>(cx: &Cx<S>, window: Window) {
     if !form::follows_width() {
         return;
     }
@@ -36,6 +37,9 @@ pub fn measure<S>(cx: &Cx<S>) {
     });
     let holes = Holes::new(cx.display_features().iter().filter(|f| f.is_occluding() && !f.separating).map(|f| f.bounds));
     form::set(Shape { form: form::for_width(size.0), size, safe: cx.safe_area(), keyboard: cx.keyboard_inset(), fold, holes });
+    let typing = form::shape().keyboard > 0.0;
+    let roots: &[&str] = if window == Window::Main { &["one-page", "wide-page", "half-open"] } else { &["settings-narrow"] };
+    beside::caret(window, typing.then(|| roots.iter().find_map(|root| cx.caret(root))).flatten());
 }
 
 pub fn depth(s: &App) -> usize {
@@ -143,7 +147,8 @@ fn drawer(s: &App, sidebar: El, shape: Shape, still: bool, k: &Kit) -> Vec<El> {
         .pr(end + space::S8)
         .child(col().w_full().grow(1.0).min_h(0.0).child(sidebar))
         .child(foot(s, k))
-        .children(whole.then(|| beside::edge("sidebar-beside-clock", clock_in(shape), beside::sidebar)).flatten());
+        .children(whole.then(|| beside::edge("sidebar-beside-clock", clock_in(shape), beside::sidebar)).flatten())
+        .children(whole.then(|| beside::clock_cover::<App>(beside::sidebar(s), 0.0, theme::ground(), k)).flatten());
     let body = if whole { body } else { body.claims_drag_axis(true).on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| swipe::sidebar_away(s, d, w, still, tx)) };
     let shade = (!whole).then(|| shade("sidebar-shade", still, |s| s.ov.drawer.open = false));
     match pulled {
@@ -163,7 +168,7 @@ fn sheet(s: &App, detail: Detail, shape: Shape, still: bool, k: &Kit) -> Vec<El>
     let (pulled, pane, (dx, dy)) = if shape.form == Form::Compact {
         let h = sheet_height(shape);
         let head = col().key("panel-grip").w_full().child(row().w_full().h(space::S12).center().child(el().size(36.0, 4.0).radius(2.0).fill(theme::line()))).child(head).on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| swipe::grip(s, d, h, still, tx));
-        let pane = pane.w_full().h(h + SHEET_RADIUS).pin(Some(0.0), None, Some(0.0), Some(-SHEET_RADIUS)).radius(SHEET_RADIUS).clip_soft(0.0).pl(left).pr(right).pb(bottom.max(shape.keyboard) + SHEET_RADIUS).child(head).child(body).children(strip);
+        let pane = pane.w_full().h(h + SHEET_RADIUS).pin(Some(0.0), None, Some(0.0), Some(-SHEET_RADIUS)).radius(SHEET_RADIUS).clip_soft(0.0).pl(left).pr(right).pb(bottom.max(shape.keyboard) + SHEET_RADIUS).child(head).child(body).children(strip).children(beside::clock_cover::<App>(beside::panel(s), shape.size.1 - h + SHEET_RADIUS, theme::raised(), k).map(|c| c.pin(None, Some(SHEET_RADIUS), Some(0.0), None)));
         (swipe::slide(s, What::Sheet), pane, (0.0, h))
     } else {
         let w = panel_width(shape);
@@ -211,7 +216,7 @@ fn frame_in(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, shape: S
         .children(crate::ui::connect::bar(s, main_kit).map(|b| row().key("page-link").w_full().px(space::S16).py(space::S4).child(b)))
         .child(col().key("page-body").w_full().grow(1.0).min_h(0.0).child(body))
         .children(beside::edge("page-beside-clock", clock_by(shape, beside::page(s)), beside::page))
-        .children(beside::clock_cover(s, main_kit));
+        .children(beside::clock_cover::<App>(beside::page(s), 0.0, theme::ground(), main_kit));
     let front = el().key(format!("page-{}", depth(s))).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(theme::ground()).transition(Transition::none());
     if swipe::peeking(s) {
         return front.instant_entrances().child(main);

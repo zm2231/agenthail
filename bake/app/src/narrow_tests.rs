@@ -824,9 +824,7 @@ fn a_finger_beside_the_clock_scrolls_the_page_and_a_tap_there_does_nothing() {
         if end { stroke(rt, high, low) } else { stroke(rt, low, high) }
         let after = rt.scroll_offset_f64(list).unwrap().1;
         assert!((after - before).abs() > 20.0, "{list} scrolls: {before} to {after}");
-        for e in rt.elements().iter().filter(|e| list != "transcript-a" && !e.exiting && e.text.is_some() && e.path.contains(list)) {
-            assert!(e.rect[0] + e.rect[2] <= w - clock + 0.5, "{list}: {:?} runs into the column: {:?}", e.text, e.rect);
-        }
+        assert!(rt.presented("clock-band").is_some(), "{list}: what scrolls beside the clock is covered");
         let (route, drawer) = (rt.state.route().cloned(), rt.state.ov.drawer.open);
         for part in [0.1, 0.3, 0.5] {
             let (x, y) = (w - clock / 2.0, y + tall * part);

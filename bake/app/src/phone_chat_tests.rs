@@ -185,6 +185,8 @@ fn on_touch_the_waiting_line_is_two_lines_a_finger_tall_and_opens_the_question_i
                 rt.touch(3, rune::TouchPhase::Started, x, y, 0.0);
                 rt.touch(3, rune::TouchPhase::Ended, x, y, 0.1);
                 frames(rt);
+                settle_poll(rt);
+                frames(rt);
             };
             if scale == Some(1.6) {
                 tap(&mut rt);
@@ -200,7 +202,7 @@ fn on_touch_the_waiting_line_is_two_lines_a_finger_tall_and_opens_the_question_i
             assert_eq!(tab.as_deref(), Some("Decisions · 3"), "{at}: and so does the tab");
             let heading = rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("/own-asks/") && e.text.as_deref() == Some(ASKS[1].1)).map(|e| e.rect);
             let view = presented(&rt, "panel-decisions");
-            assert!(heading.is_some_and(|h| h[1] >= view[1] - 0.5 && h[1] + h[3] <= view[1] + view[3] + 0.5), "{at}: the question it named is in view: {heading:?} in {view:?}");
+            assert!(heading.is_some_and(|h| h[1] >= form::clock_bottom() - 0.5 && h[1] >= view[1] - 0.5 && h[1] + h[3] <= view[1] + view[3] + 0.5), "{at}: the question it named is in view: {heading:?} in {view:?}");
         }
     }
     crate::look::release_text_scale();

@@ -6,7 +6,7 @@ use super::*;
 
 
 #[derive(Clone, Copy, PartialEq)]
-enum Data {
+pub(super) enum Data {
     Busy,
     Empty,
     LeadWorking,
@@ -63,7 +63,7 @@ const CATCH_UP: &str = "The sidebar width fix is in build and the dock badge is 
 
 const LONG_NAME: &str = "The phone and folding phone layout audit for the installed app";
 
-fn opened(dir: &Dir, size: (f32, f32), shape: impl FnOnce(&mut Runtime<App>), data: Data, dark: bool) -> Runtime<App> {
+pub(super) fn opened(dir: &Dir, size: (f32, f32), shape: impl FnOnce(&mut Runtime<App>), data: Data, dark: bool) -> Runtime<App> {
     opened_from(dir, size, shape, data, dark, false)
 }
 

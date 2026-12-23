@@ -65,7 +65,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     crate::over::layout::touched();
     #[cfg(test)]
     agenthail_ui::rows::built::viewed();
-    crate::shell::narrow::measure(cx);
+    crate::shell::narrow::measure(cx, agenthail_ui::wake::Window::Main);
     let in_session = s.selected().is_some() || matches!(s.route(), Some(agenthail_ui::nav::Route::NewSession { .. }));
     crate::look::frame(cx, in_session, true, |cx, themes| window(s, cx, &themes.chrome, in_session, true))
 }

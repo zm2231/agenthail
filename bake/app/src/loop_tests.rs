@@ -80,6 +80,8 @@ mod lanes;
 mod phone;
 #[path = "phone_pages_tests.rs"]
 mod phone_pages;
+#[path = "phone_frame_tests.rs"]
+mod phone_frame;
 #[path = "home_tests.rs"]
 mod home;
 #[path = "need_count_tests.rs"]

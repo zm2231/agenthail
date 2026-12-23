@@ -383,9 +383,8 @@ fn a_finger_beside_the_clock_scrolls_settings() {
         rt.touch(7, rune::TouchPhase::Ended, w - clock / 2.0, 180.0, at + 0.6);
         settle(rt);
         assert!(rt.scroll_offset_f64(list).unwrap().1 > 20.0, "{list} scrolls");
-        for e in rt.elements().iter().filter(|e| !e.exiting && e.text.is_some() && e.path.contains(list)) {
-            assert!(e.rect[0] + e.rect[2] <= w - clock + 0.5, "{list}: {:?} runs into the column", e.text);
-        }
+        let cover = rt.presented("clock-band").unwrap_or_else(|| panic!("{list}: the clock's corner is covered")).0;
+        assert_eq!((cover[0], cover[1] + cover[3]), (w - clock, 174.0), "{list}");
     };
     scrolled(&mut rt, "settings-tabs");
     rt.wheel(100.0, 300.0, 20000.0);

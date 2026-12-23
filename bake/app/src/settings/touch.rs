@@ -210,7 +210,7 @@ fn stacked(s: &Prefs, page: El, shape: Shape, still: bool, k: &Kit) -> El {
     let far = shape.size.0;
     let whole = || el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(theme::ground());
     let slide = s.touch.slide.as_ref();
-    let first = col().w_full().h_full().pt(top).pl(left).pr(right).child(heading(true, k)).child(list(s, true, bottom, k));
+    let first = col().w_full().h_full().pt(top).pl(left).pr(right).child(heading(true, k)).child(list(s, true, bottom, k)).children(cover(TAB_LIST, k));
     let first = if s.touch.open { first.inert().a11y_hidden() } else { first };
     let under = whole().key("settings-list").child(first);
     let under = match slide {
@@ -220,7 +220,7 @@ fn stacked(s: &Prefs, page: El, shape: Shape, still: bool, k: &Kit) -> El {
     let mut root = el().key("settings-panes").w_full().h_full().clip_soft(0.0).child(under);
     if s.touch.open {
         let bar = row().w_full().h(TARGET).pl(space::S4).pr(space::S4).items_center().child(bar_button("settings-back", &agenthail_ui::icons::CHEVRON_LEFT, "Back to Settings", k).on_press(back)).child(title(s, k)).child(done(k));
-        let front = whole().key("settings-front").child(col().key("settings-main").w_full().h_full().pt(top).pl(left).pr(right).pb(shape.keyboard).child(bar).child(page_of(s, page, k)));
+        let front = whole().key("settings-front").child(col().key("settings-main").w_full().h_full().pt(top).pl(left).pr(right).pb(shape.keyboard).child(bar).child(page_of(s, page, k)).children(cover("settings-scroll", k)));
         let front = swipe::sideways(front, move |s: &mut Prefs, d, tx| swiped(s, d, far, still, tx));
         root = root.child(match slide {
             Some(slide) => front.transition(Transition::none()).live_offset(slide.moving.smooth_with(spring())),
@@ -236,6 +236,10 @@ fn stacked(s: &Prefs, page: El, shape: Shape, still: bool, k: &Kit) -> El {
 
 pub fn side_width() -> f32 {
     SIDE_WIDTH * form::text_scale()
+}
+
+fn cover(list: &str, k: &Kit) -> Option<El> {
+    beside::clock_cover::<Prefs>(beside::Under::list(list), 0.0, theme::ground(), k)
 }
 
 fn page_strip() -> Option<El> {
