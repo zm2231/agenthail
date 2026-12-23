@@ -18,6 +18,12 @@ pub struct Asks {
     replying: HashSet<String>,
 }
 
+impl Asks {
+    pub(crate) fn show(&mut self, owner: &str, request: &str) {
+        self.shown.insert(owner.to_string(), request.to_string());
+    }
+}
+
 #[derive(Clone)]
 pub(crate) enum Route {
     Session(String),
