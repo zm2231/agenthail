@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"maps"
 	"net/http"
 	"os"
 	"slices"
@@ -24,7 +23,6 @@ const (
 )
 
 type limitStops struct {
-	seen   map[string]registry.UsageLimitRead
 	offers *limitOffers
 	claims limitSwitchClaims
 }
@@ -99,11 +97,10 @@ func (d *Daemon) sweepLimitStops(ctx context.Context, now time.Time) {
 		d.log.Printf("list sessions for usage-limit stops: %s", err)
 		return
 	}
-	if d.limitStops.seen == nil {
-		if d.limitStops.seen, err = d.Registry.UsageLimitReads(); err != nil {
-			d.log.Printf("read which transcripts were searched for usage-limit stops: %s", err)
-			return
-		}
+	searched, err := d.Registry.UsageLimitReads()
+	if err != nil {
+		d.log.Printf("read which transcripts were searched for usage-limit stops: %s", err)
+		return
 	}
 	done := map[string]registry.UsageLimitRead{}
 	recorded := map[string]registry.LimitResume{}
@@ -141,7 +138,7 @@ func (d *Daemon) sweepLimitStops(ctx context.Context, now time.Time) {
 			continue
 		}
 		read := registry.UsageLimitRead{Transcript: transcript, ModifiedNS: info.ModTime().UnixNano(), Size: info.Size(), Rules: reader.UsageLimitRules()}
-		if d.limitStops.seen[session.ID] == read {
+		if searched[session.ID] == read {
 			continue
 		}
 		operationCtx, cancel := context.WithTimeout(ctx, surfaceOperationTimeout)
@@ -168,7 +165,6 @@ func (d *Daemon) sweepLimitStops(ctx context.Context, now time.Time) {
 	if err := d.Registry.SaveUsageLimitReads(done); err != nil {
 		d.log.Printf("save which transcripts were searched for usage-limit stops: %s", err)
 	}
-	maps.Copy(d.limitStops.seen, done)
 	d.limitStops.offers.forget()
 }
 
