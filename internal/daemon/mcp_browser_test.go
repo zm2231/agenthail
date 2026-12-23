@@ -3,6 +3,7 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -343,6 +344,48 @@ func TestAnAgentRunsJavaScriptOnlyInItsOwnTabAndWaitsForASelectorOrAnExpression(
 	}
 	if code := refusalCode(t, f.child, "agenthail_browser", map[string]any{"action": "evaluate", "tab": tab, "expression": "1"}); code != "not_found" {
 		t.Fatalf("another session's evaluate: code %q", code)
+	}
+}
+
+func TestAScriptThatADialogInterruptsIsStillStopped(t *testing.T) {
+	f := newBrowserFixture(t)
+	eventually(t, "the browser host answers", func() bool { return f.host.Status().State != browserhost.StateUnavailable })
+	tab := browse(t, f.parent, map[string]any{"action": "open", "url": f.page})["tab"].(string)
+	waiting := browse(t, f.parent, map[string]any{"action": "wait", "tab": tab, "expression": "() => { confirm('Go?'); for (;;) {} }", "seconds": 1})
+	if dialog, _ := waiting["dialog"].(map[string]any); dialog["message"] != "Go?" {
+		t.Fatalf("a wait that opens a dialog = %v", waiting)
+	}
+	browse(t, f.parent, map[string]any{"action": "dialog", "tab": tab, "accept": true})
+	eventually(t, "the tab answers again", func() bool {
+		result, err := f.parent.CallTool(context.Background(), &mcp.CallToolParams{Name: "agenthail_browser", Arguments: map[string]any{"action": "evaluate", "tab": tab, "expression": "document.title", "seconds": 1}})
+		return err == nil && !result.IsError
+	})
+}
+
+func TestAListOfTabsAlwaysFitsTheResult(t *testing.T) {
+	list := func(count int, url string) map[string]any {
+		tabs := make([]any, count)
+		for i := range tabs {
+			tabs[i] = map[string]any{"tab": fmt.Sprintf("t%012d", i), "url": url, "title": "Title", "dialog": map[string]any{"type": "alert", "message": strings.Repeat("&", 900)}}
+		}
+		out := map[string]any{"tabs": tabs}
+		fitTabs(out)
+		if encoded, err := json.Marshal(out); err != nil || len(encoded) > mcpOutputLimit {
+			t.Fatalf("%d tabs encode to %d bytes, err %v", count, len(encoded), err)
+		}
+		return out
+	}
+	long := "https://example.com/?" + strings.Repeat("q", 2000)
+	if out := list(2, long); out["tabs"].([]any)[1].(map[string]any)["url"] != long {
+		t.Error("tabs that fit were shortened")
+	}
+	if out := list(20, long); len(out["tabs"].([]any)) != 20 || out["omitted"] != nil {
+		t.Errorf("of 20 tabs %d are listed, omitted %v", len(out["tabs"].([]any)), out["omitted"])
+	}
+	out := list(2000, long)
+	kept := len(out["tabs"].([]any))
+	if kept < 20 || out["omitted"] != fmt.Sprintf("%d newer tabs are left out; close some of these to see them.", 2000-kept) {
+		t.Errorf("of 2000 tabs %d are listed, omitted %v", kept, out["omitted"])
 	}
 }
 

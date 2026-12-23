@@ -55,7 +55,13 @@ keeps the only record of tabs:
   are never shared between sessions. A tab id from another owner answers
   `not_found`, the same as a closed one.
 - Tabs stay open with no client connected and between turns. Archiving a
-  session calls `tabs.closeOwner`, which closes its tabs and its context.
+  session calls `tabs.closeOwner`, which closes its tabs and its context. It
+  fails when Chromium has not confirmed that in 12 seconds, and the daemon logs
+  it. The close stays requested and completes when Chromium answers, so the
+  daemon does not repeat it; a Chromium that never answers ends with its host.
+- The daemon shortens long addresses, titles and dialog messages when a `list`
+  would exceed the tool result limit. If that is not enough it leaves out the
+  newest tabs and says how many in `omitted`.
 - `tabs.list` reads the host; nothing is cached in the daemon. When the host
   or Chromium restarts, every tab is gone: `list` is empty, an old id answers
   `not_found` (tab ids are random, so one never names a newer tab), and `open`
@@ -66,7 +72,8 @@ keeps the only record of tabs:
   `snapshot`. When the whole result fits the caller's `limit` (encoded bytes,
   counting `<`, `>` and `&` as the daemon's six-byte escapes), `snapshot` is the
   whole tree and `truncated` is false. Otherwise `snapshot` is its head, cut at
-  a line to fit, `truncated` is true and `full` says, in words a model reads,
+  a line to fit (a line over an eighth of the limit is itself cut and ends in
+  `…`, which is not in the file), `truncated` is true and `full` says, in words a model reads,
   that the whole tree is in `file` and its refs are valid until the next
   snapshot. The daemon passes `limit` 512 bytes under its 16 KiB tool result
   limit, so a snapshot is never refused for its size. Every tab result cuts

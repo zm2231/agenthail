@@ -2,7 +2,9 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/zm2231/agenthail/internal/browserhost"
@@ -73,6 +75,9 @@ func (d *Daemon) mcpBrowser(ctx context.Context, caller *mcpCaller, input mcpBro
 	if input.Action == "open" {
 		out["next"] = browserHowTo
 	}
+	if input.Action == "list" {
+		fitTabs(out)
+	}
 	if file, _ := out["file"].(string); save != "" && file != "" {
 		if err := saveScreenshot(file, save); err != nil {
 			return nil, err
@@ -135,6 +140,42 @@ func browserCall(owner string, input mcpBrowserInput) (map[string]any, time.Dura
 		return nil, 0, refuse("invalid", "action must be servers, open, navigate, snapshot, text, links, scroll, dismiss, screenshot, act, wait, evaluate, dialog, resize, list or close.")
 	}
 	return params, timeout, nil
+}
+
+func fitTabs(out map[string]any) {
+	tabs, _ := out["tabs"].([]any)
+	fitting := func() int {
+		used := 0
+		for i, tab := range tabs {
+			encoded, _ := json.Marshal(tab)
+			if used += len(encoded) + 1; used > browserTextLimit {
+				return i
+			}
+		}
+		return len(tabs)
+	}
+	for _, width := range []int{300, 60} {
+		if fitting() == len(tabs) {
+			return
+		}
+		for _, tab := range tabs {
+			entry, _ := tab.(map[string]any)
+			dialog, _ := entry["dialog"].(map[string]any)
+			clipField(entry, "url", width)
+			clipField(entry, "title", width)
+			clipField(dialog, "message", width)
+		}
+	}
+	if kept := fitting(); kept < len(tabs) {
+		out["tabs"] = tabs[:kept]
+		out["omitted"] = fmt.Sprintf("%d newer tabs are left out; close some of these to see them.", len(tabs)-kept)
+	}
+}
+
+func clipField(fields map[string]any, name string, width int) {
+	if text, ok := fields[name].(string); ok {
+		fields[name] = clipHead(text, width)
+	}
 }
 
 func (d *Daemon) browserRefusal(err error) error {
