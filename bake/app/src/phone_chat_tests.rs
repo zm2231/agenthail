@@ -376,3 +376,52 @@ fn on_touch_a_drag_on_a_message_never_opens_its_actions_and_a_tap_right_after_op
     }
 }
 
+
+#[test]
+fn on_touch_the_message_box_corners_never_show_the_words_behind_it() {
+    if !isolated("phone_pages::chat::on_touch_the_message_box_corners_never_show_the_words_behind_it") {
+        return;
+    }
+    form::follow_width();
+    for dark in [false, true] {
+        for screen in Screen::ALL {
+            let at = format!("{} {}", screen.name(), if dark { "dark" } else { "light" });
+            let dir = Dir::new("box-corners");
+            let mut rt = chat_open(&dir, screen, Data::Busy, dark, "a", Chat::Long);
+            rt.set_keyboard_inset(0.0);
+            settle(&mut rt);
+            let bx = presented(&rt, "composer-box");
+            let end = offset(&rt);
+            let behind = |rt: &Runtime<App>| rt.elements().into_iter().any(|e| !e.exiting && e.path.contains("/rows-a/") && e.text.as_deref().is_some_and(|t| t.len() > 20) && e.rect[0] <= bx[0] + 2.0 && e.rect[0] + e.rect[2] >= bx[0] + bx[2] - 2.0 && e.rect[1] <= bx[1] + 2.0 && e.rect[1] + e.rect[3] >= bx[1] + 6.0);
+            let mut d = 0.0;
+            while !behind(&rt) {
+                d += 2.0;
+                assert!(d < 400.0, "{at}: a line of words can sit behind the top of the box");
+                rt.update(move |_, tx| tx.scroll_to_y("transcript-a", end - d));
+                settle(&mut rt);
+            }
+            let mut screen_px = super::super::text_scale::Capture::sized(screen.size());
+            let px = screen_px.pixels(&mut rt);
+            let w = screen.size().0 as usize;
+            let at_px = |x: f32, y: f32| {
+                let i = (y as usize * w + x as usize) * 4;
+                [px[i], px[i + 1], px[i + 2]]
+            };
+            let ground = at_px(bx[0] + 1.0, bx[1] + bx[3] + 6.0);
+            let r = agenthail_ui::theme::radius::CARD;
+            for (corner, cx, cy) in [("top left", bx[0] + r, bx[1] + r), ("top right", bx[0] + bx[2] - r, bx[1] + r), ("bottom left", bx[0] + r, bx[1] + bx[3] - r), ("bottom right", bx[0] + bx[2] - r, bx[1] + bx[3] - r)] {
+                for i in 0..r as i32 {
+                    for j in 0..r as i32 {
+                        let x = if cx < bx[0] + bx[2] / 2.0 { bx[0] + i as f32 + 0.5 } else { bx[0] + bx[2] - i as f32 - 0.5 };
+                        let y = if cy < bx[1] + bx[3] / 2.0 { bx[1] + j as f32 + 0.5 } else { bx[1] + bx[3] - j as f32 - 0.5 };
+                        if (x - cx).hypot(y - cy) < r + 1.5 {
+                            continue;
+                        }
+                        let got = at_px(x, y);
+                        assert!(got.iter().zip(ground).all(|(a, b)| a.abs_diff(b) <= 16), "{at}: outside the box's {corner} corner at ({x}, {y}) the page shows, not the words behind it: {got:?} vs {ground:?}");
+                    }
+                }
+            }
+        }
+    }
+}

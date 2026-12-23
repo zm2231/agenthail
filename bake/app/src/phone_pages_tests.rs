@@ -1263,6 +1263,34 @@ fn turning_a_chat_scrolled_up_never_shows_a_frame_of_its_end() {
     }
 }
 
+#[test]
+fn box_corner_shot() {
+    if std::env::var_os("AGENTHAIL_SHOT_DIR").is_none() || !isolated("phone_pages::box_corner_shot") {
+        return;
+    }
+    let Some(mut shots) = Shots::new() else { return };
+    form::follow_width();
+    as_phone();
+    for (look, dark) in [("dark", true), ("light", false)] {
+        for screen in Screen::ALL {
+            let dir = Dir::new("box-corner");
+            let mut rt = chat_open(&dir, screen, Data::Busy, dark, "a", Chat::Long);
+            rt.set_keyboard_inset(0.0);
+            for _ in 0..60 {
+                rt.frame(DT);
+            }
+            let end = offset(&rt);
+            for d in [8.0, 16.0, 24.0] {
+                rt.update(move |_, tx| tx.scroll_to_y("transcript-a", end - d));
+                for _ in 0..30 {
+                    rt.frame(DT);
+                }
+                shots.take(&mut rt, screen.size(), &format!("corner-{}-{look}-{d}", screen.name()));
+            }
+        }
+    }
+}
+
 fn keyed_at_middle(rt: &Runtime<App>, list: &str) -> Option<String> {
     let view = rt.presented(list)?.0;
     let mid = view[1] + view[3] / 2.0;
