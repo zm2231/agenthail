@@ -188,6 +188,7 @@ verify() {
 	same "the minimum iOS" "$(value "$plist" MinimumOSVersion)" 18.0
 	family="$(plutil -extract UIDeviceFamily json -o - "$plist")"
 	same "the device family" "$family" "[1,2]"
+	same "the required device capabilities" "$(plutil -extract UIRequiredDeviceCapabilities json -o - "$plist")" '["arm64"]'
 	same "the icon" "$(value "$plist" CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName)" AppIcon
 	same "the iPad icon" "$(value "$plist" CFBundleIcons~ipad:CFBundlePrimaryIcon:CFBundleIconName)" AppIcon
 	same "the encryption answer" "$(value "$plist" ITSAppUsesNonExemptEncryption)" false
