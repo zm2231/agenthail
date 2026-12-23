@@ -83,12 +83,36 @@ func TestAnExtensionWorksOnlyInTheLedgersThePersonGrantsAndOnlyAsAnOutsideRecord
 	if answer := f.ledgerCall(t, "read", map[string]any{"project": "alpha"}); answer.Code != "" {
 		t.Fatalf("a read of a granted project = %+v", answer)
 	}
+	workSince := func(version string) (ids []string, now string, partial bool) {
+		t.Helper()
+		var read struct {
+			Work    []ledger.WorkItem `json:"work"`
+			Version string            `json:"version"`
+			Partial bool              `json:"partial"`
+		}
+		answer := f.ledgerCall(t, "read", map[string]any{"project": "alpha", "view": "work", "since": version})
+		if answer.Code != "" || json.Unmarshal(answer.Result, &read) != nil {
+			t.Fatalf("reading the work since %q = %+v", version, answer)
+		}
+		for _, item := range read.Work {
+			ids = append(ids, item.ID)
+		}
+		return ids, read.Version, read.Partial
+	}
+	_, empty, _ := workSince("")
 	added := f.ledgerCall(t, "write", map[string]any{"project": "alpha", "op": "work", "request": map[string]any{"action": "add", "text": "imported from the tracker", "fields": map[string]any{"type": "task", "priority": "P2", "labels": []string{"tracker"}}}})
 	var result ledger.WorkResult
 	if added.Code != "" || json.Unmarshal(added.Result, &result) != nil || result.Item.ID == "" {
 		t.Fatalf("an add in a granted project = %+v", added)
 	}
 	item := result.Item.ID
+	changed, version, partial := workSince(empty)
+	if !partial || len(changed) != 1 || changed[0] != item {
+		t.Fatalf("the work since before the add = %v partial=%v; want only %s", changed, partial, item)
+	}
+	if changed, _, partial := workSince(version); !partial || len(changed) != 0 {
+		t.Fatalf("the work since the last read = %v partial=%v; want none", changed, partial)
+	}
 	board, err := f.d.ledgerStore().Board(alpha.key)
 	if err != nil {
 		t.Fatal(err)
