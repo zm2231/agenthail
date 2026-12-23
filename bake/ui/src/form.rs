@@ -64,6 +64,7 @@ impl Holes {
 static FOLLOWS: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
+    static BANNER: Cell<f32> = const { Cell::new(0.0) };
     static SHAPE: Cell<Shape> = const { Cell::new(Shape { form: Form::Window, size: (0.0, 0.0), safe: [0.0; 4], keyboard: 0.0, fold: None, holes: Holes::NONE }) };
 }
 
@@ -85,7 +86,12 @@ pub fn for_width(width: f32) -> Form {
     }
 }
 
-pub fn set(shape: Shape) {
+pub fn banner(height: f32) {
+    BANNER.set(height);
+}
+
+pub fn set(mut shape: Shape) {
+    shape.safe[0] += BANNER.get();
     SHAPE.set(shape);
 }
 

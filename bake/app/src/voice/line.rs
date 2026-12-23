@@ -29,6 +29,13 @@ pub struct Line<D> {
     ended: Option<f64>,
     finishing: bool,
     save_after: f64,
+    read: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Strip {
+    Call(String),
+    Failed,
 }
 
 impl<D: Device> Line<D> {
@@ -38,7 +45,26 @@ impl<D: Device> Line<D> {
         call.trail = trail;
         call.peer("ready", "", 0.0);
         call.visible = false;
-        Line { call, computer: computer.into(), name: name.into(), device, ended: None, finishing: false, save_after: 0.0 }
+        Line { call, computer: computer.into(), name: name.into(), device, ended: None, finishing: false, save_after: 0.0, read: None }
+    }
+
+    pub fn device(&mut self) -> &mut D {
+        &mut self.device
+    }
+
+    pub fn strip(&self) -> Option<Strip> {
+        if self.call.visible {
+            return None;
+        }
+        if self.call.has_local_call() {
+            return Some(Strip::Call(self.call.title()));
+        }
+        (self.call.error.is_some() && self.call.error != self.read).then_some(Strip::Failed)
+    }
+
+    fn called(&self) -> String {
+        let named = if self.call.routed() { Some(self.name.clone()).filter(|n| !n.trim().is_empty()) } else { None };
+        self.call.route_name().or(named).unwrap_or_else(|| "Orchestrator".into())
     }
 
     pub fn show(&mut self, shown: bool) {
@@ -60,6 +86,9 @@ impl<D: Device> Line<D> {
     }
 
     pub fn turn(&mut self, now: f64) -> Option<f64> {
+        if self.call.visible {
+            self.read = self.call.error.clone();
+        }
         if self.wanted(now) {
             let effects = self.call.tick(now);
             self.run(effects, now);
@@ -110,7 +139,10 @@ impl<D: Device> Line<D> {
                     self.device.send(job, within);
                 }
                 Effect::AskMic(attempt) => self.device.ask(&attempt),
-                Effect::PeerStart(attempt) => self.device.start(&attempt, &self.name),
+                Effect::PeerStart(attempt) => {
+                    let name = self.called();
+                    self.device.start(&attempt, &name);
+                }
                 Effect::PeerAnswer(sdp) => self.device.answer(attempt, &sdp),
                 Effect::PeerMute(muted) => self.device.mute(attempt, muted),
                 Effect::PeerEnd => self.device.end(),

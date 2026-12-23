@@ -396,3 +396,30 @@ fn a_start_keeps_its_own_limit_so_a_late_yes_is_still_answered_with_a_hang_up() 
     assert_eq!(rig.line.within(&Req::Start("a1".into()), rig.now), None);
     assert_eq!(rig.line.within(&Req::Stop, rig.now), Some(CONFIRM_SECS));
 }
+
+#[test]
+fn a_running_call_is_named_on_the_other_pages_and_a_failed_one_until_it_was_seen() {
+    let mut rig = Rig::connected();
+    assert_eq!(rig.line.strip(), None, "the call screen itself is open");
+    rig.away();
+    rig.run(1.0);
+    assert!(matches!(rig.line.strip(), Some(Strip::Call(title)) if !title.is_empty()));
+
+    rig.act(Call::hangup);
+    rig.run(5.0);
+    assert_eq!(rig.line.strip(), None, "a call that was hung up leaves nothing behind");
+
+    rig.line.show(true);
+    rig.act(Call::call);
+    rig.run(5.0);
+    rig.away();
+    rig.computer.reach = Reach::Silent;
+    rig.run(65.0);
+    assert!(rig.line.call.hangup_pending || rig.line.call.hangup_unconfirmed);
+    assert_eq!(rig.line.strip(), Some(Strip::Failed));
+    rig.line.show(true);
+    rig.run(1.0);
+    rig.away();
+    rig.run(1.0);
+    assert_eq!(rig.line.strip(), None, "the reason was read on the call screen");
+}

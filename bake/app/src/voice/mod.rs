@@ -7,7 +7,7 @@ mod peer;
 mod phone;
 #[cfg(not(target_os = "ios"))]
 mod scenes;
-mod touch;
+pub(crate) mod touch;
 mod view;
 #[cfg(not(target_os = "ios"))]
 mod window;
@@ -17,6 +17,8 @@ use phone as place;
 #[cfg(not(target_os = "ios"))]
 use window as place;
 pub use place::*;
+#[cfg(target_os = "ios")]
+pub(crate) use view::view;
 
 #[cfg(test)]
 #[path = "window_tests.rs"]
@@ -26,7 +28,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use feed::derive::World;
-use feed::voice::{Activity, Call, Pick, State, Trail};
+use feed::voice::{Activity, Call, Pick, Trail};
 use rune::{TextEdit, Tx};
 
 thread_local! {
@@ -102,7 +104,7 @@ pub struct Win {
     pub desk: place::Desk,
     clock: f64,
     minute: time::OffsetDateTime,
-    wake: agenthail_ui::wake::Wake,
+    pub(crate) wake: agenthail_ui::wake::Wake,
 }
 
 impl Win {
@@ -220,7 +222,7 @@ pub fn take_opened_session() -> Option<String> {
 
 pub fn open_timeline(id: &str) {
     OPENED.with(|o| *o.borrow_mut() = Some(id.to_string()));
-    place::leave();
+    leave();
     agenthail_ui::wake::poke();
 }
 

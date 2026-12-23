@@ -5,8 +5,7 @@ mod alerts;
 #[cfg(target_os = "ios")]
 mod blank;
 #[cfg(target_os = "ios")]
-#[expect(dead_code, reason = "the call screen starts it")]
-mod call;
+pub(crate) mod call;
 #[cfg(target_os = "ios")]
 mod camera;
 #[cfg(target_os = "ios")]

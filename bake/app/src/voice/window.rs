@@ -78,7 +78,7 @@ pub(super) fn new(target: &str) -> (Call, Desk) {
     (call, desk)
 }
 
-pub(super) fn leave() {}
+pub(crate) fn leave() {}
 
 pub(super) fn is_open() -> bool {
     WINDOW.with(|w| w.borrow().is_some())

@@ -785,6 +785,8 @@ pub fn open_link(url: &str) {
 }
 
 pub fn open_settings(url: &str) {
+    #[cfg(target_os = "ios")]
+    device::open_url(url);
     if url.starts_with("x-apple.systempreferences:") {
         let _ = std::process::Command::new("open").arg(url).spawn();
     }

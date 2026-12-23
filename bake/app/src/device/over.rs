@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::thread::LocalKey;
 use std::time::{Duration, Instant};
 
 use dispatch2::{DispatchQueue, DispatchTime};
@@ -10,13 +11,18 @@ use rune::AppSpec;
 use super::cover::{Cover, Standing};
 use super::settle::Settle;
 use crate::settings::{self, Prefs, place::Place};
+use crate::voice::{self, Win};
 
 const OVER_FULL_SCREEN: isize = 5;
 const DRAWN_BY: Duration = Duration::from_millis(50);
 
+type Screen = RefCell<Option<Retained<AnyObject>>>;
+
 thread_local! {
-    static SHOWN: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
-    static SETTLE: RefCell<Settle> = const { RefCell::new(Settle::new()) };
+    static SETTINGS: Screen = const { RefCell::new(None) };
+    static CALL: Screen = const { RefCell::new(None) };
+    static SETTINGS_SETTLE: RefCell<Settle> = const { RefCell::new(Settle::new()) };
+    static CALL_SETTLE: RefCell<Settle> = const { RefCell::new(Settle::new()) };
     static COVER: RefCell<Cover> = const { RefCell::new(Cover::new()) };
 }
 
@@ -24,16 +30,28 @@ struct Over;
 
 impl Place for Over {
     fn show(&self) {
-        present();
+        present(&SETTINGS);
     }
 
     fn hide(&self) {
-        COVER.with_borrow_mut(Cover::leaving);
-        agenthail_ui::wake::poke();
-        let soon = DispatchTime::try_from(DRAWN_BY).unwrap_or(DispatchTime::NOW);
-        if DispatchQueue::main().after(soon, dismiss).is_err() {
-            DispatchQueue::main().exec_async(dismiss);
-        }
+        hide(|| dismiss(&SETTINGS));
+    }
+}
+
+pub fn show_call() {
+    present(&CALL);
+}
+
+pub fn hide_call() {
+    hide(|| dismiss(&CALL));
+}
+
+fn hide(dismiss: fn()) {
+    COVER.with_borrow_mut(Cover::leaving);
+    agenthail_ui::wake::poke();
+    let soon = DispatchTime::try_from(DRAWN_BY).unwrap_or(DispatchTime::NOW);
+    if DispatchQueue::main().after(soon, dismiss).is_err() {
+        DispatchQueue::main().exec_async(dismiss);
     }
 }
 
@@ -45,7 +63,12 @@ pub(super) fn behind(changed: bool) -> (bool, Option<Instant>) {
 }
 
 fn standing() -> Standing {
-    let Some(controller) = SHOWN.with_borrow(Clone::clone) else { return Standing::Absent };
+    let over = [&SETTINGS, &CALL].map(stands);
+    [Standing::Over, Standing::Moving].into_iter().find(|s| over.contains(s)).unwrap_or(Standing::Absent)
+}
+
+fn stands(screen: &'static LocalKey<Screen>) -> Standing {
+    let Some(controller) = screen.with_borrow(Clone::clone) else { return Standing::Absent };
     unsafe {
         let under: Option<Retained<AnyObject>> = msg_send![&*controller, presentingViewController];
         let coming: bool = msg_send![&*controller, isBeingPresented];
@@ -64,20 +87,70 @@ pub(super) fn hides_the_page() -> bool {
 
 pub fn with_settings(then: fn()) {
     DispatchQueue::main().exec_async(move || {
-        make();
+        make_settings();
         then();
     });
 }
 
-fn make() {
-    if SHOWN.with_borrow(Option::is_some) {
+pub fn with_call(then: impl FnOnce() + Send + 'static) {
+    DispatchQueue::main().exec_async(move || {
+        make_call();
+        then();
+    });
+}
+
+fn make_call() {
+    if CALL.with_borrow(Option::is_some) {
+        return;
+    }
+    let spec = AppSpec::<Win> {
+        poll: Some(|w, t, tx| {
+            super::fold::watch_call();
+            let changed = voice::poll(w, t, tx);
+            CALL_SETTLE.with_borrow_mut(|settle| {
+                let redraw = settle.redraw(changed, Instant::now());
+                if let Some(at) = settle.due() {
+                    w.wake.until(tx, at);
+                }
+                redraw
+            })
+        }),
+        view: |w, cx| {
+            if CALL_SETTLE.with_borrow_mut(|settle| settle.drawn(cx.a11y_active(), Instant::now())) {
+                agenthail_ui::wake::VOICE.ring();
+            }
+            voice::view(w, cx)
+        },
+        ..voice::spec()
+    };
+    let app = rune::App::new(spec).srgb_blend(true).ambient_fps(crate::AMBIENT_FPS);
+    let handle = app.handle();
+    let Some(controller) = controller(unsafe { Retained::from_raw(rune::ios::view_app(app).cast()) }) else { return };
+    CALL.set(Some(controller));
+    super::scene::on("UISceneDidEnterBackgroundNotification", |_| voice::in_front(false));
+    super::scene::on("UISceneWillEnterForegroundNotification", |_| voice::in_front(true));
+    voice::keep(handle);
+}
+
+fn controller(view: Option<Retained<AnyObject>>) -> Option<Retained<AnyObject>> {
+    let view = view?;
+    unsafe {
+        let controller: Retained<AnyObject> = msg_send![class!(UIViewController), new];
+        let _: () = msg_send![&*controller, setView: &*view];
+        let _: () = msg_send![&*controller, setModalPresentationStyle: OVER_FULL_SCREEN];
+        Some(controller)
+    }
+}
+
+fn make_settings() {
+    if SETTINGS.with_borrow(Option::is_some) {
         return;
     }
     let spec = AppSpec::<Prefs> {
         poll: Some(|s, t, tx| {
             super::fold::watch_settings();
             let changed = settings::poll(s, t, tx);
-            SETTLE.with_borrow_mut(|w| {
+            SETTINGS_SETTLE.with_borrow_mut(|w| {
                 let redraw = w.redraw(changed, Instant::now());
                 if let Some(at) = w.due() {
                     s.wake.until(tx, at);
@@ -86,7 +159,7 @@ fn make() {
             })
         }),
         view: |s, cx| {
-            if SETTLE.with_borrow_mut(|w| w.drawn(cx.a11y_active(), Instant::now())) {
+            if SETTINGS_SETTLE.with_borrow_mut(|w| w.drawn(cx.a11y_active(), Instant::now())) {
                 agenthail_ui::wake::SETTINGS.ring();
             }
             settings::view(s, cx)
@@ -95,24 +168,26 @@ fn make() {
     };
     let app = rune::App::new(spec).srgb_blend(true).ambient_fps(crate::AMBIENT_FPS);
     let handle = app.handle();
-    let controller = unsafe {
-        let Some(view): Option<Retained<AnyObject>> = Retained::from_raw(rune::ios::view_app(app).cast()) else { return };
-        let controller: Retained<AnyObject> = msg_send![class!(UIViewController), new];
-        let _: () = msg_send![&*controller, setView: &*view];
-        let _: () = msg_send![&*controller, setModalPresentationStyle: OVER_FULL_SCREEN];
-        controller
-    };
-    SHOWN.set(Some(controller));
+    let Some(controller) = controller(unsafe { Retained::from_raw(rune::ios::view_app(app).cast()) }) else { return };
+    SETTINGS.set(Some(controller));
     settings::keep(handle, Over);
 }
 
-pub(super) fn view() -> Option<Retained<AnyObject>> {
-    let controller = SHOWN.with_borrow(Clone::clone)?;
+pub(super) fn settings_view() -> Option<Retained<AnyObject>> {
+    view(&SETTINGS)
+}
+
+pub(super) fn call_view() -> Option<Retained<AnyObject>> {
+    view(&CALL)
+}
+
+fn view(screen: &'static LocalKey<Screen>) -> Option<Retained<AnyObject>> {
+    let controller = screen.with_borrow(Clone::clone)?;
     unsafe { msg_send![&*controller, view] }
 }
 
-fn present() {
-    let (Some(controller), Some(page)) = (SHOWN.with_borrow(Clone::clone), super::fold::page()) else { return };
+fn present(screen: &'static LocalKey<Screen>) {
+    let (Some(controller), Some(page)) = (screen.with_borrow(Clone::clone), super::fold::page()) else { return };
     unsafe {
         let _: bool = msg_send![&*page, endEditing: true];
         let shown: Option<Retained<AnyObject>> = msg_send![&*controller, presentingViewController];
@@ -127,8 +202,8 @@ fn present() {
     agenthail_ui::wake::poke();
 }
 
-fn dismiss() {
-    let Some(controller) = SHOWN.with_borrow(Clone::clone) else { return };
+fn dismiss(screen: &'static LocalKey<Screen>) {
+    let Some(controller) = screen.with_borrow(Clone::clone) else { return };
     unsafe {
         let shown: Option<Retained<AnyObject>> = msg_send![&*controller, presentingViewController];
         let none: Option<&AnyObject> = None;

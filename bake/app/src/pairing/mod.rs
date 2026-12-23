@@ -103,6 +103,11 @@ pub fn answers_as(name: &str) {
     }
 }
 
+#[cfg(target_os = "ios")]
+pub fn shown() -> (String, String) {
+    (computers::with(|b| b.current().map(|c| c.host_id.clone())).flatten().unwrap_or_default(), here())
+}
+
 pub fn here() -> String {
     computers::with(|b| b.current().map(|c| c.host_name.clone())).flatten().or_else(|| Some(ANSWERS_AS.with_borrow(String::clone)).filter(|name| !name.is_empty())).unwrap_or_else(|| "this computer".into())
 }

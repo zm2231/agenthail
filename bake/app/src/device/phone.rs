@@ -9,14 +9,15 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{class, msg_send};
 use objc2_foundation::NSString;
-use rune::{AppHandle, AppSpec, Cx, El};
+use rune::{AppHandle, AppSpec, Cx, El, el};
+use rune_kit::KitCx;
 
-use agenthail_ui::wake;
+use agenthail_ui::{form, wake};
 
 use super::keychain::Keychain;
 use super::settle::Settle;
 pub use super::camera::camera;
-pub use super::over::with_settings;
+pub use super::over::{hide_call, show_call, with_call, with_settings};
 pub use super::shutter::{take_photo, takes_photos};
 use crate::{AMBIENT_FPS, App, init, link, on_focus, on_key, on_quit, poll, ui};
 
@@ -30,12 +31,19 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         wake::poke();
     }
     super::veil::drew(s.secrets.showing());
+    let strip = crate::voice::strip();
+    form::banner(if strip.is_some() { crate::voice::touch::STRIP } else { 0.0 });
     let page = ui::view(s, cx);
+    let page = match &strip {
+        Some(running) => el().w_full().h_full().child(page).child(crate::look::frame(cx, false, false, |cx, _| crate::voice::touch::strip(running, &cx.kit(), |_: &mut App| crate::voice::open_running()))),
+        None => page,
+    };
+    form::banner(0.0);
     if super::over::hides_the_page() { page.opacity(0.0) } else { page }
 }
 
 pub fn run() {
-    agenthail_ui::form::follow_width();
+    form::follow_width();
     let _ = feed::platform::install(Box::new(Phone { name: device_name() }));
     super::blank::explain_a_blank_screen();
     super::scene::handle_every_window();

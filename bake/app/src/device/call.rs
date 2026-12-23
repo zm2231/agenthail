@@ -8,7 +8,7 @@ use feed::catalog::Client;
 use feed::voice::{Call, Effect, Job, Trail, carry};
 use feed::wake;
 
-use crate::voice::line::{Device, Line, Said};
+use crate::voice::line::{Device, Line, Said, Strip};
 use crate::voice::{history, load_trail, save_trail};
 
 const SOONEST: Duration = Duration::from_millis(20);
@@ -26,6 +26,8 @@ unsafe extern "C" {
 }
 
 struct Running {
+    id: String,
+    strip: Option<Strip>,
     line: Line<Handset>,
     inbox: Receiver<Said>,
     since: Instant,
@@ -94,16 +96,63 @@ extern "C" fn listen(attempt: *const c_char, kind: *const c_char, value: *const 
     DispatchQueue::main().exec_async(turn);
 }
 
-pub fn open(client: Client, computer: &str, target: &str, name: &str) {
-    if read(|line| line.call.active()) == Some(true) {
-        return;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Opened {
+    New,
+    Again,
+    Elsewhere,
+}
+
+pub fn open(client: Client, id: &str, computer: &str, target: &str, name: &str) -> Opened {
+    let held = RUNNING.with_borrow_mut(|running| {
+        let running = running.as_mut()?;
+        if running.id != id {
+            return running.line.call.active().then_some(Opened::Elsewhere);
+        }
+        running.line.device().client = client.clone();
+        if !running.line.call.active() {
+            running.line.name = name.into();
+        }
+        Some(Opened::Again)
+    });
+    if let Some(held) = held {
+        return held;
     }
     unsafe { agenthail_call_listen(listen) };
+    let trail = RUNNING.take().map_or_else(load_trail, |before| before.line.call.trail);
+    history::reset();
     let (said, inbox) = wake::to_thread();
     HEARD.set(Some(said.clone()));
-    let line = Line::new(target, name, computer, load_trail(), Handset { client, said });
-    RUNNING.set(Some(Running { line, inbox, since: Instant::now(), turn: 0 }));
+    let line = Line::new(target, name, computer, trail, Handset { client, said });
+    RUNNING.set(Some(Running { id: id.into(), strip: None, line, inbox, since: Instant::now(), turn: 0 }));
     turn();
+    Opened::New
+}
+
+pub struct Seen {
+    pub turn: u64,
+    pub id: String,
+    pub computer: String,
+    pub call: Call,
+}
+
+pub fn look(since: Option<u64>) -> Option<Seen> {
+    RUNNING.with_borrow(|running| {
+        let r = running.as_ref().filter(|r| Some(r.turn) != since)?;
+        Some(Seen { turn: r.turn, id: r.id.clone(), computer: r.line.computer.clone(), call: r.line.call.clone() })
+    })
+}
+
+pub fn computer() -> Option<String> {
+    RUNNING.with_borrow(|running| running.as_ref().map(|r| r.id.clone()))
+}
+
+pub fn strip() -> Option<(Strip, String, String)> {
+    RUNNING.with_borrow(|running| running.as_ref().and_then(|r| Some((r.strip.clone()?, r.id.clone(), r.line.computer.clone()))))
+}
+
+pub fn take_sent() -> Vec<(String, String)> {
+    RUNNING.with_borrow_mut(|running| running.as_mut().map(|r| r.line.call.take_sent()).unwrap_or_default())
 }
 
 pub fn act(action: impl FnOnce(&mut Call) -> Vec<Effect>) {
@@ -120,10 +169,6 @@ pub fn show(shown: bool) {
     turn();
 }
 
-pub fn read<R>(look: impl FnOnce(&Line<Handset>) -> R) -> Option<R> {
-    RUNNING.with_borrow(|running| running.as_ref().map(|r| look(&r.line)))
-}
-
 fn turn() {
     RUNNING.with_borrow_mut(|running| {
         let Some(running) = running else { return };
@@ -131,6 +176,14 @@ fn turn() {
         running.inbox.try_iter().for_each(|said| running.line.hear(said, now));
         running.turn += 1;
         let (due, mine) = (running.line.turn(now), running.turn);
+        if running.line.call.visible {
+            agenthail_ui::wake::VOICE.ring();
+        }
+        let strip = running.line.strip();
+        if running.strip != strip {
+            running.strip = strip;
+            agenthail_ui::wake::poke();
+        }
         let Some(due) = due else { return };
         let wait = Duration::try_from_secs_f64(due - now).unwrap_or_default().max(SOONEST);
         let _ = DispatchQueue::main().after(DispatchTime::try_from(wait).unwrap_or(DispatchTime::NOW), move || {
