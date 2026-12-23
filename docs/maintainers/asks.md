@@ -47,6 +47,7 @@ A provider request the session waits on (a permission prompt, a question, MCP in
 - An answerable request follows the routing above, with its reminder after `askPermissionRemindMinutes` (default 3): it holds a tool call. The hearer's notice names the ask id, the command to read it and the decisions to answer it with. The person is notified only once it reaches them.
 - A wait Agenthail cannot answer (a dialog in the terminal, a prompt it cannot reach) goes straight to the person, with no buttons anywhere; the notification says where to answer it. It is withdrawn when the wait ends.
 - `waitingOn` is derived from the open permission asks: the oldest, with every open answerable one in `open`. It is not the row's `ask`, which stays an agent's ask.
+- An answer a stopped daemon had claimed but not heard back about is open again at the next start, before the first wait sync. If the provider still holds the request, whoever it is routed to is told again, with "Agenthail restarted before the last answer was delivered. Answer it again." If the provider no longer holds it, the ask closes and nobody is told.
 - A request routed to a running lead is listed in the decisions page's `leadHandling`, which the person's inboxes do not show; the person can still answer it in the session.
 
 ## Secret answers

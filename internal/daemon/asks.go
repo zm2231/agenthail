@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -241,6 +242,10 @@ func askReminderKey(askID, hearerID string) string {
 	return askNoticeKey(askID, hearerID) + "-again"
 }
 
+func askReopenedKey(askID, hearerID string, daemon time.Time) string {
+	return askNoticeKey(askID, hearerID) + "-reopened-" + strconv.FormatInt(daemon.UnixMilli(), 10)
+}
+
 func (d *Daemon) askNoticeFor(ask registry.Ask, hearerID string, again bool) string {
 	header := fmt.Sprintf("%s asks: %s", d.resolveDisplay(ask.SessionID), ask.Title)
 	if again {
@@ -366,7 +371,7 @@ func (d *Daemon) sweepAsks(ctx context.Context, now time.Time) {
 	}
 	var held []registry.Ask
 	for _, ask := range open {
-		if ask.RoutedTo != registry.AskToPerson && ask.Origin != registry.AskOriginDelivery {
+		if ask.RoutedTo != registry.AskToPerson && ask.Origin != registry.AskOriginDelivery && !d.reopenedUnconfirmed(ask.ID) {
 			held = append(held, ask)
 		}
 	}
@@ -404,7 +409,7 @@ func (d *Daemon) remindAskHearer(ask registry.Ask) {
 }
 
 func (d *Daemon) withdrawAskNotices(askID, hearerID string) {
-	for _, key := range []string{askNoticeKey(askID, hearerID), askReminderKey(askID, hearerID)} {
+	for _, key := range []string{askNoticeKey(askID, hearerID), askReminderKey(askID, hearerID), askReopenedKey(askID, hearerID, d.builtAt)} {
 		if _, err := d.Registry.CancelPendingByKey(key); err != nil {
 			d.log.Printf("withdraw the notice of %s: %s", askID, err)
 		}

@@ -89,6 +89,8 @@ type Daemon struct {
 	terminalPeerHolds    sync.Map
 	permissionMu         sync.Mutex
 	permissionTold       map[string]string
+	permissionReopened   map[string]bool
+	builtAt              time.Time
 	deliveryAskMu        sync.Mutex
 	ledgerAskMu          sync.Mutex
 	ledgerAskDue         map[string]bool
@@ -282,6 +284,7 @@ func New(reg *registry.Registry, surfaces []surface.Surface) *Daemon {
 	d := &Daemon{
 		Registry:          reg,
 		pollInterval:      defaultPollInterval,
+		builtAt:           time.Now(),
 		Surfaces:          surfaces,
 		log:               log.New(os.Stderr, "[daemon] ", log.LstdFlags),
 		observeErrors:     map[string]observedError{},
@@ -481,6 +484,7 @@ func (d *Daemon) run(ctx context.Context, closeServers func(*stopSteps)) error {
 	} else if recovered > 0 {
 		d.log.Printf("dead-lettered %d message(s) with an uncertain delivery outcome", recovered)
 	}
+	d.reopenUndeliveredAnswers()
 	d.startTriggers()
 	d.sendWithdraws()
 	d.startFederation(ctx)

@@ -91,7 +91,54 @@ func (d *Daemon) syncWaits(session surface.Session, waiting *surface.Waiting) bo
 	for _, ask := range sync.Opened {
 		d.tellPermission(ask)
 	}
+	d.tellReopened(session.ID)
 	return sync.Changed()
+}
+
+func (d *Daemon) reopenUndeliveredAnswers() {
+	reopened, err := d.Registry.ReopenUndeliveredAnswers(d.builtAt, time.Now())
+	if err != nil {
+		d.log.Printf("reopen the answers a stopped daemon did not deliver: %s", err)
+	}
+	d.permissionMu.Lock()
+	defer d.permissionMu.Unlock()
+	d.permissionReopened = make(map[string]bool, len(reopened))
+	for _, id := range reopened {
+		d.permissionReopened[id] = true
+	}
+}
+
+func (d *Daemon) wasReopened(askID string) bool {
+	d.permissionMu.Lock()
+	defer d.permissionMu.Unlock()
+	return d.permissionReopened[askID]
+}
+
+func (d *Daemon) reopenedUnconfirmed(askID string) bool {
+	d.permissionMu.Lock()
+	defer d.permissionMu.Unlock()
+	return d.permissionReopened[askID] && d.permissionTold[askID] == ""
+}
+
+// Runs after a wait sync, which closes a reopened ask its provider no longer
+// holds, so only one that can still be answered is told.
+func (d *Daemon) tellReopened(sessionID string) {
+	d.permissionMu.Lock()
+	none := len(d.permissionReopened) == 0
+	d.permissionMu.Unlock()
+	if none {
+		return
+	}
+	open, err := d.Registry.OpenPermissionAsks(sessionID)
+	if err != nil {
+		d.log.Printf("read the reopened asks of %s: %s", d.resolveDisplay(sessionID), err)
+		return
+	}
+	for _, ask := range open {
+		if d.wasReopened(ask.ID) {
+			d.tellPermission(ask)
+		}
+	}
 }
 
 func (d *Daemon) tellPermissionAsks(open []registry.Ask) {
@@ -144,6 +191,9 @@ func (d *Daemon) forgetPermission(askID string) {
 
 func (d *Daemon) closePermissionAsk(ask registry.Ask) {
 	d.forgetPermission(ask.ID)
+	d.permissionMu.Lock()
+	delete(d.permissionReopened, ask.ID)
+	d.permissionMu.Unlock()
 	if ask.RoutedTo != registry.AskToPerson {
 		d.withdrawAskNotices(ask.ID, ask.RoutedTo)
 	}
@@ -197,6 +247,9 @@ func (d *Daemon) announcePermission(ctx context.Context, ask registry.Ask) {
 		desktop = fmt.Sprintf("%s: %s", d.resolveDisplay(session.ID), request.Prompt())
 		buttons = requestButtons(request)
 	}
+	if d.wasReopened(ask.ID) {
+		desktop, mobile.Message = desktop+"\n"+answerLost, mobile.Message+"\n"+answerLost
+	}
 	d.deliverAskNotifications(ctx, mobile.Title, desktop, mobile, buttons)
 	if ctx.Err() != nil {
 		return
@@ -233,6 +286,8 @@ func (d *Daemon) noticePermission(ctx context.Context, ask registry.Ask, again b
 	key := askNoticeKey(ask.ID, ask.RoutedTo)
 	if again {
 		key = askReminderKey(ask.ID, ask.RoutedTo)
+	} else if d.wasReopened(ask.ID) {
+		key, message = askReopenedKey(ask.ID, ask.RoutedTo, d.builtAt), message+"\n"+answerLost
 	}
 	d.taskNoticeMu.Lock()
 	read := !again && d.taskRequestsRead[ask.SessionID] == (taskRequestRead{waitingID: ask.ID, reader: ask.RoutedTo})
@@ -246,6 +301,8 @@ func (d *Daemon) noticePermission(ctx context.Context, ask registry.Ask, again b
 		d.escalateAsk(ask, registry.AskToPerson, registry.AskEscalated)
 	}
 }
+
+const answerLost = "Agenthail restarted before the last answer was delivered. Answer it again."
 
 const noticeDetailLimit = 200
 
@@ -380,6 +437,10 @@ func (d *Daemon) applyPermission(ctx context.Context, adapter surface.Surface, r
 	}
 	outcome, err := responder.Respond(ctx, session, ask.Ref, decision)
 	if err != nil {
+		// The next start reopens an answer left claimed and asks for it again; an open ask would be told to nobody.
+		if errors.Is(context.Cause(ctx), errDaemonStopping) {
+			return actionResult{}, actionFailed(http.StatusBadGateway, "bad_gateway", err.Error())
+		}
 		if releaseErr := d.Registry.ReleaseAsk(ask.ID); releaseErr != nil {
 			d.log.Printf("release the answer to %s: %s", ask.ID, releaseErr)
 		}
