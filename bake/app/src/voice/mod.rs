@@ -6,6 +6,10 @@ pub(crate) mod line;
 mod peer;
 mod scenes;
 mod view;
+mod window;
+
+use window as place;
+pub use place::*;
 
 #[cfg(test)]
 #[path = "window_tests.rs"]
@@ -13,30 +17,16 @@ mod window_tests;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::Receiver;
+use std::sync::Mutex;
 
 use feed::catalog::Client;
-use feed::host::Endpoint;
-#[cfg(target_os = "macos")]
-use feed::voice::Peer;
 use feed::derive::World;
-use feed::voice::{Action, Activity, Call, Effect, Failure, Job, Pick, Req, State, Trail, Transcript};
-#[cfg(target_os = "macos")]
-use feed::voice::Setup;
-use feed::wake::Sender;
-use rune::{AppSpec, Chrome, CloseResponse, MicPermission, NativeView, Recorder, TextEdit, Tx, WindowHandle, WindowOptions, WindowSpec};
-
-use agenthail_ui::wake::voice_channel;
+use feed::voice::{Activity, Call, Failure, Job, Pick, State, Trail, Transcript};
+use rune::{TextEdit, Tx};
 
 thread_local! {
-    static WINDOW: RefCell<Option<WindowHandle>> = const { RefCell::new(None) };
     static ROUTE: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
     static OPENED: RefCell<Option<String>> = const { RefCell::new(None) };
-    static UNSAVED: RefCell<Option<Trail>> = const { RefCell::new(None) };
-    static HIDDEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static ALONE: RefCell<Option<rune::AppHandle<Win>>> = const { RefCell::new(None) };
     static SHARED: RefCell<Shared> = RefCell::new(Shared::default());
 }
 
@@ -51,7 +41,7 @@ struct Shared {
 }
 
 pub fn share(built: f64, world: &World, needs: &[feed::derive::Need]) {
-    if WINDOW.with(|w| w.borrow().is_none()) {
+    if !place::is_open() {
         return;
     }
     SHARED.with_borrow_mut(|s| {
@@ -68,7 +58,7 @@ pub fn share(built: f64, world: &World, needs: &[feed::derive::Need]) {
 }
 
 pub fn watched() -> Option<String> {
-    WINDOW.with(|w| w.borrow().is_some()).then(|| SHARED.with_borrow(|s| s.watched.clone())).filter(|id| !id.is_empty())
+    place::is_open().then(|| SHARED.with_borrow(|s| s.watched.clone())).filter(|id| !id.is_empty())
 }
 
 fn reset_shared() {
@@ -81,12 +71,6 @@ pub enum Ask {
     StopTarget(feed::voice::Stop),
     Interrupt,
 }
-
-pub type Heard = (String, String, String);
-type Reply = (Job, Result<State, Failure>);
-type Mic = (String, bool);
-
-const SAVE_RETRY_SECS: f64 = 5.0;
 
 pub struct Win {
     pub call: Call,
@@ -103,45 +87,22 @@ pub struct Win {
     pub picking: Option<usize>,
     pub held: Option<(Pick, Option<String>)>,
     shared_seen: u64,
-    pub slot: NativeView,
-    client: Option<Client>,
-    #[cfg(target_os = "macos")]
-    peer: Result<Peer, String>,
-    #[cfg(target_os = "macos")]
-    web: Option<peer::Web>,
-    replies: (Sender<Reply>, Receiver<Reply>),
-    heard: (Sender<Heard>, Receiver<Heard>),
-    mic: (Sender<Mic>, Receiver<Mic>),
-    gone: Arc<AtomicBool>,
+    pub desk: place::Desk,
     clock: f64,
-    save_after: f64,
     minute: time::OffsetDateTime,
     wake: agenthail_ui::wake::Wake,
-    #[cfg(target_os = "macos")]
-    page_spent: bool,
 }
 
 impl Win {
     fn new(target: &str, name: &str) -> Win {
-        let recording = crate::settings::fixtures();
-        let client = if recording { None } else { Endpoint::local().and_then(|e| e.client()).ok() };
-        let peer = match &client {
-            Some(c) => c.voice_peer(),
-            None if recording => Err("Voice needs the Agenthail daemon; this run plays a recording and has no daemon connection.".into()),
-            None => Err("Voice needs the Agenthail daemon. Start it, then open this window again.".into()),
-        };
-        let mut call = Call::new(target);
+        let (mut call, desk) = place::new(target);
         for (route, label) in PICKED.with_borrow(Clone::clone) {
             call.name(&route, &label);
         }
         call.name(target, name);
-        call.trail = UNSAVED.with(|u| u.borrow_mut().take()).unwrap_or_else(load_trail);
-        if let Err(error) = &peer {
-            eprintln!("voice: {error}");
-            call.error = Some(error.clone());
-        }
         Win {
             call,
+            desk,
             name: name.to_string(),
             offer: None,
             typed: TextEdit::new(""),
@@ -155,133 +116,14 @@ impl Win {
             picking: None,
             held: None,
             shared_seen: 0,
-            slot: NativeView::new(),
-            client,
-            #[cfg(target_os = "macos")]
-            peer,
-            #[cfg(target_os = "macos")]
-            web: None,
-            replies: voice_channel(),
-            heard: voice_channel(),
-            mic: voice_channel(),
-            gone: Arc::new(AtomicBool::new(false)),
             clock: 0.0,
-            save_after: 0.0,
             minute: time::OffsetDateTime::now_utc(),
             wake: agenthail_ui::wake::Wake::default(),
-            #[cfg(target_os = "macos")]
-            page_spent: false,
         }
     }
 
     fn blank() -> Win {
         Win::new("", "")
-    }
-
-    pub fn run(&mut self, effects: Vec<Effect>) {
-        for effect in effects {
-            match effect {
-                Effect::Fetch(job) => self.fetch(job),
-                Effect::AskMic(attempt) => ask_mic(self.mic.0.clone(), attempt),
-                Effect::PeerStart(attempt) => {
-                    let quoted = serde_json::to_string(&attempt).unwrap_or_default();
-                    self.eval(&format!("window.agenthailCall = {quoted}; void window.agenthailVoice.start()"));
-                }
-                Effect::PeerEnd => self.end_page(),
-                Effect::PeerAnswer(sdp) => {
-                    let quoted = serde_json::to_string(&sdp).unwrap_or_default();
-                    self.eval(&format!("void window.agenthailVoice.answer({quoted})"));
-                }
-                Effect::PeerMute(muted) => self.eval(&format!("window.agenthailVoice && window.agenthailVoice.mute({muted})")),
-                Effect::Note(note) => eprintln!("voice: {note}"),
-            }
-        }
-    }
-
-    fn fetch(&self, job: Job) {
-        let Some(client) = self.client.clone() else { return };
-        let (tx, gone, transcript) = (self.replies.0.clone(), self.gone.clone(), history::shared());
-        std::thread::spawn(move || {
-            let result = carry(&client, &transcript, &job);
-            if let Req::Start(attempt) = &job.req
-                && gone.load(Ordering::SeqCst)
-            {
-                let _ = client.voice(&Action { attempt_id: Some(attempt.clone()), ..Action::new("stop") });
-                return;
-            }
-            let _ = tx.send((job, result));
-        });
-    }
-
-    #[cfg(target_os = "macos")]
-    fn eval(&self, js: &str) {
-        if let Some(web) = &self.web {
-            web.eval(js);
-        }
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    fn eval(&self, _: &str) {}
-
-    #[cfg(target_os = "macos")]
-    fn end_page(&mut self) {
-        let Some(web) = &self.web else { return };
-        web.eval("window.agenthailCall = \"\"; window.agenthailVoice && window.agenthailVoice.end()");
-        self.page_spent = true;
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    fn end_page(&mut self) {}
-
-    #[cfg(target_os = "macos")]
-    fn fresh_page(&mut self) -> bool {
-        if !std::mem::take(&mut self.page_spent) {
-            return false;
-        }
-        let (Some(web), Ok(peer)) = (&self.web, &self.peer) else { return false };
-        web.reload(peer);
-        let mut effects = self.call.peer("loading", "", self.clock);
-        effects.extend(self.call.setup(Setup::Page, self.clock));
-        self.run(effects);
-        true
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    fn fresh_page(&mut self) -> bool {
-        false
-    }
-
-    #[cfg(target_os = "macos")]
-    fn build_peer(&mut self) -> bool {
-        if self.web.is_some() || self.call.closed() {
-            return false;
-        }
-        let Ok(peer) = self.peer.clone() else { return false };
-        if !crate::hold::in_window(&self.slot) {
-            let effects = self.call.setup(Setup::Window, self.clock);
-            let said = !effects.is_empty();
-            self.run(effects);
-            return said;
-        }
-        let effects = self.call.peer("loading", "", self.clock);
-        self.run(effects);
-        let effects = self.call.setup(Setup::Page, self.clock);
-        self.run(effects);
-        match peer::Web::build(&self.slot, &peer, self.heard.0.clone()) {
-            Ok(web) => self.web = Some(web),
-            Err(error) => {
-                let error = format!("The audio page couldn't open: {error}");
-                self.peer = Err(error.clone());
-                let effects = self.call.peer("unavailable", &error, self.clock);
-                self.run(effects);
-            }
-        }
-        true
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    fn build_peer(&mut self) -> bool {
-        false
     }
 
     fn take_shared(&mut self) -> bool {
@@ -329,7 +171,10 @@ impl Win {
     }
 
     fn set_route(&mut self, target: &str, name: &str) {
-        self.call.name(target, name);
+        self.act(|call| {
+            call.name(target, name);
+            Vec::new()
+        });
         self.route_typed = target.trim().to_string();
         if self.route_edit.text.trim() != self.route_typed {
             self.route_edit = TextEdit::new(self.route_typed.as_str());
@@ -338,7 +183,10 @@ impl Win {
             self.offer = (target.trim() != self.call.target).then(|| (target.trim().to_string(), name.to_string()));
             return;
         }
-        self.call.target = target.trim().to_string();
+        self.act(|call| {
+            call.target = target.trim().to_string();
+            Vec::new()
+        });
         self.name = name.to_string();
         self.offer = None;
     }
@@ -360,170 +208,6 @@ pub(crate) fn carry(client: &Client, transcript: &Mutex<Transcript>, job: &Job) 
         Transcript::read(transcript, client, state);
     }
     result
-}
-
-fn ask_mic(tx: Sender<Mic>, attempt: String) {
-    match Recorder::permission() {
-        MicPermission::Granted => {
-            let _ = tx.send((attempt, true));
-        }
-        MicPermission::Undetermined => Recorder::request_permission(move |answer| {
-            let _ = tx.send((attempt, answer == MicPermission::Granted));
-        }),
-        _ => {
-            let _ = tx.send((attempt, false));
-        }
-    }
-}
-
-pub fn open(target: &str, name: &str) {
-    let open = WINDOW.with(|w| w.borrow().clone());
-    if let Some(handle) = open {
-        ROUTE.with(|r| *r.borrow_mut() = Some((target.to_string(), name.to_string())));
-        agenthail_ui::wake::VOICE.ring();
-        if HIDDEN.replace(false) {
-            handle.show();
-        }
-        handle.focus();
-        return;
-    }
-    let window = WindowSpec::new("voice", spec())
-        .state(Win::new(target, name))
-        .chrome(CHROME)
-        .options(WindowOptions::default().transparent(true).resizable(true).visible(true))
-        .srgb_blend(true)
-        .map_app(|app| app.on_close_request(close_request).on_close(closed).on_visibility(seen).on_focus(focused).ambient_fps(crate::AMBIENT_FPS));
-    reset_shared();
-    agenthail_ui::wake::connect(&agenthail_ui::wake::VOICE, window.app.handle());
-    let handle = rune::open_window(window);
-    WINDOW.with(|w| *w.borrow_mut() = Some(handle));
-}
-
-pub(crate) fn spec() -> AppSpec<Win> {
-    AppSpec::<Win> {
-        poll: Some(poll),
-        fonts: rune_theme_opencode::FONTS,
-        families: rune_theme_opencode::FAMILIES,
-        min_size: Some((420.0, 480.0)),
-        scenes: scenes::SCENES,
-        ..AppSpec::new("Talk to orchestrator", (460.0, 620.0), Win::blank, view::view)
-    }
-}
-
-pub fn run_alone(quiet: bool) {
-    let mut app = rune::App::new(spec()).ambient_fps(crate::AMBIENT_FPS);
-    if quiet {
-        app = app.open_inactive();
-    }
-    agenthail_ui::wake::connect(&agenthail_ui::wake::VOICE, app.handle());
-    ALONE.with(|slot| *slot.borrow_mut() = Some(app.handle()));
-    app.chrome(CHROME)
-        .window_options(WindowOptions::default().transparent(true).resizable(true).visible(true))
-        .srgb_blend(true)
-        .on_close_request(close_request)
-        .on_close(closed)
-        .on_visibility(seen)
-        .on_focus(focused)
-        .run();
-}
-
-pub(crate) const CHROME: Chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 18.0)), drag_regions: true };
-
-fn shown(visible: bool) -> bool {
-    if let Some(handle) = WINDOW.with(|slot| slot.borrow().clone()) {
-        if visible {
-            handle.show();
-            handle.focus();
-        } else {
-            handle.hide();
-        }
-        return true;
-    }
-    ALONE.with(|slot| {
-        let Some(handle) = slot.borrow().clone() else { return false };
-        if visible {
-            handle.show();
-            handle.focus();
-        } else {
-            handle.hide();
-        }
-        true
-    })
-}
-
-fn can_hide() -> bool {
-    WINDOW.with(|slot| slot.borrow().is_some()) || ALONE.with(|slot| slot.borrow().is_some())
-}
-
-fn close_request(w: &mut Win, _: &mut Tx) -> CloseResponse {
-    answer_close(w, can_hide().then_some(|| {
-        shown(false);
-    }))
-}
-
-pub(super) fn answer_close(w: &Win, hide: Option<impl FnOnce()>) -> CloseResponse {
-    match hide {
-        Some(hide) if holds(w) => {
-            HIDDEN.set(true);
-            hide();
-            CloseResponse::Defer
-        }
-        _ => CloseResponse::Close,
-    }
-}
-
-fn holds(w: &Win) -> bool {
-    w.call.keeps_on_close() || w.call.hangup_pending || w.call.working()
-}
-
-#[derive(Debug, PartialEq)]
-pub(super) enum Hidden {
-    Keep,
-    Reveal,
-    Close,
-}
-
-pub(super) fn while_hidden(w: &Win) -> Option<Hidden> {
-    if !HIDDEN.get() {
-        return None;
-    }
-    Some(if holds(w) {
-        Hidden::Keep
-    } else if w.call.hangup_unconfirmed {
-        Hidden::Reveal
-    } else {
-        Hidden::Close
-    })
-}
-
-pub(super) fn seen(_: &mut Win, visible: bool, _: &mut Tx) {
-    if visible {
-        HIDDEN.set(false);
-    }
-}
-
-fn focused(_: &mut Win, focused: bool, _: &mut Tx) {
-    crate::hotkey::focus(feed::hotkey::Window::Voice, focused);
-}
-
-fn closed(w: &mut Win, _: &mut Tx) {
-    crate::hotkey::closed(feed::hotkey::Window::Voice);
-    HIDDEN.set(false);
-    PICKED.with_borrow_mut(|p| *p = w.call.picked().to_vec());
-    w.gone.store(true, Ordering::SeqCst);
-    let effects = w.call.close();
-    w.run(effects);
-    if w.call.trail.changed && !save_trail(&mut w.call.trail) {
-        let trail = std::mem::take(&mut w.call.trail);
-        UNSAVED.with(|u| *u.borrow_mut() = Some(trail));
-    }
-    #[cfg(target_os = "macos")]
-    {
-        w.web = None;
-    }
-    WINDOW.with(|slot| *slot.borrow_mut() = None);
-    agenthail_ui::wake::VOICE.uninstall();
-    reset_shared();
 }
 
 pub fn take_opened_session() -> Option<String> {
@@ -563,11 +247,16 @@ pub fn trace(from: &'static str, w: &Win) {
     }
 }
 
-fn poll(w: &mut Win, t: f64, tx: &mut Tx) -> bool {
-    agenthail_ui::wake::VOICE.rearm();
-    w.clock = t;
-    let mut changed = w.fresh_page();
-    changed |= w.build_peer();
+fn route_to(target: &str, name: &str) {
+    ROUTE.with(|r| *r.borrow_mut() = Some((target.to_string(), name.to_string())));
+}
+
+fn keep_names(w: &Win) {
+    PICKED.with_borrow_mut(|p| *p = w.call.picked().to_vec());
+}
+
+fn routes(w: &mut Win) -> bool {
+    let mut changed = false;
     if let Some((target, name)) = ROUTE.with(|r| r.borrow_mut().take()) {
         w.route(&target, &name);
         changed = true;
@@ -585,87 +274,27 @@ fn poll(w: &mut Win, t: f64, tx: &mut Tx) -> bool {
         }
         changed = true;
     }
-    while let Ok((job, result)) = w.replies.1.try_recv() {
-        let effects = w.call.reply(job, result, t);
-        w.run(effects);
-        changed = true;
-    }
-    while let Ok((call, kind, value)) = w.heard.1.try_recv() {
-        match kind.as_str() {
-            "loaded" => {}
-            "offer" => eprintln!("voice: the audio page made its offer"),
-            _ if value.is_empty() => eprintln!("voice: the audio page said {kind}"),
-            _ => eprintln!("voice: the audio page said {kind}: {value}"),
-        }
-        #[cfg(target_os = "macos")]
-        if [peer::LOADED, peer::MISLOADED, peer::CHECKED].contains(&kind.as_str()) {
-            let Some(navigation) = w.web.as_ref().map(peer::Web::navigation) else { continue };
-            if call != navigation {
-                continue;
-            }
-            let effects = match kind.as_str() {
-                peer::LOADED => {
-                    if let Some(web) = &w.web {
-                        web.check(w.heard.0.clone(), navigation);
-                    }
-                    w.call.setup(Setup::Check, t)
-                }
-                peer::MISLOADED => w.call.peer("unavailable", &value, t),
-                _ => w.call.checked(value == "true", t),
-            };
-            w.run(effects);
-            changed = true;
-            continue;
-        }
-        let effects = w.call.heard(&call, &kind, &value, t);
-        w.run(effects);
-        changed = true;
-    }
-    while let Ok((attempt, granted)) = w.mic.1.try_recv() {
-        let effects = w.call.mic(&attempt, granted);
-        w.run(effects);
-        changed = true;
-    }
-    changed |= w.take_shared();
-    let sent = w.call.take_sent();
-    if w.typed_id.as_ref().is_some_and(|id| sent.iter().any(|(s, _)| s == id)) {
-        w.typed = TextEdit::new("");
-        w.typed_id = None;
-        changed = true;
-    }
-    let effects = w.call.tick(t);
-    changed |= !effects.is_empty();
-    w.run(effects);
-    if w.call.trail.changed && t >= w.save_after {
-        if save_trail(&mut w.call.trail) {
-            w.call.trail.changed = false;
-        } else {
-            w.save_after = t + SAVE_RETRY_SECS;
-        }
-    }
-    let now = time::OffsetDateTime::now_utc();
-    if now >= feed::wake::next_minute(w.minute) {
-        w.minute = now;
-        changed = true;
-    }
-    let save = w.call.trail.changed.then_some(w.save_after);
-    let due = [w.call.next_due(), save].into_iter().flatten().min_by(f64::total_cmp);
-    if let Some(at) = due {
-        w.wake.at(tx, at.max(t));
-    }
-    w.wake.until(tx, agenthail_ui::wake::instant(feed::wake::next_minute(now)));
-    match while_hidden(w) {
-        Some(Hidden::Close) => tx.close_window(),
-        Some(Hidden::Reveal) => {
-            HIDDEN.set(false);
-            shown(true);
-        }
-        _ => {}
-    }
-    trace("poll", w);
     changed
 }
 
+fn sent(w: &mut Win, sent: &[(String, String)]) -> bool {
+    let landed = w.typed_id.as_ref().is_some_and(|id| sent.iter().any(|(s, _)| s == id));
+    if landed {
+        w.typed = TextEdit::new("");
+        w.typed_id = None;
+    }
+    landed
+}
+
+fn minute(w: &mut Win, tx: &mut Tx) -> bool {
+    let now = time::OffsetDateTime::now_utc();
+    w.wake.until(tx, agenthail_ui::wake::instant(feed::wake::next_minute(now)));
+    let turned = now >= feed::wake::next_minute(w.minute);
+    if turned {
+        w.minute = now;
+    }
+    turned
+}
 
 fn trail_file() -> Option<PathBuf> {
     if rune::is_headless() || cfg!(test) {

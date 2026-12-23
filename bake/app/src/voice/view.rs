@@ -18,7 +18,7 @@ fn window(w: &Win, cx: &mut Cx<Win>) -> El {
         .w_full()
         .h_full()
         .fill(theme::ground())
-        .child(el().key("voice-peer").absolute(0.0, 0.0).size(1.0, 1.0).opacity(0.01).focusable(false).native_view(&w.slot))
+        .child(el().key("voice-peer").absolute(0.0, 0.0).size(1.0, 1.0).opacity(0.01).focusable(false).native_view(&w.desk.slot))
         .child(header(w, &k))
         .child(col().key("voice-body").w_full().grow(1.0).shrink().scroll(ScrollSpec { stick_bottom: true }).scroll_edge_fade(24.0).child(body(w, &k)))
         .child(controls(w, &k))
@@ -64,8 +64,7 @@ fn header(w: &Win, k: &Kit) -> El {
             "Start new conversation",
             |w: &mut Win| {
                 w.ask = None;
-                let effects = w.call.start_new();
-                w.run(effects);
+                w.act(|call| call.start_new());
             },
             k,
         ));
@@ -218,8 +217,7 @@ fn operator(w: &Win, (id, routed): (String, Option<String>), k: &Kit) -> El {
             "Interrupt orchestrator",
             |w: &mut Win| {
                 w.ask = None;
-                let effects = w.call.interrupt();
-                w.run(effects);
+                w.act(|call| call.interrupt());
             },
             k,
         ));
@@ -467,8 +465,7 @@ fn said(w: &Win, mut list: El, call: &feed::voice::Said, k: &Kit) -> El {
             if sendable(w, &call.attempt, &held) {
                 let send = small(format!("Send to {}", shown_name(w)), ButtonVariant::Ghost)
                     .on_press(move |w: &mut Win| {
-                        let effects = w.call.send_kept(&held);
-                        w.run(effects);
+                        w.act(|call| call.send_kept(&held));
                     })
                     .build(k)
                     .key(format!("voice-send-kept-{}-{}", call.attempt, line.id));
@@ -495,8 +492,7 @@ fn controls(w: &Win, k: &Kit) -> El {
                     .icon(&icons::PHONE_OFF)
                     .disabled(occupied)
                     .on_press(|w: &mut Win| {
-                        let effects = w.call.hangup();
-                        w.run(effects);
+                        w.act(|call| call.hangup());
                     })
                     .build(k)
                     .key("voice-hangup-again"),
@@ -514,8 +510,7 @@ fn controls(w: &Win, k: &Kit) -> El {
                 .disabled(!call.can_call())
                 .on_press(|w: &mut Win| {
                     commit_route(w);
-                    let effects = w.call.call();
-                    w.run(effects);
+                    w.act(|call| call.call());
                 })
                 .build(k)
                 .key("voice-call")
@@ -542,8 +537,7 @@ fn controls(w: &Win, k: &Kit) -> El {
             "Stop selected chat",
             |w: &mut Win| {
                 let Some(Ask::StopTarget(stop)) = w.ask.take() else { return };
-                let effects = w.call.interrupt_target(&stop);
-                w.run(effects);
+                w.act(|call| call.interrupt_target(&stop));
             },
             k,
         ));
@@ -560,8 +554,7 @@ fn controls(w: &Win, k: &Kit) -> El {
                     .on_press(|w: &mut Win| {
                         commit_route(w);
                         let target = w.route_typed.clone();
-                        let effects = w.call.transfer(&target);
-                        w.run(effects);
+                        w.act(|call| call.transfer(&target));
                     })
                     .build(k)
                     .key("voice-transfer"),
@@ -588,8 +581,7 @@ fn controls(w: &Win, k: &Kit) -> El {
                 .icon(if call.muted { &icons::MIC_OFF } else { &icons::MIC })
                 .disabled(!call.audio_connected)
                 .on_press(|w: &mut Win| {
-                    let effects = w.call.toggle_mute();
-                    w.run(effects);
+                    w.act(|call| call.toggle_mute());
                 })
                 .build(k)
                 .key("voice-mute"),
@@ -599,8 +591,7 @@ fn controls(w: &Win, k: &Kit) -> El {
                 .icon(&icons::PHONE_OFF)
                 .disabled(occupied)
                 .on_press(|w: &mut Win| {
-                    let effects = w.call.hangup();
-                    w.run(effects);
+                    w.act(|call| call.hangup());
                 })
                 .build(k)
                 .key("voice-hangup"),
@@ -630,13 +621,16 @@ fn controls(w: &Win, k: &Kit) -> El {
 
 fn send_typed(w: &mut Win) {
     let words = w.typed.text.clone();
-    let effects = w.call.send_text(&words);
-    let sent = effects.iter().find_map(|e| match e {
-        feed::voice::Effect::Fetch(job) => job.action.as_ref().and_then(|a| a.message_id.clone()),
-        _ => None,
+    let mut sent = None;
+    w.act(|call| {
+        let effects = call.send_text(&words);
+        sent = effects.iter().find_map(|e| match e {
+            feed::voice::Effect::Fetch(job) => job.action.as_ref().and_then(|a| a.message_id.clone()),
+            _ => None,
+        });
+        effects
     });
     if sent.is_some() {
         w.typed_id = sent;
     }
-    w.run(effects);
 }
