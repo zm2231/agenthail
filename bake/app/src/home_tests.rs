@@ -78,19 +78,28 @@ fn busy() -> Scene {
     Scene { projects: many_projects(), sessions: crew(), ledgers: ledgers(), decisions: Some(decisions()) }
 }
 
-fn opened(dir: &Dir, size: (f32, f32), dark: bool, scene: Scene) -> Runtime<App> {
-    crate::shell::keep::forget();
-    let mut raw = recorded(1, scene.sessions);
-    raw.projects = serde_json::from_value(serde_json::Value::Array(scene.projects)).unwrap();
-    for (key, items) in scene.ledgers {
+fn records(scene: &mut Scene) -> feed::derive::Recorded {
+    let mut raw = recorded(1, std::mem::take(&mut scene.sessions));
+    raw.projects = serde_json::from_value(serde_json::Value::Array(std::mem::take(&mut scene.projects))).unwrap();
+    for (key, items) in std::mem::take(&mut scene.ledgers) {
         raw.ledgers.insert(key.into(), serde_json::from_value(items).unwrap());
     }
-    let mut app = crate::empty(Overview::recorded(raw), false);
+    raw
+}
+
+fn opened(dir: &Dir, size: (f32, f32), dark: bool, mut scene: Scene) -> Runtime<App> {
+    let ov = Overview::recorded(records(&mut scene));
+    opened_with(dir, size, dark, ov, scene.decisions)
+}
+
+fn opened_with(dir: &Dir, size: (f32, f32), dark: bool, ov: Overview, decisions: Option<Vec<serde_json::Value>>) -> Runtime<App> {
+    crate::shell::keep::forget();
+    let mut app = crate::empty(ov, false);
     app.sessions = app.ov.d.sessions.clone();
     app.now = app.ov.d.now;
     app.fixtures = Some(Fixtures { dir: dir.path(), streams: HashMap::new(), speed: 1.0 });
     app.status = "fixtures".into();
-    if let Some(decisions) = scene.decisions {
+    if let Some(decisions) = decisions {
         let decisions: Vec<feed::decisions::Decision> = serde_json::from_value(serde_json::Value::Array(decisions)).unwrap();
         app.ov.inbox.inbox = Some(feed::decisions::Inbox { decisions, ..Default::default() });
     }
