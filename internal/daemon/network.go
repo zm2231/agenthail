@@ -280,15 +280,36 @@ func (d *Daemon) wakeNetwork() {
 func (d *Daemon) runHostNetworkSync(ctx context.Context, host *pairedHost) {
 	ticker := time.NewTicker(d.federation.networkSyncEvery)
 	defer ticker.Stop()
+	ticked := false
 	for {
 		if state, _ := host.status(); state == hostStateConnected || state == hostStateUnauthorized {
 			d.syncNetworkHost(ctx, host)
+		}
+		if ticked {
+			d.applyRecordedRemovals(host.record.ID)
 		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			ticked = true
 		case <-host.networkWake:
+			ticked = false
+		}
+	}
+}
+
+// applyRecordedRemovals must run on the ticker only: a drop that fails
+// attaches the host again, which restarts the loop that calls this.
+func (d *Daemon) applyRecordedRemovals(hostID string) {
+	for _, subject := range []string{hostID, d.hostIdentity().ID} {
+		member, found, err := d.Registry.NetworkMember(subject)
+		if err != nil {
+			d.log.Printf("network member %s: %s", subject, err)
+			continue
+		}
+		if found && !member.Active() {
+			d.applyNetwork([]registry.NetworkMember{member})
 		}
 	}
 }

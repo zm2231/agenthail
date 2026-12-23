@@ -638,3 +638,65 @@ func TestAStaleRemovalDoesNotUndoAPairingMadeAfterIt(t *testing.T) {
 		})
 	}
 }
+
+func awaitHostState(t *testing.T, node *federationNode, hostID, want string) {
+	t.Helper()
+	testkit.Eventually(t, "host "+hostID+" shown as "+want, 20*time.Second, func() bool {
+		host, ok := node.daemon.pairedHost(hostID)
+		if !ok {
+			return false
+		}
+		state, _ := host.status()
+		return state == want
+	})
+}
+
+func TestARecordedRemovalDropsThePairingWhateverTheOtherComputerAnswers(t *testing.T) {
+	for _, answer := range []string{hostStateUnauthorized, hostStateUnreachable} {
+		for _, removed := range []string{"bravo", "alpha"} {
+			t.Run(answer+"/"+removed+" removed", func(t *testing.T) {
+				nodes := networkNodes(t, "alpha", "bravo")
+				alpha, bravo := nodes[0], nodes[1]
+				alpha.pair(t, bravo, "bravo")
+				awaitPaired(t, bravo, "alpha")
+				alphaID, bravoID := mustHostID(t, alpha), mustHostID(t, bravo)
+				bravo.cancel()
+				bravo.daemon.stopFederation()
+				if answer == hostStateUnauthorized {
+					if _, err := bravo.reg.RevokeHostDevices(alphaID); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					bravo.gate.proxyDown.Store(true)
+				}
+				bravo.server.CloseClientConnections()
+				awaitHostState(t, alpha, bravoID, answer)
+				time.Sleep(300 * time.Millisecond)
+				if got := pairedNames(t, alpha); !slices.Equal(got, []string{"bravo"}) {
+					t.Fatalf("alpha paired with %v; it dropped a computer nobody removed", got)
+				}
+
+				subject := bravoID
+				if removed == "alpha" {
+					subject = alphaID
+				}
+				removal := registry.NetworkMember{Subject: subject, Kind: registry.NetworkHost, Name: removed, State: registry.NetworkRemoved, ChangedAt: time.Now().Add(time.Hour).UnixNano(), ChangedBy: alphaID}
+				if _, err := alpha.reg.MergeNetworkMembers([]registry.NetworkMember{removal}); err != nil {
+					t.Fatal(err)
+				}
+
+				awaitPaired(t, alpha)
+				testkit.Eventually(t, "bravo's token signed out on alpha", 20*time.Second, func() bool {
+					return activeTokens(t, alpha, "bravo") == 0
+				})
+
+				bravo.gate.proxyDown.Store(false)
+				alpha.pair(t, bravo, "bravo")
+				time.Sleep(300 * time.Millisecond)
+				if got := pairedNames(t, alpha); !slices.Equal(got, []string{"bravo"}) {
+					t.Fatalf("alpha paired with %v; the old removal undid a new pairing", got)
+				}
+			})
+		}
+	}
+}
