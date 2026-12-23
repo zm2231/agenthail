@@ -201,14 +201,13 @@ fn isolated(test: &str) -> bool {
         return true;
     }
     let home = Dir::new(&format!("home-{test}"));
-    let api = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    api.set_nonblocking(true).unwrap();
+    let api = crate::api_watch::ApiWatch::new();
     let out = std::process::Command::new(std::env::current_exe().unwrap())
         .args([&format!("loop_tests::{test}"), "--exact", "--nocapture", "--test-threads=1"])
         .env("AGENTHAIL_LOOP_CHILD", "1")
         .env("HOME", &home.0)
         .env("CFFIXED_USER_HOME", &home.0)
-        .env("AGENTHAIL_API_URL", format!("http://{}", api.local_addr().unwrap()))
+        .env("AGENTHAIL_API_URL", api.url())
         .env_remove("AGENTHAIL_API_TOKEN")
         .env_remove("AGENTHAIL_FIXTURES")
         .env_remove("XDG_CONFIG_HOME")
@@ -218,7 +217,7 @@ fn isolated(test: &str) -> bool {
         .unwrap();
     let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert!(out.status.success() && said.contains("1 passed"), "{said}");
-    assert!(api.accept().is_err_and(|e| e.kind() == std::io::ErrorKind::WouldBlock), "the test reached the API");
+    assert_eq!(api.reached(), None, "the test reached the API");
     false
 }
 
@@ -807,11 +806,9 @@ fn a_layout_that_cannot_be_written_retries_on_a_wait_not_in_a_loop() {
         let started = std::time::Instant::now();
         while started.elapsed() < std::time::Duration::from_millis(for_ms) || !done() {
             assert!(started.elapsed() < WAIT, "the layout never reached the state it waits for");
-            let since = last.elapsed().as_secs_f64();
-            let due = rt.wake_deadline().is_some_and(|at| at <= rt.state.clock + since);
+            let due = agenthail_ui::wake::next(agenthail_ui::wake::Window::Main).is_some_and(|at| at <= std::time::Instant::now());
             if agenthail_ui::wake::MAIN.rung() || due {
-                let reach = rt.wake_deadline().filter(|_| due).map_or(0.0, |at| at - rt.state.clock + 0.001);
-                rt.frame(since.max(reach).max(DT));
+                rt.frame(last.elapsed().as_secs_f64().max(DT));
                 last = std::time::Instant::now();
                 polls += 1;
             }

@@ -34,6 +34,8 @@ mod views;
 mod web;
 
 #[cfg(test)]
+mod api_watch;
+#[cfg(test)]
 #[path = "loop_tests.rs"]
 mod loop_tests;
 

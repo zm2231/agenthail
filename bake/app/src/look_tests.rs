@@ -345,8 +345,7 @@ fn a_fixture_run_never_reads_the_daemons_appearance() {
         return;
     }
     let reached = |fixture: bool| {
-        let api = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        api.set_nonblocking(true).unwrap();
+        let api = crate::api_watch::ApiWatch::new();
         let home = std::env::temp_dir().join(format!("agenthail-look-{}-{fixture}", std::process::id()));
         std::fs::create_dir_all(&home).unwrap();
         let mut run = std::process::Command::new(std::env::current_exe().unwrap());
@@ -354,7 +353,7 @@ fn a_fixture_run_never_reads_the_daemons_appearance() {
             .env("AGENTHAIL_LOOK_CHILD", "1")
             .env("HOME", &home)
             .env("CFFIXED_USER_HOME", &home)
-            .env("AGENTHAIL_API_URL", format!("http://{}", api.local_addr().unwrap()))
+            .env("AGENTHAIL_API_URL", api.url())
             .env("AGENTHAIL_API_TOKEN", "t")
             .env_remove("AGENTHAIL_FIXTURES");
         if fixture {
@@ -364,14 +363,14 @@ fn a_fixture_run_never_reads_the_daemons_appearance() {
         let started = std::time::Instant::now();
         let mut reached = false;
         while !fixture && !reached && started.elapsed() < std::time::Duration::from_secs(10) {
-            reached = api.accept().is_ok();
+            reached = api.reached().is_some();
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         std::fs::write(home.join("stop"), "").unwrap();
         let out = child.wait_with_output().unwrap();
         let _ = std::fs::remove_dir_all(&home);
         assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-        reached || api.accept().is_ok()
+        reached || api.reached().is_some()
     };
     assert!(reached(false), "a live run reads the daemon's appearance");
     assert!(!reached(true), "a fixture run leaves the daemon alone");
