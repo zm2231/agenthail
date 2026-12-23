@@ -231,6 +231,8 @@ fn turning_off_stops_the_computer_and_the_service() {
     set_up(&computer, "aa", &hand).unwrap();
     stand.world(|w| w.fail.insert("DELETE /api/v1/device/push".into(), 503));
     assert!(tear_down(&computer, &hand).is_err() && hand.entry.lock().unwrap().is_some(), "what couldn't be turned off is still remembered");
+    stand.world(|w| w.fail = [("DELETE /v1/register".to_string(), 503)].into());
+    assert!(tear_down(&computer, &hand).unwrap_err().passing && hand.entry.lock().unwrap().is_some(), "the service can still be told later");
     stand.world(|w| w.fail.clear());
     tear_down(&computer, &hand).unwrap();
     assert!(hand.entry.lock().unwrap().is_none());

@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::sync::mpsc::Receiver;
-use std::time::Instant;
+use std::time::{Duration, Instant, SystemTime};
 
 use agenthail_ui::wake;
 use feed::computers::{self, Computer};
@@ -12,6 +12,7 @@ use feed::wake::Sender;
 
 use crate::App;
 
+const CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
 const DENIED: &str = "Alerts are off for Agenthail in this phone's Settings app.";
 
 #[derive(Clone, PartialEq)]
@@ -23,15 +24,15 @@ enum Goal {
 enum Done {
     Permission(Permission),
     Token(Result<String, String>),
-    Settled(String, u64, Result<(), Failure>),
+    Settled(String, Result<(), Failure>),
 }
 
 struct Line {
-    turn: u64,
     goal: Goal,
     running: bool,
     outcome: Option<Result<(), Failure>>,
     failures: usize,
+    settled: SystemTime,
     again: Option<Instant>,
 }
 
@@ -43,7 +44,6 @@ struct State {
     refused: Option<String>,
     lines: BTreeMap<String, Line>,
     revision: u64,
-    turns: u64,
     tx: Sender<Done>,
     rx: Receiver<Done>,
 }
@@ -51,7 +51,7 @@ struct State {
 impl Default for State {
     fn default() -> State {
         let (tx, rx) = wake::channel();
-        State { begun: false, off: false, permission: None, token: None, refused: None, lines: BTreeMap::new(), revision: 0, turns: 0, tx, rx }
+        State { begun: false, off: false, permission: None, token: None, refused: None, lines: BTreeMap::new(), revision: 0, tx, rx }
     }
 }
 
@@ -102,15 +102,9 @@ impl State {
             }
             Done::Token(Ok(token)) => (self.token, self.refused) = (Some(token), None),
             Done::Token(Err(why)) => self.refused = Some(why),
-            Done::Settled(host, turn, outcome) => {
-                let Some(line) = self.lines.get_mut(&host) else {
-                    let _ = handset.clear(&host);
-                    return;
-                };
-                if line.turn != turn {
-                    return;
-                }
-                line.running = false;
+            Done::Settled(host, outcome) => {
+                let Some(line) = self.lines.get_mut(&host) else { return };
+                (line.running, line.settled) = (false, SystemTime::now());
                 line.failures = if outcome.is_ok() { 0 } else { line.failures + 1 };
                 line.again = outcome.as_ref().err().and_then(|f| f.retry_in(line.failures)).map(|wait| Instant::now() + wait);
                 line.outcome = Some(outcome);
@@ -126,7 +120,7 @@ impl State {
 
     fn settle(&mut self, handset: &'static dyn Handset) {
         let known = computers::with(|b| b.all().to_vec()).unwrap_or_default();
-        let gone: Vec<String> = self.lines.keys().filter(|host| !known.iter().any(|c| c.host_id == **host)).cloned().collect();
+        let gone: Vec<String> = self.lines.iter().filter(|(host, line)| !line.running && !known.iter().any(|c| c.host_id == **host)).map(|(host, _)| host.clone()).collect();
         for host in gone {
             self.lines.remove(&host);
             let _ = handset.clear(&host);
@@ -140,10 +134,8 @@ impl State {
                     continue;
                 }
             }
-            let failures = self.lines.get(&computer.host_id).filter(|line| line.goal == goal).map_or(0, |line| line.failures);
-            self.turns += 1;
-            let turn = self.turns;
-            self.lines.insert(computer.host_id.clone(), Line { turn, goal: goal.clone(), running: true, outcome: None, failures, again: None });
+            let (failures, outcome) = self.lines.remove(&computer.host_id).filter(|line| line.goal == goal).map_or((0, None), |line| (line.failures, line.outcome));
+            self.lines.insert(computer.host_id.clone(), Line { goal: goal.clone(), running: true, outcome, failures, settled: SystemTime::now(), again: None });
             self.moved();
             let tx = self.tx.clone();
             std::thread::spawn(move || {
@@ -154,7 +146,7 @@ impl State {
                     Goal::On(computer, token) => push::set_up(computer, token, handset),
                     Goal::Off(computer) => push::tear_down(computer, handset),
                 };
-                let _ = tx.send(Done::Settled(host, turn, outcome));
+                let _ = tx.send(Done::Settled(host, outcome));
             });
         }
     }
@@ -185,8 +177,11 @@ pub fn computers_changed() {
 pub fn focused() {
     with(|a, handset| {
         handset.permission(told(&a.tx));
-        for line in a.lines.values_mut().filter(|line| matches!(line.outcome, Some(Err(_)))) {
-            (line.failures, line.again) = (0, Some(Instant::now()));
+        for line in a.lines.values_mut().filter(|line| !line.running) {
+            let old = line.settled.elapsed().map_or(true, |since| since >= CHECK_EVERY);
+            if old || matches!(line.outcome, Some(Err(_))) {
+                (line.failures, line.again) = (0, Some(Instant::now()));
+            }
         }
         if a.wanted() && a.refused.take().is_some() {
             handset.request_token();
@@ -194,6 +189,11 @@ pub fn focused() {
         }
         a.settle(handset);
     });
+}
+
+#[cfg(test)]
+pub fn age(by: Duration) {
+    STATE.with_borrow_mut(|a| a.lines.values_mut().for_each(|line| line.settled -= by));
 }
 
 pub fn turn(on: bool) {
@@ -257,8 +257,9 @@ pub fn arrive(s: &mut App, host: Option<&str>, route: Route) -> Route {
         return route;
     }
     let Some(at) = s.pair.at.clone() else { return Route::Nothing };
-    let Some(host) = host.filter(|h| !h.is_empty()) else { return route };
+    let host = host.filter(|h| !h.is_empty());
     let mut place = |session: String| {
+        let Some(host) = host else { return session };
         let tap = Tap::new(host, &session);
         let here = tap.from(&at);
         let reads = here == tap.session || (s.pair.down_since.is_none() && listed(s, &here));

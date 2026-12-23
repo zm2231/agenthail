@@ -30,7 +30,7 @@ pub struct State {
     waiting: Vec<(Instant, Route)>,
     replies: Vec<(String, String)>,
     refused: Vec<(String, String)>,
-    asked: Option<(Instant, String, String)>,
+    asked: Option<(String, String)>,
     tx: Sender<String>,
     rx: Receiver<String>,
 }
@@ -168,7 +168,7 @@ pub(crate) fn act(s: &mut App, route: Route, at: Instant, rx: &mut Tx) {
         }
         (Route::Question { session, request }, _) if crate::alerts::available() => {
             show(s, &session);
-            s.notify.asked = Some((at, session, request));
+            s.notify.asked = Some((session, request));
         }
         (Route::Question { session, request }, _) => {
             s.asks.show(&session, &request);
@@ -235,13 +235,13 @@ fn unsent_replies(s: &mut App) -> bool {
 }
 
 fn show_asked(s: &mut App) -> bool {
-    let Some((at, session, request)) = s.notify.asked.take() else { return false };
+    let Some((session, request)) = s.notify.asked.take() else { return false };
     let session = feed::composer::current(&s.rekeyed, &session).to_string();
-    if s.selected() != Some(session.as_str()) || at.elapsed() >= CONNECTING {
+    if s.selected() != Some(session.as_str()) {
         return false;
     }
     if !s.requests.get(&session).is_some_and(|open| open.iter().any(|r| r.id == request && !s.is_settled(&r.id))) {
-        s.notify.asked = Some((at, session, request));
+        s.notify.asked = Some((session, request));
         return false;
     }
     s.asks.show(&session, &request);

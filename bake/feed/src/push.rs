@@ -238,7 +238,7 @@ pub fn tear_down(computer: &Computer, handset: &dyn Handset) -> Result<(), Failu
     let relay = relay_of(computer)?;
     computer.client().timed(TIMEOUT).delete_json(TARGET, json!({})).map_err(|e| refused(computer, e))?;
     if let (Some(relay), Some(kept)) = (relay, saved(computer, handset)?) {
-        let _ = relay.revoke(&kept.registration);
+        relay.revoke(&kept.registration)?;
     }
     handset.clear(&computer.host_id).map_err(Failure::lasting)
 }

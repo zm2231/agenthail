@@ -13,6 +13,8 @@ pub struct Hand {
     off: AtomicBool,
     now: Mutex<Permission>,
     asked: Mutex<usize>,
+    proving: AtomicBool,
+    wait: Mutex<()>,
 }
 
 impl Handset for Hand {
@@ -28,6 +30,8 @@ impl Handset for Hand {
         Ok(())
     }
     fn attest(&self, _: &[u8]) -> Result<Attestation, String> {
+        self.proving.store(true, Ordering::Release);
+        let _wait = self.wait.lock().unwrap();
         Ok(Attestation { key: "key".into(), statement: vec![1] })
     }
     fn environment(&self) -> String {
@@ -57,7 +61,7 @@ impl Handset for Hand {
 }
 
 fn hand(now: Permission) -> &'static Hand {
-    HANDSET.get_or_init(|| Hand { entries: Mutex::default(), off: false.into(), now: Mutex::new(now), asked: Mutex::new(0) })
+    HANDSET.get_or_init(|| Hand { entries: Mutex::default(), off: false.into(), now: Mutex::new(now), asked: Mutex::new(0), proving: false.into(), wait: Mutex::default() })
 }
 
 fn asked(hand: &Hand) -> usize {
@@ -66,6 +70,14 @@ fn asked(hand: &Hand) -> usize {
 
 fn registered(fake: &Fake) -> usize {
     fake.heard.lock().unwrap().iter().filter(|(path, body)| path == "/v1/register" && body["deviceToken"].is_string()).count()
+}
+
+fn checked(fake: &Fake) -> usize {
+    fake.heard.lock().unwrap().iter().filter(|(path, _)| path == "/v1/register/check").count()
+}
+
+fn revoked(fake: &Fake) -> usize {
+    fake.heard.lock().unwrap().iter().filter(|(path, body)| path == "/v1/register" && !body["deviceToken"].is_string()).count()
 }
 
 fn paired(fake: &Fake) -> Computer {
@@ -167,6 +179,7 @@ fn a_tap_stays_on_this_computer_when_it_lists_the_chat() {
     until(&mut rt, "the desk", |rt| live(rt, "desk"));
     tapped(&mut rt, "attic", Route::Open(Some("s9".into())));
     assert_eq!((at(&rt).as_deref(), rt.state.selected()), (Some("desk"), Some("attic::s9")));
+    assert!(crate::alerts::arrive(&mut rt.state, None, Route::Answer { session: "s1".into(), request: "r".into(), choice: "allow".into(), text: None }) == Route::Open(Some("s1".into())), "nor one that names no computer");
     assert!(crate::alerts::arrive(&mut rt.state, Some("desk"), Route::Reply { session: "s1".into(), text: "no".into() }) == Route::Open(Some("s1".into())), "an alert never sends an answer");
 }
 
@@ -195,4 +208,48 @@ fn a_tapped_question_opens_its_chat_and_shows_once_it_is_known() {
     until(&mut rt, "the question", |rt| rt.state.ov.inspector.is_open());
     let x = feed::catalog::Session { id: "s1".into(), ..Default::default() };
     assert_eq!(crate::ui::waiting::open_request(&rt.state, &x).map(|r| r.id.as_str()), Some("r2"));
+}
+
+#[test]
+fn pairing_again_while_alerts_are_being_set_up_leaves_one_registration() {
+    if !isolated("alerts::pairing_again_while_alerts_are_being_set_up_leaves_one_registration") {
+        return;
+    }
+    let hand = hand(Permission::Allowed);
+    let desk = Fake::start("desk");
+    let held = hand.wait.lock().unwrap();
+    let kept = Arc::new(Mutex::new(vec![paired(&desk)]));
+    let mut rt = phone(&kept);
+    until(&mut rt, "the first set up to be under way", |_| hand.proving.load(Ordering::Acquire));
+    computers::with(|b| b.drop("desk"));
+    crate::alerts::computers_changed();
+    std::thread::sleep(Duration::from_millis(5));
+    let again = paired(&desk);
+    computers::with(|b| b.put(again.clone()));
+    crate::alerts::computers_changed();
+    assert_eq!(registered(&desk), 0);
+    drop(held);
+    until(&mut rt, "alerts to be on", |_| said() == "On");
+    assert_eq!((registered(&desk), revoked(&desk)), (2, 1), "the first registration is removed before the second is made");
+    let entry: Value = serde_json::from_str(&hand.saved("desk").unwrap().unwrap()).unwrap();
+    assert_eq!(entry["pairing"], again.pairing());
+}
+
+#[test]
+fn a_registration_is_checked_again_when_the_app_comes_back_later() {
+    if !isolated("alerts::a_registration_is_checked_again_when_the_app_comes_back_later") {
+        return;
+    }
+    hand(Permission::Allowed);
+    let desk = Fake::start("desk");
+    let kept = Arc::new(Mutex::new(vec![paired(&desk)]));
+    let mut rt = phone(&kept);
+    until(&mut rt, "alerts to be on", |_| said() == "On");
+    crate::alerts::focused();
+    rt.frame(1.0 / 60.0);
+    assert_eq!(checked(&desk), 0, "a quick look away and back asks nothing");
+    crate::alerts::age(Duration::from_secs(2 * 60 * 60));
+    crate::alerts::focused();
+    assert_eq!(said(), "On", "the switch doesn't flicker while it checks");
+    until(&mut rt, "the check", |_| checked(&desk) == 1);
 }
