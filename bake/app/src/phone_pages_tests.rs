@@ -1092,13 +1092,17 @@ fn a_project_page_keeps_its_place_after_going_back_and_through_a_fold() {
         rt.update(|_, tx| tx.scroll_to_y("board", 300.0));
         settle(&mut rt);
         let row = keyed_at_middle(&rt, "board").unwrap_or_else(|| panic!("{}: a row is in the middle of the page", screen.name()));
+        let y = |rt: &Runtime<App>, row: &str| rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(row) && e.path.contains("/board/")).map(|e| e.rect[1]);
+        let before = y(&rt, &row).expect("the row is on screen");
+        assert!(rt.scroll_offset_f64("board").is_some_and(|o| o.1 > 200.0), "{}: the page scrolled down", screen.name());
         rt.update(|s, _| crate::over::nav::go(s, Route::session("a")));
         settle(&mut rt);
         rt.update(|s, _| {
             crate::over::nav::back(s);
         });
         settle(&mut rt);
-        assert!(row_in_view(&rt, "board", &row), "{}: after going back from a chat, {row} is on screen again", screen.name());
+        let after = y(&rt, &row);
+        assert!(after.is_some_and(|after| (after - before).abs() < 2.0), "{}: after going back from a chat, {row} is where it was: {before} -> {after:?}", screen.name());
         let other = if matches!(screen, Screen::Cover) { Screen::Upright } else { Screen::Cover };
         for to in [other, screen] {
             reshape(&mut rt, to);
