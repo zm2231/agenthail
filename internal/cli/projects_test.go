@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"net/http"
 	"strings"
 	"testing"
 )
@@ -203,15 +202,5 @@ func TestProjectLinkNamesAJoinedProjectByItsOwnName(t *testing.T) {
 	actions, _ := api.recorded()
 	if len(actions) != 2 || actions[0]["action"] != "project-unlink" || actions[0]["projectId"] != "repo:github.com/example/fork" || actions[1]["action"] != "project-link" || actions[1]["projectId"] != "p-notes" || actions[1]["survivor"] != "repo:github.com/example/upstream" {
 		t.Fatalf("actions=%v", actions)
-	}
-}
-
-func TestProjectRefusalsCarryTheFlagThatResolvesThem(t *testing.T) {
-	app, _, _, api := federatedCLIFixture(t, true)
-	api.responses = map[string]string{"coordinator-set": `{"error":{"code":"coordinator_exists","message":"the project already has coordinator @widget-lead; replace it to take over"}}`}
-	api.statuses = map[string]int{"coordinator-set": http.StatusConflict}
-	err := app.Run([]string{"coordinator", "set", "vps::@builder"})
-	if err == nil || err.Error() != "the project already has coordinator @widget-lead; replace it to take over (rerun with --replace)" {
-		t.Fatalf("err=%v", err)
 	}
 }

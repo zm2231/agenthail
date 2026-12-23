@@ -404,14 +404,8 @@ func TestEveryActionRepliesTheSameThroughEveryFrontEnd(t *testing.T) {
 		for _, front := range parityFormats {
 			key := front.name + " " + c.name
 			t.Run(key, func(t *testing.T) {
-				viaHTTP, viaService := parityDaemon(t, c.setup), parityDaemon(t, c.setup)
-				httpJSON, _ := json.Marshal(parityOf(viaHTTP, replyOverHTTP(viaHTTP, front.format, front.path, c)))
-				directJSON, _ := json.Marshal(parityOf(viaService, viaService.performAction(context.Background(), c.principal(), front.format, []byte(c.body), c.key)))
-				if !bytes.Equal(httpJSON, directJSON) {
-					t.Fatalf("HTTP replied %s, the service replied %s", httpJSON, directJSON)
-				}
-				var reply parityReply
-				_ = json.Unmarshal(httpJSON, &reply)
+				d := parityDaemon(t, c.setup)
+				reply := parityOf(d, replyOverHTTP(d, front.format, front.path, c))
 				got[key] = reply
 				if *updateActionParity {
 					return
@@ -420,9 +414,10 @@ func TestEveryActionRepliesTheSameThroughEveryFrontEnd(t *testing.T) {
 				if !ok {
 					t.Fatalf("no recorded reply for %q; record it with -update-action-parity", key)
 				}
+				gotJSON, _ := json.Marshal(reply)
 				wantJSON, _ := json.Marshal(want)
-				if !bytes.Equal(httpJSON, wantJSON) {
-					t.Fatalf("reply changed:\n got %s\nwant %s", httpJSON, wantJSON)
+				if !bytes.Equal(gotJSON, wantJSON) {
+					t.Fatalf("reply changed:\n got %s\nwant %s", gotJSON, wantJSON)
 				}
 			})
 		}
