@@ -13,7 +13,7 @@ use super::{Photo, Taken};
 const CAMERA: isize = 1;
 const FULL_SCREEN: isize = 0;
 const QUALITY: f64 = 0.9;
-const REFUSED: &str = "Agenthail can't use the camera. Allow it in iOS Settings, under Agenthail.";
+const REFUSED: &str = "Allow the camera for Agenthail in iOS Settings.";
 const UNSHOWN: &str = "The camera couldn't be opened. Try again.";
 
 #[link(name = "UIKit", kind = "framework")]
