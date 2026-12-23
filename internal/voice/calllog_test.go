@@ -97,9 +97,20 @@ func writeOldCall(t *testing.T, dir, attemptID, sessionID string, startedAt time
 	return path
 }
 
+// waitForLogWrites returns once the log writes queued so far have run. A new
+// conversation queues the removal of every old log.
+func waitForLogWrites(f *voiceFixture) {
+	written := make(chan struct{})
+	f.service.mu.Lock()
+	f.service.logWrites.add(func() { close(written) })
+	f.service.mu.Unlock()
+	<-written
+}
+
 func TestACallStartKeepsOnlyRecentCallsOfThisConversation(t *testing.T) {
 	f, _ := fixture(t)
 	apply(t, f, Action{Action: "prepare"})
+	waitForLogWrites(f)
 	dir := filepath.Join(filepath.Dir(f.path), "calls")
 	now := f.now
 	for i := range 25 {
