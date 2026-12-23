@@ -519,6 +519,17 @@ jobs:
       - name: Check the app's frame-profile tests build
         working-directory: bake/app
         run: cargo check --locked --tests --features frame-profile
+      # Checking never links, so no Apple compiler or SDK is needed; SDKROOT only has to be a folder.
+      - name: Type-check the app for iPhone
+        working-directory: bake/app
+        env:
+          SDKROOT: ${{ runner.temp }}
+          CC_aarch64_apple_ios: "true"
+          CXX_aarch64_apple_ios: "true"
+          AR_aarch64_apple_ios: "true"
+        run: |
+          rustup target add aarch64-apple-ios
+          cargo check --locked --target aarch64-apple-ios
 
   # The package job builds and checks the same bundle when it runs.
   app-build:
