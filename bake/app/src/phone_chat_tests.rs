@@ -111,13 +111,18 @@ fn on_touch_an_agent_row_puts_its_words_under_its_name_and_the_group_has_even_ga
         let dir = Dir::new("chat-agent-rows");
         let rt = chat_open(&dir, screen, Data::Busy, false, "a", Chat::Agents);
         for id in ["in1", "s1"] {
-            let badge = presented(&rt, &format!("agent-badge-{id}"));
+            let name = rt.elements().into_iter().find(|e| !e.exiting && e.path.contains(&format!("/agent-{id}/")) && e.text.as_deref().is_some_and(|t| t.starts_with("From @") || t.starts_with("To @"))).map(|e| e.rect).unwrap_or_else(|| panic!("{id} names its agent"));
             let words = presented(&rt, &format!("agent-summary-{id}"));
-            assert!(words[1] >= badge[1] + badge[3] - 0.5, "{}: {id}'s words sit under its name line: {words:?} under {badge:?}", screen.name());
+            assert!(words[1] >= name[1] + name[3] - 0.5, "{}: {id}'s words sit under its name line: {words:?} under {name:?}", screen.name());
         }
-        let item = |id: &str| presented(&rt, &format!("item:{id}"));
-        let above = item("in1")[1] - (item("u1")[1] + item("u1")[3]);
-        let below = item("a1")[1] - (item("s1")[1] + item("s1")[3]);
+        for id in ["in1", "s1"] {
+            let (card, words) = (presented(&rt, &format!("agent-{id}")), presented(&rt, &format!("agent-summary-{id}")));
+            assert!(words[1] + words[3] <= card[1] + card[3] - 0.5, "{}: {id}'s words stay inside its card: {words:?} in {card:?}", screen.name());
+        }
+        let bottom = |r: [f32; 4]| r[1] + r[3];
+        let content = |item: &str| rt.elements().into_iter().find(|e| !e.exiting && e.path.ends_with(&format!("/item:{item}/#0"))).map(|e| e.rect).unwrap_or_else(|| panic!("{item} is on screen"));
+        let above = presented(&rt, "agent-in1")[1] - bottom(content("u1"));
+        let below = content("a1")[1] - bottom(presented(&rt, "agent-s1"));
         assert!((above - below).abs() < 0.5, "{}: the same gap above and below the agent rows: {above} and {below}", screen.name());
     }
 }
@@ -143,24 +148,32 @@ fn on_touch_the_waiting_line_is_two_lines_a_finger_tall_and_opens_the_question_i
         return;
     }
     form::follow_width();
-    for screen in [Screen::Cover, Screen::Phone] {
-        let dir = Dir::new("chat-waiting-line");
-        let mut rt = chat_open(&dir, screen, Data::Busy, false, "x", Chat::Waiting);
-        let line = presented(&rt, "question-line");
-        assert!(line[3] >= form::TARGET - 0.5, "{}: the line is a finger tall: {line:?}", screen.name());
-        let reason = words_of(&rt, "question-line-named");
-        assert!(reason[1] > line[1] + 4.0, "{}: the reason is the second line", screen.name());
-        asking(&mut rt, "q2");
-        let named = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("question-line-named")).and_then(|e| e.text);
-        assert_eq!(named.as_deref(), Some(ASKS[1].1), "{}: with three waiting, the line names the one on show", screen.name());
-        let line = presented(&rt, "question-line");
-        let (x, y) = (line[0] + line[2] / 2.0, line[1] + line[3] / 2.0);
-        rt.touch(3, rune::TouchPhase::Started, x, y, 0.0);
-        rt.touch(3, rune::TouchPhase::Ended, x, y, 0.1);
-        settle(&mut rt);
-        assert!(rt.state.tab == crate::ui::panel_decisions::DECISIONS, "{}: a tap opens Decisions", screen.name());
-        let heading = rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("/own-asks/") && e.text.as_deref() == Some(ASKS[1].1)).map(|e| e.rect);
-        let view = presented(&rt, "panel-decisions");
-        assert!(heading.is_some_and(|h| h[1] >= view[1] - 0.5 && h[1] + h[3] <= view[1] + view[3] + 0.5), "{}: the question it named is in view: {heading:?} in {view:?}", screen.name());
+    for scale in [None, Some(1.6), Some(0.8)] {
+        crate::look::hold_text_scale(scale);
+        for screen in [Screen::Cover, Screen::Phone] {
+            let at = format!("{} at {scale:?}", screen.name());
+            let dir = Dir::new("chat-waiting-line");
+            let mut rt = chat_open(&dir, screen, Data::Busy, false, "x", Chat::Waiting);
+            let line = presented(&rt, "question-line");
+            assert!(line[3] >= form::TARGET - 0.5, "{at}: the line is a finger tall: {line:?}");
+            let reason = words_of(&rt, "question-line-named");
+            assert!(reason[1] > line[1] + 4.0, "{at}: the reason is the second line");
+            if scale == Some(0.8) {
+                continue;
+            }
+            asking(&mut rt, "q2");
+            let named = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("question-line-named")).and_then(|e| e.text);
+            assert_eq!(named.as_deref(), Some(ASKS[1].1), "{at}: with three waiting, the line names the one on show");
+            let line = presented(&rt, "question-line");
+            let (x, y) = (line[0] + line[2] / 2.0, line[1] + line[3] / 2.0);
+            rt.touch(3, rune::TouchPhase::Started, x, y, 0.0);
+            rt.touch(3, rune::TouchPhase::Ended, x, y, 0.1);
+            settle(&mut rt);
+            assert!(rt.state.tab == crate::ui::panel_decisions::DECISIONS, "{at}: a tap opens Decisions");
+            let heading = rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("/own-asks/") && e.text.as_deref() == Some(ASKS[1].1)).map(|e| e.rect);
+            let view = presented(&rt, "panel-decisions");
+            assert!(heading.is_some_and(|h| h[1] >= view[1] - 0.5 && h[1] + h[3] <= view[1] + view[3] + 0.5), "{at}: the question it named is in view: {heading:?} in {view:?}");
+        }
     }
+    crate::look::release_text_scale();
 }

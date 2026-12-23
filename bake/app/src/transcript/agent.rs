@@ -16,8 +16,8 @@ pub(super) fn agent_el(cx: &Cx, block: &str, entry: &AgentEntry, k: &Kit) -> El 
         .child(icon(if incoming { &icons::CORNER } else { &icons::ARROW_RIGHT }, k.text_size(12.0)).color(ink3()))
         .child(text(said.clone()).font(k.text(rune::TextStyle { weight: BODY_STRONG.weight, ..META })).color(ink()).truncate().shrink().min_w(0.0))
         .children(who.computer.as_ref().map(|c| text(format!("on {c}")).font(k.text(META)).color(ink3()).truncate().shrink().min_w(0.0)));
-    let summary = (!expanded).then(|| text(first_line(&entry.agent.summary, 400)).key(format!("agent-summary-{}", entry.item.id)).font(k.text(META)).color(ink2()).truncate().grow(1.0).min_w(0.0));
-    let (summary, below) = if form::touch() { (None, summary) } else { (summary, None) };
+    let summary = (!expanded).then(|| text(first_line(&entry.agent.summary, 400)).key(format!("agent-summary-{}", entry.item.id)).font(k.text(META)).color(ink2()).truncate().min_w(0.0));
+    let (summary, below) = if form::touch() { (None, summary.map(El::w_full)) } else { (summary.map(|s| s.grow(1.0)), None) };
     head = head.children(summary);
     if form::touch() && !expanded {
         head = head.child(el().grow(1.0));
