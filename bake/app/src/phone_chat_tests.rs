@@ -242,3 +242,19 @@ fn chat_moves_shot() {
         }
     }
 }
+
+#[test]
+fn on_touch_open_in_new_window_opens_the_chat_in_the_one_window() {
+    if !isolated("phone_pages::chat::on_touch_open_in_new_window_opens_the_chat_in_the_one_window") {
+        return;
+    }
+    form::follow_width();
+    let dir = Dir::new("chat-one-window");
+    let mut rt = chat_open(&dir, Screen::Phone, Data::Busy, false, "a", Chat::Long);
+    rt.update(|s, _| {
+        crate::ui::window::show(s, "b");
+    });
+    settle(&mut rt);
+    assert!(rt.state.windows.open.is_empty(), "a phone keeps one window");
+    assert!(matches!(rt.state.route(), Some(Route::Session { id }) if id == "b"), "the chat opens where you are");
+}

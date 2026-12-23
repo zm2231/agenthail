@@ -295,6 +295,10 @@ pub fn open(s: &mut App, session: &str) -> Id {
 }
 
 pub fn show(s: &mut App, session: &str) -> Id {
+    if agenthail_ui::form::touch() {
+        within(s, MAIN, |s| crate::over::nav::go(s, Route::session(session.to_string())));
+        return MAIN;
+    }
     let id = open(s, session);
     if let Some(handle) = s.windows.open.iter().find(|o| o.id == id).and_then(|o| o.handle.as_ref()) {
         handle.show();
