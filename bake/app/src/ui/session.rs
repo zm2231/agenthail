@@ -630,7 +630,14 @@ pub(crate) fn conversation(s: &App, id: &str, center: El, k: &Kit) -> El {
     let empty = s.panes.get(id).is_none_or(|p| p.blocks.is_empty());
     let body = if empty {
         let status = s.panes.get(id).map(|p| p.status.clone()).unwrap_or_default();
-        let note = if matches!(status.as_str(), "" | "loading" | "live") { "Loading the transcript…".to_string() } else { status };
+        let read = s.panes.get(id).is_some_and(|p| p.caught_up);
+        let note = if !read && (s.link.problem.is_some() || status.starts_with("reconnecting")) {
+            transcript::UNREACHED.to_string()
+        } else if matches!(status.as_str(), "" | "loading" | "live") {
+            "Loading the transcript…".to_string()
+        } else {
+            status
+        };
         transcript::empty(s, id, note, k)
     } else {
         transcript::view(s, id, k)

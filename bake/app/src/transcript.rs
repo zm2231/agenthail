@@ -626,6 +626,7 @@ pub fn empty(s: &App, id: &str, note: String, k: &Kit) -> El {
 }
 
 const EMPTY: &str = "No messages yet. What you send and what the agent says shows here.";
+pub const UNREACHED: &str = "This chat loads when the computer is back.";
 
 fn earlier_el(s: &App, id: &str, k: &Kit) -> Option<El> {
     let pane = s.panes.get(id)?;

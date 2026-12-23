@@ -71,6 +71,31 @@ fn a_failed_send_on_touch_starts_its_words_and_buttons_at_16_with_retry_first() 
 }
 
 #[test]
+fn an_empty_chat_on_a_computer_that_cannot_be_reached_says_it_will_load_when_the_computer_is_back() {
+    if !isolated("phone_pages::chat::an_empty_chat_on_a_computer_that_cannot_be_reached_says_it_will_load_when_the_computer_is_back") {
+        return;
+    }
+    form::follow_width();
+    as_phone();
+    let dir = Dir::new("chat-offline-empty");
+    let mut rt = opened(&dir, PHONE, |rt| Screen::Phone.shape(rt), Data::Busy, false);
+    rt.update(|s, _| {
+        crate::over::nav::go(s, Route::session("b"));
+        crate::load_pane(s, "b");
+        s.fixtures = None;
+        s.snapshots = 3;
+        crate::ui::connect::down(s, feed::connect::Problem::NotRunning("http://127.0.0.1:7412".into()));
+        if let Some(pane) = s.panes.get_mut("b") {
+            pane.status = "reconnecting: Agenthail isn't reachable".into();
+        }
+    });
+    settle(&mut rt);
+    assert!(rt.presented("page-link").is_some(), "the connection bar is showing");
+    let words: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("empty-b")).filter_map(|e| e.text).collect();
+    assert_eq!(words, vec![crate::transcript::UNREACHED.to_string()], "the chat says once, in plain words, that it loads when the computer is back");
+}
+
+#[test]
 fn on_touch_the_offline_bar_leaves_the_placeholder_plain() {
     if !isolated("phone_pages::chat::on_touch_the_offline_bar_leaves_the_placeholder_plain") {
         return;
