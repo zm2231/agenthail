@@ -30,10 +30,11 @@ type dashboardServer struct {
 	cachedVersion uint64
 	state         dashboardState
 	// restored is set while state is the overview saved before a restart.
-	restored bool
-	timed    atomic.Bool
-	builds   dashboardBuilds
-	voice    *voice.Service
+	restored   bool
+	rereadOwed bool
+	timed      atomic.Bool
+	builds     dashboardBuilds
+	voice      *voice.Service
 	// ctx ends when the dashboard shuts down; work started with goWork
 	// runs under it, and shutdown waits for it.
 	ctx  context.Context

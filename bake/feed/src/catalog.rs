@@ -777,9 +777,17 @@ pub struct RequestQuestion {
     pub secret: Option<bool>,
 }
 
+const CODEX_QUESTION_TOOL: &str = "request_user_input";
+
 impl OpenRequest {
     pub fn asks_secret(&self) -> bool {
         self.questions.iter().flatten().any(RequestQuestion::is_secret)
+    }
+
+    // Codex can mark a question secret, so one of its questions without the mark may still ask
+    // for one; no other agent can mark a question secret.
+    pub fn known_ordinary(&self) -> bool {
+        !self.asks_secret() && (self.tool != CODEX_QUESTION_TOOL || self.questions.iter().flatten().all(|q| q.secret.is_some()))
     }
 }
 

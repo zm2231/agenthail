@@ -56,7 +56,7 @@ jobs() {
 passing() {
 	jobs gate success verify success verify-linux-rest success \
 		"verify-linux-daemon (0)" success "verify-linux-daemon (1)" success "verify-linux-daemon (2)" success \
-		verify-linux success linux-archives success package "${1:-success}"
+		verify-linux success package "${1:-success}"
 }
 
 building() {
