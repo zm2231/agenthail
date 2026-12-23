@@ -10,7 +10,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -134,6 +136,145 @@ func TestAnUpdatedDaemonAnswersFromTheViewsTheBuildBeforeItSaved(t *testing.T) {
 		if !readSavedViews(t, response).stale() {
 			t.Fatalf("the %s after an update was built; want the saved one, marked stale", name)
 		}
+	}
+}
+
+func listPath(scope string) string {
+	return "/api/v1/snapshot?scope=" + scope + "&members=1&limit=200"
+}
+
+func TestAfterARestartOnlyTheSavedListsAnAppAsksForAreBuilt(t *testing.T) {
+	d, _, _, before, handler, _ := baseFixture(t)
+	for _, scope := range []string{"current", "recent", "all", "archived"} {
+		getSnapshot(t, handler, listPath(scope), "")
+	}
+	d.saveViews(before)
+	restarted := d.dashboardHandler(restart(d))
+	var mu sync.Mutex
+	var built []string
+	d.presentation.building = func(scope string) {
+		mu.Lock()
+		defer mu.Unlock()
+		built = append(built, scope)
+	}
+	discovered := make(chan struct{})
+	go afterFirstOverview(t.Context(), d.buildFirstOverview(t.Context()), func(context.Context) { close(discovered) })
+	select {
+	case <-discovered:
+	case <-time.After(15 * time.Second):
+		t.Fatal("discovery did not start once the overview was built")
+	}
+	if !readSavedViews(t, getSnapshot(t, restarted, listPath("all"), "")).stale() {
+		t.Fatal("the first read of a saved list waited for its build")
+	}
+	testkit.Eventually(t, "the list asked for to be current", 15*time.Second, func() bool {
+		return !readSavedViews(t, getSnapshot(t, restarted, listPath("all"), "")).stale()
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	if slices.ContainsFunc(built, func(scope string) bool { return scope != "all" }) || len(built) == 0 {
+		t.Fatalf("built %v; want only the list asked for", built)
+	}
+}
+
+func TestAListAskedForAsTheSavedOnesExpireIsAnswered(t *testing.T) {
+	d, _, _, before, handler, _ := baseFixture(t)
+	getSnapshot(t, handler, listPath("current"), "")
+	d.saveViews(before)
+	saved, err := os.ReadFile(savedViewsPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := func(t *testing.T) http.Handler {
+		if err := os.WriteFile(savedViewsPath(), saved, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		after := restart(d)
+		t.Cleanup(after.stopWork)
+		return d.dashboardHandler(after)
+	}
+	read := func(t *testing.T, handler http.Handler) savedViewsRead {
+		list := readSavedViews(t, getSnapshot(t, handler, listPath("current"), ""))
+		if len(list.Sessions) == 0 {
+			t.Fatal("the list came back empty")
+		}
+		return list
+	}
+	t.Run("expired first", func(t *testing.T) {
+		life := savedListsLife
+		savedListsLife = time.Millisecond
+		defer func() { savedListsLife = life }()
+		restarted := start(t)
+		testkit.Eventually(t, "the saved list to expire", 15*time.Second, func() bool {
+			d.savedPages.Lock()
+			defer d.savedPages.Unlock()
+			return len(d.savedPages.restored) == 0
+		})
+		if read(t, restarted).stale() {
+			t.Fatal("an expired saved list was served")
+		}
+	})
+	t.Run("asked for first", func(t *testing.T) {
+		release := make(chan struct{})
+		d.presentation.building = func(string) { <-release }
+		restarted := start(t)
+		if !read(t, restarted).stale() {
+			t.Fatal("the first read waited for its build")
+		}
+		d.savedPages.dropUnasked()
+		if !read(t, restarted).stale() {
+			t.Fatal("a read during the build did not get the saved list")
+		}
+		close(release)
+		testkit.Eventually(t, "the list to be current", 15*time.Second, func() bool { return !read(t, restarted).stale() })
+	})
+	t.Run("together", func(t *testing.T) {
+		d.presentation.building = nil
+		for range 40 {
+			restarted := start(t)
+			var both sync.WaitGroup
+			both.Go(func() { d.savedPages.dropUnasked() })
+			response := getSnapshot(t, restarted, listPath("current"), "")
+			both.Wait()
+			if list := readSavedViews(t, response); len(list.Sessions) == 0 {
+				t.Fatal("the list came back empty")
+			}
+		}
+	})
+}
+
+func TestSearchesAreNeitherSavedNorRestored(t *testing.T) {
+	d, _, _, before, handler, _ := baseFixture(t)
+	search := listPath("current") + "&q=from"
+	getSnapshot(t, handler, search, "")
+	getSnapshot(t, handler, listPath("current"), "")
+	d.saveViews(before)
+	data, err := os.ReadFile(savedViewsPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved savedViews
+	if err := json.Unmarshal(data, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if len(saved.Pages) != 1 || saved.Pages[0].Request.Filters.Query != "" {
+		t.Fatalf("saved %d lists; want the one that is no search", len(saved.Pages))
+	}
+	older := saved.Pages[0]
+	older.Request.Filters.Query = "from"
+	saved.Pages = append(saved.Pages, older)
+	if data, err = json.Marshal(saved); err == nil {
+		err = os.WriteFile(savedViewsPath(), data, 0o600)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted := d.dashboardHandler(restart(d))
+	if readSavedViews(t, getSnapshot(t, restarted, search, "")).stale() {
+		t.Fatal("a search an older build saved was restored")
+	}
+	if !readSavedViews(t, getSnapshot(t, restarted, listPath("current"), "")).stale() {
+		t.Fatal("the saved list was not restored next to the search")
 	}
 }
 
