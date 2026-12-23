@@ -1,4 +1,7 @@
 pub(crate) mod history;
+#[cfg(any(test, target_os = "ios"))]
+#[cfg_attr(not(test), expect(dead_code, reason = "the phone's call screen starts it"))]
+pub(crate) mod line;
 #[cfg(target_os = "macos")]
 mod peer;
 mod scenes;
@@ -10,7 +13,7 @@ mod window_tests;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 
@@ -199,16 +202,7 @@ impl Win {
         let Some(client) = self.client.clone() else { return };
         let (tx, gone, transcript) = (self.replies.0.clone(), self.gone.clone(), history::shared());
         std::thread::spawn(move || {
-            let mut result = match &job.action {
-                Some(action) => client.voice(action),
-                None => client.voice_state().map_err(Failure::from),
-            };
-            if let Some(state) = match &mut result {
-                Ok(state) => Some(state),
-                Err(failure) => failure.host.as_mut(),
-            } {
-                Transcript::read(&transcript, &client, state);
-            }
+            let result = carry(&client, &transcript, &job);
             if let Req::Start(attempt) = &job.req
                 && gone.load(Ordering::SeqCst)
             {
@@ -352,6 +346,20 @@ impl Win {
 
 pub(super) fn same_pick(a: &Pick, b: &Pick) -> bool {
     a.id == b.id && a.group == b.group && a.label() == b.label()
+}
+
+pub(crate) fn carry(client: &Client, transcript: &Mutex<Transcript>, job: &Job) -> Result<State, Failure> {
+    let mut result = match &job.action {
+        Some(action) => client.voice(action),
+        None => client.voice_state().map_err(Failure::from),
+    };
+    if let Some(state) = match &mut result {
+        Ok(state) => Some(state),
+        Err(failure) => failure.host.as_mut(),
+    } {
+        Transcript::read(transcript, client, state);
+    }
+    result
 }
 
 fn ask_mic(tx: Sender<Mic>, attempt: String) {
@@ -667,7 +675,7 @@ fn trail_file() -> Option<PathBuf> {
     Some(PathBuf::from(home).join("Library/Application Support/Agenthail/voice-calls.json"))
 }
 
-fn load_trail() -> Trail {
+pub(crate) fn load_trail() -> Trail {
     let pid = std::process::id();
     let saved = trail_file().map(std::fs::read_to_string);
     match saved {
@@ -680,7 +688,12 @@ fn load_trail() -> Trail {
     }
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "ios")]
+fn running(pid: u32) -> bool {
+    pid == std::process::id()
+}
+
+#[cfg(all(unix, not(target_os = "ios")))]
 fn running(pid: u32) -> bool {
     let Ok(pid) = i32::try_from(pid) else { return false };
     let answered = unsafe { libc::kill(pid, 0) };
@@ -713,7 +726,7 @@ fn saved_trail(path: &Path) -> Result<Trail, String> {
     }
 }
 
-fn save_trail(trail: &mut Trail) -> bool {
+pub(crate) fn save_trail(trail: &mut Trail) -> bool {
     let Some(path) = trail_file() else { return true };
     let written = (|| -> Result<(), String> {
         let dir = path.parent().ok_or("it has no folder")?;

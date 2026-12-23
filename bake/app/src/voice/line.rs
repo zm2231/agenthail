@@ -1,0 +1,112 @@
+use feed::voice::{Call, Effect, Failure, Job, State, Trail};
+
+const CONFIRM_SECS: f64 = 20.0;
+const SAVE_RETRY_SECS: f64 = 5.0;
+
+pub const MICROPHONE: &str = "microphone";
+
+pub trait Device {
+    fn send(&mut self, job: Job);
+    fn ask(&mut self, attempt: &str);
+    fn start(&mut self, attempt: &str, name: &str);
+    fn answer(&mut self, attempt: &str, sdp: &str);
+    fn mute(&mut self, attempt: &str, muted: bool);
+    fn end(&mut self);
+    fn finishing(&mut self, finishing: bool);
+    fn save(&mut self, trail: &mut Trail) -> bool;
+}
+
+pub enum Said {
+    Replied(Job, Result<State, Failure>),
+    Heard { attempt: String, kind: String, value: String },
+}
+
+pub struct Line<D> {
+    pub call: Call,
+    pub computer: String,
+    pub name: String,
+    device: D,
+    ended: Option<f64>,
+    finishing: bool,
+    save_after: f64,
+}
+
+impl<D: Device> Line<D> {
+    pub fn new(target: &str, name: &str, computer: &str, trail: Trail, device: D) -> Line<D> {
+        let mut call = Call::new(target);
+        call.name(target, name);
+        call.trail = trail;
+        call.peer("ready", "", 0.0);
+        Line { call, computer: computer.into(), name: name.into(), device, ended: None, finishing: false, save_after: 0.0 }
+    }
+
+    pub fn act(&mut self, action: impl FnOnce(&mut Call) -> Vec<Effect>) {
+        let effects = action(&mut self.call);
+        self.run(effects);
+    }
+
+    pub fn hear(&mut self, said: Said, now: f64) {
+        let effects = match said {
+            Said::Replied(job, result) => self.call.reply(job, result, now),
+            Said::Heard { attempt, kind, value } if kind == MICROPHONE => self.call.mic(&attempt, value == "granted"),
+            Said::Heard { attempt, kind, value } => self.call.heard(&attempt, &kind, &value, now),
+        };
+        self.run(effects);
+    }
+
+    pub fn turn(&mut self, now: f64) -> Option<f64> {
+        if self.wanted(now) {
+            let effects = self.call.tick(now);
+            self.run(effects);
+        }
+        let wanted = self.wanted(now);
+        let finishing = self.call.hangup_pending && self.confirming(now);
+        if finishing != self.finishing {
+            self.finishing = finishing;
+            self.device.finishing(finishing);
+        }
+        if self.call.trail.changed && now >= self.save_after {
+            if self.device.save(&mut self.call.trail) {
+                self.call.trail.changed = false;
+            } else {
+                self.save_after = now + SAVE_RETRY_SECS;
+            }
+        }
+        let next = self.call.next_due().filter(|_| wanted);
+        let given_up = self.ended.filter(|_| finishing).map(|at| at + CONFIRM_SECS);
+        let save = self.call.trail.changed.then_some(self.save_after);
+        [next, given_up, save].into_iter().flatten().min_by(f64::total_cmp)
+    }
+
+    fn wanted(&mut self, now: f64) -> bool {
+        if self.call.has_local_call() || !self.call.active() {
+            self.ended = None;
+        } else {
+            self.ended.get_or_insert(now);
+        }
+        self.call.visible || self.call.has_local_call() || self.call.hangup_pending && self.confirming(now)
+    }
+
+    fn confirming(&self, now: f64) -> bool {
+        self.ended.is_some_and(|at| now - at < CONFIRM_SECS)
+    }
+
+    fn run(&mut self, effects: Vec<Effect>) {
+        for effect in effects {
+            let attempt = self.call.attempt().unwrap_or_default();
+            match effect {
+                Effect::Fetch(job) => self.device.send(job),
+                Effect::AskMic(attempt) => self.device.ask(&attempt),
+                Effect::PeerStart(attempt) => self.device.start(&attempt, &self.name),
+                Effect::PeerAnswer(sdp) => self.device.answer(attempt, &sdp),
+                Effect::PeerMute(muted) => self.device.mute(attempt, muted),
+                Effect::PeerEnd => self.device.end(),
+                Effect::Note(note) => eprintln!("voice: {note}"),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "line_tests.rs"]
+mod tests;

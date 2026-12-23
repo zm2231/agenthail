@@ -9,6 +9,7 @@ on:
       - native/PushReceipts.swift
       - native/RequestNotifications.swift
       - native/iOS/Assets.xcassets/**
+      - native/iOS/WebRTC-LICENSE.txt
       - scripts/codesign-with-retry.sh
       - scripts/ios-release-plist-check.sh
       - scripts/iphone-app.sh

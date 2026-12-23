@@ -30,8 +30,12 @@ pub const PROTOCOL: i64 = 1;
 pub const HEARTBEAT_SECS: f64 = 10.0;
 pub const HEARTBEAT_GRACE_SECS: f64 = 30.0;
 pub const RECOVERY_SECS: f64 = 10.0;
+#[cfg(not(target_os = "ios"))]
 pub const MIC_DENIED: &str = "Microphone access is off for Agenthail. Turn it on in System Settings, Privacy & Security, Microphone, then call again.";
+#[cfg(target_os = "ios")]
+pub const MIC_DENIED: &str = "Microphone access is off for Agenthail. Turn it on in Settings, Apps, Agenthail, Microphone, then call again.";
 pub const MIC_SETTINGS: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone";
+const SYSTEM_STOPPED: &str = "The system stopped this call's audio. Call again to resume this conversation.";
 pub const ELSEWHERE: &str = "A call is already active in another Agenthail window. Hang up there to call from here.";
 pub const OCCUPIED: &str = "Another device owns this call. Hang up there to call from this Mac.";
 const TEXT_UNKNOWN: &str = "Text outcome is unknown.";
@@ -494,6 +498,7 @@ pub struct Call {
     pub ready: bool,
     pub dialing: bool,
     pub muted: bool,
+    pub held: bool,
     pub mic_denied: bool,
     pub audio_connected: bool,
     pub hangup_pending: bool,
@@ -653,6 +658,9 @@ impl Call {
             return "Reconnecting to Agenthail".into();
         }
         if self.audio_connected {
+            if self.held {
+                return "On hold".into();
+            }
             if self.muted {
                 return "Microphone muted".into();
             }
@@ -792,7 +800,7 @@ impl Call {
     }
 
     pub fn heard(&mut self, call: &str, kind: &str, value: &str, now: f64) -> Vec<Effect> {
-        let of_a_call = matches!(kind, "offer" | "connection" | "channel" | "error");
+        let of_a_call = matches!(kind, "offer" | "connection" | "channel" | "error" | "mute" | "held" | "ended" | "audio");
         if kind == "ready" || of_a_call && self.attempt.as_deref() != Some(call) {
             return Vec::new();
         }
@@ -809,6 +817,7 @@ impl Call {
                 "offer" => self.trail.mark(&id, "offer_submitted", now),
                 "connection" => self.trail.mark(&id, &format!("peer_{value}"), now),
                 "channel" if value == "open" => self.trail.mark(&id, "data_channel_open", now),
+                "held" | "audio" => self.trail.mark(&id, &format!("{kind}_{value}"), now),
                 _ => {}
             }
         }
@@ -852,6 +861,20 @@ impl Call {
                 self.channel_open = value == "open";
                 self.report_connected();
             }
+            "mute" => {
+                self.muted = value == "true";
+                self.report_input();
+            }
+            "held" => {
+                self.held = value == "true";
+                self.report_input();
+            }
+            "ended" => {
+                if value == "system_reset" {
+                    self.error.get_or_insert_with(|| SYSTEM_STOPPED.into());
+                }
+                self.end_call(value);
+            }
             "error" => {
                 self.error.get_or_insert_with(|| value.to_string());
                 self.end_call("audio_error");
@@ -883,12 +906,13 @@ impl Call {
 
     fn report_input(&mut self) {
         let Some(id) = self.attempt.clone() else { return };
-        if !self.host_has_call || self.muted == self.reported_muted {
+        let silent = self.muted || self.held;
+        if !self.host_has_call || silent == self.reported_muted {
             return;
         }
-        self.reported_muted = self.muted;
+        self.reported_muted = silent;
         self.input_revision += 1;
-        let report = Action { muted: Some(self.muted), input_revision: Some(self.input_revision), ..Action::new("input-state").attempt(&id) };
+        let report = Action { muted: Some(silent), input_revision: Some(self.input_revision), ..Action::new("input-state").attempt(&id) };
         self.fetch(Req::Input(self.input_revision), Some(report));
     }
 
@@ -1309,6 +1333,7 @@ impl Call {
         self.connected_reported = false;
         self.start_submitted = false;
         self.muted = false;
+        self.held = false;
         self.host_has_call = false;
         self.reported_muted = false;
         self.input_revision = 0;

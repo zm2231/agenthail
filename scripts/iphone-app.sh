@@ -6,6 +6,11 @@ IOS_BUNDLE_ID="${IOS_BUNDLE_ID:-com.agenthail.ios}"
 PLISTBUDDY=/usr/libexec/PlistBuddy
 SERVICE=AgenthailNotificationService
 SERVICE_SOURCES="$ROOT/bake/app/ios/NotificationService"
+CALL_SOURCES="$ROOT/bake/app/ios/Call"
+WEBRTC_LICENSE="$ROOT/native/iOS/WebRTC-LICENSE.txt"
+WEBRTC_VERSION=154.0.0
+WEBRTC_URL="https://github.com/stasel/WebRTC/releases/download/$WEBRTC_VERSION/WebRTC-M154.xcframework.zip"
+WEBRTC_SHA256=a2bcdda93578c82452ceb6e49d54a2746e1bcb4caf7c2fa601ffac8028b58c16
 
 fail() {
 	echo "$1" >&2
@@ -63,6 +68,38 @@ stamp() {
 	plutil -lint "$plist" >/dev/null
 }
 
+webrtc() {
+	local platform="$1" out="$2" zip slice
+	zip="$(target_dir)/WebRTC-$WEBRTC_VERSION-$WEBRTC_SHA256.zip"
+	mkdir -p "$(target_dir)"
+	if [ "$(shasum -a 256 "$zip" 2>/dev/null | cut -d' ' -f1)" != "$WEBRTC_SHA256" ]; then
+		curl --fail --silent --show-error --location --proto '=https' --retry 3 --output "$zip.part" "$WEBRTC_URL"
+		same "WebRTC's checksum" "$(shasum -a 256 "$zip.part" | cut -d' ' -f1)" "$WEBRTC_SHA256"
+		mv "$zip.part" "$zip"
+	fi
+	case "$platform" in
+	iphoneos) slice=ios-arm64 ;;
+	iphonesimulator) slice=ios-x86_64_arm64-simulator ;;
+	esac
+	unzip -q "$zip" "WebRTC.xcframework/$slice/WebRTC.framework/*" -d "$out/unpacked"
+	mv "$out/unpacked/WebRTC.xcframework/$slice/WebRTC.framework" "$out/WebRTC.framework"
+	rm -rf "$out/unpacked"
+}
+
+call_library() {
+	local platform="$1" minimum="$2" out suffix="" library
+	out="$(target_dir)/$platform-call"
+	rm -rf "$out"
+	mkdir -p "$out"
+	webrtc "$platform" "$out"
+	if [ "$platform" = iphonesimulator ]; then suffix=-simulator; fi
+	xcrun --sdk "$platform" swiftc -swift-version 6 -O -whole-module-optimization -g -parse-as-library -static -emit-library \
+		-module-name AgenthailCall -target "arm64-apple-ios$minimum$suffix" -F "$out" -o "$out/call.a" "$CALL_SOURCES"/*.swift >&2
+	library="$out/call-$(shasum -a 256 "$out/call.a" | cut -c 1-16).a"
+	mv "$out/call.a" "$library"
+	printf '%s\n' "$library"
+}
+
 service() {
 	local platform="$1" app="$2" version="$3" build="$4" minimum="$5" bundle built entitlements suffix=""
 	local -a link=()
@@ -88,7 +125,7 @@ service() {
 
 bundle() {
 	local kind="$1" app="$2" version="${3#v}" build="$4"
-	local target platform plist icons binary minimum revision modified entitlements
+	local target platform plist icons binary minimum revision modified entitlements call
 	local -a link=()
 	target="$(triple "$kind")"
 	case "$kind" in
@@ -103,13 +140,21 @@ bundle() {
 	modified="${AGENTHAIL_MODIFIED:-$([ -z "$(git -C "$ROOT" status --porcelain --untracked-files=no -- bake)" ] && echo false || echo true)}"
 	entitlements="$(mktemp -t iphone-entitlements)"
 	sed -e "s/TEAM_ID\./${APPLE_TEAM_ID:+$APPLE_TEAM_ID.}/" -e "s/BUNDLE_ID/$IOS_BUNDLE_ID/" "$ROOT/bake/app/ios/Agenthail.entitlements" >"$entitlements"
-	if [ "$kind" = simulator ]; then link=(-C "link-arg=-Wl,-sectcreate,__TEXT,__entitlements,$entitlements"); fi
+	call="$(set -e && call_library "$platform" "$minimum")"
+	link=(
+		-C "link-arg=-Wl,-force_load,$call"
+		-C "link-arg=-L$(xcrun --sdk "$platform" --show-sdk-path)/usr/lib/swift"
+		-C "link-arg=-L$(dirname "$(xcrun --find swiftc)")/../lib/swift/$platform"
+		-C "link-arg=-F$(dirname "$call")" -C link-arg=-framework -C link-arg=WebRTC
+		-C "link-arg=-Wl,-rpath,@executable_path/Frameworks"
+	)
+	if [ "$kind" = simulator ]; then link+=(-C "link-arg=-Wl,-sectcreate,__TEXT,__entitlements,$entitlements"); fi
 	(
 		cd "$ROOT/bake/app"
 		IPHONEOS_DEPLOYMENT_TARGET="$minimum" \
 			AGENTHAIL_RELEASE=true AGENTHAIL_VERSION="v$version" AGENTHAIL_REVISION="$revision" AGENTHAIL_MODIFIED="$modified" \
 			CARGO_PROFILE_RELEASE_DEBUG=line-tables-only CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO=packed \
-			cargo rustc --release --locked --bin agenthail-rune --target "$target" -- ${link[@]+"${link[@]}"} >&2
+			cargo rustc --release --locked --bin agenthail-rune --target "$target" -- "${link[@]}" >&2
 	)
 	rm -f "$entitlements"
 	binary="$(target_dir)/$target/release/agenthail-rune"
@@ -120,7 +165,12 @@ bundle() {
 	xcrun strip -x -o "$app/Agenthail" "$binary"
 	cp "$ROOT/bake/app/ios/Info.plist" "$plist"
 	cp "$ROOT/bake/app/ios/PrivacyInfo.xcprivacy" "$app/PrivacyInfo.xcprivacy"
+	cp "$WEBRTC_LICENSE" "$app/WebRTC-LICENSE.txt"
 	printf 'APPL????' >"$app/PkgInfo"
+	mkdir "$app/Frameworks"
+	ditto "$(dirname "$call")/WebRTC.framework" "$app/Frameworks/WebRTC.framework"
+	rm -rf "$app/Frameworks/WebRTC.framework/Headers" "$app/Frameworks/WebRTC.framework/Modules"
+	if [ "$kind" = simulator ]; then codesign --force --sign - "$app/Frameworks/WebRTC.framework"; fi
 
 	icons="$(mktemp -t iphone-icons)"
 	xcrun actool "$ROOT/native/iOS/Assets.xcassets" --compile "$app" --platform "$platform" \
@@ -231,6 +281,7 @@ sign() {
 	local app="$1" ipa="$2" stage
 	: "${APPLE_TEAM_ID:?missing APPLE_TEAM_ID}"
 	: "${RUNNER_TEMP:?missing RUNNER_TEMP}"
+	"$ROOT/scripts/codesign-with-retry.sh" --force --sign "$(cat "$RUNNER_TEMP/iphone.identity")" "$app/Frameworks/WebRTC.framework"
 	sign_bundle "$app/PlugIns/$SERVICE.appex" iphone-service "$SERVICE_SOURCES/NotificationService.entitlements"
 	sign_bundle "$app" iphone "$ROOT/bake/app/ios/Agenthail.entitlements"
 	stage="$(mktemp -d "$RUNNER_TEMP/iphone-ipa.XXXXXX")"
@@ -250,7 +301,7 @@ signed_as() {
 }
 
 verify() {
-	local ipa="$1" version="${2#v}" build="$3" inspect app service plist shared family
+	local ipa="$1" version="${2#v}" build="$3" inspect app service plist shared family framework
 	: "${APPLE_TEAM_ID:?missing APPLE_TEAM_ID}"
 	: "${RUNNER_TEMP:?missing RUNNER_TEMP}"
 	inspect="$(mktemp -d "$RUNNER_TEMP/iphone-inspect.XXXXXX")"
@@ -268,16 +319,25 @@ verify() {
 	same "the icon" "$(value "$plist" CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName)" AppIcon
 	same "the iPad icon" "$(value "$plist" CFBundleIcons~ipad:CFBundlePrimaryIcon:CFBundleIconName)" AppIcon
 	same "the encryption answer" "$(value "$plist" ITSAppUsesNonExemptEncryption)" false
-	same "the background modes" "$(plutil -extract UIBackgroundModes json -o - "$plist")" '["remote-notification"]'
+	same "the background modes" "$(plutil -extract UIBackgroundModes json -o - "$plist")" '["remote-notification","audio","voip"]'
 	same "the notification environment" "$(value "$plist" AgenthailAPNSEnvironment)" production
 	same "the link scheme" "$(value "$plist" CFBundleURLTypes:0:CFBundleURLSchemes:0)" agenthail
 	[ "$(value "$plist" AgenthailKeychainGroup)" = "$shared" ] || fail "the Keychain group isn't the shared one"
 	[ -n "$(value "$plist" NSCameraUsageDescription)" ] || fail "the camera text is missing"
+	[ -n "$(value "$plist" NSMicrophoneUsageDescription)" ] || fail "the microphone text is missing"
 	"$ROOT/scripts/ios-release-plist-check.sh" "$app"
 	same "the binary's platform" "$(xcrun vtool -show-build "$app/Agenthail" | awk '$1 == "platform" {print $2}')" IOS
 	fills_an_unfolded_iphone "$app" "$app/Agenthail"
 	codesign --verify --deep --strict "$app"
 	signed_as "$app" "$ROOT/bake/app/ios/Agenthail.entitlements" "$inspect" || fail "the signed entitlements aren't exactly the app's own"
+	same "the frameworks" "$(ls "$app/Frameworks")" WebRTC.framework
+	framework="$app/Frameworks/WebRTC.framework"
+	codesign --verify --strict "$framework"
+	same "the call audio's signing team" "$(codesign -dv "$framework" 2>&1 | sed -n 's/^TeamIdentifier=//p')" "$APPLE_TEAM_ID"
+	same "the call audio's platform" "$(xcrun vtool -show-build "$framework/WebRTC" | awk '$1 == "platform" {print $2}')" IOS
+	xcrun otool -L "$app/Agenthail" | grep -q '@rpath/WebRTC.framework/WebRTC' || fail "the app doesn't load its call audio"
+	xcrun nm -gU "$app/Agenthail" | grep -q ' _agenthail_call_start$' || fail "the app has no call library"
+	cmp -s "$WEBRTC_LICENSE" "$app/WebRTC-LICENSE.txt" || fail "the call audio's licence is missing or changed"
 	service="$app/PlugIns/$SERVICE.appex"
 	same "the extensions" "$(ls "$app/PlugIns")" "$SERVICE.appex"
 	plist="$service/Info.plist"
