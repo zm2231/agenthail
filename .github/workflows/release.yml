@@ -383,6 +383,7 @@ jobs:
           test -f "$RUNNER_TEMP/inspect/$name/skills/agenthail-operations/SKILL.md"
           test -f "$RUNNER_TEMP/inspect/$name/claude-host/node_modules/@anthropic-ai/claude-agent-sdk/package.json"
           test -f "$RUNNER_TEMP/inspect/$name/browser-host/node_modules/playwright-core/package.json"
+          test -f "$RUNNER_TEMP/inspect/$name/browser-host/node_modules/@zmerchant/browser-tabs/package.json"
           test -x "$RUNNER_TEMP/inspect/$name/runtime/node/bin/node"
           file "$RUNNER_TEMP/inspect/$name/agenthail" | grep -q "ELF 64-bit"
           if [ "$ARCH" = "amd64" ]; then

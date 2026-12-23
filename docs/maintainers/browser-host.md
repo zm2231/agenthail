@@ -5,6 +5,13 @@ Node process that owns one headless Chromium per user, driven through
 `playwright-core`. The daemon starts it, supervises it and reports its state;
 agent tools reach the browser only through the daemon.
 
+Tabs and output files come from
+[`@zmerchant/browser-tabs`](https://www.npmjs.com/package/@zmerchant/browser-tabs),
+the package agent-hands uses too. `browser.mjs` (downloading and starting
+Chromium) and `host.mjs` (the protocol below) are this host's own. Both the
+package and `playwright-core` are pinned to exact versions, and they must name
+the same `playwright-core`, so only one copy is installed.
+
 ## Process and protocol
 
 The daemon runs `runtime/node/bin/node browser-host/host.mjs --socket
@@ -31,7 +38,7 @@ secret, `hello` included.
 | `status` | the status below |
 | `launch` | downloads Chromium if absent, starts it, returns the status |
 | `close` | closes Chromium, returns the status |
-| `tabs.open`, `tabs.navigate`, `tabs.snapshot`, `tabs.text`, `tabs.links`, `tabs.screenshot`, `tabs.scroll`, `tabs.act`, `tabs.dismiss`, `tabs.wait`, `tabs.dialog`, `tabs.resize`, `tabs.list`, `tabs.close`, `tabs.closeOwner` | see [Tabs](#tabs) |
+| `tabs.open`, `tabs.navigate`, `tabs.snapshot`, `tabs.text`, `tabs.links`, `tabs.screenshot`, `tabs.scroll`, `tabs.act`, `tabs.dismiss`, `tabs.wait`, `tabs.evaluate`, `tabs.dialog`, `tabs.resize`, `tabs.list`, `tabs.close`, `tabs.closeOwner` | see [Tabs](#tabs) |
 
 The daemon accepts a host only when `hello` reports protocol 2, the daemon's
 own version and the pid it spawned, within 15 seconds. Every call is bounded by
@@ -48,7 +55,13 @@ keeps the only record of tabs:
   are never shared between sessions. A tab id from another owner answers
   `not_found`, the same as a closed one.
 - Tabs stay open with no client connected and between turns. Archiving a
-  session calls `tabs.closeOwner`, which closes its tabs and its context.
+  session calls `tabs.closeOwner`, which closes its tabs and its context. It
+  fails when Chromium has not confirmed that in 12 seconds, and the daemon logs
+  it. The close stays requested and completes when Chromium answers, so the
+  daemon does not repeat it; a Chromium that never answers ends with its host.
+- `tabs.list` shortens long addresses, titles and dialog messages when the
+  result would exceed the caller's `limit`. If that is not enough it leaves out
+  the newest tabs and says how many in `omitted`.
 - `tabs.list` reads the host; nothing is cached in the daemon. When the host
   or Chromium restarts, every tab is gone: `list` is empty, an old id answers
   `not_found` (tab ids are random, so one never names a newer tab), and `open`
@@ -59,7 +72,8 @@ keeps the only record of tabs:
   `snapshot`. When the whole result fits the caller's `limit` (encoded bytes,
   counting `<`, `>` and `&` as the daemon's six-byte escapes), `snapshot` is the
   whole tree and `truncated` is false. Otherwise `snapshot` is its head, cut at
-  a line to fit, `truncated` is true and `full` says, in words a model reads,
+  a line to fit (a line over an eighth of the limit is itself cut and ends in
+  `…`, which is not in the file), `truncated` is true and `full` says, in words a model reads,
   that the whole tree is in `file` and its refs are valid until the next
   snapshot. The daemon passes `limit` 512 bytes under its 16 KiB tool result
   limit, so a snapshot is never refused for its size. Every tab result cuts
@@ -98,19 +112,40 @@ keeps the only record of tabs:
   and not already a file (`exists`). The result's `path` is that real path, the
   one checked against the roots, so it can differ from the path given when a
   folder on the way is a symlink (on macOS, `/var` is `/private/var`).
+- A ref that no longer matches answers `stale_ref` at once; take a new
+  snapshot. An element that is there and cannot be used, such as a covered or
+  disabled button, answers `action_failed` with the reason.
 - `tabs.act` takes a `kind` (`click`, `type`, `select`, `hover`, `drag`,
   `press`, `upload`) and a `ref` from the latest snapshot, with a
-  10-second limit. `tabs.wait` waits for text, a ref, a URL part or network
-  idle, at most 30 seconds.
+  10-second limit. `type` and `press` without a `ref` go to the element that
+  has focus. `tabs.wait` waits for visible text, a ref, a `selector`
+  whose match is visible, an `expression` that becomes true, a URL part or
+  network idle, at most 30 seconds.
+- `tabs.open`, `tabs.navigate`, `tabs.act` and `tabs.dialog` return once the
+  page they lead to has loaded, the data it asked for has arrived and its DOM
+  has been still for 100 ms, or after 2 seconds with `settled: false`. A tab
+  the page opened belongs to the same owner and is listed in `opened`. An
+  action that closes its own tab returns `closed: true`.
+- `tabs.evaluate` runs JavaScript in the page: an expression, a function
+  (called with the element when `ref` is given) or several statements, whose
+  last value is the result. It returns `result` through the same `file`,
+  `truncated` and `full` as a snapshot. The script has at most 30 seconds; one
+  that holds the page past that is stopped, so the tab stays usable. Both
+  answer `timeout`; a script that throws answers `evaluate_failed`. It reaches
+  only the caller's own tabs in this headless browser, never a browser the
+  person uses.
+- The daemon gives each call a minute, longer than the host's own limits, so a
+  caller gets the host's error rather than a cut connection. `tabs.open` gets
+  15 minutes: up to 10 to download Chromium, 3 to start it, then the page.
 - A JavaScript dialog is held until `tabs.dialog` accepts or dismisses it.
   Any page operation (`open` or `navigate` while the page loads, `snapshot`,
-  `act`, `wait`, `resize`) during which one opens returns at once with
+  `act`, `wait`, `evaluate`, `resize`) during which one opens returns at once with
   `dialog: {type, message}`; `snapshot` then carries no tree, and `act`
   answers `dialog_open` until the dialog is answered.
 
 ## Output files
 
-Snapshots, text, link lists and screenshots go under `~/.agenthail/browser-host/out/`, in one
+Snapshots, text, link lists, script results and screenshots go under `~/.agenthail/browser-host/out/`, in one
 directory per owner (named by a hash of the owner id, mode 0700; files 0600).
 Each owner keeps at most 64 MiB: a write removes that owner's oldest files
 beyond it, and a single result larger than that is refused (`too_large`).

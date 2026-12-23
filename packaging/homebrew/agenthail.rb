@@ -107,6 +107,7 @@ class Agenthail < Formula
     assert_match "v22.", shell_output("#{libexec}/runtime/node/bin/node --version")
     assert_path_exists libexec/"claude-host/node_modules/@anthropic-ai/claude-agent-sdk/package.json"
     assert_path_exists libexec/"browser-host/node_modules/playwright-core/package.json"
+    assert_path_exists libexec/"browser-host/node_modules/@zmerchant/browser-tabs/package.json"
     assert_path_exists libexec/"extension-host/host.mjs"
     assert_equal "agenthail", shell_output("#{libexec}/Agenthail.app/Contents/MacOS/Agenthail --link-scheme").strip
   end
