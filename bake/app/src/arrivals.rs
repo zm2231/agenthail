@@ -2,7 +2,10 @@ use super::*;
 
 pub(crate) fn take(s: &mut App, message: Bg, tx: &mut Tx, arrived: &mut bool) -> bool {
     match message {
-        Bg::Snapshot(at, epoch, seq, sessions, touched) => snapshot(s, &at, &epoch, seq, sessions, touched),
+        Bg::Snapshot(at, epoch, seq, sessions, touched) => {
+            ui::new_session::connected(s);
+            snapshot(s, &at, &epoch, seq, sessions, touched)
+        }
         Bg::Touched(ids) => {
             live(s);
             rows_touched(s, Some(ids))

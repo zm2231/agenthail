@@ -5,6 +5,7 @@ use rune_kit::{Kit, KitCx};
 use agenthail_ui::form::{self, Fold, Form, Holes, Shape, TARGET};
 use agenthail_ui::page::{Detail, Page};
 use agenthail_ui::theme::{self, META, space};
+use agenthail_ui::wake::Window;
 
 use super::beside;
 use super::swipe::{self, What};
@@ -24,7 +25,17 @@ pub struct Drawer {
     floor: usize,
 }
 
-pub fn measure<S>(cx: &Cx<S>) {
+pub fn measure<S>(cx: &Cx<S>, window: Window) {
+    if !form::follows_width() {
+        return;
+    }
+    sized(cx);
+    let typing = form::shape().keyboard > 0.0;
+    let roots: &[&str] = if window == Window::Main { &["one-page", "wide-page", "half-open"] } else { &["settings-narrow"] };
+    beside::caret(window, typing.then(|| roots.iter().find_map(|root| cx.caret(root))).flatten());
+}
+
+pub fn sized<S>(cx: &Cx<S>) {
     if !form::follows_width() {
         return;
     }
@@ -79,8 +90,8 @@ fn sidebar_button(k: &Kit) -> El {
     bar_button("show-sidebar", &rune_kit::shell::SIDEBAR, "Show sidebar", k).on_press(|s: &mut App| s.ov.drawer.open = true)
 }
 
-fn panel_button(s: &App, k: &Kit) -> El {
-    let asks = s.selected().map_or(0, |id| s.ov.needs.iter().filter(|n| n.target == feed::derive::Target::Session(id.to_string())).count());
+pub(crate) fn panel_button(s: &App, k: &Kit) -> El {
+    let asks = s.selected().and_then(|id| crate::session(s, id)).map_or(0, |x| crate::ui::panel_decisions::count(s, x));
     let b = bar_button("show-panel", &agenthail_ui::icons::PANEL_RIGHT, if asks > 0 { "Show panel, needs you" } else { "Show panel" }, k).gap(space::S4).on_press(|s: &mut App| {
         if std::mem::take(&mut s.ov.drawer.open) {
             s.ov.inspector.set_open(true);
@@ -106,8 +117,23 @@ fn shade(key: &str, still: bool, close: fn(&mut App)) -> El {
 
 fn foot(s: &App, k: &Kit) -> El {
     let computers = crate::pairing::view::entry(s).map(|e| crate::pairing::view::entry_el(&e, k)).or_else(|| super::status::offline(s, k).map(|line| row().h(TARGET).px(space::S16).items_center().child(line)));
-    let settings = bar_button("open-settings", &rune_theme_opencode::icons::SETTINGS_GEAR, "Settings", k).on_press(|_: &mut App| crate::settings::open());
-    row().key("sidebar-foot").w_full().items_center().child(row().w(1.0).grow(1.0).min_w(0.0).children(computers.map(|c| c.shrink().min_w(0.0)))).child(settings)
+    let settings = row()
+        .key("open-settings")
+        .h(TARGET)
+        .px(space::S16)
+        .gap(space::S8)
+        .shrink_by(0.0)
+        .items_center()
+        .radius(theme::radius::CONTROL)
+        .hover(theme::hover())
+        .role("button")
+        .label("Settings")
+        .on_press(|_: &mut App| crate::settings::open())
+        .child(icon(&rune_theme_opencode::icons::SETTINGS_GEAR, k.text_size(18.0)).color(theme::ink2()))
+        .child(text("Settings").font(k.text(META)).color(theme::ink2()));
+    let Shape { size: (_, tall), safe: [_, _, bottom, _], .. } = form::shape();
+    let camera = form::beside_holes(tall - bottom - 2.0 * TARGET, tall - bottom).0;
+    row().key("sidebar-foot").w_full().pl(camera).shrink_by(0.0).items_center().justify_between().flex_wrap().children(computers.map(|c| c.shrink().min_w(0.0))).child(settings)
 }
 
 fn drawer_width(shape: Shape) -> f32 {
@@ -142,8 +168,9 @@ fn drawer(s: &App, sidebar: El, shape: Shape, still: bool, k: &Kit) -> Vec<El> {
         .pl(left + space::S8)
         .pr(end + space::S8)
         .child(col().w_full().grow(1.0).min_h(0.0).child(sidebar))
-        .child(foot(s, k))
-        .children(whole.then(|| beside::edge("sidebar-beside-clock", clock_in(shape), beside::sidebar)).flatten());
+        .child(if whole && form::foot_width().is_some() { foot(s, k).w(w - left - 2.0 * space::S8) } else { foot(s, k) })
+        .children(whole.then(|| beside::edge("sidebar-beside-clock", clock_in(shape), beside::sidebar)).flatten())
+        .children(whole.then(|| beside::clock_cover::<App>(beside::sidebar(s), 0.0, theme::ground(), k)).flatten());
     let body = if whole { body } else { body.claims_drag_axis(true).on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| swipe::sidebar_away(s, d, w, still, tx)) };
     let shade = (!whole).then(|| shade("sidebar-shade", still, |s| s.ov.drawer.open = false));
     match pulled {
@@ -163,7 +190,7 @@ fn sheet(s: &App, detail: Detail, shape: Shape, still: bool, k: &Kit) -> Vec<El>
     let (pulled, pane, (dx, dy)) = if shape.form == Form::Compact {
         let h = sheet_height(shape);
         let head = col().key("panel-grip").w_full().child(row().w_full().h(space::S12).center().child(el().size(36.0, 4.0).radius(2.0).fill(theme::line()))).child(head).on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| swipe::grip(s, d, h, still, tx));
-        let pane = pane.w_full().h(h + SHEET_RADIUS).pin(Some(0.0), None, Some(0.0), Some(-SHEET_RADIUS)).radius(SHEET_RADIUS).clip_soft(0.0).pl(left).pr(right).pb(bottom.max(shape.keyboard) + SHEET_RADIUS).child(head).child(body).children(strip);
+        let pane = pane.w_full().h(h + SHEET_RADIUS).pin(Some(0.0), None, Some(0.0), Some(-SHEET_RADIUS)).radius(SHEET_RADIUS).clip_soft(0.0).pl(left).pr(right).pb(bottom.max(shape.keyboard) + SHEET_RADIUS).child(head).child(body).children(strip).children(beside::clock_cover::<App>(beside::panel(s), shape.size.1 - h + SHEET_RADIUS, theme::raised(), k).map(|c| c.pin(None, Some(SHEET_RADIUS), Some(0.0), None)));
         (swipe::slide(s, What::Sheet), pane, (0.0, h))
     } else {
         let w = panel_width(shape);
@@ -185,17 +212,17 @@ fn frame_in(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, shape: S
     let still = cx.is_reduced_motion();
     let [top, right, _, left] = shape.safe;
     let Page { title, actions, body, detail } = page;
-    let mut bar = row().key("page-bar").w_full().h(TARGET).pl(space::S4).pr(space::S8).items_center();
+    let mut bar = row().key("page-bar").w_full().min_h(TARGET).pl(space::S4).pr(space::S8).items_center();
     if sidebar.is_some() {
-        let medium = shape.form == Form::Medium;
-        if medium {
+        let returns = above_sidebar(s);
+        if shape.form == Form::Medium || !returns {
             bar = bar.child(sidebar_button(&k));
         }
-        if !medium || above_sidebar(s) {
+        if returns {
             bar = bar.child(bar_button("page-back", &agenthail_ui::icons::CHEVRON_LEFT, "Back", &k).on_press(back));
         }
     }
-    bar = bar.child(row().key("page-title").grow(1.0).shrink().min_w(0.0).items_center().children(title)).children(actions.map(|a| a.shrink_by(0.0)));
+    bar = bar.child(row().key("page-title").grow(1.0).shrink().min_w(0.0).py(space::S4).items_center().children(title)).children(actions.map(|a| a.shrink_by(0.0)));
     if detail.is_some() {
         bar = bar.child(panel_button(s, &k));
     }
@@ -208,9 +235,9 @@ fn frame_in(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, shape: S
         .pr(right)
         .pb(shape.keyboard)
         .child(bar)
-        .children(crate::ui::connect::bar(s, main_kit).map(|b| row().key("page-link").w_full().px(space::S16).py(space::S4).child(b)))
-        .child(col().key("page-body").w_full().grow(1.0).min_h(0.0).child(body))
-        .children(beside::edge("page-beside-clock", clock_by(shape, beside::page(s)), beside::page));
+        .child(under_line(s, body, 0.0, main_kit))
+        .children(beside::edge("page-beside-clock", clock_by(shape, beside::page(s)), beside::page))
+        .children(beside::clock_cover::<App>(beside::page(s), 0.0, theme::ground(), main_kit));
     let front = el().key(format!("page-{}", depth(s))).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(theme::ground()).transition(Transition::none());
     if swipe::peeking(s) {
         return front.instant_entrances().child(main);
@@ -236,6 +263,13 @@ fn frame_in(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, shape: S
         root = root.children(sheet(s, d, shape, still, main_kit));
     }
     root
+}
+
+fn under_line(s: &App, body: El, outline: f32, k: &Kit) -> El {
+    let line = crate::ui::connect::line(s, k).map(|line| row().key("page-link").pin(Some(outline), Some(0.0), Some(outline), None).px(space::S16).fill(theme::ground()).child(line));
+    let body = col().key("page-body").w_full().grow(1.0).min_h(0.0).child(body);
+    let over_a_list = matches!(beside::page(s), Some(beside::Under::List(_)));
+    col().w_full().grow(1.0).min_h(0.0).pt(if over_a_list { 0.0 } else { crate::ui::connect::room(s) }).child(body).children(line)
 }
 
 fn page_starts(x: f32, tx: &mut Tx) {
@@ -269,7 +303,7 @@ pub fn wide(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, mut page: Page, main
     let still = cx.is_reduced_motion();
     let panel = page.detail.is_some() && s.ov.inspector.is_open();
     let round = k.radius.lg - OUTLINE;
-    page.body = pane(s, page.body, OUTLINE, [0.0, 0.0, if panel { 0.0 } else { round }, round]);
+    page.body = pane(s, under_line(s, page.body, OUTLINE, main_kit), OUTLINE, [0.0, 0.0, if panel { 0.0 } else { round }, round]);
     if swipe::peeking(s) {
         return page.body;
     }
@@ -314,8 +348,8 @@ fn half_bar(s: &App, page: &mut Page, sidebar_hidden: bool, k: &Kit) -> El {
             crate::over::nav::back(s);
         })
     });
-    let title = row().grow(1.0).items_center().shrink().min_w(0.0).children(sidebar_hidden.then(|| sidebar_button(k))).children(back).children(page.title.take());
-    let bar = row().w_full().h(TARGET).px(space::S8).items_center().child(title).children(page.actions.take());
+    let title = row().grow(1.0).items_center().shrink().min_w(0.0).py(space::S4).children(sidebar_hidden.then(|| sidebar_button(k))).children(back).children(page.title.take());
+    let bar = row().w_full().min_h(TARGET).px(space::S8).items_center().child(title).children(page.actions.take());
     if page.detail.is_some() { bar.child(panel_button(s, k)) } else { bar }
 }
 
@@ -343,7 +377,7 @@ pub fn half_open(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, mut page: Page,
     if shape.form == Form::Compact {
         return one_half(cx, s, sidebar, page, fold, main_kit);
     }
-    page.body = pane(s, page.body, 0.0, [0.0; 4]);
+    page.body = pane(s, under_line(s, page.body, 0.0, main_kit), 0.0, [0.0; 4]);
     if swipe::peeking(s) {
         return page.body;
     }
@@ -359,8 +393,7 @@ pub fn half_open(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, mut page: Page,
         .clip_soft(0.0)
         .fill(theme::ground())
         .child(bar)
-        .children(crate::ui::connect::bar(s, main_kit).map(|b| row().key("page-link").w_full().px(space::S16).py(space::S4).child(b)))
-        .child(col().w_full().grow(1.0).min_h(0.0).child(page.body));
+        .child(page.body);
     let main = swipes_back(main, still);
     let side = match page.detail.filter(|_| panel) {
         Some(d) => col().key("panel").child(row().w_full().h(TARGET + space::S8).px(space::S8).items_center().child(d.head.w_full())).child(col().w_full().grow(1.0).min_h(0.0).child(d.body.w_full().h_full())),

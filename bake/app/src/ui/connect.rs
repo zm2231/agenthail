@@ -10,15 +10,19 @@ use rune::{Cx, El, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, KitCx, KitTheme};
 
 use agenthail_ui::icons;
+use crate::pairing::Left;
 use crate::ui::watch::{self, Feed};
-use agenthail_ui::theme::{BODY, PAGE, META, fail, ink3, ink2};
+use agenthail_ui::theme::{BODY, BODY_STRONG, PAGE, META, fail, ink, ink3, ink2};
 use crate::{App, Bg};
-use agenthail_ui::wake::to_thread;
+use agenthail_ui::form::{self, TARGET};
+use agenthail_ui::wake::{self, to_thread};
 
 const RECONNECT: Duration = Duration::from_secs(5);
 const SETTLE: Duration = Duration::from_secs(2);
 const RECHECK: Duration = Duration::from_secs(30);
 const GAP: Duration = Duration::from_secs(1);
+const TRYING_LEAST: Duration = Duration::from_millis(700);
+const COLUMN: f32 = 460.0;
 
 #[derive(Default)]
 pub struct Link {
@@ -28,6 +32,10 @@ pub struct Link {
     as_of: Option<Instant>,
     answered: bool,
     opening: bool,
+    tried: Option<Instant>,
+    asking: bool,
+    tall: f32,
+    room: f32,
 }
 
 impl Link {
@@ -232,6 +240,7 @@ pub(crate) fn sessions(c: Client, tx: feed::wake::Sender<Bg>, poke: Sender<Feed>
 }
 
 pub fn down(s: &mut App, problem: Problem) {
+    s.link.asking = false;
     let problem = crate::pairing::problem(problem);
     crate::pairing::down(s);
     let answered_since = std::mem::take(&mut s.link.answered);
@@ -245,6 +254,7 @@ pub fn down(s: &mut App, problem: Problem) {
 }
 
 pub fn up(s: &mut App) {
+    s.link.asking = false;
     crate::pairing::up(s);
     s.link.as_of = Some(Instant::now());
     s.link.answered = false;
@@ -282,6 +292,28 @@ pub fn changed(s: &App) {
     if let Some(poke) = &s.link.poke {
         let _ = poke.send(Feed::Changed);
     }
+}
+
+fn try_again(s: &mut App) {
+    if s.link.tried.is_none() {
+        s.link.tried = Some(Instant::now());
+        s.link.asking = s.link.poke.is_some();
+        retry(s);
+    }
+}
+
+pub fn tick(s: &mut App) -> bool {
+    let tall = if form::touch() && line_shown(s) { s.link.tall } else { 0.0 };
+    let moved = std::mem::replace(&mut s.link.room, tall) != tall;
+    let over = !s.link.asking && s.link.tried.is_some_and(|at| wake::due_after(at, TRYING_LEAST));
+    if over {
+        s.link.tried = None;
+    }
+    over || moved
+}
+
+pub fn room(s: &App) -> f32 {
+    s.link.room
 }
 
 pub fn retry(s: &mut App) {
@@ -362,7 +394,11 @@ pub fn unreached(s: &App) -> bool {
 }
 
 pub fn bar_shown(s: &App) -> bool {
-    drawn(s) && s.fixtures.is_none() && (s.ov.live.kept() || s.link.problem.is_some()) && !crate::over::ui::bottom_bar_covered()
+    drawn(s) && s.fixtures.is_none() && (s.ov.live.kept() || s.link.problem.is_some())
+}
+
+pub fn whole_shown(s: &App) -> Option<&'static str> {
+    if crate::pairing::unpaired() { Some("pairing") } else { (!catalog_shown(s)).then_some("connect") }
 }
 
 pub fn screen(s: &App, cx: &mut Cx<App>, chrome: &KitTheme) -> Option<El> {
@@ -370,9 +406,120 @@ pub fn screen(s: &App, cx: &mut Cx<App>, chrome: &KitTheme) -> Option<El> {
     if catalog_shown(s) {
         return None;
     }
-    let problem = s.link.problem.as_ref()?;
-    let panel = panel(s, problem, &k);
+    let problem = s.link.problem.as_ref();
+    let panel = if form::touch() { whole(s, problem, &k) } else { panel(s, problem?, &k) };
     Some(cx.with_kit(chrome, |cx| crate::over::ui::frame(cx, s, None, agenthail_ui::page::Page::new(panel), &k)))
+}
+
+pub fn phrase(problem: Option<&Problem>) -> String {
+    let name = crate::pairing::here();
+    match problem {
+        None => format!("Connecting to {name}…"),
+        Some(Problem::Slow) => format!("{name} is slow to answer"),
+        Some(Problem::Refused) => format!("{name} turned this phone down"),
+        Some(Problem::Incompatible(theirs)) if *theirs > connect::PROTOCOL => "This app needs an update".into(),
+        Some(Problem::Incompatible(_)) => format!("{name} needs an update"),
+        Some(_) => format!("Can't reach {name}"),
+    }
+}
+
+fn what_to_do(problem: &Problem) -> String {
+    let name = crate::pairing::here();
+    match problem {
+        Problem::Slow => format!("{name} is on but took too long to answer. Trying again."),
+        Problem::Refused => format!("In Agenthail's settings on {name}, choose Devices and check that this phone is listed."),
+        Problem::Incompatible(theirs) if *theirs > connect::PROTOCOL => format!("{name} runs a newer Agenthail than this phone. Update the app on this phone."),
+        Problem::Incompatible(_) => format!("{name} runs an older Agenthail than this phone. Update Agenthail on {name}."),
+        _ => format!("Check that Tailscale is on for this phone and that {name} is awake and online."),
+    }
+}
+
+fn retry_button(s: &App, k: &Kit) -> El {
+    let trying = s.link.tried.is_some();
+    Button::new(if trying { "Trying…" } else { "Try again" }).variant(ButtonVariant::Ghost).control_size(ControlSize::Large).disabled(trying).on_press(try_again).build(k).key("connect-retry").min_h(TARGET).shrink_by(0.0)
+}
+
+fn line_shown(s: &App) -> bool {
+    bar_shown(s) || catalog_shown(s) && crate::pairing::left_behind(s).is_some()
+}
+
+fn said(s: &App) -> String {
+    let away = crate::pairing::left(s).map(crate::pairing::named);
+    match (&s.link.problem, away) {
+        (Some(problem), Some(away)) if problem.unreached() => format!("Can't reach {away} or {}", crate::pairing::here()),
+        (None, Some(away)) => format!("Can't reach {away} · connecting to {}…", crate::pairing::here()),
+        (problem, _) => phrase(problem.as_ref()),
+    }
+}
+
+fn moved_line(s: &App, k: &Kit) -> Option<(String, Option<El>)> {
+    match crate::pairing::left_behind(s)? {
+        Left::Away(host) => Some((format!("Can't reach {} · showing {}", crate::pairing::named(&host), crate::pairing::here()), None)),
+        Left::Back(host) => {
+            let name = crate::pairing::named(&host);
+            Some((format!("{name} is back"), Some(line_button("connect-switch", &format!("Switch to {name}"), true, k).on_press(crate::pairing::go_back))))
+        }
+    }
+}
+
+fn line_button(key: &str, said: &str, works: bool, k: &Kit) -> El {
+    row().key(key.to_string()).h(TARGET).min_w(TARGET).shrink_by(0.0).items_center().role("button").label(said.to_string()).child(text(said.to_string()).font(k.text(BODY_STRONG)).color(if works { ink() } else { ink3() }).a11y_hidden())
+}
+
+fn laid(words: String, button: Option<El>, k: &Kit) -> El {
+    let measured = |s: &mut App, r: [f32; 4]| s.link.tall = r[3];
+    let words = text(words).key("connect-line").font(k.text(META)).color(ink2()).wrap().shrink().min_w(0.0).role("status");
+    row().key("connect-bar").on_layout(measured).w_full().min_h(TARGET).items_center().justify_between().flex_wrap().gap(8.0).child(words).children(button)
+}
+
+pub fn line(s: &App, k: &Kit) -> Option<El> {
+    if !form::touch() || !line_shown(s) {
+        return None;
+    }
+    if !bar_shown(s) {
+        return moved_line(s, k).map(|(words, button)| laid(words, button, k));
+    }
+    let problem = s.link.problem.as_ref();
+    let since = if problem == Some(&Problem::Slow) { None } else { s.link.as_of.map(|at| at.elapsed()) };
+    let from = kept_for(s).or(since).map(|for_| match connect::age(for_).as_str() {
+        "now" => " · from just now".to_string(),
+        age => format!(" · from {age} ago"),
+    });
+    let trying = s.link.tried.is_some();
+    let again = problem.filter(|p| p.retries()).map(|_| match trying {
+        true => line_button("connect-retry", "Trying…", false, k).disabled(true),
+        false => line_button("connect-retry", "Try again", true, k).on_press(try_again),
+    });
+    Some(laid(format!("{}{}", said(s), from.unwrap_or_default()), again, k))
+}
+
+pub fn whole_page(key: &str, inside: El) -> El {
+    if !form::touch() {
+        return col().key(key.to_string()).w_full().h_full().items_center().justify_center().px(16.0).child(inside);
+    }
+    let form::Shape { size: (_, tall), safe: [top, _, bottom, _], keyboard, fold, .. } = form::shape();
+    let room = if fold.is_some() { 0.0 } else { tall - top.max(form::clock_bottom()) - TARGET - bottom.max(keyboard) };
+    let page = col().w_full().min_h(room.max(0.0)).shrink_by(0.0).px(16.0).pt(16.0).pb(16.0 + if keyboard > 0.0 { 0.0 } else { bottom }).items_center().justify_center().child(inside);
+    crate::shell::beside::scrolls(key, col().w_full().h_full().scroll(rune::ScrollSpec { stick_bottom: false }), 0.0).child(page)
+}
+
+fn whole(s: &App, problem: Option<&Problem>, k: &Kit) -> El {
+    let centred = |words: String| text(words).wrap().align(rune::Align::Center);
+    let waits = problem.is_none_or(|p| *p == Problem::Slow);
+    let mut inside = col().w_full().max_w(COLUMN).items_center().gap(12.0);
+    inside = inside.child(centred(said(s)).key("connect-title").font(k.text(PAGE)).color(ink2()).role("status"));
+    if let Some(problem) = problem {
+        inside = inside.child(centred(what_to_do(problem)).key("connect-detail").font(k.text(BODY)).color(ink3()));
+    }
+    if waits {
+        inside = inside.child(rune_kit::Loader::new().size(k.text_size(16.0)).color(ink3()).build(k).key("connect-waits"));
+    }
+    if let Some(problem) = problem {
+        let retry = problem.retries().then(|| retry_button(s, k));
+        let computers = crate::pairing::on().then(|| Button::new("Computers").variant(ButtonVariant::Ghost).control_size(ControlSize::Large).on_press(crate::pairing::open).build(k).key("connect-computers").min_h(TARGET));
+        inside = inside.child(row().key("connect-actions").gap(8.0).items_center().justify_center().flex_wrap().children(retry).children(computers));
+    }
+    whole_page("connect", inside)
 }
 
 fn actions(s: &App, problem: &Problem, size: ControlSize, k: &Kit) -> El {
@@ -380,14 +527,11 @@ fn actions(s: &App, problem: &Problem, size: ControlSize, k: &Kit) -> El {
     if s.link.starting {
         return r.child(rune_kit::Loader::new().size(k.text_size(12.0)).color(ink3()).build(k)).child(text("Starting Agenthail…").font(k.text(META)).color(ink2()));
     }
-    if let Some(label) = problem.start().filter(|_| !crate::pairing::on()) {
+    if let Some(label) = problem.start().filter(|_| !crate::pairing::on() && feed::platform::current().starts_daemon()) {
         r = r.child(Button::new(label).variant(ButtonVariant::Contrast).control_size(size).on_press(start_daemon).build(k).key("connect-start"));
     }
     if problem.retries() {
         r = r.child(Button::new("Try again").variant(ButtonVariant::Ghost).control_size(size).on_press(retry).build(k).key("connect-retry"));
-    }
-    if crate::pairing::on() && !drawn(s) {
-        r = r.child(Button::new("Computers").variant(ButtonVariant::Ghost).control_size(size).on_press(crate::pairing::open).build(k).key("connect-computers"));
     }
     r
 }
@@ -422,6 +566,11 @@ pub fn bar(s: &App, k: &Kit) -> Option<El> {
         Some(problem) => r.child(actions(s, problem, ControlSize::Small, k)).help(problem.detail()),
         None => r.help("Agenthail hasn't answered yet. This is what it showed when the app last read it."),
     })
+}
+
+#[cfg(test)]
+pub fn answered_ago(s: &mut App, ago: Duration) {
+    s.link.as_of = Instant::now().checked_sub(ago);
 }
 
 #[cfg(test)]
@@ -472,21 +621,37 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_refresh_still_says_so_while_the_keyboard_covers_the_bar() {
-        use agenthail_ui::form::{self, Form, Shape};
-        let failed = format!("{}Agenthail didn't answer", crate::OVERVIEW_FAILED);
-        let mut s = crate::empty(feed::derive::live::Overview::default(), false);
-        s.snapshots = 3;
-        super::down(&mut s, feed::connect::Problem::NotRunning("http://127.0.0.1:7412".into()));
-        let unfolded = Shape { form: Form::Wide, size: (951.0, 669.0), ..Shape::default() };
-        for (keyboard, covered) in [(0.0, false), (300.0, true)] {
-            form::set(Shape { keyboard, ..unfolded });
-            assert_eq!(super::bar_shown(&s), !covered, "keyboard {keyboard}");
-            assert_eq!(super::says_it(&s, &failed), !covered, "the notice stands in for the bar the keyboard covers");
+    fn try_again_asks_once_and_says_it_is_trying_until_the_computer_answers() {
+        if in_child("try_again_asks_once_and_says_it_is_trying_until_the_computer_answers", CLOSED, Some("t")).is_none() {
+            return;
         }
-        form::set(Shape { keyboard: 300.0, form: Form::Compact, size: (402.0, 874.0), ..Shape::default() });
-        assert!(super::bar_shown(&s), "a phone keeps the bar at its top above the keyboard");
-        form::set(Shape::default());
+        agenthail_ui::form::follow_width();
+        let spec = AppSpec::<App> { poll: Some(crate::poll), fonts: rune_theme_opencode::FONTS, families: rune_theme_opencode::FAMILIES, ..AppSpec::new("Agenthail", (402.0, 874.0), crate::init, crate::ui::view) };
+        let mut rt = rune::App::new(spec).headless_runtime((402.0, 874.0), Env { system_dark: true, scale: 1.0 });
+        let (poke, asked) = agenthail_ui::wake::to_thread();
+        rt.update(move |s, _| {
+            s.link.poke = Some(poke);
+            s.snapshots = 3;
+        });
+        let away = || feed::connect::Problem::NotRunning(CLOSED.into());
+        rt.update(move |s, _| super::down(s, away()));
+        while asked.try_recv().is_ok() {}
+        settle(&mut rt, "Try again");
+        press(&mut rt, "connect-retry");
+        assert!(settle(&mut rt, "Trying…").contains("Trying…"));
+        press(&mut rt, "connect-retry");
+        press(&mut rt, "connect-retry");
+        assert_eq!(asked.try_iter().count(), 1, "one press asks once");
+        std::thread::sleep(super::TRYING_LEAST);
+        rt.frame(1.0 / 60.0);
+        assert!(shown(&rt).contains("Trying…"), "it says so for as long as the computer hasn't answered");
+        rt.update(move |s, _| super::down(s, away()));
+        assert!(settle(&mut rt, "Try again").contains("Try again"));
+        press(&mut rt, "connect-retry");
+        rt.update(move |s, _| super::down(s, away()));
+        rt.frame(1.0 / 60.0);
+        assert!(shown(&rt).contains("Trying…"), "an answer that comes at once still leaves time to read it");
+        assert_eq!(asked.try_iter().count(), 1);
     }
 
     fn shown(rt: &Runtime<App>) -> String {

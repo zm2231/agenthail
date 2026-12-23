@@ -8,13 +8,17 @@ use crate::web::Phase;
 const OPENS: &str = "Pages open in the Mac app.";
 
 fn daemon() -> (feed::catalog::Client, Arc<Mutex<Vec<String>>>) {
+    serving(|port| json!([{"id": "notes", "label": "Notes", "state": "loaded", "page": {"port": port, "entry": "/"}}]))
+}
+
+pub(super) fn serving(apps: impl FnOnce(u16) -> serde_json::Value) -> (feed::catalog::Client, Arc<Mutex<Vec<String>>>) {
     use std::io::{BufRead, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let base = format!("http://127.0.0.1:{port}");
     let asked = Arc::new(Mutex::new(Vec::new()));
     let log = asked.clone();
-    let apps = json!([{"id": "notes", "label": "Notes", "state": "loaded", "page": {"port": port, "entry": "/"}}]);
+    let apps = apps(port);
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let (apps, log) = (apps.clone(), log.clone());

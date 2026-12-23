@@ -6,7 +6,7 @@ use super::super::parts::{self, line};
 use super::super::{Prefs, Section, busy, saving};
 use super::{Field, Who, change, edited, field, forget, matches, note, refused, remove, small, status};
 
-fn create(s: &mut Prefs) {
+pub fn create(s: &mut Prefs) {
     let name = match handoffs::channel_name(&s.handoffs.channel_name.text) {
         Ok(name) => name,
         Err(p) => return note(s, Section::Channels, Some(p)),
@@ -14,7 +14,7 @@ fn create(s: &mut Prefs) {
     change(s, Section::Channels, format!("channel-create-{name}"), move |c| c.channel_create(&name));
 }
 
-fn add_member(s: &mut Prefs) {
+pub fn add_member(s: &mut Prefs) {
     let channel = s.handoffs.picked.clone();
     let Some(target) = session_ref(&super::sent(s, Who::Member)) else {
         return note(s, Section::Channels, Some("Name the chat to add."));
@@ -24,7 +24,7 @@ fn add_member(s: &mut Prefs) {
     }
 }
 
-fn send(s: &mut Prefs) {
+pub fn send(s: &mut Prefs) {
     let message = s.handoffs.message.text.trim().to_string();
     let channel = s.handoffs.picked.clone();
     if message.is_empty() || channel.is_empty() {
@@ -40,6 +40,20 @@ fn send(s: &mut Prefs) {
     });
 }
 
+pub fn remove_key(channel: &str, id: &str) -> String {
+    format!("channel-remove-{channel}-{id}")
+}
+
+pub fn remove_member(s: &mut Prefs, channel: &str, id: &str) {
+    let (key, channel, id) = (remove_key(channel, id), channel.to_string(), id.to_string());
+    change(s, Section::Channels, key, move |c| c.channel_remove(&channel, &id));
+}
+
+pub fn delete(s: &mut Prefs, name: &str) {
+    let name = name.to_string();
+    change(s, Section::Channels, format!("channel-delete-{name}"), move |c| c.channel_delete(&name));
+}
+
 fn members(s: &Prefs, c: &Channel, off: bool, k: &Kit) -> Vec<El> {
     let people = c.people();
     if people.is_empty() {
@@ -49,11 +63,8 @@ fn members(s: &Prefs, c: &Channel, off: bool, k: &Kit) -> Vec<El> {
         .into_iter()
         .map(|m| {
             let (channel, id) = (c.name.clone(), m.id.clone());
-            let key = format!("channel-remove-{channel}-{id}");
-            let button = remove(&key, off || saving(s, &key), move |s| {
-                let (channel, id) = (channel.clone(), id.clone());
-                change(s, Section::Channels, format!("channel-remove-{channel}-{id}"), move |c| c.channel_remove(&channel, &id));
-            }, k);
+            let key = remove_key(&channel, &id);
+            let button = remove(&key, off || saving(s, &key), move |s| remove_member(s, &channel, &id), k);
             line(&feed::delivery::who(&m.display), None, button, k)
         })
         .collect()
@@ -83,10 +94,7 @@ fn picked(s: &Prefs, c: &Channel, off: bool, k: &Kit) -> Vec<El> {
         .skin_with(parts::danger)
         .control_size(ControlSize::Small)
         .disabled(off || saving(s, &delete_key))
-        .on_press(move |s: &mut Prefs| {
-            let name = name.clone();
-            change(s, Section::Channels, format!("channel-delete-{name}"), move |c| c.channel_delete(&name));
-        })
+        .on_press(move |s: &mut Prefs| delete(s, &name))
         .build(k)
         .key("settings-channel-delete");
     let send_button = small("Send", "channel-send", off || f.message.text.trim().is_empty(), send, k);
@@ -94,7 +102,7 @@ fn picked(s: &Prefs, c: &Channel, off: bool, k: &Kit) -> Vec<El> {
     rows
 }
 
-fn pick(s: &mut Prefs, value: String) {
+pub fn pick(s: &mut Prefs, value: String) {
     if value != s.handoffs.picked {
         s.handoffs.picked = value;
         s.handoffs.member = TextEdit::new("");

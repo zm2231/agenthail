@@ -262,7 +262,7 @@ fn choose(s: &mut App, key: &str, item: Item, tx: &mut Tx) {
     let Some(p) = record(s, key).cloned() else { return };
     let name = p.name().to_string();
     match item {
-        Item::NewConversation { host, folder } => crate::ui::new_session::open(s, crate::ui::new_session::Prefill { host, folder }, tx),
+        Item::NewConversation { host, folder } => crate::ui::new_session::open(s, crate::ui::new_session::Prefill { host, folder, from_project: true }, tx),
         Item::Rename => open_sheet(s, Sheet::Rename { project: p.id.clone(), name: focused(&name) }),
         Item::Message => open_sheet(s, Sheet::Broadcast { project: p.id.clone(), text: focused(""), key: String::new(), sent: None, unknown: false }),
         Item::Lead { .. } => {

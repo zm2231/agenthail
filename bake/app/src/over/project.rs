@@ -44,8 +44,8 @@ pub(crate) fn pending_composer(s: &App, key: &str, lead: &str, pad: f32, k: &Kit
         .color(strong(k))
         .on_edit(move |s: &mut App| crate::over::projects::lead_draft(s, &edit_key))
         .on_submit(move |s: &mut App, _: &mut Tx| crate::over::projects::message_lead(s, &to));
-    let input = crate::ui::composer_fit::finger_sized(input, k.text(BODY.lh(21.0)).line_px());
-    let input = crate::ui::composer_fit::hinted(input, draft, format!("Tell {lead}…"), k.text(BODY.lh(21.0)), weak(k));
+    let input = crate::ui::composer_fit::finger_sized(input, k.text(BODY.lh(21.0)).line_px(), crate::ui::composer_fit::slot(k));
+    let input = crate::ui::composer_fit::hinted(input, draft, format!("Tell {lead}…"), k.text(BODY.lh(21.0)), weak(k), crate::ui::composer_fit::slot(k));
     let send = crate::ui::send_bar::send_disc(!draft.text.trim().is_empty(), k).on_press(move |s: &mut App| crate::over::projects::message_lead(s, &to2));
     col()
         .w_full()
@@ -86,8 +86,8 @@ pub(crate) fn composer(s: &App, placeholder: &str, lead: &str, quiet: bool, k: &
         (true, attention) => (Some(crate::ui::session::stuck(s, lead, attention.unwrap_or_else(|| text("")), k).px(0.0).pb(0.0)), None),
         (false, attention) => (None, attention.map(|a| a.truncate().shrink().min_w(0.0))),
     };
-    let input = crate::ui::composer_fit::finger_sized(input, k.text(BODY.lh(21.0)).line_px());
-    let input = crate::ui::composer_fit::hinted(input, crate::shell::swipe::draft(s), placeholder.to_string(), k.text(BODY.lh(21.0)), weak(k));
+    let input = crate::ui::composer_fit::finger_sized(input, k.text(BODY.lh(21.0)).line_px(), crate::ui::composer_fit::slot(k));
+    let input = crate::ui::composer_fit::hinted(input, crate::shell::swipe::draft(s), placeholder.to_string(), k.text(BODY.lh(21.0)), weak(k), crate::ui::composer_fit::slot(k));
     let send = crate::ui::send_bar::send(s, lead, k);
     let tools = crate::ui::composer_fit::Tools {
         attach: crate::ui::attach::button(s, lead, k),

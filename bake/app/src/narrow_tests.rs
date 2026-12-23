@@ -56,7 +56,7 @@ fn a_phone_opens_home_and_back_leads_to_the_sidebar_and_a_picked_page_returns_th
     assert!(!shown(&rt, "sidebar-screen") && !shown(&rt, "status-bar"));
     assert_eq!(rect(&rt, "page")[2], PHONE.0, "the page has no gutter around it");
 
-    press(&mut rt, "page-back");
+    press(&mut rt, "show-sidebar");
     assert_eq!(rect(&rt, "sidebar-screen")[2], PHONE.0, "the sidebar is a whole screen");
     press(&mut rt, "p-p1");
     assert_eq!(rt.state.route(), Some(&Route::project("p1")));
@@ -64,7 +64,7 @@ fn a_phone_opens_home_and_back_leads_to_the_sidebar_and_a_picked_page_returns_th
     go(&mut rt, Route::session("a"));
     press(&mut rt, "page-back");
     assert_eq!(rt.state.route(), Some(&Route::project("p1")));
-    press(&mut rt, "page-back");
+    press(&mut rt, "show-sidebar");
     assert!(shown(&rt, "sidebar-screen"), "a page picked in the sidebar goes back to it");
 }
 
@@ -488,7 +488,7 @@ fn chats_that_share_a_title_say_which_computer_they_are_on() {
             names
         };
         if size == PHONE {
-            press(&mut rt, "page-back");
+            press(&mut rt, "show-sidebar");
         }
         assert_eq!(names(&rt), ["Laptop", "Studio"], "{size:?}: only the two that share a title");
         assert!(rt.accessibility_json().to_string().contains("On Laptop"), "{size:?}");
@@ -553,12 +553,12 @@ fn a_phone_says_sends_as_a_note_once_in_one_line_and_explains_it_when_tapped() {
 }
 
 #[test]
-fn a_phone_offers_no_calls_and_a_window_does() {
-    if !isolated("narrow::a_phone_offers_no_calls_and_a_window_does") {
+fn a_phone_offers_calls_from_home_and_from_a_chat_as_a_window_does() {
+    if !isolated("narrow::a_phone_offers_calls_from_home_and_from_a_chat_as_a_window_does") {
         return;
     }
     let dir = Dir::new("narrow-calls");
-    let mut calls = |rt: &mut Runtime<App>| {
+    let calls = |rt: &mut Runtime<App>| {
         rt.update(|s, _| s.sessions = vec![session("a", 0, json!({"surface": "codex"}))].into());
         go(rt, Route::Home);
         let talk = shown(rt, "talk");
@@ -572,7 +572,7 @@ fn a_phone_offers_no_calls_and_a_window_does() {
     let mut desk = runtime(app(sessions(&["a"]), &dir), (1440.0, 900.0));
     assert_eq!(calls(&mut desk), (true, true));
     let mut phone = opened(&dir, PHONE);
-    assert_eq!(calls(&mut phone), (false, false));
+    assert_eq!(calls(&mut phone), (true, true));
 }
 
 #[test]
@@ -585,7 +585,7 @@ fn every_button_on_a_phone_is_big_enough_for_a_finger() {
     rt.update(|s, _| {
         s.sessions = vec![session("a", 0, json!({"capabilities": {"send": true, "model": true, "compact": true}})), session("b", 1, json!({}))].into();
         s.hosts.connected(session_rows::settings_daemon());
-        s.fixtures = None;
+        (s.fixtures, s.snapshots) = (None, 1);
     });
     let mut small = std::collections::BTreeSet::new();
     let mut look = |rt: &Runtime<App>, page: &str| {
@@ -594,7 +594,7 @@ fn every_button_on_a_phone_is_big_enough_for_a_finger() {
         }
     };
     look(&rt, "home");
-    press(&mut rt, "page-back");
+    press(&mut rt, "show-sidebar");
     look(&rt, "sidebar");
     for (page, route) in [("chats", crate::over::sessions::route()), ("project", Route::project("p1")), ("chat", Route::session("a")), ("apps", Route::Apps), ("new chat", Route::NewSession { project: None })].into_iter().chain(project_pages()) {
         go(&mut rt, route);
@@ -676,9 +676,11 @@ fn new_chat_on_a_phone_opens_with_the_keyboard_down_and_fields_as_wide_as_the_pa
         crate::ui::new_session::place_for_test(&rt.state).is_some_and(|(_, message, _)| !message.is_empty())
     };
     assert!(!focused(&mut rt), "nothing is typed until a field is tapped");
-    let [x, _, w, h] = rect(&rt, "new-session-alias");
-    assert_eq!((x, w), (16.0, PHONE.0 - 32.0));
-    assert!((form::TARGET..form::TARGET + 6.0).contains(&h), "{h}");
+    for key in ["new-session-place", "new-session-options", "new-session-message"] {
+        let [x, _, w, h] = rect(&rt, key);
+        assert_eq!((x, w), (16.0, PHONE.0 - 32.0), "{key}");
+        assert!(h >= form::TARGET, "{key}: {h}");
+    }
     assert_eq!(rt.elements().iter().filter(|e| !e.exiting && e.text.as_deref() == Some("New chat")).count(), 1, "the page is named once, in its bar");
     press(&mut rt, "new-session-message");
     assert!(focused(&mut rt));
@@ -740,7 +742,8 @@ fn a_message_box_below_the_clock_is_as_wide_as_the_screen_and_a_long_draft_stays
                 });
                 settle(&mut rt);
                 let [x, y, wide, tall] = rect(&rt, "composer-box");
-                assert_eq!((x, x + wide), (16.0, w - 16.0), "{route:?}");
+                let edge = if matches!(route, Route::Session { .. }) { crate::ui::chat_look::COLUMN_PAD } else { 16.0 };
+                assert_eq!((x, x + wide), (edge, w - edge), "{route:?}: the box shares the page's text edges");
                 assert!(y >= clock_bottom && y + tall <= h - keyboard, "{route:?} with a keyboard of {keyboard}: {y} {tall}");
             }
         }
@@ -779,6 +782,8 @@ fn a_finger_beside_the_clock_scrolls_the_page_and_a_tap_there_does_nothing() {
     rt.set_display_features([covered([w - clock, 0.0, clock, 100.0])]);
     let work = feed::derive::Work { id: "W1".into(), text: "A work item".into(), state: "in_review".into(), phase: "check".into(), description: "A line about the work.\n\n".repeat(30), project: "p1".into(), ledger_key: "p1".into(), ..Default::default() };
     rt.update(move |s, _| {
+        let alpha = s.ov.d.projects[0].clone();
+        s.ov.d.projects.extend((2..10).map(|i| crate::over::Project { key: format!("p{i}"), ..alpha.clone() }));
         s.ov.d.work.insert(zk("p1", "W1"), work.into());
         crate::load_pane(s, "a");
         let said: Vec<_> = (0..30).map(|i| json!({"id": format!("m{i}"), "kind": "message", "role": "user", "text": format!("Message {i}")})).collect();
@@ -823,12 +828,10 @@ fn a_finger_beside_the_clock_scrolls_the_page_and_a_tap_there_does_nothing() {
         if end { stroke(rt, high, low) } else { stroke(rt, low, high) }
         let after = rt.scroll_offset_f64(list).unwrap().1;
         assert!((after - before).abs() > 20.0, "{list} scrolls: {before} to {after}");
-        for e in rt.elements().iter().filter(|e| !e.exiting && e.text.is_some() && e.path.contains(list)) {
-            assert!(e.rect[0] + e.rect[2] <= w - clock + 0.5, "{list}: {:?} runs into the column: {:?}", e.text, e.rect);
-        }
+        assert!(rt.presented("clock-band").is_some(), "{list}: what scrolls beside the clock is covered");
         let (route, drawer) = (rt.state.route().cloned(), rt.state.ov.drawer.open);
-        for part in [0.1, 0.3, 0.5] {
-            let (x, y) = (w - clock / 2.0, y + tall * part);
+        for part in [0.1, 0.5, 0.9] {
+            let (x, y) = (w - clock / 2.0, y + (form::clock_bottom() - y) * part);
             rt.touch(8, rune::TouchPhase::Started, x, y, 1000.0);
             rt.touch(8, rune::TouchPhase::Ended, x, y, 1000.05);
             settle(rt);
@@ -837,6 +840,9 @@ fn a_finger_beside_the_clock_scrolls_the_page_and_a_tap_there_does_nothing() {
     };
     for (route, list) in pages {
         go(&mut rt, route);
+        if list == "sessions" {
+            super::phone_frame::with_rows(&mut rt, "chats");
+        }
         tried(&mut rt, list);
     }
     rt.update(|s, _| s.ov.drawer.open = true);
@@ -852,13 +858,14 @@ fn a_finger_beside_the_clock_scrolls_the_page_and_a_tap_there_does_nothing() {
         crate::ui::panel::select(s, crate::ui::panel::CHANGES);
     });
     settle(&mut rt);
-    let [x, y, wide, tall] = rect(&rt, "changes-beside-clock");
-    assert!(x + wide == w && tall > 100.0, "the strip fills the column: {:?}", [x, y, wide, tall]);
+    let [x, y, wide, tall] = rect(&rt, "changes-panel");
+    let first = rect(&rt, "diff")[1];
+    assert!(x + wide == w && first >= form::clock_bottom() - 0.5, "the changes are full width and start below the clock: {:?}, {first}", [x, y, wide, tall]);
     let at = |rt: &Runtime<App>| rt.scroll_offset_f64("diff/scroll").unwrap().1;
     stroke(&mut rt, y + tall * 0.8, y + tall * 0.2);
     let down = at(&rt);
     assert!(down > 20.0, "the changes scroll from beside the clock: {down}");
-    stroke(&mut rt, y + tall * 0.2, y + tall * 0.8);
+    stroke(&mut rt, y + tall * 0.4, y + tall * 0.9);
     assert!(at(&rt) < down - 20.0, "and back: {down} to {}", at(&rt));
 }
 
@@ -873,13 +880,14 @@ fn a_finger_beside_the_clock_scrolls_an_open_or_bent_phone_and_a_tap_there_does_
     let ids: Vec<String> = ["a", "b"].into_iter().map(String::from).chain((0..40).map(|i| format!("c{i}"))).collect();
     let mut rt = runtime(app(sessions(&ids.iter().map(String::as_str).collect::<Vec<_>>()), &dir), SIDEWAYS);
     rt.update(|s, _| crate::shell::narrow::launched(s));
-    let work = feed::derive::Work { id: "W1".into(), text: "A work item".into(), state: "in_review".into(), phase: "check".into(), description: "A line about the work.\n\n".repeat(60), project: "p1".into(), ledger_key: "p1".into(), ..Default::default() };
+    let work = feed::derive::Work { id: "W1".into(), text: "A work item".into(), state: "in_review".into(), phase: "check".into(), proof: (0..60).map(|i| feed::derive::proof::Step { title: format!("Check {i}"), ..Default::default() }).collect(), project: "p1".into(), ledger_key: "p1".into(), ..Default::default() };
     rt.update(move |s, _| {
         for i in 0..40 {
             let id = format!("L{i}");
             s.ov.d.work.insert(zk("p1", &id), feed::derive::Work { id: id.clone(), text: format!("Piece {i}"), ..work.clone() }.into());
         }
         s.ov.d.work.insert(zk("p1", "W1"), work.into());
+        s.ov.lanes.insert("p1".into(), Some(1));
         crate::load_pane(s, "a");
         let said: Vec<_> = (0..60).map(|i| json!({"id": format!("m{i}"), "kind": "message", "role": "user", "text": format!("Message {i}")})).collect();
         if let Some(pane) = s.panes.get_mut("a") {
@@ -1097,8 +1105,8 @@ fn an_open_phone_fits_every_choice_of_works_filter_and_its_sidebar() {
     assert_eq!(rt.state.ov.sidebar.width(), rt.state.ov.sidebar.default_width(), "the sidebar keeps its width beside the page");
     rt.update(|s, tx| crate::ui::new_session::open(s, Default::default(), tx));
     settle(&mut rt);
-    let (field, page) = (rect(&rt, "new-session-alias")[2], rect(&rt, "main-pane")[2]);
-    assert!(2.0 * field + 12.0 + 32.0 <= page, "New chat's fields pair up beside the sidebar: {field} in {page}");
+    let ([x, _, w, _], [page, _, all, _]) = (rect(&rt, "new-session-message"), rect(&rt, "main-pane"));
+    assert!(x >= page + 16.0 && x + w <= page + all - 16.0, "New chat's message fits beside the sidebar: {x} {w} in {page} {all}");
 }
 
 #[test]
@@ -1574,8 +1582,8 @@ fn a_chat_picked_in_settings_opens_over_the_page_or_sidebar_behind() {
 }
 
 #[test]
-fn a_long_chat_name_beside_the_sidebar_gives_way_to_the_count_of_what_needs_you() {
-    if !isolated("narrow::a_long_chat_name_beside_the_sidebar_gives_way_to_the_count_of_what_needs_you") {
+fn a_long_chat_name_beside_the_sidebar_gives_way_to_the_chats_buttons() {
+    if !isolated("narrow::a_long_chat_name_beside_the_sidebar_gives_way_to_the_chats_buttons") {
         return;
     }
     let dir = Dir::new("narrow-trail");
@@ -1590,8 +1598,9 @@ fn a_long_chat_name_beside_the_sidebar_gives_way_to_the_count_of_what_needs_you(
     settle(&mut rt);
     let bar: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && e.rect[1] < 60.0 && e.rect[0] > 300.0 && e.text.is_some()).collect();
     let trail = bar.iter().find(|e| e.text.as_deref().is_some_and(|t| t.starts_with("a-long-project"))).expect("the chat's name is in the bar").rect;
-    let count = bar.iter().find(|e| e.text.as_deref() == Some("Needs you")).expect("the way to what needs you is in the bar").rect;
-    assert!(trail[0] + trail[2] <= count[0], "{trail:?} runs into {count:?}");
+    assert!(!bar.iter().any(|e| e.text.as_deref() == Some("Needs you")), "a chat on touch leaves what needs you to the sidebar");
+    let menu = rt.presented("session-menu-trigger").expect("the chat's menu is in the bar").0;
+    assert!(trail[0] + trail[2] <= menu[0], "{trail:?} runs into {menu:?}");
 }
 
 #[test]
@@ -1768,5 +1777,69 @@ fn an_ended_chat_on_a_phone_keeps_every_word_inside_the_page() {
         assert!(fix[3] >= 43.5 && fix[0] + fix[2] <= note[0] + note[2], "{size:?}: {fix:?}");
         let past: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && e.rect[2] > 0.0 && e.text.is_some() && e.rect[0] >= page[0] && e.rect[0] < page[0] + page[2] - 12.0).filter(|e| e.rect[0] + e.rect[2] > page[0] + page[2] - 12.0).map(|e| (e.text, e.rect)).collect();
         assert!(past.is_empty(), "{size:?}: {past:?}");
+    }
+}
+
+#[test]
+fn a_running_call_can_be_reached_from_every_page_and_from_settings() {
+    if !isolated("narrow::a_running_call_can_be_reached_from_every_page_and_from_settings") {
+        return;
+    }
+    use crate::settings::{self, Prefs};
+    use crate::voice::pretend::{RETURNED, STRIP as SHOWN};
+    use crate::voice::touch::{Running, STRIP};
+    fn call(on: bool) {
+        SHOWN.set(on.then(|| Running { title: "Listening".into(), computer: "studio".into(), failed: false }));
+    }
+    fn reached<S: 'static>(rt: &mut Runtime<S>, first: &str, what: &str) {
+        let top = |rt: &Runtime<S>| rt.presented(first).unwrap_or_else(|| panic!("{what}: {first} shows")).0[1];
+        let redraw = |rt: &mut Runtime<S>| {
+            rt.update(|_, _| {});
+            rt.frame(DT);
+        };
+        call(false);
+        redraw(rt);
+        assert!(rt.presented("voice-strip").is_none(), "{what}: no call, no strip");
+        let before = top(rt);
+        call(true);
+        redraw(rt);
+        let strip = rt.presented("voice-strip").unwrap_or_else(|| panic!("{what}: the strip shows")).0;
+        assert_eq!((strip[1], strip[3]), (TOP, STRIP), "{what}");
+        assert_eq!(top(rt), before + STRIP, "{what}: {first} moves down by the strip");
+        let returned = RETURNED.get();
+        let (x, y) = (strip[0] + strip[2] / 2.0, strip[1] + strip[3] / 2.0);
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(DT);
+        assert_eq!(RETURNED.get(), returned + 1, "{what}: a tap on the strip opens the call");
+        call(false);
+    }
+    const TOP: f32 = 54.0;
+    let dir = Dir::new("narrow-call-strip");
+    let mut rt = opened(&dir, PHONE);
+    rt.set_safe_area([TOP, 0.0, 34.0, 0.0]);
+    for route in [Route::Home, Route::project("p1"), Route::Apps, Route::NewSession { project: None }, Route::session("a")] {
+        go(&mut rt, route.clone());
+        let first = if route == Route::Home { "show-sidebar" } else { "page-back" };
+        reached(&mut rt, first, &format!("{route:?}"));
+    }
+    for size in [PHONE, UPRIGHT, SIDEWAYS] {
+        let spec = AppSpec::<Prefs> { poll: None, view: settings::view, ..settings::app() };
+        let mut rt = rune::App::new(spec).headless_runtime(size, Env { system_dark: true, scale: 1.0 });
+        rt.set_safe_area([TOP, 0.0, 34.0, 0.0]);
+        let still = |rt: &mut Runtime<Prefs>| {
+            for _ in 0..90 {
+                rt.frame(DT);
+            }
+        };
+        still(&mut rt);
+        reached(&mut rt, "settings-done", &format!("Settings at {size:?}"));
+        for tab in [0, settings::usage::TAB] {
+            rt.update(move |s, _| settings::touch::opened(s, Some(tab)));
+            still(&mut rt);
+            let first = if size == PHONE { "settings-back" } else { "settings-done" };
+            reached(&mut rt, first, &format!("Settings page {tab} at {size:?}"));
+        }
     }
 }

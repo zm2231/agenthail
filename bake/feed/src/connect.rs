@@ -83,7 +83,7 @@ impl Problem {
     }
 }
 
-fn age(for_: Duration) -> String {
+pub fn age(for_: Duration) -> String {
     let m = for_.as_secs() / 60;
     match m {
         0 => "now".to_string(),

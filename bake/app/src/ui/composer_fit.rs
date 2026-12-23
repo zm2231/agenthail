@@ -11,18 +11,22 @@ pub(crate) fn field(input: El) -> El {
     col().key("composer-field").grow(1.0).w(1.0).min_w(0.0).max_h_full().scroll(ScrollSpec { stick_bottom: false }).child(input)
 }
 
-pub(crate) fn finger_sized(input: El, line_px: f32) -> El {
+pub(crate) fn slot(k: &Kit) -> f32 {
+    form::target(k.text_size(24.0) + space::S8)
+}
+
+pub(crate) fn finger_sized(input: El, line_px: f32, slot: f32) -> El {
     if !form::touch() {
         return input;
     }
-    input.min_h(form::TARGET).py((form::TARGET - line_px) / 2.0)
+    input.min_h(slot).py((slot - line_px) / 2.0)
 }
 
-pub(crate) fn hinted(input: El, draft: &TextEdit, hint: String, style: TextStyle, color: Color) -> El {
+pub(crate) fn hinted(input: El, draft: &TextEdit, hint: String, style: TextStyle, color: Color, slot: f32) -> El {
     if !form::touch() {
         return input.placeholder(hint, color);
     }
-    let top = (form::TARGET - style.line_px()) / 2.0;
+    let top = (slot - style.line_px()) / 2.0;
     let hint = (draft.text.is_empty() && draft.preedit().is_none()).then(|| text(hint).key("composer-hint").font(style).color(color).truncate().a11y_hidden().pin(Some(0.0), Some(top), Some(0.0), None));
     col().w_full().child(input).children(hint)
 }

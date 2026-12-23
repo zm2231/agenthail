@@ -853,7 +853,7 @@ pub fn ask_changes(s: &mut crate::App, d: &Decision) {
         return;
     }
     let title = if d.work_title.is_empty() { title_of(s, d) } else { d.work_title.clone() };
-    let mut text = TextEdit::new(s.ov.inbox.words.get(&d.id()).map_or("", |(.., words)| words.as_str()));
+    let mut text = TextEdit::new(s.ov.inbox.words.get(&d.id()).map_or("", |(.., words)| words.as_str())).with_return_inserts_newline(agenthail_ui::form::touch());
     text.focused = true;
     s.composer.focused = false;
     s.ov.inbox.note = Some(Note { decision: d.clone(), title, text, gone: false, why: None });

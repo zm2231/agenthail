@@ -5,7 +5,7 @@ use std::time::Duration;
 use feed::derive::phase::Steps;
 use feed::derive::world::{Work, WorkKey, World};
 use feed::wake::Sender;
-use feed::worksearch::{Search, work_query};
+use feed::worksearch::{Search, Unread, work_query};
 
 use crate::App;
 use agenthail_ui::wake::channel;
@@ -17,8 +17,8 @@ const RETRY_SECS: f64 = 2.0;
 
 enum Reply {
     Search(u64, Result<Search, String>),
-    Item(u64, WorkKey, std::time::Instant, Box<Result<Work, String>>),
-    Back(WorkKey, std::time::Instant, Box<Result<Work, String>>),
+    Item(u64, WorkKey, std::time::Instant, Box<Result<Work, Unread>>),
+    Back(WorkKey, std::time::Instant, Box<Result<Work, Unread>>),
 }
 
 type Asked = (String, u64, Option<Result<Search, String>>);
@@ -39,7 +39,7 @@ pub struct State {
     found: HashMap<WorkKey, std::sync::Arc<Work>>,
     steps: HashMap<String, (u64, Steps)>,
     names: HashMap<String, String>,
-    opening: HashMap<WorkKey, Option<String>>,
+    opening: HashMap<WorkKey, Option<Unread>>,
     retries: HashMap<WorkKey, (f64, u32)>,
     retired: HashMap<String, String>,
     tx: Sender<Reply>,
@@ -301,9 +301,9 @@ fn loaded(s: &App, key: &WorkKey) -> bool {
     s.ov.d.work.contains_key(key) && !s.ov.worksearch.found.contains_key(key)
 }
 
-fn read(s: &mut App, key: &WorkKey) {
+pub(crate) fn read(s: &mut App, key: &WorkKey) {
     let Some(client) = s.hosts.client().cloned() else {
-        s.ov.worksearch.opening.insert(key.clone(), Some("Opening this work item needs a running Agenthail.".into()));
+        s.ov.worksearch.opening.insert(key.clone(), Some(Unread::Failed("Opening this work item needs a running Agenthail.".into())));
         return;
     };
     s.ov.worksearch.opening.insert(key.clone(), None);
@@ -318,7 +318,7 @@ fn read(s: &mut App, key: &WorkKey) {
     });
 }
 
-pub fn fresh(s: &mut App, key: &WorkKey, started: std::time::Instant, read: Result<Work, String>) {
+pub fn fresh(s: &mut App, key: &WorkKey, started: std::time::Instant, read: Result<Work, Unread>) {
     match read {
         Ok(work) => {
             let project = s.ov.inbox.reviewed.iter().find(|(k, _)| k.id == key.id).map(|(_, r)| r.project.clone());
@@ -398,9 +398,13 @@ pub fn note(s: &App, key: &WorkKey) -> Option<String> {
     match s.ov.worksearch.opening.get(key)? {
         None if shown => None,
         None => Some("Loading this work item…".into()),
-        Some(e) if shown => Some(format!("Couldn't refresh this work item, so it may be out of date: {e}")),
-        Some(e) => Some(format!("Couldn't open this work item: {e}")),
+        Some(e) if shown => Some(format!("Couldn't refresh this work item, so it may be out of date: {}", e.said())),
+        Some(e) => Some(format!("Couldn't open this work item: {}", e.said())),
     }
+}
+
+pub fn opening<'a>(s: &'a App, key: &WorkKey) -> Option<&'a Option<Unread>> {
+    s.ov.worksearch.opening.get(key)
 }
 
 #[cfg(test)]

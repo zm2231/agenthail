@@ -50,19 +50,19 @@ fn lane(s: &App, key: &str, i: usize, items: &[&Work], k: &Kit) -> El {
     c
 }
 
-fn failed(s: &App, key: &str, said: &str, k: &Kit) -> El {
+pub(crate) fn said_above(s: &App) -> bool {
+    agenthail_ui::form::touch() && crate::ui::connect::unreached(s) && crate::ui::connect::bar_shown(s)
+}
+
+pub(crate) fn failed(s: &App, key: &str, said: &str, k: &Kit) -> El {
     let project = key.to_string();
-    let said_above = agenthail_ui::form::touch() && crate::ui::connect::unreached(s) && crate::ui::connect::bar_shown(s);
+    let words = if said_above(s) { parts::words(NOT_LOADED_QUIET, META, theme::ink3(), k) } else { parts::words(said, META, theme::fail(), k) };
     row()
         .key("work-failed")
         .w_full()
         .gap(space::S12)
         .items_center()
-        .children(match (said_above, said == LAST_HAD) {
-            (false, _) => Some(parts::words(said, META, theme::fail(), k)),
-            (true, false) => Some(parts::words(NOT_LOADED_QUIET, META, theme::ink3(), k)),
-            (true, true) => None,
-        }.map(|words| words.wrap().grow(1.0).min_w(0.0)))
+        .child(words.wrap().grow(1.0).min_w(0.0))
         .child(Button::new("Retry").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(move |s: &mut App| crate::fetch_ledger(s, &project)).build(k).key("work-retry"))
 }
 
@@ -95,11 +95,11 @@ fn unread(s: &App, p: &Project, band: Option<f32>, k: &Kit) -> Option<El> {
     }))
 }
 
-const NOT_LOADED: &str = "Couldn't load this project's work.";
-const LAST_HAD: &str = "Couldn't refresh the work. This is what it last had.";
+pub(crate) const NOT_LOADED: &str = "Couldn't load this project's work.";
+pub(crate) const LAST_HAD: &str = "Couldn't refresh the work. This is what it last had.";
 const NOT_LOADED_QUIET: &str = "This project's work hasn't loaded.";
 
-fn nothing_yet(s: &App, p: &Project, k: &Kit) -> El {
+pub(crate) fn nothing_yet(s: &App, p: &Project, k: &Kit) -> El {
     let said = match p.lead {
         Some(_) => format!("Nothing here yet. Tell {} what you want done and the work shows up here.", super::lead_name(s, p)),
         None => "Nothing here yet. Set a lead to plan the work, and it shows up here.".to_string(),
@@ -156,7 +156,7 @@ pub fn touch_sections(s: &App, p: &Project, band: Option<f32>, k: &Kit) -> Vec<E
     let mut band = band;
     let board = s.ov.d.board(key);
     let mut out = Vec::new();
-    if s.ov.d.rows.get(key) == Some(&Rows::Stale) {
+    if s.ov.d.rows.get(key) == Some(&Rows::Stale) && !said_above(s) {
         out.push(super::beside_clock(band.take(), failed(s, key, LAST_HAD, k)));
     }
     let listed = in_your_move(s, key);

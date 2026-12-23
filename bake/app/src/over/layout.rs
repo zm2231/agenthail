@@ -79,6 +79,7 @@ pub(crate) fn encode(s: &App) -> String {
         "transcriptFocus": crate::transcript::focused(),
         "sidebarGroups": s.ov.groups.iter().map(|(k, v)| (k.clone(), Value::Bool(*v))).collect::<serde_json::Map<String, Value>>(),
         "looked": { "now": s.ov.looked_now, "projects": s.ov.looked },
+        "newChat": crate::ui::new_session::saved(s),
         "drafts": drafts.to_json(),
         "pasted": pasted(s, &drafts),
         "attachments": crate::ui::attach::saved(s),
@@ -183,6 +184,7 @@ pub fn apply(s: &mut App, v: &Value) {
         s.ov.projects.lead_drafts = m.iter().filter_map(|(k, t)| t.as_str().map(|t| (k.clone(), rune::TextEdit::new(t)))).collect();
     }
     crate::ui::queue::recover(s);
+    crate::ui::new_session::restore(s, &v["newChat"]);
     crate::ui::tabs::load(s, &v["navTabs"], &v["tabs"]);
     crate::ui::window::restore(s, &feed::windows::read(&v["windows"]));
     s.ov.arrange();

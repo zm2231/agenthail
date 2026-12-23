@@ -269,7 +269,8 @@ fn bar(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
     let clear = || Button::new("Clear filters").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(|s: &mut App| s.ov.list.clear_refinement()).build(k);
     if compact {
         let filters = row().w_full().gap(theme::space::S8).items_center().flex_wrap().child(status).child(surface).child(project).children(refined.then(clear));
-        return col().w_full().gap(theme::space::S12).child(search.w_full()).child(scopes).child(filters);
+        let found = col().w_full().gap(theme::space::S12).child(search.w_full()).child(scopes);
+        return col().w_full().gap(theme::space::S12).child(crate::shell::beside::head("sessions", form::gutter(theme::space::S24), found)).child(filters);
     }
     let head = row().w_full().gap(theme::space::S12).items_center().child(text("Chats".to_string()).font(k.text(PAGE)).color(theme::ink())).child(ui::spacer()).child(search);
     let mut bar = row().w_full().gap(theme::space::S8).items_center().flex_wrap().child(scopes).child(ui::spacer()).child(status).child(surface);
@@ -332,7 +333,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, layer: &mut Vec<El>, main_kit: &Kit) -> E
     } else if listing.is_some_and(|l| l.next.is_some()) {
         list = list.child(Button::new("Show more").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(crate::over::listing::more).build(&k).key("sessions-more"));
     }
-    let main = crate::shell::beside::scrolls("sessions", col().w_full().h_full().items_center().scroll(ScrollSpec { stick_bottom: false }), 0.0).child(list);
+    let main = crate::shell::beside::scrolls_headed("sessions", col().w_full().h_full().items_center().scroll(ScrollSpec { stick_bottom: false }), 0.0).child(list);
     let page = Page::new(main).title(crate::over::nav::title(s, &k, ui::crumb(&[("Chats", true)], &k))).actions(ui::needs_button(s, &k));
     ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, None, None, &k)), page, main_kit)
 }

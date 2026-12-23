@@ -35,12 +35,20 @@ pub fn open_usage() {
     crate::device::with_settings(|| show(Some(usage::TAB)));
 }
 
+pub fn back() {
+    crate::device::with_settings(|| present(|_| {}));
+}
+
 fn show(tab: Option<usize>) {
+    present(move |s| touch::opened(s, tab));
+}
+
+fn present(turn: impl FnOnce(&mut Prefs) + Send + 'static) {
     WINDOW.with(|w| {
         if let Some((handle, place)) = w.get() {
             handle.update(move |s: &mut Prefs, _| {
                 s.rewatch = true;
-                touch::opened(s, tab);
+                turn(s);
                 devices::opened(s);
                 reload(s);
                 appearance::opened(s);

@@ -25,7 +25,7 @@ fn refresh(effects: &[Effect]) -> Job {
 }
 
 fn beat(effects: &[Effect]) -> Option<Job> {
-    jobs(effects).into_iter().find(|j| matches!(j.req, Req::Heartbeat(_)))
+    jobs(effects).into_iter().find(|j| matches!(j.req, Req::Heartbeat(..)))
 }
 
 fn named(job: &Job) -> &str {
@@ -134,7 +134,7 @@ fn a_whole_call_connects_mutes_and_hangs_up() {
     let id = started(&mut call, 0.0);
     let ticked = call.tick(1.0);
     let first = beat(&ticked).unwrap();
-    assert_eq!(first.req, Req::Heartbeat(id.clone()), "the first heartbeat goes out as soon as the host has the call");
+    assert!(matches!(&first.req, Req::Heartbeat(on, _) if *on == id), "the first heartbeat goes out as soon as the host has the call");
     call.reply(first, Ok(state(json!({"phase": "negotiating", "attemptId": id}))), 1.0);
     let answer = call.reply(refresh(&ticked), Ok(state(json!({"phase": "negotiating", "attemptId": id, "sdp": "v=0 answer"}))), 1.0);
     assert_eq!(answer, vec![Effect::PeerAnswer("v=0 answer".into())]);
@@ -210,8 +210,8 @@ fn heartbeats_run_every_ten_seconds_and_a_stalled_host_ends_the_call_at_the_dead
     let first = beat(&call.tick(0.0)).unwrap();
     assert!(beat(&call.tick(0.5)).is_none(), "one heartbeat at a time");
     call.reply(first, Ok(state(json!({"phase": "negotiating", "attemptId": id}))), 0.5);
-    assert!(beat(&call.tick(10.0)).is_none());
-    let stalled = beat(&call.tick(10.5));
+    assert!(beat(&call.tick(9.9)).is_none());
+    let stalled = beat(&call.tick(10.0));
     assert!(stalled.is_some());
     assert!(!call.tick(30.4).contains(&Effect::PeerEnd));
     let after = call.tick(30.6);
@@ -228,11 +228,71 @@ fn failed_heartbeats_inside_the_grace_keep_the_call() {
     let id = started(&mut call, 0.0);
     let first = beat(&call.tick(0.0)).unwrap();
     call.reply(first, Err("connection refused".into()), 5.0);
-    let second = beat(&call.tick(15.0)).unwrap();
-    assert_eq!(second.req, Req::Heartbeat(id.clone()));
+    assert!(beat(&call.tick(6.9)).is_none(), "a refused heartbeat isn't repeated at once");
+    let second = beat(&call.tick(7.0)).expect("it is tried again well inside the grace");
+    assert!(matches!(&second.req, Req::Heartbeat(on, _) if *on == id));
     call.reply(second, Ok(state(json!({"phase": "negotiating", "attemptId": id}))), 15.0);
     assert!(!call.tick(40.0).contains(&Effect::PeerEnd), "a heartbeat that landed restarts the grace");
     assert!(call.attempt().is_some());
+}
+
+#[test]
+fn a_heartbeat_that_never_comes_back_does_not_stop_the_next_one() {
+    let mut call = ready();
+    let id = started(&mut call, 0.0);
+    let stuck = beat(&call.tick(0.0)).unwrap();
+    assert!(beat(&call.tick(9.9)).is_none());
+    assert_eq!(call.next_due().map(|at| at <= 10.0), Some(true));
+    let second = beat(&call.tick(10.0)).expect("the next one goes out on time");
+    call.reply(second, Ok(state(json!({"phase": "negotiating", "attemptId": id}))), 10.2);
+    call.reply(stuck, Err("timed out".into()), 25.0);
+    assert!(!call.tick(39.0).contains(&Effect::PeerEnd) && call.attempt().is_some(), "the one that landed counts");
+}
+
+#[test]
+fn an_older_heartbeats_answer_leaves_the_newer_ones_schedule_alone() {
+    let fine = |id: &str| Ok(state(json!({"phase": "negotiating", "attemptId": id})));
+    let beats = |call: &mut Call| {
+        let id = started(call, 0.0);
+        let older = beat(&call.tick(0.0)).unwrap();
+        let newer = beat(&call.tick(10.0)).unwrap();
+        (id, older, newer)
+    };
+    for older_lands in [false, true] {
+        for newer_lands in [false, true] {
+            let answer = |id: &str, lands: bool| if lands { fine(id) } else { Err("timed out".into()) };
+            let next = if newer_lands { 20.0 } else { 13.0 };
+
+            let mut call = ready();
+            let (id, older, newer) = beats(&mut call);
+            call.reply(newer, answer(&id, newer_lands), 11.0);
+            call.reply(older, answer(&id, older_lands), 12.0);
+            assert!(beat(&call.tick(next - 0.1)).is_none(), "older {older_lands} after newer {newer_lands}");
+            assert!(beat(&call.tick(next)).is_some(), "older {older_lands} after newer {newer_lands}");
+
+            let mut call = ready();
+            let (id, older, newer) = beats(&mut call);
+            call.reply(older, answer(&id, older_lands), 10.5);
+            assert!(beat(&call.tick(19.9)).is_none(), "the newer one is still out");
+            call.reply(newer, answer(&id, newer_lands), 19.9);
+            let next = if newer_lands { 20.0 } else { 21.9 };
+            assert!(beat(&call.tick(next - 0.05)).is_none(), "older {older_lands} before newer {newer_lands}");
+            assert!(beat(&call.tick(next)).is_some(), "older {older_lands} before newer {newer_lands}");
+        }
+    }
+}
+
+#[test]
+fn a_call_given_up_at_the_deadline_sends_no_heartbeat_with_its_hang_up() {
+    let mut call = ready();
+    started(&mut call, 0.0);
+    for at in [0.0, 10.0, 20.0] {
+        assert!(beat(&call.tick(at)).is_some());
+    }
+    let after = call.tick(30.0);
+    assert!(after.contains(&Effect::PeerEnd));
+    assert!(jobs(&after).iter().any(|j| named(j) == "stop"));
+    assert!(beat(&after).is_none());
 }
 
 #[test]
@@ -264,7 +324,8 @@ fn an_unconfirmed_hangup_can_be_retried_for_the_same_attempt() {
     let stop = only_job(&call.hangup());
     call.reply(stop, Err("timed out".into()), 1.0);
     assert!(call.hangup_unconfirmed && !call.hangup_pending);
-    assert_eq!(call.title(), "Audio off; hangup unconfirmed");
+    assert_eq!(call.title(), "Call ended");
+    assert_eq!(call.error, None, "nothing the network said is shown");
     assert!(!call.can_call());
     let again = only_job(&call.hangup());
     assert_eq!(again.action.unwrap().attempt_id, Some(id));
@@ -272,11 +333,446 @@ fn an_unconfirmed_hangup_can_be_retried_for_the_same_attempt() {
 }
 
 #[test]
+fn a_hang_up_nobody_answered_is_over_once_the_computer_must_have_dropped_the_call() {
+    for (beats, over) in [(0, 40.0), (1, 50.0)] {
+        let mut call = ready();
+        let id = started(&mut call, 0.0);
+        for n in 0..beats {
+            let at = 10.0 * (n + 1) as f64;
+            let sent = beat(&call.tick(at)).unwrap();
+            call.reply(sent, Ok(state(json!({"phase": "negotiating", "attemptId": id}))), at);
+        }
+        let stop = jobs(&call.hangup()).into_iter().find(|j| j.req == Req::Stop).unwrap();
+        call.reply(stop, Err("timed out".into()), 12.0);
+        call.tick(over - 0.1);
+        assert!(call.hangup_unconfirmed, "{beats}: the computer may still hold the call");
+        assert!(call.next_due().is_some_and(|at| at <= over));
+        call.tick(over);
+        assert!(!call.active() && !call.hangup_unconfirmed, "{beats}: the call is over on both sides");
+        assert!(!call.elsewhere(), "{beats}: the last answer from before isn't a call in another window");
+    }
+}
+
+#[test]
+fn a_computer_that_still_holds_an_unanswered_hang_up_is_told_again_when_it_is_back() {
+    let mut call = ready();
+    let id = started(&mut call, 0.0);
+    let stop = only_job(&call.hangup());
+    call.reply(stop, Err("timed out".into()), 1.0);
+    let read = refresh(&call.tick(41.0));
+    assert!(!call.active());
+    let again = call.reply(read, Ok(state(json!({"phase": "connected", "attemptId": id}))), 41.0);
+    let again = only_job(&again);
+    assert_eq!((again.req.clone(), again.action.clone().unwrap().attempt_id), (Req::Stop, Some(id.clone())));
+    assert!(!call.active() && !call.elsewhere() && !call.can_call());
+    call.reply(again, Err("timed out".into()), 42.0);
+    assert_eq!(call.unavailable().as_deref(), Some("Agenthail still has a call."));
+    let read = refresh(&call.tick(43.0));
+    call.reply(read, Ok(state(json!({"phase": "ended", "attemptId": id}))), 43.0);
+    assert!(!call.active() && call.can_call(), "{:?}", call.unavailable());
+}
+
+#[test]
+fn a_computer_that_cannot_say_whether_the_call_ended_can_be_told_again_after_the_deadline() {
+    let mut call = ready();
+    let id = started(&mut call, 0.0);
+    let unknown = || Ok(state(json!({"phase": "unknown", "attemptId": id})));
+    let stop = only_job(&call.hangup());
+    call.reply(stop, Err("Codex did not confirm".into()), 1.0);
+    let read = refresh(&call.tick(41.0));
+    assert!(!call.active());
+    let told = only_job(&call.reply(read, unknown(), 41.0));
+    assert_eq!((told.req.clone(), told.action.clone().unwrap().attempt_id), (Req::Stop, Some(id.clone())));
+    call.reply(told, Err("Codex did not confirm".into()), 42.0);
+    let read = refresh(&call.tick(43.0));
+    assert!(call.reply(read, unknown(), 43.0).is_empty(), "by itself it asks once");
+    assert!(call.can_hang_up_again() && call.unanswered_again && !call.elsewhere() && !call.can_call());
+    assert_eq!(call.title(), "Call ended");
+
+    let again = only_job(&call.hangup());
+    assert_eq!((again.req.clone(), again.action.clone().unwrap().attempt_id), (Req::Stop, Some(id.clone())));
+    assert!(call.working() && call.hangup().is_empty(), "one at a time");
+    assert!(!call.active() && call.hangup_over_at().is_none(), "asking again starts no new deadline");
+    call.reply(again, Err("Codex did not confirm".into()), 44.0);
+    assert!(!call.working() && call.unanswered_again && call.can_hang_up_again());
+
+    let again = only_job(&call.hangup());
+    call.reply(again, Ok(state(json!({"phase": "ended", "attemptId": id}))), 45.0);
+    assert!(!call.can_hang_up_again() && call.can_call(), "{:?}", call.unavailable());
+}
+
+#[test]
+fn a_call_made_here_before_is_still_ours_to_hang_up_after_another_line_or_a_restart() {
+    let mut before = ready();
+    let ended = started(&mut before, 0.0);
+    before.hangup();
+    let mut cut = ready();
+    let killed = started(&mut cut, 0.0);
+    let restarted = Trail::load(&cut.trail.save(), 1, |_| false).unwrap();
+    for (id, trail) in [(ended, before.trail.clone()), (killed, restarted)] {
+        let mut call = ready();
+        call.trail = trail;
+        let read = refresh(&call.tick(2.0));
+        let told = only_job(&call.reply(read, Ok(state(json!({"phase": "unknown", "attemptId": id}))), 2.0));
+        assert_eq!((told.req.clone(), told.action.clone().unwrap().attempt_id), (Req::Stop, Some(id.clone())));
+        assert!(call.can_hang_up_again() && !call.elsewhere());
+        call.reply(told, Ok(state(json!({"phase": "ended", "attemptId": id}))), 3.0);
+        assert!(call.can_call());
+    }
+    let mut call = ready();
+    call.trail = cut.trail.clone();
+    let id = cut.attempt().unwrap().to_string();
+    let read = refresh(&call.tick(2.0));
+    assert!(call.reply(read, Ok(state(json!({"phase": "connected", "attemptId": id}))), 2.0).is_empty(), "a call still running in another window is left alone");
+    assert!(call.elsewhere() && !call.can_hang_up_again());
+}
+
+type Ending = (&'static str, fn(&mut Call) -> (String, Vec<Effect>));
+
+const ENDINGS: &[Ending] = &[
+    ("hung up here", |call| (connected(call), call.hangup())),
+    ("hung up while the start was on its way", |call| {
+        let id = dialed(call);
+        let start = only_job(&call.peer("offer", "v=0", 0.0));
+        let mut out = call.hangup();
+        out.extend(call.reply(start, Err("timed out".into()), 1.0));
+        (id, out)
+    }),
+    ("the audio failed", |call| (connected(call), call.peer("connection", "failed", 1.0))),
+    ("the audio never came back", |call| {
+        let id = connected(call);
+        call.peer("connection", "disconnected", 1.0);
+        (id, call.tick(20.0))
+    }),
+    ("the audio reported an error", |call| (connected(call), call.peer("error", "no input", 1.0))),
+    ("the audio page went away", |call| {
+        let id = connected(call);
+        let out = call.peer("unavailable", "gone", 1.0);
+        call.peer("ready", "", 1.0);
+        (id, out)
+    }),
+    ("the system ended it", |call| (connected(call), call.peer("ended", "system_reset", 1.0))),
+    ("the computer stopped answering", |call| (connected(call), call.tick(31.0))),
+    ("the computer lost track of it", |call| {
+        let id = connected(call);
+        let read = refresh(&call.tick(5.0));
+        let out = call.reply(read, Ok(state(json!({"phase": "unknown", "attemptId": id}))), 5.0);
+        (id, out)
+    }),
+    ("a heartbeat said it lost track of it", |call| {
+        let id = connected(call);
+        let sent = beat(&call.tick(10.0)).unwrap();
+        let out = call.reply(sent, Ok(state(json!({"phase": "unknown", "attemptId": id}))), 10.0);
+        (id, out)
+    }),
+    ("the computer was stopping it", |call| {
+        let id = connected(call);
+        let read = refresh(&call.tick(5.0));
+        let out = call.reply(read, Ok(state(json!({"phase": "stopping", "attemptId": id}))), 5.0);
+        (id, out)
+    }),
+    ("the start had no answer", |call| {
+        let id = dialed(call);
+        let start = only_job(&call.peer("offer", "v=0", 0.0));
+        let out = call.reply(start, Err("timed out".into()), 1.0);
+        (id, out)
+    }),
+    ("the start was refused for another call", |call| {
+        let id = dialed(call);
+        let start = only_job(&call.peer("offer", "v=0", 0.0));
+        let host = Some(state(json!({"phase": "connected", "attemptId": "another-window"})));
+        let out = call.reply(start, Err(Failure { message: "busy".into(), host, unanswered: false }), 1.0);
+        (id, out)
+    }),
+    ("the start reached another chat", |call| {
+        let id = dialed(call);
+        let start = only_job(&call.peer("offer", "v=0", 0.0));
+        let out = call.reply(start, Ok(state(json!({"phase": "negotiating", "attemptId": id, "target": {"id": "other", "name": "Other"}}))), 1.0);
+        (id, out)
+    }),
+    ("the computer never heard it connected", |call| {
+        let id = started(call, 0.0);
+        call.peer("connection", "connected", 0.0);
+        let up = only_job(&call.peer("channel", "open", 0.0));
+        (id, call.reply(up, Err("timed out".into()), 1.0))
+    }),
+    ("the computer never heard about mute", |call| {
+        let id = connected(call);
+        let muted = only_job(&call.toggle_mute());
+        (id, call.reply(muted, Err("timed out".into()), 1.0))
+    }),
+    ("the window closed", |call| {
+        let id = connected(call);
+        let out = call.close();
+        let trail = call.trail.clone();
+        *call = ready();
+        call.trail = trail;
+        (id, out)
+    }),
+    ("another computer was called in between", |call| {
+        let id = connected(call);
+        let out = call.hangup();
+        let trail = call.trail.clone();
+        *call = ready();
+        call.trail = trail;
+        (id, out)
+    }),
+    ("the app was closed by the system", |call| {
+        let id = connected(call);
+        let trail = Trail::load(&call.trail.save(), 1, |_| false).unwrap();
+        *call = ready();
+        call.trail = trail;
+        (id, Vec::new())
+    }),
+];
+
+#[test]
+fn however_a_call_ends_unconfirmed_it_is_over_here_and_the_computer_can_be_told_again() {
+    for (ending, end) in ENDINGS {
+        for phase in ["negotiating", "connected", "unknown"] {
+            let what = format!("{ending}, then {phase}");
+            let mut call = ready();
+            let (id, out) = end(&mut call);
+            assert!(!call.has_local_call(), "{what}");
+            for stop in jobs(&out).into_iter().filter(|j| matches!(j.req, Req::Stop | Req::Abandon)) {
+                assert_eq!(stop.action.clone().unwrap().attempt_id.as_ref(), Some(&id), "{what}");
+                call.reply(stop, Err("timed out".into()), 32.0);
+            }
+            let held = || Ok(state(json!({"phase": phase, "attemptId": id})));
+            let mut asked = Vec::new();
+            for at in [100.0, 102.0, 104.0] {
+                call.refreshing = false;
+                let read = refresh(&call.tick(at));
+                assert!(!call.active(), "{what}: nothing here waits for the computer any more");
+                asked.extend(jobs(&call.reply(read, held(), at)));
+            }
+            assert_eq!(asked.len(), 1, "{what}: told once by itself");
+            assert_eq!((asked[0].req.clone(), asked[0].action.clone().unwrap().attempt_id), (Req::Stop, Some(id.clone())), "{what}");
+            call.reply(asked.remove(0), Err("timed out".into()), 105.0);
+            assert!(call.can_hang_up_again() && !call.elsewhere() && call.title() == "Call ended", "{what}: {}", call.title());
+            let again = only_job(&call.hangup());
+            call.reply(again, Ok(state(json!({"phase": "ended", "attemptId": id}))), 106.0);
+            assert!(!call.can_hang_up_again() && call.can_call(), "{what}: {:?}", call.unavailable());
+        }
+    }
+}
+
+#[test]
+fn an_old_call_stays_ours_through_many_later_calls_a_restart_and_another_owners_saves() {
+    let mut first = ready();
+    let id = connected(&mut first);
+    first.hangup();
+    let mut disk = first.trail.save();
+    for owner in [1, 2] {
+        let mut trail = Trail::load(&disk, owner, |_| false).unwrap();
+        for n in 0..KEPT_CALLS * 2 {
+            let id = format!("{owner}-{n}");
+            trail.begin(&id, 0.0);
+            trail.end(&id, "local_hangup", 1.0);
+            trail.combine(Trail::parse(&disk).unwrap(), |_| true);
+            disk = trail.save();
+        }
+        assert_eq!(trail.attempts.len(), KEPT_CALLS);
+    }
+    let mut call = ready();
+    call.trail = Trail::load(&disk, 3, |_| false).unwrap();
+    let read = refresh(&call.tick(2.0));
+    let told = only_job(&call.reply(read, Ok(state(json!({"phase": "unknown", "attemptId": id}))), 2.0));
+    assert_eq!(told.action.unwrap().attempt_id, Some(id));
+    assert!(call.can_hang_up_again() && !call.elsewhere());
+}
+
+#[test]
+fn the_ids_of_old_calls_are_kept_small_and_bounded() {
+    let mut trail = Trail::default();
+    for n in 0..KEPT_IDS + KEPT_CALLS + 5 {
+        let id = n.to_string();
+        trail.begin(&id, 0.0);
+        trail.attempts.last_mut().unwrap().started_ms = n as i64;
+        trail.end(&id, "local_hangup", 0.0);
+    }
+    trail.combine(Trail::parse(&trail.save()).unwrap(), |_| true);
+    let over = |n: usize| trail.over(&n.to_string());
+    assert!(!over(3) && over(5) && over(KEPT_IDS + KEPT_CALLS + 4));
+    assert_eq!(trail.attempts.len(), KEPT_CALLS);
+    assert!(trail.save().len() < 100_000, "{}", trail.save().len());
+}
+
+#[test]
+fn an_error_says_to_call_again_only_once_the_computer_has_ended_the_call() {
+    let errors = [
+        ("Audio disconnected. Call again to resume this conversation.", "Audio disconnected."),
+        ("The connection to studio was lost. Audio has stopped. Call again when it reconnects.", "The connection to studio was lost. Audio has stopped."),
+        ("This phone couldn't set up the call's audio. Call again.", "This phone couldn't set up the call's audio."),
+        ("iOS didn't turn on call audio. Call again once any other call has ended.", "iOS didn't turn on call audio."),
+        ("Codex is signed out.", "Codex is signed out."),
+    ];
+    for (whole, short) in errors {
+        let mut call = ready();
+        let id = connected(&mut call);
+        let notice = format!("{TOOLS_OUTDATED}: choose New conversation.");
+        let stop = only_job(&call.peer("error", &format!("{whole} {notice}"), 0.0));
+        let short = (Some(short.to_string()), Some(notice.clone()));
+        assert!(call.hangup_pending && !call.can_call());
+        assert_eq!(call.said_error(), short, "the computer hasn't answered yet");
+        call.reply(stop, Err("timed out".into()), 1.0);
+        assert!(call.hangup_unconfirmed);
+        assert_eq!(call.said_error(), short, "the computer didn't answer");
+        let read = refresh(&call.tick(60.0));
+        let told = only_job(&call.reply(read, Ok(state(json!({"phase": "connected", "attemptId": id}))), 60.0));
+        assert!(call.left_over().is_some());
+        assert_eq!(call.said_error(), short, "the computer still has the call");
+        call.reply(told, Ok(state(json!({"phase": "ended", "attemptId": id}))), 61.0);
+        assert!(call.can_call());
+        assert_eq!(call.said_error(), (Some(whole.into()), Some(notice)), "it can be called again");
+    }
+}
+
+#[test]
+fn only_one_request_to_hang_up_again_is_on_its_way_at_a_time() {
+    let mut call = ready();
+    let id = connected(&mut call);
+    let stop = only_job(&call.hangup().into_iter().filter(|e| matches!(e, Effect::Fetch(_))).collect::<Vec<_>>());
+    call.reply(stop, Err("timed out".into()), 1.0);
+    let read = refresh(&call.tick(60.0));
+    let told = only_job(&call.reply(read, Ok(state(json!({"phase": "unknown", "attemptId": id}))), 60.0));
+    assert!(call.working() && call.hangup().is_empty());
+    for (at, other) in [(61.0, json!({"phase": "ended", "attemptId": "another-window"})), (62.0, json!({"phase": "blocked", "attemptId": id}))] {
+        let read = refresh(&call.tick(at));
+        call.reply(read, Ok(state(other)), at);
+        assert!(call.working() && !call.can_call(), "only its own end settles the request");
+    }
+    let read = refresh(&call.tick(63.0));
+    call.reply(read, Ok(state(json!({"phase": "ended", "attemptId": id}))), 63.0);
+    assert!(!call.working() && call.can_call(), "a read that says it ended frees the call button");
+    let select = call.call();
+    assert!(call.working() && !select.is_empty());
+    call.reply(told, Err("timed out".into()), 64.0);
+    assert!(call.working() && call.has_local_call() && !call.unanswered_again, "the late answer leaves the new call alone");
+}
+
+#[test]
+fn audio_the_system_turned_off_is_shown_and_reported_silent_until_it_is_back() {
+    let mut call = ready();
+    let id = started(&mut call, 0.0);
+    call.peer("connection", "connected", 1.0);
+    call.peer("channel", "open", 1.0);
+    let muted = |effects: &[Effect]| jobs(effects).iter().filter_map(|j| j.action.as_ref()?.muted).collect::<Vec<_>>();
+    assert_eq!(muted(&call.heard(&id, "audio", "off", 2.0)), [true]);
+    assert_eq!(call.title(), "Audio is off");
+    assert!(call.heard(&id, "held", "true", 3.0).is_empty(), "already reported silent");
+    assert_eq!(call.title(), "On hold");
+    assert!(call.heard(&id, "audio", "on", 4.0).is_empty(), "still held");
+    assert_eq!(muted(&call.heard(&id, "held", "false", 5.0)), [false]);
+    assert_eq!(call.title(), "Listening");
+}
+
+#[test]
+fn a_call_that_ended_says_so_until_the_next_one_or_until_it_is_put_away() {
+    let mut call = ready();
+    assert!(!call.ended);
+    started(&mut call, 0.0);
+    call.peer("connection", "failed", 1.0);
+    assert!(call.ended && call.error.is_some());
+    call.dismiss();
+    assert!(!call.ended && call.error.is_none());
+
+    let mut call = ready();
+    let id = started(&mut call, 0.0);
+    call.dismiss();
+    let read = refresh(&call.tick(1.0));
+    call.reply(read, Ok(state(json!({"phase": "ended", "attemptId": id}))), 1.0);
+    assert!(call.ended, "a call the computer ended counts too");
+    let new = only_job(&call.start_new());
+    call.reply(new, Ok(state(json!({"phase": "ready"}))), 2.0);
+    assert!(call.ended && call.error.is_none(), "a new conversation is not a call yet");
+    dialed(&mut call);
+    assert!(!call.ended);
+}
+
+#[test]
+fn reads_that_still_show_the_call_do_not_put_off_the_end_of_an_unanswered_hang_up() {
+    let mut call = ready();
+    let id = started(&mut call, 0.0);
+    let held = || Ok(state(json!({"phase": "connected", "attemptId": id})));
+    let stop = only_job(&call.hangup());
+    call.reply(stop, Err("timed out".into()), 1.0);
+    let by = call.hangup_over_at().expect("the hang-up has a deadline");
+    for at in [2.0, 15.0, 30.0, 39.0] {
+        let read = refresh(&call.tick(at));
+        assert!(call.reply(read, held(), at).is_empty());
+        assert_eq!(call.hangup_over_at(), Some(by));
+    }
+    call.expire(by);
+    assert!(!call.active());
+    let read = refresh(&call.tick(by + 1.0));
+    assert_eq!(only_job(&call.reply(read, held(), by + 1.0)).req, Req::Stop);
+    for after in [3.0, 41.0, 90.0, 200.0] {
+        let read = refresh(&call.tick(by + after));
+        assert!(call.reply(read, held(), by + after).is_empty(), "told once, not on every read");
+        assert!(!call.active() && call.hangup_over_at().is_none(), "the call stays over");
+    }
+}
+
+#[test]
+fn a_computer_that_does_not_answer_is_named_without_the_connections_own_error() {
+    let lost = || Err(Failure { unanswered: true, ..Failure::from("io: Connection reset by peer (os error 54)") });
+    let mut call = ready();
+    call.computer = "Attic".into();
+    connected(&mut call);
+    let text = only_job(&call.send_text("hello"));
+    call.reply(text, lost(), 2.0);
+    let said = call.error.clone().unwrap();
+    assert!(said.starts_with(TEXT_UNKNOWN) && said.ends_with("Attic didn't answer.") && !said.contains("os error"), "{said}");
+
+    let mut call = ready();
+    call.computer = "Attic".into();
+    let select = only_job(&call.call());
+    call.reply(select, lost(), 1.0);
+    assert_eq!(call.error.as_deref(), Some("Attic didn't answer."));
+}
+
+#[test]
+fn a_reply_from_something_in_front_of_the_computer_reads_as_no_answer() {
+    let (client, _rx) = daemon(replies(&[
+        (502, "<html>Bad Gateway</html>"),
+        (503, ""),
+        (504, r#"{"error":"upstream"}"#),
+        (502, r#"{"error":{"code":"voice_failed","message":"Codex refused the call"}}"#),
+    ]));
+    for status in [502, 503, 504] {
+        let mut call = ready();
+        call.computer = "Attic".into();
+        connected(&mut call);
+        let text = only_job(&call.send_text("hello"));
+        let answer = client.voice(text.action.as_ref().unwrap());
+        call.reply(text, answer, 2.0);
+        let said = call.error.clone().unwrap();
+        assert!(said.ends_with("Attic didn't answer.") && !said.contains(&status.to_string()), "{said}");
+    }
+    let refused = client.voice(&Action::new("start")).unwrap_err();
+    assert_eq!((refused.unanswered, refused.message.as_str()), (false, "Codex refused the call"));
+}
+
+#[test]
+fn only_a_start_leaves_a_call_behind_to_hang_up() {
+    let mut call = ready();
+    let id = started(&mut call, 0.0);
+    let stop = only_job(&call.hangup());
+    assert!(stop.left_behind().is_none());
+    let start = Job { req: Req::Start(id.clone()), ..stop };
+    let left = start.left_behind().unwrap();
+    assert_eq!((left.req, left.action.unwrap()), (Req::Abandon, Action::new("stop").attempt(&id)));
+}
+
+#[test]
 fn a_failed_refresh_shows_reconnecting_until_the_next_one_lands() {
     let mut call = ready();
     let failed = only_job(&call.tick(1.0));
     call.reply(failed, Err("connection refused".into()), 1.0);
-    assert_eq!(call.title(), "Reconnecting to Agenthail");
+    assert_eq!(call.title(), "Reconnecting to Agenthail…");
+    call.computer = "Attic".into();
+    assert_eq!(call.title(), "Reconnecting to Attic…");
     assert!(!call.can_call());
     let next = only_job(&call.tick(2.0));
     call.reply(next, Ok(state(json!({"phase": "ready"}))), 2.0);
@@ -288,7 +784,10 @@ fn audio_that_stays_disconnected_for_ten_seconds_ends_the_call() {
     let mut call = ready();
     started(&mut call, 0.0);
     call.peer("connection", "connected", 1.0);
+    call.peer("channel", "open", 1.0);
+    assert_eq!(call.title(), "Listening");
     call.peer("connection", "disconnected", 2.0);
+    assert_eq!(call.title(), "Reconnecting audio…");
     assert!(!call.tick(11.0).contains(&Effect::PeerEnd));
     assert!(call.tick(12.0).contains(&Effect::PeerEnd));
     assert!(call.error.as_deref().unwrap().starts_with("Audio could not reconnect"));
@@ -301,7 +800,7 @@ fn the_host_ending_a_dialing_call_says_so() {
     let ended = refresh(&call.tick(1.0));
     let after = call.reply(ended, Ok(state(json!({"phase": "ended", "attemptId": id}))), 1.0);
     assert!(after.contains(&Effect::PeerEnd));
-    assert_eq!(call.error.as_deref(), Some("The host ended this voice call before audio connected."));
+    assert_eq!(call.error.as_deref(), Some("Agenthail ended the call before audio connected."));
     assert!(!call.active());
 }
 
@@ -510,6 +1009,60 @@ fn connected(call: &mut Call) -> String {
     call.reply(up, Ok(state(json!({"phase": "connected", "attemptId": id}))), 0.0);
     assert!(call.connected_call());
     id
+}
+
+fn told(effects: &[Effect]) -> Option<bool> {
+    only_job(effects).action.unwrap().muted
+}
+
+#[test]
+fn a_call_on_hold_tells_the_computer_the_microphone_is_off_until_it_resumes() {
+    let mut call = ready();
+    let id = connected(&mut call);
+    assert_eq!(told(&call.heard(&id, "held", "true", 1.0)), Some(true));
+    assert_eq!(call.title(), "On hold");
+    assert!(call.active(), "a hold keeps the call");
+    assert_eq!(told(&call.heard(&id, "held", "false", 2.0)), Some(false));
+    assert_eq!(call.title(), "Listening");
+    assert!(milestones(&call).ends_with(&["held_true".into(), "held_false".into()]));
+}
+
+#[test]
+fn a_muted_call_stays_muted_through_a_hold() {
+    let mut call = ready();
+    let id = connected(&mut call);
+    assert_eq!(told(&call.heard(&id, "mute", "true", 1.0)), Some(true));
+    assert!(call.muted);
+    assert!(jobs(&call.heard(&id, "held", "true", 2.0)).is_empty(), "the computer already knows it is silent");
+    assert!(jobs(&call.heard(&id, "held", "false", 3.0)).is_empty());
+    assert_eq!(call.title(), "Microphone muted");
+    assert_eq!(told(&call.heard(&id, "mute", "false", 4.0)), Some(false));
+}
+
+#[test]
+fn a_call_the_system_ends_is_stopped_on_the_computer_and_says_why_only_when_it_failed() {
+    for (cause, error) in [("user_hangup", None), ("system_reset", Some(SYSTEM_STOPPED))] {
+        let mut call = ready();
+        let id = connected(&mut call);
+        let stop = jobs(&call.heard(&id, "ended", cause, 1.0)).into_iter().find(|j| named(j) == "stop").unwrap();
+        assert_eq!(stop.action.unwrap().attempt_id.as_deref(), Some(id.as_str()));
+        assert_eq!(call.trail.last().unwrap().cause.as_deref(), Some(cause));
+        assert_eq!(call.error.as_deref(), error);
+    }
+}
+
+#[test]
+fn a_hold_ends_with_its_call() {
+    let mut call = ready();
+    let id = connected(&mut call);
+    call.heard(&id, "held", "true", 1.0);
+    let stop = only_job(&call.hangup());
+    call.reply(stop, Ok(state(json!({"phase": "stopping", "attemptId": id}))), 2.0);
+    let ended = refresh(&call.tick(2.0));
+    call.reply(ended, Ok(state(json!({"phase": "ended", "attemptId": id}))), 2.0);
+    assert!(call.heard(&id, "held", "true", 2.0).is_empty(), "the ended call says no more");
+    started(&mut call, 3.0);
+    assert!(!call.held && !call.muted);
 }
 
 #[test]
@@ -804,7 +1357,7 @@ fn an_old_heartbeat_reply_does_not_let_a_second_heartbeat_out() {
     call.reply(ended, Ok(state(json!({"phase": "ended", "attemptId": old}))), 1.0);
     let new = started(&mut call, 1.0);
     let pending = beat(&call.tick(1.0)).unwrap();
-    assert_eq!(pending.req, Req::Heartbeat(new.clone()));
+    assert!(matches!(&pending.req, Req::Heartbeat(on, _) if *on == new));
     call.reply(stale, Err("heartbeat requires the current active voice call".into()), 2.0);
     assert!(beat(&call.tick(2.5)).is_none(), "the new attempt's heartbeat is still out");
     call.reply(pending, Ok(state(json!({"phase": "negotiating", "attemptId": new}))), 3.0);
@@ -816,7 +1369,7 @@ fn a_start_refused_because_another_window_called_first_leaves_this_window_free()
     let mut call = ready();
     let id = dialed(&mut call);
     let start = only_job(&call.peer("offer", "v=0", 0.0));
-    let refusal = Failure { message: "end the current audio call before starting another".into(), host: Some(state(json!({"phase": "connected", "attemptId": "another-window"}))) };
+    let refusal = Failure { message: "end the current audio call before starting another".into(), host: Some(state(json!({"phase": "connected", "attemptId": "another-window"}))), unanswered: false };
     let after = call.reply(start, Err(refusal), 1.0);
     assert!(after.contains(&Effect::PeerEnd));
     let cleanup = only_job(&after);
@@ -842,7 +1395,7 @@ fn a_start_whose_outcome_is_unknown_keeps_a_hangup_that_can_be_retried() {
             h.attempt_id = Some(id.clone());
             h
         });
-        let after = call.reply(start, Err(Failure { message: "Codex refused the realtime start".into(), host }), 1.0);
+        let after = call.reply(start, Err(Failure { message: "Codex refused the realtime start".into(), host, unanswered: false }), 1.0);
         assert!(after.contains(&Effect::PeerEnd));
         let stop = only_job(&after);
         assert_eq!((stop.req.clone(), stop.action.clone().unwrap().attempt_id), (Req::Stop, Some(id.clone())));
@@ -973,7 +1526,7 @@ fn the_call_log_names_why_a_call_ended() {
     let mut call = ready();
     let id = dialed(&mut call);
     let start = only_job(&call.peer("offer", "v=0", 0.0));
-    call.reply(start, Err(Failure { message: "refused".into(), host: Some(state(json!({"phase": "ready"}))) }), 0.0);
+    call.reply(start, Err(Failure { message: "refused".into(), host: Some(state(json!({"phase": "ready"}))), unanswered: false }), 0.0);
     let attempt = call.trail.last().unwrap();
     assert_eq!((attempt.id.as_str(), attempt.cause.as_deref(), attempt.failed_at.as_deref()), (id.as_str(), Some("host_start_rejected"), Some("host_start")));
 }
@@ -1095,7 +1648,7 @@ fn a_failed_text_the_host_accepted_counts_as_sent() {
     let first = typed(&mut call, "check the build");
     let id = message_id(&first);
     let host = state(json!({"phase": "connected", "attemptId": attempt, "textReceipt": format!("accepted:{id}")}));
-    call.reply(first, Err(Failure { message: "message already submitted".into(), host: Some(host) }), 1.0);
+    call.reply(first, Err(Failure { message: "message already submitted".into(), host: Some(host), unanswered: false }), 1.0);
     assert_eq!(call.unsent(), Vec::<&str>::new());
     assert_eq!(sent_words(&mut call), ["check the build"]);
     assert!(call.error.is_none());
@@ -1782,6 +2335,55 @@ fn a_long_call_reads_its_whole_log_from_the_first_line_and_then_only_what_is_new
     let calls = shared.lock().unwrap().calls(Some(&next));
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].divider(crate::background::Clock::TwentyFour, |_| 0), "New call · 15:52");
+}
+
+#[test]
+fn a_heartbeat_and_a_hang_up_never_wait_for_the_calls_lines() {
+    let answered = |phase: &str, log_seq: i64| json!({"protocol": 1, "phase": phase, "attemptId": "a1", "session": {"id": "op", "name": "Orchestrator"}, "logSeq": log_seq}).to_string();
+    let (client, rx) = daemon(vec![
+        (200, answered("connected", 2)),
+        (200, page("a1", 1, &[call_start(None), spoken(1, "user", "Status?")])),
+        (200, listed(json!([{"attemptId": "a1", "startedAt": "2026-12-01T15:52:00Z", "ended": false}]))),
+        (200, answered("connected", 900)),
+        (200, answered("ended", 900)),
+    ]);
+    let shared = std::sync::Mutex::new(Transcript::default());
+    let ask = |req: Req, action: Option<&str>| carry(&client, &shared, &Job { generation: 0, work: 0, req, action: action.map(|a| Action::new(a).attempt("a1")), moves: 0 }).unwrap();
+    assert_eq!(ask(Req::Refresh, None).lines().len(), 1);
+    assert_eq!(rx.try_iter().count(), 3, "a read fetches the lines too");
+    for (req, action) in [(Req::Heartbeat("a1".into(), 1), "heartbeat"), (Req::Stop, "stop")] {
+        let state = ask(req, Some(action));
+        assert_eq!(state.lines().len(), 1, "{action}: the lines already read stay");
+        assert_eq!(rx.try_iter().count(), 1, "{action}: one request, though the call has many more lines");
+    }
+}
+
+#[test]
+fn a_call_request_ends_by_its_deadline_however_many_answers_are_missing() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let client = Client::new(&format!("http://{}", listener.local_addr().unwrap()), "t");
+    let body = json!({"protocol": 1, "phase": "connected", "attemptId": "a1", "logSeq": 900}).to_string();
+    std::thread::spawn(move || {
+        let mut held = Vec::new();
+        for (n, stream) in listener.incoming().enumerate() {
+            let mut stream = stream.unwrap();
+            if n == 0 {
+                let _ = std::io::Read::read(&mut stream, &mut [0; 4096]);
+                std::io::Write::write_all(&mut stream, format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).unwrap();
+            }
+            held.push(stream);
+        }
+    });
+    let shared = std::sync::Mutex::new(Transcript::default());
+    let ask = |req: Req, action: Option<Action>| {
+        let began = std::time::Instant::now();
+        let limited = client.until(began + std::time::Duration::from_millis(1500));
+        let result = carry(&limited, &shared, &Job { generation: 0, work: 0, req, action, moves: 0 });
+        assert!(began.elapsed() < std::time::Duration::from_secs(4), "{:?}", began.elapsed());
+        result
+    };
+    assert_eq!(ask(Req::Refresh, None).unwrap().phase, "connected", "the answer counts though the call's lines never came");
+    assert!(ask(Req::Stop, Some(Action::new("stop").attempt("a1"))).is_err());
 }
 
 #[test]

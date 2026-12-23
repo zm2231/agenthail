@@ -17,7 +17,7 @@ pub fn to(s: &mut App, host: &str) {
 
 pub fn signed_out(s: &mut App) {
     let kept = kept(s);
-    s.pair.sheet = false;
+    (s.pair.sheet, s.pair.back) = (false, false);
     restart(s, kept, None);
 }
 
@@ -36,7 +36,7 @@ fn restart(s: &mut App, kept: Value, moved: Option<Move>) {
     next.clock = s.clock;
     next.attach.cache = s.attach.cache.take();
     next.new_session = s.new_session.take();
-    next.pair = Pairing { invite: s.pair.invite.take(), adding: s.pair.adding, sheet: s.pair.sheet, code: s.pair.code, error: s.pair.error.take(), standing: std::mem::take(&mut s.pair.standing), ..Pairing::default() };
+    next.pair = Pairing { invite: s.pair.invite.take(), adding: s.pair.adding, sheet: s.pair.sheet, code: s.pair.code, back: s.pair.back, error: s.pair.error.take(), standing: std::mem::take(&mut s.pair.standing), ..Pairing::default() };
     next.pair.at = s.pair.at.take();
     next.pair.removed_by = s.pair.removed_by.take();
     next.pair.link = std::mem::replace(&mut s.pair.link, rune::TextEdit::new(""));

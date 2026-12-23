@@ -185,9 +185,8 @@ fn session_facts(s: &App, x: &Session, k: &Kit) -> El {
 }
 
 pub(crate) fn rail(s: &App, x: &Session, k: &Kit) -> El {
-    let mut parts: Vec<El> = Vec::new();
-    parts.extend(super::ready::led_by(s, &x.id).and_then(|p| super::ready::link(s, &p.key, k)).map(|link| row().w_full().pt(space::S16).gap(space::S8).items_center().child(look::lead_pill(k)).child(spacer()).child(link)));
-    parts.push(session_facts(s, x, k));
+    let led = super::ready::led_by(s, &x.id).and_then(|p| super::ready::link(s, &p.key, k)).map(|link| row().w_full().pt(space::S16).gap(space::S8).items_center().child(look::lead_pill(k)).child(spacer()).child(link));
+    let mut parts = vec![crate::shell::beside::head("rail", 0.0, col().w_full().children(led).child(session_facts(s, x, k)))];
     parts.extend(super::lead_rail::sections(s, x, k));
     if let Some(work) = x.primary_work(s.work_pick.get(&x.id)) {
         let yours = x.state(s.ov.d.shown) == State::NeedsYou;
@@ -224,5 +223,5 @@ pub(crate) fn rail(s: &App, x: &Session, k: &Kit) -> El {
     parts.extend(super::subagents::section(s, x, k));
     parts.extend(super::inspect::below(s, x, k));
     parts.extend(super::delivery::section(s, x, k));
-    crate::shell::beside::scrolls("rail", col().w_full().h_full().scroll(ScrollSpec { stick_bottom: false }), 0.0).child(col().w_full().px(space::S16).pb(space::S24).children(parts))
+    crate::shell::beside::scrolls_headed("rail", col().w_full().h_full().scroll(ScrollSpec { stick_bottom: false }), 0.0).child(col().w_full().px(space::S16).pb(space::S24).children(parts))
 }

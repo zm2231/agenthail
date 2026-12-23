@@ -23,14 +23,18 @@ use agenthail_ui::page::Page;
 use crate::App;
 use agenthail_ui::wake::channel;
 
+mod touch;
+pub use touch::{menu, menu_open};
+
 const MAIN_MAX: f32 = 760.0;
 const SIDE: f32 = 280.0;
 const TWO_COLUMNS_FROM: f32 = 1000.0;
 const MEASURED: &str = "work-page-width";
 const TIMELINE_MAX: usize = 20;
+const CLIP: usize = 180;
 
 fn whole(words: El) -> El {
-    if agenthail_ui::form::touch() { words.wrap_anywhere() } else { words.wrap() }
+    words.wrap()
 }
 
 fn heading(t: &str, note: Option<String>, k: &Kit) -> El {
@@ -104,6 +108,9 @@ fn standing(s: &App, w: &crate::over::Work) -> (String, bool) {
 }
 
 fn not_found(s: &App, cx: &mut Cx<App>, key: &WorkKey, main_kit: &Kit) -> El {
+    if agenthail_ui::form::touch() {
+        return touch::missing(s, cx, key, main_kit);
+    }
     let k = cx.kit();
     let note = col().key("work-note").w_full().padding(space::S24).children(crate::over::worksearch::note(s, key).map(|n| text(n).font(k.text(BODY)).color(weak(&k)).wrap()));
     let page = Page { title: crate::over::nav::arrows(s, &k), actions: ui::needs_button(s, &k), body: note, detail: None };
@@ -122,6 +129,9 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
         }
         None => w,
     };
+    if agenthail_ui::form::touch() {
+        return touch::page(s, cx, read, w, main_kit);
+    }
     let project = s.ov.d.project_name(&w.project);
     let reviewing = under_review(w);
     let commit = commit(w);
@@ -171,7 +181,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
     } else {
         col().w_full().gap(space::S32).child(main).child(side)
     };
-    let page = col().w_full().max_w(MAIN_MAX + space::S32 + SIDE + space::S32 * 2.0).gap(space::S32).px(agenthail_ui::form::gutter(space::S32)).pt(space::S24).pb(space::S48).child(header).child(columns);
+    let page = col().w_full().max_w(MAIN_MAX + space::S32 + SIDE + space::S32 * 2.0).gap(space::S32).px(space::S32).pt(space::S24).pb(space::S48).child(header).child(columns);
     let body = col()
         .w_full()
         .h_full()
@@ -180,15 +190,14 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
     let body = crate::shell::beside::scrolls(&format!("work-{}-{}", key.ledger, key.id), body, 0.0).child(page);
 
     let pkey = w.project.clone();
-    let one_page = agenthail_ui::form::one_page();
-    let parts: &[(&str, bool)] = if one_page { &[(&project, true)] } else if agenthail_ui::form::touch() { &[(&project, false), ("Work", true)] } else { &[(&project, false), ("Work", false), (&ui::short_title(&plain(&w.text), 34), true)] };
+    let parts: &[(&str, bool)] = &[(&project, false), ("Work", false), (&ui::short_title(&plain(&w.text), 34), true)];
     let crumb = row()
         .gap(space::S12)
         .items_center()
         .shrink()
         .min_w(0.0)
         .child(crate::marks::monogram(&project, &k))
-        .child(row().shrink().min_w(0.0).min_h(agenthail_ui::form::target(0.0)).items_center().on_press(move |s: &mut App| crate::over::lanes::open(s, &pkey, None)).child(ui::crumb(parts, &k)));
+        .child(row().shrink().min_w(0.0).items_center().on_press(move |s: &mut App| crate::over::lanes::open(s, &pkey, None)).child(ui::crumb(parts, &k)));
     let page = Page::new(body).title(crate::over::nav::title(s, &k, crumb)).actions(ui::needs_button(s, &k));
     ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, Some(&w.project), None, &k)), page, main_kit)
 }
@@ -376,15 +385,29 @@ pub fn pr_of(s: &App, w: &crate::over::Work, review: &feed::decisions::Decision,
     s.ov.d.work_pr(w, &review.prs, number)
 }
 
+struct Verdict {
+    ready: bool,
+    behind: bool,
+    label: Option<&'static str>,
+    note: Option<String>,
+}
+
+impl Verdict {
+    fn of(s: &App, d: &feed::decisions::Decision) -> Verdict {
+        let st = &s.ov.inbox;
+        let current = crate::over::inbox::loaded_current(s, d);
+        let label = if st.acting.contains(&d.id()) { Some(SENDING) } else { st.unconfirmed.contains(&d.hold_key()).then_some("Sent, not confirmed") };
+        let note = crate::over::inbox::outdated(st, d).then(feed::review::needs_newer_note).or_else(|| crate::over::inbox::note_of(st, d));
+        Verdict { ready: crate::over::inbox::reviewable(st, d) && current, behind: !current, label, note }
+    }
+}
+
 fn verdict_row(s: &App, w: &crate::over::Work, d: Option<&feed::decisions::Decision>, revision: &str, k: &Kit) -> El {
     let missing = d.is_none();
     let fallback = feed::decisions::Decision::default();
     let d = d.unwrap_or(&fallback);
-    let st = &s.ov.inbox;
-    let ready = crate::over::inbox::reviewable(st, d) && crate::over::inbox::loaded_current(s, d);
-    let busy = st.acting.contains(&d.id());
-    let unconfirmed = st.unconfirmed.contains(&d.hold_key());
-    let approve = if busy { "Sending…".to_string() } else if unconfirmed { "Sent, not confirmed".to_string() } else { format!("Approve outcome for {revision}") };
+    let Verdict { ready, label, note, .. } = Verdict::of(s, d);
+    let approve = label.map_or_else(|| format!("Approve outcome for {revision}"), str::to_string);
     let (da, dc) = (d.clone(), d.clone());
     let mut r = row()
         .w_full()
@@ -396,9 +419,9 @@ fn verdict_row(s: &App, w: &crate::over::Work, d: Option<&feed::decisions::Decis
         .child(crate::ui::quiet_button(Button::new("Ask for changes"), k).control_size(ControlSize::Regular).shortcut("C").disabled(!ready).on_press(move |s: &mut App| crate::over::inbox::ask_changes(s, &dc)).build(k).key("work-changes"))
         .child(ui::ghost_keys(&["C"], k));
     let note = if missing {
-        Some(feed::review::unlisted_note(st.inbox.as_ref(), w, |id| s.ov.d.name_of(id)))
+        Some(feed::review::unlisted_note(s.ov.inbox.inbox.as_ref(), w, |id| s.ov.d.name_of(id)))
     } else {
-        crate::over::inbox::outdated(st, d).then(feed::review::needs_newer_note).or_else(|| crate::over::inbox::note_of(st, d))
+        note
     };
     if let Some(n) = note {
         r = r.child(text(n).font(k.text(META)).color(if missing { theme::ink2() } else { theme::you() }).wrap().shrink().min_w(0.0));
@@ -410,6 +433,27 @@ fn clip(t: &str, n: usize) -> String {
     if t.chars().count() > n { format!("{}…", t.chars().take(n).collect::<String>()) } else { t.to_string() }
 }
 
+fn entry(s: &App, step: &feed::derive::timeline::Step, back: rune::Color, last: bool, said: El, k: &Kit) -> El {
+    let t = step.entry;
+    let dot = el().size(7.0, 7.0).radius(3.5).fill(if step.moved_back { back } else if t.kind == "state" { theme::ink() } else { theme::ink3() });
+    let rail = col().w(7.0).h_full().items_center().child(dot.mt(space::S4)).child(el().w(1.0).grow(1.0).fill(if last { rune::Color::TRANSPARENT } else { theme::line() }));
+    row()
+        .w_full()
+        .gap(space::S12)
+        .items_stretch()
+        .child(rail)
+        .child(
+            col()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .gap(space::S2)
+                .pb(space::S12)
+                .child(row().gap(space::S8).items_center().child(text(s.ov.d.name_of(&t.actor)).font(k.text(BODY_STRONG)).color(theme::ink()).truncate().shrink()).child(text(s.ov.d.ago(&t.at)).font(k.text(CAPTION.features(TABULAR))).color(theme::ink3())))
+                .child(said),
+        )
+}
+
 fn timeline(s: &App, w: &crate::over::Work, max: usize, k: &Kit) -> El {
     let mut c = col().w_full().gap(0.0);
     let steps = feed::derive::timeline::timeline(w, max);
@@ -418,26 +462,8 @@ fn timeline(s: &App, w: &crate::over::Work, max: usize, k: &Kit) -> El {
         return text("Nothing has happened on it yet.".to_string()).font(k.text(META)).color(theme::ink3());
     }
     for (i, step) in steps.iter().enumerate() {
-        let t = step.entry;
-        let dot = el().size(7.0, 7.0).radius(3.5).fill(if step.moved_back { theme::fail() } else if t.kind == "state" { theme::ink() } else { theme::ink3() });
-        let rail = col().w(7.0).h_full().items_center().child(dot.mt(space::S4)).child(el().w(1.0).grow(1.0).fill(if i + 1 < n { theme::line() } else { rune::Color::TRANSPARENT }));
-        c = c.child(
-            row()
-                .w_full()
-                .gap(space::S12)
-                .items_stretch()
-                .child(rail)
-                .child(
-                    col()
-                        .grow(1.0)
-                        .shrink()
-                        .min_w(0.0)
-                        .gap(space::S2)
-                        .pb(space::S12)
-                        .child(row().gap(space::S8).items_center().child(text(s.ov.d.name_of(&t.actor)).font(k.text(BODY_STRONG)).color(theme::ink()).truncate().shrink()).child(text(s.ov.d.ago(&t.at)).font(k.text(CAPTION.features(TABULAR))).color(theme::ink3())))
-                        .child(whole(text(clip(&step.what, 180)).font(k.text(META)).color(theme::ink2())).max_lines(3)),
-                ),
-        );
+        let said = whole(text(clip(&step.what, CLIP)).font(k.text(META)).color(theme::ink2())).max_lines(3);
+        c = c.child(entry(s, step, theme::fail(), i + 1 == n, said, k));
     }
     c
 }
@@ -460,12 +486,14 @@ pub struct State {
     verdicts: HashMap<WorkKey, (&'static str, String)>,
     sends: ledger::Sends,
     pub words: Option<Words>,
+    pub menu: Option<WorkKey>,
+    open: HashSet<String>,
 }
 
 impl Default for State {
     fn default() -> Self {
         let (tx, rx) = channel();
-        State { tx, rx, acting: HashSet::new(), notes: HashMap::new(), verdicts: HashMap::new(), sends: ledger::Sends::default(), words: None }
+        State { tx, rx, acting: HashSet::new(), notes: HashMap::new(), verdicts: HashMap::new(), sends: ledger::Sends::default(), words: None, menu: None, open: HashSet::new() }
     }
 }
 
@@ -477,7 +505,7 @@ pub fn start(s: &mut App, key: &WorkKey, m: Move) {
     }
     let sends = &s.ov.work.sends;
     let held = sends.held_key(key, m).map(str::to_string);
-    let mut text = TextEdit::new(sends.kept_words(key, m).unwrap_or_default().to_string());
+    let mut text = TextEdit::new(sends.kept_words(key, m).unwrap_or_default().to_string()).with_return_inserts_newline(agenthail_ui::form::touch());
     text.focused = true;
     s.composer.focused = false;
     s.ov.work.words = Some(Words { item: key.clone(), title: plain(&w.text), m, text, held });
@@ -613,38 +641,51 @@ pub fn drain(s: &mut App) -> bool {
     changed
 }
 
-fn moves(s: &App, w: &crate::over::Work, k: &Kit) -> Option<El> {
-    let offered = ledger::offered(w);
+fn blocked(s: &App, item: &WorkKey, m: Move) -> bool {
+    s.ov.work.acting.contains(item) || s.ov.work.sends.held(item).is_some_and(|h| h != m || !s.ov.work.sends.asks_again(item, m))
+}
+
+fn in_doubt(s: &App, w: &crate::over::Work, k: &Kit) -> Vec<El> {
     let item = w.key();
+    let mut out = Vec::new();
     let verdict = s.ov.work.verdicts.get(&item).filter(|(_, submitted)| !under_review(w) && w.submitted_at() == *submitted).map(|(said, _)| *said).or_else(|| crate::over::inbox::sent_for(&s.ov.inbox, w).map(said));
     let note = s.ov.work.notes.get(&item);
-    if offered.is_empty() && note.is_none() && verdict.is_none() {
-        return None;
-    }
     let busy = s.ov.work.acting.contains(&item);
-    let held = s.ov.work.sends.held(&item);
-    let mut r = row().w_full().gap(8.0).items_center().flex_wrap();
-    for m in offered {
-        let id = item.clone();
-        r = r.child(crate::ui::quiet_button(Button::new(m.label()), k).control_size(ControlSize::Small).disabled(busy || held.is_some_and(|h| h != m || !s.ov.work.sends.asks_again(&item, m))).on_press(move |s: &mut App| start(s, &id, m)).build(k).key(format!("work-move-{m:?}")));
-    }
-    if let Some(m) = held.filter(|_| !busy) {
+    if let Some(m) = s.ov.work.sends.held(&item).filter(|_| !busy) {
         let (id, words) = (item.clone(), s.ov.work.sends.held_words(&item, m).unwrap_or_default().to_string());
         if s.ov.work.sends.asks_again(&item, m) {
-            r = r.child(Button::new("Ask again").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).help("Asks Agenthail about the same send").on_press(move |s: &mut App| send(s, &id, m, &words)).build(k).key("work-ask-again"));
+            out.push(Button::new("Ask again").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).help("Asks Agenthail about the same send").on_press(move |s: &mut App| send(s, &id, m, &words)).build(k).key("work-ask-again"));
         }
         let id = item.clone();
-        r = r.child(Button::new("Send as new").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).help("Sends it again as a fresh request, so it can show up twice if the first one landed").on_press(move |s: &mut App| send_new(s, &id, m)).build(k).key("work-send-new"));
+        out.push(Button::new("Send as new").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).help("Sends it again as a fresh request, so it can show up twice if the first one landed").on_press(move |s: &mut App| send_new(s, &id, m)).build(k).key("work-send-new"));
     }
     if let Some(v) = verdict {
-        r = r.child(text(v.to_string()).font(k.text(BODY_STRONG)).color(theme::ink()).key("work-verdict"));
+        out.push(text(v.to_string()).font(k.text(BODY_STRONG)).color(theme::ink()).key("work-verdict"));
     }
     if busy {
-        r = r.child(text("Sending…".to_string()).font(k.text(META)).color(theme::ink3()));
+        out.push(text(SENDING.to_string()).font(k.text(META)).color(theme::ink3()));
     } else if let Some((failed, n)) = note {
-        r = r.child(text(n.clone()).font(k.text(META)).color(if *failed { theme::fail() } else { theme::ink2() }).wrap().shrink());
+        out.push(text(n.clone()).font(k.text(META)).color(if *failed { theme::fail() } else { theme::ink2() }).wrap().shrink());
     }
-    Some(r)
+    out
+}
+
+fn moves(s: &App, w: &crate::over::Work, k: &Kit) -> Option<El> {
+    let (offered, doubts) = (ledger::offered(w), in_doubt(s, w, k));
+    if offered.is_empty() && doubts.is_empty() {
+        return None;
+    }
+    let item = w.key();
+    let buttons = offered.into_iter().map(|m| {
+        let id = item.clone();
+        crate::ui::quiet_button(Button::new(m.label()), k).control_size(ControlSize::Small).disabled(blocked(s, &item, m)).on_press(move |s: &mut App| start(s, &id, m)).build(k).key(format!("work-move-{m:?}"))
+    });
+    Some(row().w_full().gap(8.0).items_center().flex_wrap().children(buttons).children(doubts))
+}
+
+pub(crate) fn box_on(title: &str, about: &str, body: El, k: &Kit) -> El {
+    let line = |t: &str, color| text(t.to_string()).font(k.text(BODY)).color(color);
+    col().w_full().gap(space::S8).child(col().w_full().px(space::S16).gap(space::S4).child(line(title, theme::ink()).truncate()).child(line(about, theme::ink2()).wrap())).child(body)
 }
 
 pub fn words_dialog(s: &App, layer: &mut Vec<El>, k: &Kit) {
@@ -682,11 +723,14 @@ pub fn words_dialog(s: &App, layer: &mut Vec<El>, k: &Kit) {
         body = body.child(text(ledger::SETTLED_WHILE_OPEN.to_string()).font(k.text(META)).color(ui::needs_color(k)).wrap().w_full());
     }
     let body = body.child(buttons);
-    Dialog::new("work-words", format!("{title} {}", ui::short_title(&n.title, 48)))
-        .description(about)
+    let dialog = if agenthail_ui::form::touch() {
+        Dialog::new("work-words", if n.m == Move::Park { "Park" } else { "Comment" }).child(box_on(&n.title, about, body, k))
+    } else {
+        Dialog::new("work-words", format!("{title} {}", ui::short_title(&n.title, 48))).description(about).child(body)
+    };
+    dialog
         .open(true)
         .width(460.0)
         .on_close(|s: &mut App| s.ov.work.words = None)
-        .child(body)
         .build(k, layer);
 }

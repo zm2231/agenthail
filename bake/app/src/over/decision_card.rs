@@ -30,6 +30,13 @@ fn kind<'a>(s: &App, d: &'a Decision) -> Kind<'a> {
     }
 }
 
+pub fn asked<'a>(s: &App, d: &'a Decision) -> Option<&'a str> {
+    match kind(s, d) {
+        Kind::Question(request, _) => Some(&request.id),
+        _ => None,
+    }
+}
+
 pub fn who(w: &World, d: &Decision) -> String {
     w.shown_who(d).unwrap_or_else(|| "A chat".into())
 }
@@ -174,7 +181,8 @@ fn state_lines(s: &App, d: &Decision, k: &Kit) -> Vec<El> {
         out.push(text(d.request_error.clone()).font(k.text(META)).color(agenthail_ui::theme::fail()).wrap());
     }
     let st = &s.ov.inbox;
-    match inbox::note_of(st, d) {
+    let named = |note: String| if crate::pairing::on() { note.replace("Agenthail isn't reachable", &format!("{} isn't reachable", crate::pairing::here())).replace("Agenthail didn't answer", &format!("{} didn't answer", crate::pairing::here())) } else { note };
+    match inbox::note_of(st, d).map(named) {
         Some(note) if note.starts_with("Sent, not confirmed") || note.starts_with("Fixture mode") => out.push(text(note).font(k.text(META)).color(agenthail_ui::theme::ink2()).wrap()),
         Some(note) => out.push(text(note).font(k.text(META)).color(agenthail_ui::theme::fail()).wrap()),
         None if st.unconfirmed.contains(&d.hold_key()) => out.push(text("Sent, not confirmed".to_string()).font(k.text(META)).color(agenthail_ui::theme::ink2())),
