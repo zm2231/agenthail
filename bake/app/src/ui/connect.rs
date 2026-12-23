@@ -10,6 +10,7 @@ use rune::{Cx, El, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, KitCx, KitTheme};
 
 use agenthail_ui::icons;
+use crate::pairing::Left;
 use crate::ui::watch::{self, Feed};
 use agenthail_ui::theme::{BODY, BODY_STRONG, PAGE, META, fail, ink, ink3, ink2};
 use crate::{App, Bg};
@@ -302,7 +303,7 @@ fn try_again(s: &mut App) {
 }
 
 pub fn tick(s: &mut App) -> bool {
-    let tall = if form::touch() && bar_shown(s) { s.link.tall } else { 0.0 };
+    let tall = if form::touch() && line_shown(s) { s.link.tall } else { 0.0 };
     let moved = std::mem::replace(&mut s.link.room, tall) != tall;
     let over = !s.link.asking && s.link.tried.is_some_and(|at| wake::due_after(at, TRYING_LEAST));
     if over {
@@ -438,9 +439,45 @@ fn retry_button(s: &App, k: &Kit) -> El {
     Button::new(if trying { "Trying…" } else { "Try again" }).variant(ButtonVariant::Ghost).control_size(ControlSize::Large).disabled(trying).on_press(try_again).build(k).key("connect-retry").min_h(TARGET).shrink_by(0.0)
 }
 
+fn line_shown(s: &App) -> bool {
+    bar_shown(s) || catalog_shown(s) && crate::pairing::left_behind(s).is_some()
+}
+
+fn said(s: &App) -> String {
+    let away = crate::pairing::left(s).map(crate::pairing::named);
+    match (&s.link.problem, away) {
+        (Some(problem), Some(away)) if problem.unreached() => format!("Can't reach {away} or {}", crate::pairing::here()),
+        (None, Some(away)) => format!("Can't reach {away} · connecting to {}…", crate::pairing::here()),
+        (problem, _) => phrase(problem.as_ref()),
+    }
+}
+
+fn moved_line(s: &App, k: &Kit) -> Option<(String, Option<El>)> {
+    match crate::pairing::left_behind(s)? {
+        Left::Away(host) => Some((format!("Can't reach {} · showing {}", crate::pairing::named(&host), crate::pairing::here()), None)),
+        Left::Back(host) => {
+            let name = crate::pairing::named(&host);
+            Some((format!("{name} is back"), Some(line_button("connect-switch", &format!("Switch to {name}"), true, k).on_press(crate::pairing::go_back))))
+        }
+    }
+}
+
+fn line_button(key: &str, said: &str, works: bool, k: &Kit) -> El {
+    row().key(key.to_string()).h(TARGET).min_w(TARGET).shrink_by(0.0).items_center().role("button").label(said.to_string()).child(text(said.to_string()).font(k.text(BODY_STRONG)).color(if works { ink() } else { ink3() }).a11y_hidden())
+}
+
+fn laid(words: String, button: Option<El>, k: &Kit) -> El {
+    let measured = |s: &mut App, r: [f32; 4]| s.link.tall = r[3];
+    let words = text(words).key("connect-line").font(k.text(META)).color(ink2()).wrap().shrink().min_w(0.0).role("status");
+    row().key("connect-bar").on_layout(measured).w_full().min_h(TARGET).items_center().justify_between().flex_wrap().gap(8.0).child(words).children(button)
+}
+
 pub fn line(s: &App, k: &Kit) -> Option<El> {
-    if !form::touch() || !bar_shown(s) {
+    if !form::touch() || !line_shown(s) {
         return None;
+    }
+    if !bar_shown(s) {
+        return moved_line(s, k).map(|(words, button)| laid(words, button, k));
     }
     let problem = s.link.problem.as_ref();
     let since = if problem == Some(&Problem::Slow) { None } else { s.link.as_of.map(|at| at.elapsed()) };
@@ -448,15 +485,12 @@ pub fn line(s: &App, k: &Kit) -> Option<El> {
         "now" => " · from just now".to_string(),
         age => format!(" · from {age} ago"),
     });
-    let words = text(format!("{}{}", phrase(problem), from.unwrap_or_default())).key("connect-line").font(k.text(META)).color(ink2()).wrap().shrink().min_w(0.0).role("status");
-    let measured = |s: &mut App, r: [f32; 4]| s.link.tall = r[3];
     let trying = s.link.tried.is_some();
-    let again = problem.filter(|p| p.retries()).map(|_| {
-        let said = if trying { "Trying…" } else { "Try again" };
-        let button = row().key("connect-retry").h(TARGET).min_w(TARGET).shrink_by(0.0).items_center().role("button").label(said).child(text(said).font(k.text(BODY_STRONG)).color(if trying { ink3() } else { ink() }).a11y_hidden());
-        if trying { button.disabled(true) } else { button.on_press(try_again) }
+    let again = problem.filter(|p| p.retries()).map(|_| match trying {
+        true => line_button("connect-retry", "Trying…", false, k).disabled(true),
+        false => line_button("connect-retry", "Try again", true, k).on_press(try_again),
     });
-    Some(row().key("connect-bar").on_layout(measured).w_full().min_h(TARGET).items_center().justify_between().flex_wrap().gap(8.0).child(words).children(again))
+    Some(laid(format!("{}{}", said(s), from.unwrap_or_default()), again, k))
 }
 
 pub fn whole_page(key: &str, inside: El) -> El {
@@ -470,12 +504,12 @@ pub fn whole_page(key: &str, inside: El) -> El {
 }
 
 fn whole(s: &App, problem: Option<&Problem>, k: &Kit) -> El {
-    let said = |words: String| text(words).wrap().align(rune::Align::Center);
+    let centred = |words: String| text(words).wrap().align(rune::Align::Center);
     let waits = problem.is_none_or(|p| *p == Problem::Slow);
     let mut inside = col().w_full().max_w(COLUMN).items_center().gap(12.0);
-    inside = inside.child(said(phrase(problem)).key("connect-title").font(k.text(PAGE)).color(ink2()).role("status"));
+    inside = inside.child(centred(said(s)).key("connect-title").font(k.text(PAGE)).color(ink2()).role("status"));
     if let Some(problem) = problem {
-        inside = inside.child(said(what_to_do(problem)).key("connect-detail").font(k.text(BODY)).color(ink3()));
+        inside = inside.child(centred(what_to_do(problem)).key("connect-detail").font(k.text(BODY)).color(ink3()));
     }
     if waits {
         inside = inside.child(rune_kit::Loader::new().size(k.text_size(16.0)).color(ink3()).build(k).key("connect-waits"));
