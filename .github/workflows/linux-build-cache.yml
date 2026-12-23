@@ -1,0 +1,94 @@
+name: Linux build cache
+
+# A pull request restores only caches saved on its own branch or on main, and
+# most pushes to main build nothing, so main's Go and app builds are saved here.
+on:
+  push:
+    branches: [main]
+    paths:
+      - go.sum
+      - bake/*/Cargo.lock
+      - bake/*/Cargo.toml
+      - bake/rust-toolchain.toml
+      - .github/actions/go-linux/action.yml
+      - .github/workflows/linux-build-cache.yml
+  pull_request:
+    paths:
+      - .github/actions/go-linux/action.yml
+      - .github/workflows/linux-build-cache.yml
+  schedule:
+    - cron: "47 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-build-cache-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build what the Linux jobs build
+        run: |
+          go vet ./...
+          go run honnef.co/go/tools/cmd/staticcheck@2026.2.2 ./...
+          go test -run '^$' ./... >/dev/null
+      - uses: actions/cache/save@v5
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-linux-${{ hashFiles('go.sum') }}-${{ github.run_id }}
+      - name: Delete the caches this one replaces
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh cache list --ref "$GITHUB_REF" --key go-linux- --limit 100 --sort created_at --order desc --json id --jq '.[1:][].id' |
+            while read -r id; do gh cache delete "$id"; done
+
+  app-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Libraries the app links
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwayland-dev libxkbcommon-dev
+      - name: Install the app's Rust toolchain
+        working-directory: bake/app
+        run: rustup toolchain install
+      - id: cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            bake/feed -> target
+            bake/ui -> target
+            bake/app -> target
+          shared-key: app-test
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build what the app's tests build
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          SDKROOT: ${{ runner.temp }}
+          CC_aarch64_apple_ios: "true"
+          CXX_aarch64_apple_ios: "true"
+          AR_aarch64_apple_ios: "true"
+        run: |
+          for crate in feed ui app; do (cd "bake/$crate" && cargo test --locked --no-run); done
+          cd bake/app
+          cargo check --locked --tests --features frame-profile
+          rustup target add aarch64-apple-ios
+          cargo check --locked --target aarch64-apple-ios

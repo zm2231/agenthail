@@ -48,9 +48,12 @@ func TestEveryTestRunsInExactlyOneShard(t *testing.T) {
 			t.Errorf("%s ran in %d shards", name, seen[name])
 		}
 	}
-	selected, _, err := shard([]string{"0", "1", "./testdata/fixture"}, nil)
+	selected, _, err := shard([]string{"0", "1", "./testdata/fixture"}, nil, map[string]bool{"TestDotImported": true})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if slices.Contains(selected, "TestDotImported") || !slices.Contains(selected, "TestCounted") {
+		t.Fatalf("selected %v, want every test but the one to skip", selected)
 	}
 	re := regexp.MustCompile(pattern(selected))
 	if !re.MatchString("TestCounted") || re.MatchString("TestCountedTwice") {

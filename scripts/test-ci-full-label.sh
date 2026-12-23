@@ -116,7 +116,8 @@ gate true feature/x '[{"name":"type:bug"},{"name":"full-ci"}]'
 gate false feature/x '[{"name":"type:bug"}]'
 gate false feature/x '[{"name":"full-ci-later"}]'
 gate true train/42 '[]'
-gate true '' '[]' push
+gate false '' '[]' push
+NIGHTLY=true gate true '' '[]' schedule
 
 if [ "$failures" -gt 0 ]; then
 	exit 1

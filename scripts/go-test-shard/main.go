@@ -2,7 +2,7 @@
 // of a package's top-level tests. Tests are read from the package's source, as
 // go list selects its test files, so nothing in the package runs.
 //
-//	go run ./scripts/go-test-shard [-names] [-seconds <file>] <shard> <count> <package> [build flags...]
+//	go run ./scripts/go-test-shard [-names] [-seconds <file>] [-skip <file>] <shard> <count> <package> [build flags...]
 //	go run ./scripts/go-test-shard -record <package import path> < go-test.json > <file>
 //
 // With -seconds, tests are dealt longest first to the shard with the least
@@ -10,7 +10,8 @@
 // file lacks counts as the file's median. Without it, a test's shard is the
 // FNV-1a hash of its name modulo the count. Either way every test lands in
 // exactly one shard without a hand-kept list. With -names it prints the
-// shard's test names, one per line, instead. -record reads go test -json
+// shard's test names, one per line, instead. -skip leaves out the tests the
+// file names, one per line. -record reads go test -json
 // output and writes the seconds file for one package.
 package main
 
@@ -30,6 +31,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -60,7 +62,19 @@ func main() {
 		}
 		args = args[2:]
 	}
-	selected, summary, err := shard(args, seconds)
+	skip := map[string]bool{}
+	if len(args) > 1 && args[0] == "-skip" {
+		listed, err := os.ReadFile(args[1])
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "go-test-shard: %v\n", err)
+			os.Exit(1)
+		}
+		for _, name := range strings.Fields(string(listed)) {
+			skip[name] = true
+		}
+		args = args[2:]
+	}
+	selected, summary, err := shard(args, seconds, skip)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "go-test-shard: %v\n", err)
 		os.Exit(1)
@@ -81,9 +95,9 @@ func pattern(selected []string) string {
 	return "^(" + strings.Join(quoted, "|") + ")$"
 }
 
-func shard(args []string, seconds map[string]float64) ([]string, string, error) {
+func shard(args []string, seconds map[string]float64, skip map[string]bool) ([]string, string, error) {
 	if len(args) < 3 {
-		return nil, "", errors.New("usage: go-test-shard [-names] [-seconds <file>] <shard> <count> <package> [build flags...]")
+		return nil, "", errors.New("usage: go-test-shard [-names] [-seconds <file>] [-skip <file>] <shard> <count> <package> [build flags...]")
 	}
 	index, err1 := strconv.Atoi(args[0])
 	count, err2 := strconv.Atoi(args[1])
@@ -94,6 +108,7 @@ func shard(args []string, seconds map[string]float64) ([]string, string, error) 
 	if err != nil {
 		return nil, "", err
 	}
+	names = slices.DeleteFunc(names, func(name string) bool { return skip[name] })
 	if len(names) == 0 {
 		return nil, "", fmt.Errorf("%s has no tests", args[2])
 	}
