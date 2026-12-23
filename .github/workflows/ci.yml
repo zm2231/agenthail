@@ -5,6 +5,12 @@ on:
     types: [opened, synchronize, reopened]
   push:
     branches: [main]
+  workflow_call:
+    inputs:
+      nightly:
+        description: Run every Go test in race mode and the whole macOS verify job, and leave the package and the app out
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -37,8 +43,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HEAD_REF: ${{ github.head_ref }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          NIGHTLY: ${{ inputs.nightly }}
         run: scripts/ci-full-gate.sh
       - id: package
+        if: ${{ !inputs.nightly }}
         name: Decide whether the package inputs changed
         env:
           EVENT: ${{ github.event_name }}
@@ -48,6 +56,7 @@ jobs:
           STACK_BASE_REF: ${{ github.event.pull_request.stack.base.ref }}
         run: scripts/ci-inputs.sh package
       - id: app
+        if: ${{ !inputs.nightly }}
         name: Decide whether the app's inputs changed
         env:
           EVENT: ${{ github.event_name }}
@@ -105,7 +114,7 @@ jobs:
       - name: Stage the shipped Node
         run: scripts/fetch-node.sh
       - name: Tests of the packages with macOS code paths, the readability guard and native helpers
-        # Linux runs every package with -race. Each part runs only when the selection reaches it, and all of them when it did not run.
+        # Each part runs only when the selection reaches it, and all of them when it did not run.
         env:
           FULL: ${{ needs.gate.outputs.full == 'true' || needs.gate.result != 'success' }}
           GUARD_CACHE: ${{ runner.tool_cache }}/agenthail-cache/chrome-for-testing
@@ -196,6 +205,7 @@ jobs:
           scripts/test-ci-darwin-tests.sh
           scripts/test-ci-inputs.sh
           scripts/test-ci-failure-issue.sh
+          scripts/test-ci-nightly.sh
           scripts/test-ios-ui-tests.sh
           scripts/ios-ui-tests.sh check
       - name: Push relay tests
@@ -255,10 +265,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: true
+      - uses: ./.github/actions/go-linux
       - id: select
         name: Choose the Go tests this change can reach
         env:
@@ -278,10 +285,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: true
+      - uses: ./.github/actions/go-linux
       - uses: actions/setup-node@v6
         with:
           node-version: 22
@@ -318,9 +322,9 @@ jobs:
       - name: Staticcheck
         run: go run honnef.co/go/tools/cmd/staticcheck@2026.2.2 ./...
 
-      - name: Race tests
-        # No workflow race-instruments sqlite's generated C; plain go test -race does.
+      - name: Tests
         env:
+          RACE: ${{ inputs.nightly }}
           SELECT_RESULT: ${{ needs.select.result }}
           SELECTED: ${{ needs.select.outputs.packages }}
         run: |
@@ -332,7 +336,7 @@ jobs:
             echo "this change reaches no tests outside internal/daemon and the surfaces"
             exit 0
           fi
-          AGENTHAIL_BROWSER_TEST_BROWSERS="$HOME/.cache/agenthail-build/playwright" go test $packages -race -gcflags='modernc.org/...=-d=checkptr=0 -race=false' -count=1 -timeout 15m
+          AGENTHAIL_BROWSER_TEST_BROWSERS="$HOME/.cache/agenthail-build/playwright" scripts/ci-go-test.sh $packages -count=1 -timeout 15m
 
   verify-linux-surfaces:
     needs: select
@@ -343,10 +347,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: true
+      - uses: ./.github/actions/go-linux
       - uses: actions/setup-node@v6
         with:
           node-version: 22
@@ -373,9 +374,10 @@ jobs:
       - name: Extensions shipped in the repository
         # They run in the extension host, so they are tested on the Node Agenthail ships.
         run: runtime/node/bin/node --test extensions/*/test/*.test.ts
-      - name: Race tests of internal/surface/claudesurface and codexsurface
-        # No workflow race-instruments sqlite's generated C; plain go test -race does.
-        run: AGENTHAIL_BROWSER_TEST_BROWSERS="$HOME/.cache/agenthail-build/playwright" go test ./internal/surface/claudesurface ./internal/surface/codexsurface -race -gcflags='modernc.org/...=-d=checkptr=0 -race=false' -count=1 -timeout 15m
+      - name: Tests of internal/surface/claudesurface and codexsurface
+        env:
+          RACE: ${{ inputs.nightly }}
+        run: AGENTHAIL_BROWSER_TEST_BROWSERS="$HOME/.cache/agenthail-build/playwright" scripts/ci-go-test.sh ./internal/surface/claudesurface ./internal/surface/codexsurface -count=1 -timeout 15m
 
   verify-linux-daemon:
     needs: select
@@ -383,17 +385,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        job: [0, 1, 2, 3]
+        job: ${{ fromJSON(inputs.nightly && '[0, 1, 2, 3]' || '[0, 1, 2]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: true
+      - uses: ./.github/actions/go-linux
       - uses: actions/setup-node@v6
         with:
           node-version: 22
@@ -415,10 +414,12 @@ jobs:
           key: agenthail-node-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/fetch-node.sh') }}
       - name: Stage the shipped Node
         run: scripts/fetch-node.sh
-      - name: Race tests, one quarter of internal/daemon
+      - name: Tests, this job's share of internal/daemon
         env:
           JOB: ${{ matrix.job }}
-        run: AGENTHAIL_BROWSER_TEST_BROWSERS="$HOME/.cache/agenthail-build/playwright" scripts/ci-daemon-race.sh "$JOB"
+          JOBS: ${{ strategy.job-total }}
+          RACE: ${{ inputs.nightly }}
+        run: AGENTHAIL_BROWSER_TEST_BROWSERS="$HOME/.cache/agenthail-build/playwright" scripts/ci-daemon-tests.sh "$JOB" "$JOBS"
 
   verify-linux:
     needs: [select, verify-linux-rest, verify-linux-surfaces, verify-linux-daemon]
@@ -437,7 +438,7 @@ jobs:
 
   app-test:
     needs: gate
-    if: ${{ !cancelled() && (needs.gate.outputs.app == 'true' || needs.gate.result != 'success') }}
+    if: ${{ !cancelled() && !inputs.nightly && (needs.gate.outputs.app == 'true' || needs.gate.result != 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -484,7 +485,7 @@ jobs:
   # The package job builds and checks the same bundle when it runs.
   app-build:
     needs: gate
-    if: ${{ !cancelled() && (needs.gate.outputs.app == 'true' || needs.gate.result != 'success') && needs.gate.outputs.package != 'true' }}
+    if: ${{ !cancelled() && !inputs.nightly && (needs.gate.outputs.app == 'true' || needs.gate.result != 'success') && needs.gate.outputs.package != 'true' }}
     runs-on: macos-26
     timeout-minutes: 45
     steps:
