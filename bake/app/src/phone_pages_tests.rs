@@ -11,7 +11,7 @@ const SIDEWAYS: (f32, f32) = (951.0, 669.0);
 const CLOCK: f32 = 84.0;
 
 #[derive(Clone, Copy)]
-enum Screen {
+pub(super) enum Screen {
     Cover,
     Phone,
     Upright,
@@ -19,9 +19,9 @@ enum Screen {
 }
 
 impl Screen {
-    const ALL: [Screen; 4] = [Screen::Cover, Screen::Phone, Screen::Upright, Screen::Sideways];
+    pub(super) const ALL: [Screen; 4] = [Screen::Cover, Screen::Phone, Screen::Upright, Screen::Sideways];
 
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Screen::Cover => "cover",
             Screen::Phone => "phone",
@@ -30,7 +30,7 @@ impl Screen {
         }
     }
 
-    fn size(self) -> (f32, f32) {
+    pub(super) fn size(self) -> (f32, f32) {
         match self {
             Screen::Cover => COVER,
             Screen::Phone => PHONE,
@@ -39,7 +39,7 @@ impl Screen {
         }
     }
 
-    fn shape(self, rt: &mut Runtime<App>) {
+    pub(super) fn shape(self, rt: &mut Runtime<App>) {
         let covered = |bounds| DisplayFeature::fold(bounds, DisplayFeatureOrientation::Vertical, DisplayFeatureState::Flat).with_occlusion(rune::DisplayFeatureOcclusion::Full);
         match self {
             Screen::Cover => {

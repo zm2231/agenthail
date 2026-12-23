@@ -79,6 +79,7 @@ fn busy() -> Scene {
 }
 
 fn opened(dir: &Dir, size: (f32, f32), dark: bool, scene: Scene) -> Runtime<App> {
+    crate::shell::keep::forget();
     let mut raw = recorded(1, scene.sessions);
     raw.projects = serde_json::from_value(serde_json::Value::Array(scene.projects)).unwrap();
     for (key, items) in scene.ledgers {
@@ -392,3 +393,6 @@ fn shot() {
         }
     }
 }
+
+#[path = "phone_home_tests.rs"]
+mod phone;
