@@ -8,8 +8,10 @@ mod keyboard;
 mod notify;
 pub(crate) mod overview;
 pub(crate) mod parts;
+pub mod phone;
 pub mod place;
 mod signin;
+mod standing;
 pub mod touch;
 pub mod usage;
 
@@ -45,7 +47,7 @@ pub enum Read {
 }
 
 pub use overview::sessions_changed;
-pub use place::{keep, leave, moved, nudge, open, open_from_menu, open_usage, redraw, visible};
+pub use place::{back, keep, leave, moved, nudge, open, open_from_menu, open_usage, redraw, visible};
 use place::WINDOW;
 #[cfg(test)]
 pub use agents::{drafted as drafted_agent_role, show as show_agent_roles};
@@ -111,6 +113,7 @@ pub struct Prefs {
     pub compaction: Option<Result<Compaction, Failure>>,
     pub preferences: Option<Result<Vec<Preference>, Failure>>,
     pub dev: devices::Devices,
+    trouble: HashMap<Read, Failure>,
     writing: Option<String>,
     settling: HashSet<Read>,
     rereading: bool,
@@ -149,7 +152,7 @@ pub struct Prefs {
 
 impl crate::shell::keep::Screen for Prefs {
     fn screen(&self) -> String {
-        String::new()
+        self.handoffs.shown.page.as_ref().map(|page| format!("{page:?}")).unwrap_or_default()
     }
 }
 
@@ -188,7 +191,7 @@ pub(crate) fn init() -> Prefs {
         wake: agenthail_ui::wake::Wake::default(),
         stream_down: None,
         external: false,
-        tab: overview::TAB,
+        tab: if agenthail_ui::form::follows_width() { phone::ALERTS } else { overview::TAB },
         revealed_tab: None,
         base: None,
         settings: None,
@@ -196,6 +199,7 @@ pub(crate) fn init() -> Prefs {
         compaction: None,
         preferences: None,
         dev: devices::Devices::default(),
+        trouble: HashMap::new(),
         writing: None,
         settling: HashSet::new(),
         rereading: false,
@@ -351,7 +355,7 @@ pub fn saving(s: &Prefs, key: &str) -> bool {
 }
 
 pub fn busy(s: &Prefs) -> bool {
-    s.writing.is_some() || !s.settling.is_empty()
+    s.writing.is_some() || !s.settling.is_empty() || standing::away(s)
 }
 
 fn reread(s: &mut Prefs) -> bool {
@@ -376,10 +380,6 @@ pub fn token_verified(s: &Prefs) -> bool {
     matches!(&s.base, Some(Ok(_))) && s.base_ok_at > s.denied_at
 }
 
-pub fn view_only(s: &Prefs) -> bool {
-    agenthail_ui::form::touch() && matches!(&s.settings, Some(Err(f)) if f.denied && f.scope == "settings") && matches!(&s.base, Some(Ok(_)))
-}
-
 pub fn allowance_known(s: &Prefs) -> bool {
     !agenthail_ui::form::touch()
         || match &s.settings {
@@ -400,6 +400,9 @@ pub fn explain(s: &Prefs, f: &Failure) -> Failure {
     if f.denied && token_verified(s) && !f.scope.is_empty() {
         let message = if agenthail_ui::form::touch() { format!("This phone isn't allowed to change that. Change it in Agenthail on {}.", crate::pairing::here()) } else { feed::prefs::scope_message(f.scope).into() };
         return Failure { message, ..f.clone() };
+    }
+    if f.uncertain && agenthail_ui::form::touch() {
+        return Failure { message: format!("{} didn't confirm this change, so it may or may not have been made.", crate::pairing::here()), ..f.clone() };
     }
     f.clone()
 }
@@ -464,6 +467,9 @@ fn watch(s: &Prefs, from: u64) {
                 handle.update(move |s: &mut Prefs, _| {
                     if s.watcher.load(Ordering::Acquire) == mine {
                         s.stream_down = Some(why);
+                        if agenthail_ui::form::touch() {
+                            reread(s);
+                        }
                     }
                 });
             }
@@ -510,7 +516,7 @@ fn take_one(s: &mut Prefs, done: Done) {
             }
             s.settling.remove(&what);
             s.rereading &= what != Read::Base;
-            let refusal = match got {
+            let (refusal, failed) = match got {
                 Got::Base(r) => {
                     s.retry_base = r.is_err().then(|| std::time::Instant::now() + Duration::from_secs(10));
                     if let Ok(b) = &*r {
@@ -520,51 +526,66 @@ fn take_one(s: &mut Prefs, done: Done) {
                             watch(s, b.event_cursor.max(s.seen));
                             s.rest_pending = true;
                         }
+                        if standing::away(s) || s.trouble.contains_key(&Read::Base) {
+                            s.trouble.retain(|_, f| !f.unreached);
+                            crate::ui::text_size::again();
+                            s.rest_pending = true;
+                            overview::opened(s);
+                            signin::opened(s);
+                            usage::opened(s);
+                        }
                     }
-                    s.base = Some(*r);
+                    let failed = standing::hold(&mut s.base, *r);
                     read_rest(s);
                     seed_name(s);
-                    false
+                    (false, failed)
                 }
                 Got::Settings(r) => {
                     let d = denied(&r);
-                    s.settings = Some(r);
+                    let failed = standing::hold(&mut s.settings, r);
                     devices::settled(s);
-                    d
+                    (d, failed)
                 }
                 Got::Remote(r) => {
                     let d = denied(&r);
-                    s.remote = Some(r);
-                    d
+                    (d, standing::hold(&mut s.remote, r))
                 }
                 Got::Compaction(r) => {
                     let d = denied(&r);
-                    s.compaction = Some(r);
+                    let failed = standing::hold(&mut s.compaction, r);
                     settle_compaction(s);
-                    d
+                    (d, failed)
                 }
                 Got::Preferences(r) => {
                     let d = denied(&r);
-                    s.preferences = Some(r);
-                    d
+                    (d, standing::hold(&mut s.preferences, r))
                 }
                 Got::Devices(r, own) => {
                     let d = denied(&r);
-                    (s.dev.list, s.dev.own) = (Some(r), own);
-                    d
+                    if own.is_some() || r.is_ok() {
+                        s.dev.own = own;
+                    }
+                    (d, standing::hold(&mut s.dev.list, r))
                 }
                 Got::Permissions(r) => {
                     let d = denied(&r);
-                    s.overview.permissions = Some(r);
-                    d
+                    (d, standing::hold(&mut s.overview.permissions, r))
                 }
                 Got::Signin(r) => {
                     let d = denied(&r);
-                    s.signin.data = Some(r);
+                    let failed = standing::hold(&mut s.signin.data, r);
                     signin::settled(s);
-                    d
+                    (d, failed)
                 }
             };
+            if failed.as_ref().is_some_and(|f| f.unreached) {
+                s.retry_base.get_or_insert_with(|| std::time::Instant::now() + Duration::from_secs(10));
+            }
+            match failed {
+                Some(f) => s.trouble.insert(what, f),
+                None => s.trouble.remove(&what),
+            };
+            standing::learned(s);
             refused(s, Some(what), refusal);
         }
         Done::Devices(got) => devices::take(s, got),
@@ -604,6 +625,17 @@ fn take_one(s: &mut Prefs, done: Done) {
 
 pub fn notify(s: &mut Prefs, what: Notify) {
     write(s, what.action(), Section::Notify, &[Read::Settings], move |c| c.notifications(what));
+}
+
+#[cfg(test)]
+pub fn quiet(s: &Prefs) -> bool {
+    s.in_flight == 0 && s.settling.is_empty() && !s.rest_pending
+}
+
+#[cfg(test)]
+pub fn retry_now(s: &mut Prefs) {
+    s.retry_base = None;
+    fetch(s, Read::Base);
 }
 
 pub(crate) fn poll(s: &mut Prefs, _: f64, tx: &mut Tx) -> bool {
@@ -673,6 +705,9 @@ pub fn toggle_select(s: &mut Prefs, key: &'static str) {
 }
 
 fn unfollowed(s: &Prefs, k: &Kit) -> Option<El> {
+    if agenthail_ui::form::touch() {
+        return standing::line(s, k);
+    }
     let note = match (&s.base, &s.stream_down) {
         (Some(Err(f)), _) => {
             let f = explain(s, f);
@@ -701,10 +736,11 @@ pub fn tab_key(i: usize) -> String {
 }
 
 fn general_pages(s: &Prefs, layer: &mut Vec<El>, k: &rune_kit::Kit) -> El {
-    let shortcuts = (!agenthail_ui::form::touch()).then(|| keyboard::page(s, k));
-    let (general, notify) = (general::page(s, layer, k), notify::page(s, k));
-    let (first, second) = if crate::alerts::available() { (notify, general) } else { (general, notify) };
-    col().w_full().gap(24.0).child(first).child(second).children(shortcuts)
+    let general = general::page(s, layer, k);
+    if agenthail_ui::form::touch() {
+        return general;
+    }
+    col().w_full().gap(24.0).child(general).child(notify::page(s, k)).child(keyboard::page(s, k))
 }
 
 fn open_tab(s: &mut Prefs, i: usize) {
@@ -753,22 +789,30 @@ fn tab_list(s: &Prefs, titled: bool, k: &rune_kit::Kit) -> El {
     if titled { side.child(rune::el().key("settings-title-band").w_full().h(TITLE_BAND).window_drag()).child(list) } else { side.child(list) }
 }
 
+fn page(s: &Prefs, layer: &mut Vec<El>, k: &rune_kit::Kit) -> El {
+    match s.tab {
+        overview::TAB => overview::page(s, k),
+        CLAUDE_TAB => claude::page(s, layer, k),
+        signin::TAB => signin::pages(s, layer, k),
+        handoffs::TAB => handoffs::page(s, layer, k),
+        appearance::TAB => appearance::page(s, k),
+        agents::TAB => agents::page(s, layer, k),
+        _ => general_pages(s, layer, k),
+    }
+}
+
 fn window(s: &Prefs, cx: &mut Cx<Prefs>) -> El {
     let k = cx.kit();
     let mut layer = Vec::new();
-    let page = match s.tab {
-        overview::TAB => overview::page(s, &k),
-        CLAUDE_TAB => claude::page(s, &mut layer, &k),
-        signin::TAB => signin::pages(s, &mut layer, &k),
-        handoffs::TAB => handoffs::page(s, &mut layer, &k),
-        appearance::TAB => appearance::page(s, &k),
-        agents::TAB => agents::page(s, &mut layer, &k),
-        usage::TAB => usage::page(s, &mut layer, &k),
-        _ => general_pages(s, &mut layer, &k),
-    };
     if agenthail_ui::form::touch() {
-        return rune_kit::root(touch::frame(s, cx, page, &k), layer);
+        let page = phone::page(s, &mut layer, &k);
+        let form = phone::messages::form(s, &mut layer, &k);
+        if s.tab == handoffs::TAB {
+            phone::messages::sheets(s, &mut layer, &k);
+        }
+        return rune_kit::root(touch::frame(s, cx, page, form, &k), layer);
     }
+    let page = page(s, &mut layer, &k);
     let content = col().grow(1.0).min_w(0.0).h_full().fill(theme::ground()).children(unfollowed(s, &k)).child(parts::scroll(page));
     let body = row().w_full().h_full().child(tab_list(s, cx.titlebar_inset() > 0.0, &k)).child(content);
     rune_kit::root(body, layer).on_window_focus(|s: &mut Prefs, focused, _| {

@@ -44,6 +44,7 @@ pub struct Pairing {
     error: Option<String>,
     sheet: bool,
     code: bool,
+    back: bool,
     scan: Option<Scan>,
     members: Option<Vec<Member>>,
     joining: BTreeMap<String, Joining>,
@@ -71,6 +72,7 @@ impl Default for Pairing {
             error: None,
             sheet: false,
             code: false,
+            back: false,
             scan: None,
             members: None,
             joining: BTreeMap::new(),
@@ -169,6 +171,14 @@ pub fn close(s: &mut App) {
         put_away(s);
     }
     (s.pair.sheet, s.pair.code) = (false, false);
+    if std::mem::take(&mut s.pair.back) {
+        crate::settings::back();
+    }
+}
+
+pub fn add_from_settings(s: &mut App) {
+    open(s);
+    (s.pair.code, s.pair.back) = (true, true);
 }
 
 pub fn open(s: &mut App) {

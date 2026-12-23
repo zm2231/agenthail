@@ -30,12 +30,6 @@ pub fn page(s: &Prefs, k: &Kit) -> El {
         out = out.child(parts::failure(s, &f, k));
     }
     let text_size = Slide { key: "text.scale", label: "Text size", range: (0.8, 1.6), fallback: 1.0, unit: "×" };
-    if agenthail_ui::form::touch() && s.settings.is_none() {
-        return out.child(parts::reading("appearance settings", k));
-    }
-    if crate::settings::view_only(s) {
-        return out.child(parts::section("", vec![slider(s, &view, text_size, false, k)], None, k)).child(parts::elsewhere("Text size is this phone's own. Colours and backgrounds are chosen", k));
-    }
     let device = crate::look::device();
     let only = format!("This {} only", parts::own());
     let scope_control = parts::segments(SegmentedControl::new(&["All devices", only.as_str()], Some(usize::from(s.appearance.here))).label("Apply changes to"), true, k)

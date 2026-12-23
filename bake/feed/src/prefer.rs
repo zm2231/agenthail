@@ -190,6 +190,10 @@ impl ProxyGroup {
         if self.local { name } else { format!("{name} · read from {}", self.host) }
     }
 
+    pub fn only_preferred(&self, account: &ProxyAccount) -> bool {
+        account.set_to_prefer() && self.has_peers(account) && !self.accounts.iter().any(|a| a.id != account.id && a.provider == account.provider && a.set_to_prefer())
+    }
+
     pub fn has_peers(&self, account: &ProxyAccount) -> bool {
         self.accounts.iter().any(|a| a.id != account.id && a.provider == account.provider)
     }

@@ -4,7 +4,7 @@ use agenthail_ui::form;
 use rune::{DisplayFeature, DisplayFeatureOrientation, DisplayFeatureState};
 
 use super::*;
-use crate::settings::{Prefs, SIZE, TABS, usage};
+use crate::settings::{Prefs, SIZE, TABS, phone as pages_of, usage};
 
 const PHONE: (f32, f32) = (402.0, 874.0);
 const COVER: (f32, f32) = (466.0, 678.0);
@@ -42,7 +42,7 @@ fn reply(path: &str) -> serde_json::Value {
         }),
         "/api/v1/claude/remote-control" => json!({"available": true, "roots": [root("default"), root("work")]}),
         "/api/v1/claude/compact-settings" => json!({"roots": [root("default"), root("work")]}),
-        "/api/v1/notification-preferences" => json!({"preferences": [{"id": "lead-only", "title": "Only the lead's completions in projects with a lead", "detail": "Other agents stay quiet when they finish. Questions always come through.", "default": true, "value": true}]}),
+        "/api/v1/notification-preferences" => json!({"preferences": [{"id": "leadCompletionsOnly", "title": "Only the lead's completions in projects with a lead", "detail": "Other agents stay quiet when they finish. Questions always come through.", "default": true, "value": true}]}),
         "/api/v1/devices" => json!({"devices": [{"id": "d1", "name": "iPhone", "scopes": ["read", "control"], "createdAt": at, "lastSeenAt": at, "pushEnabled": true, "browser": false}, {"id": "d2", "name": "iPhone", "scopes": ["read", "control"], "createdAt": at, "pushEnabled": false, "browser": false}]}),
         "/api/v1/device" => json!({"device": {"id": "d2", "name": "iPhone"}}),
         "/api/v1/permissions" => json!({"supported": true, "holder": "Agenthail Daemon", "grants": [{"name": "Accessibility", "state": "granted", "pane": "Accessibility", "url": "x-apple.systempreferences:a"}, {"name": "Screen Recording", "state": "denied", "pane": "Screen Recording", "url": "x-apple.systempreferences:b"}, {"name": "Automation", "state": "missing", "pane": "Automation", "url": "x-apple.systempreferences:c"}, {"name": "Automation", "state": "target_not_running", "target": "helper", "targetName": "A Computer Use Helper With A Long Name", "pane": "Automation", "url": ""}]}),
@@ -63,11 +63,28 @@ fn reply(path: &str) -> serde_json::Value {
     }
 }
 
+type Answers = fn(&str) -> Option<serde_json::Value>;
+
+static ANSWERS: std::sync::Mutex<Option<Answers>> = std::sync::Mutex::new(None);
+
+fn answer_with(answers: Answers) {
+    *ANSWERS.lock().unwrap() = Some(answers);
+}
+
+const FAILS: u8 = 1;
+const GONE: u8 = 2;
+const SLOW: u8 = 3;
+const UNSURE: u8 = 4;
+static TROUBLE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
 const LONG: &str = "acomputerwhosenameisaslongasanynameisallowedtobeandhasnohyphensx";
 
 static LONG_NAMES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static VIEW_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const NEEDS_SETTINGS: [&str; 6] = ["/api/v1/settings", "/api/v1/signin", "/api/v1/claude/remote-control", "/api/v1/claude/compact-settings", "/api/v1/devices", "/api/v1/pairings"];
+
+static MAY_WRITE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static WRITTEN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 static PAIRINGS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
@@ -97,20 +114,32 @@ fn sample_computer() {
                         length = n.trim().parse().unwrap();
                     }
                 }
-                let _ = std::io::Read::read_exact(&mut from, &mut vec![0; length]);
+                let mut sent = vec![0; length];
+                let _ = std::io::Read::read_exact(&mut from, &mut sent);
                 let pairing = first.contains(" /api/v1/pairings");
                 if pairing {
                     PAIRINGS.lock().unwrap().push(first.clone());
                     std::thread::sleep(std::time::Duration::from_millis(200));
                 }
-                if !pairing && !first.starts_with("GET ") {
+                let writes = !pairing && !first.starts_with("GET ");
+                if writes && MAY_WRITE.load(std::sync::atomic::Ordering::Relaxed) {
+                    WRITTEN.lock().unwrap().push(format!("{first} {}", String::from_utf8_lossy(&sent)));
+                } else if writes {
                     eprintln!("looking at settings changed something: {first}");
                     std::process::exit(9);
                 }
                 let path = first.split_whitespace().nth(1).unwrap_or_default().split('?').next().unwrap_or_default().to_string();
+                let trouble = TROUBLE.load(std::sync::atomic::Ordering::Relaxed);
+                match trouble {
+                    GONE => return,
+                    UNSURE if writes => return,
+                    SLOW => std::thread::sleep(std::time::Duration::from_secs(600)),
+                    _ => {}
+                }
                 let refused = VIEW_ONLY.load(std::sync::atomic::Ordering::Relaxed) && NEEDS_SETTINGS.contains(&path.as_str());
-                let status = if refused { "403 Forbidden" } else { "200 OK" };
-                let body = if refused { json!({"error": {"code": "missing_scope", "message": "This device's token does not hold the settings scope."}}) } else { reply(&path) }.to_string();
+                let status = if trouble == FAILS { "500 Internal Server Error" } else if refused { "403 Forbidden" } else { "200 OK" };
+                let answers = *ANSWERS.lock().unwrap();
+                let body = if trouble == FAILS { json!({"error": {"code": "internal", "message": "database is locked"}}) } else if refused { json!({"error": {"code": "missing_scope", "message": "This device's token does not hold the settings scope."}}) } else { answers.and_then(|answers| answers(&path)).unwrap_or_else(|| reply(&path)) }.to_string();
                 let body = if LONG_NAMES.load(std::sync::atomic::Ordering::Relaxed) { ["studio", "laptop", "a-computer-with-a-long-name", "A Computer Use Helper With A Long Name"].iter().fold(body, |b, name| b.replace(&format!("\"{name}\""), &format!("\"{LONG}\""))) } else { body };
                 let mut stream = stream;
                 let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
@@ -175,11 +204,21 @@ fn says(rt: &Runtime<Prefs>, words: &str) -> bool {
     rt.elements().iter().any(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.contains(words)))
 }
 
+fn pages(rt: &Runtime<Prefs>) -> Vec<usize> {
+    [pages_of::own().to_vec(), pages_of::computers(&rt.state)].concat()
+}
+
+fn pick(rt: &mut Runtime<Prefs>, i: usize) {
+    rt.update(move |_, tx| tx.scroll_into_view(tab(i)));
+    settle(rt);
+    press(rt, &tab(i));
+}
+
 fn show(rt: &mut Runtime<Prefs>, i: usize) {
     if shown(rt, "settings-back") {
         press(rt, "settings-back");
     }
-    press(rt, &tab(i));
+    pick(rt, i);
     if i == usage::TAB {
         until(rt, "the usage", |rt| says(rt, "one@example.com"));
     }
@@ -192,8 +231,12 @@ fn settings_on_a_phone_go_from_the_list_to_a_page_and_back() {
     }
     let mut rt = phone(PHONE);
     assert!(shown(&rt, "settings-list") && !shown(&rt, "settings-front") && shown(&rt, "settings-done"));
-    for i in 0..=TABS.len() {
-        assert!(shown(&rt, &tab(i)), "{i} is listed");
+    let listed: Vec<String> = rt.elements().iter().filter(|e| !e.exiting).filter_map(|e| e.key.clone()).filter(|k| k.starts_with("settings-tab-")).collect();
+    assert_eq!(listed, pages(&rt).into_iter().map(tab).collect::<Vec<_>>());
+    for i in 0..TABS.len() {
+        assert!(pages(&rt).contains(&i), "{} is still reachable", TABS[i]);
+    }
+    for i in pages(&rt) {
         show(&mut rt, i);
         assert_eq!(rt.state.tab, i);
         assert!(shown(&rt, "settings-front") && shown(&rt, "settings-done"));
@@ -304,15 +347,19 @@ fn every_settings_page_fits_every_phone_width_with_controls_big_enough_for_a_fin
     for size in [PHONE, COVER, UPRIGHT, SIDEWAYS] {
         rt.set_viewport(size, 1.0);
         settle(&mut rt);
-        for i in 0..=TABS.len() {
+        for i in pages(&rt) {
             show(&mut rt, i);
             found.append(&mut faults(&mut rt, &format!("page {i}"), size));
-            if let Some(edit) = rt.elements().into_iter().find(|e| !e.exiting && e.role == "button" && e.label.as_deref() == Some("Edit")).filter(|e| !shown(&rt, "settings-relay-edit-cancel") && e.rect[1] > 60.0) {
-                rt.pointer_down(edit.rect[0] + 10.0, edit.rect[1] + 10.0);
-                rt.pointer_up(edit.rect[0] + 10.0, edit.rect[1] + 10.0);
-                settle(&mut rt);
-                assert!(shown(&rt, "settings-relay-edit-cancel"), "the handoff opens for editing");
-                found.append(&mut faults(&mut rt, "editing a handoff", size));
+            if i == 4 {
+                for (open, field) in [("settings-relay-new", "settings-relay-to"), ("settings-channel-new", "settings-channel-name"), ("settings-channel-launch", "settings-channel-member")] {
+                    rt.update(move |_, tx| tx.scroll_into_view(open));
+                    settle(&mut rt);
+                    press(&mut rt, open);
+                    assert!(shown(&rt, field), "{open} opens its form");
+                    found.append(&mut faults(&mut rt, open, size));
+                    press(&mut rt, "settings-form-back");
+                    assert!(!shown(&rt, field) && rt.state.tab == 4);
+                }
             }
         }
     }
@@ -338,6 +385,33 @@ fn every_settings_page_fits_every_phone_width_with_controls_big_enough_for_a_fin
 }
 
 #[test]
+fn a_paired_phone_fits_every_page_and_its_list_at_normal_and_largest_text() {
+    if !isolated("settings_touch::a_paired_phone_fits_every_page_and_its_list_at_normal_and_largest_text") {
+        return;
+    }
+    VIEW_ONLY.store(true, std::sync::atomic::Ordering::Relaxed);
+    let mut rt = phone(PHONE);
+    let mut found = std::collections::BTreeSet::new();
+    for scale in [1.0, 1.6] {
+        crate::look::hold_text_scale(Some(scale));
+        for size in [PHONE, COVER, UPRIGHT, SIDEWAYS] {
+            rt.set_viewport(size, 1.0);
+            settle(&mut rt);
+            if shown(&rt, "settings-back") {
+                press(&mut rt, "settings-back");
+            }
+            found.append(&mut faults(&mut rt, &format!("the list at {scale}"), size));
+            for i in pages(&rt) {
+                show(&mut rt, i);
+                found.append(&mut faults(&mut rt, &format!("{} at {scale}", pages_of::name(i)), size));
+                found.extend(rt.overflow_warnings().into_iter().map(|w| format!("{} at {scale}, {}: {}", pages_of::name(i), size.0, w.message)));
+            }
+        }
+    }
+    assert!(found.is_empty(), "{}", found.into_iter().collect::<Vec<_>>().join("\n"));
+}
+
+#[test]
 fn every_choice_stays_in_its_column_beside_the_clock_at_larger_text() {
     if !isolated("settings_touch::every_choice_stays_in_its_column_beside_the_clock_at_larger_text") {
         return;
@@ -349,7 +423,7 @@ fn every_choice_stays_in_its_column_beside_the_clock_at_larger_text() {
         let view: feed::look::View = serde_json::from_value(json!({"values": {"text.scale": scale}, "chosen": {"text.scale": scale.to_string()}})).unwrap();
         crate::look::take_view(crate::look::ticket(), view);
         settle(&mut rt);
-        for page in 0..=TABS.len() {
+        for page in pages(&rt) {
             show(&mut rt, page);
             for e in rt.elements().iter().filter(|e| !e.exiting && e.role == "radio" && e.rect[0] + e.rect[2] > COVER.0 - 84.0 - 16.0 + 0.5) {
                 found.insert(format!("page {page} at {scale}: {:?} ends at {}", e.label, (e.rect[0] + e.rect[2]).round()));
@@ -414,7 +488,7 @@ fn settings_on_a_bent_phone_use_both_halves_and_keep_the_page_and_its_place() {
         rt.set_viewport(size, 1.0);
         rt.set_display_features([]);
         settle(&mut rt);
-        press(&mut rt, &tab(1));
+        pick(&mut rt, 1);
         rt.wheel(size.0 * 0.7, size.1 * 0.3, 20000.0);
         settle(&mut rt);
         rt.wheel(size.0 * 0.7, size.1 * 0.3, -150.0);
@@ -436,9 +510,9 @@ fn settings_on_a_bent_phone_use_both_halves_and_keep_the_page_and_its_place() {
             let clipped = across && (e.path.contains("settings-scroll") || e.path.contains(crate::settings::TAB_LIST));
             assert!(clipped || end <= from + 0.5 || start >= to - 0.5, "{size:?} {across}: {:?} is on the crease, {start}..{end}", e.text);
         }
-        press(&mut rt, &tab(2));
+        pick(&mut rt, 2);
         assert!(rt.state.tab == 2 && shown(&rt, "settings-main") && shown(&rt, "settings-side"));
-        press(&mut rt, &tab(1));
+        pick(&mut rt, 1);
         rt.wheel(if across { size.0 / 2.0 } else { to + 100.0 }, 200.0, -150.0);
         settle(&mut rt);
         let was = place(&rt);
@@ -464,8 +538,8 @@ fn settings_on_a_phone_name_the_computer_and_leave_out_what_only_a_computer_can_
         return;
     }
     let mut rt = phone((PHONE.0, 4000.0));
-    assert!(says(&rt, "On studio"));
-    for i in 0..=TABS.len() {
+    assert!(says(&rt, "This phone") && says(&rt, "studio"));
+    for i in pages(&rt) {
         show(&mut rt, i);
         for e in rt.elements().into_iter().filter(|e| !e.exiting) {
             let words = e.text.or(e.label).unwrap_or_default().to_lowercase();
@@ -511,20 +585,21 @@ fn a_phone_that_may_only_look_offers_what_it_can_change_and_says_where_the_rest_
     VIEW_ONLY.store(true, std::sync::atomic::Ordering::Relaxed);
     crate::look::take_view(crate::look::ticket(), serde_json::from_value(json!({"values": {}, "chosen": {}, "overrides": {"text.scale": "device.phone"}})).unwrap());
     let mut rt = phone((PHONE.0, 4000.0));
-    for i in 0..=TABS.len() {
+    assert_eq!(pages(&rt), [pages_of::ALERTS, pages_of::TEXT_SIZE, usage::TAB, 4, 0, pages_of::COMPUTERS]);
+    assert!(says(&rt, "Other settings are changed in Agenthail on studio."));
+    for i in pages(&rt) {
         show(&mut rt, i);
-        let elsewhere = rt.elements().iter().filter(|e| !e.exiting && e.path.contains("settings-front") && e.text.as_deref().is_some_and(|t| t.contains("in Agenthail on studio"))).count();
-        assert_eq!(elsewhere, usize::from([1, 2, 3, 5, 6].contains(&i)), "page {i}");
+        let front = |e: &&rune::ElementInfo| !e.exiting && e.path.contains("settings-front");
+        assert!(!rt.elements().iter().filter(front).any(|e| e.text.as_deref().is_some_and(|t| t.contains("in Agenthail on studio"))), "page {i}");
         for e in rt.elements().into_iter().filter(|e| !e.exiting) {
             let words = e.text.or(e.label).unwrap_or_default();
             assert!(!words.contains("sign-in doesn't include") && !words.contains("scope") && !words.contains("refused") && !words.contains("agenthail hosts"), "page {i} says {words:?}");
         }
     }
-    show(&mut rt, 3);
+    show(&mut rt, pages_of::COMPUTERS);
     assert!(shown(&rt, "settings-own-device") && says(&rt, "This phone") && !says(&rt, "Revoke"), "this phone's own row, with nothing it may not do");
-    assert!(says(&rt, "No other computers are joined."));
-    show(&mut rt, 2);
-    assert!(says(&rt, "Text size") && !shown(&rt, "appearance-accents") && !shown(&rt, "appearance-scope"));
+    show(&mut rt, pages_of::TEXT_SIZE);
+    assert!(shown(&rt, "text-size-sample") && !shown(&rt, "appearance-accents") && !shown(&rt, "appearance-scope"));
     assert!(!shown(&rt, "appearance-clear-text.scale"), "a value this phone's key can't clear isn't offered for clearing");
 }
 
@@ -604,7 +679,7 @@ fn a_healthy_agent_says_so_once_and_keeps_the_rest_behind_details() {
         }
     });
     settle(&mut rt);
-    assert!(says(&rt, "Healthy") && !says(&rt, "Ready") && !says(&rt, "ws://127") && !says(&rt, "stays available"));
+    assert!(says(&rt, "Ready") && !says(&rt, "Healthy") && !says(&rt, "ws://127") && !says(&rt, "stays available"));
     assert!(says(&rt, "Notion isn't available right now."), "a failure says why without a tap");
     press(&mut rt, "settings-details-codex");
     assert!(says(&rt, "stays available in the background."));
@@ -617,11 +692,11 @@ fn a_computer_that_cannot_be_reached_keeps_the_technical_reason_behind_details()
         return;
     }
     let mut rt = phone((PHONE.0, 4000.0));
-    show(&mut rt, TABS.iter().position(|t| *t == "Devices").unwrap());
-    assert!(says(&rt, "Unreachable"));
+    show(&mut rt, crate::settings::phone::COMPUTERS);
+    assert!(says(&rt, "Can't be reached"));
     let technical = |rt: &Runtime<Prefs>| rt.elements().iter().any(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.contains("i/o timeout")));
     assert!(!technical(&rt));
-    press(&mut rt, "settings-details-host-h3");
+    press(&mut rt, "settings-computer-h3");
     assert!(technical(&rt));
 }
 
@@ -696,27 +771,17 @@ fn the_longest_name_a_computer_can_have_breaks_inside_its_card() {
         spilled.extend(rt.overflow_warnings().into_iter().map(|w| format!("{page}: {}", w.message)));
         rt.elements().iter().filter(|e| !e.exiting && e.key.as_deref() != Some("settings-whose") && e.text.as_deref().is_some_and(|t| t.contains(LONG))).count()
     };
-    for page in 0..TABS.len() {
+    for page in pages(&rt) {
         show(&mut rt, page);
-        let named = look(&rt, TABS[page]);
-        assert!(page != 0 || named >= 2, "a permission's target and where to allow one: {named}");
-        assert!(page != 3 || named >= 3, "the connected computer and two paired ones: {named}");
+        let named = look(&rt, pages_of::name(page));
+        assert!(page != 0 || named >= 1, "where to allow a permission: {named}");
+        assert!(page != pages_of::COMPUTERS || named >= 3, "the connected computer and two others: {named}");
     }
     VIEW_ONLY.store(true, std::sync::atomic::Ordering::Relaxed);
     let mut rt = phone((PHONE.0, 4000.0));
-    for page in 0..TABS.len() {
+    for page in pages(&rt) {
         show(&mut rt, page);
-        look(&rt, TABS[page]);
-    }
-    show(&mut rt, 6);
-    for tab in ["Roles", "Assignments"] {
-        let at = rt.elements().into_iter().find(|e| !e.exiting && e.role == "radio" && e.label.as_deref() == Some(tab)).unwrap_or_else(|| panic!("no {tab}")).rect;
-        let (x, y) = (at[0] + at[2] / 2.0, at[1] + at[3] / 2.0);
-        rt.pointer_move(x, y);
-        rt.pointer_down(x, y);
-        rt.pointer_up(x, y);
-        settle(&mut rt);
-        assert!(look(&rt, tab) >= 1, "{tab} says where to change roles");
+        look(&rt, pages_of::name(page));
     }
     assert!(spilled.is_empty(), "{}", spilled.into_iter().collect::<Vec<_>>().join("\n"));
 }
@@ -827,7 +892,7 @@ fn the_phone_in_the_hand_is_named_in_the_devices_list() {
     }
     let mut rt = phone((PHONE.0, 3000.0));
     show(&mut rt, TABS.iter().position(|t| *t == "Devices").unwrap());
-    let named = |words: &str| rt.elements().iter().filter(|e| !e.exiting && e.text.as_deref() == Some(words)).count();
+    let named = |words: &str| rt.elements().iter().filter(|e| !e.exiting && e.path.contains("settings-front") && e.text.as_deref() == Some(words)).count();
     assert_eq!((named("This phone"), named("iPhone")), (1, 1));
     assert!(says(&rt, "iPhone · Notifications off"), "its own name stays beside it");
     press(&mut rt, "settings-revoke-d2");
@@ -999,7 +1064,7 @@ fn a_phone_says_where_to_allow_what_macos_asks_for() {
     let mut rt = phone(PHONE);
     show(&mut rt, 0);
     until(&mut rt, "the permissions", |rt| rt.state.overview.permissions.is_some());
-    assert!(says(&rt, "macOS asks for these on its own screen") && !shown(&rt, "settings-permissions-ask"));
+    assert!(says(&rt, "on studio. Turn them on there.") && !shown(&rt, "settings-permissions-ask"));
 }
 
 #[test]
@@ -1044,3 +1109,11 @@ fn scrolling_with_a_finger_on_a_slider_moves_the_page_and_not_the_slider() {
     assert!(after.rect[1] < before.rect[1] - 60.0, "the page scrolls: {:?} to {:?}", before.rect, after.rect);
     assert_eq!(words(&rt), said);
 }
+
+#[path = "phone_settings_tests.rs"]
+mod phone;
+
+#[path = "phone_settings_state_tests.rs"]
+mod state;
+#[path = "phone_messages_tests.rs"]
+mod messages;

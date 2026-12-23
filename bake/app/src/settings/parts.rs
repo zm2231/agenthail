@@ -6,6 +6,7 @@ use rune_kit::{Button, ButtonSkin, Kit, SegmentedControl, SelectAppearance, Swit
 use agenthail_ui::form;
 use agenthail_ui::theme::{self, BODY, META, TITLE};
 use super::{Prefs, toggle_select};
+use crate::shell::beside;
 
 const WORDS: f32 = 160.0;
 
@@ -38,7 +39,7 @@ pub fn room() -> Option<f32> {
     let shape = form::shape();
     let shape = shape.fold.map_or(shape, |fold| crate::shell::narrow::half(shape, fold).1);
     let [_, right, _, left] = shape.safe;
-    form::compact().then(|| shape.size.0 - left - right - 2.0 * (gutter() + theme::space::S16))
+    form::compact().then(|| shape.size.0 - left - right + form::beside_clock() - 2.0 * (gutter() + theme::space::S16))
 }
 
 pub fn segments(control: SegmentedControl, in_card: bool, k: &Kit) -> SegmentedControl {
@@ -92,9 +93,12 @@ pub fn column() -> f32 {
 }
 
 pub fn scroll(page: El) -> El {
-    let above_the_crease = form::shape().fold.is_some_and(|fold| fold.across);
-    let under = if form::touch() && form::shape().keyboard == 0.0 && !above_the_crease { form::shape().safe[2] } else { 0.0 };
-    crate::shell::beside::scrolls_in::<Prefs>("settings-scroll", None, col().w_full().grow(1.0).min_w(0.0).scroll(ScrollSpec { stick_bottom: false }), 0.0).child(col().w_full().px(gutter()).pt(24.0).pb(32.0 + under).child(page.w_full().max_w(column())))
+    scroll_as("settings-scroll", true, page)
+}
+
+pub fn scroll_as(key: &str, to_the_end: bool, page: El) -> El {
+    let under = if to_the_end { under() } else { 0.0 };
+    beside::scrolls_in::<Prefs>(key, None, scroller(), 0.0).child(col().w_full().px(gutter()).pt(24.0).pb(32.0 + under).child(page.w_full().max_w(column())))
 }
 
 pub fn button(label: impl Into<String>) -> Button {
@@ -117,6 +121,60 @@ pub fn page() -> El {
     col().gap(24.0)
 }
 
+pub struct Blocks {
+    pub first: Option<El>,
+    pub gap: f32,
+    pub rest: Vec<El>,
+}
+
+impl Blocks {
+    pub fn new(first: Option<El>, rest: Vec<El>) -> Blocks {
+        Blocks { first, gap: theme::space::S24, rest }
+    }
+
+    pub fn under(mut self, note: Option<El>) -> Blocks {
+        if let Some(note) = note {
+            let gap = if form::beside_clock() > 0.0 { theme::space::S8 } else { theme::space::S24 };
+            self.first = Some(col().w_full().gap(gap).child(note).children(self.first));
+        }
+        self
+    }
+}
+
+impl From<El> for Blocks {
+    fn from(page: El) -> Blocks {
+        Blocks::new(None, vec![page.w_full()])
+    }
+}
+
+pub fn led(title: &str, mut rows: Vec<El>, k: &Kit) -> Blocks {
+    let rest = if form::beside_clock() > 0.0 && rows.len() > 1 { rows.split_off(1) } else { Vec::new() };
+    let first = Some(section(title, rows, None, k));
+    if rest.is_empty() { Blocks::new(first, Vec::new()) } else { Blocks { gap: theme::space::S8, ..Blocks::new(first, vec![section("", rest, None, k)]) } }
+}
+
+pub fn blocks(told: Option<El>, blocks: Blocks) -> El {
+    let key = "settings-scroll";
+    let Blocks { first, gap, rest } = blocks;
+    let rest = (!rest.is_empty()).then(|| page().w_full().children(rest));
+    if form::beside_clock() <= 0.0 {
+        return scroll(col().gap(gap).children(first).children(rest));
+    }
+    let above = theme::space::S4;
+    let head = beside::head(key, above, col().w_full().gap(theme::space::S4).children(told).children(first));
+    let page = col().w_full().gap(gap).px(gutter()).pt(above).pb(32.0 + under()).child(head).children(rest);
+    beside::scrolls_headed_in::<Prefs>(key, scroller(), 0.0).child(page)
+}
+
+fn scroller() -> El {
+    col().w_full().grow(1.0).min_w(0.0).scroll(ScrollSpec { stick_bottom: false })
+}
+
+fn under() -> f32 {
+    let above_the_crease = form::shape().fold.is_some_and(|fold| fold.across);
+    if form::touch() && form::shape().keyboard == 0.0 && !above_the_crease { form::shape().safe[2] } else { 0.0 }
+}
+
 pub fn section(title: &str, rows: Vec<El>, footer: Option<String>, k: &Kit) -> El {
     let mut card = col().w_full().radius(theme::radius::CARD).fill(theme::raised());
     for (i, r) in rows.into_iter().enumerate() {
@@ -127,7 +185,7 @@ pub fn section(title: &str, rows: Vec<El>, footer: Option<String>, k: &Kit) -> E
     }
     let mut out = col().w_full().gap(8.0);
     if !title.is_empty() {
-        out = out.child(text(title.to_string()).font(k.text(TITLE)).color(theme::ink()));
+        out = out.child(told(text(title.to_string()).font(k.text(TITLE)).color(theme::ink())));
     }
     out = out.child(card);
     if let Some(footer) = footer {
@@ -163,17 +221,17 @@ pub fn words(value: impl Into<String>, k: &Kit) -> El {
     row().w_full().px(16.0).py(12.0).child(wrapped(text(here(&value.into())).font(k.text(META)).color(theme::ink2())).grow(1.0))
 }
 
-pub fn elsewhere(what: &str, k: &Kit) -> El {
-    wrapped(text(format!("{what} in Agenthail on {}.", crate::pairing::here())).key("settings-elsewhere").font(k.text(META)).color(theme::ink2()))
-}
-
 pub fn problem(value: impl Into<String>, k: &Kit) -> El {
     row().w_full().px(16.0).py(12.0).child(wrapped(text(here(&value.into())).font(k.text(META)).color(theme::fail())).grow(1.0))
 }
 
 pub fn failure(s: &Prefs, f: &Failure, k: &Kit) -> El {
     let f = &super::explain(s, f);
-    let color = if f.denied || f.uncertain { theme::you() } else { theme::fail() };
+    let color = match f.denied || f.uncertain {
+        true if form::touch() => theme::ink2(),
+        true => theme::you(),
+        false => theme::fail(),
+    };
     wrapped(text(here(&f.message)).font(k.text(META)).color(color))
 }
 
