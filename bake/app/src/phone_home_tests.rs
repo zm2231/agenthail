@@ -1,5 +1,5 @@
 use agenthail_ui::form;
-use feed::decisions::{Page, Part, Read};
+use feed::decisions::{Inbox, Page, Part, Read, Unread};
 
 use super::super::phone::*;
 use super::*;
@@ -286,7 +286,7 @@ fn unreachable_answer(dir: &Dir, screen: Screen, dark: bool) -> Runtime<App> {
     rt.update(|s, _| {
         let sent = std::mem::take(&mut s.ov.inbox.inbox.as_mut().unwrap().decisions);
         let heard = Read::Part(Part::of("", "", "", Ok(Page { decisions: sent, ..Default::default() })));
-        s.ov.inbox.inbox = Some(feed::decisions::Inbox::merged(None, heard, std::time::Instant::now()));
+        s.ov.inbox.inbox = Some(Inbox::merged(None, heard, std::time::Instant::now()));
         s.hosts.connected(feed::catalog::Client::new("http://127.0.0.1:1", "t"));
     });
     frames(&mut rt);
@@ -312,7 +312,7 @@ fn cards_open(rt: &Runtime<App>) -> Vec<String> {
 fn waiting(rt: &mut Runtime<App>, decisions: Vec<serde_json::Value>) {
     let decisions: Vec<feed::decisions::Decision> = serde_json::from_value(serde_json::Value::Array(decisions)).unwrap();
     rt.update(move |s, _| {
-        s.ov.inbox.inbox = Some(feed::decisions::Inbox { decisions, ..Default::default() });
+        s.ov.inbox.inbox = Some(Inbox { decisions, ..Default::default() });
         s.ov.needs = s.ov.d.needs_with(s.ov.inbox.inbox.as_ref());
     });
     frames(rt);
@@ -596,6 +596,25 @@ fn a_question_opens_while_the_computer_is_away_and_an_answer_that_fails_says_so(
     assert!(says(&rt, "Working when last seen"));
     let said = texts(&rt);
     assert!(said.iter().any(|t| t.starts_with("Not sent: ")), "{said:?}");
-    assert!(said.iter().any(|t| t == "Studio didn't answer this time, so what it last sent is shown."), "{said:?}");
-    assert!(!said.iter().any(|t| t.contains("This computer")), "{said:?}");
+    assert!(!said.iter().any(|t| t.contains("didn't answer") || t.contains("paired computers")), "the connection bar already says it is away: {said:?}");
+}
+
+#[test]
+fn a_computer_that_misses_one_read_is_named_and_its_questions_stay() {
+    if !isolated("home::phone::a_computer_that_misses_one_read_is_named_and_its_questions_stay") {
+        return;
+    }
+    on_a_phone();
+    let dir = Dir::new("phone-home-missed");
+    let mut rt = state(&dir, Screen::Cover, false, State::Busy);
+    let before = asks(&rt);
+    rt.update(|s, _| {
+        let sent = std::mem::take(&mut s.ov.inbox.inbox.as_mut().unwrap().decisions);
+        let now = std::time::Instant::now();
+        let heard = Inbox::merged(None, Read::Part(Part::of("", "", "", Ok(Page { decisions: sent, ..Default::default() }))), now);
+        s.ov.inbox.inbox = Some(Inbox::merged(Some(&heard), Read::Part(Part::of("", "", "", Err(Unread::Failed))), now));
+    });
+    frames(&mut rt);
+    assert_eq!(asks(&rt), before);
+    assert!(says(&rt, "Studio didn't answer this time, so what it last sent is shown."), "{:?}", texts(&rt));
 }

@@ -129,13 +129,15 @@ fn your_move(s: &App, moves: &[Move], k: &Kit, main_kit: &Kit) -> Vec<El> {
     if looking(s, moves) {
         return std::iter::once(heading("Your move", "home-move-looking", true, k)).chain(loading_rows("home-move", k)).collect();
     }
-    let notes = notes(s, k);
-    let problem = problem(s, k);
+    let away = crate::ui::connect::unreached(s);
+    let said: Vec<El> = if away { Vec::new() } else { problem(s, k).into_iter().chain(notes(s, k)).collect() };
+    let said = (!said.is_empty()).then(|| col().key("home-notes").w_full().gap(space::S4).pb(space::S8).children(said));
     if moves.is_empty() {
-        return match problem {
-            Some(problem) => [heading("Your move", "home-move-unread", true, k), problem].into_iter().chain(notes).collect(),
-            None => std::iter::once(settles(s, parts::words(nothing(s), BODY, theme::ink2(), k).wrap().py(space::S8).key("home-nothing"))).chain(notes).collect(),
+        let first = match (away, s.ov.own()) {
+            (false, Own::Failed) => heading("Your move", "home-move-unread", true, k),
+            (away, _) => settles(s, parts::words(if away { "Nothing needed you when last seen." } else { nothing(s) }, BODY, theme::ink2(), k).wrap().py(space::S8).key("home-nothing")),
         };
+        return std::iter::once(first).chain(said).collect();
     }
     let open = opened(s, moves).filter(|id| moves.iter().any(|m| m.id() == *id));
     let all = s.ov.open_lanes.contains(MORE_MOVES);
@@ -143,8 +145,7 @@ fn your_move(s: &App, moves: &[Move], k: &Kit, main_kit: &Kit) -> Vec<El> {
     let shown: Vec<&Move> = moves.iter().enumerate().filter(shown).map(|(_, m)| m).collect();
     let hidden = moves.len() - shown.len();
     let mut out = vec![move_heading(s, open.is_some(), k)];
-    out.extend(problem);
-    out.extend(notes);
+    out.extend(said);
     out.extend(shown.into_iter().map(|m| move_row(s, m, open.as_deref(), k, main_kit)));
     if all && moves.len() > SHOWN_MOVES || hidden > 0 {
         let label = if all { "Show fewer".to_string() } else { format!("Show {hidden} more") };
