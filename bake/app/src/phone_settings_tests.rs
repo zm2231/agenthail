@@ -428,6 +428,34 @@ fn on_the_folded_cover_a_page_starts_beside_the_clock_and_stays_put_when_the_com
     assert!((row(&rt, usage::TAB)[1] - usage[1]).abs() < 0.5, "the computer's settings stay where they were");
 }
 
+fn old_news(path: &str) -> Option<serde_json::Value> {
+    let mut reply = day_to_day(path)?;
+    if path == "/api/v1/snapshot" {
+        reply["daemon"]["stale"] = json!(true);
+    }
+    Some(reply)
+}
+
+#[test]
+fn what_limits_a_page_is_said_above_its_first_row_on_every_shape() {
+    if !isolated("settings_touch::phone::what_limits_a_page_is_said_above_its_first_row_on_every_shape") {
+        return;
+    }
+    begin(Permission::Allowed);
+    answer_with(old_news);
+    let top = |rt: &Runtime<Prefs>, words: &str| rt.elements().into_iter().find(|e| !e.exiting && !e.path.contains("settings-list/") && e.text.as_deref().is_some_and(|t| t.contains(words))).unwrap_or_else(|| panic!("{words} is on screen")).rect[1];
+    for screen in Screen::ALL {
+        let mut rt = fresh(screen, true);
+        waited(&mut rt);
+        at_page(&mut rt, 0);
+        assert!(top(&rt, "This may be out of date.") < top(&rt, "Notion"), "{}", screen.name());
+        at_page(&mut rt, 4);
+        rt.update(|s, _| s.preferences = Some(Err(feed::prefs::Failure { scope: "control", denied: true, ..feed::prefs::Failure::new("refused") })));
+        settle(&mut rt);
+        assert!(top(&rt, "read-only here") < top(&rt, "Waiting to go out"), "{}", screen.name());
+    }
+}
+
 fn forms(shots: &mut Shots, tag: &str) {
     for screen in Screen::ALL {
         let keyboard = if matches!(screen, Screen::Cover) { 300.0 } else { 335.0 };

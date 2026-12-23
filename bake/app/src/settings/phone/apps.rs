@@ -93,8 +93,7 @@ pub fn page(s: &Prefs, k: &Kit) -> Blocks {
     let stale = (base.daemon.stale == Some(true) && !standing::away(s)).then(|| base.daemon.refresh_error.clone().filter(|e| !e.is_empty()).map_or_else(|| "This may be out of date.".to_string(), |why| format!("This may be out of date. {why}")));
     let said = |words: String| parts::wrapped(text(parts::here(&words)).font(k.text(META)).color(theme::ink2()));
     let grants = s.overview.permissions.as_ref().and_then(|p| p.as_ref().ok());
-    let mut out = parts::led("", rows, k);
-    out.rest.extend(stale.map(said));
+    let mut out = parts::led("", rows, k).under(stale.map(said));
     out.rest.extend(s.notes.get(&Section::Overview).map(|f| parts::failure(s, f, k)));
     out.rest.extend(grants.and_then(|p| p.problem.clone()).filter(|p| !p.is_empty()).map(said));
     out.rest.extend(grants.and_then(refused).map(|words| col().key("settings-permissions-there").w_full().child(said(words))));

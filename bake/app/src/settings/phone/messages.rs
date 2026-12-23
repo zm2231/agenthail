@@ -289,8 +289,7 @@ pub fn page(s: &Prefs, k: &Kit) -> Blocks {
     rules.push(opens("New handoff", "settings-relay-new", Page::NewHandoff, locked, k));
     let mut groups: Vec<El> = h.channels.iter().map(|c| channel(c, k)).collect();
     groups.push(opens("New channel", "settings-channel-new", Page::NewChannel, locked, k));
-    let mut out = parts::led("Waiting to go out", first, k);
-    out.rest.extend(locked.then(|| parts::failure(s, &handoffs::read_only(s), k)));
+    let mut out = parts::led("Waiting to go out", first, k).under(locked.then(|| parts::failure(s, &handoffs::read_only(s), k)));
     out.rest.push(recent(s, h, now, k));
     out.rest.push(section("Automatic handoffs", rules, Some("When one chat finishes, its reply is sent to another.".into()), k));
     out.rest.push(section("Channels", groups, Some("Everyone in a channel receives what is sent to it.".into()), k));

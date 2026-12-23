@@ -131,6 +131,14 @@ impl Blocks {
     pub fn new(first: Option<El>, rest: Vec<El>) -> Blocks {
         Blocks { first, gap: theme::space::S24, rest }
     }
+
+    pub fn under(mut self, note: Option<El>) -> Blocks {
+        if let Some(note) = note {
+            let gap = if form::beside_clock() > 0.0 { theme::space::S8 } else { theme::space::S24 };
+            self.first = Some(col().w_full().gap(gap).child(note).children(self.first));
+        }
+        self
+    }
 }
 
 impl From<El> for Blocks {
