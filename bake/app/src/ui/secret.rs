@@ -15,7 +15,13 @@ const UNLISTED_KEPT_SECS: f64 = 600.0;
 pub struct Secrets {
     typed: HashMap<String, SecretInput>,
     asked: HashMap<String, Asked>,
-    chat: Option<String>,
+    shown_at: Option<Place>,
+}
+
+#[derive(Clone, PartialEq)]
+struct Place {
+    route: Option<agenthail_ui::nav::Route>,
+    panel: Option<String>,
 }
 
 struct Asked {
@@ -29,10 +35,15 @@ impl Secrets {
         self.typed.values().any(filled)
     }
 
+    #[cfg(test)]
+    pub fn held(&self, key: &str) -> Option<String> {
+        self.typed.get(key).map(|x| x.expose_secret(str::to_string))
+    }
+
     fn conceal(&mut self, request: Option<&str>) {
         for (key, secret) in &mut self.typed {
             if request.is_none_or(|r| request_of(key) == Some(r)) {
-                secret.conceal();
+                secret.set_revealed(false);
             }
         }
     }
@@ -85,9 +96,12 @@ fn in_decisions(s: &App) -> impl Iterator<Item = (&str, &str)> {
 }
 
 pub(crate) fn follow(s: &mut App) {
-    let chat = s.selected().map(str::to_string);
-    if s.secrets.chat != chat {
-        s.secrets.chat = chat;
+    let place = Some(Place {
+        route: s.route().cloned(),
+        panel: crate::over::panel::is_open(s).then(|| s.selected().and_then(|id| crate::session(s, id)).map(|x| super::panel::selected(s, x))).flatten(),
+    });
+    if s.secrets.shown_at != place {
+        s.secrets.shown_at = place;
         s.secrets.conceal(None);
     }
     if s.secrets.typed.is_empty() && s.typed.is_empty() {
@@ -181,9 +195,18 @@ pub(crate) fn answer_box(s: &App, request: &OpenRequest, qi: usize, q: &RequestQ
             }
         }) as Rc<dyn Fn(&mut App)>
     });
-    let input = match send.clone() {
-        Some(go) => input.on_submit(move |s: &mut App, _: &mut Tx| go(s)),
-        None => input,
+    let input = match send {
+        Some(go) => {
+            let enter = go.clone();
+            col().grow(1.0).min_w(0.0).child(input.on_submit(move |s: &mut App, _: &mut Tx| go(s))).on_key_preview(move |s: &mut App, ev: &KeyEvent, _: &mut Tx| {
+                let plain = ev.key == Key::Enter && ev.mods == Mods::default();
+                if plain {
+                    enter(s);
+                }
+                plain
+            })
+        }
+        None => col().grow(1.0).min_w(0.0).child(input),
     };
     let size = agenthail_ui::form::target(k.text_size(28.0));
     let toggle = col()
@@ -198,18 +221,9 @@ pub(crate) fn answer_box(s: &App, request: &OpenRequest, qi: usize, q: &RequestQ
         .justify_center()
         .hover(theme::hover())
         .child(icon(if shown { &glyphs::EYE_OFF } else { &glyphs::EYE }, k.text_size(16.0)).color(theme::ink2()))
+        .press_on_return()
         .on_press(move |s: &mut App| {
             s.secrets.typed.entry(eye.clone()).or_insert_with(blank).toggle_visibility();
         });
-    let field = row().w_full().items_center().pr(4.0).radius(theme::radius::CONTROL).fill(theme::raised()).border(1.0, theme::line()).child(col().grow(1.0).min_w(0.0).child(input)).child(toggle);
-    match send {
-        Some(go) => field.on_key_preview(move |s: &mut App, ev: &KeyEvent, _: &mut Tx| {
-            let plain = ev.key == Key::Enter && ev.mods == Mods::default();
-            if plain {
-                go(s);
-            }
-            plain
-        }),
-        None => field,
-    }
+    row().w_full().items_center().pr(4.0).radius(theme::radius::CONTROL).fill(theme::raised()).border(1.0, theme::line()).child(input).child(toggle)
 }

@@ -39,6 +39,14 @@ fn asked_unfocused(dir: &Dir, ask: serde_json::Value, answered: Arc<AtomicBool>,
     rt
 }
 
+fn held(rt: &Runtime<App>) -> Option<String> {
+    rt.state.secrets.held("ask-s|0")
+}
+
+fn sent_answers(actions: &Actions) -> Vec<serde_json::Value> {
+    actions.lock().unwrap().iter().map(|a| a["decision"]["answers"]["What is the token?"].clone()).collect()
+}
+
 fn seen(rt: &Runtime<App>, words: &str) -> bool {
     rt.elements().iter().any(|e| format!("{e:?}").contains(words))
 }
@@ -163,16 +171,17 @@ fn a_secret_answer_outlasts_a_question_list_read_without_the_agent() {
     send(&rt, Bg::RequestsInPart("lead".into(), Vec::new(), later(1)));
     settle(&mut rt);
     assert!(!shown(&rt, "other-ask-s|0"));
-    assert!(rt.state.secrets.holds_words(), "the agent couldn't be read, so the question may still be open");
+    assert_eq!(held(&rt).as_deref(), Some(FAKE), "the agent couldn't be read, so the question may still be open");
     send(&rt, Bg::Requests("lead".into(), vec![open], later(2)));
     settle(&mut rt);
     open_decisions(&mut rt);
-    assert!(shown(&rt, "other-ask-s|0") && rt.state.secrets.holds_words(), "it is back with what was typed");
+    assert!(shown(&rt, "other-ask-s|0"));
+    assert_eq!(held(&rt).as_deref(), Some(FAKE), "it is back with what was typed");
     send(&rt, Bg::RequestsInPart("lead".into(), Vec::new(), later(3)));
     settle(&mut rt);
     send(&rt, Bg::Requests("lead".into(), Vec::new(), later(2)));
     settle(&mut rt);
-    assert!(rt.state.secrets.holds_words(), "an older list says nothing");
+    assert_eq!(held(&rt).as_deref(), Some(FAKE), "an older list says nothing");
     send(&rt, Bg::Requests("lead".into(), Vec::new(), later(4)));
     settle(&mut rt);
     assert!(!rt.state.secrets.holds_words(), "a whole list without it means it is closed");
@@ -198,12 +207,13 @@ fn a_secret_answer_follows_its_chat_to_a_new_id() {
     send(&rt, Bg::Requests("lead-2".into(), vec![open], later(5)));
     send(&rt, Bg::Requests("lead".into(), Vec::new(), later(4)));
     settle(&mut rt);
-    assert!(rt.state.secrets.holds_words(), "an older list under the old id says nothing");
+    assert_eq!(held(&rt).as_deref(), Some(FAKE), "an older list under the old id says nothing");
     assert_eq!(rt.state.request_reads.asked(), reads);
     answered.store(true, Ordering::SeqCst);
     send(&rt, Bg::RequestsInPart("lead-2".into(), Vec::new(), later(6)));
     settle(&mut rt);
-    assert!(rt.state.secrets.holds_words() && rt.state.request_reads.asked() > reads, "the app asks whether it is closed");
+    assert!(rt.state.request_reads.asked() > reads, "the app asks whether it is closed");
+    assert_eq!(held(&rt).as_deref(), Some(FAKE));
     send(&rt, Bg::Requests("lead-2".into(), Vec::new(), later(7)));
     settle(&mut rt);
     assert!(!rt.state.secrets.holds_words());
@@ -218,7 +228,7 @@ fn a_secret_answer_stays_behind_when_switching_computers() {
     let mut rt = asked_for_a_secret(&dir, json!(true), Arc::new(AtomicBool::new(false)), &Actions::default());
     rt.paste(FAKE);
     settle(&mut rt);
-    assert!(rt.state.secrets.holds_words());
+    assert_eq!(held(&rt).as_deref(), Some(FAKE));
     rt.update(|s, _| {
         s.typed.insert("ask-1|0".into(), rune::TextEdit::new("ordinary"));
         crate::pairing::switch::signed_out(s);
@@ -333,22 +343,66 @@ fn go_to(rt: &mut Runtime<App>, chat: &'static str) {
 }
 
 #[test]
-fn a_revealed_secret_answer_is_hidden_again_on_coming_back_to_its_chat() {
-    if !isolated("lead_ask::secret_answer::a_revealed_secret_answer_is_hidden_again_on_coming_back_to_its_chat") {
+fn a_revealed_secret_answer_is_hidden_again_on_coming_back_and_still_sends_whole() {
+    if !isolated("lead_ask::secret_answer::a_revealed_secret_answer_is_hidden_again_on_coming_back_and_still_sends_whole") {
         return;
     }
-    let dir = Dir::new("secret-back");
-    let mut rt = asked_for_a_secret(&dir, json!(true), Arc::new(AtomicBool::new(false)), &Actions::default());
-    rt.paste(FAKE);
+    let leave: [(&str, fn(&mut Runtime<App>)); 3] = [
+        ("another chat", |rt| {
+            go_to(rt, "other");
+            go_to(rt, "lead");
+            open_decisions(rt);
+        }),
+        ("another panel tab", |rt| {
+            rt.update(|s, _| crate::ui::panel::select(s, crate::ui::panel::OVERVIEW));
+            settle(rt);
+            open_decisions(rt);
+        }),
+        ("a closed panel", |rt| {
+            rt.update(|s, _| s.ov.inspector.set_open(false));
+            settle(rt);
+            open_decisions(rt);
+        }),
+    ];
+    for (how, back) in leave {
+        let dir = Dir::new("secret-back");
+        let actions = Actions::default();
+        let mut rt = asked_as(&dir, lone(json!(true)), Arc::new(AtomicBool::new(false)), &actions);
+        rt.paste(FAKE);
+        settle(&mut rt);
+        press(&mut rt, "reveal-ask-s|0");
+        settle(&mut rt);
+        assert_eq!(eye(&rt).as_deref(), Some("Hide answer"), "{how}");
+        back(&mut rt);
+        assert!(shown(&rt, "other-ask-s|0"), "{how}: the question is back on screen");
+        assert_eq!(eye(&rt).as_deref(), Some("Show answer"), "{how}: coming back shows it hidden");
+        assert!(!seen(&rt, "fake-value"), "{how}");
+        assert_eq!(held(&rt).as_deref(), Some(FAKE), "{how}: and still holds exactly what was typed");
+        press(&mut rt, "answer-send");
+        until(&mut rt, |_| !actions.lock().unwrap().is_empty());
+        assert_eq!(sent_answers(&actions), vec![json!(FAKE)], "{how}: Send gives the agent what was typed, not the dots");
+    }
+}
+
+#[test]
+fn return_on_the_show_answer_button_shows_it_and_sends_nothing() {
+    if !isolated("lead_ask::secret_answer::return_on_the_show_answer_button_shows_it_and_sends_nothing") {
+        return;
+    }
+    let dir = Dir::new("secret-eye-return");
+    let actions = Actions::default();
+    let mut rt = asked_as(&dir, lone(json!(true)), Arc::new(AtomicBool::new(false)), &actions);
+    rt.paste("fake-token");
     settle(&mut rt);
-    press(&mut rt, "reveal-ask-s|0");
+    rt.update(|_, tx| tx.focus("reveal-ask-s|0", true));
     settle(&mut rt);
-    assert_eq!(eye(&rt).as_deref(), Some("Hide answer"));
-    go_to(&mut rt, "other");
-    go_to(&mut rt, "lead");
-    open_decisions(&mut rt);
-    assert_eq!(eye(&rt).as_deref(), Some("Show answer"), "coming back shows it hidden");
-    assert!(!seen(&rt, "fake-value") && rt.state.secrets.holds_words(), "and still holds what was typed, in memory");
+    rt.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
+    for _ in 0..30 {
+        rt.frame(DT);
+    }
+    assert!(actions.lock().unwrap().is_empty(), "Return on the eye doesn't send: {:?}", actions.lock().unwrap());
+    assert_eq!(eye(&rt).as_deref(), Some("Hide answer"), "it shows the answer");
+    assert_eq!(held(&rt).as_deref(), Some("fake-token"));
 }
 
 #[test]
@@ -395,7 +449,8 @@ fn a_secret_question_never_offers_a_plain_field() {
         }
         rt.paste("fake-token");
         settle(&mut rt);
-        assert!(rt.state.typed.is_empty() && rt.state.composer.text.is_empty() && rt.state.secrets.holds_words(), "{name}: what's typed is held as a secret");
+        assert!(rt.state.typed.is_empty() && rt.state.composer.text.is_empty(), "{name}: nothing goes to an ordinary field");
+        assert_eq!(rt.state.secrets.held(&format!("ask-s|{field}")).as_deref(), Some("fake-token"), "{name}: what's typed is held as a secret");
         assert!(!seen(&rt, "fake-token"), "{name}: and shown nowhere");
     }
 }
@@ -413,7 +468,8 @@ fn a_paste_with_nothing_focused_goes_to_the_open_secret_question_never_the_messa
         rt.paste("fake-token");
         settle(&mut rt);
         assert!(rt.state.composer.text.is_empty(), "a paste with nothing focused stays out of the message box");
-        assert!(rt.state.secrets.holds_words() && rt.state.typed.is_empty(), "it goes into the hidden field");
+        assert!(rt.state.typed.is_empty());
+        assert_eq!(held(&rt).as_deref(), Some("fake-token"), "it goes into the hidden field");
         assert_eq!(focused(&mut rt).as_deref(), Some("other-ask-s|0"), "which takes the focus");
         rt.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
         for _ in 0..30 {
@@ -448,10 +504,13 @@ fn a_refused_secret_answer_is_hidden_kept_for_another_try_and_never_turned_into_
     settle(&mut rt);
     assert_eq!(actions.lock().unwrap().len(), 1, "one answer, refused");
     assert_eq!(eye(&rt).as_deref(), Some("Show answer"), "a refused answer is hidden again");
-    assert!(rt.state.secrets.holds_words(), "and kept, in memory, to try again");
+    assert_eq!(held(&rt).as_deref(), Some("fake-token"), "and kept exactly, in memory, to try again");
     assert!(rt.state.composer.text.is_empty() && rt.state.typed.is_empty(), "never put back into the message box or an ordinary field");
     assert!(!seen(&rt, "fake-token") && !crate::over::layout::encode(&rt.state).contains("fake-token"), "and shown or saved nowhere");
     assert!(rt.state.status_line.values().chain(rt.state.answer_status.values()).all(|l| !l.contains("fake-token")));
+    press(&mut rt, "answer-send");
+    until(&mut rt, |s| actions.lock().unwrap().len() == 2 && s.answering.is_none());
+    assert_eq!(sent_answers(&actions), vec![json!("fake-token"), json!("fake-token")], "trying again sends what was typed, not the dots");
 }
 
 #[test]
