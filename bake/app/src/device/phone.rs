@@ -17,6 +17,7 @@ use super::keychain::Keychain;
 use super::settle::Settle;
 pub use super::camera::camera;
 pub use super::over::with_settings;
+pub use super::shutter::{take_photo, takes_photos};
 use crate::{AMBIENT_FPS, App, init, link, on_focus, on_key, on_quit, poll, ui};
 
 thread_local! {
@@ -96,15 +97,20 @@ pub fn in_window(slot: &rune::NativeView) -> bool {
     shown
 }
 
+pub(super) fn update(then: impl FnOnce(&mut App, &mut rune::Tx) + Send + 'static) {
+    HANDLE.with(|h| {
+        if let Some(handle) = h.get() {
+            handle.update(then);
+        }
+    });
+}
+
 pub fn open_url(url: &str) {
     let url = url.to_string();
-    HANDLE.with(|h| {
-        let Some(handle) = h.get() else { return };
-        handle.update(move |s: &mut App, tx| {
-            if tx.open_url(&url).is_err() {
-                crate::over::say_here(s, "That link couldn't be opened.".into());
-            }
-        });
+    update(move |s, tx| {
+        if tx.open_url(&url).is_err() {
+            crate::over::say_here(s, "That link couldn't be opened.".into());
+        }
     });
 }
 
@@ -130,8 +136,8 @@ impl Platform for Phone {
         feed::platform::read_file(path, most)
     }
 
-    fn convert_image(&self, _: &Path, _: Convert) -> Result<Vec<u8>, String> {
-        Err("This picture's format can't be read on the phone yet.".into())
+    fn convert_image(&self, input: &Path, to: Convert) -> Result<Vec<u8>, String> {
+        super::convert::convert(input, to)
     }
 
     fn keep(&self) -> Option<&dyn Keep> {
