@@ -1,5 +1,5 @@
 use feed::voice::{ELSEWHERE, MIC_SETTINGS, MIC_WHERE, OCCUPIED, Pick, Role, matching, without_tools_notice};
-use rune::{Cx, El, Key, KeyEvent, ScrollSpec, Tx, col, el, icon, row, text, text_input};
+use rune::{Cx, El, Key, KeyEvent, ScrollSpec, TextStyle, Tx, col, el, icon, row, text, text_input};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, KitCx};
 use rune_theme_opencode::icons as theme_icons;
 
@@ -62,7 +62,8 @@ fn header(w: &Win, k: &Kit) -> El {
 pub(super) fn goes_to(w: &Win) -> String {
     match w.call.route_name() {
         Some(name) => format!("Routed to {name}"),
-        None if w.call.routed() => format!("Calls {}", shown_name(w)),
+        None if w.call.has_local_call() && w.call.routed() => format!("Calls {}", shown_name(w)),
+        None if !w.call.has_local_call() && !destination(w).0.is_empty() => format!("Calls {}", shown_destination(w).1),
         None => "Codex Voice · Agenthail orchestrator".into(),
     }
 }
@@ -299,10 +300,13 @@ pub(super) fn route_field(w: &Win, k: &Kit) -> El {
         .grow(1.0)
         .min_w(0.0)
         .color(theme::ink())
-        .placeholder("Find a chat or project lead, or type an ID or alias", ink3())
+        .placeholder(if form::touch() { "Find a chat or project lead" } else { "Find a chat or project lead, or type an ID or alias" }, ink3())
         .on_edit(|w: &mut Win| &mut w.route_edit)
-        .on_input_change(|w: &mut Win, _: &mut Tx| {
+        .on_input_change(|w: &mut Win, tx: &mut Tx| {
             w.held = None;
+            if form::touch() {
+                tx.scroll_to_y("voice-body", 0.0);
+            }
             if w.route_edit.text.trim().is_empty() {
                 w.picking = None;
             } else {
@@ -430,7 +434,12 @@ fn pick_list(w: &Win, k: &Kit) -> Option<El> {
             .py(5.0)
             .radius(6.0)
             .focusable(true)
-            .on_press(move |w: &mut Win| w.pick(&chosen))
+            .on_press(move |w: &mut Win, tx: &mut Tx| {
+                w.pick(&chosen);
+                if form::touch() {
+                    tx.blur();
+                }
+            })
             .child(text(feed::derive::text::preview(&pick.label())).font(k.text(BODY)).color(theme::ink()).truncate())
             .child(text(feed::derive::text::preview(&pick.status)).font(k.text(META)).color(ink2()).truncate());
         r = if i == at { r.fill(hover()) } else { r.hover(hover()) };
@@ -555,10 +564,15 @@ fn occupied(w: &Win) -> bool {
     w.call.state.as_ref().is_some_and(|s| s.occupied)
 }
 
+fn cut_short(label: String) -> impl FnOnce(TextStyle, rune::Color) -> El {
+    move |font, ink| text(label).font(font).color(ink).truncate().shrink().min_w(0.0)
+}
+
 pub(super) fn call_button(w: &Win, k: &Kit) -> El {
     let (id, shown) = shown_destination(w);
     let label = if id.is_empty() { "Talk to orchestrator".to_string() } else { format!("Call {shown}") };
-    Button::new(label)
+    Button::new(label.clone())
+        .label_with(cut_short(label))
         .variant(ButtonVariant::Contrast)
         .icon(&icons::PHONE)
         .disabled(!w.call.can_call())
@@ -604,7 +618,8 @@ pub(super) fn transfer(w: &Win, k: &Kit) -> Option<El> {
         return None;
     }
     let label = if route.is_empty() { "Return to orchestrator".to_string() } else { format!("Transfer to {shown}") };
-    let button = small(label, ButtonVariant::Neutral)
+    let button = small(&label, ButtonVariant::Neutral)
+        .label_with(cut_short(label))
         .disabled(w.call.working())
         .on_press(|w: &mut Win| {
             commit_route(w);
@@ -612,7 +627,9 @@ pub(super) fn transfer(w: &Win, k: &Kit) -> Option<El> {
             w.act(|call| call.transfer(&target));
         })
         .build(k)
-        .key("voice-transfer");
+        .key("voice-transfer")
+        .shrink()
+        .min_w(0.0);
     Some(button)
 }
 

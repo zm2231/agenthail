@@ -93,14 +93,17 @@ fn trouble(w: &Win, shape: Shape, k: &Kit) -> Option<El> {
     let room = shape.size.1 - shape.safe[0] - shape.safe[2].max(shape.keyboard);
     let most = room * TROUBLE_MOST;
     (!said.is_empty() && room >= TROUBLE_ROOM).then(|| {
-        let said = col().w_full().gap(space::S12).px(space::S16).pt(space::S12).children(said);
+        let said = col().w_full().gap(space::S12).px(space::S16).pt(space::S12).pb(space::S8).children(said);
         col().key("voice-trouble").w_full().shrink_by(0.0).max_h(most).scroll(ScrollSpec { stick_bottom: false }).child(middle(said))
     })
 }
 
 fn said_so_far(w: &Win, k: &Kit) -> El {
-    let body = col().w_full().child(view::body(w, reroute(w, k), k)).children(routing(w, k).map(|r| r.px(space::S16).pb(space::S16)));
-    col().key("voice-body").w_full().grow(1.0).shrink().min_h(0.0).scroll(ScrollSpec { stick_bottom: true }).scroll_edge_fade(24.0).child(middle(body))
+    let picking = w.picking.is_some();
+    let above = if picking { col() } else { view::body(w, reroute(w, k), k) };
+    let routing = routing(w, k).map(|r| r.px(space::S16).pt(if picking { space::S12 } else { 0.0 }).pb(space::S16));
+    let body = col().w_full().child(above).children(routing);
+    col().key("voice-body").w_full().grow(1.0).shrink().min_h(0.0).scroll(ScrollSpec { stick_bottom: !picking }).scroll_edge_fade(24.0).child(middle(body))
 }
 
 fn routing(w: &Win, k: &Kit) -> Option<El> {
@@ -139,7 +142,7 @@ fn controls(w: &Win, k: &Kit) -> El {
     } else if let Some(ending) = view::hanging_up(w, k) {
         dock.children(ending)
     } else if !w.call.has_local_call() {
-        dock.child(view::call_button(w, k)).children(view::cannot_call(w, k)).children(view::unroute(w, k))
+        dock.child(view::call_button(w, k)).children(view::cannot_call(w, k)).children(w.picking.is_none().then(|| view::unroute(w, k)).flatten())
     } else {
         let side = |button: El| el().w(1.0).grow(1.0).child(button.w_full());
         dock.children(w.call.connected_call().then(|| typing(w, k)))

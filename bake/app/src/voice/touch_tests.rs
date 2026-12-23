@@ -209,6 +209,49 @@ fn choosing_another_chat_in_a_call_shows_the_field_only_when_asked() {
 }
 
 #[test]
+fn choosing_a_chat_keeps_the_field_its_matches_and_the_whole_call_button_in_view() {
+    if !alone("choosing_a_chat_keeps_the_field_its_matches_and_the_whole_call_button_in_view") {
+        return;
+    }
+    for size in [PHONE, COVER, UPRIGHT] {
+        let mut rt = opened(size, "ready");
+        rt.update(|w, _| {
+            scenes::roster(w);
+            for pick in &mut w.picks {
+                pick.title = "The phone and folding phone layout audit for the installed app, first and second pass".into();
+            }
+        });
+        press(&mut rt, "voice-route");
+        rt.set_safe_area([TOP, 0.0, KEYBOARD, 0.0]);
+        settle(&mut rt);
+        rt.paste("s");
+        settle(&mut rt);
+        rt.paste("h");
+        settle(&mut rt);
+        assert_eq!(rt.state.route_edit.text, "sh", "{size:?}: typing carries on once matches show");
+        let header = rect(&rt, "voice-header").unwrap();
+        let field = rect(&rt, "voice-route").unwrap();
+        assert!(field[1] >= header[1] + header[3], "{size:?}: the field {field:?} is under the header {header:?}");
+        let call = rect(&rt, "voice-call").unwrap();
+        let first = rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("voice-pick-"))).map(|e| e.rect).next().unwrap();
+        assert!(first[1] >= field[1] + field[3] && first[1] + TARGET <= call[1], "{size:?}: the first match {first:?} is not above {call:?}");
+        let label = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.starts_with("Call The phone"))).expect("the button names the chat").rect;
+        assert!(label[0] >= call[0] && label[0] + label[2] <= call[0] + call[2], "{size:?}: {label:?} runs out of {call:?}");
+        assert!(says(&rt, "Calls The phone"), "{size:?}: the header names whom the button calls");
+        let pick = rt.elements().into_iter().filter_map(|e| e.key).find(|k| k.starts_with("voice-pick-")).unwrap();
+        press(&mut rt, &pick);
+        let chosen = rt.state.route_edit.text.clone();
+        rt.paste("x");
+        settle(&mut rt);
+        assert_eq!(rt.state.route_edit.text, chosen, "{size:?}: choosing a chat ends typing");
+        rt.set_safe_area([TOP, 0.0, FOOT, 0.0]);
+        settle(&mut rt);
+        let (field, call) = (rect(&rt, "voice-route").unwrap(), rect(&rt, "voice-call").unwrap());
+        assert!(field[1] >= header[1] + header[3] && field[1] + field[3] <= call[1], "{size:?}: the chosen chat {field:?} is out of view");
+    }
+}
+
+#[test]
 fn starting_a_new_conversation_is_confirmed_where_the_call_button_was() {
     if !alone("starting_a_new_conversation_is_confirmed_where_the_call_button_was") {
         return;

@@ -91,30 +91,36 @@ a conversational Codex Voice call. Ask about your agents, discuss a plan, or ask
 the orchestrator to create an agent and send it work. It uses one persistent Codex
 Desktop thread with the packaged Agenthail Operations skill, not on-device
 dictation. Your Codex account must support native Voice, and a paired phone must
-have control permission. With several computers paired, Settings > **Voice**
-chooses which one runs the orchestrator.
+have control permission. On iPhone the call runs on the computer the app is
+showing, and the call screen names it.
 
-Live conversation and agent activity remain visible. **Open full timeline**
-opens the same ordinary session; on iPhone it closes the Voice screen, the call
-keeps going, and **Return to call** at the top of the session reopens it. Enter a session ID or alias to route the call to
-that exact session; during a call, **Transfer to session** moves it there,
-**Return to orchestrator** moves it back, and **Stop selected session** stops
-that session's running turn without hanging up. **Hang up** ends audio, not agent
-work; closing the Voice window on the Mac also ends the call. Call again to
-resume the same orchestrator. Native approvals may still need attention on your
-Mac.
+Live conversation and agent activity remain visible. **Open timeline** opens the
+same ordinary chat; on iPhone it closes the call screen and the call keeps going.
+**Call this chat…** in a chat's menu, or a chat chosen under **Chat route**,
+routes the call to that exact chat. During a call, choose another chat (on iPhone,
+**Talk to another chat** shows the field) and **Transfer to** that chat moves the
+call there, **Return to orchestrator** moves it back, and **Stop selected chat**
+stops that chat's running turn without hanging up. **Hang up** ends audio, not
+agent work; closing the Voice window on the Mac also ends the call. Call again to
+resume the same orchestrator. Native approvals may still need attention on your Mac.
 
 On iPhone the call is a system call: it shows in the status bar and the
-Lock Screen call controls, and it keeps going when you close the Voice screen,
-switch apps or lock the phone. **Return to call** reopens it. Hang up in the app
-or with the system call controls; force-quitting the app ends the call.
+Lock Screen call controls, and it keeps going when you close the call screen,
+switch apps or lock the phone. **Return to call** at the top of every page reopens
+it. If the app moves to another computer during a call, the call stays on the
+computer it started on, and both the strip and the call screen name that computer.
+Hang up in the app or with the system call controls; force-quitting the app ends
+the call. If the call ends by itself, the strip stays and the call screen says why.
 While the microphone is muted or the call is on hold, nothing you say is sent
 as a request and the operator cannot move the call or message a coordinator.
 
 The Mac asks for microphone access on the first call. If access is off, the Voice
 window says so and **Open System Settings** goes to Privacy & Security >
-Microphone. Only one device holds a call at a time; another device's call shows
-as in use until it hangs up there.
+Microphone. On iPhone, the call screen says so and **Open Settings** goes to
+Agenthail's page in the Settings app.
+
+Only one device holds a call at a time; another device's call shows as in use
+until it hangs up there.
 
 See [Voice setup, capabilities, and verification](maintainers/codex-voice.md).
 
