@@ -5,8 +5,7 @@ import http from 'node:http';
 import path from 'node:path';
 import test from 'node:test';
 import os from 'node:os';
-import { encodedBytes, excerpt, Output } from '../output.mjs';
-import { Tabs } from '../tabs.mjs';
+import { encodedBytes, excerpt, Output, Tabs } from '@zmerchant/browser-tabs';
 import { call, callWith, parentOf, processesUnder, startHost } from './support.mjs';
 
 const LIMIT = 16 << 10;

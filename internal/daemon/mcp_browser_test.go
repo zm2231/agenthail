@@ -276,3 +276,71 @@ func TestTextAndLinksFitTheResultAndAScreenshotIsSavedOnlyInsideTheSessionsFolde
 		t.Fatalf("a screenshot was written outside the session's folders: %v", entries)
 	}
 }
+
+func TestAnAgentRunsJavaScriptOnlyInItsOwnTabAndWaitsForASelectorOrAnExpression(t *testing.T) {
+	f := newBrowserFixture(t)
+	eventually(t, "the browser host answers", func() bool { return f.host.Status().State != browserhost.StateUnavailable })
+	tab := browse(t, f.parent, map[string]any{"action": "open", "url": f.page})["tab"].(string)
+	evaluate := func(args map[string]any) map[string]any {
+		t.Helper()
+		args["action"], args["tab"] = "evaluate", tab
+		return browse(t, f.parent, args)
+	}
+
+	if out := evaluate(map[string]any{"expression": "document.title"}); out["result"] != "Counter" {
+		t.Fatalf("evaluate = %v", out)
+	}
+	snapshot := browse(t, f.parent, map[string]any{"action": "snapshot", "tab": tab})["snapshot"].(string)
+	ref := regexp.MustCompile(`button "Press" \[ref=(\w+)\]`).FindStringSubmatch(snapshot)
+	if ref == nil {
+		t.Fatalf("no button ref in %s", snapshot)
+	}
+	if out := evaluate(map[string]any{"expression": "element => element.textContent", "ref": ref[1]}); out["result"] != "Press" {
+		t.Fatalf("evaluate with a ref = %v", out)
+	}
+
+	later := `setTimeout(() => { out.innerHTML = '<b id="late">late</b>'; window.late = true }, 300); 1`
+	for _, until := range []map[string]any{{"selector": "#late"}, {"expression": "window.late === true"}} {
+		evaluate(map[string]any{"expression": "out.innerHTML = ''; window.late = false; " + later})
+		until["action"], until["tab"], until["seconds"] = "wait", tab, 10
+		browse(t, f.parent, until)
+		if out := evaluate(map[string]any{"expression": "out.textContent"}); out["result"] != "late" {
+			t.Fatalf("after waiting for %v the page reads %v", until, out["result"])
+		}
+	}
+
+	long := evaluate(map[string]any{"expression": "'<'.repeat(20000) + 'end'"})
+	if whole, err := os.ReadFile(long["file"].(string)); err != nil || long["truncated"] != true || len(whole) != 20003 {
+		t.Fatalf("a long result: truncated %v, file of %d bytes, err %v", long["truncated"], len(whole), err)
+	}
+
+	for expression, want := range map[string]string{
+		"new Promise(() => {})":         "timeout",
+		"for (;;) {}":                   "timeout",
+		"(() => { throw Error('no') })": "evaluate_failed",
+		" ":                             "invalid",
+	} {
+		if code := refusalCode(t, f.parent, "agenthail_browser", map[string]any{"action": "evaluate", "tab": tab, "expression": expression, "seconds": 1}); code != want {
+			t.Errorf("evaluate %s: code %q, want %q", expression, code, want)
+		}
+	}
+	if out := evaluate(map[string]any{"expression": "document.title"}); out["result"] != "Counter" {
+		t.Fatalf("the tab after a stuck script = %v", out)
+	}
+	if code := refusalCode(t, f.child, "agenthail_browser", map[string]any{"action": "evaluate", "tab": tab, "expression": "1"}); code != "not_found" {
+		t.Fatalf("another session's evaluate: code %q", code)
+	}
+}
+
+func TestTheDaemonOutwaitsTheBrowserHost(t *testing.T) {
+	for _, input := range []mcpBrowserInput{{Action: "wait"}, {Action: "evaluate"}, {Action: "evaluate", Seconds: 300}} {
+		input.Tab = "t1"
+		params, timeout, err := browserCall("from", input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if host := time.Duration(params["timeoutMs"].(int)) * time.Millisecond; host != 30*time.Second || timeout < host+20*time.Second {
+			t.Errorf("%s for %d seconds: the host has %s and the daemon %s", input.Action, input.Seconds, host, timeout)
+		}
+	}
+}

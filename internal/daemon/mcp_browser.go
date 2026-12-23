@@ -8,19 +8,19 @@ import (
 	"github.com/zm2231/agenthail/internal/browserhost"
 )
 
-const browserHowTo = "Drive this tab with snapshot, then act on a ref from it (kind click, type, select, hover, drag, press or upload); refs last until the next snapshot. snapshot interactive lists only what you can act on; ref or selector narrows it to one part, depth to fewer levels. To read, use text (scroll loads a lazy page to its end first) and links. A result too long to return whole comes back cut, with the file that holds all of it; a snapshot file's refs work too. scroll moves the page or the container that scrolls (to top or bottom, by pixels, or a ref into view) and says whether it moved. dismiss closes a cookie banner or modal by Escape or its Close button. screenshot saves a PNG of the view, the whole page (fullPage) or one ref, to path if you give one. Use wait for text, a ref, a URL or network idle. A dialog blocks the page until you answer it with dialog. Tabs stay open between turns; close the ones you opened before you reply unless the person uses them."
+const browserHowTo = "Drive this tab with snapshot, then act on a ref from it (kind click, type, select, hover, drag, press or upload); refs last until the next snapshot. snapshot interactive lists only what you can act on; ref or selector narrows it to one part, depth to fewer levels. To read, use text (scroll loads a lazy page to its end first) and links. A result too long to return whole comes back cut, with the file that holds all of it; a snapshot file's refs work too. scroll moves the page or the container that scrolls (to top or bottom, by pixels, or a ref into view) and says whether it moved. dismiss closes a cookie banner or modal by Escape or its Close button. screenshot saves a PNG of the view, the whole page (fullPage) or one ref, to path if you give one. open, navigate, act and dialog wait up to two seconds for the page to finish changing; settled false means it had not, and opened lists tabs the page opened, which are yours too. Use wait for visible text, a ref, a selector, an expression that turns true, a URL or network idle. evaluate runs JavaScript in the page and returns its value, for what the other actions can't read or do. A dialog blocks the page until you answer it with dialog. Tabs stay open between turns; close the ones you opened before you reply unless the person uses them."
 
 const browserTextLimit = mcpOutputLimit - 512
 
 type mcpBrowserInput struct {
-	Action      string   `json:"action" jsonschema:"servers, open, navigate, snapshot, text, links, scroll, dismiss, screenshot, act, wait, dialog, resize, list or close."`
+	Action      string   `json:"action" jsonschema:"servers, open, navigate, snapshot, text, links, scroll, dismiss, screenshot, act, wait, evaluate, dialog, resize, list or close."`
 	Tab         string   `json:"tab,omitempty" jsonschema:"Tab id from open or list."`
 	URL         string   `json:"url,omitempty" jsonschema:"open, navigate; wait: a URL part to reach."`
 	FullPage    bool     `json:"fullPage,omitempty" jsonschema:"screenshot: the whole scrollable page instead of the view."`
 	Path        string   `json:"path,omitempty" jsonschema:"screenshot: a new absolute .png path in your folders to save to."`
 	Kind        string   `json:"kind,omitempty" jsonschema:"act: click, type, select, hover, drag, press or upload."`
-	Ref         string   `json:"ref,omitempty" jsonschema:"A ref from the latest snapshot: the element, or for snapshot, text and links that part; scroll: into view, or inside it with to or by."`
-	Selector    string   `json:"selector,omitempty" jsonschema:"snapshot, text, links: a CSS selector instead of ref."`
+	Ref         string   `json:"ref,omitempty" jsonschema:"A ref from the latest snapshot: the element, or for snapshot, text and links that part; evaluate: passed to your function; scroll: into view, or inside it with to or by."`
+	Selector    string   `json:"selector,omitempty" jsonschema:"snapshot, text, links: a CSS selector instead of ref; wait: a selector to become visible."`
 	Interactive bool     `json:"interactive,omitempty" jsonschema:"snapshot: only elements you can act on."`
 	Depth       *int     `json:"depth,omitempty" jsonschema:"snapshot: at most this many levels."`
 	Scroll      bool     `json:"scroll,omitempty" jsonschema:"text: scroll to the end first so lazy parts load."`
@@ -31,8 +31,9 @@ type mcpBrowserInput struct {
 	Key         string   `json:"key,omitempty" jsonschema:"act press: a key such as Enter."`
 	Values      []string `json:"values,omitempty" jsonschema:"act select: option values or labels."`
 	Files       []string `json:"files,omitempty" jsonschema:"act upload: file paths on this host."`
+	Expression  string   `json:"expression,omitempty" jsonschema:"evaluate: JavaScript to run in the page: an expression, a function (given the ref's element) or statements; wait: an expression to become true."`
 	Idle        bool     `json:"idle,omitempty" jsonschema:"wait, scroll: for network idle."`
-	Seconds     int      `json:"seconds,omitempty" jsonschema:"wait: at most 30, the default."`
+	Seconds     int      `json:"seconds,omitempty" jsonschema:"wait, evaluate: at most 30, the default."`
 	Accept      bool     `json:"accept,omitempty" jsonschema:"dialog: true accepts, false dismisses."`
 	Width       int      `json:"width,omitempty" jsonschema:"resize: viewport width in CSS pixels."`
 	Height      int      `json:"height,omitempty" jsonschema:"resize: viewport height in CSS pixels."`
@@ -117,11 +118,11 @@ func browserCall(owner string, input mcpBrowserInput) (map[string]any, time.Dura
 			params[key] = value
 		}
 	case "wait":
-		seconds := min(max(input.Seconds, 0), 30)
-		if seconds == 0 {
-			seconds = 30
+		for key, value := range map[string]any{"text": input.Text, "ref": input.Ref, "selector": input.Selector, "expression": input.Expression, "url": input.URL, "idle": input.Idle, "timeoutMs": input.waitMs()} {
+			params[key] = value
 		}
-		for key, value := range map[string]any{"text": input.Text, "ref": input.Ref, "url": input.URL, "idle": input.Idle, "timeoutMs": seconds * 1000} {
+	case "evaluate":
+		for key, value := range map[string]any{"limit": browserTextLimit, "expression": input.Expression, "ref": input.Ref, "timeoutMs": input.waitMs()} {
 			params[key] = value
 		}
 	case "dialog":
@@ -131,7 +132,7 @@ func browserCall(owner string, input mcpBrowserInput) (map[string]any, time.Dura
 		params["width"], params["height"] = input.Width, input.Height
 	case "list", "close", "dismiss":
 	default:
-		return nil, 0, refuse("invalid", "action must be servers, open, navigate, snapshot, text, links, scroll, dismiss, screenshot, act, wait, dialog, resize, list or close.")
+		return nil, 0, refuse("invalid", "action must be servers, open, navigate, snapshot, text, links, scroll, dismiss, screenshot, act, wait, evaluate, dialog, resize, list or close.")
 	}
 	return params, timeout, nil
 }
@@ -150,9 +151,16 @@ func (d *Daemon) browserRefusal(err error) error {
 	}
 }
 
+func (input mcpBrowserInput) waitMs() int {
+	if input.Seconds <= 0 {
+		return 30_000
+	}
+	return min(input.Seconds, 30) * 1000
+}
+
 func (input mcpBrowserInput) mcpTimeout() time.Duration {
 	if input.Action == "open" {
-		return 11 * time.Minute
+		return 12 * time.Minute
 	}
 	return time.Minute
 }
