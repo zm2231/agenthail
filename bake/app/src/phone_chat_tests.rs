@@ -164,6 +164,9 @@ fn on_touch_the_waiting_line_is_two_lines_a_finger_tall_and_opens_the_question_i
             asking(&mut rt, "q2");
             let named = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("question-line-named")).and_then(|e| e.text);
             assert_eq!(named.as_deref(), Some(ASKS[1].1), "{at}: with three waiting, the line names the one on show");
+            let line_words = rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("/question-line/") && e.text.as_deref().is_some_and(|t| t.starts_with("Waiting on you"))).and_then(|e| e.text);
+            let button = rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("/show-panel/") && e.text.is_some()).and_then(|e| e.text);
+            assert_eq!((line_words.as_deref(), button.as_deref()), (Some("Waiting on you · 3 questions"), Some("3")), "{at}: the panel button counts the same three questions as the line");
             let line = presented(&rt, "question-line");
             let (x, y) = (line[0] + line[2] / 2.0, line[1] + line[3] / 2.0);
             let tap = |rt: &mut Runtime<App>| {
@@ -181,6 +184,8 @@ fn on_touch_the_waiting_line_is_two_lines_a_finger_tall_and_opens_the_question_i
             }
             tap(&mut rt);
             assert!(rt.state.tab == crate::ui::panel_decisions::DECISIONS, "{at}: a tap opens Decisions");
+            let tab = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.starts_with("Decisions"))).and_then(|e| e.text);
+            assert_eq!(tab.as_deref(), Some("Decisions · 3"), "{at}: and so does the tab");
             let heading = rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("/own-asks/") && e.text.as_deref() == Some(ASKS[1].1)).map(|e| e.rect);
             let view = presented(&rt, "panel-decisions");
             assert!(heading.is_some_and(|h| h[1] >= view[1] - 0.5 && h[1] + h[3] <= view[1] + view[3] + 0.5), "{at}: the question it named is in view: {heading:?} in {view:?}");

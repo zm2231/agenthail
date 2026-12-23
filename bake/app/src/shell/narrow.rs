@@ -80,7 +80,7 @@ fn sidebar_button(k: &Kit) -> El {
 }
 
 pub(crate) fn panel_button(s: &App, k: &Kit) -> El {
-    let asks = s.selected().map_or(0, |id| s.ov.needs.iter().filter(|n| n.target == feed::derive::Target::Session(id.to_string())).count());
+    let asks = s.selected().and_then(|id| crate::session(s, id)).map_or(0, |x| crate::ui::panel_decisions::count(s, x));
     let b = bar_button("show-panel", &agenthail_ui::icons::PANEL_RIGHT, if asks > 0 { "Show panel, needs you" } else { "Show panel" }, k).gap(space::S4).on_press(|s: &mut App| {
         if std::mem::take(&mut s.ov.drawer.open) {
             s.ov.inspector.set_open(true);
