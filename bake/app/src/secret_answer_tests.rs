@@ -697,6 +697,9 @@ fn a_shown_secret_answer_is_hidden_when_the_phone_app_goes_to_the_background() {
     away(&mut rt);
     assert_eq!(eye(&rt).as_deref(), Some("Hide answer"), "on a computer, switching to another app leaves it shown");
     agenthail_ui::form::follow_width();
+    agenthail_ui::wake::MAIN.rearm();
+    rt.update(|s, tx| crate::on_focus(s, false, tx));
+    assert!(agenthail_ui::wake::MAIN.rung(), "an idle page is woken to draw it hidden");
     away(&mut rt);
     assert_eq!(eye(&rt).as_deref(), Some("Show answer"), "on a phone it is hidden before the app switcher's picture");
     assert_eq!(held(&rt).as_deref(), Some(FAKE), "and the value stays");

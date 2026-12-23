@@ -40,6 +40,10 @@ impl Secrets {
         self.typed.get(key).map(|x| x.expose_secret(str::to_string))
     }
 
+    pub fn showing(&self) -> bool {
+        self.typed.values().any(SecretInput::is_revealed)
+    }
+
     fn conceal(&mut self, request: Option<&str>) {
         for (key, secret) in &mut self.typed {
             if request.is_none_or(|r| request_of(key) == Some(r)) {
@@ -145,8 +149,9 @@ pub(crate) fn listed(s: &mut App, session: &str, requests: &[OpenRequest], fetch
 }
 
 pub(crate) fn away(s: &mut App) {
-    if agenthail_ui::form::follows_width() {
+    if agenthail_ui::form::follows_width() && s.secrets.showing() {
         s.secrets.conceal(None);
+        agenthail_ui::wake::poke();
     }
 }
 
