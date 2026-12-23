@@ -356,11 +356,10 @@ pub fn requested_needs(s: &mut App, focused: Option<Target>) {
         }
         let questioned = needs.iter().any(|x| x.target == target && x.kind == NeedKind::Question);
         let for_you = |r: &feed::catalog::OpenRequest| r.kind == "ask" || r.kind != "approval" && listed.map_or(questioned, |d| d.requests.iter().any(|l| l.id == r.id));
-        let mut asked: Vec<&feed::catalog::OpenRequest> = open.iter().copied().filter(|r| r.replaced_by.is_empty() && for_you(r)).collect();
-        asked.sort_by_key(|r| r.kind != "ask");
+        let asked: Vec<&feed::catalog::OpenRequest> = open.iter().copied().filter(|r| r.replaced_by.is_empty() && for_you(r)).collect();
         let unmoved = match listed {
             Some(d) => asked.iter().any(|r| r.kind != "ask") && !need_acts::stale(s, d),
-            None => asked.first().is_some_and(|r| r.kind != "ask"),
+            None => !asked.is_empty() && asked.iter().all(|r| r.kind != "ask"),
         };
         if questioned && unmoved {
             continue;

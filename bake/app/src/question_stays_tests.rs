@@ -163,7 +163,15 @@ fn a_listed_question_beside_an_ask_stays_as_listed() {
 
     list(&mut rt, vec![listing(json!([question]))]);
     read_chat(&mut rt, "lead", &[question, ask()]);
-    assert_eq!(shown(&rt), [("Rubio first?".to_string(), "Answer 2 questions".to_string())], "an ask the list hasn't caught up with is named, and both count");
+    assert_eq!(shown(&rt), [("Which colour?".to_string(), "Answer 2 questions".to_string())], "an ask the list hasn't caught up with counts too");
+    for from in [Route::Home, Route::project("p1")] {
+        go(&mut rt, from);
+        rt.update(|s, tx| crate::over::open_need(s, &crate::over::Target::Session("lead".into()), tx));
+        settle(&mut rt);
+        assert_eq!(rt.state.route(), Some(&Route::session("lead")));
+        let card = crate::session(&rt.state, "lead").and_then(|x| crate::ui::waiting::open_request(&rt.state, x)).map(|r| r.id.clone());
+        assert_eq!(card.as_deref(), Some("q-1"), "the row opens the question it names");
+    }
 }
 
 #[test]
