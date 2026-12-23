@@ -21,7 +21,7 @@ fn window(w: &Win, cx: &mut Cx<Win>) -> El {
         .fill(theme::ground())
         .children(w.audio_page())
         .child(header(w, &k))
-        .child(col().key("voice-body").w_full().grow(1.0).shrink().scroll(ScrollSpec { stick_bottom: true }).scroll_edge_fade(24.0).child(body(w, &k)))
+        .child(col().key("voice-body").w_full().grow(1.0).shrink().scroll(ScrollSpec { stick_bottom: true }).scroll_edge_fade(24.0).child(body(w, None, &k)))
         .child(controls(w, &k))
 }
 
@@ -110,7 +110,7 @@ pub(super) fn note(value: impl Into<String>, color: rune::Color, k: &Kit) -> El 
     text(value.into()).font(k.text(BODY)).color(color).wrap().w_full()
 }
 
-pub(super) fn body(w: &Win, k: &Kit) -> El {
+pub(super) fn body(w: &Win, next_to_details: Option<El>, k: &Kit) -> El {
     let mut b = col().w_full().gap(14.0).padding(form::gutter(20.0));
     if w.call.mic_denied {
         let settings = small(if form::touch() { "Open Settings" } else { "Open System Settings" }, ButtonVariant::Neutral).on_press(|_: &mut Win| crate::open_settings(MIC_SETTINGS)).build(k).key("voice-mic-settings");
@@ -149,7 +149,10 @@ pub(super) fn body(w: &Win, k: &Kit) -> El {
     } else if w.call.elsewhere() {
         b = b.child(note(ELSEWHERE, ink2(), k).key("voice-elsewhere"));
     }
-    b = b.child(transcript(w, k));
+    let said_last = form::touch() && w.call.has_local_call();
+    if !said_last {
+        b = b.child(transcript(w, k));
+    }
     if let Some(brief) = briefing(w, k) {
         b = b.child(brief);
     }
@@ -164,11 +167,11 @@ pub(super) fn body(w: &Win, k: &Kit) -> El {
         .on_press(|w: &mut Win| w.details = !w.details)
         .build(k)
         .key("voice-details-toggle");
-    b = b.child(row().child(toggle));
+    b = b.child(row().w_full().gap(8.0).flex_wrap().child(toggle).children(next_to_details));
     if w.details {
         b = b.child(details(w, k));
     }
-    b
+    if said_last { b.child(transcript(w, k)) } else { b }
 }
 
 fn tools_notice(w: &Win, notice: String, k: &Kit) -> El {
@@ -197,13 +200,20 @@ fn operator(w: &Win, (id, routed): (String, Option<String>), k: &Kit) -> El {
         Some(state) => format!("{who} · {state}"),
         None => who,
     };
-    let mut head = row()
-        .w_full()
+    let who = row()
         .items_center()
         .gap(8.0)
+        .shrink()
+        .min_w(0.0)
         .child(icon(&icons::TERMINAL, k.text_size(13.0)).color(ink2()))
-        .child(text(label).font(k.text(META)).color(ink2()).truncate().shrink().key("voice-operator-state"))
-        .child(el().grow(1.0));
+        .child(text(label).font(k.text(META)).color(ink2()).truncate().shrink().key("voice-operator-state"));
+    let mut head = row().w_full().items_center().gap(8.0);
+    let above = if form::compact() {
+        Some(who.w_full())
+    } else {
+        head = head.child(who).child(el().grow(1.0));
+        None
+    };
     if routed.is_none() && w.activity.as_ref().is_some_and(|a| a.busy) {
         head = head.child(
             small("Interrupt turn", ButtonVariant::Ghost)
@@ -218,7 +228,7 @@ fn operator(w: &Win, (id, routed): (String, Option<String>), k: &Kit) -> El {
     if !w.away() {
         head = head.child(small("Open timeline", ButtonVariant::GhostMuted).on_press(move |_: &mut Win| open_timeline(&id)).build(k).key("voice-timeline"));
     }
-    let mut block = col().key("voice-operator").w_full().gap(6.0).child(head);
+    let mut block = col().key("voice-operator").w_full().gap(6.0).children(above).child(head);
     if let Some(latest) = w.activity.as_ref().and_then(|a| a.latest.clone()) {
         block = block.child(text(latest).font(k.text(META)).color(ink3()).wrap().w_full().key("voice-operator-latest"));
     }
@@ -653,7 +663,10 @@ pub(super) fn type_row(w: &Win, k: &Kit) -> El {
 }
 
 fn field_row(input: El) -> El {
-    row().w_full().min_h(form::target(0.0)).items_center().px(10.0).py(7.0).radius(8.0).fill(hover()).border(1.0, line()).child(input)
+    if form::touch() {
+        return input.grow(0.0).w_full().min_h(form::TARGET).px(10.0).py(10.0).radius(8.0).fill(hover()).border(1.0, line());
+    }
+    row().w_full().items_center().px(10.0).py(7.0).radius(8.0).fill(hover()).border(1.0, line()).child(input)
 }
 
 pub(super) fn send_typed(w: &mut Win) {

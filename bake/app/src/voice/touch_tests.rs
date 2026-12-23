@@ -220,6 +220,45 @@ fn starting_a_new_conversation_is_confirmed_where_the_call_button_was() {
     assert!(rect(&rt, "voice-ask-yes").is_none() && rect(&rt, "voice-call").is_some() && types(&rt));
 }
 
+#[test]
+fn a_tap_anywhere_on_a_field_starts_typing_in_it() {
+    if !alone("a_tap_anywhere_on_a_field_starts_typing_in_it") {
+        return;
+    }
+    for (scene, field) in [("connected", "voice-type"), ("ready", "voice-route")] {
+        for low in [false, true] {
+            let mut rt = opened(PHONE, scene);
+            let [x, y, w, h] = rect(&rt, field).unwrap();
+            assert!(h >= TARGET && w > 200.0, "{field} is {w}x{h}");
+            let (x, y) = if low { (x + w - 4.0, y + h - 4.0) } else { (x + 4.0, y + 4.0) };
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            settle(&mut rt);
+            rt.paste("hello");
+            settle(&mut rt);
+            let words = if field == "voice-type" { &rt.state.typed.text } else { &rt.state.route_edit.text };
+            assert_eq!(words, "hello", "{field} low {low}");
+        }
+    }
+}
+
+#[test]
+fn the_newest_words_stay_above_the_controls_while_typing() {
+    if !alone("the_newest_words_stay_above_the_controls_while_typing") {
+        return;
+    }
+    for size in [PHONE, COVER, UPRIGHT] {
+        let mut rt = opened(size, "routed");
+        for keyboard in [0.0, KEYBOARD] {
+            rt.set_keyboard_inset(keyboard);
+            settle(&mut rt);
+            let dock = rect(&rt, "voice-controls").unwrap();
+            let words = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("Tell me when it finishes.")).expect("the last words are shown").rect;
+            assert!(words[1] > TOP + TARGET && words[1] + words[3] <= dock[1], "{size:?} keyboard {keyboard}: {words:?} above {dock:?}");
+        }
+    }
+}
+
 struct Page {
     running: Running,
     opened: bool,

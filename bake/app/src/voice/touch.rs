@@ -17,10 +17,18 @@ pub fn window(w: &Win, cx: &mut Cx<Win>) -> El {
     if let Some(fold) = shape.fold
         && let Some((said, dock)) = halves(shape, fold)
     {
-        return root.child(half("voice-said", said, false).child(header(w, &k)).child(said_so_far(w, &k))).child(half("voice-act", dock, true).child(controls(w, &k)));
+        let clear = said.2.safe[1];
+        return root
+            .child(half("voice-said", said, false).child(beside(header(w, &k), clear)).child(beside(said_so_far(w, &k), clear).grow(1.0).shrink().min_h(0.0)))
+            .child(half("voice-act", dock, true).child(beside(controls(w, &k), dock.2.safe[1])));
     }
     let (x, shape) = shape.fold.map_or((0.0, shape), |fold| narrow::half(shape, fold));
-    let page = half("voice-page", (x, 0.0, shape), true).child(header(w, &k)).child(said_so_far(w, &k)).child(controls(w, &k));
+    let clear = shape.safe[1];
+    let below_clock = if form::foot_width().is_some() { 0.0 } else { clear };
+    let page = half("voice-page", (x, 0.0, shape), true)
+        .child(beside(header(w, &k), clear))
+        .child(beside(said_so_far(w, &k), clear).grow(1.0).shrink().min_h(0.0))
+        .child(beside(controls(w, &k), below_clock));
     root.child(page)
 }
 
@@ -39,9 +47,13 @@ fn halves(shape: Shape, fold: Fold) -> Option<(Placed, Placed)> {
 }
 
 fn half(key: &'static str, (x, y, shape): Placed, foot: bool) -> El {
-    let [top, right, bottom, left] = shape.safe;
+    let [top, _, bottom, left] = shape.safe;
     let under = if shape.keyboard > 0.0 { shape.keyboard } else if foot { bottom } else { 0.0 };
-    col().key(key).pin(Some(x), Some(y), None, None).w(shape.size.0).h(shape.size.1).pt(top).pr(right).pb(under).pl(left)
+    col().key(key).pin(Some(x), Some(y), None, None).w(shape.size.0).h(shape.size.1).pt(top).pb(under).pl(left)
+}
+
+fn beside(inside: El, clear: f32) -> El {
+    col().w_full().pr(clear).child(inside)
 }
 
 fn header(w: &Win, k: &Kit) -> El {
@@ -62,7 +74,7 @@ fn header(w: &Win, k: &Kit) -> El {
         .min_h(TARGET)
         .pl(space::S4)
         .pr(space::S4 + clear)
-        .py(space::S4)
+        .py(space::S8)
         .gap(space::S4)
         .items_center()
         .child(bar_button("voice-close", &icons::CHEVRON_DOWN, "Close the call screen", k).on_press(|_: &mut Win| super::leave()))
@@ -76,7 +88,7 @@ fn middle(inside: El) -> El {
 }
 
 fn said_so_far(w: &Win, k: &Kit) -> El {
-    let body = col().w_full().child(view::body(w, k)).children(routing(w, k).map(|r| r.px(space::S16).pb(space::S16)));
+    let body = col().w_full().child(view::body(w, reroute(w, k), k)).children(routing(w, k).map(|r| r.px(space::S16).pb(space::S16)));
     col().key("voice-body").w_full().grow(1.0).shrink().min_h(0.0).scroll(ScrollSpec { stick_bottom: true }).scroll_edge_fade(24.0).child(middle(body))
 }
 
@@ -85,15 +97,24 @@ fn routing(w: &Win, k: &Kit) -> Option<El> {
         return None;
     }
     let part = col().key("voice-routing").w_full().gap(space::S12);
-    if w.call.has_local_call() && !w.routing && w.offer.is_none() {
-        let other = small("Talk to another chat").on_press(|w: &mut Win| w.routing = true).build(k).key("voice-reroute");
-        return Some(part.child(row().w_full().gap(space::S8).flex_wrap().child(other).children(view::stop_selected(w, k))).children(view::stop_confirm(w, k)));
+    if settled(w) {
+        let stop = view::stop_selected(w, k)?;
+        return Some(part.child(row().w_full().child(stop)).children(view::stop_confirm(w, k)));
     }
     Some(
         part.child(view::route_field(w, k))
             .child(row().w_full().gap(space::S8).flex_wrap().children(view::transfer(w, k)).children(view::stop_selected(w, k)))
             .children(view::stop_confirm(w, k)),
     )
+}
+
+fn settled(w: &Win) -> bool {
+    w.call.has_local_call() && !w.routing && w.offer.is_none()
+}
+
+fn reroute(w: &Win, k: &Kit) -> Option<El> {
+    let shown = settled(w) && !w.away() && view::hanging_up(w, k).is_none();
+    shown.then(|| small("Talk to another chat").on_press(|w: &mut Win| w.routing = true).build(k).key("voice-reroute"))
 }
 
 fn small(label: &str) -> Button {
@@ -114,7 +135,7 @@ fn controls(w: &Win, k: &Kit) -> El {
             .child(row().w_full().gap(space::S12).child(side(view::mute(w, k))).child(side(view::hang_up(w, k))))
             .children((form::shape().keyboard == 0.0).then(|| view::hang_up_note(k).wrap().w_full()))
     };
-    let away = w.at.as_ref().filter(|at| at.away).map(|at| {
+    let away = w.at.as_ref().filter(|at| at.away && form::shape().keyboard == 0.0).map(|at| {
         let words = format!("This call is on {}. Hang up to call from {}.", at.computer, crate::pairing::here());
         view::note(words, theme::ink2(), k).key("voice-away")
     });
@@ -128,7 +149,7 @@ fn typing(w: &Win, k: &Kit) -> El {
     let ready = !w.typed.text.trim().is_empty();
     let send = bar_button("voice-send", &icons::ARROW_UP, "Send", k);
     let send = if ready { send.on_press(|w: &mut Win| view::send_typed(w)) } else { send.disabled(true).opacity(0.4) };
-    row().w_full().gap(space::S4).items_center().child(el().w(1.0).grow(1.0).child(view::type_row(w, k))).child(send)
+    row().w_full().gap(space::S4).items_center().child(view::type_row(w, k).w(1.0).grow(1.0)).child(send)
 }
 
 pub const STRIP: f32 = TARGET;
