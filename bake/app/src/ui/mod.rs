@@ -52,6 +52,7 @@ pub(crate) mod subagents;
 pub mod text_size;
 pub mod turn_options;
 pub mod session_menu;
+pub(crate) mod secret;
 pub(crate) mod waiting;
 
 use rail::*;

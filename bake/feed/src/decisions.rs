@@ -400,6 +400,10 @@ impl Decision {
             || std::iter::once(self).chain(&self.covers).any(|c| !c.work_item.is_empty() && parked_hold(&c.host, &c.work_item) == key)
     }
 
+    pub fn asks_secret(&self, key: &str) -> bool {
+        self.requests.iter().any(|r| r.asks_secret() && request_hold(&self.session_id, &r.id) == key)
+    }
+
     pub fn named(&self) -> Option<String> {
         let alias = crate::search::one_line(&self.session_alias);
         if !alias.is_empty() {

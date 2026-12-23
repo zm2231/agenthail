@@ -175,7 +175,7 @@ fn pick_el(request: &str, (qi, count): (usize, usize), siblings: Vec<String>, op
     el = el.on_press(move |s: &mut App, tx: &mut Tx| {
         put_down_composer(s, tx);
         s.asks.step.insert(request.clone(), if multi || count < 2 { qi } else { qi + 1 });
-        let was_typed = s.typed.remove(&format!("{request}|{qi}")).is_some_and(|t| !t.text.trim().is_empty());
+        let was_typed = super::secret::forget_words(s, &request, qi);
         if was_typed {
             s.picks.entry(request.clone()).or_default().retain(|p| !siblings.contains(p));
         }
@@ -211,6 +211,10 @@ fn option_row(key: String, picked: bool, label: String, detail: &str, recommende
         .child(words)
 }
 
+pub(crate) fn typed_key(request: &str, qi: usize) -> String {
+    format!("{request}|{qi}")
+}
+
 pub(crate) type Submit = Box<dyn Fn(&mut App, String)>;
 
 pub(crate) fn own_words(s: &App, key: String, placeholder: &str, submit: Option<Submit>, k: &Kit) -> El {
@@ -239,23 +243,27 @@ pub(crate) fn own_words(s: &App, key: String, placeholder: &str, submit: Option<
     }
 }
 
+fn compound_ready(s: &App, request: &OpenRequest) -> bool {
+    let picks = s.picks.get(&request.id);
+    let picked = |q: &feed::catalog::RequestQuestion| q.options.iter().any(|o| picks.is_some_and(|p| p.contains(&o.id)));
+    request.questions.as_ref().is_some_and(|all| !all.is_empty() && all.iter().enumerate().all(|(qi, q)| super::secret::has_words(s, request, qi, q) || picked(q)))
+}
+
 pub(crate) fn compound_answer(s: &App, request: &OpenRequest) -> Option<Response> {
-    let picks = s.picks.get(&request.id).cloned().unwrap_or_default();
-    let questions = request.questions.clone().unwrap_or_default();
-    let typed_for = |qi: usize| if request.options_only { String::new() } else { s.typed.get(&format!("{}|{qi}", request.id)).map(|t| t.text.trim().to_string()).unwrap_or_default() };
-    let mut chosen: Vec<String> = picks.iter().filter(|p| questions.iter().any(|q| q.options.iter().any(|o| &o.id == *p))).cloned().collect();
+    if !compound_ready(s, request) {
+        return None;
+    }
+    let questions = request.questions.as_deref().unwrap_or_default();
+    let mut chosen: Vec<String> = s.picks.get(&request.id).into_iter().flatten().filter(|p| questions.iter().any(|q| q.options.iter().any(|o| &o.id == *p))).cloned().collect();
     let mut answers = std::collections::BTreeMap::new();
     for (qi, q) in questions.iter().enumerate() {
-        let own = typed_for(qi);
-        if !own.is_empty() {
+        if let Some(own) = super::secret::words(s, request, qi, q) {
             chosen.retain(|p| !q.options.iter().any(|o| &o.id == p));
             answers.insert(q.question.clone(), own);
         }
     }
-    let answered = |qi: usize, q: &feed::catalog::RequestQuestion| !typed_for(qi).is_empty() || q.options.iter().any(|o| picks.contains(&o.id));
-    let ready = !questions.is_empty() && questions.iter().enumerate().all(|(qi, q)| answered(qi, q));
     let note = if request.takes_note() { s.typed.get(&format!("{}|note", request.id)).map(|t| t.text.trim().to_string()).unwrap_or_default() } else { String::new() };
-    ready.then(|| Response { message: note, ..Response::picks(chosen, answers) })
+    Some(Response { message: note, ..Response::picks(chosen, answers) })
 }
 
 fn compound_el(s: &App, request: &OpenRequest, route: &Route, busy: bool, k: &Kit) -> El {
@@ -264,9 +272,8 @@ fn compound_el(s: &App, request: &OpenRequest, route: &Route, busy: bool, k: &Ki
     let step = s.asks.step.get(&request.id).copied().unwrap_or(0);
     let reviewing = questions.len() > 1 && step >= questions.len();
     let mut list = col().w_full().gap(12.0).pt(4.0);
-    let typed_for = |qi: usize| s.typed.get(&format!("{}|{qi}", request.id)).map(|t| t.text.trim().to_string()).unwrap_or_default();
     for (qi, q) in questions.iter().enumerate() {
-        let key = format!("{}|{qi}", request.id);
+        let key = typed_key(&request.id, qi);
         let siblings: Vec<String> = q.options.iter().map(|o| o.id.clone()).collect();
         let hint = if q.multi_select { "Pick any" } else { "Pick one" };
         let current = questions.len() > 1 && qi == step;
@@ -288,20 +295,25 @@ fn compound_el(s: &App, request: &OpenRequest, route: &Route, busy: bool, k: &Ki
                 .children(question_context(q, k))
                 .children(q.options.iter().enumerate().map(|(i, o)| {
                     let recommended = feed::catalog::suggests(q.suggested, i, &o.label);
-                    pick_el(&request.id, (qi, questions.len()), siblings.clone(), o, PickState { multi: q.multi_select, picked: picks.contains(&o.id) && typed_for(qi).is_empty(), recommended, busy }, k)
+                    pick_el(&request.id, (qi, questions.len()), siblings.clone(), o, PickState { multi: q.multi_select, picked: picks.contains(&o.id) && !super::secret::has_words(s, request, qi, q), recommended, busy }, k)
                 }))
-                .children((!request.options_only).then(|| own_words(s, key.clone(), "Or answer in your own words", None, k))),
+                .children((!request.options_only).then(|| super::secret::answer_box(s, request, qi, q, "Or answer in your own words", None, k))),
         );
     }
     if request.takes_note() {
         list = list.child(own_words(s, format!("{}|note", request.id), "Add a note for the agent (optional)", None, k));
     }
-    let response = if busy { None } else { compound_answer(s, request) };
-    let submit = crate::ui::send_button(Button::new(if route.sending(s, &request.id) { "Sending…" } else { "Send answers" }).icon(&icons::ARROW_UP), response.is_some(), k).build(k).key("pick-submit");
-    let (id, to) = (request.id.clone(), route.clone());
-    let submit = match response {
-        Some(response) => submit.on_press(move |s: &mut App| to.answer(s, &id, response.clone())),
-        None => submit,
+    let ready = !busy && compound_ready(s, request);
+    let submit = crate::ui::send_button(Button::new(if route.sending(s, &request.id) { "Sending…" } else { "Send answers" }).icon(&icons::ARROW_UP), ready, k).build(k).key("pick-submit");
+    let (asked, to) = (request.clone(), route.clone());
+    let submit = if ready {
+        submit.on_press(move |s: &mut App| {
+            if let Some(response) = compound_answer(s, &asked) {
+                to.answer(s, &asked.id, response);
+            }
+        })
+    } else {
+        submit
     };
     let submit = if reviewing { row().radius(10.0).border(1.0, you().alpha(0.6)).child(submit) } else { submit };
     list.child(row().w_full().flex_wrap().gap(10.0).items_center().child(submit).children(decline(s, request, route, busy, k)).child(spacer()).child(pager_hint(k)))
@@ -521,7 +533,7 @@ fn request_body_plain(s: &App, request: &OpenRequest, route: Route, busy: bool, 
     if let Some(q) = question.filter(|_| !request.options_only) {
         let (id, to, asked) = (request.id.clone(), route.clone(), q.question.clone());
         let send = move |s: &mut App, words: String| to.answer(s, &id, Response::picks(Vec::new(), [(asked.clone(), words)].into_iter().collect()));
-        c = c.child(own_words(s, format!("{}|0", request.id), "Or answer in your own words, then press Return", if busy { None } else { Some(Box::new(send)) }, k)).child(row().gap(10.0).items_center().children(decline(s, request, &route, busy, k)).child(spacer()).child(pager_hint(k)));
+        c = c.child(super::secret::answer_box(s, request, 0, q, "Or answer in your own words, then press Return", if busy { None } else { Some(Box::new(send)) }, k)).child(row().gap(10.0).items_center().children(decline(s, request, &route, busy, k)).child(spacer()).child(pager_hint(k)));
     } else if replying {
         c = c.child(reply_box(s, request, &route, busy, k));
     }
@@ -584,7 +596,7 @@ pub(crate) fn pager_key(s: &mut App, ev: &KeyEvent, route: &Route) -> bool {
     let mut picks = s.picks.get(&request.id).cloned().unwrap_or_default();
     if let PagerKey::Pick(n) = key
         && let Some(q) = questions.get(step).filter(|q| n <= q.options.len())
-        && s.typed.remove(&format!("{}|{step}", request.id)).is_some_and(|t| !t.text.trim().is_empty())
+        && super::secret::forget_words(s, &request.id, step)
     {
         picks.retain(|p| !q.options.iter().any(|o| &o.id == p));
     }

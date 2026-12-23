@@ -78,6 +78,7 @@ pub enum Bg {
     Sent(String, Unsent, bool, Result<(Delivered, serde_json::Value), feed::catalog::RespondError>),
     Stopped(String, Result<feed::composer::Stop, feed::catalog::RespondError>),
     Requests(String, Vec<OpenRequest>, std::time::Instant),
+    RequestsInPart(String, Vec<OpenRequest>, std::time::Instant),
     Answered(String, String, Result<(), feed::catalog::RespondError>),
     NewSession(ui::new_session::Loaded),
     Looked(String, u64, Result<feed::gone::Gone, feed::gone::Lost>),
@@ -163,6 +164,7 @@ pub struct App {
     pub status_until: HashMap<String, std::time::Instant>,
     pub picks: HashMap<String, Vec<String>>,
     pub typed: HashMap<String, TextEdit>,
+    pub secrets: ui::secret::Secrets,
     pub asks: ui::waiting::Asks,
     pub requests_at: HashMap<String, std::time::Instant>,
     request_reads: request_reads::Reads,
@@ -393,6 +395,7 @@ fn empty(live: Overview, persist: bool) -> App {
         status_until: HashMap::new(),
         picks: HashMap::new(),
         typed: HashMap::new(),
+        secrets: Default::default(),
         asks: Default::default(),
         requests_at: HashMap::new(),
         request_reads: request_reads::Reads::default(),
@@ -524,8 +527,11 @@ impl App {
         self.settled.contains_key(request)
     }
 
-    fn reopen_undelivered(&mut self, requests: &[OpenRequest], fetched_at: std::time::Instant) {
-        self.settled.retain(|id, done_at| !(requests.iter().any(|r| &r.id == id) && done_at.is_some_and(|at| fetched_at >= at + SETTLE_GRACE)));
+    fn reopen_undelivered(&mut self, requests: &[OpenRequest], fetched_at: std::time::Instant) -> Vec<String> {
+        let back = |id: &str| self.settled.get(id).copied().flatten().is_some_and(|at| fetched_at >= at + SETTLE_GRACE);
+        let reopened: Vec<String> = requests.iter().map(|r| r.id.clone()).filter(|id| back(id)).collect();
+        self.settled.retain(|id, _| !reopened.contains(id));
+        reopened
     }
 }
 
@@ -1600,6 +1606,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     while let Ok(message) = s.inbox.try_recv() {
         changed |= arrivals::take(s, message, tx, &mut arrived);
     }
+    ui::secret::follow(s);
     ledger_pace::follow(s);
     let polled = streams::poll(s, t);
     changed |= polled.changed;

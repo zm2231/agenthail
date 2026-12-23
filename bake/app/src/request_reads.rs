@@ -70,8 +70,9 @@ impl Reads {
                 let Some(held) = reads.begin(&id) else { continue };
                 loop {
                     let fetched_at = Instant::now();
-                    if let Ok(requests) = client.requests(&id) {
-                        let _ = tx.send(Bg::Requests(id.clone(), requests, fetched_at));
+                    if let Ok(read) = client.requests(&id) {
+                        let landed = if read.whole { Bg::Requests } else { Bg::RequestsInPart };
+                        let _ = tx.send(landed(id.clone(), read.open, fetched_at));
                     }
                     if !reads.again(&held) {
                         break;
