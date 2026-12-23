@@ -24,7 +24,7 @@ pub use speakers::Note;
 
 #[path = "voice_log.rs"]
 mod log;
-pub use log::{Said, Transcript};
+pub use log::{Said, Transcript, carry};
 
 pub const PROTOCOL: i64 = 1;
 pub const HEARTBEAT_SECS: f64 = 10.0;

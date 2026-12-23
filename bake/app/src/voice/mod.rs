@@ -13,7 +13,7 @@ mod window_tests;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 
@@ -22,7 +22,7 @@ use feed::host::Endpoint;
 #[cfg(target_os = "macos")]
 use feed::voice::Peer;
 use feed::derive::World;
-use feed::voice::{Action, Activity, Call, Effect, Failure, Job, Pick, Req, State, Trail, Transcript};
+use feed::voice::{Action, Activity, Call, Effect, Failure, Job, Pick, Req, State, Trail};
 #[cfg(target_os = "macos")]
 use feed::voice::Setup;
 use feed::wake::Sender;
@@ -202,7 +202,7 @@ impl Win {
         let Some(client) = self.client.clone() else { return };
         let (tx, gone, transcript) = (self.replies.0.clone(), self.gone.clone(), history::shared());
         std::thread::spawn(move || {
-            let result = carry(&client, &transcript, &job);
+            let result = feed::voice::carry(&client, &transcript, &job);
             if let Req::Start(attempt) = &job.req
                 && gone.load(Ordering::SeqCst)
             {
@@ -346,20 +346,6 @@ impl Win {
 
 pub(super) fn same_pick(a: &Pick, b: &Pick) -> bool {
     a.id == b.id && a.group == b.group && a.label() == b.label()
-}
-
-pub(crate) fn carry(client: &Client, transcript: &Mutex<Transcript>, job: &Job) -> Result<State, Failure> {
-    let mut result = match &job.action {
-        Some(action) => client.voice(action),
-        None => client.voice_state().map_err(Failure::from),
-    };
-    if let Some(state) = match &mut result {
-        Ok(state) => Some(state),
-        Err(failure) => failure.host.as_mut(),
-    } {
-        Transcript::read(transcript, client, state);
-    }
-    result
 }
 
 fn ask_mic(tx: Sender<Mic>, attempt: String) {

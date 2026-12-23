@@ -5,11 +5,11 @@ use std::time::{Duration, Instant};
 
 use dispatch2::{DispatchQueue, DispatchTime};
 use feed::catalog::Client;
-use feed::voice::{Call, Effect, Job, Trail};
+use feed::voice::{Call, Effect, Job, Trail, carry};
 use feed::wake;
 
 use crate::voice::line::{Device, Line, Said};
-use crate::voice::{carry, history, load_trail, save_trail};
+use crate::voice::{history, load_trail, save_trail};
 
 const SOONEST: Duration = Duration::from_millis(20);
 
@@ -43,8 +43,10 @@ pub struct Handset {
 }
 
 impl Device for Handset {
-    fn send(&mut self, job: Job) {
-        let (client, said, transcript) = (self.client.clone(), self.said.clone(), history::shared());
+    fn send(&mut self, job: Job, within: Option<f64>) {
+        let end = within.and_then(|secs| Instant::now().checked_add(Duration::try_from_secs_f64(secs).ok()?));
+        let client = end.map_or_else(|| self.client.clone(), |end| self.client.until(end));
+        let (said, transcript) = (self.said.clone(), history::shared());
         std::thread::spawn(move || {
             let result = carry(&client, &transcript, &job);
             if said.send(Said::Replied(job, result)).is_ok() {
@@ -107,7 +109,7 @@ pub fn open(client: Client, computer: &str, target: &str, name: &str) {
 pub fn act(action: impl FnOnce(&mut Call) -> Vec<Effect>) {
     RUNNING.with_borrow_mut(|running| {
         if let Some(running) = running {
-            running.line.act(action);
+            running.line.act(action, running.since.elapsed().as_secs_f64());
         }
     });
     turn();

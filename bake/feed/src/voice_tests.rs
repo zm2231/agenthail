@@ -1840,6 +1840,55 @@ fn a_long_call_reads_its_whole_log_from_the_first_line_and_then_only_what_is_new
 }
 
 #[test]
+fn a_heartbeat_and_a_hang_up_never_wait_for_the_calls_lines() {
+    let answered = |phase: &str, log_seq: i64| json!({"protocol": 1, "phase": phase, "attemptId": "a1", "session": {"id": "op", "name": "Orchestrator"}, "logSeq": log_seq}).to_string();
+    let (client, rx) = daemon(vec![
+        (200, answered("connected", 2)),
+        (200, page("a1", 1, &[call_start(None), spoken(1, "user", "Status?")])),
+        (200, listed(json!([{"attemptId": "a1", "startedAt": "2026-12-01T15:52:00Z", "ended": false}]))),
+        (200, answered("connected", 900)),
+        (200, answered("ended", 900)),
+    ]);
+    let shared = std::sync::Mutex::new(Transcript::default());
+    let ask = |req: Req, action: Option<&str>| carry(&client, &shared, &Job { generation: 0, work: 0, req, action: action.map(|a| Action::new(a).attempt("a1")), moves: 0 }).unwrap();
+    assert_eq!(ask(Req::Refresh, None).lines().len(), 1);
+    assert_eq!(rx.try_iter().count(), 3, "a read fetches the lines too");
+    for (req, action) in [(Req::Heartbeat("a1".into()), "heartbeat"), (Req::Stop, "stop")] {
+        let state = ask(req, Some(action));
+        assert_eq!(state.lines().len(), 1, "{action}: the lines already read stay");
+        assert_eq!(rx.try_iter().count(), 1, "{action}: one request, though the call has many more lines");
+    }
+}
+
+#[test]
+fn a_call_request_ends_by_its_deadline_however_many_answers_are_missing() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let client = Client::new(&format!("http://{}", listener.local_addr().unwrap()), "t");
+    let body = json!({"protocol": 1, "phase": "connected", "attemptId": "a1", "logSeq": 900}).to_string();
+    std::thread::spawn(move || {
+        let mut held = Vec::new();
+        for (n, stream) in listener.incoming().enumerate() {
+            let mut stream = stream.unwrap();
+            if n == 0 {
+                let _ = std::io::Read::read(&mut stream, &mut [0; 4096]);
+                std::io::Write::write_all(&mut stream, format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).unwrap();
+            }
+            held.push(stream);
+        }
+    });
+    let shared = std::sync::Mutex::new(Transcript::default());
+    let ask = |req: Req, action: Option<Action>| {
+        let began = std::time::Instant::now();
+        let limited = client.until(began + std::time::Duration::from_millis(1500));
+        let result = carry(&limited, &shared, &Job { generation: 0, work: 0, req, action, moves: 0 });
+        assert!(began.elapsed() < std::time::Duration::from_secs(4), "{:?}", began.elapsed());
+        result
+    };
+    assert_eq!(ask(Req::Refresh, None).unwrap().phase, "connected", "the answer counts though the call's lines never came");
+    assert!(ask(Req::Stop, Some(Action::new("stop").attempt("a1"))).is_err());
+}
+
+#[test]
 fn earlier_calls_come_from_the_daemon_oldest_first_with_their_speakers() {
     let first = [call_start(Some("b")), spoken(1, "user", "What is waiting?"), json!({"sequence": 2, "method": "thread/realtime/transcript/delta", "params": {"role": "assistant", "delta": "Two rev"}})];
     let (client, _rx) = daemon(vec![
