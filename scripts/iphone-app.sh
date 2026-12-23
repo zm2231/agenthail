@@ -42,7 +42,7 @@ bundle() {
 	revision="${AGENTHAIL_REVISION:-$(git -C "$ROOT" rev-parse HEAD)}"
 	modified="${AGENTHAIL_MODIFIED:-$([ -z "$(git -C "$ROOT" status --porcelain --untracked-files=no -- bake)" ] && echo false || echo true)}"
 	entitlements="$(mktemp -t iphone-entitlements)"
-	sed -e 's/TEAM_ID\.//' -e "s/BUNDLE_ID/$IOS_BUNDLE_ID/" "$ROOT/bake/app/ios/Agenthail.entitlements" >"$entitlements"
+	sed -e "s/TEAM_ID\./${APPLE_TEAM_ID:+$APPLE_TEAM_ID.}/" -e "s/BUNDLE_ID/$IOS_BUNDLE_ID/" "$ROOT/bake/app/ios/Agenthail.entitlements" >"$entitlements"
 	if [ "$kind" = simulator ]; then link=(-C "link-arg=-Wl,-sectcreate,__TEXT,__entitlements,$entitlements"); fi
 	(
 		cd "$ROOT/bake/app"

@@ -36,6 +36,7 @@ pub fn run() {
     agenthail_ui::form::follow_width();
     let _ = feed::platform::install(Box::new(Phone { name: device_name() }));
     super::blank::explain_a_blank_screen();
+    super::scene::handle_every_window();
     let unread = remember();
     let app = rune::App::new(AppSpec::<App> {
         poll: Some(|s, t, tx| {
