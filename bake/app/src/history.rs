@@ -26,9 +26,11 @@ pub fn caught_up(s: &mut App, id: &str) {
     }
 }
 
-pub fn seen_rows(s: &mut App, id: &str, start: usize) -> bool {
+pub fn seen_rows(s: &mut App, id: &str, window: crate::ui::window::Id, rows: std::ops::Range<usize>) -> bool {
     let Some(pane) = s.panes.get_mut(id) else { return false };
-    pane.earlier.at_top = start == 0;
+    pane.earlier.at_top = rows.start == 0;
+    let shown = pane.blocks.get(rows.start.min(pane.blocks.len())..rows.end.min(pane.blocks.len())).unwrap_or_default().iter().map(|b| b.id.clone()).collect();
+    pane.rows.insert(window, shown);
     pane.earlier.at_top && load_older(s, id)
 }
 
@@ -102,17 +104,84 @@ pub fn take_older(s: &mut App, id: String, generation: u64, result: Result<Older
     s.counter = counter;
 }
 
-pub fn load_body(s: &mut App, id: &str, item: &str) {
-    let Some(client) = s.hosts.client().cloned() else { return };
+pub enum Loading {
+    Pending(Vec<Then>, Vec<Then>),
+    Missed(Missed),
+}
+
+#[derive(Clone)]
+pub enum Then {
+    Copy,
+    Share(String),
+}
+
+pub struct Missed {
+    pub note: String,
+    pub retry: bool,
+}
+
+fn missed(item: &feed::Item, miss: &feed::body::Miss) -> Missed {
+    let output = item.kind == "toolResult";
+    let what = if output { "output" } else { "message" };
+    match miss {
+        feed::body::Miss::Unreadable => Missed { note: format!("Couldn't load the full {what}."), retry: true },
+        feed::body::Miss::Unavailable => Missed { note: if output { "This output is no longer kept.".into() } else { "This message is no longer kept in full.".into() }, retry: false },
+        feed::body::Miss::Failed(e) => Missed { note: format!("Couldn't load the full {what}: {e}"), retry: true },
+    }
+}
+
+const READ_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
+
+fn needs_body(t: &feed::Transcript, item: &str) -> bool {
+    t.item(item).is_some_and(|i| i.body_ref.is_some() && (i.truncated || t.behind(item)))
+}
+
+pub fn load_body(s: &mut App, id: &str, item: &str, then: Option<Then>, retry: bool) {
     let Some(pane) = s.panes.get_mut(id) else { return };
-    let Some((body_ref, version)) = pane.transcript.item(item).filter(|i| i.truncated).and_then(|i| Some((i.body_ref.clone()?, i.version))) else { return };
-    if pane.expanding.get(item).is_some_and(|note| note.is_none()) {
+    if !needs_body(&pane.transcript, item) {
         return;
     }
-    pane.expanding.insert(item.to_string(), None);
+    match pane.expanding.get_mut(item) {
+        Some(Loading::Pending(waiting, _)) => {
+            waiting.extend(then);
+            return;
+        }
+        Some(Loading::Missed(m)) if !(retry && m.retry) => return,
+        _ => {}
+    }
+    start_body(s, id, item, then.into_iter().collect());
+}
+
+fn start_body(s: &mut App, id: &str, item: &str, ready: Vec<Then>) {
+    if s.hosts.client().is_none() {
+        return;
+    }
+    let Some(pane) = s.panes.get_mut(id) else { return };
+    if pane.transcript.item(item).and_then(|i| i.body_ref.as_ref()).is_none() {
+        return;
+    }
+    pane.expanding.insert(item.to_string(), Loading::Pending(Vec::new(), ready));
     let mut counter = s.counter;
     pane.bump_item(item, &mut counter);
     s.counter = counter;
+    let now = std::time::Instant::now();
+    let at = pane.read_at.get(item).map_or(now, |last| *last + READ_EVERY);
+    if at <= now {
+        fetch_body(s, id, item);
+        return;
+    }
+    let (out, id, item, generation) = (s.outbox.clone(), id.to_string(), item.to_string(), pane.generation);
+    std::thread::spawn(move || {
+        std::thread::sleep(at.saturating_duration_since(std::time::Instant::now()));
+        let _ = out.send(Bg::BodyDue(id, generation, item));
+    });
+}
+
+fn fetch_body(s: &mut App, id: &str, item: &str) {
+    let Some(client) = s.hosts.client().cloned() else { return };
+    let Some(pane) = s.panes.get_mut(id) else { return };
+    let Some((body_ref, version)) = pane.transcript.item(item).and_then(|i| Some((i.body_ref.clone()?, i.version))) else { return };
+    pane.read_at.insert(item.to_string(), std::time::Instant::now());
     let (out, id, item, generation) = (s.outbox.clone(), id.to_string(), item.to_string(), pane.generation);
     std::thread::spawn(move || {
         let result = client.full_body(&id, &body_ref);
@@ -120,25 +189,118 @@ pub fn load_body(s: &mut App, id: &str, item: &str) {
     });
 }
 
-pub fn take_body(s: &mut App, id: String, generation: u64, item: String, version: u64, result: Result<String, String>) {
-    let mut counter = s.counter;
+pub fn body_due(s: &mut App, tx: &mut Tx, id: String, generation: u64, item: String) {
+    let looking = crate::transcript::on_screen(s, &id, &item);
     let Some(pane) = s.panes.get_mut(&id).filter(|p| p.generation == generation) else { return };
-    match result {
-        Ok(text) => {
-            pane.expanding.remove(&item);
-            if pane.transcript.expand(&item, version, text) {
-                pane.rebuild(&mut counter);
-                s.panes_moved = true;
-            } else {
-                pane.bump_item(&item, &mut counter);
+    let asked = match pane.expanding.get(&item) {
+        Some(Loading::Pending(waiting, ready)) => !waiting.is_empty() || !ready.is_empty(),
+        _ => return,
+    };
+    if (looking || asked) && needs_body(&pane.transcript, &item) {
+        fetch_body(s, &id, &item);
+        return;
+    }
+    let thens: Vec<Then> = match pane.expanding.remove(&item) {
+        Some(Loading::Pending(waiting, ready)) => ready.into_iter().chain(waiting).collect(),
+        _ => Vec::new(),
+    };
+    let mut counter = s.counter;
+    pane.bump_item(&item, &mut counter);
+    s.counter = counter;
+    let whole = pane.transcript.item(&item).filter(|i| !i.truncated && !pane.transcript.behind(&item)).map(|i| i.text.clone());
+    if let Some(text) = whole {
+        settle(s, tx, &id, thens, &text);
+    }
+}
+
+pub fn sighted(s: &mut App, id: &str, item: &str, visible: bool) {
+    if visible && s.panes.get(id).is_some_and(|p| !p.transcript.folded(item)) {
+        load_body(s, id, item, None, false);
+    }
+}
+
+pub fn fell_behind(s: &App, id: &str) -> Vec<String> {
+    let Some(pane) = s.panes.get(id) else { return Vec::new() };
+    pane.transcript.behind_ids().filter(|i| !pane.expanding.contains_key(*i) && crate::transcript::on_screen(s, id, i)).map(str::to_string).collect()
+}
+
+pub fn take_body(s: &mut App, tx: &mut Tx, id: String, generation: u64, item: String, version: u64, result: Result<String, feed::body::Miss>) {
+    let mut counter = s.counter;
+    let looking = crate::transcript::on_screen(s, &id, &item);
+    let Some(pane) = s.panes.get_mut(&id).filter(|p| p.generation == generation) else { return };
+    pane.read_at.insert(item.clone(), std::time::Instant::now());
+    let (waiting, ready) = match pane.expanding.remove(&item) {
+        Some(Loading::Pending(waiting, ready)) => (waiting, ready),
+        _ => (Vec::new(), Vec::new()),
+    };
+    let Some(shown) = pane.transcript.item(&item).cloned() else { return };
+    if !needs_body(&pane.transcript, &item) {
+        pane.bump_item(&item, &mut counter);
+        s.counter = counter;
+        settle(s, tx, &id, ready.into_iter().chain(waiting), &shown.text);
+        return;
+    }
+    match result.map(|text| pane.transcript.expand(&item, version, text)) {
+        Ok(true) => {
+            pane.rebuild(&mut counter);
+            s.panes_moved = true;
+            s.counter = counter;
+            let behind = pane.transcript.behind(&item);
+            let again = behind && (looking || !waiting.is_empty());
+            let full = pane.transcript.item(&item).map(|i| i.text.clone()).unwrap_or_default();
+            let (now, later) = if behind { (ready, waiting) } else { (ready.into_iter().chain(waiting).collect(), Vec::new()) };
+            settle(s, tx, &id, now, &full);
+            if again {
+                start_body(s, &id, &item, later);
+            }
+            return;
+        }
+        Ok(false) if needs_body(&pane.transcript, &item) && shown.version != version => {
+            if looking || !ready.is_empty() || !waiting.is_empty() {
+                s.counter = counter;
+                start_body(s, &id, &item, ready.into_iter().chain(waiting).collect());
+                return;
             }
         }
-        Err(error) => {
-            pane.expanding.insert(item.clone(), Some(format!("Couldn't load the full message: {error}")));
-            pane.bump_item(&item, &mut counter);
+        Ok(false) => {
+            if shown.truncated || pane.transcript.behind(&item) {
+                pane.expanding.insert(item.clone(), Loading::Missed(missed(&shown, &feed::body::Miss::Failed("it changed while loading".into()))));
+            }
+        }
+        Err(miss) => {
+            pane.expanding.insert(item.clone(), Loading::Missed(missed(&shown, &miss)));
         }
     }
+    pane.bump_item(&item, &mut counter);
     s.counter = counter;
+}
+
+fn settle(s: &mut App, tx: &mut Tx, id: &str, thens: impl IntoIterator<Item = Then>, full: &str) {
+    for then in thens {
+        match then {
+            Then::Copy => tx.copy(full.to_string()),
+            Then::Share(anchor) => share(id.to_string(), anchor, full.to_string())(s, tx),
+        }
+    }
+}
+
+pub fn copy_full(session: String, item: String) -> impl Fn(&mut App, &mut Tx) + 'static {
+    move |s: &mut App, tx: &mut Tx| match s.panes.get(&session).and_then(|p| p.transcript.item(&item)) {
+        Some(_) if needs_body(&s.panes[&session].transcript, &item) => load_body(s, &session, &item, Some(Then::Copy), true),
+        Some(i) => tx.copy(i.text.clone()),
+        None => {}
+    }
+}
+
+pub fn share_full(session: String, anchor: String, item: String) -> impl Fn(&mut App, &mut Tx) + 'static {
+    move |s: &mut App, tx: &mut Tx| match s.panes.get(&session).and_then(|p| p.transcript.item(&item)) {
+        Some(_) if needs_body(&s.panes[&session].transcript, &item) => load_body(s, &session, &item, Some(Then::Share(anchor.clone())), true),
+        Some(i) => {
+            let text = i.text.clone();
+            share(session.clone(), anchor.clone(), text)(s, tx)
+        }
+        None => {}
+    }
 }
 
 pub fn show_more(s: &mut App, block: &str, item: &str, limit: usize) {

@@ -8,7 +8,6 @@ use crate::item::Item;
 
 pub const PAGE_EXCHANGES: usize = 50;
 pub const WALK_PAGES: usize = 8;
-pub const BODY_CAP: usize = 8 << 20;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Page {
@@ -107,7 +106,7 @@ fn page_miss(code: u16, body: &str) -> Miss {
 
 impl Client {
     pub fn session_page(&self, session: &str, before: i64) -> Result<Page, Miss> {
-        let mut path = format!("/api/v1/session?id={}&timeline=1&limit={PAGE_EXCHANGES}", enc(session));
+        let mut path = format!("/api/v1/session?id={}&timeline=1&limit={PAGE_EXCHANGES}&resultLimit={}", enc(session), crate::body::RESULT_LIMIT);
         if before > 0 {
             path.push_str(&format!("&timelineBefore={before}"));
         }
@@ -120,61 +119,6 @@ impl Client {
 
     pub fn older(&self, session: &str, from: i64, oldest: Option<&str>, known: &HashSet<String>) -> Result<Older, Miss> {
         walk(|before| self.session_page(session, before), from, oldest, known)
-    }
-
-    pub fn full_body(&self, session: &str, body_ref: &str) -> Result<String, String> {
-        let read = || {
-            collect_body(
-                |start| {
-                    let path = format!("/api/v1/session-stream-body?id={}&ref={}&start={start}", enc(session), enc(body_ref));
-                    let value = self.get_reply(&path).map_err(|(code, text)| refusal(code, &text))?;
-                    let (end, total) = (value["end"].as_u64().map_or(start, |e| e as usize), value["total"].as_u64().unwrap_or_default() as usize);
-                    Ok(Chunk { text: value["body"].as_str().unwrap_or_default().to_string(), end, total, more: value["truncated"].as_bool().unwrap_or(false) })
-                },
-                BODY_CAP,
-            )
-        };
-        settled(read)
-    }
-}
-
-pub fn settled(mut read: impl FnMut() -> Result<String, String>) -> Result<String, String> {
-    let mut last = read()?;
-    for _ in 0..2 {
-        let again = read()?;
-        if again == last {
-            return Ok(again);
-        }
-        last = again;
-    }
-    Err("it changed while loading; try again".into())
-}
-
-pub struct Chunk {
-    pub text: String,
-    pub end: usize,
-    pub total: usize,
-    pub more: bool,
-}
-
-pub fn collect_body(mut fetch: impl FnMut(usize) -> Result<Chunk, String>, cap: usize) -> Result<String, String> {
-    let (mut body, mut start, mut size) = (String::new(), 0, None);
-    loop {
-        let Chunk { text, end, total, more } = fetch(start)?;
-        if *size.get_or_insert(total) != total {
-            return Err("it changed while loading; try again".into());
-        }
-        body.push_str(&text);
-        if !more {
-            return if body.len() == total { Ok(body) } else { Err("it changed while loading; try again".into()) };
-        }
-        if end <= start {
-            return Err("the daemon stopped returning more of it".into());
-        }
-        if end > cap {
-            return Err("it is larger than the daemon keeps".into());
-        }
-        start = end;
     }
 }
 
@@ -254,69 +198,14 @@ mod tests {
             (200, r#"{"catchingUp":true,"timeline":{"nextBefore":0,"items":[]}}"#),
         ]));
         let page = client.session_page("s 1", 0).unwrap();
-        assert_eq!(seen.recv().unwrap().0, "/api/v1/session?id=s+1&timeline=1&limit=50");
+        assert_eq!(seen.recv().unwrap().0, "/api/v1/session?id=s+1&timeline=1&limit=50&resultLimit=1024");
         assert_eq!((page.next_before, page.items[0].body_ref.as_deref(), page.items[0].truncated), (12, Some("body-a"), true));
         assert_eq!(client.session_page("s1", 12), Err(Miss::Gone));
-        assert_eq!(seen.recv().unwrap().0, "/api/v1/session?id=s1&timeline=1&limit=50&timelineBefore=12");
+        assert_eq!(seen.recv().unwrap().0, "/api/v1/session?id=s1&timeline=1&limit=50&resultLimit=1024&timelineBefore=12");
         assert_eq!(client.session_page("s1", 1), Ok(Page::default()));
         assert_eq!(client.session_page("s1", 3), Err(Miss::Failed("transcript unavailable".into())));
         assert_eq!(client.session_page("s1", 3), Err(Miss::Failed("disk".into())));
         assert_eq!(client.session_page("s1", 3), Err(Miss::Failed("Session journal could not be read.".into())));
         assert_eq!(client.session_page("s1", 0), Err(Miss::Failed("the chat is still catching up".into())));
-    }
-
-    #[test]
-    fn a_long_body_is_read_in_pieces_at_the_ranges_the_daemon_returns() {
-        let (client, seen) = daemon(replies(&[
-            (200, r#"{"body":"��héllo","end":12,"total":21,"truncated":true}"#),
-            (200, r#"{"body":" — done","end":21,"total":21,"truncated":false}"#),
-            (200, r#"{"body":"��héllo","end":12,"total":21,"truncated":true}"#),
-            (200, r#"{"body":" — done","end":21,"total":21,"truncated":false}"#),
-        ]));
-        assert_eq!(client.full_body("s1", "body/a").unwrap(), "\u{FFFD}\u{FFFD}héllo — done");
-        assert_eq!(seen.recv().unwrap().0, "/api/v1/session-stream-body?id=s1&ref=body%2Fa&start=0");
-        assert_eq!(seen.recv().unwrap().0, "/api/v1/session-stream-body?id=s1&ref=body%2Fa&start=12");
-        let (client, _seen) = daemon(replies(&[(404, r#"{"error":{"code":"body_unavailable","message":"The retained body is unavailable."}}"#)]));
-        assert_eq!(client.full_body("s1", "x").unwrap_err(), "The retained body is unavailable.");
-    }
-
-    #[test]
-    fn a_body_stops_at_the_cap_the_daemon_keeps() {
-        assert_eq!(BODY_CAP, 8 << 20);
-        let mut starts = Vec::new();
-        let chunk = |text: &str, end: usize, total: usize, more: bool| Ok(Chunk { text: text.into(), end, total, more });
-        let read = collect_body(
-            |start| {
-                starts.push(start);
-                chunk("abcd", start + 4, 12, start < 8)
-            },
-            16,
-        );
-        assert_eq!((read.unwrap(), starts), ("abcdabcdabcd".to_string(), vec![0, 4, 8]));
-        assert!(collect_body(|start| chunk("abcdef", start + 6, 30, true), 16).unwrap_err().contains("larger"));
-        assert!(collect_body(|start| chunk("", start, 9, true), 16).unwrap_err().contains("stopped"));
-    }
-
-    #[test]
-    fn a_body_counts_only_once_two_reads_agree() {
-        let mut reads = vec!["v2", "v2", "v1"].into_iter();
-        assert_eq!(settled(|| Ok(reads.next().unwrap().to_string())).unwrap(), "v2");
-        let mut moving = 0;
-        assert!(settled(|| {
-            moving += 1;
-            Ok(moving.to_string())
-        })
-        .unwrap_err()
-        .contains("changed"));
-        let mut flips = vec!["a", "b", "b"].into_iter();
-        assert_eq!(settled(|| Ok(flips.next().unwrap().to_string())).unwrap(), "b");
-    }
-
-    #[test]
-    fn a_body_replaced_between_pieces_is_not_stitched_together() {
-        let resized = collect_body(|start| Ok(Chunk { text: "ab".into(), end: start + 2, total: if start == 0 { 4 } else { 6 }, more: start == 0 }), 16);
-        assert!(resized.unwrap_err().contains("changed"));
-        let short = collect_body(|start| Ok(Chunk { text: "ab".into(), end: start + 2, total: 5, more: start == 0 }), 16);
-        assert!(short.unwrap_err().contains("changed"));
     }
 }
