@@ -1,9 +1,11 @@
 package daemon
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -127,12 +129,14 @@ func TestAfterARestartTheAppsFirstReadsAnswerFromTheSavedViewsBeforeAnyBuild(t *
 func restartWithSavedOverview(t *testing.T, builtAgo time.Duration) (*Daemon, *dashboardServer, http.Handler, *eventFollower) {
 	t.Helper()
 	d, _, _, before, handler, _ := baseFixture(t)
+	d.publishEvent("settings.updated", "", nil)
 	getSnapshot(t, handler, "/api/v1/snapshot", "")
 	before.stateMu.Lock()
 	before.state.UpdatedAt = time.Now().Add(-builtAgo).UTC()
 	before.stateMu.Unlock()
 	d.saveViews(before)
 	dashboard := restart(d)
+	d.events = newEventHub(d.Registry)
 	_, events, _ := d.events.subscribe(0)
 	t.Cleanup(events.Cancel)
 	return d, dashboard, d.dashboardHandler(dashboard), events
@@ -183,6 +187,44 @@ func TestAfterARestartTheSavedOverviewAnswersAtOnceAndOneEventAsksForTheBuiltOne
 	if readSavedViews(t, getSnapshot(t, restarted, "/api/v1/snapshot", "")).stale() || buildsStarted(dashboard) != started {
 		t.Fatal("the read the event asked for was not answered from the overview just built")
 	}
+}
+
+func TestAnAppThatFollowsOnlyAfterTheBuildStillGetsTheEventThatAsksForIt(t *testing.T) {
+	d, _, restarted, events := restartWithSavedOverview(t, time.Minute)
+	d.catalogView.mu.Lock()
+	release := sync.OnceFunc(d.catalogView.mu.Unlock)
+	defer release()
+	var saved struct {
+		EventCursor uint64 `json:"eventCursor"`
+	}
+	response := getSnapshot(t, restarted, "/api/v1/snapshot", "")
+	if err := json.Unmarshal(response.Body.Bytes(), &saved); err != nil || !readSavedViews(t, response).stale() || saved.EventCursor == 0 {
+		t.Fatalf("saved overview: cursor=%d err=%v; want a stale one with the cursor of its own build", saved.EventCursor, err)
+	}
+	release()
+	rereadsAsked(t, events)
+
+	server := httptest.NewServer(restarted)
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/api/v1/events?after=%d", server.URL, saved.EventCursor), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Authorization", "Bearer secret")
+	stream, err := server.Client().Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Body.Close()
+	lines := bufio.NewScanner(stream.Body)
+	for lines.Scan() {
+		if lines.Text() == "event: state.changed" {
+			return
+		}
+	}
+	t.Fatalf("following from the saved overview's cursor never gave the event published before the app followed: %v", lines.Err())
 }
 
 func TestAfterARestartAFreshReadWaitsForItsBuild(t *testing.T) {
