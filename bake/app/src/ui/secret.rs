@@ -186,7 +186,7 @@ pub(crate) fn answer_box(s: &App, request: &OpenRequest, qi: usize, q: &RequestQ
         .px(12.0)
         .py(8.0)
         .color(theme::ink())
-        .placeholder(placeholder.to_string(), theme::ink3())
+        .placeholder("Type or paste the answer", theme::ink3())
         .on_secret_edit(move |s: &mut App| s.secrets.typed.entry(lens.clone()).or_insert_with(blank));
     let send: Option<Rc<dyn Fn(&mut App)>> = submit.map(|send| {
         Rc::new(move |s: &mut App| {

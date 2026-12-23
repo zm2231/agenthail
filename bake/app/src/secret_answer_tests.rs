@@ -589,3 +589,52 @@ fn a_secret_answer_cannot_be_copied_out_of_its_field() {
         assert!(rt.copy_request.as_ref().is_none_or(|c| !c.content().text().contains("fake-token")), "shown {shown}: nothing copies it");
     }
 }
+
+#[test]
+fn shot() {
+    let Some(out) = std::env::var_os("AGENTHAIL_SHOT_DIR") else { return };
+    if !isolated("lead_ask::secret_answer::shot") {
+        return;
+    }
+    let out = std::path::PathBuf::from(out);
+    let size = (1440.0, 900.0);
+    let gpu = rune::render::Gpu::headless();
+    let mut renderer = rune::render::Renderer::new(&gpu.device, rune::render::OFFSCREEN_FORMAT);
+    let target = rune::render::Offscreen::new(&gpu.device, size.0 as u32, size.1 as u32);
+    let mut snap = |rt: &mut Runtime<App>, name: String| {
+        rt.settle_all();
+        for _ in 0..3 {
+            rt.frame(DT);
+            renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, rt);
+        }
+        rune::render::write_png(&out.join(name), size.0 as u32, size.1 as u32, &target.read(&gpu.device)).unwrap();
+    };
+    for (look, dark) in [("dark", true), ("light", false)] {
+        for (tag, width) in [("wide", None), ("narrow", Some(260.0))] {
+            let dir = Dir::new("secret-shot");
+            let mut rt = asked_as(&dir, lone(json!(true)), Arc::new(AtomicBool::new(false)), &Actions::default());
+            rt.update(|s, _| {
+                if let Some(w) = width {
+                    s.ov.inspector.set_width(w);
+                }
+            });
+            rt.set_system_dark(dark);
+            snap(&mut rt, format!("secret-{look}-{tag}-1-empty.png"));
+            rt.paste("fake-token-123");
+            snap(&mut rt, format!("secret-{look}-{tag}-2-filled.png"));
+            press(&mut rt, "reveal-ask-s|0");
+            snap(&mut rt, format!("secret-{look}-{tag}-3-shown.png"));
+            let dir = Dir::new("secret-shot-several");
+            let mut rt = asked_as(&dir, secret_ask(json!(true)), Arc::new(AtomicBool::new(false)), &Actions::default());
+            rt.update(|s, _| {
+                if let Some(w) = width {
+                    s.ov.inspector.set_width(w);
+                }
+            });
+            rt.set_system_dark(dark);
+            snap(&mut rt, format!("secret-{look}-{tag}-4-several-empty.png"));
+            rt.paste("fake-token-123");
+            snap(&mut rt, format!("secret-{look}-{tag}-5-several-filled.png"));
+        }
+    }
+}
