@@ -61,5 +61,6 @@ pub fn page(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {
     if let Some(p) = &s.accounts.planning {
         accounts::sheet(s, p, layer, k);
     }
+    accounts::more(s, layer, k);
     parts::page().child(accounts::page(s, k))
 }
