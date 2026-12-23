@@ -88,7 +88,13 @@ func keepGoEnv() error {
 	return nil
 }
 
+// tempBase is where the test binary's HOME goes. A caller's own TMPDIR wins.
+// Without one, Linux uses its RAM disk: the tests open thousands of new
+// registries, and waiting for a disk to sync each one takes most of their time.
 func tempBase() string {
+	if os.Getenv("TMPDIR") == "" && hasRAMDisk() {
+		return ramDisk
+	}
 	base := os.TempDir()
 	if len(filepath.Join(base, homePrefix+"4294967295", "t")) > maxTempDir {
 		return "/tmp"

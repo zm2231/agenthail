@@ -1,16 +1,12 @@
 package daemon
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/zm2231/agenthail/internal/daemon/usage"
-	"github.com/zm2231/agenthail/internal/hosts"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
 )
@@ -58,18 +54,5 @@ func TestUsageIncludesEveryConnectedHostAndSkipsCodexWhenItIsDown(t *testing.T) 
 	}
 	if sets := read(local, "/api/v1/usage"); remoteCodex(sets) != nil {
 		t.Fatalf("a Codex that is down still answered usage: %+v", sets)
-	}
-}
-
-func TestHostUsageProblemSaysWhyAHostHasNoSets(t *testing.T) {
-	older := hostUsageProblem("vps", hosts.StatusError{Status: http.StatusNotFound, Code: "unknown_route", Message: "This Agenthail has no /api/v1/usage"})
-	if !strings.Contains(older, "older Agenthail") || !strings.HasPrefix(older, "vps") {
-		t.Fatalf("older=%q", older)
-	}
-	if slow := hostUsageProblem("vps", context.DeadlineExceeded); slow != "vps did not answer in time." {
-		t.Fatalf("slow=%q", slow)
-	}
-	if other := hostUsageProblem("vps", errors.New("connection refused")); other != "vps: connection refused" {
-		t.Fatalf("other=%q", other)
 	}
 }

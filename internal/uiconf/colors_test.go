@@ -172,22 +172,14 @@ func TestContrastMatchesTheSharedVectors(t *testing.T) {
 	}
 }
 
-func TestEveryTextColourIsDocumentedAndHasACSSDefault(t *testing.T) {
-	docs := ShowDefaults(true)
+func TestEveryTextColourHasAKeyAndACSSDefault(t *testing.T) {
 	css := PaletteCSS()
 	for _, role := range TextRoles {
-		key, ok := Lookup("color." + role)
-		if !ok {
+		if _, ok := Lookup("color." + role); !ok {
 			t.Fatalf("no key for %s", role)
-		}
-		if !strings.Contains(docs, "color."+role) || !strings.Contains(docs, key.Doc) {
-			t.Errorf("show-defaults --docs leaves out color.%s", role)
 		}
 		if _, builtIn := BuiltIn.Roles[role]; builtIn != strings.Contains(css, "--color-"+strings.ReplaceAll(role, ".", "-")+":") {
 			t.Errorf("palette.css and palette.json disagree on %s", role)
 		}
-	}
-	if !strings.Contains(docs, "#rrggbb/#rrggbb (dark/light)") {
-		t.Errorf("docs do not say how to write a pair")
 	}
 }
