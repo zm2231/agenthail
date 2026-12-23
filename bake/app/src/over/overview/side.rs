@@ -70,7 +70,7 @@ pub fn lead_block(s: &App, p: &Project, archived: bool, k: &Kit) -> El {
             let x = s.ov.d.session(id);
             let st = x.map_or(Standing::Idle, |x| feed::derive::overview::standing(x, &s.ov.needs, s.ov.d.now));
             let gist = x.map(|x| crate::over::lead::waiting_words(&s.ov.d.gist(x))).unwrap_or_default();
-            let head = row().w_full().gap(space::S8).items_center().child(parts::words(p.lead_name.clone(), BODY_STRONG, theme::ink(), k).truncate().shrink().min_w(0.0)).child(parts::pill("Lead", k)).child(crate::over::ui::spacer()).child(glyph(st, k));
+            let head = row().w_full().gap(space::S8).items_center().child(parts::words(super::lead_name(s, p), BODY_STRONG, theme::ink(), k).truncate().shrink().min_w(0.0)).child(parts::pill("Lead", k)).child(crate::over::ui::spacer()).child(glyph(st, k));
             let chat = id.to_string();
             let open = crate::ui::quiet_button(Button::new("Open chat"), k).control_size(ControlSize::Small).on_press(move |s: &mut App| go(s, Route::session(chat.clone()))).build(k).key("lead-open").w_full();
             c.child(head).children((!gist.is_empty()).then(|| parts::words(gist, META, theme::ink2(), k).wrap().max_lines(2))).children(held(s, p, id, k)).child(open)
@@ -104,14 +104,15 @@ fn agent_row(s: &App, x: &feed::catalog::Session, st: Standing, k: &Kit) -> El {
         .w_full()
         .min_h(agenthail_ui::form::target(0.0))
         .gap(space::S8)
-        .px(space::S4)
+        .px(edge())
         .py(space::S4)
         .radius(radius::CONTROL)
         .items_center()
         .hover(theme::hover())
         .on_press(move |s: &mut App| go(s, Route::session(id.clone())))
-        .child(glyph(st, k))
+        .children((!agenthail_ui::form::touch()).then(|| glyph(st, k)))
         .child(col().grow(1.0).min_w(0.0).child(parts::words(s.ov.d.title(x), BODY, theme::ink(), k).truncate()).children(second.map(|e| e.truncate())))
+        .children((agenthail_ui::form::touch() && st != Standing::Idle).then(|| glyph(st, k)))
         .child(parts::words(s.ov.d.ago(&x.last_active), CAPTION, theme::ink3(), k))
 }
 
@@ -179,13 +180,17 @@ fn worktree_card(id: String, cleaning: bool, kept: Option<String>, about: &str, 
         .children(kept.map(|n| parts::words(n, META, theme::fail(), k).wrap()))
 }
 
+fn edge() -> f32 {
+    if agenthail_ui::form::touch() { 0.0 } else { space::S4 }
+}
+
 fn disclosure(id: &str, label: String, fold: String, open: bool, k: &Kit) -> El {
     row()
         .key(id.to_string())
         .w_full()
         .min_h(agenthail_ui::form::target(0.0))
         .gap(space::S8)
-        .px(space::S4)
+        .px(edge())
         .py(space::S4)
         .radius(radius::CONTROL)
         .items_center()
@@ -217,7 +222,7 @@ pub fn worktrees(s: &App, key: &str, k: &Kit) -> Option<El> {
     Some(c)
 }
 
-pub fn earlier(s: &App, key: &str, k: &Kit) -> El {
+pub fn earlier(s: &App, key: &str, k: &Kit) -> Option<El> {
     let fold = format!("{key}/earlier");
     let open = s.ov.open_lanes.contains(&fold);
     let folders = s.ov.d.record(key).map_or(0, |r| r.checkouts.len());
@@ -230,10 +235,13 @@ pub fn earlier(s: &App, key: &str, k: &Kit) -> El {
     if folders > 0 {
         parts.push(format!("{folders} folder{}", if folders == 1 { "" } else { "s" }));
     }
+    if parts.is_empty() && agenthail_ui::form::touch() {
+        return None;
+    }
     let label = if parts.is_empty() { "Earlier".to_string() } else { format!("Earlier · {}", parts.join(", ")) };
     let mut c = col().key("overview-earlier").w_full().gap(space::S8).child(disclosure("earlier-disclosure", label, fold, open, k));
     if open {
         c = c.child(col().w_full().gap(space::S12).pl(space::S8).child(crate::over::earlier::section(s, key, k)).children(crate::over::earlier::folders(s, key, k)));
     }
-    c
+    Some(c)
 }

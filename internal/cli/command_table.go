@@ -73,7 +73,7 @@ var ledgerCommand = func() *command {
 		"status":       status, "current": status,
 		"backlog": cmd("--kind= --ready --triage --days= --limit=" + ledgerReadFlags),
 		"import":  cmd("--help", subcommands{"td": cmd("--all --dry-run --fix-parents" + ledgerWriteFlags)}),
-		"owner":   cmd(ledgerReadFlags),
+		"owner":   cmd("--accept" + ledgerReadFlags),
 		"digest":  cmd("--through=" + ledgerReadFlags),
 		"phases":  cmd("--label=*" + ledgerWriteFlags),
 		"proof":   cmd("--title= --expected= --observed= --outcome= --revision= --link=* --operation= --step= --base= --remove --as-lead" + ledgerWriteFlags),

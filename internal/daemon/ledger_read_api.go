@@ -25,7 +25,7 @@ var ledgerWorkFilters = []string{"q", "state", "type", "priority", "label", "ass
 
 func (d *Daemon) ledgerRead(key string, req ledger.ReadRequest) (map[string]any, error) {
 	if last, ok := d.ledgerSync.last(key); ok {
-		req.Sync = &ledger.SyncHealth{OwnerHead: last.Head, Error: last.Error}
+		req.Sync = &ledger.SyncHealth{OwnerHead: last.Head, Error: last.Error, FirstDifference: last.Check.FirstDifference, Held: last.Check.Held}
 	}
 	req.Sorter = d.sorterHealth()
 	if req.Now.IsZero() {

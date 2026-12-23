@@ -6,6 +6,11 @@ use agenthail_ui::theme::{CAPTION, META, TITLE, hover, ink, ink2, ink3, radius, 
 pub const MAIN_MAX: f32 = 720.0;
 pub const SIDE: f32 = 280.0;
 pub const NARROW: f32 = 1000.0;
+const LARGE_TEXT: f32 = 1.3;
+
+pub fn title_lines(k: &Kit) -> usize {
+    if k.text_size(1.0) >= LARGE_TEXT * agenthail_ui::form::text_scale() { 4 } else { 2 }
+}
 
 pub fn words(t: impl Into<String>, style: TextStyle, color: Color, k: &Kit) -> El {
     text(t.into()).font(k.text(style)).color(color)

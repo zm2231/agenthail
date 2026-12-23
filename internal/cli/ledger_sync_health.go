@@ -18,7 +18,7 @@ type ledgerSyncHealth struct {
 	OwnerState string     `json:"ownerState"`
 	Cursor     int64      `json:"cursor"`
 	OwnerHead  int64      `json:"ownerHead"`
-	Lag        int64      `json:"lag"`
+	Lag        *int64     `json:"lag,omitempty"`
 	Unreplayed int        `json:"unreplayed"`
 	SyncedAt   *time.Time `json:"syncedAt,omitzero"`
 	LastError  string     `json:"lastError,omitempty"`
@@ -26,6 +26,11 @@ type ledgerSyncHealth struct {
 	LogThrough int64      `json:"logThrough,omitempty"`
 	FirstDiff  int64      `json:"firstDifference,omitempty"`
 	LogError   string     `json:"logError,omitempty"`
+	Stopped    string     `json:"stopped,omitempty"`
+	Held       string     `json:"held,omitempty"`
+
+	ReusedIDs []ledger.ReusedID `json:"reusedIds,omitempty"`
+	SetAside  []ledger.SetAside `json:"setAside,omitempty"`
 }
 
 func (h ledgerSyncHealth) problem() bool {
@@ -47,15 +52,43 @@ func (h ledgerSyncHealth) logLine() string {
 func (h ledgerSyncHealth) String() string {
 	line := fmt.Sprintf("ledger sync %s: owner %s (%s)", h.ProjectKey, h.OwnerName, h.OwnerState)
 	if h.SyncedAt != nil {
-		line += fmt.Sprintf(", last synced %s ago, %d owner events behind", time.Since(*h.SyncedAt).Round(time.Second), h.Lag)
+		line += fmt.Sprintf(", last synced %s ago", time.Since(*h.SyncedAt).Round(time.Second))
+		if h.Lag != nil {
+			line += fmt.Sprintf(", %d owner events behind", *h.Lag)
+		}
 	} else {
 		line += ", never synced since the daemon started"
 	}
 	line += fmt.Sprintf(", %d local events waiting to replay", h.Unreplayed) + h.logLine()
-	if h.LastError != "" {
+	if h.LastError != "" && h.LastError != h.Stopped {
 		line += "; last error: " + h.LastError
 	}
+	if h.Stopped+h.Held != "" {
+		line += "\n  " + h.Stopped + h.Held + reusedIDLines(h.ReusedIDs)
+		line += "\n  To take " + h.OwnerName + "'s version: agenthail ledger owner --accept --project " + h.ProjectKey
+	}
+	for _, aside := range h.SetAside {
+		if aside.Events > 0 {
+			line += fmt.Sprintf("\n  %d events %s no longer had were set aside in %s; move or delete the file once you are done with it", aside.Events, h.OwnerName, aside.File) + reusedIDLines(aside.Reused)
+		}
+	}
 	return line
+}
+
+const reusedIDsShown = 40
+
+func reusedIDLines(ids []ledger.ReusedID) string {
+	if len(ids) == 0 {
+		return ""
+	}
+	lines := "\n    ids that no longer name what they did:"
+	for i, id := range ids {
+		if i == reusedIDsShown {
+			return lines + fmt.Sprintf("\n    - and %d more, in agenthail doctor --json", len(ids)-i)
+		}
+		lines += "\n    - " + id.String()
+	}
+	return lines
 }
 
 func (a *App) ledgerSyncHealth(ctx context.Context, r *registry.Registry) ([]ledgerSyncHealth, error) {
