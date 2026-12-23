@@ -266,7 +266,9 @@ fn hanging_up_asks_ios_for_time_until_the_computer_confirms_and_no_longer_than_t
     rig.run(17.0);
     assert!(rig.line.device.finishing);
     rig.run(4.0);
-    assert!(!rig.line.device.finishing && !rig.timer);
+    assert!(!rig.line.device.finishing && rig.timer, "iOS is let go; one more turn is due when the computer has dropped the call");
+    rig.run(20.0);
+    assert!(!rig.timer && !rig.line.call.active());
 
     let mut rig = Rig::connected();
     rig.away();
@@ -464,6 +466,32 @@ fn a_computer_that_went_away_mid_call_leaves_the_phone_free_to_call_from_another
         rig.act(Call::hangup);
         assert!(!rig.line.talking(rig.now), "a hang-up nobody answered yet doesn't hold the phone");
         rig.run(last + 41.0 - rig.now);
-        assert!(!rig.line.talking(rig.now) && !rig.line.call.active(), "away {away}");
+        assert!(!rig.line.call.active(), "away {away}: the line's own timer ends it");
+        assert!(!rig.line.talking(rig.now));
     }
+}
+
+#[test]
+fn a_start_that_answers_after_its_line_was_replaced_is_hung_up_on_its_computer() {
+    let mut rig = Rig::new(Phone::default());
+    rig.computer.starts_late = true;
+    rig.act(Call::call);
+    rig.run(2.0);
+    let (start, answer) = rig.computer.late.take().expect("the start is waiting for its answer");
+    rig.act(Call::hangup);
+    assert!(!rig.line.talking(rig.now));
+    let attempt = start.action.as_ref().unwrap().attempt_id.clone();
+    let (said, inbox) = std::sync::mpsc::channel();
+    let late = said.clone();
+    drop(said);
+    let worker = std::thread::spawn(move || {
+        let stops = std::cell::RefCell::new(Vec::new());
+        see_off(inbox, |job| stops.borrow_mut().push(job.action.clone().unwrap()));
+        stops.into_inner()
+    });
+    rig.line.put_down();
+    late.send(Said::Replied(start, Ok(answer))).unwrap();
+    drop(late);
+    let stops = worker.join().unwrap();
+    assert_eq!(stops.iter().map(|a| (a.action.as_str(), a.attempt_id.clone())).collect::<Vec<_>>(), [("stop", attempt)]);
 }

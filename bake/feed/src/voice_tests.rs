@@ -402,8 +402,61 @@ fn a_call_that_ended_says_so_until_the_next_one_or_until_it_is_put_away() {
     let read = refresh(&call.tick(1.0));
     call.reply(read, Ok(state(json!({"phase": "ended", "attemptId": id}))), 1.0);
     assert!(call.ended, "a call the computer ended counts too");
+    let new = only_job(&call.start_new());
+    call.reply(new, Ok(state(json!({"phase": "ready"}))), 2.0);
+    assert!(call.ended && call.error.is_none(), "a new conversation is not a call yet");
     dialed(&mut call);
     assert!(!call.ended);
+}
+
+#[test]
+fn reads_that_still_show_the_call_do_not_put_off_the_end_of_an_unanswered_hang_up() {
+    let mut call = ready();
+    let id = started(&mut call, 0.0);
+    let held = || Ok(state(json!({"phase": "connected", "attemptId": id})));
+    let stop = only_job(&call.hangup());
+    call.reply(stop, Err("timed out".into()), 1.0);
+    let by = call.hangup_over_at().expect("the hang-up has a deadline");
+    for at in [2.0, 15.0, 30.0, 39.0] {
+        let read = refresh(&call.tick(at));
+        assert!(call.reply(read, held(), at).is_empty());
+        assert_eq!(call.hangup_over_at(), Some(by));
+    }
+    call.expire(by);
+    assert!(!call.active());
+    let read = refresh(&call.tick(by + 1.0));
+    assert_eq!(only_job(&call.reply(read, held(), by + 1.0)).req, Req::Stop);
+    let read = refresh(&call.tick(by + 3.0));
+    assert!(call.reply(read, held(), by + 3.0).is_empty(), "told once, not on every read");
+}
+
+#[test]
+fn a_computer_that_does_not_answer_is_named_without_the_connections_own_error() {
+    let lost = || Err(Failure { unanswered: true, ..Failure::from("io: Connection reset by peer (os error 54)") });
+    let mut call = ready();
+    call.computer = "Attic".into();
+    connected(&mut call);
+    let text = only_job(&call.send_text("hello"));
+    call.reply(text, lost(), 2.0);
+    let said = call.error.clone().unwrap();
+    assert!(said.starts_with(TEXT_UNKNOWN) && said.ends_with("Attic didn't answer.") && !said.contains("os error"), "{said}");
+
+    let mut call = ready();
+    call.computer = "Attic".into();
+    let select = only_job(&call.call());
+    call.reply(select, lost(), 1.0);
+    assert_eq!(call.error.as_deref(), Some("Attic didn't answer."));
+}
+
+#[test]
+fn only_a_start_leaves_a_call_behind_to_hang_up() {
+    let mut call = ready();
+    let id = started(&mut call, 0.0);
+    let stop = only_job(&call.hangup());
+    assert!(stop.left_behind().is_none());
+    let start = Job { req: Req::Start(id.clone()), ..stop };
+    let left = start.left_behind().unwrap();
+    assert_eq!((left.req, left.action.unwrap()), (Req::Abandon, Action::new("stop").attempt(&id)));
 }
 
 #[test]
@@ -1010,7 +1063,7 @@ fn a_start_refused_because_another_window_called_first_leaves_this_window_free()
     let mut call = ready();
     let id = dialed(&mut call);
     let start = only_job(&call.peer("offer", "v=0", 0.0));
-    let refusal = Failure { message: "end the current audio call before starting another".into(), host: Some(state(json!({"phase": "connected", "attemptId": "another-window"}))) };
+    let refusal = Failure { message: "end the current audio call before starting another".into(), host: Some(state(json!({"phase": "connected", "attemptId": "another-window"}))), unanswered: false };
     let after = call.reply(start, Err(refusal), 1.0);
     assert!(after.contains(&Effect::PeerEnd));
     let cleanup = only_job(&after);
@@ -1036,7 +1089,7 @@ fn a_start_whose_outcome_is_unknown_keeps_a_hangup_that_can_be_retried() {
             h.attempt_id = Some(id.clone());
             h
         });
-        let after = call.reply(start, Err(Failure { message: "Codex refused the realtime start".into(), host }), 1.0);
+        let after = call.reply(start, Err(Failure { message: "Codex refused the realtime start".into(), host, unanswered: false }), 1.0);
         assert!(after.contains(&Effect::PeerEnd));
         let stop = only_job(&after);
         assert_eq!((stop.req.clone(), stop.action.clone().unwrap().attempt_id), (Req::Stop, Some(id.clone())));
@@ -1167,7 +1220,7 @@ fn the_call_log_names_why_a_call_ended() {
     let mut call = ready();
     let id = dialed(&mut call);
     let start = only_job(&call.peer("offer", "v=0", 0.0));
-    call.reply(start, Err(Failure { message: "refused".into(), host: Some(state(json!({"phase": "ready"}))) }), 0.0);
+    call.reply(start, Err(Failure { message: "refused".into(), host: Some(state(json!({"phase": "ready"}))), unanswered: false }), 0.0);
     let attempt = call.trail.last().unwrap();
     assert_eq!((attempt.id.as_str(), attempt.cause.as_deref(), attempt.failed_at.as_deref()), (id.as_str(), Some("host_start_rejected"), Some("host_start")));
 }
@@ -1289,7 +1342,7 @@ fn a_failed_text_the_host_accepted_counts_as_sent() {
     let first = typed(&mut call, "check the build");
     let id = message_id(&first);
     let host = state(json!({"phase": "connected", "attemptId": attempt, "textReceipt": format!("accepted:{id}")}));
-    call.reply(first, Err(Failure { message: "message already submitted".into(), host: Some(host) }), 1.0);
+    call.reply(first, Err(Failure { message: "message already submitted".into(), host: Some(host), unanswered: false }), 1.0);
     assert_eq!(call.unsent(), Vec::<&str>::new());
     assert_eq!(sent_words(&mut call), ["check the build"]);
     assert!(call.error.is_none());

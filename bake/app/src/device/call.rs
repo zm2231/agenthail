@@ -8,7 +8,7 @@ use feed::catalog::Client;
 use feed::voice::{Call, Effect, Job, Trail, carry};
 use feed::wake;
 
-use crate::voice::line::{Device, Line, Said, Strip};
+use crate::voice::line::{Device, Line, Said, Strip, see_off};
 use crate::voice::{history, load_trail, save_trail};
 
 const SOONEST: Duration = Duration::from_millis(20);
@@ -120,7 +120,7 @@ pub fn open(client: Client, id: &str, computer: &str, target: &str, name: &str) 
         return held;
     }
     unsafe { agenthail_call_listen(listen) };
-    let trail = RUNNING.take().map_or_else(load_trail, |before| before.line.put_down());
+    let trail = RUNNING.take().map_or_else(load_trail, replace);
     history::reset();
     let (said, inbox) = wake::to_thread();
     HEARD.set(Some(said.clone()));
@@ -130,9 +130,18 @@ pub fn open(client: Client, id: &str, computer: &str, target: &str, name: &str) 
     Opened::New
 }
 
+fn replace(mut before: Running) -> Trail {
+    let (client, transcript, inbox) = (before.line.device().client.clone(), history::shared(), before.inbox);
+    std::thread::spawn(move || {
+        see_off(inbox, |job| {
+            let _ = carry(&client, &transcript, job);
+        });
+    });
+    before.line.put_down()
+}
+
 pub struct Seen {
     pub turn: u64,
-    pub id: String,
     pub computer: String,
     pub call: Call,
 }
@@ -140,7 +149,7 @@ pub struct Seen {
 pub fn look(since: Option<u64>) -> Option<Seen> {
     RUNNING.with_borrow(|running| {
         let r = running.as_ref().filter(|r| Some(r.turn) != since)?;
-        Some(Seen { turn: r.turn, id: r.id.clone(), computer: r.line.computer.clone(), call: r.line.call.clone() })
+        Some(Seen { turn: r.turn, computer: r.line.computer.clone(), call: r.line.call.clone() })
     })
 }
 

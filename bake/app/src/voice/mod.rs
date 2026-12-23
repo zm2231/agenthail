@@ -95,6 +95,7 @@ pub struct Win {
     pub route_edit: TextEdit,
     route_typed: String,
     route_id: String,
+    picked: Option<(String, String)>,
     pub menu: bool,
     pub details: bool,
     pub ask: Option<Ask>,
@@ -128,6 +129,7 @@ impl Win {
             route_edit: TextEdit::new(shown_route(target, name)),
             route_typed: shown_route(target, name),
             route_id: target.trim().to_string(),
+            picked: named_route(target, name),
             menu: false,
             details: false,
             ask: None,
@@ -185,7 +187,8 @@ impl Win {
         if typed == self.route_typed {
             return false;
         }
-        self.set_route(&typed, "");
+        let (target, name) = self.picked_as(&typed).unwrap_or((typed, String::new()));
+        self.set_route(&target, &name);
         true
     }
 
@@ -197,6 +200,7 @@ impl Win {
     fn fill_route(&mut self, target: &str, name: &str) {
         self.route_id = target.trim().to_string();
         self.route_typed = shown_route(target, name);
+        self.picked = named_route(target, name).or(self.picked.take());
         if self.route_edit.text.trim() != self.route_typed {
             self.route_edit = TextEdit::new(self.route_typed.as_str());
         }
@@ -204,7 +208,15 @@ impl Win {
 
     fn typed_route(&self) -> &str {
         let typed = self.route_edit.text.trim();
-        if typed == self.route_typed { &self.route_id } else { typed }
+        match &self.picked {
+            _ if typed == self.route_typed => &self.route_id,
+            Some((target, name)) if typed == shown_route(target, name) => target,
+            _ => typed,
+        }
+    }
+
+    fn picked_as(&self, typed: &str) -> Option<(String, String)> {
+        self.picked.clone().filter(|(target, name)| typed == shown_route(target, name))
     }
 
     fn set_route(&mut self, target: &str, name: &str) {
@@ -224,6 +236,10 @@ impl Win {
         self.name = name.to_string();
         self.offer = None;
     }
+}
+
+fn named_route(target: &str, name: &str) -> Option<(String, String)> {
+    (shown_route(target, name) != target.trim()).then(|| (target.trim().to_string(), name.to_string()))
 }
 
 fn shown_route(target: &str, name: &str) -> String {

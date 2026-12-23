@@ -256,6 +256,37 @@ fn the_transfer_button_names_and_routes_to_the_highlighted_session() {
 }
 
 #[test]
+fn undoing_an_edit_to_a_picked_name_keeps_that_chat() {
+    let mut rt = voice_window(true, "ready");
+    rt.update(|w, _| scenes::roster(w));
+    rt.frame(DT);
+    let mut picked = None;
+    rt.update(|w, _| {
+        let pick = w.picks.first().cloned().unwrap();
+        let mut twin = pick.clone();
+        twin.id = "twin".into();
+        w.picks.push(twin);
+        w.route(&pick.id, &pick.label());
+        picked = Some(pick);
+    });
+    let picked = picked.unwrap();
+    rt.frame(DT);
+    click(&mut rt, "voice-route");
+    rt.key(rune::KeyEvent { key: rune::Key::End, mods: rune::Mods::default() });
+    rt.paste("x");
+    rt.frame(DT);
+    rt.update(|w, _| assert!(w.picking.is_some()));
+    rt.key(rune::KeyEvent { key: rune::Key::Backspace, mods: rune::Mods::default() });
+    rt.frame(DT);
+    rt.update(|w, _| {
+        assert_eq!(w.route_edit.text.trim(), picked.label());
+        assert!(super::view::highlighted(w).is_none(), "another chat of that name isn't picked instead");
+        assert_eq!(w.typed_route(), picked.id);
+        assert_eq!((w.call.target.as_str(), w.name.clone()), (picked.id.as_str(), picked.label()));
+    });
+}
+
+#[test]
 fn the_call_button_names_and_calls_the_highlighted_session() {
     let mut rt = voice_window(true, "ready");
     rt.update(|w, _| scenes::roster(w));

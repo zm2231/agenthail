@@ -407,8 +407,8 @@ impl Client {
         let body = serde_json::to_value(action).map_err(|e| Failure::from(e.to_string()))?;
         let hasty = (action.action == "heartbeat").then(|| self.timed(HEARTBEAT_ANSWER));
         let value = hasty.as_ref().unwrap_or(self).post_json("/api/v1/voice", body).map_err(|e| match e.status {
-            0 => Failure::from(e.message),
-            status => Failure { message: failure(status, &e.reply.to_string()), host: crate::reply::parse(e.reply["state"].clone()).ok() },
+            0 => Failure { unanswered: true, ..Failure::from(e.message) },
+            status => Failure { host: crate::reply::parse(e.reply["state"].clone()).ok(), ..Failure::from(failure(status, &e.reply.to_string())) },
         })?;
         parse(value).map_err(Failure::from)
     }
@@ -418,11 +418,12 @@ impl Client {
 pub struct Failure {
     pub message: String,
     pub host: Option<State>,
+    pub unanswered: bool,
 }
 
 impl From<String> for Failure {
     fn from(message: String) -> Failure {
-        Failure { message, host: None }
+        Failure { message, host: None, unanswered: false }
     }
 }
 
@@ -493,6 +494,13 @@ pub struct Job {
     moves: u64,
 }
 
+impl Job {
+    pub fn left_behind(&self) -> Option<Job> {
+        let Req::Start(id) = &self.req else { return None };
+        Some(Job { req: Req::Abandon, action: Some(Action::new("stop").attempt(id)), ..self.clone() })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
     Fetch(Job),
@@ -534,6 +542,7 @@ pub struct Call {
     reported_muted: bool,
     input_revision: i64,
     hangup_attempt: Option<String>,
+    hangup_by: f64,
     closed: bool,
     refreshing: bool,
     next_refresh: f64,
@@ -778,12 +787,12 @@ impl Call {
         self.drain()
     }
 
-    fn over_at(&self) -> Option<f64> {
-        (self.hangup_pending || self.hangup_unconfirmed).then_some(self.last_beat + HEARTBEAT_EXPIRY_SECS)
+    pub fn hangup_over_at(&self) -> Option<f64> {
+        (self.hangup_pending || self.hangup_unconfirmed).then_some(self.hangup_by)
     }
 
     pub fn expire(&mut self, now: f64) {
-        if self.over_at().is_none_or(|at| now < at) {
+        if self.hangup_over_at().is_none_or(|at| now < at) {
             return;
         }
         self.hangup_pending = false;
@@ -806,7 +815,7 @@ impl Call {
         let beat = self.next_beat().filter(|_| self.attempt.is_some());
         let grace = (self.host_has_call && self.attempt.is_some()).then_some(self.last_beat + HEARTBEAT_GRACE_SECS);
         let lost = self.lost_at.filter(|_| !self.audio_connected).map(|at| at + RECOVERY_SECS);
-        [setup, refresh, beat, grace, lost, self.over_at()].into_iter().flatten().min_by(f64::total_cmp)
+        [setup, refresh, beat, grace, lost, self.hangup_over_at()].into_iter().flatten().min_by(f64::total_cmp)
     }
 
     pub fn call(&mut self) -> Vec<Effect> {
@@ -1002,6 +1011,7 @@ impl Call {
         let local = self.attempt.take();
         if let Some(id) = &local {
             self.trail.end(id, cause, self.clock);
+            self.hangup_by = self.last_beat + HEARTBEAT_EXPIRY_SECS;
         }
         self.ended |= local.is_some() && self.start_submitted;
         let stop = self.start_submitted || self.hangup_unconfirmed;
@@ -1154,7 +1164,6 @@ impl Call {
             return Vec::new();
         }
         self.begin_work();
-        self.dismiss();
         self.error = None;
         self.generation += 1;
         self.fetch(Req::New, Some(Action::new("new")));
@@ -1182,6 +1191,7 @@ impl Call {
         let resolved = result.as_ref().ok().and_then(|n| n.target.as_ref()).map(|t| t.id.clone());
         let (result, host) = match result {
             Ok(next) => (Ok(self.newest(next)), None),
+            Err(failure) if failure.unanswered => (Err(format!("{} didn't answer.", self.host())), failure.host),
             Err(failure) => (Err(failure.message), failure.host),
         };
         match job.req {
@@ -1265,8 +1275,7 @@ impl Call {
                     self.end_call("host_start_rejected");
                 }
                 _ => {
-                    let stale = Job { generation: self.generation, work: 0, req: Req::Abandon, action: Some(Action::new("stop").attempt(&id)), moves: self.moves };
-                    self.out.push(Effect::Fetch(stale));
+                    self.fetch(Req::Abandon, Some(Action::new("stop").attempt(&id)));
                 }
             },
             Req::Connected(id) => {
@@ -1425,14 +1434,12 @@ impl Call {
             self.host_stopped(next);
             return;
         }
-        if self.hangup_attempt.is_some() && next.attempt_id == self.hangup_attempt && next.has_call() && next.phase != "unknown" {
-            self.last_beat = self.clock;
-            if !self.active() {
-                self.hangup_pending = true;
-                if next.phase != "stopping" {
-                    let stop = Action { attempt_id: self.hangup_attempt.clone(), ..Action::new("stop") };
-                    self.fetch(Req::Stop, Some(stop));
-                }
+        if !self.active() && self.hangup_attempt.is_some() && next.attempt_id == self.hangup_attempt && next.has_call() && next.phase != "unknown" {
+            self.hangup_pending = true;
+            self.hangup_by = self.clock + HEARTBEAT_EXPIRY_SECS;
+            if next.phase != "stopping" {
+                let stop = Action { attempt_id: self.hangup_attempt.clone(), ..Action::new("stop") };
+                self.fetch(Req::Stop, Some(stop));
             }
         }
         let terminal = next.terminal();

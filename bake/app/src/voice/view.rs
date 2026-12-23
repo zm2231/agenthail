@@ -310,7 +310,7 @@ pub(super) fn route_field(w: &Win, k: &Kit) -> El {
             if form::touch() {
                 tx.scroll_to_y(super::touch::body_key(w), 0.0);
             }
-            if w.route_edit.text.trim().is_empty() {
+            if w.route_edit.text.trim().is_empty() || w.picked_as(w.route_edit.text.trim()).is_some() {
                 w.picking = None;
             } else {
                 w.picking.get_or_insert(0);
@@ -498,7 +498,7 @@ fn said(w: &Win, mut list: El, call: &feed::voice::Said, k: &Kit) -> El {
             .key(format!("voice-line-{}-{}", call.attempt, line.id))
             .w_full()
             .gap(4.0)
-            .child(text(who).font(k.text(CAPTION)).color(ink2()))
+            .child(text(who).font(k.text(CAPTION)).color(ink2()).truncate().max_w_full())
             .child(text(words).font(k.text(BODY)).color(theme::ink()).wrap().w_full().selectable(true));
         if let Some(held) = line.kept {
             let mut kept = row().gap(8.0).items_center().child(text("Kept with voice, not sent").font(k.text(META)).color(ink3()));

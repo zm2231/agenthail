@@ -1,3 +1,5 @@
+use std::sync::mpsc::Receiver;
+
 use feed::voice::{Call, Effect, Failure, Job, Req, State, Trail};
 
 const CONFIRM_SECS: f64 = 20.0;
@@ -119,9 +121,10 @@ impl<D: Device> Line<D> {
             }
         }
         let next = self.call.next_due().filter(|_| wanted);
+        let over = self.call.hangup_over_at();
         let given_up = self.ended.filter(|_| finishing).map(|at| at + CONFIRM_SECS);
         let save = self.call.trail.changed.then_some(self.save_after);
-        [next, given_up, save].into_iter().flatten().min_by(f64::total_cmp)
+        [next, over, given_up, save].into_iter().flatten().min_by(f64::total_cmp)
     }
 
     fn wanted(&mut self, now: f64) -> bool {
@@ -160,6 +163,14 @@ impl<D: Device> Line<D> {
                 Effect::PeerEnd => self.device.end(),
                 Effect::Note(note) => eprintln!("voice: {note}"),
             }
+        }
+    }
+}
+
+pub fn see_off(inbox: Receiver<Said>, carry: impl Fn(&Job)) {
+    for said in inbox {
+        if let Said::Replied(job, _) = said {
+            job.left_behind().iter().for_each(&carry);
         }
     }
 }
