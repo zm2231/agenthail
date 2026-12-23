@@ -434,6 +434,73 @@ fn a_question_opens_by_itself_only_once_every_computer_has_answered() {
     }
 }
 
+fn waiting_on_h2(dir: &Dir, screen: Screen) -> Runtime<App> {
+    let mut rt = state(dir, screen, false, State::Long);
+    rt.update(|s, _| s.ov.inbox.inbox = None);
+    go(&mut rt, agenthail_ui::nav::Route::project("p1"));
+    merge(&mut rt, Read::Paired(Some(vec!["h2".into()])));
+    heard(&mut rt, "", &[]);
+    go(&mut rt, agenthail_ui::nav::Route::Home);
+    rt
+}
+
+fn drag_up(rt: &mut Runtime<App>, (x, from): (f32, f32), by: f32) {
+    rt.touch(6, rune::TouchPhase::Started, x, from, 20.0);
+    for i in 1..=10 {
+        rt.touch(6, rune::TouchPhase::Moved, x, from - by * i as f32 / 10.0, 20.0 + 0.03 * i as f64);
+        rt.frame(DT);
+    }
+    rt.touch(6, rune::TouchPhase::Ended, x, from - by, 20.8);
+    frames(rt);
+}
+
+#[test]
+fn a_late_lone_question_stays_a_row_once_home_was_touched_or_scrolled() {
+    if !isolated("home::phone::a_late_lone_question_stays_a_row_once_home_was_touched_or_scrolled") {
+        return;
+    }
+    on_a_phone();
+    let dir = Dir::new("phone-home-late-touch");
+    let late = &decisions()[2..3];
+    let offset = |rt: &Runtime<App>| rt.scroll_offset_f64("home-page").unwrap().1;
+    for screen in Screen::ALL {
+        let heading = waiting_on_h2(&dir, screen).find("home-working").expect("the Working heading shows");
+        let mut ways = vec![("left alone", None), ("touched", Some((heading, 0.0))), ("scrolled", Some((heading, 80.0)))];
+        if matches!(screen, Screen::Cover) {
+            ways.push(("scrolled beside the clock", Some(((screen.size().0 - CLOCK / 2.0, 160.0), 80.0))));
+        }
+        for (way, finger) in ways {
+            let mut rt = waiting_on_h2(&dir, screen);
+            if let Some((at, by)) = finger {
+                drag_up(&mut rt, at, by);
+                assert_eq!(offset(&rt) > 1.0, by > 0.0, "{} {way}: at {}", screen.name(), offset(&rt));
+            }
+            let before = offset(&rt);
+            heard(&mut rt, "h2", late);
+            assert_eq!((cards_open(&rt).len(), asks(&rt).len()), if finger.is_none() { (1, 0) } else { (0, 1) }, "{} {way}", screen.name());
+            rt.update(|_, tx| tx.scroll_to_y("home-page", 0.0));
+            frames(&mut rt);
+            assert_eq!(cards_open(&rt).len(), usize::from(finger.is_none()), "{} {way}: nothing opens after that, from {before}", screen.name());
+            go(&mut rt, agenthail_ui::nav::Route::project("p1"));
+            go(&mut rt, agenthail_ui::nav::Route::Home);
+            assert_eq!(cards_open(&rt).len(), 1, "{} {way}: the next visit opens it", screen.name());
+        }
+    }
+}
+
+#[test]
+fn a_working_title_is_cut_by_the_row_and_not_before() {
+    if !isolated("home::phone::a_working_title_is_cut_by_the_row_and_not_before") {
+        return;
+    }
+    on_a_phone();
+    let dir = Dir::new("phone-home-titles");
+    for screen in Screen::ALL {
+        let rt = state(&dir, screen, false, State::Crowded);
+        assert!(says(&rt, "Keep the sidebar width when the window is resized below its minimum 1"), "{}: {:?}", screen.name(), texts(&rt));
+    }
+}
+
 #[test]
 fn an_open_question_keeps_the_space_between_groups_below_it() {
     if !isolated("home::phone::an_open_question_keeps_the_space_between_groups_below_it") {

@@ -1,4 +1,6 @@
+use std::cell::Cell;
 use std::cmp::Reverse;
+use std::rc::Rc;
 
 use rune::{El, ScrollSpec, Tx, col, el, icon, row};
 use rune_kit::Kit;
@@ -27,16 +29,21 @@ const QUESTION_LINES: usize = 3;
 const PROJECT_CHARS: usize = 18;
 const TOP: f32 = space::S8;
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Opened {
-    #[default]
-    Arriving,
+    Arriving { scrolled: Rc<Cell<bool>> },
     Settled(Option<String>),
+}
+
+impl Default for Opened {
+    fn default() -> Self {
+        Opened::Arriving { scrolled: Rc::default() }
+    }
 }
 
 pub fn navigated(s: &mut App, back: bool) {
     if !back && s.route() == Some(&Route::Home) {
-        s.ov.home = Opened::Arriving;
+        s.ov.home = Opened::default();
     }
 }
 
@@ -47,8 +54,8 @@ fn all_heard(s: &App) -> bool {
 fn opened(s: &App, moves: &[Move]) -> Option<String> {
     match (&s.ov.home, moves) {
         (Opened::Settled(id), _) => id.clone(),
-        (Opened::Arriving, [only @ Move::Decision(_)]) if all_heard(s) => Some(only.id()),
-        (Opened::Arriving, _) => None,
+        (Opened::Arriving { scrolled }, [only @ Move::Decision(_)]) if all_heard(s) && !scrolled.get() => Some(only.id()),
+        (Opened::Arriving { .. }, _) => None,
     }
 }
 
@@ -57,11 +64,25 @@ fn settles(s: &App, e: El) -> El {
         return e;
     }
     e.on_layout_tx(|s: &mut App, _: [f32; 4], tx: &mut Tx| {
-        if s.ov.home == Opened::Arriving && all_heard(s) {
+        if matches!(s.ov.home, Opened::Arriving { .. }) && all_heard(s) {
             s.ov.home = Opened::Settled(opened(s, &super::moves(s)));
         } else {
             tx.live_only();
         }
+    })
+}
+
+fn watched(s: &App, scroller: El) -> El {
+    let Opened::Arriving { scrolled } = &s.ov.home else { return scroller };
+    if crate::shell::swipe::peeking(s) {
+        return scroller;
+    }
+    let scrolled = scrolled.clone();
+    scroller.chain_scroll_offset(move |at| scrolled.set(scrolled.get() || at.offset[1] > 1.0)).on_touch(|s: &mut App, _, _| {
+        if matches!(s.ov.home, Opened::Arriving { .. }) {
+            s.ov.home = Opened::Settled(None);
+        }
+        false
     })
 }
 
@@ -169,7 +190,7 @@ pub fn running(s: &App) -> Vec<&Session> {
 }
 
 fn working_row(s: &App, x: &Session, away: bool, k: &Kit) -> El {
-    let title = s.ov.d.title(x);
+    let title = s.ov.d.long_title(x);
     let doing = facts([x.project.as_ref().map(|_| ui::short_title(&x.project_name(), PROJECT_CHARS)).unwrap_or_default(), crate::over::preview(&x.display.detail)]);
     let key = format!("home-chat-{}", x.id);
     let shows = (&title, &doing, away, k.text_size(1.0).to_bits());
@@ -293,5 +314,6 @@ pub fn body(s: &App, k: &Kit, main_kit: &Kit) -> El {
         .pb(space::S32 + form::foot())
         .child(beside::head(LIST, TOP, col().key("home-first").w_full().children(rows)))
         .children(rest);
-    beside::scrolls_headed(LIST, col().w_full().h_full().items_center().scroll(ScrollSpec { stick_bottom: false }), 0.0).child(body)
+    let scroller = beside::scrolls_headed(LIST, col().w_full().h_full().items_center().scroll(ScrollSpec { stick_bottom: false }), 0.0);
+    watched(s, scroller).child(body)
 }

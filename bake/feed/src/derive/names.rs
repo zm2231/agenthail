@@ -10,7 +10,7 @@ pub(crate) fn build(sessions: &[Session], actors: &HashMap<String, Actor>, work:
     let mut names = HashMap::new();
     let mut named_ids = HashSet::new();
     for s in sessions {
-        names.insert(s.id.clone(), title_of(s, work));
+        names.insert(s.id.clone(), title_of(s, work, SHORT_TITLE));
         named_ids.insert(s.id.clone());
     }
     for (id, a) in actors {
@@ -28,15 +28,18 @@ pub(crate) fn build(sessions: &[Session], actors: &HashMap<String, Actor>, work:
     (names, named_ids)
 }
 
-fn title_of(s: &Session, work: &HashMap<WorkKey, std::sync::Arc<Work>>) -> String {
+const SHORT_TITLE: usize = 44;
+const LONG_TITLE: usize = 200;
+
+fn title_of(s: &Session, work: &HashMap<WorkKey, std::sync::Arc<Work>>, max: usize) -> String {
     let t = s.title();
     if t.starts_with('@') || (t.split_whitespace().count() <= 3 && t.len() <= 32) {
         return t;
     }
-    if let Some(w) = s.held_work.first().and_then(|h| work.get(&h.key())).map(|w| clip_words(&one_line(&plain(&w.text)), 44)).filter(|w| !w.is_empty()) {
+    if let Some(w) = s.held_work.first().and_then(|h| work.get(&h.key())).map(|w| clip_words(&one_line(&plain(&w.text)), max)).filter(|w| !w.is_empty()) {
         return w;
     }
-    Some(clip_words(&t, 44)).filter(|c| !c.is_empty()).unwrap_or(t)
+    Some(clip_words(&t, max)).filter(|c| !c.is_empty()).unwrap_or(t)
 }
 
 fn kind_and_id(surface: Option<&str>, id: &str) -> String {
@@ -60,6 +63,10 @@ impl World {
 
     pub fn title(&self, s: &Session) -> String {
         self.names.get(&s.id).cloned().unwrap_or_else(|| s.title())
+    }
+
+    pub fn long_title(&self, s: &Session) -> String {
+        title_of(s, &self.work, LONG_TITLE)
     }
 
     pub fn decision_who(&self, d: &crate::decisions::Decision) -> Option<String> {
