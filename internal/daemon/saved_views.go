@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,6 +17,8 @@ import (
 )
 
 const savePresentWait = 2 * time.Second
+
+var savedListsLife = time.Minute
 
 // savedViews is what the apps read first, written when the daemon stops so
 // the next start can answer from it, marked stale, while it builds its own.
@@ -30,7 +33,8 @@ type savedViews struct {
 }
 
 // firstPage is a session view request for the first page of a scope, the
-// only page an app reads before it has a revision.
+// only page an app reads before it has a revision. A search is never saved:
+// each one would take a place from a list the apps show.
 type firstPage struct {
 	Scope   string             `json:"scope"`
 	Filters SessionViewFilters `json:"filters"`
@@ -50,11 +54,12 @@ type savedPages struct {
 	served   []savedPage
 	restored map[firstPage]SessionViewSnapshot
 	warming  map[firstPage]bool
+	answered map[firstPage]int
 }
 
 func firstPageOf(request sessionViewRequest) (firstPage, bool) {
 	page := firstPage{Scope: request.Scope, Filters: request.Filters, Limit: request.Limit, Members: request.Members}
-	return page, request.After == nil && request.Revision == "" && len(request.IDs) == 0
+	return page, request.After == nil && request.Revision == "" && len(request.IDs) == 0 && request.Filters.Query == ""
 }
 
 func (p firstPage) request() sessionViewRequest {
@@ -73,6 +78,7 @@ func (d *Daemon) restoreViews(dashboard *dashboardServer) {
 	path := savedViewsPath()
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
+		d.log.Printf("saved views: the last run left none; the first views wait for their builds")
 		return
 	}
 	if removeErr := os.Remove(path); removeErr != nil && !errors.Is(removeErr, fs.ErrNotExist) {
@@ -110,7 +116,9 @@ func (d *Daemon) restoreViews(dashboard *dashboardServer) {
 	if otherCatalog {
 		d.log.Printf("saved views: some were written from another catalog; those wait for their builds")
 	}
+	overview := "no overview"
 	if saved.Overview != nil && saved.Overview.HostEpoch == epoch {
+		overview = "the overview"
 		state := *saved.Overview
 		state.Daemon = cloneDashboardDaemon(state.Daemon)
 		state.Daemon["pid"] = os.Getpid()
@@ -126,7 +134,8 @@ func (d *Daemon) restoreViews(dashboard *dashboardServer) {
 	pages.Lock()
 	defer pages.Unlock()
 	for _, page := range saved.Pages {
-		if page.Snapshot.HostEpoch != epoch || page.Snapshot.View == nil {
+		_, saves := firstPageOf(page.Request.request())
+		if page.Snapshot.HostEpoch != epoch || page.Snapshot.View == nil || !saves {
 			continue
 		}
 		snapshot := page.Snapshot
@@ -137,6 +146,21 @@ func (d *Daemon) restoreViews(dashboard *dashboardServer) {
 		}
 		pages.restored[page.Request] = snapshot
 	}
+	d.log.Printf("saved views: %s and %d session list(s), saved %s ago, answer until their builds are ready", overview, len(pages.restored), time.Since(saved.SavedAt).Round(time.Millisecond))
+	life := savedListsLife
+	time.AfterFunc(life, func() {
+		if dropped := pages.dropUnasked(); dropped > 0 {
+			d.log.Printf("saved views: dropped %d session list(s) nobody asked for within %s", dropped, life)
+		}
+	})
+}
+
+func (p *savedPages) dropUnasked() int {
+	p.Lock()
+	defer p.Unlock()
+	held := len(p.restored)
+	maps.DeleteFunc(p.restored, func(page firstPage, _ SessionViewSnapshot) bool { return !p.warming[page] })
+	return held - len(p.restored)
 }
 
 // saveViews writes the last built overview and first pages for the next
@@ -219,9 +243,18 @@ func (d *Daemon) restoredPage(request sessionViewRequest) (SessionViewSnapshot, 
 	pages := &d.savedPages
 	pages.Lock()
 	snapshot, ok := pages.restored[page]
+	if ok {
+		if pages.answered == nil {
+			pages.answered = map[firstPage]int{}
+		}
+		pages.answered[page]++
+	}
 	start := ok && !pages.warming[page]
 	if start {
-		pages.markWarming(page)
+		if pages.warming == nil {
+			pages.warming = map[firstPage]bool{}
+		}
+		pages.warming[page] = true
 	}
 	pages.Unlock()
 	if dashboard := d.dashboard.Load(); start && dashboard != nil {
@@ -230,41 +263,22 @@ func (d *Daemon) restoredPage(request sessionViewRequest) (SessionViewSnapshot, 
 	return snapshot, ok
 }
 
-func (p *savedPages) markWarming(page firstPage) {
-	if p.warming == nil {
-		p.warming = map[firstPage]bool{}
-	}
-	p.warming[page] = true
-}
-
 // warmPage builds a restored first page; serving it drops the saved one, and
 // a build that fails drops it too, so the next read builds again.
 func (d *Daemon) warmPage(ctx context.Context, page firstPage) {
 	started := time.Now()
 	_, err := d.readSessionView(ctx, page.request())
+	took := time.Since(started).Round(time.Millisecond)
 	pages := &d.savedPages
 	pages.Lock()
 	delete(pages.restored, page)
 	delete(pages.warming, page)
+	reads := pages.answered[page]
+	delete(pages.answered, page)
 	pages.Unlock()
+	outcome := "built"
 	if err != nil {
-		d.log.Printf("first %s view: %s after %s", page.Scope, err, time.Since(started).Round(time.Millisecond))
+		outcome = err.Error()
 	}
-}
-
-// warmRestoredPages builds every restored first page no request has started.
-func (d *Daemon) warmRestoredPages(ctx context.Context) {
-	pages := &d.savedPages
-	pages.Lock()
-	var cold []firstPage
-	for page := range pages.restored {
-		if !pages.warming[page] {
-			pages.markWarming(page)
-			cold = append(cold, page)
-		}
-	}
-	pages.Unlock()
-	for _, page := range cold {
-		d.warmPage(ctx, page)
-	}
+	d.log.Printf("first %s list: %s after %s; the saved one answered %d read(s) until then", page.Scope, outcome, took, reads)
 }

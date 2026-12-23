@@ -66,6 +66,7 @@ pub mod paste;
 pub mod prefs;
 pub mod project_message;
 pub mod projects;
+pub mod push;
 pub mod shelf;
 pub mod source;
 pub mod store;

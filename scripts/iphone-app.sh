@@ -76,6 +76,7 @@ bundle() {
 	plutil -replace CFBundleVersion -string "$build" "$plist"
 	plutil -replace CFBundleSupportedPlatforms -json "[\"$supported\"]" "$plist"
 	plutil -replace AgenthailKeychainGroup -string "${APPLE_TEAM_ID:+$APPLE_TEAM_ID.}$IOS_BUNDLE_ID.shared" "$plist"
+	if [ "$kind" = simulator ]; then plutil -replace AgenthailAPNSEnvironment -string sandbox "$plist"; fi
 	plutil -replace BuildMachineOSBuild -string "$(sw_vers -buildVersion)" "$plist"
 	plutil -replace DTCompiler -string com.apple.compilers.llvm.clang.1_0 "$plist"
 	plutil -replace DTPlatformName -string "$platform" "$plist"
@@ -99,6 +100,12 @@ allows_keychain_groups() {
 	jq -en --argjson allowed "$(plutil -extract Entitlements.keychain-access-groups json -o - "$profile")" \
 		--argjson wanted "$(plutil -extract keychain-access-groups json -o - "$entitlements")" \
 		'$wanted | length > 0 and all(. as $group | any($allowed[]; . == $group or (endswith("*") and (.[:-1] as $prefix | $group | startswith($prefix)))))' >/dev/null
+}
+
+allows_app_attest() {
+	local key='Entitlements.com\.apple\.developer\.devicecheck\.appattest-environment' allowed
+	allowed="$(plutil -extract "$key" json -o - "$1" 2>/dev/null || plutil -extract "$key" raw -o - "$1" 2>/dev/null)" || return 1
+	[[ "$allowed" == production || "$allowed" == *'"production"'* ]]
 }
 
 import_signing() {
@@ -133,6 +140,7 @@ import_signing() {
 	[ "$(value "$plist" Entitlements:get-task-allow)" = false ] || fail "the profile allows debugging"
 	[ "$(value "$plist" Entitlements:beta-reports-active)" = true ] || fail "the profile can't be used for TestFlight"
 	[ "$(value "$plist" Entitlements:aps-environment)" = production ] || fail "the profile has no production notifications"
+	allows_app_attest "$plist" || fail "the profile doesn't allow production App Attest"
 	! value "$plist" ProvisionedDevices >/dev/null || fail "the profile lists devices; an App Store profile is required"
 	[ "$(value "$plist" Entitlements:com.apple.developer.team-identifier)" = "$APPLE_TEAM_ID" ] || fail "the profile's team entitlement is wrong"
 	entitlements_for "$RUNNER_TEMP/iphone-entitlements.plist"
@@ -192,6 +200,8 @@ verify() {
 	same "the icon" "$(value "$plist" CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName)" AppIcon
 	same "the iPad icon" "$(value "$plist" CFBundleIcons~ipad:CFBundlePrimaryIcon:CFBundleIconName)" AppIcon
 	same "the encryption answer" "$(value "$plist" ITSAppUsesNonExemptEncryption)" false
+	same "the background modes" "$(plutil -extract UIBackgroundModes json -o - "$plist")" '["remote-notification"]'
+	same "the notification environment" "$(value "$plist" AgenthailAPNSEnvironment)" production
 	same "the link scheme" "$(value "$plist" CFBundleURLTypes:0:CFBundleURLSchemes:0)" agenthail
 	[ "$(value "$plist" AgenthailKeychainGroup)" = "$shared" ] || fail "the Keychain group isn't the shared one"
 	[ -n "$(value "$plist" NSCameraUsageDescription)" ] || fail "the camera text is missing"
