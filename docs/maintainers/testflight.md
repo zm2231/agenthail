@@ -88,13 +88,29 @@ Any other value stops the release. To go back, set the variable to `swift` or de
 
 ## Check an update over the previous app
 
-Do this before releasing any iPhone build that changes how the app launches or handles windows, and whenever `AGENTHAIL_IOS_APP` changes. A fresh install does not cover it: iOS keeps each window, and the name of the code that handled it, when one build replaces another. Use an iPhone simulator on the newest iOS version and, if there is one, a folding iPhone, with test pairings only:
+Do this before releasing any iPhone build that changes how the app launches or handles windows, and whenever `AGENTHAIL_IOS_APP` changes. A fresh install does not cover it: iOS keeps each window, and the name of the code that handled it, when one build replaces another.
 
-1. Install the build people have now, open it, pair it, and leave it for another app. Do not force-quit it or delete it.
-2. Install the new build over it and open it. Look at the first screen: it must draw and still be paired.
-3. Leave it with the Home gesture, then check that it is still running. A window handled by the wrong code can fail only when the app is left.
+A simulator cannot run the TestFlight build, so build both versions for the simulator, each from a checkout of its own commit: the tag people have now, and the new one. Run the command for the app that commit ships:
+
+```sh
+# The Rust app. FAKETEAMID is the placeholder Xcode uses without a team; both apps need the same one to share a pairing.
+APPLE_TEAM_ID=FAKETEAMID scripts/iphone-app.sh bundle simulator /path/to/Agenthail.app v0.0.0 1
+codesign --force --sign - /path/to/Agenthail.app
+# The Swift app, left in /path/to/dd/Build/Products/Debug-iphonesimulator/Agenthail.app.
+xcodebuild build -project native/Agenthail.xcodeproj -scheme AgenthailIOS -configuration Debug \
+  -destination "platform=iOS Simulator,id=<simulator>" -derivedDataPath /path/to/dd \
+  CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER=
+```
+
+Use a simulator on the newest iOS version, and a folding iPhone too. Pair only with a scratch computer from the [live harness](ios-live-harness.md). The Swift app accepts its link only when launched with `--live-test-loopback`; leave that argument out of every later launch, because the Swift app forgets its pairings when it starts with it.
+
+1. Install the version people have now with `xcrun simctl install`, open it, pair it, and leave it for another app. Do not delete it.
+2. Install the new version over it and open it. Look at the first screen: it must draw and still be paired.
+3. Leave it for the Home Screen, then check that it is still running. A window handled by the wrong code can fail only when the app is left.
 4. Open it again, look again, and leave it again. Also try the app switcher and locking the screen, and folding and unfolding on a folding iPhone.
-5. Install the previous build back over it, open it, then install the new one again. Both must open, and the pairing must still be there.
+5. Install the earlier version back over it and open it, then install the new one again. Both must open, and the pairing must still be there.
+
+One pass is not proof: the same two builds have passed on a simulator and later failed on it with the same steps. Repeat steps 1 to 4 several times, and on a second, freshly erased simulator.
 
 ## Device acceptance for notification answers
 
