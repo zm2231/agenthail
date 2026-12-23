@@ -126,7 +126,7 @@ pub(super) fn reason(w: &Win) -> Option<String> {
 pub(super) fn trouble(w: &Win, k: &Kit) -> Vec<El> {
     let mut said = Vec::new();
     if w.call.mic_denied {
-        let settings = small(if form::touch() { "Open Settings" } else { "Open System Settings" }, ButtonVariant::Neutral).on_press(|_: &mut Win| crate::open_settings(MIC_SETTINGS)).build(k).key("voice-mic-settings");
+        let settings = small(if form::touch() { "Open Settings" } else { "Open System Settings" }, ButtonVariant::Neutral).on_press(|_: &mut Win| crate::device::open_settings(MIC_SETTINGS)).build(k).key("voice-mic-settings");
         said.push(
             col()
                 .key("voice-mic-denied")

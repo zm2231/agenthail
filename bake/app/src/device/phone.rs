@@ -120,6 +120,10 @@ pub fn open_url(url: &str) {
     });
 }
 
+pub fn open_settings(url: &str) {
+    open_url(url);
+}
+
 // Files opened from the app's own container never pass through Gatekeeper.
 pub fn mark_downloaded(_: &Path) -> bool {
     true
