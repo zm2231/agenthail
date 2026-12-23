@@ -1,0 +1,353 @@
+use std::collections::VecDeque;
+
+use feed::voice::MIC_DENIED;
+use serde_json::json;
+
+use super::*;
+
+#[derive(Default)]
+struct Phone {
+    jobs: VecDeque<Job>,
+    said: VecDeque<Said>,
+    microphone_refused: bool,
+    audio_refused: bool,
+    unwritable: bool,
+    asked: usize,
+    started: usize,
+    audio: bool,
+    silent: bool,
+    finishing: bool,
+    saves: usize,
+}
+
+impl Phone {
+    fn say(&mut self, attempt: &str, kind: &str, value: &str) {
+        self.said.push_back(Said::Heard { attempt: attempt.into(), kind: kind.into(), value: value.into() });
+    }
+}
+
+impl Device for Phone {
+    fn send(&mut self, job: Job) {
+        self.jobs.push_back(job);
+    }
+
+    fn ask(&mut self, attempt: &str) {
+        self.asked += 1;
+        self.say(attempt, MICROPHONE, if self.microphone_refused { "denied" } else { "granted" });
+    }
+
+    fn start(&mut self, attempt: &str, _: &str) {
+        self.started += 1;
+        self.audio = !self.audio_refused;
+        if self.audio_refused { self.say(attempt, "error", "iOS refused to start the call (2).") } else { self.say(attempt, "offer", "v=0 offer") }
+    }
+
+    fn answer(&mut self, attempt: &str, _: &str) {
+        self.say(attempt, "connection", "connected");
+        self.say(attempt, "channel", "open");
+    }
+
+    fn mute(&mut self, _: &str, muted: bool) {
+        self.silent = muted;
+    }
+
+    fn end(&mut self) {
+        self.audio = false;
+    }
+
+    fn finishing(&mut self, finishing: bool) {
+        self.finishing = finishing;
+    }
+
+    fn save(&mut self, _: &mut Trail) -> bool {
+        self.saves += 1;
+        !self.unwritable
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Reach {
+    #[default]
+    Up,
+    Refused,
+    Silent,
+}
+
+#[derive(Default)]
+struct Computer {
+    phase: String,
+    attempt: Option<String>,
+    reach: Reach,
+    starts: usize,
+    stops: usize,
+    beats: Vec<f64>,
+    heard_muted: Vec<bool>,
+}
+
+impl Computer {
+    fn answer(&mut self, job: &Job, now: f64) -> Option<Result<State, Failure>> {
+        match self.reach {
+            Reach::Up => {}
+            Reach::Refused => return Some(Err("connection refused".into())),
+            Reach::Silent => return None,
+        }
+        if let Some(action) = &job.action {
+            match action.action.as_str() {
+                "start" => {
+                    self.starts += 1;
+                    self.phase = "negotiating".into();
+                    self.attempt = action.attempt_id.clone();
+                }
+                "connected" => self.phase = "connected".into(),
+                "heartbeat" => self.beats.push(now),
+                "input-state" => self.heard_muted.extend(action.muted),
+                "stop" => {
+                    self.stops += 1;
+                    self.phase = "ended".into();
+                }
+                _ => {}
+            }
+        }
+        let sdp = self.attempt.as_ref().filter(|_| self.phase != "ended").map(|_| "v=0 answer");
+        Some(Ok(serde_json::from_value(json!({"protocol": 1, "phase": self.phase, "attemptId": self.attempt, "sdp": sdp})).unwrap()))
+    }
+}
+
+struct Rig {
+    line: Line<Phone>,
+    computer: Computer,
+    now: f64,
+    timer: bool,
+}
+
+impl Rig {
+    fn new(phone: Phone) -> Rig {
+        let line = Line::new("", "Desk", "desk", Trail::default(), phone);
+        let mut rig = Rig { line, computer: Computer { phase: "ready".into(), ..Computer::default() }, now: 0.0, timer: true };
+        rig.run(1.0);
+        rig
+    }
+
+    fn connected() -> Rig {
+        let mut rig = Rig::new(Phone::default());
+        rig.line.act(Call::call);
+        rig.run(5.0);
+        assert!(rig.line.call.audio_connected && rig.line.device.audio, "{:?}", rig.line.call.error);
+        rig
+    }
+
+    fn run(&mut self, seconds: f64) {
+        let until = self.now + seconds;
+        loop {
+            let due = self.line.turn(self.now);
+            if let Some(said) = self.line.device.said.pop_front() {
+                self.line.hear(said, self.now);
+                continue;
+            }
+            if let Some(job) = self.line.device.jobs.pop_front() {
+                if let Some(result) = self.computer.answer(&job, self.now) {
+                    self.line.hear(Said::Replied(job, result), self.now);
+                }
+                continue;
+            }
+            self.timer = due.is_some();
+            match due {
+                Some(at) if at <= until => self.now = at.max(self.now + 0.02),
+                _ => break,
+            }
+        }
+        self.now = until;
+    }
+
+    fn away(&mut self) {
+        self.line.act(|call| {
+            call.visible = false;
+            Vec::new()
+        });
+    }
+
+    fn say(&mut self, kind: &str, value: &str) {
+        let attempt = self.line.call.attempt().unwrap_or_default().to_string();
+        self.line.device.say(&attempt, kind, value);
+    }
+}
+
+#[test]
+fn a_call_in_the_background_keeps_telling_the_computer_it_is_alive() {
+    let mut rig = Rig::connected();
+    rig.away();
+    rig.computer.beats.clear();
+    rig.run(180.0);
+    let beats = &rig.computer.beats;
+    assert!(beats.len() >= 17, "{beats:?}");
+    assert!(beats.windows(2).all(|pair| pair[1] - pair[0] < 11.0), "{beats:?}");
+    assert!(rig.line.call.audio_connected);
+}
+
+#[test]
+fn every_way_a_call_ends_turns_off_the_audio_and_the_timer() {
+    type End = fn(&mut Rig);
+    let endings: [(&str, &str, End); 10] = [
+        ("hung up in the app", "local_hangup", |rig| rig.line.act(Call::hangup)),
+        ("hung up on the lock screen", "user_hangup", |rig| rig.say("ended", "user_hangup")),
+        ("ended by iOS", "system_reset", |rig| rig.say("ended", "system_reset")),
+        ("audio failed", "peer_failed", |rig| rig.say("connection", "failed")),
+        ("audio lost and not back", "peer_disconnected", |rig| rig.say("connection", "disconnected")),
+        ("audio library gave up", "audio_error", |rig| rig.say("error", "The call's connection closed.")),
+        ("ended by the computer", "host_ended", |rig| rig.computer.phase = "ended".into()),
+        ("stopping on the computer", "host_stopping", |rig| rig.computer.phase = "stopping".into()),
+        ("computer refuses connections", "host_unreachable", |rig| rig.computer.reach = Reach::Refused),
+        ("computer never answers", "host_unreachable", |rig| rig.computer.reach = Reach::Silent),
+    ];
+    for (name, cause, end) in endings {
+        for away in [false, true] {
+            let mut rig = Rig::connected();
+            if away {
+                rig.away();
+            }
+            end(&mut rig);
+            rig.run(65.0);
+            assert!(!rig.line.device.audio, "{name}: the audio is still on");
+            assert!(!rig.line.device.finishing, "{name}: the app still asks iOS for time");
+            assert_eq!(rig.line.call.attempt(), None, "{name}");
+            assert_eq!(rig.line.call.trail.last().unwrap().cause.as_deref(), Some(cause), "{name}");
+            rig.away();
+            rig.computer.beats.clear();
+            rig.run(60.0);
+            assert!(!rig.timer, "{name}: the timer still runs with no call and the app away");
+            assert!(rig.computer.beats.is_empty(), "{name}: a heartbeat after the end");
+        }
+    }
+}
+
+#[test]
+fn a_lost_computer_ends_the_call_before_the_computer_gives_up_on_it() {
+    let mut rig = Rig::connected();
+    rig.away();
+    rig.run(20.0);
+    let last = *rig.computer.beats.last().unwrap();
+    rig.computer.reach = Reach::Silent;
+    rig.run(last + 29.0 - rig.now);
+    assert!(rig.line.device.audio, "a short gap keeps the call");
+    rig.run(3.0);
+    assert!(!rig.line.device.audio);
+    assert!(rig.line.call.error.as_deref().unwrap().starts_with("The connection to Agenthail was lost"));
+}
+
+#[test]
+fn hanging_up_asks_ios_for_time_until_the_computer_confirms_and_no_longer_than_twenty_seconds() {
+    let mut rig = Rig::connected();
+    rig.away();
+    rig.computer.reach = Reach::Silent;
+    rig.line.act(Call::hangup);
+    rig.run(1.0);
+    assert!(!rig.line.device.audio && rig.line.device.finishing, "the audio stops at once, the goodbye is still on its way");
+    rig.run(17.0);
+    assert!(rig.line.device.finishing);
+    rig.run(4.0);
+    assert!(!rig.line.device.finishing && !rig.timer);
+
+    let mut rig = Rig::connected();
+    rig.away();
+    rig.line.act(Call::hangup);
+    rig.run(3.0);
+    assert_eq!(rig.computer.stops, 1);
+    assert!(!rig.line.device.finishing && !rig.timer);
+}
+
+#[test]
+fn the_microphone_is_asked_for_only_by_a_call() {
+    let mut rig = Rig::new(Phone::default());
+    rig.run(30.0);
+    assert_eq!((rig.line.device.asked, rig.line.device.started), (0, 0));
+    rig.line.act(Call::call);
+    rig.run(2.0);
+    assert_eq!((rig.line.device.asked, rig.line.device.started), (1, 1));
+}
+
+#[test]
+fn a_refused_microphone_starts_no_audio_and_no_call_on_the_computer() {
+    let mut rig = Rig::new(Phone { microphone_refused: true, ..Phone::default() });
+    rig.line.act(Call::call);
+    rig.run(2.0);
+    assert_eq!((rig.line.device.started, rig.computer.starts), (0, 0));
+    assert_eq!(rig.line.call.error.as_deref(), Some(MIC_DENIED));
+    rig.away();
+    rig.run(2.0);
+    assert!(!rig.timer);
+}
+
+#[test]
+fn a_call_ios_refuses_never_reaches_the_computer() {
+    let mut rig = Rig::new(Phone { audio_refused: true, ..Phone::default() });
+    rig.line.act(Call::call);
+    rig.run(2.0);
+    assert_eq!((rig.line.device.started, rig.computer.starts), (1, 0));
+    assert_eq!(rig.line.call.error.as_deref(), Some("iOS refused to start the call (2)."));
+    assert!(rig.line.call.can_call(), "{:?}", rig.line.call.unavailable());
+}
+
+#[test]
+fn a_held_call_is_reported_silent_and_comes_back_as_it_was() {
+    let mut rig = Rig::connected();
+    rig.say("held", "true");
+    rig.run(1.0);
+    assert_eq!((rig.computer.heard_muted.as_slice(), rig.line.call.title().as_str()), ([true].as_slice(), "On hold"));
+    rig.say("held", "false");
+    rig.run(1.0);
+    assert_eq!(rig.computer.heard_muted, [true, false]);
+
+    rig.line.act(Call::toggle_mute);
+    rig.run(1.0);
+    assert!(rig.line.device.silent);
+    rig.say("held", "true");
+    rig.run(1.0);
+    rig.say("held", "false");
+    rig.run(1.0);
+    assert_eq!(rig.computer.heard_muted, [true, false, true], "a muted call stays muted through a hold");
+    assert_eq!(rig.line.call.title(), "Microphone muted");
+    rig.say("mute", "false");
+    rig.run(1.0);
+    assert_eq!(rig.computer.heard_muted, [true, false, true, false], "unmuting from the lock screen counts too");
+}
+
+#[test]
+fn a_held_call_stays_alive_in_the_background() {
+    let mut rig = Rig::connected();
+    rig.away();
+    rig.say("held", "true");
+    rig.run(300.0);
+    assert!(rig.line.device.audio && rig.line.call.held);
+    assert!(rig.now - rig.computer.beats.last().unwrap() < 11.0);
+}
+
+#[test]
+fn news_of_an_earlier_call_leaves_the_next_one_alone() {
+    let mut rig = Rig::connected();
+    let earlier = rig.line.call.attempt().unwrap().to_string();
+    rig.line.act(Call::hangup);
+    rig.run(3.0);
+    rig.line.act(Call::call);
+    rig.run(3.0);
+    assert!(rig.line.call.audio_connected);
+    for (kind, value) in [("ended", "user_hangup"), ("error", "late"), ("connection", "failed"), ("held", "true"), ("mute", "true"), (MICROPHONE, "denied")] {
+        rig.line.device.say(&earlier, kind, value);
+    }
+    rig.run(3.0);
+    assert!(rig.line.call.audio_connected && rig.line.device.audio);
+    assert!(!rig.line.call.held && !rig.line.call.muted);
+    assert_eq!(rig.line.call.error, None);
+}
+
+#[test]
+fn a_call_log_that_could_not_be_saved_is_tried_again() {
+    let mut rig = Rig::connected();
+    rig.line.device.unwritable = true;
+    rig.line.act(Call::hangup);
+    rig.away();
+    rig.run(4.0);
+    assert!(rig.line.call.trail.changed && rig.timer);
+    rig.line.device.unwritable = false;
+    rig.run(6.0);
+    assert!(!rig.line.call.trail.changed && !rig.timer);
+}

@@ -209,6 +209,9 @@ jobs:
           path: ${{ runner.temp }}/simulator
       - name: Unpack the app
         run: tar -xzf "$RUNNER_TEMP/simulator/Agenthail-simulator.tar.gz" -C "$RUNNER_TEMP"
+      - name: Test how a call starts, ends, holds and mutes
+        if: matrix.device == 'iPhone'
+        run: scripts/iphone-app.sh test-call
       - name: Open the app and check it stays open
         run: scripts/iphone-app.sh launch "$RUNNER_TEMP/Agenthail.app" "${{ matrix.device }}" "$RUNNER_TEMP/launch.png"
       - uses: actions/upload-artifact@v7

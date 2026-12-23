@@ -414,11 +414,29 @@ picture() {
 	return "$shown"
 }
 
-launch() {
-	local app="$1" family="$2" shot="$3" device pid
+newest_simulator() {
+	local family="$1" device
 	device="$(xcrun simctl list devices available --json |
 		jq -r --arg family "$family" '[.devices | to_entries | sort_by(.key | [scan("[0-9]+") | tonumber]) | reverse[] | select(.key | contains("iOS")) | .value[] | select(.name | startswith($family))][0].udid // empty')"
 	[ -n "$device" ] || fail "no $family simulator is installed"
+	printf '%s\n' "$device"
+}
+
+test_call() {
+	local device="${1:-}" out
+	if [ -z "$device" ]; then device="$(newest_simulator iPhone)"; fi
+	out="$(mktemp -d -t iphone-call-tests)"
+	xcrun --sdk iphonesimulator swiftc -swift-version 6 -parse-as-library -module-name CallTests \
+		-target "arm64-apple-ios$(value "$ROOT/bake/app/ios/Info.plist" MinimumOSVersion)-simulator" -o "$out/call-tests" \
+		"$CALL_SOURCES/Call.swift" "$CALL_SOURCES/SystemCall.swift" "$ROOT/bake/app/ios/CallTests/CallTests.swift"
+	xcrun simctl bootstatus "$device" -b >/dev/null
+	xcrun simctl spawn "$device" "$out/call-tests"
+	rm -rf "$out"
+}
+
+launch() {
+	local app="$1" family="$2" shot="$3" device pid
+	device="$(newest_simulator "$family")"
 	codesign --force --sign - "$app"
 	xcrun simctl bootstatus "$device" -b >/dev/null
 	xcrun simctl install "$device" "$app"
@@ -439,8 +457,9 @@ verify) shift && verify "$@" ;;
 validate) shift && validate "$@" ;;
 dsyms) shift && dsyms "$@" ;;
 launch) shift && launch "$@" ;;
+test-call) shift && test_call "$@" ;;
 *)
-	echo "usage: $0 bundle device|simulator APP VERSION BUILD | import | clean | sign APP IPA | verify IPA VERSION BUILD | validate IPA | dsyms APP ZIP | launch APP iPhone|iPad SCREENSHOT" >&2
+	echo "usage: $0 bundle device|simulator APP VERSION BUILD | import | clean | sign APP IPA | verify IPA VERSION BUILD | validate IPA | dsyms APP ZIP | launch APP iPhone|iPad SCREENSHOT | test-call [SIMULATOR]" >&2
 	exit 2
 	;;
 esac

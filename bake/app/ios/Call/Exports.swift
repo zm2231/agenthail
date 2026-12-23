@@ -20,6 +20,7 @@ public typealias CallListener = @convention(c) (UnsafePointer<CChar>, UnsafePoin
 
 @_cdecl("agenthail_call_listen")
 public func callListen(_ told: @escaping CallListener) {
+    nonisolated(unsafe) let told = told
     MainActor.assumeIsolated { listener = told }
 }
 
