@@ -667,8 +667,17 @@ fn a_chat_on_the_folded_cover_uses_the_full_width_and_never_leaves_a_word_under_
     assert!(hidden.is_empty(), "a short chat never puts a word beside the clock: {hidden:?}");
     let dir = Dir::new("cover-chat-long");
     let mut rt = chat_open(&dir, Screen::Cover, Data::Busy, false, "a", Chat::Long);
-    let band = rt.presented("clock-band").expect("the clock column is covered while text slides under it").0;
-    assert!((band[0] + band[2] - COVER.0).abs() < 0.5 && band[1] + band[3] <= bottom + 0.5, "the cover sits over the clock column, down to the clock: {band:?}");
+    let covered = |rt: &Runtime<App>, when: &str| {
+        let bottom = form::clock_bottom();
+        let all = rt.elements();
+        let band = all.iter().position(|e| !e.exiting && e.key.as_deref() == Some("clock-band")).unwrap_or_else(|| panic!("{when}: the clock column is covered"));
+        let r = all[band].rect;
+        assert!((r[0] - clock_left).abs() < 0.5 && r[1].abs() < 0.5 && (r[0] + r[2] - COVER.0).abs() < 0.5 && (r[1] + r[3] - bottom).abs() < 0.5, "{when}: the cover fills the clock column down to the clock: {r:?}");
+        let over = all.iter().enumerate().filter(|(_, e)| !e.exiting && e.text.is_some() && e.path.contains("/rows-a/") && under_clock(e.rect, bottom)).map(|(i, e)| (i, e.text.clone())).filter(|(i, _)| *i > band).collect::<Vec<_>>();
+        assert!(over.is_empty(), "{when}: words in the clock column are drawn under its cover: {over:?}");
+    };
+    covered(&rt, "at rest");
+    assert!(words(&rt).iter().any(|(_, r)| under_clock(*r, bottom)), "a long chat slides under the cover");
     assert!(words(&rt).iter().any(|(_, r)| r[1] > bottom && r[0] + r[2] > clock_left + 0.5), "below the clock, messages use the full width");
     rt.update(|_, tx| tx.scroll_to_y("transcript-a", 0.0));
     for _ in 0..60 {
@@ -676,24 +685,27 @@ fn a_chat_on_the_folded_cover_uses_the_full_width_and_never_leaves_a_word_under_
     }
     let first = top_of(&rt, "Question 0").expect("scrolled to its start, the first message is in view");
     assert!(first >= bottom - 0.5, "the first message starts below the clock, so every word can be scrolled clear of it: {first}");
+    rt.update(|s, _| {
+        s.fixtures = None;
+        s.snapshots = 3;
+        crate::ui::connect::down(s, feed::connect::Problem::NotRunning("http://127.0.0.1:7412".into()));
+    });
+    for _ in 0..10 {
+        rt.frame(DT);
+    }
+    assert!(rt.presented("page-link").is_some() && rt.presented("transcript-a").is_some(), "the connection bar sits above the chat");
+    rt.update(|s, _| crate::ui::connect::up(s));
+    rt.frame(DT);
+    assert!(rt.presented("page-link").is_none(), "the connection bar is gone");
+    covered(&rt, "the first frame after the connection bar goes");
     for from in [Screen::Phone, Screen::Upright] {
         let dir = Dir::new("cover-chat-refold");
         let mut rt = chat_open(&dir, from, Data::Busy, false, "a", Chat::Long);
+        assert!(rt.presented("clock-band").is_none(), "{} has no clock column to cover", from.name());
         rt.set_viewport(COVER, 1.0);
         Screen::Cover.shape(&mut rt);
         rt.frame(DT);
-        let bottom = form::clock_bottom();
-        let early: Vec<_> = words(&rt).into_iter().filter(|(_, r)| under_clock(*r, bottom)).filter(|_| rt.presented("clock-band").is_none()).collect();
-        assert!(early.is_empty(), "the first frame on the cover after {} shows nothing in the clock column: {early:?}", from.name());
-        let band = rt.presented("clock-band").map(|b| b.0);
-        if let Some(band) = band {
-            let view = rt.presented("transcript-a").expect("the chat is on screen").0;
-            assert!(band[1] + band[3] >= bottom - 0.5 || view[1] >= bottom, "the band reaches the clock's bottom on the first frame: {band:?}");
-        }
-        for _ in 0..30 {
-            rt.frame(DT);
-        }
-        assert!(rt.presented("clock-band").is_some(), "once measured on the cover, the band is drawn");
+        covered(&rt, &format!("the first frame on the cover after {}", from.name()));
     }
 }
 

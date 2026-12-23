@@ -11,15 +11,6 @@ const FLUNG: f32 = 50.0;
 
 thread_local! {
     static AT: RefCell<HashMap<String, f32>> = RefCell::default();
-    static MEASURED: std::cell::Cell<Option<(form::Shape, f32)>> = const { std::cell::Cell::new(None) };
-}
-
-fn steady(shape: form::Shape) -> form::Shape {
-    form::Shape { keyboard: 0.0, ..shape }
-}
-
-pub fn measured(view: [f32; 4]) {
-    MEASURED.set(Some((steady(form::shape()), view[1])));
 }
 
 pub fn remember(list: &str) -> impl Fn(ScrollPos) + 'static {
@@ -123,24 +114,27 @@ pub fn strip<S: Slides + 'static>(key: &str, wide: f32, under: impl Fn(&S) -> Op
 
 const BAND_FADE: f32 = 24.0;
 
-pub struct Band {
-    pub clear: f32,
-    pub cover: Option<El>,
+pub fn clock_cover(s: &App) -> Option<El> {
+    let clock = form::beside_clock();
+    let chat = matches!(page(s), Some(Under::List(list)) if list.starts_with("transcript-"));
+    (clock > 0.0 && chat).then(|| el().key("clock-band").pin(None, Some(0.0), Some(0.0), None).w(clock).h(form::clock_bottom()).fill(agenthail_ui::theme::ground()).a11y_hidden())
 }
 
-pub fn band() -> Option<Band> {
-    let clock = form::beside_clock();
-    if clock <= 0.0 {
+pub struct Band {
+    pub clear: f32,
+    pub fade: Option<El>,
+}
+
+pub fn band(view: Option<[f32; 4]>) -> Option<Band> {
+    if form::beside_clock() <= 0.0 {
         return None;
     }
-    let top = MEASURED.get().filter(|(shape, _)| *shape == steady(form::shape()))?.1;
-    let clear = (form::clock_bottom() - top).max(0.0);
+    let clear = (form::clock_bottom() - view.map_or(0.0, |v| v[1])).max(0.0);
     let ground = agenthail_ui::theme::ground();
-    let cover = (clear > 0.0).then(|| {
-        let fade = el().w(BAND_FADE).h_full().linear_gradient(std::f32::consts::FRAC_PI_2, vec![(0.0, rune::Color { a: 0.0, ..ground }), (1.0, ground)]);
-        rune::row().key("clock-band").pin(None, Some(0.0), Some(-clock), None).w(clock + BAND_FADE).h(clear).a11y_hidden().child(fade).child(el().w(clock).h_full().fill(ground))
+    let fade = (clear > 0.0).then(|| {
+        el().key("clock-fade").pin(None, Some(0.0), Some(0.0), None).w(BAND_FADE).h(clear).a11y_hidden().linear_gradient(std::f32::consts::FRAC_PI_2, vec![(0.0, rune::Color { a: 0.0, ..ground }), (1.0, ground)])
     });
-    Some(Band { clear, cover })
+    Some(Band { clear, fade })
 }
 
 pub fn edge<S: Slides + 'static>(key: &str, wide: f32, under: impl Fn(&S) -> Option<Under> + 'static) -> Option<El> {
