@@ -20,8 +20,13 @@ const MESSAGE_LEAST: f32 = 96.0;
 
 type Pairs = Vec<(String, String)>;
 
+/// Only the stand-in for a missing name is a sentence's own word. A computer's name keeps the case it was given.
+fn opening(name: String) -> String {
+    if name == "this computer" { capitalized(&name) } else { name }
+}
+
 pub fn blocked(s: &App) -> Option<String> {
-    (s.hosts.client().is_none() || crate::ui::connect::unreached(s)).then(|| format!("{} can't be reached right now.", capitalized(&crate::pairing::here())))
+    (s.hosts.client().is_none() || crate::ui::connect::unreached(s)).then(|| format!("{} can't be reached right now.", opening(crate::pairing::here())))
 }
 
 fn show(panel: Option<Panel>) -> impl Fn(&mut App) + 'static {
@@ -417,14 +422,14 @@ fn foot(s: &App, sheet: &Sheet, k: &Kit) -> El {
         if let Some(error) = &sheet.error {
             say(error, fail());
         }
-        let failed = sheet.load_error.is_some();
+        let failed = sheet.load_error.is_some() || sheet.hosts_lost && sheet.hosts.is_empty() && !sheet.host_ready();
         let unready = !sheet.host_ready() && !sheet.hosts.is_empty();
         let reason = if let Some(blocked) = &blocked {
             Some(blocked.clone())
         } else if failed {
             Some(format!("Couldn't load what {} can start.", sheet.host_name()))
         } else if unready {
-            Some(format!("{} isn't connected.", capitalized(&sheet.host_name())))
+            Some(format!("{} isn't connected.", opening(sheet.host_name())))
         } else if sheet.options.is_none() || !sheet.host_ready() {
             Some("Loading…".into())
         } else {

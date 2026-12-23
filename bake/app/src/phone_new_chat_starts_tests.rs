@@ -23,6 +23,7 @@ struct Computer {
     asked: Arc<Mutex<Vec<Asked>>>,
     replies: Arc<Mutex<VecDeque<(u16, serde_json::Value)>>>,
     reads: Arc<Mutex<Option<Form>>>,
+    hosts_lost: Arc<Mutex<bool>>,
 }
 
 fn layout_file() -> std::path::PathBuf {
@@ -77,7 +78,8 @@ impl Computer {
             reply
         } else {
             let form = self.reads.lock().unwrap().unwrap();
-            (200, read(form, &path))
+            let lost = path == "/api/v1/hosts" && *self.hosts_lost.lock().unwrap();
+            if lost { refused(500, "x") } else { (200, read(form, &path)) }
         };
         let reply = reply.to_string();
         let _ = write!(stream, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
@@ -541,6 +543,27 @@ fn choices_that_did_not_load_can_be_tried_again_and_the_words_stay() {
     tap(&mut rt, "new-session-retry");
     until(&mut rt, "the choices load", |rt| says(rt, "Claude, default model"));
     assert_eq!(message(&rt), "Fix the build");
+}
+
+#[test]
+fn a_project_on_another_computer_can_be_tried_again_when_the_computers_did_not_load() {
+    if !phone("a_project_on_another_computer_can_be_tried_again_when_the_computers_did_not_load") {
+        return;
+    }
+    let (dir, computer) = (Dir::new("new-chat-hosts"), Computer::new([]));
+    *computer.hosts_lost.lock().unwrap() = true;
+    let mut rt = opened(&dir, COVER, |rt| Screen::Cover.shape(rt), Data::Busy, true);
+    let client = computer.client();
+    rt.update(move |s, _| {
+        s.fixtures = None;
+        s.hosts.connected(client);
+    });
+    from_project(&mut rt, "h2", "/work/on-the-server");
+    until(&mut rt, "it offers to try again", |rt| there(rt, "new-session-retry"));
+    write(&mut rt, "Fix the build");
+    *computer.hosts_lost.lock().unwrap() = false;
+    tap(&mut rt, "new-session-retry");
+    until(&mut rt, "it can start there", |rt| new_session::place_for_test(&rt.state) == Some(("h2", "Fix the build", true)));
 }
 
 #[test]

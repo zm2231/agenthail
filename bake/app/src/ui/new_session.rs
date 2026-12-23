@@ -136,6 +136,7 @@ pub struct Sheet {
     filled: (Launch, String),
     held: bool,
     offline: bool,
+    hosts_lost: bool,
     panel: Option<Panel>,
 }
 
@@ -173,6 +174,7 @@ impl Sheet {
             held: form::touch() && prefill.from_project,
             prefill,
             offline: false,
+            hosts_lost: false,
             panel: None,
         }
     }
@@ -469,6 +471,9 @@ fn start_form(s: &mut App, prefill: Prefill) {
 }
 
 fn load(s: &mut App) {
+    if let Some(sheet) = s.new_session.as_mut() {
+        sheet.hosts_lost = false;
+    }
     read_hosts(s);
     reload(s);
 }
@@ -693,7 +698,7 @@ pub fn take(s: &mut App, loaded: Loaded) {
     let Some(sheet) = s.new_session.as_mut() else { return };
     match loaded {
         Loaded::Hosts(id, Ok(hosts)) if id == sheet.id => {
-            sheet.hosts = hosts;
+            (sheet.hosts, sheet.hosts_lost) = (hosts, false);
             if !sheet.host_ready() && !sheet.held {
                 let untouched = sheet.untouched();
                 sheet.launch.host.clear();
@@ -703,6 +708,10 @@ pub fn take(s: &mut App, loaded: Loaded) {
                 }
                 reload(s);
             }
+        }
+        Loaded::Hosts(id, Err(error)) if id == sheet.id => {
+            eprintln!("agenthail: loading New chat's computers: {error}");
+            sheet.hosts_lost = true;
         }
         Loaded::Options(generation, result) if generation == sheet.generation => match result {
             Ok(options) => {
