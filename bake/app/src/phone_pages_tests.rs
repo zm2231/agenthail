@@ -73,6 +73,7 @@ enum Data {
     Failed,
     LongName,
     FourCards,
+    Fresh,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -135,15 +136,16 @@ fn opened_from(dir: &Dir, size: (f32, f32), shape: impl FnOnce(&mut Runtime<App>
     let sessions = match data {
         Data::Empty | Data::Loading | Data::Failed => vec![session("x", 0, json!({"name": "Product lead"}))],
         Data::NoLead => crew(),
+        Data::Fresh => Vec::new(),
         _ => [vec![session("x", 0, lead_extra)], crew()].concat(),
     };
     let mut raw = recorded(1, sessions);
     raw.projects[0].display_name = if data == Data::LongName { LONG_NAME.into() } else { "Agenthail Phone".into() };
     raw.projects[0].ledger_key = "shared:p1".into();
-    if data != Data::NoLead {
+    if !matches!(data, Data::NoLead | Data::Fresh) {
         raw.projects[0].coordinators = serde_json::from_value(json!([{"name": "x", "sessionId": "x", "surface": "claude"}])).unwrap();
     }
-    if !matches!(data, Data::Empty | Data::Loading | Data::Failed) {
+    if !matches!(data, Data::Empty | Data::Loading | Data::Failed | Data::Fresh) {
         raw.ledgers.insert("p1".into(), serde_json::from_value(items(data)).unwrap());
     }
     let ov = if saved { Overview::last_seen(raw, None, HashMap::new()) } else { Overview::recorded(raw) };
@@ -187,7 +189,7 @@ fn then(rt: &mut Runtime<App>, then: Then, keyboard: f32) {
                 }
                 Then::Unanswered => {
                     b.failed = true;
-                    b.notice = Some("it was still busy after two minutes".into());
+                    b.notice = Some(format!("{}The lead's chat can't be reached.", crate::over::inbox::COULDNT_ASK));
                 }
                 _ => b.asking = true,
             }
@@ -261,7 +263,7 @@ fn shot() {
     let small = [Screen::Cover, Screen::Phone];
     phone(&mut shots, &Screen::ALL, Data::Busy, Then::Nothing, "busy");
     phone(&mut shots, &Screen::ALL, Data::Empty, Then::Nothing, "empty");
-    for (data, tag) in [(Data::LeadWorking, "lead-working"), (Data::LeadIdle, "lead-idle"), (Data::NoLead, "no-lead"), (Data::Loading, "loading"), (Data::Failed, "failed"), (Data::LongName, "long-name")] {
+    for (data, tag) in [(Data::Fresh, "fresh"), (Data::LeadWorking, "lead-working"), (Data::LeadIdle, "lead-idle"), (Data::NoLead, "no-lead"), (Data::Loading, "loading"), (Data::Failed, "failed"), (Data::LongName, "long-name")] {
         phone(&mut shots, &small, data, Then::Nothing, tag);
     }
     for (after, tag) in [(Then::CatchUp, "catch-me-up-asking"), (Then::Written, "catch-me-up-written"), (Then::Unanswered, "catch-me-up-failed")] {
@@ -351,6 +353,28 @@ fn catch_me_up_answers_above_your_move_on_a_phone() {
         then(&mut rt, after, 0.0);
         let (answer, buttons, cards) = (rt.presented(key).expect(key).0, rt.presented("overview-actions").unwrap().0, rt.presented("overview-your-move").unwrap().0);
         assert!(answer[1] > buttons[1] && answer[1] + answer[3] <= cards[1], "{key} {answer:?} sits between the buttons {buttons:?} and Your move {cards:?}");
+        let inside = |r: [f32; 4]| r[1] >= answer[1] - 0.5 && r[1] + r[3] <= answer[1] + answer[3] + 0.5;
+        let named: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting && inside(e.rect)).filter_map(|e| e.text).filter(|t| t.contains("Product lead")).collect();
+        assert!(named.len() <= 1, "{key} names the lead once: {named:?}");
+        let words: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting && inside(e.rect)).filter_map(|e| e.text).collect();
+        assert!(!words.iter().any(|t| t.contains(": Couldn't")), "{key} doesn't glue one error onto another: {words:?}");
+    }
+}
+
+#[test]
+fn a_project_with_nothing_in_it_offers_new_chat_and_set_lead_once_on_a_phone() {
+    if !isolated("phone_pages::a_project_with_nothing_in_it_offers_new_chat_and_set_lead_once_on_a_phone") {
+        return;
+    }
+    form::follow_width();
+    for screen in [Screen::Cover, Screen::Phone] {
+        let dir = Dir::new("phone-fresh");
+        let rt = opened(&dir, screen.size(), |rt| screen.shape(rt), Data::Fresh, false);
+        assert!(rt.presented("overview-fresh").is_some(), "the project shows as new");
+        let texts: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect();
+        for label in ["New chat", "Set lead…"] {
+            assert_eq!(texts.iter().filter(|t| *t == label).count(), 1, "{label} once on {}: {texts:?}", screen.name());
+        }
     }
 }
 

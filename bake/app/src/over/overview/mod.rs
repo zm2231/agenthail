@@ -266,7 +266,11 @@ fn decisions(s: &App, key: &str, band: Option<f32>, k: &Kit, main_kit: &Kit) -> 
     Some(c)
 }
 
-fn fresh(p: &Project, k: &Kit) -> El {
+fn fresh(s: &App, p: &Project, k: &Kit) -> El {
+    let words = parts::words("No chats in this project yet.", BODY, theme::ink2(), k);
+    if agenthail_ui::form::touch() {
+        return col().key("overview-fresh").w_full().child(beside_clock(band(s), words));
+    }
     let pk = p.key.clone();
     let new = crate::ui::quiet_button(Button::new("New chat"), k).control_size(ControlSize::Small).icon(&icons::PLUS).on_press(move |s: &mut App, tx: &mut Tx| crate::ui::new_session::open(s, crate::ui::new_session::project_prefill(s, &pk), tx)).build(k).key("fresh-new-chat");
     let pk = p.key.clone();
@@ -276,7 +280,7 @@ fn fresh(p: &Project, k: &Kit) -> El {
         .w_full()
         .gap(space::S12)
         .items_start()
-        .child(parts::words("No chats in this project yet.", BODY, theme::ink2(), k))
+        .child(words)
         .child(row().gap(space::S8).child(new).child(set))
 }
 
@@ -327,7 +331,7 @@ pub fn page(s: &App, cx: &mut Cx<App>, key: &str, main_kit: &Kit) -> El {
     let narrow = width < parts::NARROW;
     let gutter = agenthail_ui::form::gutter(if width < parts::NARROW { space::S24 } else { space::S32 });
     let mut body = col().w_full().max_w(crate::over::lanes::PAGE_MAX).gap(gap()).px(gutter).pt(top_pad()).pb(space::S32).child(header(s, &p, archived, &k));
-    body = if is_fresh(s, &p, archived) { body.child(fresh(&p, &k)) } else { body.child(columns(s, &p, archived, narrow, &k, main_kit)) };
+    body = if is_fresh(s, &p, archived) { body.child(fresh(s, &p, &k)) } else { body.child(columns(s, &p, archived, narrow, &k, main_kit)) };
     let scroll = col()
         .w_full()
         .grow(1.0)
