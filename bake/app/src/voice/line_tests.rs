@@ -248,8 +248,10 @@ fn a_lost_computer_ends_the_call_before_the_computer_gives_up_on_it() {
     rig.computer.reach = Reach::Silent;
     rig.run(last + 29.0 - rig.now);
     assert!(rig.line.device.audio, "a short gap keeps the call");
+    rig.computer.asked.clear();
     rig.run(3.0);
     assert!(!rig.line.device.audio);
+    assert!(rig.computer.asked.iter().any(|asked| asked == "stop") && !rig.computer.asked.iter().any(|asked| asked == "heartbeat"), "{:?}", rig.computer.asked);
     assert!(rig.line.call.error.as_deref().unwrap().starts_with("The connection to Agenthail was lost"));
 }
 
