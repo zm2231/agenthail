@@ -1,5 +1,4 @@
 .github/workflows/iphone-app.yml
-.github/workflows/release.yml
 bake/*/Cargo.lock
 bake/*/Cargo.toml
 bake/app/build.rs
