@@ -19,16 +19,16 @@ pub fn window(w: &Win, cx: &mut Cx<Win>) -> El {
     {
         let clear = said.2.safe[1];
         return root
-            .child(half("voice-said", said, false).child(beside(header(w, &k), clear)).children(trouble(w, said.2, &k).map(|t| beside(t, clear))).child(beside(said_so_far(w, &k), clear).grow(1.0).shrink().min_h(0.0)))
+            .child(half("voice-said", said, false).child(beside(header(w, said.2, &k), clear)).children(trouble(w, said.2, &k).map(|t| beside(t, clear))).child(beside(said_so_far(w, said.2, &k), clear).grow(1.0).shrink().min_h(0.0)))
             .child(half("voice-act", dock, true).child(beside(controls(w, &k), dock.2.safe[1])));
     }
     let (x, shape) = shape.fold.map_or((0.0, shape), |fold| narrow::half(shape, fold));
     let clear = shape.safe[1];
     let below_clock = if form::foot_width().is_some() { 0.0 } else { clear };
     let page = half("voice-page", (x, 0.0, shape), true)
-        .child(beside(header(w, &k), clear))
+        .child(beside(header(w, shape, &k), clear))
         .children(trouble(w, shape, &k).map(|t| beside(t, clear)))
-        .child(beside(said_so_far(w, &k), clear).grow(1.0).shrink().min_h(0.0))
+        .child(beside(said_so_far(w, shape, &k), clear).grow(1.0).shrink().min_h(0.0))
         .child(beside(controls(w, &k), below_clock));
     root.child(page)
 }
@@ -57,7 +57,7 @@ fn beside(inside: El, clear: f32) -> El {
     col().w_full().pr(clear).child(inside)
 }
 
-fn header(w: &Win, k: &Kit) -> El {
+fn header(w: &Win, shape: Shape, k: &Kit) -> El {
     let top = form::shape().safe[0];
     let clear = form::beside_holes(top, top + TARGET).1;
     let line = |words: String| text(words).font(k.text(META)).color(theme::ink2()).truncate();
@@ -66,7 +66,10 @@ fn header(w: &Win, k: &Kit) -> El {
         .shrink()
         .min_w(0.0)
         .child(text(w.call.title()).key("voice-status").font(k.text(BODY_STRONG)).color(theme::ink()).truncate())
-        .child(line(view::goes_to(w)))
+        .child(match view::reason(w).filter(|_| cramped(shape)) {
+            Some(reason) => line(reason).key("voice-reason").color(theme::fail()),
+            None => line(view::goes_to(w)),
+        })
         .children(w.at.as_ref().map(|at| line(format!("On {}", at.computer)).key("voice-computer")));
     let new = bar_button("voice-new", &icons::PENCIL, "New conversation", k);
     let new = if w.call.can_start_new() { new.on_press(|w: &mut Win| w.ask = Some(Ask::NewConversation)) } else { new.disabled(true).opacity(0.4) };
@@ -88,21 +91,30 @@ fn middle(inside: El) -> El {
     col().w_full().items_center().child(inside.w_full().max_w(READS))
 }
 
+fn room(shape: Shape) -> f32 {
+    shape.size.1 - shape.safe[0] - shape.safe[2].max(shape.keyboard)
+}
+
+fn cramped(shape: Shape) -> bool {
+    room(shape) < TROUBLE_ROOM
+}
+
 fn trouble(w: &Win, shape: Shape, k: &Kit) -> Option<El> {
     let said = view::trouble(w, k);
-    let room = shape.size.1 - shape.safe[0] - shape.safe[2].max(shape.keyboard);
-    let most = room * TROUBLE_MOST;
-    (!said.is_empty() && room >= TROUBLE_ROOM).then(|| {
+    let most = room(shape) * TROUBLE_MOST;
+    (!said.is_empty() && !cramped(shape)).then(|| {
         let said = col().w_full().gap(space::S12).px(space::S16).pt(space::S12).pb(space::S8).children(said);
         col().key("voice-trouble").w_full().shrink_by(0.0).max_h(most).scroll(ScrollSpec { stick_bottom: false }).child(middle(said))
     })
 }
 
-fn said_so_far(w: &Win, k: &Kit) -> El {
+fn said_so_far(w: &Win, shape: Shape, k: &Kit) -> El {
     let picking = w.picking.is_some();
     let above = if picking { col() } else { view::body(w, reroute(w, k), k) };
     let routing = routing(w, k).map(|r| r.px(space::S16).pt(if picking { space::S12 } else { 0.0 }).pb(space::S16));
-    let body = col().w_full().child(above).children(routing);
+    let trouble = Some(view::trouble(w, k)).filter(|said| cramped(shape) && !said.is_empty());
+    let trouble = trouble.map(|said| col().w_full().gap(space::S12).px(space::S16).py(space::S12).children(said));
+    let body = col().w_full().child(above).children(routing).children(trouble);
     col().key("voice-body").w_full().grow(1.0).shrink().min_h(0.0).scroll(ScrollSpec { stick_bottom: !picking }).scroll_edge_fade(24.0).child(middle(body))
 }
 
@@ -173,19 +185,26 @@ const TROUBLE_ROOM: f32 = 240.0;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Running {
     pub title: String,
-    pub away: Option<String>,
+    pub computer: String,
     pub failed: bool,
 }
 
-pub fn strip<S: 'static>(r: &Running, k: &Kit, open: fn(&mut S)) -> El {
+pub fn under_strip<S: 'static>(running: Option<&Running>, cx: &mut Cx<S>, open: fn(&mut S), page: impl FnOnce(&mut Cx<S>) -> El) -> El {
+    form::banner(if running.is_some() { STRIP } else { 0.0 });
+    let page = page(cx);
+    form::banner(0.0);
+    match running {
+        Some(running) => el().w_full().h_full().child(page).child(crate::look::frame(cx, false, false, |cx, _| strip(running, &cx.kit(), open))),
+        None => page,
+    }
+}
+
+fn strip<S: 'static>(r: &Running, k: &Kit, open: fn(&mut S)) -> El {
     let shape = form::shape();
     let (x, shape) = shape.fold.map_or((0.0, shape), |fold| narrow::half(shape, fold));
     let [top, right, _, left] = shape.safe;
     let clear = form::beside_holes(top - STRIP, top).1;
-    let title = match &r.away {
-        Some(computer) => format!("{} · {computer}", r.title),
-        None => r.title.clone(),
-    };
+    let title = format!("{} · {}", r.computer, r.title);
     let (go, glyph) = if r.failed { ("See why", &icons::PHONE_OFF) } else { ("Return to call", &icons::PHONE) };
     let (fill, ink) = if r.failed { (theme::fail(), theme::ground()) } else { (theme::accent(), theme::paint().on_accent) };
     row()

@@ -135,10 +135,9 @@ pub fn poll(w: &mut Win, _: f64, tx: &mut Tx) -> bool {
 }
 
 pub fn strip() -> Option<super::touch::Running> {
-    let (strip, id, computer) = call::strip()?;
-    let away = (crate::pairing::shown().0 != id).then_some(computer);
+    let (strip, computer) = call::strip()?;
     Some(match strip {
-        Strip::Call(title) => super::touch::Running { title, away, failed: false },
-        Strip::Failed => super::touch::Running { title: "The call ended".into(), away, failed: true },
+        Strip::Call(title) => super::touch::Running { title, computer, failed: false },
+        Strip::Failed => super::touch::Running { title: "The call ended".into(), computer, failed: true },
     })
 }

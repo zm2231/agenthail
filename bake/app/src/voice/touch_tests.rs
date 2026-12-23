@@ -319,26 +319,52 @@ fn why_a_call_ended_is_in_view_however_much_was_said() {
     }
 }
 
+#[test]
+fn a_short_screen_with_the_keyboard_up_still_says_why_a_call_failed() {
+    if !alone("a_short_screen_with_the_keyboard_up_still_says_why_a_call_failed") {
+        return;
+    }
+    for scene in ["routed", "ready"] {
+        let mut rt = opened(COVER_SIDEWAYS, scene);
+        rt.set_safe_area([20.0, 0.0, 20.0, 0.0]);
+        rt.set_keyboard_inset(KEYBOARD);
+        rt.update(|w, _| {
+            if w.call.has_local_call() {
+                w.call.peer("connection", "failed", 9.0);
+            } else {
+                w.call.mic_denied = true;
+            }
+        });
+        settle(&mut rt);
+        let [_, y, _, h] = rect(&rt, "voice-reason").expect("the header says why");
+        let reason = if scene == "routed" { "Audio disconnected" } else { "Microphone access is off" };
+        assert!(says(&rt, reason) && y >= 20.0 && y + h <= COVER_SIDEWAYS.1 - KEYBOARD, "{scene}: {y} {h}");
+        rt.set_keyboard_inset(0.0);
+        settle(&mut rt);
+        assert!(rect(&rt, "voice-reason").is_none() && rect(&rt, "voice-trouble").is_some(), "{scene}: with room, the whole reason is pinned under the header");
+    }
+}
+
 struct Page {
     running: Running,
     opened: bool,
 }
 
 fn page(p: &Page, cx: &mut Cx<Page>) -> El {
-    form::banner(STRIP);
-    narrow::measure(cx);
-    let k = cx.kit();
-    el().w_full().h_full().child(strip(&p.running, &k, |p: &mut Page| p.opened = true))
+    under_strip(Some(&p.running), cx, |p: &mut Page| p.opened = true, |cx| {
+        narrow::measure(cx);
+        el().w_full().h_full()
+    })
 }
 
 #[test]
-fn a_running_call_can_be_reached_from_every_page() {
-    if !alone("a_running_call_can_be_reached_from_every_page") {
+fn the_strip_names_the_computer_and_leads_to_the_call_at_every_size() {
+    if !alone("the_strip_names_the_computer_and_leads_to_the_call_at_every_size") {
         return;
     }
     form::follow_width();
     let long = || "A chat with a name that goes on for much longer than any phone is wide ".repeat(3);
-    let start = || Page { running: Running { title: "Voice connected".into(), away: None, failed: false }, opened: false };
+    let start = || Page { running: Running { title: "Voice connected".into(), computer: "studio".into(), failed: false }, opened: false };
     let spec = AppSpec::<Page> { fonts: rune_theme_opencode::FONTS, families: rune_theme_opencode::FAMILIES, ..AppSpec::new("Page", PHONE, start, page) };
     let mut rt = rune::App::new(spec).headless_runtime(PHONE, Env { system_dark: true, scale: 1.0 });
     rt.set_safe_area([TOP, 0.0, FOOT, 0.0]);
@@ -348,7 +374,7 @@ fn a_running_call_can_be_reached_from_every_page() {
         rt.set_viewport(size, 1.0);
         for failed in [false, true] {
             rt.update(|p, _| {
-                p.running = Running { title: long(), away: Some("studio".into()), failed };
+                p.running = Running { title: long(), computer: "studio".into(), failed };
                 p.opened = false;
             });
             rt.frame(DT);
@@ -358,6 +384,7 @@ fn a_running_call_can_be_reached_from_every_page() {
             let go = words(&rt, if failed { "See why" } else { "Return to call" });
             assert!(go[0] + go[2] <= size.0 - 15.0 && go[3] < STRIP, "{go:?} on {size:?}");
             assert!(strip.label.as_deref().is_some_and(|l| l.contains("studio")));
+            assert!(words(&rt, "studio · ")[0] < go[0], "the computer comes first, so a long title can't push it out");
             let (x, y) = (size.0 / 2.0, TOP + STRIP / 2.0);
             rt.pointer_move(x, y);
             rt.pointer_down(x, y);

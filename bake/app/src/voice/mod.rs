@@ -222,6 +222,9 @@ pub fn take_opened_session() -> Option<String> {
 
 pub fn open_timeline(id: &str) {
     OPENED.with(|o| *o.borrow_mut() = Some(id.to_string()));
+    if agenthail_ui::form::touch() {
+        crate::settings::leave();
+    }
     leave();
     agenthail_ui::wake::poke();
 }

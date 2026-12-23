@@ -1770,3 +1770,72 @@ fn an_ended_chat_on_a_phone_keeps_every_word_inside_the_page() {
         assert!(past.is_empty(), "{size:?}: {past:?}");
     }
 }
+
+#[test]
+fn a_running_call_can_be_reached_from_every_page_and_from_settings() {
+    if !isolated("narrow::a_running_call_can_be_reached_from_every_page_and_from_settings") {
+        return;
+    }
+    use crate::settings::Prefs;
+    use crate::voice::touch::{Running, STRIP, under_strip};
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    static OPENED: AtomicUsize = AtomicUsize::new(0);
+    fn opens<S>(_: &mut S) {
+        OPENED.fetch_add(1, SeqCst);
+    }
+    fn call() -> Running {
+        Running { title: "Listening".into(), computer: "studio".into(), failed: false }
+    }
+    fn reached<S: 'static>(rt: &mut Runtime<S>, first: &str, before: f32, what: &str) {
+        let strip = rt.presented("voice-strip").unwrap_or_else(|| panic!("{what}: the strip shows")).0;
+        assert_eq!((strip[1], strip[3]), (TOP, STRIP), "{what}");
+        let top = rt.presented(first).unwrap_or_else(|| panic!("{what}: {first} shows")).0[1];
+        assert_eq!(top, before + STRIP, "{what}: {first} moves down by the strip");
+        let opened = OPENED.load(SeqCst);
+        let (x, y) = (strip[0] + strip[2] / 2.0, strip[1] + strip[3] / 2.0);
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(DT);
+        assert_eq!(OPENED.load(SeqCst), opened + 1, "{what}: a tap on the strip opens the call");
+    }
+    const TOP: f32 = 54.0;
+    let dir = Dir::new("narrow-call-strip");
+    form::follow_width();
+    let page = |on: bool| AppSpec::<App> {
+        fonts: rune_theme_opencode::FONTS,
+        families: rune_theme_opencode::FAMILIES,
+        ..AppSpec::new("Agenthail", PHONE, crate::init, if on { |s, cx| under_strip(Some(&call()), cx, opens, |cx| crate::ui::view(s, cx)) } else { crate::ui::view })
+    };
+    for route in [Route::Home, Route::project("p1"), Route::session("a")] {
+        let mut tops = Vec::new();
+        for on in [false, true] {
+            let made = app(sessions(&["a", "b"]), &dir);
+            let mut rt = rune::App::new(page(on)).init(move || made).headless_runtime(PHONE, Env { system_dark: true, scale: 1.0 });
+            rt.set_safe_area([TOP, 0.0, 34.0, 0.0]);
+            rt.update(|s, _| crate::shell::narrow::launched(s));
+            go(&mut rt, route.clone());
+            if on {
+                reached(&mut rt, "page-back", tops[0], &format!("{route:?}"));
+            } else {
+                tops.push(rect(&rt, "page-back")[1]);
+            }
+        }
+    }
+    for size in [PHONE, UPRIGHT, SIDEWAYS] {
+        let mut before = 0.0;
+        for on in [false, true] {
+            let spec = AppSpec::<Prefs> { poll: None, view: if on { |s, cx| under_strip(Some(&call()), cx, opens, |cx| crate::settings::view(s, cx)) } else { crate::settings::view }, ..crate::settings::app() };
+            let mut rt = rune::App::new(spec).headless_runtime(size, Env { system_dark: true, scale: 1.0 });
+            rt.set_safe_area([TOP, 0.0, 34.0, 0.0]);
+            for _ in 0..60 {
+                rt.frame(DT);
+            }
+            if on {
+                reached(&mut rt, "settings-done", before, &format!("Settings at {size:?}"));
+            } else {
+                before = rt.presented("settings-done").expect("Settings has a Done button").0[1];
+            }
+        }
+    }
+}

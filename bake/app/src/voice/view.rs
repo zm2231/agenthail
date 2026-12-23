@@ -25,6 +25,8 @@ fn window(w: &Win, cx: &mut Cx<Win>) -> El {
         .child(controls(w, &k))
 }
 
+const MIC_OFF: &str = "Microphone access is off for Agenthail";
+
 fn small(label: impl Into<String>, variant: ButtonVariant) -> Button {
     Button::new(label).variant(variant).control_size(ControlSize::Small)
 }
@@ -111,6 +113,16 @@ pub(super) fn note(value: impl Into<String>, color: rune::Color, k: &Kit) -> El 
     text(value.into()).font(k.text(BODY)).color(color).wrap().w_full()
 }
 
+pub(super) fn reason(w: &Win) -> Option<String> {
+    if w.call.mic_denied {
+        return Some(MIC_OFF.into());
+    }
+    let error = w.call.error.as_deref().and_then(|error| without_tools_notice(error).0);
+    let message = w.call.state.as_ref().and_then(|s| s.message.as_deref()).and_then(|m| without_tools_notice(m).0);
+    let note = message.map(|m| w.call.note(&m)).filter(|note| note.error).map(|note| note.text);
+    error.or_else(|| w.call.connection_error.clone()).or(note)
+}
+
 pub(super) fn trouble(w: &Win, k: &Kit) -> Vec<El> {
     let mut said = Vec::new();
     if w.call.mic_denied {
@@ -124,7 +136,7 @@ pub(super) fn trouble(w: &Win, k: &Kit) -> Vec<El> {
                 .radius(10.0)
                 .fill(fail().alpha(0.12))
                 .border(1.0, fail().alpha(0.35))
-                .child(row().gap(8.0).items_center().child(icon(&icons::MIC_OFF, k.text_size(15.0)).color(fail())).child(text("Microphone access is off for Agenthail").font(k.text(BODY_STRONG)).color(fail())))
+                .child(row().gap(8.0).items_center().child(icon(&icons::MIC_OFF, k.text_size(15.0)).color(fail())).child(text(MIC_OFF).font(k.text(BODY_STRONG)).color(fail())))
                 .child(note(MIC_WHERE, theme::ink(), k))
                 .child(row().child(settings)),
         );

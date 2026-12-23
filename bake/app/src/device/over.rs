@@ -11,6 +11,7 @@ use rune::AppSpec;
 use super::cover::{Cover, Standing};
 use super::settle::Settle;
 use crate::settings::{self, Prefs, place::Place};
+use crate::voice::touch::{Running, under_strip};
 use crate::voice::{self, Win};
 
 const OVER_FULL_SCREEN: isize = 5;
@@ -23,6 +24,7 @@ thread_local! {
     static CALL: Screen = const { RefCell::new(None) };
     static SETTINGS_SETTLE: RefCell<Settle> = const { RefCell::new(Settle::new()) };
     static CALL_SETTLE: RefCell<Settle> = const { RefCell::new(Settle::new()) };
+    static SETTINGS_STRIP: RefCell<Option<Running>> = const { RefCell::new(None) };
     static COVER: RefCell<Cover> = const { RefCell::new(Cover::new()) };
 }
 
@@ -149,7 +151,9 @@ fn make_settings() {
     let spec = AppSpec::<Prefs> {
         poll: Some(|s, t, tx| {
             super::fold::watch_settings();
-            let changed = settings::poll(s, t, tx);
+            let strip = voice::strip();
+            let moved = SETTINGS_STRIP.with_borrow(|drawn| *drawn != strip);
+            let changed = settings::poll(s, t, tx) || moved;
             SETTINGS_SETTLE.with_borrow_mut(|w| {
                 let redraw = w.redraw(changed, Instant::now());
                 if let Some(at) = w.due() {
@@ -162,7 +166,10 @@ fn make_settings() {
             if SETTINGS_SETTLE.with_borrow_mut(|w| w.drawn(cx.a11y_active(), Instant::now())) {
                 agenthail_ui::wake::SETTINGS.ring();
             }
-            settings::view(s, cx)
+            let strip = voice::strip();
+            let page = under_strip(strip.as_ref(), cx, |_| voice::open_running(), |cx| settings::view(s, cx));
+            SETTINGS_STRIP.set(strip);
+            page
         },
         ..settings::app()
     };
@@ -195,11 +202,17 @@ fn present(screen: &'static LocalKey<Screen>) {
         let Some(window) = window.filter(|_| shown.is_none()) else { return };
         let root: Option<Retained<AnyObject>> = msg_send![&*window, rootViewController];
         let Some(root) = root else { return };
+        let above: Option<Retained<AnyObject>> = msg_send![&*root, presentedViewController];
+        let root = above.filter(|above| screens().any(|screen| std::ptr::eq(&**above, &*screen))).unwrap_or(root);
         let none: Option<&AnyObject> = None;
         let _: () = msg_send![&*root, presentViewController: &*controller, animated: true, completion: none];
     }
     COVER.with_borrow_mut(|c| c.covering(Instant::now()));
     agenthail_ui::wake::poke();
+}
+
+fn screens() -> impl Iterator<Item = Retained<AnyObject>> {
+    [&SETTINGS, &CALL].into_iter().filter_map(|screen| screen.with_borrow(Clone::clone))
 }
 
 fn dismiss(screen: &'static LocalKey<Screen>) {

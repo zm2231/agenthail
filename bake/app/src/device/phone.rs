@@ -9,8 +9,7 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{class, msg_send};
 use objc2_foundation::NSString;
-use rune::{AppHandle, AppSpec, Cx, El, el};
-use rune_kit::KitCx;
+use rune::{AppHandle, AppSpec, Cx, El};
 
 use agenthail_ui::{form, wake};
 
@@ -31,14 +30,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         wake::poke();
     }
     super::veil::drew(s.secrets.showing());
-    let strip = crate::voice::strip();
-    form::banner(if strip.is_some() { crate::voice::touch::STRIP } else { 0.0 });
-    let page = ui::view(s, cx);
-    let page = match &strip {
-        Some(running) => el().w_full().h_full().child(page).child(crate::look::frame(cx, false, false, |cx, _| crate::voice::touch::strip(running, &cx.kit(), |_: &mut App| crate::voice::open_running()))),
-        None => page,
-    };
-    form::banner(0.0);
+    let page = crate::voice::touch::under_strip(crate::voice::strip().as_ref(), cx, |_| crate::voice::open_running(), |cx| ui::view(s, cx));
     if super::over::hides_the_page() { page.opacity(0.0) } else { page }
 }
 

@@ -147,8 +147,8 @@ pub fn computer() -> Option<String> {
     RUNNING.with_borrow(|running| running.as_ref().map(|r| r.id.clone()))
 }
 
-pub fn strip() -> Option<(Strip, String, String)> {
-    RUNNING.with_borrow(|running| running.as_ref().and_then(|r| Some((r.strip.clone()?, r.id.clone(), r.line.computer.clone()))))
+pub fn strip() -> Option<(Strip, String)> {
+    RUNNING.with_borrow(|running| running.as_ref().and_then(|r| Some((r.strip.clone()?, r.line.computer.clone()))))
 }
 
 pub fn take_sent() -> Vec<(String, String)> {
@@ -183,6 +183,7 @@ fn turn() {
         if running.strip != strip {
             running.strip = strip;
             agenthail_ui::wake::poke();
+            agenthail_ui::wake::SETTINGS.ring();
         }
         let Some(due) = due else { return };
         let wait = Duration::try_from_secs_f64(due - now).unwrap_or_default().max(SOONEST);
