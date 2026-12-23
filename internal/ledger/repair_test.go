@@ -29,12 +29,7 @@ func TestAHostThatAlreadyMixedInARestoredOwnersEventsIsRepaired(t *testing.T) {
 	}
 	addItems(t, owner, key, at.Add(time.Minute), "lost five", "lost six")
 	syncOnce(t, key, mac, owner)
-	for _, query := range []string{`DELETE FROM ledger_events WHERE seq>?1`, `UPDATE sqlite_sequence SET seq=?1 WHERE name='ledger_events'`} {
-		if _, err := owner.db.Exec(query, backup); err != nil {
-			t.Fatal(err)
-		}
-	}
-	owner.store.Forget(key)
+	rewindOwner(t, owner, backup, key)
 	addItems(t, owner, key, at.Add(2*time.Minute), "new five", "new six", "new seven", "new eight")
 	syncOnce(t, key, mac, owner)
 
@@ -90,12 +85,7 @@ func TestARepairedHostSeesEventsTheOwnerWritesBeforeTheFirstLostPosition(t *test
 	addItems(t, owner, other, at, "in between")
 	addItems(t, owner, key, at, "lost")
 	syncOnce(t, key, mac, owner)
-	for _, query := range []string{`DELETE FROM ledger_events WHERE seq>?1`, `UPDATE sqlite_sequence SET seq=?1 WHERE name='ledger_events'`} {
-		if _, err := owner.db.Exec(query, backup); err != nil {
-			t.Fatal(err)
-		}
-	}
-	owner.store.Forget(key, other)
+	rewindOwner(t, owner, backup, key, other)
 	found, err := mac.store.Diverge(key, backup+2, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -130,4 +120,49 @@ func TestARepairStopsWhenAnEventNamingALostIDIsRecordedMeanwhile(t *testing.T) {
 	if again := found.Repair(); len(again.SetAside) != 2 {
 		t.Fatalf("the next repair sets aside %d events, want the item and the comment on it", len(again.SetAside))
 	}
+}
+
+func TestASortAskedBeforeARepairIsNotFiledAfterIt(t *testing.T) {
+	const key = "repo:github.com/example/widget"
+	mac, owner := newSyncHost(t), newSyncHost(t)
+	at := time.Now().Add(-time.Hour)
+	addItems(t, owner, key, at, "one", "two")
+	adopt(t, key, mac, owner)
+	backup, err := owner.store.LatestSeq(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, _, err := owner.store.EnsureGoal(key, "infrastructure", "agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	syncOnce(t, key, mac, owner)
+	capture(t, mac.store, key, "claude-prompt:1", "finish the storage migration")
+	rewindOwner(t, owner, backup, key)
+	found, err := mac.store.Diverge(key, backup+1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mac.store.TakeOwnerLog(key, owner.id, found.Repair()); err != nil {
+		t.Fatal(err)
+	}
+	again, _, err := owner.store.EnsureGoal(key, "infrastructure", "agent")
+	if err != nil || again.ID != old.ID {
+		t.Fatalf("the recreated goal is %s, want the lost one's id %s: %v", again.ID, old.ID, err)
+	}
+	syncOnce(t, key, mac, owner)
+	before := ledger.SortedPayload{UtteranceID: "claude-prompt:1", GoalID: old.ID, Confidence: 0.95}
+	if filed, err := mac.store.RecordSort(key, before, time.Now()); filed || err != ledger.ErrLogMoved {
+		t.Fatalf("an answer asked for before the repair: filed %t, %v", filed, err)
+	}
+}
+
+func rewindOwner(t *testing.T, owner syncHost, head int64, keys ...string) {
+	t.Helper()
+	for _, query := range []string{`DELETE FROM ledger_events WHERE seq>?1`, `UPDATE sqlite_sequence SET seq=?1 WHERE name='ledger_events'`} {
+		if _, err := owner.db.Exec(query, head); err != nil {
+			t.Fatal(err)
+		}
+	}
+	owner.store.Forget(keys...)
 }

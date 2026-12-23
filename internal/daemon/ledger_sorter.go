@@ -3,6 +3,7 @@ package daemon
 import (
 	"cmp"
 	"context"
+	"errors"
 	"maps"
 	"net/http"
 	"os"
@@ -297,16 +298,17 @@ func (d *Daemon) sortOne(ctx context.Context, config systemone.Config, job sortJ
 		return err
 	}
 	took := time.Since(asked).Milliseconds()
-	chosen := slices.IndexFunc(input.Goals, func(g ledger.SortGoal) bool { return g.ID == answer.Choice })
-	if answer.Confidence < ledger.SortConfidence || chosen < 0 {
+	if answer.Confidence < ledger.SortConfidence || !slices.ContainsFunc(input.Goals, func(g ledger.SortGoal) bool { return g.ID == answer.Choice }) {
 		unfiled := ledger.UnfiledPayload{UtteranceID: job.utteranceID, Choice: answer.Choice, Confidence: answer.Confidence, Model: config.Model, Ms: took}
 		if _, err := store.RecordUnfiled(job.key, unfiled, time.Now()); err != nil {
 			d.log.Printf("ledger sorter: keep the answer for %s in %s: %s", job.utteranceID, job.key, err)
 		}
 		return nil
 	}
-	payload := ledger.SortedPayload{UtteranceID: job.utteranceID, GoalID: answer.Choice, GoalName: input.Goals[chosen].Name, Confidence: answer.Confidence, Model: config.Model, Ms: took}
-	if _, err := store.RecordSort(job.key, payload, time.Now()); err != nil {
+	payload := ledger.SortedPayload{UtteranceID: job.utteranceID, GoalID: answer.Choice, Repairs: input.Repairs, Confidence: answer.Confidence, Model: config.Model, Ms: took}
+	if _, err := store.RecordSort(job.key, payload, time.Now()); errors.Is(err, ledger.ErrLogMoved) {
+		return d.sortOne(ctx, config, job)
+	} else if err != nil {
 		d.log.Printf("ledger sorter: file %s in %s: %s", job.utteranceID, job.key, err)
 	}
 	return nil

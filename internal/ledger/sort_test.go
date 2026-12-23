@@ -58,9 +58,6 @@ func TestASortFilesAProvisionalMessageUnderAnExistingGoalOnlyWhenConfident(t *te
 	if sortTo(t, s, "claude-prompt:1", "widget-G99", 0.95) {
 		t.Fatal("a sort to a goal that does not exist was filed")
 	}
-	if filed, err := s.RecordSort(project, ledger.SortedPayload{UtteranceID: "claude-prompt:1", GoalID: search, GoalName: "billing", Confidence: 0.95}, time.Now()); err != nil || filed {
-		t.Fatalf("a sort to an id that names another goal by now was filed: %t, %v", filed, err)
-	}
 	if !sortTo(t, s, "claude-prompt:1", search, 0.93) {
 		t.Fatal("a confident sort to an existing goal was not filed")
 	}

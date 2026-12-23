@@ -19,7 +19,7 @@ const (
 	repairOldest   = 7 * 24 * time.Hour
 )
 
-var ErrLogMoved = errors.New("this host's ledger log changed while its repair was being planned")
+var ErrLogMoved = errors.New("this host's ledger log changed meanwhile")
 
 type Divergence struct {
 	First     int64
@@ -183,6 +183,7 @@ func (r Repair) Equal(other Repair) bool {
 
 func (s *Store) TakeOwnerLog(projectKey, owner string, r Repair) error {
 	return s.syncWrite(projectKey, true, func(tx *sql.Tx) error {
+		s.repairs.Add(1)
 		var current string
 		if err := tx.QueryRow(`SELECT owner_host_id FROM ledger_state WHERE project_key=?`, projectKey).Scan(&current); err != nil {
 			return err

@@ -19,8 +19,8 @@ type SortedPayload struct {
 	Confidence  float64 `json:"confidence"`
 	Model       string  `json:"model"`
 	Ms          int64   `json:"ms"`
-	// GoalName is the goal the sorter chose; its id may name another goal by the time the answer is in.
-	GoalName string `json:"-"`
+	// Repairs is SortInput.Repairs of the question this answers: a repair since then may have given GoalID to another goal.
+	Repairs uint64 `json:"-"`
 }
 
 type Sorted struct {
@@ -47,6 +47,7 @@ type SortInput struct {
 	At          time.Time
 	Goals       []SortGoal
 	Context     ContextPayload
+	Repairs     uint64
 }
 
 type OwedSort struct {
@@ -106,7 +107,10 @@ func (s *Store) RecordSort(projectKey string, p SortedPayload, now time.Time) (b
 		return false, err
 	}
 	defer release()
-	if !board.sortable(p.UtteranceID, p.GoalID, p.GoalName) {
+	if p.Repairs != s.repairs.Load() {
+		return false, ErrLogMoved
+	}
+	if !board.sortable(p.UtteranceID, p.GoalID) {
 		return false, nil
 	}
 	data, err := json.Marshal(p)
@@ -129,6 +133,7 @@ func (s *Store) RecordSort(projectKey string, p SortedPayload, now time.Time) (b
 }
 
 func (s *Store) SortInputFor(projectKey, utteranceID string) (SortInput, bool, error) {
+	repairs := s.repairs.Load()
 	current, err := s.Board(projectKey)
 	if err != nil {
 		return SortInput{}, false, err
@@ -162,7 +167,7 @@ func (s *Store) SortInputFor(projectKey, utteranceID string) (SortInput, bool, e
 		return SortInput{}, false, nil
 	}
 	spoken, _ := time.Parse(time.RFC3339, u.At)
-	return SortInput{UtteranceID: utteranceID, TargetID: u.TargetID, Text: u.Text, At: spoken, Goals: then.sortGoals(events[:at], utteranceID), Context: context}, true, nil
+	return SortInput{UtteranceID: utteranceID, TargetID: u.TargetID, Text: u.Text, At: spoken, Goals: then.sortGoals(events[:at], utteranceID), Context: context, Repairs: repairs}, true, nil
 }
 
 const localProvisionalSinceQuery = `SELECT u.ref, u.seq, json_extract(u.payload,'$.ts') FROM ledger_events u WHERE u.project_key=? AND u.type=? AND u.actor_host_id=COALESCE((SELECT host_id FROM host_identity WHERE id=1),'')
@@ -225,14 +230,13 @@ func (b *Board) provisional(utteranceID string) bool {
 	return u != nil && !retracted && !u.Attached && u.Sorted == nil
 }
 
-func (b *Board) sortable(utteranceID, goalID, goalName string) bool {
+func (b *Board) sortable(utteranceID, goalID string) bool {
 	if !b.provisional(utteranceID) {
 		return false
 	}
 	b.mu.RLock()
 	defer b.mu.RUnlock()
-	goal := b.goals[goalID]
-	return goal != nil && (goalName == "" || goal.Name == goalName)
+	return b.goals[goalID] != nil
 }
 
 func (b *Board) sortGoals(before []Event, utteranceID string) []SortGoal {
