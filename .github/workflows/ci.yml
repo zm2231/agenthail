@@ -90,7 +90,7 @@ jobs:
     needs: [gate, select]
     if: ${{ !cancelled() && (!github.event.pull_request.stack || github.event.pull_request.stack.position == github.event.pull_request.stack.size) && (needs.select.result != 'success' || needs.select.outputs.go != 'false') }}
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || fromJSON('["self-hosted","macOS","ARM64","agenthail"]') }}
-    timeout-minutes: 20
+    timeout-minutes: ${{ inputs.nightly && 40 || 20 }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -140,6 +140,7 @@ jobs:
           GUARD_CACHE: ${{ runner.tool_cache }}/agenthail-cache/chrome-for-testing
           SELECT_RESULT: ${{ needs.select.result }}
           SELECTED: ${{ needs.select.outputs.selected }}
+          TEST_TIMEOUT: ${{ inputs.nightly && '30m' || '15m' }}
         run: AGENTHAIL_BROWSER_TEST_BROWSERS="${AGENTHAIL_BUILD_CACHE:-$HOME/.cache/agenthail-build}/playwright" scripts/ci-darwin-tests.sh
       - name: Session process identity tests
         # The macOS kernel's peer credentials, parent pid, open files and a detached process's environment, shown or hidden, named so a run shows each one passing.
@@ -365,7 +366,7 @@ jobs:
             echo "this change reaches no tests outside internal/daemon and the surfaces"
             exit 0
           fi
-          AGENTHAIL_BROWSER_TEST_BROWSERS="$HOME/.cache/agenthail-build/playwright" scripts/ci-go-test.sh $packages -count=1 -timeout 15m
+          AGENTHAIL_BROWSER_TEST_BROWSERS="$HOME/.cache/agenthail-build/playwright" scripts/ci-go-test.sh $packages -count=1 -timeout 12m
 
   verify-linux-surfaces:
     needs: select
@@ -402,11 +403,11 @@ jobs:
         run: scripts/fetch-node.sh
       - name: Extensions shipped in the repository
         # They run in the extension host, so they are tested on the Node Agenthail ships.
-        run: runtime/node/bin/node --test extensions/*/test/*.test.ts
+        run: runtime/node/bin/node --test --test-timeout=300000 extensions/*/test/*.test.ts
       - name: Tests of internal/surface/claudesurface and codexsurface
         env:
           RACE: ${{ inputs.nightly }}
-        run: AGENTHAIL_BROWSER_TEST_BROWSERS="$HOME/.cache/agenthail-build/playwright" scripts/ci-go-test.sh ./internal/surface/claudesurface ./internal/surface/codexsurface -count=1 -timeout 15m
+        run: AGENTHAIL_BROWSER_TEST_BROWSERS="$HOME/.cache/agenthail-build/playwright" scripts/ci-go-test.sh ./internal/surface/claudesurface ./internal/surface/codexsurface -count=1 -timeout 12m
 
   verify-linux-daemon:
     needs: select

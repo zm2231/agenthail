@@ -32,7 +32,7 @@ failures=0
 check() {
 	local name="$1" want="$2" got
 	rm -f "$WORK/parts"
-	if ! (cd "$WORK/repo" && env PATH="$WORK/bin:$PATH" WORK="$WORK" SHARDS=2 GUARD_CACHE=/cache SELECT_RESULT="$3" SELECTED="$4" FULL="$5" bash scripts/ci-darwin-tests.sh >"$WORK/out" 2>&1); then
+	if ! (cd "$WORK/repo" && env PATH="$WORK/bin:$PATH" WORK="$WORK" SHARDS=2 GUARD_CACHE=/cache TEST_TIMEOUT=7m SELECT_RESULT="$3" SELECTED="$4" FULL="$5" bash scripts/ci-darwin-tests.sh >"$WORK/out" 2>&1); then
 		echo "FAIL: $name: the script failed:"
 		sed 's/^/    /' "$WORK/out"
 		failures=$((failures + 1))
@@ -56,9 +56,16 @@ check "without full CI the native suites stay off" "" success "suite:native-help
 check "an empty selection runs nothing" "" success "" true
 
 rm -f "$WORK/parts"
-(cd "$WORK/repo" && env PATH="$WORK/bin:$PATH" WORK="$WORK" SHARDS=2 GUARD_CACHE=/cache SELECT_RESULT=success SELECTED="$M/b $M/internal/daemon" FULL=true bash scripts/ci-darwin-tests.sh >/dev/null 2>&1)
+(cd "$WORK/repo" && env PATH="$WORK/bin:$PATH" WORK="$WORK" SHARDS=2 GUARD_CACHE=/cache TEST_TIMEOUT=7m SELECT_RESULT=success SELECTED="$M/b $M/internal/daemon" FULL=true bash scripts/ci-darwin-tests.sh >/dev/null 2>&1)
 tested="$(grep '^packages other' "$WORK/parts" | cut -d'|' -f2)"
-[ "$tested" = "go test $M/b  -count=1 -timeout 25m" ] || { echo "FAIL: the macOS package tests ran '$tested', want only $M/b"; failures=$((failures + 1)); }
+[ "$tested" = "go test $M/b  -count=1 -timeout 7m" ] || { echo "FAIL: the macOS package tests ran '$tested', want only $M/b"; failures=$((failures + 1)); }
+
+verify="$(awk '$0 == "  verify:" {on=1; next} on && /^  [a-z]/ {exit} on' "$ROOT/.github/workflows/ci.yml")"
+minutes() { grep "$1: " <<<"$verify" | grep -oE '[0-9]+' | tr '\n' ' '; }
+read -r nightly_job job <<<"$(minutes timeout-minutes)"
+read -r nightly_tests tests <<<"$(minutes TEST_TIMEOUT)"
+[ $((tests + 5)) -le "$job" ] && [ $((nightly_tests + 5)) -le "$nightly_job" ] ||
+	{ echo "FAIL: verify's tests may run $tests and $nightly_tests minutes in jobs of $job and $nightly_job, too long for a stuck test to print its name"; failures=$((failures + 1)); }
 
 [ "$failures" -eq 0 ] || exit 1
 echo "ci-darwin-tests ok"
