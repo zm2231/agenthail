@@ -6,9 +6,9 @@ use feed::computers::{self, Keep};
 use feed::connect::Problem;
 use feed::platform::{Convert, Picked, Platform, SignInReturn};
 use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
+use objc2::runtime::{AnyObject, Bool};
 use objc2::{class, msg_send};
-use objc2_foundation::NSString;
+use objc2_foundation::{NSDictionary, NSString};
 use rune::{AppHandle, AppSpec, Cx, El};
 
 use agenthail_ui::{form, wake};
@@ -121,7 +121,12 @@ pub fn open_url(url: &str) {
 }
 
 pub fn open_settings(url: &str) {
-    open_url(url);
+    let app: Option<Retained<AnyObject>> = unsafe { msg_send![class!(UIApplication), sharedApplication] };
+    let url: Option<Retained<AnyObject>> = unsafe { msg_send![class!(NSURL), URLWithString: &*NSString::from_str(url)] };
+    let (Some(app), Some(url)) = (app, url) else { return };
+    let options = NSDictionary::<AnyObject, AnyObject>::new();
+    let done: Option<&block2::Block<dyn Fn(Bool)>> = None;
+    let _: () = unsafe { msg_send![&*app, openURL: &*url, options: &*options, completionHandler: done] };
 }
 
 // Files opened from the app's own container never pass through Gatekeeper.

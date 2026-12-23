@@ -266,6 +266,26 @@ fn the_chats_that_match_stay_in_view_during_a_call_as_the_keyboard_comes_and_goe
 }
 
 #[test]
+fn the_field_for_another_chat_is_as_tall_as_its_words_at_every_text_size() {
+    if !alone("the_field_for_another_chat_is_as_tall_as_its_words_at_every_text_size") {
+        return;
+    }
+    for scale in [1.0, LARGEST] {
+        crate::look::hold_text_scale(Some(scale));
+        for screen in Screen::ALL {
+            let mut rt = opened(screen.size(), "connected");
+            screen.shape(&mut rt);
+            settle(&mut rt);
+            long(&mut rt);
+            press(&mut rt, "voice-menu");
+            press(&mut rt, "voice-reroute");
+            let height = |key: &str| rect(&rt, key).unwrap_or_else(|| panic!("{scale} {}: {key}", screen.name()))[3];
+            assert_eq!(height("voice-route"), height("voice-type"), "{scale} {}: both fields hold one line of the same text", screen.name());
+        }
+    }
+}
+
+#[test]
 fn a_silent_microphone_is_named_in_the_title() {
     if !alone("a_silent_microphone_is_named_in_the_title") {
         return;

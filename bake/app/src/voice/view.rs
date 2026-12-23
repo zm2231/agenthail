@@ -331,7 +331,7 @@ pub(super) fn route_field(w: &Win, k: &Kit) -> El {
             }
         })
         .child(text("Who to call").font(k.text(CAPTION)).color(ink2()))
-        .child(field_row(input));
+        .child(row().w_full().child(field_row(input).grow(1.0)));
     if let Some(list) = pick_list(w, k) {
         field = field.child(list);
     }
