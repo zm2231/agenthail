@@ -328,7 +328,7 @@ func TestFederationStopsReplayingHeldSendsOnceTheHostIsIncompatible(t *testing.T
 	if err == nil {
 		t.Fatal("an older host passed the version check")
 	}
-	local.daemon.markHostDown(host, err)
+	local.daemon.markHostDown(context.Background(), host, err)
 	remote.gate.actions.Store(nil)
 	release()
 	<-done
@@ -375,7 +375,7 @@ func TestFederationMirrorKeepsEachSessionsRuntime(t *testing.T) {
 	}
 	check("connected")
 	host, _ := local.daemon.pairedHost(record.ID)
-	local.daemon.markHostDown(host, errors.New("synthetic outage"))
+	local.daemon.markHostDown(context.Background(), host, errors.New("synthetic outage"))
 	check("unavailable")
 	routed := local.request(t, http.MethodPost, "/api/v1/actions", map[string]any{"action": "compact", "sessionId": hosts.Qualify(record.ID, "remote-c")})
 	if routed.Code != http.StatusOK || strings.Join(remote.fake.delivered(), "|") != "compact" {

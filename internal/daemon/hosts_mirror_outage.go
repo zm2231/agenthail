@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -55,7 +56,7 @@ func (d *Daemon) hostAnswered(host *pairedHost, outage *hostOutage) {
 	*outage = hostOutage{}
 }
 
-func (d *Daemon) hostFailed(host *pairedHost, outage *hostOutage, err error) {
+func (d *Daemon) hostFailed(ctx context.Context, host *pairedHost, outage *hostOutage, err error) {
 	var local localMirrorError
 	var unapplied catalogApplyError
 	if errors.As(err, &local) || errors.As(err, &unapplied) {
@@ -74,5 +75,5 @@ func (d *Daemon) hostFailed(host *pairedHost, outage *hostOutage, err error) {
 		d.log.Printf("host %s shown %s after %s: %v", host.record.Name, hostFailureState(err), now.Sub(outage.since).Round(time.Millisecond), err)
 	}
 	outage.down = true
-	d.markHostDown(host, err)
+	d.markHostDown(ctx, host, err)
 }

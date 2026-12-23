@@ -81,8 +81,8 @@ func TestLeadPathOnAPairedHostIsResolvedThere(t *testing.T) {
 		}
 	}
 	t.Chdir(repo)
-	if err := reg.ReplaceHostCoordinators(vpsHostID, []registry.CoordinatorEntry{{ProjectID: "repo:github.com/example/widget", ProjectRoot: "/home/remote/widget", Name: "widget-lead", Surface: "codex", SessionID: "remote-1"}}, nil); err != nil {
-		t.Fatal(err)
+	if applied, err := reg.ApplyHostCatalogBatch(registry.NewHostCatalogBatch(vpsHostID, nil, &registry.HostCoordinators{Entries: []registry.CoordinatorEntry{{ProjectID: "repo:github.com/example/widget", ProjectRoot: "/home/remote/widget", Name: "widget-lead", Surface: "codex", SessionID: "remote-1"}}})); err != nil || applied.Coordinators != nil {
+		t.Fatal(err, applied.Coordinators)
 	}
 	ada := vpsBuilder
 	ada.ID, ada.Alias, ada.Name = vpsBuilder.ID+"-ada", "", "Ada"
