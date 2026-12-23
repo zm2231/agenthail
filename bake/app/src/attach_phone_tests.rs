@@ -1,5 +1,5 @@
 use agenthail_ui::form;
-use rune::FileHandle;
+use rune::{FileHandle, FileHandleProvider};
 
 use super::rows_memo_lines::settle;
 use super::*;
@@ -37,6 +37,24 @@ fn attached(rt: &mut Runtime<App>, chips: usize) {
     }
 }
 
+struct Library(Vec<u8>, u64);
+
+impl FileHandleProvider for Library {
+    fn reader(&self) -> std::io::Result<Box<dyn std::io::Read + Send>> {
+        Ok(Box::new(std::io::Cursor::new(self.0.clone())))
+    }
+
+    fn size(&self) -> Option<u64> {
+        Some(self.1)
+    }
+}
+
+fn from_library(name: &str, size: u64) -> FileHandle {
+    let picked = FileHandle::from_provider(name, Library(picture(), size));
+    assert!(picked.path().is_none(), "the phone's library hands over pictures without a path");
+    picked
+}
+
 fn picture() -> Vec<u8> {
     let mut out = Vec::new();
     let mut png = png::Encoder::new(&mut out, 6, 4);
@@ -53,16 +71,13 @@ fn the_paperclip_on_a_phone_offers_the_library_and_files_and_attaches_what_is_pi
     form::follow_width();
     let dir = Dir::new("attach-phone");
     let mut rt = chat(&dir, PHONE);
-    let (first, second) = (dir.0.join("IMG_0002.png"), dir.0.join("IMG_0001.png"));
-    std::fs::write(&first, picture()).unwrap();
-    std::fs::write(&second, picture()).unwrap();
 
     press(&mut rt, "Attach files or images");
     assert!(!rt.file_dialog_handles(), "nothing opens until a source is chosen");
     press(&mut rt, "Photo Library");
     assert!(rt.state.attach.menu.is_none(), "choosing closes the sheet");
     assert!(rt.file_dialog_multiple() && rt.file_dialog_handles(), "several photos can be picked at once");
-    rt.resolve_file_dialog_handles(Some(vec![FileHandle::from_path(&first), FileHandle::from_path(&second)])).unwrap();
+    rt.resolve_file_dialog_handles(Some(vec![from_library("IMG_0002.png", 90), from_library("IMG_0001.png", 90)])).unwrap();
     attached(&mut rt, 2);
     assert_eq!(names(&rt), ["IMG_0002.png", "IMG_0001.png"], "in the order picked");
     assert!(rt.state.attach.tray.chips("a").iter().all(|c| c.image));
@@ -72,6 +87,12 @@ fn the_paperclip_on_a_phone_offers_the_library_and_files_and_attaches_what_is_pi
     rt.resolve_file_dialog_handles(None).unwrap();
     attached(&mut rt, 2);
     assert_eq!(names(&rt).len(), 2, "cancelling adds nothing");
+
+    press(&mut rt, "Attach files or images");
+    press(&mut rt, "Photo Library");
+    rt.resolve_file_dialog_handles(Some(vec![from_library("huge.png", feed::attach::MAX_FILE_BYTES + 1)])).unwrap();
+    attached(&mut rt, 2);
+    assert!(rt.state.status_line["a"].contains("huge.png is larger than 25 MB"));
 
     let notes = dir.0.join("notes.txt");
     std::fs::write(&notes, "hello").unwrap();

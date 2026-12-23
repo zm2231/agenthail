@@ -111,8 +111,12 @@ pub fn image(name: &str, data: &[u8]) -> Option<Prepared> {
     if out.len() as u64 > MAX_IMAGE_BYTES {
         return None;
     }
+    Some(Prepared { name: jpeg_name(name), media_type: "image/jpeg".into(), data: out.into() })
+}
+
+fn jpeg_name(name: &str) -> String {
     let stem = Path::new(name).file_stem().and_then(|s| s.to_str()).filter(|s| !s.is_empty()).unwrap_or("image");
-    Some(Prepared { name: format!("{stem}.jpg"), media_type: "image/jpeg".into(), data: out.into() })
+    format!("{stem}.jpg")
 }
 
 fn looks_like_image(name: &str) -> bool {
@@ -143,7 +147,22 @@ pub fn file(path: &Path) -> Result<Prepared, Problem> {
 
 fn system_image(path: &Path, name: &str) -> Option<Prepared> {
     let data = crate::platform::current().convert_image(path, Convert::Jpeg { quality: 85, max_edge: MAX_IMAGE_EDGE }).ok()?;
-    image(name, &data)
+    image(&jpeg_name(name), &data)
+}
+
+pub fn photo(name: &str, size: Option<u64>, read: impl FnOnce() -> std::io::Result<Vec<u8>>) -> Result<Prepared, Problem> {
+    if size.is_some_and(|size| size > MAX_FILE_BYTES) {
+        return Err(Problem::TooLarge(name.to_string()));
+    }
+    let data = read().map_err(|_| Problem::Unreadable(name.to_string()))?;
+    image(name, &data).or_else(|| converted(name, &data)).ok_or_else(|| Problem::Unreadable(name.to_string()))
+}
+
+fn converted(name: &str, data: &[u8]) -> Option<Prepared> {
+    let input = std::env::temp_dir().join(format!("agenthail-photo-{}", crate::catalog::request_key()));
+    let picture = std::fs::write(&input, data).ok().and_then(|()| system_image(&input, name));
+    let _ = std::fs::remove_file(&input);
+    picture
 }
 
 pub fn picture(name: &str, png: &[u8]) -> Result<Prepared, Problem> {
@@ -671,6 +690,21 @@ mod tests {
     #[test]
     fn non_images_are_not_pictures() {
         assert!(image("notes.txt", b"hello there").is_none());
+    }
+
+    #[test]
+    fn a_picked_photo_is_read_once_its_size_fits_and_must_be_a_picture() {
+        let data = png(40, 20);
+        assert_eq!(photo("IMG_1.png", Some(data.len() as u64), || Ok(data.clone())).unwrap().name, "IMG_1.png");
+        assert_eq!(photo("big.jpg", Some(MAX_FILE_BYTES + 1), || panic!("a file too large is never read")), Err(Problem::TooLarge("big.jpg".into())));
+        assert_eq!(photo("gone.jpg", None, || Err(std::io::ErrorKind::NotFound.into())), Err(Problem::Unreadable("gone.jpg".into())));
+        assert_eq!(photo("notes.jpg", None, || Ok(b"hello".to_vec())), Err(Problem::Unreadable("notes.jpg".into())));
+    }
+
+    #[test]
+    fn a_converted_picture_is_named_for_what_it_became() {
+        assert_eq!(jpeg_name("IMG_0042.HEIC"), "IMG_0042.jpg");
+        assert_eq!(jpeg_name("trip.day.heic"), "trip.day.jpg");
     }
 
     #[test]

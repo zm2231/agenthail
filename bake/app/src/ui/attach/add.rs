@@ -67,7 +67,7 @@ fn add_picked(s: &mut App, id: &str, picked: Vec<FileHandle>) {
 }
 
 fn read(picked: &FileHandle) -> Result<Prepared, Problem> {
-    picked.path().map_or_else(|| Err(Problem::Unreadable(picked.name().into())), attach::file)
+    attach::photo(picked.name(), picked.size(), || picked.read_bytes())
 }
 
 pub(crate) fn took(s: &mut App, id: &str, answer: Result<device::Photo, String>) {
