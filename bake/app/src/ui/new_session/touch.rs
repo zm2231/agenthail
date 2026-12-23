@@ -20,7 +20,6 @@ const MESSAGE_LEAST: f32 = 96.0;
 
 type Pairs = Vec<(String, String)>;
 
-/// Only the stand-in for a missing name is a sentence's own word. A computer's name keeps the case it was given.
 fn opening(name: String) -> String {
     if name == "this computer" { capitalized(&name) } else { name }
 }
