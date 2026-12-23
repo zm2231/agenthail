@@ -135,6 +135,10 @@ func (d *Daemon) writeAtLedgerOwner(ctx context.Context, ownerID, key, path stri
 		if errors.As(err, &refused) {
 			return fail(http.StatusBadRequest, ledgerUnknownKeyCode, refused.message)
 		}
+		var stopped ledgerStopped
+		if errors.As(err, &stopped) {
+			return fail(http.StatusConflict, "ledger_stopped", stopped.Error()+" Nothing was recorded.")
+		}
 		return fail(http.StatusServiceUnavailable, "ledger_owner_unreachable", unreachable+" ("+err.Error()+")")
 	}
 	header := http.Header{"Content-Type": {"application/json"}, actionIdempotencyHeader: {"ledger-" + uuid.NewString()}}

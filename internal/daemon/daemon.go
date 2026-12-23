@@ -145,6 +145,7 @@ type Daemon struct {
 	ledgerHub       *ledgerChangeHub
 	ledgerBoards    ledgerBoardWatch
 	ledgerSync      ledgerSyncHealth
+	ledgerTold      ledgerTold
 	backlog         backlogWatch
 	ledgerClaims    ledgerClaims
 	sorter          *ledgerSorter

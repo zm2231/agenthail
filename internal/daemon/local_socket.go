@@ -39,6 +39,7 @@ func (d *Daemon) startLocalSocket() (func(time.Duration), error) {
 	mux.HandleFunc("/api/v1/agents", d.localAgentRolesHandler)
 	mux.HandleFunc(daemonapi.IdentitySettingsPath, d.localIdentitySettingsHandler)
 	mux.HandleFunc(daemonapi.CodexDesktopForwardPath, d.localCodexDesktopForwardHandler)
+	mux.HandleFunc(daemonapi.LedgerAcceptOwnerPath, d.localLedgerAcceptOwnerHandler)
 	server := httpdrain.New(&http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
@@ -97,6 +98,7 @@ type personOnlyWrite struct {
 var (
 	roleWrite     = personOnlyWrite{title: "Agent role change refused", tried: "tried to change agent roles", rule: "Agent roles are the person's to change", event: "agent.role.refused"}
 	settingsWrite = personOnlyWrite{title: "Identity settings change refused", tried: "tried to change an identity's settings", rule: "An identity's settings are the person's to change", event: "identity.settings.refused"}
+	ledgerAccept  = personOnlyWrite{title: "Ledger change refused", tried: "tried to replace this host's copy of a ledger", rule: "Taking another host's version of a ledger is the person's to decide", event: "ledger.accept.refused"}
 )
 
 // A GET passes once the caller is named; a POST only from outside every agent session.

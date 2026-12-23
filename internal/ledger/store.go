@@ -14,6 +14,7 @@ type Store struct {
 	changed  atomic.Pointer[func(string)]
 	recorded atomic.Pointer[func(string)]
 	writes   atomic.Uint64
+	repairs  atomic.Uint64
 	vectors  vectorCache
 	feeds    workFeeds
 }
@@ -39,6 +40,7 @@ func (s *Store) AppendEvent(event Event) (Event, error) {
 
 type execer interface {
 	Exec(query string, args ...any) (sql.Result, error)
+	QueryRow(query string, args ...any) *sql.Row
 }
 
 type rowScanner interface {
@@ -72,10 +74,9 @@ func insertEvent(db execer, verb string, event Event) (Event, error) {
 		return Event{}, err
 	}
 	if event.OriginSeq == 0 {
-		if _, err := db.Exec(`UPDATE ledger_events SET actor_host_id=COALESCE((SELECT host_id FROM host_identity WHERE id=1),''), origin_seq=seq WHERE seq=?`, event.Seq); err != nil {
+		if err := db.QueryRow(`UPDATE ledger_events SET actor_host_id=COALESCE((SELECT host_id FROM host_identity WHERE id=1),''), origin_seq=`+nextOrigin+` WHERE seq=? RETURNING actor_host_id, origin_seq`, event.Seq).Scan(&event.ActorHostID, &event.OriginSeq); err != nil {
 			return Event{}, err
 		}
-		event.OriginSeq = event.Seq
 	}
 	return event, nil
 }

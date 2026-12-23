@@ -87,6 +87,7 @@ type pairedHost struct {
 	ledgerMu        sync.Mutex
 	ledgerWake      chan struct{}
 	ledgerConfirmed map[string]bool
+	ledgerPulled    map[string]bool
 	// hidden holds rows the host serves whose id is already a local session,
 	// guarded by mu. Only the mirror loop writes it.
 	hidden  map[string]dashboardSession
