@@ -48,6 +48,12 @@ impl Cover {
         self.lands = Some(now + LANDED);
     }
 
+    pub fn at_rest(&mut self, sheets: [Sheet; 2], now: Instant) {
+        if sheets.iter().any(|s| s.standing == Standing::Over) {
+            self.lands.get_or_insert(now);
+        }
+    }
+
     pub fn leaving(&mut self) {
         self.lands = None;
     }
@@ -106,6 +112,26 @@ mod tests {
         assert_eq!(c.due(), Some(start + LANDED + LOOK_AGAIN));
         assert!(c.redraw(false, start + LANDED * 2, || Standing::Over) && c.hidden());
         assert!(c.redraw(false, start + LANDED * 3, || Standing::Absent) && !c.hidden(), "a cover that went on its own gives the page back");
+    }
+
+    #[test]
+    fn a_page_stays_let_go_while_one_of_two_covers_is_left() {
+        for left in [0, 1] {
+            let sheets = |over: bool| [0, 1].map(|at| Sheet { wanted: over && at == left, standing: if over && at == left { Standing::Over } else { Standing::Absent } });
+            let (mut c, start) = (Cover::new(), Instant::now());
+            c.covering(start);
+            assert!(c.redraw(false, start + LANDED, || Standing::Over) && c.hidden());
+            let closed = start + LANDED * 2;
+            c.leaving();
+            c.redraw(false, closed, || Standing::Over);
+            c.at_rest(sheets(true), closed);
+            assert_eq!(c.due(), Some(closed), "the page is asked to let go again");
+            assert!(c.redraw(false, closed, || Standing::Over) && c.hidden());
+            assert!(!c.redraw(true, closed + LANDED, || Standing::Over), "news draws nothing behind the one that is left");
+            c.leaving();
+            c.at_rest(sheets(false), closed + LANDED);
+            assert!(c.redraw(false, closed + LANDED, || Standing::Absent) && !c.hidden(), "the last one leaving gives the page back");
+        }
     }
 
     struct Stack {

@@ -95,8 +95,13 @@ fn arrange_in(wait: Duration) {
 // UIKit takes away everything above a screen it dismisses, and refuses to present while another screen moves.
 fn arrange() {
     let screens = [&SETTINGS, &CALL];
-    let done = match next(screens.map(|screen| Sheet { wanted: screen.with(|s| s.wanted.get()), standing: stands(screen) })) {
-        Step::Rest => true,
+    let sheets = screens.map(|screen| Sheet { wanted: screen.with(|s| s.wanted.get()), standing: stands(screen) });
+    let done = match next(sheets) {
+        Step::Rest => {
+            COVER.with_borrow_mut(|c| c.at_rest(sheets, Instant::now()));
+            agenthail_ui::wake::poke();
+            true
+        }
         Step::Wait => false,
         Step::Lower(at) => {
             dismiss(screens[at]);
