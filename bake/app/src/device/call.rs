@@ -1,11 +1,12 @@
 use std::cell::RefCell;
 use std::ffi::{CStr, CString, c_char};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use dispatch2::{DispatchQueue, DispatchTime};
 use feed::catalog::Client;
 use feed::voice::{Call, Effect, Job, Trail};
+use feed::wake;
 
 use crate::voice::line::{Device, Line, Said};
 use crate::voice::{carry, history, load_trail, save_trail};
@@ -96,7 +97,7 @@ pub fn open(client: Client, computer: &str, target: &str, name: &str) {
         return;
     }
     unsafe { agenthail_call_listen(listen) };
-    let (said, inbox) = channel();
+    let (said, inbox) = wake::to_thread();
     HEARD.set(Some(said.clone()));
     let line = Line::new(target, name, computer, load_trail(), Handset { client, said });
     RUNNING.set(Some(Running { line, inbox, since: Instant::now(), turn: 0 }));

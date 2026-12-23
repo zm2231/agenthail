@@ -512,6 +512,60 @@ fn connected(call: &mut Call) -> String {
     id
 }
 
+fn told(effects: &[Effect]) -> Option<bool> {
+    only_job(effects).action.unwrap().muted
+}
+
+#[test]
+fn a_call_on_hold_tells_the_computer_the_microphone_is_off_until_it_resumes() {
+    let mut call = ready();
+    let id = connected(&mut call);
+    assert_eq!(told(&call.heard(&id, "held", "true", 1.0)), Some(true));
+    assert_eq!(call.title(), "On hold");
+    assert!(call.active(), "a hold keeps the call");
+    assert_eq!(told(&call.heard(&id, "held", "false", 2.0)), Some(false));
+    assert_eq!(call.title(), "Listening");
+    assert!(milestones(&call).ends_with(&["held_true".into(), "held_false".into()]));
+}
+
+#[test]
+fn a_muted_call_stays_muted_through_a_hold() {
+    let mut call = ready();
+    let id = connected(&mut call);
+    assert_eq!(told(&call.heard(&id, "mute", "true", 1.0)), Some(true));
+    assert!(call.muted);
+    assert!(jobs(&call.heard(&id, "held", "true", 2.0)).is_empty(), "the computer already knows it is silent");
+    assert!(jobs(&call.heard(&id, "held", "false", 3.0)).is_empty());
+    assert_eq!(call.title(), "Microphone muted");
+    assert_eq!(told(&call.heard(&id, "mute", "false", 4.0)), Some(false));
+}
+
+#[test]
+fn a_call_the_system_ends_is_stopped_on_the_computer_and_says_why_only_when_it_failed() {
+    for (cause, error) in [("user_hangup", None), ("system_reset", Some(SYSTEM_STOPPED))] {
+        let mut call = ready();
+        let id = connected(&mut call);
+        let stop = jobs(&call.heard(&id, "ended", cause, 1.0)).into_iter().find(|j| named(j) == "stop").unwrap();
+        assert_eq!(stop.action.unwrap().attempt_id.as_deref(), Some(id.as_str()));
+        assert_eq!(call.trail.last().unwrap().cause.as_deref(), Some(cause));
+        assert_eq!(call.error.as_deref(), error);
+    }
+}
+
+#[test]
+fn a_hold_ends_with_its_call() {
+    let mut call = ready();
+    let id = connected(&mut call);
+    call.heard(&id, "held", "true", 1.0);
+    let stop = only_job(&call.hangup());
+    call.reply(stop, Ok(state(json!({"phase": "stopping", "attemptId": id}))), 2.0);
+    let ended = refresh(&call.tick(2.0));
+    call.reply(ended, Ok(state(json!({"phase": "ended", "attemptId": id}))), 2.0);
+    assert!(call.heard(&id, "held", "true", 2.0).is_empty(), "the ended call says no more");
+    started(&mut call, 3.0);
+    assert!(!call.held && !call.muted);
+}
+
 #[test]
 fn a_failed_transfer_keeps_the_route_the_call_is_on() {
     let mut call = ready();
