@@ -1193,6 +1193,11 @@ fn a_project_page_keeps_its_place_after_going_back_and_through_a_fold() {
             reshape(&mut rt, to);
             assert!(row_in_view(&rt, "board", &row), "{} -> {}: {row} stays on screen", screen.name(), to.name());
         }
+        rt.update(|s, _| crate::over::nav::go(s, Route::session("a")));
+        settle(&mut rt);
+        rt.update(|s, _| crate::over::nav::go(s, Route::project("p1")));
+        settle(&mut rt);
+        assert!(rt.scroll_offset_f64("board").is_some_and(|o| o.1 < 1.0), "{}: opened again rather than gone back to, the page starts at its top", screen.name());
     }
 }
 

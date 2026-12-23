@@ -20,18 +20,46 @@ struct Kept {
     place: Option<Place>,
     moves: u64,
     shape: Option<form::Shape>,
-    rect: Option<[f32; 4]>,
+    visit: Option<u64>,
+}
+
+#[derive(Default)]
+struct Shown {
+    screen: String,
+    visit: u64,
+    returned: bool,
+    settled: bool,
+}
+
+pub trait Screen {
+    fn screen(&self) -> String;
+}
+
+impl Screen for App {
+    fn screen(&self) -> String {
+        format!("{:?} {} {}", self.route(), crate::over::panel::is_open(self), self.tab)
+    }
 }
 
 thread_local! {
     static KEPT: RefCell<HashMap<String, Kept>> = RefCell::default();
     static UNREAD: RefCell<Vec<(String, String)>> = const { RefCell::new(Vec::new()) };
+    static SHOWN: RefCell<Shown> = RefCell::default();
+}
+
+pub fn navigating(back: bool) {
+    SHOWN.with_borrow_mut(|shown| {
+        shown.visit += 1;
+        shown.returned = back;
+        shown.settled = false;
+    });
 }
 
 #[cfg(test)]
 pub fn forget() {
     KEPT.with_borrow_mut(HashMap::clear);
     UNREAD.with_borrow_mut(Vec::clear);
+    SHOWN.take();
 }
 
 fn steady() -> form::Shape {
@@ -42,10 +70,10 @@ fn with<T>(list: &str, f: impl FnOnce(&mut Kept) -> T) -> T {
     KEPT.with_borrow_mut(|kept| f(kept.entry(list.to_string()).or_default()))
 }
 
-pub fn kept<S: 'static>(list: &str, rows: Option<&str>, scroller: El) -> El {
+pub fn kept<S: Screen + 'static>(list: &str, rows: Option<&str>, scroller: El) -> El {
     let (watched, laid) = (list.to_string(), list.to_string());
     let rows = rows.map(str::to_string);
-    scroller.scroll_anchor().chain_scroll_offset(move |at| watch(&watched, rows.as_deref(), at)).chain_on_layout_tx(move |_: &mut S, r, tx| restore(&laid, r, tx))
+    scroller.scroll_anchor().chain_scroll_offset(move |at| watch(&watched, rows.as_deref(), at)).chain_on_layout_tx(move |s: &mut S, _, tx| restore(&laid, s.screen(), tx))
 }
 
 fn watch(list: &str, rows: Option<&str>, at: ScrollPos) {
@@ -92,14 +120,23 @@ pub fn read(tx: &mut Tx) {
     }
 }
 
-fn restore(list: &str, rect: [f32; 4], tx: &mut Tx) {
+fn restore(list: &str, screen: String, tx: &mut Tx) {
+    let (visit, returned) = SHOWN.with_borrow_mut(|shown| {
+        if shown.settled && shown.screen != screen {
+            shown.visit += 1;
+            shown.returned = false;
+        }
+        shown.screen = screen;
+        shown.settled = true;
+        (shown.visit, shown.returned)
+    });
     let shape = steady();
     let place = with(list, |k| {
-        let reshaped = k.shape.is_some_and(|s| s != shape);
-        let remounted = k.rect == Some(rect);
+        let arrived = k.visit != Some(visit);
+        let reshaped = !arrived && k.shape.is_some_and(|s| s != shape);
         k.shape = Some(shape);
-        k.rect = Some(rect);
-        (reshaped || remounted).then(|| k.place.clone()).flatten()
+        k.visit = Some(visit);
+        (reshaped || arrived && returned).then(|| k.place.clone()).flatten()
     });
     match place {
         Some(Place::End) => tx.scroll_to_bottom(list.to_string()),

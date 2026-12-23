@@ -147,6 +147,12 @@ pub struct Prefs {
     rx: Receiver<Done>,
 }
 
+impl crate::shell::keep::Screen for Prefs {
+    fn screen(&self) -> String {
+        String::new()
+    }
+}
+
 pub fn app() -> rune::AppSpec<Prefs> {
     rune::AppSpec::<Prefs> {
         poll: Some(poll),

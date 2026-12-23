@@ -31,7 +31,7 @@ pub fn scrolls_rows(list: &str, rows: Option<&str>, scroller: El, inset: f32) ->
     scrolls_in::<App>(list, rows, scroller, inset)
 }
 
-pub fn scrolls_in<S: 'static>(list: &str, rows: Option<&str>, scroller: El, inset: f32) -> El {
+pub fn scrolls_in<S: super::keep::Screen + 'static>(list: &str, rows: Option<&str>, scroller: El, inset: f32) -> El {
     if !form::touch() {
         return scroller.key(list.to_string());
     }

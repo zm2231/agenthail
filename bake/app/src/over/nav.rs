@@ -66,6 +66,7 @@ pub fn keep_listed(s: &mut App, id: &str) {
 }
 
 pub fn send(s: &mut App, ev: Event) {
+    crate::shell::keep::navigating(matches!(ev, Event::Back));
     if let Event::Go(Route::Session { id }) | Event::Replace(Route::Session { id }) | Event::NewTab(Route::Session { id }) | Event::OpenBehind(Route::Session { id }) = &ev {
         keep_listed(s, id);
     }

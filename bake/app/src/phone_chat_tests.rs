@@ -166,9 +166,20 @@ fn on_touch_the_waiting_line_is_two_lines_a_finger_tall_and_opens_the_question_i
             assert_eq!(named.as_deref(), Some(ASKS[1].1), "{at}: with three waiting, the line names the one on show");
             let line = presented(&rt, "question-line");
             let (x, y) = (line[0] + line[2] / 2.0, line[1] + line[3] / 2.0);
-            rt.touch(3, rune::TouchPhase::Started, x, y, 0.0);
-            rt.touch(3, rune::TouchPhase::Ended, x, y, 0.1);
-            settle(&mut rt);
+            let tap = |rt: &mut Runtime<App>| {
+                rt.touch(3, rune::TouchPhase::Started, x, y, 0.0);
+                rt.touch(3, rune::TouchPhase::Ended, x, y, 0.1);
+                settle(rt);
+            };
+            if scale == Some(1.6) {
+                tap(&mut rt);
+                rt.update(|_, tx| tx.scroll_to_bottom("panel-decisions"));
+                settle(&mut rt);
+                assert!(rt.scroll_offset_f64("panel-decisions").is_some_and(|o| o.1 > 100.0), "{at}: the tall card scrolls in its panel");
+                rt.update(|s, _| s.ov.inspector.set_open(false));
+                settle(&mut rt);
+            }
+            tap(&mut rt);
             assert!(rt.state.tab == crate::ui::panel_decisions::DECISIONS, "{at}: a tap opens Decisions");
             let heading = rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("/own-asks/") && e.text.as_deref() == Some(ASKS[1].1)).map(|e| e.rect);
             let view = presented(&rt, "panel-decisions");
