@@ -299,6 +299,10 @@ func (s *Store) ApplyPulled(projectKey, owner string, events []Event) error {
 		if current != owner {
 			return fmt.Errorf("%s no longer syncs with %s", projectKey, owner)
 		}
+		self, err := hostID(tx)
+		if err != nil {
+			return err
+		}
 		for _, e := range events {
 			if e.Seq <= cursor {
 				continue
@@ -306,28 +310,49 @@ func (s *Store) ApplyPulled(projectKey, owner string, events []Event) error {
 			if e.OriginSeq <= 0 || e.ActorHostID == "" {
 				return fmt.Errorf("owner event %d has no origin", e.Seq)
 			}
-			result, err := tx.Exec(`UPDATE ledger_events SET owner_seq=? WHERE `+byOrigin, e.Seq, projectKey, e.ActorHostID, e.OriginSeq)
-			if err != nil {
+			if err := applyPulled(tx, projectKey, self, e); err != nil {
 				return err
-			}
-			if n, err := result.RowsAffected(); err != nil || n > 0 {
-				cursor = e.Seq
-				continue
-			}
-			pulled := Event{ProjectKey: projectKey, Type: e.Type, Payload: e.Payload, ActorSessionID: e.ActorSessionID, ActorHostID: e.ActorHostID,
-				OwnerSeq: e.Seq, OriginSeq: e.OriginSeq, Ref: e.Ref, CreatedAt: e.CreatedAt, Stamp: e.Stamp}
-			inserted, err := insertEvent(tx, `INSERT OR IGNORE`, pulled)
-			if err != nil {
-				return err
-			}
-			if inserted.Seq == 0 && e.Ref != "" {
-				if _, err := tx.Exec(`UPDATE ledger_events SET owner_seq=? WHERE `+byRef, e.Seq, projectKey, e.Ref); err != nil {
-					return err
-				}
 			}
 			cursor = e.Seq
 		}
-		_, err := tx.Exec(`UPDATE ledger_state SET owner_cursor=? WHERE project_key=?`, cursor, projectKey)
+		_, err = tx.Exec(`UPDATE ledger_state SET owner_cursor=? WHERE project_key=?`, cursor, projectKey)
 		return err
 	})
+}
+
+func applyPulled(tx *sql.Tx, projectKey, self string, e Event) error {
+	held, err := heldEvent(tx, projectKey, e)
+	if err != nil {
+		return err
+	}
+	if held != nil && held.OwnerSeq == 0 && usesNumberOf(*held, e, self) {
+		if err := giveNewNumber(tx, *held); err != nil {
+			return err
+		}
+		if held, err = heldEvent(tx, projectKey, e); err != nil {
+			return err
+		}
+	}
+	if held == nil {
+		e.ProjectKey, e.OwnerSeq = projectKey, e.Seq
+		_, err := insertEvent(tx, `INSERT`, e)
+		return err
+	}
+	// The owner's log is the one that counts: two copies of one message differ in number and time, and so would the logs.
+	if e.Ref != "" && held.Ref == e.Ref && (held.OwnerSeq == 0 || held.OwnerSeq == e.Seq) && (originOf(*held) != originOf(e) || held.Stamp != e.Stamp) {
+		_, err := tx.Exec(`UPDATE ledger_events SET owner_seq=?, type=?, payload=?, actor_session_id=?, actor_host_id=?, origin_seq=?, created_at=? WHERE seq=?`,
+			e.Seq, string(e.Type), e.Payload, e.ActorSessionID, e.ActorHostID, e.OriginSeq, e.Stamp, held.Seq)
+		return err
+	}
+	_, err = tx.Exec(`UPDATE ledger_events SET owner_seq=? WHERE seq=?`, e.Seq, held.Seq)
+	return err
+}
+
+func heldEvent(q querier, projectKey string, e Event) (*Event, error) {
+	seq, err := existingEvent(q, projectKey, e.ActorHostID, e)
+	if err != nil || seq == 0 {
+		return nil, err
+	}
+	held, err := scanEvent(q.QueryRow(`SELECT `+eventColumns+` FROM ledger_events WHERE seq=?`, seq))
+	return &held, err
 }

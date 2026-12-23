@@ -166,22 +166,30 @@ func readSetAside(path, projectKey string) (setAsideHeader, []Event, error) {
 	return header, FromWire(projectKey, wire), nil
 }
 
+// An event's number is no way to find it: it may have been given a new one since.
 func (s *Store) holdsAny(projectKey string, events []Event) (bool, error) {
+	if len(events) == 0 {
+		return false, nil
+	}
+	aside := make(map[string][]Event, len(events))
+	oldest := events[0].Stamp
 	for _, e := range events {
-		held, err := existingEvent(s.read, projectKey, e.ActorHostID, Event{OriginSeq: e.OriginSeq})
+		aside[e.Stamp] = append(aside[e.Stamp], e)
+		oldest = min(oldest, e.Stamp)
+	}
+	rows, err := s.read.Query(`SELECT `+eventColumns+` FROM ledger_events WHERE project_key=? AND created_at>=?`, projectKey, oldest)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		kept, err := scanEvent(rows)
 		if err != nil {
 			return false, err
 		}
-		if held == 0 {
-			continue
-		}
-		kept, err := scanEvent(s.read.QueryRow(`SELECT `+eventColumns+` FROM ledger_events WHERE seq=?`, held))
-		if err != nil {
-			return false, err
-		}
-		if sameContent(kept, e) {
+		if slices.ContainsFunc(aside[kept.Stamp], func(e Event) bool { return e.ActorHostID == kept.ActorHostID && sameContent(e, kept) }) {
 			return true, nil
 		}
 	}
-	return false, nil
+	return false, rows.Err()
 }

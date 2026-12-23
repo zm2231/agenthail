@@ -46,6 +46,11 @@ func syncOnce(t *testing.T, key string, mac, owner syncHost) {
 			t.Fatal(err)
 		}
 	}
+	pullAll(t, key, mac, owner)
+}
+
+func pullAll(t *testing.T, key string, mac, owner syncHost) {
+	t.Helper()
 	for {
 		_, cursor, err := mac.store.Owner(key)
 		if err != nil {

@@ -423,6 +423,12 @@ agenthail ledger owner --accept
 
 It writes the file first, says how many events leave the host, and asks before it goes on.
 
+When it is the paired host's own registry that goes back, the host loses its latest events and starts numbering new ones where the lost ones began. The owner drops an event whose number it already has from that host. So after a start the host sends nothing of a ledger until it has pulled all of it once, which brings its lost events back. A new event whose number turns out to be taken gets another one, and both are kept.
+
+A host on an earlier release may already have sent such events and count them as delivered. It finds them as a difference in the logs: the owner has another event from this host under the same number. If that explains every difference, the host gives its own events new numbers, sends them again and tells the project's lead once how many of the person's messages were among them. Otherwise it only reports the difference, as above.
+
+After going back to an older Agenthail with `agenthail registry restore`, the older release does the syncing, so it must have both repairs. On a paired computer, the first release with this section in its docs is the oldest one that is safe to go back to.
+
 ### Checking that two hosts agree
 
 On every pull, the owner sends a digest of its log through the laptop's new cursor. The laptop compares it with a digest of its own log over the same range. If the two differ, the laptop finds the first owner position where they diverge, and doctor reports it.
