@@ -107,6 +107,7 @@ pub fn send(s: &mut App, ev: Event) {
     }
     if s.route() != was.as_ref() {
         crate::shell::keep::navigating(back);
+        super::home::navigated(s, back);
     }
     crate::ui::tabs::seen(s);
 }
