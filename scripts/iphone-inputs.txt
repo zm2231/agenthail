@@ -1,0 +1,13 @@
+.github/workflows/iphone-app.yml
+.github/workflows/release.yml
+bake/*/Cargo.lock
+bake/*/Cargo.toml
+bake/app/build.rs
+bake/app/ios/**
+bake/app/src/device/**
+bake/rust-toolchain.toml
+native/iOS/Assets.xcassets/**
+scripts/codesign-with-retry.sh
+scripts/ios-release-plist-check.sh
+scripts/iphone-app.sh
+scripts/iphone-inputs.txt

@@ -34,6 +34,8 @@ Labels don't start runs. CI and iOS run when a pull request is opened, reopened 
 - If the gate already skipped the full jobs, the run is rerun, cancelled first if it is still going.
 - If the run already has the full jobs, it is left alone. So is a cancelled run, such as one a merge train cancelled.
 
+The label also adds the [iPhone app workflow](../../.github/workflows/iphone-app.yml)'s macOS jobs to a pull request that changes `bake/`. Without it they run only when a path `scripts/iphone-inputs.txt` names changes, so a change elsewhere in `bake/` that breaks the iPhone build shows up only with the label or in a release.
+
 Adding `ui-all` reruns the latest iOS run, cancelled first if it is still going, so its `changes` job reads the label and `ios` runs every UI test tier. An iOS run with no iOS changes is left alone.
 
 Any other label changes nothing. Adding `full-ci` to a pull request from a fork reruns nothing, because its token cannot rerun workflows; rerun CI by hand after adding the label. `scripts/test-ci-full-label.sh` checks these decisions against a stub `gh`.

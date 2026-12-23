@@ -461,6 +461,9 @@ jobs:
   iphone-app:
     needs: guard
     if: needs.guard.outputs.run == 'true' && needs.guard.outputs.ios_app == 'rune'
+    permissions:
+      contents: read
+      pull-requests: read
     uses: ./.github/workflows/iphone-app.yml
     with:
       version: ${{ github.event.inputs.version || github.ref_name }}

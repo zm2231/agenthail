@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks which changes run the package and app jobs, and that every file those jobs' scripts name is one of their inputs.
+# Checks which changes run the package, app and iPhone jobs, and that every file the package and app jobs' scripts name is one of their inputs.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -14,7 +14,7 @@ fail() {
 repo="$WORK/repo"
 git init -q -b main "$repo"
 mkdir -p "$repo/scripts"
-cp "$ROOT/scripts/ci-inputs.sh" "$ROOT/scripts/package-inputs.txt" "$ROOT/scripts/app-inputs.txt" "$repo/scripts/"
+cp "$ROOT/scripts/ci-inputs.sh" "$ROOT/scripts/package-inputs.txt" "$ROOT/scripts/app-inputs.txt" "$ROOT/scripts/iphone-inputs.txt" "$repo/scripts/"
 git -C "$repo" add -A
 git -C "$repo" -c user.name=t -c user.email=t@t commit -q -m base
 git clone -q --bare "$repo" "$WORK/origin"
@@ -66,6 +66,14 @@ check app "a bundle script change runs it" true pull_request feature false "" ba
 check app "a Go change skips it" false pull_request feature false "" internal/daemon/daemon.go go.mod
 check app "a change to the input list runs it" true pull_request feature false "" scripts/app-inputs.txt
 check app "a stack diffs against its base" false pull_request feature true main internal/cli/run.go
+check iphone "a merge train runs it" true pull_request train/1 false "" bake/app/src/main.rs
+check iphone "a change to the phone's own code runs it" true pull_request feature false "" bake/app/src/device/phone.rs
+check iphone "a change to the phone's bundle files runs it" true pull_request feature false "" bake/app/ios/Info.plist
+check iphone "a dependency change runs it" true pull_request feature false "" bake/feed/Cargo.lock
+check iphone "a signing script change runs it" true pull_request feature false "" scripts/iphone-app.sh
+check iphone "a release workflow change runs it" true pull_request feature false "" .github/workflows/release.yml
+check iphone "any other app change skips it" false pull_request feature false "" bake/app/src/main.rs bake/feed/src/lib.rs bake/ui/src/lib.rs
+check iphone "a stack diffs against its base" false pull_request feature true main bake/app/src/main.rs
 
 NOT_PATHS="ci native"
 git -C "$ROOT" ls-files >"$WORK/tracked"

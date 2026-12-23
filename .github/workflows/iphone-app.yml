@@ -9,6 +9,7 @@ on:
       - scripts/codesign-with-retry.sh
       - scripts/ios-release-plist-check.sh
       - scripts/iphone-app.sh
+      - scripts/iphone-inputs.txt
       - .github/workflows/iphone-app.yml
       - .github/workflows/release.yml
   workflow_call:
@@ -26,7 +27,38 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      iphone: ${{ steps.inputs.outputs.iphone }}
+      full: ${{ steps.full.outputs.full }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - id: full
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.head_ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: scripts/ci-full-gate.sh
+      - id: inputs
+        env:
+          EVENT: ${{ github.event_name }}
+          HEAD_REF: ${{ github.head_ref }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          STACKED: ${{ github.event.pull_request.stack != null }}
+          STACK_BASE_REF: ${{ github.event.pull_request.stack.base.ref }}
+        run: scripts/ci-inputs.sh iphone
+
   archive:
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.iphone == 'true' || needs.changes.outputs.full == 'true') }}
     runs-on: macos-26
     timeout-minutes: 60
     env:
@@ -91,6 +123,8 @@ jobs:
           retention-days: 7
 
   launch:
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.iphone == 'true' || needs.changes.outputs.full == 'true') }}
     strategy:
       fail-fast: false
       matrix:
