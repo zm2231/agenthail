@@ -46,7 +46,7 @@ case "$path" in
 */actions/artifacts/*/zip)
 	sha="$(value 'artifacts\/([^/]*)')"
 	base="$(cat "$STATE/tested-$sha")"
-	[ "$base" != all ] || base=""
+	[ "$base" != all ] || base=-
 	python3 -I -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1], "w").writestr("tested.json", sys.argv[2])' "$STATE/zip" "{\"tree\":\"tree-$sha\",\"base\":\"$base\"}"
 	cat "$STATE/zip"
 	exit ;;

@@ -18,7 +18,7 @@ while read -r id run; do
 	url="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '. as $run | select(.event == "pull_request" and .status == "completed" and .conclusion == "success" and (.path | split("@")[0]) == ".github/workflows/ci.yml" and .head_repository.id == .repository.id) | $run.html_url')" || exit 2
 	[ -n "$url" ] || continue
 	gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" >"$work/record.zip" || exit 2
-	base="$(unzip -p "$work/record.zip" tested.json | jq -er --arg tree "$tree" 'select(.tree == $tree and (.base == "" or (.base | test("^[0-9a-f]{40}$")))) | if .base == "" then "-" else .base end')" || exit 2
+	base="$(unzip -p "$work/record.zip" tested.json | jq -er --arg tree "$tree" 'select(.tree == $tree and (.base | test("^(-|[0-9a-f]{40})$"))) | .base')" || exit 2
 	echo "$url $base"
 	exit 0
 done <<<"$records"

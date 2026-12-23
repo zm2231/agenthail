@@ -5,7 +5,8 @@
 # everything. go=false when a pull request changes nothing outside bake/, the app, which
 # the app jobs check, so the jobs that check the Go code and its tools skip. With
 # TESTED=true a pull request already tested this tree, so nothing is selected. base
-# is the commit the selection compares with, empty when it selected everything.
+# is the commit the selection compares with, or "-" when it selected everything:
+# GitHub leaves an empty output out of toJSON(needs).
 # Needs EVENT, HEAD_REF, BASE, STACKED and STACK_BASE_REF.
 set -euo pipefail
 
@@ -65,5 +66,5 @@ echo "internal/daemon: $daemon; surfaces and Node hosts: $surfaces; other packag
 	echo "skippable=[$(IFS=,; echo "${skippable[*]+"${skippable[*]}"}")]"
 	echo "selected=$(tr '\n' ' ' <<<"$selected" | sed 's/ *$//')"
 	echo "go=$go"
-	echo "base=$base"
+	echo "base=${base:--}"
 } >>"$GITHUB_OUTPUT"

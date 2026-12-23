@@ -45,7 +45,7 @@ refuses() {
 }
 
 records "a Go change whose jobs passed" .
-records "a run that selected every test" '.select.outputs.base = ""' ""
+records "a run that selected every test" '.select.outputs.base = "-"' -
 records "an app-only change that skips the Go jobs by choice" '.select.outputs.go = "false" | .verify.result = "skipped" | .gate.outputs.app = "true" | .["app-test"].result = "success" | .["app-build"].result = "success"'
 records "a packaging change whose package stands in for the app build" '.gate.outputs.app = "true" | .gate.outputs.package = "true" | .["app-test"].result = "success" | .package.result = "success"'
 for job in gate select verify verify-linux; do
@@ -64,6 +64,7 @@ refuses "app-test skipped although the app changed" '.gate.outputs.app = "true" 
 refuses "app-build skipped although the app changed" '.gate.outputs.app = "true" | .["app-test"].result = "success"'
 refuses "package skipped although packaging changed" '.gate.outputs.package = "true"'
 refuses "a selection that names no base" 'del(.select.outputs.base)'
+refuses "a selection whose base is empty" '.select.outputs.base = ""'
 
 cat >"$WORK/bin/gh" <<'SH'
 #!/usr/bin/env bash
@@ -110,7 +111,7 @@ lookup() {
 
 answers "$found" "$(run)"
 lookup "a passed pull request run" "0:https://ci/7 $BASE"
-zipped "{\"tree\":\"$tree\",\"base\":\"\"}"
+zipped "{\"tree\":\"$tree\",\"base\":\"-\"}"
 lookup "a run that selected every test" "0:https://ci/7 -"
 zipped "{\"tree\":\"$merged\",\"base\":\"$BASE\"}"
 lookup "a record of another tree" "2:"

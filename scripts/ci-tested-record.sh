@@ -4,7 +4,7 @@
 # tested, when every job the run asked for passed. A job may be skipped only
 # when gate or select chose to skip it; any other skip, a cancel or a failure
 # writes nothing. The record's base is the commit the Go tests were selected
-# against, empty when every test ran.
+# against, or "-" when every test ran.
 # Needs GITHUB_OUTPUT.
 set -euo pipefail
 
@@ -19,7 +19,7 @@ if ! jq -e '
 		and (passed("package") or off("package"; $gate.package == "false"))
 		and (passed("app-test") or off("app-test"; $gate.app == "false"))
 		and (passed("app-build") or off("app-build"; $gate.app == "false" or $gate.package == "true"))
-		and ($select.base | type) == "string")' <<<"$needs" >/dev/null; then
+		and ($select.base // "" | test("^(-|[0-9a-f]{40})$")))' <<<"$needs" >/dev/null; then
 	echo "not every job this run asked for passed; nothing recorded"
 	exit 0
 fi

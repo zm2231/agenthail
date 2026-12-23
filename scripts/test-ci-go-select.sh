@@ -37,9 +37,9 @@ check() {
 }
 
 M=example.com/m
-check "a push selects everything" "-all" "daemon=true;surfaces=true;packages=$M/a $M/b;skippable=[];selected=$M/a $M/b $M/internal/daemon $M/internal/surface/claudesurface;go=true;base=;" \
+check "a push selects everything" "-all" "daemon=true;surfaces=true;packages=$M/a $M/b;skippable=[];selected=$M/a $M/b $M/internal/daemon $M/internal/surface/claudesurface;go=true;base=-;" \
 	push "" false "" "$M/a $M/b $M/internal/daemon $M/internal/surface/claudesurface"
-check "a merge train selects everything" "-all" "daemon=false;surfaces=false;packages=$M/a;skippable=[\"verify-linux-daemon\",\"verify-linux-surfaces\"];selected=$M/a;go=true;base=;" \
+check "a merge train selects everything" "-all" "daemon=false;surfaces=false;packages=$M/a;skippable=[\"verify-linux-daemon\",\"verify-linux-surfaces\"];selected=$M/a;go=true;base=-;" \
 	pull_request train/1 false "" "$M/a"
 check "a pull request diffs against its base" "-base base1" "daemon=true;surfaces=false;packages=$M/a;skippable=[\"verify-linux-surfaces\"];selected=$M/a $M/internal/daemon;go=true;base=base1;" \
 	pull_request feature false "" "$M/a $M/internal/daemon"
@@ -47,13 +47,13 @@ check "a Node host change runs the surfaces job" "-base base1" "daemon=false;sur
 	pull_request feature false "" "suite:node-hosts"
 check "a stack diffs against the stack's base" "-base origin/main" "daemon=false;surfaces=true;packages=;skippable=[\"verify-linux-daemon\"];selected=$M/internal/surface/codexsurface;go=true;base=base1;" \
 	pull_request feature true main "$M/internal/surface/codexsurface"
-check "a stack with no base selects everything" "-all" "daemon=false;surfaces=false;packages=;skippable=[\"verify-linux-daemon\",\"verify-linux-surfaces\"];selected=;go=true;base=;" \
+check "a stack with no base selects everything" "-all" "daemon=false;surfaces=false;packages=;skippable=[\"verify-linux-daemon\",\"verify-linux-surfaces\"];selected=;go=true;base=-;" \
 	pull_request feature true "" ""
 check "a change only to the app skips every Go check" "-base base1" "daemon=false;surfaces=false;packages=;skippable=[\"verify-linux-daemon\",\"verify-linux-surfaces\",\"verify-linux-rest\"];selected=;go=false;base=base1;" \
 	pull_request feature false "" "" true
-check "a push runs the Go checks even with only app changes" "-all" "daemon=false;surfaces=false;packages=;skippable=[\"verify-linux-daemon\",\"verify-linux-surfaces\"];selected=;go=true;base=;" \
+check "a push runs the Go checks even with only app changes" "-all" "daemon=false;surfaces=false;packages=;skippable=[\"verify-linux-daemon\",\"verify-linux-surfaces\"];selected=;go=true;base=-;" \
 	push "" false "" "" true
-check "a pull request whose change selects everything has no base" "-base base1" "daemon=true;surfaces=false;packages=;skippable=[\"verify-linux-surfaces\"];selected=$M/internal/daemon;go=true;base=;" \
+check "a pull request whose change selects everything has no base" "-base base1" "daemon=true;surfaces=false;packages=;skippable=[\"verify-linux-surfaces\"];selected=$M/internal/daemon;go=true;base=-;" \
 	pull_request feature false "" "$M/internal/daemon" false true
 check "a push of a tree a pull request tested skips every Go check" "" "daemon=false;surfaces=false;skippable=[\"verify-linux-daemon\",\"verify-linux-surfaces\",\"verify-linux-rest\"];go=false;" \
 	push "" false "" "$M/a" false false true
