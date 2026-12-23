@@ -56,7 +56,6 @@ pub struct Slide {
 #[derive(Default)]
 pub struct State {
     slide: Option<Slide>,
-    pub pane: [f32; 4],
     peeking: Cell<bool>,
 }
 
@@ -265,11 +264,8 @@ pub fn page(s: &mut App, d: &mut Drag, form: Form, far: impl Fn(What) -> f32, st
 }
 
 pub fn pane(s: &mut App, d: &mut Drag, still: bool, tx: &mut Tx) {
-    let [x, y, w, h] = s.ov.swipe.pane;
-    let [now_x, now_y] = d.window_point();
-    let (from_x, from_y) = (now_x - d.dx, now_y - d.dy);
-    let on_page = from_x >= x && from_x < x + w && from_y < y + h;
-    dragged(s, d, d.dx, d.velocity()[0], still, tx, |s| (on_page && !s.ov.drawer.open && crate::over::nav::can_back(s)).then_some((What::Page, w)));
+    let far = d.w;
+    dragged(s, d, d.dx, d.velocity()[0], still, tx, |s| (!s.ov.drawer.open && crate::over::nav::can_back(s)).then_some((What::Page, far)));
 }
 
 pub fn grip(s: &mut App, d: &mut Drag, far: f32, still: bool, tx: &mut Tx) {

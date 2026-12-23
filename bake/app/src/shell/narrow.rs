@@ -257,10 +257,7 @@ fn pane(s: &App, body: El) -> El {
         Some(p) => p.moves(front),
         None => front,
     };
-    el().key("page-pane").on_layout_tx(|s: &mut App, r, tx| {
-        s.ov.swipe.pane = r;
-        page_starts(r[0], tx);
-    }).w_full().h_full().clip_soft(0.0).children(swipe::under(s)).child(front.child(body))
+    el().key("page-pane").on_layout_tx(|_: &mut App, r, tx| page_starts(r[0], tx)).w_full().h_full().clip_soft(0.0).children(swipe::under(s)).child(front.child(body))
 }
 
 pub fn wide(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, mut page: Page, main_kit: &Kit) -> El {
@@ -270,6 +267,7 @@ pub fn wide(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, mut page: Page, main
     if swipe::peeking(s) {
         return page.body;
     }
+    page.body = swipes_back(page.body, still);
     let shape = form::shape();
     let [top, right, bottom, left] = shape.safe;
     let panel = page.detail.is_some() && s.ov.inspector.is_open();
@@ -283,7 +281,7 @@ pub fn wide(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, mut page: Page, main
     let across = row().w_full().grow(1.0).min_h(0.0).child(edge().w(left).h_full()).child(col().grow(1.0).w(1.0).min_w(0.0).h_full().child(body)).child(edge().w(right).h_full().children(beside::edge("wide-beside-clock", clock_in(shape), if panel { beside::panel } else { beside::page })));
     let under = col().w_full().h_full().child(edge().w_full().h(top)).child(across).child(edge().w_full().h(bottom.max(shape.keyboard)));
     let under = if over.is_some() && s.ov.drawer.open { under.inert().a11y_hidden() } else { under };
-    let root = el().key("wide-page").w_full().h_full().child(swipes_back(under.key("wide-under"), still));
+    let root = el().key("wide-page").w_full().h_full().child(under);
     match over {
         Some(sidebar) => root.children(drawer(s, sidebar, Shape { form: Form::Medium, ..shape }, still, &k)),
         None => root,
@@ -358,6 +356,7 @@ pub fn half_open(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, mut page: Page,
         .child(bar)
         .children(crate::ui::connect::bar(s, main_kit).map(|b| row().key("page-link").w_full().px(space::S16).py(space::S4).child(b)))
         .child(col().w_full().grow(1.0).min_h(0.0).child(page.body));
+    let main = swipes_back(main, still);
     let side = match page.detail.filter(|_| panel) {
         Some(d) => col().key("panel").child(row().w_full().h(TARGET + space::S8).px(space::S8).items_center().child(d.head.w_full())).child(col().w_full().grow(1.0).min_h(0.0).child(d.body.w_full().h_full())),
         None => col().key("half-sidebar").px(space::S8).children(sidebar.map(|sidebar| col().w_full().grow(1.0).min_h(0.0).child(sidebar))).child(foot(s, &k)),
@@ -366,7 +365,7 @@ pub fn half_open(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, mut page: Page,
     let main = main.children(beside::edge("page-beside-clock", if fold.across || !panel { clock } else { 0.0 }, beside::page));
     let side = side.children(beside::edge("side-beside-clock", if fold.across || panel { clock } else { 0.0 }, if panel { beside::panel } else { beside::sidebar }));
     let side = side.min_w(0.0).min_h(0.0).clip_soft(0.0).fill(theme::ground());
-    let root = swipes_back(if fold.across { col() } else { row() }.key("half-open").w_full().h_full().fill(theme::ground()), still);
+    let root = if fold.across { col() } else { row() }.key("half-open").w_full().h_full().fill(theme::ground());
     let end = bottom.max(shape.keyboard);
     if fold.across {
         let above = fold.from.min(shape.size.1 - shape.keyboard);
