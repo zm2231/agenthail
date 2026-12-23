@@ -79,6 +79,39 @@ func TestAddHostRefusesSelfDuplicatesAndNameCollisions(t *testing.T) {
 	}
 }
 
+func TestAHostSnapshotKeepsWhatItCanWriteWhenARowOrALeadIsRefused(t *testing.T) {
+	r := openTestRegistry(t)
+	hostID := "h0123456789ab"
+	if _, err := r.AddHost(PairedHost{ID: hostID, Name: "vps", Endpoint: "https://vps.example.ts.net:7412", Address: "100.64.0.2", Token: "ahd_secret"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.RecordObservedSession(surface.Session{ID: "local-thread", Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop, Status: surface.StatusIdle}); err != nil {
+		t.Fatal(err)
+	}
+	rows := []HostCatalogRow{}
+	for _, id := range []string{"first", "local-thread", "last"} {
+		rows = append(rows, HostCatalogRow{Session: surface.Session{ID: id, Surface: surface.KindCodex, RuntimeKind: surface.RuntimeCodexDesktop, Status: surface.StatusIdle}, EntityID: hostID + "::" + id, Projection: json.RawMessage(`{"id":"` + hostID + `::` + id + `"}`)})
+	}
+	lead := CoordinatorEntry{ProjectID: "repo:github.com/example/widget", ProjectRoot: "/home/dev/widget", Name: "widget-lead", Surface: "codex", SessionID: hostID + "::first", ChangedAt: time.UnixMilli(1_700_000_000_000)}
+	nameless := lead
+	nameless.ProjectID, nameless.Name = "repo:github.com/example/gadget", ""
+	for _, c := range []struct {
+		leads   []CoordinatorEntry
+		refused bool
+	}{{[]CoordinatorEntry{lead}, false}, {[]CoordinatorEntry{nameless}, true}} {
+		applied, err := r.ApplyHostCatalogSnapshot(hostID, rows, c.leads, nil)
+		if err != nil || len(applied.Refused) != 1 || !errors.As(applied.Refused[1], &SessionOwnedError{}) || (applied.Coordinators != nil) != c.refused {
+			t.Fatalf("applied=%+v err=%v", applied, err)
+		}
+		if ids, err := r.HostCatalogRowIDs(hostID); err != nil || len(ids) != 2 {
+			t.Fatalf("ids=%v err=%v", ids, err)
+		}
+		if leads, err := r.ProjectCoordinators(lead.ProjectID); err != nil || len(leads) != 1 {
+			t.Fatalf("leads=%+v err=%v, want the lead kept", leads, err)
+		}
+	}
+}
+
 func TestHostCatalogRowsStayOwnedAndOutsideLocalResolution(t *testing.T) {
 	r := openTestRegistry(t)
 	hostID := "h0123456789ab"

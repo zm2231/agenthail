@@ -236,24 +236,24 @@ func TestAHostReadAfreshMidMoveKeepsItsMovingLeadListedOnItsNewHost(t *testing.T
 	moved := map[string]string{moveConversation: target}
 
 	r := third(t)
-	if err := r.ReplaceHostCoordinators(leadSource, nil, moved); err != nil {
-		t.Fatal(err)
+	if applied, err := r.ApplyHostCatalogSnapshot(leadSource, nil, nil, moved); err != nil || applied.Coordinators != nil {
+		t.Fatal(err, applied.Coordinators)
 	}
 	if leads, err := r.ProjectCoordinators(leadProject); err != nil || len(leads) != 1 || leads[0].HostID != target || leads[0].SessionID != target+"::"+moveConversation {
 		t.Fatalf("listed %+v err=%v, want the lead on its new host", leads, err)
 	}
 
 	r = third(t)
-	if err := r.ReplaceHostCoordinators(leadSource, []CoordinatorEntry{lead}, moved); err != nil {
-		t.Fatal(err)
+	if applied, err := r.ApplyHostCatalogSnapshot(leadSource, nil, []CoordinatorEntry{lead}, moved); err != nil || applied.Coordinators != nil {
+		t.Fatal(err, applied.Coordinators)
 	}
 	if leads, err := r.ProjectCoordinators(leadProject); err != nil || len(leads) != 1 || leads[0].HostID != leadSource {
 		t.Fatalf("listed %+v err=%v, want the lead its host still lists left there", leads, err)
 	}
 
 	r = third(t)
-	if err := r.ReplaceHostCoordinators(leadSource, nil, nil); err != nil {
-		t.Fatal(err)
+	if applied, err := r.ApplyHostCatalogSnapshot(leadSource, nil, nil, nil); err != nil || applied.Coordinators != nil {
+		t.Fatal(err, applied.Coordinators)
 	}
 	if leads, err := r.ProjectCoordinators(leadProject); err != nil || len(leads) != 0 {
 		t.Fatalf("listed %+v err=%v, want a lead its host dropped without a move gone", leads, err)

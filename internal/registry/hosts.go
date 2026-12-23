@@ -347,8 +347,92 @@ type HostCatalogRow struct {
 	QueueCount int
 }
 
-// Process and transcript columns stay empty: they describe another machine.
 func (r *Registry) ApplyHostCatalogRow(hostID string, row HostCatalogRow) (CatalogEvent, bool, error) {
+	tx, err := r.db.Begin()
+	if err != nil {
+		return CatalogEvent{}, false, err
+	}
+	defer tx.Rollback()
+	event, created, err := applyHostCatalogRowTx(tx, hostID, row)
+	if err != nil {
+		return CatalogEvent{}, false, err
+	}
+	return event, created, tx.Commit()
+}
+
+// Refused is keyed by the row's index. Everything else was committed.
+type HostCatalogSnapshotResult struct {
+	Refused      map[int]error
+	Coordinators error
+}
+
+// One transaction, so no reader finds some of a host's rows without the rest.
+func (r *Registry) ApplyHostCatalogRows(hostID string, rows []HostCatalogRow) (map[int]error, error) {
+	tx, err := r.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	refused, err := applyHostCatalogRowsTx(tx, hostID, rows)
+	if err != nil {
+		return nil, err
+	}
+	return refused, tx.Commit()
+}
+
+// The coordinators given become the whole mirror of the host's coordinators.
+// Each entry's project id is already as this host names it. A host read afresh
+// mid-move drops its moving lead; movedTo keeps it listed on its new host.
+func (r *Registry) ApplyHostCatalogSnapshot(hostID string, rows []HostCatalogRow, coordinators []CoordinatorEntry, movedTo map[string]string) (HostCatalogSnapshotResult, error) {
+	tx, err := r.db.Begin()
+	if err != nil {
+		return HostCatalogSnapshotResult{}, err
+	}
+	defer tx.Rollback()
+	refused, err := applyHostCatalogRowsTx(tx, hostID, rows)
+	if err != nil {
+		return HostCatalogSnapshotResult{}, err
+	}
+	result := HostCatalogSnapshotResult{Refused: refused}
+	result.Coordinators, err = attemptTx(tx, func() error { return replaceHostCoordinatorsTx(tx, hostID, coordinators, movedTo) })
+	if err != nil {
+		return HostCatalogSnapshotResult{}, err
+	}
+	return result, tx.Commit()
+}
+
+func applyHostCatalogRowsTx(tx *sql.Tx, hostID string, rows []HostCatalogRow) (map[int]error, error) {
+	refused := map[int]error{}
+	for index, row := range rows {
+		failed, err := attemptTx(tx, func() error {
+			_, _, err := applyHostCatalogRowTx(tx, hostID, row)
+			return err
+		})
+		if err != nil {
+			return nil, err
+		}
+		if failed != nil {
+			refused[index] = failed
+		}
+	}
+	return refused, nil
+}
+
+func attemptTx(tx *sql.Tx, write func() error) (failed, err error) {
+	if _, err := tx.Exec(`SAVEPOINT attempt`); err != nil {
+		return nil, err
+	}
+	if failed = write(); failed != nil {
+		if _, err := tx.Exec(`ROLLBACK TO attempt`); err != nil {
+			return failed, errors.Join(failed, err)
+		}
+	}
+	_, err = tx.Exec(`RELEASE attempt`)
+	return failed, err
+}
+
+// Process and transcript columns stay empty: they describe another machine.
+func applyHostCatalogRowTx(tx *sql.Tx, hostID string, row HostCatalogRow) (CatalogEvent, bool, error) {
 	if hostID == "" || row.Session.ID == "" || row.EntityID == "" {
 		return CatalogEvent{}, false, fmt.Errorf("host catalog row requires host, session and entity ids")
 	}
@@ -404,11 +488,6 @@ func (r *Registry) ApplyHostCatalogRow(hostID string, row HostCatalogRow) (Catal
 	if row.ObservedAt.IsZero() {
 		row.ObservedAt = time.Now().UTC()
 	}
-	tx, err := r.db.Begin()
-	if err != nil {
-		return CatalogEvent{}, false, err
-	}
-	defer tx.Rollback()
 	var paired int
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM hosts WHERE host_id=?`, hostID).Scan(&paired); err != nil {
 		return CatalogEvent{}, false, err
@@ -473,7 +552,7 @@ func (r *Registry) ApplyHostCatalogRow(hostID string, row HostCatalogRow) (Catal
 				return CatalogEvent{}, false, err
 			}
 		}
-		return CatalogEvent{}, false, tx.Commit()
+		return CatalogEvent{}, false, nil
 	}
 	generation, err := nextProjectionGenerationTx(tx)
 	if err != nil {
@@ -504,7 +583,7 @@ func (r *Registry) ApplyHostCatalogRow(hostID string, row HostCatalogRow) (Catal
 	if err != nil {
 		return CatalogEvent{}, false, err
 	}
-	return event, created, tx.Commit()
+	return event, created, nil
 }
 
 func appendHostUpsertTx(tx *sql.Tx, entityID string, projection map[string]any, changes []string, generation int64, observedAt time.Time, unavailable string) (CatalogEvent, bool, error) {

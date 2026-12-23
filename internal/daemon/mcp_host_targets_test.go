@@ -49,9 +49,13 @@ func newHostTargets(t *testing.T, localLead bool) hostTargets {
 	local.daemon.discoverCatalog(context.Background())
 	testkit.Eventually(t, "the paired host's sessions, alias and coordinator mirrored", 10*time.Second, func() bool {
 		matches, _ := local.reg.MatchHostSessions(record.ID, "@builder")
-		project, _, _ := local.reg.CatalogSessionProject("remote-c")
-		if len(matches) != 1 || hostProjectID(project) != widgetProject {
+		if len(matches) != 1 {
 			return false
+		}
+		for id, want := range map[string]string{"remote-a": widgetProject, "remote-b": "repo:github.com/example/gadget", "remote-c": widgetProject} {
+			if project, _, _ := local.reg.CatalogSessionProject(id); hostProjectID(project) != want {
+				return false
+			}
 		}
 		if localLead {
 			return true

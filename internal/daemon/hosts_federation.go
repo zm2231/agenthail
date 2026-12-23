@@ -570,6 +570,7 @@ func (d *Daemon) markHostDown(host *pairedHost, cause error) {
 		return
 	}
 	ref := host.ref()
+	unavailable := make([]registry.HostCatalogRow, 0, len(rows))
 	for _, row := range rows {
 		var projection dashboardSession
 		if json.Unmarshal([]byte(row.ProjectionFingerprint), &projection) != nil {
@@ -578,9 +579,19 @@ func (d *Daemon) markHostDown(host *pairedHost, cause error) {
 		projection.Host = &ref
 		projection.UnavailableReason = reason
 		projection.QueueCount = row.HostQueueCount
-		if err := d.applyMirroredProjection(host.record.ID, row.Session, projection, row.Project, row.Checkout); err != nil {
+		record, err := mirroredCatalogRow(row.Session, projection, row.Project, row.Checkout)
+		if err != nil {
 			d.log.Printf("host %s mark unavailable: %s", host.record.Name, err)
+			continue
 		}
+		unavailable = append(unavailable, record)
+	}
+	refused, err := d.publishHostRows(host.record.ID, unavailable)
+	if err != nil {
+		d.log.Printf("host %s mark unavailable: %s", host.record.Name, err)
+	}
+	for _, err := range refused {
+		d.log.Printf("host %s mark unavailable: %s", host.record.Name, err)
 	}
 }
 
@@ -666,11 +677,38 @@ func (d *Daemon) reconcileHost(ctx context.Context, host *pairedHost) (uint64, e
 	host.mu.Unlock()
 	keep := map[string]struct{}{}
 	complete := snapshot.RetiredClock != nil
+	served := make([]dashboardSession, 0, len(snapshot.Sessions))
+	records := make([]registry.HostCatalogRow, 0, len(snapshot.Sessions))
 	for _, row := range snapshot.Sessions {
 		if !servedByHost(row, host.record.ID) {
 			continue
 		}
-		if err := d.mirrorOrHide(host, row, false); err != nil {
+		_, record, err := d.mirroredHostRow(host, row)
+		if err != nil {
+			d.logRuntimeError("host "+host.record.Name+" mirror "+row.ID, err)
+			complete = false
+			continue
+		}
+		served, records = append(served, row), append(records, record)
+	}
+	coordinators := make([]registry.CoordinatorEntry, 0, len(snapshot.Coordinators))
+	for _, entry := range snapshot.Coordinators {
+		if entry, ok := mirroredCoordinator(host.record.ID, entry); ok {
+			coordinators = append(coordinators, entry)
+		}
+	}
+	movedTo := map[string]string{}
+	for _, moved := range snapshot.MovedOut {
+		if to, found := d.pairedHost(moved.MovedToHost); found && to != host {
+			movedTo[moved.SessionID] = to.record.ID
+		}
+	}
+	applied, err := d.publishHostSnapshot(host.record.ID, records, coordinators, movedTo)
+	if err != nil {
+		return 0, localMirror(err)
+	}
+	for index, row := range served {
+		if err := d.settleMirrored(host, row, applied.Refused[index]); err != nil {
 			d.logRuntimeError("host "+host.record.Name+" mirror "+row.ID, err)
 			complete = false
 			continue
@@ -717,20 +755,8 @@ func (d *Daemon) reconcileHost(ctx context.Context, host *pairedHost) (uint64, e
 	if err := d.Registry.RecordHostRetiredClock(host.record.ID, retiredClock); err != nil {
 		return 0, localMirror(err)
 	}
-	coordinators := make([]registry.CoordinatorEntry, 0, len(snapshot.Coordinators))
-	for _, entry := range snapshot.Coordinators {
-		if entry, ok := mirroredCoordinator(host.record.ID, entry); ok {
-			coordinators = append(coordinators, entry)
-		}
-	}
-	movedTo := map[string]string{}
-	for _, moved := range snapshot.MovedOut {
-		if to, found := d.pairedHost(moved.MovedToHost); found && to != host {
-			movedTo[moved.SessionID] = to.record.ID
-		}
-	}
-	if err := d.Registry.ReplaceHostCoordinators(host.record.ID, coordinators, movedTo); err != nil {
-		return 0, localMirror(err)
+	if applied.Coordinators != nil {
+		return 0, localMirror(applied.Coordinators)
 	}
 	if _, err := d.adoptProjectMoves(snapshot.ProjectMoves); err != nil {
 		return 0, localMirror(err)
@@ -988,7 +1014,10 @@ func (d *Daemon) updateMirroredQueueCount(host *pairedHost, sessionID string, co
 // host's catalog stream carried rather than a snapshot, notifies a turn the
 // host has just notified.
 func (d *Daemon) mirrorOrHide(host *pairedHost, row dashboardSession, live bool) error {
-	err := d.mirrorRemoteRow(host, row, live)
+	return d.settleMirrored(host, row, d.mirrorRemoteRow(host, row, live))
+}
+
+func (d *Daemon) settleMirrored(host *pairedHost, row dashboardSession, err error) error {
 	var owned registry.SessionOwnedError
 	if errors.As(err, &owned) && owned.HostID == "" {
 		host.setHidden(row.ID, &row)
@@ -1007,8 +1036,7 @@ func (d *Daemon) mirrorOrHide(host *pairedHost, row dashboardSession, live bool)
 	return err
 }
 
-func (d *Daemon) mirrorRemoteRow(host *pairedHost, row dashboardSession, live bool) error {
-	rawID := row.ID
+func (d *Daemon) mirroredHostRow(host *pairedHost, row dashboardSession) (dashboardSession, registry.HostCatalogRow, error) {
 	session := surface.Session{ID: row.ID, Surface: row.Surface, RuntimeKind: row.RuntimeKind, Settings: row.Settings, Name: row.Name, Cwd: row.Cwd, Status: row.Status, Ended: row.Ended, LastActive: row.LastActive, Source: row.Source, Transport: row.Transport}
 	if row.Subagent != nil {
 		subagent := *row.Subagent
@@ -1048,6 +1076,16 @@ func (d *Daemon) mirrorRemoteRow(host *pairedHost, row dashboardSession, live bo
 	}
 	ref := host.ref()
 	row.Host = &ref
+	record, err := mirroredCatalogRow(session, row, project, checkout)
+	return row, record, err
+}
+
+func (d *Daemon) mirrorRemoteRow(host *pairedHost, row dashboardSession, live bool) error {
+	rawID := row.ID
+	row, record, err := d.mirroredHostRow(host, row)
+	if err != nil {
+		return err
+	}
 	var prior mirroredRow
 	priorFound := false
 	if live {
@@ -1057,7 +1095,7 @@ func (d *Daemon) mirrorRemoteRow(host *pairedHost, row dashboardSession, live bo
 		}
 		prior, priorFound = mirroredState(stored), found
 	}
-	if err := d.applyMirroredProjection(host.record.ID, session, row, project, checkout); err != nil {
+	if err := d.publishHostRow(host.record.ID, record); err != nil {
 		return err
 	}
 	if priorFound {
@@ -1069,15 +1107,23 @@ func (d *Daemon) mirrorRemoteRow(host *pairedHost, row dashboardSession, live bo
 }
 
 func (d *Daemon) applyMirroredProjection(hostID string, session surface.Session, projection dashboardSession, project, checkout json.RawMessage) error {
+	record, err := mirroredCatalogRow(session, projection, project, checkout)
+	if err != nil {
+		return err
+	}
+	return d.publishHostRow(hostID, record)
+}
+
+func mirroredCatalogRow(session surface.Session, projection dashboardSession, project, checkout json.RawMessage) (registry.HostCatalogRow, error) {
 	registered := projection.RegisteredAt
 	projection.ObservedAt, projection.RegisteredAt = time.Time{}, time.Time{}
 	projection.Freshness = nil
 	projection.Placement = ""
 	encoded, err := json.Marshal(projection)
 	if err != nil {
-		return err
+		return registry.HostCatalogRow{}, err
 	}
-	return d.publishHostRow(hostID, registry.HostCatalogRow{Session: session, EntityID: projection.ID, Projection: encoded, Project: project, Checkout: checkout, UnavailableReason: projection.UnavailableReason, ObservedAt: time.Now().UTC(), RegisteredAt: registered, QueueCount: projection.QueueCount})
+	return registry.HostCatalogRow{Session: session, EntityID: projection.ID, Projection: encoded, Project: project, Checkout: checkout, UnavailableReason: projection.UnavailableReason, ObservedAt: time.Now().UTC(), RegisteredAt: registered, QueueCount: projection.QueueCount}, nil
 }
 
 func (d *Daemon) refreshHostQueueCounts() {
@@ -1105,6 +1151,28 @@ func (d *Daemon) publishHostRow(hostID string, row registry.HostCatalogRow) erro
 	}
 	d.publishCommittedHostWriteLocked("host " + hostID + " mirror " + row.Session.ID)
 	return nil
+}
+
+func (d *Daemon) publishHostRows(hostID string, rows []registry.HostCatalogRow) (map[int]error, error) {
+	d.catalog.mu.Lock()
+	defer d.catalog.mu.Unlock()
+	refused, err := d.Registry.ApplyHostCatalogRows(hostID, rows)
+	if err != nil {
+		return nil, err
+	}
+	d.publishCommittedHostWriteLocked("host " + hostID + " mirror rows")
+	return refused, nil
+}
+
+func (d *Daemon) publishHostSnapshot(hostID string, rows []registry.HostCatalogRow, coordinators []registry.CoordinatorEntry, movedTo map[string]string) (registry.HostCatalogSnapshotResult, error) {
+	d.catalog.mu.Lock()
+	defer d.catalog.mu.Unlock()
+	applied, err := d.Registry.ApplyHostCatalogSnapshot(hostID, rows, coordinators, movedTo)
+	if err != nil {
+		return registry.HostCatalogSnapshotResult{}, err
+	}
+	d.publishCommittedHostWriteLocked("host " + hostID + " mirror snapshot")
+	return applied, nil
 }
 
 func (d *Daemon) removeHostRow(hostID, sessionID, reason string) error {

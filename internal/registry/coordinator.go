@@ -565,18 +565,10 @@ func publishSessionCoordinatorTx(tx *sql.Tx, sessionID string) error {
 	return err
 }
 
-// ReplaceHostCoordinators makes entries the whole mirror of a paired host's
-// coordinators. Each entry's project id is already as this host names it.
-// A host read afresh mid-move drops its moving lead; movedTo keeps it listed on its new host.
-func (r *Registry) ReplaceHostCoordinators(hostID string, entries []CoordinatorEntry, movedTo map[string]string) error {
+func replaceHostCoordinatorsTx(tx *sql.Tx, hostID string, entries []CoordinatorEntry, movedTo map[string]string) error {
 	if hostID == "" {
 		return fmt.Errorf("a mirrored coordinator needs its host")
 	}
-	tx, err := r.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
 	if err := handOverMovedCoordinatorsTx(tx, hostID, entries, movedTo); err != nil {
 		return err
 	}
@@ -588,7 +580,7 @@ func (r *Registry) ReplaceHostCoordinators(hostID string, entries []CoordinatorE
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 func (r *Registry) PutHostCoordinator(hostID string, entry CoordinatorEntry) error {
