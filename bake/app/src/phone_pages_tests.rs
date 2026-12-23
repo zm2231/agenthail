@@ -992,6 +992,56 @@ fn wide_parts(rt: &Runtime<App>) -> ([f32; 4], [f32; 4], [f32; 4], [f32; 4]) {
     (find("/b1/scroll", false), find("/b1/scroll", true), find("/b3/scroll", false), find("/b3/scroll", true))
 }
 
+fn pulls_page(rt: &mut Runtime<App>, from: (f32, f32), to: f32) -> bool {
+    rt.touch(6, rune::TouchPhase::Started, from.0, from.1, 0.0);
+    for i in 1..=10 {
+        rt.touch(6, rune::TouchPhase::Moved, from.0 + (to - from.0) * i as f32 / 10.0, from.1, 0.05 * i as f64);
+        rt.frame(DT);
+        rt.frame(DT);
+    }
+    let sliding = crate::shell::swipe::sliding(&rt.state);
+    rt.touch(6, rune::TouchPhase::Ended, to, from.1, 0.6);
+    for _ in 0..40 {
+        rt.frame(DT);
+    }
+    sliding
+}
+
+#[test]
+fn a_rightward_drag_on_a_wide_block_scrolls_it_and_only_the_edge_or_a_block_that_fits_goes_back() {
+    if !isolated("phone_pages::a_rightward_drag_on_a_wide_block_scrolls_it_and_only_the_edge_or_a_block_that_fits_goes_back") {
+        return;
+    }
+    form::follow_width();
+    for screen in [Screen::Phone, Screen::Cover] {
+        for part in ["table", "code"] {
+            let dir = Dir::new("chat-wide-back");
+            let mut rt = chat_open(&dir, screen, Data::Busy, false, "a", Chat::Wide);
+            let (table, header, code, line) = wide_parts(&rt);
+            let (block, inner) = if part == "code" { (code, line) } else { (table, header) };
+            let y = block[1] + block[3] / 2.0;
+            let mid = block[0] + block[2] / 2.0;
+            assert!(!pulls_page(&mut rt, (mid, y), mid + 120.0), "{}: a rightward drag on the {part} at its left end does not go back", screen.name());
+            let now = if part == "code" { wide_parts(&rt).3 } else { wide_parts(&rt).1 };
+            assert!((now[0] - inner[0]).abs() < 1.0 && matches!(rt.state.route(), Some(Route::Session { .. })), "{}: the {part} stays at its left end in the chat", screen.name());
+            assert!(pulls_page(&mut rt, (10.0, y), 130.0), "{}: a drag from within 24 of the edge over the {part} goes back", screen.name());
+        }
+        let dir = Dir::new("chat-fits-back");
+        let mut rt = chat_open(&dir, screen, Data::Busy, false, "a", Chat::Long);
+        let all = rt.elements();
+        let fits = all.iter().find(|e| !e.exiting && e.path.contains("/item:a5/") && e.path.ends_with("/b2/scroll")).map(|e| e.rect);
+        let header = all.iter().find(|e| !e.exiting && e.path.contains("/item:a5/") && e.path.contains("/b2/scroll/") && e.path.ends_with("/th")).map(|e| e.rect);
+        if let (Some(fits), Some(header)) = (fits, header) {
+            assert!(header[2] <= fits[2] + 0.5, "{}: the short table fits its box: {header:?} in {fits:?}", screen.name());
+            let y = fits[1] + fits[3] / 2.0;
+            let mid = fits[0] + fits[2] / 2.0;
+            assert!(pulls_page(&mut rt, (mid, y), mid + 120.0), "{}: a block that fits has nothing to scroll, so the drag goes back", screen.name());
+        } else {
+            panic!("{}: a block that fits is on screen", screen.name());
+        }
+    }
+}
+
 #[test]
 fn a_wide_table_and_a_long_code_line_on_a_phone_scroll_sideways_instead_of_wrapping() {
     if !isolated("phone_pages::a_wide_table_and_a_long_code_line_on_a_phone_scroll_sideways_instead_of_wrapping") {
