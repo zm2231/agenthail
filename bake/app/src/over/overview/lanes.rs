@@ -1,8 +1,11 @@
+use std::collections::HashSet;
+
 use rune::{El, col, row};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 
 use feed::derive::board::{LANES, fold};
-use feed::derive::Rows;
+use feed::derive::needs::Target;
+use feed::derive::{Rows, WorkKey};
 
 use agenthail_ui::theme::{self, radius, space, BODY, BODY_STRONG, META};
 use super::parts;
@@ -10,6 +13,19 @@ use crate::App;
 use crate::over::Work;
 
 pub const WORK: &str = "overview-work";
+const UP_NEXT_SHOWN: usize = 3;
+
+pub(crate) fn in_your_move(s: &App, key: &str) -> HashSet<WorkKey> {
+    s.ov.needs.iter().filter(|n| n.project_key == key).filter_map(|n| match &n.target {
+        Target::Work(w) => Some(w.clone()),
+        _ => None,
+    }).collect()
+}
+
+pub(crate) fn waiting_beyond_needs<'a>(s: &'a App, key: &str) -> Vec<&'a Work> {
+    let listed = in_your_move(s, key);
+    s.ov.d.board(key).lanes[0].iter().copied().filter(|w| !listed.contains(&w.key())).collect()
+}
 
 fn lane(s: &App, key: &str, i: usize, items: &[&Work], k: &Kit) -> El {
     let title = LANES[i];
@@ -31,7 +47,7 @@ fn lane(s: &App, key: &str, i: usize, items: &[&Work], k: &Kit) -> El {
         .child(parts::words(title, BODY_STRONG, if i == 0 { theme::you() } else { theme::ink() }, k))
         .child(parts::words(items.len().to_string(), META, theme::ink3(), k));
     let mut c = col().key(format!("lane-{i}")).w_full().gap(space::S4).items_start().child(head);
-    c = c.children(f.shown.iter().map(|w| crate::over::work_row::work_row(s, w, k)));
+    c = c.children(f.shown.iter().map(|w| crate::over::work_row::work_row(s, w, true, k)));
     if f.foldable {
         let label = if open { "Show fewer".to_string() } else { format!("{} more", f.hidden) };
         c = c.child(parts::text_button(&label, format!("lane-more-{i}"), k).ml(-space::S4).on_press(move |s: &mut App| super::catchup::toggle(s, &fold_key)));
@@ -50,11 +66,32 @@ fn failed(key: &str, said: &str, k: &Kit) -> El {
         .child(Button::new("Retry").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(move |s: &mut App| crate::fetch_ledger(s, &project)).build(k).key("work-retry"))
 }
 
+fn summary(open: usize, shipped: usize) -> String {
+    if shipped == 0 { format!("{open} open") } else { crate::over::lanes::summary(open, shipped) }
+}
+
+fn all_work(key: &str, label: &str, k: &Kit) -> El {
+    let project = key.to_string();
+    parts::text_button(label, "board-all-work".into(), k).on_press(move |s: &mut App| crate::over::lanes::open(s, &project, None))
+}
+
 fn heading(s: &App, key: &str, k: &Kit) -> El {
     let ledger = s.ov.d.ledger(key);
-    let project = key.to_string();
-    let all = parts::text_button("All work →", "board-all-work".into(), k).on_press(move |s: &mut App| crate::over::lanes::open(s, &project, None));
-    parts::heading("Work", Some(crate::over::lanes::summary(ledger.open(), ledger.shipped())), k).child(crate::over::ui::spacer()).child(all)
+    parts::heading("Work", Some(summary(ledger.open(), ledger.shipped())), k).child(crate::over::ui::spacer()).child(all_work(key, "All work →", k))
+}
+
+fn unread(s: &App, key: &str, k: &Kit) -> Option<El> {
+    let rows = s.ov.d.rows.get(key).copied();
+    if rows == Some(Rows::Loading) && !s.ov.d.has_work(key) {
+        return Some(col().w_full().gap(space::S8).child(parts::heading("Working now", None, k)).child(parts::skeleton_rows("lane-1", 3, k)));
+    }
+    if s.ov.d.has_work(key) {
+        return None;
+    }
+    Some(match rows {
+        Some(Rows::Unavailable | Rows::Stale) => failed(key, "Couldn't read the work list. Retry asks the daemon again.", k),
+        _ => parts::words("No work filed yet. It shows here when agents file items.", BODY, theme::ink2(), k).wrap().key("work-none"),
+    })
 }
 
 pub fn section(s: &App, key: &str, k: &Kit) -> El {
@@ -72,7 +109,7 @@ pub fn section(s: &App, key: &str, k: &Kit) -> El {
         c = c.child(parts::heading("Work", None, k));
         return match rows {
             Some(Rows::Unavailable | Rows::Stale) => c.child(failed(key, "Couldn't read the ledger. Retry asks the daemon again.", k)),
-            _ => c.child(parts::words(crate::over::lanes::NO_LEDGER, BODY, theme::ink2(), k).key("work-none")),
+            _ => c.child(parts::words(crate::over::lanes::NO_LEDGER, BODY, theme::ink2(), k).wrap().key("work-none")),
         };
     }
     c = c.child(heading(s, key, k));
@@ -80,12 +117,56 @@ pub fn section(s: &App, key: &str, k: &Kit) -> El {
         c = c.child(failed(key, "Couldn't refresh the ledger. Showing what it last had.", k));
     }
     let board = s.ov.d.board(key);
-    if board.lanes.iter().all(|items| items.is_empty()) {
+    let listed = in_your_move(s, key);
+    let lanes_shown: Vec<(usize, Vec<&Work>)> = board.lanes.iter().enumerate().map(|(i, items)| (i, items.iter().copied().filter(|w| i != 0 || !listed.contains(&w.key())).collect())).collect();
+    if lanes_shown.iter().all(|(_, items)| items.is_empty()) {
         return c.child(parts::words("Nothing open right now.", BODY, theme::ink2(), k).key("work-none"));
     }
     let mut lanes = col().w_full().gap(space::S24);
-    for (i, items) in board.lanes.iter().enumerate().filter(|(_, items)| !items.is_empty()) {
-        lanes = lanes.child(lane(s, key, i, items, k));
+    for (i, items) in lanes_shown.iter().filter(|(_, items)| !items.is_empty()) {
+        lanes = lanes.child(lane(s, key, *i, items, k));
     }
     c.child(lanes)
+}
+
+fn group(id: &str, title: &str, count: usize, rows: impl IntoIterator<Item = El>, more: Option<El>, k: &Kit) -> El {
+    col()
+        .key(id.to_string())
+        .w_full()
+        .gap(space::S8)
+        .child(parts::heading(title, Some(count.to_string()), k))
+        .children(rows)
+        .children(more)
+}
+
+pub fn touch_sections(s: &App, key: &str, k: &Kit) -> Vec<El> {
+    if let Some(none) = unread(s, key, k) {
+        return vec![none];
+    }
+    let board = s.ov.d.board(key);
+    let mut out = Vec::new();
+    if s.ov.d.rows.get(key) == Some(&Rows::Stale) {
+        out.push(failed(key, "Couldn't refresh the work list. Showing what it last had.", k));
+    }
+    let now = &board.lanes[1];
+    if !now.is_empty() {
+        let fold_key = format!("{key}/{}", LANES[1]);
+        let open = s.ov.open_lanes.contains(&fold_key);
+        let f = fold(now, open);
+        let more = f.foldable.then(|| {
+            let label = if open { "Show fewer".to_string() } else { format!("{} more", f.hidden) };
+            parts::text_button(&label, "lane-more-1".into(), k).on_press(move |s: &mut App| super::catchup::toggle(s, &fold_key))
+        });
+        out.push(group("lane-1", "Working now", now.len(), f.shown.iter().map(|w| crate::over::work_row::work_row(s, w, false, k)), more, k));
+    }
+    let next = &board.lanes[2];
+    if !next.is_empty() {
+        let open = s.ov.d.ledger(key).open();
+        let more = all_work(key, &format!("All {open} open →"), k);
+        out.push(group("lane-2", "Up next", next.len(), next.iter().take(UP_NEXT_SHOWN).map(|w| crate::over::work_row::work_row(s, w, false, k)), Some(more), k));
+    }
+    if out.is_empty() && waiting_beyond_needs(s, key).is_empty() && in_your_move(s, key).is_empty() {
+        out.push(parts::words("Nothing open right now.", BODY, theme::ink2(), k).key("work-none"));
+    }
+    out
 }

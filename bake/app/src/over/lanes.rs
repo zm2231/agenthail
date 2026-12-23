@@ -61,7 +61,7 @@ fn lane(s: &App, i: usize, items: &[&Work], k: &Kit) -> El {
         return c.child(text(EMPTY[i].to_string()).font(k.text(META)).color(theme::ink3()));
     }
     for w in items {
-        c = c.child(work_row::work_row(s, w, k));
+        c = c.child(work_row::work_row(s, w, true, k));
     }
     c
 }

@@ -122,7 +122,7 @@ fn with_nothing_changed_catch_me_up_shows_once_in_the_header() {
     let mut rt = runtime(app, SIZE);
     rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::project("p1")));
     settle(&mut rt);
-    assert!(rt.find("catchup-quiet").is_some(), "the Overview says nothing changed");
+    assert!(rt.find("catchup-quiet").is_none() && rt.find(crate::over::overview::catchup::DIGEST).is_none(), "the Overview says nothing when nothing changed");
     let offers: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting && e.text.as_deref() == Some("Catch me up")).map(|e| e.path).collect();
     assert_eq!(offers.len(), 1, "Catch me up shows once: {offers:?}");
     assert!(offers[0].contains("overview-catch-me-up"), "in the header: {offers:?}");

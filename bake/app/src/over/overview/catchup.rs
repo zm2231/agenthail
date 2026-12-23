@@ -183,37 +183,73 @@ fn digest(s: &App, p: &Project, lines: &[Line], since_written: bool, hours: f64,
     col().key(DIGEST).w_full().gap(space::S4).child(heading).children(rows).children(below.map(|b| b.ml(space::S4)))
 }
 
-fn quiet(s: &App, p: &Project, k: &Kit) -> El {
-    let looked = s.ov.looked.get(&p.key).map(|at| s.ov.d.ago(at)).filter(|a| !a.is_empty());
-    let said = match looked {
-        Some(a) if a == "now" => "Nothing changed since you looked just now.".to_string(),
-        Some(a) => format!("Nothing changed since you looked {a} ago."),
-        None => "Nothing changed in the last 12 hours.".to_string(),
-    };
-    row().key("catchup-quiet").w_full().gap(space::S8).items_center().child(parts::words(said, BODY, theme::ink2(), k))
+fn brief_el(s: &App, p: &Project, slot: &Slot, lines: &[Line], k: &Kit, main_kit: &Kit) -> Option<El> {
+    match slot {
+        Slot::Asking { who, status } => Some(asking(who, status, k)),
+        Slot::Failed { who, reason } => Some(failed(who, reason, &p.key, k)),
+        Slot::Written(w) => Some(written(s, p, w, changes_since(lines, &w.at), k, main_kit)),
+        Slot::Empty => None,
+    }
 }
 
-pub fn section(s: &App, p: &Project, loading: bool, k: &Kit, main_kit: &Kit) -> El {
+fn hours_of(s: &App, p: &Project, slot: &Slot) -> f64 {
+    match slot {
+        Slot::Written(w) => s.ov.d.hours(&w.at),
+        _ => s.ov.d.window(s.ov.looked.get(&p.key).map(String::as_str)),
+    }
+}
+
+pub fn section(s: &App, p: &Project, loading: bool, k: &Kit, main_kit: &Kit) -> Option<El> {
     let slot = slot(s, p);
-    let written_at = match &slot {
-        Slot::Written(w) => Some(w.at.clone()),
-        _ => None,
-    };
-    let looked = s.ov.looked.get(&p.key).map(String::as_str);
-    let hours = written_at.as_deref().map_or_else(|| s.ov.d.window(looked), |at| s.ov.d.hours(at));
+    let written = matches!(slot, Slot::Written(_));
+    let hours = hours_of(s, p, &slot);
     let lines = s.ov.d.digest(p, hours);
-    let mut c = col().key("overview-catchup").w_full().gap(space::S24);
-    match &slot {
-        Slot::Asking { who, status } => c = c.child(asking(who, status, k)),
-        Slot::Failed { who, reason } => c = c.child(failed(who, reason, &p.key, k)),
-        Slot::Written(w) => c = c.child(written(s, p, w, changes_since(&lines, &w.at), k, main_kit)),
-        Slot::Empty => {}
+    let brief = brief_el(s, p, &slot, &lines, k, main_kit);
+    let below = if loading {
+        Some(col().w_full().gap(space::S4).child(parts::heading("Since you looked", None, k)).child(parts::skeleton_rows("digest", 4, k)))
+    } else if lines.is_empty() && !written {
+        None
+    } else {
+        Some(digest(s, p, &lines, written, hours, k))
+    };
+    if brief.is_none() && below.is_none() {
+        return None;
     }
-    if loading {
-        return c.child(col().w_full().gap(space::S4).child(parts::heading("Since you looked", None, k)).child(parts::skeleton_rows("digest", 4, k)));
+    Some(col().key("overview-catchup").w_full().gap(space::S24).children(brief).children(below))
+}
+
+pub fn brief(s: &App, p: &Project, k: &Kit, main_kit: &Kit) -> Option<El> {
+    let slot = slot(s, p);
+    let lines = s.ov.d.digest(p, hours_of(s, p, &slot));
+    brief_el(s, p, &slot, &lines, k, main_kit)
+}
+
+pub fn changed(s: &App, p: &Project, k: &Kit) -> Option<El> {
+    let hours = hours_of(s, p, &slot(s, p));
+    let lines = s.ov.d.digest(p, hours);
+    let shipped = s.ov.d.ledger(&p.key).shipped();
+    let mut said = Vec::new();
+    if shipped > 0 {
+        said.push(format!("{shipped} shipped this week"));
     }
-    if lines.is_empty() && written_at.is_none() {
-        return c.child(quiet(s, p, k));
+    if !lines.is_empty() {
+        let since = if s.ov.looked.contains_key(&p.key) { "since you looked".to_string() } else { format!("in {}h", hours.max(1.0).round()) };
+        said.push(format!("{} change{} {since}", lines.len(), if lines.len() == 1 { "" } else { "s" }));
     }
-    c.child(digest(s, p, &lines, written_at.is_some(), hours, k))
+    if said.is_empty() {
+        return None;
+    }
+    let fold = format!("{}/digest-all", p.key);
+    let open = s.ov.open_lanes.contains(&fold);
+    let mut c = col().key(DIGEST).w_full().gap(space::S4);
+    let line = row().w_full().gap(space::S8).items_center().child(parts::words(said.join(" · "), META, theme::ink2(), k).truncate().shrink().min_w(0.0));
+    if lines.is_empty() {
+        return Some(c.child(line.key("digest-line")));
+    }
+    let chevron = icon(if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, k.text_size(12.0)).color(theme::ink3());
+    c = c.child(line.key("digest-line").min_h(agenthail_ui::form::target(0.0)).radius(radius::CONTROL).hover(theme::hover()).child(chevron).on_press(move |s: &mut App| toggle(s, &fold)));
+    if open {
+        c = c.children(lines.iter().map(|l| digest_row(s, l, k)));
+    }
+    Some(c)
 }

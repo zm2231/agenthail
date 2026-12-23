@@ -158,6 +158,10 @@ fn shot() {
                 let dir = Dir::new("phone-pages");
                 let mut rt = opened(&dir, screen, data, dark);
                 shots.take(&mut rt, screen.size(), &format!("project-{tag}-{}-{look}", screen.name()));
+                if let Data::Busy = data {
+                    rt.update(|_, tx| tx.scroll_into_view("overview-earlier".to_string()));
+                    shots.take(&mut rt, screen.size(), &format!("project-{tag}-{}-{look}-end", screen.name()));
+                }
             }
         }
     }
