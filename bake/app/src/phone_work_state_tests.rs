@@ -217,6 +217,25 @@ fn a_review_shows_what_changed_and_what_failed_before_it_asks() {
 }
 
 #[test]
+fn a_review_names_the_pull_request_whose_ci_is_failing_before_it_asks() {
+    on_phones("a_review_names_the_pull_request_whose_ci_is_failing_before_it_asks", |dir, screen| {
+        for which in [Item::Review, Item::ReviewBare] {
+            let at = screen.name();
+            let mut rt = item(dir, screen, which);
+            let ci = "CI is failing on PR #1481";
+            assert!(top(&rt, ci) < top(&rt, "Approve"), "{at}");
+            rt.update(|s, _| {
+                for x in feed::shared::own(&mut s.ov.d.sessions).iter_mut() {
+                    x.prs.iter_mut().for_each(|p| p.checks = "passing".into());
+                }
+            });
+            frames(&mut rt);
+            assert!(!said(&rt, ci), "{at}: CI passes now");
+        }
+    });
+}
+
+#[test]
 fn a_review_with_no_checks_says_so_beside_approve() {
     on_phones("a_review_with_no_checks_says_so_beside_approve", |dir, screen| {
         let rt = item(dir, screen, Item::ReviewBare);

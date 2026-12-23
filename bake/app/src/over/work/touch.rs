@@ -281,6 +281,8 @@ fn review(s: &App, w: &Work, d: &Decision, k: &Kit) -> El {
     let changed = feed::derive::review_brief::rows(w).into_iter().find(|(t, _)| *t == CHANGED || *t == "What was built");
     let raised = feed::derive::work::raised(w);
     let failed: Vec<El> = shown(w).into_iter().filter(|p| p.outcome() == Outcome::Failed).map(|p| words(format!("Failed: {}", plain(&p.title)), k).color(theme::fail())).collect();
+    let ci = s.ov.d.failing_pr(w).map(|p| if p.number > 0 { format!("CI is failing on PR #{}", p.number) } else { "CI is failing on the pull request".into() });
+    let checks = col().w_full().gap(space::S4).child(summary(w, k)).children(failed).children(ci.map(|t| words(t, k).color(theme::fail())));
     card()
         .key("work-your-move")
         .fill(theme::you_wash())
@@ -295,7 +297,7 @@ fn review(s: &App, w: &Work, d: &Decision, k: &Kit) -> El {
         )
         .children((!w.acceptance.trim().is_empty()).then(|| labelled("What was asked", folded(s, "asked", w, plain(&w.acceptance), ASKED_LINES, k), k)))
         .children(changed.map(|(_, t)| labelled("What changed", folded(s, "changed", w, t, ASKED_LINES, k), k)))
-        .child(if w.proof.is_empty() { summary(w, k) } else { labelled("Checks", col().w_full().gap(space::S4).child(summary(w, k)).children(failed), k) })
+        .child(if w.proof.is_empty() { checks } else { labelled("Checks", checks, k) })
         .children((!raised.is_empty()).then(|| labelled("Raised since it was sent", col().w_full().gap(space::S8).children(raised.into_iter().map(|t| words(t, k))), k)))
         .child(verdict_buttons(s, d, v.label, v.ready, k))
         .children(note.map(|n| text(n).font(k.text(META)).color(theme::you()).wrap()))
