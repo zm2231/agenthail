@@ -435,7 +435,8 @@ fn a_field_being_typed_in_stays_above_the_keyboard_and_below_the_clock_on_every_
                 let view = rt.presented("new-session").expect("the page is on screen").0;
                 let (from, to) = (view[1].max(form::clock_bottom()), (view[1] + view[3]).min(screen.size().1 - keyboard));
                 let seen = if field[3] <= to - from { field } else { crate::shell::beside::caret_now().expect("the field has a caret") };
-                assert!(seen[1] >= from - 1.0 && seen[1] + seen[3] <= to + 1.0, "{when}: {seen:?} between {from} and {to}");
+                let clear = ((to - from - seen[3]) / 2.0).clamp(0.0, 16.0);
+                assert!(seen[1] >= from + clear - 1.0 && seen[1] + seen[3] <= to - clear + 1.0, "{when}: {seen:?} is {clear} clear of {from} and {to}");
             }
         }
     }

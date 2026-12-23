@@ -207,6 +207,7 @@ pub fn strip<S: Slides + 'static>(key: &str, wide: f32, under: impl Fn(&S) -> Op
 }
 
 const BAND_FADE: f32 = 24.0;
+const AROUND: f32 = agenthail_ui::theme::space::S16;
 const SIDE_FADE: f32 = agenthail_ui::theme::space::S16;
 const ROOM_LEAST: f32 = 200.0;
 
@@ -281,6 +282,8 @@ fn typing<S: 'static>(window: Window, tx: &mut Tx) {
         let from = if by_clock { form::clock_bottom().max(view[1]) } else { view[1] };
         let to = (view[1] + view[3]).min(shape.size.1 - shape.keyboard);
         let [_, y, _, h] = if rect[3] <= to - from { rect } else { caret.unwrap_or(rect) };
+        let clear = ((to - from - h) / 2.0).clamp(0.0, AROUND);
+        let (from, to) = (from + clear, to - clear);
         let by = if y < from { y - from } else { (y + h - to).max(0.0).min(y - from) };
         if by.abs() > 0.5 {
             let at = AT.with_borrow(|lists| lists.get(&list).copied().unwrap_or_default());
