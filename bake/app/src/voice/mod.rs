@@ -24,11 +24,9 @@ mod window_tests;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
-use feed::catalog::Client;
 use feed::derive::World;
-use feed::voice::{Activity, Call, Failure, Job, Pick, State, Trail, Transcript};
+use feed::voice::{Activity, Call, Pick, State, Trail};
 use rune::{TextEdit, Tx};
 
 thread_local! {
@@ -214,20 +212,6 @@ impl Win {
 
 pub(super) fn same_pick(a: &Pick, b: &Pick) -> bool {
     a.id == b.id && a.group == b.group && a.label() == b.label()
-}
-
-pub(crate) fn carry(client: &Client, transcript: &Mutex<Transcript>, job: &Job) -> Result<State, Failure> {
-    let mut result = match &job.action {
-        Some(action) => client.voice(action),
-        None => client.voice_state().map_err(Failure::from),
-    };
-    if let Some(state) = match &mut result {
-        Ok(state) => Some(state),
-        Err(failure) => failure.host.as_mut(),
-    } {
-        Transcript::read(transcript, client, state);
-    }
-    result
 }
 
 pub fn take_opened_session() -> Option<String> {

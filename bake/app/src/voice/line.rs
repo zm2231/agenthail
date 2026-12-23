@@ -1,4 +1,4 @@
-use feed::voice::{Call, Effect, Failure, Job, State, Trail};
+use feed::voice::{Call, Effect, Failure, Job, Req, State, Trail};
 
 const CONFIRM_SECS: f64 = 20.0;
 const SAVE_RETRY_SECS: f64 = 5.0;
@@ -6,7 +6,7 @@ const SAVE_RETRY_SECS: f64 = 5.0;
 pub const MICROPHONE: &str = "microphone";
 
 pub trait Device {
-    fn send(&mut self, job: Job);
+    fn send(&mut self, job: Job, within: Option<f64>);
     fn ask(&mut self, attempt: &str);
     fn start(&mut self, attempt: &str, name: &str);
     fn answer(&mut self, attempt: &str, sdp: &str);
@@ -45,9 +45,9 @@ impl<D: Device> Line<D> {
         self.call.visible = shown;
     }
 
-    pub fn act(&mut self, action: impl FnOnce(&mut Call) -> Vec<Effect>) {
+    pub fn act(&mut self, action: impl FnOnce(&mut Call) -> Vec<Effect>, now: f64) {
         let effects = action(&mut self.call);
-        self.run(effects);
+        self.run(effects, now);
     }
 
     pub fn hear(&mut self, said: Said, now: f64) {
@@ -56,13 +56,13 @@ impl<D: Device> Line<D> {
             Said::Heard { attempt, kind, value } if kind == MICROPHONE => self.call.mic(&attempt, value == "granted"),
             Said::Heard { attempt, kind, value } => self.call.heard(&attempt, &kind, &value, now),
         };
-        self.run(effects);
+        self.run(effects, now);
     }
 
     pub fn turn(&mut self, now: f64) -> Option<f64> {
         if self.wanted(now) {
             let effects = self.call.tick(now);
-            self.run(effects);
+            self.run(effects, now);
         }
         let wanted = self.wanted(now);
         let finishing = self.call.hangup_pending && self.confirming(now);
@@ -96,11 +96,19 @@ impl<D: Device> Line<D> {
         self.ended.is_some_and(|at| now - at < CONFIRM_SECS)
     }
 
-    fn run(&mut self, effects: Vec<Effect>) {
+    fn within(&self, req: &Req, now: f64) -> Option<f64> {
+        let left = self.ended.map(|at| at + CONFIRM_SECS - now).filter(|left| *left > 0.0);
+        (!matches!(req, Req::Start(_))).then(|| left.unwrap_or(CONFIRM_SECS))
+    }
+
+    fn run(&mut self, effects: Vec<Effect>, now: f64) {
         for effect in effects {
             let attempt = self.call.attempt().unwrap_or_default();
             match effect {
-                Effect::Fetch(job) => self.device.send(job),
+                Effect::Fetch(job) => {
+                    let within = self.within(&job.req, now);
+                    self.device.send(job, within);
+                }
                 Effect::AskMic(attempt) => self.device.ask(&attempt),
                 Effect::PeerStart(attempt) => self.device.start(&attempt, &self.name),
                 Effect::PeerAnswer(sdp) => self.device.answer(attempt, &sdp),

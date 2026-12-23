@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
 use serde::{Deserialize, Serialize};
@@ -888,13 +888,14 @@ pub struct Client {
     pub(crate) token: String,
     pub(crate) agent: ureq::Agent,
     picks: Option<std::collections::HashMap<String, crate::holders::Pin>>,
+    until: Option<Instant>,
 }
 
 // A copy keeps the terminal picks of its moment, so work handed to a thread goes where the person pointed.
 impl Clone for Client {
     fn clone(&self) -> Self {
         let picks = self.picks.clone().unwrap_or_else(|| crate::holders::pins().all());
-        Client { base: self.base.clone(), token: self.token.clone(), agent: self.agent.clone(), picks: Some(picks) }
+        Client { base: self.base.clone(), token: self.token.clone(), agent: self.agent.clone(), picks: Some(picks), until: self.until }
     }
 }
 
@@ -907,7 +908,7 @@ pub const STREAM_GAP: &str = "the chat stream no longer holds that position";
 impl Client {
     pub fn new(base: &str, token: &str) -> Self {
         let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(5)).timeout(Duration::from_secs(30)).build();
-        Self { base: base.trim_end_matches('/').into(), token: token.into(), agent, picks: None }
+        Self { base: base.trim_end_matches('/').into(), token: token.into(), agent, picks: None, until: None }
     }
 
     pub fn base(&self) -> &str {
@@ -918,9 +919,20 @@ impl Client {
         format!("Bearer {}", self.token)
     }
 
-    pub(crate) fn timed(&self, timeout: Duration) -> Client {
+    pub fn timed(&self, timeout: Duration) -> Client {
         let agent = ureq::AgentBuilder::new().timeout_connect(timeout.min(Duration::from_secs(5))).timeout(timeout).build();
-        Client { base: self.base.clone(), token: self.token.clone(), agent, picks: self.picks.clone() }
+        Client { base: self.base.clone(), token: self.token.clone(), agent, picks: self.picks.clone(), until: None }
+    }
+
+    pub fn until(&self, end: Instant) -> Client {
+        Client { until: Some(end), ..self.clone() }
+    }
+
+    fn limited(&self, request: ureq::Request) -> ureq::Request {
+        match self.until {
+            Some(end) => request.timeout(end.saturating_duration_since(Instant::now()).max(Duration::from_millis(1))),
+            None => request,
+        }
     }
 
     fn get(&self, path: &str) -> Result<Value> {
@@ -951,7 +963,7 @@ impl Client {
 
     pub(crate) fn get_reply(&self, path: &str) -> std::result::Result<Value, (u16, String)> {
         let request = self.agent.get(&format!("{}{path}", self.base)).set("Authorization", &format!("Bearer {}", self.token)).set("Accept", "application/json");
-        match request.call() {
+        match self.limited(request).call() {
             Ok(response) => response.into_json().map_err(|e| (0, body_failure(&e))),
             Err(ureq::Error::Status(code, response)) => Err((code, response.into_string().unwrap_or_default())),
             Err(error) => Err((0, read_failure(error))),
@@ -1079,7 +1091,8 @@ impl Client {
     }
 
     pub(crate) fn post_json(&self, path: &str, body: Value) -> std::result::Result<Value, RespondError> {
-        match self.agent.post(&format!("{}{path}", self.base)).set("Authorization", &format!("Bearer {}", self.token)).set("Accept", "application/json").send_json(body) {
+        let request = self.agent.post(&format!("{}{path}", self.base)).set("Authorization", &format!("Bearer {}", self.token)).set("Accept", "application/json");
+        match self.limited(request).send_json(body) {
             Ok(response) => response.into_json().map_err(|e| RespondError { message: body_failure(&e), code: "unreadable_reply".into(), maybe_delivered: true, answered: true, reply: Value::Null, status: 0 }),
             Err(ureq::Error::Status(code, response)) => Err(RespondError::from_status(path, code, &response.into_string().unwrap_or_default())),
             Err(ureq::Error::Transport(error)) => Err(RespondError::from_transport(&error)),

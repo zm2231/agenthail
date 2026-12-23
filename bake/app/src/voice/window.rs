@@ -9,13 +9,13 @@ use feed::host::Endpoint;
 use feed::voice::Peer;
 #[cfg(target_os = "macos")]
 use feed::voice::Setup;
-use feed::voice::{Action, Call, Effect, Failure, Job, Req, State, Trail};
+use feed::voice::{Action, Call, Effect, Failure, Job, Req, State, Trail, carry};
 use feed::wake::Sender;
 use rune::{AppSpec, Chrome, CloseResponse, El, MicPermission, NativeView, Recorder, Tx, WindowHandle, WindowOptions, WindowSpec, el};
 
 use agenthail_ui::wake::voice_channel;
 
-use super::{Win, carry, history, load_trail, reset_shared, save_trail, scenes, trace, view};
+use super::{Win, history, load_trail, reset_shared, save_trail, scenes, trace, view};
 
 pub type Heard = (String, String, String);
 type Reply = (Job, Result<State, Failure>);
