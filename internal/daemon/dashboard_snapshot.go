@@ -18,6 +18,7 @@ import (
 const (
 	dashboardRefreshBudget = 18 * time.Second
 	dashboardStaleWait     = 2 * time.Second
+	savedOverviewLife      = 5 * time.Minute
 )
 
 const slowFirstOverview = time.Second
@@ -82,9 +83,10 @@ func (d *Daemon) dashboardStateCached(dashboard *dashboardServer, w http.Respons
 // A request waits for a rebuild that covers the catalog and version it saw,
 // and for a fresh one, a rebuild that started after it asked. Once a state
 // has been built it waits at most dashboardStaleWait, then gets the last
-// state marked stale and untagged, as it does when the rebuild fails. While
-// that state is the overview saved before a restart, only a fresh request
-// waits: any other gets it at once, and an event when the rebuild replaces it.
+// state marked stale and untagged, as it does when the rebuild fails. The
+// overview saved before a restart is given at once instead, unless the request
+// is fresh or that overview was built more than savedOverviewLife ago; once a
+// rebuild replaces it, an event has the apps read again.
 func (d *Daemon) cachedDashboardState(ctx context.Context, dashboard *dashboardServer, fresh bool) (dashboardState, string, error) {
 	hostEpoch, catalogSeq, catalogErr := d.Registry.CatalogState()
 	now := time.Now()
@@ -98,8 +100,11 @@ func (d *Daemon) cachedDashboardState(ctx context.Context, dashboard *dashboardS
 	}
 	previous, previousAt, hadPrevious := dashboard.state, dashboard.stateAt, !dashboard.stateAt.IsZero()
 	staleWait := dashboardStaleWait
-	if dashboard.restored && !fresh {
-		staleWait, dashboard.rereadOwed = 0, true
+	if dashboard.restored {
+		dashboard.rereadOwed = true
+		if age := now.Sub(previous.UpdatedAt); !fresh && age >= 0 && age < savedOverviewLife {
+			staleWait = 0
+		}
 	}
 	dashboard.stateMu.Unlock()
 	var built taggedDashboardState
