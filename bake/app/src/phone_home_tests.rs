@@ -1,4 +1,5 @@
 use agenthail_ui::form;
+use feed::decisions::{Page, Part, Read};
 
 use super::super::phone::*;
 use super::*;
@@ -13,38 +14,10 @@ fn placed(mut rt: Runtime<App>, screen: Screen) -> Runtime<App> {
     rt
 }
 
-struct Handset;
-
-impl feed::platform::Platform for Handset {
-    fn read_picked(&self, path: &std::path::Path, most: u64) -> Result<Vec<u8>, feed::platform::Picked> {
-        feed::platform::read_file(path, most)
-    }
-    fn convert_image(&self, input: &std::path::Path, to: feed::platform::Convert) -> Result<Vec<u8>, String> {
-        feed::platform::desktop::Desktop.convert_image(input, to)
-    }
-    fn device_class(&self) -> &'static str {
-        "phone"
-    }
-    fn device_name(&self) -> String {
-        "Test phone".into()
-    }
-    fn local_socket(&self) -> Option<std::path::PathBuf> {
-        None
-    }
-    fn restart_daemon(&self) -> Result<(), feed::connect::Problem> {
-        Err(feed::connect::Problem::StartFailed("a phone doesn't start Agenthail".into()))
-    }
-    fn starts_daemon(&self) -> bool {
-        false
-    }
-    fn sign_in_return(&self) -> Result<Box<dyn feed::platform::SignInReturn>, String> {
-        Err("no sign-in on a test phone".into())
-    }
-}
-
 fn on_a_phone() {
     form::follow_width();
-    let _ = feed::platform::install(Box::new(Handset));
+    as_phone();
+    feed::computers::open(vec![feed::computers::Computer::new("studio", "Studio", "http://127.0.0.1:1", "t")], Some("studio"));
 }
 
 fn chat(id: &str, project: &str, name: &str, minutes: u64, doing: Option<&str>, last: &str) -> Session {
@@ -52,6 +25,7 @@ fn chat(id: &str, project: &str, name: &str, minutes: u64, doing: Option<&str>, 
     if let Some(doing) = doing {
         row["status"] = json!("busy");
         row["display"] = json!({"kind": "working", "label": "Working", "detail": doing});
+        row["activity"] = json!({"turnStartedAt": format!("2026-11-27T09:{:02}:00Z", 59 - minutes)});
     }
     session(id, minutes, row)
 }
@@ -135,7 +109,7 @@ const STATES: [(State, &str); 8] = [
 
 fn state(dir: &Dir, screen: Screen, dark: bool, which: State) -> Runtime<App> {
     let none = || Scene { projects: Vec::new(), sessions: Vec::new(), ledgers: Vec::new(), decisions: None };
-    let scene = match which {
+    let mut scene = match which {
         State::Busy => day(),
         State::Crowded => crowded(),
         State::Nothing => Scene { decisions: Some(Vec::new()), ..day() },
@@ -145,7 +119,10 @@ fn state(dir: &Dir, screen: Screen, dark: bool, which: State) -> Runtime<App> {
         State::LastSeen => as_of_now(Scene { decisions: None, ..day() }),
         State::Offline => as_of_now(day()),
     };
-    let mut scene = scene;
+    let names: HashMap<String, String> = scene.projects.iter().map(|p| (p["id"].as_str().unwrap().to_string(), p["displayName"].as_str().unwrap().to_string())).collect();
+    for p in scene.sessions.iter_mut().filter_map(|x| x.project.as_mut()) {
+        p.name = names[&p.id].clone();
+    }
     let mut raw = records(&mut scene);
     if matches!(which, State::LastSeen | State::Offline) {
         raw.updated_at = time::OffsetDateTime::now_utc().format(&RFC).unwrap();
@@ -169,10 +146,7 @@ fn state(dir: &Dir, screen: Screen, dark: bool, which: State) -> Runtime<App> {
 
 fn typing(rt: &mut Runtime<App>, screen: Screen) {
     let key = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.key).find(|k| k.starts_with("other-")).expect("a question takes an answer in your own words");
-    let (x, y) = rt.find(&key).unwrap();
-    rt.touch(3, rune::TouchPhase::Started, x, y, 1.0);
-    rt.touch(3, rune::TouchPhase::Ended, x, y, 1.05);
-    rt.frame(DT);
+    tap(rt, &key);
     rt.set_keyboard_inset(match screen {
         Screen::Cover | Screen::Sideways => 300.0,
         Screen::Phone => 335.0,
@@ -189,42 +163,84 @@ fn bend(rt: &mut Runtime<App>, size: (f32, f32), across: bool) {
     frames(rt);
 }
 
-#[test]
-fn phone_home_shot() {
-    if std::env::var_os("AGENTHAIL_SHOT_DIR").is_none() || !isolated("home::phone::phone_home_shot") {
+fn shots_on(test: &str, screen: Screen) {
+    if std::env::var_os("AGENTHAIL_SHOT_DIR").is_none() || !isolated(test) {
         return;
     }
     on_a_phone();
     let Some(mut shots) = Shots::new() else { return };
-    let dir = Dir::new("phone-home-shot");
+    let dir = Dir::new(&format!("phone-home-{}", screen.name()));
     for (look, dark) in [("dark", true), ("light", false)] {
-        for screen in Screen::ALL {
-            let mut take = |rt: &mut Runtime<App>, tag: &str| shots.take(rt, screen.size(), &format!("home-{tag}-{}-{look}", screen.name()));
-            for (which, tag) in STATES {
-                let mut rt = state(&dir, screen, dark, which);
-                take(&mut rt, tag);
-                if matches!(which, State::Busy | State::Crowded | State::Offline) {
-                    rt.update(|_, tx| tx.scroll_into_view("home-projects".to_string()));
-                    frames(&mut rt);
-                    take(&mut rt, &format!("{tag}-projects"));
-                }
-            }
-            let mut rt = state(&dir, screen, dark, State::Busy);
-            typing(&mut rt, screen);
-            take(&mut rt, "keyboard");
-            for (which, tag) in [(State::Busy, "largest-text"), (State::Offline, "largest-text-offline")] {
-                crate::look::hold_text_scale(Some(1.6));
-                let mut rt = state(&dir, screen, dark, which);
-                take(&mut rt, tag);
+        let mut take = |rt: &mut Runtime<App>, tag: &str| shots.take(rt, screen.size(), &format!("home-{tag}-{}-{look}", screen.name()));
+        for (which, tag) in STATES {
+            let mut rt = state(&dir, screen, dark, which);
+            take(&mut rt, tag);
+            if matches!(which, State::Busy | State::Crowded | State::Offline) {
                 rt.update(|_, tx| tx.scroll_into_view("home-projects".to_string()));
                 frames(&mut rt);
                 take(&mut rt, &format!("{tag}-projects"));
+            }
+        }
+        for (large, tag) in [(false, "open"), (true, "largest-text-open")] {
+            if large {
+                crate::look::hold_text_scale(Some(1.6));
+            }
+            let mut rt = state(&dir, screen, dark, State::Busy);
+            open_first(&mut rt);
+            take(&mut rt, tag);
+            typing(&mut rt, screen);
+            take(&mut rt, &format!("{tag}-keyboard"));
+            if large {
                 crate::look::hold_text_scale(Some(1.0));
                 crate::look::release_text_scale();
             }
         }
-        for (from, to) in [(Screen::Upright, Screen::Cover), (Screen::Cover, Screen::Upright), (Screen::Upright, Screen::Sideways), (Screen::Sideways, Screen::Upright)] {
-            let mut rt = state(&dir, from, dark, State::Busy);
+        for (which, tag) in [(State::Busy, "largest-text"), (State::Offline, "largest-text-offline")] {
+            crate::look::hold_text_scale(Some(1.6));
+            let mut rt = state(&dir, screen, dark, which);
+            take(&mut rt, tag);
+            rt.update(|_, tx| tx.scroll_into_view("home-projects".to_string()));
+            frames(&mut rt);
+            take(&mut rt, &format!("{tag}-projects"));
+            crate::look::hold_text_scale(Some(1.0));
+            crate::look::release_text_scale();
+        }
+        let mut rt = unreachable_answer(&dir, screen, dark);
+        take(&mut rt, "offline-answered");
+    }
+}
+
+#[test]
+fn shot_cover() {
+    shots_on("home::phone::shot_cover", Screen::Cover);
+}
+
+#[test]
+fn shot_phone() {
+    shots_on("home::phone::shot_phone", Screen::Phone);
+}
+
+#[test]
+fn shot_upright() {
+    shots_on("home::phone::shot_upright", Screen::Upright);
+}
+
+#[test]
+fn shot_sideways() {
+    shots_on("home::phone::shot_sideways", Screen::Sideways);
+}
+
+#[test]
+fn shot_folds() {
+    if std::env::var_os("AGENTHAIL_SHOT_DIR").is_none() || !isolated("home::phone::shot_folds") {
+        return;
+    }
+    on_a_phone();
+    let Some(mut shots) = Shots::new() else { return };
+    let dir = Dir::new("phone-home-folds");
+    for (look, dark) in [("dark", true), ("light", false)] {
+        for (from, to) in FOLDS {
+            let mut rt = state(&dir, from, dark, State::Crowded);
             rt.update(|_, tx| tx.scroll_to_y("home-page", 400.0));
             frames(&mut rt);
             let tag = format!("home-fold-{}-to-{}", from.name(), to.name());
@@ -238,4 +254,348 @@ fn phone_home_shot() {
             shots.take(&mut rt, screen.size(), &format!("home-half-open-{tag}-{look}"));
         }
     }
+}
+
+const FOLDS: [(Screen, Screen); 4] = [(Screen::Upright, Screen::Cover), (Screen::Cover, Screen::Upright), (Screen::Upright, Screen::Sideways), (Screen::Sideways, Screen::Upright)];
+
+fn tap(rt: &mut Runtime<App>, key: &str) {
+    rt.update({
+        let key = key.to_string();
+        move |_, tx| tx.scroll_into_view(key)
+    });
+    frames(rt);
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} is on screen: {:?}", texts(rt)));
+    rt.touch(3, rune::TouchPhase::Started, x, y, 1.0);
+    rt.touch(3, rune::TouchPhase::Ended, x, y, 1.05);
+    frames(rt);
+}
+
+fn asks(rt: &Runtime<App>) -> Vec<String> {
+    let mut rows: Vec<(f32, String)> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| Some((e.rect[1], e.key?.strip_prefix("home-ask-")?.to_string()))).collect();
+    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+    rows.into_iter().map(|(_, id)| id).collect()
+}
+
+fn open_first(rt: &mut Runtime<App>) {
+    let first = asks(rt).remove(0);
+    tap(rt, &format!("home-ask-{first}"));
+}
+
+fn unreachable_answer(dir: &Dir, screen: Screen, dark: bool) -> Runtime<App> {
+    let mut rt = state(dir, screen, dark, State::Offline);
+    rt.update(|s, _| {
+        let sent = std::mem::take(&mut s.ov.inbox.inbox.as_mut().unwrap().decisions);
+        let heard = Read::Part(Part::of("", "", "", Ok(Page { decisions: sent, ..Default::default() })));
+        s.ov.inbox.inbox = Some(feed::decisions::Inbox::merged(None, heard, std::time::Instant::now()));
+        s.hosts.connected(feed::catalog::Client::new("http://127.0.0.1:1", "t"));
+    });
+    frames(&mut rt);
+    open_first(&mut rt);
+    let option = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.key).find(|k| k.starts_with("pick-ask")).expect("the question has options");
+    tap(&mut rt, &option);
+    tap(&mut rt, "pick-submit");
+    for _ in 0..100 {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        rt.frame(DT);
+        if rt.state.ov.inbox.acting.is_empty() {
+            break;
+        }
+    }
+    frames(&mut rt);
+    rt
+}
+
+fn cards_open(rt: &Runtime<App>) -> Vec<String> {
+    rt.elements().into_iter().filter(|e| !e.exiting && e.path.ends_with(e.key.as_deref().unwrap_or("?"))).filter_map(|e| e.key).filter(|k| ["ask-card-ask:ask-1", "ask-card-ask:ask-2", "ask-card-ask:ask-3", "ask-card-ask:ask-4", "ask-card-review:p1:W6"].contains(&k.as_str())).map(|k| k.trim_start_matches("ask-card-").to_string()).collect()
+}
+
+fn waiting(rt: &mut Runtime<App>, decisions: Vec<serde_json::Value>) {
+    let decisions: Vec<feed::decisions::Decision> = serde_json::from_value(serde_json::Value::Array(decisions)).unwrap();
+    rt.update(move |s, _| {
+        s.ov.inbox.inbox = Some(feed::decisions::Inbox { decisions, ..Default::default() });
+        s.ov.needs = s.ov.d.needs_with(s.ov.inbox.inbox.as_ref());
+    });
+    frames(rt);
+}
+
+fn home_with(dir: &Dir, screen: Screen, decisions: Vec<serde_json::Value>) -> Runtime<App> {
+    let mut rt = placed(opened(dir, screen.size(), false, Scene { decisions: Some(decisions), ..day() }), screen);
+    rt.update(|s, _| s.ov.needs = s.ov.d.needs_with(s.ov.inbox.inbox.as_ref()));
+    frames(&mut rt);
+    rt
+}
+
+fn go(rt: &mut Runtime<App>, route: agenthail_ui::nav::Route) {
+    rt.update(move |s, _| crate::over::nav::go(s, route));
+    frames(rt);
+}
+
+fn chats(rt: &Runtime<App>) -> Vec<String> {
+    let mut rows: Vec<(f32, String)> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| Some((e.rect[1], e.key?.strip_prefix("home-chat-")?.to_string()))).collect();
+    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+    rows.into_iter().map(|(_, id)| id).collect()
+}
+
+fn top(rt: &Runtime<App>, key: &str) -> f32 {
+    rt.presented(key).unwrap_or_else(|| panic!("{key} is drawn")).0[1]
+}
+
+#[test]
+fn questions_are_rows_in_the_order_they_wait_and_one_opens_at_a_time() {
+    if !isolated("home::phone::questions_are_rows_in_the_order_they_wait_and_one_opens_at_a_time") {
+        return;
+    }
+    on_a_phone();
+    let dir = Dir::new("phone-home-rows");
+    for screen in Screen::ALL {
+        let mut rt = home_with(&dir, screen, decisions());
+        let order: Vec<String> = crate::over::home::moves(&rt.state).iter().map(|m| if let crate::over::home::Move::Decision(d) = m { d.id() } else { String::new() }).collect();
+        assert_eq!(asks(&rt), order[..3], "{}: the first three, in the order Home already uses", screen.name());
+        assert!(cards_open(&rt).is_empty() && says(&rt, "Show 2 more"));
+        tap(&mut rt, &format!("home-ask-{}", order[1]));
+        assert_eq!(cards_open(&rt), [order[1].clone()], "{}: a tap opens the card in the row's place", screen.name());
+        assert_eq!(asks(&rt), [order[0].clone(), order[2].clone()]);
+        assert!(rt.find("compound-scroll").is_none(), "the question scrolls with the page, not inside it");
+        tap(&mut rt, &format!("home-ask-{}", order[0]));
+        assert_eq!(cards_open(&rt), [order[0].clone()], "{}: opening another closes the first", screen.name());
+        tap(&mut rt, "home-close");
+        assert!(cards_open(&rt).is_empty() && asks(&rt) == order[..3]);
+    }
+}
+
+#[test]
+fn a_question_opens_by_itself_only_when_it_is_the_only_one_on_arriving() {
+    if !isolated("home::phone::a_question_opens_by_itself_only_when_it_is_the_only_one_on_arriving") {
+        return;
+    }
+    on_a_phone();
+    let dir = Dir::new("phone-home-only");
+    let all = decisions();
+    let mut rt = home_with(&dir, Screen::Phone, vec![all[0].clone()]);
+    assert_eq!(cards_open(&rt), ["ask:ask-1"], "a single question is open on arriving");
+    waiting(&mut rt, vec![all[0].clone(), all[2].clone()]);
+    assert_eq!(cards_open(&rt), ["ask:ask-1"], "and stays open when a second one arrives");
+    waiting(&mut rt, vec![all[2].clone()]);
+    assert!(cards_open(&rt).is_empty() && asks(&rt) == ["ask:ask-2"], "answering it leaves the other as a row");
+    waiting(&mut rt, Vec::new());
+    waiting(&mut rt, vec![all[3].clone()]);
+    assert!(cards_open(&rt).is_empty() && asks(&rt) == ["ask:ask-3"], "one that arrives while Home is open is a row");
+    go(&mut rt, agenthail_ui::nav::Route::project("p1"));
+    go(&mut rt, agenthail_ui::nav::Route::Home);
+    assert_eq!(cards_open(&rt), ["ask:ask-3"], "arriving again opens it");
+}
+
+fn slide(rt: &mut Runtime<App>, end: rune::TouchPhase, mut during: impl FnMut(&Runtime<App>)) {
+    let y = 400.0;
+    rt.touch(5, rune::TouchPhase::Started, 4.0, y, 10.0);
+    for i in 1..=20 {
+        rt.touch(5, rune::TouchPhase::Moved, 4.0 + 12.0 * i as f32, y, 10.0 + 0.02 * i as f64);
+        rt.frame(DT);
+        during(rt);
+    }
+    rt.touch(5, end, 244.0, y, 10.42);
+    frames(rt);
+}
+
+#[test]
+fn an_open_question_is_still_open_after_the_back_button_or_a_swipe_back() {
+    if !isolated("home::phone::an_open_question_is_still_open_after_the_back_button_or_a_swipe_back") {
+        return;
+    }
+    on_a_phone();
+    let dir = Dir::new("phone-home-back");
+    for swiped in [false, true] {
+        let all = decisions();
+        let mut rt = home_with(&dir, Screen::Phone, vec![all[0].clone()]);
+        tap(&mut rt, "home-close");
+        go(&mut rt, agenthail_ui::nav::Route::project("p1"));
+        if swiped {
+            slide(&mut rt, rune::TouchPhase::Ended, |_| {});
+        } else {
+            tap(&mut rt, "page-back");
+        }
+        assert_eq!(rt.state.route(), Some(&agenthail_ui::nav::Route::Home));
+        assert!(cards_open(&rt).is_empty() && asks(&rt) == ["ask:ask-1"], "swiped {swiped}: the question you closed stays closed");
+        tap(&mut rt, "home-ask-ask:ask-1");
+        go(&mut rt, agenthail_ui::nav::Route::project("p1"));
+        if swiped {
+            slide(&mut rt, rune::TouchPhase::Ended, |_| {});
+        } else {
+            tap(&mut rt, "page-back");
+        }
+        assert_eq!(cards_open(&rt), ["ask:ask-1"], "swiped {swiped}: the one you opened stays open");
+    }
+}
+
+#[test]
+fn looking_under_the_page_or_cancelling_a_swipe_changes_nothing_on_home() {
+    if !isolated("home::phone::looking_under_the_page_or_cancelling_a_swipe_changes_nothing_on_home") {
+        return;
+    }
+    on_a_phone();
+    let dir = Dir::new("phone-home-peek");
+    let all = decisions();
+    let mut rt = home_with(&dir, Screen::Phone, all.clone());
+    let second = format!("home-ask-{}", asks(&rt)[1]);
+    tap(&mut rt, &second);
+    let open = cards_open(&rt);
+    go(&mut rt, agenthail_ui::nav::Route::project("p1"));
+    let before = rt.state.ov.home.clone();
+    let mut looked = 0;
+    slide(&mut rt, rune::TouchPhase::Cancelled, |rt| {
+        assert_eq!(rt.state.ov.home, before, "showing Home underneath decides nothing");
+        looked += usize::from(rt.presented(&format!("ask-card-{}", open[0])).is_some());
+    });
+    assert!(looked > 0, "Home shows underneath with the same question open");
+    assert_eq!((rt.state.route(), &rt.state.ov.home), (Some(&agenthail_ui::nav::Route::project("p1")), &before), "a cancelled swipe stays on the project and leaves Home as it was");
+}
+
+#[test]
+fn working_lists_the_newest_turns_first_and_a_row_keeps_its_height() {
+    if !isolated("home::phone::working_lists_the_newest_turns_first_and_a_row_keeps_its_height") {
+        return;
+    }
+    on_a_phone();
+    let dir = Dir::new("phone-home-working");
+    for screen in Screen::ALL {
+        let mut rt = state(&dir, screen, false, State::Crowded);
+        let shown = chats(&rt);
+        assert_eq!(shown, ["s0", "s1", "s2"], "{}", screen.name());
+        assert!(says(&rt, "All 14 working chats"), "{}", screen.name());
+        let key = "home-chat-s2";
+        rt.update(|_, tx| tx.scroll_into_view(key.to_string()));
+        frames(&mut rt);
+        let tall = |rt: &Runtime<App>| rt.presented(key).unwrap().0[3];
+        let before = tall(&rt);
+        assert!(before >= form::TARGET);
+        for doing in ["Tests", &"Reading every file in the project before starting on the change ".repeat(4), ""] {
+            let doing = doing.to_string();
+            rt.update(move |s, _| {
+                let mut all = s.ov.d.sessions.to_vec();
+                all.iter_mut().find(|x| x.id == "s2").unwrap().display.detail = doing;
+                s.ov.d.sessions = all.into();
+            });
+            frames(&mut rt);
+            assert_eq!(tall(&rt), before, "{}: what it is doing never changes the row's height", screen.name());
+        }
+        rt.update(|s, _| {
+            let mut all = s.ov.d.sessions.to_vec();
+            all.iter_mut().find(|x| x.id == "s1").unwrap().last_active = "2026-11-27T10:00:00Z".into();
+            let x = all.iter_mut().find(|x| x.id == "s0").unwrap();
+            x.activity = None;
+            s.ov.d.sessions = all.into();
+        });
+        frames(&mut rt);
+        assert_eq!(chats(&rt), ["s1", "s2", "s3"], "{}: a chat with no known turn goes last, and activity alone moves nothing", screen.name());
+    }
+}
+
+#[test]
+fn a_project_keeps_its_row_through_a_turn_and_when_the_sidebar_shows() {
+    if !isolated("home::phone::a_project_keeps_its_row_through_a_turn_and_when_the_sidebar_shows") {
+        return;
+    }
+    on_a_phone();
+    let dir = Dir::new("phone-home-projects");
+    for (from, to) in [(Screen::Upright, Screen::Sideways), (Screen::Sideways, Screen::Upright)] {
+        for arrives in [Arrives::Together, Arrives::SizeFirst, Arrives::SizeLast] {
+            let mut rt = state(&dir, from, false, State::Crowded);
+            let row = "home-project-p4";
+            rt.update(|_, tx| tx.scroll_key_to(row.to_string(), 60.0));
+            frames(&mut rt);
+            let place = |rt: &Runtime<App>| top(rt, row) - top(rt, "home-page");
+            let before = place(&rt);
+            reshape_as(&mut rt, to, arrives);
+            assert!((place(&rt) - before).abs() < 60.0, "{} to {} {arrives:?}: from {before} to {}", from.name(), to.name(), place(&rt));
+            assert_eq!(says(&rt, "What happened"), matches!(to, Screen::Sideways), "the heading follows the sidebar");
+        }
+    }
+    let mut rt = state(&dir, Screen::Sideways, false, State::Crowded);
+    let row = "home-project-p4";
+    rt.update(|_, tx| tx.scroll_key_to(row.to_string(), 60.0));
+    frames(&mut rt);
+    let before = top(&rt, row);
+    for shown in [false, true] {
+        rt.update(|s, _| s.ov.sidebar.toggle());
+        frames(&mut rt);
+        assert_eq!(says(&rt, "What happened"), shown);
+        assert!((top(&rt, row) - before).abs() < 60.0, "sidebar shown {shown}: from {before} to {}", top(&rt, row));
+    }
+}
+
+#[test]
+fn a_project_without_news_shows_its_name_and_age_only() {
+    if !isolated("home::phone::a_project_without_news_shows_its_name_and_age_only") {
+        return;
+    }
+    on_a_phone();
+    let dir = Dir::new("phone-home-news");
+    let words = |rt: &Runtime<App>, id: &str| -> Vec<String> { rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains(&format!("home-project-{id}/"))).filter_map(|e| e.text).filter(|t| t.chars().count() > 1).collect() };
+    let rt = state(&dir, Screen::Upright, false, State::Nothing);
+    assert_eq!(words(&rt, "p5"), ["dotfiles", "6d"]);
+    assert_eq!(words(&rt, "p3"), ["merchantry", "Store lead said \u{201c}The live keys are in place\u{201d}", "1h"]);
+    let rt = state(&dir, Screen::Sideways, false, State::Nothing);
+    assert!(words(&rt, "p5").is_empty(), "What happened leaves out a project where nothing did");
+}
+
+#[test]
+fn everything_you_can_tap_on_home_is_big_enough_and_no_words_leave_the_screen_or_sit_under_the_clock() {
+    if !isolated("home::phone::everything_you_can_tap_on_home_is_big_enough_and_no_words_leave_the_screen_or_sit_under_the_clock") {
+        return;
+    }
+    on_a_phone();
+    let dir = Dir::new("phone-home-fits");
+    for screen in Screen::ALL {
+        for (which, tag) in STATES {
+            for large in [false, true] {
+                if large {
+                    crate::look::hold_text_scale(Some(1.6));
+                }
+                let rt = state(&dir, screen, false, which);
+                let (wide, _) = screen.size();
+                for e in rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("/home-rows/")) {
+                    let [x, y, w, h] = e.rect;
+                    let key = e.key.clone().unwrap_or_default();
+                    let at = format!("{} {tag} large {large}: {key} {:?} {:?}", screen.name(), e.text, e.rect);
+                    if ["home-ask-", "home-chat-", "home-project-", "home-quiet", "home-more-moves", "home-all-working", "home-close"].iter().any(|k| key.starts_with(k)) {
+                        assert!(h >= form::TARGET, "{at}");
+                    }
+                    assert!(x >= 0.0 && x + w <= wide + 0.5, "{at}");
+                    if matches!(screen, Screen::Cover) && e.text.is_some() {
+                        assert!(y >= 174.0 || x + w <= wide - CLOCK + 0.5, "{at}");
+                    }
+                }
+                crate::look::hold_text_scale(Some(1.0));
+                crate::look::release_text_scale();
+            }
+        }
+    }
+}
+
+#[test]
+fn a_failed_read_names_the_computer_once() {
+    if !isolated("home::phone::a_failed_read_names_the_computer_once") {
+        return;
+    }
+    on_a_phone();
+    let dir = Dir::new("phone-home-failed");
+    let rt = state(&dir, Screen::Cover, false, State::Failed);
+    let said: Vec<String> = texts(&rt).into_iter().filter(|t| t.starts_with("Couldn't read")).collect();
+    assert_eq!(said, ["Couldn't read what needs you on Studio."]);
+}
+
+#[test]
+fn a_question_opens_while_the_computer_is_away_and_an_answer_that_fails_says_so() {
+    if !isolated("home::phone::a_question_opens_while_the_computer_is_away_and_an_answer_that_fails_says_so") {
+        return;
+    }
+    on_a_phone();
+    let dir = Dir::new("phone-home-away");
+    let rt = unreachable_answer(&dir, Screen::Phone, false);
+    assert_eq!(cards_open(&rt).len(), 1, "the card stays open");
+    assert!(says(&rt, "Working when last seen"));
+    let said = texts(&rt);
+    assert!(said.iter().any(|t| t.starts_with("Not sent: ")), "{said:?}");
+    assert!(said.iter().any(|t| t == "Studio didn't answer this time, so what it last sent is shown."), "{said:?}");
+    assert!(!said.iter().any(|t| t.contains("This computer")), "{said:?}");
 }

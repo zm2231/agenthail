@@ -192,7 +192,8 @@ fn looking(s: &App, moves: &[Move]) -> bool {
 
 fn notes(s: &App, k: &Kit) -> Vec<El> {
     let unread = s.ov.own() == Own::Failed;
-    s.ov.inbox.inbox.iter().flat_map(|found| found.notes_beside(unread)).enumerate().map(|(i, note)| parts::words(note, META, theme::ink2(), k).wrap().key(format!("home-note-{i}"))).collect()
+    let here = agenthail_ui::form::touch().then(crate::pairing::here);
+    s.ov.inbox.inbox.iter().flat_map(|found| found.notes_beside(unread, here.as_deref())).enumerate().map(|(i, note)| parts::words(note, META, theme::ink2(), k).wrap().key(format!("home-note-{i}"))).collect()
 }
 
 fn problem(s: &App, k: &Kit) -> Option<El> {
