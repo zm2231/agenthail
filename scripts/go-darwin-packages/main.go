@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -19,6 +20,13 @@ import (
 
 func main() {
 	patterns := os.Args[1:]
+	if len(patterns) == 2 && patterns[0] == "-same" {
+		if err := sameTests(patterns[1], max(1, runtime.GOMAXPROCS(0)*2), os.Stdout, os.Stderr); err != nil {
+			fmt.Fprintf(os.Stderr, "go-darwin-packages: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(patterns) == 0 {
 		patterns = []string{"./..."}
 	}
