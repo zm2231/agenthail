@@ -416,18 +416,22 @@ fn a_paste_ending_in_a_line_break_does_not_send_a_secret_answer() {
     if !isolated("lead_ask::secret_answer::a_paste_ending_in_a_line_break_does_not_send_a_secret_answer") {
         return;
     }
-    let dir = Dir::new("secret-paste-break");
-    let actions = Actions::default();
-    let mut rt = asked_as(&dir, lone(json!(true)), Arc::new(AtomicBool::new(false)), &actions);
-    rt.paste("fake-token\n");
-    for _ in 0..30 {
-        rt.frame(DT);
+    let mut ordinary = lone(json!(false));
+    ordinary["questions"][0]["options"] = json!([{"id": "saved", "label": "Use the saved one"}]);
+    for (name, ask, kept) in [("secret", lone(json!(true)), "fake-token\n\n"), ("ordinary", ordinary, "fake-token")] {
+        let dir = Dir::new("secret-paste-break");
+        let actions = Actions::default();
+        let mut rt = asked_as(&dir, ask, Arc::new(AtomicBool::new(false)), &actions);
+        rt.paste("fake-token\n");
+        rt.paste("\n");
+        for _ in 0..30 {
+            rt.frame(DT);
+        }
+        assert!(actions.lock().unwrap().is_empty(), "{name}: pasting, even a lone line break, doesn't send it");
+        rt.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
+        until(&mut rt, |_| actions.lock().unwrap().len() == 1);
+        assert_eq!(sent_answers(&actions), vec![json!(kept)], "{name}: Return sends what was pasted");
     }
-    assert!(actions.lock().unwrap().is_empty(), "pasting doesn't send it");
-    rt.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
-    until(&mut rt, |_| actions.lock().unwrap().len() == 1);
-    let sent = actions.lock().unwrap()[0].clone();
-    assert_eq!(sent["decision"]["answers"]["What is the token?"], json!("fake-token\n"), "{sent}");
 }
 
 #[test]
