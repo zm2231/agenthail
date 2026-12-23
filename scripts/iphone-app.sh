@@ -18,6 +18,18 @@ same() {
 	[ "$2" = "$3" ] || fail "$1 is '$2', expected '$3'"
 }
 
+at_least_ios_27_1() {
+	[[ "$1" =~ ^([0-9]+)\.([0-9]+)(\.[0-9]+)*$ ]] && ((BASH_REMATCH[1] > 27 || (BASH_REMATCH[1] == 27 && BASH_REMATCH[2] >= 1)))
+}
+
+fills_an_unfolded_iphone() {
+	local bundle="$1" binary="$2" name linked
+	name="$(value "$bundle/Info.plist" DTSDKName)"
+	linked="$(xcrun vtool -show-build "$binary" | awk '$1 == "sdk" {print $2}')"
+	at_least_ios_27_1 "${name#iphoneos}" || fail "$(basename "$bundle") names the SDK '$name', expected iphoneos27.1 or later"
+	at_least_ios_27_1 "$linked" || fail "$(basename "$binary") is linked with the iOS SDK '$linked', expected 27.1 or later"
+}
+
 target_dir() { printf '%s\n' "${CARGO_TARGET_DIR:-$ROOT/bake/app/target}"; }
 
 triple() {
@@ -263,6 +275,7 @@ verify() {
 	[ -n "$(value "$plist" NSCameraUsageDescription)" ] || fail "the camera text is missing"
 	"$ROOT/scripts/ios-release-plist-check.sh" "$app"
 	same "the binary's platform" "$(xcrun vtool -show-build "$app/Agenthail" | awk '$1 == "platform" {print $2}')" IOS
+	fills_an_unfolded_iphone "$app" "$app/Agenthail"
 	codesign --verify --deep --strict "$app"
 	signed_as "$app" "$ROOT/bake/app/ios/Agenthail.entitlements" "$inspect" || fail "the signed entitlements aren't exactly the app's own"
 	service="$app/PlugIns/$SERVICE.appex"
@@ -276,6 +289,7 @@ verify() {
 	[ "$(value "$plist" AgenthailKeychainGroup)" = "$shared" ] || fail "the notification service's Keychain group isn't the shared one"
 	"$ROOT/scripts/ios-release-plist-check.sh" "$service"
 	same "the notification service's platform" "$(xcrun vtool -show-build "$service/$SERVICE" | awk '$1 == "platform" {print $2}')" IOS
+	fills_an_unfolded_iphone "$service" "$service/$SERVICE"
 	signed_as "$service" "$SERVICE_SOURCES/NotificationService.entitlements" "$inspect" || fail "the signed entitlements aren't exactly the notification service's own"
 	cmp -s "$ROOT/bake/app/ios/PrivacyInfo.xcprivacy" "$app/PrivacyInfo.xcprivacy" || fail "the privacy manifest is missing or changed"
 	[ -s "$app/Assets.car" ] || fail "the icon assets are missing"
@@ -312,6 +326,34 @@ dsyms() {
 	rm -rf "$stage"
 }
 
+shows_something() {
+	local small shades
+	small="$(mktemp -d)"
+	sips -s format bmp -z 64 64 "$1" --out "$small/picture.bmp" >/dev/null
+	shades="$(tail -c +139 "$small/picture.bmp" | xxd -p -c1 | sort -u | wc -l)"
+	rm -rf "$small"
+	((shades > 8))
+}
+
+picture() {
+	local device="$1" shot="$2" screens screen shown=1
+	screens="$(xcrun simctl io "$device" enumerate | awk '/Device Name:/ {name = $NF} /Screen Type: Integrated/ {print name}')"
+	if [ "$(wc -w <<<"$screens")" -lt 2 ]; then
+		xcrun simctl io "$device" screenshot "$shot" && shows_something "$shot"
+		return
+	fi
+	for screen in $screens; do
+		xcrun simctl io "$device" screenshot --display="$screen" "${shot%.png}-$screen.png" || return
+		if shows_something "${shot%.png}-$screen.png"; then
+			echo "screen $screen is lit"
+			shown=0
+		else
+			echo "screen $screen is blank"
+		fi
+	done
+	return "$shown"
+}
+
 launch() {
 	local app="$1" family="$2" shot="$3" device pid
 	device="$(xcrun simctl list devices available --json |
@@ -323,8 +365,9 @@ launch() {
 	pid="$(xcrun simctl launch "$device" "$IOS_BUNDLE_ID" | awk '{print $2}')"
 	[[ "$pid" =~ ^[0-9]+$ ]] || fail "the app did not start on $family"
 	sleep 20
-	xcrun simctl io "$device" screenshot "$shot"
 	ps -p "$pid" >/dev/null || fail "the app closed within 20 seconds on $family"
+	picture "$device" "$shot" || fail "no picture shows the app on $family"
+	ps -p "$pid" >/dev/null || fail "the app closed while its picture was taken on $family"
 }
 
 case "${1:-}" in
