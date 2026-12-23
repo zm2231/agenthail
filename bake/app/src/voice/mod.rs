@@ -188,7 +188,9 @@ impl Win {
             return false;
         }
         let (target, name) = self.picked_as(&typed).unwrap_or((typed, String::new()));
+        let picked = self.picked.take().filter(|_| !target.is_empty());
         self.set_route(&target, &name);
+        self.picked = self.picked.take().or(picked);
         true
     }
 
@@ -200,7 +202,7 @@ impl Win {
     fn fill_route(&mut self, target: &str, name: &str) {
         self.route_id = target.trim().to_string();
         self.route_typed = shown_route(target, name);
-        self.picked = named_route(target, name).or(self.picked.take());
+        self.picked = named_route(target, name);
         if self.route_edit.text.trim() != self.route_typed {
             self.route_edit = TextEdit::new(self.route_typed.as_str());
         }
@@ -212,6 +214,13 @@ impl Win {
             _ if typed == self.route_typed => &self.route_id,
             Some((target, name)) if typed == shown_route(target, name) => target,
             _ => typed,
+        }
+    }
+
+    fn finish_typing(&mut self) {
+        let typed = self.route_edit.text.trim();
+        if self.picked_as(typed).is_none() {
+            self.picked = None;
         }
     }
 

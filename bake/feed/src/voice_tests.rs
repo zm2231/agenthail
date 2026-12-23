@@ -364,7 +364,8 @@ fn a_computer_that_still_holds_an_unanswered_hang_up_is_told_again_when_it_is_ba
     let again = call.reply(read, Ok(state(json!({"phase": "connected", "attemptId": id}))), 41.0);
     let again = only_job(&again);
     assert_eq!((again.req.clone(), again.action.unwrap().attempt_id), (Req::Stop, Some(id.clone())));
-    assert!(call.hangup_pending && !call.elsewhere());
+    assert!(!call.active() && !call.elsewhere());
+    assert_eq!(call.unavailable().as_deref(), Some("Agenthail still has a call."));
     let read = refresh(&call.tick(43.0));
     call.reply(read, Ok(state(json!({"phase": "ended", "attemptId": id}))), 43.0);
     assert!(!call.active() && call.can_call(), "{:?}", call.unavailable());
@@ -426,8 +427,11 @@ fn reads_that_still_show_the_call_do_not_put_off_the_end_of_an_unanswered_hang_u
     assert!(!call.active());
     let read = refresh(&call.tick(by + 1.0));
     assert_eq!(only_job(&call.reply(read, held(), by + 1.0)).req, Req::Stop);
-    let read = refresh(&call.tick(by + 3.0));
-    assert!(call.reply(read, held(), by + 3.0).is_empty(), "told once, not on every read");
+    for after in [3.0, 41.0, 90.0, 200.0] {
+        let read = refresh(&call.tick(by + after));
+        assert!(call.reply(read, held(), by + after).is_empty(), "told once, not on every read");
+        assert!(!call.active() && call.hangup_over_at().is_none(), "the call stays over");
+    }
 }
 
 #[test]
@@ -446,6 +450,28 @@ fn a_computer_that_does_not_answer_is_named_without_the_connections_own_error() 
     let select = only_job(&call.call());
     call.reply(select, lost(), 1.0);
     assert_eq!(call.error.as_deref(), Some("Attic didn't answer."));
+}
+
+#[test]
+fn a_reply_from_something_in_front_of_the_computer_reads_as_no_answer() {
+    let (client, _rx) = daemon(replies(&[
+        (502, "<html>Bad Gateway</html>"),
+        (503, ""),
+        (504, r#"{"error":"upstream"}"#),
+        (502, r#"{"error":{"code":"voice_failed","message":"Codex refused the call"}}"#),
+    ]));
+    for status in [502, 503, 504] {
+        let mut call = ready();
+        call.computer = "Attic".into();
+        connected(&mut call);
+        let text = only_job(&call.send_text("hello"));
+        let answer = client.voice(text.action.as_ref().unwrap());
+        call.reply(text, answer, 2.0);
+        let said = call.error.clone().unwrap();
+        assert!(said.ends_with("Attic didn't answer.") && !said.contains(&status.to_string()), "{said}");
+    }
+    let refused = client.voice(&Action::new("start")).unwrap_err();
+    assert_eq!((refused.unanswered, refused.message.as_str()), (false, "Codex refused the call"));
 }
 
 #[test]

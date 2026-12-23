@@ -408,6 +408,7 @@ impl Client {
         let hasty = (action.action == "heartbeat").then(|| self.timed(HEARTBEAT_ANSWER));
         let value = hasty.as_ref().unwrap_or(self).post_json("/api/v1/voice", body).map_err(|e| match e.status {
             0 => Failure { unanswered: true, ..Failure::from(e.message) },
+            502..=504 if !e.reply["error"]["message"].is_string() => Failure { unanswered: true, ..Failure::from(failure(e.status, "")) },
             status => Failure { host: crate::reply::parse(e.reply["state"].clone()).ok(), ..Failure::from(failure(status, &e.reply.to_string())) },
         })?;
         parse(value).map_err(Failure::from)
@@ -543,6 +544,7 @@ pub struct Call {
     input_revision: i64,
     hangup_attempt: Option<String>,
     hangup_by: f64,
+    told_again: bool,
     closed: bool,
     refreshing: bool,
     next_refresh: f64,
@@ -602,8 +604,12 @@ impl Call {
         }
     }
 
+    fn hung_up(&self, state: &State) -> bool {
+        state.has_call() && self.hangup_attempt.is_some() && state.attempt_id == self.hangup_attempt
+    }
+
     pub fn elsewhere(&self) -> bool {
-        !self.active() && self.state.as_ref().is_some_and(|s| s.has_call() && !s.occupied)
+        !self.active() && self.state.as_ref().is_some_and(|s| s.has_call() && !s.occupied && !self.hung_up(s))
     }
 
     pub fn routed(&self) -> bool {
@@ -1012,6 +1018,7 @@ impl Call {
         if let Some(id) = &local {
             self.trail.end(id, cause, self.clock);
             self.hangup_by = self.last_beat + HEARTBEAT_EXPIRY_SECS;
+            self.told_again = false;
         }
         self.ended |= local.is_some() && self.start_submitted;
         let stop = self.start_submitted || self.hangup_unconfirmed;
@@ -1434,13 +1441,10 @@ impl Call {
             self.host_stopped(next);
             return;
         }
-        if !self.active() && self.hangup_attempt.is_some() && next.attempt_id == self.hangup_attempt && next.has_call() && next.phase != "unknown" {
-            self.hangup_pending = true;
-            self.hangup_by = self.clock + HEARTBEAT_EXPIRY_SECS;
-            if next.phase != "stopping" {
-                let stop = Action { attempt_id: self.hangup_attempt.clone(), ..Action::new("stop") };
-                self.fetch(Req::Stop, Some(stop));
-            }
+        if !self.active() && !self.told_again && self.hung_up(&next) && !["stopping", "unknown"].contains(&next.phase.as_str()) {
+            self.told_again = true;
+            let stop = Action { attempt_id: self.hangup_attempt.clone(), ..Action::new("stop") };
+            self.fetch(Req::Stop, Some(stop));
         }
         let terminal = next.terminal();
         if terminal && (self.hangup_pending || self.hangup_unconfirmed) && next.attempt_id != self.hangup_attempt {

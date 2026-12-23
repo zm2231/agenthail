@@ -322,6 +322,9 @@ pub(super) fn route_field(w: &Win, k: &Kit) -> El {
         .w_full()
         .gap(4.0)
         .on_focus_within_change(|w: &mut Win, within, _: &mut Tx| {
+            if !within {
+                w.finish_typing();
+            }
             if !within && w.picking.is_some() {
                 w.held = highlighted(w).map(|pick| (pick, w.call.attempt().map(str::to_string)));
                 w.picking = None;

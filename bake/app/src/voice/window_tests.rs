@@ -287,6 +287,34 @@ fn undoing_an_edit_to_a_picked_name_keeps_that_chat() {
 }
 
 #[test]
+fn a_name_picked_before_does_not_come_back_once_the_route_was_cleared_or_changed() {
+    for clear in ["menu", "typing", "leaving"] {
+        let mut rt = voice_window(true, "ready");
+        rt.update(|w, _| w.route("chat-a", "Builder"));
+        rt.frame(DT);
+        let typed = |rt: &mut Runtime<Win>, text: &str| {
+            rt.update(|w, _| {
+                w.route_edit = rune::TextEdit::new(text);
+                w.sync_route();
+            });
+        };
+        match clear {
+            "menu" => rt.update(|w, _| w.route("", "")),
+            "typing" => typed(&mut rt, ""),
+            _ => {
+                typed(&mut rt, "other");
+                rt.update(|w, _| w.finish_typing());
+            }
+        };
+        typed(&mut rt, "Builder");
+        rt.update(|w, _| {
+            assert_eq!(w.typed_route(), "Builder", "{clear}: the computer resolves it");
+            assert_eq!(w.call.target, "Builder", "{clear}");
+        });
+    }
+}
+
+#[test]
 fn the_call_button_names_and_calls_the_highlighted_session() {
     let mut rt = voice_window(true, "ready");
     rt.update(|w, _| scenes::roster(w));
