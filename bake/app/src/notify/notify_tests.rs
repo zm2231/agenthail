@@ -72,6 +72,21 @@ fn a_banner_click_for_a_session_in_its_own_window_leaves_the_main_window_alone()
 }
 
 #[test]
+fn a_click_on_a_question_opens_it_in_the_decisions_tab_of_its_chat() {
+    let mut s = crate::empty(Overview::default(), false);
+    let mut tx = rune::Tx::default();
+    crate::over::nav::go(&mut s, agenthail_ui::nav::Route::session("a"));
+    s.rekeyed.insert("old".into(), "new".into());
+    act(&mut s, Route::Question { session: "old".into(), request: "r2".into() }, Instant::now(), &mut tx);
+    assert_eq!((s.selected(), s.tab.as_str()), (Some("new"), crate::ui::panel_decisions::DECISIONS));
+    assert!(s.ov.inspector.is_open());
+    s.requests.insert("new".into(), ["r1", "r2"].map(|id| serde_json::from_value(serde_json::json!({"id": id, "kind": "question", "title": id})).unwrap()).to_vec());
+    let x = feed::catalog::Session { id: "new".into(), ..Default::default() };
+    assert_eq!(crate::ui::waiting::open_request(&s, &x).map(|r| r.id.as_str()), Some("r2"), "the clicked question is the one shown");
+    assert!(s.notify.waiting.is_empty() && s.notify.refused.is_empty(), "nothing is sent");
+}
+
+#[test]
 fn a_banner_click_on_a_renamed_session_opens_its_current_id() {
     let mut s = crate::empty(Overview::default(), false);
     let mut tx = rune::Tx::default();

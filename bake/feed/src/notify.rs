@@ -34,6 +34,7 @@ pub struct Send {
     pub session: Option<String>,
     pub request: Option<String>,
     pub actions: Vec<Action>,
+    pub no_reply: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -107,6 +108,7 @@ pub fn command(args: &[String]) -> Option<Result<Command, Usage>> {
                 session: got("session").filter(|s| !s.is_empty()),
                 request: got("request").filter(|r| !r.is_empty()),
                 actions: got("actions").and_then(|a| serde_json::from_str(&a).ok()).unwrap_or_default(),
+                no_reply: got("reply").as_deref() == Some("false"),
             })),
             _ => Err(Usage("send requires --title and --message".into())),
         },
@@ -176,16 +178,21 @@ pub struct Post {
 }
 
 pub fn post(send: &Send, fallback_identifier: impl FnOnce() -> String) -> Post {
-    let answerable = send.request.is_some() && !send.actions.is_empty() && send.session.is_some();
+    let actions: Vec<Action> = send.actions.iter().filter(|a| !(send.no_reply && a.id == REQUEST_REPLY)).cloned().collect();
+    let answerable = send.request.is_some() && !actions.is_empty() && send.session.is_some();
     let mut info = Vec::new();
     let mut category = COMPLETION.to_string();
     let mut adding = None;
     if let Some(session) = &send.session {
         info.push((SESSION_KEY.to_string(), session.clone()));
-        category = SESSION.into();
-        if let (true, Some(request)) = (answerable, &send.request) {
+        if !send.no_reply {
+            category = SESSION.into();
+        }
+        if let (true, Some(request)) = (answerable || send.no_reply, &send.request) {
             info.push((REQUEST_KEY.to_string(), request.clone()));
-            let made = request_category(request, &send.actions);
+        }
+        if let (true, Some(request)) = (answerable, &send.request) {
+            let made = request_category(request, &actions);
             category = made.id.clone();
             adding = Some(made);
         }
@@ -256,6 +263,7 @@ pub fn note_recent(text: &str, request: &str, now: i64) -> String {
 pub enum Route {
     Answer { session: String, request: String, choice: String, text: Option<String> },
     Reply { session: String, text: String },
+    Question { session: String, request: String },
     Open(Option<String>),
     Nothing,
 }
@@ -264,6 +272,7 @@ pub fn route(session: Option<&str>, request: Option<&str>, action: Option<&str>,
     let session = session.filter(|s| !s.is_empty());
     let action = action.filter(|a| !a.is_empty() && !a.starts_with(SYSTEM_PREFIX));
     match (session, request.filter(|r| !r.is_empty()), action) {
+        (Some(session), Some(request), None | Some(OPEN)) => Route::Question { session: session.into(), request: request.into() },
         (Some(session), Some(request), Some(choice)) => Route::Answer { session: session.into(), request: request.into(), choice: choice.into(), text: text.map(str::to_string) },
         (Some(session), _, Some(REPLY)) => match text.filter(|t| !t.trim().is_empty()) {
             Some(text) => Route::Reply { session: session.into(), text: text.into() },

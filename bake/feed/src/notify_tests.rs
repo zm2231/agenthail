@@ -24,6 +24,7 @@ fn reads_the_daemons_send_with_every_flag() {
         session: Some("s1".into()),
         request: Some("r1".into()),
         actions: vec![Action { id: "allow".into(), title: "Allow".into() }, Action { id: "deny".into(), title: "Deny".into() }],
+        no_reply: false,
     };
     assert_eq!(got, Some(Ok(Command::Send(want))));
 }
@@ -136,13 +137,60 @@ fn a_post_for_a_session_threads_under_it_and_offers_reply() {
 #[test]
 fn an_answerable_request_posts_with_its_buttons() {
     let actions = vec![Action { id: "allow".into(), title: "Allow".into() }];
-    let send = Send { title: "t".into(), message: "m".into(), identifier: Some("ask".into()), session: Some("s1".into()), request: Some("r1".into()), actions: actions.clone() };
+    let send = Send { title: "t".into(), message: "m".into(), identifier: Some("ask".into()), session: Some("s1".into()), request: Some("r1".into()), actions: actions.clone(), no_reply: false };
     let p = post(&send, || unreachable!());
     assert_eq!(p.category.as_deref(), Some("AGENTHAIL_REQ_r1"));
     assert_eq!(p.info, vec![("sessionId".to_string(), "s1".to_string()), ("requestId".to_string(), "r1".to_string())]);
     assert_eq!(p.adding, Some(request_category("r1", &actions)));
     let no_session = Send { session: None, ..send };
     assert_eq!(post(&no_session, || "x".into()).adding, None);
+}
+
+fn secret(actions: &str) -> Send {
+    let Some(Ok(Command::Send(send))) = run(&["send", "--title", "t", "--message", "m", "--session", "s1", "--request", "r1", "--actions", actions, "--reply", "false"]) else { panic!("the send reads") };
+    send
+}
+
+fn typed(p: &Post) -> bool {
+    base_categories().into_iter().chain(p.adding.clone()).filter(|c| Some(&c.id) == p.category.as_ref()).any(|c| c.buttons.iter().any(|b| b.text_input))
+}
+
+fn opened(p: &Post, action: Option<&str>) -> Route {
+    let get = |key: &str| p.info.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str());
+    route(get(SESSION_KEY), get(REQUEST_KEY), action, Some("typed secret"))
+}
+
+#[test]
+fn a_secret_question_with_no_buttons_takes_no_typing_and_opens_its_question() {
+    let p = post(&secret("[]"), || "x".into());
+    assert_eq!((p.category.as_deref(), p.adding.as_ref(), p.thread.as_deref()), (Some(COMPLETION), None, Some("s1")));
+    assert!(!typed(&p), "nothing on it takes text");
+    let question = Route::Question { session: "s1".into(), request: "r1".into() };
+    assert_eq!(opened(&p, None), question, "a click opens the question");
+    assert_eq!(opened(&p, Some(OPEN)), question, "so does Open, without answering it");
+}
+
+#[test]
+fn a_secret_question_loses_its_reply_button() {
+    let p = post(&secret(r#"[{"id":"allow","title":"Allow"},{"id":"reply","title":"Reply"}]"#), || "x".into());
+    let ids: Vec<&str> = p.adding.iter().flat_map(|c| c.buttons.iter().map(|b| b.id.as_str())).collect();
+    assert_eq!((p.category.as_deref(), ids), (Some("AGENTHAIL_REQ_r1"), vec!["allow"]));
+    assert!(!typed(&p));
+    let only_reply = post(&secret(r#"[{"id":"reply","title":"Reply"}]"#), || "x".into());
+    assert_eq!((only_reply.category.as_deref(), only_reply.adding.as_ref()), (Some(COMPLETION), None));
+    assert!(!typed(&only_reply));
+    assert_eq!(opened(&only_reply, Some(OPEN)), Route::Question { session: "s1".into(), request: "r1".into() });
+}
+
+#[test]
+fn only_reply_false_turns_reply_off() {
+    for extra in [&[][..], &["--reply", "true"][..], &["--reply", "no"][..], &["--reply", ""][..]] {
+        let mut list = vec!["send", "--title", "t", "--message", "m", "--session", "s1", "--request", "r1", "--actions", r#"[{"id":"reply","title":"Reply"}]"#];
+        list.extend_from_slice(extra);
+        let Some(Ok(Command::Send(send))) = run(&list) else { panic!() };
+        assert!(!send.no_reply, "{extra:?}");
+        assert!(typed(&post(&send, || "x".into())), "{extra:?} keeps the typed reply");
+    }
 }
 
 #[test]
@@ -179,8 +227,9 @@ fn reply_on_a_session_sends_the_words() {
 #[test]
 fn a_click_or_open_opens_the_session() {
     assert_eq!(route(Some("s1"), None, None, None), Route::Open(Some("s1".into())));
-    assert_eq!(route(Some("s1"), Some("r1"), None, None), Route::Open(Some("s1".into())));
     assert_eq!(route(Some("s1"), None, Some("OPEN_DASHBOARD"), None), Route::Open(Some("s1".into())));
+    assert_eq!(route(Some("s1"), Some("r1"), None, None), Route::Question { session: "s1".into(), request: "r1".into() });
+    assert_eq!(route(Some("s1"), Some("r1"), Some("OPEN_DASHBOARD"), None), Route::Question { session: "s1".into(), request: "r1".into() });
     assert_eq!(route(None, None, None, None), Route::Open(None));
     assert_eq!(route(Some(""), None, Some("com.apple.UNNotificationDefaultActionIdentifier"), None), Route::Open(None));
 }
