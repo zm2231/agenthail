@@ -107,6 +107,13 @@ impl Move<'_> {
                 each(Some(id), |id| self.slot(id));
             }
         }
+        for host in ["/newChat/launch/host", "/newChat/filled/launch/host", "/newChat/place/host"] {
+            each(kept.pointer_mut(host), |host| self.host(host, ""));
+        }
+        self.ids(kept.pointer_mut("/newChat/existing"));
+        if let Some(receipt) = kept.pointer_mut("/newChat/attempt/receipt") {
+            *receipt = false.into();
+        }
         for tab in rows(kept.pointer_mut("/navTabs/tabs")) {
             each(tab.get_mut("url"), |url| self.url(url));
         }

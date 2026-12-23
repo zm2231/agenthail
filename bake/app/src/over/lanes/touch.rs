@@ -113,7 +113,7 @@ pub(super) fn view(s: &App, cx: &mut Cx<App>, p: &Project, l: &Lanes, main_kit: 
     let list = col().key("lanes-rows").w_full().max_w(parts::MAIN_MAX).gap(space::S8).children(rows(s, p, l, &k)).growth(GrowthSpec::default()).virtualize(ROW);
     let page = col().w_full().px(form::gutter(space::S24)).pt(space::S8).pb(space::S48).child(list);
     let scroller = col().w_full().h_full().scroll(rune::ScrollSpec { stick_bottom: false });
-    let body = if s.ov.d.has_work(&p.key) { beside::scrolls_rows(LIST, Some("lanes-rows"), scroller, 0.0) } else { beside::scrolls_in::<App>(LIST, Some("lanes-rows"), scroller, 0.0) }.child(page);
+    let body = if s.ov.d.has_work(&p.key) { beside::scrolls_rows(LIST, Some(crate::shell::keep::Rows::Page("lanes-rows")), scroller, 0.0) } else { beside::scrolls_in::<App>(LIST, Some(crate::shell::keep::Rows::Page("lanes-rows")), scroller, 0.0) }.child(page);
     let pkey = p.key.clone();
     let page = Page::new(body).title(bar(s, &p.name, move |s| crate::over::nav::send(s, agenthail_ui::nav::Event::ProjectRow(pkey.clone())), &k)).actions(ui::needs_button(s, &k));
     ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, Some(&p.key), None, &k)), page, main_kit)

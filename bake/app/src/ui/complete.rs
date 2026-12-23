@@ -463,6 +463,7 @@ fn rebuild(s: &mut App, id: &str) {
 }
 
 pub fn sending(s: &mut App, id: &str) {
+    super::notice::message_settled(s, id);
     s.complete.dismissed = None;
     s.complete.history.entry(id.to_string()).or_default().stop();
     super::composer_keys::restore_after_send(s, id);

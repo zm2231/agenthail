@@ -138,3 +138,13 @@ fn a_draft_is_never_lost_when_two_ids_become_one() {
     let text = moved["drafts"]["h-a::s1"].as_str().unwrap();
     assert!(text.contains("one") && text.contains("two"), "{text}");
 }
+
+#[test]
+fn a_new_chat_draft_keeps_its_computer_and_stops_trusting_a_receipt_the_other_computer_holds() {
+    let draft = |host: &str, existing: &str| json!({"newChat": {"launch": {"host": host, "message": "Fix it"}, "filled": {"launch": {"host": host}, "folder": "/w"}, "place": {"host": host}, "existing": existing, "attempt": {"key": "k1", "receipt": true}}});
+    let moved = OUT.layout(draft("", "s1"));
+    assert_eq!((&moved["newChat"]["launch"]["host"], &moved["newChat"]["filled"]["launch"]["host"], &moved["newChat"]["place"]["host"]), (&json!("h-a"), &json!("h-a"), &json!("h-a")));
+    assert_eq!((&moved["newChat"]["existing"], &moved["newChat"]["attempt"]["receipt"], &moved["newChat"]["launch"]["message"]), (&json!("h-a::s1"), &json!(false), &json!("Fix it")));
+    assert_eq!(OUT.layout(draft("h-b", ""))["newChat"]["launch"]["host"], "");
+    assert_eq!(OUT.layout(json!({"newChat": null})), json!({"newChat": null}));
+}

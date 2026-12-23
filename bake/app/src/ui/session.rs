@@ -627,9 +627,7 @@ pub(crate) fn conversation(s: &App, id: &str, center: El, k: &Kit) -> El {
         let status = s.panes.get(id).map(|p| p.status.clone()).unwrap_or_default();
         let read = s.panes.get(id).is_some_and(|p| p.caught_up);
         let said_above = form::touch() && super::connect::bar_shown(s);
-        let note = if said_above {
-            "This chat hasn't loaded yet.".to_string()
-        } else if !read && (s.link.problem.is_some() || status.starts_with("reconnecting")) {
+        let note = if said_above || !read && (s.link.problem.is_some() || status.starts_with("reconnecting")) {
             transcript::UNREACHED.to_string()
         } else if matches!(status.as_str(), "" | "loading" | "live") {
             "Loading the transcript…".to_string()

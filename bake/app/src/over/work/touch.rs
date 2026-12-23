@@ -94,7 +94,7 @@ fn framed(s: &App, cx: &mut Cx<App>, key: &WorkKey, project: Option<&str>, rows:
     let rows = col().key("work-rows").w_full().max_w(parts::MAIN_MAX).gap(space::S24).children(rows).growth(rune::GrowthSpec::default()).virtualize(SECTION).virtual_overscan(8.0, 4.0);
     let page = col().w_full().px(form::gutter(space::S24)).pt(space::S8).pb(space::S48).child(rows);
     let (list, scroller) = (list(key), col().w_full().h_full().scroll(ScrollSpec { stick_bottom: false }));
-    let body = if headed { beside::scrolls_rows(&list, Some("work-rows"), scroller, 0.0) } else { beside::scrolls_in::<App>(&list, Some("work-rows"), scroller, 0.0) }.child(page);
+    let body = if headed { beside::scrolls_rows(&list, Some(crate::shell::keep::Rows::Page("work-rows")), scroller, 0.0) } else { beside::scrolls_in::<App>(&list, Some(crate::shell::keep::Rows::Page("work-rows")), scroller, 0.0) }.child(page);
     let name = project.map(|p| s.ov.d.project_name(p)).unwrap_or_default();
     let open = project.map(str::to_string);
     let bar = crate::over::lanes::touch::bar(s, &name, move |s| all_work(s, open.as_deref()), &k);

@@ -4,7 +4,6 @@ use agenthail_ui::nav::Route;
 use super::phone::*;
 use super::*;
 
-
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Data {
     Busy,
@@ -1541,3 +1540,9 @@ mod chat;
 
 #[path = "phone_work_tests.rs"]
 mod work;
+
+#[path = "phone_new_chat_tests.rs"]
+mod new_chat;
+
+#[path = "phone_new_chat_starts_tests.rs"]
+mod new_chat_starts;
