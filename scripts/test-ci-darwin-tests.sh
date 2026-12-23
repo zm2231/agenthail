@@ -5,7 +5,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/agenthail-darwin-tests.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
-mkdir -p "$WORK/bin" "$WORK/repo/scripts" "$WORK/repo/internal/daemon"
+mkdir -p "$WORK/bin" "$WORK/repo/scripts/go-darwin-packages/same" "$WORK/repo/internal/daemon"
+echo TestB >"$WORK/repo/scripts/go-darwin-packages/same/internal-daemon.txt"
 cp "$ROOT/scripts/ci-darwin-tests.sh" "$WORK/repo/scripts/"
 cat >"$WORK/repo/scripts/ci-concurrently.sh" <<'SH'
 #!/usr/bin/env bash
@@ -17,9 +18,10 @@ case "$*" in
 "list -m") echo example.com/m ;;
 "run ./scripts/go-darwin-packages ./...") printf '%s\n' example.com/m/a example.com/m/b example.com/m/internal/daemon ;;
 "test -c -o "*) printf '#!/usr/bin/env bash\nprintf "TestA\\nTestB\\n"\n' >"$4"; chmod +x "$4" ;;
-"run ./scripts/go-test-shard -names -seconds scripts/go-test-shard/seconds/internal-daemon.tsv 0 2 ./internal/daemon") echo TestA ;;
-"run ./scripts/go-test-shard -names -seconds scripts/go-test-shard/seconds/internal-daemon.tsv 1 2 ./internal/daemon") echo TestB ;;
-"run ./scripts/go-test-shard -seconds scripts/go-test-shard/seconds/internal-daemon.tsv "*) echo "^Test$5\$" ;;
+"run ./scripts/go-test-shard -names -seconds scripts/go-test-shard/seconds/internal-daemon.tsv -skip "*" 0 2 ./internal/daemon") echo TestA ;;
+"run ./scripts/go-test-shard -names -seconds scripts/go-test-shard/seconds/internal-daemon.tsv -skip /dev/null 1 2 ./internal/daemon") echo TestB ;;
+"run ./scripts/go-test-shard -names -seconds scripts/go-test-shard/seconds/internal-daemon.tsv -skip scripts/go-darwin-packages/same/internal-daemon.txt 1 2 ./internal/daemon") ;;
+"run ./scripts/go-test-shard -seconds scripts/go-test-shard/seconds/internal-daemon.tsv "*) echo "^Test$7\$" ;;
 *) echo "unexpected go $*" >&2; exit 1 ;;
 esac
 SH
@@ -47,6 +49,7 @@ check "a selection that did not run runs everything" "$all" failure "" true
 check "a selection with no result runs everything" "$all" "" "" true
 check "one selected package runs only the macOS package tests" "packages other than internal/daemon;" success "$M/a $M/c" true
 check "a daemon change runs the shards and the guard" "internal/daemon shard 0;internal/daemon shard 1;dashboard readability guard;" success "$M/internal/daemon" true
+check "a daemon change without full CI runs only the tests that may differ on macOS" "internal/daemon shard 0;internal/daemon shard 1;dashboard readability guard;" success "$M/internal/daemon" false
 check "a native change runs the helper tests" "native helper tests;" success "suite:native-helpers" true
 check "a Textual change runs the Textual tests" "Textual table tests;" success "suite:textual" true
 check "without full CI the native suites stay off" "" success "suite:native-helpers suite:textual" false

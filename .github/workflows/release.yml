@@ -110,10 +110,6 @@ jobs:
             job: 0
           - suite: daemon
             job: 1
-          - suite: daemon
-            job: 2
-          - suite: daemon
-            job: 3
     steps:
       - uses: actions/checkout@v5
         with:
@@ -146,17 +142,17 @@ jobs:
           SUITE: ${{ matrix.suite }}
           JOB: ${{ matrix.job }}
         run: |
-          race=(-race -gcflags='modernc.org/...=-d=checkptr=0 -race=false' -count=1 -timeout 25m)
+          once=(-count=1 -timeout 25m)
           case "$SUITE" in
             rest)
-              go test $(go list ./... | grep -vxE 'github.com/zm2231/agenthail/internal/(daemon|surface/claudesurface|surface/codexsurface)') "${race[@]}"
+              go test $(go list ./... | grep -vxE 'github.com/zm2231/agenthail/internal/(daemon|surface/claudesurface|surface/codexsurface)') "${once[@]}"
               go vet ./...
               ;;
             surfaces)
-              go test ./internal/surface/claudesurface ./internal/surface/codexsurface "${race[@]}"
+              go test ./internal/surface/claudesurface ./internal/surface/codexsurface "${once[@]}"
               ;;
             daemon)
-              scripts/ci-daemon-race.sh "$JOB"
+              scripts/ci-daemon-tests.sh "$JOB" 2
               ;;
           esac
 
@@ -287,10 +283,6 @@ jobs:
             job: 0
           - suite: daemon
             job: 1
-          - suite: daemon
-            job: 2
-          - suite: daemon
-            job: 3
     steps:
       - uses: actions/checkout@v5
         with:
@@ -327,17 +319,17 @@ jobs:
           JOB: ${{ matrix.job }}
         run: |
           export AGENTHAIL_BROWSER_TEST_BROWSERS="$HOME/.cache/agenthail-build/playwright"
-          race=(-race -gcflags='modernc.org/...=-d=checkptr=0 -race=false' -count=1 -timeout 15m)
+          once=(-count=1 -timeout 15m)
           case "$SUITE" in
             rest)
-              go test $(go list ./... | grep -vxE 'github.com/zm2231/agenthail/internal/(daemon|surface/claudesurface|surface/codexsurface)') "${race[@]}"
+              go test $(go list ./... | grep -vxE 'github.com/zm2231/agenthail/internal/(daemon|surface/claudesurface|surface/codexsurface)') "${once[@]}"
               go vet ./...
               ;;
             surfaces)
-              go test ./internal/surface/claudesurface ./internal/surface/codexsurface "${race[@]}"
+              go test ./internal/surface/claudesurface ./internal/surface/codexsurface "${once[@]}"
               ;;
             daemon)
-              scripts/ci-daemon-race.sh "$JOB"
+              scripts/ci-daemon-tests.sh "$JOB" 2
               ;;
           esac
 

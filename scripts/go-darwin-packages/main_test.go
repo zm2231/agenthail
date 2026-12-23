@@ -2,7 +2,9 @@ package main
 
 import (
 	"os"
+	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/zm2231/agenthail/internal/testkit"
@@ -38,5 +40,18 @@ func TestItFailsWhenAPackageDoesNotLoad(t *testing.T) {
 		if found, err := darwinPackages([]string{"./testdata/plain", "./testdata/goos", "./testdata/" + name}); err == nil {
 			t.Errorf("%s: listed %v, want an error", name, found)
 		}
+	}
+}
+
+func TestItRecordsOnlyTestsThatRunTheSameCodeOnMacOS(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the recorder reads which Linux-only files a test runs")
+	}
+	var out, log strings.Builder
+	if err := sameTests("./testdata/systems", 2, &out, &log); err != nil {
+		t.Fatalf("%v\n%s", err, log.String())
+	}
+	if want := "TestPlain\nTestReturnsBeforeAsking\n"; out.String() != want {
+		t.Fatalf("recorded %q, want %q", out.String(), want)
 	}
 }

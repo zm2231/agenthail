@@ -17,7 +17,7 @@ fi
 body="The $name ended with \`$result\`: $run"
 if [ -n "${ARTIFACT_URL:-}" ]; then
 	body+=$'\n\n'"Test results: $ARTIFACT_URL"
-else
+elif [ -n "${ARTIFACT_URL+set}" ]; then
 	body+=$'\n\n'"No test results were saved: the run stopped before the tests wrote them. The run's log has the cause."
 fi
 if [ -n "${ISSUE_DETAILS:-}" ]; then
