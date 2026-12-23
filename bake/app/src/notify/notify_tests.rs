@@ -87,6 +87,23 @@ fn a_click_on_a_question_opens_it_in_the_decisions_tab_of_its_chat() {
 }
 
 #[test]
+fn a_click_on_a_question_whose_chat_has_its_own_window_opens_it_there() {
+    let mut s = crate::empty(Overview::default(), false);
+    let mut tx = rune::Tx::default();
+    crate::over::nav::go(&mut s, agenthail_ui::nav::Route::session("a"));
+    let held = crate::ui::window::open(&mut s, "b");
+    crate::ui::window::take_to_show(&mut s);
+    act(&mut s, Route::Question { session: "b".into(), request: "r1".into() }, Instant::now(), &mut tx);
+    assert_eq!((s.windows.current(), s.selected()), (crate::ui::window::MAIN, Some("a")), "the main window keeps its chat");
+    assert_ne!(s.tab, crate::ui::panel_decisions::DECISIONS, "and its tab");
+    assert_eq!(crate::ui::window::take_to_show(&mut s), vec![(held, false)], "the chat's own window is asked to show");
+    crate::ui::window::within(&mut s, held, |s| {
+        assert_eq!((s.selected(), s.tab.as_str()), (Some("b"), crate::ui::panel_decisions::DECISIONS));
+        assert!(s.ov.inspector.is_open(), "its panel opens on Decisions");
+    });
+}
+
+#[test]
 fn a_banner_click_on_a_renamed_session_opens_its_current_id() {
     let mut s = crate::empty(Overview::default(), false);
     let mut tx = rune::Tx::default();
