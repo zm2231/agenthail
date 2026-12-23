@@ -37,6 +37,7 @@ jobs:
     if: needs.due.outputs.due == 'true'
     uses: ./.github/workflows/ci.yml
     permissions:
+      actions: read
       contents: read
       pull-requests: read
     with:

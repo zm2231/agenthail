@@ -90,7 +90,7 @@ jobs:
         with:
           sparse-checkout: scripts
       - id: find
-        name: Find the CI run that tested this commit on main
+        name: Find the CI runs that tested this code
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/release-source-proof.sh "$GITHUB_SHA"

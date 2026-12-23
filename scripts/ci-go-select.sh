@@ -3,10 +3,22 @@
 # surfaces, packages, skippable, selected (every selected package and suite) and go to
 # GITHUB_OUTPUT. A push, a merge-train branch and a stack whose base is unknown select
 # everything. go=false when a pull request changes nothing outside bake/, the app, which
-# the app jobs check, so the jobs that check the Go code and its tools skip.
+# the app jobs check, so the jobs that check the Go code and its tools skip. With
+# TESTED=true a pull request already tested this tree, so nothing is selected. base
+# is the commit the selection compares with, empty when it selected everything.
 # Needs EVENT, HEAD_REF, BASE, STACKED and STACK_BASE_REF.
 set -euo pipefail
 
+if [ "${TESTED:-}" = true ]; then
+	echo "a pull request already ran the Go checks on this tree"
+	{
+		echo "daemon=false"
+		echo "surfaces=false"
+		echo 'skippable=["verify-linux-daemon","verify-linux-surfaces","verify-linux-rest"]'
+		echo "go=false"
+	} >>"$GITHUB_OUTPUT"
+	exit 0
+fi
 if [ "$EVENT" != pull_request ] || [[ "$HEAD_REF" == train/* ]]; then
 	args=(-all)
 elif [ "$STACKED" = true ]; then
@@ -19,12 +31,18 @@ elif [ "$STACKED" = true ]; then
 else
 	args=(-base "$BASE")
 fi
-go=true
-if [ "${args[0]}" = -base ] && git diff --quiet "$(git merge-base "${args[1]}" HEAD)" HEAD -- . ':(exclude)bake/**'; then
+go=true base=""
+if [ "${args[0]}" = -base ]; then
+	base="$(git merge-base "${args[1]}" HEAD)"
+fi
+if [ -n "$base" ] && git diff --quiet "$base" HEAD -- . ':(exclude)bake/**'; then
 	go=false
 fi
 module="$(go list -m)"
 selected="$(go run ./scripts/go-test-select "${args[@]}")"
+if [ -n "$base" ] && [ "$selected" = "$(go run ./scripts/go-test-select -all)" ]; then
+	base=""
+fi
 daemon=false surfaces=false packages=()
 while read -r line; do
 	case "$line" in
@@ -47,4 +65,5 @@ echo "internal/daemon: $daemon; surfaces and Node hosts: $surfaces; other packag
 	echo "skippable=[$(IFS=,; echo "${skippable[*]+"${skippable[*]}"}")]"
 	echo "selected=$(tr '\n' ' ' <<<"$selected" | sed 's/ *$//')"
 	echo "go=$go"
+	echo "base=$base"
 } >>"$GITHUB_OUTPUT"

@@ -23,8 +23,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  tested-tree:
+    if: ${{ github.event_name == 'push' && !inputs.nightly }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      tested: ${{ steps.find.outputs.tested }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+      - id: find
+        name: Look for a pull request run that passed on this tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci-main-tested.sh
+
   gate:
-    if: ${{ (!github.event.pull_request.stack || github.event.pull_request.stack.position == github.event.pull_request.stack.size) }}
+    needs: tested-tree
+    if: ${{ !cancelled() && (!github.event.pull_request.stack || github.event.pull_request.stack.position == github.event.pull_request.stack.size) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -46,7 +66,7 @@ jobs:
           NIGHTLY: ${{ inputs.nightly }}
         run: scripts/ci-full-gate.sh
       - id: package
-        if: ${{ !inputs.nightly }}
+        if: ${{ !inputs.nightly && needs.tested-tree.outputs.tested != 'true' }}
         name: Decide whether the package inputs changed
         env:
           EVENT: ${{ github.event_name }}
@@ -56,7 +76,7 @@ jobs:
           STACK_BASE_REF: ${{ github.event.pull_request.stack.base.ref }}
         run: scripts/ci-inputs.sh package
       - id: app
-        if: ${{ !inputs.nightly }}
+        if: ${{ !inputs.nightly && needs.tested-tree.outputs.tested != 'true' }}
         name: Decide whether the app's inputs changed
         env:
           EVENT: ${{ github.event_name }}
@@ -210,6 +230,7 @@ jobs:
           scripts/test-ci-inputs.sh
           scripts/test-ci-failure-issue.sh
           scripts/test-ci-nightly.sh
+          scripts/test-ci-tested-tree.sh
           scripts/test-ios-ui-tests.sh
           scripts/ios-ui-tests.sh check
       - name: Push relay tests
@@ -256,6 +277,8 @@ jobs:
         run: scripts/ci-self-hosted.sh cleanup
 
   select:
+    needs: tested-tree
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -265,6 +288,7 @@ jobs:
       skippable: ${{ steps.select.outputs.skippable }}
       selected: ${{ steps.select.outputs.selected }}
       go: ${{ steps.select.outputs.go }}
+      base: ${{ steps.select.outputs.base }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -278,6 +302,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           STACKED: ${{ github.event.pull_request.stack != null }}
           STACK_BASE_REF: ${{ github.event.pull_request.stack.base.ref }}
+          TESTED: ${{ needs.tested-tree.outputs.tested }}
         run: scripts/ci-go-select.sh
 
   verify-linux-rest:
@@ -571,3 +596,24 @@ jobs:
           scripts/test-install-upgrade.sh
       - name: Verify install, upgrade, and uninstall
         run: scripts/test-pkg-install.sh dist/Agenthail-v0.0.0-ci-arm64.pkg
+
+  # Leaves the record that lets main skip, and a release accept, the tree this run tested.
+  record:
+    needs: [gate, select, verify, verify-linux, app-test, app-build, package]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - id: record
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: scripts/ci-tested-record.sh "$NEEDS"
+      - uses: actions/upload-artifact@v7
+        if: steps.record.outputs.name != ''
+        with:
+          name: ${{ steps.record.outputs.name }}
+          path: tested.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 90
