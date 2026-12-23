@@ -298,6 +298,12 @@ fn mac_shot() {
                 let mut rt = opened(&dir, size, |_| {}, data, dark);
                 shots.take(&mut rt, size, &format!("mac-{tag}-{name}-{look}"));
             }
+            for (after, tag) in [(Then::CatchUp, "catch-me-up-asking"), (Then::Unanswered, "catch-me-up-failed")] {
+                let dir = Dir::new("mac-pages");
+                let mut rt = opened(&dir, size, |_| {}, Data::Busy, dark);
+                then(&mut rt, after, 0.0);
+                shots.take(&mut rt, size, &format!("mac-{tag}-{name}-{look}"));
+            }
         }
     }
 }
@@ -358,6 +364,9 @@ fn catch_me_up_answers_above_your_move_on_a_phone() {
         assert!(named.len() <= 1, "{key} names the lead once: {named:?}");
         let words: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting && inside(e.rect)).filter_map(|e| e.text).collect();
         assert!(!words.iter().any(|t| t.contains(": Couldn't")), "{key} doesn't glue one error onto another: {words:?}");
+        if after == Then::Unanswered {
+            assert!(words.iter().any(|t| t == "Couldn't ask Product lead for a catch-up: the lead's chat can't be reached."), "one plain sentence: {words:?}");
+        }
     }
 }
 

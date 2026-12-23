@@ -50,14 +50,15 @@ fn lane(s: &App, key: &str, i: usize, items: &[&Work], k: &Kit) -> El {
     c
 }
 
-fn failed(key: &str, said: &str, k: &Kit) -> El {
+fn failed(s: &App, key: &str, said: &str, k: &Kit) -> El {
     let project = key.to_string();
+    let said_above = agenthail_ui::form::touch() && crate::ui::connect::unreached(s);
     row()
         .key("work-failed")
         .w_full()
         .gap(space::S12)
         .items_center()
-        .child(parts::words(said, META, theme::fail(), k).wrap().grow(1.0).min_w(0.0))
+        .children((!said_above).then(|| parts::words(said, META, theme::fail(), k).wrap().grow(1.0).min_w(0.0)))
         .child(Button::new("Retry").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(move |s: &mut App| crate::fetch_ledger(s, &project)).build(k).key("work-retry"))
 }
 
@@ -85,7 +86,7 @@ fn unread(s: &App, p: &Project, band: Option<f32>, k: &Kit) -> Option<El> {
         return None;
     }
     Some(super::beside_clock(band, match rows {
-        Some(Rows::Unavailable | Rows::Stale) => failed(key, NOT_LOADED, k),
+        Some(Rows::Unavailable | Rows::Stale) => failed(s, key, NOT_LOADED, k),
         _ => nothing_yet(s, p, k),
     }))
 }
@@ -116,13 +117,13 @@ pub fn section(s: &App, p: &Project, k: &Kit) -> El {
     if !has {
         c = c.child(parts::heading("Work", None, k));
         return match rows {
-            Some(Rows::Unavailable | Rows::Stale) => c.child(failed(key, NOT_LOADED, k)),
+            Some(Rows::Unavailable | Rows::Stale) => c.child(failed(s, key, NOT_LOADED, k)),
             _ => c.child(nothing_yet(s, p, k)),
         };
     }
     c = c.child(heading(s, key, k));
     if rows == Some(Rows::Stale) {
-        c = c.child(failed(key, LAST_HAD, k));
+        c = c.child(failed(s, key, LAST_HAD, k));
     }
     let board = s.ov.d.board(key);
     let listed = in_your_move(s, key);
@@ -151,7 +152,7 @@ pub fn touch_sections(s: &App, p: &Project, band: Option<f32>, k: &Kit) -> Vec<E
     let board = s.ov.d.board(key);
     let mut out = Vec::new();
     if s.ov.d.rows.get(key) == Some(&Rows::Stale) {
-        out.push(super::beside_clock(band.take(), failed(key, LAST_HAD, k)));
+        out.push(super::beside_clock(band.take(), failed(s, key, LAST_HAD, k)));
     }
     let listed = in_your_move(s, key);
     let unlisted = |i: usize| board.lanes[i].iter().copied().filter(|w| !listed.contains(&w.key())).collect::<Vec<_>>();

@@ -74,6 +74,18 @@ fn a_written_catch_up_shows_its_age_changes_since_and_text() {
 }
 
 #[test]
+fn a_catch_up_written_this_minute_says_just_now_and_offers_no_empty_changes_link() {
+    if !isolated("written_catchup::a_catch_up_written_this_minute_says_just_now_and_offers_no_empty_changes_link") {
+        return;
+    }
+    let dir = Dir::new("written-catchup-now");
+    let rt = written_at(&dir, "2026-11-27T10:00:00Z");
+    let shown = texts(&rt);
+    assert!(shown.iter().any(|t| t == "written just now"), "{shown:?}");
+    assert!(rt.presented("catchup-changes").is_none(), "nothing changed since, so there is nothing to jump to: {shown:?}");
+}
+
+#[test]
 fn a_catch_up_older_than_a_day_folds_to_its_heading_and_catch_me_up_again() {
     if !isolated("written_catchup::a_catch_up_older_than_a_day_folds_to_its_heading_and_catch_me_up_again") {
         return;

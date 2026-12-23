@@ -18,7 +18,7 @@ pub const DIGEST: &str = "overview-digest";
 
 pub enum Slot {
     Asking(String),
-    Failed { title: String, detail: Option<String> },
+    Failed(String),
     Written(Written),
     Empty,
 }
@@ -32,13 +32,13 @@ pub fn slot(s: &App, p: &Project) -> Slot {
     }
     match reply {
         Some(Reply::Asked(t) | Reply::Working(t)) => Slot::Asking(t),
-        Some(Reply::NoReply(reason)) => Slot::Failed { title: reason, detail: None },
+        Some(Reply::NoReply(reason)) => Slot::Failed(reason),
         replied @ Some(Reply::Replied { .. }) => feed::brief::written(&s.ov.d, b.and_then(|b| b.asked.as_ref()), replied.as_ref()).map_or(Slot::Empty, Slot::Written),
         None => match b.filter(|b| b.failed).and_then(|b| b.notice.clone()) {
-            Some(notice) => match notice.strip_prefix(crate::over::inbox::COULDNT_ASK) {
-                Some(why) => Slot::Failed { title: format!("Couldn't ask {who} for a catch-up."), detail: Some(why.to_string()) },
-                None => Slot::Failed { title: notice, detail: None },
-            },
+            Some(notice) => Slot::Failed(match notice.strip_prefix(crate::over::inbox::COULDNT_ASK) {
+                Some(why) => format!("Couldn't ask {who} for a catch-up: {}.", lower_first(why.trim().trim_end_matches('.'))),
+                None => notice,
+            }),
             None => Slot::Empty,
         },
     }
@@ -118,9 +118,16 @@ fn asking(status: &str, band: Option<f32>, k: &Kit) -> El {
     left_rule(col().w_full().gap(space::S4).child(super::beside_clock(band, head)).child(bars)).key("catchup-asking")
 }
 
-fn failed(title: &str, detail: Option<&str>, project: &str, k: &Kit) -> El {
-    let words = col().gap(space::S2).grow(1.0).min_w(0.0).child(parts::words(title, META, theme::fail(), k).wrap().w_full()).children(detail.map(|d| parts::words(d, META, theme::ink2(), k).wrap().w_full()));
-    row().key("catchup-failed").w_full().gap(space::S12).items_center().child(words).child(again_button("Try again", project, k))
+fn lower_first(said: &str) -> String {
+    let mut chars = said.chars();
+    match (chars.next(), chars.next()) {
+        (Some(first), Some(second)) if !second.is_uppercase() => format!("{}{}", first.to_lowercase(), &said[first.len_utf8()..]),
+        _ => said.to_string(),
+    }
+}
+
+fn failed(said: &str, project: &str, k: &Kit) -> El {
+    row().key("catchup-failed").w_full().gap(space::S12).items_center().child(parts::words(said, META, theme::fail(), k).wrap().grow(1.0).min_w(0.0)).child(again_button("Try again", project, k))
 }
 
 fn glyph(kind: Happened, k: &Kit) -> El {
@@ -196,7 +203,7 @@ fn digest(s: &App, p: &Project, lines: &[Line], since_written: bool, hours: f64,
 fn brief_el(s: &App, p: &Project, slot: &Slot, lines: &[Line], band: Option<f32>, k: &Kit, main_kit: &Kit) -> Option<El> {
     match slot {
         Slot::Asking(status) => Some(asking(status, band, k)),
-        Slot::Failed { title, detail } => Some(super::beside_clock(band, failed(title, detail.as_deref(), &p.key, k))),
+        Slot::Failed(said) => Some(super::beside_clock(band, failed(said, &p.key, k))),
         Slot::Written(w) => Some(written(s, p, w, changes_since(lines, &w.at), band, k, main_kit)),
         Slot::Empty => None,
     }

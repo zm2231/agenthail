@@ -77,7 +77,7 @@ fn touch_sentence(s: &App, p: &Project, k: &Kit) -> Option<El> {
         said.push(format!("{others} agent{} working", if others == 1 { "" } else { "s" }));
     }
     let line = (!said.is_empty()).then(|| parts::words(said.join(" · "), META, theme::ink2(), k).wrap().max_lines(2).key("overview-sentence"));
-    let saved = as_of(s).map(|at| row().child(parts::words(at, META, theme::ink3(), k).key("overview-saved-at")));
+    let saved = as_of(s).filter(|_| !crate::ui::connect::bar_shown(s)).map(|at| row().child(parts::words(at, META, theme::ink3(), k).key("overview-saved-at")));
     match (line, saved) {
         (None, None) => None,
         (Some(line), None) => Some(line),
