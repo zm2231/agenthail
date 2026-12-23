@@ -333,6 +333,19 @@ fn a_growing_result_reads_only_while_its_row_is_on_screen() {
     run_for(&mut rt, 1500, |_| {});
     assert_eq!(reads(&bodies, "ref/1").len(), before + 1, "once");
 
+    last = growing.step(&a, &bodies);
+    wait(&mut rt, "an update on screen reads at once", whole(&last));
+    let before = reads(&bodies, "ref/1").len();
+    last = growing.step(&a, &bodies);
+    wait(&mut rt, "the next read waits its turn", |s| matches!(s.panes["a"].expanding.get("r1"), Some(Loading::Pending(..))));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("b")));
+    run_for(&mut rt, 1500, |_| {});
+    assert_eq!(reads(&bodies, "ref/1").len(), before, "a read still waiting its turn when the chat is left doesn't happen");
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("a")));
+    wait(&mut rt, "coming back brings it up to date", whole(&last));
+    run_for(&mut rt, 1500, |_| {});
+    assert_eq!(reads(&bodies, "ref/1").len(), before + 1, "once");
+
     let w = crate::ui::window::open(&mut rt.state, "a");
     let key = crate::ui::window::key(w);
     let spec = rune::AppSpec::<App> { poll: Some(crate::ui::window::poll), on_key: Some(crate::on_key), ..rune::AppSpec::new("Session", (900.0, 2400.0), crate::placeholder, crate::ui::session_window) };
