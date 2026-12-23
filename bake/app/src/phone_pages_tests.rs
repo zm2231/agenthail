@@ -1229,6 +1229,40 @@ fn a_chat_scrolled_up_after_a_fold_keeps_that_place_through_the_next_fold() {
     }
 }
 
+#[test]
+fn turning_a_chat_scrolled_up_never_shows_a_frame_of_its_end() {
+    if !isolated("phone_pages::turning_a_chat_scrolled_up_never_shows_a_frame_of_its_end") {
+        return;
+    }
+    form::follow_width();
+    for (from, to) in [(Screen::Phone, Screen::Sideways), (Screen::Upright, Screen::Sideways), (Screen::Upright, Screen::Cover)] {
+        let dir = Dir::new("chat-turn-frames");
+        let mut rt = chat_open(&dir, from, Data::Busy, false, "a", Chat::Long);
+        rt.update(|s, _| crate::over::nav::catalog(s));
+        rt.frame(DT);
+        let (w, h) = from.size();
+        for _ in 0..3 {
+            drag(&mut rt, (w / 2.0, h * 0.3), (w / 2.0, h * 0.7), |rt| {
+                rt.frame(DT);
+            });
+        }
+        for _ in 0..60 {
+            rt.frame(DT);
+        }
+        let row = middle_row(&rt, "transcript-a", "/rows-a/").expect("a message is in the middle of the chat");
+        for screen in [to, from] {
+            rt.set_viewport(screen.size(), 1.0);
+            screen.shape(&mut rt);
+            for frame in 0..30 {
+                rt.frame(DT);
+                let end = rt.elements().into_iter().any(|e| !e.exiting && e.key.as_deref() == Some("item:a5") && rt.presented("transcript-a").is_some_and(|v| e.rect[1] < v.0[1] + v.0[3]));
+                assert!(!end || row_in_view(&rt, "transcript-a", &row), "{} -> {}: frame {frame} shows the chat's end instead of {row}", from.name(), screen.name());
+            }
+            assert!(row_in_view(&rt, "transcript-a", &row), "{} -> {}: {row} is in view", from.name(), screen.name());
+        }
+    }
+}
+
 fn keyed_at_middle(rt: &Runtime<App>, list: &str) -> Option<String> {
     let view = rt.presented(list)?.0;
     let mid = view[1] + view[3] / 2.0;

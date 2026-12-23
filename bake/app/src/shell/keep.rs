@@ -85,10 +85,15 @@ fn with<T>(list: &str, f: impl FnOnce(&mut Kept) -> T) -> T {
 pub fn kept<S: Screen + 'static>(list: &str, rows: Option<&str>, scroller: El) -> El {
     let (watched, laid) = (list.to_string(), list.to_string());
     let rows = rows.map(str::to_string);
+    let mounted = list.to_string();
     if UNDER.get() {
-        return scroller.scroll_anchor().chain_on_layout_tx(move |_: &mut S, _, tx| show(&laid, tx));
+        return scroller.scroll_anchor().on_mount(move |_: &mut S, tx| show(&mounted, tx)).chain_on_layout_tx(move |_: &mut S, _, tx| show(&laid, tx));
     }
-    scroller.scroll_anchor().chain_scroll_offset(move |at| watch(&watched, rows.as_deref(), at)).chain_on_layout_tx(move |s: &mut S, _, tx| restore(&laid, s.screen(), tx))
+    scroller
+        .scroll_anchor()
+        .chain_scroll_offset(move |at| watch(&watched, rows.as_deref(), at))
+        .on_mount(move |s: &mut S, tx| restore(&mounted, s.screen(), tx))
+        .chain_on_layout_tx(move |s: &mut S, _, tx| restore(&laid, s.screen(), tx))
 }
 
 fn watch(list: &str, rows: Option<&str>, at: ScrollPos) {
