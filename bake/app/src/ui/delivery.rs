@@ -21,6 +21,7 @@ pub enum Asked {
     Answer { session: String, ask: String },
     ShowSurface(String),
     ShowChat(String),
+    AddComputer,
 }
 
 thread_local! {
@@ -152,6 +153,10 @@ fn take_asked(s: &mut App) -> bool {
                 answer(s, &id, ask);
             }
             Asked::ShowSurface(surface) => crate::over::sessions::show_surface(s, surface),
+            Asked::AddComputer => {
+                crate::pairing::add_from_settings(s);
+                continue;
+            }
             Asked::ShowChat(id) => {
                 let id = feed::composer::current(&s.rekeyed, id).to_string();
                 crate::over::nav::go(s, agenthail_ui::nav::Route::session(&id));

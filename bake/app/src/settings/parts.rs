@@ -173,7 +173,11 @@ pub fn problem(value: impl Into<String>, k: &Kit) -> El {
 
 pub fn failure(s: &Prefs, f: &Failure, k: &Kit) -> El {
     let f = &super::explain(s, f);
-    let color = if f.denied || f.uncertain { theme::you() } else { theme::fail() };
+    let color = match f.denied || f.uncertain {
+        true if form::touch() => theme::ink2(),
+        true => theme::you(),
+        false => theme::fail(),
+    };
     wrapped(text(here(&f.message)).font(k.text(META)).color(color))
 }
 

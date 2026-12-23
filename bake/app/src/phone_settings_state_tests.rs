@@ -1,0 +1,203 @@
+use std::sync::atomic::Ordering;
+
+use super::*;
+use crate::settings::phone::{ALERTS, COMPUTERS, TEXT_SIZE};
+
+fn at(name: &str) -> bool {
+    isolated(&format!("settings_touch::state::{name}"))
+}
+
+fn begin(size: (f32, f32)) -> Runtime<Prefs> {
+    sample_computer();
+    form::follow_width();
+    MAY_WRITE.store(true, Ordering::Relaxed);
+    crate::pairing::answers_as("studio");
+    let mut rt = rune::App::new(crate::settings::app()).headless_runtime(size, Env { system_dark: true, scale: 1.0 });
+    rt.frame(DT);
+    rt
+}
+
+fn read(rt: &mut Runtime<Prefs>) {
+    rt.update(|s, _| crate::settings::reload(s));
+    until(rt, "every answer", |rt| rt.state.settings.is_some() && rt.state.base.is_some() && rt.state.preferences.is_some() && rt.state.dev.list.is_some() && crate::settings::quiet(&rt.state));
+}
+
+fn goto(rt: &mut Runtime<Prefs>, page: usize) {
+    rt.update(move |s, _| crate::settings::touch::opened(s, Some(page)));
+    settle(rt);
+}
+
+fn times(rt: &Runtime<Prefs>, words: &str) -> usize {
+    rt.elements().iter().filter(|e| !e.exiting && e.path.contains("settings-front") && e.text.as_deref().is_some_and(|t| t.contains(words))).count()
+}
+
+fn control(rt: &Runtime<Prefs>, label: &str) -> rune::ElementInfo {
+    rt.elements().into_iter().find(|e| !e.exiting && e.role == "switch" && e.label.as_deref() == Some(label)).unwrap_or_else(|| panic!("{label} is on screen"))
+}
+
+fn tap(rt: &mut Runtime<Prefs>, label: &str) {
+    let e = control(rt, label);
+    let (x, y) = (e.rect[0] + e.rect[2] / 2.0, e.rect[1] + e.rect[3] / 2.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(rt);
+}
+
+fn written() -> Vec<String> {
+    WRITTEN.lock().unwrap().clone()
+}
+
+const EVERY: [usize; 6] = [ALERTS, TEXT_SIZE, usage::TAB, 4, 0, COMPUTERS];
+const LEAD: &str = "Only the lead's completions in projects with a lead";
+
+#[test]
+fn a_computer_that_never_answered_is_said_once_and_the_macs_pages_stay_away() {
+    if !at("a_computer_that_never_answered_is_said_once_and_the_macs_pages_stay_away") {
+        return;
+    }
+    TROUBLE.store(GONE, Ordering::Relaxed);
+    let mut rt = begin((PHONE.0, 3000.0));
+    read(&mut rt);
+    for page in EVERY {
+        goto(&mut rt, page);
+        assert_eq!(times(&rt, "Can't reach studio."), 1, "page {page}");
+        for words in ["didn't answer", "Couldn't", "Pair an iPhone", "Accent", "Compaction", "this computer"] {
+            assert_eq!(times(&rt, words), 0, "page {page} says {words:?}");
+        }
+    }
+}
+
+#[test]
+fn a_computer_that_stops_answering_keeps_what_was_read_and_turns_its_controls_off() {
+    if !at("a_computer_that_stops_answering_keeps_what_was_read_and_turns_its_controls_off") {
+        return;
+    }
+    VIEW_ONLY.store(true, Ordering::Relaxed);
+    let mut rt = begin((PHONE.0, 3000.0));
+    read(&mut rt);
+    goto(&mut rt, ALERTS);
+    TROUBLE.store(GONE, Ordering::Relaxed);
+    read(&mut rt);
+    assert_eq!(times(&rt, "What shows may be out of date."), 1);
+    tap(&mut rt, LEAD);
+    assert!(written().is_empty(), "a choice the computer can't hear isn't sent: {:?}", written());
+    goto(&mut rt, COMPUTERS);
+    assert_eq!((times(&rt, "laptop"), times(&rt, "Can't reach studio.")), (0, 1), "this sample has no other computers when paired");
+    goto(&mut rt, 0);
+    assert!(rt.state.base.as_ref().is_some_and(|b| b.is_ok()));
+    TROUBLE.store(0, Ordering::Relaxed);
+    rt.update(|s, _| crate::settings::retry_now(s));
+    until(&mut rt, "the computer again", |rt| times(rt, "Can't reach studio.") == 0 && crate::settings::quiet(&rt.state));
+    goto(&mut rt, ALERTS);
+    tap(&mut rt, LEAD);
+    until(&mut rt, "the choice", |_| written().iter().any(|w| w.starts_with("PUT /api/v1/notification-preferences")));
+}
+
+#[test]
+fn a_server_error_is_said_once_with_its_cause_behind_a_tap() {
+    if !at("a_server_error_is_said_once_with_its_cause_behind_a_tap") {
+        return;
+    }
+    TROUBLE.store(FAILS, Ordering::Relaxed);
+    let mut rt = begin((PHONE.0, 3000.0));
+    read(&mut rt);
+    for page in [ALERTS, 0, 4] {
+        goto(&mut rt, page);
+        assert_eq!((times(&rt, "Couldn't read this from studio."), times(&rt, "database is locked"), times(&rt, "Can't reach")), (1, 0, 0), "page {page}");
+    }
+    press(&mut rt, "settings-unread-why");
+    assert_eq!(times(&rt, "database is locked"), 1);
+}
+
+fn paired(id: &str) -> feed::computers::Computer {
+    feed::computers::Computer::new(id, id, &std::env::var("AGENTHAIL_API_URL").unwrap(), "sample")
+}
+
+#[test]
+fn what_a_phone_may_change_is_remembered_for_each_computer_and_a_fresh_answer_wins() {
+    if !at("what_a_phone_may_change_is_remembered_for_each_computer_and_a_fresh_answer_wins") {
+        return;
+    }
+    let mut rt = begin((PHONE.0, 3000.0));
+    feed::computers::open(vec![paired("desk"), paired("attic")], Some("desk"));
+    let layout = |rt: &Runtime<Prefs>| crate::settings::phone::listed(&rt.state, 5);
+    assert!(!layout(&rt), "nothing known draws the pages of a phone that may only look");
+    read(&mut rt);
+    assert!(layout(&rt));
+    TROUBLE.store(GONE, Ordering::Relaxed);
+    rt.update(|s, _| crate::settings::touch::restart(s));
+    read(&mut rt);
+    assert!(layout(&rt), "the pages stay while the computer is away");
+    goto(&mut rt, 1);
+    assert!(rt.elements().iter().all(|e| e.exiting || !e.path.contains("settings-scroll") || e.role != "switch"), "and none of its controls is offered from memory");
+    feed::computers::with(|b| b.choose("attic"));
+    rt.update(|s, _| crate::settings::touch::restart(s));
+    read(&mut rt);
+    assert!(!layout(&rt), "another computer starts from nothing");
+    feed::computers::with(|b| b.choose("desk"));
+    TROUBLE.store(0, Ordering::Relaxed);
+    VIEW_ONLY.store(true, Ordering::Relaxed);
+    rt.update(|s, _| crate::settings::touch::restart(s));
+    assert!(layout(&rt));
+    read(&mut rt);
+    assert!(!layout(&rt), "a fresh no replaces the yes");
+    VIEW_ONLY.store(false, Ordering::Relaxed);
+    read(&mut rt);
+    assert!(layout(&rt), "and a fresh yes replaces the no");
+}
+
+#[test]
+fn a_change_with_no_answer_stays_on_the_page_as_neither_done_nor_failed() {
+    if !at("a_change_with_no_answer_stays_on_the_page_as_neither_done_nor_failed") {
+        return;
+    }
+    VIEW_ONLY.store(true, Ordering::Relaxed);
+    let mut rt = begin((PHONE.0, 3000.0));
+    read(&mut rt);
+    goto(&mut rt, ALERTS);
+    TROUBLE.store(UNSURE, Ordering::Relaxed);
+    tap(&mut rt, LEAD);
+    until(&mut rt, "the note", |rt| times(rt, "didn't confirm") == 1 && crate::settings::quiet(&rt.state));
+    read(&mut rt);
+    assert_eq!(times(&rt, "studio didn't confirm this change, so it may or may not have been made."), 1, "reading again doesn't clear it");
+    assert_eq!(times(&rt, "Can't reach"), 0);
+}
+
+#[test]
+fn a_text_size_picked_while_the_computer_is_away_applies_at_once_and_is_saved_later() {
+    if !at("a_text_size_picked_while_the_computer_is_away_applies_at_once_and_is_saved_later") {
+        return;
+    }
+    VIEW_ONLY.store(true, Ordering::Relaxed);
+    let mut rt = begin((PHONE.0, 3000.0));
+    TROUBLE.store(GONE, Ordering::Relaxed);
+    let dir = Dir::new("text-size-away");
+    let mut main = runtime(app(sessions(&["a"]), &dir), PHONE);
+    main.update(|s, _| s.hosts = feed::host::Hosts::local());
+    main.update(|s, _| s.hosts.connected(feed::host::Endpoint::local().unwrap().client().unwrap()));
+    read(&mut rt);
+    goto(&mut rt, TEXT_SIZE);
+    crate::ui::text_size::choose(1.3);
+    let turn = |main: &mut Runtime<App>, rt: &mut Runtime<Prefs>| {
+        main.frame(DT);
+        rt.frame(DT);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    let started = std::time::Instant::now();
+    while !crate::ui::text_size::unsaved() {
+        assert!(started.elapsed() < WAIT, "the save never failed");
+        turn(&mut main, &mut rt);
+    }
+    settle(&mut rt);
+    assert_eq!(crate::ui::text_size::now(), 1.3);
+    assert_eq!(times(&rt, "studio hasn't saved it yet"), 1);
+    TROUBLE.store(0, Ordering::Relaxed);
+    rt.update(|s, _| crate::settings::retry_now(s));
+    let started = std::time::Instant::now();
+    while crate::ui::text_size::unsaved() {
+        assert!(started.elapsed() < WAIT, "it was never saved");
+        turn(&mut main, &mut rt);
+    }
+    assert!(written().iter().any(|w| w.starts_with("POST /api/v1/ui") && w.contains("= 1.3")), "{:?}", written());
+}

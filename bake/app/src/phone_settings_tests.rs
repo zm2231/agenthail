@@ -376,3 +376,52 @@ fn settings_shot_allowed_whole() {
     VIEW_ONLY.store(false, Ordering::Relaxed);
     whole(&mut shots, "allowed");
 }
+
+fn mac_usage() -> serde_json::Value {
+    let mut sets = day_to_day("/api/v1/usage").unwrap();
+    let accounts = sets["sets"][2]["accounts"].as_array_mut().unwrap();
+    for (id, label, status) in [("three", "sam.third@example.com", "disabled"), ("four", "sam.fourth@example.com", "cooling"), ("five", "sam.fifth@example.com", "unavailable")] {
+        let mut one = accounts[1].clone();
+        (one["id"], one["label"], one["status"]) = (json!(id), json!(label), json!(status));
+        accounts.push(one);
+    }
+    sets["sets"].as_array_mut().unwrap().push(json!({"host": "studio", "hostId": "h1", "local": true, "provider": "proxy", "proxy": {"id": "y", "name": "backup"}, "accounts": [], "problem": "backup: connection refused"}));
+    sets
+}
+
+#[test]
+fn settings_shot_mac_usage() {
+    let name = "settings_shot_mac_usage";
+    if std::env::var_os("AGENTHAIL_SHOT_DIR").is_none() || !isolated(&format!("settings_touch::phone::{name}")) {
+        return;
+    }
+    let Some(mut shots) = Shots::new() else { return };
+    let size = (1000.0, 760.0);
+    let resets = ago(-120);
+    let root = json!({"root": "/roots/default", "name": "default"});
+    let chats = vec![
+        session("a", 1, json!({"name": "Release", "claudeConfigRoot": root})),
+        session("b", 1, json!({"name": "Front end", "claudeConfigRoot": root, "display": {"kind": "limited"}, "limitResume": {"state": "waiting", "resetsAt": resets}})),
+    ];
+    for (look, dark) in [("dark", true), ("light", false)] {
+        let dir = Dir::new(&format!("mac-usage-{look}"));
+        let mut mac = runtime(app(chats.clone(), &dir), size);
+        mac.set_system_dark(dark);
+        let sets: Vec<feed::prefer::Set> = feed::reply::parse(mac_usage()["sets"].clone()).unwrap();
+        mac.update(move |s, _| {
+            s.accounts.open = true;
+            s.accounts.sets = Some(Ok(sets));
+        });
+        for _ in 0..90 {
+            mac.frame(DT);
+        }
+        shots.take(&mut mac, size, &format!("mac-usage-{look}-1"));
+        for part in 2..=3 {
+            mac.wheel(size.0 / 2.0, size.1 / 2.0, -420.0);
+            for _ in 0..90 {
+                mac.frame(DT);
+            }
+            shots.take(&mut mac, size, &format!("mac-usage-{look}-{part}"));
+        }
+    }
+}

@@ -74,7 +74,7 @@ fn history(s: &mut Prefs) {
 }
 
 pub fn opened(s: &mut Prefs) {
-    if s.tab != TAB || super::view_only(s) {
+    if s.tab != TAB || super::standing::paired(s) {
         return;
     }
     history(s);
@@ -100,7 +100,7 @@ pub fn changed(s: &mut Prefs) {
 
 pub fn scope(s: &Prefs) -> Scope {
     let device = crate::look::device();
-    if (s.appearance.here || super::view_only(s)) && !device.is_empty() { Scope::ThisComputer(device) } else { Scope::Everywhere }
+    if (s.appearance.here || super::standing::paired(s)) && !device.is_empty() { Scope::ThisComputer(device) } else { Scope::Everywhere }
 }
 
 pub fn history_settled(s: &Prefs) -> bool {
@@ -108,7 +108,7 @@ pub fn history_settled(s: &Prefs) -> bool {
 }
 
 pub fn writing(s: &Prefs) -> bool {
-    s.appearance.writing
+    s.appearance.writing || super::standing::away(s)
 }
 
 pub fn write(s: &mut Prefs, change: Change) {
@@ -151,7 +151,7 @@ pub fn slide(s: &mut Prefs, key: &'static str, label: &str, value: f32, done: bo
 }
 
 fn thumbs(s: &mut Prefs) {
-    if super::view_only(s) {
+    if super::standing::paired(s) {
         return;
     }
     let dark = agenthail_ui::theme::paint().dark;
@@ -187,7 +187,7 @@ pub fn follow(s: &mut Prefs) {
 }
 
 fn want_chosen(s: &mut Prefs, view: &fl::View) {
-    if super::view_only(s) {
+    if super::standing::paired(s) {
         return;
     }
     if let fl::Wallpaper::Image(path) = fl::Look::from_view(view).wallpaper(agenthail_ui::theme::paint().dark) {
@@ -211,7 +211,7 @@ fn want_thumb(s: &mut Prefs, path: &str) {
 }
 
 pub fn load_waiting(s: &mut Prefs) {
-    if super::view_only(s) {
+    if super::standing::paired(s) {
         for path in std::mem::take(&mut s.appearance.waiting) {
             s.appearance.asked.remove(&path);
         }

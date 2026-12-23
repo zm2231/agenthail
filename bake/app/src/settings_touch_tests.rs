@@ -74,6 +74,7 @@ fn answer_with(answers: Answers) {
 const FAILS: u8 = 1;
 const GONE: u8 = 2;
 const SLOW: u8 = 3;
+const UNSURE: u8 = 4;
 static TROUBLE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 const LONG: &str = "acomputerwhosenameisaslongasanynameisallowedtobeandhasnohyphensx";
@@ -81,6 +82,9 @@ const LONG: &str = "acomputerwhosenameisaslongasanynameisallowedtobeandhasnohyph
 static LONG_NAMES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static VIEW_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const NEEDS_SETTINGS: [&str; 6] = ["/api/v1/settings", "/api/v1/signin", "/api/v1/claude/remote-control", "/api/v1/claude/compact-settings", "/api/v1/devices", "/api/v1/pairings"];
+
+static MAY_WRITE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static WRITTEN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 static PAIRINGS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
@@ -110,13 +114,17 @@ fn sample_computer() {
                         length = n.trim().parse().unwrap();
                     }
                 }
-                let _ = std::io::Read::read_exact(&mut from, &mut vec![0; length]);
+                let mut sent = vec![0; length];
+                let _ = std::io::Read::read_exact(&mut from, &mut sent);
                 let pairing = first.contains(" /api/v1/pairings");
                 if pairing {
                     PAIRINGS.lock().unwrap().push(first.clone());
                     std::thread::sleep(std::time::Duration::from_millis(200));
                 }
-                if !pairing && !first.starts_with("GET ") {
+                let writes = !pairing && !first.starts_with("GET ");
+                if writes && MAY_WRITE.load(std::sync::atomic::Ordering::Relaxed) {
+                    WRITTEN.lock().unwrap().push(format!("{first} {}", String::from_utf8_lossy(&sent)));
+                } else if writes {
                     eprintln!("looking at settings changed something: {first}");
                     std::process::exit(9);
                 }
@@ -124,6 +132,7 @@ fn sample_computer() {
                 let trouble = TROUBLE.load(std::sync::atomic::Ordering::Relaxed);
                 match trouble {
                     GONE => return,
+                    UNSURE if writes => return,
                     SLOW => std::thread::sleep(std::time::Duration::from_secs(600)),
                     _ => {}
                 }
@@ -624,7 +633,7 @@ fn a_healthy_agent_says_so_once_and_keeps_the_rest_behind_details() {
         }
     });
     settle(&mut rt);
-    assert!(says(&rt, "Healthy") && !says(&rt, "Ready") && !says(&rt, "ws://127") && !says(&rt, "stays available"));
+    assert!(says(&rt, "Ready") && !says(&rt, "Healthy") && !says(&rt, "ws://127") && !says(&rt, "stays available"));
     assert!(says(&rt, "Notion isn't available right now."), "a failure says why without a tap");
     press(&mut rt, "settings-details-codex");
     assert!(says(&rt, "stays available in the background."));
@@ -637,11 +646,11 @@ fn a_computer_that_cannot_be_reached_keeps_the_technical_reason_behind_details()
         return;
     }
     let mut rt = phone((PHONE.0, 4000.0));
-    show(&mut rt, TABS.iter().position(|t| *t == "Devices").unwrap());
-    assert!(says(&rt, "Unreachable"));
+    show(&mut rt, crate::settings::phone::COMPUTERS);
+    assert!(says(&rt, "Can't be reached"));
     let technical = |rt: &Runtime<Prefs>| rt.elements().iter().any(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.contains("i/o timeout")));
     assert!(!technical(&rt));
-    press(&mut rt, "settings-details-host-h3");
+    press(&mut rt, "settings-computer-h3");
     assert!(technical(&rt));
 }
 
@@ -1067,3 +1076,6 @@ fn scrolling_with_a_finger_on_a_slider_moves_the_page_and_not_the_slider() {
 
 #[path = "phone_settings_tests.rs"]
 mod phone;
+
+#[path = "phone_settings_state_tests.rs"]
+mod state;

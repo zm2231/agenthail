@@ -28,6 +28,18 @@ thread_local! {
     static CHATS: RefCell<Arc<Vec<Session>>> = RefCell::default();
 }
 
+impl Overview {
+    pub fn shows(&self, id: &str) -> bool {
+        self.shown.contains(id)
+    }
+
+    pub fn flip(&mut self, id: &str) {
+        if !self.shown.remove(id) {
+            self.shown.insert(id.to_string());
+        }
+    }
+}
+
 pub fn initial() -> Overview {
     let (tally, needs) = LIVE.with(|l| l.borrow().clone());
     Overview { tally, needs, ..Overview::default() }
@@ -97,7 +109,7 @@ fn ask(s: &mut Prefs) {
     write(s, "permissions-ask", Section::Overview, &[], |c| c.request_permissions());
 }
 
-fn fix(s: &mut Prefs, card: &Card, fix: &Fix) {
+pub fn fix(s: &mut Prefs, card: &Card, fix: &Fix) {
     match fix {
         Fix::BrowserSignIn => super::signin::show(s),
         Fix::Repair { action, .. } => repair(s, card.surface.clone(), action.clone()),
@@ -115,7 +127,7 @@ fn grant_row(g: &Grant, k: &Kit) -> El {
         Standing::Unchecked => theme::ink3(),
     };
     let mut line = parts::spread(row().w_full().gap(12.0).items_center().px(16.0).py(8.0)).child(parts::told(text(g.title()).font(k.text(BODY)).color(theme::ink()))).child(dot(g.state_label(), color, k)).child(el().grow(1.0));
-    if !g.granted() && !g.url.is_empty() && !agenthail_ui::form::touch() {
+    if !g.granted() && !g.url.is_empty() {
         let url = g.url.clone();
         line = line.child(
             parts::button("Open System Settings")
@@ -140,13 +152,7 @@ fn permissions(s: &Prefs, k: &Kit) -> Option<El> {
         rows.push(parts::problem(problem, k));
     }
     rows.extend(state.grants.iter().map(|g| grant_row(g, k)));
-    if agenthail_ui::form::touch() {
-        if !state.grants.iter().any(|g| g.standing() == Standing::Refused) {
-            return Some(section("Privacy permissions", rows, state.held_by(), k));
-        }
-        let words = format!("macOS asks for these on its own screen. Open Agenthail's Settings on {} to allow them.", crate::pairing::here());
-        rows.push(row().w_full().px(16.0).py(12.0).child(parts::lead(parts::wrapped(text(words).font(k.text(META)).color(theme::ink2())))).key("settings-permissions-there"));
-    } else if state.askable() {
+    if state.askable() {
         let asking = saving(s, "permissions-ask");
         let button = parts::button("Ask macOS").control_size(ControlSize::Small).disabled(asking || busy(s)).on_press(ask).build(k).key("settings-permissions-ask");
         rows.push(
@@ -164,16 +170,12 @@ pub fn details(s: &Prefs, id: &str, lines: &[String], k: &Kit) -> Option<El> {
     if lines.is_empty() {
         return None;
     }
-    let open = s.overview.shown.contains(id);
+    let open = s.overview.shows(id);
     let key = format!("settings-details-{id}");
     let id = id.to_string();
     let toggle = parts::button("Details")
         .control_size(ControlSize::Small)
-        .on_press(move |s: &mut Prefs| {
-            if !s.overview.shown.remove(&id) {
-                s.overview.shown.insert(id.clone());
-            }
-        })
+        .on_press(move |s: &mut Prefs| s.overview.flip(&id))
         .build(k)
         .key(key);
     let mut out = col().w_full().gap(4.0).child(row().child(toggle));
@@ -211,9 +213,8 @@ fn card_view(s: &Prefs, card: &Card, k: &Kit) -> El {
         parts::button("Show chats")
             .control_size(ControlSize::Small)
             .help(format!("Show every {} chat in the main window", card.name))
-            .on_press(move |s: &mut Prefs| {
+            .on_press(move |_: &mut Prefs| {
                 crate::ui::delivery::ask(crate::ui::delivery::Asked::ShowSurface(surface.clone()));
-                super::touch::away(s);
             })
             .build(k)
             .key(format!("settings-sessions-{}", card.surface)),
@@ -227,15 +228,11 @@ fn card_view(s: &Prefs, card: &Card, k: &Kit) -> El {
             body = body.children(details(s, &card.surface, &p.details, k));
         }
         None => {
-            let touch = agenthail_ui::form::touch();
-            if !touch {
-                body = body.child(text(card.detail.clone()).font(k.text(META)).color(theme::ink2()).wrap());
-            }
-            if let Some(a) = card.availability.as_ref().filter(|_| !touch) {
+            body = body.child(text(card.detail.clone()).font(k.text(META)).color(theme::ink2()).wrap());
+            if let Some(a) = &card.availability {
                 body = body.child(parts::wrapped(text(a.clone()).font(k.text(META)).color(theme::ink2())));
             }
-            let more = if touch { card.more() } else { card.advice.clone() };
-            body = body.children(details(s, &card.surface, &more, k));
+            body = body.children(details(s, &card.surface, &card.advice, k));
         }
     }
     body

@@ -259,6 +259,7 @@ pub struct Failure {
     pub scope: &'static str,
     pub denied: bool,
     pub uncertain: bool,
+    pub unreached: bool,
 }
 
 pub const NO_SETTINGS_SCOPE: &str = "This app's sign-in doesn't include the settings permission, so it can't read or change these here.";
@@ -269,12 +270,12 @@ pub fn scope_message(scope: &str) -> &'static str {
 }
 
 fn refused(scope: &'static str) -> Failure {
-    Failure { message: format!("The daemon refused this app's sign-in here: it lacks the {scope} permission or is no longer valid."), scope, denied: true, uncertain: false }
+    Failure { message: format!("The daemon refused this app's sign-in here: it lacks the {scope} permission or is no longer valid."), scope, denied: true, uncertain: false, unreached: false }
 }
 
 impl Failure {
     pub fn new(message: impl Into<String>) -> Failure {
-        Failure { message: message.into(), scope: "", denied: false, uncertain: false }
+        Failure { message: message.into(), scope: "", denied: false, uncertain: false, unreached: false }
     }
 }
 
@@ -283,17 +284,19 @@ pub(crate) fn read_failure(scope: &'static str, status: u16, body: &str) -> Fail
         return refused(scope);
     }
     let reply = serde_json::from_str::<Value>(body).unwrap_or_default();
-    let message = reply["error"]["message"].as_str().map(str::to_string).unwrap_or_else(|| if status == 0 { body.to_string() } else { crate::catalog::status_words(status) });
-    Failure::new(message)
+    let said = reply["error"]["message"].as_str().map(str::to_string);
+    let unreached = status == 0 || (said.is_none() && matches!(status, 502..=504));
+    let message = said.unwrap_or_else(|| if status == 0 { body.to_string() } else { crate::catalog::status_words(status) });
+    Failure { unreached, ..Failure::new(message) }
 }
 
 pub(crate) fn write_failure(scope: &'static str, error: RespondError) -> Failure {
     if error.status == 401 || error.status == 403 {
         return refused(scope);
     }
-    let uncertain = error.maybe_delivered;
+    let (uncertain, unreached) = (error.maybe_delivered, !error.answered);
     let message = if uncertain { format!("The daemon didn't confirm the change ({}). What shows is what it reports now.", error.message) } else { error.message };
-    Failure { uncertain, ..Failure::new(message) }
+    Failure { uncertain, unreached, ..Failure::new(message) }
 }
 
 pub(crate) fn read<T: DeserializeOwned>(client: &Client, path: &str, scope: &'static str) -> Result<T, Failure> {

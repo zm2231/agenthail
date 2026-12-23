@@ -39,6 +39,10 @@ impl Reads for Prefs {
         true
     }
 
+    fn away(&self) -> bool {
+        super::standing::away(self)
+    }
+
     fn show(&mut self, chat: &str) {
         delivery::ask(Asked::ShowChat(chat.to_string()));
         super::touch::away(self);
