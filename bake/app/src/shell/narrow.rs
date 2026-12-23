@@ -228,7 +228,7 @@ fn frame_in(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, shape: S
         None => front,
     };
     let front = if sidebar.is_some() { swipe::sideways(front, move |s: &mut App, d, tx| swipe::page(s, d, shape.form, far, still, tx)) } else { front };
-    let mut root = el().key("one-page").w_full().h_full().clip_soft(0.0).children(swipe::under(s)).child(front.child(main));
+    let mut root = el().key("one-page").on_layout_tx(|_: &mut App, r, tx| page_starts(r[0], tx)).w_full().h_full().clip_soft(0.0).children(swipe::under(s)).child(front.child(main));
     if let Some(sidebar) = sidebar {
         root = root.children(drawer(s, sidebar, shape, still, &k)).on_edge_drag(SwipeEdge::Left, EDGE_SWIPE, move |s: &mut App, d: &mut Drag, tx: &mut Tx| swipe::edge(s, d, shape.form, far, still, tx));
     }
@@ -236,6 +236,11 @@ fn frame_in(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, shape: S
         root = root.children(sheet(s, d, shape, still, main_kit));
     }
     root
+}
+
+fn page_starts(x: f32, tx: &mut Tx) {
+    crate::device::page_starts(x);
+    tx.live_only();
 }
 
 fn pane(s: &App, body: El, still: bool) -> El {
@@ -249,7 +254,7 @@ fn pane(s: &App, body: El, still: bool) -> El {
         None => front,
     };
     let front = swipe::sideways(front, move |s: &mut App, d, tx| swipe::pane(s, d, still, tx));
-    el().key("page-pane").w_full().h_full().clip_soft(0.0).children(swipe::under(s)).child(front.child(body))
+    el().key("page-pane").on_layout_tx(|_: &mut App, r, tx| page_starts(r[0], tx)).w_full().h_full().clip_soft(0.0).children(swipe::under(s)).child(front.child(body))
 }
 
 pub fn wide(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, mut page: Page, main_kit: &Kit) -> El {

@@ -108,20 +108,22 @@ pub fn settle(s: &mut Prefs) -> bool {
     }
 }
 
-fn swiped(s: &mut Prefs, d: &Drag, far: f32, still: bool, tx: &mut Tx) {
+fn swiped(s: &mut Prefs, d: &mut Drag, far: f32, still: bool, tx: &mut Tx) {
     match d.phase {
         Phase::Down => match s.touch.slide.as_ref().map(|slide| slide.lands) {
             Some(lands) => finish(s, lands.is_some_and(|(_, commit)| commit)),
             None => tx.live_only(),
         },
         Phase::Move => {
-            if s.touch.slide.is_some() {
+            let (was, open, by) = (s.touch.slide.is_some(), s.touch.open, d.dx);
+            let follows = swipe::follows(d, by, was, || open);
+            if was || !follows {
                 tx.live_only();
-            } else if d.dx <= 0.0 || !s.touch.open {
-                return tx.live_only();
-            } else {
-                s.touch.slide = Some(Slide { far: far.max(1.0), moving: Live::new([0.0, 0.0]), under: Live::new([0.0, 0.0]), lands: None });
             }
+            if !follows {
+                return;
+            }
+            s.touch.slide.get_or_insert_with(|| Slide { far: far.max(1.0), moving: Live::new([0.0, 0.0]), under: Live::new([0.0, 0.0]), lands: None });
             if let Some(slide) = s.touch.slide.as_ref().filter(|slide| slide.lands.is_none()) {
                 slide.track(d.dx);
             }

@@ -1277,6 +1277,46 @@ fn only_a_finger_going_sideways_takes_the_page_and_the_edge_alone_pulls_a_sideba
 }
 
 #[test]
+fn a_swipe_that_turned_round_or_outlived_its_screen_leaves_everything_as_it_was() {
+    if !isolated("narrow::a_swipe_that_turned_round_or_outlived_its_screen_leaves_everything_as_it_was") {
+        return;
+    }
+    let dir = Dir::new("narrow-swipe-turned");
+    for (size, other) in [(PHONE, UPRIGHT), (UPRIGHT, PHONE), (SIDEWAYS, UPRIGHT)] {
+        let mut rt = opened(&dir, size);
+        let mut finger = Finger(0.0);
+        let (front, _) = deep(&mut rt);
+        rt.update(|s, _| crate::ui::paste::set_composer(s, "a draft for a"));
+        settle(&mut rt);
+        let [x, _, w, _] = rect(&rt, &front);
+        let from = x + w * 0.4;
+
+        finger.pull(&mut rt, from, from - 60.0, 300.0);
+        for i in 1..=10 {
+            finger.touch(&mut rt, rune::TouchPhase::Moved, from - 60.0 + 20.0 * i as f32, 300.0, 0.02);
+            assert_eq!(rect(&rt, &front)[0], x, "{size:?}: a finger that set off the other way never takes the page");
+        }
+        finger.lift(&mut rt, from + 140.0, 300.0);
+        assert_eq!(rt.state.route(), Some(&Route::session("a")), "{size:?}");
+
+        finger.pull(&mut rt, from, from + 140.0, 300.0);
+        finger.touch(&mut rt, rune::TouchPhase::Cancelled, from + 140.0, 300.0, 0.01);
+        std::thread::sleep(std::time::Duration::from_millis(350));
+        settle(&mut rt);
+        assert_eq!((rt.state.route(), rect(&rt, &front)[0]), (Some(&Route::session("a")), x), "{size:?}: taken away by the system");
+
+        finger.pull(&mut rt, from, from + 140.0, 300.0);
+        rt.set_viewport(other, 1.0);
+        settle(&mut rt);
+        assert!(!crate::shell::swipe::sliding(&rt.state), "{size:?}: folding ends the swipe");
+        finger.touch(&mut rt, rune::TouchPhase::Moved, from + 150.0, 300.0, 0.05);
+        assert!(!crate::shell::swipe::sliding(&rt.state), "{size:?}: and the finger doesn't pick it up again");
+        finger.lift(&mut rt, from + 150.0, 300.0);
+        assert_eq!((rt.state.route(), rt.state.composer.text.as_str()), (Some(&Route::session("a")), "a draft for a"), "{size:?}");
+    }
+}
+
+#[test]
 fn a_swipe_on_the_first_page_pulls_the_sidebar_in_and_an_open_sheet_follows_its_grip() {
     if !isolated("narrow::a_swipe_on_the_first_page_pulls_the_sidebar_in_and_an_open_sheet_follows_its_grip") {
         return;

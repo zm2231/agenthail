@@ -1,7 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
 
-use agenthail_ui::form::Form;
+use agenthail_ui::form::{self, Fold, Form};
 use agenthail_ui::nav::{Event, Nav, step};
 use agenthail_ui::wake;
 use rune::{Anim, Drag, El, Live, Phase, Spring, TextEdit, Transition, Tx};
@@ -12,6 +12,9 @@ use crate::App;
 const FAR: f32 = 80.0;
 const FAST: f32 = 500.0;
 const TURNED_BACK: f32 = -100.0;
+const WRONG_WAY: f32 = -8.0;
+const CARRYING: f32 = 1.0;
+const REFUSED: f32 = 2.0;
 pub const UNDER_LAG: f32 = 0.3;
 const UNDER_SHADE: f32 = 0.2;
 pub const LANDS_IN: Duration = Duration::from_millis(320);
@@ -31,9 +34,16 @@ struct Before {
     drawn: RefCell<Option<El>>,
 }
 
+type Screen = (Form, (f32, f32), Option<Fold>);
+
+fn screen() -> Screen {
+    let shape = form::shape();
+    (shape.form, shape.size, shape.fold)
+}
+
 pub struct Slide {
     pub what: What,
-    form: Form,
+    screen: Screen,
     from: usize,
     far: f32,
     moving: Live<[f32; 2]>,
@@ -164,7 +174,7 @@ fn begin(s: &mut App, what: What, far: f32) -> bool {
     if what == What::Page && before.is_none() {
         return false;
     }
-    s.ov.swipe.slide = Some(Slide { what, form: agenthail_ui::form::now(), from: narrow::depth(s), far: far.max(1.0), moving: Live::new([0.0, 0.0]), under: Live::new([0.0, 0.0]), shade: Live::new(0.0), before, lands: None });
+    s.ov.swipe.slide = Some(Slide { what, screen: screen(), from: narrow::depth(s), far: far.max(1.0), moving: Live::new([0.0, 0.0]), under: Live::new([0.0, 0.0]), shade: Live::new(0.0), before, lands: None });
     true
 }
 
@@ -197,17 +207,28 @@ pub fn commits(d: &Drag, by: f32, speed: f32) -> bool {
     !d.cancelled() && (speed > FAST || by > FAR && speed > TURNED_BACK)
 }
 
-fn dragged(s: &mut App, d: &Drag, by: f32, speed: f32, still: bool, tx: &mut Tx, start: impl FnOnce(&App) -> Option<(What, f32)>) {
+pub fn follows(d: &mut Drag, by: f32, sliding: bool, begin: impl FnOnce() -> bool) -> bool {
+    if d.data == 0.0 && by > 0.0 {
+        d.data = if sliding || begin() { CARRYING } else { REFUSED };
+    } else if d.data == 0.0 && by < WRONG_WAY || d.data == CARRYING && !sliding {
+        d.data = REFUSED;
+    }
+    d.data == CARRYING
+}
+
+fn dragged(s: &mut App, d: &mut Drag, by: f32, speed: f32, still: bool, tx: &mut Tx, start: impl FnOnce(&App) -> Option<(What, f32)>) {
     match d.phase {
         Phase::Down => match s.ov.swipe.slide.as_ref().map(|sl| sl.lands) {
             Some(lands) => finish(s, lands.is_some_and(|(_, commit)| commit)),
             None => tx.live_only(),
         },
         Phase::Move => {
-            if sliding(s) {
+            let was = sliding(s);
+            let follows = follows(d, by, was, || start(s).is_some_and(|(what, far)| begin(s, what, far)));
+            if was || !follows {
                 tx.live_only();
-            } else if by <= 0.0 || !start(s).is_some_and(|(what, far)| begin(s, what, far)) {
-                tx.live_only();
+            }
+            if !follows {
                 return;
             }
             if let Some(sl) = s.ov.swipe.slide.as_ref().filter(|sl| sl.lands.is_none()) {
@@ -215,7 +236,7 @@ fn dragged(s: &mut App, d: &Drag, by: f32, speed: f32, still: bool, tx: &mut Tx,
             }
         }
         Phase::Up => {
-            let Some(sl) = s.ov.swipe.slide.as_mut() else { return tx.live_only() };
+            let Some(sl) = s.ov.swipe.slide.as_mut().filter(|sl| d.data == CARRYING && sl.lands.is_none()) else { return tx.live_only() };
             let commit = commits(d, by, speed);
             if still {
                 return finish(s, commit);
@@ -229,7 +250,7 @@ fn dragged(s: &mut App, d: &Drag, by: f32, speed: f32, still: bool, tx: &mut Tx,
     }
 }
 
-pub fn edge(s: &mut App, d: &Drag, form: Form, far: impl Fn(What) -> f32, still: bool, tx: &mut Tx) {
+pub fn edge(s: &mut App, d: &mut Drag, form: Form, far: impl Fn(What) -> f32, still: bool, tx: &mut Tx) {
     dragged(s, d, d.dx, d.velocity()[0], still, tx, |s| target(s, form).map(|what| (what, far(what))));
 }
 
@@ -237,16 +258,17 @@ pub fn sideways<S: 'static>(page: El, f: impl Fn(&mut S, &mut Drag, &mut Tx) + '
     page.touch_drag_axis(true).claims_drag_axis(true).drag_threshold(f32::INFINITY).on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| if d.touch() { f(s, d, tx) } else { tx.live_only() })
 }
 
-pub fn page(s: &mut App, d: &Drag, form: Form, far: impl Fn(What) -> f32, still: bool, tx: &mut Tx) {
+pub fn page(s: &mut App, d: &mut Drag, form: Form, far: impl Fn(What) -> f32, still: bool, tx: &mut Tx) {
     let from_here = |what: &What| form == Form::Compact || *what != What::Sidebar;
     dragged(s, d, d.dx, d.velocity()[0], still, tx, |s| target(s, form).filter(from_here).map(|what| (what, far(what))));
 }
 
-pub fn pane(s: &mut App, d: &Drag, still: bool, tx: &mut Tx) {
-    dragged(s, d, d.dx, d.velocity()[0], still, tx, |s| (!s.ov.drawer.open && crate::over::nav::can_back(s)).then_some((What::Page, d.w)));
+pub fn pane(s: &mut App, d: &mut Drag, still: bool, tx: &mut Tx) {
+    let far = d.w;
+    dragged(s, d, d.dx, d.velocity()[0], still, tx, |s| (!s.ov.drawer.open && crate::over::nav::can_back(s)).then_some((What::Page, far)));
 }
 
-pub fn grip(s: &mut App, d: &Drag, far: f32, still: bool, tx: &mut Tx) {
+pub fn grip(s: &mut App, d: &mut Drag, far: f32, still: bool, tx: &mut Tx) {
     dragged(s, d, d.dy, d.velocity()[1], still, tx, |_| Some((What::Sheet, far)));
 }
 
@@ -260,7 +282,7 @@ pub fn panel_away(s: &mut App, d: &mut Drag, far: f32, still: bool, tx: &mut Tx)
 
 pub fn settle(s: &mut App) -> bool {
     let Some(sl) = &s.ov.swipe.slide else { return false };
-    if sl.from != narrow::depth(s) || sl.form != agenthail_ui::form::now() || !matches!(sl.what, What::SidebarAway | What::Page) && !agenthail_ui::form::one_page() {
+    if sl.from != narrow::depth(s) || sl.screen != screen() || !matches!(sl.what, What::SidebarAway | What::Page) && !form::one_page() {
         s.ov.swipe.slide = None;
         return true;
     }
