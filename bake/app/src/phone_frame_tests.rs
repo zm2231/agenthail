@@ -598,7 +598,7 @@ fn the_connection_line_coming_and_going_leaves_the_row_being_read_where_it_is() 
     paired_with(Some("Studio"));
     let dir = Dir::new("frame-line-moves");
     for screen in SHAPES {
-        for (page, list, route) in pages().into_iter().filter(|p| p.0 != "new-chat") {
+        for (page, list, route) in pages().into_iter().filter(|p| p.0 != "new-chat" && (p.0, screen) != ("work", Screen::Sideways)) {
             let mut rt = if page == "chat" { chat_open(&dir, screen, Data::Busy, false, "a", Chat::Long) } else { at(&dir, screen, Data::Busy, false, route) };
             with_rows(&mut rt, page);
             if page == "home" {

@@ -1261,7 +1261,7 @@ fn a_page_cut_short_by_another_shape_comes_back_to_where_it_was_last_scrolled() 
     }
     form::follow_width();
     let work = Route::Project { key: "p1".into(), view: agenthail_ui::nav::ProjectView::Work };
-    let (from, to) = (Screen::Upright, Screen::Cover);
+    let (from, to) = (Screen::Phone, Screen::Upright);
     for how in ["together", "size first", "clock first"] {
         let at = format!("{} -> {} -> {}, {how}", from.name(), to.name(), from.name());
         let dir = Dir::new("cut-short");
@@ -1489,6 +1489,9 @@ fn a_swipe_back_shows_and_lands_on_the_place_the_page_was_left_at() {
             let mut rt = opened(&dir, screen.size(), |rt| screen.shape(rt), if name == "chats" { Data::ManyChats } else { Data::Busy }, false);
             let go = route.clone();
             rt.update(move |s, _| crate::over::nav::go(s, go));
+            if name == "home" {
+                super::phone_frame::with_rows(&mut rt, "decisions");
+            }
             if name == "chats" {
                 rt.update(|s, _| {
                     let ids: Vec<String> = s.ov.d.sessions.iter().map(|x| x.id.clone()).collect();

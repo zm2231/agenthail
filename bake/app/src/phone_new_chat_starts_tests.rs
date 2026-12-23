@@ -160,7 +160,7 @@ fn ready(dir: &Dir, computer: &Computer) -> Runtime<App> {
     let mut rt = opened(dir, Screen::Phone.size(), |rt| Screen::Phone.shape(rt), Data::Busy, true);
     let client = computer.client();
     rt.update(move |s, _| {
-        s.fixtures = None;
+        (s.fixtures, s.snapshots) = (None, 3);
         s.ov.persist = true;
         s.hosts.connected(client);
     });
@@ -173,7 +173,7 @@ fn ready(dir: &Dir, computer: &Computer) -> Runtime<App> {
 fn relaunched(dir: &Dir, computer: &Computer) -> Runtime<App> {
     let mut rt = opened(dir, Screen::Phone.size(), |rt| Screen::Phone.shape(rt), Data::Busy, true);
     rt.update(|s, _| {
-        s.fixtures = None;
+        (s.fixtures, s.snapshots) = (None, 3);
         s.ov.persist = true;
         crate::over::layout::load(s);
     });
@@ -575,7 +575,7 @@ fn choices_that_did_not_load_can_be_tried_again_and_the_words_stay() {
     let mut rt = opened(&dir, COVER, |rt| Screen::Cover.shape(rt), Data::Busy, true);
     let client = computer.client();
     rt.update(move |s, _| {
-        s.fixtures = None;
+        (s.fixtures, s.snapshots) = (None, 3);
         s.hosts.connected(client);
     });
     rt.update(|s, tx| new_session::open(s, Prefill::default(), tx));
@@ -598,7 +598,7 @@ fn a_project_on_another_computer_can_be_tried_again_when_the_computers_did_not_l
     let mut rt = opened(&dir, COVER, |rt| Screen::Cover.shape(rt), Data::Busy, true);
     let client = computer.client();
     rt.update(move |s, _| {
-        s.fixtures = None;
+        (s.fixtures, s.snapshots) = (None, 3);
         s.hosts.connected(client);
     });
     from_project(&mut rt, "h2", "/work/on-the-server");

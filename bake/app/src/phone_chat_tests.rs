@@ -10,6 +10,10 @@ fn words_of(rt: &Runtime<App>, key: &str) -> [f32; 4] {
     rt.elements().into_iter().find(|e| !e.exiting && e.text.is_some() && (e.key.as_deref() == Some(key) || e.path.contains(&format!("/{key}/")))).map(|e| e.rect).unwrap_or_else(|| panic!("{key} has words on screen"))
 }
 
+fn settle(rt: &mut Runtime<App>) {
+    frames(rt);
+}
+
 #[test]
 fn on_touch_the_message_box_and_the_chat_share_their_left_and_right_edges() {
     if !isolated("phone_pages::chat::on_touch_the_message_box_and_the_chat_share_their_left_and_right_edges") {

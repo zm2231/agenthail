@@ -91,7 +91,7 @@ pub(super) fn read(form: Form, path: &str) -> serde_json::Value {
 fn form_open(dir: &Dir, size: (f32, f32), shape: impl FnOnce(&mut Runtime<App>), dark: bool, form: Form) -> Runtime<App> {
     let mut rt = opened(dir, size, shape, Data::Busy, dark);
     rt.update(|s, _| {
-        s.fixtures = None;
+        (s.fixtures, s.snapshots) = (None, 3);
         s.hosts.connected(computer(form));
     });
     rt.update(move |s, tx| {

@@ -1821,7 +1821,8 @@ fn a_running_call_can_be_reached_from_every_page_and_from_settings() {
     rt.set_safe_area([TOP, 0.0, 34.0, 0.0]);
     for route in [Route::Home, Route::project("p1"), Route::Apps, Route::NewSession { project: None }, Route::session("a")] {
         go(&mut rt, route.clone());
-        reached(&mut rt, "page-back", &format!("{route:?}"));
+        let first = if route == Route::Home { "show-sidebar" } else { "page-back" };
+        reached(&mut rt, first, &format!("{route:?}"));
     }
     for size in [PHONE, UPRIGHT, SIDEWAYS] {
         let spec = AppSpec::<Prefs> { poll: None, view: settings::view, ..settings::app() };
