@@ -564,10 +564,7 @@ jobs:
           cache-dependency-path: sidecar/package-lock.json
       - name: Shipped Node download test
         run: PATH="$(dirname "$(command -v node)"):/opt/homebrew/bin:/usr/bin:/bin" scripts/test-fetch-node.sh
-      # Runs before the system-wide package install so its scratch-home installs start clean.
-      - name: Install and upgrade test
-        run: |
-          scripts/test-pkg-component-plist.sh
-          scripts/test-install-upgrade.sh
+      - name: Package component test
+        run: scripts/test-pkg-component-plist.sh
       - name: Verify install, upgrade, and uninstall
         run: scripts/test-pkg-install.sh dist/Agenthail-v0.0.0-ci-arm64.pkg

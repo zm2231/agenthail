@@ -10,7 +10,6 @@ scripts/ci-inputs.sh
 scripts/codesign-with-retry.sh
 scripts/fetch-node.sh
 scripts/fixtures/activation-log.m
-scripts/fixtures/fake-launchctl.sh
 scripts/fixtures/front-app.swift
 scripts/fixtures/native-app.swift
 scripts/normalize-pkg-components.sh
@@ -18,7 +17,6 @@ scripts/notarize-pkg.sh
 scripts/package-inputs.txt
 scripts/stage-node-host.sh
 scripts/test-fetch-node.sh
-scripts/test-install-upgrade.sh
 scripts/test-macos-app-*.sh
 scripts/test-pkg-*.sh
 scripts/verified-download.sh

@@ -127,7 +127,7 @@ func TestTheRepositorysCIInputsSelectTheTestsThatUseThem(t *testing.T) {
 		"scripts/ci-concurrently.sh":                             "internal/daemon",
 		"scripts/fetch-node.sh":                                  "internal/daemon",
 		"native/macOS/TranscriptFollow.swift":                    "internal/uiconf",
-		"skills/agenthail-operations/SKILL.md":                   "internal/cli",
+		"skills/agenthail-operations/SKILL.md":                   "internal/daemon",
 	} {
 		s, err := selectTests(g, inputs, []string{changed})
 		if err != nil {

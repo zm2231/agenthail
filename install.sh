@@ -357,11 +357,6 @@ if [ "$FRESH_INSTALL" -eq 1 ]; then
 	"$INSTALL_DIR/agenthail" daemon install
 fi
 
-if [ "${AGENTHAIL_INSTALL_TEST_FAIL_AFTER_ACTIVATION:-0}" = "1" ]; then
-	echo "error: injected post-activation failure" >&2
-	false
-fi
-
 if [ "$REINSTALL_SERVICE" -eq 1 ]; then
 	echo "agenthail: reinstalling supervised daemon"
 	"$INSTALL_DIR/agenthail" daemon install

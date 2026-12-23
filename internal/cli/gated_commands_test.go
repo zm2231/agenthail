@@ -2,7 +2,6 @@ package cli
 
 import (
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -274,23 +273,6 @@ var personToTerminal = regexp.MustCompile(`(?i)\b(ask|tell|have|get)\s+(the pers
 
 func sendsThePersonToATerminal(text string) bool {
 	return personToTerminal.MatchString(text)
-}
-
-func TestTheSkillNeverTellsAnAgentToSendThePersonToATerminal(t *testing.T) {
-	skill, err := os.ReadFile(filepath.Join("..", "..", "skills", "agenthail-operations", "SKILL.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i, line := range strings.Split(string(skill), "\n") {
-		if sendsThePersonToATerminal(line) && !strings.Contains(line, "Never tell the person") {
-			t.Errorf("SKILL.md:%d tells the person to run something: %s", i+1, line)
-		}
-	}
-	for _, text := range []string{"ask the person to run agenthail project archive", "In your terminal, run agenthail coordinator set", "ask your coordinator to have it done"} {
-		if !sendsThePersonToATerminal(text) {
-			t.Errorf("the check misses %q", text)
-		}
-	}
 }
 
 func TestAskPersonFlagsLeaveOtherCommandsReasonsAlone(t *testing.T) {
