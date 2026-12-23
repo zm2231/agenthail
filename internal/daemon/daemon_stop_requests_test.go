@@ -2,16 +2,21 @@ package daemon
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/zm2231/agenthail/internal/daemonctl"
 	"github.com/zm2231/agenthail/internal/httpdrain"
 	"github.com/zm2231/agenthail/internal/registry"
+	"github.com/zm2231/agenthail/internal/surface"
 	"github.com/zm2231/agenthail/internal/testkit"
 )
 
@@ -19,6 +24,8 @@ type stoppableDaemon struct {
 	d       *Daemon
 	server  *httptest.Server
 	atClose func()
+	sockets []func(time.Duration)
+	dash    *dashboardServer
 	signal  context.CancelFunc
 	stopped chan struct{}
 }
@@ -33,12 +40,13 @@ func runStoppable(t *testing.T, d *Daemon) *stoppableDaemon {
 	dashboard.server = httpdrain.New(&http.Server{Handler: d.dashboardHandler(dashboard), BaseContext: func(net.Listener) context.Context { return dashboard.ctx }})
 	go dashboard.server.Serve(listener)
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &stoppableDaemon{d: d, server: &httptest.Server{URL: "http://" + listener.Addr().String()}, atClose: func() {}, signal: cancel, stopped: make(chan struct{})}
+	s := &stoppableDaemon{d: d, server: &httptest.Server{URL: "http://" + listener.Addr().String()}, atClose: func() {}, signal: cancel, stopped: make(chan struct{}), dash: dashboard}
 	go func() {
 		defer close(s.stopped)
-		_ = d.run(ctx, func(*stopSteps) {
+		_ = d.run(ctx, func(stop *stopSteps) {
 			s.atClose()
-			d.logHeld(dashboard.shutdown())
+			servers := append(s.sockets, func(grace time.Duration) { d.logHeld(dashboard.shutdown(grace)) })
+			stop.do("servers", serversBy, func(grace time.Duration) { together(grace, servers...) })
 		})
 	}()
 	t.Cleanup(func() {
@@ -104,11 +112,10 @@ func TestAnAgentThatWaitsAgainAtOnceGetsOneEarlyAnswerPerRestart(t *testing.T) {
 func TestACreateInFlightAtTheStopFinishesAndIsAnsweredOnce(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	d, r, fake, parent, _ := daemonFixture(t)
-	logged := captureLog(d)
-	started := make(chan struct{})
+	started, finish := make(chan struct{}), make(chan struct{})
 	fake.startHook = func() {
 		close(started)
-		time.Sleep(3 * time.Second)
+		<-finish
 	}
 	token := issueMCPToken(t, d, parent)
 	running := runStoppable(t, d)
@@ -122,6 +129,7 @@ func TestACreateInFlightAtTheStopFinishesAndIsAnsweredOnce(t *testing.T) {
 		answered <- out
 	}()
 	<-started
+	running.atClose = func() { time.AfterFunc(200*time.Millisecond, func() { close(finish) }) }
 	running.signal()
 	running.awaitStop(t)
 	select {
@@ -139,8 +147,119 @@ func TestACreateInFlightAtTheStopFinishesAndIsAnsweredOnce(t *testing.T) {
 	if len(fake.startOptions) != 1 {
 		t.Fatalf("the create started %d sessions", len(fake.startOptions))
 	}
-	if !strings.Contains(logged.String(), "session-create held the close for") {
-		t.Fatalf("the log does not name the call that held the stop:\n%s", logged)
+}
+
+// launchdExit is how long launchd leaves a daemon whose plist sets no ExitTimeOut.
+const launchdExit = 5 * time.Second
+
+func (s *stoppableDaemon) stopWithin(t *testing.T, limit time.Duration) {
+	t.Helper()
+	began := time.Now()
+	s.signal()
+	s.awaitStop(t)
+	if took := time.Since(began); took >= limit {
+		t.Fatalf("the stop took %s; want under %s", took, limit)
+	}
+}
+
+type listenCounter struct {
+	next   http.RoundTripper
+	opened atomic.Int32
+}
+
+func (c *listenCounter) RoundTrip(r *http.Request) (*http.Response, error) {
+	response, err := c.next.RoundTrip(r)
+	if err == nil && response.StatusCode == http.StatusOK && r.Header.Get("Mcp-Method") == "subscriptions/listen" {
+		c.opened.Add(1)
+	}
+	return response, err
+}
+
+func openListens(t *testing.T, endpoint string, transport http.RoundTripper, count int32) {
+	t.Helper()
+	listens := &listenCounter{next: transport}
+	for range count {
+		options := &mcp.ClientOptions{ToolListChangedHandler: func(context.Context, *mcp.ToolListChangedRequest) {}}
+		session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, options).Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: endpoint, HTTPClient: &http.Client{Transport: listens}, MaxRetries: -1}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { session.Close() })
+	}
+	testkit.Eventually(t, "every listen to be accepted", 10*time.Second, func() bool { return listens.opened.Load() == count })
+}
+
+func runWithListens(t *testing.T) (*stoppableDaemon, *daemonSurface, string, *lockedLog) {
+	t.Helper()
+	shortSocketHome(t)
+	d, _, fake, parent, _ := daemonFixture(t)
+	logged := captureLog(d)
+	token := issueMCPToken(t, d, parent)
+	d.Surfaces = append(d.Surfaces, processOwner{daemonSurface: fake, pid: os.Getppid(), id: parent.ID})
+	stopSocket, err := d.startMCPSocket()
+	if err != nil {
+		t.Fatal(err)
+	}
+	running := runStoppable(t, d)
+	running.sockets = append(running.sockets, stopSocket)
+	openListens(t, running.server.URL+"/mcp", bearerTransport{token: token}, 4)
+	openListens(t, "http://agenthail/mcp", &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", daemonctl.MCPSocketPath())
+	}}, 4)
+	return running, fake, token, logged
+}
+
+func TestOpenToolListSubscriptionsDoNotHoldTheStop(t *testing.T) {
+	running, _, _, logged := runWithListens(t)
+	running.stopWithin(t, 2*time.Second)
+	if strings.Contains(logged.String(), "held the close") {
+		t.Fatalf("a subscription held the close:\n%s", logged)
+	}
+}
+
+func TestTheStopEndsBeforeLaunchdWouldKillItWhateverIsStillRunning(t *testing.T) {
+	running, fake, token, logged := runWithListens(t)
+	started, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	fake.startHook = func() {
+		close(started)
+		<-release
+	}
+	session := mcpSession(t, running.server, token)
+	go session.CallTool(t.Context(), callParams("agenthail_create", map[string]any{"surface": "codex", "cwd": t.TempDir(), "message": "do the thing"}))
+	<-started
+	running.d.background.deliver(func(ctx context.Context) { <-ctx.Done() })
+	running.d.background.start(func(context.Context) { <-release })
+	running.dash.goWork(func(context.Context) { <-release })
+	running.stopWithin(t, launchdExit-250*time.Millisecond)
+	if log := logged.String(); !strings.Contains(log, "session-create held the close for") || !strings.Contains(log, "stopped ") {
+		t.Fatalf("the log does not name what was cut and that the stop ended:\n%s", log)
+	}
+}
+
+func TestAHookWaitingForAnAnswerDoesNotHoldTheStop(t *testing.T) {
+	q := newClaudeQuestion(t)
+	d := newTestDaemon(t, q.store, []surface.Surface{q.claude})
+	d.pollInterval = 10 * time.Millisecond
+	running := runStoppable(t, d)
+	testkit.Eventually(t, "the question to be announced", 5*time.Second, func() bool { return q.pushes.count("session.waiting") == 1 })
+	dropped := make(chan error, 1)
+	go func() {
+		request, _ := http.NewRequest(http.MethodPost, running.server.URL+"/api/v1/claude/permission-request", strings.NewReader(fmt.Sprintf(`{"pid":%d,"prompt":{"session_id":"conversation-question","tool_name":"AskUserQuestion","tool_input":%s}}`, q.process.PID, pickABranch)))
+		request.Header.Set("Authorization", "Bearer "+dashboardTestToken)
+		response, err := http.DefaultClient.Do(request)
+		if err == nil {
+			response.Body.Close()
+			err = fmt.Errorf("answered %d", response.StatusCode)
+		} else {
+			err = nil
+		}
+		dropped <- err
+	}()
+	testkit.Eventually(t, "the hook to hold the question", 5*time.Second, func() bool { return q.pushes.count("session.waiting") == 2 })
+	running.stopWithin(t, 2*time.Second)
+	if err := <-dropped; err != nil {
+		t.Fatalf("the hook was told its prompt is settled: %v", err)
 	}
 }
 
@@ -193,7 +312,6 @@ func TestANotificationStillGoingOutAtTheStopIsWaitedForWhileTheDaemonAnswers(t *
 func TestANotificationThatOutlastsItsGraceIsCutBeforeTheServersClose(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	d, _, _, _, _ := daemonFixture(t)
-	d.background.grace = 200 * time.Millisecond
 	running := runStoppable(t, d)
 	var going context.Context
 	d.background.deliver(func(ctx context.Context) {

@@ -48,7 +48,7 @@ func TestWithNoListenerHandedInTheDashboardBindsItsConfiguredAddressItself(t *te
 	d := dashboardDaemon(t, dashconfig.Config{Enabled: true, Listen: holder.Addr().String()})
 	dashboard, err := d.startDashboard()
 	if err == nil {
-		dashboard.shutdown()
+		dashboard.shutdown(testStopGrace)
 		t.Fatalf("the dashboard started on %s while another listener held it", holder.Addr())
 	}
 	if !strings.Contains(err.Error(), "listen dashboard on "+holder.Addr().String()) {
@@ -63,7 +63,7 @@ func TestADashboardListenerBoundToAnotherAddressIsRefusedAndClosed(t *testing.T)
 	d.SetDashboardListener(other)
 	if dashboard, err := d.startDashboard(); err == nil || !strings.Contains(err.Error(), "not the configured "+configured.Addr().String()) {
 		if dashboard != nil {
-			dashboard.shutdown()
+			dashboard.shutdown(testStopGrace)
 		}
 		t.Fatalf("err=%v, want the listener on another address refused", err)
 	}

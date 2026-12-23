@@ -45,7 +45,7 @@ func TestAnAgentCannotRaiseItsOwnRoleWhileThePersonsTerminalCan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(stop)
+	t.Cleanup(stopping(stop))
 	registerClaude(t, reg, "claude-one")
 	roleOf := func() string {
 		t.Helper()
@@ -87,7 +87,7 @@ func TestAnAgentWhoseClaudeRecordIsTornCannotChangeRoles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(stop)
+	t.Cleanup(stopping(stop))
 	registerClaude(t, reg, "claude-one")
 	record := filepath.Join(root, "sessions", strconv.Itoa(os.Getppid())+".json")
 	if err := os.MkdirAll(filepath.Dir(record), 0700); err != nil {
@@ -111,7 +111,7 @@ func TestEachRoleCarriesTheDefaultItsReachGivesEveryAction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(stop)
+	t.Cleanup(stopping(stop))
 	put := daemonapi.AgentRoleRequest{Op: "put", Name: "narrow", Role: agentroles.Role{Reach: agentroles.ReachDescendants, Actions: map[string]string{"project-rename": agentroles.Notify}}}
 	status, body := localSocketPost(t, put)
 	var view daemonapi.AgentRolesView
@@ -144,7 +144,7 @@ func TestAnAgentCannotChangeAnIdentitysSendModeWhileThePersonsTerminalCan(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(stop)
+	t.Cleanup(stopping(stop))
 	registerClaude(t, reg, "claude-one")
 	scout, err := reg.AddAgentIdentity("scout")
 	if err != nil {

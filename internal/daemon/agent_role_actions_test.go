@@ -377,7 +377,7 @@ func TestThePersonsTerminalExplainsASessionsRoleOverTheLocalSocket(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(stop)
+	t.Cleanup(stopping(stop))
 	registerClaude(t, reg, "claude-one")
 	if status, body := localSocketPost(t, daemonapi.AgentRoleRequest{Op: "assign", Name: agentroles.Lead, Kind: registry.AssignSession, Target: "claude-one"}); status != http.StatusOK {
 		t.Fatalf("assign answered %d %s", status, body)

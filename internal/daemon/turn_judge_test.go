@@ -473,7 +473,7 @@ func TestAnAttemptTheStopCutsShortIsKeptWithNoAttemptSpent(t *testing.T) {
 	finishJudgedTurn(d, fake, &from, "turn-1", "Should I ship it?", nil)
 	eventually(t, "the attempt in flight", func() bool { return len(stub.asked()) == 1 })
 	stop()
-	d.background.stop()
+	d.background.stop(time.Second)
 	d.parkTurnJudgments()
 	judgments, err := d.Registry.UnjudgedTurns(len(d.judge.retries) + 1)
 	if err != nil || len(judgments) != 1 || judgments[0].Error != turnJudgeStopped || judgments[0].Attempts != 0 || judgments[0].Reply != "Should I ship it?" {

@@ -476,8 +476,8 @@ func TestAStoppingDaemonSendsThePushItStillHolds(t *testing.T) {
 	d.turnPushHandoff(from.ID)(true)
 	d.pauseTurnPush(from.ID)
 
-	d.flushTurnPushes()
-	d.background.stop()
+	d.flushTurnPushes(time.Second)
+	d.background.stop(time.Second)
 	if count := pushes.count("turn.completed"); count != 1 {
 		t.Fatalf("a stopping daemon sent its held push %d times", count)
 	}
@@ -507,7 +507,7 @@ func TestANeedsYouVerdictAfterTheShutdownFlushIsNotSent(t *testing.T) {
 	pushes := newPushRecorder(t, r)
 	d.turnJudgmentQueued(from.ID, "turn-1")
 	d.scheduleTurnPush(from.ID, "turn-1", turnCompletedNotice{desktop: "from done", mobile: "from done", outcome: turnOutcomeFinished})
-	d.flushTurnPushes()
+	d.flushTurnPushes(time.Second)
 	if needsYouConfirmed(d, from.ID, "turn-1") {
 		t.Fatal("a needs-you verdict for a turn the shutdown flush sent would still be pushed")
 	}

@@ -91,7 +91,7 @@ func newClassedPeerFixture(t *testing.T, senderClass func(context.Context, surfa
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(manager.Close)
+	t.Cleanup(func() { manager.Close(8 * time.Second) })
 	return &peerFixture{t: t, ctx: ctx, home: home, socketDir: socketDir, reg: reg, manager: manager}
 }
 
@@ -318,7 +318,7 @@ func TestManagerOwnsOnePeerPerSessionAndHealsLostWorkers(t *testing.T) {
 	for _, record := range f.records() {
 		pids = append(pids, record.PID)
 	}
-	f.manager.Close()
+	f.manager.Close(8 * time.Second)
 	for _, pid := range pids {
 		if syscall.Kill(pid, 0) == nil {
 			t.Fatalf("worker %d remained alive", pid)
@@ -328,6 +328,32 @@ func TestManagerOwnsOnePeerPerSessionAndHealsLostWorkers(t *testing.T) {
 		if files, _ := filepath.Glob(pattern); len(files) != 0 {
 			t.Fatalf("peer artifacts remain: %v", files)
 		}
+	}
+}
+
+func TestClosingTheManagerKillsAWorkerThatDoesNotEndInTime(t *testing.T) {
+	f := newPeerFixture(t, "stuck", "fine")
+	for _, id := range []string{"stuck", "fine"} {
+		if err := f.manager.Ensure(f.ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stuck, fine := f.worker("stuck"), f.worker("fine")
+	if err := syscall.Kill(stuck.PID, syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	began := time.Now()
+	f.manager.Close(500 * time.Millisecond)
+	if took := time.Since(began); took > 2*time.Second {
+		t.Fatalf("the close took %s", took)
+	}
+	for _, worker := range []peerRecord{stuck, fine} {
+		if syscall.Kill(worker.PID, 0) == nil {
+			t.Fatalf("worker %d remained alive", worker.PID)
+		}
+	}
+	if left := f.records(); len(left) != 0 {
+		t.Fatalf("records remain: %+v", left)
 	}
 }
 
@@ -518,7 +544,7 @@ func startIdleManager(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(manager.Close)
+	t.Cleanup(func() { manager.Close(8 * time.Second) })
 	return home
 }
 
@@ -561,7 +587,7 @@ func TestEnsureReportsWorkerStartupDiagnostic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer manager.Close()
+	defer manager.Close(8 * time.Second)
 	err = manager.Ensure(ctx, "source")
 	if err == nil || !strings.Contains(err.Error(), "marker-42") || strings.HasSuffix(err.Error(), "EOF") {
 		t.Fatalf("startup error=%v", err)
@@ -603,7 +629,7 @@ func TestManagerRestartReconcilesCrashArtifacts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("restart after crash: %v", err)
 	}
-	defer second.Close()
+	defer second.Close(8 * time.Second)
 	select {
 	case <-crashed.done:
 	case <-time.After(3 * time.Second):
@@ -718,7 +744,7 @@ func TestConcurrentManagerStartReplacesStaleEndpointOnce(t *testing.T) {
 	if started != 1 {
 		t.Fatalf("started managers=%d", started)
 	}
-	defer winner.Close()
+	defer winner.Close(8 * time.Second)
 	if response := managerWireRequest(t, home, map[string]any{"operation": "bogus"}); response.Error == nil {
 		t.Fatalf("surviving manager response=%+v", response)
 	}
@@ -743,7 +769,7 @@ func TestManagerLifetimeLockAndClosePreserveReplacementEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	if second, err := Start(context.Background(), home, reg, "missing", nil); err == nil {
-		second.Close()
+		second.Close(8 * time.Second)
 		t.Fatal("second manager started while the lifetime owner lock was held")
 	}
 	replacement, err := net.ListenUnix("unix", &net.UnixAddr{Name: managerPath(home), Net: "unix"})
@@ -756,7 +782,7 @@ func TestManagerLifetimeLockAndClosePreserveReplacementEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	manager.Close()
+	manager.Close(8 * time.Second)
 	after, err := os.Lstat(managerPath(home))
 	if err != nil || !os.SameFile(before, after) {
 		t.Fatalf("manager close removed replacement endpoint: %v", err)
@@ -1096,7 +1122,7 @@ func TestAReplyRelaySocketNamesItsSenderUntilAnHourAfterItRetiresAcrossRestarts(
 	names(relay, retired.Add(61*time.Minute), "")
 
 	relay = relaySocket()
-	f.manager.Close()
+	f.manager.Close(8 * time.Second)
 	left := filepath.Join(f.socketDir, "left-open.sock")
 	if err := f.reg.RecordPeerRelay(left, "codex-sender", time.Now()); err != nil {
 		t.Fatal(err)
@@ -1105,7 +1131,7 @@ func TestAReplyRelaySocketNamesItsSenderUntilAnHourAfterItRetiresAcrossRestarts(
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(restarted.Close)
+	t.Cleanup(func() { restarted.Close(8 * time.Second) })
 	for _, socket := range []string{relay, left} {
 		names(socket, time.Now().Add(30*time.Minute), "codex-sender")
 		names(socket, time.Now().Add(2*time.Hour), "")

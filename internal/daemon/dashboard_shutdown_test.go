@@ -48,7 +48,7 @@ func TestTheDashboardStopsOnlyOnceWorkStartedAsItStopsHasEnded(t *testing.T) {
 			// either. The pause only lets it start first, as it would in the daemon.
 			time.Sleep(50 * time.Millisecond)
 			time.AfterFunc(50*time.Millisecond, func() { close(release) })
-			if held := dashboard.shutdown(); len(held) != 0 {
+			if held := dashboard.shutdown(testStopGrace); len(held) != 0 {
 				t.Fatalf("held=%+v", held)
 			}
 			if began.Load() != ended.Load() {

@@ -18,7 +18,7 @@ func TestBackgroundWorkStopCancelsAndWaitsForRunningWork(t *testing.T) {
 		t.Fatal("work refused before the stop")
 	}
 	<-running
-	work.stop()
+	work.stop(time.Second)
 	select {
 	case <-finished:
 	default:
