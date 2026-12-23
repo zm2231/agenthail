@@ -1233,6 +1233,22 @@ fn a_swipe_from_the_middle_of_a_page_goes_back_folded_and_unfolded() {
         assert_eq!((rt.state.route(), rect(&rt, &under)[0], shown(&rt, &front)), (Some(&Route::project("p1")), x, false), "{what}");
         go(&mut rt, Route::session("a"));
         assert_eq!(rt.state.composer.text, "a draft for a", "{what}");
+
+        let own = form::one_page() && fold.is_none();
+        for bar in [(own || fold.is_some()).then_some(if own { y + 20.0 } else { y - 16.0 }), rt.presented("session-header").map(|(r, _)| r[1] + r[3] / 2.0)].into_iter().flatten() {
+            finger.pull(&mut rt, from, from + 100.0, bar);
+            assert!((rect(&rt, &front)[0] - x - 100.0).abs() < 1.0, "{what}: the page follows a finger on its bar at {bar}");
+            finger.lift(&mut rt, from + 100.0, bar);
+            assert_eq!(rt.state.route(), Some(&Route::project("p1")), "{what}: from the bar at {bar}");
+            go(&mut rt, Route::session("a"));
+        }
+        for (at_x, at_y) in [(x - 200.0, 300.0), (from, y + h + 60.0)] {
+            if at_x > 0.0 && at_y < size.1 {
+                finger.pull(&mut rt, at_x, at_x + 100.0, at_y);
+                assert!(!crate::shell::swipe::sliding(&rt.state), "{what}: a finger beside the page leaves it");
+                finger.lift(&mut rt, at_x + 100.0, at_y);
+            }
+        }
     }
 }
 

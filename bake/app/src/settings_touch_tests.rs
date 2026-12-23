@@ -241,6 +241,21 @@ fn a_swipe_back_from_a_settings_page_follows_the_finger() {
         assert_eq!(shown(&rt, "settings-front"), stays, "from {from}, let go at {to}");
         assert!(stays || left(&rt, "settings-list").abs() < 0.5);
     }
+    show(&mut rt, 1);
+    touch(&mut rt, rune::TouchPhase::Started, 150.0, 1.0);
+    for x in [170.0, 200.0, 250.0] {
+        touch(&mut rt, rune::TouchPhase::Moved, x, 0.05);
+    }
+    assert!(left(&rt, "settings-front") > 80.0);
+    rt.set_viewport(COVER, 1.0);
+    settle(&mut rt);
+    for x in [260.0, 300.0, 340.0] {
+        touch(&mut rt, rune::TouchPhase::Moved, x, 0.05);
+        assert_eq!(left(&rt, "settings-front"), 0.0, "a swipe ends with the screen it began on");
+    }
+    touch(&mut rt, rune::TouchPhase::Ended, 340.0, 0.01);
+    settle(&mut rt);
+    assert!(shown(&rt, "settings-front"));
 }
 
 fn faults(rt: &mut Runtime<Prefs>, page: &str, size: (f32, f32)) -> std::collections::BTreeSet<String> {

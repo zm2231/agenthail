@@ -13,7 +13,7 @@ const FAR: f32 = 80.0;
 const FAST: f32 = 500.0;
 const TURNED_BACK: f32 = -100.0;
 const WRONG_WAY: f32 = -8.0;
-const CARRYING: f32 = 1.0;
+pub const CARRYING: f32 = 1.0;
 const REFUSED: f32 = 2.0;
 pub const UNDER_LAG: f32 = 0.3;
 const UNDER_SHADE: f32 = 0.2;
@@ -34,9 +34,9 @@ struct Before {
     drawn: RefCell<Option<El>>,
 }
 
-type Screen = (Form, (f32, f32), Option<Fold>);
+pub type Screen = (Form, (f32, f32), Option<Fold>);
 
-fn screen() -> Screen {
+pub fn screen() -> Screen {
     let shape = form::shape();
     (shape.form, shape.size, shape.fold)
 }
@@ -56,6 +56,7 @@ pub struct Slide {
 #[derive(Default)]
 pub struct State {
     slide: Option<Slide>,
+    pub pane: [f32; 4],
     peeking: Cell<bool>,
 }
 
@@ -264,8 +265,11 @@ pub fn page(s: &mut App, d: &mut Drag, form: Form, far: impl Fn(What) -> f32, st
 }
 
 pub fn pane(s: &mut App, d: &mut Drag, still: bool, tx: &mut Tx) {
-    let far = d.w;
-    dragged(s, d, d.dx, d.velocity()[0], still, tx, |s| (!s.ov.drawer.open && crate::over::nav::can_back(s)).then_some((What::Page, far)));
+    let [x, y, w, h] = s.ov.swipe.pane;
+    let [now_x, now_y] = d.window_point();
+    let (from_x, from_y) = (now_x - d.dx, now_y - d.dy);
+    let on_page = from_x >= x && from_x < x + w && from_y < y + h;
+    dragged(s, d, d.dx, d.velocity()[0], still, tx, |s| (on_page && !s.ov.drawer.open && crate::over::nav::can_back(s)).then_some((What::Page, w)));
 }
 
 pub fn grip(s: &mut App, d: &mut Drag, far: f32, still: bool, tx: &mut Tx) {

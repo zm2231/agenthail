@@ -15,6 +15,7 @@ const ORDER: [usize; TABS.len() + 1] = [0, 1, appearance::TAB, usage::TAB, 3, 4,
 const LIST_LEAST: f32 = 4.0 * TARGET;
 
 struct Slide {
+    screen: swipe::Screen,
     far: f32,
     moving: Live<[f32; 2]>,
     under: Live<[f32; 2]>,
@@ -95,7 +96,7 @@ pub fn settle(s: &mut Prefs) -> bool {
             (s.touch.open, s.touch.slide) = (true, None);
             true
         }
-        Some(_) if beside => {
+        Some(slide) if beside || slide.screen != swipe::screen() => {
             s.touch.slide = None;
             true
         }
@@ -123,13 +124,13 @@ fn swiped(s: &mut Prefs, d: &mut Drag, far: f32, still: bool, tx: &mut Tx) {
             if !follows {
                 return;
             }
-            s.touch.slide.get_or_insert_with(|| Slide { far: far.max(1.0), moving: Live::new([0.0, 0.0]), under: Live::new([0.0, 0.0]), lands: None });
+            s.touch.slide.get_or_insert_with(|| Slide { screen: swipe::screen(), far: far.max(1.0), moving: Live::new([0.0, 0.0]), under: Live::new([0.0, 0.0]), lands: None });
             if let Some(slide) = s.touch.slide.as_ref().filter(|slide| slide.lands.is_none()) {
                 slide.track(d.dx);
             }
         }
         Phase::Up => {
-            let Some(slide) = s.touch.slide.as_mut() else { return tx.live_only() };
+            let Some(slide) = s.touch.slide.as_mut().filter(|slide| d.data == swipe::CARRYING && slide.lands.is_none()) else { return tx.live_only() };
             let speed = d.velocity()[0];
             let commit = commits(d, d.dx, speed);
             if still {
