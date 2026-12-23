@@ -139,7 +139,7 @@ pub fn measured(s: &App, e: El, f: impl Fn(&mut App, [f32; 4]) + 'static) -> El 
 
 fn peek<T>(s: &App, f: impl FnOnce() -> T) -> T {
     s.ov.swipe.peeking.set(true);
-    let out = f();
+    let out = super::keep::under(f);
     s.ov.swipe.peeking.set(false);
     out
 }

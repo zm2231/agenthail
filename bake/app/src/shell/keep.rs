@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use agenthail_ui::form;
@@ -42,6 +42,7 @@ impl Screen for App {
 }
 
 thread_local! {
+    static UNDER: Cell<bool> = const { Cell::new(false) };
     static KEPT: RefCell<HashMap<String, Kept>> = RefCell::default();
     static UNREAD: RefCell<Vec<(String, String)>> = const { RefCell::new(Vec::new()) };
     static SHOWN: RefCell<Shown> = RefCell::default();
@@ -53,6 +54,13 @@ pub fn navigating(back: bool) {
         shown.returned = back;
         shown.settled = false;
     });
+}
+
+pub fn under<T>(draw: impl FnOnce() -> T) -> T {
+    UNDER.set(true);
+    let drawn = draw();
+    UNDER.set(false);
+    drawn
 }
 
 #[cfg(test)]
@@ -73,6 +81,9 @@ fn with<T>(list: &str, f: impl FnOnce(&mut Kept) -> T) -> T {
 pub fn kept<S: Screen + 'static>(list: &str, rows: Option<&str>, scroller: El) -> El {
     let (watched, laid) = (list.to_string(), list.to_string());
     let rows = rows.map(str::to_string);
+    if UNDER.get() {
+        return scroller.scroll_anchor().chain_on_layout_tx(move |_: &mut S, _, tx| show(&laid, tx));
+    }
     scroller.scroll_anchor().chain_scroll_offset(move |at| watch(&watched, rows.as_deref(), at)).chain_on_layout_tx(move |s: &mut S, _, tx| restore(&laid, s.screen(), tx))
 }
 
@@ -141,6 +152,15 @@ fn restore(list: &str, screen: String, tx: &mut Tx) {
         k.visit = Some(visit);
         (reshaped || arrived && returned).then(|| k.place.clone()).flatten()
     });
+    go_to(list, place, tx);
+}
+
+fn show(list: &str, tx: &mut Tx) {
+    let place = KEPT.with_borrow(|kept| kept.get(list).and_then(|k| k.place.clone()));
+    go_to(list, place, tx);
+}
+
+fn go_to(list: &str, place: Option<Place>, tx: &mut Tx) {
     match place {
         Some(Place::End) => tx.scroll_to_bottom(list.to_string()),
         Some(Place::Row(row, at)) => tx.scroll_key_to(row, at),

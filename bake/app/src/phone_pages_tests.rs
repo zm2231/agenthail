@@ -73,6 +73,7 @@ enum Data {
     Failed,
     LongName,
     FourCards,
+    ManyChats,
     Fresh,
 }
 
@@ -137,6 +138,7 @@ fn opened_from(dir: &Dir, size: (f32, f32), shape: impl FnOnce(&mut Runtime<App>
         Data::Empty | Data::Loading | Data::Failed => vec![session("x", 0, json!({"name": "Product lead"}))],
         Data::NoLead => crew(),
         Data::Fresh => Vec::new(),
+        Data::ManyChats => [vec![session("x", 0, lead_extra)], crew(), (0..14).map(|i| session(&format!("c{i}"), 20 + i, json!({"name": format!("phone-check-{}", i + 1), "status": "busy", "display": {"kind": "working", "label": "Working"}, "project": place}))).collect()].concat(),
         _ => [vec![session("x", 0, lead_extra)], crew()].concat(),
     };
     let mut raw = recorded(1, sessions);
@@ -1272,6 +1274,106 @@ fn a_project_page_keeps_its_place_after_going_back_and_through_a_fold() {
         rt.update(|s, _| crate::over::nav::go(s, Route::project("p1")));
         settle(&mut rt);
         assert!(rt.scroll_offset_f64("board").is_some_and(|o| o.1 < 1.0), "{}: opened again rather than gone back to, the page starts at its top", screen.name());
+    }
+}
+
+fn swipe_back(rt: &mut Runtime<App>, size: (f32, f32), to: f32, mid: impl FnOnce(&Runtime<App>)) {
+    let y = size.1 * 0.55;
+    rt.touch(4, rune::TouchPhase::Started, 4.0, y, 0.0);
+    for i in 1..=20 {
+        rt.touch(4, rune::TouchPhase::Moved, 4.0 + (to - 4.0) * i as f32 / 20.0, y, 0.03 * i as f64);
+        rt.frame(DT);
+    }
+    for _ in 0..10 {
+        rt.frame(DT);
+    }
+    mid(rt);
+    rt.touch(4, rune::TouchPhase::Ended, to, y, 1.5);
+    let started = std::time::Instant::now();
+    while crate::shell::swipe::sliding(&rt.state) && started.elapsed() < WAIT {
+        rt.frame(DT);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    for _ in 0..60 {
+        rt.frame(DT);
+    }
+}
+
+#[test]
+fn a_swipe_back_shows_and_lands_on_the_place_the_page_was_left_at() {
+    if !isolated("phone_pages::a_swipe_back_shows_and_lands_on_the_place_the_page_was_left_at") {
+        return;
+    }
+    form::follow_width();
+    let frames = |rt: &mut Runtime<App>| {
+        for _ in 0..60 {
+            rt.frame(DT);
+        }
+    };
+    let pages = [
+        ("home", Route::Home, "home-page", Some(1.6)),
+        ("project", Route::project("p1"), "board", None),
+        ("work", Route::Project { key: "p1".into(), view: agenthail_ui::nav::ProjectView::Work }, "lanes", None),
+        ("chats", Route::Sessions { filter: Default::default(), project: None }, "sessions", None),
+    ];
+    for screen in [Screen::Cover, Screen::Phone, Screen::Upright] {
+        for (name, route, list, scale) in pages.clone() {
+            if name == "home" && matches!(screen, Screen::Upright) {
+                continue;
+            }
+            let at = format!("{} {name}", screen.name());
+            match scale {
+                Some(scale) => crate::look::hold_text_scale(Some(scale)),
+                None => crate::look::release_text_scale(),
+            }
+            let dir = Dir::new("swipe-place");
+            let mut rt = opened(&dir, screen.size(), |rt| screen.shape(rt), if name == "chats" { Data::ManyChats } else { Data::Busy }, false);
+            let go = route.clone();
+            rt.update(move |s, _| crate::over::nav::go(s, go));
+            if name == "chats" {
+                rt.update(|s, _| {
+                    let ids: Vec<String> = s.ov.d.sessions.iter().map(|x| x.id.clone()).collect();
+                    let families: Vec<serde_json::Value> = ids.iter().map(|id| json!({"id": id, "rootId": id, "projectId": "p1", "members": [{"id": id}]})).collect();
+                    let view = serde_json::from_value(json!({"projects": [{"id": "p1", "name": "Agenthail Phone", "counts": {"families": ids.len(), "sessions": ids.len()}, "collapsedFamilyIds": ids}], "families": families})).unwrap();
+                    let page = feed::listing::Page { sessions: s.ov.d.sessions.to_vec(), view, next: None };
+                    crate::over::listing::show(s, feed::listing::Listing::first(page));
+                });
+            }
+            frames(&mut rt);
+            let (w, h) = screen.size();
+            drag(&mut rt, (w * 0.4, h * 0.75), (w * 0.4, h * 0.45), |rt| {
+                rt.frame(DT);
+            });
+            frames(&mut rt);
+            assert!(rt.scroll_offset_f64(list).is_some_and(|o| o.1 > 40.0), "{at}: the page scrolled down");
+            let row = keyed_at_middle(&rt, list).unwrap_or_else(|| panic!("{at}: a row is in the middle of the page"));
+            let inside = format!("/{list}/");
+            let y = move |rt: &Runtime<App>, row: &str| rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(row) && e.path.contains(&inside)).map(|e| e.rect[1]);
+            let before = y(&rt, &row).expect("the row is on screen");
+            for cancelled in [true, false] {
+                rt.update(|s, _| crate::over::nav::go(s, Route::session("a")));
+                frames(&mut rt);
+                let reach = if cancelled { 40.0 } else { screen.size().0 * 0.8 };
+                let (row_mid, y_mid) = (row.clone(), y.clone());
+                let at_mid = at.clone();
+                swipe_back(&mut rt, screen.size(), reach, move |rt| {
+                    if !cancelled {
+                        let under = y_mid(rt, &row_mid);
+                        assert!(under.is_some_and(|u| (u - before).abs() < 2.0), "{at_mid}: during the swipe the page underneath shows {row_mid} where it was: {before} -> {under:?}");
+                    }
+                });
+                if cancelled {
+                    assert!(matches!(rt.state.route(), Some(Route::Session { .. })), "{at}: a swipe let go early stays in the chat");
+                    rt.update(|s, _| {
+                        crate::over::nav::back(s);
+                    });
+                    frames(&mut rt);
+                }
+                assert!(rt.state.route() == Some(&route), "{at} cancelled {cancelled}: back on the page: {:?}", rt.state.route());
+                let after = y(&rt, &row);
+                assert!(after.is_some_and(|after| (after - before).abs() < 2.0), "{at}: after {}, {row} is where it was: {before} -> {after:?}", if cancelled { "a cancelled swipe and Back" } else { "a swipe back" });
+            }
+        }
     }
 }
 
