@@ -536,11 +536,16 @@ enum Chat {
     One,
     Draft,
     Offline,
+    Wide,
 }
 
 fn chat(kind: Chat) -> Vec<feed::Item> {
     let items = match kind {
         Chat::Long | Chat::Keyboard | Chat::FailedSend | Chat::Draft | Chat::Offline => return chat_items(),
+        Chat::Wide => json!([
+            {"id": "u1", "kind": "message", "role": "user", "text": "Show me the widths on every screen."},
+            {"id": "a1", "kind": "message", "role": "assistant", "text": "Here are the widths.\n\n| Screen | Width | Height | Clock | Fold | Columns | Keyboard | Fits |\n|---|---|---|---|---|---|---|---|\n| Cover | 466 | 678 | 84 | no | one | 300 | yes |\n| Phone | 402 | 874 | none | no | one | 335 | yes |\n| Unfolded | 669 | 951 | none | yes | two | 335 | two columns |\n\nAnd the line that sets it:\n\n```rust\nlet width = form::column().min(shape.size.0 - shape.safe[1] - shape.safe[3]).max(form::TARGET * 4.0); // keeps the column inside the safe area\n```\n\nThat's all three screens."},
+        ]),
         Chat::One => json!([{"id": "u1", "kind": "message", "role": "user", "text": "Can you check the folded cover?"}]),
         Chat::Short | Chat::Waiting => json!([
             {"id": "u1", "kind": "message", "role": "user", "text": "Which layout should the folded cover use?"},
@@ -965,5 +970,48 @@ fn a_lead_chat_on_the_folded_cover_measures_its_room_to_the_message_box_not_the_
         assert!((now - bottom - room).abs() < 1.0, "the box sits {room} below the clock: {now}");
         assert!(line[3] > 0.0 && now - line[3] - bottom < 200.0 || !full, "the crew line reaches inside 200 of the clock");
         assert_eq!(wide(&rt), full, "with {room} between the clock and the box, the chat {}", if full { "uses the full width" } else { "stays beside the clock" });
+    }
+}
+
+fn drag(rt: &mut Runtime<App>, from: (f32, f32), to: (f32, f32), mut frame: impl FnMut(&mut Runtime<App>)) {
+    rt.touch(8, rune::TouchPhase::Started, from.0, from.1, 0.0);
+    for i in 1..=20 {
+        let t = i as f32 / 20.0;
+        rt.touch(8, rune::TouchPhase::Moved, from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t, 0.05 * i as f64);
+        frame(rt);
+    }
+    rt.touch(8, rune::TouchPhase::Ended, to.0, to.1, 1.1);
+    for _ in 0..30 {
+        frame(rt);
+    }
+}
+
+fn wide_parts(rt: &Runtime<App>) -> ([f32; 4], [f32; 4], [f32; 4], [f32; 4]) {
+    let all = rt.elements();
+    let find = |part: &str, inner: bool| all.iter().filter(|e| !e.exiting && e.path.contains("/rows-a/") && e.path.contains(part)).find(|e| if inner { e.path.ends_with("/th") || e.text.as_deref().is_some_and(|t| t.starts_with("let width")) } else { e.path.ends_with(part) }).map(|e| e.rect).unwrap_or_else(|| panic!("{part} is on screen"));
+    (find("/b1/scroll", false), find("/b1/scroll", true), find("/b3/scroll", false), find("/b3/scroll", true))
+}
+
+#[test]
+fn a_wide_table_and_a_long_code_line_on_a_phone_scroll_sideways_instead_of_wrapping() {
+    if !isolated("phone_pages::a_wide_table_and_a_long_code_line_on_a_phone_scroll_sideways_instead_of_wrapping") {
+        return;
+    }
+    form::follow_width();
+    for screen in [Screen::Phone, Screen::Cover] {
+        let dir = Dir::new("chat-wide");
+        let mut rt = chat_open(&dir, screen, Data::Busy, false, "a", Chat::Wide);
+        let (table, header, code, line) = wide_parts(&rt);
+        assert!(line[3] < 30.0 && line[2] > code[2], "{}: the code line stays on one line and runs past its block: {line:?} in {code:?}", screen.name());
+        assert!(header[2] > table[2], "{}: the table keeps its columns and runs past the chat: {header:?} in {table:?}", screen.name());
+        for (block, inner, name) in [(code, line, "code"), (table, header, "table")] {
+            let y = block[1] + block[3] / 2.0;
+            drag(&mut rt, (block[0] + block[2] - 30.0, y), (block[0] + 40.0, y), |rt| {
+                rt.frame(DT);
+            });
+            let moved = if name == "code" { wide_parts(&rt).3 } else { wide_parts(&rt).1 };
+            assert!(moved[0] < inner[0] - 60.0, "{}: a sideways drag on the {name} scrolls it: {inner:?} -> {moved:?}", screen.name());
+            assert!(rt.presented("transcript-a").is_some() && matches!(rt.state.route(), Some(Route::Session { .. })), "{}: the drag stays in the chat", screen.name());
+        }
     }
 }

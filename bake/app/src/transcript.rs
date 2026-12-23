@@ -239,7 +239,7 @@ fn first_line(text: &str, max: usize) -> String {
 pub(crate) fn markdown(body: &str, k: &Kit) -> El {
     let p = agenthail_ui::theme::paint();
     let style = markdown_style(&p, k);
-    Markdown::new(body.to_string()).selectable(true).on_link(|_: &mut crate::App, url| crate::open_link(url)).render(&style).selection_group(false)
+    Markdown::new(body.to_string()).selectable(true).scroll_wide(form::touch()).on_link(|_: &mut crate::App, url| crate::open_link(url)).render(&style).selection_group(false)
 }
 
 fn markdown_style(p: &agenthail_ui::theme::Paint, k: &Kit) -> MarkdownStyle {
