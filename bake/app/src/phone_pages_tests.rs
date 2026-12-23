@@ -1339,41 +1339,129 @@ fn a_project_page_keeps_its_place_after_going_back_and_through_a_fold() {
     }
 }
 
+fn fling(rt: &mut Runtime<App>, from: (f32, f32), by: f32) {
+    rt.touch(9, rune::TouchPhase::Started, from.0, from.1, 0.0);
+    for i in 1..=6 {
+        rt.touch(9, rune::TouchPhase::Moved, from.0, from.1 + by * i as f32 / 6.0, 0.012 * i as f64);
+        rt.frame(DT);
+    }
+    rt.touch(9, rune::TouchPhase::Ended, from.0, from.1 + by, 0.08);
+    for _ in 0..3 {
+        rt.frame(DT);
+    }
+}
+
+fn shape_arrives(rt: &mut Runtime<App>, screen: Screen, how: &str) {
+    match how {
+        "size first" => {
+            rt.set_viewport(screen.size(), 1.0);
+            rt.frame(DT);
+            screen.shape(rt);
+        }
+        "clock first" => {
+            screen.shape(rt);
+            rt.frame(DT);
+            rt.set_viewport(screen.size(), 1.0);
+        }
+        _ => {
+            rt.set_viewport(screen.size(), 1.0);
+            screen.shape(rt);
+        }
+    }
+    for _ in 0..60 {
+        rt.frame(DT);
+    }
+}
+
 #[test]
-fn folding_part_way_down_a_page_keeps_the_row_at_its_top_where_it_was() {
-    if !isolated("phone_pages::folding_part_way_down_a_page_keeps_the_row_at_its_top_where_it_was") {
+fn folding_or_turning_while_a_flicked_list_still_glides_keeps_the_row_on_screen_then() {
+    if !isolated("phone_pages::folding_or_turning_while_a_flicked_list_still_glides_keeps_the_row_on_screen_then") {
         return;
     }
     form::follow_width();
-    let frames = |rt: &mut Runtime<App>| {
+    let work = Route::Project { key: "p1".into(), view: agenthail_ui::nav::ProjectView::Work };
+    for (from, to) in [(Screen::Upright, Screen::Cover), (Screen::Cover, Screen::Upright), (Screen::Phone, Screen::Sideways)] {
+        for how in ["together", "size first", "clock first"] {
+            for page in ["chat", "work"] {
+                let at = format!("{page} {} -> {}, {how}", from.name(), to.name());
+                let dir = Dir::new("fling-fold");
+                let (w, h) = from.size();
+                let (mut rt, list, by) = if page == "chat" {
+                    let mut rt = chat_open(&dir, from, Data::Busy, false, "a", Chat::Long);
+                    rt.update(|s, _| crate::over::nav::catalog(s));
+                    rt.frame(DT);
+                    (rt, "transcript-a", h * 0.4)
+                } else {
+                    let mut rt = opened(&dir, from.size(), |rt| from.shape(rt), Data::Busy, false);
+                    let go = work.clone();
+                    rt.update(move |s, _| crate::over::nav::go(s, go));
+                    for _ in 0..60 {
+                        rt.frame(DT);
+                    }
+                    (rt, "lanes", -h * 0.4)
+                };
+                if page == "chat" {
+                    drag(&mut rt, (w / 2.0, h * 0.3), (w / 2.0, h * 0.7), |rt| {
+                        rt.frame(DT);
+                    });
+                }
+                fling(&mut rt, (w / 2.0, h * 0.5 - by / 2.0), by);
+                let before = rt.scroll_offset_f64(list).map(|o| o.1);
+                rt.frame(DT);
+                assert!(rt.scroll_offset_f64(list).map(|o| o.1) != before, "{at}: the list still glides when the shape changes");
+                let row = if page == "chat" { middle_row(&rt, list, "/rows-a/") } else { keyed_at_middle(&rt, list) }.unwrap_or_else(|| panic!("{at}: a row is on screen"));
+                shape_arrives(&mut rt, to, how);
+                assert!(row_in_view(&rt, list, &row), "{at}: {row}, on screen when the shape changed, stays on screen");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_page_cut_short_by_another_shape_comes_back_to_where_it_was_last_scrolled() {
+    if !isolated("phone_pages::a_page_cut_short_by_another_shape_comes_back_to_where_it_was_last_scrolled") {
+        return;
+    }
+    form::follow_width();
+    let work = Route::Project { key: "p1".into(), view: agenthail_ui::nav::ProjectView::Work };
+    let (from, to) = (Screen::Upright, Screen::Cover);
+    for how in ["together", "size first", "clock first"] {
+        let at = format!("{} -> {} -> {}, {how}", from.name(), to.name(), from.name());
+        let dir = Dir::new("cut-short");
+        let mut rt = opened(&dir, from.size(), |rt| from.shape(rt), Data::Busy, false);
+        let go = work.clone();
+        rt.update(move |s, _| crate::over::nav::go(s, go));
         for _ in 0..60 {
             rt.frame(DT);
         }
-    };
-    for (name, route, list) in [("project", Route::project("p1"), "board"), ("work", Route::Project { key: "p1".into(), view: agenthail_ui::nav::ProjectView::Work }, "lanes")] {
-        for (from, to) in [(Screen::Upright, Screen::Cover), (Screen::Cover, Screen::Upright), (Screen::Phone, Screen::Cover), (Screen::Upright, Screen::Sideways)] {
-            let at = format!("{name} {} -> {}", from.name(), to.name());
-            let dir = Dir::new("fold-row");
-            let mut rt = opened(&dir, from.size(), |rt| from.shape(rt), Data::Busy, false);
-            let go = route.clone();
-            rt.update(move |s, _| crate::over::nav::go(s, go));
-            frames(&mut rt);
-            let (w, h) = from.size();
-            drag(&mut rt, (w * 0.4, h * 0.75), (w * 0.4, h * 0.35), |rt| {
+        let (w, h) = from.size();
+        for _ in 0..6 {
+            drag(&mut rt, (w * 0.4, h * 0.8), (w * 0.4, h * 0.3), |rt| {
                 rt.frame(DT);
             });
-            frames(&mut rt);
-            let inside = format!("/{list}/");
-            let top = |rt: &Runtime<App>| rt.presented(list).map(|v| v.0[1]).unwrap_or_default();
-            let first = |rt: &Runtime<App>| {
-                let view = top(rt);
-                rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains(&inside) && e.key.as_deref().is_some_and(|k| k.starts_with("work-row-")) && e.rect[1] >= view).min_by(|a, b| a.rect[1].total_cmp(&b.rect[1])).and_then(|e| Some((e.key?, e.rect[1] - view)))
-            };
-            let (row, was) = first(&rt).unwrap_or_else(|| panic!("{at}: a row is in view"));
-            reshape(&mut rt, to);
-            let now = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(row.as_str()) && e.path.contains(&inside)).map(|e| e.rect[1] - top(&rt));
-            assert!(now.is_some_and(|now| (now - was).abs() < 30.0), "{at}: {row} stays near the top of the page: {was} -> {now:?}");
         }
+        for _ in 0..60 {
+            rt.frame(DT);
+        }
+        let left = rt.scroll_offset_f64("lanes").expect("the page scrolls").1;
+        shape_arrives(&mut rt, to, how);
+        let there = rt.scroll_offset_f64("lanes").expect("the page scrolls").1;
+        assert!(there < left - 1.0, "{at}: the page ends sooner on the {}: {there} vs {left}", to.name());
+        shape_arrives(&mut rt, from, how);
+        let back = rt.scroll_offset_f64("lanes").expect("the page scrolls").1;
+        assert!((back - left).abs() < 1.0, "{at}: the page comes back where it was left: {left} -> {back}");
+        drag(&mut rt, (w * 0.4, h * 0.3), (w * 0.4, h * 0.6), |rt| {
+            rt.frame(DT);
+        });
+        for _ in 0..60 {
+            rt.frame(DT);
+        }
+        let later = rt.scroll_offset_f64("lanes").expect("the page scrolls").1;
+        assert!(later < left - 100.0, "{at}: scrolled up by hand: {left} -> {later}");
+        shape_arrives(&mut rt, to, how);
+        shape_arrives(&mut rt, from, how);
+        let again = rt.scroll_offset_f64("lanes").expect("the page scrolls").1;
+        assert!((again - later).abs() < 1.0, "{at}: the page comes back where it was last scrolled to, not where it was before: {later} -> {again}");
     }
 }
 

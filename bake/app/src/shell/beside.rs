@@ -27,11 +27,11 @@ pub fn scrolls(list: &str, scroller: El, inset: f32) -> El {
     scrolls_in::<App>(list, None, scroller, inset)
 }
 
-pub fn scrolls_rows(list: &str, rows: Option<&str>, scroller: El, inset: f32) -> El {
+pub fn scrolls_rows(list: &str, rows: Option<super::keep::Rows>, scroller: El, inset: f32) -> El {
     scrolls_in::<App>(list, rows, scroller, inset)
 }
 
-pub fn scrolls_in<S: super::keep::Screen + 'static>(list: &str, rows: Option<&str>, scroller: El, inset: f32) -> El {
+pub fn scrolls_in<S: super::keep::Screen + 'static>(list: &str, rows: Option<super::keep::Rows>, scroller: El, inset: f32) -> El {
     if !form::touch() {
         return scroller.key(list.to_string());
     }
