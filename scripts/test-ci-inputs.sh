@@ -72,6 +72,15 @@ check iphone "a release workflow change runs it" true pull_request feature false
 check iphone "any other app change skips it" false pull_request feature false "" bake/app/src/main.rs bake/feed/src/lib.rs bake/ui/src/lib.rs
 check iphone "a stack diffs against its base" false pull_request feature true main bake/app/src/main.rs
 
+git -C "$repo" checkout -q --detach "$base"
+mkdir -p "$repo/packaging" "$repo/bake/ui"
+touch "$repo/packaging/replaced" "$repo/bake/ui/replaced"
+git -C "$repo" add -A
+git -C "$repo" -c user.name=t -c user.email=t@t commit -q -m replaced
+replaced="$(git -C "$repo" rev-parse HEAD)"
+BEFORE="$replaced" check package "a push that replaces history runs it for what the replaced commit had" true push "" false "" README.md
+BEFORE="$replaced" check app "a push that replaces history runs it for what the replaced commit had" true push "" false "" README.md
+
 NOT_PATHS="ci native"
 git -C "$ROOT" ls-files >"$WORK/tracked"
 refs() {

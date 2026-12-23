@@ -30,7 +30,8 @@ if [[ "$HEAD_REF" != train/* ]]; then
 			*) spec+=(":(glob)$line") ;;
 			esac
 		done <"scripts/$job-inputs.txt"
-		from="$(git merge-base "$base" HEAD)"
+		from="$base"
+		[ "$EVENT" = push ] || from="$(git merge-base "$base" HEAD)"
 		if git diff --quiet "$from" HEAD -- "${spec[@]}"; then
 			run=false
 		fi
