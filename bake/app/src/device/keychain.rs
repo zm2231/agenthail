@@ -41,6 +41,47 @@ fn done(status: i32) -> Result<(), String> {
     if status == 0 { Ok(()) } else { Err(format!("the Keychain refused ({status})")) }
 }
 
+fn found(status: i32, value: *mut AnyObject) -> Result<Option<Retained<AnyObject>>, String> {
+    if status == MISSING {
+        return Ok(None);
+    }
+    done(status)?;
+    Ok(unsafe { Retained::from_raw(value) })
+}
+
+pub fn read(account: &str) -> Result<Option<String>, String> {
+    let (service, account, yes) = (NSString::from_str(SERVICE), NSString::from_str(account), NSNumber::new_bool(true));
+    let mut value = std::ptr::null_mut();
+    let status = unsafe {
+        let query = attributes(&[(kSecClass, kSecClassGenericPassword), (kSecAttrService, &service), (kSecAttrAccount, &account), (kSecReturnData, &yes)]);
+        SecItemCopyMatching(&query, &mut value)
+    };
+    let data = found(status, value)?.and_then(|v| v.downcast::<NSData>().ok());
+    Ok(data.and_then(|d| String::from_utf8(d.to_vec()).ok()))
+}
+
+pub fn write(account: &str, value: &str) -> Result<(), String> {
+    let (account, secret) = (NSString::from_str(account), NSData::with_bytes(value.as_bytes()));
+    done(match update(&account, &secret) {
+        MISSING => add(&account, &secret, None),
+        status => status,
+    })
+}
+
+pub fn delete(account: &str) -> Result<(), String> {
+    match unsafe { SecItemDelete(&one(&NSString::from_str(account))) } {
+        MISSING => Ok(()),
+        status => done(status),
+    }
+}
+
+fn update(account: &NSString, secret: &NSData) -> i32 {
+    unsafe {
+        let changes = attributes(&[(kSecValueData, secret), (kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)]);
+        SecItemUpdate(&one(account), &changes)
+    }
+}
+
 fn account(host_id: &str) -> Retained<NSString> {
     NSString::from_str(&format!("host:{host_id}"))
 }
@@ -55,9 +96,9 @@ fn shared_group() -> Option<Retained<NSString>> {
     group.downcast::<NSString>().ok()
 }
 
-fn add(account: &NSString, secret: &NSData) -> i32 {
+fn add(account: &NSString, secret: &NSData, group: Option<&NSString>) -> i32 {
     let service = NSString::from_str(SERVICE);
-    let item = |group: Option<&NSString>| unsafe {
+    unsafe {
         let mut pairs: Vec<(&NSString, &AnyObject)> = vec![
             (kSecClass, kSecClassGenericPassword),
             (kSecAttrService, &service),
@@ -67,37 +108,43 @@ fn add(account: &NSString, secret: &NSData) -> i32 {
         ];
         pairs.extend(group.map(|group| (kSecAttrAccessGroup, group as &AnyObject)));
         SecItemAdd(&attributes(&pairs), std::ptr::null_mut())
-    };
-    match shared_group().map(|group| item(Some(&group))) {
-        None | Some(NOT_ENTITLED) => item(None),
+    }
+}
+
+fn share(account: &NSString, secret: &NSData) -> i32 {
+    match shared_group().map(|group| add(account, secret, Some(&group))) {
+        None | Some(NOT_ENTITLED) => add(account, secret, None),
         Some(status) => status,
     }
 }
 
+pub fn values() -> Result<Vec<Vec<u8>>, String> {
+    let (service, yes) = (NSString::from_str(SERVICE), NSNumber::new_bool(true));
+    let mut value = std::ptr::null_mut();
+    let status = unsafe {
+        let query = attributes(&[(kSecClass, kSecClassGenericPassword), (kSecAttrService, &service), (kSecReturnData, &yes), (kSecMatchLimit, kSecMatchLimitAll)]);
+        SecItemCopyMatching(&query, &mut value)
+    };
+    if status == MISSING {
+        return Ok(Vec::new());
+    }
+    done(status)?;
+    let kept = unsafe { Retained::from_raw(value.cast::<NSArray<NSData>>()) }.ok_or("the Keychain returned nothing")?;
+    Ok(kept.iter().map(|data| data.to_vec()).collect())
+}
+
 impl Keep for Keychain {
     fn all(&self) -> Result<Vec<Computer>, String> {
-        let (service, yes) = (NSString::from_str(SERVICE), NSNumber::new_bool(true));
-        let mut found = std::ptr::null_mut();
-        let status = unsafe {
-            let query = attributes(&[(kSecClass, kSecClassGenericPassword), (kSecAttrService, &service), (kSecReturnData, &yes), (kSecMatchLimit, kSecMatchLimitAll)]);
-            SecItemCopyMatching(&query, &mut found)
-        };
-        if status == MISSING {
-            return Ok(Vec::new());
-        }
-        done(status)?;
-        let kept = unsafe { Retained::from_raw(found.cast::<NSArray<NSData>>()) }.ok_or("the Keychain returned nothing")?;
-        Ok(kept.iter().filter_map(|data| serde_json::from_slice(&data.to_vec()).ok()).collect())
+        Ok(values()?.iter().filter_map(|value| serde_json::from_slice(value).ok()).collect())
     }
 
     fn put(&self, computer: &Computer) -> Result<(), String> {
         let secret = NSData::with_bytes(&serde_json::to_vec(computer).map_err(|_| "its details can't be saved")?);
         let account = account(&computer.host_id);
-        let status = unsafe {
-            let changes = attributes(&[(kSecValueData, &secret), (kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)]);
-            SecItemUpdate(&one(&account), &changes)
-        };
-        done(if status == MISSING { add(&account, &secret) } else { status })
+        done(match update(&account, &secret) {
+            MISSING => share(&account, &secret),
+            status => status,
+        })
     }
 
     fn remove(&self, host_id: &str) -> Result<(), String> {

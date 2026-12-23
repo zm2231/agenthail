@@ -10,7 +10,12 @@ use crate::host::{Endpoint, TokenSource};
 pub const NOT_A_CODE: &str = "This pairing code is not a secure Agenthail Tailscale link.";
 const REMOVED: &str = "removed from the network";
 pub const OTHER_COMPUTER: &str = "This pairing code is for a different computer than it names. Show a new code on the computer and try again.";
+const REFERENCE: f64 = 978_307_200.0;
 const CHECK: Duration = Duration::from_secs(8);
+
+pub(crate) fn since_2001(seconds: f64) -> Option<time::OffsetDateTime> {
+    time::OffsetDateTime::from_unix_timestamp_nanos(((seconds + REFERENCE) * 1e9) as i128).ok()
+}
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Invite {
@@ -85,8 +90,12 @@ pub enum Standing {
 
 impl Computer {
     pub fn new(host_id: &str, host_name: &str, endpoint: &str, token: &str) -> Computer {
-        let since_2001 = (time::OffsetDateTime::now_utc() - time::OffsetDateTime::UNIX_EPOCH).as_seconds_f64() - 978_307_200.0;
+        let since_2001 = (time::OffsetDateTime::now_utc() - time::OffsetDateTime::UNIX_EPOCH).as_seconds_f64() - REFERENCE;
         Computer { host_id: host_id.into(), host_name: host_name.into(), endpoint: endpoint.into(), token: token.into(), paired_at: json!(since_2001) }
+    }
+
+    pub fn pairing(&self) -> i64 {
+        (self.paired_at.as_f64().unwrap_or_default() * 1000.0).round() as i64
     }
 
     pub fn endpoint(&self) -> Endpoint {

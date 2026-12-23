@@ -130,6 +130,12 @@ fn missed(item: &feed::Item, miss: &feed::body::Miss) -> Missed {
     }
 }
 
+pub struct Read {
+    body_ref: String,
+    version: String,
+    len: usize,
+}
+
 const READ_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
 
 fn needs_body(t: &feed::Transcript, item: &str) -> bool {
@@ -180,11 +186,14 @@ fn start_body(s: &mut App, id: &str, item: &str, ready: Vec<Then>) {
 fn fetch_body(s: &mut App, id: &str, item: &str) {
     let Some(client) = s.hosts.client().cloned() else { return };
     let Some(pane) = s.panes.get_mut(id) else { return };
-    let Some((body_ref, version)) = pane.transcript.item(item).and_then(|i| Some((i.body_ref.clone()?, i.version))) else { return };
+    let Some(shown) = pane.transcript.item(item) else { return };
+    let Some(body_ref) = shown.body_ref.clone() else { return };
+    let version = shown.version;
+    let held = pane.bodies.get(item).filter(|r| r.body_ref == body_ref && r.len == shown.text.len() && pane.transcript.behind(item)).map(|r| (shown.text.clone(), r.version.clone()));
     pane.read_at.insert(item.to_string(), std::time::Instant::now());
     let (out, id, item, generation) = (s.outbox.clone(), id.to_string(), item.to_string(), pane.generation);
     std::thread::spawn(move || {
-        let result = client.full_body(&id, &body_ref);
+        let result = client.full_body(&id, &body_ref, held.as_ref().map(|(text, version)| feed::body::Held { text, version }));
         let _ = out.send(Bg::Body(id, generation, item, version, result));
     });
 }
@@ -224,7 +233,7 @@ pub fn fell_behind(s: &App, id: &str) -> Vec<String> {
     pane.transcript.behind_ids().filter(|i| !pane.expanding.contains_key(*i) && crate::transcript::on_screen(s, id, i)).map(str::to_string).collect()
 }
 
-pub fn take_body(s: &mut App, tx: &mut Tx, id: String, generation: u64, item: String, version: u64, result: Result<String, feed::body::Miss>) {
+pub fn take_body(s: &mut App, tx: &mut Tx, id: String, generation: u64, item: String, version: u64, result: Result<feed::body::Body, feed::body::Miss>) {
     let mut counter = s.counter;
     let looking = crate::transcript::on_screen(s, &id, &item);
     let Some(pane) = s.panes.get_mut(&id).filter(|p| p.generation == generation) else { return };
@@ -240,7 +249,7 @@ pub fn take_body(s: &mut App, tx: &mut Tx, id: String, generation: u64, item: St
         settle(s, tx, &id, ready.into_iter().chain(waiting), &shown.text);
         return;
     }
-    match result.map(|text| pane.transcript.expand(&item, version, text)) {
+    match result.map(|body| remember(pane, &item, body, version)) {
         Ok(true) => {
             pane.rebuild(&mut counter);
             s.panes_moved = true;
@@ -268,11 +277,24 @@ pub fn take_body(s: &mut App, tx: &mut Tx, id: String, generation: u64, item: St
             }
         }
         Err(miss) => {
+            pane.bodies.remove(&item);
             pane.expanding.insert(item.clone(), Loading::Missed(missed(&shown, &miss)));
         }
     }
     pane.bump_item(&item, &mut counter);
     s.counter = counter;
+}
+
+fn remember(pane: &mut crate::transcript::Pane, item: &str, body: feed::body::Body, version: u64) -> bool {
+    let read = pane.transcript.item(item).and_then(|i| i.body_ref.clone()).zip(body.version).map(|(body_ref, v)| Read { body_ref, version: v, len: body.text.len() });
+    let raw = read.as_ref().map(|_| body.text.clone());
+    let expanded = pane.transcript.expand(item, version, body.text);
+    match read.filter(|_| pane.transcript.item(item).is_some_and(|i| raw.as_deref() == Some(i.text.as_str()))) {
+        Some(read) if expanded => pane.bodies.insert(item.to_string(), read),
+        _ if expanded => pane.bodies.remove(item),
+        _ => None,
+    };
+    expanded
 }
 
 fn settle(s: &mut App, tx: &mut Tx, id: &str, thens: impl IntoIterator<Item = Then>, full: &str) {

@@ -45,8 +45,8 @@ pub enum Read {
 }
 
 pub use overview::sessions_changed;
-pub use place::{keep, moved, nudge, open, open_from_menu, open_usage, redraw};
-use place::{WINDOW, visible};
+pub use place::{keep, leave, moved, nudge, open, open_from_menu, open_usage, redraw, visible};
+use place::WINDOW;
 #[cfg(test)]
 pub use agents::{drafted as drafted_agent_role, show as show_agent_roles};
 #[cfg(test)]
@@ -138,6 +138,7 @@ pub struct Prefs {
     pub keyboard: keyboard::Form,
     accounts: crate::ui::accounts::Accounts,
     touch: touch::State,
+    alerts: u64,
     loaded: bool,
     in_flight: usize,
     seq: HashMap<Read, u64>,
@@ -216,6 +217,7 @@ pub(crate) fn init() -> Prefs {
         keyboard: keyboard::Form::default(),
         accounts: crate::ui::accounts::Accounts::new(agenthail_ui::wake::settings_channel()),
         touch: touch::State::default(),
+        alerts: 0,
         loaded: false,
         in_flight: 0,
         seq: HashMap::new(),
@@ -615,6 +617,8 @@ pub(crate) fn poll(s: &mut Prefs, _: f64, tx: &mut Tx) -> bool {
     changed |= keyboard::poll(s, tx);
     changed |= crate::ui::accounts::drain(s);
     changed |= touch::settle(s);
+    let alerts = crate::alerts::revision();
+    changed |= std::mem::replace(&mut s.alerts, alerts) != alerts;
     appearance::follow(s);
     if crate::look::poll(crate::look::Window::Settings, tx) {
         appearance::changed(s);
@@ -691,7 +695,9 @@ pub fn tab_key(i: usize) -> String {
 
 fn general_pages(s: &Prefs, layer: &mut Vec<El>, k: &rune_kit::Kit) -> El {
     let shortcuts = (!agenthail_ui::form::touch()).then(|| keyboard::page(s, k));
-    col().w_full().gap(24.0).child(general::page(s, layer, k)).child(notify::page(s, k)).children(shortcuts)
+    let (general, notify) = (general::page(s, layer, k), notify::page(s, k));
+    let (first, second) = if crate::alerts::available() { (notify, general) } else { (general, notify) };
+    col().w_full().gap(24.0).child(first).child(second).children(shortcuts)
 }
 
 fn open_tab(s: &mut Prefs, i: usize) {

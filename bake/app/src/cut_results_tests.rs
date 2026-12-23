@@ -15,6 +15,7 @@ struct Bodies {
     script: HashMap<String, VecDeque<(u16, Value)>>,
     held: HashMap<String, std::sync::mpsc::Receiver<()>>,
     asked: Vec<String>,
+    more: std::collections::HashSet<String>,
     started: Vec<(String, std::time::Instant)>,
 }
 
@@ -26,21 +27,35 @@ impl Bodies {
         let gate = {
             let mut b = this.lock().unwrap();
             b.asked.push(path.to_string());
-            if q["start"] == "0" {
+            if q["start"] == "0" || !b.more.contains(&r) {
                 b.started.push((r.clone(), std::time::Instant::now()));
             }
             if let Some(reply) = b.script.get_mut(&r).and_then(VecDeque::pop_front) {
+                b.more.remove(&r);
                 return reply;
             }
             b.held.remove(&r)
         };
-        let answered = |b: &Bodies| {
+        let answered = |b: &mut Bodies| {
             let (text, version) = b.texts[&r].clone();
             let start: usize = q["start"].parse().unwrap();
+            if q.get("version").is_some_and(|v| *v != version.to_string()) {
+                b.more.remove(&r);
+                return (409, json!({"error": {"code": "body_rewritten", "message": "rewritten"}, "version": version, "total": text.len()}));
+            }
+            if start > text.len() {
+                b.more.remove(&r);
+                return (400, json!({"error": {"code": "invalid_range", "message": "The body range is invalid."}}));
+            }
             let end = (start + b.piece).min(text.len());
+            if end < text.len() {
+                b.more.insert(r.clone());
+            } else {
+                b.more.remove(&r);
+            }
             (200, json!({"sessionId": "a", "bodyRef": r, "version": version, "start": start, "end": end, "total": text.len(), "body": &text[start..end], "truncated": end < text.len()}))
         };
-        let early = answered(&this.lock().unwrap());
+        let early = answered(&mut this.lock().unwrap());
         match gate {
             Some(gate) => {
                 let _ = gate.recv();
@@ -227,6 +242,8 @@ fn an_open_result_that_keeps_growing_never_shrinks_and_reads_at_most_once_a_seco
     assert!(started.len() >= 3, "a read when opened, more while it grew, and one after: {gaps:?}");
     assert!(gaps.iter().all(|g| *g >= std::time::Duration::from_secs(1)), "each read starts a second or more after the last one: {gaps:?}");
     assert_eq!(item(&rt, 1).text, last);
+    let starts: Vec<usize> = Bodies::asked_for(&bodies, "ref/1").iter().map(|p| p.split("start=").nth(1).and_then(|v| v.split('&').next()).unwrap().parse().unwrap()).collect();
+    assert!(starts[0] == 0 && starts[1..].iter().all(|s| *s >= 8 << 10), "only the first read takes it from the start; later ones ask for what it grew by: {starts:?}");
     let copy = copied(&rt).unwrap_or_default();
     assert!(copy.len() >= pressed.len() && last.starts_with(&copy), "Copy gives at least all the output there was when pressed: {} of {}", copy.len(), pressed.len());
 }
@@ -336,12 +353,22 @@ fn a_growing_result_reads_only_while_its_row_is_on_screen() {
 
     last = growing.step(&a, &bodies);
     wait(&mut rt, "an update on screen reads at once", whole(&last));
-    let before = reads(&bodies, "ref/1").len();
-    last = growing.step(&a, &bodies);
-    wait(&mut rt, "the next read waits its turn", |s| matches!(s.panes["a"].expanding.get("r1"), Some(Loading::Pending(..))));
-    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("b")));
+    let started = std::time::Instant::now();
+    let (left, before) = loop {
+        assert!(started.elapsed() < WAIT, "the chat was never left before its next read came due");
+        let before = reads(&bodies, "ref/1").len();
+        last = growing.step(&a, &bodies);
+        wait(&mut rt, "the next read waits its turn", |s| matches!(s.panes["a"].expanding.get("r1"), Some(Loading::Pending(..))));
+        rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("b")));
+        let left = std::time::Instant::now();
+        if reads(&bodies, "ref/1").len() == before {
+            break (left, before);
+        }
+        rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("a")));
+        wait(&mut rt, "back on screen it catches up", whole(&last));
+    };
     run_for(&mut rt, 1500, |_| {});
-    assert_eq!(reads(&bodies, "ref/1").len(), before, "a read still waiting its turn when the chat is left doesn't happen");
+    assert!(reads(&bodies, "ref/1").iter().all(|at| *at < left), "a read still waiting its turn when the chat is left doesn't happen");
     rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("a")));
     wait(&mut rt, "coming back brings it up to date", whole(&last));
     run_for(&mut rt, 1500, |_| {});
@@ -434,14 +461,38 @@ fn a_read_never_hangs_offline_and_never_copies_a_removed_result() {
     assert_eq!(reads(&bodies, "ref/1").len(), 1);
 
     let mut growing = Growing { n: 1, seq: 2, version: 3, size: 8 << 10 };
+    let (release, gate) = std::sync::mpsc::channel();
+    bodies.lock().unwrap().held.insert("ref/1".into(), gate);
     growing.step(&a, &bodies);
     wait(&mut rt, "the next read waits its turn", |s| matches!(s.panes["a"].expanding.get("r1"), Some(Loading::Pending(..))));
     press(&mut rt, "copy-r1");
     a.send(Message::Batch(feed::source::Batch { seq: growing.seq, events: vec![feed::wire::Event::Remove("r1".into())] })).unwrap();
+    wait(&mut rt, "the result is removed", |s| s.panes["a"].transcript.item("r1").is_none());
+    let removed = std::time::Instant::now();
+    drop(release);
     run_for(&mut rt, 1500, |_| {});
-    assert_eq!(copied(&rt), None, "a copy waiting on a result that was removed copies nothing");
+    assert_eq!(copied(&rt), None, "a copy waiting on a result that was removed copies nothing, even when a read under way lands after");
     assert!(!rt.state.panes["a"].expanding.contains_key("r1"));
-    assert_eq!(reads(&bodies, "ref/1").len(), 1, "and reads nothing");
+    assert!(reads(&bodies, "ref/1").iter().all(|at| *at < removed), "and nothing is read once it is gone");
+
+    let third = full("r3", 8 << 10);
+    bodies.lock().unwrap().texts.insert("ref/3".into(), (third.clone(), 1));
+    a.send(said(growing.seq + 1, call(3, cut(3, &third, 2)))).unwrap();
+    wait(&mut rt, "the third result arrives", |s| s.panes["a"].transcript.item("r3").is_some());
+    open_row(&mut rt, 3);
+    wait(&mut rt, "opening it on screen loads it", |s| s.panes["a"].transcript.item("r3").is_some_and(|i| !i.truncated));
+    let mut growing = Growing { n: 3, seq: growing.seq + 2, version: 3, size: 8 << 10 };
+    let (release, gate) = std::sync::mpsc::channel();
+    bodies.lock().unwrap().held.insert("ref/3".into(), gate);
+    growing.step(&a, &bodies);
+    wait(&mut rt, "its next read is under way", |_| reads(&bodies, "ref/3").len() == 2);
+    press(&mut rt, "copy-r3");
+    a.send(Message::Batch(feed::source::Batch { seq: growing.seq, events: vec![feed::wire::Event::Remove("r3".into())] })).unwrap();
+    wait(&mut rt, "the third result is removed", |s| s.panes["a"].transcript.item("r3").is_none());
+    drop(release);
+    wait(&mut rt, "the read that was under way lands", |s| !s.panes["a"].expanding.contains_key("r3"));
+    run_for(&mut rt, 300, |_| {});
+    assert_eq!(copied(&rt), None, "a read that lands after its result was removed copies nothing");
 }
 
 #[test]
@@ -474,7 +525,7 @@ fn open_results_past_the_chats_cap_stay_quiet_once_loaded() {
     if !isolated("cut_results::open_results_past_the_chats_cap_stay_quiet_once_loaded") {
         return;
     }
-    let bodies = Arc::new(Mutex::new(Bodies { piece: 256 << 10, ..Default::default() }));
+    let bodies = Arc::new(Mutex::new(Bodies { piece: 8 << 20, ..Default::default() }));
     let dir = Dir::new("cut-cap");
     let (mut rt, a) = chat(&dir, &bodies);
     for n in 1..=3 {

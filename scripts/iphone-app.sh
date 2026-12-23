@@ -4,6 +4,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 IOS_BUNDLE_ID="${IOS_BUNDLE_ID:-com.agenthail.ios}"
 PLISTBUDDY=/usr/libexec/PlistBuddy
+SERVICE=AgenthailNotificationService
+SERVICE_SOURCES="$ROOT/bake/app/ios/NotificationService"
 
 fail() {
 	echo "$1" >&2
@@ -26,14 +28,60 @@ triple() {
 	esac
 }
 
+stamp() {
+	local plist="$1" id="$2" platform="$3" version="$4" build="$5" supported=iPhoneOS sdk_version sdk_build
+	if [ "$platform" = iphonesimulator ]; then supported=iPhoneSimulator; fi
+	sdk_version="$(xcrun --sdk "$platform" --show-sdk-version)"
+	sdk_build="$(xcrun --sdk "$platform" --show-sdk-build-version)"
+	plutil -replace CFBundleIdentifier -string "$id" "$plist"
+	plutil -replace CFBundleShortVersionString -string "$version" "$plist"
+	plutil -replace CFBundleVersion -string "$build" "$plist"
+	plutil -replace CFBundleSupportedPlatforms -json "[\"$supported\"]" "$plist"
+	plutil -replace AgenthailKeychainGroup -string "${APPLE_TEAM_ID:+$APPLE_TEAM_ID.}$IOS_BUNDLE_ID.shared" "$plist"
+	plutil -replace BuildMachineOSBuild -string "$(sw_vers -buildVersion)" "$plist"
+	plutil -replace DTCompiler -string com.apple.compilers.llvm.clang.1_0 "$plist"
+	plutil -replace DTPlatformName -string "$platform" "$plist"
+	plutil -replace DTPlatformVersion -string "$sdk_version" "$plist"
+	plutil -replace DTPlatformBuild -string "$sdk_build" "$plist"
+	plutil -replace DTSDKName -string "$platform$sdk_version" "$plist"
+	plutil -replace DTSDKBuild -string "$sdk_build" "$plist"
+	plutil -replace DTXcode -string "$(xcodebuild -version | awk '/^Xcode/ {split($2, v, "."); printf "%02d%d%d", v[1], v[2], v[3]}')" "$plist"
+	plutil -replace DTXcodeBuild -string "$(xcodebuild -version | awk '/^Build version/ {print $3}')" "$plist"
+	plutil -convert binary1 "$plist"
+	plutil -lint "$plist" >/dev/null
+}
+
+service() {
+	local platform="$1" app="$2" version="$3" build="$4" minimum="$5" bundle built entitlements suffix=""
+	local -a link=()
+	bundle="$app/PlugIns/$SERVICE.appex"
+	built="$(target_dir)/$platform-service"
+	rm -rf "$built"
+	mkdir -p "$built" "$bundle"
+	entitlements="$built/entitlements.plist"
+	sed -e "s/TEAM_ID\./${APPLE_TEAM_ID:+$APPLE_TEAM_ID.}/" -e "s/BUNDLE_ID/$IOS_BUNDLE_ID/" "$SERVICE_SOURCES/NotificationService.entitlements" >"$entitlements"
+	if [ "$platform" = iphonesimulator ]; then
+		suffix=-simulator
+		link=(-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker "$entitlements")
+	fi
+	xcrun --sdk "$platform" swiftc -swift-version 6 -O -whole-module-optimization -g -parse-as-library -application-extension \
+		-module-name "$SERVICE" -target "arm64-apple-ios$minimum$suffix" -Xlinker -e -Xlinker _NSExtensionMain ${link[@]+"${link[@]}"} \
+		-o "$built/$SERVICE" "$SERVICE_SOURCES/NotificationService.swift" \
+		"$ROOT/native/PairedCredential.swift" "$ROOT/native/PushReceipts.swift" "$ROOT/native/RequestNotifications.swift" >&2
+	xcrun strip -x -o "$bundle/$SERVICE" "$built/$SERVICE"
+	cp "$SERVICE_SOURCES/Info.plist" "$bundle/Info.plist"
+	stamp "$bundle/Info.plist" "$IOS_BUNDLE_ID.NotificationService" "$platform" "$version" "$build"
+	if [ "$platform" = iphonesimulator ]; then codesign --force --sign - "$bundle"; fi
+}
+
 bundle() {
 	local kind="$1" app="$2" version="${3#v}" build="$4"
-	local target platform supported sdk_version plist icons binary minimum revision modified entitlements
+	local target platform plist icons binary minimum revision modified entitlements
 	local -a link=()
 	target="$(triple "$kind")"
 	case "$kind" in
-	device) platform=iphoneos supported=iPhoneOS ;;
-	simulator) platform=iphonesimulator supported=iPhoneSimulator ;;
+	device) platform=iphoneos ;;
+	simulator) platform=iphonesimulator ;;
 	esac
 	[[ "$version" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] || fail "'$version' is not an App Store version"
 	[[ "$build" =~ ^[0-9]+$ ]] || fail "'$build' is not a build number"
@@ -70,28 +118,15 @@ bundle() {
 	rm -f "$icons"
 	test -s "$app/Assets.car"
 
-	sdk_version="$(xcrun --sdk "$platform" --show-sdk-version)"
-	plutil -replace CFBundleIdentifier -string "$IOS_BUNDLE_ID" "$plist"
-	plutil -replace CFBundleShortVersionString -string "$version" "$plist"
-	plutil -replace CFBundleVersion -string "$build" "$plist"
-	plutil -replace CFBundleSupportedPlatforms -json "[\"$supported\"]" "$plist"
-	plutil -replace AgenthailKeychainGroup -string "${APPLE_TEAM_ID:+$APPLE_TEAM_ID.}$IOS_BUNDLE_ID.shared" "$plist"
-	plutil -replace BuildMachineOSBuild -string "$(sw_vers -buildVersion)" "$plist"
-	plutil -replace DTCompiler -string com.apple.compilers.llvm.clang.1_0 "$plist"
-	plutil -replace DTPlatformName -string "$platform" "$plist"
-	plutil -replace DTPlatformVersion -string "$sdk_version" "$plist"
-	plutil -replace DTPlatformBuild -string "$(xcrun --sdk "$platform" --show-sdk-build-version)" "$plist"
-	plutil -replace DTSDKName -string "$platform$sdk_version" "$plist"
-	plutil -replace DTSDKBuild -string "$(xcrun --sdk "$platform" --show-sdk-build-version)" "$plist"
-	plutil -replace DTXcode -string "$(xcodebuild -version | awk '/^Xcode/ {split($2, v, "."); printf "%02d%d%d", v[1], v[2], v[3]}')" "$plist"
-	plutil -replace DTXcodeBuild -string "$(xcodebuild -version | awk '/^Build version/ {print $3}')" "$plist"
-	plutil -convert binary1 "$plist"
-	plutil -lint "$plist" "$app/PrivacyInfo.xcprivacy" >/dev/null
+	if [ "$kind" = simulator ]; then plutil -replace AgenthailAPNSEnvironment -string sandbox "$plist"; fi
+	stamp "$plist" "$IOS_BUNDLE_ID" "$platform" "$version" "$build"
+	plutil -lint "$app/PrivacyInfo.xcprivacy" >/dev/null
+	service "$platform" "$app" "$version" "$build" "$minimum"
 }
 
 entitlements_for() {
-	sed -e "s/TEAM_ID/$APPLE_TEAM_ID/g" -e "s/BUNDLE_ID/$IOS_BUNDLE_ID/g" "$ROOT/bake/app/ios/Agenthail.entitlements" >"$1"
-	plutil -lint "$1" >/dev/null
+	sed -e "s/TEAM_ID/$APPLE_TEAM_ID/g" -e "s/BUNDLE_ID/$IOS_BUNDLE_ID/g" "$1" >"$2"
+	plutil -lint "$2" >/dev/null
 }
 
 allows_keychain_groups() {
@@ -101,16 +136,45 @@ allows_keychain_groups() {
 		'$wanted | length > 0 and all(. as $group | any($allowed[]; . == $group or (endswith("*") and (.[:-1] as $prefix | $group | startswith($prefix)))))' >/dev/null
 }
 
+allows_app_attest() {
+	local key='Entitlements.com\.apple\.developer\.devicecheck\.appattest-environment' allowed
+	allowed="$(plutil -extract "$key" json -o - "$1" 2>/dev/null || plutil -extract "$key" raw -o - "$1" 2>/dev/null)" || return 1
+	[[ "$allowed" == production || "$allowed" == *'"production"'* ]]
+}
+
+import_profile() {
+	local encoded="$1" name="$2" bundle="$3" identity="$4" template="$5" profile plist index certificate found=false
+	profile="$RUNNER_TEMP/$name.mobileprovision"
+	plist="$RUNNER_TEMP/$name-profile.plist"
+	printf '%s' "$encoded" | base64 --decode >"$profile"
+	security cms -D -i "$profile" -o "$plist"
+	[ "$(value "$plist" TeamIdentifier:0)" = "$APPLE_TEAM_ID" ] || fail "the $name profile belongs to another team"
+	[ "$(value "$plist" Entitlements:application-identifier)" = "$APPLE_TEAM_ID.$bundle" ] || fail "the $name profile is for another app"
+	[ "$(value "$plist" Entitlements:get-task-allow)" = false ] || fail "the $name profile allows debugging"
+	[ "$(value "$plist" Entitlements:beta-reports-active)" = true ] || fail "the $name profile can't be used for TestFlight"
+	! value "$plist" ProvisionedDevices >/dev/null || fail "the $name profile lists devices; an App Store profile is required"
+	[ "$(value "$plist" Entitlements:com.apple.developer.team-identifier)" = "$APPLE_TEAM_ID" ] || fail "the $name profile's team entitlement is wrong"
+	entitlements_for "$template" "$RUNNER_TEMP/$name-entitlements.plist"
+	allows_keychain_groups "$plist" "$RUNNER_TEMP/$name-entitlements.plist" || fail "the $name profile doesn't allow every Keychain group it needs"
+	[[ "$(plutil -extract ExpirationDate raw -o - "$plist")" > "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" ]] || fail "the $name profile has expired"
+	for index in $(seq 0 $(($(plutil -extract DeveloperCertificates raw -o - "$plist") - 1))); do
+		certificate="$(plutil -extract "DeveloperCertificates.$index" raw -o - "$plist" | base64 --decode | shasum -a 1 | awk '{print toupper($1)}')"
+		if [ "$certificate" = "$identity" ]; then found=true; fi
+	done
+	[ "$found" = true ] || fail "the $name profile doesn't include the Apple Distribution certificate"
+}
+
 import_signing() {
 	: "${APPLE_TEAM_ID:?missing APPLE_TEAM_ID}"
 	: "${RUNNER_TEMP:?missing RUNNER_TEMP}"
 	: "${SIGNING_IDENTITIES_P12:?missing APPLE_IOS_SIGNING_IDENTITIES_P12_BASE64}"
 	: "${SIGNING_IDENTITIES_P12_PASSWORD:?missing APPLE_IOS_SIGNING_IDENTITIES_P12_PASSWORD}"
 	: "${PROVISIONING_PROFILE:?missing APPLE_IOS_PROVISIONING_PROFILE_BASE64}"
+	: "${SERVICE_PROVISIONING_PROFILE:?missing APPLE_IOS_NOTIFICATION_SERVICE_PROVISIONING_PROFILE_BASE64}"
 	: "${ASC_KEY:?missing APPLE_NOTARY_KEY_BASE64}"
 	: "${ASC_KEY_ID:?missing APPLE_NOTARY_KEY_ID}"
 	umask 077
-	local keychain="$RUNNER_TEMP/agenthail-iphone.keychain-db" password identity profile plist index certificate found=false
+	local keychain="$RUNNER_TEMP/agenthail-iphone.keychain-db" password identity plist
 	password="$(openssl rand -hex 24)"
 	printf '%s' "$SIGNING_IDENTITIES_P12" | base64 --decode >"$RUNNER_TEMP/iphone-signing.p12"
 	security create-keychain -p "$password" "$keychain"
@@ -124,25 +188,11 @@ import_signing() {
 	[ -n "$identity" ] || fail "the signing identities hold no Apple Distribution certificate for the team"
 	printf '%s\n' "$identity" >"$RUNNER_TEMP/iphone.identity"
 
-	profile="$RUNNER_TEMP/iphone.mobileprovision"
+	import_profile "$PROVISIONING_PROFILE" iphone "$IOS_BUNDLE_ID" "$identity" "$ROOT/bake/app/ios/Agenthail.entitlements"
 	plist="$RUNNER_TEMP/iphone-profile.plist"
-	printf '%s' "$PROVISIONING_PROFILE" | base64 --decode >"$profile"
-	security cms -D -i "$profile" -o "$plist"
-	[ "$(value "$plist" TeamIdentifier:0)" = "$APPLE_TEAM_ID" ] || fail "the profile belongs to another team"
-	[ "$(value "$plist" Entitlements:application-identifier)" = "$APPLE_TEAM_ID.$IOS_BUNDLE_ID" ] || fail "the profile is for another app"
-	[ "$(value "$plist" Entitlements:get-task-allow)" = false ] || fail "the profile allows debugging"
-	[ "$(value "$plist" Entitlements:beta-reports-active)" = true ] || fail "the profile can't be used for TestFlight"
 	[ "$(value "$plist" Entitlements:aps-environment)" = production ] || fail "the profile has no production notifications"
-	! value "$plist" ProvisionedDevices >/dev/null || fail "the profile lists devices; an App Store profile is required"
-	[ "$(value "$plist" Entitlements:com.apple.developer.team-identifier)" = "$APPLE_TEAM_ID" ] || fail "the profile's team entitlement is wrong"
-	entitlements_for "$RUNNER_TEMP/iphone-entitlements.plist"
-	allows_keychain_groups "$plist" "$RUNNER_TEMP/iphone-entitlements.plist" || fail "the profile doesn't allow every Keychain group the app uses"
-	[[ "$(plutil -extract ExpirationDate raw -o - "$plist")" > "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" ]] || fail "the profile has expired"
-	for index in $(seq 0 $(($(plutil -extract DeveloperCertificates raw -o - "$plist") - 1))); do
-		certificate="$(plutil -extract "DeveloperCertificates.$index" raw -o - "$plist" | base64 --decode | shasum -a 1 | awk '{print toupper($1)}')"
-		if [ "$certificate" = "$identity" ]; then found=true; fi
-	done
-	[ "$found" = true ] || fail "the profile doesn't include the Apple Distribution certificate"
+	allows_app_attest "$plist" || fail "the profile doesn't allow production App Attest"
+	import_profile "$SERVICE_PROVISIONING_PROFILE" iphone-service "$IOS_BUNDLE_ID.NotificationService" "$identity" "$SERVICE_SOURCES/NotificationService.entitlements"
 
 	mkdir -p "$HOME/.appstoreconnect/private_keys"
 	printf '%s' "$ASC_KEY" | base64 --decode >"$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
@@ -151,19 +201,26 @@ import_signing() {
 clean() {
 	: "${RUNNER_TEMP:?missing RUNNER_TEMP}"
 	security delete-keychain "$RUNNER_TEMP/agenthail-iphone.keychain-db" 2>/dev/null || true
-	rm -f "$RUNNER_TEMP"/iphone-signing.p12 "$RUNNER_TEMP"/iphone.mobileprovision "$RUNNER_TEMP"/iphone-profile.plist "$RUNNER_TEMP"/iphone.identity "$RUNNER_TEMP"/iphone-entitlements.plist
+	rm -f "$RUNNER_TEMP"/iphone-signing.p12 "$RUNNER_TEMP"/iphone.identity \
+		"$RUNNER_TEMP"/iphone{,-service}.mobileprovision "$RUNNER_TEMP"/iphone{,-service}-{profile,entitlements}.plist
+	rm -rf "$RUNNER_TEMP"/iphone-ipa.*
 	if [ -n "${ASC_KEY_ID:-}" ]; then rm -f "$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"; fi
 }
 
+sign_bundle() {
+	local bundle="$1" name="$2" template="$3" entitlements="$RUNNER_TEMP/$2-entitlements.plist"
+	entitlements_for "$template" "$entitlements"
+	cp "$RUNNER_TEMP/$name.mobileprovision" "$bundle/embedded.mobileprovision"
+	chmod 644 "$bundle/embedded.mobileprovision"
+	"$ROOT/scripts/codesign-with-retry.sh" --force --sign "$(cat "$RUNNER_TEMP/iphone.identity")" --entitlements "$entitlements" --generate-entitlement-der "$bundle"
+}
+
 sign() {
-	local app="$1" ipa="$2" entitlements stage
+	local app="$1" ipa="$2" stage
 	: "${APPLE_TEAM_ID:?missing APPLE_TEAM_ID}"
 	: "${RUNNER_TEMP:?missing RUNNER_TEMP}"
-	entitlements="$RUNNER_TEMP/iphone-entitlements.plist"
-	entitlements_for "$entitlements"
-	cp "$RUNNER_TEMP/iphone.mobileprovision" "$app/embedded.mobileprovision"
-	chmod 644 "$app/embedded.mobileprovision"
-	"$ROOT/scripts/codesign-with-retry.sh" --force --sign "$(cat "$RUNNER_TEMP/iphone.identity")" --entitlements "$entitlements" --generate-entitlement-der "$app"
+	sign_bundle "$app/PlugIns/$SERVICE.appex" iphone-service "$SERVICE_SOURCES/NotificationService.entitlements"
+	sign_bundle "$app" iphone "$ROOT/bake/app/ios/Agenthail.entitlements"
 	stage="$(mktemp -d "$RUNNER_TEMP/iphone-ipa.XXXXXX")"
 	mkdir "$stage/Payload"
 	ditto "$app" "$stage/Payload/Agenthail.app"
@@ -173,8 +230,15 @@ sign() {
 	rm -rf "$stage"
 }
 
+signed_as() {
+	local bundle="$1" template="$2" signed="$3/signed.plist" expected="$3/expected.plist"
+	codesign -d --entitlements - --xml "$bundle" >"$signed" 2>/dev/null
+	entitlements_for "$template" "$expected"
+	[ "$(plutil -convert json -o - "$signed" | jq -S .)" = "$(plutil -convert json -o - "$expected" | jq -S .)" ]
+}
+
 verify() {
-	local ipa="$1" version="${2#v}" build="$3" inspect app plist signed expected shared family
+	local ipa="$1" version="${2#v}" build="$3" inspect app service plist shared family
 	: "${APPLE_TEAM_ID:?missing APPLE_TEAM_ID}"
 	: "${RUNNER_TEMP:?missing RUNNER_TEMP}"
 	inspect="$(mktemp -d "$RUNNER_TEMP/iphone-inspect.XXXXXX")"
@@ -192,17 +256,27 @@ verify() {
 	same "the icon" "$(value "$plist" CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName)" AppIcon
 	same "the iPad icon" "$(value "$plist" CFBundleIcons~ipad:CFBundlePrimaryIcon:CFBundleIconName)" AppIcon
 	same "the encryption answer" "$(value "$plist" ITSAppUsesNonExemptEncryption)" false
+	same "the background modes" "$(plutil -extract UIBackgroundModes json -o - "$plist")" '["remote-notification"]'
+	same "the notification environment" "$(value "$plist" AgenthailAPNSEnvironment)" production
 	same "the link scheme" "$(value "$plist" CFBundleURLTypes:0:CFBundleURLSchemes:0)" agenthail
 	[ "$(value "$plist" AgenthailKeychainGroup)" = "$shared" ] || fail "the Keychain group isn't the shared one"
 	[ -n "$(value "$plist" NSCameraUsageDescription)" ] || fail "the camera text is missing"
 	"$ROOT/scripts/ios-release-plist-check.sh" "$app"
 	same "the binary's platform" "$(xcrun vtool -show-build "$app/Agenthail" | awk '$1 == "platform" {print $2}')" IOS
 	codesign --verify --deep --strict "$app"
-	signed="$inspect/signed.plist"
-	expected="$inspect/expected.plist"
-	codesign -d --entitlements - --xml "$app" >"$signed" 2>/dev/null
-	entitlements_for "$expected"
-	[ "$(plutil -convert json -o - "$signed" | jq -S .)" = "$(plutil -convert json -o - "$expected" | jq -S .)" ] || fail "the signed entitlements aren't exactly the app's own"
+	signed_as "$app" "$ROOT/bake/app/ios/Agenthail.entitlements" "$inspect" || fail "the signed entitlements aren't exactly the app's own"
+	service="$app/PlugIns/$SERVICE.appex"
+	same "the extensions" "$(ls "$app/PlugIns")" "$SERVICE.appex"
+	plist="$service/Info.plist"
+	same "the notification service's bundle id" "$(value "$plist" CFBundleIdentifier)" "$IOS_BUNDLE_ID.NotificationService"
+	same "the notification service's version" "$(value "$plist" CFBundleShortVersionString)" "$version"
+	same "the notification service's build number" "$(value "$plist" CFBundleVersion)" "$build"
+	same "the notification service's minimum iOS" "$(value "$plist" MinimumOSVersion)" 18.0
+	same "the notification service's kind" "$(value "$plist" NSExtension:NSExtensionPointIdentifier)" com.apple.usernotifications.service
+	[ "$(value "$plist" AgenthailKeychainGroup)" = "$shared" ] || fail "the notification service's Keychain group isn't the shared one"
+	"$ROOT/scripts/ios-release-plist-check.sh" "$service"
+	same "the notification service's platform" "$(xcrun vtool -show-build "$service/$SERVICE" | awk '$1 == "platform" {print $2}')" IOS
+	signed_as "$service" "$SERVICE_SOURCES/NotificationService.entitlements" "$inspect" || fail "the signed entitlements aren't exactly the notification service's own"
 	cmp -s "$ROOT/bake/app/ios/PrivacyInfo.xcprivacy" "$app/PrivacyInfo.xcprivacy" || fail "the privacy manifest is missing or changed"
 	[ -s "$app/Assets.car" ] || fail "the icon assets are missing"
 	xcrun assetutil --info "$app/Assets.car" | jq -e 'any(.[]; .Name == "AppIcon")' >/dev/null || fail "the assets hold no app icon"
@@ -226,11 +300,16 @@ validate() {
 }
 
 dsyms() {
-	local app="$1" zip="$2" dsym
-	dsym="$(target_dir)/aarch64-apple-ios/release/agenthail-rune.dSYM"
-	same "the dSYM's UUID" "$(xcrun dwarfdump --uuid "$dsym" | awk '{print $2}')" "$(xcrun dwarfdump --uuid "$app/Agenthail" | awk '{print $2}')"
+	local app="$1" zip="$2" stage dsym
+	stage="$(mktemp -d -t iphone-dsyms)"
+	ditto "$(target_dir)/aarch64-apple-ios/release/agenthail-rune.dSYM" "$stage/agenthail-rune.dSYM"
+	ditto "$(target_dir)/iphoneos-service/$SERVICE.dSYM" "$stage/$SERVICE.dSYM"
+	for dsym in "agenthail-rune.dSYM:$app/Agenthail" "$SERVICE.dSYM:$app/PlugIns/$SERVICE.appex/$SERVICE"; do
+		same "the UUID of ${dsym%%:*}" "$(xcrun dwarfdump --uuid "$stage/${dsym%%:*}" | awk '{print $2}')" "$(xcrun dwarfdump --uuid "${dsym#*:}" | awk '{print $2}')"
+	done
 	mkdir -p "$(dirname "$zip")"
-	ditto -c -k --keepParent "$dsym" "$zip"
+	ditto -c -k "$stage" "$zip"
+	rm -rf "$stage"
 }
 
 launch() {
