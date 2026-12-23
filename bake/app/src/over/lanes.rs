@@ -15,7 +15,7 @@ const COLUMNS_FROM: f32 = 1100.0;
 pub(crate) const PAGE_MAX: f32 = 1120.0;
 const MEASURED: &str = "lanes-width";
 const EMPTY: [&str; 4] = ["Nothing waits on you.", "Nothing in flight.", "Nothing up next.", "Nothing shipped this week."];
-pub const NO_LEDGER: &str = "No ledger yet. Work appears here when agents file items.";
+const NO_LEDGER: &str = "No ledger yet. Work appears here when agents file items.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lanes {
@@ -61,7 +61,7 @@ fn lane(s: &App, i: usize, items: &[&Work], k: &Kit) -> El {
         return c.child(text(EMPTY[i].to_string()).font(k.text(META)).color(theme::ink3()));
     }
     for w in items {
-        c = c.child(work_row::work_row(s, w, k));
+        c = c.child(work_row::work_row(s, w, true, k));
     }
     c
 }

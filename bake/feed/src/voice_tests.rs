@@ -25,7 +25,7 @@ fn refresh(effects: &[Effect]) -> Job {
 }
 
 fn beat(effects: &[Effect]) -> Option<Job> {
-    jobs(effects).into_iter().find(|j| matches!(j.req, Req::Heartbeat(_)))
+    jobs(effects).into_iter().find(|j| matches!(j.req, Req::Heartbeat(..)))
 }
 
 fn named(job: &Job) -> &str {
@@ -134,7 +134,7 @@ fn a_whole_call_connects_mutes_and_hangs_up() {
     let id = started(&mut call, 0.0);
     let ticked = call.tick(1.0);
     let first = beat(&ticked).unwrap();
-    assert_eq!(first.req, Req::Heartbeat(id.clone()), "the first heartbeat goes out as soon as the host has the call");
+    assert!(matches!(&first.req, Req::Heartbeat(on, _) if *on == id), "the first heartbeat goes out as soon as the host has the call");
     call.reply(first, Ok(state(json!({"phase": "negotiating", "attemptId": id}))), 1.0);
     let answer = call.reply(refresh(&ticked), Ok(state(json!({"phase": "negotiating", "attemptId": id, "sdp": "v=0 answer"}))), 1.0);
     assert_eq!(answer, vec![Effect::PeerAnswer("v=0 answer".into())]);
@@ -230,10 +230,69 @@ fn failed_heartbeats_inside_the_grace_keep_the_call() {
     call.reply(first, Err("connection refused".into()), 5.0);
     assert!(beat(&call.tick(6.9)).is_none(), "a refused heartbeat isn't repeated at once");
     let second = beat(&call.tick(7.0)).expect("it is tried again well inside the grace");
-    assert_eq!(second.req, Req::Heartbeat(id.clone()));
+    assert!(matches!(&second.req, Req::Heartbeat(on, _) if *on == id));
     call.reply(second, Ok(state(json!({"phase": "negotiating", "attemptId": id}))), 15.0);
     assert!(!call.tick(40.0).contains(&Effect::PeerEnd), "a heartbeat that landed restarts the grace");
     assert!(call.attempt().is_some());
+}
+
+#[test]
+fn a_heartbeat_that_never_comes_back_does_not_stop_the_next_one() {
+    let mut call = ready();
+    let id = started(&mut call, 0.0);
+    let stuck = beat(&call.tick(0.0)).unwrap();
+    assert!(beat(&call.tick(9.9)).is_none());
+    assert_eq!(call.next_due().map(|at| at <= 10.0), Some(true));
+    let second = beat(&call.tick(10.0)).expect("the next one goes out on time");
+    call.reply(second, Ok(state(json!({"phase": "negotiating", "attemptId": id}))), 10.2);
+    call.reply(stuck, Err("timed out".into()), 25.0);
+    assert!(!call.tick(39.0).contains(&Effect::PeerEnd) && call.attempt().is_some(), "the one that landed counts");
+}
+
+#[test]
+fn an_older_heartbeats_answer_leaves_the_newer_ones_schedule_alone() {
+    let fine = |id: &str| Ok(state(json!({"phase": "negotiating", "attemptId": id})));
+    let beats = |call: &mut Call| {
+        let id = started(call, 0.0);
+        let older = beat(&call.tick(0.0)).unwrap();
+        let newer = beat(&call.tick(10.0)).unwrap();
+        (id, older, newer)
+    };
+    for older_lands in [false, true] {
+        for newer_lands in [false, true] {
+            let answer = |id: &str, lands: bool| if lands { fine(id) } else { Err("timed out".into()) };
+            let next = if newer_lands { 20.0 } else { 13.0 };
+
+            let mut call = ready();
+            let (id, older, newer) = beats(&mut call);
+            call.reply(newer, answer(&id, newer_lands), 11.0);
+            call.reply(older, answer(&id, older_lands), 12.0);
+            assert!(beat(&call.tick(next - 0.1)).is_none(), "older {older_lands} after newer {newer_lands}");
+            assert!(beat(&call.tick(next)).is_some(), "older {older_lands} after newer {newer_lands}");
+
+            let mut call = ready();
+            let (id, older, newer) = beats(&mut call);
+            call.reply(older, answer(&id, older_lands), 10.5);
+            assert!(beat(&call.tick(19.9)).is_none(), "the newer one is still out");
+            call.reply(newer, answer(&id, newer_lands), 19.9);
+            let next = if newer_lands { 20.0 } else { 21.9 };
+            assert!(beat(&call.tick(next - 0.05)).is_none(), "older {older_lands} before newer {newer_lands}");
+            assert!(beat(&call.tick(next)).is_some(), "older {older_lands} before newer {newer_lands}");
+        }
+    }
+}
+
+#[test]
+fn a_call_given_up_at_the_deadline_sends_no_heartbeat_with_its_hang_up() {
+    let mut call = ready();
+    started(&mut call, 0.0);
+    for at in [0.0, 10.0, 20.0] {
+        assert!(beat(&call.tick(at)).is_some());
+    }
+    let after = call.tick(30.0);
+    assert!(after.contains(&Effect::PeerEnd));
+    assert!(jobs(&after).iter().any(|j| named(j) == "stop"));
+    assert!(beat(&after).is_none());
 }
 
 #[test]
@@ -859,7 +918,7 @@ fn an_old_heartbeat_reply_does_not_let_a_second_heartbeat_out() {
     call.reply(ended, Ok(state(json!({"phase": "ended", "attemptId": old}))), 1.0);
     let new = started(&mut call, 1.0);
     let pending = beat(&call.tick(1.0)).unwrap();
-    assert_eq!(pending.req, Req::Heartbeat(new.clone()));
+    assert!(matches!(&pending.req, Req::Heartbeat(on, _) if *on == new));
     call.reply(stale, Err("heartbeat requires the current active voice call".into()), 2.0);
     assert!(beat(&call.tick(2.5)).is_none(), "the new attempt's heartbeat is still out");
     call.reply(pending, Ok(state(json!({"phase": "negotiating", "attemptId": new}))), 3.0);
@@ -1853,7 +1912,7 @@ fn a_heartbeat_and_a_hang_up_never_wait_for_the_calls_lines() {
     let ask = |req: Req, action: Option<&str>| carry(&client, &shared, &Job { generation: 0, work: 0, req, action: action.map(|a| Action::new(a).attempt("a1")), moves: 0 }).unwrap();
     assert_eq!(ask(Req::Refresh, None).lines().len(), 1);
     assert_eq!(rx.try_iter().count(), 3, "a read fetches the lines too");
-    for (req, action) in [(Req::Heartbeat("a1".into()), "heartbeat"), (Req::Stop, "stop")] {
+    for (req, action) in [(Req::Heartbeat("a1".into(), 1), "heartbeat"), (Req::Stop, "stop")] {
         let state = ask(req, Some(action));
         assert_eq!(state.lines().len(), 1, "{action}: the lines already read stay");
         assert_eq!(rx.try_iter().count(), 1, "{action}: one request, though the call has many more lines");

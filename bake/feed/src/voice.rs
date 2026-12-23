@@ -471,7 +471,7 @@ pub enum Req {
     Prepare,
     Start(String),
     Connected(String),
-    Heartbeat(String),
+    Heartbeat(String, u64),
     Input(i64),
     Stop,
     Abandon,
@@ -534,7 +534,8 @@ pub struct Call {
     refreshing: bool,
     next_refresh: f64,
     beat_due: Option<f64>,
-    beating: Option<String>,
+    beats: u64,
+    beating: Option<u64>,
     beat_sent: f64,
     last_beat: f64,
     requested: Option<String>,
@@ -736,13 +737,6 @@ impl Call {
             self.refreshing = true;
             self.fetch(Req::Refresh, None);
         }
-        if let (Some(due), Some(id)) = (self.beat_due, self.attempt.clone()) {
-            if now >= due && self.beating.is_none() {
-                self.beating = Some(id.clone());
-                self.beat_sent = now;
-                self.fetch(Req::Heartbeat(id.clone()), Some(Action::new("heartbeat").attempt(&id)));
-            }
-        }
         if self.host_has_call && self.attempt.is_some() && now - self.last_beat >= HEARTBEAT_GRACE_SECS {
             self.error.get_or_insert_with(|| "The connection to Agenthail was lost. Audio has stopped; call again when it reconnects.".into());
             self.end_call("host_unreachable");
@@ -751,7 +745,19 @@ impl Call {
             self.error.get_or_insert_with(|| "Audio could not reconnect. Call again to resume this conversation.".into());
             self.end_call("peer_disconnected");
         }
+        if let (Some(due), Some(id)) = (self.next_beat(), self.attempt.clone()) {
+            if now >= due {
+                self.beats += 1;
+                self.beating = Some(self.beats);
+                self.beat_sent = now;
+                self.fetch(Req::Heartbeat(id.clone(), self.beats), Some(Action::new("heartbeat").attempt(&id)));
+            }
+        }
         self.drain()
+    }
+
+    fn next_beat(&self) -> Option<f64> {
+        if self.beating.is_some() { Some(self.beat_sent + HEARTBEAT_SECS) } else { self.beat_due }
     }
 
     pub fn next_due(&self) -> Option<f64> {
@@ -760,7 +766,7 @@ impl Call {
         }
         let setup = self.setup.filter(|_| !self.ready && !self.setup_stuck).map(|(stage, since)| since + stage.limit());
         let refresh = (!self.refreshing && (self.visible || self.active())).then_some(self.next_refresh);
-        let beat = self.beat_due.filter(|_| self.attempt.is_some() && self.beating.is_none());
+        let beat = self.next_beat().filter(|_| self.attempt.is_some());
         let grace = (self.host_has_call && self.attempt.is_some()).then_some(self.last_beat + HEARTBEAT_GRACE_SECS);
         let lost = self.lost_at.filter(|_| !self.audio_connected).map(|at| at + RECOVERY_SECS);
         [setup, refresh, beat, grace, lost].into_iter().flatten().min_by(f64::total_cmp)
@@ -1227,12 +1233,12 @@ impl Call {
                     }
                 }
             }
-            Req::Heartbeat(id) => {
-                if self.beating.as_deref() == Some(id.as_str()) {
-                    self.beating = None;
-                }
+            Req::Heartbeat(id, beat) => {
                 if current && self.attempt.as_deref() == Some(id.as_str()) {
-                    self.beat_due = Some(if result.is_ok() { now.max(self.beat_sent + HEARTBEAT_SECS) } else { now + HEARTBEAT_RETRY_SECS });
+                    if self.beating == Some(beat) {
+                        self.beating = None;
+                        self.beat_due = Some(if result.is_ok() { now.max(self.beat_sent + HEARTBEAT_SECS) } else { now + HEARTBEAT_RETRY_SECS });
+                    }
                     match result {
                         Ok(next) => {
                             self.last_beat = now;

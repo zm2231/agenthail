@@ -168,6 +168,14 @@ pub fn beside_clock() -> f32 {
     if shape.form == Form::Compact && shape.fold.is_none() { clock_column() } else { 0.0 }
 }
 
+pub fn clock_bottom() -> f32 {
+    let shape = shape();
+    if beside_clock() <= 0.0 {
+        return 0.0;
+    }
+    shape.holes.at_the_edges(shape.size.0).filter(|(_, trailing)| *trailing).map(|(h, _)| h[1] + h[3]).fold(0.0, f32::max)
+}
+
 pub fn foot_room() -> Option<f32> {
     let shape = shape();
     if beside_clock() <= 0.0 {

@@ -229,7 +229,7 @@ pub fn carry(client: &Client, transcript: &Mutex<Transcript>, job: &Job) -> Resu
         Err(failure) => failure.host.as_mut(),
     } {
         match job.req {
-            Req::Start(_) | Req::Connected(_) | Req::Heartbeat(_) | Req::Input(_) | Req::Stop | Req::Abandon => Transcript::known(transcript, state),
+            Req::Start(_) | Req::Connected(_) | Req::Heartbeat(..) | Req::Input(_) | Req::Stop | Req::Abandon => Transcript::known(transcript, state),
             _ => Transcript::read(transcript, client, state),
         }
     }

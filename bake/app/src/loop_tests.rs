@@ -76,6 +76,8 @@ mod draft_import;
 mod panel_toggle;
 #[path = "lanes_tests.rs"]
 mod lanes;
+#[path = "phone_pages_tests.rs"]
+mod phone_pages;
 #[path = "home_tests.rs"]
 mod home;
 #[path = "need_count_tests.rs"]

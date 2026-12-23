@@ -79,6 +79,8 @@ struct Computer {
     attempt: Option<String>,
     reach: Reach,
     reads_stall: bool,
+    starts_late: bool,
+    late: Option<(Job, State)>,
     starts: usize,
     stops: usize,
     beats: Vec<f64>,
@@ -115,7 +117,12 @@ impl Computer {
             }
         }
         let sdp = self.attempt.as_ref().filter(|_| self.phase != "ended").map(|_| "v=0 answer");
-        Some(Ok(serde_json::from_value(json!({"protocol": 1, "phase": self.phase, "attemptId": self.attempt, "sdp": sdp})).unwrap()))
+        let state: State = serde_json::from_value(json!({"protocol": 1, "phase": self.phase, "attemptId": self.attempt, "sdp": sdp})).unwrap();
+        if self.starts_late && matches!(job.req, Req::Start(_)) {
+            self.late = Some((job.clone(), state));
+            return None;
+        }
+        Some(Ok(state))
     }
 }
 
@@ -241,8 +248,10 @@ fn a_lost_computer_ends_the_call_before_the_computer_gives_up_on_it() {
     rig.computer.reach = Reach::Silent;
     rig.run(last + 29.0 - rig.now);
     assert!(rig.line.device.audio, "a short gap keeps the call");
+    rig.computer.asked.clear();
     rig.run(3.0);
     assert!(!rig.line.device.audio);
+    assert!(rig.computer.asked.iter().any(|asked| asked == "stop") && !rig.computer.asked.iter().any(|asked| asked == "heartbeat"), "{:?}", rig.computer.asked);
     assert!(rig.line.call.error.as_deref().unwrap().starts_with("The connection to Agenthail was lost"));
 }
 
@@ -388,6 +397,24 @@ fn no_request_outlives_the_twenty_seconds_a_hang_up_gets() {
         rig.run(65.0);
         assert!(rig.last_worker <= ended + CONFIRM_SECS, "{before}: {} after {ended}", rig.last_worker);
     }
+}
+
+#[test]
+fn a_start_that_answers_after_the_app_gave_up_is_still_hung_up_on_the_computer() {
+    let mut rig = Rig::new(Phone::default());
+    rig.computer.starts_late = true;
+    rig.act(Call::call);
+    rig.run(2.0);
+    let (start, answer) = rig.computer.late.take().expect("the start is waiting for its answer");
+    rig.away();
+    rig.act(Call::hangup);
+    rig.run(25.0);
+    assert!(!rig.timer && !rig.line.device.audio && !rig.line.device.finishing);
+    let stops = rig.computer.stops;
+    rig.line.hear(Said::Replied(start, Ok(answer)), rig.now);
+    rig.run(5.0);
+    assert_eq!(rig.computer.stops, stops + 1);
+    assert!(!rig.timer && !rig.line.device.audio && !rig.line.device.finishing);
 }
 
 #[test]

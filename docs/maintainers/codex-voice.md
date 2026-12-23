@@ -317,10 +317,14 @@ heartbeat after the host accepts `start`, then one every 10 seconds, and hang up
 locally if none succeeds for 30 seconds. The Mac app and the Rust iPhone app give
 each heartbeat 8 seconds on a new connection and try a failed one again after 2,
 so a call outlives a change of network. Only state reads load the call's
-transcript, so a slow transcript never delays a heartbeat or a hang-up. On the
-iPhone every call request ends within 20 seconds, and within what is left of the
-20 seconds a hang-up gets; `start` keeps 30, because a late yes still has to be
-answered with a stop. Once a call has sent a heartbeat, state
+transcript, so a slow transcript never delays a heartbeat or a hang-up, and a
+heartbeat still waiting after 10 seconds, on a stalled name lookup for example,
+does not hold back the next one. After a hang-up on the iPhone the audio, the
+microphone and the heartbeats stop at once, and the app asks iOS for at most 20
+seconds to have it confirmed. Requests get what is left of those 20 seconds;
+looking up and connecting can add a few more, with nothing kept running for them.
+`start` keeps 30, because a late yes still has to be answered with a stop, even
+after the app gave up. Once a call has sent a heartbeat, state
 reads (`GET`) no longer renew it, so an idle open screen cannot keep a dead call
 alive. The web dashboard does not enroll and keeps using its state reads. An
 unrenewed call is stopped after about 40 seconds with terminal reason
