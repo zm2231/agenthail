@@ -37,6 +37,8 @@ pub fn run() {
     let _ = feed::platform::install(Box::new(Phone { name: device_name() }));
     super::blank::explain_a_blank_screen();
     super::scene::handle_every_window();
+    crate::notify::listen();
+    super::alerts::quiet_for_the_chat_on_screen();
     let unread = remember();
     let app = rune::App::new(AppSpec::<App> {
         poll: Some(|s, t, tx| {
@@ -61,7 +63,9 @@ pub fn run() {
     .ambient_fps(AMBIENT_FPS)
     .on_quit(on_quit)
     .on_focus(on_focus)
-    .on_open_url(link::on_open_url);
+    .on_open_url(link::on_open_url)
+    .on_remote_notification_token(|_, answer, _| super::alerts::token(answer))
+    .on_remote_notification(|_, payload, done, _| super::alerts::withdraw(&payload, done));
     wake::connect(&wake::MAIN, app.handle());
     HANDLE.with(|h| {
         let _ = h.set(app.handle());
@@ -132,6 +136,10 @@ impl Platform for Phone {
 
     fn keep(&self) -> Option<&dyn Keep> {
         Some(&Keychain)
+    }
+
+    fn handset(&self) -> Option<&dyn feed::push::Handset> {
+        Some(&super::alerts::Alerts)
     }
 
     fn device_class(&self) -> &'static str {

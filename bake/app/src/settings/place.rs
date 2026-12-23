@@ -95,6 +95,14 @@ pub fn open_from_menu(_: &mut crate::App, _: &mut Tx) {
     open();
 }
 
+pub fn leave() {
+    WINDOW.with(|w| {
+        if let Some((handle, _)) = w.get().filter(|(handle, _)| handle.is_visible()) {
+            handle.update(|s: &mut Prefs, _| touch::away(s));
+        }
+    });
+}
+
 pub fn visible() -> bool {
     WINDOW.with(|w| w.get().is_some_and(|(handle, _)| handle.is_visible()))
 }

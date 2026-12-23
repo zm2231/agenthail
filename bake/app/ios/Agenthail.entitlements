@@ -8,6 +8,8 @@
 	<string>production</string>
 	<key>beta-reports-active</key>
 	<true/>
+	<key>com.apple.developer.devicecheck.appattest-environment</key>
+	<string>production</string>
 	<key>com.apple.developer.team-identifier</key>
 	<string>TEAM_ID</string>
 	<key>get-task-allow</key>

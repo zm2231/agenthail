@@ -89,6 +89,10 @@ impl Computer {
         Computer { host_id: host_id.into(), host_name: host_name.into(), endpoint: endpoint.into(), token: token.into(), paired_at: json!(since_2001) }
     }
 
+    pub fn pairing(&self) -> i64 {
+        (self.paired_at.as_f64().unwrap_or_default() * 1000.0).round() as i64
+    }
+
     pub fn endpoint(&self) -> Endpoint {
         Endpoint::new(&self.endpoint, TokenSource::Given(self.token.clone()))
     }

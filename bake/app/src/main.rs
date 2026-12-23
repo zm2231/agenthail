@@ -1,3 +1,4 @@
+mod alerts;
 mod arrivals;
 mod differs;
 mod history;
@@ -1647,6 +1648,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     changed |= over::search::drain(s);
     changed |= over::worksearch::drain(s);
     changed |= notify::tick(s, tx);
+    alerts::tick(s);
     changed |= ui::gone::watch(s);
     changed |= ui::limit::drain(s) | ui::accounts::drain(s) | ui::pr_link::drain(s) | ui::inspect::drain(s);
     changed |= ui::role::drain(s);
@@ -1740,6 +1742,7 @@ fn on_focus(s: &mut App, focused: bool, _: &mut Tx) {
     ui::window::note_focus(s, ui::window::MAIN, focused);
     if focused {
         pairing::focused(s);
+        alerts::focused();
     } else {
         kept::leaving(s);
     }

@@ -29,6 +29,19 @@ fn desktop(s: &Prefs, status: &NotifyStatus, k: &Kit) -> El {
     section("", rows, Some("Agenthail notifies when an agent finishes or fails, and when a message can't be delivered.".into()), k)
 }
 
+fn this_phone(k: &Kit) -> El {
+    let shown = crate::alerts::shown();
+    let on = shown.on;
+    let switch = parts::switch("phone-alerts", "Alerts on this phone", on, shown.denied, move |_| crate::alerts::turn(!on), k);
+    let mut rows = vec![line("Alerts on this phone", Some(shown.said), switch, k)];
+    rows.extend(shown.problems.iter().map(|why| parts::problem(why.as_str(), k)));
+    if shown.denied {
+        let open = parts::button("Open iPhone Settings").control_size(ControlSize::Small).on_press(|_: &mut Prefs| crate::alerts::open_settings()).build(k).key("settings-phone-alerts-open");
+        rows.push(parts::spread(row().gap(8.0).items_center().px(16.0).py(12.0)).child(open));
+    }
+    section("", rows, Some("This phone is alerted when an agent finishes, fails or asks you something, on every computer it's paired with.".into()), k)
+}
+
 fn preferences(s: &Prefs, list: &[Preference], k: &Kit) -> El {
     let rows = list
         .iter()
@@ -51,6 +64,7 @@ pub fn page(s: &Prefs, k: &Kit) -> El {
         out = out.child(parts::failure(s, f, k));
     }
     match &s.settings {
+        _ if crate::alerts::available() => out = out.child(this_phone(k)),
         None => out = out.child(parts::reading("notification access", k)),
         Some(Err(_)) if super::view_only(s) => {}
         Some(Err(f)) => out = out.child(parts::failure(s, f, k)),

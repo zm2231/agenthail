@@ -50,7 +50,7 @@ pub struct Pairing {
     standing: BTreeMap<String, Standing>,
     poke: Option<Sender<()>>,
     poked: Option<Instant>,
-    down_since: Option<Instant>,
+    pub down_since: Option<Instant>,
     checking: bool,
     checked: Option<Instant>,
     removed_by: Option<String>,
@@ -236,6 +236,7 @@ pub fn take(s: &mut App, done: Done) {
             } else {
                 poke(s);
             }
+            crate::alerts::paired();
         }
         Done::Paired(Err(refused)) => {
             (s.pair.adding, s.pair.error) = (false, Some(refused.message));
@@ -248,6 +249,7 @@ pub fn take(s: &mut App, done: Done) {
             if now == Joining::Joined {
                 s.pair.standing.insert(host.clone(), Standing::Answers);
                 crate::over::extensions::changed(s);
+                crate::alerts::computers_changed();
             }
             s.pair.joining.insert(host, now);
         }
@@ -368,6 +370,7 @@ fn settle(s: &mut App, found: Vec<(Computer, Standing)>) {
         }
     }
     if !names.is_empty() {
+        crate::alerts::computers_changed();
         s.pair.removed_by = Some(names.join(" and "));
     }
     let found: Vec<(String, Standing)> = found.into_iter().map(|(computer, standing)| (computer.host_id, standing)).collect();

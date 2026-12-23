@@ -19,6 +19,9 @@ pub trait Platform: Send + Sync {
     fn keep(&self) -> Option<&dyn crate::computers::Keep> {
         None
     }
+    fn handset(&self) -> Option<&dyn crate::push::Handset> {
+        None
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
