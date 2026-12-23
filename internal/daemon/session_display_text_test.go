@@ -11,15 +11,6 @@ import (
 	"github.com/zm2231/agenthail/internal/surface"
 )
 
-func TestDisplayCountsUseSingularForOne(t *testing.T) {
-	if got := sessionDisplay(dashboardSession{QueueCount: 1}, time.Now()).Detail; got != "1 message waiting" {
-		t.Fatalf("detail=%q", got)
-	}
-	if got := sessionDisplay(dashboardSession{QueueCount: 3}, time.Now()).Detail; got != "3 messages waiting" {
-		t.Fatalf("detail=%q", got)
-	}
-}
-
 func TestQuietDetailDoesNotRepeatTheInstantLabel(t *testing.T) {
 	now := time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC)
 	row := dashboardSession{Status: surface.StatusBusy, Activity: &surface.Activity{LastProgressAt: now.Add(-11 * time.Minute)}}

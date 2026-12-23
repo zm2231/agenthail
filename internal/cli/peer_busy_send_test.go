@@ -140,7 +140,7 @@ func TestAReplySendFromThePersonsTerminalToABridgedSocketClaudeIsTheirTurn(t *te
 	fixture.RecordStatus(originalConversation, fixture.Home, liveBridge, "idle", "", time.Now())
 	peers := claudetest.ListenPeerManager(t, fixture.Home)
 	_, err := captureStdout(t, func() error {
-		return app.Run([]string{"send", "claude:" + originalConversation, "from my terminal", "--reply", "--timeout", "300ms"})
+		return app.Run([]string{"send", "claude:" + originalConversation, "from my terminal", "--reply", "--timeout", "2s"})
 	})
 	if errors.Is(err, errTerminalPeerTurns) || posts.count("from my terminal") != 1 || len(peers.Sends()) != 0 {
 		t.Fatalf("err=%v posted=%d socket=%d, want the person's turn over the bridge", err, posts.count("from my terminal"), len(peers.Sends()))

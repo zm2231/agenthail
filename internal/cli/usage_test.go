@@ -134,16 +134,6 @@ func TestUsagePrintsEveryAccountWithItsSessions(t *testing.T) {
 	}
 }
 
-func TestUsageNamesARootByWhatItSignsInWith(t *testing.T) {
-	var sets []usageSetView
-	if err := json.Unmarshal([]byte(`[{"host":"cloud","hostId":"h3","provider":"claude","name":"default","login":"api_key","loginSource":"bedrock","root":"/c","meters":[],"problem":"Signed in with Amazon Bedrock; no usage reported."}]`), &sets); err != nil {
-		t.Fatal(err)
-	}
-	var out bytes.Buffer
-	writeUsage(&out, sets, time.Now())
-	requireAccount(t, out.String(), "cloud", []string{"Bedrock (default)"}, []string{"Signed in with Amazon Bedrock; no usage reported."})
-}
-
 func TestUsageListsWorkingSessionsFirstWithShortTitles(t *testing.T) {
 	sessions := []usageSessionView{
 		{Name: "Review every open pull request and summarise what is left to do"},

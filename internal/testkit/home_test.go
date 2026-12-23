@@ -225,6 +225,19 @@ func TestATestBinaryWhoseTempDirIsTooLongForItsSocketsKeepsItsHomeInTmp(t *testi
 	}
 }
 
+func TestATestBinaryStartedWithGOTMPDIRKeepsItsTempDirsInItsHome(t *testing.T) {
+	cmd := exec.Command(os.Args[0], "-test.run=^TestHoldHomeUntilKilled$")
+	cmd.Env = append(os.Environ(), "TMPDIR="+shortTempBase(t), "GOTMPDIR="+shortTempBase(t), "AGENTHAIL_TESTKIT_HOLD_HOME=print")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if temp := filepath.Join(lines[0], "t"); !strings.HasPrefix(lines[1], temp+"/") {
+		t.Fatalf("t.TempDir %s is not inside the home's own temp folder %s", lines[1], temp)
+	}
+}
+
 func TestAKilledTestBinarysHomeIsRemovedByTheNextOne(t *testing.T) {
 	tmp := shortTempBase(t)
 	env := append(os.Environ(), "TMPDIR="+tmp)

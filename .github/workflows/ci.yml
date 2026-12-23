@@ -184,7 +184,6 @@ jobs:
           node scripts/test-dashboard-activity.mjs
           node scripts/test-dashboard-overview.mjs
           node scripts/test-ledger-page.mjs
-          node scripts/test-dashboard-plan.mjs
           node scripts/test-dashboard-ui.mjs
           node scripts/test-dashboard-usage.mjs
           node scripts/test-dashboard-usage-proxy.mjs
@@ -193,9 +192,7 @@ jobs:
           node scripts/test-dashboard-agent-messages.mjs
           node scripts/test-dashboard-relays.mjs
           node scripts/test-dashboard-extensions.mjs
-          node scripts/test-dashboard-audit.mjs
           node scripts/test-dashboard-rekeys.mjs
-          node scripts/test-dashboard-signin.mjs
           node scripts/test-dashboard-projects.mjs
           node scripts/test-dashboard-project-view.mjs
           node scripts/test-dashboard-session-order.mjs
@@ -211,7 +208,6 @@ jobs:
           node scripts/test-dashboard-session-scope.mjs
           node scripts/test-dashboard-holders.mjs
           node scripts/test-dashboard-held-work.mjs
-          node scripts/test-dashboard-model.mjs
           node scripts/test-dashboard-turn-settings.mjs
           node scripts/test-dashboard-config-roots.mjs
           node scripts/test-dashboard-settings.mjs

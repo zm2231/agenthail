@@ -217,21 +217,20 @@ fn frame_in(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, shape: S
     }
     let covered = sidebar.is_some() && s.ov.drawer.open || detail.is_some() && s.ov.inspector.is_open();
     let main = if covered { main.inert().a11y_hidden() } else { main };
+    let far = move |what| match what {
+        What::Page => shape.size.0,
+        What::Sidebar | What::SidebarAway => drawer_width(shape),
+        What::Panel => panel_width(shape),
+        What::Sheet => sheet_height(shape),
+    };
     let front = match swipe::slide(s, What::Page) {
         Some(p) => p.moves(front),
         None => front,
     };
-    let mut root = el().key("one-page").w_full().h_full().clip_soft(0.0).children(swipe::under(s)).child(front.child(main));
+    let front = if sidebar.is_some() { swipe::sideways(front, move |s: &mut App, d, tx| swipe::page(s, d, shape.form, far, still, tx)) } else { front };
+    let mut root = el().key("one-page").on_layout_tx(|_: &mut App, r, tx| page_starts(r[0], tx)).w_full().h_full().clip_soft(0.0).children(swipe::under(s)).child(front.child(main));
     if let Some(sidebar) = sidebar {
-        root = root.children(drawer(s, sidebar, shape, still, &k)).on_edge_drag(SwipeEdge::Left, EDGE_SWIPE, move |s: &mut App, d: &mut Drag, tx: &mut Tx| {
-            let far = |what| match what {
-                What::Page => shape.size.0,
-                What::Sidebar | What::SidebarAway => drawer_width(shape),
-                What::Panel => panel_width(shape),
-                What::Sheet => sheet_height(shape),
-            };
-            swipe::edge(s, d, shape.form, far, still, tx);
-        });
+        root = root.children(drawer(s, sidebar, shape, still, &k)).on_edge_drag(SwipeEdge::Left, EDGE_SWIPE, move |s: &mut App, d: &mut Drag, tx: &mut Tx| swipe::edge(s, d, shape.form, far, still, tx));
     }
     if let Some(d) = detail.filter(|_| s.ov.inspector.is_open()) {
         root = root.children(sheet(s, d, shape, still, main_kit));
@@ -239,12 +238,44 @@ fn frame_in(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, shape: S
     root
 }
 
+fn page_starts(x: f32, tx: &mut Tx) {
+    crate::device::page_starts(x);
+    tx.live_only();
+}
+
+fn swipes_back(page: El, still: bool) -> El {
+    swipe::sideways(page, move |s: &mut App, d, tx| swipe::pane(s, d, still, tx))
+}
+
+const OUTLINE: f32 = 1.0;
+
+fn pane(s: &App, body: El, outline: f32, corners: [f32; 4]) -> El {
+    let front = el().key(format!("page-{}", depth(s))).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).transition(Transition::none());
+    let body = col().w_full().h_full().child(body);
+    if swipe::peeking(s) {
+        return front.fill(theme::ground()).instant_entrances().child(body);
+    }
+    let inside = el().key("page-inside").pin(Some(outline), Some(0.0), Some(outline), Some(outline));
+    let (front, inside) = match swipe::slide(s, What::Page) {
+        Some(p) => (p.moves(front.fill(theme::ground())), inside.clip_corners(corners)),
+        None => (front, inside),
+    };
+    let pages = el().pin(Some(-outline), Some(0.0), Some(-outline), Some(-outline)).children(swipe::under(s)).child(front.child(body));
+    el().key("page-pane").on_layout_tx(|_: &mut App, r, tx| page_starts(r[0], tx)).w_full().h_full().clip_soft(0.0).child(inside.child(pages))
+}
+
 pub fn wide(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, mut page: Page, main_kit: &Kit) -> El {
     let k = cx.kit();
     let still = cx.is_reduced_motion();
+    let panel = page.detail.is_some() && s.ov.inspector.is_open();
+    let round = k.radius.lg - OUTLINE;
+    page.body = pane(s, page.body, OUTLINE, [0.0, 0.0, if panel { 0.0 } else { round }, round]);
+    if swipe::peeking(s) {
+        return page.body;
+    }
+    page.body = swipes_back(page.body, still);
     let shape = form::shape();
     let [top, right, bottom, left] = shape.safe;
-    let panel = page.detail.is_some() && s.ov.inspector.is_open();
     let (docked, over) = if panel { (None, sidebar) } else { (sidebar.map(|e| col().w_full().h_full().child(col().w_full().grow(1.0).min_h(0.0).child(e)).child(foot(s, &k))), None) };
     if over.is_some() {
         page.title = Some(row().items_center().shrink().min_w(0.0).child(sidebar_button(&k)).children(page.title.take()));
@@ -312,7 +343,12 @@ pub fn half_open(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, mut page: Page,
     if shape.form == Form::Compact {
         return one_half(cx, s, sidebar, page, fold, main_kit);
     }
+    page.body = pane(s, page.body, 0.0, [0.0; 4]);
+    if swipe::peeking(s) {
+        return page.body;
+    }
     let k = cx.kit();
+    let still = cx.is_reduced_motion();
     let [top, right, bottom, left] = shape.safe;
     let panel = page.detail.is_some() && s.ov.inspector.is_open() && !s.ov.drawer.open;
     let bar = half_bar(s, &mut page, panel && sidebar.is_some(), &k);
@@ -325,6 +361,7 @@ pub fn half_open(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, mut page: Page,
         .child(bar)
         .children(crate::ui::connect::bar(s, main_kit).map(|b| row().key("page-link").w_full().px(space::S16).py(space::S4).child(b)))
         .child(col().w_full().grow(1.0).min_h(0.0).child(page.body));
+    let main = swipes_back(main, still);
     let side = match page.detail.filter(|_| panel) {
         Some(d) => col().key("panel").child(row().w_full().h(TARGET + space::S8).px(space::S8).items_center().child(d.head.w_full())).child(col().w_full().grow(1.0).min_h(0.0).child(d.body.w_full().h_full())),
         None => col().key("half-sidebar").px(space::S8).children(sidebar.map(|sidebar| col().w_full().grow(1.0).min_h(0.0).child(sidebar))).child(foot(s, &k)),

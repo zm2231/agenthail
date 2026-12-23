@@ -196,18 +196,22 @@ func sweepSessionViewShard(t *testing.T, f *viewFixture, shard int, tables []str
 	}
 	baseline, settled, restored := masked(render()), state(), "filling the fixture"
 	unchanged := func() {
+		repaired := false
 		for table, rows := range state() {
 			if slices.Equal(rows, settled[table]) {
 				continue
 			}
+			repaired = true
 			mustExec(t, db, fmt.Sprintf(`DELETE FROM %q`, table))
 			for _, row := range settled[table] {
 				mustExec(t, db, fmt.Sprintf(`INSERT INTO %q(%s) VALUES(%s)`, table, columnsOf[table], row))
 			}
 		}
-		for table, rows := range state() {
-			if !slices.Equal(rows, settled[table]) {
-				t.Fatalf("after %s, %s could not be written back as the sweep began with it", restored, table)
+		if repaired {
+			for table, rows := range state() {
+				if !slices.Equal(rows, settled[table]) {
+					t.Fatalf("after %s, %s could not be written back as the sweep began with it", restored, table)
+				}
 			}
 		}
 		if masked(read(nil)) != baseline {
