@@ -676,6 +676,10 @@ fn a_chat_on_the_folded_cover_uses_the_full_width_and_never_leaves_a_word_under_
     }
     let first = top_of(&rt, "Question 0").expect("scrolled to its start, the first message is in view");
     assert!(first >= bottom - 0.5, "the first message starts below the clock, so every word can be scrolled clear of it: {first}");
+    rt.update(|s, _| s.cover.view = None);
+    rt.frame(DT);
+    let early: Vec<_> = words(&rt).into_iter().filter(|(_, r)| under_clock(*r, bottom)).filter(|_| rt.presented("clock-band").is_none()).collect();
+    assert!(early.is_empty(), "before the chat is measured, nothing shows in the clock column: {early:?}");
 }
 
 fn top_of(rt: &Runtime<App>, words: &str) -> Option<f32> {

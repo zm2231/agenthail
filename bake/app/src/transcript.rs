@@ -741,7 +741,7 @@ pub fn view(s: &App, id: &str, k: &Kit) -> El {
     let band = crate::shell::beside::band(s.cover.view);
     let stack = stack.pt(band.as_ref().map_or(0.0, |b| b.clear));
     let mut scroll = crate::shell::beside::scrolls(&format!("transcript-{id}"), scroller, 0.0).scroll_margin(under).chain_scroll_offset(watch_end(id.to_string()));
-    if form::touch() {
+    if band.is_some() {
         scroll = scroll.pr(0.0);
     }
     scroll = crate::shell::swipe::measured(s, scroll, |s, r| s.cover.set_view(r));
@@ -749,7 +749,7 @@ pub fn view(s: &App, id: &str, k: &Kit) -> El {
         scroll = scroll.child(earlier);
     }
     let scroll = scroll.child(stack);
-    let frame = col().w_full().grow(1.0).min_h(0.0).child(scroll).children(band.map(|b| b.cover));
+    let frame = col().w_full().grow(1.0).min_h(0.0).child(scroll).children(band.and_then(|b| b.cover));
     if !behind(id) {
         return frame;
     }
