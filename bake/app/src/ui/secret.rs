@@ -1,7 +1,8 @@
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use feed::catalog::{OpenRequest, RequestQuestion};
-use rune::{El, SecretInput, Tx, col, icon, row, secret_input};
+use rune::{El, Key, KeyEvent, Mods, SecretInput, Tx, col, icon, row, secret_input};
 use rune_kit::{Kit, glyphs};
 
 use super::waiting::{Submit, own_words, typed_key};
@@ -14,6 +15,7 @@ const UNLISTED_KEPT_SECS: f64 = 600.0;
 pub struct Secrets {
     typed: HashMap<String, SecretInput>,
     asked: HashMap<String, Asked>,
+    chat: Option<String>,
 }
 
 struct Asked {
@@ -27,10 +29,19 @@ impl Secrets {
         self.typed.values().any(filled)
     }
 
-    fn forget(&mut self, request: &str) {
-        self.typed.retain(|key, _| request_of(key) != Some(request));
-        self.asked.remove(request);
+    fn conceal(&mut self, request: Option<&str>) {
+        for (key, secret) in &mut self.typed {
+            if request.is_none_or(|r| request_of(key) == Some(r)) {
+                secret.conceal();
+            }
+        }
     }
+}
+
+fn forget(s: &mut App, request: &str) {
+    s.secrets.typed.retain(|key, _| request_of(key) != Some(request));
+    s.typed.retain(|key, _| request_of(key) != Some(request));
+    s.secrets.asked.remove(request);
 }
 
 fn blank() -> SecretInput {
@@ -74,13 +85,18 @@ fn in_decisions(s: &App) -> impl Iterator<Item = (&str, &str)> {
 }
 
 pub(crate) fn follow(s: &mut App) {
-    if s.secrets.typed.is_empty() {
+    let chat = s.selected().map(str::to_string);
+    if s.secrets.chat != chat {
+        s.secrets.chat = chat;
+        s.secrets.conceal(None);
+    }
+    if s.secrets.typed.is_empty() && s.typed.is_empty() {
         s.secrets.asked.clear();
         return;
     }
     let shown = s.requests.iter().flat_map(|(id, open)| open.iter().map(|r| (r.id.as_str(), id.as_str())));
     let open: HashMap<String, String> = in_decisions(s).chain(shown).map(|(request, session)| (request.to_string(), session.to_string())).collect();
-    let typed: HashSet<String> = s.secrets.typed.keys().filter_map(|key| request_of(key)).map(str::to_string).collect();
+    let typed: HashSet<String> = s.secrets.typed.keys().chain(s.typed.keys()).filter_map(|key| request_of(key)).map(str::to_string).collect();
     s.secrets.asked.retain(|request, _| typed.contains(request));
     for request in typed {
         if let Some(session) = open.get(&request) {
@@ -95,7 +111,7 @@ pub(crate) fn follow(s: &mut App) {
                 crate::fetch_requests(s, &session);
             }
             Some(Asked { unlisted: Some(since), .. }) if now - *since < UNLISTED_KEPT_SECS => {}
-            _ => s.secrets.forget(&request),
+            _ => forget(s, &request),
         }
     }
 }
@@ -110,16 +126,34 @@ pub(crate) fn listed(s: &mut App, session: &str, requests: &[OpenRequest], fetch
     }
     let closed: Vec<String> = s.secrets.asked.iter().filter(|(request, asked)| current(&asked.session) == current(session) && !requests.iter().any(|r| r.id == **request) && !in_decisions(s).any(|(id, _)| id == request.as_str())).map(|(request, _)| request.clone()).collect();
     for request in closed {
-        s.secrets.forget(&request);
+        forget(s, &request);
     }
 }
 
 pub(crate) fn forget_sent(s: &mut App, request: &str) {
-    s.secrets.forget(request);
+    forget(s, request);
+}
+
+pub(crate) fn refused(s: &mut App, request: &str) {
+    s.secrets.conceal(Some(request));
+}
+
+pub(crate) fn paste_into(s: &mut App, session: &str, pasted: &str, tx: &mut Tx) -> bool {
+    let Some(request) = crate::session(s, session).and_then(|x| super::waiting::open_request(s, x)).filter(|r| r.asks_secret()).cloned() else { return false };
+    let Some(qi) = request.questions.iter().flatten().position(RequestQuestion::is_secret) else { return false };
+    if request.uses_pager() {
+        s.asks.turn_to(&request.id, qi);
+    }
+    let key = typed_key(&request.id, qi);
+    let secret = s.secrets.typed.entry(key.clone()).or_insert_with(blank);
+    let joined = secret.expose_secret(|held| format!("{held}{pasted}"));
+    secret.replace_str(&joined);
+    tx.focus(format!("other-{key}"), true);
+    true
 }
 
 fn request_of(key: &str) -> Option<&str> {
-    key.rsplit_once('|').map(|(request, _)| request)
+    key.split_once('|').map(|(request, _)| request)
 }
 
 pub(crate) fn answer_box(s: &App, request: &OpenRequest, qi: usize, q: &RequestQuestion, placeholder: &str, submit: Option<Submit>, k: &Kit) -> El {
@@ -140,12 +174,15 @@ pub(crate) fn answer_box(s: &App, request: &OpenRequest, qi: usize, q: &RequestQ
         .color(theme::ink())
         .placeholder(placeholder.to_string(), theme::ink3())
         .on_secret_edit(move |s: &mut App| s.secrets.typed.entry(lens.clone()).or_insert_with(blank));
-    let input = match submit {
-        Some(send) => input.on_submit(move |s: &mut App, _: &mut Tx| {
+    let send: Option<Rc<dyn Fn(&mut App)>> = submit.map(|send| {
+        Rc::new(move |s: &mut App| {
             if let Some(words) = s.secrets.typed.get(&key).filter(|x| filled(x)).map(|x| x.expose_secret(str::to_string)) {
                 send(s, words);
             }
-        }),
+        }) as Rc<dyn Fn(&mut App)>
+    });
+    let input = match send.clone() {
+        Some(go) => input.on_submit(move |s: &mut App, _: &mut Tx| go(s)),
         None => input,
     };
     let size = agenthail_ui::form::target(k.text_size(28.0));
@@ -164,5 +201,15 @@ pub(crate) fn answer_box(s: &App, request: &OpenRequest, qi: usize, q: &RequestQ
         .on_press(move |s: &mut App| {
             s.secrets.typed.entry(eye.clone()).or_insert_with(blank).toggle_visibility();
         });
-    row().w_full().items_center().pr(4.0).radius(theme::radius::CONTROL).fill(theme::raised()).border(1.0, theme::line()).child(col().grow(1.0).min_w(0.0).child(input)).child(toggle)
+    let field = row().w_full().items_center().pr(4.0).radius(theme::radius::CONTROL).fill(theme::raised()).border(1.0, theme::line()).child(col().grow(1.0).min_w(0.0).child(input)).child(toggle);
+    match send {
+        Some(go) => field.on_key_preview(move |s: &mut App, ev: &KeyEvent, _: &mut Tx| {
+            let plain = ev.key == Key::Enter && ev.mods == Mods::default();
+            if plain {
+                go(s);
+            }
+            plain
+        }),
+        None => field,
+    }
 }

@@ -424,8 +424,10 @@ fn drain_done(s: &mut crate::App) -> bool {
                     let said = who.map_or_else(|| outcome.clone(), |who| format!("{outcome} for {who}"));
                     crate::over::advance(s, &decided, said);
                 }
-                if let Some(request) = answered.filter(|_| settled || unsure) {
-                    crate::ui::secret::forget_sent(s, &request);
+                match answered {
+                    Some(request) if settled || unsure => crate::ui::secret::forget_sent(s, &request),
+                    Some(request) => crate::ui::secret::refused(s, &request),
+                    None => {}
                 }
                 if let Some(key) = back {
                     crate::over::worksearch::read_back(s, &key);

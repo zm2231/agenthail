@@ -19,6 +19,10 @@ pub struct Asks {
 }
 
 impl Asks {
+    pub(crate) fn turn_to(&mut self, request: &str, step: usize) {
+        self.step.insert(request.to_string(), step);
+    }
+
     pub(crate) fn show(&mut self, owner: &str, request: &str) {
         self.shown.insert(owner.to_string(), request.to_string());
     }
@@ -211,6 +215,10 @@ fn option_row(key: String, picked: bool, label: String, detail: &str, recommende
         .child(words)
 }
 
+fn takes_note(request: &OpenRequest) -> bool {
+    request.takes_note() && !request.asks_secret()
+}
+
 pub(crate) fn typed_key(request: &str, qi: usize) -> String {
     format!("{request}|{qi}")
 }
@@ -262,7 +270,7 @@ pub(crate) fn compound_answer(s: &App, request: &OpenRequest) -> Option<Response
             answers.insert(q.question.clone(), own);
         }
     }
-    let note = if request.takes_note() { s.typed.get(&format!("{}|note", request.id)).map(|t| t.text.trim().to_string()).unwrap_or_default() } else { String::new() };
+    let note = if takes_note(request) { s.typed.get(&format!("{}|note", request.id)).map(|t| t.text.trim().to_string()).unwrap_or_default() } else { String::new() };
     Some(Response { message: note, ..Response::picks(chosen, answers) })
 }
 
@@ -300,7 +308,7 @@ fn compound_el(s: &App, request: &OpenRequest, route: &Route, busy: bool, k: &Ki
                 .children((!request.options_only).then(|| super::secret::answer_box(s, request, qi, q, "Or answer in your own words", None, k))),
         );
     }
-    if request.takes_note() {
+    if takes_note(request) {
         list = list.child(own_words(s, format!("{}|note", request.id), "Add a note for the agent (optional)", None, k));
     }
     let ready = !busy && compound_ready(s, request);
@@ -363,7 +371,7 @@ pub(crate) fn request_heading(request: &OpenRequest, who: &str) -> String {
 }
 
 fn single_question(request: &OpenRequest) -> Option<&feed::catalog::RequestQuestion> {
-    request.questions.as_ref().and_then(|q| q.first()).filter(|q| !q.multi_select && !q.options.is_empty() && !request.uses_pager())
+    request.questions.as_ref().and_then(|q| q.first()).filter(|q| !q.multi_select && !request.uses_pager())
 }
 
 fn request_choices(request: &OpenRequest) -> Vec<Choice> {

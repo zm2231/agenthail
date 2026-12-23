@@ -256,6 +256,8 @@ fn answered(s: &mut App, id: String, request: String, result: Result<(), feed::c
     }
     if result.as_ref().err().is_none_or(|e| e.maybe_delivered) {
         ui::secret::forget_sent(s, &request);
+    } else {
+        ui::secret::refused(s, &request);
     }
     let status = match result {
         Ok(()) => "Answered".to_string(),

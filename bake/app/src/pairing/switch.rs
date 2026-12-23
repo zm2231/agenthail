@@ -45,7 +45,6 @@ fn restart(s: &mut App, kept: Value, moved: Option<Move>) {
         (Some(m), None) => m.id(key),
         (None, _) => key.to_string(),
     };
-    next.typed = s.typed.drain().map(|(key, text)| (named(&key), text)).collect();
     next.picks = s.picks.drain().map(|(key, picks)| (named(&key), picks)).collect();
     crate::shell::panes::carry(s, &mut next);
     let drawer = s.ov.drawer.open;
