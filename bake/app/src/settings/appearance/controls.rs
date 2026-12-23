@@ -150,5 +150,5 @@ pub(super) fn accents(s: &Prefs, view: &View, k: &Kit) -> El {
             super::custom::open_accent(s);
         }
     }));
-    row_for(s, view, "theme.accent", "Accent", r, k)
+    row_for(s, view, "theme.accent", "Accent", super::super::standing::faded(s, r), k)
 }

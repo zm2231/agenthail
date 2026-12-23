@@ -58,6 +58,10 @@ pub fn away(s: &Prefs) -> bool {
     form::touch() && s.trouble.values().any(|f| f.unreached)
 }
 
+pub fn faded(s: &Prefs, controls: El) -> El {
+    if away(s) { controls.inert().layer_opacity(0.45) } else { controls }
+}
+
 fn shows(tab: usize, what: Read) -> bool {
     match what {
         Read::Base => !matches!(tab, phone::ALERTS | phone::TEXT_SIZE | super::usage::TAB),

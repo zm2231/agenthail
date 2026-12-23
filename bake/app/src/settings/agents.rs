@@ -56,7 +56,7 @@ fn roles(s: &Prefs) -> Option<&Roles> {
 }
 
 fn editable(s: &Prefs) -> bool {
-    roles(s).is_some() && s.agents.read_only.is_none() && !s.agents.busy
+    roles(s).is_some() && s.agents.read_only.is_none() && !s.agents.busy && !super::standing::away(s)
 }
 
 fn kind(s: &Prefs) -> Kind {

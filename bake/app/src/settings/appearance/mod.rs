@@ -112,7 +112,7 @@ pub fn writing(s: &Prefs) -> bool {
 }
 
 pub fn write(s: &mut Prefs, change: Change) {
-    if s.appearance.writing {
+    if writing(s) {
         return;
     }
     let turn = change.touches("text.scale").then(|| {
@@ -237,7 +237,7 @@ pub fn load_waiting(s: &mut Prefs) {
 }
 
 pub fn choose_image(s: &mut Prefs, tx: &mut Tx) {
-    if s.appearance.writing {
+    if writing(s) {
         return;
     }
     if s.client.is_none() {

@@ -3,11 +3,11 @@ use std::sync::atomic::Ordering;
 use super::*;
 use crate::settings::phone::{ALERTS, COMPUTERS, TEXT_SIZE};
 
-fn at(name: &str) -> bool {
+pub fn at(name: &str) -> bool {
     isolated(&format!("settings_touch::state::{name}"))
 }
 
-fn begin(size: (f32, f32)) -> Runtime<Prefs> {
+pub fn begin(size: (f32, f32)) -> Runtime<Prefs> {
     sample_computer();
     form::follow_width();
     MAY_WRITE.store(true, Ordering::Relaxed);
@@ -17,17 +17,17 @@ fn begin(size: (f32, f32)) -> Runtime<Prefs> {
     rt
 }
 
-fn read(rt: &mut Runtime<Prefs>) {
+pub fn read(rt: &mut Runtime<Prefs>) {
     rt.update(|s, _| crate::settings::reload(s));
     until(rt, "every answer", |rt| rt.state.settings.is_some() && rt.state.base.is_some() && rt.state.preferences.is_some() && rt.state.dev.list.is_some() && crate::settings::quiet(&rt.state));
 }
 
-fn goto(rt: &mut Runtime<Prefs>, page: usize) {
+pub fn goto(rt: &mut Runtime<Prefs>, page: usize) {
     rt.update(move |s, _| crate::settings::touch::opened(s, Some(page)));
     settle(rt);
 }
 
-fn times(rt: &Runtime<Prefs>, words: &str) -> usize {
+pub fn times(rt: &Runtime<Prefs>, words: &str) -> usize {
     rt.elements().iter().filter(|e| !e.exiting && e.path.contains("settings-front") && e.text.as_deref().is_some_and(|t| t.contains(words))).count()
 }
 
@@ -44,7 +44,7 @@ fn tap(rt: &mut Runtime<Prefs>, label: &str) {
     settle(rt);
 }
 
-fn written() -> Vec<String> {
+pub fn written() -> Vec<String> {
     WRITTEN.lock().unwrap().clone()
 }
 
@@ -271,4 +271,41 @@ fn closing_the_computers_sheet_comes_back_to_the_page_it_was_opened_from() {
         crate::pairing::close(s);
     });
     assert_eq!(seen.borrow().len(), 2, "a sheet opened from the chats closes to the chats");
+}
+
+#[test]
+fn nothing_on_an_allowed_phones_pages_is_sent_while_the_computer_is_away() {
+    if !at("nothing_on_an_allowed_phones_pages_is_sent_while_the_computer_is_away") {
+        return;
+    }
+    let mut rt = begin((PHONE.0, 5000.0));
+    read(&mut rt);
+    let inner = |rt: &mut Runtime<Prefs>, page: usize, name: &str| {
+        goto(rt, page);
+        let e = rt.elements().into_iter().find(|e| !e.exiting && e.role == "radio" && e.label.as_deref() == Some(name)).unwrap_or_else(|| panic!("{name} is offered"));
+        let (x, y) = (e.rect[0] + e.rect[2] / 2.0, e.rect[1] + e.rect[3] / 2.0);
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        settle(rt);
+    };
+    inner(&mut rt, 6, "Roles");
+    until(&mut rt, "the roles", |rt| says(rt, "reviewer"));
+    TROUBLE.store(GONE, Ordering::Relaxed);
+    read(&mut rt);
+    let mut tried = 0;
+    for (page, name) in [(1, ""), (2, ""), (3, ""), (5, ""), (6, "Roles"), (6, "Assignments")] {
+        if name.is_empty() { goto(&mut rt, page) } else { inner(&mut rt, page, name) }
+        let spots: Vec<[f32; 4]> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("settings-scroll/") && ["switch", "button", "radio"].contains(&&*e.role)).filter(|e| !["Devices", "Browser sign-in", "Installed", "Roles", "Assignments"].contains(&e.label.as_deref().unwrap_or_default())).map(|e| e.rect).collect();
+        for r in spots {
+            tried += 1;
+            rt.pointer_down(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+            rt.pointer_up(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+            rt.frame(DT);
+        }
+        settle(&mut rt);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(written().is_empty(), "page {page} {name} sent {:?}", written());
+    }
+    assert!(tried > 40, "{tried}");
 }
