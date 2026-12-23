@@ -66,13 +66,13 @@ require_proof() {
 		return
 	fi
 	{
-		echo "### Release left as a draft"
+		echo "### iPhone app not uploaded"
 		echo
 		echo "No passing iOS run covers $sha: ${PROOF_REASON:-no proof was found}. The iOS suite this release ran ended \`${suite:-not run}\` ($run_url)."
 		echo
-		echo "The draft has every asset; nothing went to TestFlight or the push relay. Fix iOS on main and release again, or rerun this workflow's failed jobs."
+		echo "Nothing went to TestFlight; the rest of the release does not wait for it. Fix iOS on main and release again, or rerun this workflow's failed jobs."
 	} >>"$SUMMARY"
-	echo "::error::Release left as a draft: no passing iOS run covers $sha (${PROOF_REASON:-no proof was found}); the iOS suite this release ran ended '${suite:-not run}'."
+	echo "::error::iPhone app not uploaded: no passing iOS run covers $sha (${PROOF_REASON:-no proof was found}); the iOS suite this release ran ended '${suite:-not run}'."
 	exit 1
 }
 
