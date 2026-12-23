@@ -249,6 +249,10 @@ fn on_touch_open_in_new_window_opens_the_chat_in_the_one_window() {
         return;
     }
     form::follow_width();
+    let mut starting = crate::empty(Overview::default(), false);
+    assert!(!form::touch(), "a phone starts before its first frame has told it the screen's shape");
+    crate::ui::window::restore(&mut starting, &feed::windows::read(&json!([{"session": "a"}])));
+    assert!(starting.windows.open.is_empty() && crate::ui::window::take_to_show(&mut starting).is_empty(), "a phone starting up doesn't reopen windows saved on a computer");
     let dir = Dir::new("chat-one-window");
     let mut rt = chat_open(&dir, Screen::Phone, Data::Busy, false, "a", Chat::Long);
     rt.update(|s, _| {
