@@ -21,7 +21,7 @@ const MESSAGE_LEAST: f32 = 96.0;
 type Pairs = Vec<(String, String)>;
 
 pub fn blocked(s: &App) -> Option<String> {
-    (s.hosts.client().is_none() || crate::ui::connect::unreached(s)).then(|| format!("{} can't be reached right now.", crate::pairing::here()))
+    (s.hosts.client().is_none() || crate::ui::connect::unreached(s)).then(|| format!("{} can't be reached right now.", capitalized(&crate::pairing::here())))
 }
 
 fn show(panel: Option<Panel>) -> impl Fn(&mut App) + 'static {
@@ -225,7 +225,7 @@ fn where_to(sheet: &Sheet, popups: &mut Vec<El>, k: &Kit) -> El {
     let computers = sheet.hosts.len() > 1 || !sheet.hosts.is_empty() && !sheet.host_ready();
     let place = sheet.request().uses_folder().then(|| place_row(sheet, popups, k));
     let computer = computers.then(|| host_rows(sheet, popups, k));
-    let options = opens("new-session-options", "Options", SHORT_LABEL_W, sheet.summary(), k, show(Some(Panel::Options)));
+    let options = opens("new-session-options", "Options", SHORT_LABEL_W, sheet.summary(), k, show(sheet.options.is_some().then_some(Panel::Options)));
     let first: Vec<El> = match (place, computer) {
         (Some(place), Some(computer)) if form::now() == form::Form::Wide && !large_text(k) => vec![row().w_full().gap(space::S16).child(place.w(1.0).grow(1.0).min_w(0.0)).child(computer.w(1.0).grow(1.0).min_w(0.0))],
         (place, computer) => place.into_iter().chain(computer).collect(),
@@ -424,7 +424,7 @@ fn foot(s: &App, sheet: &Sheet, k: &Kit) -> El {
         } else if failed {
             Some(format!("Couldn't load what {} can start.", sheet.host_name()))
         } else if unready {
-            Some(format!("{} isn't connected.", sheet.host_name()))
+            Some(format!("{} isn't connected.", capitalized(&sheet.host_name())))
         } else if sheet.options.is_none() || !sheet.host_ready() {
             Some("Loading…".into())
         } else {
