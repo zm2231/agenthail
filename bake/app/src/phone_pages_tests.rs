@@ -226,9 +226,42 @@ impl Shots {
         Some(Shots { gpu, renderer, out })
     }
 
-    fn take(&mut self, rt: &mut Runtime<App>, size: (f32, f32), name: &str) {
+    fn scrolled_to(&mut self, rt: &mut Runtime<App>, size: (f32, f32), y: f32) {
         let target = rune::render::Offscreen::new(&self.gpu.device, size.0 as u32, size.1 as u32);
+        let mut frame = |rt: &mut Runtime<App>| {
+            rt.frame(DT);
+            self.renderer.render_runtime_to_offscreen(&self.gpu.device, &self.gpu.queue, &target, rt);
+        };
+        let mut at = 100.0;
+        for _ in 0..20 {
+            let by = (offset(rt) - y).clamp(-280.0, 280.0);
+            if by.abs() < 2.0 {
+                break;
+            }
+            let (from, to) = if by > 0.0 { (220.0, 220.0 + by) } else { (520.0, 520.0 + by) };
+            rt.touch(9, rune::TouchPhase::Started, 200.0, from, at);
+            for i in 1..=20 {
+                rt.touch(9, rune::TouchPhase::Moved, 200.0, from + (to - from) * i as f32 / 20.0, at + 0.05 * i as f64);
+                frame(rt);
+            }
+            for _ in 0..10 {
+                frame(rt);
+            }
+            rt.touch(9, rune::TouchPhase::Ended, 200.0, to, at + 2.0);
+            for _ in 0..30 {
+                frame(rt);
+            }
+            at += 5.0;
+        }
+    }
+
+    fn take(&mut self, rt: &mut Runtime<App>, size: (f32, f32), name: &str) {
         rt.settle_all();
+        self.take_as_is(rt, size, name);
+    }
+
+    fn take_as_is(&mut self, rt: &mut Runtime<App>, size: (f32, f32), name: &str) {
+        let target = rune::render::Offscreen::new(&self.gpu.device, size.0 as u32, size.1 as u32);
         for _ in 0..3 {
             rt.frame(DT);
             self.renderer.render_runtime_to_offscreen(&self.gpu.device, &self.gpu.queue, &target, rt);
@@ -618,6 +651,68 @@ fn chat_shot() {
 }
 
 #[test]
+fn a_chat_on_the_folded_cover_uses_the_full_width_and_never_leaves_a_word_under_the_clock() {
+    if !isolated("phone_pages::a_chat_on_the_folded_cover_uses_the_full_width_and_never_leaves_a_word_under_the_clock") {
+        return;
+    }
+    form::follow_width();
+    let clock_left = COVER.0 - CLOCK;
+    let under_clock = |r: [f32; 4], bottom: f32| r[0] + r[2] > clock_left + 0.5 && r[1] < bottom - 0.5;
+    let words = |rt: &Runtime<App>| rt.elements().into_iter().filter(|e| !e.exiting && e.text.is_some() && e.path.contains("/rows-a/")).map(|e| (e.text.unwrap_or_default(), e.rect)).collect::<Vec<_>>();
+    let dir = Dir::new("cover-chat-short");
+    let rt = chat_open(&dir, Screen::Cover, Data::Busy, false, "a", Chat::Short);
+    let bottom = form::clock_bottom();
+    assert!(bottom > 100.0, "the cover has its clock column");
+    let hidden: Vec<_> = words(&rt).into_iter().filter(|(_, r)| under_clock(*r, bottom)).collect();
+    assert!(hidden.is_empty(), "a short chat never puts a word beside the clock: {hidden:?}");
+    let dir = Dir::new("cover-chat-long");
+    let mut rt = chat_open(&dir, Screen::Cover, Data::Busy, false, "a", Chat::Long);
+    let band = rt.presented("clock-band").expect("the clock column is covered while text slides under it").0;
+    assert!((band[0] + band[2] - COVER.0).abs() < 0.5 && band[1] + band[3] <= bottom + 0.5, "the cover sits over the clock column, down to the clock: {band:?}");
+    assert!(words(&rt).iter().any(|(_, r)| r[1] > bottom && r[0] + r[2] > clock_left + 0.5), "below the clock, messages use the full width");
+    rt.update(|_, tx| tx.scroll_to_y("transcript-a", 0.0));
+    for _ in 0..60 {
+        rt.frame(DT);
+    }
+    let first = top_of(&rt, "Question 0").expect("scrolled to its start, the first message is in view");
+    assert!(first >= bottom - 0.5, "the first message starts below the clock, so every word can be scrolled clear of it: {first}");
+}
+
+fn top_of(rt: &Runtime<App>, words: &str) -> Option<f32> {
+    rt.elements().into_iter().filter(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.starts_with(words))).map(|e| e.rect[1]).reduce(f32::min)
+}
+
+
+fn offset(rt: &Runtime<App>) -> f32 {
+    rt.scroll_offset_f64("transcript-a").expect("the transcript scrolls").1 as f32
+}
+
+#[test]
+fn cover_chat_shot() {
+    if std::env::var_os("AGENTHAIL_SHOT_DIR").is_none() || !isolated("phone_pages::cover_chat_shot") {
+        return;
+    }
+    let Some(mut shots) = Shots::new() else { return };
+    form::follow_width();
+    for (look, dark) in [("dark", true), ("light", false)] {
+        let dir = Dir::new("cover-chat");
+        let mut rt = chat_open(&dir, Screen::Cover, Data::Busy, dark, "a", Chat::Long);
+        shots.take(&mut rt, COVER, &format!("chat-long-end-cover-{look}"));
+        let end = offset(&rt);
+        shots.scrolled_to(&mut rt, COVER, end - 200.0);
+        let view = rt.state.cover.view.map_or(0.0, |v| v[1]);
+        for (words, tag) in [("Question 5", "bubble"), ("fn clamp", "code")] {
+            let top = top_of(&rt, words).unwrap_or_else(|| panic!("{words} is in view"));
+            let at = offset(&rt) + top - view - 50.0;
+            shots.scrolled_to(&mut rt, COVER, at);
+            shots.take_as_is(&mut rt, COVER, &format!("chat-long-middle-{tag}-cover-{look}"));
+        }
+        shots.scrolled_to(&mut rt, COVER, 0.0);
+        shots.take_as_is(&mut rt, COVER, &format!("chat-long-start-cover-{look}"));
+    }
+}
+
+#[test]
 fn a_chat_on_a_phone_has_one_header_that_grows_with_its_text() {
     if !isolated("phone_pages::a_chat_on_a_phone_has_one_header_that_grows_with_its_text") {
         return;
@@ -645,3 +740,4 @@ fn a_chat_on_a_phone_has_one_header_that_grows_with_its_text() {
     }
     crate::look::release_text_scale();
 }
+

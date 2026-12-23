@@ -112,6 +112,25 @@ pub fn strip<S: Slides + 'static>(key: &str, wide: f32, under: impl Fn(&S) -> Op
     })
 }
 
+const BAND_FADE: f32 = 24.0;
+
+pub struct Band {
+    pub clear: f32,
+    pub cover: El,
+}
+
+pub fn band(view: Option<[f32; 4]>) -> Option<Band> {
+    let clock = form::beside_clock();
+    let clear = (form::clock_bottom() - view?[1]).max(0.0);
+    if clock <= 0.0 || clear <= 0.0 {
+        return None;
+    }
+    let ground = agenthail_ui::theme::ground();
+    let fade = el().w(BAND_FADE).h_full().linear_gradient(std::f32::consts::FRAC_PI_2, vec![(0.0, rune::Color { a: 0.0, ..ground }), (1.0, ground)]);
+    let cover = rune::row().key("clock-band").pin(None, Some(0.0), Some(-clock), None).w(clock + BAND_FADE).h(clear).a11y_hidden().child(fade).child(el().w(clock).h_full().fill(ground));
+    Some(Band { clear, cover })
+}
+
 pub fn edge<S: Slides + 'static>(key: &str, wide: f32, under: impl Fn(&S) -> Option<Under> + 'static) -> Option<El> {
     (wide > 0.0).then(|| strip(key, wide, under).pin(None, Some(0.0), Some(0.0), Some(0.0)))
 }
