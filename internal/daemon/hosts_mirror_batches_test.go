@@ -35,7 +35,7 @@ func TestAPairedHostsSessionsAreNeverListedWithoutTheirLead(t *testing.T) {
 		listed int
 	}{
 		{"first connect", connect, len(ids)},
-		{"going down", func() { d.markHostDown(host, errors.New("synthetic outage")) }, 0},
+		{"going down", func() { d.markHostDown(context.Background(), host, errors.New("synthetic outage")) }, 0},
 		{"reconnect", connect, len(ids)},
 	} {
 		reading, done, seen := make(chan struct{}), make(chan struct{}), make(chan error, 1)
@@ -181,5 +181,47 @@ func TestOtherWritesGetInWhileAPairedHostsSessionsAreStored(t *testing.T) {
 	}
 	if count := <-during; count >= len(ids) {
 		t.Fatalf("a write waited until all %d sessions were stored", count)
+	}
+}
+
+func TestStoringAPairedHostsSessionsStopsWhenTheDaemonDoes(t *testing.T) {
+	d, r, _, fake, host := batchedHost(t)
+	fake.respond([]string{"omitted"}, []string{}, 1)
+	if _, err := d.reconcileHost(context.Background(), host); err != nil {
+		t.Fatal(err)
+	}
+	ids := make([]string, 8*hostRowBatch)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("remote-%03d", i)
+	}
+	fake.respond(ids, []string{}, 2)
+	listed := func() int {
+		rows, err := r.LiveHostSessions()
+		if err != nil {
+			t.Error(err)
+		}
+		return len(rows)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		for listed() == 1 {
+			time.Sleep(time.Millisecond)
+		}
+		cancel()
+	}()
+	if _, err := d.reconcileHost(ctx, host); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a connect that was stopped returned %v", err)
+	}
+	held, err := r.HostCatalogRowIDs(host.record.ID)
+	if err != nil || len(held) > len(ids) || !slices.Contains(held, "omitted") {
+		t.Fatalf("held %d rows after stopping, err=%v", len(held), err)
+	}
+	if _, err := d.reconcileHost(context.Background(), host); err != nil {
+		t.Fatal(err)
+	}
+	d.markHostDown(ctx, host, errors.New("synthetic outage"))
+	if count := listed(); count != len(ids)-hostRowBatch {
+		t.Fatalf("%d sessions still available after stopping, want all but one batch", count)
 	}
 }

@@ -514,7 +514,7 @@ func (d *Daemon) runHostMirror(ctx context.Context, host *pairedHost) {
 			wait = repair.next(time.Now(), d.federation.retryMin, hostRetryMax)
 		}
 		if err != nil {
-			d.hostFailed(host, &outage, err)
+			d.hostFailed(ctx, host, &outage, err)
 		}
 		select {
 		case <-ctx.Done():
@@ -560,7 +560,7 @@ func hostFailureState(err error) string {
 	}
 }
 
-func (d *Daemon) markHostDown(host *pairedHost, cause error) {
+func (d *Daemon) markHostDown(ctx context.Context, host *pairedHost, cause error) {
 	state := hostFailureState(cause)
 	detail := cause.Error()
 	d.setHostState(host, state, detail, false)
@@ -607,10 +607,17 @@ func (d *Daemon) markHostDown(host *pairedHost, cause error) {
 		for _, err := range applied.Refused {
 			d.log.Printf("host %s mark unavailable: %s", host.record.Name, err)
 		}
-		if index < len(batches)-1 {
-			letOthersWrite(held)
+		if index < len(batches)-1 && letOthersWrite(ctx, held) != nil {
+			return
 		}
 	}
+}
+
+func subagentDepth(row dashboardSession) int {
+	if row.Subagent == nil {
+		return 0
+	}
+	return max(row.Subagent.Depth, 1)
 }
 
 // Sessions are never listed without their lead: the leads' own rows are in the
@@ -727,6 +734,8 @@ func (d *Daemon) reconcileHost(ctx context.Context, host *pairedHost) (uint64, e
 		}
 		served = append(served, servedRow{row, record})
 	}
+	// The catalog stream reports a subagent stored before its parent as removed.
+	slices.SortStableFunc(served, func(a, b servedRow) int { return subagentDepth(a.row) - subagentDepth(b.row) })
 	coordinators := &registry.HostCoordinators{MovedTo: map[string]string{}}
 	leads := map[string]bool{}
 	for _, entry := range snapshot.Coordinators {
@@ -763,7 +772,9 @@ func (d *Daemon) reconcileHost(ctx context.Context, host *pairedHost) (uint64, e
 			keep[row.row.ID] = struct{}{}
 		}
 		if index < len(batches)-1 {
-			letOthersWrite(held)
+			if err := letOthersWrite(ctx, held); err != nil {
+				return 0, err
+			}
 		}
 	}
 	for _, moved := range snapshot.MovedOut {
@@ -1218,7 +1229,13 @@ func (d *Daemon) publishHostRows(hostID string, rows []registry.HostCatalogRow, 
 
 // letOthersWrite leaves the locks free for as long as the last batch held
 // them: another process only polls for the database lock.
-func letOthersWrite(held time.Duration) { time.Sleep(min(held, hostRowPauseLimit)) }
+func letOthersWrite(ctx context.Context, held time.Duration) error {
+	select {
+	case <-ctx.Done():
+	case <-time.After(min(held, hostRowPauseLimit)):
+	}
+	return ctx.Err()
+}
 
 func (d *Daemon) removeHostRow(hostID, sessionID, reason string) error {
 	d.catalog.mu.Lock()
