@@ -9,12 +9,14 @@
 # With SELECT_RESULT=success, only what SELECTED names runs: the packages it
 # lists, the daemon shards and guard when it lists internal/daemon, and the
 # suites suite:native-helpers and suite:textual. Otherwise everything runs.
-# GUARD_CACHE is where the guard keeps Chrome for Testing.
+# GUARD_CACHE is where the guard keeps Chrome for Testing. TEST_TIMEOUT, such as
+# 15m, must end before the job does: only then does a stuck test print its name.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 shards="${SHARDS:-3}"
+: "${TEST_TIMEOUT:?}"
 work="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/ci-darwin-tests.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
@@ -34,7 +36,7 @@ packages="$(go run ./scripts/go-darwin-packages ./... | grep -vx "$module/intern
 	if selected "$package"; then echo "$package"; fi
 done | tr '\n' ' ')"
 if [ -n "$packages" ]; then
-	set -- "packages other than internal/daemon" "go test $packages -count=1 -timeout 25m"
+	set -- "packages other than internal/daemon" "go test $packages -count=1 -timeout $TEST_TIMEOUT"
 fi
 
 if selected "$module/internal/daemon"; then
@@ -50,10 +52,10 @@ if selected "$module/internal/daemon"; then
 	done | sort >"$work/sharded"
 	diff "$work/listed" "$work/sharded"
 	for ((shard = 0; shard < shards; shard++)); do
-		set -- "$@" "internal/daemon shard $shard" "cd internal/daemon && '$bin' -test.run \"\$(cat '$work/shard-$shard')\" -test.count=1 -test.timeout 25m"
+		set -- "$@" "internal/daemon shard $shard" "cd internal/daemon && '$bin' -test.run \"\$(cat '$work/shard-$shard')\" -test.count=1 -test.timeout $TEST_TIMEOUT"
 	done
 	set -- "$@" "dashboard readability guard" \
-		"cd internal/daemon && AGENTHAIL_BROWSER_GUARD=1 AGENTHAIL_BROWSER_CACHE='${GUARD_CACHE:?}' '$bin' -test.run '^TestDashboardTextIsReadableOverEveryBackground\$' -test.count=1 -test.timeout 25m -test.v"
+		"cd internal/daemon && AGENTHAIL_BROWSER_GUARD=1 AGENTHAIL_BROWSER_CACHE='${GUARD_CACHE:?}' '$bin' -test.run '^TestDashboardTextIsReadableOverEveryBackground\$' -test.count=1 -test.timeout $TEST_TIMEOUT -test.v"
 fi
 
 if [ "${FULL:-}" = true ]; then

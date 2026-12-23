@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test --test-timeout=300000 test/*.test.mjs"
   },
   "dependencies": {
     "playwright-core": "1.65.0"
