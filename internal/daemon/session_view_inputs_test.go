@@ -42,7 +42,8 @@ var notSessionViewInputs = map[string]string{
 	"session_accounts": "a session's pinned proxy account, read when the session opens or the inspector asks for its settings; no session view shows it",
 	"wakeups":          "a session's scheduled wakeups, read only by agenthail_wakeup and its sweep; a fired one reaches a session view as the message it queued",
 	"session_context":  sessionOnly, "session_rekeys": sessionOnly,
-	"host_queue_dirty": queueMarks, "idle_compactions": idleAttempts,
+	"catalog_project_version": "a counter of project changes in the catalog, read only by CatalogProjectSightings; the session view reads the projects themselves",
+	"host_queue_dirty":        queueMarks, "idle_compactions": idleAttempts,
 	"schema_migrations":       "the registry's own record of applied migrations; only an open reads it",
 	"message_senders_unknown": "a moved session's cutoff, read only when the journal names who wrote a Codex message; the session view reads the journal row",
 	"session_codex_config":    codexConfig, "trigger_runs": "only GET /api/v1/triggers reads trigger runs; a finished run reaches a session view as its delivery_history entry",
@@ -351,7 +352,7 @@ var movedWith = map[string]string{
 
 // movesOnEveryWrite are the catalog's event log and the counters that version
 // the stored data, which a restore moves on like any other write.
-var movesOnEveryWrite = map[string]bool{"catalog_events": true, "catalog_presentation_version": true, "catalog_retired_version": true}
+var movesOnEveryWrite = map[string]bool{"catalog_project_version": true, "catalog_events": true, "catalog_presentation_version": true, "catalog_retired_version": true}
 
 // versionCounters are single-row counters that are only ever incremented; a
 // cache keyed on one cannot be served once its row is gone, and no write

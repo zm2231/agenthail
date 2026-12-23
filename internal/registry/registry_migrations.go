@@ -455,6 +455,9 @@ func migrateTx(tx *sql.Tx) error {
 	if _, err := tx.Exec(catalogRetiredSchema); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(catalogProjectSchema); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(hostQueueDirtySchema); err != nil {
 		return err
 	}
