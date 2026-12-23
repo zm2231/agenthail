@@ -12,16 +12,20 @@ Pushing a `v*` tag triggers Release. CI runs on pull requests and never uploads 
 gh workflow run release.yml --repo zm2231/agenthail --ref main -f version=v0.2.22
 ```
 
-Release is a combined product release: it builds and validates the Mac package and iOS archive and validates the IPA. Its `testflight` job uploads the IPA and verifies internal availability as soon as the iOS archive and the iOS suite gate pass, while the Mac package is still building, since a build reaches only the internal group. Once every job has passed, `publish` creates a draft GitHub release, deploys the relay, and publishes the GitHub release. Use the management workflow for TestFlight-only operations. See [push notification service](push-relay.md) for relay credentials and deployment behavior.
+Release ships the Mac, Linux and iPhone apps from one commit, but the iPhone app goes out on its own. The `testflight` job uploads the IPA and verifies internal availability once the iPhone build and its checks pass. The `publish` job does not wait for it: once the Mac and Linux builds and the source tests have passed, it creates a draft GitHub release, deploys the relay, and publishes the GitHub release.
 
-Nothing goes to TestFlight, the relay or the published release until the iOS suite (the `ios` job of the [iOS workflow](../../.github/workflows/ios.yml): unit tests and the smoke and main UI tiers) has passed on code with the release commit's iOS inputs. [`scripts/ios-inputs.sh list`](../../scripts/ios-inputs.sh) defines those inputs; the list includes the scripts and workflow that define and check them.
+A failed iPhone build or upload leaves the published release as it is. It turns the run red and opens the issue `The iPhone app of a release did not reach TestFlight`, assigned to the repository owner, or comments on it if it is open. The next release whose iPhone app arrives closes it. To try again, rerun the run's failed jobs. Releases run one at a time, so a second release also waits for the first one's iPhone app.
+
+Use the management workflow for TestFlight-only operations. See [push notification service](push-relay.md) for relay credentials and deployment behavior.
+
+When a release ships the Swift app, nothing goes to TestFlight until the iOS suite (the `ios` job of the [iOS workflow](../../.github/workflows/ios.yml): unit tests and the smoke and main UI tiers) has passed on code with the release commit's iOS inputs. [`scripts/ios-inputs.sh list`](../../scripts/ios-inputs.sh) defines those inputs; the list includes the scripts and workflow that define and check them.
 
 The release's `ios-proof` job finds the last first-parent commit at or before the release commit that changed an iOS input. It checks that the inputs are identical from there to the release commit. Then it looks for an iOS run for a push of that commit that passed, with its `ios` job passing too. A run that a later push cancelled proves nothing, even if its `ios` job had already passed.
 
 - **A run is found:** that run proves the release, and the job summary names the commit and the run.
 - **No run is found:** a later push to main can cancel an earlier iOS run, and the iOS workflow skips pushes that change no iOS input, so a passing run may not exist. In that case the release runs the iOS suite itself at the release commit, and the summary links to that run.
 
-If neither passes, the release stays a draft with every asset. The job summary explains why under "Release left as a draft". Fix iOS on main and release again, or rerun the workflow's failed jobs.
+If neither passes, the app is not uploaded. The job summary explains why under "iPhone app not uploaded". Fix iOS on main and release again, or rerun the workflow's failed jobs.
 
 The marketing version comes from the release tag or dispatch input. The iOS build number comes from the Release workflow's `github.run_number`. Read both from the release run or App Store Connect; a management workflow's run number is unrelated to the app build number.
 
@@ -33,7 +37,7 @@ Successful upload or `processingState: VALID` alone does not establish tester ac
 - At least one tester and the exact build assigned to that group.
 - Internal state `READY_FOR_BETA_TESTING` or `IN_BETA_TESTING`.
 
-[The gate implementation](../../push-relay/scripts/wait-testflight-build.mjs) shares a default 30-minute wait budget across processing and internal readiness. Missing compliance, invalid processing, expiry, or a failed readiness check stops publication. Upload and deployment are separate jobs: a release that fails later, in the Mac package for example, can still have uploaded a build. Inspect the exact build before rerunning a release; rerunning the same GitHub run reuses its build number.
+[The gate implementation](../../push-relay/scripts/wait-testflight-build.mjs) shares a default 30-minute wait budget across processing and internal readiness. Missing compliance, invalid processing, expiry, or a failed readiness check fails the `testflight` job. Upload and publication are separate: a release whose Mac package fails can still have uploaded a build. Inspect the exact build before rerunning a release; rerunning the same GitHub run reuses its build number.
 
 ## App, group, and credentials
 
@@ -80,7 +84,9 @@ The repository variable `AGENTHAIL_IOS_APP` picks the iPhone app a release build
 | Value | App | What must pass before the upload |
 | --- | --- | --- |
 | `swift`, or not set | The Swift app in `native/` | The iOS archive and the iOS suite described above |
-| `rune` | The Rust app in `bake/app` | The [iPhone app workflow](../../.github/workflows/iphone-app.yml): its tests, a launch on an iPhone and an iPad simulator, signing, and App Store Connect validation |
+| `rune` | The Rust app in `bake/app` | The [iPhone app workflow](../../.github/workflows/iphone-app.yml): signing, App Store Connect validation, and a passed run of its tests and of a launch on an iPhone and an iPad simulator, from CI or in the release |
+
+A release of the Rust app makes one iPhone build, the signed one. A push to `main` that changes the app builds it for the simulator and opens it on an iPhone and an iPad, and CI on `main` runs its tests. The release's `proof` job (`scripts/release-iphone-proof.sh`) looks for both: the CI run of the last commit that changed a path in `scripts/app-inputs.txt`, or the pull request run that passed on the same code when CI on `main` skipped the tests for it, and the iPhone app run of the last commit that changed a path the workflow's `push` trigger names. It waits up to 50 minutes in all for runs that are still going. When a run is missing, failed or still going after that, or GitHub doesn't answer, the release makes that check itself. The upload needs a pass for both. `scripts/test-release-iphone-proof.sh` checks these decisions against a stub `gh`.
 
 Any other value stops the release. To go back, set the variable to `swift` or delete it, then release again: TestFlight offers the highest build number, so a new Swift build replaces the Rust one. A tester can also install an earlier build from the app's page in TestFlight. Paired computers are kept in both directions.
 
@@ -193,7 +199,7 @@ Apple agreements, two-factor authentication, first-time account/role setup, exte
 
 ## Symbolicate an iPhone crash report
 
-Each release attaches `Agenthail-iOS-<version>-dSYMs.zip`, the archive's dSYMs, after checking that their UUIDs match the archived app. In a JSON `.ips` report, the `usedImages` entry named `Agenthail` gives the binary's `uuid`, `arch` and load address `base`; each frame in that image gives its `imageIndex` (the entry's position in `usedImages`) and `imageOffset`. Download the zip for the report's version, confirm `xcrun dwarfdump --uuid` prints the same UUID, and pass each frame's address, `base + imageOffset`:
+Each Release run keeps `Agenthail-iOS-<version>-dSYMs.zip` for 90 days, as long as TestFlight keeps the build, in its `agenthail-ios-dsyms` artifact, after checking that the dSYMs' UUIDs match the app. In a JSON `.ips` report, the `usedImages` entry named `Agenthail` gives the binary's `uuid`, `arch` and load address `base`; each frame in that image gives its `imageIndex` (the entry's position in `usedImages`) and `imageOffset`. Download the artifact from the run of the report's version with `gh run download <run id> -n agenthail-ios-dsyms`, confirm `xcrun dwarfdump --uuid` prints the same UUID, and pass each frame's address, `base + imageOffset`:
 
 ```sh
 atos -arch arm64 -o dSYMs/Agenthail.app.dSYM/Contents/Resources/DWARF/Agenthail -l <base> <base + imageOffset>...

@@ -339,6 +339,7 @@ jobs:
       - name: Release proof tests
         run: |
           scripts/test-release-ios-proof.sh
+          scripts/test-release-iphone-proof.sh
           scripts/test-release-source-proof.sh
       - name: Format
         run: |

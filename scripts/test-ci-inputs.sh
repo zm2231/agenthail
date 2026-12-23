@@ -70,7 +70,7 @@ check iphone "a change to the phone's own code runs it" true pull_request featur
 check iphone "a change to the phone's bundle files runs it" true pull_request feature false "" bake/app/ios/Info.plist
 check iphone "a dependency change runs it" true pull_request feature false "" bake/feed/Cargo.lock
 check iphone "a signing script change runs it" true pull_request feature false "" scripts/iphone-app.sh
-check iphone "a release workflow change runs it" true pull_request feature false "" .github/workflows/release.yml
+check iphone "a release workflow change skips it" false pull_request feature false "" .github/workflows/release.yml
 check iphone "any other app change skips it" false pull_request feature false "" bake/app/src/main.rs bake/feed/src/lib.rs bake/ui/src/lib.rs
 check iphone "a stack diffs against its base" false pull_request feature true main bake/app/src/main.rs
 
