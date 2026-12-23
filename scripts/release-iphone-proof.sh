@@ -10,7 +10,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SUMMARY="${GITHUB_STEP_SUMMARY:-/dev/null}"
 OUTPUT="${GITHUB_OUTPUT:-/dev/null}"
-WORKFLOW=.github/workflows/iphone-app.yml
 poll="${POLL_SECONDS:-30}" limit="${POLL_LIMIT:-100}"
 checks=0
 reason=""
@@ -77,23 +76,38 @@ passed_on_main() {
 	done
 }
 
-launched_on_main() {
-	local sha="$1" paths commit path
+covered_on_main() {
+	local sha="$1" paths="$2" workflow="$3" commit path
 	local -a inputs=()
-	if ! paths="$(yq '.on.push.paths[]' "$ROOT/$WORKFLOW")" || [ -z "$paths" ]; then
-		reason="$WORKFLOW names no paths for a push"
+	shift 3
+	while IFS= read -r path; do
+		case "$path" in
+		"") ;;
+		!*) inputs+=(":(top,glob,exclude)${path#!}") ;;
+		*) inputs+=(":(top,glob)$path") ;;
+		esac
+	done <<<"$paths"
+	if [ "${#inputs[@]}" -eq 0 ]; then
+		reason="no paths say what a $workflow run covers"
 		return 1
 	fi
-	while IFS= read -r path; do inputs+=(":(top,glob)$path"); done <<<"$paths"
 	if ! commit="$(git -C "$ROOT" log -1 --first-parent --format=%H "$sha" -- "${inputs[@]}")" || [ -z "$commit" ]; then
-		reason="no commit up to $sha changed the app"
+		reason="no commit up to $sha changed what $workflow checks"
 		return 1
 	fi
 	if ! git -C "$ROOT" diff --quiet "$commit" "$sha" -- "${inputs[@]}"; then
-		reason="the app differs between $commit and $sha"
+		reason="what $workflow checks differs between $commit and $sha"
 		return 1
 	fi
-	passed_on_main iphone-app.yml "$commit" "launch (iPhone)" "launch (iPad)"
+	passed_on_main "$workflow" "$commit" "$@"
+}
+
+tested_on_main() {
+	covered_on_main "$1" "$(cat "$ROOT/scripts/app-inputs.txt")" ci.yml app-test
+}
+
+launched_on_main() {
+	covered_on_main "$1" "$(yq '.on.push.paths[]' "$ROOT/.github/workflows/iphone-app.yml")" iphone-app.yml "launch (iPhone)" "launch (iPad)"
 }
 
 record() {
@@ -110,7 +124,7 @@ record() {
 
 find_proof() {
 	local sha="${1:?}" url=""
-	record tested "its tests passed" "runs its tests" passed_on_main ci.yml "$sha" app-test
+	record tested "its tests passed" "runs its tests" tested_on_main "$sha"
 	record launched "it opened on an iPhone and an iPad simulator" "opens it on simulators" launched_on_main "$sha"
 }
 

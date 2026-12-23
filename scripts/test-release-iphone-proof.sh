@@ -11,8 +11,8 @@ fail() {
 }
 
 repo="$work/repo"
-mkdir -p "$repo/scripts" "$repo/.github/workflows" "$repo/bake/app" "$work/bin"
-cp "$ROOT/scripts/release-iphone-proof.sh" "$repo/scripts/"
+mkdir -p "$repo/scripts" "$repo/.github/workflows" "$repo/bake/app" "$repo/bake/assets" "$work/bin"
+cp "$ROOT/scripts/release-iphone-proof.sh" "$ROOT/scripts/app-inputs.txt" "$repo/scripts/"
 cp "$ROOT/.github/workflows/iphone-app.yml" "$repo/.github/workflows/"
 commit() {
 	git -C "$repo" add -A
@@ -71,7 +71,7 @@ find_proof() {
 	: >"$work/output"
 	: >"$work/calls"
 	PATH="$work/bin:$PATH" CALLS="$work/calls" GITHUB_REPOSITORY=owner/repo GITHUB_OUTPUT="$work/output" GITHUB_STEP_SUMMARY="$work/summary" \
-		CI_SHA="$1" APP_SHA="${APP_SHA-$app}" APP_RUN="${APP_RUN-completed}" \
+		CI_SHA="${CI_SHA-$app}" APP_SHA="${APP_SHA-$app}" APP_RUN="${APP_RUN-completed}" \
 		TEST="${TEST-$pass}" PHONE="${PHONE-$pass}" PAD="${PAD-$pass}" POLL_SECONDS=0 POLL_LIMIT=4 \
 		"$repo/scripts/release-iphone-proof.sh" find "$1" >"$work/log" 2>&1 || fail "find failed instead of leaving the check to the release: $(cat "$work/log")"
 }
@@ -80,7 +80,7 @@ expect() {
 }
 
 find_proof "$docs"
-expect "a docs commit is covered by its own CI and the launches of the last app change" true true
+expect "a docs commit is covered by the tests and launches of the last app change" true true
 grep -q "https://example.test/2" "$work/log" || fail "the run that opened the app is not named: $(cat "$work/log")"
 
 for state in completed/failure completed/cancelled completed/skipped; do
@@ -108,9 +108,14 @@ grep -q "the wait ran out" "$work/log" || fail "the timeout is not explained: $(
 echo b >"$repo/bake/app/main.rs"
 newer="$(commit newer)"
 find_proof "$newer"
-expect "launches of an older app do not cover a newer one" true false
-APP_SHA="$newer" find_proof "$newer"
-expect "launches of the newest app cover it" true true
+expect "runs of an older app do not cover a newer one" false false
+CI_SHA="$newer" APP_SHA="$newer" find_proof "$newer"
+expect "runs of the newest app cover it" true true
+
+echo c >"$repo/bake/assets/icon"
+asset="$(commit asset)"
+CI_SHA="$newer" APP_SHA="$asset" find_proof "$asset"
+expect "each check is looked up at the last change to its own inputs" true true
 
 allowed() {
 	: >"$work/output"
