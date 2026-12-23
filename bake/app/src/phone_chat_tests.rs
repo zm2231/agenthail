@@ -293,3 +293,86 @@ fn on_touch_open_in_new_window_opens_the_chat_in_the_one_window() {
     assert!(rt.state.windows.open.is_empty() && crate::ui::window::take_to_show(&mut rt.state).is_empty(), "windows saved on a computer don't come back on a phone");
     assert!(matches!(rt.state.route(), Some(Route::Session { id }) if id == "b"), "and the chat on screen stays");
 }
+
+fn stroke(rt: &mut Runtime<App>, at: &mut f64, points: &[(f32, f32)], step: f64) {
+    let (first, rest) = points.split_first().expect("a stroke has a start");
+    rt.touch(5, rune::TouchPhase::Started, first.0, first.1, *at);
+    let mut last = *first;
+    for to in rest {
+        for i in 1..=10 {
+            let t = i as f32 / 10.0;
+            *at += step;
+            rt.touch(5, rune::TouchPhase::Moved, last.0 + (to.0 - last.0) * t, last.1 + (to.1 - last.1) * t, *at);
+            rt.frame(DT);
+        }
+        last = *to;
+    }
+    *at += step;
+    rt.touch(5, rune::TouchPhase::Ended, last.0, last.1, *at);
+    *at += 1.0;
+    settle(rt);
+}
+
+fn actions_open(rt: &Runtime<App>) -> Vec<String> {
+    rt.state.open.iter().filter(|k| k.starts_with("tools:")).cloned().collect()
+}
+
+#[test]
+fn on_touch_a_drag_on_a_message_never_opens_its_actions_and_a_tap_right_after_opens_them_once() {
+    if !isolated("phone_pages::chat::on_touch_a_drag_on_a_message_never_opens_its_actions_and_a_tap_right_after_opens_them_once") {
+        return;
+    }
+    form::follow_width();
+    for screen in [Screen::Phone, Screen::Cover] {
+        let dir = Dir::new("chat-drag-not-tap");
+        let mut rt = chat_open(&dir, screen, Data::Busy, false, "a", Chat::Wide);
+        let (table, _, code, _) = wide_parts(&rt);
+        let mut at = 0.0;
+        let mid = |b: [f32; 4]| (b[0] + b[2] / 2.0, b[1] + b[3] / 2.0);
+        let left = |b: [f32; 4]| (b[0] + 40.0, b[1] + b[3] / 2.0);
+        let right = |b: [f32; 4]| (b[0] + b[2] - 30.0, b[1] + b[3] / 2.0);
+        let strokes: [(&str, [f32; 4], Vec<(f32, f32)>, f64); 7] = [
+            ("sideways on the code", code, vec![right(code), left(code)], 0.02),
+            ("sideways on the table", table, vec![right(table), left(table)], 0.02),
+            ("past the code's left end", code, vec![left(code), (left(code).0 + 120.0, left(code).1)], 0.02),
+            ("past the table's right end", table, vec![right(table), left(table), right(table), left(table), left(table)], 0.02),
+            ("out and back on the code", code, vec![mid(code), (mid(code).0 - 100.0, mid(code).1), mid(code)], 0.02),
+            ("a swipe back let go early", code, vec![(10.0, mid(code).1), (50.0, mid(code).1)], 0.05),
+            ("a flick on the code", code, vec![right(code), (right(code).0 - 150.0, right(code).1)], 0.003),
+        ];
+        for (what, block, points, step) in strokes {
+            stroke(&mut rt, &mut at, &points, step);
+            assert!(matches!(rt.state.route(), Some(Route::Session { .. })), "{}: {what} stays in the chat", screen.name());
+            assert_eq!(actions_open(&rt), Vec::<String>::new(), "{}: {what} is not a tap, so no message opens its actions", screen.name());
+            let tap = mid(block);
+            stroke(&mut rt, &mut at, &[tap], 0.02);
+            assert_eq!(actions_open(&rt), vec!["tools:item:a1".to_string()], "{}: a tap on the block right after {what} opens its message's actions once", screen.name());
+            stroke(&mut rt, &mut at, &[tap], 0.02);
+            assert_eq!(actions_open(&rt), Vec::<String>::new(), "{}: a second tap after {what} closes them", screen.name());
+        }
+        let mut fresh = chat_open(&dir, screen, Data::Busy, false, "a", Chat::Wide);
+        let hold = left(wide_parts(&fresh).2);
+        fresh.touch(5, rune::TouchPhase::Started, hold.0, hold.1, 0.0);
+        for i in 1..=60 {
+            fresh.frame(DT);
+            fresh.touch(5, rune::TouchPhase::Moved, hold.0, hold.1, DT as f64 * i as f64);
+        }
+        fresh.touch(5, rune::TouchPhase::Ended, hold.0, hold.1, 1.1);
+        settle(&mut fresh);
+        assert!(fresh.touch_selection_snapshot().is_some(), "{}: a long press on the code still selects its text", screen.name());
+        assert_eq!(actions_open(&fresh), Vec::<String>::new(), "{}: selecting text doesn't open the message's actions", screen.name());
+        crate::OPENED_LINKS.with(|o| o.borrow_mut().clear());
+        let word = fresh.find("https://example.com/screens").expect("the link is drawn");
+        let mut then = 2.0;
+        stroke(&mut fresh, &mut then, &[word], 0.02);
+        assert_eq!(crate::OPENED_LINKS.with(|o| std::mem::take(&mut *o.borrow_mut())), vec!["https://example.com/screens".to_string()], "{}: a tap on a link opens it", screen.name());
+        assert_eq!(actions_open(&fresh), Vec::<String>::new(), "{}: a tap on a link opens only the link", screen.name());
+        stroke(&mut rt, &mut at, &[mid(code)], 0.02);
+        let copy = presented(&rt, "copy-a1");
+        while rt.take_copy_request().is_some() {}
+        stroke(&mut rt, &mut at, &[(copy[0] + copy[2] / 2.0, copy[1] + copy[3] / 2.0)], 0.02);
+        assert!(rt.take_copy_request().is_some(), "{}: Copy still copies", screen.name());
+        assert_eq!(actions_open(&rt), vec!["tools:item:a1".to_string()], "{}: pressing Copy leaves the actions open", screen.name());
+    }
+}
+

@@ -546,7 +546,7 @@ fn chat(kind: Chat) -> Vec<feed::Item> {
         Chat::Long | Chat::Keyboard | Chat::FailedSend | Chat::Draft | Chat::Offline => return chat_items(),
         Chat::Wide => json!([
             {"id": "u1", "kind": "message", "role": "user", "text": "Show me the widths on every screen."},
-            {"id": "a1", "kind": "message", "role": "assistant", "text": "Here are the widths.\n\n| Screen | Width | Height | Clock | Fold | Columns | Keyboard | Fits |\n|---|---|---|---|---|---|---|---|\n| Cover | 466 | 678 | 84 | no | one | 300 | yes |\n| Phone | 402 | 874 | none | no | one | 335 | yes |\n| Unfolded | 669 | 951 | none | yes | two | 335 | two columns |\n\nAnd the line that sets it:\n\n```rust\nlet width = form::column().min(shape.size.0 - shape.safe[1] - shape.safe[3]).max(form::TARGET * 4.0); // keeps the column inside the safe area\n```\n\nThat's all three screens."},
+            {"id": "a1", "kind": "message", "role": "assistant", "text": "Here are the widths.\n\n| Screen | Width | Height | Clock | Fold | Columns | Keyboard | Fits |\n|---|---|---|---|---|---|---|---|\n| Cover | 466 | 678 | 84 | no | one | 300 | yes |\n| Phone | 402 | 874 | none | no | one | 335 | yes |\n| Unfolded | 669 | 951 | none | yes | two | 335 | two columns |\n\nAnd the line that sets it:\n\n```rust\nlet width = form::column().min(shape.size.0 - shape.safe[1] - shape.safe[3]).max(form::TARGET * 4.0); // keeps the column inside the safe area\n```\n\nThat's all three [screens](https://example.com/screens)."},
         ]),
         Chat::File => json!([
             {"id": "u1", "kind": "message", "role": "user", "text": "Here's the cover layout spec."},
