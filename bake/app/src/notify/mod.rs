@@ -111,7 +111,7 @@ fn run(command: Command) -> i32 {
 pub fn listen() {
     rune_notify::on_click(|click| {
         #[cfg(target_os = "macos")]
-        if matches!(route(&click), Route::Open(_)) {
+        if matches!(route(&click), Route::Open(_) | Route::Question { .. }) {
             center::activate();
         }
         CLICKS.lock().unwrap_or_else(|e| e.into_inner()).push(click);
@@ -135,13 +135,13 @@ fn route(click: &Click) -> Route {
     feed::notify::route(click.get(feed::notify::SESSION_KEY), click.get(feed::notify::REQUEST_KEY), click.action(), input)
 }
 
-fn show(s: &mut App, session: &str) {
+fn show(s: &mut App, session: &str) -> crate::ui::window::Id {
     if s.windows.holds(session) {
-        crate::ui::window::show(s, session);
-        return;
+        return crate::ui::window::show(s, session);
     }
     crate::menubar::front(s);
     crate::ui::window::within(s, crate::ui::window::MAIN, |s| crate::over::nav::go(s, agenthail_ui::nav::Route::session(session)));
+    crate::ui::window::MAIN
 }
 
 fn current(s: &App, route: Route) -> Route {
@@ -149,6 +149,7 @@ fn current(s: &App, route: Route) -> Route {
     match route {
         Route::Answer { session, request, choice, text } => Route::Answer { session: now(session), request, choice, text },
         Route::Reply { session, text } => Route::Reply { session: now(session), text },
+        Route::Question { session, request } => Route::Question { session: now(session), request },
         Route::Open(session) => Route::Open(session.map(now)),
         Route::Nothing => Route::Nothing,
     }
@@ -160,7 +161,14 @@ pub(crate) fn act(s: &mut App, route: Route, at: Instant, rx: &mut Tx) {
     let client = s.hosts.client().cloned();
     match (route, client) {
         (Route::Nothing, _) => {}
-        (Route::Open(Some(session)), _) => show(s, &session),
+        (Route::Open(Some(session)), _) => {
+            show(s, &session);
+        }
+        (Route::Question { session, request }, _) => {
+            s.asks.show(&session, &request);
+            let w = show(s, &session);
+            crate::ui::window::within(s, w, crate::over::nav::show_decisions);
+        }
         (Route::Open(None), _) => crate::menubar::front(s),
         (route, None) if at.elapsed() < CONNECTING => s.notify.waiting.push((at, route)),
         (Route::Answer { session, request, text, .. }, None) => {
