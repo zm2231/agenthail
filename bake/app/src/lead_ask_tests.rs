@@ -1138,6 +1138,10 @@ fn secret_ask(secret: serde_json::Value) -> serde_json::Value {
 }
 
 fn asked_for_a_secret(dir: &Dir, secret: serde_json::Value, answered: Arc<AtomicBool>, actions: &Actions) -> Runtime<App> {
+    asked_as(dir, secret_ask(secret), answered, actions)
+}
+
+fn asked_as(dir: &Dir, ask: serde_json::Value, answered: Arc<AtomicBool>, actions: &Actions) -> Runtime<App> {
     let lead = session("lead", 0, json!({"attention": {"kind": "question", "reason": "What is the token?"}}));
     let mut raw = recorded(1, vec![session("other", 1, json!({})), lead]);
     raw.projects[0].coordinators = serde_json::from_value(json!([{"name": "lead", "sessionId": "lead", "surface": "codex"}])).unwrap();
@@ -1145,7 +1149,7 @@ fn asked_for_a_secret(dir: &Dir, secret: serde_json::Value, answered: Arc<Atomic
     app.ov = crate::over::Over::new(Overview::recorded(raw), false);
     app.sessions = app.ov.d.sessions.clone();
     let mut rt = runtime(app, (1440.0, 900.0));
-    let base = daemon_listing(secret_ask(secret), None, answered, actions.clone());
+    let base = daemon_listing(ask, None, answered, actions.clone());
     rt.update(|s, _| {
         s.hosts.connected(feed::catalog::Client::new(&base, "t"));
         crate::over::nav::go(s, agenthail_ui::nav::Route::session("lead"));
@@ -1193,6 +1197,32 @@ fn a_secret_answer_is_hidden_kept_nowhere_and_sent_whole() {
     assert_eq!(sent.len(), 1, "one answer goes out: {sent:?}");
     assert_eq!((&sent[0]["decision"]["answers"]["What is the token?"], &sent[0]["decision"]["choices"]), (&json!(FAKE), &json!(["east"])), "with every line as it was pasted");
     assert!(!rt.state.secrets.holds_words(), "and the app forgets it once it is sent");
+}
+
+#[test]
+fn return_sends_a_secret_answer_when_it_is_the_only_question() {
+    if !isolated("lead_ask::return_sends_a_secret_answer_when_it_is_the_only_question") {
+        return;
+    }
+    for revealed in [false, true] {
+        let dir = Dir::new("secret-only");
+        let actions = Actions::default();
+        let mut only = secret_ask(json!(true));
+        only["questions"].as_array_mut().unwrap().truncate(1);
+        let mut rt = asked_as(&dir, only, Arc::new(AtomicBool::new(false)), &actions);
+        rt.paste("one-line");
+        settle(&mut rt);
+        if revealed {
+            press(&mut rt, "reveal-ask-s|0");
+            rt.update(|_, tx| tx.focus("other-ask-s|0", true));
+            settle(&mut rt);
+        }
+        rt.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
+        until(&mut rt, |_| actions.lock().unwrap().len() == 1);
+        assert_eq!(actions.lock().unwrap()[0]["decision"]["answers"]["What is the token?"], json!("one-line"));
+        settle(&mut rt);
+        assert!(!rt.state.secrets.holds_words());
+    }
 }
 
 #[test]
