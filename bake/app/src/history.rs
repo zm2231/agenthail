@@ -29,8 +29,14 @@ pub fn caught_up(s: &mut App, id: &str) {
 pub fn seen_rows(s: &mut App, id: &str, window: crate::ui::window::Id, rows: std::ops::Range<usize>) -> bool {
     let Some(pane) = s.panes.get_mut(id) else { return false };
     pane.earlier.at_top = rows.start == 0;
-    pane.rows.insert(window, rows);
-    pane.earlier.at_top && load_older(s, id)
+    let shown = pane.blocks.get(rows.start.min(pane.blocks.len())..rows.end.min(pane.blocks.len())).unwrap_or_default().iter().map(|b| b.id.clone()).collect();
+    pane.rows.insert(window, shown);
+    let behind = fell_behind(s, id);
+    for item in &behind {
+        load_body(s, id, item, None, false);
+    }
+    let older = s.panes.get(id).is_some_and(|p| p.earlier.at_top) && load_older(s, id);
+    older || !behind.is_empty()
 }
 
 pub fn can_load(s: &App, id: &str) -> bool {
@@ -152,6 +158,9 @@ pub fn load_body(s: &mut App, id: &str, item: &str, then: Option<Then>, retry: b
 }
 
 fn start_body(s: &mut App, id: &str, item: &str, ready: Vec<Then>) {
+    if s.hosts.client().is_none() {
+        return;
+    }
     let Some(pane) = s.panes.get_mut(id) else { return };
     if pane.transcript.item(item).and_then(|i| i.body_ref.as_ref()).is_none() {
         return;
@@ -203,8 +212,10 @@ pub fn body_due(s: &mut App, tx: &mut Tx, id: String, generation: u64, item: Str
     let mut counter = s.counter;
     pane.bump_item(&item, &mut counter);
     s.counter = counter;
-    let text = pane.transcript.item(&item).map(|i| i.text.clone()).unwrap_or_default();
-    settle(s, tx, &id, thens, &text);
+    let whole = pane.transcript.item(&item).filter(|i| !i.truncated && !pane.transcript.behind(&item)).map(|i| i.text.clone());
+    if let Some(text) = whole {
+        settle(s, tx, &id, thens, &text);
+    }
 }
 
 pub fn sighted(s: &mut App, id: &str, item: &str, visible: bool) {

@@ -232,6 +232,7 @@ fn an_open_result_that_keeps_growing_never_shrinks_and_reads_at_most_once_a_seco
 }
 
 struct Growing {
+    n: usize,
     seq: u64,
     version: u64,
     size: usize,
@@ -240,9 +241,9 @@ struct Growing {
 impl Growing {
     fn step(&mut self, a: &feed::wake::Sender<Message>, bodies: &Mutex<Bodies>) -> String {
         self.size += 2 << 10;
-        let text = full("r1", self.size);
-        bodies.lock().unwrap().texts.insert("ref/1".into(), (text.clone(), 1));
-        a.send(said(self.seq, json!([cut(1, &text, self.version)]))).unwrap();
+        let text = full(&format!("r{}", self.n), self.size);
+        bodies.lock().unwrap().texts.insert(format!("ref/{}", self.n), (text.clone(), 1));
+        a.send(said(self.seq, json!([cut(self.n, &text, self.version)]))).unwrap();
         self.seq += 1;
         self.version += 1;
         text
@@ -296,7 +297,7 @@ fn a_growing_result_reads_only_while_its_row_is_on_screen() {
     open_row(&mut rt, 1);
     wait(&mut rt, "it loads whole", |s| s.panes["a"].transcript.item("r1").is_some_and(|i| !i.truncated));
     run_for(&mut rt, 300, |_| {});
-    let mut growing = Growing { seq: 2, version: 3, size: 8 << 10 };
+    let mut growing = Growing { n: 1, seq: 2, version: 3, size: 8 << 10 };
     let mut last = String::new();
     let whole = |last: &str| {
         let last = last.to_string();
@@ -403,6 +404,67 @@ fn a_growing_result_reads_only_while_its_row_is_on_screen() {
     wait(&mut rt, "scrolling back brings it up to date", whole(&last));
     run_for(&mut rt, 1500, |_| {});
     assert_eq!(reads(&bodies, "ref/1").len(), before + 1, "once");
+}
+
+#[test]
+fn a_read_never_hangs_offline_and_never_copies_a_removed_result() {
+    if !isolated("cut_results::a_read_never_hangs_offline_and_never_copies_a_removed_result") {
+        return;
+    }
+    let bodies = Arc::new(Mutex::new(Bodies { piece: 256 << 10, ..Default::default() }));
+    let dir = Dir::new("cut-edges");
+    let (mut rt, a) = chat(&dir, &bodies);
+    let first = full("r1", 8 << 10);
+    bodies.lock().unwrap().texts.insert("ref/1".into(), (first.clone(), 1));
+    a.send(said(1, call(1, cut(1, &first, 2)))).unwrap();
+    wait(&mut rt, "the result arrives", |s| s.panes["a"].transcript.item("r1").is_some());
+
+    let hosts = std::mem::replace(&mut rt.state.hosts, feed::host::Hosts::local());
+    open_row(&mut rt, 1);
+    press(&mut rt, "copy-r1");
+    run_for(&mut rt, 300, |_| {});
+    assert!(!rt.state.panes["a"].expanding.contains_key("r1"), "with no connection nothing is left loading");
+    assert_eq!(copied(&rt), None, "and nothing is copied");
+    assert!(rt.find("full-r1").is_some(), "Show all is there to try again");
+    rt.state.hosts = hosts;
+    press(&mut rt, "full-r1");
+    wait(&mut rt, "once connected, Show all loads it", |s| s.panes["a"].transcript.item("r1").is_some_and(|i| !i.truncated));
+    assert_eq!(reads(&bodies, "ref/1").len(), 1);
+
+    let mut growing = Growing { n: 1, seq: 2, version: 3, size: 8 << 10 };
+    growing.step(&a, &bodies);
+    wait(&mut rt, "the next read waits its turn", |s| matches!(s.panes["a"].expanding.get("r1"), Some(Loading::Pending(..))));
+    press(&mut rt, "copy-r1");
+    a.send(Message::Batch(feed::source::Batch { seq: growing.seq, events: vec![feed::wire::Event::Remove("r1".into())] })).unwrap();
+    run_for(&mut rt, 1500, |_| {});
+    assert_eq!(copied(&rt), None, "a copy waiting on a result that was removed copies nothing");
+    assert!(!rt.state.panes["a"].expanding.contains_key("r1"));
+    assert_eq!(reads(&bodies, "ref/1").len(), 1, "and reads nothing");
+}
+
+#[test]
+fn an_open_growing_result_still_catches_up_after_older_history_arrives() {
+    if !isolated("cut_results::an_open_growing_result_still_catches_up_after_older_history_arrives") {
+        return;
+    }
+    let bodies = Arc::new(Mutex::new(Bodies { piece: 256 << 10, ..Default::default() }));
+    let dir = Dir::new("cut-older");
+    let (mut rt, a) = chat(&dir, &bodies);
+    let second = full("r2", 8 << 10);
+    bodies.lock().unwrap().texts.insert("ref/2".into(), (second.clone(), 1));
+    a.send(said(20, call(2, cut(2, &second, 2)))).unwrap();
+    wait(&mut rt, "the second result arrives", |s| s.panes["a"].transcript.item("r2").is_some());
+    open_row(&mut rt, 2);
+    wait(&mut rt, "it loads whole", |s| s.panes["a"].transcript.item("r2").is_some_and(|i| !i.truncated));
+    run_for(&mut rt, 1200, |_| {});
+    let older: Vec<feed::Item> = (0..80).map(|n| serde_json::from_value(json!({"id": format!("o{n}"), "kind": "message", "role": "assistant", "text": format!("earlier {n}")})).unwrap()).collect();
+    let mut growing = Growing { n: 2, seq: 21, version: 3, size: 8 << 10 };
+    rt.update(move |s, _| {
+        let generation = s.panes["a"].generation;
+        crate::history::take_older(s, "a".into(), generation, Ok(feed::history::Older { items: older.clone(), next: 5, anchored: true }));
+    });
+    let last = growing.step(&a, &bodies);
+    wait(&mut rt, "an open result still on screen after older history arrives catches up", |s| s.panes["a"].transcript.item("r2").is_some_and(|i| i.text == last));
 }
 
 #[test]

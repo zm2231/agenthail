@@ -51,11 +51,11 @@ pub(super) fn open_entry(id: String, block: String, session: String, cut: Vec<St
 
 pub(crate) fn on_screen(s: &App, session: &str, item: &str) -> bool {
     let Some(pane) = s.panes.get(session) else { return false };
-    let found = pane.blocks.iter().enumerate().find_map(|(at, block)| match &block.kind {
-        Kind::Work(work) => work.entries.iter().find(|e| e.bodies().iter().any(|(_, i)| i.id == item)).map(|entry| (at, block, work, entry)),
+    let found = pane.blocks.iter().find_map(|block| match &block.kind {
+        Kind::Work(work) => work.entries.iter().find(|e| e.bodies().iter().any(|(_, i)| i.id == item)).map(|entry| (block, work, entry)),
         _ => None,
     });
-    let Some((at, block, work, entry)) = found else { return false };
+    let Some((block, work, entry)) = found else { return false };
     let drawn = s.open.contains(&block.id) || !work.folds || (work.live && work.waiting.iter().any(|w| w == entry.id()));
-    drawn && s.open.contains(&format!("entry:{}", entry.id())) && pane.rows.iter().any(|(w, rows)| rows.contains(&at) && crate::ui::window::shows_session(s, *w, session))
+    drawn && s.open.contains(&format!("entry:{}", entry.id())) && pane.rows.iter().any(|(w, rows)| rows.contains(&block.id) && crate::ui::window::shows_session(s, *w, session))
 }

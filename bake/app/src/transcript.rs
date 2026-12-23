@@ -91,7 +91,7 @@ pub struct Pane {
     pub last_batch: f64,
     pub earlier: Earlier,
     pub expanding: HashMap<String, crate::history::Loading>,
-    pub rows: HashMap<crate::ui::window::Id, std::ops::Range<usize>>,
+    pub rows: HashMap<crate::ui::window::Id, HashSet<String>>,
     pub read_at: HashMap<String, std::time::Instant>,
     pub shown: HashMap<String, usize>,
     pub generation: u64,
