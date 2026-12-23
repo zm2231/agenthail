@@ -237,6 +237,19 @@ fn failed_heartbeats_inside_the_grace_keep_the_call() {
 }
 
 #[test]
+fn a_heartbeat_that_never_comes_back_does_not_stop_the_next_one() {
+    let mut call = ready();
+    let id = started(&mut call, 0.0);
+    let stuck = beat(&call.tick(0.0)).unwrap();
+    assert!(beat(&call.tick(9.9)).is_none());
+    assert_eq!(call.next_due().map(|at| at <= 10.0), Some(true));
+    let second = beat(&call.tick(10.0)).expect("the next one goes out on time");
+    call.reply(second, Ok(state(json!({"phase": "negotiating", "attemptId": id}))), 10.2);
+    call.reply(stuck, Err("timed out".into()), 25.0);
+    assert!(!call.tick(39.0).contains(&Effect::PeerEnd) && call.attempt().is_some(), "the one that landed counts");
+}
+
+#[test]
 fn a_heartbeat_that_finds_the_host_stopping_hangs_up() {
     let mut call = ready();
     let id = started(&mut call, 0.0);

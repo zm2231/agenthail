@@ -726,8 +726,8 @@ impl Call {
             self.refreshing = true;
             self.fetch(Req::Refresh, None);
         }
-        if let (Some(due), Some(id)) = (self.beat_due, self.attempt.clone()) {
-            if now >= due && self.beating.is_none() {
+        if let (Some(due), Some(id)) = (self.next_beat(), self.attempt.clone()) {
+            if now >= due {
                 self.beating = Some(id.clone());
                 self.beat_sent = now;
                 self.fetch(Req::Heartbeat(id.clone()), Some(Action::new("heartbeat").attempt(&id)));
@@ -744,13 +744,17 @@ impl Call {
         self.drain()
     }
 
+    fn next_beat(&self) -> Option<f64> {
+        if self.beating.is_some() { Some(self.beat_sent + HEARTBEAT_SECS) } else { self.beat_due }
+    }
+
     pub fn next_due(&self) -> Option<f64> {
         if self.closed {
             return None;
         }
         let setup = self.setup.filter(|_| !self.ready && !self.setup_stuck).map(|(stage, since)| since + stage.limit());
         let refresh = (!self.refreshing && (self.visible || self.active())).then_some(self.next_refresh);
-        let beat = self.beat_due.filter(|_| self.attempt.is_some() && self.beating.is_none());
+        let beat = self.next_beat().filter(|_| self.attempt.is_some());
         let grace = (self.host_has_call && self.attempt.is_some()).then_some(self.last_beat + HEARTBEAT_GRACE_SECS);
         let lost = self.lost_at.filter(|_| !self.audio_connected).map(|at| at + RECOVERY_SECS);
         [setup, refresh, beat, grace, lost].into_iter().flatten().min_by(f64::total_cmp)
