@@ -90,3 +90,22 @@ func TestARunningDigestThatWentWrongIsReplacedWithinAnHour(t *testing.T) {
 		t.Fatal("the difference was reported again after the full digest replaced it")
 	}
 }
+
+func TestALedgerMovedAwayLeavesNoRunningDigestForTheNextOneUnderItsKey(t *testing.T) {
+	host := newSyncHost(t)
+	capture(t, host.store, project, "claude-prompt:first", "said first")
+	through, err := host.store.DigestThrough(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := host.store.RunningLogDigest(project, through, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := host.db.Exec(`UPDATE ledger_events SET payload=CAST(payload AS TEXT)||' ' WHERE project_key=? AND seq=?`, project, through); err != nil {
+		t.Fatal(err)
+	}
+	host.store.Forget(project)
+	if digest, differed, err := host.store.RunningLogDigest(project, through, time.Now()); err != nil || differed || digest != digestOf(t, host.store, through) {
+		t.Fatalf("digest %+v differed=%v err=%v; want the full one", digest, differed, err)
+	}
+}

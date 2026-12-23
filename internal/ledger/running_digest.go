@@ -32,10 +32,18 @@ func (r *runningDigests) of(projectKey string) *runningDigest {
 	return running
 }
 
+func (r *runningDigests) forget(projectKeys []string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, key := range projectKeys {
+		delete(r.byKey, key)
+	}
+}
+
 // RunningLogDigest is LogDigest, hashing only the events added since the last
 // call. It hashes the whole log on its first call, at least every
 // fullDigestEvery, and when the positions it already hashed changed. differed
-// reports that such a full hash did not match the running one it replaces.
+// reports that a full hash made because of its age did not match the running one.
 func (s *Store) RunningLogDigest(projectKey string, through int64, now time.Time) (digest LogDigest, differed bool, err error) {
 	running := s.digests.of(projectKey)
 	running.mu.Lock()
