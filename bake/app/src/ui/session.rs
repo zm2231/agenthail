@@ -77,7 +77,8 @@ pub(crate) fn title(s: &App, x: &Session, k: &Kit) -> El {
         .items_center()
         .child(text(x.title()).font(k.text(BODY_STRONG)).color(agenthail_ui::theme::ink()).truncate().shrink().min_w(0.0))
         .children(crate::marks::Mark::of(x, working).map(|m| crate::marks::glyph(m, k)));
-    let title = col().key("chat-title").grow(1.0).w(1.0).min_w(0.0);
+    let title = col().key("chat-title").min_w(0.0);
+    let title = if form::one_page() { title.grow(1.0).w(1.0) } else { title.shrink() };
     let title = match leads {
         Some((key, words)) => title.role("link").label(format!("{}. {words}", x.title())).on_press(move |s: &mut App| crate::over::nav::send(s, agenthail_ui::nav::Event::ProjectRow(key.clone()))),
         None => title,
@@ -517,7 +518,7 @@ pub(crate) fn session_screen(s: &App, k: &Kit) -> El {
             None => gone,
         };
     };
-    let center = col().grow(1.0).h_full().min_w(0.0).children((!agenthail_ui::form::one_page()).then(|| header(s, x, k))).children(lead_strip(s, x, k).filter(|_| !form::one_page()).map(|strip| col().w_full().items_center().child(strip))).children(crate::over::lead::part(s, &id, k)).children(refused).children(waiting_part(s, x, k));
+    let center = col().grow(1.0).h_full().min_w(0.0).children((!form::touch()).then(|| header(s, x, k))).children(lead_strip(s, x, k).filter(|_| !form::touch()).map(|strip| col().w_full().items_center().child(strip))).children(crate::over::lead::part(s, &id, k)).children(refused).children(waiting_part(s, x, k));
     let bottom = match feed::notice::read_only(x) {
         Some(why) => read_only(s, x, why, k),
         None => composer(s, x, k),

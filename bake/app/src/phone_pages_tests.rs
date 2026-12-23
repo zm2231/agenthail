@@ -616,3 +616,32 @@ fn chat_shot() {
     }
     crate::look::release_text_scale();
 }
+
+#[test]
+fn a_chat_on_a_phone_has_one_header_that_grows_with_its_text() {
+    if !isolated("phone_pages::a_chat_on_a_phone_has_one_header_that_grows_with_its_text") {
+        return;
+    }
+    form::follow_width();
+    for scale in [None, Some(1.6)] {
+        crate::look::hold_text_scale(scale);
+        for screen in Screen::ALL {
+            let dir = Dir::new("phone-chat-header");
+            let mut rt = chat_open(&dir, screen, Data::Busy, false, "a", Chat::Long);
+            let at = format!("{} at {scale:?}", screen.name());
+            assert!(rt.presented("session-header").is_none() && rt.presented("focus-switch").is_none(), "{at}: no second header row");
+            let texts: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect();
+            assert!(!texts.iter().any(|t| t.contains("need you")), "{at}: no needs button in a chat on touch: {texts:?}");
+            let title = rt.presented("chat-title").unwrap_or_else(|| panic!("{at}: the chat's name is in the header")).0;
+            assert!(title[2] > 40.0, "{at}: the name is drawn: {title:?}");
+            if let Some(bar) = rt.presented("page-bar") {
+                assert!(title[1] >= bar.0[1] - 0.5 && title[1] + title[3] <= bar.0[1] + bar.0[3] + 0.5, "{at}: the header holds the whole name and project: {title:?} in {:?}", bar.0);
+            }
+            rt.update(|s, _| s.menus.open = Some(crate::ui::session_menu::Open { session: "a".into(), at: None, sub: false }));
+            rt.frame(DT);
+            let texts: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect();
+            assert!(texts.iter().any(|t| t == "Focus") && texts.iter().any(|t| t == "Show work"), "{at}: Focus and Show work are in the chat's menu: {texts:?}");
+        }
+    }
+    crate::look::release_text_scale();
+}

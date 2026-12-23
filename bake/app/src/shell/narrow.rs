@@ -79,7 +79,7 @@ fn sidebar_button(k: &Kit) -> El {
     bar_button("show-sidebar", &rune_kit::shell::SIDEBAR, "Show sidebar", k).on_press(|s: &mut App| s.ov.drawer.open = true)
 }
 
-fn panel_button(s: &App, k: &Kit) -> El {
+pub(crate) fn panel_button(s: &App, k: &Kit) -> El {
     let asks = s.selected().map_or(0, |id| s.ov.needs.iter().filter(|n| n.target == feed::derive::Target::Session(id.to_string())).count());
     let b = bar_button("show-panel", &agenthail_ui::icons::PANEL_RIGHT, if asks > 0 { "Show panel, needs you" } else { "Show panel" }, k).gap(space::S4).on_press(|s: &mut App| {
         if std::mem::take(&mut s.ov.drawer.open) {
@@ -185,7 +185,7 @@ fn frame_in(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, shape: S
     let still = cx.is_reduced_motion();
     let [top, right, _, left] = shape.safe;
     let Page { title, actions, body, detail } = page;
-    let mut bar = row().key("page-bar").w_full().h(TARGET).pl(space::S4).pr(space::S8).items_center();
+    let mut bar = row().key("page-bar").w_full().min_h(TARGET).pl(space::S4).pr(space::S8).items_center();
     if sidebar.is_some() {
         let medium = shape.form == Form::Medium;
         if medium {
@@ -195,7 +195,7 @@ fn frame_in(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, shape: S
             bar = bar.child(bar_button("page-back", &agenthail_ui::icons::CHEVRON_LEFT, "Back", &k).on_press(back));
         }
     }
-    bar = bar.child(row().key("page-title").grow(1.0).shrink().min_w(0.0).items_center().children(title)).children(actions.map(|a| a.shrink_by(0.0)));
+    bar = bar.child(row().key("page-title").grow(1.0).shrink().min_w(0.0).py(space::S4).items_center().children(title)).children(actions.map(|a| a.shrink_by(0.0)));
     if detail.is_some() {
         bar = bar.child(panel_button(s, &k));
     }
@@ -314,8 +314,8 @@ fn half_bar(s: &App, page: &mut Page, sidebar_hidden: bool, k: &Kit) -> El {
             crate::over::nav::back(s);
         })
     });
-    let title = row().grow(1.0).items_center().shrink().min_w(0.0).children(sidebar_hidden.then(|| sidebar_button(k))).children(back).children(page.title.take());
-    let bar = row().w_full().h(TARGET).px(space::S8).items_center().child(title).children(page.actions.take());
+    let title = row().grow(1.0).items_center().shrink().min_w(0.0).py(space::S4).children(sidebar_hidden.then(|| sidebar_button(k))).children(back).children(page.title.take());
+    let bar = row().w_full().min_h(TARGET).px(space::S8).items_center().child(title).children(page.actions.take());
     if page.detail.is_some() { bar.child(panel_button(s, k)) } else { bar }
 }
 
