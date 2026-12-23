@@ -80,6 +80,28 @@ pub(super) fn new(target: &str) -> (Call, Desk) {
 
 pub(crate) fn leave() {}
 
+#[cfg(test)]
+pub(crate) mod pretend {
+    use std::cell::{Cell, RefCell};
+
+    thread_local! {
+        pub static STRIP: RefCell<Option<crate::voice::touch::Running>> = const { RefCell::new(None) };
+        pub static RETURNED: Cell<usize> = const { Cell::new(0) };
+    }
+}
+
+pub(crate) fn strip() -> Option<super::touch::Running> {
+    #[cfg(test)]
+    return pretend::STRIP.with_borrow(Clone::clone);
+    #[cfg(not(test))]
+    None
+}
+
+pub(crate) fn open_running() {
+    #[cfg(test)]
+    pretend::RETURNED.set(pretend::RETURNED.get() + 1);
+}
+
 pub(super) fn is_open() -> bool {
     WINDOW.with(|w| w.borrow().is_some())
 }

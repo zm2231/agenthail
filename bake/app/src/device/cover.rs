@@ -1,13 +1,36 @@
 use std::time::{Duration, Instant};
 
 const LANDED: Duration = Duration::from_millis(700);
-const LOOK_AGAIN: Duration = Duration::from_millis(100);
+pub const LOOK_AGAIN: Duration = Duration::from_millis(100);
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Standing {
     Absent,
     Moving,
     Over,
+}
+
+#[derive(Clone, Copy)]
+pub struct Sheet {
+    pub wanted: bool,
+    pub standing: Standing,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Rest,
+    Wait,
+    Lower(usize),
+    Raise(usize),
+}
+
+pub fn next(sheets: [Sheet; 2]) -> Step {
+    if sheets.iter().any(|s| s.standing == Standing::Moving) {
+        return Step::Wait;
+    }
+    let lower = sheets.iter().position(|s| !s.wanted && s.standing == Standing::Over).map(Step::Lower);
+    let raise = || sheets.iter().position(|s| s.wanted && s.standing == Standing::Absent).map(Step::Raise);
+    lower.or_else(raise).unwrap_or(Step::Rest)
 }
 
 #[derive(Default)]
@@ -83,5 +106,49 @@ mod tests {
         assert_eq!(c.due(), Some(start + LANDED + LOOK_AGAIN));
         assert!(c.redraw(false, start + LANDED * 2, || Standing::Over) && c.hidden());
         assert!(c.redraw(false, start + LANDED * 3, || Standing::Absent) && !c.hidden(), "a cover that went on its own gives the page back");
+    }
+
+    struct Stack {
+        above: Vec<usize>,
+        wanted: [bool; 2],
+    }
+
+    impl Stack {
+        fn settle(&mut self) {
+            for _ in 0..8 {
+                let standing = |at| if self.above.contains(&at) { Standing::Over } else { Standing::Absent };
+                match next([0, 1].map(|at| Sheet { wanted: self.wanted[at], standing: standing(at) })) {
+                    Step::Rest => return,
+                    Step::Wait => unreachable!("nothing moves here"),
+                    Step::Lower(at) => self.above.truncate(self.above.iter().position(|a| *a == at).expect("only a screen that stands is lowered")),
+                    Step::Raise(at) => self.above.push(at),
+                }
+            }
+            panic!("never at rest: {:?} for {:?}", self.above, self.wanted);
+        }
+    }
+
+    #[test]
+    fn a_screen_that_should_show_comes_back_when_the_one_under_it_leaves() {
+        for from in [vec![], vec![0], vec![1], vec![0, 1], vec![1, 0]] {
+            for wanted in [[false, false], [true, false], [false, true], [true, true]] {
+                let mut stack = Stack { above: from.clone(), wanted };
+                stack.settle();
+                assert_eq!([0, 1].map(|at| stack.above.contains(&at)), wanted, "{from:?}");
+            }
+        }
+        let mut call_over_settings = Stack { above: vec![0, 1], wanted: [false, true] };
+        call_over_settings.settle();
+        assert_eq!(call_over_settings.above, [1], "the call stays on screen without Settings under it");
+    }
+
+    #[test]
+    fn nothing_is_asked_of_a_screen_while_another_moves() {
+        for wanted in [false, true] {
+            for other in [Standing::Absent, Standing::Over] {
+                let sheets = [Sheet { wanted: !wanted, standing: Standing::Moving }, Sheet { wanted, standing: other }];
+                assert_eq!(next(sheets), Step::Wait, "{wanted} {other:?}");
+            }
+        }
     }
 }

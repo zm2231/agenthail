@@ -30,7 +30,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         wake::poke();
     }
     super::veil::drew(s.secrets.showing());
-    let page = crate::voice::touch::under_strip(crate::voice::strip().as_ref(), cx, |_| crate::voice::open_running(), |cx| ui::view(s, cx));
+    let page = ui::view(s, cx);
     if super::over::hides_the_page() { page.opacity(0.0) } else { page }
 }
 

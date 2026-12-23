@@ -106,10 +106,10 @@ resume the same orchestrator. Native approvals may still need attention on your 
 
 On iPhone the call is a system call: it shows in the status bar and the
 Lock Screen call controls, and it keeps going when you close the call screen,
-switch apps or lock the phone. **Return to call** at the top of every page, Settings
-included, reopens it and names the computer. If the app moves to another computer during a call, the call stays on the
-computer it started on, and both the strip and the call screen name that computer.
-Hang up in the app or with the system call controls; force-quitting the app ends
+switch apps or lock the phone. **Return to call** at the top of every page,
+Settings included, reopens it and names the computer. If the app moves to another
+computer during a call, the call stays on the computer it started on, and both the
+strip and the call screen name that computer. Hang up in the app or with the system call controls; force-quitting the app ends
 the call. If the call ends by itself, the strip stays and the call screen says why.
 While the microphone is muted or the call is on hold, nothing you say is sent
 as a request and the operator cannot move the call or message a coordinator.

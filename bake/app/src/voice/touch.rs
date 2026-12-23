@@ -189,7 +189,11 @@ pub struct Running {
     pub failed: bool,
 }
 
-pub fn under_strip<S: 'static>(running: Option<&Running>, cx: &mut Cx<S>, open: fn(&mut S), page: impl FnOnce(&mut Cx<S>) -> El) -> El {
+pub fn with_way_back<S: 'static>(cx: &mut Cx<S>, page: impl FnOnce(&mut Cx<S>) -> El) -> El {
+    under_strip(super::strip().as_ref(), cx, |_| super::open_running(), page)
+}
+
+fn under_strip<S: 'static>(running: Option<&Running>, cx: &mut Cx<S>, open: fn(&mut S), page: impl FnOnce(&mut Cx<S>) -> El) -> El {
     form::banner(if running.is_some() { STRIP } else { 0.0 });
     let page = page(cx);
     form::banner(0.0);

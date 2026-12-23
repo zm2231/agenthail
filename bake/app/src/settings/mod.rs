@@ -716,8 +716,10 @@ fn open_tab(s: &mut Prefs, i: usize) {
 }
 
 pub fn view(s: &Prefs, cx: &mut Cx<Prefs>) -> El {
-    crate::shell::narrow::measure(cx);
-    crate::look::frame(cx, false, false, |cx, _| window(s, cx))
+    crate::voice::touch::with_way_back(cx, |cx| {
+        crate::shell::narrow::measure(cx);
+        crate::look::frame(cx, false, false, |cx, _| window(s, cx))
+    })
 }
 
 fn tab_row(i: usize, open: bool, k: &rune_kit::Kit) -> El {
