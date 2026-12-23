@@ -121,8 +121,7 @@ fn every_call_button_fits_the_default_window_and_the_window_is_one_surface() {
     for dark in [true, false] {
         let mut rt = voice_window(dark, "transferred");
         rt.update(|w, _| {
-            w.route_edit = rune::TextEdit::new("");
-            w.route_typed.clear();
+            w.fill_route("", "");
         });
         rt.frame(DT);
         rt.frame(DT);
@@ -251,7 +250,8 @@ fn the_transfer_button_names_and_routes_to_the_highlighted_session() {
     click(&mut rt, "voice-transfer");
     rt.update(|w, _| {
         assert_eq!(w.call.target, chosen.id, "the call goes where the button said");
-        assert_eq!(w.route_edit.text.trim(), chosen.id);
+        assert_eq!(w.route_edit.text.trim(), chosen.label(), "the field shows the chat's name");
+        assert_eq!(w.typed_route(), chosen.id);
     });
 }
 
@@ -479,7 +479,7 @@ fn closing_hides_the_window_while_a_call_runs_and_closes_it_when_idle() {
     let mut rt = voice_window(true, "unconfirmed");
     rt.frame(DT);
     super::window::HIDDEN.set(true);
-    rt.update(|w, _| assert_eq!(super::window::while_hidden(w), Some(Hidden::Reveal), "a hangup the host didn't confirm brings the window back for Try hangup again"));
+    rt.update(|w, _| assert_eq!(super::window::while_hidden(w), Some(Hidden::Reveal), "a hangup the host didn't confirm brings the window back for Hang up again"));
     rt.update(|w, tx| super::window::seen(w, true, tx));
     rt.update(|w, _| assert_eq!(super::window::while_hidden(w), None, "any way the window comes back on screen clears the hidden mark"));
     rt.update(|w, tx| super::window::seen(w, false, tx));

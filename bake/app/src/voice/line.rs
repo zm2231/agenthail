@@ -42,6 +42,7 @@ impl<D: Device> Line<D> {
     pub fn new(target: &str, name: &str, computer: &str, trail: Trail, device: D) -> Line<D> {
         let mut call = Call::new(target);
         call.name(target, name);
+        call.computer = computer.into();
         call.trail = trail;
         call.peer("ready", "", 0.0);
         call.visible = false;
@@ -67,6 +68,16 @@ impl<D: Device> Line<D> {
         self.call.route_name().or(named).unwrap_or_else(|| "Orchestrator".into())
     }
 
+    pub fn talking(&mut self, now: f64) -> bool {
+        self.call.expire(now);
+        self.call.has_local_call()
+    }
+
+    pub fn put_down(mut self) -> Trail {
+        self.device.finishing(false);
+        self.call.trail
+    }
+
     pub fn show(&mut self, shown: bool) {
         self.call.visible = shown;
     }
@@ -86,6 +97,7 @@ impl<D: Device> Line<D> {
     }
 
     pub fn turn(&mut self, now: f64) -> Option<f64> {
+        self.call.expire(now);
         if self.call.visible {
             self.read = self.call.error.clone();
         }

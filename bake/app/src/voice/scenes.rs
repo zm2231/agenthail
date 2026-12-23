@@ -63,8 +63,7 @@ pub(super) fn roster(w: &mut Win) {
 fn picker(w: &mut Win) {
     connected(w);
     roster(w);
-    w.route_edit = rune::TextEdit::new("sh");
-    w.route_typed = "sh".into();
+    w.fill_route("sh", "");
     w.picking = Some(1);
 }
 
@@ -145,8 +144,10 @@ fn fresh(w: &mut Win, target: &str, name: &str) {
     super::history::reset();
     w.call = Call::new(target);
     w.name = name.to_string();
-    w.route_edit = rune::TextEdit::new(target);
-    w.route_typed = target.to_string();
+    w.fill_route(target, name);
+    w.menu = false;
+    w.details = false;
+    w.routing = false;
     w.offer = None;
     w.ask = None;
     w.call.peer("ready", "", 0.0);
@@ -266,8 +267,7 @@ fn transferred(w: &mut Win) {
     );
     w.offer = None;
     w.name = "@approver".into();
-    w.route_edit = rune::TextEdit::new("s-approver");
-    w.route_typed = "s-approver".into();
+    w.fill_route("s-approver", "@approver");
 }
 
 fn stop_target(w: &mut Win) {
@@ -313,7 +313,7 @@ fn host_ended(w: &mut Win) {
     let start = w.call.peer("offer", "v=0", 0.0);
     answer(&mut w.call, start, json!({"phase": "negotiating", "attemptId": id}));
     let refresh = w.call.tick(5.0);
-    answer(&mut w.call, refresh, json!({"phase": "ended", "attemptId": id, "message": "Codex can't start a realtime call with this login. Sign in again with codex login."}));
+    answer(&mut w.call, refresh, json!({"phase": "ended", "attemptId": id, "message": "Codex on this host is not signed in, and voice needs its login."}));
 }
 
 fn new_conversation(w: &mut Win) {

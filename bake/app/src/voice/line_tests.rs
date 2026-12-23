@@ -252,7 +252,7 @@ fn a_lost_computer_ends_the_call_before_the_computer_gives_up_on_it() {
     rig.run(3.0);
     assert!(!rig.line.device.audio);
     assert!(rig.computer.asked.iter().any(|asked| asked == "stop") && !rig.computer.asked.iter().any(|asked| asked == "heartbeat"), "{:?}", rig.computer.asked);
-    assert!(rig.line.call.error.as_deref().unwrap().starts_with("The connection to Agenthail was lost"));
+    assert!(rig.line.call.error.as_deref().unwrap().starts_with("The connection to desk was lost"));
 }
 
 #[test]
@@ -442,11 +442,28 @@ fn a_running_call_is_named_on_the_other_pages_and_a_failed_one_until_it_was_seen
     rig.away();
     rig.computer.reach = Reach::Silent;
     rig.run(65.0);
-    assert!(rig.line.call.hangup_pending || rig.line.call.hangup_unconfirmed);
+    assert!(!rig.line.call.active() && rig.line.call.ended);
     assert_eq!(rig.line.strip(), Some(Strip::Failed));
     rig.line.show(true);
     rig.run(1.0);
     rig.away();
     rig.run(1.0);
     assert_eq!(rig.line.strip(), None, "the reason was read on the call screen");
+}
+
+#[test]
+fn a_computer_that_went_away_mid_call_leaves_the_phone_free_to_call_from_another() {
+    for away in [false, true] {
+        let mut rig = Rig::connected();
+        assert!(rig.line.talking(rig.now));
+        if away {
+            rig.away();
+        }
+        let last = *rig.computer.beats.last().unwrap();
+        rig.computer.reach = Reach::Silent;
+        rig.act(Call::hangup);
+        assert!(!rig.line.talking(rig.now), "a hang-up nobody answered yet doesn't hold the phone");
+        rig.run(last + 41.0 - rig.now);
+        assert!(!rig.line.talking(rig.now) && !rig.line.call.active(), "away {away}");
+    }
 }

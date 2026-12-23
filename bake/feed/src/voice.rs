@@ -32,6 +32,7 @@ const HEARTBEAT_RETRY_SECS: f64 = 2.0;
 const HEARTBEAT_ANSWER: std::time::Duration = std::time::Duration::from_secs(8);
 pub const HEARTBEAT_GRACE_SECS: f64 = 30.0;
 pub const RECOVERY_SECS: f64 = 10.0;
+pub const HEARTBEAT_EXPIRY_SECS: f64 = 40.0;
 #[cfg(not(target_os = "ios"))]
 pub const MIC_DENIED: &str = "Microphone access is off for Agenthail. Turn it on in System Settings, Privacy & Security, Microphone, then call again.";
 #[cfg(target_os = "ios")]
@@ -512,10 +513,13 @@ pub struct Call {
     pub dialing: bool,
     pub muted: bool,
     pub held: bool,
+    pub audio_off: bool,
     pub mic_denied: bool,
     pub audio_connected: bool,
     pub hangup_pending: bool,
     pub hangup_unconfirmed: bool,
+    pub ended: bool,
+    pub computer: String,
     pub target: String,
     pub visible: bool,
     generation: u64,
@@ -579,6 +583,16 @@ impl Call {
         self.has_local_call() || self.hangup_pending || self.hangup_unconfirmed
     }
 
+    pub fn host(&self) -> &str {
+        if self.computer.is_empty() { "Agenthail" } else { &self.computer }
+    }
+
+    pub fn dismiss(&mut self) {
+        if std::mem::take(&mut self.ended) {
+            self.error = None;
+        }
+    }
+
     pub fn elsewhere(&self) -> bool {
         !self.active() && self.state.as_ref().is_some_and(|s| s.has_call() && !s.occupied)
     }
@@ -604,17 +618,17 @@ impl Call {
         } else if self.audio_connected {
             "A call is connected."
         } else if self.hangup_pending {
-            "The host has not yet confirmed the last hangup."
+            return Some(format!("{} hasn't confirmed the last call ended yet.", self.host()));
         } else if self.hangup_unconfirmed {
-            "The host did not confirm the last hangup."
+            return Some(format!("{} didn't confirm the last call ended.", self.host()));
         } else if state.is_some_and(|s| s.occupied) {
             OCCUPIED
         } else if self.elsewhere() {
             ELSEWHERE
         } else if state.is_some_and(|s| s.has_call()) {
-            "The host still has a call."
+            return Some(format!("{} still has a call.", self.host()));
         } else if state.is_some_and(|s| s.phase == "blocked") {
-            "The host blocked voice calls."
+            return Some(format!("{} blocked voice calls.", self.host()));
         } else {
             return self.connection_error.clone();
         };
@@ -664,17 +678,20 @@ impl Call {
 
     pub fn title(&self) -> String {
         if self.hangup_pending {
-            return "Audio off; confirming hangup…".into();
+            return "Ending call…".into();
         }
         if self.hangup_unconfirmed {
-            return "Audio off; hangup unconfirmed".into();
+            return "Call ended".into();
         }
         if self.connection_error.is_some() {
-            return "Reconnecting to Agenthail".into();
+            return format!("Reconnecting to {}…", self.host());
         }
         if self.audio_connected {
             if self.held {
                 return "On hold".into();
+            }
+            if self.audio_off {
+                return "Audio is off".into();
             }
             if self.muted {
                 return "Microphone muted".into();
@@ -700,7 +717,7 @@ impl Call {
             Some("creating") => "Preparing orchestrator…",
             Some("connected") => "Call in progress",
             Some("ready" | "idle" | "ended") => "Ready to talk",
-            _ => "Connecting to Agenthail…",
+            _ => return format!("Connecting to {}…", self.host()),
         }
         .into()
     }
@@ -730,6 +747,7 @@ impl Call {
             return Vec::new();
         }
         self.clock = now;
+        self.expire(now);
         if let Some((stage, since)) = self.setup {
             if !self.ready && !self.setup_stuck && now - since >= stage.limit() {
                 self.setup_stuck = true;
@@ -741,7 +759,8 @@ impl Call {
             self.fetch(Req::Refresh, None);
         }
         if self.host_has_call && self.attempt.is_some() && now - self.last_beat >= HEARTBEAT_GRACE_SECS {
-            self.error.get_or_insert_with(|| "The connection to Agenthail was lost. Audio has stopped; call again when it reconnects.".into());
+            let lost = format!("The connection to {} was lost. Audio has stopped; call again when it reconnects.", self.host());
+            self.error.get_or_insert(lost);
             self.end_call("host_unreachable");
         }
         if self.lost_at.is_some_and(|at| now - at >= RECOVERY_SECS) && !self.audio_connected {
@@ -759,6 +778,21 @@ impl Call {
         self.drain()
     }
 
+    fn over_at(&self) -> Option<f64> {
+        (self.hangup_pending || self.hangup_unconfirmed).then_some(self.last_beat + HEARTBEAT_EXPIRY_SECS)
+    }
+
+    pub fn expire(&mut self, now: f64) {
+        if self.over_at().is_none_or(|at| now < at) {
+            return;
+        }
+        self.hangup_pending = false;
+        self.hangup_unconfirmed = false;
+        if let Some(state) = self.state.as_mut().filter(|s| s.has_call() && s.attempt_id == self.hangup_attempt) {
+            state.phase = "ended".into();
+        }
+    }
+
     fn next_beat(&self) -> Option<f64> {
         if self.beating.is_some() { Some(self.beat_sent + HEARTBEAT_SECS) } else { self.beat_due }
     }
@@ -772,7 +806,7 @@ impl Call {
         let beat = self.next_beat().filter(|_| self.attempt.is_some());
         let grace = (self.host_has_call && self.attempt.is_some()).then_some(self.last_beat + HEARTBEAT_GRACE_SECS);
         let lost = self.lost_at.filter(|_| !self.audio_connected).map(|at| at + RECOVERY_SECS);
-        [setup, refresh, beat, grace, lost].into_iter().flatten().min_by(f64::total_cmp)
+        [setup, refresh, beat, grace, lost, self.over_at()].into_iter().flatten().min_by(f64::total_cmp)
     }
 
     pub fn call(&mut self) -> Vec<Effect> {
@@ -781,6 +815,8 @@ impl Call {
         }
         self.begin_work();
         self.dialing = true;
+        self.ended = false;
+        self.hangup_attempt = None;
         self.error = None;
         self.mic_denied = false;
         self.generation += 1;
@@ -863,6 +899,7 @@ impl Call {
             "offer" => {
                 if let Some(id) = self.attempt.clone() {
                     self.start_submitted = true;
+                    self.last_beat = now;
                     let start = Action { sdp: Some(value.into()), ..Action::new("start").attempt(&id) };
                     self.fetch(Req::Start(id), Some(start));
                 }
@@ -891,6 +928,10 @@ impl Call {
             }
             "held" => {
                 self.held = value == "true";
+                self.report_input();
+            }
+            "audio" => {
+                self.audio_off = value == "off";
                 self.report_input();
             }
             "ended" => {
@@ -930,7 +971,7 @@ impl Call {
 
     fn report_input(&mut self) {
         let Some(id) = self.attempt.clone() else { return };
-        let silent = self.muted || self.held;
+        let silent = self.muted || self.held || self.audio_off;
         if !self.host_has_call || silent == self.reported_muted {
             return;
         }
@@ -962,6 +1003,7 @@ impl Call {
         if let Some(id) = &local {
             self.trail.end(id, cause, self.clock);
         }
+        self.ended |= local.is_some() && self.start_submitted;
         let stop = self.start_submitted || self.hangup_unconfirmed;
         self.start_submitted = false;
         let id = local.or_else(|| self.hangup_attempt.clone());
@@ -976,6 +1018,10 @@ impl Call {
         }
     }
 
+    fn ended_it(&self) -> String {
+        format!("{} ended the call.", self.host())
+    }
+
     fn end_peer(&mut self) {
         if std::mem::take(&mut self.peer_started) {
             self.out.push(Effect::PeerEnd);
@@ -983,7 +1029,7 @@ impl Call {
     }
 
     fn host_stopped(&mut self, next: State) {
-        let fallback = next.message().unwrap_or_else(|| "The host ended this voice call.".into());
+        let fallback = next.message().unwrap_or_else(|| self.ended_it());
         self.error.get_or_insert(fallback);
         self.state = Some(next);
         self.start_submitted = false;
@@ -1108,6 +1154,7 @@ impl Call {
             return Vec::new();
         }
         self.begin_work();
+        self.dismiss();
         self.error = None;
         self.generation += 1;
         self.fetch(Req::New, Some(Action::new("new")));
@@ -1248,7 +1295,7 @@ impl Call {
                             if next.phase == "stopping" && next.attempt_id.as_deref() == Some(id.as_str()) {
                                 self.host_stopped(next);
                             } else if ["ended", "blocked", "unknown"].contains(&next.phase.as_str()) {
-                                let fallback = next.message().unwrap_or_else(|| "The host ended this call.".into());
+                                let fallback = next.message().unwrap_or_else(|| self.ended_it());
                                 self.error.get_or_insert(fallback);
                                 self.end_call(&format!("host_{}", next.phase));
                             }
@@ -1275,10 +1322,9 @@ impl Call {
                 if current && self.hangup_pending && asked.is_some() && asked == self.hangup_attempt {
                     match result {
                         Ok(next) => self.state = Some(next),
-                        Err(error) => {
+                        Err(_) => {
                             self.hangup_pending = false;
                             self.hangup_unconfirmed = true;
-                            self.error.get_or_insert(format!("Audio is off locally. Host hangup is unconfirmed: {error}"));
                         }
                     }
                 }
@@ -1358,6 +1404,7 @@ impl Call {
         self.start_submitted = false;
         self.muted = false;
         self.held = false;
+        self.audio_off = false;
         self.host_has_call = false;
         self.reported_muted = false;
         self.input_revision = 0;
@@ -1368,7 +1415,7 @@ impl Call {
     fn refreshed(&mut self, next: State) {
         let ours = self.attempt.is_some() && next.attempt_id == self.attempt;
         if next.phase == "unknown" && ours {
-            let fallback = next.message().unwrap_or_else(|| "The host can no longer confirm this call. Audio has stopped.".into());
+            let fallback = next.message().unwrap_or_else(|| format!("{} can no longer confirm this call. Audio has stopped.", self.host()));
             self.error.get_or_insert(fallback);
             self.state = Some(next);
             self.end_call("host_unknown");
@@ -1377,6 +1424,16 @@ impl Call {
         if next.phase == "stopping" && ours {
             self.host_stopped(next);
             return;
+        }
+        if self.hangup_attempt.is_some() && next.attempt_id == self.hangup_attempt && next.has_call() && next.phase != "unknown" {
+            self.last_beat = self.clock;
+            if !self.active() {
+                self.hangup_pending = true;
+                if next.phase != "stopping" {
+                    let stop = Action { attempt_id: self.hangup_attempt.clone(), ..Action::new("stop") };
+                    self.fetch(Req::Stop, Some(stop));
+                }
+            }
         }
         let terminal = next.terminal();
         if terminal && (self.hangup_pending || self.hangup_unconfirmed) && next.attempt_id != self.hangup_attempt {
@@ -1387,13 +1444,13 @@ impl Call {
                 return;
             }
             let fallback = if next.phase == "blocked" {
-                "The host blocked this voice call. Check the call details before trying again."
+                format!("{} blocked this call. Check the call details before trying again.", self.host())
             } else if self.dialing {
-                "The host ended this voice call before audio connected."
+                format!("{} ended the call before audio connected.", self.host())
             } else {
-                "The host ended this connected voice call."
+                self.ended_it()
             };
-            self.error.get_or_insert(next.message().unwrap_or_else(|| fallback.into()));
+            self.error.get_or_insert(next.message().unwrap_or(fallback));
         }
         let answer = next.sdp.clone().filter(|sdp| ours && self.applied_sdp.as_ref() != Some(sdp));
         if ours {
@@ -1411,6 +1468,7 @@ impl Call {
             self.dialing = false;
             self.attempt = None;
             if had_local {
+                self.ended = true;
                 self.end_peer();
             }
             self.beat_due = None;

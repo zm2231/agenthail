@@ -40,6 +40,7 @@ fn play(rt: &mut Runtime<Win>, scene: &str, away: bool) {
         w.desk.client = None;
         play(w);
         w.at = Some(At { computer: "studio".into(), away });
+        w.call.computer = "studio".into();
     });
     settle(rt);
 }
@@ -74,8 +75,8 @@ fn bend(rt: &mut Runtime<Win>, size: (f32, f32), across: bool) -> (f32, f32) {
     (from, to)
 }
 
-const ALWAYS: [&str; 2] = ["voice-close", "voice-new"];
-const DOCK: [&str; 6] = ["voice-call", "voice-mute", "voice-hangup", "voice-hangup-again", "voice-type", "voice-send"];
+const ALWAYS: [&str; 2] = ["voice-close", "voice-menu"];
+const DOCK: [&str; 8] = ["voice-call", "voice-mute", "voice-hangup", "voice-hangup-again", "voice-type", "voice-send", "voice-ask-yes", "voice-ask-cancel"];
 
 fn faults(rt: &mut Runtime<Win>, what: &str, foot: f32) -> BTreeSet<String> {
     let (wide, high) = rt.viewport();
@@ -164,7 +165,7 @@ fn a_bent_phone_keeps_the_call_off_the_crease_and_every_button_in_reach() {
                 for at in (0..).map(|i| i as f32 * 8.0).take_while(|at| *at < end) {
                     for line in [from + 0.5, to - 0.5] {
                         let (x, y) = if across { (at, line) } else { (line, at) };
-                        found.extend(rt.elements_at(x, y).into_iter().map(|e| e.path().to_string()).filter(|p| p.contains("voice-window/")).map(|p| format!("{what}: {p} is on the crease")));
+                        found.extend(rt.elements_at(x, y).into_iter().map(|e| e.path().to_string()).filter(|p| p.contains("voice-window/") && !p.ends_with("-shade")).map(|p| format!("{what}: {p} is on the crease")));
                     }
                 }
             }
@@ -180,10 +181,12 @@ fn a_call_on_another_computer_names_it_and_offers_no_other_chat() {
     }
     let mut rt = opened(PHONE, "routed");
     assert!(says(&rt, "On studio") && !says(&rt, "This call is on"));
+    press(&mut rt, "voice-menu");
     assert!(rect(&rt, "voice-timeline").is_some() && rect(&rt, "voice-reroute").is_some());
     play(&mut rt, "routed", true);
     assert!(says(&rt, "On studio") && says(&rt, "This call is on studio. Hang up to call from"));
-    assert!(rect(&rt, "voice-timeline").is_none() && rect(&rt, "voice-reroute").is_none() && rect(&rt, "voice-routing").is_none());
+    press(&mut rt, "voice-menu");
+    assert!(rect(&rt, "voice-timeline").is_none() && rect(&rt, "voice-reroute").is_none() && rect(&rt, "voice-routing").is_none() && rect(&rt, "voice-new").is_none());
     for key in ["voice-mute", "voice-hangup", "voice-type"] {
         assert!(rect(&rt, key).is_some(), "{key} still works for the running call");
     }
@@ -197,6 +200,7 @@ fn choosing_another_chat_in_a_call_shows_the_field_only_when_asked() {
     let mut rt = opened(PHONE, "connected");
     rt.update(|w, _| scenes::roster(w));
     assert!(rect(&rt, "voice-route").is_none());
+    press(&mut rt, "voice-menu");
     press(&mut rt, "voice-reroute");
     press(&mut rt, "voice-route");
     rt.paste("sh");
@@ -237,7 +241,7 @@ fn choosing_a_chat_keeps_the_field_its_matches_and_the_whole_call_button_in_view
         assert!(first[1] >= field[1] + field[3] && first[1] + TARGET <= call[1], "{size:?}: the first match {first:?} is not above {call:?}");
         let label = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.starts_with("Call The phone"))).expect("the button names the chat").rect;
         assert!(label[0] >= call[0] && label[0] + label[2] <= call[0] + call[2], "{size:?}: {label:?} runs out of {call:?}");
-        assert!(says(&rt, "Calls The phone"), "{size:?}: the header names whom the button calls");
+        assert!(says(&rt, "The phone"), "{size:?}: the header names whom the button calls");
         let pick = rt.elements().into_iter().filter_map(|e| e.key).find(|k| k.starts_with("voice-pick-")).unwrap();
         press(&mut rt, &pick);
         let chosen = rt.state.route_edit.text.clone();
@@ -257,6 +261,7 @@ fn starting_a_new_conversation_is_confirmed_where_the_call_button_was() {
         return;
     }
     let mut rt = opened(PHONE, "ready");
+    press(&mut rt, "voice-menu");
     press(&mut rt, "voice-new");
     assert!(rect(&rt, "voice-ask-yes").is_some() && rect(&rt, "voice-call").is_none() && !types(&rt));
     press(&mut rt, "voice-ask-cancel");
@@ -342,6 +347,104 @@ fn a_short_screen_with_the_keyboard_up_still_says_why_a_call_failed() {
         rt.set_keyboard_inset(0.0);
         settle(&mut rt);
         assert!(rect(&rt, "voice-reason").is_none() && rect(&rt, "voice-trouble").is_some(), "{scene}: with room, the whole reason is pinned under the header");
+    }
+}
+
+#[test]
+fn a_call_shows_the_conversation_and_keeps_every_other_action_in_one_menu() {
+    if !alone("a_call_shows_the_conversation_and_keeps_every_other_action_in_one_menu") {
+        return;
+    }
+    let mut rt = opened(PHONE, "connected");
+    rt.update(|w, _| w.activity = Some(feed::voice::Activity { busy: true, state: Some("Working".into()), latest: None }));
+    settle(&mut rt);
+    assert!(says(&rt, "Orchestrator · Working"), "one line says who and whether they work");
+    for key in ["voice-interrupt", "voice-timeline", "voice-reroute", "voice-details-toggle", "voice-new", "voice-operator"] {
+        assert!(rect(&rt, key).is_none(), "{key} is in the menu only");
+    }
+    press(&mut rt, "voice-menu");
+    press(&mut rt, "voice-interrupt");
+    assert!(rect(&rt, "voice-ask-yes").is_some() && rect(&rt, "voice-hangup").is_some(), "it asks first and Hang up stays");
+    press(&mut rt, "voice-ask-cancel");
+    press(&mut rt, "voice-menu");
+    press(&mut rt, "voice-details-toggle");
+    assert!(rect(&rt, "voice-details").is_some());
+    play(&mut rt, "routed", false);
+    press(&mut rt, "voice-menu");
+    press(&mut rt, "voice-stop-target");
+    assert!(says(&rt, "Stop the selected chat's active turn?") && rect(&rt, "voice-hangup").is_some());
+}
+
+#[test]
+fn mute_and_hang_up_are_filled_and_forty_eight_points_tall() {
+    if !alone("mute_and_hang_up_are_filled_and_forty_eight_points_tall") {
+        return;
+    }
+    let rt = opened(COVER, "connected");
+    let at = |key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap();
+    let (mute, hang_up) = (at("voice-mute"), at("voice-hangup"));
+    assert!(mute.rect[3] >= 48.0 && hang_up.rect[3] >= 48.0 && mute.rect[2] >= 100.0);
+    assert_eq!(hang_up.fill, theme::fail());
+    assert!(mute.fill.a > 0.1);
+}
+
+#[test]
+fn a_computer_that_cannot_be_reached_is_named_once_and_only_typing_stops() {
+    if !alone("a_computer_that_cannot_be_reached_is_named_once_and_only_typing_stops") {
+        return;
+    }
+    let mut rt = opened(PHONE, "connected");
+    rt.update(|w, _| w.call.connection_error = Some("Reconnecting: os error 61".into()));
+    settle(&mut rt);
+    let said = rt.elements().into_iter().filter(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.contains("Reconnecting"))).count();
+    assert!(said == 1 && says(&rt, "Reconnecting to studio…") && !says(&rt, "os error"));
+    press(&mut rt, "voice-type");
+    rt.paste("hello");
+    settle(&mut rt);
+    assert_eq!(rt.state.typed.text, "");
+    press(&mut rt, "voice-mute");
+    assert!(rt.state.call.muted);
+    press(&mut rt, "voice-hangup");
+    assert!(!rt.state.call.has_local_call());
+}
+
+#[test]
+fn a_call_that_ended_says_so_with_its_reason_once_even_while_the_computer_is_gone() {
+    if !alone("a_call_that_ended_says_so_with_its_reason_once_even_while_the_computer_is_gone") {
+        return;
+    }
+    let mut rt = opened(PHONE, "connected");
+    rt.update(|w, _| {
+        w.call.peer("connection", "failed", 1.0);
+        w.call.connection_error = Some("Reconnecting: os error 61".into());
+    });
+    settle(&mut rt);
+    rt.update(|w, _| w.call.expire(100.0));
+    settle(&mut rt);
+    let said = |rt: &Runtime<Win>, words: &str| rt.elements().into_iter().filter(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.contains(words))).count();
+    assert_eq!((said(&rt, "Call ended"), said(&rt, "Audio disconnected"), said(&rt, "Reconnecting")), (1, 1, 0));
+    assert!(says(&rt, "studio can't be reached right now.") && rect(&rt, "voice-hangup-again").is_none());
+}
+
+#[test]
+fn a_page_without_a_call_starts_at_its_top_on_one_left_edge() {
+    if !alone("a_page_without_a_call_starts_at_its_top_on_one_left_edge") {
+        return;
+    }
+    for size in [PHONE, COVER, COVER_SIDEWAYS, UPRIGHT, SIDEWAYS] {
+        for scene in ["ready", "denied"] {
+            let rt = opened(size, scene);
+            let words = |starts: &str| rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.starts_with(starts))).unwrap_or_else(|| panic!("{starts} is on screen")).rect;
+            let [x, y, _, h] = words("What would you like");
+            let header = rect(&rt, "voice-header").unwrap();
+            let dock = rect(&rt, "voice-controls").unwrap();
+            assert!(y >= header[1] + header[3] && (size == COVER_SIDEWAYS || y + h <= dock[1]), "{size:?} {scene}: the heading at {y}");
+            for edge in [words("Talk to the orchestrator, or")[0], words("Who to call")[0], rect(&rt, "voice-route").unwrap()[0], rect(&rt, "voice-call").unwrap()[0]] {
+                assert!((edge - x).abs() < 0.6, "{size:?} {scene}: {edge} beside {x}");
+            }
+            let close = rect(&rt, "voice-close").unwrap();
+            assert!((close[0] - (x - 12.0)).abs() < 0.6, "{size:?}: the header lines up with the column");
+        }
     }
 }
 

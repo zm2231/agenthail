@@ -94,6 +94,8 @@ pub struct Win {
     pub typed_id: Option<String>,
     pub route_edit: TextEdit,
     route_typed: String,
+    route_id: String,
+    pub menu: bool,
     pub details: bool,
     pub ask: Option<Ask>,
     pub picks: Vec<Pick>,
@@ -123,8 +125,10 @@ impl Win {
             offer: None,
             typed: TextEdit::new(""),
             typed_id: None,
-            route_edit: TextEdit::new(target.trim()),
-            route_typed: target.trim().to_string(),
+            route_edit: TextEdit::new(shown_route(target, name)),
+            route_typed: shown_route(target, name),
+            route_id: target.trim().to_string(),
+            menu: false,
             details: false,
             ask: None,
             picks: Vec::new(),
@@ -190,15 +194,25 @@ impl Win {
         self.set_route(target, name);
     }
 
+    fn fill_route(&mut self, target: &str, name: &str) {
+        self.route_id = target.trim().to_string();
+        self.route_typed = shown_route(target, name);
+        if self.route_edit.text.trim() != self.route_typed {
+            self.route_edit = TextEdit::new(self.route_typed.as_str());
+        }
+    }
+
+    fn typed_route(&self) -> &str {
+        let typed = self.route_edit.text.trim();
+        if typed == self.route_typed { &self.route_id } else { typed }
+    }
+
     fn set_route(&mut self, target: &str, name: &str) {
         self.act(|call| {
             call.name(target, name);
             Vec::new()
         });
-        self.route_typed = target.trim().to_string();
-        if self.route_edit.text.trim() != self.route_typed {
-            self.route_edit = TextEdit::new(self.route_typed.as_str());
-        }
+        self.fill_route(target, name);
         if self.call.active() {
             self.offer = (target.trim() != self.call.target).then(|| (target.trim().to_string(), name.to_string()));
             return;
@@ -210,6 +224,11 @@ impl Win {
         self.name = name.to_string();
         self.offer = None;
     }
+}
+
+fn shown_route(target: &str, name: &str) -> String {
+    let name = feed::search::one_line(name).trim().to_string();
+    if name.is_empty() || target.trim().is_empty() { target.trim().to_string() } else { name }
 }
 
 pub(super) fn same_pick(a: &Pick, b: &Pick) -> bool {

@@ -94,15 +94,21 @@ dictation. Your Codex account must support native Voice, and a paired phone must
 have control permission. On iPhone the call runs on the computer the app is
 showing, and the call screen names it.
 
-Live conversation and agent activity remain visible. **Open timeline** opens the
-same ordinary chat; on iPhone it closes the call screen and the call keeps going.
-**Call this chat…** in a chat's menu, or a chat chosen under **Chat route**,
-routes the call to that exact chat. During a call, choose another chat (on iPhone,
-**Talk to another chat** shows the field) and **Transfer to** that chat moves the
-call there, **Return to orchestrator** moves it back, and **Stop selected chat**
-stops that chat's running turn without hanging up. **Hang up** ends audio, not
-agent work; closing the Voice window on the Mac also ends the call. Call again to
-resume the same orchestrator. Native approvals may still need attention on your Mac.
+The live conversation stays on screen. **Open its chat** opens the same ordinary
+chat; on iPhone it closes the call screen and the call keeps going. **Call this
+chat…** in a chat's menu, or a chat picked under **Who to call**, calls that chat
+instead. During a call, choose another chat (on iPhone, **Talk to another chat**
+shows the field) and **Transfer to** that chat moves the call there, **Return to
+orchestrator** moves it back, and **Stop selected chat** stops that chat's running
+turn without hanging up. On iPhone these actions, **Stop the orchestrator**, **New
+conversation** and **Voice details** are under **…** at the top of the call screen.
+**Hang up** ends audio, not agent work; closing the Voice window on the Mac also
+ends the call. Call again to resume the same orchestrator. Native approvals may
+still need attention on your Mac.
+
+If the computer doesn't confirm a hang-up, the app says so. The computer ends the
+call by itself after 40 seconds without the app, and by then you can call again.
+On iPhone you can call from another computer straight away.
 
 On iPhone the call is a system call: it shows in the status bar and the
 Lock Screen call controls, and it keeps going when you close the call screen,

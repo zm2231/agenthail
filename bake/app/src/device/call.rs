@@ -106,8 +106,9 @@ pub enum Opened {
 pub fn open(client: Client, id: &str, computer: &str, target: &str, name: &str) -> Opened {
     let held = RUNNING.with_borrow_mut(|running| {
         let running = running.as_mut()?;
+        let talking = running.line.talking(running.since.elapsed().as_secs_f64());
         if running.id != id {
-            return running.line.call.active().then_some(Opened::Elsewhere);
+            return talking.then_some(Opened::Elsewhere);
         }
         running.line.device().client = client.clone();
         if !running.line.call.active() {
@@ -119,7 +120,7 @@ pub fn open(client: Client, id: &str, computer: &str, target: &str, name: &str) 
         return held;
     }
     unsafe { agenthail_call_listen(listen) };
-    let trail = RUNNING.take().map_or_else(load_trail, |before| before.line.call.trail);
+    let trail = RUNNING.take().map_or_else(load_trail, |before| before.line.put_down());
     history::reset();
     let (said, inbox) = wake::to_thread();
     HEARD.set(Some(said.clone()));

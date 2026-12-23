@@ -2,25 +2,33 @@ use agenthail_ui::form::{self, Fold, Shape, TARGET};
 use agenthail_ui::icons;
 use agenthail_ui::theme::{self, BODY, BODY_STRONG, META, space};
 use rune::{Cx, El, ScrollSpec, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, KitCx};
+use rune_kit::{Button, ButtonVariant, Kit, KitCx};
 
-use super::{Ask, Win, view};
+use agenthail_ui::dialog::over;
+use agenthail_ui::menu::{Menu, MenuItem};
+use rune::TxHandler;
+
+use super::{Ask, Win, open_timeline, view};
 use crate::shell::narrow::{self, bar_button};
 
 const READS: f32 = 640.0;
 const DOCK_LEAST: f32 = 220.0;
+const CALL_BUTTON: f32 = 48.0;
 
 pub fn window(w: &Win, cx: &mut Cx<Win>) -> El {
     let k = cx.kit();
     let shape = form::shape();
-    let root = el().key("voice-window").w_full().h_full().fill(theme::ground());
+    let mut layer = Vec::new();
+    menu(w, &k, &mut layer);
+    let root = |pages: Vec<El>| el().key("voice-window").w_full().h_full().fill(theme::ground()).children(pages).children(layer);
     if let Some(fold) = shape.fold
         && let Some((said, dock)) = halves(shape, fold)
     {
         let clear = said.2.safe[1];
-        return root
-            .child(half("voice-said", said, false).child(beside(header(w, said.2, &k), clear)).children(trouble(w, said.2, &k).map(|t| beside(t, clear))).child(beside(said_so_far(w, said.2, &k), clear).grow(1.0).shrink().min_h(0.0)))
-            .child(half("voice-act", dock, true).child(beside(controls(w, &k), dock.2.safe[1])));
+        return root(vec![
+            half("voice-said", said, false).child(beside(header(w, said.2, &k), clear)).children(trouble(w, said.2, &k).map(|t| beside(t, clear))).child(beside(said_so_far(w, said.2, &k), clear).grow(1.0).shrink().min_h(0.0)),
+            half("voice-act", dock, true).child(beside(controls(w, &k), dock.2.safe[1])),
+        ]);
     }
     let (x, shape) = shape.fold.map_or((0.0, shape), |fold| narrow::half(shape, fold));
     let clear = shape.safe[1];
@@ -30,7 +38,7 @@ pub fn window(w: &Win, cx: &mut Cx<Win>) -> El {
         .children(trouble(w, shape, &k).map(|t| beside(t, clear)))
         .child(beside(said_so_far(w, shape, &k), clear).grow(1.0).shrink().min_h(0.0))
         .child(beside(controls(w, &k), below_clock));
-    root.child(page)
+    root(vec![page])
 }
 
 type Placed = (f32, f32, Shape);
@@ -57,22 +65,33 @@ fn beside(inside: El, clear: f32) -> El {
     col().w_full().pr(clear).child(inside)
 }
 
+fn title(w: &Win) -> String {
+    if w.call.ended && !w.call.active() { "Call ended".into() } else { w.call.title() }
+}
+
+fn talking_to(w: &Win) -> String {
+    let who = view::goes_to(w);
+    match w.activity.as_ref().and_then(|a| a.state.as_deref()).filter(|_| w.call.has_local_call()) {
+        Some(state) => format!("{who} · {state}"),
+        None => who,
+    }
+}
+
 fn header(w: &Win, shape: Shape, k: &Kit) -> El {
     let top = form::shape().safe[0];
-    let clear = form::beside_holes(top, top + TARGET).1;
+    let spare = ((shape.size.0 - shape.safe[1] - shape.safe[3] - READS) / 2.0).max(0.0);
+    let clear = (form::beside_holes(top, top + TARGET).1 - spare).max(0.0);
     let line = |words: String| text(words).font(k.text(META)).color(theme::ink2()).truncate();
     let titles = col()
         .grow(1.0)
         .shrink()
         .min_w(0.0)
-        .child(text(w.call.title()).key("voice-status").font(k.text(BODY_STRONG)).color(theme::ink()).truncate())
+        .child(text(title(w)).key("voice-status").font(k.text(BODY_STRONG)).color(theme::ink()).truncate())
         .child(match view::reason(w).filter(|_| cramped(shape)) {
             Some(reason) => line(reason).key("voice-reason").color(theme::fail()),
-            None => line(view::goes_to(w)),
+            None => line(talking_to(w)).key("voice-with"),
         })
         .children(w.at.as_ref().map(|at| line(format!("On {}", at.computer)).key("voice-computer")));
-    let new = bar_button("voice-new", &icons::PENCIL, "New conversation", k);
-    let new = if w.call.can_start_new() { new.on_press(|w: &mut Win| w.ask = Some(Ask::NewConversation)) } else { new.disabled(true).opacity(0.4) };
     let bar = row()
         .w_full()
         .min_h(TARGET)
@@ -83,8 +102,48 @@ fn header(w: &Win, shape: Shape, k: &Kit) -> El {
         .items_center()
         .child(bar_button("voice-close", &icons::CHEVRON_DOWN, "Close the call screen", k).on_press(|_: &mut Win| super::leave()))
         .child(titles)
-        .child(new);
-    col().key("voice-header").w_full().shrink_by(0.0).border_sides([0.0, 0.0, 1.0, 0.0], theme::line()).child(bar)
+        .child(bar_button("voice-menu", &icons::MORE, "More actions", k).on_press(|w: &mut Win| w.menu = true));
+    col().key("voice-header").w_full().shrink_by(0.0).border_sides([0.0, 0.0, 1.0, 0.0], theme::line()).child(middle(bar))
+}
+
+fn menu(w: &Win, k: &Kit, layer: &mut Vec<El>) {
+    if w.details {
+        let body = col().w_full().gap(space::S12).px(space::S16).pb(space::S8).children(view::briefing(w, k)).child(view::details(w, k));
+        let close = TxHandler::new(|w: &mut Win, _: &mut rune::Tx| w.details = false);
+        layer.extend(over("voice-details-sheet", "Voice details", Some(&close), body, k));
+        return;
+    }
+    let ask = |label: &str, key: &str, act: Box<dyn Fn(&mut Win)>| {
+        MenuItem::new(label).key(key).on_select(move |w: &mut Win| {
+            w.menu = false;
+            act(w);
+        })
+    };
+    let live = w.call.has_local_call();
+    let state = w.call.state.as_ref();
+    let routed = state.and_then(|s| s.current());
+    let mut m = Menu::new("voice-menu").title("Call").open(w.menu).on_close(|w: &mut Win| w.menu = false);
+    if live && routed.is_none() && w.activity.as_ref().is_some_and(|a| a.busy) {
+        m = m.item(ask(view::STOP_ORCHESTRATOR, "voice-interrupt", Box::new(|w| w.ask = Some(Ask::Interrupt))).icon(&icons::STOP).disabled(!w.call.can_interrupt()));
+    }
+    if let Some(stop) = w.call.stop_target().filter(|_| w.call.connected_call()) {
+        m = m.item(ask("Stop selected chat", "voice-stop-target", Box::new(move |w| w.ask = Some(Ask::StopTarget(stop.clone())))).icon(&icons::STOP).disabled(w.call.working()));
+    }
+    let chat = routed.map(|t| t.id).or_else(|| state.and_then(|s| s.session.as_ref()).map(|s| s.id.clone()));
+    if let Some(id) = chat.filter(|_| !w.away()) {
+        m = m.item(ask(view::OPEN_CHAT, "voice-timeline", Box::new(move |_| open_timeline(&id))).icon(&icons::TERMINAL));
+    }
+    if settled(w) && !w.away() {
+        m = m.item(ask("Talk to another chat", "voice-reroute", Box::new(|w| w.routing = true)).icon(&icons::PHONE));
+    }
+    if !live && !w.away() && w.call.routed() {
+        m = m.item(ask("Talk to the orchestrator instead", "voice-unroute", Box::new(|w| w.route("", ""))).icon(&icons::PHONE));
+    }
+    if !w.away() {
+        let new = ask("New conversation", "voice-new", Box::new(|w| w.ask = Some(Ask::NewConversation))).icon(&icons::PENCIL).disabled(!w.call.can_start_new());
+        m = m.item(if live { new.description("Hang up first") } else { new });
+    }
+    m.item(ask("Voice details", "voice-details-toggle", Box::new(|w| w.details = true)).icon(&icons::SPARKLES)).build(k, layer);
 }
 
 fn middle(inside: El) -> El {
@@ -108,60 +167,97 @@ fn trouble(w: &Win, shape: Shape, k: &Kit) -> Option<El> {
     })
 }
 
+pub(super) fn body_key(w: &Win) -> &'static str {
+    if w.call.has_local_call() { "voice-talk" } else { "voice-body" }
+}
+
 fn said_so_far(w: &Win, shape: Shape, k: &Kit) -> El {
     let picking = w.picking.is_some();
-    let above = if picking { col() } else { view::body(w, reroute(w, k), k) };
-    let routing = routing(w, k).map(|r| r.px(space::S16).pt(if picking { space::S12 } else { 0.0 }).pb(space::S16));
-    let trouble = Some(view::trouble(w, k)).filter(|said| cramped(shape) && !said.is_empty());
-    let trouble = trouble.map(|said| col().w_full().gap(space::S12).px(space::S16).py(space::S12).children(said));
-    let body = col().w_full().child(above).children(routing).children(trouble);
-    col().key("voice-body").w_full().grow(1.0).shrink().min_h(0.0).scroll(ScrollSpec { stick_bottom: !picking }).scroll_edge_fade(24.0).child(middle(body))
+    let live = w.call.has_local_call();
+    let part = || col().w_full().px(space::S16).py(space::S12);
+    let said = (!picking).then(|| part().child(view::transcript(w, k)));
+    let routing = routing(w, k).map(|r| part().child(r));
+    let trouble = Some(view::trouble(w, k)).filter(|said| cramped(shape) && !said.is_empty()).map(|said| part().gap(space::S12).children(said));
+    let heading_first = live || super::history::calls(w.call.state.as_ref()).is_empty();
+    let (before, after) = if heading_first { (said, None) } else { (None, said) };
+    let (above, below) = if live { (None, trouble) } else { (trouble, None) };
+    let body = [above, before, routing, after, below].into_iter().fold(col(), |body, part| body.child(col().w_full().children(part)));
+    col().key(body_key(w)).w_full().grow(1.0).shrink().min_h(0.0).scroll(ScrollSpec { stick_bottom: live && !picking }).scroll_edge_fade(24.0).child(middle(body.w_full()))
 }
 
 fn routing(w: &Win, k: &Kit) -> Option<El> {
-    if w.away() || w.ask == Some(Ask::NewConversation) || view::hanging_up(w, k).is_some() {
+    if w.away() || w.ask == Some(Ask::NewConversation) || w.call.hangup_unconfirmed || settled(w) {
         return None;
     }
-    let part = col().key("voice-routing").w_full().gap(space::S12);
-    if settled(w) {
-        let stop = view::stop_selected(w, k)?;
-        return Some(part.child(row().w_full().child(stop)).children(view::stop_confirm(w, k)));
-    }
-    Some(
-        part.child(view::route_field(w, k))
-            .child(row().w_full().gap(space::S8).flex_wrap().children(view::transfer(w, k)).children(view::stop_selected(w, k)))
-            .children(view::stop_confirm(w, k)),
-    )
+    Some(col().key("voice-routing").w_full().gap(space::S12).child(view::route_field(w, k)).children(view::transfer(w, k).map(|button| row().w_full().child(button))))
 }
 
 fn settled(w: &Win) -> bool {
     w.call.has_local_call() && !w.routing && w.offer.is_none()
 }
 
-fn reroute(w: &Win, k: &Kit) -> Option<El> {
-    let shown = settled(w) && !w.away() && view::hanging_up(w, k).is_none();
-    shown.then(|| small("Talk to another chat").on_press(|w: &mut Win| w.routing = true).build(k).key("voice-reroute"))
+fn big(key: &str, glyph: &'static rune::Icon, label: &str, fill: rune::Color, ink: rune::Color, k: &Kit) -> El {
+    row()
+        .key(key.to_string())
+        .w(1.0)
+        .grow(1.0)
+        .h(CALL_BUTTON)
+        .gap(space::S8)
+        .center()
+        .radius(theme::radius::CONTROL)
+        .fill(fill)
+        .role("button")
+        .label(label.to_string())
+        .child(icon(glyph, k.text_size(18.0)).color(ink))
+        .child(text(label.to_string()).font(k.text(BODY_STRONG)).color(ink))
 }
 
-fn small(label: &str) -> Button {
-    Button::new(label).variant(ButtonVariant::GhostMuted).control_size(ControlSize::Small)
+fn when(button: El, ready: bool, act: fn(&mut Win)) -> El {
+    if ready { button.on_press(act) } else { button.disabled(true).opacity(0.4) }
+}
+
+fn mute(w: &Win, k: &Kit) -> El {
+    let button = if w.call.muted {
+        big("voice-mute", &icons::MIC_OFF, "Unmute", theme::ink(), theme::ground(), k)
+    } else {
+        big("voice-mute", &icons::MIC, "Mute", theme::ink().alpha(0.14), theme::ink(), k)
+    };
+    when(button, w.call.audio_connected, |w| w.act(|call| call.toggle_mute()))
+}
+
+fn hang_up(w: &Win, k: &Kit) -> El {
+    let occupied = w.call.state.as_ref().is_some_and(|s| s.occupied);
+    when(big("voice-hangup", &icons::PHONE_OFF, "Hang up", theme::fail(), theme::ground(), k), !occupied, |w| w.act(|call| call.hangup()))
+}
+
+fn asked(w: &Win, k: &Kit) -> Option<El> {
+    let routed = w.call.state.as_ref().is_some_and(|s| s.current().is_some());
+    view::stop_confirm(w, k).or_else(|| view::interrupt_confirm(w, routed, k))
 }
 
 fn controls(w: &Win, k: &Kit) -> El {
     let dock = col().w_full().gap(space::S12).px(space::S16).py(space::S12);
+    let live = w.call.has_local_call();
+    let keyboard = form::shape().keyboard > 0.0;
+    let elsewhere = w.at.as_ref().filter(|at| at.away);
+    let from_here = elsewhere.filter(|_| !live).map(|_| {
+        Button::new(format!("Call from {}", crate::pairing::here())).variant(ButtonVariant::Contrast).icon(&icons::PHONE).on_press(|_: &mut Win| super::open("", "")).build(k).key("voice-call-here").w_full()
+    });
     let dock = if let Some(asked) = view::new_confirm(w, k) {
         dock.child(asked)
     } else if let Some(ending) = view::hanging_up(w, k) {
-        dock.children(ending)
-    } else if !w.call.has_local_call() {
-        dock.child(view::call_button(w, k)).children(view::cannot_call(w, k)).children(w.picking.is_none().then(|| view::unroute(w, k)).flatten())
+        dock.children(ending).children(from_here)
+    } else if from_here.is_some() {
+        dock.children(from_here)
+    } else if !live {
+        dock.child(view::call_button(w, k)).children(view::cannot_call(w, k))
     } else {
-        let side = |button: El| el().w(1.0).grow(1.0).child(button.w_full());
-        dock.children(w.call.connected_call().then(|| typing(w, k)))
-            .child(row().w_full().gap(space::S12).child(side(view::mute(w, k))).child(side(view::hang_up(w, k))))
-            .children((form::shape().keyboard == 0.0).then(|| view::hang_up_note(k).wrap().w_full()))
+        let asked = asked(w, k);
+        let typing = (asked.is_none() && w.call.connected_call()).then(|| typing(w, k));
+        let note = (asked.is_none() && !keyboard).then(|| view::hang_up_note(k).wrap().w_full());
+        dock.children(asked).children(typing).child(row().w_full().gap(space::S12).child(mute(w, k)).child(hang_up(w, k))).children(note)
     };
-    let away = w.at.as_ref().filter(|at| at.away && form::shape().keyboard == 0.0).map(|at| {
+    let away = elsewhere.filter(|_| live && !keyboard).map(|at| {
         let words = format!("This call is on {}. Hang up to call from {}.", at.computer, crate::pairing::here());
         view::note(words, theme::ink2(), k).key("voice-away")
     });
@@ -172,10 +268,11 @@ fn controls(w: &Win, k: &Kit) -> El {
 }
 
 fn typing(w: &Win, k: &Kit) -> El {
-    let ready = !w.typed.text.trim().is_empty();
+    let reached = w.call.connection_error.is_none();
+    let ready = reached && !w.typed.text.trim().is_empty();
     let send = bar_button("voice-send", &icons::ARROW_UP, "Send", k);
     let send = if ready { send.on_press(|w: &mut Win| view::send_typed(w)) } else { send.disabled(true).opacity(0.4) };
-    row().w_full().gap(space::S4).items_center().child(view::type_row(w, k).w(1.0).grow(1.0)).child(send)
+    row().w_full().gap(space::S4).items_center().child(view::type_row(w, k).w(1.0).grow(1.0).disabled(!reached).opacity(if reached { 1.0 } else { 0.4 })).child(send)
 }
 
 pub const STRIP: f32 = TARGET;

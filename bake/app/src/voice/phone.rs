@@ -81,6 +81,12 @@ pub fn leave() {
     if OPEN.replace(Open::Closed) == Open::Closed {
         return;
     }
+    call::act(|call| {
+        if !call.active() {
+            call.dismiss();
+        }
+        Vec::new()
+    });
     call::show(false);
     reset_shared();
     device::hide_call();
