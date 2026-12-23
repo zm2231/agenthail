@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"regexp"
 	"strings"
@@ -348,74 +349,103 @@ type HostCatalogRow struct {
 }
 
 func (r *Registry) ApplyHostCatalogRow(hostID string, row HostCatalogRow) (CatalogEvent, bool, error) {
+	decoded, err := decodeHostCatalogRow(hostID, row)
+	if err != nil {
+		return CatalogEvent{}, false, err
+	}
 	tx, err := r.db.Begin()
 	if err != nil {
 		return CatalogEvent{}, false, err
 	}
 	defer tx.Rollback()
-	event, created, err := applyHostCatalogRowTx(tx, hostID, row)
+	event, created, err := applyHostCatalogRowTx(tx, hostID, decoded)
 	if err != nil {
 		return CatalogEvent{}, false, err
+	}
+	if created {
+		if err := trimCatalogEventsAfterTx(tx, event.Seq); err != nil {
+			return CatalogEvent{}, false, err
+		}
 	}
 	return event, created, tx.Commit()
 }
 
+// HostCoordinators becomes the whole mirror of a host's coordinators. Each
+// entry's project id is already as this host names it. A host read afresh
+// mid-move drops its moving lead; MovedTo keeps it listed on its new host.
+type HostCoordinators struct {
+	Entries []CoordinatorEntry
+	MovedTo map[string]string
+}
+
 // Refused is keyed by the row's index. Everything else was committed.
-type HostCatalogSnapshotResult struct {
+type HostCatalogBatchResult struct {
 	Refused      map[int]error
 	Coordinators error
 }
 
-// One transaction, so no reader finds some of a host's rows without the rest.
-func (r *Registry) ApplyHostCatalogRows(hostID string, rows []HostCatalogRow) (map[int]error, error) {
-	tx, err := r.db.Begin()
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	refused, err := applyHostCatalogRowsTx(tx, hostID, rows)
-	if err != nil {
-		return nil, err
-	}
-	return refused, tx.Commit()
+type HostCatalogBatch struct {
+	hostID       string
+	rows         []decodedHostCatalogRow
+	refused      map[int]error
+	coordinators *HostCoordinators
 }
 
-// The coordinators given become the whole mirror of the host's coordinators.
-// Each entry's project id is already as this host names it. A host read afresh
-// mid-move drops its moving lead; movedTo keeps it listed on its new host.
-func (r *Registry) ApplyHostCatalogSnapshot(hostID string, rows []HostCatalogRow, coordinators []CoordinatorEntry, movedTo map[string]string) (HostCatalogSnapshotResult, error) {
-	tx, err := r.db.Begin()
-	if err != nil {
-		return HostCatalogSnapshotResult{}, err
-	}
-	defer tx.Rollback()
-	refused, err := applyHostCatalogRowsTx(tx, hostID, rows)
-	if err != nil {
-		return HostCatalogSnapshotResult{}, err
-	}
-	result := HostCatalogSnapshotResult{Refused: refused}
-	result.Coordinators, err = attemptTx(tx, func() error { return replaceHostCoordinatorsTx(tx, hostID, coordinators, movedTo) })
-	if err != nil {
-		return HostCatalogSnapshotResult{}, err
-	}
-	return result, tx.Commit()
-}
-
-func applyHostCatalogRowsTx(tx *sql.Tx, hostID string, rows []HostCatalogRow) (map[int]error, error) {
-	refused := map[int]error{}
+// Decoding needs no lock, so it is done before a batch is applied. Nil
+// coordinators leave the host's as they are.
+func NewHostCatalogBatch(hostID string, rows []HostCatalogRow, coordinators *HostCoordinators) HostCatalogBatch {
+	batch := HostCatalogBatch{hostID: hostID, rows: make([]decodedHostCatalogRow, len(rows)), refused: map[int]error{}, coordinators: coordinators}
 	for index, row := range rows {
-		failed, err := attemptTx(tx, func() error {
-			_, _, err := applyHostCatalogRowTx(tx, hostID, row)
+		decoded, err := decodeHostCatalogRow(hostID, row)
+		if err != nil {
+			batch.refused[index] = err
+			continue
+		}
+		batch.rows[index] = decoded
+	}
+	return batch
+}
+
+func (r *Registry) ApplyHostCatalogBatch(batch HostCatalogBatch) (HostCatalogBatchResult, error) {
+	result := HostCatalogBatchResult{Refused: maps.Clone(batch.refused)}
+	tx, err := r.db.Begin()
+	if err != nil {
+		return HostCatalogBatchResult{}, err
+	}
+	defer tx.Rollback()
+	if batch.coordinators != nil {
+		result.Coordinators, err = attemptTx(tx, func() error {
+			return replaceHostCoordinatorsTx(tx, batch.hostID, batch.coordinators.Entries, batch.coordinators.MovedTo)
+		})
+		if err != nil {
+			return HostCatalogBatchResult{}, err
+		}
+	}
+	latest := uint64(0)
+	for index, row := range batch.rows {
+		if result.Refused[index] != nil {
+			continue
+		}
+		refused, err := attemptTx(tx, func() error {
+			event, created, err := applyHostCatalogRowTx(tx, batch.hostID, row)
+			if err == nil && created {
+				latest = event.Seq
+			}
 			return err
 		})
 		if err != nil {
-			return nil, err
+			return HostCatalogBatchResult{}, err
 		}
-		if failed != nil {
-			refused[index] = failed
+		if refused != nil {
+			result.Refused[index] = refused
 		}
 	}
-	return refused, nil
+	if latest > 0 {
+		if err := trimCatalogEventsAfterTx(tx, latest); err != nil {
+			return HostCatalogBatchResult{}, err
+		}
+	}
+	return result, tx.Commit()
 }
 
 func attemptTx(tx *sql.Tx, write func() error) (failed, err error) {
@@ -431,17 +461,22 @@ func attemptTx(tx *sql.Tx, write func() error) (failed, err error) {
 	return failed, err
 }
 
-// Process and transcript columns stay empty: they describe another machine.
-func applyHostCatalogRowTx(tx *sql.Tx, hostID string, row HostCatalogRow) (CatalogEvent, bool, error) {
+type decodedHostCatalogRow struct {
+	HostCatalogRow
+	projection                                            map[string]any
+	waitingOn, background, usageLimit, turnStop, settings []byte
+}
+
+func decodeHostCatalogRow(hostID string, row HostCatalogRow) (decodedHostCatalogRow, error) {
 	if hostID == "" || row.Session.ID == "" || row.EntityID == "" {
-		return CatalogEvent{}, false, fmt.Errorf("host catalog row requires host, session and entity ids")
+		return decodedHostCatalogRow{}, fmt.Errorf("host catalog row requires host, session and entity ids")
 	}
 	if row.Session.RuntimeKind == "" {
-		return CatalogEvent{}, false, fmt.Errorf("host catalog row %s: no runtime kind", row.Session.ID)
+		return decodedHostCatalogRow{}, fmt.Errorf("host catalog row %s: no runtime kind", row.Session.ID)
 	}
 	var projection map[string]any
 	if err := json.Unmarshal(row.Projection, &projection); err != nil {
-		return CatalogEvent{}, false, fmt.Errorf("host catalog projection must be a JSON object: %w", err)
+		return decodedHostCatalogRow{}, fmt.Errorf("host catalog projection must be a JSON object: %w", err)
 	}
 	// The host's projection is the only record of what its session waits on,
 	// runs in the background, is limited by and was stopped by.
@@ -453,31 +488,31 @@ func applyHostCatalogRowTx(tx *sql.Tx, hostID string, row HostCatalogRow) (Catal
 		Settings        *surface.ObservedSettings `json:"settings"`
 	}
 	if err := json.Unmarshal(row.Projection, &asked); err != nil {
-		return CatalogEvent{}, false, fmt.Errorf("host catalog waiting state: %w", err)
+		return decodedHostCatalogRow{}, fmt.Errorf("host catalog waiting state: %w", err)
 	}
 	waitingOn := []byte{}
 	if asked.WaitingOn != nil {
 		encoded, err := json.Marshal(asked.WaitingOn)
 		if err != nil {
-			return CatalogEvent{}, false, err
+			return decodedHostCatalogRow{}, err
 		}
 		waitingOn = encoded
 	}
 	background, err := encodeCatalogBackground(asked.BackgroundTasks)
 	if err != nil {
-		return CatalogEvent{}, false, err
+		return decodedHostCatalogRow{}, err
 	}
 	usageLimit, err := encodeCatalogUsageLimit(asked.UsageLimit)
 	if err != nil {
-		return CatalogEvent{}, false, err
+		return decodedHostCatalogRow{}, err
 	}
 	turnStop, err := encodeCatalogTurnStop(asked.TurnStop)
 	if err != nil {
-		return CatalogEvent{}, false, err
+		return decodedHostCatalogRow{}, err
 	}
 	settings, err := encodeCatalogSettings(asked.Settings)
 	if err != nil {
-		return CatalogEvent{}, false, err
+		return decodedHostCatalogRow{}, err
 	}
 	if len(row.Project) == 0 {
 		row.Project = json.RawMessage(`null`)
@@ -488,6 +523,13 @@ func applyHostCatalogRowTx(tx *sql.Tx, hostID string, row HostCatalogRow) (Catal
 	if row.ObservedAt.IsZero() {
 		row.ObservedAt = time.Now().UTC()
 	}
+	return decodedHostCatalogRow{HostCatalogRow: row, projection: projection, waitingOn: waitingOn, background: background, usageLimit: usageLimit, turnStop: turnStop, settings: settings}, nil
+}
+
+// Process and transcript columns stay empty: they describe another machine.
+// The caller trims the events once it has written its rows.
+func applyHostCatalogRowTx(tx *sql.Tx, hostID string, row decodedHostCatalogRow) (CatalogEvent, bool, error) {
+	projection := row.projection
 	var paired int
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM hosts WHERE host_id=?`, hostID).Scan(&paired); err != nil {
 		return CatalogEvent{}, false, err
@@ -496,7 +538,7 @@ func applyHostCatalogRowTx(tx *sql.Tx, hostID string, row HostCatalogRow) (Catal
 		return CatalogEvent{}, false, fmt.Errorf("host %s is not paired", hostID)
 	}
 	var owner string
-	err = tx.QueryRow(`SELECT host_id FROM sessions WHERE id=?`, row.Session.ID).Scan(&owner)
+	err := tx.QueryRow(`SELECT host_id FROM sessions WHERE id=?`, row.Session.ID).Scan(&owner)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return CatalogEvent{}, false, err
 	}
@@ -563,7 +605,7 @@ func applyHostCatalogRowTx(tx *sql.Tx, hostID string, row HostCatalogRow) (Catal
 		VALUES(?,?,?,?,?,?,?,0,?,?,?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET host_project=excluded.host_project,checkout=excluded.checkout,
 		unavailable_reason=excluded.unavailable_reason,observed_at=excluded.observed_at,misses=0,retired=CASE WHEN ? THEN catalog_sessions.retired ELSE 0 END,projection_fingerprint=excluded.projection_fingerprint,
 		projection_generation=excluded.projection_generation,discovery_failures=0,host_queue_count=excluded.host_queue_count,waiting_on=excluded.waiting_on,background_tasks=excluded.background_tasks,usage_limit=excluded.usage_limit,turn_stop=excluded.turn_stop,settings=excluded.settings`,
-		session.ID, []byte(row.Project), []byte(row.Checkout), row.UnavailableReason, formatTimestamp(observedAt), fingerprint, generation, row.QueueCount, waitingOn, background, usageLimit, turnStop, settings, staysRetired); err != nil {
+		session.ID, []byte(row.Project), []byte(row.Checkout), row.UnavailableReason, formatTimestamp(observedAt), fingerprint, generation, row.QueueCount, row.waitingOn, row.background, row.usageLimit, row.turnStop, row.settings, staysRetired); err != nil {
 		return CatalogEvent{}, false, err
 	}
 	changes, known := prior.changesFrom(fingerprint, row.Project, row.Checkout, row.UnavailableReason)
@@ -575,11 +617,11 @@ func applyHostCatalogRowTx(tx *sql.Tx, hostID string, row HostCatalogRow) (Catal
 		if err != nil {
 			return CatalogEvent{}, false, err
 		}
-		if _, _, err := appendCatalogEventTx(tx, CatalogEvent{DedupeKey: fmt.Sprintf("session.removed:%s:%d", replaced, generation), Type: "session.removed", EntityID: replaced, Payload: payload}); err != nil {
+		if _, _, err := insertCatalogEventTx(tx, CatalogEvent{DedupeKey: fmt.Sprintf("session.removed:%s:%d", replaced, generation), Type: "session.removed", EntityID: replaced, Payload: payload}); err != nil {
 			return CatalogEvent{}, false, err
 		}
 	}
-	event, created, err := appendHostUpsertTx(tx, row.EntityID, projection, changes, generation, observedAt, row.UnavailableReason)
+	event, created, err := insertHostUpsertTx(tx, row.EntityID, projection, changes, generation, observedAt, row.UnavailableReason)
 	if err != nil {
 		return CatalogEvent{}, false, err
 	}
@@ -587,6 +629,14 @@ func applyHostCatalogRowTx(tx *sql.Tx, hostID string, row HostCatalogRow) (Catal
 }
 
 func appendHostUpsertTx(tx *sql.Tx, entityID string, projection map[string]any, changes []string, generation int64, observedAt time.Time, unavailable string) (CatalogEvent, bool, error) {
+	event, created, err := insertHostUpsertTx(tx, entityID, projection, changes, generation, observedAt, unavailable)
+	if err != nil || !created {
+		return event, created, err
+	}
+	return event, created, trimCatalogEventsAfterTx(tx, event.Seq)
+}
+
+func insertHostUpsertTx(tx *sql.Tx, entityID string, projection map[string]any, changes []string, generation int64, observedAt time.Time, unavailable string) (CatalogEvent, bool, error) {
 	projection["freshness"] = CatalogFreshness{Generation: uint64(generation), ObservedAt: observedAt, Stale: unavailable != ""}
 	envelope := map[string]any{"session": projection}
 	if changes != nil {
@@ -596,7 +646,7 @@ func appendHostUpsertTx(tx *sql.Tx, entityID string, projection map[string]any, 
 	if err != nil {
 		return CatalogEvent{}, false, err
 	}
-	return appendCatalogEventTx(tx, CatalogEvent{DedupeKey: fmt.Sprintf("session.upserted:%s:%d", entityID, generation), Type: "session.upserted", EntityID: entityID, Payload: payload})
+	return insertCatalogEventTx(tx, CatalogEvent{DedupeKey: fmt.Sprintf("session.upserted:%s:%d", entityID, generation), Type: "session.upserted", EntityID: entityID, Payload: payload})
 }
 
 func (r *Registry) RemoveHostCatalogRow(hostID, sessionID, entityID, reason string) (CatalogEvent, bool, error) {

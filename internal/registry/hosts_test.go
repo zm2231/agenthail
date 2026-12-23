@@ -99,7 +99,7 @@ func TestAHostSnapshotKeepsWhatItCanWriteWhenARowOrALeadIsRefused(t *testing.T) 
 		leads   []CoordinatorEntry
 		refused bool
 	}{{[]CoordinatorEntry{lead}, false}, {[]CoordinatorEntry{nameless}, true}} {
-		applied, err := r.ApplyHostCatalogSnapshot(hostID, rows, c.leads, nil)
+		applied, err := r.ApplyHostCatalogBatch(NewHostCatalogBatch(hostID, rows, &HostCoordinators{Entries: c.leads}))
 		if err != nil || len(applied.Refused) != 1 || !errors.As(applied.Refused[1], &SessionOwnedError{}) || (applied.Coordinators != nil) != c.refused {
 			t.Fatalf("applied=%+v err=%v", applied, err)
 		}

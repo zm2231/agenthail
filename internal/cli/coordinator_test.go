@@ -456,7 +456,7 @@ func TestLeadOnAPairedHostIsReachedThroughThatHost(t *testing.T) {
 	for _, key := range []string{"AGENTHAIL_SESSION_ID", "CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID"} {
 		t.Setenv(key, "")
 	}
-	if applied, err := reg.ApplyHostCatalogSnapshot(vpsHostID, nil, []registry.CoordinatorEntry{{ProjectID: "repo:github.com/example/widget", ProjectRoot: "/home/remote/widget", Name: "widget-lead", Surface: "codex"}}, nil); err != nil || applied.Coordinators != nil {
+	if applied, err := reg.ApplyHostCatalogBatch(registry.NewHostCatalogBatch(vpsHostID, nil, &registry.HostCoordinators{Entries: []registry.CoordinatorEntry{{ProjectID: "repo:github.com/example/widget", ProjectRoot: "/home/remote/widget", Name: "widget-lead", Surface: "codex"}}})); err != nil || applied.Coordinators != nil {
 		t.Fatal(err, applied.Coordinators)
 	}
 	api.responses = map[string]string{"coordinator-send": `{"ok":true,"started":true,"result":{"evidence":"delivered","status":"sent","detail":"Started coordinator @widget-lead."}}`}

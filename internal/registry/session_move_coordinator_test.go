@@ -236,7 +236,7 @@ func TestAHostReadAfreshMidMoveKeepsItsMovingLeadListedOnItsNewHost(t *testing.T
 	moved := map[string]string{moveConversation: target}
 
 	r := third(t)
-	if applied, err := r.ApplyHostCatalogSnapshot(leadSource, nil, nil, moved); err != nil || applied.Coordinators != nil {
+	if applied, err := r.ApplyHostCatalogBatch(NewHostCatalogBatch(leadSource, nil, &HostCoordinators{MovedTo: moved})); err != nil || applied.Coordinators != nil {
 		t.Fatal(err, applied.Coordinators)
 	}
 	if leads, err := r.ProjectCoordinators(leadProject); err != nil || len(leads) != 1 || leads[0].HostID != target || leads[0].SessionID != target+"::"+moveConversation {
@@ -244,7 +244,7 @@ func TestAHostReadAfreshMidMoveKeepsItsMovingLeadListedOnItsNewHost(t *testing.T
 	}
 
 	r = third(t)
-	if applied, err := r.ApplyHostCatalogSnapshot(leadSource, nil, []CoordinatorEntry{lead}, moved); err != nil || applied.Coordinators != nil {
+	if applied, err := r.ApplyHostCatalogBatch(NewHostCatalogBatch(leadSource, nil, &HostCoordinators{Entries: []CoordinatorEntry{lead}, MovedTo: moved})); err != nil || applied.Coordinators != nil {
 		t.Fatal(err, applied.Coordinators)
 	}
 	if leads, err := r.ProjectCoordinators(leadProject); err != nil || len(leads) != 1 || leads[0].HostID != leadSource {
@@ -252,7 +252,7 @@ func TestAHostReadAfreshMidMoveKeepsItsMovingLeadListedOnItsNewHost(t *testing.T
 	}
 
 	r = third(t)
-	if applied, err := r.ApplyHostCatalogSnapshot(leadSource, nil, nil, nil); err != nil || applied.Coordinators != nil {
+	if applied, err := r.ApplyHostCatalogBatch(NewHostCatalogBatch(leadSource, nil, &HostCoordinators{})); err != nil || applied.Coordinators != nil {
 		t.Fatal(err, applied.Coordinators)
 	}
 	if leads, err := r.ProjectCoordinators(leadProject); err != nil || len(leads) != 0 {
