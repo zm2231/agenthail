@@ -398,6 +398,31 @@ fn a_review_waiting_on_you_shows_once_even_while_the_ledger_still_says_it_is_in_
     assert!(rows.is_empty(), "under Your move only, not again as a work row: {rows:?}");
 }
 
+#[test]
+fn your_move_on_a_phone_counts_what_the_sidebar_counts() {
+    if !isolated("phone_pages::your_move_on_a_phone_counts_what_the_sidebar_counts") {
+        return;
+    }
+    form::follow_width();
+    let dir = Dir::new("phone-count");
+    let mut rt = opened(&dir, PHONE, |rt| Screen::Phone.shape(rt), Data::Busy, false);
+    let review = feed::decisions::Decision { key: "review:shared:p1:p1-W10".into(), group: "review".into(), work_item: "p1-W10".into(), work_title: "Keep the sidebar width".into(), ledger_key: "shared:p1".into(), project_id: "p1".into(), since: "2026-11-27T10:00:00Z".into(), ..Default::default() };
+    rt.update(move |s, _| s.ov.inbox.inbox = Some(feed::decisions::Inbox { decisions: vec![review], read: vec![String::new()], decided: vec![String::new()], ..Default::default() }));
+    crate::rebuild(&mut rt.state);
+    for _ in 0..30 {
+        rt.frame(DT);
+    }
+    let w20 = rt.state.ov.d.board("p1").lanes[0].iter().any(|w| w.id == "p1-W20");
+    assert!(w20, "the ledger alone would put p1-W20 on you, with no decision from the computer");
+    let counted = rt.state.ov.needs_in("p1").expect("the computer's decisions are in");
+    let shown = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("your-move-count")).and_then(|e| e.text);
+    assert_eq!(shown, Some(counted.to_string()), "Your move counts what the sidebar and Home count");
+    let row = rt.presented("work-row-shared:p1-p1-W20").expect("p1-W20 still shows with the work").0;
+    let labels: Vec<[f32; 4]> = rt.elements().into_iter().filter(|e| !e.exiting && e.text.as_deref() == Some("Your move")).map(|e| e.rect).collect();
+    assert_eq!(labels.len(), 1, "only the heading says Your move: {labels:?}");
+    assert!(labels[0][1] + labels[0][3] <= row[1], "{labels:?} {row:?}");
+}
+
 fn chat_items() -> Vec<feed::Item> {
     let long = "The cover keeps a column free beside the clock, so the page runs narrower at the top and widens below it. ".repeat(4);
     let reply = format!("Here is where the sidebar width goes wrong.\n\n```rust\nfn clamp(width: f32, least: f32) -> f32 {{\n    width.max(least)\n}}\n```\n\n| Screen | Width | Fits |\n|---|---|---|\n| Cover | 466 | yes |\n| Phone | 402 | yes |\n| Unfolded | 669 | two columns |\n\n{long}");

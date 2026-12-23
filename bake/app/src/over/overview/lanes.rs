@@ -22,11 +22,6 @@ pub(crate) fn in_your_move(s: &App, key: &str) -> HashSet<WorkKey> {
     }).collect()
 }
 
-pub(crate) fn waiting_beyond_needs<'a>(s: &'a App, key: &str) -> Vec<&'a Work> {
-    let listed = in_your_move(s, key);
-    s.ov.d.board(key).lanes[0].iter().copied().filter(|w| !listed.contains(&w.key())).collect()
-}
-
 fn lane(s: &App, key: &str, i: usize, items: &[&Work], k: &Kit) -> El {
     let title = LANES[i];
     let fold_key = format!("{key}/{title}");
@@ -160,7 +155,7 @@ pub fn touch_sections(s: &App, p: &Project, band: Option<f32>, k: &Kit) -> Vec<E
     }
     let listed = in_your_move(s, key);
     let unlisted = |i: usize| board.lanes[i].iter().copied().filter(|w| !listed.contains(&w.key())).collect::<Vec<_>>();
-    let (now, next) = (unlisted(1), unlisted(2));
+    let (now, next) = ([unlisted(0), unlisted(1)].concat(), unlisted(2));
     if !now.is_empty() {
         let fold_key = format!("{key}/{}", LANES[1]);
         let open = s.ov.open_lanes.contains(&fold_key);
@@ -176,7 +171,7 @@ pub fn touch_sections(s: &App, p: &Project, band: Option<f32>, k: &Kit) -> Vec<E
         let all = all_work(key, &format!("All {open} open →"), k);
         out.push(group("lane-2", "Up next", next.len(), band.take(), Some(all), next.iter().take(UP_NEXT_SHOWN).map(|w| crate::over::work_row::work_row(s, w, false, k)), None, k));
     }
-    if out.is_empty() && waiting_beyond_needs(s, key).is_empty() && in_your_move(s, key).is_empty() {
+    if out.is_empty() && listed.is_empty() {
         out.push(super::beside_clock(band, parts::words("Nothing open right now.", BODY, theme::ink2(), k).key("work-none")));
     }
     out

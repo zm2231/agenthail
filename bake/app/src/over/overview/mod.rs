@@ -1,5 +1,6 @@
 pub mod catchup;
 mod lanes;
+pub(crate) use lanes::in_your_move;
 pub(crate) mod parts;
 mod side;
 
@@ -243,13 +244,12 @@ fn wanted(n: &Need, k: &Kit) -> El {
 
 fn decisions(s: &App, key: &str, band: Option<f32>, k: &Kit, main_kit: &Kit) -> Option<El> {
     let capped = your_move(&s.ov.needs, key);
-    let extra = if agenthail_ui::form::touch() { lanes::waiting_beyond_needs(s, key) } else { Vec::new() };
     let total = capped.shown.len() + capped.hidden;
-    if total + extra.len() == 0 {
+    if total == 0 {
         return None;
     }
-    let count = s.ov.needs_in(key).map(|n| n + extra.len()).filter(|n| *n > 0);
-    let head = row().w_full().gap(space::S8).items_center().child(parts::words("Your move", TITLE, theme::ink(), k)).children(count.map(|n| parts::words(n.to_string(), META, theme::you(), k)));
+    let count = s.ov.needs_in(key).filter(|n| *n > 0);
+    let head = row().w_full().gap(space::S8).items_center().child(parts::words("Your move", TITLE, theme::ink(), k)).children(count.map(|n| parts::words(n.to_string(), META, theme::you(), k).key("your-move-count")));
     let mut c = col().key(YOUR_MOVE).w_full().gap(space::S12).child(beside_clock(band, head));
     for n in capped.shown {
         c = c.child(match crate::over::need_acts::answering(s, n) {
@@ -257,7 +257,6 @@ fn decisions(s: &App, key: &str, band: Option<f32>, k: &Kit, main_kit: &Kit) -> 
             None => need_card(n, k),
         });
     }
-    c = c.children(extra.iter().map(|w| crate::over::work_row::work_row(s, w, false, k)));
     if capped.hidden > 0 {
         let label = if s.ov.needs_in(key).is_some() { format!("All {total} decisions →") } else { "All decisions →".to_string() };
         let key = key.to_string();

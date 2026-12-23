@@ -28,7 +28,10 @@ pub fn phase_meter(phase: Option<usize>, now: rune::Color, _k: &Kit) -> El {
 pub fn work_row(s: &App, w: &Work, meter: bool, k: &Kit) -> El {
     let key = w.key();
     let whose = s.ov.d.whose_move(w);
-    let step = ui::Step::of(s, w);
+    let mut step = ui::Step::of(s, w);
+    if !meter && step.yours && !crate::over::overview::in_your_move(s, &w.project).contains(&key) {
+        step.yours = false;
+    }
     let yours = step.yours;
     let now = step.color();
     let project = s.ov.d.project(&w.project);
@@ -37,7 +40,7 @@ pub fn work_row(s: &App, w: &Work, meter: bool, k: &Kit) -> El {
         _ => whose,
     };
     let taken = meter || w.assignee.as_deref().is_some_and(|a| !a.trim().is_empty());
-    let who = if yours { "Your move".to_string() } else if whose == "Anyone" || !taken { String::new() } else { ui::short_title(&whose, 22) };
+    let who = if yours { "Your move".to_string() } else if whose == "Anyone" || whose == "You" || !taken { String::new() } else { ui::short_title(&whose, 22) };
     let (phase, label) = ui::mini_shown(w);
     let label = if !meter && matches!(w.state.as_str(), "open" | "ready") { String::new() } else { label };
     let fit = format!("work-row-{}-{}", w.ledger_key(), w.id);
