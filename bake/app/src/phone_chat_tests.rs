@@ -10,12 +10,6 @@ fn words_of(rt: &Runtime<App>, key: &str) -> [f32; 4] {
     rt.elements().into_iter().find(|e| !e.exiting && e.text.is_some() && (e.key.as_deref() == Some(key) || e.path.contains(&format!("/{key}/")))).map(|e| e.rect).unwrap_or_else(|| panic!("{key} has words on screen"))
 }
 
-fn settle(rt: &mut Runtime<App>) {
-    for _ in 0..60 {
-        rt.frame(DT);
-    }
-}
-
 #[test]
 fn on_touch_the_message_box_and_the_chat_share_their_left_and_right_edges() {
     if !isolated("phone_pages::chat::on_touch_the_message_box_and_the_chat_share_their_left_and_right_edges") {
@@ -157,7 +151,7 @@ pub(super) fn asking(rt: &mut Runtime<App>, shown: &str) {
         s.requests.insert("x".into(), ASKS.iter().map(|(id, title)| ask(id, title)).collect());
         s.asks.show("x", &shown);
     });
-    settle(rt);
+    frames(rt);
 }
 
 #[test]
@@ -190,15 +184,15 @@ fn on_touch_the_waiting_line_is_two_lines_a_finger_tall_and_opens_the_question_i
             let tap = |rt: &mut Runtime<App>| {
                 rt.touch(3, rune::TouchPhase::Started, x, y, 0.0);
                 rt.touch(3, rune::TouchPhase::Ended, x, y, 0.1);
-                settle(rt);
+                frames(rt);
             };
             if scale == Some(1.6) {
                 tap(&mut rt);
                 rt.update(|_, tx| tx.scroll_to_bottom("panel-decisions"));
-                settle(&mut rt);
+                frames(&mut rt);
                 assert!(rt.scroll_offset_f64("panel-decisions").is_some_and(|o| o.1 > 100.0), "{at}: the tall card scrolls in its panel");
                 rt.update(|s, _| s.ov.inspector.set_open(false));
-                settle(&mut rt);
+                frames(&mut rt);
             }
             tap(&mut rt);
             assert!(rt.state.tab == crate::ui::panel_decisions::DECISIONS, "{at}: a tap opens Decisions");
@@ -241,7 +235,7 @@ fn chat_moves_shot() {
                 if back > 0.0 {
                     let y = offset(&rt) - back;
                     rt.update(move |_, tx| tx.scroll_to_y("transcript-a", y));
-                    settle(&mut rt);
+                    frames(&mut rt);
                 }
                 let tag = format!("chat-fold-{place}-{}-to-{}", from.name(), to.name());
                 shots.take(&mut rt, from.size(), &format!("{tag}-1-before-{look}"));
@@ -260,7 +254,7 @@ fn chat_moves_shot() {
             let (x, y) = (line[0] + line[2] / 2.0, line[1] + line[3] / 2.0);
             rt.touch(3, rune::TouchPhase::Started, x, y, 0.0);
             rt.touch(3, rune::TouchPhase::Ended, x, y, 0.1);
-            settle(&mut rt);
+            frames(&mut rt);
             shots.take(&mut rt, screen.size(), &format!("chat-waiting-tapped-{}-{look}", screen.name()));
         }
     }
@@ -281,7 +275,7 @@ fn on_touch_open_in_new_window_opens_the_chat_in_the_one_window() {
     rt.update(|s, _| {
         crate::ui::window::show(s, "b");
     });
-    settle(&mut rt);
+    frames(&mut rt);
     assert!(rt.state.windows.open.is_empty(), "a phone keeps one window");
     assert!(matches!(rt.state.route(), Some(Route::Session { id }) if id == "b"), "the chat opens where you are");
     rt.update(|s, _| {
@@ -289,7 +283,7 @@ fn on_touch_open_in_new_window_opens_the_chat_in_the_one_window() {
         assert_eq!(saved.len(), 2, "the saved layout lists two chat windows");
         crate::ui::window::restore(s, &saved);
     });
-    settle(&mut rt);
+    frames(&mut rt);
     assert!(rt.state.windows.open.is_empty() && crate::ui::window::take_to_show(&mut rt.state).is_empty(), "windows saved on a computer don't come back on a phone");
     assert!(matches!(rt.state.route(), Some(Route::Session { id }) if id == "b"), "and the chat on screen stays");
 }
