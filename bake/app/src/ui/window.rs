@@ -334,6 +334,9 @@ pub fn close(s: &mut App, id: Id) {
     }
     s.windows.stash.remove(&id);
     s.windows.open.retain(|o| o.id != id);
+    for pane in s.panes.values_mut() {
+        pane.rows.remove(&id);
+    }
     crate::over::layout::touched();
     let held: Vec<Kind> = KINDS.into_iter().filter(|k| owner(s, *k) == Some(id)).collect();
     for kind in held {

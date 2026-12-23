@@ -373,7 +373,9 @@ fn a_growing_result_reads_only_while_its_row_is_on_screen() {
     }
     assert!(reads(&bodies, "ref/1").len() > before, "the other window still shows it, so it keeps reading");
 
+    assert!(rt.state.panes["a"].rows.contains_key(&w));
     crate::ui::window::close(&mut rt.state, w);
+    assert!(rt.state.panes.values().all(|p| !p.rows.contains_key(&w)), "a closed window's rows are forgotten");
     run_for(&mut rt, 300, |_| {});
     let before = reads(&bodies, "ref/1").len();
     for _ in 0..8 {
