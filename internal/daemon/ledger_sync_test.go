@@ -247,7 +247,7 @@ func TestAMacOfflineCapturesThenAttachesOnceTheOwnerIsBack(t *testing.T) {
 		response := mac.request(t, http.MethodGet, "/api/v1/ledger/sync/status", nil)
 		views = nil
 		_ = json.Unmarshal(response.Body.Bytes(), &views)
-		return len(views) == 1 && views[0].Unreplayed == 0 && views[0].LastError == "" && views[0].Lag == 0 && views[0].SyncedAt != nil
+		return len(views) == 1 && views[0].Unreplayed == 0 && views[0].LastError == "" && views[0].Lag != nil && *views[0].Lag == 0 && views[0].SyncedAt != nil
 	})
 }
 

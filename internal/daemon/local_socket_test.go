@@ -167,3 +167,22 @@ func TestAnAgentCannotChangeAnIdentitysSendModeWhileThePersonsTerminalCan(t *tes
 		t.Fatalf("a command inside session claude-one changed scout's send mode: %d %s, mode=%s", status, body, mode())
 	}
 }
+
+func TestAnAgentCannotTakeAnotherHostsVersionOfALedger(t *testing.T) {
+	d, reg, root, _ := mcpSocketDaemon(t)
+	stop, err := d.startLocalSocket()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(stopping(stop))
+	registerClaude(t, reg, "claude-one")
+	request := daemonapi.LedgerAcceptOwnerRequest{ProjectKey: widgetKey}
+	if status, body := localSocketPostTo(t, daemonapi.LedgerAcceptOwnerPath, request); status != http.StatusConflict {
+		t.Fatalf("the person's terminal got %d %s for a ledger kept here", status, body)
+	}
+	agent := &relayedSession{record: filepath.Join(root, "sessions", strconv.Itoa(os.Getppid())+".json")}
+	agent.writeFor(t, os.Getppid(), "claude-one", true)
+	if status, body := localSocketPostTo(t, daemonapi.LedgerAcceptOwnerPath, request); status != http.StatusForbidden {
+		t.Fatalf("a command inside a session got %d %s", status, body)
+	}
+}

@@ -402,6 +402,27 @@ Assigning an owner runs in two phases, so a failure partway never leaves only on
 
 If the confirmation is lost, `ledger owner` says the assignment is not confirmed yet, and sync confirms it once the owner answers. If the owner refuses, or refuses a key in the confirmation while it runs the same or a newer release, the laptop keeps its ledger alone again. Moving a ledger to a different owner later is not supported.
 
+### When the owner goes back to an earlier copy
+
+Restoring the owner's registry from a backup takes its latest events away, and it then gives their positions and ids to new ones. Before a paired host sends or pulls anything, it compares the part of the log both have. Being behind, or an owner that is offline or cannot answer, is not a difference, and syncing goes on as usual.
+
+When the logs do differ, the owner's version is the right one if a restore explains the difference: everything before it is identical, and from there the owner either has nothing or has later events. The host then:
+
+1. Writes the events the owner lost to `~/.agenthail/ledger-set-aside/`, one JSON event per line after a header.
+2. Replaces that part of its log with the owner's in one step. A crash in between changes nothing, and the next sync does it again.
+3. Sends the person's messages captured on this host to the owner again. Anything else, such as a comment on an item the owner no longer has, stays in the file. So does an event not yet sent that names such an item.
+4. Tells the project's lead once: how many events, which file, and which ids no longer name what they did.
+
+It does this alone only when the owner still has at least half of the events they shared, lost at most 2,000, and none of those is older than 7 days. Otherwise it stops syncing that ledger, tells the lead once and changes nothing. Messages are still recorded on the host, and writes that need the owner are refused with the reason. An event from the same moment with different content on the two hosts is no restore: the host only reports it, and sends nothing until it is settled.
+
+To take the owner's version anyway, run this yourself on the host, outside every session:
+
+```
+agenthail ledger owner --accept
+```
+
+It writes the file first, says how many events leave the host, and asks before it goes on.
+
 ### Checking that two hosts agree
 
 On every pull, the owner sends a digest of its log through the laptop's new cursor. The laptop compares it with a digest of its own log over the same range. If the two differ, the laptop finds the first owner position where they diverge, and doctor reports it.
@@ -452,7 +473,7 @@ GET /api/v1/ledger/events                                   # ledger.changed, on
   - A version the daemon does not know, such as one from before it restarted or from another daemon, is answered as a full read with `partial: false`. If a later page of a partial read has no `partial: true`, drop that read and start a full one. A daemon older than this ignores `since` and sends no `partial`.
   - `since` with a work filter or another view is refused with `400`.
 - **Caching.** Every answer carries an `ETag`, a hash of its exact bytes. Send it back as `If-None-Match` and an unchanged answer is `304 Not Modified`. Two different answers never share a tag, including after the daemon rebuilds a board from the log.
-- **Sync.** On a host that replicates the ledger, the board's `sync` shows the owner, the pulled cursor, writes not yet replayed, the owner's head as last seen, and how far behind that is. A write from this host goes to the owner, and the daemon pulls right after, so a read that follows shows it. If that pull fails, the write still stands, since the owner recorded it. `sync.error` says why the pull failed until a later pull succeeds.
+- **Sync.** On a host that replicates the ledger, the board's `sync` shows the owner, the pulled cursor, writes not yet replayed, the owner's head as last seen, and how far behind that is. While the two logs differ, it shows `log: "mismatch"` and `firstDifference` in place of `behind`. A write from this host goes to the owner, and the daemon pulls right after, so a read that follows shows it. If that pull fails, the write still stands, since the owner recorded it. `sync.error` says why the pull failed until a later pull succeeds.
 - **The change stream.** `GET /api/v1/ledger/events` is server-sent events, and keeps no history:
   - On connect, it sends a `ledger.changed` event with the current `version` for every project with a ledger. The version is a string to compare for equality or send as `since`; it changes whenever a work item or the board reads differently, and when the daemon restarts.
   - After that, it sends one event per changed project at most once a second, however many events were written meanwhile. A client that reads slowly gets the newest version of each project it missed, and is never dropped.
@@ -496,17 +517,21 @@ The project id is any id the project list names the project by: a repository pro
   - when it last synced, and how many owner events this host is behind;
   - how many local events are waiting to replay;
   - the last sync error;
-  - the log check: whether the log matches the owner's through the cursor, or the first owner position where they differ.
+  - the log check: whether the log matches the owner's through the cursor, or the first owner position where they differ. While they differ there is no count of events behind;
+  - events set aside after the owner went back to an earlier copy, with the file that holds them and the ids that no longer name what they did. The lines go once the file is moved or deleted;
+  - why syncing is stopped, when it is, and the command that takes the owner's version.
 
 `agenthail doctor --json` returns the same under `ledgerSync`. Each entry has these fields:
 
 | Field | Meaning |
 | --- | --- |
 | `owner`, `ownerName`, `ownerState` | The owner host and whether it is connected |
-| `cursor`, `ownerHead`, `lag` | How far this host has pulled, the owner's latest position, and the gap |
+| `cursor`, `ownerHead`, `lag` | How far this host has pulled, the owner's latest position, and the gap. `lag` is left out while the logs differ |
 | `unreplayed` | Local events not yet replayed to the owner |
 | `syncedAt`, `lastError` | The last successful sync and the last error |
 | `log`, `logThrough` | `match`, `mismatch` or `unchecked`, and the owner position checked through |
 | `firstDifference`, `logError` | The first owner position where the logs differ, or why the check failed |
+| `stopped`, `held`, `reusedIds` | Why syncing is stopped, or why this host sends nothing, and the ids the owner has given to something else |
+| `setAside` | Each file of events set aside: `file`, `events`, `resent`, `at` and its `reusedIds` |
 
 A mismatch, a failed check, an unreachable owner or a sync error makes doctor exit non-zero.
